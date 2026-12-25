@@ -190,7 +190,7 @@ impl Tracer<'_> {
     /// in proportion and move them to where their light comes out.
     fn through_body(&mut self, p: &mut Paths, k: &mut Packet, surf: &Surface, share: Fx8) {
         let prob = k.bsdf.p_body() * share;
-        let (_, u) = k.q.get2(k.base + dim::LOBE);
+        let u = k.q.get1(k.base + dim::BODY);
         k.sub = k.active & u.lt(prob);
         let straight = k.beta / prob.inv().max(Fx8::splat(1e-6));
         if k.sub.any() {
@@ -275,8 +275,7 @@ impl Tracer<'_> {
     fn onward(&mut self, p: &mut Paths, k: &Packet) {
         let (f, idx) = (k.faces, &k.idx);
         let (zero, one) = (Fx8::zero(), Fx8::one());
-        let lobe = k.q.get2(k.base + dim::LOBE).0;
-        let (du, dv) = k.q.get2(k.base + dim::DIR);
+        let (du, dv, lobe) = k.q.get3(k.base + dim::LOBE);
         let s = k.bsdf.sample(lobe, du, dv);
         let mut beta = k.beta * s.weight;
         // Roulette by how much a path can still add to what its first surface

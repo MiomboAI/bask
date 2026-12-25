@@ -183,13 +183,17 @@ impl Paths {
 /// Waves a path may spend on passing through things on top of its bounces.
 const PASSING: u32 = 52;
 
-/// Dimension pairs used per wave, after those of the camera.
+/// Groups of random numbers used per wave, after those of the camera.
 const WAVE_DIMS: u32 = 9;
 mod dim {
-    pub const LOBE: u32 = 0;
-    pub const DIR: u32 = 1;
+    /// Through the body or not.
+    pub const BODY: u32 = 0;
+    /// Which lobe, and where in it.
+    pub const LOBE: u32 = 1;
+    /// Which lamp, and where on it.
     pub const LIGHT: u32 = 2;
-    pub const LIGHT_POS: u32 = 3;
+    /// Which of several looks at lamps is kept.
+    pub const LOOK: u32 = 3;
     pub const ROULETTE: u32 = 4;
     pub const CUT: u32 = 5;
     pub const BEAM: u32 = 6;

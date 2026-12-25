@@ -1,7 +1,7 @@
 //! Hash-based Owen-scrambled Sobol points (Burley 2020), eight lanes at a time.
 //!
 //! Each lane is one path: a pixel seed plus a sample index. Every call names
-//! the *dimension pair* it wants, so stages can run in any order.
+//! the group of numbers it wants, so stages can run in any order.
 
 use crate::hash;
 use crate::simd::{Fx8, Ix8, Mx8};
@@ -40,30 +40,66 @@ fn sobol1_rev(index: Ix8) -> Ix8 {
     x ^ (x.shr::<16>() & Ix8::splat(0x0000_ffff))
 }
 
+/// Columns of the matrix of the third Sobol dimension, bit-reversed. Its
+/// polynomial is x^2 + x + 1, its first direction numbers are 1 and 3.
+const THIRD: [u32; 32] = {
+    let (mut m, mut columns, mut k) = ([1u32, 3], [0; 32], 0);
+    while k < 32 {
+        columns[k] = (m[0] << (31 - k)).reverse_bits();
+        m = [m[1], (m[1] << 1) ^ (m[0] << 2) ^ m[0]];
+        k += 1;
+    }
+    columns
+};
+
+/// Third Sobol dimension, returned bit-reversed.
 #[inline(always)]
-fn to_unit(x: Ix8) -> Fx8 {
-    x.shr::<8>().to_float() * (1.0 / 16_777_216.0)
+fn sobol2_rev(index: Ix8) -> Ix8 {
+    let (zero, one) = (Ix8::splat(0), Ix8::splat(1));
+    let (mut left, mut x) = (index, zero);
+    for column in THIRD {
+        x ^= (zero - (left & one)) & Ix8::splat(column as i32);
+        left = left.shr::<1>();
+    }
+    x
+}
+
+/// Scramble the bit-reversed coordinate `x` and bring it to [0, 1).
+#[inline(always)]
+fn scrambled(x: Ix8, seed: Ix8) -> Fx8 {
+    laine_karras(x, seed).reverse_bits().shr::<8>().to_float() * (1.0 / 16_777_216.0)
 }
 
 impl Sampler8 {
-    /// Two well-distributed coordinates in [0, 1) for dimension pair `dim`.
+    /// A seed for the numbers `dim`, and the index shuffled with it. All goes
+    /// on in the bit-reversed domain, which saves most of the reversals.
     #[inline(always)]
-    pub fn get2(&self, dim: u32) -> (Fx8, Fx8) {
+    fn shuffled(&self, dim: u32) -> (Ix8, Ix8) {
         let s = combine(self.seed, dim);
-        // Shuffle the index, then scramble each output dimension. Working in
-        // the bit-reversed domain saves most of the reversals.
-        let i = laine_karras(self.index.reverse_bits(), s).reverse_bits();
-        let x = laine_karras(i, combine(s, 1)).reverse_bits();
-        let y = laine_karras(sobol1_rev(i), combine(s, 2)).reverse_bits();
-        (to_unit(x), to_unit(y))
+        (laine_karras(self.index.reverse_bits(), s).reverse_bits(), s)
     }
 
-    /// One coordinate for dimension pair `dim`.
+    /// One number in [0, 1), the numbers `dim` of this path.
     #[inline(always)]
     pub fn get1(&self, dim: u32) -> Fx8 {
-        let s = combine(self.seed, dim);
-        let i = laine_karras(self.index.reverse_bits(), s).reverse_bits();
-        to_unit(laine_karras(i, combine(s, 1)).reverse_bits())
+        let (i, s) = self.shuffled(dim);
+        scrambled(i, combine(s, 1))
+    }
+
+    /// Two that together fill the square evenly.
+    #[inline(always)]
+    pub fn get2(&self, dim: u32) -> (Fx8, Fx8) {
+        let (i, s) = self.shuffled(dim);
+        (scrambled(i, combine(s, 1)), scrambled(sobol1_rev(i), combine(s, 2)))
+    }
+
+    /// Three that together fill the cube: a place in the square as from `get2`,
+    /// and a choice, each half of which has its even share of all places.
+    #[inline(always)]
+    pub fn get3(&self, dim: u32) -> (Fx8, Fx8, Fx8) {
+        let (i, s) = self.shuffled(dim);
+        let (x, y) = (scrambled(i, combine(s, 1)), scrambled(sobol1_rev(i), combine(s, 2)));
+        (x, y, scrambled(sobol2_rev(i), combine(s, 3)))
     }
 }
 
@@ -145,6 +181,33 @@ mod tests {
                     let c = (x * nx as f32) as usize * ny + (y * ny as f32) as usize;
                     assert!(!std::mem::replace(&mut seen[c], true), "dim {dim} split {nx}x{ny}");
                 }
+            }
+        }
+    }
+
+    /// No three dimensions can do as well as two; these come next to it. Of
+    /// every box of twice the size there are two points.
+    #[test]
+    fn choices_share_the_places_evenly() {
+        const BITS: u32 = 8;
+        const N: usize = 1 << BITS;
+        let mut pts = vec![];
+        for k in (0..N as i32).step_by(8) {
+            let s = Sampler8 { seed: Ix8::splat(777), index: Ix8::from_array(std::array::from_fn(|i| k + i as i32)) };
+            let ((x, y, z), pair) = (s.get3(5), s.get2(5));
+            assert_eq!((x.to_array(), y.to_array()), (pair.0.to_array(), pair.1.to_array()));
+            let at = [x, y, z].map(|x| x.to_array());
+            (0..8).for_each(|l| pts.push(at.map(|x| x[l])));
+        }
+        for lx in 0..BITS {
+            for ly in 0..BITS - lx {
+                let cut = [lx, ly, BITS - 1 - lx - ly];
+                let mut held = vec![0; N / 2];
+                for p in &pts {
+                    let cell = (0..3).fold(0, |c, a| (c << cut[a]) + (p[a] * (1 << cut[a]) as f32) as usize);
+                    held[cell] += 1;
+                }
+                assert!(held.iter().all(|h| *h == 2), "{cut:?}: {held:?}");
             }
         }
     }

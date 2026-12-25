@@ -75,14 +75,20 @@ impl Tracer<'_> {
             return;
         }
         let lit = self.r.lights.at(k.at, k.side());
-        let (pick, chance) = k.q.get2(k.base + dim::LIGHT);
-        let (u, v) = k.q.get2(k.base + dim::LIGHT_POS);
+        // Every path has a lamp and a place on it of its own, spread as evenly
+        // as can be. The look that finds it is the one to be kept if all send
+        // the same; the others go to the other quarters, of the lamps as well
+        // as of each lamp.
+        let (u, v, lamp) = k.q.get3(k.base + dim::LIGHT);
+        let (right, up) = ((u * 2.0).floor(), (v * 2.0).floor());
+        let own = right + up * 2.0;
+        let chance = (own + k.q.get1(k.base + dim::LOOK)) * (1.0 / LOOKS as f32);
         let (zero, tiny) = (Fx8::zero(), Fx8::splat(1e-30));
         let mut choice = Choice::new();
         for look in 0..LOOKS {
-            // The lights in turn, and each time another quarter of them.
-            let quarter = ((u + (look & 1) as f32) * 0.5, (v + (look >> 1) as f32) * 0.5);
-            let found = lit.sample((pick + look as f32 / LOOKS as f32).fract(), quarter);
+            let place = (u + (-right + (look & 1) as f32) * 0.5, v + (-up + (look >> 1) as f32) * 0.5);
+            let turn = (-own + (LOOKS + look) as f32) * (1.0 / LOOKS as f32);
+            let found = lit.sample((lamp + turn).fract(), place);
             // `Glow` has asked for lamps already where light came from far, and
             // only lamps are left to ask for by those who have settled.
             let seen = lanes & found.pdf.gt(zero) & !(k.far & found.at_lamp()) & !(k.settled & !found.at_lamp());
