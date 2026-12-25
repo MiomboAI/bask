@@ -115,3 +115,96 @@ def candle h=8..12 r=3.2..3.7 lit=1 : candlewax
   tube 0,h-1,0 .04,h-.3,0 .16,h+.15,.05 radius .085 cotton color rgb(.02,.017,.015)
   if lit
     flame 2.6..3.1 at .1,h-.1,.03
+
+// --- Kitchen
+
+def teapot h=11 r=7.2 : porcelain
+  lathe 0,.3 r*.55,.3 r*.6,0 r*.66,0 r*.7,.4 r*.97,h*.3 r,h*.48 r*.8,h*.8 r*.52,h*.93 r*.5,h*.97 smooth
+  lathe r*.55,h*.94 r*.56,h r*.42,h*1.07 r*.16,h*1.12 r*.1,h*1.15 r*.17,h*1.2 r*.12,h*1.25 0,h*1.26 smooth
+  tube r*.8,h*.34,0,1.7 r*1.28,h*.46,0,1.15 r*1.5,h*.74,0,.8 r*1.76,h*.96,0,.62 radius 1
+  disc .47 matte color rgb(.02,.02,.02) tilt 0,-52 at r*1.81,h*.995,0
+  tube -r*.78,h*.76,0 -r*1.2,h*.92,0 -r*1.6,h*.7,0 -r*1.5,h*.38,0 -r*.93,h*.24,0 radius .8 flat .6
+
+// A pour-over kettle with a long thin spout.
+def kettle h=13 r=7.5 : steel brushed
+  lathe 0,0 r*.94,0 r,.25 r*.98,h*.2 r*.74,h*.86 r*.7,h*.9 r*.66,h*.905 smooth round .1
+  lathe r*.66,h*.9 r*.64,h*.95 r*.2,h*.975 r*.12,h*.98 r*.1,h*1.03 r*.2,h*1.06 r*.2,h*1.13 0,h*1.15 smooth
+  tube r*.9,h*.16,0,1 r*1.5,h*.24,0,.75 r*1.62,h*.55,0,.6 r*1.8,h*.88,0,.52 r*2.15,h*.9,0,.45 radius .6
+  tube -r*.72,h*.84,0 -r*1.3,h*.88,0 -r*1.75,h*.72,0 -r*1.72,h*.3,0 radius .95 flat .55 rubber
+
+def bottle h=30 r=3.75 label=1 : bottle
+  lathe 0,1.6 r*.45,1.2 r*.8,.06 r*.93,.1 r,.7 r,h*.58 r*.93,h*.655 r*.52,h*.735 r*.395,h*.79 r*.385,h*.95 r*.45,h*.955 r*.45,h*.985 r*.4,h shell .32 smooth
+  if label
+    band cos(u*4.4)*(r+.03),sin(u*4.4)*(r+.03) width h*.3 thick .02 paper color rgb(.72,.68,.58) tilt 90,0 at 0,h*.32,0
+
+def beer_bottle : bottle
+  bottle 23 3.05 0 amber
+  lathe 0,22.4 1.35,22.4 1.42,22.65 1.3,23.1 .9,23.25 0,23.25 metal color gold_yellow
+
+def milk_bottle h=22 r=4.3 : glass
+  lathe 0,.5 r*.7,.3 r*.8,0 r*.93,.08 r,.8 r,h*.55 r*.86,h*.68 r*.5,h*.83 r*.47,h*.94 r*.54,h*.955 r*.54,h*.99 r*.5,h shell .35 smooth
+
+def jar h=13 r=4.6 lid=1 : glass
+  lathe 0,.4 r*.75,.25 r*.84,0 r*.95,.1 r,.7 r,h*.74 r*.9,h*.83 r*.8,h*.86 r*.8,h shell .3 smooth
+  if lid
+    lathe r*.8,h*.885 r*.89,h*.885 r*.89,h*1.02 r*.84,h*1.035 r*.74,h*1.025 0,h*1.025 round .12 steel brushed
+
+def board w=38 d=25 h=2.1 : maple scratched .4
+  box w,h,d round .5
+
+def pan r=14 : castiron
+  lathe 0,.1 r*.76,.1 r*.8,0 r*.84,.2 r*.93,2.2 r,4.4 shell .34 smooth
+  tube r*.95,3.6,0,1 r+3,4.6,0,.85 r+12,6.6,0,1.25 r+17,6.7,0,1.3 radius 1 flat .42
+  for i 2
+    ball .4 steel at r+1.6,4.3,(i-.5)*1.1 scale 1,.6,1
+
+def pot r=10 h=13 lid=1 : enamel color rgb(.04,.09,.085)
+  lathe 0,0 r*.93,0 r,.5 r,h shell .35 round .3
+  for i 2
+    tube 0,h*.8,-2.6 2.2,h*.8,-2 2.6,h*.8,0 2.2,h*.8,2 0,h*.8,2.6 radius .65 at (i-.5)*2*(r-.2),0,0 turn i*180+180
+  if lid
+    lathe r+.15,h r+.15,h+.3 r*.9,h+1.1 r*.4,h+2 .7,h+2.2 .6,h+2.9 1.5,h+3.4 1.4,h+4 0,h+4.2 round .15 smooth
+
+def whisk : steel polished
+  for i 5
+    tube 2.9*sin(u*6.2832)*(1+.4*cos(u*6.2832)),5.6-5.4*cos(u*6.2832),0 radius .07 turn i*36
+  tube 0,10,0 0,12,0,.62 0,21,0,.8 0,23,0,.6 radius .5
+
+def tray w=44 d=30 : walnut
+  box w,1,d round .25
+  for i 2
+    box w,3.4,1 round .3 at 0,.4,(i-.5)*(d-1)
+    box 1,3.4,d round .3 at (i-.5)*(w-1),.4,0
+    tube 0,3.2,-4 .4,5.2,-3 .4,5.2,3 0,3.2,4 radius .45 brass at (i-.5)*(w-1),0,0
+
+mat towel color=#ddd6c6 stripe=rgb(.10,.17,.28) : linen
+  s = abs(uv.x-3.2)
+  color = mix(color,color*stripe*1.7,smooth(1.1,1,s)*(1-.8*smooth(.62,.55,s)*smooth(.3,.4,s)))
+
+def tea_towel : towel
+  napkin 21..23 32..36
+
+def vase h=24 r=7 : stoneware
+  lathe 0,.2 r*.45,.2 r*.5,0 r*.55,0 r*.62,.4 r,h*.4 r*.8,h*.66 r*.36,h*.86 r*.34,h*.92 r*.5,h shell .4 smooth
+
+def candlestick h=16 lit=1 : brass
+  lathe 0,.3 4,.3 4.3,0 4.6,.1 4.5,.5 2.6,1.1 1,1.9 .6,3 .75,h*.35 1.3,h*.45 .7,h*.55 .55,h*.82 .8,h*.9 1.7,h*.94 1.7,h*.97 1.15,h*.98 1.15,h 0,h smooth
+  candle 17..20 1.05 lit at 0,h-.6,0
+
+def wicker_hoop r w y i : rattan
+  tube (r+w*sin(u*150.8+i*3.1416))*cos(u*6.2832),y,(r+w*sin(u*150.8+i*3.1416))*sin(u*6.2832) radius .27
+
+mat rattan color=rgb(.40,.235,.10)
+  color = color*(1+.3*fbm((uv.y*.5,uv.x,id*30),4))
+  rough = .55
+  bump = .01*fbm((uv.y*.4,uv.x*7,2),3)
+
+def basket r=11 h=12 : rattan
+  n = floor(h/.56)
+  for i n
+    wicker_hoop r*(.82+.18*i/n) .2 .35+i*.55 i%2
+  for i 24
+    tube r*.8,.2,0 r*.92,h*.5,0 r*1.0,h*.98,0 radius .2 turn i*15
+  cyl r*.82 .5
+  tube (r+.35*sin(u*75))*cos(u*6.2832),h+.1+.35*cos(u*75),(r+.35*sin(u*75))*sin(u*6.2832) radius .3
+  tube -r*.98,h*.4,0 -r*1.05,h,0 -r*.75,h*1.75,0 0,h*2.1,0 r*.75,h*1.75,0 r*1.05,h,0 r*.98,h*.4,0 radius .55
