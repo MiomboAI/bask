@@ -8,48 +8,54 @@ mat matte color=#b9b2a6
 // ---- Wood. `grain` is p with x along the longest side of the object and y
 // through its thinnest. Wide things are glued up from boards, as in life; each
 // board is cut beside the heart of its own trunk, so its rings are wide arcs
-// that run out along the grain. late is the dark share of a ring, vary how
-// much boards differ. Colours are those of oiled wood.
+// that run out along the grain. Everything follows one flow, sway, which
+// sweeps past the knots: bands, lines, fibres and pores, short dark dashes.
+// late is the dark share of a ring, vary how much boards differ. Colours are
+// those of oiled wood; open pores swallow part of the reflection.
 
-mat wood color=rgb(.31,.17,.08) gloss=.40 ring=.5 late=.5 pore=.4 streak=.5 vary=.3 board=11 seam=.012
+mat wood color=rgb(.31,.17,.08) gloss=.40 ring=.5 late=.5 pore=.4 streak=.5 knot=.3 vary=.3 board=11 seam=.012
   stock = .65,3,18
   b = grain.z/board+.5
   s = floor(b)+17
   h = hash((s,id*97,1))
-  q = grain+(h*91,h*37,id*53)
+  o = (h*91,h*37,id*53)
+  eye = spots((grain.x*.05+o.x,h*9+id*7,grain.z*.11+o.z),1)
+  sway = .8*fbm((grain.x*.035+o.x,grain.y*.2,grain.z*.12+o.z),3)+1.6*knot*eye
+  q = grain+o+(0,sway,sway)
   heart = (if(h>.5,1,-1)*(4+9*h),(hash((s,id*97,2))-.5)*17+(s-17)*board)
-  bend = fbm((q.x*.03,q.y*.3,q.z*.3),3)*.7
-  r = len(grain.y-heart.x+grain.x*(h-.4)*.05+bend,grain.z-heart.y)
+  r = len(grain.y-heart.x+grain.x*(h-.4)*.05+sway,grain.z-heart.y+sway)
   f = fract(r*2.3+1.1*noise((r*.8,h*50,3)))
   dark = smooth(.97-late*1.3,.9,f)*(1-smooth(.92,1,f))
-  fibre = fbm((q.x*.7,q.y*22,q.z*22),4)
-  pores = pore*clamp(3*spots((q.x*1.1,q.y*21,q.z*21),2))
-  tone = streak*fbm((q.x*.04,q.y*.5,q.z*.5)+5,6,.65)
+  fibre = fbm((q.x*.7,q.y*22,q.z*22),3)
+  pores = pore*clamp(4*spots((q.x*1.9,q.y*9,q.z*9),2))
+  tone = streak*(fbm((q.x*.03,q.y*.3,q.z*.3)+5,3)+.6*fbm((q.x*.06,q.y*4,q.z*4)+9,3,.65))
   cut = endgrain^2
   joint = clamp((seam-(.5-abs(fract(b)-.5))*board)*50+1)
   one = vary*(hash((s,id*97,3))-.5)
   color = color*(1.17-ring*dark*(.55,.66,.75))*(1+.45*tone+.24*fibre)/(1-.45*tone)*(1+one*(1.6,2,2.3))
-  color = color*(1-.75*pores)*(1-.32*cut)*(1-.75*joint)
+  color = color*(1-.85*pores)*(1-.32*cut)*(1-.75*joint)*(1-.6*knot*smooth(.45,.95,eye))
   bare = color
   rough = gloss+.10*fibre+.3*pores+.16*cut+.05*tone
+  spec = .6
   bump = .0018*fibre-.004*pores-.0016*dark-.5*seam*joint
 
-mat oak : wood color=rgb(.35,.205,.095) ring=.4 late=.6 pore=.6
-  open = pore*clamp(3*spots((q.x*.8,q.y*14,q.z*14)+3,2))*(1-smooth(.15,.4,f))
-  color = color*(1-.75*open)
-  rough = rough+.3*open
+// Its large pores open where a ring begins.
+mat oak : wood color=rgb(.35,.205,.095) ring=.4 late=.6 pore=.35 knot=.35
+  open = clamp(4*spots((q.x*1.1,q.y*7,q.z*7)+3,2))*(1-smooth(.15,.4,f))
+  color = color*(1-.65*open)
+  rough = rough+.2*open
   bump = bump-.007*open
-mat ash : oak color=rgb(.45,.32,.185) ring=.5 pore=.8 streak=.25 coarse=1.3 board=8.5
-mat walnut : wood color=rgb(.125,.066,.036) ring=.55 late=.25 pore=.8 streak=1.1 vary=.6
-mat pine : wood color=rgb(.52,.30,.125) ring=.7 late=.55 pore=0 streak=.3 coarse=1.5 board=7.3
-mat birch : wood color=rgb(.57,.40,.235) ring=.16 late=.2 pore=.15 streak=.35 vary=.15
-mat maple : wood color=rgb(.50,.33,.185) ring=.22 late=.2 pore=.12 streak=.35 vary=.15
+mat ash : oak color=rgb(.45,.32,.185) ring=.5 streak=.25 coarse=1.3 board=8.5 knot=.1
+mat walnut : wood color=rgb(.145,.067,.026) ring=.55 late=.25 pore=.9 streak=.9 knot=.7 vary=.6
+mat pine : wood color=rgb(.52,.30,.125) ring=.7 late=.55 pore=0 streak=.3 knot=1 coarse=1.5 board=7.3
+mat birch : wood color=rgb(.57,.40,.235) ring=.16 late=.2 pore=.15 streak=.35 knot=.1 vary=.15
+mat maple : wood color=rgb(.50,.33,.185) ring=.22 late=.2 pore=.12 streak=.35 knot=.1 vary=.15
 mat cherry : wood color=rgb(.27,.115,.048) ring=.3 late=.25 pore=.3 streak=.5
-mat mahogany : wood color=rgb(.155,.050,.023) ring=.15 late=.3 pore=.9 streak=.7
-mat teak : wood color=rgb(.25,.13,.056) ring=.4 late=.35 pore=.7 streak=.9
-mat ebony : wood color=rgb(.026,.020,.017) ring=.3 late=.3 pore=.4 streak=1 gloss=.28
+mat mahogany : wood color=rgb(.155,.050,.023) ring=.15 late=.3 pore=.8 streak=.7 knot=0
+mat teak : wood color=rgb(.25,.13,.056) ring=.4 late=.35 pore=.6 streak=.8 knot=.2
+mat ebony : wood color=rgb(.026,.020,.017) ring=.3 late=.3 pore=.4 streak=1 knot=0 gloss=.28
   stock = 1.1,3.8,30
-mat bamboo : wood color=rgb(.50,.30,.12) ring=.12 pore=.5 streak=.2 board=2
+mat bamboo : wood color=rgb(.50,.30,.12) ring=.12 pore=.4 streak=.2 knot=0 board=2
   stock = .7,4,30
 
 // Paint over wood: brushed on, chipped where edges get knocked.
@@ -58,12 +64,13 @@ mat painted color=#8fa39a gloss=.42 : wood color=rgb(.38,.26,.15) gloss=.7 seam=
   chip = smooth(.75,.95,.35*smooth(.8,3,curve)+.55*fbm(p*1.3+id*9,5)+.45)
   color = mix(color*(1+.05*brushed+.08*fbm(p*.2,3))*(1-.5*joint),bare,chip)
   rough = mix(gloss+.08*brushed,.75,chip)
+  spec = 1
   bump = .0016*brushed-.002*pores-.01*chip-.5*seam*joint
 
-mat planks : wood color=rgb(.27,.20,.135) gloss=.6 ring=.55 pore=.5 streak=.8 board=13 seam=.22
+mat planks : wood color=rgb(.27,.20,.135) gloss=.6 ring=.55 pore=.5 streak=.8 knot=1 board=13 seam=.22
 
 // Years of sun and rain: silver, the soft wood washed out between the rings.
-mat driftwood : wood color=rgb(.29,.255,.215) gloss=.86 ring=.35 pore=.3 streak=.5 seam=.35
+mat driftwood : wood color=rgb(.29,.255,.215) gloss=.86 ring=.35 pore=.3 streak=.5 knot=1 seam=.35
   split = smooth(.88,1,ridge((q.x*.07,q.y*1.3,q.z*1.3)+3,3))
   color = color*(1-.45*split)
   bump = bump*3+.03*dark-.09*split
@@ -123,15 +130,17 @@ mat granite color=rgb(.36,.33,.30) gloss=.14
   haze = .1
   bump = .0008*fbm(p*20,2)
 
+// Split along its layers: broad plates with long low edges, silky between.
 mat slate color=rgb(.062,.068,.077)
   stock = 2.8,4.8,60
   o = id*50
   lay = fbm(p*(.16,2.2,.16)+o,4)
-  rift = fbm(p*(.22,.5,.22)+o,5)
-  steps = floor(rift*7)+smooth(.0,.35,fract(rift*7))
-  color = color*(1+.45*lay+.3*fbm(p*(3,6,3),3))+rgb(.035,.020,.009)*smooth(.0,.9,fbm(p*.12+9,6,.6))
-  rough = .56+.12*fbm(p*2,3)
-  bump = .028*steps+.05*rift+.004*fbm(p*9,4)
+  rift = 4*fbm(p*(.07,.5,.07)+o,2)+.12*fbm(p*(.9,1.5,.9)+o,3)
+  plate = floor(rift)+smooth(0,.12,fract(rift))
+  silk = fbm(p*(2.2,5,.9)+o,4)
+  color = color*(1+.35*lay+.3*silk)+rgb(.035,.020,.009)*smooth(.0,.9,fbm(p*.12+9,6,.6))
+  rough = .52+.10*silk+.05*lay
+  bump = .026*plate+.05*fbm(p*(.3,.6,.3)+o,3)+.006*silk+.003*fbm(p*9,3)
 
 mat sandstone color=rgb(.45,.33,.205)
   stock = 2.2,3,15
@@ -251,22 +260,22 @@ mat snow color=rgb(.86,.88,.90)
 // ---- Glazed and fired. A glaze runs: thin and brown over edges, pooled
 // between them, with iron specks burnt through from the clay.
 
-mat stoneware color=rgb(.62,.555,.44) speck=1 gloss=.13
+mat stoneware color=rgb(.62,.555,.44) speck=1 gloss=.13 hand=1
   stock = 2.3,4.6,150
   thrown = fbm((p.y*1.2,id*50,len(p.x,p.z)*.25),3)
   pool = fbm(p*.5+id*50,4)
   bare = smooth(1,5,curve+2*pool)*speck
   iron = smooth(.08,.4,spots(p*4.2+id*50,4,.9))*smooth(-.3,.4,fbm(p*.5,3))*speck
-  color = color*(1+.12*pool+.05*thrown)*(1-(.45,.62,.75)*.8*bare)*(1-(.6,.75,.85)*iron)
+  color = color*(1+hand*(.12*pool+.05*thrown))*(1-(.45,.62,.75)*.8*bare)*(1-(.6,.75,.85)*iron)
   rough = .45
   coat = 1-.5*bare
   coatrough = gloss+.07*fbm(p*.6+9,4)+.2*bare
   haze = .15
-  bump = .018*thrown+.012*pool-.004*smooth(.1,.6,spots(p*7,2))
+  bump = hand*(.018*thrown+.012*pool-.004*smooth(.1,.6,spots(p*7,2)))
 
-mat porcelain : stoneware color=rgb(.75,.75,.725) speck=0 gloss=.05
+// Cast in a mould: hardly a trace of a hand.
+mat porcelain : stoneware color=rgb(.75,.75,.725) speck=0 gloss=.05 hand=.15
   stock = 2.4,5.2,260
-  bump = bump*.5
 
 mat earthenware : terracotta color=rgb(.40,.15,.07)
   coat = .9
@@ -287,7 +296,7 @@ mat raku : stoneware color=rgb(.60,.56,.48) speck=0 gloss=.16
   bump = bump-.006*big
 
 mat enamel : porcelain color=rgb(.78,.79,.76)
-  chip = smooth(.62,.7,.2*smooth(1,5,curve)+.75*fbm(p*.9+id*50,5)+.12)
+  chip = smooth(.62,.7,.32*smooth(1,5,curve)+.75*fbm(p*.9+id*50,5)+.02)
   color = mix(color,rgb(.03,.03,.035),chip)
   coat = 1-chip
   bump = bump-.05*chip
