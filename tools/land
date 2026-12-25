@@ -15,7 +15,7 @@ nice cargo test --quiet 2>&1 | grep -vE "^$|^running|^\.+$" | tail -30
 [ "${PIPESTATUS[0]}" = 0 ] || { echo "tests fail: not landed"; exit 1; }
 nice cargo build --release --quiet -p em-cli
 for f in scenes/*.em; do
-  ./target/release/em check "$f" >/dev/null || { echo "$f no longer compiles: not landed"; exit 1; }
+  tools/em check "$f" >/dev/null || { echo "$f no longer compiles: not landed"; exit 1; }
 done
 git -C "$main" merge --ff-only "$branch"
 echo "landed $branch on main at $(git rev-parse --short HEAD)"

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Run this worktree's own `em`, as last built by
+#   cargo build --release -p em-cli
+# All worktrees share one target directory (.cargo/config.toml), where
+# release/em belongs to whichever of them built last.
+set -eu
+here=$(cd "$(dirname "$0")" && git rev-parse --show-toplevel)
+build=$(cd "$here" && cargo metadata --format-version 1 --no-deps --offline | sed 's/.*"build_directory":"\([^"]*\)".*/\1/')/release
+last=$(ls -t "$build"/.fingerprint/em-cli-*/bin-em 2>/dev/null | head -n 1)
+if [ -n "$last" ]; then
+  name=$(basename "$(dirname "$last")")
+  em=$build/deps/em-${name##*-}
+else
+  em=$(ls -t "$build"/deps/em-* 2>/dev/null | grep -v '\.d$' | head -n 1)
+fi
+[ -x "$em" ] || { echo "build it first: cargo build --release -p em-cli" >&2; exit 1; }
+exec "$em" "$@"

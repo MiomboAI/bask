@@ -2,3 +2,10 @@
 # AVX2+FMA; everywhere else it falls back to arrays the compiler vectorises.
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+[build]
+target-dir = "/mnt/HC_Volume_107098187/code-film-target"
+# Within it every worktree has a directory of its own. Cargo does not tell two
+# checkouts of one workspace apart: without this line it links the crates of
+# one into the programs of another and calls them up to date.
+build-dir = "/mnt/HC_Volume_107098187/code-film-target/{workspace-path-hash}"

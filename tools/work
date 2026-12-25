@@ -1,6 +1,6 @@
 #!/bin/bash
 # Set up a worktree for a task: tools/work NAME
-# Shares the benchmark references and starts with a warm build cache.
+# Shares the benchmark references.
 set -eu
 name=$1
 main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
@@ -8,5 +8,4 @@ dir=$(dirname "$main")/worktrees/$name
 git -C "$main" worktree add -q "$dir" -b "$name" main
 mkdir -p "$main/bench/refs"
 ln -s "$main/bench/refs" "$dir/bench/refs"
-[ -d "$main/target" ] && cp -r --reflink=auto "$main/target" "$dir/target"
 echo "$dir"
