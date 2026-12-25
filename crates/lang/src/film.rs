@@ -8,7 +8,7 @@ use crate::group::Group;
 use crate::parse::parse;
 use crate::view::Rig;
 use em_base::{hash, Aabb, Xf};
-use em_scene::{Item, Look, Scene};
+use em_scene::{Cue, Item, Look, Scene};
 use std::collections::HashMap;
 
 /// The standard library, written in the language itself.
@@ -130,7 +130,7 @@ impl Film {
 
     /// Prepare a shot: lay it out at its first instant and solve the camera.
     pub fn stage(&self, shot: usize, cache: Cache) -> Fallible<Stage<'_>> {
-        let mut st = Stage { film: self, shot, cache, look: Look::default(), rig: None, first: HashMap::new() };
+        let mut st = Stage { film: self, shot, cache, look: Look::default(), sounds: vec![], rig: None, first: HashMap::new() };
         st.cache.new_shot();
         let (_, names, look) = st.instant(0.0)?;
         st.look = look;
@@ -145,6 +145,8 @@ pub struct Stage<'a> {
     shot: usize,
     pub cache: Cache,
     pub look: Look,
+    /// What is heard, in shot time, as from the camera's first position.
+    pub sounds: Vec<Cue>,
     rig: Option<Rig>,
     /// Bounds of every named object at the start of the shot.
     first: HashMap<String, Aabb>,
@@ -185,7 +187,9 @@ impl Stage<'_> {
                 Ok(v) => {
                     let things = names.values().filter(|n| !n.solid.group.set).fold(Aabb::EMPTY, |a, n| a.union(&n.bounds));
                     let aspect = self.film.w as f32 / self.film.h as f32;
-                    self.rig = Some(Rig::new(v, aspect, shot.dur, &names, &things));
+                    let rig = Rig::new(v, aspect, shot.dur, &names, &things);
+                    self.sounds = all.sounds.iter().map(|c| rig.hear(c)).collect();
+                    self.rig = Some(rig);
                 }
                 Err(e) => b.errors.push(e),
             }

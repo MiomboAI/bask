@@ -15,6 +15,7 @@ use crate::lamps;
 use crate::material::{Mat, MatRef};
 use crate::place::Place;
 use crate::prims::{self, Prim, D};
+use crate::sound::SOUND;
 use crate::value::Val;
 use em_base::{hash, Aabb, Xf};
 use em_field::{Graph, Program};
@@ -91,11 +92,12 @@ pub struct Builder<'a> {
     /// Statements about the picture rather than its contents, for the caller.
     pub deferred: Vec<(Cmd, Span)>,
     pub(crate) skin: Skin,
-    depth: u32,
+    /// Definitions and objects currently being built, one inside the other.
+    pub(crate) depth: u32,
 }
 
 /// Heads that describe the picture: collected, then handled by `film`.
-pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "haze", "light", "sound", "title"];
+pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "haze", "light", "title"];
 
 /// Material used when nothing names one.
 const PLAIN: &str = "matte";
@@ -153,6 +155,9 @@ impl<'a> Builder<'a> {
             }
             StmtKind::Cmd(c) if self.depth == 0 && STAGE.contains(&c.head.as_str()) => {
                 self.deferred.push((c.clone(), s.span));
+            }
+            StmtKind::Cmd(c) if SOUND.contains(&c.head.as_str()) => {
+                out.sounds.extend(self.cues(c, s.span, id)?);
             }
             StmtKind::Cmd(c) => self.object(c, s.span, support, names, out)?,
             StmtKind::Def(d) | StmtKind::Mat(d) | StmtKind::Mod(d) => {
@@ -280,7 +285,7 @@ impl<'a> Builder<'a> {
         }
         let Some(def) = self.lib.defs.get(head).cloned() else {
             let all = self.lib.defs.keys().map(|s| s.as_str()).chain(prims::PRIMS.iter().map(|p| p.name));
-            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(ARRANGE).copied());
+            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).copied());
             return err(at, match nearest(head, all) {
                 Some(n) => format!("unknown object '{head}' (did you mean {n}?)"),
                 None => format!("unknown object '{head}'; make it with: def {head}"),

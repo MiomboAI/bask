@@ -1,3 +1,6 @@
 {"date":"2026-12-25","by":"lead","change":"baseline path tracer, 384x216, 16 spp","metric":"glass trace 2.25 cpu-s, out err 0.0129; metal 1.29 cpu-s, out err 0.0117","verdict":"baseline"}
 {"date":"2026-12-25","by":"lead","change":"split path.rs into stage modules","metric":"identical error to all printed digits","verdict":"accepted"}
 {"date":"2026-12-25","by":"trace","change":"Mesh.motion: deforming meshes traced at shutter time","metric":"identical error to all printed digits, trace cpu unchanged","verdict":"accepted"}
+{"date":"2026-12-25","by":"lead","change":"full baseline, em bench 384x216 16 spp, 32x32 spp references","metric":"mean trace 2.089 cpu-s, post 0.395, raw err 0.12008, out err 0.07172, psnr 33.26, flicker 2.898; wax alone 0.535 raw","verdict":"baseline"}
+{"date":"2026-12-25","by":"lead","change":"em-sound: rain model against 3 field recordings (envelope cv/skew/kurtosis at 1-8 kHz)","metric":"recordings cv .19-.45 kurt 3-90; first version cv .50-.70 kurt 60-385; after more and quieter drops cv .28-.52 kurt 16-35","verdict":"accepted"}
+{"date":"2026-12-25","by":"lead","change":"em-sound: 20 s piano and strings score","metric":"1.26 cpu-s; -17.0 LUFS by ffmpeg ebur128, peak -2.0 dBFS","verdict":"accepted"}

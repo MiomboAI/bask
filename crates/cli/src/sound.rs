@@ -1,0 +1,76 @@
+//! The soundtrack: joined to a rendered film, or alone with `em hear`.
+
+use crate::args::Args;
+use crate::film::report;
+use em_lang::{Cache, Film};
+use em_sound::{mix, Stereo, Track, RATE};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+/// Add the soundtrack to the video file `path`, leaving the picture as it is.
+pub fn join(path: &str, track: Track) -> Result<(), String> {
+    if track.cues.is_empty() {
+        return Ok(());
+    }
+    let sound = mix(&track);
+    let whole = format!("{path}.joined.mp4");
+    let mut ff = Command::new("ffmpeg")
+        .args(["-y", "-loglevel", "error", "-i", path])
+        .args(["-f", "f32le", "-ar", &(RATE as u32).to_string(), "-ac", "2", "-i", "-"])
+        .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", &whole])
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start ffmpeg: {e}"))?;
+    let bytes: Vec<u8> = sound.l.iter().zip(&sound.r).flat_map(|(l, r)| [*l, *r]).flat_map(f32::to_le_bytes).collect();
+    ff.stdin.take().expect("piped").write_all(&bytes).map_err(|e| format!("ffmpeg stopped: {e}"))?;
+    match ff.wait() {
+        Ok(s) if s.success() => std::fs::rename(&whole, path).map_err(|e| format!("{path}: {e}")),
+        _ => Err("ffmpeg could not add the sound".into()),
+    }
+}
+
+pub fn hear(args: &Args) -> Result<(), String> {
+    let film = Film::compile(&args.source()?).map_err(|e| report(&args.file, e))?;
+    let mut track = Track::default();
+    let mut cache = Cache::default();
+    for s in 0..film.shots.len() {
+        let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;
+        track.shot(film.frames(s) as f32 / film.fps, std::mem::take(&mut stage.sounds));
+        cache = std::mem::take(&mut stage.cache);
+    }
+    let track = track.finish();
+    for c in &track.cues {
+        let until = c.until.map_or(String::new(), |u| format!(" to {u:.1}"));
+        println!("{:.1}{until} s: {}", c.from, format!("{:?}", c.voice).to_lowercase());
+    }
+    let sound = mix(&track);
+    println!("{:.1} s, {:.1} LUFS", track.seconds, em_sound::master::loudness(&sound));
+    let out = args.get("o").unwrap_or("out.wav");
+    std::fs::write(out, wav(&sound)).map_err(|e| format!("{out}: {e}"))
+}
+
+/// 24-bit PCM.
+fn wav(x: &Stereo) -> Vec<u8> {
+    let (rate, size) = (RATE as u32, x.len() as u32 * 6);
+    let mut b = Vec::with_capacity(size as usize + 44);
+    b.extend(b"RIFF");
+    b.extend((36 + size).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    for v in [1u16, 2] {
+        b.extend(v.to_le_bytes());
+    }
+    b.extend(rate.to_le_bytes());
+    b.extend((rate * 6).to_le_bytes());
+    for v in [6u16, 24] {
+        b.extend(v.to_le_bytes());
+    }
+    b.extend(b"data");
+    b.extend(size.to_le_bytes());
+    for (l, r) in x.l.iter().zip(&x.r) {
+        for v in [l, r] {
+            b.extend(&((v.clamp(-1.0, 1.0) * 8_388_607.0) as i32).to_le_bytes()[..3]);
+        }
+    }
+    b
+}

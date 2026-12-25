@@ -7,11 +7,13 @@ mod clock;
 mod encode;
 mod film;
 mod sheet;
+mod sound;
 
 use args::Args;
 
 const HELP: &str = "em render FILE [-o out.mp4] [--shot N] [--frames A..B] [--size W[xH]] [--spp N] [--draft]
 em look FILE [-o sheet.png] [--at T,T,..] [--shot N] [--size W] [--spp N]   pictures of chosen moments
+em hear FILE [-o out.wav]          the soundtrack alone, and what is heard when
 em check FILE                      errors, layout and framing as text
 em words                           the whole vocabulary of the standard library
 em bench [--spp N] [--only A,B] [--refs]   processor time and error on fixed scenes";
@@ -23,6 +25,7 @@ fn main() {
     let run = match args.command.as_str() {
         "render" => film::render(&args),
         "look" => sheet::look(&args),
+        "hear" => sound::hear(&args),
         "check" => check::check(&args),
         "words" => check::words(),
         "bench" => bench::bench(&args),

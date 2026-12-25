@@ -4,7 +4,7 @@
 use crate::material::Mat;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{Hit, Placed, Ray, Shape, World};
-use em_scene::{Light, LightShape, Volume};
+use em_scene::{Cue, Light, LightShape, Volume};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -27,6 +27,7 @@ pub struct Group {
     pub pieces: Vec<Piece>,
     pub lights: Vec<Light>,
     pub volumes: Vec<Volume>,
+    pub sounds: Vec<Cue>,
     /// Scenery (floor, room): never aimed at, never an obstacle.
     pub set: bool,
 }
@@ -46,6 +47,7 @@ impl Group {
         }));
         self.lights.extend(o.lights.iter().cloned());
         self.volumes.extend(o.volumes.iter().cloned());
+        self.sounds.extend(o.sounds.iter().map(|c| Cue { id: hash::combine64(id, c.id), ..c.clone() }));
     }
 
     pub fn transform(&mut self, m: &Xf) {
@@ -66,10 +68,13 @@ impl Group {
         for v in &mut self.volumes {
             v.inv = v.inv * inv;
         }
+        for c in &mut self.sounds {
+            c.at = c.at.map(|p| m.point(p));
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.pieces.is_empty() && self.lights.is_empty() && self.volumes.is_empty()
+        self.pieces.is_empty() && self.lights.is_empty() && self.volumes.is_empty() && self.sounds.is_empty()
     }
 }
 

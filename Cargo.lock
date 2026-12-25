@@ -17,6 +17,7 @@ dependencies = [
  "em-render",
  "em-scene",
  "em-shade",
+ "em-sound",
 ]
 
 [[package]]
@@ -78,5 +79,13 @@ version = "0.1.0"
 dependencies = [
  "em-base",
  "em-field",
+ "em-scene",
+]
+
+[[package]]
+name = "em-sound"
+version = "0.1.0"
+dependencies = [
+ "em-base",
  "em-scene",
 ]

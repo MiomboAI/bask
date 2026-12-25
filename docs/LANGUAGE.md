@@ -38,6 +38,12 @@ colour; a number is stops), `light window left`.
 or exact `from x,y,z to x,y,z`.
 **Look** `moody bright soft punchy faded warm cool mono clean`, `ev -.5`,
 `contrast grain bloom vignette` with a value.
+**Sound** `sound rain 40%`, `sound clink glass 1.2s 3s`, `sound pour 1..3s`:
+`rain sea wind fire stream birds crickets room cafe city clock steps pour
+thunder drip splash clink page cloth bell`; a number is dB, plus `soft loud near
+far left right muffled`. Written inside an object or `def` it comes from there.
+`music [piano strings guitar bass bells] [calm sad hopeful dark warm playful]`,
+optional `tempo 80` and `"Dm9 G13 Cmaj9"`; its beats settle on the cuts.
 **Motion** any value may use `t` (seconds), `ease(1,3)` (0 to 1 between those
 times), `key(0,0, 2,30, 4,10)` (time,value pairs), `osc(hz)`, `wobble(hz)`;
 `2..5` is a random value, fixed per object.

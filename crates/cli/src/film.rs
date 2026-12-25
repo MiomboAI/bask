@@ -3,9 +3,11 @@
 use crate::args::Args;
 use crate::clock::Clock;
 use crate::encode::Encoder;
+use crate::sound;
 use em_lang::{Cache, Error, Film, Stage};
 use em_post::{denoise, develop, meter, Exposure};
 use em_render::{render as trace, Settings, ShotCache};
+use em_sound::Track;
 use std::time::Instant;
 
 pub fn report(file: &str, errors: Vec<Error>) -> String {
@@ -38,6 +40,7 @@ pub fn render(args: &Args) -> Result<(), String> {
     let mut done = 0;
     let mut clock = Clock::default();
     let mut cache = Cache::default();
+    let mut track = Track::default();
     for s in shots {
         let frames = film.frames(s);
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;
@@ -56,9 +59,14 @@ pub fn render(args: &Args) -> Result<(), String> {
                 eprintln!("shot {} frame {f}: {:.2} s/frame", s + 1, start.elapsed().as_secs_f32() / done as f32);
             }
         }
+        track.shot(frames as f32 / film.fps, std::mem::take(&mut stage.sounds));
         cache = std::mem::take(&mut stage.cache);
     }
     enc.finish()?;
+    // A stretch of frames is for looking at; whole shots get their sound.
+    if args.get("frames").is_none() {
+        clock.time("sound", || sound::join(out, track.finish()))?;
+    }
     eprintln!("{out}: {done} frames in {:.1} s; per frame: {}", start.elapsed().as_secs_f32(), clock.summary(done));
     Ok(())
 }

@@ -15,6 +15,7 @@ pub mod lamps;
 pub mod material;
 pub mod place;
 pub mod prims;
+pub mod sound;
 pub mod stage;
 pub mod view;
 

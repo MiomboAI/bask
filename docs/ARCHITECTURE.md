@@ -19,6 +19,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-shade` | surface scattering | scenes, geometry |
 | `em-render` | `render(&Scene, &mut ShotCache, &Settings) -> Frame` | the language |
 | `em-post` | denoise, meter, develop, metrics | the language |
+| `em-sound` | cues -> stereo: voices by physical model, score, rooms, loudness | pictures |
 | `em-lang` | source -> `Film` -> `Stage` -> `Scene`; standard library in `std/*.em` | the renderer |
 | `em-cli` | the `em` command | |
 
@@ -60,6 +61,14 @@ one stage at a time (trace, shade per material, sample lights, shadow rays),
 so every stage is 8-wide. Next-event estimation with multiple importance
 sampling. Clear bodies nest by `rank`. `Frame` carries diffuse and glossy
 light separately, with variance and features, for the filter in `em-post`.
+
+## Sound (`em-sound`)
+
+`sound` and `music` statements become `Cue`s that belong to groups like lights
+do, so a definition carries its own noise and position. `Track` lays the cues
+of all shots on one timeline (a bed shared by two shots runs over the cut),
+`mix` renders every voice, places it in a room and sets the loudness. Voices
+are tuned against field recordings with `examples/texture.rs`.
 
 ## Working on it
 

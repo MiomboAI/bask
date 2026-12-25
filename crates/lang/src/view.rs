@@ -6,7 +6,7 @@ use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::{Builder, Named, Names};
 use crate::error::{err, nearest, Result};
 use em_base::{v3, Aabb, Xf, V3};
-use em_scene::Camera;
+use em_scene::{Camera, Cue};
 use std::collections::HashMap;
 
 /// What the camera statement asks for.
@@ -342,6 +342,19 @@ impl Rig {
     pub fn interest(&self, names: &Names) -> (V3, f32) {
         let r = self.view.subject.iter().map(|s| names[s].bounds.size().len() * 0.5).fold(0.0, f32::max);
         (self.aim, r.max(self.distance * 0.18))
+    }
+
+    /// A sound as heard from the camera's first position.
+    pub fn hear(&self, c: &Cue) -> Cue {
+        let mut c = c.clone();
+        if let Some(p) = c.at {
+            let v = self.at(0.0, V3::ZERO).0.inverse().point(p);
+            // Within reach of the picture's subject a sound is close.
+            let away = (v.len() / self.distance.max(150.0) - 1.0).max(0.0);
+            c.far = c.far.max(1.0 - 1.0 / (1.0 + 0.35 * away));
+            c.pan = (v.x / v.len().max(1.0)).clamp(-1.0, 1.0);
+        }
+        c
     }
 
     /// Movement of the subject since the start, when the camera follows it.

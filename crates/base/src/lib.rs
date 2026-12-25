@@ -7,6 +7,7 @@
 //! - colours are linear with Rec.709 primaries unless a name says otherwise.
 
 pub mod color;
+pub mod fft;
 pub mod hash;
 pub mod img;
 pub mod par;

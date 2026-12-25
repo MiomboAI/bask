@@ -16,6 +16,7 @@ em-shade = { path = "crates/shade" }
 em-render = { path = "crates/render" }
 em-post = { path = "crates/post" }
 em-lang = { path = "crates/lang" }
+em-sound = { path = "crates/sound" }
 
 [profile.release]
 opt-level = 3

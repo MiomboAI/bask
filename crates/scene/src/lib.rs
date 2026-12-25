@@ -8,10 +8,12 @@
 pub mod camera;
 pub mod light;
 pub mod material;
+pub mod sound;
 
 pub use camera::{Camera, Look};
 pub use light::{Env, Haze, Light, LightShape, Sky, Volume};
 pub use material::{Material, Medium, Slot, SLOTS};
+pub use sound::Cue;
 
 use em_base::Xf;
 use em_geo::Shape;
