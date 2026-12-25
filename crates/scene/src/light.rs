@@ -27,6 +27,28 @@ pub struct Light {
     pub emit: V3,
     /// 0 emits like a matte panel; towards 1 the beam narrows (grids, spots).
     pub focus: f32,
+    /// How much darker the edge of its face is than the middle, 0 to 1. A
+    /// lamp behind cloth is brightest where it is nearest.
+    pub fade: f32,
+}
+
+impl Light {
+    /// One that shines evenly.
+    pub fn new(shape: LightShape, emit: V3) -> Light {
+        Light { shape, emit, focus: 0.0, fade: 0.0 }
+    }
+
+    /// Radiance against the mean at a point of its face, given in half-extents
+    /// from the middle.
+    #[inline]
+    pub fn profile(&self, x: f32, y: f32) -> f32 {
+        let r2 = x * x + y * y;
+        match self.shape {
+            LightShape::Rect { .. } => (1.0 - self.fade * 0.5 * r2) / (1.0 - self.fade / 3.0),
+            LightShape::Disc { .. } => (1.0 - self.fade * r2) / (1.0 - self.fade * 0.5),
+            _ => 1.0,
+        }
+    }
 }
 
 /// A sky by day or by night.

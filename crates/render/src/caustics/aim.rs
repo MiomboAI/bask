@@ -203,7 +203,7 @@ mod tests {
             (LightShape::Rect { c: v3(0.0, 40.0, 0.0), u: v3(6.0, 0.0, 0.0), v: v3(0.0, 0.0, 6.0) }, 144.0 / 1600.0),
         ];
         for (shape, solid) in shapes {
-            let l = Light { shape, emit, focus: 0.0 };
+            let l = Light::new(shape, emit);
             let (mut sum, mut area) = (0.0, 0.0);
             let lamps = patches(&l, V3::ZERO, 0.1);
             for lamp in &lamps {

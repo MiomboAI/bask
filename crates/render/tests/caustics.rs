@@ -19,7 +19,7 @@ fn floor(shape: &Mesh, m: &Arc<Material>, (light, body): (&LightShape, &Mesh), c
     let paper = material(&[(Slot::Spec, 0.0), (Slot::Through, 1.0)], |_| {});
     let scene = Scene {
         items: vec![item(shapes::plane(60.0, 60.0), paper, 1), item(shape.clone(), m.clone(), 2), lamp],
-        lights: vec![Light { shape: light.clone(), emit: V3::splat(1000.0), focus: 0.0 }],
+        lights: vec![Light::new(light.clone(), V3::splat(1000.0))],
         camera: Camera {
             xf: [Xf::look_at(v3(0.0, -30.0, 0.0), V3::ZERO, V3::Z); 2],
             fstop: 64.0,

@@ -22,7 +22,7 @@ fn wax(exact: bool, spp: u32) -> Vec<V3> {
     let at = Xf::rotate(V3::Y, 0.7) * Xf::scale(V3::splat(2.0));
     let scene = Scene {
         items: vec![Item { xf: [at; 2], ..item(shapes::rounded_box(v3(2.4, 3.0, 1.6), 0.3, 4), wax, 1) }],
-        lights: [(bulb, 5e3), (sun, 6e2)].map(|(shape, e)| Light { shape, emit: V3::splat(e), focus: 0.0 }).to_vec(),
+        lights: [(bulb, 5e3), (sun, 6e2)].map(|(shape, e)| Light::new(shape, V3::splat(e))).to_vec(),
         camera: Camera { xf: [Xf::look_at(v3(0.0, 0.0, 30.0), V3::ZERO, V3::Y); 2], fstop: 64.0, focus: [30.0; 2], ..Camera::default() },
         ..Scene::default()
     };

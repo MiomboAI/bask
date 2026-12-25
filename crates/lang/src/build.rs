@@ -42,6 +42,8 @@ pub struct Library {
     pub looks: HashMap<String, Rc<Def>>,
     /// Places to be in: definitions written `set`.
     pub sets: HashMap<String, Rc<Def>>,
+    /// What `light` can set up besides objects that shine.
+    pub fixtures: HashMap<String, Rc<Def>>,
 }
 
 /// Results that outlive a frame, keyed by what produced them.
@@ -397,10 +399,13 @@ impl<'a> Builder<'a> {
             let got = self.arguments(head, &want, false, args, names)?;
             return Ok((Rc::new(self.lamp(l, &got, at)?), got.place));
         }
-        let Some(def) = self.lib.defs.get(head).cloned() else {
+        // Fixtures build on one another; elsewhere it takes a `light` statement.
+        let fixture = || self.lib.fixtures.get(head).filter(|_| self.depth > 1);
+        let Some(def) = self.lib.defs.get(head).or_else(fixture).cloned() else {
             let all = self.lib.defs.keys().map(|s| s.as_str()).chain(prims::all().map(|p| p.name));
             let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(ACTS).chain(VISTA).copied()).chain([GROUP]);
             return err(at, match nearest(head, all) {
+                _ if self.lib.fixtures.contains_key(head) => format!("{head} is set up by a light statement: light {head} left"),
                 Some(n) => format!("unknown object '{head}' (did you mean {n}?)"),
                 None => format!("unknown object '{head}'; make it with: def {head}"),
             });
@@ -410,7 +415,7 @@ impl<'a> Builder<'a> {
 
     /// Evaluate a definition. The result depends only on its arguments, the
     /// object's identity and the clock, so clock-free results are reused.
-    fn call(&mut self, def: &Rc<Def>, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
+    pub(crate) fn call(&mut self, def: &Rc<Def>, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
         let mut bound = self.bind(def, args, at, names)?;
         let place = std::mem::take(&mut bound.place);
         // Copies with a parameter `kinds` come in that many kinds. Copies of a
@@ -528,7 +533,7 @@ impl<'a> Builder<'a> {
         let draws = std::mem::replace(&mut self.env.draws, 1000);
         self.depth += 1;
         let level = self.level;
-        if def.scenery {
+        if def.role == Role::Place {
             self.level = self.depth;
         }
         let made = self.speaking_for(def, |b| {

@@ -98,7 +98,7 @@ fn statement(t: &[Token], body: Vec<Stmt>) -> Result<Stmt> {
     };
     c.i = 1;
     let kind = match head.as_str() {
-        "def" | "set" | "mat" | "mod" if t.len() > 1 => {
+        "def" | "set" | "fixture" | "mat" | "mod" if t.len() > 1 => {
             let name = c.name("a name")?;
             let mut params = vec![];
             while let Some(Tok::Name(n)) = c.peek() {
@@ -109,7 +109,12 @@ fn statement(t: &[Token], body: Vec<Stmt>) -> Result<Stmt> {
             }
             let base = if c.eat(":") { c.args()? } else { vec![] };
             c.end()?;
-            let d = Rc::new(Def { name, params, base, body, scenery: head == "set", span });
+            let role = match head.as_str() {
+                "set" => Role::Place,
+                "fixture" => Role::Fixture,
+                _ => Role::Object,
+            };
+            let d = Rc::new(Def { name, params, base, body, role, span });
             match head.as_str() {
                 "mat" => StmtKind::Mat(d),
                 "mod" => StmtKind::Mod(d),

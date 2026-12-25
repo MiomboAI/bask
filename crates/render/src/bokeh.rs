@@ -263,7 +263,7 @@ mod tests {
     /// A camera at the origin focused at 100 cm and one lamp at `c`.
     fn scene(c: V3, r: f32, fstop: f32) -> Scene {
         let camera = Camera { xf: [Xf::ID; 2], fstop, focal: 85.0, ..Camera::default() };
-        let light = Light { shape: LightShape::Sphere { c, r }, emit: V3::ONE, focus: 0.0 };
+        let light = Light::new(LightShape::Sphere { c, r }, V3::ONE);
         let item = Item {
             shape: Arc::new(em_geo::Shape::new(em_geo::shapes::sphere(r, 8))),
             xf: [Xf::translate(c); 2],

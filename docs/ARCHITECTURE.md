@@ -54,7 +54,8 @@ formula), `shape` (fields compiled for shapes, bending, relief, sharing),
 `scenery` builds the set around a shot once and divides it: what is near the
 subject or sharp in the picture stays geometry, the rest becomes a `Backdrop`.
 It is divided object by object; a `def` is one object, a `set` within a set is
-not.
+not. The lights a film sets up (`stage`) stay real; hidden copies in the backdrop
+light the rest of the place.
 `survey` describes a shot in words, `proofread` collects every mistake of a
 film.
 

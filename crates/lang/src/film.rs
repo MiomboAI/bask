@@ -11,6 +11,7 @@ use crate::parse::parse;
 use crate::scenery::{self, Surroundings, Vantage};
 use crate::sims::Physics;
 use crate::sound;
+use crate::stage::{Fit, Subject};
 use crate::survey::{self, Sight};
 use crate::title;
 use crate::view::Rig;
@@ -214,7 +215,8 @@ impl Film {
     fn define(&mut self, s: &Stmt) -> bool {
         match &s.kind {
             StmtKind::Def(d) if is_look(d) => self.lib.looks.insert(d.name.clone(), d.clone()),
-            StmtKind::Def(d) if d.scenery => self.lib.sets.insert(d.name.clone(), d.clone()),
+            StmtKind::Def(d) if d.role == Role::Place => self.lib.sets.insert(d.name.clone(), d.clone()),
+            StmtKind::Def(d) if d.role == Role::Fixture => self.lib.fixtures.insert(d.name.clone(), d.clone()),
             StmtKind::Def(d) => self.lib.defs.insert(d.name.clone(), d.clone()),
             StmtKind::Mat(d) => self.lib.mats.insert(d.name.clone(), d.clone()),
             StmtKind::Mod(d) => self.lib.mods.insert(d.name.clone(), d.clone()),
@@ -223,11 +225,11 @@ impl Film {
         true
     }
 
-    /// Names in the library, for tools: objects, materials, treatments, looks
-    /// and places.
-    pub fn vocabulary(&self) -> [Vec<&str>; 5] {
+    /// Names in the library, for tools: objects, materials, treatments, looks,
+    /// places and fixtures.
+    pub fn vocabulary(&self) -> [Vec<&str>; 6] {
         let l = &self.lib;
-        [&l.defs, &l.mats, &l.mods, &l.looks, &l.sets].map(|m| {
+        [&l.defs, &l.mats, &l.mods, &l.looks, &l.sets, &l.fixtures].map(|m| {
             let mut names: Vec<_> = m.keys().map(|k| k.as_str()).collect();
             names.sort();
             names
@@ -266,7 +268,8 @@ impl Film {
             b.attempt(|b| b.air(&m.air));
             b.attempt(|b| b.wind(&m.air));
             for (c, at) in &m.lights {
-                b.attempt(|b| b.light(c, *at, V3::ZERO, 10.0, None, &m.names));
+                let subject = Subject::new((V3::ZERO, 10.0), None, None);
+                b.attempt(|b| b.light(c, *at, &subject, None, None, &m.names));
             }
             if let Some((c, at)) = &m.place {
                 b.attempt(|b| b.raise(c, *at, &Aabb::EMPTY));
@@ -310,6 +313,15 @@ impl Film {
         }
         let rig = Rig::new(view, aspect, dur, shot as u32, &m.names, &things);
         let (center, reach) = rig.interest(&m.names);
+        let subject = Subject::new((center, reach), set.as_ref().and_then(|s| s.lux), sky.as_ref());
+        let walls = set.as_ref().map(|s| s.walls());
+        let (mut lamps, mut fits) = (Group::default(), vec![]);
+        for (i, (c, at)) in m.lights.iter().enumerate() {
+            b.env.seed = lamp_seed(i);
+            let (g, fit) = b.light(c, *at, &subject, None, walls.as_deref(), &m.names).map_err(|e| vec![e])?;
+            lamps.append(&g, i as u64);
+            fits.push(fit);
+        }
         let camera = timed.then_some((camera, things));
         let mut path = vec![];
         for t in (0..=8).map(|k| dur * k as f32 / 8.0) {
@@ -318,7 +330,7 @@ impl Film {
         }
         let views = path.iter().step_by(4).map(|(t, r)| r.camera(*t, r, *t, [V3::ZERO; 2])).collect();
         let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect);
-        let place = set.map(|set| Vantage { center, reach, views }.divide(set, sky));
+        let place = set.map(|set| Vantage { center, reach, views }.divide(set, sky, &lamps));
         let breeze = place.is_none().then(|| b.wind(&m.air).unwrap_or_default());
         let sea = m.all.vistas.iter().any(|v| matches!(v.wish, Wish::Sea(_)));
         let air = sound::air(breeze.as_ref(), sea);
@@ -326,7 +338,7 @@ impl Film {
         let written = heard.map(|c| rig.hear(c)).collect();
         let titled = !m.titles.is_empty();
         let (first, silent) = (m.names, m.silent);
-        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, physics, place, first, titled })
+        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, physics, place, subject, fits, first, titled })
     }
 }
 
@@ -401,9 +413,17 @@ pub struct Stage<'a> {
     physics: Physics,
     /// The set around the subject; none out of doors.
     place: Option<Surroundings>,
+    /// What the lights are set up around, and how each of them was fitted.
+    subject: Subject,
+    fits: Vec<Fit>,
     /// Every object as it is at the start of the shot.
     first: Names,
     titled: bool,
+}
+
+/// The same light looks the same whenever it is built.
+fn lamp_seed(i: usize) -> u64 {
+    hash::combine64(3, i as u64)
 }
 
 /// Run all statements of a shot at scene time `t`.
@@ -483,12 +503,10 @@ impl Stage<'_> {
         });
         grown.unwrap_or_else(|e| b.errors.push(e));
         let rig = rehung(&mut b, &self.rig, &self.camera, &self.first).map_err(|e| vec![e])?;
-        let (aim, reach) = self.rig.interest(&m.names);
-        let lux = self.place.as_ref().and_then(|p| p.lux);
         for (i, (c, at)) in m.lights.iter().enumerate() {
-            b.env.seed = hash::combine64(3, i as u64);
-            match b.light(c, *at, aim, reach, lux, &m.names) {
-                Ok(g) => m.all.append(&g, 0x6c69 + i as u64),
+            b.env.seed = lamp_seed(i);
+            match b.light(c, *at, &self.subject, self.fits.get(i).copied(), None, &m.names) {
+                Ok((g, _)) => m.all.append(&g, 0x6c69 + i as u64),
                 Err(e) => b.errors.push(e),
             }
         }

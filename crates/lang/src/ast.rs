@@ -83,6 +83,17 @@ pub struct Cmd {
     pub bind: Option<String>,
 }
 
+/// What a definition other than `mat` and `mod` makes.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// `def`
+    Object,
+    /// `set`: a place around the subject.
+    Place,
+    /// `fixture`: something for a `light` statement to set up.
+    Fixture,
+}
+
 #[derive(Clone, Debug)]
 pub struct Def {
     pub name: String,
@@ -90,8 +101,7 @@ pub struct Def {
     /// After the colon: the default material of a `def`, the parent of a `mat`.
     pub base: Vec<Arg>,
     pub body: Vec<Stmt>,
-    /// Written `set`: a place around the subject rather than an object.
-    pub scenery: bool,
+    pub role: Role,
     pub span: Span,
 }
 

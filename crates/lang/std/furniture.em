@@ -53,9 +53,8 @@ def holedwall w=400 h=260 hw=110 hh=150 x=0 sill=86 d=16 : paint color=#d8d2c6
     box hw,sill,d round 0 at x,0,-d/2
   box hw,h-sill-hh,d round 0 at x,sill+hh,-d/2
 
-// Window frame with glazing bars, seen from inside; the light comes through
-// an opening in its plane.
-def casement w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
+// Window frame with glazing bars and a sill, seen from inside.
+def glazing w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
   for i 2
     box 6,h,8 round .5 at (i-.5)*(w-6),0,0
     box w,6,8 round .5 at 0,i*(h-6),0
@@ -64,15 +63,14 @@ def casement w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
   for i rows-1
     box w,2.6,4 round .3 at 0,(i+1)*h/rows-1.3,0
   box w+16,3.5,20 round .8 at 0,-3.5,8
+
+// The same in the wall of a set, where it lets the outside in.
+def casement w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
+  glazing w=w h=h cols=cols rows=rows
   opening w,h at 0,0,-3
 
 def drape w=50 h=190 fold=1 : sheer
   height w,h (sin(p.x*.62+sin(p.z*.02+2)*.8)*2.2+sin(p.x*1.31+1)*1.1)*fold res 1.6 tilt 90,0 at 0,h/2,0
-
-def picture w=60 h=45 color=#7d8a86 : walnut
-  box w,h,2.4 round .3
-  box w-7,h-7,.4 round 0 paper color=#e4dfd3 at 0,3.5,1.1
-  box w-22,h-20,.4 round 0 paint color=color at 0,10,1.3
 
 // --- Seats
 

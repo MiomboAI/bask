@@ -2,6 +2,7 @@
 
 use em_base::{par, Aabb};
 use em_lang::{Cache, Film};
+use em_scene::{Light, LightShape};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -32,6 +33,25 @@ fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
         // A flame hangs above its wick.
         let stands = b.lo.y.abs() < 0.05 * size || !scene.volumes.is_empty();
         (!stands || triangles > 400_000).then(|| format!("{}: from y {} up, {triangles} triangles", names[i], b.lo.y))
+    });
+    let faults: Vec<String> = faults.into_iter().flatten().collect();
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+#[test]
+fn every_fixture_shines_from_where_it_is_asked_to_stand() {
+    let library = Film::compile("").unwrap();
+    let [.., names] = library.vocabulary();
+    let faults = par::map(names.len(), |i| {
+        let film = Film::compile(&format!("ball 3\nlight {} left\nvoid", names[i])).unwrap();
+        let scene = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
+        let triangles: usize = scene.items.iter().map(|i| i.shape.mesh.tri.len()).sum();
+        let left = |l: &Light| match l.shape {
+            LightShape::Rect { c, .. } | LightShape::Disc { c, .. } | LightShape::Sphere { c, .. } => c.x < 0.0,
+            _ => false,
+        };
+        let good = !scene.lights.is_empty() && scene.lights.iter().all(left) && triangles < 700_000;
+        (!good).then(|| format!("{}: {} lights, {triangles} triangles", names[i], scene.lights.len()))
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();
     assert!(faults.is_empty(), "{faults:#?}");

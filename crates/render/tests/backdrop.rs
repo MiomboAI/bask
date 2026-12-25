@@ -37,7 +37,7 @@ fn room(env: Env) -> Scene {
             wall(10.0, 120.0, 140.0, v3(-205.0, 20.0, -130.0)),
             wall(10.0, 120.0, 140.0, v3(-205.0, 20.0, 130.0)),
         ],
-        lights: vec![Light { shape: window, emit: V3::ONE, focus: 0.0 }],
+        lights: vec![Light::new(window, V3::ONE)],
         env,
         ..Scene::default()
     }

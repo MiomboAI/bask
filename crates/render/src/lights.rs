@@ -59,7 +59,7 @@ impl Lights {
         let mut list = lights.to_vec();
         if let Some((dir, lux)) = outside.sun {
             let r = lux / (PI * SUN_ANGLE.sin().powi(2));
-            list.push(Light { shape: LightShape::Sun { dir, angle: SUN_ANGLE }, emit: r, focus: 0.0 });
+            list.push(Light::new(LightShape::Sun { dir, angle: SUN_ANGLE }, r));
         }
         let sky = outside.sky.clone().map(|s| (s, outside.drift));
         let sun = list.iter().position(|l| matches!(l.shape, LightShape::Sun { .. })).map(|i| i as u32);
@@ -200,14 +200,16 @@ impl Lights {
                 let n = eu.cross(ev);
                 let q = c + eu * (2.0 * u - 1.0) + ev * (2.0 * v - 1.0);
                 let (d, r, cos, k) = to(q, n.norm(), 4.0 * n.len());
-                (cos > 1e-4).then(|| (d, r, l.emit * beam(l.focus, cos), k / cos))
+                let shine = l.profile(2.0 * u - 1.0, 2.0 * v - 1.0);
+                (cos > 1e-4).then(|| (d, r, l.emit * (shine * beam(l.focus, cos)), k / cos))
             }
             LightShape::Disc { c, n, r: rad } => {
                 let (a, b) = n.basis();
                 let (s, t) = (TAU * v).sin_cos();
                 let q = c + (a * t + b * s) * (rad * u.sqrt());
                 let (d, r, cos, k) = to(q, n, PI * rad * rad);
-                (cos > 1e-4).then(|| (d, r, l.emit * beam(l.focus, cos), k / cos))
+                let shine = l.profile(u.sqrt(), 0.0);
+                (cos > 1e-4).then(|| (d, r, l.emit * (shine * beam(l.focus, cos)), k / cos))
             }
             LightShape::Sphere { c, r } => {
                 let w = c - p;
@@ -232,9 +234,12 @@ impl Lights {
     /// Radiance and sampling density when a ray from `p` lands on light `i`.
     pub fn hit(&self, i: u32, p: V3, d: V3, t: f32) -> (V3, f32) {
         let l = &self.list[i as usize];
-        let (cos, area) = match l.shape {
-            LightShape::Rect { u, v, .. } => (-d.dot(u.cross(v).norm()), 4.0 * u.cross(v).len()),
-            LightShape::Disc { n, r, .. } => (-d.dot(n), PI * r * r),
+        let (cos, area, shine) = match l.shape {
+            LightShape::Rect { c, u, v } => {
+                let w = p + d * t - c;
+                (-d.dot(u.cross(v).norm()), 4.0 * u.cross(v).len(), l.profile(w.dot(u) / u.len2(), w.dot(v) / v.len2()))
+            }
+            LightShape::Disc { c, n, r } => (-d.dot(n), PI * r * r, l.profile((p + d * t - c).len() / r, 0.0)),
             LightShape::Sphere { c, r } => {
                 let d2 = (c - p).len2();
                 let cos_max = (1.0 - r * r / d2.max(r * r)).max(0.0).sqrt();
@@ -246,7 +251,7 @@ impl Lights {
         if cos <= 1e-4 {
             return (V3::ZERO, 0.0);
         }
-        (l.emit * beam(l.focus, cos), t * t / (area * cos) * self.weight(l, p) / self.total(p).max(1e-20))
+        (l.emit * (shine * beam(l.focus, cos)), t * t / (area * cos) * self.weight(l, p) / self.total(p).max(1e-20))
     }
 
     /// How far the air of the scene goes along a ray that leaves it: to the
@@ -308,7 +313,7 @@ mod tests {
             LightShape::Sphere { c: v3(-40.0, 60.0, 10.0), r: 9.0 },
         ];
         let list: Vec<Light> =
-            shapes.into_iter().map(|shape| Light { shape, emit: V3::splat(1000.0), focus: 0.0 }).collect();
+            shapes.into_iter().map(|shape| Light::new(shape, V3::splat(1000.0))).collect();
         let l = Lights::new(&list, &Outside::default(), None);
         let p = v3(5.0, 0.0, -3.0);
         let mut r = Rng::new(1);

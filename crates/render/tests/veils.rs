@@ -27,7 +27,7 @@ fn floor(veils: &[Arc<Material>], haze: Option<Haze>) -> f32 {
     let eye = Xf::look_at(v3(0.0, 50.0, 0.0), V3::ZERO, V3::Z);
     let scene = Scene {
         items,
-        lights: vec![Light { shape, emit: V3::splat(1000.0), focus: 0.0 }],
+        lights: vec![Light::new(shape, V3::splat(1000.0))],
         camera: Camera { xf: [eye; 2], fstop: 64.0, focus: [50.0; 2], ..Camera::default() },
         haze,
         ..Scene::default()

@@ -23,10 +23,11 @@ pub struct Lamp {
 pub const LAMPS: &[Lamp] = &[
     // A glowing ball: `bulb .6 lumens 400 kelvin 2400`.
     Lamp { name: "bulb", params: &[("radius", D::Num(1.0)), ("lumens", D::Num(800.0)), ("kelvin", D::Num(2700.0))] },
-    // A glowing rectangle standing in the xy plane, facing +z.
+    // A glowing rectangle, or a disc if `round`, standing in the xy plane and
+    // facing +z. `fade` darkens its edge, `focus` narrows its beam.
     Lamp {
         name: "panel",
-        params: &[("size", D::Req), ("nits", D::Num(5000.0)), ("kelvin", D::Num(5600.0)), ("focus", D::Num(0.0)), ("hidden", D::Off)],
+        params: &[("size", D::Req), ("nits", D::Num(5000.0)), ("kelvin", D::Num(5600.0)), ("focus", D::Num(0.0)), ("fade", D::Num(0.0)), ("round", D::Off), ("hidden", D::Off)],
     },
     // An opening that lets the sky into a room, facing +z.
     Lamp { name: "opening", params: &[("size", D::Req)] },
@@ -75,7 +76,7 @@ impl Builder<'_> {
                     m.transform(&Xf::translate(v3(0.0, r, 0.0)));
                     Ok(m)
                 };
-                self.emitter(hash::combine64(1, r.to_bits() as u64), mesh, Light { shape, emit, focus: 0.0 }, false, at)
+                self.emitter(hash::combine64(1, r.to_bits() as u64), mesh, Light::new(shape, emit), false, at)
             }
             "panel" | "opening" => {
                 let s = size()?;
@@ -83,18 +84,21 @@ impl Builder<'_> {
                 let c = v3(0.0, h * 0.5, 0.0);
                 let (u, v) = (v3(w * 0.5, 0.0, 0.0), v3(0.0, h * 0.5, 0.0));
                 if l.name == "opening" {
-                    let light = Light { shape: LightShape::Portal { c, u, v }, emit: V3::ZERO, focus: 0.0 };
+                    let light = Light::new(LightShape::Portal { c, u, v }, V3::ZERO);
                     return Ok(Group { lights: vec![light], ..Group::default() });
                 }
                 let emit = light(num("kelvin")) * num("nits");
+                let round = num("round") > 0.0;
+                let r = w.min(h) * 0.5;
                 let mesh = move || {
-                    let mut m = shapes::plane(w, h);
+                    let mut m = if round { shapes::lathe(&[(r, 0.0), (0.0, 0.0)], 64) } else { shapes::plane(w, h) };
                     m.transform(&(Xf::translate(c) * Xf::rotate(V3::X, PI * 0.5)));
                     Ok(m)
                 };
-                let key = hash::combine64(hash::combine64(2, w.to_bits() as u64), h.to_bits() as u64);
-                let shape = LightShape::Rect { c, u, v };
-                self.emitter(key, mesh, Light { shape, emit, focus: num("focus") }, num("hidden") > 0.0, at)
+                let key = [w.to_bits(), h.to_bits(), round as u32].iter().fold(2, |k, b| hash::combine64(k, *b as u64));
+                let shape = if round { LightShape::Disc { c, n: V3::Z, r } } else { LightShape::Rect { c, u, v } };
+                let light = Light { focus: num("focus"), fade: num("fade"), ..Light::new(shape, emit) };
+                self.emitter(key, mesh, light, num("hidden") > 0.0, at)
             }
             _ => {
                 let s = size()?;

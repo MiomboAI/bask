@@ -24,7 +24,7 @@ set parlour lux=400
   tablelamp at -86,34,-316
   bookrow 9 at -40,34,-314
   shelfthings 3 at 14,34,-316
-  picture 90 64 color=#8a6f55 at -30,112,-338
+  picture 90 64 at -30,112,-338
   potplant at -132,0,-262
   fairylights 5 w=60 sag=16 rise=34 turn 60 at -124,13,-240
   fairylights 8 w=190 sag=18 rise=14 turn 164 at 36,9,-280
@@ -35,7 +35,7 @@ set parlour lux=400
   // Behind the camera, for whatever mirrors it.
   floorlamp at 236,0,150
   shelves 120 210 turn -90 at 276,0,230
-  picture 50 70 color=#6f7f8c turn 180 at -90,110,373
+  picture 50 70 turn 180 at -90,110,373
 
 // Where a film is that names no place and no light. The big window, slightly
 // behind the table, faces away from the sun; the door to a bright balcony

@@ -12,6 +12,7 @@ use crate::group::{Group, Piece, Solid};
 use em_base::{v3, Aabb, Xf, V3};
 use em_scene::{Backdrop, Camera, Env, Haze, LightShape, Scene};
 use std::f32::consts::PI;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Where a film takes place that names no place: a room by the window, and,
@@ -37,7 +38,16 @@ pub(crate) struct Set {
     stand: Group,
     outside: Option<Env>,
     haze: Option<Haze>,
-    lux: Option<f32>,
+    pub lux: Option<f32>,
+}
+
+impl Set {
+    /// The large things in it, which no light can stand behind.
+    pub fn walls(&self) -> Rc<Solid> {
+        let large = self.group.pieces.iter().filter(|p| bounds(p).size().max_comp() > 200.0);
+        let pieces = large.map(|p| Piece { light: None, ..p.clone() }).collect();
+        Solid::new(Group { pieces, ..Group::default() })
+    }
 }
 
 /// A set divided for one shot.
@@ -46,8 +56,6 @@ pub(crate) struct Surroundings {
     pub near: Group,
     pub env: Env,
     pub haze: Option<Haze>,
-    /// Illuminance that the set's own light gives the subject.
-    pub lux: Option<f32>,
 }
 
 /// The place that suits a film which names none. Out of doors, and around
@@ -113,11 +121,12 @@ pub(crate) struct Vantage {
 }
 
 impl Vantage {
-    /// Divide a set. `sky` is the film's own idea of what is outside.
-    pub fn divide(&self, set: Set, sky: Option<Env>) -> Surroundings {
+    /// Divide a set. `sky` is the film's own idea of what is outside, `lamps`
+    /// are the lights it has set up.
+    pub fn divide(&self, set: Set, sky: Option<Env>, lamps: &Group) -> Surroundings {
         // Nothing at all outside is an even, dim, warm glow.
         let env = sky.or(set.outside).unwrap_or(Env::Uniform(v3(1.12, 0.98, 0.82) * 22.0));
-        let (haze, lux) = (set.haze, set.lux);
+        let haze = set.haze;
         let (mut near, mut far) = set.group.split(|p| !self.is_far(&bounds(p)));
         near.append(&set.stand, 0x7374_616e_64);
         for p in &mut near.pieces {
@@ -125,12 +134,16 @@ impl Vantage {
         }
         if far.pieces.is_empty() {
             near.append(&far, 0);
-            return Surroundings { near, env, haze, lux };
+            return Surroundings { near, env, haze };
         }
         self.lend_lamps(&mut far, &mut near);
+        // The film's own lights stand near and yet light the whole place.
+        let mut unseen = lamps.clone();
+        unseen.pieces.iter_mut().for_each(|p| p.off_camera = true);
+        far.append(&unseen, 0x6c61_6d70);
         let scene = far.into_scene(Scene { env, ..Scene::default() });
         let env = Env::Backdrop(Arc::new(Backdrop { scene, center: self.center, width: DETAIL }));
-        Surroundings { near, env, haze, lux }
+        Surroundings { near, env, haze }
     }
 
     /// Small enough in angle, and blurred enough, for a panorama.

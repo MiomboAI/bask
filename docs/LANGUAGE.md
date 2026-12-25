@@ -64,9 +64,12 @@ around). Small
 things stand on the set's table unless you bring one.
 **Light** `sun 17:30`, `sun golden|sunset|dusk|low|high back left`, `sun up 35
 around -110`, `moon low`, `sky clear|partly|cumulus|broken|cirrus|overcast
-hazy|night`, `haze 80m`; `light window left`, `light left high soft warm -1`
-(words for side, height, size, colour; a number is stops), or exactly `light
-at x,y,z on mug`.
+hazy|night`, `haze 80m`; `light left high soft warm -1` (words for side, height,
+size, colour; a number is stops), `light at x,y,z on mug`. A fixture has a shape
+to be mirrored: `light window left`, `softbox strip dish lantern desklamp candles
+garland chandelier neon tv fireplace streetlamp headlights`, or any object that
+shines (`light candle right`). Lights stay where the shot begins and light the
+place as well.
 **Camera** on the `shot` line, or a `camera` line in its block: lens and stop;
 `on X..`, or `on watch.balance` for a part named inside a `def` of your own;
 `macro close medium wide far` or `fill 70%` of the picture's height;
@@ -112,7 +115,9 @@ the same name: `ball r ripe ripe`.
 `set yard lux=900` in place of `def` makes a place: it stands around an empty
 middle, `stand = table oak` in it carries small subjects, its own `sun`, `sky`
 and `haze` are what is outside, and `lux` is the light it gives the subject. It may name another place to
-build on.
+build on. `fixture ring` makes one for `light ring left`: modelled behind a subject
+at the origin, facing it, at its natural distance; with a setting `up=30` it
+hangs that high above the subject.
 Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2 hole r`, `disc r`,
 `sheet w,d`, `lathe r,y ..`, `extrude x,z .. height h hole r`, `tube
 x,y,z[,r] .. radius r flat 1`, `band x,y .. width w thick t` (a strip: folded
