@@ -24,15 +24,21 @@ pub struct Breeze {
     now: V3,
     /// How far the air has come since the beginning.
     gone: V3,
+    /// Air that has to move along with a cloth, g/cm^2.
+    pub load: f32,
 }
 
 impl Breeze {
-    pub fn new(flow: Flow, unrest: f32) -> Breeze {
-        Breeze { now: flow(0.0), flow, unrest, gone: V3::ZERO }
+    /// `waves` is how long those are in cm that it makes in a cloth. On both
+    /// sides the air gives way as deep as they are long over two pi. Without
+    /// that weight a light cloth would flap like a much smaller one.
+    pub fn new(flow: Flow, unrest: f32, waves: f32) -> Breeze {
+        Breeze { now: flow(0.0), flow, unrest, gone: V3::ZERO, load: DENSITY * waves / PI }
     }
 
+    /// Still air, for a cloth that comes to rest: only its wrinkles move any.
     pub fn still() -> Breeze {
-        Breeze::new(Box::new(|_| V3::ZERO), 0.0)
+        Breeze::new(Box::new(|_| V3::ZERO), 0.0, 8.0)
     }
 
     /// Go on by a tick, to `time`.
@@ -86,7 +92,7 @@ mod tests {
 
     #[test]
     fn eddies_come_along_with_the_flow() {
-        let mut b = Breeze::new(Box::new(|_| v3(120.0, 0.0, 0.0)), 0.3);
+        let mut b = Breeze::new(Box::new(|_| v3(120.0, 0.0, 0.0)), 0.3, 50.0);
         let at = |b: &Breeze, x: f32| b.at(V3x8::splat(v3(x, 40.0, 5.0))).lane(0);
         let before = at(&b, 10.0);
         (0..30).for_each(|k| b.tick(k as f32 / RATE));

@@ -38,6 +38,8 @@ const UNDER_WAY: f32 = 4.0;
 const DRAUGHT: f32 = 0.5;
 /// How uneven the air moves in a room and in the open.
 const UNREST: [f32; 2] = [0.5, 0.3];
+/// Longest waves in cm that run through a cloth, however large it is.
+const LONGEST: f32 = 80.0;
 
 /// A cloth to be hung, its lower edge at y = 0, and as it looks before.
 pub struct Hung {
@@ -58,13 +60,15 @@ pub struct Air {
 }
 
 impl Air {
-    /// What blows at `p`. In a room where nobody spoke of wind there is a
-    /// draught from behind whatever hangs there, which faces `front`.
-    fn around(&self, p: V3, front: V3, begin: f32) -> Breeze {
+    /// What blows on `sheet` at `p`. In a room where nobody spoke of wind there
+    /// is a draught from behind whatever hangs there, which faces `front`.
+    fn around(&self, sheet: &Sheet, p: V3, front: V3, begin: f32) -> Breeze {
         let draught = self.indoors && self.wind.speed.is_none();
         let wind = if draught { Wind { dir: front, speed: Some(DRAUGHT) } } else { self.wind };
         let unrest = UNREST[!self.indoors as usize];
-        Breeze::new(Box::new(move |t| wind.dir * (wind.gust(p, begin + t) * 100.0)), unrest)
+        let [across, down] = sheet.size();
+        let waves = across.min(down).min(LONGEST);
+        Breeze::new(Box::new(move |t| wind.dir * (wind.gust(p, begin + t) * 100.0)), unrest, waves)
     }
 }
 
@@ -112,7 +116,7 @@ impl Hanging {
             let ground = (!self.near.is_empty()).then(|| ground(&self.near, self.room, self.sheet.h));
             let (sheet, air, front) = (self.sheet.clone(), self.air, self.front);
             let middle = self.room.center();
-            RefCell::new(Bake::brief(KEPT, move || Cloth::new(sheet.clone(), ground.clone(), air.around(middle, front, -UNDER_WAY))))
+            RefCell::new(Bake::brief(KEPT, move || Cloth::new(sheet.clone(), ground.clone(), air.around(&sheet, middle, front, -UNDER_WAY))))
         });
         let mut bake = bake.borrow_mut();
         let mut pose = |t: f32| {

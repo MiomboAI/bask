@@ -74,6 +74,11 @@ impl Sheet {
         Sheet { fabric, n, h, start, heavy: vec![1.0; count], relief: vec![0.0; count] }
     }
 
+    /// Width and depth in cm when it lies flat.
+    pub fn size(&self) -> [f32; 2] {
+        self.n.map(|n| (n - 1) as f32 * self.h)
+    }
+
     /// All that decides what becomes of it.
     pub fn numbers(&self) -> impl Iterator<Item = f32> + '_ {
         let places = self.start.iter().flat_map(|p| [p.x, p.y, p.z]);
@@ -84,7 +89,7 @@ impl Sheet {
     /// put away, in halves and those in halves again, and those of being
     /// handled, more or less `rumpled`.
     pub fn crease(&mut self, rumpled: f32, seed: f32) {
-        let size = self.n.map(|n| (n - 1) as f32 * self.h);
+        let size = self.size();
         let folds = |along: f32, long: f32| -> f32 {
             let reach = (0.12 * long).min(6.0);
             // Every other one points up.
@@ -108,7 +113,7 @@ impl Sheet {
     /// Let a flat sheet hang in slight waves between the hands, more or less
     /// `loose`: `draw` gives numbers from 0 to 1.
     pub fn wave(&mut self, loose: f32, mut draw: impl FnMut() -> f32) {
-        let size = self.n.map(|n| (n - 1) as f32 * self.h);
+        let size = self.size();
         let long = 0.5 * size[0].min(size[1]).min(60.0);
         let waves: [(V3, f32, f32); WAVES] = std::array::from_fn(|_| {
             let (way, length) = (draw() * TAU, long * (0.15 + 0.85 * draw()));

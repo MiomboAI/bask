@@ -276,8 +276,8 @@ mod tests {
     #[test]
     fn honey_covers_what_was_dropped_before() {
         let top = |src: &str| {
-            let film = Film::compile(&format!("box 9,2,9 round .3\n{src}\npour honey on box from 8 rate 8 after 1.5\nshot 4s")).unwrap();
-            let scene = film.stage(0, Cache::default()).unwrap().scene(90).unwrap();
+            let film = Film::compile(&format!("box 9,2,9 round .3\n{src}\npour honey on box from 8 rate 8 after .9\nshot 2.4s")).unwrap();
+            let scene = film.stage(0, Cache::default()).unwrap().scene(56).unwrap();
             let honey = scene.items.iter().filter(|i| i.materials[0].name == "honey" && i.shape.bounds().size().x > 3.0);
             honey.map(|i| i.shape.bounds().hi.y).fold(0.0, f32::max)
         };

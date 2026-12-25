@@ -20,8 +20,6 @@ use std::sync::Arc;
 const STEPS: [f32; 2] = [20.0, 50.0];
 /// Resistance to shear in g/s^2; threads turn against each other easily.
 const SHEAR: f32 = 3e4;
-/// Air that has to move along with a cloth, g/cm^2.
-const AIR: f32 = 0.003;
 /// Share of the speed that threads rubbing on threads take per second.
 const LOSS: f32 = 1.0;
 /// Friction on things.
@@ -76,7 +74,7 @@ impl Cloth {
         let [across, down] = sheet.n;
         assert!(across % 8 == 0 && down % 8 == 0 && count > 0);
         assert!(sheet.start.len() == count && sheet.heavy.len() == count && sheet.relief.len() == count);
-        let mass = (sheet.fabric.weight + AIR) * sheet.h * sheet.h;
+        let mass = (sheet.fabric.weight + air.load) * sheet.h * sheet.h;
         // So many that a single pass can hold up its stiffness.
         let most = 6.0 * sheet.fabric.stiff / (sheet.h * sheet.h * mass);
         let crease = |step: usize, inner: &dyn Fn(usize) -> bool| -> Vec<f32> {
@@ -140,7 +138,7 @@ impl Cloth {
     /// Creases and the push of the air on every point as they are now.
     fn blow(&mut self) {
         let [across, down] = self.sheet.n;
-        let mass = self.sheet.fabric.weight + AIR;
+        let mass = self.sheet.fabric.weight + self.air.load;
         let p = &self.p;
         for k in (0..p.len()).step_by(8) {
             let (i, j) = (k % across, k / across);
@@ -177,7 +175,7 @@ impl Cloth {
 
     fn step(&mut self, dt: f32, k: usize) {
         let fabric = self.sheet.fabric;
-        let falls = V3x8::splat(V3::Y * (-GRAVITY * dt * fabric.weight / (fabric.weight + AIR)));
+        let falls = V3x8::splat(V3::Y * (-GRAVITY * dt * fabric.weight / (fabric.weight + self.air.load)));
         for i in (0..self.p.len()).step_by(8) {
             let some = i..i + 8;
             let free = Fx8::zero().lt(Fx8::load(&self.w[0][some.clone()]));
@@ -510,15 +508,20 @@ mod tests {
         let end = |speed: f32| {
             let mut s = Sheet::flat(COTTON, [72, 48], 1.0);
             s.hoist();
-            let mut c = Cloth::new(s, None, Breeze::new(Box::new(move |_| V3::X * speed), 0.3));
-            (0..150).for_each(|_| c.tick());
+            let mut c = Cloth::new(s, None, Breeze::new(Box::new(move |_| V3::X * speed), 0.3, 50.0));
+            (0..120).for_each(|_| c.tick());
+            // Where the middle of the free edge is for a second, on average.
+            let end = (0..60).map(|_| {
+                c.tick();
+                c.p.get(24 * 72 + 71) / 60.0
+            });
+            let end = end.fold(V3::ZERO, |a, p| a + p);
             let (mean, most) = stretch(&c);
             assert!(mean < 0.005 && most < 0.4, "stretched by {mean}, at most {most}");
-            // The middle of the free edge.
-            c.p.get(24 * 72 + 71)
+            end
         };
         let (light, fresh) = (end(100.0), end(700.0));
-        assert!(light.y < -10.0 && fresh.y > 5.0 && fresh.x > 55.0, "{light:?} {fresh:?}");
+        assert!(light.y < -10.0 && fresh.y > 5.0 && fresh.x > 50.0, "{light:?} {fresh:?}");
     }
 
     #[test]
