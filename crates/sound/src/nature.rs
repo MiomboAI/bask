@@ -9,10 +9,15 @@ fn nearness(u: f32) -> f32 {
     (0.03 / (1.0 - u).max(1e-4).sqrt()).min(1.0)
 }
 
-/// Seconds for a bubble of pitch `hz` to fade (thermal, viscous and radiation
-/// losses together), after Leighton.
-fn bubble_life(hz: f32) -> f32 {
-    6.9 / (std::f32::consts::PI * hz * (0.014 + 1.1e-5 * hz))
+/// Seconds for a bubble of pitch `hz` to fade: heat lost to the water and
+/// sound radiated, after Moss and others 2010.
+pub(crate) fn bubble_life(hz: f32) -> f32 {
+    2.199 / (hz * ((2.25e-7 * hz).sqrt() + 0.0139))
+}
+
+/// How fast its pitch climbs as it nears the surface, per second.
+pub(crate) fn bubble_rise(life: f32) -> f32 {
+    0.69 / life
 }
 
 /// Bubbles closing in water: the sound of every small splash. Radii follow a
@@ -25,11 +30,11 @@ pub(crate) fn bubbles(out: &mut Stereo, seed: u32, rate: impl Fn(f32) -> f32, [s
         let u = rng.f();
         let e = 1.0 - slope;
         let mm = (small.powf(e) + (large.powf(e) - small.powf(e)) * u).powf(1.0 / e);
-        let hz = 3260.0 / mm;
+        let hz = 3280.0 / mm;
         let life = bubble_life(hz).min(0.35);
         let len = samples(life * 1.1).min(one.len());
         one[..len].fill(0.0);
-        ring(&mut one[..len], hz, life, (mm / large).powf(0.8) * rng.range(0.15, 1.0).powi(2), rng.range(0.0, 0.1) / life);
+        ring(&mut one[..len], hz, life, (mm / large).powf(0.8) * rng.range(0.15, 1.0).powi(2), rng.range(0.3, 1.7) * bubble_rise(life));
         out.add(at, &one[..len], 1.0, rng.range(-width, width));
     }
 }
@@ -67,7 +72,8 @@ pub fn rain(n: usize, force: f32, seed: u32) -> Stereo {
         burst(&mut one, combine(seed, i as u32), hz, rng.range(0.5, 1.2), rng.range(0.004, 0.018), a);
         if rng.f() < 0.15 {
             let hz = rng.range(700.0, 3000.0);
-            ring(&mut one[samples(0.004)..], hz, bubble_life(hz).min(0.06), a * 0.25, 2.5);
+            let life = bubble_life(hz);
+            ring(&mut one[samples(0.004)..], hz, life, a * 0.25, bubble_rise(life));
         }
         near.add(at, &one, 1.0, rng.range(-0.9, 0.9));
     }
@@ -84,7 +90,7 @@ pub fn sea(n: usize, force: f32, seed: u32) -> Stereo {
         let mut t = -9.0 * rng.f();
         let mut k = 0;
         while t < end {
-            let (rise, fall) = (rng.range(2.0, 3.6), rng.range(4.0, 7.0));
+            let (rise, fall) = (rng.range(0.7, 1.7), rng.range(2.4, 4.4));
             let size = (0.45 + 0.55 * rng.f()) * (0.5 + 0.5 * force);
             breaker(&mut out, combine(seed, train * 4096 + k), t, rise, fall, size, rng.range(-0.8, 0.8));
             t += rng.range(6.5, 11.0);
@@ -107,7 +113,9 @@ pub fn sea(n: usize, force: f32, seed: u32) -> Stereo {
 
 /// One wave: it steepens, falls over along the beach, and hisses out.
 fn breaker(out: &mut Stereo, seed: u32, start: f32, rise: f32, fall: f32, size: f32, pan: f32) {
-    let total = samples(rise + fall);
+    // The hiss of the water running back outlasts the roar.
+    let back = 1.7 * fall;
+    let total = samples(rise + back);
     let skip = samples(-start);
     if skip >= total {
         return;
@@ -126,7 +134,7 @@ fn breaker(out: &mut Stereo, seed: u32, start: f32, rise: f32, fall: f32, size: 
                 let u = t - rise;
                 env = if u < 0.0 { (1.0 + u / rise).max(0.0).powi(3) } else { (-u / fall * 3.6).exp() };
                 let late = ((t - rise + 0.4) / 1.4).clamp(0.0, 1.0);
-                foam = late * late * (3.0 - 2.0 * late) * (-(t - rise).max(0.0) / fall * 2.6).exp();
+                foam = late * late * (3.0 - 2.0 * late) * (-(t - rise).max(0.0) / back * 3.6).exp();
                 roar.tune(180.0 + 3800.0 * env.powf(1.3) * size, 0.55);
             }
             let x = noise.next();

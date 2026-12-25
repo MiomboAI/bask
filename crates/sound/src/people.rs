@@ -6,18 +6,19 @@ use em_base::hash::{combine, Rng};
 use em_base::par;
 use em_scene::sound::Stuff;
 
-/// A quiet room is never silent: air, distant traffic, a refrigerator.
+/// A quiet room is never silent: air, distant traffic, a refrigerator. The
+/// spectrum follows the noise criterion curve of a quiet home, NC-25.
 pub fn room(n: usize, _: f32, seed: u32) -> Stereo {
     let mut out = Stereo::silent(n);
     for (k, side) in out.sides().into_iter().enumerate() {
         let mut noise = Noise::new(combine(seed, k as u32));
-        let (mut low, mut mid, mut hp) = (OnePole::new(170.0), OnePole::new(1400.0), Svf::new(38.0, 0.7));
+        let (mut rumble, mut air, mut hp) = (Svf::new(50.0, 0.7), OnePole::new(100.0), Svf::new(28.0, 0.7));
         for o in side.iter_mut() {
             let x = noise.next();
-            *o = hp.high(low.low(x) + 0.05 * mid.low(x));
+            *o = hp.high(1.6 * rumble.low(x) + 0.15 * air.low(x));
         }
     }
-    let mut out = out.level(-48.0);
+    let mut out = out.level(-42.0);
     // Mains hum of some appliance, slightly uneven.
     let mut hum = vec![0.0; n];
     for (hz, a) in [(100.0, 1.0), (200.0, 0.4), (300.0, 0.18), (50.0, 0.5)] {

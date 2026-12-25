@@ -2,7 +2,7 @@
 //! their own set of modes; liquids sound through the bubbles they trap.
 
 use crate::dsp::*;
-use crate::nature::bubbles;
+use crate::nature::{bubble_life, bubble_rise, bubbles};
 use em_base::hash::{combine, Rng};
 use em_scene::sound::Stuff;
 
@@ -73,7 +73,7 @@ pub fn clink(stuff: Stuff, force: f32, seed: u32) -> Vec<f32> {
 pub fn steps(n: usize, stuff: Stuff, force: f32, seed: u32) -> Stereo {
     let mut out = Stereo::silent(n);
     let mut rng = Rng::new(seed);
-    let pace = 0.62 - 0.14 * force;
+    let pace = 0.56 - 0.08 * force;
     let mut t = 0.15;
     let mut k = 0u32;
     while samples(t) < n {
@@ -95,15 +95,15 @@ pub fn steps(n: usize, stuff: Stuff, force: f32, seed: u32) -> Stereo {
             _ => {
                 let b = body(stuff);
                 let hz = b.hz[0] * rng.range(0.55, 0.7);
-                for (when, amp) in [(0.0, 1.0), (rng.range(0.07, 0.1), 0.45)] {
+                for (when, amp) in [(0.0, 1.0), (rng.range(0.085, 0.115), 0.45)] {
                     let tail = &mut one[samples(when)..];
                     ring(tail, rng.range(70.0, 95.0), 0.09, amp, 0.0);
                     ring(tail, hz, b.fade.min(0.07), amp * 0.35, 0.0);
                     ring(tail, hz * 2.3, b.fade.min(0.05), amp * 0.2, 0.0);
                     burst(tail, combine(s, 7), 1700.0, 0.6, 0.018, amp * 0.25);
                 }
-                // The sole drags a little.
-                burst(&mut one[samples(0.12)..], combine(s, 8), 2400.0, 0.5, 0.12, 0.03);
+                // The sole drags a little: friction is brightest above 9 kHz.
+                burst(&mut one[samples(0.12)..], combine(s, 8), 9000.0, 0.5, 0.12, 0.02);
             }
         }
         out.add(samples(t), &one, a, if k % 2 == 0 { -0.08 } else { 0.08 });
@@ -149,8 +149,10 @@ pub fn drip(force: f32, seed: u32) -> Vec<f32> {
     let hz = rng.range(700.0, 1500.0) * (1.2 - 0.4 * force);
     burst(&mut out, seed, 3500.0, 0.8, 0.004, 0.12);
     // The cavity closes a few hundredths after the impact and sings upward.
-    ring(&mut out[samples(0.018)..], hz, 0.09, 0.8, 5.0);
-    ring(&mut out[samples(rng.range(0.07, 0.12))..], hz * rng.range(1.5, 2.2), 0.05, 0.25, 6.0);
+    for (when, hz, amp) in [(0.018, hz, 0.8), (rng.range(0.07, 0.12), hz * rng.range(1.5, 2.2), 0.25)] {
+        let life = bubble_life(hz);
+        ring(&mut out[samples(when)..], hz, life, amp, bubble_rise(life));
+    }
     out
 }
 
