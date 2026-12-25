@@ -4,7 +4,7 @@
 
 // Warm and gentle, golden in the lights: portraits, food.
 def kodak
-  look warmth .45 contrast .98 saturation .98
+  look warmth .3 contrast .98 saturation .98
   look shadows #f4fbff lights #fff9ee paper #fcf7ed black #15110d grain .38
 
 // Cooler, green in the shadows, clean lights: landscape, city.

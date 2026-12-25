@@ -25,19 +25,15 @@ const LEAK: f32 = 0.13;
 /// Share of that leak which the inter-layer effects of the print take back.
 const RETURN: f32 = 0.10;
 
-/// How much of the colour that a harder paper adds is taken back, as a power
-/// of its grade, and which share of that pure colours are spared: berries
-/// and petals are photographed with one layer all but black.
-const CALM: f32 = 0.7;
-const SPARED: f32 = 0.6;
-
 /// A look, resolved to the numbers the inner loop needs.
 pub struct Print {
-    /// Stops on the negative to stops on the paper: slope and offset.
+    /// Stops of light and dark that the paper adds for every stop away from
+    /// its middle.
+    harder: Fx8,
+    middle: Fx8,
+    /// Stops on the negative to stops on the print.
     contrast: Fx8,
-    offset: Fx8,
     saturation: Fx8,
-    calm: Fx8,
     shadows: V3x8,
     lights: V3x8,
     black: V3x8,
@@ -50,11 +46,10 @@ impl Print {
     pub fn new(look: &Look, paper: Paper) -> Print {
         let even = |c: V3| c / c.luma().max(1e-6);
         Print {
-            contrast: Fx8::splat(look.contrast * paper.grade),
-            offset: Fx8::splat(look.contrast * paper.middle * (1.0 - paper.grade)),
-            // Hard paper also drives the three layers apart.
+            harder: Fx8::splat(paper.grade - 1.0),
+            middle: Fx8::splat(paper.middle),
+            contrast: Fx8::splat(look.contrast),
             saturation: Fx8::splat(look.saturation),
-            calm: Fx8::splat(paper.grade.powf(-CALM)),
             shadows: V3x8::splat(even(look.shadows)),
             lights: V3x8::splat(even(look.lights)),
             black: V3x8::splat(look.black),
@@ -64,9 +59,13 @@ impl Print {
         }
     }
 
-    /// Exposure of the three layers in stops from mid grey.
+    /// Exposure of the three layers in stops from mid grey. The paper moves
+    /// light and dark apart but all layers alike: were each one left to itself,
+    /// a hard paper would turn brown wood orange.
     #[inline(always)]
     pub fn expose(&self, light: V3x8) -> V3x8 {
+        let stops = |x: Fx8| (x * (1.0 / 0.18)).max(Fx8::splat(1e-6)).ln() * std::f32::consts::LOG2_E;
+        let moved = (stops(light.luma()) - self.middle) * self.harder;
         let light = match self.mono {
             Some(m) => V3x8::gray(light.dot(m)),
             None => {
@@ -74,25 +73,21 @@ impl Print {
                 light * (1.0 - LEAK) + V3x8::gray(shared)
             }
         };
-        let stops = |x: Fx8| (x * (1.0 / 0.18)).max(Fx8::splat(1e-6)).ln() * std::f32::consts::LOG2_E;
-        V3x8::new(stops(light.x), stops(light.y), stops(light.z))
+        V3x8::new(stops(light.x), stops(light.y), stops(light.z)) + V3x8::gray(moved)
     }
 
     /// The picture made from an exposure, as sRGB code values in [0, 1].
     #[inline(always)]
     pub fn show(&self, stops: V3x8) -> V3x8 {
         let through = |s: Fx8| {
-            let z = ((s * self.contrast + self.offset - BEND) * STEEP).exp() + 1.0;
+            let z = ((s * self.contrast - BEND) * STEEP).exp() + 1.0;
             (z.powf(Fx8::splat(-SKEW)) * -DEPTH).exp()
         };
         let c = V3x8::new(through(stops.x), through(stops.y), through(stops.z));
         let shared = (c.x + c.y + c.z) * (RETURN / 3.0);
         let c = (c - V3x8::gray(shared)) * (1.0 / (1.0 - RETURN));
         let l = c.luma().saturate();
-        let (most, least) = (c.x.max(c.y).max(c.z), c.x.min(c.y).min(c.z));
-        let pure = ((most - least) / most.max(Fx8::splat(1e-4))).saturate();
-        let keep = self.calm + (Fx8::one() - self.calm) * pure * pure * SPARED;
-        let c = V3x8::gray(l) + (c - V3x8::gray(l)) * (self.saturation * keep);
+        let c = V3x8::gray(l) + (c - V3x8::gray(l)) * self.saturation;
         // Tints cross over around mid grey, which stays put.
         let c = c * V3x8::mix(self.shadows, self.lights, l.sqrt());
         let c = self.black + self.span * c;
@@ -146,14 +141,18 @@ mod tests {
         }
     }
 
+    /// Berries stay red, sand stays pale and walnut brown, whatever paper the
+    /// contrast of the picture asks for.
     #[test]
-    fn hard_paper_calms_soft_colours_and_leaves_pure_ones_pure() {
-        let hard = Paper { grade: 1.4, middle: 0.0 };
-        let red = tone(v3(0.72, 0.034, 0.004), &Look::default(), hard);
+    fn hard_paper_leaves_colours_alone() {
+        let print = |c: V3, grade: f32| tone(c, &Look::default(), Paper { grade, middle: 0.0 });
+        let red = print(v3(0.72, 0.034, 0.004), 1.4);
         assert!(red.x > 0.7 && red.z < 0.12, "{red:?}");
-        let share = |c: V3| (c.x - c.z) / c.x;
-        let sand = |paper| share(tone(v3(0.24, 0.18, 0.12), &Look::default(), paper));
-        assert!(sand(hard) < 1.2 * sand(Paper::default()), "{} {}", sand(hard), sand(Paper::default()));
+        for c in [v3(0.24, 0.18, 0.12), v3(0.2, 0.09, 0.025)] {
+            let [soft, hard] = [1.0, 1.5].map(|grade| print(c, grade));
+            let share = |c: V3| [c.y / c.x, c.z / c.x];
+            assert!(share(soft).iter().zip(share(hard)).all(|(a, b)| (a - b).abs() < 0.04), "{soft:?} {hard:?}");
+        }
     }
 
     #[test]

@@ -70,6 +70,11 @@ Chance goes by what a line makes and how many of these its block has had before
 (`Builder::block`), not by where it stands: other lines may come and go, and
 the same line makes the same thing in every shot.
 
+Something small that is not said to stand on anything goes on the table of the
+film, if there is one, as if it were indented under it (`Builder::table_under`).
+All that needs a support asks there: `placed` for single things, `arrangement`
+for what is scattered or piled up, `asked` for what is set going.
+
 The whole shot is re-evaluated for every instant. What does not read the
 clock is cached: statements per shot, definition calls by arguments, shapes
 and materials by content. Finished opaque objects are fused into one mesh.

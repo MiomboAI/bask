@@ -6,10 +6,11 @@
 //! front is +z.
 
 use crate::ast::Span;
-use crate::build::{Builder, Names, GROUND};
+use crate::build::{Builder, Names, GROUND, LAST, TABLE};
 use crate::error::{err, Result};
 use crate::group::Solid;
 use crate::material::MatRef;
+use crate::scenery::HANDY;
 use crate::sims::Free;
 use em_base::{v3, Aabb, Xf, V3};
 use std::rc::Rc;
@@ -112,6 +113,35 @@ impl Place {
 }
 
 impl Builder<'_> {
+    /// The table for something of this `size` that is not said to stand on
+    /// anything, as if it were indented under it: nobody means the floor beside
+    /// the table, or between its legs. `place` then counts from the middle of
+    /// the table, no longer from that of the room.
+    pub(crate) fn table_under(&self, size: V3, place: &mut Place, names: &Names) -> Option<Rc<Solid>> {
+        let table = &names.get(TABLE).filter(|_| self.depth == 1)?.solid;
+        let top = table.bounds.size();
+        if size.y > HANDY.y || size.x > top.x || size.z > top.z {
+            return None;
+        }
+        let over = |x: f32, z: f32| table.top_at(x, z).is_some();
+        if let Some((word, other)) = &place.relation {
+            // Next to something it goes where that stands.
+            let other = names.get(other.as_deref().unwrap_or(LAST))?.bounds();
+            let level = other.lo.y > table.bounds.hi.y - 3.0;
+            let beside = !matches!(word.as_str(), "on" | "in" | "above" | "under");
+            return (beside && level && over(other.center().x, other.center().z)).then(|| table.clone());
+        }
+        if let Some(at) = &place.at {
+            // A height is one above the floor.
+            let ((x, z), m) = (place.spot(), table.middle());
+            if at.len() > 2 || !over(x, z) {
+                return None;
+            }
+            place.at = Some(vec![x - m.x, z - m.z]);
+        }
+        Some(table.clone())
+    }
+
     /// Offset that puts a posed object where `place` says. `free` objects,
     /// which say nothing, look for an open spot on their support.
     pub(crate) fn settle(
@@ -146,7 +176,7 @@ impl Builder<'_> {
             ("on" | "in", Some(o)) => Some(&o.solid),
             ("on" | "in" | "", _) => support.or(ground),
             _ => {
-                let Some(o) = other.or_else(|| names.get("\u{1}last")) else {
+                let Some(o) = other.or_else(|| names.get(LAST)) else {
                     return err(at, format!("{word} of what?"));
                 };
                 return Ok(self.next_to(obj, word, &o.bounds(), place, support.or(ground), v3(dx, dy.unwrap_or(0.0), dz)));

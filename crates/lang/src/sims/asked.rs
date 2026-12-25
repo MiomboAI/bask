@@ -30,10 +30,11 @@ impl Builder<'_> {
         names: &Names,
     ) -> Result<Asked> {
         let want: Vec<_> = words.iter().map(|n| (n.to_string(), Want::Value)).collect();
-        let got = self.arguments(head, &want, false, args, names)?;
+        let mut got = self.arguments(head, &want, false, args, names)?;
         let base = match &got.place.relation {
             Some((_, Some(t))) => Some(names[t].solid.clone()),
-            _ => support.cloned(),
+            _ if support.is_some() => support.cloned(),
+            _ => self.table_under(V3::ZERO, &mut got.place, names),
         };
         let base = base.map(|b| b.top());
         let shift = got.place.at.clone().unwrap_or_default();

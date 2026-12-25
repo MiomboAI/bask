@@ -413,7 +413,7 @@ mat glass
   bump = .0012*fbm(p*.45+id*50,2)
 
 mat bottle : glass
-  tint = rgb(.12,.42,.10)
+  tint = rgb(.17,.29,.04)
   depth = .5
   bump = .005*fbm(p*.5+id*50,3)
 mat amber : bottle

@@ -276,6 +276,19 @@ impl Solid {
         self.feet.get_or_init(|| self.extremes(-1.0, 12))
     }
 
+    /// Is it flat on top, and as high and wide as what one puts things on?
+    pub fn is_table(&self) -> bool {
+        const SPOTS: [(f32, f32); 5] = [(0.0, 0.0), (0.3, 0.1), (-0.3, -0.1), (0.1, 0.3), (-0.1, -0.3)];
+        let (c, size, high) = (self.bounds.center(), self.bounds.size(), self.bounds.hi.y);
+        let level = |x: f32, z: f32| self.top_at(c.x + x * size.x, c.z + z * size.z).is_some_and(|y| high - y < 2.0);
+        (35.0..125.0).contains(&high) && size.x.min(size.z) > 38.0 && SPOTS.iter().all(|&(x, z)| level(x, z))
+    }
+
+    /// Of its footprint, seen from above.
+    pub fn area(&self) -> f32 {
+        self.bounds.size().x * self.bounds.size().z
+    }
+
     /// Height of the very lowest; `bounds` around a leaning thing reach deeper.
     pub fn lowest(&self) -> f32 {
         self.feet().iter().map(|f| f.y).reduce(f32::min).unwrap_or(self.bounds.lo.y)

@@ -86,6 +86,8 @@ impl Cache {
 pub(crate) const LAST: &str = "\u{1}last";
 /// Entry of `Names` for the land that everything stands on.
 pub(crate) const GROUND: &str = "\u{1}ground";
+/// The same for the largest table, chest or counter of a film.
+pub(crate) const TABLE: &str = "\u{1}table";
 
 /// Materials handed down to the definition being built.
 #[derive(Clone, Default)]
@@ -300,6 +302,12 @@ impl<'a> Builder<'a> {
         if !made.all.set {
             words.push(LAST);
         }
+        if self.depth == 0 && self.lib.defs.contains_key(&c.head) && made.own.is_table() {
+            // Of several it is the largest, or the first of its size.
+            if names.get(TABLE).is_none_or(|t| 1.25 * t.solid.area() < made.own.area()) {
+                words.push(TABLE);
+            }
+        }
         let bare = made.own.group.pieces.len() == made.all.pieces.len();
         let named = Named {
             name: self.called(c).into(),
@@ -390,7 +398,9 @@ impl<'a> Builder<'a> {
         let (mut on_top, base) = self.on_top(c, &mut own, &mut inner);
         own.transform(&lean);
         let posed = Solid::new(own);
-        let offset = self.settle(&posed, &place, support, names, at)?;
+        let stands = support.is_none() && !place.hangs && posed.group.vistas.is_empty();
+        let table = if stands { self.table_under(posed.bounds.size(), &mut place, names) } else { None };
+        let offset = self.settle(&posed, &place, support.or(table.as_ref()), names, at)?;
         let shift = Xf::translate(offset);
         let mut own = posed.group.clone();
         own.transform(&shift);

@@ -25,7 +25,7 @@ const LAMPLIT: &str = "den";
 const STAND: &str = "stand";
 
 /// Things up to this size belong on furniture, not on the floor.
-const HANDY: V3 = v3(110.0, 50.0, 90.0);
+pub(crate) const HANDY: V3 = v3(110.0, 50.0, 90.0);
 /// Things beyond this size do not fit into an ordinary room.
 const ROOMY: f32 = 360.0;
 /// Texels of a backdrop around the horizon.
@@ -164,7 +164,7 @@ impl Vantage {
             p.off_camera |= self.in_the_way(p);
         }
         // What the subject stands on stays, however near it comes to the lens.
-        near.append(&set.stand, 0x7374_616e_64);
+        near.append(&set.stand, 0x73_7461_6e64);
         if far.pieces.is_empty() {
             near.append(&far, 0);
             return Surroundings { near, env, haze };

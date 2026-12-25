@@ -97,6 +97,51 @@ fn settings_behind_the_repeated_object_are_for_each_copy() {
     assert!(whole.iter().all(|b| (b.size().z - 20.0).abs() < 0.1 && b.center().z.abs() > 10.0), "{whole:?}");
 }
 
+/// Nobody means the floor beside the table, or the one between its legs.
+#[test]
+fn small_things_go_on_the_table_that_is_there() {
+    // The lowest point of what was made last.
+    let foot = |table: &str, lines: &str| {
+        let film = Film::compile(&format!("{table}\n{lines}\nvoid")).unwrap_or_else(|e| panic!("{lines}: {e:?}"));
+        let scene = film.stage(0, Cache::default()).unwrap().scene(0).unwrap_or_else(|e| panic!("{lines}: {e:?}"));
+        let i = scene.items.last().unwrap();
+        i.shape.mesh.p.iter().map(|p| i.xf[0].point(*p)).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap()
+    };
+    let on = [
+        "ball 3",
+        "ball 3 at 20,5",
+        "for i 2\n  ball 3",
+        "row 3 ball 3",
+        "row 5 gap 20 ball 3",
+        "stack 2 ball 3",
+        "pile 3 ball 2",
+        "scatter 5 ball 1",
+        "scatter 5 ball 1 at 10,0",
+        "mug\nball 3 left mug",
+        "chair at 0,-90\nball 3",
+        "group turn 20\n  ball 3",
+    ];
+    for lines in on {
+        let y = foot("table oak", lines).y;
+        assert!((73.9..90.0).contains(&y), "{lines}: {y}");
+    }
+    let off = ["ball 3 at 120,0", "ball 60", "ball 3 at 0,20,0", "row 3 ball 40", "row 9 gap 30 ball 3", "mug at 0,150\nball 3 left mug"];
+    for lines in off {
+        let y = foot("table oak", lines).y;
+        assert!(y < 30.0, "{lines}: {y}");
+    }
+    // Places are those of the room, wherever the table stands in it.
+    let there = foot("table oak at 100,20", "ball 3 at 60,0");
+    assert!((there.x - 60.0).abs() < 0.1 && there.z.abs() < 0.1 && there.y > 73.9, "{there:?}");
+    assert!(foot("table oak at 100,20", "ball 3 at 5,0").y < 1.0);
+    // What is dropped starts above it.
+    assert!(foot("table oak", "drop 1 ball 3").y > 80.0);
+    // A larger one takes over, a smaller one does not.
+    let two = |lines: &str| foot("table 80 80 60 oak at -100,0", lines).x;
+    assert!(two("table 150 90 74 oak at 100,0\nball 3") > 90.0);
+    assert!(two("table 50 50 45 oak at 100,0\nball 3") < -90.0);
+}
+
 #[test]
 fn a_foot_ring_stands_on_the_table_not_in_it() {
     // A thin foot that a coarse look at the underside misses.

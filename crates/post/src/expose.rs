@@ -54,7 +54,9 @@ const BLACK: f32 = 0.004;
 /// Daylight in mired, the unit in which steps of colour temperature look
 /// equal, and the share of the way from there that the eye adapts.
 const DAY: f32 = 154.0;
-const ADAPTED: f32 = 0.6;
+const ADAPTED: f32 = 0.7;
+/// Beyond tungsten lamps film and eye stop following, mired.
+const TUNGSTEN: f32 = 310.0;
 
 /// Spread of the tones a print aims at, as the standard deviation of its code
 /// values, of 1. Photographs have 0.15 to 0.30, half of them more than 0.22.
@@ -204,8 +206,7 @@ fn balance(patches: &[Vec<Patch>], look: &Look) -> V3 {
             sum += c * (p.subject * k);
         }
         let seen = if sum.luma() > 0.0 { mired(sum) } else { DAY };
-        // Beyond tungsten lamps film and eye stop following.
-        (DAY + ADAPTED * (seen - DAY)).min(265.0)
+        (DAY + ADAPTED * (seen - DAY)).min(TUNGSTEN)
     } - 45.0 * look.warmth;
     let g = V3::ONE / (color::blackbody(1e6 / neutral.max(40.0)) / color::blackbody(1e6 / DAY)).max(V3::splat(0.02));
     g / g.luma()

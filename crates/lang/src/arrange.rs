@@ -107,7 +107,7 @@ impl Builder<'_> {
             want.push((SPIRAL.into(), Want::Switch));
         }
         let got = self.arguments(&c.head, &want, false, &many.own, names)?;
-        let Got { vals, fields, place, .. } = got;
+        let Got { vals, fields, mut place, .. } = got;
         let count = vals.get("count").and_then(|v| v.nums()).unwrap_or(vec![1.0]);
         let n = count.iter().product::<f32>().clamp(0.0, 200_000.0) as usize;
         let radius = vals.get("radius").and_then(|v| v.num());
@@ -207,19 +207,23 @@ impl Builder<'_> {
                 return lies(&place, &c.head, at).map(|_| (out, None));
             }
             _ => {
-                let on = |w: &str| matches!(w, "on" | "in");
-                let target = match &place.relation {
-                    Some((w, Some(t))) if on(w) => Some(names[t].solid.top()),
-                    // Next to something it is laid out by itself.
-                    Some((w, _)) if !on(w) => None,
-                    _ => support.cloned(),
-                };
                 let mut parts = vec![];
                 for i in 0..n {
                     let mut g = self.copy(&many, c, i, varied, at)?;
                     g.transform(&Xf::rotate(V3::Y, rnd() * std::f32::consts::TAU));
                     parts.push(Solid::new(g));
                 }
+                let on = |w: &str| matches!(w, "on" | "in");
+                let target = match &place.relation {
+                    Some((w, Some(t))) if on(w) => Some(names[t].solid.top()),
+                    // Next to something it is laid out by itself.
+                    Some((w, _)) if !on(w) => None,
+                    _ if support.is_some() => support.cloned(),
+                    _ => {
+                        let each = parts.iter().fold(V3::ZERO, |m, p| m.max(p.bounds.size()));
+                        self.table_under(each, &mut place, names)
+                    }
+                };
                 let heap = c.head == "pile";
                 // On a level place a heap is a thing like any other and goes
                 // where there is room.
