@@ -21,6 +21,19 @@ impl Signal {
         Signal { c: vec![Plane::from_fn(w, h, c)], var: Plane::from_fn(w, h, var).blur(1) }
     }
 
+    /// Mean of the channels.
+    pub fn grey(&self) -> Plane {
+        let mut p = Plane::new(self.var.w, self.var.h);
+        let share = 1.0 / self.c.len() as f32;
+        p.fill_rows(|y, row| {
+            for (x, v) in row.iter_mut().enumerate() {
+                *v = share * self.c.iter().map(|c| c.at(x as isize, y as isize)).sum::<f32>();
+            }
+        });
+        p.pad();
+        p
+    }
+
     /// Pixel `i` of a colour.
     pub fn pixel(&self, i: usize) -> V3 {
         plane::pixel(&self.c, i)

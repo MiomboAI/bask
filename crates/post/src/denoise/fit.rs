@@ -41,16 +41,15 @@ const TILE: usize = 48;
 const RIM: usize = 8;
 const SIDE: usize = TILE + 2 * RIM;
 
-/// Regressors: one, two for position, then all channels of the guides.
-const MOST: usize = 13;
+/// Regressors: one, two for position, then the guides.
+const MOST: usize = 9;
 type Slopes = [[f32; 3]; MOST];
 
 /// Clean every kind of light by itself; returns its three channels.
-pub fn fit(light: &[Signal], guides: &[Signal]) -> Vec<Vec<Plane>> {
+pub fn fit(light: &[Signal], guides: &[&Plane]) -> Vec<Vec<Plane>> {
     let (w, h) = (light[0].var.w, light[0].var.h);
-    let guides: Vec<&Plane> = guides.iter().flat_map(|g| &g.c).collect();
     let tx = w.div_ceil(TILE);
-    let tiles = par::map(tx * h.div_ceil(TILE), |t| tile(light, &guides, t % tx * TILE, t / tx * TILE));
+    let tiles = par::map(tx * h.div_ceil(TILE), |t| tile(light, guides, t % tx * TILE, t / tx * TILE));
     // Tiles overlap by their rims; they are added in fixed order, so that the
     // sum does not depend on the threads.
     let total = |k: usize, y: usize, row: &mut [f32]| {
@@ -118,9 +117,12 @@ impl Tile<'_> {
     /// Fit light `k` around a centre and add what the fit says of the window.
     fn speak(&mut self, k: usize, a: &Around) {
         let s = &self.light[k];
-        let weight = alike(s, ALIKE[k], &a.inside, a.cx, a.cy);
+        let light = [0, 1, 2].map(|c| window(&s.c[c], a.cx, a.cy));
+        // Much of a picture has no light of some kind: nothing to fit there.
+        let dark = light.iter().flatten().all(|v| !v.gt(Fx8::zero()).any());
+        let weight = if dark { a.inside } else { alike(s, ALIKE[k], &a.inside, a.cx, a.cy) };
         let x = &a.x[..3 + self.guides.len()];
-        let slopes = solve(x, &weight, &[0, 1, 2].map(|c| window(&s.c[c], a.cx, a.cy)), s.var.at(a.cx, a.cy));
+        let slopes = if dark { Slopes::default() } else { solve(x, &weight, &light, s.var.at(a.cx, a.cy)) };
         // The centre within the sums, which have a rim.
         let (cx, cy) = (a.cx - self.x as isize + RIM as isize, a.cy - self.y as isize + RIM as isize);
         for (i, (px, py)) in cells().enumerate() {
@@ -129,7 +131,7 @@ impl Tile<'_> {
                 let d = &mut self.sums[k * 4 + c][at..at + 8];
                 v.mul_add(weight[i], Fx8::load(d)).store(d);
             };
-            for c in 0..3 {
+            for c in 0..if dark { 0 } else { 3 } {
                 put(c, x.iter().zip(&slopes).fold(Fx8::zero(), |v, (x, s)| x[i].mul_add(Fx8::splat(s[c]), v)));
             }
             put(3, Fx8::one());
@@ -273,8 +275,7 @@ mod tests {
         let noise = |i: usize| hash::Rng::new(i as u32).gauss() * sigma;
         let noisy = |i: usize| V3::splat(truth(i)) + V3::new(noise(3 * i), noise(3 * i + 1), noise(3 * i + 2));
         let light = Signal::colour(w, h, noisy, |_| 3.0 * sigma * sigma);
-        let guide = Signal::scalar(w, h, stripe, |_| 0.0);
-        let out = fit(std::slice::from_ref(&light), std::slice::from_ref(&guide));
+        let out = fit(std::slice::from_ref(&light), &[&Plane::from_fn(w, h, stripe)]);
         let error = |c: &[Plane], x: isize, y: isize| (c[0].at(x, y) - truth(y as usize * w + x as usize)).powi(2);
         let mean = |c: &[Plane], rows: std::ops::Range<isize>| {
             let n = (rows.len() * w) as f32;

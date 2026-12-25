@@ -35,8 +35,11 @@ pub fn still(f: &Frame) -> Vec<V3> {
 pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
     let seen = merge::merge(window, mid);
     let guides = seen.guides.each_ref().map(|g| nlm::filter(g, 0.6, 2));
-    let light = fit::fit(&seen.light, &guides);
     let (body, gloss) = (&guides[Guide::Body as usize], &guides[Guide::Gloss as usize]);
+    // How bright a reflectance is tells a fit as much as its colour does.
+    let told = [body.grey(), gloss.grey()];
+    let shape = [Guide::Normal, Guide::Depth].iter().flat_map(|g| &guides[*g as usize].c);
+    let light = fit::fit(&seen.light, &told.iter().chain(shape).collect::<Vec<_>>());
     let shine = |part: Part, i: usize| plane::pixel(&light[part as usize], i) * under(part, body.pixel(i), gloss.pixel(i));
     // Lamps come free of noise.
     window[mid].lamps.iter().enumerate().map(|(i, lamp)| Part::ALL.into_iter().fold(*lamp, |s, part| s + shine(part, i))).collect()
