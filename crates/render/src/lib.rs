@@ -23,6 +23,7 @@ pub mod patches;
 pub mod path;
 pub mod plan;
 pub mod prepare;
+pub mod regain;
 pub mod scenery;
 pub mod sky;
 pub mod spots;

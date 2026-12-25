@@ -13,6 +13,7 @@ use crate::frame::Settings;
 use crate::matter::{Matter, Sight};
 use crate::openings::Opening;
 use crate::prepare::{Outside, ShotCache};
+use crate::regain::regain;
 use crate::render;
 use em_base::{Image, Xf};
 use em_field::Machine;
@@ -70,10 +71,9 @@ pub fn bake(b: &Backdrop, cache: &ShotCache) -> Outside {
     let camera = Camera { xf: [Xf::translate(b.center); 2], panorama: true, ..Camera::default() };
     let mut inner = ShotCache::new(cache.filter, cache.paths);
     let outside = inner.environment(&b.scene.env);
-    // Exact, because light that a shortcut loses here is missing all shot long.
-    let set = Settings { w, h, spp, seed: 0x5e7, exact: true, ..Settings::default() };
+    let set = Settings { w, h, spp, seed: 0x5e7, ..Settings::default() };
     let f = render(&Scene { camera, ..b.scene.clone() }, &mut inner, &set);
-    let map = Image { w, h, px: cache.filter.map_or_else(|| f.beauty(), |filter| filter(&f)) };
+    let map = Image { w, h, px: cache.filter.map_or_else(|| f.beauty(), |filter| regain(&f, filter(&f))) };
 
     // The view sticks to the windows: what lies far behind a pane would
     // otherwise vanish for a viewer to whom the wall beside it hides it.
