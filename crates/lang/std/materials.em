@@ -48,7 +48,7 @@ mat oak : wood color=rgb(.37,.215,.098) grow=.28 ring=.15 late=.6 pore=.25 knot=
   rough = rough+.06*early+.2*open
   bump = bump-.003*early-.006*open
 mat ash : oak color=rgb(.45,.32,.185) grow=.45 streak=.25
-mat walnut : wood color=rgb(.145,.067,.026) ring=.55 late=.25 pore=.9 streak=.9 knot=.7 vary=.6
+mat walnut : wood color=rgb(.145,.085,.027) ring=.55 late=.25 pore=.9 streak=.9 knot=.7 vary=.6
 mat pine : wood color=rgb(.52,.30,.125) grow=.65 ring=.7 late=.55 pore=0 streak=.3 knot=1
 mat birch : wood color=rgb(.57,.40,.235) ring=.16 late=.2 pore=.15 streak=.35 knot=.1 vary=.15
 mat maple : wood color=rgb(.50,.33,.185) ring=.22 late=.2 pore=.12 streak=.35 knot=.1 vary=.15
