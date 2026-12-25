@@ -1,7 +1,9 @@
 //! Land to the horizon and what grows on it.
 
+use em_base::v3;
+use em_field::{at_point, Input};
 use em_lang::{Cache, Film};
-use em_scene::Scene;
+use em_scene::{Scene, Slot};
 
 fn scenes(src: &str, times: &[f32]) -> Vec<Scene> {
     let film = Film::compile(src).unwrap_or_else(|e| panic!("{e:?}"));
@@ -124,6 +126,48 @@ fn the_sea_moves_with_the_clock_and_floats_things() {
     // Things stand on its mean level.
     let ball = s[0].items.iter().find(|i| i.shape.mesh.bounds().size().x < 100.0).unwrap();
     assert!(ball.xf[0].o.y.abs() < 1.0, "{:?}", ball.xf[0].o);
+}
+
+#[test]
+fn water_is_as_steep_as_measured_near_and_far() {
+    // Waves too short for the net are ripples of the material, and those too
+    // short for a pixel are in its roughness. Cox and Munk measured the sum.
+    let measured = 0.003 + 0.00512 * 7.0;
+    let eye = v3(0.0, 190.0, 0.0);
+    let times = [2.0, 14.0, 26.0, 38.0];
+    let moments = scenes("sea swell 0 breeze 7\nshot 50s 50mm from 0,190,0 to 0,190,-3000\n", &times);
+    for near in [600.0, 2_400.0, 9_600.0, 38_400.0, 153_600.0] {
+        let (mut sum, mut count) = (0.0, 0);
+        for (s, &t) in moments.iter().zip(&times) {
+            let sea = s.items.iter().find(|i| i.shape.bounds().size().x > 1e5).expect("the sea");
+            let (mesh, skin) = (&sea.shape.mesh, &sea.materials[0]);
+            let there = |i: &usize| (near..1.5 * near).contains(&(mesh.p[*i] - eye).len()) && -mesh.p[*i].z > 3.2 * mesh.p[*i].x.abs();
+            let all: Vec<usize> = (0..mesh.p.len()).filter(there).collect();
+            let some: Vec<usize> = all.iter().copied().step_by(all.len() / 2000 + 1).collect();
+            let got = skin.program.eval(some.len(), |input, k| {
+                let (p, n, uv) = (mesh.p[some[k]], mesh.n[some[k]], mesh.uv[some[k]]);
+                match input {
+                    Input::Nx => n.x,
+                    Input::Ny => n.y,
+                    Input::Nz => n.z,
+                    Input::U => uv[0],
+                    Input::V => uv[1],
+                    // Half a pixel in a picture 1000 wide.
+                    Input::Foot => 0.36e-3 * (p - eye).len(),
+                    _ => at_point(input, p, t),
+                }
+            });
+            let slot = |s: Slot, k: usize| skin.slots.iter().position(|&o| o == s).map_or(0.0, |o| got[o][k]);
+            for (k, &i) in some.iter().enumerate() {
+                let (n, up) = (mesh.n[i], v3(slot(Slot::ReliefX, k), slot(Slot::ReliefY, k), slot(Slot::ReliefZ, k)));
+                let n = (n - (up - n * up.dot(n))).norm();
+                sum += 1.0 / (n.y * n.y) - 1.0 + slot(Slot::Rough, k).powi(4);
+            }
+            count += some.len();
+        }
+        let share = sum / count as f32 / measured;
+        assert!(count > 500 && (share - 1.1).abs() < 0.25, "{share} of the slopes at {near} cm");
+    }
 }
 
 #[test]
