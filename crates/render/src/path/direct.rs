@@ -4,7 +4,7 @@
 use super::scatter::Packet;
 use super::shadow::ShadowRay;
 use super::{dim, Paths, Tracer, WORTH};
-use crate::lights::Looks;
+use crate::lights::{Lit, Looks};
 use crate::matter::Sight;
 use crate::media::offsets;
 use em_base::hash::combine;
@@ -24,6 +24,15 @@ struct Choice {
     /// What body and interface make of a radiance of one.
     body: [V3x8; LOOKS + 1],
     gloss: [V3x8; LOOKS + 1],
+}
+
+/// The look that each lane has kept, with what it stands for.
+struct Kept {
+    looks: Looks,
+    body: V3x8,
+    gloss: V3x8,
+    /// Where it begins in the row of looks: no two begin at the same place.
+    from: Fx8,
 }
 
 impl Choice {
@@ -49,19 +58,19 @@ impl Choice {
     /// Each lane keeps one look, in proportion to its light (Talbot et al.
     /// 2005). In a row, not one against the other as they come: so numbers
     /// `chance` that are spread evenly spread the looks evenly over a lamp.
-    /// Also what body and interface make of it, for all of them.
     #[inline(always)]
-    fn pick(&self, chance: Fx8) -> (Looks, V3x8, V3x8) {
+    fn pick(&self, chance: Fx8) -> Kept {
         let (sum, tiny) = (self.sum(), Fx8::splat(1e-30));
         let at = chance * sum;
-        let mut kept = (Looks::none(), V3x8::zero(), V3x8::zero());
+        let mut kept = Kept { looks: Looks::none(), body: V3x8::zero(), gloss: V3x8::zero(), from: Fx8::zero() };
         let mut from = Fx8::zero();
         for i in 0..self.n {
             let take = at.ge(from) & at.lt(self.upto[i]);
             let per = sum / (self.upto[i] - from).max(tiny);
-            kept.0 = Looks::select(take, &self.looks[i], &kept.0);
-            kept.1 = V3x8::select(take, self.body[i] * per, kept.1);
-            kept.2 = V3x8::select(take, self.gloss[i] * per, kept.2);
+            kept.looks = Looks::select(take, &self.looks[i], &kept.looks);
+            kept.body = V3x8::select(take, self.body[i] * per, kept.body);
+            kept.gloss = V3x8::select(take, self.gloss[i] * per, kept.gloss);
+            kept.from = take.select(from, kept.from);
             from = self.upto[i];
         }
         kept
@@ -80,7 +89,9 @@ impl Packet<'_> {
 
 impl Tracer<'_> {
     /// Each lane looks at a few points on lights and at a lit place, and asks
-    /// for a shadow ray to one of them.
+    /// for a shadow ray to one of them. Where the path meets the scene first it
+    /// asks for two, half a row apart: there a shadow ray is a small part of
+    /// what the path costs, and shadows with soft edges most of its noise.
     pub(super) fn direct(&mut self, p: &Paths, k: &Packet) {
         let rough = k.active & !k.bsdf.is_pure_mirror();
         let lanes = k.cone.as_ref().map_or(rough, |c| rough | c.lanes);
@@ -121,14 +132,28 @@ impl Tracer<'_> {
         if k.wave + 1 < self.set.bounces && !self.r.spots.is_empty() {
             self.places(k, rough, &mut choice);
         }
-        let (kept, body, gloss) = choice.pick(chance);
-        let light = lit.exact(&kept);
-        let (body, gloss) = ((body * light).to_lanes(), (gloss * light).to_lanes());
-        let o = k.at + k.outward * offsets(k.at).copysign(kept.d.dot(k.outward));
-        let (o, d, dist, place) = (o.to_lanes(), kept.d.to_lanes(), kept.dist.to_array(), kept.at_place());
-        for l in (lanes & choice.sum().gt(zero)).each() {
+        let lanes = lanes & choice.sum().gt(zero);
+        let (one, mut part) = (choice.pick(chance), Fx8::one());
+        let first = lanes & k.first;
+        if first.any() {
+            let other = choice.pick((chance + 0.5).fract());
+            let two = first & !one.from.eq(other.from);
+            part = two.select(part * 0.5, part);
+            self.ask(p, k, two, &lit, &other, part);
+        }
+        self.ask(p, k, lanes, &lit, &one, part);
+    }
+
+    /// Request shadow rays for what `lanes` have kept, each worth `part` of the
+    /// light from lamps.
+    fn ask(&mut self, p: &Paths, k: &Packet, lanes: Mx8, lit: &Lit, kept: &Kept, part: Fx8) {
+        let (light, looks) = (lit.exact(&kept.looks) * part, &kept.looks);
+        let (body, gloss) = ((kept.body * light).to_lanes(), (kept.gloss * light).to_lanes());
+        let o = k.at + k.outward * offsets(k.at).copysign(looks.d.dot(k.outward));
+        let (o, d, dist, place) = (o.to_lanes(), looks.d.to_lanes(), looks.dist.to_array(), looks.at_place());
+        for l in lanes.each() {
             let i = k.idx[l] as usize;
-            let sight = Sight::to_light(o[l], d[l], dist[l], kept.sun.has(l), p.s[i], combine(p.seed[i], p.index[i]));
+            let sight = Sight::to_light(o[l], d[l], dist[l], looks.sun.has(l), p.s[i], combine(p.seed[i], p.index[i]));
             let sight = Sight { place: place.has(l), ..sight };
             self.shadows.push(ShadowRay { sight, path: k.idx[l], light: k.parts(p, l, body[l], gloss[l]) });
         }

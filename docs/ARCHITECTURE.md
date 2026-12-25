@@ -120,8 +120,8 @@ tree that weighs eight children at a time, so two lamps and two hundred cost
 about the same. Light from outside belongs to the window it comes in by, or
 else to the sky: every direction has one way of being asked for. A surface
 looks at four points on lights and sends a shadow ray to one of them, chosen by
-the light it would add with nothing in the way. Paths with little light left to
-carry are thinned out.
+the light it would add with nothing in the way, or to two if it is the first
+that the path meets. Paths with little light left to carry are thinned out.
 
 Half of the samples go evenly to all pixels; `plan` spreads the rest by how
 much the first ones disagreed and how much work they were, so `Settings::spp`

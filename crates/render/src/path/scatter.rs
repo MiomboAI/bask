@@ -64,7 +64,7 @@ pub(super) struct Packet<'l> {
     sub: Mx8,
     pub far: Mx8,
     /// Lanes at the first surface of their path that shows itself.
-    first: Mx8,
+    pub first: Mx8,
     /// Lanes that know all light their body receives but for what comes
     /// straight from lamps.
     pub settled: Mx8,
