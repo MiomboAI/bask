@@ -3,7 +3,8 @@
 // natural size and distance. `light softbox left` turns it around the subject.
 // Only the proportions between its lamps matter, since the statement sets the
 // strength. A fixture with a setting called `up` hangs that many degrees above
-// the middle of the subject; one without stands on the same table or floor.
+// the middle of the subject; one without stands on the same table or floor. One
+// with a setting called `unseen` is only shown by mirrors, or behind the subject.
 
 // --- For the studio
 
@@ -12,17 +13,17 @@ fixture softlight up=38
   panel 72,86 nits 1000 kelvin 5200 fade .6 hidden at 0,-43,-130
 
 // Cloth stretched over a black box.
-fixture softbox w=70 h=95 up=38 : matte color=#0b0b0c
+fixture softbox w=70 h=95 up=38 unseen=1 : matte color=#0b0b0c
   panel w,h nits 1000 kelvin 5400 fade .65 at 0,-h/2,-130
   for i 2
     box 2.4,h+4.8,7 round .4 at (i-.5)*(w+2.4),-h/2-2.4,-128
     box w,2.4,7 round .4 at 0,(i-.5)*(h+2.4)-1.2,-128
 
-fixture strip w=16 h=130 up=30
+fixture strip w=16 h=130 up=30 unseen=1
   softbox w=w h=h
 
 // A shallow white bowl; the disc in front of its lamp leaves a ring.
-fixture dish up=45 : matte color=#0c0c0d
+fixture dish up=45 unseen=1 : matte color=#0c0c0d
   panel 56,56 round nits 1000 kelvin 5500 at 0,-28,-110
   lathe 0,0 9,0 9,1 0,1 tilt 90,0 at 0,0,-103
   lathe 28,0 30,5 28.5,5 28,1 smooth tilt 90,0 at 0,0,-109
@@ -31,7 +32,7 @@ fixture dish up=45 : matte color=#0c0c0d
 
 // A window for a place that has none where it is wanted. The sky is brighter
 // towards the top, trees cover its lower part, curtains hang to both sides.
-fixture window w=130 h=160 cols=3 rows=3 : paint color=#e8e6e0
+fixture window w=130 h=160 cols=3 rows=3 unseen=1 : paint color=#e8e6e0
   for i 4
     panel w*1.5,h*.32 nits 420+i*330 kelvin 5600+i*500 at 0,(i-.6)*h*.32,-215
   for i 9

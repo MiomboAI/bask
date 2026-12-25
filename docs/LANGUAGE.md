@@ -132,7 +132,8 @@ middle, `stand = table oak` in it carries small subjects, its own `sun`, `sky`
 and `haze` are what is outside, and `lux` is the light it gives the subject. It may name another place to
 build on. `fixture ring` makes one for `light ring left`: modelled behind a subject
 at the origin, facing it, at its natural distance; with a setting `up=30` it
-hangs that high above the subject.
+hangs that high above the subject, with `unseen=1` the camera sees it only
+behind the subject, and mirrors always.
 Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2 hole r`, `disc r`,
 `sheet w,d`, `lathe r,y ..`, `extrude x,z .. height h hole r`, `tube
 x,y,z[,r] .. radius r flat 1`, `band x,y .. width w thick t` (a strip: folded

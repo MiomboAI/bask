@@ -9,9 +9,12 @@ use em_render::{render, Settings, ShotCache};
 use em_scene::*;
 use std::sync::Arc;
 
-/// Light on a dark floor under a lamp and `veils`, stacked in between. One
-/// large lamp nearby is found by shadow rays and by paths about as often.
-fn floor(veils: &[Arc<Material>], haze: Option<Haze>) -> f32 {
+const BLACK: [(Slot, f32); 4] = [(Slot::Spec, 0.0), (Slot::ColorR, 0.0), (Slot::ColorG, 0.0), (Slot::ColorB, 0.0)];
+
+/// Light on a dark floor under a lamp and `veils`, stacked in between, seen
+/// through black `lids` above the lamp. One large lamp nearby is found by
+/// shadow rays and by paths about as often.
+fn floor(veils: &[Arc<Material>], lids: usize, haze: Option<Haze>) -> f32 {
     let dark = material(&[(Slot::Spec, 0.0), (Slot::ColorR, 0.02), (Slot::ColorG, 0.02), (Slot::ColorB, 0.02)], |_| {});
     let c = v3(0.0, 30.0, 0.0);
     let shape = LightShape::Rect { c, u: v3(12.0, 0.0, 0.0), v: v3(0.0, 0.0, 12.0) };
@@ -19,9 +22,11 @@ fn floor(veils: &[Arc<Material>], haze: Option<Haze>) -> f32 {
     panel.transform(&Xf::translate(c));
     let lamp = Item { light: Some(0), no_shadow: true, off_camera: true, ..item(panel, Arc::new(Material::default()), 1) };
     let mut items = vec![item(shapes::plane(60.0, 60.0), dark, 2), lamp];
-    for (i, m) in veils.iter().enumerate() {
+    let black = material(&BLACK, |_| {});
+    let above = (0..lids).map(|i| (35.0 + 0.1 * i as f32, &black));
+    for (i, (y, m)) in veils.iter().enumerate().map(|(i, m)| (5.0 + 4.0 * i as f32, m)).chain(above).enumerate() {
         let mut sheet = shapes::plane(200.0, 200.0);
-        sheet.transform(&Xf::translate(v3(0.0, 5.0 + 4.0 * i as f32, 0.0)));
+        sheet.transform(&Xf::translate(v3(0.0, y, 0.0)));
         items.push(Item { off_camera: true, ..item(sheet, m.clone(), 3 + i as u64) });
     }
     let eye = Xf::look_at(v3(0.0, 50.0, 0.0), V3::ZERO, V3::Z);
@@ -38,11 +43,10 @@ fn floor(veils: &[Arc<Material>], haze: Option<Haze>) -> f32 {
 
 #[test]
 fn veils_let_their_share_of_light_by() {
-    let black = [(Slot::Spec, 0.0), (Slot::ColorR, 0.0), (Slot::ColorG, 0.0), (Slot::ColorB, 0.0)];
-    let gauze = material(&[&black[..], &[(Slot::Opacity, 0.6)]].concat(), |_| {});
+    let gauze = material(&[&BLACK[..], &[(Slot::Opacity, 0.6)]].concat(), |_| {});
     let pane = material(&[(Slot::Clear, 1.0), (Slot::Rough, 0.0), (Slot::ColorR, 0.8)], |m| m.thin = true);
-    let open = floor(&[], None);
-    let share = |veils: &[Arc<Material>]| floor(veils, None) / open;
+    let open = floor(&[], 0, None);
+    let share = |veils: &[Arc<Material>]| floor(veils, 0, None) / open;
     let close = |a: f32, b: f32| (a / b - 1.0).abs() < 0.015;
     let (one, two) = (share(&[gauze.clone()]), share(&[gauze.clone(), gauze.clone()]));
     assert!(close(one, 0.4) && close(two, 0.16), "{one} through gauze, {two} through two layers");
@@ -56,8 +60,14 @@ fn veils_let_their_share_of_light_by() {
 #[test]
 fn haze_dims_lamps() {
     let smoke = Haze { scatter: V3::ZERO, absorb: V3::splat(0.02), g: 0.0, base: 0.0, half_height: f32::INFINITY };
-    let left = floor(&[], Some(smoke)) / floor(&[], None);
+    let left = floor(&[], 0, Some(smoke)) / floor(&[], 0, None);
     // Fifty centimetres to the eye, and from thirty to the far corner's lamp.
     let (most, least) = ((-0.02f32 * 80.0).exp(), (-0.02f32 * 96.0).exp());
     assert!(left < most && left > least, "{left}, not between {least} and {most}");
+}
+
+#[test]
+fn the_camera_looks_through_what_is_hidden_however_much_there_is() {
+    let same = floor(&[], 60, None) / floor(&[], 0, None);
+    assert!((same - 1.0).abs() < 0.015, "{same} of the light behind sixty hidden sheets");
 }

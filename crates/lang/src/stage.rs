@@ -241,6 +241,12 @@ impl Builder<'_> {
             l.emit = o.tint.filter(|_| setting("color").is_none()).map_or(l.emit, |c| c * (l.emit.luma() / c.luma().max(1e-6))) * gain;
         }
         g.volumes.iter_mut().for_each(|v| v.emit = v.emit * gain);
+        // A setting called `unseen` marks what a photographer keeps out of the
+        // picture: only mirrors show it, unless it stands behind the subject.
+        // A shadow would give it away.
+        if setting("unseen").is_some() && dir.z > -0.5 {
+            g.pieces.iter_mut().for_each(|p| (p.off_camera, p.no_shadow) = (true, true));
+        }
         g.set = true;
         Ok((g, fit))
     }
@@ -276,6 +282,18 @@ fn lit(g: &Group, p: V3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gear_is_kept_out_of_the_picture_and_lamps_are_not() {
+        let seen = |light: &str| {
+            let film = crate::Film::compile(&format!("ball 3\nlight {light}\nvoid")).unwrap();
+            let scene = film.stage(0, crate::Cache::default()).unwrap().scene(0).unwrap();
+            // All but the ball.
+            scene.items.iter().filter(|i| !i.off_camera).count() - 1
+        };
+        assert_eq!((seen("window left"), seen("softbox front right")), (0, 0));
+        assert!(seen("window back") > 0 && seen("candles left") > 0);
+    }
 
     #[test]
     fn daylight_rises_with_the_sun() {

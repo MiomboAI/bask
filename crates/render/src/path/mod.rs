@@ -284,7 +284,9 @@ impl Tracer<'_> {
             for &i in &live {
                 let i = i as usize;
                 let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
-                hits[i] = self.r.matter.world.hit(ray, p.s[i]);
+                // Still on the way from the lens?
+                let seen = p.item[i] == NOWHERE && p.part[i] == Part::Air && p.pdf[i] < 0.0;
+                hits[i] = if seen { self.look(ray, p.s[i]) } else { self.r.matter.world.hit(ray, p.s[i]) };
                 p.work[i] += work::RAY;
             }
             for &i in &live {
@@ -306,6 +308,21 @@ impl Tracer<'_> {
             }
         }
         p
+    }
+
+    /// What the camera shows along a ray. It looks through things that are off
+    /// camera and through lamps that are drawn separately, however many.
+    fn look(&self, mut ray: Ray, s: f32) -> Hit {
+        let shown = |item: u32| !self.r.scene.items[item as usize].off_camera && !self.r.bokeh.draws(item);
+        loop {
+            let hit = self.r.matter.world.hit(ray, s);
+            if hit.item == Hit::NONE || shown(hit.item) {
+                return hit;
+            }
+            // The next number there is: a larger step would skip what lies
+            // right behind, a smaller one could stay in place for ever.
+            ray.tmin = hit.t.next_up();
+        }
     }
 
     /// Send out the camera rays of `spans`.
