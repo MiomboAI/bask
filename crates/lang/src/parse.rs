@@ -55,6 +55,17 @@ impl Blocks<'_> {
     }
 }
 
+/// Words followed by a position or a direction.
+const POINTS: &[&str] = &["at", "from", "to", "scale", "tilt", "shift"];
+
+/// The arguments written in `s`, all placed at `span`.
+pub fn words(s: &str, span: Span) -> Vec<Arg> {
+    let lines = lex(s, span.file).expect("own phrases are valid");
+    let Some(line) = lines.first() else { return vec![] };
+    let args = Cur { t: &line.toks, i: 0 }.args().expect("own phrases are valid");
+    args.into_iter().map(|a| Arg { span, ..a }).collect()
+}
+
 /// Cursor over one line.
 struct Cur<'a> {
     t: &'a [Token],
@@ -178,10 +189,28 @@ impl Cur<'_> {
         }
     }
     fn args(&mut self) -> Result<Vec<Arg>> {
-        let mut out = vec![];
+        let mut out: Vec<Arg> = vec![];
         while self.i < self.t.len() && self.peek() != Some(&Tok::Op(":")) {
+            // `close on mug, low`: a comma between arguments says nothing.
+            if self.eat(",") {
+                continue;
+            }
             let span = self.span();
-            let e = self.expr(false)?;
+            let mut e = self.expr(false)?;
+            // `at 3, 4`: after a word that takes a point, a comma joins even
+            // with a space behind it.
+            if out.last().is_some_and(|a| matches!(&a.e, Expr::Name(n) if POINTS.contains(&n.as_str()))) {
+                while self.i + 1 < self.t.len() && self.eat(",") {
+                    let next = self.level(1, false)?;
+                    e = match e {
+                        Expr::Tuple(mut v) => {
+                            v.push(next);
+                            Expr::Tuple(v)
+                        }
+                        first => Expr::Tuple(vec![first, next]),
+                    };
+                }
+            }
             // `size=3` and `size 3` are the same setting.
             if matches!(e, Expr::Name(_)) && self.i < self.t.len() {
                 self.eat("=");
@@ -201,10 +230,14 @@ impl Cur<'_> {
         }
         if self.tight(loose) && self.peek() == Some(&Tok::Op(",")) {
             let mut v = vec![first];
-            while self.tight(loose) && self.eat(",") {
+            while self.tight(loose) && self.peek() == Some(&Tok::Op(",")) {
+                if !loose && self.t.get(self.i + 1).is_none_or(|t| t.spaced) {
+                    break;
+                }
+                self.i += 1;
                 v.push(self.level(1, loose)?);
             }
-            return Ok(Expr::Tuple(v));
+            return Ok(if v.len() == 1 { v.remove(0) } else { Expr::Tuple(v) });
         }
         Ok(first)
     }
@@ -323,6 +356,15 @@ mod tests {
         assert_eq!(c.args.len(), 7);
         assert!(matches!(&c.args[2].e, Expr::Tuple(v) if v.len() == 2));
         assert!(matches!(&c.args[6].e, Expr::Range(..)));
+    }
+
+    #[test]
+    fn commas_between_words_are_ignored_but_join_points() {
+        let c = cmd("camera close on mug, low, push");
+        assert_eq!(c.args.len(), 5);
+        let c = cmd("mug at 3, h*2 turn 30");
+        assert_eq!(c.args.len(), 4);
+        assert!(matches!(&c.args[1].e, Expr::Tuple(v) if v.len() == 2));
     }
 
     #[test]

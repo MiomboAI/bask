@@ -354,6 +354,12 @@ impl<'a> Builder<'a> {
         };
         let main = Some(base.unwrap_or_else(|| MatRef { name: PLAIN.into(), ..MatRef::default() }).edited(&edits));
 
+        if let Some(w) = main.as_ref().and_then(|m| self.stray(m)) {
+            let own: Vec<&str> = def.params.iter().map(|p| p.name.as_str()).collect();
+            let takes = if own.is_empty() { String::new() } else { format!(" (it takes {})", own.join(" ")) };
+            return err(at, format!("{} does not know '{w}'{takes}", def.name));
+        }
+
         let mut key = hash::combine64(hash::bytes64(def.name.as_bytes()), self.env.seed);
         let mut given: Vec<_> = vals.iter().map(|(n, v)| (n, v.key())).collect();
         given.extend(parts.iter().map(|(n, m)| (n, m.key())));

@@ -1,0 +1,494 @@
+//! The many ways people say one thing, reduced to the one way the rest of
+//! the compiler knows: "a mug to the left of the plate" is `mug left plate`.
+//!
+//! Works on the syntax tree of the author's own file. Every phrase accepted
+//! here is a failed attempt and a second try saved; whatever stays unknown is
+//! still reported where it was written.
+
+use crate::ast::*;
+use crate::build::{Library, STAGE};
+use crate::parse::words;
+use crate::place::RELATIONS;
+use crate::prims;
+use std::collections::HashSet;
+
+/// A phrase and its canonical form, which may be empty. A trailing `!` means:
+/// only when no value follows.
+type Phrases = &'static [(&'static str, &'static str)];
+
+const ANY: Phrases = &[
+    ("the", ""),
+    ("and", ""),
+    ("colour", "color"),
+    ("roughness", "rough"),
+    ("rotate", "turn"),
+    ("rotated", "turn"),
+];
+
+const OBJECT: Phrases = &[
+    ("to the left of", "left"),
+    ("to the right of", "right"),
+    ("left of", "left"),
+    ("right of", "right"),
+    ("in front of", "front"),
+    ("front of", "front"),
+    ("next to", "beside"),
+    ("close to", "beside"),
+    ("near", "beside"),
+    ("on top of", "on"),
+    ("onto", "on"),
+    ("inside", "in"),
+    ("into", "in"),
+    ("over", "above"),
+    ("below", "under"),
+    ("beneath", "under"),
+    ("full of", "with"),
+    ("filled with", "with"),
+];
+
+const CAMERA: Phrases = &[
+    ("close up !", "close"),
+    ("closeup", "close"),
+    ("extreme close up !", "macro"),
+    ("extreme close", "macro"),
+    ("wide shot", "wide"),
+    ("wide angle", "wide"),
+    ("medium shot", "medium"),
+    ("long shot", "far"),
+    ("eye level", "eye"),
+    ("at eye level", "eye"),
+    ("overhead", "top"),
+    ("top down", "top"),
+    ("from above", "high"),
+    ("from overhead", "top"),
+    ("from below", "low"),
+    ("from behind", "back"),
+    ("behind", "back"),
+    ("from left", "left"),
+    ("from right", "right"),
+    ("from front", "front"),
+    ("from side", "side"),
+    ("from low", "low"),
+    ("from high", "high"),
+    ("looking at", "on"),
+    ("aimed at", "on"),
+    ("looking down", "high"),
+    ("looking up", "low"),
+    ("at", "from"),
+    ("push in", "push"),
+    ("dolly in", "push"),
+    ("dolly out", "pull"),
+    ("dolly !", "push"),
+    ("pull out", "pull"),
+    ("pull back", "pull"),
+    ("zoom in", "zoom"),
+    ("zoom out", "zoom -12%"),
+    ("pan left", "pan -6"),
+    ("pan right", "pan 6"),
+    ("truck left", "truck -12%"),
+    ("truck right", "truck 12%"),
+    ("track left", "truck -12%"),
+    ("track right", "truck 12%"),
+    ("orbit left", "orbit -14"),
+    ("orbit right", "orbit 14"),
+    ("tilt up", "tip 4"),
+    ("tilt down", "tip -4"),
+    ("crane up", "rise"),
+    ("crane down", "sink"),
+    ("slow", ""),
+    ("slowly", ""),
+    ("static", "still"),
+    ("locked", "still"),
+    ("steady", "still"),
+    ("tripod", "still"),
+    ("shaky", "handheld"),
+    ("lens", ""),
+    ("focus on", "focus"),
+    ("rack focus from", "rack"),
+    ("rack focus", "rack"),
+    ("rack from", "rack"),
+    ("shallow", "f1.8"),
+    ("deep", "f8"),
+];
+
+const LIGHT: Phrases = &[
+    ("from", ""),
+    ("rim", "back"),
+    ("behind", "back"),
+    ("backlight", "back"),
+    ("above", "top"),
+    ("overhead", "top"),
+    ("below", "low"),
+    ("side", "left"),
+    ("bright", "1"),
+    ("dim", "-1.5"),
+    ("faint", "-3"),
+    ("golden", "warm"),
+    ("diffuse", "soft"),
+    ("harsh", "hard"),
+];
+
+const SUN: Phrases = &[
+    ("at", ""),
+    ("from", ""),
+    ("behind", "back"),
+    ("sunrise", "6:15"),
+    ("dawn", "6:15"),
+    ("morning", "8:15"),
+    ("noon", "12:15"),
+    ("midday", "12:15"),
+    ("afternoon", "15:30"),
+    ("evening", "17:40"),
+    ("golden hour", "17:50"),
+    ("golden", "17:50"),
+    ("sunset", "18:10"),
+];
+
+const SOUND: Phrases = &[
+    ("on window", "muffled"),
+    ("on glass", "muffled"),
+    ("on roof", "muffled"),
+    ("in distance", "far"),
+    ("in background", "far soft"),
+    ("distant", "far"),
+    ("quiet", "soft"),
+    ("faint", "-10"),
+    ("light", "30%"),
+    ("gentle", "35%"),
+    ("heavy", "95%"),
+    ("strong", "90%"),
+    ("waves", "sea"),
+    ("ocean", "sea"),
+    ("footsteps", "steps"),
+    ("traffic", "city"),
+    ("fireplace", "fire"),
+    ("brook", "stream"),
+];
+
+const MUSIC: Phrases = &[
+    ("gentle", "calm"),
+    ("peaceful", "calm"),
+    ("melancholy", "sad"),
+    ("melancholic", "sad"),
+    ("happy", "hopeful"),
+    ("uplifting", "hopeful"),
+    ("tense", "dark"),
+    ("ominous", "dark"),
+    ("jazz", "warm"),
+    ("jazzy", "warm"),
+    ("light", "playful"),
+    ("slow", "tempo 56"),
+    ("fast", "tempo 112"),
+    ("solo", ""),
+    ("cello", "strings"),
+    ("violin", "strings"),
+    ("vibraphone", "bells"),
+    ("celesta", "bells"),
+    ("with", ""),
+];
+
+const LOOK: Phrases = &[
+    ("monochrome", "mono"),
+    ("bw", "mono"),
+    ("desaturated", "faded"),
+    ("muted", "faded"),
+    ("vibrant", "punchy"),
+    ("contrasty", "punchy"),
+    ("golden", "warm"),
+    ("dreamy", "soft"),
+];
+
+/// Rewrite a whole file.
+pub fn canonical(stmts: Vec<Stmt>, lib: &Library) -> Vec<Stmt> {
+    let mut kinds: HashSet<String> = lib.defs.keys().cloned().collect();
+    let mut own = vec![];
+    for s in &stmts {
+        if let StmtKind::Def(d) = &s.kind {
+            kinds.insert(d.name.clone());
+            own.push(d.clone());
+        }
+    }
+    let r = Rewriter { lib, own, kinds };
+    let mut known = HashSet::new();
+    r.list(stmts, &mut known, true)
+}
+
+struct Rewriter<'a> {
+    lib: &'a Library,
+    own: Vec<std::rc::Rc<Def>>,
+    /// Everything that can be made by name.
+    kinds: HashSet<String>,
+}
+
+impl Rewriter<'_> {
+    /// Statements of one block. `known` holds the names visible in it.
+    fn list(&self, stmts: Vec<Stmt>, known: &mut HashSet<String>, top: bool) -> Vec<Stmt> {
+        let mut out = vec![];
+        for s in stmts {
+            self.statement(s, known, top, &mut out);
+        }
+        self.arrange(out, known)
+    }
+
+    fn statement(&self, s: Stmt, known: &HashSet<String>, top: bool, out: &mut Vec<Stmt>) {
+        let span = s.span;
+        let kind = match s.kind {
+            StmtKind::Cmd(c) if c.head == "shot" && top => StmtKind::Cmd(self.shot(c, span, known)),
+            StmtKind::Cmd(mut c) => {
+                c.args = self.phrases(&c.head, std::mem::take(&mut c.args), known);
+                let mut body = vec![];
+                for b in std::mem::take(&mut c.body) {
+                    // Camera and light speak about the picture wherever they
+                    // are written.
+                    let mut lifted = vec![];
+                    self.statement(b, known, false, &mut lifted);
+                    for b in lifted {
+                        match &b.kind {
+                            StmtKind::Cmd(k) if STAGE.contains(&k.head.as_str()) && !STAGE.contains(&c.head.as_str()) => out.push(b),
+                            _ => body.push(b),
+                        }
+                    }
+                }
+                let mut inner = known.clone();
+                c.body = self.arrange(body, &mut inner);
+                StmtKind::Cmd(c)
+            }
+            StmtKind::For(v, e, body) => StmtKind::For(v, e, self.list(body, &mut known.clone(), false)),
+            StmtKind::If(e, a, b) => StmtKind::If(e, self.list(a, &mut known.clone(), false), self.list(b, &mut known.clone(), false)),
+            StmtKind::Def(d) => {
+                let body = self.list(d.body.clone(), &mut HashSet::new(), false);
+                StmtKind::Def(std::rc::Rc::new(Def { body, ..(*d).clone() }))
+            }
+            k => k,
+        };
+        out.push(Stmt { kind, span });
+    }
+
+    /// `shot 4s 85mm close on mug push`: what is not a time is the camera.
+    fn shot(&self, mut c: Cmd, span: Span, known: &HashSet<String>) -> Cmd {
+        let (mut time, mut view) = (vec![], vec![]);
+        let mut args = std::mem::take(&mut c.args).into_iter().peekable();
+        while let Some(a) = args.next() {
+            let seconds = |a: &Arg| matches!(a.e, Expr::Num(_, Unit::Time | Unit::None));
+            match &a.e {
+                Expr::Num(_, Unit::Time | Unit::None) if view.is_empty() => time.push(a),
+                Expr::Name(n) if n == "from" && args.peek().is_some_and(seconds) => {
+                    time.push(a);
+                    time.extend(args.next());
+                }
+                _ => view.push(a),
+            }
+        }
+        c.args = time;
+        if !view.is_empty() {
+            let given = c.body.iter_mut().find_map(|s| match &mut s.kind {
+                StmtKind::Cmd(k) if k.head == "camera" => Some(k),
+                _ => None,
+            });
+            match given {
+                Some(k) => k.args.splice(0..0, view).for_each(drop),
+                None => {
+                    let camera = Cmd { head: "camera".into(), args: view, body: vec![], bind: None };
+                    c.body.push(Stmt { kind: StmtKind::Cmd(camera), span });
+                }
+            }
+        }
+        c.body = self.list(c.body, &mut known.clone(), false);
+        c
+    }
+
+    fn phrases(&self, head: &str, args: Vec<Arg>, known: &HashSet<String>) -> Vec<Arg> {
+        let table = match head {
+            "camera" => CAMERA,
+            "light" => LIGHT,
+            "sun" => SUN,
+            "sound" => SOUND,
+            "music" => MUSIC,
+            "look" => LOOK,
+            _ if STAGE.contains(&head) => &[],
+            _ => OBJECT,
+        };
+        let object = std::ptr::eq(table, OBJECT);
+        let args: Vec<Arg> = if object { args } else { args.into_iter().flat_map(unhyphen).collect() };
+        let mut out: Vec<Arg> = vec![];
+        let mut i = 0;
+        while i < args.len() {
+            // The longest phrase starting here, unless it is somebody's name.
+            let hit = table.iter().chain(ANY).filter(|(p, _)| matches(p, &args[i..])).max_by_key(|(p, _)| p.len());
+            let named = matches!(&args[i].e, Expr::Name(n) if known.contains(n));
+            match hit {
+                Some((p, to)) if !named => {
+                    out.extend(words(to, args[i].span));
+                    i += p.split(' ').filter(|w| *w != "!").count();
+                }
+                _ => {
+                    out.push(args[i].clone());
+                    i += 1;
+                }
+            }
+        }
+        if object {
+            self.dimensions(head, &mut out);
+        }
+        out
+    }
+
+    /// `height 12` is whatever the object calls its height, else its overall
+    /// size; `spin 40` is a turn that goes on.
+    fn dimensions(&self, head: &str, args: &mut [Arg]) {
+        let has = |p: &str| match (self.own.iter().find(|d| d.name == head).or(self.lib.defs.get(head)), prims::find(head)) {
+            (Some(d), _) => d.params.iter().any(|q| q.name == p),
+            (_, Some(k)) => k.params.iter().any(|q| q.0 == p),
+            _ => false,
+        };
+        for i in 0..args.len().saturating_sub(1) {
+            let Expr::Name(w) = &args[i].e else { continue };
+            if has(w) {
+                continue;
+            }
+            let to = match w.as_str() {
+                "height" if has("h") => "h",
+                "width" if has("w") => "w",
+                "depth" if has("d") => "d",
+                "radius" if has("r") => "r",
+                "height" => "tall",
+                "width" | "length" => "wide",
+                "spin" => {
+                    let speed = args[i + 1].e.clone();
+                    args[i + 1].e = Expr::Bin(BinOp::Mul, Expr::Name("t".into()).into(), speed.into());
+                    "turn"
+                }
+                _ => continue,
+            };
+            args[i].e = Expr::Name(to.into());
+        }
+    }
+
+    /// Put statements into an order in which every object an earlier one leans
+    /// on already exists, and make supports that are only mentioned:
+    /// `mug on table` brings a table.
+    fn arrange(&self, stmts: Vec<Stmt>, known: &mut HashSet<String>) -> Vec<Stmt> {
+        let all: Vec<HashSet<String>> = stmts.iter().map(defines).collect();
+        let mut left: Vec<Option<Stmt>> = stmts.into_iter().map(Some).collect();
+        let mut out = vec![];
+        for i in 0..left.len() {
+            self.place(i, &all, &mut left, known, &mut out, 0);
+        }
+        out
+    }
+
+    fn place(&self, i: usize, all: &[HashSet<String>], left: &mut [Option<Stmt>], known: &mut HashSet<String>, out: &mut Vec<Stmt>, depth: usize) {
+        let Some(s) = left[i].take() else { return };
+        for need in leans_on(&s) {
+            if known.contains(&need) || depth > 16 {
+                continue;
+            }
+            match (0..left.len()).find(|&j| left[j].is_some() && all[j].contains(&need)) {
+                Some(j) => self.place(j, all, left, known, out, depth + 1),
+                None if self.kinds.contains(&need) => {
+                    let c = Cmd { head: need.clone(), args: vec![], body: vec![], bind: None };
+                    out.push(Stmt { kind: StmtKind::Cmd(c), span: s.span });
+                    known.insert(need);
+                }
+                None => {}
+            }
+        }
+        known.extend(all[i].iter().cloned());
+        out.push(s);
+    }
+}
+
+/// `close-up` is read as a subtraction; outside of objects it is two words.
+fn unhyphen(a: Arg) -> Vec<Arg> {
+    match &a.e {
+        Expr::Bin(BinOp::Sub, x, y) => match (&**x, &**y) {
+            (Expr::Name(_), Expr::Name(_)) => vec![Arg { e: (**x).clone(), span: a.span }, Arg { e: (**y).clone(), span: a.span }],
+            _ => vec![a],
+        },
+        _ => vec![a],
+    }
+}
+
+fn matches(phrase: &str, args: &[Arg]) -> bool {
+    let mut args = args.iter();
+    phrase.split(' ').all(|w| match (w, args.next()) {
+        ("!", next) => !matches!(next, Some(Arg { e: Expr::Num(..) | Expr::Neg(_) | Expr::Bin(..) | Expr::Tuple(_), .. })),
+        (w, Some(Arg { e: Expr::Name(n), .. })) => n == w,
+        _ => false,
+    })
+}
+
+/// Names a statement brings into being, those of its block included.
+fn defines(s: &Stmt) -> HashSet<String> {
+    match &s.kind {
+        StmtKind::Cmd(c) => {
+            let mut names: HashSet<String> = c.body.iter().flat_map(defines).collect();
+            names.insert(c.head.clone());
+            names.extend(c.bind.clone());
+            names
+        }
+        StmtKind::Let(n, _) => HashSet::from([n.clone()]),
+        StmtKind::For(_, _, b) => b.iter().flat_map(defines).collect(),
+        StmtKind::If(_, a, b) => a.iter().chain(b).flat_map(defines).collect(),
+        _ => HashSet::new(),
+    }
+}
+
+/// Objects a statement is placed in relation to.
+fn leans_on(s: &Stmt) -> Vec<String> {
+    let StmtKind::Cmd(c) = &s.kind else { return vec![] };
+    if STAGE.contains(&c.head.as_str()) {
+        return vec![];
+    }
+    let word = |a: &Arg| match &a.e {
+        Expr::Name(n) => Some(n.clone()),
+        _ => None,
+    };
+    c.args.windows(2).filter(|w| word(&w[0]).is_some_and(|r| RELATIONS.contains(&r.as_str()))).filter_map(|w| word(&w[1])).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Cache, Film};
+
+    /// Both sources give the same picture.
+    fn same(a: &str, b: &str) {
+        let show = |src: &str| {
+            let f = Film::compile(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+            let mut s = f.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+            let v = s.survey().unwrap();
+            let c = &v.scene.camera;
+            let mut o: Vec<String> = v.sights.iter().map(|s| format!("{} {:.2} {:.2} {:.2}", s.name, s.left, s.right, s.top)).collect();
+            o.sort();
+            format!("{:?} {:.1} {:.1} {o:?} {}", c.xf[0].o, c.focal, c.fstop, v.scene.lights.len())
+        };
+        assert_eq!(show(a), show(b), "{a}\n--- differs from ---\n{b}");
+    }
+
+    const SET: &str = "def slab\n  box 60,2,40\ndef cup h=9\n  cyl 4 h\n";
+
+    #[test]
+    fn phrases_mean_the_same_as_words() {
+        let t = |a: &str, b: &str| same(&format!("{SET}slab\n  cup\n{a}"), &format!("{SET}slab\n  cup\n{b}"));
+        t("camera close-up on the cup, low, push in", "camera close on cup low push");
+        t("camera 50mm close up on cup from left", "camera 50mm close on cup left");
+        t("camera at 0,20,60 looking at cup", "camera from 0,20,60 on cup");
+        t("camera on cup\nlight from above dim", "camera on cup\nlight top -1.5");
+        t("shot 2s 85mm close on cup", "shot 2s\n  camera 85mm close on cup");
+    }
+
+    #[test]
+    fn objects_in_natural_order_and_position() {
+        let t = |a: &str, b: &str| same(&format!("{SET}{a}\ncamera on cup"), &format!("{SET}{b}\ncamera on cup"));
+        t("cup on slab", "slab\ncup on slab");
+        t("slab\n  cup to the left of ball\n  ball 3", "slab\n  ball 3\n  cup left ball");
+        t("slab\n  cup height 12", "slab\n  cup h 12");
+        t("slab\n  cup\n  camera on cup\n  light left", "slab\n  cup\nlight left");
+    }
+
+    #[test]
+    fn a_name_in_use_is_not_a_phrase() {
+        // `near` is an object here, not a word for `beside`.
+        same("near = box 4\nbox 6 left near\ncamera on near", "n = box 4\nbox 6 left n\ncamera on n".replace("n =", "near =").replace(" n\n", " near\n").replace("on n", "on near").as_str());
+    }
+}

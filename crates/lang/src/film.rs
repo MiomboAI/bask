@@ -5,6 +5,7 @@ use crate::build::{Builder, Cache, Library, Names};
 use crate::error::Error;
 use crate::eval::Clock;
 use crate::group::Group;
+use crate::idiom;
 use crate::look::is_look;
 use crate::parse::parse;
 use crate::survey::{self, Sight};
@@ -56,7 +57,7 @@ impl Film {
             }
         }
         let mut errors = vec![];
-        for s in parse(src, 0)? {
+        for s in idiom::canonical(parse(src, 0)?, &f.lib) {
             let c = match &s.kind {
                 _ if f.define(&s) => continue,
                 StmtKind::Cmd(c) => c,

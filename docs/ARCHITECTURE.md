@@ -41,7 +41,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 
 ## Language pipeline (`em-lang`)
 
-`lexer` -> `parse` (syntax tree) -> `film` (definitions, shots) -> `build`
+`lexer` -> `parse` (syntax tree) -> `idiom` (many phrasings to one) -> `film` (definitions, shots) -> `build`
 (statements to placed objects) with `args` (sorting words and values),
 `place` (relations to positions), `arrange` (rows, scatterings, heaps),
 `cover` (copies set into a surface), `prims` (shapes), `shape` (fields compiled
@@ -57,6 +57,10 @@ Relief (`em-geo::relief`) refines a mesh only where the function has detail and
 keeps creases, so a displaced body stays one closed mesh with exact normals.
 Implicit bodies (`em-geo::nets`) are intersections of functions: every face
 knows which function made it, which is how a cut shows a second material.
+
+Natural phrasings are accepted in `idiom.rs`, one table line each, never by
+special cases further down. Errors are one line, name the author's own line
+and column, and suggest the nearest word.
 
 Anything that can be written in the language belongs in `std/*.em`, not in
 Rust. Rust gets a new primitive only when the language cannot express it.

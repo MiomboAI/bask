@@ -22,9 +22,10 @@ pub struct Place {
     pub turn: f32,
     pub tilt: V3,
     pub scale: V3,
-    /// Uniform scaling to an overall height or width.
+    /// Uniform scaling to an overall height, width or largest extent.
     pub tall: Option<f32>,
     pub wide: Option<f32>,
+    pub size: Option<f32>,
     pub gap: Option<f32>,
     /// Relation word and the object it refers to.
     pub relation: Option<(String, Option<String>)>,
@@ -41,6 +42,7 @@ impl Default for Place {
             scale: V3::ONE,
             tall: None,
             wide: None,
+            size: None,
             gap: None,
             relation: None,
             with: None,
@@ -55,7 +57,7 @@ impl Place {
         let k = match (self.tall, self.wide) {
             (Some(t), _) => t / size.y.max(1e-6),
             (_, Some(w)) => w / size.x.max(size.z).max(1e-6),
-            _ => 1.0,
+            _ => self.size.map_or(1.0, |s| s / size.max_comp().max(1e-6)),
         };
         let rad = std::f32::consts::PI / 180.0;
         Xf::rotate(V3::Y, -self.turn * rad)

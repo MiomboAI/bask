@@ -12,10 +12,8 @@ table walnut                  // outside a shot: present in every shot
   plate behind mug
     scatter 9 biscuit         // on the plate
 light window left
-shot 4s
-  camera 85mm f2 on mug close low push 10%
-shot 3s
-  camera 35mm on table wide high left orbit 20
+shot 4s 85mm f2 on mug close low push 10%
+shot 3s 35mm on table wide high left orbit 20
 ```
 
 **Objects** `name [value..] [material] [colour] [key value..] [where]`, in any
@@ -33,7 +31,7 @@ deep, `spiral` as plants grow, `where EXPR(p)`); `for i 10`, `if a>b`.
 **Light** `sun 17:30`, `sun low back left`, `sky clear|hazy|overcast|sunset|night`,
 `haze 80m`; `light left high soft warm -1` (words for side, height, size,
 colour; a number is stops), `light window left`.
-**Camera** lens and stop; `on X..`; `macro close medium wide far` or `fill 70%`;
+**Camera** on the `shot` line, or a `camera` line in its block: lens and stop; `on X..`; `macro close medium wide far` or `fill 70%`;
 `top high eye level low` or `up 25`; `front left right side back` or
 `around 40`; moves `push pull orbit truck rise sink pan tip zoom [amount]`;
 `focus X`, `rack A B 1..2.5`, `shift .2,0`, `handheld`, `still`, `follow`;

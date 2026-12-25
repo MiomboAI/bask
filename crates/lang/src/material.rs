@@ -42,6 +42,9 @@ pub fn is_property(n: &str) -> bool {
     FIELDS.iter().any(|f| f.0 == n) || REST.contains(&n)
 }
 
+/// Longest line of ancestors a material may have.
+const MAX_DEPTH: u32 = 16;
+
 /// A material as the language sees it.
 #[derive(Clone)]
 pub struct Mat {
@@ -150,13 +153,26 @@ impl Builder<'_> {
         Ok(())
     }
 
+    /// The first setting that is no property and that no ancestor of the
+    /// material declares.
+    pub(crate) fn stray<'s>(&self, m: &'s MatRef) -> Option<&'s str> {
+        let (mut takes, mut name) = (vec![], m.name.as_str());
+        for _ in 0..MAX_DEPTH {
+            let Some(d) = self.lib.mats.get(name) else { break };
+            takes.extend(d.params.iter().map(|p| p.name.as_str()));
+            let Some(Expr::Name(parent)) = d.base.first().map(|a| &a.e) else { break };
+            name = parent;
+        }
+        m.sets.iter().map(|s| s.0.as_str()).find(|n| !is_property(n) && !takes.contains(n))
+    }
+
     /// Run a material's body with `sets` in place of its defaults. Returns the
     /// settings that no parameter in the line of ancestors took.
     fn mat_body(&mut self, name: &str, sets: &Sets, at: Span, depth: u32) -> Result<Sets> {
         let Some(def): Option<Rc<Def>> = self.lib.mats.get(name).cloned() else {
             return err(at, self.no_such(name, "material", self.lib.mats.keys()));
         };
-        if depth > 16 {
+        if depth > MAX_DEPTH {
             return err(at, format!("material {name} inherits from itself"));
         }
         let given = |n: &str| sets.iter().rev().find(|s| s.0 == n).map(|s| s.1.clone());

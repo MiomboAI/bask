@@ -102,7 +102,7 @@ impl Builder<'_> {
                     }
                     continue;
                 }
-                "turn" | "scale" | "tilt" | "tall" | "wide" | "gap" => {
+                "turn" | "scale" | "tilt" | "tall" | "wide" | "size" | "gap" => {
                     let v = value(self, w)?;
                     let Some(v) = v.v3().or(v.nums().filter(|n| n.len() == 2).map(|n| V3::new(n[0], 0.0, n[1]))) else {
                         return err(at, format!("{w} takes a number"));
@@ -114,6 +114,7 @@ impl Builder<'_> {
                         "tilt" => g.place.tilt = if v.x == v.z && v.x == v.y { V3::new(0.0, 0.0, -v.x) } else { v },
                         "tall" => g.place.tall = Some(v.x),
                         "wide" => g.place.wide = Some(v.x),
+                        "size" => g.place.size = Some(v.x),
                         _ => g.place.gap = Some(v.x),
                     }
                     continue;
@@ -178,7 +179,7 @@ impl Builder<'_> {
                 g.edits.sets.push((w.clone(), v));
                 continue;
             }
-            let known = want.iter().map(|p| p.0.as_str()).chain(["at", "turn", "tilt", "scale", "tall", "wide", "with"]);
+            let known = want.iter().map(|p| p.0.as_str()).chain(["at", "turn", "tilt", "scale", "tall", "wide", "size", "with"]);
             let known = known.chain(RELATIONS.iter().copied()).chain(self.lib.mats.keys().map(|s| s.as_str()));
             let known = known.chain(self.lib.mods.keys().map(|s| s.as_str())).chain(crate::eval::COLORS.iter().map(|c| c.0));
             return err(at, match nearest(w, known) {
