@@ -78,8 +78,8 @@ mat pebble color=rgb(.235,.22,.195) damp=0 who=0 large=1
   tone = fbm(q*.03+7,5)
   chip = ridge(q*.10+3,5)
   color = mix(color,rgb(.27,.20,.135),smooth(0,.5,tone))*(1+.5*fbm(q*.35,4)+.2*fbm(q*2.5,3))*(.72+.45*chip)
-  pale = smooth(.10,.36,fbm(q*.13+5,5)+.22*n.y-.10)
-  color = mix(color,rgb(.36,.37,.27),.75*pale)
+  pale = smooth(.10,.36,fbm(q*.13+5,5)+.22*n.y-.10-.25*damp)
+  color = mix(color,rgb(.36,.37,.27),.75*pale)*(1-.45*min(1,damp))
   green = smooth(.45,.75,.8*n.y+.7*fbm(q*.06+9,4)+damp-.45)*min(1,2*damp)
   color = mix(color,rgb(.075,.095,.025)*(1+.5*fbm(q*1.5,3)),green)
   rough = .92
@@ -244,6 +244,86 @@ mod flowing speed=55
   rush = .2+1.2*smooth(-.25,.35,fbm((a*.006,c*.012,0),3))
   bump = bump+rush*(1.5*fbm((a*.055,c*.026,t*.35),3)+.9*fbm(((a-speed*t)*.08,c*.07,t*.6),3))
 
+// Rock across the brook, 3 m high in three steps, at which its water falls. To
+// the sides it runs out into slopes.
+mod ledge
+  a = p.x*.5+p.z*.86
+  c = p.x*.86-p.z*.5-250
+  side = abs(c)
+  // Where the water runs it has worn the steps straight, the lowest away.
+  free = .12+.88*smooth(50,150,side)
+  edge = (a+650+90*(fbm((c*.006,0,5),3)-fbm((0,0,5),3))*free)/(1+7*smooth(80,700,side))
+  worn = 16*free*fbm((c*.03,a*.012,2),4)
+  step1 = smooth(14,-10,edge-150+worn+40*free*fbm((c*.012,0,11),2))
+  step2 = smooth(12,-12,edge-85-worn+30*free*fbm((c*.015,0,23),2))
+  step3 = smooth(14,-14,edge+worn)
+  low = .1*smooth(75,125,side)
+  middle = .52+.16*(fbm((c*.004,0,31),2)-fbm((0,0,31),2))
+  rise = low*step1+(middle-low)*step2+(1-middle)*step3
+  groove = 20*smooth(100,55,side+12*fbm((a*.01,0,4),2))*smooth(.3,.5,rise)
+  pool = 45*exp(-(c*c+(a+500)^2)/30000)*(1-smooth(0,.05,rise))
+  displace = displace*(1-.5*rise)+330*rise*(1+.25*fbm((c*.004,0,8),2)*smooth(100,300,side))-groove-pool
+  bare = smooth(.16,.42,1-up+.25*fbm(p*.02,3))
+  damp = smooth(260,60,side+80*fbm(p*.01,3))
+  crevice = smooth(.07,0,crack((c*.011,p.y*.022,a*.011)+.35*fbm(p*.015,3)))
+  stone = rgb(.10,.092,.08)*(1+.9*fbm(p*.02,5)+.35*fbm(p*.2,4))*(1-.45*crevice)*(1-.55*damp)
+  color = mix(color,stone,bare)
+  green = bare*smooth(.35,.75,fbm(p*.03+3,4)+.8*up+.25*damp-.2)
+  color = mix(color,rgb(.05,.075,.016)*(1+.6*fbm(p*.3,4)),green)
+  rough = mix(rough,mix(.8,.25,damp),bare*(1-green))
+  bump = mix(bump,7*fbm(p*.03,6),bare)
+  // Water rushes over the flat parts.
+  runs = smooth(75,50,side+22*fbm((c*.02,a*.02,1),3))*smooth(.02,.12,rise)*smooth(.35,.7,up)
+  froth = smooth(-.35,.45,fbm((c*.07,(a-190*t)*.018,t*1.5),4)+.3*fbm((c*.3,(a-190*t)*.08,t*4),3))
+  color = mix(color,rgb(.50,.52,.52)*froth+rgb(.02,.022,.018)*(1-froth),runs)
+  rough = mix(rough,.2+.6*froth,runs)
+  bump = mix(bump,2*fbm((c*.07,(a-190*t)*.03,t*2),4),runs)
+
+// Foam and waves where the water comes down, and what the brook carries off.
+mod churned
+  a = p.x*.5+p.z*.86
+  c = p.x*.86-p.z*.5-250
+  far = len((c*.8,(a+505)*1.1,0))
+  q = (c*.018,(a-45*t)*.013,t*.12)
+  lace = .6*ridge(q,5)+.4*ridge(q*3.7+(7,0,3),4)
+  boil = exp(-far/150)
+  white = max(smooth(.8,1.1,lace+.85*boil-.16),smooth(.72,.95,boil+.35*fbm((c*.06,a*.06,t*1.5),3)))
+  color = mix(color,rgb(.50,.52,.52)*(.8+.4*fbm((c*.1,a*.1,t),3)),white)
+  rough = mix(rough,.9,white)
+  bump = bump+2.2*exp(-far/170)*sin(far*.16-t*7+3*fbm((c*.02,a*.02,t*.5),2))+5*exp(-far/110)*fbm((c*.05,a*.05,t*1.4),3)
+
+// Water in free fall. Every bit of it keeps its place in the pattern from the
+// moment it leaves the ledge, so strands grow longer the faster they fall.
+// `uv.y` is the share of its time in the air, in per cent.
+mat torrent color=rgb(.68,.715,.73) high=300 span=100 who=0
+  age = uv.y*.01
+  left = t-age*(2*high/980)^.5
+  strands = fbm((uv.x*.05,left*2.2,who),4)+.7*fbm((uv.x*.035,0,who+20),2)
+  drops = fbm((uv.x*.45,left*11,who+7),6,.6)
+  rim = min(uv.x,span-uv.x)/span
+  thick = .45+1.1*strands+.9*drops-.9*smooth(.22,0,rim)-.6*smooth(.1,0,age)
+  opacity = smooth(-.2,1,thick)
+  color = color*(.55+.65*smooth(-.1,1.1,thick))
+  rough = .5
+  through = .45
+  thin = 1
+  bump = .8*drops
+
+// It leaves the ledge at the height `high` over its foot and lands `out` in
+// front of it.
+def fallingwater w=100 high=300 out=70 who=0..99
+  sheet w,100 torrent high high span w who who warp (p.x*(1.12+.0025*p.z)+9*fbm((p.x*.03,p.z*.02,who),3),high*(1-max(0,.425+.0115*p.z)^2)+3,out*(.5+.01*p.z)-12+12*fbm((p.x*.035,p.z*.012,who+3),3))
+
+// What comes down over `ledge`.
+def cascade
+  for i 3
+    fallingwater 85-14*i 176 46+12*i at 250-6*i,104,-650
+  fallingwater 56 146 50 at 202,-28,-563
+  fallingwater 74 146 57 at 272,-28,-563
+  fallingwater 36 146 70 at 260,-28,-560
+  fallingwater 20 146 46 at 320,-28,-564
+  fallingwater 15 146 44 at 166,-28,-564
+
 // ---- Plants. One material colours all blades of a tuft: each carries a random
 // number in the whole part of uv.x, and uv.y runs from foot to tip.
 
@@ -406,7 +486,7 @@ def forest birch=off pine=off fir=off
 
 // `ground grass`: the land to the horizon and what covers it. Any material
 // will do.
-def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off brook=off cliffs=off beach=off rolling=1 : soil
+def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off brook=off waterfall=off cliffs=off beach=off rolling=1 : soil
   if lake
     land rolling*18*fbm((p.x,0,p.z)*.0011,4) basin
     sea fetch .6 swell 0 breeze .7 at 0,-25,0
@@ -422,6 +502,13 @@ def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=of
     sea seawater color rgb(.013,.012,.006) flowing fetch .05 swell 0 breeze 1 at 0,-20,0
     sow rock 30 mossy .6 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*fbm((p.x,0,p.z)*.006))
     sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*fbm((p.x,0,p.z)*.02))
+  else if waterfall
+    land rolling*18*fbm((p.x,0,p.z)*.0011,4) gully ledge
+    sea seawater color rgb(.013,.012,.006) flowing churned fetch .05 swell 0 breeze 1 at 0,-20,0
+    cascade at 0,0,0 turn -30
+    sow rock 45 mossy .8 every 120 vary .7 sway 0 to 60m where .8*smooth(-30,40,p.y)*smooth(420,300,p.y)
+    sow rock 30 mossy .7 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*fbm((p.x,0,p.z)*.006))
+    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*fbm((p.x,0,p.z)*.02))
   else if sand
     land rolling*18*fbm((p.x,0,p.z)*.0011,4) rippled
   else if snow
@@ -429,14 +516,18 @@ def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=of
   else
     land rolling*18*fbm((p.x,0,p.z)*.0011,4)
   if grass
-    if lake+brook
+    if lake+brook+waterfall
       sow tuft every 5.5 where if(lake,p.y/20-.35,p.y/5+2.4)+2*fbm((p.x,0,p.z)*.012,4)
     else if cliffs
       sow tuft every 5.5 where smooth(-260,-120,p.y)
     else
       sow tuft every 5.5
   else if leaves
-    sow litter every 7 sway 0
+    if waterfall
+      // None stay where the water runs over the rock.
+      sow litter every 7 sway 0 where smooth(110,170,abs(p.x*.86-p.z*.5-250))+smooth(-430,-400,p.x*.5+p.z*.86)
+    else
+      sow litter every 7 sway 0
   else if gravel+shingle
     sow stones every 14 sway 0
     sow stones r 6 every 60 sway 0

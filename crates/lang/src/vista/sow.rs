@@ -43,6 +43,14 @@ const TELLING: f32 = 100.0;
 /// Water may reach up to this share of a stone, but no higher than this, cm.
 const WADES: f32 = 0.3;
 const KNEE: f32 = 25.0;
+/// Slope, as rise over run, on which things begin to slip, and from which on
+/// none holds on, on a patch of ground of at most this half size, cm.
+const SLIPS: f32 = 1.0;
+const FALLS: f32 = 1.7;
+const FOOTING: f32 = 40.0;
+/// Beds lie only where the ground is even up to this share of the height of
+/// what is in them.
+const EVEN: f32 = 0.5;
 
 /// Beds are not divided into some narrower than this many pixels.
 const NARROW: f32 = 8.0;
@@ -479,11 +487,10 @@ impl Plan<'_> {
         out
     }
 
-    /// Share of the places that are taken around some points.
+    /// Share of the places that are taken around some points on the land.
     fn share(&self, p: &[V3]) -> Vec<f32> {
-        let p = self.soil.on(p);
-        let mut k = self.keep.map_or(vec![1.0; p.len()], |f| f.eval_points(&p, 0.0));
-        k.iter_mut().zip(&p).filter(|(_, p)| p.y < self.wet).for_each(|(k, _)| *k = 0.0);
+        let mut k = self.keep.map_or(vec![1.0; p.len()], |f| f.eval_points(p, 0.0));
+        k.iter_mut().zip(p).filter(|(_, p)| p.y < self.wet).for_each(|(k, _)| *k = 0.0);
         k
     }
 
@@ -496,15 +503,18 @@ impl Plan<'_> {
             let h = self.levels[q.level].reach(q.half);
             [(0.0, 0.0), (-h, -h), (h, -h), (-h, h), (h, h)].map(|(a, b)| v3(q.x + a, 0.0, q.z + b))
         };
-        let looks: Vec<V3> = these.iter().flat_map(corners).collect();
+        let looks = self.soil.on(&these.iter().flat_map(corners).collect::<Vec<V3>>());
+        let shares = self.share(&looks);
         let mut out = Planted::default();
-        these.iter().zip(self.share(&looks).chunks(5)).for_each(|(q, share)| self.settle(q, share, &mut out));
+        for (q, (looks, share)) in these.iter().zip(looks.chunks(5).zip(shares.chunks(5))) {
+            self.settle(q, looks, share, &mut out);
+        }
         out
     }
 
-    /// Plant a square of which these shares are taken in the middle and at the
-    /// corners, or halve it.
-    fn settle(&self, q: &Square, share: &[f32], out: &mut Planted) {
+    /// Plant a square, or halve it. `looks` are its middle and its corners on
+    /// the land, `share` tells how many of the places there are taken.
+    fn settle(&self, q: &Square, looks: &[V3], share: &[f32], out: &mut Planted) {
         let lv = &self.levels[q.level];
         let h = lv.reach(q.half);
         // Thinning out towards the end hides where it is.
@@ -517,20 +527,27 @@ impl Plan<'_> {
         let near = |v: f32| (v / self.every).round() as i64 as u64;
         let id = hash::combine64(hash::combine64(self.seed, q.half as u64), hash::combine64(near(q.x), near(q.z)));
         let mut dice = Dice(id);
-        let mut plant = |bed, own: Xf, (x, z): (f32, f32), r: f32, upright: bool| {
+        // Where the ground is steep only those hold on that drew their place
+        // with some `luck`, best at 0.
+        let mut plant = |bed, own: Xf, (x, z): (f32, f32), r: f32, upright: bool, luck: f32| {
             let (y, a, b) = self.soil.lie(x, z, r);
+            if luck * (FALLS - SLIPS) >= FALLS - a.hypot(b) {
+                return;
+            }
             let (a, b) = if upright { (0.0, 0.0) } else { (a, b) };
             let tilt = Xf { x: v3(1.0, a, 0.0), y: V3::Y, z: v3(0.0, b, 1.0), o: v3(x, y, z) };
             out.spots.push(Spot { bed, xf: tilt * own, id });
         };
-        // Whole beds within patches; at their edges one by one, or from afar
-        // by small beds.
+        // Whole beds within patches on even ground; at their edges one by one,
+        // or from afar by small beds.
         let small = q.half + 1 >= lv.halvings() || h < NARROW * self.view.pixel * away;
-        let whole = lo > 0.9 || (q.level > 0 && small);
+        let bulge = looks[1..].iter().map(|p| p.y).sum::<f32>() / 4.0 - looks[0].y;
+        let whole = (lo > 0.9 && bulge.abs() < EVEN * self.tall) || (q.level > 0 && small);
         if q.half < lv.halvings() && whole && !self.is_blocked(q.x, q.z, h) {
-            if dice.f() < share[0] * fade {
+            let (roll, chance) = (dice.f(), share[0] * fade);
+            if roll < chance {
                 let quarter = (dice.next() % 4) as f32 * std::f32::consts::FRAC_PI_2;
-                plant(lv.bed(q.half, dice.next() as usize % BEDS), Xf::rotate(V3::Y, quarter), (q.x, q.z), h, false);
+                plant(lv.bed(q.half, dice.next() as usize % BEDS), Xf::rotate(V3::Y, quarter), (q.x, q.z), h, false, roll / chance);
             }
             return;
         }
@@ -542,9 +559,9 @@ impl Plan<'_> {
         let (which, m) = within(id, 0, 1, lv.gap, self.vary, self.upright);
         let (x, z) = (q.x + m.o.x, q.z + m.o.z);
         let in_the_lens = self.clear.iter().any(|(e, r)| (e.x - x).hypot(e.z - z) < *r);
-        let taken = dice.f() < self.share(&[v3(x, 0.0, z)])[0] * fade;
-        if taken && !in_the_lens && !self.is_blocked(x, z, 0.3 * lv.gap.min(self.tall)) {
-            plant(lv.first + which as usize % lv.kinds, Xf { o: V3::ZERO, ..m }, (x, z), lv.gap * 0.5, self.upright);
+        let (roll, chance) = (dice.f(), self.share(&self.soil.on(&[v3(x, 0.0, z)]))[0] * fade);
+        if roll < chance && !in_the_lens && !self.is_blocked(x, z, 0.3 * lv.gap.min(self.tall)) {
+            plant(lv.first + which as usize % lv.kinds, Xf { o: V3::ZERO, ..m }, (x, z), (lv.gap * 0.5).min(FOOTING), self.upright, roll / chance);
         }
     }
 }

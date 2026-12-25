@@ -80,6 +80,37 @@ fn nothing_grows_through_things() {
     assert!(near > 29.0 && near < 34.0, "{near}");
 }
 
+/// Lowest and highest point of a thing.
+fn extent(i: &em_scene::Item) -> (f32, f32) {
+    let y = i.shape.bounds().corners().map(|c| i.xf[0].point(c).y);
+    (y.iter().copied().fold(f32::INFINITY, f32::min), y.iter().copied().fold(f32::NEG_INFINITY, f32::max))
+}
+
+#[test]
+fn nothing_holds_on_to_a_steep_face() {
+    // Heavy things are sown one by one, light ones in wide beds.
+    for thing in ["ball 2", "sheet 3,3 at 0,1,0"] {
+        // A step 3 m high and 20 cm deep, seen from above.
+        let src = format!("def pebble\n  {thing}\nland 300*smooth(290,310,-p.z)\nsow pebble every 9 sway 0 to 12m\nshot 1s 24mm from 0,700,300 to 0,150,-300\n");
+        let s = &scenes(&src, &[0.0])[0];
+        let sown = s.items.iter().filter(|i| i.shape.bounds().size().x < 1e3);
+        let high: Vec<f32> = sown.flat_map(|i| i.shape.mesh.p.iter().map(|p| i.xf[0].point(*p).y)).collect();
+        // Over the edge, but not on the face.
+        let [below, above] = [-12.0..12.0, 288.0..312.0].map(|r| high.iter().filter(|y| r.contains(*y)).count());
+        assert!(below > 1000 && above > 1000 && below + above == high.len(), "{thing}: {below} below, {above} above of {}", high.len());
+    }
+}
+
+#[test]
+fn the_brook_falls_where_the_rock_ends() {
+    // A grain in the groove, a step before the edge.
+    let s = &scenes("ground moss waterfall\nball .1 at -122,-712\nshot 4s 35mm from 190,75,330 to -100,140,-690\n", &[0.0])[0];
+    let sizes = |lo: f32, hi: f32| s.items.iter().filter(move |i| (lo..hi).contains(&i.shape.bounds().size().max_comp()));
+    let grain = sizes(0.0, 1.0).next().expect("the grain");
+    let fall = sizes(200.0, 400.0).map(extent).find(|e| e.1 - e.0 > 250.0).expect("the fall");
+    assert!((fall.1 - grain.xf[0].o.y).abs() < 12.0 && fall.0 < -20.0, "from {} down to {}, rock at {}", fall.1, fall.0, grain.xf[0].o.y);
+}
+
 #[test]
 fn the_sea_moves_with_the_clock_and_floats_things() {
     let s = scenes(&format!("sea fetch 80 swell 0 breeze 6\nball 30\n{VIEW}"), &[0.0, 1.0]);

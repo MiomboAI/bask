@@ -43,7 +43,8 @@ things in its block, placed by coordinates, as one. `for i 10`, `if a>b`,
 asphalt`, any material) reaches to the horizon; landforms are treatments:
 `ground sand dunes`, `ground grass hills`, `mountains` (around an open valley);
 `ground grass lake`, `ground sand beach` and `ground grass cliffs` have water
-ahead of the origin, `ground leaves brook` a stream that passes on the right;
+ahead of the origin, `ground leaves brook` a stream that passes on the right,
+and with `waterfall` it comes over a ledge ahead, 3 m high;
 `ground asphalt puddles .5` is wet, and `rained` leaves rings of rain on it, as
 on a `sea rained`.
 `meadow` is grass with flowers, `forest` (or `forest birch|pine|fir`) a wood
