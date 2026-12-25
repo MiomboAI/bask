@@ -37,7 +37,8 @@ pub struct Moment {
     /// Vertices whose surroundings the liquid's surface passes through.
     shown: Vec<u32>,
     thread: Vec<Knot>,
-    foot: Option<Foot>,
+    /// Lower end of the thread, as wide as what it lays down.
+    heel: Vec<Knot>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -74,10 +75,16 @@ impl Skin {
             }
         }
         let foot = match (a.foot, b.foot) {
-            (Some(a), Some(b)) => Some(Foot { at: a.at.mix(b.at, f), r: a.r + (b.r - a.r) * f }),
+            (Some(a), Some(b)) => {
+                let coil = a.coil.mix(&b.coil, f);
+                let axis = (a.at - a.coil.touch()).mix(b.at - b.coil.touch(), f);
+                Some(Foot { at: axis + coil.touch(), r: a.r + (b.r - a.r) * f, coil })
+            }
             (a, b) => if f < 0.5 { a } else { b },
         };
-        Moment { depth, shown, thread: threaded(a, b, f), foot }
+        let mut thread = threaded(a, b, f);
+        let heel = foot.map_or(vec![], |f| settle(&mut thread, &f));
+        Moment { depth, shown, thread, heel }
     }
 
     /// Depth of a state on wet vertices, and as far beyond its edge as the
@@ -116,7 +123,7 @@ impl Skin {
         if !open.shown.is_empty() {
             let which = self.touched(&[open, close]);
             let (now, then) = (self.field(open, &which), self.field(close, &which));
-            body = finish(&now, &then);
+            body = finish(&now, &then, |p| carried(p, &open.heel, &close.heel));
         }
         [body, thread(&open.thread, &close.thread)]
     }
@@ -135,7 +142,7 @@ impl Skin {
             for k in span(2) {
                 for j in span(1) {
                     for i in span(0) {
-                        on[field.number([i, j, k])] |= field.stored([i, j, k]).is_some();
+                        on[field.number([i, j, k])] = true;
                     }
                 }
             }
@@ -144,9 +151,7 @@ impl Skin {
             for &i in &m.shown {
                 mark(g.p[i as usize] + g.n[i as usize] * m.depth[i as usize], 3.0 * g.dx);
             }
-            if let Some(f) = m.foot {
-                (0..4).for_each(|k| mark(f.at + v3(0.0, k as f32 * f.r, 0.0), 3.0 * g.dx + f.r));
-            }
+            m.heel.iter().for_each(|k| mark(k.p, 3.0 * g.dx + k.r));
         }
         (0..on.len()).filter(|&b| on[b]).collect()
     }
@@ -156,18 +161,25 @@ impl Skin {
         let (g, base) = (&*self.ground, &self.ground.field);
         let mut out = Grid::like(base);
         out.store(which);
-        let from: Vec<usize> = (0..out.len()).map(|b| base.stored(out.place(b)).expect("touched")).collect();
-        let corner: Vec<V3> = (0..out.len()).map(|b| out.corner(out.place(b))).collect();
+        let from: Vec<Option<usize>> = (0..out.len()).map(|b| base.stored(out.place(b))).collect();
+        let place: Vec<[usize; 3]> = (0..out.len()).map(|b| out.place(b)).collect();
+        let corner: Vec<V3> = place.iter().map(|&p| out.corner(p)).collect();
         out.fill(|b, d| {
-            let ties = self.ties[from[b]].get_or_init(|| ties(g, from[b]));
-            let above = base.block(from[b]);
-            for (s, d) in d.iter_mut().enumerate() {
-                let near = &ties.near[ties.first[s] as usize..ties.first[s + 1] as usize];
-                let depth = if near.is_empty() { DEEP * g.dx } else { near.iter().map(|n| n.1 * m.depth[n.0 as usize]).sum() };
-                *d = above[s] + g.ball - depth;
+            if let Some(from) = from[b] {
+                let ties = self.ties[from].get_or_init(|| ties(g, from));
+                let above = base.block(from);
+                for (s, d) in d.iter_mut().enumerate() {
+                    let near = &ties.near[ties.first[s] as usize..ties.first[s + 1] as usize];
+                    let depth = if near.is_empty() { DEEP * g.dx } else { near.iter().map(|n| n.1 * m.depth[n.0 as usize]).sum() };
+                    *d = above[s] + g.ball - depth;
+                }
+            } else {
+                // Either far above the ground or far below it.
+                let node = place[b].map(|c| (c * CELLS) as i32);
+                d.fill(base.node(node));
             }
-            if let Some(f) = m.foot {
-                weld(d, corner[b], base.h, &f);
+            if !m.heel.is_empty() {
+                weld(d, corner[b], base.h, &m.heel);
             }
         });
         out
@@ -229,25 +241,60 @@ fn solve(m: [[f64; 3]; 3]) -> [f64; 3] {
     c.map(|v| v / det)
 }
 
-/// Join the lowest part of the thread to the body with a fillet.
-fn weld(d: &mut [f32; BLOCK], corner: V3, h: f32, f: &Foot) {
-    let k = 1.2 * f.r;
+/// Join the lower end of the thread to the body with a fillet.
+fn weld(d: &mut [f32; BLOCK], corner: V3, h: f32, heel: &[Knot]) {
+    let stout = heel[0].r;
+    let k = 0.9 * stout;
+    let side = h * CELLS as f32;
+    let middle = corner + V3::splat(0.5 * side);
+    let near = heel.iter().map(|k| (k.p - middle).len() - k.r).fold(f32::INFINITY, f32::min);
+    if near > side * 0.87 + k {
+        return;
+    }
     for (s, d) in d.iter_mut().enumerate() {
         let x = corner + v3((s % NODES) as f32, (s / NODES % NODES) as f32, (s / NODES / NODES) as f32) * h;
-        let up = (x.y - f.at.y) / f.r;
-        if up > 6.0 {
-            continue;
-        }
-        // It slips inside the thread's own surface further up.
-        let r = f.r * (1.0 - 0.12 * (up - 1.0).max(0.0));
-        let side = (x.x - f.at.x).hypot(x.z - f.at.z) - r;
-        let e = (k - (side - *d).abs()).max(0.0) / k;
-        *d = side.min(*d) - e * e * k * 0.25;
+        let rope = heel.windows(2).map(|w| {
+            let (a, along) = (w[0].p, w[1].p - w[0].p);
+            let f = ((x - a).dot(along) / along.len2().max(1e-12)).clamp(0.0, 1.0);
+            (x - a - along * f).len() - (w[0].r + (w[1].r - w[0].r) * f)
+        });
+        let rope = rope.fold(f32::INFINITY, f32::min);
+        let e = (k - (rope - *d).abs()).max(0.0) / k;
+        *d = rope.min(*d) - e * e * k * 0.25;
     }
 }
 
-/// Mesh of the zero level of `now`, moving to that of `then`.
-fn finish(now: &Grid, then: &Grid) -> Mesh {
+/// Bend the thread to where it touches down, and return its lower end: as
+/// stout there as what it lays, slipping inside the thread further up.
+fn settle(thread: &mut [Knot], f: &Foot) -> Vec<Knot> {
+    for k in thread.iter_mut() {
+        k.p += f.coil.lean(k.p.y - f.at.y);
+    }
+    let up = |k: &Knot| (k.p.y - f.at.y).max(0.0) / f.coil.rope;
+    let low = thread.iter().filter(|k| k.p.y > f.at.y - f.coil.rope && up(k) < 3.0);
+    let low: Vec<Knot> = low.map(|k| {
+        let r = 0.85 * k.r;
+        Knot { r: r + (f.coil.rope - r).max(0.0) * (-(up(k) / 1.1).powi(2)).exp(), ..*k }
+    }).collect();
+    // Knots crowd at the foot; a dozen describe it.
+    let step = (low.len() / 12).max(1);
+    low.into_iter().step_by(step).collect()
+}
+
+/// Way the heel takes what is near it along, from one moment to the next.
+fn carried(p: V3, open: &[Knot], close: &[Knot]) -> V3 {
+    let (Some(a), Some(b)) = (open.first(), close.first()) else { return V3::ZERO };
+    let near = open.iter().map(|k| (p - k.p).len() - k.r).fold(f32::INFINITY, f32::min);
+    let share = (1.0 - near / a.r).clamp(0.0, 1.0);
+    // Higher up the thread leans less and moves less.
+    let up = ((p.y - a.p.y) / (3.0 * a.r)).clamp(0.0, 1.0);
+    let top = open.last().zip(close.last()).map_or(V3::ZERO, |(a, b)| b.p - a.p);
+    (b.p - a.p).mix(top, up) * share
+}
+
+/// Mesh of the zero level of `now`, moving to that of `then`; `ahead` is a
+/// first guess of the way there.
+fn finish(now: &Grid, then: &Grid, ahead: impl Fn(V3) -> V3 + Sync) -> Mesh {
     let net = nets::surface(now, 0.0).halved();
     let onto = |g: &Grid, p: V3| {
         let (v, d) = g.smooth_within(p)?;
@@ -258,7 +305,7 @@ fn finish(now: &Grid, then: &Grid) -> Mesh {
         let one = |i: usize| -> Option<(V3, V3, V3)> {
             let p = onto(now, onto(now, net.p[i])?)?;
             let n = now.smooth_within(p)?.1.norm();
-            let q = onto(then, onto(then, p)?)?;
+            let q = onto(then, onto(then, p + ahead(p))?)?;
             Some((p, n, q - p))
         };
         (c * 1024..((c + 1) * 1024).min(net.p.len())).map(one).collect::<Vec<_>>()
@@ -340,13 +387,19 @@ fn thread(open: &[Knot], close: &[Knot]) -> Mesh {
     if open.is_empty() {
         return m;
     }
-    let ring = |k: &Knot, j: usize| {
-        let a = j as f32 / SIDES as f32 * TAU;
-        // Lobes from the lip it left, which make light run in lines along it.
-        let r = k.r * (1.0 + 0.05 * (2.0 * a + k.twist).cos() + 0.03 * (3.0 * a - 1.7 * k.twist).cos());
-        k.p + v3(a.cos(), 0.0, a.sin()) * r
+    let ring = |t: &[Knot], i: usize| -> [V3; SIDES] {
+        let k = &t[i];
+        let along = (t[(i + 1).min(t.len() - 1)].p - t[i.saturating_sub(1)].p).norm();
+        let u = (V3::X - along * along.x).norm();
+        let v = u.cross(along);
+        std::array::from_fn(|j| {
+            let a = j as f32 / SIDES as f32 * TAU;
+            // Lobes from the lip it left make light run in lines along it.
+            let r = k.r * (1.0 + 0.05 * (2.0 * a + k.twist).cos() + 0.03 * (3.0 * a - 1.7 * k.twist).cos());
+            k.p + (u * a.cos() + v * a.sin()) * r
+        })
     };
-    let at = |t: &[Knot]| -> Vec<V3> { t.iter().flat_map(|k| (0..SIDES).map(move |j| ring(k, j))).collect() };
+    let at = |t: &[Knot]| -> Vec<V3> { (0..t.len()).flat_map(|i| ring(t, i)).collect() };
     let p = at(open);
     let q = if close.is_empty() { p.clone() } else { at(close) };
     for i in 0..open.len() {

@@ -143,25 +143,37 @@ impl Film {
     }
 
     /// Take in `volume` arriving from above at `at` in a spot of radius `r`.
-    /// Coming to a stop there it presses on the liquid with `force`, for as
-    /// long as the next flow lasts.
-    pub fn land(&mut self, at: V3, r: f32, volume: f32, force: f32) {
-        let g = self.ground.clone();
+    pub fn land(&mut self, at: V3, r: f32, volume: f32) {
+        for (i, share) in self.spot(at, r) {
+            self.add(i, volume * share);
+        }
+    }
+
+    /// Press down on the liquid around `at` with `force`, for as long as the
+    /// next flow lasts.
+    pub fn press(&mut self, at: V3, r: f32, force: f32) {
+        for (i, share) in self.spot(at, r) {
+            if self.rank[i as usize] != DRY {
+                self.load.push((self.rank[i as usize], force * share / self.ground.area[i as usize]));
+            }
+        }
+    }
+
+    /// Vertices under a round spot, with shares that add up to 1.
+    fn spot(&self, at: V3, r: f32) -> Vec<(u32, f32)> {
+        let g = &*self.ground;
         let r = r.max(1.2 * g.dx);
-        let weight = |&i: &u32| {
+        let weight = |i: u32| {
             let (p, n) = (g.p[i as usize], g.n[i as usize]);
             let far = ((p.x - at.x).powi(2) + (p.z - at.z).powi(2)) / (r * r);
             let level = p.y + n.y * self.depth(i);
             if n.y > 0.1 && level > at.y - 3.0 * r { (-far).exp() * g.area[i as usize] * n.y } else { 0.0 }
         };
-        let spot: Vec<(u32, f32)> = g.around(at.x, at.z, 2.2 * r).into_iter().map(|i| (i, weight(&i))).collect();
+        let mut spot: Vec<(u32, f32)> = g.around(at.x, at.z, 2.2 * r).into_iter().map(|i| (i, weight(i))).collect();
+        spot.retain(|s| s.1 > 0.0);
         let all: f32 = spot.iter().map(|s| s.1).sum();
-        for (i, w) in spot {
-            if w > 0.0 {
-                self.add(i, volume * w / all);
-                self.load.push((self.rank[i as usize], force * w / (all * g.area[i as usize])));
-            }
-        }
+        spot.iter_mut().for_each(|s| s.1 /= all);
+        spot
     }
 
     fn wet(&mut self, vertex: u32) -> usize {

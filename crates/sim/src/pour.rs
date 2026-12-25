@@ -1,18 +1,21 @@
 //! Liquid poured from a spout: a thread that falls, and the film it feeds.
 
 use crate::bake::{Process, RATE};
+use crate::coil::Coil;
 use crate::film::{Film, Liquid};
 use crate::ground::Ground;
 use crate::stream::{Bead, Spout, Stream};
 use em_base::V3;
 use std::sync::Arc;
 
-/// Steps of the falling thread per tick.
+/// Times per tick that liquid lands and the film flows. More in one go would
+/// pile up faster than it can spread, and swallow the thread from below.
 const STEPS: usize = 10;
 
 pub struct Pour {
     pub film: Film,
     stream: Stream,
+    coil: Coil,
     foot: Option<Foot>,
 }
 
@@ -20,7 +23,9 @@ pub struct Pour {
 #[derive(Copy, Clone, Debug)]
 pub struct Foot {
     pub at: V3,
+    /// Radius of the thread, and how it lies down.
     pub r: f32,
+    pub coil: Coil,
 }
 
 /// A pour at the end of a tick.
@@ -41,7 +46,7 @@ pub struct State {
 
 impl Pour {
     pub fn new(ground: Arc<Ground>, liquid: Liquid, spout: Spout) -> Pour {
-        Pour { film: Film::new(ground, liquid), stream: Stream::new(liquid, spout), foot: None }
+        Pour { film: Film::new(ground, liquid), stream: Stream::new(liquid, spout), coil: Coil::default(), foot: None }
     }
 
     /// Liquid in the air and on the ground.
@@ -66,18 +71,20 @@ impl Process for Pour {
     }
 
     fn tick(&mut self) {
-        let dt = 1.0 / RATE;
-        let mut foot = None;
+        self.foot = None;
+        let dt = 1.0 / (RATE * STEPS as f32);
         for _ in 0..STEPS {
-            let film = &self.film;
-            let Some(l) = self.stream.advance(dt / STEPS as f32, |x, z| film.level(x, z)) else { continue };
-            let r = if self.stream.beads.len() > 2 { self.stream.radius(1) } else { self.stream.mouth() * 0.3 };
-            // Momentum that arrives, spread over the whole tick.
-            let force = self.film.liquid.density * l.volume * l.speed / dt;
-            self.film.land(l.at, 1.5 * r, l.volume, force);
-            foot = Some(Foot { at: l.at, r });
+            let (film, off) = (&self.film, self.coil.touch());
+            if let Some(l) = self.stream.advance(dt, |x, z| film.level(x + off.x, z + off.z)) {
+                let r = if self.stream.beads.len() > 2 { self.stream.radius(1) } else { self.stream.mouth() * 0.3 };
+                self.coil.advance(&self.film.liquid, r, l.speed, self.stream.time, dt);
+                self.film.land(l.at + off, self.coil.rope, l.volume);
+                // Its momentum presses on the liquid, shared out by the loops.
+                let force = self.film.liquid.density * l.volume * l.speed / dt;
+                self.film.press(l.at, self.coil.wide + self.coil.rope, force);
+                self.foot = Some(Foot { at: l.at + off, r, coil: self.coil });
+            }
+            self.film.flow(dt);
         }
-        self.foot = foot;
-        self.film.flow(dt);
     }
 }

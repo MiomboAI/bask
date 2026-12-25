@@ -9,6 +9,7 @@
 //! viscosities g/(cm s) (1 Pa s = 10), surface tensions g/s^2 (= mN/m).
 
 pub mod bake;
+pub mod coil;
 pub mod film;
 pub mod form;
 pub mod grid;

@@ -426,7 +426,7 @@ mat cola : water
   absorb = rgb(1.3,2.9,5.6)
 mat honey : water
   ior = 1.494
-  absorb = rgb(.076,.54,2.2)
+  absorb = rgb(.049,.34,1.4)
   visc = 5
 mat syrup : water
   ior = 1.458

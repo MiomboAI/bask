@@ -83,7 +83,7 @@ impl Stream {
     /// cm^3 per second leaving the spout.
     fn rate(&self, t: f32) -> f32 {
         let Spout { rate, from, until, .. } = self.spout;
-        let swell = ((t - from) / SWELL).clamp(0.0, 1.0);
+        let swell = if t < from { 0.0 } else { (0.4 + (t - from) / SWELL).min(1.0) };
         let ebb = (1.0 - (t - until) / EBB).clamp(0.0, 1.0);
         rate * swell * ebb * ebb * (1.0 + 0.12 * waver(t * 2.1, 9.0))
     }
