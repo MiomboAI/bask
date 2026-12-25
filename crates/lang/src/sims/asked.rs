@@ -35,6 +35,7 @@ impl Builder<'_> {
             Some((_, Some(t))) => Some(names[t].solid.clone()),
             _ => support.cloned(),
         };
+        let base = base.map(|b| b.top());
         let shift = got.place.at.clone().unwrap_or_default();
         let shift = v3(shift.first().copied().unwrap_or(0.0), 0.0, shift.last().copied().unwrap_or(0.0));
         Ok(Asked { got, base, shift, at })

@@ -69,7 +69,7 @@ def casement w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
   glazing w=w h=h cols=cols rows=rows
   opening w,h at 0,0,-3
 
-def drape w=50 h=190 fold=1 : sheer
+def drapes w=50 h=190 fold=1 : sheer
   height w,h (sin(p.x*.62+sin(p.z*.02+2)*.8)*2.2+sin(p.x*1.31+1)*1.1)*fold res 1.6 tilt 90,0 at 0,h/2,0
 
 // --- Seats

@@ -4,6 +4,7 @@
 
 mod asked;
 mod bodies;
+mod cloth;
 mod fume;
 mod heard;
 mod pool;
@@ -14,6 +15,7 @@ use crate::build::{Builder, Names};
 use crate::error::{self, Error};
 use crate::group::{Group, Piece, Solid};
 use bodies::{Bodies, Cast};
+use cloth::Cloths;
 use fume::{Fume, Fumes, Rising};
 use em_base::{hash, Aabb, Xf, V3};
 use em_scene::sound::{Cue, Stock};
@@ -26,7 +28,7 @@ use std::rc::Rc;
 pub use bodies::{Free, Loose};
 
 /// Statements that set something going.
-pub const ACTS: &[&str] = &["drop", "pour", "steam", "smoke"];
+pub const ACTS: &[&str] = &["drop", "pour", "steam", "smoke", "drape"];
 
 /// Something to be simulated, in the coordinates of the group it is part of.
 #[derive(Clone)]
@@ -54,6 +56,7 @@ pub struct Bakes {
     pub(crate) pools: Pools,
     pours: Pours,
     fumes: Fumes,
+    cloths: Cloths,
 }
 
 impl Order {
@@ -199,11 +202,13 @@ impl Physics {
 }
 
 impl Builder<'_> {
-    /// Evaluate one of `ACTS`: what it does is left behind as orders.
+    /// Evaluate one of `ACTS`: what it does is left behind as orders, unless it
+    /// has come to rest before the film begins.
     pub(crate) fn act(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> error::Result<Group> {
         match c.head.as_str() {
             "drop" => self.dropped(c, at, support, names),
             "pour" => self.poured(c, at, support, names),
+            "drape" => self.draped(c, at, support, names),
             _ => self.fuming(c, at, support, names),
         }
     }

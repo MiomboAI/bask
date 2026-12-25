@@ -508,7 +508,7 @@ mat cream : milk color=rgb(.90,.84,.66)
 // own shade. twill steps the crossings sideways, as in denim; weft tints the
 // threads across.
 
-mat cloth color=rgb(.42,.37,.28) weft=1 count=13 twill=0 slub=.35 fuzz=.3
+mat cloth color=rgb(.42,.37,.28) weft=1 count=13 twill=0 slub=.35 fuzz=.3 fabric=(160,.08)
   stock = .4,.1,1
   q = uv*count
   i = floor(q)
@@ -524,24 +524,24 @@ mat cloth color=rgb(.42,.37,.28) weft=1 count=13 twill=0 slub=.35 fuzz=.3
   sheen = fuzz
   bump = (.26*h+.14*slub*yarn)/count+.02*fbm(p*.4+id*50,3)
 
-mat linen : cloth color=rgb(.55,.48,.36) count=12 slub=.7
-mat cotton : cloth color=rgb(.72,.70,.64) count=26 slub=.2
-mat canvas : cloth color=rgb(.52,.44,.31) count=9 slub=.35
-mat burlap : cloth color=rgb(.32,.22,.115) count=4.2 slub=.9 fuzz=.5
-mat denim : cloth color=rgb(.050,.075,.135) weft=(7,4.8,2.8) count=21 twill=1 slub=.9
+mat linen : cloth color=rgb(.55,.48,.36) count=12 slub=.7 fabric=(190,.12)
+mat cotton : cloth color=rgb(.72,.70,.64) count=26 slub=.2 fabric=(130,.05)
+mat canvas : cloth color=rgb(.52,.44,.31) count=9 slub=.35 fabric=(340,.6)
+mat burlap : cloth color=rgb(.32,.22,.115) count=4.2 slub=.9 fuzz=.5 fabric=(300,.45)
+mat denim : cloth color=rgb(.050,.075,.135) weft=(7,4.8,2.8) count=21 twill=1 slub=.9 fabric=(400,.35)
   color = color*(1+(.28,.25,.2)*fbm(p*.12+id*50,5)+(.8,.7,.5)*smooth(1,6,curve))
-mat tweed : cloth color=rgb(.17,.135,.09) weft=(1.9,1.8,1.7) count=6 twill=1 slub=.8 fuzz=.8
+mat tweed : cloth color=rgb(.17,.135,.09) weft=(1.9,1.8,1.7) count=6 twill=1 slub=.8 fuzz=.8 fabric=(330,.2)
   color = color+rgb(.20,.09,.03)*smooth(.2,.6,spots(p*2.6+id*50,2))
-mat wool : cloth color=rgb(.40,.35,.28) count=7 slub=.4 fuzz=.9
+mat wool : cloth color=rgb(.40,.35,.28) count=7 slub=.4 fuzz=.9 fabric=(260,.12)
   hair = ridge(p*6+1.2*fbm(p*3,2),3)
   color = color*(.75+.35*hair)
   bump = bump*.6+.03*hair
-mat silk : cloth color=rgb(.55,.49,.40) count=55 slub=.3 fuzz=.1
+mat silk : cloth color=rgb(.55,.49,.40) count=55 slub=.3 fuzz=.1 fabric=(60,.015)
   rough = .34
   spec = 1
   aniso = .5
   bump = bump+.03*fbm(p*.25,3)
-mat knit color=rgb(.44,.39,.31) count=2.6
+mat knit color=rgb(.44,.39,.31) count=2.6 fabric=(300,.05)
   stock = .3,.1,1
   q = uv*count*(1,1.45)
   x = fract(q.x*2)-.5
@@ -554,7 +554,7 @@ mat knit color=rgb(.44,.39,.31) count=2.6
   sheen = .9
   bump = (.42*h+.05*wisp)/count
 // Dark into the pile, bright along it.
-mat velvet color=rgb(.045,.0045,.008)
+mat velvet color=rgb(.045,.0045,.008) fabric=(320,.12)
   stock = .4,.1,1
   nap = fbm(p*.3+id*50,5)
   color = color*(1+.2*nap)
@@ -562,7 +562,7 @@ mat velvet color=rgb(.045,.0045,.008)
   spec = .1
   sheen = .8+.12*nap
   bump = .05*nap+.004*fbm(p*18,2)
-mat felt color=rgb(.115,.16,.085)
+mat felt color=rgb(.115,.16,.085) fabric=(280,.45)
   stock = .3,.1,1
   hair = ridge(p*(5,5,5)+1.5*fbm(p*2,3),4)
   color = color*(.72+.42*hair)*(1+.1*fbm(p*.3+id*50,4))

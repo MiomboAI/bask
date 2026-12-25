@@ -37,8 +37,8 @@ fixture window w=130 h=160 cols=3 rows=3 : paint color=#e8e6e0
   for i 9
     ball 26..44 seg 20 crown at (i-4)*w*.17+rnd(-8,8),rnd(-34,8),-198+rnd(-6,6)
   glazing w=w h=h cols=cols rows=rows at 0,8,-170
-  drape 40 h+32 at -w*.5-6,-18,-158
-  drape 34 h+32 at w*.5+10,-18,-158
+  drapes 40 h+32 at -w*.5-6,-18,-158
+  drapes 34 h+32 at w*.5+10,-18,-158
 
 // --- Lamps
 

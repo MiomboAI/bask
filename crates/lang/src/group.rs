@@ -194,6 +194,9 @@ pub struct Solid {
     pub taken: RefCell<Vec<Aabb>>,
     /// Marks left by what has been set into the surface.
     pub dents: RefCell<Vec<Dent>>,
+    /// The same with a cloth over it, once there is one: what comes later
+    /// stands on that.
+    pub covered: RefCell<Option<Rc<Solid>>>,
 }
 
 impl Solid {
@@ -213,7 +216,7 @@ impl Solid {
             _ => group.bounds().union(&reach),
         };
         let (world, feet, peaks, outline) = Default::default();
-        Rc::new(Solid { bounds, group, origin, world, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default() })
+        Rc::new(Solid { bounds, group, origin, world, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default(), covered: RefCell::default() })
     }
 
     /// What `whole` is when only the points of `outline` matter for its size.
@@ -222,7 +225,29 @@ impl Solid {
         outline.iter().for_each(|p| bounds.grow(*p));
         let (world, feet, peaks) = Default::default();
         let (group, outline) = (whole.group.clone(), OnceCell::from(outline));
-        Rc::new(Solid { bounds, origin: bounds.center(), group, world, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default() })
+        Rc::new(Solid { bounds, origin: bounds.center(), group, world, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default(), covered: RefCell::default() })
+    }
+
+    /// Its surface as it is by now.
+    pub fn top(self: &Rc<Solid>) -> Rc<Solid> {
+        self.covered.borrow().as_ref().map_or(self.clone(), |s| s.top())
+    }
+
+    /// Put something over it that later things stand on.
+    pub fn cover_with(self: &Rc<Solid>, cloth: &Piece) {
+        let under = self.top();
+        let mut group = under.group.clone();
+        group.pieces.push(cloth.clone());
+        let over = Solid::around(under.origin, group);
+        over.taken.replace(under.taken.borrow().clone());
+        self.covered.replace(Some(over));
+    }
+
+    /// Take over what stands on `before` and what covers it: that is the same
+    /// thing before it was moved by `m`.
+    pub fn carry(&self, before: &Solid, m: &Xf) {
+        self.taken.replace(before.taken.borrow().iter().map(|b| b.transformed(m)).collect());
+        self.covered.replace(before.covered.borrow().as_ref().map(|s| s.moved(m)));
     }
 
     pub fn moved(&self, m: &Xf) -> Rc<Solid> {

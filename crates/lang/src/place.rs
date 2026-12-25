@@ -161,6 +161,7 @@ impl Builder<'_> {
                 None => v3(dx, 0.0, dz),
             });
         };
+        let base = &base.top();
         let c = base.middle();
         if let Some(y) = dy {
             return Ok(v3(c.x + dx, base.top_at(c.x + dx, c.z + dz).unwrap_or(base.bounds.hi.y) + y, c.z + dz));

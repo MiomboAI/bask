@@ -18,8 +18,8 @@ set parlour lux=400
   box 12,260,760 round 0 paint color=#cfcbc2 at 296,0,0
   holedwall w=480 x=-60 hw=70 hh=205 sill=2 paint color=#c9c4b9 turn 180 at 60,0,380
   casement 150 165 cols=3 rows=3 paint color=#eceae4 turn -90 at -176,82,-25
-  drape 46 200 turn -90 at -162,52,-116
-  drape 34 200 turn -90 at -162,52,64
+  drapes 46 200 turn -90 at -162,52,-116
+  drapes 34 200 turn -90 at -162,52,64
   sideboard h=34 paint color=#46524c at -20,0,-318
   tablelamp at -86,34,-316
   bookrow 9 at -40,34,-314
@@ -49,8 +49,8 @@ set room lux=1400
   for i 3
     box 4,205,5 round .4 paint color=#eceae4 at 88+i*32,2,383
     box 70,4,5 round .4 paint color=#eceae4 at 120,2+i*100.5,383
-  drape 30 222 turn 180 at 164,6,366
-  drape 24 222 turn 180 at 74,6,366
+  drapes 30 222 turn 180 at 164,6,366
+  drapes 24 222 turn 180 at 74,6,366
   // Trees outside.
   for i 7
     ball 100 seg 40 crown scale 1.2..1.9 at -900+rnd(-200,200),rnd(-60,100),(i-3)*230
@@ -62,4 +62,4 @@ set den lux=400
   sun dusk back left
   parlour
   casement 70 205 cols=2 rows=2 paint color=#eceae4 turn 180 at 120,2,384
-  drape 96 222 turn 180 at 120,6,366
+  drapes 96 222 turn 180 at 120,6,366

@@ -23,7 +23,7 @@ use crate::sims::Bakes;
 use crate::sound::{silences, SOUND};
 use crate::value::Val;
 use crate::vista::{Crop, Swell, VISTA};
-use em_base::{hash, Aabb, Xf};
+use em_base::{hash, Xf};
 use em_geo::{Mesh, Shape};
 use em_scene::Slot;
 use std::collections::{HashMap, HashSet};
@@ -339,11 +339,11 @@ impl<'a> Builder<'a> {
             let (mut group, place) = self.arrangement(c, at, support, names)?;
             let Some(place) = place else {
                 // The copies already lie where they belong.
-                let (on_top, taken) = self.on_top(c, &mut group, &mut inner);
+                let (on_top, base) = self.on_top(c, &mut group, &mut inner);
                 let mut all = group.clone();
                 all.append(&on_top, ON_TOP);
                 let own = Solid::new(group);
-                own.taken.replace(taken);
+                own.carry(&base, &Xf::ID);
                 return Ok(Made { own, all, inner });
             };
             (group, place)
@@ -366,7 +366,7 @@ impl<'a> Builder<'a> {
             own.transform(&size);
             inner.transform(&size);
         }
-        let (mut on_top, taken) = self.on_top(c, &mut own, &mut inner);
+        let (mut on_top, base) = self.on_top(c, &mut own, &mut inner);
         own.transform(&lean);
         let posed = Solid::new(own);
         let offset = self.settle(&posed, &place, support, names, at)?;
@@ -383,18 +383,18 @@ impl<'a> Builder<'a> {
             (own, all) = (self.let_go(own, free, false), self.let_go(all, free, false));
         }
         let own = Solid::around(all_xf.o, own);
-        own.taken.replace(taken.iter().map(|b| b.transformed(&all_xf)).collect());
+        own.carry(&base, &all_xf);
         Ok(Made { own, all, inner })
     }
 
-    /// What the block under `own` puts on it, and the room that takes. What is
-    /// pressed into the surface leaves dents there.
-    fn on_top(&mut self, c: &Cmd, own: &mut Group, inner: &mut Names) -> (Group, Vec<Aabb>) {
+    /// What the block under `own` puts on it, and `own` as it knows of that.
+    /// What is pressed into the surface leaves dents there.
+    fn on_top(&mut self, c: &Cmd, own: &mut Group, inner: &mut Names) -> (Group, Rc<Solid>) {
         let alone = c.head == GROUP || c.head == "sow" || ARRANGE.contains(&c.head.as_str()) && !self.heaped(c);
-        if c.body.is_empty() || alone {
-            return Default::default();
-        }
         let base = Solid::new(own.clone());
+        if c.body.is_empty() || alone {
+            return (Group::default(), base);
+        }
         let words: Vec<&str> = [c.head.as_str()].into_iter().chain(c.bind.as_deref()).collect();
         inner.stand_on(&words, &Named { solid: base.clone(), whole: base.clone(), ..Named::missing(&self.called(c)) });
         let g = self.block(&c.body, Some(&base), inner);
@@ -402,7 +402,7 @@ impl<'a> Builder<'a> {
         if !dents.is_empty() {
             own.pieces.iter_mut().for_each(|p| p.shape = cover::dented(&p.shape, &p.xf, &dents));
         }
-        (g, base.taken.take())
+        (g, base)
     }
 
     /// An object's own geometry, standing at the origin.
