@@ -91,14 +91,7 @@ impl Tracer<'_> {
             }
         }
         if hit.item == Hit::NONE {
-            let [sky, sun] = self.r.lights.escape(p.from[i], d, 2.0 * p.spread[i]);
-            p.add(i, p.beta[i] * sky.0 * mis(p.pdf[i], sky.1));
-            let known = matches!(p.chain[i], Chain::Past(item) if self.r.caustics.owns_sun(item));
-            if sun.0 != V3::ZERO && !known {
-                let mut s = Sight::new(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, p.s[i]);
-                self.r.dim_sun(&mut self.machine, &mut [&mut s]);
-                p.add(i, p.beta[i] * sun.0 * s.left * mis(p.pdf[i], sun.1));
-            }
+            self.escape(p, i);
             if p.item[i] == NOWHERE {
                 p.pos[i] = o + d * 1e7;
             }
@@ -109,13 +102,33 @@ impl Tracer<'_> {
             p.item[i] = hit.item;
         }
         if let Some(l) = self.r.scene.items[hit.item as usize].light {
-            if !matches!(p.chain[i], Chain::Past(item) if self.r.caustics.owns(l, item)) {
+            if !self.is_known(p.chain[i], l) {
                 let (light, pdf) = self.r.lights.hit(l, p.from[i], d, (o + d * hit.t - p.from[i]).len());
                 p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
             }
             return;
         }
         order.push((self.r.matter.material_at(hit), id));
+    }
+
+    /// Has the light of a lamp that ends a path been counted beforehand?
+    fn is_known(&self, chain: Chain, lamp: u32) -> bool {
+        match chain {
+            Chain::Crossed => true,
+            Chain::Past(item) => self.r.caustics.owns(lamp, item),
+            Chain::Seen | Chain::Wide => false,
+        }
+    }
+
+    /// Collect the light from outside that path `i` leaves towards.
+    fn escape(&mut self, p: &mut Paths, i: usize) {
+        let [sky, sun] = self.r.lights.escape(p.from[i], p.d[i], 2.0 * p.spread[i]);
+        p.add(i, p.beta[i] * sky.0 * mis(p.pdf[i], sky.1));
+        if sun.0 != V3::ZERO && !self.r.lights.sun().is_some_and(|s| self.is_known(p.chain[i], s)) {
+            let mut s = Sight::new(Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY }, p.s[i]);
+            self.r.dim_sun(&mut self.machine, &mut [&mut s]);
+            p.add(i, p.beta[i] * sun.0 * s.left * mis(p.pdf[i], sun.1));
+        }
     }
 
     /// Light one scattering point in the air directly.
@@ -125,8 +138,8 @@ impl Tracer<'_> {
             let light = p.beta[i] * s.weight * l.radiance * f;
             let mut parts = [V3::ZERO; PARTS];
             parts[p.part[i] as usize] = light;
-            let ray = Ray { o: s.p, d: l.d, tmin: 0.0, tmax: l.dist * 0.9999 };
-            self.shadows.push(ShadowRay { sight: Sight::new(ray, p.s[i]), path: i as u32, light: parts, sun: l.sun });
+            let sight = Sight::to(&l, s.p, p.s[i], combine(p.seed[i], p.index[i]));
+            self.shadows.push(ShadowRay { sight, path: i as u32, light: parts });
         }
     }
 }

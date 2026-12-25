@@ -43,6 +43,18 @@ pub struct Exit {
 }
 
 impl Body {
+    pub fn color(&self) -> V3 {
+        self.color
+    }
+
+    /// Distance over which light inside falls to a third, for the colour that
+    /// gets farthest, cm.
+    pub fn fades(&self) -> f32 {
+        let free = |e: f32, a: f32| 1.0 / (e * (3.0 * (1.0 - a)).sqrt().clamp(1e-3, 1.0));
+        let (e, a) = (self.extinct, self.albedo);
+        free(e.x, a.x).max(free(e.y, a.y)).max(free(e.z, a.z))
+    }
+
     /// A body that shows the diffuse reflectance `color` (inverted after van
     /// de Hulst) and spreads light over about `radius` cm.
     pub fn new(color: V3, radius: V3) -> Body {

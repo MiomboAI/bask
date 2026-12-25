@@ -12,6 +12,8 @@ use std::sync::Arc;
 
 pub struct Lights {
     list: Vec<Light>,
+    /// Which one of them is the sun.
+    sun: Option<u32>,
     env: Option<Arc<EnvMap>>,
     /// The sky in full detail, and how far the wind has carried its clouds.
     sky: Option<(Arc<Dome>, V3)>,
@@ -29,6 +31,8 @@ pub struct LightSample {
     pub radiance: V3,
     /// Solid-angle density including the choice of light.
     pub pdf: f32,
+    /// Which one of `Lights::list`; `None` for the sky.
+    pub lamp: Option<u32>,
     /// The sun: scenery that is otherwise only a picture can block it.
     pub sun: bool,
 }
@@ -58,12 +62,18 @@ impl Lights {
             list.push(Light { shape: LightShape::Sun { dir, angle: SUN_ANGLE }, emit: r, focus: 0.0 });
         }
         let sky = outside.sky.clone().map(|s| (s, outside.drift));
-        Lights { list, env, sky, ambient, openings, sunshine }
+        let sun = list.iter().position(|l| matches!(l.shape, LightShape::Sun { .. })).map(|i| i as u32);
+        Lights { list, sun, env, sky, ambient, openings, sunshine }
     }
 
     /// The lights of the scene in their order there, then the sun.
     pub fn list(&self) -> &[Light] {
         &self.list
+    }
+
+    /// Place of the sun in `list`.
+    pub fn sun(&self) -> Option<u32> {
+        self.sun
     }
 
     pub fn is_empty(&self) -> bool {
@@ -99,9 +109,13 @@ impl Lights {
         }
     }
 
+    /// Rough illuminance from lamps and sun together.
+    fn lamps(&self, p: V3) -> f32 {
+        self.list.iter().map(|l| self.weight(l, p)).sum()
+    }
+
     fn total(&self, p: V3) -> f32 {
-        let lamps: f32 = self.list.iter().map(|l| self.weight(l, p)).sum();
-        lamps + self.ambient + self.openings.iter().map(|o| o.weight(p)).sum::<f32>()
+        self.lamps(p) + self.ambient + self.openings.iter().map(|o| o.weight(p)).sum::<f32>()
     }
 
     /// Density with which `sample` looks along `d` for light from outside,
@@ -129,7 +143,7 @@ impl Lights {
         let mut x = pick * total;
         let sky = |e: &EnvMap, d: V3| {
             let (radiance, pdf) = (e.radiance(p, d), self.sky_pdf(e, p, d, total));
-            LightSample { d, dist: f32::INFINITY, radiance, pdf, sun: false }
+            LightSample { d, dist: f32::INFINITY, radiance, pdf, lamp: None, sun: false }
         };
         if x < self.ambient {
             let e = self.env.as_ref()?;
@@ -143,20 +157,34 @@ impl Lights {
             }
             x -= w;
         }
+        self.find_lamp(p, x, total, (u, v))
+    }
+
+    /// Like `sample`, but among lamps and sun only.
+    pub fn sample_lamp(&self, p: V3, pick: f32, at: (f32, f32)) -> Option<LightSample> {
+        let total = self.lamps(p);
+        self.find_lamp(p, pick * total, total, at)
+    }
+
+    /// A point on the lamp at which the sum of weights passes `x`, if weights
+    /// add up to `total`.
+    fn find_lamp(&self, p: V3, mut x: f32, total: f32, (u, v): (f32, f32)) -> Option<LightSample> {
         let mut chosen = None;
-        for l in &self.list {
+        for (i, l) in self.list.iter().enumerate() {
             let w = self.weight(l, p);
             if w > 0.0 {
-                chosen = Some((l, w));
+                chosen = Some((i, w));
                 if x < w {
                     break;
                 }
                 x -= w;
             }
         }
-        let (l, w) = chosen?;
+        let (i, w) = chosen?;
+        let l = &self.list[i];
         let (d, dist, radiance, pdf) = self.sample_one(l, p, u, v)?;
-        Some(LightSample { d, dist, radiance, pdf: pdf * w / total, sun: matches!(l.shape, LightShape::Sun { .. }) })
+        let i = Some(i as u32);
+        Some(LightSample { d, dist, radiance, pdf: pdf * w / total, lamp: i, sun: i == self.sun })
     }
 
     fn sample_one(&self, l: &Light, p: V3, u: f32, v: f32) -> Option<(V3, f32, V3, f32)> {
@@ -240,7 +268,7 @@ impl Lights {
             (light, self.sky_pdf(e, p, d, total))
         });
         let mut sun = (V3::ZERO, 0.0);
-        for l in &self.list {
+        if let Some(l) = self.sun.map(|i| &self.list[i as usize]) {
             if let LightShape::Sun { dir, angle } = l.shape {
                 let cos_max = angle.cos();
                 if d.dot(dir) >= cos_max {

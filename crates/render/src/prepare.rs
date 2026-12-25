@@ -4,11 +4,14 @@ use crate::bokeh::Bokeh;
 use crate::caustics::Caustics;
 use crate::env::EnvMap;
 use crate::frame::{Frame, Settings};
+use crate::glow::Glow;
 use crate::lights::Lights;
 use crate::matter::{Matter, Sight};
+use crate::media;
 use crate::scenery::{self, Scenery};
 use crate::sky::Dome;
 use crate::sunshine::Sunshine;
+use em_base::hash::Rng;
 use em_base::{Aabb, V3};
 use em_field::Machine;
 use em_scene::{Backdrop, Env, Haze, Scene, Sky};
@@ -56,6 +59,7 @@ pub struct Prepared<'a> {
     pub bokeh: Bokeh,
     scenery: Option<Arc<Scenery>>,
     pub caustics: Caustics,
+    pub glow: Glow,
 }
 
 impl<'a> Prepared<'a> {
@@ -70,9 +74,10 @@ impl<'a> Prepared<'a> {
         let lights = Lights::new(&scene.lights, &outside, sunshine);
         let Outside { sky, scenery, .. } = outside;
         let bokeh = Bokeh::new(scene);
-        let caustics = Caustics::default();
-        let mut r = Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, caustics };
+        let (caustics, glow) = (Caustics::default(), Glow::default());
+        let mut r = Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, caustics, glow };
         r.caustics = Caustics::new(&r, set);
+        r.glow = Glow::new(&r, set);
         r
     }
 
@@ -87,6 +92,22 @@ impl<'a> Prepared<'a> {
     pub fn dim_sun(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
         if let Some(s) = &self.scenery {
             s.dim(machine, sights);
+        }
+    }
+
+    /// Dim lines of sight by all there is on the way: things, scenery, haze
+    /// and smoke.
+    pub fn dim(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
+        self.matter.dim(machine, sights);
+        self.dim_sun(machine, &mut sights.iter_mut().filter(|s| s.sun).map(|s| &mut **s).collect::<Vec<_>>());
+        for s in sights.iter_mut().filter(|s| !s.is_dark()) {
+            if let Some(h) = &self.scene.haze {
+                let len = if s.ray.tmax.is_finite() { s.ray.tmax } else { self.haze_ahead(h, s.ray.o, s.ray.d) };
+                s.left = s.left * media::through_haze(h, s.ray.o, s.ray.d, len);
+            }
+            for v in &self.scene.volumes {
+                s.left = s.left * media::volume(v, machine, &s.ray, self.scene.time, &mut Rng::new(s.seed)).0;
+            }
         }
     }
 }

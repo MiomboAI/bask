@@ -18,16 +18,16 @@ mod splat;
 
 pub use splat::Found;
 
-use crate::camera::Projection;
 use crate::cells::{Cell, Cells};
 use crate::frame::Settings;
 use crate::path::surface::{locate, look_up, surface};
 use crate::prepare::Prepared;
+use crate::view::View;
 use cast::Cast;
 use em_base::{hash, Fx8, V3x8, V3};
 use em_field::Machine;
 use em_geo::Hit;
-use em_scene::{Camera, LightShape, Slot};
+use em_scene::Slot;
 use em_shade::Bsdf;
 use follow::Landing;
 use splat::{Splat, Splats};
@@ -58,7 +58,6 @@ pub struct Caustics {
     /// By light, then by item: is the light they pass on held here?
     owned: Vec<bool>,
     items: usize,
-    sun: Option<u32>,
 }
 
 impl Caustics {
@@ -91,7 +90,8 @@ impl Caustics {
             }
         }
         // A coarse pass shows where the light goes and how finely it is drawn.
-        let blur = |p: V3| view.blur(p);
+        // Detail that would be lost anyway.
+        let blur = |p: V3| view.pixel(p) * BLUR * if view.sees(p) { 1.0 } else { UNSEEN };
         let first = cast::send(r, &casts, None);
         casts.iter_mut().zip(&first).for_each(|(c, landed)| c.refine(landed, blur));
         let cells: u64 = casts.iter().map(|c| c.cells()).sum();
@@ -107,8 +107,7 @@ impl Caustics {
                 Splat::new(b, *n, 0.1 * blur(b.o)).thinned(faint, hash::unit(b.key))
             })
             .collect();
-        let sun = lights.iter().position(|l| matches!(l.shape, LightShape::Sun { .. })).map(|i| i as u32);
-        Caustics { splats: Splats::new(splats), cells: Cells::new(set.w * set.h * 4), owned, items, sun }
+        Caustics { splats: Splats::new(splats), cells: Cells::new(set.w * set.h * 4), owned, items }
     }
 
     /// Light at `p`, on a surface with normal `n`, that came through glass or
@@ -132,43 +131,6 @@ impl Caustics {
     #[inline(always)]
     pub fn owns(&self, light: u32, item: u32) -> bool {
         self.owned.get(light as usize * self.items + item as usize).copied().unwrap_or(false)
-    }
-
-    /// The same for the sun.
-    #[inline(always)]
-    pub fn owns_sun(&self, item: u32) -> bool {
-        self.sun.is_some_and(|s| self.owns(s, item))
-    }
-}
-
-/// How much detail the camera can see at a point.
-struct View<'a> {
-    camera: &'a Camera,
-    projection: Projection,
-    w: usize,
-    h: usize,
-}
-
-impl View<'_> {
-    fn new<'a>(camera: &'a Camera, set: &Settings) -> View<'a> {
-        View { camera, projection: Projection::new(camera, set.w, set.h), w: set.w, h: set.h }
-    }
-
-    /// Size of a pixel at `p`, cm.
-    fn pixel(&self, p: V3) -> f32 {
-        (p - self.camera.xf[0].o).len() * 2.0 * self.camera.half_pixel(self.w)
-    }
-
-    /// Is `p` in the picture, or not far outside?
-    fn sees(&self, p: V3) -> bool {
-        let (w, h) = (self.w as f32, self.h as f32);
-        let near = |(x, y): (f32, f32)| (x / w - 0.5).abs() < 0.6 && (y / h - 0.5).abs() < 0.6;
-        self.camera.panorama || self.projection.of(p).is_some_and(near)
-    }
-
-    /// Detail that would be lost anyway at `p`, cm.
-    fn blur(&self, p: V3) -> f32 {
-        self.pixel(p) * BLUR * if self.sees(p) { 1.0 } else { UNSEEN }
     }
 }
 

@@ -35,9 +35,10 @@ const LANES: usize = 8;
 pub(crate) const GROUP: usize = CHUNK * LANES;
 const NOWHERE: u32 = u32::MAX;
 
-/// What lies between a path's last wide scattering and its next surface. Light
-/// that crosses a clear body or mirror last (`Past`) after such scattering
-/// may already have been counted by `Caustics`.
+/// What lies between a path's last wide scattering and its next surface. Some
+/// light that is met after it has been counted already: by `Caustics` if the
+/// path crossed a clear body or mirror last (`Past`), by `Glow` if it came
+/// straight out of a body that it had crossed.
 #[derive(Copy, Clone, PartialEq)]
 enum Chain {
     /// Still as the lens would see it, or as a mirror lobe does.
@@ -46,6 +47,8 @@ enum Chain {
     Wide,
     /// Then passed mirror-like surfaces, that of this item last.
     Past(u32),
+    /// Left a translucent body far from where it had entered.
+    Crossed,
 }
 
 struct Paths {

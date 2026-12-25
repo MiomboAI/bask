@@ -1,5 +1,6 @@
 //! The things in a scene as rays meet them: geometry, and what it is made of.
 
+use crate::lights::LightSample;
 use crate::veils::Veils;
 use em_base::hash::{mix32, unit};
 use em_base::V3;
@@ -28,11 +29,19 @@ pub struct Sight {
     /// Shutter time in [0, 1].
     pub s: f32,
     pub left: V3,
+    /// Heading for the sun, which scenery can hide.
+    pub sun: bool,
+    /// Decides where smoke on the way is looked at.
+    pub seed: u32,
 }
 
 impl Sight {
     pub fn new(ray: Ray, s: f32) -> Sight {
-        Sight { ray, s, left: V3::ONE }
+        Sight { ray, s, left: V3::ONE, sun: false, seed: 0 }
+    }
+    /// From `o` to a point that was picked on a light.
+    pub fn to(l: &LightSample, o: V3, s: f32, seed: u32) -> Sight {
+        Sight { sun: l.sun, seed, ..Sight::new(Ray { o, d: l.d, tmin: 0.0, tmax: l.dist * 0.9999 }, s) }
     }
     pub fn is_dark(&self) -> bool {
         self.left.max_comp() <= 0.0

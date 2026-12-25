@@ -2,8 +2,8 @@
 //! ones that cover a point.
 
 use super::beam::Beam;
+use crate::patches::Patches;
 use em_base::{Aabb, Fx8, Mx8, V3x8, V3};
-use em_geo::Bvh8;
 use std::f32::consts::PI;
 
 /// Squared radius of a patch in standard deviations. With it the kernel
@@ -92,35 +92,20 @@ pub struct Found {
     pub d: V3,
 }
 
-/// All patches of a frame, indexed for lookup. Those of similar size share a
-/// tree: a wide one among small ones would make all of their boxes wide.
+/// All patches of a frame, indexed for lookup.
 #[derive(Default)]
-pub struct Splats {
-    list: Vec<Splat8>,
-    trees: Vec<Bvh8>,
-}
+pub struct Splats(Patches<Splat8>);
 
 impl Splats {
-    pub fn new(mut all: Vec<Splat>) -> Splats {
-        let class = |s: &Splat| (s.half.max_comp().log2() * 0.7).floor() as i32;
-        all.sort_by_key(class);
-        let mut list = Vec::with_capacity(all.len() / 5);
-        let trees = all
-            .chunk_by(|a, b| class(a) == class(b))
-            .map(|all| {
-                let boxes: Vec<Aabb> = all.iter().map(|s| s.bounds()).collect();
-                Bvh8::build(&boxes, 8, |ids| {
-                    let v = |f: fn(&Splat) -> V3| V3x8::from_lanes(|i| ids.get(i).map_or(V3::ZERO, |&k| f(&all[k as usize])));
-                    list.push(Splat8 { at: v(|s| s.at), g: [v(|s| s.g[0]), v(|s| s.g[1])], n: v(|s| s.n), d: v(|s| s.d), flux: v(|s| s.flux) });
-                    list.len() as u32 - 1
-                })
-            })
-            .collect();
-        Splats { list, trees }
+    pub fn new(all: Vec<Splat>) -> Splats {
+        Splats(Patches::new(all, |s| s.bounds(), |s| {
+            let v = |f: fn(&Splat) -> V3| V3x8::from_lanes(|i| s.get(i).map_or(V3::ZERO, |s| f(s)));
+            Splat8 { at: v(|s| s.at), g: [v(|s| s.g[0]), v(|s| s.g[1])], n: v(|s| s.n), d: v(|s| s.d), flux: v(|s| s.flux) }
+        }))
     }
 
     pub fn is_empty(&self) -> bool {
-        self.list.is_empty()
+        self.0.is_empty()
     }
 
     /// All light arriving around `p` through glass and off mirrors, blurred by
@@ -129,8 +114,7 @@ impl Splats {
         let (mut flux, mut way, mut weight) = (V3::ZERO, V3::ZERO, 0.0);
         let reach = blur * REACH.sqrt();
         let (one, c2) = (Fx8::one(), Fx8::splat(blur * blur));
-        let mut add = |k: u32| {
-            let s = &self.list[k as usize];
+        self.0.near(p, reach, |s| {
             let q = V3x8::splat(p) - s.at;
             // With G the inverse covariance of a patch, that of the blurred
             // patch is G (1 + c2 G)^-1; here within the plane of the two `g`.
@@ -149,8 +133,7 @@ impl Splats {
             flux += V3::new(f.x.sum(), f.y.sum(), f.z.sum());
             way += V3::new(d.x.sum(), d.y.sum(), d.z.sum());
             weight += w.sum();
-        };
-        self.trees.iter().for_each(|t| t.near(p, reach, &mut add));
+        });
         let len = way.len().max(1e-30);
         Found { flux: flux * (len / weight.max(1e-30)), d: way / len }
     }

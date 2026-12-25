@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 pub struct Cell {
     level: i32,
     at: [i32; 3],
+    /// What the lattice belongs to, a well mixed number; zero for space itself.
+    owner: u64,
 }
 
 impl Cell {
@@ -32,7 +34,12 @@ impl Cell {
         } else {
             [u[0], u[1], 0.5]
         };
-        Cell { level: level as i32, at: from_fn(|a| (p[a] * k - 0.5 + u[a]).floor() as i32) }
+        Cell { level: level as i32, at: from_fn(|a| (p[a] * k - 0.5 + u[a]).floor() as i32), owner: 0 }
+    }
+
+    /// The same cell in the lattice of something else.
+    pub fn of(self, owner: u64) -> Cell {
+        Cell { owner, ..self }
     }
 
     pub fn edge(&self) -> f32 {
@@ -48,7 +55,7 @@ impl Cell {
         let [x, y, z] = self.at.map(|v| v as u32 as u64);
         // The first half has to be mixed before the second meets it: small
         // numbers would cancel each other.
-        combine64(combine64(0, x << 32 | y), z << 32 | self.level as u32 as u64) << 1 | 1 << 63
+        combine64(combine64(self.owner, x << 32 | y), z << 32 | self.level as u32 as u64) << 1 | 1 << 63
     }
 }
 
@@ -117,8 +124,8 @@ mod tests {
     fn keys_are_distinct() {
         let mut keys: Vec<u64> = vec![];
         for (a, b) in (-350..350).flat_map(|a| (-350..350).map(move |b| (a, b))) {
-            keys.push(Cell { level: -4, at: [a, 1184, b] }.key());
-            keys.push(Cell { level: -3, at: [b, a, 7] }.key());
+            keys.push(Cell { level: -4, at: [a, 1184, b], owner: 0 }.key());
+            keys.push(Cell { level: -3, at: [b, a, 7], owner: 0 }.key());
         }
         let n = keys.len();
         keys.sort_unstable();
