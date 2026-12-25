@@ -7,7 +7,7 @@
 
 use crate::ast::{Cmd, Span, StmtKind};
 use crate::build::{Builder, Names};
-use crate::error::Result;
+use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use em_base::{v3, Aabb, Xf, V3};
 use em_scene::{Backdrop, Camera, Env, Haze, LightShape, Scene};
@@ -63,7 +63,11 @@ pub(crate) fn usual(outdoors: bool, lamps: bool, things: &Aabb) -> Option<Cmd> {
 
 impl Builder<'_> {
     /// Build a set around `things`, its floor or furniture under their feet.
+    /// A set may build on another one, named inside it.
     pub(crate) fn raise(&mut self, c: &Cmd, at: Span, things: &Aabb) -> Result<Set> {
+        if self.depth > 8 {
+            return err(at, format!("{} is nested too deeply (does it contain itself?)", c.head));
+        }
         let def = self.lib.sets[&c.head].clone();
         let mut bound = self.bind(&def, &c.args, at, &Names::new())?;
         let place = std::mem::take(&mut bound.place);
@@ -73,13 +77,22 @@ impl Builder<'_> {
         let (stand, rest): (Vec<_>, Vec<_>) = def.body.iter().cloned().partition(|s| is_stand(&s.kind));
         let (mut set, _) = self.within(&def, bound, at, |b| {
             let mut names = Names::new();
+            b.scenery = true;
             let mut group = b.block(&rest, None, &mut names);
+            b.scenery = false;
             group.set = true;
             let stand = if small { b.block(&stand, None, &mut names) } else { Group::default() };
-            let air = std::mem::take(&mut b.deferred);
+            let (sets, air): (Vec<_>, Vec<_>) = std::mem::take(&mut b.deferred).into_iter().partition(|(c, _)| b.is_set(&c.head));
             let (outside, haze) = b.air(&air)?;
             let lux = b.env.own("lux").and_then(|v| v.val.num());
-            Ok(Set { group, stand, outside, haze, lux })
+            let mut set = Set { group, stand, outside, haze, lux };
+            for (i, (c, at)) in sets.iter().enumerate() {
+                let base = b.raise(c, *at, things)?;
+                set.group.append(&base.group, 0x7365_74 + i as u64);
+                set.outside = set.outside.or(base.outside);
+                set.haze = set.haze.or(base.haze);
+            }
+            Ok(set)
         })?;
         // The film is laid out on y = 0: that is where the surface goes.
         let top = Solid::new(set.stand.clone()).top_at(0.0, 0.0).unwrap_or(0.0);
@@ -221,6 +234,17 @@ mod tests {
         // The mug is at y = 0 either way: on the table, or on the floor.
         let drop = window(&first("table walnut\n  mug")) - window(&first("mug"));
         assert!((60.0..90.0).contains(&drop), "table height {drop}");
+    }
+
+    #[test]
+    fn nobody_has_worn_the_scenery() {
+        let wall = |finish: &str| {
+            let s = first(&format!("set here\n  box 400,10,400 oak {finish} at 0,-10,0\nhere\nmug"));
+            let floor = s.items.iter().find(|i| i.shape.bounds().size().x > 300.0).expect("a floor");
+            format!("{:?}", floor.materials)
+        };
+        assert_eq!(wall(""), wall("clean"));
+        assert_ne!(wall(""), wall("worn"));
     }
 
     #[test]

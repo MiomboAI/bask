@@ -60,7 +60,7 @@ pub fn look(args: &Args) -> Result<(), String> {
         for c in complaints(&survey).iter().filter(|_| filmed) {
             eprintln!("! shot {}: {c}", s + 1);
         }
-        let mut shot_cache = ShotCache::new(Some(still));
+        let mut shot_cache = ShotCache::new(Some(still), (w * h * moments.len()) as u64 * spp as u64);
         let exposure = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
         for t in moments {
             let f = ((t * film.fps) as usize).min(frames - 1);

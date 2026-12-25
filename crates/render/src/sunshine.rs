@@ -10,7 +10,11 @@ use em_base::{par, V3};
 use em_geo::{Hit, Ray, World};
 
 /// Texels along each side of the picture.
-const SIDE: usize = 192;
+const SIDE: usize = 256;
+/// Half of the most it covers, cm. Texels must be finer than walls are thick,
+/// or the inside of a wall passes for the outside; what lies beyond the reach
+/// of a room is mostly in the open anyway.
+const REACH: f32 = 450.0;
 
 /// The scene as seen from the sun.
 pub struct Sunshine {
@@ -26,11 +30,13 @@ pub struct Sunshine {
 }
 
 impl Sunshine {
-    /// Look at `world`, and at `more` around it, from the direction `dir`.
-    pub fn new(dir: V3, world: &World, more: &[&World]) -> Sunshine {
+    /// Look at `world`, and at `more` around it, from the direction `dir`. Of
+    /// a wide scene only the part around `eye` is covered.
+    pub fn new(dir: V3, eye: V3, world: &World, more: &[&World]) -> Sunshine {
         let (a, b) = dir.basis();
         let bounds = world.bounds();
-        let (c, half) = (bounds.center(), bounds.size().len() * 0.5 + 1.0);
+        let all = bounds.size().len() * 0.5 + 1.0;
+        let (c, half) = if all < REACH { (bounds.center(), all) } else { (eye, REACH) };
         let lo = (c.dot(a) - half, c.dot(b) - half);
         let cell = 2.0 * half / SIDE as f32;
         let top = more.iter().fold(bounds, |b, w| b.union(&w.bounds()));
@@ -46,7 +52,7 @@ impl Sunshine {
         .concat();
         // Light also reaches a little under the edge of every roof, the more
         // the higher the roof, because the sun is a disc.
-        let low = c.dot(dir) - half;
+        let low = bounds.corners().iter().map(|p| p.dot(dir)).fold(f32::MAX, f32::min);
         let soft = roofs.iter().fold(0.0, |s: f32, r| s.max(r - low)) * SUN_ANGLE;
         let reach = 1 + ((soft / cell).ceil() as usize).min(SIDE / 8);
         Sunshine { a, b, dir, lo, cell, shade: lowest(&lowest(&roofs, reach), reach) }
@@ -106,7 +112,7 @@ mod tests {
         let roof = Arc::new(Shape::new(shapes::rounded_box(v3(120.0, 2.0, 60.0), 0.0, 1)));
         let far = World::new(vec![at(&roof, v3(40.0, 150.0, 20.0))]);
         let dir = v3(0.4, 0.8, 0.1).norm();
-        let map = Sunshine::new(dir, &near, &[&far]);
+        let map = Sunshine::new(dir, V3::ZERO, &near, &[&far]);
         let mut r = Rng::new(2);
         let (mut dark, mut known) = (0, 0);
         for _ in 0..20_000 {

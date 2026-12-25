@@ -107,7 +107,8 @@ const CLEAN: &str = "clean";
 impl Builder<'_> {
     /// Compile a material reference.
     pub fn material(&mut self, r: &MatRef, at: Span) -> Result<Mat> {
-        let key = self.env.sides.0.iter().fold(r.key(), |k, &a| hash::combine64(k, a as u64));
+        let key = hash::combine64(r.key(), self.scenery as u64);
+        let key = self.env.sides.0.iter().fold(key, |k, &a| hash::combine64(k, a as u64));
         if let Some(m) = self.env.recall(self.cache.mats.get(&key)) {
             return Ok(m);
         }
@@ -131,7 +132,7 @@ impl Builder<'_> {
     fn treated(&mut self, r: &MatRef, at: Span) -> Result<()> {
         let left = self.mat_body(&r.name, &r.sets, at, 0)?;
         self.overrides(&r.name, &left, at)?;
-        let clean = r.mods.iter().any(|m| m.0 == CLEAN) || self.env.own(CLEAN).is_some();
+        let clean = self.scenery || r.mods.iter().any(|m| m.0 == CLEAN) || self.env.own(CLEAN).is_some();
         // Treatments give every property a value, so unset may also be zero.
         let without = |n: &str| self.env.own(n).is_none_or(|v| v.val.v3() == Some(V3::ZERO));
         let opaque = without("clear") && without("glow");

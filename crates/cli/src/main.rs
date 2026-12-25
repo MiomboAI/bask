@@ -14,6 +14,7 @@ mod check;
 mod clock;
 mod encode;
 mod film;
+mod light;
 mod sheet;
 mod sound;
 mod take;
@@ -29,6 +30,7 @@ em look FILE [-o sheet.png] [--at T,T,..] [--shot N] [--size W] [--spp N]   a pi
                                    moments of the film (with --shot: of the shot)
 em hear FILE [-o out.wav]          the soundtrack alone, and what is heard when
 em check FILE                      errors, layout and framing as text
+em light PLACE [-o around.png]     how much light a set gives, from where, and the view all around
 em words                           the whole vocabulary of the standard library
 em bench [--spp N] [--only A,B] [--alone] [--refs]   processor time and error on fixed scenes";
 
@@ -48,6 +50,7 @@ fn run(args: Args) -> Result<(), String> {
         "look" => sheet::look(&args),
         "hear" => sound::hear(&args),
         "check" => check::check(&args),
+        "light" => light::light(&args),
         "words" => check::words(),
         "bench" => bench::bench(&args),
         _ => Err(HELP.to_string()),

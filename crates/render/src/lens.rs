@@ -119,7 +119,8 @@ impl Lens<'_> {
         // The nearer of the two edges decides: they nearly coincide in the
         // middle of the picture.
         let inside = (self.edge(x, y) - (x * x + y * y).sqrt()).min(Fx8::splat(rim) - (ox * ox + oy * oy).sqrt());
-        inside.smoothstep(-soft, soft)
+        // All over the patch the rim curves away from a straight cut.
+        (inside - soft * soft * 0.125).smoothstep(-soft, soft)
     }
 
     /// Area of the open pupil at `field` half-widths from the middle.

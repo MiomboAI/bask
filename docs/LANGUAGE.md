@@ -56,8 +56,9 @@ treatments (`steel worn dusty .4`, `stone wet`). `clean` removes the usual
 traces of use. Patterns are life size; `marble coarse 2` doubles any of them,
 `oak board 20`, `tile square 15` (cm) and `linen count 8` (threads per cm) only
 that part.
-**Place** one word: `room` (by the window; the default), `den` (dim; the
-default once you set up lights of your own), `void` (nothing around). Small
+**Place** one word: `room` (by the window; the default), `den` (the same room
+at dusk; the default once you set up lights of your own), `void` (nothing
+around). Small
 things stand on the set's table unless you bring one.
 **Light** `sun 17:30`, `sun golden|sunset|dusk|low|high back left`, `sun up 35
 around -110`, `moon low`, `sky clear|partly|cumulus|broken|cirrus|overcast
@@ -107,7 +108,8 @@ things that come in numbers. A setting of the material wins over a variable of
 the same name: `ball r ripe ripe`.
 `set yard lux=900` in place of `def` makes a place: it stands around an empty
 middle, `stand = table oak` in it carries small subjects, its own `sun`, `sky`
-and `haze` are what is outside, and `lux` is the light it gives the subject.
+and `haze` are what is outside, and `lux` is the light it gives the subject. It may name another place to
+build on.
 Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2 hole r`, `disc r`,
 `sheet w,d`, `lathe r,y ..`, `extrude x,z .. height h hole r`, `tube
 x,y,z[,r] .. radius r flat 1`, `band x,y .. width w thick t` (a strip: folded
@@ -144,4 +146,5 @@ Patterns too fine for a pixel turn into their mean and into roughness.
 **Checking** `em check film.em` tells in words what each shot shows (place,
 height in the frame, blur, what hides or cuts through what) in a fraction of a
 second; `em look film.em` makes a picture of every shot, `em look film.em --at
-1.5,4` of these seconds, and says what sets them apart from photographs.
+1.5,4` of these seconds, and says what sets them apart from photographs. `em
+light PLACE` (or a film) tells how much light falls there from each side.

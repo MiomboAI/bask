@@ -53,6 +53,8 @@ formula), `shape` (fields compiled for shapes, bending, relief, sharing),
 `title` (lettering) and `view` (camera, moved by `motion`) -> `Scene`.
 `scenery` builds the set around a shot once and divides it: what is near the
 subject or sharp in the picture stays geometry, the rest becomes a `Backdrop`.
+It is divided object by object; a `def` is one object, a `set` within a set is
+not.
 `survey` describes a shot in words, `proofread` collects every mistake of a
 film.
 
@@ -93,7 +95,8 @@ Wavefront path tracer: 16x16 tiles, all paths of a tile advance together,
 one stage at a time (trace, shade per material, sample lights, shadow rays),
 so every stage is 8-wide. Next-event estimation with multiple importance
 sampling. A `Backdrop` is path-traced once per shot into a panorama with the
-distance of every texel (`scenery`, `env`), so that it shifts with the viewer;
+distance of every texel (`scenery`, `env`), so that it shifts with the viewer,
+as finely as a small share of the shot's paths (`ShotCache::paths`) allows;
 its windows stay area lights, sampled by what is seen through them
 (`openings`), and its geometry still blocks the sun. `sunshine` is one look at
 the scene from the sun: where it surely cannot reach, no samples ask for it.

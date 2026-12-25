@@ -59,7 +59,7 @@ set parlour lux=900
   box 6,4,90 round 0 plaster color=#e6e2d8 at -204,158,0
   opening 90,146 turn -90 at -209,86,5
   for i 5
-    ball 100 seg 40 foliage size 1.2..1.9 at -900+rnd(-200,200),rnd(-60,140),(i-2)*230
+    ball 100 seg 40 foliage scale 1.2..1.9 at -900+rnd(-200,200),rnd(-60,140),(i-2)*230
   box 150,72,42 round .6 wood color=#4a3020 at 95,0,-316
   bulb 3 lumens 600 kelvin 2600 at 150,116,-316
 parlour

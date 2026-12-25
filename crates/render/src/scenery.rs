@@ -20,8 +20,14 @@ use em_geo::World;
 use em_scene::{Backdrop, Camera, Scene};
 use std::sync::Arc;
 
-/// Paths per texel. The picture is filtered, and mostly seen out of focus.
-const SPP: u32 = 8;
+/// Share of a shot's work that the picture may take: every frame profits.
+const SHARE: f64 = 0.05;
+/// Paths per texel, fewest and most. The picture is filtered, and mostly seen
+/// out of focus.
+const FEWEST: f64 = 16.0;
+const MOST: f64 = 64.0;
+/// Texels around the horizon beyond which nothing is gained.
+const WIDEST: usize = 1024;
 
 /// What the picture of the scenery leaves out.
 pub struct Scenery {
@@ -48,14 +54,24 @@ impl Scenery {
     }
 }
 
+/// Width of the picture and paths per texel, for a picture of at least `width`
+/// and a shot of `paths` paths.
+fn effort(width: usize, paths: u64) -> (usize, u32) {
+    let each = |w: usize| paths as f64 * SHARE / (w * w / 2) as f64;
+    let finer = 2 * width <= WIDEST && each(2 * width) >= 2.0 * FEWEST;
+    let w = if finer { 2 * width } else { width };
+    (w, each(w).clamp(FEWEST, MOST) as u32)
+}
+
 /// Take the picture.
 pub fn bake(b: &Backdrop, cache: &ShotCache) -> Outside {
-    let (w, h) = (b.width, b.width / 2);
+    let (w, spp) = effort(b.width, cache.paths);
+    let h = w / 2;
     let camera = Camera { xf: [Xf::translate(b.center); 2], panorama: true, ..Camera::default() };
-    let mut inner = ShotCache::new(cache.filter);
+    let mut inner = ShotCache::new(cache.filter, cache.paths);
     let outside = inner.environment(&b.scene.env);
     // Exact, because light that a shortcut loses here is missing all shot long.
-    let set = Settings { w, h, spp: SPP, seed: 0x5e7, exact: true, ..Settings::default() };
+    let set = Settings { w, h, spp, seed: 0x5e7, exact: true, ..Settings::default() };
     let f = render(&Scene { camera, ..b.scene.clone() }, &mut inner, &set);
     let map = Image { w, h, px: cache.filter.map_or_else(|| f.beauty(), |filter| filter(&f)) };
 
@@ -83,5 +99,19 @@ pub fn bake(b: &Backdrop, cache: &ShotCache) -> Outside {
         sun: outside.sun,
         scenery: Some(Arc::new(Scenery { openings, matter, beyond: outside.scenery })),
         ..Outside::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_shots_deserve_finer_pictures() {
+        let hd = 1920 * 1080 * 32;
+        assert_eq!(effort(512, 640 * 360 * 24), (512, 16));
+        assert_eq!(effort(512, hd), (512, 25));
+        assert_eq!(effort(512, hd * 10), (1024, 63));
+        assert_eq!(effort(512, hd * 240), (1024, 64));
     }
 }

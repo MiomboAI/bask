@@ -53,7 +53,7 @@ impl<'a> Take<'a> {
         let hidden = |f: usize| slates[f - frames.start].letters.iter().any(Title::covers);
         let shown: Vec<usize> = frames.clone().filter(|f| !hidden(*f)).collect();
         let traced: Vec<usize> = (0..all).filter(|f| shown.iter().any(|s| s.abs_diff(*f) <= REACH)).collect();
-        let mut cache = ShotCache::new(Some(still));
+        let mut cache = ShotCache::new(Some(still), (w * h * all) as u64 * spp as u64);
         let exposure = match shown[..] {
             [] => None,
             _ => Some(expose(stage, all, w as f32 / h as f32, &mut cache).map_err(|e| source.report(e))?),

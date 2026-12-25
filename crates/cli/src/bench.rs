@@ -49,7 +49,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
         let film = Film::compile(&src).map_err(|e| list(&name, &e))?;
         let mut stage = film.stage(0, Cache::default()).map_err(|e| list(&name, &e))?;
         let n = film.frames(0);
-        let mut shot_cache = ShotCache::new(Some(still));
+        let mut shot_cache = ShotCache::new(Some(still), 0);
         let e = expose(&mut stage, n, W as f32 / H as f32, &mut shot_cache).map_err(|e| list(&name, &e))?;
         let clock = Clock::default();
         let mut window = if args.on("alone") { Window::alone(n) } else { Window::new(n) };

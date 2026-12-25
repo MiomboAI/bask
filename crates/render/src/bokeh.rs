@@ -21,11 +21,15 @@ use std::f32::consts::PI;
 
 /// Largest image of a lamp, relative to its blur disc, that is drawn here;
 /// anything larger is found by paths often enough.
-const SMALL: f32 = 0.3;
+const SMALL: f32 = 0.75;
 /// Smallest blur radius worth drawing, half-widths of the picture.
 const BLURRED: f32 = 0.004;
-/// Instants during the exposure, each with its own ray per pixel.
+/// Instants during the exposure, each with its own rays per pixel.
 const INSTANTS: usize = 4;
+/// Points of a lamp that each of them asks for.
+const POINTS: usize = 4;
+/// Points one after the other this far around a circle never line up.
+const GOLDEN: f32 = 2.399_963_2;
 
 /// The lamps of a scene that are drawn instead of found.
 #[derive(Default)]
@@ -171,7 +175,7 @@ impl Bokeh {
                     let c = spot.shine(&lens, cam, steps * pixel - 1.0, Fx8::splat(hy), pixel);
                     if c.share.max_comp().gt(Fx8::zero()).any() {
                         let seed = Ix8::from_array(std::array::from_fn(|l| (row * w + x + l) as i32));
-                        let clear = spot.unblocked(r, cam, &c, seed, *k as u32, n, &mut machine);
+                        let clear = spot.unblocked(r, &c, seed, *k as u32, n, &mut machine);
                         let light = c.share * V3x8::splat(spot.light) * clear;
                         light.to_lanes().iter().zip(&mut line[x..]).for_each(|(l, o)| *o += *l);
                     }
@@ -219,25 +223,29 @@ impl Spot {
     }
 
     /// What reaches the pupil points of `c` of the lamp's light.
-    #[allow(clippy::too_many_arguments)]
-    fn unblocked(&self, r: &Prepared, cam: &Camera, c: &Seen, seed: Ix8, k: u32, n: usize, m: &mut Machine) -> V3x8 {
-        let (rx, ry) = cam.pupil_axes();
+    fn unblocked(&self, r: &Prepared, c: &Seen, seed: Ix8, k: u32, n: usize, m: &mut Machine) -> V3x8 {
+        let (rx, ry) = r.scene.camera.pupil_axes();
         let (x, y, seed) = (c.x.to_array(), c.y.to_array(), seed.to_array());
         let lit = c.share.max_comp().to_array();
         let mut out = [V3::ZERO; LANES];
         for l in (0..n).filter(|&l| lit[l] > 0.0) {
             let mut rng = Rng::new(hash::combine(seed[l] as u32, k));
-            // Any point of the lamp, a different quarter at every instant, so
-            // that what stands close to it hides it by degrees.
-            let mut within = |half: u32| 0.8 * ((half % 2) as f32 - 1.0 + rng.f());
-            let end = self.lamp[1] * within(k) + self.lamp[2] * within(k / 2);
-            let (o, to) = self.line(self.eye.point(v3(x[l] * rx, y[l] * ry, 0.0)), end);
-            let ray = Ray { o, d: to.norm(), tmin: 0.0, tmax: to.len() * 0.9999 };
-            let mut sight = Sight::new(ray, self.s);
-            r.matter.dim(m, &mut [&mut sight]);
-            if !sight.is_dark() {
-                let through = |t: V3, v| t * media::volume(v, m, &ray, r.scene.time, &mut rng).0;
-                out[l] = r.scene.volumes.iter().fold(sight.left, through);
+            let start = self.eye.point(v3(x[l] * rx, y[l] * ry, 0.0));
+            // The same points everywhere, evenly spread over the lamp: where
+            // an edge crosses it, its light fades in steps too small to see,
+            // while points drawn by lot would leave a ragged line. Even the
+            // last hundredth of a lamp is brighter than what surrounds it.
+            for i in (0..POINTS).map(|i| i * INSTANTS + k as usize) {
+                let far = ((i as f32 + 0.5) / (POINTS * INSTANTS) as f32).sqrt();
+                let (sin, cos) = (i as f32 * GOLDEN).sin_cos();
+                let (o, to) = self.line(start, (self.lamp[1] * cos + self.lamp[2] * sin) * far);
+                let ray = Ray { o, d: to.norm(), tmin: 0.0, tmax: to.len() * 0.9999 };
+                let mut sight = Sight::new(ray, self.s);
+                r.matter.dim(m, &mut [&mut sight]);
+                if !sight.is_dark() {
+                    let through = |t: V3, v| t * media::volume(v, m, &ray, r.scene.time, &mut rng).0;
+                    out[l] += r.scene.volumes.iter().fold(sight.left, through) / POINTS as f32;
+                }
             }
         }
         V3x8::from_lanes(|l| out[l])
@@ -296,6 +304,8 @@ mod tests {
             (v3(8.0, 3.0, -400.0), 2.0, 1.8),
             (v3(-120.0, 50.0, -700.0), 1.5, 2.8),
             (v3(-3.0, 1.0, -45.0), 0.1, 2.0),
+            // Two thirds the size of its blur.
+            (v3(-20.0, 5.0, -300.0), 2.0, 2.8),
         ] {
             let sc = scene(c, r, fstop);
             assert!(Bokeh::new(&sc).draws(0), "{c:?} should be drawn");

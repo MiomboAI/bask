@@ -22,6 +22,9 @@ pub type Filter = fn(&Frame) -> Vec<V3>;
 pub struct ShotCache {
     /// Applied to the pictures the renderer takes for its own use.
     pub filter: Option<Filter>,
+    /// How many paths the whole shot takes, and so how much care the work
+    /// done once for all of it deserves.
+    pub paths: u64,
     sky: Option<(Sky, Arc<EnvMap>, Arc<Dome>)>,
     map: Option<(usize, Arc<EnvMap>)>,
     backdrop: Option<(Arc<Backdrop>, Outside)>,
@@ -63,7 +66,7 @@ impl<'a> Prepared<'a> {
         let around = outside.scenery.as_ref().map_or(vec![], |s| s.worlds());
         let open = outside.sky.is_some() || outside.scenery.is_some();
         let room = open.then(|| around.iter().fold(bounds, |b, w| b.union(&w.bounds())));
-        let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, &matter.world, &around));
+        let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, scene.camera.xf[0].o, &matter.world, &around));
         let lights = Lights::new(&scene.lights, &outside, sunshine);
         let Outside { sky, scenery, .. } = outside;
         let bokeh = Bokeh::new(scene);
@@ -89,8 +92,8 @@ impl<'a> Prepared<'a> {
 }
 
 impl ShotCache {
-    pub fn new(filter: Option<Filter>) -> ShotCache {
-        ShotCache { filter, ..ShotCache::default() }
+    pub fn new(filter: Option<Filter>, paths: u64) -> ShotCache {
+        ShotCache { filter, paths, ..ShotCache::default() }
     }
 
     pub(crate) fn environment(&mut self, env: &Env) -> Outside {

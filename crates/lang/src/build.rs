@@ -128,6 +128,8 @@ pub struct Builder<'a> {
     /// Depth of the statements that describe a whole place, the film's or a
     /// set's: only there can words such as `sun` stand.
     level: u32,
+    /// Building scenery, which nobody handles: it shows no traces of use.
+    pub(crate) scenery: bool,
 }
 
 /// Heads that describe the picture: collected, then handled by `film`.
@@ -149,7 +151,7 @@ const FUSE_LIMIT: usize = 400_000;
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
         let (env, skin) = (Env::default(), Skin::default());
-        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, depth: 0, level: 0 }
+        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, depth: 0, level: 0, scenery: false }
     }
 
     pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s String>) -> String {
@@ -424,7 +426,7 @@ impl<'a> Builder<'a> {
 
     /// The body of a definition, for settled arguments and the current seed.
     fn instance(&mut self, def: &Rc<Def>, bound: Bound, at: Span) -> Result<Rc<Group>> {
-        let key = bound.key(def, self.env.seed);
+        let key = hash::combine64(bound.key(def, self.env.seed), self.scenery as u64);
         if let Some(g) = self.env.recall(self.cache.defs.get(&key)) {
             return Ok(g);
         }
