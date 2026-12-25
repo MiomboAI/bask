@@ -404,6 +404,13 @@ impl Bsdf {
         self.pass = self.pass * k;
     }
 
+    /// The same surface with lobes at least `width` wide, except for mirrors.
+    pub fn softened(&self, width: Fx8) -> Bsdf {
+        let (face, coat) = (self.mirror_face(), self.mirror_coat());
+        let soft = |mirror: Mx8, a: Fx8| mirror.select(a, a.max(width));
+        Bsdf { ax: soft(face, self.ax), ay: soft(face, self.ay), ac: soft(coat, self.ac), ..*self }
+    }
+
     /// Probability that `sample` picks the diffuse body.
     pub fn p_body(&self) -> Fx8 {
         self.p_body

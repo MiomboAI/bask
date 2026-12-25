@@ -32,11 +32,15 @@ fn white() -> Surface {
     }
 }
 
+/// `s` seen at cosine `mu`.
+fn seen(s: &Surface, mu: f32, eta: f32) -> Bsdf {
+    let wo = V3x8::splat(v3((1.0 - mu * mu).sqrt(), 0.0, mu));
+    Bsdf::new(s, V3x8::splat(V3::Z), V3x8::splat(V3::X), wo, k(eta))
+}
+
 /// Light returned per light arriving from all around: once as the mean weight
 /// of sampled directions and once by integrating `eval` over directions.
-fn albedo(s: &Surface, mu: f32, eta: f32) -> (f32, f32) {
-    let wo = V3x8::splat(v3((1.0 - mu * mu).sqrt(), 0.0, mu));
-    let b = Bsdf::new(s, V3x8::splat(V3::Z), V3x8::splat(V3::X), wo, k(eta));
+fn returned(b: &Bsdf) -> (f32, f32) {
     let (mut a, mut e) = (0.0, 0.0);
     const G: i32 = 4096;
     for g in 0..G {
@@ -50,6 +54,10 @@ fn albedo(s: &Surface, mu: f32, eta: f32) -> (f32, f32) {
         e += (f.diffuse.x + f.glossy.x).sum() * 4.0 * PI;
     }
     (a / (G * 8) as f32, e / (G * 8) as f32)
+}
+
+fn albedo(s: &Surface, mu: f32, eta: f32) -> (f32, f32) {
+    returned(&seen(s, mu, eta))
 }
 
 const VIEWS: [f32; 4] = [0.12, 0.35, 0.7, 0.97];
@@ -161,4 +169,22 @@ fn scratches_spread_light_across_themselves() {
     let from = |d: V3| b.eval(V3x8::splat(d.norm())).glossy.x.to_array()[0];
     let (along, across) = (from(v3(0.8, 0.0, 1.0)), from(v3(0.0, 0.8, 1.0)));
     assert!(across > 5.0 * along, "across {across} along {along}");
+}
+
+/// Softened lobes send back as much light, less of it one way; mirrors are
+/// left to those who follow them.
+#[test]
+fn softening_spreads_light_and_keeps_it() {
+    let polished = |rough: f32| Surface { metal: k(1.0), rough: k(rough), ..white() };
+    for mu in [0.35, 0.7, 0.97] {
+        let b = seen(&polished(0.12), mu, 1.5);
+        let soft = b.softened(k(0.1));
+        let (sampled, evaluated) = returned(&soft);
+        // The gain stays that of the narrow lobe, which costs a little light.
+        assert!(sampled > 0.94 && sampled < 1.01 && (sampled - evaluated).abs() < 0.01, "{mu}: {sampled} {evaluated}");
+        let straight = V3x8::splat(v3(-(1.0 - mu * mu).sqrt(), 0.0, mu));
+        let peak = |b: &Bsdf| b.eval(straight).glossy.x.lane(0);
+        assert!(peak(&soft) < 0.05 * peak(&b), "{mu}: {} {}", peak(&soft), peak(&b));
+        assert_eq!(peak(&seen(&polished(0.01), mu, 1.5).softened(k(0.1))), 0.0);
+    }
 }

@@ -20,6 +20,11 @@ use std::f32::consts::FRAC_1_PI;
 /// reflects are always followed.
 const WORTHWHILE: f32 = 0.5;
 
+/// How well the direction of light is known that was followed beforehand and
+/// is held as one direction per place, as the width of a lobe. Seen in a
+/// narrower one it would be a spark where there is a soft shine.
+const KNOWN: f32 = 0.1;
+
 /// Up to eight paths that meet surfaces of one material.
 pub(super) struct Arrival {
     /// Spare lanes repeat the last path; `active` leaves them out.
@@ -233,7 +238,8 @@ impl Tracer<'_> {
         if found.iter().all(|f| f.is_none()) {
             return;
         }
-        let e = k.bsdf.eval(V3x8::from_lanes(|l| found[l].map_or(V3::Y, |f| -f.d)));
+        let known = if self.set.exact { 0.0 } else { KNOWN };
+        let e = k.bsdf.softened(Fx8::splat(known)).eval(V3x8::from_lanes(|l| found[l].map_or(V3::Y, |f| -f.d)));
         let flux = V3x8::from_lanes(|l| found[l].map_or(V3::ZERO, |f| f.flux));
         let (fd, fg) = ((k.beta * e.diffuse * flux).to_lanes(), (k.beta * e.glossy * flux).to_lanes());
         for l in (0..LANES).filter(|&l| found[l].is_some()) {
