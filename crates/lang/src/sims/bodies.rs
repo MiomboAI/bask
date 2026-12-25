@@ -43,14 +43,14 @@ impl Free {
     }
 }
 
-/// Finished simulations and the forms of bodies, by what went into them.
+/// Forms of bodies and their finished simulations, by what went into them.
 #[derive(Default)]
-pub struct Bakes {
+pub struct Bodies {
     forms: HashMap<u64, Arc<Form>>,
     rigid: HashMap<u64, Rc<RefCell<Bake<Rigid>>>>,
 }
 
-impl Bakes {
+impl Bodies {
     /// Form of a body made of `pieces`, given in its own frame.
     fn form(&mut self, pieces: &[Piece]) -> (u64, Arc<Form>) {
         let key = pieces.iter().fold(1, |h, p| {
@@ -102,12 +102,12 @@ struct Actor {
 }
 
 impl Cast {
-    pub fn new(orders: &[Order], obstacles: &[Obstacle], end: f32, bakes: &mut Bakes) -> Option<Cast> {
+    pub fn new(orders: &[Order], obstacles: &[Obstacle], end: f32, bakes: &mut Bodies) -> Option<Cast> {
         let (mut actors, mut starts) = (vec![], vec![]);
         let mut key = 0;
         let mut room = Aabb::EMPTY;
         for o in orders {
-            let Task::Body(b) = &o.task;
+            let Task::Body(b) = &o.task else { continue };
             if b.pieces.is_empty() {
                 continue;
             }
@@ -130,7 +130,7 @@ impl Cast {
         if actors.is_empty() {
             return None;
         }
-        let around = |o: &&Obstacle| o.moves() || overlap(&o.shape.bounds().transformed(&o.path[0]), &room);
+        let around = |o: &&Obstacle| o.moves() || o.shape.bounds().transformed(&o.path[0]).meets(&room);
         let mut near: Vec<Obstacle> = obstacles.iter().filter(around).cloned().collect();
         near.push(ground());
         for o in &near[..near.len() - 1] {
@@ -164,10 +164,6 @@ fn reach(p: V3, r: f32, speed: V3, end: f32) -> Aabb {
     let up = speed.y.max(0.0).powi(2) / (2.0 * GRAVITY);
     let (lo, hi) = (v3(p.x - away, (-2.0 * r).min(p.y - r), p.z - away), v3(p.x + away, p.y + up + 2.0 * r, p.z + away));
     Aabb::new(lo, hi)
-}
-
-fn overlap(a: &Aabb, b: &Aabb) -> bool {
-    a.lo.x < b.hi.x && b.lo.x < a.hi.x && a.lo.y < b.hi.y && b.lo.y < a.hi.y && a.lo.z < b.hi.z && b.lo.z < a.hi.z
 }
 
 impl Builder<'_> {
@@ -254,7 +250,7 @@ impl Builder<'_> {
                 * Xf::rotate(axis, self.env.draw() * 1.2)
                 * Xf::translate(-p.bounds.center());
             let (frame, pieces) = framed(&p.group.pieces);
-            let form = self.cache.bakes.form(&pieces).1;
+            let form = self.cache.bakes.bodies.form(&pieces).1;
             let touch = Touch { bounce: 0.05, roll: 0.05, ..Touch::default() };
             starts.push(Start { form, at: at * frame, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch });
             frames.push(frame.inverse());

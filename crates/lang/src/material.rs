@@ -36,7 +36,7 @@ const FIELDS: &[(&str, Slot, usize)] = &[
 
 /// Properties of the whole body. `bump` and `displace` are heights in cm.
 const REST: &[&str] =
-    &["bump", "displace", "ior", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth"];
+    &["bump", "displace", "ior", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth", "visc"];
 
 /// Is `n` something any material accepts as an override?
 pub fn is_property(n: &str) -> bool {
@@ -55,6 +55,8 @@ pub struct Mat {
     /// The pattern follows the sides of the shape (`grain`), so it has to be
     /// compiled for each order they can have.
     pub grained: bool,
+    /// How thick it is when poured, in Pa s.
+    pub visc: Option<f32>,
     pub key: u64,
 }
 
@@ -331,7 +333,8 @@ impl Builder<'_> {
             m.interior = Some(Medium { absorb, scatter, g: scalar(self, "phase", 0.0)? });
         }
         m.program = self.env.graph.as_ref().unwrap().compile(&outs);
-        Ok(Mat { mat: Arc::new(m), displace, grained: self.env.asked_sides, key })
+        let visc = constant(self, "visc")?.map(|v| v.x);
+        Ok(Mat { mat: Arc::new(m), displace, grained: self.env.asked_sides, visc, key })
     }
 
     /// Slopes of the bump height, if it has any. Relief too fine for a pixel

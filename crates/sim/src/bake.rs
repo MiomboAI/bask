@@ -25,12 +25,22 @@ impl<P: Process> Bake<P> {
     /// The states on either side of `t` seconds after the beginning, and how
     /// far `t` lies between them.
     pub fn at(&mut self, t: f32) -> (&P::State, &P::State, f32) {
-        let x = (t * RATE).max(0.0);
-        let k = x as usize;
-        while self.seen.len() < k + 2 {
+        self.run(t);
+        self.get(t)
+    }
+
+    /// Make sure of everything up to `t`.
+    pub fn run(&mut self, t: f32) {
+        while self.seen.len() < (t * RATE).max(0.0) as usize + 2 {
             self.process.tick();
             self.seen.push(self.process.state());
         }
+    }
+
+    /// `at`, for a moment it has run past already.
+    pub fn get(&self, t: f32) -> (&P::State, &P::State, f32) {
+        let x = (t * RATE).max(0.0);
+        let k = x as usize;
         (&self.seen[k], &self.seen[k + 1], x - k as f32)
     }
 

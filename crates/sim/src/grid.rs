@@ -41,6 +41,11 @@ impl Grid {
         Grid { lo: b.lo, h, n, index: vec![ABOVE; n[0] * n[1] * n[2]], data: vec![], place: vec![], far }
     }
 
+    /// An empty lattice of the same make, with nodes in the same places.
+    pub fn like(o: &Grid) -> Grid {
+        Grid { index: vec![ABOVE; o.index.len()], data: vec![], place: vec![], ..*o }
+    }
+
     pub fn blocks(&self) -> [usize; 3] {
         self.n
     }
@@ -83,7 +88,12 @@ impl Grid {
 
     /// Position of a block's first node.
     pub fn corner(&self, at: [usize; 3]) -> V3 {
-        self.lo + v3(at[0] as f32, at[1] as f32, at[2] as f32) * (self.h * CELLS as f32)
+        v3(self.line(0, at[0], 0), self.line(1, at[1], 0), self.line(2, at[2], 0))
+    }
+    /// Coordinate along axis `a` of local node `i` in the blocks numbered
+    /// `block` along it. Blocks that share a node agree on it to the last bit.
+    pub fn line(&self, a: usize, block: usize, i: usize) -> f32 {
+        self.lo[a] + (block * CELLS + i) as f32 * self.h
     }
 
     /// Rewrite every stored block; `f` gets the block's number and values.
@@ -143,25 +153,71 @@ impl Grid {
         (mix(y0, y1, z), v3(gx, gy, y1 - y0) / self.h)
     }
 
-    /// Value and gradient of the cubic B-spline through the lattice: slightly
-    /// smoothed, but without the creases trilinear lookups leave at every
-    /// cell, which show in reflections and refractions.
+    /// The cubic B-spline through the lattice: value and gradient at `p`.
+    /// Slightly smoothed, but without the creases trilinear lookups leave at
+    /// every cell, which show in reflections and refractions.
     pub fn smooth(&self, p: V3) -> (f32, V3) {
+        self.spline(p, |b| match self.index[b] {
+            ABOVE => Err(self.far),
+            BELOW => Err(-self.far),
+            b => Ok(b),
+        })
+    }
+
+    /// The same, but only where every node it depends on is stored.
+    pub fn smooth_within(&self, p: V3) -> Option<(f32, V3)> {
+        let mut whole = true;
+        let v = self.spline(p, |b| {
+            let b = self.index[b];
+            whole &= b < BELOW;
+            if b < BELOW { Ok(b) } else { Err(0.0) }
+        });
+        whole.then_some(v)
+    }
+
+    #[inline(always)]
+    fn spline(&self, p: V3, mut look: impl FnMut(usize) -> Result<u32, f32>) -> (f32, V3) {
         let q = (p - self.lo) / self.h;
         let base = q.map(f32::floor);
-        let (at, f) = ([base.x as i32, base.y as i32, base.z as i32], q - base);
-        let (wx, wy, wz) = (spline(f.x), spline(f.y), spline(f.z));
+        let f = q - base;
+        let w = [spline(f.x), spline(f.y), spline(f.z)];
+        // Along each axis the four nodes lie in one block or two.
+        let (mut first, mut two) = ([0; 3], [false; 3]);
+        let mut local = [[(0usize, 0usize); 4]; 3];
+        for a in 0..3 {
+            let top = self.n[a] * CELLS;
+            let at = |i: usize| (base[a] as i32 + i as i32 - 1).clamp(0, top as i32) as usize;
+            first[a] = (at(0) / CELLS).min(self.n[a] - 1);
+            for i in 0..4 {
+                let l = at(i) - first[a] * CELLS;
+                local[a][i] = if l < NODES { (0, l) } else { (1, l - CELLS) };
+                two[a] |= l >= NODES;
+            }
+        }
+        let mut block = [Err(0.0); 8];
+        for (c, b) in block.iter_mut().enumerate() {
+            let on = [c & 1, c >> 1 & 1, c >> 2];
+            if (0..3).all(|a| on[a] == 0 || two[a]) {
+                *b = look(self.number([first[0] + on[0], first[1] + on[1], first[2] + on[2]]));
+            }
+        }
         let (mut v, mut g) = (0.0, V3::ZERO);
         for k in 0..4 {
             for j in 0..4 {
                 let (mut row, mut slope) = (0.0, 0.0);
+                let (y, z) = (local[1][j], local[2][k]);
                 for i in 0..4 {
-                    let d = self.node([at[0] + i as i32 - 1, at[1] + j as i32 - 1, at[2] + k as i32 - 1]);
-                    row += d * wx[i].0;
-                    slope += d * wx[i].1;
+                    let x = local[0][i];
+                    let d = match block[z.0 << 2 | y.0 << 1 | x.0] {
+                        Ok(b) => self.data[b as usize][slot(x.1, y.1, z.1)],
+                        Err(v) => v,
+                    };
+                    row += d * w[0][i].0;
+                    slope += d * w[0][i].1;
                 }
-                v += row * wy[j].0 * wz[k].0;
-                g += v3(slope * wy[j].0 * wz[k].0, row * wy[j].1 * wz[k].0, row * wy[j].0 * wz[k].1);
+                let (y, z) = (w[1][j], w[2][k]);
+                v += row * y.0 * z.0;
+                g += v3(slope * y.0 * z.0, row * y.1 * z.0, row * y.0 * z.1);
             }
         }
         (v, g / self.h)

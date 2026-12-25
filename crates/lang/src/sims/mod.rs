@@ -3,17 +3,19 @@
 //! played out against it, for the whole shot at once.
 
 mod bodies;
+mod pour;
 
 use crate::build::Names;
 use crate::error::Error;
 use crate::group::{Group, Piece, Solid};
-use bodies::Cast;
-use em_base::{hash, Xf};
+use bodies::{Bodies, Cast};
+use em_base::{hash, Xf, V3};
 use em_sim::{Obstacle, RATE};
+use pour::{Jug, Poured, Pours};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-pub use bodies::{Bakes, Free, Loose};
+pub use bodies::{Free, Loose};
 
 /// Something to be simulated, in the coordinates of the group it is part of.
 #[derive(Clone)]
@@ -28,6 +30,14 @@ pub struct Order {
 #[derive(Clone)]
 pub enum Task {
     Body(Rc<Loose>),
+    Pour(Rc<Jug>),
+}
+
+/// Finished simulations, by what went into them.
+#[derive(Default)]
+pub struct Bakes {
+    pub(crate) bodies: Bodies,
+    pours: Pours,
 }
 
 impl Order {
@@ -45,6 +55,7 @@ impl Order {
 #[derive(Default)]
 pub struct Physics {
     cast: Option<Cast>,
+    pours: Vec<Poured>,
 }
 
 impl Physics {
@@ -58,13 +69,24 @@ impl Physics {
         bakes: &mut Bakes,
         mut layout: impl FnMut(f32) -> Result<Group, Vec<Error>>,
     ) -> Result<Physics, Vec<Error>> {
-        let mut paths: HashMap<u64, Vec<Xf>> = HashMap::new();
-        if timed && !first.sims.is_empty() {
-            for k in 0..=(end * RATE).ceil() as usize {
-                for p in layout(k as f32 / RATE)?.pieces {
-                    paths.entry(p.id).or_default().push(p.xf);
+        if first.sims.is_empty() {
+            return Ok(Physics::default());
+        }
+        let (mut paths, mut spouts): (HashMap<u64, Vec<Xf>>, HashMap<u64, Vec<V3>>) = Default::default();
+        let mut note = |g: &Group| {
+            g.pieces.iter().for_each(|p| paths.entry(p.id).or_default().push(p.xf));
+            for o in &g.sims {
+                if let Task::Pour(j) = &o.task {
+                    spouts.entry(o.id).or_default().push(o.xf.point(j.from));
                 }
             }
+        };
+        if timed {
+            for k in 0..=(end * RATE).ceil() as usize {
+                note(&layout(k as f32 / RATE)?);
+            }
+        } else {
+            note(first);
         }
         let solid = |p: &&Piece| !p.off_camera && p.light.is_none();
         let obstacles: Vec<Obstacle> = first
@@ -79,24 +101,41 @@ impl Physics {
                 Obstacle { shape: p.shape.clone(), path }
             })
             .collect();
-        Ok(Physics { cast: Cast::new(&first.sims, &obstacles, end, bakes) })
+        let cast = Cast::new(&first.sims, &obstacles, end, &mut bakes.bodies);
+        let mut pours = vec![];
+        for o in &first.sims {
+            if let Task::Pour(j) = &o.task {
+                let path = spouts.remove(&o.id).unwrap_or(vec![o.xf.point(j.from)]);
+                pours.push(Poured::new(o, j, path, &obstacles, end, &mut bakes.pours));
+            }
+        }
+        Ok(Physics { cast, pours })
     }
 
     /// Replace the orders in `all` by what has become of them at scene time
-    /// `t`, and let the names they go by refer to that.
-    pub fn perform(&mut self, t: f32, all: &mut Group, names: &mut Names) {
+    /// `t`, and let the names they go by refer to that. Liquids change shape:
+    /// that is only worked out for a picture, whose shutter stays open for
+    /// `exposure` seconds.
+    pub fn perform(&self, t: f32, exposure: Option<f32>, all: &mut Group, names: &mut Names) {
+        if all.sims.is_empty() {
+            return;
+        }
         all.sims.clear();
-        let Some(cast) = &self.cast else { return };
-        let bodies = cast.at(t);
+        let mut made: Vec<(u64, Piece)> = self.cast.as_ref().map_or(vec![], |c| c.at(t));
+        if let Some(open) = exposure {
+            made.extend(self.pours.iter().flat_map(|p| p.at(t, open).into_iter().map(|m| (p.tag, m))));
+        }
         for n in names.values_mut().filter(|n| !n.solid.group.sims.is_empty()) {
             let mut g = n.solid.group.clone();
             for o in std::mem::take(&mut g.sims) {
-                g.pieces.extend(bodies.iter().filter(|b| b.0 == o.tag).map(|b| b.1.clone()));
+                g.pieces.extend(made.iter().filter(|m| m.0 == o.tag).map(|m| m.1.clone()));
+                let wet = self.pours.iter().filter(|p| p.tag == o.tag);
+                n.bounds = wet.fold(n.bounds, |b, p| b.union(&p.bounds(t)));
             }
             n.solid = Solid::new(g);
             n.bounds = n.bounds.union(&n.solid.bounds);
         }
-        all.pieces.extend(bodies.into_iter().map(|b| b.1));
+        all.pieces.extend(made.into_iter().map(|m| m.1));
     }
 }
 

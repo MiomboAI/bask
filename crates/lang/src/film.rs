@@ -201,10 +201,10 @@ impl Film {
     /// solve the camera and build the place around it.
     pub fn stage(&self, shot: usize, mut cache: Cache) -> Fallible<Stage<'_>> {
         cache.new_shot();
-        let mut physics = rehearse(self, shot, &mut cache)?;
+        let physics = rehearse(self, shot, &mut cache)?;
         let Shot { start, dur, .. } = self.shots[shot];
         let (mut b, mut m) = lay_out(self, shot, &mut cache, start);
-        physics.perform(start, &mut m.all, &mut m.names);
+        physics.perform(start, None, &mut m.all, &mut m.names);
         let mut things = m.things();
         let outdoors = m.air.iter().any(|a| a.0.head != "haze");
         let place = m.place.take().or_else(|| {
@@ -333,11 +333,12 @@ fn rehearse(film: &Film, shot: usize, cache: &mut Cache) -> Fallible<Physics> {
 }
 
 impl Stage<'_> {
-    /// Evaluate everything at `t` seconds into the shot.
-    fn instant(&mut self, t: f32) -> Fallible<(Scene, Names)> {
+    /// Evaluate everything at `t` seconds into the shot. Liquids take long to
+    /// work out and are only there if an `exposure` begins then, in seconds.
+    fn instant(&mut self, t: f32, exposure: Option<f32>) -> Fallible<(Scene, Names)> {
         let start = self.film.shots[self.shot].start;
         let (mut b, mut m) = lay_out(self.film, self.shot, &mut self.cache, start + t);
-        self.physics.perform(start + t, &mut m.all, &mut m.names);
+        self.physics.perform(start + t, exposure, &mut m.all, &mut m.names);
         let (aim, reach) = self.rig.interest(&m.names);
         let lux = self.place.as_ref().and_then(|p| p.lux);
         for (i, (c, at)) in m.lights.iter().enumerate() {
@@ -371,7 +372,7 @@ impl Stage<'_> {
         let aspect = self.film.w as f32 / self.film.h as f32;
         let dur = self.film.shots[self.shot].dur;
         let mut at = |t: f32| -> Fallible<Survey> {
-            let (mut scene, names) = self.instant(t)?;
+            let (mut scene, names) = self.instant(t, None)?;
             scene.camera = self.rig.camera(t, t, [self.rig.drift(&names, &self.first); 2]);
             let buried_in = survey::buries(&names, scene.camera.xf[0].o);
             let sights = survey::sights(&scene, &names, aspect);
@@ -388,8 +389,8 @@ impl Stage<'_> {
     }
 
     pub fn scene_between(&mut self, open: f32, close: f32) -> Fallible<Scene> {
-        let (mut a, names_a) = self.instant(open)?;
-        let (b, names_b) = self.instant(close)?;
+        let (mut a, names_a) = self.instant(open, Some(close - open))?;
+        let (b, names_b) = self.instant(close, None)?;
         // Objects keep their identity, so the two instants pair up by id.
         if a.items.len() == b.items.len() && a.items.iter().zip(&b.items).all(|(x, y)| x.id == y.id) {
             for (x, y) in a.items.iter_mut().zip(&b.items) {

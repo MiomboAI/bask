@@ -10,7 +10,7 @@ use crate::place::{rest, Place, RELATIONS};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use std::rc::Rc;
 
-pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "cover", "drop"];
+pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "cover", "drop", "pour"];
 
 /// Copies in a scattering differ, but only in this many ways, so that shapes
 /// are shared between them.
@@ -76,6 +76,9 @@ impl Builder<'_> {
     ) -> Result<(Group, Option<Place>)> {
         if c.head == "drop" {
             return Ok((self.dropped(c, at, support, names)?, None));
+        }
+        if c.head == "pour" {
+            return Ok((self.poured(c, at, support, names)?, None));
         }
         let many = self.many(c, &["gap", "spread", "press", "where", "spiral"]);
         let mut want: Vec<(String, Want)> =

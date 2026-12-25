@@ -402,6 +402,7 @@ mat water
   ior = 1.333
   tint = rgb(.985,.995,1)
   depth = 60
+  visc = .001
 
 mat coffee : water
   absorb = rgb(4.6,8,12)
@@ -425,13 +426,16 @@ mat cola : water
   absorb = rgb(1.3,2.9,5.6)
 mat honey : water
   ior = 1.494
-  absorb = rgb(.15,.8,3.6)
+  absorb = rgb(.076,.54,2.2)
+  visc = 5
 mat syrup : water
   ior = 1.458
-  absorb = rgb(.24,1.35,5.2)
+  absorb = rgb(.084,.6,2.43)
+  visc = 1
 mat oil : water
   ior = 1.469
   absorb = rgb(.05,.05,.62)
+  visc = .07
 mat ink : water
   absorb = rgb(95,85,45)
 
@@ -441,9 +445,11 @@ mat milk color=rgb(.88,.86,.76)
   ior = 1.348
   sss = .8
   radius = (.16,.12,.07)
+  visc = .002
 mat juice : milk color=rgb(.84,.40,.035)
   radius = (.3,.15,.03)
 mat cream : milk color=rgb(.90,.84,.66)
+  visc = .04
 
 // ---- Cloth: threads that cross over and under, count to the cm, each its
 // own shade. twill steps the crossings sideways, as in denim; weft tints the

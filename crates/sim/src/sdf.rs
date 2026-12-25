@@ -20,18 +20,18 @@ pub fn distance(parts: &[(&Mesh, Xf)], region: Aabb, h: f32, band: f32) -> Grid 
     let which: Vec<usize> = near.iter().map(|n| n.0).collect();
     g.store(&which);
     let lines = Lines::new(&tris, &g);
-    let corner: Vec<V3> = (0..g.len()).map(|b| g.corner(g.place(b))).collect();
     let place: Vec<[usize; 3]> = (0..g.len()).map(|b| g.place(b)).collect();
+    let nodes: Vec<Nodes> = place.iter().map(|&at| nodes(&g, at)).collect();
     g.fill(|b, d| {
         let mut sq = [band * band; NODES * NODES * NODES];
-        near[b].1.iter().for_each(|&t| closer(&mut sq, &tris[t as usize], corner[b], h, band));
+        near[b].1.iter().for_each(|&t| closer(&mut sq, &tris[t as usize], &nodes[b], band));
         for k in 0..NODES {
             for i in 0..NODES {
                 let line = lines.at(place[b][0] * CELLS + i, place[b][2] * CELLS + k);
                 for j in 0..NODES {
                     let s = slot(i, j, k);
                     let r = sq[s].sqrt();
-                    d[s] = if below(line, corner[b].y + j as f32 * h) { -r } else { r };
+                    d[s] = if below(line, nodes[b][1][j]) { -r } else { r };
                 }
             }
         }
@@ -153,15 +153,21 @@ fn apart([a, b, c]: &Tri, p: V3x8) -> Fx8 {
     (over & Fx8::splat(n.len2()).gt(zero)).select(up * up * (1.0 / n.len2().max(1e-30)), rim)
 }
 
+/// Coordinates of a block's nodes along each axis.
+type Nodes = [[f32; NODES]; 3];
+
+fn nodes(g: &Grid, at: [usize; 3]) -> Nodes {
+    std::array::from_fn(|a| std::array::from_fn(|i| g.line(a, at[a], i)))
+}
+
 /// Lower the squared distances of a block's nodes to those of one triangle.
-fn closer(sq: &mut [f32], t: &Tri, corner: V3, h: f32, band: f32) {
+fn closer(sq: &mut [f32], t: &Tri, at: &Nodes, band: f32) {
     let (lo, hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
-    let from = |a: usize| (((lo[a] - band - corner[a]) / h).ceil().max(0.0)) as usize;
-    let to = |a: usize| (((hi[a] + band - corner[a]) / h).floor() + 1.0).clamp(0.0, NODES as f32) as usize;
-    let x = Fx8::from_array(std::array::from_fn(|i| corner.x + i as f32 * h));
-    for k in from(2)..to(2) {
-        for j in from(1)..to(1) {
-            let p = V3x8::new(x, Fx8::splat(corner.y + j as f32 * h), Fx8::splat(corner.z + k as f32 * h));
+    let within = |a: usize| (0..NODES).filter(move |&i| at[a][i] >= lo[a] - band && at[a][i] <= hi[a] + band);
+    let x = Fx8::from_array(at[0]);
+    for k in within(2) {
+        for j in within(1) {
+            let p = V3x8::new(x, Fx8::splat(at[1][j]), Fx8::splat(at[2][k]));
             let row = &mut sq[slot(0, j, k)..][..NODES];
             apart(t, p).min(Fx8::load(row)).store(row);
         }

@@ -39,7 +39,7 @@ const OBJECT: Phrases = &[
     ("onto", "on"),
     ("inside", "in"),
     ("into", "in"),
-    ("over", "above"),
+    ("over !", "above"),
     ("below", "under"),
     ("beneath", "under"),
     ("full of", "with"),
@@ -362,7 +362,10 @@ impl Rewriter<'_> {
             }
         }
         if object {
-            Self::spin(&mut out);
+            // The spin of a thing that is let go is its own affair.
+            if head != "drop" && !out.iter().any(|a| matches!(&a.e, Expr::Name(w) if w == "loose")) {
+                Self::spin(&mut out);
+            }
         }
         out
     }
