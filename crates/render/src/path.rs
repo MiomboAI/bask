@@ -318,17 +318,25 @@ impl Tracer<'_> {
             }
         }
 
+        if wave < 8 && hit.item != Hit::NONE && p.class[i] == Class::Undecided && p.pdf[i] < 0.0 && p.item[i] == NOWHERE {
+            // Still on the way from the lens: walk through off-camera objects.
+            if self.r.scene.items[hit.item as usize].off_camera {
+                p.o[i] = o + d * (hit.t + offset(o + d * hit.t));
+                next.push(id);
+                return;
+            }
+        }
         if hit.item == Hit::NONE {
             for (light, pdf) in self.r.lights.escape(o, d) {
                 p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
             }
-            if wave == 0 {
+            if p.item[i] == NOWHERE && p.depth[i] == 0.0 {
                 p.pos[i] = o + d * 1e7;
                 p.depth[i] = 1e7;
             }
             return;
         }
-        if wave == 0 {
+        if p.item[i] == NOWHERE && p.depth[i] == 0.0 {
             p.pos[i] = o + d * hit.t;
             p.depth[i] = hit.t;
             p.item[i] = hit.item;

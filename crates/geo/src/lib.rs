@@ -5,6 +5,8 @@
 
 pub mod bvh;
 pub mod mesh;
+pub mod nets;
+pub mod profile;
 pub mod shapes;
 pub mod world;
 

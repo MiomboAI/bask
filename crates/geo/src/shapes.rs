@@ -95,13 +95,10 @@ pub fn plane(w: f32, d: f32) -> Mesh {
     m
 }
 
-/// Regular grid over `w` x `d` with height `f(x, z)`, facing +y.
-pub fn height_field(w: f32, d: f32, nx: usize, nz: usize, f: impl Fn(f32, f32) -> f32 + Sync) -> Mesh {
+/// Regular grid over `w` x `d`, facing +y. `h[j][i]` is the height at column
+/// `i` of `nx + 1` (along x) and row `j` of `nz + 1` (along z).
+pub fn height_grid(w: f32, d: f32, nx: usize, nz: usize, h: &[Vec<f32>]) -> Mesh {
     let mut m = Mesh::default();
-    let h = em_base::par::map(nz + 1, |j| {
-        let z = (j as f32 / nz as f32 - 0.5) * d;
-        (0..=nx).map(|i| f((i as f32 / nx as f32 - 0.5) * w, z)).collect::<Vec<_>>()
-    });
     let (dx, dz) = (w / nx as f32, d / nz as f32);
     for j in 0..=nz {
         for i in 0..=nx {
@@ -208,6 +205,80 @@ pub fn tube(path: &[(V3, f32)], seg: usize) -> Mesh {
     m
 }
 
+/// Prism over a closed outline in the xz plane, from y = 0 to `h`, with the
+/// top and bottom edges rounded by `r`.
+pub fn extrude(outline: &[(f32, f32)], h: f32, r: f32) -> Mesh {
+    use crate::profile::triangulate;
+    let n = outline.len();
+    let mut m = Mesh::default();
+    if n < 3 {
+        return m;
+    }
+    let area: f32 = (0..n).map(|i| outline[i].0 * outline[(i + 1) % n].1 - outline[(i + 1) % n].0 * outline[i].1).sum();
+    // Counter-clockwise seen from above (+y towards the eye, z down the page).
+    let pts: Vec<(f32, f32)> = if area > 0.0 { outline.iter().rev().copied().collect() } else { outline.to_vec() };
+    let inset = |d: f32| -> Vec<(f32, f32)> {
+        (0..n)
+            .map(|i| {
+                let (a, p, b) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+                let e = |a: (f32, f32), b: (f32, f32)| {
+                    let (x, z) = (b.0 - a.0, b.1 - a.1);
+                    let l = x.hypot(z).max(1e-9);
+                    (z / l, -x / l) // outward normal
+                };
+                let (u, v) = (e(a, p), e(p, b));
+                let k = d / (1.0 + u.0 * v.0 + u.1 * v.1).max(0.3);
+                (p.0 - (u.0 + v.0) * k, p.1 - (u.1 + v.1) * k)
+            })
+            .collect()
+    };
+    let r = r.clamp(0.0, h * 0.5);
+    let steps = if r > 0.0 { 4 } else { 0 };
+    // Bottom edge from the inset underside out to the full outline; the top
+    // edge is its mirror image.
+    let edge: Vec<(f32, Vec<(f32, f32)>)> = (0..=steps)
+        .map(|k| {
+            let a = FRAC_PI_2 * k as f32 / steps.max(1) as f32;
+            (r * (1.0 - a.cos()), inset(r * (1.0 - a.sin())))
+        })
+        .collect();
+    let mut all = edge.clone();
+    all.extend(edge.into_iter().rev().map(|(y, o)| (h - y, o)));
+    let ring_start: Vec<u32> = all
+        .iter()
+        .map(|(y, o)| {
+            let first = m.p.len() as u32;
+            let mut arc = 0.0;
+            for i in 0..=n {
+                let p = o[i % n];
+                if i > 0 {
+                    let q = o[i - 1];
+                    arc += (p.0 - q.0).hypot(p.1 - q.1);
+                }
+                m.push(v3(p.0, *y, p.1), V3::Y, [arc, *y]);
+            }
+            first
+        })
+        .collect();
+    for w in ring_start.windows(2) {
+        for i in 0..n as u32 {
+            m.quad(w[0] + i, w[0] + i + 1, w[1] + i + 1, w[1] + i);
+        }
+    }
+    for (ring, up) in [(&all[0], false), (&all[all.len() - 1], true)] {
+        let first = m.p.len() as u32;
+        for p in &ring.1 {
+            m.push(v3(p.0, ring.0, p.1), if up { V3::Y } else { -V3::Y }, [p.0, p.1]);
+        }
+        for t in triangulate(&ring.1) {
+            let t = t.map(|i| i + first);
+            m.tri.push(if up { t } else { [t[0], t[2], t[1]] });
+        }
+    }
+    m.smooth(CREASE);
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +311,8 @@ mod tests {
             ("sphere", sphere(2.0, 96), 4.0 / 3.0 * PI * 8.0),
             ("box", rounded_box(v3(2.0, 3.0, 4.0), 0.0, 1), 24.0),
             ("cylinder", lathe(&[(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (0.0, 2.0)], 96), 2.0 * PI),
+            ("prism", extrude(&[(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (1.0, 1.0), (1.0, 3.0), (0.0, 3.0)], 2.0, 0.0), 10.0),
+            ("rounded prism", extrude(&[(0.0, 0.0), (0.0, 4.0), (4.0, 4.0), (4.0, 0.0)], 2.0, 0.1), 32.0),
             ("tube", tube(&[(V3::ZERO, 0.5), (v3(0.0, 4.0, 0.0), 0.5)], 64), PI * 0.25 * 4.0 + 4.0 / 3.0 * PI * 0.125),
         ];
         for (name, m, want) in cases {

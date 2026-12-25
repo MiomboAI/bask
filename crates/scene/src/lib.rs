@@ -31,6 +31,9 @@ pub struct Item {
     pub light: Option<u32>,
     /// Shadow rays ignore the object.
     pub no_shadow: bool,
+    /// Seen in reflections and by its light, but not by the camera itself
+    /// (studio lights standing in the picture).
+    pub off_camera: bool,
 }
 
 /// Everything needed to render one frame.

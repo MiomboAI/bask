@@ -1,6 +1,6 @@
 //! Light sources and participating media.
 
-use em_base::{Aabb, Image, V3};
+use em_base::{Aabb, Image, Xf, V3};
 use em_field::Program;
 use std::sync::Arc;
 
@@ -70,8 +70,10 @@ pub struct Haze {
 /// A bounded cloud of smoke, steam, vapour or flame.
 #[derive(Clone, Debug)]
 pub struct Volume {
+    /// World-to-local transform; bounds and density live in local space.
+    pub inv: Xf,
     pub bounds: Aabb,
-    /// Density at a world position and time; negative counts as empty.
+    /// Density at a local position and time; negative counts as empty.
     pub density: Arc<Program>,
     /// Coefficients per centimetre at density 1.
     pub scatter: V3,

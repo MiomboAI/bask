@@ -50,6 +50,10 @@ impl Program {
     pub fn is_empty(&self) -> bool {
         self.code.is_empty()
     }
+    /// Content hash: equal programs compute equal fields.
+    pub fn key(&self) -> u64 {
+        em_base::hash::bytes64(format!("{self:?}").as_bytes())
+    }
     pub fn outputs(&self) -> usize {
         self.outputs.len()
     }

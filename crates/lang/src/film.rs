@@ -1,0 +1,255 @@
+//! Whole programs: definitions, shots, and the scene at any instant.
+
+use crate::ast::*;
+use crate::build::{Builder, Cache, Library, Names};
+use crate::error::Error;
+use crate::eval::Clock;
+use crate::group::Group;
+use crate::parse::parse;
+use crate::view::Rig;
+use em_base::{hash, Aabb, Xf};
+use em_scene::{Item, Look, Scene};
+use std::collections::HashMap;
+
+/// The standard library, written in the language itself.
+const STD: &[&str] = &[include_str!("../std/materials.em"), include_str!("../std/objects.em"), include_str!("../std/sets.em")];
+
+/// Fraction of the frame interval during which the shutter is open.
+const SHUTTER: f32 = 0.5;
+
+pub struct Film {
+    pub w: usize,
+    pub h: usize,
+    pub fps: f32,
+    pub shots: Vec<Shot>,
+    lib: Library,
+    /// Statements outside any shot: present in all of them.
+    common: Vec<Stmt>,
+}
+
+pub struct Shot {
+    pub dur: f32,
+    /// Scene time at which the shot begins.
+    pub start: f32,
+    body: Vec<Stmt>,
+}
+
+type Fallible<T> = std::result::Result<T, Vec<Error>>;
+
+impl Film {
+    pub fn compile(src: &str) -> Fallible<Film> {
+        let mut f = Film { w: 1920, h: 1080, fps: 24.0, shots: vec![], lib: Library::default(), common: vec![] };
+        for (i, s) in STD.iter().enumerate() {
+            let stmts = parse(s, i as u16 + 1)?;
+            for s in stmts {
+                f.define(&s);
+            }
+        }
+        let mut errors = vec![];
+        for s in parse(src, 0)? {
+            let c = match &s.kind {
+                _ if f.define(&s) => continue,
+                StmtKind::Cmd(c) => c,
+                _ => {
+                    f.common.push(s);
+                    continue;
+                }
+            };
+            match c.head.as_str() {
+                "film" => {
+                    for a in &c.args {
+                        match &a.e {
+                            Expr::Tuple(v) => match v[..] {
+                                [Expr::Num(w, _), Expr::Num(h, _)] => (f.w, f.h) = (w as usize & !1, h as usize & !1),
+                                _ => errors.push(Error { span: a.span, msg: "film takes a size like 1920x1080".into() }),
+                            },
+                            Expr::Num(r, _) if *r > 5.0 => f.fps = *r,
+                            // `film 2.39` keeps the width and sets the shape.
+                            Expr::Num(r, _) => f.h = (f.w as f32 / r) as usize & !1,
+                            _ => errors.push(Error { span: a.span, msg: "film takes a size and a rate: film 1920x1080 24fps".into() }),
+                        }
+                    }
+                }
+                "shot" => {
+                    let mut shot = Shot { dur: 4.0, start: 0.0, body: c.body.clone() };
+                    let mut from = false;
+                    for a in &c.args {
+                        match &a.e {
+                            Expr::Num(d, _) if from => shot.start = *d,
+                            Expr::Num(d, _) => shot.dur = *d,
+                            Expr::Name(n) if n == "from" => from = true,
+                            _ => errors.push(Error { span: a.span, msg: "shot takes a length: shot 4s, or shot 4s from 10s".into() }),
+                        }
+                    }
+                    f.shots.push(shot);
+                }
+                _ => f.common.push(s),
+            }
+        }
+        if f.shots.is_empty() {
+            f.shots.push(Shot { dur: 4.0, start: 0.0, body: vec![] });
+        }
+        if errors.is_empty() {
+            Ok(f)
+        } else {
+            Err(errors)
+        }
+    }
+
+    fn define(&mut self, s: &Stmt) -> bool {
+        match &s.kind {
+            StmtKind::Def(d) => self.lib.defs.insert(d.name.clone(), d.clone()),
+            StmtKind::Mat(d) => self.lib.mats.insert(d.name.clone(), d.clone()),
+            StmtKind::Mod(d) => self.lib.mods.insert(d.name.clone(), d.clone()),
+            _ => return false,
+        };
+        true
+    }
+
+    /// Names in the library, for tools: objects, materials, treatments.
+    pub fn vocabulary(&self) -> [Vec<&str>; 3] {
+        let mut out = [
+            self.lib.defs.keys().map(|k| k.as_str()).collect::<Vec<_>>(),
+            self.lib.mats.keys().map(|k| k.as_str()).collect(),
+            self.lib.mods.keys().map(|k| k.as_str()).collect(),
+        ];
+        out.iter_mut().for_each(|v| v.sort());
+        out
+    }
+
+    pub fn frames(&self, shot: usize) -> usize {
+        (self.shots[shot].dur * self.fps).round().max(1.0) as usize
+    }
+
+    /// Prepare a shot: lay it out at its first instant and solve the camera.
+    pub fn stage(&self, shot: usize, cache: Cache) -> Fallible<Stage<'_>> {
+        let mut st = Stage { film: self, shot, cache, look: Look::default(), rig: None, first: HashMap::new() };
+        st.cache.new_shot();
+        let (_, names, look) = st.instant(0.0)?;
+        st.look = look;
+        st.first = names.iter().map(|(n, o)| (n.clone(), o.bounds)).collect();
+        Ok(st)
+    }
+}
+
+/// One shot, ready to produce scenes.
+pub struct Stage<'a> {
+    film: &'a Film,
+    shot: usize,
+    pub cache: Cache,
+    pub look: Look,
+    rig: Option<Rig>,
+    /// Bounds of every named object at the start of the shot.
+    first: HashMap<String, Aabb>,
+}
+
+impl Stage<'_> {
+    /// Evaluate everything at `t` seconds into the shot.
+    fn instant(&mut self, t: f32) -> Fallible<(Scene, Names, Look)> {
+        let shot = &self.film.shots[self.shot];
+        let mut b = Builder::new(&self.film.lib, &mut self.cache);
+        b.env.clock = Clock { t: shot.start + t, dur: shot.dur };
+        b.env.push();
+        let mut names = Names::new();
+        b.env.seed = 1;
+        let mut all = b.block(&self.film.common, None, &mut names);
+        b.env.seed = hash::combine64(2, self.shot as u64);
+        let own = b.block(&shot.body, None, &mut names);
+        all.append(&own, 0);
+
+        let deferred = std::mem::take(&mut b.deferred);
+        let (mut camera, mut lights, mut air, mut look) = (None, vec![], vec![], Look::default());
+        for (c, at) in deferred {
+            match c.head.as_str() {
+                "camera" => camera = Some(c),
+                "light" => lights.push((c, at)),
+                "sun" | "sky" | "haze" => air.push((c, at)),
+                "look" => {
+                    if let Err(e) = b.look(&c, &mut look) {
+                        b.errors.push(e);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self.rig.is_none() {
+            let plain = || Cmd { head: "camera".into(), args: vec![], body: vec![], bind: None };
+            match b.view(&camera.unwrap_or_else(plain), &names) {
+                Ok(v) => {
+                    let things = names.values().filter(|n| !n.solid.group.set).fold(Aabb::EMPTY, |a, n| a.union(&n.bounds));
+                    let aspect = self.film.w as f32 / self.film.h as f32;
+                    self.rig = Some(Rig::new(v, aspect, shot.dur, &names, &things));
+                }
+                Err(e) => b.errors.push(e),
+            }
+        }
+        let mut scene = Scene { time: b.env.clock.t, ..Scene::default() };
+        if let Some(rig) = &self.rig {
+            let (aim, reach) = rig.interest(&names);
+            for (i, (c, at)) in lights.iter().enumerate() {
+                b.env.seed = hash::combine64(3, i as u64);
+                match b.light(c, *at, aim, reach, &names) {
+                    Ok(g) => all.append(&g, 0x6c69 + i as u64),
+                    Err(e) => b.errors.push(e),
+                }
+            }
+        }
+        match b.air(&air) {
+            Ok((env, haze)) => (scene.env, scene.haze) = (env, haze),
+            Err(e) => b.errors.push(e),
+        }
+        if !b.errors.is_empty() {
+            let mut e = std::mem::take(&mut b.errors);
+            e.sort_by_key(|e| (e.span.file, e.span.line, e.span.col));
+            return Err(e);
+        }
+        flatten(all, &mut scene);
+        Ok((scene, names, look))
+    }
+
+    /// The scene during the exposure of `frame`.
+    pub fn scene(&mut self, frame: usize) -> Fallible<Scene> {
+        let t = frame as f32 / self.film.fps;
+        self.scene_between(t, t + SHUTTER / self.film.fps)
+    }
+
+    pub fn scene_between(&mut self, open: f32, close: f32) -> Fallible<Scene> {
+        let (mut a, names_a, _) = self.instant(open)?;
+        let (b, names_b, _) = self.instant(close)?;
+        // Objects keep their identity, so the two instants pair up by id.
+        if a.items.len() == b.items.len() && a.items.iter().zip(&b.items).all(|(x, y)| x.id == y.id) {
+            for (x, y) in a.items.iter_mut().zip(&b.items) {
+                x.xf[1] = y.xf[1];
+            }
+        } else {
+            let later: HashMap<u64, Xf> = b.items.iter().map(|i| (i.id, i.xf[1])).collect();
+            for x in &mut a.items {
+                if let Some(m) = later.get(&x.id) {
+                    x.xf[1] = *m;
+                }
+            }
+        }
+        let rig = self.rig.as_ref().expect("staged");
+        a.camera = rig.camera(open, close, [rig.drift(&names_a, &self.first), rig.drift(&names_b, &self.first)]);
+        a.time = (a.time + b.time) * 0.5;
+        Ok(a)
+    }
+}
+
+fn flatten(g: Group, scene: &mut Scene) {
+    scene.items = g
+        .pieces
+        .into_iter()
+        .map(|p| Item {
+            shape: p.shape,
+            xf: [p.xf; 2],
+            materials: p.mats.iter().map(|m| m.mat.clone()).collect(),
+            id: p.id,
+            light: p.light.map(|l| l as u32),
+            no_shadow: p.no_shadow,
+            off_camera: p.off_camera,
+        })
+        .collect();
+    scene.lights = g.lights;
+    scene.volumes = g.volumes;
+}

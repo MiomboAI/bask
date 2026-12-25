@@ -1,0 +1,288 @@
+//! `mat` definitions to renderer materials.
+//!
+//! A material is evaluated as a field: its body assigns names, and whichever
+//! of those names are surface slots become program outputs. A child runs its
+//! parent's body first and then edits the results; a `mod` does the same to
+//! any material it is added to.
+
+use crate::ast::{Def, Expr, Span, StmtKind};
+use crate::build::Builder;
+use crate::error::{err, nearest, Result};
+use crate::value::{Val, S};
+use em_base::{hash, v3, V3};
+use em_field::{Graph, Program, N};
+use em_scene::{Material, Medium, Slot};
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Surface properties that may vary over the surface, with component count.
+const FIELDS: &[(&str, Slot, usize)] = &[
+    ("color", Slot::ColorR, 3),
+    ("rough", Slot::Rough, 1),
+    ("metal", Slot::Metal, 1),
+    ("spec", Slot::Spec, 1),
+    ("aniso", Slot::Aniso, 1),
+    ("coat", Slot::Coat, 1),
+    ("coatrough", Slot::CoatRough, 1),
+    ("sheen", Slot::Sheen, 1),
+    ("clear", Slot::Clear, 1),
+    ("through", Slot::Through, 1),
+    ("sss", Slot::Sss, 1),
+    ("opacity", Slot::Opacity, 1),
+    ("film", Slot::Film, 1),
+    ("glow", Slot::EmitR, 3),
+];
+
+/// Properties of the whole body. `bump` and `displace` are heights in cm.
+const REST: &[&str] =
+    &["bump", "displace", "ior", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth"];
+
+/// Is `n` something any material accepts as an override?
+pub fn is_property(n: &str) -> bool {
+    FIELDS.iter().any(|f| f.0 == n) || REST.contains(&n)
+}
+
+/// A material as the language sees it.
+#[derive(Clone)]
+pub struct Mat {
+    pub mat: Arc<Material>,
+    /// Height field that moves the actual surface.
+    pub displace: Option<Arc<Program>>,
+    pub key: u64,
+}
+
+pub type Sets = Vec<(String, Val)>;
+
+/// A material as written: a name, changed settings, added treatments.
+#[derive(Clone, Default)]
+pub struct MatRef {
+    pub name: String,
+    pub sets: Sets,
+    pub mods: Vec<(String, Sets)>,
+}
+
+impl MatRef {
+    /// This material with further edits on top.
+    pub fn edited(mut self, o: &MatRef) -> MatRef {
+        self.sets.extend(o.sets.iter().cloned());
+        self.mods.extend(o.mods.iter().cloned());
+        self
+    }
+
+    pub fn key(&self) -> u64 {
+        let sets = |h: u64, s: &Sets| {
+            s.iter().fold(h, |h, (n, v)| hash::combine64(hash::combine64(h, hash::bytes64(n.as_bytes())), v.key()))
+        };
+        let h = sets(hash::bytes64(self.name.as_bytes()), &self.sets);
+        self.mods.iter().fold(h, |h, (n, s)| sets(hash::combine64(h, hash::bytes64(n.as_bytes())), s))
+    }
+}
+
+/// Treatment every material gets unless it is declared `clean`: nothing real
+/// is perfectly uniform.
+const EVERYDAY: &str = "everyday";
+
+impl Builder<'_> {
+    /// Compile a material reference.
+    pub fn material(&mut self, r: &MatRef, at: Span) -> Result<Mat> {
+        let key = r.key();
+        if let Some(m) = self.cache.mats.get(&key) {
+            return Ok(m.clone());
+        }
+        let outer = self.env.graph.replace(Graph::new());
+        let scopes = std::mem::take(&mut self.env.scopes);
+        self.env.push();
+        let built = self.treated(r, at).and_then(|_| self.finish_material(&r.name, key, at));
+        self.env.scopes = scopes;
+        self.env.graph = outer;
+        let m = built?;
+        self.cache.mats.insert(key, m.clone());
+        Ok(m)
+    }
+
+    /// Run the material's body, then its treatments.
+    fn treated(&mut self, r: &MatRef, at: Span) -> Result<()> {
+        self.mat_body(&r.name, &r.sets, at, 0)?;
+        let clean = r.mods.iter().any(|m| m.0 == "clean");
+        let opaque = self.env.get("clear").is_none() && self.env.get("glow").is_none();
+        let everyday = (!clean && opaque && self.lib.mods.contains_key(EVERYDAY)).then(|| (EVERYDAY.into(), vec![]));
+        for (name, sets) in everyday.iter().chain(&r.mods) {
+            let Some(def) = self.lib.mods.get(name).cloned() else {
+                return err(at, self.no_such(name, "treatment", self.lib.mods.keys()));
+            };
+            // Treatments may read any property, set or not.
+            for &(n, slot, width) in FIELDS {
+                if self.env.get(n).is_none() {
+                    let d = Slot::DEFAULTS[slot as usize];
+                    let v = if width == 3 { Val::color(V3::splat(d)) } else { Val::k(d) };
+                    self.env.set(n, v, false);
+                }
+            }
+            if self.env.get("bump").is_none() {
+                self.env.set("bump", Val::k(0.0), false);
+            }
+            for (i, p) in def.params.iter().enumerate() {
+                // An unnamed value is the first parameter.
+                let given = sets.iter().find(|s| s.0 == p.name || (s.0.is_empty() && i == 0));
+                let v = match (given, &p.default) {
+                    (Some((_, v)), _) => v.clone(),
+                    (None, Some(e)) => self.env.value(e, at)?,
+                    (None, None) => return err(at, format!("{name} needs {}", p.name)),
+                };
+                self.env.set(&p.name, v, false);
+            }
+            self.assignments(&def)?;
+        }
+        Ok(())
+    }
+
+    fn assignments(&mut self, def: &Def) -> Result<()> {
+        for s in &def.body {
+            match &s.kind {
+                StmtKind::Let(n, e) => {
+                    let v = self.env.value(e, s.span)?;
+                    self.env.set(n, v, false);
+                }
+                _ => return err(s.span, format!("{} only takes lines like: rough = .3", def.name)),
+            }
+        }
+        Ok(())
+    }
+
+    fn mat_body(&mut self, name: &str, sets: &Sets, at: Span, depth: u32) -> Result<()> {
+        let Some(def): Option<Rc<Def>> = self.lib.mats.get(name).cloned() else {
+            return err(at, self.no_such(name, "material", self.lib.mats.keys()));
+        };
+        if depth > 16 {
+            return err(at, format!("material {name} inherits from itself"));
+        }
+        let own = |n: &str| def.params.iter().any(|p| p.name == n);
+        for p in &def.params {
+            let v = match (sets.iter().rev().find(|s| s.0 == p.name), &p.default) {
+                (Some((_, v)), _) => v.clone(),
+                (None, Some(e)) => self.env.value(e, at)?,
+                (None, None) => return err(at, format!("{name} needs {}", p.name)),
+            };
+            self.env.set(&p.name, v, false);
+        }
+        if let Some(first) = def.base.first() {
+            let Expr::Name(parent) = &first.e else {
+                return err(first.span, "expected the parent material's name");
+            };
+            let mut up: Sets = vec![];
+            for pair in def.base[1..].chunks(2) {
+                let (Expr::Name(k), Some(v)) = (&pair[0].e, pair.get(1)) else {
+                    return err(pair[0].span, "parent settings are written: name value");
+                };
+                up.push((k.clone(), self.env.value(&v.e, v.span)?));
+            }
+            // Settings the child does not declare go to the parent.
+            up.extend(sets.iter().filter(|s| !own(&s.0)).cloned());
+            self.mat_body(parent, &up, first.span, depth + 1)?;
+            // The parent may have reused a parameter name; the child's wins.
+            for p in &def.params {
+                if let Some((_, v)) = sets.iter().rev().find(|s| s.0 == p.name) {
+                    self.env.set(&p.name, v.clone(), false);
+                }
+            }
+        }
+        self.assignments(&def)?;
+        if depth == 0 {
+            for (n, v) in sets.iter().filter(|s| !own(&s.0)) {
+                let known = self.env.get(n).is_some();
+                if !known && !is_property(n) {
+                    let all = FIELDS.iter().map(|f| f.0).chain(REST.iter().copied());
+                    let hint = nearest(n, all).map_or(String::new(), |h| format!(" (did you mean {h}?)"));
+                    return err(at, format!("{name} has no setting '{n}'{hint}"));
+                }
+                self.env.set(n, v.clone(), false);
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_material(&mut self, name: &str, key: u64, at: Span) -> Result<Mat> {
+        let get = |b: &Self, n: &str| b.env.get(n).map(|v| v.val.clone());
+        let constant = |b: &Self, n: &str| -> Result<Option<V3>> {
+            match get(b, n) {
+                None => Ok(None),
+                Some(v) => match v.v3() {
+                    Some(v) => Ok(Some(v)),
+                    None => err(at, format!("{name}: {n} must be a constant")),
+                },
+            }
+        };
+        let mut m = Material { name: name.into(), ..Material::default() };
+        let scalar = |b: &Self, n: &str, d: f32| -> Result<f32> { Ok(constant(b, n)?.map_or(d, |v| v.x)) };
+        m.ior = scalar(self, "ior", 1.5)?;
+        m.thin = scalar(self, "thin", 0.0)? > 0.0;
+        m.rank = scalar(self, "rank", 0.0)?.clamp(0.0, 255.0) as u8;
+        m.sss_radius = constant(self, "radius")?.unwrap_or(v3(0.12, 0.08, 0.05));
+        let mut absorb = constant(self, "absorb")?.unwrap_or(V3::ZERO);
+        if let Some(tint) = constant(self, "tint")? {
+            // `tint` is the colour white light has after `depth` cm.
+            let depth = scalar(self, "depth", 1.0)?.max(1e-4);
+            absorb += tint.map(|c| -c.clamp(1e-4, 1.0).ln() / depth);
+        }
+        let scatter = constant(self, "scatter")?.unwrap_or(V3::ZERO);
+
+        let mut outs: Vec<N> = vec![];
+        for &(n, slot, width) in FIELDS {
+            let Some(v) = get(self, n) else { continue };
+            let mut parts = v.parts();
+            if parts.len() == 1 {
+                parts = vec![parts[0]; width];
+            }
+            if parts.len() != width {
+                return err(at, format!("{name}: {n} cannot be {}", v.what()));
+            }
+            for (k, s) in parts.into_iter().enumerate() {
+                let node = self.as_node(s);
+                outs.push(node);
+                m.slots.push(slot_at(slot, k));
+            }
+        }
+        if let Some(h) = get(self, "bump") {
+            let Val::Num(h, _) = h else {
+                return err(at, format!("{name}: bump is a height, a single number"));
+            };
+            let node = self.as_node(h);
+            let g = self.env.graph.as_mut().unwrap();
+            let d = [0, 1, 2].map(|a| g.deriv(node, a));
+            if d.iter().any(|&d| g.constant(d) != Some(0.0)) {
+                outs.extend(d);
+                m.slots.extend([Slot::ReliefX, Slot::ReliefY, Slot::ReliefZ]);
+            }
+        }
+        let displace = match get(self, "displace") {
+            Some(Val::Num(h, _)) => {
+                let n = self.as_node(h);
+                Some(Arc::new(self.env.graph.as_ref().unwrap().compile(&[n])))
+            }
+            _ => None,
+        };
+        if m.drives(Slot::Clear) && !m.thin {
+            m.interior = Some(Medium { absorb, scatter, g: scalar(self, "phase", 0.0)? });
+        }
+        m.program = self.env.graph.as_ref().unwrap().compile(&outs);
+        Ok(Mat { mat: Arc::new(m), displace, key })
+    }
+
+    fn as_node(&mut self, s: S) -> N {
+        match s {
+            S::N(n) => n,
+            S::K(v) => self.env.graph.as_mut().unwrap().k(v),
+        }
+    }
+}
+
+fn slot_at(first: Slot, k: usize) -> Slot {
+    use Slot::*;
+    match (first, k) {
+        (ColorR, 1) => ColorG,
+        (ColorR, 2) => ColorB,
+        (EmitR, 1) => EmitG,
+        (EmitR, 2) => EmitB,
+        (s, _) => s,
+    }
+}

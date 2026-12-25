@@ -1,1 +1,23 @@
+//! The Emulsion language: a few words per shot in, a `Scene` per frame out.
 
+pub mod ast;
+pub mod error;
+pub mod lexer;
+pub mod parse;
+pub mod eval;
+pub mod value;
+pub mod args;
+pub mod arrange;
+pub mod build;
+pub mod film;
+pub mod group;
+pub mod lamps;
+pub mod material;
+pub mod place;
+pub mod prims;
+pub mod stage;
+pub mod view;
+
+pub use build::Cache;
+pub use error::Error;
+pub use film::{Film, Stage};

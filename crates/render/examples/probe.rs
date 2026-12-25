@@ -49,6 +49,7 @@ fn main() {
             id: i as u64 + 1,
             light: None,
             no_shadow: false,
+            off_camera: false,
         })
         .collect();
     items.push(Item {
@@ -58,6 +59,7 @@ fn main() {
         id: 99,
         light: None,
         no_shadow: false,
+        off_camera: false,
     });
     let eye = v3(10.0, 22.0, 60.0);
     let scene = Scene {

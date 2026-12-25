@@ -1,0 +1,522 @@
+//! Statements to placed objects.
+//!
+//! A frame is a pure function of the clock: the whole shot is re-evaluated
+//! for each instant. That stays cheap because definitions are memoised by
+//! their arguments, shapes and materials by their content, and statements
+//! that never read the clock are evaluated once per shot.
+
+use crate::arrange::ARRANGE;
+use crate::args::{Got, Want};
+use crate::ast::*;
+use crate::error::{err, nearest, Error, Result};
+use crate::eval::{Env, Var};
+use crate::group::{Group, Piece, Solid};
+use crate::lamps;
+use crate::material::{Mat, MatRef};
+use crate::place::Place;
+use crate::prims::{self, Prim, D};
+use crate::value::Val;
+use em_base::{hash, Aabb, Xf};
+use em_field::{Graph, Program};
+use em_geo::{Mesh, Shape};
+use em_scene::Slot;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Definitions available to a film: the standard library plus its own.
+#[derive(Default)]
+pub struct Library {
+    pub defs: HashMap<String, Rc<Def>>,
+    pub mats: HashMap<String, Rc<Def>>,
+    pub mods: HashMap<String, Rc<Def>>,
+}
+
+/// Results that outlive a frame, keyed by what produced them.
+#[derive(Default)]
+pub struct Cache {
+    pub shapes: HashMap<u64, Arc<Shape>>,
+    pub mats: HashMap<u64, Mat>,
+    /// Finished calls of definitions that do not depend on the clock.
+    defs: HashMap<u64, Rc<Group>>,
+    /// Finished top-level statements that do not depend on the clock.
+    fixed: HashMap<u64, (Rc<Group>, Vec<(String, Named)>)>,
+    /// Automatically chosen spots, by statement.
+    pub spots: HashMap<u64, (f32, f32)>,
+}
+
+impl Cache {
+    /// Forget layout, keep shapes and materials: for a new shot.
+    pub fn new_shot(&mut self) {
+        self.fixed.clear();
+        self.spots.clear();
+    }
+}
+
+/// A placed object that later statements can refer to.
+#[derive(Clone)]
+pub struct Named {
+    /// Its own body, without what stands on it.
+    pub solid: Rc<Solid>,
+    /// Extent including what stands on it.
+    pub bounds: Aabb,
+    pub timed: bool,
+}
+
+pub type Names = HashMap<String, Named>;
+
+/// Entry of `Names` that always holds the previous object.
+const LAST: &str = "\u{1}last";
+
+/// Materials handed down to the definition being built.
+#[derive(Clone, Default)]
+pub(crate) struct Skin {
+    pub main: Option<MatRef>,
+    pub parts: HashMap<String, MatRef>,
+}
+
+/// A finished object statement.
+pub(crate) struct Made {
+    pub own: Rc<Solid>,
+    /// The object with everything standing on it.
+    pub all: Group,
+    pub inner: Names,
+}
+
+pub struct Builder<'a> {
+    pub lib: &'a Library,
+    pub env: Env,
+    pub cache: &'a mut Cache,
+    pub errors: Vec<Error>,
+    /// Statements about the picture rather than its contents, for the caller.
+    pub deferred: Vec<(Cmd, Span)>,
+    pub(crate) skin: Skin,
+    depth: u32,
+}
+
+/// Heads that describe the picture: collected, then handled by `film`.
+pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "haze", "light", "sound", "title"];
+
+/// Material used when nothing names one.
+const PLAIN: &str = "matte";
+
+/// Fusing stops at this many triangles, so big shared shapes stay shared.
+const FUSE_LIMIT: usize = 400_000;
+
+impl<'a> Builder<'a> {
+    pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
+        let (env, skin) = (Env::default(), Skin::default());
+        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, depth: 0 }
+    }
+
+    pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s String>) -> String {
+        match nearest(w, among.map(|s| s.as_str())) {
+            Some(n) => format!("unknown {kind} '{w}' (did you mean {n}?)"),
+            None => format!("unknown {kind} '{w}'"),
+        }
+    }
+
+    pub(crate) fn is_object(&self, w: &str) -> bool {
+        self.lib.defs.contains_key(w) || prims::find(w).is_some() || lamps::find(w).is_some() || ARRANGE.contains(&w)
+    }
+
+    /// Run a block. Objects land on `support` when given, else on the ground;
+    /// their names become visible to later statements through `names`.
+    pub fn block(&mut self, stmts: &[Stmt], support: Option<&Rc<Solid>>, names: &mut Names) -> Group {
+        let mut out = Group::default();
+        for (k, s) in stmts.iter().enumerate() {
+            let outer = (self.env.seed, self.env.draws);
+            self.env.seed = hash::combine64(self.env.seed, k as u64 + 1);
+            self.env.draws = 0;
+            if let Err(e) = self.statement(s, support, names, &mut out) {
+                if !self.errors.contains(&e) {
+                    self.errors.push(e);
+                }
+            }
+            (self.env.seed, self.env.draws) = outer;
+        }
+        out
+    }
+
+    fn statement(&mut self, s: &Stmt, support: Option<&Rc<Solid>>, names: &mut Names, out: &mut Group) -> Result<()> {
+        let id = self.env.seed;
+        match &s.kind {
+            StmtKind::Let(n, e) => {
+                if let Expr::Name(w) = e {
+                    if self.env.get(w).is_none() && self.is_object(w) {
+                        let cmd = Cmd { head: w.clone(), args: vec![], body: vec![], bind: Some(n.clone()) };
+                        return self.object(&cmd, s.span, support, names, out);
+                    }
+                }
+                let (v, timed) = self.env.tracked(|env| env.value(e, s.span))?;
+                self.env.set(n, v, timed);
+            }
+            StmtKind::Cmd(c) if self.depth == 0 && STAGE.contains(&c.head.as_str()) => {
+                self.deferred.push((c.clone(), s.span));
+            }
+            StmtKind::Cmd(c) => self.object(c, s.span, support, names, out)?,
+            StmtKind::Def(d) | StmtKind::Mat(d) | StmtKind::Mod(d) => {
+                return err(s.span, format!("define {} at the top level, not inside a block", d.name));
+            }
+            StmtKind::For(var, e, body) => {
+                let n = match self.env.value(e, s.span)?.num() {
+                    Some(n) if (0.0..=200_000.0).contains(&n) => n as u64,
+                    _ => return err(s.span, "for i N: N is a count"),
+                };
+                for i in 0..n {
+                    self.env.seed = hash::combine64(id, i + 1);
+                    self.env.push();
+                    self.env.set(var, Val::k(i as f32), false);
+                    let g = self.block(body, support, names);
+                    self.env.pop();
+                    out.append(&g, self.env.seed);
+                }
+            }
+            StmtKind::If(c, yes, no) => {
+                let v = self.env.value(c, s.span)?.num().unwrap_or(0.0);
+                let g = self.block(if v > 0.0 { yes } else { no }, support, names);
+                out.append(&g, id);
+            }
+        }
+        Ok(())
+    }
+
+    fn object(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &mut Names, out: &mut Group) -> Result<()> {
+        if self.depth > 24 {
+            return err(at, format!("{} is nested too deeply (does it contain itself?)", c.head));
+        }
+        let id = self.env.seed;
+        if self.depth == 0 {
+            if let Some((g, added)) = self.cache.fixed.get(&id) {
+                out.append(g, id);
+                names.extend(added.iter().cloned());
+                return Ok(());
+            }
+        }
+        self.depth += 1;
+        let before = std::mem::replace(&mut self.env.timed, false);
+        let made = self.placed(c, at, support, names);
+        let timed = std::mem::replace(&mut self.env.timed, before);
+        self.env.timed |= timed;
+        self.depth -= 1;
+        let made = made?;
+        let named = Named { bounds: made.all.bounds(), solid: made.own, timed };
+        let mut added: Vec<(String, Named)> = made.inner.into_iter().filter(|(n, _)| n != LAST).collect();
+        added.push((c.head.clone(), named.clone()));
+        if let Some(b) = &c.bind {
+            added.push((b.clone(), named.clone()));
+        }
+        if !made.all.set {
+            added.push((LAST.into(), named));
+        }
+        names.extend(added.iter().cloned());
+        out.append(&made.all, id);
+        if self.depth == 0 && !timed {
+            self.cache.fixed.insert(id, (Rc::new(made.all), added));
+        }
+        Ok(())
+    }
+
+    /// Build an object, what stands on it, and move both into position.
+    pub(crate) fn placed(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Made> {
+        let (mut own, place) = if ARRANGE.contains(&c.head.as_str()) {
+            let (group, place) = self.arrangement(c, at, support, names)?;
+            let Some(place) = place else {
+                let own = Solid::new(group.clone());
+                return Ok(Made { own, all: group, inner: Names::new() });
+            };
+            (group, place)
+        } else {
+            let (g, p) = self.make(&c.head, &c.args, at, names)?;
+            ((*g).clone(), p)
+        };
+        if let Some((mat, level)) = &place.with {
+            self.fill(&mut own, mat, *level, at)?;
+        }
+        // Size first: what stands on the object keeps its own size.
+        let pose = place.pose(&own.bounds());
+        let size = Xf::scale(em_base::v3(pose.x.len(), pose.y.len(), pose.z.len()));
+        let lean = pose * size.inverse();
+        if size != Xf::ID {
+            own.transform(&size);
+        }
+        let mut inner = Names::new();
+        let mut on_top = Group::default();
+        let mut taken = vec![];
+        if !c.body.is_empty() && !ARRANGE.contains(&c.head.as_str()) {
+            let base = Solid::new(own.clone());
+            on_top = self.block(&c.body, Some(&base), &mut inner);
+            taken = base.taken.take();
+        }
+        own.transform(&lean);
+        let posed = Solid::new(own);
+        let offset = self.settle(&posed, &place, support, names, at)?;
+        let shift = Xf::translate(offset);
+        let mut own = posed.group.clone();
+        own.transform(&shift);
+        let all_xf = shift * lean;
+        on_top.transform(&all_xf);
+        for n in inner.values_mut() {
+            let mut g = n.solid.group.clone();
+            g.transform(&all_xf);
+            *n = Named { bounds: n.bounds.transformed(&all_xf), solid: Solid::new(g), timed: n.timed };
+        }
+        let mut all = own.clone();
+        all.append(&on_top, 0x746f70);
+        let own = Solid::new(own);
+        own.taken.replace(taken.iter().map(|b| b.transformed(&all_xf)).collect());
+        Ok(Made { own, all, inner })
+    }
+
+    /// An object's own geometry, standing at the origin.
+    fn make(&mut self, head: &str, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
+        if let Some(p) = prims::find(head) {
+            return self.primitive(p, args, at, names);
+        }
+        if let Some(l) = lamps::find(head) {
+            let want: Vec<_> = l.params.iter().map(|(n, d)| (n.to_string(), want_of(d))).collect();
+            let got = self.arguments(head, &want, false, args, names)?;
+            return Ok((Rc::new(self.lamp(l, &got, at)?), got.place));
+        }
+        let Some(def) = self.lib.defs.get(head).cloned() else {
+            let all = self.lib.defs.keys().map(|s| s.as_str()).chain(prims::PRIMS.iter().map(|p| p.name));
+            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(ARRANGE).copied());
+            return err(at, match nearest(head, all) {
+                Some(n) => format!("unknown object '{head}' (did you mean {n}?)"),
+                None => format!("unknown object '{head}'; make it with: def {head}"),
+            });
+        };
+        self.call(&def, args, at, names)
+    }
+
+    /// Evaluate a definition. The result depends only on its arguments, the
+    /// object's identity and the clock, so clock-free results are reused.
+    fn call(&mut self, def: &Rc<Def>, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
+        let want: Vec<(String, Want)> = def
+            .params
+            .iter()
+            .map(|p| {
+                let kind = match &p.default {
+                    Some(Expr::Name(n)) if n == "off" => Want::Switch,
+                    Some(e) if self.as_material(e).is_some() => Want::Mat,
+                    _ => Want::Value,
+                };
+                (p.name.clone(), kind)
+            })
+            .collect();
+        let (got, timed_args) = {
+            let before = std::mem::replace(&mut self.env.timed, false);
+            let got = self.arguments(&def.name, &want, false, args, names);
+            let timed = std::mem::replace(&mut self.env.timed, before);
+            self.env.timed |= timed;
+            (got?, timed)
+        };
+        let Got { mut vals, mat, edits, mut parts, place, .. } = got;
+        for (p, (_, kind)) in def.params.iter().zip(&want) {
+            match (kind, &p.default) {
+                (Want::Switch, _) => {
+                    vals.entry(p.name.clone()).or_insert(Val::k(0.0));
+                }
+                (Want::Mat, Some(e)) if !parts.contains_key(&p.name) => {
+                    let m = self.as_material(e).expect("checked above");
+                    parts.insert(p.name.clone(), m);
+                }
+                (Want::Value, None) if !vals.contains_key(&p.name) => {
+                    return err(at, format!("{} needs {}", def.name, p.name));
+                }
+                _ => {}
+            }
+        }
+        let base = match &mat {
+            None if !def.base.is_empty() => {
+                let g = self.arguments(&def.name, &[], false, &def.base, &Names::new())?;
+                g.mat.map(|m| m.edited(&g.edits))
+            }
+            None => self.skin.main.clone(),
+            Some(_) => mat,
+        };
+        let main = Some(base.unwrap_or_else(|| MatRef { name: PLAIN.into(), ..MatRef::default() }).edited(&edits));
+
+        let mut key = hash::combine64(hash::bytes64(def.name.as_bytes()), self.env.seed);
+        let mut given: Vec<_> = vals.iter().map(|(n, v)| (n, v.key())).collect();
+        given.extend(parts.iter().map(|(n, m)| (n, m.key())));
+        given.sort();
+        for (n, k) in given {
+            key = hash::combine64(hash::combine64(key, hash::bytes64(n.as_bytes())), k);
+        }
+        key = hash::combine64(key, main.as_ref().map_or(0, |m| m.key()));
+        if let Some(g) = self.cache.defs.get(&key) {
+            return Ok((g.clone(), place));
+        }
+
+        let caller = std::mem::replace(&mut self.env.scopes, vec![HashMap::new()]);
+        let outer = std::mem::replace(&mut self.skin, Skin { main, parts });
+        let before = std::mem::replace(&mut self.env.timed, false);
+        let draws = std::mem::replace(&mut self.env.draws, 1000);
+        self.depth += 1;
+        let mut run = || -> Result<Group> {
+            for p in &def.params {
+                let v = match (vals.get(&p.name), &p.default) {
+                    (Some(v), _) => Var { val: v.clone(), timed: timed_args },
+                    (None, Some(e)) if !self.skin.parts.contains_key(&p.name) => {
+                        let (val, timed) = self.env.tracked(|env| env.value(e, at))?;
+                        Var { val, timed }
+                    }
+                    _ => continue,
+                };
+                self.env.scopes[0].insert(p.name.clone(), v);
+            }
+            Ok(self.block(&def.body, None, &mut Names::new()))
+        };
+        let made = run();
+        self.depth -= 1;
+        self.env.draws = draws;
+        let timed = std::mem::replace(&mut self.env.timed, before);
+        self.env.timed |= timed;
+        self.skin = outer;
+        self.env.scopes = caller;
+        let mut group = made?;
+        if !timed && !timed_args {
+            group = fuse(group, key);
+            let g = Rc::new(group);
+            self.cache.defs.insert(key, g.clone());
+            return Ok((g, place));
+        }
+        Ok((Rc::new(group), place))
+    }
+
+    fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
+        let want: Vec<_> = p.params.iter().map(|(n, d)| (n.to_string(), want_of(d))).collect();
+        let got = self.arguments(p.name, &want, p.points, args, names)?;
+        let mut a = prims::Args { points: got.points, ..Default::default() };
+        for (n, d) in p.params {
+            match (got.vals.get(*n), d) {
+                (Some(v), _) => a.vals.insert(n.to_string(), v.clone()),
+                (None, D::Num(d)) => a.vals.insert(n.to_string(), Val::k(*d)),
+                (None, D::Off) => a.vals.insert(n.to_string(), Val::k(0.0)),
+                (None, D::Req) => return err(at, format!("{} needs {n}", p.name)),
+                (None, D::Field) => None,
+            };
+        }
+        if let Some((e, span)) = &got.field {
+            a.field = Some(self.field(e, *span)?);
+        }
+        let mat = self.surface(got.mat, &got.edits, at)?;
+        let mut key = hash::bytes64(p.name.as_bytes());
+        for (n, _) in p.params {
+            key = hash::combine64(key, a.vals.get(*n).map_or(7, |v| v.key()));
+        }
+        for q in &a.points {
+            key = q.iter().fold(hash::combine64(key, q.len() as u64), |k, c| hash::combine64(k, c.to_bits() as u64));
+        }
+        if let Some(f) = &a.field {
+            key = hash::combine64(key, f.key());
+        }
+        let shape = self.shape(key, &mat, || (p.make)(&a)).map_err(|msg| Error { span: at, msg })?;
+        Ok((Rc::new(self.piece(shape, mat)), got.place))
+    }
+
+    /// The material of a piece: its own, else the object's, with edits.
+    pub(crate) fn surface(&mut self, own: Option<MatRef>, edits: &MatRef, at: Span) -> Result<Mat> {
+        let m = own.or_else(|| self.skin.main.clone());
+        let m = m.unwrap_or_else(|| MatRef { name: PLAIN.into(), ..MatRef::default() }).edited(edits);
+        self.material(&m, at)
+    }
+
+    /// Shape for `key`, generated on first use. Materials with real relief
+    /// displace the mesh, so they are part of the key.
+    pub(crate) fn shape(
+        &mut self,
+        key: u64,
+        mat: &Mat,
+        make: impl FnOnce() -> std::result::Result<Mesh, String>,
+    ) -> std::result::Result<Arc<Shape>, String> {
+        let key = mat.displace.as_ref().map_or(key, |d| hash::combine64(key, d.key()));
+        if let Some(s) = self.cache.shapes.get(&key) {
+            return Ok(s.clone());
+        }
+        let mut mesh = make()?;
+        if let Some(d) = &mat.displace {
+            mesh.displace(|p| d.eval_points(p, 0.0));
+        }
+        let s = Arc::new(Shape::new(mesh));
+        self.cache.shapes.insert(key, s.clone());
+        Ok(s)
+    }
+
+    pub(crate) fn piece(&self, shape: Arc<Shape>, mat: Mat) -> Group {
+        let id = self.env.seed;
+        let mats: Arc<[Mat]> = Arc::new([mat]);
+        let p = Piece { shape, xf: Xf::ID, mats, id, light: None, no_shadow: false, off_camera: false };
+        Group { pieces: vec![p], ..Group::default() }
+    }
+
+    /// Compile an expression over `p` to a scalar program.
+    pub(crate) fn field(&mut self, e: &Expr, at: Span) -> Result<Program> {
+        let outer = self.env.graph.replace(Graph::new());
+        let v = self.env.value(e, at);
+        let g = std::mem::replace(&mut self.env.graph, outer).expect("set above");
+        let mut g = g;
+        match v?.parts()[..] {
+            [crate::value::S::N(n)] => Ok(g.compile(&[n])),
+            [crate::value::S::K(k)] => {
+                let n = g.k(k);
+                Ok(g.compile(&[n]))
+            }
+            _ => err(at, "expected a single number that depends on p"),
+        }
+    }
+}
+
+fn want_of(d: &D) -> Want {
+    match d {
+        D::Off => Want::Switch,
+        D::Field => Want::Field,
+        D::Req | D::Num(_) => Want::Value,
+    }
+}
+
+/// Merge the opaque pieces of a finished object into one mesh. Fewer, larger
+/// objects trace faster, and copies of the object then share everything.
+fn fuse(g: Group, key: u64) -> Group {
+    let solid = |p: &Piece| {
+        p.light.is_none() && !p.no_shadow && !p.off_camera && p.mats.iter().all(|m| !m.mat.drives(Slot::Clear))
+    };
+    let (mut melt, keep): (Vec<Piece>, Vec<Piece>) = g.pieces.into_iter().partition(solid);
+    let tris: usize = melt.iter().map(|p| p.shape.mesh.tri.len()).sum();
+    if melt.len() < 2 || tris > FUSE_LIMIT {
+        melt.extend(keep);
+        return Group { pieces: melt, ..g };
+    }
+    let mut mats: Vec<Mat> = vec![];
+    let mut mesh = Mesh::default();
+    for p in &melt {
+        let mut m = p.shape.mesh.clone();
+        m.transform(&p.xf);
+        let slots: Vec<u8> = p
+            .mats
+            .iter()
+            .map(|mat| {
+                let i = mats.iter().position(|o| o.key == mat.key).unwrap_or_else(|| {
+                    mats.push(mat.clone());
+                    mats.len() - 1
+                });
+                i.min(255) as u8
+            })
+            .collect();
+        m.slot = (0..m.tri.len()).map(|t| slots[(m.slot_of(t) as usize).min(slots.len() - 1)]).collect();
+        mesh.append(&m);
+    }
+    let one = Piece {
+        shape: Arc::new(Shape::new(mesh)),
+        xf: Xf::ID,
+        mats: mats.into(),
+        id: key,
+        light: None,
+        no_shadow: false,
+        off_camera: false,
+    };
+    let mut pieces = vec![one];
+    pieces.extend(keep);
+    Group { pieces, ..g }
+}

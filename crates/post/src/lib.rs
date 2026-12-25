@@ -1,1 +1,11 @@
+//! From rendered light to a finished picture: noise filtering, exposure and
+//! the response of lens and film.
 
+pub mod denoise;
+pub mod develop;
+pub mod expose;
+pub mod metric;
+
+pub use denoise::denoise;
+pub use develop::develop;
+pub use expose::{meter, Exposure};

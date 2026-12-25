@@ -38,6 +38,7 @@ name = "em-lang"
 version = "0.1.0"
 dependencies = [
  "em-base",
+ "em-field",
  "em-geo",
  "em-scene",
 ]
@@ -47,6 +48,7 @@ name = "em-post"
 version = "0.1.0"
 dependencies = [
  "em-base",
+ "em-render",
  "em-scene",
 ]
 

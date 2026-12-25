@@ -1,0 +1,210 @@
+//! Layout: turning "on the table, left of the mug" into a transform.
+//!
+//! Objects are modelled standing on y = 0 around the origin. Placing one
+//! means choosing a spot and lowering it until it touches what is below.
+//! Directions are the viewer's: the camera looks from +z, so left is -x and
+//! front is +z.
+
+use crate::ast::Span;
+use crate::build::{Builder, Names};
+use crate::error::{err, Result};
+use crate::group::Solid;
+use crate::material::MatRef;
+use em_base::{v3, Aabb, Xf, V3};
+use std::rc::Rc;
+
+pub const RELATIONS: &[&str] = &["on", "in", "under", "above", "left", "right", "front", "behind", "beside"];
+
+/// Where an object goes, as its statement says it.
+#[derive(Clone)]
+pub struct Place {
+    pub at: Option<Vec<f32>>,
+    pub turn: f32,
+    pub tilt: V3,
+    pub scale: V3,
+    /// Uniform scaling to an overall height or width.
+    pub tall: Option<f32>,
+    pub wide: Option<f32>,
+    pub gap: Option<f32>,
+    /// Relation word and the object it refers to.
+    pub relation: Option<(String, Option<String>)>,
+    /// A liquid filling the object, and how full.
+    pub with: Option<(MatRef, f32)>,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Place {
+            at: None,
+            turn: 0.0,
+            tilt: V3::ZERO,
+            scale: V3::ONE,
+            tall: None,
+            wide: None,
+            gap: None,
+            relation: None,
+            with: None,
+        }
+    }
+}
+
+impl Place {
+    /// Scale, lean and turn about the object's foot.
+    pub fn pose(&self, b: &Aabb) -> Xf {
+        let size = b.size();
+        let k = match (self.tall, self.wide) {
+            (Some(t), _) => t / size.y.max(1e-6),
+            (_, Some(w)) => w / size.x.max(size.z).max(1e-6),
+            _ => 1.0,
+        };
+        let rad = std::f32::consts::PI / 180.0;
+        Xf::rotate(V3::Y, -self.turn * rad)
+            * Xf::rotate(V3::X, self.tilt.x * rad)
+            * Xf::rotate(V3::Z, self.tilt.z * rad)
+            * Xf::scale(self.scale * k)
+    }
+
+    /// Does the statement say anything about where the object goes?
+    pub fn is_open(&self) -> bool {
+        self.at.is_none() && self.relation.is_none()
+    }
+}
+
+impl Builder<'_> {
+    /// Offset that puts a posed object where `place` says. `free` objects,
+    /// which say nothing, look for an open spot on their support.
+    pub(crate) fn settle(
+        &mut self,
+        obj: &Solid,
+        place: &Place,
+        support: Option<&Rc<Solid>>,
+        names: &Names,
+        at: Span,
+    ) -> Result<V3> {
+        let b = obj.bounds;
+        let (dx, dy, dz) = match place.at.as_deref() {
+            Some([x]) => (*x, None, 0.0),
+            Some([x, z]) => (*x, None, *z),
+            Some([x, y, z]) => (*x, Some(*y), *z),
+            _ => (0.0, None, 0.0),
+        };
+        let (word, target) = match &place.relation {
+            Some((w, t)) => (w.as_str(), t.as_ref()),
+            None => ("", None),
+        };
+        let other = match target {
+            Some(n) => {
+                let o = &names[n];
+                self.env.timed |= o.timed;
+                Some(o)
+            }
+            None => None,
+        };
+        let base = match (word, other) {
+            ("on" | "in", Some(o)) => Some(&o.solid),
+            ("on" | "in" | "", _) => support,
+            _ => {
+                let Some(o) = other.or_else(|| names.get("\u{1}last")) else {
+                    return err(at, format!("{word} of what?"));
+                };
+                return Ok(self.next_to(obj, word, &o.bounds, place, support, v3(dx, dy.unwrap_or(0.0), dz)));
+            }
+        };
+        let Some(base) = base else {
+            // On the ground, or inside a definition: plain coordinates.
+            return Ok(match dy {
+                Some(y) => v3(dx, y, dz),
+                None if place.tilt != V3::ZERO => v3(dx, -b.lo.y, dz),
+                None => v3(dx, 0.0, dz),
+            });
+        };
+        let c = base.bounds.center();
+        if let Some(y) = dy {
+            return Ok(v3(c.x + dx, base.top_at(c.x + dx, c.z + dz).unwrap_or(base.bounds.hi.y) + y, c.z + dz));
+        }
+        let (x, z) = if place.at.is_some() || obj.group.set {
+            (c.x + dx, c.z + dz)
+        } else {
+            self.open_spot(&b, base)
+        };
+        let y = rest(obj, base, x, z);
+        base.taken.borrow_mut().push(Aabb::new(b.lo + v3(x, y, z), b.hi + v3(x, y, z)));
+        Ok(v3(x, y, z))
+    }
+
+    fn next_to(&self, obj: &Solid, word: &str, o: &Aabb, place: &Place, support: Option<&Rc<Solid>>, d: V3) -> V3 {
+        let b = obj.bounds;
+        let gap = place.gap.unwrap_or(0.12 * (o.size().x.min(b.size().x)).max(1.0));
+        let c = o.center();
+        let foot = o.lo.y - b.lo.y;
+        let mut p = v3(c.x - b.center().x, foot, c.z - b.center().z);
+        match word {
+            "left" => p.x = o.lo.x - gap - b.hi.x,
+            "right" | "beside" => p.x = o.hi.x + gap - b.lo.x,
+            "front" => p.z = o.hi.z + gap - b.lo.z,
+            "behind" => p.z = o.lo.z - gap - b.hi.z,
+            "above" => p.y = o.hi.y + place.gap.unwrap_or(0.0) - b.lo.y,
+            _ => p.y = o.lo.y - place.gap.unwrap_or(0.0) - b.hi.y,
+        }
+        p += d;
+        if let (Some(s), false) = (support, matches!(word, "above" | "under")) {
+            p.y = rest(obj, s, p.x, p.z) + d.y;
+            s.taken.borrow_mut().push(Aabb::new(b.lo + p, b.hi + p));
+        }
+        p
+    }
+
+    /// Nearest place to the support's centre that is not taken. Decided once
+    /// per shot so that moving objects do not hop between spots.
+    fn open_spot(&mut self, b: &Aabb, base: &Solid) -> (f32, f32) {
+        if let Some(&s) = self.cache.spots.get(&self.env.seed) {
+            return s;
+        }
+        let c = base.bounds.center();
+        let (half, m) = (b.size() * 0.5, b.center());
+        let pad = 0.12 * half.x.max(half.z);
+        let taken = base.taken.borrow();
+        let free = |x: f32, z: f32| {
+            taken.iter().all(|t| {
+                let (o, r) = (t.center(), t.size() * 0.5);
+                (x + m.x - o.x).abs() > half.x + r.x + pad || (z + m.z - o.z).abs() > half.z + r.z + pad
+            })
+        };
+        let step = (half.x.min(half.z) * 0.5).max(0.05);
+        let mut spot = (c.x - m.x, c.z - m.z);
+        for k in 0..4000 {
+            // Sunflower spiral, flattened a little: pictures are wider than deep.
+            let (r, a) = (step * (k as f32).sqrt(), k as f32 * 2.399_963);
+            let (x, z) = (c.x - m.x + r * a.cos() * 1.3, c.z - m.z + r * a.sin() * 0.8);
+            if free(x, z) {
+                spot = (x, z);
+                break;
+            }
+        }
+        drop(taken);
+        self.cache.spots.insert(self.env.seed, spot);
+        spot
+    }
+}
+
+/// Height at which `obj`, moved to `(x, z)`, just touches `base`.
+pub fn rest(obj: &Solid, base: &Solid, x: f32, z: f32) -> f32 {
+    let b = obj.bounds;
+    let n = if obj.group.pieces.len() > 64 { 5 } else { 9 };
+    let mut lift = f32::NEG_INFINITY;
+    for j in 0..n {
+        for i in 0..n {
+            let f = |k: usize| (k as f32 + 0.5) / n as f32;
+            let px = b.lo.x + (b.hi.x - b.lo.x) * f(i);
+            let pz = b.lo.z + (b.hi.z - b.lo.z) * f(j);
+            if let (Some(under), Some(top)) = (obj.bottom_at(px, pz), base.top_at(px + x, pz + z)) {
+                lift = lift.max(top - under);
+            }
+        }
+    }
+    if lift.is_finite() {
+        lift
+    } else {
+        base.top_at(x, z).unwrap_or(base.bounds.hi.y) - b.lo.y
+    }
+}

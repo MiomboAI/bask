@@ -1,0 +1,54 @@
+//! `em look`: a few moments of a film as one picture.
+
+use crate::args::Args;
+use crate::film::{expose, report};
+use em_lang::{Cache, Film};
+use em_post::{denoise, develop};
+use em_render::{render as trace, Settings, ShotCache};
+
+pub fn look(args: &Args) -> Result<(), String> {
+    let film = Film::compile(&args.source()?).map_err(|e| report(&args.file, e))?;
+    let shots: Vec<usize> = match args.num("shot") {
+        Some(n) => vec![(n as usize).clamp(1, film.shots.len()) - 1],
+        None => (0..film.shots.len()).collect(),
+    };
+    // One moment per shot unless times are given.
+    let times = args.list("at");
+    let count = shots.len() * times.as_ref().map_or(1, |t| t.len());
+    let cols = (count as f32).sqrt().ceil() as usize;
+    let default = if count == 1 { 960 } else { 1600 / cols };
+    let mut one = args.size((default, default * film.h / film.w));
+    if args.get("size").is_none() {
+        one = (one.0 & !1, one.1 & !1);
+    }
+    let (w, h) = one;
+    let spp = args.num("spp").unwrap_or(24.0) as u32;
+    let (cw, ch) = (cols * w, count.div_ceil(cols) * h);
+    let mut page = vec![0u8; cw * ch * 3];
+    let mut cache = Cache::default();
+    let mut k = 0;
+    for s in shots {
+        let frames = film.frames(s);
+        let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;
+        let exposure = expose(&mut stage, frames, w as f32 / h as f32).map_err(|e| report(&args.file, e))?;
+        let moments = times.clone().unwrap_or(vec![film.shots[s].dur * 0.5]);
+        for t in moments {
+            let f = ((t * film.fps) as usize).min(frames - 1);
+            let scene = stage.scene(f).map_err(|e| report(&args.file, e))?;
+            let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
+            let raw = trace(&scene, &mut ShotCache::default(), &set);
+            let px = if args.on("raw") { raw.beauty() } else { denoise(&raw) };
+            let rgb = develop(&px, w, h, &exposure, &stage.look, f as u32);
+            let (x, y) = (k % cols * w, k / cols * h);
+            for (j, row) in rgb.chunks_exact(w * 3).enumerate() {
+                page[((y + j) * cw + x) * 3..][..w * 3].copy_from_slice(row);
+            }
+            k += 1;
+        }
+        cache = std::mem::take(&mut stage.cache);
+    }
+    let out = args.get("o").unwrap_or("look.png");
+    let mut file = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
+    em_base::img::write_png(&mut file, cw, ch, &page).map_err(|e| format!("{out}: {e}"))?;
+    Ok(())
+}

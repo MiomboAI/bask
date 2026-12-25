@@ -1,0 +1,190 @@
+//! Operations on 2D outlines used by lathes, extrusions and tubes.
+
+use em_base::V3;
+
+pub type P2 = (f32, f32);
+
+fn sub(a: P2, b: P2) -> P2 {
+    (a.0 - b.0, a.1 - b.1)
+}
+fn len(a: P2) -> f32 {
+    a.0.hypot(a.1)
+}
+fn norm(a: P2) -> P2 {
+    let l = len(a).max(1e-12);
+    (a.0 / l, a.1 / l)
+}
+
+/// Centripetal Catmull-Rom curve through `pts`, `per` segments per span.
+/// Works on any fixed number of coordinates.
+pub fn spline<const D: usize>(pts: &[[f32; D]], per: usize) -> Vec<[f32; D]> {
+    if pts.len() < 3 {
+        return pts.to_vec();
+    }
+    let dist = |a: &[f32; D], b: &[f32; D]| (0..D).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt().sqrt().max(1e-6);
+    let lerp = |a: &[f32; D], b: &[f32; D], t: f32| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
+    let n = pts.len();
+    let get = |i: isize| -> [f32; D] {
+        if i < 0 {
+            lerp(&pts[1], &pts[0], 2.0) // reflect the end point
+        } else if i as usize >= n {
+            lerp(&pts[n - 2], &pts[n - 1], 2.0)
+        } else {
+            pts[i as usize]
+        }
+    };
+    let mut out = vec![];
+    for i in 0..n as isize - 1 {
+        let (a, b, c, d) = (get(i - 1), get(i), get(i + 1), get(i + 2));
+        let t1 = dist(&a, &b);
+        let t2 = t1 + dist(&b, &c);
+        let t3 = t2 + dist(&c, &d);
+        for s in 0..per {
+            let t = t1 + (t2 - t1) * s as f32 / per as f32;
+            let a1: [f32; D] = lerp(&a, &b, t / t1);
+            let a2: [f32; D] = lerp(&b, &c, (t - t1) / (t2 - t1));
+            let a3: [f32; D] = lerp(&c, &d, (t - t2) / (t3 - t2));
+            let b1: [f32; D] = lerp(&a1, &a2, t / t2);
+            let b2: [f32; D] = lerp(&a2, &a3, (t - t1) / (t3 - t1));
+            out.push(lerp(&b1, &b2, (t - t1) / (t2 - t1)));
+        }
+    }
+    out.push(pts[n - 1]);
+    out
+}
+
+/// Replace corners by arcs of radius up to `r`.
+pub fn fillet(pts: &[P2], r: f32, closed: bool) -> Vec<P2> {
+    let n = pts.len();
+    if r <= 0.0 || n < 3 {
+        return pts.to_vec();
+    }
+    let mut out = vec![];
+    for i in 0..n {
+        if !closed && (i == 0 || i == n - 1) {
+            out.push(pts[i]);
+            continue;
+        }
+        let (a, p, b) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+        let (u, v) = (sub(a, p), sub(b, p));
+        let (lu, lv) = (len(u), len(v));
+        let (u, v) = (norm(u), norm(v));
+        let cos = (u.0 * v.0 + u.1 * v.1).clamp(-1.0, 1.0);
+        let half = cos.acos() * 0.5;
+        if half > 1.5 || lu < 1e-6 || lv < 1e-6 {
+            out.push(p); // already straight
+            continue;
+        }
+        let cut = (r / half.tan()).min(lu * 0.49).min(lv * 0.49);
+        let steps = (6.0 * (std::f32::consts::FRAC_PI_2 - half) / 0.8).ceil().clamp(2.0, 12.0) as usize;
+        for k in 0..=steps {
+            // Quadratic arc through the cut points, tangent to both sides.
+            let t = k as f32 / steps as f32;
+            let (w0, w1, w2) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);
+            let q0 = (p.0 + u.0 * cut, p.1 + u.1 * cut);
+            let q2 = (p.0 + v.0 * cut, p.1 + v.1 * cut);
+            out.push((q0.0 * w0 + p.0 * w1 + q2.0 * w2, q0.1 * w0 + p.1 * w1 + q2.1 * w2));
+        }
+    }
+    out
+}
+
+/// Turn an open outer profile (axis at the bottom, out, up to the rim) into a
+/// closed wall of thickness `t` with a rounded rim, ending back on the axis.
+pub fn shell(outer: &[P2], t: f32) -> Vec<P2> {
+    let n = outer.len();
+    let normal = |i: usize| {
+        let a = outer[i.saturating_sub(1)];
+        let b = outer[(i + 1).min(n - 1)];
+        let d = norm(sub(b, a));
+        (-d.1, d.0) // left of travel: towards the inside
+    };
+    let inner: Vec<P2> = (0..n)
+        .map(|i| {
+            let m = normal(i);
+            ((outer[i].0 + m.0 * t).max(0.0), outer[i].1 + m.1 * t)
+        })
+        .collect();
+    let mut out = outer.to_vec();
+    let (o, i) = (outer[n - 1], inner[n - 1]);
+    let c = ((o.0 + i.0) * 0.5, (o.1 + i.1) * 0.5);
+    let r = (o.0 - c.0, o.1 - c.1);
+    for k in 1..8 {
+        // Half circle over the rim.
+        let (s, cs) = (std::f32::consts::PI * k as f32 / 8.0).sin_cos();
+        out.push((c.0 + r.0 * cs - r.1 * s, c.1 + r.1 * cs + r.0 * s));
+    }
+    out.extend(inner.iter().rev());
+    if let Some(l) = out.last_mut() {
+        l.0 = 0.0;
+    }
+    out
+}
+
+/// Triangulate a simple polygon by ear clipping. Returns index triples with
+/// the polygon's own winding.
+pub fn triangulate(p: &[P2]) -> Vec<[u32; 3]> {
+    let cross = |a: P2, b: P2, c: P2| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    let area: f32 = (0..p.len()).map(|i| p[i].0 * p[(i + 1) % p.len()].1 - p[(i + 1) % p.len()].0 * p[i].1).sum();
+    let s = area.signum();
+    let mut idx: Vec<usize> = (0..p.len()).collect();
+    let mut out = vec![];
+    let mut guard = 0;
+    while idx.len() > 3 && guard < p.len() * p.len() {
+        guard += 1;
+        let n = idx.len();
+        let ear = (0..n).find(|&i| {
+            let (a, b, c) = (p[idx[(i + n - 1) % n]], p[idx[i]], p[idx[(i + 1) % n]]);
+            cross(a, b, c) * s > 0.0
+                && idx.iter().all(|&k| {
+                    let q = p[k];
+                    q == a || q == b || q == c || {
+                        let (x, y, z) = (cross(a, b, q) * s, cross(b, c, q) * s, cross(c, a, q) * s);
+                        !(x >= 0.0 && y >= 0.0 && z >= 0.0)
+                    }
+                })
+        });
+        let i = ear.unwrap_or(0);
+        out.push([idx[(i + n - 1) % n] as u32, idx[i] as u32, idx[(i + 1) % n] as u32]);
+        idx.remove(i);
+    }
+    if idx.len() == 3 {
+        out.push([idx[0] as u32, idx[1] as u32, idx[2] as u32]);
+    }
+    out
+}
+
+/// Convenience for tubes: spline through points with radii.
+pub fn spline3(pts: &[(V3, f32)], per: usize) -> Vec<(V3, f32)> {
+    let raw: Vec<[f32; 4]> = pts.iter().map(|(p, r)| [p.x, p.y, p.z, *r]).collect();
+    spline(&raw, per).into_iter().map(|[x, y, z, r]| (V3::new(x, y, z), r)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triangulation_covers_a_concave_outline() {
+        let l = [(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (1.0, 1.0), (1.0, 3.0), (0.0, 3.0)];
+        let t = triangulate(&l);
+        let area: f32 = t
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| l[i as usize]);
+                0.5 * ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0))
+            })
+            .sum();
+        assert_eq!(t.len(), 4);
+        assert!((area - 5.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn spline_passes_through_its_points() {
+        let p = [[0.0, 0.0], [1.0, 2.0], [3.0, 2.0], [4.0, 0.0]];
+        let s = spline(&p, 8);
+        assert_eq!(s.len(), 25);
+        assert_eq!((s[0], s[24]), (p[0], p[3]));
+        assert!((s[8][0] - 1.0).abs() < 1e-5 && (s[16][1] - 2.0).abs() < 1e-5);
+    }
+}

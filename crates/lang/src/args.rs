@@ -1,0 +1,272 @@
+//! Sorting an object's arguments. Order is free: a word is recognised by what
+//! it names, a bare value fills the next open parameter.
+
+use crate::ast::{Arg, Expr, Span};
+use crate::build::{Builder, Names};
+use crate::error::{err, nearest, Result};
+use crate::material::{is_property, MatRef};
+use crate::place::{Place, RELATIONS};
+use crate::value::Val;
+use em_base::V3;
+use std::collections::HashMap;
+
+/// What a parameter accepts.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Want {
+    Value,
+    /// Turned on by naming it.
+    Switch,
+    Mat,
+    /// An expression over `p`.
+    Field,
+}
+
+/// Arguments of one statement, sorted.
+#[derive(Default)]
+pub struct Got {
+    pub vals: HashMap<String, Val>,
+    pub points: Vec<Vec<f32>>,
+    pub field: Option<(Expr, Span)>,
+    /// Material for the whole object, if named, and edits to it.
+    pub mat: Option<MatRef>,
+    pub edits: MatRef,
+    /// Materials given to named parameters.
+    pub parts: HashMap<String, MatRef>,
+    pub place: Place,
+}
+
+impl Builder<'_> {
+    pub(crate) fn arguments(
+        &mut self,
+        head: &str,
+        want: &[(String, Want)],
+        points: bool,
+        args: &[Arg],
+        names: &Names,
+    ) -> Result<Got> {
+        let mut g = Got::default();
+        let mut i = 0;
+        while i < args.len() {
+            let Arg { e, span } = &args[i];
+            let at = *span;
+            i += 1;
+            let Expr::Name(w) = e else {
+                self.positional(head, want, points, e, at, &mut g)?;
+                continue;
+            };
+            let next = args.get(i);
+            let mut value = |b: &mut Self, what: &str| -> Result<Val> {
+                i += 1;
+                match next {
+                    Some(a) => b.env.value(&a.e, a.span),
+                    None => err(at, format!("{what} needs a value")),
+                }
+            };
+            if let Some((name, kind)) = want.iter().find(|p| p.0 == *w) {
+                match kind {
+                    Want::Switch => {
+                        g.vals.insert(name.clone(), Val::k(1.0));
+                    }
+                    Want::Value => {
+                        let v = match next.map(|a| &a.e) {
+                            // A word such as a style name, passed through.
+                            Some(Expr::Str(s)) => {
+                                i += 1;
+                                Val::Word(s.clone())
+                            }
+                            _ => value(self, w)?,
+                        };
+                        g.vals.insert(name.clone(), v);
+                    }
+                    Want::Field => {
+                        let Some(a) = next else { return err(at, format!("{w} needs an expression")) };
+                        g.field = Some((a.e.clone(), a.span));
+                        i += 1;
+                    }
+                    Want::Mat => {
+                        let Some(m) = next.and_then(|a| self.as_material(&a.e)) else {
+                            return err(at, format!("{w} needs a material"));
+                        };
+                        g.parts.insert(name.clone(), m);
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            match w.as_str() {
+                "at" => {
+                    let v = value(self, "at")?;
+                    match v.nums() {
+                        Some(n) if (1..=3).contains(&n.len()) => g.place.at = Some(n),
+                        _ => return err(at, "at takes x,z or x,y,z"),
+                    }
+                    continue;
+                }
+                "turn" | "scale" | "tilt" | "tall" | "wide" | "gap" => {
+                    let v = value(self, w)?;
+                    let Some(v) = v.v3().or(v.nums().filter(|n| n.len() == 2).map(|n| V3::new(n[0], 0.0, n[1]))) else {
+                        return err(at, format!("{w} takes a number"));
+                    };
+                    match w.as_str() {
+                        "turn" => g.place.turn += v.x,
+                        "scale" => g.place.scale = v,
+                        // One number leans to the right, two are x and z.
+                        "tilt" => g.place.tilt = if v.x == v.z && v.x == v.y { V3::new(0.0, 0.0, -v.x) } else { v },
+                        "tall" => g.place.tall = Some(v.x),
+                        "wide" => g.place.wide = Some(v.x),
+                        _ => g.place.gap = Some(v.x),
+                    }
+                    continue;
+                }
+                "with" => {
+                    let Some(m) = next.and_then(|a| self.as_material(&a.e)) else {
+                        return err(at, "with takes a liquid, as in: glass with water 70%");
+                    };
+                    i += 1;
+                    let mut level = 0.8;
+                    if let Some(Expr::Num(v, _)) = args.get(i).map(|a| &a.e) {
+                        level = if *v > 1.0 { *v * 0.01 } else { *v };
+                        i += 1;
+                    }
+                    g.place.with = Some((m, level));
+                    continue;
+                }
+                _ => {}
+            }
+            if RELATIONS.contains(&w.as_str()) {
+                let target = match next.map(|a| &a.e) {
+                    Some(Expr::Name(n)) if names.contains_key(n) => {
+                        i += 1;
+                        Some(n.clone())
+                    }
+                    Some(Expr::Name(n)) if matches!(w.as_str(), "on" | "in" | "under" | "above" | "beside") => {
+                        return err(args[i].span, self.no_such(n, "object", names.keys()));
+                    }
+                    _ => None,
+                };
+                g.place.relation = Some((w.clone(), target));
+                continue;
+            }
+            if let Some(m) = self.as_material(e) {
+                if g.mat.is_some() {
+                    return err(at, format!("{head} already has a material; {w} is a second one"));
+                }
+                g.mat = Some(m);
+                continue;
+            }
+            if self.lib.mods.contains_key(w) {
+                let mut sets = vec![];
+                if let Some(Expr::Num(v, _)) = next.map(|a| &a.e) {
+                    sets.push((String::new(), Val::k(*v)));
+                    i += 1;
+                }
+                g.edits.mods.push((w.clone(), sets));
+                continue;
+            }
+            if self.env.get(w).is_some() {
+                self.positional(head, want, points, e, at, &mut g)?;
+                continue;
+            }
+            if let Some(c) = crate::eval::named_color(w) {
+                g.edits.sets.push(("color".into(), Val::color(c)));
+                continue;
+            }
+            // A property of the material, or a setting only it knows about.
+            let numeric = |e: &Expr| !matches!(e, Expr::Name(n) if self.env.get(n).is_none() && crate::eval::named_color(n).is_none());
+            if is_property(w) || next.is_some_and(|a| numeric(&a.e)) {
+                let v = value(self, w)?;
+                g.edits.sets.push((w.clone(), v));
+                continue;
+            }
+            let known = want.iter().map(|p| p.0.as_str()).chain(["at", "turn", "tilt", "scale", "tall", "wide", "with"]);
+            let known = known.chain(RELATIONS.iter().copied()).chain(self.lib.mats.keys().map(|s| s.as_str()));
+            let known = known.chain(self.lib.mods.keys().map(|s| s.as_str())).chain(crate::eval::COLORS.iter().map(|c| c.0));
+            return err(at, match nearest(w, known) {
+                Some(n) => format!("{head} does not know '{w}' (did you mean {n}?)"),
+                None => format!("{head} does not know '{w}'"),
+            });
+        }
+        Ok(g)
+    }
+
+    /// A value without a name in front of it.
+    fn positional(&mut self, head: &str, want: &[(String, Want)], points: bool, e: &Expr, at: Span, g: &mut Got) -> Result<()> {
+        // Anything that reads `p` can only be the field.
+        if let Some((name, _)) = want.iter().find(|p| p.1 == Want::Field) {
+            if g.field.is_none() && mentions(e, "p") {
+                let _ = name;
+                g.field = Some((e.clone(), at));
+                return Ok(());
+            }
+        }
+        let v = match e {
+            Expr::Str(s) => Val::Word(s.clone()),
+            _ => self.env.value(e, at)?,
+        };
+        if let Val::Color(_) = v {
+            g.edits.sets.push(("color".into(), v));
+            return Ok(());
+        }
+        if points {
+            if let Val::Vec(_) = &v {
+                match v.nums() {
+                    Some(n) => g.points.push(n),
+                    None => return err(at, "points must be constants"),
+                }
+                return Ok(());
+            }
+        }
+        match want.iter().find(|p| p.1 == Want::Value && !g.vals.contains_key(&p.0)) {
+            Some((name, _)) => {
+                g.vals.insert(name.clone(), v);
+                Ok(())
+            }
+            None => err(at, format!("{head} does not take another value here")),
+        }
+    }
+
+    /// The material an expression names, seen from the current definition.
+    pub(crate) fn as_material(&self, e: &Expr) -> Option<MatRef> {
+        let Expr::Name(n) = e else { return None };
+        if let Some(m) = self.skin.parts.get(n) {
+            return Some(m.clone());
+        }
+        self.lib.mats.contains_key(n).then(|| MatRef { name: n.clone(), ..MatRef::default() })
+    }
+}
+
+/// Walks the arguments of the statements that have a vocabulary of their own
+/// (camera, light, look).
+pub(crate) struct Cursor<'c> {
+    args: &'c [Arg],
+    i: usize,
+}
+
+impl<'c> Cursor<'c> {
+    pub fn new(args: &'c [Arg]) -> Cursor<'c> {
+        Cursor { args, i: 0 }
+    }
+    pub fn next(&mut self) -> Option<&'c Arg> {
+        self.i += 1;
+        self.args.get(self.i - 1)
+    }
+    pub fn peek(&self) -> Option<&'c Expr> {
+        self.args.get(self.i).map(|a| &a.e)
+    }
+    /// The next argument as numbers, for the setting `what`.
+    pub fn numbers(&mut self, b: &mut Builder, what: &str, at: Span) -> Result<Vec<f32>> {
+        let Some(a) = self.next() else { return err(at, format!("{what} needs a value")) };
+        b.env.value(&a.e, a.span)?.nums().map_or(err(a.span, format!("{what} needs a number")), Ok)
+    }
+}
+
+/// Does the expression read the variable `v`?
+pub fn mentions(e: &Expr, v: &str) -> bool {
+    match e {
+        Expr::Name(n) => n == v,
+        Expr::Num(..) | Expr::Color(_) | Expr::Str(_) => false,
+        Expr::Neg(a) | Expr::Member(a, _) => mentions(a, v),
+        Expr::Bin(_, a, b) | Expr::Range(a, b) => mentions(a, v) || mentions(b, v),
+        Expr::Call(_, a) | Expr::Tuple(a) => a.iter().any(|a| mentions(a, v)),
+    }
+}

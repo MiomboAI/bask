@@ -90,8 +90,10 @@ pub fn volume(
     time: f32,
     rng: &mut Rng,
 ) -> (V3, V3, Option<Scatter>) {
-    let inv = v3(1.0 / ray.d.x, 1.0 / ray.d.y, 1.0 / ray.d.z);
-    let (a, b) = ((v.bounds.lo - ray.o) * inv, (v.bounds.hi - ray.o) * inv);
+    // Local ray; the direction keeps its length so distances stay in world units.
+    let (o, d) = (v.inv.point(ray.o), v.inv.vector(ray.d));
+    let inv = v3(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+    let (a, b) = ((v.bounds.lo - o) * inv, (v.bounds.hi - o) * inv);
     let near = a.min(b).max_comp().max(0.0);
     let far = a.max(b);
     let far = far.x.min(far.y).min(far.z).min(ray.tmax);
@@ -104,7 +106,7 @@ pub fn volume(
     let ts: [f32; STEPS] = std::array::from_fn(|i| near + (i as f32 + jitter) * dt);
     let mut dens = [0.0f32; STEPS];
     const _: () = assert!(STEPS / 8 <= CHUNK);
-    let at = |g: usize, axis: usize| Fx8::from_array(std::array::from_fn(|l| ray.o[axis] + ray.d[axis] * ts[g * 8 + l]));
+    let at = |g: usize, axis: usize| Fx8::from_array(std::array::from_fn(|l| o[axis] + d[axis] * ts[g * 8 + l]));
     v.density.run(
         m,
         STEPS / 8,

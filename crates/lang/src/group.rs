@@ -1,0 +1,110 @@
+//! What an object statement evaluates to: placed geometry and lights that
+//! move together, and the questions layout asks about them.
+
+use crate::material::Mat;
+use em_base::{hash, v3, Aabb, Xf, V3};
+use em_geo::{Hit, Placed, Ray, Shape, World};
+use em_scene::{Light, LightShape, Volume};
+use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct Piece {
+    pub shape: Arc<Shape>,
+    pub xf: Xf,
+    pub mats: Arc<[Mat]>,
+    /// Stable identity across frames.
+    pub id: u64,
+    /// Index into the group's lights when this is a lamp's visible body.
+    pub light: Option<usize>,
+    pub no_shadow: bool,
+    pub off_camera: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct Group {
+    pub pieces: Vec<Piece>,
+    pub lights: Vec<Light>,
+    pub volumes: Vec<Volume>,
+    /// Scenery (floor, room): never aimed at, never an obstacle.
+    pub set: bool,
+}
+
+impl Group {
+    pub fn bounds(&self) -> Aabb {
+        self.pieces.iter().fold(Aabb::EMPTY, |b, p| b.union(&p.shape.bounds().transformed(&p.xf)))
+    }
+
+    /// Add everything in `o`; `id` keeps copies of one definition apart.
+    pub fn append(&mut self, o: &Group, id: u64) {
+        let base = self.lights.len();
+        self.pieces.extend(o.pieces.iter().map(|p| Piece {
+            light: p.light.map(|l| l + base),
+            id: hash::combine64(id, p.id),
+            ..p.clone()
+        }));
+        self.lights.extend(o.lights.iter().cloned());
+        self.volumes.extend(o.volumes.iter().cloned());
+    }
+
+    pub fn transform(&mut self, m: &Xf) {
+        for p in &mut self.pieces {
+            p.xf = *m * p.xf;
+        }
+        let k = m.mean_scale();
+        for l in &mut self.lights {
+            l.shape = match l.shape {
+                LightShape::Rect { c, u, v } => LightShape::Rect { c: m.point(c), u: m.vector(u), v: m.vector(v) },
+                LightShape::Portal { c, u, v } => LightShape::Portal { c: m.point(c), u: m.vector(u), v: m.vector(v) },
+                LightShape::Disc { c, n, r } => LightShape::Disc { c: m.point(c), n: m.vector(n).norm(), r: r * k },
+                LightShape::Sphere { c, r } => LightShape::Sphere { c: m.point(c), r: r * k },
+                LightShape::Sun { dir, angle } => LightShape::Sun { dir: m.vector(dir).norm(), angle },
+            };
+        }
+        let inv = m.inverse();
+        for v in &mut self.volumes {
+            v.inv = v.inv * inv;
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pieces.is_empty() && self.lights.is_empty() && self.volumes.is_empty()
+    }
+}
+
+/// A finished object that others can stand on, with a ray index built on
+/// first use and a record of the spots already taken.
+pub struct Solid {
+    pub group: Group,
+    pub bounds: Aabb,
+    world: OnceCell<World>,
+    pub taken: RefCell<Vec<Aabb>>,
+}
+
+impl Solid {
+    pub fn new(group: Group) -> Rc<Solid> {
+        Rc::new(Solid { bounds: group.bounds(), group, world: OnceCell::new(), taken: RefCell::default() })
+    }
+
+    /// Distance along `d` from `o` to the first surface.
+    pub fn cast(&self, o: V3, d: V3) -> Option<f32> {
+        let w = self.world.get_or_init(|| {
+            World::new(self.group.pieces.iter().map(|p| Placed::new(p.shape.clone(), p.xf, p.xf)).collect())
+        });
+        let h = w.hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+        (h.item != Hit::NONE).then_some(h.t)
+    }
+
+    /// Highest surface at `(x, z)`.
+    pub fn top_at(&self, x: f32, z: f32) -> Option<f32> {
+        let y = self.bounds.hi.y + 1.0;
+        self.cast(v3(x, y, z), -V3::Y).map(|t| y - t)
+    }
+
+    /// Lowest surface at `(x, z)`.
+    pub fn bottom_at(&self, x: f32, z: f32) -> Option<f32> {
+        let y = self.bounds.lo.y - 1.0;
+        self.cast(v3(x, y, z), V3::Y).map(|t| y + t)
+    }
+}
