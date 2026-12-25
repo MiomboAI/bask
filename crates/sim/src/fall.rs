@@ -51,7 +51,7 @@ impl Fall {
         let landed = self.thread.advance(dt, feed, |x, z| floor(x, z).unwrap_or(film.ground.room.lo.y))?;
         floor(landed.at.x, landed.at.z)?;
         let r = if self.thread.beads.len() > 2 { self.thread.radius(1) } else { self.thread.mouth * 0.3 };
-        self.coil.advance(&film.liquid, r, landed.speed, self.thread.time, dt);
+        self.coil.advance(&film.liquid, r, landed.speed, high - landed.at.y, self.thread.time, dt);
         let axis = v3(landed.at.x, high, landed.at.z);
         film.land(axis + off, self.coil.rope, landed.volume);
         // Its momentum presses on the liquid, shared out by the loops.

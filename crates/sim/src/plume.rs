@@ -6,6 +6,7 @@
 
 use crate::air::{Air, VISCOSITY};
 use crate::bake::{Bake, Process, RATE};
+use crate::eddies::eddies;
 use crate::sdf::distance;
 use crate::stream::waver;
 use em_base::hash::Rng;
@@ -209,7 +210,8 @@ impl Process for Plume {
             let mut rng = Rng::new(seed ^ (k as u32).wrapping_mul(0x9e37_79b9));
             let part = &self.motes[k * PART..((k + 1) * PART).min(self.motes.len())];
             let mut out = Vec::with_capacity(part.len());
-            let small = eddies(part, air.h * EDDY, t);
+            let places: Vec<V3> = part.iter().map(|q| q.p).collect();
+            let small = eddies(&places, air.h * EDDY, t * 0.9);
             for (q, e) in part.iter().zip(small) {
                 let (u, _) = air.at(q.p);
                 let half = q.p + u * (0.5 * dt);
@@ -236,20 +238,6 @@ impl Process for Plume {
         self.motes = moved.concat();
         self.time += dt;
     }
-}
-
-/// Directions of the eddies of a size around motes: the curl of a noise, so
-/// that they stir and do not gather.
-fn eddies(motes: &[Mote], size: f32, time: f32) -> Vec<V3> {
-    let mut out = Vec::with_capacity(motes.len() + 7);
-    for part in motes.chunks(8) {
-        let p = V3x8::from_lanes(|l| part[l.min(part.len() - 1)].p / size);
-        let slope = |seed: f32| noise::gradient::<true>(p + V3x8::splat(v3(seed, time * 0.9 + seed, -seed))).1;
-        let (a, b, c) = (slope(0.0), slope(31.7), slope(77.1));
-        let curl = V3x8::new(c.y - b.z, a.z - c.x, b.x - a.y);
-        out.extend((0..part.len()).map(|l| curl.lane(l)));
-    }
-    out
 }
 
 /// How dense it is while the shutter is open, 1 being fresh from the source.

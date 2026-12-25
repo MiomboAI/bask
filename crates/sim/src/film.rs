@@ -294,12 +294,12 @@ impl Film {
     /// it runs on along that rather than let go.
     pub fn hanging(&self, deep: f32) -> Vec<u32> {
         let g = &*self.ground;
-        let below = |i: u32| self.free(i) > 0.0 && g.broad(i).0.y < -0.7;
-        let lowest = |i: u32| {
-            let own = (self.top(i), i);
-            g.near(g.p[i as usize], deep).into_iter().filter(|&j| below(j)).all(|j| own <= (self.top(j), j))
-        };
-        self.reached.iter().copied().filter(|&i| below(i) && self.depth(i) >= deep && lowest(i)).collect()
+        let below = |i: u32| g.broad(i).0.y < -0.7 && self.free(i) > 0.0;
+        let under = |i: u32, j: u32| !below(j) || (self.top(i), i) <= (self.top(j), j);
+        let deep_there = self.reached.iter().copied().filter(|&i| below(i) && self.depth(i) >= deep);
+        // Next to none is lower than its neighbours, so few need a wider look.
+        let dips = deep_there.filter(|&i| g.links(i as usize).iter().all(|l| under(i, l.to)));
+        dips.filter(|&i| g.near(g.p[i as usize], deep).into_iter().all(|j| under(i, j))).collect()
     }
 
     /// Whether the liquid on a vertex has a surface of its own: 0 where there

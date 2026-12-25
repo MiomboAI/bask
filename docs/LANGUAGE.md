@@ -73,16 +73,16 @@ What falls into a drink or a bowl of milk splashes, and floats or sinks by the
 weight of its material (`stock .5,1,1`: g/cm3 comes first); with `after -3s` it
 is in there when the scene begins.
 `pour honey on pancakes` (`syrup chocolate caramel cream batter paint`, or any
-material; `visc`, in Pa s, says how thick it is) runs from 14 cm above,
-`from 5,20,0` (drinks arc from there into the cup; `from 3*sin(t),20,0` swings
-the spout), `rate 8` ml/s, `after 1s`, `for 3s`; `after -2s` starts under way,
-and with `from 1,14,2.5 rate 10 after -4s` honey runs down the front from the
-first frame on. It covers what was dropped there and lies still, and strings
-down from what is held in the air (`honey_dipper tilt -35,0 at 0,14,0`). A cup,
-bowl or glass fills up, with waves and bubbles; `pour milk in mug` clouds the
-coffee in it. `steam on mug` and `smoke on candle` rise in wisps: `thick 2`,
-`tall 30`, `draft 20,0,0` (cm/s), `after`, `for`, `from` a place over the thing,
-and a colour for smoke.
+material; `visc`, in Pa s, says how thick it is) runs from 14 cm above something
+high near the middle, or `from 5,20,0` (drinks arc from there into the cup;
+`from 3*sin(t),20,0` swings the spout), as fast as suits the size, or at
+`rate 8` ml/s, `after 1s`, `for 3s`; `after -2s` starts under way, and with
+`rate 10 after -4s` honey runs down the front from the first frame on. It covers
+what was dropped there and lies still, and strings down from what is held in the
+air (`honey_dipper tilt -35,0 at 0,14,0`). A cup, bowl or glass fills up, with
+waves and bubbles; `pour milk in mug` clouds the coffee in it. `steam on mug`
+and `smoke on candle` rise in wisps: `thick 2`, `tall 30`, `draft 20,0,0`
+(cm/s), `after`, `for`, `from` a place over the thing, and a colour for smoke.
 `drape linen on table` lays a cloth over it (`drape silk 60,40`: its size;
 `rumpled 2`; `rumpled 0` is ironed) that hangs, folds and carries what comes
 later; any material will do, `fabric 190,.12` is weight (g/m2) and stiffness.

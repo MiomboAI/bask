@@ -23,8 +23,9 @@ pub struct Coil {
 }
 
 impl Coil {
-    /// Go on for `dt` with a thread of radius `r` arriving at `speed`.
-    pub fn advance(&mut self, liquid: &Liquid, r: f32, speed: f32, time: f32, dt: f32) {
+    /// Go on for `dt` with a thread of radius `r` arriving at `speed` after a
+    /// fall of `high`.
+    pub fn advance(&mut self, liquid: &Liquid, r: f32, speed: f32, high: f32, time: f32, dt: f32) {
         let nu = liquid.viscosity / liquid.density;
         let speed = speed.max(1.0);
         // Bending against inertia, and against weight.
@@ -33,6 +34,8 @@ impl Coil {
         let stout = 1.55 * ((2.5 - first) / 1.5).clamp(0.0, 1.0);
         let rope = r * (1.2 + buckles * (stout - 0.2).max(0.0));
         let wide = buckles * (1.85 * rope).max(first * r) * (1.0 + 0.35 * waver(time * 1.7, 21.0));
+        // Low over the ground there is no room to bend: loops shrink with it.
+        let wide = wide.min(0.3 * high);
         let pace = r * r * speed / (rope * rope);
         // Radii drift, they do not jump.
         let ease = 1.0 - (-dt / 0.08).exp();
@@ -78,7 +81,7 @@ mod tests {
         let after = |visc: f32, rate: f32, r: f32| {
             let liquid = Liquid { density: 1.4, ..Liquid::kitchen(0.1 * visc) };
             let mut c = Coil::default();
-            (0..600).for_each(|k| c.advance(&liquid, r, pace(rate, r), k as f32 / 600.0, 1.0 / 600.0));
+            (0..600).for_each(|k| c.advance(&liquid, r, pace(rate, r), 14.0, k as f32 / 600.0, 1.0 / 600.0));
             c
         };
         let honey = after(50.0, 8.0, 0.15);

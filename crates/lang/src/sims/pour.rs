@@ -192,6 +192,17 @@ fn cell(l: &Liquid) -> f32 {
     0.1 * (2.0 / l.viscosity).powf(0.25).clamp(1.0, 2.0)
 }
 
+/// How fast one would pour, in cm^3 per second: so that it takes some seconds
+/// to cover the thing or to fill the vessel, but only a little into a drink.
+fn plenty(base: &Aabb, vessel: Option<&(Vessel, bool)>, l: &Liquid) -> f32 {
+    let s = base.size();
+    match vessel {
+        Some((_, true)) => 8.0,
+        Some((v, _)) if l.viscosity < RUNNY => (v.volume(v.deep) / 10.0).clamp(8.0, 40.0),
+        _ => (0.8 * (s.x * s.z + 2.0 * s.y * (s.x + s.z)).sqrt()).clamp(5.0, 25.0),
+    }
+}
+
 /// How far down it is from `base` to what lies below it. The ground at height
 /// 0 is always there.
 fn clearance(base: &Aabb, obstacles: &[Obstacle]) -> f32 {
@@ -256,7 +267,11 @@ impl Builder<'_> {
         let into = vessel.as_ref().map(|v| &v.0).filter(|_| liquid.viscosity < RUNNY);
         let aim = into.map(|v| v.foot + V3::Y * (0.5 * v.deep));
         let beside = into.map_or(V3::ZERO, |v| v3(0.7 * v.reach + 2.0, 0.0, -0.4 * v.reach));
-        let from = asked.from()?.unwrap_or(asked.over(14.0) + beside);
+        // A dent in the top of a pancake does not make it a vessel.
+        let hollow = vessel.as_ref().filter(|(v, filled)| *filled || v.deep > DEEP);
+        let place = if hollow.is_some() { asked.over(0.0) } else { asked.crest() };
+        let from = asked.from(place)?.unwrap_or(place + V3::Y * 14.0 + beside);
+        let rate = asked.num("rate")?.unwrap_or(plenty(&asked.bounds(), hollow, &liquid)).max(0.05);
         let jug = Jug {
             aim,
             vessel,
@@ -266,7 +281,7 @@ impl Builder<'_> {
             mats: [mat].into(),
             from,
             base: asked.bounds(),
-            rate: asked.num("rate")?.unwrap_or(8.0).max(0.05),
+            rate,
             after: asked.num("after")?.unwrap_or(0.0),
             lasts: asked.num("for")?.unwrap_or(f32::INFINITY).max(0.0),
         };
@@ -301,6 +316,21 @@ mod tests {
         }
         let over = |b: &Aabb| b.hi.y > 3.2 && b.hi.y < 6.0 && b.hi.x < 5.5 && b.lo.x > -5.5;
         assert!(over(&late[0].shape.bounds()), "{:?}", late[0].shape.bounds());
+    }
+
+    #[test]
+    fn a_pour_without_a_place_comes_down_on_something_and_not_in_a_gap() {
+        // Where the thread is, half a second after it began.
+        let thread = |on: &str| {
+            let film = Film::compile(&format!("a = {on}\npour honey on a after -.5\nshot .5s")).unwrap();
+            let scene = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
+            let honey = scene.items.iter().filter(|i| i.materials[0].name == "honey").map(|i| i.shape.bounds());
+            honey.max_by(|a, b| a.hi.y.total_cmp(&b.hi.y)).unwrap().center()
+        };
+        let slab = thread("box 12,2,12");
+        assert!(slab.x.abs() < 1.2 && slab.z > 1.0 && slab.z < 2.8, "{slab:?} over a slab");
+        let balls = thread("row 2 gap 1 ball 2");
+        assert!((balls.x.abs() - 2.5).abs() < 1.4, "{balls:?} over two balls");
     }
 
     #[test]

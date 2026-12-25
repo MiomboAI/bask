@@ -2,6 +2,7 @@
 //! tossed about, rise, gather at the surface and burst.
 
 use crate::bubbles::Bubble;
+use crate::eddies::eddies;
 use crate::liquid::Liquid;
 use crate::vessel::Vessel;
 use crate::GRAVITY;
@@ -12,8 +13,6 @@ use std::f32::consts::{PI, TAU};
 /// A bubble and what becomes of it.
 struct Tossed {
     b: Bubble,
-    /// Own drift in the churning liquid.
-    v: V3,
     /// Seconds it lasts once it is at the surface.
     left: f32,
 }
@@ -36,13 +35,20 @@ pub struct Froth {
     /// one it will make.
     due: f32,
     size: f32,
+    /// How many turns the eddies have made.
+    age: f32,
     liquid: Liquid,
 }
 
 /// Speed below which a thread slips in without air, cm/s.
 const QUIET: f32 = 80.0;
+/// Share of a thread's volume that it takes along as air for every metre per
+/// second above that.
+const AIR: f32 = 0.03;
 /// Middle size.
 const SIZE: f32 = 0.055;
+/// Width in cm of the eddies that carry bubbles about.
+const EDDY: f32 = 1.4;
 
 /// Is it at the surface, which is at height `top`?
 pub fn afloat(b: &Bubble, top: f32) -> bool {
@@ -51,7 +57,7 @@ pub fn afloat(b: &Bubble, top: f32) -> bool {
 
 impl Froth {
     pub fn new(liquid: Liquid) -> Froth {
-        Froth { all: vec![], rng: Rng::new(0x62756262), next: 0, due: 0.0, size: SIZE, liquid }
+        Froth { all: vec![], rng: Rng::new(0x62756262), next: 0, due: 0.0, size: SIZE, age: 0.0, liquid }
     }
 
     /// Go on for `dt` in liquid standing `level` high in `vessel`.
@@ -59,8 +65,12 @@ impl Froth {
         jets.iter().for_each(|j| self.entrain(dt, j));
         let (top, foot) = (vessel.foot.y + level, vessel.foot);
         let churn = jets.iter().map(|j| j.rate * j.speed).sum::<f32>() / vessel.volume(level).max(5.0);
-        let (rng, nu) = (&mut self.rng, self.liquid.viscosity / self.liquid.density);
-        self.all.retain_mut(|Tossed { b, v, left }| {
+        let nu = self.liquid.viscosity / self.liquid.density;
+        let stirred = 1.0 + 2.2 * churn.sqrt();
+        self.age += dt * stirred / EDDY;
+        let places: Vec<V3> = self.all.iter().map(|t| t.b.p).collect();
+        let mut turns = eddies(&places, EDDY, self.age).into_iter();
+        self.all.retain_mut(|Tossed { b, left }| {
             if afloat(b, top) {
                 *left -= dt;
             }
@@ -71,11 +81,8 @@ impl Froth {
             for j in jets {
                 u += flow(j, b.p, top, foot.y, vessel.reach);
             }
-            // Eddies push at random and are forgotten in a tenth of a second.
-            let toss = (2.0 * dt / 0.1).sqrt() * (1.0 + 2.2 * churn.sqrt() + 0.12 * u.len());
-            let kick = v3(rng.gauss(), rng.gauss(), rng.gauss()) * toss;
-            *v = *v * (1.0 - dt / 0.1) + kick;
-            b.p += (u + *v + V3::Y * rise) * dt;
+            u += turns.next().unwrap_or(V3::ZERO) * (stirred + 0.12 * u.len());
+            b.p += (u + V3::Y * rise) * dt;
             // Inside the vessel, under the surface.
             b.p.y = b.p.y.max(foot.y + b.r + 0.02).min(top - 1.05 * b.r);
             let (d, way) = vessel.shore(b.p.y - foot.y, b.p.x, b.p.z);
@@ -94,7 +101,7 @@ impl Froth {
     fn entrain(&mut self, dt: f32, j: &Plunge) {
         // Runny liquids catch air; thick ones close around the thread.
         let runny = 1.0 / (1.0 + (self.liquid.viscosity / 0.5).powf(1.5));
-        self.due += 0.12 * ((j.speed - QUIET) / 100.0).clamp(0.0, 1.5) * runny * j.rate * dt;
+        self.due += AIR * ((j.speed - QUIET) / 100.0).clamp(0.0, 1.5) * runny * j.rate * dt;
         loop {
             let r = self.size;
             let volume = 4.0 / 3.0 * PI * r * r * r;
@@ -105,7 +112,7 @@ impl Froth {
             let (a, q) = (TAU * self.rng.f(), j.r * (0.8 + 0.5 * self.rng.f()));
             let p = j.at + v3(q * a.cos(), -self.rng.f() * 0.4 - r, q * a.sin());
             let left = -self.liquid.foam * self.rng.f().max(1e-4).ln();
-            self.all.push(Tossed { b: Bubble { id: self.next, p, r }, v: V3::ZERO, left });
+            self.all.push(Tossed { b: Bubble { id: self.next, p, r }, left });
             self.next += 1;
             self.size = (SIZE * (0.5 * self.rng.gauss()).exp()).clamp(0.02, 0.17);
         }

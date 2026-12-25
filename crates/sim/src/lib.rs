@@ -16,6 +16,7 @@ pub mod cloth;
 pub mod coil;
 pub mod crown;
 pub mod drips;
+pub mod eddies;
 pub mod edge;
 pub mod fall;
 pub mod film;

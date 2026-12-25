@@ -130,7 +130,7 @@ impl Builder<'_> {
         let asked = self.asked(&c.head, &["thick", "tall", "draft", "after", "for", "from"], &c.args, at, support, names)?;
         let steam = c.head == "steam";
         let kind = if steam { STEAM } else { SMOKE };
-        let (spots, wide) = match (asked.from()?, &asked.base) {
+        let (spots, wide) = match (asked.from(asked.over(0.0))?, &asked.base) {
             (Some(p), _) => (vec![p], 0.0),
             (None, Some(b)) => {
                 let (spots, wide) = if steam { surface(b) } else { (vec![peak(b)], 0.0) };

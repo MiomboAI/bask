@@ -62,15 +62,36 @@ impl Asked {
         self.base.as_ref().map_or(Aabb::new(V3::ZERO, V3::ZERO), |b| b.bounds)
     }
 
-    /// `from 8` or `from x,y,z`: a place over the middle of the thing's top.
-    pub fn from(&self) -> Result<Option<V3>> {
-        let up = match self.got.vals.get("from").map(|v| v.nums()) {
-            None => return Ok(None),
-            Some(Some(v)) if v.len() == 1 => v3(0.0, v[0], 0.0),
-            Some(Some(v)) if v.len() == 3 => v3(v[0], v[1], v[2]),
-            _ => return err(self.at, "from takes a height or x,y,z"),
+    /// `from 8` is that high over `place`, `from x,y,z` a place over the middle
+    /// of the thing's top.
+    pub fn from(&self, place: V3) -> Result<Option<V3>> {
+        match self.got.vals.get("from").map(|v| v.nums()) {
+            None => Ok(None),
+            Some(Some(v)) if v.len() == 1 => Ok(Some(place + V3::Y * v[0])),
+            Some(Some(v)) if v.len() == 3 => Ok(Some(self.over(0.0) + v3(v[0], v[1], v[2]))),
+            _ => err(self.at, "from takes a height or x,y,z"),
+        }
+    }
+
+    /// Where a hand would pour, at the height of the thing's top: over something
+    /// high near the middle and not into a gap, a little towards the viewer.
+    pub fn crest(&self) -> V3 {
+        const TRIES: usize = 32;
+        let Some(base) = &self.base else { return self.over(0.0) };
+        let size = base.bounds.size();
+        let place = self.over(0.0) + v3((0.05 * size.x).min(1.0), 0.0, (0.15 * size.z).min(3.0));
+        let reach = (0.3 * size.x.min(size.z)).min(4.0);
+        // From there out in a spiral. A steep way up is worth it.
+        let spot = |k: usize| {
+            let (a, r) = (2.4 * k as f32, reach * (k as f32 / TRIES as f32).sqrt());
+            (place + v3(a.cos(), 0.0, a.sin()) * r, r)
         };
-        Ok(Some(self.over(0.0) + up))
+        let worth = |k: usize| {
+            let (p, r) = spot(k);
+            base.top_at(p.x, p.z).map_or(f32::NEG_INFINITY, |y| y - 0.5 * r)
+        };
+        let best = (1..TRIES).fold((0, worth(0)), |best, k| if worth(k) > best.1 { (k, worth(k)) } else { best });
+        spot(best.0).0
     }
 
     /// The place `up` cm over the middle of the thing's top. The middle of a

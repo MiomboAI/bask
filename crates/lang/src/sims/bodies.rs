@@ -256,7 +256,7 @@ impl Builder<'_> {
         let many = self.many(c, WORDS, names);
         let words = [&["count"], WORDS].concat();
         let asked = self.asked(&c.head, &words, &many.own, at, support, names)?;
-        let source = asked.from()?.unwrap_or(asked.over(20.0));
+        let source = asked.from(asked.over(0.0))?.unwrap_or(asked.over(20.0));
         let n = asked.num("count")?.unwrap_or(1.0).clamp(0.0, 5000.0) as usize;
         let (radius, over) = (asked.num("radius")?, asked.num("over")?);
         let free = Free {
