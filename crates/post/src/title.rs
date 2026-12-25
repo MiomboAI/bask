@@ -5,10 +5,11 @@ use em_base::color::{linear_to_srgb, srgb_to_linear};
 use em_base::{par, V3};
 use em_scene::Title;
 
-/// Darkness of the soft shade that keeps letters apart from a white picture
-/// (a dark one needs none), and its reach in picture heights.
-const SHADE: f32 = 0.6;
-const REACH: f32 = 0.016;
+/// Darkness of the soft shade that keeps white letters apart from a white
+/// picture (dark ones on either side need none), and its reach in picture
+/// heights.
+const SHADE: f32 = 0.62;
+const REACH: f32 = 0.013;
 
 /// Lay titles over a picture of code values: black goes behind all of them.
 pub fn titles(px: &mut [V3], w: usize, h: usize, all: &[Title]) {
@@ -39,12 +40,16 @@ fn letter(px: &mut [V3], w: usize, h: usize, t: &Title) {
     let (bw, bh) = (x1 - x0, y1 - y0);
     let ink = coverage(bw, bh, &lines);
     let shade = blurred(&ink, bw, bh, reach);
+    let deep = SHADE * t.color.luma().min(1.0) * t.opacity;
     par::chunks_mut(&mut px[y0 * w..y1 * w], w, |y, row| {
         for (x, p) in row[x0..x1].iter_mut().enumerate() {
-            let (k, s) = (ink[y * bw + x] * t.opacity, shade[y * bw + x] * t.opacity);
+            let (k, s) = (ink[y * bw + x] * t.opacity, shade[y * bw + x]);
             if s > 0.0 || k > 0.0 {
-                // Light adds up in linear terms, also along an edge.
-                let behind = p.map(srgb_to_linear) * (1.0 - SHADE * p.luma() * s);
+                // Thin strokes cover little of what lies around them, but
+                // need their shade as much. Light adds up in linear terms,
+                // also along an edge.
+                let near = 1.0 - (1.0 - s).powi(4);
+                let behind = p.map(srgb_to_linear) * (1.0 - deep * p.luma() * near);
                 *p = behind.mix(t.color, k).map(linear_to_srgb);
             }
         }
