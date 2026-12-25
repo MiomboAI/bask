@@ -215,30 +215,31 @@ mat roasted color=rgb(.058,.026,.013)
   stock = .7,1.6,7
   crease = smooth(.055,.015,abs(p.z-.05*sin(p.x*6)))*step(.55,n.y)
   color = mix(color*(1+.3*fbm(p*3+id*50,3)),rgb(.20,.11,.055),crease*.7)
-  rough = .42+.08*fbm(p*5,3)
-  coat = .35
-  coatrough = .22
-  displace = -.11*crease+.012*fbm(p*4,3)
+  rough = .60+.10*fbm(p*5,3)
+  spec = .55
+  coat = .12
+  coatrough = .36+.12*fbm(p*4+id*30,3)
+  displace = -.11*crease+.018*fbm(p*4,3)
   bump = .003*fbm(p*(9,9,14),3)
 
 def coffee_bean kinds=5 : roasted
-  solid 1,.42,.74 -smin(.36-.36*len(p.x/.47,(p.y-.36)/.35,p.z/.345),.39-p.y-.12*p.z*p.z,.04) res .02 tilt 0..180,0..60 scale .9..1.1
+  solid 1,.42,.74 -smin(.36-.36*len(p.x/.47,(p.y-.36)/.35,p.z/.345),.395-p.y-.5*p.z*p.z-.16*p.x*p.x,.04) res .02 tilt 0..180,0..60 scale .9..1.1
 
 // ---- More fruit.
 
-mat drupe color=rgb(.44,.010,.024)
+mat drupe color=rgb(.31,.006,.016)
   color = color*(1+.25*fbm(p*2+id*30,2))
   rough = .34+.1*fbm(p*5+id*9,2)
   coat = .4
   coatrough = .2
-  sss = .85
+  sss = .7
   radius = (.16,.03,.035)
 
 def raspberry_up kinds=4 : drupe
   lathe .35,.75 .75,.4 .98,.75 .92,1.45 .6,2 0,2.25 0,1.6 .3,1.3 .35,.75 smooth
     cover 88 spiral where step(.43,p.y)
       ball .21..0.25 seg 20 at 0,-.2,0
-      tube 0,.2,0 .03..0.12,.42,0 .1..0.25,.55,.05 radius .007 seg 5 color rgb(.55,.33,.14)
+      tube 0,.2,0 .02..0.07,.27,0 .06..0.18,.26...38,.03 radius .004 seg 5 color rgb(.42,.20,.08)
 
 def raspberry
   raspberry_up tilt 60..125,0 turn 0..360 scale .88..1.08
