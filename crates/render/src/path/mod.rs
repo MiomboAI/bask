@@ -366,7 +366,7 @@ impl<'a> Tracer<'a> {
         if p.beside[i] == Beside::Lens {
             self.r.view.look(&self.r.matter.world, ray, p.s[i])
         } else {
-            self.r.matter.world.hit(ray, p.s[i])
+            self.r.matter.next(ray, p.s[i], &p.inside[i])
         }
     }
 

@@ -1,5 +1,6 @@
 //! The things in a scene as rays meet them: geometry, and what it is made of.
 
+use crate::bodies::Inside;
 use crate::media::Within;
 use crate::veils::Veils;
 use em_base::hash::{mix32, unit};
@@ -138,6 +139,17 @@ impl Matter {
     #[inline(always)]
     pub fn hides(&self, item: u32, goal: Goal) -> bool {
         !self.world.items[item as usize].no_shadow && !self.is_goal(item, goal)
+    }
+
+    /// The next surface on a way that begins `inside` of these bodies. One
+    /// that stands apart is there only for rays that are within it.
+    #[inline(always)]
+    pub fn next(&self, ray: Ray, s: f32, inside: &Inside) -> Hit {
+        let nearer = |hit: Hit, item: u32| {
+            let wall = self.world.hit_item(Ray { tmax: hit.t, ..ray }, s, item);
+            if wall.item == Hit::NONE { hit } else { wall }
+        };
+        inside.items().filter(|&i| self.world.items[i as usize].apart).fold(self.world.hit(ray, s), nearer)
     }
 
     /// Dim lines of sight by everything that stands in their way.

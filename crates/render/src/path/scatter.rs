@@ -20,6 +20,10 @@ use std::f32::consts::FRAC_1_PI;
 /// reflects are always followed.
 const WORTHWHILE: f32 = 0.5;
 
+/// Growth per cm of the footprint of a path that a matte body has scattered.
+/// What it goes on to see need not be any finer.
+pub(super) const SCATTERED: f32 = 0.15;
+
 /// How well the direction of light is known that was followed beforehand and
 /// is held as one direction per place, as the width of a lobe. Seen in a
 /// narrower one it would be a spark where there is a soft shine.
@@ -313,7 +317,7 @@ impl Tracer<'_> {
         f.foot.store_at(&mut p.foot, idx, on);
         let blur = Fx8::load_at(&p.blur, idx);
         (blur + blur.inv() * s.width * self.soften).store_at(&mut p.blur, idx, on);
-        let wide = s.diffuse.select(Fx8::splat(0.15), Fx8::splat(0.03));
+        let wide = s.diffuse.select(Fx8::splat(SCATTERED), Fx8::splat(0.03));
         Fx8::load_at(&p.spread, idx).max(wide).store_at(&mut p.spread, idx, on & !s.mirror);
         if (on & s.mirror).any() {
             // Balls and drops show all around them within a few pixels.

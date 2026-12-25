@@ -128,20 +128,13 @@ fn nothing_falls_through_the_ground() {
 }
 
 #[test]
-fn rain_leaves_streaks_along_its_way() {
+fn rain_falls_the_way_the_wind_drives_it() {
     let s = &scenes("sky overcast\nwind 4 left\nrainfall\nshot 4s 35mm from 0,160,400 to 0,130,0\n", &[1.0])[0];
-    let mut ways = vec![];
-    for i in &s.items {
-        for t in 0..i.shape.mesh.tri.len() {
-            let [a, b, c] = i.shape.mesh.corners(t, 0.0).map(|p| i.xf[0].point(p));
-            let long = [b - a, c - b, a - c].into_iter().max_by(|a, b| a.len2().total_cmp(&b.len2())).unwrap();
-            ways.push(long.norm() * long.y.signum());
-        }
-    }
+    let ways: Vec<_> = s.items.iter().filter(|i| i.no_shadow).map(|i| i.xf[1].o - i.xf[0].o).collect();
     let mean = ways.iter().fold(em_base::V3::ZERO, |sum, w| sum + *w).norm();
-    assert!(ways.len() > 10_000 && ways.iter().all(|w| w.dot(mean) > 0.995), "streaks in all directions");
-    // Driven to the side, but still falling.
-    assert!((0.6..0.98).contains(&mean.y), "{mean:?}");
+    assert!(ways.len() > 1000 && ways.iter().all(|w| w.norm().dot(mean) > 0.995), "drops go in all directions");
+    // To the side, but down above all.
+    assert!((-0.98..-0.6).contains(&mean.y), "{mean:?}");
 }
 
 #[test]

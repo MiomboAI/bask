@@ -454,23 +454,11 @@ def snowflake wide=min(1.2,.25*pow(rnd(),-.4)) : snowcrystal
 def snowfall thick=1
   fall snowflake every 15*pow(thick,-1/3) speed 95
 
-// A drop gathers light from all around it and spreads it along its way.
-mat rainwater share=1
-  color = rgb(.95,.97,.98)
-  clear = 1-share
-  through = .5
-  thin = 1
-  rough = 0
-  spec = 0
-
-def raindrop r=.09..0.2 streak=0 : rainwater
-  if streak
-    blades 2 streak width r*2 radius 0 lean 0 curl 0 seg 1 rainwater share min(1,r*5/streak)
-  else
-    ball r
+def raindrop r=min(.28,.06-.03*ln(rnd())) : water
+  ball r
 
 def rainfall thick=1
-  fall raindrop every 26*pow(thick,-1/3) speed 720 to 12m
+  fall raindrop every 20*pow(thick,-1/3) speed 720 flutter 0 spin 0 to 12m
 
 // A window with the rain on its far side, to look out through.
 def rainpane w=60 h=40 thick=1 : water

@@ -79,6 +79,17 @@ fn all_around(cam: &Camera, u: Fx8, v: Fx8, s: Fx8) -> Rays {
     Rays { o: V3x8::splat(m.o), d, s, weight: Fx8::one() }
 }
 
+/// A lens that bends the picture shows this many times as far from its middle
+/// what an ideal one would show at squared distance `r2`.
+#[inline(always)]
+pub fn stretch(distortion: f32, r2: Fx8) -> Fx8 {
+    if distortion == 0.0 {
+        return Fx8::one();
+    }
+    // A few fixed-point steps invert the radial polynomial.
+    (0..4).fold(Fx8::one(), |k, _| (r2 * k * k * distortion + 1.0).recip())
+}
+
 /// Where points of the world land in the picture, at mid-shutter and seen
 /// from the centre of the lens.
 pub struct Projection {
@@ -108,14 +119,7 @@ impl Projection {
         let q = self.view.point(p);
         let near = Fx8::one() / (q.z * -self.slope);
         let (x, y) = (q.x * near, q.y * near);
-        let mut k = Fx8::one();
-        if self.distortion != 0.0 {
-            // Invert the radial polynomial with a few fixed-point steps.
-            let r2 = x * x + y * y;
-            for _ in 0..4 {
-                k = (r2 * k * k * self.distortion + 1.0).recip();
-            }
-        }
+        let k = stretch(self.distortion, x * x + y * y);
         let (w, h) = self.half;
         (q.z.le(Fx8::splat(-1e-3)), x * k * w + w, y * k * -w + h)
     }

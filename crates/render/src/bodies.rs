@@ -36,9 +36,13 @@ impl Inside {
         self
     }
 
+    pub fn items(&self) -> impl Iterator<Item = u32> + '_ {
+        self.0.iter().copied().filter(|&i| i != NOTHING)
+    }
+
     /// The material that fills the space here: that of the highest rank.
     pub fn owner<'r>(&self, matter: &'r Matter) -> Option<&'r Material> {
-        self.0.iter().filter(|&&i| i != NOTHING).map(|&i| matter.body(i)).max_by_key(|m| m.rank)
+        self.items().map(|i| matter.body(i)).max_by_key(|m| m.rank)
     }
 
     /// Its index of refraction.

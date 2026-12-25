@@ -19,10 +19,6 @@ use em_field::Program;
 use std::f32::consts::TAU;
 use std::rc::Rc;
 
-/// Parameter a definition may take to be drawn as the streak it leaves while
-/// the shutter is open: so long in cm, up along y.
-const STREAK: &str = "streak";
-
 /// Cells after which a lattice repeats, and along the side of a small block.
 const PERIOD: i32 = 16;
 const BLOCK: i32 = 4;
@@ -62,11 +58,6 @@ pub struct Flock {
     /// Blocks of `BLOCK` cells, and all cells of a period; none if heavy.
     blocks: Vec<Rc<Group>>,
     size: f32,
-    /// Drawn as streaks, which already show the way taken, and how long.
-    streaks: bool,
-    way: f32,
-    /// They throw no shadow.
-    faint: bool,
     /// Distances up to which things move by themselves and are seen at all.
     alone: f32,
     far: f32,
@@ -164,37 +155,28 @@ impl Builder<'_> {
             None => None,
         };
         let speed = num("speed").unwrap_or(100.0);
-        // What is fast enough to leave a streak goes straight.
-        let free = if self.knows(&thing, STREAK) { 0.0 } else { 1.0 };
         let falling = Falling {
             thing,
             every,
             speed,
-            flutter: num("flutter").unwrap_or(0.09 * speed.abs() * free),
-            spin: num("spin").unwrap_or(0.4 * free),
+            flutter: num("flutter").unwrap_or(0.09 * speed.abs()),
+            spin: num("spin").unwrap_or(0.4),
             keep,
             far: num("to"),
         };
         Ok((falling, got.place))
     }
 
-    /// Make what falls ready for a shot, as it looks during an exposure in
-    /// which it comes `way` cm.
-    fn flock(&mut self, f: &Falling, seed: u64, view: &Viewpoint, way: f32) -> Result<Flock> {
-        let streaks = self.knows(&f.thing, STREAK);
-        let told = [(STREAK, way)];
-        let told = if streaks { &told[..] } else { &[] };
-        let kinds = (0..KINDS).map(|k| self.specimen(&f.thing, seed, told, k)).collect::<Result<Vec<_>>>()?;
+    /// Make what falls ready for a shot.
+    fn flock(&mut self, f: &Falling, seed: u64, view: &Viewpoint) -> Result<Flock> {
+        let kinds = (0..KINDS).map(|k| self.specimen(&f.thing, seed, &[], k)).collect::<Result<Vec<_>>>()?;
         let mean = |x: &dyn Fn(&Group) -> f32| kinds.iter().map(|g| x(g)).sum::<f32>() / KINDS as f32;
-        let size = mean(&|g| {
-            let s = g.bounds().size();
-            if streaks { s.x.max(s.z) } else { s.max_comp() }
-        });
+        let size = mean(&|g| g.bounds().size().max_comp());
         let tris = mean(&|g| g.pieces.iter().map(|p| p.shape.mesh.tri.len() as f32).sum());
         let far = f.far.unwrap_or((size / (LEAST * view.pixel)).min(REACH * f.every));
         // The camera looks at each crumb by itself.
-        let alone = if size < CRUMB && !streaks { far } else { (size / (ALONE * view.pixel)).min(OWN * f.every).min(far) };
-        let mut flock = Flock { kinds, blocks: vec![], size, streaks, way, faint: size < CRUMB || streaks, alone, far };
+        let alone = if size < CRUMB { far } else { (size / (ALONE * view.pixel)).min(OWN * f.every).min(far) };
+        let mut flock = Flock { kinds, blocks: vec![], size, alone, far };
         if tris < LIGHT && alone < far {
             let side = PERIOD / BLOCK;
             let small = |b: i32| [b % side, b / side % side, b / side / side].map(|k| k * BLOCK);
@@ -207,22 +189,18 @@ impl Builder<'_> {
     pub(super) fn raise_falling(&mut self, f: &Falling, v: &Vista, soil: &Soil, now: &Conditions, out: &mut Group) -> Result<()> {
         // Both ends of an exposure have to agree on what is there: that is
         // decided for the moment in which the shutter closes.
-        let close = self.env.clock.t + now.exposure.unwrap_or(0.0);
-        let way = now.exposure.map(|e| e * f.speed.hypot(now.wind.drift(f.speed).len()));
-        let fits = |k: &Flock| !k.streaks || way.is_none_or(|w| (w - k.way).abs() < 0.01 * w);
+        let (t, close) = (self.env.clock.t, self.env.clock.t + now.exposure.unwrap_or(0.0));
         let flock = match self.cache.flocks.get(&v.id) {
-            Some(k) if fits(k) => k.clone(),
-            _ => {
-                let k = Rc::new(self.flock(f, v.id, now.view, way.unwrap_or(0.0))?);
+            Some(k) => k.clone(),
+            None => {
+                let k = Rc::new(self.flock(f, v.id, now.view)?);
                 self.cache.flocks.insert(v.id, k.clone());
                 k
             }
         };
-        let t = if flock.streaks { close } else { self.env.clock.t };
         for (k, pace) in PACES.iter().enumerate() {
             let v0 = (now.wind.drift(f.speed) - V3::Y * f.speed) * *pace;
-            let turn = Xf::rotate(V3::Y, 2.1 * k as f32);
-            let frame = if flock.streaks { upright_along(-v0.norm()) * turn } else { turn };
+            let frame = Xf::rotate(V3::Y, 2.1 * k as f32);
             let cell = f.every * (PACES.len() as f32).cbrt();
             let stream = Stream { seed: combine64(v.id, k as u64), cell, frame, v: v0, gust: 2.0 * k as f32 };
             f.place(&flock, &stream, v.id, soil, now.view, (t, close), out);
@@ -251,7 +229,7 @@ impl Falling {
     fn place(&self, flock: &Flock, s: &Stream, seed: u64, soil: &Soil, view: &Viewpoint, (t, close): (f32, f32), out: &mut Group) {
         let mut put = |g: &Group, xf: Xf, id: u64| {
             for p in &g.pieces {
-                out.pieces.push(Piece { xf: xf * p.xf, id: combine64(id, p.id), no_shadow: p.no_shadow || flock.faint, ..p.clone() });
+                out.pieces.push(Piece { xf: xf * p.xf, id: combine64(id, p.id), no_shadow: p.no_shadow || flock.size < CRUMB, ..p.clone() });
             }
         };
         let share = |p: &[V3]| self.keep.as_ref().map_or(vec![1.0; p.len()], |f| f.eval_points(p, close));
@@ -317,12 +295,6 @@ impl Falling {
             stack.extend((0..8).map(|k| ([c[0] + (k & 1) * h, c[1] + (k >> 1 & 1) * h, c[2] + (k >> 2) * h], h, floor)));
         }
     }
-}
-
-/// Turns y towards `d`.
-fn upright_along(d: V3) -> Xf {
-    let (x, _) = d.basis();
-    Xf { x, y: d, z: x.cross(d), o: V3::ZERO }
 }
 
 /// Which of the small blocks of a period begins at cell `c`.

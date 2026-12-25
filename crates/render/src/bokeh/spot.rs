@@ -2,6 +2,7 @@
 //! through which part of the pupil.
 
 use super::SMALL;
+use crate::camera::stretch;
 use crate::frame::Overlay;
 use crate::lens::Lens;
 use crate::matter::{Goal, Sight};
@@ -23,11 +24,15 @@ const GOLDEN: f32 = 2.399_963_2;
 
 /// How a point of the world shows on the film at one instant.
 pub(super) struct Image {
-    /// Its place, and how far away from there light through the rim of the
-    /// pupil lands, in half-widths of the picture.
+    /// Its place, in half-widths of the picture.
     pub x: f32,
     pub y: f32,
+    /// A lens that does not bend the picture would show it here, and light
+    /// through the rim of the pupil so far away from there. What there is
+    /// around that place looks at most this much larger.
+    ideal: (f32, f32),
     pub blur: (f32, f32),
+    pub larger: f32,
     /// Size of a cm there, and of a square cm that faces the lens.
     pub scale: f32,
     square: f32,
@@ -53,7 +58,11 @@ impl Image {
         let (rx, ry) = cam.pupil_axes();
         let blur = (rx * spread, ry * spread);
         let square = scale * scale * q.len() / depth;
-        Some(Image { x: q.x * scale, y: q.y * scale, blur, scale, square, eye, s, depth, focus })
+        let ideal = (q.x * scale, q.y * scale);
+        let k = stretch(cam.distortion, Fx8::splat(ideal.0.powi(2) + ideal.1.powi(2))).lane(0);
+        let (x, y) = (ideal.0 * k, ideal.1 * k);
+        let larger = 1.0 / (3.0 * cam.distortion.min(0.0) * (x * x + y * y) + 1.0).max(0.1);
+        Some(Image { x, y, ideal, blur, larger, scale, square, eye, s, depth, focus })
     }
 
     /// How far it is on the film from this point to another.
@@ -163,9 +172,21 @@ impl Spot {
         (self.image.eye.o, to.norm(), to.len())
     }
 
+    /// How far it may come between two instants, half-widths of the picture,
+    /// for its disc to leave an even trail: the less, the sharper its edge.
+    pub fn stride(&self, pixel: f32) -> f32 {
+        self.least_blur() * (0.06 + self.soft(pixel)).min(0.8)
+    }
+
     /// Radius of the disc on the film.
     pub fn reach(&self) -> f32 {
         self.image.blur.0.abs().max(self.image.blur.1.abs())
+    }
+
+    /// The patch of the pupil that sees it from one place is as large as its
+    /// image, blurred by the pixel: radius of that in pupil radii.
+    fn soft(&self, pixel: f32) -> f32 {
+        self.radius(pixel) / self.least_blur()
     }
 
     /// Share of the pupil that sees it from the middle of its disc.
@@ -173,10 +194,9 @@ impl Spot {
         self.area / (PI * self.image.blur.0 * self.image.blur.1).abs()
     }
 
-
-    /// How far from the ideal image there may be light.
+    /// How far from its place there may be light.
     fn bounds(&self, lens: &Lens, pixel: f32) -> f32 {
-        (self.reach() + lens.worst() + 2.0 * pixel + self.area.sqrt()) * 1.05
+        (self.reach() + lens.worst()) * (1.0 + self.soft(pixel)) * self.image.larger
     }
 
     /// Rows of a `w` by `h` picture that may show it.
@@ -197,7 +217,7 @@ impl Spot {
             return;
         }
         let at = |x: f32| (((x + 1.0) / pixel).max(0.0) as usize).min(w);
-        for x in (at(self.image.x - far)..at(self.image.x + far)).step_by(LANES) {
+        for x in (at(self.image.x - far)..at(self.image.x + far + pixel)).step_by(LANES) {
             let n = LANES.min(w - x);
             let steps = Fx8::from_array(std::array::from_fn(|l| (x + l) as f32 + self.at.0));
             let c = self.shine(lens, &r.scene.camera, steps * pixel - 1.0, Fx8::splat(hy), pixel);
@@ -234,16 +254,17 @@ impl Spot {
     fn shine(&self, lens: &Lens, cam: &Camera, hx: Fx8, hy: Fx8, pixel: f32) -> Seen {
         let h2 = hx * hx + hy * hy;
         let bend = h2 * cam.distortion + 1.0;
-        let q = (hx * bend - self.image.x, hy * bend - self.image.y);
-        // The patch is as large as the thing's image, blurred by the pixel.
-        let soft = Fx8::splat(self.radius(pixel) / self.least_blur());
+        let q = (hx * bend - self.image.ideal.0, hy * bend - self.image.ideal.1);
+        let soft = Fx8::splat(self.soft(pixel));
         let whole = Fx8::from_array(h2.to_array().map(|h| 1.0 / lens.area(h.sqrt())));
         let of = |c: usize| {
             let (x, y, spread) = lens.trace_back(c, q, self.image.blur, h2);
             (lens.open(x, y, hx, hy, soft) * self.area / spread.max(Fx8::splat(1e-12)) * whole, x, y)
         };
-        let (r, g, b) = (of(0), of(1), of(2));
-        Seen { share: V3x8::new(r.0, g.0, b.0), x: g.1, y: g.2 }
+        let g = of(1);
+        // Without errors all colours go the same way.
+        let share = if self.plain { V3x8::gray(g.0) } else { V3x8::new(of(0).0, g.0, of(2).0) };
+        Seen { share, x: g.1, y: g.2 }
     }
 
     /// From the pupil to the thing, `end` away from its centre. All such lines

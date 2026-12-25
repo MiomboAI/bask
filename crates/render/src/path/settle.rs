@@ -1,7 +1,7 @@
 //! Paths that end early because `Bounced` knows what they would go on to look
 //! for, and the paths that find out what it has to know.
 
-use super::scatter::Packet;
+use super::scatter::{Packet, SCATTERED};
 use super::{Errand, Paths, Span, Tracer, NOWHERE};
 use crate::bounced::Asked;
 use crate::frame::{Part, Settings};
@@ -53,6 +53,9 @@ pub(crate) fn received(r: &Prepared, set: &Settings, places: &[Vec<Start>]) -> V
     // looked up and lit like any other. But they are not what the camera
     // sees: things that stay out of the picture are there for them.
     p.item.fill(THERE);
+    // Nor do they need to look closely: a sky seen in a puddle would be drawn
+    // star by star.
+    p.spread.fill(SCATTERED);
     for (i, s) in starts.iter().enumerate() {
         (p.seed[i], p.index[i], p.s[i], p.weight[i]) = (s.seed, s.index, s.s, 1.0);
         p.turn(i, s.p + s.n * (4.0 * offset(s.p)), -s.n);

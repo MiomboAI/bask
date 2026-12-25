@@ -134,12 +134,15 @@ impl Caustics {
     }
 }
 
-/// Does any part of an item act as a lens or a mirror?
+/// Does any part of an item act as a lens or a mirror? No light passes by way
+/// of lamps or of things that rays do not meet.
 fn bends_light(r: &Prepared, item: u32) -> bool {
     const TRIES: usize = 32;
     let it = &r.matter.world.items[item as usize];
+    if it.apart || r.scene.items[item as usize].light.is_some() {
+        return false;
+    }
     let n = it.shape.mesh.tri.len();
-    let lamp = r.scene.items[item as usize].light.is_some();
     let may = |m: u32| {
         let m = &r.matter.materials[m as usize];
         !m.thin && (m.drives(Slot::Clear) || m.drives(Slot::Metal))
@@ -147,7 +150,7 @@ fn bends_light(r: &Prepared, item: u32) -> bool {
     let mut hits: Vec<(u32, Hit)> = (0..TRIES.min(n))
         .map(|k| Hit { t: 0.0, u: 0.3, v: 0.3, tri: (k * n / TRIES.min(n)) as u32, item })
         .map(|h| (r.matter.material_at(&h), h))
-        .filter(|(m, _)| !lamp && may(*m))
+        .filter(|(m, _)| may(*m))
         .collect();
     hits.sort_by_key(|h| h.0);
     let mut machine = Machine::default();

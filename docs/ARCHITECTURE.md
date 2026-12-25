@@ -193,11 +193,12 @@ what matters to the picture asks it for points there.
 aberration, field curvature. Small lamps far out of focus are not left to
 chance: `bokeh` works out through which patch of the pupil each pixel sees
 them and draws their discs without noise; paths walk through these lamps until
-they have met a surface. Flakes, dust and fireflies are drawn the same way, as
-is anything that throws no shadow and is small against its blur, a pixel or the
-way it comes during the exposure. Such specks stand apart from the tree, so no
-ray meets them, and a few paths aimed at each find what it sends to the lens.
-All this is laid over the filtered picture (`Frame::overlay`).
+they have met a surface. Raindrops, flakes, dust and fireflies are drawn the
+same way, as is anything that throws no shadow and is small against its blur, a
+pixel or the way it comes during the exposure. Such specks stand apart from the
+tree, so no ray meets them but those inside of a drop, and a few paths aimed at
+each find what it sends to the lens. All this is laid over the filtered picture
+(`Frame::overlay`).
 
 ## Finish (`em-post`)
 
