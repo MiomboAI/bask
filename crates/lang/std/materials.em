@@ -308,46 +308,37 @@ mat tile color=rgb(.72,.75,.73) square=10 grout=rgb(.33,.31,.28) gloss=.07
 
 // ---- Metal. Colour is the reflectance seen straight on, rim how it departs
 // from the textbook curve near the edge, both from measured n and k. Polish
-// always leaves a wide faint skirt around the highlight.
+// always leaves a wide faint skirt around the highlight. Tarnish takes dim out
+// of the colour, less where hands and cloths rub the edges. It hardly changes
+// the gloss: in the sun a spot half again as rough shines five times as bright.
 
-mat metal color=rgb(.669,.639,.598) rim=rgb(.79,.82,.87) gloss=.19 skirt=.3
+mat metal color=rgb(.669,.639,.598) rim=rgb(.79,.82,.87) gloss=.19 skirt=.3 tarnish=0 dim=.5
   stock = 7.8,5.1,600
   hand = fbm(p*.5+id*50,4)
+  dull = tarnish*clamp(.55+.45*fbm(p*.22+id*20,6)-.10*curve)
+  color = color*(1-dim*dull)
   metal = 1
   rimtint = rim
-  rough = gloss+.07*hand+.03*fbm(p*4,3)
+  rough = gloss+.05*hand+.03*fbm(p*4,3)+.05*dull
   haze = skirt
   bump = .004*fbm(p*.35+id*30,3)
 
 mat steel : metal
 mat chrome : metal color=rgb(.62,.63,.635) rim=rgb(.73,.76,.82) gloss=.035 skirt=.07
   rough = gloss+.012*(1+hand)
-mat silver : metal color=rgb(.962,.949,.919) rim=rgb(.98,.99,1) gloss=.12
+mat silver : metal color=rgb(.962,.949,.919) rim=rgb(.98,.99,1) gloss=.12 tarnish=.7 dim=(.12,.2,.32)
   stock = 10.5,2.7,500
-  color = color*(1-(.10,.17,.27)*smooth(-.1,.6,hand-.15*curve))
 mat gold : metal color=rgb(1,.77,.34) rim=rgb(.97,1,.98) gloss=.13
   stock = 19.3,2,300
-mat brass : metal color=rgb(.89,.72,.37) rim=rgb(.95,.98,1) gloss=.17 skirt=.45
+mat brass : metal color=rgb(.89,.72,.37) rim=rgb(.95,.98,1) gloss=.17 skirt=.45 tarnish=1 dim=(.30,.38,.42)
   stock = 8.5,3.5,700
-  dull = smooth(-.2,.6,fbm(p*.4+id*20,5)-.1*curve)
-  color = color*(1-(.30,.38,.42)*dull)
-  rough = rough+.12*dull
-mat copper : metal color=rgb(.91,.55,.41) rim=rgb(.98,.95,.95) gloss=.17 skirt=.4
+mat copper : metal color=rgb(.91,.55,.41) rim=rgb(.98,.95,.95) gloss=.17 skirt=.4 tarnish=1 dim=(.28,.50,.58)
   stock = 8.9,3.7,300
-  dull = smooth(-.25,.55,fbm(p*.35+id*20,6)-.1*curve)
-  color = color*(1-(.28,.50,.58)*dull)
-  rough = rough+.12*dull
-// Brown with handling, bright where hands and cloths have rubbed the edges.
-mat bronze : metal color=rgb(.80,.56,.36) rim=rgb(.97,.99,.98) gloss=.28 skirt=.4
+mat bronze : metal color=rgb(.74,.50,.31) rim=rgb(.97,.99,.98) gloss=.28 skirt=.4 tarnish=1.2 dim=(.55,.64,.70)
   stock = 8.8,3.5,900
-  dull = smooth(-.75,.15,fbm(p*.4+id*20,5)-.28*curve)
-  color = color*(1-(.60,.70,.76)*dull)
-  rough = rough+.12*dull
-mat iron : metal color=rgb(.50,.485,.465) rim=rgb(.77,.77,.80) gloss=.36 skirt=.2
+// Black with scale from the forge.
+mat iron : metal color=rgb(.44,.425,.41) rim=rgb(.77,.77,.80) gloss=.38 skirt=.2 tarnish=1.2 dim=.55
   stock = 7.5,4.8,150
-  scale = smooth(-.3,.4,fbm(p*.6+id*20,6)-.1*curve)
-  color = color*(1-.62*scale)
-  rough = rough+.14*scale
   bump = .02*fbm(p*.8,5)
 mat aluminium : metal color=rgb(.912,.914,.92) rim=rgb(.89,.92,.95) gloss=.3 skirt=.35
   stock = 2.7,5.1,500
@@ -696,19 +687,24 @@ mat wallpaper color=rgb(.56,.54,.44) print=rgb(.37,.39,.29)
 
 // ---- Treatments, for any material.
 
-// Traces of use on everything that is not declared clean: smudged gloss,
-// colour that drifts, edges rubbed dull and a shade darker, a little dust and
-// lint on what faces up, and no two objects quite alike.
+// Traces of use on everything that is not declared clean: gloss wiped in
+// strokes, each object its own way, colour that drifts, edges rubbed dull and
+// a shade darker, a little dust and lint on what faces up, and no two objects
+// quite alike. Roughness changes in proportion, so that the sun does not turn
+// faint smudges into camouflage.
 mod everyday k=1
-  use = fbm(p*.42+id*40,5)
+  a = 6.3*id
+  drift = fbm(p*.11+id*40,3)
+  q = (p.x*cos(a)+p.z*sin(a),p.y,p.z*cos(a)-p.x*sin(a))+2.5*drift
+  use = .7*drift+.5*fbm((q.x*.10,q.y*.9,q.z*.9)+id*40,4)
   rub = k*smooth(.8,5,abs(curve)+2.2*use)
   lint = smooth(.25,.8,spots(p*4+id*40,3,.8))*smooth(.05,.4,use)
-  dust = k*clamp(up)^3*(.04+.06*use+.2*lint)
+  dust = k*clamp(up)^3*(.04+.05*use+.2*lint)
   color = color*(1+k*((.10,.075,.05)*use+(.06,0,-.06)*(id-.5))-.10*rub)
   color = mix(color,rgb(.36,.33,.29),dust)
   metal = metal*(1-dust)
-  rough = rough+k*use*(.04+.24*rough)+.4*dust+.10*rub*(1-rough)
-  coatrough = coatrough+k*use*(.05+.3*coatrough)+.4*dust+.10*rub
+  rough = rough*(1+.4*k*use)+.2*dust+.10*rub*(1-rough)
+  coatrough = coatrough*(1+.4*k*use)+.03*k*clamp(use)+.2*dust+.10*rub
 
 mod clean
 
@@ -724,9 +720,9 @@ mod wet k=.8
 
 // Settles on what faces up and in hollows, wiped off the edges.
 mod dusty k=.5
-  w = fbm(p*.35+id*20,5)
+  w = fbm(p*.2+id*20,5)
   grain = fbm(p*11,3)
-  m = clamp(1.7*k*(.10+.90*clamp(up))*(.8+.55*w+.35*grain)-.3*smooth(1,6,curve)+.2*smooth(-.2,-2,curve))
+  m = clamp(k*(.08+.92*clamp(up))*(.95+.15*w+.3*grain)-.3*smooth(1,6,curve)+.3*k*smooth(-.2,-2,curve))
   color = mix(color,rgb(.40,.355,.295)*(1+.2*grain),m)
   metal = metal*(1-m)
   clear = clear*(1-m)
@@ -735,15 +731,17 @@ mod dusty k=.5
   sheen = mix(sheen,.25,m)
 
 // Rubbed away where hands and corners meet it, and knocked here and there.
+// Metal is too hard to wear pale and takes only shallow dents.
 mod worn k=.5
+  soft = 1-metal
   w = fbm(p*.6+id*20,6)
   m = clamp(1.6*k*(smooth(.3,4,curve+1.6*w)+.3*smooth(.1,.7,w)))
   nick = 1.6*k*smooth(.15,.5,spots(p*1.4+id*20,4))*smooth(-.1,.5,w+.1*curve)
   pale = dot(color,(.3,.6,.1))*.6+.05
-  color = mix(color,color*.75+pale,m*(1-metal))*(1-.35*nick*(1-metal))
+  color = mix(color,color*.75+pale,m*soft)*(1-.35*nick*soft)
   coat = coat*(1-.8*m)
-  rough = mix(rough,.55,.6*m*(1-metal))+.12*metal*m
-  bump = bump+.003*m*fbm(p*6,3)-.03*nick
+  rough = mix(rough,.55,.6*m*soft)*(1+.3*m*metal)
+  bump = bump+.003*m*fbm(p*6,3)*(.3+.7*soft)-.03*nick*(.12+.88*soft)
 
 // Hairlines every way, a few of them deep.
 mod scratched k=.5
@@ -753,10 +751,14 @@ mod scratched k=.5
   coatrough = coatrough+.4*k*s
   bump = bump-.004*k*s
 
-// Something spilled and dried: darkest at the edge it dried from.
-mod stained k=.5 stain=rgb(.20,.09,.035)
-  e = fbm(p*.2+id*30,6)+.9*(k-.75)
-  m = .55*smooth(0,.12,e)*(.7+.6*fbm(p*.7+3,4))+.45*smooth(-.01,.02,e)-.45*smooth(.02,.09,e)
+// Spilled in drops and pools and dried: darkest at the edge.
+mod stained k=.5 stain=rgb(.215,.115,.05)
+  c = (p+.7*fbm(p*.35,5))*.14+id*30
+  one = cellid(c)
+  r = .12+.38*one
+  in = r-cells(c)
+  m = smooth(-.012,.012,in)*(.30+.25*fbm(p*.5,4)+.55*smooth(.07,0,in))*smooth(0,.06,crack(c))
+  m = m*step(1-1.1*k,cellid(c+50))
   color = mix(color,color*stain*3.4,m)
   rough = rough+.1*m
   coatrough = coatrough+.15*m
@@ -791,26 +793,30 @@ mod cracked k=.5
   bump = bump-.10*l-.015*fine-.02*k*smooth(.14,0,gap)
 
 mod oily k=.5
-  w = fbm(p*.4+id*20,5)
-  m = smooth(.25,.75,.5+.7*w+1.2*(k-.5))
+  w = fbm(p*.16+id*20,5)
+  m = smooth(0,1,.5+.8*w+1.2*(k-.5))
   color = color*(1-.25*m*(1-metal))
-  coatrough = mix(coatrough,.13+.12*fbm(p*(.6,2,.6),4),m)
+  coatrough = mix(coatrough,.15*(1+.5*fbm(p*(.3,1,.3),4)),m)
   coat = max(coat,.7*m)
 
-// Whole prints, one to a cell of about 2.6 cm, ridges half a millimetre apart.
+// Whole prints where a hand has been, ridges half a millimetre apart. Grease
+// scatters light every way, so it shows as a veil and hardly as a blur.
 mod fingerprints k=.5
-  c = uv/2.6+(id*7,id*13)
-  i = floor(c)
-  at = (fract(c)-.5)*2.6-(hash((i,5))-.5,hash((i,7))-.5)
+  row = floor(uv.y/2.1+id*13)
+  c = (uv.x/2.3+9*hash((row,id*97)),uv.y/2.1+id*13)
+  i = (floor(c.x),row)
+  at = (fract(c)-.5)*2.2-(hash((i,5))-.5,hash((i,7))-.5)
   turn = 6.3*hash((i,3))
   a = at.x*cos(turn)+at.y*sin(turn)
   b = (at.y*cos(turn)-at.x*sin(turn))*.72
-  print = smooth(1.05,.5,len(a,b)/.7+.5*fbm(p*1.6,3))*smooth(1.05-k,.95-k,hash((i,11)))
+  touched = clamp(k+1.4*fbm((i.x*.3,i.y*.3,id*50),2)-.1)
+  print = smooth(1,.75,len(a,b)/(.5+.22*hash((i,17)))+.25*fbm(p*1.6,3))*step(hash((i,11)),touched)
   ridges = smooth(.15,.35,abs(fract(len(a,b+.3)*21+1.2*fbm((a*1.3,b*1.3,turn),2))-.5))
-  grease = print*(.35+.65*ridges)
+  grease = print*(.3+.7*ridges)*(.55+.45*hash((i,13)))
   color = color*(1-.10*grease*(1-metal))
-  rough = rough+.16*grease
-  coatrough = coatrough+.16*grease
+  haze = haze+.4*grease
+  rough = rough+.08*grease
+  coatrough = coatrough+.22*grease
 
 mod mossy k=.5
   w = fbm(p*.35+id*20,6)
@@ -830,7 +836,8 @@ mod snowy k=.5
   coat = coat*(1-m)
   clear = clear*(1-m)
   rough = mix(rough,.5,m)
-  bump = mix(bump,.05*fbm(p*2,5),m)+.12*m
+  bump = mix(bump,.05*fbm(p*2,5),m)
+  displace = displace+k*m*(1.1+.8*fbm(p*.4,3))
 
 // Eats in from patches and edges, with a brown bloom running ahead of it.
 mod rusty k=.5
