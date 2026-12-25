@@ -209,16 +209,16 @@ impl Film {
         self.volume[r] += volume;
     }
 
-    /// The surface that something falling along the vertical through `(x, z)`
-    /// meets first, out to `r`: vertices that face up and hang together, unlike
-    /// a cake and the plate below its rim. How deep they are covered must not
-    /// count: one that stood out would catch everything from then on.
-    fn under(&self, x: f32, z: f32, r: f32) -> Vec<u32> {
+    /// The surface that something falling straight down from `from` meets first,
+    /// out to `r` around: vertices that face up and hang together, unlike a cake
+    /// and the plate below its rim. How deep they are covered must not count:
+    /// one that stood out would catch everything from then on.
+    fn under(&self, from: V3, r: f32) -> Vec<u32> {
         let g = &*self.ground;
-        let mut near = g.around(x, z, r);
+        let mut near = g.around(from.x, from.z, r);
         near.retain(|&i| g.n[i as usize].y > 0.1);
-        let far = |i: u32| (g.p[i as usize].x - x).hypot(g.p[i as usize].z - z);
-        let middle = (0..near.len()).filter(|&k| far(near[k]) < 1.7 * g.dx);
+        let far = |i: u32| (g.p[i as usize].x - from.x).hypot(g.p[i as usize].z - from.z);
+        let middle = (0..near.len()).filter(|&k| far(near[k]) < 1.7 * g.dx && self.top(near[k]) < from.y);
         let Some(first) = middle.max_by(|&a, &b| self.top(near[a]).total_cmp(&self.top(near[b]))) else { return vec![] };
         let mut seen = vec![false; near.len()];
         seen[first] = true;
@@ -243,50 +243,104 @@ impl Film {
         self.ground.p[i].y + self.ground.n[i].y * self.depth(vertex)
     }
 
-    /// Height at which something falling along the vertical through `(x, z)`
-    /// meets liquid or ground.
-    pub fn level(&self, x: f32, z: f32) -> f32 {
+    /// Height at which something falling from `from` meets liquid or ground, if
+    /// there is any below.
+    pub fn level(&self, from: V3) -> Option<f32> {
         let r = 1.7 * self.ground.dx;
         let (mut sum, mut all) = (0.0, 0.0);
-        for i in self.under(x, z, r) {
+        for i in self.under(from, r) {
             let p = self.ground.p[i as usize];
-            let w = (1.0 - ((p.x - x).powi(2) + (p.z - z).powi(2)) / (r * r)).max(1e-3).powi(2);
+            let w = (1.0 - ((p.x - from.x).powi(2) + (p.z - from.z).powi(2)) / (r * r)).max(1e-3).powi(2);
             sum += w * self.top(i);
             all += w;
         }
-        if all > 0.0 { sum / all } else { self.ground.room.lo.y }
+        (all > 0.0).then(|| sum / all)
     }
 
-    /// Take in `volume` arriving from above at `at` in a spot of radius `r`.
-    pub fn land(&mut self, at: V3, r: f32, volume: f32) {
-        for (i, share) in self.spot(at, r) {
+    /// Take in `volume` falling from `from` in a spot of radius `r`.
+    pub fn land(&mut self, from: V3, r: f32, volume: f32) {
+        for (i, share) in self.spot(from, r) {
             self.add(i, volume * share);
         }
     }
 
-    /// Press down on the liquid around `at` with `force`, for as long as the
+    /// Press down on the liquid under `from` with `force`, for as long as the
     /// next flow lasts.
-    pub fn press(&mut self, at: V3, r: f32, force: f32) {
-        for (i, share) in self.spot(at, r) {
+    pub fn press(&mut self, from: V3, r: f32, force: f32) {
+        for (i, share) in self.spot(from, r) {
             if self.rank[i as usize] != DRY {
                 self.load.push((self.rank[i as usize], force * share / self.ground.area[i as usize]));
             }
         }
     }
 
-    /// Vertices under a round spot, with shares that add up to 1.
-    fn spot(&self, at: V3, r: f32) -> Vec<(u32, f32)> {
+    /// Vertices in a round spot under `from`, with shares that add up to 1.
+    fn spot(&self, from: V3, r: f32) -> Vec<(u32, f32)> {
         let g = &*self.ground;
         let r = r.max(1.2 * g.dx);
         let weight = |i: u32| {
             let p = g.p[i as usize];
-            let far = ((p.x - at.x).powi(2) + (p.z - at.z).powi(2)) / (r * r);
+            let far = ((p.x - from.x).powi(2) + (p.z - from.z).powi(2)) / (r * r);
             (-far).exp() * g.area[i as usize] * g.n[i as usize].y
         };
-        let mut spot: Vec<(u32, f32)> = self.under(at.x, at.z, 2.2 * r).into_iter().map(|i| (i, weight(i))).collect();
+        let mut spot: Vec<(u32, f32)> = self.under(from, 2.2 * r).into_iter().map(|i| (i, weight(i))).collect();
         let all: f32 = spot.iter().map(|s| s.1).sum();
         spot.iter_mut().for_each(|s| s.1 /= all);
         spot
+    }
+
+    /// Vertices under a ledge where liquid hangs at least `deep`, and lower
+    /// than anywhere as close by. Where the ground is steeper than 45 degrees
+    /// it runs on along that rather than let go.
+    pub fn hanging(&self, deep: f32) -> Vec<u32> {
+        let g = &*self.ground;
+        let below = |i: u32| self.free(i) > 0.0 && g.broad(i).0.y < -0.7;
+        let lowest = |i: u32| {
+            let own = (self.top(i), i);
+            g.near(g.p[i as usize], deep).into_iter().filter(|&j| below(j)).all(|j| own <= (self.top(j), j))
+        };
+        self.reached.iter().copied().filter(|&i| below(i) && self.depth(i) >= deep && lowest(i)).collect()
+    }
+
+    /// Whether the liquid on a vertex has a surface of its own: 0 where there
+    /// is none, or where it fills a gap.
+    fn free(&self, vertex: u32) -> f32 {
+        match self.rank[vertex as usize] {
+            DRY => 0.0,
+            r => open(self.depth(vertex), self.space[r as usize]),
+        }
+    }
+
+    /// Liquid that lies deeper than `rest` over the vertices `site` with a
+    /// surface of its own, each counted for its part: rank and volume.
+    fn above<'a>(&'a self, site: &'a [(u32, f32)], rest: f32) -> impl Iterator<Item = (usize, f32)> + 'a {
+        let wet = site.iter().map(|&(i, part)| (i, part * self.free(i))).filter(|s| s.1 > 0.0);
+        wet.map(move |(i, part)| {
+            let (r, area) = (self.rank[i as usize] as usize, self.ground.area[i as usize]);
+            let curve = self.bend[r].at(self.volume[r] / area);
+            (r, (self.volume[r] - area * holds(rest, curve)).max(0.0) * part)
+        })
+    }
+
+    /// How much that is, and where its middle is.
+    pub fn excess(&self, site: &[(u32, f32)], rest: f32) -> (f32, V3) {
+        let at = |r: usize| self.ground.p[self.reached[r] as usize];
+        let (all, sum) = self.above(site, rest).fold((0.0, V3::ZERO), |(all, sum), (r, v)| (all + v, sum + at(r) * v));
+        (all, sum / all.max(1e-12))
+    }
+
+    /// Take away the given share of it, and say how much that was.
+    pub fn drain(&mut self, site: &[(u32, f32)], rest: f32, share: f32) -> f32 {
+        let all: Vec<(usize, f32)> = self.above(site, rest).map(|(r, v)| (r, v * share)).collect();
+        all.iter().for_each(|&(r, v)| self.volume[r] -= v);
+        all.iter().map(|a| a.1).sum()
+    }
+
+    /// Lower the pressure over `site` by up to `pressure`, for as long as the
+    /// next flow lasts.
+    pub fn suck(&mut self, site: &[(u32, f32)], pressure: f32) {
+        let wet = site.iter().filter(|s| self.rank[s.0 as usize] != DRY);
+        self.load.extend(wet.map(|&(i, part)| (self.rank[i as usize], -pressure * part)));
     }
 
     fn wet(&mut self, vertex: u32) -> usize {
@@ -340,9 +394,7 @@ impl Film {
     fn advance(&mut self, dt: f32) {
         let g = self.ground.clone();
         if self.net.len() != self.reached.len() {
-            let Liquid { density, tension, .. } = self.liquid;
-            let stout = STOUT * (tension / (density * GRAVITY)).sqrt();
-            self.net = Net::new(&g, &self.reached, &self.rank, &self.grip, stout);
+            self.net = Net::new(&g, &self.reached, &self.rank, &self.grip, STOUT * self.liquid.capillary());
         }
         let net = std::mem::take(&mut self.net);
         let n = net.len();
@@ -350,7 +402,7 @@ impl Film {
         let whole: Vec<f32> = (0..n).map(|r| self.bend[r].depth(thick[r])).collect();
         let depth: Vec<f32> = whole.iter().zip(&self.space).map(|(h, s)| h.min(*s)).collect();
         // Where a gap is full there is no surface to bend.
-        let open: Vec<f32> = whole.iter().zip(&self.space).map(|(h, s)| (6.0 - 6.0 * h / s).clamp(0.0, 1.0)).collect();
+        let open: Vec<f32> = whole.iter().zip(&self.space).map(|(&h, &s)| open(h, s)).collect();
         let ground = |r: usize| self.reached[r] as usize;
         let top: Vec<V3> = (0..n).map(|r| g.p[ground(r)] + g.n[ground(r)] * depth[r]).collect();
         // How the free surface bends, from the way it leans to each side.
@@ -458,6 +510,16 @@ fn spread(net: &Net, depth: &[f32], pressure: &[f32], push: &mut [f32]) {
     }
 }
 
+/// How far from full a gap is that has `space` up to its middle, from 0 to 1.
+fn open(depth: f32, space: f32) -> f32 {
+    (6.0 - 6.0 * depth / space).clamp(0.0, 1.0)
+}
+
+/// Liquid per area that lies so deep on ground that bends by `curve`.
+fn holds(depth: f32, curve: f32) -> f32 {
+    depth * (1.0 + 0.5 * curve * depth).max(0.5)
+}
+
 /// Depth of so much liquid per area on ground that bends by `curve`.
 fn rises(volume: f32, curve: f32) -> f32 {
     2.0 * volume / (1.0 + (1.0 + 2.0 * curve * volume).max(0.0).sqrt())
@@ -542,7 +604,7 @@ mod tests {
         let ground = Arc::new(Ground::new(&[(&floor, Xf::ID)], room, 0.2, 0.25, 0.9, |_| 0.9));
         let mut film = Film::new(ground, Liquid::kitchen(0.001));
         for _ in 0..90 {
-            film.land(v3(0.0, 1.0, 0.0), 0.4, 20.0 / 60.0);
+            film.land(v3(0.0, 9.0, 0.0), 0.4, 20.0 / 60.0);
             film.flow(1.0 / 60.0);
         }
         // Where it is still poured it lies deeper, or it would not run.
@@ -568,7 +630,7 @@ mod tests {
         let mut film = Film::new(g.clone(), Liquid::kitchen(3.0));
         for k in 0..150 {
             if k < 60 {
-                film.land(v3(0.0, 1.5, 0.0), 0.4, 15.0 / 60.0);
+                film.land(v3(0.0, 9.0, 0.0), 0.4, 15.0 / 60.0);
             }
             film.flow(1.0 / 60.0);
         }
@@ -620,7 +682,7 @@ mod tests {
         assert!(ground.space(open).is_infinite() && ground.curve(open).abs() < 0.3, "{}", ground.curve(open));
         let mut film = Film::new(ground.clone(), Liquid::kitchen(3.0));
         for _ in 0..120 {
-            film.land(v3(0.0, 1.0, 0.0), 0.2, 0.1);
+            film.land(v3(0.0, 9.0, 0.0), 0.2, 0.1);
             film.flow(1.0 / 60.0);
         }
         assert!((film.total() - 12.0).abs() < 1e-3);
@@ -638,7 +700,7 @@ mod tests {
         let ground = Arc::new(Ground::new(&[(&disc, Xf::ID)], room, 0.1, 0.25, 0.9, |_| 0.9));
         let mut film = Film::new(ground.clone(), Liquid::kitchen(2.0));
         for _ in 0..300 {
-            film.land(v3(0.3, 5.0, 0.2), 0.3, 0.15);
+            film.land(v3(0.3, 9.0, 0.2), 0.3, 0.15);
             film.flow(1.0 / 60.0);
         }
         // How far down it has come all around, 4 mm apart, and how thick it is.

@@ -29,6 +29,12 @@ impl Liquid {
         (3.0 * self.viscosity * flux / (self.density * GRAVITY)).cbrt()
     }
 
+    /// Capillary length: tension rules over what is smaller, weight over what
+    /// is larger.
+    pub fn capillary(&self) -> f32 {
+        (self.tension / (self.density * GRAVITY)).sqrt()
+    }
+
     /// The same as numbers.
     pub fn numbers(&self) -> [f32; 5] {
         [self.density, self.viscosity, self.tension, self.grip, self.foam]

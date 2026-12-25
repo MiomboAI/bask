@@ -44,6 +44,8 @@ pub struct Feed {
 
 /// Thinner than this, the thread snaps off where it hangs.
 const THIN: f32 = 0.006;
+/// Beads leave with at least this between them, in cm.
+const FINE: f32 = 0.01;
 
 pub struct Thread {
     liquid: Liquid,
@@ -88,15 +90,19 @@ impl Thread {
     }
 
     fn take(&mut self, f: Feed) {
-        match self.beads.back_mut() {
-            Some(b) => b.volume = f.volume,
+        let n = self.beads.len();
+        if n == 0 {
             // It starts as a drop that hangs until it is heavy enough.
-            None => {
-                self.head += f.volume;
-                if self.head < self.drop {
-                    return;
-                }
+            self.head += f.volume;
+            if self.head < self.drop {
+                return;
             }
+        } else if n > 1 && self.beads[n - 1].p.y - self.beads[n - 2].p.y < FINE {
+            // One bead per step would be too many for a slow one.
+            self.beads.pop_back();
+            self.beads[n - 2].volume += f.volume;
+        } else {
+            self.beads[n - 1].volume = f.volume;
         }
         self.beads.push_back(Bead { p: f.at, v: f.v, volume: 0.0, born: self.time, flat: (self.lip(), 0.0) });
     }

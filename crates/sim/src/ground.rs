@@ -190,13 +190,18 @@ impl Ground {
         let known = self.field.far + self.ball;
         let axis = if bends * known < -1.0 { -1.0 / bends } else { f32::INFINITY };
         let (p, n) = (self.p[vertex as usize], self.n[vertex as usize]);
-        let mut up = 0.5 * self.dx;
+        let above = |up: f32| self.field.sample(p + n * up).0;
+        // The ball that closed the ground touches it here, so there is room up
+        // to its middle. Height missing there is the lattice's fault, which
+        // cuts sharp corners.
+        let short = above(self.ball).min(0.0);
+        let mut up = self.ball;
         while up < axis {
-            let above = self.field.sample(p + n * up).0;
+            let above = above(up);
             if above >= self.field.far {
                 return axis;
             }
-            if above + self.ball < 0.9 * up - 0.2 * self.dx {
+            if above - short + self.ball < 0.9 * up - 0.2 * self.dx {
                 return up;
             }
             up += 0.5 * self.dx;
@@ -285,5 +290,14 @@ mod tests {
             g.links(i).iter().map(|l| l.w * (f(l.to as usize) - f(i))).sum::<f32>() / g.area[i]
         }).sum::<f32>() / top.len() as f32;
         assert!((mean - 2.0).abs() < 0.05, "{mean}");
+    }
+
+    #[test]
+    fn nothing_is_in_the_way_around_a_thin_bar() {
+        let bar = shapes::rounded_box(v3(3.0, 0.16, 0.8), 0.07, 3);
+        let room = Aabb::new(v3(-3.0, -1.5, -2.0), v3(3.0, 1.5, 2.0));
+        let g = Ground::new(&[(&bar, Xf::ID)], room, 0.1, 0.6, 1.5, |_| 1.5);
+        let least = (0..g.len()).map(|i| g.space(i as u32)).fold(f32::INFINITY, f32::min);
+        assert_eq!(least, f32::INFINITY);
     }
 }

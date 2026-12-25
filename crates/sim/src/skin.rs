@@ -2,7 +2,7 @@
 //!
 //! The film is given as depths on the vertices of the ground. Its surface is
 //! the zero level of a field on the ground's own lattice (`shell`), which also
-//! welds the foot of the thread on. Where the ground is dry the depth goes on
+//! welds the ends of the threads on. Where the ground is dry the depth goes on
 //! below zero, so the liquid ends by diving into the solid, with a clean line
 //! where the two surfaces cross.
 
@@ -13,7 +13,7 @@ use crate::film::Film;
 use crate::grid::{Grid, BLOCK, CELLS, NODES};
 use crate::ground::Ground;
 use crate::nets;
-use crate::fall::Foot;
+use crate::fall::{Fell, Foot};
 use crate::pour::{Pour, State};
 use crate::shell::{self, Top};
 use crate::strand::{self, Knot};
@@ -34,9 +34,24 @@ pub struct Moment {
     depth: Vec<f32>,
     /// The liquid's surface, wherever it is not hidden for sure.
     tops: Vec<Top>,
-    thread: Vec<Knot>,
-    /// Lower end of the thread, as wide as what it lays down.
-    heel: Vec<Knot>,
+    lines: Vec<Line>,
+}
+
+/// A thread by its number, and its ends where they join the body.
+struct Line {
+    id: u32,
+    knots: Vec<Knot>,
+    /// Lower end, as wide as what it lays down.
+    heel: Option<End>,
+    /// Upper end, if it hangs from the film.
+    neck: Option<End>,
+}
+
+/// A part of a thread that belongs to the body as well, never empty.
+struct End {
+    knots: Vec<Knot>,
+    /// How large the fillet is that joins it.
+    soft: f32,
 }
 
 const NONE: u32 = u32::MAX;
@@ -68,31 +83,33 @@ impl Skin {
                 depth[i as usize] += share * (d - sunk);
             }
         }
-        let foot = match (a.stream.foot, b.stream.foot) {
-            (Some(a), Some(b)) => {
-                let coil = a.coil.mix(&b.coil, f);
-                let axis = (a.at - a.coil.touch()).mix(b.at - b.coil.touch(), f);
-                Some(Foot { at: axis + coil.touch(), r: a.r + (b.r - a.r) * f, coil })
-            }
-            (a, b) => if f < 0.5 { a } else { b },
-        };
-        let mut thread = strand::between(&a.stream.strand, &b.stream.strand, f);
-        let heel = foot.map_or(vec![], |f| settle(&mut thread, &f));
+        let mut ids: Vec<u32> = a.threads.iter().chain(&b.threads).map(|t| t.0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let lines = ids.into_iter().map(|id| {
+            let of = |s: &State| s.threads.iter().find(|t| t.0 == id).map(|t| t.1.clone()).unwrap_or_default();
+            line(id, &of(a), &of(b), f)
+        }).collect();
         let tops = shell::tops(g, &mut depth, &shown);
-        Moment { depth, tops, thread, heel }
+        Moment { depth, tops, lines }
     }
 
-    /// The liquid between two moments: the body with the thread's foot, and
-    /// the thread. They overlap, so they have to be drawn as two things of
+    /// The liquid between two moments: the body with the ends of the threads,
+    /// and the threads. They overlap, so they have to be drawn as two things of
     /// the same material.
     pub fn draw(&self, open: &Moment, close: &Moment) -> [Mesh; 2] {
         let mut body = Mesh::default();
         if !open.tops.is_empty() {
             let which = self.touched(&[open, close]);
             let (now, then) = (self.field(open, &which), self.field(close, &which));
-            body = finish(&now, &then, |p| carried(p, &open.heel, &close.heel));
+            body = finish(&now, &then, |p| carried(p, open, close));
         }
-        [body, strand::tube(&open.thread, &close.thread)]
+        let mut threads = Mesh::default();
+        for a in &open.lines {
+            let b = close.lines.iter().find(|b| b.id == a.id).map_or(&[][..], |b| &b.knots);
+            threads.append(&strand::tube(&a.knots, b));
+        }
+        [body, threads]
     }
 
     /// Lattice blocks the surface may pass through at any of the moments.
@@ -116,7 +133,7 @@ impl Skin {
         };
         for m in moments {
             m.tops.iter().for_each(|t| mark(t.p, 3.0 * g.dx));
-            m.heel.iter().for_each(|k| mark(k.p, 3.0 * g.dx + k.r));
+            m.ends().flat_map(|e| &e.knots).for_each(|k| mark(k.p, 3.0 * g.dx + k.r));
         }
         (0..on.len()).filter(|&b| on[b]).collect()
     }
@@ -144,9 +161,7 @@ impl Skin {
             }
             let sides = |s: usize| if vertex(s) == NONE { V3::ZERO } else { g.broad(vertex(s)).0 };
             shell::blend(d, corner[b], base.h, reach[b].iter().map(|&t| &m.tops[t as usize]), sides);
-            if !m.heel.is_empty() {
-                weld(d, corner[b], base.h, &m.heel);
-            }
+            m.ends().for_each(|e| weld(d, corner[b], base.h, e));
         });
         out
     }
@@ -168,19 +183,52 @@ fn nearest(g: &Ground, b: usize) -> Vec<u32> {
     (0..BLOCK).map(one).collect()
 }
 
-/// Join the lower end of the thread to the body with a fillet.
-fn weld(d: &mut [f32; BLOCK], corner: V3, h: f32, heel: &[Knot]) {
-    let stout = heel[0].r;
-    let k = 0.9 * stout;
+impl Moment {
+    /// Ends of threads that join the body.
+    fn ends(&self) -> impl Iterator<Item = &End> {
+        self.lines.iter().flat_map(|l| [&l.heel, &l.neck]).flatten()
+    }
+}
+
+/// The thread `id` a share `f` of the way between two ticks.
+fn line(id: u32, a: &Fell, b: &Fell, f: f32) -> Line {
+    let foot = match (a.foot, b.foot) {
+        (Some(a), Some(b)) => {
+            let coil = a.coil.mix(&b.coil, f);
+            let axis = (a.at - a.coil.touch()).mix(b.at - b.coil.touch(), f);
+            Some(Foot { at: axis + coil.touch(), r: a.r + (b.r - a.r) * f, coil })
+        }
+        (a, b) => if f < 0.5 { a } else { b },
+    };
+    let mut knots = strand::between(&a.strand, &b.strand, f);
+    let heel = foot.and_then(|f| settle(&mut knots, &f));
+    let deep = a.root.zip(b.root).map(|(a, b)| a + (b - a) * f).or(b.root);
+    let neck = deep.and_then(|deep| neck(&knots, deep));
+    Line { id, knots, heel, neck }
+}
+
+/// The upper end of a thread that comes out of a drop `deep` below: as far down
+/// as the fillet reaches, then slipping inside the thread.
+fn neck(thread: &[Knot], deep: f32) -> Option<End> {
+    let down = |k: &Knot| thread[thread.len() - 1].p.y - k.p.y;
+    let soft = 2.0 * thread.iter().find(|k| down(k) < deep)?.r;
+    let long = deep + 1.3 * soft;
+    let low = thread.iter().filter(|k| down(k) < long);
+    Some(End { knots: low.map(|k| Knot { r: k.r * (0.98 - 0.23 * (down(k) / long).powi(8)), ..*k }).collect(), soft })
+}
+
+/// Join the end of a thread to the body.
+fn weld(d: &mut [f32; BLOCK], corner: V3, h: f32, end: &End) {
     let side = h * CELLS as f32;
     let middle = corner + V3::splat(0.5 * side);
-    let near = heel.iter().map(|k| (k.p - middle).len() - k.r).fold(f32::INFINITY, f32::min);
+    let (knots, k) = (&end.knots, end.soft);
+    let near = knots.iter().map(|k| (k.p - middle).len() - k.r).fold(f32::INFINITY, f32::min);
     if near > side * 0.87 + k {
         return;
     }
     for (s, d) in d.iter_mut().enumerate() {
         let x = corner + v3((s % NODES) as f32, (s / NODES % NODES) as f32, (s / NODES / NODES) as f32) * h;
-        let rope = heel.windows(2).map(|w| {
+        let rope = knots.windows(2).map(|w| {
             let (a, along) = (w[0].p, w[1].p - w[0].p);
             let f = ((x - a).dot(along) / along.len2().max(1e-12)).clamp(0.0, 1.0);
             (x - a - along * f).len() - (w[0].r + (w[1].r - w[0].r) * f)
@@ -193,7 +241,7 @@ fn weld(d: &mut [f32; BLOCK], corner: V3, h: f32, heel: &[Knot]) {
 
 /// Bend the thread to where it touches down, and return its lower end: as
 /// stout there as what it lays, slipping inside the thread further up.
-fn settle(thread: &mut [Knot], f: &Foot) -> Vec<Knot> {
+fn settle(thread: &mut [Knot], f: &Foot) -> Option<End> {
     for k in thread.iter_mut() {
         k.p += f.coil.lean(k.p.y - f.at.y);
     }
@@ -205,18 +253,26 @@ fn settle(thread: &mut [Knot], f: &Foot) -> Vec<Knot> {
     }).collect();
     // Knots crowd at the foot; a dozen describe it.
     let step = (low.len() / 12).max(1);
-    low.into_iter().step_by(step).collect()
+    let knots: Vec<Knot> = low.into_iter().step_by(step).collect();
+    let soft = 0.9 * knots.first()?.r;
+    Some(End { knots, soft })
 }
 
-/// Way the heel takes what is near it along, from one moment to the next.
-fn carried(p: V3, open: &[Knot], close: &[Knot]) -> V3 {
-    let (Some(a), Some(b)) = (open.first(), close.first()) else { return V3::ZERO };
-    let near = open.iter().map(|k| (p - k.p).len() - k.r).fold(f32::INFINITY, f32::min);
-    let share = (1.0 - near / a.r).clamp(0.0, 1.0);
-    // Higher up the thread leans less and moves less.
-    let up = ((p.y - a.p.y) / (3.0 * a.r)).clamp(0.0, 1.0);
-    let top = open.last().zip(close.last()).map_or(V3::ZERO, |(a, b)| b.p - a.p);
-    (b.p - a.p).mix(top, up) * share
+/// Way the heels take what is near them along, from one moment to the next.
+fn carried(p: V3, open: &Moment, close: &Moment) -> V3 {
+    let pairs = open.lines.iter().filter_map(|a| {
+        let b = close.lines.iter().find(|b| b.id == a.id)?;
+        Some((&a.heel.as_ref()?.knots, &b.heel.as_ref()?.knots))
+    });
+    pairs.fold(V3::ZERO, |sum, (open, close)| {
+        let (a, b) = (open[0], close[0]);
+        let near = open.iter().map(|k| (p - k.p).len() - k.r).fold(f32::INFINITY, f32::min);
+        let share = (1.0 - near / a.r).clamp(0.0, 1.0);
+        // Higher up the thread leans less and moves less.
+        let up = ((p.y - a.p.y) / (3.0 * a.r)).clamp(0.0, 1.0);
+        let top = close[close.len() - 1].p - open[open.len() - 1].p;
+        sum + (b.p - a.p).mix(top, up) * share
+    })
 }
 
 /// Mesh of the zero level of `now`, moving to that of `then`; `ahead` is a

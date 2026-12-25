@@ -7,7 +7,7 @@ use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use crate::material::{Mat, MatRef};
 use em_base::{hash, v3, Aabb, Xf, V3};
-use em_geo::{shapes, Mesh, Shape};
+use em_geo::{shapes, Hit, Mesh, Placed, Ray, Shape, World};
 use em_sim::liquid::Liquid;
 use em_sim::ground::Ground;
 use em_sim::pour::Pour;
@@ -122,7 +122,8 @@ impl Poured {
     pub fn new(o: &Order, jug: &Jug, path: Vec<V3>, obstacles: &[Obstacle], end: f32, done: &mut Pours) -> Poured {
         let begin = jug.after.min(0.0);
         let spout = jug.spout(&path, begin, end);
-        let room = room(&spout.path, &jug.base.transformed(&o.xf), spout.rate * (spout.until - spout.from));
+        let base = jug.base.transformed(&o.xf);
+        let room = room(&spout.path, &base, clearance(&base, obstacles), spout.rate * (spout.until - spout.from));
         let near = obstacles.iter().map(|o| (o.shape.clone(), o.path[0]));
         let near: Vec<(Arc<Shape>, Xf)> = near.filter(|(s, x)| s.bounds().transformed(x).meets(&room)).collect();
         let mut key = 7;
@@ -191,12 +192,30 @@ fn cell(l: &Liquid) -> f32 {
     0.1 * (2.0 / l.viscosity).powf(0.25).clamp(1.0, 2.0)
 }
 
-/// Where `volume` leaving from `path` can get to on `base`.
-fn room(path: &[V3], base: &Aabb, volume: f32) -> Aabb {
+/// How far down it is from `base` to what lies below it. The ground at height
+/// 0 is always there.
+fn clearance(base: &Aabb, obstacles: &[Obstacle]) -> f32 {
+    let world = World::new(obstacles.iter().map(|o| Placed::new(o.shape.clone(), o.path[0], o.path[0])).collect());
+    const N: usize = 5;
+    let down = |k: usize| {
+        let at = |i: usize, lo: f32, hi: f32| lo + (hi - lo) * (i as f32 + 0.5) / N as f32;
+        let o = v3(at(k % N, base.lo.x, base.hi.x), base.lo.y - 0.01, at(k / N, base.lo.z, base.hi.z));
+        let hit = world.hit(Ray { o, d: -V3::Y, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+        if hit.item == Hit::NONE { f32::INFINITY } else { hit.t }
+    };
+    (0..N * N).map(down).fold(base.lo.y.max(0.0), f32::min)
+}
+
+/// Where `volume` leaving from `path` can get to on `base`, and on what lies
+/// `clear` below that if it is held in the air.
+fn room(path: &[V3], base: &Aabb, clear: f32, volume: f32) -> Aabb {
+    /// A smaller gap means that it stands there. Drops are followed so far.
+    const STANDS: f32 = 0.5;
+    const FALLS: f32 = 40.0;
     let mut b = Aabb::EMPTY;
     path.iter().for_each(|&p| b.grow(p));
     let wide = 1.3 * (volume / (0.25 * std::f32::consts::PI)).sqrt() + 3.0;
-    let low = (base.lo.y - 2.0).max(base.hi.y - 15.0);
+    let low = if clear < STANDS { (base.lo.y - 2.0).max(base.hi.y - 15.0) } else { base.lo.y - (clear + 4.0).min(FALLS) };
     let high = (base.hi.y + 6.0).min(b.lo.y - 0.5).max(base.hi.y + 0.5);
     Aabb::new(v3(b.lo.x - wide, low, b.lo.z - wide), v3(b.hi.x + wide, high, b.hi.z + wide))
 }

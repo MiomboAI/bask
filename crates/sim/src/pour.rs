@@ -1,7 +1,9 @@
-//! Liquid poured from a spout: a thread that falls, and the film it feeds.
+//! Liquid poured from a spout: a thread that falls, the film it feeds, and
+//! what drips off that.
 
 use crate::bake::{Process, RATE};
 use crate::bubbles::Bubble;
+use crate::drips::Drips;
 use crate::fall::{Fall, Fell};
 use crate::film::Film;
 use crate::ground::Ground;
@@ -18,27 +20,32 @@ pub struct Pour {
     pub film: Film,
     spout: Spout,
     stream: Fall,
+    drips: Drips,
     specks: Specks,
 }
+
+pub const STREAM: u32 = 0;
 
 /// A pour at the end of a tick.
 pub struct State {
     /// Depth of liquid on each vertex of `Film::reached`, as far as it had
     /// come by then.
     pub depth: Vec<f32>,
-    pub stream: Fell,
+    /// Threads by number. That from the spout is `STREAM`, all others hang
+    /// from the film.
+    pub threads: Vec<(u32, Fell)>,
     pub bubbles: Vec<Bubble>,
 }
 
 impl Pour {
     pub fn new(ground: Arc<Ground>, liquid: Liquid, spout: Spout) -> Pour {
         let stream = Fall::new(spout.thread(liquid));
-        Pour { film: Film::new(ground, liquid), spout, stream, specks: Specks::new() }
+        Pour { film: Film::new(ground, liquid), spout, stream, drips: Drips::default(), specks: Specks::new() }
     }
 
     /// Liquid in the air and on the ground.
     pub fn total(&self) -> f32 {
-        self.film.total() + self.stream.thread.total()
+        self.film.total() + self.stream.thread.total() + self.drips.total()
     }
 }
 
@@ -48,15 +55,18 @@ impl Process for Pour {
     fn state(&self) -> State {
         let depth = self.film.reached.iter().map(|&i| self.film.depth(i)).collect();
         let bubbles = self.specks.bubbles(&self.stream.thread, self.stream.foot.as_ref());
-        State { depth, stream: self.stream.state(), bubbles }
+        let threads = [(STREAM, self.stream.state())].into_iter().chain(self.drips.state()).collect();
+        State { depth, threads, bubbles }
     }
 
     fn tick(&mut self) {
         self.stream.foot = None;
+        self.drips.gather(1.0 / RATE, &mut self.film);
         let dt = 1.0 / (RATE * STEPS as f32);
         for _ in 0..STEPS {
             let feed = self.spout.leaves(self.stream.thread.time + dt, dt);
             let landed = self.stream.advance(dt, feed, &mut self.film);
+            self.drips.advance(dt, &mut self.film);
             self.film.flow(dt);
             self.specks.step(dt, &self.stream.thread, &self.film, landed.zip(self.stream.foot.as_ref()));
         }
