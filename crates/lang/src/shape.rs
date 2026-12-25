@@ -1,5 +1,5 @@
 //! From a primitive's mesh to a finished shape: fields over the surface,
-//! bending, relief, and the cache that keeps every shape built only once.
+//! bending, relief, and the cache that keeps shapes from being built twice.
 
 use crate::ast::{Expr, Span};
 use crate::build::Builder;
@@ -9,11 +9,70 @@ use crate::value::S;
 use em_base::{hash, v3, V3};
 use em_field::{at_point, Graph, Input, Program, N};
 use em_geo::{Mesh, Shape, Sites};
+use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 /// Most expressions one body may be the intersection of.
 pub const MOST: usize = 6;
+
+/// Every shape that was built, by what it was made from.
+#[derive(Default)]
+pub struct Shapes {
+    kept: HashMap<u64, Arc<Shape>>,
+    /// There is no end to those that depend on the clock: only the shapes of
+    /// this instant and of the one before are kept.
+    passing: [HashMap<u64, Arc<Shape>>; 2],
+    /// When the shot began, and what each object that changes with the clock
+    /// looked like then. Most only move their corners about.
+    began: Option<f32>,
+    first: HashMap<u64, Arc<Shape>>,
+    opening: bool,
+}
+
+impl Shapes {
+    pub fn new_shot(&mut self) {
+        *self = Shapes { kept: std::mem::take(&mut self.kept), ..Shapes::default() };
+    }
+
+    /// Now everything is built as it is at time `t`.
+    pub fn new_instant(&mut self, t: f32) {
+        self.opening = *self.began.get_or_insert(t) == t;
+        self.passing.swap(0, 1);
+        self.passing[0].clear();
+    }
+
+    fn get(&mut self, key: u64) -> Option<Arc<Shape>> {
+        if let Some(s) = self.kept.get(&key).or_else(|| self.passing[0].get(&key)) {
+            return Some(s.clone());
+        }
+        // Still the same as an instant ago.
+        let s = self.passing[1].remove(&key)?;
+        self.passing[0].insert(key, s.clone());
+        Some(s)
+    }
+
+    fn keep(&mut self, key: u64, mesh: Mesh) -> Arc<Shape> {
+        let s = Arc::new(Shape::new(mesh));
+        self.kept.insert(key, s.clone());
+        s
+    }
+
+    /// Add what the object `id` looks like at this instant. It is always
+    /// built from its first shape, never from the last one, so that a frame
+    /// does not depend on which others were made before it.
+    fn pass(&mut self, key: u64, mesh: Mesh, id: u64) -> Arc<Shape> {
+        let s = Arc::new(match self.first.get(&id).filter(|f| f.mesh.is_built_like(&mesh)) {
+            Some(first) => first.moved(mesh),
+            None => Shape::new(mesh),
+        });
+        if self.opening {
+            self.first.entry(id).or_insert_with(|| s.clone());
+        }
+        self.passing[0].insert(key, s.clone());
+        s
+    }
+}
 
 impl Builder<'_> {
     /// Compile an expression over `p`; a list gives one output per component.
@@ -66,16 +125,15 @@ impl Builder<'_> {
     ) -> std::result::Result<Arc<Shape>, String> {
         let reliefs = || mats.iter().filter_map(|m| m.displace.as_ref());
         let key = reliefs().fold(key, |k, d| hash::combine64(k, d.key()));
-        if let Some(s) = self.cache.shapes.get(&key) {
-            return Ok(s.clone());
+        if let Some(s) = self.cache.shapes.get(key) {
+            return Ok(s);
         }
         let mut mesh = make()?;
         if reliefs().next().is_some() {
             mesh.displace(|s| relief(mats, s));
         }
-        let s = Arc::new(Shape::new(mesh));
-        self.cache.shapes.insert(key, s.clone());
-        Ok(s)
+        let (shapes, id) = (&mut self.cache.shapes, self.env.seed);
+        Ok(if self.env.timed { shapes.pass(key, mesh, id) } else { shapes.keep(key, mesh) })
     }
 }
 

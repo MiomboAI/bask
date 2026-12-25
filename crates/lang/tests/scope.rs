@@ -16,8 +16,11 @@ fn shots(src: &str, frame: usize) -> Vec<Scene> {
     (0..film.shots.len()).map(&mut one).collect()
 }
 
+/// Width of the first thing when the shutter opens.
 fn width(s: &Scene) -> f32 {
-    s.items[0].shape.bounds().transformed(&s.items[0].xf[0]).size().x
+    let i = &s.items[0];
+    let x = i.shape.mesh.p.iter().map(|p| i.xf[0].point(*p).x);
+    x.clone().fold(f32::NEG_INFINITY, f32::max) - x.fold(f32::INFINITY, f32::min)
 }
 
 #[test]

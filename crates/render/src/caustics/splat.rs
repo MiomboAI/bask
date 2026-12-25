@@ -2,16 +2,11 @@
 //! ones that cover a point.
 
 use super::follow::Landing;
+use crate::neighbours::{PEAK, REACH};
 use crate::patches::Patches;
 use em_base::{Aabb, Fx8, Ix8, Mx8, V3x8, V3};
 use std::array::from_fn;
 use std::f32::consts::PI;
-
-/// Squared radius of a patch in standard deviations. With it the kernel
-/// `3 / (pi c) (1 - e / c)^2` has unit variance along every axis.
-const REACH: f32 = 8.0;
-/// The kernel at its middle.
-const PEAK: f32 = 3.0 / (PI * REACH);
 
 /// Share of a patch on this side of a line that passes its middle at a
 /// distance of `z` radii.
@@ -51,7 +46,7 @@ impl Splat {
         let across = |v: V3| (v.dot(a), v.dot(b));
         let (mut xx, mut xy, mut yy) = (blur * blur, 0.0, blur * blur);
         let mut half = V3::splat(blur * blur);
-        for v in beam.dp {
+        for v in beam.near.dp {
             let (x, y) = across(v);
             xx += x * x;
             xy += x * y;
@@ -65,7 +60,7 @@ impl Splat {
         let half = half.map(|v| (v * REACH).sqrt());
         let thick = half.len() * 0.35 + 1e-3;
         let g = [a / l11, (b - a * (l21 / l11)) / l22];
-        let longer = g.map(|g| beam.dp.iter().zip(beam.longer).map(|(v, l)| g.dot(*v) * l).sum());
+        let longer = g.map(|g| beam.near.dp.iter().zip(beam.longer).map(|(v, l)| g.dot(*v) * l).sum());
         // Where neighbours would have to travel backwards there is no light:
         // all of it is on the other side of that line.
         let [u, v]: [f32; 2] = longer;

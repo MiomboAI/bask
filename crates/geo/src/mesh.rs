@@ -39,6 +39,11 @@ impl Mesh {
         self.tri.push([a, c, d]);
     }
 
+    /// The same corners joined in the same way as in `o`, wherever they are?
+    pub fn is_built_like(&self, o: &Mesh) -> bool {
+        self.p.len() == o.p.len() && self.tri == o.tri
+    }
+
     pub fn slot_of(&self, t: usize) -> u8 {
         self.slot.get(t).copied().unwrap_or(0)
     }

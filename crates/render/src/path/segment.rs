@@ -1,6 +1,7 @@
 //! What happens to a path between two surfaces: absorption and scattering in
 //! the medium it is in, haze, smoke, escape to the sky, arrival at a lamp.
 
+use super::cone::{Beside, SURE};
 use super::shadow::ShadowRay;
 use super::{work, Chain, Paths, Tracer, LANES, NOWHERE, WORTH};
 use crate::frame::{Part, PARTS};
@@ -89,8 +90,7 @@ impl Tracer<'_> {
                         p.depth[i] += t;
                     }
                     p.turn(i, o + d * t, media::hg_sample(m.g, d, rng.f(), rng.f()));
-                    p.pdf[i] = -1.0;
-                    p.chain[i] = Chain::Seen;
+                    (p.pdf[i], p.chain[i], p.beside[i]) = (-SURE, Chain::Seen, Beside::Unknown);
                     let q = p.beta[i].max_comp().min(1.0);
                     if rng.f() < q {
                         p.beta[i] = p.beta[i] / q;
@@ -293,5 +293,5 @@ impl Paths {
 /// Power-heuristic weights for light found by following sampled directions.
 fn mis(pdf: Fx8, light: Fx8) -> Fx8 {
     let (a, b) = (pdf.sq(), (light * WORTH).sq());
-    pdf.lt(Fx8::zero()).select(Fx8::one(), a / (a + b).max(Fx8::splat(1e-30)))
+    a / (a + b).max(Fx8::splat(1e-30))
 }

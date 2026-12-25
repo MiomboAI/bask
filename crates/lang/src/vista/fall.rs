@@ -159,12 +159,14 @@ impl Builder<'_> {
             None => None,
         };
         let speed = num("speed").unwrap_or(100.0);
+        // What is fast enough to leave a streak goes straight.
+        let free = if self.knows(&thing, STREAK) { 0.0 } else { 1.0 };
         let falling = Falling {
             thing,
             every,
             speed,
-            flutter: num("flutter").unwrap_or(0.09 * speed.abs()),
-            spin: num("spin").unwrap_or(0.4),
+            flutter: num("flutter").unwrap_or(0.09 * speed.abs() * free),
+            spin: num("spin").unwrap_or(0.4 * free),
             keep,
             far: num("to"),
         };
@@ -272,8 +274,7 @@ impl Falling {
                     continue;
                 }
                 let own = ((flock.alone - far) / (0.4 * flock.alone)).clamp(0.0, 1.0);
-                let spin = if flock.streaks { 0.0 } else { t };
-                put(&flock.kinds[d.kind], Xf::translate(at(t) + self.swing(&d, t) * own) * s.frame * self.pose(&d, spin), id);
+                put(&flock.kinds[d.kind], Xf::translate(at(t) + self.swing(&d, t) * own) * s.frame * self.pose(&d, t), id);
                 continue;
             }
             let half = 0.5 * n as f32 * s.cell;

@@ -70,7 +70,8 @@ impl Tracer<'_> {
     /// Each lane looks at a few points on lights and at a lit place, and asks
     /// for a shadow ray to one of them.
     pub(super) fn direct(&mut self, p: &Paths, k: &Packet) {
-        let lanes = k.active & !k.bsdf.is_pure_mirror();
+        let rough = k.active & !k.bsdf.is_pure_mirror();
+        let lanes = k.cone.as_ref().map_or(rough, |c| rough | c.lanes);
         if !lanes.any() {
             return;
         }
@@ -95,13 +96,17 @@ impl Tracer<'_> {
             if !seen.any() {
                 continue;
             }
-            let e = k.bsdf.eval(found.d);
+            let mut e = k.bsdf.eval(found.d);
+            if let Some(cone) = &k.cone {
+                e.glossy = V3x8::select(cone.lanes, cone.eval(found.d, found.dist), e.glossy);
+                e.pdf = cone.lanes.select(cone.density, e.pdf);
+            }
             let share = found.pdf * (WORTH * WORTH / LOOKS as f32) / ((found.pdf * WORTH).sq() + e.pdf.sq()).max(tiny);
             let body = self.not_asked(k, &found, e.diffuse);
             choice.offer(seen, found, k.beta * body * share, k.beta * e.glossy * share);
         }
         if k.wave + 1 < self.set.bounces && !self.r.spots.is_empty() {
-            self.places(k, lanes & !k.settled, &mut choice);
+            self.places(k, rough & !k.settled, &mut choice);
         }
         let (kept, body, gloss) = choice.pick(chance);
         let light = lit.exact(&kept);

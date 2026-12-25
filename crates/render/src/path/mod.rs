@@ -6,6 +6,7 @@
 //! eight lanes at a time (`scatter`), then traces the shadow rays that
 //! shading requested (`shadow`). `record` turns finished paths into pixels.
 
+mod cone;
 mod direct;
 mod record;
 mod scatter;
@@ -20,12 +21,14 @@ use crate::camera;
 use crate::frame::{Part, Settings, PARTS};
 use crate::lens::Lens;
 use crate::media::offsets;
+use crate::neighbours::Neighbours;
 use crate::prepare::Prepared;
 use em_base::hash::combine;
 use em_base::sampler::Sampler8;
 use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
 use em_field::{Machine, CHUNK};
 use em_geo::{Hit, Ray};
+use cone::{Beside, SURE};
 pub use record::{Probe, Record};
 use segment::Finds;
 pub(crate) use settle::{received, scout, Start};
@@ -75,8 +78,9 @@ struct Paths {
     side: Vec<V3>,
     /// Shutter time in [0, 1].
     s: Vec<f32>,
-    /// Density with which `d` was sampled; negative after a mirror, where
-    /// light sampling had no chance and emission counts in full.
+    /// Density with which `d` was sampled, against which the chance to find
+    /// light by asking is weighed. Negative after a mirror, and `-SURE` where
+    /// nobody asked.
     pdf: Vec<f32>,
     /// Density per area with which the path met the surface at `from`, over
     /// the cosine at which it left. Infinite where `Spots` could not have led
@@ -98,6 +102,9 @@ struct Paths {
     /// Which kind of light the path is collecting.
     part: Vec<Part>,
     chain: Vec<Chain>,
+    /// Other rays of the pixel where the path last set out, if they are known.
+    neighbours: Neighbours<Vec<V3>>,
+    beside: Vec<Beside>,
     /// Has a next wave.
     goes_on: Vec<bool>,
     // Results, as `Frame` describes them.
@@ -128,7 +135,7 @@ impl Paths {
             beta: vec![V3::ONE; n],
             side: v(),
             s: f(),
-            pdf: vec![-1.0; n],
+            pdf: vec![-SURE; n],
             found: vec![f32::INFINITY; n],
             foot: f(),
             spread: f(),
@@ -138,6 +145,8 @@ impl Paths {
             turns: vec![0; n],
             part: vec![Part::Air; n],
             chain: vec![Chain::Seen; n],
+            neighbours: Neighbours { dp: from_fn(|_| v()), dd: from_fn(|_| v()) },
+            beside: vec![Beside::Lens; n],
             goes_on: vec![false; n],
             light: from_fn(|_| v()),
             body: v(),
@@ -322,8 +331,7 @@ impl<'a> Tracer<'a> {
             for &i in &live {
                 let i = i as usize;
                 let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
-                // Still on the way from the lens?
-                let seen = p.item[i] == NOWHERE && p.part[i] == Part::Air && p.pdf[i] < 0.0;
+                let seen = p.beside[i] == Beside::Lens;
                 hits[i] = if seen { self.look(ray, p.s[i]) } else { self.r.matter.world.hit(ray, p.s[i]) };
                 p.work[i] += work::RAY;
             }

@@ -18,7 +18,7 @@ use crate::material::{Mat, MatRef};
 pub use crate::names::{Named, Names};
 use crate::place::Place;
 use crate::prims::{self, Prim, D};
-use crate::shape::{self, MOST};
+use crate::shape::{self, Shapes, MOST};
 use crate::sound::{silences, SOUND};
 use crate::value::Val;
 use crate::vista::{Crop, Flock, Swell, VISTA};
@@ -51,7 +51,7 @@ const ON_TOP: u64 = 0x746f70;
 /// Results that outlive a frame, keyed by what produced them.
 #[derive(Default)]
 pub struct Cache {
-    pub shapes: HashMap<u64, Arc<Shape>>,
+    pub shapes: Shapes,
     /// Stems before and after they were bent in a bunch.
     pub bent: HashMap<u64, [Arc<Shape>; 2]>,
     pub mats: HashMap<u64, Held<Mat>>,
@@ -73,6 +73,7 @@ pub struct Cache {
 impl Cache {
     /// Forget layout, keep shapes, materials and simulations: for a new shot.
     pub fn new_shot(&mut self) {
+        self.shapes.new_shot();
         self.fixed.clear();
         self.spots.clear();
         self.crops.clear();

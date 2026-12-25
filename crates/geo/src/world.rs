@@ -18,6 +18,10 @@ struct Tri8 {
 
 const VACANT: u32 = u32::MAX;
 
+/// How much longer rays may take through a shape that has moved before it is
+/// better built anew.
+const PARTED: f32 = 2.0;
+
 /// Change of `v0`, `e1` and `e2` of eight triangles over the shutter interval.
 type Tri8Motion = [V3x8; 3];
 
@@ -80,15 +84,29 @@ impl Shape {
 
     /// The same triangles after their corners have moved: `mesh` may differ
     /// from this shape's in places, normals and motion, not in what joins
-    /// what. Many times quicker than a new shape, and as quick to trace while
-    /// neighbours stay neighbours.
+    /// what. Several times quicker than a new shape, unless neighbours have
+    /// parted and it takes a new one.
     pub fn moved(&self, mesh: Mesh) -> Shape {
-        assert!(mesh.p.len() == self.mesh.p.len() && mesh.tri == self.mesh.tri, "a shape moves, but stays the same shape");
+        assert!(mesh.is_built_like(&self.mesh), "a shape moves, but stays the same shape");
         let ids: Vec<[u32; 8]> = self.tris.iter().map(|t| t.id).collect();
         let leaf = |k: usize| ids[k].iter().filter(|&&t| t != VACANT).fold(Aabb::EMPTY, |b, &t| b.union(&around(&mesh, t as usize)));
         let boxes = batched(ids.len(), leaf);
         let bvh = self.bvh.refit(|k| boxes[k as usize]);
+        if bvh.cost() > self.bvh.cost() * PARTED {
+            return Shape::new(mesh);
+        }
         Shape::filled(mesh, ids, bvh)
+    }
+
+    /// The same shape on its way to `end`, where it is when the shutter
+    /// closes. `None` if it stays, or if `end` is another shape.
+    pub fn towards(&self, end: &Mesh) -> Option<Shape> {
+        let m = &self.mesh;
+        if !m.motion.is_empty() || !m.is_built_like(end) || m.p == end.p {
+            return None;
+        }
+        let motion = m.p.iter().zip(&end.p).map(|(a, b)| *b - *a).collect();
+        Some(self.moved(Mesh { motion, ..m.clone() }))
     }
 
     fn filled(mesh: Mesh, ids: Vec<[u32; 8]>, bvh: Bvh8) -> Shape {
@@ -335,6 +353,37 @@ mod tests {
             hits += a.is_some() as u32;
         }
         assert!(hits > 500, "{hits}");
+    }
+
+    #[test]
+    fn a_shape_goes_to_where_it_is_later() {
+        let ball = shapes::sphere(1.0, 24);
+        let mut later = ball.clone();
+        later.p.iter_mut().for_each(|p| *p = v3(p.x * 1.2, p.y + 0.4, p.z));
+        let shape = Shape::new(ball.clone());
+        let on_its_way = shape.towards(&later).expect("it moves");
+        for t in 0..later.tri.len() {
+            let [a, b] = [on_its_way.mesh.corners(t, 1.0), later.corners(t, 0.0)];
+            assert!((0..3).all(|k| (a[k] - b[k]).len() < 1e-6));
+        }
+        assert!(shape.towards(&ball).is_none() && shape.towards(&shapes::sphere(1.0, 25)).is_none());
+    }
+
+    #[test]
+    fn a_shape_whose_parts_have_changed_places_is_as_quick_as_new() {
+        let mut rng = Rng::new(5);
+        let mut strewn = || {
+            let mut all = Mesh::default();
+            for _ in 0..800 {
+                let mut bit = shapes::sphere(0.05, 6);
+                bit.transform(&Xf::translate(v3(rng.range(-9.0, 9.0), rng.range(-9.0, 9.0), rng.range(-9.0, 9.0))));
+                all.append(&bit);
+            }
+            all
+        };
+        let (old, now) = (Shape::new(strewn()), strewn());
+        let (moved, new) = (old.moved(now.clone()).bvh.cost(), Shape::new(now).bvh.cost());
+        assert!(moved < new * PARTED, "{moved}, new {new}");
     }
 
     #[test]

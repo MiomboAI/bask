@@ -99,3 +99,35 @@ fn haze_glows_under_the_sky_whichever_way_it_passes_light_on() {
         assert!((share - 1.0).abs() < 0.05, "{share} with {g}");
     }
 }
+
+/// A small lamp far out of focus, all its light added up.
+fn city_light(pane: Option<Arc<Material>>) -> f32 {
+    let (c, r) = (v3(0.0, 0.0, -900.0), 4.0);
+    let mut bulb = shapes::sphere(r, 24);
+    bulb.transform(&Xf::translate(c));
+    let lamp = Item { light: Some(0), no_shadow: true, ..item(bulb, Arc::new(Material::default()), 1) };
+    let pane = pane.map(|m| {
+        let mut sheet = shapes::plane(60.0, 60.0);
+        sheet.transform(&(Xf::translate(v3(0.0, 0.0, -50.0)) * Xf::rotate(V3::X, std::f32::consts::FRAC_PI_2)));
+        item(sheet, m, 2)
+    });
+    let scene = Scene {
+        items: [lamp].into_iter().chain(pane).collect(),
+        lights: vec![Light::new(LightShape::Sphere { c, r }, V3::splat(100.0))],
+        camera: Camera { xf: [Xf::ID; 2], focal: 85.0, fstop: 2.8, focus: [50.0; 2], ..Camera::default() },
+        ..Scene::default()
+    };
+    let set = Settings { w: 64, h: 36, spp: 256, ..Settings::default() };
+    render(&scene, &mut ShotCache::default(), &set).beauty().iter().map(|p| p.x).sum()
+}
+
+/// Lamps like that are drawn, not found by paths, and once is enough.
+#[test]
+fn a_blurred_lamp_behind_a_pane_counts_once() {
+    let bare = city_light(None);
+    let clear = material(&[(Slot::Clear, 1.0), (Slot::Rough, 0.0), (Slot::ColorR, 1.0)], |m| m.thin = true);
+    let gauze = material(&[&BLACK[..], &[(Slot::Opacity, 0.5)]].concat(), |_| {});
+    let (pane, cloth) = (city_light(Some(clear)) / bare, city_light(Some(gauze)) / bare);
+    assert!((0.89..0.95).contains(&pane), "{pane} through a pane");
+    assert!((cloth - 0.5).abs() < 0.03, "{cloth} through cloth with holes");
+}

@@ -30,7 +30,7 @@ const PASSES: u32 = 32;
 const LOOK: u32 = 4;
 /// The same for scenes only that have glass, liquid or metal in them, and for
 /// those with clouds.
-const BENT_LOOK: u64 = 2;
+const BENT_LOOK: u64 = 3;
 const CLOUD_LOOK: u64 = 2;
 
 pub fn bench(args: &Args) -> Result<(), String> {

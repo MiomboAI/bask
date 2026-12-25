@@ -227,7 +227,7 @@ impl Spot {
         let (rx, ry) = r.scene.camera.pupil_axes();
         let (x, y, seed) = (c.x.to_array(), c.y.to_array(), seed.to_array());
         let lit = c.share.max_comp().to_array();
-        let mut out = [V3::ZERO; LANES];
+        let mut sights = Vec::with_capacity(LANES * POINTS);
         for l in (0..n).filter(|&l| lit[l] > 0.0) {
             let mut rng = Rng::new(hash::combine(seed[l] as u32, k));
             let start = self.eye.point(v3(x[l] * rx, y[l] * ry, 0.0));
@@ -240,11 +240,14 @@ impl Spot {
                 let (sin, cos) = (i as f32 * GOLDEN).sin_cos();
                 let (o, to) = self.line(start, (self.lamp[1] * cos + self.lamp[2] * sin) * far);
                 let ray = Ray { o, d: to.norm(), tmin: 0.0, tmax: to.len() * 0.9999 };
-                let mut sight = Sight { seed: rng.u32(), ..Sight::new(ray, self.s) };
-                r.matter.dim(m, &mut [&mut sight]);
-                r.clouds.dim(&mut sight);
-                out[l] += sight.left / POINTS as f32;
+                sights.push((l, Sight { seed: rng.u32(), ..Sight::new(ray, self.s) }));
             }
+        }
+        r.matter.dim(m, &mut sights.iter_mut().map(|s| &mut s.1).collect::<Vec<_>>());
+        let mut out = [V3::ZERO; LANES];
+        for (l, mut sight) in sights {
+            r.clouds.dim(&mut sight);
+            out[l] += sight.left / POINTS as f32;
         }
         V3x8::from_lanes(|l| out[l])
     }

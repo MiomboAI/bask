@@ -19,6 +19,7 @@ pub mod lens;
 pub mod lights;
 pub mod matter;
 pub mod media;
+mod neighbours;
 pub mod openings;
 pub mod openness;
 pub mod patches;

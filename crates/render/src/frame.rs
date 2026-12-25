@@ -17,7 +17,8 @@ pub struct Settings {
     /// references averaged from many renders.
     pub exact: bool,
     /// Density of the light followed through glass and off mirrors relative
-    /// to what the picture resolves; 0 leaves caustics to chance.
+    /// to what the picture resolves; 0 leaves caustics to chance, and lamps
+    /// seen by way of such things too.
     pub caustics: f32,
 }
 

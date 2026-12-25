@@ -114,3 +114,20 @@ fn nothing_falls_through_the_ground() {
     let low = scenes(&src, &[1.0]).iter().flat_map(aloft).map(|p| p.y - 0.5 * p.x).fold(f32::INFINITY, f32::min);
     assert!(low > -450.0 && low < 20.0, "{low}");
 }
+
+#[test]
+fn rain_leaves_streaks_along_its_way() {
+    let s = &scenes("sky overcast\nwind 4 left\nrainfall\nshot 4s 35mm from 0,160,400 to 0,130,0\n", &[1.0])[0];
+    let mut ways = vec![];
+    for i in &s.items {
+        for t in 0..i.shape.mesh.tri.len() {
+            let [a, b, c] = i.shape.mesh.corners(t, 0.0).map(|p| i.xf[0].point(p));
+            let long = [b - a, c - b, a - c].into_iter().max_by(|a, b| a.len2().total_cmp(&b.len2())).unwrap();
+            ways.push(long.norm() * long.y.signum());
+        }
+    }
+    let mean = ways.iter().fold(em_base::V3::ZERO, |sum, w| sum + *w).norm();
+    assert!(ways.len() > 10_000 && ways.iter().all(|w| w.dot(mean) > 0.995), "streaks in all directions");
+    // Driven to the side, but still falling.
+    assert!((0.6..0.98).contains(&mean.y), "{mean:?}");
+}

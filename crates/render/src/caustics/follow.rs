@@ -5,10 +5,11 @@
 //! noise from chance reflections; branches that have become faint are thinned
 //! out and the survivors widened to stand in for the rest.
 
-use super::beam::{Beam, Curve};
+use super::beam::Beam;
 use crate::bodies::{Crossing, Inside};
 use crate::matter::Matter;
 use crate::media::{self, offset};
+use crate::neighbours::Curve;
 use crate::path::surface::{look_up, surface, Faces};
 use crate::path::GROUP;
 use crate::prepare::Prepared;
@@ -100,7 +101,7 @@ struct Interface {
     item: u32,
     /// Geometric normal, facing the beam.
     ng: V3,
-    curve: Curve,
+    curve: Curve<V3>,
     /// Far index of refraction over near, and what the beam is inside of once
     /// it has crossed.
     eta: f32,
@@ -240,7 +241,7 @@ fn seen(matter: &Matter, hits: [&Hit; LANES], beams: &[(Beam, f32); LANES]) -> F
 fn beside(matter: &Matter, hits: [&Hit; LANES], beams: &[(Beam, f32); LANES], f: &Faces) -> [Faces; 2] {
     let near: [[Hit; 2]; LANES] = from_fn(|l| {
         let (h, b) = (hits[l], &beams[l].0);
-        let size = b.dp.iter().map(|v| v.len2()).fold(0.0, f32::max).sqrt();
+        let size = b.near.dp.iter().map(|v| v.len2()).fold(0.0, f32::max).sqrt();
         let step = size.clamp(1e-3, 0.05);
         let it = &matter.world.items[h.item as usize];
         let inv = it.inv_at(b.s);
@@ -258,7 +259,7 @@ fn beside(matter: &Matter, hits: [&Hit; LANES], beams: &[(Beam, f32); LANES], f:
 }
 
 /// Curvature of the shading normals from three nearby points each.
-fn curves(near: &[Faces]) -> [Curve; LANES] {
+fn curves(near: &[Faces]) -> [Curve<V3>; LANES] {
     let [a, b, c] = [&near[0], &near[1], &near[2]];
     let along = |b: &Faces| {
         let way = b.at.p - a.at.p;
@@ -266,5 +267,5 @@ fn curves(near: &[Faces]) -> [Curve; LANES] {
         (way / len, (b.n - a.n) / len)
     };
     let ((u, du), (v, dv)) = (along(b), along(c));
-    from_fn(|l| Curve { n: a.n.lane(l), tangents: [u.lane(l), v.lane(l)], slopes: [du.lane(l), dv.lane(l)] })
+    from_fn(|l| Curve { n: a.n.lane(l), ways: [u.lane(l), v.lane(l)], slopes: [du.lane(l), dv.lane(l)] })
 }

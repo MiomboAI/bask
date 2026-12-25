@@ -59,6 +59,8 @@ at height 0; land stands out of it.
 (`thick 2`: twice as many), `fall ball .4 gold every 40 speed 90` does so with any
 object: cm between neighbours and cm/s, optional `flutter 8` (cm to the sides),
 `spin .5`, `to 20m`, `where EXPR(p)`. The wind takes them along.
+`rainpane 60 40` (cm, `thick 1.5`) is a window to look out through, with rain
+running down its far side.
 **Physics** `loose` frees an object until something hits it, `push 90,0,0`
 (cm/s) and `spin` set it going, `drop 12 berry on bowl from 20` lets things
 fall; optional `after 1s`, `over 2s`, `bounce .6` (else as its material does).

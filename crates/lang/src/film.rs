@@ -16,9 +16,11 @@ use crate::survey::{self, Sight};
 use crate::title;
 use crate::view::{Rig, Site};
 use crate::vista::{Conditions, Viewpoint, Wind, Wish};
-use em_base::{hash, v3, Aabb, Xf, V3};
-use em_scene::{Cue, Env, Look, Scene, Title};
+use em_base::{hash, v3, Aabb, V3};
+use em_geo::Shape;
+use em_scene::{Cue, Env, Item, Look, Scene, Title};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The standard library, written in the language itself.
 const STD: &[&str] = &[
@@ -440,6 +442,7 @@ fn lamp_seed(i: usize) -> u64 {
 
 /// Run all statements of a shot at scene time `t`.
 fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Builder<'c>, Moment) {
+    cache.shapes.new_instant(t);
     let mut b = Builder::new(&film.lib, cache);
     b.env.clock = Clock { t, dur: film.shots[shot].dur };
     let mut m = Moment::default();
@@ -503,6 +506,24 @@ fn rehearse(film: &Film, shot: usize, cache: &mut Cache) -> Fallible<Physics> {
     let physics = Physics::new(&first.all, timed, start + dur, air, &mut bakes, |t| Ok(layout(t)?.0.all));
     cache.bakes = bakes;
     physics
+}
+
+/// Let `items` move to where they are in `later`, the end of the exposure.
+fn expose(items: &mut [Item], later: &[Item]) {
+    // Objects keep their identity, so the two instants pair up by id.
+    let alike = items.len() == later.len() && items.iter().zip(later).all(|(x, y)| x.id == y.id);
+    let places: HashMap<u64, usize> = if alike { HashMap::new() } else { later.iter().enumerate().map(|(i, y)| (y.id, i)).collect() };
+    let mut bent: HashMap<[*const Shape; 2], Option<Arc<Shape>>> = HashMap::new();
+    for (i, x) in items.iter_mut().enumerate() {
+        let Some(i) = (if alike { Some(i) } else { places.get(&x.id).copied() }) else { continue };
+        let y = &later[i];
+        x.xf[1] = y.xf[1];
+        if !Arc::ptr_eq(&x.shape, &y.shape) {
+            let pair = [&x.shape, &y.shape].map(Arc::as_ptr);
+            let shape = bent.entry(pair).or_insert_with(|| x.shape.towards(&y.shape.mesh).map(Arc::new));
+            x.shape = shape.as_ref().unwrap_or(&x.shape).clone();
+        }
+    }
 }
 
 impl Stage<'_> {
@@ -601,19 +622,7 @@ impl Stage<'_> {
     pub fn scene_between(&mut self, open: f32, close: f32) -> Fallible<Scene> {
         let (first, last) = (self.instant(open, Some(close - open))?, self.instant(close, None)?);
         let (mut a, b) = (first.scene, last.scene);
-        // Objects keep their identity, so the two instants pair up by id.
-        if a.items.len() == b.items.len() && a.items.iter().zip(&b.items).all(|(x, y)| x.id == y.id) {
-            for (x, y) in a.items.iter_mut().zip(&b.items) {
-                x.xf[1] = y.xf[1];
-            }
-        } else {
-            let later: HashMap<u64, Xf> = b.items.iter().map(|i| (i.id, i.xf[1])).collect();
-            for x in &mut a.items {
-                if let Some(m) = later.get(&x.id) {
-                    x.xf[1] = *m;
-                }
-            }
-        }
+        expose(&mut a.items, &b.items);
         let drift = [&first.names, &last.names].map(|n| self.rig.drift(n, &self.first));
         a.camera = first.rig.camera(open, &last.rig, close, drift);
         a.time = (a.time + b.time) * 0.5;

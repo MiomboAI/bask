@@ -1,11 +1,12 @@
-//! Built-in shapes that grow. Each part of a plant differs by `seed`, which
-//! a definition draws at random: `seed 0..99999`.
+//! Built-in shapes that nature makes. Each part of a plant differs by `seed`,
+//! which a definition draws at random: `seed 0..99999`.
 
 use crate::prims::D::*;
 use crate::prims::Prim;
 use em_geo::bloom::Bloom;
 use em_geo::plants::{Clump, Fallen, Fronds, Leaf};
 use em_geo::rocks::Rock;
+use em_geo::runnels::Runnels;
 use em_geo::tree::{Foliage, Tree};
 
 pub const PLANTS: &[Prim] = &[
@@ -259,6 +260,21 @@ pub const PLANTS: &[Prim] = &[
                 worn: a.num("worn"),
                 sunk: a.num("sunk"),
                 seg: a.count("seg", 256),
+                seed: a.num("seed") as u32,
+            };
+            Ok(r.mesh())
+        },
+    },
+    Prim {
+        name: "runnels",
+        params: &[("across", Req), ("up", Req), ("thick", Num(1.0)), ("time", Num(0.0)), ("seed", Num(0.0))],
+        points: false,
+        make: |a| {
+            let r = Runnels {
+                wide: a.num("across").clamp(1.0, 400.0),
+                high: a.num("up").clamp(1.0, 400.0),
+                thick: a.num("thick").clamp(0.0, 4.0),
+                time: a.num("time"),
                 seed: a.num("seed") as u32,
             };
             Ok(r.mesh())

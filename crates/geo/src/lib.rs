@@ -12,6 +12,7 @@ pub mod plants;
 pub mod profile;
 pub mod relief;
 pub mod rocks;
+pub mod runnels;
 pub mod shapes;
 pub mod terrain;
 pub mod tree;

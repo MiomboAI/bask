@@ -11,7 +11,6 @@ use crate::place::Place;
 use em_base::{hash, v3, Xf, V3};
 use em_field::{at_point, Input, Program};
 use em_geo::terrain::{terrain, Edge};
-use std::sync::Arc;
 
 /// Triangles at which refinement stops, whatever is still missing.
 const MOST: usize = 1_000_000;
@@ -89,7 +88,7 @@ impl Builder<'_> {
 
     pub(super) fn raise_land(&mut self, l: &Land, v: &Vista, view: &Viewpoint) -> Piece {
         let key = hash::combine64(hash::combine64(l.key, view.key()), v.at.y.to_bits() as u64);
-        let shape = self.cache.shapes.entry(key).or_insert_with(|| {
+        let mesh = || {
             let excess = |e: &Edge| {
                 let mid = e.mid + v.at;
                 let to_eye = view.nearest(mid);
@@ -104,10 +103,10 @@ impl Builder<'_> {
                 let shading = (e.len / (3.0 * px * long)).min(e.error / (0.02 * e.len));
                 (e.len / (40.0 * px * long)).max(outline).max(shading)
             };
-            Arc::new(em_geo::Shape::new(terrain(REACH, MOST, &|p, s| l.heights(p, |k| s[k]), &excess)))
-        });
+            Ok(terrain(REACH, MOST, &|p, s| l.heights(p, |k| s[k]), &excess))
+        };
         Piece {
-            shape: shape.clone(),
+            shape: self.shape(key, &[], mesh).unwrap_or_else(|_| unreachable!()),
             xf: Xf::translate(v.at),
             mats: vec![l.mat.clone()].into(),
             id: v.id,

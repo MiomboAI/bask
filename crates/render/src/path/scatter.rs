@@ -1,6 +1,7 @@
 //! Scattering at a surface, eight paths at a time: emission, cut-outs, light
 //! through the body, direct light, and the next direction.
 
+use super::cone::{Beside, Cone, SURE};
 use super::surface::{surface, Faces, Slots};
 use super::{dim, work, Chain, Errand, Paths, Tracer, LANES, WAVE_DIMS};
 use crate::bodies::Crossing;
@@ -49,6 +50,8 @@ pub(super) struct Packet<'l> {
     /// Density per area with which the paths came here, as `Paths::found`.
     pub found: Fx8,
     pub bsdf: Bsdf,
+    /// What pixels see by way of it, if it is a mirror.
+    pub cone: Option<Cone>,
     /// Where light leaves the surface and the side it leaves on; differs from
     /// the hit after a walk through the body.
     pub at: V3x8,
@@ -136,6 +139,8 @@ impl Tracer<'_> {
         }
         surf.widen(Fx8::load_at(&p.blur, &idx));
         let bsdf = Bsdf::new(&surf, f.n, f.at.t, -V3x8::load_at(&p.d, &idx), a.over.eta);
+        let mirror = active & bsdf.is_pure_mirror() & Mx8::splat(!scout && self.set.caustics > 0.0);
+        let cone = self.cone(p, &idx, f, &a.over, &bsdf, mirror, m.thin);
         let (at, outward) = (f.at.p, f.ng);
         let (pdf, way) = (Fx8::load_at(&p.pdf, &idx), at - V3x8::load_at(&p.from, &idx));
         let r2 = way.len2().max(Fx8::splat(1e-8));
@@ -154,6 +159,7 @@ impl Tracer<'_> {
             found: pdf.lt(Fx8::zero()).select(Fx8::splat(f32::INFINITY), met),
             first: active & !bsdf.is_see_through() & unseen,
             bsdf,
+            cone,
             at,
             outward,
             flat: [surf.through.inv(), surf.through].map(|side| surf.color * (into_body(&surf) * side)),
@@ -308,7 +314,8 @@ impl Tracer<'_> {
         }
 
         p.turn8(idx, on, k.at + k.outward * offsets(k.at).copysign(crossed.select(-one, one)), s.wi);
-        s.mirror.select(-one, s.pdf).store_at(&mut p.pdf, idx, on);
+        let alone = k.cone.as_ref().map_or(Fx8::splat(SURE), |c| c.going(crossed));
+        s.mirror.select(-alone, s.pdf).store_at(&mut p.pdf, idx, on);
         k.side().store_at(&mut p.side, idx, on);
         let found = k.found / side.abs().max(Fx8::splat(1e-6));
         s.diffuse.select(found, Fx8::splat(f32::INFINITY)).store_at(&mut p.found, idx, on);
@@ -326,6 +333,7 @@ impl Tracer<'_> {
         let pure = k.bsdf.is_pure_mirror();
         for l in on.each() {
             let i = idx[l] as usize;
+            p.beside[i] = Beside::Unknown;
             p.chain[i] = match (pure.has(l), p.chain[i]) {
                 (true, Chain::Seen) => Chain::Seen,
                 (true, _) => Chain::Past(f.item[l]),
@@ -337,6 +345,9 @@ impl Tracer<'_> {
                 p.part[i] = if s.diffuse.has(l) { Part::Body } else { Part::Gloss };
             }
             p.goes_on[i] = true;
+        }
+        if let Some(cone) = &k.cone {
+            cone.store(p, idx, on & s.mirror, crossed);
         }
     }
 }

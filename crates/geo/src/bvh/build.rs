@@ -6,7 +6,7 @@
 //! (Ylitie, Karras and Laine 2017).
 
 use super::{Bvh8, Node, LEAF, WIDE};
-use em_base::{par, Aabb};
+use em_base::{par, v3, Aabb};
 
 /// What a ray spends on a leaf it reaches, against what it spends on a node.
 const LEAF_COST: f32 = 1.3;
@@ -180,6 +180,12 @@ fn bin(prims: &mut [Prim], leaf_max: usize) -> usize {
 }
 
 impl Node {
+    /// Turned inside out where there is no child.
+    fn child_box(&self, i: usize) -> Aabb {
+        let at = |side: usize| self.b[side][i];
+        Aabb::new(v3(at(0), at(2), at(4)), v3(at(1), at(3), at(5)))
+    }
+
     fn set(&mut self, i: usize, b: &Aabb) {
         for axis in 0..3 {
             self.b[axis * 2][i] = b.lo[axis];
@@ -223,6 +229,12 @@ impl Bvh8 {
             }
         }
         Bvh8 { nodes, bounds: around.first().copied().unwrap_or(Aabb::EMPTY) }
+    }
+
+    /// How many boxes a ray meets on average that meets the whole.
+    pub fn cost(&self) -> f32 {
+        let all: f32 = self.nodes.iter().map(|n| (0..WIDE).map(|i| n.child_box(i).half_area()).sum::<f32>()).sum();
+        all / self.bounds.half_area().max(f32::MIN_POSITIVE)
     }
 
     /// Add the wide node that stands for `tree`, and all below it.

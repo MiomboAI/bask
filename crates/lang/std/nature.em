@@ -354,14 +354,19 @@ mat rainwater share=1
   rough = 0
   spec = 0
 
-def raindrop r=.06..0.14 streak=0 : rainwater
+def raindrop r=.09..0.2 streak=0 : rainwater
   if streak
     blades 2 streak width r*2 radius 0 lean 0 curl 0 seg 1 rainwater share min(1,r*5/streak)
   else
     ball r
 
 def rainfall thick=1
-  fall raindrop every 11*pow(thick,-1/3) speed 720 to 12m
+  fall raindrop every 26*pow(thick,-1/3) speed 720 to 12m
+
+// A window with the rain on its far side, to look out through.
+def rainpane w=60 h=40 thick=1 : water
+  runnels w h thick thick time t seed 7 turn 180
+  sheet w,h window tilt 90,0 at 0,h/2,.01
 
 def leaffall thick=1
   fall airborne every 90*pow(thick,-1/3) speed 105 flutter 32 spin .5

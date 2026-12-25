@@ -34,6 +34,7 @@ pub struct Contact {
     /// Typical length of an object unit in the world.
     pub scale: Fx8,
     corners: [Corner; 3],
+    xf: Xf8,
     normals: Normals8,
 }
 
@@ -50,6 +51,18 @@ impl Contact {
     #[inline(always)]
     pub fn normal(&self, n: V3x8) -> V3x8 {
         self.normals.apply(n)
+    }
+
+    /// How the shading normal turns along the surface, in the world, as two
+    /// ways and two slopes: a step `v` changes it by the sum of `slope *
+    /// v.dot(way)`.
+    pub fn turns(&self) -> ([V3x8; 2], [V3x8; 2]) {
+        let [a, b, c] = &self.corners;
+        let (e1, e2) = (self.xf.vector(b.p - a.p), self.xf.vector(c.p - a.p));
+        let nn = e1.cross(e2);
+        let k = nn.len2().max(Fx8::splat(1e-30)).recip();
+        let n = self.normal(a.n);
+        ([e2.cross(nn) * k, nn.cross(e1) * k], [self.normal(b.n) - n, self.normal(c.n) - n])
     }
 
     /// Strongest curvature along the edges of the triangles, in 1/cm of object
@@ -120,6 +133,7 @@ impl World {
             t: xf.vector(tangent),
             scale: Fx8::from_array(items.map(|i| i.scale)),
             corners,
+            xf,
             normals,
         }
     }
