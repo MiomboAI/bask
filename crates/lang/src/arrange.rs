@@ -177,7 +177,10 @@ impl Builder<'_> {
                 for i in 0..n {
                     parts.push(self.copy(&many, c, i, varied, at)?);
                 }
-                let reach: Vec<f32> = parts.iter().map(|g| g.bounds().size()).map(|s| 0.25 * (s.x + s.z)).collect();
+                // Room each copy keeps for itself; a negative `gap` crowds them.
+                let gap = place.gap.map_or(0.0, |g| 0.5 * g.x);
+                let reach = |g: &Group| 0.25 * (g.bounds().size().x + g.bounds().size().z) + gap;
+                let reach: Vec<f32> = parts.iter().map(reach).collect();
                 let spots = match vals.get(SPIRAL) {
                     Some(_) => cover::spiral(base, n, keep),
                     None => cover::strewn(base, &reach, keep, &mut rnd),

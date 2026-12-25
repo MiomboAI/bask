@@ -38,8 +38,10 @@ def jug h=16 r=5.2 : porcelain
 def tumbler h=11 r=3.7 : glass
   lathe 0,0 r*.86,0 r*.88,.3 r,h shell .28 round .25
 
-def wineglass h=21.5 r=4.2 : glass
-  lathe 0,.1 r*.7,.02 r*.86,.08 r*.84,.2 r*.4,.42 .75,1 .37,2.2 .33,h*.36 .5,h*.42 r*.42,h*.455 r*.82,h*.53 r,h*.65 r*.95,h*.82 r*.8,h r*.79-.06,h+.03 r*.79-.12,h r*.93-.06,h*.82 r-.12,h*.65 r*.81-.1,h*.535 r*.4,h*.475 0,h*.46 smooth
+// Foot and stem, then an egg cut off at the rim; formulas keep the
+// curvature even, or reflections break up.
+def wineglass h=21.5 r=4.2 : crystal
+  lathe 0,.12 r*.8,.02 r*.86,.06 .34+(r*.84-.34)*exp(-20*u*u)+.4*exp(10*u*u-10),.1+h*.44*u*u r*cos(2.04*u-1.396),h*(.65+if(u<.684,.2,.583)*sin(2.04*u-1.396)) r*.8-.04,h+.03 (r-.1)*cos(.6435-2.2143*u),h*.65+if(u>.29,h*.2-.25,h*.583)*sin(.6435-2.2143*u)
 
 // --- Cutlery
 
@@ -83,7 +85,8 @@ mat bookcloth color=rgb(.055,.10,.13) foil=rgb(.91,.72,.35) w=13 d=20
   sheen = .3*(1-gilt)
   bump = .002*weave-.006*gilt
 
-def book w=13 d=20 h=2.2..3.6 cover=bookcloth
+def book w=13 d=20 h=2.2..3.6 cover=bookcloth say=""
+  text say w*.085 depth .012 flat serif gold at 0,h,-d*.2
   box w-.5,h-.5,d-.6 pages at .15,.25,0 round .01 warp (p.x-.5*(1-4*(p.y/(h-.5)-.5)*(p.y/(h-.5)-.5))+.3,p.y,p.z)
   for i 2
     box w,.24,d cover w w d d round .05 at 0,i*(h-.24),0 warp (p.x,p.y-(1-2*p.y/.24)*0-.07*smooth(.35,.1,abs(p.x+w*.5-.75))*step(.1,p.y),p.z)
@@ -96,14 +99,14 @@ mat candlewax h=10 r=3.6 kind=0 color=rgb(.86,.80,.66)
   a = atan(p.z,p.x)*r
   pool = step(d,r-.35)*step(h-1.6,p.y)
   c = floor(a/2.1)
-  run = step(.45,cellid((c+.5,3,kind)))*smooth(.5,.25,abs(a-(c+.5)*2.1)+.12*fbm(p*.6+kind,2))*smooth(0,1,p.y-h*(.95-.8*cellid((c+.5,7,kind))))
+  run = step(.72,cellid((c+.5,3,kind)))*smooth(.55,.1,abs(a-(c+.5)*2.1)+.12*fbm(p*.6+kind,2))*smooth(0,1.5,p.y-h*(.95-.8*cellid((c+.5,7,kind))))
   color = color*(1+.03*fbm(p*.3,3))*mix((1,1,1),(1,.93,.72),pool)
   rough = mix(.42+.1*fbm(p*.9,3),.03,pool)
   coat = pool
   coatrough = .02
   sss = 1
   radius = (.5,.4,.28)
-  displace = (.09*fbm(p*.4+kind,3)+.16*run)*(1-pool)
+  displace = (.07*fbm(p*.22+kind,2)+.012*fbm(p*1.6+kind,3)+.15*run)*(1-pool)
 
 def flame h=2.8 : 
   vapor h*.5,h*1.1,h*.5 smooth(1,.55,len(p.x,p.z)/(h*.17*sqrt(max(p.y/h*4*(1-p.y/h)*(1.15-.55*p.y/h),.0001))))*(.25+.75*smooth(.1,.5,p.y/h)) thick 8 dark 1 nits 16000 kelvin 1950
@@ -132,14 +135,23 @@ def kettle h=13 r=7.5 : steel brushed
   tube r*.9,h*.16,0,1 r*1.5,h*.24,0,.75 r*1.62,h*.55,0,.6 r*1.8,h*.88,0,.52 r*2.15,h*.9,0,.45 radius .6
   tube -r*.72,h*.84,0 -r*1.3,h*.88,0 -r*1.75,h*.72,0 -r*1.72,h*.3,0 radius .95 flat .55 rubber
 
-def bottle h=30 r=3.75 label=1 : bottle
-  lathe 0,1.6 r*.45,1.2 r*.8,.06 r*.93,.1 r,.7 r,h*.58 r*.93,h*.655 r*.52,h*.735 r*.395,h*.79 r*.385,h*.95 r*.45,h*.955 r*.45,h*.985 r*.4,h shell .32 smooth
-  if label
-    band cos(u*4.4)*(r+.03),sin(u*4.4)*(r+.03) width h*.3 thick .02 paper color rgb(.72,.68,.58) tilt 90,0 at 0,h*.32,0
+// Lettering wrapped around a body of radius r.
+def wraptext words="FRAGILE" high=1 r=4 : matte
+  text words high depth .012 serif color rgb(.05,.03,.02) warp ((r+p.z)*sin(p.x/r),p.y,(r+p.z)*cos(p.x/r))
 
-def beer_bottle : bottle
-  bottle 23 3.05 0 amber
-  lathe 0,22.4 1.35,22.4 1.42,22.65 1.3,23.1 .9,23.25 0,23.25 metal color gold_yellow
+mat label h=9 w=16 color=rgb(.70,.655,.55) : paper
+  edge = min(abs(uv.x-.3),abs(uv.x-w+.3),abs(abs(uv.y)-h/2+.3))
+  color = mix(color*(1+.05*fbm(uv*.6+id*9,3)),rgb(.22,.13,.045),step(edge,.045))
+
+def bottle h=30 r=3.75 say="Beaumont" : bottle
+  lathe 0,1.6 r*.45,1.2 r*.8,.06 r*.93,.1 r,.7 r,1.2 r,h*.55 r,h*.58 r*.93,h*.655 r*.52,h*.735 r*.395,h*.79 r*.385,h*.95 r*.45,h*.955 r*.45,h*.985 r*.4,h shell .32 smooth
+  band (r+.03)*cos(4.1*u-.48),(r+.03)*sin(4.1*u-.48) width h*.3 thick .02 label h h*.3 w r*4.1 tilt 90,0 at 0,h*.29,0
+  wraptext say r*.27 r+.05 at 0,h*.335,0
+  wraptext "GRAND VIN 1998" r*.13 r+.05 at 0,h*.27,0
+
+def beer_bottle : amber
+  bottle 23 3.05 "Pilsner"
+  extrude 1.42*(1+.045*cos(u*132))*cos(u*6.2832),1.42*(1+.045*cos(u*132))*sin(u*6.2832) height .55 round .12 tin color rgb(.55,.40,.10) at 0,22.55,0
 
 def milk_bottle h=22 r=4.3 : glass
   lathe 0,.5 r*.7,.3 r*.8,0 r*.93,.08 r,.8 r,h*.55 r*.86,h*.68 r*.5,h*.83 r*.47,h*.94 r*.54,h*.955 r*.54,h*.99 r*.5,h shell .35 smooth
@@ -165,10 +177,13 @@ def pot r=10 h=13 lid=1 : enamel color rgb(.04,.09,.085)
   if lid
     lathe r+.15,h r+.15,h+.3 r*.9,h+1.1 r*.4,h+2 .7,h+2.2 .6,h+2.9 1.5,h+3.4 1.4,h+4 0,h+4.2 round .15 smooth
 
-def whisk : steel polished
+def whisk_up : steel polished
   for i 5
     tube 2.9*sin(u*6.2832)*(1+.4*cos(u*6.2832)),5.6-5.4*cos(u*6.2832),0 radius .07 turn i*36
   tube 0,10,0 0,12,0,.62 0,21,0,.8 0,23,0,.6 radius .5
+
+def whisk : steel polished
+  whisk_up tilt 82,0
 
 def tray w=44 d=30 : walnut
   box w,1,d round .25
@@ -191,7 +206,7 @@ def candlestick h=16 lit=1 : brass
   lathe 0,.3 4,.3 4.3,0 4.6,.1 4.5,.5 2.6,1.1 1,1.9 .6,3 .75,h*.35 1.3,h*.45 .7,h*.55 .55,h*.82 .8,h*.9 1.7,h*.94 1.7,h*.97 1.15,h*.98 1.15,h 0,h smooth
   candle 17..20 1.05 lit at 0,h-.6,0
 
-def wicker_hoop r w y i : rattan
+def wicker_hoop r=10 w=.2 y=1 i=0 : rattan
   tube (r+w*sin(u*150.8+i*3.1416))*cos(u*6.2832),y,(r+w*sin(u*150.8+i*3.1416))*sin(u*6.2832) radius .27
 
 mat rattan color=rgb(.40,.235,.10)
@@ -206,5 +221,6 @@ def basket r=11 h=12 : rattan
   for i 24
     tube r*.8,.2,0 r*.92,h*.5,0 r*1.0,h*.98,0 radius .2 turn i*15
   cyl r*.82 .5
-  tube (r+.35*sin(u*75))*cos(u*6.2832),h+.1+.35*cos(u*75),(r+.35*sin(u*75))*sin(u*6.2832) radius .3
+  for i 2
+    tube (r*1.01+.22*sin(u*132+i*3.1416))*cos(u*6.2832),h-.05+.22*cos(u*132+i*3.1416),(r*1.01+.22*sin(u*132+i*3.1416))*sin(u*6.2832) radius .28
   tube -r*.98,h*.4,0 -r*1.05,h,0 -r*.75,h*1.75,0 0,h*2.1,0 r*.75,h*1.75,0 r*1.05,h,0 r*.98,h*.4,0 radius .55

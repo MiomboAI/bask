@@ -170,7 +170,7 @@ impl Env {
         Ok(match e {
             Expr::Num(v, u) => Val::Num(S::K(*v), *u),
             Expr::Color(c) => Val::color(*c),
-            Expr::Str(s) => Val::Word(s.clone()),
+            Expr::Str(s) => Val::Text(s.clone()),
             Expr::Name(n) => match self.lookup(n) {
                 Some(v) => v,
                 None => Val::Word(n.clone()),
@@ -378,6 +378,7 @@ impl Env {
             Val::Vec(v) => Val::Vec(v.into_iter().map(|s| f(self, s)).collect()),
             Val::Color(c) => Val::Color(c.map(|s| f(self, s))),
             Val::Word(w) => return self.unknown(&w, at),
+            Val::Text(_) => return err(at, "text in quotes has no number"),
         })
     }
 

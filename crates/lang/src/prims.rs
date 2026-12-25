@@ -145,7 +145,7 @@ pub const PRIMS: &[Prim] = &[
         ],
         points: false,
         make: |a| {
-            let Some(Val::Word(line)) = a.vals.get("line") else { return Err("text needs its letters in quotes: text \"OPEN\" 12".into()) };
+            let Some(Val::Text(line)) = a.vals.get("line") else { return Err("text needs its letters in quotes: text \"OPEN\" 12".into()) };
             let weight = if a.on("bold") { 1.6 } else if a.on("light") { 0.68 } else { 1.0 };
             let face = if a.on("serif") { em_type::Face::serif(weight) } else { em_type::Face::sans(weight) };
             let line = em_type::set(line, &face, a.num("track") as f64 * em_type::CAPS);

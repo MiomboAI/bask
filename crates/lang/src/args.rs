@@ -90,14 +90,7 @@ impl Builder<'_> {
                         }
                     }
                     Want::Value | Want::Named => {
-                        let v = match next.map(|a| &a.e) {
-                            // A word such as a style name, passed through.
-                            Some(Expr::Str(s)) => {
-                                i += 1;
-                                Val::Word(s.clone())
-                            }
-                            _ => value(self, w)?,
-                        };
+                        let v = value(self, w)?;
                         g.vals.insert(name.clone(), v);
                     }
                     Want::Field => {
@@ -252,10 +245,7 @@ impl Builder<'_> {
             g.traced = true;
             return Ok(());
         }
-        let v = match e {
-            Expr::Str(s) => Val::Word(s.clone()),
-            _ => self.env.value(e, at)?,
-        };
+        let v = self.env.value(e, at)?;
         if let Val::Color(_) = v {
             g.edits.sets.push(("color".into(), v));
             return Ok(());

@@ -386,6 +386,7 @@ mat cobalt : bottle
 mat crystal : glass
   ior = 1.56
   tint = rgb(.985,.985,.985)
+  bump = .0005*fbm(p*.3+id*50,2)
 mat window : glass
   color = rgb(.975,.99,.98)
   thin = 1
@@ -416,7 +417,7 @@ mat tea : water
   absorb = rgb(.2,.75,2.1)
 mat wine : water
   ior = 1.342
-  absorb = rgb(1.2,4.2,4.6)
+  absorb = rgb(.6,3.8,4.4)
 mat whitewine : wine
   absorb = rgb(.055,.08,.24)
 mat rose : wine

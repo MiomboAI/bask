@@ -314,6 +314,21 @@ mod tests {
     }
 
     #[test]
+    fn slopes_are_finite_on_the_axis() {
+        // Lathed and petalled shapes have their pole where angles are undefined.
+        let mut g = Graph::new();
+        let (x, z, half) = (g.input(Input::X), g.input(Input::Z), g.k(0.5));
+        let angle = g.bin(Bin::Atan2, z, x);
+        let (xx, zz) = (g.mul(x, x), g.mul(z, z));
+        let r2 = g.sum(xx, zz);
+        let (root, power) = (g.un(Un::Sqrt, r2), g.bin(Bin::Pow, r2, half));
+        for e in [angle, root, power] {
+            let d = [0, 2].map(|a| g.deriv(e, a));
+            assert!(g.compile(&d).eval(1, |_, _| 0.0).iter().all(|v| v[0].is_finite()));
+        }
+    }
+
+    #[test]
     fn registers_are_reused() {
         let mut g = Graph::new();
         let x = g.input(Input::X);

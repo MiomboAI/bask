@@ -510,15 +510,17 @@ impl Graph {
             }
             Bin::Pow => {
                 // Exponent treated as locally constant.
-                let one = self.k(1.0);
+                let (one, tiny) = (self.k(1.0), self.k(1e-6));
                 let e = self.sub(b, one);
-                let p = self.bin(Bin::Pow, a, e);
+                let base = self.bin(Bin::Max, a, tiny);
+                let p = self.bin(Bin::Pow, base, e);
                 let s = self.mul(b, p);
                 vec![(a, self.mul(s, d))]
             }
             Bin::Atan2 => {
                 let (aa, bb) = (self.mul(a, a), self.mul(b, b));
-                let den = self.sum(aa, bb);
+                let (den, tiny) = (self.sum(aa, bb), self.k(1e-12));
+                let den = self.bin(Bin::Max, den, tiny);
                 let d = self.div(d, den);
                 let db = self.mul(d, a);
                 vec![(a, self.mul(d, b)), (b, self.un(Un::Neg, db))]

@@ -26,7 +26,10 @@ pub enum Val {
     /// Point, direction, size or plain list of numbers.
     Vec(Vec<S>),
     Color([S; 3]),
+    /// A name that stands for nothing; only some statements know what to do with it.
     Word(String),
+    /// `"in quotes"`
+    Text(String),
 }
 
 impl Val {
@@ -44,7 +47,7 @@ impl Val {
             Val::Num(s, _) => vec![*s],
             Val::Vec(v) => v.clone(),
             Val::Color(c) => c.to_vec(),
-            Val::Word(_) => vec![],
+            Val::Word(_) | Val::Text(_) => vec![],
         }
     }
     /// Constant scalar.
@@ -80,6 +83,7 @@ impl Val {
             Val::Vec(_) => "a vector",
             Val::Color(_) => "a colour",
             Val::Word(_) => "a word",
+            Val::Text(_) => "text",
         }
     }
     /// Content hash, for caching generated shapes and materials.
@@ -88,7 +92,7 @@ impl Val {
             Val::Num(..) => 1,
             Val::Vec(_) => 2,
             Val::Color(_) => 3,
-            Val::Word(w) => return hash::bytes64(w.as_bytes()),
+            Val::Word(w) | Val::Text(w) => return hash::bytes64(w.as_bytes()),
         };
         self.parts().iter().fold(tag, |h, s| {
             let bits = match s {

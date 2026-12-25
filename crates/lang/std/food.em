@@ -48,18 +48,21 @@ def butter kinds=4 melt=.4 : buttery
 
 // ---- Berries.
 
-mat blueberry_skin kind=0 bloom=.8
+mat blueberry_skin kind=0 bloom=.85
   q = p+kind*37
   d = len(p.x,p.z)
+  a = atan(p.z,p.x)
   up = step(.9,p.y)
-  rim = .25+.055*cos(5*atan(p.z,p.x)+.6*fbm(q*3,2))
-  crown = up*smooth(.1,.02,abs(d-rim))
-  pit = up*smooth(rim,rim*.6,d)
-  wax = bloom*smooth(-.3,.25,fbm(q*1.1+id*50,5))*(1-.6*smooth(.96,1,1-abs(fbm(q*(2.3,.8,1.4),2))))*(1-pit)
-  color = mix(mix(rgb(.02,.012,.032),rgb(.15,.19,.30),wax),rgb(.05,.03,.03),.7*pit)
-  rough = mix(.27,.62,wax)
-  displace = .1*crown-.17*pit+.03*fbm(q*1.3,2)
-  bump = .002*fbm(q*12,3)
+  rim = .27+.03*sin(a+kind)+.02*fbm(q*4,2)
+  lobes = .45+.55*pow(abs(cos(2.5*a+.5*fbm(q*2,2)+kind)),.7)
+  crown = up*smooth(rim+.15,rim,d)*smooth(rim-.07,rim-.01,d)*lobes
+  pit = up*smooth(rim,rim*.55,d)
+  rub = smooth(.1,.4,fbm(q*(2.3,.8,1.4),4))
+  wax = bloom*smooth(-.35,.2,fbm(q*1.3+id*50,5)+.25*fbm(q*9,3))*(1-.6*rub)*(1-pit)
+  color = mix(mix(rgb(.018,.013,.034),rgb(.105,.155,.29),wax),rgb(.045,.03,.03),.75*pit+.4*crown*lobes)
+  rough = mix(.27,.66,wax)
+  displace = .085*crown-.15*pit+.03*fbm(q*1.3,2)
+  bump = .0025*fbm(q*12,3)
 
 def blueberry kinds=6 : blueberry_skin
   ball .75 kind rnd()*9 scale .86..1.12,.8..1,.86..1.12 tilt 0..150,0..60
@@ -156,17 +159,19 @@ def lime half=off slice=off
 
 // ---- Bread.
 
-mat crumb kind=0 color=rgb(.62,.45,.25)
-  q = p+kind
-  a = cellid(q*(.9,1.15,.9))
-  b = cellid(q*2.6)
-  holes = max(smooth(.42*a,.2*a,cells(q*(.9,1.15,.9)))*step(.4,a),smooth(.45*b,.2*b,cells(q*2.6))*step(.3,b))
-  color = color*(1+.06*fbm(q*.6,3))*mix((1,1,1),(.78,.66,.5),holes)
+// Bubbles of every size, stretched and run together, thin walls between.
+mat crumb kind=0 color=rgb(.74,.60,.39)
+  q = (p+kind)*(1,1.2,.8)+.3*fbm(p*.9+kind,2)
+  big = cellid(q)
+  mid = cellid(q*2.3+5)
+  holes = max(smooth(.5*big,.26*big,cells(q))*step(.62,big),.6*smooth(.6*mid,.25*mid,cells(q*2.3+5))*step(.15,mid))
+  fine = smooth(.5,.2,cells(q*5))+.4*smooth(.42,.15,cells(q*11))
+  color = color*(1+.05*fbm(q*.5,3))*mix((1,1,1),(.78,.62,.42),max(holes,.36*fine))
   rough = .9
-  sss = .8
-  radius = (.1,.07,.05)
-  displace = -.35*holes*(.3+.7*a)+.04*fbm(q*2.2,3)
-  bump = .035*fbm(q*7,3)-.03*smooth(.4,.1,cells(q*6))
+  sss = .85
+  radius = (.12,.08,.05)
+  displace = -.3*holes+.05*fbm(q*1.6,3)
+  bump = .03*fbm(q*9,3)-.05*fine
 
 // Baked dough: darkest on top and on edges, dusted with flour, torn open
 // where it was slashed.
@@ -300,11 +305,14 @@ mat grape_skin color=rgb(.10,.012,.028)
   sss = .55
   radius = (.35,.12,.1)
 
-def grapes kinds=2 n=110 : grape_skin
-  solid 12,5.4,18 max(len(p.x/(3.4-.15*p.z),(p.y-2.2)/1.5,p.z/7.8)-1,-p.y)*1.6 stalk
-    cover n where p.y-.2
-      ball .86..1.05 seg 40 scale .95..1.03,1.02..1.15,.95..1.03 at 0,-.55,0
-  tube 0,2.6,-7.4 0,3.4,-9 .5,3.6,-10.6 radius .22 stalk
+// Hidden stalks under two layers of berries.
+def grapes kinds=2 n=90 : grape_skin
+  solid 12,7,18 (len(p.x/(3.1-.15*p.z),(p.y-3.2)/1.3,p.z/7.4)-1)*1.5 stalk
+    cover n*.6 gap -.7
+      ball .86..1.05 seg 40 scale .95..1.03,1.02..1.15,.95..1.03 at 0,-1.5,0
+    cover n gap -.35
+      ball .86..1.05 seg 40 scale .95..1.03,1.02..1.15,.95..1.03 at 0,-.6..0,0
+  tube 0,3.6,-6.6 0,4.6,-8.6 .5,4.9,-10.2 radius .22 stalk
 
 mat tomato_skin kind=0 color=rgb(.50,.022,.008)
   a = atan(p.z,p.x)
@@ -338,7 +346,7 @@ mat leaf color=rgb(.05,.15,.018) long=5
 // Blistered between the veins, rim turned under.
 def basil_leaf kinds=4 long=3.4..5 : leaf
   w = long*.36
-  extrude 0,0 w*.5,long*.05 w*.95,long*.26 w,long*.48 w*.74,long*.72 w*.3,long*.92 0,long*1.02 -w*.3,long*.92 -w*.74,long*.72 -w,long*.48 -w*.95,long*.26 -w*.5,long*.05 height .03 smooth long long warp (p.x*.94,p.y+.3+.10*p.x*p.x-.11*pow(abs(p.x)/w,4)+.75*sin(p.z/long*2.6)-.25*p.z/long+.05*sin(p.z*3.1+1)*abs(p.x),p.z)
+  extrude 0,0 w*.5,long*.05 w*.95,long*.26 w,long*.48 w*.74,long*.72 w*.3,long*.92 0,long*1.02 -w*.3,long*.92 -w*.74,long*.72 -w,long*.48 -w*.95,long*.26 -w*.5,long*.05 height .03 smooth long long warp (p.x*.94,p.y+.10*p.x*p.x-.11*pow(abs(p.x)/w,4)+.75*sin(p.z/long*2.6)-.25*p.z/long+.05*sin(p.z*3.1+1)*abs(p.x),p.z)
 
 def basil : leaf
   for i 4
