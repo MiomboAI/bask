@@ -2,7 +2,7 @@
 //! picture, how large it is, how much of it is hidden and how sharp. Most
 //! mistakes of layout and framing show here, without rendering a picture.
 
-use crate::build::{Named, Names};
+use crate::build::{Named, Names, GROUP};
 use crate::group::Solid;
 use em_base::hash::Rng;
 use em_base::{v3, Aabb, V3};
@@ -115,7 +115,7 @@ pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
 
 /// Pairs of objects that occupy the same space, with the depth of the overlap.
 pub fn collisions(names: &Names) -> Vec<(String, String)> {
-    let all = distinct(names);
+    let all: Vec<_> = distinct(names).into_iter().filter(|(_, n)| !n.parts).collect();
     let mut out = vec![];
     for (i, (a, x)) in all.iter().enumerate() {
         for (b, y) in &all[i + 1..] {
@@ -155,9 +155,11 @@ fn within(s: &Solid, p: V3) -> bool {
     n % 2 == 1
 }
 
-/// Each object once, in a fixed order; scenery left out.
+/// Each object once, in a fixed order; scenery and groups that were given no
+/// name left out.
 fn distinct(names: &Names) -> Vec<(String, &Named)> {
-    let mut v: Vec<(&String, &Named)> = names.iter().filter(|(_, n)| !n.solid.group.set && !n.solid.bounds.is_empty()).collect();
+    let shown = |n: &Named| !n.solid.group.set && !n.solid.bounds.is_empty() && *n.name != *GROUP;
+    let mut v: Vec<(&String, &Named)> = names.iter().filter(|(_, n)| shown(n)).collect();
     v.sort_by(|a, b| (&a.1.name, a.0).cmp(&(&b.1.name, b.0)));
     let mut out: Vec<(String, &Named)> = vec![];
     for (_, n) in v {
@@ -210,5 +212,12 @@ mod tests {
         let get = |n: &str| s.sights.iter().find(|s| s.name == n).unwrap().hidden;
         assert!(get("b") > 0.9 && get("a") < 0.6);
         assert_eq!(s.collisions, [("a".to_string(), "c".to_string())]);
+    }
+
+    #[test]
+    fn groups_do_not_collide_with_their_parts() {
+        let s = survey("g = group\n  a = box 4 at -5,0\n  b = box 4 at 5,0\ncamera on g");
+        assert!(s.collisions.is_empty(), "{:?}", s.collisions);
+        assert_eq!(s.sights.len(), 3);
     }
 }

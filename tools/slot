@@ -2,14 +2,17 @@
 # Run a heavy command when one of a few machine-wide slots is free.
 #   tools/slot em look scene.em ...
 # Keeps parallel workers from overloading the shared machine. Each slot gets
-# a share of the threads through EM_THREADS.
+# a share of the threads through EM_THREADS. Pictures are quick: they may also
+# use a lane of their own, so that they need not wait behind benchmarks.
 set -u
 slots=${EM_SLOTS:-3}
 dir=/tmp/emulsion-slots
 mkdir -p "$dir"
 export EM_THREADS=${EM_THREADS:-5}
+lanes=$(seq 1 "$slots")
+case " $* " in *" look "*) lanes="$lanes quick" ;; esac
 while :; do
-  for i in $(seq 1 "$slots"); do
+  for i in $lanes; do
     exec 9>"$dir/$i"
     if flock -n 9; then
       nice -n 10 "$@"

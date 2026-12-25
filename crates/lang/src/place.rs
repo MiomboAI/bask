@@ -156,8 +156,9 @@ impl Builder<'_> {
         p
     }
 
-    /// Nearest place to the support's centre that is not taken. Decided once
-    /// per shot so that moving objects do not hop between spots.
+    /// Nearest place to the support's centre that is not taken; the centre
+    /// itself when nothing is free, as for rings lying inside each other.
+    /// Decided once per shot so that moving objects do not hop between spots.
     fn open_spot(&mut self, b: &Aabb, base: &Solid) -> (f32, f32) {
         if let Some(&s) = self.cache.spots.get(&self.env.seed) {
             return s;
@@ -165,25 +166,30 @@ impl Builder<'_> {
         let c = base.bounds.center();
         let (half, m) = (b.size() * 0.5, b.center());
         let pad = 0.12 * half.x.max(half.z);
+        // A little may stand over the edge.
+        let room = (base.bounds.size() * 0.5 - half * 0.8).max(V3::ZERO);
         let taken = base.taken.borrow();
         let free = |x: f32, z: f32| {
-            taken.iter().all(|t| {
-                let (o, r) = (t.center(), t.size() * 0.5);
-                (x + m.x - o.x).abs() > half.x + r.x + pad || (z + m.z - o.z).abs() > half.z + r.z + pad
-            })
+            (x - c.x).abs() <= room.x
+                && (z - c.z).abs() <= room.z
+                && taken.iter().all(|t| {
+                    let (o, r) = (t.center(), t.size() * 0.5);
+                    (x - o.x).abs() > half.x + r.x + pad || (z - o.z).abs() > half.z + r.z + pad
+                })
+                && base.top_at(x, z).is_some()
         };
         let step = (half.x.min(half.z) * 0.5).max(0.05);
-        let mut spot = (c.x - m.x, c.z - m.z);
-        for k in 0..4000 {
-            // Sunflower spiral, flattened a little: pictures are wider than deep.
-            let (r, a) = (step * (k as f32).sqrt(), k as f32 * 2.399_963);
-            let (x, z) = (c.x - m.x + r * a.cos() * 1.3, c.z - m.z + r * a.sin() * 0.8);
-            if free(x, z) {
-                spot = (x, z);
-                break;
-            }
-        }
+        let (x, z) = (0..4000)
+            .map(|k| {
+                // Sunflower spiral, flattened a little: pictures are wider than deep.
+                let (r, a) = (step * (k as f32).sqrt(), k as f32 * 2.399_963);
+                (c.x + r * a.cos() * 1.3, c.z + r * a.sin() * 0.8)
+            })
+            .take_while(|&(x, z)| (x - c.x).hypot(z - c.z) <= 1.3 * room.x.hypot(room.z) + step)
+            .find(|&(x, z)| free(x, z))
+            .unwrap_or((c.x, c.z));
         drop(taken);
+        let spot = (x - m.x, z - m.z);
         self.cache.spots.insert(self.env.seed, spot);
         spot
     }

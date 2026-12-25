@@ -25,7 +25,8 @@ any vessel.
 **Many** `row 5`, `grid 4x3`, `ring 8 radius 20`, `stack 4`, `scatter 30`,
 `pile 12`, each followed by an object or a block; `cover 90 seed` sets copies
 into the surface of the object it is indented under, on all sides (`press .05`
-deep, `spiral` as plants grow, `where EXPR(p)`); `for i 10`, `if a>b`.
+deep, `spiral` as plants grow, `where EXPR(p)`); `group turn t*20` moves the
+things in its block, placed by coordinates, as one; `for i 10`, `if a>b`.
 **Materials** take settings (`oak color #a97 rough .3`) and treatments
 (`steel worn dusty .4`, `stone wet`). `clean` removes the usual traces of use.
 **Light** `sun 17:30`, `sun golden|sunset|dusk|low|high back left`, `moon low`,

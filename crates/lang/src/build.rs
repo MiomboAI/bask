@@ -66,6 +66,8 @@ pub struct Named {
     /// Extent including what stands on it.
     pub bounds: Aabb,
     pub timed: bool,
+    /// A group: its parts have names of their own.
+    pub parts: bool,
 }
 
 pub type Names = HashMap<String, Named>;
@@ -102,6 +104,10 @@ pub struct Builder<'a> {
 
 /// Heads that describe the picture: collected, then handled by `film`.
 pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "moon", "haze", "light", "title"];
+
+/// Heads a block whose objects are placed by their own coordinates and then
+/// move as one.
+pub(crate) const GROUP: &str = "group";
 
 /// Material used when nothing names one.
 const PLAIN: &str = "matte";
@@ -213,7 +219,7 @@ impl<'a> Builder<'a> {
         self.depth -= 1;
         let made = made?;
         let name = c.bind.as_ref().unwrap_or(&c.head).as_str().into();
-        let named = Named { name, bounds: made.all.bounds(), solid: made.own, timed };
+        let named = Named { name, bounds: made.all.bounds(), solid: made.own, timed, parts: c.head == GROUP };
         let mut added: Vec<(String, Named)> = made.inner.into_iter().filter(|(n, _)| n != LAST).collect();
         added.push((c.head.clone(), named.clone()));
         if let Some(b) = &c.bind {
@@ -232,7 +238,12 @@ impl<'a> Builder<'a> {
 
     /// Build an object, what stands on it, and move both into position.
     pub(crate) fn placed(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Made> {
-        let (mut own, place) = if ARRANGE.contains(&c.head.as_str()) {
+        let mut inner = Names::new();
+        let arranged = ARRANGE.contains(&c.head.as_str());
+        let (mut own, place) = if c.head == GROUP {
+            let place = self.arguments(GROUP, &[], false, &c.args, names)?.place;
+            (self.block(&c.body, None, &mut inner), place)
+        } else if arranged {
             let (group, place) = self.arrangement(c, at, support, names)?;
             let Some(place) = place else {
                 let own = Solid::new(group.clone());
@@ -253,10 +264,9 @@ impl<'a> Builder<'a> {
         if size != Xf::ID {
             own.transform(&size);
         }
-        let mut inner = Names::new();
         let mut on_top = Group::default();
         let mut taken = vec![];
-        if !c.body.is_empty() && !ARRANGE.contains(&c.head.as_str()) {
+        if !c.body.is_empty() && !arranged && c.head != GROUP {
             let base = Solid::new(own.clone());
             on_top = self.block(&c.body, Some(&base), &mut inner);
             taken = base.taken.take();
@@ -276,7 +286,7 @@ impl<'a> Builder<'a> {
         for n in inner.values_mut() {
             let mut g = n.solid.group.clone();
             g.transform(&all_xf);
-            *n = Named { name: n.name.clone(), bounds: n.bounds.transformed(&all_xf), solid: Solid::new(g), timed: n.timed };
+            *n = Named { bounds: n.bounds.transformed(&all_xf), solid: Solid::new(g), ..n.clone() };
         }
         let mut all = own.clone();
         all.append(&on_top, 0x746f70);
@@ -297,7 +307,7 @@ impl<'a> Builder<'a> {
         }
         let Some(def) = self.lib.defs.get(head).cloned() else {
             let all = self.lib.defs.keys().map(|s| s.as_str()).chain(prims::PRIMS.iter().map(|p| p.name));
-            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).copied());
+            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).copied()).chain([GROUP]);
             return err(at, match nearest(head, all) {
                 Some(n) => format!("unknown object '{head}' (did you mean {n}?)"),
                 None => format!("unknown object '{head}'; make it with: def {head}"),
