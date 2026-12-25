@@ -38,6 +38,9 @@ pub struct Link {
     /// Width of the border between the two over their distance.
     pub w: f32,
     pub len: f32,
+    /// Curvature of the ground along it, as it is and as a layer some
+    /// millimetres deep feels it. Positive over a ridge.
+    pub bend: (f32, f32),
 }
 
 /// Relief narrower than about this is not felt by a deep layer: root mean
@@ -48,7 +51,7 @@ impl Ground {
     /// Ground over `parts` within `room`, bridging gaps a ball of radius
     /// `ball` cannot enter. Heights above it are known up to `reach`, which
     /// may differ from place to place and is at most `deepest`.
-    pub fn new(parts: &[(&Mesh, Xf)], room: Aabb, dx: f32, ball: f32, deepest: f32, reach: impl Fn(V3) -> f32) -> Ground {
+    pub fn new(parts: &[(&Mesh, Xf)], room: Aabb, dx: f32, ball: f32, deepest: f32, reach: impl Fn(V3) -> f32 + Sync) -> Ground {
         let mesh = |n: Net| {
             let mut m = Mesh { p: n.p, ..Mesh::default() };
             n.quad.iter().for_each(|q| m.quad(q[0], q[1], q[2], q[3]));
@@ -98,7 +101,7 @@ impl Ground {
             // The diagonal of a square carries nothing, and slivers must not
             // make liquid flow uphill.
             if w > 0.03 {
-                next.push(Link { to: j, w, len });
+                next.push(Link { to: j, w, len, bend: (0.0, 0.0) });
                 first[i as usize + 1] += 1;
             }
         }
@@ -111,7 +114,20 @@ impl Ground {
         }
         let mut g = Ground { p, n, area, dx, room, field, ball, first, next, broad: vec![], columns };
         g.broad = g.averaged();
+        g.bend();
         g
+    }
+
+    /// Work out how the ground bends along each link.
+    fn bend(&mut self) {
+        for i in 0..self.len() {
+            for l in &mut self.next[self.first[i] as usize..self.first[i + 1] as usize] {
+                let to = l.to as usize;
+                let way = self.p[to] - self.p[i];
+                let along = |turn: V3| turn.dot(way) / way.len2().max(1e-12);
+                l.bend = (along(self.n[to] - self.n[i]), along(self.broad[to].0 - self.broad[i].0));
+            }
+        }
     }
 
     /// Normal and curvature of every vertex, averaged along the surface.
@@ -169,18 +185,23 @@ impl Ground {
     /// How far up from a vertex space is its own: as far as no other part of
     /// the ground is closer. Endless where none is within known heights.
     pub fn space(&self, vertex: u32) -> f32 {
+        // In a round hollow that is up to its axis, where all is as close.
+        let bends = self.links(vertex as usize).iter().map(|l| l.bend.1).fold(0.0, f32::min);
+        let known = self.field.far + self.ball;
+        let axis = if bends * known < -1.0 { -1.0 / bends } else { f32::INFINITY };
         let (p, n) = (self.p[vertex as usize], self.n[vertex as usize]);
         let mut up = 0.5 * self.dx;
-        loop {
+        while up < axis {
             let above = self.field.sample(p + n * up).0;
             if above >= self.field.far {
-                return f32::INFINITY;
+                return axis;
             }
             if above + self.ball < 0.9 * up - 0.2 * self.dx {
                 return up;
             }
             up += 0.5 * self.dx;
         }
+        axis
     }
 
     fn column(x: f32, z: f32) -> (i32, i32) {

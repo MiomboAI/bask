@@ -1,10 +1,10 @@
 //! The surface of a poured liquid as meshes to look at, and through.
 //!
 //! The film is given as depths on the vertices of the ground. Its surface is
-//! where height above the ground equals the depth below: a scalar field on
-//! the ground's own lattice, which also welds the foot of the thread on.
-//! Where the ground is dry the depth goes on below zero, so the liquid ends
-//! by diving into the solid, with a clean line where the two surfaces cross.
+//! the zero level of a field on the ground's own lattice (`shell`), which also
+//! welds the foot of the thread on. Where the ground is dry the depth goes on
+//! below zero, so the liquid ends by diving into the solid, with a clean line
+//! where the two surfaces cross.
 
 use crate::bake::Bake;
 use crate::bubbles;
@@ -14,6 +14,7 @@ use crate::grid::{Grid, BLOCK, CELLS, NODES};
 use crate::ground::Ground;
 use crate::nets;
 use crate::pour::{Foot, Pour, State};
+use crate::shell::{self, Top};
 use crate::strand::{self, Knot};
 use em_base::{par, v3, V3};
 use em_geo::Mesh;
@@ -21,50 +22,49 @@ use std::sync::{Arc, OnceLock};
 
 pub struct Skin {
     ground: Arc<Ground>,
-    /// For every stored block of the ground's lattice, made when needed.
-    ties: Vec<OnceLock<Ties>>,
-}
-
-/// The vertices each node of a block takes its depth from, and what to add to
-/// its height above the nearest ground.
-struct Ties {
-    first: [u16; BLOCK + 1],
-    near: Vec<(u32, f32)>,
-    lift: Vec<f32>,
+    /// For every stored block of the ground's lattice the vertex nearest to
+    /// each node, or `NONE`, found when needed.
+    nearest: Vec<OnceLock<Vec<u32>>>,
 }
 
 /// A pour at any moment, ready to be drawn.
 pub struct Moment {
     /// Depth on every vertex of the ground, negative where it is dry.
     depth: Vec<f32>,
-    /// Vertices whose surroundings the liquid's surface passes through.
-    shown: Vec<u32>,
+    /// The liquid's surface, wherever it is not hidden for sure.
+    tops: Vec<Top>,
     thread: Vec<Knot>,
     /// Lower end of the thread, as wide as what it lays down.
     heel: Vec<Knot>,
 }
 
-/// Depth given to ground far from any liquid, in cells.
-const DEEP: f32 = -3.0;
+const NONE: u32 = u32::MAX;
+
+/// Depth given to ground far from any liquid: below what is solid, and not
+/// only below what the ground bridges.
+fn sunk(g: &Ground) -> f32 {
+    -g.ball - 2.0 * g.dx
+}
 
 impl Skin {
     pub fn new(ground: Arc<Ground>) -> Skin {
-        let ties = (0..ground.field.len()).map(|_| OnceLock::new()).collect();
-        Skin { ground, ties }
+        let nearest = (0..ground.field.len()).map(|_| OnceLock::new()).collect();
+        Skin { ground, nearest }
     }
 
     /// The pour `f` of the way between two states of it.
     pub fn moment(&self, film: &Film, a: &State, b: &State, f: f32) -> Moment {
         let g = &*self.ground;
-        let mut depth = vec![DEEP * g.dx; g.len()];
+        let sunk = sunk(g);
+        let mut depth = vec![sunk; g.len()];
         let mut shown: Vec<u32> = vec![];
         for (s, share) in [(a, 1.0 - f), (b, f)] {
             let wet: Vec<(u32, f32)> = film.reached.iter().copied().zip(s.depth.iter().copied()).collect();
-            for (i, d) in edge::rounded(g, &wet, DEEP * g.dx) {
-                if depth[i as usize] == DEEP * g.dx {
+            for (i, d) in edge::rounded(g, &wet, sunk) {
+                if depth[i as usize] == sunk {
                     shown.push(i);
                 }
-                depth[i as usize] += share * (d - DEEP * g.dx);
+                depth[i as usize] += share * (d - sunk);
             }
         }
         let foot = match (a.foot, b.foot) {
@@ -77,7 +77,8 @@ impl Skin {
         };
         let mut thread = strand::between(&a.strand, &b.strand, f);
         let heel = foot.map_or(vec![], |f| settle(&mut thread, &f));
-        Moment { depth, shown, thread, heel }
+        let tops = shell::tops(g, &mut depth, &shown);
+        Moment { depth, tops, thread, heel }
     }
 
     /// The liquid between two moments: the body with the thread's foot, and
@@ -85,7 +86,7 @@ impl Skin {
     /// the same material.
     pub fn draw(&self, open: &Moment, close: &Moment) -> [Mesh; 2] {
         let mut body = Mesh::default();
-        if !open.shown.is_empty() {
+        if !open.tops.is_empty() {
             let which = self.touched(&[open, close]);
             let (now, then) = (self.field(open, &which), self.field(close, &which));
             body = finish(&now, &then, |p| carried(p, &open.heel, &close.heel));
@@ -113,9 +114,7 @@ impl Skin {
             }
         };
         for m in moments {
-            for &i in &m.shown {
-                mark(g.p[i as usize] + g.n[i as usize] * m.depth[i as usize], 3.0 * g.dx);
-            }
+            m.tops.iter().for_each(|t| mark(t.p, 3.0 * g.dx));
             m.heel.iter().for_each(|k| mark(k.p, 3.0 * g.dx + k.r));
         }
         (0..on.len()).filter(|&b| on[b]).collect()
@@ -129,20 +128,21 @@ impl Skin {
         let from: Vec<Option<usize>> = (0..out.len()).map(|b| base.stored(out.place(b))).collect();
         let place: Vec<[usize; 3]> = (0..out.len()).map(|b| out.place(b)).collect();
         let corner: Vec<V3> = place.iter().map(|&p| out.corner(p)).collect();
+        let reach = shell::sorted(&out, &m.tops);
         out.fill(|b, d| {
-            if let Some(from) = from[b] {
-                let ties = self.ties[from].get_or_init(|| ties(g, from));
-                let above = base.block(from);
-                for (s, d) in d.iter_mut().enumerate() {
-                    let near = &ties.near[ties.first[s] as usize..ties.first[s + 1] as usize];
-                    let depth = if near.is_empty() { DEEP * g.dx } else { near.iter().map(|n| n.1 * m.depth[n.0 as usize]).sum() };
-                    *d = above[s] + ties.lift[s] + g.ball - depth;
+            let near = from[b].map(|from| self.nearest[from].get_or_init(|| nearest(g, from)));
+            let vertex = |s: usize| near.map_or(NONE, |n| n[s]);
+            match from[b] {
+                Some(from) => {
+                    let above = base.block(from);
+                    let depth = |s: usize| if vertex(s) == NONE { sunk(g) } else { m.depth[vertex(s) as usize] };
+                    d.iter_mut().enumerate().for_each(|(s, d)| *d = above[s] + g.ball - depth(s));
                 }
-            } else {
                 // Either far above the ground or far below it.
-                let node = place[b].map(|c| (c * CELLS) as i32);
-                d.fill(base.node(node));
+                None => d.fill(base.node(place[b].map(|c| (c * CELLS) as i32))),
             }
+            let sides = |s: usize| if vertex(s) == NONE { V3::ZERO } else { g.broad(vertex(s)).0 };
+            shell::blend(d, corner[b], base.h, reach[b].iter().map(|&t| &m.tops[t as usize]), sides);
             if !m.heel.is_empty() {
                 weld(d, corner[b], base.h, &m.heel);
             }
@@ -151,103 +151,20 @@ impl Skin {
     }
 }
 
-/// Which vertices each node of block `b` takes its depth from: those around
-/// the nearest point of the ground.
-fn ties(g: &Ground, b: usize) -> Ties {
+/// The vertex nearest to each node of block `b`, but for those deep inside.
+fn nearest(g: &Ground, b: usize) -> Vec<u32> {
     let corner = g.field.corner(g.field.place(b));
-    let mut t = Ties { first: [0; BLOCK + 1], near: vec![], lift: vec![0.0; BLOCK] };
-    for s in 0..BLOCK {
+    let one = |s: usize| {
         let x = corner + v3((s % NODES) as f32, (s / NODES % NODES) as f32, (s / NODES / NODES) as f32) * g.field.h;
-        let feet = feet(g, x);
-        let all: f32 = feet.iter().map(|f| f.share).sum();
-        for f in &feet {
-            t.lift[s] += (f.h - feet[0].h) * f.share / all;
-            around(g, f, f.share / all, &mut t.near);
+        let (h, n) = g.height(x);
+        if h <= sunk(g) {
+            return NONE;
         }
-        t.first[s + 1] = t.near.len() as u16;
-    }
-    t
-}
-
-/// A point of the ground straight below some place, by its own normal.
-struct Below {
-    q: V3,
-    n: V3,
-    /// Height of the place above it.
-    h: f32,
-    share: f32,
-}
-
-/// Where the ground is nearest to `x`; in the middle of a crease, where that
-/// jumps from one side to the other, also where it is nearly as near.
-fn feet(g: &Ground, x: V3) -> Vec<Below> {
-    let below = |y: V3| {
-        let (v, d) = g.field.smooth(y);
-        let (h, n) = (v + g.ball, d.norm());
-        (Below { q: y - n * h, n, h, share: 1.0 }, d.len2())
+        let foot = x - n * h;
+        let far = |i: &u32| (g.p[*i as usize] - foot).len2();
+        g.near(foot, 1.75 * g.dx).into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(NONE)
     };
-    let (first, steep) = below(x);
-    if first.h <= 1.2 * DEEP * g.dx || steep < 1e-3 {
-        return vec![];
-    }
-    let mut out = vec![first];
-    if steep > 0.95 {
-        return out;
-    }
-    for k in 0..27 {
-        let way = v3((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32) - V3::splat(1.0);
-        let (mut f, steep) = below(x + way * (1.6 * g.dx));
-        f.h = (x - f.q).len();
-        f.share = (1.0 - (f.h - out[0].h) / (2.0 * g.dx)).clamp(0.0, 1.0).powi(2);
-        if steep > 0.5 && f.share > 0.0 && out.iter().all(|o| o.n.dot(f.n) < 0.8 || (o.q - f.q).len2() > 9.0 * g.dx * g.dx) {
-            out.push(f);
-        }
-    }
-    out
-}
-
-/// Shares of the vertices around a foot, such that a depth that changes evenly
-/// over the ground is met exactly.
-fn around(g: &Ground, f: &Below, share: f32, out: &mut Vec<(u32, f32)>) {
-    let r = 1.75 * g.dx;
-    let (u, v) = f.n.basis();
-    // Least squares fit of a plane over the ground around the foot.
-    let mut m = [[0.0f64; 3]; 3];
-    let near = g.near(f.q, r);
-    let term = |i: u32| {
-        let d = g.p[i as usize] - f.q;
-        let w = (1.0 - d.len2() / (r * r)).max(0.0).powi(2) * g.n[i as usize].dot(f.n).max(0.0);
-        (w as f64, [1.0, (d.dot(u) / g.dx) as f64, (d.dot(v) / g.dx) as f64])
-    };
-    for &i in &near {
-        let (w, e) = term(i);
-        (0..3).for_each(|a| (0..3).for_each(|b| m[a][b] += w * e[a] * e[b]));
-    }
-    if m[0][0] <= 1e-4 {
-        return;
-    }
-    // A little stiffness keeps lopsided neighbourhoods tame.
-    m[1][1] += 0.02 * m[0][0];
-    m[2][2] += 0.02 * m[0][0];
-    let c = solve(m);
-    for &i in &near {
-        let (w, e) = term(i);
-        let w = w * (c[0] * e[0] + c[1] * e[1] + c[2] * e[2]);
-        if w != 0.0 {
-            out.push((i, w as f32 * share));
-        }
-    }
-}
-
-/// Solution of the symmetric system m c = (1, 0, 0).
-fn solve(m: [[f64; 3]; 3]) -> [f64; 3] {
-    let cof = |a: usize, b: usize| {
-        let (r, c) = ([(a + 1) % 3, (a + 2) % 3], [(b + 1) % 3, (b + 2) % 3]);
-        m[r[0]][c[0]] * m[r[1]][c[1]] - m[r[0]][c[1]] * m[r[1]][c[0]]
-    };
-    let c = [cof(0, 0), cof(0, 1), cof(0, 2)];
-    let det = m[0][0] * c[0] + m[0][1] * c[1] + m[0][2] * c[2];
-    c.map(|v| v / det)
+    (0..BLOCK).map(one).collect()
 }
 
 /// Join the lower end of the thread to the body with a fillet.
@@ -307,8 +224,9 @@ fn finish(now: &Grid, then: &Grid, ahead: impl Fn(V3) -> V3 + Sync) -> Mesh {
     let net = nets::surface(now, 0.0).halved();
     let onto = |g: &Grid, p: V3| {
         let (v, d) = g.smooth_within(p)?;
-        let l = d.len2();
-        (l > 0.04).then(|| p - d * (v / l).clamp(-g.h, g.h))
+        // In a fold the field is flat, and the nearest zero anywhere.
+        let l = d.len2().max(0.04);
+        Some(p - d * (v / l).clamp(-g.h, g.h))
     };
     let placed = par::map(net.p.len().div_ceil(1024), |c| {
         let one = |i: usize| -> Option<(V3, V3, V3)> {
@@ -388,5 +306,39 @@ mod tests {
         let [body, ..] = exposed(&skin, &mut bake, 12.0, 12.02);
         let seen = body.p.iter().zip(&body.motion).filter(|(p, _)| p.y > 1.01);
         assert!(seen.map(|(_, m)| m.len()).fold(0.0, f32::max) < 0.005);
+    }
+
+    #[test]
+    fn a_sheet_comes_down_over_a_gap_in_one_piece() {
+        // Two discs with round rims on each other, and honey over their edge.
+        let rim = (0..=12).map(|k| (std::f32::consts::PI * (k as f32 / 12.0 - 0.5)).sin_cos());
+        let mut line = vec![(0.0, 0.0)];
+        line.extend(rim.map(|(s, c)| (2.4 + 0.6 * c, 0.6 + 0.6 * s)));
+        line.push((0.0, 1.2));
+        let disc = shapes::lathe(&line, 128);
+        let parts = [(&disc, Xf::ID), (&disc, Xf::translate(v3(0.0, 1.2, 0.0)))];
+        let room = Aabb::new(v3(-5.0, -0.5, -5.0), v3(5.0, 4.0, 5.0));
+        let honey = Liquid::kitchen(10.0);
+        let ground = Arc::new(Ground::new(&parts, room, 0.1, honey.sheet(2.0), 1.8, |_| 1.8));
+        let spout = Spout { path: vec![v3(0.0, 9.0, 1.6)], rate: 10.0, from: 0.0, until: 9.0, ..Spout::default() };
+        let mut bake = Bake::new(Pour::new(ground.clone(), honey, spout));
+        let skin = Skin::new(ground.clone());
+        let [body, ..] = exposed(&skin, &mut bake, 2.5, 2.52);
+        // Every triangle in sight faces as its corners do, unless it is torn.
+        let (mut lowest, mut all, mut torn) = (f32::MAX, 0.0, 0.0);
+        for (t, tri) in body.tri.iter().enumerate() {
+            let c = body.corners(t, 0.0);
+            if c[1].y < 0.2 || c[1].z < 2.0 || ground.height(c[1]).0 < 0.05 {
+                continue;
+            }
+            let face = (c[1] - c[0]).cross(c[2] - c[0]);
+            lowest = lowest.min(c[1].y);
+            all += face.len();
+            if tri.iter().any(|&i| body.n[i as usize].dot(face) < 0.3 * face.len()) {
+                torn += face.len();
+            }
+        }
+        assert!(lowest < 0.9, "it is still at {lowest}");
+        assert!(torn < 0.002 * all, "{torn} of {all} is torn");
     }
 }

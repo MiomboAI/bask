@@ -1,5 +1,7 @@
 //! What flows.
 
+use crate::GRAVITY;
+
 /// g, cm and s: 1 Pa s is 10 g/(cm s), 1 mN/m is 1 g/s^2.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Liquid {
@@ -19,6 +21,12 @@ impl Liquid {
         let v = pascal_seconds.max(1e-3);
         let sugar = ((v / 0.01).log10() / 3.0).clamp(0.0, 1.0);
         Liquid { density: 1.0 + 0.4 * sugar, viscosity: v * 10.0, tension: 70.0 - 20.0 * sugar, grip: 0.6, foam: 0.4 }
+    }
+
+    /// How deep it runs down a wall that so many cm^3 per second come down on
+    /// every centimetre of width.
+    pub fn sheet(&self, flux: f32) -> f32 {
+        (3.0 * self.viscosity * flux / (self.density * GRAVITY)).cbrt()
     }
 
     /// The same as numbers.

@@ -136,6 +136,13 @@ impl Poured {
         Poured { tag: o.tag, id: o.id, begin, mats, bubble, liquid: jug.liquid, spout, room, near, baked }
     }
 
+    /// Radius of the ball that finds no way into the gaps the liquid passes
+    /// over: tension spans a few millimetres, and a sheet does not dive into
+    /// a hollow narrower than it is deep.
+    fn bridged(&self) -> f32 {
+        self.liquid.sheet(self.spout.rate / WIDE).clamp(0.25, 0.8)
+    }
+
     fn bake(&self) -> RefCell<Baked> {
         // Objects stand on y = 0, whether or not something is drawn there.
         let table = shapes::plane(1e4, 1e4);
@@ -147,7 +154,7 @@ impl Poured {
             let away = (p - p.max(under.lo).min(under.hi)).map(f32::abs);
             if away.x.max(away.z) < 3.0 { DEEPEST } else { DEEP }
         };
-        let ground = Arc::new(Ground::new(&parts, self.room, cell(&self.liquid), BRIDGED, DEEPEST, mound));
+        let ground = Arc::new(Ground::new(&parts, self.room, cell(&self.liquid), self.bridged(), DEEPEST, mound));
         let pour = Pour::new(ground.clone(), self.liquid, self.spout.clone());
         RefCell::new(Baked { bake: Bake::new(pour), skin: Skin::new(ground) })
     }
@@ -172,9 +179,9 @@ impl Poured {
     }
 }
 
-/// The width of gaps a film bridges, and the greatest depths expected under
-/// the stream and elsewhere, all in cm.
-const BRIDGED: f32 = 0.25;
+/// Width, in cm, over which a pour comes down a side.
+const WIDE: f32 = 5.0;
+/// The greatest depths expected under the stream and elsewhere, in cm.
 const DEEPEST: f32 = 1.8;
 const DEEP: f32 = 0.9;
 

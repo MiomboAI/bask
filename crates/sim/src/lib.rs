@@ -32,6 +32,7 @@ pub mod quat;
 pub mod rigid;
 pub mod sdf;
 pub mod sheet;
+pub mod shell;
 pub mod skin;
 pub mod specks;
 pub mod spray;
