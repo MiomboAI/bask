@@ -157,7 +157,7 @@ impl Builder<'_> {
             return Ok(match dy {
                 Some(y) => v3(dx, y, dz),
                 // A tilted thing lies on the ground, unless it hangs.
-                None if place.tilt != V3::ZERO && !place.hangs => v3(dx, -b.lo.y, dz),
+                None if place.tilt != V3::ZERO && !place.hangs => v3(dx, -obj.lowest(), dz),
                 None => v3(dx, 0.0, dz),
             });
         };

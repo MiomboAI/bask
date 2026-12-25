@@ -303,6 +303,32 @@ def headphones : anodised color rgb(.05,.05,.053)
       tube -1.9,2.8*cos(u*6.2832)*1.1,2.8*sin(u*6.2832) radius 1.05 cushion
 
 // A film camera with a separate finder.
+mat strap w=2 thread=rgb(.55,.44,.30) : leather
+  edge = abs(abs(uv.y)-(w*.5-.2))
+  sewn = smooth(.045,.025,edge)*smooth(.36,.28,abs(fract(uv.x/.36)-.5)*.9+edge)
+  color = mix(color,thread,sewn)
+  bump = bump+.03*sewn-.02*smooth(.10,.03,edge)
+
+// Its strap closed, standing on it; the hands go, eight steps a second.
+def watch hour=10 minute=8 dial=rgb(.012,.028,.085) say="Automatic" : steel polished
+  sec = 36+floor(t*8)/8
+  group tilt 68,0 at 0,4.42,0
+    lathe 0,0 1.6,0 1.7,.04 1.96,.14 2,.3 2,.58 1.95,.66 1.82,.82 1.74,.84 1.72,.6 0,.6 round .025
+    for i 4
+      tube (floor(i/2)-.5)*2.26,.42,(i%2-.5)*2.9,.27 (floor(i/2)-.5)*2.34,.36,(i%2-.5)*4.1,.22 (floor(i/2)-.5)*2.34,.14,(i%2-.5)*4.8,.13
+    extrude (sin(u*tau),cos(u*tau))*(.30+.014*cos(u*tau*26)) height .32 round .03 tilt 0,-90 at 2,.36,0
+    lathe 1.72,.61 1.72,.74 1.60,.625 1.60,.61 1.72,.61 steel brushed
+    cyl 1.62 .02 anodised color dial brushed at 0,.6,0
+    ring 12 radius 1.30 box .07,.04,.34 round .012 at 0,.62,0
+    ring 60 radius 1.545 box .014,.004,.07 paint color rgb(.7,.7,.68) at 0,.62,0
+    text say .15 depth .004 flat color rgb(.7,.7,.68) at 0,.62,.72
+    hand .92 .13 .02 at 0,.665,0 turn (hour+minute/60)*30
+    hand 1.42 .10 .02 at 0,.69,0 turn minute*6+sec*.1
+    hand 1.5 .022 .01 at 0,.715,0 turn sec*6
+    cyl .05 .13 at 0,.62,0
+    lathe 1.72,.82 1.60,.875 1.1,.93 0,.95 smooth window tint rgb(.985,.985,1)
+    band -2.3,.2 -3.05,-.6 -3.35,-2.2 -2.7,-4.1 -.8,-5.3 1.2,-5.2 2.9,-3.9 3.35,-2 3.05,-.6 2.3,.2 width 2 thick .3 smooth strap turn 90
+
 def rangefinder : anodised color rgb(.42,.42,.43)
   extrude -5.6,-1.6 5.6,-1.6 6.6,-1.1 7,0 6.6,1.1 5.6,1.6 -5.6,1.6 -6.6,1.1 -7,0 -6.6,-1.1 height 7.6 corner .5 round .15
   extrude -5.65,-1.66 5.65,-1.66 6.67,-1.14 7.06,0 6.67,1.14 5.65,1.66 -5.65,1.66 -6.67,1.14 -7.06,0 -6.67,-1.14 height 4 corner .5 round .05 leather color rgb(.017,.016,.016) at 0,1.2,0

@@ -429,7 +429,7 @@ mat pastry color=rgb(.52,.24,.065)
   bump = .02*leafy+.01*fbm(p*4,3)
 
 def croissant kinds=3 : pastry
-  tube -5.2,.9,3.4,.35 -4.7,1.2,1.2,1 -3,1.7,-.7,1.75 0,2,-1.5,2.15 3,1.7,-.7,1.75 4.7,1.2,1.2,1 5.2,.9,3.4,.35 flat .82
+  tube -5.2,.9,3.4,.35 -4.7,1.2,1.2,1 -3,1.7,-.7,1.75 0,2,-1.5,2.15 3,1.7,-.7,1.75 4.7,1.2,1.2,1 5.2,.9,3.4,.35 flat .82 at 0,.42,0
 
 mat cookie_dough kind=0 color=rgb(.50,.27,.095)
   stock = .7,.8,3
@@ -496,16 +496,20 @@ def ice_cube kinds=4 : ice
   k = rnd()*50
   solid 3.6,3.4,3.6 boxed(p-(0,1.6,0),(2.7,2.5,2.7))-.3+.14*fbm(p*.7+k,2)+.02*fbm(p*2.2+k,2) res .05
 
-mat bark color=rgb(.24,.095,.035)
+// Fibres run along the stick; the scraped outside shows paler streaks.
+mat bark color=rgb(.22,.082,.030)
   stock = .6,1.5,5
-  color = color*(1+.25*fbm((uv.x*.5,uv.y*6,3),4))*(1+.12*fbm(p*2+id*9,3))
+  fibre = fbm((uv.x*6+.9*fbm((uv.x,uv.y*.7,id*9),2),uv.y*.45,id*20),4)
+  streak = smooth(.25,.6,fbm((uv.x*1.6+.5*fbm((uv.x*.7,uv.y*.5,id*3),2),uv.y*.12,id*30),3))
+  color = mix(color,rgb(.40,.21,.10),.55*streak)*(1+.4*fibre)*(1+.2*fbm(p*.6+id*9,3))
   rough = .75
-  bump = .012*fbm((uv.x*.6,uv.y*9,3),4)
+  bump = .022*fibre
 
-// Quills: a strip rolled in from both sides.
+// Quills: a strip rolled in from both sides, dried a little crooked.
 def cinnamon : bark
-  band (.18+.62*u)*cos(u*13)+.62,.95+(.18+.62*u)*sin(u*13) width 7..9 thick .09
-  band -(.18+.62*u)*cos(u*13)-.62,.95+(.18+.62*u)*sin(u*13) width 7..9 thick .09
+  k = rnd()*50
+  for i 2
+    band (i*2-1)*((.18+.62*u)*cos(u*13)+.62),.95+(.18+.62*u)*sin(u*13) width 7..9 thick .09 warp (p.x+.16*fbm((p.z*.3,k,i),1),p.y*(1+.14*fbm((p.z*.3,k,p.x*.3),1)),p.z+.2*fbm((p.x*1.1,p.y*1.1,k),1))
 
 // A drop, flattened, in a dry skin that shrank into fine wrinkles.
 mat almond_skin color=rgb(.20,.072,.024)

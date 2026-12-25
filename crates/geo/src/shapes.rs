@@ -303,7 +303,8 @@ fn wall(m: &mut Mesh, o: &[P2], h: f32, r: f32) {
 }
 
 /// A strip `t` thick and `width` wide: `path` is its course in the xy plane,
-/// its width lies along z. Ends and edges are rounded.
+/// its width lies along z. Ends and edges are rounded. Surface coordinates run
+/// along the course and across it, 0 on the middle line.
 pub fn band(path: &[P2], width: f32, t: f32) -> Mesh {
     let n = path.len();
     let across = |i: usize| {
@@ -337,6 +338,9 @@ pub fn band(path: &[P2], width: f32, t: f32) -> Mesh {
     let mut m = extrude(&outline, &[], width, t * 0.3);
     // The prism's outline lies in xz and its height along y: swap the two.
     m.transform(&Xf { x: V3::X, y: V3::Z, z: V3::Y, o: v3(0.0, 0.0, -width * 0.5) });
+    for (uv, p) in m.uv.iter_mut().zip(&m.p) {
+        uv[1] = p.z;
+    }
     m
 }
 

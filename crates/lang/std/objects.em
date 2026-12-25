@@ -183,7 +183,7 @@ def candlestick h=16 lit=1 : brass
   lathe 0,.3 4,.3 4.3,0 4.6,.1 4.5,.5 2.6,1.1 1,1.9 .6,3 .75,h*.35 1.3,h*.45 .7,h*.55 .55,h*.82 .8,h*.9 1.7,h*.94 1.7,h*.97 1.15,h*.98 1.15,h 0,h smooth
   candle 17..20 1.05 lit at 0,h-.6,0
 
-def wicker_hoop r=10 w=.2 y=1 i=0 : rattan
+def wicker_hoop r=10 w=.2 y=.27 i=0 : rattan
   tube (r+w*sin(u*150.8+i*3.1416))*cos(u*6.2832),y,(r+w*sin(u*150.8+i*3.1416))*sin(u*6.2832) radius .27
 
 mat rattan color=rgb(.40,.235,.10)

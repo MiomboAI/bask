@@ -68,7 +68,21 @@ impl Edges {
         }
         Edges { ends, of }
     }
+
+    /// The two triangles beside each edge, the second `NONE` at a border.
+    fn faces(&self) -> Vec<[u32; 2]> {
+        let mut faces = vec![[NONE; 2]; self.ends.len()];
+        for (t, of) in self.of.iter().enumerate() {
+            for &e in of {
+                let f = &mut faces[e as usize];
+                f[(f[0] != NONE) as usize] = t as u32;
+            }
+        }
+        faces
+    }
 }
+
+const NONE: u32 = u32::MAX;
 
 /// A mesh being refined. Corners have one vertex per face; `weld` gives all
 /// vertices at one place the same number, so that both sides of a crease are
@@ -110,48 +124,41 @@ impl Refiner<'_> {
         blocks.into_iter().flatten().collect()
     }
 
-    /// Split the edges `wanted` picks (given their two ends and length) and
-    /// whatever else keeps triangles well shaped. Returns the ends of each
-    /// vertex this added.
-    fn split(&mut self, wanted: impl FnOnce(&Self, &[[u32; 2]]) -> Vec<bool>) -> Vec<[u32; 2]> {
+    /// Split the edges `wanted` picks (given their two ends) and whatever else
+    /// keeps triangles well shaped, or will once they are relaxed. Returns the
+    /// ends of each vertex this added.
+    fn split(&mut self, relaxed: bool, wanted: impl FnOnce(&Self, &[[u32; 2]]) -> Vec<bool>) -> Vec<[u32; 2]> {
         let count = self.m.p.len();
         let edges = Edges::new(&self.m.tri, count);
         let welded: Vec<[u32; 3]> = self.m.tri.iter().map(|t| t.map(|i| self.weld[i as usize])).collect();
         let shared = Edges::new(&welded, count);
         let mut cut = vec![false; shared.ends.len()];
-        let own = wanted(self, &edges.ends);
+        let mut own = wanted(self, &edges.ends);
+        let strips = if relaxed { self.strips(&edges, &mut own) } else { vec![false; edges.of.len()] };
         for (e, s) in edges.of.iter().zip(&shared.of) {
             (0..3).for_each(|k| cut[s[k] as usize] |= own[e[k] as usize]);
         }
         // Halving a short side alone makes slivers: where a triangle is
         // split, its longest side is split as well.
-        let length = |e: u32| {
-            let [a, b] = shared.ends[e as usize];
-            (self.m.p[a as usize] - self.m.p[b as usize]).len2()
-        };
-        let longest: Vec<u32> = shared
-            .of
-            .iter()
-            .map(|e| *e.iter().max_by(|a, b| length(**a).total_cmp(&length(**b)).then(b.cmp(a))).unwrap())
-            .collect();
+        let longest: Vec<u32> = shared.of.iter().map(|e| self.longest(&shared, e)).collect();
         let mut spread = true;
         while spread {
             spread = false;
-            for (e, l) in shared.of.iter().zip(&longest) {
-                if !cut[*l as usize] && e.iter().any(|&k| cut[k as usize]) {
+            for ((e, l), strip) in shared.of.iter().zip(&longest).zip(&strips) {
+                if !strip && !cut[*l as usize] && e.iter().any(|&k| cut[k as usize]) {
                     cut[*l as usize] = true;
                     spread = true;
                 }
             }
         }
 
-        let mut middle = vec![u32::MAX; edges.ends.len()];
-        let mut meet = vec![u32::MAX; shared.ends.len()];
+        let mut middle = vec![NONE; edges.ends.len()];
+        let mut meet = vec![NONE; shared.ends.len()];
         let mut added = vec![];
         for (e, s) in edges.of.iter().zip(&shared.of) {
             for k in 0..3 {
                 let (own, all) = (e[k] as usize, s[k] as usize);
-                if cut[all] && middle[own] == u32::MAX {
+                if cut[all] && middle[own] == NONE {
                     let new = (count + added.len()) as u32;
                     middle[own] = new;
                     meet[all] = meet[all].min(new);
@@ -173,7 +180,7 @@ impl Refiner<'_> {
         let slots = std::mem::take(&mut self.m.slot);
         for (t, (v, e)) in old.iter().zip(&edges.of).enumerate() {
             let mid = e.map(|e| middle[e as usize]);
-            let on = mid.map(|m| m != u32::MAX);
+            let on = mid.map(|m| m != NONE);
             let before = self.m.tri.len();
             match on {
                 [false, false, false] => self.m.tri.push(*v),
@@ -187,7 +194,7 @@ impl Refiner<'_> {
                     let k = (0..3).find(|&k| on[k] && !on[(k + 2) % 3]).unwrap();
                     let (a, b, c) = (v[k], v[(k + 1) % 3], v[(k + 2) % 3]);
                     let (x, y) = (mid[k], mid[(k + 1) % 3]);
-                    if y != u32::MAX {
+                    if y != NONE {
                         self.m.tri.extend([[a, x, c], [x, b, y], [x, y, c]]);
                     } else {
                         self.m.tri.extend([[a, x, c], [x, b, c]]);
@@ -201,29 +208,61 @@ impl Refiner<'_> {
         added
     }
 
+    /// The longest side of a triangle, given its three edges.
+    fn longest(&self, edges: &Edges, of: &[u32; 3]) -> u32 {
+        let length = |e: u32| {
+            let [a, b] = edges.ends[e as usize];
+            (self.m.p[a as usize] - self.m.p[b as usize]).len2()
+        };
+        *of.iter().max_by(|a, b| length(**a).total_cmp(&length(**b)).then(b.cmp(a))).unwrap()
+    }
+
+    /// Per edge the two triangles beside it when they form one flat piece, in
+    /// a moving mesh from beginning to end.
+    fn flat(&self, edges: &Edges) -> Vec<Option<[usize; 2]>> {
+        let m = &*self.m;
+        let faces = |s: &f32| -> Vec<V3> { (0..m.tri.len()).map(|t| m.face_normal(t, *s).norm()).collect() };
+        let times: &[f32] = if m.motion.is_empty() { &[0.0] } else { &[0.0, 1.0] };
+        let face: Vec<Vec<V3>> = times.iter().map(faces).collect();
+        let pair = |&[i, j]: &[u32; 2]| {
+            let (i, j) = (i as usize, j as usize);
+            let even = || face.iter().all(|n| n[i].dot(n[j]) > 0.99999);
+            (j != NONE as usize && even() && m.slot_of(i) == m.slot_of(j)).then_some([i, j])
+        };
+        edges.faces().iter().map(pair).collect()
+    }
+
+    /// Two flat triangles whose long sides are to be cut, but not their short
+    /// ones, are a piece of a strip: cutting it across takes a vertex on each
+    /// side and none on the diagonal between them. Takes the diagonals out of
+    /// `cut` and tells which triangles are such.
+    fn strips(&self, edges: &Edges, cut: &mut [bool]) -> Vec<bool> {
+        let mut strips = vec![false; edges.of.len()];
+        let slim: Vec<Option<u32>> = edges
+            .of
+            .iter()
+            .map(|of| (of.iter().filter(|&&e| cut[e as usize]).count() == 2).then(|| self.longest(edges, of)))
+            .collect();
+        for (e, pair) in self.flat(edges).into_iter().enumerate() {
+            if let Some([i, j]) = pair.filter(|p| p.iter().all(|&t| slim[t] == Some(e as u32))) {
+                (strips[i], strips[j], cut[e]) = (true, true, false);
+            }
+        }
+        strips
+    }
+
     /// Turn the side two flat triangles share wherever that makes them rounder
     /// (Delaunay). Outlines are filled with slivers, and splitting slivers
     /// yields ever more of them.
     fn relax(&mut self) {
-        const NONE: u32 = u32::MAX;
         loop {
+            let edges = Edges::new(&self.m.tri, self.m.p.len());
+            let flat = self.flat(&edges);
             let m = &mut *self.m;
-            let edges = Edges::new(&m.tri, m.p.len());
-            let mut sides = vec![[NONE; 2]; edges.ends.len()];
-            for (t, of) in edges.of.iter().enumerate() {
-                for &e in of {
-                    let s = &mut sides[e as usize];
-                    s[(s[0] != NONE) as usize] = t as u32;
-                }
-            }
-            let face: Vec<V3> = (0..m.tri.len()).map(|t| m.face_normal(t, 0.0).norm()).collect();
             let mut busy = vec![false; m.tri.len()];
             let mut turned = false;
-            for (&[a, b], &[t, u]) in edges.ends.iter().zip(&sides) {
-                let (i, j) = (t as usize, u as usize);
-                if u == NONE || busy[i] || busy[j] || face[i].dot(face[j]) < 0.99999 || m.slot_of(i) != m.slot_of(j) {
-                    continue;
-                }
+            for (&[a, b], pair) in edges.ends.iter().zip(&flat) {
+                let Some([i, j]) = pair.filter(|p| !p.iter().any(|&t| busy[t])) else { continue };
                 let across = |t: usize| *m.tri[t].iter().find(|&&v| v != a && v != b).unwrap_or(&a);
                 let (c, d) = (across(i), across(j));
                 let angle = |k: u32| {
@@ -248,7 +287,7 @@ impl Refiner<'_> {
         let long = |r: &Self, e: &[u32; 2], l: f32| (r.m.p[e[0] as usize] - r.m.p[e[1] as usize]).len2() > l * l;
         self.relax();
         while self.m.tri.len() < LIMIT {
-            if self.split(|r, ends| ends.iter().map(|e| long(r, e, d.coarse)).collect()).is_empty() {
+            if self.split(true, |r, ends| ends.iter().map(|e| long(r, e, d.coarse)).collect()).is_empty() {
                 break;
             }
             self.relax();
@@ -258,7 +297,7 @@ impl Refiner<'_> {
         // Edges between older vertices have been found straight before.
         let mut fresh = 0;
         while self.m.tri.len() < LIMIT {
-            let added = self.split(|r, ends| {
+            let added = self.split(false, |r, ends| {
                 let test: Vec<usize> =
                     (0..ends.len()).filter(|&i| ends[i][1] >= fresh && long(r, &ends[i], d.fine)).collect();
                 let pairs: Vec<[u32; 2]> = test.iter().map(|&i| ends[i]).collect();
@@ -355,7 +394,7 @@ impl Mesh {
     pub fn warp(&mut self, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync) {
         let size = self.bounds().size().len();
         let mut r = Refiner::new(self);
-        let detail = Detail { coarse: size / 32.0, fine: size / 400.0, error: size / 4000.0 };
+        let detail = Detail { coarse: size / 32.0, fine: size / 400.0, error: size / 2000.0 };
         r.follow(detail, &|s: &Sites| f(s).into_iter().map(|w| w[0]).collect());
         let itself: Vec<[u32; 2]> = (0..r.m.p.len() as u32).map(|i| [i, i]).collect();
         let bent = r.halfway(&itself, &f);
@@ -443,6 +482,15 @@ mod tests {
         m.displace(|s| vec![0.0; s.p.len()]);
         assert!(closed(&m) && (area(&m) / before - 1.0).abs() < 1e-3);
         assert!(m.tri.len() < 13_000, "{} triangles", m.tri.len());
+    }
+
+    #[test]
+    fn thin_strips_are_cut_across_and_not_lengthwise() {
+        // A roll of cloth: its course has far more corners than its length.
+        let course: Vec<(f32, f32)> = (0..200).map(|i| (i as f32 * 0.05, 0.4 * (i as f32 * 0.1).sin())).collect();
+        let mut m = shapes::band(&course, 10.0, 0.1);
+        m.warp(|s| s.p.iter().map(|&p| [p, V3::X, V3::Y, V3::Z]).collect());
+        assert!(closed(&m) && m.tri.len() < 40_000, "{} triangles", m.tri.len());
     }
 
     #[test]

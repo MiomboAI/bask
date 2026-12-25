@@ -8,7 +8,13 @@ fn boxes(src: &str, frame: usize) -> Vec<Aabb> {
     let film = Film::compile(&format!("{src}\nvoid")).unwrap_or_else(|e| panic!("{src}: {e:?}"));
     let mut stage = film.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{src}: {e:?}"));
     let scene = stage.scene(frame).unwrap_or_else(|e| panic!("{src}: {e:?}"));
-    scene.items.iter().map(|i| i.shape.bounds().transformed(&i.xf[0])).collect()
+    // Corner by corner: the box around a leaning box is too large.
+    let around = |i: &em_scene::Item| {
+        let mut b = Aabb::EMPTY;
+        i.shape.mesh.p.iter().for_each(|p| b.grow(i.xf[0].point(*p)));
+        b
+    };
+    scene.items.iter().map(around).collect()
 }
 
 #[test]

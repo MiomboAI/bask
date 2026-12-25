@@ -21,7 +21,10 @@ fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
         // Copies share their shapes.
         let mut shapes = HashMap::new();
         for item in &scene.items {
-            b = b.union(&item.shape.bounds().transformed(&item.xf[0]));
+            // Corner by corner: the box around a leaning box is too large.
+            for p in &item.shape.mesh.p {
+                b.grow(item.xf[0].point(*p));
+            }
             shapes.insert(Arc::as_ptr(&item.shape), item.shape.mesh.tri.len());
         }
         let triangles: usize = shapes.values().sum();
@@ -30,8 +33,9 @@ fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
             // Land to the horizon has hollows, and its price is per shot.
             return None;
         }
-        // A flame hangs above its wick, a stone is let into the ground.
-        let stands = (-0.2 * size..0.05 * size).contains(&b.lo.y) || !scene.volumes.is_empty();
+        // A flame hangs above its wick; a stone, a puddle or a soft loaf is let
+        // into the ground.
+        let stands = (-0.2 * size..0.03 * size).contains(&b.lo.y) || !scene.volumes.is_empty();
         (!stands || triangles > 400_000).then(|| format!("{}: from y {} up, {triangles} triangles", names[i], b.lo.y))
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();

@@ -245,6 +245,11 @@ impl Solid {
         self.feet.get_or_init(|| self.extremes(-1.0, 12))
     }
 
+    /// Height of the very lowest; `bounds` around a leaning thing reach deeper.
+    pub fn lowest(&self) -> f32 {
+        self.feet().iter().map(|f| f.y).reduce(f32::min).unwrap_or(self.bounds.lo.y)
+    }
+
     /// The highest points likewise.
     pub fn peaks(&self) -> &[V3] {
         self.peaks.get_or_init(|| self.extremes(1.0, 24))
