@@ -8,7 +8,8 @@ use crate::camera;
 use crate::frame::{Part, PARTS};
 use crate::lights::LightSample;
 use crate::matter::Sight;
-use crate::media::{self, offset};
+use crate::media::offset;
+use crate::walk::{walk, Body};
 use em_base::hash::{combine, Rng};
 use em_base::sampler::Sampler8;
 use em_base::{Fx8, Mx8, V3x8, V3};
@@ -161,7 +162,8 @@ impl Tracer<'_> {
             for l in k.each(k.sub) {
                 let i = k.idx[l] as usize;
                 let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x51f1), 131 + k.wave));
-                let (out, steps) = media::walk(&self.r.matter.world, k.lane(l).item, p.s[i], pw[l], nn[l], color[l], k.m.sss_radius, &mut rng);
+                let body = Body::new(color[l], k.m.sss_radius);
+                let (out, steps) = walk(&self.r.matter.world, k.lane(l).item, p.s[i], (pw[l], nn[l]), &body, &mut rng);
                 p.work[i] += work::STEP * steps as f32;
                 if let Some(e) = out {
                     gain[l] = e.weight;

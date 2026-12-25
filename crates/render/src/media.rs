@@ -1,10 +1,9 @@
-//! Light inside things and in the air: phase functions, haze, bounded
-//! volumes and subsurface random walks.
+//! Light in the air: phase functions, haze and bounded volumes.
 
 use em_base::hash::Rng;
-use em_base::{v3, Fx8, V3};
+use em_base::{Fx8, V3};
 use em_field::{Input, Machine, CHUNK};
-use em_geo::{Ray, World};
+use em_geo::Ray;
 use em_scene::Haze;
 use std::f32::consts::{PI, TAU};
 
@@ -149,73 +148,6 @@ pub fn volume(
     (trans, emit, s)
 }
 
-/// Where light entering a scattering body comes out again.
-pub struct Exit {
-    pub p: V3,
-    /// Outward normal at the exit point.
-    pub n: V3,
-    pub weight: V3,
-}
-
-/// Random walk below the surface of `item`, starting at `p` with outward
-/// normal `n`. `color` is the overall diffuse albedo the body should show and
-/// `radius` its mean free path (Chiang et al. 2016 inversion).
-pub fn walk(world: &World, item: u32, s: f32, p: V3, n: V3, color: V3, radius: V3, rng: &mut Rng) -> (Option<Exit>, u32) {
-    let albedo = color.map(|a| {
-        let a = a.clamp(0.0, 0.999);
-        1.0 - (-5.094_06 * a + 2.611_88 * a * a - 4.318_05 * a * a * a).exp()
-    });
-    let ext = v3(0.0, 0.0, 0.0);
-    let ext = {
-        let f = |a: f32, r: f32| 1.0 / (r.max(1e-4) * (1.9 - a + 3.5 * (a - 0.8) * (a - 0.8)));
-        v3(f(color.x, radius.x), f(color.y, radius.y), f(color.z, radius.z)) + ext
-    };
-    let mut beta = V3::ONE;
-    let mut d = cosine_about(-n, rng);
-    let mut o = p - n * offset(p);
-    for step in 0..256u32 {
-        // Choose a wavelength band in proportion to what it still carries.
-        let w = beta / (beta.x + beta.y + beta.z).max(1e-12);
-        let u = rng.f();
-        let e = if u < w.x { ext.x } else if u < w.x + w.y { ext.y } else { ext.z };
-        let t = -(1.0 - rng.f()).ln() / e;
-        let hit = world.hit_item(Ray { o, d, tmin: 0.0, tmax: t }, s, item);
-        let t = t.min(hit.t);
-        let tr = ext.map(|e| (-e * t).exp());
-        if hit.t.is_finite() {
-            beta = beta * tr / w.dot(tr).max(1e-12);
-            let it = &world.items[item as usize];
-            let inv = it.inv_at(s);
-            let ng = inv.normal_by_inverse(it.shape.mesh.face_normal(hit.tri as usize, s)).norm();
-            let ng = if ng.dot(d) < 0.0 { -ng } else { ng };
-            return (Some(Exit { p: o + d * t, n: ng, weight: beta }), step + 1);
-        }
-        beta = beta * ext * albedo * tr / w.dot(ext * tr).max(1e-12);
-        o += d * t;
-        d = sphere(rng);
-        if step > 4 {
-            let q = beta.max_comp().min(1.0);
-            if rng.f() >= q {
-                return (None, step + 1);
-            }
-            beta = beta / q;
-        }
-    }
-    (None, 256)
-}
-
-fn sphere(rng: &mut Rng) -> V3 {
-    let z = 1.0 - 2.0 * rng.f();
-    let r = (1.0 - z * z).max(0.0).sqrt();
-    let (s, c) = (TAU * rng.f()).sin_cos();
-    v3(r * c, r * s, z)
-}
-
-fn cosine_about(n: V3, rng: &mut Rng) -> V3 {
-    let d = n + sphere(rng) * 0.9999;
-    d.norm()
-}
-
 /// Safe distance to step off a surface at `p`.
 #[inline(always)]
 pub fn offset(p: V3) -> f32 {
@@ -225,6 +157,7 @@ pub fn offset(p: V3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_base::v3;
 
     #[test]
     fn phase_function_is_normalised_and_sampled_correctly() {
@@ -233,7 +166,7 @@ mod tests {
             let n = 40_000;
             let (mut one, mut mean) = (0.0, 0.0);
             for _ in 0..n {
-                one += hg(g, sphere(&mut r).y) * 4.0 * PI / n as f32;
+                one += hg(g, hg_sample(0.0, V3::Y, r.f(), r.f()).y) * 4.0 * PI / n as f32;
                 mean += hg_sample(g, V3::Y, r.f(), r.f()).y / n as f32;
             }
             assert!((one - 1.0).abs() < 0.03 && (mean - g).abs() < 0.02, "g {g}: {one} {mean}");

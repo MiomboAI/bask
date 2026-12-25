@@ -24,6 +24,7 @@ pub mod sky;
 pub mod sunshine;
 pub mod table;
 pub mod veils;
+pub mod walk;
 
 pub use camera::Projection;
 pub use frame::{Frame, Light, Part, Settings, PARTS};

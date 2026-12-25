@@ -1,0 +1,147 @@
+//! Light below a surface: random walks through scattering bodies.
+//!
+//! Left to chance most walks into a dark body die inside. These are drawn
+//! back to the surface they entered by, along the path light takes through a
+//! deep slab (Krivanek and d'Eon 2014, after Dwivedi), in most of their
+//! steps; the others go by chance, for bodies that are no slab. Every step is
+//! weighed as if any colour and either way could have led there.
+
+use crate::media::offset;
+use em_base::hash::Rng;
+use em_base::{v3, V3};
+use em_geo::{Ray, World};
+use std::f32::consts::TAU;
+
+/// Share of steps that are drawn back to the surface.
+const GUIDED: f32 = 0.6;
+/// Longest walk. What is still inside a very bright body after so many steps
+/// lies deep: this power of the body's colour comes out, taken to be where it
+/// went in.
+const LONGEST: u32 = 256;
+const DEEP: i32 = 10;
+
+/// What the inside of a body does to light, by colour.
+pub struct Body {
+    /// Share of light that comes back out of a deep one.
+    color: V3,
+    /// Scatterings per cm, counting those that absorb.
+    extinct: V3,
+    /// Share of light that survives one.
+    albedo: V3,
+    /// Length over which light fades towards a slab's surface, in free paths,
+    /// and the norm of the directions that go with it.
+    reach: f32,
+    norm: f32,
+}
+
+/// Where light entering a scattering body comes out again.
+pub struct Exit {
+    pub p: V3,
+    /// Outward normal at the exit point.
+    pub n: V3,
+    pub weight: V3,
+}
+
+impl Body {
+    /// A body that shows the diffuse reflectance `color` (inverted after van
+    /// de Hulst) and spreads light over about `radius` cm.
+    pub fn new(color: V3, radius: V3) -> Body {
+        let albedo = color.map(|c| {
+            let c = c.clamp(0.0, 0.999);
+            let s = 4.097_12 + 4.208_63 * c - (9.592_17 + 41.680_8 * c + 17.712_6 * c * c).sqrt();
+            1.0 - s * s
+        });
+        let extinct = |c: f32, r: f32| 1.0 / (r.max(1e-4) * (1.9 - c + 3.5 * (c - 0.8) * (c - 0.8)));
+        let a = albedo.max_comp().clamp(0.2, 0.9999);
+        let reach = 1.0 / (1.0 - a.powf(2.442_94 - 0.021_581_3 * a + 0.578_637 / a)).sqrt();
+        Body {
+            color,
+            extinct: v3(extinct(color.x, radius.x), extinct(color.y, radius.y), extinct(color.z, radius.z)),
+            albedo,
+            reach,
+            norm: ((reach + 1.0) / (reach - 1.0)).ln(),
+        }
+    }
+}
+
+/// Walk below the surface of `item`, from `p` with outward normal `n` until
+/// out again. Also tells the number of steps.
+pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, rng: &mut Rng) -> (Option<Exit>, u32) {
+    let mut beta = V3::ONE;
+    let mut o = p - n * offset(p);
+    let mut d = cosine_about(-n, rng);
+    // How much likelier than by chance guidance would have picked `d`.
+    let mut favour = 1.0;
+    let mut guided = rng.f() < GUIDED;
+    let (a, b) = n.basis();
+    for step in 1..=LONGEST {
+        let w = beta / (beta.x + beta.y + beta.z).max(1e-20);
+        let u = rng.f();
+        let e = if u < w.x { body.extinct.x } else if u < w.x + w.y { body.extinct.y } else { body.extinct.z };
+        // Free paths towards the surface are stretched, away from it squeezed.
+        let stretch = 1.0 - d.dot(n) / body.reach;
+        let t = -(1.0 - rng.f()).ln() / (e * if guided { stretch } else { 1.0 });
+        let hit = world.hit_item(Ray { o, d, tmin: 0.0, tmax: t }, s, item);
+        let out = hit.t.is_finite();
+        let t = t.min(hit.t);
+        let through = body.extinct.map(|e| (-e * t).exp());
+        let drawn = body.extinct.map(|e| (-e * stretch * t).exp()) * favour;
+        let (gain, chance, drawn) = if out {
+            (through, through, drawn)
+        } else {
+            let scattered = body.extinct * through;
+            (scattered * body.albedo, scattered, body.extinct * drawn * stretch)
+        };
+        beta = beta * gain / w.dot(chance * (1.0 - GUIDED) + drawn * GUIDED).max(1e-20);
+        if out {
+            let it = &world.items[item as usize];
+            let inv = it.inv_at(s);
+            let ng = inv.normal_by_inverse(it.shape.mesh.face_normal(hit.tri as usize, s)).norm();
+            let ng = if ng.dot(d) < 0.0 { -ng } else { ng };
+            return (Some(Exit { p: o + d * t, n: ng, weight: beta }), step);
+        }
+        o += d * t;
+        if step > 4 {
+            let q = (beta.max_comp() * 2.0).min(1.0);
+            if rng.f() >= q {
+                return (None, step);
+            }
+            beta = beta / q;
+        }
+        guided = rng.f() < GUIDED;
+        let cos = if guided { body.reach - (body.reach + 1.0) * (-rng.f() * body.norm).exp() } else { 1.0 - 2.0 * rng.f() };
+        favour = 2.0 / ((body.reach - cos) * body.norm);
+        let (sin, cos_about) = (TAU * rng.f()).sin_cos();
+        let r = (1.0 - cos * cos).max(0.0).sqrt();
+        d = a * (r * cos_about) + b * (r * sin) + n * cos;
+    }
+    (Some(Exit { p, n, weight: beta * body.color.map(|c| c.powi(DEEP)) }), LONGEST)
+}
+
+fn cosine_about(n: V3, rng: &mut Rng) -> V3 {
+    let (z, turn) = (1.0 - 2.0 * rng.f(), TAU * rng.f());
+    let r = (1.0 - z * z).max(0.0).sqrt();
+    (n + v3(r * turn.cos(), r * turn.sin(), z) * 0.9999).norm()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::Xf;
+    use em_geo::{shapes, Placed, Shape};
+    use std::sync::Arc;
+
+    /// A deep body shows the colour that was asked for, whatever that is.
+    #[test]
+    fn walks_return_the_wanted_share_of_light() {
+        let slab = Arc::new(Shape::new(shapes::rounded_box(v3(400.0, 100.0, 400.0), 0.0, 1)));
+        let world = World::new(vec![Placed::new(slab, Xf::ID, Xf::ID)]);
+        let start = (v3(0.0, world.bounds().hi.y, 0.0), V3::Y);
+        for (c, r) in [(v3(0.1, 0.3, 0.5), v3(0.1, 0.1, 0.1)), (v3(0.95, 0.8, 0.6), v3(0.3, 0.1, 0.05))] {
+            let (body, mut rng, n) = (Body::new(c, r), Rng::new(3), 40_000);
+            let sum = (0..n).filter_map(|_| walk(&world, 0, 0.0, start, &body, &mut rng).0).fold(V3::ZERO, |s, e| s + e.weight);
+            let off = sum / n as f32 - c;
+            assert!(off.map(f32::abs).max_comp() < 0.015, "{c:?} came out as {:?}", sum / n as f32);
+        }
+    }
+}
