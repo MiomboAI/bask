@@ -62,6 +62,11 @@ impl Program {
         self.inputs.iter().any(|(x, _)| *x == i)
     }
 
+    /// The same pattern in a space where axis `k` is called `to[k]`.
+    pub fn turned(&self, to: [usize; 3]) -> Program {
+        Program { inputs: self.inputs.iter().map(|&(i, r)| (i.turned(to), r)).collect(), ..self.clone() }
+    }
+
     /// Evaluate `groups` (at most `CHUNK`) groups of eight points. `input`
     /// supplies group `g` of an input; `output` receives `(index, g, value)`.
     pub fn run(

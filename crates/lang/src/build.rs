@@ -680,12 +680,14 @@ pub(crate) fn fuse(g: Group, key: u64) -> Group {
     for p in &melt {
         let mut m = p.shape.mesh.clone();
         m.transform(&p.xf);
+        let lies = p.xf.axes();
         let slots: Vec<u8> = p
             .mats
             .iter()
             .map(|mat| {
+                let mat = mat.turned(lies);
                 let i = mats.iter().position(|o| o.key == mat.key).unwrap_or_else(|| {
-                    mats.push(mat.clone());
+                    mats.push(mat);
                     mats.len() - 1
                 });
                 i.min(255) as u8

@@ -82,6 +82,18 @@ pub struct Mat {
     pub key: u64,
 }
 
+impl Mat {
+    /// For a part that becomes one with an object in which its axis `k` lies
+    /// along `to[k]`: grain keeps following the part.
+    pub(crate) fn turned(&self, to: [usize; 3]) -> Mat {
+        if !self.grained || to == [0, 1, 2] {
+            return self.clone();
+        }
+        let key = to.iter().fold(self.key, |k, &a| hash::combine64(k, a as u64));
+        Mat { mat: Arc::new(self.mat.turned(to)), key, ..self.clone() }
+    }
+}
+
 pub type Sets = Vec<(String, Val)>;
 
 /// A material as written: a name, changed settings, added treatments.

@@ -1,5 +1,6 @@
 //! What primitives, cuts and coverings make of a source text.
 
+use em_base::V3;
 use em_geo::Mesh;
 use em_lang::{Cache, Film};
 use em_scene::Item;
@@ -108,4 +109,21 @@ fn a_definition_hands_its_parameters_on() {
         i[0].materials[0].program.eval_points(&[em_base::V3::ZERO], 0.0)[0]
     };
     assert_eq!((color("fig"), color("fig ripe .7")), (0.2, 0.7));
+}
+
+#[test]
+fn grain_runs_along_a_part_however_it_stands_in_the_object() {
+    let rings = "mat rings : matte clean\n  color = gray(step(.5,fract(grain.x)))\n";
+    let i = items(&format!("{rings}def frame : rings\n  box 30,2,4\n  box 30,2,4 tilt 0,90 at 9,0,9\nframe"));
+    assert_eq!((i.len(), i[0].materials.len()), (1, 2), "one mesh, two directions");
+    // Does the colour change on the way from the middle along each axis?
+    let changes = |m: &em_scene::Material| {
+        [V3::X, V3::Y, V3::Z].map(|axis| {
+            let red = m.slots.iter().position(|s| *s == em_scene::Slot::ColorR).unwrap();
+            let c = m.program.eval(2, |i, k| em_field::at_point(i, axis * (0.2 + 0.5 * k as f32), 0.0)).swap_remove(red);
+            c[0] != c[1]
+        })
+    };
+    assert_eq!(changes(&i[0].materials[0]), [true, false, false]);
+    assert_eq!(changes(&i[0].materials[1]), [false, true, false]);
 }

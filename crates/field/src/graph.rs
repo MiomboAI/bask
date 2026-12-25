@@ -47,8 +47,18 @@ pub enum Input {
 /// Inputs that say where on an object a point is: its position, and the
 /// surface coordinates with their slopes.
 const AXES: [Input; 3] = [Input::X, Input::Y, Input::Z];
+const NORMAL: [Input; 3] = [Input::Nx, Input::Ny, Input::Nz];
 const SURFACE: [(Input, [Input; 3]); 2] =
     [(Input::U, [Input::Ux, Input::Uy, Input::Uz]), (Input::V, [Input::Vx, Input::Vy, Input::Vz])];
+
+impl Input {
+    /// What to read instead when axis `k` of the object is called `to[k]`.
+    pub(crate) fn turned(self, to: [usize; 3]) -> Input {
+        let vectors = [AXES, NORMAL, SURFACE[0].1, SURFACE[1].1];
+        let axis = |v: &[Input; 3]| v.iter().position(|i| *i == self).map(|k| v[to[k]]);
+        vectors.iter().find_map(axis).unwrap_or(self)
+    }
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Un {

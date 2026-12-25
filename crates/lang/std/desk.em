@@ -344,3 +344,56 @@ def rangefinder : anodised color rgb(.42,.42,.43)
     extrude (2.75+.05*cos(u*300))*cos(u*6.2832),(2.75+.05*cos(u*300))*sin(u*6.2832) height .8 round .04 lacquer color rgb(.02,.02,.02) at 0,1.2,0
     lathe 0,2 2.55,2 2.5,2.7 2.35,2.8 2.35,3.5 2.2,3.6 2.05,3.55 1.65,2.9 0,2.9 round .05 lacquer color rgb(.012,.012,.013)
     lathe 0,3 1.62,3 1.62,3.05 1.2,3.25 .6,3.36 0,3.4 smooth crystal tint rgb(.8,.85,1)
+
+// Quarter-sawn, both halves from one board: fine straight lines that mirror.
+mat spruce color=rgb(.62,.355,.13)
+  stock = .42,5,60
+  x = abs(uv.x)
+  late = smooth(.45,.95,fract(x*(6.5-.12*x)+.5*fbm((x*.5,uv.y*.03,id*9),2)))
+  color = color*(1-.30*late)*(1+.10*fbm((uv.x*9,uv.y*.7,3),3))*(1+.14*fbm(p*.06,3))
+  rough = .4
+  coat = 1
+  coatrough = .03+.06*smooth(0,.6,fbm(p*.15+3,4))
+
+mat bone color=rgb(.70,.63,.48)
+  stock = 1.9,3.5,40
+  color = color*(1+.1*fbm(p*.8,3))
+  rough = .3
+  sss = .4
+  radius = (.08,.06,.04)
+
+mat rosette : lacquer
+  d = len(p.x,p.y-33.2)
+  weave = step(.5,fract(atan(p.y-33.2,p.x)*14+floor(d*9)*.5))
+  color = mix(rgb(.030,.014,.008),rgb(.62,.47,.26),if(abs(d-5.95)<.3,weave,step(.5,fract(d*7))))
+
+def guitar_plate h=.35 open=5 : spruce
+  extrude 0,33.2 9,32.6 16,28 19.3,20 17.6,12 13.2,5 12,1 13.2,-5 13.8,-10 11.4,-14.6 5,-16.2 0,-16.3 -5,-16.2 -11.4,-14.6 -13.8,-10 -13.2,-5 -12,1 -13.2,5 -17.6,12 -19.3,20 -16,28 -9,32.6 height h hole open round .08 smooth
+
+// Standing on its tail, strings to the front; 65 cm from nut to saddle.
+def guitar top=spruce sides=mahogany : steel
+  group tilt 90,0 at 0,33.2,-5
+    guitar_plate .3 0 sides
+    guitar_plate 9.5 5.4 sides at 0,.2,0
+    guitar_plate .3 5.6 bone at 0,9.5,0 scale 1.007,1,1.007
+    guitar_plate .35 5 top at 0,9.6,0
+    lathe 5.2,0 6.7,0 6.7,.02 5.2,.02 5.2,0 rosette at 0,9.94,0
+    box 17,1,2.7 round .35 ebony at 0,9.9,15.4
+    box 7.6,1.35,.28 round .08 bone at 0,9.9,16.4
+    box 5.4,8,4 round 1.2 sides at 0,1.6,-17.6
+    extrude -2.8,-14 2.8,-14 2.55,-48.5 -2.55,-48.5 height 2.4 round .8 sides at 0,7.8,0
+    extrude -3.05,-5.6 3.05,-5.6 2.6,-48.5 -2.6,-48.5 height .62 round .05 ebony at 0,9.95,0
+    for i 18
+      box 5.2+.9*(1-.94387^(i+1)),.12,.2 round .05 at 0,10.53,-48.5+65*(1-.94387^(i+1))
+    for i 6
+      side = if(i<3,-1,1)
+      row = if(i<3,i,5-i)
+      tube (i-2.5)*1.02,11.22,16.4 (i-2.5)*.84,10.76,-48.5 radius .055-.006*i bronze
+      tube (i-2.5)*.84,10.76,-48.5 side*2,10-1.1*row,-53.4-4.46*row radius .055-.006*i bronze
+      group tilt -14,0 at 0,9.6,-48.5
+        cyl .4 1.7 round .08 at side*2,-1,-5-4.6*row
+        tube side*3.4,-.7,-5-4.6*row side*5,-.7,-5-4.6*row radius .2
+        ball .8 bone scale .5,.8,.95 at side*5.4,-1.35,-5-4.6*row
+    group tilt -14,0 at 0,9.6,-48.5
+      extrude -2.6,.3 2.6,.3 3.6,-3 3.8,-17 1.4,-18 -1.4,-18 -3.8,-17 -3.6,-3 height 1.7 round .12 sides at 0,-1.5,0
+      box 5.2,1.1,.45 round .08 bone at 0,0,.1

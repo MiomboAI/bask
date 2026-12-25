@@ -122,6 +122,12 @@ impl Material {
     pub fn drives(&self, s: Slot) -> bool {
         self.slots.contains(&s)
     }
+    /// The same material in a space where axis `k` is called `to[k]`.
+    pub fn turned(&self, to: [usize; 3]) -> Material {
+        const RELIEF: [Slot; 3] = [Slot::ReliefX, Slot::ReliefY, Slot::ReliefZ];
+        let slot = |s: &Slot| RELIEF.iter().position(|r| r == s).map_or(*s, |k| RELIEF[to[k]]);
+        Material { program: self.program.turned(to), slots: self.slots.iter().map(slot).collect(), ..self.clone() }
+    }
     /// Can light cross in a straight line, through a thin sheet or cut-outs?
     pub fn lets_light_by(&self) -> bool {
         (self.thin && self.drives(Slot::Clear)) || self.drives(Slot::Opacity)

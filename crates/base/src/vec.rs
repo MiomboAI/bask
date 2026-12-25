@@ -227,6 +227,14 @@ impl Xf {
         let o = -(x * self.o.x + y * self.o.y + z * self.o.z);
         Xf { x, y, z, o }
     }
+    /// The outer axis each of its own lies along, as near as an exchange of
+    /// axes comes to it.
+    pub fn axes(&self) -> [usize; 3] {
+        const ORDERS: [[usize; 3]; 6] = [[1, 2, 0], [2, 0, 1], [0, 2, 1], [2, 1, 0], [1, 0, 2], [0, 1, 2]];
+        let own = [self.x, self.y, self.z].map(|v| v.norm());
+        let fit = |to: &[usize; 3]| (0..3).map(|k| own[k][to[k]].abs()).sum::<f32>();
+        ORDERS.into_iter().max_by(|a, b| fit(a).total_cmp(&fit(b))).unwrap()
+    }
     /// Component-wise blend: exact for translation, good for the small
     /// rotations that happen inside one shutter interval.
     pub fn lerp(&self, b: &Xf, t: f32) -> Xf {
