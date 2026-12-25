@@ -100,7 +100,11 @@ impl Record {
         }
     }
 
-    pub fn probe(&self, px: usize) -> Probe {
+    pub fn probes(&self) -> Vec<Probe> {
+        (0..self.work.len()).map(|px| self.probe(px)).collect()
+    }
+
+    fn probe(&self, px: usize) -> Probe {
         let n = (self.sum.count[0][px] + self.sum.count[1][px]) as f32;
         let k = n / (self.weight[0][px] + self.weight[1][px]);
         let (mut mean, mut var) = (V3::ZERO, V3::ZERO);

@@ -56,6 +56,12 @@ pub fn map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     out.into_iter().map(|m| m.into_inner().unwrap().unwrap()).collect()
 }
 
+/// Parallel map that hands the items over, with their numbers.
+pub fn map_into<A: Send, B: Send>(items: Vec<A>, f: impl Fn(usize, A) -> B + Sync) -> Vec<B> {
+    let items: Vec<Mutex<Option<A>>> = items.into_iter().map(|a| Mutex::new(Some(a))).collect();
+    map(items.len(), |i| f(i, items[i].lock().unwrap().take().expect("each item is taken once")))
+}
+
 /// Split `data` into chunks of `size` and process each with its chunk index.
 pub fn chunks_mut<T: Send>(data: &mut [T], size: usize, f: impl Fn(usize, &mut [T]) + Sync) {
     let parts: Vec<Mutex<&mut [T]>> = data.chunks_mut(size).map(Mutex::new).collect();

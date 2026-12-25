@@ -1,6 +1,6 @@
 //! Renderer settings and output buffers.
 
-use em_base::{Xf, V3};
+use em_base::{par, Xf, V3};
 use em_scene::Camera;
 
 #[derive(Clone, Debug)]
@@ -147,33 +147,43 @@ impl Frame {
         self.items.get(self.item[i] as usize).map_or(self.pos[i], |(_, xf)| xf.point(self.pos[i]))
     }
 
-    /// Paste a tile with its corner at `(x, y)`.
-    pub(crate) fn blit(&mut self, t: &Frame, x: usize, y: usize) {
-        fn copy<T: Copy>(dst: &mut [T], src: &[T], dw: usize, sw: usize, at: usize) {
-            for (j, row) in src.chunks_exact(sw).enumerate() {
-                dst[j * dw + at..][..sw].copy_from_slice(row);
-            }
-        }
-        let (dw, sw, at) = (self.w, t.w, y * self.w + x);
-        for (d, s) in self.count.iter_mut().zip(&t.count) {
-            copy(d, s, dw, sw, at);
-        }
-        for (d, s) in self.light.iter_mut().zip(&t.light) {
-            for k in 0..2 {
-                copy(&mut d.half[k], &s.half[k], dw, sw, at);
-                copy(&mut d.peak[k], &s.peak[k], dw, sw, at);
-            }
-            copy(&mut d.var, &s.var, dw, sw, at);
-        }
-        let (d, s) = (&mut self.guides, &t.guides);
-        copy(&mut d.body, &s.body, dw, sw, at);
-        copy(&mut d.gloss, &s.gloss, dw, sw, at);
-        copy(&mut d.normal, &s.normal, dw, sw, at);
-        copy(&mut d.depth, &s.depth, dw, sw, at);
-        for (d, s) in d.var.iter_mut().zip(&s.var) {
-            copy(d, s, dw, sw, at);
-        }
-        copy(&mut self.item, &t.item, dw, sw, at);
-        copy(&mut self.pos, &t.pos, dw, sw, at);
+    /// A picture put together from the tiles that fill `rects`, still without
+    /// its items, camera and lamps.
+    pub(crate) fn of_tiles(w: usize, h: usize, rects: &[[usize; 4]], tiles: &[Frame]) -> Frame {
+        let light = std::array::from_fn(|k| {
+            let [a, b, c, d, var] = joined([w, h], rects, tiles, |t| {
+                let l = &t.light[k];
+                [&l.half[0], &l.half[1], &l.peak[0], &l.peak[1], &l.var]
+            });
+            Light { half: [a, b], peak: [c, d], var }
+        });
+        let [body, gloss, normal, pos] = joined([w, h], rects, tiles, |t| [&t.guides.body, &t.guides.gloss, &t.guides.normal, &t.pos]);
+        let [depth, a, b, c, d] = joined([w, h], rects, tiles, |t| {
+            let g = &t.guides;
+            [&g.depth, &g.var[0], &g.var[1], &g.var[2], &g.var[3]]
+        });
+        let [early, late, item] = joined([w, h], rects, tiles, |t| [&t.count[0], &t.count[1], &t.item]);
+        let guides = Guides { body, gloss, normal, depth, var: [a, b, c, d] };
+        Frame { w, h, count: [early, late], light, guides, item, pos, ..Frame::default() }
     }
+}
+
+/// Some buffers of a picture, each put together on a thread of its own.
+fn joined<T, const N: usize>([w, h]: [usize; 2], rects: &[[usize; 4]], tiles: &[Frame], of: impl Fn(&Frame) -> [&Vec<T>; N] + Sync) -> [Vec<T>; N]
+where
+    T: Copy + Default + Send + Sync,
+{
+    let all = par::map(N, |k| paste(w, h, rects, |i| of(&tiles[i])[k]));
+    all.try_into().unwrap_or_else(|_| unreachable!("N were made"))
+}
+
+/// Values of a whole picture, `w` by `h`, from those of the tiles in `rects`.
+pub(crate) fn paste<'t, T: Copy + Default + 't>(w: usize, h: usize, rects: &[[usize; 4]], tile: impl Fn(usize) -> &'t [T]) -> Vec<T> {
+    let mut all = vec![T::default(); w * h];
+    for (i, [x, y, tw, _]) in rects.iter().enumerate() {
+        for (j, row) in tile(i).chunks_exact(*tw).enumerate() {
+            all[(y + j) * w + x..][..*tw].copy_from_slice(row);
+        }
+    }
+    all
 }

@@ -6,6 +6,7 @@
 //! is left when their number follows the root of variance over work.
 
 use crate::path::Probe;
+use em_base::par;
 
 /// Most samples a pixel gets, in first rounds.
 const MOST: f32 = 32.0;
@@ -40,28 +41,47 @@ fn round(ask: f32, few: u32) -> u32 {
     (k / step).round() as u32 * step as u32 * few
 }
 
+/// Wishes are sorted into bins, so that adding them up is a small matter.
+const BINS: usize = 2048;
+/// Bins to a doubling: wishes that agree to one part in 90 count as the same.
+const STEPS: f32 = 64.0;
+/// Wishes below 2^-24 are as good as none.
+const LEAST: f32 = -24.0;
+
+fn bin(wish: f32) -> u16 {
+    (((wish.log2().max(LEAST) - LEAST) * STEPS) as usize).min(BINS - 1) as u16
+}
+
+/// Samples for each bin when all wishes are scaled alike.
+fn grant(scale: f32, few: u32) -> [u32; BINS] {
+    std::array::from_fn(|k| round(2f32.powf((k as f32 + 0.5) / STEPS + LEAST) * scale, few))
+}
+
 impl Plan {
     /// Spread the work of `spp` samples per pixel over a picture `w` wide,
     /// after a first round of `few`.
     pub fn new(w: usize, few: u32, spp: u32, probes: &[Probe]) -> Plan {
         let mean = probes.iter().map(|p| p.light).sum::<f32>() / probes.len() as f32;
         let dark = (mean * DARK).powi(2).max(1e-30);
-        let noise = blur(probes.iter().map(|p| (p.var / (p.light * p.light + dark)).min(WILD)), w);
-        let work = blur(probes.iter().map(|p| p.work), w);
-        let need: Vec<f32> = noise.iter().zip(&work).map(|(n, w)| (n / w).sqrt()).collect();
+        let noise = blur(w, probes, |p| (p.var / (p.light * p.light + dark)).min(WILD));
+        let work = blur(w, probes, |p| p.work);
+        let bins = rows(w, probes.len(), |y, x| bin((noise[y * w + x] / work[y * w + x]).sqrt()));
+        let mut sums = [0.0f64; BINS];
+        bins.iter().zip(&work).for_each(|(k, w)| sums[*k as usize] += *w as f64);
         // Find the scale at which the wishes add up to what there is.
-        let budget = work.iter().map(|&w| w as f64).sum::<f64>() * spp as f64;
+        let budget = sums.iter().sum::<f64>() * spp as f64;
         let (mut lo, mut hi) = (1e-6f32, 1e6f32);
         for _ in 0..32 {
             let mid = (lo * hi).sqrt();
-            let sum: f64 = need.iter().zip(&work).map(|(&n, &w)| round(n * mid, few) as f64 * w as f64).sum();
-            if sum <= budget {
+            let used: f64 = grant(mid, few).iter().zip(&sums).map(|(n, w)| *n as f64 * w).sum();
+            if used <= budget {
                 lo = mid;
             } else {
                 hi = mid;
             }
         }
-        Plan { w, total: need.iter().map(|&n| round(n * lo, few)).collect() }
+        let grant = grant(lo, few);
+        Plan { w, total: rows(w, bins.len(), |y, x| grant[bins[y * w + x] as usize]) }
     }
 
     pub fn total(&self, x: usize, y: usize) -> u32 {
@@ -69,26 +89,25 @@ impl Plan {
     }
 }
 
-/// Mean over a square of `REACH` pixels to each side.
-fn blur(a: impl ExactSizeIterator<Item = f32>, w: usize) -> Vec<f32> {
-    let n = a.len();
-    let h = n / w;
-    // Running sums from the corner, in double precision.
-    let mut sum = vec![0.0f64; (w + 1) * (h + 1)];
-    let mut row = 0.0;
-    for (i, v) in a.enumerate() {
-        let (x, y) = (i % w, i / w);
-        row = if x == 0 { 0.0 } else { row } + v as f64;
-        sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row;
+/// `f(y, x)` for a picture of `n` pixels.
+fn rows<T: Default + Copy + Send>(w: usize, n: usize, f: impl Fn(usize, usize) -> T + Sync) -> Vec<T> {
+    let mut out = vec![T::default(); n];
+    par::chunks_mut(&mut out, w, |y, row| row.iter_mut().enumerate().for_each(|(x, v)| *v = f(y, x)));
+    out
+}
+
+/// Mean of `f` over a square of `REACH` pixels to each side.
+fn blur(w: usize, probes: &[Probe], f: impl Fn(&Probe) -> f32 + Sync) -> Vec<f32> {
+    /// Mean of `at` over the numbers below `n` that are close to `i`.
+    fn mean(i: usize, n: usize, at: impl Fn(usize) -> f32) -> f32 {
+        let near = i.saturating_sub(REACH)..(i + REACH + 1).min(n);
+        let len = near.len();
+        near.map(at).sum::<f32>() / len as f32
     }
-    let mean = |i: usize| {
-        let (x, y) = (i % w, i / w);
-        let (x0, x1) = (x.saturating_sub(REACH), (x + REACH + 1).min(w));
-        let (y0, y1) = (y.saturating_sub(REACH), (y + REACH + 1).min(h));
-        let at = |x: usize, y: usize| sum[y * (w + 1) + x];
-        ((at(x1, y1) - at(x0, y1) - at(x1, y0) + at(x0, y0)) / ((x1 - x0) * (y1 - y0)) as f64) as f32
-    };
-    (0..n).map(mean).collect()
+    let (n, h) = (probes.len(), probes.len() / w);
+    let own = rows(w, n, |y, x| f(&probes[y * w + x]));
+    let across = rows(w, n, |y, x| mean(x, w, |x| own[y * w + x]));
+    rows(w, n, |y, x| mean(y, h, |y| across[y * w + x]))
 }
 
 #[cfg(test)]

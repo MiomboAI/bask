@@ -49,19 +49,16 @@ fn trace(r: &Prepared, set: &Settings) -> Frame {
         .flat_map(|y| (0..set.w).step_by(TILE).map(move |x| [x, y, TILE.min(set.w - x), TILE.min(set.h - y)]))
         .collect();
     let few = if set.exact { set.spp } else { plan::first_round(set.spp) };
-    let mut tiles = par::map(rects.len(), |i| path::render_tile(r, set, rects[i], |_, _| (0, few)));
-    if few < set.spp {
-        let mut probes = vec![path::Probe::default(); set.w * set.h];
-        for ([x, y, w, h], t) in rects.iter().zip(&tiles) {
-            (0..w * h).for_each(|px| probes[(y + px / w) * set.w + x + px % w] = t.probe(px));
+    let tiles = par::map(rects.len(), |i| path::render_tile(r, set, rects[i], |_, _| (0, few)));
+    let plan = (few < set.spp).then(|| {
+        let probes = par::map(rects.len(), |i| tiles[i].probes());
+        plan::Plan::new(set.w, few, set.spp, &frame::paste(set.w, set.h, &rects, |i| &probes[i]))
+    });
+    let tiles = par::map_into(tiles, |i, mut t| {
+        if let Some(plan) = &plan {
+            t.extend(&path::render_tile(r, set, rects[i], |x, y| (few, plan.total(x, y))));
         }
-        let plan = plan::Plan::new(set.w, few, set.spp, &probes);
-        let more = par::map(rects.len(), |i| path::render_tile(r, set, rects[i], |x, y| (few, plan.total(x, y))));
-        tiles.iter_mut().zip(&more).for_each(|(t, m)| t.extend(m));
-    }
-    let mut f = Frame::new(set.w, set.h);
-    for ([x, y, ..], t) in rects.into_iter().zip(tiles) {
-        f.blit(&t.finish(), x, y);
-    }
-    f
+        t.finish()
+    });
+    Frame::of_tiles(set.w, set.h, &rects, &tiles)
 }
