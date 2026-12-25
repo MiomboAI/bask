@@ -147,12 +147,15 @@ fn patches(f: &Frame) -> Vec<Patch> {
         let (x, y) = ((bx as f32 + 0.5) / nx as f32 - 0.5, (by as f32 + 0.5) / ny as f32 - 0.5);
         // The light on even the blackest paint can be told from the little it
         // sends back; metal and glass have no body to tell it by.
-        let card = body / albedo.max(V3::splat(1e-6));
+        let card = (body / albedo.max(V3::splat(1e-6))).max(V3::ZERO);
         let solid = (albedo.luma() / n / BLACK).min(1.0);
+        // Noise around a lamp may take all light from a patch, or more: what
+        // is left tells nothing then.
+        let sent = ((body + gloss).luma() / light.luma().max(1e-9)).clamp(0.0, 1.0);
         out.push(Patch {
             light: light / n,
             card,
-            trust: solid * (body + gloss).luma() / light.luma().max(1e-9),
+            trust: if light.luma() > 0.0 { solid * sent } else { 0.0 },
             subject: (-(x * x + y * y) * 5.0).exp() * (0.05 + sharp / n),
         });
     }
@@ -292,6 +295,19 @@ mod tests {
         let e = meter(std::slice::from_ref(&f), &Look::default());
         let after = e.scale * f.radiance(64 * 20).luma();
         assert!((after / before).log2().abs() < 0.2, "{before} -> {after}");
+    }
+
+    #[test]
+    fn noise_that_leaves_no_light_somewhere_is_not_metered() {
+        let mut f = wall(0.3, V3::splat(100.0));
+        let before = grey(&f);
+        for air in [-30.0, -30.0001, -200.0] {
+            for i in (0..4).flat_map(|y| (24..28).map(move |x| (16 + y) * 64 + x)) {
+                show(&mut f, i, 0.3, V3::splat(30.0), V3::splat(air));
+            }
+            let after = grey(&f);
+            assert!((after / before).log2().abs() < 0.1, "{before} -> {after}");
+        }
     }
 
     #[test]
