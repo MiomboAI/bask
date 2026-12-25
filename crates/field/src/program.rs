@@ -222,12 +222,12 @@ fn tex(t: Tex, outs: usize, i: &Inst, r: &[Reg], n: usize) {
             }
             Tex::Cells => {
                 let c = if outs > 4 { noise::cells::<true>(p, w) } else { noise::cells::<false>(p, w) };
-                put(0, c.f1);
-                put(1, c.f2);
+                put(0, c.near);
+                put(1, c.gap);
                 put(2, c.id);
                 put(3, c.lost);
-                put3(4, c.g1);
-                put3(7, c.g2);
+                put3(4, c.g_near);
+                put3(7, c.g_gap);
             }
             Tex::PerCell => {
                 let (v, lost) = noise::per_cell(p, w);
@@ -235,10 +235,12 @@ fn tex(t: Tex, outs: usize, i: &Inst, r: &[Reg], n: usize) {
                 put(1, lost);
             }
             Tex::Saw => {
-                let (v, slope, lost) = noise::saw(p.x, w);
-                put(0, v);
-                put(1, lost);
-                put(2, slope);
+                let s = noise::saw(p.x, w);
+                put(0, s.part);
+                put(1, s.lost);
+                put(2, s.whole);
+                put(3, s.slope);
+                put(4, s.slope.inv());
             }
         }
     }

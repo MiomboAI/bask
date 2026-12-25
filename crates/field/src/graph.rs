@@ -85,11 +85,13 @@ pub enum Pattern {
 pub enum Tex {
     /// Outputs: value, lost variance, lost slope variance, gradient (3).
     Layers { pattern: Pattern, octaves: u8, gain: u16 },
-    /// Outputs: f1, f2, id, share of variance lost, grad f1 (3), grad f2 (3).
+    /// Outputs: near, gap, id, share of variance lost, gradient of near (3)
+    /// and of gap (3).
     Cells,
     /// Random number per integer cell. Outputs: value, lost variance.
     PerCell,
-    /// Fractional part of x. Outputs: value, lost variance, slope.
+    /// Fractional and whole part of x. Outputs: fraction, its lost variance,
+    /// whole, slope of the fraction, slope of the whole.
     Saw,
 }
 
@@ -100,7 +102,8 @@ impl Tex {
             (Tex::Layers { .. }, 0) => Some(3),
             (Tex::Cells, 0) => Some(4),
             (Tex::Cells, 1) => Some(7),
-            (Tex::Saw, 0) => Some(2),
+            (Tex::Saw, 0) => Some(3),
+            (Tex::Saw, 2) => Some(4),
             _ => None,
         }
     }
@@ -118,8 +121,9 @@ impl Tex {
     fn lost_slope(self, i: u8) -> Option<(u8, f32)> {
         match (self, i) {
             (Tex::Layers { .. }, 0) => Some((2, 1.0)),
-            // Distances have unit slope in a random direction.
-            (Tex::Cells, 0 | 1) => Some((3, 1.0 / 3.0)),
+            (Tex::Cells, 0 | 1) => Some((3, noise::CELLS_SLOPE_VARIANCE[i as usize])),
+            // A ramp of slope one between its jumps, of variance 1/12.
+            (Tex::Saw, 0) => Some((1, 12.0)),
             _ => None,
         }
     }
@@ -334,7 +338,14 @@ impl Graph {
                 let (da, db) = (self.derive(a, x), self.derive(b, x));
                 self.select(c, da, db)
             }
-            (Node::Out(t, i), _) => {
+            // Moving a pattern about leaves it as strong as it was, so what
+            // its coordinates lost is no loss of its own. Whole numbers are
+            // the exception: they grow with their coordinate.
+            (Node::Out(t, i), Wrt::Node(_)) => match self.texture(t) {
+                (Tex::Saw, [c, ..]) if i == 2 => self.derive(c, x),
+                _ => self.k(0.0),
+            },
+            (Node::Out(t, i), Wrt::Axis(_)) => {
                 let (kind, p) = self.texture(t);
                 let mut sum = self.k(0.0);
                 if let Some(first) = kind.gradient(i) {
@@ -362,16 +373,22 @@ impl Graph {
         }
     }
 
-    /// Variance that footprint filters removed from `n`: to first order, the
-    /// sum over every noise it reads.
+    /// Variance that footprint filters removed from `n`.
     pub fn lost(&mut self, n: N) -> N {
+        self.lost_to_order(n, 2)
+    }
+
+    /// Sum over the noises `n` reads of what each lost, as `n` passes it on.
+    fn lost_to_order(&mut self, n: N, order: u8) -> N {
         let mut sum = self.k(0.0);
         for (o, t, i) in self.noises(n) {
             let (kind, _) = self.texture(t);
-            if let Some((from, scale)) = kind.lost(i) {
-                let part = self.passed_on(n, o, t, from, scale);
-                sum = self.sum(sum, part);
-            }
+            let Some((from, scale)) = kind.lost(i) else { continue };
+            let s = self.derive(n, Wrt::Node(o));
+            // Two noises that act on each other are both counted for it.
+            let gain = if order == 1 { self.mul(s, s) } else { self.mean_square(s, 0.5) };
+            let part = self.scaled(gain, t, from, scale);
+            sum = self.sum(sum, part);
         }
         sum
     }
@@ -383,7 +400,9 @@ impl Graph {
         for (o, t, i) in self.noises(n) {
             let (kind, p) = self.texture(t);
             let Some((from, scale)) = kind.lost_slope(i) else { continue };
-            let part = self.passed_on(n, o, t, from, scale);
+            let s = self.derive(n, Wrt::Node(o));
+            let gain = self.mean_square(s, 1.0);
+            let part = self.scaled(gain, t, from, scale);
             for (axis, sum) in sum.iter_mut().enumerate() {
                 for c in p {
                     let rate = self.deriv(c, axis as u8);
@@ -396,16 +415,26 @@ impl Graph {
         sum
     }
 
-    /// Output `from` of noise `t` times `scale`, seen through what `n` makes
-    /// of the noise's output `o`.
-    fn passed_on(&mut self, n: N, o: N, t: N, from: u8, scale: f32) -> N {
-        let s = self.derive(n, Wrt::Node(o));
-        if self.constant(s) == Some(0.0) {
-            return s;
+    /// Mean square of a sensitivity `s`, which may itself hang on patterns
+    /// that were filtered out: a row of domes x^2 has no slope at its mean.
+    fn mean_square(&mut self, s: N, share: f32) -> N {
+        let square = self.mul(s, s);
+        if self.constant(s).is_some() {
+            return square;
+        }
+        let (spread, share) = (self.lost_to_order(s, 1), self.k(share));
+        let spread = self.mul(spread, share);
+        self.sum(square, spread)
+    }
+
+    /// Output `from` of noise `t` times `scale` and `gain`.
+    fn scaled(&mut self, gain: N, t: N, from: u8, scale: f32) -> N {
+        if self.constant(gain) == Some(0.0) {
+            return gain;
         }
         let (v, k) = (self.out(t, from), self.k(scale));
-        let (s2, v) = (self.mul(s, s), self.mul(v, k));
-        self.mul(s2, v)
+        let v = self.mul(v, k);
+        self.mul(gain, v)
     }
 
     /// Noise outputs `n` depends on: the output, its noise and its number.

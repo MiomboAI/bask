@@ -281,21 +281,6 @@ impl Builder<'_> {
         }
     }
 
-    /// Is `set` a parameter of material `name` or of one it inherits from?
-    fn takes(&self, name: &str, set: &str) -> bool {
-        let mut next = Some(name);
-        while let Some(def) = next.and_then(|n| self.lib.mats.get(n)) {
-            if def.params.iter().any(|p| p.name == set) {
-                return true;
-            }
-            next = match def.base.first() {
-                Some(Arg { e: Expr::Name(parent), .. }) if *parent != def.name => Some(parent),
-                _ => None,
-            };
-        }
-        false
-    }
-
     /// The material an expression names, seen from the current definition.
     pub(crate) fn as_material(&self, e: &Expr) -> Option<MatRef> {
         let Expr::Name(n) = e else { return None };

@@ -74,7 +74,7 @@ fn copies_of_a_kind_share_their_shapes() {
 #[test]
 fn a_definition_hands_its_parameters_on() {
     let color = |src: &str| {
-        let i = items(&format!("mat skin ripe=0 : matte\n  color = (ripe,0,0)\ndef fig ripe=.2 : skin\n  ball ripe*0+1 ripe ripe\n{src}"));
+        let i = items(&format!("mat skin ripe=0 : matte\n  color = (ripe,0,0)\ndef fig ripe=.2 : skin\n  ball ripe*0+1 ripe ripe clean\n{src}"));
         i[0].materials[0].program.eval_points(&[em_base::V3::ZERO], 0.0)[0]
     };
     assert_eq!((color("fig"), color("fig ripe .7")), (0.2, 0.7));

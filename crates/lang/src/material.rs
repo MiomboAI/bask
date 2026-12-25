@@ -52,6 +52,9 @@ pub struct Mat {
     pub mat: Arc<Material>,
     /// Height field that moves the actual surface.
     pub displace: Option<Arc<Program>>,
+    /// The pattern follows the sides of the shape (`grain`), so it has to be
+    /// compiled for each order they can have.
+    pub grained: bool,
     pub key: u64,
 }
 
@@ -89,13 +92,14 @@ const EVERYDAY: &str = "everyday";
 impl Builder<'_> {
     /// Compile a material reference.
     pub fn material(&mut self, r: &MatRef, at: Span) -> Result<Mat> {
-        let key = r.key();
+        let key = self.env.sides.0.iter().fold(r.key(), |k, &a| hash::combine64(k, a as u64));
         if let Some(m) = self.cache.mats.get(&key) {
             return Ok(m.clone());
         }
         let outer = self.env.graph.replace(Graph::new());
         let scopes = std::mem::take(&mut self.env.scopes);
         self.env.push();
+        self.env.asked_sides = false;
         let built = self.treated(r, at).and_then(|_| self.finish_material(&r.name, key, at));
         self.env.scopes = scopes;
         self.env.graph = outer;
@@ -109,7 +113,9 @@ impl Builder<'_> {
         let left = self.mat_body(&r.name, &r.sets, at, 0)?;
         self.overrides(&r.name, &left, at)?;
         let clean = r.mods.iter().any(|m| m.0 == "clean");
-        let opaque = self.env.get("clear").is_none() && self.env.get("glow").is_none();
+        // Treatments give every property a value, so unset may also be zero.
+        let without = |n: &str| self.env.get(n).is_none_or(|v| v.val.v3() == Some(V3::ZERO));
+        let opaque = without("clear") && without("glow");
         let everyday = (!clean && opaque && self.lib.mods.contains_key(EVERYDAY)).then(|| (EVERYDAY.into(), vec![]));
         for (name, sets) in everyday.iter().chain(&r.mods) {
             self.treat(name, sets, at)?;
@@ -162,14 +168,7 @@ impl Builder<'_> {
     /// The first setting that is no property and that no ancestor of the
     /// material declares.
     pub(crate) fn stray<'s>(&self, m: &'s MatRef) -> Option<&'s str> {
-        let (mut takes, mut name) = (vec![], m.name.as_str());
-        for _ in 0..MAX_DEPTH {
-            let Some(d) = self.lib.mats.get(name) else { break };
-            takes.extend(d.params.iter().map(|p| p.name.as_str()));
-            let Some(Expr::Name(parent)) = d.base.first().map(|a| &a.e) else { break };
-            name = parent;
-        }
-        m.sets.iter().map(|s| s.0.as_str()).find(|n| !is_property(n) && !takes.contains(n))
+        m.sets.iter().map(|s| s.0.as_str()).find(|n| !is_property(n) && !self.takes(&m.name, n))
     }
 
     /// Run a material's body with `sets` in place of its defaults. Returns the
@@ -182,13 +181,15 @@ impl Builder<'_> {
             return err(at, format!("material {name} inherits from itself"));
         }
         let given = |n: &str| sets.iter().rev().find(|s| s.0 == n).map(|s| s.1.clone());
+        let mut own: Sets = vec![];
         for p in &def.params {
             let v = match (given(&p.name), &p.default) {
                 (Some(v), _) => v,
                 (None, Some(e)) => self.env.value(e, at)?,
                 (None, None) => return err(at, format!("{name} needs {}", p.name)),
             };
-            self.env.set(&p.name, v, false);
+            self.env.set(&p.name, v.clone(), false);
+            own.push((p.name.clone(), v));
         }
         let mut left: Sets = sets.iter().filter(|s| !def.params.iter().any(|p| p.name == s.0)).cloned().collect();
         if let Some(first) = def.base.first() {
@@ -213,21 +214,41 @@ impl Builder<'_> {
                     None => return err(a.span, format!("{k} needs a value")),
                 }
             }
+            // A parameter the parent has too is the same thing, unless the
+            // line above gave the parent its own value; then it is private,
+            // and survives whatever the parent does under that name.
+            let (shared, private): (Sets, Sets) =
+                own.into_iter().partition(|(n, _)| !up.iter().any(|u| u.0 == *n) && self.takes(parent, n));
+            up.extend(shared);
             // Settings the child does not declare go to the parent.
             up.extend(left);
             left = self.mat_body(parent, &up, first.span, depth + 1)?;
             for (name, sets) in mods {
                 self.treat(name, &sets, first.span)?;
             }
-            // The parent may have reused a parameter name; the child's wins.
-            for p in &def.params {
-                if let Some(v) = given(&p.name) {
-                    self.env.set(&p.name, v, false);
-                }
+            for (n, v) in private {
+                self.env.set(&n, v, false);
             }
         }
         self.assignments(&def)?;
         Ok(left)
+    }
+
+    /// Is `set` a parameter of material `name` or of one it inherits from?
+    pub(crate) fn takes(&self, name: &str, set: &str) -> bool {
+        let mut next = self.lib.mats.get(name);
+        // Materials that inherit in a circle are reported elsewhere.
+        for _ in 0..=MAX_DEPTH {
+            let Some(def) = next else { return false };
+            if def.params.iter().any(|p| p.name == set) {
+                return true;
+            }
+            next = match def.base.first().map(|b| &b.e) {
+                Some(Expr::Name(parent)) => self.lib.mats.get(parent),
+                _ => None,
+            };
+        }
+        false
     }
 
     /// Settings that are not parameters replace what the body computed.
@@ -269,10 +290,14 @@ impl Builder<'_> {
         }
         let scatter = constant(self, "scatter")?.unwrap_or(V3::ZERO);
 
-        let slopes = self.relief(name, at)?;
+        let coated = get(self, "coat").is_some_and(|v| v.num() != Some(0.0));
+        let slopes = self.relief(name, coated, at)?;
         let mut outs: Vec<N> = vec![];
         for &(n, slot, width) in FIELDS {
             let Some(v) = get(self, n) else { continue };
+            if slot == Slot::CoatRough && !coated {
+                continue;
+            }
             let mut parts = v.parts();
             if parts.len() == 1 {
                 parts = vec![parts[0]; width];
@@ -306,13 +331,13 @@ impl Builder<'_> {
             m.interior = Some(Medium { absorb, scatter, g: scalar(self, "phase", 0.0)? });
         }
         m.program = self.env.graph.as_ref().unwrap().compile(&outs);
-        Ok(Mat { mat: Arc::new(m), displace, key })
+        Ok(Mat { mat: Arc::new(m), displace, grained: self.env.asked_sides, key })
     }
 
     /// Slopes of the bump height, if it has any. Relief too fine for a pixel
     /// is filtered out of them, but it still spreads the light, so it goes
     /// into the roughness instead.
-    fn relief(&mut self, name: &str, at: Span) -> Result<Option<[N; 3]>> {
+    fn relief(&mut self, name: &str, coated: bool, at: Span) -> Result<Option<[N; 3]>> {
         let height = match self.env.get("bump").map(|v| v.val.clone()) {
             None => return Ok(None),
             Some(Val::Num(h, _)) => self.as_node(h),
@@ -337,7 +362,8 @@ impl Builder<'_> {
         if g.constant(width2) == Some(0.0) {
             return Ok(Some(slopes));
         }
-        for (n, slot) in [("rough", Slot::Rough), ("coatrough", Slot::CoatRough)] {
+        let widened = [("rough", Slot::Rough), ("coatrough", Slot::CoatRough)];
+        for (n, slot) in widened.into_iter().take(1 + coated as usize) {
             let rough = match self.env.get(n).map(|v| v.val.clone()) {
                 Some(Val::Num(r, _)) => self.as_node(r),
                 _ => self.as_node(S::K(Slot::DEFAULTS[slot as usize])),
@@ -395,11 +421,10 @@ mod tests {
         assert_eq!(scene(&all).items.len(), mods.len() * 3);
     }
 
-    /// Mean colour and mean squared width of the highlight (roughness plus
-    /// relief) over many points, for a pixel that covers `foot` cm.
-    fn from_afar(m: &Material, foot: f32) -> (V3, f32) {
-        const N: usize = 6000;
-        let pts: Vec<[V3; 3]> = (0..N as u32)
+    /// Every output of a material at `n` points strewn over all directions,
+    /// with their normals, for a pixel that covers `foot` cm.
+    fn sampled(m: &Material, n: usize, foot: f32) -> (Vec<V3>, Vec<Vec<f32>>) {
+        let pts: Vec<[V3; 3]> = (0..n as u32)
             .map(|k| {
                 let mut r = Rng::new(k);
                 let around = |r: &mut Rng, s: f32| v3(r.range(-s, s), r.range(-s, s), r.range(-s, s));
@@ -407,7 +432,7 @@ mod tests {
             })
             .map(|(p, n, uv)| [p, n, uv])
             .collect();
-        let out = m.program.eval(N, |i, k| {
+        let out = m.program.eval(n, |i, k| {
             let [p, n, uv] = pts[k];
             // Any two directions along the surface will do for u and v.
             let (tu, tv) = n.basis();
@@ -432,9 +457,17 @@ mod tests {
                 Input::Time | Input::Curve => 0.0,
             }
         });
+        (pts.into_iter().map(|p| p[1]).collect(), out)
+    }
+
+    /// Mean colour and mean squared width of the highlight, roughness and
+    /// relief together.
+    fn from_afar(m: &Material, foot: f32) -> (V3, f32) {
+        const N: usize = 6000;
+        let (normals, out) = sampled(m, N, foot);
         let at = |s: Slot, k: usize| m.slots.iter().position(|x| *x == s).map_or(Slot::DEFAULTS[s as usize], |i| out[i][k]);
         let (mut color, mut width) = (V3::ZERO, 0.0);
-        for (k, [_, n, _]) in pts.iter().enumerate() {
+        for (k, n) in normals.iter().enumerate() {
             color += v3(at(Slot::ColorR, k), at(Slot::ColorG, k), at(Slot::ColorB, k)) / N as f32;
             let g = v3(at(Slot::ReliefX, k), at(Slot::ReliefY, k), at(Slot::ReliefZ, k));
             width += (at(Slot::Rough, k).powi(4) + (g - *n * g.dot(*n)).len2()) / N as f32;
@@ -454,11 +487,38 @@ mod tests {
             let off = (near - far).map(f32::abs).max_comp() / near.max_comp().max(0.02);
             // Lobe width as roughness.
             let (r0, r1) = (w0.min(1.0).powf(0.25), w1.min(1.0).powf(0.25));
-            if off > 0.16 || (r0 - r1).abs() > 0.31 {
+            if off > 0.12 || (r0 - r1).abs() > 0.15 {
                 bad.push(format!("{name}: colour {near:.3?} became {far:.3?}, roughness {r0:.3} became {r1:.3}"));
             }
         }
         assert!(bad.is_empty(), "{} materials change with distance:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// Nanoseconds per shaded point of every material, dearest first:
+    /// `cargo test --release -p em-lang cost_of -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn cost_of_every_material() {
+        const N: usize = 1 << 15;
+        let film = Film::compile("").unwrap();
+        let [_, mats, ..] = film.vocabulary();
+        let mut costs: Vec<(f64, usize, &str)> = mats
+            .into_iter()
+            .map(|name| {
+                let s = scene(&format!("ball 1 {name}"));
+                let m = &s.items[0].materials[0];
+                let once = || {
+                    let t = std::time::Instant::now();
+                    std::hint::black_box(sampled(m, N, 0.02));
+                    t.elapsed().as_nanos() as f64 / N as f64
+                };
+                ((0..3).map(|_| once()).fold(f64::MAX, f64::min), m.program.len(), name)
+            })
+            .collect();
+        costs.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (ns, ops, name) in costs {
+            println!("{ns:7.0} ns {ops:5} instructions  {name}");
+        }
     }
 
     #[test]
@@ -470,5 +530,27 @@ mod tests {
         let varies = |i: usize| s.items[i].materials[0].program.reads(Input::X);
         assert!(varies(0) && varies(1));
         assert!(s.items[1].materials[0].drives(Slot::Sheen));
+    }
+
+    #[test]
+    fn a_parameter_is_shared_with_the_parent_unless_the_parent_gets_its_own() {
+        let src = "mat base color=#888\n  color = color*.5\n  bare = color\n\
+                   mat same color=rgb(.8,0,0) : base\n\
+                   mat apart color=rgb(.8,0,0) : base color=rgb(0,.6,0)\n  color = color+bare\n\
+                   ball 1 same clean\nball 1 apart clean\nball 1 same color rgb(.4,0,0) clean";
+        let s = scene(src);
+        let near = |i: usize, want: V3| (from_afar(&s.items[i].materials[0], 0.0).0 - want).len() < 1e-3;
+        assert!(near(0, v3(0.4, 0.0, 0.0)), "the parent works on the child's colour");
+        assert!(near(1, v3(0.8, 0.3, 0.0)), "the child keeps its colour beside the parent's");
+        assert!(near(2, v3(0.2, 0.0, 0.0)));
+    }
+
+    #[test]
+    fn grain_follows_the_longest_side() {
+        let s = scene("mat m : matte\n  color = gray(.5+.1*sin(grain.x))\nbox 20,3,4 m clean\nbox 4,30,5 m clean\nbox 4,3,30 m clean");
+        for (i, along) in [Input::X, Input::Y, Input::Z].into_iter().enumerate() {
+            let p = &s.items[i].materials[0].program;
+            assert!([Input::X, Input::Y, Input::Z].into_iter().all(|a| p.reads(a) == (a == along)), "box {i}");
+        }
     }
 }

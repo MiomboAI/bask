@@ -10,7 +10,7 @@ use crate::args::{Got, Want};
 use crate::ast::*;
 use crate::cover;
 use crate::error::{err, nearest, Error, Result};
-use crate::eval::{Env, Var};
+use crate::eval::{Env, Sides, Var};
 use crate::group::{Group, Piece, Solid};
 use crate::lamps;
 use crate::material::{Mat, MatRef};
@@ -516,12 +516,6 @@ impl<'a> Builder<'a> {
                 a.fields.insert(n.clone(), self.field(e, *span, 1..=MOST)?);
             }
         }
-        let mut mats = vec![self.surface(got.mat, &got.edits, at)?];
-        for (n, _) in p.params.iter().filter(|(_, d)| matches!(d, D::Mat)) {
-            if let Some(m) = got.parts.get(*n) {
-                mats.push(self.material(m, at)?);
-            }
-        }
         let mut key = hash::bytes64(p.name.as_bytes());
         for (n, _) in p.params {
             key = hash::combine64(key, a.vals.get(*n).map_or(7, |v| v.key()));
@@ -538,7 +532,24 @@ impl<'a> Builder<'a> {
             }
             Ok(m)
         };
-        let shape = self.shape(key, &mats, make).map_err(|msg| Error { span: at, msg })?;
+        let failed = |msg| Error { span: at, msg };
+        let inner = p.params.iter().filter(|(_, d)| matches!(d, D::Mat)).filter_map(|(n, _)| got.parts.get(*n));
+        let painted = |b: &mut Self| -> Result<Vec<Mat>> {
+            let mut mats = vec![b.surface(got.mat.clone(), &got.edits, at)?];
+            for m in inner.clone() {
+                mats.push(b.material(m, at)?);
+            }
+            Ok(mats)
+        };
+        let mut mats = painted(self)?;
+        if mats.iter().any(|m| m.grained) {
+            let size = self.shape(key, &[], &make).map_err(failed)?.mesh.bounds().size();
+            self.env.sides = Sides::of(size);
+            let again = painted(self);
+            self.env.sides = Sides::default();
+            mats = again?;
+        }
+        let shape = self.shape(key, &mats, make).map_err(failed)?;
         Ok((Rc::new(self.piece(shape, mats.into())), got.place))
     }
 

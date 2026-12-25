@@ -94,6 +94,23 @@ impl Env {
         }
     }
 
+    /// Whole part; turns into a ramp where the steps are too fine to see.
+    pub fn floor(&mut self, x: S) -> S {
+        match x {
+            S::K(v) => S::K(v.floor()),
+            x => self.texture(Tex::Saw, 2, vec![x]),
+        }
+    }
+
+    /// Square, with the mean square of what was filtered out.
+    pub fn square(&mut self, x: S) -> S {
+        let xx = self.mul(x, x);
+        match self.lost(x) {
+            Some(v) => self.add(xx, v),
+            None => xx,
+        }
+    }
+
     /// Call pattern function `f`, or `None` if it is not one.
     pub fn pattern(&mut self, f: &str, a: &[Val], at: Span) -> Option<Result<Val>> {
         let layered = LAYERED.iter().find(|l| l.0 == f);
@@ -128,10 +145,7 @@ impl Env {
         Ok(match f {
             "cells" => self.texture(Tex::Cells, 0, p),
             "cellid" => self.texture(Tex::Cells, 2, p),
-            "crack" => {
-                let (f1, f2) = (self.texture(Tex::Cells, 0, p.clone()), self.texture(Tex::Cells, 1, p));
-                self.bin(Bin::Sub, f2, f1)
-            }
+            "crack" => self.texture(Tex::Cells, 1, p),
             _ => self.texture(Tex::PerCell, 0, p),
         })
     }

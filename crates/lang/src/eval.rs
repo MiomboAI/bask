@@ -22,6 +22,26 @@ pub struct Var {
     pub timed: bool,
 }
 
+/// Axes 0 to 2 in the order longest, thinnest, the one between.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Sides(pub [usize; 3]);
+
+impl Default for Sides {
+    fn default() -> Self {
+        Sides([0, 1, 2])
+    }
+}
+
+impl Sides {
+    /// Order of a box's axes. Near ties go to a board lying along x.
+    pub fn of(size: V3) -> Sides {
+        let like = [1.06, 0.94, 1.0];
+        let mut axes = [0, 1, 2];
+        axes.sort_by(|&a, &b| (size[b] * like[b]).total_cmp(&(size[a] * like[a])));
+        Sides([axes[0], axes[2], axes[1]])
+    }
+}
+
 /// Expression evaluator with lexical scopes.
 #[derive(Default)]
 pub struct Env {
@@ -35,6 +55,10 @@ pub struct Env {
     pub seed: u64,
     /// Random draws made so far for this object.
     pub draws: u32,
+    /// Axes of the shape being painted: longest, thinnest, the one between.
+    pub sides: Sides,
+    /// Whether anything asked for them.
+    pub asked_sides: bool,
 }
 
 pub const FUNCTIONS: &[&str] = &[
@@ -181,6 +205,15 @@ impl Env {
             use Input::*;
             match n {
                 "p" => return Some(vec(g, [X, Y, Z])),
+                "grain" => {
+                    self.asked_sides = true;
+                    return Some(vec(g, self.sides.0.map(|a| [X, Y, Z][a])));
+                }
+                "endgrain" => {
+                    self.asked_sides = true;
+                    let n = g.input([Nx, Ny, Nz][self.sides.0[0]]);
+                    return Some(Val::Num(S::N(g.un(Un::Abs, n)), Unit::None));
+                }
                 "n" => return Some(vec(g, [Nx, Ny, Nz])),
                 "wp" => return Some(vec(g, [Wx, Wy, Wz])),
                 "uv" => return Some(Val::Vec(vec![S::N(g.input(U)), S::N(g.input(V))])),
@@ -330,6 +363,7 @@ impl Env {
             BinOp::Sub => e.bin(Bin::Sub, x, y),
             BinOp::Mul | BinOp::And => e.mul(x, y),
             BinOp::Div => e.bin(Bin::Div, x, y),
+            BinOp::Pow if y.known() == Some(2.0) => e.square(x),
             BinOp::Pow => e.bin(Bin::Pow, x, y),
             BinOp::Lt => {
                 let d = e.bin(Bin::Sub, y, x);
@@ -384,7 +418,6 @@ impl Env {
             }
         };
         let un = match f {
-            "floor" => Some(Un::Floor),
             "sqrt" => Some(Un::Sqrt),
             "exp" => Some(Un::Exp),
             "ln" => Some(Un::Ln),
@@ -415,6 +448,10 @@ impl Env {
             "fract" => {
                 need(1, 1)?;
                 self.map(a[0].clone(), at, |e, s| e.fract(s))
+            }
+            "floor" => {
+                need(1, 1)?;
+                self.map(a[0].clone(), at, |e, s| e.floor(s))
             }
             "tan" => {
                 need(1, 1)?;

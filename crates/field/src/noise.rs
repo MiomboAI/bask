@@ -70,6 +70,21 @@ fn cell(p: V3x8) -> ([Ix8; 3], V3x8) {
     ([f.x.to_int(), f.y.to_int(), f.z.to_int()], p - f)
 }
 
+/// Turn a point, or with `BACK` undo it. Objects are mostly boxes, and a
+/// lattice in line with their faces shows as rows.
+#[inline(always)]
+fn turned<const BACK: bool>(p: V3x8) -> V3x8 {
+    // Orthonormal, with no short integer combination of its rows near an axis.
+    const M: [[f32; 3]; 3] = [
+        [0.788_078, -0.208_106, 0.579_331],
+        [0.521_089, 0.726_561, -0.447_857],
+        [-0.327_717, 0.654_829, 0.681_029],
+    ];
+    let at = |r: usize, c: usize| if BACK { M[c][r] } else { M[r][c] };
+    let row = |r: usize| p.x * at(r, 0) + p.y * at(r, 1) + p.z * at(r, 2);
+    V3x8::new(row(0), row(1), row(2))
+}
+
 /// Coordinates of the next finer layer. The offset hides the alignment of
 /// the lattices.
 #[inline(always)]
@@ -127,7 +142,7 @@ fn layers(
 ) -> Noise {
     let mut sum = Noise::zero();
     let (mut amp, mut freq) = (1.0f32, 1.0f32);
-    let mut q = p;
+    let mut q = turned::<false>(p);
     for _ in 0..octaves {
         let k = keep(width, freq);
         let gone = (k * k).inv();
@@ -142,6 +157,7 @@ fn layers(
         amp *= gain;
         freq *= 2.0;
     }
+    sum.g = turned::<true>(sum.g);
     sum
 }
 
@@ -215,29 +231,46 @@ pub fn per_cell(p: V3x8, width: Fx8) -> (Fx8, Fx8) {
     ((unit(lattice_hash(ix, iy, iz)) - 0.5) * k + 0.5, (k * k).inv() * (1.0 / 12.0))
 }
 
-/// Fractional part, fading to one half; its slope and lost variance.
+/// Position on a scale of unit cells.
+pub struct Saw {
+    /// Fractional part, fading to one half, and its slope.
+    pub part: Fx8,
+    pub slope: Fx8,
+    /// Number of the cell, fading to `x` less one half. Exact while cells
+    /// can be told apart.
+    pub whole: Fx8,
+    /// Variance filtered out of the fraction.
+    pub lost: Fx8,
+}
+
 #[inline(always)]
-pub fn saw(x: Fx8, width: Fx8) -> (Fx8, Fx8, Fx8) {
+pub fn saw(x: Fx8, width: Fx8) -> Saw {
     let k = keep(width, 1.0);
-    ((x - x.floor() - 0.5) * k + 0.5, k, (k * k).inv() * (1.0 / 12.0))
+    let floor = x.floor();
+    let part = (x - floor - 0.5) * k + 0.5;
+    let whole = k.ge(Fx8::one()).select(floor, x - part);
+    Saw { part, slope: k, whole, lost: (k * k).inv() * (1.0 / 12.0) }
 }
 
 pub struct Cells {
-    /// Distance to the nearest and second-nearest feature point.
-    pub f1: Fx8,
-    pub f2: Fx8,
+    /// Distance to the nearest feature point.
+    pub near: Fx8,
+    /// How much further the second-nearest is: 0 where two cells meet.
+    pub gap: Fx8,
     /// Random value in [0, 1) identifying the nearest point.
     pub id: Fx8,
     /// Share of all variance that was filtered out.
     pub lost: Fx8,
-    pub g1: V3x8,
-    pub g2: V3x8,
+    pub g_near: V3x8,
+    pub g_gap: V3x8,
 }
 
-/// Mean and variance of the distances, one point per unit cell.
-const F1: (f32, f32) = (0.520, 0.0297);
-const F2: (f32, f32) = (0.717, 0.0205);
-pub const CELLS_VARIANCE: [f32; 3] = [F1.1, F2.1, 1.0 / 12.0];
+/// Mean, variance, and variance of the slope along one axis, with one point
+/// per unit cell. Distances have unit slope in a random direction.
+const NEAR: (f32, f32, f32) = (0.520, 0.0297, 1.0 / 3.0);
+const GAP: (f32, f32, f32) = (0.197, 0.0251, 0.754);
+pub const CELLS_VARIANCE: [f32; 3] = [NEAR.1, GAP.1, 1.0 / 12.0];
+pub const CELLS_SLOPE_VARIANCE: [f32; 2] = [NEAR.2, GAP.2];
 
 /// Worley noise with one jittered point per unit cell.
 pub fn cells<const G: bool>(p: V3x8, width: Fx8) -> Cells {
@@ -245,9 +278,10 @@ pub fn cells<const G: bool>(p: V3x8, width: Fx8) -> Cells {
     let lost = (keep * keep).inv();
     if !keep.gt(Fx8::zero()).any() {
         let z = V3x8::zero();
-        return Cells { f1: Fx8::splat(F1.0), f2: Fx8::splat(F2.0), id: Fx8::splat(0.5), lost, g1: z, g2: z };
+        let k = Fx8::splat;
+        return Cells { near: k(NEAR.0), gap: k(GAP.0), id: k(0.5), lost, g_near: z, g_gap: z };
     }
-    let ([ix, iy, iz], f) = cell(p);
+    let ([ix, iy, iz], f) = cell(turned::<false>(p));
     let mut d1 = Fx8::splat(1e9);
     let mut d2 = Fx8::splat(1e9);
     let (mut v1, mut v2) = (V3x8::zero(), V3x8::zero());
@@ -270,13 +304,14 @@ pub fn cells<const G: bool>(p: V3x8, width: Fx8) -> Cells {
     }
     let (f1, f2) = (d1.max(Fx8::splat(1e-12)).sqrt(), d2.max(Fx8::splat(1e-12)).sqrt());
     let part = |v: Fx8, mean: f32| (v - mean) * keep + mean;
+    let (g1, g2) = (v1 * (keep / f1), v2 * (keep / f2));
     Cells {
-        f1: part(f1, F1.0),
-        f2: part(f2, F2.0),
+        near: part(f1, NEAR.0),
+        gap: part(f2 - f1, GAP.0),
         id: part(unit(id), 0.5),
         lost,
-        g1: v1 * (keep / f1),
-        g2: v2 * (keep / f2),
+        g_near: turned::<true>(g1),
+        g_gap: turned::<true>(g2 - g1),
     }
 }
 
@@ -363,11 +398,13 @@ mod tests {
 
     #[test]
     fn cells_keep_their_means() {
-        let near_far = |w: f32, pick: fn(Cells) -> Fx8| moments(20_000, |p| (pick(cells::<false>(p, Fx8::splat(w))), V3x8::zero()));
-        for (i, pick) in [|c: Cells| c.f1, |c: Cells| c.f2, |c: Cells| c.id].into_iter().enumerate() {
-            let (full, half, none) = (near_far(0.0, pick), near_far(0.5, pick), near_far(2.0, pick));
-            assert!(near(half.0, full.0, 0.02) && near(none.0, full.0, 0.02), "output {i}: {full:?} {half:?} {none:?}");
+        let of = |w: f32, pick: fn(Cells) -> (Fx8, V3x8)| moments(20_000, |p| pick(cells::<true>(p, Fx8::splat(w))));
+        let picks: [fn(Cells) -> (Fx8, V3x8); 3] = [|c| (c.near, c.g_near), |c| (c.gap, c.g_gap), |c| (c.id, V3x8::zero())];
+        for (i, pick) in picks.into_iter().enumerate() {
+            let (full, half, gone) = (of(0.0, pick), of(0.5, pick), of(2.0, pick));
+            assert!(near(half.0, full.0, 0.02) && near(gone.0, full.0, 0.02), "output {i}: {full:?} {half:?} {gone:?}");
             assert!(near(full.1, CELLS_VARIANCE[i], 0.05), "output {i}: variance {}", full.1);
+            assert!(i == 2 || near(full.2, CELLS_SLOPE_VARIANCE[i], 0.05), "output {i}: slope variance {}", full.2);
         }
     }
 

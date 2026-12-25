@@ -101,7 +101,7 @@ impl Heaps {
             if !keep.gt(Fx8::zero()).any() {
                 break;
             }
-            sum += (splat(0.5) - noise::cells::<false>(q, Fx8::zero()).f1) * keep * amp;
+            sum += (splat(0.5) - noise::cells::<false>(q, Fx8::zero()).near) * keep * amp;
             q = q * 2.17 + V3x8::splat(v3(11.3, 4.7, -8.9));
             width = width * 2.17;
             amp *= 0.5;

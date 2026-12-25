@@ -6,11 +6,6 @@
 // No place at all: an even, dim glow from everywhere.
 set void
 
-mat paint color=#d8d2c6
-  color = color*(1+.04*fbm(p*.03,3))
-  rough = .62
-  bump = .004*fbm(p*1.5,3)
-
 mat floorboards color=#7a5a3c w=13
   i = floor(p.x/w)
   j = floor(p.z/190+cellid((i,3,1))*7)
@@ -35,7 +30,7 @@ mat leaves color=#5d7a35
   thin = 1
 
 // A wall seen from its +z side, with a hole of size hole at x, sill.
-def holedwall w=400 h=260 hw=110 hh=150 x=0 sill=86 d=16 : paint
+def holedwall w=400 h=260 hw=110 hh=150 x=0 sill=86 d=16 : paint color=#d8d2c6
   box w/2+x-hw/2,h,d round 0 at -w/2+(w/2+x-hw/2)/2,0,-d/2
   box w/2-x-hw/2,h,d round 0 at w/2-(w/2-x-hw/2)/2,0,-d/2
   box hw,sill,d round 0 at x,0,-d/2
@@ -43,7 +38,7 @@ def holedwall w=400 h=260 hw=110 hh=150 x=0 sill=86 d=16 : paint
 
 // Window frame with glazing bars, seen from inside; the light comes through
 // an opening in its plane.
-def casement w=110 h=150 cols=2 rows=3 : paint
+def casement w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
   for i 2
     box 6,h,8 round .5 at (i-.5)*(w-6),0,0
     box w,6,8 round .5 at 0,i*(h-6),0
@@ -72,7 +67,7 @@ set room lux=900
   sky clear
   // Shell.
   box 1200,4,1200 round 0 floorboards at 0,-4,60
-  box 560,4,760 round 0 paint at 40,262,0
+  box 560,4,760 round 0 paint color=#d8d2c6 at 40,262,0
   holedwall w=760 x=48 hh=160 paint color=#b9ab95 turn -90 at -200,0,10
   box 560,262,12 round 0 paint color=#4b3c31 at 40,0,-346
   box 12,262,760 round 0 paint color=#8d7b66 at 316,0,0
