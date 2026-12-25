@@ -25,6 +25,8 @@ pub struct Ground {
     /// Neighbours of vertex `i`: `next[first[i]..first[i + 1]]`.
     first: Vec<u32>,
     next: Vec<Link>,
+    /// Normals and curvatures as a layer some millimetres deep feels them.
+    broad: Vec<(V3, f32)>,
     /// Vertices by their place seen from above.
     columns: HashMap<(i32, i32), Vec<u32>>,
 }
@@ -37,6 +39,10 @@ pub struct Link {
     pub w: f32,
     pub len: f32,
 }
+
+/// Relief narrower than about this is not felt by a deep layer: root mean
+/// square distance, in cm, over which the ground is averaged for it.
+const BROAD: f32 = 0.35;
 
 impl Ground {
     /// Ground over `parts` within `room`, bridging gaps a ball of radius
@@ -103,7 +109,30 @@ impl Ground {
         for (i, q) in p.iter().enumerate() {
             columns.entry(Self::column(q.x, q.z)).or_default().push(i as u32);
         }
-        Ground { p, n, area, dx, room, field, ball, first, next, columns }
+        let mut g = Ground { p, n, area, dx, room, field, ball, first, next, broad: vec![], columns };
+        g.broad = g.averaged();
+        g
+    }
+
+    /// Normal and curvature of every vertex, averaged along the surface.
+    fn averaged(&self) -> Vec<(V3, f32)> {
+        // Going half way to the mean of the neighbours is a small blur; so
+        // many of them add up to the width wanted.
+        let blurs = (BROAD * BROAD / (0.5 * self.dx * self.dx)).ceil() as usize;
+        let mut now: Vec<(V3, f32)> = (0..self.len()).map(|i| (self.n[i], self.curve(i as u32))).collect();
+        for _ in 0..blurs {
+            let one = |i: usize| {
+                let (n, c) = now[i];
+                let half = 0.5 / self.links(i).iter().map(|l| l.w).sum::<f32>().max(1e-6);
+                self.links(i).iter().fold((n, c), |sum, l| {
+                    let (near, w) = (now[l.to as usize], l.w * half);
+                    (sum.0 + (near.0 - n) * w, sum.1 + (near.1 - c) * w)
+                })
+            };
+            let part = |c: usize| (c * 4096..((c + 1) * 4096).min(now.len())).map(one).collect::<Vec<_>>();
+            now = em_base::par::map(now.len().div_ceil(4096), part).concat();
+        }
+        now.into_iter().map(|(n, c)| (n.norm(), c)).collect()
     }
 
     pub fn len(&self) -> usize {
@@ -129,6 +158,12 @@ impl Ground {
         let i = vertex as usize;
         let lean = self.links(i).iter().fold(V3::ZERO, |s, l| s + (self.p[l.to as usize] - self.p[i]) * l.w);
         (-lean.dot(self.n[i]) / self.area[i]).clamp(-1.0 / self.dx, 1.0 / self.dx)
+    }
+
+    /// The normal and the sum of the curvatures at a vertex as a layer some
+    /// millimetres deep feels them, without the finer relief.
+    pub fn broad(&self, vertex: u32) -> (V3, f32) {
+        self.broad[vertex as usize]
     }
 
     /// How far up from a vertex space is its own: as far as no other part of

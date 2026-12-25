@@ -152,7 +152,12 @@ impl Stream {
         match self.beads.back_mut() {
             Some(b) => b.volume = q * dt,
             // It starts as a drop that hangs until it is heavy enough.
-            None => self.head = 0.7 * PI * self.mouth().powi(3),
+            None => {
+                self.head += q * dt;
+                if self.head < 0.7 * PI * self.mouth().powi(3) {
+                    return;
+                }
+            }
         }
         let v = v3(sideways.x, -LEAVE, sideways.z);
         self.beads.push_back(Bead { p, v, volume: 0.0, born: t, flat: (self.lip(), 0.0) });

@@ -147,7 +147,7 @@ impl Poured {
             let away = (p - p.max(under.lo).min(under.hi)).map(f32::abs);
             if away.x.max(away.z) < 3.0 { DEEPEST } else { DEEP }
         };
-        let ground = Arc::new(Ground::new(&parts, self.room, CELL, BRIDGED, DEEPEST, mound));
+        let ground = Arc::new(Ground::new(&parts, self.room, cell(&self.liquid), BRIDGED, DEEPEST, mound));
         let pour = Pour::new(ground.clone(), self.liquid, self.spout.clone());
         RefCell::new(Baked { bake: Bake::new(pour), skin: Skin::new(ground) })
     }
@@ -172,13 +172,17 @@ impl Poured {
     }
 }
 
-/// Distance between the points a film is computed on, the width of gaps it
-/// bridges, and the greatest depths expected under the stream and elsewhere,
-/// all in cm.
-const CELL: f32 = 0.1;
+/// The width of gaps a film bridges, and the greatest depths expected under
+/// the stream and elsewhere, all in cm.
 const BRIDGED: f32 = 0.25;
 const DEEPEST: f32 = 1.8;
 const DEEP: f32 = 0.9;
+
+/// Distance in cm between the points a film is computed on: a millimetre for
+/// what is thick, up to two for what is runny and spreads far.
+fn cell(l: &Liquid) -> f32 {
+    0.1 * (2.0 / l.viscosity).powf(0.25).clamp(1.0, 2.0)
+}
 
 /// Where `volume` leaving from `path` can get to on `base`.
 fn room(path: &[V3], base: &Aabb, volume: f32) -> Aabb {

@@ -13,9 +13,9 @@ use em_base::par;
 const EVEN: f32 = 1.5;
 /// Slope of the surface where it meets the ground: 45 degrees.
 const RISE: f32 = 1.0;
-/// Depth from which on ground counts as covered, in cells. What is left where
+/// Depth in cm from which on ground counts as covered. What is left where
 /// liquid has only just been is less than the ground is rough.
-const THIN: f32 = 0.2;
+const THIN: f32 = 0.02;
 /// Vertices from the edge, to both sides, that matter.
 const RINGS: usize = 4;
 
@@ -60,12 +60,12 @@ pub fn rounded(g: &Ground, wet: &[(u32, f32)], deepest: f32) -> Vec<(u32, f32)> 
 
 /// The ground on both sides of the edge, and how wet it is around there.
 fn zone(g: &Ground, wet: &[(u32, f32)], depth: &[f32]) -> Vec<Near> {
-    let bare = |i: u32| !(depth[i as usize] >= THIN * g.dx);
+    let bare = |i: u32| !(depth[i as usize] >= THIN);
     // Cover grows with the depth, so that the edge moves evenly and not from
     // cell to cell.
     let own = |i: u32| {
         let depth = depth[i as usize].max(0.0);
-        let cover = (depth / (THIN * g.dx)).min(1.0);
+        let cover = (depth / THIN).min(1.0);
         Near { vertex: i, depth, cover, fill: depth * cover }
     };
     let mut place = vec![NONE; g.len()];

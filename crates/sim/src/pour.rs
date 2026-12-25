@@ -89,3 +89,26 @@ impl Process for Pour {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::{v3, Aabb, Xf};
+    use em_geo::shapes;
+
+    #[test]
+    fn as_much_is_there_as_was_poured_and_it_does_not_tower() {
+        let block = shapes::rounded_box(v3(9.0, 1.0, 9.0), 0.3, 3);
+        let room = Aabb::new(v3(-6.0, -0.5, -6.0), v3(6.0, 6.0, 6.0));
+        let ground = Arc::new(Ground::new(&[(&block, Xf::ID)], room, 0.1, 0.25, 1.8, |_| 1.8));
+        for pascal_seconds in [0.2, 3.0, 60.0] {
+            let spout = Spout { path: vec![v3(0.0, 17.0, 0.0)], rate: 12.0, until: 9.0, ..Spout::default() };
+            let mut pour = Pour::new(ground.clone(), Liquid::kitchen(pascal_seconds), spout);
+            (0..60).for_each(|_| pour.tick());
+            let deepest = pour.film.reached.iter().map(|&i| pour.film.depth(i)).fold(0.0, f32::max);
+            // A second at 12 cm^3/s, less the swell.
+            assert!((pour.total() - 11.4).abs() < 0.4, "{} cm^3 at {pascal_seconds} Pa s", pour.total());
+            assert!(deepest < 3.5, "{deepest} cm at {pascal_seconds} Pa s");
+        }
+    }
+}
