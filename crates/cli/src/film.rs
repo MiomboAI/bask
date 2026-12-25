@@ -24,36 +24,35 @@ pub fn expose(stage: &mut Stage, frames: usize, aspect: f32, cache: &mut ShotCac
 pub fn render(args: &Args) -> Result<(), String> {
     let source = Source::open(args)?;
     let film = &source.film;
-    let (w, h) = args.size((film.w, film.h));
+    let ((w, h), fps) = (args.size((film.w, film.h)), film.fps);
     let spp = args.num("spp").unwrap_or(if args.on("draft") { 6.0 } else { 32.0 }) as u32;
     let out = args.get("o").unwrap_or("out.mp4");
     let format = Format::of(out)?;
     let mut enc = None;
     let start = Instant::now();
     let mut done = 0;
-    let mut clock = Clock::default();
+    let clock = if args.on("apart") { Clock::apart() } else { Clock::default() };
     let mut cache = Cache::default();
     let mut track = Track { fade: film.fades(), ..Track::default() };
     for s in source.shots(args) {
         let frames = film.frames(s);
-        let stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
-        let mut take = Take::new(film, s, stage, (w, h), spp);
+        let mut take = Take::new(&source, s, std::mem::take(&mut cache), (w, h), spp)?;
         let (a, b) = args.range("frames").unwrap_or((0, frames));
-        for f in a..b.min(frames) {
-            let px = take.picture(f, &mut clock).map_err(|e| source.report(e))?;
+        take.film(a..b.min(frames), &clock, |f, px| {
             // Opened with the first picture, so that a mistake in the film
             // does not cost the previous version.
             let enc = match &mut enc {
                 Some(e) => e,
-                None => enc.insert(Encoder::new(out, format, w, h, film.fps)?),
+                None => enc.insert(Encoder::new(out, format, w, h, fps)?),
             };
-            clock.time("encode", || enc.frame(&px, f as u32))?;
+            clock.time("encode", || enc.frame(px, f as u32))?;
             done += 1;
             if done % 24 == 0 {
                 eprintln!("shot {} frame {f}: {:.2} s/frame", s + 1, start.elapsed().as_secs_f32() / done as f32);
             }
-        }
-        track.shot(frames as f32 / film.fps, std::mem::take(&mut take.stage.sounds));
+            Ok(())
+        })?;
+        track.shot(frames as f32 / fps, std::mem::take(&mut take.stage.sounds));
         cache = std::mem::take(&mut take.stage.cache);
     }
     enc.ok_or("no frames to render")?.finish()?;

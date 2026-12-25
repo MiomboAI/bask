@@ -1,6 +1,7 @@
 //! Where the time goes, in wall and processor seconds. Processor time is the
 //! number to compare on a shared machine.
 
+use std::sync::Mutex;
 use std::time::Instant;
 
 /// Processor seconds used by this process so far, all threads.
@@ -12,30 +13,47 @@ pub fn cpu() -> f32 {
     if f.len() > 12 { (f[10] + f[11]) / 100.0 } else { 0.0 }
 }
 
-/// Accumulates time per named stage.
+/// Accumulates time per named stage, from any thread.
 #[derive(Default)]
 pub struct Clock {
-    stages: Vec<(&'static str, f32, f32)>,
+    stages: Mutex<Vec<(&'static str, f32, f32)>>,
+    /// Held during a stage when no other may run beside it.
+    turn: Option<Mutex<()>>,
 }
 
 impl Clock {
-    pub fn time<T>(&mut self, name: &'static str, f: impl FnOnce() -> T) -> T {
+    /// Stages wait for one another, so that the processor time of each can be
+    /// told.
+    pub fn apart() -> Clock {
+        Clock { turn: Some(Mutex::default()), ..Clock::default() }
+    }
+
+    pub fn time<T>(&self, name: &'static str, f: impl FnOnce() -> T) -> T {
+        let turn = self.turn.as_ref().map(|t| t.lock().unwrap());
         let (w, c) = (Instant::now(), cpu());
         let out = f();
         let (w, c) = (w.elapsed().as_secs_f32(), cpu() - c);
-        match self.stages.iter_mut().find(|s| s.0 == name) {
+        drop(turn);
+        let mut stages = self.stages.lock().unwrap();
+        match stages.iter_mut().find(|s| s.0 == name) {
             Some(s) => (s.1, s.2) = (s.1 + w, s.2 + c),
-            None => self.stages.push((name, w, c)),
+            None => stages.push((name, w, c)),
         }
         out
     }
-    /// `trace 0.41 s (3.2 cpu)` per stage, divided by `n` frames.
+
+    /// `trace 0.41 s` per stage, divided by `n` frames; with processor time
+    /// where it can be told.
     pub fn summary(&self, n: usize) -> String {
         let n = n.max(1) as f32;
-        let one = |s: &(&str, f32, f32)| format!("{} {:.3} s ({:.2} cpu)", s.0, s.1 / n, s.2 / n);
-        self.stages.iter().map(one).collect::<Vec<_>>().join(", ")
+        let own = |c: f32| if self.turn.is_some() { format!(" ({:.2} cpu)", c / n) } else { String::new() };
+        let stages = self.stages.lock().unwrap();
+        let mut all: Vec<String> = stages.iter().map(|s| format!("{} {:.3} s{}", s.0, s.1 / n, own(s.2))).collect();
+        all.push(format!("{:.2} processor seconds in all", cpu() / n));
+        all.join(", ")
     }
+
     pub fn cpu(&self, name: &str) -> f32 {
-        self.stages.iter().find(|s| s.0 == name).map_or(0.0, |s| s.2)
+        self.stages.lock().unwrap().iter().find(|s| s.0 == name).map_or(0.0, |s| s.2)
     }
 }

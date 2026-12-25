@@ -22,8 +22,9 @@ mod source;
 
 use args::Args;
 
-const HELP: &str = "em render FILE [-o out.mp4] [--shot N] [--frames A..B] [--size W[xH]] [--spp N] [--draft]
-                                   .mp4 plays everywhere, .webm is small, .mov is a master
+const HELP: &str = "em render FILE [-o out.mp4] [--shot N] [--frames A..B] [--size W[xH]] [--spp N] [--draft] [--apart]
+                                   .mp4 plays everywhere, .webm is small, .mov is a master;
+                                   --apart tells the processor time of every stage
 em look FILE [-o sheet.png] [--at T,T,..] [--shot N] [--size W] [--spp N]   a picture of every shot, or of
                                    moments of the film (with --shot: of the shot)
 em hear FILE [-o out.wav]          the soundtrack alone, and what is heard when
@@ -32,10 +33,17 @@ em words                           the whole vocabulary of the standard library
 em bench [--spp N] [--only A,B] [--alone] [--refs]   processor time and error on fixed scenes";
 
 fn main() {
-    let args = Args::parse(std::env::args().skip(1));
+    let done = Args::parse(std::env::args().skip(1)).and_then(run);
+    if let Err(e) = done {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(args: Args) -> Result<(), String> {
     let env = std::env::var("EM_THREADS").ok().and_then(|v| v.parse().ok());
     em_base::par::set_threads(args.num("threads").or(env).unwrap_or(0.0) as usize);
-    let run = match args.command.as_str() {
+    match args.command.as_str() {
         "render" => film::render(&args),
         "look" => sheet::look(&args),
         "hear" => sound::hear(&args),
@@ -43,9 +51,5 @@ fn main() {
         "words" => check::words(),
         "bench" => bench::bench(&args),
         _ => Err(HELP.to_string()),
-    };
-    if let Err(e) = run {
-        eprintln!("{e}");
-        std::process::exit(1);
     }
 }
