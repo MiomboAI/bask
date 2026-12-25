@@ -243,9 +243,14 @@ impl Builder<'_> {
                 return err(at, format!("{name}: {n} cannot be {}", v.what()));
             }
             for (k, s) in parts.into_iter().enumerate() {
-                let node = self.as_node(s);
-                outs.push(node);
-                m.slots.push(slot_at(slot, k));
+                let (node, slot) = (self.as_node(s), slot_at(slot, k));
+                // What stays at its default is left out: it costs time, and a
+                // body that never lets light in must not count as clear.
+                let fixed = self.env.graph.as_ref().unwrap().constant(node);
+                if fixed != Some(Slot::DEFAULTS[slot as usize]) {
+                    outs.push(node);
+                    m.slots.push(slot);
+                }
             }
         }
         if let Some(h) = get(self, "bump") {

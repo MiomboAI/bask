@@ -44,13 +44,19 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 `lexer` -> `parse` (syntax tree) -> `film` (definitions, shots) -> `build`
 (statements to placed objects) with `args` (sorting words and values),
 `place` (relations to positions), `arrange` (rows, scatterings, heaps),
-`prims` (shapes), `lamps` (emitters, vapour, liquids), `material` (bodies to
+`cover` (copies set into a surface), `prims` (shapes), `shape` (fields compiled
+for shapes, bending, relief, sharing), `lamps` (emitters, vapour, liquids), `material` (bodies to
 field programs) -> `stage` (light, air), `look` (exposure, film stock) and
 `view` (camera) -> `Scene`.
 
 The whole shot is re-evaluated for every instant. What does not read the
 clock is cached: statements per shot, definition calls by arguments, shapes
 and materials by content. Finished opaque objects are fused into one mesh.
+
+Relief (`em-geo::relief`) refines a mesh only where the function has detail and
+keeps creases, so a displaced body stays one closed mesh with exact normals.
+Implicit bodies (`em-geo::nets`) are intersections of functions: every face
+knows which function made it, which is how a cut shows a second material.
 
 Anything that can be written in the language belongs in `std/*.em`, not in
 Rust. Rust gets a new primitive only when the language cannot express it.

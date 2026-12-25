@@ -47,8 +47,6 @@ fn covering_sets_copies_on_all_sides_and_presses_them_in() {
         let own = (0..m.tri.len()).filter(|&t| m.slot_of(t) == 1).map(|t| m.p[m.tri[t][0] as usize]);
         own.collect::<Vec<_>>()
     };
-    let list = studs(a);
-    println!("{} items {} studs {:?} {:?}", plain.len(), list.len(), a.bounds(), plain[0].materials.iter().map(|m| m.name.clone()).collect::<Vec<_>>());
     for side in [-1.0, 1.0] {
         assert!(studs(a).iter().any(|p| p.x * side > 1.8) && studs(a).iter().any(|p| (p.y - 2.0) * side > 1.8));
     }

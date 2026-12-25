@@ -25,7 +25,9 @@ order. `cup = mug blue` names it. Any material fits any object: `mug glass`.
 tall 20 wide 30`. Unplaced objects find a free spot. `with water 70%` fills
 any vessel.
 **Many** `row 5`, `grid 4x3`, `ring 8 radius 20`, `stack 4`, `scatter 30`,
-`pile 12`, each followed by an object or a block; `for i 10`, `if a>b`.
+`pile 12`, each followed by an object or a block; `cover 90 seed` sets copies
+into the surface of the object it is indented under, on all sides (`press .05`
+deep, `spiral` as plants grow, `where EXPR(p)`); `for i 10`, `if a>b`.
 **Materials** take settings (`oak color #a97 rough .3`) and treatments
 (`steel worn dusty .4`, `stone wet`). `clean` removes the usual traces of use.
 **Light** `sun 17:30`, `sun low back left`, `sky clear|hazy|overcast|sunset|night`,
@@ -55,8 +57,11 @@ def vase h=24 r=7 : porcelain           // default material
   lathe 0,0 r*.5,0 r,h*.4 r*.35,h*.85 r*.5,h shell .4 smooth
 ```
 Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2`, `disc r`, `sheet w,d`,
-`lathe r,y ..`, `extrude x,z .. height h`, `tube x,y,z[,r] .. radius r`,
-`height w,d EXPR(p)`, `solid w,h,d EXPR(p)<0`; emitters `bulb r lumens 400
+`lathe r,y ..`, `extrude x,z .. height h`, `tube x,y,z[,r] .. radius r flat 1`,
+`height w,d EXPR(p)`, `solid w,h,d EXPR(p)` (matter where negative; several
+expressions meet in sharp edges; `cut EXPR inner MAT` takes away where positive
+and shows MAT there). `warp (X,Y,Z)`, in terms of `p`, bends any shape; relief
+in `displace` is real geometry. Emitters `bulb r lumens 400
 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d EXPR(p,t)`.
 **Own materials** compute properties from the point `p`, normal `n`, `id`:
 ```
