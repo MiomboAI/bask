@@ -2,19 +2,27 @@
 
 use crate::bokeh::Bokeh;
 use crate::env::EnvMap;
+use crate::frame::Frame;
 use crate::lights::Lights;
+use crate::scenery::{self, Scenery};
 use crate::sky::Dome;
 use em_base::{Aabb, V3};
-use em_geo::{Placed, World};
-use em_scene::{Env, Material, Scene, Sky};
+use em_geo::{Placed, Ray, World};
+use em_scene::{Backdrop, Env, Material, Scene, Sky};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// Turns a noisy frame into clean radiance.
+pub type Filter = fn(&Frame) -> Vec<V3>;
 
 /// Work that survives from frame to frame of a shot.
 #[derive(Default)]
 pub struct ShotCache {
+    /// Applied to the pictures the renderer takes for its own use.
+    pub filter: Option<Filter>,
     sky: Option<(Sky, Arc<EnvMap>, Arc<Dome>)>,
     map: Option<(usize, Arc<EnvMap>)>,
+    backdrop: Option<(Arc<Backdrop>, Outside)>,
 }
 
 /// Everything that lights a scene from outside.
@@ -27,6 +35,8 @@ pub struct Outside {
     pub sky: Option<Arc<Dome>>,
     /// How far the wind has carried the clouds, km.
     pub drift: V3,
+    /// Present when `env` is a picture of scenery.
+    pub scenery: Option<Arc<Scenery>>,
 }
 
 pub struct Prepared<'a> {
@@ -41,6 +51,7 @@ pub struct Prepared<'a> {
     slots: Vec<u32>,
     pub bounds: Aabb,
     pub bokeh: Bokeh,
+    scenery: Option<Arc<Scenery>>,
 }
 
 impl<'a> Prepared<'a> {
@@ -67,7 +78,13 @@ impl<'a> Prepared<'a> {
         }
         let bounds = world.bounds();
         let lights = Lights::new(&scene.lights, &outside);
-        Prepared { scene, world, lights, sky: outside.sky, materials, item_slots, slots, bounds, bokeh: Bokeh::new(scene) }
+        let Outside { sky, scenery, .. } = outside;
+        Prepared { scene, world, lights, sky, materials, item_slots, slots, bounds, bokeh: Bokeh::new(scene), scenery }
+    }
+
+    /// Does scenery that is only a picture hide the sun along `ray`?
+    pub fn sun_hidden(&self, ray: Ray) -> bool {
+        self.scenery.as_ref().is_some_and(|s| s.blocks(ray))
     }
 
     /// Index into `materials` for a mesh slot of an item.
@@ -85,7 +102,11 @@ impl<'a> Prepared<'a> {
 }
 
 impl ShotCache {
-    fn environment(&mut self, env: &Env) -> Outside {
+    pub fn new(filter: Option<Filter>) -> ShotCache {
+        ShotCache { filter, ..ShotCache::default() }
+    }
+
+    pub(crate) fn environment(&mut self, env: &Env) -> Outside {
         match env {
             Env::Uniform(c) if c.max_comp() <= 0.0 => Outside::default(),
             Env::Uniform(c) => Outside { env: Some(Arc::new(EnvMap::paint(4, 2, |_| *c))), ..Outside::default() },
@@ -100,7 +121,7 @@ impl ShotCache {
                 let (_, map, dome) = self.sky.as_ref().unwrap();
                 let direct = dome.direct();
                 let sun = (direct.luma() > 0.0).then_some((s.sun, direct));
-                Outside { env: Some(map.clone()), sun, sky: Some(dome.clone()), drift: s.drift }
+                Outside { env: Some(map.clone()), sun, sky: Some(dome.clone()), drift: s.drift, scenery: None }
             }
             Env::Map(m) => {
                 let key = Arc::as_ptr(m) as usize;
@@ -108,6 +129,12 @@ impl ShotCache {
                     self.map = Some((key, Arc::new(EnvMap::new((**m).clone()))));
                 }
                 Outside { env: self.map.as_ref().map(|(_, e)| e.clone()), ..Outside::default() }
+            }
+            Env::Backdrop(b) => {
+                if self.backdrop.as_ref().is_none_or(|(k, _)| !Arc::ptr_eq(k, b)) {
+                    self.backdrop = Some((b.clone(), scenery::bake(b, self)));
+                }
+                self.backdrop.as_ref().unwrap().1.clone()
             }
         }
     }

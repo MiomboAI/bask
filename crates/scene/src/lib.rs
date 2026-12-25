@@ -11,7 +11,7 @@ pub mod material;
 pub mod sound;
 
 pub use camera::{Camera, Look};
-pub use light::{Env, Haze, Light, LightShape, Sky, Volume};
+pub use light::{Backdrop, Env, Haze, Light, LightShape, Sky, Volume};
 pub use material::{Material, Medium, Slot, SLOTS};
 pub use sound::Cue;
 

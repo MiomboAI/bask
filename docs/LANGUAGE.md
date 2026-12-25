@@ -32,6 +32,9 @@ things in its block, placed by coordinates, as one; `for i 10`, `if a>b`.
 fall; optional `after 1s`, `over 2s`, `bounce .6`. A `pile` has come to rest.
 **Materials** take settings (`oak color #a97 rough .3`) and treatments
 (`steel worn dusty .4`, `stone wet`). `clean` removes the usual traces of use.
+**Place** one word: `room` (by the window; the default), `den` (dim; the
+default once you set up lights of your own), `void` (nothing around). Small
+things stand on the set's table unless you bring one.
 **Light** `sun 17:30`, `sun golden|sunset|dusk|low|high back left`, `moon low`,
 `sky clear|partly|cumulus|broken|cirrus|overcast hazy|night`, `haze 80m`;
 `light left high soft warm -1` (words for side, height, size,
@@ -66,6 +69,9 @@ A parameter called `kinds` (`def berry kinds=6`) limits how many different
 copies there are; copies of a kind share their shapes, so use it for heavy
 things that come in numbers. A setting of the material wins over a variable of
 the same name: `ball r ripe ripe`.
+`set yard lux=900` in place of `def` makes a place: it stands around an empty
+middle, `stand = table oak` in it carries small subjects, its own `sun`, `sky`
+and `haze` are what is outside, and `lux` is the light it gives the subject.
 Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2`, `disc r`, `sheet w,d`,
 `lathe r,y ..`, `extrude x,z .. height h`, `tube x,y,z[,r] .. radius r flat 1`,
 `band x,y .. width w thick t` (a strip: folded cloth, pages, straps),
@@ -73,7 +79,8 @@ Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2`, `disc r`, `sheet w,d`,
 expressions meet in sharp edges; `cut EXPR inner MAT` takes away where positive
 and shows MAT there). `warp (X,Y,Z)`, in terms of `p`, bends any shape; relief
 in `displace` is real geometry. Emitters `bulb r lumens 400
-kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d EXPR(p,t)`.
+kelvin 2700`, `panel w,h nits 4000`, `opening w,h` in the wall of a set lets
+the outside in; `vapor w,h,d EXPR(p,t)`.
 **Own materials** compute properties from the point `p`, the surface
 coordinates `uv` (cm), normal `n`, `up` (1 on top faces), `curve` (1/radius, >0
 on edges), `id`:

@@ -211,7 +211,7 @@ impl Tracer<'_> {
             }
             let o = pos[l] + nn[l] * offset(pos[l]).copysign(side[l]);
             let ray = Ray { o, d: s.d, tmin: 0.0, tmax: s.dist * 0.9999 };
-            self.shadows.push(ShadowRay { ray, s: p.s[i], path: k.idx[l], light });
+            self.shadows.push(ShadowRay { ray, s: p.s[i], path: k.idx[l], light, sun: s.sun });
         }
     }
 

@@ -8,7 +8,7 @@ fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
     let library = Film::compile("").unwrap();
     let [names, ..] = library.vocabulary();
     let faults = par::map(names.len(), |i| {
-        let film = Film::compile(names[i]).unwrap();
+        let film = Film::compile(&format!("{}\nvoid", names[i])).unwrap();
         let mut stage = film.stage(0, Cache::default()).unwrap();
         let scene = match stage.scene(0) {
             Ok(s) => s,

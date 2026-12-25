@@ -73,7 +73,7 @@ fn line(o: &Sight, end: Option<&Sight>) -> String {
 
 pub fn words() -> Result<(), String> {
     let film = Film::compile("").map_err(|e| report("std", e))?;
-    for (kind, names) in ["objects", "materials", "treatments", "looks"].iter().zip(film.vocabulary()) {
+    for (kind, names) in ["objects", "materials", "treatments", "looks", "places"].iter().zip(film.vocabulary()) {
         say!("{kind}: {}", names.join(" "));
     }
     Ok(())

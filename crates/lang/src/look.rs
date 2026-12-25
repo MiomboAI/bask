@@ -128,7 +128,7 @@ mod tests {
     }
 
     fn look(words: &str) -> Look {
-        developed(&format!("look {words}\nball 1"))
+        developed(&format!("look {words}\nball 1\nvoid"))
     }
 
     #[test]

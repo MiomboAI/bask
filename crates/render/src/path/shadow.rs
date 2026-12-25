@@ -14,13 +14,15 @@ pub(super) struct ShadowRay {
     pub path: u32,
     /// Light by `Part`: a first rough surface feeds two of them at once.
     pub light: [V3; PARTS],
+    /// Heading for the sun, which scenery can hide.
+    pub sun: bool,
 }
 
 impl Tracer<'_> {
     pub(super) fn resolve_shadows(&mut self, p: &mut Paths) {
         let jobs = std::mem::take(&mut self.shadows);
         for j in &jobs {
-            if self.r.world.blocked(j.ray, j.s) {
+            if self.r.world.blocked(j.ray, j.s) || (j.sun && self.r.sun_hidden(j.ray)) {
                 continue;
             }
             let i = j.path as usize;

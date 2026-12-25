@@ -3,9 +3,9 @@
 use em_base::Aabb;
 use em_lang::{Cache, Film};
 
-/// Extents of everything in the first shot at `frame`.
+/// Extents of everything in the first shot at `frame`, with nothing around it.
 fn boxes(src: &str, frame: usize) -> Vec<Aabb> {
-    let film = Film::compile(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+    let film = Film::compile(&format!("{src}\nvoid")).unwrap_or_else(|e| panic!("{src}: {e:?}"));
     let mut stage = film.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{src}: {e:?}"));
     let scene = stage.scene(frame).unwrap_or_else(|e| panic!("{src}: {e:?}"));
     scene.items.iter().map(|i| i.shape.bounds().transformed(&i.xf[0])).collect()

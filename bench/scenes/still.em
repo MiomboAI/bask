@@ -31,3 +31,4 @@ table wood color=#5d3f2b
 light left high
 light back right -1 warm
 camera 85mm f2.8 on mug close push 10%
+void

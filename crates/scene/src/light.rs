@@ -1,7 +1,9 @@
 //! Light sources and participating media.
 
+use crate::Scene;
 use em_base::{Aabb, Image, Xf, V3};
 use em_field::Program;
+use std::fmt;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -72,6 +74,35 @@ pub enum Env {
     Sky(Sky),
     /// Latitude-longitude image, top row = straight up, centre column = -z.
     Map(Arc<Image<V3>>),
+    /// Scenery around the subject, reduced to a picture.
+    Backdrop(Arc<Backdrop>),
+}
+
+/// Scenery so far from the subject that one picture of it, taken all around
+/// from `center`, can stand in for it. The renderer takes that picture once
+/// per shot; keep the same `Arc` for as long as nothing in it changes.
+///
+/// `scene.lights` that are portals (windows) also light the subject, through
+/// the picture. Lamps meant to be seen sharp or to cast near shadows belong in
+/// the main scene; put a copy marked `off_camera` here so that they still
+/// light the scenery.
+pub struct Backdrop {
+    /// The camera is ignored.
+    pub scene: Scene,
+    pub center: V3,
+    /// Texels around the horizon. Scenery that the camera shows sharper than
+    /// that does not belong in a backdrop.
+    pub width: usize,
+}
+
+/// Pieces are named by where they stand and what they are made of, which is
+/// enough to tell one piece of scenery from another.
+impl fmt::Debug for Backdrop {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let s = &self.scene;
+        let items: Vec<_> = s.items.iter().map(|i| (i.id, i.xf[0], i.shape.bounds(), &i.materials)).collect();
+        f.debug_tuple("Backdrop").field(&(self.center, self.width, &s.env, &s.lights, items)).finish()
+    }
 }
 
 impl Default for Env {

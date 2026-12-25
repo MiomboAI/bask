@@ -14,10 +14,11 @@ pub mod lights;
 pub mod media;
 pub mod path;
 pub mod prepare;
+pub mod scenery;
 pub mod sky;
 
 pub use frame::{Frame, Part, Settings, PARTS};
-pub use prepare::{Prepared, ShotCache};
+pub use prepare::{Filter, Prepared, ShotCache};
 
 use em_base::par;
 use em_scene::Scene;

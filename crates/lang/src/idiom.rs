@@ -468,7 +468,7 @@ mod tests {
     /// Both sources give the same picture.
     fn same(a: &str, b: &str) {
         let show = |src: &str| {
-            let f = Film::compile(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+            let f = Film::compile(&format!("{src}\nvoid")).unwrap_or_else(|e| panic!("{src}: {e:?}"));
             let mut s = f.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{src}: {e:?}"));
             let v = s.survey().unwrap();
             let c = &v.scene.camera;

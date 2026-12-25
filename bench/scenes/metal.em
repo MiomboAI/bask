@@ -17,3 +17,4 @@ table plaster color=#3a3c40
 light left strip
 light right high soft cool -1
 camera 60mm f4 on ball cyl box fill .8
+void

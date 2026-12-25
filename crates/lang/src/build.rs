@@ -34,6 +34,8 @@ pub struct Library {
     pub mats: HashMap<String, Rc<Def>>,
     pub mods: HashMap<String, Rc<Def>>,
     pub looks: HashMap<String, Rc<Def>>,
+    /// Places to be in: definitions written `set`.
+    pub sets: HashMap<String, Rc<Def>>,
 }
 
 /// Results that outlive a frame, keyed by what produced them.
@@ -85,6 +87,30 @@ pub(crate) struct Skin {
     pub parts: HashMap<String, MatRef>,
 }
 
+/// Arguments of a definition matched to its parameters.
+pub(crate) struct Bound {
+    vals: HashMap<String, Val>,
+    main: MatRef,
+    parts: HashMap<String, MatRef>,
+    pub place: Place,
+    /// An argument depends on the clock.
+    timed: bool,
+}
+
+impl Bound {
+    /// What a call depends on besides the clock.
+    fn key(&self, def: &Def, seed: u64) -> u64 {
+        let mut key = hash::combine64(hash::bytes64(def.name.as_bytes()), seed);
+        let mut given: Vec<_> = self.vals.iter().map(|(n, v)| (n, v.key())).collect();
+        given.extend(self.parts.iter().map(|(n, m)| (n, m.key())));
+        given.sort();
+        for (n, k) in given {
+            key = hash::combine64(hash::combine64(key, hash::bytes64(n.as_bytes())), k);
+        }
+        hash::combine64(key, self.main.key())
+    }
+}
+
 /// A finished object statement.
 pub(crate) struct Made {
     pub own: Rc<Solid>,
@@ -103,6 +129,9 @@ pub struct Builder<'a> {
     pub(crate) skin: Skin,
     /// Definitions and objects currently being built, one inside the other.
     pub(crate) depth: u32,
+    /// Depth of the statements that describe a whole place, the film's or a
+    /// set's: only there can words such as `sun` stand.
+    level: u32,
 }
 
 /// Heads that describe the picture: collected, then handled by `film`.
@@ -124,7 +153,7 @@ const FUSE_LIMIT: usize = 400_000;
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
         let (env, skin) = (Env::default(), Skin::default());
-        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, depth: 0 }
+        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, depth: 0, level: 0 }
     }
 
     pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s String>) -> String {
@@ -136,6 +165,10 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn is_object(&self, w: &str) -> bool {
         self.lib.defs.contains_key(w) || prims::find(w).is_some() || lamps::find(w).is_some() || ARRANGE.contains(&w)
+    }
+
+    pub(crate) fn is_set(&self, w: &str) -> bool {
+        self.lib.sets.contains_key(w)
     }
 
     /// Run a block. Objects land on `support` when given, else on the ground;
@@ -169,8 +202,11 @@ impl<'a> Builder<'a> {
                 let (v, timed) = self.env.tracked(|env| env.value(e, s.span))?;
                 self.env.set(n, v, timed);
             }
-            StmtKind::Cmd(c) if self.depth == 0 && STAGE.contains(&c.head.as_str()) => {
+            StmtKind::Cmd(c) if self.depth == self.level && (STAGE.contains(&c.head.as_str()) || self.is_set(&c.head)) => {
                 self.deferred.push((c.clone(), s.span));
+                // Things indented under a place are simply in it.
+                let g = self.block(&c.body, support, names);
+                out.append(&g, id);
             }
             StmtKind::Cmd(c) if SOUND.contains(&c.head.as_str()) => {
                 out.sounds.extend(self.cues(c, s.span, id)?);
@@ -326,6 +362,43 @@ impl<'a> Builder<'a> {
     /// Evaluate a definition. The result depends only on its arguments, the
     /// object's identity and the clock, so clock-free results are reused.
     fn call(&mut self, def: &Rc<Def>, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
+        let mut bound = self.bind(def, args, at, names)?;
+        let place = std::mem::take(&mut bound.place);
+        // Copies with a parameter `kinds` come in that many kinds. Copies of a
+        // kind draw the same random numbers and so share all their shapes.
+        let own_seed = self.env.seed;
+        if let Some(p) = def.params.iter().find(|p| p.name == "kinds") {
+            let kinds = match (bound.vals.get("kinds"), &p.default) {
+                (Some(v), _) => v.num(),
+                (None, Some(e)) => self.env.value(e, at)?.num(),
+                (None, None) => None,
+            };
+            let kind = own_seed % (kinds.unwrap_or(1.0).max(1.0) as u64);
+            self.env.seed = hash::combine64(hash::bytes64(b"kind"), kind);
+        }
+        let made = self.instance(def, bound, at);
+        self.env.seed = own_seed;
+        Ok((made?, place))
+    }
+
+    /// The body of a definition, for settled arguments and the current seed.
+    fn instance(&mut self, def: &Rc<Def>, bound: Bound, at: Span) -> Result<Rc<Group>> {
+        let key = bound.key(def, self.env.seed);
+        if let Some(g) = self.cache.defs.get(&key) {
+            return Ok(g.clone());
+        }
+        let timed_args = bound.timed;
+        let (group, timed) = self.within(def, bound, at, |b| Ok(b.block(&def.body, None, &mut Names::new())))?;
+        if timed || timed_args {
+            return Ok(Rc::new(group));
+        }
+        let g = Rc::new(fuse(group, key));
+        self.cache.defs.insert(key, g.clone());
+        Ok(g)
+    }
+
+    /// Match arguments to the parameters of a definition.
+    pub(crate) fn bind(&mut self, def: &Def, args: &[Arg], at: Span, names: &Names) -> Result<Bound> {
         let want: Vec<(String, Want)> = def
             .params
             .iter()
@@ -338,7 +411,7 @@ impl<'a> Builder<'a> {
                 (p.name.clone(), kind)
             })
             .collect();
-        let (got, timed_args) = {
+        let (got, timed) = {
             let before = std::mem::replace(&mut self.env.timed, false);
             let got = self.arguments(&def.name, &want, false, args, names);
             let timed = std::mem::replace(&mut self.env.timed, before);
@@ -369,62 +442,38 @@ impl<'a> Builder<'a> {
             None => self.skin.main.clone(),
             Some(_) => mat,
         };
-        let main = Some(base.unwrap_or_else(|| MatRef { name: PLAIN.into(), ..MatRef::default() }).edited(&edits));
-
-        if let Some(w) = main.as_ref().and_then(|m| self.stray(m)) {
+        let main = base.unwrap_or_else(|| MatRef { name: PLAIN.into(), ..MatRef::default() }).edited(&edits);
+        if let Some(w) = self.stray(&main) {
             let own: Vec<&str> = def.params.iter().map(|p| p.name.as_str()).collect();
             let takes = if own.is_empty() { String::new() } else { format!(" (it takes {})", own.join(" ")) };
             return err(at, format!("{} does not know '{w}'{takes}", def.name));
         }
-
-        // Copies with a parameter `kinds` come in that many kinds. Copies of a
-        // kind draw the same random numbers and so share all their shapes.
-        let own_seed = self.env.seed;
-        if let Some(p) = def.params.iter().find(|p| p.name == "kinds") {
-            let kinds = match (vals.get("kinds"), &p.default) {
-                (Some(v), _) => v.num(),
-                (None, Some(e)) => self.env.value(e, at)?.num(),
-                (None, None) => None,
-            };
-            let kind = own_seed % (kinds.unwrap_or(1.0).max(1.0) as u64);
-            self.env.seed = hash::combine64(hash::bytes64(b"kind"), kind);
-        }
-        let made = self.instance(def, vals, parts, main, timed_args, at);
-        self.env.seed = own_seed;
-        Ok((made?, place))
+        Ok(Bound { vals, main, parts, place, timed })
     }
 
-    /// The body of a definition, for settled arguments and the current seed.
-    fn instance(
+    /// Run `body` inside a definition: only its parameters are in scope.
+    /// Reports whether the result depends on the clock.
+    pub(crate) fn within<T>(
         &mut self,
-        def: &Rc<Def>,
-        vals: HashMap<String, Val>,
-        parts: HashMap<String, MatRef>,
-        main: Option<MatRef>,
-        timed_args: bool,
+        def: &Def,
+        bound: Bound,
         at: Span,
-    ) -> Result<Rc<Group>> {
-        let mut key = hash::combine64(hash::bytes64(def.name.as_bytes()), self.env.seed);
-        let mut given: Vec<_> = vals.iter().map(|(n, v)| (n, v.key())).collect();
-        given.extend(parts.iter().map(|(n, m)| (n, m.key())));
-        given.sort();
-        for (n, k) in given {
-            key = hash::combine64(hash::combine64(key, hash::bytes64(n.as_bytes())), k);
-        }
-        key = hash::combine64(key, main.as_ref().map_or(0, |m| m.key()));
-        if let Some(g) = self.cache.defs.get(&key) {
-            return Ok(g.clone());
-        }
-
+        body: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<(T, bool)> {
         let caller = std::mem::replace(&mut self.env.scopes, vec![HashMap::new()]);
-        let outer = std::mem::replace(&mut self.skin, Skin { main, parts });
+        let skin = Skin { main: Some(bound.main), parts: bound.parts };
+        let outer = std::mem::replace(&mut self.skin, skin);
         let before = std::mem::replace(&mut self.env.timed, false);
         let draws = std::mem::replace(&mut self.env.draws, 1000);
         self.depth += 1;
-        let mut run = || -> Result<Group> {
+        let level = self.level;
+        if def.scenery {
+            self.level = self.depth;
+        }
+        let run = || -> Result<T> {
             for p in &def.params {
-                let v = match (vals.get(&p.name), &p.default) {
-                    (Some(v), _) => Var { val: v.clone(), timed: timed_args },
+                let v = match (bound.vals.get(&p.name), &p.default) {
+                    (Some(v), _) => Var { val: v.clone(), timed: bound.timed },
                     (None, Some(e)) if !self.skin.parts.contains_key(&p.name) => {
                         let (val, timed) = self.env.tracked(|env| env.value(e, at))?;
                         Var { val, timed }
@@ -433,23 +482,17 @@ impl<'a> Builder<'a> {
                 };
                 self.env.scopes[0].insert(p.name.clone(), v);
             }
-            Ok(self.block(&def.body, None, &mut Names::new()))
+            body(self)
         };
         let made = run();
+        self.level = level;
         self.depth -= 1;
         self.env.draws = draws;
         let timed = std::mem::replace(&mut self.env.timed, before);
         self.env.timed |= timed;
         self.skin = outer;
         self.env.scopes = caller;
-        let mut group = made?;
-        if !timed && !timed_args {
-            group = fuse(group, key);
-            let g = Rc::new(group);
-            self.cache.defs.insert(key, g.clone());
-            return Ok(g);
-        }
-        Ok(Rc::new(group))
+        Ok((made?, timed))
     }
 
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {

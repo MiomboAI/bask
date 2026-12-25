@@ -28,8 +28,9 @@ const FINE: [f32; 4] = [0.2, 0.0, 0.4, 0.0];
 const FOG: &[(&str, f32)] = &[("thin", 20_000.0), ("thick", 2_500.0)];
 
 impl Builder<'_> {
-    /// Gather the statements about light and air outdoors.
-    pub(crate) fn air(&mut self, cmds: &[(Cmd, Span)]) -> Result<(Env, Option<Haze>)> {
+    /// Gather the statements about light and air outdoors; no `Env` if none
+    /// of them speaks of a sky.
+    pub(crate) fn air(&mut self, cmds: &[(Cmd, Span)]) -> Result<(Option<Env>, Option<Haze>)> {
         let mut sky = Sky { haze: 1.4, ground: V3::splat(0.18), ..Sky::default() };
         let (mut outdoors, mut el, mut az, mut fog) = (false, None, None, None);
         let mut clouds = FINE;
@@ -94,12 +95,11 @@ impl Builder<'_> {
             half_height: if outdoors { 4_000.0 } else { f32::INFINITY },
         });
         if !outdoors {
-            // Indoors without a set: a dim warm surround.
-            return Ok((Env::Uniform(v3(1.12, 0.98, 0.82) * 22.0), haze));
+            return Ok((None, haze));
         }
         [sky.cumulus, sky.broken, sky.cirrus, sky.overcast] = clouds;
         sky.sun = direction(az.unwrap_or(-52.0), el.unwrap_or(38.0));
         sky.drift = CLOUD_WIND * self.env.clock.t;
-        Ok((Env::Sky(sky), haze))
+        Ok((Some(Env::Sky(sky)), haze))
     }
 }

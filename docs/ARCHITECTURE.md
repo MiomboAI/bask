@@ -48,7 +48,9 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 `cover` (copies set into a surface), `prims` (shapes), `shape` (fields compiled
 for shapes, bending, relief, sharing), `lamps` (emitters, vapour, liquids), `material` (bodies to
 field programs) -> `sims` (physics) -> `stage` (light, air), `look` (exposure,
-film stock) and `view` (camera) -> `Scene`.
+film stock) and `view` (camera) -> `Scene`. `scenery` builds the set around a
+shot once and divides it: what is near the subject or sharp in the picture
+stays geometry, the rest becomes a `Backdrop`.
 
 The whole shot is re-evaluated for every instant. What does not read the
 clock is cached: statements per shot, definition calls by arguments, shapes
@@ -75,7 +77,10 @@ Rust. Rust gets a new primitive only when the language cannot express it.
 Wavefront path tracer: 16x16 tiles, all paths of a tile advance together,
 one stage at a time (trace, shade per material, sample lights, shadow rays),
 so every stage is 8-wide. Next-event estimation with multiple importance
-sampling. Clear bodies nest by `rank`. `Frame` carries diffuse and glossy
+sampling. A `Backdrop` is path-traced once per shot into a panorama with the
+distance of every texel (`scenery`, `env`), so that it shifts with the viewer;
+its windows stay area lights and its geometry still blocks the sun. Clear
+bodies nest by `rank`. `Frame` carries diffuse and glossy
 light separately, with variance and features, for the filter in `em-post`.
 
 `camera` aims rays through `lens`: a pupil cut by iris and barrel, spherical

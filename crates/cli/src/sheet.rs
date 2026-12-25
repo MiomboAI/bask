@@ -30,13 +30,14 @@ pub fn look(args: &Args) -> Result<(), String> {
     for s in shots {
         let frames = film.frames(s);
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;
-        let exposure = expose(&mut stage, frames, w as f32 / h as f32).map_err(|e| report(&args.file, e))?;
+        let mut shot_cache = ShotCache::new(Some(denoise));
+        let exposure = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| report(&args.file, e))?;
         let moments = times.clone().unwrap_or(vec![film.shots[s].dur * 0.5]);
         for t in moments {
             let f = ((t * film.fps) as usize).min(frames - 1);
             let scene = stage.scene(f).map_err(|e| report(&args.file, e))?;
             let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
-            let raw = trace(&scene, &mut ShotCache::default(), &set);
+            let raw = trace(&scene, &mut shot_cache, &set);
             let px = if args.on("raw") { raw.beauty() } else { denoise(&raw) };
             let rgb = to_bytes(&develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32), f as u32);
             let (x, y) = (k % cols * w, k / cols * h);

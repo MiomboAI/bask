@@ -86,6 +86,8 @@ pub struct Def {
     /// After the colon: the default material of a `def`, the parent of a `mat`.
     pub base: Vec<Arg>,
     pub body: Vec<Stmt>,
+    /// Written `set`: a place around the subject rather than an object.
+    pub scenery: bool,
 }
 
 #[derive(Clone, Debug)]

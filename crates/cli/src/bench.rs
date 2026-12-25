@@ -43,7 +43,8 @@ pub fn bench(args: &Args) -> Result<(), String> {
         let film = Film::compile(&src).map_err(|e| report(&name, e))?;
         let mut stage = film.stage(0, Cache::default()).map_err(|e| report(&name, e))?;
         let n = film.frames(0);
-        let e = expose(&mut stage, n, W as f32 / H as f32).map_err(|e| report(&name, e))?;
+        let mut shot_cache = ShotCache::new(Some(denoise));
+        let e = expose(&mut stage, n, W as f32 / H as f32, &mut shot_cache).map_err(|e| report(&name, e))?;
         let mut clock = Clock::default();
         let (mut raw, mut out, mut truth, mut cams, mut looks) = (vec![], vec![], vec![], vec![], vec![]);
         for k in 0..2 {
@@ -55,7 +56,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
                 let passes = args.num("passes").unwrap_or(PASSES as f32) as u32;
                 for p in 0..passes {
                     let set = Settings { w: W, h: H, spp: 32, seed: 1000 + p, ..Settings::default() };
-                    let b = trace(&scene, &mut ShotCache::default(), &set).beauty();
+                    let b = trace(&scene, &mut shot_cache, &set).beauty();
                     sum.iter_mut().zip(b).for_each(|(s, b)| *s += b / passes as f32);
                 }
                 std::fs::create_dir_all(dir.join("refs")).map_err(|e| e.to_string())?;
@@ -66,8 +67,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
             let v: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
             truth.push(v.chunks_exact(3).map(|c| V3::new(c[0], c[1], c[2])).collect::<Vec<_>>());
             let set = Settings { w: W, h: H, spp, seed: k as u32 + 1, ..Settings::default() };
-            let mut cache = ShotCache::default();
-            let frame: Frame = clock.time("trace", || trace(&scene, &mut cache, &set));
+            let frame: Frame = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
             out.push(clock.time("post", || denoise(&frame)));
             raw.push(frame.beauty());
             looks.push(Look { grain: 0.0, ..scene.look });

@@ -182,7 +182,7 @@ impl Tracer<'_> {
             p.index[i] = first + (i % spp as usize) as u32;
         }
         // Angle covered by half a pixel.
-        let spread = cam.half_width() / set.w as f32;
+        let spread = cam.half_pixel(set.w);
         let lens = Lens::new(cam);
         for k in (0..n).step_by(LANES) {
             let idx: [u32; LANES] = from_fn(|l| (k + l).min(n - 1) as u32);

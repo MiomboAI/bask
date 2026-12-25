@@ -24,6 +24,9 @@ pub struct Camera {
     pub squeeze: f32,
     /// Radial distortion coefficient (negative = barrel).
     pub distortion: f32,
+    /// Look all around from `xf` instead of through a lens: a
+    /// latitude-longitude picture with -z in its centre.
+    pub panorama: bool,
 }
 
 /// Stop at which the iris begins to be smaller than the barrel.
@@ -43,6 +46,7 @@ impl Default for Camera {
             flaws: 1.0,
             squeeze: 1.0,
             distortion: 0.0,
+            panorama: false,
         }
     }
 }
@@ -80,6 +84,11 @@ impl Camera {
         let b = ((d * d + r * r - 1.0) / (2.0 * d * r)).clamp(-1.0, 1.0).acos();
         let kite = ((1.0 + r - d) * (d + 1.0 - r) * (d - 1.0 + r) * (d + 1.0 + r)).max(0.0).sqrt();
         (a + r * r * b - 0.5 * kite) / std::f32::consts::PI
+    }
+    /// Angle covered by half a pixel of a picture `w` pixels wide, radians.
+    pub fn half_pixel(&self, w: usize) -> f32 {
+        let half = if self.panorama { std::f32::consts::PI } else { self.half_width() };
+        half / w as f32
     }
 }
 

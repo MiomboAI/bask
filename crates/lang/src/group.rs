@@ -6,7 +6,7 @@ use crate::material::Mat;
 use crate::sims::Order;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{Hit, Placed, Ray, Shape, World};
-use em_scene::{Cue, Light, LightShape, Volume};
+use em_scene::{Cue, Item, Light, LightShape, Scene, Volume};
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -93,6 +93,47 @@ impl Group {
             && self.volumes.is_empty()
             && self.sounds.is_empty()
             && self.sims.is_empty()
+    }
+
+    /// Divide into the pieces that `keep` accepts, with their lights, and all
+    /// the rest.
+    pub fn split(mut self, keep: impl Fn(&Piece) -> bool) -> (Group, Group) {
+        let (a, b): (Vec<Piece>, Vec<Piece>) = std::mem::take(&mut self.pieces).into_iter().partition(|p| keep(p));
+        let mut lights: Vec<Option<Light>> = std::mem::take(&mut self.lights).into_iter().map(Some).collect();
+        let mut one = Group { set: self.set, ..Group::default() };
+        for mut p in a {
+            if let Some(l) = p.light {
+                one.lights.extend(lights[l].take());
+                p.light = Some(one.lights.len() - 1);
+            }
+            one.pieces.push(p);
+        }
+        // Lights without a body stay here; those that left close the gaps.
+        let mut left = 0;
+        let place: Vec<usize> = lights
+            .iter()
+            .map(|l| {
+                left += l.is_some() as usize;
+                left
+            })
+            .collect();
+        self.pieces = b.into_iter().map(|p| Piece { light: p.light.map(|l| place[l] - 1), ..p }).collect();
+        self.lights = lights.into_iter().flatten().collect();
+        (one, self)
+    }
+
+    /// Hand the contents to the renderer.
+    pub fn into_scene(self, base: Scene) -> Scene {
+        let item = |p: Piece| Item {
+            shape: p.shape,
+            xf: [p.xf; 2],
+            materials: p.mats.iter().map(|m| m.mat.clone()).collect(),
+            id: p.id,
+            light: p.light.map(|l| l as u32),
+            no_shadow: p.no_shadow,
+            off_camera: p.off_camera,
+        };
+        Scene { items: self.pieces.into_iter().map(item).collect(), lights: self.lights, volumes: self.volumes, ..base }
     }
 }
 

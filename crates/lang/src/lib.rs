@@ -21,6 +21,7 @@ pub mod material;
 pub mod motion;
 pub mod place;
 pub mod prims;
+pub mod scenery;
 pub mod shape;
 pub mod sims;
 pub mod sound;

@@ -107,7 +107,8 @@ impl Bokeh {
         let lens = Lens::new(&scene.camera);
         let drawn: Vec<bool> = (0..scene.items.len())
             .map(|i| {
-                !scene.items[i].off_camera
+                !scene.camera.panorama
+                    && !scene.items[i].off_camera
                     && Spot::new(scene, i, 0.5).is_some_and(|s| {
                         let depth = (s.lamp[0] - s.eye.o).len();
                         s.drawable(&lens, 1.0 / (depth * scene.camera.half_width()))

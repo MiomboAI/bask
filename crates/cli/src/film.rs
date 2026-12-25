@@ -15,11 +15,11 @@ pub fn report(file: &str, errors: Vec<Error>) -> String {
 }
 
 /// Exposure for a whole shot, metered on small renders along its length.
-pub fn expose(stage: &mut Stage, frames: usize, aspect: f32) -> Result<Exposure, Vec<Error>> {
+pub fn expose(stage: &mut Stage, frames: usize, aspect: f32, cache: &mut ShotCache) -> Result<Exposure, Vec<Error>> {
     let set = Settings { w: 192, h: (192.0 / aspect) as usize & !1, spp: 16, seed: 7, ..Settings::default() };
     let mut at = |k: f32| stage.scene((frames as f32 * k) as usize);
     let scenes = [at(0.1)?, at(0.5)?, at(0.9)?];
-    let seen = scenes.each_ref().map(|s| trace(s, &mut ShotCache::default(), &set));
+    let seen = scenes.each_ref().map(|s| trace(s, cache, &set));
     Ok(meter(&seen, &scenes[1].look))
 }
 
@@ -41,8 +41,8 @@ pub fn render(args: &Args) -> Result<(), String> {
     for s in shots {
         let frames = film.frames(s);
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;
-        let exposure = expose(&mut stage, frames, w as f32 / h as f32).map_err(|e| report(&args.file, e))?;
-        let mut shot_cache = ShotCache::default();
+        let mut shot_cache = ShotCache::new(Some(denoise));
+        let exposure = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| report(&args.file, e))?;
         let (a, b) = args.range("frames").unwrap_or((0, frames));
         for f in a..b.min(frames) {
             let scene = clock.time("scene", || stage.scene(f)).map_err(|e| report(&args.file, e))?;

@@ -88,7 +88,11 @@ impl Tracer<'_> {
             }
         }
         if hit.item == Hit::NONE {
-            for (light, pdf) in self.r.lights.escape(o, d, 2.0 * p.spread[i]) {
+            let [sky, mut sun] = self.r.lights.escape(o, d, 2.0 * p.spread[i]);
+            if sun.1 > 0.0 && self.r.sun_hidden(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }) {
+                sun.0 = V3::ZERO;
+            }
+            for (light, pdf) in [sky, sun] {
                 p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
             }
             if p.item[i] == NOWHERE {
@@ -117,7 +121,7 @@ impl Tracer<'_> {
             let mut parts = [V3::ZERO; PARTS];
             parts[p.part[i] as usize] = light;
             let ray = Ray { o: s.p, d: l.d, tmin: 0.0, tmax: l.dist * 0.9999 };
-            self.shadows.push(ShadowRay { ray, s: p.s[i], path: i as u32, light: parts });
+            self.shadows.push(ShadowRay { ray, s: p.s[i], path: i as u32, light: parts, sun: l.sun });
         }
     }
 }

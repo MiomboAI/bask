@@ -8,11 +8,12 @@ use crate::group::Group;
 use crate::idiom;
 use crate::look::is_look;
 use crate::parse::parse;
+use crate::scenery::{self, Surroundings, Vantage};
 use crate::sims::Physics;
 use crate::survey::{self, Sight};
 use crate::view::Rig;
-use em_base::{hash, Aabb, Xf};
-use em_scene::{Cue, Env, Item, Scene};
+use em_base::{hash, v3, Aabb, Xf, V3};
+use em_scene::{Cue, Env, Look, Scene};
 use std::collections::HashMap;
 
 /// The standard library, written in the language itself.
@@ -155,6 +156,7 @@ impl Film {
     fn define(&mut self, s: &Stmt) -> bool {
         match &s.kind {
             StmtKind::Def(d) if is_look(d) => self.lib.looks.insert(d.name.clone(), d.clone()),
+            StmtKind::Def(d) if d.scenery => self.lib.sets.insert(d.name.clone(), d.clone()),
             StmtKind::Def(d) => self.lib.defs.insert(d.name.clone(), d.clone()),
             StmtKind::Mat(d) => self.lib.mats.insert(d.name.clone(), d.clone()),
             StmtKind::Mod(d) => self.lib.mods.insert(d.name.clone(), d.clone()),
@@ -163,10 +165,11 @@ impl Film {
         true
     }
 
-    /// Names in the library, for tools: objects, materials, treatments, looks.
-    pub fn vocabulary(&self) -> [Vec<&str>; 4] {
+    /// Names in the library, for tools: objects, materials, treatments, looks
+    /// and places.
+    pub fn vocabulary(&self) -> [Vec<&str>; 5] {
         let l = &self.lib;
-        [&l.defs, &l.mats, &l.mods, &l.looks].map(|m| {
+        [&l.defs, &l.mats, &l.mods, &l.looks, &l.sets].map(|m| {
             let mut names: Vec<_> = m.keys().map(|k| k.as_str()).collect();
             names.sort();
             names
@@ -193,22 +196,61 @@ impl Film {
         ease(frame, open) * ease(rest, close)
     }
 
-    /// Prepare a shot: lay it out at its first instant and solve the camera.
-    pub fn stage(&self, shot: usize, cache: Cache) -> Fallible<Stage<'_>> {
-        let mut st = Stage {
-            film: self,
-            shot,
-            cache,
-            sounds: vec![],
-            rig: None,
-            physics: Physics::default(),
-            first: HashMap::new(),
-        };
-        st.cache.new_shot();
-        st.rehearse()?;
-        let (_, names) = st.instant(0.0)?;
-        st.first = names.iter().map(|(n, o)| (n.clone(), o.bounds)).collect();
-        Ok(st)
+    /// Prepare a shot: play out its physics, lay it out at its first instant,
+    /// solve the camera and build the place around it.
+    pub fn stage(&self, shot: usize, mut cache: Cache) -> Fallible<Stage<'_>> {
+        cache.new_shot();
+        let mut physics = rehearse(self, shot, &mut cache)?;
+        let Shot { start, dur, .. } = self.shots[shot];
+        let (mut b, mut m) = lay_out(self, shot, &mut cache, start);
+        physics.perform(start, &mut m.all, &mut m.names);
+        let mut things = m.things();
+        let outdoors = m.air.iter().any(|a| a.0.head != "haze");
+        let place = m.place.take().or_else(|| {
+            let usual = scenery::usual(outdoors, !m.lights.is_empty(), &things);
+            usual.map(|c| (c, Span::default()))
+        });
+        let mut set = None;
+        if let Some((c, at)) = place {
+            set = Some(b.raise(&c, at, &things).map_err(|e| vec![e])?);
+        }
+        let camera = m.camera.take().unwrap_or(Cmd { head: "camera".into(), args: vec![], body: vec![], bind: None });
+        let view = b.view(&camera, &m.names).map_err(|e| b.errors.push(e));
+        let sky = b.air(&m.air).map_err(|e| b.errors.push(e));
+        checked(&mut b)?;
+        let (Ok(view), Ok((sky, _))) = (view, sky) else { unreachable!("errors were reported") };
+        if things.is_empty() && set.is_some() {
+            // Only a place: show the middle of it.
+            things = Aabb::new(v3(-90.0, 0.0, -60.0), v3(90.0, 130.0, 60.0));
+        }
+        let rig = Rig::new(view, self.w as f32 / self.h as f32, dur, shot as u32, &m.names, &things);
+        let (center, reach) = rig.interest(&m.names);
+        let views = [0.0, 0.5, 1.0].map(|k| rig.camera(k * dur, k * dur, [V3::ZERO; 2])).to_vec();
+        let place = set.map(|set| Vantage { center, reach, views }.divide(set, sky));
+        let heard = m.all.sounds.iter().chain(place.iter().flat_map(|p| &p.near.sounds));
+        let sounds = heard.map(|c| rig.hear(c)).collect();
+        let first = m.names.iter().map(|(n, o)| (n.clone(), o.bounds)).collect();
+        Ok(Stage { film: self, shot, sounds, cache, rig, physics, place, first })
+    }
+}
+
+/// What the statements of a shot add up to at one instant.
+#[derive(Default)]
+struct Moment {
+    all: Group,
+    names: Names,
+    camera: Option<Cmd>,
+    lights: Vec<(Cmd, Span)>,
+    air: Vec<(Cmd, Span)>,
+    /// The set it plays in.
+    place: Option<(Cmd, Span)>,
+    look: Look,
+}
+
+impl Moment {
+    /// Extent of everything that is not scenery.
+    fn things(&self) -> Aabb {
+        self.names.values().filter(|n| !n.solid.group.set).fold(Aabb::EMPTY, |a, n| a.union(&n.bounds))
     }
 }
 
@@ -231,24 +273,40 @@ pub struct Stage<'a> {
     pub cache: Cache,
     /// What is heard, in shot time, as from the camera's first position.
     pub sounds: Vec<Cue>,
-    rig: Option<Rig>,
+    rig: Rig,
     physics: Physics,
+    /// The set around the subject; none out of doors.
+    place: Option<Surroundings>,
     /// Bounds of every named object at the start of the shot.
     first: HashMap<String, Aabb>,
 }
 
 /// Run all statements of a shot at scene time `t`.
-fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Builder<'c>, Group, Names) {
+fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Builder<'c>, Moment) {
     let mut b = Builder::new(&film.lib, cache);
     b.env.clock = Clock { t, dur: film.shots[shot].dur };
     b.env.push();
-    let mut names = Names::new();
+    let mut m = Moment::default();
     b.env.seed = 1;
-    let mut all = b.block(&film.common, None, &mut names);
+    m.all = b.block(&film.common, None, &mut m.names);
     b.env.seed = hash::combine64(2, shot as u64);
-    let own = b.block(&film.shots[shot].body, None, &mut names);
-    all.append(&own, 0);
-    (b, all, names)
+    let own = b.block(&film.shots[shot].body, None, &mut m.names);
+    m.all.append(&own, 0);
+    for (c, at) in std::mem::take(&mut b.deferred) {
+        match c.head.as_str() {
+            "camera" => m.camera = Some(c),
+            "light" => m.lights.push((c, at)),
+            "sun" | "moon" | "sky" | "haze" => m.air.push((c, at)),
+            "look" => {
+                if let Err(e) = b.look(&c, &mut m.look) {
+                    b.errors.push(e);
+                }
+            }
+            w if b.is_set(w) => m.place = Some((c, at)),
+            _ => {}
+        }
+    }
+    (b, m)
 }
 
 /// Fail with what went wrong so far, in reading order.
@@ -258,81 +316,53 @@ fn checked(b: &mut Builder) -> Fallible<()> {
     if e.is_empty() { Ok(()) } else { Err(e) }
 }
 
-impl Stage<'_> {
-    /// Set up whatever moves by physics.
-    fn rehearse(&mut self) -> Fallible<()> {
-        let (film, shot, cache) = (self.film, self.shot, &mut self.cache);
-        let Shot { start, dur, .. } = film.shots[shot];
-        let mut bakes = std::mem::take(&mut cache.bakes);
-        let mut layout = |t: f32| -> Fallible<(Group, bool)> {
-            let (mut b, all, _) = lay_out(film, shot, cache, t);
-            checked(&mut b)?;
-            Ok((all, b.env.timed))
-        };
-        let (first, timed) = layout(start)?;
-        let physics = Physics::new(&first, timed, start + dur, &mut bakes, |t| Ok(layout(t)?.0));
-        self.cache.bakes = bakes;
-        self.physics = physics?;
-        Ok(())
-    }
+/// Play out whatever moves by physics in a shot.
+fn rehearse(film: &Film, shot: usize, cache: &mut Cache) -> Fallible<Physics> {
+    let Shot { start, dur, .. } = film.shots[shot];
+    let mut bakes = std::mem::take(&mut cache.bakes);
+    let mut layout = |t: f32| -> Fallible<(Group, bool)> {
+        let (mut b, m) = lay_out(film, shot, cache, t);
+        checked(&mut b)?;
+        Ok((m.all, b.env.timed))
+    };
+    let (first, timed) = layout(start)?;
+    let physics = Physics::new(&first, timed, start + dur, &mut bakes, |t| Ok(layout(t)?.0));
+    cache.bakes = bakes;
+    physics
+}
 
+impl Stage<'_> {
     /// Evaluate everything at `t` seconds into the shot.
     fn instant(&mut self, t: f32) -> Fallible<(Scene, Names)> {
-        let shot = &self.film.shots[self.shot];
-        let (mut b, mut all, mut names) = lay_out(self.film, self.shot, &mut self.cache, shot.start + t);
-        self.physics.perform(shot.start + t, &mut all, &mut names);
-
-        let deferred = std::mem::take(&mut b.deferred);
-        let mut scene = Scene { time: b.env.clock.t, ..Scene::default() };
-        let (mut camera, mut lights, mut air) = (None, vec![], vec![]);
-        for (c, at) in deferred {
-            match c.head.as_str() {
-                "camera" => camera = Some(c),
-                "light" => lights.push((c, at)),
-                "sun" | "moon" | "sky" | "haze" => air.push((c, at)),
-                "look" => {
-                    if let Err(e) = b.look(&c, &mut scene.look) {
-                        b.errors.push(e);
-                    }
-                }
-                _ => {}
-            }
-        }
-        if self.rig.is_none() {
-            let plain = || Cmd { head: "camera".into(), args: vec![], body: vec![], bind: None };
-            match b.view(&camera.unwrap_or_else(plain), &names) {
-                Ok(v) => {
-                    let things = names.values().filter(|n| !n.solid.group.set).fold(Aabb::EMPTY, |a, n| a.union(&n.bounds));
-                    let aspect = self.film.w as f32 / self.film.h as f32;
-                    let rig = Rig::new(v, aspect, shot.dur, self.shot as u32, &names, &things);
-                    self.sounds = all.sounds.iter().map(|c| rig.hear(c)).collect();
-                    self.rig = Some(rig);
-                }
+        let start = self.film.shots[self.shot].start;
+        let (mut b, mut m) = lay_out(self.film, self.shot, &mut self.cache, start + t);
+        self.physics.perform(start + t, &mut m.all, &mut m.names);
+        let (aim, reach) = self.rig.interest(&m.names);
+        let lux = self.place.as_ref().and_then(|p| p.lux);
+        for (i, (c, at)) in m.lights.iter().enumerate() {
+            b.env.seed = hash::combine64(3, i as u64);
+            match b.light(c, *at, aim, reach, lux, &m.names) {
+                Ok(g) => m.all.append(&g, 0x6c69 + i as u64),
                 Err(e) => b.errors.push(e),
             }
         }
-        if let Some(rig) = &self.rig {
-            let (aim, reach) = rig.interest(&names);
-            for (i, (c, at)) in lights.iter().enumerate() {
-                b.env.seed = hash::combine64(3, i as u64);
-                match b.light(c, *at, aim, reach, &names) {
-                    Ok(g) => all.append(&g, 0x6c69 + i as u64),
-                    Err(e) => b.errors.push(e),
-                }
-            }
-        }
-        match b.air(&air) {
-            Ok((env, haze)) => (scene.env, scene.haze) = (env, haze),
+        let mut scene = Scene { time: b.env.clock.t, look: m.look, ..Scene::default() };
+        match b.air(&m.air) {
+            Ok((env, haze)) => (scene.env, scene.haze) = (env.unwrap_or_default(), haze),
             Err(e) => b.errors.push(e),
+        }
+        checked(&mut b)?;
+        if let Some(p) = &self.place {
+            m.all.append(&p.near, 0x7365_74);
+            scene.env = p.env.clone();
+            scene.haze = scene.haze.or(p.haze);
         }
         if matches!(scene.env, Env::Sky(_)) && scene.look.white == 0.0 {
             // Outdoors a photographer leaves the camera on daylight: grass
             // stays green, skies blue and sunsets orange.
             scene.look.white = DAYLIGHT;
         }
-        checked(&mut b)?;
-        flatten(all, &mut scene);
-        Ok((scene, names))
+        Ok((m.all.into_scene(scene), m.names))
     }
 
     /// What the camera sees at the start and at the end of the shot.
@@ -341,8 +371,7 @@ impl Stage<'_> {
         let dur = self.film.shots[self.shot].dur;
         let mut at = |t: f32| -> Fallible<Survey> {
             let (mut scene, names) = self.instant(t)?;
-            let rig = self.rig.as_ref().expect("staged");
-            scene.camera = rig.camera(t, t, [rig.drift(&names, &self.first); 2]);
+            scene.camera = self.rig.camera(t, t, [self.rig.drift(&names, &self.first); 2]);
             let buried_in = survey::buries(&names, scene.camera.xf[0].o);
             let sights = survey::sights(&scene, &names, aspect);
             Ok(Survey { sights, later: vec![], collisions: survey::collisions(&names), buried_in, scene })
@@ -373,29 +402,11 @@ impl Stage<'_> {
                 }
             }
         }
-        let rig = self.rig.as_ref().expect("staged");
+        let rig = &self.rig;
         a.camera = rig.camera(open, close, [rig.drift(&names_a, &self.first), rig.drift(&names_b, &self.first)]);
         a.time = (a.time + b.time) * 0.5;
         Ok(a)
     }
-}
-
-fn flatten(g: Group, scene: &mut Scene) {
-    scene.items = g
-        .pieces
-        .into_iter()
-        .map(|p| Item {
-            shape: p.shape,
-            xf: [p.xf; 2],
-            materials: p.mats.iter().map(|m| m.mat.clone()).collect(),
-            id: p.id,
-            light: p.light.map(|l| l as u32),
-            no_shadow: p.no_shadow,
-            off_camera: p.off_camera,
-        })
-        .collect();
-    scene.lights = g.lights;
-    scene.volumes = g.volumes;
 }
 
 #[cfg(test)]

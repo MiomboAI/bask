@@ -361,7 +361,7 @@ mod tests {
     use em_scene::{Material, Scene, Slot};
 
     fn scene(src: &str) -> Scene {
-        let film = Film::compile(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        let film = Film::compile(&format!("{src}\nvoid")).unwrap_or_else(|e| panic!("{src}: {e:?}"));
         let mut stage = film.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{src}: {e:?}"));
         stage.scene(0).unwrap_or_else(|e| panic!("{src}: {e:?}"))
     }
@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn every_material_and_treatment_compiles() {
         let film = Film::compile("").unwrap();
-        let [_, mats, mods, _] = film.vocabulary();
+        let [_, mats, mods, ..] = film.vocabulary();
         let all: String = mats.iter().map(|m| format!("ball 1 {m}\n")).collect();
         assert_eq!(scene(&all).items.len(), mats.len());
         let all: String = mods.iter().map(|m| format!("ball 1 steel {m} .7\nball 1 glass {m}\nball 1 linen {m} .2\n")).collect();

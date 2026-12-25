@@ -1,10 +1,11 @@
 //! Camera rays: where in a pixel, through which part of the lens and when
-//! each path sets out.
+//! each path sets out; or a panorama.
 
 use crate::lens::Lens;
 use em_base::sampler::Sampler8;
 use em_base::{v3, Fx8, V3x8, Xf, V3};
 use em_scene::Camera;
+use std::f32::consts::{PI, TAU};
 
 /// Dimension pairs of the sampler that camera rays use.
 pub const DIMS: u32 = 3;
@@ -33,6 +34,9 @@ fn tent(u: Fx8) -> Fx8 {
 pub fn rays(cam: &Camera, lens: &Lens, w: usize, h: usize, (px, py): (Fx8, Fx8), q: &Sampler8) -> Rays {
     let (jx, jy) = q.get2(0);
     let s = q.get1(2);
+    if cam.panorama {
+        return all_around(cam, (px + tent(jx) + 0.5) / w as f32, (py + tent(jy) + 0.5) / h as f32, s);
+    }
     // Film position in half-widths, y up.
     let k = 2.0 / w as f32;
     let hx = (px + tent(jx) + 0.5) * k - 1.0;
@@ -65,6 +69,14 @@ pub fn rays(cam: &Camera, lens: &Lens, w: usize, h: usize, (px, py): (Fx8, Fx8),
         s,
         weight,
     }
+}
+
+/// Rays in every direction from one point; the inverse of `env::dir_to_uv`.
+fn all_around(cam: &Camera, u: Fx8, v: Fx8, s: Fx8) -> Rays {
+    let ((st, ct), (sp, cp)) = ((v * PI).sin_cos(), ((u - 0.5) * TAU).sin_cos());
+    let m = &cam.xf[0];
+    let d = V3x8::splat(m.x) * (sp * st) + V3x8::splat(m.y) * ct - V3x8::splat(m.z) * (cp * st);
+    Rays { o: V3x8::splat(m.o), d, s, weight: Fx8::one() }
 }
 
 /// Project a world point; returns pixel position and depth along the view axis.

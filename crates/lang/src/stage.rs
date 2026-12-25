@@ -41,8 +41,9 @@ pub(crate) fn direction(az: f32, el: f32) -> V3 {
 
 impl Builder<'_> {
     /// One `light` statement: a fixture aimed at `aim` from the direction the
-    /// words describe, scaled to `reach`.
-    pub(crate) fn light(&mut self, c: &Cmd, at: Span, aim: V3, reach: f32, names: &Names) -> Result<Group> {
+    /// words describe, scaled to `reach`. A light of strength 0 matches the
+    /// light of the place, `lux`.
+    pub(crate) fn light(&mut self, c: &Cmd, at: Span, aim: V3, reach: f32, lux: Option<f32>, names: &Names) -> Result<Group> {
         let mut from = Bearing { az: None };
         let (mut el, mut size, mut stops, mut kelvin) = (38.0, 0.55, 0.0, 5200.0);
         let mut tint = None;
@@ -118,7 +119,7 @@ impl Builder<'_> {
         let turn = Xf { x: frame.x * -1.0, y: frame.y, z: frame.z * -1.0, o: V3::ZERO };
         g.transform(&(Xf::translate(aim + dir * dist) * turn * Xf::translate(-c0)));
         // Same illuminance whatever the size and distance.
-        let lux: f32 = g
+        let now: f32 = g
             .lights
             .iter()
             .map(|l| {
@@ -132,7 +133,7 @@ impl Builder<'_> {
                 l.emit.luma() * area * d.norm().dot(n).max(0.0) / d.len2()
             })
             .sum();
-        let k = KEY_LUX * 2f32.powf(stops) / lux.max(1e-9);
+        let k = lux.unwrap_or(KEY_LUX) * 2f32.powf(stops) / now.max(1e-9);
         for l in &mut g.lights {
             l.emit = color * (l.emit.luma() * k);
         }

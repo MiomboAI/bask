@@ -5,8 +5,9 @@ use em_lang::{Cache, Film};
 use em_scene::Item;
 use std::sync::Arc;
 
+/// The items a source makes, with nothing around them.
 fn items(src: &str) -> Vec<Item> {
-    let film = Film::compile(src).unwrap_or_else(|e| panic!("{e:?}"));
+    let film = Film::compile(&format!("{src}\nvoid")).unwrap_or_else(|e| panic!("{e:?}"));
     let mut stage = film.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{e:?}"));
     stage.scene(0).unwrap_or_else(|e| panic!("{e:?}")).items
 }

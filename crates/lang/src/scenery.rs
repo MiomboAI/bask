@@ -1,0 +1,232 @@
+//! Places: the set around a film's own things.
+//!
+//! A set is modelled standing on a floor at y = 0 around an empty middle. It
+//! is built once per shot and then divided. What is close to the subject, or
+//! sharp in the picture, stays real geometry; the rest becomes a backdrop,
+//! which costs nothing per frame.
+
+use crate::ast::{Cmd, Span, StmtKind};
+use crate::build::{Builder, Names};
+use crate::error::Result;
+use crate::group::{Group, Piece, Solid};
+use em_base::{v3, Aabb, Xf, V3};
+use em_scene::{Backdrop, Camera, Env, Haze, LightShape, Scene};
+use std::f32::consts::PI;
+use std::sync::Arc;
+
+/// Where a film takes place that names no place: a room by the window, and,
+/// if the film sets up lights of its own, a dim one that leaves them the work.
+const BY_DAY: &str = "room";
+const LAMPLIT: &str = "den";
+
+/// The object of this name in a set is furniture for small things to stand
+/// on. It is left out when the film brings its own.
+const STAND: &str = "stand";
+
+/// Things up to this size belong on furniture, not on the floor.
+const HANDY: V3 = v3(110.0, 50.0, 90.0);
+/// Things beyond this size do not fit into an ordinary room.
+const ROOMY: f32 = 360.0;
+/// Texels of a backdrop around the horizon.
+const DETAIL: usize = 512;
+
+/// A set as built, before it is divided.
+pub(crate) struct Set {
+    group: Group,
+    /// Furniture under the film's own things, its top at y = 0.
+    stand: Group,
+    outside: Option<Env>,
+    haze: Option<Haze>,
+    lux: Option<f32>,
+}
+
+/// A set divided for one shot.
+pub(crate) struct Surroundings {
+    /// Parts that stay real.
+    pub near: Group,
+    pub env: Env,
+    pub haze: Option<Haze>,
+    /// Illuminance that the set's own light gives the subject.
+    pub lux: Option<f32>,
+}
+
+/// The place that suits a film which names none. Out of doors, and around
+/// things that no room holds, there is none.
+pub(crate) fn usual(outdoors: bool, lamps: bool, things: &Aabb) -> Option<Cmd> {
+    let size = things.size();
+    if outdoors || size.x.max(size.y).max(size.z) > ROOMY {
+        return None;
+    }
+    let head = if lamps { LAMPLIT } else { BY_DAY };
+    Some(Cmd { head: head.into(), args: vec![], body: vec![], bind: None })
+}
+
+impl Builder<'_> {
+    /// Build a set around `things`, its floor or furniture under their feet.
+    pub(crate) fn raise(&mut self, c: &Cmd, at: Span, things: &Aabb) -> Result<Set> {
+        let def = self.lib.sets[&c.head].clone();
+        let mut bound = self.bind(&def, &c.args, at, &Names::new())?;
+        let place = std::mem::take(&mut bound.place);
+        let size = things.size();
+        let small = size.x < HANDY.x && size.y < HANDY.y && size.z < HANDY.z;
+        let is_stand = |k: &StmtKind| matches!(k, StmtKind::Cmd(c) if c.bind.as_deref() == Some(STAND));
+        let (stand, rest): (Vec<_>, Vec<_>) = def.body.iter().cloned().partition(|s| is_stand(&s.kind));
+        let (mut set, _) = self.within(&def, bound, at, |b| {
+            let mut names = Names::new();
+            let mut group = b.block(&rest, None, &mut names);
+            group.set = true;
+            let stand = if small { b.block(&stand, None, &mut names) } else { Group::default() };
+            let air = std::mem::take(&mut b.deferred);
+            let (outside, haze) = b.air(&air)?;
+            let lux = b.env.get("lux").and_then(|v| v.val.num());
+            Ok(Set { group, stand, outside, haze, lux })
+        })?;
+        // The film is laid out on y = 0: that is where the surface goes.
+        let top = Solid::new(set.stand.clone()).top_at(0.0, 0.0).unwrap_or(0.0);
+        let pose = Xf::translate(v3(0.0, -top, 0.0)) * place.pose(&set.group.bounds());
+        set.group.transform(&pose);
+        set.stand.transform(&pose);
+        Ok(set)
+    }
+}
+
+/// Decides what the renderer may reduce to a picture taken from `center`.
+pub(crate) struct Vantage {
+    pub center: V3,
+    /// Size of what is being filmed.
+    pub reach: f32,
+    /// The camera at several moments of the shot.
+    pub views: Vec<Camera>,
+}
+
+impl Vantage {
+    /// Divide a set. `sky` is the film's own idea of what is outside.
+    pub fn divide(&self, set: Set, sky: Option<Env>) -> Surroundings {
+        // Nothing at all outside is an even, dim, warm glow.
+        let env = sky.or(set.outside).unwrap_or(Env::Uniform(v3(1.12, 0.98, 0.82) * 22.0));
+        let (haze, lux) = (set.haze, set.lux);
+        let (mut near, mut far) = set.group.split(|p| !self.is_far(&bounds(p)));
+        near.append(&set.stand, 0x7374_616e_64);
+        for p in &mut near.pieces {
+            p.off_camera |= self.in_the_way(p);
+        }
+        if far.pieces.is_empty() {
+            near.append(&far, 0);
+            return Surroundings { near, env, haze, lux };
+        }
+        self.lend_lamps(&mut far, &mut near);
+        let scene = far.into_scene(Scene { env, ..Scene::default() });
+        let env = Env::Backdrop(Arc::new(Backdrop { scene, center: self.center, width: DETAIL }));
+        Surroundings { near, env, haze, lux }
+    }
+
+    /// Small enough in angle, and blurred enough, for a panorama.
+    fn is_far(&self, b: &Aabb) -> bool {
+        let gap = (b.lo - self.center).max(self.center - b.hi).max(V3::ZERO).len();
+        let texel = 2.0 * PI / DETAIL as f32;
+        gap > 3.0 * self.reach && self.views.iter().all(|v| blur(v, b) > 1.2 * texel)
+    }
+
+    /// Bare lamps are lights in their own right: they glint and cast shadows
+    /// from where they really are. The far scenery keeps a hidden copy.
+    fn lend_lamps(&self, far: &mut Group, near: &mut Group) {
+        let solid = Solid::new(far.clone());
+        for i in 0..far.pieces.len() {
+            let Some(l) = far.pieces[i].light else { continue };
+            let LightShape::Sphere { c, r } = far.lights[l].shape else { continue };
+            let d = c - self.center;
+            if solid.cast(self.center, d.norm()).is_some_and(|t| t > d.len() - r * 1.01) {
+                let lamp = Piece { light: Some(0), ..far.pieces[i].clone() };
+                near.append(&Group { pieces: vec![lamp], lights: vec![far.lights[l].clone()], ..Group::default() }, 0);
+                far.pieces[i].off_camera = true;
+            }
+        }
+    }
+
+    /// Film sets have walls that can be taken out. So do ours: whatever stands
+    /// between the lens and the subject is not seen by the camera.
+    fn in_the_way(&self, p: &Piece) -> bool {
+        // Floors and ceilings are never in the way.
+        if bounds(p).size().y < 40.0 {
+            return false;
+        }
+        let one = Solid::new(Group { pieces: vec![p.clone()], ..Group::default() });
+        self.views.iter().any(|v| {
+            let m = &v.xf[0];
+            let half = v.half_width();
+            (0..25).any(|i| {
+                let (x, y) = ((i % 5) as f32 * 0.5 - 1.0, (i / 5) as f32 * 0.5 - 1.0);
+                let d = m.vector(v3(x * half, y * half * 0.6, -1.0));
+                one.cast(m.o, d).is_some_and(|t| t < v.focus[0] * 0.5)
+            })
+        })
+    }
+}
+
+fn bounds(p: &Piece) -> Aabb {
+    p.shape.bounds().transformed(&p.xf)
+}
+
+/// Smallest angle over which the lens spreads a point of `b` that it sees,
+/// radians; infinite when the box is out of the picture.
+fn blur(cam: &Camera, b: &Aabb) -> f32 {
+    const N: usize = 9;
+    let inv = cam.xf[0].inverse();
+    // A margin, since the box is only probed at some points.
+    let half = cam.half_width() * 1.3;
+    let mut least = f32::INFINITY;
+    for i in 0..N * N * N {
+        let f = |k: usize| k as f32 / (N - 1) as f32;
+        let p = b.lo + b.size() * v3(f(i % N), f(i / N % N), f(i / (N * N)));
+        let q = inv.point(p);
+        let z = -q.z;
+        if z > 1.0 && q.x.abs().max(q.y.abs()) < half * z {
+            least = least.min(2.0 * cam.pupil() * (1.0 / cam.focus[0] - 1.0 / z).abs());
+        }
+    }
+    least
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::build::Cache;
+    use crate::film::Film;
+    use em_scene::{Env, LightShape, Scene};
+
+    fn first(src: &str) -> Scene {
+        let film = Film::compile(src).unwrap();
+        let mut stage = film.stage(0, Cache::default()).unwrap();
+        stage.scene(0).unwrap()
+    }
+
+    #[test]
+    fn a_film_without_a_place_gets_a_room_and_a_table() {
+        let s = first("mug");
+        let Env::Backdrop(b) = &s.env else { panic!("no room") };
+        assert!(b.scene.items.len() > 10 && !b.scene.lights.is_empty(), "an empty room");
+        let tops: Vec<f32> = s.items.iter().map(|i| i.shape.bounds().transformed(&i.xf[0]).hi.y).collect();
+        assert!(tops.iter().any(|y| y.abs() < 0.01), "nothing to stand on at y = 0: {tops:?}");
+    }
+
+    #[test]
+    fn a_table_of_ones_own_replaces_that_of_the_room() {
+        let window = |s: &Scene| {
+            let Env::Backdrop(b) = &s.env else { panic!("no room") };
+            let heights = b.scene.lights.iter().filter_map(|l| match l.shape {
+                LightShape::Portal { c, .. } => Some(c.y),
+                _ => None,
+            });
+            heights.fold(f32::INFINITY, f32::min)
+        };
+        // The mug is at y = 0 either way: on the table, or on the floor.
+        let drop = window(&first("table walnut\n  mug")) - window(&first("mug"));
+        assert!((60.0..90.0).contains(&drop), "table height {drop}");
+    }
+
+    #[test]
+    fn no_room_where_none_belongs() {
+        assert!(matches!(first("mug\nvoid").env, Env::Uniform(_)));
+        assert!(matches!(first("mug\nsun 17:30").env, Env::Sky(_)));
+        assert!(!matches!(first("box 900,700,900").env, Env::Backdrop(_)));
+    }
+}
