@@ -75,6 +75,18 @@ fn water_covers_the_land_below_it() {
     assert!((stands(400.0) - 40.0).abs() < 2.0, "on the shore, {}", stands(400.0));
 }
 
+#[test]
+fn stones_lie_in_shallow_water_where_nothing_grows() {
+    let lowest = |thing: &str| {
+        let src = format!("def stalk h=40\n  cyl .3 h\ndef stone h=40\n  ball h/2\nland p.x*.1\nsea swell 0 breeze 1\n{thing} every 40 to 8m\n{VIEW}");
+        let s = &scenes(&src, &[0.0])[0];
+        let sown = s.items.iter().filter(|i| i.shape.mesh.bounds().size().x < 1e3);
+        sown.flat_map(|i| i.shape.mesh.p.iter().map(|p| i.xf[0].point(*p).y)).fold(f32::INFINITY, f32::min)
+    };
+    let (stalk, stone) = (lowest("sow stalk"), lowest("sow stone sway 0"));
+    assert!((-1.0..5.0).contains(&stalk) && (-13.0..-8.0).contains(&stone), "{stalk} {stone}");
+}
+
 /// Where every thing of a `fall` is, those in blocks too.
 fn aloft(s: &Scene) -> Vec<em_base::V3> {
     let balls = s.items.iter().filter(|i| i.shape.mesh.bounds().size().x < 2e3);

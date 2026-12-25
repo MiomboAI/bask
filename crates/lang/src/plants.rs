@@ -168,6 +168,7 @@ pub const PLANTS: &[Prim] = &[
             ("deep", Num(1.0)),
             ("length", Num(7.0)),
             ("slim", Num(0.6)),
+            ("coarse", Num(1.0)),
             ("seed", Num(0.0)),
         ],
         points: false,
@@ -178,6 +179,7 @@ pub const PLANTS: &[Prim] = &[
                 deep: a.num("deep"),
                 length: a.num("length"),
                 slim: a.num("slim"),
+                coarse: a.num("coarse"),
                 seed: a.num("seed") as u32,
             };
             Ok(f.mesh())

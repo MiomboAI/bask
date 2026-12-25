@@ -300,7 +300,8 @@ impl Growth<'_> {
         }
     }
 
-    /// Two triangles that meet at the midrib.
+    /// Two halves that meet at the midrib. Close to the lens each has two
+    /// corners of its own, further away one, and covers as much.
     fn leaf(&mut self, p: V3, dir: V3, up: V3, len: f32) {
         let side = dir.cross(up).norm();
         let n = side.cross(dir).norm();
@@ -308,14 +309,25 @@ impl Growth<'_> {
         let who = self.r.f();
         let base = self.m.p.len() as u32;
         // The sides rise above the midrib, the tip droops.
-        for (s, x, lift) in [(0.0, 0.0, 0.0), (0.42, -1.0, 0.3), (1.0, 0.0, -0.12 / self.t.slim), (0.42, 1.0, 0.3)] {
-            self.m.p.push(p + dir * (s * len) + side * (x * w) + n * (lift * w));
+        let mut corner = |s: f32, x: f32, wide: f32, lift: f32| {
+            self.m.p.push(p + dir * (s * len) + side * (x * wide * w) + n * (lift * w));
             self.m.n.push((n - side * (0.35 * x) + dir * (0.25 * (s - 0.4))).norm());
             self.m.uv.push(mark(who, x * 0.5 + 0.5, s));
+        };
+        corner(0.0, 0.0, 0.0, 0.0);
+        corner(1.0, 0.0, 0.0, -0.12 / self.t.slim);
+        let sides: &[_] = if self.t.coarse <= 1.0 { &[(0.26, 0.86), (0.60, 0.80)] } else { &[(0.42, 1.0)] };
+        for x in [-1.0, 1.0] {
+            sides.iter().for_each(|&(s, wide)| corner(s, x, wide, 0.3));
         }
-        for f in [[0, 2, 1], [0, 3, 2]] {
-            self.m.tri.push(f.map(|i| base + i));
-            self.m.slot.push(1);
+        let many = sides.len() as u32;
+        for (x, first) in [(-1.0, base + 2), (1.0, base + 2 + many)] {
+            // From the foot along the side to the tip.
+            let along = (0..many).map(|i| first + i).chain([base + 1]);
+            for (a, b) in along.clone().zip(along.skip(1)) {
+                self.m.tri.push(if x < 0.0 { [base, b, a] } else { [base, a, b] });
+                self.m.slot.push(1);
+            }
         }
     }
 

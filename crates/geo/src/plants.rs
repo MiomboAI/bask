@@ -183,6 +183,8 @@ pub struct Fallen {
     /// Length of a leaf, and its width relative to that.
     pub length: f32,
     pub slim: f32,
+    /// Beyond 1 their outline has fewer corners.
+    pub coarse: f32,
     pub seed: u32,
 }
 
@@ -206,13 +208,14 @@ impl Fallen {
         };
         let side = along.cross(up);
         let len = self.length * r.range(0.6, 1.2);
-        let w = 0.5 * self.slim * len;
+        let w = 0.5 * self.slim * len * r.range(0.75, 1.15);
         // Dry leaves roll in from the sides and bend along the midrib.
         let (roll, bend) = (r.range(0.0, 0.9), r.range(-0.25, 0.5));
         let who = r.f();
         let base = m.p.len() as u32;
-        let rows = [(0.0, 0.12), (0.28, 0.85), (0.62, 0.8), (1.0, 0.05)];
-        for (s, wide) in rows {
+        let near = [(0.0, 0.08), (0.12, 0.50), (0.30, 0.90), (0.50, 1.0), (0.70, 0.80), (0.87, 0.42), (1.0, 0.03)];
+        let rows = if self.coarse <= 1.0 { &near[..] } else { &[(0.0, 0.12), (0.28, 0.85), (0.62, 0.8), (1.0, 0.05)] };
+        for &(s, wide) in rows {
             let q = s - 0.45;
             let c = along * (q * len) + up * (bend * q * q * len);
             for x in [-1.0f32, 0.0, 1.0] {

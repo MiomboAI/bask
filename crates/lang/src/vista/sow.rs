@@ -35,6 +35,10 @@ const BEDS: usize = 4;
 const HALVINGS: usize = 4;
 /// Copies with more triangles than this come in fewer kinds.
 const HEAVY: f32 = 20_000.0;
+/// Water may reach up to this share of a stone, but no higher than this, cm.
+const WADES: f32 = 0.3;
+const KNEE: f32 = 25.0;
+
 /// Size of the finest parts in pixels at which the next level takes over.
 const FINE: f32 = 0.8;
 /// Height in pixels below which one copy may stand for several.
@@ -313,11 +317,14 @@ impl Builder<'_> {
             false => vec![],
         };
         let inside = |p: V3| clear.iter().any(|(e, r)| (e.x - p.x).hypot(e.z - p.z) < *r);
-        // Share of the places taken around some points; none under water.
+        let sway = s.sway.unwrap_or(if upright { (100.0f32 / tall).powi(2) } else { 1.0 });
+        // Share of the places taken around some points. Nothing grows in
+        // water, but stones, which no wind moves, lie there too.
+        let wet = soil.water - if sway > 0.0 { 0.0 } else { (WADES * tall).min(KNEE) };
         let keep = |p: &[V3]| {
             let p = soil.on(p);
             let mut k = s.keep.as_ref().map_or(vec![1.0; p.len()], |f| f.eval_points(&p, 0.0));
-            k.iter_mut().zip(&p).filter(|(_, p)| p.y < soil.water).for_each(|(k, _)| *k = 0.0);
+            k.iter_mut().zip(&p).filter(|(_, p)| p.y < wet).for_each(|(k, _)| *k = 0.0);
             k
         };
         let mut spots = vec![];
@@ -409,7 +416,6 @@ impl Builder<'_> {
                 beds[lv.bed(half, k)] = Rc::new(lv.plant(&beds[lv.first..][..lv.kinds], seed, half, k, s.vary, upright));
             }
         }
-        let sway = s.sway.unwrap_or(if upright { (100.0f32 / tall).powi(2) } else { 1.0 });
         Ok(Crop { beds, spots, sway })
     }
 }

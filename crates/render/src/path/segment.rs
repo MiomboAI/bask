@@ -166,10 +166,11 @@ impl Tracer<'_> {
         }
         let Some(lamp) = self.r.lights.sun().filter(|_| sun.0.max_comp().gt(Fx8::zero()).any()) else { return };
         let left = self.r.spots.left(Ix8::splat(lamp as i32), from, d, sun.1, Fx8::load_at(&p.found, &idx));
+        let aside = |i: usize| self.set.sun_aside && p.beside[i] == Beside::Lens;
         let mut shining = vec![];
         for (&i, light) in gone.iter().zip(counts((sun.0 * left, sun.1))) {
-            if light != V3::ZERO && !self.is_known(p.chain[i as usize], lamp) {
-                let i = i as usize;
+            let i = i as usize;
+            if light != V3::ZERO && !self.is_known(p.chain[i], lamp) && !aside(i) {
                 let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
                 shining.push((i, light, Sight::new(ray, p.s[i])));
             }

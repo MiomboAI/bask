@@ -112,3 +112,17 @@ fn sunshine_stays_where_it_falls() {
     // would be a million times brighter.
     assert!(light.iter().all(|&l| l < 50.0 * mean), "the sun shines through the wall: mean {mean}");
 }
+
+/// Out of doors the sun stands in the picture as well.
+#[test]
+fn the_sun_shines_once() {
+    let ground = item(shapes::rounded_box(v3(4000.0, 10.0, 4000.0), 0.0, 1), v3(0.0, -160.0, 0.0));
+    let env = Env::Sky(Sky { sun: v3(-0.6, 0.63, 0.5).norm(), ..Sky::default() });
+    let yard = Scene { items: vec![ground], env, ..Scene::default() };
+    let real = measure(yard.clone());
+    let backdrop = Backdrop { scene: yard, center: V3::ZERO, width: 256 };
+    let baked = measure(Scene { env: Env::Backdrop(Arc::new(backdrop)), ..Scene::default() });
+    for (r, b) in real.iter().zip(baked) {
+        assert!((b / r - 1.0).abs() < 0.05, "real {real:?}, baked {baked:?}");
+    }
+}

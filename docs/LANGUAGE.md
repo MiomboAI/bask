@@ -42,7 +42,9 @@ things in its block, placed by coordinates, as one. `for i 10`, `if a>b`,
 **Outdoors** `ground grass` (or `sand soil snow moss leaves gravel shingle
 asphalt`, any material) reaches to the horizon; landforms are treatments:
 `ground sand dunes`, `ground grass hills`, `mountains` (around an open valley);
-`ground grass lake` has water ahead of the origin and its shore under it.
+`ground grass lake` has water ahead of the origin and its shore under it,
+`ground leaves brook` a stream that passes on the right; `ground asphalt
+puddles .5` is wet, and `rained` leaves rings of rain on it, as on a `sea rained`.
 `meadow` is grass with flowers, `forest` (or `forest birch|pine|fir`) a wood
 with ferns, bushes and what fell. By themselves: `tree birch|pine|fir|palm 12m`,
 `bush fern tuft litter`, `rock 30 mossy .5` (radius, cm) and `stones`;

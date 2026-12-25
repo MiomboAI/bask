@@ -20,11 +20,14 @@ pub struct Settings {
     /// to what the picture resolves; 0 leaves caustics to chance, and lamps
     /// seen by way of such things too.
     pub caustics: f32,
+    /// Leave out the sun itself where the lens looks into it: for a picture
+    /// of the surroundings, beside which it goes on shining.
+    pub sun_aside: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { w: 960, h: 540, spp: 16, bounces: 12, seed: 0, exact: false, caustics: 1.0 }
+        Settings { w: 960, h: 540, spp: 16, bounces: 12, seed: 0, exact: false, caustics: 1.0, sun_aside: false }
     }
 }
 

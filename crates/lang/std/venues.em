@@ -151,7 +151,7 @@ set studio lux=1600 color=#b7b1a6
 set street lux=30
   stand = box 150,92,46 round 1.5 concrete worn
   moon low back
-  box 3000,4,9000 round 0 asphalt wet at 0,-4,-3000
+  box 3000,4,9000 round 0 asphalt wet puddles .35 at 0,-4,-3000
   box 380,12,9000 round 2 concrete wet at -420,0,-3000
   box 380,12,9000 round 2 concrete wet at 620,0,-3000
   // House fronts, some windows lit.

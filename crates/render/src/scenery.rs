@@ -5,8 +5,8 @@
 //! panorama is enough, taken once per shot by the path tracer itself. What a
 //! plain panorama cannot hold is kept beside it: the distance of every texel,
 //! so that the view shifts with the viewer; the windows, as openings through
-//! which light is sampled; and the geometry, because the sun shining in still
-//! draws the window bars on the table.
+//! which light is sampled; the sun, whose disc is smaller than a texel; and
+//! the geometry, because it still draws the window bars on the table.
 
 use crate::env::{texel_dir, EnvMap, Near};
 use crate::frame::Settings;
@@ -70,7 +70,7 @@ pub fn bake(b: &Backdrop, cache: &ShotCache) -> Outside {
     let (w, spp) = effort(b.width, cache.paths);
     let h = w / 2;
     let camera = Camera { xf: [Xf::translate(b.center); 2], panorama: true, ..Camera::default() };
-    let (mut inner, set) = cache.inner(Settings { w, h, spp, seed: 0x5e7, ..Settings::default() });
+    let (mut inner, set) = cache.inner(Settings { w, h, spp, seed: 0x5e7, sun_aside: true, ..Settings::default() });
     let outside = inner.environment(&b.scene.env);
     let f = render(&Scene { camera, ..b.scene.clone() }, &mut inner, &set);
     let map = Image { w, h, px: cache.filter.map_or_else(|| f.beauty(), |filter| regain(&f, filter(&f))) };

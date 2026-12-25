@@ -116,6 +116,35 @@ mod drifted
   g = (p.x*.4,0,p.z)
   displace = displace+16*fbm(g*.008,4)+5*ridge(g*.02+4,4)
 
+// Water that stands in the hollows: `ground asphalt puddles .6` has more of it.
+mod puddles k=.4
+  g = (p.x,0,p.z)
+  level = 1.15*k-.62-fbm(g*.006+id*3,5)-.12*fbm(g*.05,3)
+  pool = smooth(0,.03,level)
+  damp = smooth(-.35,-.02,level)
+  porous = .47*damp*smooth(.25,.6,rough)
+  color = color*(1-porous)/(1-porous*color)*(1-.35*pool)
+  bump = bump*(1-pool)
+  rough = mix(mix(rough,.4,.6*damp),.015,pool)
+  spec = mix(spec,.5,pool)
+
+// Rings that drops of rain leave where there is water: three sets of places
+// that are struck in turn, each time a little beside the last.
+mod rained k=1 every=30
+  x = p.x/every+(0,.37,.71)
+  z = p.z/every+(0,.59,.23)
+  i = floor(x)
+  j = floor(z)
+  when = t*1.7+(hash((i.x,j.x,1)),hash((i.y,j.y,2)),hash((i.z,j.z,3)))
+  n = floor(when)
+  age = fract(when)
+  u = fract(x)-.3-.4*(hash((i.x,j.x,n.x)),hash((i.y,j.y,n.y+.3)),hash((i.z,j.z,n.z+.6)))
+  v = fract(z)-.3-.4*(hash((j.x,n.x,i.x)),hash((j.y,n.y+.3,i.y)),hash((j.z,n.z+.6,i.z)))
+  far = (u*u+v*v)^.5*every
+  s = (far-13*age)/1.5
+  ring = cos(s*6.283)*max(0,1-s*s*.35)^2*(1-age)^1.5
+  bump = bump+.06*k*sum(ring)*smooth(.5,.35,rough)*smooth(.8,.95,up)
+
 // Landforms are treatments of the ground: `ground sand dunes`.
 mod dunes high=900 every=9000
   g = (p.x,0,p.z)
@@ -155,6 +184,26 @@ mod basin wide=60000 deep=500
   wet = smooth(10,3,p.y+4*fbm(g*.05,2))
   color = mix(color,rgb(.21,.19,.16)*(.85+.6*fbm(g*.3,4)),beach)*(1-.55*wet)
   rough = mix(rough,.3,.7*wet)
+
+// A brook that comes from the left far ahead and passes on the right.
+mod gully wide=260 deep=16
+  a = p.x*.5+p.z*.86
+  off = p.x*.86-p.z*.5-250+260*fbm((a*.0011,0,3),3)
+  bank = abs(off)-wide*(.5+.35*fbm((a*.004,9*step(0,off),0),3))
+  displace = if(bank<0,-deep*smooth(0,70,-bank)*(1+.5*fbm((p.x,0,p.z)*.02,3)),min(bank*.4,34)+displace*smooth(0,2500,bank))
+  g = (p.x,0,p.z)
+  beach = smooth(18,4,p.y+16*fbm(g*.02,4))
+  wet = smooth(9,2,p.y+4*fbm(g*.05,2))
+  color = mix(color,rgb(.17,.15,.125)*(.75+.7*fbm(g*.3,4)),beach)*(1-.55*wet)
+  rough = mix(rough,.3,.7*wet)
+
+// Running water: waves that stand still where the bed makes them, others that
+// are carried along, and quiet pools between.
+mod flowing speed=55
+  a = p.x*.5+p.z*.86
+  c = p.x*.86-p.z*.5
+  rush = .2+1.2*smooth(-.25,.35,fbm((a*.006,c*.012,0),3))
+  bump = bump+rush*(1.5*fbm((a*.055,c*.026,t*.35),3)+.9*fbm(((a-speed*t)*.08,c*.07,t*.6),3))
 
 // ---- Plants. One material colours all blades of a tuft: each carries a random
 // number in the whole part of uv.x, and uv.y runs from foot to tip.
@@ -219,7 +268,12 @@ mat leafage color=rgb(.130,.196,.045) young=.4 dry=0
   fresh = young*smooth(.3,1,hash(floor(uv.x)*1.7+3)+.5*fbm(wp*.006+5,3))
   color = mix(color,rgb(.330,.390,.060),fresh)*tone
   color = mix(color,rgb(.55,.36,.13),smooth(1-dry-.03,1-dry+.03,who))
-  through = .54
+  // Veins branch off the midrib.
+  side = abs(fract(uv.x)-.5)
+  vein = max(smooth(.05,.01,side),.6*smooth(.16,.03,abs(fract(uv.y*8-side*5)-.5)))
+  color = color*(1+.3*vein)
+  bump = .01*vein
+  through = .54-.22*vein
   rough = .38
   spec = .5
   thin = 1
@@ -267,14 +321,17 @@ mat fallenleaf color=rgb(.21,.125,.062)
   who = hash(floor(uv.x)+id*91)
   old = hash(floor(uv.x)*1.7+3)
   color = mix(color,rgb(.41,.30,.12),smooth(.70,.95,who))*(.45+.9*old)
-  color = color*(1-.35*smooth(.06,0,abs(fract(uv.x)-.5))+.3*fbm(wp*1.5,3))
+  side = abs(fract(uv.x)-.5)
+  vein = max(smooth(.05,.01,side),.6*smooth(.16,.03,abs(fract(uv.y*8-side*5)-.5)))
+  color = color*(1-.35*vein+.3*fbm(wp*1.5,3))
+  bump = .02*vein
   through = .25
   rough = .55
   spec = .4
   thin = 1
 
-def litter crowd=1 length=7 : fallenleaf
-  fallen 9 radius 7*crowd deep 1.2 length length*crowd slim .6 seed 0..99999
+def litter crowd=1 coarse=1 length=7 : fallenleaf
+  fallen 9 radius 7*crowd deep 1.2 length length*crowd slim .6 coarse coarse seed 0..99999
 
 def fern crowd=1 h=55 : leafage young .8
   fronds 11 length h*1.35 width h*.46*crowd pairs 24/crowd slim .36*crowd lobes 9/crowd lean 36 vary 18 curl 66 droop 12 bare .16 widest .34 seed 0..99999
@@ -310,11 +367,16 @@ def forest birch=off pine=off fir=off
 
 // `ground grass`: the land to the horizon and what covers it. Any material
 // will do.
-def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off rolling=1 : soil
+def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off brook=off rolling=1 : soil
   if lake
     land rolling*18*fbm((p.x,0,p.z)*.0011,4) basin level 25
     sea fetch .6 swell 0 breeze .7
     sow stones every 17 sway 0 where 1.3-p.y/34+fbm((p.x,0,p.z)*.02)
+  else if brook
+    land rolling*18*fbm((p.x,0,p.z)*.0011,4) gully level 20
+    sea seawater color rgb(.013,.012,.006) flowing fetch .05 swell 0 breeze 1
+    sow rock 30 mossy .6 every 85 vary .75 sway 0 to 90m where smooth(10,0,p.y)*(.45+2*fbm((p.x,0,p.z)*.006))
+    sow stones r 3 every 17 sway 0 to 60m where smooth(16,2,p.y+9*fbm((p.x,0,p.z)*.02))
   else if sand
     land rolling*18*fbm((p.x,0,p.z)*.0011,4) rippled
   else if snow
@@ -322,8 +384,8 @@ def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=of
   else
     land rolling*18*fbm((p.x,0,p.z)*.0011,4)
   if grass
-    if lake
-      sow tuft every 5.5 where p.y/20-1.6+2*fbm((p.x,0,p.z)*.012,4)
+    if lake+brook
+      sow tuft every 5.5 where p.y/if(lake,20,5)-1.6+2*fbm((p.x,0,p.z)*.012,4)
     else
       sow tuft every 5.5
   else if leaves
