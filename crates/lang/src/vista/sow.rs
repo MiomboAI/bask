@@ -12,7 +12,7 @@ use crate::build::{fuse, Builder, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece};
 use crate::place::Place;
-use em_base::{hash, v3, Aabb, Xf, V3};
+use em_base::{hash, par, v3, Aabb, Xf, V3};
 use em_field::Program;
 use std::rc::Rc;
 
@@ -20,7 +20,8 @@ use std::rc::Rc;
 /// so that one clump far away can replace a whole patch.
 const CROWD: &str = "crowd";
 /// Parameter a definition may take to be built from parts this many times
-/// larger, and fewer of them.
+/// larger, and fewer of them. What does not take it is made coarser from
+/// without.
 const COARSE: &str = "coarse";
 
 /// Triangles merged into one bed. Larger beds overlap less at their edges and
@@ -35,9 +36,20 @@ const BEDS: usize = 4;
 const HALVINGS: usize = 4;
 /// Copies with more triangles than this come in fewer kinds.
 const HEAVY: f32 = 20_000.0;
+/// A copy made coarser from without keeps at least this many triangles, or its
+/// colours would no longer be those of the whole. The rest is done with the
+/// bed, where the lot falls on parts of all copies.
+const TELLING: f32 = 100.0;
 /// Water may reach up to this share of a stone, but no higher than this, cm.
 const WADES: f32 = 0.3;
 const KNEE: f32 = 25.0;
+
+/// Beds are not divided into some narrower than this many pixels.
+const NARROW: f32 = 8.0;
+/// Squares of land that one thread looks at together.
+const BATCH: usize = 64;
+/// Beds and single copies in one field at most.
+const MOST: usize = 500_000;
 
 /// Size of the finest parts in pixels at which the next level takes over.
 const FINE: f32 = 0.8;
@@ -62,6 +74,13 @@ pub struct Sown {
     coarsens: bool,
 }
 
+/// How much coarser a copy with `count` triangles is made by itself, and how
+/// much the bed it stands in, to be `coarse` times coarser together.
+fn divided(coarse: f32, count: f32) -> (f32, f32) {
+    let own = coarse.min((count / TELLING).sqrt()).max(1.0);
+    (own, coarse / own)
+}
+
 /// One copy or bed in its place.
 struct Spot {
     bed: usize,
@@ -78,6 +97,8 @@ pub struct Crop {
 
 /// How one level of detail is laid out.
 struct Level {
+    /// Distance from the lens at which it begins.
+    from: f32,
     /// Distance between copies, copies along the side of the largest bed,
     /// such beds along the side of a cell, side of a cell.
     gap: f32,
@@ -108,13 +129,18 @@ impl Level {
         (self.n.ilog2() as usize).min(HALVINGS)
     }
 
+    /// Half the width of a bed after `half` halvings.
+    fn reach(&self, half: usize) -> f32 {
+        self.gap * (self.n >> half) as f32 * 0.5
+    }
+
     /// Where bed number `kind` stands in `Crop::beds` after `half` halvings.
     fn bed(&self, half: usize, kind: usize) -> usize {
         self.first + self.kinds + half * BEDS + kind
     }
 
-    /// A bed full of `copies`, as one shape.
-    fn plant(&self, copies: &[Rc<Group>], seed: u64, half: usize, kind: usize, vary: f32, upright: bool) -> Group {
+    /// A bed full of `copies`, as one shape and `coarse` times coarser.
+    fn plant(&self, copies: &[Rc<Group>], seed: u64, (half, kind): (usize, usize), vary: f32, upright: bool, coarse: f32) -> Group {
         let (key, n) = (hash::combine64(seed, self.bed(half, kind) as u64), self.n >> half);
         let mut g = Group::default();
         for i in 0..n * n {
@@ -123,7 +149,7 @@ impl Level {
             c.transform(&m);
             g.append(&c, i as u64);
         }
-        fuse(g, key)
+        fuse(g, key).coarser(coarse)
     }
 }
 
@@ -232,11 +258,20 @@ impl Builder<'_> {
     }
 
     /// Copy number `kind` of the sown thing, built from parts `coarse` times
-    /// larger and standing for `crowd` copies in a row.
-    fn plantlet(&mut self, s: &Sown, seed: u64, coarse: f32, crowd: f32, kind: u64) -> Result<Rc<Group>> {
+    /// larger than the usual `fine` and standing for `crowd` copies in a row,
+    /// and how much coarser the bed it stands in is still to be made.
+    fn plantlet(&mut self, s: &Sown, seed: u64, (coarse, fine): (f32, f32), crowd: f32, kind: u64) -> Result<(Rc<Group>, f32)> {
         let told = [(CROWD, s.crowds, crowd), (COARSE, s.coarsens, coarse)];
         let told: Vec<_> = told.into_iter().filter(|t| t.1).map(|t| (t.0, t.2)).collect();
-        self.specimen(&s.thing, seed, &told, kind)
+        let one = self.specimen(&s.thing, seed, &told, kind)?;
+        // One that stands for many may have larger parts already.
+        let (now, count) = fineness(&one);
+        let rest = coarse * fine / now;
+        if s.coarsens || coarse <= 1.0 || rest <= 1.0 {
+            return Ok((one, 1.0));
+        }
+        let (own, bed) = divided(rest, count);
+        Ok((Rc::new(one.coarser(own)), bed))
     }
 
     pub(super) fn raise_sown(
@@ -273,7 +308,7 @@ impl Builder<'_> {
     /// Decide what grows where, seen from `view`.
     fn plant(&mut self, s: &Sown, v: &Vista, soil: &Soil, view: &Viewpoint, names: &Names) -> Result<Crop> {
         let seed = v.id;
-        let first = self.plantlet(s, seed, 1.0, 1.0, 0)?;
+        let first = self.plantlet(s, seed, (1.0, 0.0), 1.0, 0)?.0;
         let b = first.bounds();
         let tall = b.hi.y.max(b.size().x).max(0.05);
         let (fine, count) = fineness(&first);
@@ -282,17 +317,17 @@ impl Builder<'_> {
         // makes them as large as the thing itself.
         let from = |l: u32| FINE * fine * (l as f32).exp2() / view.pixel;
         let holds = |&l: &u32| from(l) < far && fine * (l as f32).exp2() < 0.4 * tall;
-        let top = if s.crowds || s.coarsens { (0..LEVELS).rev().find(holds).unwrap_or(0) } else { 0 };
+        let top = (0..LEVELS).rev().find(holds).unwrap_or(0);
         // Only what is small in the picture may be replaced by fewer and
         // wider copies.
         let alone = (1..=top).take_while(|&l| tall > SMALL * view.pixel * from(l)).count() as u32;
         let crowd = |l: u32| if s.crowds { (l.saturating_sub(alone) as f32).exp2() } else { 1.0 };
-        let upright = tall > 100.0;
 
         let mut levels: Vec<Level> = vec![];
         let mut kinds = 0;
         for l in 0..=top {
-            let tris = if l == 0 { count } else { fineness(&*self.plantlet(s, seed, (l as f32).exp2(), crowd(l), 0)?).1 };
+            let (one, coarse) = self.plantlet(s, seed, ((l as f32).exp2(), fine), crowd(l), 0)?;
+            let tris = fineness(&one).1 / (coarse * coarse);
             let gap = s.every * crowd(l);
             let most = power_below((BED / tris.max(1.0)).sqrt()).min(WIDEST);
             let cell = match levels.first() {
@@ -302,121 +337,214 @@ impl Builder<'_> {
             };
             let n = most.min((cell / gap + 0.5) as usize);
             let beds = (cell / (gap * n as f32) + 0.5) as usize;
-            let lv = Level { gap, n, beds, cell, kinds: if count > HEAVY { KINDS / 2 } else { KINDS }, first: kinds };
+            let lv = Level { from: from(l), gap, n, beds, cell, kinds: if count > HEAVY { KINDS / 2 } else { KINDS }, first: kinds };
             kinds = lv.bed(lv.halvings(), 0);
             levels.push(lv);
         }
 
-        let things: Vec<Aabb> = names.values().filter(|n| !n.solid.group.set).flat_map(|n| feet(&n.whole.group, tall)).collect();
-        let hit = |x: f32, z: f32, r: f32| {
-            things.iter().any(|b| x + r > b.lo.x && x - r < b.hi.x && z + r > b.lo.z && z - r < b.hi.z)
-        };
-        // Nobody films from inside a tree: tall things keep off the lens.
-        let clear: Vec<(V3, f32)> = match upright {
-            true => view.eyes().map(|e| (e, 1.2 * girth(&first, e.y - soil.lie(e.x, e.z, 0.0).0, 0.1 * tall) + 15.0)).collect(),
-            false => vec![],
-        };
-        let inside = |p: V3| clear.iter().any(|(e, r)| (e.x - p.x).hypot(e.z - p.z) < *r);
+        let upright = tall > 100.0;
         let sway = s.sway.unwrap_or(if upright { (100.0f32 / tall).powi(2) } else { 1.0 });
-        // Share of the places taken around some points. Nothing grows in
-        // water, but stones, which no wind moves, lie there too.
-        let wet = soil.water - if sway > 0.0 { 0.0 } else { (WADES * tall).min(KNEE) };
-        let keep = |p: &[V3]| {
-            let p = soil.on(p);
-            let mut k = s.keep.as_ref().map_or(vec![1.0; p.len()], |f| f.eval_points(&p, 0.0));
-            k.iter_mut().zip(&p).filter(|(_, p)| p.y < wet).for_each(|(k, _)| *k = 0.0);
-            k
+        // Nobody films from inside a tree: tall things keep off the lens.
+        let off = |e: V3| (e, 1.2 * girth(&first, e.y - soil.lie(e.x, e.z, 0.0).0, 0.1 * tall) + 15.0);
+        let plan = Plan {
+            seed,
+            tall,
+            far,
+            upright,
+            every: s.every,
+            vary: s.vary,
+            keep: s.keep.as_ref(),
+            // Nothing grows in water, but stones, which no wind moves, lie
+            // there too.
+            wet: soil.water - if sway > 0.0 { 0.0 } else { (WADES * tall).min(KNEE) },
+            soil,
+            view,
+            things: names.values().filter(|n| !n.solid.group.set).flat_map(|n| feet(&n.whole.group, tall)).collect(),
+            clear: if upright { view.eyes().map(off).collect() } else { vec![] },
+            levels: &levels,
         };
-        let mut spots = vec![];
-        let mut stack = vec![];
-        let side = levels[top as usize].cell;
-        let c = view.middle();
-        let reach = (far / side).ceil() as i32;
-        let (i0, j0) = ((c.x / side).floor() as i32, (c.z / side).floor() as i32);
-        for j in -reach..=reach {
-            for i in -reach..=reach {
-                stack.push((top, (i + i0) as f32 * side, (j + j0) as f32 * side));
-            }
-        }
-        while let Some((l, x0, z0)) = stack.pop() {
-            let lv = &levels[l as usize];
-            let half = lv.cell * 0.5;
-            let (x, z) = (x0 + half, z0 + half);
-            let (low, high) = soil.span(x, z, half);
-            let y = 0.5 * (low + high);
-            let p = v3(x, y, z);
-            let r = half * 1.5 + 0.5 * (high - low) + tall;
-            let near = (view.distance(p) - r).max(0.0);
-            // Out of the picture only what throws shadows into it counts.
-            let seen = view.sees(p, r + 2.0 * tall);
-            if near > far || (!seen && near > 6.0 * tall) {
-                continue;
-            }
-            if l > 0 && near < from(l) {
-                let h = half;
-                stack.extend([(0.0, 0.0), (h, 0.0), (0.0, h), (h, h)].map(|(a, b)| (l - 1, x0 + a, z0 + b)));
-                continue;
-            }
-            let w = lv.gap * lv.n as f32;
-            let mut squares: Vec<(f32, f32, usize)> = (0..lv.beds * lv.beds)
-                .map(|k| (x0 + ((k % lv.beds) as f32 + 0.5) * w, z0 + ((k / lv.beds) as f32 + 0.5) * w, 0))
-                .collect();
-            while let Some((bx, bz, half)) = squares.pop() {
-                let n = lv.n >> half;
-                let h = lv.gap * n as f32 * 0.5;
-                // Thinning out towards the end hides where it is.
-                let fade = (2.0 - 2.0 * view.distance(v3(bx, y, bz)) / far).clamp(0.0, 1.0);
-                let share = keep(&[(0.0, 0.0), (-h, -h), (h, -h), (-h, h), (h, h)].map(|(a, b)| v3(bx + a, 0.0, bz + b)));
-                let (lo, hi) = share.iter().fold((1.0f32, 0.0f32), |(l, h), &v| (l.min(v), h.max(v)));
-                if hi * fade <= 0.0 {
-                    continue;
-                }
-                let near = |v: f32| (v / s.every).round() as i64 as u64;
-                let id = hash::combine64(hash::combine64(seed, half as u64), hash::combine64(near(bx), near(bz)));
-                let mut dice = Dice(id);
-                // Whole beds within patches; at their edges one by one, or
-                // from afar by the smallest beds.
-                let whole = lo > 0.9 || (l > 0 && half + 1 >= lv.halvings());
-                if half < lv.halvings() && whole && !hit(bx, bz, h) {
-                    if dice.f() < share[0] * fade {
-                        let (y, a, b) = soil.lie(bx, bz, h);
-                        let quarter = (dice.next() % 4) as f32 * std::f32::consts::FRAC_PI_2;
-                        let tilt = Xf { x: v3(1.0, a, 0.0), y: V3::Y, z: v3(0.0, b, 1.0), o: v3(bx, y, bz) };
-                        let bed = lv.bed(half, dice.next() as usize % BEDS);
-                        spots.push(Spot { bed, xf: tilt * Xf::rotate(V3::Y, quarter), id });
-                    }
-                    continue;
-                }
-                if n > 1 {
-                    let q = h * 0.5;
-                    squares.extend([(-q, -q), (q, -q), (-q, q), (q, q)].map(|(a, b)| (bx + a, bz + b, half + 1)));
-                    continue;
-                }
-                let (which, m) = within(id, 0, 1, lv.gap, s.vary, upright);
-                let p = v3(bx + m.o.x, 0.0, bz + m.o.z);
-                if dice.f() >= keep(&[p])[0] * fade || hit(p.x, p.z, 0.3 * lv.gap.min(tall)) || inside(p) {
-                    continue;
-                }
-                let (y, a, b) = soil.lie(p.x, p.z, lv.gap * 0.5);
-                let (a, b) = if upright { (0.0, 0.0) } else { (a, b) };
-                let tilt = Xf { x: v3(1.0, a, 0.0), y: V3::Y, z: v3(0.0, b, 1.0), o: v3(p.x, y, p.z) };
-                let bed = lv.first + which as usize % lv.kinds;
-                spots.push(Spot { bed, xf: tilt * Xf { o: V3::ZERO, ..m }, id });
-            }
-        }
+        let Some(spots) = plan.spots() else {
+            return err(s.thing.at, format!("too many of {} for one field: sow them farther apart (every {}), or less far (to 50m)", s.thing.name(), 2.0 * s.every));
+        };
         // Only what found a place is built.
         let mut wanted = vec![false; kinds];
         spots.iter().for_each(|s| wanted[s.bed] = true);
         let mut beds = vec![Rc::new(Group::default()); kinds];
         for (l, lv) in (0..).zip(&levels) {
             let mixed: Vec<_> = (0..lv.halvings()).flat_map(|h| (0..BEDS).map(move |k| (h, k))).filter(|&(h, k)| wanted[lv.bed(h, k)]).collect();
+            let mut coarse = 1.0;
             for k in (0..lv.kinds).filter(|k| wanted[lv.first + k] || !mixed.is_empty()) {
-                beds[lv.first + k] = self.plantlet(s, seed, (l as f32).exp2(), crowd(l), k as u64)?;
+                (beds[lv.first + k], coarse) = self.plantlet(s, seed, ((l as f32).exp2(), fine), crowd(l), k as u64)?;
             }
-            for (half, k) in mixed {
-                beds[lv.bed(half, k)] = Rc::new(lv.plant(&beds[lv.first..][..lv.kinds], seed, half, k, s.vary, upright));
+            for bed in mixed {
+                beds[lv.bed(bed.0, bed.1)] = Rc::new(lv.plant(&beds[lv.first..][..lv.kinds], seed, bed, s.vary, upright, coarse));
             }
         }
         Ok(Crop { beds, spots, sway })
+    }
+}
+
+/// All that decides what grows at a place.
+struct Plan<'a> {
+    seed: u64,
+    /// Size of the thing, and how far away it may still stand.
+    tall: f32,
+    far: f32,
+    /// Trees do not lean with the slope.
+    upright: bool,
+    every: f32,
+    vary: f32,
+    keep: Option<&'a Program>,
+    /// Nothing grows below this height.
+    wet: f32,
+    soil: &'a Soil<'a>,
+    view: &'a Viewpoint,
+    /// What stands in the way, and places to keep clear around the lens.
+    things: Vec<Aabb>,
+    clear: Vec<(V3, f32)>,
+    levels: &'a [Level],
+}
+
+/// A square of land that is still to be planted: its middle and height, level
+/// of detail, and how often it has been halved.
+#[derive(Copy, Clone)]
+struct Square {
+    x: f32,
+    z: f32,
+    y: f32,
+    level: usize,
+    half: usize,
+}
+
+/// What has become of some squares.
+#[derive(Default)]
+struct Planted {
+    spots: Vec<Spot>,
+    /// Those that had to be halved.
+    left: Vec<Square>,
+}
+
+impl Plan<'_> {
+    /// Everything there is to see, unless that is more than can be held.
+    fn spots(&self) -> Option<Vec<Spot>> {
+        let (mut land, mut spots) = (self.squares(), vec![]);
+        while !land.is_empty() {
+            if land.len() + spots.len() > MOST {
+                return None;
+            }
+            let done = par::map(land.len().div_ceil(BATCH), |k| self.look_at(&land[k * BATCH..((k + 1) * BATCH).min(land.len())]));
+            land.clear();
+            for d in done {
+                spots.extend(d.spots);
+                land.extend(d.left);
+            }
+        }
+        Some(spots)
+    }
+
+    /// The land that is in view, in squares as large as the largest beds of
+    /// their level.
+    fn squares(&self) -> Vec<Square> {
+        let (mut out, mut stack) = (vec![], vec![]);
+        let top = self.levels.len() - 1;
+        let side = self.levels[top].cell;
+        let c = self.view.middle();
+        let reach = (self.far / side).ceil() as i32;
+        let (i0, j0) = ((c.x / side).floor() as i32, (c.z / side).floor() as i32);
+        for j in -reach..=reach {
+            for i in -reach..=reach {
+                stack.push((top, (i + i0) as f32 * side, (j + j0) as f32 * side));
+            }
+        }
+        while let Some((level, x0, z0)) = stack.pop() {
+            let lv = &self.levels[level];
+            let half = lv.cell * 0.5;
+            let (x, z) = (x0 + half, z0 + half);
+            let (low, high) = self.soil.span(x, z, half);
+            let y = 0.5 * (low + high);
+            let r = half * 1.5 + 0.5 * (high - low) + self.tall;
+            let near = (self.view.distance(v3(x, y, z)) - r).max(0.0);
+            // Out of the picture only what throws shadows into it counts.
+            let seen = self.view.sees(v3(x, y, z), r + 2.0 * self.tall);
+            if near > self.far || (!seen && near > 6.0 * self.tall) {
+                continue;
+            }
+            if level > 0 && near < lv.from {
+                stack.extend([(0.0, 0.0), (half, 0.0), (0.0, half), (half, half)].map(|(a, b)| (level - 1, x0 + a, z0 + b)));
+                continue;
+            }
+            let at = |k: usize| (k as f32 + 0.5) * lv.gap * lv.n as f32;
+            out.extend((0..lv.beds * lv.beds).map(|k| Square { x: x0 + at(k % lv.beds), z: z0 + at(k / lv.beds), y, level, half: 0 }));
+        }
+        out
+    }
+
+    /// Share of the places that are taken around some points.
+    fn share(&self, p: &[V3]) -> Vec<f32> {
+        let p = self.soil.on(p);
+        let mut k = self.keep.map_or(vec![1.0; p.len()], |f| f.eval_points(&p, 0.0));
+        k.iter_mut().zip(&p).filter(|(_, p)| p.y < self.wet).for_each(|(k, _)| *k = 0.0);
+        k
+    }
+
+    fn is_blocked(&self, x: f32, z: f32, r: f32) -> bool {
+        self.things.iter().any(|b| x + r > b.lo.x && x - r < b.hi.x && z + r > b.lo.z && z - r < b.hi.z)
+    }
+
+    fn look_at(&self, these: &[Square]) -> Planted {
+        let corners = |q: &Square| {
+            let h = self.levels[q.level].reach(q.half);
+            [(0.0, 0.0), (-h, -h), (h, -h), (-h, h), (h, h)].map(|(a, b)| v3(q.x + a, 0.0, q.z + b))
+        };
+        let looks: Vec<V3> = these.iter().flat_map(corners).collect();
+        let mut out = Planted::default();
+        these.iter().zip(self.share(&looks).chunks(5)).for_each(|(q, share)| self.settle(q, share, &mut out));
+        out
+    }
+
+    /// Plant a square of which these shares are taken in the middle and at the
+    /// corners, or halve it.
+    fn settle(&self, q: &Square, share: &[f32], out: &mut Planted) {
+        let lv = &self.levels[q.level];
+        let h = lv.reach(q.half);
+        // Thinning out towards the end hides where it is.
+        let away = self.view.distance(v3(q.x, q.y, q.z));
+        let fade = (2.0 - 2.0 * away / self.far).clamp(0.0, 1.0);
+        let (lo, hi) = share.iter().fold((1.0f32, 0.0f32), |(l, h), &v| (l.min(v), h.max(v)));
+        if hi * fade <= 0.0 {
+            return;
+        }
+        let near = |v: f32| (v / self.every).round() as i64 as u64;
+        let id = hash::combine64(hash::combine64(self.seed, q.half as u64), hash::combine64(near(q.x), near(q.z)));
+        let mut dice = Dice(id);
+        let mut plant = |bed, own: Xf, (x, z): (f32, f32), r: f32, upright: bool| {
+            let (y, a, b) = self.soil.lie(x, z, r);
+            let (a, b) = if upright { (0.0, 0.0) } else { (a, b) };
+            let tilt = Xf { x: v3(1.0, a, 0.0), y: V3::Y, z: v3(0.0, b, 1.0), o: v3(x, y, z) };
+            out.spots.push(Spot { bed, xf: tilt * own, id });
+        };
+        // Whole beds within patches; at their edges one by one, or from afar
+        // by small beds.
+        let small = q.half + 1 >= lv.halvings() || h < NARROW * self.view.pixel * away;
+        let whole = lo > 0.9 || (q.level > 0 && small);
+        if q.half < lv.halvings() && whole && !self.is_blocked(q.x, q.z, h) {
+            if dice.f() < share[0] * fade {
+                let quarter = (dice.next() % 4) as f32 * std::f32::consts::FRAC_PI_2;
+                plant(lv.bed(q.half, dice.next() as usize % BEDS), Xf::rotate(V3::Y, quarter), (q.x, q.z), h, false);
+            }
+            return;
+        }
+        if lv.n >> q.half > 1 {
+            let r = h * 0.5;
+            out.left.extend([(-r, -r), (r, -r), (-r, r), (r, r)].map(|(a, b)| Square { x: q.x + a, z: q.z + b, half: q.half + 1, ..*q }));
+            return;
+        }
+        let (which, m) = within(id, 0, 1, lv.gap, self.vary, self.upright);
+        let (x, z) = (q.x + m.o.x, q.z + m.o.z);
+        let in_the_lens = self.clear.iter().any(|(e, r)| (e.x - x).hypot(e.z - z) < *r);
+        let taken = dice.f() < self.share(&[v3(x, 0.0, z)])[0] * fade;
+        if taken && !in_the_lens && !self.is_blocked(x, z, 0.3 * lv.gap.min(self.tall)) {
+            plant(lv.first + which as usize % lv.kinds, Xf { o: V3::ZERO, ..m }, (x, z), lv.gap * 0.5, self.upright);
+        }
     }
 }

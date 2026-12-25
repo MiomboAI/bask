@@ -35,10 +35,39 @@ fn a_meadow_repeats_a_few_beds_and_never_pops() {
     kept.sort();
     kept.dedup();
     let held: usize = kept.iter().map(|k| k.1).sum();
-    assert!(shown > 10_000_000 && held < 3_000_000, "{shown} shown, {held} held");
+    assert!(shown > 15 * held && held < 3_000_000, "{shown} shown, {held} held");
     // Wind moves them between the two instants of the shutter and over time.
     let moved = s[0].items.iter().filter(|i| i.xf[0].y != i.xf[1].y).count();
     assert!(moved * 2 > s[0].items.len());
+}
+
+/// A thing of the author's own knows nothing of distance. Far away it is made
+/// of less all the same, and keeps its colours.
+#[test]
+fn things_of_ones_own_fill_a_field() {
+    let field = "def daisy h=14\n  cyl .12 h #3f6b22\n  ball .55 #e2b21c at 0,h,0\nland\n";
+    let s = &scenes(&format!("{field}sow daisy every 7 where noise(p*.01)*2\n{VIEW}"), &[0.0])[0];
+    assert!(s.items.len() < 60_000, "{} pieces", s.items.len());
+    let mut kept: Vec<_> = s.items.iter().skip(1).map(|i| (std::sync::Arc::as_ptr(&i.shape), i.shape.mesh.tri.len())).collect();
+    kept.sort();
+    kept.dedup();
+    let held: usize = kept.iter().map(|k| k.1).sum();
+    assert!(held < 2_000_000, "{held} triangles held");
+    // Seen from the lens to the end, stalk and head share the area alike.
+    let share = |far: bool| {
+        let mut area = [0.0f32; 2];
+        for i in s.items.iter().skip(1).filter(|i| (i.xf[0].o.len() > 15_000.0) == far) {
+            let m = &i.shape.mesh;
+            (0..m.tri.len()).for_each(|t| area[m.slot_of(t) as usize % 2] += m.face_normal(t, 0.0).len());
+        }
+        area[0] / (area[0] + area[1])
+    };
+    let (near, far) = (share(false), share(true));
+    assert!((near - far).abs() < 0.12, "{near} near, {far} far");
+
+    let film = Film::compile(&format!("{field}sow daisy every .2 to 900m\n{VIEW}")).unwrap();
+    let told = film.stage(0, Cache::default()).unwrap().scene(0).err().expect("nobody can hold that many");
+    assert!(told[0].msg.contains("too many of daisy"), "{told:?}");
 }
 
 #[test]
@@ -125,6 +154,20 @@ fn nothing_falls_through_the_ground() {
     let src = format!("{AIR}land p.x*.5\nfall bit every 50 to 9m\nshot 4s 35mm from 0,160,400 to 0,130,0\n");
     let low = scenes(&src, &[1.0]).iter().flat_map(aloft).map(|p| p.y - 0.5 * p.x).fold(f32::INFINITY, f32::min);
     assert!(low > -450.0 && low < 20.0, "{low}");
+}
+
+/// Fog in which one sees no more than a few steps still has daylight in it.
+#[test]
+fn the_sun_gets_through_any_fog() {
+    for fog in ["haze 5m", "haze thick", "haze 80m", "haze"] {
+        let h = scenes(&format!("ground grass\nsun 32 left\n{fog}\n{VIEW}"), &[0.0])[0].haze.unwrap();
+        // Straight up it thins out with height; the sun shines through it aslant.
+        let deep = (h.scatter.x + h.absorb.x) * h.half_height / std::f32::consts::LN_2;
+        let sun = (-deep / 32f32.to_radians().sin()).exp();
+        assert!(sun > 0.2, "{fog}: {sun}");
+    }
+    let depth = |fog: &str| scenes(&format!("ground grass\nsun 32\n{fog}\n{VIEW}"), &[0.0])[0].haze.unwrap().half_height;
+    assert_eq!(depth("haze 80m"), depth("haze 800m"));
 }
 
 #[test]

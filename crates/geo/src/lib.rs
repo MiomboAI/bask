@@ -5,6 +5,7 @@
 
 pub mod bloom;
 pub mod bvh;
+mod coarser;
 pub mod contact;
 pub mod mesh;
 pub mod nets;

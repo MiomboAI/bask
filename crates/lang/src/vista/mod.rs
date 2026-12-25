@@ -63,17 +63,17 @@ impl Vista {
 }
 
 /// Where things can grow: the land, as far as no water covers it.
-struct Soil {
-    land: Option<(Rc<Land>, V3)>,
+struct Soil<'a> {
+    land: Option<(&'a Land, V3)>,
     water: f32,
 }
 
-impl Soil {
-    fn of(all: &[Vista]) -> Soil {
+impl Soil<'_> {
+    fn of(all: &[Vista]) -> Soil<'_> {
         let mut s = Soil { land: None, water: f32::NEG_INFINITY };
         for v in all {
             match &v.wish {
-                Wish::Land(l) if s.land.is_none() => s.land = Some((l.clone(), v.at)),
+                Wish::Land(l) if s.land.is_none() => s.land = Some((l, v.at)),
                 Wish::Sea(_) => s.water = s.water.max(v.at.y),
                 _ => {}
             }

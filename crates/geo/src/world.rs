@@ -294,7 +294,9 @@ fn to_local(r: &Ray, inv: &Xf) -> Ray {
 
 impl World {
     pub fn new(items: Vec<Placed>) -> World {
-        let there: Vec<u32> = (0..items.len() as u32).filter(|&i| !items[i as usize].apart).collect();
+        // What has no surface is nowhere, and has no bounds to sort it by.
+        let there = |i: &Placed| !i.apart && !i.shape.mesh.tri.is_empty();
+        let there: Vec<u32> = (0..items.len() as u32).filter(|&i| there(&items[i as usize])).collect();
         let boxes: Vec<Aabb> = there.iter().map(|&i| items[i as usize].bounds()).collect();
         let top = Bvh8::build(&boxes, 1, |ids| there[ids[0] as usize]);
         World { items, top }
@@ -371,6 +373,20 @@ mod tests {
             }
         }
         best
+    }
+
+    /// One thing without a surface does not make all others vanish.
+    #[test]
+    fn nothing_at_all_harms_nobody() {
+        let (ball, none) = (Arc::new(Shape::new(shapes::sphere(1.0, 12))), Arc::new(Shape::new(Mesh::default())));
+        let sway = |k: f32| Xf { y: v3(k, 1.0, 0.0), ..Xf::ID };
+        for ends in [0.0, 1e-3, 0.3].map(|k| [Xf::ID, sway(k)]) {
+            let mut things: Vec<Placed> = (0..20).map(|_| Placed::new(none.clone(), ends[0], ends[1])).collect();
+            things.push(Placed::new(ball.clone(), Xf::ID, Xf::ID));
+            let w = World::new(things);
+            assert_eq!(w.hit(Ray { o: v3(0.0, 0.0, 5.0), d: -V3::Z, tmin: 0.0, tmax: f32::INFINITY }, 0.3).item, 20);
+            assert!((w.bounds().size().x - 2.0).abs() < 0.1, "{:?}", w.bounds());
+        }
     }
 
     /// What sways a little and what turns fast both stay within their bounds,

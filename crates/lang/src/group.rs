@@ -53,6 +53,13 @@ impl Group {
         self.solids().fold(Aabb::EMPTY, |b, (p, xf)| b.union(&p.shape.bounds().transformed(&xf)))
     }
 
+    /// The same made from triangles `k` times as wide, for far away.
+    pub fn coarser(&self, k: f32) -> Group {
+        let fewer = |p: &Piece| Piece { shape: Arc::new(Shape::new(p.shape.mesh.coarser(k, p.id))), ..p.clone() };
+        let pieces = if k > 1.0 { self.pieces.iter().map(fewer).collect() } else { self.pieces.clone() };
+        Group { pieces, ..self.clone() }
+    }
+
     /// Add everything in `o`; `id` keeps copies of one definition apart.
     pub fn append(&mut self, o: &Group, id: u64) {
         // What consists of scenery only is scenery.

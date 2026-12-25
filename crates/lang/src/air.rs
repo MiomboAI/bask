@@ -32,6 +32,9 @@ const FINE: [f32; 4] = [0.2, 0.0, 0.4, 0.0];
 /// Distance over which `haze` takes half the light, cm.
 const FOG: &[(&str, f32)] = &[("thin", 20_000.0), ("thick", 2_500.0)];
 
+/// Height in which haze under the open sky halves. Fog that one cannot see far
+/// in is no deeper than that, or no sun would get through to the ground.
+const DEEP: f32 = 4_000.0;
 /// Height at which mist that lies on the ground is half as dense, cm.
 const MIST: f32 = 160.0;
 
@@ -107,7 +110,7 @@ impl Builder<'_> {
             absorb: V3::splat(0.02 / d),
             g: 0.6,
             base: 0.0,
-            half_height: if lies { MIST } else if outdoors { 4_000.0 } else { f32::INFINITY },
+            half_height: if lies { MIST } else if outdoors { DEEP.min(0.5 * d) } else { f32::INFINITY },
         });
         if !outdoors {
             return Ok((None, haze));
