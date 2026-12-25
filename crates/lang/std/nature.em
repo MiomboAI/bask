@@ -67,8 +67,8 @@ mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slo
   lace = smooth(.55,.98,.6*ridge(g*.018+(0,t*.05,0),6)+.4*ridge(g*.07+(7,t*.08,3),4))
   white = smooth(1-uv.x,1.35-uv.x,lace)*smooth(0,.3,uv.x)
   color = mix(color,rgb(.50,.52,.53)*(.75+.35*fbm(g*.12,4)),white)
-  rough = mix(.21,.9,white)
-  spec = .264
+  rough = mix((.65*slope)^.25,.9,white)
+  ior = 1.333
 
 // Weathered stone, its pattern as large as on a boulder of 40 cm or `large`
 // times that. Lichen grows on top, moss where it is damp.
@@ -298,7 +298,7 @@ def forest birch=off pine=off fir=off
 def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off rolling=1 : soil
   if lake
     land rolling*18*fbm((p.x,0,p.z)*.0011,4) basin level 25
-    sea fetch .6 swell 0 breeze 1.3
+    sea fetch .6 swell 0 breeze .7
   else if sand
     land rolling*18*fbm((p.x,0,p.z)*.0011,4) rippled
   else if snow

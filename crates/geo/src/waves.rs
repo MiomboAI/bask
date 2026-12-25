@@ -22,6 +22,8 @@ const LAGS: [f32; 6] = [0.0, 0.35, 0.8, 1.5, 2.6, 4.2];
 /// How far particles follow their circles sideways. All the way, the sum of
 /// so many waves folds over at some crests.
 const CHOP: f32 = 0.85;
+/// Wind that ruffles all of the water, m/s.
+const RUFFLES: f32 = 2.0;
 /// Seconds in which foam fades to a third.
 const FOAM_LIFE: f32 = 2.0;
 
@@ -157,10 +159,13 @@ impl Waves {
             })
             .collect();
         // The formula fixes the shape; the height follows from growth laws.
-        let tall = (0.0016 * u * (fetch / G).sqrt()).min(0.22 * u * u / G);
+        // They were fitted to winds that ruffle all of the water: light airs
+        // do so only here and there, and a lake becomes a mirror.
+        let calm = (u / RUFFLES).min(1.0);
+        let tall = (0.0016 * u * (fetch / G).sqrt()).min(0.22 * u * u / G) * calm;
         let now = 4.0 * waves.iter().map(|w| w.a * w.a * 0.5).sum::<f32>().sqrt();
         waves.iter_mut().for_each(|w| w.a *= tall / now * 100.0);
-        steepen(&mut waves, peak, 0.85 * (0.003 + 0.005_12 * u));
+        steepen(&mut waves, peak, 0.85 * (0.003 + 0.005_12 * u) * calm * calm);
         if at.swell > 0.0 {
             const N: usize = 24;
             let side = turn + 0.7;
@@ -315,6 +320,18 @@ mod tests {
     fn patch(side: f32, n: usize) -> Vec<V3> {
         let at = |i: usize| (i as f32 / n as f32 - 0.5) * side;
         (0..n * n).map(|i| v3(at(i % n), 0.0, at(i / n))).collect()
+    }
+
+    #[test]
+    fn a_lake_becomes_a_mirror_when_the_wind_dies() {
+        let slope = |wind: f32| {
+            let w = Waves::new(&Weather { wind, dir: V3::X, fetch: 0.6, swell: 0.0 }, 5);
+            let x = patch(400.0, 60);
+            let s = w.at(&x, &vec![4.0; x.len()], 3.0, 0.02);
+            (s.n.iter().map(|n| (n.x * n.x + n.z * n.z) / (n.y * n.y)).sum::<f32>() / x.len() as f32).sqrt()
+        };
+        let [none, air, breeze] = [0.0, 0.7, 3.0].map(slope);
+        assert!(none < 0.01 && (0.01..0.04).contains(&air) && breeze > 0.08, "{none} {air} {breeze}");
     }
 
     #[test]
