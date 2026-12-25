@@ -5,6 +5,7 @@ use crate::build::{Builder, Cache, Library, Names};
 use crate::error::Error;
 use crate::eval::Clock;
 use crate::group::Group;
+use crate::look::is_look;
 use crate::parse::parse;
 use crate::view::Rig;
 use em_base::{hash, Aabb, Xf};
@@ -19,6 +20,7 @@ const STD: &[&str] = &[
     include_str!("../std/nature.em"),
     include_str!("../std/sets.em"),
     include_str!("../std/lights.em"),
+    include_str!("../std/looks.em"),
 ];
 
 /// Fraction of the frame interval during which the shutter is open.
@@ -105,6 +107,7 @@ impl Film {
 
     fn define(&mut self, s: &Stmt) -> bool {
         match &s.kind {
+            StmtKind::Def(d) if is_look(d) => self.lib.looks.insert(d.name.clone(), d.clone()),
             StmtKind::Def(d) => self.lib.defs.insert(d.name.clone(), d.clone()),
             StmtKind::Mat(d) => self.lib.mats.insert(d.name.clone(), d.clone()),
             StmtKind::Mod(d) => self.lib.mods.insert(d.name.clone(), d.clone()),
@@ -113,15 +116,14 @@ impl Film {
         true
     }
 
-    /// Names in the library, for tools: objects, materials, treatments.
-    pub fn vocabulary(&self) -> [Vec<&str>; 3] {
-        let mut out = [
-            self.lib.defs.keys().map(|k| k.as_str()).collect::<Vec<_>>(),
-            self.lib.mats.keys().map(|k| k.as_str()).collect(),
-            self.lib.mods.keys().map(|k| k.as_str()).collect(),
-        ];
-        out.iter_mut().for_each(|v| v.sort());
-        out
+    /// Names in the library, for tools: objects, materials, treatments, looks.
+    pub fn vocabulary(&self) -> [Vec<&str>; 4] {
+        let l = &self.lib;
+        [&l.defs, &l.mats, &l.mods, &l.looks].map(|m| {
+            let mut names: Vec<_> = m.keys().map(|k| k.as_str()).collect();
+            names.sort();
+            names
+        })
     }
 
     pub fn frames(&self, shot: usize) -> usize {

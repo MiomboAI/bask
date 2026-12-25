@@ -12,6 +12,7 @@ pub mod build;
 pub mod film;
 pub mod group;
 pub mod lamps;
+pub mod look;
 pub mod material;
 pub mod place;
 pub mod prims;

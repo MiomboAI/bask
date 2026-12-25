@@ -1,6 +1,5 @@
-//! Light, air and finish: `light`, `sun`, `sky`, `haze`, `look`.
+//! Light and air: `light`, `sun`, `sky`, `haze`.
 
-use crate::args::Cursor;
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::{Builder, Names};
 use crate::error::{err, nearest, Result};
@@ -8,7 +7,7 @@ use crate::eval::named_color;
 use crate::group::Group;
 use crate::lamps::white;
 use em_base::{v3, Xf, V3};
-use em_scene::{Env, Haze, LightShape, Look, Sky};
+use em_scene::{Env, Haze, LightShape, Sky};
 
 /// Illuminance of a light of strength 0 on the subject, lux. Exposure is
 /// automatic, so this only matters next to practical lamps.
@@ -228,63 +227,5 @@ impl Builder<'_> {
             half_height: if sky { 4_000.0 } else { f32::INFINITY },
         });
         Ok((env, haze))
-    }
-
-    pub(crate) fn look(&mut self, c: &Cmd, look: &mut Look) -> Result<()> {
-        let mut args = Cursor::new(&c.args);
-        while let Some(a) = args.next() {
-            let Expr::Name(w) = &a.e else {
-                return err(a.span, "look takes words, or a setting and its value");
-            };
-            let mut value = |b: &mut Self| args.numbers(b, w, a.span).map(|n| n[0]);
-            match w.as_str() {
-                "ev" => look.ev = value(self)?,
-                "ev100" => look.ev100 = Some(value(self)?),
-                "contrast" => look.contrast = value(self)?,
-                "saturation" => look.saturation = value(self)?,
-                "grain" => look.grain = value(self)?,
-                "bloom" => look.bloom = value(self)?,
-                "halation" => look.halation = value(self)?,
-                "vignette" => look.vignette = value(self)?,
-                "white" => look.white = value(self)?,
-                "warm" => look.white = 6800.0,
-                "cool" => look.white = 4600.0,
-                "bright" => look.ev = 0.6,
-                "dark" | "moody" => {
-                    look.ev = -0.7;
-                    look.contrast = 1.12;
-                }
-                "soft" => {
-                    look.contrast = 0.88;
-                    look.bloom = 0.6;
-                }
-                "punchy" => {
-                    look.contrast = 1.15;
-                    look.saturation = 1.1;
-                }
-                "faded" => {
-                    look.contrast = 0.85;
-                    look.saturation = 0.8;
-                }
-                "mono" => look.saturation = 0.0,
-                "clean" => {
-                    look.grain = 0.0;
-                    look.halation = 0.0;
-                    look.bloom = 0.1;
-                    look.vignette = 0.0;
-                }
-                _ => {
-                    let all = [
-                        "ev", "contrast", "saturation", "grain", "bloom", "halation", "vignette", "white", "warm", "cool",
-                        "bright", "dark", "moody", "soft", "punchy", "faded", "mono", "clean",
-                    ];
-                    return err(a.span, match nearest(w, all.into_iter()) {
-                        Some(n) => format!("look does not know '{w}' (did you mean {n}?)"),
-                        None => format!("look does not know '{w}'"),
-                    });
-                }
-            }
-        }
-        Ok(())
     }
 }

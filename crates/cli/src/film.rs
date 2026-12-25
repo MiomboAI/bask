@@ -5,7 +5,7 @@ use crate::clock::Clock;
 use crate::encode::Encoder;
 use crate::sound;
 use em_lang::{Cache, Error, Film, Stage};
-use em_post::{denoise, develop, meter, Exposure};
+use em_post::{denoise, develop, meter, to_bytes, Exposure};
 use em_render::{render as trace, Settings, ShotCache};
 use em_sound::Track;
 use std::time::Instant;
@@ -16,14 +16,13 @@ pub fn report(file: &str, errors: Vec<Error>) -> String {
 
 /// Exposure for a whole shot, metered on small renders along its length.
 pub fn expose(stage: &mut Stage, frames: usize, aspect: f32) -> Result<Exposure, Vec<Error>> {
-    let set = Settings { w: 192, h: (192.0 / aspect) as usize & !1, spp: 24, seed: 7, ..Settings::default() };
-    let (mut px, mut n) = (vec![], 0);
+    let set = Settings { w: 192, h: (192.0 / aspect) as usize & !1, spp: 16, seed: 7, ..Settings::default() };
+    let mut seen = vec![];
     for k in [0.1, 0.5, 0.9] {
         let scene = stage.scene((frames as f32 * k) as usize)?;
-        px.extend(trace(&scene, &mut ShotCache::default(), &set).beauty());
-        n += 1;
+        seen.push(trace(&scene, &mut ShotCache::default(), &set));
     }
-    Ok(meter(&px, set.w, set.h * n, &stage.look))
+    Ok(meter(&seen, &stage.look))
 }
 
 pub fn render(args: &Args) -> Result<(), String> {
@@ -52,7 +51,9 @@ pub fn render(args: &Args) -> Result<(), String> {
             let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
             let raw = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
             let px = clock.time("denoise", || denoise(&raw));
-            let rgb = clock.time("develop", || develop(&px, w, h, &exposure, &stage.look, f as u32));
+            let rgb = clock.time("develop", || {
+                to_bytes(&develop(&px, w, h, &exposure, &raw.camera, &stage.look, f as u32), f as u32)
+            });
             clock.time("encode", || enc.frame(&rgb))?;
             done += 1;
             if done % 24 == 0 {

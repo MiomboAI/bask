@@ -48,7 +48,7 @@ impl Camera {
 }
 
 /// How the exposed negative becomes a picture. Exposure is automatic; these
-/// are the photographer's deviations from it.
+/// are the photographer's deviations from it and the character of the stock.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     /// Exposure compensation in stops.
@@ -57,14 +57,26 @@ pub struct Look {
     pub ev100: Option<f32>,
     /// Colour temperature rendered as neutral; 0 = adapt to the scene.
     pub white: f32,
+    /// Leaning of the automatic balance: 1 clearly warm, -1 clearly cool.
+    pub warmth: f32,
     pub contrast: f32,
     pub saturation: f32,
-    /// Film grain, 0 none, 1 a pushed ISO 800 stock.
+    /// Tints of the dark and of the bright tones; their brightness is ignored.
+    pub shadows: V3,
+    pub lights: V3,
+    /// What unexposed and what fully exposed film look like on the screen.
+    pub black: V3,
+    pub paper: V3,
+    /// Sensitivity of a black-and-white film to red, green and blue; zero for
+    /// colour film.
+    pub mono: V3,
+    /// Film grain, 0 none, 1 a pushed 800-speed stock.
     pub grain: f32,
     /// Veiling glare and highlight bloom.
     pub bloom: f32,
     /// Red glow around burnt highlights from light bouncing in the film base.
     pub halation: f32,
+    /// Darkening of the corners, 1 as the angle of view demands.
     pub vignette: f32,
 }
 
@@ -74,12 +86,18 @@ impl Default for Look {
             ev: 0.0,
             ev100: None,
             white: 0.0,
+            warmth: 0.0,
             contrast: 1.0,
-            saturation: 1.0,
+            saturation: 0.95,
+            shadows: V3::ONE,
+            lights: V3::ONE,
+            black: v3(0.0060, 0.0049, 0.0041),
+            paper: v3(0.965, 0.945, 0.920),
+            mono: V3::ZERO,
             grain: 0.35,
             bloom: 0.3,
-            halation: 0.25,
-            vignette: 0.4,
+            halation: 0.35,
+            vignette: 0.6,
         }
     }
 }

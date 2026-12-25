@@ -9,9 +9,9 @@ use crate::clock::Clock;
 use crate::film::{expose, report};
 use em_base::V3;
 use em_lang::{Cache, Film};
-use em_post::{denoise, develop, metric, Exposure};
+use em_post::{denoise, develop, metric, to_bytes, Exposure};
 use em_render::{render as trace, Frame, Settings, ShotCache};
-use em_scene::Look;
+use em_scene::{Camera, Look};
 use std::path::PathBuf;
 
 const W: usize = 384;
@@ -41,7 +41,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
         let e = expose(&mut stage, n, W as f32 / H as f32).map_err(|e| report(&name, e))?;
         let look = Look { grain: 0.0, ..stage.look.clone() };
         let mut clock = Clock::default();
-        let (mut raw, mut out, mut truth) = (vec![], vec![], vec![]);
+        let (mut raw, mut out, mut truth, mut cams) = (vec![], vec![], vec![], vec![]);
         for k in 0..2 {
             let scene = stage.scene(n / 2 + k).map_err(|e| report(&name, e))?;
             let path = dir.join("refs").join(format!("{name}{k}.f32"));
@@ -65,9 +65,10 @@ pub fn bench(args: &Args) -> Result<(), String> {
             let frame: Frame = clock.time("trace", || trace(&scene, &mut cache, &set));
             out.push(clock.time("post", || denoise(&frame)));
             raw.push(frame.beauty());
+            cams.push(frame.camera);
         }
-        let show = |p: &[V3]| picture(p, &e, &look);
-        let (a, r) = ([show(&out[0]), show(&out[1])], [show(&truth[0]), show(&truth[1])]);
+        let show = |p: &[Vec<V3>], k: usize| picture(&p[k], &e, &cams[k], &look);
+        let (a, r) = ([show(&out, 0), show(&out, 1)], [show(&truth, 0), show(&truth, 1)]);
         let row = [
             clock.cpu("trace") / 2.0,
             clock.cpu("post") / 2.0,
@@ -83,8 +84,8 @@ pub fn bench(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-fn picture(px: &[V3], e: &Exposure, look: &Look) -> Vec<u8> {
-    develop(px, W, H, e, look, 0)
+fn picture(px: &[V3], e: &Exposure, cam: &Camera, look: &Look) -> Vec<u8> {
+    to_bytes(&develop(px, W, H, e, cam, look, 0), 0)
 }
 
 fn line(name: &str, r: &[f32; 6]) {

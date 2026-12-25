@@ -45,7 +45,8 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 (statements to placed objects) with `args` (sorting words and values),
 `place` (relations to positions), `arrange` (rows, scatterings, heaps),
 `prims` (shapes), `lamps` (emitters, vapour, liquids), `material` (bodies to
-field programs) -> `stage` (light, air, look) and `view` (camera) -> `Scene`.
+field programs) -> `stage` (light, air), `look` (exposure, film stock) and
+`view` (camera) -> `Scene`.
 
 The whole shot is re-evaluated for every instant. What does not read the
 clock is cached: statements per shot, definition calls by arguments, shapes
@@ -61,6 +62,14 @@ one stage at a time (trace, shade per material, sample lights, shadow rays),
 so every stage is 8-wide. Next-event estimation with multiple importance
 sampling. Clear bodies nest by `rank`. `Frame` carries diffuse and glossy
 light separately, with variance and features, for the filter in `em-post`.
+
+## Finish (`em-post`)
+
+`expose` meters three small frames of a shot, once: the light on whatever is
+in focus, the brightness of the picture, the highlights. `develop` then goes
+the way of the light: `glare` (scatter in the lens, halation in the film base),
+fall-off, `grain` in stops of exposure, `print` (one measured curve for
+negative and print, crosstalk, tints), dither to bytes.
 
 ## Sound (`em-sound`)
 

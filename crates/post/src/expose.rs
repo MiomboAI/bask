@@ -1,7 +1,10 @@
-//! Exposure metering and white balance, as a careful photographer would set
-//! them once per shot.
+//! Exposure and white balance, set once per shot the way a careful
+//! photographer does: read the light that falls on the subject, glance at
+//! how bright the picture is, make sure the highlights hold, and leave dim
+//! scenes dim and candle light golden.
 
-use em_base::{color, v3, V3};
+use em_base::{color, V3};
+use em_render::Frame;
 use em_scene::Look;
 
 /// What the camera is set to: a scale from cd/m^2 to scene-linear values in
@@ -12,100 +15,228 @@ pub struct Exposure {
     pub balance: V3,
 }
 
-/// Meter a picture (any size, noise tolerated) and apply the look's
-/// corrections.
-pub fn meter(px: &[V3], w: usize, h: usize, look: &Look) -> Exposure {
+/// Pixels to a side of one reading: wide enough to average the noise out.
+const PATCH: usize = 4;
+/// Say of the light on the subject against that of the picture's brightness.
+/// A meter in the hand would give the light all of it; opening up a little
+/// for dark things and stopping down for pale ones looks more natural.
+const INCIDENT: f32 = 0.72;
+/// Stops above a neutral reading: pictures of things on tables, streets and
+/// fields are printed a little brighter than the average suggests.
+const PUSH: f32 = 0.35;
+/// Illuminance below which pictures stay darker, lux, and by how many stops
+/// per halving of the light.
+const BRIGHT: f32 = 1000.0;
+const DIMMING: f32 = 0.16;
+/// Scene-linear value that the brightest few per cent of the picture should
+/// stay under, and the stops that may be given up for it.
+const CEILING: f32 = 3.0;
+const YIELD: f32 = 1.2;
+/// Daylight in mired, the unit in which steps of colour temperature look
+/// equal, and the share of the way from there that the eye adapts.
+const DAY: f32 = 154.0;
+const ADAPTED: f32 = 0.6;
+
+/// What the meter sees in one direction.
+struct Patch {
+    /// Light coming from there.
+    light: V3,
+    /// Light a white card would send if it lay there.
+    card: V3,
+    /// Weight of the card's reading; zero for sky, glass, metal and lamps.
+    trust: f32,
+    /// How much of the subject this is: in focus and near the middle.
+    subject: f32,
+}
+
+/// Meter the frames of a shot (any size, noise tolerated) and apply the
+/// look's corrections.
+pub fn meter(frames: &[Frame], look: &Look) -> Exposure {
+    let patches: Vec<Patch> = frames.iter().flat_map(patches).collect();
     let scale = match look.ev100 {
         // Saturation-based speed: the scale puts 18% grey where a meter would.
         Some(ev) => 1.0 / (1.2 * 2f32.powf(ev)),
-        None => automatic(px, w, h),
+        None => automatic(&patches),
     };
-    Exposure { scale: scale * 2f32.powf(look.ev), balance: balance(px, look) }
+    Exposure { scale: scale * 2f32.powf(look.ev), balance: balance(&patches, look) }
 }
 
-/// Centre-weighted log average, pulled down when highlights would burn.
-fn automatic(px: &[V3], w: usize, h: usize) -> f32 {
-    let mut lum: Vec<(f32, f32)> = Vec::with_capacity(px.len());
-    for (i, p) in px.iter().enumerate() {
-        let (x, y) = ((i % w) as f32 / w as f32 - 0.5, (i / w) as f32 / h as f32 - 0.5);
-        let l = p.luma();
-        if l.is_finite() {
-            lum.push((l, (-(x * x + y * y) * 5.0).exp()));
+fn patches(f: &Frame) -> Vec<Patch> {
+    let cam = &f.camera;
+    let (eye, fwd) = (cam.xf[0].o, -cam.xf[0].z);
+    let focus = cam.focus[0];
+    // Blur disc at infinity as a share of the picture's width.
+    let blur = cam.pupil() / (cam.half_width() * focus);
+    let (nx, ny) = (f.w / PATCH, f.h / PATCH);
+    let mut out = Vec::with_capacity(nx * ny);
+    for i in 0..nx * ny {
+        let (bx, by) = (i % nx, i / nx);
+        let (mut diffuse, mut glossy, mut albedo, mut sharp) = (V3::ZERO, V3::ZERO, V3::ZERO, 0.0);
+        for j in 0..PATCH * PATCH {
+            let p = (by * PATCH + j / PATCH) * f.w + bx * PATCH + j % PATCH;
+            diffuse += f.diffuse[p];
+            glossy += f.glossy[p];
+            albedo += f.albedo[p];
+            let depth = (f.pos[p] - eye).dot(fwd).max(1e-3);
+            sharp += 1.0 / (1.0 + ((1.0 - focus / depth) * blur / 0.02).powi(2));
         }
+        let light = diffuse + glossy;
+        if !light.is_finite() {
+            continue;
+        }
+        let n = (PATCH * PATCH) as f32;
+        let (x, y) = ((bx as f32 + 0.5) / nx as f32 - 0.5, (by as f32 + 0.5) / ny as f32 - 0.5);
+        let card = diffuse / albedo.max(V3::splat(1e-6));
+        let solid = (albedo.luma() / n * 25.0).min(1.0);
+        out.push(Patch {
+            light: light / n,
+            card,
+            trust: solid * diffuse.luma() / light.luma().max(1e-9),
+            subject: (-(x * x + y * y) * 5.0).exp() * (0.05 + sharp / n),
+        });
     }
-    lum.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let total: f32 = lum.iter().map(|l| l.1).sum();
-    if total <= 0.0 {
+    out
+}
+
+fn automatic(patches: &[Patch]) -> f32 {
+    let mut lum: Vec<f32> = patches.iter().map(|p| p.light.luma()).collect();
+    lum.sort_by(f32::total_cmp);
+    if lum.last().is_none_or(|l| *l <= 0.0) {
         return 1.0;
     }
-    let at = |q: f32| {
-        let mut acc = 0.0;
-        for l in &lum {
-            acc += l.1;
-            if acc >= q * total {
-                return l.0;
-            }
-        }
-        lum[lum.len() - 1].0
-    };
+    let at = |q: f32| lum[((lum.len() - 1) as f32 * q) as usize];
     // Trim both ends so that a lamp or a black corner does not decide.
-    let (lo, hi) = (at(0.05), at(0.97));
-    let floor = hi * 1e-4 + 1e-6;
-    let mean = |f: &dyn Fn(f32) -> f32| lum.iter().map(|l| f(l.0.clamp(lo, hi).max(floor)) * l.1).sum::<f32>() / total;
-    let geo = mean(&|l| l.ln()).exp();
-    let arith = mean(&|l| l);
-    // Dark pictures stay darker than mid grey: aim lower as contrast grows.
-    let key = 0.18 * (geo / arith).clamp(0.05, 1.0).powf(0.22);
-    let mid = (geo * arith).sqrt();
-    let exposure = key / mid;
-    // Keep the brightest few percent below the shoulder's end.
-    exposure.min(3.2 / hi.max(1e-9))
+    let (lo, hi) = (at(0.05).max(at(0.97) * 1e-4), at(0.97));
+    let (mut seen, mut lit, mut trust, mut all) = (0.0, 0.0, 0.0, 0.0);
+    for p in patches {
+        seen += p.subject * p.light.luma().clamp(lo, hi).ln();
+        lit += p.subject * p.trust * p.card.luma();
+        trust += p.subject * p.trust;
+        all += p.subject;
+    }
+    let seen = (seen / all).exp();
+    // Without anything to hold a card to, assume things of middling grey.
+    let card = if trust > 0.0 { lit / trust } else { seen / 0.25 };
+    let say = INCIDENT * trust / all;
+    let mut ev = -say * card.log2() - (1.0 - say) * (seen / 0.18).log2() + PUSH;
+    ev -= DIMMING * (BRIGHT / (card * std::f32::consts::PI)).log2().clamp(0.0, 12.0);
+    let over = (at(0.96) / CEILING).log2() + ev;
+    if over > 0.0 {
+        ev -= YIELD * (1.0 - (-over / YIELD).exp());
+    }
+    ev.exp2()
 }
 
-/// Partial adaptation to the light: a warm room stays warm, only less so.
-fn balance(px: &[V3], look: &Look) -> V3 {
+/// Gains that make part of the light's colour neutral.
+fn balance(patches: &[Patch], look: &Look) -> V3 {
     let neutral = if look.white > 0.0 {
-        // The colour of light that should come out neutral.
-        color::blackbody(look.white) / color::blackbody(6500.0)
+        1e6 / look.white
     } else {
         let mut sum = V3::ZERO;
-        let mut n = 0.0;
-        for p in px {
-            let l = p.luma();
-            if l > 0.0 && l.is_finite() {
-                // Every pixel votes with its hue, bright ones a little more.
-                let k = l.sqrt();
-                sum += *p / l * k;
-                n += k;
-            }
+        for p in patches {
+            // The light on the subject, or what shines back where no card
+            // could tell.
+            let (c, k) = if p.trust > 0.0 { (p.card, p.trust) } else { (p.light, 0.05) };
+            sum += c * (p.subject * k);
         }
-        if n <= 0.0 {
-            return V3::ONE;
-        }
-        (sum / n).map(|c| c.clamp(0.35, 2.2).powf(0.45))
+        let seen = if sum.luma() > 0.0 { mired(sum) } else { DAY };
+        // Beyond tungsten lamps film and eye stop following.
+        (DAY + ADAPTED * (seen - DAY)).min(265.0) - 45.0 * look.warmth
     };
-    let g = v3(1.0 / neutral.x.max(1e-3), 1.0 / neutral.y.max(1e-3), 1.0 / neutral.z.max(1e-3));
+    let g = V3::ONE / (color::blackbody(1e6 / neutral.max(40.0)) / color::blackbody(1e6 / DAY)).max(V3::splat(0.02));
     g / g.luma()
+}
+
+/// Colour temperature in mired of the black body with the same ratio of red
+/// to blue.
+fn mired(c: V3) -> f32 {
+    let want = c.x.max(1e-9) / c.z.max(1e-9);
+    let (mut lo, mut hi) = (40.0, 600.0);
+    for _ in 0..16 {
+        let m = 0.5 * (lo + hi);
+        let b = color::blackbody(1e6 / m);
+        if b.x < want * b.z {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+    0.5 * (lo + hi)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_base::v3;
+
+    /// A wall of one albedo under one light, all of it in focus.
+    fn wall(albedo: f32, white: V3) -> Frame {
+        let mut f = Frame::new(64, 36);
+        let eye = f.camera.xf[0].o;
+        let p = eye - f.camera.xf[0].z * f.camera.focus[0];
+        f.pos.fill(p);
+        f.albedo.fill(V3::splat(albedo));
+        f.diffuse.fill(white * albedo);
+        f
+    }
+
+    fn grey(f: &Frame) -> f32 {
+        let e = meter(std::slice::from_ref(f), &Look::default());
+        e.scale * (f.diffuse[0] + f.glossy[0]).luma()
+    }
 
     #[test]
-    fn metering_is_independent_of_light_level() {
-        let look = Look::default();
-        let a: Vec<V3> = (0..4096).map(|i| V3::splat(1.0 + (i % 64) as f32)).collect();
-        let b: Vec<V3> = a.iter().map(|p| *p * 1000.0).collect();
-        let (x, y) = (meter(&a, 64, 64, &look).scale, meter(&b, 64, 64, &look).scale);
-        assert!((x / y / 1000.0 - 1.0).abs() < 1e-3);
+    fn a_white_wall_prints_white_and_a_black_one_black() {
+        let day = V3::splat(3000.0);
+        let (white, mid, black) = (grey(&wall(0.8, day)), grey(&wall(0.2, day)), grey(&wall(0.03, day)));
+        assert!(white > 0.5 && white < 1.2, "{white}");
+        assert!(mid > 0.18 && mid < 0.3, "{mid}");
+        assert!(black < 0.1 && black > 0.03, "{black}");
+    }
+
+    #[test]
+    fn dim_scenes_stay_dim() {
+        let level = |lux: f32| grey(&wall(0.2, V3::splat(lux / std::f32::consts::PI)));
+        assert!((level(2000.0) / level(100_000.0) - 1.0).abs() < 1e-3);
+        assert!((level(10.0) / level(2000.0)).log2() < -0.8);
+        assert!((level(0.1) / level(2000.0)).log2() < -1.7);
+    }
+
+    #[test]
+    fn a_lamp_in_frame_does_not_close_the_iris() {
+        let mut f = wall(0.3, V3::splat(100.0));
+        let before = grey(&f);
+        for y in 0..5 {
+            for x in 40..45 {
+                f.diffuse[y * 64 + x] = V3::ZERO;
+                f.albedo[y * 64 + x] = V3::ZERO;
+                f.glossy[y * 64 + x] = V3::splat(1e6);
+            }
+        }
+        let e = meter(std::slice::from_ref(&f), &Look::default());
+        let after = e.scale * f.diffuse[64 * 20].luma();
+        assert!((after / before).log2().abs() < 0.2, "{before} -> {after}");
+    }
+
+    #[test]
+    fn candle_light_stays_golden_and_daylight_neutral() {
+        let print = |kelvin: f32| {
+            let f = wall(0.5, color::blackbody(kelvin) * 100.0);
+            let e = meter(std::slice::from_ref(&f), &Look::default());
+            let c = f.diffuse[0] * e.balance;
+            c.x / c.z
+        };
+        let (candle, bulb, day) = (print(1900.0), print(2900.0), print(5600.0));
+        assert!((0.95..1.15).contains(&day), "{day}");
+        assert!(bulb > 1.5 && bulb < 2.6, "{bulb}");
+        assert!(candle > 1.5 * bulb, "{candle}");
     }
 
     #[test]
     fn compensation_is_in_stops() {
-        let px = vec![V3::splat(50.0); 256];
-        let a = meter(&px, 16, 16, &Look::default());
-        let b = meter(&px, 16, 16, &Look { ev: 1.0, ..Look::default() });
+        let f = [wall(0.4, v3(60.0, 50.0, 40.0))];
+        let a = meter(&f, &Look::default());
+        let b = meter(&f, &Look { ev: 1.0, ..Look::default() });
         assert!((b.scale / a.scale - 2.0).abs() < 1e-4);
     }
 }

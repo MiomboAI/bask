@@ -1,6 +1,8 @@
 //! Integer hashing: random numbers that depend only on their key, so results
 //! never depend on thread order.
 
+use crate::simd::Ix8;
+
 /// Finaliser with full avalanche (Wellons' `prospector` constants).
 #[inline(always)]
 pub fn mix32(mut x: u32) -> u32 {
@@ -9,6 +11,16 @@ pub fn mix32(mut x: u32) -> u32 {
     x ^= x >> 15;
     x = x.wrapping_mul(0xd35a_2d97);
     x ^ (x >> 15)
+}
+
+/// `mix32` on eight lanes.
+#[inline(always)]
+pub fn mix8(mut x: Ix8) -> Ix8 {
+    x ^= x.shr::<16>();
+    x *= Ix8::splat(0x21f0_aaad);
+    x ^= x.shr::<15>();
+    x *= Ix8::splat(0xd35a_2d97u32 as i32);
+    x ^ x.shr::<15>()
 }
 
 #[inline(always)]

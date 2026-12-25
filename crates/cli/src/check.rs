@@ -31,7 +31,8 @@ pub fn check(args: &Args) -> Result<(), String> {
 
 pub fn words() -> Result<(), String> {
     let film = Film::compile("").map_err(|e| report("std", e))?;
-    let [objects, materials, treatments] = film.vocabulary();
-    println!("objects: {}\nmaterials: {}\ntreatments: {}", objects.join(" "), materials.join(" "), treatments.join(" "));
+    for (kind, names) in ["objects", "materials", "treatments", "looks"].iter().zip(film.vocabulary()) {
+        println!("{kind}: {}", names.join(" "));
+    }
     Ok(())
 }

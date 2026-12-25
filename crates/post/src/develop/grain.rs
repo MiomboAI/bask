@@ -1,0 +1,134 @@
+//! Film grain.
+//!
+//! Development leaves clumps of dye a few micrometres across, in each layer
+//! on its own. Seen at video size that is noise with a correlation of about
+//! one pixel. It is a property of the emulsion, so its size follows the film
+//! format and not the pixel grid: a small preview shows less of it.
+//!
+//! The noise is added to the exposure, in stops, before the print. The print
+//! curve then hides it in the whites and in the deepest blacks by itself.
+
+use em_base::{hash, Fx8, Ix8, V3x8, LANES};
+use em_scene::{Camera, Look};
+
+/// Fluctuation in stops that an `amount` of 1 gives a pixel of 1 um, before
+/// the blur (Selwyn: it falls with the side of the pixel). An amount of 0.35
+/// then matches a 200-speed negative.
+const STRENGTH: f32 = 3.1;
+/// Blur of the emulsion, um, and of the pixel grid itself, pixels.
+const CLUMP: f32 = 6.0;
+const SCAN: f32 = 0.42;
+/// Reach of the blur in pixels.
+const REACH: usize = 2;
+/// Share of the noise common to all layers; the rest is colour.
+const SHARED: f32 = 0.8;
+
+pub struct Grain {
+    seed: u32,
+    kernel: [f32; REACH + 1],
+    strength: f32,
+}
+
+impl Grain {
+    pub fn new(cam: &Camera, look: &Look, w: usize, frame: u32) -> Grain {
+        let pixel = cam.sensor * 1000.0 / w as f32;
+        let sigma = SCAN.hypot(CLUMP / pixel);
+        let bell: [f32; REACH + 1] = std::array::from_fn(|i| (-0.5 * (i as f32 / sigma).powi(2)).exp());
+        let sum = bell[0] + 2.0 * bell[1..].iter().sum::<f32>();
+        Grain {
+            seed: hash::combine(frame, 0x6772_6169),
+            kernel: bell.map(|b| b / sum),
+            strength: look.grain * STRENGTH / pixel,
+        }
+    }
+
+    /// Noise for `rows` lines from `y0`, in stops at mid grey, eight pixels to
+    /// an entry. Depends only on the pixel, not on how the picture is cut.
+    pub fn block(&self, y0: usize, rows: usize, groups: usize) -> Vec<V3x8> {
+        if self.strength <= 0.0 {
+            return vec![V3x8::zero(); rows * groups];
+        }
+        let all: [Vec<Fx8>; 4] = std::array::from_fn(|c| self.layer(c as u32, y0, rows, groups));
+        let own = (1.0 - SHARED * SHARED).sqrt();
+        (0..rows * groups)
+            .map(|i| {
+                let mix = |c: usize, k: f32| (all[0][i] * SHARED + all[c][i] * (own * k)) * self.strength;
+                // The blue layer has the coarsest grain.
+                V3x8::new(mix(1, 1.0), mix(2, 1.0), mix(3, 1.6))
+            })
+            .collect()
+    }
+
+    /// Blurred unit noise of one layer.
+    fn layer(&self, c: u32, y0: usize, rows: usize, groups: usize) -> Vec<Fx8> {
+        let lines = rows + 2 * REACH;
+        let mut wide = vec![Fx8::zero(); lines * groups];
+        let mut raw = vec![0.0f32; (groups + 2) * LANES];
+        let steps = Ix8::from_array(std::array::from_fn(|l| l as i32));
+        for (j, line) in wide.chunks_exact_mut(groups).enumerate() {
+            let key = hash::combine(hash::combine(self.seed, c), (y0 + j) as u32) as i32;
+            for (g, out) in raw.chunks_exact_mut(LANES).enumerate() {
+                let x = steps + Ix8::splat((g * LANES) as i32);
+                let h = hash::mix8((x * Ix8::splat(0x9e37_79b9u32 as i32)) ^ Ix8::splat(key));
+                // Two 16-bit uniforms make a triangle; the blur does the rest.
+                let sum = (h.shr::<16>() + (h & Ix8::splat(0xffff))).to_float();
+                ((sum * (1.0 / 65_535.0) - 1.0) * 6f32.sqrt()).store(out);
+            }
+            for (g, out) in line.iter_mut().enumerate() {
+                let at = |d: isize| Fx8::load(&raw[((g + 1) * LANES).wrapping_add_signed(d)..]);
+                *out = self.blur(at);
+            }
+        }
+        (0..rows * groups)
+            .map(|i| self.blur(|d| wide[(i + REACH * groups).wrapping_add_signed(d * groups as isize)]))
+            .collect()
+    }
+
+    #[inline(always)]
+    fn blur(&self, at: impl Fn(isize) -> Fx8) -> Fx8 {
+        let mut s = at(0) * self.kernel[0];
+        for d in 1..=REACH as isize {
+            s += (at(d) + at(-d)) * self.kernel[d as usize];
+        }
+        s
+    }
+
+    /// How much stronger the grain is at an exposure than at mid grey: near
+    /// the toe a few large grains carry the image.
+    #[inline(always)]
+    pub fn at(stops: Fx8) -> Fx8 {
+        (stops + 1.5).smoothstep(Fx8::zero(), Fx8::splat(-3.5)) * 0.8 + 1.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grain(w: usize) -> Grain {
+        Grain::new(&Camera::default(), &Look { grain: 1.0, ..Look::default() }, w, 7)
+    }
+
+    #[test]
+    fn blocks_join_seamlessly() {
+        let g = grain(1920);
+        let (a, b) = (g.block(10, 6, 3), g.block(13, 3, 3));
+        for i in 0..9 {
+            assert_eq!(a[9 + i].y.to_array(), b[i].y.to_array());
+        }
+    }
+
+    /// Finer sampling shows more grain, by less than Selwyn's law because
+    /// single clumps begin to be resolved.
+    #[test]
+    fn strength_follows_the_format() {
+        let rms = |w: usize| {
+            let v = grain(w).block(0, 64, 64);
+            let s: f32 = v.iter().map(|n| (n.y * n.y).sum()).sum();
+            (s / (64.0 * 64.0 * 8.0)).sqrt()
+        };
+        let (small, full, fine) = (rms(960), rms(1920), rms(3840));
+        assert!((0.09..0.11).contains(&full), "{full}");
+        assert!(full / small > 1.4 && fine / full > 1.1 && fine / full < 1.9, "{small} {full} {fine}");
+    }
+}

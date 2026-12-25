@@ -1,0 +1,98 @@
+//! From light on the film to a finished picture.
+//!
+//! `glare` is what lens and film base do to the light, `grain` the texture
+//! of the emulsion, `print` its response.
+
+mod glare;
+mod grain;
+mod print;
+
+pub use print::tone;
+
+use crate::expose::Exposure;
+use em_base::{hash, par, Fx8, Ix8, V3x8, LANES, V3};
+use em_scene::{Camera, Look};
+use grain::Grain;
+use print::Print;
+
+/// Lines developed in one go.
+const ROWS: usize = 8;
+
+/// The picture as sRGB code values in [0, 1]. `frame` renews the grain.
+pub fn develop(light: &[V3], w: usize, h: usize, e: &Exposure, cam: &Camera, look: &Look, frame: u32) -> Vec<V3> {
+    let gain = e.balance * e.scale;
+    let mut px: Vec<V3> = light.iter().map(|p| *p * gain).collect();
+    glare::spread(&mut px, w, h, cam, look);
+    let (grain, print) = (Grain::new(cam, look, w, frame), Print::new(look));
+    // Natural fall-off: cos^4 of the angle to the axis.
+    let tilt = cam.half_width().powi(2) * look.vignette;
+    let columns = Fx8::from_array(std::array::from_fn(|l| l as f32 + 0.5));
+    let groups = w.div_ceil(LANES);
+    par::chunks_mut(&mut px, w * ROWS, |part, lines| {
+        let y0 = part * ROWS;
+        let noise = grain.block(y0, lines.len() / w, groups);
+        for (j, row) in lines.chunks_exact_mut(w).enumerate() {
+            let v = ((y0 + j) as f32 + 0.5 - h as f32 * 0.5) * 2.0 / w as f32;
+            for (g, out) in row.chunks_mut(LANES).enumerate() {
+                let u = (columns + (g * LANES) as f32) * (2.0 / w as f32) - 1.0;
+                let slope = (u * u + v * v) * tilt + 1.0;
+                let c = V3x8::from_lanes(|l| out[l.min(out.len() - 1)]) / (slope * slope);
+                let stops = print.expose(c);
+                let n = noise[j * groups + g];
+                let n = V3x8::new(n.x * Grain::at(stops.x), n.y * Grain::at(stops.y), n.z * Grain::at(stops.z));
+                let c = print.show(stops + n).to_lanes();
+                out.iter_mut().zip(c).for_each(|(o, c)| *o = c);
+            }
+        }
+    });
+    px
+}
+
+/// Code values to bytes. A code of noise, renewed every frame, takes the
+/// place of the steps that smooth gradients would show.
+pub fn to_bytes(px: &[V3], frame: u32) -> Vec<u8> {
+    let mut out = vec![0u8; px.len() * 3];
+    const N: usize = 1 << 14;
+    par::chunks_mut(&mut out, N * 3, |part, bytes| {
+        let steps = Ix8::from_array(std::array::from_fn(|l| l as i32));
+        for (g, out) in bytes.chunks_mut(LANES * 3).enumerate() {
+            let first = part * N + g * LANES;
+            let key = Ix8::splat(hash::combine(frame, 0x6469_7468) as i32);
+            let h = hash::mix8((steps + Ix8::splat(first as i32)) ^ key);
+            // One draw for all channels: noise in brightness, not in colour.
+            let noise = (h.shr::<16>() + (h & Ix8::splat(0xffff))).to_float() * (1.0 / 65_536.0);
+            let c = V3x8::from_lanes(|l| px[(first + l).min(px.len() - 1)]) * 255.0 + V3x8::gray(noise - 0.5);
+            let code = |v: Fx8| v.clamp(0.0, 255.0).to_int().to_array();
+            let c = [code(c.x), code(c.y), code(c.z)];
+            out.iter_mut().enumerate().for_each(|(i, o)| *o = c[i % 3][i / 3] as u8);
+        }
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::v3;
+
+    #[test]
+    fn dither_keeps_the_mean() {
+        let px = vec![v3(0.1003, 0.5, 0.9); 80_000];
+        let b = to_bytes(&px, 3);
+        for (k, want) in [0.1003, 0.5, 0.9].into_iter().enumerate() {
+            let mean = b.iter().skip(k).step_by(3).map(|b| *b as f64).sum::<f64>() / 80_000.0;
+            assert!((mean - want * 255.0).abs() < 0.02, "{mean} for {}", want * 255.0);
+        }
+    }
+
+    #[test]
+    fn corners_darken_with_wide_lenses() {
+        let (w, h) = (64, 36);
+        let look = Look { grain: 0.0, vignette: 1.0, bloom: 0.0, halation: 0.0, ..Look::default() };
+        let light = vec![V3::splat(0.18); w * h];
+        let e = Exposure { scale: 1.0, balance: V3::ONE };
+        let corner = |focal: f32| develop(&light, w, h, &e, &Camera { focal, ..Camera::default() }, &look, 0)[0].y;
+        let (wide, long) = (corner(24.0), corner(200.0));
+        assert!(wide < long - 0.1 && (long - tone(V3::splat(0.18), &look).y).abs() < 0.01, "{wide} {long}");
+    }
+}

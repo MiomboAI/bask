@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn every_material_and_treatment_compiles() {
         let film = Film::compile("").unwrap();
-        let [_, mats, mods] = film.vocabulary();
+        let [_, mats, mods, _] = film.vocabulary();
         let all: String = mats.iter().map(|m| format!("ball 1 {m}\n")).collect();
         assert_eq!(scene(&all).items.len(), mats.len());
         let all: String = mods.iter().map(|m| format!("ball 1 steel {m} .7\nball 1 glass {m}\nball 1 linen {m} .2\n")).collect();

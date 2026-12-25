@@ -3,6 +3,7 @@
 //! Each lane is one path: a pixel seed plus a sample index. Every call names
 //! the *dimension pair* it wants, so stages can run in any order.
 
+use crate::hash;
 use crate::simd::{Fx8, Ix8, Mx8};
 
 #[derive(Copy, Clone)]
@@ -13,12 +14,7 @@ pub struct Sampler8 {
 
 #[inline(always)]
 fn combine(a: Ix8, b: u32) -> Ix8 {
-    let mut x = a ^ Ix8::splat(b.wrapping_mul(0x9e37_79b9).wrapping_add(0x7f4a_7c15) as i32);
-    x ^= x.shr::<16>();
-    x *= Ix8::splat(0x21f0_aaad);
-    x ^= x.shr::<15>();
-    x *= Ix8::splat(0xd35a_2d97u32 as i32);
-    x ^ x.shr::<15>()
+    hash::mix8(a ^ Ix8::splat(b.wrapping_mul(0x9e37_79b9).wrapping_add(0x7f4a_7c15) as i32))
 }
 
 /// Laine-Karras permutation: an Owen scramble acting on bit-reversed input.

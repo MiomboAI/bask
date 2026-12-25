@@ -36,8 +36,9 @@ colour; a number is stops), `light window left`.
 `around 40`; moves `push pull orbit truck rise sink pan tip zoom [amount]`;
 `focus X`, `rack A B 1..2.5`, `shift .2,0`, `handheld`, `still`, `follow`;
 or exact `from x,y,z to x,y,z`.
-**Look** `moody bright soft punchy faded warm cool mono clean`, `ev -.5`,
-`contrast grain bloom vignette` with a value.
+**Look** stocks `kodak fuji cinestill noir vintage documentary`, leanings
+`moody bright soft punchy faded warm cool mono clean`, `ev -.5`, and `contrast
+saturation grain bloom halation vignette` with a value (1 is plenty).
 **Sound** `sound rain 40%`, `sound clink glass 1.2s 3s`, `sound pour 1..3s`:
 `rain sea wind fire stream birds crickets room cafe city clock steps pour
 thunder drip splash clink page cloth bell`; a number is dB, plus `soft loud near

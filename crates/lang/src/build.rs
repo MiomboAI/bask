@@ -31,6 +31,7 @@ pub struct Library {
     pub defs: HashMap<String, Rc<Def>>,
     pub mats: HashMap<String, Rc<Def>>,
     pub mods: HashMap<String, Rc<Def>>,
+    pub looks: HashMap<String, Rc<Def>>,
 }
 
 /// Results that outlive a frame, keyed by what produced them.
