@@ -236,7 +236,7 @@ mat drupe color=rgb(.31,.006,.016)
   radius = (.16,.03,.035)
 
 def raspberry_up kinds=4 : drupe
-  lathe .35,.75 .75,.4 .98,.75 .92,1.45 .6,2 0,2.25 0,1.6 .3,1.3 .35,.75 smooth
+  lathe .35,.75 .75,.4 .98,.75 .92,1.45 .6,2 0,2.25 0,1.6 .3,1.3 .35,.75 smooth at 0,-.18,0
     cover 88 spiral where step(.43,p.y)
       ball .21..0.25 seg 20 at 0,-.2,0
       tube 0,.2,0 .02..0.07,.27,0 .06..0.18,.26...38,.03 radius .004 seg 5 color rgb(.42,.20,.08)
