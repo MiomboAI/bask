@@ -4,7 +4,7 @@
 use crate::args::Cursor;
 use crate::ast::{Cmd, Def, Expr, Span, StmtKind};
 use crate::build::Builder;
-use crate::error::{err, nearest, Result};
+use crate::error::{err, unknown, Result};
 use em_base::{v3, V3};
 use em_scene::Look;
 
@@ -101,10 +101,7 @@ impl Builder<'_> {
                 }
             } else {
                 let all = [NUMBERS, COLORS, WORDS].concat();
-                return err(a.span, match nearest(w, all.into_iter().chain(self.lib.looks.keys().map(|s| s.as_str()))) {
-                    Some(n) => format!("look does not know '{w}' (did you mean {n}?)"),
-                    None => format!("look does not know '{w}'"),
-                });
+                return err(a.span, unknown("look", w, self.lib.looks.keys().map(|s| s.as_str()), all.into_iter()));
             }
         }
         Ok(())

@@ -3,7 +3,7 @@
 use crate::args::Cursor;
 use crate::ast::{Arg, Cmd, Def, Expr, Role, Span, Unit};
 use crate::build::{Builder, Names};
-use crate::error::{err, nearest, Result};
+use crate::error::{err, unknown, Result};
 use crate::eval::named_color;
 use crate::group::{Group, Solid};
 use crate::lamps::white;
@@ -173,12 +173,8 @@ impl Builder<'_> {
                 _ if self.lib.fixtures.contains_key(w) => o.fixture = self.lib.fixtures[w].clone(),
                 _ if self.lib.defs.contains_key(w) => o.fixture = self.lib.defs[w].clone(),
                 _ => {
-                    let all = FROM.iter().map(|f| f.0);
-                    let all = all.chain(["at", "up", "around", "on", "low", "high", "top", "soft", "hard", "warm", "cool", "near", "far"]);
-                    return err(a.span, match nearest(w, all.chain(self.lib.fixtures.keys().map(|s| s.as_str()))) {
-                        Some(n) => format!("light does not know '{w}' (did you mean {n}?)"),
-                        None => format!("light does not know '{w}'"),
-                    });
+                    let own = FROM.iter().map(|f| f.0).chain(["at", "up", "around", "on", "low", "high", "top", "soft", "hard", "warm", "cool", "near", "far"]);
+                    return err(a.span, unknown("light", w, own, self.lib.fixtures.keys().map(|s| s.as_str())));
                 }
             }
         }

@@ -3,7 +3,7 @@
 
 use crate::ast::{Arg, Expr, Span};
 use crate::build::{Builder, Names};
-use crate::error::{err, nearest, Result};
+use crate::error::{err, unknown, Result};
 use crate::material::{is_property, MatRef};
 use crate::place::{Place, RELATIONS};
 use crate::value::Val;
@@ -223,13 +223,10 @@ impl Builder<'_> {
                 g.edits.sets.push((w.clone(), v));
                 continue;
             }
-            let known = want.iter().map(|p| p.0.as_str()).chain(["at", "turn", "tilt", "scale", "tall", "wide", "size", "with", "loose", "push", "bounce"]);
+            let known = ["at", "turn", "tilt", "scale", "tall", "wide", "size", "with", "loose", "push", "bounce"].into_iter();
             let known = known.chain(RELATIONS.iter().copied()).chain(self.lib.mats.keys().map(|s| s.as_str()));
             let known = known.chain(self.lib.mods.keys().map(|s| s.as_str())).chain(crate::eval::COLORS.iter().map(|c| c.0));
-            return err(at, match nearest(w, known) {
-                Some(n) => format!("{head} does not know '{w}' (did you mean {n}?)"),
-                None => format!("{head} does not know '{w}'"),
-            });
+            return err(at, unknown(head, w, want.iter().map(|p| p.0.as_str()), known));
         }
         Ok(g)
     }

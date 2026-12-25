@@ -4,7 +4,7 @@
 use crate::args::Cursor;
 use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::{Builder, Named, Names};
-use crate::error::{err, nearest, Result};
+use crate::error::{err, unknown, Result};
 use crate::motion::{travel, unrest};
 use crate::value::{Val, S};
 use em_base::{hash, v3, Aabb, Xf, V3};
@@ -235,10 +235,7 @@ impl Builder<'_> {
             _ => {
                 let all = [FRAMING, HEIGHT, SIDE, MOVES].concat();
                 let all = all.iter().map(|e| e.0).chain(OTHER.iter().copied());
-                return err(at, match nearest(w, all.chain(names.keys().map(|s| s.as_str()))) {
-                    Some(n) => format!("camera does not know '{w}' (did you mean {n}?)"),
-                    None => format!("camera does not know '{w}'"),
-                });
+                return err(at, unknown("camera", w, all, names.keys().map(|s| s.as_str())));
             }
         }
         Ok(())

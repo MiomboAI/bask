@@ -4,7 +4,7 @@
 use crate::args::Cursor;
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::Builder;
-use crate::error::{err, nearest, Result};
+use crate::error::{err, unknown, Result};
 use crate::vista::Wind;
 use em_base::V3;
 use em_scene::sound::{Chord, Cue, Music, Voice, MOODS, PLAYERS, STUFF, VOICES};
@@ -125,10 +125,7 @@ impl Builder<'_> {
                         Some(_) => vec![],
                         None => VOICES.iter().map(|v| v.0).collect(),
                     };
-                    return err(a.span, match nearest(w, own.into_iter().chain(COMMON.iter().copied())) {
-                        Some(n) => format!("{} does not know '{w}' (did you mean {n}?)", c.head),
-                        None => format!("{} does not know '{w}'", c.head),
-                    });
+                    return err(a.span, unknown(&c.head, w, own, COMMON.iter().copied()));
                 }
             }
         }

@@ -4,7 +4,7 @@
 use crate::args::Cursor;
 use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::Builder;
-use crate::error::{err, nearest, Result};
+use crate::error::{err, unknown, Result};
 use em_base::{v3, V3};
 use em_scene::Title;
 use em_type::{Face, CAPS};
@@ -188,10 +188,7 @@ impl Builder<'_> {
                     Ok(v) => v,
                     Err(e) if word.is_empty() => return Err(e),
                     Err(_) => {
-                        return err(a.span, match nearest(word, known.chain(OTHER.iter().copied())) {
-                            Some(n) => format!("title does not know '{word}' (did you mean {n}?)"),
-                            None => format!("title does not know '{word}'; its text goes in quotes"),
-                        })
+                        return err(a.span, unknown("title", word, known.chain(OTHER.iter().copied()).chain(["\"text\""]), std::iter::empty()))
                     }
                 };
                 match (v.unit(), v.num(), v.v3()) {

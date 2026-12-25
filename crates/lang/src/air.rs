@@ -4,7 +4,7 @@
 use crate::args::Cursor;
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::Builder;
-use crate::error::{err, nearest, Result};
+use crate::error::{err, unknown, Result};
 use crate::stage::{direction, Bearing, FROM};
 use crate::vista::Wind;
 use em_base::V3;
@@ -87,11 +87,12 @@ impl Builder<'_> {
                 } else if word == "night" {
                     sky.moon = true;
                 } else {
-                    let all = HEIGHTS.iter().map(|h| h.0).chain(CLOUDS.iter().map(|k| k.0)).chain(FOG.iter().map(|f| f.0));
-                    return err(a.span, match nearest(word, all.chain(["hazy", "night", "up", "around"]).chain(FROM.iter().map(|f| f.0))) {
-                        Some(n) => format!("{head} does not know '{word}' (did you mean {n}?)"),
-                        None => format!("{head} does not know '{word}'"),
-                    });
+                    let own: Vec<&str> = match head {
+                        "sky" => CLOUDS.iter().map(|k| k.0).chain(["hazy", "night"]).collect(),
+                        "haze" => FOG.iter().map(|f| f.0).chain(["low"]).collect(),
+                        _ => HEIGHTS.iter().map(|h| h.0).chain(["up", "around"]).chain(FROM.iter().map(|f| f.0)).collect(),
+                    };
+                    return err(a.span, unknown(head, word, own, std::iter::empty()));
                 }
             }
             match head {

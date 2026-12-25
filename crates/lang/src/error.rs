@@ -27,6 +27,21 @@ pub fn nearest<'a>(word: &str, among: impl Iterator<Item = &'a str>) -> Option<&
     among.map(|c| (distance(word, c), c)).filter(|(d, _)| *d <= limit).min().map(|(_, c)| c)
 }
 
+/// So many words are read at a glance.
+const FEW: usize = 28;
+
+/// The answer to a word that `head` does not know: the one it was meant to
+/// be, or else the words that are its `own`. It takes those of `more` too,
+/// but they are too many to tell.
+pub fn unknown<'a>(head: &str, word: &str, own: impl IntoIterator<Item = &'a str>, more: impl Iterator<Item = &'a str>) -> String {
+    let own: Vec<&str> = own.into_iter().collect();
+    match nearest(word, own.iter().copied().chain(more)) {
+        Some(n) => format!("{head} does not know '{word}' (did you mean {n}?)"),
+        None if (1..=FEW).contains(&own.len()) => format!("{head} does not know '{word}'; it takes {}", own.join(" ")),
+        None => format!("{head} does not know '{word}'"),
+    }
+}
+
 /// Edit distance counting a swap of neighbours as one step.
 fn distance(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());

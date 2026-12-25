@@ -15,6 +15,12 @@ fn all_mistakes_are_told_at_once_and_only_once() {
 }
 
 #[test]
+fn a_word_far_from_all_others_is_answered_with_those_that_fit() {
+    let e = told("sky wispy\nmug\nshot 2s close on mug");
+    assert!(e.len() == 1 && e[0].1.contains("it takes clear partly"), "{e:?}");
+}
+
+#[test]
 fn a_right_film_has_nothing_to_tell() {
     assert!(told("table\n  mug\nlight left\nshot 2s close on mug").is_empty());
 }
