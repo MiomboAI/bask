@@ -11,7 +11,7 @@ use crate::error::{err, nearest, Result};
 use crate::eval::{Coarse, Held, Voice};
 use crate::value::{Val, S};
 use em_base::{hash, v3, V3};
-use em_field::{Graph, Program, Un, N};
+use em_field::{Graph, Input, Program, Un, N};
 use em_scene::sound::Stock;
 use em_scene::{Material, Medium, Slot};
 use std::collections::HashMap;
@@ -53,6 +53,12 @@ pub fn is_property(n: &str) -> bool {
 
 /// Heights in cm.
 const RELIEF: [&str; 2] = ["bump", "displace"];
+
+/// What a displacement cannot know: the surface is moved once, before there
+/// are copies of it, turned one way or another, a time or a view; and it is
+/// the move that bends it.
+const TOO_EARLY: [(Input, &str); 5] =
+    [(Input::Id, "id"), (Input::Up, "up"), (Input::Time, "t"), (Input::Facing, "facing"), (Input::Curve, "curve")];
 
 /// Longest line of ancestors a material may have.
 const MAX_DEPTH: u32 = 16;
@@ -377,9 +383,13 @@ impl Builder<'_> {
         let displace = match get(self, "displace") {
             Some(Val::Num(h, _)) => {
                 let n = self.as_node(h);
-                let g = self.env.graph.as_ref().unwrap();
+                let program = self.env.graph.as_ref().unwrap().compile(&[n]);
+                if let Some((_, w)) = TOO_EARLY.iter().find(|(i, _)| program.reads(*i)) {
+                    return err(at, format!("{name}: displace cannot depend on {w}, only on p, uv and n: it makes one shape for all copies and times"));
+                }
                 // Moving everything by the same amount shows nothing.
-                g.constant(n).is_none().then(|| Arc::new(g.compile(&[n])))
+                let g = self.env.graph.as_ref().unwrap();
+                g.constant(n).is_none().then(|| Arc::new(program))
             }
             _ => None,
         };
@@ -612,6 +622,19 @@ mod tests {
             for (a, b) in plain.iter().flatten().zip(at(i, k).iter().flatten()) {
                 assert!((a - b).abs() < 2e-3, "{k} times: {a} became {b}");
             }
+        }
+    }
+
+    #[test]
+    fn displacement_only_reads_what_it_can_know() {
+        let compile = |by: &str| {
+            let src = format!("mat m\n  displace = .1*fbm(p+{by})\nball 1 m\nvoid");
+            Film::compile(&src).unwrap().stage(0, Cache::default()).and_then(|mut s| s.scene(0)).map(|_| ())
+        };
+        assert!(compile("n").is_ok());
+        for by in ["id", "up", "t", "curve", "facing"] {
+            let e = compile(by).expect_err(by);
+            assert!(format!("{e:?}").contains(&format!("depend on {by}")), "{e:?}");
         }
     }
 

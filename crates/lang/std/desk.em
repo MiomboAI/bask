@@ -175,7 +175,7 @@ mat carton w=30 d=22 : card
   coat = .5*tape
   coatrough = .15
   bump = bump+.004*flute*(1-tape)+.012*tape
-  displace = .15*fbm(p*.09+id*30,2)
+  displace = .15*fbm(p*.09,2)
 
 def parcel w=30 h=20 d=22 : carton
   box w,h,d round .25 w w d d

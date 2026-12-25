@@ -125,7 +125,7 @@ pub fn at_point(i: Input, p: em_base::V3, time: f32) -> f32 {
         Input::Y | Input::Wy => p.y,
         Input::Z | Input::Wz => p.z,
         Input::Time => time,
-        Input::Ny | Input::Facing => 1.0,
+        Input::Ny | Input::Up | Input::Facing => 1.0,
         _ => 0.0,
     }
 }
