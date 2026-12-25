@@ -83,6 +83,13 @@ its windows stay area lights and its geometry still blocks the sun. Clear
 bodies nest by `rank`. `Frame` carries diffuse and glossy
 light separately, with variance and features, for the filter in `em-post`.
 
+Half of the samples go evenly to all pixels; `plan` spreads the rest by how
+much the first ones disagreed and how much work they were, so `Settings::spp`
+is an average. Lobes that a path meets after a wide one are widened a little,
+less the more samples there are: lamps seen by way of glossy things are then
+found by asking them instead of by accident. `Settings::exact` leaves both
+out, for references.
+
 `camera` aims rays through `lens`: a pupil cut by iris and barrel, spherical
 aberration, field curvature. Small lamps far out of focus are not left to
 chance: `bokeh` works out through which patch of the pupil each pixel sees

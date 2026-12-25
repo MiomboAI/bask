@@ -7,7 +7,7 @@ use em_scene::Camera;
 pub struct Settings {
     pub w: usize,
     pub h: usize,
-    /// Paths per pixel.
+    /// Paths per pixel on average; noisy places get more of them.
     pub spp: u32,
     /// Longest path, counted in surface interactions.
     pub bounces: u32,
@@ -40,7 +40,8 @@ pub enum Part {
 }
 pub const PARTS: usize = 3;
 
-/// Light of one kind.
+/// Light of one kind. Pixels differ in their number of samples, which shows
+/// in the variance.
 #[derive(Clone, Default)]
 pub struct Light {
     /// The mean radiance, estimated twice from separate halves of the samples.
@@ -91,7 +92,6 @@ impl Guides {
 pub struct Frame {
     pub w: usize,
     pub h: usize,
-    pub spp: u32,
     /// Indexed by `Part`.
     pub light: [Light; PARTS],
     pub guides: Guides,
@@ -108,12 +108,11 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn new(w: usize, h: usize, spp: u32) -> Frame {
+    pub fn new(w: usize, h: usize) -> Frame {
         let n = w * h;
         Frame {
             w,
             h,
-            spp,
             light: std::array::from_fn(|_| Light::new(n)),
             guides: Guides::new(n),
             item: vec![u32::MAX; n],

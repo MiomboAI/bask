@@ -179,7 +179,7 @@ mod tests {
 
     /// A wall of one albedo under one light, all of it in focus.
     fn wall(albedo: f32, white: V3) -> Frame {
-        let mut f = Frame::new(64, 36, 2);
+        let mut f = Frame::new(64, 36);
         let eye = f.camera.xf[0].o;
         let p = eye - f.camera.xf[0].z * f.camera.focus[0];
         f.pos.fill(p);

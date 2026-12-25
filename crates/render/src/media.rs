@@ -158,7 +158,7 @@ pub struct Exit {
 /// Random walk below the surface of `item`, starting at `p` with outward
 /// normal `n`. `color` is the overall diffuse albedo the body should show and
 /// `radius` its mean free path (Chiang et al. 2016 inversion).
-pub fn walk(r: &Prepared, item: u32, s: f32, p: V3, n: V3, color: V3, radius: V3, rng: &mut Rng) -> Option<Exit> {
+pub fn walk(r: &Prepared, item: u32, s: f32, p: V3, n: V3, color: V3, radius: V3, rng: &mut Rng) -> (Option<Exit>, u32) {
     let albedo = color.map(|a| {
         let a = a.clamp(0.0, 0.999);
         1.0 - (-5.094_06 * a + 2.611_88 * a * a - 4.318_05 * a * a * a).exp()
@@ -171,7 +171,7 @@ pub fn walk(r: &Prepared, item: u32, s: f32, p: V3, n: V3, color: V3, radius: V3
     let mut beta = V3::ONE;
     let mut d = cosine_about(-n, rng);
     let mut o = p - n * offset(p);
-    for step in 0..256 {
+    for step in 0..256u32 {
         // Choose a wavelength band in proportion to what it still carries.
         let w = beta / (beta.x + beta.y + beta.z).max(1e-12);
         let u = rng.f();
@@ -186,7 +186,7 @@ pub fn walk(r: &Prepared, item: u32, s: f32, p: V3, n: V3, color: V3, radius: V3
             let inv = it.inv_at(s);
             let ng = inv.normal_by_inverse(it.shape.mesh.face_normal(hit.tri as usize, s)).norm();
             let ng = if ng.dot(d) < 0.0 { -ng } else { ng };
-            return Some(Exit { p: o + d * t, n: ng, weight: beta });
+            return (Some(Exit { p: o + d * t, n: ng, weight: beta }), step + 1);
         }
         beta = beta * ext * albedo * tr / w.dot(ext * tr).max(1e-12);
         o += d * t;
@@ -194,12 +194,12 @@ pub fn walk(r: &Prepared, item: u32, s: f32, p: V3, n: V3, color: V3, radius: V3
         if step > 4 {
             let q = beta.max_comp().min(1.0);
             if rng.f() >= q {
-                return None;
+                return (None, step + 1);
             }
             beta = beta / q;
         }
     }
-    None
+    (None, 256)
 }
 
 fn sphere(rng: &mut Rng) -> V3 {

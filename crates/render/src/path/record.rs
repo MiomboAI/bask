@@ -5,27 +5,41 @@ use crate::frame::{Frame, PARTS};
 use em_base::V3;
 
 /// Running sums over the samples of a tile.
-pub(super) struct Record {
+pub struct Record {
     /// Sums where the finished frame holds means, second moments where it
     /// holds variances.
     sum: Frame,
-    done: u32,
+    /// Samples in each half of a pixel and what they count for together.
+    count: [Vec<u32>; 2],
+    weight: [Vec<f32>; 2],
+    work: Vec<f32>,
+}
+
+/// What the samples of a pixel say about it so far.
+#[derive(Clone, Copy, Default)]
+pub struct Probe {
+    /// Mean luminance.
+    pub light: f32,
+    /// Variance of one sample, summed over channels.
+    pub var: f32,
+    /// Mean work of a sample.
+    pub work: f32,
 }
 
 impl Record {
-    /// A tile that will receive `spp` samples per pixel.
-    pub fn new(w: usize, h: usize, spp: u32) -> Record {
-        Record { sum: Frame::new(w, h, spp), done: 0 }
+    pub fn new(w: usize, h: usize) -> Record {
+        let n = w * h;
+        Record { sum: Frame::new(w, h), count: [vec![0; n], vec![0; n]], weight: [vec![0.0; n], vec![0.0; n]], work: vec![0.0; n] }
     }
 
-    /// Add a batch holding the next `spp` paths of every pixel.
-    pub fn add(&mut self, p: &Paths, spp: usize) {
+    /// Add a batch of finished paths.
+    pub(super) fn add(&mut self, p: &Paths) {
         let f = &mut self.sum;
-        // The low-discrepancy sequence is balanced within each half.
-        let split = (f.spp / 2) as usize;
         for i in 0..p.o.len() {
-            let (px, nth) = (i / spp, self.done as usize + i % spp);
-            let half = (nth >= split) as usize;
+            let (px, half) = (p.pixel[i] as usize, p.late[i] as usize);
+            self.count[half][px] += 1;
+            self.weight[half][px] += p.weight[i];
+            self.work[px] += p.work[i];
             for k in 0..PARTS {
                 let c = p.light[k][i];
                 if !c.is_finite() {
@@ -47,36 +61,87 @@ impl Record {
             for (v, sq) in g.var.iter_mut().zip([p.body[i].len2(), p.gloss[i].len2(), p.normal[i].len2(), depth * depth]) {
                 v[px] += sq;
             }
-            if nth == 0 {
+            if p.index[i] == 0 {
                 f.pos[px] = p.pos[i];
                 f.item[px] = p.item[i];
             }
         }
-        self.done += spp as u32;
+    }
+
+    /// Add later samples of the same tile. The sampling sequence is even in
+    /// each half of its length, so where samples came in, all there were
+    /// before belong to the first half.
+    pub fn extend(&mut self, more: &Record) {
+        let (f, m) = (&mut self.sum, &more.sum);
+        for px in (0..more.count[0].len()).filter(|&px| more.count[1][px] > 0) {
+            for (l, m) in f.light.iter_mut().zip(&m.light) {
+                let sum = l.half[1][px] + m.half[0][px];
+                l.half[0][px] += sum;
+                l.half[1][px] = m.half[1][px];
+                for peak in [l.peak[1][px], m.peak[0][px]] {
+                    if peak.luma() > l.peak[0][px].luma() {
+                        l.peak[0][px] = peak;
+                    }
+                }
+                l.peak[1][px] = m.peak[1][px];
+                l.var[px] += m.var[px];
+            }
+            self.count[0][px] += self.count[1][px] + more.count[0][px];
+            self.count[1][px] = more.count[1][px];
+            self.weight[0][px] += self.weight[1][px] + more.weight[0][px];
+            self.weight[1][px] = more.weight[1][px];
+            let (g, m) = (&mut f.guides, &m.guides);
+            g.body[px] += m.body[px];
+            g.gloss[px] += m.gloss[px];
+            g.normal[px] += m.normal[px];
+            g.depth[px] += m.depth[px];
+            for (v, m) in g.var.iter_mut().zip(&m.var) {
+                v[px] += m[px];
+            }
+        }
+    }
+
+    pub fn probe(&self, px: usize) -> Probe {
+        let n = (self.count[0][px] + self.count[1][px]) as f32;
+        let k = n / (self.weight[0][px] + self.weight[1][px]);
+        let (mut mean, mut var) = (V3::ZERO, V3::ZERO);
+        for l in &self.sum.light {
+            let m = (l.half[0][px] + l.half[1][px]) * (k / n);
+            mean += m;
+            var += (l.var[px] * (k * k / n) - m * m).max(V3::ZERO);
+        }
+        Probe { light: mean.luma(), var: (var.x + var.y + var.z) * n / (n - 1.0).max(1.0), work: self.work[px] / n }
     }
 
     pub fn finish(mut self) -> Frame {
         let f = &mut self.sum;
-        let n = f.spp as f32;
-        // Unbiased variance of a mean of `n`; one sample says nothing.
-        let var = |sq: f32, mean2: f32| (sq / n - mean2).max(0.0) / (n - 1.0).max(1.0);
-        let count = [f.spp / 2, f.spp - f.spp / 2];
-        for l in &mut f.light {
-            for px in 0..l.var.len() {
-                let (sq, m) = (l.var[px], (l.half[0][px] + l.half[1][px]) / n);
+        for px in 0..self.count[0].len() {
+            let n = (self.count[0][px] + self.count[1][px]) as f32;
+            // Unbiased variance of a mean of `n`; one sample says nothing.
+            let var = |sq: f32, mean2: f32| (sq / n - mean2).max(0.0) / (n - 1.0).max(1.0);
+            // Weights even out the pixel, so that an even field comes out
+            // without noise. The darkening by the barrel, lost here, is part
+            // of development.
+            let k = n / (self.weight[0][px] + self.weight[1][px]);
+            for l in &mut f.light {
+                let (sq, m) = (l.var[px] * (k * k), (l.half[0][px] + l.half[1][px]) * (k / n));
                 l.var[px] = V3::new(var(sq.x, m.x * m.x), var(sq.y, m.y * m.y), var(sq.z, m.z * m.z));
+                for h in (0..2).filter(|&h| self.count[h][px] > 0) {
+                    let k = 1.0 / self.weight[h][px];
+                    l.half[h][px] *= k;
+                    l.peak[h][px] *= k;
+                }
+                if self.count[0][px] == 0 {
+                    (l.half[0][px], l.peak[0][px]) = (l.half[1][px], l.peak[1][px]);
+                }
             }
-            for (h, n) in count.into_iter().enumerate().filter(|c| c.1 > 0) {
-                l.half[h].iter_mut().chain(&mut l.peak[h]).for_each(|c| *c *= 1.0 / n as f32);
-            }
-            if count[0] == 0 {
-                (l.half[0], l.peak[0]) = (l.half[1].clone(), l.peak[1].clone());
-            }
-        }
-        let g = &mut f.guides;
-        g.body.iter_mut().chain(&mut g.gloss).chain(&mut g.normal).for_each(|c| *c *= 1.0 / n);
-        g.depth.iter_mut().for_each(|d| *d /= n);
-        for px in 0..g.depth.len() {
+            let g = &mut f.guides;
+            g.body[px] *= k / n;
+            g.gloss[px] *= k / n;
+            g.normal[px] *= 1.0 / n;
+            g.depth[px] /= n;
+            g.var[0][px] *= k * k;
+            g.var[1][px] *= k * k;
             let mean2 = [g.body[px].len2(), g.gloss[px].len2(), g.normal[px].len2(), g.depth[px] * g.depth[px]];
             for (v, m) in g.var.iter_mut().zip(mean2) {
                 v[px] = var(v[px], m);

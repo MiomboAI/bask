@@ -3,7 +3,7 @@
 
 use super::shadow::ShadowRay;
 use super::surface::{Lane, Slots};
-use super::{dim, Paths, Tracer, LANES, WAVE_DIMS};
+use super::{dim, work, Paths, Tracer, LANES, WAVE_DIMS};
 use crate::camera;
 use crate::frame::{Part, PARTS};
 use crate::lights::LightSample;
@@ -144,7 +144,7 @@ impl Tracer<'_> {
 
     /// Part of the diffuse light travels through the body first: pick lanes
     /// in proportion and move them to where their light comes out.
-    fn through_body(&mut self, p: &Paths, k: &mut Packet, surf: &Surface, n: V3x8, share: Fx8) {
+    fn through_body(&mut self, p: &mut Paths, k: &mut Packet, surf: &Surface, n: V3x8, share: Fx8) {
         let prob = k.bsdf.p_body() * share;
         let (_, u) = k.q.get2(k.base + dim::LOBE);
         k.sub = k.active & u.lt(prob);
@@ -157,7 +157,8 @@ impl Tracer<'_> {
             for l in k.each(k.sub) {
                 let i = k.idx[l] as usize;
                 let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x51f1), 131 + k.wave));
-                let out = media::walk(self.r, k.lane(l).item, p.s[i], pw[l], nn[l], color[l], k.m.sss_radius, &mut rng);
+                let (out, steps) = media::walk(self.r, k.lane(l).item, p.s[i], pw[l], nn[l], color[l], k.m.sss_radius, &mut rng);
+                p.work[i] += work::STEP * steps as f32;
                 if let Some(e) = out {
                     gain[l] = e.weight;
                     exit_p[l] = e.p;

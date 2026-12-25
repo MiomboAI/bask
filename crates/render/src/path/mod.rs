@@ -14,7 +14,7 @@ pub(crate) mod surface;
 
 use crate::bodies::Inside;
 use crate::camera;
-use crate::frame::{Frame, Part, Settings, PARTS};
+use crate::frame::{Part, Settings, PARTS};
 use crate::lens::Lens;
 use crate::prepare::Prepared;
 use em_base::hash::combine;
@@ -22,17 +22,27 @@ use em_base::sampler::Sampler8;
 use em_base::{Fx8, Ix8, V3};
 use em_field::{Machine, CHUNK};
 use em_geo::{Hit, Ray};
+pub use record::{Probe, Record};
 use shadow::ShadowRay;
 use std::array::from_fn;
 
-/// Paths per pixel handled in one batch; more samples run as further passes.
-const PASS: u32 = 16;
+/// Paths traced side by side.
+const BATCH: usize = 4096;
 const LANES: usize = 8;
 /// Most hits shaded by one run of a material program.
 const GROUP: usize = CHUNK * LANES;
 const NOWHERE: u32 = u32::MAX;
 
 struct Paths {
+    /// Pixel of the tile and which sample of it this is.
+    pixel: Vec<u32>,
+    index: Vec<u32>,
+    /// Belongs to the second half of the pixel's samples.
+    late: Vec<bool>,
+    seed: Vec<u32>,
+    /// What the path counts for in its pixel, and the work it has made so far.
+    weight: Vec<f32>,
+    work: Vec<f32>,
     o: Vec<V3>,
     d: Vec<V3>,
     beta: Vec<V3>,
@@ -50,8 +60,6 @@ struct Paths {
     inside: Vec<Inside>,
     /// Which kind of light the path is collecting.
     part: Vec<Part>,
-    seed: Vec<u32>,
-    index: Vec<u32>,
     // Results, as `Frame` describes them.
     light: [Vec<V3>; PARTS],
     body: Vec<V3>,
@@ -68,6 +76,12 @@ impl Paths {
         let v = || vec![V3::ZERO; n];
         let f = || vec![0.0f32; n];
         Paths {
+            pixel: vec![0; n],
+            index: vec![0; n],
+            late: vec![false; n],
+            seed: vec![0; n],
+            weight: f(),
+            work: vec![work::PATH; n],
             o: v(),
             d: v(),
             beta: vec![V3::ONE; n],
@@ -78,8 +92,6 @@ impl Paths {
             blur: f(),
             inside: vec![Inside::AIR; n],
             part: vec![Part::Air; n],
-            seed: vec![0; n],
-            index: vec![0; n],
             light: from_fn(|_| v()),
             body: v(),
             gloss: v(),
@@ -113,17 +125,52 @@ mod dim {
     pub const CUT: u32 = 5;
 }
 
-/// Render the rectangle `[x, y, w, h]`.
-pub fn render_tile(r: &Prepared, set: &Settings, rect: [usize; 4]) -> Frame {
+/// What the stages of a path cost, in closest-hit rays.
+mod work {
+    pub const PATH: f32 = 1.0;
+    pub const RAY: f32 = 1.0;
+    pub const SHADE: f32 = 3.0;
+    /// One step of a walk below a surface.
+    pub const STEP: f32 = 0.5;
+}
+
+/// Render the rectangle `[x, y, w, h]`. `range` tells how many samples a
+/// pixel already has and how many it shall have.
+pub fn render_tile(r: &Prepared, set: &Settings, [x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32)) -> Record {
     let mut tracer = Tracer { r, set, soften: soften(set), machine: Machine::default(), shadows: vec![] };
-    let mut out = record::Record::new(rect[2], rect[3], set.spp);
-    let mut done = 0;
-    while done < set.spp {
-        let spp = PASS.min(set.spp - done);
-        out.add(&tracer.batch(rect, done, spp), spp as usize);
-        done += spp;
+    let mut out = Record::new(w, h);
+    let mut spans = vec![];
+    let mut room = BATCH as u32;
+    for pixel in 0..(w * h) as u32 {
+        let (x, y) = (x0 + pixel as usize % w, y0 + pixel as usize / w);
+        let (mut first, total) = range(x, y);
+        while first < total {
+            let count = room.min(total - first);
+            spans.push(Span { pixel, x, y, first, count, half: total / 2 });
+            (first, room) = (first + count, room - count);
+            if room == 0 {
+                out.add(&tracer.batch(&spans));
+                spans.clear();
+                room = BATCH as u32;
+            }
+        }
     }
-    out.finish()
+    if !spans.is_empty() {
+        out.add(&tracer.batch(&spans));
+    }
+    out
+}
+
+/// Consecutive samples of one pixel, `first` and the `count` from there on.
+struct Span {
+    /// Place in the tile and in the picture.
+    pixel: u32,
+    x: usize,
+    y: usize,
+    first: u32,
+    count: u32,
+    /// Where the second half of the pixel's samples begins.
+    half: u32,
 }
 
 /// Path space regularisation (Kaplanyan and Dachsbacher 2013): the share of a
@@ -148,11 +195,11 @@ struct Tracer<'a> {
 }
 
 impl Tracer<'_> {
-    /// Trace `spp` paths for every pixel of a rectangle to completion.
-    fn batch(&mut self, [x0, y0, w, h]: [usize; 4], first: u32, spp: u32) -> Paths {
-        let n = w * h * spp as usize;
+    /// Trace the samples in `spans` to completion.
+    fn batch(&mut self, spans: &[Span]) -> Paths {
+        let n = spans.iter().map(|s| s.count as usize).sum();
         let mut p = Paths::new(n);
-        self.start(&mut p, [x0, y0, w], first, spp);
+        self.start(&mut p, spans);
         let mut live: Vec<u32> = (0..n as u32).collect();
         let mut hits = vec![Hit::MISS; n];
         let mut order: Vec<(u32, u32)> = vec![];
@@ -163,11 +210,15 @@ impl Tracer<'_> {
                 let i = i as usize;
                 let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
                 hits[i] = self.r.world.hit(ray, p.s[i]);
+                p.work[i] += work::RAY;
             }
             let mut next = Vec::with_capacity(live.len());
             order.clear();
             for &i in &live {
                 self.segment(&mut p, i, &hits[i as usize], wave, &mut order, &mut next);
+            }
+            for &(_, i) in &order {
+                p.work[i as usize] += work::SHADE;
             }
             order.sort_unstable();
             let mut k = 0;
@@ -188,38 +239,37 @@ impl Tracer<'_> {
         p
     }
 
-    fn start(&self, p: &mut Paths, [x0, y0, w]: [usize; 3], first: u32, spp: u32) {
+    /// Send out the camera rays of `spans`.
+    fn start(&self, p: &mut Paths, spans: &[Span]) {
         let set = self.set;
         let cam = &self.r.scene.camera;
-        let n = p.o.len();
-        for i in 0..n {
-            let px = i / spp as usize;
-            let (x, y) = (x0 + px % w, y0 + px / w);
-            p.seed[i] = combine(combine(x as u32 | (y as u32) << 16, set.seed), 0x51_ab);
-            p.index[i] = first + (i % spp as usize) as u32;
+        let mut place = Vec::with_capacity(p.o.len());
+        for s in spans {
+            let seed = combine(combine(s.x as u32 | (s.y as u32) << 16, set.seed), 0x51_ab);
+            for index in s.first..s.first + s.count {
+                let i = place.len();
+                (p.pixel[i], p.index[i], p.late[i], p.seed[i]) = (s.pixel, index, index >= s.half, seed);
+                place.push((s.x as f32, s.y as f32));
+            }
         }
         // Angle covered by half a pixel.
         let spread = cam.half_pixel(set.w);
         let lens = Lens::new(cam);
+        let n = place.len();
         for k in (0..n).step_by(LANES) {
             let idx: [u32; LANES] = from_fn(|l| (k + l).min(n - 1) as u32);
-            let at = |f: &dyn Fn(usize) -> usize| Fx8::from_array(from_fn(|l| f(idx[l] as usize / spp as usize) as f32));
-            let pixel = (at(&|p| x0 + p % w), at(&|p| y0 + p / w));
+            let at = idx.map(|i| place[i as usize]);
+            let pixel = (Fx8::from_array(at.map(|a| a.0)), Fx8::from_array(at.map(|a| a.1)));
             let rays = camera::rays(cam, &lens, set.w, set.h, pixel, &p.sampler(&idx));
             let (o, d, s, weight) = (rays.o.to_lanes(), rays.d.to_lanes(), rays.s.to_array(), rays.weight.to_array());
             for l in 0..LANES.min(n - k) {
                 p.o[k + l] = o[l];
                 p.d[k + l] = d[l];
                 p.s[k + l] = s[l];
+                p.weight[k + l] = weight[l];
                 p.beta[k + l] = V3::splat(weight[l]);
                 p.spread[k + l] = spread;
             }
-        }
-        // Even out each pixel, so that an even field comes out without noise.
-        // The darkening by the barrel, lost here, is part of development.
-        for pixel in p.beta.chunks_exact_mut(spp as usize) {
-            let sum: f32 = pixel.iter().map(|b| b.x).sum();
-            pixel.iter_mut().for_each(|b| *b *= spp as f32 / sum.max(1e-6));
         }
     }
 }
