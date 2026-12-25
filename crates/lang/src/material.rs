@@ -102,7 +102,8 @@ impl Builder<'_> {
 
     /// Run the material's body, then its treatments.
     fn treated(&mut self, r: &MatRef, at: Span) -> Result<()> {
-        self.mat_body(&r.name, &r.sets, at, 0)?;
+        let left = self.mat_body(&r.name, &r.sets, at, 0)?;
+        self.overrides(&r.name, &left, at)?;
         let clean = r.mods.iter().any(|m| m.0 == "clean");
         let opaque = self.env.get("clear").is_none() && self.env.get("glow").is_none();
         let everyday = (!clean && opaque && self.lib.mods.contains_key(EVERYDAY)).then(|| (EVERYDAY.into(), vec![]));
@@ -149,22 +150,25 @@ impl Builder<'_> {
         Ok(())
     }
 
-    fn mat_body(&mut self, name: &str, sets: &Sets, at: Span, depth: u32) -> Result<()> {
+    /// Run a material's body with `sets` in place of its defaults. Returns the
+    /// settings that no parameter in the line of ancestors took.
+    fn mat_body(&mut self, name: &str, sets: &Sets, at: Span, depth: u32) -> Result<Sets> {
         let Some(def): Option<Rc<Def>> = self.lib.mats.get(name).cloned() else {
             return err(at, self.no_such(name, "material", self.lib.mats.keys()));
         };
         if depth > 16 {
             return err(at, format!("material {name} inherits from itself"));
         }
-        let own = |n: &str| def.params.iter().any(|p| p.name == n);
+        let given = |n: &str| sets.iter().rev().find(|s| s.0 == n).map(|s| s.1.clone());
         for p in &def.params {
-            let v = match (sets.iter().rev().find(|s| s.0 == p.name), &p.default) {
-                (Some((_, v)), _) => v.clone(),
+            let v = match (given(&p.name), &p.default) {
+                (Some(v), _) => v,
                 (None, Some(e)) => self.env.value(e, at)?,
                 (None, None) => return err(at, format!("{name} needs {}", p.name)),
             };
             self.env.set(&p.name, v, false);
         }
+        let mut left: Sets = sets.iter().filter(|s| !def.params.iter().any(|p| p.name == s.0)).cloned().collect();
         if let Some(first) = def.base.first() {
             let Expr::Name(parent) = &first.e else {
                 return err(first.span, "expected the parent material's name");
@@ -177,26 +181,28 @@ impl Builder<'_> {
                 up.push((k.clone(), self.env.value(&v.e, v.span)?));
             }
             // Settings the child does not declare go to the parent.
-            up.extend(sets.iter().filter(|s| !own(&s.0)).cloned());
-            self.mat_body(parent, &up, first.span, depth + 1)?;
+            up.extend(left);
+            left = self.mat_body(parent, &up, first.span, depth + 1)?;
             // The parent may have reused a parameter name; the child's wins.
             for p in &def.params {
-                if let Some((_, v)) = sets.iter().rev().find(|s| s.0 == p.name) {
-                    self.env.set(&p.name, v.clone(), false);
+                if let Some(v) = given(&p.name) {
+                    self.env.set(&p.name, v, false);
                 }
             }
         }
         self.assignments(&def)?;
-        if depth == 0 {
-            for (n, v) in sets.iter().filter(|s| !own(&s.0)) {
-                let known = self.env.get(n).is_some();
-                if !known && !is_property(n) {
-                    let all = FIELDS.iter().map(|f| f.0).chain(REST.iter().copied());
-                    let hint = nearest(n, all).map_or(String::new(), |h| format!(" (did you mean {h}?)"));
-                    return err(at, format!("{name} has no setting '{n}'{hint}"));
-                }
-                self.env.set(n, v.clone(), false);
+        Ok(left)
+    }
+
+    /// Settings that are not parameters replace what the body computed.
+    fn overrides(&mut self, name: &str, sets: &Sets, at: Span) -> Result<()> {
+        for (n, v) in sets {
+            if self.env.get(n).is_none() && !is_property(n) {
+                let all = FIELDS.iter().map(|f| f.0).chain(REST.iter().copied());
+                let hint = nearest(n, all).map_or(String::new(), |h| format!(" (did you mean {h}?)"));
+                return err(at, format!("{name} has no setting '{n}'{hint}"));
             }
+            self.env.set(n, v.clone(), false);
         }
         Ok(())
     }
@@ -284,5 +290,38 @@ fn slot_at(first: Slot, k: usize) -> Slot {
         (EmitR, 1) => EmitG,
         (EmitR, 2) => EmitB,
         (s, _) => s,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Cache, Film};
+    use em_scene::Scene;
+
+    fn scene(src: &str) -> Scene {
+        let film = Film::compile(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        let mut stage = film.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        stage.scene(0).unwrap_or_else(|e| panic!("{src}: {e:?}"))
+    }
+
+    #[test]
+    fn every_material_and_treatment_compiles() {
+        let film = Film::compile("").unwrap();
+        let [_, mats, mods] = film.vocabulary();
+        let all: String = mats.iter().map(|m| format!("ball 1 {m}\n")).collect();
+        assert_eq!(scene(&all).items.len(), mats.len());
+        let all: String = mods.iter().map(|m| format!("ball 1 steel {m} .7\nball 1 glass {m}\nball 1 linen {m} .2\n")).collect();
+        assert_eq!(scene(&all).items.len(), mods.len() * 3);
+    }
+
+    #[test]
+    fn a_setting_reaches_the_ancestor_that_takes_it() {
+        // `color` is a parameter of wood, so the grain survives a new colour;
+        // steel computes no `sheen`, so that setting becomes the property.
+        let src = "mat base color=#888\n  color = color*(1+.5*fbm(p))\nmat child : base\nball 1 child color #a00\nball 1 child sheen .5";
+        let s = scene(src);
+        let varies = |i: usize| s.items[i].materials[0].program.reads(em_field::Input::X);
+        assert!(varies(0) && varies(1));
+        assert!(s.items[1].materials[0].drives(em_scene::Slot::Sheen));
     }
 }
