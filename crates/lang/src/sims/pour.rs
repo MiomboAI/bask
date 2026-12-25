@@ -256,6 +256,18 @@ mod tests {
     }
 
     #[test]
+    fn honey_covers_what_was_dropped_before() {
+        let top = |src: &str| {
+            let film = Film::compile(&format!("box 9,2,9 round .3\n{src}\npour honey on box from 8 rate 8 after 1.5\nshot 4s")).unwrap();
+            let scene = film.stage(0, Cache::default()).unwrap().scene(90).unwrap();
+            let honey = scene.items.iter().filter(|i| i.materials[0].name == "honey" && i.shape.bounds().size().x > 3.0);
+            honey.map(|i| i.shape.bounds().hi.y).fold(0.0, f32::max)
+        };
+        let (bare, ball) = (top(""), top("drop box 3,1.6,3 plastic on box from 4 bounce 0"));
+        assert!(ball > bare + 1.2, "{ball} over the box, {bare} without");
+    }
+
+    #[test]
     fn paint_is_wet_as_long_as_it_flows() {
         let film = Film::compile("box 6,2,6 paint
 pour paint on box rate 4 after -.3

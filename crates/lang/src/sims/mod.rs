@@ -160,14 +160,14 @@ impl Physics {
                 Obstacle { shape: p.shape.clone(), path }
             })
             .collect();
-        let (mut pours, mut basins): (Vec<Poured>, Vec<Basin>) = Default::default();
+        let (mut spread, mut basins): (Vec<_>, Vec<Basin>) = Default::default();
         let mut flows = vec![];
         for o in &first.sims {
             let Task::Pour(j) = &o.task else { continue };
             flows.extend(heard::flow(o, j, end));
             let path = spouts.remove(&o.id).unwrap_or(vec![o.xf.point(j.from)]);
             let Some(vessel) = j.pool(&o.xf, end) else {
-                pours.push(Poured::new(o, j, path, &obstacles, end, &mut bakes.pours));
+                spread.push((o, j, path));
                 continue;
             };
             let k = basins.iter().position(|b| b.is(&vessel)).unwrap_or_else(|| {
@@ -177,6 +177,13 @@ impl Physics {
             basins[k].add(o, j, path);
         }
         let cast = Cast::new(&first.sims, &obstacles, &stocks, basins, end, &mut bakes.bodies);
+        let pours = spread.into_iter().map(|(o, j, path)| {
+            // What has been dropped before is ground like any other.
+            let resting = cast.as_ref().map_or(vec![], |c| c.resting(j.after, end));
+            let ground = [&obstacles[..], &resting].concat();
+            Poured::new(o, j, path, &ground, end, &mut bakes.pours)
+        });
+        let pours = pours.collect();
         let (mut fumes, mut hangings) = (vec![], vec![]);
         let solids: Vec<_> = first.solids().map(|(p, xf)| (p.shape.clone(), xf)).collect();
         for o in &first.sims {

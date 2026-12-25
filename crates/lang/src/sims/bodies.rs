@@ -198,6 +198,17 @@ impl Cast {
             .collect()
     }
 
+    /// Bodies that lie still from `t` to the end of the shot, for whatever comes
+    /// upon them.
+    pub fn resting(&self, t: f32, end: f32) -> Vec<Obstacle> {
+        let [then, later] = [t, end].map(|t| self.at(t));
+        let stays = |p: &&(u64, Piece)| {
+            let same = later.iter().find(|q| q.1.id == p.1.id);
+            same.is_some_and(|q| (q.1.xf.o - p.1.xf.o).len() + (q.1.xf.x - p.1.xf.x).len() + (q.1.xf.y - p.1.xf.y).len() < 0.03)
+        };
+        then.iter().filter(stays).map(|(_, p)| Obstacle::still(p.shape.clone(), p.xf)).collect()
+    }
+
     /// Whether the liquid at rest that has this id is stirred.
     pub fn stirs(&self, id: u64) -> bool {
         self.basins.iter().any(|b| b.over == Some(id))
