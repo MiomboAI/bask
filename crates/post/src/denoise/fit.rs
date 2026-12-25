@@ -19,10 +19,11 @@ const ALIKE: [f32; PARTS] = [0.35, 0.6, 0.5];
 /// Weight of the answers that a pixel needs, one being that of a fit around
 /// the pixel itself.
 const ENOUGH: f32 = 2.0;
-/// Weight of its own light among them.
-const OWN: f32 = 0.1;
-/// Damping of the slopes, for guides that hardly vary.
-const DAMP: f64 = 2e-5;
+/// Damping of the slopes, for light whose variance equals its square. Clean
+/// light may follow a guide closely; in noisy light a slope is mostly noise.
+const DAMP: f64 = 0.005;
+/// Damping that keeps the equations solvable where guides do not vary.
+const FIRM: f64 = 1e-6;
 
 /// Distance between centres.
 const STRIDE: usize = 3;
@@ -66,11 +67,8 @@ pub fn fit(light: &[Signal], guides: &[Signal]) -> Vec<Vec<Plane>> {
     let channel = |k: usize, c: usize| {
         let mut p = Plane::new(w, h);
         p.fill_rows(|y, row| {
-            let mut weight = vec![OWN; w];
+            let mut weight = vec![0.0; w];
             total(4 * k + 3, y, &mut weight);
-            for (x, v) in row.iter_mut().enumerate() {
-                *v = OWN * light[k].c[c].at(x as isize, y as isize);
-            }
             total(4 * k + c, y, row);
             row.iter_mut().zip(&weight).for_each(|(v, w)| *v = (*v / w).max(0.0));
         });
@@ -122,7 +120,7 @@ impl Tile<'_> {
         let s = &self.light[k];
         let weight = alike(s, ALIKE[k], &a.inside, a.cx, a.cy);
         let x = &a.x[..3 + self.guides.len()];
-        let slopes = solve(x, &weight, &[0, 1, 2].map(|c| window(&s.c[c], a.cx, a.cy)));
+        let slopes = solve(x, &weight, &[0, 1, 2].map(|c| window(&s.c[c], a.cx, a.cy)), s.var.at(a.cx, a.cy));
         // The centre within the sums, which have a rim.
         let (cx, cy) = (a.cx - self.x as isize + RIM as isize, a.cy - self.y as isize + RIM as isize);
         for (i, (px, py)) in cells().enumerate() {
@@ -207,8 +205,8 @@ fn alike(s: &Signal, tolerance: f32, inside: &Cells, cx: isize, cy: isize) -> Ce
     out
 }
 
-/// Weighted least squares for three right-hand sides.
-fn solve(x: &[Cells], weight: &Cells, light: &[Cells; 3]) -> Slopes {
+/// Weighted least squares for the three channels of light of variance `var`.
+fn solve(x: &[Cells], weight: &Cells, light: &[Cells; 3], var: f32) -> Slopes {
     let n = x.len();
     let mut a = [[0.0f64; MOST]; MOST];
     let mut b = [[0.0f64; 3]; MOST];
@@ -237,7 +235,8 @@ fn solve(x: &[Cells], weight: &Cells, light: &[Cells; 3]) -> Slopes {
         }
         b[i] = s.map(|s| s.sum() as f64);
     }
-    let damp = DAMP * a[0][0];
+    let square = b[0].map(|b| (b / a[0][0]).powi(2)).iter().sum::<f64>();
+    let damp = DAMP * var as f64 / (square + 1e-12) + FIRM * a[0][0];
     for (i, row) in a.iter_mut().enumerate().skip(1) {
         row[i] += damp;
     }
