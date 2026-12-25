@@ -1,0 +1,309 @@
+// --- Books and paper
+
+mat pages color=rgb(.70,.66,.55) edge=.012
+  l = fbm((p.x*.15,p.y/edge,p.z*.15),3)
+  color = color*(1+.10*l)*(1+.05*fbm(p*.3,3))
+  rough = .85
+  bump = .004*l
+
+mat bookcloth color=rgb(.055,.10,.13) foil=rgb(.91,.72,.35) w=13 d=20
+  x = abs(abs(p.x)-w*.5+1.3)
+  z = abs(abs(p.z)-d*.5+1.3)
+  frame = max(smooth(.05,.03,x)*step(abs(p.z),d*.5-1.26),smooth(.05,.03,z)*step(abs(p.x),w*.5-1.26))
+  bar = smooth(.05,.03,abs(abs(p.z)-d*.28))*step(p.x,-w*.5+.2)
+  gilt = max(frame*step(.7,n.y),bar)*smooth(-.45,-.2,fbm(p*3,4))
+  weave = sin(p.x*170)*sin(p.z*170)*step(.5,abs(n.y))
+  rub = smooth(.3,.9,.45*fbm(p*.7+id*30,4)+.7*smooth(.45,.02,min(w*.5-abs(p.x),d*.5-abs(p.z))))
+  color = mix(color*(1+.12*weave)*(1+.5*rub),foil,gilt)
+  metal = gilt
+  rough = mix(.75,.25,gilt)
+  sheen = .3*(1-gilt)
+  bump = .002*weave-.006*gilt
+
+def book w=13 d=20 h=2.2..3.6 cover=bookcloth say=""
+  text say w*.085 depth .012 flat serif gold at 0,h,-d*.2
+  box w-.5,h-.5,d-.6 pages at .15,.25,0 round .01 warp (p.x-.5*(1-4*(p.y/(h-.5)-.5)*(p.y/(h-.5)-.5))+.3,p.y,p.z)
+  for i 2
+    box w,.24,d cover w w d d round .05 at 0,i*(h-.24),0 warp (p.x,p.y-(1-2*p.y/.24)*0-.07*smooth(.35,.1,abs(p.x+w*.5-.75))*step(.1,p.y),p.z)
+  band -w*.5+.1,.12 -w*.5-.25,.3 -w*.5-.42,h*.5 -w*.5-.25,h-.3 -w*.5+.1,h-.12 width d thick .22 smooth cover w w d d
+
+// Print seen from reading distance: words in lines, every letter a little
+// block of its own.
+mat printed w=21 d=29.7 line=.52 : paper color=rgb(.79,.79,.76)
+  x = uv.x-w*.5
+  z = uv.y-d*.5
+  row = floor(z/line)
+  y = fract(z/line)
+  letter = floor(x/.17)
+  word = step(.18,hash((letter,row)))
+  glyph = step(.34,hash((floor(x/.057),floor(y*8),row)))*step(.12,fract(x/.17))
+  tall = step(.36,y)*step(y,.74)+step(.18,y)*step(y,.9)*step(.78,hash((letter,row,5)))
+  body = step(abs(x),w*.5-.11*w-.2*w*step(.8,hash((row,9)))*step(0,x))*step(abs(z),d*.5-.09*d)*step(.1,hash((row,1)))
+  color = mix(color,rgb(.035,.035,.04),min(tall,1)*word*glyph*body)
+
+// A squared-up pile with a few sheets out of line.
+def papers h=.8..2 w=21 d=29.7 : paper
+  box w,h,d pages edge .011 round .01
+  for i 5
+    box w,.012,d printed w w d d turn -3..3 at -.5..0.5,h+i*.016,-.5..0.5 warp (p.x,p.y+.02*(i+1)*pow(abs(p.x)/w*2,4)+.05*smooth(9,15,p.z)*fbm((p.x*.1,i,0),2),p.z)
+
+// Bound in black, rounded corners, held shut by a band.
+def notebook w=13 d=21 h=1.5 cover=leather : pages
+  extrude -w*.5+.15,-d*.5+.15 w*.5-.15,-d*.5+.15 w*.5-.15,d*.5-.15 -w*.5+.15,d*.5-.15 height h-.2 corner .8 pages color rgb(.72,.66,.50) at 0,.1,0
+  for i 2
+    extrude -w*.5,-d*.5 w*.5,-d*.5 w*.5,d*.5 -w*.5,d*.5 height .13 corner .9 round .05 cover color rgb(.016,.015,.015) at 0,i*(h-.13),0
+  box .12,h-.02,d-1.9 round .05 cover color rgb(.016,.015,.015) at -w*.5+.03,.01,0
+  box .55,h+.07,d+.07 round .03 cotton color rgb(.02,.02,.02) at w*.5-1.5,-.035,0
+  band 0,0 .7,.02 1.6,.05 2.3,.04 width .5 thick .03 silk color rgb(.25,.02,.02) smooth turn -80 at -1.5,h*.5,d*.5-.4
+
+def pen_up color=rgb(.010,.014,.032) : lacquer
+  lathe 0,0 .045,.03 .06,.25 .15,.35 .33,1.5 .37,1.62 .37,1.75 round .03 steel polished
+  lathe .37,1.75 .47,3.2 .51,5 .52,8.1 color color
+  lathe .52,8.1 .56,8.13 .56,8.42 .52,8.45 round .03 steel polished
+  lathe .52,8.45 .51,12.6 .46,13.5 .24,13.7 .24,14.4 .2,14.5 0,14.5 round .06 color color
+  box .24,4.3,.07 round .03 steel polished at 0,9.3,.66 tilt 1.5,0
+  box .24,.35,.55 round .03 steel polished at 0,13.2,.4
+
+def pen color=rgb(.010,.014,.032) : lacquer
+  pen_up color color tilt 90,0
+
+// Six-sided, sharpened: the cone cuts through paint into wood and lead.
+mat sharpened : birch color=rgb(.62,.42,.24)
+  color = mix(rgb(.03,.03,.032),color*(1+.1*fbm(p*(9,1,9),3)),step(.12,len(p.x,p.z)))
+  rough = mix(.35,.7,step(.12,len(p.x,p.z)))
+
+def pencil_up long=9..17 paint=rgb(.62,.36,.02) : lacquer
+  solid .84,long,.84 max(abs(p.x),abs(p.x)*.5+abs(p.z)*.866)-.36 cut max(len(p.x,p.z)-.19*p.y-.012,p.y-long+.02) inner sharpened color paint res .025
+
+def pencil paint=rgb(.62,.36,.02) : lacquer
+  pencil_up paint paint tilt 90,0
+
+mat acetate color=rgb(.030,.013,.007)
+  color = mix(color,rgb(.20,.075,.02),smooth(.05,.4,fbm(p*.9+id*9,4)))
+  rough = .1
+  coat = .6
+  coatrough = .06
+
+def glasses : acetate
+  for i 2
+    tube (i*2-1)*3.3+2.5*cos(u*6.2832)+.25*(i*2-1)*sin(u*6.2832),2.2+2*sin(u*6.2832)-.18*sin(u*12.566)*0,0 radius .2 flat .8
+    extrude 2.45*cos(u*6.2832)+.25*(i*2-1)*sin(u*6.2832),1.95*sin(u*6.2832) height .13 round .04 glass tilt -90,0 at (i*2-1)*3.3,2.2,-.06
+    tube (i*2-1)*5.75,3.1,-.1 (i*2-1)*6.6,3.2,-.35 (i*2-1)*6.9,3.1,-1.2 (i*2-1)*7.1,2.9,-6 (i*2-1)*7,2.4,-10 (i*2-1)*6.6,.2,-14 radius .19 flat .5
+  tube -.95,2.75,0 0,3.1,.3 .95,2.75,0 radius .24 flat .7
+
+// --- Screens
+
+// The picture follows the surface, so a display works at any angle.
+mat display lit=1 w=7 d=14.6 a=rgb(.02,.08,.35) b=rgb(.75,.16,.10)
+  q = (uv.x/w,uv.y/d,0)
+  wash = smooth(-.35,.45,fbm(q*2.2+3,2)+q.y*.7)
+  fold = pow(.5+.5*sin(9*q.x+7*q.y+5*fbm(q*1.6,2)),3)
+  color = rgb(.008,.008,.009)
+  rough = .05
+  coat = 1
+  coatrough = .015
+  glow = lit*420*mix(a,b,wash)*(.35+.65*fold)
+
+def phone lit=1 say="9:41" : aluminium color rgb(.10,.10,.11)
+  extrude -3.58,-7.35 3.58,-7.35 3.58,7.35 -3.58,7.35 height .78 corner 1.15 round .16
+  extrude -3.46,-7.23 3.46,-7.23 3.46,7.23 -3.46,7.23 height .06 corner 1.05 round .05 lacquer color rgb(.004,.004,.005) at 0,.75,0
+  extrude -3.3,-7.07 3.3,-7.07 3.3,7.07 -3.3,7.07 height .01 corner .92 display lit lit at 0,.806,0
+  if lit>0
+    text say 1.15 depth .004 flat light color rgb(.9,.9,.9) glow 700 at 0,.816,-3.7
+    text "Thursday 14 May" .3 depth .004 flat color rgb(.9,.9,.9) glow 600 at 0,.816,-5.4
+
+mat anodised color=rgb(.46,.465,.475)
+  metal = 1
+  rough = .4
+  haze = .3
+  bump = .0004*fbm(p*60,2)
+
+def laptop lit=1 open=108 : anodised clean
+  extrude -15.2,-10.6 15.2,-10.6 15.2,10.6 -15.2,10.6 height .95 corner 1 round .12
+  box 27.6,.02,10.9 plastic color rgb(.02,.02,.021) at 0,.945,-3.6
+  for r 5
+    for k 14
+      box 1.62,.13,1.62 round .05 plastic color rgb(.022,.022,.024) at (k-6.5)*1.95,.955,-7.9+r*1.95
+  box 9.4,.13,1.62 round .05 plastic color rgb(.022,.022,.024) at 0,.955,1.75
+  box 12.4,.012,7.2 round .005 at 0,.948,6.3
+  group tilt open-90,0 at 0,.9,-10.4
+    extrude -15.2,0 15.2,0 15.2,.5 -15.2,.5 height 21 corner .12 round .1 at 0,0,-.5
+    box 29.6,19.8,.02 lacquer color rgb(.005,.005,.006) at 0,.7,.01
+    box 28.4,.01,17.8 display lit lit w 28 d 18 a rgb(.03,.09,.13) b rgb(.62,.33,.14) tilt 90,0 at 0,10.5,.035
+
+// --- Lamps, pictures, boxes
+
+def lamp h=40 lit=1 : enamel color rgb(.014,.045,.038)
+  lathe 0,0 8.2,0 8.5,.3 8.3,1 6.5,1.5 1.4,1.75 .8,2.2 .62,2.6 round .1 smooth
+  tube 0,2,0 0,h*.55,0 .4,h*.82,.6 3.2,h*.965,3 7.6,h*.93,6.4 9,h*.83,7.4 radius .5 brass
+  cyl .7 1.2 brass at 0,2,0
+  lathe 8.6,0 7.9,2.6 5.4,6.2 2.7,8 1.4,8.4 1.3,9.6 .9,9.9 shell -.12 smooth at 9,h*.63,7.4
+  lathe 8.4,.1 7.6,2.6 5.2,6 2.5,7.8 0,8 paint color rgb(.80,.78,.70) smooth at 9,h*.63,7.4
+  if lit
+    bulb 2.6 lumens 470 kelvin 2700 at 9,h*.63+1.4,7.4
+
+// Hills behind hills, paler with distance: a quiet print.
+mat landscape w=18 h=24 kind=0
+  x = uv.x/w-.5
+  y = uv.y/h-.5
+  far = smooth(.02,0,y-.12-.10*fbm((x*2,kind,1),4))
+  mid = smooth(.012,0,y+.06-.12*fbm((x*2.4,kind,5),4))
+  near = smooth(.008,0,y+.24-.14*fbm((x*3,kind,9),5))
+  sky = mix(rgb(.70,.60,.47),rgb(.36,.46,.52),smooth(-.05,.5,y+.05*fbm((x*2,y*6,kind),4)))
+  disk = smooth(.012,0,len((x-.16)*w/h,y-.28)-.045)
+  color = mix(mix(mix(mix(sky,rgb(.82,.72,.56),disk),rgb(.33,.38,.40),far),rgb(.13,.19,.21),mid),rgb(.035,.055,.06),near)
+  rough = .8
+
+def picture w=24 h=30 frame=ebony : paper
+  for i 2
+    box w,1.4,1.8 round .12 frame at 0,i*(h-1.4),0
+    box 1.4,h,1.8 round .12 frame at (i-.5)*(w-1.4),0,0
+  box w-2,h-2,.3 paper color rgb(.80,.79,.75) at 0,1,-.45
+  box w-9,h-10,.04 landscape w w-9 h h-10 kind floor(0..40) at 0,5.6,-.13
+
+// Corrugated board, folded shut and taped.
+mat carton w=30 d=22 : card
+  tape = step(abs(p.z),2.4)*step(.9,abs(n.y))+step(abs(p.z),2.4)*step(.9,abs(n.x))*step(.72,abs(p.y/20-.5)*2)
+  seam = smooth(.12,.03,abs(p.z))*step(.9,abs(n.y))*(1-tape)
+  flute = sin(p.x*7.8)*(1-abs(n.x))
+  color = mix(color*(1-.5*seam),rgb(.40,.24,.11),.75*tape)
+  coat = .5*tape
+  coatrough = .15
+  bump = bump+.004*flute*(1-tape)+.012*tape
+  displace = .15*fbm(p*.09+id*30,2)
+
+def parcel w=30 h=20 d=22 : carton
+  box w,h,d round .25 w w d d
+  box 9.5,.02,7 round .005 printed w 13 d 11 line .7 turn -4..4 at w*.22,h+.13,-d*.18
+
+// --- Small change and games
+
+mat minted r=1.2 color=rgb(.90,.76,.41) : brass
+  d = len(p.x,p.z)
+  a = atan(p.z,p.x)
+  flat = step(.7,abs(n.y))
+  star = smooth(.03,-.03,d-r*(.34+.13*cos(5*a)))
+  rays = smooth(-.2,.5,cos(a*30))*smooth(r*.50,r*.56,d)*smooth(r*.76,r*.70,d)
+  raised = flat*max(smooth(r-.13,r-.07,d),star,.7*rays)
+  worn = smooth(-.1,.5,fbm(p*2.2+id*40,4))
+  color = mix(color*mix((.42,.33,.26),(1,1,1),max(raised,.35*worn)),color,.25)
+  rough = mix(.38,.2,raised)
+  displace = .035*raised
+  bump = .02*sin(a*110)*(1-flat)-.004*scratch(p*3+id*20,2)
+
+def coin r=1.2 color=rgb(.90,.76,.41) : minted
+  lathe 0,0 r,0 r,.17 0,.17 round .02 r r color color
+
+def key : iron worn
+  tube .95*sin(u*6.2832)*(1+.18*cos(u*18.85)),.16,-3.3+.95*cos(u*6.2832)*(1+.18*cos(u*18.85)) radius .16
+  lathe 0,0 .3,.04 .34,.16 .3,.28 .24,.36 .33,.48 .22,.6 .17,4.9 .2,5 .1,5.12 0,5.14 smooth tilt 90,0 at 0,.16,-2.4
+  extrude .1,1 .95,1 .95,1.35 .62,1.35 .62,1.6 .95,1.6 .95,2.25 .5,2.25 .5,2 .1,2 height .2 round .03 at 0,.06,0
+
+// Opposite faces add up to seven; the spots are drilled and painted.
+mat spots_black : plastic color=rgb(.02,.02,.02)
+
+def die w=1.6 : plastic color rgb(.72,.68,.56) rough .2
+  s = w*.26
+  g = w*.62
+  solid w+.1,w+.1,w+.1 boxed(p-(0,w*.5,0),(w*.8,w*.8,w*.8))-w*.1 cut w*.2-min(len(p.x,p.z,p.y-w*.5-g),len(min(len(p.x-s,p.z-s),len(p.x+s,p.z+s)),p.y-w*.5-g*9),len(abs(p.x)-s,min(abs(p.z),abs(abs(p.z)-s)),p.y-w*.5+g),len(min(len(p.y-w*.5-s,p.z-s),len(p.y-w*.5+s,p.z+s)),p.x-g),len(min(len(p.y-w*.5,p.z),len(abs(p.y-w*.5)-s,abs(p.z)-s)),p.x+g),len(min(len(p.x,p.y-w*.5),len(p.x-s,p.y-w*.5-s),len(p.x+s,p.y-w*.5+s)),p.z-g),len(abs(p.x)-s,abs(p.y-w*.5)-s,p.z+g)) inner spots_black res .035 turn 0..360
+
+def dice : plastic
+  scatter 2 die radius 3
+
+def pawn kinds=1 h=5 : maple
+  lathe 0,0 h*.29,0 h*.3,h*.04 h*.27,h*.09 h*.22,h*.14 h*.24,h*.17 h*.13,h*.26 h*.095,h*.5 h*.12,h*.58 h*.2,h*.61 h*.12,h*.65 h*.155,h*.72 h*.175,h*.83 h*.12,h*.95 0,h smooth
+
+def rook kinds=1 h=5.4 : maple
+  solid h*.62,h+.2,h*.62 len(p.x,p.z)-h*(.12+.17*smooth(.32,.06,p.y/h)+.07*smooth(.62,.74,p.y/h)+.02*smooth(.03,0,abs(p.y/h-.17))) abs(p.y-h*.5)-h*.5 cut max(h*.135-len(p.x,p.z),min(.16-abs(p.x),h*.3),min(.16-abs(p.z),h*.3))*step(h*.88,p.y)-.02 inner maple res .06
+
+def bishop kinds=1 h=6.6 : maple
+  lathe 0,0 h*.23,0 h*.24,h*.04 h*.2,h*.09 h*.17,h*.12 h*.19,h*.15 h*.1,h*.23 h*.07,h*.52 h*.09,h*.57 h*.15,h*.6 h*.09,h*.63 h*.125,h*.7 h*.13,h*.76 h*.07,h*.9 h*.03,h*.93 h*.045,h*.96 h*.03,h*.99 0,h smooth
+
+def queen kinds=1 h=7.6 : maple
+  lathe 0,0 h*.22,0 h*.23,h*.04 h*.2,h*.08 h*.16,h*.11 h*.18,h*.14 h*.09,h*.22 h*.065,h*.58 h*.08,h*.64 h*.15,h*.67 h*.08,h*.7 h*.09,h*.78 h*.15,h*.9 h*.12,h*.905 h*.09,h*.93 h*.03,h*.95 h*.04,h*.98 0,h smooth
+
+def king kinds=1 h=8.6 : maple
+  lathe 0,0 h*.2,0 h*.21,h*.04 h*.18,h*.08 h*.15,h*.1 h*.165,h*.13 h*.085,h*.21 h*.065,h*.56 h*.08,h*.62 h*.14,h*.65 h*.08,h*.68 h*.085,h*.76 h*.13,h*.865 h*.09,h*.89 0,h*.905 smooth
+  box h*.034,h*.11,h*.034 round .03 at 0,h*.89,0
+  box h*.09,h*.034,h*.034 round .03 at 0,h*.935,0
+
+def knight kinds=1 h=5.9 : maple
+  lathe 0,0 h*.26,0 h*.27,h*.04 h*.24,h*.1 h*.2,h*.14 h*.22,h*.17 h*.17,h*.2 0,h*.21 smooth
+  extrude -.75,-.95 .85,-.95 .8,-1.8 .55,-2.6 1.05,-2.9 1.5,-2.55 1.85,-2.85 1.75,-3.35 1,-4.25 .75,-4.75 .45,-4.45 0,-4.35 -.6,-3.7 -.95,-2.6 -.95,-1.7 height 1.25 round .42 smooth tilt 90,0 at 0,.25,-.62 warp (p.x,p.y*(1-.10*(-p.z-1.5)),p.z)
+
+mat squares_wood n=8 cell=5 : maple
+  odd = fract((floor(p.x/cell)+floor(p.z/cell))*.5)*2*step(abs(p.x),n*cell*.5)*step(abs(p.z),n*cell*.5)
+  line = smooth(.06,.02,min(abs(abs(p.x)-n*cell*.5),abs(abs(p.z)-n*cell*.5)))
+  color = mix(color,rgb(.10,.045,.022)*(color/rgb(.54,.37,.215)),max(odd,line,step(n*cell*.5,max(abs(p.x),abs(p.z)))))
+
+def chessboard cell=5 : squares_wood
+  box cell*9.2,2,cell*9.2 round .2 cell cell
+
+def chess_side men=maple
+  for i 8
+    pawn men at (i-3.5)*5+(-.3..0.3),0,12.5+(-.3..0.3) turn 0..360
+  for i 2
+    rook men at (i-.5)*35,0,17.5 turn 0..90
+    knight men at (i-.5)*25,0,17.5 turn -100..-80
+    bishop men at (i-.5)*15,0,17.5
+  queen men at -2.5,0,17.5
+  king men at 2.5,0,17.5
+
+def chess : squares_wood
+  chessboard
+  chess_side at 0,2,0
+  chess_side men ebony turn 180 at 0,2,0
+
+// --- Sound and pictures
+
+// The groove is finer than a pixel and turns into a fan of light; songs are
+// parted by smooth bands.
+mat vinyl r=15.1 color=rgb(.012,.012,.013)
+  d = len(p.x,p.z)
+  song = d+.5*sin(d*1.7)
+  gap = smooth(.10,.05,abs(fract(song/2.1)-.5)*2.1)
+  groove = step(5.9,d)*step(d,r-.5)*step(.7,abs(n.y))*(1-gap)
+  swell = fbm((d*9,atan(p.z,p.x)*.35,id*9),3)
+  lint = smooth(.35,.8,spots(p*2+id*40,3,.8))*step(.7,n.y)
+  color = mix(color,rgb(.30,.28,.25),.35*lint)
+  rough = .13+.12*groove+.03*swell*groove+.3*lint
+  aniso = .85*groove
+  coat = .25
+  coatrough = .06
+  bump = .0012*sin(d*420)*groove+.0006*swell*groove
+
+def record say="Side One" sleeve=rgb(.42,.07,.03) : vinyl clean
+  lathe .36,0 15.1,0 15.1,.18 .36,.18 .36,0 round .04 seg 160
+  lathe .36,.185 5,.185 5,.2 .36,.2 seg 96 paper color sleeve
+  text say .75 depth .004 flat serif color rgb(.75,.66,.45) at 0,.2,-1.9
+  text "STEREO  33 1/3" .32 depth .004 flat color rgb(.75,.66,.45) at 0,.2,2.6
+
+mat cushion : leather color=rgb(.022,.020,.019)
+  crease = fbm((atan(p.y-4.1,p.z)*9,p.x*2,id*30),3)
+  bump = .05*crease+.004*fbm(p*9,3)
+
+def headphones : anodised color rgb(.05,.05,.053)
+  tube 8.4*cos(3.1416*u),6.92+8.2*sin(3.1416*u),0 radius 1.5 flat .22 cushion
+  tube 8.7*cos(3.1416*u),7.02+8.5*sin(3.1416*u),0 radius 1.1 flat .12
+  for i 2
+    group at (i-.5)*2*8.2,4.12,0 turn i*180
+      tube .5,3.4,0 .75,2.6,0 .9,0,0 radius .7 flat .25
+      lathe 0,-1.6 3.4,-1.6 3.7,-1 3.7,.4 3.2,1 2,1.25 0,1.3 round .25 tilt 0,-90 smooth
+      tube -1.9,2.8*cos(u*6.2832)*1.1,2.8*sin(u*6.2832) radius 1.05 cushion
+
+// A film camera with a separate finder.
+def rangefinder : anodised color rgb(.42,.42,.43)
+  extrude -5.6,-1.6 5.6,-1.6 6.6,-1.1 7,0 6.6,1.1 5.6,1.6 -5.6,1.6 -6.6,1.1 -7,0 -6.6,-1.1 height 7.6 corner .5 round .15
+  extrude -5.65,-1.66 5.65,-1.66 6.67,-1.14 7.06,0 6.67,1.14 5.65,1.66 -5.65,1.66 -6.67,1.14 -7.06,0 -6.67,-1.14 height 4 corner .5 round .05 leather color rgb(.017,.016,.016) at 0,1.2,0
+  box 2.2,.95,.1 round .06 crystal at 4.7,6.1,1.62
+  box 1.1,.6,.1 round .06 lacquer color rgb(.01,.012,.02) at -1.2,6.3,1.6
+  cyl 1.15 .75 round .1 at -5,7.6,0
+  cyl .85 .5 round .1 at -2.6,7.6,.2
+  cyl .42 .75 round .1 steel at -3.7,7.6,.3
+  box 2,.35,1.9 round .05 steel at 1,7.6,0
+  text "35" .5 depth .03 color rgb(.02,.02,.02) at -3.4,6.1,1.62
+  group tilt 90,0 at 1,3.6,1.55
+    lathe 0,0 3,0 3,.5 2.7,.6 2.7,1.1 0,1.1 round .06
+    extrude (2.75+.05*cos(u*300))*cos(u*6.2832),(2.75+.05*cos(u*300))*sin(u*6.2832) height .8 round .04 lacquer color rgb(.02,.02,.02) at 0,1.2,0
+    lathe 0,2 2.55,2 2.5,2.7 2.35,2.8 2.35,3.5 2.2,3.6 2.05,3.55 1.65,2.9 0,2.9 round .05 lacquer color rgb(.012,.012,.013)
+    lathe 0,3 1.62,3 1.62,3.05 1.2,3.25 .6,3.36 0,3.4 smooth crystal tint rgb(.8,.85,1)

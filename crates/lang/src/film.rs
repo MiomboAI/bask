@@ -22,6 +22,7 @@ use std::collections::HashMap;
 const STD: &[&str] = &[
     include_str!("../std/materials.em"),
     include_str!("../std/objects.em"),
+    include_str!("../std/desk.em"),
     include_str!("../std/parts.em"),
     include_str!("../std/food.em"),
     include_str!("../std/nature.em"),

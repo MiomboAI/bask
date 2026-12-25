@@ -225,9 +225,15 @@ struct Rewriter<'a> {
 impl Rewriter<'_> {
     /// Statements of one block. `known` holds the names visible in it.
     fn list(&self, stmts: Vec<Stmt>, known: &mut HashSet<String>, top: bool) -> Vec<Stmt> {
+        // A block sees what stands around it, whatever the order; only shots
+        // do not see into each other.
+        let is_shot = |s: &Stmt| matches!(&s.kind, StmtKind::Cmd(c) if c.head == "shot" && top);
+        let around: Vec<HashSet<String>> = stmts.iter().map(|s| if is_shot(s) { HashSet::new() } else { defines(s) }).collect();
         let mut out = vec![];
-        for s in stmts {
-            self.statement(s, known, top, &mut out);
+        for (i, s) in stmts.into_iter().enumerate() {
+            let others = around.iter().enumerate().filter(|(k, _)| *k != i).flat_map(|(_, names)| names.iter().cloned());
+            let visible = known.iter().cloned().chain(others).collect();
+            self.statement(s, &visible, top, &mut out);
         }
         self.arrange(out, known)
     }
@@ -542,6 +548,15 @@ mod tests {
         t("slab\n  cup height 12", "slab\n  cup h 12");
         t("slab\n  cup\nbox 3 2 1", "slab\n  cup\nbox 3,2,1");
         t("slab\n  cup\n  camera on cup\n  light left", "slab\n  cup\nlight left");
+    }
+
+    #[test]
+    fn shots_stand_on_what_they_share() {
+        let f = Film::compile("table walnut\nshot 1s\n  mug on table\nshot 1s\n  plate on table").unwrap();
+        for shot in 0..2 {
+            let v = f.stage(shot, Cache::default()).unwrap().survey().unwrap();
+            assert_eq!(v.sights.iter().filter(|s| s.name.starts_with("table")).count(), 1);
+        }
     }
 
     #[test]

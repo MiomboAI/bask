@@ -97,6 +97,7 @@ times), `key(0,0, 2,30, 4,10)` (time,value pairs), `osc(hz)`, `wobble(hz)`;
 def vase h=24 r=7 : porcelain           // default material
   lathe 0,0 r*.5,0 r,h*.4 r*.35,h*.85 r*.5,h shell .4 smooth
 ```
+A parameter may be text: `def crate say="FRAGILE"`, used as `crate say "GLASS"`.
 A parameter called `kinds` (`def berry kinds=6`) limits how many different
 copies there are; copies of a kind share their shapes, so use it for heavy
 things that come in numbers. A setting of the material wins over a variable of

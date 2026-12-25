@@ -63,35 +63,6 @@ def napkin w=17..19 d=17..19 : linen
   m = w*.5
   band m-.3,.12 0,.1 -m+.5,.12 -m+.05,.27 -m+.5,.42 0,.36 m-.9,.4 m-.35,.56 m-.8,.7 0,.66 -m+.8,.7 -m+.4,.87 -m+.9,1 0,.98 m-.6,.94 width d thick .13 smooth warp (p.x+.35*fbm((p.z*.12,p.y*.8,k),2),p.y*(1+.35*fbm((p.x*.1,k,p.z*.1),2))+.12*(1+fbm((p.x*.25,k,p.z*.25),3))*p.y,p.z+.5*fbm((p.x*.1,p.y*1.3,k+9),2))
 
-// --- Books and paper
-
-mat pages color=rgb(.70,.66,.55) edge=.012
-  l = fbm((p.x*.15,p.y/edge,p.z*.15),3)
-  color = color*(1+.10*l)*(1+.05*fbm(p*.3,3))
-  rough = .85
-  bump = .004*l
-
-mat bookcloth color=rgb(.055,.10,.13) foil=rgb(.91,.72,.35) w=13 d=20
-  x = abs(abs(p.x)-w*.5+1.3)
-  z = abs(abs(p.z)-d*.5+1.3)
-  frame = max(smooth(.05,.03,x)*step(abs(p.z),d*.5-1.26),smooth(.05,.03,z)*step(abs(p.x),w*.5-1.26))
-  bar = smooth(.05,.03,abs(abs(p.z)-d*.28))*step(p.x,-w*.5+.2)
-  gilt = max(frame*step(.7,n.y),bar)*smooth(-.45,-.2,fbm(p*3,4))
-  weave = sin(p.x*170)*sin(p.z*170)*step(.5,abs(n.y))
-  rub = smooth(.3,.9,.45*fbm(p*.7+id*30,4)+.7*smooth(.45,.02,min(w*.5-abs(p.x),d*.5-abs(p.z))))
-  color = mix(color*(1+.12*weave)*(1+.5*rub),foil,gilt)
-  metal = gilt
-  rough = mix(.75,.25,gilt)
-  sheen = .3*(1-gilt)
-  bump = .002*weave-.006*gilt
-
-def book w=13 d=20 h=2.2..3.6 cover=bookcloth say=""
-  text say w*.085 depth .012 flat serif gold at 0,h,-d*.2
-  box w-.5,h-.5,d-.6 pages at .15,.25,0 round .01 warp (p.x-.5*(1-4*(p.y/(h-.5)-.5)*(p.y/(h-.5)-.5))+.3,p.y,p.z)
-  for i 2
-    box w,.24,d cover w w d d round .05 at 0,i*(h-.24),0 warp (p.x,p.y-(1-2*p.y/.24)*0-.07*smooth(.35,.1,abs(p.x+w*.5-.75))*step(.1,p.y),p.z)
-  band -w*.5+.1,.12 -w*.5-.25,.3 -w*.5-.42,h*.5 -w*.5-.25,h-.3 -w*.5+.1,h-.12 width d thick .22 smooth cover w w d d
-
 // --- Candles
 
 mat candlewax h=10 r=3.6 kind=0 color=rgb(.86,.80,.66)
@@ -149,8 +120,8 @@ def bottle h=30 r=3.75 say="Beaumont" : bottle
   wraptext say r*.27 r+.05 at 0,h*.335,0
   wraptext "GRAND VIN 1998" r*.13 r+.05 at 0,h*.27,0
 
-def beer_bottle : amber
-  bottle 23 3.05 "Pilsner"
+def beer_bottle say="Pilsner" : amber
+  bottle 23 3.05 say amber
   extrude 1.42*(1+.045*cos(u*132))*cos(u*6.2832),1.42*(1+.045*cos(u*132))*sin(u*6.2832) height .55 round .12 tin color rgb(.55,.40,.10) at 0,22.55,0
 
 def milk_bottle h=22 r=4.3 : glass

@@ -57,8 +57,9 @@ pub fn rounded_box(size: V3, r: f32, seg: usize) -> Mesh {
         v
     };
     let mut m = Mesh::default();
-    for axis in 0..3 {
-        let (ua, va) = ((axis + 1) % 3, (axis + 2) % 3);
+    // Surface coordinates run along x (or z, on the ends) and up the walls.
+    for (axis, ua, va) in [(0, 2, 1), (1, 0, 2), (2, 0, 1)] {
+        let mirrored = axis < 2;
         for sign in [-1.0f32, 1.0] {
             let base = m.p.len() as u32;
             let w = steps.len() as u32;
@@ -80,7 +81,7 @@ pub fn rounded_box(size: V3, r: f32, seg: usize) -> Mesh {
             for j in 0..w - 1 {
                 for i in 0..w - 1 {
                     let a = base + j * w + i;
-                    if sign > 0.0 {
+                    if (sign > 0.0) != mirrored {
                         m.quad(a, a + 1, a + w + 1, a + w);
                     } else {
                         m.quad(a, a + w, a + w + 1, a + 1);

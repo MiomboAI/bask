@@ -2,6 +2,8 @@
 
 use em_base::{par, Aabb};
 use em_lang::{Cache, Film};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[test]
 fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
@@ -15,11 +17,13 @@ fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
             Err(e) => return Some(format!("{}: {e:?}", names[i])),
         };
         let mut b = Aabb::EMPTY;
-        let mut triangles = 0;
+        // Copies share their shapes.
+        let mut shapes = HashMap::new();
         for item in &scene.items {
             b = b.union(&item.shape.bounds().transformed(&item.xf[0]));
-            triangles += item.shape.mesh.tri.len();
+            shapes.insert(Arc::as_ptr(&item.shape), item.shape.mesh.tri.len());
         }
+        let triangles: usize = shapes.values().sum();
         let size = b.size().max_comp();
         if size > 1e5 {
             // Land to the horizon has hollows, and its price is per shot.
