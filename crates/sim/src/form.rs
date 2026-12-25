@@ -21,10 +21,14 @@ pub struct Form {
     pub spacing: f32,
     pub points: Vec<V3>,
     pub skin: Grid,
+    /// Points inside, each in the middle of a cube of side `grain`.
+    pub grains: Vec<V3>,
+    pub grain: f32,
 }
 
-/// Touching points along the longest side of a body.
+/// Touching points along the longest side of a body, and grains inside it.
 const FINENESS: f32 = 7.0;
+const GRAINS: f32 = 200.0;
 
 impl Form {
     pub fn new(mesh: &Mesh) -> Form {
@@ -40,8 +44,22 @@ impl Form {
         let room = V3::splat(3.0 * h);
         let region = Aabb::new(b.lo - center - room, b.hi - center + room);
         let skin = distance(&[(mesh, to)], region, h, radius * 0.5);
-        Form { center, volume, inertia, inverse: inertia.inverse(), radius, spacing, points, skin }
+        let grain = (volume / GRAINS).cbrt();
+        let grains = within(&skin, Aabb::new(b.lo - center, b.hi - center), grain);
+        // What is thinner than its grains is known by its surface alone.
+        let grains = if grains.len() as f32 > 0.5 * GRAINS { grains } else { Vec::clone(&points) };
+        Form { center, volume, inertia, inverse: inertia.inverse(), radius, spacing, points, skin, grains, grain }
     }
+}
+
+/// Middles of the cubes of side `cell` that make up the inside of a body
+/// that fills the box `b`.
+fn within(skin: &Grid, b: Aabb, cell: f32) -> Vec<V3> {
+    let n = b.size().map(|s| (s / cell).ceil());
+    let corner = b.center() - (n - V3::splat(1.0)) * (0.5 * cell);
+    let (nx, ny, nz) = (n.x as usize, n.y as usize, n.z as usize);
+    let all = (0..nx * ny * nz).map(|i| corner + V3::new((i % nx) as f32, (i / nx % ny) as f32, (i / nx / ny) as f32) * cell);
+    all.filter(|&p| skin.sample(p).0 < 0.0).collect()
 }
 
 /// Volume, centre of mass and inertia per unit mass of a closed mesh, summed
@@ -134,5 +152,8 @@ mod tests {
         assert_eq!(corners.len(), 8);
         let (d, n) = f.skin.sample(v3(0.0, 0.0, 0.45));
         assert!((d + 0.05).abs() < 0.02 && n.z > 0.8, "{d} {n:?}");
+        // The grains fill it.
+        assert!((f.grains.len() as f32 * f.grain.powi(3) / 8.0 - 1.0).abs() < 0.3, "{} grains", f.grains.len());
+        assert!((f.grains.iter().fold(V3::ZERO, |s, &g| s + g) / f.grains.len() as f32).len() < 0.05);
     }
 }

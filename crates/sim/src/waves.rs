@@ -42,6 +42,10 @@ struct Ghost {
 
 /// How far the mirror image reaches, in cm. Waves cover less in a step.
 pub const MIRRORED: f32 = 1.5;
+/// Slope from which crests topple, and the rate per second at which waves
+/// with a mean slope of 1 would fade.
+const STEEP: f32 = 0.7;
+const TURMOIL: f32 = 14.0;
 
 impl Waves {
     /// Still surface of `n` by `n` points around `center`.
@@ -128,7 +132,33 @@ impl Waves {
         transform(&self.fft, im, re, n);
         let scale = 1.0 / (n * n) as f32;
         re.iter_mut().chain(im.iter_mut()).for_each(|v| *v *= scale);
+        self.spend(dt);
         self.even();
+    }
+
+    /// High seas wear themselves out: the steeper the waves, the sooner their
+    /// energy goes into eddies. Crests too steep to stand topple into their
+    /// surroundings.
+    fn spend(&mut self, dt: f32) {
+        let n = self.n;
+        let inside = |i: usize| (1..n - 1).contains(&(i % n)) && (1..n - 1).contains(&(i / n));
+        let near = |f: &[f32], i: usize| [f[i - 1], f[i + 1], f[i - n], f[i + n]];
+        let (mut steep, mut all, mut count) = (vec![], 0.0, 0);
+        for i in (0..n * n).filter(|&i| self.open[i] && inside(i)) {
+            let [a, b, c, d] = near(&self.height, i);
+            let slope2 = ((b - a).powi(2) + (d - c).powi(2)) / (4.0 * self.h * self.h);
+            (all, count) = (all + slope2, count + 1);
+            if slope2 > STEEP * STEEP {
+                steep.push((i, 0.8 * (1.0 - STEEP / slope2.sqrt())));
+            }
+        }
+        for f in [&mut self.height, &mut self.flow] {
+            let topple = |&(i, share): &(usize, f32)| (i, f[i] + (near(f, i).iter().sum::<f32>() * 0.25 - f[i]) * share);
+            let fallen: Vec<(usize, f32)> = steep.iter().map(topple).collect();
+            fallen.into_iter().for_each(|(i, v)| f[i] = v);
+        }
+        let fade = (-TURMOIL * (all / (count as f32).max(1.0)).sqrt() * dt).exp();
+        self.height.iter_mut().chain(&mut self.flow).for_each(|v| *v *= fade);
     }
 
     /// Waves move liquid about, they do not make any.

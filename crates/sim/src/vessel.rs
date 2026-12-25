@@ -117,6 +117,20 @@ impl Vessel {
         p + (q - p) * f
     }
 
+    /// How far it is from a place inside to the wall at height `y` over the
+    /// floor, in the level direction `way`.
+    pub fn room(&self, y: f32, from: (f32, f32), way: (f32, f32)) -> f32 {
+        let mut far = 0.0;
+        for _ in 0..24 {
+            let d = self.shore(y, from.0 + way.0 * far, from.1 + way.1 * far).0;
+            if d < 0.01 {
+                break;
+            }
+            far += d;
+        }
+        far
+    }
+
     /// Distance of a place to the wall at a height over the floor, negative
     /// beyond it, and the way from there to the inside.
     pub fn shore(&self, y: f32, x: f32, z: f32) -> (f32, (f32, f32)) {
@@ -179,10 +193,18 @@ impl Vessel {
             (a.cos(), a.sin())
         };
         let at = |r: f32, i: usize, up: f32| self.foot + v3(r * way(i).0, up, r * way(i).1);
+        // A wave climbs the wall, and up there the wall may be elsewhere. It
+        // cannot climb over the brim, only heap up away from it.
+        let brim = (0.98 * self.deep - y).max(0.0);
+        let shore: Vec<(f32, f32)> = (0..sides).map(|i| {
+            let p = at(edge[i], i, y);
+            let high = y + swell(p.x, p.z).0.clamp(-0.9 * y, brim);
+            (high, self.wall(high, TAU * i as f32 / sides as f32))
+        }).collect();
         let mut rows: Vec<Vec<(V3, V3)>> = vec![];
         for k in 0..=ROWS {
-            let up = y * level(k);
             let row = (0..sides).map(|i| {
+                let up = shore[i].0 * level(k);
                 let r = self.wall(up, TAU * i as f32 / sides as f32) + BITE;
                 (at(r, i, if k == 0 { -0.5 * BITE } else { up }), V3::ZERO)
             });
@@ -195,10 +217,11 @@ impl Vessel {
         inset.extend((1..rings).map(|k| RIM + (narrow - RIM) * k as f32 / rings as f32));
         for d in inset {
             let ring = (0..sides).map(|i| {
-                let r = edge[i] * (1.0 - (d / narrow).min(0.998));
-                let far = edge[i] - r;
+                let r = shore[i].1 * (1.0 - (d / narrow).min(0.998));
+                let far = shore[i].1 - r;
                 let p = at(r, i, y);
                 let (h, dx, dz) = swell(p.x, p.z);
+                let h = h.min(brim + 2.0 * far);
                 let climb = CLIMB.0 * (-far / CLIMB.1).exp();
                 let out = climb / CLIMB.1;
                 let n = v3(-dx - out * way(i).0, 1.0, -dz - out * way(i).1);
@@ -306,7 +329,7 @@ mod tests {
             volume += c[0].dot(c[1].cross(c[2])) / 6.0;
             let n = m.tri[t].map(|i| m.n[i as usize]);
             // The rim of the surface hides in the wall.
-            let hidden = c.iter().all(|p| p.x.hypot(p.z) > v.wall(4.0, p.z.atan2(p.x)) - 1e-3);
+            let hidden = c.iter().all(|p| p.x.hypot(p.z) > v.wall(p.y - CLIMB.0, p.z.atan2(p.x)) - 1e-3);
             assert!(hidden || (n[0] + n[1] + n[2]).dot(m.face_normal(t, 0.0)) > -1e-6);
         }
         // Meniscus and bite add a little.

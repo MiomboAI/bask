@@ -61,6 +61,9 @@ object: cm between neighbours and cm/s, optional `flutter 8` (cm to the sides),
 **Physics** `loose` frees an object until something hits it, `push 90,0,0`
 (cm/s) and `spin` set it going, `drop 12 berry on bowl from 20` lets things
 fall; optional `after 1s`, `over 2s`, `bounce .6`. A `pile` has come to rest.
+What falls into a drink or a bowl of milk splashes, and floats or sinks by the
+weight of its material (`stock .5,1,1`: g/cm3 comes first); with `after -3s` it
+is in there when the scene begins.
 `pour honey on pancakes` (`syrup chocolate caramel cream batter paint`, or any
 material; `visc`, in Pa s, says how thick it is) runs from 14 cm above, `from 0,20,0`, `rate 8` ml/s, `after 1s`, `for 3s`;
 `after -2s` starts under way. A cup, bowl or glass fills up, with waves and

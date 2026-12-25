@@ -1,23 +1,33 @@
-//! Liquid in a vessel, and what is poured into it.
+//! Liquid in a vessel, and what is poured or dropped into it.
 //!
 //! In something as small as a cup the level is the same everywhere within a
 //! frame or two; what is left to see are waves on it, driven by the thread
-//! that plunges in and by the eddies it leaves below.
+//! that plunges in, by the eddies it leaves below, and by bodies that fall in
+//! or float.
 
-use crate::bake::{Bake, Process, RATE};
+use crate::bake::RATE;
 use crate::bubbles::{self, Bubble};
+use crate::crown::{self, Blow};
+use crate::form::Form;
 use crate::froth::{afloat, Froth, Plunge};
 use crate::liquid::Liquid;
+use crate::spray::{Airborne, Spray};
 use crate::strand::{self, Strand};
 use crate::stream::{waver, Spout, Stream};
+use crate::swim::{collar, Guest, Hold, Swimmer};
 use crate::swirl::Swirl;
 use crate::vessel::Vessel;
 use crate::waves::{self, Waves};
+use crate::Quat;
+use em_base::{v3, V3};
 use em_geo::Mesh;
+use std::collections::BTreeMap;
+use std::f32::consts::PI;
 use std::sync::Arc;
 
 /// Steps of the waves per tick, and of the falling thread in each.
-const STEPS: usize = 4;
+pub const STEPS: usize = 4;
+const DT: f32 = 1.0 / (RATE * STEPS as f32);
 const FALLS: usize = 3;
 /// Points along each side of the square the waves live on, and the distance
 /// between rings of the drawn surface in cm.
@@ -35,6 +45,12 @@ pub struct Pool {
     froth: Froth,
     /// What is poured in, if it is something else, and how much there is.
     other: Option<(Swirl, f32)>,
+    /// Bodies in it, by number, and what they threw up when they fell in.
+    guests: BTreeMap<usize, Guest>,
+    spray: Spray,
+    blows: Vec<(f32, Blow)>,
+    /// Where threads went under in the last step.
+    jets: Vec<Plunge>,
     time: f32,
 }
 
@@ -47,7 +63,11 @@ pub struct State {
     pub bubbles: Vec<Bubble>,
     /// Share of the other liquid over the surface, in 65535ths.
     pub share: Vec<u16>,
+    pub spray: Airborne,
 }
+
+/// The surface has to move this far, in cm, to wake a body that lies still.
+const STIRS: f32 = 0.02;
 
 impl Pool {
     /// `volume` of liquid at rest in `vessel`, about to be poured into. Is it
@@ -61,6 +81,10 @@ impl Pool {
             streams: spouts.into_iter().map(|s| Stream::new(liquid, s)).collect(),
             froth: Froth::new(liquid),
             shored: f32::NEG_INFINITY,
+            guests: BTreeMap::new(),
+            spray: Spray::default(),
+            blows: vec![],
+            jets: vec![],
             time: 0.0,
             vessel,
             liquid,
@@ -69,12 +93,54 @@ impl Pool {
     }
 
     pub fn level(&self) -> f32 {
-        // Full to the brim is as full as it gets.
-        self.vessel.level(self.volume).min(0.98 * self.vessel.deep)
+        // What is in it takes up room, what is in the air does not. Full to
+        // the brim is as full as it gets.
+        let sunk = self.guests.values().map(|g| g.sunk).sum::<f32>();
+        self.vessel.level((self.volume + sunk - self.spray.volume()).max(0.0)).min(0.98 * self.vessel.deep)
     }
 
-    /// Go on for `dt` and return where threads went under.
-    fn step(&mut self, dt: f32) -> Vec<Plunge> {
+    /// Whether a body is in here, or close over the surface.
+    fn holds(&self, b: &Swimmer) -> bool {
+        let (level, r) = (self.level(), b.form.radius);
+        let y = b.x.y - self.vessel.foot.y;
+        (-0.5 * r..level + 1.5 * r).contains(&y) && self.vessel.shore(y.clamp(0.0, level), b.x.x, b.x.z).0 > 0.0
+    }
+
+    /// Whether the liquid has come to body number `k`, or moved around it,
+    /// since they last met.
+    pub fn stirs(&self, k: usize, b: &Swimmer) -> bool {
+        let top = self.vessel.foot.y + self.level() + self.waves.sample(b.x.x, b.x.z).0;
+        self.holds(b) && self.guests.get(&k).is_none_or(|g| (g.top - top).abs() > STIRS)
+    }
+
+    /// Let body number `k` and the liquid act on each other for one step, if
+    /// it is in here.
+    pub fn meet(&mut self, k: usize, b: &Swimmer) -> Option<Hold> {
+        if !self.holds(b) {
+            self.guests.remove(&k);
+            return None;
+        }
+        let (foot, level) = (self.vessel.foot.y, self.level());
+        let top = foot + level;
+        let guest = self.guests.entry(k).or_default();
+        let dry = guest.sunk == 0.0;
+        let hold = guest.meet(b, &mut self.waves, &self.liquid, top, DT);
+        if dry && guest.sunk > 0.0 && self.time > 0.0 {
+            let room = |up: f32, way| self.vessel.room((level + up).max(0.0), (b.x.x, b.x.z), way);
+            let blow = Blow { at: v3(b.x.x, top, b.x.z), r: b.round(), v: b.v };
+            self.spray.splash(blow, &self.liquid, room);
+            self.blows.push((self.time, blow));
+        }
+        Some(hold)
+    }
+
+    /// Everything that has fallen in up to now, and when.
+    pub fn blows(&self) -> &[(f32, Blow)] {
+        &self.blows
+    }
+
+    /// Go on for `DT`.
+    pub fn step(&mut self) {
         let level = self.level();
         if (level - self.shored).abs() > 0.02 * self.vessel.deep {
             self.waves.shore(|x, z| self.vessel.shore(level, x, z));
@@ -85,9 +151,9 @@ impl Pool {
         let mut landed = vec![];
         for s in &mut self.streams {
             for _ in 0..FALLS {
-                if let Some(l) = s.advance(dt / FALLS as f32, |x, z| top + waves.sample(x, z).0) {
+                if let Some(l) = s.advance(DT / FALLS as f32, |x, z| top + waves.sample(x, z).0) {
                     let r = if s.beads.len() > 2 { s.radius(1) } else { s.mouth() };
-                    let rate = l.volume * FALLS as f32 / dt;
+                    let rate = l.volume * FALLS as f32 / DT;
                     landed.push((l.at, r, l.volume));
                     jets.push(Plunge { at: l.at, r, speed: l.speed, rate: rate / FALLS as f32 });
                 }
@@ -100,11 +166,35 @@ impl Pool {
             }
             self.waves.add(at.x, at.z, 2.0 * r, volume);
         }
-        jets.iter().for_each(|j| self.stir(j, dt / FALLS as f32));
-        self.waves.step(dt, level.max(0.05));
-        self.froth.advance(dt, &self.vessel, level, &jets);
-        self.time += dt;
-        jets
+        jets.iter().for_each(|j| self.stir(j, DT / FALLS as f32));
+        self.rain(top);
+        self.waves.step(DT, level.max(0.05));
+        self.froth.advance(DT, &self.vessel, level, &jets);
+        self.jets = jets;
+        self.time += DT;
+    }
+
+    /// What a tick does to the mixture.
+    pub fn mingle(&mut self) {
+        let level = self.level();
+        if let Some((swirl, much)) = &mut self.other {
+            swirl.advance(1.0 / RATE, &self.vessel, level, *much / self.volume.max(1e-3), &self.jets);
+        }
+    }
+
+    /// Move what is in the air; what falls back makes rings, and what falls
+    /// beside the vessel is lost.
+    fn rain(&mut self, top: f32) {
+        for d in self.spray.advance(DT, top) {
+            if self.vessel.shore(top - self.vessel.foot.y, d.at.x, d.at.z).0 < 0.0 {
+                self.volume -= d.volume();
+                continue;
+            }
+            // Most of its momentum is lost in the crater it makes.
+            let (wide, blow) = (2.5 * d.r, 0.4 * self.liquid.density * d.volume() * d.speed);
+            self.waves.add(d.at.x, d.at.z, wide, d.volume());
+            self.waves.press(d.at.x, d.at.z, wide, blow / (PI * wide * wide * DT), DT);
+        }
     }
 
     /// What a plunging thread does to the surface: it presses a dent as deep
@@ -125,27 +215,23 @@ impl Pool {
     }
 }
 
-impl Process for Pool {
-    type State = State;
-
-    fn state(&self) -> State {
+impl Pool {
+    pub fn state(&self) -> State {
         State {
             level: self.level(),
             swell: self.waves.height.clone(),
             strands: self.streams.iter().map(|s| s.strand()).collect(),
             bubbles: self.froth.bubbles(),
             share: self.other.iter().flat_map(|o| o.0.share.iter().map(|c| (c * 65535.0) as u16)).collect(),
+            spray: self.spray.state(),
         }
     }
+}
 
-    fn tick(&mut self) {
-        let mut jets = vec![];
-        (0..STEPS).for_each(|_| jets = self.step(1.0 / (RATE * STEPS as f32)));
-        let level = self.level();
-        if let Some((swirl, much)) = &mut self.other {
-            swirl.advance(1.0 / RATE, &self.vessel, level, *much / self.volume.max(1e-3), &jets);
-        }
-    }
+/// A pool somewhere between two ticks, and the bodies around it then.
+pub struct Sight<'a> {
+    pub states: (&'a State, &'a State, f32),
+    pub bodies: Vec<(&'a Form, (V3, Quat))>,
 }
 
 /// A pool to look at while the shutter is open.
@@ -154,52 +240,68 @@ pub struct Drawn {
     /// One for each stream, empty before it begins and after it ends.
     pub strands: Vec<Mesh>,
     pub bubbles: Mesh,
-}
-
-/// If nothing shows through the liquid, only the domes of bubbles afloat do.
-pub fn exposed(bake: &mut Bake<Pool>, open: f32, close: f32, opaque: bool) -> Drawn {
-    bake.run(close);
-    let pool = bake.process();
-    let strands = (0..pool.streams.len()).map(|i| {
-        let at = |t: f32| {
-            let (a, b, f) = bake.get(t);
-            strand::between(&a.strands[i], &b.strands[i], f)
-        };
-        strand::tube(&at(open), &at(close))
-    });
-    let at = |t: f32| {
-        let (a, b, f) = bake.get(t);
-        let mut all = bubbles::between(&a.bubbles, &b.bubbles, f);
-        if opaque {
-            let top = pool.vessel.foot.y + a.level + (b.level - a.level) * f;
-            all.retain(|b| afloat(b, top));
-            all.iter_mut().for_each(|b| b.p.y = top - 0.1 * b.r);
-        }
-        all
-    };
-    let rings = pool.rings(bake.get(open));
-    Drawn {
-        body: moving(pool.body(bake.get(open), rings), pool.body(bake.get(close), rings)),
-        strands: strands.collect(),
-        bubbles: bubbles::spheres(&at(open), &at(close)),
-    }
+    /// What a splash has thrown up: crowns by their numbers, and drops.
+    pub crowns: Vec<(u32, Mesh)>,
+    pub drops: Mesh,
 }
 
 impl Pool {
+    /// What there is to see between the two moments at which the shutter opens
+    /// and closes. If nothing shows through the liquid, only the domes of
+    /// bubbles afloat do.
+    pub fn exposed(&self, open: &Sight, close: &Sight, opaque: bool) -> Drawn {
+        let (from, to) = (open.states, close.states);
+        let strands = (0..self.streams.len()).map(|i| {
+            let at = |(a, b, f): (&State, &State, f32)| strand::between(&a.strands[i], &b.strands[i], f);
+            strand::tube(&at(from), &at(to))
+        });
+        let foam = |(a, b, f): (&State, &State, f32)| {
+            let mut all = bubbles::between(&a.bubbles, &b.bubbles, f);
+            if opaque {
+                let top = self.vessel.foot.y + a.level + (b.level - a.level) * f;
+                all.retain(|b| afloat(b, top));
+                all.iter_mut().for_each(|b| b.p.y = top - 0.1 * b.r);
+            }
+            all
+        };
+        let drops = |(a, b, f): (&State, &State, f32)| bubbles::between(&a.spray.drops, &b.spray.drops, f);
+        let sheet = |(a, b, f): (&State, &State, f32), id: u32| {
+            let find = |s: &State| s.spray.crowns.iter().position(|c| c.0 == id);
+            Some(crown::between(&a.spray.crowns[find(a)?].1, &b.spray.crowns[find(b)?].1, f))
+        };
+        let crowns = from.0.spray.crowns.iter().filter_map(|(id, _)| {
+            let there = sheet(from, *id)?;
+            Some((*id, crown::shell(&there, &sheet(to, *id).unwrap_or(there.clone()))))
+        });
+        let rings = self.rings(from);
+        Drawn {
+            body: moving(self.body(open, rings), self.body(close, rings)),
+            strands: strands.collect(),
+            bubbles: bubbles::spheres(&foam(from), &foam(to)),
+            crowns: crowns.collect(),
+            drops: bubbles::spheres(&drops(from), &drops(to)),
+        }
+    }
+
     fn rings(&self, (a, b, f): (&State, &State, f32)) -> usize {
         self.vessel.rings(a.level + (b.level - a.level) * f, FINE)
     }
 
-    fn body(&self, (a, b, f): (&State, &State, f32), rings: usize) -> Mesh {
+    fn body(&self, seen: &Sight, rings: usize) -> Mesh {
+        let (a, b, f) = seen.states;
         let level = a.level + (b.level - a.level) * f;
+        let top = self.vessel.foot.y + level;
         let swell: Vec<f32> = a.swell.iter().zip(&b.swell).map(|(a, b)| a + (b - a) * f).collect();
         let (n, h, lo) = (self.waves.n, self.waves.h, self.waves.lo);
         let feet: Vec<Collar> = a.strands.iter().zip(&b.strands).filter_map(|(a, b)| Collar::between(a, b, f)).collect();
+        let near = |b: &&(&Form, (V3, Quat))| (b.1.0.y - top).abs() < b.0.radius + 1.0;
+        let bodies: Vec<_> = seen.bodies.iter().filter(near).collect();
         let mut m = self.vessel.body(level, rings, |x, z| {
             let (up, dx, dz) = waves::smooth(&swell, n, (x - lo.0) / h, (z - lo.1) / h, h);
             let mut s = (up.max(-0.8 * level), dx, dz);
-            for c in &feet {
-                let (up, dx, dz) = c.at(x, z);
+            let p = v3(x, top + s.0, z);
+            let sides = bodies.iter().map(|(form, pose)| collar(form, *pose, p));
+            for (up, dx, dz) in feet.iter().map(|c| c.at(x, z)).chain(sides) {
                 s = (s.0 + up, s.1 + dx, s.2 + dz);
             }
             s
@@ -250,7 +352,12 @@ fn moving(mut open: Mesh, close: Mesh) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use em_base::{v3, V3};
+    use crate::world::World;
+    use crate::Bake;
+
+    fn alone(p: Pool) -> Bake<World> {
+        Bake::new(World::new(None, vec![p]))
+    }
 
     fn glass() -> Arc<Vessel> {
         let cast = |o: V3, d: V3| if d.y < 0.0 { Some(o.y) } else { (o.y < 9.0).then(|| 3.5 - o.x.hypot(o.z)) };
@@ -263,11 +370,11 @@ mod tests {
         let cast = |o: V3, d: V3| if d.y < 0.0 { Some(o.y) } else { (o.y < 9.0).then(|| 4.0 - 0.2 * o.y - o.x.hypot(o.z)) };
         let flask = Arc::new(Vessel::find(v3(0.0, 10.0, 0.0), cast).unwrap());
         let spout = Spout { path: vec![v3(0.0, 18.0, 0.0)], rate: 60.0, from: 0.0, until: 3.0 };
-        let mut bake = Bake::new(Pool::new(flask, Liquid::kitchen(0.001), 30.0, vec![spout], false));
+        let mut bake = alone(Pool::new(flask, Liquid::kitchen(0.001), 30.0, vec![spout], false));
         let mut sizes = vec![];
         for k in 0..60 {
             let t = k as f32 / 24.0;
-            let m = exposed(&mut bake, t, t + 0.02, false).body;
+            let m = World::exposed(&mut bake, 0, t, t + 0.02, false).body;
             // Were the faces others, points would jump from ring to ring.
             let far = m.motion.iter().map(|v| v.x.hypot(v.z)).fold(0.0, f32::max);
             assert!(m.motion.len() == m.p.len() && far < 0.1, "at {t}: {far}");
@@ -280,19 +387,19 @@ mod tests {
     fn a_glass_fills_and_calms_down() {
         let water = Liquid::kitchen(0.001);
         let spout = Spout { path: vec![v3(0.8, 18.0, 0.0)], rate: 40.0, from: 0.0, until: 1.0 };
-        let mut bake = Bake::new(Pool::new(glass(), water, 30.0, vec![spout], true));
+        let mut bake = alone(Pool::new(glass(), water, 30.0, vec![spout], true));
         let high = |s: &State| s.swell.iter().fold(0.0f32, |m, h| m.max(h.abs()));
         let area = std::f32::consts::PI * 3.5 * 3.5;
-        let (busy, ..) = bake.at(0.9);
+        let busy = &bake.at(0.9).0.pools[0];
         assert!(high(busy) > 0.03 && high(busy) < 1.0, "waves {}", high(busy));
-        let (calm, ..) = bake.at(5.0);
+        let calm = &bake.at(5.0).0.pools[0];
         let poured = calm.level * area - 30.0;
         assert!(poured > 35.0 && poured < 60.0, "{poured} poured");
         assert!(high(calm) < 0.02 && calm.bubbles.is_empty(), "{}", high(calm));
-        let d = exposed(&mut bake, 0.9, 0.92, false);
+        let d = World::exposed(&mut bake, 0, 0.9, 0.92, false);
         assert!(d.body.p.iter().chain(&d.body.motion).all(|p| p.is_finite()));
         assert!(!d.strands[0].tri.is_empty() && !d.bubbles.tri.is_empty());
         assert!(d.body.uv.iter().any(|u| u[0] > 0.3) && d.body.uv.iter().all(|u| (0.0..=1.0).contains(&u[0])));
-        assert!(exposed(&mut bake, 5.0, 5.02, true).strands[0].tri.is_empty());
+        assert!(World::exposed(&mut bake, 0, 5.0, 5.02, true).strands[0].tri.is_empty());
     }
 }

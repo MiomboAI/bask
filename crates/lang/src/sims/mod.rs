@@ -108,7 +108,6 @@ impl Order {
 pub struct Physics {
     cast: Option<Cast>,
     pours: Vec<Poured>,
-    basins: Vec<Basin>,
     fumes: Vec<Rising>,
     hangings: Vec<Hanging>,
     /// What was dropped, where it lies in the end. One looks at where things
@@ -161,7 +160,6 @@ impl Physics {
                 Obstacle { shape: p.shape.clone(), path }
             })
             .collect();
-        let cast = Cast::new(&first.sims, &obstacles, &stocks, end, &mut bakes.bodies);
         let (mut pours, mut basins): (Vec<Poured>, Vec<Basin>) = Default::default();
         let mut flows = vec![];
         for o in &first.sims {
@@ -173,12 +171,12 @@ impl Physics {
                 continue;
             };
             let k = basins.iter().position(|b| b.is(&vessel)).unwrap_or_else(|| {
-                basins.push(Basin::new(o, j, vessel, &first.sims));
+                basins.push(Basin::under(o, j, vessel, &first.sims));
                 basins.len() - 1
             });
             basins[k].add(o, j, path);
         }
-        basins.iter_mut().for_each(|b| b.close(end, &mut bakes.pools));
+        let cast = Cast::new(&first.sims, &obstacles, &stocks, basins, end, &mut bakes.bodies);
         let (mut fumes, mut hangings) = (vec![], vec![]);
         let solids: Vec<_> = first.solids().map(|(p, xf)| (p.shape.clone(), xf)).collect();
         for o in &first.sims {
@@ -190,7 +188,7 @@ impl Physics {
         }
         let dropped = first.sims.iter().any(Order::falls);
         let landed = cast.as_ref().filter(|_| dropped).map_or(vec![], |c| c.at(end));
-        Ok(Physics { cast, pours, basins, fumes, hangings, landed, flows })
+        Ok(Physics { cast, pours, fumes, hangings, landed, flows })
     }
 
     /// Replace the orders in `all` by what has become of them at scene time
@@ -202,13 +200,13 @@ impl Physics {
             return;
         }
         let orders = std::mem::take(&mut all.sims);
-        let moves = |o: &Order| matches!(o.task, Task::Hung(_)) || self.basins.iter().any(|b| b.over == Some(o.id));
+        let moves = |o: &Order| matches!(o.task, Task::Hung(_)) || self.cast.as_ref().is_some_and(|c| c.stirs(o.id));
         let taken = |o: &Order| exposure.is_some() && moves(o);
         all.pieces.extend(orders.iter().filter(|o| !taken(o)).filter_map(Order::still));
         let mut made: Vec<(u64, Piece)> = self.cast.as_ref().map_or(vec![], |c| c.at(t));
         if let Some(open) = exposure {
             made.extend(self.pours.iter().flat_map(|p| p.at(t, open).into_iter().map(|m| (p.tag, m))));
-            made.extend(self.basins.iter().flat_map(|b| b.at(t, open)));
+            made.extend(self.cast.iter().flat_map(|c| c.liquids(t, open)));
             made.extend(self.hangings.iter().map(|h| (h.tag, h.at(t, open))));
             all.volumes.extend(self.fumes.iter().filter_map(|f| f.at(t, open)));
         }

@@ -11,13 +11,14 @@ use crate::form::Form;
 use crate::grid::Grid;
 use crate::quat::Quat;
 use crate::sdf::distance;
+use crate::swim::{Hold, Swimmer};
 use crate::{Obstacle, GRAVITY};
 use em_base::{par, Aabb, Xf, V3};
 use em_geo::Mesh;
 use std::sync::Arc;
 
 /// Searches for contacts per tick, and steps of motion per search.
-const LOOKS: usize = 8;
+pub const LOOKS: usize = 8;
 const STEPS: usize = 2;
 const LOOK: f32 = 1.0 / (RATE * LOOKS as f32);
 const DT: f32 = LOOK / STEPS as f32;
@@ -68,7 +69,7 @@ impl Default for Touch {
     }
 }
 
-struct Body {
+pub struct Body {
     form: Arc<Form>,
     touch: Touch,
     inv_mass: f32,
@@ -83,11 +84,31 @@ struct Body {
     bustle: f32,
     /// Ticks spent lying still; asleep from `DOZE` on.
     calm: u32,
+    /// The liquid it is in, if it is in one.
+    held: Option<Hold>,
 }
 
 impl Body {
-    fn asleep(&self) -> bool {
+    /// As a liquid sees it, once it has been let go.
+    pub fn swimmer(&self) -> Option<Swimmer<'_>> {
+        let Body { ref form, x, q, v, w, .. } = *self;
+        (self.wait == 0).then(|| Swimmer { form, mass: 1.0 / self.inv_mass, x, q, v, w })
+    }
+    pub fn asleep(&self) -> bool {
         self.calm >= DOZE || self.wait > 0
+    }
+    pub fn wake(&mut self) {
+        self.calm = 0;
+    }
+    /// A liquid takes hold of it or lets it go. What has to move along with it
+    /// from now on takes its share of the momentum.
+    pub fn hold(&mut self, by: Option<Hold>) {
+        let mass = |h: &Option<Hold>| 1.0 / self.inv_mass + h.map_or(0.0, |h| h.along);
+        let share = mass(&self.held) / mass(&by);
+        if let Some(h) = by.filter(|_| share < 1.0) {
+            self.v = h.flow + (self.v - h.flow) * share;
+        }
+        self.held = by;
     }
     fn absent(&self) -> bool {
         self.hidden && self.wait > 0
@@ -249,6 +270,7 @@ impl Rigid {
             touch: s.touch,
             bustle: 0.0,
             calm: 0,
+            held: None,
             form: s.form,
         });
         let floor = room.lo.y - 100.0;
@@ -366,6 +388,10 @@ impl Rigid {
             let l = b.q.back().turn(b.w);
             let gyro = l.cross(b.form.inertia.vector(l));
             b.w = b.w - b.q.turn(b.form.inverse.vector(gyro)) * DT;
+            if let Some((h, s)) = b.held.zip(b.swimmer()) {
+                let turning = (b.form.inertia.x.x + b.form.inertia.y.y + b.form.inertia.z.z) / 3.0;
+                (b.v, b.w) = h.act(&s, turning * s.mass, DT);
+            }
         }
         contacts.iter().for_each(|c| self.act(c, c.n * c.push + c.hold));
         contacts.iter_mut().for_each(|c| self.press(c, true));
@@ -584,14 +610,18 @@ fn manifold(mut hits: Vec<Hit>) -> Vec<Hit> {
     out
 }
 
-impl Process for Rigid {
-    type State = Vec<(V3, Quat)>;
-
-    fn state(&self) -> Self::State {
+impl Rigid {
+    pub fn poses(&self) -> Vec<(V3, Quat)> {
         self.bodies.iter().map(|b| (b.x, b.q)).collect()
     }
 
-    fn tick(&mut self) {
+    pub fn form(&self, i: usize) -> &Form {
+        &self.bodies[i].form
+    }
+
+    /// One tick. Before every one of its `LOOKS`, given with its number,
+    /// whatever else acts on the bodies has its say.
+    pub fn advance(&mut self, mut among: impl FnMut(usize, &mut [Body])) {
         let pairs = self.pairs();
         // Something quick wakes whatever it is about to meet.
         for &(i, j) in &pairs {
@@ -601,8 +631,9 @@ impl Process for Rigid {
                 }
             }
         }
-        let before = self.state();
-        for _ in 0..LOOKS {
+        let before = self.poses();
+        for k in 0..LOOKS {
+            among(k, &mut self.bodies);
             self.look(&pairs);
             (0..STEPS).for_each(|_| self.step());
             self.listen();
@@ -619,6 +650,18 @@ impl Process for Rigid {
                 b.calm = u32::MAX / 2;
             }
         }
+    }
+}
+
+impl Process for Rigid {
+    type State = Vec<(V3, Quat)>;
+
+    fn state(&self) -> Self::State {
+        self.poses()
+    }
+
+    fn tick(&mut self) {
+        self.advance(|_, _| {});
     }
 }
 

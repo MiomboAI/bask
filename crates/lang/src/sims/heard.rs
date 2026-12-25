@@ -1,5 +1,5 @@
 //! What the simulations sound like: bodies that knock against each other and
-//! against the scene, and liquids that are poured.
+//! against the scene or fall into a liquid, and liquids that are poured.
 
 use super::bodies::Cast;
 use super::pour::Jug;
@@ -22,7 +22,7 @@ impl Physics {
     /// What is heard between the scene times `from` and `to`, with times
     /// counted from the first.
     pub fn heard(&self, from: f32, to: f32) -> Vec<Cue> {
-        let mut all = self.cast.as_ref().map_or(vec![], |c| c.heard(from, to));
+        let mut all = self.cast.as_ref().map_or(vec![], |c| [c.heard(from, to), c.splashes(from, to)].concat());
         all.extend(self.flows.iter().filter(|c| c.until > Some(from) && c.from < to).cloned());
         for c in &mut all {
             c.from -= from;
@@ -55,11 +55,37 @@ pub(super) fn flow(o: &Order, j: &Jug, end: f32) -> Option<Cue> {
 }
 
 impl Cast {
+    /// What falls into a liquid between two scene times, in scene time.
+    fn splashes(&self, from: f32, to: f32) -> Vec<Cue> {
+        if self.actors.is_empty() {
+            return vec![];
+        }
+        let mut bake = self.bake.borrow_mut();
+        bake.run(to - self.begin);
+        let blows = bake.process().pools().iter().flat_map(|p| p.blows());
+        let cues = blows.map(|(time, b)| {
+            // A strawberry that falls 30 cm splashes as loud as splashes are.
+            let energy = b.r.powi(3) * b.v.len2() / 2e5;
+            let (voice, size) = if b.r < 1.0 { (Voice::Drip, b.r) } else { (Voice::Splash, b.r / 8.0) };
+            Cue {
+                from: time + self.begin,
+                force: size.clamp(0.1, 1.0),
+                gain: (7.0 * energy.max(1e-3).log10()).clamp(-20.0, 5.0),
+                at: Some(b.at),
+                id: hash::combine64(time.to_bits() as u64, b.at.x.to_bits() as u64),
+                ..Cue::new(voice)
+            }
+        });
+        cues.filter(|c| (from..to).contains(&c.from)).collect()
+    }
+
     /// The impacts between two scene times, in scene time.
     fn heard(&self, from: f32, to: f32) -> Vec<Cue> {
+        let (from, to) = (from - self.begin, to - self.begin);
         let mut bake = self.bake.borrow_mut();
         bake.run(to);
-        let mut knocks: Vec<rigid::Knock> = bake.process().knocks().to_vec();
+        let Some(bodies) = bake.process().bodies() else { return vec![] };
+        let mut knocks: Vec<rigid::Knock> = bodies.knocks().to_vec();
         knocks.retain(|k| (from..to).contains(&k.time));
         knocks.sort_by(|a, b| b.energy().total_cmp(&a.energy()));
         let least = knocks.first().map_or(0.0, |k| FAINT * k.energy());
@@ -72,8 +98,8 @@ impl Cast {
                 let (body, parts) = match o {
                     Other::Body(i) => {
                         let (a, b, f) = bake.get(k.time);
-                        let state = (a[i].0.mix(b[i].0, f), a[i].1.mix(b[i].1, f));
-                        (bake.process().pose(i, state), self.actors[i].pieces.iter().map(Part::of).collect())
+                        let state = (a.bodies[i].0.mix(b.bodies[i].0, f), a.bodies[i].1.mix(b.bodies[i].1, f));
+                        (bodies.pose(i, state), self.actors[i].pieces.iter().map(Part::of).collect())
                     }
                     Other::Mover(i) => (Xf::ID, self.near.iter().filter(|o| o.0.moves()).skip(i).take(1).map(|o| Part::at(o, k.time)).collect()),
                     Other::Still => (Xf::ID, self.near.iter().filter(|o| !o.0.moves()).map(|o| Part::at(o, 0.0)).collect::<Vec<_>>()),
@@ -89,7 +115,7 @@ impl Cast {
             let solids = [solid(Other::Body(k.body), k.n), solid(k.other, -k.n)];
             let voice = Voice::Knock(Knock { solids, speed: k.speed, mass: k.mass });
             let id = hash::combine64(self.actors[k.body].tag, k.time.to_bits() as u64);
-            cues.push(Cue { from: k.time, at: Some(k.place), id, ..Cue::new(voice) });
+            cues.push(Cue { from: k.time + self.begin, at: Some(k.place), id, ..Cue::new(voice) });
         }
         cues.sort_by(|a, b| a.from.total_cmp(&b.from));
         cues
@@ -185,6 +211,13 @@ mod tests {
         assert!(table.size[0] > 140.0 && table.wall > 1.0 && table.wall < 5.0, "{table:?}");
         assert!(k.windows(2).all(|w| w[0].0 <= w[1].0));
         assert!(all.iter().all(|c| c.at.is_some() || c.voice == Voice::Room));
+    }
+
+    #[test]
+    fn a_strawberry_falls_into_milk_with_a_splash() {
+        let all = heard("shot 2s\n  table\n    b = bowl with milk 70%\n    drop strawberry on b from 30\n  camera on b");
+        let splash: Vec<&Cue> = all.iter().filter(|c| c.voice == Voice::Splash).collect();
+        assert!(splash.len() == 1 && (splash[0].from - 0.25).abs() < 0.05, "{splash:?}");
     }
 
     #[test]

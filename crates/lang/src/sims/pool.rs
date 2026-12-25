@@ -1,5 +1,5 @@
 //! Liquid in vessels: `mug with coffee 85%`, at rest until something is
-//! poured in.
+//! poured or falls in.
 
 use super::pour::{liquid, Jug};
 use super::{Order, Task};
@@ -9,15 +9,12 @@ use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use crate::material::{Mat, MatRef};
 use crate::value::Val;
-use em_base::{hash, v3, Xf, V3};
+use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::Shape;
 use em_scene::Slot;
 use em_sim::liquid::Liquid;
-use em_sim::pool::{exposed, Drawn, Pool};
-use em_sim::stream::Spout;
+use em_sim::pool::{Drawn, Pool};
 use em_sim::vessel::Vessel;
-use em_sim::Bake;
-use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -42,12 +39,10 @@ impl Fill {
 /// Two vessels whose floors are closer than this are one.
 const SAME: f32 = 0.5;
 
-/// Pools by what went into them, each worked out when first looked at.
+/// Vessels found already, with the shapes they are part of.
 #[derive(Default)]
 pub struct Pools {
-    /// Vessels found already, with the shapes they are part of.
     vessels: HashMap<u64, (Option<Arc<Vessel>>, Vec<Arc<Shape>>)>,
-    baked: HashMap<u64, Rc<OnceCell<RefCell<Bake<Pool>>>>>,
 }
 
 impl Pools {
@@ -69,22 +64,20 @@ impl Pools {
     }
 }
 
-/// A vessel of the shot at hand that something is poured into.
+/// A vessel of the shot at hand that something happens to.
 pub(super) struct Basin {
     vessel: Vessel,
     volume: f32,
     liquid: Liquid,
     /// Tag, id and material of what was there first, or of the first pour.
     body: (u64, u64, Arc<[Mat]>),
-    bubble: Arc<[Mat]>,
+    /// What bubbles are made of, if anything makes some.
+    bubble: Option<Arc<[Mat]>>,
     /// Whether two different liquids meet.
     mixes: bool,
     /// The fill this replaces.
     pub over: Option<u64>,
     pours: Vec<Pouring>,
-    begin: f32,
-    spouts: Vec<Spout>,
-    baked: Rc<OnceCell<RefCell<Bake<Pool>>>>,
 }
 
 /// One of the streams that go into a basin.
@@ -96,31 +89,35 @@ struct Pouring {
 }
 
 impl Basin {
-    /// A basin for a pour that ends up in `vessel`, given in the scene. One
-    /// of all the `orders` may have filled it.
-    pub fn new(o: &Order, jug: &Rc<Jug>, vessel: Vessel, orders: &[Order]) -> Basin {
-        let here = |o: &&Order| o.fill().is_some_and(|(xf, f)| (xf.point(f.vessel.foot) - vessel.foot).len() < SAME);
-        let first = orders.iter().find(here);
-        let (volume, liquid, body) = match first.and_then(|o| Some((o, o.fill()?))) {
-            Some((o, (xf, f))) => {
-                let mats = jug.mixture.as_ref().unwrap_or(&f.body[0].mats);
-                (f.volume * xf.det().abs(), f.liquid, (o.tag, o.id, mats.clone()))
-            }
-            None => (0.0, jug.liquid, (o.tag, o.id, jug.mats.clone())),
-        };
-        Basin {
-            vessel,
-            volume,
-            liquid,
-            body,
-            bubble: jug.bubble.clone(),
-            mixes: jug.mixture.is_some(),
-            over: first.map(|o| o.id),
+    /// Liquid at rest, if that is what `o` stands for.
+    pub fn still(o: &Order) -> Option<Basin> {
+        let (xf, f) = o.fill()?;
+        Some(Basin {
+            vessel: f.vessel.placed(&xf),
+            volume: f.volume * xf.det().abs(),
+            liquid: f.liquid,
+            body: (o.tag, o.id, f.body[0].mats.clone()),
+            bubble: None,
+            mixes: false,
+            over: Some(o.id),
             pours: vec![],
-            begin: 0.0,
-            spouts: vec![],
-            baked: Default::default(),
-        }
+        })
+    }
+
+    /// What pours into `vessel`, placed in the scene, end up in. One of all
+    /// the `orders` may have filled it.
+    pub fn under(o: &Order, jug: &Rc<Jug>, vessel: Vessel, orders: &[Order]) -> Basin {
+        let empty = Basin {
+            vessel,
+            volume: 0.0,
+            liquid: jug.liquid,
+            body: (o.tag, o.id, jug.mats.clone()),
+            bubble: None,
+            mixes: false,
+            over: None,
+            pours: vec![],
+        };
+        orders.iter().filter_map(Basin::still).find(|b| b.is(&empty.vessel)).unwrap_or(empty)
     }
 
     /// Does a pour into `vessel` end up here too?
@@ -129,36 +126,54 @@ impl Basin {
     }
 
     pub fn add(&mut self, o: &Order, jug: &Rc<Jug>, path: Vec<V3>) {
+        if let Some(both) = &jug.mixture {
+            (self.body.2, self.mixes) = (both.clone(), true);
+        }
+        self.bubble = Some(jug.bubble.clone());
         self.pours.push(Pouring { tag: o.tag, id: o.id, jug: jug.clone(), path });
     }
 
-    /// All streams are known: find or prepare the simulation.
-    pub fn close(&mut self, end: f32, done: &mut Pools) {
-        self.begin = self.pours.iter().map(|p| p.jug.after).fold(0.0, f32::min);
-        self.spouts = self.pours.iter().map(|p| p.jug.spout(&p.path, self.begin, end)).collect();
+    /// The room it takes up.
+    pub fn bounds(&self) -> Aabb {
+        let (v, side) = (&self.vessel, v3(self.vessel.reach, 0.0, self.vessel.reach));
+        Aabb::new(v.foot - side, v.foot + side + V3::Y * v.deep)
+    }
+
+    /// When something begins to happen here, in scene time.
+    pub fn begins(&self) -> f32 {
+        self.pours.iter().map(|p| p.jug.after).fold(0.0, f32::min)
+    }
+
+    /// The simulation from `begin` to `end`, and a key that stands for it.
+    pub fn pool(&self, begin: f32, end: f32) -> (u64, Pool) {
+        let spouts: Vec<_> = self.pours.iter().map(|p| p.jug.spout(&p.path, begin, end)).collect();
         let mut key = hash::combine64(11 + self.mixes as u64, self.volume.to_bits() as u64);
         let mut mix = |v: f32| key = hash::combine64(key, v.to_bits() as u64);
         let v = &self.vessel;
         self.liquid.numbers().into_iter().chain([v.foot.x, v.foot.y, v.foot.z, v.deep]).for_each(&mut mix);
         (0..16).for_each(|i| mix(v.wall(v.deep * (0.06 * i as f32), i as f32)));
-        self.spouts.iter().for_each(|s| s.numbers().for_each(&mut mix));
-        self.baked = done.baked.entry(key).or_default().clone();
+        spouts.iter().for_each(|s| s.numbers().for_each(&mut mix));
+        (key, Pool::new(Arc::new(v.clone()), self.liquid, self.volume, spouts, self.mixes))
     }
 
-    /// Its liquid from scene time `t` on, while the shutter is open, each
-    /// piece with the tag of the statement it comes from.
-    pub fn at(&self, t: f32, open: f32) -> Vec<(u64, Piece)> {
-        let bake = self.baked.get_or_init(|| {
-            let pool = Pool::new(Arc::new(self.vessel.clone()), self.liquid, self.volume, self.spouts.clone(), self.mixes);
-            RefCell::new(Bake::new(pool))
-        });
-        let t = t - self.begin;
-        let Drawn { body, strands, bubbles } = exposed(&mut bake.borrow_mut(), t, t + open, self.body.2[0].mat.interior.is_none());
+    /// Whether nothing shows through its liquid.
+    pub fn opaque(&self) -> bool {
+        self.body.2[0].mat.interior.is_none()
+    }
+
+    /// The pieces its liquid consists of, each with the tag of the statement
+    /// it comes from.
+    pub fn pieces(&self, d: Drawn) -> Vec<(u64, Piece)> {
         let (tag, id, mats) = &self.body;
-        let own = [(body, mats, 1u64), (bubbles, &self.bubble, 2)].into_iter().map(|(m, mats, k)| (*tag, hash::combine64(*id, k), m, mats));
-        let falling = strands.into_iter().zip(&self.pours).map(|(m, p)| (p.tag, p.id, m, &p.jug.mats));
-        let there = own.chain(falling).filter(|m| !m.2.tri.is_empty());
-        there.map(|(tag, id, m, mats)| (tag, Piece {
+        let own = |k: u64, m, mats| (*tag, hash::combine64(*id, k), m, mats);
+        // A ray keeps apart which bodies it is inside of by their pieces: what
+        // may overlap has to be several.
+        let mut all = vec![own(1, d.body, mats), own(3, d.drops, mats)];
+        all.extend(self.bubble.iter().map(|air| own(2, d.bubbles.clone(), air)));
+        all.extend(d.crowns.into_iter().map(|(k, m)| own(4 + k as u64, m, mats)));
+        all.extend(d.strands.into_iter().zip(&self.pours).map(|(m, p)| (p.tag, p.id, m, &p.jug.mats)));
+        all.retain(|m| !m.2.tri.is_empty());
+        let piece = |(tag, id, m, mats): (u64, u64, _, &Arc<[Mat]>)| (tag, Piece {
             shape: Arc::new(Shape::new(m)),
             xf: Xf::ID,
             mats: mats.clone(),
@@ -166,7 +181,8 @@ impl Basin {
             light: None,
             no_shadow: false,
             off_camera: false,
-        })).collect()
+        });
+        all.into_iter().map(piece).collect()
     }
 }
 
@@ -248,6 +264,23 @@ mod tests {
         let still = level(&made_of(&mut s, 23, "coffee")[0]);
         assert!(level(&mixed[0]) > still + 0.2, "{} over {still}", level(&mixed[0]));
         assert!(mixed[0].shape.mesh.uv.iter().any(|u| u[0] > 0.2));
+    }
+
+    #[test]
+    fn berries_float_whether_they_fall_in_or_the_milk_comes_to_them() {
+        let top = |s: &mut crate::Stage, frame: usize, mat: &str| {
+            made_of(s, frame, mat).iter().map(|i| i.shape.bounds().transformed(&i.xf[0]).hi.y).fold(f32::NEG_INFINITY, f32::max)
+        };
+        let fall = "table\n  b = bowl with milk 60%\n  drop ball .8 plastic stock .5,1,1 on b from 20 after -4\nshot 1s";
+        let come = "table\n  b = bowl\n  drop ball .8 plastic stock .5,1,1 on b from 5 after -6\npour milk in b from 3,14,0 rate 120 after -5 for 2.5\nshot 1s";
+        for src in [fall, come] {
+            let film = Film::compile(src).unwrap();
+            let mut s = film.stage(0, Cache::default()).unwrap();
+            // Half of it is over the milk from the first frame on.
+            let (ball, milk) = (top(&mut s, 0, "plastic"), top(&mut s, 0, "milk"));
+            assert!((ball - milk - 0.7).abs() < 0.15, "{ball} over {milk}: {src}");
+            assert!((top(&mut s, 20, "plastic") - ball).abs() < 0.05);
+        }
     }
 
     #[test]

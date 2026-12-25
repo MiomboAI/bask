@@ -1,6 +1,7 @@
 //! Rigid bodies: `loose` and `push` on any object, `drop`, and the heap that
-//! `pile` finds.
+//! `pile` finds. The vessels they may fall into are part of their simulation.
 
+use super::pool::Basin;
 use super::{keyed, Order, Task};
 use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Named, Names};
@@ -11,7 +12,8 @@ use em_geo::{shapes, Mesh, Shape};
 use em_scene::sound::Stock;
 use em_sim::form::Form;
 use em_sim::rigid::{Rigid, Start, Touch};
-use em_sim::{Bake, Obstacle, GRAVITY};
+use em_sim::world::World;
+use em_sim::{Bake, Obstacle, GRAVITY, RATE};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -31,7 +33,8 @@ pub struct Free {
     /// Velocity in cm/s and spin in turns per second.
     pub push: V3,
     pub spin: V3,
-    /// Scene time at which it is let go.
+    /// Scene time at which it is let go. What fell before the scene begins has
+    /// come to rest by then.
     pub after: f32,
     pub bounce: Option<f32>,
 }
@@ -47,7 +50,7 @@ impl Free {
 #[derive(Default)]
 pub struct Bodies {
     forms: HashMap<u64, Arc<Form>>,
-    rigid: HashMap<u64, Rc<RefCell<Bake<Rigid>>>>,
+    worlds: HashMap<u64, Rc<RefCell<Bake<World>>>>,
 }
 
 impl Bodies {
@@ -98,76 +101,114 @@ fn ground() -> Obstacle {
     Obstacle::still(Arc::new(Shape::new(shapes::plane(1e4, 1e4))), Xf::ID)
 }
 
-/// All loose bodies of a shot.
+/// All loose bodies of a shot, and the vessels in which something happens.
 pub(super) struct Cast {
-    pub bake: Rc<RefCell<Bake<Rigid>>>,
+    pub bake: Rc<RefCell<Bake<World>>>,
+    /// Scene time at which the simulation begins, never after 0.
+    pub begin: f32,
     pub actors: Vec<Actor>,
+    basins: Vec<Basin>,
     /// What they can run into, and what that is made of.
     pub near: Vec<(Obstacle, Stock)>,
 }
 
 pub(super) struct Actor {
     pub tag: u64,
-    /// When it appears.
+    /// When it appears, in scene time.
     from: f32,
     /// In the body's frame.
     pub pieces: Vec<Piece>,
 }
 
 impl Cast {
-    /// `stocks` says what each of the `obstacles` is made of.
-    pub fn new(orders: &[Order], obstacles: &[Obstacle], stocks: &[Stock], end: f32, bakes: &mut Bodies) -> Option<Cast> {
+    /// `stocks` says what each of the `obstacles` is made of. Something is
+    /// poured into each of the `basins`; those a body may fall into are found
+    /// here.
+    pub fn new(orders: &[Order], obstacles: &[Obstacle], stocks: &[Stock], mut basins: Vec<Basin>, end: f32, bakes: &mut Bodies) -> Option<Cast> {
         let (mut actors, mut starts) = (vec![], vec![]);
-        let mut key = 0;
+        let loose = || orders.iter().filter_map(|o| match &o.task {
+            Task::Body(b) if !b.pieces.is_empty() => Some((o, b)),
+            _ => None,
+        });
+        let begin = loose().map(|(_, b)| b.free.after).chain(basins.iter().map(Basin::begins)).fold(0.0, f32::min);
+        let mut key = begin.to_bits() as u64;
         let mut room = Aabb::EMPTY;
-        for o in orders {
-            let Task::Body(b) = &o.task else { continue };
-            if b.pieces.is_empty() {
-                continue;
-            }
+        for (o, b) in loose() {
             let (frame, mut pieces) = framed(&b.pieces);
             let (form_key, form) = bakes.form(&pieces);
             pieces.iter_mut().for_each(|p| p.id = hash::combine64(o.id, p.id));
             let at = o.xf * frame;
             let speed = o.xf.vector(b.free.push);
             let spin = o.xf.vector(b.free.spin) * std::f32::consts::TAU;
-            let wait = b.free.after.max(0.0);
+            let wait = b.free.after - begin;
             let touch = b.free.touch();
             let mass = form.volume * density(&pieces);
             key = keyed(hash::combine64(key, form_key), &at);
             for v in [speed.x, speed.y, speed.z, spin.x, spin.y, spin.z, wait, touch.bounce, mass] {
                 key = hash::combine64(key, v.to_bits() as u64);
             }
-            room = room.union(&reach(at.point(form.center), form.radius, speed, end));
+            room = room.union(&reach(at.point(form.center), form.radius, speed, end - begin));
             starts.push(Start { form, mass, at, speed, spin, wait, hidden: b.hidden, touch });
-            actors.push(Actor { tag: o.tag, from: if b.hidden { wait } else { 0.0 }, pieces });
+            actors.push(Actor { tag: o.tag, from: if b.hidden { b.free.after } else { f32::NEG_INFINITY }, pieces });
         }
-        if actors.is_empty() {
+        for b in orders.iter().filter_map(Basin::still) {
+            if b.bounds().meets(&room) && basins.iter().all(|o| o.over != b.over) {
+                basins.push(b);
+            }
+        }
+        if actors.is_empty() && basins.is_empty() {
             return None;
         }
         let around = |o: &(&Obstacle, &Stock)| o.0.moves() || o.0.shape.bounds().transformed(&o.0.path[0]).meets(&room);
-        let near: Vec<(Obstacle, Stock)> =
-            obstacles.iter().zip(stocks).filter(around).map(|(o, s)| (o.clone(), *s)).collect();
+        // Nothing moves before the scene begins.
+        let early = (-begin * RATE).round() as usize;
+        let rested = |o: &Obstacle| {
+            let still = if o.moves() { early } else { 0 };
+            Obstacle { path: [o.path[0]].into_iter().cycle().take(still).chain(o.path.iter().copied()).collect(), ..o.clone() }
+        };
+        let near: Vec<(Obstacle, Stock)> = obstacles.iter().zip(stocks).filter(around).map(|(o, s)| (rested(o), *s)).collect();
         for (o, _) in &near {
             key = hash::combine64(key, Arc::as_ptr(&o.shape) as u64);
             key = o.path.iter().fold(key, keyed);
         }
-        let bake = bakes.rigid.entry(key).or_insert_with(|| {
-            let all: Vec<Obstacle> = near.iter().map(|o| o.0.clone()).chain([ground()]).collect();
-            Rc::new(RefCell::new(Bake::new(Rigid::new(&all, starts, room))))
+        let (keys, pools): (Vec<u64>, Vec<_>) = basins.iter().map(|b| b.pool(begin, end)).unzip();
+        key = keys.into_iter().fold(key, hash::combine64);
+        let bake = bakes.worlds.entry(key).or_insert_with(|| {
+            let bodies = (!starts.is_empty()).then(|| {
+                let all: Vec<Obstacle> = near.iter().map(|o| o.0.clone()).chain([ground()]).collect();
+                Rigid::new(&all, starts, room)
+            });
+            Rc::new(RefCell::new(Bake::new(World::new(bodies, pools))))
         });
-        Some(Cast { bake: bake.clone(), actors, near })
+        Some(Cast { bake: bake.clone(), begin, actors, basins, near })
     }
 
     /// The pieces of every body present at `t`, each with the tag of its order.
     pub fn at(&self, t: f32) -> Vec<(u64, Piece)> {
+        if self.actors.is_empty() {
+            return vec![];
+        }
         let mut bake = self.bake.borrow_mut();
-        let (a, b, f) = bake.at(t);
-        let mix = |i: usize| (a[i].0.mix(b[i].0, f), a[i].1.mix(b[i].1, f));
+        let (a, b, f) = bake.at(t - self.begin);
+        let mix = |i: usize| (a.bodies[i].0.mix(b.bodies[i].0, f), a.bodies[i].1.mix(b.bodies[i].1, f));
         let states: Vec<_> = (0..self.actors.len()).map(mix).collect();
-        let poses: Vec<Xf> = states.into_iter().enumerate().map(|(i, s)| bake.process().pose(i, s)).collect();
-        let there = self.actors.iter().zip(poses).filter(|(a, _)| t >= a.from);
-        there.flat_map(|(a, m)| a.pieces.iter().map(move |p| (a.tag, Piece { xf: m * p.xf, ..p.clone() }))).collect()
+        let there = self.actors.iter().zip(states).enumerate().filter(|(_, (a, _))| t >= a.from);
+        there.filter_map(|(i, (a, s))| Some((a, bake.process().bodies()?.pose(i, s))))
+            .flat_map(|(a, m)| a.pieces.iter().map(move |p| (a.tag, Piece { xf: m * p.xf, ..p.clone() })))
+            .collect()
+    }
+
+    /// Whether the liquid at rest that has this id is stirred.
+    pub fn stirs(&self, id: u64) -> bool {
+        self.basins.iter().any(|b| b.over == Some(id))
+    }
+
+    /// The liquids in the vessels from `t` on, while the shutter is open.
+    pub fn liquids(&self, t: f32, open: f32) -> Vec<(u64, Piece)> {
+        let t = t - self.begin;
+        let mut bake = self.bake.borrow_mut();
+        let drawn = |(k, b): (usize, &Basin)| b.pieces(World::exposed(&mut bake, k, t, t + open, b.opaque()));
+        self.basins.iter().enumerate().flat_map(drawn).collect()
     }
 }
 

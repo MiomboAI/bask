@@ -78,9 +78,10 @@ pub struct Stock {
 }
 
 impl Default for Stock {
-    /// Firm flesh: fruit, bread, wax and whatever says nothing of itself.
+    /// Firm flesh: fruit, bread, wax and whatever says nothing of itself. It
+    /// floats, but most of it under water.
     fn default() -> Stock {
-        Stock { density: 1.0, speed: 0.2, ring: 1.5 }
+        Stock { density: 0.9, speed: 0.2, ring: 1.5 }
     }
 }
 
