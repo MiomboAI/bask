@@ -80,8 +80,10 @@ so every stage is 8-wide. Next-event estimation with multiple importance
 sampling. A `Backdrop` is path-traced once per shot into a panorama with the
 distance of every texel (`scenery`, `env`), so that it shifts with the viewer;
 its windows stay area lights and its geometry still blocks the sun. Clear
-bodies nest by `rank`. `Frame` carries diffuse and glossy
-light separately, with variance and features, for the filter in `em-post`.
+bodies nest by `rank`. `Frame` carries the light in parts (`Air`, `Body`,
+`Gloss`) that are smooth in different ways, each in two halves with its
+variance, and averaged guides (reflectances, normal, depth) of the first
+surface that shows itself through glass and mirrors, for `em-post`.
 
 Half of the samples go evenly to all pixels; `plan` spreads the rest by how
 much the first ones disagreed and how much work they were, so `Settings::spp`
@@ -97,6 +99,13 @@ them and draws their discs without noise into `Frame::lamps`; paths walk
 through these lamps until they have met a surface.
 
 ## Finish (`em-post`)
+
+`denoise` works on a `Plate` per frame and a window of two frames either side
+(`cli/window.rs` traces ahead, cut at the ends of a shot; `still` does without):
+fireflies down, light divided by reflectance, `merge` along the motion of
+items and camera, `fit` by local linear regression on the guides. A frame
+stays a function of its number: it gets the same window wherever a rendering
+starts.
 
 `expose` meters three small frames of a shot, once: the light on whatever is
 in focus, the brightness of the picture, the highlights. `develop` then goes
