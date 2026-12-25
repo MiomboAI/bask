@@ -169,6 +169,18 @@ fn exec(i: &Inst, r: &[Reg], n: usize) {
             Un::Cos => map1(r, i, n, |a| a.cos()),
             Un::Asin => map1(r, i, n, |a| a.asin()),
             Un::Acos => map1(r, i, n, |a| a.acos()),
+            Un::Ease => map1(r, i, n, |a| {
+                let k = a.saturate();
+                k * k * (Fx8::splat(3.0) - k * 2.0)
+            }),
+            Un::EaseSlope => map1(r, i, n, |a| {
+                let k = a.saturate();
+                k * k.inv() * 6.0
+            }),
+            Un::EaseBend => map1(r, i, n, |a| {
+                let inside = a.gt(Fx8::zero()) & a.lt(Fx8::one());
+                inside.select(Fx8::splat(6.0) - a * 12.0, Fx8::zero())
+            }),
         },
         Op::Bin(b) => match b {
             Bin::Add => map2(r, i, n, |a, b| a + b),

@@ -11,7 +11,7 @@ use crate::error::{err, nearest, Result};
 use crate::eval::{Held, Voice};
 use crate::value::{Val, S};
 use em_base::{hash, v3, V3};
-use em_field::{Graph, Input, Program, Un, N};
+use em_field::{Graph, Program, Un, N};
 use em_scene::{Material, Medium, Slot};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -374,17 +374,9 @@ impl Builder<'_> {
         if slopes.iter().all(|&d| g.constant(d) == Some(0.0)) {
             return Ok(None);
         }
-        // The square of a lobe's width is twice the variance of the slopes:
-        // here the mean over the two directions along the surface.
-        let lost = g.lost_slope(height);
-        let mut width2 = g.k(0.0);
-        for (lost, n) in lost.into_iter().zip([Input::Nx, Input::Ny, Input::Nz]) {
-            let (n, one) = (g.input(n), g.k(1.0));
-            let nn = g.mul(n, n);
-            let along = g.sub(one, nn);
-            let part = g.mul(lost, along);
-            width2 = g.sum(width2, part);
-        }
+        // The square of a lobe's width is twice the variance of the slopes in
+        // one direction, so the sum over both.
+        let width2 = g.lost_slope(height);
         if g.constant(width2) == Some(0.0) {
             return Ok(Some(slopes));
         }
@@ -454,7 +446,7 @@ mod tests {
             .map(|k| {
                 let mut r = Rng::new(k);
                 let around = |r: &mut Rng, s: f32| v3(r.range(-s, s), r.range(-s, s), r.range(-s, s));
-                (around(&mut r, 25.0), around(&mut r, 1.0).norm(), around(&mut r, 25.0))
+                (around(&mut r, 200.0), around(&mut r, 1.0).norm(), around(&mut r, 200.0))
             })
             .map(|(p, n, uv)| [p, n, uv])
             .collect();
@@ -525,7 +517,7 @@ mod tests {
     #[test]
     #[ignore = "a measurement"]
     fn cost_of_every_material() {
-        const N: usize = 1 << 15;
+        const N: usize = 1 << 13;
         let film = Film::compile("").unwrap();
         let [_, mats, ..] = film.vocabulary();
         let mut costs: Vec<(f64, usize, &str)> = mats
@@ -538,7 +530,7 @@ mod tests {
                     std::hint::black_box(sampled(m, N, 0.02));
                     t.elapsed().as_nanos() as f64 / N as f64
                 };
-                ((0..3).map(|_| once()).fold(f64::MAX, f64::min), m.program.len(), name)
+                ((0..12).map(|_| once()).fold(f64::MAX, f64::min), m.program.len(), name)
             })
             .collect();
         costs.sort_by(|a, b| b.0.total_cmp(&a.0));

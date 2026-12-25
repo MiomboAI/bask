@@ -3,6 +3,7 @@
 use crate::noise;
 use crate::program::{Inst, Op, Program};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// What a program may read about the point it is evaluated at.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -43,6 +44,12 @@ pub enum Input {
     Curve,
 }
 
+/// Inputs that say where on an object a point is: its position, and the
+/// surface coordinates with their slopes.
+const AXES: [Input; 3] = [Input::X, Input::Y, Input::Z];
+const SURFACE: [(Input, [Input; 3]); 2] =
+    [(Input::U, [Input::Ux, Input::Uy, Input::Uz]), (Input::V, [Input::Vx, Input::Vy, Input::Vz])];
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Un {
     Neg,
@@ -55,6 +62,12 @@ pub enum Un {
     Cos,
     Asin,
     Acos,
+    /// Smooth step: 0 up to 0, 1 from 1 on, 3x^2 - 2x^3 between; then its
+    /// slope and the slope of that. One instruction each, because nearly
+    /// every pattern goes through it.
+    Ease,
+    EaseSlope,
+    EaseBend,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -95,6 +108,9 @@ pub enum Tex {
     Saw,
 }
 
+/// The output of `Tex::Saw` that is a whole number.
+const WHOLE: u8 = 2;
+
 impl Tex {
     /// First output of the gradient belonging to output `i`.
     fn gradient(self, i: u8) -> Option<u8> {
@@ -103,7 +119,7 @@ impl Tex {
             (Tex::Cells, 0) => Some(4),
             (Tex::Cells, 1) => Some(7),
             (Tex::Saw, 0) => Some(3),
-            (Tex::Saw, 2) => Some(4),
+            (Tex::Saw, WHOLE) => Some(4),
             _ => None,
         }
     }
@@ -129,13 +145,25 @@ impl Tex {
     }
 }
 
-/// What a derivative is taken with respect to.
+/// What a derivative is for, and so what it does on reaching a pattern.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-enum Wrt {
-    /// Object-space x, y or z.
-    Axis(u8),
-    /// Any other quantity in the graph.
-    Node(N),
+enum For {
+    /// The slope of a field: on to the coordinates, by the pattern's gradient.
+    /// Whole numbers are steps, and steps are flat.
+    Slope,
+    /// How fast a coordinate moves, to filter what is drawn on it. The number
+    /// of a cell moves as soon as cells are too small to tell apart.
+    Rate,
+    /// How much a value hangs on each pattern: stop there. Moving a pattern
+    /// about leaves it as strong as it was, so what its coordinates lost is
+    /// no loss of its own; only whole numbers grow with theirs.
+    Weight,
+}
+
+/// How much a value hangs on a pattern: its derivative `by` the output `on`.
+struct Weight {
+    on: N,
+    by: N,
 }
 
 /// Handle to a node.
@@ -159,7 +187,9 @@ enum Node {
 pub struct Graph {
     nodes: Vec<Node>,
     index: HashMap<Node, N>,
-    derivs: HashMap<(N, Wrt), N>,
+    /// Which nodes depend on a place, and which on a pattern.
+    reads: Vec<[bool; 2]>,
+    derivs: HashMap<(N, For), Rc<HashMap<N, N>>>,
 }
 
 fn fold1(op: Un, a: f32) -> f32 {
@@ -174,6 +204,15 @@ fn fold1(op: Un, a: f32) -> f32 {
         Un::Cos => a.cos(),
         Un::Asin => a.clamp(-1.0, 1.0).asin(),
         Un::Acos => a.clamp(-1.0, 1.0).acos(),
+        Un::Ease => {
+            let k = a.clamp(0.0, 1.0);
+            k * k * (3.0 - 2.0 * k)
+        }
+        Un::EaseSlope => {
+            let k = a.clamp(0.0, 1.0);
+            6.0 * k * (1.0 - k)
+        }
+        Un::EaseBend => (6.0 - 12.0 * a) * (a > 0.0 && a < 1.0) as u8 as f32,
     }
 }
 
@@ -203,6 +242,15 @@ impl Graph {
         let i = N(self.nodes.len() as u32);
         self.nodes.push(n);
         self.index.insert(n, i);
+        let mut reads = [
+            matches!(n, Node::In(x) if AXES.contains(&x) || SURFACE.iter().any(|s| s.0 == x)),
+            matches!(n, Node::Out(..)),
+        ];
+        for a in self.operands(i.0 as usize) {
+            let of = self.reads[a.0 as usize];
+            reads = [reads[0] | of[0], reads[1] | of[1]];
+        }
+        self.reads.push(reads);
         i
     }
 
@@ -228,8 +276,35 @@ impl Graph {
         }
         match (op, self.nodes[a.0 as usize]) {
             (Un::Neg, Node::Un(Un::Neg, b)) => b,
+            (Un::Neg, Node::Bin(Bin::Sub, x, y)) => self.bin(Bin::Sub, y, x),
+            (Un::Neg, Node::Bin(Bin::Mul, x, y)) if self.constant(x).or(self.constant(y)).is_some() => {
+                let minus = self.k(-1.0);
+                self.bin(Bin::Mul, minus, a)
+            }
             (Un::Abs, Node::Un(Un::Abs, _)) => a,
+            (Un::Abs, Node::Un(Un::Neg, b)) => self.un(Un::Abs, b),
             _ => self.add(Node::Un(op, a)),
+        }
+    }
+
+    /// `n` as a constant and the rest of the sum or product it is part of.
+    fn split(&self, op: Bin, n: N) -> Option<(f32, N)> {
+        match self.nodes[n.0 as usize] {
+            Node::Bin(o, x, y) if o == op => match (self.constant(x), self.constant(y)) {
+                (Some(k), _) => Some((k, y)),
+                (_, Some(k)) => Some((k, x)),
+                _ => None,
+            },
+            Node::Un(Un::Neg, x) if op == Bin::Mul => Some((-1.0, x)),
+            _ => None,
+        }
+    }
+
+    /// `n` if it is `-x`: that `x`.
+    fn negated(&self, n: N) -> Option<N> {
+        match self.nodes[n.0 as usize] {
+            Node::Un(Un::Neg, x) => Some(x),
+            _ => None,
         }
     }
 
@@ -253,6 +328,24 @@ impl Graph {
             (Bin::Pow, _, Some(2.0)) => return self.bin(Bin::Mul, a, a),
             (Bin::Sub | Bin::Less, ..) if a == b => return self.k(0.0),
             (Bin::Min | Bin::Max, ..) if a == b => return a,
+            (Bin::Mul, Some(-1.0), _) if self.split(op, b).is_none() => return self.un(Un::Neg, b),
+            (Bin::Mul, _, Some(-1.0)) if self.split(op, a).is_none() => return self.un(Un::Neg, a),
+            _ => {}
+        }
+        // Chains of constants and signs, which differentiation leaves behind.
+        if matches!(op, Bin::Add | Bin::Mul) {
+            for (k, x) in [(ka, b), (kb, a)] {
+                if let (Some(k), Some((more, rest))) = (k, self.split(op, x)) {
+                    let k = self.k(fold2(op, k, more));
+                    return self.bin(op, k, rest);
+                }
+            }
+        }
+        match (op, self.negated(a), self.negated(b)) {
+            (Bin::Add, _, Some(y)) => return self.bin(Bin::Sub, a, y),
+            (Bin::Add, Some(x), _) => return self.bin(Bin::Sub, b, x),
+            (Bin::Sub, _, Some(y)) => return self.bin(Bin::Add, a, y),
+            (Bin::Mul | Bin::Div, Some(x), Some(y)) => return self.bin(op, x, y),
             _ => {}
         }
         let commutes = matches!(op, Bin::Add | Bin::Mul | Bin::Min | Bin::Max);
@@ -272,17 +365,28 @@ impl Graph {
     /// Evaluate a noise at `p`, filtered to the sample footprint. The filter
     /// width follows from how fast `p` changes with object position.
     pub fn tex(&mut self, t: Tex, p: [N; 3]) -> N {
-        let mut rate = self.k(0.0);
+        let mut rates = vec![];
         for c in p {
-            for axis in 0..3 {
-                let d = self.deriv(c, axis);
-                let d = self.un(Un::Abs, d);
-                rate = self.bin(Bin::Max, rate, d);
+            let by = self.derivatives(c, For::Rate);
+            rates.extend(AXES.iter().filter_map(|&x| self.toward(&by, x)));
+            for (x, slopes) in SURFACE {
+                if let Some(d) = self.toward(&by, x) {
+                    let speed2 = self.length2(slopes);
+                    let speed = self.un(Un::Sqrt, speed2);
+                    rates.push(self.mul(d, speed));
+                }
             }
         }
+        let rate = self.largest(&rates);
         let foot = self.input(Input::Foot);
         let width = self.bin(Bin::Mul, rate, foot);
         self.add(Node::Tex(t, [p[0], p[1], p[2], width]))
+    }
+
+    /// Largest absolute value.
+    fn largest(&mut self, of: &[N]) -> N {
+        let all: Vec<N> = of.iter().map(|&x| self.un(Un::Abs, x)).collect();
+        all.into_iter().reduce(|a, b| self.bin(Bin::Max, a, b)).unwrap_or_else(|| self.k(0.0))
     }
 
     /// Output `i` of a noise node.
@@ -307,62 +411,120 @@ impl Graph {
     /// Partial derivative with respect to object-space x, y or z (`axis` 0-2).
     /// Normals and footprints count as constants.
     pub fn deriv(&mut self, n: N, axis: u8) -> N {
-        self.derive(n, Wrt::Axis(axis))
+        let by = self.derivatives(n, For::Slope);
+        let mut sum = self.toward(&by, AXES[axis as usize]).unwrap_or_else(|| self.k(0.0));
+        for (x, slopes) in SURFACE {
+            if let Some(d) = self.toward(&by, x) {
+                let slope = self.input(slopes[axis as usize]);
+                let part = self.mul(d, slope);
+                sum = self.sum(sum, part);
+            }
+        }
+        sum
     }
 
-    fn derive(&mut self, n: N, x: Wrt) -> N {
-        if x == Wrt::Node(n) {
-            return self.k(1.0);
+    /// The derivative with respect to input `x`, if there is one.
+    fn toward(&self, by: &HashMap<N, N>, x: Input) -> Option<N> {
+        self.index.get(&Node::In(x)).and_then(|i| by.get(i)).copied()
+    }
+
+    /// Derivatives of `n` with respect to everything it reads, in one sweep
+    /// from the result back to its inputs: a field has one value and many
+    /// inputs, so this shares nearly all of the work between them.
+    fn derivatives(&mut self, n: N, what: For) -> Rc<HashMap<N, N>> {
+        if let Some(d) = self.derivs.get(&(n, what)) {
+            return d.clone();
         }
-        if let Some(&d) = self.derivs.get(&(n, x)) {
-            return d;
-        }
-        let d = match (self.nodes[n.0 as usize], x) {
-            (Node::In(Input::X), Wrt::Axis(0)) => self.k(1.0),
-            (Node::In(Input::Y), Wrt::Axis(1)) => self.k(1.0),
-            (Node::In(Input::Z), Wrt::Axis(2)) => self.k(1.0),
-            (Node::In(Input::U), Wrt::Axis(a)) => self.input([Input::Ux, Input::Uy, Input::Uz][a as usize]),
-            (Node::In(Input::V), Wrt::Axis(a)) => self.input([Input::Vx, Input::Vy, Input::Vz][a as usize]),
-            (Node::K(_) | Node::In(_) | Node::Tex(..), _) => self.k(0.0),
-            (Node::Un(op, a), _) => {
-                let da = self.derive(a, x);
-                if self.constant(da) == Some(0.0) {
-                    da
-                } else {
-                    let slope = self.slope(op, a, n);
-                    self.mul(slope, da)
+        let mut by: HashMap<N, N> = HashMap::from([(n, self.k(1.0))]);
+        // Nodes come after their operands.
+        for i in (0..=n.0).rev().map(N) {
+            let Some(&d) = by.get(&i) else { continue };
+            for (a, part) in self.pull(i, d, what) {
+                let [place, pattern] = self.reads[a.0 as usize];
+                let hangs = if what == For::Weight { pattern } else { place };
+                if !hangs || self.constant(part) == Some(0.0) {
+                    continue;
                 }
+                let sum = match by.get(&a) {
+                    Some(&s) => self.sum(s, part),
+                    None => part,
+                };
+                by.insert(a, sum);
             }
-            (Node::Bin(op, a, b), _) => self.derive_bin(op, a, b, n, x),
-            (Node::Sel(c, a, b), _) => {
-                let (da, db) = (self.derive(a, x), self.derive(b, x));
-                self.select(c, da, db)
+        }
+        let by = Rc::new(by);
+        self.derivs.insert((n, what), by.clone());
+        by
+    }
+
+    /// The part of derivative `d` that node `i` hands to each of its operands.
+    fn pull(&mut self, i: N, d: N, what: For) -> Vec<(N, N)> {
+        match self.nodes[i.0 as usize] {
+            Node::K(_) | Node::In(_) | Node::Tex(..) => vec![],
+            Node::Un(op, a) => {
+                let slope = self.slope(op, a, i);
+                vec![(a, self.mul(d, slope))]
             }
-            // Moving a pattern about leaves it as strong as it was, so what
-            // its coordinates lost is no loss of its own. Whole numbers are
-            // the exception: they grow with their coordinate.
-            (Node::Out(t, i), Wrt::Node(_)) => match self.texture(t) {
-                (Tex::Saw, [c, ..]) if i == 2 => self.derive(c, x),
-                _ => self.k(0.0),
-            },
-            (Node::Out(t, i), Wrt::Axis(_)) => {
+            Node::Bin(op, a, b) => self.pull_bin(op, a, b, i, d),
+            Node::Sel(c, a, b) => {
+                let zero = self.k(0.0);
+                vec![(a, self.select(c, d, zero)), (b, self.select(c, zero, d))]
+            }
+            Node::Out(t, k) => {
                 let (kind, p) = self.texture(t);
-                let mut sum = self.k(0.0);
-                if let Some(first) = kind.gradient(i) {
-                    for (k, c) in p.iter().enumerate() {
-                        let dc = self.derive(*c, x);
-                        if self.constant(dc) != Some(0.0) {
-                            let g = self.out(t, first + k as u8);
-                            let term = self.mul(g, dc);
-                            sum = self.sum(sum, term);
-                        }
-                    }
+                let whole = kind == Tex::Saw && k == WHOLE;
+                match (what, kind.gradient(k)) {
+                    (For::Weight, _) if whole => vec![(p[0], d)],
+                    (For::Slope, _) if whole => vec![],
+                    (For::Weight, _) | (_, None) => vec![],
+                    // Reading a gradient makes the noise work it out, so only
+                    // where there is a slope to follow.
+                    (_, Some(first)) => (0..3)
+                        .filter(|&c| self.reads[p[c].0 as usize][0])
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .map(|c| {
+                            let g = self.out(t, first + c as u8);
+                            (p[c], self.mul(d, g))
+                        })
+                        .collect(),
                 }
-                sum
             }
-        };
-        self.derivs.insert((n, x), d);
-        d
+        }
+    }
+
+    fn pull_bin(&mut self, op: Bin, a: N, b: N, value: N, d: N) -> Vec<(N, N)> {
+        match op {
+            Bin::Add => vec![(a, d), (b, d)],
+            Bin::Sub => vec![(a, d), (b, self.un(Un::Neg, d))],
+            Bin::Mul => vec![(a, self.mul(d, b)), (b, self.mul(d, a))],
+            Bin::Div => {
+                let da = self.div(d, b);
+                let db = self.mul(da, value);
+                vec![(a, da), (b, self.un(Un::Neg, db))]
+            }
+            Bin::Min | Bin::Max => {
+                let (less, zero) = (self.bin(Bin::Less, a, b), self.k(0.0));
+                let (first, second) = (self.select(less, d, zero), self.select(less, zero, d));
+                if op == Bin::Min { vec![(a, first), (b, second)] } else { vec![(a, second), (b, first)] }
+            }
+            Bin::Pow => {
+                // Exponent treated as locally constant.
+                let one = self.k(1.0);
+                let e = self.sub(b, one);
+                let p = self.bin(Bin::Pow, a, e);
+                let s = self.mul(b, p);
+                vec![(a, self.mul(s, d))]
+            }
+            Bin::Atan2 => {
+                let (aa, bb) = (self.mul(a, a), self.mul(b, b));
+                let den = self.sum(aa, bb);
+                let d = self.div(d, den);
+                let db = self.mul(d, a);
+                vec![(a, self.mul(d, b)), (b, self.un(Un::Neg, db))]
+            }
+            Bin::Less => vec![],
+        }
     }
 
     /// Kind and coordinates of a noise node.
@@ -373,86 +535,118 @@ impl Graph {
         }
     }
 
-    /// Variance that footprint filters removed from `n`.
+    /// Variance that footprint filters removed from `n`: the sum over the
+    /// patterns it reads of what each lost, as `n` passes it on.
     pub fn lost(&mut self, n: N) -> N {
-        self.lost_to_order(n, 2)
+        let mut sum = self.k(0.0);
+        for w in self.weights(n) {
+            if let Some(lost) = self.lost_output(w.on) {
+                let gain = self.mean_square(&w, 0.5);
+                let part = self.mul(gain, lost);
+                sum = self.sum(sum, part);
+            }
+        }
+        sum
     }
 
-    /// Sum over the noises `n` reads of what each lost, as `n` passes it on.
-    fn lost_to_order(&mut self, n: N, order: u8) -> N {
-        let mut sum = self.k(0.0);
-        for (o, t, i) in self.noises(n) {
-            let (kind, _) = self.texture(t);
-            let Some((from, scale)) = kind.lost(i) else { continue };
-            let s = self.derive(n, Wrt::Node(o));
-            // Two noises that act on each other are both counted for it.
-            let gain = if order == 1 { self.mul(s, s) } else { self.mean_square(s, 0.5) };
-            let part = self.scaled(gain, t, from, scale);
+    /// Variance that footprint filters removed from the slope of `n`, summed
+    /// over the two directions along the surface.
+    pub fn lost_slope(&mut self, n: N) -> N {
+        let zero = self.k(0.0);
+        let (mut axes, mut surface) = ([zero; 3], [zero; 2]);
+        for w in self.weights(n) {
+            let (t, i) = self.output(w.on);
+            let (kind, p) = self.texture(t);
+            let Some((from, scale)) = kind.lost_slope(i) else { continue };
+            let gain = self.mean_square(&w, 1.0);
+            let lost = self.scaled(t, from, scale);
+            let part = self.mul(gain, lost);
+            for c in p {
+                let by = self.derivatives(c, For::Slope);
+                let sums = axes.iter_mut().zip(AXES).chain(surface.iter_mut().zip(SURFACE.map(|s| s.0)));
+                for (sum, x) in sums {
+                    if let Some(rate) = self.toward(&by, x) {
+                        let rate2 = self.mul(rate, rate);
+                        let part = self.mul(part, rate2);
+                        *sum = self.sum(*sum, part);
+                    }
+                }
+            }
+        }
+        // Of a slope along an axis, the surface sees what is not along its
+        // normal; surface coordinates only change along it.
+        let mut sum = if axes == [axes[0]; 3] {
+            let two = self.k(2.0);
+            self.mul(axes[0], two)
+        } else {
+            axes.into_iter().zip([Input::Nx, Input::Ny, Input::Nz]).fold(zero, |sum, (part, n)| {
+                let (n, one) = (self.input(n), self.k(1.0));
+                let nn = self.mul(n, n);
+                let seen = self.sub(one, nn);
+                let part = self.mul(part, seen);
+                self.sum(sum, part)
+            })
+        };
+        for (part, (_, slopes)) in surface.into_iter().zip(SURFACE) {
+            let speed2 = self.length2(slopes);
+            let part = self.mul(part, speed2);
             sum = self.sum(sum, part);
         }
         sum
     }
 
-    /// Variance that footprint filters removed from the slope of `n` along
-    /// each object axis.
-    pub fn lost_slope(&mut self, n: N) -> [N; 3] {
-        let mut sum = [self.k(0.0); 3];
-        for (o, t, i) in self.noises(n) {
-            let (kind, p) = self.texture(t);
-            let Some((from, scale)) = kind.lost_slope(i) else { continue };
-            let s = self.derive(n, Wrt::Node(o));
-            let gain = self.mean_square(s, 1.0);
-            let part = self.scaled(gain, t, from, scale);
-            for (axis, sum) in sum.iter_mut().enumerate() {
-                for c in p {
-                    let rate = self.deriv(c, axis as u8);
-                    let rate2 = self.mul(rate, rate);
-                    let part = self.mul(part, rate2);
-                    *sum = self.sum(*sum, part);
-                }
-            }
-        }
-        sum
+    /// Squared length of a slope that is an input.
+    fn length2(&mut self, slopes: [Input; 3]) -> N {
+        let zero = self.k(0.0);
+        slopes.into_iter().fold(zero, |sum, x| {
+            let x = self.input(x);
+            let xx = self.mul(x, x);
+            self.sum(sum, xx)
+        })
     }
 
-    /// Mean square of a sensitivity `s`, which may itself hang on patterns
-    /// that were filtered out: a row of domes x^2 has no slope at its mean.
-    fn mean_square(&mut self, s: N, share: f32) -> N {
-        let square = self.mul(s, s);
-        if self.constant(s).is_some() {
-            return square;
-        }
-        let (spread, share) = (self.lost_to_order(s, 1), self.k(share));
-        let spread = self.mul(spread, share);
+    /// Mean square of a weight over what its pattern lost. The weight itself
+    /// varies with the pattern where that is bent: a row of domes x^2 has no
+    /// slope at its mean x = 0. Patterns acting on each other are left out.
+    fn mean_square(&mut self, w: &Weight, share: f32) -> N {
+        let square = self.mul(w.by, w.by);
+        let bend = self.derivatives(w.by, For::Weight).get(&w.on).copied();
+        let (Some(bend), Some(lost)) = (bend, self.lost_output(w.on)) else { return square };
+        let share = self.k(share);
+        let bend2 = self.mul(bend, bend);
+        let spread = self.mul(lost, share);
+        let spread = self.mul(bend2, spread);
         self.sum(square, spread)
     }
 
-    /// Output `from` of noise `t` times `scale` and `gain`.
-    fn scaled(&mut self, gain: N, t: N, from: u8, scale: f32) -> N {
-        if self.constant(gain) == Some(0.0) {
-            return gain;
-        }
-        let (v, k) = (self.out(t, from), self.k(scale));
-        let v = self.mul(v, k);
-        self.mul(gain, v)
+    /// Variance filtered out of the pattern output `o`.
+    fn lost_output(&mut self, o: N) -> Option<N> {
+        let (t, i) = self.output(o);
+        let (from, scale) = self.texture(t).0.lost(i)?;
+        Some(self.scaled(t, from, scale))
     }
 
-    /// Noise outputs `n` depends on: the output, its noise and its number.
-    fn noises(&self, n: N) -> Vec<(N, N, u8)> {
-        let mut seen = vec![false; n.0 as usize + 1];
-        seen[n.0 as usize] = true;
-        let mut found = vec![];
-        for i in (0..seen.len()).rev() {
-            if !seen[i] {
-                continue;
-            }
-            for a in self.operands(i) {
-                seen[a.0 as usize] = true;
-            }
-            if let Node::Out(t, k) = self.nodes[i] {
-                found.push((N(i as u32), t, k));
-            }
+    /// Output `from` of noise `t` times `scale`.
+    fn scaled(&mut self, t: N, from: u8, scale: f32) -> N {
+        let (v, k) = (self.out(t, from), self.k(scale));
+        self.mul(v, k)
+    }
+
+    /// The noise a pattern output belongs to, and its number.
+    fn output(&self, o: N) -> (N, u8) {
+        match self.nodes[o.0 as usize] {
+            Node::Out(t, i) => (t, i),
+            _ => unreachable!("not a pattern"),
         }
+    }
+
+    /// How strongly `n` hangs on each pattern it reads.
+    fn weights(&mut self, n: N) -> Vec<Weight> {
+        let by = self.derivatives(n, For::Weight);
+        let patterns = by.iter().filter(|(o, _)| matches!(self.nodes[o.0 as usize], Node::Out(..)));
+        let mut found: Vec<Weight> = patterns.map(|(&on, &by)| Weight { on, by }).collect();
+        // The same order every time, so that a frame is reproducible.
+        found.sort_by_key(|w| w.on);
         found
     }
 
@@ -491,6 +685,9 @@ impl Graph {
                 let s = self.un(Un::Sin, a);
                 self.un(Un::Neg, s)
             }
+            Un::Ease => self.un(Un::EaseSlope, a),
+            Un::EaseSlope => self.un(Un::EaseBend, a),
+            Un::EaseBend => self.k(0.0),
             Un::Asin | Un::Acos => {
                 let (one, tiny) = (self.k(if op == Un::Asin { 1.0 } else { -1.0 }), self.k(1e-6));
                 let k1 = self.k(1.0);
@@ -500,48 +697,6 @@ impl Graph {
                 let r = self.un(Un::Sqrt, r);
                 self.div(one, r)
             }
-        }
-    }
-
-    fn derive_bin(&mut self, op: Bin, a: N, b: N, value: N, x: Wrt) -> N {
-        let (da, db) = (self.derive(a, x), self.derive(b, x));
-        match op {
-            Bin::Add => self.sum(da, db),
-            Bin::Sub => self.sub(da, db),
-            Bin::Mul => {
-                let (l, r) = (self.mul(da, b), self.mul(a, db));
-                self.sum(l, r)
-            }
-            Bin::Div => {
-                // (da - value * db) / b
-                let t = self.mul(value, db);
-                let t = self.sub(da, t);
-                self.div(t, b)
-            }
-            Bin::Min | Bin::Max => {
-                let less = self.bin(Bin::Less, a, b);
-                if op == Bin::Min {
-                    self.select(less, da, db)
-                } else {
-                    self.select(less, db, da)
-                }
-            }
-            Bin::Pow => {
-                // Exponent treated as locally constant.
-                let one = self.k(1.0);
-                let e = self.sub(b, one);
-                let p = self.bin(Bin::Pow, a, e);
-                let s = self.mul(b, p);
-                self.mul(s, da)
-            }
-            Bin::Atan2 => {
-                let (aa, bb) = (self.mul(a, a), self.mul(b, b));
-                let den = self.sum(aa, bb);
-                let (l, r) = (self.mul(b, da), self.mul(a, db));
-                let num = self.sub(l, r);
-                self.div(num, den)
-            }
-            Bin::Less => self.k(0.0),
         }
     }
 

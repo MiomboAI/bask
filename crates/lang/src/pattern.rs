@@ -49,7 +49,7 @@ impl Env {
             let c = self.bin(Bin::Div, c, wider);
             k = self.add(c, S::K(0.5));
         }
-        self.ease(k)
+        self.un(Un::Ease, k)
     }
 
     /// 1 where `x` is positive, else 0.
@@ -62,7 +62,7 @@ impl Env {
         let w = self.un(Un::Sqrt, w);
         let k = self.bin(Bin::Div, x, w);
         let k = self.add(k, S::K(0.5));
-        self.ease(k)
+        self.un(Un::Ease, k)
     }
 
     pub fn abs(&mut self, x: S) -> S {
@@ -74,16 +74,6 @@ impl Env {
         let xx = self.mul(x, x);
         let s = self.add(xx, v);
         self.un(Un::Sqrt, s)
-    }
-
-    /// Smoothstep of 0..1.
-    fn ease(&mut self, k: S) -> S {
-        let k = self.bin(Bin::Max, k, S::K(0.0));
-        let k = self.bin(Bin::Min, k, S::K(1.0));
-        let two = self.mul(k, S::K(-2.0));
-        let r = self.add(two, S::K(3.0));
-        let kk = self.mul(k, k);
-        self.mul(kk, r)
     }
 
     /// Fractional part; a pattern of stripes, so it filters like a noise.

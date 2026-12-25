@@ -8,9 +8,10 @@ mat matte color=#b9b2a6
 // ---- Wood. `grain` is p with x along the longest side of the object and y
 // through its thinnest. Wide things are glued up from boards, as in life; each
 // board is cut beside the heart of its own trunk, so its rings are wide arcs
-// that run out along the grain.
+// that run out along the grain. late is the dark share of a ring, vary how
+// much boards differ. Colours are those of oiled wood.
 
-mat wood color=rgb(.36,.20,.095) gloss=.42 ring=.5 pore=.4 streak=.4 board=11 gap=.012 size=1
+mat wood color=rgb(.31,.17,.08) gloss=.40 ring=.5 late=.5 pore=.4 streak=.5 vary=.3 board=11 gap=.012 size=1
   g = grain/size
   b = g.z*size/board+.5
   s = floor(b)+17
@@ -19,30 +20,35 @@ mat wood color=rgb(.36,.20,.095) gloss=.42 ring=.5 pore=.4 streak=.4 board=11 ga
   heart = (if(h>.5,1,-1)*(4+9*h),(hash((s,id*97,2))-.5)*17+(s-17)*board/size)
   bend = fbm((q.x*.03,q.y*.3,q.z*.3),3)*.7
   r = len(g.y-heart.x+g.x*(h-.4)*.05+bend,g.z-heart.y)
-  f = fract(r*2.8+1.1*noise((r*.8,h*50,3)))
-  late = smooth(.25,.88,f)*(1-smooth(.92,1,f))
+  f = fract(r*2.3+1.1*noise((r*.8,h*50,3)))
+  dark = smooth(.97-late*1.3,.9,f)*(1-smooth(.92,1,f))
   fibre = fbm((q.x*.7,q.y*22,q.z*22),4)
-  pores = pore*smooth(.02,.4,spots((q.x*1.1,q.y*12,q.z*12),2))*(1.1-.7*late)
-  tone = fbm((q.x*.05,q.y*.5,q.z*.5)+5,4)
+  pores = pore*clamp(3*spots((q.x*1.1,q.y*21,q.z*21),2))
+  tone = streak*fbm((q.x*.04,q.y*.5,q.z*.5)+5,6,.65)
   cut = endgrain^2
-  seam = 1-smooth(gap*.5,gap+.02,min(fract(b),1-fract(b))*board)
-  color = color*(1.17-ring*late*(.55,.66,.75))*(1+.55*streak*tone+.14*fibre+.22*(h-.5))
-  color = color*(1-.62*pores)*(1-.32*cut)*(1-.75*seam)
+  seam = clamp((gap-(.5-abs(fract(b)-.5))*board)*50+1)
+  one = vary*(hash((s,id*97,3))-.5)
+  color = color*(1.17-ring*dark*(.55,.66,.75))*(1+.45*tone+.24*fibre)/(1-.45*tone)*(1+one*(1.6,2,2.3))
+  color = color*(1-.75*pores)*(1-.32*cut)*(1-.75*seam)
   bare = color
-  rough = gloss+.12*fibre+.3*pores+.16*cut+.06*tone
-  bump = .0022*fibre-.007*pores-.0016*late-.5*gap*seam
+  rough = gloss+.10*fibre+.3*pores+.16*cut+.05*tone
+  bump = .0018*fibre-.004*pores-.0016*dark-.5*gap*seam
 
-mat oak : wood color=rgb(.40,.255,.125) ring=.5 pore=1
-mat walnut : wood color=rgb(.185,.10,.055) ring=.45 pore=.7 streak=1
-mat pine : wood color=rgb(.56,.345,.155) ring=.75 pore=0 streak=.3 size=1.5
-mat birch : wood color=rgb(.60,.44,.27) ring=.16 pore=.06 streak=.35
-mat maple : wood color=rgb(.54,.37,.215) ring=.2 pore=.05 streak=.35
-mat ash : wood color=rgb(.52,.385,.23) ring=.6 pore=.9 streak=.25 size=1.3
-mat cherry : wood color=rgb(.34,.155,.07) ring=.25 pore=.12 streak=.5
-mat mahogany : wood color=rgb(.20,.07,.033) ring=.15 pore=.8 streak=.7
-mat teak : wood color=rgb(.33,.185,.085) ring=.4 pore=.5 streak=.9
-mat ebony : wood color=rgb(.028,.022,.019) ring=.3 pore=.3 streak=1 gloss=.3
-mat bamboo : wood color=rgb(.52,.32,.13) ring=.12 pore=.35 streak=.2 board=2
+mat oak : wood color=rgb(.35,.205,.095) ring=.4 late=.6 pore=.6
+  open = pore*clamp(3*spots((q.x*.8,q.y*14,q.z*14)+3,2))*(1-smooth(.15,.4,f))
+  color = color*(1-.75*open)
+  rough = rough+.3*open
+  bump = bump-.007*open
+mat ash : oak color=rgb(.45,.32,.185) ring=.5 pore=.8 streak=.25 size=1.3
+mat walnut : wood color=rgb(.125,.066,.036) ring=.55 late=.25 pore=.8 streak=1.1 vary=.6
+mat pine : wood color=rgb(.52,.30,.125) ring=.7 late=.55 pore=0 streak=.3 size=1.5
+mat birch : wood color=rgb(.57,.40,.235) ring=.16 late=.2 pore=.15 streak=.35 vary=.15
+mat maple : wood color=rgb(.50,.33,.185) ring=.22 late=.2 pore=.12 streak=.35 vary=.15
+mat cherry : wood color=rgb(.27,.115,.048) ring=.3 late=.25 pore=.3 streak=.5
+mat mahogany : wood color=rgb(.155,.050,.023) ring=.15 late=.3 pore=.9 streak=.7
+mat teak : wood color=rgb(.25,.13,.056) ring=.4 late=.35 pore=.7 streak=.9
+mat ebony : wood color=rgb(.026,.020,.017) ring=.3 late=.3 pore=.4 streak=1 gloss=.28
+mat bamboo : wood color=rgb(.50,.30,.12) ring=.12 pore=.5 streak=.2 board=2
 
 // Paint over wood: brushed on, chipped where edges get knocked.
 mat painted color=#8fa39a gloss=.42 : wood color=rgb(.38,.26,.15) gloss=.7 gap=.05
@@ -56,9 +62,9 @@ mat planks : wood color=rgb(.27,.20,.135) gloss=.6 ring=.55 pore=.5 streak=.8 bo
 
 // Years of sun and rain: silver, the soft wood washed out between the rings.
 mat driftwood : wood color=rgb(.29,.255,.215) gloss=.86 ring=.35 pore=.3 streak=.5 gap=.35
-  split = smooth(.80,.97,ridge((q.x*.09,q.y*1.4,q.z*1.4)+3,3))
-  color = color*(1-.5*split)
-  bump = bump*3+.03*late-.09*split
+  split = smooth(.88,1,ridge((q.x*.07,q.y*1.3,q.z*1.3)+3,3))
+  color = color*(1-.45*split)
+  bump = bump*3+.03*dark-.09*split
 
 mat plywood : birch
   ply = step(.5,fract(p.y*3))
@@ -94,10 +100,10 @@ mat marble color=rgb(.80,.77,.725) vein=rgb(.20,.19,.19) gloss=.13
 
 mat travertine : marble color=rgb(.62,.50,.36) vein=rgb(.36,.25,.155) gloss=.4
   band = fbm(p*(.05,.9,.05)+id*50,5)
-  hole = smooth(.05,.5,spots(p*(.7,2.4,.7),3))*smooth(0,.35,band)
-  color = color*(1+.3*band)*(1-.6*hole)
-  rough = gloss+.4*hole
-  bump = -.14*hole+.004*band
+  hole = spots(p*(.7,2.4,.7),3)*smooth(0,.35,band)
+  color = color*(1+.3*band)*(1-.7*smooth(.05,.6,hole))
+  rough = gloss+.4*smooth(.05,.3,hole)
+  bump = -.18*hole+.004*band
 
 // Crystals of feldspar, quartz and mica, cut and polished.
 mat granite color=rgb(.36,.33,.30) gloss=.14
@@ -132,11 +138,11 @@ mat limestone : sandstone color=rgb(.56,.50,.40)
 mat concrete color=rgb(.33,.30,.26)
   o = id*50
   cloud = fbm(p*.09+o,5)
-  hole = smooth(.05,.35,spots(p*.9+o,5,.8))*smooth(-.1,.35,fbm(p*.3+o,4))
+  pit = spots(p*.9+o,5,.8)*smooth(-.1,.35,fbm(p*.3+o,4))
   crazed = smooth(.05,.0,crack(p*.12+.12*fbm(p*.5,4)+o))*smooth(.1,.5,fbm(p*.05,3))
-  color = color*(1+.28*cloud+.13*fbm(p*5,4))*(1-.55*hole)*(1-.5*crazed)
-  rough = .78-.12*cloud+.15*hole
-  bump = .012*fbm(p*2.5,4)-.12*hole+.03*fbm(p*.35,3)-.03*crazed
+  color = color*(1+.28*cloud+.13*fbm(p*5,4))*(1-.5*smooth(.05,.7,pit))*(1-.5*crazed)
+  rough = .78-.12*cloud
+  bump = .012*fbm(p*2.5,4)-.30*pit+.03*fbm(p*.35,3)-.03*crazed
 
 mat plaster color=rgb(.76,.72,.63)
   sweep = fbm(p*(.22,.35,.22)+id*50,4)
@@ -297,7 +303,7 @@ mat metal color=rgb(.669,.639,.598) rim=rgb(.79,.82,.87) gloss=.19 skirt=.3
   rimtint = rim
   rough = gloss+.07*hand+.03*fbm(p*4,3)
   haze = skirt
-  bump = .010*fbm(p*.35+id*30,3)
+  bump = .004*fbm(p*.35+id*30,3)
 
 mat steel : metal
 mat chrome : metal color=rgb(.62,.63,.635) rim=rgb(.73,.76,.82) gloss=.035 skirt=.07
@@ -305,11 +311,11 @@ mat chrome : metal color=rgb(.62,.63,.635) rim=rgb(.73,.76,.82) gloss=.035 skirt
 mat silver : metal color=rgb(.962,.949,.919) rim=rgb(.98,.99,1) gloss=.12
   color = color*(1-(.10,.17,.27)*smooth(-.1,.6,hand-.15*curve))
 mat gold : metal color=rgb(1,.77,.34) rim=rgb(.97,1,.98) gloss=.13
-mat brass : metal color=rgb(.90,.76,.41) rim=rgb(.95,.98,1) gloss=.17 skirt=.45
+mat brass : metal color=rgb(.89,.72,.37) rim=rgb(.95,.98,1) gloss=.17 skirt=.45
   dull = smooth(-.2,.6,fbm(p*.4+id*20,5)-.1*curve)
   color = color*(1-(.30,.38,.42)*dull)
   rough = rough+.12*dull
-mat copper : metal color=rgb(.93,.62,.52) rim=rgb(.98,.95,.95) gloss=.17 skirt=.4
+mat copper : metal color=rgb(.91,.55,.41) rim=rgb(.98,.95,.95) gloss=.17 skirt=.4
   dull = smooth(-.25,.55,fbm(p*.35+id*20,6)-.1*curve)
   color = color*(1-(.28,.50,.58)*dull)
   rough = rough+.12*dull
@@ -367,12 +373,12 @@ mat glass
   tint = rgb(.93,.97,.95)
   depth = 8
   rank = 2
-  bump = .004*fbm(p*.45+id*50,2)
+  bump = .0012*fbm(p*.45+id*50,2)
 
 mat bottle : glass
   tint = rgb(.12,.42,.10)
   depth = .5
-  bump = .012*fbm(p*.5+id*50,3)
+  bump = .005*fbm(p*.5+id*50,3)
 mat amber : bottle
   tint = rgb(.75,.28,.02)
 mat cobalt : bottle
@@ -627,8 +633,8 @@ mat wallpaper color=rgb(.56,.54,.44) print=rgb(.37,.39,.29)
 // objects quite alike.
 mod everyday k=1
   use = fbm(p*.42+id*40,5)
-  lint = smooth(.2,.7,spots(p*4+id*40,3,.8))
-  dust = k*clamp(up)^3*(.05+.06*use+.3*lint)
+  lint = smooth(.25,.8,spots(p*4+id*40,3,.8))*smooth(.05,.4,use)
+  dust = k*clamp(up)^3*(.04+.06*use+.2*lint)
   color = color*(1+k*((.08,.06,.04)*use+(.06,0,-.06)*(id-.5)))
   color = mix(color,rgb(.36,.33,.29),dust)
   metal = metal*(1-dust)
