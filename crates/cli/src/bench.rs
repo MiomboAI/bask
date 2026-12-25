@@ -28,8 +28,10 @@ const PASSES: u32 = 32;
 /// same scene. References are named after it and after the scene they show,
 /// so nothing is ever compared with a reference of something else.
 const LOOK: u32 = 4;
-/// The same for scenes only that have glass, liquid or metal in them.
+/// The same for scenes only that have glass, liquid or metal in them, and for
+/// those with clouds.
 const BENT_LOOK: u64 = 2;
+const CLOUD_LOOK: u64 = 2;
 
 pub fn bench(args: &Args) -> Result<(), String> {
     let dir = PathBuf::from(if args.file.is_empty() { "bench" } else { &args.file });
@@ -135,6 +137,9 @@ fn fingerprint(s: &Scene) -> u64 {
     let mut h = print(&(LOOK, &s.lights, &s.env, &s.haze, &s.volumes, &s.camera, s.time));
     if s.items.iter().any(|i| i.materials.iter().any(|m| m.drives(Slot::Clear) || m.drives(Slot::Metal))) {
         h = hash::combine64(h, BENT_LOOK);
+    }
+    if !s.volumes.is_empty() {
+        h = hash::combine64(h, CLOUD_LOOK);
     }
     if let Env::Sky(sky) = &s.env {
         // The painter of the sky can change while the settings stay the same.

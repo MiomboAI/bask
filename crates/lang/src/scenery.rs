@@ -48,12 +48,14 @@ pub(crate) struct Set {
 /// How far curtains and the like reach into the room from their wall.
 const HANGINGS: f32 = 25.0;
 
+/// Way to the wall where there is none.
+const OPEN: f32 = 1e7;
+
 impl Set {
     /// The space between its walls.
     pub fn inside(&self) -> Aabb {
-        const FAR: f32 = 1e7;
         let (walls, middle) = (self.walls(), v3(0.0, 40.0, 0.0));
-        let way = |d: V3| walls.cast(middle, d).unwrap_or(FAR);
+        let way = |d: V3| walls.cast(middle, d).unwrap_or(OPEN);
         let lo = v3(way(-V3::X), way(-V3::Y), way(-V3::Z));
         let hi = v3(way(V3::X), way(V3::Y), way(V3::Z));
         Aabb::new(middle - lo, middle + hi)
@@ -150,7 +152,14 @@ impl Vantage {
         // Nothing at all outside is an even, dim, warm glow.
         let env = sky.or(set.outside).unwrap_or(Env::Uniform(v3(1.12, 0.98, 0.82) * 22.0));
         let haze = set.haze;
-        let (mut near, mut far) = set.group.split(|p| !self.is_far(&bounds(p)));
+        // Under a roof, light goes from wall to wall and out at the window. A
+        // picture of some of the walls keeps sending what would have been
+        // lost, so either all of them are real or none.
+        let whole = self.room.hi.y < OPEN && set.group.pieces.iter().map(bounds).any(|b| is_wall(&b) && !self.is_far(&b));
+        let (mut near, mut far) = set.group.split(|p| {
+            let b = bounds(p);
+            !self.is_far(&b) || whole && is_wall(&b)
+        });
         for p in &mut near.pieces {
             p.off_camera |= self.in_the_way(p);
         }
@@ -302,16 +311,34 @@ mod tests {
         assert!(eye.z < 200.0 || eye.z > 202.0, "{eye:?}");
     }
 
-    /// A wall that is baked while the roof above it is real must not be baked
-    /// in the sun.
+    /// A mug on the ground between four walls: how many large things are real,
+    /// and how many are baked and seen or unseen there.
+    fn walls_around_a_mug(more: &str, camera: &str) -> [usize; 3] {
+        let walls = "  box 600,4,600 at 0,-4,0\n  box 600,260,4 at 0,0,-302\n  box 600,260,4 at 0,0,302\n  box 4,260,600 at 302,0,0\n  box 4,260,600 at -302,0,0\n";
+        let s = first(&format!("set court\n  sun 45 45\n{walls}{more}court\nmug\nshot 1s {camera} on mug"));
+        let large = |i: &&em_scene::Item| i.shape.bounds().size().max_comp() > 200.0;
+        let baked = |unseen: bool| match &s.env {
+            Env::Backdrop(b) => b.scene.items.iter().filter(large).filter(|i| i.off_camera == unseen).count(),
+            _ => 0,
+        };
+        [s.items.iter().filter(large).count(), baked(false), baked(true)]
+    }
+
+    /// A wall that is baked must not be baked as if it stood alone in the sun.
     #[test]
     fn what_stays_real_still_shades_the_rest() {
-        let s = first("set hall\n  sun 45 45\n  box 600,4,600 at 0,-4,0\n  box 600,4,600 at 0,260,0\n  box 600,260,4 at 0,0,-302\n  box 600,260,4 at 0,0,302\n  box 4,260,600 at 302,0,0\n  box 4,260,600 at -302,0,0\nhall\nmug\nshot 1s 24mm f8 at 200,150,200 on mug");
-        let Env::Backdrop(b) = &s.env else { panic!("nothing is baked") };
-        let (unseen, seen): (Vec<_>, Vec<_>) = b.scene.items.iter().partition(|i| i.off_camera);
-        let real = s.items.iter().filter(|i| i.shape.bounds().size().max_comp() > 200.0).count();
-        assert!(!seen.is_empty() && real > 0, "{} baked, {real} real", seen.len());
-        assert_eq!(unseen.iter().filter(|i| i.shape.bounds().size().max_comp() > 200.0).count(), real);
+        let [real, baked, unseen] = walls_around_a_mug("", "24mm f8 at 200,150,200");
+        assert!(real > 0 && baked > 0, "{real} real, {baked} baked");
+        assert_eq!(unseen, real);
+    }
+
+    #[test]
+    fn a_room_is_real_or_it_is_not() {
+        let roof = "  box 600,4,600 at 0,260,0\n";
+        assert_eq!(walls_around_a_mug(roof, "24mm f8 at 200,150,200"), [6, 0, 0]);
+        // On a table, and close to a fast lens, all of them are far.
+        let table = format!("{roof}  stand = box 60,75,60\n");
+        assert_eq!(walls_around_a_mug(&table, "85mm f1.4 at 40,30,40"), [0, 6, 0]);
     }
 
     #[test]
