@@ -41,10 +41,10 @@ pub fn hear(args: &Args) -> Result<(), String> {
     let track = track.finish();
     for c in &track.cues {
         let until = c.until.map_or(String::new(), |u| format!(" to {u:.1}"));
-        println!("{:.1}{until} s: {}", c.from, format!("{:?}", c.voice).to_lowercase());
+        say!("{:.1}{until} s: {}", c.from, format!("{:?}", c.voice).to_lowercase());
     }
     let sound = mix(&track);
-    println!("{:.1} s, {:.1} LUFS", track.seconds, em_sound::master::loudness(&sound));
+    say!("{:.1} s, {:.1} LUFS", track.seconds, em_sound::master::loudness(&sound));
     let out = args.get("o").unwrap_or("out.wav");
     std::fs::write(out, wav(&sound)).map_err(|e| format!("{out}: {e}"))
 }

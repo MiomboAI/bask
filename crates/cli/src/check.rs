@@ -17,7 +17,7 @@ pub fn check(args: &Args) -> Result<(), String> {
         let v = stage.survey().map_err(|e| report(&args.file, e))?;
         let tris: usize = v.scene.items.iter().map(|i| i.shape.mesh.tri.len()).sum();
         let c = &v.scene.camera;
-        println!(
+        say!(
             "shot {} {}s: {}mm f{} focus {:.0} cm; {} pieces, {}k triangles, {} lights",
             s + 1,
             film.shots[s].dur,
@@ -29,16 +29,16 @@ pub fn check(args: &Args) -> Result<(), String> {
             v.scene.lights.len()
         );
         for o in v.sights.iter().take(LINES) {
-            println!("  {}", line(o, v.later.iter().find(|l| l.name == o.name)));
+            say!("  {}", line(o, v.later.iter().find(|l| l.name == o.name)));
         }
         if v.sights.len() > LINES {
-            println!("  and {} smaller", v.sights.len() - LINES);
+            say!("  and {} smaller", v.sights.len() - LINES);
         }
         for (a, b) in &v.collisions {
-            println!("! {a} and {b} cut through each other");
+            say!("! {a} and {b} cut through each other");
         }
         if !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > 3.0) {
-            println!("! nothing named is in focus");
+            say!("! nothing named is in focus");
         }
         cache = std::mem::take(&mut stage.cache);
     }
@@ -71,7 +71,7 @@ fn line(o: &Sight, end: Option<&Sight>) -> String {
 pub fn words() -> Result<(), String> {
     let film = Film::compile("").map_err(|e| report("std", e))?;
     for (kind, names) in ["objects", "materials", "treatments", "looks"].iter().zip(film.vocabulary()) {
-        println!("{kind}: {}", names.join(" "));
+        say!("{kind}: {}", names.join(" "));
     }
     Ok(())
 }

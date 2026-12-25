@@ -1,5 +1,13 @@
 //! `em`: render, inspect and measure films written in Emulsion.
 
+/// Print a line. A reader that has stopped listening is not an error.
+macro_rules! say {
+    ($($t:tt)*) => {{
+        use std::io::Write;
+        let _ = writeln!(std::io::stdout(), $($t)*);
+    }};
+}
+
 mod args;
 mod bench;
 mod check;

@@ -30,7 +30,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
         files.retain(|f| only.split(',').any(|o| f.file_stem().is_some_and(|s| s == o)));
     }
     let spp = args.num("spp").unwrap_or(16.0) as u32;
-    println!("{:<8} {:>9} {:>9} {:>9} {:>9} {:>7} {:>8}", "scene", "trace cpu", "post cpu", "raw err", "out err", "psnr", "flicker");
+    say!("{:<8} {:>9} {:>9} {:>9} {:>9} {:>7} {:>8}", "scene", "trace cpu", "post cpu", "raw err", "out err", "psnr", "flicker");
     let mut sums = [0.0f32; 6];
     for f in &files {
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
@@ -89,5 +89,5 @@ fn picture(px: &[V3], e: &Exposure, cam: &Camera, look: &Look) -> Vec<u8> {
 }
 
 fn line(name: &str, r: &[f32; 6]) {
-    println!("{name:<8} {:>9.3} {:>9.3} {:>9.5} {:>9.5} {:>7.2} {:>8.3}", r[0], r[1], r[2], r[3], r[4], r[5]);
+    say!("{name:<8} {:>9.3} {:>9.3} {:>9.5} {:>9.5} {:>7.2} {:>8.3}", r[0], r[1], r[2], r[3], r[4], r[5]);
 }
