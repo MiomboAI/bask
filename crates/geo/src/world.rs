@@ -198,6 +198,8 @@ pub struct Placed {
     pub scale: f32,
     /// Shadow rays ignore this object.
     pub no_shadow: bool,
+    /// All rays do, but for those that ask for it alone (`World::hit_item`).
+    pub apart: bool,
 }
 
 /// Largest change of a unit vector, in the space of the thing, that is no turn.
@@ -208,12 +210,17 @@ impl Placed {
         let xf = [open, close];
         let inv = xf.map(|x| x.inverse());
         let motion = if open == close { Motion::Still } else if turn(&inv[0], &close) < SWAY { Motion::Sways } else { Motion::Turns };
-        Placed { shape, xf, inv, motion, scale: open.mean_scale().max(1e-9), no_shadow: false }
+        Placed { shape, xf, inv, motion, scale: open.mean_scale().max(1e-9), no_shadow: false, apart: false }
     }
 
     /// The same, throwing no shadow if `so`.
     pub fn shadowless(self, so: bool) -> Placed {
         Placed { no_shadow: so, ..self }
+    }
+
+    /// The same, out of the way of all rays if `so`.
+    pub fn aside(self, so: bool) -> Placed {
+        Placed { apart: so, ..self }
     }
 
     pub fn moves(&self) -> bool {
@@ -287,8 +294,9 @@ fn to_local(r: &Ray, inv: &Xf) -> Ray {
 
 impl World {
     pub fn new(items: Vec<Placed>) -> World {
-        let boxes: Vec<Aabb> = items.iter().map(|p| p.bounds()).collect();
-        let top = Bvh8::build(&boxes, 1, |ids| ids[0]);
+        let there: Vec<u32> = (0..items.len() as u32).filter(|&i| !items[i as usize].apart).collect();
+        let boxes: Vec<Aabb> = there.iter().map(|&i| items[i as usize].bounds()).collect();
+        let top = Bvh8::build(&boxes, 1, |ids| there[ids[0] as usize]);
         World { items, top }
     }
 
@@ -312,7 +320,8 @@ impl World {
         best
     }
 
-    /// Closest hit against one item only (used inside closed media).
+    /// Closest hit against one item only: inside closed media, and on things
+    /// that stand apart.
     #[inline]
     pub fn hit_item(&self, ray: Ray, s: f32, item: u32) -> Hit {
         let it = &self.items[item as usize];

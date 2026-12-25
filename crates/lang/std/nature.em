@@ -448,7 +448,7 @@ mat snowcrystal color=rgb(.95,.96,.97)
   rough = 1
   spec = 0
 
-def snowflake wide=.12..0.6 : snowcrystal
+def snowflake wide=min(1.2,.25*pow(rnd(),-.4)) : snowcrystal
   blades 5 wide*.7 width wide*.6 radius wide*.1 lean 75 curl 0 seg 1 seed 0..99999
 
 def snowfall thick=1
@@ -489,17 +489,17 @@ mat mote color=rgb(.9,.87,.8)
   thin = 1
   spec = 0
 
-def dustmote long=.012..0.05 : mote
+def dustmote long=min(.2,.05*pow(rnd(),-.5)) : mote
   blades 1 long width long*.8 radius 0 lean 0 curl 0 seg 1
 
 def motes thick=1
-  fall dustmote every 5*pow(thick,-1/3) speed 1.6 flutter 5 spin .2 to 500
+  fall dustmote every 6*pow(thick,-1/3) speed 1.6 flutter 5 spin .2 to 500
 
 mat firefly
   color = rgb(.08,.06,.03)
   lit = pow(max(0,sin((t*.35+id)*6.283)),4)
-  glow = rgb(.55,1,.10)*20000*lit
+  glow = rgb(.55,1,.10)*30000*lit
   opacity = lit > .001
 
 def fireflies thick=1
-  fall ball .9 firefly every 210*pow(thick,-1/3) speed -14 flutter 60 spin 0 where 260-p.y to 60m
+  fall ball .25 firefly every 210*pow(thick,-1/3) speed -14 flutter 60 spin 0 where 260-p.y to 60m

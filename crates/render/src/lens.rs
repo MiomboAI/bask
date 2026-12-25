@@ -119,8 +119,10 @@ impl Lens<'_> {
         // The nearer of the two edges decides: they nearly coincide in the
         // middle of the picture.
         let inside = (self.edge(x, y) - (x * x + y * y).sqrt()).min(Fx8::splat(rim) - (ox * ox + oy * oy).sqrt());
-        // All over the patch the rim curves away from a straight cut.
-        (inside - soft * soft * 0.125).smoothstep(-soft, soft)
+        // All over the patch the rim curves away from a straight cut. Taken
+        // together, the discs of patches of any size are as bright as they
+        // should be.
+        (inside - soft * soft * 0.1).smoothstep(-soft, soft)
     }
 
     /// Area of the open pupil at `field` half-widths from the middle.
@@ -131,6 +133,13 @@ impl Lens<'_> {
     /// Largest blur radius the lens adds by itself.
     pub fn worst(&self) -> f32 {
         self.spherical + self.curvature * 1.4 + self.axial[2].abs()
+    }
+
+    /// What the errors do to light that is nearly in focus, `h2` as below: how
+    /// much they add to its blur radius, and the radius of the disc that they
+    /// make of a point even so.
+    pub fn near_focus(&self, h2: f32) -> (f32, f32) {
+        (h2 * self.curvature, 0.24 * self.spherical)
     }
 
     /// Blur radius the lens adds for light at squared pupil radius `r2` and

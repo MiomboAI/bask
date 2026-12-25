@@ -115,9 +115,27 @@ pub struct Frame {
     /// Identity and mid-shutter transform of every item, for motion.
     pub items: Vec<(u64, Xf)>,
     pub camera: Camera,
-    /// Blur discs of lamps, drawn free of noise: to be added as they are to
-    /// the filtered light.
-    pub lamps: Vec<V3>,
+    /// To be laid over the light once it is filtered.
+    pub overlay: Vec<Overlay>,
+}
+
+/// What is drawn on top of a pixel, free of noise: blur discs of lamps and of
+/// other small things (`Bokeh`).
+#[derive(Copy, Clone, PartialEq, Debug)]
+pub struct Overlay {
+    pub light: V3,
+    /// Share of what lies behind that is still to be seen.
+    pub left: f32,
+}
+
+impl Overlay {
+    pub const NOTHING: Overlay = Overlay { light: V3::ZERO, left: 1.0 };
+
+    /// The pixel, if paths have found `below` there.
+    #[inline(always)]
+    pub fn over(&self, below: V3) -> V3 {
+        below * self.left + self.light
+    }
 }
 
 impl Frame {
@@ -133,13 +151,22 @@ impl Frame {
             pos: vec![V3::ZERO; n],
             items: vec![],
             camera: Camera::default(),
-            lamps: vec![V3::ZERO; n],
+            overlay: vec![Overlay::NOTHING; n],
         }
     }
 
     /// Radiance of a pixel as rendered, before any filtering.
     pub fn radiance(&self, i: usize) -> V3 {
-        self.light.iter().fold(self.lamps[i], |s, l| s + l.mean(i))
+        self.overlay[i].over(self.light.iter().fold(V3::ZERO, |s, l| s + l.mean(i)))
+    }
+
+    /// Luminance of a pixel as most are, be there a lamp in the picture or not:
+    /// the geometric mean, in which black counts as almost black.
+    pub fn usual(&self) -> f32 {
+        let all: Vec<f32> = self.beauty().iter().map(|c| c.luma()).collect();
+        let n = all.len() as f32;
+        let least = 1e-4 * all.iter().sum::<f32>() / n;
+        if least > 0.0 { (all.iter().map(|l| l.max(least).ln()).sum::<f32>() / n).exp() } else { 0.0 }
     }
 
     pub fn beauty(&self) -> Vec<V3> {
@@ -152,7 +179,7 @@ impl Frame {
     }
 
     /// A picture put together from the tiles that fill `rects`, still without
-    /// its items, camera and lamps.
+    /// its items and camera.
     pub(crate) fn of_tiles(w: usize, h: usize, rects: &[[usize; 4]], tiles: &[Frame]) -> Frame {
         let light = std::array::from_fn(|k| {
             let [a, b, c, d, var] = joined([w, h], rects, tiles, |t| {
@@ -168,7 +195,8 @@ impl Frame {
         });
         let [early, late, item] = joined([w, h], rects, tiles, |t| [&t.count[0], &t.count[1], &t.item]);
         let guides = Guides { body, gloss, normal, depth, var: [a, b, c, d] };
-        Frame { w, h, count: [early, late], light, guides, item, pos, ..Frame::default() }
+        let overlay = vec![Overlay::NOTHING; w * h];
+        Frame { w, h, count: [early, late], light, guides, item, pos, overlay, ..Frame::default() }
     }
 }
 

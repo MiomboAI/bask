@@ -38,7 +38,7 @@ pub mod view;
 pub mod walk;
 
 pub use camera::Projection;
-pub use frame::{Frame, Light, Part, Settings, PARTS};
+pub use frame::{Frame, Light, Overlay, Part, Settings, PARTS};
 pub use prepare::{Filter, Prepared, ShotCache};
 
 use em_base::par;
@@ -51,7 +51,7 @@ pub fn render(scene: &Scene, cache: &mut ShotCache, set: &Settings) -> Frame {
     let mut f = trace(&ready, set);
     f.items = scene.items.iter().map(|i| (i.id, i.xf[0].lerp(&i.xf[1], 0.5))).collect();
     f.camera = scene.camera.clone();
-    f.lamps = ready.bokeh.draw(&ready, set.w, set.h);
+    ready.bokeh.draw(&ready, set, &mut f);
     f
 }
 

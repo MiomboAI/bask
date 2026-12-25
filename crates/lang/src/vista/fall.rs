@@ -26,11 +26,14 @@ const STREAK: &str = "streak";
 /// Cells after which a lattice repeats, and along the side of a small block.
 const PERIOD: i32 = 16;
 const BLOCK: i32 = 4;
-/// What falls is not all alike.
+/// What falls is not all alike: enough kinds that for many small ones there
+/// may be a few large ones.
 const PACES: [f32; 3] = [0.82, 1.0, 1.22];
-const KINDS: u64 = 6;
+const KINDS: u64 = 24;
 /// Things that come in blocks have at most so many triangles each.
 const LIGHT: f32 = 100.0;
+/// Things smaller than this throw no shadow, cm.
+const CRUMB: f32 = 1.0;
 /// Pixels a thing covers where it stops to move by itself and to be drawn.
 const ALONE: f32 = 1.5;
 const LEAST: f32 = 0.6;
@@ -62,6 +65,8 @@ pub struct Flock {
     /// Drawn as streaks, which already show the way taken, and how long.
     streaks: bool,
     way: f32,
+    /// They throw no shadow.
+    faint: bool,
     /// Distances up to which things move by themselves and are seen at all.
     alone: f32,
     far: f32,
@@ -187,8 +192,10 @@ impl Builder<'_> {
         });
         let tris = mean(&|g| g.pieces.iter().map(|p| p.shape.mesh.tri.len() as f32).sum());
         let far = f.far.unwrap_or((size / (LEAST * view.pixel)).min(REACH * f.every));
-        let mut flock = Flock { kinds, blocks: vec![], size, streaks, way, alone: (size / (ALONE * view.pixel)).min(OWN * f.every).min(far), far };
-        if tris < LIGHT {
+        // The camera looks at each crumb by itself.
+        let alone = if size < CRUMB && !streaks { far } else { (size / (ALONE * view.pixel)).min(OWN * f.every).min(far) };
+        let mut flock = Flock { kinds, blocks: vec![], size, streaks, way, faint: size < CRUMB || streaks, alone, far };
+        if tris < LIGHT && alone < far {
             let side = PERIOD / BLOCK;
             let small = |b: i32| [b % side, b / side % side, b / side / side].map(|k| k * BLOCK);
             flock.blocks = (0..side.pow(3)).map(|b| Rc::new(f.block(&flock, seed, small(b), BLOCK))).collect();
@@ -244,8 +251,7 @@ impl Falling {
     fn place(&self, flock: &Flock, s: &Stream, seed: u64, soil: &Soil, view: &Viewpoint, (t, close): (f32, f32), out: &mut Group) {
         let mut put = |g: &Group, xf: Xf, id: u64| {
             for p in &g.pieces {
-                let no_shadow = p.no_shadow || flock.streaks || flock.size < 1.0;
-                out.pieces.push(Piece { xf: xf * p.xf, id: combine64(id, p.id), no_shadow, ..p.clone() });
+                out.pieces.push(Piece { xf: xf * p.xf, id: combine64(id, p.id), no_shadow: p.no_shadow || flock.faint, ..p.clone() });
             }
         };
         let share = |p: &[V3]| self.keep.as_ref().map_or(vec![1.0; p.len()], |f| f.eval_points(p, close));
@@ -273,7 +279,7 @@ impl Falling {
                 if p.y < floor || !view.sees(p, flock.size + self.flutter) || chance >= fade || chance >= share(&[p])[0] {
                     continue;
                 }
-                let own = ((flock.alone - far) / (0.4 * flock.alone)).clamp(0.0, 1.0);
+                let own = if flock.blocks.is_empty() { 1.0 } else { ((flock.alone - far) / (0.4 * flock.alone)).clamp(0.0, 1.0) };
                 put(&flock.kinds[d.kind], Xf::translate(at(t) + self.swing(&d, t) * own) * s.frame * self.pose(&d, t), id);
                 continue;
             }

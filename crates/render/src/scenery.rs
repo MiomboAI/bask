@@ -93,7 +93,7 @@ pub fn bake(b: &Backdrop, cache: &ShotCache) -> Outside {
     let env = EnvMap::around(map, near, |x, y| if window[y * w + x] { 0.0 } else { 1.0 });
     let openings = portals.iter().filter_map(|s| Opening::onto(s, &env, b.center)).collect();
 
-    let matter = Matter::new(b.scene.items.iter().filter(|i| !i.off_camera), b.scene.time);
+    let matter = Matter::new(b.scene.items.iter().filter(|i| !i.off_camera), b.scene.time, |_| false);
     Outside {
         env: Some(Arc::new(env)),
         sun: outside.sun,

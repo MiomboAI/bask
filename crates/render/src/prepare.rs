@@ -75,7 +75,8 @@ pub struct Prepared<'a> {
 
 impl<'a> Prepared<'a> {
     pub fn new(scene: &'a Scene, cache: &mut ShotCache, set: &Settings) -> Prepared<'a> {
-        let matter = Matter::new(scene.items.iter(), scene.time);
+        let bokeh = Bokeh::new(scene, set.w);
+        let matter = Matter::new(scene.items.iter(), scene.time, |i| bokeh.has_speck(i));
         let outside = cache.environment(&scene.env);
         let around = outside.scenery.as_ref().map_or(vec![], |s| s.worlds());
         let open = outside.sky.is_some() || outside.scenery.is_some();
@@ -88,7 +89,6 @@ impl<'a> Prepared<'a> {
         let lamps = [&scene.lights[..], &clouds.lamps].concat();
         let lights = Lights::new(&lamps, &outside, sunshine, |env, openings| openness(&matter, env, openings, &view));
         let Outside { sky, scenery, .. } = outside;
-        let bokeh = Bokeh::new(scene);
         let (caustics, glow, spots, bounced) = (Caustics::default(), Glow::default(), Spots::default(), Bounced::default());
         let mut r = Prepared { scene, matter, lights, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, shafts };
         r.caustics = Caustics::new(&r, set);

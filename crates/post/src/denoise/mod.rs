@@ -42,6 +42,6 @@ pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
     let shape = [Guide::Normal, Guide::Depth].iter().flat_map(|g| &guides[*g as usize].c);
     let light = fit::fit(&seen.light, &told.iter().chain(shape).collect::<Vec<_>>());
     let shine = |part: Part, i: usize| plane::pixel(&light[part as usize], i) * under(part, body.pixel(i), gloss.pixel(i));
-    // Lamps come free of noise.
-    window[mid].lamps.iter().enumerate().map(|(i, lamp)| Part::ALL.into_iter().fold(*lamp, |s, part| s + shine(part, i))).collect()
+    let whole = |i: usize| Part::ALL.into_iter().fold(V3::ZERO, |s, part| s + shine(part, i));
+    window[mid].overlay.iter().enumerate().map(|(i, o)| o.over(whole(i))).collect()
 }

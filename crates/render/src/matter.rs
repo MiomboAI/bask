@@ -20,6 +20,8 @@ pub struct Matter {
     pub ids: Vec<f32>,
     pub time: f32,
     veils: Veils,
+    /// Items that the camera does not show.
+    unseen: Vec<bool>,
 }
 
 /// A straight way between a point and a light, or a place that shines with
@@ -33,6 +35,9 @@ pub struct Sight {
     pub sun: bool,
     /// Heading for a lit place.
     pub place: bool,
+    /// Setting out from the lens, before which nothing stands in the way that
+    /// the camera does not show.
+    pub lens: bool,
     /// Known to meet nothing solid.
     pub open: bool,
     /// Decides where smoke on the way is looked at.
@@ -44,7 +49,7 @@ pub struct Sight {
 
 impl Sight {
     pub fn new(ray: Ray, s: f32) -> Sight {
-        Sight { ray, s, left: V3::ONE, sun: false, place: false, open: false, seed: 0, turned: None }
+        Sight { ray, s, left: V3::ONE, sun: false, place: false, lens: false, open: false, seed: 0, turned: None }
     }
     /// From `o` to a light in direction `d` at distance `dist`.
     pub fn to_light(o: V3, d: V3, dist: f32, sun: bool, s: f32, seed: u32) -> Sight {
@@ -56,7 +61,8 @@ impl Sight {
 }
 
 impl Matter {
-    pub fn new<'a>(items: impl Iterator<Item = &'a Item>, time: f32) -> Matter {
+    /// Rays pass by the items that are `apart`, unless they look for them.
+    pub fn new<'a>(items: impl Iterator<Item = &'a Item>, time: f32, apart: impl Fn(usize) -> bool) -> Matter {
         let items: Vec<&Item> = items.collect();
         let mut seen: HashMap<*const Material, u32> = HashMap::new();
         let (mut materials, mut item_slots, mut slots) = (vec![], vec![], vec![]);
@@ -75,13 +81,14 @@ impl Matter {
         Matter {
             veils: Veils::new(veils.map(|i| (i as u32, placed(items[i])))),
             world: World::new(
-                items.iter().map(|i| placed(i).shadowless(i.no_shadow || is_veil(i))).collect(),
+                (0..).zip(&items).map(|(k, i)| placed(i).shadowless(i.no_shadow || is_veil(i)).aside(apart(k))).collect(),
             ),
             materials,
             item_slots,
             slots,
             ids: items.iter().map(|i| unit(mix32(i.id as u32))).collect(),
             time,
+            unseen: items.iter().map(|i| i.off_camera).collect(),
         }
     }
 
@@ -109,9 +116,12 @@ impl Matter {
         for s in sights.iter_mut().filter(|s| !s.is_dark() && !s.open) {
             // Lamps cast no shadows, so that they do not stand in their own
             // light. But they hide the places around them that they light up.
-            let hidden = match s.place {
-                true => self.world.meets(s.ray, s.s, |i| !self.veils.has(i)),
-                false => self.world.blocked(s.ray, s.s),
+            let hidden = if s.place {
+                self.world.meets(s.ray, s.s, |i| !self.veils.has(i))
+            } else if s.lens {
+                self.world.meets(s.ray, s.s, |i| !self.world.items[i as usize].no_shadow && !self.unseen[i as usize])
+            } else {
+                self.world.blocked(s.ray, s.s)
             };
             if hidden {
                 s.left = V3::ZERO;

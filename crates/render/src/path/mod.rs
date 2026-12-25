@@ -6,6 +6,7 @@
 //! eight lanes at a time (`scatter`), then traces the shadow rays that
 //! shading requested (`shadow`). `record` turns finished paths into pixels.
 
+mod aim;
 mod air;
 mod cone;
 mod direct;
@@ -29,6 +30,7 @@ use em_base::sampler::Sampler8;
 use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
 use em_field::{Machine, CHUNK};
 use em_geo::{Hit, Ray};
+pub(crate) use aim::{sent, Aim};
 use cone::{Beside, SURE};
 pub use record::{Probe, Record};
 use segment::Finds;
@@ -323,19 +325,17 @@ impl<'a> Tracer<'a> {
 
     /// Follow paths that have set out to their ends.
     fn trace(&mut self, p: &mut Paths) {
-        let n = p.o.len();
-        let mut live: Vec<u32> = (0..n as u32).collect();
-        let mut hits = vec![Hit::MISS; n];
+        let first = (0..p.o.len()).map(|i| self.meet(p, i)).collect();
+        self.follow(p, first);
+    }
+
+    /// The same, if it is known what they meet first.
+    fn follow(&mut self, p: &mut Paths, first: Vec<Hit>) {
+        let mut live: Vec<u32> = (0..first.len() as u32).collect();
+        let mut hits = first;
         // Cut-outs, nested boundaries and clear bodies cost a wave but not a
         // bounce.
         for wave in 0..self.set.bounces + PASSING {
-            for &i in &live {
-                let i = i as usize;
-                let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
-                let seen = p.beside[i] == Beside::Lens;
-                hits[i] = if seen { self.look(ray, p.s[i]) } else { self.r.matter.world.hit(ray, p.s[i]) };
-                p.work[i] += work::RAY;
-            }
             for &i in &live {
                 self.segment(p, i, &hits[i as usize], wave);
             }
@@ -353,6 +353,20 @@ impl<'a> Tracer<'a> {
             if live.is_empty() {
                 break;
             }
+            for &i in &live {
+                hits[i as usize] = self.meet(p, i as usize);
+            }
+        }
+    }
+
+    /// The next thing on the way of a path.
+    fn meet(&self, p: &mut Paths, i: usize) -> Hit {
+        p.work[i] += work::RAY;
+        let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
+        if p.beside[i] == Beside::Lens {
+            self.look(ray, p.s[i])
+        } else {
+            self.r.matter.world.hit(ray, p.s[i])
         }
     }
 

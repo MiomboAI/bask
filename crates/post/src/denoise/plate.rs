@@ -5,7 +5,7 @@
 use super::outlier;
 use super::signal::Signal;
 use em_base::{Xf, V3};
-use em_render::{Frame, Part, PARTS};
+use em_render::{Frame, Overlay, Part, PARTS};
 use em_scene::Camera;
 
 /// Reflectances below this divide nothing: there is no pattern to protect.
@@ -37,7 +37,7 @@ pub struct Plate {
     pub h: usize,
     pub camera: Camera,
     pub(super) layers: Layers,
-    pub(super) lamps: Vec<V3>,
+    pub(super) overlay: Vec<Overlay>,
     /// First surfaces, as in `Frame`.
     pub(super) item: Vec<u32>,
     pub(super) pos: Vec<V3>,
@@ -68,7 +68,7 @@ impl Plate {
             h,
             camera: f.camera.clone(),
             layers: Layers { light, guides },
-            lamps: f.lamps.clone(),
+            overlay: f.overlay.clone(),
             item: f.item.clone(),
             pos: f.pos.clone(),
             items: f.items.clone(),
