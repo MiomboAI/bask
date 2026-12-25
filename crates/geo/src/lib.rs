@@ -1,0 +1,13 @@
+//! Geometry: triangle meshes, shape generators and the ray-tracing index.
+//!
+//! Everything the renderer intersects is a `Shape` (a mesh plus its BVH)
+//! placed in a `World` by a transform. Generators only ever produce meshes.
+
+pub mod bvh;
+pub mod mesh;
+pub mod shapes;
+pub mod world;
+
+pub use bvh::{Bvh8, Ray};
+pub use mesh::Mesh;
+pub use world::{Hit, Placed, Shape, World};

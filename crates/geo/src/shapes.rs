@@ -1,0 +1,254 @@
+//! Mesh generators. All sizes are centimetres; objects stand on y = 0 and are
+//! centred in x and z unless stated otherwise.
+
+use crate::mesh::Mesh;
+use em_base::{v3, V3};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+/// Default crease angle: edges sharper than this stay sharp.
+pub const CREASE: f32 = 0.7;
+
+/// Unit-topology sphere centred on the origin.
+pub fn sphere(r: f32, seg: usize) -> Mesh {
+    let rings = seg.max(4) / 2;
+    let seg = seg.max(8);
+    let mut m = Mesh::default();
+    for j in 0..=rings {
+        let th = PI * j as f32 / rings as f32;
+        for i in 0..=seg {
+            let ph = TAU * i as f32 / seg as f32;
+            let n = v3(th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin());
+            m.push(n * r, n, [ph * r, (PI - th) * r]);
+        }
+    }
+    let w = seg as u32 + 1;
+    for j in 0..rings as u32 {
+        for i in 0..seg as u32 {
+            let a = j * w + i;
+            if j > 0 {
+                m.tri.push([a, a + 1, a + w + 1]);
+            }
+            if j + 1 < rings as u32 {
+                m.tri.push([a, a + w + 1, a + w]);
+            }
+        }
+    }
+    m
+}
+
+/// Box of `size` standing on y = 0 with every edge rounded by `r`.
+pub fn rounded_box(size: V3, r: f32, seg: usize) -> Mesh {
+    let half = size * 0.5;
+    let r = r.min(half.x.min(half.y).min(half.z)).max(0.0);
+    let seg = if r > 0.0 { seg.max(1) } else { 0 };
+    let inner = half - V3::splat(r);
+    // Per axis: rounded strip, flat span, rounded strip.
+    let steps: Vec<(f32, f32)> = {
+        let arc = |i: usize| (FRAC_PI_2 * 0.5) * i as f32 / seg.max(1) as f32;
+        let mut v: Vec<(f32, f32)> = (0..=seg).rev().map(|i| (-1.0, arc(i).tan())).collect();
+        v.extend((0..=seg).map(|i| (1.0, arc(i).tan())));
+        v
+    };
+    let mut m = Mesh::default();
+    for axis in 0..3 {
+        let (ua, va) = ((axis + 1) % 3, (axis + 2) % 3);
+        for sign in [-1.0f32, 1.0] {
+            let base = m.p.len() as u32;
+            let w = steps.len() as u32;
+            for &(sv, tv) in &steps {
+                for &(su, tu) in &steps {
+                    let mut dir = V3::ZERO;
+                    dir[axis] = sign;
+                    dir[ua] = su * tu;
+                    dir[va] = sv * tv;
+                    let dir = dir.norm();
+                    let mut p = V3::ZERO;
+                    p[axis] = sign * inner[axis];
+                    p[ua] = su * inner[ua];
+                    p[va] = sv * inner[va];
+                    let p = p + dir * r;
+                    m.push(p + v3(0.0, half.y, 0.0), dir, [p[ua] + half[ua], p[va] + half[va]]);
+                }
+            }
+            for j in 0..w - 1 {
+                for i in 0..w - 1 {
+                    let a = base + j * w + i;
+                    if sign > 0.0 {
+                        m.quad(a, a + 1, a + w + 1, a + w);
+                    } else {
+                        m.quad(a, a + w, a + w + 1, a + 1);
+                    }
+                }
+            }
+        }
+    }
+    m
+}
+
+/// Flat rectangle in the xz plane, facing +y.
+pub fn plane(w: f32, d: f32) -> Mesh {
+    let mut m = Mesh::default();
+    for (x, z) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+        m.push(v3(x * w, 0.0, z * d), V3::Y, [(x + 0.5) * w, (z + 0.5) * d]);
+    }
+    m.quad(0, 1, 2, 3);
+    m
+}
+
+/// Regular grid over `w` x `d` with height `f(x, z)`, facing +y.
+pub fn height_field(w: f32, d: f32, nx: usize, nz: usize, f: impl Fn(f32, f32) -> f32 + Sync) -> Mesh {
+    let mut m = Mesh::default();
+    let h = em_base::par::map(nz + 1, |j| {
+        let z = (j as f32 / nz as f32 - 0.5) * d;
+        (0..=nx).map(|i| f((i as f32 / nx as f32 - 0.5) * w, z)).collect::<Vec<_>>()
+    });
+    let (dx, dz) = (w / nx as f32, d / nz as f32);
+    for j in 0..=nz {
+        for i in 0..=nx {
+            let g = |i: usize, j: usize| h[j.min(nz)][i.min(nx)];
+            let sx = (g(i + 1, j) - g(i.saturating_sub(1), j)) / (dx * if i == 0 || i == nx { 1.0 } else { 2.0 });
+            let sz = (g(i, j + 1) - g(i, j.saturating_sub(1))) / (dz * if j == 0 || j == nz { 1.0 } else { 2.0 });
+            let (x, z) = ((i as f32 / nx as f32 - 0.5) * w, (j as f32 / nz as f32 - 0.5) * d);
+            m.push(v3(x, h[j][i], z), v3(-sx, 1.0, -sz).norm(), [x, z]);
+        }
+    }
+    let row = nx as u32 + 1;
+    for j in 0..nz as u32 {
+        for i in 0..nx as u32 {
+            let a = j * row + i;
+            m.quad(a, a + row, a + row + 1, a + 1);
+        }
+    }
+    m
+}
+
+/// Surface of revolution around y. `profile` is a list of (radius, height)
+/// points; consecutive points are joined by straight segments, and edges
+/// flatter than the crease angle shade smooth. Traverse the profile so that
+/// the solid lies to its left (bottom centre, outwards, up, back in).
+pub fn lathe(profile: &[(f32, f32)], seg: usize) -> Mesh {
+    let mut m = Mesh::default();
+    let seg = seg.max(8);
+    let mut arc = 0.0;
+    for (k, &(r, y)) in profile.iter().enumerate() {
+        if k > 0 {
+            let (r0, y0) = profile[k - 1];
+            arc += (r - r0).hypot(y - y0);
+        }
+        for i in 0..=seg {
+            let (s, c) = (TAU * i as f32 / seg as f32).sin_cos();
+            m.push(v3(r * c, y, r * s), V3::Y, [TAU * i as f32 / seg as f32 * r, arc]);
+        }
+    }
+    let w = seg as u32 + 1;
+    for k in 0..profile.len() as u32 - 1 {
+        for i in 0..seg as u32 {
+            let a = k * w + i;
+            if profile[k as usize + 1].0 > 1e-6 {
+                m.tri.push([a, a + w, a + w + 1]);
+            }
+            if profile[k as usize].0 > 1e-6 {
+                m.tri.push([a, a + w + 1, a + 1]);
+            }
+        }
+    }
+    m.smooth(CREASE);
+    m
+}
+
+/// Round tube of varying radius along a polyline, with hemispherical ends.
+pub fn tube(path: &[(V3, f32)], seg: usize) -> Mesh {
+    let mut m = Mesh::default();
+    if path.len() < 2 {
+        return m;
+    }
+    let seg = seg.max(5);
+    let dir = |i: usize| (path[(i + 1).min(path.len() - 1)].0 - path[i.saturating_sub(1)].0).norm();
+    let mut side = dir(0).basis().0;
+    let mut rings: Vec<(V3, V3, V3, f32, f32)> = vec![]; // centre, side, tangent, radius, slope
+    let caps = 4;
+    let mut ring = |c: V3, side: V3, t: V3, r: f32, bend: f32| rings.push((c, side, t, r, bend));
+    for (i, &(c, r)) in path.iter().enumerate() {
+        let t = dir(i);
+        side = (side - t * side.dot(t)).norm(); // parallel transport
+        if i == 0 {
+            for k in 0..caps {
+                let a = FRAC_PI_2 * (1.0 - k as f32 / caps as f32);
+                ring(c - t * (r * a.sin()), side, t, r * a.cos(), -a.sin());
+            }
+        }
+        ring(c, side, t, r, 0.0);
+        if i + 1 == path.len() {
+            for k in 1..=caps {
+                let a = FRAC_PI_2 * k as f32 / caps as f32;
+                ring(c + t * (r * a.sin()), side, t, r * a.cos(), a.sin());
+            }
+        }
+    }
+    let mut arc = 0.0;
+    for (k, &(c, s, t, r, bend)) in rings.iter().enumerate() {
+        if k > 0 {
+            arc += (c - rings[k - 1].0).len();
+        }
+        let b = t.cross(s);
+        for i in 0..=seg {
+            let (sn, cs) = (TAU * i as f32 / seg as f32).sin_cos();
+            let radial = s * cs + b * sn;
+            let n = (radial * (1.0 - bend * bend).max(0.0).sqrt() + t * bend).norm();
+            m.push(c + radial * r, n, [TAU * i as f32 / seg as f32 * r, arc]);
+        }
+    }
+    let w = seg as u32 + 1;
+    for k in 0..rings.len() as u32 - 1 {
+        for i in 0..seg as u32 {
+            let a = k * w + i;
+            m.quad(a, a + 1, a + w + 1, a + w);
+        }
+    }
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Signed volume; positive when faces point outwards.
+    fn volume(m: &Mesh) -> f32 {
+        m.tri
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| m.p[i as usize]);
+                a.dot(b.cross(c)) / 6.0
+            })
+            .sum()
+    }
+
+    fn normals_face_out(m: &Mesh) {
+        for t in 0..m.tri.len() {
+            let f = m.face_normal(t);
+            if f.len() > 1e-6 {
+                for i in m.tri[t] {
+                    assert!(f.norm().dot(m.n[i as usize]) > 0.0, "triangle {t}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn closed_shapes_have_the_right_volume_and_orientation() {
+        let cases = [
+            ("sphere", sphere(2.0, 96), 4.0 / 3.0 * PI * 8.0),
+            ("box", rounded_box(v3(2.0, 3.0, 4.0), 0.0, 1), 24.0),
+            ("cylinder", lathe(&[(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (0.0, 2.0)], 96), 2.0 * PI),
+            ("tube", tube(&[(V3::ZERO, 0.5), (v3(0.0, 4.0, 0.0), 0.5)], 64), PI * 0.25 * 4.0 + 4.0 / 3.0 * PI * 0.125),
+        ];
+        for (name, m, want) in cases {
+            let v = volume(&m);
+            assert!((v - want).abs() < want * 0.02, "{name}: {v} vs {want}");
+            normals_face_out(&m);
+        }
+        let b = rounded_box(v3(2.0, 3.0, 4.0), 0.3, 4);
+        normals_face_out(&b);
+        assert!((b.bounds().size() - v3(2.0, 3.0, 4.0)).len() < 1e-4);
+    }
+}

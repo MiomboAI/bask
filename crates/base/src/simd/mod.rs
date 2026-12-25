@@ -1,0 +1,134 @@
+//! 8-wide float, int and mask types, and the vector maths built on them.
+//!
+//! Everything hot in the engine (shading, noise, sampling, filtering) is
+//! written once against `Fx8`/`Ix8`/`Mx8`. The backend is chosen at compile
+//! time; both backends expose the same API.
+
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma"))]
+mod x86;
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma"))]
+pub use x86::*;
+
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma")))]
+mod portable;
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma")))]
+pub use portable::*;
+
+mod math;
+mod vec8;
+pub use vec8::V3x8;
+
+pub const LANES: usize = 8;
+
+impl From<f32> for Fx8 {
+    #[inline(always)]
+    fn from(v: f32) -> Self {
+        Fx8::splat(v)
+    }
+}
+
+macro_rules! scalar_rhs {
+    ($($tr:ident $f:ident),*) => {$(
+        impl std::ops::$tr<f32> for Fx8 {
+            type Output = Fx8;
+            #[inline(always)]
+            fn $f(self, o: f32) -> Fx8 {
+                std::ops::$tr::$f(self, Fx8::splat(o))
+            }
+        }
+    )*};
+}
+scalar_rhs!(Add add, Sub sub, Mul mul, Div div);
+
+macro_rules! assign {
+    ($t:ty: $($tr:ident $f:ident $op:tt),*) => {$(
+        impl std::ops::$tr for $t {
+            #[inline(always)]
+            fn $f(&mut self, o: $t) {
+                *self = *self $op o;
+            }
+        }
+    )*};
+}
+assign!(Fx8: AddAssign add_assign +, SubAssign sub_assign -, MulAssign mul_assign *, DivAssign div_assign /);
+assign!(Ix8: AddAssign add_assign +, BitXorAssign bitxor_assign ^, BitOrAssign bitor_assign |, MulAssign mul_assign *);
+assign!(Mx8: BitAndAssign bitand_assign &, BitOrAssign bitor_assign |);
+
+impl Fx8 {
+    #[inline(always)]
+    pub fn zero() -> Self {
+        Fx8::splat(0.0)
+    }
+    #[inline(always)]
+    pub fn one() -> Self {
+        Fx8::splat(1.0)
+    }
+    #[inline(always)]
+    pub fn gt(self, o: Self) -> Mx8 {
+        o.lt(self)
+    }
+    #[inline(always)]
+    pub fn ge(self, o: Self) -> Mx8 {
+        o.le(self)
+    }
+    #[inline(always)]
+    pub fn clamp(self, lo: f32, hi: f32) -> Self {
+        self.max(Fx8::splat(lo)).min(Fx8::splat(hi))
+    }
+    #[inline(always)]
+    pub fn saturate(self) -> Self {
+        self.clamp(0.0, 1.0)
+    }
+    #[inline(always)]
+    pub fn sq(self) -> Self {
+        self * self
+    }
+    #[inline(always)]
+    pub fn fract(self) -> Self {
+        self - self.floor()
+    }
+    /// `a + (b - a) * self`
+    #[inline(always)]
+    pub fn mix(self, a: Self, b: Self) -> Self {
+        (b - a).mul_add(self, a)
+    }
+    /// `1 - self`
+    #[inline(always)]
+    pub fn inv(self) -> Self {
+        Fx8::one() - self
+    }
+    #[inline(always)]
+    pub fn recip(self) -> Self {
+        Fx8::one() / self
+    }
+    #[inline(always)]
+    pub fn lane(self, i: usize) -> f32 {
+        self.to_array()[i]
+    }
+    /// Sum of all lanes, in a fixed order so results do not depend on the backend.
+    #[inline(always)]
+    pub fn sum(self) -> f32 {
+        let a = self.to_array();
+        ((a[0] + a[4]) + (a[1] + a[5])) + ((a[2] + a[6]) + (a[3] + a[7]))
+    }
+    #[inline(always)]
+    pub fn is_finite(self) -> Mx8 {
+        self.abs().lt(Fx8::splat(f32::INFINITY))
+    }
+}
+
+impl std::fmt::Debug for Fx8 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.to_array())
+    }
+}
+impl std::fmt::Debug for Ix8 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.to_array())
+    }
+}
+impl std::fmt::Debug for Mx8 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:08b}", self.bits())
+    }
+}

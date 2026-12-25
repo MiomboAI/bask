@@ -1,0 +1,280 @@
+//! Shapes, their placement, and scene-level ray queries.
+
+use crate::bvh::{Bvh8, Ray};
+use crate::mesh::Mesh;
+use em_base::{Aabb, Fx8, Mx8, Xf, V3, V3x8};
+use std::sync::Arc;
+
+/// Eight triangles tested together. Unused lanes are degenerate.
+#[derive(Clone)]
+struct Tri8 {
+    v0: V3x8,
+    e1: V3x8,
+    e2: V3x8,
+    id: [u32; 8],
+}
+
+/// An immutable mesh with its ray-tracing index. Built once, shared by every
+/// instance and every frame that uses it.
+pub struct Shape {
+    pub mesh: Mesh,
+    tris: Vec<Tri8>,
+    bvh: Bvh8,
+}
+
+impl Shape {
+    pub fn new(mesh: Mesh) -> Shape {
+        let boxes: Vec<Aabb> = mesh
+            .tri
+            .iter()
+            .map(|t| {
+                let mut b = Aabb::EMPTY;
+                t.iter().for_each(|&i| b.grow(mesh.p[i as usize]));
+                b
+            })
+            .collect();
+        let mut tris = Vec::with_capacity(boxes.len() / 4 + 1);
+        let bvh = Bvh8::build(&boxes, 8, |ids| {
+            let v = |i: usize, k: usize| ids.get(i).map_or(V3::ZERO, |&t| mesh.p[mesh.tri[t as usize][k] as usize]);
+            tris.push(Tri8 {
+                v0: V3x8::from_lanes(|i| v(i, 0)),
+                e1: V3x8::from_lanes(|i| v(i, 1) - v(i, 0)),
+                e2: V3x8::from_lanes(|i| v(i, 2) - v(i, 0)),
+                id: std::array::from_fn(|i| ids.get(i).copied().unwrap_or(0)),
+            });
+            tris.len() as u32 - 1
+        });
+        Shape { mesh, tris, bvh }
+    }
+
+    pub fn bounds(&self) -> Aabb {
+        self.bvh.bounds
+    }
+
+    #[inline(always)]
+    fn test(&self, k: u32, r: &Ray) -> (Mx8, Fx8, Fx8, Fx8) {
+        let t8 = &self.tris[k as usize];
+        let (o, d) = (V3x8::splat(r.o), V3x8::splat(r.d));
+        let p = d.cross(t8.e2);
+        let det = t8.e1.dot(p);
+        let inv = det.recip();
+        let s = o - t8.v0;
+        let u = s.dot(p) * inv;
+        let q = s.cross(t8.e1);
+        let v = d.dot(q) * inv;
+        let t = t8.e2.dot(q) * inv;
+        // A hair of tolerance keeps shared edges closed.
+        let lo = Fx8::splat(-1e-6);
+        let m = lo.le(u) & lo.le(v) & (u + v).le(Fx8::splat(1.000_001))
+            & Fx8::splat(r.tmin).lt(t)
+            & t.lt(Fx8::splat(r.tmax))
+            & Fx8::zero().lt(det.abs());
+        (m, t, u, v)
+    }
+
+    /// Closest hit in object space: `(t, u, v, triangle)`.
+    #[inline]
+    pub fn hit(&self, ray: &mut Ray) -> Option<(f32, f32, u32)> {
+        let mut best = None;
+        self.bvh.walk(ray, |k, r| {
+            let (m, t, u, v) = self.test(k, r);
+            let mut bits = m.bits();
+            if bits != 0 {
+                let t = t.to_array();
+                while bits != 0 {
+                    let i = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    if t[i] < r.tmax {
+                        r.tmax = t[i];
+                        best = Some((u.lane(i), v.lane(i), self.tris[k as usize].id[i]));
+                    }
+                }
+            }
+            false
+        });
+        best
+    }
+
+    #[inline]
+    pub fn blocked(&self, ray: &mut Ray) -> bool {
+        self.bvh.walk(ray, |k, r| self.test(k, r).0.any())
+    }
+}
+
+/// A shape placed in the world, possibly moving during the shutter interval.
+#[derive(Clone)]
+pub struct Placed {
+    pub shape: Arc<Shape>,
+    /// Object-to-world at shutter open and close.
+    pub xf: [Xf; 2],
+    pub inv: Xf,
+    pub moving: bool,
+    /// Shadow rays ignore this object.
+    pub no_shadow: bool,
+}
+
+impl Placed {
+    pub fn new(shape: Arc<Shape>, open: Xf, close: Xf) -> Placed {
+        Placed { shape, xf: [open, close], inv: open.inverse(), moving: open != close, no_shadow: false }
+    }
+
+    /// Object-to-world at shutter time `s` in [0, 1].
+    #[inline(always)]
+    pub fn at(&self, s: f32) -> Xf {
+        if self.moving {
+            self.xf[0].lerp(&self.xf[1], s)
+        } else {
+            self.xf[0]
+        }
+    }
+    #[inline(always)]
+    pub fn inv_at(&self, s: f32) -> Xf {
+        if self.moving {
+            self.at(s).inverse()
+        } else {
+            self.inv
+        }
+    }
+    pub fn bounds(&self) -> Aabb {
+        let b = self.shape.bounds();
+        let mut w = b.transformed(&self.xf[0]);
+        if self.moving {
+            w = w.union(&b.transformed(&self.xf[1]));
+        }
+        w
+    }
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct Hit {
+    pub t: f32,
+    pub u: f32,
+    pub v: f32,
+    pub tri: u32,
+    /// Index into `World::items`, or `Hit::NONE`.
+    pub item: u32,
+}
+
+impl Hit {
+    pub const NONE: u32 = u32::MAX;
+    pub const MISS: Hit = Hit { t: f32::INFINITY, u: 0.0, v: 0.0, tri: 0, item: Hit::NONE };
+}
+
+/// All placed shapes of one frame plus the top-level tree.
+#[derive(Clone, Default)]
+pub struct World {
+    pub items: Vec<Placed>,
+    top: Bvh8,
+}
+
+#[inline(always)]
+fn to_local(r: &Ray, inv: &Xf) -> Ray {
+    // The direction is not renormalised, so `t` means the same in both spaces.
+    Ray { o: inv.point(r.o), d: inv.vector(r.d), ..*r }
+}
+
+impl World {
+    pub fn new(items: Vec<Placed>) -> World {
+        let boxes: Vec<Aabb> = items.iter().map(|p| p.bounds()).collect();
+        let top = Bvh8::build(&boxes, 1, |ids| ids[0]);
+        World { items, top }
+    }
+
+    pub fn bounds(&self) -> Aabb {
+        self.top.bounds
+    }
+
+    /// Closest hit at shutter time `s`.
+    #[inline]
+    pub fn hit(&self, ray: Ray, s: f32) -> Hit {
+        let mut best = Hit::MISS;
+        let mut ray = ray;
+        self.top.walk(&mut ray, |i, r| {
+            let it = &self.items[i as usize];
+            let mut local = to_local(r, &it.inv_at(s));
+            if let Some((u, v, tri)) = it.shape.hit(&mut local) {
+                r.tmax = local.tmax;
+                best = Hit { t: local.tmax, u, v, tri, item: i };
+            }
+            false
+        });
+        best
+    }
+
+    /// Closest hit against one item only (used inside closed media).
+    #[inline]
+    pub fn hit_item(&self, ray: Ray, s: f32, item: u32) -> Hit {
+        let it = &self.items[item as usize];
+        let mut local = to_local(&ray, &it.inv_at(s));
+        match it.shape.hit(&mut local) {
+            Some((u, v, tri)) => Hit { t: local.tmax, u, v, tri, item },
+            None => Hit::MISS,
+        }
+    }
+
+    /// Is anything between `tmin` and `tmax`?
+    #[inline]
+    pub fn blocked(&self, ray: Ray, s: f32) -> bool {
+        let mut ray = ray;
+        self.top.walk(&mut ray, |i, r| {
+            let it = &self.items[i as usize];
+            !it.no_shadow && it.shape.blocked(&mut to_local(r, &it.inv_at(s)))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shapes;
+    use em_base::{hash::Rng, v3};
+
+    fn brute(w: &World, r: Ray, s: f32) -> f32 {
+        let mut best = f32::INFINITY;
+        for it in &w.items {
+            let l = to_local(&r, &it.inv_at(s));
+            for t in &it.shape.mesh.tri {
+                let [a, b, c] = t.map(|i| it.shape.mesh.p[i as usize]);
+                let (e1, e2) = (b - a, c - a);
+                let p = l.d.cross(e2);
+                let inv = 1.0 / e1.dot(p);
+                let q = (l.o - a).cross(e1);
+                let (u, v, t) = ((l.o - a).dot(p) * inv, l.d.dot(q) * inv, e2.dot(q) * inv);
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > r.tmin && t < best {
+                    best = t;
+                }
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn tree_agrees_with_brute_force() {
+        let mut rng = Rng::new(7);
+        let ball = Arc::new(Shape::new(shapes::sphere(1.0, 24)));
+        let cube = Arc::new(Shape::new(shapes::rounded_box(v3(2.0, 1.0, 1.5), 0.2, 3)));
+        let items = (0..40)
+            .map(|i| {
+                let mut at = || v3(rng.range(-6.0, 6.0), rng.range(-6.0, 6.0), rng.range(-6.0, 6.0));
+                let (a, b) = (at(), at());
+                let r = Xf::rotate(v3(0.3, 0.9, 0.2).norm(), i as f32);
+                let open = Xf::translate(a) * r;
+                let close = if i % 3 == 0 { Xf::translate(a + b * 0.05) * r } else { open };
+                Placed::new(if i % 2 == 0 { ball.clone() } else { cube.clone() }, open, close)
+            })
+            .collect();
+        let w = World::new(items);
+        let mut hits = 0;
+        for _ in 0..3000 {
+            let o = v3(rng.range(-9.0, 9.0), rng.range(-9.0, 9.0), rng.range(-9.0, 9.0));
+            let to = v3(rng.range(-5.0, 5.0), rng.range(-5.0, 5.0), rng.range(-5.0, 5.0));
+            let d = (to - o).norm();
+            let (r, s) = (Ray { o, d, tmin: 1e-4, tmax: f32::INFINITY }, rng.f());
+            let (a, b) = (w.hit(r, s).t, brute(&w, r, s));
+            assert!((a - b).abs() < 1e-3 || (a.is_infinite() && b.is_infinite()), "{a} vs {b}");
+            assert_eq!(w.blocked(r, s), b.is_finite());
+            hits += b.is_finite() as u32;
+        }
+        assert!(hits > 500);
+    }
+}

@@ -1,0 +1,114 @@
+//! Surface description: a compiled program feeding a fixed set of slots.
+
+use em_base::V3;
+use em_field::Program;
+
+/// Inputs of the surface model. Multi-component quantities take consecutive slots.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Slot {
+    /// Diffuse albedo, or reflectance at normal incidence where metallic.
+    ColorR,
+    ColorG,
+    ColorB,
+    /// Perceptual roughness of the base interface, 0 mirror to 1 matte.
+    Rough,
+    Metal,
+    /// Strength of the dielectric highlight; 1 is what the index of refraction implies.
+    Spec,
+    /// 0 isotropic to 1 strongly brushed along the u direction.
+    Aniso,
+    /// Clear varnish layer: weight and roughness.
+    Coat,
+    CoatRough,
+    /// Soft grazing scatter from fibres or dust.
+    Sheen,
+    /// Fraction of the body that transmits light specularly (glass, liquid).
+    Clear,
+    /// Fraction of diffuse light that leaves on the far side (leaf, paper).
+    Through,
+    /// Fraction of diffuse light that scatters inside the body.
+    Sss,
+    /// 0 lets rays pass as if nothing were there.
+    Opacity,
+    /// Thickness in nanometres of an interference film; 0 for none.
+    Film,
+    /// Emitted radiance, cd/m^2.
+    EmitR,
+    EmitG,
+    EmitB,
+    /// Object-space gradient of the relief height (cm per cm).
+    ReliefX,
+    ReliefY,
+    ReliefZ,
+}
+pub const SLOTS: usize = 21;
+
+impl Slot {
+    /// Value used when a material does not set the slot.
+    pub const DEFAULTS: [f32; SLOTS] = [
+        0.5, 0.5, 0.5, // colour
+        0.5, 0.0, 1.0, 0.0, // rough, metal, spec, aniso
+        0.0, 0.1, // coat
+        0.0, 0.0, 0.0, 0.0, // sheen, clear, through, sss
+        1.0, 0.0, // opacity, film
+        0.0, 0.0, 0.0, // emission
+        0.0, 0.0, 0.0, // relief
+    ];
+}
+
+/// A homogeneous participating medium; coefficients per centimetre.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Medium {
+    pub absorb: V3,
+    pub scatter: V3,
+    /// Henyey-Greenstein mean cosine.
+    pub g: f32,
+}
+
+impl Medium {
+    pub const VACUUM: Medium = Medium { absorb: V3::ZERO, scatter: V3::ZERO, g: 0.0 };
+}
+
+#[derive(Clone, Debug)]
+pub struct Material {
+    pub name: String,
+    pub program: Program,
+    /// Which slot each program output drives.
+    pub slots: Vec<Slot>,
+    /// Index of refraction of the body.
+    pub ior: f32,
+    /// Zero-thickness sheet: light crosses without refracting (window, bubble, leaf).
+    pub thin: bool,
+    /// What fills the object behind the surface, for clear materials.
+    pub interior: Option<Medium>,
+    /// Mean free path of subsurface light per channel, cm.
+    pub sss_radius: V3,
+    /// When closed clear objects overlap, the higher rank owns the shared
+    /// volume (glass outranks the drink that slightly penetrates it).
+    pub rank: u8,
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        Material {
+            name: "default".into(),
+            program: Program::default(),
+            slots: vec![],
+            ior: 1.5,
+            thin: false,
+            interior: None,
+            sss_radius: V3::splat(0.1),
+            rank: 0,
+        }
+    }
+}
+
+impl Material {
+    pub fn drives(&self, s: Slot) -> bool {
+        self.slots.contains(&s)
+    }
+    pub fn emits(&self) -> bool {
+        self.drives(Slot::EmitR) || self.drives(Slot::EmitG) || self.drives(Slot::EmitB)
+    }
+}

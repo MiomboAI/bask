@@ -1,0 +1,18 @@
+[package]
+name = "em-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+em-base.workspace = true
+em-geo.workspace = true
+em-scene.workspace = true
+em-shade.workspace = true
+em-render.workspace = true
+em-post.workspace = true
+em-lang.workspace = true
+
+[[bin]]
+name = "em"
+path = "src/main.rs"

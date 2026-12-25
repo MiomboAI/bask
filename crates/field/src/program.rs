@@ -1,0 +1,272 @@
+//! The register machine that runs compiled fields.
+
+use crate::graph::{Bin, Input, Tex, Un};
+use crate::noise;
+use em_base::{Fx8, Mx8, V3x8};
+use std::cell::Cell;
+
+/// Points per run: `CHUNK` groups of eight lanes. Large enough that decoding
+/// an instruction costs nothing, small enough that registers stay in L1.
+pub const CHUNK: usize = 8;
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) enum Op {
+    Un(Un),
+    Bin(Bin),
+    Mad,
+    Sel,
+    Tex(Tex),
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct Inst {
+    pub op: Op,
+    pub dst: u16,
+    pub args: [u16; 4],
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Program {
+    pub(crate) code: Vec<Inst>,
+    pub(crate) consts: Vec<(u16, f32)>,
+    pub(crate) inputs: Vec<(Input, u16)>,
+    pub(crate) outputs: Vec<u16>,
+    pub(crate) regs: usize,
+}
+
+type Reg = [Cell<Fx8>; CHUNK];
+
+/// Reusable register file; keep one per thread.
+#[derive(Default)]
+pub struct Machine {
+    regs: Vec<Reg>,
+}
+
+impl Program {
+    /// Number of instructions, for diagnostics and tests.
+    pub fn len(&self) -> usize {
+        self.code.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.code.is_empty()
+    }
+    pub fn outputs(&self) -> usize {
+        self.outputs.len()
+    }
+    pub fn reads(&self, i: Input) -> bool {
+        self.inputs.iter().any(|(x, _)| *x == i)
+    }
+
+    /// Evaluate `groups` (at most `CHUNK`) groups of eight points. `input`
+    /// supplies group `g` of an input; `output` receives `(index, g, value)`.
+    pub fn run(
+        &self,
+        m: &mut Machine,
+        groups: usize,
+        input: impl Fn(Input, usize) -> Fx8,
+        mut output: impl FnMut(usize, usize, Fx8),
+    ) {
+        assert!(groups <= CHUNK);
+        if m.regs.len() < self.regs {
+            m.regs.resize_with(self.regs, || std::array::from_fn(|_| Cell::new(Fx8::zero())));
+        }
+        let r = &m.regs[..];
+        for &(d, v) in &self.consts {
+            r[d as usize].iter().for_each(|c| c.set(Fx8::splat(v)));
+        }
+        for &(x, d) in &self.inputs {
+            for g in 0..groups {
+                r[d as usize][g].set(input(x, g));
+            }
+        }
+        for i in &self.code {
+            exec(i, r, groups);
+        }
+        for (k, &o) in self.outputs.iter().enumerate() {
+            for g in 0..groups {
+                output(k, g, r[o as usize][g].get());
+            }
+        }
+    }
+
+    /// Convenience for set-up code: one output, any number of points, only
+    /// position (and time) as input.
+    pub fn eval_points(&self, pts: &[em_base::V3], time: f32) -> Vec<f32> {
+        let mut m = Machine::default();
+        let mut out = vec![0.0; pts.len()];
+        for (c, pts) in pts.chunks(CHUNK * 8).enumerate() {
+            let p: Vec<V3x8> = pts.chunks(8).map(|g| V3x8::from_lanes(|i| g[i.min(g.len() - 1)])).collect();
+            let input = |i: Input, g: usize| match i {
+                Input::X | Input::Wx => p[g].x,
+                Input::Y | Input::Wy => p[g].y,
+                Input::Z | Input::Wz => p[g].z,
+                Input::Time => Fx8::splat(time),
+                Input::Ny | Input::Facing => Fx8::one(),
+                _ => Fx8::zero(),
+            };
+            self.run(&mut m, p.len(), input, |k, g, v| {
+                if k == 0 {
+                    let at = c * CHUNK * 8 + g * 8;
+                    let n = (out.len() - at).min(8);
+                    out[at..at + n].copy_from_slice(&v.to_array()[..n]);
+                }
+            });
+        }
+        out
+    }
+}
+
+#[inline(always)]
+fn map1(r: &[Reg], i: &Inst, n: usize, f: impl Fn(Fx8) -> Fx8) {
+    let (d, a) = (&r[i.dst as usize], &r[i.args[0] as usize]);
+    for g in 0..n {
+        d[g].set(f(a[g].get()));
+    }
+}
+
+#[inline(always)]
+fn map2(r: &[Reg], i: &Inst, n: usize, f: impl Fn(Fx8, Fx8) -> Fx8) {
+    let (d, a, b) = (&r[i.dst as usize], &r[i.args[0] as usize], &r[i.args[1] as usize]);
+    for g in 0..n {
+        d[g].set(f(a[g].get(), b[g].get()));
+    }
+}
+
+#[inline(always)]
+fn map3(r: &[Reg], i: &Inst, n: usize, f: impl Fn(Fx8, Fx8, Fx8) -> Fx8) {
+    let [a, b, c, _] = i.args.map(|k| &r[k as usize]);
+    let d = &r[i.dst as usize];
+    for g in 0..n {
+        d[g].set(f(a[g].get(), b[g].get(), c[g].get()));
+    }
+}
+
+fn exec(i: &Inst, r: &[Reg], n: usize) {
+    let flag = |m: Mx8| m.select(Fx8::one(), Fx8::zero());
+    match i.op {
+        Op::Un(u) => match u {
+            Un::Neg => map1(r, i, n, |a| -a),
+            Un::Abs => map1(r, i, n, |a| a.abs()),
+            Un::Floor => map1(r, i, n, |a| a.floor()),
+            Un::Sqrt => map1(r, i, n, |a| a.max(Fx8::zero()).sqrt()),
+            Un::Exp => map1(r, i, n, |a| a.exp()),
+            Un::Ln => map1(r, i, n, |a| a.ln()),
+            Un::Sin => map1(r, i, n, |a| a.sin()),
+            Un::Cos => map1(r, i, n, |a| a.cos()),
+            Un::Asin => map1(r, i, n, |a| a.asin()),
+            Un::Acos => map1(r, i, n, |a| a.acos()),
+        },
+        Op::Bin(b) => match b {
+            Bin::Add => map2(r, i, n, |a, b| a + b),
+            Bin::Sub => map2(r, i, n, |a, b| a - b),
+            Bin::Mul => map2(r, i, n, |a, b| a * b),
+            Bin::Div => map2(r, i, n, |a, b| a / b),
+            Bin::Min => map2(r, i, n, |a, b| a.min(b)),
+            Bin::Max => map2(r, i, n, |a, b| a.max(b)),
+            Bin::Pow => map2(r, i, n, |a, b| a.powf(b)),
+            Bin::Atan2 => map2(r, i, n, |a, b| a.atan2(b)),
+            Bin::Less => map2(r, i, n, |a, b| flag(a.lt(b))),
+        },
+        Op::Mad => map3(r, i, n, |a, b, c| a.mul_add(b, c)),
+        Op::Sel => map3(r, i, n, |c, a, b| c.gt(Fx8::zero()).select(a, b)),
+        Op::Tex(t) => {
+            let [x, y, z, w] = i.args.map(|k| &r[k as usize]);
+            let d = |k: usize| &r[i.dst as usize + k];
+            for g in 0..n {
+                let p = V3x8::new(x[g].get(), y[g].get(), z[g].get());
+                let store = |first: usize, v: V3x8| {
+                    d(first)[g].set(v.x);
+                    d(first + 1)[g].set(v.y);
+                    d(first + 2)[g].set(v.z);
+                };
+                match t {
+                    Tex::Fbm { octaves, gain } => {
+                        let (v, dv) = noise::fbm(p, w[g].get(), octaves as u32, gain as f32 / 256.0);
+                        d(0)[g].set(v);
+                        store(1, dv);
+                    }
+                    Tex::Cells => {
+                        let c = noise::cells(p);
+                        d(0)[g].set(c.f1);
+                        d(1)[g].set(c.f2);
+                        d(2)[g].set(c.id);
+                        store(3, c.g1);
+                        store(6, c.g2);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::*;
+    use em_base::{hash::Rng, v3, V3};
+
+    fn points(n: usize) -> Vec<V3> {
+        let mut r = Rng::new(3);
+        (0..n).map(|_| v3(r.range(-3.0, 3.0), r.range(-3.0, 3.0), r.range(-3.0, 3.0))).collect()
+    }
+
+    #[test]
+    fn folds_constants_and_shares_subexpressions() {
+        let mut g = Graph::new();
+        let (x, two, three) = (g.input(Input::X), g.k(2.0), g.k(3.0));
+        let six = g.mul(two, three);
+        assert_eq!(g.constant(six), Some(6.0));
+        let (a, b) = (g.mul(x, two), g.mul(two, x));
+        assert_eq!(a, b);
+        let zero = g.sub(a, b);
+        assert_eq!(g.constant(zero), Some(0.0));
+        // x*2 + 3 lowers to a single fused instruction.
+        let y = g.sum(a, three);
+        assert_eq!(g.compile(&[y]).len(), 1);
+    }
+
+    #[test]
+    fn symbolic_gradient_matches_differences() {
+        let mut g = Graph::new();
+        let [x, y, z] = [Input::X, Input::Y, Input::Z].map(|i| g.input(i));
+        let k = g.k(0.7);
+        let p = [g.mul(x, k), g.mul(y, k), g.mul(z, k)];
+        let t = g.tex(Tex::Fbm { octaves: 2, gain: 128 }, p);
+        let f = g.out(t, 0);
+        let c = g.tex(Tex::Cells, p);
+        let c = g.out(c, 0);
+        let s = g.un(Un::Sin, x);
+        let e = g.mul(s, f);
+        let e = g.sum(e, c);
+        let q = g.mul(y, z);
+        let e = g.bin(Bin::Max, e, q);
+        let grads: Vec<N> = (0..3).map(|a| g.deriv(e, a)).collect();
+        let value = g.compile(&[e]);
+        let pts = points(400);
+        let h = 2e-3;
+        for axis in 0..3 {
+            let d = g.compile(&[grads[axis]]).eval_points(&pts, 0.0);
+            let mut step = V3::ZERO;
+            step[axis] = h;
+            let hi = value.eval_points(&pts.iter().map(|&p| p + step).collect::<Vec<_>>(), 0.0);
+            let lo = value.eval_points(&pts.iter().map(|&p| p - step).collect::<Vec<_>>(), 0.0);
+            let bad = (0..pts.len()).filter(|&i| ((hi[i] - lo[i]) / (2.0 * h) - d[i]).abs() > 0.05).count();
+            assert!(bad < 12, "axis {axis}: {bad} of 400 differ"); // kinks at cell borders and max()
+        }
+    }
+
+    #[test]
+    fn registers_are_reused() {
+        let mut g = Graph::new();
+        let x = g.input(Input::X);
+        let mut e = x;
+        for _ in 0..50 {
+            let s = g.un(Un::Sin, e);
+            e = g.un(Un::Exp, s);
+        }
+        let p = g.compile(&[e]);
+        assert!(p.regs <= 4, "{} registers", p.regs);
+        let v = p.eval_points(&[v3(0.3, 0.0, 0.0)], 0.0)[0];
+        let want = (0..50).fold(0.3f32, |a, _| a.sin().exp());
+        assert!((v - want).abs() < 1e-3);
+    }
+}

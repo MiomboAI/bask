@@ -1,0 +1,178 @@
+//! Elementary functions on `Fx8`. Single-precision accurate to a few ulp over
+//! the ranges the renderer uses; no special handling of NaN inputs.
+
+use super::*;
+
+/// Horner evaluation, highest power first.
+#[inline(always)]
+fn poly<const N: usize>(x: Fx8, c: [f32; N]) -> Fx8 {
+    let mut r = Fx8::splat(c[0]);
+    for &k in &c[1..] {
+        r = r.mul_add(x, Fx8::splat(k));
+    }
+    r
+}
+
+impl Fx8 {
+    /// e^x, saturating outside +-87.
+    #[inline(always)]
+    pub fn exp(self) -> Self {
+        let x = self.clamp(-87.0, 88.0);
+        let n = (x * std::f32::consts::LOG2_E).round();
+        let r = n.mul_add(Fx8::splat(-0.693_359_4), x);
+        let r = n.mul_add(Fx8::splat(2.121_944_4e-4), r);
+        let p = poly(r, [1.987_569_1e-4, 1.398_199_9e-3, 8.333_452e-3, 4.166_579_6e-2, 1.666_666_5e-1, 0.5]);
+        let y = p.mul_add(r * r, r) + 1.0;
+        let e = (n.to_int() + Ix8::splat(127)).shl::<23>().from_bits();
+        y * e
+    }
+
+    /// Natural logarithm; x <= 0 returns a large negative number.
+    #[inline(always)]
+    pub fn ln(self) -> Self {
+        let x = self.max(Fx8::splat(f32::MIN_POSITIVE));
+        let b = x.to_bits();
+        let mut e = (b.shr::<23>() - Ix8::splat(126)).to_float();
+        let mut m = ((b & Ix8::splat(0x007f_ffff)) | Ix8::splat(0x3f00_0000)).from_bits();
+        let small = m.lt(Fx8::splat(std::f32::consts::FRAC_1_SQRT_2));
+        e = small.select(e - 1.0, e);
+        m = small.select(m + m, m) - 1.0;
+        let z = m * m;
+        let p = poly(
+            m,
+            [
+                7.037_683_6e-2,
+                -1.151_461e-1,
+                1.167_699_9e-1,
+                -1.242_014_1e-1,
+                1.424_932_3e-1,
+                -1.666_805_8e-1,
+                2.000_071_5e-1,
+                -2.499_999_4e-1,
+                3.333_333e-1,
+            ],
+        );
+        let y = p * m * z + e * -2.121_944_4e-4 - z * 0.5;
+        m + y + e * 0.693_359_4
+    }
+
+    /// `self^p` for non-negative bases.
+    #[inline(always)]
+    pub fn powf(self, p: Fx8) -> Self {
+        let r = (self.ln() * p).exp();
+        self.le(Fx8::zero()).select(Fx8::zero(), r)
+    }
+
+    #[inline(always)]
+    pub fn sin_cos(self) -> (Self, Self) {
+        // Reduce to [-pi/4, pi/4] with a three-part pi/2.
+        let q = (self * std::f32::consts::FRAC_2_PI).round();
+        let r = q.mul_add(Fx8::splat(-1.570_312_5), self);
+        let r = q.mul_add(Fx8::splat(-4.837_513e-4), r);
+        let r = q.mul_add(Fx8::splat(-7.549_79e-8), r);
+        let z = r * r;
+        let s = poly(z, [-1.951_529_6e-4, 8.332_161e-3, -1.666_665_5e-1]).mul_add(z * r, r);
+        let c = poly(z, [2.443_315_7e-5, -1.388_731_6e-3, 4.166_664_6e-2]) * z * z - z * 0.5 + 1.0;
+        let qi = q.to_int();
+        let one = Ix8::splat(1);
+        let swap = (qi & one).eq(one);
+        let sin_sign = (qi & Ix8::splat(2)).shl::<30>();
+        let cos_sign = ((qi + one) & Ix8::splat(2)).shl::<30>();
+        let s0 = swap.select(c, s);
+        let c0 = swap.select(s, c);
+        ((s0.to_bits() ^ sin_sign).from_bits(), (c0.to_bits() ^ cos_sign).from_bits())
+    }
+
+    #[inline(always)]
+    pub fn sin(self) -> Self {
+        self.sin_cos().0
+    }
+
+    #[inline(always)]
+    pub fn cos(self) -> Self {
+        self.sin_cos().1
+    }
+
+    /// Four-quadrant arctangent of `self / x`.
+    #[inline(always)]
+    pub fn atan2(self, x: Fx8) -> Self {
+        let (ay, ax) = (self.abs(), x.abs());
+        let hi = ax.max(ay).max(Fx8::splat(1e-30));
+        let a = ax.min(ay) / hi;
+        let z = a * a;
+        let p = poly(
+            z,
+            [
+                2.866_226e-3, -1.616_573_7e-2, 4.290_961_4e-2, -7.528_964e-2, 1.065_626_4e-1, -1.420_889_9e-1,
+                1.999_355_1e-1, -3.333_314_5e-1,
+            ],
+        );
+        let r = p.mul_add(z * a, a);
+        let r = ay.gt(ax).select(Fx8::splat(std::f32::consts::FRAC_PI_2) - r, r);
+        let r = x.lt(Fx8::zero()).select(Fx8::splat(std::f32::consts::PI) - r, r);
+        r.copysign(self)
+    }
+
+    #[inline(always)]
+    pub fn acos(self) -> Self {
+        let x = self.clamp(-1.0, 1.0);
+        (Fx8::one() - x * x).max(Fx8::zero()).sqrt().atan2(x)
+    }
+
+    #[inline(always)]
+    pub fn asin(self) -> Self {
+        let x = self.clamp(-1.0, 1.0);
+        x.atan2((Fx8::one() - x * x).max(Fx8::zero()).sqrt())
+    }
+
+    /// Cubic step between `a` and `b`.
+    #[inline(always)]
+    pub fn smoothstep(self, a: Fx8, b: Fx8) -> Self {
+        let d = b - a;
+        let safe = d.abs().lt(Fx8::splat(1e-12)).select(Fx8::splat(1e-12), d);
+        let x = ((self - a) / safe).saturate();
+        x * x * (Fx8::splat(3.0) - x * 2.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(name: &str, lo: f32, hi: f32, tol: f32, f: impl Fn(Fx8) -> Fx8, g: impl Fn(f32) -> f32) {
+        for k in 0..4000 {
+            let x = lo + (hi - lo) * k as f32 / 3999.0;
+            let (a, b) = (f(Fx8::splat(x)).lane(3), g(x));
+            assert!((a - b).abs() <= tol * b.abs().max(1.0), "{name}({x}) = {a}, want {b}");
+        }
+    }
+
+    #[test]
+    fn matches_std() {
+        check("exp", -20.0, 20.0, 3e-6, |x| x.exp(), f32::exp);
+        check("ln", 1e-6, 1e4, 2e-6, |x| x.ln(), f32::ln);
+        check("sin", -200.0, 200.0, 3e-6, |x| x.sin(), f32::sin);
+        check("cos", -200.0, 200.0, 3e-6, |x| x.cos(), f32::cos);
+        check("acos", -1.0, 1.0, 2e-6, |x| x.acos(), f32::acos);
+        check("asin", -1.0, 1.0, 2e-6, |x| x.asin(), f32::asin);
+        for (y, x) in [(1.0f32, 2.0f32), (-1.0, 2.0), (1.0, -2.0), (-3.0, -0.1), (0.0, -1.0), (5.0, 0.0)] {
+            let a = Fx8::splat(y).atan2(Fx8::splat(x)).lane(0);
+            assert!((a - y.atan2(x)).abs() < 2e-6, "atan2({y},{x}) = {a}");
+        }
+        let p = Fx8::splat(2.5).powf(Fx8::splat(3.2)).lane(1);
+        assert!((p - 2.5f32.powf(3.2)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn integer_ops() {
+        let v = [1, 2, 3, 0x1234_5678, -1, 77, 1 << 30, 0];
+        let r = Ix8::from_array(v).reverse_bits().to_array();
+        for i in 0..8 {
+            assert_eq!(r[i], v[i].reverse_bits());
+        }
+        assert_eq!(Mx8::first(3).bits(), 0b111);
+        let s = [10.0, 11.0, 12.0];
+        let g = Fx8::gather(&s, Ix8::from_array([0, 1, 2, 3, -1, 0, 1, 2])).to_array();
+        assert_eq!(g, [10.0, 11.0, 12.0, 12.0, 12.0, 10.0, 11.0, 12.0]);
+    }
+}
