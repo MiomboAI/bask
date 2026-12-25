@@ -16,10 +16,11 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients | geometry, light |
 | `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
 | `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, film, skin) | materials, light, the language |
-| `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look | how it is made or used |
+| `em-type` | lettering: two faces drawn with a pen from one skeleton, optical spacing, clean outlines | everything else |
+| `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look, titles | how it is made or used |
 | `em-shade` | surface scattering | scenes, geometry |
 | `em-render` | `render(&Scene, &mut ShotCache, &Settings) -> Frame` | the language |
-| `em-post` | denoise, meter, develop, metrics | the language |
+| `em-post` | denoise, meter, develop, titles, metrics | the language |
 | `em-sound` | cues -> stereo: voices by physical model, score, rooms, loudness | pictures |
 | `em-lang` | source -> `Film` -> `Stage` -> `Scene`; standard library in `std/*.em` | the renderer |
 | `em-cli` | the `em` command | |
@@ -48,7 +49,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 `cover` (copies set into a surface), `prims` (shapes), `shape` (fields compiled
 for shapes, bending, relief, sharing), `lamps` (emitters, vapour, liquids), `material` (bodies to
 field programs) -> `sims` (physics) -> `stage` (light, air), `look` (exposure,
-film stock) and `view` (camera) -> `Scene`. `scenery` builds the set around a
+film stock), `title` (lettering) and `view` (camera, moved by `motion`) -> `Scene`. `scenery` builds the set around a
 shot once and divides it: what is near the subject or sharp in the picture
 stays geometry, the rest becomes a `Backdrop`.
 
@@ -114,8 +115,9 @@ in focus, the brightness of the picture, the highlights. `develop` then goes
 the way of the light: `optics` (red and blue images of unequal size, dark
 corners), `glare` (scatter in the lens, halation in the film base) with `star`
 (spikes from the iris, stopped down only), `grain` in stops of exposure,
-`print` (one measured curve for negative and print, crosstalk, tints), dither
-to bytes.
+`print` (one measured curve for negative and print, crosstalk, tints). `title`
+lays lettering over the developed picture with exact coverage. Constants are
+checked against the statistics of 48 photographs: tone, grain, edge widths.
 
 ## Sound (`em-sound`)
 

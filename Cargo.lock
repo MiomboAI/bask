@@ -43,6 +43,7 @@ dependencies = [
  "em-geo",
  "em-scene",
  "em-sim",
+ "em-type",
 ]
 
 [[package]]
@@ -99,3 +100,7 @@ dependencies = [
  "em-base",
  "em-scene",
 ]
+
+[[package]]
+name = "em-type"
+version = "0.1.0"

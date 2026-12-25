@@ -56,6 +56,10 @@ colour; a number is stops), `light window left`.
 or exact `from x,y,z to x,y,z`.
 **Cuts** `fade in 1s` and `fade out 1s` on a `shot` line, or alone for the
 whole film, sound included.
+**Titles** `title "MORNING" "a film about coffee"` (further lines are smaller),
+optional `low top left right`, `small large huge` or `size 8%` (capitals, of
+the picture's height), `serif light bold`, a colour, `1..3s`, `fade .5`, and
+`on black`. Above the first shot it opens the film.
 **Look** stocks `kodak fuji cinestill noir vintage documentary`, leanings
 `moody bright soft punchy faded warm cool mono clean`, `ev -.5`, and `contrast
 saturation grain bloom halation vignette` with a value (1 is plenty).
@@ -81,7 +85,8 @@ the same name: `ball r ripe ripe`.
 `set yard lux=900` in place of `def` makes a place: it stands around an empty
 middle, `stand = table oak` in it carries small subjects, its own `sun`, `sky`
 and `haze` are what is outside, and `lux` is the light it gives the subject.
-Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2`, `disc r`, `sheet w,d`,
+Shapes: `text "OPEN" 12 depth 2 [serif bold light flat]` (letters 12 high; thin
+and `flat` on a surface they look printed), `box w,h,d round r`, `ball r`, `cyl r h top r2`, `disc r`, `sheet w,d`,
 `lathe r,y ..`, `extrude x,z .. height h hole r`, `tube x,y,z[,r] .. radius r
 flat 1`, `band x,y .. width w thick t` (a strip: folded cloth, pages, straps);
 points may be a formula in `u`, 0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2`

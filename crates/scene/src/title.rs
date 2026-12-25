@@ -1,0 +1,18 @@
+//! Lettering laid over the finished picture.
+
+use em_base::V3;
+
+#[derive(Clone, Debug, Default)]
+pub struct Title {
+    /// Closed outlines, solids counter-clockwise and holes clockwise, in
+    /// picture heights from the anchor, y up.
+    pub outlines: Vec<Vec<[f32; 2]>>,
+    /// The point of the picture they hang from: -1 to 1 from left to right
+    /// and from the bottom to the top.
+    pub anchor: [f32; 2],
+    /// Linear Rec.709, 1 being the white of the screen.
+    pub color: V3,
+    pub opacity: f32,
+    /// How much of the picture behind has given way to black.
+    pub black: f32,
+}

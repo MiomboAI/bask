@@ -9,11 +9,13 @@ pub mod camera;
 pub mod light;
 pub mod material;
 pub mod sound;
+pub mod title;
 
 pub use camera::{Camera, Look};
 pub use light::{Backdrop, Env, Haze, Light, LightShape, Sky, Volume};
 pub use material::{Material, Medium, Slot, SLOTS};
 pub use sound::Cue;
+pub use title::Title;
 
 use em_base::Xf;
 use em_geo::Shape;
@@ -48,6 +50,7 @@ pub struct Scene {
     pub volumes: Vec<Volume>,
     pub camera: Camera,
     pub look: Look,
+    pub titles: Vec<Title>,
     /// Seconds since the shot began, at mid-shutter.
     pub time: f32,
 }

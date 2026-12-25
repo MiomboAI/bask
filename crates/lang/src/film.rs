@@ -14,7 +14,7 @@ use crate::survey::{self, Sight};
 use crate::view::Rig;
 use crate::vista::Viewpoint;
 use em_base::{hash, v3, Aabb, Xf, V3};
-use em_scene::{Cue, Env, Look, Scene};
+use em_scene::{Cue, Env, Look, Scene, Title};
 use std::collections::HashMap;
 
 /// The standard library, written in the language itself.
@@ -143,7 +143,12 @@ impl Film {
         if f.shots.is_empty() {
             f.shots.push(Shot::default());
         }
-        // Written outside any shot, they open and close the film.
+        // Written outside any shot, they open and close the film, and a title
+        // opens it.
+        let is_title = |s: &Stmt| matches!(&s.kind, StmtKind::Cmd(c) if c.head == "title");
+        let (titles, common) = std::mem::take(&mut f.common).into_iter().partition(is_title);
+        f.common = common;
+        f.shots[0].body.extend::<Vec<Stmt>>(titles);
         let [open, close] = take_fades(&mut f.common, &mut errors);
         let last = f.shots.len() - 1;
         f.shots[0].fade[0] += open;
@@ -247,6 +252,7 @@ struct Moment {
     /// The set it plays in.
     place: Option<(Cmd, Span)>,
     look: Look,
+    titles: Vec<Title>,
 }
 
 impl Moment {
@@ -310,6 +316,10 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
                     b.errors.push(e);
                 }
             }
+            "title" => match b.title(&c, at, film.w as f32 / film.h as f32) {
+                Ok(t) => m.titles.push(t),
+                Err(e) => b.errors.push(e),
+            },
             w if b.is_set(w) => m.place = Some((c, at)),
             _ => {}
         }
@@ -362,7 +372,7 @@ impl Stage<'_> {
                 Err(e) => b.errors.push(e),
             }
         }
-        let mut scene = Scene { time: b.env.clock.t, look: m.look, ..Scene::default() };
+        let mut scene = Scene { time: b.env.clock.t, look: m.look, titles: m.titles, ..Scene::default() };
         match b.air(&m.air) {
             Ok((env, haze)) => (scene.env, scene.haze) = (env.unwrap_or_default(), haze),
             Err(e) => b.errors.push(e),

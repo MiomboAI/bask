@@ -6,7 +6,7 @@ use crate::encode::{Encoder, Format};
 use crate::sound;
 use crate::window::Window;
 use em_lang::{Cache, Error, Film, Stage};
-use em_post::{denoise, develop, fade, meter, still, Exposure, Plate};
+use em_post::{denoise, develop, fade, meter, still, title, Exposure, Plate};
 use em_render::{render as trace, Settings, ShotCache};
 use em_sound::Track;
 use std::collections::HashMap;
@@ -46,21 +46,22 @@ pub fn render(args: &Args) -> Result<(), String> {
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;
         let mut shot_cache = ShotCache::new(Some(still));
         let exposure = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| report(&args.file, e))?;
-        let (mut window, mut looks) = (Window::new(frames), HashMap::new());
+        let (mut window, mut finish) = (Window::new(frames), HashMap::new());
         let (a, b) = args.range("frames").unwrap_or((0, frames));
         for f in a..b.min(frames) {
             let around = window.around(f, |f| {
                 let scene = clock.time("scene", || stage.scene(f))?;
                 let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
                 let raw = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
-                looks.insert(f, scene.look);
+                finish.insert(f, (scene.look, scene.titles));
                 Ok(clock.time("denoise", || Plate::new(&raw)))
             });
             let (plates, mid) = around.map_err(|e| report(&args.file, e))?;
-            let look = looks.remove(&f).unwrap();
+            let (look, titles) = finish.remove(&f).unwrap();
             let px = clock.time("denoise", || denoise(plates, mid));
             let px = clock.time("develop", || {
                 let mut px = develop(&px, w, h, &exposure, &plates[mid].camera, &look, f as u32);
+                titles.iter().for_each(|t| title(&mut px, w, h, t));
                 fade(&mut px, film.fade(s, f));
                 px
             });

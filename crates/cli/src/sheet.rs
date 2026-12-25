@@ -4,7 +4,7 @@ use crate::args::Args;
 use crate::check::complaints;
 use crate::film::{expose, report};
 use em_lang::{Cache, Film};
-use em_post::{develop, still, to_bytes};
+use em_post::{develop, still, title, to_bytes};
 use em_render::{render as trace, Settings, ShotCache};
 
 pub fn look(args: &Args) -> Result<(), String> {
@@ -43,7 +43,9 @@ pub fn look(args: &Args) -> Result<(), String> {
             let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
             let raw = trace(&scene, &mut shot_cache, &set);
             let px = if args.on("raw") { raw.beauty() } else { still(&raw) };
-            let rgb = to_bytes(&develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32), f as u32);
+            let mut px = develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32);
+            scene.titles.iter().for_each(|t| title(&mut px, w, h, t));
+            let rgb = to_bytes(&px, f as u32);
             let (x, y) = (k % cols * w, k / cols * h);
             for (j, row) in rgb.chunks_exact(w * 3).enumerate() {
                 page[((y + j) * cw + x) * 3..][..w * 3].copy_from_slice(row);

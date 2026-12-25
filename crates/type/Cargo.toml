@@ -1,0 +1,6 @@
+[package]
+name = "em-type"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
