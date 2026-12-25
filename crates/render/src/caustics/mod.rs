@@ -29,7 +29,6 @@ use em_field::Machine;
 use em_geo::Hit;
 use em_scene::Slot;
 use em_shade::Bsdf;
-use follow::Landing;
 use splat::{Splat, Splats};
 use std::array::from_fn;
 
@@ -103,24 +102,26 @@ impl Caustics {
         let splats: Vec<Splat> = landed
             .iter()
             .flatten()
-            .filter_map(|Landing { beam: b, n }| {
+            .filter_map(|l| {
+                let b = &l.beam;
                 let faint = r.lights.level(b.o) * DIM;
-                Splat::new(b, *n, 0.1 * blur(b.o)).thinned(faint, hash::unit(b.key))
+                Splat::new(l, 0.1 * blur(b.o)).thinned(faint, hash::unit(b.key))
             })
             .collect();
         Caustics { splats: Splats::new(splats), cells: Cells::new(set.w * set.h * 4), owned, items }
     }
 
-    /// Light at `p`, on a surface with normal `n`, that came through glass or
-    /// off a mirror, in the detail that a pixel `size` cm wide shows.
-    /// Interpolated by random numbers `u`.
+    /// Light at `p`, on the surface of `item` with normal `n`, that came
+    /// through glass or off a mirror, in the detail that a pixel `size` cm
+    /// wide shows. Interpolated by random numbers `u`.
     #[inline(always)]
-    pub fn at(&self, p: V3, n: V3, size: f32, u: [f32; 3]) -> Option<Found> {
+    pub fn at(&self, item: u32, p: V3, n: V3, size: f32, u: [f32; 3]) -> Option<Found> {
         if self.splats.is_empty() {
             return None;
         }
-        let [r, g, b, x, y, z] = self.cells.get(Cell::around(p, n, size, u), |c| {
-            let f = self.splats.around(c.center(), c.edge() * SOFT);
+        let cell = Cell::around(p, n, size, u).of(hash::combine64(1, item as u64));
+        let [r, g, b, x, y, z] = self.cells.get(cell, |c| {
+            let f = self.splats.around(item, c.center(), c.edge() * SOFT);
             [f.flux.x, f.flux.y, f.flux.z, f.d.x, f.d.y, f.d.z]
         });
         let flux = V3::new(r, g, b);

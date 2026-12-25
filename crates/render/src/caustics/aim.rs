@@ -2,7 +2,6 @@
 //! light, divided into cells.
 
 use super::beam::Beam;
-use crate::bodies::Inside;
 use crate::lights::beam as beam_gain;
 use crate::matter::Sight;
 use em_base::{Aabb, V3};
@@ -151,12 +150,11 @@ impl Window {
         let (w, h) = (w * self.size[0], h * self.size[1]);
         let at = self.mid + self.u * (self.lo[0] + x * self.size[0]) + self.v * (self.lo[1] + y * self.size[1]);
         let step = [self.u * (w * SPREAD), self.v * (h * SPREAD)];
-        let start = |o, d, dp, dd, power| Beam { o, d, dp, dd, power, s: 0.0, inside: Inside::AIR, key: 0, tile: 0, bends: 0 };
         match self.lamp {
             Lamp::Far { d, sigma, flux } => {
                 let far = |s: V3| s * -self.back;
                 let dp = [step[0], step[1], far(sigma[0]), far(sigma[1])];
-                Some(start(at - d * self.back, d, dp, [V3::ZERO, V3::ZERO, sigma[0], sigma[1]], flux * (w * h)))
+                Some(Beam::new(at - d * self.back, d, dp, [V3::ZERO, V3::ZERO, sigma[0], sigma[1]], flux * (w * h)))
             }
             Lamp::Near { at: from, sigma, power, face, focus, skin } => {
                 let way = at - from;
@@ -173,7 +171,7 @@ impl Window {
                 let solid = w * h * d.dot(self.axis) / (dist * dist);
                 let dp = [V3::ZERO, V3::ZERO, sigma[0], sigma[1]];
                 let dd = [flat(step[0]), flat(step[1]), -flat(sigma[0]), -flat(sigma[1])];
-                let mut b = start(from, d, dp, dd, power * (gain * solid));
+                let mut b = Beam::new(from, d, dp, dd, power * (gain * solid));
                 b.pass(skin + 1e-3);
                 Some(b)
             }

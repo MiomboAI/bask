@@ -254,7 +254,7 @@ impl Tracer<'_> {
         let u = k.between_cells();
         let mut found = [None; LANES];
         for l in (k.active & !k.bsdf.is_pure_mirror()).each() {
-            found[l] = self.r.caustics.at(pos[l], nn[l], foot[l], u(l));
+            found[l] = self.r.caustics.at(k.faces.item[l], pos[l], nn[l], foot[l], u(l));
         }
         if found.iter().all(|f| f.is_none()) {
             return;

@@ -1,9 +1,10 @@
 //! Where beams landed: small elliptical patches of light, and finding the
 //! ones that cover a point.
 
-use super::beam::Beam;
+use super::follow::Landing;
 use crate::patches::Patches;
-use em_base::{Aabb, Fx8, Mx8, V3x8, V3};
+use em_base::{Aabb, Fx8, Ix8, Mx8, V3x8, V3};
+use std::array::from_fn;
 use std::f32::consts::PI;
 
 /// Squared radius of a patch in standard deviations. With it the kernel
@@ -12,26 +13,40 @@ const REACH: f32 = 8.0;
 /// The kernel at its middle.
 const PEAK: f32 = 3.0 / (PI * REACH);
 
+/// Share of a patch on this side of a line that passes its middle at a
+/// distance of `z` radii.
+fn share(z: f32) -> f32 {
+    let z = z.min(1.0);
+    0.5 + (z * (1.0 - z * z).sqrt() * (33.0 + z * z * (8.0 * z * z - 26.0)) + 15.0 * z.asin()) / (15.0 * PI)
+}
+
 /// Light a beam brings to the surface it ends on.
 #[derive(Copy, Clone)]
 pub struct Splat {
+    /// What it lies on.
+    item: u32,
     at: V3,
     /// Offsets from `at` dotted with these two are in standard deviations
     /// across the beam.
     g: [V3; 2],
-    /// Offsets dotted with this stay within one near the surface landed on.
+    /// Offsets dotted with this stay within one near the surface landed on,
+    /// and are positive on its lit side.
     n: V3,
     /// Direction of travel.
     d: V3,
-    /// Flux in the middle through a unit area square to that.
+    /// How far it came since it was last bent, and how much further its
+    /// neighbours did, one deviation along each of `g`.
+    leg: f32,
+    longer: [f32; 2],
+    /// Flux in the middle through a unit area square to `d`.
     flux: V3,
     half: V3,
 }
 
 impl Splat {
-    /// The footprint of `beam`, which has arrived on a surface with normal
-    /// `n`, blurred by `blur` cm.
-    pub fn new(beam: &Beam, n: V3, blur: f32) -> Splat {
+    /// The footprint of a beam where it landed, blurred by `blur` cm.
+    pub fn new(landing: &Landing, blur: f32) -> Splat {
+        let Landing { beam, n, item } = landing;
         let (a, b) = beam.d.basis();
         let across = |v: V3| (v.dot(a), v.dot(b));
         let (mut xx, mut xy, mut yy) = (blur * blur, 0.0, blur * blur);
@@ -49,12 +64,21 @@ impl Splat {
         let l22 = (yy - l21 * l21).max(blur * blur * 1e-2).sqrt();
         let half = half.map(|v| (v * REACH).sqrt());
         let thick = half.len() * 0.35 + 1e-3;
+        let g = [a / l11, (b - a * (l21 / l11)) / l22];
+        let longer = g.map(|g| beam.dp.iter().zip(beam.longer).map(|(v, l)| g.dot(*v) * l).sum());
+        // Where neighbours would have to travel backwards there is no light:
+        // all of it is on the other side of that line.
+        let [u, v]: [f32; 2] = longer;
+        let ahead = share(beam.leg / (u.hypot(v) * REACH.sqrt()).max(1e-30));
         Splat {
+            item: *item,
             at: beam.o,
-            g: [a / l11, (b - a * (l21 / l11)) / l22],
-            n: n / thick,
+            g,
+            n: *n / thick,
             d: beam.d,
-            flux: beam.power * (PEAK / (l11 * l22)),
+            leg: beam.leg,
+            longer,
+            flux: beam.power * (PEAK / (l11 * l22 * ahead)),
             half: half + n.map(f32::abs) * thick,
         }
     }
@@ -76,10 +100,13 @@ impl Splat {
 
 /// Eight patches tested together; spare lanes carry no light.
 struct Splat8 {
+    item: Ix8,
     at: V3x8,
     g: [V3x8; 2],
     n: V3x8,
     d: V3x8,
+    leg: Fx8,
+    longer: [Fx8; 2],
     flux: V3x8,
 }
 
@@ -100,7 +127,17 @@ impl Splats {
     pub fn new(all: Vec<Splat>) -> Splats {
         Splats(Patches::new(all, |s| s.bounds(), |s| {
             let v = |f: fn(&Splat) -> V3| V3x8::from_lanes(|i| s.get(i).map_or(V3::ZERO, |s| f(s)));
-            Splat8 { at: v(|s| s.at), g: [v(|s| s.g[0]), v(|s| s.g[1])], n: v(|s| s.n), d: v(|s| s.d), flux: v(|s| s.flux) }
+            let f = |f: fn(&Splat) -> f32| Fx8::from_array(from_fn(|i| s.get(i).map_or(0.0, |s| f(s))));
+            Splat8 {
+                item: Ix8::from_array(from_fn(|i| s.get(i).map_or(-1, |s| s.item as i32))),
+                at: v(|s| s.at),
+                g: [v(|s| s.g[0]), v(|s| s.g[1])],
+                n: v(|s| s.n),
+                d: v(|s| s.d),
+                leg: f(|s| s.leg),
+                longer: [f(|s| s.longer[0]), f(|s| s.longer[1])],
+                flux: v(|s| s.flux),
+            }
         }))
     }
 
@@ -108,9 +145,9 @@ impl Splats {
         self.0.is_empty()
     }
 
-    /// All light arriving around `p` through glass and off mirrors, blurred by
-    /// a deviation of `blur`.
-    pub fn around(&self, p: V3, blur: f32) -> Found {
+    /// All light arriving on `item` around `p` through glass and off mirrors,
+    /// blurred by a deviation of `blur`.
+    pub fn around(&self, item: u32, p: V3, blur: f32) -> Found {
         let (mut flux, mut way, mut weight) = (V3::ZERO, V3::ZERO, 0.0);
         let reach = blur * REACH.sqrt();
         let (one, c2) = (Fx8::one(), Fx8::splat(blur * blur));
@@ -121,9 +158,18 @@ impl Splats {
             let (x, y) = (q.dot(s.g[0]), q.dot(s.g[1]));
             let (a, b, d) = (c2 * s.g[0].len2() + one, c2 * s.g[0].dot(s.g[1]), c2 * s.g[1].len2() + one);
             let det = a * d - b * b;
-            let e = (x * x * d - x * y * b * 2.0 + y * y * a) / det;
-            let near = q.dot(s.n).abs().lt(one + s.n.len() * reach);
-            let on: Mx8 = e.lt(Fx8::splat(REACH)) & near;
+            // The neighbour that comes by here most likely.
+            let (u, v) = ((x * d - y * b) / det, (y * a - x * b) / det);
+            let e = x * u + y * v;
+            let (height, slack) = (q.dot(s.n), s.n.len() * reach);
+            let near = height.abs().lt(one + slack);
+            // What is behind the surface that light ends on lies in shadow,
+            // unless it is that surface itself, which may curve away.
+            let open = height.gt(-slack) | s.item.eq(Ix8::splat(item as i32));
+            // Light that an edge spreads wide does not reach what is behind
+            // that edge.
+            let ahead = (s.leg + u * s.longer[0] + v * s.longer[1]).gt(Fx8::zero());
+            let on: Mx8 = e.lt(Fx8::splat(REACH)) & near & open & ahead;
             if !on.any() {
                 return;
             }
@@ -141,12 +187,13 @@ impl Splats {
 
 #[cfg(test)]
 mod tests {
+    use super::super::beam::Beam;
     use super::*;
-    use crate::bodies::Inside;
     use em_base::v3;
 
-    fn beam(o: V3, d: V3, dp: [V3; 4]) -> Beam {
-        Beam { o, d, dp, dd: [V3::ZERO; 4], power: V3::ONE, s: 0.0, inside: Inside::AIR, key: 0, tile: 0, bends: 1 }
+    /// The patch of `beam` on a floor, which is the first thing there is.
+    fn on_floor(beam: Beam) -> Splat {
+        Splat::new(&Landing { beam, n: V3::Y, item: 0 }, 1e-3)
     }
 
     /// A lattice of slanted beams lights a floor evenly, at the flux density
@@ -161,19 +208,46 @@ mod tests {
             for j in -40..40 {
                 // Move each beam along its direction down to the floor.
                 let o = u * (i as f32 * step) + v * (j as f32 * step);
-                let mut b = beam(o, d, [u * (0.7 * step), v * (0.7 * step), V3::ZERO, V3::ZERO]);
-                b.arrive(-o.y / d.y, v3(o.x - o.y / d.y * d.x, 0.0, o.z), V3::Y);
-                all.push(Splat::new(&b, V3::Y, 1e-3));
+                let mut b = Beam::new(o - d * 9.0, d, [u * (0.7 * step), v * (0.7 * step), V3::ZERO, V3::ZERO], [V3::ZERO; 4], V3::ONE);
+                b.arrive(9.0 - o.y / d.y, v3(o.x - o.y / d.y * d.x, 0.0, o.z), V3::Y);
+                all.push(on_floor(b));
             }
         }
         let s = Splats::new(all);
         for k in 0..50usize {
             let p = v3((k * 7 % 50) as f32 * 0.03 - 0.7, 0.0, k as f32 * 0.03 - 0.7);
-            let f = s.around(p, [0.0, 0.2][k % 2]);
+            let f = s.around(0, p, [0.0, 0.2][k % 2]);
             assert!((f.flux.x * step * step - 1.0).abs() < 0.02, "{:?}", f.flux.x * step * step);
             assert!((f.d - d).len() < 1e-3, "{:?}", f.d);
         }
-        assert!(s.around(v3(0.0, 0.4, 0.0), 0.0).flux == V3::ZERO, "light must stay on the floor");
-        assert!(s.around(v3(9.0, 0.0, 0.0), 0.0).flux == V3::ZERO);
+        assert!(s.around(0, v3(0.0, 0.4, 0.0), 0.0).flux == V3::ZERO, "light must stay on the floor");
+        assert!(s.around(0, v3(9.0, 0.0, 0.0), 0.0).flux == V3::ZERO);
+    }
+
+    /// From an edge, where its neighbours start as well, a beam lights
+    /// nothing behind that edge; from the flat foot of a glass just above the
+    /// floor, where they start beside it, it does.
+    #[test]
+    fn no_light_behind_the_place_it_was_sent_on_from() {
+        let d = v3(0.8, -0.6, 0.0);
+        let lit = |leg: f32, dp: [V3; 4], dd: [V3; 4], back: f32| {
+            let mut b = Beam::new(-d * leg, d, dp, dd, V3::ONE);
+            b.arrive(leg, V3::ZERO, V3::Y);
+            Splats::new(vec![on_floor(b)]).around(0, v3(-back, 0.0, 0.0), 0.0).flux.x > 0.0
+        };
+        let (none, wide) = ([V3::ZERO; 4], [v3(0.6, 0.8, 0.0) * 2.0, V3::Z * 2.0, V3::ZERO, V3::ZERO]);
+        assert!(lit(2.0, none, wide, 1.0) && !lit(2.0, none, wide, 3.0));
+        assert!(lit(0.01, [V3::X * 2.0, V3::Z * 2.0, V3::ZERO, V3::ZERO], none, 3.0));
+    }
+
+    /// A wide patch lights what stands on the floor and the floor where it
+    /// bends down, but not a thing below it.
+    #[test]
+    fn no_light_through_the_surface_it_ends_on() {
+        let mut b = Beam::new(V3::Y * 5.0, -V3::Y, [V3::X, V3::Z, V3::ZERO, V3::ZERO], [V3::ZERO; 4], V3::ONE);
+        b.arrive(5.0, V3::ZERO, V3::Y);
+        let s = Splats::new(vec![on_floor(b)]);
+        let lit = |item: u32, y: f32| s.around(item, v3(0.0, y, 0.0), 0.0).flux.x > 0.0;
+        assert!(lit(0, -0.3) && lit(1, 0.3) && !lit(1, -0.3));
     }
 }

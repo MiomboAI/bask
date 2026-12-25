@@ -41,15 +41,19 @@ impl Inside {
         self.0.iter().filter(|&&i| i != NOTHING).map(|&i| matter.body(i)).max_by_key(|m| m.rank)
     }
 
+    /// Its index of refraction.
+    pub fn ior(&self, matter: &Matter) -> f32 {
+        self.owner(matter).map_or(1.0, |m| m.ior)
+    }
+
     /// Meet the surface of `item`, made of `m`, from outside or from within.
     pub fn boundary(&self, matter: &Matter, item: u32, m: &Material, outside: bool) -> Boundary {
         let rest = self.without(item);
         let far = if outside { rest.with(item) } else { rest };
-        let other = rest.owner(matter);
-        if other.is_some_and(|o| o.rank > m.rank) {
+        if rest.owner(matter).is_some_and(|o| o.rank > m.rank) {
             return Boundary { eta: None, far };
         }
-        let around = other.map_or(1.0, |o| o.ior);
+        let around = rest.ior(matter);
         Boundary { eta: Some(if outside { m.ior / around } else { around / m.ior }), far }
     }
 }
@@ -77,7 +81,7 @@ impl Crossing {
                 (eta[l], far[l]) = (b.eta.unwrap_or(1.0), b.far);
             } else {
                 real |= 1 << l;
-                eta[l] = m.ior / inside[l].owner(matter).map_or(1.0, |o| o.ior);
+                eta[l] = m.ior / inside[l].ior(matter);
             }
         }
         Crossing { real: Mx8::from_bits(real), eta: Fx8::from_array(eta), far }

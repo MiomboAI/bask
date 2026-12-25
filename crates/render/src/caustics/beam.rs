@@ -27,6 +27,10 @@ pub struct Beam {
     pub tile: u32,
     /// Reflections and refractions so far.
     pub bends: u32,
+    /// Way since the last of them, and by how much that of the neighbours is
+    /// longer, who were bent and arrive somewhere else.
+    pub leg: f32,
+    pub longer: [f32; 4],
 }
 
 /// Shading normal at a point and how it changes along two unit tangents.
@@ -44,9 +48,16 @@ impl Curve {
 }
 
 impl Beam {
+    /// A beam that sets out from `o`.
+    pub fn new(o: V3, d: V3, dp: [V3; 4], dd: [V3; 4], power: V3) -> Beam {
+        let inside = Inside::AIR;
+        Beam { o, d, dp, dd, power, s: 0.0, inside, key: 0, tile: 0, bends: 0, leg: 0.0, longer: [0.0; 4] }
+    }
+
     /// Travel `t` without meeting anything that matters.
     pub fn pass(&mut self, t: f32) {
         self.o += self.d * t;
+        self.leg += t;
         for k in 0..4 {
             self.dp[k] += self.dd[k] * t;
         }
@@ -59,9 +70,17 @@ impl Beam {
         let cos = cos.abs().max(0.02).copysign(cos);
         for k in 0..4 {
             let q = self.dp[k] + self.dd[k] * t;
-            self.dp[k] = q - self.d * (q.dot(ng) / cos);
+            let longer = -q.dot(ng) / cos;
+            self.dp[k] = q + self.d * longer;
+            self.longer[k] += longer;
         }
+        self.leg += t;
         self.o = p;
+    }
+
+    /// Go on in direction `d`.
+    fn turned(self, d: V3) -> Beam {
+        Beam { d, bends: self.bends + 1, leg: 0.0, longer: [0.0; 4], ..self }
     }
 
     /// Continue in the mirror direction about the normal of `c`.
@@ -72,8 +91,7 @@ impl Beam {
             let turn = self.dd[k].dot(c.n) + self.d.dot(n);
             self.dd[k] = self.dd[k] - (n * dn + c.n * turn) * 2.0;
         }
-        self.d = (self.d - c.n * (2.0 * dn)).norm();
-        self
+        self.turned((self.d - c.n * (2.0 * dn)).norm())
     }
 
     /// Continue refracted; `eta` is the far index over the near one. `None`
@@ -93,8 +111,7 @@ impl Beam {
             let turn = self.dd[k].dot(c.n) + self.d.dot(n);
             self.dd[k] = self.dd[k] * e - n * mu - c.n * (gain * turn);
         }
-        self.d = (self.d * e - c.n * mu).norm();
-        Some(self)
+        Some(self.turned((self.d * e - c.n * mu).norm()))
     }
 
     /// Distance to the neighbouring beams relative to what blurs them anyway:
@@ -115,6 +132,7 @@ impl Beam {
         for k in 0..2 {
             self.dp[k] = self.dp[k] / keep.sqrt();
             self.dd[k] = self.dd[k] / keep.sqrt();
+            self.longer[k] /= keep.sqrt();
         }
     }
 }
@@ -156,18 +174,7 @@ mod tests {
     }
 
     fn plain() -> Beam {
-        Beam {
-            o: V3::ZERO,
-            d: V3::Y,
-            dp: [V3::ZERO; 4],
-            dd: [V3::ZERO; 4],
-            power: V3::ONE,
-            s: 0.0,
-            inside: Inside::AIR,
-            key: 0,
-            tile: 0,
-            bends: 0,
-        }
+        Beam::new(V3::ZERO, V3::Y, [V3::ZERO; 4], [V3::ZERO; 4], V3::ONE)
     }
 
     #[test]

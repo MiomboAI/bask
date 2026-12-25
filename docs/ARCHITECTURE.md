@@ -129,10 +129,12 @@ Light through glass and liquid and off mirrors is followed from the lamps
 (`caustics`), because paths from the camera find it only by accident. A regular
 lattice of beams goes from every lamp to every such body; a beam knows how its
 neighbours run (ray differentials), so it knows the size of its patch where it
-lands. Rough surfaces read the sum of the patches from `cells`, a table of
-values over space at the size of a pixel, each worked out when first asked for;
-paths leave out what is held there (`Caustics::owns`). Chance has no part in
-it: caustics are free of noise and move as smoothly as the glass.
+lands. A patch lights what lies between the place where its beam was last bent
+and the surface it ends on, not what is behind either. Rough surfaces read the
+sum of the patches from `cells`, a table of values over space at the size of a
+pixel, each worked out when first asked for; paths leave out what is held there
+(`Caustics::owns`). Chance has no part in it: caustics are free of noise and
+move as smoothly as the glass.
 
 More light that paths would find late or by accident is worked out before a
 picture and left out by them. `glow` follows lamps into translucent bodies and

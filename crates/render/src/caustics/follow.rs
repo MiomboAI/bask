@@ -33,6 +33,7 @@ pub struct Landing {
     pub beam: Beam,
     /// Geometric normal, on the side the light comes from.
     pub n: V3,
+    pub item: u32,
 }
 
 /// Follow `beams`. Only those count that meet `first` before anything else.
@@ -192,13 +193,17 @@ impl Follower<'_> {
         }
         if !at.mirror {
             if b.bends > 0 {
-                self.landed.push(Landing { beam: b, n: at.ng });
+                // Radiance rises with the square of the index of refraction.
+                // Paths leave that out, as it falls again on the way back to
+                // the camera; so it has to be missing here as well.
+                let n = b.inside.ior(&self.r.matter);
+                let beam = Beam { power: b.power / (n * n), ..b };
+                self.landed.push(Landing { beam, n: at.ng, item: at.item });
             }
             return;
         }
         let off = |mut b: Beam, side: f32| {
             b.o += at.ng * (offset(b.o) * side);
-            b.bends += 1;
             // A bent normal can send light through the real surface.
             (b.d.dot(at.ng) * side > 0.0).then_some(b)
         };
