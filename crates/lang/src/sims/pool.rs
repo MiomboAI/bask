@@ -51,17 +51,21 @@ pub struct Pools {
 }
 
 impl Pools {
-    /// The vessel under the upright line through `axis`, if there is one.
-    pub fn vessel(&mut self, solid: &Solid, axis: V3) -> Option<Arc<Vessel>> {
+    /// The vessel under the upright line through `axis`, if there is one, or
+    /// the one under its lid if it was `filled` before.
+    pub fn vessel(&mut self, solid: &Solid, axis: V3, filled: bool) -> Option<Arc<Vessel>> {
         let axis = v3(axis.x, solid.bounds.hi.y + 1.0, axis.z);
-        let mut key = hash::combine64(axis.x.to_bits() as u64, axis.z.to_bits() as u64);
+        let mut key = hash::combine64(axis.x.to_bits() as u64, axis.z.to_bits() as u64) ^ filled as u64;
         let mut shapes = vec![];
         for (p, xf) in solid.group.solids() {
             key = super::keyed(hash::combine64(key, Arc::as_ptr(&p.shape) as u64), &xf);
             shapes.push(p.shape.clone());
         }
-        let found = || Vessel::find(axis, |o, d| solid.cast(o, d)).map(Arc::new);
-        self.vessels.entry(key).or_insert_with(|| (found(), shapes)).0.clone()
+        let found = || match filled {
+            true => Vessel::filled(axis, |o, d| solid.touch(o, d)),
+            false => Vessel::find(axis, |o, d| solid.cast(o, d)),
+        };
+        self.vessels.entry(key).or_insert_with(|| (found().map(Arc::new), shapes)).0.clone()
     }
 }
 
@@ -204,7 +208,7 @@ impl Builder<'_> {
     pub(crate) fn fill(&mut self, vessel: &mut Group, mat: &MatRef, level: f32, at: Span) -> Result<()> {
         let mat = self.material(mat, at)?;
         let solid = Solid::new(vessel.clone());
-        let Some(inside) = self.cache.bakes.pools.vessel(&solid, V3::ZERO) else {
+        let Some(inside) = self.cache.bakes.pools.vessel(&solid, V3::ZERO, true) else {
             return err(at, "nothing here can hold a liquid");
         };
         let y = inside.deep * level.clamp(0.02, 0.99);
@@ -244,6 +248,14 @@ mod tests {
         let still = level(&made_of(&mut s, 23, "coffee")[0]);
         assert!(level(&mixed[0]) > still + 0.2, "{} over {still}", level(&mixed[0]));
         assert!(mixed[0].shape.mesh.uv.iter().any(|u| u[0] > 0.2));
+    }
+
+    #[test]
+    fn a_jar_is_filled_under_its_lid() {
+        let film = Film::compile("jar with honey 80%\nshot 1s").unwrap();
+        let mut s = film.stage(0, Cache::default()).unwrap();
+        let honey = made_of(&mut s, 0, "honey")[0].shape.bounds().size();
+        assert!(honey.y > 8.0 && honey.x > 7.0, "{honey:?}");
     }
 
     #[test]

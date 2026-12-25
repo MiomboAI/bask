@@ -22,6 +22,9 @@ pub struct Vessel {
 
 const SIDES: usize = 128;
 const ROWS: usize = 40;
+/// Surfaces looked at from the top down, and how far below one to look on.
+const SURFACES: usize = 8;
+const SKIN: f32 = 1e-3;
 
 /// A drawn body reaches this far into the wall: overlapping bodies are told
 /// apart by rank, a gap would show as a silvery film.
@@ -34,14 +37,37 @@ fn level(k: usize) -> f32 {
 }
 
 impl Vessel {
-    /// The vessel around the upright line through `axis`, if there is one.
-    /// `cast` gives the distance from a point along a direction to a surface;
-    /// `axis` lies above everything.
+    /// The vessel around the upright line through `axis`, if there is one: its
+    /// floor is what a drop falls on. `cast` gives the distance from a point
+    /// along a direction to a surface; `axis` lies above everything.
     pub fn find(axis: V3, cast: impl Fn(V3, V3) -> Option<f32>) -> Option<Vessel> {
-        let foot = axis - V3::Y * cast(axis, -V3::Y)?;
+        let room = cast(axis, -V3::Y)?;
+        Self::over(axis - V3::Y * room, room, &cast)
+    }
+
+    /// The same for one that is filled already: also looks under lids, whose
+    /// rims make shallow vessels too, and takes what holds most. `touch` gives
+    /// the surface point along a direction and the normal there.
+    pub fn filled(axis: V3, touch: impl Fn(V3, V3) -> Option<(V3, V3)>) -> Option<Vessel> {
+        let cast = |o: V3, d: V3| touch(o, d).map(|(p, _)| (p - o).len());
+        let mut best: Option<Vessel> = None;
+        let mut from = axis;
+        for _ in 0..SURFACES {
+            let Some((foot, n)) = touch(from, -V3::Y) else { break };
+            let floor = if n.y > 0.0 { Self::over(foot, from.y - foot.y, &cast) } else { None };
+            if floor.as_ref().map(Vessel::whole) > best.as_ref().map(Vessel::whole) {
+                best = floor;
+            }
+            from = foot - V3::Y * SKIN;
+        }
+        best
+    }
+
+    /// The vessel over a floor with so much room above it.
+    fn over(foot: V3, room: f32, cast: &impl Fn(V3, V3) -> Option<f32>) -> Option<Vessel> {
         let wall = |y: f32, a: f32| cast(v3(foot.x, foot.y + y, foot.z), v3(a.cos(), 0.0, a.sin()));
         let closed = |y: f32| (0..24).all(|i| wall(y, TAU * i as f32 / 24.0).is_some());
-        let (mut lo, mut hi) = (1e-3 * (axis.y - foot.y), axis.y - foot.y);
+        let (mut lo, mut hi) = (1e-3 * room, room);
         if !closed(lo) {
             return None;
         }
@@ -104,6 +130,11 @@ impl Vessel {
         let k = (x as usize).min(ROWS - 1);
         let (lo, hi) = (level(k), level(k + 1));
         (k, (((y / self.deep).clamp(0.0, 1.0) - lo) / (hi - lo)).clamp(0.0, 1.0))
+    }
+
+    /// Liquid it holds when full.
+    fn whole(&self) -> f32 {
+        self.holds[ROWS]
     }
 
     /// Liquid that stands at height `y` over the floor.
@@ -223,6 +254,25 @@ mod tests {
         let (d, way) = v.shore(3.0, 1.0 + 2.0, 3.0);
         assert!((d - (21.0f32.sqrt() - 2.0)).abs() < 0.01 && way.0 < -0.99);
         assert!(v.shore(3.0, 1.0, 3.0 + 6.0).0 < -1.0);
+    }
+
+    /// A jar 10 deep and 4 wide under a lid that is a mere sheet, with a rim
+    /// of 1 mm.
+    #[test]
+    fn what_fills_a_jar_is_under_its_lid_and_what_falls_lands_on_it() {
+        let flat = [(-0.3, -1.0), (0.0, 1.0), (10.2, 1.0)];
+        let touch = |o: V3, d: V3| {
+            if d.y < 0.0 {
+                let (y, up) = flat.into_iter().rev().find(|f| f.0 < o.y)?;
+                return Some((v3(o.x, y, o.z), V3::Y * up));
+            }
+            (o.y < 10.3).then_some((o + d * 4.0, -d))
+        };
+        let axis = v3(0.0, 12.0, 0.0);
+        let lid = Vessel::find(axis, |o, d| touch(o, d).map(|(p, _)| (p - o).len())).unwrap();
+        let jar = Vessel::filled(axis, touch).unwrap();
+        assert!((lid.foot.y - 10.2).abs() < 1e-3 && (lid.deep - 0.1).abs() < 0.01, "{:?} {}", lid.foot, lid.deep);
+        assert!(jar.foot.y.abs() < 1e-3 && (jar.deep - 10.2).abs() < 0.01, "{:?} {}", jar.foot, jar.deep);
     }
 
     #[test]

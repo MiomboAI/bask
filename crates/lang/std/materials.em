@@ -390,7 +390,9 @@ mat rust color=rgb(.175,.058,.018)
   bump = .022*flake+.018*fbm(p*5,5)
 
 // ---- Clear things. tint is what is left of white light after depth cm,
-// absorb what is lost per cm. No glass is quite flat.
+// absorb what is lost per cm; for drinks it is fitted to the light through a
+// glass of 6 cm, since three numbers cannot follow a spectrum at all depths.
+// No glass is quite flat.
 
 mat glass
   stock = 2.5,5.3,450
@@ -452,7 +454,7 @@ mat coffee : water
   absorb = rgb(3.6,7.5,14)
   foam = 3
 mat tea : water
-  absorb = rgb(.2,.75,2.1)
+  absorb = rgb(.105,.32,1.4)
 mat wine : water
   ior = 1.342
   absorb = rgb(.6,3.8,4.4)
@@ -462,7 +464,7 @@ mat rose : wine
   absorb = rgb(.05,.34,.27)
 mat beer : water
   ior = 1.345
-  absorb = rgb(.09,.27,.95)
+  absorb = rgb(.06,.165,.55)
 mat whisky : water
   ior = 1.357
   absorb = rgb(.08,.34,1.3)
@@ -471,11 +473,11 @@ mat cola : water
   absorb = rgb(1.3,2.9,5.6)
 mat honey : water
   ior = 1.494
-  absorb = rgb(.049,.34,1.4)
+  absorb = rgb(.09,.34,1.6)
   visc = 5
 mat syrup : water
   ior = 1.458
-  absorb = rgb(.084,.6,2.43)
+  absorb = rgb(.13,.57,2.5)
   visc = 1
 mat oil : water
   ior = 1.469
@@ -556,20 +558,21 @@ mat knit color=rgb(.44,.39,.31) count=2.6 fabric=(300,.05)
 // Dark into the pile, bright along it.
 mat velvet color=rgb(.045,.0045,.008) fabric=(320,.12)
   stock = .4,.1,1
-  nap = fbm(p*.3+id*50,5)
-  color = color*(1+.2*nap)
-  rough = .9
-  spec = .1
-  sheen = .8+.12*nap
-  bump = .05*nap+.004*fbm(p*18,2)
+  nap = fbm(p*(.2,.5,.2)+id*50,6)
+  pile = fbm(p*34,3,.8)
+  color = color*(1+.2*nap)*(1+.9*pile)
+  rough = .95
+  spec = 0
+  sheen = clamp(.55+.22*nap)*(1+.9*pile)
+  bump = .06*fbm(p*.35+id*50,3)+.014*pile
 mat felt color=rgb(.115,.16,.085) fabric=(280,.45)
   stock = .3,.1,1
-  hair = ridge(p*(5,5,5)+1.5*fbm(p*2,3),4)
-  color = color*(.72+.42*hair)*(1+.1*fbm(p*.3+id*50,4))
+  hair = ridge(p*13+1.6*fbm(p*4,3),3)
+  color = color*(.84+.24*hair)*(1+.1*fbm(p*.3+id*50,5))
   rough = .95
-  spec = .2
+  spec = .1
   sheen = .8
-  bump = .02*hair+.03*fbm(p*.6,3)
+  bump = .006*hair+.02*fbm(p*.6,3)+.008*fbm(p*5,3)
 
 // Tufts of twisted yarn, leaning every way.
 mat carpet color=rgb(.25,.19,.13)

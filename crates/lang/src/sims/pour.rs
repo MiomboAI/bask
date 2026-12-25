@@ -195,7 +195,7 @@ impl Builder<'_> {
         let bubble = MatRef { name: bubble.into(), ..MatRef::default() };
         let vessel = match (fill, solid) {
             (Some((xf, f)), _) => Some((f.vessel.placed(&xf), true)),
-            (None, Some(s)) => self.cache.bakes.pools.vessel(s, s.middle()).map(|v| ((*v).clone(), false)),
+            (None, Some(s)) => self.cache.bakes.pools.vessel(s, s.middle(), false).map(|v| ((*v).clone(), false)),
             _ => None,
         };
         let jug = Jug {
