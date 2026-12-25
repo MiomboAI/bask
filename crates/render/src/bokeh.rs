@@ -240,12 +240,10 @@ impl Spot {
                 let (sin, cos) = (i as f32 * GOLDEN).sin_cos();
                 let (o, to) = self.line(start, (self.lamp[1] * cos + self.lamp[2] * sin) * far);
                 let ray = Ray { o, d: to.norm(), tmin: 0.0, tmax: to.len() * 0.9999 };
-                let mut sight = Sight::new(ray, self.s);
+                let mut sight = Sight { seed: rng.u32(), ..Sight::new(ray, self.s) };
                 r.matter.dim(m, &mut [&mut sight]);
-                if !sight.is_dark() {
-                    let through = |t: V3, v| t * media::volume(v, m, &ray, r.scene.time, &mut rng).0;
-                    out[l] += r.scene.volumes.iter().fold(sight.left, through) / POINTS as f32;
-                }
+                r.clouds.dim(&mut sight);
+                out[l] += sight.left / POINTS as f32;
             }
         }
         V3x8::from_lanes(|l| out[l])

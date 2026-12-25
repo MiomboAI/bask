@@ -67,6 +67,19 @@ impl Sampler8 {
     }
 }
 
+/// Numbers in [0, 1) for sample `index`, for single paths that would leave
+/// most lanes of a `Sampler8` empty. As the index goes on, each of the first
+/// three fills the line evenly, and the last two together fill the square.
+pub fn evenly(seed: u32, index: u32) -> [f32; 5] {
+    // Steps that are hard to approximate by fractions: the golden ratio, the
+    // roots of 2 and 3, and the pair of Roberts (2018) for the plane.
+    const STEP: [f64; 5] = [0.618_033_988_75, 0.414_213_562_37, 0.732_050_807_57, 0.754_877_666_25, 0.569_840_290_99];
+    std::array::from_fn(|k| {
+        let step = (STEP[k] * 4_294_967_296.0) as u32;
+        hash::unit(hash::combine(seed, k as u32).wrapping_add(index.wrapping_mul(step)))
+    })
+}
+
 /// Uniform point on the unit disc (concentric map).
 #[inline(always)]
 pub fn disc(u: Fx8, v: Fx8) -> (Fx8, Fx8) {
@@ -134,6 +147,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn numbers_of_a_pixel_leave_no_gaps() {
+        let mut empty = 0;
+        for seed in 0..1000 {
+            let of = |k: usize, n: u32| (0..n).map(|i| evenly(seed, i)[k]).collect::<Vec<f32>>();
+            for (k, n) in [(0, 8), (0, 32), (1, 8), (1, 32), (2, 8), (2, 32)] {
+                let mut v = of(k, n);
+                v.sort_by(f32::total_cmp);
+                let gap = v.windows(2).map(|w| w[1] - w[0]).fold(v[0] + 1.0 - v[v.len() - 1], f32::max);
+                assert!(gap * (n as f32) < 2.0, "number {k} leaves {gap} of {n}");
+            }
+            let mut seen = [false; 16];
+            of(3, 16).iter().zip(of(4, 16)).for_each(|(x, y)| seen[(x * 4.0) as usize * 4 + (y * 4.0) as usize] = true);
+            empty += seen.iter().filter(|s| !**s).count();
+        }
+        // By chance it would be 36 in a hundred.
+        assert!(empty < 16_000 * 15 / 100, "{empty} of 16000 cells are empty");
     }
 
     #[test]

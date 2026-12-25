@@ -1,7 +1,7 @@
 //! A field given by its values on an even net, such as smoke from a
 //! simulation. Outside of the net it is zero.
 
-use em_base::{hash, Fx8, V3x8, V3};
+use em_base::{hash, Fx8, Ix8, V3x8, V3};
 use std::fmt;
 
 pub struct Lattice {
@@ -17,6 +17,12 @@ pub struct Lattice {
 
 /// Cells along the side of a block.
 const SIDE: usize = 8;
+
+/// Stretches of a ray with something on them, nearest first.
+pub struct Spans {
+    n: usize,
+    each: [(f32, f32); 6],
+}
 
 impl Lattice {
     /// `v` holds the values, x fastest, then y.
@@ -44,31 +50,40 @@ impl Lattice {
     }
 
     /// Values at 8 places, linear between points.
+    #[inline(always)]
     pub fn sample(&self, p: V3x8) -> Fx8 {
-        let mut out = [0.0; 8];
-        for (l, o) in out.iter_mut().enumerate() {
-            let q = (p.lane(l) - self.lo) / self.h;
-            let inside = |v: f32, n: usize| v >= 0.0 && v < (n - 1) as f32;
-            if !(inside(q.x, self.n[0]) && inside(q.y, self.n[1]) && inside(q.z, self.n[2])) {
-                continue;
-            }
-            let (x, y, z) = (q.x as usize, q.y as usize, q.z as usize);
-            let (fx, fy, fz) = (q.x - x as f32, q.y - y as f32, q.z - z as f32);
-            let i = x + self.n[0] * (y + self.n[1] * z);
-            let (dy, dz) = (self.n[0], self.n[0] * self.n[1]);
-            let row = |i: usize| self.v[i] + (self.v[i + 1] - self.v[i]) * fx;
-            let flat = |i: usize| row(i) + (row(i + dy) - row(i)) * fy;
-            *o = flat(i) + (flat(i + dz) - flat(i)) * fz;
+        let (zero, one) = (Fx8::zero(), Fx8::one());
+        let q = (p - V3x8::splat(self.lo)) * (1.0 / self.h);
+        let cell = |q: Fx8, n: usize| {
+            let c = q.floor().max(zero).min(Fx8::splat((n - 2) as f32));
+            let f = q - c;
+            (c.to_int(), f, f.ge(zero) & f.le(one))
+        };
+        let ((x, fx, a), (y, fy, b), (z, fz, c)) = (cell(q.x, self.n[0]), cell(q.y, self.n[1]), cell(q.z, self.n[2]));
+        let inside = a & b & c;
+        if !inside.any() {
+            return zero;
         }
-        Fx8::from_array(out)
+        let (dy, dz) = (Ix8::splat(self.n[0] as i32), Ix8::splat((self.n[0] * self.n[1]) as i32));
+        let i = x + y * dy + z * dz;
+        let row = |i: Ix8| {
+            let v = Fx8::gather(&self.v, i);
+            (Fx8::gather(&self.v, i + Ix8::splat(1)) - v).mul_add(fx, v)
+        };
+        let flat = |i: Ix8| {
+            let v = row(i);
+            (row(i + dy) - v).mul_add(fy, v)
+        };
+        let v = flat(i);
+        inside.select((flat(i + dz) - v).mul_add(fz, v), zero)
     }
 
     /// The stretches of a ray between `near` and `far` that run through
     /// blocks with something in them.
-    pub fn spans(&self, o: V3, d: V3, near: f32, far: f32) -> Vec<(f32, f32)> {
+    pub fn spans(&self, o: V3, d: V3, near: f32, far: f32) -> Spans {
         let side = self.h * SIDE as f32;
         let (o, d) = ((o - self.lo) / side, d / side);
-        let mut out: Vec<(f32, f32)> = vec![];
+        let mut out = Spans::default();
         let start = o + d * (near + 1e-4 * (far - near));
         let mut at = [0isize; 3];
         // Distance to the next border and between borders, for each axis.
@@ -88,10 +103,7 @@ impl Lattice {
             let end = next[a].min(far);
             let b = at[0] as usize + self.blocks[0] * (at[1] as usize + self.blocks[1] * at[2] as usize);
             if self.full[b] && end > t {
-                match out.last_mut() {
-                    Some(l) if l.1 >= t => l.1 = end,
-                    _ => out.push((t, end)),
-                }
+                out.add(t, end);
             }
             t = end;
             at[a] += way[a];
@@ -101,6 +113,52 @@ impl Lattice {
             }
         }
         out
+    }
+}
+
+impl Default for Spans {
+    fn default() -> Spans {
+        Spans { n: 0, each: [(0.0, 0.0); 6] }
+    }
+}
+
+impl Spans {
+    /// Go on from the last stretch, or begin another if there is a gap. The
+    /// gap does not count when there are too many.
+    fn add(&mut self, from: f32, to: f32) {
+        let last = self.n.saturating_sub(1);
+        if self.n > 0 && (self.each[last].1 >= from || self.n == self.each.len()) {
+            self.each[last].1 = to;
+        } else {
+            self.each[self.n] = (from, to);
+            self.n += 1;
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.n == 0
+    }
+
+    /// Length of all stretches together.
+    pub fn len(&self) -> f32 {
+        self.each[..self.n].iter().map(|s| s.1 - s.0).sum()
+    }
+
+    /// Distances along the ray that divide the stretches into even steps, each
+    /// distance at `jitter` of its step. Returns how long a step is.
+    #[inline(always)]
+    pub fn divide(&self, jitter: f32, out: &mut [f32]) -> f32 {
+        let step = self.len() / out.len() as f32;
+        let (mut k, mut before) = (0, 0.0);
+        for (i, t) in out.iter_mut().enumerate() {
+            let along = (i as f32 + jitter) * step;
+            while k + 1 < self.n && along - before > self.each[k].1 - self.each[k].0 {
+                before += self.each[k].1 - self.each[k].0;
+                k += 1;
+            }
+            *t = self.each[k].0 + along - before;
+        }
+        step
     }
 }
 
@@ -124,20 +182,33 @@ mod tests {
         let blob = |p: V3| (1.0 - (p - v3(4.0, 20.0, 9.0)).len() / 3.0).max(0.0);
         let l = Lattice::new(V3::ZERO, 0.5, n, (0..n.iter().product()).map(|i| blob(place(i))).collect());
         let (o, d) = (v3(-1.0, 12.0, 6.0), v3(5.2, 8.3, 3.1).norm());
-        let sum = |spans: &[(f32, f32)]| {
-            let one = |s: &(f32, f32)| {
-                let k = ((s.1 - s.0) / 0.01).ceil();
-                let dt = (s.1 - s.0) / k;
-                (0..k as usize).map(|i| l.sample(V3x8::splat(o + d * (s.0 + (i as f32 + 0.5) * dt))).lane(0) * dt).sum::<f32>()
-            };
-            spans.iter().map(one).sum::<f32>()
-        };
         let (near, far) = (1.5, 18.0);
+        let sum = |spans: &Spans| {
+            let mut t = vec![0.0; 4000];
+            let step = spans.divide(0.5, &mut t);
+            t.iter().map(|&t| l.sample(V3x8::splat(o + d * t)).lane(3) * step).sum::<f32>()
+        };
+        let mut all = Spans::default();
+        all.add(near, far);
         let spans = l.spans(o, d, near, far);
-        let (all, some) = (sum(&[(near, far)]), sum(&spans));
-        assert!(all > 1.0 && (all / some - 1.0).abs() < 0.01, "{all} {some}");
-        let long: f32 = spans.iter().map(|s| s.1 - s.0).sum();
-        assert!(long < 0.8 * (far - near), "{long} of {}", far - near);
+        let (long, short) = (sum(&all), sum(&spans));
+        assert!(long > 1.0 && (long / short - 1.0).abs() < 0.01, "{long} {short}");
+        assert!(spans.len() < 0.8 * (far - near), "{} of {}", spans.len(), far - near);
         assert!(l.spans(v3(-1.0, 2.0, 2.0), V3::X, 1.0, 17.0).is_empty());
+    }
+
+    #[test]
+    fn values_run_straight_between_points_and_end_with_the_net() {
+        let n = [4, 5, 6];
+        let place = |i: usize| v3((i % n[0]) as f32, (i / n[0] % n[1]) as f32, (i / n[0] / n[1]) as f32) * 2.0;
+        let f = |p: V3| 1.0 + p.x - 0.5 * p.y + 0.25 * p.z;
+        let l = Lattice::new(V3::ZERO, 2.0, n, (0..n.iter().product()).map(|i| f(place(i))).collect());
+        let mut rng = hash::Rng::new(4);
+        for _ in 0..200 {
+            let p = v3(rng.range(-1.0, 7.0), rng.range(-1.0, 9.0), rng.range(-1.0, 11.0));
+            let inside = p.x.min(p.y).min(p.z) >= 0.0 && p.x <= 6.0 && p.y <= 8.0 && p.z <= 10.0;
+            let want = if inside { f(p) } else { 0.0 };
+            assert!((l.sample(V3x8::splat(p)).lane(5) - want).abs() < 1e-4, "{p:?}");
+        }
     }
 }

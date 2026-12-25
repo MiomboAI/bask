@@ -51,9 +51,14 @@ impl View<'_> {
         (m.o, m.vector(d))
     }
 
+    /// The middle of the lens.
+    pub fn eye(&self) -> V3 {
+        self.camera.xf[0].o
+    }
+
     /// Size of a pixel at `p`, cm.
     pub fn pixel(&self, p: V3) -> f32 {
-        (p - self.camera.xf[0].o).len() * 2.0 * self.camera.half_pixel(self.w)
+        (p - self.eye()).len() * 2.0 * self.camera.half_pixel(self.w)
     }
 
     /// Is `p` in the picture, or not far outside?

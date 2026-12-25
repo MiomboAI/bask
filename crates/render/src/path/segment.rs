@@ -7,6 +7,7 @@ use crate::frame::{Part, PARTS};
 use crate::matter::Sight;
 use crate::media::{self, Scatter};
 use em_base::hash::{combine, Rng};
+use em_base::sampler::evenly;
 use em_base::{Fx8, Ix8, V3x8, V3};
 use em_geo::{Hit, Ray};
 use std::array::from_fn;
@@ -77,11 +78,12 @@ impl Tracer<'_> {
                 p.beta[i] = p.beta[i] * tr / w.dot(tr).max(1e-20);
             }
         } else {
+            let [place, pick, look @ ..] = evenly(combine(p.seed[i], 77 + wave), p.index[i]);
             if let Some(h) = &self.r.scene.haze {
                 let len = if hit.item == Hit::NONE { self.r.haze_ahead(h, o, d) } else { hit.t };
-                let (tr, s) = media::haze(h, o, d, len, rng.f());
+                let (tr, s) = media::haze(h, o, d, len, pick);
                 if let (Some(at), true) = (s, wave < 3) {
-                    self.finds.motes.push(p.mote(id, at, &mut rng));
+                    self.finds.motes.push(p.mote(id, at, look));
                 }
                 p.beta[i] = p.beta[i] * tr;
             }
@@ -90,15 +92,11 @@ impl Tracer<'_> {
                 p.add(i, p.beta[i] * gain);
                 p.beta[i] = p.beta[i] * pass;
             }
-            for v in &self.r.scene.volumes {
-                let ray = Ray { o, d, tmin: 0.0, tmax: hit.t };
-                let (tr, emit, s) = media::volume(v, &mut self.machine, &ray, self.r.scene.time, &mut rng);
-                p.add(i, p.beta[i] * emit);
-                if let Some(at) = s {
-                    self.finds.motes.push(p.mote(id, at, &mut rng));
-                }
-                p.beta[i] = p.beta[i] * tr;
-            }
+            self.r.clouds.cross(&Ray { o, d, tmin: 0.0, tmax: hit.t }, wave == 0, [place, pick], |c| {
+                p.add(i, p.beta[i] * c.emit);
+                self.finds.motes.extend(c.mote.map(|at| p.mote(id, at, look)));
+                p.beta[i] = p.beta[i] * c.trans;
+            });
         }
 
         if p.part[i] == Part::Air {
@@ -211,9 +209,9 @@ impl Tracer<'_> {
 }
 
 impl Paths {
-    fn mote(&self, path: u32, at: Scatter, rng: &mut Rng) -> Mote {
+    fn mote(&self, path: u32, at: Scatter, u: [f32; 3]) -> Mote {
         let i = path as usize;
-        Mote { path, at, d: self.d[i], beta: self.beta[i], part: self.part[i], u: from_fn(|_| rng.f()) }
+        Mote { path, at, d: self.d[i], beta: self.beta[i], part: self.part[i], u }
     }
 }
 

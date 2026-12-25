@@ -2,6 +2,7 @@
 
 use crate::bokeh::Bokeh;
 use crate::caustics::Caustics;
+use crate::clouds::Clouds;
 use crate::env::EnvMap;
 use crate::frame::{Frame, Settings};
 use crate::glow::Glow;
@@ -14,7 +15,6 @@ use crate::sky::Dome;
 use crate::spots::Spots;
 use crate::sunshine::Sunshine;
 use crate::view::View;
-use em_base::hash::Rng;
 use em_base::{Aabb, V3};
 use em_field::Machine;
 use em_scene::{Backdrop, Env, Haze, Scene, Sky};
@@ -61,6 +61,7 @@ pub struct Prepared<'a> {
     room: Option<Aabb>,
     pub bokeh: Bokeh,
     scenery: Option<Arc<Scenery>>,
+    pub clouds: Clouds,
     pub caustics: Caustics,
     pub glow: Glow,
     pub spots: Spots,
@@ -79,8 +80,9 @@ impl<'a> Prepared<'a> {
         let lights = Lights::new(&scene.lights, &outside, sunshine, |env, openings| openness(&matter, env, openings, &view));
         let Outside { sky, scenery, .. } = outside;
         let bokeh = Bokeh::new(scene);
+        let clouds = Clouds::new(&scene.volumes, scene.time, &view, set);
         let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
-        let mut r = Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, caustics, glow, spots };
+        let mut r = Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, clouds, caustics, glow, spots };
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
         r.spots = Spots::new(&r, &view, set);
@@ -111,9 +113,7 @@ impl<'a> Prepared<'a> {
                 let len = if s.ray.tmax.is_finite() { s.ray.tmax } else { self.haze_ahead(h, s.ray.o, s.ray.d) };
                 s.left = s.left * media::through_haze(h, s.ray.o, s.ray.d, len);
             }
-            for v in &self.scene.volumes {
-                s.left = s.left * media::volume(v, machine, &s.ray, self.scene.time, &mut Rng::new(s.seed)).0;
-            }
+            self.clouds.dim(s);
         }
     }
 }

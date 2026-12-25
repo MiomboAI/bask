@@ -80,9 +80,9 @@ impl Tracer<'_> {
         let (zero, tiny) = (Fx8::zero(), Fx8::splat(1e-30));
         let mut choice = Choice::new();
         for look in 0..LOOKS {
-            // The lights in turn, and points on them well apart.
-            let turn = |x: Fx8, step: f32| (x + look as f32 * step).fract();
-            let found = lit.sample(turn(pick, 1.0 / LOOKS as f32), ((u + (look & 1) as f32) * 0.5, (v + (look >> 1) as f32) * 0.5));
+            // The lights in turn, and each time another quarter of them.
+            let quarter = ((u + (look & 1) as f32) * 0.5, (v + (look >> 1) as f32) * 0.5);
+            let found = lit.sample((pick + look as f32 / LOOKS as f32).fract(), quarter);
             // `Glow` has asked for lamps already where light came from far.
             let seen = lanes & found.pdf.gt(zero) & !(k.far & found.at_lamp());
             if !seen.any() {

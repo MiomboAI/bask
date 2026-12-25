@@ -15,5 +15,5 @@ pub mod noise;
 pub mod program;
 
 pub use graph::{Bin, Graph, Input, Pattern, Tex, Un, N};
-pub use lattice::Lattice;
+pub use lattice::{Lattice, Spans};
 pub use program::{at_point, Machine, Program, CHUNK};

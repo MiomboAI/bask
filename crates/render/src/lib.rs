@@ -9,6 +9,7 @@ pub mod bokeh;
 pub mod camera;
 pub mod cells;
 pub mod caustics;
+pub mod clouds;
 pub mod emission;
 pub mod env;
 pub mod frame;
