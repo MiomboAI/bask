@@ -19,10 +19,15 @@ const BLOCK: usize = 16;
 
 /// A corner with a bulb close to the wall, above a board that keeps its light
 /// from the floor. To the right of the bulb there may be `sheets` that throw no
-/// shadow, and farther on is another wall. All but the walls is dark, so that
-/// light which has been around for longer does not matter.
-fn corner(sheets: usize) -> Scene {
-    let gray = |v: f32| material(&[(Slot::ColorR, v), (Slot::ColorG, v), (Slot::ColorB, v), (Slot::Rough, 0.5)], |_| {});
+/// shadow, and farther on is another wall. The first is of plaster or of
+/// `metal`. All but the walls is dark, so that light which has been around for
+/// longer does not matter.
+fn corner(sheets: usize, metal: f32) -> Scene {
+    let of = |v: f32, metal: f32| {
+        let set = [(Slot::ColorR, v), (Slot::ColorG, v), (Slot::ColorB, v), (Slot::Rough, 0.5), (Slot::Metal, metal)];
+        material(&set, |_| {})
+    };
+    let gray = |v: f32| of(v, 0.0);
     let (c, r) = (v3(0.0, 24.0, -26.0), 1.0);
     let at = |mut m: Mesh, xf: Xf| {
         m.transform(&xf);
@@ -34,7 +39,7 @@ fn corner(sheets: usize) -> Scene {
     let bulb = Item { light: Some(0), ..item(at(shapes::sphere(r, 32), Xf::translate(c)), gray(0.0), 4) };
     let far = item(at(shapes::plane(24.0, 20.0), upright(58.0)), gray(0.8), 5);
     let sheet = |k: usize| Item { no_shadow: true, ..item(at(shapes::plane(22.0, 19.0), upright(23.0 + k as f32)), gray(0.8), 6 + k as u64) };
-    let mut items = vec![item(shapes::plane(60.0, 60.0), gray(0.05), 1), item(wall, gray(0.8), 2), item(board, gray(0.05), 3), bulb, far];
+    let mut items = vec![item(shapes::plane(60.0, 60.0), gray(0.05), 1), item(wall, of(0.8, metal), 2), item(board, gray(0.05), 3), bulb, far];
     items.extend((0..sheets).map(sheet));
     Scene {
         items,
@@ -50,12 +55,13 @@ fn corner(sheets: usize) -> Scene {
 }
 
 fn settings(exact: bool, spp: u32) -> Settings {
-    Settings { w: SIDE, h: SIDE, spp, bounces: 3, exact, ..Settings::default() }
+    // What is known by place has bounced once before the count begins again.
+    Settings { w: SIDE, h: SIDE, spp, bounces: if exact { 4 } else { 3 }, exact, ..Settings::default() }
 }
 
 /// The picture in blocks.
-fn blocks(exact: bool, spp: u32) -> Vec<f32> {
-    let px = render(&corner(0), &mut ShotCache::default(), &settings(exact, spp)).beauty();
+fn blocks(scene: &Scene, exact: bool, spp: u32) -> Vec<f32> {
+    let px = render(scene, &mut ShotCache::default(), &settings(exact, spp)).beauty();
     let n = SIDE / BLOCK;
     let mut out = vec![0.0; n * n];
     for (i, p) in px.iter().enumerate() {
@@ -67,12 +73,17 @@ fn blocks(exact: bool, spp: u32) -> Vec<f32> {
 /// If the bulb did not hide the wall behind it, there would be more light.
 #[test]
 fn spots_agree_with_chance() {
-    let (spots, chance) = (blocks(false, 128), blocks(true, 512));
-    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
-    let (s, c) = (mean(&spots), mean(&chance));
-    assert!((s / c - 1.0).abs() < 0.02, "{s} with spots, {c} by chance");
-    for (i, (s, c)) in spots.iter().zip(&chance).enumerate() {
-        assert!((s - c).abs() < 0.08 * (c + mean(&chance)), "block {i}: {s} with spots, {c} by chance");
+    for metal in [0.0, 1.0] {
+        let scene = corner(0, metal);
+        let spots = Prepared::new(&scene, &mut ShotCache::default(), &settings(false, 128)).spots;
+        assert!(!spots.is_empty(), "metal {metal}: nobody asks");
+        let (spots, chance) = (blocks(&scene, false, 128), blocks(&scene, true, 512));
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        let (s, c) = (mean(&spots), mean(&chance));
+        assert!((s / c - 1.0).abs() < 0.02, "metal {metal}: {s} with spots, {c} by chance");
+        for (i, (s, c)) in spots.iter().zip(&chance).enumerate() {
+            assert!((s - c).abs() < 0.08 * (c + mean(&chance)), "metal {metal}, block {i}: {s} with spots, {c} by chance");
+        }
     }
 }
 
@@ -80,13 +91,13 @@ fn spots_agree_with_chance() {
 /// lit past so many sheets.
 fn asked(sheets: usize, p: V3) -> f32 {
     const ROUNDS: usize = 8192;
-    let scene = corner(sheets);
+    let scene = corner(sheets, 0.0);
     let r = Prepared::new(&scene, &mut ShotCache::default(), &settings(false, 128));
     let mut rng = Rng::new(1);
     let (mut sights, mut lit) = (vec![], vec![]);
     for _ in 0..ROUNDS {
         let mut u = || Fx8::from_array(from_fn(|_| rng.f()));
-        let looks = r.spots.ask(V3x8::splat(p), V3x8::splat(V3::X), Mx8::splat(true), (u(), u())).looks;
+        let looks = r.spots.ask(V3x8::splat(p), V3x8::splat(V3::X), Mx8::splat(true), Fx8::zero(), (u(), u())).looks;
         for l in (0..LANES).filter(|&l| looks.pdf.lane(l) > 0.0) {
             let d = looks.d.lane(l);
             sights.push(Sight::to_light(p, d, looks.dist.lane(l), looks.goal(l), 0.5, 1));

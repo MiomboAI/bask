@@ -8,6 +8,7 @@ use crate::bodies::Crossing;
 use crate::camera;
 use crate::frame::{Part, PARTS};
 use crate::media::offsets;
+use crate::spots::tells_gloss;
 use crate::walk::{walk, Body};
 use em_base::hash::{combine, Rng};
 use em_base::sampler::Sampler8;
@@ -56,6 +57,10 @@ pub(super) struct Packet<'l> {
     /// Density per area with which the paths came here, as `Paths::found`.
     pub found: Fx8,
     pub bsdf: Bsdf,
+    /// GGX width that its lobes have at least.
+    pub blur: Fx8,
+    /// Where lit places tell of its gloss too.
+    pub told: Mx8,
     /// What pixels see by way of it, if it is a mirror.
     pub cone: Option<Cone>,
     /// Where light leaves the surface and the side it leaves on; differs from
@@ -160,6 +165,8 @@ impl Tracer<'_> {
             found: pdf.lt(Fx8::zero()).select(Fx8::splat(f32::INFINITY), met),
             first: active & !bsdf.is_see_through() & unseen,
             bsdf,
+            blur: surf.blur,
+            told: tells_gloss(&surf),
             cone,
             at,
             outward,
@@ -316,10 +323,9 @@ impl Tracer<'_> {
         s.mirror.select(-alone, s.pdf).store_at(&mut p.pdf, idx, on);
         k.side().store_at(&mut p.side, idx, on);
         let found = k.found / side.abs().max(Fx8::splat(1e-6));
-        s.diffuse.select(found, Fx8::splat(f32::INFINITY)).store_at(&mut p.found, idx, on);
+        (s.diffuse | k.told).select(found, Fx8::splat(f32::INFINITY)).store_at(&mut p.found, idx, on);
         f.foot.store_at(&mut p.foot, idx, on);
-        let blur = Fx8::load_at(&p.blur, idx);
-        (blur + blur.inv() * s.width * self.soften).store_at(&mut p.blur, idx, on);
+        self.softened(k.blur, s.width).store_at(&mut p.blur, idx, on);
         let opened = (s.width * OPENS).clamp(NARROW, SCATTERED);
         Fx8::load_at(&p.spread, idx).max(opened).store_at(&mut p.spread, idx, on & !s.mirror);
         if (on & s.mirror).any() {

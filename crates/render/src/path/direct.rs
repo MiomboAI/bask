@@ -130,8 +130,10 @@ impl Tracer<'_> {
             let share = |pdf: Fx8| found.pdf * (WORTH * WORTH / LOOKS as f32) / ((found.pdf * WORTH).sq() + pdf.sq()).max(tiny);
             // From bodies that have settled no path goes on to look for light.
             let on_body = share(k.settled.select(zero, e.pdf));
-            let body = V3x8::select(k.settled & !found.at_lamp(), k.uneven(&found, &e), e.diffuse * self.not_asked(k, &found));
-            choice.offer(seen, found, k.beta * body * on_body, k.beta * e.glossy * share(e.pdf));
+            let left = self.not_asked(k, &found);
+            let body = V3x8::select(k.settled & !found.at_lamp(), k.uneven(&found, &e), e.diffuse * left);
+            let gloss = e.glossy * k.told.select(left, Fx8::one());
+            choice.offer(seen, found, k.beta * body * on_body, k.beta * gloss * share(e.pdf));
         }
         if let Some(u) = spot {
             self.places(k, u, rough, &mut choice);
@@ -167,7 +169,8 @@ impl Tracer<'_> {
 
     /// Look at a place where the light of lamps is known to fall.
     fn places(&self, k: &Packet, u: (Fx8, Fx8), lanes: Mx8, choice: &mut Choice) {
-        let asked = self.r.spots.ask(k.at, k.outward, lanes, u);
+        let blur = self.softened(k.blur, Fx8::one());
+        let asked = self.r.spots.ask(k.at, k.outward, lanes, blur, u);
         let seen = lanes & asked.looks.pdf.gt(Fx8::zero());
         if seen.any() {
             let e = k.bsdf.eval(asked.looks.d);
@@ -177,7 +180,7 @@ impl Tracer<'_> {
         }
     }
 
-    /// Share that is left of what the body sends on of looks at lights: the
+    /// Share that is left of what a surface sends on of looks at lights: the
     /// vertex before may have asked this place already.
     #[inline(always)]
     fn not_asked(&self, k: &Packet, found: &Looks) -> Fx8 {

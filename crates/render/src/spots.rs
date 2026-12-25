@@ -9,8 +9,9 @@
 //! have one vertex), so neither has to be good everywhere.
 //!
 //! What a place sends to where it is asked from is worked out by the same model
-//! of the surface that paths use when they meet it (`Skin`). Its gloss is left to
-//! them: a highlight is seen from so few places that asking hardly helps.
+//! of the surface that paths use when they meet it (`Skin`). Narrow highlights
+//! are left to them: these are seen from few places, and who asks one does not
+//! know whether it is the lamp of that place which is mirrored there.
 
 use crate::bodies::{Crossing, Inside};
 use crate::emission::Emission;
@@ -19,10 +20,10 @@ use crate::lights::Looks;
 use crate::matter::Sight;
 use crate::media::{offset, offsets};
 use crate::path::surface::{look_up, surface, Faces};
-use crate::path::GROUP;
+use crate::path::{soften, GROUP, WORTH};
 use crate::prepare::Prepared;
 use crate::veils;
-use crate::walk::{walk, Body};
+use crate::walk::{walk, Body, Exit};
 use em_base::hash::{combine, unit, Rng};
 use em_base::simd::{columns8, fetch};
 use em_base::{par, Fx8, Ix8, Mx8, V3x8, LANES, V3};
@@ -38,9 +39,11 @@ use std::f32::consts::{FRAC_1_PI, PI};
 const PATHS: usize = 32;
 /// Points in the picture from which the places are judged, by eight looks each.
 const POINTS: usize = 128;
+/// GGX width from which on places tell of their gloss.
+const WIDE: f32 = 0.15;
 /// Noise, as variance relative to brightness squared, from which on asking is
-/// worth its time. The films tried lie below .07 or above .28.
-const UNEVEN: f32 = 0.15;
+/// worth its time. The films tried lie below .2 or above .3.
+const UNEVEN: f32 = 0.25;
 /// Shutter time at which rays are sent.
 const MIDDLE: f32 = 0.5;
 
@@ -89,15 +92,18 @@ impl Skin {
         s
     }
 
-    /// Light that eight places send towards `wo`, times their area.
-    fn sent(skins: [&Skin; LANES], wo: V3x8) -> V3x8 {
+    /// Light that eight places send towards `wo`, times their area, if no
+    /// highlight there is narrower than `blur`.
+    fn sent(skins: [&Skin; LANES], wo: V3x8, blur: Fx8) -> V3x8 {
         let columns = [0, 1, 2].map(|k| columns8(skins.map(|s| &s.0[k])));
         let c: &[Fx8] = columns.as_flattened();
         let v = |k: usize| V3x8::new(c[Surface::BODY + k], c[Surface::BODY + k + 1], c[Surface::BODY + k + 2]);
         let (eta, n, to, flux) = (c[Surface::BODY], v(1), v(4), v(7));
-        let bsdf = Bsdf::new(&Surface::of_bodies(from_fn(|k| c[k])), n, V3x8::zero(), wo, eta);
-        let straight = to.len2().gt(Fx8::zero());
-        flux * V3x8::select(straight, bsdf.eval(to).diffuse, bsdf.pass() * FRAC_1_PI)
+        let surf = Surface { blur, ..Surface::of_bodies(from_fn(|k| c[k])) };
+        let bsdf = Bsdf::new(&surf, n, V3x8::zero(), wo, eta);
+        let (straight, e) = (to.len2().gt(Fx8::zero()), bsdf.eval(to));
+        let gloss = V3x8::select(tells_gloss(&surf), e.glossy, V3x8::zero());
+        flux * V3x8::select(straight, e.diffuse + gloss, bsdf.pass() * FRAC_1_PI)
     }
 }
 
@@ -121,7 +127,7 @@ struct Answer {
     /// How bright the place looks.
     radiance: f32,
     /// How often paths come to the place, for a density of one per solid
-    /// angle, relative to how often it is asked.
+    /// angle, relative to how often it is asked; more for what they are worth.
     met: f32,
 }
 
@@ -137,6 +143,20 @@ pub struct Answers {
 #[inline(always)]
 fn into_body(s: &Surface) -> Fx8 {
     s.metal.inv() * s.clear.inv() * ((s.spec + s.coat) * 0.09).inv()
+}
+
+/// Share that its interface sends back, just as roughly.
+#[inline(always)]
+fn off_face(s: &Surface) -> V3x8 {
+    s.color * s.metal + V3x8::gray(s.metal.inv() * (s.spec + s.coat) * 0.09)
+}
+
+/// Where lit places tell of the gloss of their surface too, so that paths which
+/// meet them must share it: if it is wide. Clear bodies send light to both
+/// sides, but places are asked from one.
+#[inline(always)]
+pub fn tells_gloss(s: &Surface) -> Mx8 {
+    s.rough.sq().ge(Fx8::splat(WIDE)) & s.clear.le(Fx8::zero())
 }
 
 impl Answers {
@@ -169,7 +189,7 @@ impl Spots {
         let skins = (0..n * LANES).map(skin).collect();
         let sent = |l: Emission| Lamp { sent: rays as f32 * l.power / total / n as f32, rays: l };
         let spots = Spots { places: groups, skins, lamps: lamps.into_iter().map(|l| l.map(sent)).collect() };
-        if spots.is_empty() || spots.uneven(r) < UNEVEN { Spots::default() } else { spots }
+        if spots.is_empty() || spots.uneven(r, soften(set)) < UNEVEN { Spots::default() } else { spots }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -178,15 +198,16 @@ impl Spots {
 
     /// How much noise paths would have from meeting the places by accident:
     /// the variance of what one path brings to a surface in the picture,
-    /// relative to all light there. A third of the picture has more.
-    fn uneven(&self, r: &Prepared) -> f32 {
+    /// relative to all light there. A third of the picture has more. No
+    /// highlight they meet is narrower than `blur`.
+    fn uneven(&self, r: &Prepared, blur: f32) -> f32 {
         let mut rng = Rng::new(0x57a1);
         let (mut sights, mut lit) = (vec![], vec![]);
         for (o, n) in r.view.surfaces(&r.matter, POINTS) {
             let mut u = || Fx8::from_array(from_fn(|_| rng.f()));
             let (at, side) = (V3x8::splat(o), V3x8::splat(n));
             let straight = r.lights.at(at, side).sample(u(), (u(), u()));
-            let second = self.ask(at, side, Mx8::splat(true), (u(), u()));
+            let second = self.ask(at, side, Mx8::splat(true), Fx8::splat(blur), (u(), u()));
             for (looks, radiance) in [(straight, Fx8::zero()), (second.looks, second.radiance)] {
                 let share = looks.d.dot(side).max(Fx8::zero()) / looks.pdf / LANES as f32;
                 let lux = looks.pdf.gt(Fx8::zero()).select(looks.radiance.luma() * share, Fx8::zero());
@@ -230,8 +251,8 @@ impl Spots {
     }
 
     /// Ask places for their light at `x`, where the normals are `n`; `u`
-    /// decides which.
-    pub fn ask(&self, x: V3x8, n: V3x8, lanes: Mx8, (u, v): (Fx8, Fx8)) -> Answers {
+    /// decides which. No highlight seen there is narrower than `blur`.
+    pub fn ask(&self, x: V3x8, n: V3x8, lanes: Mx8, blur: Fx8, (u, v): (Fx8, Fx8)) -> Answers {
         let (x, n, u, v, lanes) = (x.to_lanes(), n.to_lanes(), u.to_array(), v.to_array(), lanes.bits());
         let one = |l: usize| (lanes >> l & 1 == 1).then(|| self.one(x[l], n[l], (u[l], v[l]))).flatten().unwrap_or_default();
         let found: [Answer; LANES] = from_fn(one);
@@ -239,7 +260,7 @@ impl Spots {
         let dist = to.len();
         let d = to / dist.max(Fx8::splat(1e-6));
         let gain = Fx8::from_array(from_fn(|l| found[l].gain));
-        let light = if gain.gt(Fx8::zero()).any() { Skin::sent(from_fn(|l| &self.skins[found[l].which]), -d) * gain } else { V3x8::zero() };
+        let light = if gain.gt(Fx8::zero()).any() { Skin::sent(from_fn(|l| &self.skins[found[l].which]), -d, blur) * gain } else { V3x8::zero() };
         Answers {
             looks: Looks::at_places(d, dist, light),
             radiance: Fx8::from_array(from_fn(|l| found[l].radiance)),
@@ -276,7 +297,7 @@ impl Spots {
         let (to, form, rare) = (to.lane(k), form.lane(k), g.rare.lane(k));
         // Light per place times places per area.
         let radiance = g.light.lane(k).luma() * rare * count as f32;
-        Some(Answer { to, which, gain: form * count as f32 * sum / worth[k], radiance, met: form / rare })
+        Some(Answer { to, which, gain: form * count as f32 * sum / worth[k], radiance, met: form * WORTH / rare })
     }
 
     /// Share of the light from `lamp` that is left to paths which look along
@@ -290,7 +311,7 @@ impl Spots {
         }
         let (lamp, p, d) = (lamp.to_array(), p.to_lanes(), d.to_lanes());
         let sent = |l: usize| self.lamps[lamp[l] as usize].as_ref().map_or(0.0, |s| s.sent * s.rays.density(p[l], d[l]));
-        let other = Fx8::from_array(from_fn(|l| if could.has(l) { sent(l) } else { 0.0 })) / (pdf * found);
+        let other = Fx8::from_array(from_fn(|l| if could.has(l) { sent(l) } else { 0.0 })) / (pdf * found * WORTH);
         let asked = could & other.gt(Fx8::zero());
         asked.select(Fx8::one() / (other.sq() + 1.0), Fx8::one())
     }
@@ -377,11 +398,15 @@ impl Sender<'_> {
         let mut sights = vec![];
         let mut out = vec![];
         for (g, (f, part)) in faces.iter().zip(met.chunks(LANES)).enumerate() {
-            let surf = surface(m, &slots, g);
-            let eta = Crossing::new(matter, m, f.item, f.outside, [Inside::AIR; LANES]).eta;
-            let pass = into_body(&surf);
-            let solid = slots[Slot::Opacity as usize][g];
+            let mut surf = surface(m, &slots, g);
             let u = |l: usize, k: u32| unit(combine(part[l.min(part.len() - 1)].1.key, k));
+            if m.drives(Slot::Haze) {
+                surf.pick_lobe(Fx8::from_array(from_fn(|l| u(l, 8))));
+            }
+            let eta = Crossing::new(matter, m, f.item, f.outside, [Inside::AIR; LANES]).eta;
+            let (pass, back) = (into_body(&surf), V3x8::select(tells_gloss(&surf), off_face(&surf), V3x8::zero()));
+            let bare = Surface { color: V3x8::zero(), ..surf };
+            let solid = slots[Slot::Opacity as usize][g];
             let sss = slots[Slot::Sss as usize][g].to_array();
             let inside: [bool; LANES] = from_fn(|l| u(l, 5) < sss[l]);
             let (p, up) = (f.at.p, f.ng);
@@ -399,24 +424,28 @@ impl Sender<'_> {
                     continue;
                 }
                 let gets = radiance * (solid.lane(l) / density);
-                let light = gets * (pass.lane(l) * FRAC_1_PI);
-                let (color, through) = (surf.color.lane(l), surf.through.lane(l));
-                let skin = |n: V3, to: V3, gets: V3| Skin::new(surf.body(l), eta.lane(l), n, to, gets);
+                let (light, gloss) = (gets * (pass.lane(l) * FRAC_1_PI), gets * back.lane(l) * FRAC_1_PI);
+                let (color, through, n) = (surf.color.lane(l), surf.through.lane(l), f.n.lane(l));
+                let skin = |surf: &Surface, n: V3, to: V3, gets: V3| Skin::new(surf.body(l), eta.lane(l), n, to, gets);
                 let rare = density * to.dot(up) / pdf;
-                let place = if inside[l] {
+                // Seen from the side of `up`, which has this share in what comes.
+                let here = |surf: &Surface, up: V3, n: V3, share: f32, light: V3| {
+                    let across = gets / (to.dot(up).abs().max(0.02) * share);
+                    Place { p: p + up * offset(p), n: up, light, rare, skin: skin(surf, n, to, across) }
+                };
+                let places = if inside[l] {
                     let body = Body::new(color, m.sss_radius);
                     let (exit, _) = walk(&matter.world, f.item[l], MIDDLE, (p, up), &body, light, &mut Rng::new(combine(from.key, 6)));
                     // What comes out farther away is known to `Glow`.
-                    let Some(e) = exit.filter(|e| !self.r.glow.is_far(f.item[l], (e.p - p).len())) else { continue };
-                    Place { p: e.p + e.n * offset(e.p), n: e.n, light: light * e.weight, rare, skin: skin(e.n, V3::ZERO, gets * e.weight) }
+                    let exit = exit.filter(|e| !self.r.glow.is_far(f.item[l], (e.p - p).len()));
+                    let out = |e: Exit| Place { p: e.p + e.n * offset(e.p), n: e.n, light: light * e.weight, rare, skin: skin(&surf, e.n, V3::ZERO, gets * e.weight) };
+                    [exit.map(out), Some(here(&bare, up, n, 1.0, gloss))]
+                } else if u(l, 7) < through {
+                    [Some(here(&surf, -up, -n, through, light * color)), None]
                 } else {
-                    // It is seen from one side or the other, in proportion.
-                    let behind = u(l, 7) < through;
-                    let (up, n, chance) = if behind { (-up, -f.n.lane(l), through) } else { (up, f.n.lane(l), 1.0 - through) };
-                    let across = gets / (to.dot(up).abs().max(0.02) * chance);
-                    Place { p: p + up * offset(p), n: up, light: light * color, rare, skin: skin(n, to, across) }
+                    [Some(here(&surf, up, n, 1.0 - through, light * color + gloss)), None]
                 };
-                if place.light.max_comp() > 0.0 {
+                for place in places.into_iter().flatten().filter(|p| p.light.max_comp() > 0.0) {
                     sights.push(Sight::to_light(o, to, from.far, self.r.lights.goal(from.lamp), MIDDLE, from.key));
                     out.push(place);
                 }

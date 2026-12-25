@@ -88,7 +88,7 @@ struct Paths {
     pdf: Vec<f32>,
     /// Density per area with which the path met the surface at `from`, over
     /// the cosine at which it left. Infinite where `Spots` could not have led
-    /// there: behind a mirror, or if the lobe taken was not the matte one.
+    /// there: behind a mirror, or if places do not tell of the lobe taken.
     found: Vec<f32>,
     /// Radius of the ray footprint at `o` and its growth per cm.
     foot: Vec<f32>,
@@ -266,7 +266,7 @@ struct Span {
 /// glossy thing by a matte one is a rare bright accident; through a wider lobe
 /// it is found by asking the lamp. Shrinks with more samples, so the picture
 /// still converges to the exact one.
-fn soften(set: &Settings) -> f32 {
+pub(crate) fn soften(set: &Settings) -> f32 {
     if set.exact {
         0.0
     } else {
@@ -314,6 +314,12 @@ impl<'a> Tracer<'a> {
             finds: Finds::default(),
             shadows: vec![],
         }
+    }
+
+    /// Least width of the lobes that a path meets after one of this `width`,
+    /// if it was `blur` so far.
+    fn softened(&self, blur: Fx8, width: Fx8) -> Fx8 {
+        blur + blur.inv() * width * self.soften
     }
 
     /// Trace the samples in `spans` to completion.
@@ -405,5 +411,5 @@ impl<'a> Tracer<'a> {
 
 /// How many independent samples the looks at lights are worth when weighed
 /// against directions chosen by the surface.
-const WORTH: f32 = 2.0;
+pub(crate) const WORTH: f32 = 2.0;
 
