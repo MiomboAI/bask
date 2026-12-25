@@ -154,7 +154,8 @@ impl Spots {
                 let lux = looks.pdf.gt(Fx8::zero()).select(looks.radiance.luma() * share, Fx8::zero());
                 for l in 0..LANES {
                     let (sun, seed) = (looks.sun.bits() >> l & 1 == 1, sights.len() as u32);
-                    sights.push(Sight::to_light(o, looks.d.lane(l), looks.dist.lane(l), sun, MIDDLE, seed));
+                    let sight = Sight::to_light(o, looks.d.lane(l), looks.dist.lane(l), sun, MIDDLE, seed);
+                    sights.push(Sight { place: looks.at_place().has(l), ..sight });
                     lit.push((lux.lane(l), radiance.lane(l)));
                 }
             }

@@ -26,7 +26,7 @@ use em_field::Machine;
 use em_geo::{Contact, Hit};
 use em_scene::Slot;
 use std::array::from_fn;
-use std::f32::consts::PI;
+use std::f32::consts::{FRAC_2_PI, PI};
 
 /// Walks for every pixel's worth of surface.
 const WALKS: f32 = 1.0;
@@ -287,13 +287,17 @@ impl Lit {
         let (one, soft) = (Fx8::one(), Fx8::splat(edge * edge));
         self.patches.near(p, edge, |s| {
             let q = V3x8::splat(p) - s.at;
-            let side = V3x8::splat(side);
-            let off = q.dot(side);
-            let lift = (off.abs() - Fx8::splat(0.5 * edge)).max(Fx8::zero());
+            let along = s.n.dot(V3x8::splat(side));
+            // How far `p` is off the patch does not count where the surface
+            // may well pass.
+            let off = q.dot(s.n);
+            let lift = (off.abs() - along.abs() * (0.5 * edge)).max(Fx8::zero());
             let r2 = s.r2 + soft;
             let k = (one - (q.len2() - off.sq() + lift.sq()) / r2).max(Fx8::zero());
-            // Thin bodies have another side, which light leaves elsewhere.
-            let same = (s.n.dot(side) * 2.0 + 1.0).clamp(0.0, 1.0);
+            // Thin bodies have another side, which light leaves elsewhere. The
+            // way around an edge is longer than straight on: at a right angle
+            // this share is what makes up for the light that is lost there.
+            let same = ((along + 1.0) * FRAC_2_PI).min(one);
             let f = s.light * (k.sq() * same * s.r2 / r2);
             sum += V3::new(f.x.sum(), f.y.sum(), f.z.sum());
         });

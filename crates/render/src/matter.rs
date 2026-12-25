@@ -22,8 +22,8 @@ pub struct Matter {
     veils: Veils,
 }
 
-/// A straight way between a point and a light, and the share of the light
-/// that gets through.
+/// A straight way between a point and a light, or a place that shines with
+/// the light of others, and the share of the light that gets through.
 pub struct Sight {
     pub ray: Ray,
     /// Shutter time in [0, 1].
@@ -31,6 +31,8 @@ pub struct Sight {
     pub left: V3,
     /// Heading for the sun, which scenery can hide.
     pub sun: bool,
+    /// Heading for a lit place.
+    pub place: bool,
     /// Known to meet nothing solid.
     pub open: bool,
     /// Decides where smoke on the way is looked at.
@@ -42,7 +44,7 @@ pub struct Sight {
 
 impl Sight {
     pub fn new(ray: Ray, s: f32) -> Sight {
-        Sight { ray, s, left: V3::ONE, sun: false, open: false, seed: 0, turned: None }
+        Sight { ray, s, left: V3::ONE, sun: false, place: false, open: false, seed: 0, turned: None }
     }
     /// From `o` to a light in direction `d` at distance `dist`.
     pub fn to_light(o: V3, d: V3, dist: f32, sun: bool, s: f32, seed: u32) -> Sight {
@@ -104,8 +106,14 @@ impl Matter {
 
     /// Dim lines of sight by everything that stands in their way.
     pub fn dim(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
-        for s in sights.iter_mut().filter(|s| !s.is_dark()) {
-            if !s.open && self.world.blocked(s.ray, s.s) {
+        for s in sights.iter_mut().filter(|s| !s.is_dark() && !s.open) {
+            // Lamps cast no shadows, so that they do not stand in their own
+            // light. But they hide the places around them that they light up.
+            let hidden = match s.place {
+                true => self.world.meets(s.ray, s.s, |i| !self.veils.has(i)),
+                false => self.world.blocked(s.ray, s.s),
+            };
+            if hidden {
                 s.left = V3::ZERO;
             }
         }

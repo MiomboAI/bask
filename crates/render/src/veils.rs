@@ -15,7 +15,7 @@ use std::array::from_fn;
 const MOST: usize = 12;
 
 pub struct Veils {
-    /// The veils alone, and which item of the scene each of them is.
+    /// The veils alone, and which item of the scene each of them is, in order.
     world: World,
     items: Vec<u32>,
 }
@@ -24,6 +24,10 @@ impl Veils {
     pub fn new(veils: impl Iterator<Item = (u32, Placed)>) -> Veils {
         let (items, placed): (Vec<u32>, Vec<Placed>) = veils.unzip();
         Veils { world: World::new(placed), items }
+    }
+
+    pub fn has(&self, item: u32) -> bool {
+        self.items.binary_search(&item).is_ok()
     }
 
     /// Dim lines of sight through `m` by the veils they cross.

@@ -269,12 +269,18 @@ impl World {
         }
     }
 
-    /// Is anything between `tmin` and `tmax`?
+    /// Is anything that casts shadows between `tmin` and `tmax`?
     #[inline]
     pub fn blocked(&self, ray: Ray, s: f32) -> bool {
+        self.meets(ray, s, |i| !self.items[i as usize].no_shadow)
+    }
+
+    /// Is any of the items that count there?
+    #[inline]
+    pub fn meets(&self, ray: Ray, s: f32, counts: impl Fn(u32) -> bool) -> bool {
         self.top.any(&ray, |i| {
             let it = &self.items[i as usize];
-            !it.no_shadow && it.shape.blocked(&to_local(&ray, &it.inv_at(s)), s)
+            counts(i) && it.shape.blocked(&to_local(&ray, &it.inv_at(s)), s)
         })
     }
 }

@@ -9,8 +9,10 @@ use em_geo::shapes;
 use em_render::{render, Settings, ShotCache};
 use em_scene::*;
 
-const SIDE: usize = 64;
-const BLOCK: usize = 16;
+/// A body gets as many walks as it has pixels; there must be enough of them
+/// for blocks to come out right.
+const SIDE: usize = 256;
+const BLOCK: usize = 64;
 
 /// A block of wax, turned and scaled, between a lamp and the camera, in blocks
 /// of the picture.
@@ -38,7 +40,7 @@ fn wax(exact: bool, spp: u32) -> Vec<V3> {
 
 #[test]
 fn glow_agrees_with_chance() {
-    let (glow, chance) = (wax(false, 8), wax(true, 256));
+    let (glow, chance) = (wax(false, 4), wax(true, 32));
     let bright = chance.iter().fold(V3::ZERO, |m, c| m.max(*c));
     for (i, (g, c)) in glow.iter().zip(&chance).enumerate() {
         let off = ((*g - *c) / bright).map(f32::abs).max_comp();

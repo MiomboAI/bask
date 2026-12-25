@@ -170,7 +170,7 @@ impl Tracer<'_> {
         }
         self.settle(p, &mut k, &surf);
         if m.drives(Slot::Sss) {
-            let share = k.settled.select(Fx8::zero(), slot(Slot::Sss).saturate());
+            let share = slot(Slot::Sss).saturate();
             if !(lampless || scout) {
                 self.glow(p, &k, &surf, share);
             }

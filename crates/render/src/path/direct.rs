@@ -107,10 +107,11 @@ impl Tracer<'_> {
         let light = lit.exact(&kept);
         let (body, gloss) = ((body * light).to_lanes(), (gloss * light).to_lanes());
         let o = k.at + k.outward * offsets(k.at).copysign(kept.d.dot(k.outward));
-        let (o, d, dist) = (o.to_lanes(), kept.d.to_lanes(), kept.dist.to_array());
+        let (o, d, dist, place) = (o.to_lanes(), kept.d.to_lanes(), kept.dist.to_array(), kept.at_place());
         for l in (lanes & choice.sum().gt(zero)).each() {
             let i = k.idx[l] as usize;
             let sight = Sight::to_light(o[l], d[l], dist[l], kept.sun.has(l), p.s[i], combine(p.seed[i], p.index[i]));
+            let sight = Sight { place: place.has(l), ..sight };
             self.shadows.push(ShadowRay { sight, path: k.idx[l], light: k.parts(p, l, body[l], gloss[l]) });
         }
     }

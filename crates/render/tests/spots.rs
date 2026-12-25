@@ -50,7 +50,8 @@ fn spots_agree_with_chance() {
     let (spots, chance) = (corner(false, 128), corner(true, 512));
     let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
     let (s, c) = (mean(&spots), mean(&chance));
-    assert!((s / c - 1.0).abs() < 0.03, "{s} with spots, {c} by chance");
+    // If the bulb did not hide the wall behind it, there would be more.
+    assert!((s / c - 1.0).abs() < 0.02, "{s} with spots, {c} by chance");
     for (i, (s, c)) in spots.iter().zip(&chance).enumerate() {
         assert!((s - c).abs() < 0.08 * (c + mean(&chance)), "block {i}: {s} with spots, {c} by chance");
     }

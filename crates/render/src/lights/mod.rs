@@ -179,6 +179,11 @@ impl Looks {
         self.lamp.gt(Ix8::splat(-1))
     }
 
+    /// Those that go to places instead.
+    pub fn at_place(&self) -> Mx8 {
+        !self.at_lamp() & self.dist.lt(Fx8::splat(f32::INFINITY))
+    }
+
     /// At light from outside the scene, which comes along `d`.
     fn afar(d: V3x8, radiance: V3x8) -> Looks {
         Looks { d, dist: Fx8::splat(f32::INFINITY), radiance, ..Looks::none() }
