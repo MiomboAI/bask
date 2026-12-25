@@ -1,6 +1,7 @@
 //! Shadow rays: requested while shading, traced together afterwards.
 
 use super::{Paths, Tracer};
+use crate::frame::PARTS;
 use crate::media;
 use em_base::hash::{combine, Rng};
 use em_base::V3;
@@ -11,8 +12,8 @@ pub(super) struct ShadowRay {
     pub ray: Ray,
     pub s: f32,
     pub path: u32,
-    pub diffuse: V3,
-    pub glossy: V3,
+    /// Light by `Part`: a first rough surface feeds two of them at once.
+    pub light: [V3; PARTS],
 }
 
 impl Tracer<'_> {
@@ -28,8 +29,9 @@ impl Tracer<'_> {
                 let mut rng = Rng::new(combine(p.seed[i], p.index[i]));
                 tr = tr * media::volume(v, &mut self.machine, &j.ray, self.r.scene.time, &mut rng).0;
             }
-            p.diffuse[i] += j.diffuse * tr;
-            p.glossy[i] += j.glossy * tr;
+            for (sum, light) in p.light.iter_mut().zip(j.light) {
+                sum[i] += light * tr;
+            }
         }
         self.shadows = jobs;
         self.shadows.clear();

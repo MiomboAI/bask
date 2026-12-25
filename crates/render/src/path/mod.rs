@@ -14,7 +14,7 @@ pub(crate) mod surface;
 
 use crate::bodies::Inside;
 use crate::camera;
-use crate::frame::{Frame, Settings};
+use crate::frame::{Frame, Part, Settings, PARTS};
 use crate::prepare::Prepared;
 use em_base::hash::combine;
 use em_base::sampler::Sampler8;
@@ -31,14 +31,6 @@ const LANES: usize = 8;
 const GROUP: usize = CHUNK * LANES;
 const NOWHERE: u32 = u32::MAX;
 
-/// Which output buffer a path feeds, decided at its first rough surface.
-#[derive(Copy, Clone, PartialEq)]
-enum Class {
-    Undecided,
-    Diffuse,
-    Glossy,
-}
-
 struct Paths {
     o: Vec<V3>,
     d: Vec<V3>,
@@ -53,16 +45,18 @@ struct Paths {
     spread: Vec<f32>,
     /// Clear bodies the path is inside of.
     inside: Vec<Inside>,
-    class: Vec<Class>,
+    /// Which kind of light the path is collecting.
+    part: Vec<Part>,
     seed: Vec<u32>,
     index: Vec<u32>,
-    // Results.
-    diffuse: Vec<V3>,
-    glossy: Vec<V3>,
-    albedo: Vec<V3>,
+    // Results, as `Frame` describes them.
+    light: [Vec<V3>; PARTS],
+    body: Vec<V3>,
+    gloss: Vec<V3>,
     normal: Vec<V3>,
-    pos: Vec<V3>,
+    /// Distance travelled before the first rough surface.
     depth: Vec<f32>,
+    pos: Vec<V3>,
     item: Vec<u32>,
 }
 
@@ -79,24 +73,21 @@ impl Paths {
             foot: f(),
             spread: f(),
             inside: vec![Inside::AIR; n],
-            class: vec![Class::Undecided; n],
+            part: vec![Part::Air; n],
             seed: vec![0; n],
             index: vec![0; n],
-            diffuse: v(),
-            glossy: v(),
-            albedo: v(),
+            light: from_fn(|_| v()),
+            body: v(),
+            gloss: v(),
             normal: v(),
-            pos: v(),
             depth: f(),
+            pos: v(),
             item: vec![NOWHERE; n],
         }
     }
 
     fn add(&mut self, i: usize, light: V3) {
-        match self.class[i] {
-            Class::Diffuse => self.diffuse[i] += light,
-            _ => self.glossy[i] += light,
-        }
+        self.light[self.part[i] as usize][i] += light;
     }
 
     fn sampler(&self, idx: &[u32; LANES]) -> Sampler8 {
@@ -122,7 +113,7 @@ mod dim {
 /// Render the rectangle `[x, y, w, h]`.
 pub fn render_tile(r: &Prepared, set: &Settings, rect: [usize; 4]) -> Frame {
     let mut tracer = Tracer { r, set, machine: Machine::default(), shadows: vec![] };
-    let mut out = record::Record::new(rect[2], rect[3]);
+    let mut out = record::Record::new(rect[2], rect[3], set.spp);
     let mut done = 0;
     while done < set.spp {
         let spp = PASS.min(set.spp - done);

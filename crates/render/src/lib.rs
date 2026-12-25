@@ -13,7 +13,7 @@ pub mod media;
 pub mod path;
 pub mod prepare;
 
-pub use frame::{Frame, Settings};
+pub use frame::{Frame, Part, Settings, PARTS};
 pub use prepare::{Prepared, ShotCache};
 
 use em_base::par;
@@ -30,7 +30,7 @@ pub fn render(scene: &Scene, cache: &mut ShotCache, set: &Settings) -> Frame {
         let rect = [x, y, tile.min(set.w - x), tile.min(set.h - y)];
         path::render_tile(&ready, set, rect)
     });
-    let mut f = Frame::new(set.w, set.h);
+    let mut f = Frame::new(set.w, set.h, set.spp);
     for (i, t) in tiles.iter().enumerate() {
         f.blit(t, i % tx * tile, i / tx * tile);
     }

@@ -2,7 +2,8 @@
 //! the medium it is in, haze, smoke, escape to the sky, arrival at a lamp.
 
 use super::shadow::ShadowRay;
-use super::{mis, Class, Paths, Tracer, NOWHERE};
+use super::{mis, Paths, Tracer, NOWHERE};
+use crate::frame::{Part, PARTS};
 use crate::media::{self, offset};
 use em_base::hash::{combine, Rng};
 use em_base::V3;
@@ -29,6 +30,12 @@ impl Tracer<'_> {
                 let tr = ext.map(|e| (-e * len).exp());
                 if t < hit.t {
                     p.beta[i] = p.beta[i] * m.scatter * tr / w.dot(ext * tr).max(1e-20);
+                    if p.part[i] == Part::Air {
+                        // A cloudy drink or wax shows its own body.
+                        p.part[i] = Part::Body;
+                        p.body[i] = p.beta[i];
+                        p.depth[i] += t;
+                    }
                     p.o[i] = o + d * t;
                     p.d[i] = media::hg_sample(m.g, d, rng.f(), rng.f());
                     p.pdf[i] = -1.0;
@@ -60,7 +67,10 @@ impl Tracer<'_> {
             }
         }
 
-        if wave < 8 && hit.item != Hit::NONE && p.class[i] == Class::Undecided && p.pdf[i] < 0.0 && p.item[i] == NOWHERE {
+        if p.part[i] == Part::Air {
+            p.depth[i] += hit.t.min(1e7);
+        }
+        if wave < 8 && hit.item != Hit::NONE && p.part[i] == Part::Air && p.pdf[i] < 0.0 && p.item[i] == NOWHERE {
             // Still on the way from the lens: walk through off-camera objects.
             if self.r.scene.items[hit.item as usize].off_camera {
                 p.o[i] = o + d * (hit.t + offset(o + d * hit.t));
@@ -72,15 +82,13 @@ impl Tracer<'_> {
             for (light, pdf) in self.r.lights.escape(o, d) {
                 p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
             }
-            if p.item[i] == NOWHERE && p.depth[i] == 0.0 {
+            if p.item[i] == NOWHERE {
                 p.pos[i] = o + d * 1e7;
-                p.depth[i] = 1e7;
             }
             return;
         }
-        if p.item[i] == NOWHERE && p.depth[i] == 0.0 {
-            p.pos[i] = o + d * hit.t;
-            p.depth[i] = hit.t;
+        if p.item[i] == NOWHERE {
+            p.pos[i] = self.r.world.items[hit.item as usize].inv_at(p.s[i]).point(o + d * hit.t);
             p.item[i] = hit.item;
         }
         if let Some(l) = self.r.scene.items[hit.item as usize].light {
@@ -97,9 +105,10 @@ impl Tracer<'_> {
         if let Some(l) = self.r.lights.sample(s.p, rng.f(), (rng.f(), rng.f())) {
             let f = media::hg(s.g, d.dot(l.d)) / l.pdf;
             let light = p.beta[i] * s.weight * l.radiance * f;
-            let (diffuse, glossy) = if p.class[i] == Class::Diffuse { (light, V3::ZERO) } else { (V3::ZERO, light) };
+            let mut parts = [V3::ZERO; PARTS];
+            parts[p.part[i] as usize] = light;
             let ray = Ray { o: s.p, d: l.d, tmin: 0.0, tmax: l.dist * 0.9999 };
-            self.shadows.push(ShadowRay { ray, s: p.s[i], path: i as u32, diffuse, glossy });
+            self.shadows.push(ShadowRay { ray, s: p.s[i], path: i as u32, light: parts });
         }
     }
 }

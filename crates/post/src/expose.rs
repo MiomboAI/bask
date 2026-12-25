@@ -4,7 +4,7 @@
 //! scenes dim and candle light golden.
 
 use em_base::{color, V3};
-use em_render::Frame;
+use em_render::{Frame, Part};
 use em_scene::Look;
 
 /// What the camera is set to: a scale from cd/m^2 to scene-linear values in
@@ -71,16 +71,15 @@ fn patches(f: &Frame) -> Vec<Patch> {
     let mut out = Vec::with_capacity(nx * ny);
     for i in 0..nx * ny {
         let (bx, by) = (i % nx, i / nx);
-        let (mut diffuse, mut glossy, mut albedo, mut sharp) = (V3::ZERO, V3::ZERO, V3::ZERO, 0.0);
+        let (mut diffuse, mut light, mut albedo, mut sharp) = (V3::ZERO, V3::ZERO, V3::ZERO, 0.0);
         for j in 0..PATCH * PATCH {
             let p = (by * PATCH + j / PATCH) * f.w + bx * PATCH + j % PATCH;
-            diffuse += f.diffuse[p];
-            glossy += f.glossy[p];
-            albedo += f.albedo[p];
-            let depth = (f.pos[p] - eye).dot(fwd).max(1e-3);
+            diffuse += f.light[Part::Body as usize].mean(p);
+            light += f.radiance(p);
+            albedo += f.guides.body[p];
+            let depth = (f.place(p) - eye).dot(fwd).max(1e-3);
             sharp += 1.0 / (1.0 + ((1.0 - focus / depth) * blur / 0.02).powi(2));
         }
-        let light = diffuse + glossy;
         if !light.is_finite() {
             continue;
         }
@@ -171,18 +170,27 @@ mod tests {
 
     /// A wall of one albedo under one light, all of it in focus.
     fn wall(albedo: f32, white: V3) -> Frame {
-        let mut f = Frame::new(64, 36);
+        let mut f = Frame::new(64, 36, 2);
         let eye = f.camera.xf[0].o;
         let p = eye - f.camera.xf[0].z * f.camera.focus[0];
         f.pos.fill(p);
-        f.albedo.fill(V3::splat(albedo));
-        f.diffuse.fill(white * albedo);
+        for i in 0..f.pos.len() {
+            show(&mut f, i, albedo, white * albedo, V3::ZERO);
+        }
         f
+    }
+
+    /// Paint one pixel.
+    fn show(f: &mut Frame, i: usize, albedo: f32, body: V3, air: V3) {
+        f.guides.body[i] = V3::splat(albedo);
+        for (part, light) in [(Part::Body, body), (Part::Air, air)] {
+            f.light[part as usize].half.iter_mut().for_each(|h| h[i] = light);
+        }
     }
 
     fn grey(f: &Frame) -> f32 {
         let e = meter(std::slice::from_ref(f), &Look::default());
-        e.scale * (f.diffuse[0] + f.glossy[0]).luma()
+        e.scale * f.radiance(0).luma()
     }
 
     #[test]
@@ -208,13 +216,11 @@ mod tests {
         let before = grey(&f);
         for y in 0..5 {
             for x in 40..45 {
-                f.diffuse[y * 64 + x] = V3::ZERO;
-                f.albedo[y * 64 + x] = V3::ZERO;
-                f.glossy[y * 64 + x] = V3::splat(1e6);
+                show(&mut f, y * 64 + x, 0.0, V3::ZERO, V3::splat(1e6));
             }
         }
         let e = meter(std::slice::from_ref(&f), &Look::default());
-        let after = e.scale * f.diffuse[64 * 20].luma();
+        let after = e.scale * f.radiance(64 * 20).luma();
         assert!((after / before).log2().abs() < 0.2, "{before} -> {after}");
     }
 
@@ -223,7 +229,7 @@ mod tests {
         let print = |kelvin: f32| {
             let f = wall(0.5, color::blackbody(kelvin) * 100.0);
             let e = meter(std::slice::from_ref(&f), &Look::default());
-            let c = f.diffuse[0] * e.balance;
+            let c = f.radiance(0) * e.balance;
             c.x / c.z
         };
         let (candle, bulb, day) = (print(1900.0), print(2900.0), print(5600.0));

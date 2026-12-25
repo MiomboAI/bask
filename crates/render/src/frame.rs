@@ -13,85 +13,148 @@ pub struct Settings {
     pub bounces: u32,
     /// Changes every random decision; use the frame number for animation.
     pub seed: u32,
-    /// Clamp on indirect sample luminance relative to the local exposure
-    /// level; 0 disables. Trades a little energy for no fireflies.
-    pub clamp: f32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { w: 960, h: 540, spp: 16, bounces: 12, seed: 0, clamp: 0.0 }
+        Settings { w: 960, h: 540, spp: 16, bounces: 12, seed: 0 }
     }
 }
 
-/// Per-pixel results: noisy light, split so that each part can be filtered on
-/// its own terms, and the features that guide the filter.
+/// The kinds of light a picture is made of. They are kept apart because each
+/// is smooth in a different way. A path starts in `Air` and changes over when
+/// it leaves the first rough surface it meets.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Part {
+    /// Seen without a rough surface in between, also through glass and in
+    /// mirrors: lamps, sky, haze, steam.
+    Air,
+    /// Out of the diffuse body of the first rough surface.
+    Body,
+    /// Off the interface of the first rough surface: highlights, reflections.
+    Gloss,
+}
+pub const PARTS: usize = 3;
+
+/// Light of one kind.
+#[derive(Clone, Default)]
+pub struct Light {
+    /// The mean radiance, estimated twice from separate halves of the samples.
+    pub half: [Vec<V3>; 2],
+    /// What the brightest sample contributed to each half, to find outliers.
+    pub peak: [Vec<V3>; 2],
+    /// Variance of the mean of both halves, per channel.
+    pub var: Vec<V3>,
+}
+
+impl Light {
+    fn new(n: usize) -> Light {
+        let v = || vec![V3::ZERO; n];
+        Light { half: [v(), v()], peak: [v(), v()], var: v() }
+    }
+    pub fn mean(&self, i: usize) -> V3 {
+        (self.half[0][i] + self.half[1][i]) * 0.5
+    }
+}
+
+/// What the light left at the first rough surface, seen through glass and
+/// mirrors. Averaged over the samples of a pixel, so edges that are out of
+/// focus or moving come out as soft as they are in the picture.
+#[derive(Clone, Default)]
+pub struct Guides {
+    /// Albedo of the diffuse body: `Body` light divided by it is smooth.
+    pub body: Vec<V3>,
+    /// Reflectance of the interface, for `Gloss` light.
+    pub gloss: Vec<V3>,
+    /// World normal.
+    pub normal: Vec<V3>,
+    /// Log2 of the distance travelled, in cm.
+    pub depth: Vec<f32>,
+    /// Variance of the four means above, summed over channels.
+    pub var: [Vec<f32>; 4],
+}
+
+impl Guides {
+    fn new(n: usize) -> Guides {
+        let v = || vec![V3::ZERO; n];
+        let f = || vec![0.0; n];
+        Guides { body: v(), gloss: v(), normal: v(), depth: f(), var: [f(), f(), f(), f()] }
+    }
+}
+
+/// One rendered picture before filtering.
 #[derive(Clone, Default)]
 pub struct Frame {
     pub w: usize,
     pub h: usize,
-    /// Light leaving the first rough surface by its diffuse body.
-    pub diffuse: Vec<V3>,
-    /// Everything else: highlights, reflections, refractions, emitters, sky.
-    pub glossy: Vec<V3>,
-    /// Variance of the pixel mean of each part's luminance.
-    pub var_diffuse: Vec<f32>,
-    pub var_glossy: Vec<f32>,
-    /// Body albedo at the first rough surface; `diffuse / albedo` is smooth.
-    pub albedo: Vec<V3>,
-    /// World normal at the first rough surface.
-    pub normal: Vec<V3>,
-    /// World position of the first surface hit; far away for sky.
-    pub pos: Vec<V3>,
-    /// Distance along the ray to the first hit.
-    pub depth: Vec<f32>,
-    /// Index into `items` of the first hit, or `u32::MAX`.
+    pub spp: u32,
+    /// Indexed by `Part`.
+    pub light: [Light; PARTS],
+    pub guides: Guides,
+    /// First surface hit: index into `items` and position in the item's own
+    /// space. For the sky `u32::MAX` and a far point in the world.
     pub item: Vec<u32>,
-    /// Identity and mid-shutter transform of every item, for reprojection.
+    pub pos: Vec<V3>,
+    /// Identity and mid-shutter transform of every item, for motion.
     pub items: Vec<(u64, Xf)>,
     pub camera: Camera,
 }
 
 impl Frame {
-    pub fn new(w: usize, h: usize) -> Frame {
+    pub fn new(w: usize, h: usize, spp: u32) -> Frame {
         let n = w * h;
         Frame {
             w,
             h,
-            diffuse: vec![V3::ZERO; n],
-            glossy: vec![V3::ZERO; n],
-            var_diffuse: vec![0.0; n],
-            var_glossy: vec![0.0; n],
-            albedo: vec![V3::ZERO; n],
-            normal: vec![V3::ZERO; n],
-            pos: vec![V3::ZERO; n],
-            depth: vec![0.0; n],
+            spp,
+            light: std::array::from_fn(|_| Light::new(n)),
+            guides: Guides::new(n),
             item: vec![u32::MAX; n],
+            pos: vec![V3::ZERO; n],
             items: vec![],
             camera: Camera::default(),
         }
     }
 
-    /// Radiance as rendered, before any filtering.
-    pub fn beauty(&self) -> Vec<V3> {
-        self.diffuse.iter().zip(&self.glossy).map(|(&d, &g)| d + g).collect()
+    /// Radiance of a pixel as rendered, before any filtering.
+    pub fn radiance(&self, i: usize) -> V3 {
+        self.light.iter().fold(V3::ZERO, |s, l| s + l.mean(i))
     }
 
+    pub fn beauty(&self) -> Vec<V3> {
+        (0..self.w * self.h).map(|i| self.radiance(i)).collect()
+    }
+
+    /// World position at mid-shutter of what a pixel shows first.
+    pub fn place(&self, i: usize) -> V3 {
+        self.items.get(self.item[i] as usize).map_or(self.pos[i], |(_, xf)| xf.point(self.pos[i]))
+    }
+
+    /// Paste a tile with its corner at `(x, y)`.
     pub(crate) fn blit(&mut self, t: &Frame, x: usize, y: usize) {
-        fn copy<T: Copy>(dst: &mut [T], src: &[T], dw: usize, sw: usize, x: usize, y: usize) {
+        fn copy<T: Copy>(dst: &mut [T], src: &[T], dw: usize, sw: usize, at: usize) {
             for (j, row) in src.chunks_exact(sw).enumerate() {
-                dst[(y + j) * dw + x..][..sw].copy_from_slice(row);
+                dst[j * dw + at..][..sw].copy_from_slice(row);
             }
         }
-        let (dw, sw) = (self.w, t.w);
-        copy(&mut self.diffuse, &t.diffuse, dw, sw, x, y);
-        copy(&mut self.glossy, &t.glossy, dw, sw, x, y);
-        copy(&mut self.var_diffuse, &t.var_diffuse, dw, sw, x, y);
-        copy(&mut self.var_glossy, &t.var_glossy, dw, sw, x, y);
-        copy(&mut self.albedo, &t.albedo, dw, sw, x, y);
-        copy(&mut self.normal, &t.normal, dw, sw, x, y);
-        copy(&mut self.pos, &t.pos, dw, sw, x, y);
-        copy(&mut self.depth, &t.depth, dw, sw, x, y);
-        copy(&mut self.item, &t.item, dw, sw, x, y);
+        let (dw, sw, at) = (self.w, t.w, y * self.w + x);
+        for (d, s) in self.light.iter_mut().zip(&t.light) {
+            for k in 0..2 {
+                copy(&mut d.half[k], &s.half[k], dw, sw, at);
+                copy(&mut d.peak[k], &s.peak[k], dw, sw, at);
+            }
+            copy(&mut d.var, &s.var, dw, sw, at);
+        }
+        let (d, s) = (&mut self.guides, &t.guides);
+        copy(&mut d.body, &s.body, dw, sw, at);
+        copy(&mut d.gloss, &s.gloss, dw, sw, at);
+        copy(&mut d.normal, &s.normal, dw, sw, at);
+        copy(&mut d.depth, &s.depth, dw, sw, at);
+        for (d, s) in d.var.iter_mut().zip(&s.var) {
+            copy(d, s, dw, sw, at);
+        }
+        copy(&mut self.item, &t.item, dw, sw, at);
+        copy(&mut self.pos, &t.pos, dw, sw, at);
     }
 }

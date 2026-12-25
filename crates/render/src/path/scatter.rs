@@ -3,7 +3,8 @@
 
 use super::shadow::ShadowRay;
 use super::surface::{Lane, Slots};
-use super::{dim, Class, Paths, Tracer, CAMERA_DIMS, LANES, WAVE_DIMS};
+use super::{dim, Paths, Tracer, CAMERA_DIMS, LANES, WAVE_DIMS};
+use crate::frame::{Part, PARTS};
 use crate::lights::LightSample;
 use crate::media::{self, offset};
 use em_base::hash::{combine, Rng};
@@ -113,21 +114,20 @@ impl Tracer<'_> {
             at: V3x8::from_lanes(|l| lane(l).pw),
             outward: V3x8::from_lanes(|l| lane(l).ng),
             sub: Mx8::splat(false),
-            first: from_fn(|l| l < lanes.len() && p.class[idx[l] as usize] == Class::Undecided),
+            first: from_fn(|l| l < lanes.len() && p.part[idx[l] as usize] == Part::Air),
         };
-        let body = k.bsdf.body();
+        // First rough surface: record what the denoiser should respect.
+        if k.first.contains(&true) {
+            let (body, gloss) = k.bsdf.albedo();
+            let (body, gloss) = ((k.beta * body).to_lanes(), (k.beta * gloss).to_lanes());
+            let shown = k.bsdf.normal().to_lanes();
+            for l in k.each(k.active & !k.bsdf.is_pure_mirror()).filter(|&l| k.first[l]) {
+                let i = idx[l] as usize;
+                (p.body[i], p.gloss[i], p.normal[i]) = (body[l], gloss[l], shown[l]);
+            }
+        }
         if m.drives(Slot::Sss) {
             self.through_body(p, &mut k, &surf, n, slot(Slot::Sss).saturate());
-        }
-
-        // First rough surface: record what the denoiser should respect.
-        let feature = (k.beta * V3x8::select(k.sub, surf.color, body)).to_lanes();
-        let shown = k.bsdf.normal().to_lanes();
-        for l in k.each(k.active & !k.bsdf.is_pure_mirror()) {
-            if k.first[l] {
-                p.albedo[idx[l] as usize] = feature[l];
-                p.normal[idx[l] as usize] = shown[l];
-            }
         }
 
         self.direct(p, &k);
@@ -178,35 +178,37 @@ impl Tracer<'_> {
         let (lu, lv) = k.q.get2(k.base + dim::LIGHT_POS);
         let (lu, lv) = (lu.to_array(), lv.to_array());
         let pos = k.at.to_lanes();
-        let mut light = from_fn::<Option<LightSample>, LANES, _>(|_| None);
+        let mut found = from_fn::<Option<LightSample>, LANES, _>(|_| None);
         for l in k.each(k.active & !k.bsdf.is_pure_mirror()) {
-            light[l] = self.r.lights.sample(pos[l], pick[l], (lu[l], lv[l]));
+            found[l] = self.r.lights.sample(pos[l], pick[l], (lu[l], lv[l]));
         }
-        if light.iter().all(|l| l.is_none()) {
+        if found.iter().all(|l| l.is_none()) {
             return;
         }
-        let dir = V3x8::from_lanes(|l| light[l].as_ref().map_or(V3::Y, |s| s.d));
+        let dir = V3x8::from_lanes(|l| found[l].as_ref().map_or(V3::Y, |s| s.d));
         let e = k.bsdf.eval(dir);
-        let pdf = Fx8::from_array(from_fn(|l| light[l].as_ref().map_or(0.0, |s| s.pdf)));
+        let pdf = Fx8::from_array(from_fn(|l| found[l].as_ref().map_or(0.0, |s| s.pdf)));
         let weight = pdf / (pdf.sq() + e.pdf.sq()).max(Fx8::splat(1e-30));
-        let rad = V3x8::from_lanes(|l| light[l].as_ref().map_or(V3::ZERO, |s| s.radiance)) * weight;
+        let rad = V3x8::from_lanes(|l| found[l].as_ref().map_or(V3::ZERO, |s| s.radiance)) * weight;
         let (fd, fg) = ((k.beta * e.diffuse * rad).to_lanes(), (k.beta * e.glossy * rad).to_lanes());
         let side = dir.dot(k.outward).to_array();
         let nn = k.outward.to_lanes();
         for l in 0..k.lanes.len() {
-            let Some(s) = &light[l] else { continue };
+            let Some(s) = &found[l] else { continue };
             if (fd[l] + fg[l]).max_comp() <= 0.0 {
                 continue;
             }
             let i = k.idx[l] as usize;
-            let (diffuse, glossy) = match p.class[i] {
-                Class::Undecided => (fd[l], fg[l]),
-                Class::Diffuse => (fd[l] + fg[l], V3::ZERO),
-                Class::Glossy => (V3::ZERO, fd[l] + fg[l]),
-            };
+            let mut light = [V3::ZERO; PARTS];
+            if k.first[l] {
+                light[Part::Body as usize] = fd[l];
+                light[Part::Gloss as usize] = fg[l];
+            } else {
+                light[p.part[i] as usize] = fd[l] + fg[l];
+            }
             let o = pos[l] + nn[l] * offset(pos[l]).copysign(side[l]);
             let ray = Ray { o, d: s.d, tmin: 0.0, tmax: s.dist * 0.9999 };
-            self.shadows.push(ShadowRay { ray, s: p.s[i], path: k.idx[l], diffuse, glossy });
+            self.shadows.push(ShadowRay { ray, s: p.s[i], path: k.idx[l], light });
         }
     }
 
@@ -245,7 +247,7 @@ impl Tracer<'_> {
                 p.spread[i] = p.spread[i].max(if bit(s.diffuse) { 0.15 } else { 0.03 });
             }
             if k.first[l] && !bit(pure) {
-                p.class[i] = if bit(s.diffuse) { Class::Diffuse } else { Class::Glossy };
+                p.part[i] = if bit(s.diffuse) { Part::Body } else { Part::Gloss };
             }
             next.push(k.idx[l]);
         }

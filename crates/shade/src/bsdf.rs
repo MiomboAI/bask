@@ -134,6 +134,8 @@ pub struct Bsdf {
     thin: Mx8,
     coat: Fx8,
     sheen: V3x8,
+    /// Share of even light returned by body and sheen, and by the interfaces.
+    albedo: (V3x8, V3x8),
     /// Lobe selection probabilities: coat, interface, body.
     p_coat: Fx8,
     p_face: Fx8,
@@ -186,6 +188,8 @@ impl Bsdf {
         // Solids are tinted by what fills them; a sheet carries its own tint.
         let tint = V3x8::select(s.thin, s.color, V3x8::one());
         let clear = tint * (s.clear * (Fx8::one() - s.metal));
+        let bare = face + (V3x8::one() - face) * clear;
+        let albedo = (body + sheen * (mu.inv().sq() * mu.inv()), bare * under + V3x8::gray(coat_alb));
 
         let w_coat = coat_alb;
         let see = clear.luma().max(face.luma());
@@ -214,6 +218,7 @@ impl Bsdf {
             thin: s.thin,
             coat: s.coat,
             sheen,
+            albedo,
             p_coat: w_coat / sum,
             p_face: w_face / sum,
             p_body: w_body / sum,
@@ -223,6 +228,12 @@ impl Bsdf {
     /// Diffuse albedo of the body as seen from outside.
     pub fn body(&self) -> V3x8 {
         self.body
+    }
+
+    /// Brightness under even light, split like `Eval`. Light divided by it is
+    /// free of the surface's own pattern.
+    pub fn albedo(&self) -> (V3x8, V3x8) {
+        self.albedo
     }
 
     /// A white matte surface: where subsurface light leaves the body.
@@ -250,6 +261,7 @@ impl Bsdf {
             thin: Mx8::splat(false),
             coat: zero,
             sheen: V3x8::zero(),
+            albedo: (V3x8::one(), V3x8::zero()),
             p_coat: zero,
             p_face: zero,
             p_body: one,
@@ -281,6 +293,7 @@ impl Bsdf {
             thin: (m & a.thin) | (!m & b.thin),
             coat: f(a.coat, b.coat),
             sheen: v(a.sheen, b.sheen),
+            albedo: (v(a.albedo.0, b.albedo.0), v(a.albedo.1, b.albedo.1)),
             p_coat: f(a.p_coat, b.p_coat),
             p_face: f(a.p_face, b.p_face),
             p_body: f(a.p_body, b.p_body),
