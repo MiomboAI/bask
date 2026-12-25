@@ -156,11 +156,14 @@ impl Vantage {
             near.append(&far, 0);
             return Surroundings { near, env, haze };
         }
-        self.lend_lamps(&mut far, &mut near);
-        // The film's own lights stand near and yet light the whole place.
-        let mut unseen = lamps.clone();
+        // What stays real is not in the picture, and yet it shades and lights
+        // the rest: without the roof, a far wall would stand in the sun. The
+        // same goes for the lights of the film itself.
+        let mut unseen = Group { pieces: near.pieces.clone(), lights: near.lights.clone(), ..Group::default() };
+        unseen.append(lamps, 0x6c61_6d70);
         unseen.pieces.iter_mut().for_each(|p| p.off_camera = true);
-        far.append(&unseen, 0x6c61_6d70);
+        self.lend_lamps(&mut far, &mut near);
+        far.append(&unseen, 0x6e65_6172);
         let scene = far.into_scene(Scene { env, ..Scene::default() });
         let env = Env::Backdrop(Arc::new(Backdrop { scene, center: self.center, width: DETAIL }));
         Surroundings { near, env, haze }
@@ -285,6 +288,18 @@ mod tests {
         // Within the room nothing is changed.
         let eye = shot("35mm on box medium level").camera.xf[0].o;
         assert!(eye.z < 200.0 || eye.z > 202.0, "{eye:?}");
+    }
+
+    /// A wall that is baked while the roof above it is real must not be baked
+    /// in the sun.
+    #[test]
+    fn what_stays_real_still_shades_the_rest() {
+        let s = first("set hall\n  sun 45 45\n  box 600,4,600 at 0,-4,0\n  box 600,4,600 at 0,260,0\n  box 600,260,4 at 0,0,-302\n  box 600,260,4 at 0,0,302\n  box 4,260,600 at 302,0,0\n  box 4,260,600 at -302,0,0\nhall\nmug\nshot 1s 24mm f8 at 200,150,200 on mug");
+        let Env::Backdrop(b) = &s.env else { panic!("nothing is baked") };
+        let (unseen, seen): (Vec<_>, Vec<_>) = b.scene.items.iter().partition(|i| i.off_camera);
+        let real = s.items.iter().filter(|i| i.shape.bounds().size().max_comp() > 200.0).count();
+        assert!(!seen.is_empty() && real > 0, "{} baked, {real} real", seen.len());
+        assert_eq!(unseen.iter().filter(|i| i.shape.bounds().size().max_comp() > 200.0).count(), real);
     }
 
     #[test]
