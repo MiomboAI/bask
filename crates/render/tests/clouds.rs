@@ -1,9 +1,13 @@
 //! A ball of fog in the sun is as bright as light that is followed through all
-//! of its scatterings makes it.
+//! of its scatterings makes it, and a ball of fire is a lamp.
 
+mod common;
+
+use common::{item, material};
 use em_base::hash::Rng;
 use em_base::{v3, Aabb, Xf, V3};
 use em_field::Lattice;
+use em_geo::shapes;
 use em_render::media::{hg, hg_sample};
 use em_render::{render, Settings, ShotCache};
 use em_scene::*;
@@ -37,20 +41,28 @@ fn followed(depth: f32, g: f32, sun: V3) -> f32 {
     sum / N as f32
 }
 
+/// A ball around the origin whose density is 1 up to its edge.
+fn ball(radius: f32) -> (Aabb, Density) {
+    const POINTS: usize = 41;
+    // Its edge falls between the points of the net, which reaches beyond it.
+    let r = 1.05 * radius;
+    let h = 2.0 * r / (POINTS - 1) as f32;
+    let at = |i: usize| i as f32 * h - r;
+    let from = |i: usize| v3(at(i % POINTS), at(i / POINTS % POINTS), at(i / POINTS / POINTS)).len();
+    let v = (0..POINTS.pow(3)).map(|i| ((radius - from(i)) / h + 0.5).clamp(0.0, 1.0)).collect();
+    let net = Lattice::new(V3::splat(-r), h, [POINTS; 3], v);
+    (Aabb { lo: V3::splat(-r), hi: V3::splat(r) }, Density::Lattice(Arc::new(net)))
+}
+
 /// The same as the renderer sees it.
 fn rendered(depth: f32, g: f32, sun: V3) -> f32 {
     const SIDE: usize = 48;
     const ANGLE: f32 = 0.005;
-    const POINTS: usize = 41;
-    let h = 2.0 * RADIUS / (POINTS - 1) as f32;
-    let at = |i: usize| i as f32 * h - RADIUS;
-    let inside = |i: usize| v3(at(i % POINTS), at(i / POINTS % POINTS), at(i / POINTS / POINTS)).len();
-    // The edge falls between the points of the net.
-    let fog = (0..POINTS.pow(3)).map(|i| ((RADIUS - inside(i)) / h + 0.5).clamp(0.0, 1.0)).collect();
+    let (bounds, density) = ball(RADIUS);
     let volume = Volume {
         inv: Xf::ID,
-        bounds: Aabb { lo: V3::splat(-RADIUS), hi: V3::splat(RADIUS) },
-        density: Density::Lattice(Arc::new(Lattice::new(V3::splat(-RADIUS), h, [POINTS; 3], fog))),
+        bounds,
+        density,
         scatter: V3::splat(depth / RADIUS),
         absorb: V3::ZERO,
         g,
@@ -80,5 +92,45 @@ fn fog_is_as_bright_as_light_followed_all_the_way() {
         let sun = v3(s, 0.0, -c);
         let (is, should) = (rendered(depth, g, sun), followed(depth, g, sun));
         assert!((is / should - 1.0).abs() < 0.2, "{depth} deep, {g} forward, {degrees} degrees: {is}, followed {should}");
+    }
+}
+
+/// Mean light on a floor beside a ball of `glow` cd/m^2, either of fire or of
+/// frosted glass, and how much a pixel differs from its neighbour.
+fn beside(fire: bool, floor: &[(Slot, f32)], exact: bool) -> (f32, f32) {
+    const R: f32 = 2.0;
+    const DEEP: f32 = 6.0;
+    let (c, glow) = (v3(0.0, 25.0, -14.0), V3::splat(500.0));
+    let mut scene = Scene { items: vec![item(shapes::plane(300.0, 300.0), material(floor, |_| {}), 1)], ..Scene::default() };
+    if fire {
+        let (bounds, density) = ball(R);
+        let absorb = V3::splat(DEEP);
+        scene.volumes.push(Volume { inv: Xf::translate(-c), bounds, density, scatter: V3::ZERO, absorb, g: 0.0, emit: glow * DEEP });
+    } else {
+        let mut bulb = shapes::sphere(R, 48);
+        bulb.transform(&Xf::translate(c));
+        scene.items.push(Item { light: Some(0), no_shadow: true, ..item(bulb, Arc::new(Material::default()), 2) });
+        scene.lights.push(Light::new(LightShape::Sphere { c, r: R }, glow));
+    }
+    let eye = Xf::look_at(v3(0.0, 30.0, 40.0), V3::ZERO, V3::Y);
+    scene.camera = Camera { xf: [eye; 2], fstop: 64.0, focus: [50.0; 2], ..Camera::default() };
+    let set = Settings { w: 32, h: 32, spp: 64, bounces: 3, exact, ..Settings::default() };
+    let px: Vec<f32> = render(&scene, &mut ShotCache::default(), &set).beauty().iter().map(|p| p.x).collect();
+    let mean = px.iter().sum::<f32>() / px.len() as f32;
+    let rough = px.windows(2).map(|w| (w[0] - w[1]).abs()).sum::<f32>() / px.len() as f32;
+    (mean, rough / mean)
+}
+
+#[test]
+fn fire_lights_a_floor_like_a_lamp() {
+    let grey = |v: f32| [(Slot::ColorR, v), (Slot::ColorG, v), (Slot::ColorB, v)];
+    let matte = [&grey(0.3)[..], &[(Slot::Spec, 0.0)]].concat();
+    let metal = |rough: f32| [&grey(0.8)[..], &[(Slot::Metal, 1.0), (Slot::Rough, rough)]].concat();
+    for (name, floor) in [("matte", matte), ("brushed", metal(0.4)), ("polished", metal(0.05))] {
+        for exact in [false, true] {
+            let ((fire, grain), (lamp, usual)) = (beside(true, &floor, exact), beside(false, &floor, exact));
+            assert!((fire / lamp - 1.0).abs() < 0.06, "{name}: {fire} by fire, {lamp} by lamp");
+            assert!(grain < 1.3 * usual + 0.02, "{name}: grain {grain}, by lamp {usual}");
+        }
     }
 }

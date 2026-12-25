@@ -174,6 +174,9 @@ impl Vantage {
         // same goes for the lights of the film itself.
         let mut unseen = Group { pieces: near.pieces.clone(), lights: near.lights.clone(), ..Group::default() };
         unseen.append(lamps, 0x6c61_6d70);
+        // Of flames only the light stays.
+        unseen.lights = unseen.shining();
+        unseen.volumes.clear();
         unseen.pieces.iter_mut().for_each(|p| p.off_camera = true);
         self.lend_lamps(&mut far, &mut near);
         far.append(&unseen, 0x6e65_6172);

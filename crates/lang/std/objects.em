@@ -85,8 +85,7 @@ mat candlewax h=10 r=3.6 kind=0 color=rgb(.86,.80,.66)
 def flame h=2.8 draught=1 :
   s = 1+.05*draught*wobble(2.6)
   lean = .16*draught*wobble(.7)
-  vapor h*.6,h*1.2,h*.5 smooth(1,.55,len(p.x-lean*p.y*p.y/h,p.z)/(h*.17*sqrt(max(p.y/h/s*4*(1-p.y/h/s)*(1.15-.55*p.y/h/s),.0001))))*(.25+.75*smooth(.1,.5,p.y/h))*step(p.y,h*s) thick 8 dark 1 nits 16000 kelvin 1950
-  bulb h*.09 lumens 13*(1+.10*draught*wobble(3.4)) kelvin 1900 at 0,h*.4,0
+  vapor h*.6,h*1.2,h*.5 smooth(1,.55,len(p.x-lean*p.y*p.y/h,p.z)/(h*.17*sqrt(max(p.y/h/s*4*(1-p.y/h/s)*(1.15-.55*p.y/h/s),.0001))))*(.25+.75*smooth(.1,.5,p.y/h))*step(p.y,h*s) thick 8 dark 1 nits 9000*(1+.1*draught*wobble(3.4)) kelvin 1950
 
 def candle h=8..12 r=3.2..3.7 lit=1 : candlewax
   k = rnd()*50

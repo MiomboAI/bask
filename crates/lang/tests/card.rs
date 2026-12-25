@@ -27,7 +27,7 @@ fn what_it_mentions_in_passing_works_too() {
         "tumbler with water 70%", "box 9,3,4 round .5", "cyl 3 5 top 2 hole 1", "disc 4 hole 1", "sheet 20,20",
         "extrude 0,0 4,0 4,3 height 2", "tube 0,0,0 3,4,0,.5 5,5,5 radius .2 flat 1", "band 0,0 3,2 6,0 width 4 thick .2",
         "tube cos(u*50),u*9,sin(u*50) radius .2", "height 20,20 noise(p)", "solid 9,9,9 len(p)-4 cut p.x-1 inner oak",
-        "box 9 warp (p.x,p.y+.1*p.x,p.z)", "bulb 3 lumens 400 kelvin 2700", "panel 5,5 nits 4000", "vapor 5,9,5 noise(p+t)",
+        "box 9 warp (p.x,p.y+.1*p.x,p.z)", "bulb 3 lumens 400 kelvin 2700", "panel 5,5 nits 4000", "vapor 5,9,5 noise(p+t)", "vapor 5,9,5 noise(p+t) nits 9000",
         "ball 3 at 0,ease(1,3)*4,0", "ball key(0,1, 1,2, 2,1)", "ball 2 at osc(1),0", "ball 2..5", "ball 4 scale .9..1.1,1,.9..1.1",
     ];
     let around = [

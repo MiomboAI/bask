@@ -1,5 +1,9 @@
 //! Smoke, steam, vapour and flame, ready to be looked through.
 //!
+//! What glows is a lamp as well. Paths come upon a flame by accident only, so
+//! rough surfaces ask a ball in its place that sheds the same light; the lens
+//! and narrow reflections see the flame as it is.
+//!
 //! How dense a cloud is at a place may take a long expression to say, and rays
 //! ask everywhere, again and again. So it is worked out once per frame on a
 //! net about as fine as the picture. A ray then reads the net at a few places
@@ -9,10 +13,10 @@ use crate::frame::Settings;
 use crate::matter::Sight;
 use crate::media::{hg, hg_later, Scatter, Within};
 use crate::view::View;
-use em_base::{hash, par, Aabb, Fx8, V3x8, Xf, LANES, V3};
-use em_field::{Input, Lattice, Program};
+use em_base::{hash, Aabb, Fx8, V3x8, Xf, LANES, V3};
+use em_field::Lattice;
 use em_geo::Ray;
-use em_scene::{Density, Volume};
+use em_scene::{Light, Volume};
 use std::array::from_fn;
 use std::sync::Arc;
 
@@ -35,60 +39,70 @@ struct Cloud {
     ext: V3,
     emit: V3,
     g: f32,
+    /// Place of its lamp among the lights, if it glows.
+    lamp: Option<u32>,
 }
 
 /// All clouds of a scene.
-#[derive(Default)]
-pub struct Clouds(Vec<Cloud>);
+pub struct Clouds {
+    all: Vec<Cloud>,
+    /// Lamps that shed the light of those that glow.
+    pub lamps: Vec<Light>,
+}
 
 /// What a ray meets in a cloud.
 pub struct Passage {
     /// Share of the light behind that gets through.
     pub trans: V3,
-    /// Light of its own.
+    /// Light of its own, and which lamp sheds the same.
     pub emit: V3,
+    pub lamp: Option<u32>,
     /// A point that scatters light towards where the ray came from, chosen in
     /// proportion to how much of it.
     pub mote: Option<Scatter>,
 }
 
 impl Clouds {
-    pub fn new(volumes: &[Volume], time: f32, view: &View, set: &Settings) -> Clouds {
+    /// Lamps of clouds are numbered from `first`.
+    pub fn new(volumes: &[Volume], first: usize, time: f32, view: &View, set: &Settings) -> Clouds {
         let points = ((set.w * set.h) as f32 * set.spp as f32 * EACH).clamp(POINTS[0], POINTS[1]);
-        let net = |v: &Volume| match &v.density {
-            Density::Lattice(l) => l.clone(),
-            Density::Field(f) => {
-                let nearest = v.inv.point(view.eye()).max(v.bounds.lo).min(v.bounds.hi);
-                let pixel = view.pixel(v.inv.inverse().point(nearest)) * v.inv.mean_scale();
-                let size = v.bounds.size();
-                Arc::new(worked_out(f, &v.bounds, pixel.max((size.x * size.y * size.z / points).cbrt()), time))
+        let mut lamps = vec![];
+        let cloud = |v: &Volume| {
+            let nearest = v.inv.point(view.eye()).max(v.bounds.lo).min(v.bounds.hi);
+            let pixel = view.pixel(v.inv.inverse().point(nearest)) * v.inv.mean_scale();
+            let size = v.bounds.size();
+            let lamp = v.glow(time).map(|l| {
+                lamps.push(l);
+                (first + lamps.len() - 1) as u32
+            });
+            Cloud {
+                inv: v.inv,
+                bounds: v.bounds,
+                net: v.density.on_net(&v.bounds, pixel.max((size.x * size.y * size.z / points).cbrt()), time),
+                scatter: v.scatter,
+                ext: v.scatter + v.absorb,
+                emit: v.emit,
+                g: v.g,
+                lamp,
             }
         };
-        let cloud = |v: &Volume| Cloud {
-            inv: v.inv,
-            bounds: v.bounds,
-            net: net(v),
-            scatter: v.scatter,
-            ext: v.scatter + v.absorb,
-            emit: v.emit,
-            g: v.g,
-        };
-        Clouds(volumes.iter().map(cloud).collect())
+        Clouds { all: volumes.iter().map(cloud).collect(), lamps }
     }
 
     /// Follow a ray through each cloud. `seen` rays come from the lens; the
     /// numbers `u` place the steps and pick the mote.
     pub fn cross(&self, ray: &Ray, seen: bool, u: [f32; 2], mut met: impl FnMut(Passage)) {
-        for (k, c) in (0..).zip(&self.0) {
+        for (k, c) in (0..).zip(&self.all) {
             let passage = if seen { c.cross::<SEEN>(ray, k, u) } else { c.cross::<1>(ray, k, u) };
             passage.into_iter().for_each(&mut met);
         }
     }
 
     /// Dim a line of sight by the clouds on the way. The one that it starts in
-    /// also sends light round about.
+    /// also sends light round about; one that glows is no obstacle to its own
+    /// lamp, which stands for how it looks from outside.
     pub fn dim(&self, s: &mut Sight) {
-        for (k, c) in (0..).zip(&self.0) {
+        for (k, c) in (0..).zip(&self.all).filter(|(_, c)| !c.holds_end(&s.ray)) {
             let depth = c.march::<1>(&s.ray, hash::unit(s.seed)).map_or(0.0, |(_, rho)| rho[0].sum());
             let straight = c.ext.map(|e| (-e * depth).exp());
             s.left = s.left * match s.turned {
@@ -100,6 +114,11 @@ impl Clouds {
 }
 
 impl Cloud {
+    /// Does a line of sight end at the lamp of this cloud?
+    fn holds_end(&self, ray: &Ray) -> bool {
+        self.lamp.is_some() && ray.tmax.is_finite() && self.bounds.holds(self.inv.point(ray.o + ray.d * ray.tmax))
+    }
+
     /// Distances of places along a ray, by eights, and how much of the cloud
     /// it passes around each: density times length.
     #[inline(always)]
@@ -134,7 +153,10 @@ impl Cloud {
     fn cross<const N: usize>(&self, ray: &Ray, cloud: u32, u: [f32; 2]) -> Option<Passage> {
         let (t, rho) = self.march::<N>(ray, u[0])?;
         let ext = V3x8::splat(self.ext);
-        let albedo = V3x8::splat(self.scatter / self.ext.max(V3::splat(1e-12)));
+        // Of what a stretch keeps from behind, the share it scatters; and what
+        // it sends out itself in its place.
+        let held = self.ext.max(V3::splat(1e-12));
+        let (albedo, own) = (V3x8::splat(self.scatter / held), self.emit / held);
         let (mut depth, mut emit, mut sum) = (0.0, V3::ZERO, 0.0);
         let mut gains = [V3x8::zero(); N];
         let mut upto = [[0.0; LANES]; N];
@@ -145,14 +167,14 @@ impl Cloud {
                 depth - each[l]
             }));
             let (reach, stay) = ((ext * -before).exp(), (ext * -rho[i]).exp());
-            gains[i] = reach * (V3x8::one() - stay) * albedo;
+            let kept = reach * (V3x8::one() - stay);
+            gains[i] = kept * albedo;
             let gain = gains[i].luma().to_array();
             upto[i] = from_fn(|l| {
                 sum += gain[l];
                 sum
             });
-            let shine = reach * (V3x8::one() + stay) * (rho[i] * 0.5);
-            emit += self.emit * V3::new(shine.x.sum(), shine.y.sum(), shine.z.sum());
+            emit += own * V3::new(kept.x.sum(), kept.y.sum(), kept.z.sum());
         }
         // Those that scatter more have more numbers to themselves.
         let at = upto.as_flattened().iter().position(|s| *s > u[1] * sum);
@@ -162,23 +184,6 @@ impl Cloud {
             let within = Some(Within { cloud, across: depth });
             Scatter { p, weight: gain / gain.luma() * sum, g: self.g, within }
         });
-        Some(Passage { trans: self.ext.map(|e| (-e * depth).exp()), emit, mote })
+        Some(Passage { trans: self.ext.map(|e| (-e * depth).exp()), emit, lamp: self.lamp, mote })
     }
-}
-
-/// The values of a density within `b`, at points `h` apart.
-fn worked_out(f: &Program, b: &Aabb, h: f32, time: f32) -> Lattice {
-    let n = (b.size() / h).map(|s| s.ceil().max(1.0) + 1.0);
-    let n = [n.x as usize, n.y as usize, n.z as usize];
-    let layer = |z: usize| {
-        let at = |i: Input, k: usize| match i {
-            Input::X | Input::Wx => b.lo.x + (k % n[0]) as f32 * h,
-            Input::Y | Input::Wy => b.lo.y + (k / n[0]) as f32 * h,
-            Input::Z | Input::Wz => b.lo.z + z as f32 * h,
-            Input::Time => time,
-            _ => 0.0,
-        };
-        f.eval(n[0] * n[1], at).swap_remove(0).into_iter().map(|v| v.max(0.0)).collect::<Vec<_>>()
-    };
-    Lattice::new(b.lo, h, n, par::map(n[2], layer).concat())
 }

@@ -49,6 +49,11 @@ impl Lattice {
         self.lo + V3::new((self.n[0] - 1) as f32, (self.n[1] - 1) as f32, (self.n[2] - 1) as f32) * self.h
     }
 
+    /// The value of a point of the net.
+    pub fn at(&self, [x, y, z]: [usize; 3]) -> f32 {
+        self.v[x + self.n[0] * (y + self.n[1] * z)]
+    }
+
     /// Values at 8 places, linear between points.
     #[inline(always)]
     pub fn sample(&self, p: V3x8) -> Fx8 {

@@ -36,7 +36,7 @@ pub fn check(args: &Args) -> Result<(), String> {
             c.focus[0],
             v.scene.items.len(),
             tris / 1000,
-            v.scene.lights.len()
+            v.scene.lamps().len()
         );
         for o in v.sights.iter().take(LINES) {
             say!("  {}", line(o, v.later.iter().find(|l| l.name == o.name)));

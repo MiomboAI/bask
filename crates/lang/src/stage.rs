@@ -260,7 +260,8 @@ fn face(l: &Light) -> Option<(V3, Option<V3>, f32)> {
 
 /// Where the light of a fixture comes from.
 fn middle(g: &Group) -> Option<V3> {
-    let parts = || g.lights.iter().filter_map(|l| face(l).map(|(c, _, a)| (c, a * l.emit.luma())));
+    let lights = g.shining();
+    let parts = || lights.iter().filter_map(|l| face(l).map(|(c, _, a)| (c, a * l.emit.luma())));
     let all: f32 = parts().map(|p| p.1).sum();
     (all > 0.0).then(|| parts().fold(V3::ZERO, |s, (c, k)| s + c * (k / all)))
 }
@@ -272,7 +273,7 @@ fn lit(g: &Group, p: V3) -> f32 {
         let d = p - c;
         l.emit.luma() * area * n.map_or(1.0, |n| d.norm().dot(n).max(0.0)) / d.len2()
     };
-    g.lights.iter().map(from).sum()
+    g.shining().iter().map(from).sum()
 }
 
 #[cfg(test)]

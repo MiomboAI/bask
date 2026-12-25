@@ -6,13 +6,15 @@
 //! computer screen can be entered at their measured values.
 
 pub mod camera;
+pub mod cloud;
 pub mod light;
 pub mod material;
 pub mod sound;
 pub mod title;
 
 pub use camera::{Camera, Look};
-pub use light::{Backdrop, Density, Env, Haze, Light, LightShape, Sky, Volume};
+pub use cloud::{Density, Volume};
+pub use light::{Backdrop, Env, Haze, Light, LightShape, Sky};
 pub use material::{Material, Medium, Slot, SLOTS};
 pub use sound::Cue;
 pub use title::Title;
@@ -52,4 +54,11 @@ pub struct Scene {
     pub look: Look,
     /// Seconds since the shot began, at mid-shutter.
     pub time: f32,
+}
+
+impl Scene {
+    /// Its lights, and after them a lamp for every flame.
+    pub fn lamps(&self) -> Vec<Light> {
+        self.lights.iter().cloned().chain(self.volumes.iter().filter_map(|v| v.glow(self.time))).collect()
+    }
 }

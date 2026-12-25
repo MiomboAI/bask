@@ -160,7 +160,7 @@ distances, and `smin(a,b,.2)` lets two flow together: figures, handles, horns.
 `warp (X,Y,Z)`, in terms of `p`, bends any shape; relief in a material's
 `displace` (from `p`, `uv` and `n` only) is real geometry. Emitters `bulb r
 lumens 400 kelvin 2700`, `panel w,h nits 4000`, `opening w,h` in the wall of a
-set lets the outside in; `vapor w,h,d EXPR(p,t)`.
+set lets the outside in; `vapor w,h,d EXPR(p,t)`, with `nits 9000` a flame.
 **Own materials** compute properties from the point `p`, the surface
 coordinates `uv` (cm), normal `n`, `up` (1 on top faces), `curve` (1/radius, >0
 on edges), `id`, and `grain`: `p` with x along the object's longest side and y

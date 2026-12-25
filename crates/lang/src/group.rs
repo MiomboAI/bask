@@ -88,6 +88,8 @@ impl Group {
         let inv = m.inverse();
         for v in &mut self.volumes {
             v.inv = v.inv * inv;
+            // A larger one looks the same, only larger.
+            (v.scatter, v.absorb, v.emit) = (v.scatter / k, v.absorb / k, v.emit / k);
         }
         for c in &mut self.sounds {
             c.at = c.at.map(|p| m.point(p));
@@ -98,6 +100,11 @@ impl Group {
         // Land has no edges and no front: it can only be moved.
         self.vistas.iter_mut().for_each(|v| v.at = m.point(v.at));
         self.parts.iter_mut().flat_map(|p| &mut p.1).for_each(|q| *q = m.point(*q));
+    }
+
+    /// Its lights, and after them a lamp for every flame.
+    pub fn shining(&self) -> Vec<Light> {
+        self.lights.iter().cloned().chain(self.volumes.iter().filter_map(|v| v.glow(0.0))).collect()
     }
 
     /// Height of the land or water in this group.
@@ -280,7 +287,8 @@ impl Solid {
         self.peaks.get_or_init(|| self.extremes(1.0, 24))
     }
 
-    /// Points enough to tell how large it appears from any side.
+    /// Points enough to tell how large it appears from any side, flames
+    /// included.
     pub fn outline(&self) -> &[V3] {
         self.outline.get_or_init(|| {
             let mut shapes: HashMap<*const Shape, Vec<V3>> = HashMap::new();
@@ -288,7 +296,8 @@ impl Solid {
                 let own = shapes.entry(Arc::as_ptr(&p.shape)).or_insert_with(|| farthest(p.shape.mesh.p.iter().copied()));
                 own.iter().map(|q| xf.point(*q)).collect::<Vec<_>>()
             });
-            farthest(all)
+            let flames = self.group.volumes.iter().filter(|v| v.emit != V3::ZERO);
+            farthest(all.chain(flames.flat_map(|v| v.bounds.corners().map(|p| v.inv.inverse().point(p)))))
         })
     }
 

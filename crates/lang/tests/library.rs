@@ -4,6 +4,7 @@ use em_base::{par, Aabb};
 use em_lang::{Cache, Film};
 use em_scene::{Env, Item, Light, LightShape};
 use std::collections::HashMap;
+use std::f32::consts::PI;
 use std::sync::Arc;
 
 /// Copies share their shapes.
@@ -60,8 +61,9 @@ fn every_fixture_shines_from_where_it_is_asked_to_stand() {
             LightShape::Rect { c, .. } | LightShape::Disc { c, .. } | LightShape::Sphere { c, .. } => c.x < 0.0,
             _ => false,
         };
-        let good = !scene.lights.is_empty() && scene.lights.iter().all(left) && triangles < 700_000;
-        (!good).then(|| format!("{}: {} lights, {triangles} triangles", names[i], scene.lights.len()))
+        let lamps = scene.lamps();
+        let good = !lamps.is_empty() && lamps.iter().all(left) && triangles < 700_000;
+        (!good).then(|| format!("{}: {} lamps, {triangles} triangles", names[i], lamps.len()))
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();
     assert!(faults.is_empty(), "{faults:#?}");
@@ -111,4 +113,19 @@ fn every_place_offers_a_lit_table_and_is_mostly_a_picture() {
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();
     assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// A candle sheds the light of one candela all around, some 12.6 lumens.
+#[test]
+fn a_candle_is_as_bright_as_a_candle() {
+    let film = Film::compile("candle").unwrap();
+    let mut stage = film.stage(0, Cache::default()).unwrap();
+    let shed = |l: &Light| match l.shape {
+        LightShape::Sphere { r, .. } => l.emit.luma() * 4.0 * (PI * r * 0.01).powi(2),
+        _ => 0.0,
+    };
+    // Its flame comes after the lamps of the place it stands in.
+    let flames = |s: em_scene::Scene| s.lamps().iter().skip(s.lights.len()).map(shed).sum();
+    let lumens: Vec<f32> = [0, 5, 9].map(|f| flames(stage.scene(f).unwrap())).to_vec();
+    assert!(lumens.iter().all(|l| (10.0..15.0).contains(l)), "{lumens:?} lumens");
 }

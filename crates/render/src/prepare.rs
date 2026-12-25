@@ -82,10 +82,11 @@ impl<'a> Prepared<'a> {
         let paths = set.w * set.h * set.spp as usize;
         let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|(dir, _)| Shafts::new(dir, &scene.camera, &matter.world, paths, set.seed));
         let view = View::new(&scene.camera, set);
-        let lights = Lights::new(&scene.lights, &outside, sunshine, |env, openings| openness(&matter, env, openings, &view));
+        let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
+        let lamps = [&scene.lights[..], &clouds.lamps].concat();
+        let lights = Lights::new(&lamps, &outside, sunshine, |env, openings| openness(&matter, env, openings, &view));
         let Outside { sky, scenery, .. } = outside;
         let bokeh = Bokeh::new(scene);
-        let clouds = Clouds::new(&scene.volumes, scene.time, &view, set);
         let (caustics, glow, spots, bounced) = (Caustics::default(), Glow::default(), Spots::default(), Bounced::default());
         let mut r = Prepared { scene, matter, lights, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, shafts };
         r.caustics = Caustics::new(&r, set);

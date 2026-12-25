@@ -31,7 +31,8 @@ pub const LAMPS: &[Lamp] = &[
     },
     // An opening that lets the sky into a room, facing +z.
     Lamp { name: "opening", params: &[("size", D::Req)] },
-    // A cloud: density is an expression over p and t.
+    // A cloud: density is an expression over p and t. With `nits` it glows, and
+    // sheds the light it shows.
     Lamp {
         name: "vapor",
         params: &[("size", D::Req), ("density", D::Field), ("thick", D::Num(0.05)), ("dark", D::Num(0.0)), ("phase", D::Num(0.5)), ("nits", D::Num(0.0)), ("kelvin", D::Num(1900.0))],
@@ -118,7 +119,9 @@ impl Builder<'_> {
                     scatter: c * k * (1.0 - num("dark")),
                     absorb: V3::splat(k * num("dark")),
                     g: num("phase"),
-                    emit: white(num("kelvin")) * num("nits"),
+                    // Where it is dense enough to hide what is behind, it
+                    // looks that bright.
+                    emit: white(num("kelvin")) * num("nits") * k,
                 };
                 Ok(Group { volumes: vec![v], ..Group::default() })
             }

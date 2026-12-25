@@ -30,10 +30,21 @@ const AHEAD: u32 = 4;
 pub(super) struct Finds {
     /// Paths that leave the scene.
     gone: Vec<u32>,
-    /// Paths that end on a lamp: which, and how far from where it was asked for.
-    lamps: Vec<(u32, u32, f32)>,
+    lamps: Vec<Glint>,
     /// Points in the air that scatter light.
     motes: Vec<Mote>,
+}
+
+/// Light of a lamp that a path has come upon.
+struct Glint {
+    path: u32,
+    lamp: u32,
+    /// How far that is from where it was asked for.
+    way: f32,
+    /// Of a glowing cloud what arrives; of any other lamp what would, were its
+    /// radiance one.
+    light: V3,
+    cloud: bool,
 }
 
 /// A point in the air that scatters light towards where a path came from.
@@ -114,7 +125,16 @@ impl Tracer<'_> {
                 p.beta[i] = p.beta[i] * pass;
             }
             self.r.clouds.cross(&Ray { o, d, tmin: 0.0, tmax: hit.t }, wave == 0, [place, pick], |c| {
-                p.add(i, p.beta[i] * c.emit);
+                let light = p.beta[i] * c.emit;
+                match c.lamp {
+                    // Nobody could ask for it before the first surface.
+                    Some(lamp) if p.pdf[i] >= 0.0 => {
+                        if !self.is_known(p.chain[i], lamp) {
+                            self.finds.lamps.push(Glint { path: id, lamp, way: 0.0, light, cloud: true });
+                        }
+                    }
+                    _ => p.add(i, light),
+                }
                 self.finds.motes.extend(c.mote.map(|at| p.mote(id, at, look)));
                 p.beta[i] = p.beta[i] * c.trans;
             });
@@ -136,7 +156,8 @@ impl Tracer<'_> {
         }
         if let Some(l) = self.r.scene.items[hit.item as usize].light {
             if !self.is_known(p.chain[i], l) {
-                self.finds.lamps.push((id, l, (o + d * hit.t - p.from[i]).len()));
+                let way = (o + d * hit.t - p.from[i]).len();
+                self.finds.lamps.push(Glint { path: id, lamp: l, way, light: p.beta[i], cloud: false });
             }
             return;
         }
@@ -193,22 +214,22 @@ impl Tracer<'_> {
         }
     }
 
-    /// Light of lamps that paths end on.
-    fn arrive(&mut self, p: &mut Paths, lamps: &[(u32, u32, f32)]) {
-        let at = |l: usize| lamps[l.min(lamps.len() - 1)];
-        let idx: [u32; LANES] = from_fn(|l| at(l).0);
+    /// Light of lamps that paths have come upon.
+    fn arrive(&mut self, p: &mut Paths, lamps: &[Glint]) {
+        let at = |l: usize| &lamps[l.min(lamps.len() - 1)];
+        let idx: [u32; LANES] = from_fn(|l| at(l).path);
         let from = V3x8::load_at(&p.from, &idx);
         let lit = self.r.lights.at(from, V3x8::load_at(&p.side, &idx));
         let mut found = [(V3::ZERO, 0.0); LANES];
-        for (l, &(i, lamp, t)) in lamps.iter().enumerate() {
-            found[l] = lit.hit(l, lamp, p.d[i as usize], t);
+        for (l, g) in lamps.iter().enumerate() {
+            found[l] = lit.hit(l, g.lamp, p.d[g.path as usize], g.way);
         }
-        let (which, pdf) = (Ix8::from_array(from_fn(|l| at(l).1 as i32)), Fx8::from_array(found.map(|f| f.1)));
+        let (which, pdf) = (Ix8::from_array(from_fn(|l| at(l).lamp as i32)), Fx8::from_array(found.map(|f| f.1)));
         let left = self.r.spots.left(which, from, V3x8::load_at(&p.d, &idx), pdf, Fx8::load_at(&p.found, &idx));
         let share = (mis(Fx8::load_at(&p.pdf, &idx), pdf) * left).to_array();
-        for (l, &(i, ..)) in lamps.iter().enumerate() {
-            let i = i as usize;
-            p.add(i, p.beta[i] * found[l].0 * share[l]);
+        for (l, g) in lamps.iter().enumerate() {
+            let light = if g.cloud { g.light } else { g.light * found[l].0 };
+            p.add(g.path as usize, light * share[l]);
         }
     }
 
