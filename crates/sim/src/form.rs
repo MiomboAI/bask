@@ -1,0 +1,123 @@
+//! What a rigid body needs to know about its shape: how mass is spread, the
+//! points it can touch things with, and the distance to its surface.
+
+use crate::grid::Grid;
+use crate::sdf::distance;
+use em_base::{Aabb, Xf, V3};
+use em_geo::Mesh;
+use std::collections::HashMap;
+
+pub struct Form {
+    /// Centre of mass in the mesh's own coordinates. Everything below is
+    /// relative to it.
+    pub center: V3,
+    pub volume: f32,
+    /// Inertia and its inverse for a body of unit mass.
+    pub inertia: Xf,
+    pub inverse: Xf,
+    /// Distance from the centre to the farthest point.
+    pub radius: f32,
+    /// Typical distance between neighbouring `points`.
+    pub spacing: f32,
+    pub points: Vec<V3>,
+    pub skin: Grid,
+}
+
+/// Touching points along the longest side of a body.
+const FINENESS: f32 = 7.0;
+
+impl Form {
+    pub fn new(mesh: &Mesh) -> Form {
+        let b = mesh.bounds();
+        let (volume, center, inertia) = mass(mesh);
+        let to = Xf::translate(-center);
+        let radius = mesh.p.iter().map(|&p| (p - center).len()).fold(0.0, f32::max);
+        let spacing = b.size().max_comp() / FINENESS;
+        let points = touching(mesh, spacing).into_iter().map(|p| to.point(p)).collect();
+        // Flat things need a lattice that resolves their thickness.
+        let s = b.size();
+        let h = (s.max_comp() / 30.0).min(s.x.min(s.y).min(s.z) / 4.0).max(s.max_comp() / 90.0);
+        let room = V3::splat(3.0 * h);
+        let region = Aabb::new(b.lo - center - room, b.hi - center + room);
+        let skin = distance(&[(mesh, to)], region, h, radius * 0.5);
+        Form { center, volume, inertia, inverse: inertia.inverse(), radius, spacing, points, skin }
+    }
+}
+
+/// Volume, centre of mass and inertia per unit mass of a closed mesh, summed
+/// over the tetrahedra between its triangles and the origin.
+fn mass(m: &Mesh) -> (f32, V3, Xf) {
+    let b = m.bounds();
+    let o = b.center();
+    let outer = |a: V3, b: V3| [a.x * b.x, a.y * b.y, a.z * b.z, a.x * b.y, a.y * b.z, a.z * b.x];
+    let (mut vol, mut com, mut cov) = (0.0f64, [0.0f64; 3], [0.0f64; 6]);
+    for t in 0..m.tri.len() {
+        let [a, b, c] = m.corners(t, 0.0).map(|p| p - o);
+        let det = a.dot(b.cross(c)) as f64;
+        let sum = a + b + c;
+        vol += det / 6.0;
+        (0..3).for_each(|k| com[k] += det / 24.0 * sum[k] as f64);
+        for v in [sum, a, b, c] {
+            outer(v, v).iter().zip(&mut cov).for_each(|(x, s)| *s += det / 120.0 * *x as f64);
+        }
+    }
+    let s = b.size();
+    if vol < 1e-3 * (s.x * s.y * s.z) as f64 {
+        // Not a closed body: as good as its bounding box.
+        let d = |a: f32, b: f32| ((a * a + b * b) / 12.0).max(1e-9);
+        let i = Xf::scale(V3::new(d(s.y, s.z), d(s.x, s.z), d(s.x, s.y)));
+        return ((s.x * s.y * s.z).max(1e-6), o, i);
+    }
+    let com = com.map(|c| c / vol);
+    let c: Vec<f64> = cov.iter().map(|c| c / vol).collect();
+    let (xx, yy, zz) = (c[0] - com[0] * com[0], c[1] - com[1] * com[1], c[2] - com[2] * com[2]);
+    let (xy, yz, zx) = (c[3] - com[0] * com[1], c[4] - com[1] * com[2], c[5] - com[2] * com[0]);
+    let v = |a: f64, b: f64, c: f64| V3::new(a as f32, b as f32, c as f32);
+    let inertia = Xf { x: v(yy + zz, -xy, -zx), y: v(-xy, xx + zz, -yz), z: v(-zx, -yz, xx + yy), o: V3::ZERO };
+    (vol as f32, o + v(com[0], com[1], com[2]), inertia)
+}
+
+/// Vertices spread evenly over the surface. In every cube of side `cell` the
+/// one farthest out wins, so corners are always among them.
+fn touching(mesh: &Mesh, cell: f32) -> Vec<V3> {
+    let mut m = mesh.clone();
+    m.refine(cell, 200_000);
+    let c = m.bounds().center();
+    let mut best: HashMap<[i32; 3], V3> = HashMap::new();
+    for &p in &m.p {
+        let q = p - c;
+        let key = [q.x, q.y, q.z].map(|v| (v / cell).round() as i32);
+        let e = best.entry(key).or_insert(p);
+        if (p - c).len2() > (*e - c).len2() {
+            *e = p;
+        }
+    }
+    // Hash maps have no order of their own; results must.
+    let mut out: Vec<([i32; 3], V3)> = best.into_iter().collect();
+    out.sort_unstable_by_key(|e| e.0);
+    out.into_iter().map(|e| e.1).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::v3;
+    use em_geo::shapes;
+
+    #[test]
+    fn a_box_has_the_mass_of_a_box() {
+        let mut m = shapes::rounded_box(v3(4.0, 2.0, 1.0), 0.0, 1);
+        m.transform(&Xf::translate(v3(3.0, 0.0, -1.0)));
+        let f = Form::new(&m);
+        assert!((f.volume - 8.0).abs() < 1e-3);
+        assert!((f.center - v3(3.0, 1.0, -1.0)).len() < 1e-4);
+        assert!((f.inertia.x.x - (4.0 + 1.0) / 12.0).abs() < 1e-3);
+        assert!((f.inertia.y.y - (16.0 + 1.0) / 12.0).abs() < 1e-3);
+        assert!(f.inertia.x.y.abs() < 1e-4);
+        // All eight corners can touch.
+        let corners = f.points.iter().filter(|p| (p.map(f32::abs) - v3(2.0, 1.0, 0.5)).len() < 1e-4).count();
+        assert_eq!(corners, 8);
+        let (d, n) = f.skin.sample(v3(0.0, 0.0, 0.45));
+        assert!((d + 0.05).abs() < 0.02 && n.z > 0.8, "{d} {n:?}");
+    }
+}

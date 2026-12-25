@@ -83,6 +83,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "em-sim"
+version = "0.1.0"
+dependencies = [
+ "em-base",
+ "em-field",
+ "em-geo",
+]
+
+[[package]]
 name = "em-sound"
 version = "0.1.0"
 dependencies = [

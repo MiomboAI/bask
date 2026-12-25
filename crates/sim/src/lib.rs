@@ -1,0 +1,50 @@
+//! Things that move by physics.
+//!
+//! A simulation is given meshes, where they are over time, and a few numbers.
+//! It advances in fixed ticks from its own beginning and remembers every one,
+//! so its state at any moment depends only on its set-up, never on which
+//! frames were asked for or how many threads helped.
+//!
+//! Units are centimetres, grams and seconds: densities are g/cm^3, dynamic
+//! viscosities g/(cm s) (1 Pa s = 10), surface tensions g/s^2 (= mN/m).
+
+pub mod bake;
+pub mod form;
+pub mod grid;
+pub mod quat;
+pub mod rigid;
+pub mod sdf;
+
+pub use bake::{Bake, Process, RATE};
+pub use grid::Grid;
+pub use quat::Quat;
+
+/// Free fall, cm/s^2.
+pub const GRAVITY: f32 = 981.0;
+
+use em_base::Xf;
+use em_geo::Shape;
+use std::sync::Arc;
+
+/// Something in the way of a simulation.
+#[derive(Clone)]
+pub struct Obstacle {
+    pub shape: Arc<Shape>,
+    /// Object-to-world at tick 0, 1, 2 and so on; the last one stays.
+    pub path: Vec<Xf>,
+}
+
+impl Obstacle {
+    pub fn still(shape: Arc<Shape>, xf: Xf) -> Obstacle {
+        Obstacle { shape, path: vec![xf] }
+    }
+    pub fn moves(&self) -> bool {
+        self.path.len() > 1
+    }
+    /// Pose `t` seconds after the beginning.
+    pub fn at(&self, t: f32) -> Xf {
+        let x = (t * RATE).max(0.0);
+        let (k, last) = (x as usize, self.path.len() - 1);
+        self.path[k.min(last)].lerp(&self.path[(k + 1).min(last)], x.fract())
+    }
+}
