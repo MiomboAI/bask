@@ -217,13 +217,6 @@ mat cobble : gravel color=rgb(.20,.185,.165) size=4.5
   rough = .7
   bump = .05*fbm(p*1.6,5)
 
-mat soil color=rgb(.085,.052,.03)
-  lump = fbm(p*.9+id*50,6,.6)
-  bit = smooth(.05,.5,spots(p*1.6,4))
-  color = color*(1+.9*lump)*(1+.9*bit)
-  rough = .95
-  bump = .22*lump+.12*bit
-
 mat sand color=rgb(.47,.345,.205)
   grain = cells(p*22)
   color = color*(.72+.62*cellid(p*22))*(1+.12*fbm(p*.2,4))
@@ -630,17 +623,18 @@ mat wallpaper color=rgb(.56,.54,.44) print=rgb(.37,.39,.29)
 // ---- Treatments, for any material.
 
 // Traces of use on everything that is not declared clean: smudged gloss,
-// colour that drifts, a little dust and lint on what faces up, and no two
-// objects quite alike.
+// colour that drifts, edges rubbed dull and a shade darker, a little dust and
+// lint on what faces up, and no two objects quite alike.
 mod everyday k=1
   use = fbm(p*.42+id*40,5)
+  rub = k*smooth(.8,5,abs(curve)+2.2*use)
   lint = smooth(.25,.8,spots(p*4+id*40,3,.8))*smooth(.05,.4,use)
   dust = k*clamp(up)^3*(.04+.06*use+.2*lint)
-  color = color*(1+k*((.08,.06,.04)*use+(.06,0,-.06)*(id-.5)))
+  color = color*(1+k*((.10,.075,.05)*use+(.06,0,-.06)*(id-.5))-.10*rub)
   color = mix(color,rgb(.36,.33,.29),dust)
   metal = metal*(1-dust)
-  rough = rough+k*use*(.04+.2*rough)+.4*dust
-  coatrough = coatrough+k*use*(.04+.2*coatrough)+.4*dust
+  rough = rough+k*use*(.04+.24*rough)+.4*dust+.10*rub*(1-rough)
+  coatrough = coatrough+k*use*(.05+.3*coatrough)+.4*dust+.10*rub
 
 mod clean
 
@@ -654,10 +648,11 @@ mod wet k=.8
   coatrough = mix(coatrough,.03,m)
   coat = max(coat,.5*m)
 
+// Settles on what faces up and in hollows, wiped off the edges.
 mod dusty k=.5
-  w = fbm(p*.5+id*20,5)
-  grain = fbm(p*9,3)
-  m = clamp(1.6*k*(.12+.88*clamp(up))*(.75+.9*w+.5*grain)-.2*smooth(1,6,curve)+.2*smooth(-.2,-2,curve))
+  w = fbm(p*.35+id*20,5)
+  grain = fbm(p*11,3)
+  m = clamp(1.7*k*(.10+.90*clamp(up))*(.8+.55*w+.35*grain)-.3*smooth(1,6,curve)+.2*smooth(-.2,-2,curve))
   color = mix(color,rgb(.40,.355,.295)*(1+.2*grain),m)
   metal = metal*(1-m)
   clear = clear*(1-m)
@@ -668,20 +663,21 @@ mod dusty k=.5
 // Rubbed away where hands and corners meet it, and knocked here and there.
 mod worn k=.5
   w = fbm(p*.6+id*20,6)
-  m = clamp(1.5*k*(smooth(.3,4,curve+2*w)+.45*smooth(.05,.6,w)))
+  m = clamp(1.6*k*(smooth(.3,4,curve+1.6*w)+.3*smooth(.1,.7,w)))
   nick = 1.6*k*smooth(.15,.5,spots(p*1.4+id*20,4))*smooth(-.1,.5,w+.1*curve)
   pale = dot(color,(.3,.6,.1))*.6+.05
   color = mix(color,color*.75+pale,m*(1-metal))*(1-.35*nick*(1-metal))
   coat = coat*(1-.8*m)
   rough = mix(rough,.55,.6*m*(1-metal))+.12*metal*m
-  bump = bump+.004*m*fbm(p*6,3)-.03*nick
+  bump = bump+.003*m*fbm(p*6,3)-.03*nick
 
+// Hairlines every way, a few of them deep.
 mod scratched k=.5
-  s = 2*k*(scratch(p*.3+id*9,3)+scratch(p*.7+id*9+7)+scratch(p*1.1+id*9+19)+scratch(p*2.1+31))
-  color = mix(color,color*.7+.2,.5*s*(1-metal))
-  rough = rough+.3*s
-  coatrough = coatrough+.3*s
-  bump = bump-.003*s
+  s = scratch(p*.16+id*9)+scratch(p*.23+id*9+7)+.7*scratch(p*.37+id*9+19)+.7*scratch(p*.53+id*9+31)+.5*scratch(p*.9+id*9,3)
+  color = mix(color,color*.75+.15,.8*k*s*(1-metal))
+  rough = rough+.4*k*s
+  coatrough = coatrough+.4*k*s
+  bump = bump-.004*k*s
 
 // Something spilled and dried: darkest at the edge it dried from.
 mod stained k=.5 stain=rgb(.20,.09,.035)
@@ -711,13 +707,14 @@ mod brushed k=.7
 
 mod cracked k=.5
   w = p+.22*fbm(p*1.1,4)
-  wide = (.05+.10*k)*(1+.8*fbm(p*.4+id*20,3))
-  l = smooth(wide,wide*.25,crack(w*.3+id*20))
-  fine = smooth(.05,.015,crack(w*1.1+id*20))*smooth(0,.5,fbm(p*.3+5,4)+k-.5)
-  color = color*(1-.8*l)*(1-.55*fine)
+  wide = (.02+.05*k)*(1+.9*fbm(p*.4+id*20,3))
+  gap = crack(w*.3+id*20)
+  l = smooth(wide,wide*.3,gap)
+  fine = smooth(.035,.008,crack(w*1.1+id*20))*smooth(0,.5,fbm(p*.3+5,4)+k-.5)
+  color = color*(1-.85*l)*(1-.55*fine)
   rough = mix(rough,.9,l)
   coat = coat*(1-l)
-  bump = bump-.12*l-.02*fine+.03*smooth(wide*3,wide,crack(w*.3+id*20))*k
+  bump = bump-.10*l-.015*fine-.02*k*smooth(.14,0,gap)
 
 mod oily k=.5
   w = fbm(p*.4+id*20,5)
