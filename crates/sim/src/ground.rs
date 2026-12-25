@@ -80,6 +80,8 @@ impl Ground {
                 }
             }
         }
+        // Slivers in a crease would otherwise count as bottomless wells.
+        area.iter_mut().for_each(|a| *a = a.max(0.3 * dx * dx));
         ways.sort_unstable_by_key(|w| (w.0, w.1));
         let mut first = vec![0u32; p.len() + 1];
         let mut next: Vec<Link> = vec![];
@@ -120,6 +122,30 @@ impl Ground {
     pub fn height(&self, p: V3) -> (f32, V3) {
         let (v, g) = self.field.smooth(p);
         (v + self.ball, g.norm())
+    }
+
+    /// Sum of the two curvatures at a vertex, per cm: positive on a ridge.
+    pub fn curve(&self, vertex: u32) -> f32 {
+        let i = vertex as usize;
+        let lean = self.links(i).iter().fold(V3::ZERO, |s, l| s + (self.p[l.to as usize] - self.p[i]) * l.w);
+        (-lean.dot(self.n[i]) / self.area[i]).clamp(-1.0 / self.dx, 1.0 / self.dx)
+    }
+
+    /// How far up from a vertex space is its own: as far as no other part of
+    /// the ground is closer. Endless where none is within known heights.
+    pub fn space(&self, vertex: u32) -> f32 {
+        let (p, n) = (self.p[vertex as usize], self.n[vertex as usize]);
+        let mut up = 0.5 * self.dx;
+        loop {
+            let above = self.field.sample(p + n * up).0;
+            if above >= self.field.far {
+                return f32::INFINITY;
+            }
+            if above + self.ball < 0.9 * up - 0.2 * self.dx {
+                return up;
+            }
+            up += 0.5 * self.dx;
+        }
     }
 
     fn column(x: f32, z: f32) -> (i32, i32) {

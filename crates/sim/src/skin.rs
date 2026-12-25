@@ -25,10 +25,12 @@ pub struct Skin {
     ties: Vec<OnceLock<Ties>>,
 }
 
-/// The vertices each node of a block takes its depth from.
+/// The vertices each node of a block takes its depth from, and what to add to
+/// its height above the nearest ground.
 struct Ties {
     first: [u16; BLOCK + 1],
     near: Vec<(u32, f32)>,
+    lift: Vec<f32>,
 }
 
 /// A pour at any moment, ready to be drawn.
@@ -161,7 +163,7 @@ impl Skin {
                 for (s, d) in d.iter_mut().enumerate() {
                     let near = &ties.near[ties.first[s] as usize..ties.first[s + 1] as usize];
                     let depth = if near.is_empty() { DEEP * g.dx } else { near.iter().map(|n| n.1 * m.depth[n.0 as usize]).sum() };
-                    *d = above[s] + g.ball - depth;
+                    *d = above[s] + ties.lift[s] + g.ball - depth;
                 }
             } else {
                 // Either far above the ground or far below it.
@@ -177,47 +179,91 @@ impl Skin {
 }
 
 /// Which vertices each node of block `b` takes its depth from: those around
-/// the nearest point of the ground, weighted so that a depth that changes
-/// evenly over the ground is met exactly.
+/// the nearest point of the ground.
 fn ties(g: &Ground, b: usize) -> Ties {
     let corner = g.field.corner(g.field.place(b));
-    let mut t = Ties { first: [0; BLOCK + 1], near: vec![] };
-    let r = 1.75 * g.dx;
+    let mut t = Ties { first: [0; BLOCK + 1], near: vec![], lift: vec![0.0; BLOCK] };
     for s in 0..BLOCK {
         let x = corner + v3((s % NODES) as f32, (s / NODES % NODES) as f32, (s / NODES / NODES) as f32) * g.field.h;
-        let (h, n) = g.height(x);
-        if h > 1.2 * DEEP * g.dx && n.len2() > 0.5 {
-            let q = x - n * h;
-            let (u, v) = n.basis();
-            // Least squares fit of a plane over the ground around `q`.
-            let mut m = [[0.0f64; 3]; 3];
-            let around = g.near(q, r);
-            let term = |i: u32| {
-                let d = g.p[i as usize] - q;
-                let w = (1.0 - d.len2() / (r * r)).max(0.0).powi(2) * g.n[i as usize].dot(n).max(0.0);
-                (w as f64, [1.0, (d.dot(u) / g.dx) as f64, (d.dot(v) / g.dx) as f64])
-            };
-            for &i in &around {
-                let (w, e) = term(i);
-                (0..3).for_each(|a| (0..3).for_each(|b| m[a][b] += w * e[a] * e[b]));
-            }
-            if m[0][0] > 1e-4 {
-                // A little stiffness keeps lopsided neighbourhoods tame.
-                m[1][1] += 0.02 * m[0][0];
-                m[2][2] += 0.02 * m[0][0];
-                let c = solve(m);
-                for &i in &around {
-                    let (w, e) = term(i);
-                    let w = w * (c[0] * e[0] + c[1] * e[1] + c[2] * e[2]);
-                    if w != 0.0 {
-                        t.near.push((i, w as f32));
-                    }
-                }
-            }
+        let feet = feet(g, x);
+        let all: f32 = feet.iter().map(|f| f.share).sum();
+        for f in &feet {
+            t.lift[s] += (f.h - feet[0].h) * f.share / all;
+            around(g, f, f.share / all, &mut t.near);
         }
         t.first[s + 1] = t.near.len() as u16;
     }
     t
+}
+
+/// A point of the ground straight below some place, by its own normal.
+struct Below {
+    q: V3,
+    n: V3,
+    /// Height of the place above it.
+    h: f32,
+    share: f32,
+}
+
+/// Where the ground is nearest to `x`; in the middle of a crease, where that
+/// jumps from one side to the other, also where it is nearly as near.
+fn feet(g: &Ground, x: V3) -> Vec<Below> {
+    let below = |y: V3| {
+        let (v, d) = g.field.smooth(y);
+        let (h, n) = (v + g.ball, d.norm());
+        (Below { q: y - n * h, n, h, share: 1.0 }, d.len2())
+    };
+    let (first, steep) = below(x);
+    if first.h <= 1.2 * DEEP * g.dx || steep < 1e-3 {
+        return vec![];
+    }
+    let mut out = vec![first];
+    if steep > 0.95 {
+        return out;
+    }
+    for k in 0..27 {
+        let way = v3((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32) - V3::splat(1.0);
+        let (mut f, steep) = below(x + way * (1.6 * g.dx));
+        f.h = (x - f.q).len();
+        f.share = (1.0 - (f.h - out[0].h) / (2.0 * g.dx)).clamp(0.0, 1.0).powi(2);
+        if steep > 0.5 && f.share > 0.0 && out.iter().all(|o| o.n.dot(f.n) < 0.8 || (o.q - f.q).len2() > 9.0 * g.dx * g.dx) {
+            out.push(f);
+        }
+    }
+    out
+}
+
+/// Shares of the vertices around a foot, such that a depth that changes evenly
+/// over the ground is met exactly.
+fn around(g: &Ground, f: &Below, share: f32, out: &mut Vec<(u32, f32)>) {
+    let r = 1.75 * g.dx;
+    let (u, v) = f.n.basis();
+    // Least squares fit of a plane over the ground around the foot.
+    let mut m = [[0.0f64; 3]; 3];
+    let near = g.near(f.q, r);
+    let term = |i: u32| {
+        let d = g.p[i as usize] - f.q;
+        let w = (1.0 - d.len2() / (r * r)).max(0.0).powi(2) * g.n[i as usize].dot(f.n).max(0.0);
+        (w as f64, [1.0, (d.dot(u) / g.dx) as f64, (d.dot(v) / g.dx) as f64])
+    };
+    for &i in &near {
+        let (w, e) = term(i);
+        (0..3).for_each(|a| (0..3).for_each(|b| m[a][b] += w * e[a] * e[b]));
+    }
+    if m[0][0] <= 1e-4 {
+        return;
+    }
+    // A little stiffness keeps lopsided neighbourhoods tame.
+    m[1][1] += 0.02 * m[0][0];
+    m[2][2] += 0.02 * m[0][0];
+    let c = solve(m);
+    for &i in &near {
+        let (w, e) = term(i);
+        let w = w * (c[0] * e[0] + c[1] * e[1] + c[2] * e[2]);
+        if w != 0.0 {
+            out.push((i, w as f32 * share));
+        }
+    }
 }
 
 /// Solution of the symmetric system m c = (1, 0, 0).
@@ -365,7 +411,8 @@ mod tests {
         }
         let poured = bake.process().film.total();
         assert!((volume / poured - 1.0).abs() < 0.06, "{volume} drawn, {poured} poured");
-        // It has come to rest: nothing in sight moves.
+        // It creeps to rest: nothing in sight moves any more.
+        let [body, ..] = exposed(&skin, &mut bake, 12.0, 12.02);
         let seen = body.p.iter().zip(&body.motion).filter(|(p, _)| p.y > 1.01);
         assert!(seen.map(|(_, m)| m.len()).fold(0.0, f32::max) < 0.005);
     }
