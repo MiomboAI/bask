@@ -51,7 +51,9 @@ is) runs from 14 cm above, `from 0,20,0`, `rate 8` ml/s, `after 1s`, `for 3s`;
 bubbles; `pour milk in mug` clouds the coffee in it.
 **Materials** take settings (`oak color #a97 rough .3`, `glass tint #3a7`) and
 treatments (`steel worn dusty .4`, `stone wet`). `clean` removes the usual
-traces of use.
+traces of use. Patterns are life size; `marble coarse 2` doubles any of them,
+`oak board 20`, `tile square 15` (cm) and `linen count 8` (threads per cm) only
+that part.
 **Place** one word: `room` (by the window; the default), `den` (dim; the
 default once you set up lights of your own), `void` (nothing around). Small
 things stand on the set's table unless you bring one.

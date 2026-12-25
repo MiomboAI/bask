@@ -42,6 +42,16 @@ impl Sides {
     }
 }
 
+/// How many times its life size a pattern is painted.
+#[derive(Copy, Clone, Debug)]
+pub struct Coarse(pub f32);
+
+impl Default for Coarse {
+    fn default() -> Self {
+        Coarse(1.0)
+    }
+}
+
 /// Whose lines are being read. Values set in the film are seen by the
 /// author's own definitions, never by the library's.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -84,6 +94,8 @@ pub struct Env {
     pub sides: Sides,
     /// Whether anything asked for them.
     pub asked_sides: bool,
+    /// Lengths in the pattern being painted, against those on the shape.
+    pub coarse: Coarse,
 }
 
 pub const FUNCTIONS: &[&str] = &[
@@ -254,14 +266,20 @@ impl Env {
             self.timed |= v.timed;
             return Some(v.val);
         }
+        let Coarse(coarse) = self.coarse;
         let vec = |g: &mut Graph, i: [Input; 3]| Val::Vec(i.iter().map(|&i| S::N(g.input(i))).collect());
+        let times = |g: &mut Graph, i: Input, k: f32| {
+            let (i, k) = (g.input(i), g.k(k));
+            S::N(g.mul(i, k))
+        };
+        let place = |g: &mut Graph, i: &[Input]| Val::Vec(i.iter().map(|&i| times(g, i, 1.0 / coarse)).collect());
         if let Some(g) = &mut self.graph {
             use Input::*;
             match n {
-                "p" => return Some(vec(g, [X, Y, Z])),
+                "p" => return Some(place(g, &[X, Y, Z])),
                 "grain" => {
                     self.asked_sides = true;
-                    return Some(vec(g, self.sides.0.map(|a| [X, Y, Z][a])));
+                    return Some(place(g, &self.sides.0.map(|a| [X, Y, Z][a])));
                 }
                 "endgrain" => {
                     self.asked_sides = true;
@@ -270,12 +288,12 @@ impl Env {
                 }
                 "n" => return Some(vec(g, [Nx, Ny, Nz])),
                 "wp" => return Some(vec(g, [Wx, Wy, Wz])),
-                "uv" => return Some(Val::Vec(vec![S::N(g.input(U)), S::N(g.input(V))])),
-                "u" => return Some(Val::Num(S::N(g.input(U)), Unit::None)),
+                "uv" => return Some(place(g, &[U, V])),
+                "u" => return Some(Val::Num(times(g, U, 1.0 / coarse), Unit::None)),
                 "id" => return Some(Val::Num(S::N(g.input(Id)), Unit::None)),
                 "facing" => return Some(Val::Num(S::N(g.input(Facing)), Unit::None)),
                 "up" => return Some(Val::Num(S::N(g.input(Up)), Unit::None)),
-                "curve" => return Some(Val::Num(S::N(g.input(Curve)), Unit::None)),
+                "curve" => return Some(Val::Num(times(g, Curve, coarse), Unit::None)),
                 "t" => return Some(Val::Num(S::N(g.input(Time)), Unit::Time)),
                 _ => {}
             }

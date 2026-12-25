@@ -8,7 +8,7 @@
 use crate::ast::{Def, Expr, Span, StmtKind, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
-use crate::eval::{Held, Voice};
+use crate::eval::{Coarse, Held, Voice};
 use crate::value::{Val, S};
 use em_base::{hash, v3, V3};
 use em_field::{Graph, Program, Un, N};
@@ -40,10 +40,16 @@ const FIELDS: &[(&str, Slot, usize)] = &[
 const REST: &[&str] =
     &["bump", "displace", "ior", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth", "visc", "foam"];
 
+/// Setting that enlarges the whole pattern of a material, relief included.
+const COARSE: &str = "coarse";
+
 /// Is `n` something any material accepts as an override?
 pub fn is_property(n: &str) -> bool {
-    FIELDS.iter().any(|f| f.0 == n) || REST.contains(&n)
+    n == COARSE || FIELDS.iter().any(|f| f.0 == n) || REST.contains(&n)
 }
+
+/// Heights in cm.
+const RELIEF: [&str; 2] = ["bump", "displace"];
 
 /// Longest line of ancestors a material may have.
 const MAX_DEPTH: u32 = 16;
@@ -153,7 +159,7 @@ impl Builder<'_> {
                 self.env.set(n, v, false);
             }
         }
-        for relief in ["bump", "displace"] {
+        for relief in RELIEF {
             if self.env.own(relief).is_none() {
                 self.env.set(relief, Val::k(0.0), false);
             }
@@ -201,7 +207,25 @@ impl Builder<'_> {
         if depth > MAX_DEPTH {
             return err(at, format!("material {name} inherits from itself"));
         }
-        self.speaking_for(&def, |b| b.mat_lines(&def, sets, at, depth))
+        let (sizes, sets): (Sets, Sets) = sets.iter().cloned().partition(|s| s.0 == COARSE);
+        let Some((_, size)) = sizes.last() else {
+            return self.speaking_for(&def, |b| b.mat_lines(&def, &sets, at, depth));
+        };
+        let Some(k) = size.num().filter(|&k| k > 0.0) else {
+            return err(at, format!("{COARSE} takes a number above 0: 2 doubles the pattern"));
+        };
+        let outer = self.env.coarse;
+        self.env.coarse = Coarse(outer.0 * k);
+        let left = self.speaking_for(&def, |b| b.mat_lines(&def, &sets, at, depth));
+        self.env.coarse = outer;
+        for relief in RELIEF {
+            if let Some(Val::Num(h, unit)) = self.env.own(relief).map(|v| v.val.clone()) {
+                let (h, k) = (self.as_node(h), self.as_node(S::K(k)));
+                let h = self.env.graph.as_mut().unwrap().mul(h, k);
+                self.env.set(relief, Val::Num(S::N(h), unit), false);
+            }
+        }
+        left
     }
 
     fn mat_lines(&mut self, def: &Def, sets: &Sets, at: Span, depth: u32) -> Result<Sets> {
@@ -442,14 +466,14 @@ mod tests {
         assert_eq!(scene(&all).items.len(), mods.len() * 3);
     }
 
-    /// Every output of a material at `n` points strewn over all directions,
-    /// with their normals, for a pixel that covers `foot` cm.
-    fn sampled(m: &Material, n: usize, foot: f32) -> (Vec<V3>, Vec<Vec<f32>>) {
+    /// Every output of a material at `n` points strewn over `reach` cm in all
+    /// directions, with their normals, for a pixel that covers `foot` cm.
+    fn sampled(m: &Material, n: usize, reach: f32, foot: f32) -> (Vec<V3>, Vec<Vec<f32>>) {
         let pts: Vec<[V3; 3]> = (0..n as u32)
             .map(|k| {
                 let mut r = Rng::new(k);
                 let around = |r: &mut Rng, s: f32| v3(r.range(-s, s), r.range(-s, s), r.range(-s, s));
-                (around(&mut r, 200.0), around(&mut r, 1.0).norm(), around(&mut r, 200.0))
+                (around(&mut r, reach), around(&mut r, 1.0).norm(), around(&mut r, reach))
             })
             .map(|(p, n, uv)| [p, n, uv])
             .collect();
@@ -485,7 +509,7 @@ mod tests {
     /// relief together.
     fn from_afar(m: &Material, foot: f32) -> (V3, f32) {
         const N: usize = 6000;
-        let (normals, out) = sampled(m, N, foot);
+        let (normals, out) = sampled(m, N, 200.0, foot);
         let at = |s: Slot, k: usize| m.slots.iter().position(|x| *x == s).map_or(Slot::DEFAULTS[s as usize], |i| out[i][k]);
         let (mut color, mut width) = (V3::ZERO, 0.0);
         for (k, n) in normals.iter().enumerate() {
@@ -530,7 +554,7 @@ mod tests {
                 let m = &s.items[0].materials[0];
                 let once = || {
                     let t = std::time::Instant::now();
-                    std::hint::black_box(sampled(m, N, 0.02));
+                    std::hint::black_box(sampled(m, N, 200.0, 0.02));
                     t.elapsed().as_nanos() as f64 / N as f64
                 };
                 ((0..12).map(|_| once()).fold(f64::MAX, f64::min), m.program.len(), name)
@@ -564,6 +588,21 @@ mod tests {
         assert!(near(0, v3(0.4, 0.0, 0.0)), "the parent works on the child's colour");
         assert!(near(1, v3(0.8, 0.3, 0.0)), "the child keeps its colour beside the parent's");
         assert!(near(2, v3(0.2, 0.0, 0.0)));
+    }
+
+    #[test]
+    fn a_coarse_pattern_is_the_same_one_enlarged() {
+        // `apart` is coarse through its parent; the author's 2 comes on top.
+        let src = "mat base\n  color = gray(.5+.2*fbm(p*.8)+.2*fbm(uv))\n  bump = .1*fbm(p*2)\nmat apart : base coarse=3\n\
+                   ball 1 base clean\nball 1 base coarse 2 clean\nball 1 apart coarse 2 clean";
+        let s = scene(src);
+        let at = |i: usize, k: f32| sampled(&s.items[i].materials[0], 500, 50.0 * k, 0.1 * k).1;
+        let plain = at(0, 1.0);
+        for (i, k) in [(1, 2.0), (2, 6.0)] {
+            for (a, b) in plain.iter().flatten().zip(at(i, k).iter().flatten()) {
+                assert!((a - b).abs() < 2e-3, "{k} times: {a} became {b}");
+            }
+        }
     }
 
     #[test]
