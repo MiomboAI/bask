@@ -233,7 +233,7 @@ fn strew(
         .map(|p| {
             let s = p.bounds.size();
             let r = s.x.max(s.z) * 0.5;
-            for _ in 0..60 {
+            for attempt in 0..60 {
                 let (x, z) = match radius {
                     Some(m) => {
                         let (d, a) = (m * rnd().sqrt(), rnd() * std::f32::consts::TAU);
@@ -253,8 +253,13 @@ fn strew(
                 if hit || occupied {
                     continue;
                 }
+                // Nothing stays at an edge it would roll or tip over.
+                let steady = |b: &Solid, top: f32| {
+                    let near = [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)].map(|(i, j)| b.top_at(x + 0.6 * i, z + 0.6 * j));
+                    attempt > 40 || near.into_iter().all(|y| y.is_some_and(|y| (y - top).abs() < 0.4 * r))
+                };
                 let y = match base {
-                    Some(b) if b.top_at(x, z).is_none() => continue,
+                    Some(b) if !b.top_at(x, z).is_some_and(|top| steady(b, top)) => continue,
                     Some(b) => rest(p, b, x, z),
                     None => 0.0,
                 };

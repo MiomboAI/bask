@@ -12,35 +12,39 @@ mat batter kind=0 high=1.6 brown=1 color=rgb(.66,.42,.13) crust=rgb(.36,.135,.03
   skin = smooth(.17,.1,gap)
   line = smooth(.02,.08,gap)*smooth(.19,.1,gap)*(.7+.6*fbm(q*(.8,0,.8)+9,4))
   ring = fbm((c*1.4,fbm(q*.3,2),kind),3)*smooth(.8,3,c)
-  v = cellid(q*(1.7,4,1.7))
-  pore = smooth(.4*v*v+.06,.3*v*v,cells(q*(1.7,4,1.7)))*step(.3,v)*smooth(.35,.5,gap)
+  v = cellid(q*(1.6,3.4,1.6))
+  w = cellid(q*(4.3,6,4.3))
+  pore = max(smooth(.12+.42*v*v,.02,cells(q*(1.6,3.4,1.6)))*step(.35,v),.5*smooth(.1+.3*w,.02,cells(q*(4.3,6,4.3)))*step(.55,w))*smooth(.25,.4,gap)
   pin = smooth(.12,.05,cells(q*(2.3,.1,2.3)))*skin
   waist = smooth(.3,0,abs(p.y-.78-.2*fbm(q*.35+3,2)))*smooth(-.35,.3,fbm(q*.3+5,2))
   side = color*(1+.1*fbm(q*2.5,4))
   top = crust*(1+.16*fbm(q*(1.3,.3,1.3),5)+.12*ring)*mix((1,1,1),(.42,.25,.12),clamp(line*brown))
-  color = mix(mix(side,side*side*1.3,max(pore,.5*waist)),top,skin)*(1-.4*pin)
+  color = mix(mix(side,side*side*.75,max(smooth(.15,.8,pore),.4*waist)),top,skin)*(1-.4*pin)
   rough = mix(.75,.46+.1*ring,skin)
   sss = .8*(1-skin)
   radius = (.08,.055,.035)
-  displace = .22*fbm(q*(.27,.2,.27),2)+.03*fbm(q*(1.2,1.6,1.2),3)-.17*waist-.16*pore
-  bump = .006*fbm(q*9,4)-.012*pin
+  displace = .22*fbm(q*(.27,.2,.27),2)*(1-.7*abs(n.y))+.03*fbm(q*(1.2,1.6,1.2),3)-.17*waist-.24*pore
+  bump = .008*fbm(q*7,4)-.012*pin
 
 def pancake k=floor(0..4) : batter
   lathe 0,0 4.9,0 5.75,.2 6.05,.55 6.08,1.02 5.7,1.42 5,1.59 0,1.6 smooth kind k scale .94..1.06,.9..1.1,.94..1.06
 
 // ---- Dairy.
 
-mat buttery color=rgb(.80,.65,.25) melt=.5
-  foot = smooth(.3,.03,p.y+.06*fbm(p*1.5,2))*clamp(melt*2)
+mat buttery color=rgb(.80,.65,.25)
+  foot = smooth(.25,.02,p.y+.06*fbm(p*1.5,2))
   color = color*(1+.05*fbm(p*.8,3))
   rough = mix(.36+.12*fbm(p*1.7,3),.07,foot)
   sss = .9
   radius = (.06,.05,.03)
   bump = .012*fbm(p*(1.1,5,1.1),3)*(1-foot)
 
+// A pat, softened at the foot and standing in what has melted.
 def butter kinds=4 melt=.4 : buttery
   k = rnd()*50
-  solid 5.4,1.4,4.6 smin(boxed(p-(0,.6,0),(3.2,1.04,2.5))-.04+.05*fbm(p*.9+k,3),max(p.y-.07,boxed(p,(3.2,1,2.5))-1.2*melt+.5*fbm(p*(.7,0,.7)+k,3)),.25) melt melt
+  solid 4,1.4,3.4 -smin(-boxed(p-(0,.6,0),(3.2,1.04,2.5))+.04-.05*fbm(p*.9+k,3)-.12*smooth(.3,0,p.y),p.y,.05) res .035
+  if melt>0
+    solid 7,.25,6.4 p.y-.16*sqrt(max(1.5*melt-.6*fbm(p*(.45,0,.45)+k,3)-boxed(p,(3.2,3,2.5)),0)) oil color rgb(.9,.62,.12) depth .3 res .045
 
 // ---- Berries.
 
