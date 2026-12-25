@@ -228,10 +228,10 @@ def tree h=0 birch=off pine=off fir=off palm=off coarse=1 crowd=1 kinds=12
     growth high high*.0105 bare .28 spread .42*crowd widest .35 limbs 36 twigs 12 sprigs 7 each 17 angle 48 lift .25 hang .85 gnarl .42 leaf 7.5 slim .8 coarse coarse seed s birchbark leaves leafage
   else if pine
     high = if(h>0,h,2000)*rnd(.88,1.1)
-    growth high high*.0115 bare .5 spread .38*crowd widest .55 limbs 32 twigs 12 sprigs 8 each 6 angle 82 lift .5 gnarl .6 leaf 11 slim .1 coarse coarse seed s needles pinebark leaves needle
+    growth high high*.0115 bare .5 spread .38*crowd widest .55 limbs 32 twigs 12 sprigs 8 each 6 angle 82 lift .5 gnarl .6 leaf 11 slim .1 coarse coarse seed s tufts pinebark leaves needle
   else if fir
     high = if(h>0,h,2200)*rnd(.85,1.1)
-    growth high high*.0105 bare .06 spread .36*crowd widest .04 limbs 90 twigs 16 sprigs 5 each 3 angle 96 lift .32 hang .25 gnarl .15 leaf 13 slim .17 coarse coarse seed s needles oakbark leaves needle
+    growth high high*.0105 bare .06 spread .36*crowd widest .04 limbs 110 twigs 14 sprigs 15 each 8 angle 96 lift .32 hang .2 gnarl .15 leaf 4.4 slim .13 coarse coarse seed s combs oakbark leaves needle
   else if palm
     high = if(h>0,h,900)*rnd(.85,1.1)
     a = 0..2
@@ -328,3 +328,61 @@ def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=of
   else if gravel+shingle
     sow stones every 14 sway 0
     sow stones r 6 every 60 sway 0
+
+// In the air on all sides of the lens. `thick 2` is twice as many.
+mat snowcrystal color=rgb(.95,.96,.97)
+  through = .5
+  thin = 1
+  rough = 1
+  spec = 0
+
+def snowflake wide=.12..0.6 : snowcrystal
+  blades 5 wide*.7 width wide*.6 radius wide*.1 lean 75 curl 0 seg 1 seed 0..99999
+
+def snowfall thick=1
+  fall snowflake every 15*pow(thick,-1/3) speed 95
+
+// A drop gathers light from all around it and spreads it along its way.
+mat rainwater share=1
+  color = rgb(.95,.97,.98)
+  clear = 1-share
+  through = .5
+  thin = 1
+  rough = 0
+  spec = 0
+
+def raindrop r=.06..0.14 streak=0 : rainwater
+  if streak
+    blades 2 streak width r*2 radius 0 lean 0 curl 0 seg 1 rainwater share min(1,r*5/streak)
+  else
+    ball r
+
+def rainfall thick=1
+  fall raindrop every 11*pow(thick,-1/3) speed 720 to 12m
+
+def leaffall thick=1
+  fall airborne every 90*pow(thick,-1/3) speed 105 flutter 32 spin .5
+
+def airborne : fallenleaf
+  fallen 1 radius 0 deep 0 length 5..9 slim .6 seed 0..99999
+
+// Dust that a sunbeam shows.
+mat mote color=rgb(.9,.87,.8)
+  through = .5
+  thin = 1
+  spec = 0
+
+def dustmote long=.012..0.05 : mote
+  blades 1 long width long*.8 radius 0 lean 0 curl 0 seg 1
+
+def motes thick=1
+  fall dustmote every 5*pow(thick,-1/3) speed 1.6 flutter 5 spin .2 to 500
+
+mat firefly
+  color = rgb(.08,.06,.03)
+  lit = pow(max(0,sin((t*.35+id)*6.283)),4)
+  glow = rgb(.55,1,.10)*20000*lit
+  opacity = lit > .001
+
+def fireflies thick=1
+  fall ball .9 firefly every 210*pow(thick,-1/3) speed -14 flutter 60 spin 0 where 260-p.y to 60m

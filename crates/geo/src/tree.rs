@@ -39,11 +39,20 @@ pub struct Tree {
     /// Length of a leaf, and its width relative to that.
     pub leaf: f32,
     pub slim: f32,
-    /// Sprigs carry bundles of needles instead of leaves.
-    pub needles: bool,
+    pub foliage: Foliage,
     /// Built from leaves this many times larger, and fewer of everything.
     pub coarse: f32,
     pub seed: u32,
+}
+
+/// What sprigs carry.
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub enum Foliage {
+    Leaves,
+    /// Bundles of long needles around the sprig, as on pines.
+    Tufts,
+    /// Short needles in a row on both sides, as on firs.
+    Combs,
 }
 
 /// A piece of wood about to grow.
@@ -161,7 +170,17 @@ impl Growth<'_> {
         }
         // Wood that is thin beside the leaves is not worth its triangles.
         if t.coarse < [1e9, 24.0, 6.0, 1.5][s.order] {
-            self.bark(&line, s);
+            let mut skin = line.clone();
+            if s.p == V3::ZERO {
+                // On a slope the ground falls away below one side.
+                skin.insert(0, (s.dir * (-2.5 * s.r), s.dir, s.r));
+            }
+            if s.tip > 0.5 {
+                // A trunk that forks is round between its stems.
+                let (p, d, r) = line[steps];
+                skin.extend([0.5f32, 1.0, 1.5].map(|a| (p + d * (r * a.sin()), d, r * a.cos())));
+            }
+            self.bark(&skin, s);
         }
         line
     }
@@ -211,7 +230,7 @@ impl Growth<'_> {
         let len = match s.order {
             0 => t.room(p, dir) * vary,
             1 => s.len * (0.46 - 0.26 * q) * vary + 0.012 * t.height,
-            _ => (s.len * (0.55 - 0.3 * q) * vary).max(2.5 * t.leaf),
+            _ => (s.len * (0.55 - 0.3 * q) * vary * if t.foliage == Foliage::Combs { 0.55 } else { 1.0 }).max(2.5 * t.leaf),
         };
         // Shoots are as thick as their length needs, thinner than what
         // carries them.
@@ -258,6 +277,9 @@ impl Growth<'_> {
     /// The leaves of one sprig.
     fn sprig(&mut self, line: &[Joint], s: &Shoot) {
         let t = self.t;
+        if t.foliage == Foliage::Combs {
+            return self.comb(line, s);
+        }
         // Fewer but larger leaves cover as much.
         let n = fewer(t.leaves, t.coarse);
         let size = t.leaf * (s.many * t.leaves as f32 / n as f32).sqrt();
@@ -266,8 +288,8 @@ impl Growth<'_> {
             self.turn += GOLDEN + 0.8 * self.r.f();
             let out = around(d, self.turn);
             let long = size * self.r.range(0.62, 1.18);
-            if t.needles {
-                self.needles(p, d, long);
+            if t.foliage == Foliage::Tufts {
+                self.tuft(p, d, long);
                 continue;
             }
             // Leaves stand off the sprig and hang from their stalks.
@@ -297,8 +319,44 @@ impl Growth<'_> {
         }
     }
 
+    /// Needles on both sides of the sprig. At its heart they are so dense that
+    /// one strip stands for them.
+    fn comb(&mut self, line: &[Joint], s: &Shoot) {
+        let t = self.t;
+        // Fewer but larger ones cover as much.
+        let k = s.many.sqrt();
+        let (n, size) = (fewer(t.leaves, t.coarse), t.leaf * k);
+        let ((a, d, _), (b, ..)) = (along(line, 0.0), along(line, 1.0));
+        let way = (b - a) * k;
+        let level = d.cross(V3::Y);
+        let side = (level + around(d, self.r.f() * TAU) * (0.1 + 0.4 * level.len())).norm();
+        let (side, up) = ((side - d * side.dot(d)).norm(), side.cross(d).norm());
+        let who = self.r.f();
+        let fan = |g: &mut Growth, tri: [(V3, f32, f32); 3]| {
+            let base = g.m.p.len() as u32;
+            for (p, x, s) in tri {
+                g.m.p.push(p);
+                g.m.n.push((up + side * (0.5 * (x - 0.5))).norm());
+                g.m.uv.push(mark(who, x, s));
+            }
+            g.m.tri.push([base, base + 1, base + 2]);
+            g.m.slot.push(1);
+        };
+        let (wide, thin) = (side * (0.2 * size), side * (0.1 * size));
+        fan(self, [(a - wide, 0.0, 0.0), (a + wide, 1.0, 0.0), (a + way + thin, 0.8, 1.0)]);
+        fan(self, [(a - wide, 0.0, 0.0), (a + way + thin, 0.8, 1.0), (a + way - thin, 0.2, 1.0)]);
+        let w = d * (0.5 * t.slim * size);
+        for i in 0..2 * n {
+            let q = (i as f32 + self.r.f()) / (2 * n) as f32;
+            let x = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let dir = (d * 0.8 + side * x + up * (0.35 * self.r.gauss())).norm();
+            let (p, long) = (a + way * q, size * (1.0 - 0.5 * q) * self.r.range(0.8, 1.2));
+            fan(self, [(p - w * x, 0.5, 0.0), (p + w * x, 0.5, 0.0), (p + dir * long, 0.5 + 0.5 * x, 1.0)]);
+        }
+    }
+
     /// A bundle of needles around the sprig, pointing forward.
-    fn needles(&mut self, p: V3, d: V3, len: f32) {
+    fn tuft(&mut self, p: V3, d: V3, len: f32) {
         let who = self.r.f();
         for _ in 0..5 {
             self.turn += GOLDEN;
@@ -340,7 +398,7 @@ mod tests {
             gnarl: 0.7,
             leaf: 12.0,
             slim: 0.55,
-            needles: false,
+            foliage: Foliage::Leaves,
             coarse,
             seed: 4,
         }

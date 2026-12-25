@@ -30,13 +30,15 @@ pub struct Sight {
     pub left: V3,
     /// Heading for the sun, which scenery can hide.
     pub sun: bool,
+    /// Known to meet nothing solid.
+    pub open: bool,
     /// Decides where smoke on the way is looked at.
     pub seed: u32,
 }
 
 impl Sight {
     pub fn new(ray: Ray, s: f32) -> Sight {
-        Sight { ray, s, left: V3::ONE, sun: false, seed: 0 }
+        Sight { ray, s, left: V3::ONE, sun: false, open: false, seed: 0 }
     }
     /// From `o` to a light in direction `d` at distance `dist`.
     pub fn to_light(o: V3, d: V3, dist: f32, sun: bool, s: f32, seed: u32) -> Sight {
@@ -99,7 +101,7 @@ impl Matter {
     /// Dim lines of sight by everything that stands in their way.
     pub fn dim(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
         for s in sights.iter_mut().filter(|s| !s.is_dark()) {
-            if self.world.blocked(s.ray, s.s) {
+            if !s.open && self.world.blocked(s.ray, s.s) {
                 s.left = V3::ZERO;
             }
         }

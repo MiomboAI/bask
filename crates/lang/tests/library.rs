@@ -12,6 +12,9 @@ fn triangles(items: &[Item]) -> usize {
     shapes.values().sum()
 }
 
+/// What fills the air does not end at the ground, where nobody sees it.
+const AIRBORNE: [&str; 5] = ["rainfall", "snowfall", "leaffall", "motes", "fireflies"];
+
 #[test]
 fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
     let library = Film::compile("").unwrap();
@@ -38,7 +41,7 @@ fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
         }
         // A flame hangs above its wick; a stone, a puddle or a soft loaf is let
         // into the ground.
-        let stands = (-0.2 * size..0.03 * size).contains(&b.lo.y) || !scene.volumes.is_empty();
+        let stands = (-0.2 * size..0.03 * size).contains(&b.lo.y) || !scene.volumes.is_empty() || AIRBORNE.contains(&names[i]);
         (!stands || triangles > 400_000).then(|| format!("{}: from y {} up, {triangles} triangles", names[i], b.lo.y))
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();

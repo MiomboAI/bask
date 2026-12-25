@@ -11,6 +11,7 @@ use crate::matter::{Matter, Sight};
 use crate::media;
 use crate::openness::openness;
 use crate::scenery::{self, Scenery};
+use crate::shafts::Shafts;
 use crate::sky::Dome;
 use crate::spots::Spots;
 use crate::sunshine::Sunshine;
@@ -65,6 +66,8 @@ pub struct Prepared<'a> {
     pub caustics: Caustics,
     pub glow: Glow,
     pub spots: Spots,
+    /// Where the sun shines in the haze.
+    pub shafts: Option<Shafts>,
 }
 
 impl<'a> Prepared<'a> {
@@ -76,13 +79,15 @@ impl<'a> Prepared<'a> {
         let open = outside.sky.is_some() || outside.scenery.is_some();
         let room = open.then(|| around.iter().fold(bounds, |b, w| b.union(&w.bounds())));
         let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, scene.camera.xf[0].o, &matter.world, &around));
+        let paths = set.w * set.h * set.spp as usize;
+        let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|(dir, _)| Shafts::new(dir, &scene.camera, &matter.world, paths, set.seed));
         let view = View::new(&scene.camera, set);
         let lights = Lights::new(&scene.lights, &outside, sunshine, |env, openings| openness(&matter, env, openings, &view));
         let Outside { sky, scenery, .. } = outside;
         let bokeh = Bokeh::new(scene);
         let clouds = Clouds::new(&scene.volumes, scene.time, &view, set);
         let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
-        let mut r = Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, clouds, caustics, glow, spots };
+        let mut r = Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, clouds, caustics, glow, spots, shafts };
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
         r.spots = Spots::new(&r, &view, set);

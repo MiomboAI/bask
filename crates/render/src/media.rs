@@ -32,24 +32,35 @@ pub struct Scatter {
     pub g: f32,
 }
 
-/// Optical depth of height-graded haze along `o + d t`, `t` in `[0, len]`,
-/// for unit extinction at the base height.
-fn haze_depth(h: &Haze, o: V3, d: V3, len: f32) -> f32 {
+/// Haze along a way of length `len`: its optical depth for unit extinction at
+/// the base height, and the logarithm by which it thins out from end to end.
+fn haze_along(h: &Haze, o: V3, d: V3, len: f32) -> (f32, f32) {
     if !h.half_height.is_finite() {
-        return len;
+        return (len, 0.0);
     }
-    let k = std::f32::consts::LN_2 / h.half_height;
-    let at = |y: f32| (-(y - h.base).max(0.0) * k).exp();
-    let dy = d.y * len * k;
-    if dy.abs() < 1e-3 || o.y < h.base {
-        return at(o.y + d.y * len * 0.5) * len;
+    let [y0, y1] = [o.y, o.y + d.y * len].map(|y| (y - h.base).max(0.0) * std::f32::consts::LN_2 / h.half_height);
+    let thins = y1 - y0;
+    if thins.abs() < 1e-3 {
+        return ((-0.5 * (y0 + y1)).exp() * len, 0.0);
     }
-    at(o.y) * len * (1.0 - (-dy).exp()) / dy
+    (((-y0).exp() - (-y1).exp()) / thins * len, thins)
+}
+
+/// Share of a way through haze that thins out by `thins` after which a share
+/// `q` of its optical depth has been crossed.
+fn crossed(thins: f32, q: f32) -> f32 {
+    if thins == 0.0 {
+        q
+    } else if thins < 0.0 {
+        1.0 - crossed(-thins, 1.0 - q)
+    } else {
+        (-(1.0 - q * (1.0 - (-thins).exp())).ln() / thins).min(1.0)
+    }
 }
 
 /// Share of light that `len` of haze lets through.
 pub fn through_haze(h: &Haze, o: V3, d: V3, len: f32) -> V3 {
-    let depth = haze_depth(h, o, d, len.min(4e6));
+    let (depth, _) = haze_along(h, o, d, len.min(4e6));
     (h.scatter + h.absorb).map(|e| (-e * depth).exp())
 }
 
@@ -58,7 +69,7 @@ pub fn haze(h: &Haze, o: V3, d: V3, len: f32, u: f32) -> (V3, Option<Scatter>) {
     let ext = h.scatter + h.absorb;
     // Sky rays: far enough that uniform haze saturates, near enough for f32.
     let len = len.min(4e6);
-    let depth = haze_depth(h, o, d, len);
+    let (depth, thins) = haze_along(h, o, d, len);
     let trans = ext.map(|e| (-e * depth).exp());
     let e = ext.luma().max(1e-12);
     let total = 1.0 - (-e * depth).exp();
@@ -67,16 +78,7 @@ pub fn haze(h: &Haze, o: V3, d: V3, len: f32, u: f32) -> (V3, Option<Scatter>) {
     }
     // Pick optical depth in proportion to what scatters, invert for distance.
     let target = -(1.0 - u * total).ln() / e;
-    let (mut a, mut b) = (0.0, len);
-    for _ in 0..24 {
-        let m = 0.5 * (a + b);
-        if haze_depth(h, o, d, m) < target {
-            a = m;
-        } else {
-            b = m;
-        }
-    }
-    let t = 0.5 * (a + b);
+    let t = crossed(thins, target / depth) * len;
     let att = ext.map(|x| (-(x - e) * target).exp());
     let weight = h.scatter * att * (total / e);
     (trans, Some(Scatter { p: o + d * t, weight, g: h.g }))
@@ -119,5 +121,19 @@ mod tests {
         let (o, d) = (v3(0.0, 100.0, 0.0), v3(0.8, 0.6, 0.0));
         let (t, s) = haze(&h, o, d, 2000.0, 0.4);
         assert!((s.unwrap().weight.x + t.x - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn haze_is_looked_at_where_it_is() {
+        let h = Haze { scatter: V3::splat(2e-3), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: 50.0 };
+        for (o, d) in [(v3(0.0, 10.0, 0.0), v3(0.6, 0.8, 0.0)), (v3(0.0, 400.0, 0.0), v3(0.6, -0.8, 0.0)), (v3(0.0, 30.0, 0.0), V3::X)] {
+            // Light removed up to the point looked at, against what was asked for.
+            let whole = 1.0 - through_haze(&h, o, d, 480.0).x;
+            for u in [0.1, 0.5, 0.9] {
+                let p = haze(&h, o, d, 480.0, u).1.unwrap().p;
+                let part = 1.0 - through_haze(&h, o, d, (p - o).len()).x;
+                assert!((part / whole - u).abs() < 0.01, "{u}: {}", part / whole);
+            }
+        }
     }
 }

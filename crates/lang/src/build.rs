@@ -21,7 +21,7 @@ use crate::prims::{self, Prim, D};
 use crate::shape::{self, MOST};
 use crate::sound::{silences, SOUND};
 use crate::value::Val;
-use crate::vista::{Crop, Swell, VISTA};
+use crate::vista::{Crop, Flock, Swell, VISTA};
 use em_base::{hash, Xf};
 use em_geo::{Mesh, Shape};
 use em_scene::Slot;
@@ -62,6 +62,8 @@ pub struct Cache {
     pub bakes: Bakes,
     /// What grows where, by `sow` statement.
     pub crops: HashMap<u64, Rc<Crop>>,
+    /// What is in the air, by `fall` statement.
+    pub flocks: HashMap<u64, Rc<Flock>>,
     /// Open water, by `sea` statement.
     pub seas: HashMap<u64, Rc<Swell>>,
 }
@@ -73,6 +75,7 @@ impl Cache {
         self.spots.clear();
         self.crops.clear();
         self.seas.clear();
+        self.flocks.clear();
     }
 }
 

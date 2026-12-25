@@ -217,7 +217,8 @@ impl Air {
     pub fn between(&self, d: V3, km: f32) -> (V3, V3) {
         let s = (km / REACH).clamp(0.0, 1.0).sqrt() * SLICES as f32;
         let k = (s as usize).min(SLICES - 1);
-        let f = s - k as f32;
+        // Little air adds light in proportion to its length.
+        let f = if k == 0 { s * s } else { s - k as f32 };
         let mut sum = (V3::ZERO, V3::ZERO);
         for (c, w) in self.cells(d) {
             let at = |v: &[V3], start: V3| {

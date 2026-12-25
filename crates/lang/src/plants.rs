@@ -5,7 +5,7 @@ use crate::prims::D::*;
 use crate::prims::Prim;
 use em_geo::plants::{Clump, Fallen, Fronds, Leaf};
 use em_geo::rocks::Rock;
-use em_geo::tree::Tree;
+use em_geo::tree::{Foliage, Tree};
 
 pub const PLANTS: &[Prim] = &[
     Prim {
@@ -140,7 +140,8 @@ pub const PLANTS: &[Prim] = &[
             ("height", Req),
             ("radius", Req),
             ("leaves", Mat),
-            ("needles", Off),
+            ("tufts", Off),
+            ("combs", Off),
             ("bare", Num(0.25)),
             ("spread", Num(0.7)),
             ("widest", Num(0.45)),
@@ -177,7 +178,11 @@ pub const PLANTS: &[Prim] = &[
                 gnarl: a.num("gnarl"),
                 leaf: a.num("leaf"),
                 slim: a.num("slim"),
-                needles: a.on("needles"),
+                foliage: match (a.on("tufts"), a.on("combs")) {
+                    (true, _) => Foliage::Tufts,
+                    (_, true) => Foliage::Combs,
+                    _ => Foliage::Leaves,
+                },
                 coarse: a.num("coarse").clamp(1.0, 64.0),
                 seed: a.num("seed") as u32,
             };

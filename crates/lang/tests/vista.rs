@@ -74,3 +74,43 @@ fn water_covers_the_land_below_it() {
     assert!(stands(-100.0).abs() < 1.0, "on the water, {}", stands(-100.0));
     assert!((stands(400.0) - 40.0).abs() < 2.0, "on the shore, {}", stands(400.0));
 }
+
+/// Where every thing of a `fall` is, those in blocks too.
+fn aloft(s: &Scene) -> Vec<em_base::V3> {
+    let balls = s.items.iter().filter(|i| i.shape.mesh.bounds().size().x < 2e3);
+    // Each is a blade of two triangles, whose first corner stands for it.
+    balls.flat_map(|i| i.shape.mesh.tri.iter().step_by(2).map(|t| i.xf[0].point(i.shape.mesh.p[t[0] as usize]))).collect()
+}
+
+const AIR: &str = "def bit s=2\n  blades 1 s width s radius 0 lean 0 curl 0 seg 1\n";
+
+#[test]
+fn what_falls_keeps_its_way_and_its_neighbours() {
+    let src = format!("{AIR}void\nfall bit every 40 speed 200 flutter 0 spin 0 to 8m\nwind 0 left\nshot 9s 35mm from 0,900,400 to 0,900,0 on 0,900,-900\n");
+    let (dt, s) = (0.25, scenes(&src, &[3.0, 3.25]));
+    // The shutter shows each one a little further down.
+    let small = |i: &&em_scene::Item| i.shape.mesh.bounds().size().x < 2e3 && !i.no_shadow;
+    assert!(s[0].items.iter().filter(small).count() > 300);
+    for i in s[0].items.iter().filter(small) {
+        let way = i.xf[0].o - i.xf[1].o;
+        assert!(way.y > 0.02 * 200.0 * 0.8 && way.y < 0.02 * 200.0 * 1.25 && way.x.hypot(way.z) < 1e-2, "{way:?}");
+    }
+    // So does the next frame, whether they are drawn alone or in blocks.
+    let (a, b) = (aloft(&s[0]), aloft(&s[1]));
+    let inner = |p: &em_base::V3| (*p - em_base::v3(0.0, 900.0, -100.0)).len() < 220.0;
+    let gone = a.iter().filter(|p| inner(p)).filter(|p| {
+        ![0.82, 1.0, 1.22].iter().any(|k| b.iter().any(|q| (**p - *q - em_base::v3(0.0, 200.0 * k * dt, 0.0)).len() < 0.5))
+    });
+    let all = a.iter().filter(|p| inner(p)).count();
+    assert!(all > 200 && gone.count() * 50 < all, "{all}");
+    // As many as was asked for.
+    let share = all as f32 / (4.0 / 3.0 * std::f32::consts::PI * 220f32.powi(3) / 40f32.powi(3));
+    assert!((share - 1.0).abs() < 0.15, "{share}");
+}
+
+#[test]
+fn nothing_falls_through_the_ground() {
+    let src = format!("{AIR}land p.x*.5\nfall bit every 50 to 9m\nshot 4s 35mm from 0,160,400 to 0,130,0\n");
+    let low = scenes(&src, &[1.0]).iter().flat_map(aloft).map(|p| p.y - 0.5 * p.x).fold(f32::INFINITY, f32::min);
+    assert!(low > -450.0 && low < 20.0, "{low}");
+}

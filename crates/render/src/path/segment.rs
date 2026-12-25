@@ -12,8 +12,12 @@ use em_base::{Fx8, Ix8, V3x8, V3};
 use em_geo::{Hit, Ray};
 use std::array::from_fn;
 
-/// Clear air is invisible over shorter distances, cm.
+/// Clear air is invisible over shorter distances, cm, and shaded in rooms and
+/// under trees.
 const NEAR_AIR: f32 = 2_000.0;
+/// Points in the haze that are lit on the way from the lens. Shafts of light
+/// are made of them.
+const AIR: u32 = 8;
 
 /// What stretches of paths have come upon, worked off in eights.
 #[derive(Default)]
@@ -81,14 +85,20 @@ impl Tracer<'_> {
             let [place, pick, look @ ..] = evenly(combine(p.seed[i], 77 + wave), p.index[i]);
             if let Some(h) = &self.r.scene.haze {
                 let len = if hit.item == Hit::NONE { self.r.haze_ahead(h, o, d) } else { hit.t };
-                let (tr, s) = media::haze(h, o, d, len, pick);
-                if let (Some(at), true) = (s, wave < 3) {
-                    self.finds.motes.push(p.mote(id, at, look));
+                let n = if wave == 0 { AIR } else { 1 };
+                let mut pass = V3::ONE;
+                for k in 0..n {
+                    let (tr, s) = media::haze(h, o, d, len, (k as f32 + (pick + k as f32 * 0.618).fract()) / n as f32);
+                    if let (Some(at), true) = (s, wave < 3) {
+                        let look = look.map(|u: f32| (u + k as f32 * 0.755).fract());
+                        self.finds.motes.push(p.mote(id, Scatter { weight: at.weight / n as f32, ..at }, look));
+                    }
+                    pass = tr;
                 }
-                p.beta[i] = p.beta[i] * tr;
+                p.beta[i] = p.beta[i] * pass;
             }
             if let (Some(sky), true) = (&self.r.sky, hit.item != Hit::NONE && hit.t > NEAR_AIR) {
-                let (gain, pass) = sky.between(d, hit.t);
+                let (gain, pass) = sky.between(d, hit.t - NEAR_AIR);
                 p.add(i, p.beta[i] * gain);
                 p.beta[i] = p.beta[i] * pass;
             }
@@ -202,7 +212,14 @@ impl Tracer<'_> {
             let mut parts = [V3::ZERO; PARTS];
             parts[m.part as usize] = m.beta * m.at.weight * light[l] * (media::hg(m.at.g, m.d.dot(d[l])) / pdf[l]);
             let sun = look.sun.bits() >> l & 1 == 1;
-            let sight = Sight::to_light(m.at.p, d[l], dist[l], sun, p.s[i], combine(p.seed[i], p.index[i]));
+            let seed = combine(p.seed[i], p.index[i]);
+            let mut sight = Sight::to_light(m.at.p, d[l], dist[l], sun, p.s[i], seed);
+            if let (true, Some(shafts)) = (sun, &self.r.shafts) {
+                match shafts.lit(m.at.p, &mut Rng::new(combine(seed, l as u32))) {
+                    Some(false) => continue,
+                    known => sight.open = known.is_some(),
+                }
+            }
             self.shadows.push(ShadowRay { sight, path: m.path, light: parts });
         }
     }

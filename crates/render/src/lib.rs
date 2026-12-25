@@ -26,6 +26,7 @@ pub mod plan;
 pub mod prepare;
 pub mod regain;
 pub mod scenery;
+pub mod shafts;
 pub mod sky;
 pub mod spots;
 pub mod sunshine;

@@ -1,19 +1,23 @@
-//! Scenery built for one camera: land and water to the horizon, and plants,
-//! stones or leaves sown over the land.
+//! Scenery built for one camera: land and water to the horizon, plants, stones
+//! or leaves sown over the land, and what falls through the air.
 //!
 //! The statements only record what is wanted. Once the camera of the shot is
 //! known, `raise` turns the records into geometry, fine where the lens comes
 //! close and coarse where it never does. What the camera does during the
 //! whole shot decides that once, so detail never pops.
 
+mod fall;
 mod land;
 mod sea;
 mod sow;
+mod thing;
 mod wind;
 
+pub use fall::{Falling, Flock};
 pub use land::Land;
 pub use sea::{Sea, Swell};
 pub use sow::{Crop, Sown};
+use thing::Thing;
 pub use wind::Wind;
 
 use crate::ast::{Cmd, Span};
@@ -25,7 +29,7 @@ use em_base::{hash, v3, V3};
 use std::rc::Rc;
 
 /// Statements handled here.
-pub const VISTA: &[&str] = &["land", "sea", "sow"];
+pub const VISTA: &[&str] = &["land", "sea", "sow", "fall"];
 
 /// Half the side of land and water, cm. From eye height they end well within
 /// a tenth of a pixel of the true horizon.
@@ -36,6 +40,7 @@ pub enum Wish {
     Land(Rc<Land>),
     Sea(Rc<Sea>),
     Sown(Rc<Sown>),
+    Falling(Rc<Falling>),
 }
 
 /// A wish and where its origin stands.
@@ -52,7 +57,7 @@ impl Vista {
         match &self.wish {
             Wish::Land(l) => Some(l.at(x - self.at.x, z - self.at.z) + self.at.y),
             Wish::Sea(_) => Some(self.at.y),
-            Wish::Sown(_) => None,
+            Wish::Sown(_) | Wish::Falling(_) => None,
         }
     }
 }
@@ -136,6 +141,11 @@ impl Viewpoint {
         self.nearest(p).len()
     }
 
+    /// All places of the lens.
+    pub fn eyes(&self) -> impl Iterator<Item = V3> + '_ {
+        self.poses.iter().map(|q| q.0)
+    }
+
     /// Where the camera is on the whole.
     pub fn middle(&self) -> V3 {
         self.poses.iter().fold(V3::ZERO, |s, q| s + q.0) / self.poses.len() as f32
@@ -162,6 +172,7 @@ impl Builder<'_> {
         let (wish, place) = match c.head.as_str() {
             "land" => self.land(&c.args, at, names).map(|(l, p)| (Wish::Land(Rc::new(l)), p)),
             "sea" => self.sea(&c.args, at, names).map(|(s, p)| (Wish::Sea(Rc::new(s)), p)),
+            "fall" => self.fall(c, at, names).map(|(f, p)| (Wish::Falling(Rc::new(f)), p)),
             _ => self.sow(c, at, names).map(|(s, p)| (Wish::Sown(Rc::new(s)), p)),
         }?;
         let v = Vista { wish, at: V3::ZERO, id: self.env.seed };
@@ -177,6 +188,7 @@ impl Builder<'_> {
                 Wish::Land(l) => g.pieces.push(self.raise_land(l, v, now.view)),
                 Wish::Sea(s) => g.pieces.extend(self.raise_sea(s, v, now)?),
                 Wish::Sown(s) => self.raise_sown(s, v, &soil, now, g)?,
+                Wish::Falling(f) => self.raise_falling(f, v, &soil, now, g)?,
             }
         }
         Ok(())

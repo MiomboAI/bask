@@ -5,17 +5,15 @@
 //! different ones are repeated turned and tilted, so memory depends on how
 //! many levels of detail there are and not on how far the land goes.
 
-use super::{Conditions, Soil, Viewpoint, Vista, REACH};
+use super::{Conditions, Soil, Thing, Viewpoint, Vista, REACH};
 use crate::args::Want;
-use crate::ast::{Arg, Cmd, Expr, Span, Unit};
-use crate::build::{fuse, Builder, Names, Skin};
+use crate::ast::{Cmd, Span};
+use crate::build::{fuse, Builder, Names};
 use crate::error::{err, Result};
-use crate::eval::Var;
 use crate::group::{Group, Piece};
 use crate::place::Place;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_field::Program;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Parameter a definition may take to stand for this many copies in a row,
@@ -45,11 +43,7 @@ const LEVELS: u32 = 8;
 
 /// A recorded `sow` statement.
 pub struct Sown {
-    item: Cmd,
-    at: Span,
-    /// What the statement could see, to build the copies with later.
-    scopes: Vec<HashMap<String, Var>>,
-    skin: Skin,
+    thing: Thing,
     /// Distance between neighbours.
     every: f32,
     /// Share of the places that are taken, over `p`.
@@ -153,6 +147,15 @@ fn fineness(g: &Group) -> (f32, f32) {
     ((area / n.max(1) as f32).sqrt().max(1e-3), n as f32)
 }
 
+/// How far a thing reaches to the sides about `y` above its foot.
+fn girth(g: &Group, y: f32, band: f32) -> f32 {
+    let far = |(p, xf): (&Piece, Xf)| {
+        let near = p.shape.mesh.p.iter().map(|q| xf.point(*q)).filter(|q| (q.y - y).abs() < band);
+        near.map(|q| q.x.hypot(q.z)).fold(0.0, f32::max)
+    };
+    g.solids().map(far).fold(0.0, f32::max)
+}
+
 /// Boxes around what is in the way of plants as high as `tall`: the trunk of
 /// a tree, not its crown, the legs of a table, not what is between them.
 fn feet(g: &Group, tall: f32) -> Vec<Aabb> {
@@ -203,62 +206,32 @@ impl Builder<'_> {
     /// `sow NAME [settings of it] every 6 where EXPR`.
     pub(super) fn sow(&mut self, c: &Cmd, at: Span, names: &Names) -> Result<(Sown, Place)> {
         let own = [("every", Want::Named), ("where", Want::Field), ("to", Want::Named), ("sway", Want::Named), ("vary", Want::Named)];
-        let split = c.args.iter().position(|a| matches!(&a.e, Expr::Name(n) if self.is_object(n)));
-        let Some(first) = split else { return err(at, "sow what? for example: sow tuft every 6") };
-        // The settings of `sow` may stand before or after the thing sown.
-        let (mut mine, mut its) = (c.args[..first].to_vec(), vec![]);
-        let mut k = first + 1;
-        while k < c.args.len() {
-            let hit = matches!(&c.args[k].e, Expr::Name(n) if own.iter().any(|o| o.0 == n));
-            let to = if hit { &mut mine } else { &mut its };
-            to.extend_from_slice(&c.args[k..(k + 1 + hit as usize).min(c.args.len())]);
-            k += 1 + hit as usize;
-        }
-        let Expr::Name(head) = &c.args[first].e else { unreachable!("found by name") };
-        let got = self.arguments("sow", &own.map(|(n, w)| (n.to_string(), w)), false, &mine, names)?;
+        let (thing, got) = self.thing(c, &own, at, names)?;
         let num = |n: &str| got.vals.get(n).and_then(|v| v.num());
         let Some(every) = num("every").filter(|v| *v > 0.0) else { return err(at, "sow needs a spacing: every 6") };
         let keep = match got.fields.get("where") {
             Some((e, span)) => Some(self.field(e, *span, 1..=1)?),
             None => None,
         };
-        let takes = |p: &str| self.lib.defs.get(head).is_some_and(|d| d.params.iter().any(|q| q.name == p));
         let sown = Sown {
             every,
             keep,
             far: num("to"),
             sway: num("sway"),
             vary: num("vary").unwrap_or(0.2).clamp(0.0, 0.95),
-            crowds: takes(CROWD),
-            coarsens: takes(COARSE),
-            item: Cmd { head: head.clone(), args: its, body: c.body.clone(), bind: None },
-            at,
-            scopes: self.env.scopes.clone(),
-            skin: self.skin.clone(),
+            crowds: self.knows(&thing, CROWD),
+            coarsens: self.knows(&thing, COARSE),
+            thing,
         };
         Ok((sown, got.place))
     }
 
     /// Copy number `kind` of the sown thing, built from parts `coarse` times
     /// larger and standing for `crowd` copies in a row.
-    fn specimen(&mut self, s: &Sown, seed: u64, (coarse, crowd): (f32, f32), kind: u64) -> Result<Rc<Group>> {
-        let mut c = s.item.clone();
-        for (p, on, v) in [(CROWD, s.crowds, crowd), (COARSE, s.coarsens, coarse)] {
-            if on {
-                c.args.extend([Expr::Name(p.into()), Expr::Num(v, Unit::None)].map(|e| Arg { e, span: s.at }));
-            }
-        }
-        let scopes = std::mem::replace(&mut self.env.scopes, s.scopes.clone());
-        let skin = std::mem::replace(&mut self.skin, s.skin.clone());
-        let was = (self.env.seed, self.env.draws);
-        (self.env.seed, self.env.draws) = (hash::combine64(seed, kind + 1), 0);
-        self.depth += 1;
-        let made = self.placed(&c, s.at, None, &Names::new());
-        self.depth -= 1;
-        (self.env.seed, self.env.draws) = was;
-        self.skin = skin;
-        self.env.scopes = scopes;
-        Ok(Rc::new(fuse(made?.all, kind)))
+    fn plantlet(&mut self, s: &Sown, seed: u64, coarse: f32, crowd: f32, kind: u64) -> Result<Rc<Group>> {
+        let told = [(CROWD, s.crowds, crowd), (COARSE, s.coarsens, coarse)];
+        let told: Vec<_> = told.into_iter().filter(|t| t.1).map(|t| (t.0, t.2)).collect();
+        self.specimen(&s.thing, seed, &told, kind)
     }
 
     pub(super) fn raise_sown(
@@ -295,11 +268,8 @@ impl Builder<'_> {
     /// Decide what grows where, seen from `view`.
     fn plant(&mut self, s: &Sown, v: &Vista, soil: &Soil, view: &Viewpoint, names: &Names) -> Result<Crop> {
         let seed = v.id;
-        let first = self.specimen(s, seed, (1.0, 1.0), 0)?;
+        let first = self.plantlet(s, seed, 1.0, 1.0, 0)?;
         let b = first.bounds();
-        if b.is_empty() {
-            return err(s.at, format!("{} has nothing to sow", s.item.head));
-        }
         let tall = b.hi.y.max(b.size().x).max(0.05);
         let (fine, count) = fineness(&first);
         let far = s.far.unwrap_or(4.0 * tall / view.pixel).min(REACH);
@@ -318,7 +288,7 @@ impl Builder<'_> {
         let mut kinds = 0;
         for l in 0..=top {
             let n = if count > HEAVY { KINDS / 2 } else { KINDS };
-            let copies = (0..n).map(|k| self.specimen(s, seed, ((l as f32).exp2(), crowd(l)), k)).collect::<Result<Vec<_>>>()?;
+            let copies = (0..n).map(|k| self.plantlet(s, seed, (l as f32).exp2(), crowd(l), k)).collect::<Result<Vec<_>>>()?;
             let tris = copies.iter().map(|c| fineness(c).1).sum::<f32>() / n as f32;
             let gap = s.every * crowd(l);
             let most = power_below((BED / tris.max(1.0)).sqrt()).min(WIDEST);
@@ -337,6 +307,12 @@ impl Builder<'_> {
         let hit = |x: f32, z: f32, r: f32| {
             things.iter().any(|b| x + r > b.lo.x && x - r < b.hi.x && z + r > b.lo.z && z - r < b.hi.z)
         };
+        // Nobody films from inside a tree: tall things keep off the lens.
+        let clear: Vec<(V3, f32)> = match upright {
+            true => view.eyes().map(|e| (e, 1.2 * girth(&first, e.y - soil.lie(e.x, e.z, 0.0).0, 0.1 * tall) + 15.0)).collect(),
+            false => vec![],
+        };
+        let inside = |p: V3| clear.iter().any(|(e, r)| (e.x - p.x).hypot(e.z - p.z) < *r);
         // Share of the places taken around some points; none under water.
         let keep = |p: &[V3]| {
             let p = soil.on(p);
@@ -410,7 +386,7 @@ impl Builder<'_> {
                 }
                 let (which, m) = within(id, 0, 1, lv.gap, s.vary, upright);
                 let p = v3(bx + m.o.x, 0.0, bz + m.o.z);
-                if dice.f() >= keep(&[p])[0] * fade || hit(p.x, p.z, 0.3 * lv.gap.min(tall)) {
+                if dice.f() >= keep(&[p])[0] * fade || hit(p.x, p.z, 0.3 * lv.gap.min(tall)) || inside(p) {
                     continue;
                 }
                 let (y, a, b) = soil.lie(p.x, p.z, lv.gap * 0.5);

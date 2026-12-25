@@ -54,6 +54,13 @@ impl Wind {
         speed * (0.35 + 0.95 * (gust * 1.9 - 0.45).clamp(0.0, 1.4))
     }
 
+    /// Velocity, cm/s, with which air near the ground carries along what sinks
+    /// through it at `speed` cm/s.
+    pub fn drift(&self, speed: f32) -> V3 {
+        // A breath of air at least, where nothing is said.
+        self.dir * self.speed.map_or(0.25 * speed.abs(), |v| 50.0 * v)
+    }
+
     /// How far something soft at `p` leans at time `t`, as the tangent of the
     /// angle in x and z.
     pub fn lean(&self, p: V3, t: f32, id: u64) -> V3 {

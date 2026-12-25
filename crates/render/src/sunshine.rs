@@ -8,7 +8,7 @@
 use crate::env::SUN_ANGLE;
 use crate::table::cells;
 use em_base::{par, Fx8, Mx8, V3x8, V3};
-use em_geo::{Hit, Ray, World};
+use em_geo::{Hit, Placed, Ray, World};
 
 /// Texels along each side of the picture.
 const SIDE: usize = 256;
@@ -46,7 +46,7 @@ impl Sunshine {
             let column = |x: usize| {
                 let (x, y) = (lo.0 + (x as f32 + 0.5) * cell, lo.1 + (y as f32 + 0.5) * cell);
                 let o = a * x + b * y + dir * high;
-                more.iter().chain([&world]).map(|w| high - first_blocker(w, o, -dir)).fold(f32::MIN, f32::max)
+                more.iter().chain([&world]).map(|w| high - first_blocker(w, o, -dir, keeps_still)).fold(f32::MIN, f32::max)
             };
             (0..SIDE).map(column).collect::<Vec<_>>()
         })
@@ -70,8 +70,12 @@ impl Sunshine {
     }
 }
 
-/// Distance to the first thing that casts a shadow and does not move.
-fn first_blocker(w: &World, o: V3, d: V3) -> f32 {
+fn keeps_still(i: &Placed) -> bool {
+    !i.moving && i.shape.mesh.motion.is_empty()
+}
+
+/// Distance to the first thing that casts a shadow, of those that `count`.
+pub fn first_blocker(w: &World, o: V3, d: V3, count: impl Fn(&Placed) -> bool) -> f32 {
     let mut ray = Ray { o, d, tmin: 0.0, tmax: f32::INFINITY };
     loop {
         let h = w.hit(ray, 0.0);
@@ -79,7 +83,7 @@ fn first_blocker(w: &World, o: V3, d: V3) -> f32 {
             return f32::INFINITY;
         }
         let i = &w.items[h.item as usize];
-        if !i.no_shadow && !i.moving && i.shape.mesh.motion.is_empty() {
+        if !i.no_shadow && count(i) {
             return h.t;
         }
         ray.tmin = h.t * 1.000_01 + 1e-3;
@@ -100,7 +104,7 @@ fn lowest(v: &[f32], r: usize) -> Vec<f32> {
 mod tests {
     use super::*;
     use em_base::{hash::Rng, v3, Xf};
-    use em_geo::{shapes, Placed, Shape};
+    use em_geo::{shapes, Shape};
     use std::sync::Arc;
 
     /// Wherever the sun is in fact visible the map says it may be, and most of
