@@ -8,6 +8,7 @@ use crate::group::Group;
 use crate::idiom;
 use crate::look::is_look;
 use crate::parse::parse;
+use crate::sims::Physics;
 use crate::survey::{self, Sight};
 use crate::view::Rig;
 use em_base::{hash, Aabb, Xf};
@@ -194,8 +195,18 @@ impl Film {
 
     /// Prepare a shot: lay it out at its first instant and solve the camera.
     pub fn stage(&self, shot: usize, cache: Cache) -> Fallible<Stage<'_>> {
-        let mut st = Stage { film: self, shot, cache, look: Look::default(), sounds: vec![], rig: None, first: HashMap::new() };
+        let mut st = Stage {
+            film: self,
+            shot,
+            cache,
+            look: Look::default(),
+            sounds: vec![],
+            rig: None,
+            physics: Physics::default(),
+            first: HashMap::new(),
+        };
         st.cache.new_shot();
+        st.rehearse()?;
         let (_, names, look) = st.instant(0.0)?;
         st.look = look;
         st.first = names.iter().map(|(n, o)| (n.clone(), o.bounds)).collect();
@@ -222,23 +233,55 @@ pub struct Stage<'a> {
     /// What is heard, in shot time, as from the camera's first position.
     pub sounds: Vec<Cue>,
     rig: Option<Rig>,
+    physics: Physics,
     /// Bounds of every named object at the start of the shot.
     first: HashMap<String, Aabb>,
 }
 
+/// Run all statements of a shot at scene time `t`.
+fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Builder<'c>, Group, Names) {
+    let mut b = Builder::new(&film.lib, cache);
+    b.env.clock = Clock { t, dur: film.shots[shot].dur };
+    b.env.push();
+    let mut names = Names::new();
+    b.env.seed = 1;
+    let mut all = b.block(&film.common, None, &mut names);
+    b.env.seed = hash::combine64(2, shot as u64);
+    let own = b.block(&film.shots[shot].body, None, &mut names);
+    all.append(&own, 0);
+    (b, all, names)
+}
+
+/// Fail with what went wrong so far, in reading order.
+fn checked(b: &mut Builder) -> Fallible<()> {
+    let mut e = std::mem::take(&mut b.errors);
+    e.sort_by_key(|e| (e.span.file, e.span.line, e.span.col));
+    if e.is_empty() { Ok(()) } else { Err(e) }
+}
+
 impl Stage<'_> {
+    /// Set up whatever moves by physics.
+    fn rehearse(&mut self) -> Fallible<()> {
+        let (film, shot, cache) = (self.film, self.shot, &mut self.cache);
+        let Shot { start, dur, .. } = film.shots[shot];
+        let mut bakes = std::mem::take(&mut cache.bakes);
+        let mut layout = |t: f32| -> Fallible<(Group, bool)> {
+            let (mut b, all, _) = lay_out(film, shot, cache, t);
+            checked(&mut b)?;
+            Ok((all, b.env.timed))
+        };
+        let (first, timed) = layout(start)?;
+        let physics = Physics::new(&first, timed, start + dur, &mut bakes, |t| Ok(layout(t)?.0));
+        self.cache.bakes = bakes;
+        self.physics = physics?;
+        Ok(())
+    }
+
     /// Evaluate everything at `t` seconds into the shot.
     fn instant(&mut self, t: f32) -> Fallible<(Scene, Names, Look)> {
         let shot = &self.film.shots[self.shot];
-        let mut b = Builder::new(&self.film.lib, &mut self.cache);
-        b.env.clock = Clock { t: shot.start + t, dur: shot.dur };
-        b.env.push();
-        let mut names = Names::new();
-        b.env.seed = 1;
-        let mut all = b.block(&self.film.common, None, &mut names);
-        b.env.seed = hash::combine64(2, self.shot as u64);
-        let own = b.block(&shot.body, None, &mut names);
-        all.append(&own, 0);
+        let (mut b, mut all, mut names) = lay_out(self.film, self.shot, &mut self.cache, shot.start + t);
+        self.physics.perform(shot.start + t, &mut all, &mut names);
 
         let deferred = std::mem::take(&mut b.deferred);
         let (mut camera, mut lights, mut air, mut look) = (None, vec![], vec![], Look::default());
@@ -288,11 +331,7 @@ impl Stage<'_> {
             // stays green, skies blue and sunsets orange.
             look.white = DAYLIGHT;
         }
-        if !b.errors.is_empty() {
-            let mut e = std::mem::take(&mut b.errors);
-            e.sort_by_key(|e| (e.span.file, e.span.line, e.span.col));
-            return Err(e);
-        }
+        checked(&mut b)?;
         flatten(all, &mut scene);
         Ok((scene, names, look))
     }

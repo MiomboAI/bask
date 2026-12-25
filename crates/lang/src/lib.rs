@@ -21,6 +21,7 @@ pub mod material;
 pub mod place;
 pub mod prims;
 pub mod shape;
+pub mod sims;
 pub mod sound;
 pub mod stage;
 pub mod survey;

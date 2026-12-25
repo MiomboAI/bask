@@ -40,11 +40,13 @@ pub struct Start {
     /// Velocity in cm/s and spin in radians per second.
     pub speed: V3,
     pub spin: V3,
-    /// Seconds it is held in place before it is let go.
+    /// Seconds before it is let go, and whether it is in the way until then.
     pub wait: f32,
+    pub hidden: bool,
+    pub touch: Touch,
 }
 
-/// How surfaces behave where they touch.
+/// How a body's surface behaves where it touches something.
 #[derive(Copy, Clone, Debug)]
 pub struct Touch {
     pub friction: f32,
@@ -56,19 +58,21 @@ pub struct Touch {
 
 impl Default for Touch {
     fn default() -> Self {
-        Touch { friction: 0.45, bounce: 0.25, roll: 0.02 }
+        Touch { friction: 0.45, bounce: 0.25, roll: 0.035 }
     }
 }
 
 struct Body {
     form: Arc<Form>,
+    touch: Touch,
     inv_mass: f32,
     x: V3,
     q: Quat,
     v: V3,
     w: V3,
-    /// Ticks until it is let go.
+    /// Ticks until it is let go; nothing meets a hidden body before that.
     wait: u32,
+    hidden: bool,
     /// Speed of its fastest point, averaged over the last tick.
     bustle: f32,
     /// Ticks spent lying still; asleep from `DOZE` on.
@@ -78,6 +82,9 @@ struct Body {
 impl Body {
     fn asleep(&self) -> bool {
         self.calm >= DOZE || self.wait > 0
+    }
+    fn absent(&self) -> bool {
+        self.hidden && self.wait > 0
     }
     fn world(&self, p: V3) -> V3 {
         self.x + self.q.turn(p)
@@ -114,7 +121,7 @@ impl Body {
     fn brake(&mut self, load: f32) {
         let turning = self.form.inertia.vector(self.q.back().turn(self.w)).len() / self.inv_mass;
         if !self.asleep() {
-            self.w *= 1.0 - (load * self.form.radius / turning.max(1e-20)).min(1.0);
+            self.w *= 1.0 - (self.touch.roll * load * self.form.radius / turning.max(1e-20)).min(1.0);
         }
     }
 }
@@ -163,7 +170,6 @@ pub struct Rigid {
     still: Grid,
     movers: Vec<Mover>,
     contacts: Vec<Contact>,
-    touch: Touch,
     /// Seconds since the beginning.
     time: f32,
     floor: f32,
@@ -172,7 +178,7 @@ pub struct Rigid {
 impl Rigid {
     /// Bodies that move among `obstacles` within `room`; whatever leaves it
     /// is no longer supported by anything.
-    pub fn new(obstacles: &[Obstacle], starts: Vec<Start>, touch: Touch, room: Aabb) -> Rigid {
+    pub fn new(obstacles: &[Obstacle], starts: Vec<Start>, room: Aabb) -> Rigid {
         let smallest = starts.iter().map(|s| s.form.radius).fold(f32::INFINITY, f32::min);
         let h = (smallest / 6.0).max(room.size().max_comp() / 1500.0);
         let parts: Vec<(&Mesh, Xf)> =
@@ -193,17 +199,26 @@ impl Rigid {
             v: s.speed,
             w: s.spin,
             wait: (s.wait * RATE).round().max(0.0) as u32,
+            hidden: s.hidden,
+            touch: s.touch,
             bustle: 0.0,
             calm: 0,
             form: s.form,
         });
         let floor = room.lo.y - 100.0;
-        Rigid { bodies: bodies.collect(), still, movers, contacts: vec![], touch, time: 0.0, floor }
+        Rigid { bodies: bodies.collect(), still, movers, contacts: vec![], time: 0.0, floor }
     }
 
     /// Nothing moves any more and nothing is about to.
     pub fn settled(&self) -> bool {
         self.bodies.iter().all(|b| b.wait == 0 && b.calm >= DOZE)
+    }
+
+    /// Go on until everything lies still, for at most `limit` seconds.
+    pub fn settle(&mut self, limit: f32) {
+        while self.time < limit && !self.settled() {
+            self.tick();
+        }
     }
 
     /// Transform of the mesh of body `i` for a remembered state.
@@ -212,7 +227,8 @@ impl Rigid {
         Xf { o: x - m.vector(self.bodies[i].form.center), ..m }
     }
 
-    /// Find all contacts anew. Those that were there before keep their load.
+    /// Find all contacts anew. Each of the old ones hands its load to the
+    /// nearest new one: what a body weighs on does not change that quickly.
     fn look(&mut self, pairs: &[(usize, usize)]) {
         for m in &mut self.movers {
             (m.now, m.next) = (m.path.at(self.time), m.path.at(self.time + LOOK));
@@ -227,17 +243,19 @@ impl Rigid {
         };
         let lots = par::map(n.div_ceil(LOT), |l| (l * LOT..((l + 1) * LOT).min(n)).flat_map(found).collect::<Vec<_>>());
         let mut new = lots.into_iter().flatten().collect::<Vec<_>>();
-        for c in &mut new {
-            let from = self.contacts.partition_point(|o| (o.a, o.b) < (c.a, c.b));
-            let near = 0.3 * self.bodies[c.a].form.radius;
-            let same = self.contacts[from..].iter().take_while(|o| (o.a, o.b) == (c.a, c.b));
-            let same = same.map(|o| ((o.mark - c.mark).len2(), o)).filter(|o| o.0 < near * near);
-            if let Some((_, o)) = same.min_by(|x, y| x.0.total_cmp(&y.0)) {
-                c.push = o.push;
-                c.hold = o.hold - c.n * o.hold.dot(c.n);
+        new.sort_by_key(|c| (c.a, c.b));
+        for same in new.chunk_by_mut(|x, y| (x.a, x.b) == (y.a, y.b)) {
+            let pair = (same[0].a, same[0].b);
+            let from = self.contacts.partition_point(|o| (o.a, o.b) < pair);
+            for o in self.contacts[from..].iter().take_while(|o| (o.a, o.b) == pair) {
+                let alike = same.iter_mut().filter(|c| c.n.dot(o.n) > 0.7);
+                let near = |c: &&mut Contact| (c.mark - o.mark).len2();
+                if let Some(c) = alike.min_by(|x, y| near(x).total_cmp(&near(y))) {
+                    c.push += o.push;
+                    c.hold += o.hold - c.n * o.hold.dot(c.n);
+                }
             }
         }
-        new.sort_by_key(|c| (c.a, c.b));
         self.contacts = new;
     }
 
@@ -308,10 +326,9 @@ impl Rigid {
         // Once more without the springs, which would leave speed behind.
         contacts.iter_mut().for_each(|c| self.press(c, false));
         for c in &contacts {
-            let load = self.touch.roll * c.push;
-            self.bodies[c.a].brake(load);
+            self.bodies[c.a].brake(c.push);
             if let Other::Body(j) = c.b {
-                self.bodies[j].brake(load);
+                self.bodies[j].brake(c.push);
             }
         }
         self.contacts = contacts;
@@ -334,6 +351,15 @@ impl Rigid {
         }
     }
 
+    /// A property of the two surfaces together.
+    fn both(&self, c: &Contact, f: impl Fn(&Touch) -> f32) -> f32 {
+        let a = f(&self.bodies[c.a].touch);
+        match c.b {
+            Other::Body(j) => 0.5 * (a + f(&self.bodies[j].touch)),
+            _ => a,
+        }
+    }
+
     /// How readily the two give way to each other along `n`.
     fn softness(&self, c: &Contact, n: V3) -> f32 {
         let other = match c.b {
@@ -351,7 +377,7 @@ impl Rigid {
         let l = across.len();
         if l > 1e-6 {
             let want = c.hold - across / self.softness(c, across / l);
-            let hold = want * (self.touch.friction * c.push / want.len().max(1e-20)).min(1.0);
+            let hold = want * (self.both(c, |t| t.friction) * c.push / want.len().max(1e-20)).min(1.0);
             self.act(c, hold - c.hold);
             c.hold = hold;
         }
@@ -374,7 +400,7 @@ impl Rigid {
     fn rebound(&mut self) {
         let contacts = std::mem::take(&mut self.contacts);
         for c in contacts.iter().filter(|c| c.push > 0.0 && c.approach < -20.0 * GRAVITY * DT) {
-            let want = -self.touch.bounce * c.approach - self.slip(c).dot(c.n);
+            let want = -self.both(c, |t| t.bounce) * c.approach - self.slip(c).dot(c.n);
             self.act(c, c.n * (want / self.softness(c, c.n)).max(0.0));
         }
         self.contacts = contacts;
@@ -382,7 +408,7 @@ impl Rigid {
 
     /// Pairs close enough to meet during the coming tick.
     fn pairs(&self) -> Vec<(usize, usize)> {
-        let mut order: Vec<usize> = (0..self.bodies.len()).collect();
+        let mut order: Vec<usize> = (0..self.bodies.len()).filter(|&i| !self.bodies[i].absent()).collect();
         let r = |b: &Body| b.form.radius * 1.05 + if b.asleep() { 0.0 } else { 1.5 * b.v.len() / RATE };
         let low = |i: usize| self.bodies[i].x.x - r(&self.bodies[i]);
         order.sort_by(|&a, &b| low(a).total_cmp(&low(b)).then(a.cmp(&b)));
@@ -435,13 +461,14 @@ fn entering(b: &Body, skin: &Grid, margin: f32, into: &impl Fn(V3) -> V3, out: &
             let to = -b.q.back().turn(best.n);
             let m = f.skin.smooth(at).1.norm();
             let side = (to - m * m.dot(to)) * stride;
-            if m.dot(to) < 0.93 || side.len() < 0.01 * f.spacing {
+            if m.dot(to) < 0.93 || side.len() < 0.002 * f.spacing {
                 break;
             }
             let q = at + side * (f.spacing / side.len().max(f.spacing));
             let (e, m) = f.skin.smooth(q);
             let q = q - m.norm() * e;
-            match look(q).filter(|h| h.gap < best.gap) {
+            // Not strictly lower, or points would lag behind a rolling body.
+            match look(q).filter(|h| h.gap < best.gap + 0.003 * f.spacing) {
                 Some(h) => (best, at) = (h, q),
                 None => stride *= 0.4,
             }
@@ -539,14 +566,16 @@ mod tests {
         Aabb::new(v3(-60.0, -5.0, -60.0), v3(60.0, 60.0, 60.0))
     }
     fn start(form: &Arc<Form>, at: Xf) -> Start {
-        Start { form: form.clone(), at, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0 }
+        let touch = Touch::default();
+        Start { form: form.clone(), at, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch }
     }
 
     #[test]
     fn a_ball_falls_like_one_bounces_and_comes_to_rest() {
         let form = Arc::new(Form::new(&shapes::sphere(2.0, 48)));
-        let s = start(&form, Xf::translate(v3(0.0, 22.0, 0.0)));
-        let mut b = Bake::new(Rigid::new(&[floor()], vec![s], Touch { bounce: 0.5, ..Touch::default() }, room()));
+        let touch = Touch { bounce: 0.5, ..Touch::default() };
+        let s = Start { touch, ..start(&form, Xf::translate(v3(0.0, 22.0, 0.0))) };
+        let mut b = Bake::new(Rigid::new(&[floor()], vec![s], room()));
         let y = |b: &mut Bake<Rigid>, t: f32| b.at(t).0[0].0.y;
         assert!((y(&mut b, 0.15) - (22.0 - 0.5 * GRAVITY * 0.15 * 0.15)).abs() < 0.2);
         // Falls 20 cm in 0.202 s, then rises to about a quarter of that.
@@ -559,8 +588,9 @@ mod tests {
     #[test]
     fn a_pushed_ball_rolls_without_slipping() {
         let form = Arc::new(Form::new(&shapes::sphere(2.0, 48)));
-        let s = Start { speed: v3(40.0, 0.0, 0.0), ..start(&form, Xf::translate(v3(-20.0, 2.0, 0.0))) };
-        let mut b = Bake::new(Rigid::new(&[floor()], vec![s], Touch { roll: 0.0, ..Touch::default() }, room()));
+        let touch = Touch { roll: 0.0, ..Touch::default() };
+        let s = Start { speed: v3(40.0, 0.0, 0.0), touch, ..start(&form, Xf::translate(v3(-20.0, 2.0, 0.0))) };
+        let mut b = Bake::new(Rigid::new(&[floor()], vec![s], room()));
         let (p, q, _) = b.at(0.5);
         let v = (q[0].0 - p[0].0).x * RATE;
         let w = q[0].1.since(p[0].1).z * RATE;
@@ -576,7 +606,7 @@ mod tests {
         let cube = Arc::new(Form::new(&shapes::rounded_box(v3(2.0, 2.0, 2.0), 0.05, 2)));
         let up = |i: usize| Xf::translate(v3(0.06 * (i % 2) as f32, 2.02 * i as f32, 0.0));
         let stack = (0..5).map(|i| start(&cube, up(i))).collect();
-        let mut b = Bake::new(Rigid::new(&[floor()], stack, Touch::default(), room()));
+        let mut b = Bake::new(Rigid::new(&[floor()], stack, room()));
         b.at(2.5);
         assert!(b.process().settled());
         let top = b.at(2.5).0[4].0;
@@ -587,7 +617,7 @@ mod tests {
             let a = i as f32 * 2.4;
             Start { wait: 0.05 * i as f32, ..start(&ball, Xf::translate(v3(a.cos(), 6.0 + (i % 3) as f32 * 2.2, a.sin()))) }
         });
-        let mut b = Bake::new(Rigid::new(&[floor()], heap.collect(), Touch::default(), room()));
+        let mut b = Bake::new(Rigid::new(&[floor()], heap.collect(), room()));
         let end: Vec<V3> = b.at(4.0).0.iter().map(|s| s.0).collect();
         for i in 0..14 {
             assert!(end[i].y > 0.97, "ball {i} sank to {}", end[i].y);

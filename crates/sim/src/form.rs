@@ -77,24 +77,38 @@ fn mass(m: &Mesh) -> (f32, V3, Xf) {
     (vol as f32, o + v(com[0], com[1], com[2]), inertia)
 }
 
-/// Vertices spread evenly over the surface. In every cube of side `cell` the
-/// one farthest out wins, so corners are always among them.
-fn touching(mesh: &Mesh, cell: f32) -> Vec<V3> {
-    let mut m = mesh.clone();
-    m.refine(cell, 200_000);
+/// Points spread evenly over the surface, one for every cube of side `cell`
+/// and each of the six directions its surface may face. The one that sticks
+/// out most that way wins, then the one farthest out: flat sides keep their
+/// full width and corners are always among them.
+fn touching(m: &Mesh, cell: f32) -> Vec<V3> {
     let c = m.bounds().center();
-    let mut best: HashMap<[i32; 3], V3> = HashMap::new();
-    for &p in &m.p {
-        let q = p - c;
-        let key = [q.x, q.y, q.z].map(|v| (v / cell).round() as i32);
-        let e = best.entry(key).or_insert(p);
-        if (p - c).len2() > (*e - c).len2() {
-            *e = p;
+    let mut best: HashMap<[i32; 4], (f32, V3)> = HashMap::new();
+    for t in 0..m.tri.len() {
+        let [a, b, d] = m.corners(t, 0.0);
+        let n = (b - a).cross(d - a).norm();
+        let axis = (0..3).max_by(|&i, &j| n[i].abs().total_cmp(&n[j].abs())).unwrap_or(0);
+        let way = if n[axis] < 0.0 { -1.0 } else { 1.0 };
+        let longest = (b - a).len().max((d - b).len()).max((a - d).len());
+        let k = (longest / cell).ceil().clamp(1.0, 200.0) as usize;
+        for i in 0..=k {
+            for j in 0..=k - i {
+                let p = a + (b - a) * (i as f32 / k as f32) + (d - a) * (j as f32 / k as f32);
+                let q = p - c;
+                let at = [q.x, q.y, q.z].map(|v| (v / cell).round() as i32);
+                let key = [at[0], at[1], at[2], axis as i32 * 2 + (way > 0.0) as i32];
+                let score = 4.0 * way * q[axis] + q.len();
+                let e = best.entry(key).or_insert((score, p));
+                if score > e.0 {
+                    *e = (score, p);
+                }
+            }
         }
     }
     // Hash maps have no order of their own; results must.
-    let mut out: Vec<([i32; 3], V3)> = best.into_iter().collect();
+    let mut out: Vec<([i32; 4], V3)> = best.into_iter().map(|(k, e)| (k, e.1)).collect();
     out.sort_unstable_by_key(|e| e.0);
+    out.dedup_by(|a, b| a.1 == b.1);
     out.into_iter().map(|e| e.1).collect()
 }
 
@@ -115,8 +129,9 @@ mod tests {
         assert!((f.inertia.y.y - (16.0 + 1.0) / 12.0).abs() < 1e-3);
         assert!(f.inertia.x.y.abs() < 1e-4);
         // All eight corners can touch.
-        let corners = f.points.iter().filter(|p| (p.map(f32::abs) - v3(2.0, 1.0, 0.5)).len() < 1e-4).count();
-        assert_eq!(corners, 8);
+        let corner = |p: &&V3| (p.map(f32::abs) - v3(2.0, 1.0, 0.5)).len() < 1e-4;
+        let corners: std::collections::HashSet<_> = f.points.iter().filter(corner).map(|p| p.map(|c| c.signum()).to_array().map(f32::to_bits)).collect();
+        assert_eq!(corners.len(), 8);
         let (d, n) = f.skin.sample(v3(0.0, 0.0, 0.45));
         assert!((d + 0.05).abs() < 0.02 && n.z > 0.8, "{d} {n:?}");
     }

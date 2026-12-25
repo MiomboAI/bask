@@ -10,6 +10,7 @@ use crate::build::{Builder, Names};
 use crate::error::{err, Result};
 use crate::group::Solid;
 use crate::material::MatRef;
+use crate::sims::Free;
 use em_base::{v3, Aabb, Xf, V3};
 use std::rc::Rc;
 
@@ -31,6 +32,8 @@ pub struct Place {
     pub relation: Option<(String, Option<String>)>,
     /// A liquid filling the object, and how full.
     pub with: Option<(MatRef, f32)>,
+    /// Physics takes over from here.
+    pub free: Option<Free>,
 }
 
 impl Default for Place {
@@ -46,6 +49,7 @@ impl Default for Place {
             gap: None,
             relation: None,
             with: None,
+            free: None,
         }
     }
 }

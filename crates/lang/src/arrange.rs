@@ -1,4 +1,4 @@
-//! Repetition: rows, rings, stacks, scatterings and heaps.
+//! Repetition: rows, rings, stacks, scatterings, heaps and showers.
 
 use crate::args::{Got, Want};
 use crate::ast::{Arg, Cmd, Expr, Span};
@@ -10,13 +10,60 @@ use crate::place::{rest, Place, RELATIONS};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use std::rc::Rc;
 
-pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "cover"];
+pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "cover", "drop"];
 
 /// Copies in a scattering differ, but only in this many ways, so that shapes
 /// are shared between them.
 const VARIANTS: u64 = 12;
 
+/// A repetition taken apart: its own arguments and what it repeats, unless
+/// that follows as an indented block.
+pub(crate) struct Many {
+    pub own: Vec<Arg>,
+    item: Option<Cmd>,
+}
+
 impl Builder<'_> {
+    /// Everything from the repeated object's name on belongs to it, except
+    /// where the whole arrangement goes and what `words` begin.
+    pub(crate) fn many(&self, c: &Cmd, words: &[&str]) -> Many {
+        let split = c.args.iter().position(|a| matches!(&a.e, Expr::Name(n) if self.is_object(n)));
+        let (own, item) = c.args.split_at(split.unwrap_or(c.args.len()));
+        let mut own = own.to_vec();
+        let item = match item.split_first() {
+            Some((Arg { e: Expr::Name(head), .. }, more)) => {
+                let ours = |n: &str| n == "at" || RELATIONS.contains(&n) || words.contains(&n);
+                let cut = more.iter().position(|a| matches!(&a.e, Expr::Name(n) if ours(n)));
+                let (args, place) = more.split_at(cut.unwrap_or(more.len()));
+                own.extend_from_slice(place);
+                Some(Cmd { head: head.clone(), args: args.to_vec(), body: vec![], bind: None })
+            }
+            _ => None,
+        };
+        Many { own, item }
+    }
+
+    /// Copy number `i` of what `c` repeats, built with its own randomness.
+    pub(crate) fn copy(&mut self, many: &Many, c: &Cmd, i: usize, varied: bool, at: Span) -> Result<Group> {
+        let outer = (self.env.seed, self.env.draws);
+        let v = if varied { hash::combine64(outer.0, i as u64) % VARIANTS } else { i as u64 };
+        self.env.seed = hash::combine64(outer.0, v + 1);
+        self.env.draws = 0;
+        self.env.push();
+        self.env.set("i", crate::value::Val::k(i as f32), false);
+        let mut g = Group::default();
+        let made = match &many.item {
+            Some(cmd) => self.placed(cmd, at, None, &Names::new()).map(|m| g.append(&m.all, 0)),
+            None => {
+                g = self.block(&c.body, None, &mut Names::new());
+                Ok(())
+            }
+        };
+        self.env.pop();
+        (self.env.seed, self.env.draws) = outer;
+        made.map(|_| g)
+    }
+
     /// `scatter 30 radius 12 blueberry on plate`, or with the thing to repeat
     /// as an indented block. Returns no `Place` when the copies already lie
     /// where they belong.
@@ -27,20 +74,10 @@ impl Builder<'_> {
         support: Option<&Rc<Solid>>,
         names: &Names,
     ) -> Result<(Group, Option<Place>)> {
-        // Everything from the repeated object's name on belongs to it, except
-        // where the whole arrangement goes.
-        let split = c.args.iter().position(|a| matches!(&a.e, Expr::Name(n) if self.is_object(n)));
-        let (own, item) = c.args.split_at(split.unwrap_or(c.args.len()));
-        let mut own = own.to_vec();
-        let inner = match item.split_first() {
-            Some((Arg { e: Expr::Name(head), .. }, more)) => {
-                let cut = more.iter().position(|a| matches!(&a.e, Expr::Name(n) if n == "at" || RELATIONS.contains(&n.as_str())));
-                let (args, place) = more.split_at(cut.unwrap_or(more.len()));
-                own.extend_from_slice(place);
-                Some(Cmd { head: head.clone(), args: args.to_vec(), body: vec![], bind: None })
-            }
-            _ => None,
-        };
+        if c.head == "drop" {
+            return Ok((self.dropped(c, at, support, names)?, None));
+        }
+        let many = self.many(c, &[]);
         let mut want: Vec<(String, Want)> =
             ["count", "radius", "spread"].iter().map(|n| (n.to_string(), Want::Value)).collect();
         if c.head == "cover" {
@@ -50,33 +87,12 @@ impl Builder<'_> {
             want.push(("where".into(), Want::Field));
             want.push(("spiral".into(), Want::Switch));
         }
-        let got = self.arguments(&c.head, &want, false, &own, names)?;
+        let got = self.arguments(&c.head, &want, false, &many.own, names)?;
         let Got { vals, fields, place, .. } = got;
         let count = vals.get("count").and_then(|v| v.nums()).unwrap_or(vec![1.0]);
         let n = count.iter().product::<f32>().clamp(0.0, 200_000.0) as usize;
         let radius = vals.get("radius").and_then(|v| v.num());
-
-        // One copy, built with its own randomness.
-        let copy = |b: &mut Self, i: usize| -> Result<Group> {
-            let outer = (b.env.seed, b.env.draws);
-            let varied = matches!(c.head.as_str(), "scatter" | "pile" | "stack" | "cover");
-            let v = if varied { hash::combine64(outer.0, i as u64) % VARIANTS } else { i as u64 };
-            b.env.seed = hash::combine64(outer.0, v + 1);
-            b.env.draws = 0;
-            b.env.push();
-            b.env.set("i", crate::value::Val::k(i as f32), false);
-            let mut g = Group::default();
-            let made = match &inner {
-                Some(cmd) => b.placed(cmd, at, None, names).map(|m| g.append(&m.all, 0)),
-                None => {
-                    g = b.block(&c.body, None, &mut Names::new());
-                    Ok(())
-                }
-            };
-            b.env.pop();
-            (b.env.seed, b.env.draws) = outer;
-            made.map(|_| g)
-        };
+        let varied = matches!(c.head.as_str(), "scatter" | "pile" | "stack" | "cover");
 
         let mut out = Group::default();
         let seed = self.env.seed;
@@ -91,7 +107,7 @@ impl Builder<'_> {
             "row" | "grid" | "ring" => {
                 let mut parts = vec![];
                 for i in 0..n {
-                    parts.push(copy(self, i)?);
+                    parts.push(self.copy(&many, c, i, varied, at)?);
                 }
                 let cell = parts.iter().fold(V3::ZERO, |m, g| m.max(g.bounds().size()));
                 let gap = place.gap.unwrap_or(cell.x.min(cell.z) * 0.2);
@@ -120,7 +136,7 @@ impl Builder<'_> {
                 let spread = vals.get("spread").and_then(|v| v.num());
                 let mut below: Option<Rc<Solid>> = None;
                 for i in 0..n {
-                    let mut g = copy(self, i)?;
+                    let mut g = self.copy(&many, c, i, varied, at)?;
                     let w = g.bounds().size();
                     let s = spread.unwrap_or(0.03 * w.x.min(w.z));
                     g.transform(&Xf::rotate(V3::Y, rnd() * std::f32::consts::TAU));
@@ -146,7 +162,7 @@ impl Builder<'_> {
                 let keep = |p: V3| field.as_ref().map_or(1.0, |f| f.eval_points(&[p], 0.0)[0]);
                 let mut parts = vec![];
                 for i in 0..n {
-                    parts.push(copy(self, i)?);
+                    parts.push(self.copy(&many, c, i, varied, at)?);
                 }
                 let reach: Vec<f32> = parts.iter().map(|g| g.bounds().size()).map(|s| 0.25 * (s.x + s.z)).collect();
                 let spots = match vals.get("spiral") {
@@ -171,13 +187,13 @@ impl Builder<'_> {
                 };
                 let mut parts = vec![];
                 for i in 0..n {
-                    let mut g = copy(self, i)?;
+                    let mut g = self.copy(&many, c, i, varied, at)?;
                     g.transform(&Xf::rotate(V3::Y, rnd() * std::f32::consts::TAU));
                     parts.push(Solid::new(g));
                 }
                 let offset = place.at.clone().unwrap_or_default();
                 let spots = if c.head == "pile" {
-                    heap(&parts, target.as_deref(), radius, &mut rnd)
+                    self.heap(&parts, target.as_deref(), radius)
                 } else {
                     strew(&parts, target.as_deref(), radius, &offset, &mut rnd)
                 };
@@ -247,76 +263,6 @@ fn strew(
                 return Some(Xf::translate(v3(x, y, z)));
             }
             None
-        })
-        .collect()
-}
-
-/// Round things dropped together: spheres relaxed against each other and the
-/// surface below until they are at rest.
-fn heap(parts: &[Rc<Solid>], base: Option<&Solid>, radius: Option<f32>, rnd: &mut impl FnMut() -> f32) -> Vec<Option<Xf>> {
-    let r: Vec<f32> = parts.iter().map(|p| p.bounds.size().dot(V3::ONE) / 6.0).collect();
-    let top = base.map_or(0.0, |b| b.bounds.hi.y);
-    let c = base.map_or(V3::ZERO, |b| b.bounds.center());
-    let mean = r.iter().sum::<f32>() / r.len().max(1) as f32;
-    let spread = radius.unwrap_or(match base {
-        Some(b) => b.bounds.size().x.min(b.bounds.size().z) * 0.3,
-        None => mean * (parts.len() as f32).cbrt() * 1.5,
-    });
-    let mut p: Vec<V3> = (0..parts.len())
-        .map(|i| {
-            let (d, a) = (spread * rnd().sqrt(), rnd() * std::f32::consts::TAU);
-            v3(c.x + d * a.cos(), top + mean * (1.0 + 2.0 * i as f32 / 6.0), c.z + d * a.sin())
-        })
-        .collect();
-    let mut old = p.clone();
-    let floor = |x: f32, z: f32| base.map_or(Some(0.0), |b| b.top_at(x, z));
-    for step in 0..400 {
-        let g = 0.05 * mean;
-        for i in 0..p.len() {
-            let v = (p[i] - old[i]) * 0.94;
-            old[i] = p[i];
-            p[i] += v + v3(0.0, -g, 0.0);
-        }
-        for _ in 0..4 {
-            for i in 0..p.len() {
-                for j in 0..i {
-                    let d = p[i] - p[j];
-                    let (l, m) = (d.len(), r[i] + r[j]);
-                    if l < m {
-                        let push = if l > 1e-5 { d * ((m - l) * 0.5 / l) } else { v3(0.0, m * 0.5, 0.0) };
-                        p[i] += push;
-                        p[j] = p[j] - push;
-                    }
-                }
-            }
-            for i in 0..p.len() {
-                // Sample the surface around the ball for height and slope.
-                let e = r[i] * 0.7;
-                let mut push = V3::ZERO;
-                for (dx, dz) in [(0.0, 0.0), (e, 0.0), (-e, 0.0), (0.0, e), (0.0, -e)] {
-                    if let Some(y) = floor(p[i].x + dx, p[i].z + dz) {
-                        let foot = p[i].y - (r[i] * r[i] - dx * dx - dz * dz).sqrt();
-                        if foot < y {
-                            let lift = (y - foot).min(r[i]);
-                            let n = v3(-dx, (r[i] * r[i] - dx * dx - dz * dz).sqrt(), -dz) / r[i];
-                            push += n * (lift * n.y * 0.6);
-                        }
-                    }
-                }
-                p[i] += push;
-            }
-        }
-        if step > 100 && p.iter().zip(&old).all(|(a, b)| (*a - *b).len() < 1e-4 * mean) {
-            break;
-        }
-    }
-    parts
-        .iter()
-        .zip(p)
-        .map(|(s, p)| {
-            floor(p.x, p.z)?;
-            Some(Xf::translate(p) * Xf::rotate(v3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).norm(), rnd() * 0.9)
-                * Xf::translate(-s.bounds.center()))
         })
         .collect()
 }

@@ -132,6 +132,23 @@ impl Builder<'_> {
                     g.place.with = Some((m, level));
                     continue;
                 }
+                "loose" => {
+                    g.place.free.get_or_insert_with(Default::default);
+                    continue;
+                }
+                "push" | "spin" | "after" | "bounce" => {
+                    let v = value(self, w)?;
+                    let free = g.place.free.get_or_insert_with(Default::default);
+                    match (w.as_str(), v.num(), v.v3()) {
+                        ("after", Some(t), _) => free.after = t,
+                        ("bounce", Some(b), _) => free.bounce = Some(b),
+                        ("push", None, Some(v)) => free.push = v,
+                        ("spin", None, Some(v)) => free.spin = v,
+                        ("after" | "bounce", ..) => return err(at, format!("{w} takes a number")),
+                        _ => return err(at, format!("{w} takes x,y,z")),
+                    }
+                    continue;
+                }
                 _ => {}
             }
             if RELATIONS.contains(&w.as_str()) {
@@ -179,7 +196,7 @@ impl Builder<'_> {
                 g.edits.sets.push((w.clone(), v));
                 continue;
             }
-            let known = want.iter().map(|p| p.0.as_str()).chain(["at", "turn", "tilt", "scale", "tall", "wide", "size", "with"]);
+            let known = want.iter().map(|p| p.0.as_str()).chain(["at", "turn", "tilt", "scale", "tall", "wide", "size", "with", "loose", "push", "bounce"]);
             let known = known.chain(RELATIONS.iter().copied()).chain(self.lib.mats.keys().map(|s| s.as_str()));
             let known = known.chain(self.lib.mods.keys().map(|s| s.as_str())).chain(crate::eval::COLORS.iter().map(|c| c.0));
             return err(at, match nearest(w, known) {

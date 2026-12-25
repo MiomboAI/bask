@@ -15,6 +15,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-base` | vectors, 8-wide SIMD, hashing, sampling, colour, threads, PNG | everything else |
 | `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients | geometry, light |
 | `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
+| `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies | materials, light, the language |
 | `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look | how it is made or used |
 | `em-shade` | surface scattering | scenes, geometry |
 | `em-render` | `render(&Scene, &mut ShotCache, &Settings) -> Frame` | the language |
@@ -46,8 +47,8 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 `place` (relations to positions), `arrange` (rows, scatterings, heaps),
 `cover` (copies set into a surface), `prims` (shapes), `shape` (fields compiled
 for shapes, bending, relief, sharing), `lamps` (emitters, vapour, liquids), `material` (bodies to
-field programs) -> `stage` (light, air), `look` (exposure, film stock) and
-`view` (camera) -> `Scene`.
+field programs) -> `sims` (physics) -> `stage` (light, air), `look` (exposure,
+film stock) and `view` (camera) -> `Scene`.
 
 The whole shot is re-evaluated for every instant. What does not read the
 clock is cached: statements per shot, definition calls by arguments, shapes
@@ -61,6 +62,10 @@ knows which function made it, which is how a cut shows a second material.
 Natural phrasings are accepted in `idiom.rs`, one table line each, never by
 special cases further down. Errors are one line, name the author's own line
 and column, and suggest the nearest word.
+
+Statements about physics only leave an `Order` in their group. `Physics` plays
+all orders of a shot out against everything else in it, once, from scene time
+0, and every instant looks up its state. Bakes are cached by what went in.
 
 Anything that can be written in the language belongs in `std/*.em`, not in
 Rust. Rust gets a new primitive only when the language cannot express it.

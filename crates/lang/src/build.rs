@@ -17,6 +17,7 @@ use crate::material::{Mat, MatRef};
 use crate::place::Place;
 use crate::prims::{self, Prim, D};
 use crate::shape::{self, MOST};
+use crate::sims::Bakes;
 use crate::sound::SOUND;
 use crate::value::Val;
 use em_base::{hash, Aabb, Xf};
@@ -46,10 +47,11 @@ pub struct Cache {
     fixed: HashMap<u64, (Rc<Group>, Vec<(String, Named)>)>,
     /// Automatically chosen spots, by statement.
     pub spots: HashMap<u64, (f32, f32)>,
+    pub bakes: Bakes,
 }
 
 impl Cache {
-    /// Forget layout, keep shapes and materials: for a new shot.
+    /// Forget layout, keep shapes, materials and simulations: for a new shot.
     pub fn new_shot(&mut self) {
         self.fixed.clear();
         self.spots.clear();
@@ -290,6 +292,10 @@ impl<'a> Builder<'a> {
         }
         let mut all = own.clone();
         all.append(&on_top, 0x746f70);
+        if let Some(free) = place.free {
+            // Whatever stands on a loose thing is part of it.
+            (own, all) = (self.let_go(own, free, false), self.let_go(all, free, false));
+        }
         let own = Solid::new(own);
         own.taken.replace(taken.iter().map(|b| b.transformed(&all_xf)).collect());
         Ok(Made { own, all, inner })

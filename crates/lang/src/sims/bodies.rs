@@ -1,0 +1,321 @@
+//! Rigid bodies: `loose` and `push` on any object, `drop`, and the heap that
+//! `pile` finds.
+
+use super::{keyed, Order, Task};
+use crate::args::{Got, Want};
+use crate::ast::{Cmd, Span};
+use crate::build::{Builder, Names};
+use crate::error::{err, Result};
+use crate::group::{Group, Piece, Solid};
+use em_base::{hash, v3, Aabb, Xf, V3};
+use em_geo::{shapes, Mesh, Shape};
+use em_sim::form::Form;
+use em_sim::rigid::{Rigid, Start, Touch};
+use em_sim::{Bake, Obstacle, GRAVITY};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// A body free to move.
+pub struct Loose {
+    pub pieces: Vec<Piece>,
+    pub free: Free,
+    /// Not there before it is let go.
+    pub hidden: bool,
+}
+
+/// How a thing is let go, as its statement says it.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct Free {
+    /// Velocity in cm/s and spin in turns per second.
+    pub push: V3,
+    pub spin: V3,
+    /// Scene time at which it is let go.
+    pub after: f32,
+    pub bounce: Option<f32>,
+}
+
+impl Free {
+    fn touch(&self) -> Touch {
+        let d = Touch::default();
+        Touch { bounce: self.bounce.unwrap_or(d.bounce), ..d }
+    }
+}
+
+/// Finished simulations and the forms of bodies, by what went into them.
+#[derive(Default)]
+pub struct Bakes {
+    forms: HashMap<u64, Arc<Form>>,
+    rigid: HashMap<u64, Rc<RefCell<Bake<Rigid>>>>,
+}
+
+impl Bakes {
+    /// Form of a body made of `pieces`, given in its own frame.
+    fn form(&mut self, pieces: &[Piece]) -> (u64, Arc<Form>) {
+        let key = pieces.iter().fold(1, |h, p| {
+            // Copies of a thing differ in the last digits of their transforms.
+            let round = |v: V3| v.map(|c| (c * 1e3).round() * 1e-3);
+            let m = Xf { x: round(p.xf.x), y: round(p.xf.y), z: round(p.xf.z), o: round(p.xf.o) };
+            keyed(hash::combine64(h, Arc::as_ptr(&p.shape) as u64), &m)
+        });
+        let form = self.forms.entry(key).or_insert_with(|| {
+            let mut mesh = Mesh::default();
+            for p in pieces {
+                let mut m = p.shape.mesh.clone();
+                m.transform(&p.xf);
+                mesh.append(&m);
+            }
+            Arc::new(Form::new(&mesh))
+        });
+        (key, form.clone())
+    }
+}
+
+/// Turn pieces into the frame of the first one, freed of its scale.
+fn framed(pieces: &[Piece]) -> (Xf, Vec<Piece>) {
+    let m = pieces[0].xf;
+    let x = m.x.norm();
+    let z = x.cross(m.y).norm();
+    let frame = Xf { x, y: z.cross(x), z, o: m.o };
+    let back = frame.inverse();
+    (frame, pieces.iter().map(|p| Piece { xf: back * p.xf, ..p.clone() }).collect())
+}
+
+/// Objects stand on y = 0, whether or not something is drawn there.
+fn ground() -> Obstacle {
+    Obstacle::still(Arc::new(Shape::new(shapes::plane(1e4, 1e4))), Xf::ID)
+}
+
+/// All loose bodies of a shot.
+pub(super) struct Cast {
+    bake: Rc<RefCell<Bake<Rigid>>>,
+    actors: Vec<Actor>,
+}
+
+struct Actor {
+    tag: u64,
+    /// When it appears.
+    from: f32,
+    /// In the body's frame.
+    pieces: Vec<Piece>,
+}
+
+impl Cast {
+    pub fn new(orders: &[Order], obstacles: &[Obstacle], end: f32, bakes: &mut Bakes) -> Option<Cast> {
+        let (mut actors, mut starts) = (vec![], vec![]);
+        let mut key = 0;
+        let mut room = Aabb::EMPTY;
+        for o in orders {
+            let Task::Body(b) = &o.task;
+            if b.pieces.is_empty() {
+                continue;
+            }
+            let (frame, mut pieces) = framed(&b.pieces);
+            let (form_key, form) = bakes.form(&pieces);
+            pieces.iter_mut().for_each(|p| p.id = hash::combine64(o.id, p.id));
+            let at = o.xf * frame;
+            let speed = o.xf.vector(b.free.push);
+            let spin = o.xf.vector(b.free.spin) * std::f32::consts::TAU;
+            let wait = b.free.after.max(0.0);
+            let touch = b.free.touch();
+            key = keyed(hash::combine64(key, form_key), &at);
+            for v in [speed.x, speed.y, speed.z, spin.x, spin.y, spin.z, wait, touch.bounce] {
+                key = hash::combine64(key, v.to_bits() as u64);
+            }
+            room = room.union(&reach(at.point(form.center), form.radius, speed, end));
+            starts.push(Start { form, at, speed, spin, wait, hidden: b.hidden, touch });
+            actors.push(Actor { tag: o.tag, from: if b.hidden { wait } else { 0.0 }, pieces });
+        }
+        if actors.is_empty() {
+            return None;
+        }
+        let around = |o: &&Obstacle| o.moves() || overlap(&o.shape.bounds().transformed(&o.path[0]), &room);
+        let mut near: Vec<Obstacle> = obstacles.iter().filter(around).cloned().collect();
+        near.push(ground());
+        for o in &near[..near.len() - 1] {
+            key = hash::combine64(key, Arc::as_ptr(&o.shape) as u64);
+            key = o.path.iter().fold(key, keyed);
+        }
+        let bake = bakes.rigid.entry(key).or_insert_with(|| {
+            Rc::new(RefCell::new(Bake::new(Rigid::new(&near, starts, room))))
+        });
+        Some(Cast { bake: bake.clone(), actors })
+    }
+
+    /// The pieces of every body present at `t`, each with the tag of its order.
+    pub fn at(&self, t: f32) -> Vec<(u64, Piece)> {
+        let mut bake = self.bake.borrow_mut();
+        let (a, b, f) = bake.at(t);
+        let mix = |i: usize| (a[i].0.mix(b[i].0, f), a[i].1.mix(b[i].1, f));
+        let states: Vec<_> = (0..self.actors.len()).map(mix).collect();
+        let poses: Vec<Xf> = states.into_iter().enumerate().map(|(i, s)| bake.process().pose(i, s)).collect();
+        let there = self.actors.iter().zip(poses).filter(|(a, _)| t >= a.from);
+        there.flat_map(|(a, m)| a.pieces.iter().map(move |p| (a.tag, Piece { xf: m * p.xf, ..p.clone() }))).collect()
+    }
+}
+
+/// Where a body may get to: it falls to the ground, and slides or rolls on
+/// for a while.
+fn reach(p: V3, r: f32, speed: V3, end: f32) -> Aabb {
+    let fall = (2.0 * (p.y + speed.y.max(0.0).powi(2) / (2.0 * GRAVITY)).max(0.0) / GRAVITY).sqrt();
+    let v = speed.x.hypot(speed.z);
+    let away = v * fall + (v * end).min(v * v / 30.0) + 0.5 * p.y.max(0.0).min(60.0) + 8.0 * r;
+    let up = speed.y.max(0.0).powi(2) / (2.0 * GRAVITY);
+    let (lo, hi) = (v3(p.x - away, (-2.0 * r).min(p.y - r), p.z - away), v3(p.x + away, p.y + up + 2.0 * r, p.z + away));
+    Aabb::new(lo, hi)
+}
+
+fn overlap(a: &Aabb, b: &Aabb) -> bool {
+    a.lo.x < b.hi.x && b.lo.x < a.hi.x && a.lo.y < b.hi.y && b.lo.y < a.hi.y && a.lo.z < b.hi.z && b.lo.z < a.hi.z
+}
+
+impl Builder<'_> {
+    /// Hand a finished object over to physics.
+    pub(crate) fn let_go(&self, g: Group, free: Free, hidden: bool) -> Group {
+        let Group { pieces, mut sims, .. } = g;
+        let id = self.env.seed;
+        sims.push(Order { tag: id, id, xf: Xf::ID, task: Task::Body(Rc::new(Loose { pieces, free, hidden })) });
+        Group { pieces: vec![], sims, ..g }
+    }
+
+    /// `drop 12 blueberry on bowl from 20`: things that fall one after the
+    /// other from a height above the middle of what they are dropped on.
+    pub(crate) fn dropped(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
+        const WORDS: &[&str] = &["from", "over", "radius", "after", "push", "spin", "bounce"];
+        let many = self.many(c, WORDS);
+        let want: Vec<_> = ["count"].iter().chain(WORDS).map(|n| (n.to_string(), Want::Value)).collect();
+        let Got { vals, place, .. } = self.arguments(&c.head, &want, false, &many.own, names)?;
+        let num = |n: &str| vals.get(n).and_then(|v| v.num());
+        let vector = |n: &str| -> Result<V3> {
+            match vals.get(n) {
+                None => Ok(V3::ZERO),
+                Some(v) => v.v3().map_or_else(|| err(at, format!("{n} takes x,y,z")), Ok),
+            }
+        };
+        let base = match &place.relation {
+            Some((_, Some(t))) => Some(names[t].solid.clone()),
+            _ => support.cloned(),
+        };
+        let b = base.as_ref().map_or(Aabb::new(V3::ZERO, V3::ZERO), |b| b.bounds);
+        let shift = place.at.clone().unwrap_or_default();
+        let shift = v3(shift.first().copied().unwrap_or(0.0), 0.0, shift.last().copied().unwrap_or(0.0));
+        let source = match vals.get("from").map(|v| v.nums()) {
+            None => v3(0.0, 20.0, 0.0),
+            Some(Some(v)) if v.len() == 1 => v3(0.0, v[0], 0.0),
+            Some(Some(v)) if v.len() == 3 => v3(v[0], v[1], v[2]),
+            _ => return err(at, "from takes a height or x,y,z"),
+        };
+        let c0 = b.center();
+        let source = v3(c0.x, b.hi.y, c0.z) + shift + source;
+        let n = num("count").unwrap_or(1.0).clamp(0.0, 5000.0) as usize;
+        let free = Free { push: vector("push")?, spin: vector("spin")?, after: num("after").unwrap_or(0.0), bounce: num("bounce") };
+        let mut out = Group::default();
+        let mut clock = free.after;
+        for i in 0..n {
+            let mut g = self.copy(&many, c, i, true, at)?;
+            let size = g.bounds().size();
+            let wide = num("radius").unwrap_or(if n > 1 { size.max_comp() * 0.8 } else { 0.0 });
+            // Everyone tumbles a little; nobody lets go of things squarely.
+            let mut draw = || self.env.draw();
+            let (d, a) = (wide * draw().sqrt(), draw() * std::f32::consts::TAU);
+            let axis = v3(draw() - 0.5, draw() - 0.5, draw() - 0.5).norm();
+            let (turn, wobble) = (draw() * std::f32::consts::TAU, draw());
+            let to = Xf::translate(source + v3(d * a.cos(), 0.0, d * a.sin()));
+            let own = if n > 1 { Xf::rotate(axis, turn) } else { Xf::ID };
+            g.transform(&(to * own * Xf::translate(-g.bounds().center())));
+            let spin = free.spin + if n > 1 { axis * (wobble * 1.5) } else { V3::ZERO };
+            let g = self.let_go(g, Free { after: clock, spin, ..free }, true);
+            out.append(&g, i as u64);
+            // The next one comes when this one is out of its way.
+            let clear = (2.0 * size.max_comp() / GRAVITY).sqrt() * 0.7;
+            clock += num("over").map_or(clear, |o| o / n as f32) * (0.5 + self.env.draw());
+        }
+        Ok(Group { set: true, ..out })
+    }
+
+    /// Let `parts` fall into a heap on `base`; what rolls off is left out.
+    pub(crate) fn heap(&mut self, parts: &[Rc<Solid>], base: Option<&Solid>, radius: Option<f32>) -> Vec<Option<Xf>> {
+        let Some(size) = parts.iter().map(|p| p.bounds.size().max_comp()).reduce(f32::max) else { return vec![] };
+        let b = base.map_or(Aabb::new(V3::ZERO, V3::ZERO), |b| b.bounds);
+        let heaped = size * (parts.len() as f32).cbrt() * 0.5;
+        let spread = radius.unwrap_or(base.map_or(heaped, |b| heaped.min(b.bounds.size().x.min(b.bounds.size().z) * 0.3)));
+        let layer = (0.6 * ((spread + 0.5 * size) / (0.5 * size)).powi(2)).max(1.0) as usize;
+        let top = v3(b.center().x, b.hi.y + 0.6 * size, b.center().z);
+        let mut starts = vec![];
+        let mut frames = vec![];
+        for (i, p) in parts.iter().enumerate() {
+            // Loose layers above the spot, each turned against the last.
+            let (k, l) = (i % layer, i / layer);
+            let (d, a) = (spread * ((k as f32 + 0.5) / layer as f32).sqrt(), i as f32 * 2.399_963);
+            let jitter = v3(self.env.draw() - 0.5, 0.0, self.env.draw() - 0.5) * (0.2 * size);
+            let axis = v3(self.env.draw() - 0.5, self.env.draw() - 0.5, self.env.draw() - 0.5).norm();
+            let at = Xf::translate(top + v3(d * a.cos(), 1.1 * size * l as f32, d * a.sin()) + jitter)
+                * Xf::rotate(axis, self.env.draw() * 1.2)
+                * Xf::translate(-p.bounds.center());
+            let (frame, pieces) = framed(&p.group.pieces);
+            let form = self.cache.bakes.form(&pieces).1;
+            let touch = Touch { bounce: 0.05, roll: 0.05, ..Touch::default() };
+            starts.push(Start { form, at: at * frame, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch });
+            frames.push(frame.inverse());
+        }
+        let margin = v3(spread + 4.0 * size, 0.0, spread + 4.0 * size);
+        let high = top.y + size * (2.0 + 1.1 * (parts.len() / layer) as f32);
+        let room = Aabb::new(v3(top.x, b.lo.y - size, top.z) - margin, v3(top.x, high, top.z) + margin);
+        let obstacles: Vec<Obstacle> = match base {
+            Some(b) => b.group.solids().map(|(p, xf)| Obstacle::still(p.shape.clone(), xf)).collect(),
+            None => vec![ground()],
+        };
+        let mut heap = Rigid::new(&obstacles, starts, room);
+        heap.settle(6.0);
+        let end = em_sim::Process::state(&heap);
+        let lowest = b.lo.y - 0.5 * size;
+        end.into_iter()
+            .enumerate()
+            .map(|(i, s)| (s.0.y > lowest).then(|| heap.pose(i, s) * frames[i]))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Cache, Film};
+    use em_base::V3;
+
+    /// Where things are that carry the material `plastic`, at a frame.
+    fn plastic(stage: &mut crate::Stage, frame: usize) -> Vec<V3> {
+        let s = stage.scene(frame).unwrap();
+        let ours = s.items.iter().filter(|i| i.materials[0].name == "plastic");
+        ours.map(|i| i.shape.bounds().transformed(&i.xf[0]).center()).collect()
+    }
+
+    #[test]
+    fn dropped_things_end_up_in_the_bowl_whichever_frame_is_asked_first() {
+        let film = Film::compile("table\n  bowl\n  drop 9 ball .7 plastic on bowl from 14").unwrap();
+        let mut a = film.stage(0, Cache::default()).unwrap();
+        let mut b = film.stage(0, Cache::default()).unwrap();
+        let end = plastic(&mut a, 60);
+        assert_eq!(plastic(&mut b, 5), plastic(&mut a, 5));
+        assert_eq!(plastic(&mut b, 60), end);
+        assert_eq!(end.len(), 9);
+        assert!(plastic(&mut a, 0).len() == 1);
+        assert!(end.iter().all(|p| p.x.hypot(p.z) < 6.0 && p.y > 74.5 && p.y < 79.0), "{end:?}");
+    }
+
+    #[test]
+    fn loose_things_wait_to_be_hit_and_piles_lie_still() {
+        let src = "table\n  box 1,5,3 plastic at 0,0 loose\n  ball 1.5 steel at -12,0 push 90,0,0";
+        let film = Film::compile(src).unwrap();
+        let mut s = film.stage(0, Cache::default()).unwrap();
+        assert!((plastic(&mut s, 1)[0] - V3::new(0.0, 76.5, 0.0)).len() < 0.05);
+        assert!(plastic(&mut s, 40)[0].y < 75.0, "should have been knocked over");
+
+        let film = Film::compile("table\n  plate\n    pile 12 ball .7 plastic").unwrap();
+        let mut s = film.stage(0, Cache::default()).unwrap();
+        let heap = plastic(&mut s, 0);
+        assert!(heap.len() >= 9 && heap == plastic(&mut s, 30));
+        for (i, a) in heap.iter().enumerate() {
+            assert!(heap[..i].iter().all(|b| (*a - *b).len() > 1.36));
+        }
+    }
+}

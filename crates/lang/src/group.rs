@@ -3,6 +3,7 @@
 
 use crate::cover::{surface_at, Dent};
 use crate::material::Mat;
+use crate::sims::Order;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{Hit, Placed, Ray, Shape, World};
 use em_scene::{Cue, Light, LightShape, Volume};
@@ -29,13 +30,21 @@ pub struct Group {
     pub lights: Vec<Light>,
     pub volumes: Vec<Volume>,
     pub sounds: Vec<Cue>,
+    /// What is yet to be simulated.
+    pub sims: Vec<Order>,
     /// Scenery (floor, room): never aimed at, never an obstacle.
     pub set: bool,
 }
 
 impl Group {
+    /// Its pieces, and those of loose bodies where they begin.
+    pub fn solids(&self) -> impl Iterator<Item = (&Piece, Xf)> {
+        let loose = self.sims.iter().flat_map(|o| o.bodies().iter().map(|p| (p, o.xf * p.xf)));
+        self.pieces.iter().map(|p| (p, p.xf)).chain(loose)
+    }
+
     pub fn bounds(&self) -> Aabb {
-        self.pieces.iter().fold(Aabb::EMPTY, |b, p| b.union(&p.shape.bounds().transformed(&p.xf)))
+        self.solids().fold(Aabb::EMPTY, |b, (p, xf)| b.union(&p.shape.bounds().transformed(&xf)))
     }
 
     /// Add everything in `o`; `id` keeps copies of one definition apart.
@@ -49,6 +58,7 @@ impl Group {
         self.lights.extend(o.lights.iter().cloned());
         self.volumes.extend(o.volumes.iter().cloned());
         self.sounds.extend(o.sounds.iter().map(|c| Cue { id: hash::combine64(id, c.id), ..c.clone() }));
+        self.sims.extend(o.sims.iter().map(|s| Order { id: hash::combine64(id, s.id), ..s.clone() }));
     }
 
     pub fn transform(&mut self, m: &Xf) {
@@ -72,10 +82,17 @@ impl Group {
         for c in &mut self.sounds {
             c.at = c.at.map(|p| m.point(p));
         }
+        for s in &mut self.sims {
+            s.xf = *m * s.xf;
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.pieces.is_empty() && self.lights.is_empty() && self.volumes.is_empty() && self.sounds.is_empty()
+        self.pieces.is_empty()
+            && self.lights.is_empty()
+            && self.volumes.is_empty()
+            && self.sounds.is_empty()
+            && self.sims.is_empty()
     }
 }
 
@@ -98,7 +115,7 @@ impl Solid {
 
     fn hit(&self, o: V3, d: V3) -> Option<Hit> {
         let w = self.world.get_or_init(|| {
-            World::new(self.group.pieces.iter().map(|p| Placed::new(p.shape.clone(), p.xf, p.xf)).collect())
+            World::new(self.group.solids().map(|(p, xf)| Placed::new(p.shape.clone(), xf, xf)).collect())
         });
         let h = w.hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
         (h.item != Hit::NONE).then_some(h)

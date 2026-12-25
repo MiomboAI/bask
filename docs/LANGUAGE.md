@@ -27,6 +27,9 @@ any vessel.
 into the surface of the object it is indented under, on all sides (`press .05`
 deep, `spiral` as plants grow, `where EXPR(p)`); `group turn t*20` moves the
 things in its block, placed by coordinates, as one; `for i 10`, `if a>b`.
+**Physics** `loose` frees an object until something hits it, `push 90,0,0`
+(cm/s) and `spin` set it going, `drop 12 berry on bowl from 20` lets things
+fall; optional `after 1s`, `over 2s`, `bounce .6`. A `pile` has come to rest.
 **Materials** take settings (`oak color #a97 rough .3`) and treatments
 (`steel worn dusty .4`, `stone wet`). `clean` removes the usual traces of use.
 **Light** `sun 17:30`, `sun golden|sunset|dusk|low|high back left`, `moon low`,
