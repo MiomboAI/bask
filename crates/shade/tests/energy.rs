@@ -129,6 +129,29 @@ fn any_mixture_conserves_energy_and_sampling_matches_evaluation() {
     }
 }
 
+/// A path goes through the body or is left with the rest. Nothing is lost by
+/// that, and none of the paths left weighs much more than others: those would
+/// be sparks in the picture.
+#[test]
+fn a_choice_to_go_through_the_body_leaves_no_heavy_paths() {
+    for share in [0.3, 0.9, 1.0] {
+        let whole = seen(&Surface { rough: k(0.3), ..white() }, 0.7, 1.5);
+        let through = whole.p_body().to_array()[0] * share;
+        let mut rest = whole;
+        rest.split_body(k(share));
+        let body = whole.albedo().0.x.to_array()[0] * share;
+        let (all, left) = (returned(&whole).0, returned(&rest).0);
+        assert!((body + left - all).abs() < 0.02, "share {share}: {body} through the body and {left} left of {all}");
+        let mut r = Rng::new(3);
+        let mut draw = || Fx8::from_array(from_fn(|_| r.f()));
+        let heaviest = (0..4096).fold(0.0f32, |m, _| {
+            let s = rest.sample(draw(), draw(), draw());
+            s.valid.select(s.weight.x, Fx8::zero()).to_array().into_iter().fold(m, f32::max)
+        });
+        assert!(heaviest / (1.0 - through) < 3.0, "share {share}: a path weighs {}", heaviest / (1.0 - through));
+    }
+}
+
 #[test]
 fn smooth_glass_splits_by_fresnel() {
     let s = Surface { rough: k(0.0), clear: k(1.0), ..white() };

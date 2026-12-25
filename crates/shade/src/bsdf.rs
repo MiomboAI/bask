@@ -437,10 +437,15 @@ impl Bsdf {
         self.pass
     }
 
-    /// Scale the diffuse body, keeping the lobe probabilities.
-    pub fn dim_body(&mut self, k: Fx8) {
-        self.albedo.0 = self.albedo.0 - self.body() * k.inv();
-        self.pass = self.pass * k;
+    /// What is left if a path had the choice to go through the body, for
+    /// `share` of the light that it sends on, and did not. Lobes are picked as
+    /// often as if there had been no such choice.
+    pub fn split_body(&mut self, share: Fx8) {
+        self.albedo.0 = self.albedo.0 - self.body() * share;
+        self.pass = self.pass * share.inv();
+        let rest = (self.p_body * share).inv().max(Fx8::splat(1e-6)).recip();
+        (self.p_coat, self.p_face) = (self.p_coat * rest, self.p_face * rest);
+        self.p_body = self.p_body * share.inv() * rest;
     }
 
     /// Leave the body to others in the lanes `known`. It is evaluated as ever,

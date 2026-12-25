@@ -238,8 +238,7 @@ impl Tracer<'_> {
         } else {
             k.beta = straight;
         }
-        let straight = k.sub.select(Fx8::one(), share.inv());
-        k.bsdf.dim_body(straight);
+        k.bsdf.split_body(k.sub.select(Fx8::zero(), share));
     }
 
     /// Light that has crossed the body from far away.
