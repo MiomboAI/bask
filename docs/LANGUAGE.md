@@ -54,8 +54,8 @@ at height 0; land stands out of it.
 **Physics** `loose` frees an object until something hits it, `push 90,0,0`
 (cm/s) and `spin` set it going, `drop 12 berry on bowl from 20` lets things
 fall; optional `after 1s`, `over 2s`, `bounce .6`. A `pile` has come to rest.
-`pour honey on pancakes` (or any material; `visc`, in Pa s, says how thick it
-is) runs from 14 cm above, `from 0,20,0`, `rate 8` ml/s, `after 1s`, `for 3s`;
+`pour honey on pancakes` (`syrup chocolate caramel cream batter paint`, or any
+material; `visc`, in Pa s, says how thick it is) runs from 14 cm above, `from 0,20,0`, `rate 8` ml/s, `after 1s`, `for 3s`;
 `after -2s` starts under way. A cup, bowl or glass fills up, with waves and
 bubbles; `pour milk in mug` clouds the coffee in it. `steam on mug` and `smoke
 on candle` rise in wisps: `thick 2`, `tall 30`, `draft 20,0,0` (cm/s), `after`,

@@ -206,7 +206,7 @@ impl Builder<'_> {
 
     /// Pour a liquid into whatever `vessel` is, up to `level` of its depth.
     pub(crate) fn fill(&mut self, vessel: &mut Group, mat: &MatRef, level: f32, at: Span) -> Result<()> {
-        let mat = self.material(mat, at)?;
+        let mat = self.material(&self.flowing(mat), at)?;
         let solid = Solid::new(vessel.clone());
         let Some(inside) = self.cache.bakes.pools.vessel(&solid, V3::ZERO, true) else {
             return err(at, "nothing here can hold a liquid");

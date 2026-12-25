@@ -175,13 +175,21 @@ fn room(path: &[V3], base: &Aabb, volume: f32) -> Aabb {
 }
 
 impl Builder<'_> {
+    /// A material as long as it flows: paint in the pot is not the dry coat
+    /// that goes by the same name. The library calls it `wet_paint`.
+    pub(super) fn flowing(&self, m: &MatRef) -> MatRef {
+        let wet = format!("wet_{}", m.name);
+        let name = if self.lib.mats.contains_key(&wet) { wet } else { m.name.clone() };
+        MatRef { name, ..m.clone() }
+    }
+
     /// `pour honey on pancakes from 0,20,0 rate 8 after 1 for 4`: a stream
     /// that begins `from` above the middle of the top of what it lands on.
     pub(crate) fn poured(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
         let asked = self.asked(&c.head, &["from", "rate", "after", "for"], &c.args, at, support, names)?;
         // `pour cream` names the liquid; the rest are arguments like any.
         let Some(mat) = &asked.got.mat else { return err(at, "pour takes a liquid, as in: pour honey on pancakes") };
-        let mat = self.material(&mat.clone().edited(&asked.got.edits), at)?;
+        let mat = self.material(&self.flowing(mat).edited(&asked.got.edits), at)?;
         let solid = &asked.base;
         let from = asked.from()?.unwrap_or(asked.over(14.0));
         let fill = solid.as_ref().and_then(|s| s.group.sims.iter().find_map(Order::fill));
@@ -240,5 +248,18 @@ mod tests {
         }
         let over = |b: &Aabb| b.hi.y > 3.2 && b.hi.y < 6.0 && b.hi.x < 5.5 && b.lo.x > -5.5;
         assert!(over(&late[0].shape.bounds()), "{:?}", late[0].shape.bounds());
+    }
+
+    #[test]
+    fn paint_is_wet_as_long_as_it_flows() {
+        let film = Film::compile("box 6,2,6 paint
+pour paint on box rate 4 after -.3
+mug with paint at 12
+shot 1s").unwrap();
+        let mut stage = film.stage(0, Cache::default()).unwrap();
+        let scene = stage.scene(1).unwrap();
+        let named = |name: &str| scene.items.iter().filter(|i| i.materials.iter().any(|m| m.name == name)).count();
+        // A body, a thread and what is in the mug; and the box.
+        assert_eq!((named("wet_paint"), named("paint")), (3, 1));
     }
 }

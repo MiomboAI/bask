@@ -511,6 +511,31 @@ mat juice : milk color=rgb(.84,.40,.035)
   radius = (.3,.15,.03)
 mat cream : milk color=rgb(.90,.84,.66)
   visc = .04
+mat chocolate color=rgb(.095,.034,.015) : milk
+  ior = 1.46
+  rough = .09
+  sss = .25
+  radius = (.03,.014,.008)
+  visc = 3
+mat caramel : milk color=rgb(.50,.20,.035)
+  ior = 1.49
+  rough = .07
+  radius = (.35,.14,.04)
+  visc = 4
+// What paint and batter are as long as they flow: pour and with look for the
+// wet one of a name first.
+mat wet_paint color=rgb(.38,.46,.48) : milk
+  stock = 1.2,1.5,1
+  ior = 1.48
+  rough = .05
+  sss = .3
+  radius = (.02,.012,.008)
+  visc = 1.5
+mat wet_batter : milk color=rgb(.80,.66,.40)
+  rough = .14
+  sss = .5
+  radius = (.1,.07,.04)
+  visc = 2
 
 // ---- Cloth: threads that cross over and under, count to the cm, each its
 // own shade. twill steps the crossings sideways, as in denim; weft tints the
