@@ -13,6 +13,10 @@ use em_render::PARTS;
 
 /// Squared difference between guides that never counts.
 const SLACK: f32 = 1e-3;
+/// How many standard deviations of difference in light still count as equal,
+/// by `Part`. What is seen directly or in a mirror has edges that no guide
+/// announces, and in a mirror they move otherwise than the surface.
+const ALIKE: [f32; PARTS] = [0.5, 1.0, 1.0];
 /// Difference to a pixel that is not there.
 const NEVER: f32 = 1e9;
 
@@ -62,8 +66,8 @@ fn add(here: &Layers, there: &Layers, way: &[u32], tile: &Tile, sums: &mut [Sum]
             m.add_to(sum, at, (-*far).exp());
         }
     }
-    for ((s, m), sum) in here.light.iter().zip(&moved).zip(sums) {
-        compare(s, m, &found, tile, &mut diff, |_, var| var + 1e-12);
+    for (((s, m), sum), tolerance) in here.light.iter().zip(&moved).zip(sums).zip(ALIKE) {
+        compare(s, m, &found, tile, &mut diff, |_, var| var * (tolerance * tolerance) + 1e-12);
         for ((_, _, at), far) in tile.cells().zip(&far) {
             m.add_to(sum, at, (-(*far + diff.patch(at).max(Fx8::zero()))).exp());
         }
