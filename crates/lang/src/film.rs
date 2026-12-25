@@ -30,6 +30,7 @@ const STD: &[&str] = &[
     include_str!("../std/nature.em"),
     include_str!("../std/furniture.em"),
     include_str!("../std/sets.em"),
+    include_str!("../std/venues.em"),
     include_str!("../std/lights.em"),
     include_str!("../std/looks.em"),
 ];

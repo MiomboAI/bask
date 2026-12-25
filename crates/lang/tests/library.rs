@@ -2,9 +2,15 @@
 
 use em_base::{par, Aabb};
 use em_lang::{Cache, Film};
-use em_scene::{Light, LightShape};
+use em_scene::{Env, Item, Light, LightShape};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// Copies share their shapes.
+fn triangles(items: &[Item]) -> usize {
+    let shapes: HashMap<_, _> = items.iter().map(|i| (Arc::as_ptr(&i.shape), i.shape.mesh.tri.len())).collect();
+    shapes.values().sum()
+}
 
 #[test]
 fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
@@ -18,16 +24,13 @@ fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
             Err(e) => return Some(format!("{}: {e:?}", names[i])),
         };
         let mut b = Aabb::EMPTY;
-        // Copies share their shapes.
-        let mut shapes = HashMap::new();
         for item in &scene.items {
             // Corner by corner: the box around a leaning box is too large.
             for p in &item.shape.mesh.p {
                 b.grow(item.xf[0].point(*p));
             }
-            shapes.insert(Arc::as_ptr(&item.shape), item.shape.mesh.tri.len());
         }
-        let triangles: usize = shapes.values().sum();
+        let triangles = triangles(&scene.items);
         let size = b.size().max_comp();
         if size > 1e5 {
             // Land to the horizon has hollows, and its price is per shot.
@@ -49,7 +52,7 @@ fn every_fixture_shines_from_where_it_is_asked_to_stand() {
     let faults = par::map(names.len(), |i| {
         let film = Film::compile(&format!("ball 3\nlight {} left\nvoid", names[i])).unwrap();
         let scene = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
-        let triangles: usize = scene.items.iter().map(|i| i.shape.mesh.tri.len()).sum();
+        let triangles = triangles(&scene.items);
         let left = |l: &Light| match l.shape {
             LightShape::Rect { c, .. } | LightShape::Disc { c, .. } | LightShape::Sphere { c, .. } => c.x < 0.0,
             _ => false,
@@ -76,4 +79,33 @@ fn nothing_in_the_library_replaces_something_else() {
         }
     }
     assert!(seen.len() > 100);
+}
+
+#[test]
+fn every_place_offers_a_lit_table_and_is_mostly_a_picture() {
+    let library = Film::compile("").unwrap();
+    let [.., places, _] = library.vocabulary();
+    let faults = par::map(places.len(), |i| {
+        if places[i] == "void" {
+            return None;
+        }
+        let film = Film::compile(&format!("mug\n{}", places[i])).unwrap();
+        let near = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
+        let Env::Backdrop(b) = &near.env else { return Some(format!("{}: nothing is far away", places[i])) };
+        let far = &b.scene;
+        // The mug stands at the origin, on something larger than itself.
+        let holds = |i: &Item| {
+            let b = i.shape.bounds().transformed(&i.xf[0]);
+            b.size().x > 30.0 && b.lo.max(-b.hi).max_comp() < 0.1
+        };
+        let triangles = triangles(&far.items);
+        let lit = !far.lights.is_empty() || matches!(far.env, Env::Sky(_));
+        let good = near.items.iter().any(holds) && lit && near.items.len() < far.items.len() && triangles < 1_200_000;
+        (!good).then(|| {
+            let (n, f) = (near.items.len(), far.items.len());
+            format!("{}: {n} pieces near, {f} far with {triangles} triangles, lit: {lit}", places[i])
+        })
+    });
+    let faults: Vec<String> = faults.into_iter().flatten().collect();
+    assert!(faults.is_empty(), "{faults:#?}");
 }

@@ -68,10 +68,12 @@ treatments (`steel worn dusty .4`, `stone wet`). `clean` removes the usual
 traces of use. Patterns are life size; `marble coarse 2` doubles any of them,
 `oak board 20`, `tile square 15` (cm) and `linen count 8` (threads per cm) only
 that part.
-**Place** one word: `room` (by the window; the default), `den` (the same room
-at dusk; the default once you set up lights of your own), `void` (nothing
-around). Small
-things stand on the set's table unless you bring one.
+**Place** one word, furnished and lit: `room` (by the window; the default),
+`den` (the same room at dusk; the default once you set up lights of your own),
+`livingroom kitchen study bathroom attic cafe workshop garden` by day, `bar
+street` at night, `studio` with paper of any `color`, `void` (nothing around).
+Small things stand on the set's table unless you bring one. `sun`, `sky` and
+`light` lines change what falls into it.
 **Light** `sun 17:30`, `sun golden|sunset|dusk|low|high back left`, `sun up 35
 around -110`, `moon low`, `sky clear|partly|cumulus|broken|cirrus|overcast
 hazy|night`, `haze 80m` (`low`: only near the ground); `light left high soft

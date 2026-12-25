@@ -33,14 +33,16 @@ mat foliage color=#4d6b2e
   through = .4
   thin = 1
 
-mat crown : foliage color=#5d7a35
-  opacity = step(fbm(p*.045,4)*.8+cells(p*.11)*.6,.36)
+// Grass from far away.
+mat lawn : matte
+  color = mix(#39521c,#7c8a45,fbm(p*.013,4)*.7+fbm(p*.3,2)*.4)
 
-// Lit from within, brightest where the bulb is.
-mat lampshade nits=1400 mid=11
+// Lit from within, brightest where the bulb is, which shines through a little.
+mat lampshade nits=350 mid=11
   stock = .3,1,2
   color = #e9d3b0
   rough = .9
+  opacity = .6
   glow = kelvin(2600)*nits*(.45+.55*exp(-((p.y-mid)/9)*((p.y-mid)/9)))
 
 // --- Walls and windows
@@ -103,8 +105,10 @@ def sideboard w=180 h=46 d=40 doors=3 : walnut
     box w/doors-1.4,h-14.5,1.6 round .3 at (i+.5-doors/2)*w/doors,12.8,d/2
     ball 1 seg 16 brass at (i+.8-doors/2)*w/doors,h*.62,d/2+2
 
+// Bindings are mostly the colours of leather and paper, some blue, few green.
 def volume kinds=9 : bookcloth
-  box 2.2..3.6,18..25,13..17 round 0 color=hsv(rnd(),rnd(.15,.65),rnd(.12,.6))
+  hue = if(rnd()>.25,rnd(.0,.13),rnd(.35,.68))
+  box 2.2..3.6,18..25,13..17 round 0 color=hsv(hue,rnd(.1,.7),.02+.25*rnd()*rnd())
 
 def bookrow n=20
   for i n
@@ -127,6 +131,78 @@ def shelfthings n=7
     else
       box 5..10,14..22,9..13 matte color=hsv(rnd(.02,.12),.4,.3) at (i-(n-1)/2)*15,0,0
 
+// --- Kitchens and counters
+
+// A run of cupboards under a worktop, doors towards +z.
+def units w=240 h=90 d=62 n=4 slab=oak : paint color=#41504b
+  box w,h-14,d-5 round 0 at 0,10,-2
+  box w,10,d-12 round 0 matte color=#141414 at 0,0,-4
+  box w+2,4,d round .3 slab at 0,h-4,0
+  for i n
+    box w/n-1,h-17,2 round .3 at (i+.5-n/2)*w/n,11.5,d/2-4
+    cyl 1.3 2.4 round .3 seg 14 brass tilt 90,0 at (i+.5-n/2)*w/n-(i%2-.5)*(w/n-9),h*.68,d/2-3
+
+// Still warm: its lamp is on.
+def oven w=60 : steel brushed
+  box w-4,10,48 round 0 matte color=#141414
+  box w,78,58 round .6 at 0,9,0
+  box w-8,42,1 round .4 matte color=#0a0908 at 0,15,29.2
+  panel w-18,30 nits 110 kelvin 2350 fade .75 at 0,21,29.9
+  cyl 1.1 w-10 seg 12 tilt 0,0,90 at (w-10)/2,62,33
+
+// Bottles on a shelf, lit from behind where there is a light.
+def flask kinds=9 : glass
+  r = rnd(3.3,4.4)
+  h = rnd(24,32)
+  lathe 0,0 r,0 r,h*.55 r*.36,h*.74 r*.34,h*.97 0,h smooth seg 18 glass tint hsv(rnd(.03,.36),rnd(.35,.95),rnd(.35,.95))
+  if rnd()>.3
+    cyl r+.1 h*.24 seg 18 paper color hsv(rnd(),.3,rnd(.3,.8)) at 0,h*.14,0
+
+def flasks n=14 w=150
+  for i n
+    flask at (i+.5-n/2)*w/n+rnd(-1,1),0,rnd(-1.5,1.5)
+
+// Baking under glass, with a lamp along its top.
+def pastrycase w=150 h=44 d=46 : walnut
+  box w,3,d round .4
+  box w,2,d round .4 at 0,h-2,0
+  for i 4
+    box 1.4,h-4,1.4 round 0 brass at (i%2-.5)*(w-1.4),2,(floor(i/2)-.5)*(d-1.4)
+  box w-4,.8,d-8 round 0 window at 0,h*.5,0
+  panel w-8,5 nits 5200 kelvin 2900 tilt 90,0 at 0,h-2.6,d*.2
+  for i floor(w/9)
+    ball 3.4..4.8 seg 14 matte color=#a8703a scale 1.25,.72,.9 turn 0..360 at (i+.5-floor(w/9)/2)*9+rnd(-1,1),3,rnd(-9,12)
+    ball 2.8..4 seg 14 matte color=hsv(rnd(.05,.1),.7,rnd(.2,.55)) scale 1,.8,1 at (i+.5-floor(w/9)/2)*9+rnd(-1,1),h*.5+.8,rnd(-9,12)
+
+def cafetable r=36 slab=marble : castiron
+  cyl r 2.4 round .6 slab at 0,72,0
+  cyl 2.6 70 seg 20 at 0,2,0
+  cyl 20 2.4 top 17 seg 32
+
+def stool h=66 : oak
+  cyl 17 3 round 1 seg 32 at 0,h-3,0
+  for i 4
+    cyl 1.5 h-3 round 0 seg 10 tilt (floor(i/2)-.5)*13,0,(.5-i%2)*13 at (i%2-.5)*32,0,(floor(i/2)-.5)*32
+
+// Paper from a roll, curving up behind.
+def sweep color=#b7b1a6 : paper
+  band 130,0 -70,0 -118,3 -146,19 -160,49 -166,105 -168,225 width 270 thick .3 smooth paper color=color turn 90
+
+// --- Out of doors
+
+// To be seen from afar, its nose towards +z; `lit=0` parks it.
+def car lit=1 : paint color=hsv(rnd(),.35,.14)
+  group turn -90
+    extrude -214,-26 -216,-74 -150,-90 128,-94 200,-82 214,-60 212,-26 height 172 round 6 tilt 90,0 at 0,0,-86
+    extrude -140,-88 -70,-136 52,-138 118,-92 height 150 round 4 lacquer black tilt 90,0 at 0,0,-75
+    extrude -76,-135 -66,-142 48,-144 58,-136 height 146 round 1 tilt 90,0 at 0,0,-73
+  for i 4
+    cyl 31 20 round 3 seg 24 rubber tilt 0,0,90 at (i%2-.5)*140+10,31,(floor(i/2)-.5)*262
+  if lit
+    for i 2
+      bulb 8 lumens 1500 kelvin 4300 at (i-.5)*134,66,216
+      bulb 6 lumens 45 color=#ff1a10 at (i-.5)*140,74,-218
+
 // --- Plants and lamps
 
 def potplant h=95 n=30 : terracotta
@@ -136,16 +212,28 @@ def potplant h=95 n=30 : terracotta
     r = rnd(8,26)
     ball 1 seg 12 foliage scale 5..8,.4,12..19 tilt -50..15 turn a*180/pi at sin(a)*r,rnd(34,h),cos(a)*r
 
-def tablelamp h=46 : celadon
+def tablelamp h=46 shade=350 : celadon
   lathe 0,0 6,0 7,1.5 4.5,4 7.6,11 7.4,15 3,21 1.2,23 1.2,h-18 0,h-18 smooth
-  cyl 15 21 top 11 lampshade at 0,h-21,0
+  cyl 15 21 top 11 lampshade nits=shade at 0,h-21,0
   bulb 2.4 lumens 320 kelvin 2650 at 0,h-25,0
 
-def floorlamp h=152 : steel color=#2a2826
+def floorlamp h=152 shade=350 : steel color=#2a2826
   cyl 13 2 round .4
   cyl .9 h-20 at 0,2,0
-  cyl 21 25 top 16 lampshade mid=13 at 0,h-26,0
+  cyl 21 25 top 16 lampshade nits=shade mid=13 at 0,h-26,0
   bulb 2.6 lumens 520 kelvin 2650 at 0,h-18,0
+
+// Hung by its cord, the rim of the shade at the origin.
+def pendant r=17 cord=90 power=640 : enamel color=#23413c
+  cyl .35 cord round 0 seg 8 rubber at 0,r*.86,0
+  lathe 0,r*.88 2.4,r*.88 r*.5,r*.68 r*.93,r*.22 r,0 shell .3 smooth seg 40
+  bulb 3.1 lumens power kelvin 2650 at 0,r*.05,0
+
+// Two tubes under a white tray, shining down.
+def tubelight l=120 : paint color=#d9dad6
+  box l+6,3,18 round .4 at 0,1,0
+  for i 2
+    panel l,3 nits 6500 kelvin 3900 tilt 90,0 at 0,0,i*9-6
 
 // Small bulbs on a slack wire, no two alike. The right end is `rise` higher.
 def fairylights n=12 w=150 sag=12 rise=0 : rubber

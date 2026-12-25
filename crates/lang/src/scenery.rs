@@ -112,6 +112,10 @@ impl Builder<'_> {
                 set.group.append(&base.group, 0x7365_74 + i as u64);
                 set.outside = set.outside.or(base.outside);
                 set.haze = set.haze.or(base.haze);
+                set.lux = set.lux.or(base.lux);
+                if set.stand.is_empty() {
+                    set.stand = base.stand;
+                }
             }
             Ok(set)
         })?;
@@ -143,10 +147,11 @@ impl Vantage {
         let env = sky.or(set.outside).unwrap_or(Env::Uniform(v3(1.12, 0.98, 0.82) * 22.0));
         let haze = set.haze;
         let (mut near, mut far) = set.group.split(|p| !self.is_far(&bounds(p)));
-        near.append(&set.stand, 0x7374_616e_64);
         for p in &mut near.pieces {
             p.off_camera |= self.in_the_way(p);
         }
+        // What the subject stands on stays, however near it comes to the lens.
+        near.append(&set.stand, 0x7374_616e_64);
         if far.pieces.is_empty() {
             near.append(&far, 0);
             return Surroundings { near, env, haze };
