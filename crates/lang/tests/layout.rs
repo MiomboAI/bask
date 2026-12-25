@@ -65,3 +65,11 @@ fn cover_takes_the_object_before_it() {
     let all = b.iter().filter(|b| b.size().x < 10.0).fold(Aabb::EMPTY, |a, b| a.union(b));
     assert!(all.lo.x > 60.0 && all.hi.x < 120.0 && all.lo.y > 8.0, "{all:?}");
 }
+
+#[test]
+fn a_free_camera_focuses_on_the_point_it_is_given() {
+    // A wide field must not pull the focus towards the lens.
+    let film = Film::compile("sheet 6000,6000\nshot 1s still from 0,100,300 to 0,100,-600").unwrap();
+    let cam = film.stage(0, Cache::default()).unwrap().scene(0).unwrap().camera;
+    assert!((cam.focus[0] - 900.0).abs() < 1.0, "{:?}", cam.focus);
+}

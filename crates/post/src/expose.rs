@@ -32,6 +32,8 @@ const DIMMING: f32 = 0.16;
 /// stay under, and the stops that may be given up for it.
 const CEILING: f32 = 3.0;
 const YIELD: f32 = 1.2;
+/// Albedo from which the light on a surface can be read off it.
+const BLACK: f32 = 0.004;
 /// Daylight in mired, the unit in which steps of colour temperature look
 /// equal, and the share of the way from there that the eye adapts.
 const DAY: f32 = 154.0;
@@ -76,10 +78,11 @@ fn patches(f: &Frame) -> Vec<Patch> {
     let mut out = Vec::with_capacity(nx * ny);
     for i in 0..nx * ny {
         let (bx, by) = (i % nx, i / nx);
-        let (mut diffuse, mut light, mut albedo, mut sharp) = (V3::ZERO, V3::ZERO, V3::ZERO, 0.0);
+        let (mut body, mut gloss, mut light, mut albedo, mut sharp) = (V3::ZERO, V3::ZERO, V3::ZERO, V3::ZERO, 0.0);
         for j in 0..PATCH * PATCH {
             let p = (by * PATCH + j / PATCH) * f.w + bx * PATCH + j % PATCH;
-            diffuse += f.light[Part::Body as usize].mean(p);
+            body += f.light[Part::Body as usize].mean(p);
+            gloss += f.light[Part::Gloss as usize].mean(p);
             light += f.radiance(p);
             albedo += f.guides.body[p];
             let depth = (f.place(p) - eye).dot(fwd).max(1e-3);
@@ -90,12 +93,14 @@ fn patches(f: &Frame) -> Vec<Patch> {
         }
         let n = (PATCH * PATCH) as f32;
         let (x, y) = ((bx as f32 + 0.5) / nx as f32 - 0.5, (by as f32 + 0.5) / ny as f32 - 0.5);
-        let card = diffuse / albedo.max(V3::splat(1e-6));
-        let solid = (albedo.luma() / n * 25.0).min(1.0);
+        // The light on even the blackest paint can be told from the little it
+        // sends back; metal and glass have no body to tell it by.
+        let card = body / albedo.max(V3::splat(1e-6));
+        let solid = (albedo.luma() / n / BLACK).min(1.0);
         out.push(Patch {
             light: light / n,
             card,
-            trust: solid * diffuse.luma() / light.luma().max(1e-9),
+            trust: solid * (body + gloss).luma() / light.luma().max(1e-9),
             subject: (-(x * x + y * y) * 5.0).exp() * (0.05 + sharp / n),
         });
     }
@@ -204,6 +209,15 @@ mod tests {
         assert!(white > 0.5 && white < 1.2, "{white}");
         assert!(mid > 0.18 && mid < 0.3, "{mid}");
         assert!(black < 0.1 && black > 0.03, "{black}");
+    }
+
+    #[test]
+    fn black_lacquer_stays_black_under_its_shine() {
+        let day = V3::splat(3000.0);
+        let mut f = wall(0.005, day);
+        f.light[Part::Gloss as usize].half.iter_mut().for_each(|h| h.fill(day * 0.04));
+        let e = meter(std::slice::from_ref(&f), &Look::default());
+        assert!(e.scale * f.radiance(0).luma() < 0.12, "{}", e.scale * f.radiance(0).luma());
     }
 
     #[test]

@@ -14,13 +14,23 @@ use em_scene::{Camera, Look};
 const SCATTER: f32 = 0.05;
 /// Scattered light in each octave of distance, relative to the one inside it.
 const FALLOFF: f32 = 0.62;
+/// How far light creeps sideways inside the emulsion, mm on the film: what
+/// makes the sharpest edge of a film picture softer than that of a drawing.
+const EMULSION: f32 = 0.010;
 /// Halation at `halation` 1 and its extent on the film, mm: a tight core and
 /// a wide skirt.
 const HALO: V3 = v3(0.050, 0.013, 0.001);
 const HALO_SIZE: [(f32, f32); 2] = [(0.055, 0.65), (0.16, 0.35)];
 
 /// Spread the light of a picture as lens and film would.
-pub fn spread(px: &mut [V3], w: usize, h: usize, cam: &Camera, look: &Look) {
+pub fn spread(px: &mut Vec<V3>, w: usize, h: usize, cam: &Camera, look: &Look) {
+    let mut blur = (EMULSION / cam.sensor * w as f32).powi(2);
+    while blur > 1e-2 {
+        // One pass can blur by no more than this without ringing.
+        let step = blur.min(0.5);
+        *px = soften(px, w, h, step * 0.5);
+        blur -= step;
+    }
     let lost = look.bloom * SCATTER;
     if lost <= 0.0 && look.halation <= 0.0 || w.min(h) < 8 {
         return;
@@ -44,7 +54,8 @@ pub fn spread(px: &mut [V3], w: usize, h: usize, cam: &Camera, look: &Look) {
     for (l, k) in levels.iter().zip(&weight).rev() {
         let mut px = sum.grown(l.w, l.h);
         px.iter_mut().zip(&l.px).for_each(|(s, p)| *s += *p * *k);
-        sum = Level { px, w: l.w, h: l.h }.smoothed();
+        // So that growing it further does not show squares.
+        sum = Level { px: soften(&px, l.w, l.h, 0.25), w: l.w, h: l.h };
     }
     if let (Some(l), Some(wide)) = (levels.first(), levels.get(4)) {
         let around = |x: usize, y: usize| wide.px[(y * wide.h / l.h) * wide.w + x * wide.w / l.w].luma();
@@ -80,6 +91,22 @@ fn half(px: &[V3], w: usize, h: usize) -> Level {
     Level { px: out, w: nw, h: nh }
 }
 
+/// Every pixel gives the share `side` to each neighbour, first up and down,
+/// then left and right.
+fn soften(px: &[V3], w: usize, h: usize, side: f32) -> Vec<V3> {
+    let mut out = vec![V3::ZERO; w * h];
+    let keep = 1.0 - 2.0 * side;
+    par::chunks_mut(&mut out, w, |y, row| {
+        let line = |y: usize| &px[y * w..][..w];
+        let (a, b, c) = (line(y.saturating_sub(1)), line(y), line((y + 1).min(h - 1)));
+        let tall: Vec<V3> = (0..w).map(|x| (a[x] + c[x]) * side + b[x] * keep).collect();
+        for (x, o) in row.iter_mut().enumerate() {
+            *o = (tall[x.saturating_sub(1)] + tall[(x + 1).min(w - 1)]) * side + tall[x] * keep;
+        }
+    });
+    out
+}
+
 /// Position of pixel `i` of `n` between the samples of a line of length `m`.
 #[inline(always)]
 fn between(i: usize, n: usize, m: usize) -> (usize, usize, f32) {
@@ -101,21 +128,6 @@ impl Level {
         a.iter().zip(b).map(|(a, b)| a.mix(*b, t)).collect()
     }
 
-    /// Blurred by one pixel, so that growing it does not show squares.
-    fn smoothed(self) -> Level {
-        let Level { px, w, h } = &self;
-        let mut out = vec![V3::ZERO; w * h];
-        par::chunks_mut(&mut out, *w, |y, row| {
-            let line = |y: usize| &px[y * w..][..*w];
-            let (a, b, c) = (line(y.saturating_sub(1)), line(y), line((y + 1).min(h - 1)));
-            let tall = |x: usize| a[x] + b[x] * 2.0 + c[x];
-            for (x, o) in row.iter_mut().enumerate() {
-                *o = (tall(x.saturating_sub(1)) + tall(x) * 2.0 + tall((x + 1).min(w - 1))) * (1.0 / 16.0);
-            }
-        });
-        Level { px: out, ..self }
-    }
-
     fn grown(&self, w: usize, h: usize) -> Vec<V3> {
         let mut out = vec![V3::ZERO; w * h];
         par::chunks_mut(&mut out, w, |y, row| {
@@ -129,6 +141,16 @@ impl Level {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn softening_spreads_light_by_the_width_asked_for() {
+        let mut px = vec![V3::ZERO; 15 * 15];
+        px[7 * 15 + 7] = V3::ONE;
+        let out = soften(&soften(&px, 15, 15, 0.25), 15, 15, 0.1);
+        let sum: f32 = out.iter().map(|p| p.y).sum();
+        let var: f32 = out.iter().enumerate().map(|(i, p)| p.y * ((i % 15) as f32 - 7.0).powi(2)).sum();
+        assert!((sum - 1.0).abs() < 1e-5 && (var - 0.7).abs() < 1e-5, "{sum} {var}");
+    }
 
     fn lamp(w: usize, h: usize) -> Vec<V3> {
         let mut px = vec![V3::splat(0.2); w * h];
