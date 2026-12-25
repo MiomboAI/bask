@@ -41,7 +41,9 @@ any material) reaches to the horizon; landforms are treatments: `ground sand
 dunes`, `ground grass hills`. `land EXPR(p) [material]` is the bare surface,
 `sow tuft every 6 where EXPR(p) to 50m` covers it with copies of any object
 (`sway 0` keeps them out of the wind), fine near the lens and coarse far away.
-`wind fresh left` (or m/s).
+`wind fresh left` (or m/s). `sea` is open water with waves for that wind
+(`sea fetch 5 swell 0`: 5 km of water upwind, no old waves), at height 0; land
+stands out of it.
 **Physics** `loose` frees an object until something hits it, `push 90,0,0`
 (cm/s) and `spin` set it going, `drop 12 berry on bowl from 20` lets things
 fall; optional `after 1s`, `over 2s`, `bounce .6`. A `pile` has come to rest.

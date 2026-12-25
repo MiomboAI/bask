@@ -1,5 +1,5 @@
-//! Scenery built for one camera: land to the horizon, and plants, stones or
-//! leaves sown over it.
+//! Scenery built for one camera: land and water to the horizon, and plants,
+//! stones or leaves sown over the land.
 //!
 //! The statements only record what is wanted. Once the camera of the shot is
 //! known, `raise` turns the records into geometry, fine where the lens comes
@@ -7,10 +7,12 @@
 //! whole shot decides that once, so detail never pops.
 
 mod land;
+mod sea;
 mod sow;
 mod wind;
 
 pub use land::Land;
+pub use sea::{Sea, Swell};
 pub use sow::{Crop, Sown};
 pub use wind::Wind;
 
@@ -23,11 +25,16 @@ use em_base::{hash, V3};
 use std::rc::Rc;
 
 /// Statements handled here.
-pub const VISTA: &[&str] = &["land", "sow"];
+pub const VISTA: &[&str] = &["land", "sea", "sow"];
+
+/// Half the side of land and water, cm. From eye height they end well within
+/// a tenth of a pixel of the true horizon.
+const REACH: f32 = 4_000_000.0;
 
 #[derive(Clone)]
 pub enum Wish {
     Land(Rc<Land>),
+    Sea(Rc<Sea>),
     Sown(Rc<Sown>),
 }
 
@@ -37,6 +44,28 @@ pub struct Vista {
     pub wish: Wish,
     pub at: V3,
     pub id: u64,
+}
+
+impl Vista {
+    /// Height of what things stand or float on, if this is any of that.
+    pub fn top(&self, x: f32, z: f32) -> Option<f32> {
+        match &self.wish {
+            Wish::Land(l) => Some(l.at(x - self.at.x, z - self.at.z) + self.at.y),
+            Wish::Sea(_) => Some(self.at.y),
+            Wish::Sown(_) => None,
+        }
+    }
+}
+
+/// What scenery depends on besides itself.
+pub struct Conditions<'a> {
+    pub view: &'a Viewpoint,
+    pub wind: Wind,
+    /// Seconds for which the shutter opens now. Water, which has to be worked
+    /// out for each exposure, is there only then.
+    pub exposure: Option<f32>,
+    /// Things in the way.
+    pub names: &'a Names,
 }
 
 /// Everything the camera does during a shot, as far as detail depends on it.
@@ -94,18 +123,19 @@ impl Viewpoint {
 }
 
 impl Builder<'_> {
-    /// Record a `land` or `sow` statement.
+    /// Record a statement.
     pub(crate) fn vista(&mut self, c: &Cmd, at: Span, names: &Names) -> Result<(Group, Place)> {
         let (wish, place) = match c.head.as_str() {
             "land" => self.land(&c.args, at, names).map(|(l, p)| (Wish::Land(Rc::new(l)), p)),
+            "sea" => self.sea(&c.args, at, names).map(|(s, p)| (Wish::Sea(Rc::new(s)), p)),
             _ => self.sow(c, at, names).map(|(s, p)| (Wish::Sown(Rc::new(s)), p)),
         }?;
         let v = Vista { wish, at: V3::ZERO, id: self.env.seed };
         Ok((Group { vistas: vec![v], set: true, ..Group::default() }, place))
     }
 
-    /// Turn all wishes of `g` into pieces for the camera at `view`.
-    pub(crate) fn grow(&mut self, g: &mut Group, view: &Viewpoint, wind: &Wind, names: &Names) -> Result<()> {
+    /// Turn all wishes of `g` into pieces.
+    pub(crate) fn grow(&mut self, g: &mut Group, now: &Conditions) -> Result<()> {
         let vistas = std::mem::take(&mut g.vistas);
         let land = vistas.iter().find_map(|v| match &v.wish {
             Wish::Land(l) => Some((l.clone(), v.at)),
@@ -113,8 +143,9 @@ impl Builder<'_> {
         });
         for v in &vistas {
             match &v.wish {
-                Wish::Land(l) => g.pieces.push(self.raise_land(l, v, view)),
-                Wish::Sown(s) => self.raise_sown(s, v, land.as_ref(), view, wind, names, g)?,
+                Wish::Land(l) => g.pieces.push(self.raise_land(l, v, now.view)),
+                Wish::Sea(s) => g.pieces.extend(self.raise_sea(s, v, now)?),
+                Wish::Sown(s) => self.raise_sown(s, v, land.as_ref(), now, g)?,
             }
         }
         Ok(())

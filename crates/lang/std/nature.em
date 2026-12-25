@@ -43,6 +43,28 @@ mat shingle color=rgb(.24,.215,.185)
   displace = max(a,b)+2*fbm(g*.015,3)
   bump = .02*fbm(p*4,4)
 
+// Open water as `sea` makes it: uv.x is foam, uv.y how ruffled it is. Where the
+// net of particles is too wide for waves of some length, they are added here,
+// octave by octave (slope: mean square of each) and running with the wind.
+// The colour is what the depths send back.
+mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slope=.003
+  g = (p.x,0,p.z)
+  far = len(wp-eye)
+  gap = edge*far*sqrt(far/max(eye.y,20))
+  a = p.x*wind.x+p.z*wind.z
+  c = (p.z*wind.x-p.x*wind.z)*.6
+  steep = sqrt(slope/.66)*uv.y
+  long = smooth(40,160,gap)*fbm((a-170*t,40*t,c)*.0055,2)/.0055
+  mid = smooth(10,40,gap)*fbm((a+.3*c-90*t,30*t,c-.2*a)*.022,2)/.022
+  short = smooth(2.5,10,gap)*fbm((a-.3*c-50*t,20*t,c+.25*a)*.088,2)/.088
+  ripple = smooth(.6,2.5,gap)*fbm((a-30*t,14*t,c)*.35,2)/.35
+  bump = steep*(long+mid+short+ripple)
+  lace = smooth(.55,.98,.6*ridge(g*.018+(0,t*.05,0),6)+.4*ridge(g*.07+(7,t*.08,3),4))
+  white = smooth(1-uv.x,1.35-uv.x,lace)*smooth(0,.3,uv.x)
+  color = mix(color,rgb(.50,.52,.53)*(.75+.35*fbm(g*.12,4)),white)
+  rough = mix(.21,.9,white)
+  spec = .264
+
 // Sand blown into ripples, with calm places between them.
 mod rippled every=9
   g = (p.x,0,p.z)

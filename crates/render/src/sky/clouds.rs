@@ -95,7 +95,7 @@ impl Heaps {
     fn lumps(&self, p: V3x8, width: Fx8, layers: u32) -> Fx8 {
         let mut q = p * (1.9 / self.size);
         let mut width = width * (1.9 / self.size);
-        let (mut amp, mut sum) = (0.27, Fx8::zero());
+        let (mut amp, mut sum) = (0.4, Fx8::zero());
         for _ in 0..layers {
             let keep = (splat(1.6) - width * 2.0).saturate();
             if !keep.gt(Fx8::zero()).any() {
@@ -104,15 +104,24 @@ impl Heaps {
             sum += (splat(0.5) - noise::cells::<false>(q, Fx8::zero()).near) * keep * amp;
             q = q * 2.17 + V3x8::splat(v3(11.3, 4.7, -8.9));
             width = width * 2.17;
-            amp *= 0.5;
+            amp *= 0.56;
         }
         sum
     }
 
     /// Droplet density in [0, 1] from the depth inside a heap at height `y`.
+    /// It rises slowly at first: where dry air mixes in, a cloud thins out.
     fn density(&self, depth: Fx8, y: Fx8) -> Fx8 {
-        let floor = ((y - self.base) * (12.0 / self.size)).saturate();
-        (depth * 70.0).saturate() * floor
+        let floor = ((y - self.base) * (7.0 / self.size)).saturate();
+        let k = (depth * 24.0).saturate();
+        k * (k * 0.8 + 0.2) * floor
+    }
+
+    /// Wisps torn off the edges, in units of `size`.
+    fn wisps(&self, p: V3x8, width: Fx8) -> Fx8 {
+        let f = 8.0 / self.size;
+        let q = V3x8::new(p.x * f, p.y * (f * 1.7), p.z * f);
+        noise::fbm::<false>(q, width * f, 5, 0.6).v * 0.045
     }
 
     /// Optical depth from `p` towards the sun.
@@ -122,7 +131,7 @@ impl Heaps {
             let to = 0.035 * 2f32.powi(k);
             let q = p.madd(V3x8::splat(sun), splat((from + to) * 0.5 * self.size));
             let d = self.body(q);
-            let d = if d.gt(splat(-0.25)).any() { d + self.lumps(q, width, 2) } else { d };
+            let d = if d.gt(splat(-0.25)).any() { d + self.lumps(q, width, 3) } else { d };
             tau += self.density(d, q.y) * ((to - from) * self.size * DENSE);
             from = to;
         }
@@ -151,9 +160,9 @@ impl Heaps {
             depth = depth - near_sun.max(Fx8::zero());
             let mut ao = Fx8::one();
             if depth.gt(splat(-0.25)).any() {
-                let l = self.lumps(p, width, 5);
-                depth += l;
-                ao = (l * 3.2 + 0.72).clamp(0.25, 1.0);
+                let l = self.lumps(p, width, 6);
+                depth += l + self.wisps(p, width);
+                ao = (l * 2.4 + 0.7).clamp(0.2, 1.0);
             }
             let rho = live.select(self.density(depth, p.y), Fx8::zero());
             let inside = rho.gt(Fx8::zero());

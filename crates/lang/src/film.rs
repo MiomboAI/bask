@@ -13,7 +13,7 @@ use crate::sims::Physics;
 use crate::survey::{self, Sight};
 use crate::title;
 use crate::view::Rig;
-use crate::vista::Viewpoint;
+use crate::vista::{Conditions, Viewpoint};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_scene::{Cue, Env, Look, Scene, Title};
 use std::collections::HashMap;
@@ -425,7 +425,7 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
             _ => {}
         }
     }
-    if m.all.land().is_some() && !m.outdoors() {
+    if m.all.ground(0.0, 0.0).is_some() && !m.outdoors() {
         // Land lies under some sky.
         let sky = Cmd { head: "sky".into(), args: vec![], body: vec![], bind: None };
         m.air.push((sky, Span::default()));
@@ -471,7 +471,9 @@ impl Stage<'_> {
         let start = self.film.shots[self.shot].start;
         let (mut b, mut m) = lay_out(self.film, self.shot, &mut self.cache, start + t);
         self.physics.perform(start + t, exposure, &mut m.all, &mut m.names);
-        let grown = b.wind(&m.air).and_then(|wind| b.grow(&mut m.all, &self.viewpoint, &wind, &m.names));
+        let grown = b.wind(&m.air).and_then(|wind| {
+            b.grow(&mut m.all, &Conditions { view: &self.viewpoint, wind, exposure, names: &m.names })
+        });
         grown.unwrap_or_else(|e| b.errors.push(e));
         let rig = rehung(&mut b, &self.rig, &self.camera, &self.first).map_err(|e| vec![e])?;
         let (aim, reach) = self.rig.interest(&m.names);

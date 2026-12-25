@@ -17,6 +17,10 @@ use em_scene::{Material, Slot};
 use em_shade::{Bsdf, Surface};
 use std::array::from_fn;
 
+/// Paths that can still add at least this share of what their first surface
+/// reflects are always followed.
+const WORTHWHILE: f32 = 0.5;
+
 /// Eight paths at surfaces of one material. Spare lanes repeat the last path
 /// and are masked out.
 struct Packet<'l> {
@@ -240,9 +244,12 @@ impl Tracer<'_> {
         let (du, dv) = k.q.get2(k.base + dim::DIR);
         let s = k.bsdf.sample(lobe, du, dv);
         let mut nb = k.beta * s.weight;
-        // Roulette after a few bounces, by how much light is left to carry.
+        // Roulette by how much a path can still add to what its first surface
+        // shows: light that fell on dark leaves twice is hardly worth a ray.
         let rr = k.q.get2(k.base + dim::ROULETTE).0;
-        let keep = if k.wave >= 3 { nb.max_comp().clamp(0.0, 0.95) } else { Fx8::one() };
+        let shown = Fx8::from_array(k.idx.map(|i| (p.body[i as usize] + p.gloss[i as usize]).max_comp()));
+        let worth = nb.max_comp() / (shown * WORTHWHILE).max(Fx8::splat(1e-6));
+        let keep = if k.wave == 0 { Fx8::one() } else { worth.clamp(0.0, 1.0) };
         let alive = k.active & s.valid & rr.lt(keep) & nb.max_comp().gt(Fx8::zero());
         nb = nb / keep.max(Fx8::splat(1e-6));
         let (nb, wi, pdf, width) = (nb.to_lanes(), s.wi.to_lanes(), s.pdf.to_array(), s.width.to_array());

@@ -5,7 +5,7 @@
 //! different ones are repeated turned and tilted, so memory depends on how
 //! many levels of detail there are and not on how far the land goes.
 
-use super::{Land, Viewpoint, Vista, Wind};
+use super::{Conditions, Land, Viewpoint, Vista};
 use crate::args::Want;
 use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::{fuse, Builder, Names, Skin};
@@ -205,15 +205,13 @@ impl Builder<'_> {
         s: &Sown,
         v: &Vista,
         land: Option<&(Rc<Land>, V3)>,
-        view: &Viewpoint,
-        wind: &Wind,
-        names: &Names,
+        now: &Conditions,
         out: &mut Group,
     ) -> Result<()> {
         let crop = match self.cache.crops.get(&v.id) {
             Some(c) => c.clone(),
             None => {
-                let c = Rc::new(self.plant(s, v, land, view, names)?);
+                let c = Rc::new(self.plant(s, v, land, now.view, now.names)?);
                 self.cache.crops.insert(v.id, c.clone());
                 c
             }
@@ -222,7 +220,7 @@ impl Builder<'_> {
         for spot in &crop.spots {
             let mut xf = spot.xf;
             if crop.sway > 0.0 {
-                let w = wind.lean(xf.o, t, spot.id) * crop.sway;
+                let w = now.wind.lean(xf.o, t, spot.id) * crop.sway;
                 xf.y = v3(w.x, 1.0 - 0.4 * w.len2(), w.z) * xf.y.len();
             }
             for p in &crop.beds[spot.bed].pieces {

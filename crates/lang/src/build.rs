@@ -21,7 +21,7 @@ use crate::shape::{self, MOST};
 use crate::sims::Bakes;
 use crate::sound::SOUND;
 use crate::value::Val;
-use crate::vista::{Crop, VISTA};
+use crate::vista::{Crop, Swell, VISTA};
 use em_base::{hash, Xf};
 use em_geo::{Mesh, Shape};
 use em_scene::Slot;
@@ -57,6 +57,8 @@ pub struct Cache {
     pub bakes: Bakes,
     /// What grows where, by `sow` statement.
     pub crops: HashMap<u64, Rc<Crop>>,
+    /// Open water, by `sea` statement.
+    pub seas: HashMap<u64, Rc<Swell>>,
 }
 
 impl Cache {
@@ -65,6 +67,7 @@ impl Cache {
         self.fixed.clear();
         self.spots.clear();
         self.crops.clear();
+        self.seas.clear();
     }
 }
 
@@ -266,9 +269,6 @@ impl<'a> Builder<'a> {
                 return Err(e);
             }
         };
-        if self.depth == 0 && made.own.group.land().is_some() {
-            words.push(GROUND);
-        }
         if !made.all.set {
             words.push(LAST);
         }
@@ -285,6 +285,13 @@ impl<'a> Builder<'a> {
         }
         let mut added = made.inner;
         added.forget(LAST);
+        if self.depth == 0 && named.solid.group.ground(0.0, 0.0).is_some() {
+            // Things stand on whichever is higher of all land and water.
+            let mut all = names.get(GROUND).map_or(Group::default(), |g| g.solid.group.clone());
+            all.vistas.extend(named.solid.group.vistas.iter().cloned());
+            let solid = Solid::new(all);
+            added.enter(&[GROUND], Named { solid: solid.clone(), whole: solid, ..named.clone() });
+        }
         added.enter(&words, named);
         names.extend(&added);
         out.append(&made.all, id);

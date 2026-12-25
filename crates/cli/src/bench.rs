@@ -12,11 +12,12 @@ use crate::clock::Clock;
 use crate::film::expose;
 use crate::source::list;
 use crate::window::Window;
-use em_base::{hash, V3};
+use em_base::{hash, v3, V3};
 use em_lang::{Cache, Error, Film};
 use em_post::{denoise, develop, metric, still, to_bytes, Exposure, Plate};
+use em_render::sky::Dome;
 use em_render::{render as trace, Settings, ShotCache};
-use em_scene::{Camera, Look, Scene};
+use em_scene::{Camera, Env, Look, Scene};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -130,6 +131,15 @@ fn read(path: &Path) -> std::io::Result<Vec<V3>> {
 fn fingerprint(s: &Scene) -> u64 {
     let print = |v: &dyn std::fmt::Debug| hash::bytes64(format!("{v:?}").as_bytes());
     let mut h = print(&(LOOK, &s.lights, &s.env, &s.haze, &s.volumes, &s.camera, s.time));
+    if let Env::Sky(sky) = &s.env {
+        // The painter of the sky can change while the settings stay the same.
+        let dome = Dome::new(sky);
+        for k in 0..48 {
+            let (up, around) = ((k as f32 + 0.5) / 48.0, k as f32 * 2.4);
+            let out = (1.0 - up * up).sqrt();
+            h = hash::combine64(h, print(&dome.radiance(v3(out * around.cos(), up, out * around.sin()), 0.01, sky.drift)));
+        }
+    }
     for i in &s.items {
         h = hash::combine64(h, print(&(&i.xf, &i.materials, i.id, i.no_shadow, i.off_camera)));
         let mesh = &i.shape.mesh;

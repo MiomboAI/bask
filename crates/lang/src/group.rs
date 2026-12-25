@@ -4,7 +4,7 @@
 use crate::cover::{surface_at, Dent};
 use crate::material::Mat;
 use crate::sims::Order;
-use crate::vista::{Land, Vista, Wish};
+use crate::vista::Vista;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{Hit, Placed, Ray, Shape, World};
 use em_scene::{Cue, Item, Light, LightShape, Scene, Volume};
@@ -98,12 +98,9 @@ impl Group {
         self.parts.iter_mut().flat_map(|p| &mut p.1).for_each(|q| *q = m.point(*q));
     }
 
-    /// The land in this group and where its origin stands.
-    pub fn land(&self) -> Option<(&Rc<Land>, V3)> {
-        self.vistas.iter().find_map(|v| match &v.wish {
-            Wish::Land(l) => Some((l, v.at)),
-            _ => None,
-        })
+    /// Height of the land or water in this group.
+    pub fn ground(&self, x: f32, z: f32) -> Option<f32> {
+        self.vistas.iter().filter_map(|v| v.top(x, z)).reduce(f32::max)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -209,8 +206,8 @@ impl Solid {
     /// One that will also fill `reach`, such as liquid still to come.
     pub fn reaching(reach: Aabb, origin: V3, group: Group) -> Rc<Solid> {
         // Land goes on forever; its middle is its origin.
-        let bounds = match group.land() {
-            Some((_, o)) if group.pieces.is_empty() => Aabb::new(o, o),
+        let bounds = match group.vistas.first() {
+            Some(v) if group.pieces.is_empty() => Aabb::new(v.at, v.at),
             _ => group.bounds().union(&reach),
         };
         let (world, feet, peaks, outline) = Default::default();
@@ -305,8 +302,7 @@ impl Solid {
     pub fn top_at(&self, x: f32, z: f32) -> Option<f32> {
         let y = self.bounds.hi.y + 1.0;
         let top = self.cast(v3(x, y, z), -V3::Y).map(|t| y - t);
-        let land = self.group.land().map(|(l, o)| l.at(x - o.x, z - o.z) + o.y);
-        [top, land].into_iter().flatten().reduce(f32::max)
+        [top, self.group.ground(x, z)].into_iter().flatten().reduce(f32::max)
     }
 
     /// Lowest surface at `(x, z)`.

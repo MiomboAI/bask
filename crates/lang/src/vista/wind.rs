@@ -9,14 +9,13 @@ use std::f32::consts::TAU;
 pub struct Wind {
     /// Horizontal unit vector the air moves towards.
     pub dir: V3,
-    /// Mean speed, m/s.
-    pub speed: f32,
+    /// Mean speed in m/s, if the film says.
+    pub speed: Option<f32>,
 }
 
 impl Default for Wind {
-    /// A light breeze: outdoors nothing is ever quite still.
     fn default() -> Self {
-        Wind { dir: v3(0.93, 0.0, 0.36), speed: 2.2 }
+        Wind { dir: v3(0.93, 0.0, 0.36), speed: None }
     }
 }
 
@@ -33,20 +32,28 @@ fn swell(x: f32, z: f32, seed: u32) -> f32 {
     mix(mix(at(0, 0), at(1, 0), u), mix(at(0, 1), at(1, 1), u), v)
 }
 
+/// Over land when nothing is said, m/s: outdoors nothing is ever quite still.
+const LIGHT: f32 = 2.2;
+
 impl Wind {
+    pub fn over_land(&self) -> f32 {
+        self.speed.unwrap_or(LIGHT)
+    }
+
     /// How far something soft at `p` leans at time `t`, as the tangent of the
     /// angle in x and z.
     pub fn lean(&self, p: V3, t: f32, id: u64) -> V3 {
-        if self.speed <= 0.0 {
+        let speed = self.over_land();
+        if speed <= 0.0 {
             return V3::ZERO;
         }
         // Gusts outrun the mean wind; metres.
-        let q = (p * 0.01) - self.dir * (self.speed * 1.4 * t);
+        let q = (p * 0.01) - self.dir * (speed * 1.4 * t);
         let side = v3(-self.dir.z, 0.0, self.dir.x);
         let (a, b) = (q.dot(self.dir), q.dot(side));
         let gust = 0.65 * swell(a / 4.5, b / 9.0, 1) + 0.35 * swell(a / 1.6 + 7.3, b / 2.7, 2);
         let gust = (gust * 1.9 - 0.45).clamp(0.0, 1.4);
-        let force = self.speed * (0.35 + 0.95 * gust);
+        let force = speed * (0.35 + 0.95 * gust);
         // Stems swing back and forth at their own pitch as well.
         let own = hash::unit(id as u32 ^ (id >> 32) as u32);
         let sway = 0.13 * (TAU * (1.1 + 0.7 * own) * t + TAU * 7.0 * own).sin();
@@ -62,7 +69,7 @@ mod tests {
 
     #[test]
     fn gusts_travel_downwind_and_never_jump() {
-        let w = Wind { dir: V3::X, speed: 5.0 };
+        let w = Wind { dir: V3::X, speed: Some(5.0) };
         let mean = |x: f32, t: f32| (0..40).map(|k| w.lean(v3(x, 0.0, k as f32 * 7.0), t, 0).x).sum::<f32>() / 40.0;
         // The pattern of now is found a second later seven metres on.
         let here: Vec<f32> = (0..60).map(|k| mean(k as f32 * 50.0, 2.0)).collect();

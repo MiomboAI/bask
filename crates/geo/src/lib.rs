@@ -12,6 +12,7 @@ pub mod profile;
 pub mod relief;
 pub mod shapes;
 pub mod terrain;
+pub mod waves;
 pub mod world;
 
 pub use bvh::{Bvh8, Ray};

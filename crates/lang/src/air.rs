@@ -109,7 +109,7 @@ impl Builder<'_> {
         [sky.cumulus, sky.broken, sky.cirrus, sky.overcast] = clouds;
         sky.sun = direction(az.unwrap_or(-52.0), el.unwrap_or(38.0));
         let wind = self.wind(cmds)?;
-        sky.drift = wind.dir * (wind.speed.max(1.0) * ALOFT * 1e-3 * self.env.clock.t);
+        sky.drift = wind.dir * (wind.over_land().max(1.0) * ALOFT * 1e-3 * self.env.clock.t);
         Ok((Some(Env::Sky(sky)), haze))
     }
 
@@ -122,11 +122,11 @@ impl Builder<'_> {
                 match &a.e {
                     Expr::Name(w) if from.add(w) => {}
                     Expr::Name(w) => match WINDS.iter().find(|k| k.0 == w) {
-                        Some(k) => wind.speed = k.1,
+                        Some(k) => wind.speed = Some(k.1),
                         None => return err(a.span, format!("wind takes a speed in m/s or one of {}, and the side it comes from", WINDS.iter().map(|k| k.0).collect::<Vec<_>>().join(" "))),
                     },
                     e => match self.env.value(e, a.span)?.num() {
-                        Some(v) => wind.speed = v.max(0.0),
+                        Some(v) => wind.speed = Some(v.max(0.0)),
                         None => return err(a.span, "wind takes a speed in m/s"),
                     },
                 }

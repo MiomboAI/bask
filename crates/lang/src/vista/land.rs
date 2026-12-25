@@ -1,6 +1,6 @@
 //! `land`: the surface everything stands on, from the toes to the horizon.
 
-use super::{Viewpoint, Vista};
+use super::{Viewpoint, Vista, REACH};
 use crate::args::Want;
 use crate::ast::{Arg, Span};
 use crate::build::{Builder, Names};
@@ -13,9 +13,6 @@ use em_field::{at_point, Input, Program};
 use em_geo::terrain::{terrain, Edge};
 use std::sync::Arc;
 
-/// Half the side of the square, cm. From eye height the ground ends well
-/// within a tenth of a pixel of the true horizon.
-const REACH: f32 = 4_000_000.0;
 /// Triangles at which refinement stops, whatever is still missing.
 const MOST: usize = 1_000_000;
 
