@@ -5,9 +5,11 @@
 //! material, sample lights, trace shadows), so every stage stays 8-wide.
 
 pub mod bodies;
+pub mod bokeh;
 pub mod camera;
 pub mod env;
 pub mod frame;
+pub mod lens;
 pub mod lights;
 pub mod media;
 pub mod path;
@@ -37,5 +39,6 @@ pub fn render(scene: &Scene, cache: &mut ShotCache, set: &Settings) -> Frame {
     }
     f.items = scene.items.iter().map(|i| (i.id, i.xf[0].lerp(&i.xf[1], 0.5))).collect();
     f.camera = scene.camera.clone();
+    f.lamps = ready.bokeh.draw(&ready, set.w, set.h);
     f
 }

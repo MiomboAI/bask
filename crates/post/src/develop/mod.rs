@@ -1,11 +1,13 @@
 //! From light on the film to a finished picture.
 //!
-//! `glare` is what lens and film base do to the light, `grain` the texture
-//! of the emulsion, `print` its response.
+//! `optics` and `glare` are what lens and film base do to the light, `grain`
+//! the texture of the emulsion, `print` its response.
 
 mod glare;
 mod grain;
+mod optics;
 mod print;
+mod star;
 
 pub use print::tone;
 
@@ -20,12 +22,10 @@ const ROWS: usize = 8;
 
 /// The picture as sRGB code values in [0, 1]. `frame` renews the grain.
 pub fn develop(light: &[V3], w: usize, h: usize, e: &Exposure, cam: &Camera, look: &Look, frame: u32) -> Vec<V3> {
-    let gain = e.balance * e.scale;
-    let mut px: Vec<V3> = light.iter().map(|p| *p * gain).collect();
+    let mut px = optics::fringe(light, w, h, cam, e.balance * e.scale);
     glare::spread(&mut px, w, h, cam, look);
     let (grain, print) = (Grain::new(cam, look, w, frame), Print::new(look));
-    // Natural fall-off: cos^4 of the angle to the axis.
-    let tilt = cam.half_width().powi(2) * look.vignette;
+    let corners = optics::Corners::new(cam, look);
     let columns = Fx8::from_array(std::array::from_fn(|l| l as f32 + 0.5));
     let groups = w.div_ceil(LANES);
     par::chunks_mut(&mut px, w * ROWS, |part, lines| {
@@ -35,8 +35,7 @@ pub fn develop(light: &[V3], w: usize, h: usize, e: &Exposure, cam: &Camera, loo
             let v = ((y0 + j) as f32 + 0.5 - h as f32 * 0.5) * 2.0 / w as f32;
             for (g, out) in row.chunks_mut(LANES).enumerate() {
                 let u = (columns + (g * LANES) as f32) * (2.0 / w as f32) - 1.0;
-                let slope = (u * u + v * v) * tilt + 1.0;
-                let c = V3x8::from_lanes(|l| out[l.min(out.len() - 1)]) / (slope * slope);
+                let c = V3x8::from_lanes(|l| out[l.min(out.len() - 1)]) * corners.at(u * u + v * v);
                 let stops = print.expose(c);
                 let n = noise[j * groups + g];
                 let n = V3x8::new(n.x * Grain::at(stops.x), n.y * Grain::at(stops.y), n.z * Grain::at(stops.z));
@@ -98,7 +97,7 @@ mod tests {
         let look = Look { grain: 0.0, vignette: 1.0, bloom: 0.0, halation: 0.0, ..Look::default() };
         let light = vec![V3::splat(0.18); w * h];
         let e = Exposure { scale: 1.0, balance: V3::ONE };
-        let corner = |focal: f32| develop(&light, w, h, &e, &Camera { focal, ..Camera::default() }, &look, 0)[0].y;
+        let corner = |focal: f32| develop(&light, w, h, &e, &Camera { focal, fstop: 8.0, ..Camera::default() }, &look, 0)[0].y;
         let (wide, long) = (corner(24.0), corner(200.0));
         assert!(wide < long - 0.1 && (long - tone(V3::splat(0.18), &look).y).abs() < 0.01, "{wide} {long}");
     }

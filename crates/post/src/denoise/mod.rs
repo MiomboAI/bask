@@ -24,7 +24,7 @@ const DARK: f32 = 0.02;
 pub fn denoise(f: &Frame) -> Vec<V3> {
     let (w, h) = (f.w, f.h);
     let guides = Guides::new(f);
-    let mut sum = vec![V3::ZERO; w * h];
+    let mut sum = f.lamps.clone();
     for part in [Part::Air, Part::Body, Part::Gloss] {
         let light = &f.light[part as usize];
         let under = |i: usize| match part {

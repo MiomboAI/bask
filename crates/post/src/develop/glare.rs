@@ -6,6 +6,7 @@
 //! red rim around burnt highlights, from light that went through the
 //! emulsion and came back off the base.
 
+use super::star;
 use em_base::{par, v3, V3};
 use em_scene::{Camera, Look};
 
@@ -43,7 +44,11 @@ pub fn spread(px: &mut [V3], w: usize, h: usize, cam: &Camera, look: &Look) {
     for (l, k) in levels.iter().zip(&weight).rev() {
         let mut px = sum.grown(l.w, l.h);
         px.iter_mut().zip(&l.px).for_each(|(s, p)| *s += *p * *k);
-        sum = Level { px, w: l.w, h: l.h };
+        sum = Level { px, w: l.w, h: l.h }.smoothed();
+    }
+    if let (Some(l), Some(wide)) = (levels.first(), levels.get(4)) {
+        let around = |x: usize, y: usize| wide.px[(y * wide.h / l.h) * wide.w + x * wide.w / l.w].luma();
+        star::draw(&mut sum.px, &l.px, l.w, l.h, cam, around);
     }
     par::chunks_mut(px, w, |y, row| {
         let line = sum.line(y, h);
@@ -96,6 +101,21 @@ impl Level {
         a.iter().zip(b).map(|(a, b)| a.mix(*b, t)).collect()
     }
 
+    /// Blurred by one pixel, so that growing it does not show squares.
+    fn smoothed(self) -> Level {
+        let Level { px, w, h } = &self;
+        let mut out = vec![V3::ZERO; w * h];
+        par::chunks_mut(&mut out, *w, |y, row| {
+            let line = |y: usize| &px[y * w..][..*w];
+            let (a, b, c) = (line(y.saturating_sub(1)), line(y), line((y + 1).min(h - 1)));
+            let tall = |x: usize| a[x] + b[x] * 2.0 + c[x];
+            for (x, o) in row.iter_mut().enumerate() {
+                *o = (tall(x.saturating_sub(1)) + tall(x) * 2.0 + tall((x + 1).min(w - 1))) * (1.0 / 16.0);
+            }
+        });
+        Level { px: out, ..self }
+    }
+
     fn grown(&self, w: usize, h: usize) -> Vec<V3> {
         let mut out = vec![V3::ZERO; w * h];
         par::chunks_mut(&mut out, w, |y, row| {
@@ -134,7 +154,8 @@ mod tests {
         let cam = Camera { sensor: 6.0, ..Camera::default() };
         spread(&mut px, w, h, &cam, &Look { halation: 1.0, bloom: 0.0, ..Look::default() });
         let near = px[(h / 2) * w + w / 2 + 3];
-        assert!(near.x > 0.4 && near.x > 1.5 * near.y && near.y > near.z, "{near:?}");
+        let glow = near - V3::splat(0.2);
+        assert!(glow.x > 0.08 && glow.x > 2.5 * glow.y && glow.y > glow.z, "{near:?}");
         assert!((px[0].x - 0.2).abs() < 0.03);
     }
 }

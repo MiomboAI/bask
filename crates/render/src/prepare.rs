@@ -1,5 +1,6 @@
 //! Per-frame set-up: resolves a `Scene` into the tables the integrator reads.
 
+use crate::bokeh::Bokeh;
 use crate::env::EnvMap;
 use crate::lights::Lights;
 use crate::sky::Dome;
@@ -39,6 +40,7 @@ pub struct Prepared<'a> {
     item_slots: Vec<(u32, u32)>,
     slots: Vec<u32>,
     pub bounds: Aabb,
+    pub bokeh: Bokeh,
 }
 
 impl<'a> Prepared<'a> {
@@ -65,7 +67,7 @@ impl<'a> Prepared<'a> {
         }
         let bounds = world.bounds();
         let lights = Lights::new(&scene.lights, &outside);
-        Prepared { scene, world, lights, sky: outside.sky, materials, item_slots, slots, bounds }
+        Prepared { scene, world, lights, sky: outside.sky, materials, item_slots, slots, bounds, bokeh: Bokeh::new(scene) }
     }
 
     /// Index into `materials` for a mesh slot of an item.

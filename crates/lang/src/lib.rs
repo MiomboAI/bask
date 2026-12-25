@@ -18,6 +18,7 @@ pub mod idiom;
 pub mod lamps;
 pub mod look;
 pub mod material;
+pub mod motion;
 pub mod place;
 pub mod prims;
 pub mod shape;

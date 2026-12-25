@@ -79,8 +79,9 @@ impl Tracer<'_> {
             p.depth[i] += hit.t.min(1e7);
         }
         if wave < 8 && hit.item != Hit::NONE && p.part[i] == Part::Air && p.pdf[i] < 0.0 && p.item[i] == NOWHERE {
-            // Still on the way from the lens: walk through off-camera objects.
-            if self.r.scene.items[hit.item as usize].off_camera {
+            // Still on the way from the lens: walk through off-camera objects
+            // and through lamps that are drawn separately.
+            if self.r.scene.items[hit.item as usize].off_camera || self.r.bokeh.draws(hit.item) {
                 p.o[i] = o + d * (hit.t + offset(o + d * hit.t));
                 next.push(id);
                 return;

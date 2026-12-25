@@ -99,6 +99,9 @@ pub struct Frame {
     /// Identity and mid-shutter transform of every item, for motion.
     pub items: Vec<(u64, Xf)>,
     pub camera: Camera,
+    /// Blur discs of lamps, drawn free of noise: to be added as they are to
+    /// the filtered light.
+    pub lamps: Vec<V3>,
 }
 
 impl Frame {
@@ -114,12 +117,13 @@ impl Frame {
             pos: vec![V3::ZERO; n],
             items: vec![],
             camera: Camera::default(),
+            lamps: vec![V3::ZERO; n],
         }
     }
 
     /// Radiance of a pixel as rendered, before any filtering.
     pub fn radiance(&self, i: usize) -> V3 {
-        self.light.iter().fold(V3::ZERO, |s, l| s + l.mean(i))
+        self.light.iter().fold(self.lamps[i], |s, l| s + l.mean(i))
     }
 
     pub fn beauty(&self) -> Vec<V3> {

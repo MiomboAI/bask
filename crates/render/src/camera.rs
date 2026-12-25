@@ -1,43 +1,56 @@
-//! Camera rays: thin lens with a real iris, distortion and a moving body.
+//! Camera rays: where in a pixel, through which part of the lens and when
+//! each path sets out.
 
-use em_base::{sampler, v3, Fx8, V3x8, V3};
+use crate::lens::Lens;
+use em_base::sampler::Sampler8;
+use em_base::{v3, Fx8, V3x8, Xf, V3};
 use em_scene::Camera;
+
+/// Dimension pairs of the sampler that camera rays use.
+pub const DIMS: u32 = 3;
 
 /// Eight camera rays.
 pub struct Rays {
     pub o: V3x8,
     pub d: V3x8,
+    /// Shutter time in [0, 1].
+    pub s: Fx8,
+    /// What light found along the ray counts for the pixel. The mean over a
+    /// pixel is the share of the pupil that the barrel leaves open.
+    pub weight: Fx8,
 }
 
-/// Rays through film positions `(x, y)` (pixels), pupil variates `lens` and
-/// shutter times `s`.
-pub fn rays(cam: &Camera, w: usize, h: usize, x: Fx8, y: Fx8, lens: (Fx8, Fx8), s: Fx8) -> Rays {
-    let k = cam.half_width() * 2.0 / w as f32;
-    let mut px = (x - w as f32 * 0.5) * k;
-    let mut py = (y - h as f32 * 0.5) * -k;
-    let r2 = (px * px + py * py) / cam.half_width().powi(2);
+/// Sample of the tent filter, which reaches one pixel to either side.
+#[inline(always)]
+fn tent(u: Fx8) -> Fx8 {
+    let a = u * 2.0;
+    let lo = a.sqrt() - 1.0;
+    let hi = Fx8::one() - (Fx8::splat(2.0) - a).max(Fx8::zero()).sqrt();
+    a.lt(Fx8::one()).select(lo, hi)
+}
+
+/// Rays that belong to the pixels `(px, py)` of a `w` by `h` picture.
+pub fn rays(cam: &Camera, lens: &Lens, w: usize, h: usize, (px, py): (Fx8, Fx8), q: &Sampler8) -> Rays {
+    let (jx, jy) = q.get2(0);
+    let s = q.get1(2);
+    // Film position in half-widths, y up.
+    let k = 2.0 / w as f32;
+    let hx = (px + tent(jx) + 0.5) * k - 1.0;
+    let hy = (py + tent(jy) + 0.5) * -k + h as f32 / w as f32;
+    let (lx, ly, weight) = lens.pupil(q.get2(1), hx, hy);
+    // Aim where the lens would have to send light for it to land here.
+    let e = lens.error(lx, ly, hx, hy);
+    let (mut x, mut y) = (hx - lx * e, hy - ly * e);
     if cam.distortion != 0.0 {
-        let f = r2 * cam.distortion + 1.0;
-        px = px * f;
-        py = py * f;
+        let f = (x * x + y * y) * cam.distortion + 1.0;
+        (x, y) = (x * f, y * f);
     }
-    let (mut lx, mut ly) = iris(cam, lens);
-    if cam.cat_eye > 0.0 {
-        // Towards the corners the barrel hides part of the pupil. Squeezing
-        // the disc along the radial direction gives the lemon-shaped blur.
-        let r = r2.sqrt().max(Fx8::splat(1e-4));
-        let (ux, uy) = (px / (r * cam.half_width()), py / (r * cam.half_width()));
-        let squeeze = Fx8::one() - r2.min(Fx8::one()) * (cam.cat_eye * 0.6);
-        let along = (lx * ux + ly * uy) * (squeeze - 1.0);
-        lx += ux * along;
-        ly += uy * along;
-    }
-    let pupil = cam.pupil();
     let focus = s.mix(Fx8::splat(cam.focus[0]), Fx8::splat(cam.focus[1]));
-    let at = V3x8::new(px * focus, py * focus, -focus);
-    let from = V3x8::new(lx * pupil, ly * pupil, Fx8::zero());
-    let dir = at - from;
-    let col = |f: fn(&em_base::Xf) -> V3| {
+    let reach = focus * cam.half_width();
+    let (rx, ry) = cam.pupil_axes();
+    let from = V3x8::new(lx * rx, ly * ry, Fx8::zero());
+    let dir = V3x8::new(x * reach, y * reach, -focus) - from;
+    let col = |f: fn(&Xf) -> V3| {
         let (a, b) = (f(&cam.xf[0]), f(&cam.xf[1]));
         if a == b {
             V3x8::splat(a)
@@ -49,22 +62,9 @@ pub fn rays(cam: &Camera, w: usize, h: usize, x: Fx8, y: Fx8, lens: (Fx8, Fx8), 
     Rays {
         o: co + cx * from.x + cy * from.y,
         d: (cx * dir.x + cy * dir.y + cz * dir.z).norm(),
+        s,
+        weight,
     }
-}
-
-/// Point on the unit iris: a disc, or a polygon with slightly curved sides.
-fn iris(cam: &Camera, (u, v): (Fx8, Fx8)) -> (Fx8, Fx8) {
-    let (x, y) = sampler::disc(u, v);
-    if cam.blades < 3 {
-        return (x, y);
-    }
-    // Pull the disc in towards the polygon edge, keeping some roundness.
-    let step = std::f32::consts::TAU / cam.blades as f32;
-    let a = y.atan2(x) / step;
-    let local = (a - a.round()) * step;
-    let edge = Fx8::splat((step * 0.5).cos()) / local.cos();
-    let k = Fx8::splat(0.5).mix(Fx8::one(), edge);
-    (x * k, y * k)
 }
 
 /// Project a world point; returns pixel position and depth along the view axis.
@@ -74,31 +74,41 @@ pub fn project(cam: &Camera, w: usize, h: usize, p: V3) -> Option<(f32, f32, f32
     if q.z > -1e-3 {
         return None;
     }
-    let k = w as f32 * 0.5 / cam.half_width();
-    let mut f = v3(q.x / -q.z, q.y / -q.z, 0.0);
+    let mut f = v3(q.x, q.y, 0.0) / (-q.z * cam.half_width());
     if cam.distortion != 0.0 {
         // Invert the radial polynomial with a few fixed-point steps.
         let target = f;
         for _ in 0..4 {
-            f = target / (1.0 + f.len2() / cam.half_width().powi(2) * cam.distortion);
+            f = target / (1.0 + f.len2() * cam.distortion);
         }
     }
-    Some((w as f32 * 0.5 + f.x * k, h as f32 * 0.5 - f.y * k, -q.z))
+    let k = w as f32 * 0.5;
+    Some((k + f.x * k, h as f32 * 0.5 - f.y * k, -q.z))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_base::Ix8;
 
+    fn sampler(first: i32) -> Sampler8 {
+        Sampler8 { seed: Ix8::splat(77), index: Ix8::from_array(std::array::from_fn(|i| first + i as i32)) }
+    }
+
+    /// Rays of a pixel meet where the pixel's image lies in the plane of
+    /// focus, to within the filter and the errors of the lens.
     #[test]
     fn projection_inverts_ray_generation() {
         let cam = Camera { distortion: -0.05, ..Camera::default() };
-        let half = Fx8::splat(0.5);
+        let lens = Lens::new(&cam);
         for (x, y) in [(10.0, 20.0), (500.0, 300.0), (959.0, 539.0)] {
-            let r = rays(&cam, 960, 540, Fx8::splat(x), Fx8::splat(y), (half, half), half);
-            let p = r.o.lane(0) + r.d.lane(0) * 80.0;
-            let (px, py, _) = project(&cam, 960, 540, p).unwrap();
-            assert!((px - x).abs() < 0.6 && (py - y).abs() < 0.6, "({x},{y}) -> ({px},{py})");
+            let r = rays(&cam, &lens, 960, 540, (Fx8::splat(x), Fx8::splat(y)), &sampler(0));
+            for i in 0..8 {
+                let (o, d) = (r.o.lane(i), r.d.lane(i));
+                let p = o + d * (cam.focus[0] / -d.dot(cam.xf[0].z));
+                let (px, py, _) = project(&cam, 960, 540, p).unwrap();
+                assert!((px - x - 0.5).abs() < 2.0 && (py - y - 0.5).abs() < 2.0, "({x},{y}) -> ({px},{py})");
+            }
         }
     }
 }

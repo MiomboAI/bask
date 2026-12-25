@@ -304,7 +304,7 @@ impl Stage<'_> {
                 Ok(v) => {
                     let things = names.values().filter(|n| !n.solid.group.set).fold(Aabb::EMPTY, |a, n| a.union(&n.bounds));
                     let aspect = self.film.w as f32 / self.film.h as f32;
-                    let rig = Rig::new(v, aspect, shot.dur, &names, &things);
+                    let rig = Rig::new(v, aspect, shot.dur, self.shot as u32, &names, &things);
                     self.sounds = all.sounds.iter().map(|c| rig.hear(c)).collect();
                     self.rig = Some(rig);
                 }

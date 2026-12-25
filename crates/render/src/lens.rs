@@ -1,0 +1,218 @@
+//! What a real lens does to a bundle of light: the outline of its pupil and
+//! the errors that keep a point from being imaged as a point.
+//!
+//! Positions on the pupil are in units of its radius, positions on the film
+//! in half-widths of the picture, both x right and y up as the camera sees.
+
+use em_base::{sampler, Fx8, Ix8, LANES};
+use em_scene::Camera;
+use std::f32::consts::{PI, TAU};
+
+/// Errors of an ordinary fast prime as displacement on the film, at f/1 with
+/// light through the rim of the pupil. Each shrinks with the stop in its own
+/// way, which is why lenses get better when stopped down.
+///
+/// Rays through the rim meet in front of the others (spherical aberration):
+/// blur discs behind the focus get soft rims, discs before it bright ones.
+const SPHERICAL: f32 = 0.0096;
+/// Focus runs away from the film towards the sides.
+const CURVATURE: f32 = 0.0045;
+/// Red and blue meet behind green: green rims behind the focus, magenta ones
+/// in front of it. Only drawn lamps show this. Letting every ray stand for
+/// one colour tripled the colour noise, for fringes of half a pixel.
+const AXIAL: [f32; 3] = [-0.0016, 0.0, -0.0020];
+
+/// A lens at its current stop.
+pub struct Lens<'a> {
+    cam: &'a Camera,
+    /// Angle between iris blades and how round the opening still is.
+    sector: f32,
+    round: f32,
+    spherical: f32,
+    curvature: f32,
+    axial: [f32; 3],
+    /// Area of the iris as a share of the full disc.
+    iris: f32,
+}
+
+impl Lens<'_> {
+    pub fn new(cam: &Camera) -> Lens<'_> {
+        let (n, k) = (cam.fstop, cam.flaws);
+        let mut lens = Lens {
+            cam,
+            sector: TAU / cam.blades.max(3) as f32,
+            // Curved blades hold a circle for a stop or two below wide open.
+            round: if cam.blades < 3 { 1.0 } else { (1.0 - (n / 2.8).log2() / 2.7).clamp(0.0, 1.0) },
+            spherical: k * SPHERICAL / (n * n * n),
+            curvature: k * CURVATURE / n,
+            axial: AXIAL.map(|a| k * a / n),
+            iris: 1.0,
+        };
+        let angles = Ix8::from_array(std::array::from_fn(|i| i as i32)).to_float() * (lens.sector / LANES as f32);
+        let (y, x) = angles.sin_cos();
+        lens.iris = lens.edge(x, y).sq().sum() / LANES as f32;
+        lens
+    }
+
+    /// Distance from the centre to the edge of the iris in the direction of
+    /// `(x, y)`.
+    #[inline(always)]
+    pub fn edge(&self, x: Fx8, y: Fx8) -> Fx8 {
+        if self.round >= 1.0 {
+            return Fx8::one();
+        }
+        let a = y.atan2(x) / self.sector + 0.2;
+        let straight = Fx8::splat((self.sector * 0.5).cos()) / ((a - a.round()) * self.sector).cos();
+        Fx8::splat(self.round).mix(straight, Fx8::one())
+    }
+
+    /// Point of the open pupil for the variates `(u, v)`, seen from the film
+    /// position `(hx, hy)`, and the share of light it stands for.
+    #[inline(always)]
+    pub fn pupil(&self, (u, v): (Fx8, Fx8), hx: Fx8, hy: Fx8) -> (Fx8, Fx8, Fx8) {
+        let (x, y) = sampler::disc(u, v);
+        let k = self.edge(x, y);
+        let (x, y) = (x * k, y * k);
+        // Squeeze every chord along the direction to the middle of the
+        // picture into what the rim of the barrel leaves of it.
+        let field = (hx * hx + hy * hy).max(Fx8::splat(1e-12)).sqrt();
+        let (cx, cy) = (hx / field, hy / field);
+        let (along, across) = (x * cx + y * cy, y * cx - x * cy);
+        let (rim, shift) = self.cam.barrel(1.0);
+        let half = |r: f32| (Fx8::splat(r * r) - across * across).max(Fx8::splat(1e-6)).sqrt();
+        let (chord, reach) = (half(1.0), half(rim) - field * shift);
+        let left = ((chord + reach) / (chord * 2.0)).clamp(1e-3, 1.0);
+        let along = (along + chord) * left - chord;
+        (along * cx - across * cy, along * cy + across * cx, left * k * k)
+    }
+
+    /// Light through pupil point `(x, y)` lands on the film near `(hx, hy)`
+    /// this many times `(x, y)` away from its ideal place.
+    #[inline(always)]
+    pub fn error(&self, x: Fx8, y: Fx8, hx: Fx8, hy: Fx8) -> Fx8 {
+        self.defocus(x * x + y * y, hx * hx + hy * hy)
+    }
+
+    /// Pupil point whose light in colour `c` lands `(qx, qy)` away from the
+    /// ideal image, where defocus alone spreads the pupil by `(bx, by)` on the
+    /// film; and the film area that a unit of pupil area there spreads over.
+    /// Needs a blur that is large against the errors.
+    #[inline(always)]
+    pub fn trace_back(&self, c: usize, (qx, qy): (Fx8, Fx8), (bx, by): (f32, f32), h2: Fx8) -> (Fx8, Fx8, Fx8) {
+        let (mut x, mut y) = (qx * (1.0 / bx), qy * (1.0 / by));
+        let at = |r2: Fx8| self.defocus(r2, h2) + self.axial[c];
+        for _ in 0..3 {
+            let k = at((x * x + y * y).min(Fx8::splat(1.5)));
+            (x, y) = (qx / (k + bx), qy / (k + by));
+        }
+        let r2 = x * x + y * y;
+        let k = at(r2);
+        (x, y, ((k + bx) * (k + by + r2 * (2.0 * self.spherical))).abs())
+    }
+
+    /// Share of a small patch at pupil point `(x, y)`, `soft` in radius, that
+    /// lies in the open pupil as seen from `(hx, hy)` on the film.
+    #[inline(always)]
+    pub fn open(&self, x: Fx8, y: Fx8, hx: Fx8, hy: Fx8, soft: Fx8) -> Fx8 {
+        let (rim, shift) = self.cam.barrel(1.0);
+        let (ox, oy) = (x + hx * shift, y + hy * shift);
+        // The nearer of the two edges decides: they nearly coincide in the
+        // middle of the picture.
+        let inside = (self.edge(x, y) - (x * x + y * y).sqrt()).min(Fx8::splat(rim) - (ox * ox + oy * oy).sqrt());
+        inside.smoothstep(-soft, soft)
+    }
+
+    /// Area of the open pupil at `field` half-widths from the middle.
+    pub fn area(&self, field: f32) -> f32 {
+        PI * self.iris * self.cam.open_share(field)
+    }
+
+    /// Largest blur radius the lens adds by itself.
+    pub fn worst(&self) -> f32 {
+        self.spherical + self.curvature * 1.4 + self.axial[2].abs()
+    }
+
+    /// Blur radius the lens adds for light at squared pupil radius `r2` and
+    /// squared distance `h2` from the middle, best focus taken out.
+    #[inline(always)]
+    fn defocus(&self, r2: Fx8, h2: Fx8) -> Fx8 {
+        (r2 - 2.0 / 3.0) * self.spherical + h2 * self.curvature
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::hash;
+
+    fn variates(i: u32) -> (Fx8, Fx8) {
+        let one = |k: u32| Fx8::from_array(std::array::from_fn(|l| hash::unit(hash::combine(i * 8 + l as u32, k))));
+        (one(1), one(2))
+    }
+
+    /// The light that gets through agrees with the overlap of iris and barrel.
+    #[test]
+    fn pupil_shrinks_as_the_camera_says() {
+        for (fstop, field) in [(1.8, 0.0), (2.8, 1.0), (4.0, 1.1), (8.0, 1.0)] {
+            let cam = Camera { fstop, blades: 0, ..Camera::default() };
+            let lens = Lens::new(&cam);
+            let mut sum = 0.0;
+            for i in 0..4096 {
+                let (x, y, w) = lens.pupil(variates(i), Fx8::splat(field * 0.8), Fx8::splat(field * 0.6));
+                sum += w.sum();
+                let (rim, d) = cam.barrel(field);
+                let (bx, by) = (x + d * 0.8, y + d * 0.6);
+                assert!((x * x + y * y).le(Fx8::splat(1.001)).all());
+                // Chords the barrel hides entirely keep a trace of light.
+                assert!(((bx * bx + by * by).le(Fx8::splat(rim * rim + 0.002)) | w.lt(Fx8::splat(0.0011))).all());
+            }
+            let (got, want) = (sum / 32_768.0, cam.open_share(field));
+            assert!((got - want).abs() < 0.01, "f/{fstop} at {field}: {got} for {want}");
+        }
+    }
+
+    /// `trace_back` undoes the errors, and its area is the Jacobian.
+    #[test]
+    fn light_can_be_traced_back_to_the_pupil() {
+        let cam = Camera { fstop: 1.8, squeeze: 1.6, ..Camera::default() };
+        let l = Lens::new(&cam);
+        let (hx, hy) = (Fx8::splat(0.7), Fx8::splat(-0.3));
+        let h2 = hx * hx + hy * hy;
+        for (bx, by) in [(0.05, 0.08), (-0.05, -0.08)] {
+            for i in 0..64 {
+                let (u, v) = variates(i);
+                let (x, y) = sampler::disc(u, v);
+                let land = |x: Fx8, y: Fx8, c: usize| {
+                    let k = l.error(x, y, hx, hy) + l.axial[c];
+                    (x * (k + bx), y * (k + by))
+                };
+                for c in 0..3 {
+                    let q = land(x, y, c);
+                    let (bx2, by2, area) = l.trace_back(c, q, (bx, by), h2);
+                    assert!(((bx2 - x).abs().max((by2 - y).abs())).lt(Fx8::splat(2e-3)).all());
+                    let d = 1e-2;
+                    let (a, b) = (land(x + d, y, c), land(x, y + d, c));
+                    let want = ((a.0 - q.0) * (b.1 - q.1) - (a.1 - q.1) * (b.0 - q.0)).abs() * (1.0 / (d * d));
+                    assert!((area / want - 1.0).abs().lt(Fx8::splat(0.03)).all());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stopping_down_shows_the_blades_and_cures_the_lens() {
+        let at = |fstop: f32| {
+            let cam = Camera { fstop, ..Camera::default() };
+            let l = Lens::new(&cam);
+            let a = Ix8::from_array(std::array::from_fn(|i| i as i32)).to_float() * 0.7;
+            let (y, x) = a.sin_cos();
+            let e = l.edge(x, y).to_array();
+            let flat = e.iter().fold(1.0f32, |m, v| m.min(*v));
+            let blur = l.error(Fx8::one(), Fx8::zero(), Fx8::one(), Fx8::zero()).lane(0);
+            (flat, blur)
+        };
+        let (open, down) = (at(2.0), at(16.0));
+        assert!(open.0 == 1.0 && down.0 < 0.96, "{open:?} {down:?}");
+        assert!(down.1 < 0.25 * open.1);
+    }
+}

@@ -5,7 +5,8 @@ use crate::args::Cursor;
 use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::{Builder, Named, Names};
 use crate::error::{err, nearest, Result};
-use em_base::{v3, Aabb, Xf, V3};
+use crate::motion::{travel, unrest};
+use em_base::{hash, v3, Aabb, Xf, V3};
 use em_scene::{Camera, Cue};
 use std::collections::HashMap;
 
@@ -27,6 +28,8 @@ pub struct View {
     shift: (f32, f32),
     moves: Vec<(&'static str, f32)>,
     shake: f32,
+    /// How much taller than wide the lens draws its blur.
+    squeeze: f32,
     follow: bool,
     focus: Vec<Focus>,
     /// Interval of a focus pull, seconds.
@@ -56,7 +59,7 @@ const MOVES: &[(&str, f32)] = &[
     ("zoom", 0.15),
 ];
 const OTHER: &[&str] =
-    &["on", "from", "to", "up", "around", "roll", "fill", "shift", "handheld", "still", "follow", "focus", "rack"];
+    &["on", "from", "to", "up", "around", "roll", "fill", "shift", "handheld", "still", "anamorphic", "follow", "focus", "rack"];
 
 fn table(t: &[(&'static str, f32)], w: &str) -> Option<(&'static str, f32)> {
     t.iter().copied().find(|e| e.0 == w)
@@ -76,7 +79,9 @@ impl Builder<'_> {
             to: None,
             shift: (0.0, 0.0),
             moves: vec![],
-            shake: 0.12,
+            // A camera on a tripod that is not quite still.
+            shake: 0.3,
+            squeeze: 1.0,
             follow: false,
             focus: vec![],
             pull: (0.0, 0.0),
@@ -157,6 +162,7 @@ impl Builder<'_> {
             }
             "handheld" => v.shake = 1.0,
             "still" => v.shake = 0.0,
+            "anamorphic" => v.squeeze = 1.8,
             "follow" => v.follow = true,
             "focus" | "rack" => {
                 for _ in 0..if w == "rack" { 2 } else { 1 } {
@@ -206,6 +212,8 @@ pub struct Rig {
     /// Depth of each focus target from the lens, relative to the aim point.
     focus: Vec<f32>,
     fixed: Option<V3>,
+    /// Makes the hand of this shot its own.
+    seed: u32,
 }
 
 fn direction(up: f32, around: f32) -> V3 {
@@ -213,14 +221,15 @@ fn direction(up: f32, around: f32) -> V3 {
     v3(a.sin() * u.cos(), u.sin(), a.cos() * u.cos())
 }
 
-/// Sum of slow incommensurate waves, in [-1, 1].
-fn sway(t: f32, k: f32) -> f32 {
-    let w = |f: f32, p: f32| (std::f32::consts::TAU * f * t + p * k).sin();
-    0.5 * w(0.23, 1.0) + 0.3 * w(0.61, 2.3) + 0.14 * w(1.37, 4.1) + 0.06 * w(3.1, 5.7)
-}
+/// Unrest of a camera held by hand, as an angle in radians through a 50 mm
+/// lens and as a distance in cm when the subject is far away.
+const HAND_ANGLE: f32 = 0.0034;
+const HAND_WAY: f32 = 0.9;
+/// How much a lens magnifies as it focuses closer, relative to an ideal one.
+const BREATHING: f32 = 0.25;
 
 impl Rig {
-    pub fn new(view: View, aspect: f32, dur: f32, names: &Names, all: &Aabb) -> Rig {
+    pub fn new(view: View, aspect: f32, dur: f32, seed: u32, names: &Names, all: &Aabb) -> Rig {
         let b = view.subject.iter().fold(Aabb::EMPTY, |b, s| b.union(&names[s].bounds));
         let b = if b.is_empty() { *all } else { b };
         let b = if b.is_empty() { Aabb::new(V3::splat(-10.0), V3::splat(10.0)) } else { b };
@@ -236,7 +245,7 @@ impl Rig {
         let tan_h = tan_w / aspect;
         let fit = (tall / (view.fill * tan_h)).max(across / (view.fill * tan_w));
         let distance = (fit + deep).max(deep * 1.25 + 1.0);
-        let mut r = Rig { aspect, dur, aim, distance, focus: vec![], fixed: view.from, view };
+        let mut r = Rig { aspect, dur, aim, distance, focus: vec![], fixed: view.from, view, seed };
         let eye = r.eye(0.0).0;
         r.focus = if r.view.focus.is_empty() {
             let front = |n: &Named| n.solid.cast(eye, (aim - eye).norm());
@@ -261,9 +270,7 @@ impl Rig {
 
     /// Lens position, aim point and focal length at time `t`.
     fn eye(&self, t: f32) -> (V3, V3, f32) {
-        let k = (t / self.dur.max(1e-3)).clamp(0.0, 1.0);
-        // Mostly steady, with softened start and stop.
-        let k = k + 0.65 * (k * k * (3.0 - 2.0 * k) - k);
+        let k = travel(t, self.dur);
         let v = &self.view;
         let (mut up, mut around, mut dist, mut focal) = (v.up, v.around, self.distance, v.focal);
         let mut slide = (0.0, 0.0);
@@ -300,18 +307,23 @@ impl Rig {
     /// followed subject has moved since the start.
     fn at(&self, t: f32, drift: V3) -> (Xf, f32, f32) {
         let (eye, aim, focal) = self.eye(t);
-        let (eye, aim) = (eye + drift, aim + drift);
+        let (mut eye, aim) = (eye + drift, aim + drift);
         let v = &self.view;
-        let k = (t / self.dur.max(1e-3)).clamp(0.0, 1.0);
+        let k = travel(t, self.dur);
         let turn = |name: &str| v.moves.iter().filter(|m| m.0 == name).map(|m| m.1).sum::<f32>() * (k - 0.5);
         let tan_w = 18.0 / focal;
-        let shake = v.shake * 0.0042;
-        let yaw = -turn("pan").to_radians() + (v.shift.0 * 2.0 * tan_w).atan() + shake * sway(t, 1.0);
-        let pitch = turn("tip").to_radians() + (v.shift.1 * -2.0 * tan_w / self.aspect).atan() + shake * sway(t, 2.0);
-        let roll = v.roll.to_radians() + shake * 0.5 * sway(t, 3.0);
-        let jitter = v3(sway(t, 4.0), sway(t, 5.0), 0.0) * (shake * 0.35 * (eye - aim).len());
+        let hand = |axis: u32| v.shake * unrest(hash::combine(self.seed, axis), t);
+        // The body sways while the hand keeps the subject in place, so what
+        // is behind it shifts; what the hand misses moves the whole picture.
+        // Longer lenses are held with more care.
+        let m = Xf::look_at(eye, aim, V3::Y);
+        let far = (eye - aim).len();
+        eye += (m.x * hand(4) + m.y * (0.5 * hand(5))) * (HAND_WAY * far / (far + 80.0));
+        let angle = HAND_ANGLE * (50.0 / focal).sqrt();
+        let yaw = -turn("pan").to_radians() + (v.shift.0 * 2.0 * tan_w).atan() + angle * hand(1);
+        let pitch = turn("tip").to_radians() + (v.shift.1 * -2.0 * tan_w / self.aspect).atan() + angle * hand(2);
+        let roll = v.roll.to_radians() + angle * 0.4 * hand(3);
         let m = Xf::look_at(eye, aim, V3::Y)
-            * Xf::translate(jitter)
             * Xf::rotate(V3::Y, yaw)
             * Xf::rotate(V3::X, pitch)
             * Xf::rotate(V3::Z, roll);
@@ -324,7 +336,16 @@ impl Rig {
             }
             _ => self.focus[0],
         };
-        (m, focal, (to + f).max(1.0))
+        let focus = (to + f).max(1.0);
+        (m, focal * self.breathing(focal, focus), focus)
+    }
+
+    /// Change of the focal length as focus moves away from where the framing
+    /// was solved: the picture swells when the focus comes closer.
+    fn breathing(&self, focal: f32, focus: f32) -> f32 {
+        let closeness = |cm: f32| focal * 0.1 / (cm - focal * 0.1).max(focal * 0.1);
+        let first = (self.distance + self.focus[0]).max(1.0);
+        (1.0 + BREATHING * closeness(focus)) / (1.0 + BREATHING * closeness(first))
     }
 
     pub fn camera(&self, open: f32, close: f32, drift: [V3; 2]) -> Camera {
@@ -334,6 +355,9 @@ impl Rig {
             focal: (a.1 + b.1) * 0.5,
             fstop: self.view.fstop,
             focus: [a.2, b.2],
+            squeeze: self.view.squeeze,
+            // Wide lenses bow straight lines outwards.
+            distortion: -0.012 * (35.0 / a.1).powi(2),
             ..Camera::default()
         }
     }

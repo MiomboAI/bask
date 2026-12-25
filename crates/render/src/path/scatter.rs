@@ -3,7 +3,8 @@
 
 use super::shadow::ShadowRay;
 use super::surface::{Lane, Slots};
-use super::{dim, Paths, Tracer, CAMERA_DIMS, LANES, WAVE_DIMS};
+use super::{dim, Paths, Tracer, LANES, WAVE_DIMS};
+use crate::camera;
 use crate::frame::{Part, PARTS};
 use crate::lights::LightSample;
 use crate::media::{self, offset};
@@ -56,7 +57,7 @@ impl Tracer<'_> {
         let lane = |l: usize| &lanes[l.min(lanes.len() - 1)];
         let idx: [u32; LANES] = from_fn(|l| lane(l).path);
         let q = p.sampler(&idx);
-        let base = CAMERA_DIMS + wave * WAVE_DIMS;
+        let base = camera::DIMS + wave * WAVE_DIMS;
         let slot = |s: Slot| slots[s as usize][g];
         let vec3 = |s: Slot| V3x8::new(slots[s as usize][g], slots[s as usize + 1][g], slots[s as usize + 2][g]);
         let beta = V3x8::from_lanes(|l| p.beta[idx[l] as usize]);

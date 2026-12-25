@@ -14,11 +14,20 @@ pub struct Camera {
     pub focus: [f32; 2],
     /// Iris blades; 0 is a perfect circle.
     pub blades: u32,
-    /// How strongly the barrel clips the pupil towards the corners, 0 to 1.
+    /// How far the rim of the barrel moves across the open pupil from the
+    /// middle of the picture to its side edge, in pupil radii.
     pub cat_eye: f32,
+    /// Size of the lens errors relative to an ordinary fast prime; 0 is a
+    /// perfect lens.
+    pub flaws: f32,
+    /// How much taller than wide an anamorphic lens makes its blur.
+    pub squeeze: f32,
     /// Radial distortion coefficient (negative = barrel).
     pub distortion: f32,
 }
+
+/// Stop at which the iris begins to be smaller than the barrel.
+const WIDE_OPEN: f32 = 2.8;
 
 impl Default for Camera {
     fn default() -> Self {
@@ -30,7 +39,9 @@ impl Default for Camera {
             fstop: 2.8,
             focus: [100.0; 2],
             blades: 9,
-            cat_eye: 0.4,
+            cat_eye: 0.32,
+            flaws: 1.0,
+            squeeze: 1.0,
             distortion: 0.0,
         }
     }
@@ -41,9 +52,34 @@ impl Camera {
     pub fn pupil(&self) -> f32 {
         self.focal / self.fstop * 0.05
     }
+    /// Half-axes of the pupil in cm, across and up. An anamorphic lens keeps
+    /// its area.
+    pub fn pupil_axes(&self) -> (f32, f32) {
+        let k = self.squeeze.sqrt();
+        (self.pupil() / k, self.pupil() * k)
+    }
     /// Half-width of the picture at unit distance.
     pub fn half_width(&self) -> f32 {
         self.sensor * 0.5 / self.focal
+    }
+    /// The rim of the barrel, which cuts the pupil at `field` half-widths
+    /// from the middle of the picture: its radius and how far its centre lies
+    /// inwards, both in pupil radii.
+    pub fn barrel(&self, field: f32) -> (f32, f32) {
+        let r = (self.fstop / WIDE_OPEN).max(1.0);
+        (r, self.cat_eye * field * r)
+    }
+    /// Share of the pupil that the barrel leaves open at `field`.
+    pub fn open_share(&self, field: f32) -> f32 {
+        let (r, d) = self.barrel(field);
+        if d <= r - 1.0 || d < 1e-4 {
+            return 1.0;
+        }
+        // Overlap of two circles, of radius 1 and `r`, a distance `d` apart.
+        let a = ((d * d + 1.0 - r * r) / (2.0 * d)).clamp(-1.0, 1.0).acos();
+        let b = ((d * d + r * r - 1.0) / (2.0 * d * r)).clamp(-1.0, 1.0).acos();
+        let kite = ((1.0 + r - d) * (d + 1.0 - r) * (d - 1.0 + r) * (d + 1.0 + r)).max(0.0).sqrt();
+        (a + r * r * b - 0.5 * kite) / std::f32::consts::PI
     }
 }
 

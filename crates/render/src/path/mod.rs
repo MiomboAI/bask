@@ -15,6 +15,7 @@ pub(crate) mod surface;
 use crate::bodies::Inside;
 use crate::camera;
 use crate::frame::{Frame, Part, Settings, PARTS};
+use crate::lens::Lens;
 use crate::prepare::Prepared;
 use em_base::hash::combine;
 use em_base::sampler::Sampler8;
@@ -98,8 +99,7 @@ impl Paths {
     }
 }
 
-/// Dimension pairs used per wave; the camera uses the first `CAMERA_DIMS`.
-const CAMERA_DIMS: u32 = 4;
+/// Dimension pairs used per wave, after those of the camera.
 const WAVE_DIMS: u32 = 8;
 mod dim {
     pub const LOBE: u32 = 0;
@@ -183,30 +183,26 @@ impl Tracer<'_> {
         }
         // Angle covered by half a pixel.
         let spread = cam.half_width() / set.w as f32;
+        let lens = Lens::new(cam);
         for k in (0..n).step_by(LANES) {
             let idx: [u32; LANES] = from_fn(|l| (k + l).min(n - 1) as u32);
-            let q = p.sampler(&idx);
-            let at = |f: fn(usize, usize, usize) -> usize, o: usize| {
-                Fx8::from_array(from_fn(|l| (o + f(idx[l] as usize / spp as usize, w, 0)) as f32))
-            };
-            let (px, py) = (at(|p, w, _| p % w, x0), at(|p, w, _| p / w, y0));
-            let (jx, jy) = q.get2(0);
-            // Tent filter, one pixel either side.
-            let tent = |u: Fx8| {
-                let a = (u * 2.0).min(Fx8::splat(2.0));
-                let lo = a.max(Fx8::zero()).sqrt() - 1.0;
-                let hi = Fx8::one() - (Fx8::splat(2.0) - a).max(Fx8::zero()).sqrt();
-                a.lt(Fx8::one()).select(lo, hi)
-            };
-            let s = q.get1(2);
-            let rays = camera::rays(cam, set.w, set.h, px + tent(jx) + 0.5, py + tent(jy) + 0.5, q.get2(1), s);
-            let (o, d, s) = (rays.o.to_lanes(), rays.d.to_lanes(), s.to_array());
+            let at = |f: &dyn Fn(usize) -> usize| Fx8::from_array(from_fn(|l| f(idx[l] as usize / spp as usize) as f32));
+            let pixel = (at(&|p| x0 + p % w), at(&|p| y0 + p / w));
+            let rays = camera::rays(cam, &lens, set.w, set.h, pixel, &p.sampler(&idx));
+            let (o, d, s, weight) = (rays.o.to_lanes(), rays.d.to_lanes(), rays.s.to_array(), rays.weight.to_array());
             for l in 0..LANES.min(n - k) {
                 p.o[k + l] = o[l];
                 p.d[k + l] = d[l];
                 p.s[k + l] = s[l];
+                p.beta[k + l] = V3::splat(weight[l]);
                 p.spread[k + l] = spread;
             }
+        }
+        // Even out each pixel, so that an even field comes out without noise.
+        // The darkening by the barrel, lost here, is part of development.
+        for pixel in p.beta.chunks_exact_mut(spp as usize) {
+            let sum: f32 = pixel.iter().map(|b| b.x).sum();
+            pixel.iter_mut().for_each(|b| *b *= spp as f32 / sum.max(1e-6));
         }
     }
 }
