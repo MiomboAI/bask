@@ -21,6 +21,10 @@ fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
             triangles += item.shape.mesh.tri.len();
         }
         let size = b.size().max_comp();
+        if size > 1e5 {
+            // Land to the horizon has hollows, and its price is per shot.
+            return None;
+        }
         // A flame hangs above its wick.
         let stands = b.lo.y.abs() < 0.05 * size || !scene.volumes.is_empty();
         (!stands || triangles > 400_000).then(|| format!("{}: from y {} up, {triangles} triangles", names[i], b.lo.y))

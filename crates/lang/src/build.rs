@@ -20,6 +20,7 @@ use crate::shape::{self, MOST};
 use crate::sims::Bakes;
 use crate::sound::SOUND;
 use crate::value::Val;
+use crate::vista::{Crop, VISTA};
 use em_base::{hash, Aabb, Xf};
 use em_geo::{Mesh, Shape};
 use em_scene::Slot;
@@ -50,6 +51,8 @@ pub struct Cache {
     /// Automatically chosen spots, by statement.
     pub spots: HashMap<u64, (f32, f32)>,
     pub bakes: Bakes,
+    /// What grows where, by `sow` statement.
+    pub crops: HashMap<u64, Rc<Crop>>,
 }
 
 impl Cache {
@@ -57,6 +60,7 @@ impl Cache {
     pub fn new_shot(&mut self) {
         self.fixed.clear();
         self.spots.clear();
+        self.crops.clear();
     }
 }
 
@@ -79,6 +83,8 @@ pub type Names = HashMap<String, Named>;
 
 /// Entry of `Names` that always holds the previous object.
 pub(crate) const LAST: &str = "\u{1}last";
+/// Entry of `Names` for the land that everything stands on.
+pub(crate) const GROUND: &str = "\u{1}ground";
 
 /// Materials handed down to the definition being built.
 #[derive(Clone, Default)]
@@ -135,7 +141,7 @@ pub struct Builder<'a> {
 }
 
 /// Heads that describe the picture: collected, then handled by `film`.
-pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "moon", "haze", "light", "title"];
+pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "moon", "haze", "wind", "light", "title"];
 
 /// Heads a block whose objects are placed by their own coordinates and then
 /// move as one.
@@ -164,7 +170,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn is_object(&self, w: &str) -> bool {
-        self.lib.defs.contains_key(w) || prims::find(w).is_some() || lamps::find(w).is_some() || ARRANGE.contains(&w)
+        self.lib.defs.contains_key(w) || prims::find(w).is_some() || lamps::find(w).is_some() || ARRANGE.contains(&w) || VISTA.contains(&w)
     }
 
     pub(crate) fn is_set(&self, w: &str) -> bool {
@@ -264,6 +270,9 @@ impl<'a> Builder<'a> {
         if let Some(b) = &c.bind {
             added.push((b.clone(), named.clone()));
         }
+        if self.depth == 0 && named.solid.group.land().is_some() {
+            added.push((GROUND.into(), named.clone()));
+        }
         if !made.all.set {
             added.push((LAST.into(), named));
         }
@@ -289,6 +298,8 @@ impl<'a> Builder<'a> {
                 return Ok(Made { own, all: group, inner: Names::new() });
             };
             (group, place)
+        } else if VISTA.contains(&c.head.as_str()) {
+            self.vista(c, at, names)?
         } else {
             let (g, p) = self.make(&c.head, &c.args, at, names)?;
             ((*g).clone(), p)
@@ -305,7 +316,7 @@ impl<'a> Builder<'a> {
         }
         let mut on_top = Group::default();
         let mut taken = vec![];
-        if !c.body.is_empty() && !arranged && c.head != GROUP {
+        if !c.body.is_empty() && !arranged && c.head != GROUP && c.head != "sow" {
             let base = Solid::new(own.clone());
             on_top = self.block(&c.body, Some(&base), &mut inner);
             taken = base.taken.take();
@@ -349,8 +360,8 @@ impl<'a> Builder<'a> {
             return Ok((Rc::new(self.lamp(l, &got, at)?), got.place));
         }
         let Some(def) = self.lib.defs.get(head).cloned() else {
-            let all = self.lib.defs.keys().map(|s| s.as_str()).chain(prims::PRIMS.iter().map(|p| p.name));
-            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).copied()).chain([GROUP]);
+            let all = self.lib.defs.keys().map(|s| s.as_str()).chain(prims::all().map(|p| p.name));
+            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(VISTA).copied()).chain([GROUP]);
             return err(at, match nearest(head, all) {
                 Some(n) => format!("unknown object '{head}' (did you mean {n}?)"),
                 None => format!("unknown object '{head}'; make it with: def {head}"),
@@ -584,7 +595,7 @@ fn wants(params: &'static [(&'static str, D)]) -> impl Iterator<Item = (String, 
 
 /// Merge the opaque pieces of a finished object into one mesh. Fewer, larger
 /// objects trace faster, and copies of the object then share everything.
-fn fuse(g: Group, key: u64) -> Group {
+pub(crate) fn fuse(g: Group, key: u64) -> Group {
     let solid = |p: &Piece| {
         p.light.is_none() && !p.no_shadow && !p.off_camera && p.mats.iter().all(|m| !m.mat.drives(Slot::Clear))
     };

@@ -6,6 +6,7 @@ use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::{Builder, Named, Names};
 use crate::error::{err, nearest, Result};
 use crate::motion::{travel, unrest};
+use crate::vista::Viewpoint;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_scene::{Camera, Cue};
 use std::collections::HashMap;
@@ -392,6 +393,15 @@ impl Rig {
             distortion: -0.012 * (35.0 / a.1).powi(2),
             ..Camera::default()
         }
+    }
+
+    /// What the lens will be close to and point at during the shot.
+    pub fn viewpoint(&self) -> Viewpoint {
+        let pose = |k: usize| {
+            let (m, focal, _) = self.at(self.dur * k as f32 / 8.0, V3::ZERO);
+            (m.o, -m.z, focal)
+        };
+        Viewpoint::new((0..=8).map(pose), self.aspect)
     }
 
     /// Where lights and sets should gather: the aim point and a length scale.

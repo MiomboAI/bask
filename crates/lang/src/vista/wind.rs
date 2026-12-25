@@ -1,0 +1,78 @@
+//! Wind over the land. Gusts are swells of moving air some metres across that
+//! travel with the wind, so a meadow shows them as waves.
+
+use em_base::{hash, v3, V3};
+use std::f32::consts::TAU;
+
+/// Wind near the ground.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wind {
+    /// Horizontal unit vector the air moves towards.
+    pub dir: V3,
+    /// Mean speed, m/s.
+    pub speed: f32,
+}
+
+impl Default for Wind {
+    /// A light breeze: outdoors nothing is ever quite still.
+    fn default() -> Self {
+        Wind { dir: v3(0.93, 0.0, 0.36), speed: 2.2 }
+    }
+}
+
+/// Smooth noise in [0, 1] over the plane, one value per unit cell.
+fn swell(x: f32, z: f32, seed: u32) -> f32 {
+    let (i, j) = (x.floor(), z.floor());
+    let (u, v) = (x - i, z - j);
+    let (u, v) = (u * u * (3.0 - 2.0 * u), v * v * (3.0 - 2.0 * v));
+    let at = |a: i32, b: i32| {
+        let (x, z) = ((i as i32 + a) as u32, (j as i32 + b) as u32);
+        hash::unit(hash::combine(hash::combine(seed, x), z))
+    };
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    mix(mix(at(0, 0), at(1, 0), u), mix(at(0, 1), at(1, 1), u), v)
+}
+
+impl Wind {
+    /// How far something soft at `p` leans at time `t`, as the tangent of the
+    /// angle in x and z.
+    pub fn lean(&self, p: V3, t: f32, id: u64) -> V3 {
+        if self.speed <= 0.0 {
+            return V3::ZERO;
+        }
+        // Gusts outrun the mean wind; metres.
+        let q = (p * 0.01) - self.dir * (self.speed * 1.4 * t);
+        let side = v3(-self.dir.z, 0.0, self.dir.x);
+        let (a, b) = (q.dot(self.dir), q.dot(side));
+        let gust = 0.65 * swell(a / 4.5, b / 9.0, 1) + 0.35 * swell(a / 1.6 + 7.3, b / 2.7, 2);
+        let gust = (gust * 1.9 - 0.45).clamp(0.0, 1.4);
+        let force = self.speed * (0.35 + 0.95 * gust);
+        // Stems swing back and forth at their own pitch as well.
+        let own = hash::unit(id as u32 ^ (id >> 32) as u32);
+        let sway = 0.13 * (TAU * (1.1 + 0.7 * own) * t + TAU * 7.0 * own).sin();
+        let along = 0.085 * force * (1.0 + sway);
+        let across = 0.03 * force * (TAU * (0.8 + 0.6 * own) * t + 19.0 * own).sin();
+        self.dir * (along / (1.0 + along)) + side * across
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gusts_travel_downwind_and_never_jump() {
+        let w = Wind { dir: V3::X, speed: 5.0 };
+        let mean = |x: f32, t: f32| (0..40).map(|k| w.lean(v3(x, 0.0, k as f32 * 7.0), t, 0).x).sum::<f32>() / 40.0;
+        // The pattern of now is found a second later seven metres on.
+        let here: Vec<f32> = (0..60).map(|k| mean(k as f32 * 50.0, 2.0)).collect();
+        let moved: Vec<f32> = (0..60).map(|k| mean(k as f32 * 50.0 + 700.0, 3.0)).collect();
+        let same: f32 = here.iter().zip(&moved).map(|(a, b)| (a - b).abs()).sum::<f32>() / 60.0;
+        let spread = here.iter().fold(0.0f32, |m, v| m.max(*v)) - here.iter().fold(9.0f32, |m, v| m.min(*v));
+        assert!(same < 0.35 * spread, "{same} {spread}");
+        for k in 0..400 {
+            let (a, b) = (w.lean(V3::ZERO, k as f32 * 0.02, 5), w.lean(V3::ZERO, k as f32 * 0.02 + 0.02, 5));
+            assert!((a - b).len() < 0.1);
+        }
+    }
+}

@@ -138,8 +138,10 @@ impl Builder<'_> {
                 self.env.set(n, v, false);
             }
         }
-        if self.env.get("bump").is_none() {
-            self.env.set("bump", Val::k(0.0), false);
+        for relief in ["bump", "displace"] {
+            if self.env.get(relief).is_none() {
+                self.env.set(relief, Val::k(0.0), false);
+            }
         }
         for (i, p) in def.params.iter().enumerate() {
             // An unnamed value is the first parameter.
@@ -325,7 +327,9 @@ impl Builder<'_> {
         let displace = match get(self, "displace") {
             Some(Val::Num(h, _)) => {
                 let n = self.as_node(h);
-                Some(Arc::new(self.env.graph.as_ref().unwrap().compile(&[n])))
+                let g = self.env.graph.as_ref().unwrap();
+                // Moving everything by the same amount shows nothing.
+                g.constant(n).is_none().then(|| Arc::new(g.compile(&[n])))
             }
             _ => None,
         };

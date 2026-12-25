@@ -12,6 +12,7 @@ use crate::scenery::{self, Surroundings, Vantage};
 use crate::sims::Physics;
 use crate::survey::{self, Sight};
 use crate::view::Rig;
+use crate::vista::Viewpoint;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_scene::{Cue, Env, Look, Scene};
 use std::collections::HashMap;
@@ -206,9 +207,8 @@ impl Film {
         let (mut b, mut m) = lay_out(self, shot, &mut cache, start);
         physics.perform(start, None, &mut m.all, &mut m.names);
         let mut things = m.things();
-        let outdoors = m.air.iter().any(|a| a.0.head != "haze");
         let place = m.place.take().or_else(|| {
-            let usual = scenery::usual(outdoors, !m.lights.is_empty(), &things);
+            let usual = scenery::usual(m.outdoors(), !m.lights.is_empty(), &things);
             usual.map(|c| (c, Span::default()))
         });
         let mut set = None;
@@ -231,7 +231,8 @@ impl Film {
         let heard = m.all.sounds.iter().chain(place.iter().flat_map(|p| &p.near.sounds));
         let sounds = heard.map(|c| rig.hear(c)).collect();
         let first = m.names.iter().map(|(n, o)| (n.clone(), o.bounds)).collect();
-        Ok(Stage { film: self, shot, sounds, cache, rig, physics, place, first })
+        let viewpoint = rig.viewpoint();
+        Ok(Stage { film: self, shot, sounds, cache, rig, viewpoint, physics, place, first })
     }
 }
 
@@ -252,6 +253,10 @@ impl Moment {
     /// Extent of everything that is not scenery.
     fn things(&self) -> Aabb {
         self.names.values().filter(|n| !n.solid.group.set).fold(Aabb::EMPTY, |a, n| a.union(&n.bounds))
+    }
+
+    fn outdoors(&self) -> bool {
+        self.air.iter().any(|a| matches!(a.0.head.as_str(), "sun" | "moon" | "sky"))
     }
 }
 
@@ -275,6 +280,8 @@ pub struct Stage<'a> {
     /// What is heard, in shot time, as from the camera's first position.
     pub sounds: Vec<Cue>,
     rig: Rig,
+    /// What the camera does, for scenery to suit it.
+    viewpoint: Viewpoint,
     physics: Physics,
     /// The set around the subject; none out of doors.
     place: Option<Surroundings>,
@@ -297,7 +304,7 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
         match c.head.as_str() {
             "camera" => m.camera = Some(c),
             "light" => m.lights.push((c, at)),
-            "sun" | "moon" | "sky" | "haze" => m.air.push((c, at)),
+            "sun" | "moon" | "sky" | "haze" | "wind" => m.air.push((c, at)),
             "look" => {
                 if let Err(e) = b.look(&c, &mut m.look) {
                     b.errors.push(e);
@@ -306,6 +313,11 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
             w if b.is_set(w) => m.place = Some((c, at)),
             _ => {}
         }
+    }
+    if m.all.land().is_some() && !m.outdoors() {
+        // Land lies under some sky.
+        let sky = Cmd { head: "sky".into(), args: vec![], body: vec![], bind: None };
+        m.air.push((sky, Span::default()));
     }
     (b, m)
 }
@@ -339,6 +351,8 @@ impl Stage<'_> {
         let start = self.film.shots[self.shot].start;
         let (mut b, mut m) = lay_out(self.film, self.shot, &mut self.cache, start + t);
         self.physics.perform(start + t, exposure, &mut m.all, &mut m.names);
+        let grown = b.wind(&m.air).and_then(|wind| b.grow(&mut m.all, &self.viewpoint, &wind, &m.names));
+        grown.unwrap_or_else(|e| b.errors.push(e));
         let (aim, reach) = self.rig.interest(&m.names);
         let lux = self.place.as_ref().and_then(|p| p.lux);
         for (i, (c, at)) in m.lights.iter().enumerate() {

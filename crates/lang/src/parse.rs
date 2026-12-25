@@ -28,6 +28,8 @@ impl Blocks<'_> {
     /// Statements at `indent` or deeper, until a shallower line.
     fn block(&mut self, indent: usize) -> Vec<Stmt> {
         let mut out: Vec<Stmt> = vec![];
+        // How many `else if` the last statement has, while more may follow.
+        let mut chain: Option<usize> = None;
         while let Some(line) = self.lines.get(self.at) {
             if line.indent < indent {
                 break;
@@ -39,17 +41,27 @@ impl Blocks<'_> {
                 _ => vec![],
             };
             let is_else = line.toks[0].tok == Tok::Name("else".into());
-            if is_else {
-                match out.last_mut().map(|s| &mut s.kind) {
-                    Some(StmtKind::If(_, _, e)) if e.is_empty() => *e = body,
-                    _ => self.errors.push(Error { span: line.toks[0].span, msg: "else without if".into() }),
-                }
+            // `else` closes a chain of ifs, `else if` goes on with it.
+            let made = match line.toks.get(1) {
+                Some(_) if is_else => statement(&line.toks[1..], body).map(|s| vec![s]),
+                None if is_else => Ok(body),
+                _ => statement(&line.toks, body).map(|s| vec![s]),
+            };
+            let made = made.unwrap_or_else(|e| {
+                self.errors.push(e);
+                vec![]
+            });
+            let forks = !(is_else && line.toks.len() == 1) && matches!(made.first().map(|s| &s.kind), Some(StmtKind::If(..)));
+            if !is_else {
+                chain = forks.then_some(0);
+                out.extend(made);
                 continue;
             }
-            match statement(&line.toks, body) {
-                Ok(s) => out.push(s),
-                Err(e) => self.errors.push(e),
+            match chain {
+                Some(n) => *last_else(out.last_mut().expect("holds the chain"), n) = made,
+                None => self.errors.push(Error { span: line.toks[0].span, msg: "else without if".into() }),
             }
+            chain = chain.filter(|_| forks).map(|n| n + 1);
         }
         out
     }
@@ -70,6 +82,12 @@ pub fn words(s: &str, span: Span) -> Vec<Arg> {
 struct Cur<'a> {
     t: &'a [Token],
     i: usize,
+}
+
+/// The branch at the end of an `if` followed by `n` times `else if`.
+fn last_else(s: &mut Stmt, n: usize) -> &mut Vec<Stmt> {
+    let StmtKind::If(_, _, no) = &mut s.kind else { unreachable!("only an if has branches") };
+    if n == 0 { no } else { last_else(&mut no[0], n - 1) }
 }
 
 fn statement(t: &[Token], body: Vec<Stmt>) -> Result<Stmt> {
@@ -378,6 +396,16 @@ mod tests {
     fn values_and_bound_objects_differ() {
         assert!(matches!(parse("r = h * .4 + 1", 0).unwrap()[0].kind, StmtKind::Let(..)));
         assert_eq!(cmd("cup = mug blue on table").bind.as_deref(), Some("cup"));
+    }
+
+    #[test]
+    fn else_if_chains() {
+        let p = parse("if a\n  x\nelse if b\n  y\nelse\n  z\n  w\n", 0).unwrap();
+        let StmtKind::If(_, yes, no) = &p[0].kind else { panic!() };
+        let StmtKind::If(_, y, z) = &no[0].kind else { panic!() };
+        assert_eq!([p.len(), yes.len(), no.len(), y.len(), z.len()], [1, 1, 1, 1, 2]);
+        assert!(parse("if a\n  x\nelse\n  y\nelse\n  z\n", 0).is_err());
+        assert!(parse("ball\nelse\n  z\n", 0).is_err());
     }
 
     #[test]

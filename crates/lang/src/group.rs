@@ -4,6 +4,7 @@
 use crate::cover::{surface_at, Dent};
 use crate::material::Mat;
 use crate::sims::Order;
+use crate::vista::{Land, Vista, Wish};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{Hit, Placed, Ray, Shape, World};
 use em_scene::{Cue, Item, Light, LightShape, Scene, Volume};
@@ -32,6 +33,8 @@ pub struct Group {
     pub sounds: Vec<Cue>,
     /// What is yet to be simulated.
     pub sims: Vec<Order>,
+    /// Scenery still to be built for the camera.
+    pub vistas: Vec<Vista>,
     /// Scenery (floor, room): never aimed at, never an obstacle.
     pub set: bool,
 }
@@ -59,6 +62,7 @@ impl Group {
         self.volumes.extend(o.volumes.iter().cloned());
         self.sounds.extend(o.sounds.iter().map(|c| Cue { id: hash::combine64(id, c.id), ..c.clone() }));
         self.sims.extend(o.sims.iter().map(|s| Order { id: hash::combine64(id, s.id), ..s.clone() }));
+        self.vistas.extend(o.vistas.iter().map(|v| Vista { id: hash::combine64(id, v.id), ..v.clone() }));
     }
 
     pub fn transform(&mut self, m: &Xf) {
@@ -85,6 +89,16 @@ impl Group {
         for s in &mut self.sims {
             s.xf = *m * s.xf;
         }
+        // Land has no edges and no front: it can only be moved.
+        self.vistas.iter_mut().for_each(|v| v.at = m.point(v.at));
+    }
+
+    /// The land in this group and where its origin stands.
+    pub fn land(&self) -> Option<(&Rc<Land>, V3)> {
+        self.vistas.iter().find_map(|v| match &v.wish {
+            Wish::Land(l) => Some((l, v.at)),
+            _ => None,
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -93,6 +107,7 @@ impl Group {
             && self.volumes.is_empty()
             && self.sounds.is_empty()
             && self.sims.is_empty()
+            && self.vistas.is_empty()
     }
 
     /// Divide into the pieces that `keep` accepts, with their lights, and all
@@ -151,7 +166,12 @@ pub struct Solid {
 impl Solid {
     pub fn new(group: Group) -> Rc<Solid> {
         let (world, taken, dents) = (OnceCell::new(), RefCell::default(), RefCell::default());
-        Rc::new(Solid { bounds: group.bounds(), group, world, taken, dents })
+        // Land goes on forever; its middle is its origin.
+        let bounds = match group.land() {
+            Some((_, o)) if group.pieces.is_empty() => Aabb::new(o, o),
+            _ => group.bounds(),
+        };
+        Rc::new(Solid { bounds, group, world, taken, dents })
     }
 
     fn hit(&self, o: V3, d: V3) -> Option<Hit> {
@@ -178,7 +198,9 @@ impl Solid {
     /// Highest surface at `(x, z)`.
     pub fn top_at(&self, x: f32, z: f32) -> Option<f32> {
         let y = self.bounds.hi.y + 1.0;
-        self.cast(v3(x, y, z), -V3::Y).map(|t| y - t)
+        let top = self.cast(v3(x, y, z), -V3::Y).map(|t| y - t);
+        let land = self.group.land().map(|(l, o)| l.at(x - o.x, z - o.z) + o.y);
+        [top, land].into_iter().flatten().reduce(f32::max)
     }
 
     /// Lowest surface at `(x, z)`.

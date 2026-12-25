@@ -84,6 +84,10 @@ impl Builder<'_> {
                 match kind {
                     Want::Switch => {
                         g.vals.insert(name.clone(), Val::k(1.0));
+                        // `ground sand`: a kind that is also a material.
+                        if self.lib.mats.contains_key(w) {
+                            g.mat = self.as_material(e);
+                        }
                     }
                     Want::Value | Want::Named => {
                         let v = match next.map(|a| &a.e) {

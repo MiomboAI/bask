@@ -21,6 +21,7 @@ pub mod look;
 pub mod material;
 pub mod motion;
 pub mod place;
+pub mod plants;
 pub mod prims;
 pub mod scenery;
 pub mod shape;
@@ -29,6 +30,7 @@ pub mod sound;
 pub mod stage;
 pub mod survey;
 pub mod view;
+pub mod vista;
 
 pub use build::Cache;
 pub use error::Error;

@@ -1,5 +1,6 @@
 //! Built-in shapes. Like every object they stand on y = 0, centred in x, z.
 
+use crate::plants::PLANTS;
 use crate::value::Val;
 use em_base::{v3, Aabb, Xf, V3};
 use em_field::{at_point, Program};
@@ -40,7 +41,7 @@ pub struct Args {
 }
 
 impl Args {
-    fn num(&self, n: &str) -> f32 {
+    pub(crate) fn num(&self, n: &str) -> f32 {
         self.vals.get(n).and_then(|v| v.num()).unwrap_or(0.0)
     }
     fn on(&self, n: &str) -> bool {
@@ -261,6 +262,11 @@ pub const PRIMS: &[Prim] = &[
     },
 ];
 
+/// Every built-in shape.
+pub fn all() -> impl Iterator<Item = &'static Prim> {
+    PRIMS.iter().chain(PLANTS)
+}
+
 pub fn find(name: &str) -> Option<&'static Prim> {
-    PRIMS.iter().find(|p| p.name == name)
+    all().find(|p| p.name == name)
 }

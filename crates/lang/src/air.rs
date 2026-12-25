@@ -1,14 +1,18 @@
-//! Weather: what the `sun`, `moon`, `sky` and `haze` statements add up to.
+//! Weather: what the `sun`, `moon`, `sky`, `haze` and `wind` statements add
+//! up to.
 
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
 use crate::stage::{direction, Bearing, FROM};
-use em_base::{v3, V3};
+use crate::vista::Wind;
+use em_base::V3;
 use em_scene::{Env, Haze, Sky};
 
-/// Wind at the height of the clouds, km/s.
-const CLOUD_WIND: V3 = v3(0.011, 0.0, 0.004);
+/// How much faster the clouds move than the air near the ground.
+const ALOFT: f32 = 2.5;
+/// Words for the wind near the ground, m/s.
+const WINDS: &[(&str, f32)] = &[("still", 0.0), ("calm", 0.8), ("light", 2.2), ("fresh", 6.0), ("strong", 11.0)];
 
 /// Words that set where the light stands: (word, elevation in degrees).
 const HEIGHTS: &[(&str, f32)] = &[("low", 9.0), ("high", 62.0), ("golden", 6.0), ("sunset", 2.5), ("dusk", -4.0)];
@@ -34,7 +38,7 @@ impl Builder<'_> {
         let mut sky = Sky { haze: 1.4, ground: V3::splat(0.18), ..Sky::default() };
         let (mut outdoors, mut el, mut az, mut fog) = (false, None, None, None);
         let mut clouds = FINE;
-        for (c, _) in cmds {
+        for (c, _) in cmds.iter().filter(|c| c.0.head != "wind") {
             let head = c.head.as_str();
             let mut from = Bearing { az: None };
             for a in &c.args {
@@ -99,7 +103,33 @@ impl Builder<'_> {
         }
         [sky.cumulus, sky.broken, sky.cirrus, sky.overcast] = clouds;
         sky.sun = direction(az.unwrap_or(-52.0), el.unwrap_or(38.0));
-        sky.drift = CLOUD_WIND * self.env.clock.t;
+        let wind = self.wind(cmds)?;
+        sky.drift = wind.dir * (wind.speed.max(1.0) * ALOFT * 1e-3 * self.env.clock.t);
         Ok((Some(Env::Sky(sky)), haze))
+    }
+
+    /// `wind fresh left`: the last such statement, or a light breeze.
+    pub(crate) fn wind(&mut self, cmds: &[(Cmd, Span)]) -> Result<Wind> {
+        let mut wind = Wind::default();
+        for (c, _) in cmds.iter().filter(|c| c.0.head == "wind") {
+            let mut from = Bearing { az: None };
+            for a in &c.args {
+                match &a.e {
+                    Expr::Name(w) if from.add(w) => {}
+                    Expr::Name(w) => match WINDS.iter().find(|k| k.0 == w) {
+                        Some(k) => wind.speed = k.1,
+                        None => return err(a.span, format!("wind takes a speed in m/s or one of {}, and the side it comes from", WINDS.iter().map(|k| k.0).collect::<Vec<_>>().join(" "))),
+                    },
+                    e => match self.env.value(e, a.span)?.num() {
+                        Some(v) => wind.speed = v.max(0.0),
+                        None => return err(a.span, "wind takes a speed in m/s"),
+                    },
+                }
+            }
+            if let Some(az) = from.az {
+                wind.dir = -direction(az, 0.0);
+            }
+        }
+        Ok(wind)
     }
 }

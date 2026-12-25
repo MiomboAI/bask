@@ -27,6 +27,12 @@ any vessel.
 into the surface of the object it is indented under, on all sides (`press .05`
 deep, `spiral` as plants grow, `where EXPR(p)`); `group turn t*20` moves the
 things in its block, placed by coordinates, as one; `for i 10`, `if a>b`.
+**Outdoors** `ground grass` (or `sand soil snow moss leaves shingle asphalt`,
+any material) reaches to the horizon; landforms are treatments: `ground sand
+dunes`, `ground grass hills`. `land EXPR(p) [material]` is the bare surface,
+`sow tuft every 6 where EXPR(p) to 50m` covers it with copies of any object
+(`sway 0` keeps them out of the wind), fine near the lens and coarse far away.
+`wind fresh left` (or m/s).
 **Physics** `loose` frees an object until something hits it, `push 90,0,0`
 (cm/s) and `spin` set it going, `drop 12 berry on bowl from 20` lets things
 fall; optional `after 1s`, `over 2s`, `bounce .6`. A `pile` has come to rest.

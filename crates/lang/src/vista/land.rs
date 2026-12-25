@@ -1,0 +1,114 @@
+//! `land`: the surface everything stands on, from the toes to the horizon.
+
+use super::{Viewpoint, Vista};
+use crate::args::Want;
+use crate::ast::{Arg, Span};
+use crate::build::{Builder, Names};
+use crate::error::Result;
+use crate::group::Piece;
+use crate::material::Mat;
+use crate::place::Place;
+use em_base::{hash, v3, Xf, V3};
+use em_field::{at_point, Input, Program};
+use em_geo::terrain::{terrain, Edge};
+use std::sync::Arc;
+
+/// Half the side of the square, cm. From eye height the ground ends well
+/// within a tenth of a pixel of the true horizon.
+const REACH: f32 = 4_000_000.0;
+/// Triangles at which refinement stops, whatever is still missing.
+const MOST: usize = 1_000_000;
+
+/// Objects rest on relief as felt over this radius, cm.
+const FOOT: f32 = 2.0;
+
+pub struct Land {
+    /// Height over `p`, if a shape was given.
+    shape: Option<Program>,
+    /// Its material, whose relief is the land's as well: dunes and hills are
+    /// treatments like any other.
+    mat: Mat,
+    /// What to subtract so that the land passes through its origin.
+    level: f32,
+    key: u64,
+}
+
+impl Land {
+    /// Heights as seen with samples `spacing` apart.
+    fn heights(&self, p: &[V3], spacing: impl Fn(usize) -> f32 + Copy) -> Vec<f32> {
+        let field = |f: &Program, p: &[V3]| {
+            let at = |i, k: usize| match i {
+                Input::Foot => spacing(k) * 0.5,
+                i => at_point(i, p[k], 0.0),
+            };
+            f.eval(p.len(), at).swap_remove(0)
+        };
+        let mut h = match &self.shape {
+            Some(f) => field(f, p).iter().map(|h| h - self.level).collect(),
+            None => vec![-self.level; p.len()],
+        };
+        if let Some(d) = &self.mat.displace {
+            let q: Vec<V3> = p.iter().zip(&h).map(|(p, &h)| v3(p.x, h, p.z)).collect();
+            h.iter_mut().zip(field(d, &q)).for_each(|(h, d)| *h += d);
+        }
+        h
+    }
+
+    /// Height at one place.
+    pub fn at(&self, x: f32, z: f32) -> f32 {
+        self.heights(&[v3(x, 0.0, z)], |_| FOOT)[0]
+    }
+
+    /// Height at the centre of a patch of half size `r`, and the slopes of
+    /// the plane that fits it best.
+    pub fn lie(&self, x: f32, z: f32, r: f32) -> (f32, f32, f32) {
+        let p = [(-r, 0.0), (r, 0.0), (0.0, -r), (0.0, r), (0.0, 0.0)].map(|(a, b)| v3(x + a, 0.0, z + b));
+        let h = self.heights(&p, |_| r.max(FOOT));
+        (h.iter().sum::<f32>() / 5.0, (h[1] - h[0]) / (2.0 * r), (h[3] - h[2]) / (2.0 * r))
+    }
+}
+
+impl Builder<'_> {
+    pub(super) fn land(&mut self, args: &[Arg], at: Span, names: &Names) -> Result<(Land, Place)> {
+        let got = self.arguments("land", &[("height".into(), Want::Field)], false, args, names)?;
+        let shape = match got.fields.get("height") {
+            Some((e, span)) => Some(self.field(e, *span, 1..=1)?),
+            None => None,
+        };
+        let mat = self.surface(got.mat, &got.edits, at)?;
+        let key = hash::combine64(mat.key, shape.as_ref().map_or(0x1a9d, |f| f.key()));
+        let mut land = Land { shape, mat, level: 0.0, key };
+        land.level = land.at(0.0, 0.0);
+        Ok((land, got.place))
+    }
+
+    pub(super) fn raise_land(&mut self, l: &Land, v: &Vista, view: &Viewpoint) -> Piece {
+        let key = hash::combine64(hash::combine64(l.key, view.key()), v.at.y.to_bits() as u64);
+        let shape = self.cache.shapes.entry(key).or_insert_with(|| {
+            let excess = |e: &Edge| {
+                let mid = e.mid + v.at;
+                let to_eye = view.nearest(mid);
+                // The size of a pixel there; out of the picture only shadows
+                // and reflections are left to notice anything.
+                let unseen = if view.sees(mid, e.len) { 1.0 } else { 8.0 };
+                let px = view.pixel * to_eye.len().max(1.0) * unseen;
+                // Seen at a low angle a pixel is long, and shading in it
+                // averages out over its length; outlines do not.
+                let long = 1.0 / e.n.dot(to_eye.norm()).abs().max(1e-3).sqrt();
+                let outline = (e.len / (3.0 * px)).min(e.error / (0.35 * px));
+                let shading = (e.len / (3.0 * px * long)).min(e.error / (0.02 * e.len));
+                (e.len / (40.0 * px * long)).max(outline).max(shading)
+            };
+            Arc::new(em_geo::Shape::new(terrain(REACH, MOST, &|p, s| l.heights(p, |k| s[k]), &excess)))
+        });
+        Piece {
+            shape: shape.clone(),
+            xf: Xf::translate(v.at),
+            mats: vec![l.mat.clone()].into(),
+            id: v.id,
+            light: None,
+            no_shadow: false,
+            off_camera: false,
+        }
+    }
+}

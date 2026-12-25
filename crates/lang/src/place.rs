@@ -6,7 +6,7 @@
 //! front is +z.
 
 use crate::ast::Span;
-use crate::build::{Builder, Names};
+use crate::build::{Builder, Names, GROUND};
 use crate::error::{err, Result};
 use crate::group::Solid;
 use crate::material::MatRef;
@@ -89,6 +89,7 @@ impl Builder<'_> {
         at: Span,
     ) -> Result<V3> {
         let b = obj.bounds;
+        let ground = names.get(GROUND).filter(|_| self.depth == 1).map(|n| &n.solid);
         let (dx, dy, dz) = match place.at.as_deref() {
             Some([x]) => (*x, None, 0.0),
             Some([x, z]) => (*x, None, *z),
@@ -109,16 +110,16 @@ impl Builder<'_> {
         };
         let base = match (word, other) {
             ("on" | "in", Some(o)) => Some(&o.solid),
-            ("on" | "in" | "", _) => support,
+            ("on" | "in" | "", _) => support.or(ground),
             _ => {
                 let Some(o) = other.or_else(|| names.get("\u{1}last")) else {
                     return err(at, format!("{word} of what?"));
                 };
-                return Ok(self.next_to(obj, word, &o.bounds, place, support, v3(dx, dy.unwrap_or(0.0), dz)));
+                return Ok(self.next_to(obj, word, &o.bounds, place, support.or(ground), v3(dx, dy.unwrap_or(0.0), dz)));
             }
         };
-        let Some(base) = base else {
-            // On the ground, or inside a definition: plain coordinates.
+        let Some(base) = base.filter(|_| obj.group.vistas.is_empty()) else {
+            // Bare ground, or inside a definition: plain coordinates.
             return Ok(match dy {
                 Some(y) => v3(dx, y, dz),
                 None if place.tilt != V3::ZERO => v3(dx, -b.lo.y, dz),

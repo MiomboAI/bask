@@ -1,0 +1,122 @@
+//! Scenery built for one camera: land to the horizon, and plants, stones or
+//! leaves sown over it.
+//!
+//! The statements only record what is wanted. Once the camera of the shot is
+//! known, `raise` turns the records into geometry, fine where the lens comes
+//! close and coarse where it never does. What the camera does during the
+//! whole shot decides that once, so detail never pops.
+
+mod land;
+mod sow;
+mod wind;
+
+pub use land::Land;
+pub use sow::{Crop, Sown};
+pub use wind::Wind;
+
+use crate::ast::{Cmd, Span};
+use crate::build::{Builder, Names};
+use crate::error::Result;
+use crate::group::Group;
+use crate::place::Place;
+use em_base::{hash, V3};
+use std::rc::Rc;
+
+/// Statements handled here.
+pub const VISTA: &[&str] = &["land", "sow"];
+
+#[derive(Clone)]
+pub enum Wish {
+    Land(Rc<Land>),
+    Sown(Rc<Sown>),
+}
+
+/// A wish and where its origin stands.
+#[derive(Clone)]
+pub struct Vista {
+    pub wish: Wish,
+    pub at: V3,
+    pub id: u64,
+}
+
+/// Everything the camera does during a shot, as far as detail depends on it.
+pub struct Viewpoint {
+    /// Lens positions, unit directions and half the angle across the corners.
+    poses: Vec<(V3, V3, f32)>,
+    /// Smallest angle a pixel covers in a picture `PIXELS` wide.
+    pub pixel: f32,
+}
+
+/// Width of the picture that detail is made for. Finer geometry would only
+/// be averaged away again.
+const PIXELS: f32 = 1000.0;
+
+impl Viewpoint {
+    /// `poses` gives position, direction and focal length in mm over the shot.
+    pub fn new(poses: impl Iterator<Item = (V3, V3, f32)>, aspect: f32) -> Viewpoint {
+        let (mut all, mut pixel) = (vec![], f32::INFINITY);
+        for (eye, dir, focal) in poses {
+            let tan = 18.0 / focal;
+            // Handheld cameras stray a little from their path.
+            all.push((eye, dir.norm(), (tan * (1.0 + 1.0 / (aspect * aspect)).sqrt()).atan() * 1.06 + 0.02));
+            pixel = pixel.min(2.0 * tan / PIXELS);
+        }
+        Viewpoint { poses: all, pixel }
+    }
+
+    /// From `p` to the nearest the lens ever comes.
+    pub fn nearest(&self, p: V3) -> V3 {
+        self.poses.iter().map(|q| q.0 - p).min_by(|a, b| a.len2().total_cmp(&b.len2())).expect("a shot has instants")
+    }
+
+    pub fn distance(&self, p: V3) -> f32 {
+        self.nearest(p).len()
+    }
+
+    /// Where the camera is on the whole.
+    pub fn middle(&self) -> V3 {
+        self.poses.iter().fold(V3::ZERO, |s, q| s + q.0) / self.poses.len() as f32
+    }
+
+    /// Can anything within `r` of `p` ever be in the picture?
+    pub fn sees(&self, p: V3, r: f32) -> bool {
+        self.poses.iter().any(|&(eye, dir, half)| {
+            let v = p - eye;
+            let d = v.len();
+            d <= r || (v.dot(dir) / d).clamp(-1.0, 1.0).acos() < half + (r / d).min(1.0).asin()
+        })
+    }
+
+    fn key(&self) -> u64 {
+        let nums = |q: &(V3, V3, f32)| [q.0.x, q.0.y, q.0.z, q.1.x, q.1.y, q.1.z, q.2];
+        self.poses.iter().flat_map(nums).fold(self.pixel.to_bits() as u64, |k, v| hash::combine64(k, v.to_bits() as u64))
+    }
+}
+
+impl Builder<'_> {
+    /// Record a `land` or `sow` statement.
+    pub(crate) fn vista(&mut self, c: &Cmd, at: Span, names: &Names) -> Result<(Group, Place)> {
+        let (wish, place) = match c.head.as_str() {
+            "land" => self.land(&c.args, at, names).map(|(l, p)| (Wish::Land(Rc::new(l)), p)),
+            _ => self.sow(c, at, names).map(|(s, p)| (Wish::Sown(Rc::new(s)), p)),
+        }?;
+        let v = Vista { wish, at: V3::ZERO, id: self.env.seed };
+        Ok((Group { vistas: vec![v], set: true, ..Group::default() }, place))
+    }
+
+    /// Turn all wishes of `g` into pieces for the camera at `view`.
+    pub(crate) fn grow(&mut self, g: &mut Group, view: &Viewpoint, wind: &Wind, names: &Names) -> Result<()> {
+        let vistas = std::mem::take(&mut g.vistas);
+        let land = vistas.iter().find_map(|v| match &v.wish {
+            Wish::Land(l) => Some((l.clone(), v.at)),
+            _ => None,
+        });
+        for v in &vistas {
+            match &v.wish {
+                Wish::Land(l) => g.pieces.push(self.raise_land(l, v, view)),
+                Wish::Sown(s) => self.raise_sown(s, v, land.as_ref(), view, wind, names, g)?,
+            }
+        }
+        Ok(())
+    }
+}
