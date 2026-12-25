@@ -50,6 +50,18 @@ impl Form {
         let grains = if grains.len() as f32 > 0.5 * GRAINS { grains } else { Vec::clone(&points) };
         Form { center, volume, inertia, inverse: inertia.inverse(), radius, spacing, points, skin, grains, grain }
     }
+
+    /// Radius of the circle it rolls on where it touches something with the
+    /// point `p` of its surface: about nothing on an edge, over which it can
+    /// only tip, and nothing on a flat side, on which it can only slide.
+    pub fn rolls(&self, p: V3) -> f32 {
+        let facing = |p: V3| self.skin.smooth(p).1.norm();
+        let (n, step) = (facing(p), 0.5 * self.spacing);
+        let (u, v) = n.basis();
+        let turns = [u, v, -u, -v].map(|d| (facing(p + d * step) - n).len()).into_iter().fold(1e-6, f32::max);
+        let round = step / turns;
+        round / (1.0 + (round / (2.0 * self.radius)).powi(4))
+    }
 }
 
 /// Middles of the cubes of side `cell` that make up the inside of a body
@@ -135,6 +147,19 @@ mod tests {
     use super::*;
     use em_base::v3;
     use em_geo::shapes;
+
+    #[test]
+    fn a_ball_rolls_and_a_box_does_not() {
+        let ball = Form::new(&shapes::sphere(2.0, 48));
+        for way in [V3::Y, v3(0.6, -0.8, 0.0), v3(0.48, 0.6, 0.64)] {
+            let r = ball.rolls(way * 2.0);
+            assert!((r / 2.0 - 0.94).abs() < 0.12, "{r}");
+        }
+        let block = Form::new(&shapes::rounded_box(v3(0.8, 4.8, 2.4), 0.04, 2));
+        for p in [v3(0.4, 0.3, 0.2), v3(0.4, -2.4, 0.0), v3(0.38, -2.39, 0.3)] {
+            assert!(block.rolls(p) < 0.2 * block.radius, "{} at {p:?}", block.rolls(p));
+        }
+    }
 
     #[test]
     fn a_box_has_the_mass_of_a_box() {

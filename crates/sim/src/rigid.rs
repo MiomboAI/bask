@@ -144,11 +144,12 @@ impl Body {
     fn margin(&self, v: f32) -> f32 {
         0.01 * self.form.radius + v * LOOK
     }
-    /// Slow its spin as rolling under an impulse of `load` would.
-    fn brake(&mut self, load: f32) {
+    /// Slow its spin as rolling on a circle of radius `r` under an impulse of
+    /// `load` would.
+    fn brake(&mut self, load: f32, r: f32) {
         let turning = self.form.inertia.vector(self.q.back().turn(self.w)).len() / self.inv_mass;
         if !self.asleep() {
-            self.w *= 1.0 - (self.touch.roll * load * self.form.radius / turning.max(1e-20)).min(1.0);
+            self.w *= 1.0 - (self.touch.roll * load * r / turning.max(1e-20)).min(1.0);
         }
     }
 }
@@ -203,6 +204,8 @@ struct Contact {
     /// From the centres of `a` and `b` to the touching point.
     ra: V3,
     rb: V3,
+    /// On what circles they roll there.
+    rolls: [f32; 2],
     /// Unit direction out of `b`.
     n: V3,
     gap: f32,
@@ -375,7 +378,9 @@ impl Rigid {
             Other::Body(j) => (q - self.bodies[j].x, V3::ZERO),
         };
         let (mark, ra) = (self.bodies[a].local(h.p), h.p - self.bodies[a].x);
-        let c = Contact { a, b, mark, ra, rb, n: h.n, gap: h.gap, drift, push: 0.0, hold: V3::ZERO, approach: 0.0 };
+        let other = if let Other::Body(j) = b { self.bodies[j].form.rolls(self.bodies[j].local(q)) } else { 0.0 };
+        let rolls = [self.bodies[a].form.rolls(mark), other];
+        let c = Contact { a, b, mark, ra, rb, rolls, n: h.n, gap: h.gap, drift, push: 0.0, hold: V3::ZERO, approach: 0.0 };
         Contact { approach: self.slip(&c).dot(h.n), ..c }
     }
 
@@ -403,9 +408,9 @@ impl Rigid {
         // Once more without the springs, which would leave speed behind.
         contacts.iter_mut().for_each(|c| self.press(c, false));
         for c in &contacts {
-            self.bodies[c.a].brake(c.push);
+            self.bodies[c.a].brake(c.push, c.rolls[0]);
             if let Other::Body(j) = c.b {
-                self.bodies[j].brake(c.push);
+                self.bodies[j].brake(c.push, c.rolls[1]);
             }
         }
         self.contacts = contacts;
@@ -781,6 +786,33 @@ mod tests {
         let p = b.at(2.95).0[0].0;
         assert!(p.x > 1.0 && p.x < 10.0 && (p.y - 22.0).abs() < 0.05, "{p:?}");
         assert!((b.at(6.0).0[0].0.y - 1.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_row_of_dominoes_falls_as_fast_as_real_ones() {
+        // Measured by Larham (arXiv 0803.2898) and by Stronge and Shu (1988):
+        // 1.4 to 1.5 times the root of g and their height for a gap of .4 of
+        // that; McLachlan and others (1983) found 1.17.
+        let (tall, thick, pitch) = (4.8f32, 0.8f32, 0.8 + 0.4 * 4.8);
+        let form = Arc::new(Form::new(&shapes::rounded_box(v3(thick, tall, 2.4), 0.04, 2)));
+        let touch = Touch { friction: 0.2, ..Touch::default() };
+        // The first one leans over its edge, beyond where it would stay.
+        let edge = v3(0.5 * thick, 0.0, 0.0);
+        let lean = Xf::translate(edge) * Xf::rotate(V3::Z, -0.23) * Xf::translate(-edge);
+        let place = |k: usize| if k == 0 { lean } else { Xf::translate(v3(k as f32 * pitch, 0.0, 0.0)) };
+        let row = (0..14).map(|k| Start { mass: 6.5, touch, ..start(&form, place(k)) }).collect();
+        let room = Aabb::new(v3(-6.0, -2.0, -6.0), v3(14.0 * pitch + 8.0, 10.0, 6.0));
+        let mut r = Rigid::new(&[floor()], row, room);
+        // When each has leaned over by ten degrees.
+        let mut when = [0.0f32; 14];
+        for _ in 0..60 {
+            r.tick();
+            for (when, b) in when.iter_mut().zip(&r.bodies).filter(|w| *w.0 == 0.0) {
+                *when = if b.q.turn(V3::Y).y < 0.985 { r.time } else { 0.0 };
+            }
+        }
+        let speed = 7.0 * pitch / (when[12] - when[5]) / (GRAVITY * tall).sqrt();
+        assert!(when[12] > 0.0 && speed > 1.15 && speed < 1.55, "{speed}: {when:.2?}");
     }
 
     #[test]

@@ -40,9 +40,11 @@ pub struct Free {
 }
 
 impl Free {
-    fn touch(&self) -> Touch {
-        let d = Touch::default();
-        Touch { bounce: self.bounce.unwrap_or(d.bounce), ..d }
+    /// Hard things slide easily, and what rings gives back what it is dealt.
+    fn touch(&self, stock: Stock) -> Touch {
+        let friction = 0.2 + 0.3 / (1.0 + stock.speed);
+        let bounce = 0.2 + 0.3 * stock.ring / (stock.ring + 25.0);
+        Touch { friction, bounce: self.bounce.unwrap_or(bounce), ..Touch::default() }
     }
 }
 
@@ -85,15 +87,16 @@ fn framed(pieces: &[Piece]) -> (Xf, Vec<Piece>) {
     (frame, pieces.iter().map(|p| Piece { xf: back * p.xf, ..p.clone() }).collect())
 }
 
-/// Weight per volume of a body made of several stuffs, by the size of the
+/// What a body made of several stuffs is like as a whole, by the size of the
 /// boxes around its parts.
-fn density(pieces: &[Piece]) -> f32 {
+fn mixed(pieces: &[Piece]) -> Stock {
     let room = |p: &Piece| {
         let s = p.shape.bounds().transformed(&p.xf).size();
         (s.x * s.y * s.z).max(1e-9)
     };
-    let all = pieces.iter().fold((0.0, 0.0), |(m, v), p| (m + room(p) * p.mats[0].stock.density, v + room(p)));
-    all.0 / all.1
+    let all: f32 = pieces.iter().map(room).sum();
+    let mean = |f: fn(&Stock) -> f32| pieces.iter().map(|p| room(p) * f(&p.mats[0].stock)).sum::<f32>() / all;
+    Stock { density: mean(|s| s.density), speed: mean(|s| s.speed), ring: mean(|s| s.ring) }
 }
 
 /// Objects stand on y = 0, whether or not something is drawn there.
@@ -141,10 +144,10 @@ impl Cast {
             let speed = o.xf.vector(b.free.push);
             let spin = o.xf.vector(b.free.spin) * std::f32::consts::TAU;
             let wait = b.free.after - begin;
-            let touch = b.free.touch();
-            let mass = form.volume * density(&pieces);
+            let stock = mixed(&pieces);
+            let (touch, mass) = (b.free.touch(stock), form.volume * stock.density);
             key = keyed(hash::combine64(key, form_key), &at);
-            for v in [speed.x, speed.y, speed.z, spin.x, spin.y, spin.z, wait, touch.bounce, mass] {
+            for v in [speed.x, speed.y, speed.z, spin.x, spin.y, spin.z, wait, touch.friction, touch.bounce, mass] {
                 key = hash::combine64(key, v.to_bits() as u64);
             }
             room = room.union(&reach(at.point(form.center), form.radius, speed, end - begin));
@@ -321,7 +324,7 @@ impl Builder<'_> {
             let (frame, pieces) = framed(&p.group.pieces);
             let form = self.cache.bakes.bodies.form(&pieces).1;
             let touch = Touch { bounce: 0.05, roll: 0.05, ..Touch::default() };
-            starts.push(Start { mass: form.volume * density(&pieces), form, at: at * frame, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch });
+            starts.push(Start { mass: form.volume * mixed(&pieces).density, form, at: at * frame, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch });
             frames.push(frame.inverse());
         }
         let margin = v3(wide.x, 0.0, wide.z);

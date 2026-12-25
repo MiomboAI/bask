@@ -61,7 +61,8 @@ object: cm between neighbours and cm/s, optional `flutter 8` (cm to the sides),
 `spin .5`, `to 20m`, `where EXPR(p)`. The wind takes them along.
 **Physics** `loose` frees an object until something hits it, `push 90,0,0`
 (cm/s) and `spin` set it going, `drop 12 berry on bowl from 20` lets things
-fall; optional `after 1s`, `over 2s`, `bounce .6`. A `pile` has come to rest.
+fall; optional `after 1s`, `over 2s`, `bounce .6` (else as its material does).
+A `pile` has come to rest.
 What falls into a drink or a bowl of milk splashes, and floats or sinks by the
 weight of its material (`stock .5,1,1`: g/cm3 comes first); with `after -3s` it
 is in there when the scene begins.
