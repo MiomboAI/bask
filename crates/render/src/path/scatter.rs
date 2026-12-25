@@ -3,7 +3,7 @@
 
 use super::cone::{Beside, Cone, SURE};
 use super::surface::{surface, Faces, Slots};
-use super::{dim, work, Chain, Errand, Paths, Tracer, LANES, WAVE_DIMS};
+use super::{dim, work, Chain, Errand, Paths, Store, Tracer, LANES, WAVE_DIMS};
 use crate::bodies::Crossing;
 use crate::camera;
 use crate::frame::{Part, PARTS};
@@ -19,7 +19,7 @@ use std::f32::consts::FRAC_1_PI;
 
 /// Paths that can still add at least this share of what their first surface
 /// reflects are always followed.
-const WORTHWHILE: f32 = 0.5;
+pub(super) const WORTHWHILE: f32 = 0.5;
 
 /// Growth per cm of the footprint of a path that a matte body has scattered.
 /// What it goes on to see need not be any finer.
@@ -89,6 +89,9 @@ impl Packet<'_> {
     pub fn is_opaque(&self) -> bool {
         !self.m.lets_light_through() && !self.m.drives(Slot::Clear)
     }
+    pub fn item(&self, l: usize) -> u32 {
+        self.faces.item[l]
+    }
     /// Radius of the footprints.
     pub fn foot(&self) -> Fx8 {
         self.faces.foot
@@ -137,15 +140,15 @@ impl Tracer<'_> {
             active.each().for_each(|l| p.add(idx[l] as usize, e.lane(l)));
         }
 
-        let lampless = self.errand == Errand::Place && wave == 0;
-        let scout = self.errand == Errand::Scout;
+        let lampless = self.errand == Errand::Place(Store::Bounced) && wave == 0;
+        let scout = matches!(self.errand, Errand::Scout(_));
         let mut surf = surface(m, slots, g);
         if m.drives(Slot::Haze) {
             surf.pick_lobe(q.get2(base + dim::CUT).1);
         }
         surf.blur = Fx8::load_at(&p.blur, &idx);
         let bsdf = Bsdf::new(&surf, f.n, f.at.t, -V3x8::load_at(&p.d, &idx), a.over.eta);
-        let mirror = active & bsdf.is_pure_mirror() & Mx8::splat(!scout && self.set.caustics > 0.0);
+        let mirror = active & bsdf.is_pure_mirror() & Mx8::splat(self.errand != Errand::Scout(Store::Bounced) && self.set.caustics > 0.0);
         let cone = self.cone(p, &idx, f, &a.over, &bsdf, mirror, m.thin);
         let (at, outward) = (f.at.p, f.ng);
         let (pdf, way) = (Fx8::load_at(&p.pdf, &idx), at - V3x8::load_at(&p.from, &idx));
@@ -181,6 +184,10 @@ impl Tracer<'_> {
             (k.beta * body).store_at(&mut p.body, &idx, k.first);
             (k.beta * gloss).store_at(&mut p.gloss, &idx, k.first);
             k.bsdf.normal().store_at(&mut p.normal, &idx, k.first);
+        }
+        self.end_in_blur(p, &mut k);
+        if !k.active.any() {
+            return;
         }
         self.settle(p, &mut k);
         if m.drives(Slot::Sss) {

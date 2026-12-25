@@ -118,9 +118,9 @@ its windows stay area lights, sampled by what is seen through them
 what the picture shows from the sun: where it surely cannot reach, no samples
 ask for it.
 Clear bodies nest by `rank`. `Frame` carries the light in parts (`Air`, `Body`,
-`Gloss`) that are smooth in different ways, each in two halves with its
-variance, and averaged guides (reflectances, normal, depth) of the first
-surface that shows itself through glass and mirrors, for `em-post`.
+`Gloss`) that are smooth in different ways, each with its variance, and
+averaged guides (reflectances, normal, depth) of the first surface that shows
+itself through glass and mirrors, for `em-post`.
 The noise filter takes rare bright samples for sparks, which in a picture of few
 paths are the indirect light itself; `regain` gives every surface back what it
 lost that way.
@@ -186,9 +186,11 @@ and answers with what that sends to the one who asks, but for narrow
 highlights, which paths find better. `bounced` is light that has been around: a
 few rays find out where scattered paths will end up, each of these places is
 lit once, and a path that meets one knows what the body there gets. It goes on
-only for the gloss. `clouds` reads the density of smoke and steam from a net.
-None of them knows the seed, so what is left of their errors stands still
-instead of flickering.
+only for the gloss. `blurred` does the same for what the lens shows out of
+focus, for all of its light: a pixel sees a dozen such places, so they may be
+lit by few paths each and settle the rest among themselves (`pooled`).
+`clouds` reads the density of smoke and steam from a net. None of them knows
+the seed, so what is left of their errors stands still instead of flickering.
 
 `Matter` is what rays meet: geometry with its materials, of the scene or of
 its scenery. `Matter::dim` answers shadow rays with a share of light: panes,
@@ -248,6 +250,9 @@ are tuned against field recordings with `examples/texture.rs`.
 - Compare processor seconds, not wall time, and interleave A and B.
 - Speed changes must not change the picture: `em bench` error must stay within
   noise. Picture changes are judged by eye on fixed frames, against photographs.
+  The bench shows small pictures; blur, edges and texture are as many pixels
+  wide as in a film with `--zoom 5`. `seen` and `stir` are error and flicker as
+  an eye sees them, which blends grain but not blotches.
 - Log every experiment, also the failed ones, in `bench/ledger.jsonl`.
 - Code reads like the rest: small modules, one job each, comments say why.
   If a feature does not fit the structure, change the structure first.

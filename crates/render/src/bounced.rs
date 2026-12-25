@@ -22,9 +22,10 @@
 
 use crate::cells::{side, Cell, Cells};
 use crate::frame::Settings;
-use crate::path::{self, Start};
+use crate::path::{self, Errand, Store};
+use crate::places::{light, scouted, Asked};
 use crate::prepare::Prepared;
-use em_base::{par, LANES, V3};
+use em_base::V3;
 use em_geo::Ray;
 
 /// Paths of the picture for every scout.
@@ -36,8 +37,8 @@ const EACH: usize = 4;
 const EDGE: f32 = 2.0;
 /// Height above a place, relative to its edge, at which it has to be open.
 const RISE: f32 = 0.25;
-/// Scouts handed to a thread at a time.
-const LOAD: usize = 1024;
+/// Bodies that send on less than this share of the light know nothing of it.
+pub const BLACK: f32 = 0.01;
 
 #[derive(Default)]
 pub struct Bounced {
@@ -45,24 +46,9 @@ pub struct Bounced {
     any: bool,
 }
 
-/// A path has asked at `p`, at shutter time `s`.
-#[derive(Clone)]
-pub struct Asked {
-    cell: Cell,
-    p: V3,
-    n: V3,
-    s: f32,
-}
-
-impl Asked {
-    /// `foot` is the radius of what the path can tell apart; random numbers `u`
-    /// interpolate.
-    pub fn new(p: V3, n: V3, s: f32, foot: f32, u: [f32; 3]) -> Asked {
-        Asked { cell: cell(p, n, foot, u), p, n, s }
-    }
-}
-
-fn cell(p: V3, n: V3, foot: f32, u: [f32; 3]) -> Cell {
+/// The place for a point `p` with normal `n`, where a path can tell things apart
+/// that are `foot` away from each other. Random numbers `u` interpolate.
+pub fn place(p: V3, n: V3, foot: f32, u: [f32; 3]) -> Cell {
     Cell::around(p, n, foot * EDGE, u).of(side(n).1)
 }
 
@@ -72,31 +58,24 @@ impl Bounced {
             return Bounced::default();
         }
         let scouts = (set.w * set.h * set.spp as usize / PATHS).clamp(4096, 262_144);
-        let load = |k: usize| path::scout(r, set, k * LOAD..scouts.min((k + 1) * LOAD));
-        let mut asked = par::map(scouts.div_ceil(LOAD), load).concat();
-        asked.sort_by_key(|a| a.cell.key());
+        let asked = scouted(scouts, |which| path::scout(r, set, Store::Bounced, which));
         let places: Vec<&[Asked]> = asked.chunk_by(|a, b| a.cell == b.cell).filter(|a| is_whole(r, a)).collect();
-        // Groups whose paths fill eight lanes, whoever takes them.
-        let light = |k: usize| {
-            let group = &places[k * LANES..places.len().min((k + 1) * LANES)];
-            path::received(r, set, &group.iter().map(|a| starts(a)).collect::<Vec<_>>())
-        };
-        let lit = par::map(places.len().div_ceil(LANES), light).concat();
+        let lit = light(r, set, Errand::Place(Store::Bounced), &places, |a| a.len() * EACH);
+        let known = || places.iter().zip(&lit).filter(|(_, l)| l.body > BLACK);
         let cells = Cells::new(places.len() * 4);
-        for (a, light) in places.iter().zip(&lit).filter_map(|(a, l)| Some((a, l.as_ref()?))) {
-            cells.get(a[0].cell, |_| light.to_array());
+        for (a, l) in known() {
+            cells.get(a[0].cell, |_| l.light[0].to_array());
         }
-        Bounced { any: lit.iter().any(|l| l.is_some()), cells }
+        Bounced { any: known().next().is_some(), cells }
     }
 
     pub fn is_empty(&self) -> bool {
         !self.any
     }
 
-    /// Light that a white matte surface would send on where a path has `asked`,
-    /// if that is known.
-    pub fn at(&self, asked: &Asked) -> Option<V3> {
-        self.cells.peek(asked.cell).map(|[x, y, z]| V3::new(x, y, z))
+    /// Light that a white matte surface would send on at a place, if it is known.
+    pub fn at(&self, place: Cell) -> Option<V3> {
+        self.cells.peek(place).map(|[x, y, z]| V3::new(x, y, z))
     }
 }
 
@@ -109,13 +88,4 @@ fn is_whole(r: &Prepared, place: &[Asked]) -> bool {
         let way = (to - from).len();
         way <= 0.0 || !r.matter.world.blocked(Ray { o: from, d: (to - from) / way, tmin: 0.0, tmax: way }, two[0].s)
     })
-}
-
-/// Paths that light a place, spread over the points where scouts asked.
-fn starts(place: &[Asked]) -> Vec<Start> {
-    let start = |i: usize| {
-        let a = &place[i % place.len()];
-        Start { p: a.p, n: a.n, s: a.s, seed: a.cell.key() as u32, index: i as u32 }
-    };
-    (0..place.len() * EACH).map(start).collect()
 }

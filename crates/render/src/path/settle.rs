@@ -1,38 +1,32 @@
-//! Paths that end early because `Bounced` knows what they would go on to look
-//! for, and the paths that find out what it has to know.
+//! Paths that end early because `Bounced` or `Blurred` knows what they would
+//! go on to look for, and the paths that find out what these have to know.
 
-use super::scatter::{Packet, NARROW, SCATTERED};
-use super::{Errand, Paths, Span, Tracer, NOWHERE};
-use crate::bounced::Asked;
+use super::scatter::{Packet, NARROW, SCATTERED, WORTHWHILE};
+use super::{dim, Errand, Paths, Span, Store, Tracer, NOWHERE};
 use crate::frame::{Part, Settings};
 use crate::media::offset;
+use crate::places::{Asked, Received};
 use crate::prepare::Prepared;
+use crate::{blurred, bounced};
 use em_base::sampler::evenly;
 use em_base::{Fx8, Mx8, V3x8, LANES, V3};
 use std::array::from_fn;
 use std::ops::Range;
 
-/// Bodies that send on less than this share of the light need not ask for it.
-const BLACK: f32 = 0.01;
+/// Lobes at least this wide show no more of what is around when they are out of
+/// focus than places know.
+const ROUGH: f32 = 0.1;
+/// Paths that go on for the sake of a dim interface, at least.
+const FEW: f32 = 0.05;
 /// Stands for whatever item a path has met first, where nobody asks.
 const THERE: u32 = NOWHERE - 1;
 
-/// A path that sets out to light a place `p` on a surface with normal `n`, at
-/// shutter time `s`.
-pub(crate) struct Start {
-    pub p: V3,
-    pub n: V3,
-    pub s: f32,
-    pub seed: u32,
-    pub index: u32,
-}
-
-/// What `Bounced` will be asked: some paths go ahead all over the picture and
+/// What a store will be asked: some paths go ahead all over the picture and
 /// look for the first place where they would. These are the scouts `which`.
-pub(crate) fn scout(r: &Prepared, set: &Settings, which: Range<usize>) -> Vec<Asked> {
+pub(crate) fn scout(r: &Prepared, set: &Settings, store: Store, which: Range<usize>) -> Vec<Asked> {
     // The same ones for every frame.
     let set = Settings { seed: 0xa5c, ..set.clone() };
-    let mut tracer = Tracer::new(r, &set, Errand::Scout);
+    let mut tracer = Tracer::new(r, &set, Errand::Scout(store));
     tracer.batch(&all_over(&set, which));
     tracer.asked
 }
@@ -47,37 +41,91 @@ pub(super) fn all_over(set: &Settings, which: Range<usize>) -> Vec<Span> {
     which.map(span).collect()
 }
 
-/// Light that places would send on if they were white and matte, but for what
-/// comes to them straight from lamps. Every place has some paths; `None` if
-/// none of them could tell.
-pub(crate) fn received(r: &Prepared, set: &Settings, places: &[Vec<Start>]) -> Vec<Option<V3>> {
-    let mut tracer = Tracer::new(r, set, Errand::Place);
-    let starts: Vec<&Start> = places.iter().flatten().collect();
-    let mut p = Paths::new(starts.len());
-    // They come as if from an eye close above the place, so the surface is
-    // looked up and lit like any other. But they are not what the camera
-    // sees: things that stay out of the picture are there for them.
+/// What places send on when they are lit by so many paths each.
+pub(crate) fn received(r: &Prepared, set: &Settings, errand: Errand, places: &[(&[Asked], usize)]) -> Vec<Received> {
+    let mut tracer = Tracer::new(r, set, errand);
+    let starts = places.iter().flat_map(|&(place, n)| (0..n).map(move |k| (&place[k % place.len()], k)));
+    let mut p = Paths::new(places.iter().map(|a| a.1).sum());
+    // They come as if from an eye close to the place, so the surface is looked
+    // up and lit like any other. But they are not what the camera sees: things
+    // that stay out of the picture are there for them.
     p.item.fill(THERE);
-    // Nor do they need to look closely: a sky seen in a puddle would be drawn
-    // star by star.
-    p.spread.fill(SCATTERED);
-    for (i, s) in starts.iter().enumerate() {
-        (p.seed[i], p.index[i], p.s[i], p.weight[i]) = (s.seed, s.index, s.s, 1.0);
-        p.turn(i, s.p + s.n * (4.0 * offset(s.p)), -s.n);
+    if errand == Errand::Place(Store::Bounced) {
+        // Nor do they need to look closely: a sky seen in a puddle would be
+        // drawn star by star.
+        p.spread.fill(SCATTERED);
+    }
+    for (i, (a, k)) in starts.enumerate() {
+        (p.seed[i], p.index[i], p.s[i], p.weight[i]) = (a.cell.key() as u32, k as u32, a.s, 1.0);
+        p.turn(i, a.p - a.d * (4.0 * offset(a.p) / a.d.dot(a.n).abs().max(0.05)), a.d);
     }
     tracer.trace(&mut p);
     let mut first = 0;
-    let of = |a: &Vec<Start>| {
-        let range = first..first + a.len();
+    let of = |&(_, n): &(&[Asked], usize)| {
+        let range = first..first + n;
         first = range.end;
-        let sum = |v: &[V3]| v[range.clone()].iter().fold(V3::ZERO, |s, v| s + *v);
-        let (light, albedo) = (sum(&p.light[Part::Body as usize]), sum(&p.body));
-        (albedo.luma() > BLACK * a.len() as f32).then(|| light / albedo.max(V3::splat(1e-3 * a.len() as f32)))
+        let paths = n as f32;
+        let mean = |v: &[V3]| v[range.clone()].iter().fold(V3::ZERO, |s, v| s + *v) / paths;
+        let albedo = [mean(&p.body), mean(&p.gloss)].map(|a| a.max(V3::splat(1e-3)));
+        let light = [Part::Body, Part::Gloss].map(|k| &p.light[k as usize][range.clone()]);
+        let light: [Vec<V3>; 2] = from_fn(|k| light[k].iter().map(|l| *l / albedo[k]).collect());
+        let all = from_fn(|k| light[k].iter().fold(V3::ZERO, |s, l| s + *l) / paths);
+        Received {
+            light: all,
+            paths,
+            peak: from_fn(|k| light[k].iter().fold(V3::ZERO, |a, b| if b.luma() > a.luma() { *b } else { a }) / paths),
+            var: from_fn(|k| light[k].iter().map(|l| (*l - all[k]).luma().powi(2)).sum::<f32>() / paths),
+            body: mean(&p.body).luma(),
+        }
     };
     places.iter().map(of).collect()
 }
 
 impl Tracer<'_> {
+    /// Paths from the lens that meet something far out of focus read what is
+    /// known of its light. They go on only for what a smooth interface mirrors,
+    /// and seldom if that is little.
+    pub(super) fn end_in_blur(&mut self, p: &mut Paths, k: &mut Packet) {
+        let scout = self.errand == Errand::Scout(Store::Blurred);
+        if !(scout || self.errand == Errand::Picture && !self.r.blurred.is_empty()) {
+            return;
+        }
+        let (disc, pixel) = self.patch(p, &k.idx, k.at);
+        let ask = k.first & disc.gt(pixel * (2.0 * blurred::LEAST));
+        let (at, n, disc, u) = (k.at.to_lanes(), k.outward.to_lanes(), disc.to_array(), k.between_cells());
+        let place = |l: usize| blurred::place(at[l], n[l], self.r.matter.material(k.item(l), 0), disc[l], u(l));
+        if scout {
+            let asked = |l: usize| {
+                let i = k.idx[l] as usize;
+                Asked { cell: place(l), p: at[l], n: n[l], d: p.d[i], s: p.s[i] }
+            };
+            self.asked.extend(ask.each().map(asked));
+            k.active = k.active & !k.first;
+            return;
+        }
+        let known: [Option<[V3; 2]>; LANES] = from_fn(|l| if ask.has(l) { self.r.blurred.at(place(l)) } else { None });
+        let ends = Mx8::from_bits((0..LANES).fold(0, |m, l| m | (known[l].is_some() as u32) << l));
+        if !ends.any() {
+            return;
+        }
+        let (body, gloss) = k.bsdf.albedo();
+        let light = |part: usize| V3x8::from_lanes(|l| known[l].map_or(V3::ZERO, |k| k[part]));
+        let rough = k.bsdf.is_rough(ROUGH);
+        let (body_light, gloss_light) = ((k.beta * body * light(0)).to_lanes(), (k.beta * gloss * light(1)).to_lanes());
+        for l in ends.each() {
+            let i = k.idx[l] as usize;
+            p.light[Part::Body as usize][i] += body_light[l];
+            if rough.has(l) {
+                p.light[Part::Gloss as usize][i] += gloss_light[l];
+            }
+        }
+        k.bsdf.strip(ends);
+        let worth = gloss.max_comp() / ((body + gloss).max_comp() * WORTHWHILE).max(Fx8::splat(1e-6));
+        let keep = ends.select(worth.clamp(FEW, 1.0), Fx8::one());
+        let on = k.q.get2(k.base + dim::ROULETTE).1.lt(keep) & !(ends & rough);
+        (k.active, k.beta) = (k.active & on, k.beta / keep);
+    }
+
     /// Paths that have been scattered already read what is known of the light
     /// that bodies receive from all around. Those that find it ask the lamps,
     /// and go on only for what the interface reflects: that comes from one
@@ -87,24 +135,25 @@ impl Tracer<'_> {
     /// mean over many, and what each of them is off by as a spot of light in a
     /// polished floor.
     pub(super) fn settle(&mut self, p: &mut Paths, k: &mut Packet) {
-        let scout = self.errand == Errand::Scout;
+        let scout = self.errand == Errand::Scout(Store::Bounced);
         if !k.is_opaque() || (self.r.bounced.is_empty() && !scout) {
             return;
         }
         let (body, _) = k.bsdf.albedo();
         let scattered = Fx8::load_at(&p.spread, &k.idx).gt(Fx8::splat(NARROW));
-        let ask = k.active & scattered & body.luma().gt(Fx8::splat(BLACK));
+        let ask = k.active & scattered & body.luma().gt(Fx8::splat(bounced::BLACK));
         if !ask.any() {
             return;
         }
         let (at, n, foot, u) = (k.at.to_lanes(), k.outward.to_lanes(), k.foot().to_array(), k.between_cells());
-        let asked = |l: usize| Asked::new(at[l], n[l], p.s[k.idx[l] as usize], foot[l], u(l));
+        let place = |l: usize| bounced::place(at[l], n[l], foot[l], u(l));
         if scout {
+            let asked = |l: usize| Asked { cell: place(l), p: at[l], n: n[l], d: -n[l], s: p.s[k.idx[l] as usize] };
             self.asked.extend(ask.each().map(asked));
             k.settled = ask;
             return;
         }
-        let known: [Option<V3>; LANES] = from_fn(|l| if ask.has(l) { self.r.bounced.at(&asked(l)) } else { None });
+        let known: [Option<V3>; LANES] = from_fn(|l| if ask.has(l) { self.r.bounced.at(place(l)) } else { None });
         k.settled = Mx8::from_bits((0..LANES).fold(0, |m, l| m | (known[l].is_some() as u32) << l));
         k.known = k.beta * body * V3x8::from_lanes(|l| known[l].unwrap_or(V3::ZERO));
         for l in k.settled.each() {

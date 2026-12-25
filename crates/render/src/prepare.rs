@@ -1,6 +1,7 @@
 //! Per-frame set-up: resolves a `Scene` into the tables the integrator reads.
 
 use crate::airlight::Airlight;
+use crate::blurred::Blurred;
 use crate::bokeh::Bokeh;
 use crate::bounced::Bounced;
 use crate::caustics::Caustics;
@@ -78,6 +79,7 @@ pub struct Prepared<'a> {
     pub glow: Glow,
     pub spots: Spots,
     pub bounced: Bounced,
+    pub blurred: Blurred,
     /// Where the sun shines in the haze, and how much of the light from sky
     /// and windows there is.
     pub shafts: Option<Shafts>,
@@ -102,14 +104,15 @@ impl<'a> Prepared<'a> {
         let lamps = [&scene.lights[..], &clouds.lamps].concat();
         let lights = Lights::new(&lamps, &outside, &gaps, sunshine, |env, openings| openness(&matter, env, openings, &view));
         let Outside { sky, scenery, .. } = outside;
-        let (caustics, glow, spots, bounced) = (Caustics::default(), Glow::default(), Spots::default(), Bounced::default());
-        let airlight = Airlight::default();
-        let mut r = Prepared { scene, view, matter, gaps, lights, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, shafts, airlight };
+        let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
+        let (bounced, blurred, airlight) = (Bounced::default(), Blurred::default(), Airlight::default());
+        let mut r = Prepared { scene, view, matter, gaps, lights, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts, airlight };
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
         r.spots = Spots::new(&r, set);
         r.bounced = Bounced::new(&r, set);
         r.airlight = Airlight::new(&r, set);
+        r.blurred = Blurred::new(&r, set);
         r
     }
 

@@ -4,7 +4,7 @@
 use super::cone::Beside;
 use super::settle::all_over;
 use super::shadow::ShadowRay;
-use super::{Errand, Paths, Tracer, LANES};
+use super::{Errand, Paths, Store, Tracer, LANES};
 use crate::airlight::place;
 use crate::cells::Cell;
 use crate::frame::{Part, Settings, PARTS};
@@ -71,7 +71,7 @@ pub(crate) fn air_ahead(r: &Prepared, set: &Settings, which: Range<usize>) -> Ve
     let Some(h) = &r.scene.haze else { return vec![] };
     // The same ones for every frame.
     let set = Settings { seed: 0xa19, ..set.clone() };
-    let tracer = Tracer::new(r, &set, Errand::Scout);
+    let tracer = Tracer::new(r, &set, Errand::Scout(Store::Airlight));
     let mut p = Paths::new(which.len());
     tracer.start(&mut p, &all_over(&set, which));
     let mut out = Vec::with_capacity(p.o.len() * LANES);
@@ -92,7 +92,7 @@ pub(crate) fn air_ahead(r: &Prepared, set: &Settings, which: Range<usize>) -> Ve
 /// from which to look around.
 pub(crate) fn lit_air(r: &Prepared, set: &Settings, places: &[Vec<Aired>]) -> Vec<V3> {
     let (Some(h), eye) = (&r.scene.haze, r.view.eye()) else { return vec![] };
-    let mut tracer = Tracer::new(r, set, Errand::Place);
+    let mut tracer = Tracer::new(r, set, Errand::Place(Store::Airlight));
     let mut p = Paths::new(places.iter().map(|a| a.len()).sum());
     let mut motes = Vec::with_capacity(p.o.len());
     for a in places {
@@ -120,7 +120,7 @@ impl Tracer<'_> {
     /// Light the haze on the way that path `id` takes.
     pub(super) fn haze(&mut self, p: &mut Paths, id: u32, way: &Way, wave: u32, (pick, look): (f32, [f32; 3]), rng: &mut Rng) {
         // Scouts bring no light home.
-        if self.errand == Errand::Scout {
+        if matches!(self.errand, Errand::Scout(_)) {
             return;
         }
         // Still as the lens sees it.

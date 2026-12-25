@@ -59,6 +59,16 @@ impl Cell {
         v3(self.at[0] as f32 + 0.5, self.at[1] as f32 + 0.5, self.at[2] as f32 + 0.5) * self.edge()
     }
 
+    /// The cells `step` steps away along one or more of the axes, and how much
+    /// each has to say in a smooth mean, where this one has 1.
+    pub fn neighbours(self, step: i32) -> impl Iterator<Item = (Cell, f32)> {
+        (0..27).filter(|k| *k != 13).map(move |k| {
+            let off = [k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1];
+            let share = off.iter().fold(1.0, |w, o| if *o == 0 { w } else { w * 0.5 });
+            (Cell { at: from_fn(|a| self.at[a].wrapping_add(off[a] * step)), ..self }, share)
+        })
+    }
+
     /// Never zero, and even: the lowest bit is free.
     pub fn key(&self) -> u64 {
         let [x, y, z] = self.at.map(|v| v as u32 as u64);

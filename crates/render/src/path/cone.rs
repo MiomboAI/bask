@@ -145,6 +145,30 @@ fn from_lens(cam: &Camera, set: &Settings, d: V3x8, s: Fx8) -> Neighbours<V3x8> 
 }
 
 impl Tracer<'_> {
+    /// Neighbours of the paths `idx` where these have come to the points `at`,
+    /// as far as they are known.
+    fn neighbours(&self, p: &Paths, idx: &[u32; LANES], at: V3x8) -> Neighbours<V3x8> {
+        let kept = |v: &[Vec<V3>; 4]| from_fn(|k| V3x8::load_at(&v[k], idx));
+        let mut near = Neighbours { dp: kept(&p.neighbours.dp), dd: kept(&p.neighbours.dd) };
+        let fresh = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.beside[idx[l] as usize] == Beside::Lens) as u32) << l));
+        if fresh.any() {
+            let lens = from_lens(&self.r.scene.camera, self.set, V3x8::load_at(&p.d, idx), Fx8::load_at(&p.s, idx));
+            near = select(fresh, &lens, &near);
+        }
+        near.pass((at - V3x8::load_at(&p.from, idx)).len());
+        near
+    }
+
+    /// Radius of the patch that pixels see around the points `at`, where the
+    /// paths `idx` have come from the lens, because of its blur; and what it
+    /// would be if all were sharp. No blur where neighbours are not known.
+    pub(super) fn patch(&self, p: &Paths, idx: &[u32; LANES], at: V3x8) -> (Fx8, Fx8) {
+        let near = self.neighbours(p, idx, at);
+        let known = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.beside[idx[l] as usize] != Beside::Unknown) as u32) << l));
+        let size = |k: usize, part: f32| (near.dp[k].len2() * near.dp[k + 1].len2()).sqrt().sqrt() * (1.0 / (again(self.set) * part));
+        (known.select(size(2, PUPIL), Fx8::zero()), size(0, FILM))
+    }
+
     /// What the paths `idx` see by way of `f`, a perfect mirror in `lanes`.
     pub(super) fn cone(&self, p: &Paths, idx: &[u32; LANES], f: &Faces, over: &Crossing, bsdf: &Bsdf, lanes: Mx8, thin: bool) -> Option<Cone> {
         let is = |f: &dyn Fn(usize) -> bool| Mx8::from_bits((0..LANES).fold(0, |m, l| m | (f(l) as u32) << l));
@@ -154,13 +178,7 @@ impl Tracer<'_> {
             return None;
         }
         let d = V3x8::load_at(&p.d, idx);
-        let fresh = is(&|l| beside(l) == Beside::Lens);
-        let kept = |v: &[Vec<V3>; 4]| from_fn(|k| V3x8::load_at(&v[k], idx));
-        let mut near = Neighbours { dp: kept(&p.neighbours.dp), dd: kept(&p.neighbours.dd) };
-        if fresh.any() {
-            near = select(fresh, &from_lens(&self.r.scene.camera, self.set, d, Fx8::load_at(&p.s, idx)), &near);
-        }
-        near.pass((f.at.p - V3x8::load_at(&p.from, idx)).len());
+        let mut near = self.neighbours(p, idx, f.at.p);
         near.land(d, f.ng, (-d.dot(f.ng)).max(Fx8::splat(0.02)).recip());
 
         let (n, one) = (bsdf.normal(), Fx8::one());

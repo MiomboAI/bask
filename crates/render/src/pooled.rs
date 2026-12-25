@@ -1,0 +1,142 @@
+//! What places learn from each other.
+//!
+//! A place is lit by few paths. So what it knows is noisy, and now and then a
+//! lucky path makes it much too bright. But the places around it are mostly
+//! lit as it is. So what one path has brought is taken down to what those
+//! support, and then each place takes the mean over all around it that differ
+//! by no more than noise explains; and again, with wider and wider steps.
+//! Shadows and pools of light keep their edges.
+
+use crate::cells::Cells;
+use crate::places::{Asked, Received};
+use em_base::{par, V3};
+
+/// Rounds of taking means, each with steps twice as wide as the one before.
+const ROUNDS: u32 = 3;
+/// How far apart places may be that are lit alike, in standard deviations.
+const ALIKE: f32 = 2.0;
+/// The most that one path may bring: so many times what the other paths around
+/// bring on average,
+const LUCKY: f32 = 12.0;
+/// or so many times what the brightest path of another place around does, and
+/// of this many more.
+const RARE: f32 = 6.0;
+const WITNESSES: usize = 2;
+
+/// What is known of the light that body and interface of a place send on, and
+/// the variance of it.
+#[derive(Copy, Clone)]
+struct Known {
+    light: [V3; 2],
+    var: [f32; 2],
+}
+
+/// The light that `places` send on, all in all, where paths have found `lit`.
+pub fn pooled(places: &[&[Asked]], lit: &[Received]) -> Vec<[V3; 2]> {
+    let number = Cells::<1>::new(places.len() * 4);
+    places.iter().enumerate().for_each(|(i, a)| {
+        number.get(a[0].cell, |_| [i as f32]);
+    });
+    // This place and those around it, and how much each has to say.
+    let around = |i: usize, step: i32| -> Vec<(usize, f32)> {
+        let others = places[i][0].cell.neighbours(step).filter_map(|(c, share)| Some((number.peek(c)?[0] as usize, share)));
+        std::iter::once((i, 1.0)).chain(others).collect()
+    };
+    let mut known = par::map(places.len(), |i| calm(lit, &around(i, 1)));
+    for round in 0..ROUNDS {
+        known = par::map(places.len(), |i| mean(&known, lit, &around(i, 1 << round)));
+    }
+    known.into_iter().map(|k| k.light).collect()
+}
+
+/// What the first of `places` knows, but for what a path has brought by luck.
+fn calm(lit: &[Received], places: &[(usize, f32)]) -> Known {
+    let near = || places.iter().map(|(j, _)| &lit[*j]);
+    let own = &lit[places[0].0];
+    let all: f32 = near().map(|l| l.paths).sum();
+    let of = |k: usize| {
+        let peak = |l: &Received| l.peak[k].luma() * l.paths;
+        let mut peaks: Vec<f32> = near().map(peak).collect();
+        peaks.sort_by(|a, b| b.total_cmp(a));
+        let others = near().map(|l| (l.light[k] - l.peak[k]).luma() * l.paths).sum::<f32>() / all;
+        let most = (others * LUCKY).max(peaks.get(WITNESSES).map_or(0.0, |p| p * RARE));
+        let light = own.light[k] - own.peak[k] * (1.0 - most / peak(own).max(1e-20)).max(0.0);
+        // A single path varies much the same all around.
+        let squares = |l: &Received| {
+            let (peak, mean) = (peak(l), l.light[k].luma());
+            l.var[k] * l.paths - (peak - mean).powi(2) + (peak.min(most) - mean).powi(2)
+        };
+        let each = near().map(squares).sum::<f32>().max(0.0) / (all - places.len() as f32).max(1.0);
+        (light, each / own.paths)
+    };
+    let [(body, a), (gloss, b)] = [of(0), of(1)];
+    Known { light: [body, gloss], var: [a, b] }
+}
+
+/// The mean over those of `places` that are lit as the first is.
+fn mean(known: &[Known], lit: &[Received], places: &[(usize, f32)]) -> Known {
+    let own = known[places[0].0];
+    let of = |k: usize| {
+        let (mut light, mut var, mut all) = (V3::ZERO, 0.0, 0.0);
+        for &(j, share) in places {
+            let (l, v) = (known[j].light[k], known[j].var[k]);
+            // Noise alone would make them differ by so much.
+            let more = (l - own.light[k]).luma().powi(2) - own.var[k] - own.var[k].min(v);
+            let w = share * lit[j].paths * (-more.max(0.0) / ((own.var[k] + v) * ALIKE * ALIKE).max(1e-20)).exp();
+            (light, var, all) = (light + l * w, var + v * w * w, all + w);
+        }
+        (light / all, var / (all * all))
+    };
+    let [(body, a), (gloss, b)] = [of(0), of(1)];
+    Known { light: [body, gloss], var: [a, b] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cells::Cell;
+    use em_base::{hash::Rng, v3};
+
+    const N: usize = 48;
+
+    /// A floor that lies in the shade on the left, and before a lamp in the
+    /// corner.
+    fn floor() -> (Vec<Vec<Asked>>, Vec<f32>) {
+        let place = |i: usize| {
+            let p = v3((i % N) as f32 + 0.5, 0.0, (i / N) as f32 + 0.5);
+            let truth = if i % N < 3 && i / N < 3 { 100.0 } else if i % N < N / 2 { 1.0 } else { 4.0 };
+            (vec![Asked { cell: Cell::around(p, V3::Y, 1.0, [0.5; 3]), p, n: V3::Y, d: -V3::Y, s: 0.0 }], truth)
+        };
+        (0..N * N).map(place).unzip()
+    }
+
+    /// One path in 400 brings a hundred times as much as it should.
+    fn found(truth: f32, r: &mut Rng) -> Received {
+        const PATHS: usize = 8;
+        let paths: [f32; PATHS] = std::array::from_fn(|_| truth * r.f() * 2.0 * if r.f() < 0.0025 { 100.0 } else { 1.0 });
+        let mean = paths.iter().sum::<f32>() / PATHS as f32;
+        let var = paths.iter().map(|p| (p - mean).powi(2)).sum::<f32>() / PATHS as f32;
+        let peak = paths.iter().fold(0.0f32, |a, b| a.max(*b)) / PATHS as f32;
+        Received { light: [V3::splat(mean); 2], paths: PATHS as f32, peak: [V3::splat(peak); 2], var: [var; 2], body: 1.0 }
+    }
+
+    #[test]
+    fn places_agree_on_their_light_and_keep_its_edges() {
+        let (places, truth) = floor();
+        let places: Vec<&[Asked]> = places.iter().map(|a| &a[..]).collect();
+        let mut r = Rng::new(7);
+        let lit: Vec<Received> = truth.iter().map(|t| found(*t, &mut r)).collect();
+        let known = pooled(&places, &lit);
+        // Relative errors by place, away from the lamp and before it.
+        let error = |light: &dyn Fn(usize) -> f32, lamp: bool| {
+            let of = || (0..N * N).filter(|i| (truth[*i] > 50.0) == lamp);
+            (of().map(|i| (light(i) / truth[i] - 1.0).powi(2)).sum::<f32>() / of().count() as f32).sqrt()
+        };
+        let (before, after) = (error(&|i| lit[i].light[0].x, false), error(&|i| known[i][0].x, false));
+        assert!(after < 0.15 && after < before * 0.1, "error {before} before, {after} after");
+        assert!(error(&|i| known[i][1].x, true) < 0.25, "the lamp lost its light");
+        // The last places on the darker side and the first on the brighter one.
+        let column = |x: usize| (4..N).map(|y| known[y * N + x][0].x).sum::<f32>() / (N - 4) as f32;
+        assert!(column(N / 2 - 1) < 1.2 && column(N / 2) > 3.6, "an edge from {} to {}", column(N / 2 - 1), column(N / 2));
+    }
+}

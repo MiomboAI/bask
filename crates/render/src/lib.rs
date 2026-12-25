@@ -5,6 +5,7 @@
 //! material, sample lights, trace shadows), so every stage stays 8-wide.
 
 pub mod airlight;
+pub mod blurred;
 pub mod bodies;
 pub mod bokeh;
 pub mod bounced;
@@ -26,7 +27,9 @@ pub mod openings;
 pub mod openness;
 pub mod patches;
 pub mod path;
+mod places;
 pub mod plan;
+mod pooled;
 pub mod prepare;
 pub mod regain;
 pub mod scenery;

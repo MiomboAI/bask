@@ -456,6 +456,19 @@ impl Bsdf {
         self.p_body = known.select(Fx8::zero(), self.p_body);
     }
 
+    /// Take body and fibres away from the lanes `known`: only interfaces are left.
+    pub fn strip(&mut self, known: Mx8) {
+        let left = known.select(Fx8::zero(), Fx8::one());
+        (self.albedo.0, self.pass, self.fuzz) = (self.albedo.0 * left, self.pass * left, self.fuzz * left);
+        self.skip_body(known);
+    }
+
+    /// Lanes without any lobe narrower than `width`.
+    pub fn is_rough(&self, width: f32) -> Mx8 {
+        let width = Fx8::splat(width);
+        self.ax.min(self.ay).ge(width) & (self.coat.le(Fx8::zero()) | self.ac.ge(width))
+    }
+
     /// The same surface with lobes at least `width` wide, except for mirrors.
     pub fn softened(&self, width: Fx8) -> Bsdf {
         let (face, coat) = (self.mirror_face(), self.mirror_coat());

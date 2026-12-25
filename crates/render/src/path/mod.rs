@@ -18,12 +18,12 @@ mod shadow;
 pub(crate) mod surface;
 
 use crate::bodies::Inside;
-use crate::bounced::Asked;
 use crate::camera;
 use crate::frame::{Part, Settings, PARTS};
 use crate::lens::Lens;
 use crate::media::offsets;
 use crate::neighbours::Neighbours;
+use crate::places::Asked;
 use crate::prepare::Prepared;
 use em_base::hash::combine;
 use em_base::sampler::Sampler8;
@@ -35,7 +35,7 @@ pub(crate) use air::{air_ahead, lit_air, Aired};
 use cone::{Beside, SURE};
 pub use record::{Probe, Record};
 use segment::Finds;
-pub(crate) use settle::{received, scout, Start};
+pub(crate) use settle::{received, scout};
 use shadow::ShadowRay;
 use std::array::from_fn;
 use surface::Faces;
@@ -271,14 +271,25 @@ pub(crate) fn soften(set: &Settings) -> f32 {
 
 /// What paths are sent out for.
 #[derive(Copy, Clone, PartialEq)]
-enum Errand {
+pub enum Errand {
     /// A picture.
     Picture,
-    /// To see where in the scene those of the picture will ask `Bounced`.
-    Scout,
-    /// The light at a place where they do, but for what comes to it straight
-    /// from lamps.
-    Place,
+    /// To see for which places those of the picture will ask.
+    Scout(Store),
+    /// The light at such a place.
+    Place(Store),
+}
+
+/// Who knows light by place.
+#[derive(Copy, Clone, PartialEq)]
+pub enum Store {
+    /// All but what comes straight from lamps, for paths that have been
+    /// scattered.
+    Bounced,
+    /// All of it, for paths from the lens that meet something out of focus.
+    Blurred,
+    /// That from outside in the haze, for paths on their way there.
+    Airlight,
 }
 
 struct Tracer<'a> {
