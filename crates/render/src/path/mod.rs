@@ -10,8 +10,9 @@ mod record;
 mod scatter;
 mod segment;
 mod shadow;
-mod surface;
+pub(crate) mod surface;
 
+use crate::bodies::Inside;
 use crate::camera;
 use crate::frame::{Frame, Settings};
 use crate::prepare::Prepared;
@@ -51,7 +52,7 @@ struct Paths {
     foot: Vec<f32>,
     spread: Vec<f32>,
     /// Clear bodies the path is inside of.
-    inside: Vec<[u32; 4]>,
+    inside: Vec<Inside>,
     class: Vec<Class>,
     seed: Vec<u32>,
     index: Vec<u32>,
@@ -77,7 +78,7 @@ impl Paths {
             pdf: vec![-1.0; n],
             foot: f(),
             spread: f(),
-            inside: vec![[NOWHERE; 4]; n],
+            inside: vec![Inside::AIR; n],
             class: vec![Class::Undecided; n],
             seed: vec![0; n],
             index: vec![0; n],

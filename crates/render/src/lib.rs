@@ -4,6 +4,7 @@
 //! bounce runs one stage at a time over the whole batch (trace, shade by
 //! material, sample lights, trace shadows), so every stage stays 8-wide.
 
+pub mod bodies;
 pub mod camera;
 pub mod env;
 pub mod frame;

@@ -2,8 +2,8 @@
 //! through the body, direct light, and the next direction.
 
 use super::shadow::ShadowRay;
-use super::surface::{with, Lane, Slots};
-use super::{dim, Class, Paths, Tracer, CAMERA_DIMS, LANES, NOWHERE, WAVE_DIMS};
+use super::surface::{Lane, Slots};
+use super::{dim, Class, Paths, Tracer, CAMERA_DIMS, LANES, WAVE_DIMS};
 use crate::lights::LightSample;
 use crate::media::{self, offset};
 use em_base::hash::{combine, Rng};
@@ -234,9 +234,7 @@ impl Tracer<'_> {
                 continue;
             }
             if crossed && !k.m.thin && k.m.drives(Slot::Clear) && !bit(s.diffuse) {
-                let mut rest = p.inside[i];
-                rest.iter_mut().filter(|e| **e == ln.item).for_each(|e| *e = NOWHERE);
-                p.inside[i] = if ln.outside { with(rest, ln.item) } else { rest };
+                p.inside[i] = ln.far;
             }
             p.o[i] = pos[l] + nn[l] * offset(pos[l]).copysign(if crossed { -1.0 } else { 1.0 });
             p.d[i] = wi[l];

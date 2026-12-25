@@ -7,21 +7,15 @@ use crate::media::{self, offset};
 use em_base::hash::{combine, Rng};
 use em_base::V3;
 use em_geo::{Hit, Ray};
-use em_scene::Material;
 
 impl Tracer<'_> {
-    /// The clear body with the highest rank among those a path is inside of.
-    pub(super) fn owner(&self, inside: &[u32; 4]) -> Option<&Material> {
-        inside.iter().filter(|&&i| i != NOWHERE).map(|&i| self.r.body(i)).max_by_key(|m| m.rank)
-    }
-
     /// Everything that happens between a ray's origin and its hit.
     pub(super) fn segment(&mut self, p: &mut Paths, id: u32, hit: &Hit, wave: u32, order: &mut Vec<(u32, u32)>, next: &mut Vec<u32>) {
         let i = id as usize;
         let (o, d) = (p.o[i], p.d[i]);
         let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x9e37), 77 + wave));
 
-        if let Some(m) = self.owner(&p.inside[i]).and_then(|m| m.interior) {
+        if let Some(m) = p.inside[i].owner(self.r).and_then(|m| m.interior) {
             if m.scatter.max_comp() <= 0.0 {
                 let len = hit.t.min(1e6);
                 p.beta[i] = p.beta[i] * m.absorb.map(|a| (-a * len).exp());
