@@ -58,17 +58,35 @@ impl Rimmed {
     pub fn inner(&self, at: usize) -> Fx8 {
         self.get((at / W + RIM) * RIM_W + 8 + at % W)
     }
-    /// Mean over the patch of `N` x `N` pixels around place `at` of a sum.
+    /// Mean over the patch of `N` x `N` pixels around every place of a sum:
+    /// first along the rows, then across them.
     #[inline(always)]
-    pub fn patch<const N: usize>(&self, at: usize) -> Fx8 {
-        let corner = (at / W + RIM - N / 2) * RIM_W + 8 - N / 2 + at % W;
-        let mut sum = Fx8::zero();
-        for row in 0..N {
-            for col in 0..N {
-                sum += self.get(corner + row * RIM_W + col);
+    pub fn patches<const N: usize>(&self, tile: &Tile) -> Patches {
+        let mut rows = [0.0; W * RIM_H];
+        for j in 0..tile.rows + N - 1 {
+            for v in 0..tile.vecs {
+                let first = (RIM - N / 2 + j) * RIM_W + 8 - N / 2 + 8 * v;
+                let sum = (1..N).fold(self.get(first), |s, k| s + self.get(first + k));
+                sum.store(&mut rows[j * W + 8 * v..][..8]);
             }
         }
-        sum * (1.0 / (N * N) as f32)
+        let mut out = Patches([0.0; W * H]);
+        for (_, _, at) in tile.cells() {
+            let row = |k: usize| Fx8::load(&rows[at + k * W..][..8]);
+            let sum = (1..N).fold(row(0), |s, k| s + row(k));
+            (sum * (1.0 / (N * N) as f32)).store(&mut out.0[at..at + 8]);
+        }
+        out
+    }
+}
+
+/// Means of patches around the pixels of a tile.
+pub struct Patches([f32; W * H]);
+
+impl Patches {
+    #[inline(always)]
+    pub fn at(&self, at: usize) -> Fx8 {
+        Fx8::load(&self.0[at..at + 8])
     }
 }
 

@@ -55,8 +55,9 @@ fn add(here: &Layers, there: &Layers, way: &[u32], tile: &Tile, sums: &mut [Sum]
     let mut far = vec![Fx8::zero(); tile.cells().count()];
     for ((k, s), m) in GUIDES.iter().zip(&here.guides).zip(&moved[PARTS..]) {
         compare(s, m, &found, tile, &mut diff, |value, var| var + slack(*k, value));
+        let diff = diff.patches::<3>(tile);
         for ((_, _, at), far) in tile.cells().zip(&mut far) {
-            *far = far.max(diff.patch::<3>(at));
+            *far = far.max(diff.at(at));
         }
     }
     for (m, sum) in moved[PARTS..].iter().zip(&mut sums[PARTS..]) {
@@ -65,48 +66,49 @@ fn add(here: &Layers, there: &Layers, way: &[u32], tile: &Tile, sums: &mut [Sum]
         }
     }
     for ((s, m), sum) in here.light.iter().zip(&moved).zip(sums) {
+        // Much of a picture has no light of some kind, in no frame.
+        if dark(s, m, tile) {
+            continue;
+        }
         compare(s, m, &found, tile, &mut diff, |_, var| var * (ALIKE * ALIKE) + 1e-12);
-        let drift = Drift::new(s, m, &found, tile);
+        let diff = diff.patches::<3>(tile);
+        let drift = drift(s, m, &found, tile);
         for ((_, _, at), far) in tile.cells().zip(&far) {
-            let far = *far + diff.patch::<3>(at).max(Fx8::zero()) + drift.at(at);
+            let far = *far + diff.at(at).max(Fx8::zero()) + drift(at);
             m.add_to(sum, at, (-far).exp());
         }
     }
 }
 
+/// Is there no light in a tile and its rim, here or there?
+fn dark(s: &Signal, m: &Moved, tile: &Tile) -> bool {
+    let lit = |v: Fx8| v.gt(Fx8::zero()).any();
+    tile.rimmed::<BROAD>().all(|(x, y, at)| !s.c.iter().zip(&m.c).any(|(a, b)| lit(a.load(x, y)) || lit(b.get(at))))
+}
+
 /// How much brighter or darker a frame is than another. Averaged over a broad
 /// patch this shows a shadow or a mirror image that wanders, or a flame that
 /// flickers, long before single pixels do; unseen they would lag behind.
-struct Drift {
-    /// Zero for pixels that are not there.
-    c: Vec<Rimmed>,
-    var: Rimmed,
-}
-
-impl Drift {
-    fn new(s: &Signal, m: &Moved, found: &Found, tile: &Tile) -> Drift {
-        let mut out = Drift { c: s.c.iter().map(|_| Rimmed::new()).collect(), var: Rimmed::new() };
-        for (x, y, at) in tile.rimmed::<BROAD>() {
-            let there = found.lost.get(at).lt(Fx8::splat(NEVER));
-            let keep = |v: Fx8| there.select(v, Fx8::zero());
-            for ((d, here), other) in out.c.iter_mut().zip(&s.c).zip(&m.c) {
-                d.put(at, keep(here.load(x, y) - other.get(at)));
-            }
-            out.var.put(at, keep(s.var.load(x, y) + m.var.get(at)));
+///
+/// Tells the squared difference of the means beyond what noise explains,
+/// relative to what counts as equal.
+#[inline(always)]
+fn drift(s: &Signal, m: &Moved, found: &Found, tile: &Tile) -> impl Fn(usize) -> Fx8 {
+    // Zero for pixels that are not there.
+    let mut diff: [Rimmed; 3] = std::array::from_fn(|_| Rimmed::new());
+    let mut var = Rimmed::new();
+    for (x, y, at) in tile.rimmed::<BROAD>() {
+        let there = found.lost.get(at).lt(Fx8::splat(NEVER));
+        let keep = |v: Fx8| there.select(v, Fx8::zero());
+        for ((d, here), other) in diff.iter_mut().zip(&s.c).zip(&m.c) {
+            d.put(at, keep(here.load(x, y) - other.get(at)));
         }
-        out
+        var.put(at, keep(s.var.load(x, y) + m.var.get(at)));
     }
-
-    /// Squared difference of the means beyond what noise explains, relative
-    /// to what counts as equal.
-    #[inline(always)]
-    fn at(&self, at: usize) -> Fx8 {
-        let square = |c: &Rimmed| {
-            let d = c.patch::<BROAD>(at);
-            d * d
-        };
-        let d2 = self.c.iter().fold(Fx8::zero(), |s, c| s + square(c));
-        let var = self.var.patch::<BROAD>(at) * (1.0 / (BROAD * BROAD) as f32);
+    let (diff, var) = (diff.map(|d| d.patches::<BROAD>(tile)), var.patches::<BROAD>(tile));
+    move |at| {
+        let d2 = diff.iter().map(|d| d.at(at)).fold(Fx8::zero(), |s, d| d.mul_add(d, s));
+        let var = var.at(at) * (1.0 / (BROAD * BROAD) as f32);
         ((d2 - var) / (var * (ALIKE * ALIKE) + 1e-12)).max(Fx8::zero())
     }
 }

@@ -3,7 +3,7 @@
 
 use crate::lens::Lens;
 use em_base::sampler::Sampler8;
-use em_base::{v3, Fx8, V3x8, Xf, V3};
+use em_base::{Fx8, Mx8, V3x8, Xf, Xf8, V3};
 use em_scene::Camera;
 use std::f32::consts::{PI, TAU};
 
@@ -82,7 +82,7 @@ fn all_around(cam: &Camera, u: Fx8, v: Fx8, s: Fx8) -> Rays {
 /// Where points of the world land in the picture, at mid-shutter and seen
 /// from the centre of the lens.
 pub struct Projection {
-    view: Xf,
+    view: Xf8,
     /// Half the picture, in pixels; the lens sees one half width at slope 1.
     half: (f32, f32),
     slope: f32,
@@ -92,24 +92,32 @@ pub struct Projection {
 impl Projection {
     pub fn new(cam: &Camera, w: usize, h: usize) -> Projection {
         let view = cam.xf[0].lerp(&cam.xf[1], 0.5).inverse();
-        Projection { view, half: (w as f32 * 0.5, h as f32 * 0.5), slope: cam.half_width(), distortion: cam.distortion }
+        Projection { view: Xf8::load([&view; 8]), half: (w as f32 * 0.5, h as f32 * 0.5), slope: cam.half_width(), distortion: cam.distortion }
     }
 
     /// Pixel position of a point; none behind the camera.
     pub fn of(&self, p: V3) -> Option<(f32, f32)> {
+        let (seen, x, y) = self.eight(V3x8::splat(p));
+        seen.any().then(|| (x.lane(0), y.lane(0)))
+    }
+
+    /// The same for eight points; which of them lie before the camera comes
+    /// first.
+    #[inline(always)]
+    pub fn eight(&self, p: V3x8) -> (Mx8, Fx8, Fx8) {
         let q = self.view.point(p);
-        if q.z > -1e-3 {
-            return None;
-        }
-        let mut f = v3(q.x, q.y, 0.0) / (-q.z * self.slope);
+        let near = Fx8::one() / (q.z * -self.slope);
+        let (x, y) = (q.x * near, q.y * near);
+        let mut k = Fx8::one();
         if self.distortion != 0.0 {
             // Invert the radial polynomial with a few fixed-point steps.
-            let target = f;
+            let r2 = x * x + y * y;
             for _ in 0..4 {
-                f = target / (1.0 + f.len2() * self.distortion);
+                k = (r2 * k * k * self.distortion + 1.0).recip();
             }
         }
-        Some((self.half.0 + f.x * self.half.0, self.half.1 - f.y * self.half.0))
+        let (w, h) = self.half;
+        (q.z.le(Fx8::splat(-1e-3)), x * k * w + w, y * k * -w + h)
     }
 }
 

@@ -22,9 +22,10 @@ pub fn filter(s: &Signal, k: f32, radius: isize) -> Signal {
                     }
                     diff.put(at, (d2 - (vp + vp.min(vq))) / k2.mul_add(vp + vq, Fx8::splat(1e-12)));
                 }
+                let diff = diff.patches::<3>(&tile);
                 for (x, y, at) in tile.cells() {
                     let (x, y) = (x + dx, y + dy);
-                    let k = (-diff.patch::<3>(at).max(Fx8::zero())).exp();
+                    let k = (-diff.at(at).max(Fx8::zero())).exp();
                     sum.add(at, k, s.c.iter().map(|c| c.load(x, y)), s.var.load(x, y));
                 }
             }

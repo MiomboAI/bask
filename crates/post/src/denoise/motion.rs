@@ -1,7 +1,7 @@
 //! Where the surfaces that one frame shows lie in another.
 
 use super::plate::Plate;
-use em_base::{par, Xf};
+use em_base::{par, Fx8, V3x8, Xf, Xf8};
 use em_render::Projection;
 use std::collections::HashMap;
 
@@ -14,22 +14,27 @@ pub const LOST: u32 = u32::MAX;
 pub fn follow(f: &Plate, other: &Plate) -> Vec<u32> {
     let (w, h) = (f.w, f.h);
     let ids: HashMap<u64, Xf> = other.items.iter().copied().collect();
-    // Every item, here and there.
+    // Every item, here and there. The sky is given by far points.
     let pairs: Vec<Option<(Xf, Xf)>> = f.items.iter().map(|(id, here)| ids.get(id).map(|there| (*here, *there))).collect();
+    let (sky, gone) = (Some((Xf::ID, Xf::ID)), (Xf::ID, Xf::ID));
+    let pair = |i: usize| *pairs.get(f.item[i] as usize).unwrap_or(&sky);
     let (here, there) = (Projection::new(&f.camera, w, h), Projection::new(&other.camera, w, h));
-    let find = |x: usize, y: usize| {
-        let i = y * w + x;
-        let p = f.pos[i];
-        let (a, b) = match pairs.get(f.item[i] as usize) {
-            // The sky is given by a far point.
-            None => (p, p),
-            Some(xf) => xf.map(|(a, b)| (a.point(p), b.point(p)))?,
-        };
-        let (a, b) = (here.of(a)?, there.of(b)?);
-        let (qx, qy) = (x as f32 + (b.0 - a.0).round(), y as f32 + (b.1 - a.1).round());
-        let inside = qx >= 0.0 && qy >= 0.0 && qx < w as f32 && qy < h as f32;
-        inside.then_some(qy as u32 * w as u32 + qx as u32)
+    let (width, height) = (Fx8::splat(w as f32), Fx8::splat(h as f32));
+    // Eight pixels of a row from `x` on, the last one again beyond its end.
+    let find = |x: usize, y: usize| -> [u32; 8] {
+        let at: [usize; 8] = std::array::from_fn(|l| y * w + (x + l).min(w - 1));
+        let ways = at.map(pair);
+        let p = V3x8::from_lanes(|l| f.pos[at[l]]);
+        let to = ways.each_ref().map(|k| k.as_ref().unwrap_or(&gone));
+        let (seen_a, ax, ay) = here.eight(Xf8::load(to.map(|k| &k.0)).point(p));
+        let (seen_b, bx, by) = there.eight(Xf8::load(to.map(|k| &k.1)).point(p));
+        let qx = (bx - ax).round() + Fx8::from_array(at.map(|i| (i % w) as f32));
+        let qy = (by - ay).round() + y as f32;
+        let zero = Fx8::zero();
+        let there = (seen_a & seen_b & qx.ge(zero) & qy.ge(zero) & qx.lt(width) & qy.lt(height)).bits();
+        let (qx, qy) = (qx.to_array(), qy.to_array());
+        std::array::from_fn(|l| if there >> l & 1 != 0 && ways[l].is_some() { qy[l] as u32 * w as u32 + qx[l] as u32 } else { LOST })
     };
-    let rows = par::map(h, |y| (0..w).map(|x| find(x, y).unwrap_or(LOST)).collect::<Vec<_>>());
-    rows.concat()
+    let row = |y: usize| (0..w).step_by(8).flat_map(|x| find(x, y)).take(w).collect::<Vec<_>>();
+    par::map(h, row).concat()
 }
