@@ -1,6 +1,7 @@
 //! Per-frame set-up: resolves a `Scene` into the tables the integrator reads.
 
 use crate::bokeh::Bokeh;
+use crate::bounced::Bounced;
 use crate::caustics::Caustics;
 use crate::clouds::Clouds;
 use crate::env::EnvMap;
@@ -66,6 +67,7 @@ pub struct Prepared<'a> {
     pub caustics: Caustics,
     pub glow: Glow,
     pub spots: Spots,
+    pub bounced: Bounced,
     /// Where the sun shines in the haze.
     pub shafts: Option<Shafts>,
 }
@@ -86,11 +88,13 @@ impl<'a> Prepared<'a> {
         let Outside { sky, scenery, .. } = outside;
         let bokeh = Bokeh::new(scene);
         let clouds = Clouds::new(&scene.volumes, scene.time, &view, set);
-        let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
-        let mut r = Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, clouds, caustics, glow, spots, shafts };
+        let (caustics, glow, spots, bounced) = (Caustics::default(), Glow::default(), Spots::default(), Bounced::default());
+        let mut r =
+            Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, shafts };
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
         r.spots = Spots::new(&r, &view, set);
+        r.bounced = Bounced::new(&r, set);
         r
     }
 

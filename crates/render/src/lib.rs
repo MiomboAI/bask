@@ -6,6 +6,7 @@
 
 pub mod bodies;
 pub mod bokeh;
+pub mod bounced;
 pub mod camera;
 pub mod cells;
 pub mod caustics;

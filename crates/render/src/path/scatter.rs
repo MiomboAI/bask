@@ -2,7 +2,7 @@
 //! through the body, direct light, and the next direction.
 
 use super::surface::{surface, Faces, Slots};
-use super::{dim, work, Chain, Paths, Tracer, LANES, WAVE_DIMS};
+use super::{dim, work, Chain, Errand, Paths, Tracer, LANES, WAVE_DIMS};
 use crate::bodies::Crossing;
 use crate::camera;
 use crate::frame::{Part, PARTS};
@@ -62,6 +62,8 @@ pub(super) struct Packet<'l> {
     pub far: Mx8,
     /// Lanes at the first surface of their path that shows itself.
     first: Mx8,
+    /// Lanes that know all light but what comes straight from lamps, and end.
+    pub settled: Mx8,
 }
 
 impl Packet<'_> {
@@ -74,8 +76,16 @@ impl Packet<'_> {
     pub fn assumed(&self, side: Fx8) -> V3x8 {
         V3x8::select(side.gt(Fx8::zero()), self.flat[0], self.flat[1]) * (side.abs() * FRAC_1_PI)
     }
+    /// Light comes from one side only, and nothing shines through.
+    pub fn is_opaque(&self) -> bool {
+        !self.m.lets_light_through() && !self.m.drives(Slot::Clear)
+    }
+    /// Radius of the footprints.
+    pub fn foot(&self) -> Fx8 {
+        self.faces.foot
+    }
     /// Random numbers by lane for interpolating what is stored in `Cells`.
-    fn between_cells(&self) -> impl Fn(usize) -> [f32; 3] {
+    pub fn between_cells(&self) -> impl Fn(usize) -> [f32; 3] {
         let (a, b) = self.q.get2(self.base + dim::BEAM);
         let u = [a, b, self.q.get2(self.base + dim::BEAM + 1).0].map(|u| u.to_array());
         move |l| u.map(|u| u[l])
@@ -118,6 +128,8 @@ impl Tracer<'_> {
             active.each().for_each(|l| p.add(idx[l] as usize, e.lane(l)));
         }
 
+        let lampless = self.errand == Errand::Place && wave == 0;
+        let scout = self.errand == Errand::Scout;
         let mut surf = surface(m, slots, g);
         if m.drives(Slot::Haze) {
             surf.pick_lobe(q.get2(base + dim::CUT).1);
@@ -146,7 +158,8 @@ impl Tracer<'_> {
             outward,
             flat: [surf.through.inv(), surf.through].map(|side| surf.color * (into_body(&surf) * side)),
             sub: Mx8::splat(false),
-            far: Mx8::splat(false),
+            far: Mx8::splat(lampless),
+            settled: Mx8::splat(false),
         };
         // First rough surface: record what the denoiser should respect.
         if k.first.any() {
@@ -155,19 +168,27 @@ impl Tracer<'_> {
             (k.beta * gloss).store_at(&mut p.gloss, &idx, k.first);
             k.bsdf.normal().store_at(&mut p.normal, &idx, k.first);
         }
+        self.settle(p, &mut k, &surf);
         if m.drives(Slot::Sss) {
-            self.through_body(p, &mut k, &surf, slot(Slot::Sss).saturate());
+            let share = k.settled.select(Fx8::zero(), slot(Slot::Sss).saturate());
+            if !(lampless || scout) {
+                self.glow(p, &k, &surf, share);
+            }
+            self.through_body(p, &mut k, &surf, share);
         }
 
-        self.direct(p, &k);
-        self.focused(p, &k);
+        if !scout {
+            self.direct(p, &k);
+        }
+        if !(lampless || scout) {
+            self.focused(p, &k);
+        }
         self.onward(p, &k);
     }
 
     /// Part of the diffuse light travels through the body first: pick lanes
     /// in proportion and move them to where their light comes out.
     fn through_body(&mut self, p: &mut Paths, k: &mut Packet, surf: &Surface, share: Fx8) {
-        self.glow(p, k, surf, share);
         let prob = k.bsdf.p_body() * share;
         let (_, u) = k.q.get2(k.base + dim::LOBE);
         k.sub = k.active & u.lt(prob);
@@ -194,7 +215,7 @@ impl Tracer<'_> {
             }
             let moved = k.beta * k.bsdf.pass() * V3x8::from_lanes(|l| gain[l]) * (share / prob.max(Fx8::splat(1e-6)));
             k.beta = V3x8::select(k.sub, moved, straight);
-            k.far = Mx8::from_bits(far);
+            k.far = k.far | Mx8::from_bits(far);
             let pass = k.bsdf.pass().max(V3x8::splat(V3::splat(1e-3)));
             let out = V3x8::gray(into_body(surf)) / pass;
             k.flat = [V3x8::select(k.sub, out, k.flat[0]), V3x8::select(k.sub, V3x8::zero(), k.flat[1])];
@@ -264,7 +285,7 @@ impl Tracer<'_> {
         let shown = (V3x8::load_at(&p.body, idx) + V3x8::load_at(&p.gloss, idx)).max_comp();
         let worth = beta.max_comp() / (shown * WORTHWHILE).max(Fx8::splat(1e-6));
         let keep = if k.wave == 0 { one } else { worth.clamp(0.0, 1.0) };
-        let alive = k.active & s.valid & rr.lt(keep) & beta.max_comp().gt(zero);
+        let alive = k.active & !k.settled & s.valid & rr.lt(keep) & beta.max_comp().gt(zero);
         beta = beta / keep.max(Fx8::splat(1e-6));
         beta.store_at(&mut p.beta, idx, alive);
 

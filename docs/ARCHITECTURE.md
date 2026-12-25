@@ -134,6 +134,16 @@ values over space at the size of a pixel, each worked out when first asked for;
 paths leave out what is held there (`Caustics::owns`). Chance has no part in
 it: caustics are free of noise and move as smoothly as the glass.
 
+More light that paths would find late or by accident is worked out before a
+picture and left out by them. `glow` follows lamps into translucent bodies and
+keeps what comes out far from where it went in. `spots` are places that lamps
+light up, found by rays from the lamps; rough surfaces ask them like lamps,
+weighed against meeting them by chance. `bounced` is light that has been
+around: a few rays find out where scattered paths will end up, each of these
+places is lit once, and a path that meets one is done. `clouds` reads the
+density of smoke and steam from a net. None of them knows the seed, so what is
+left of their errors stands still instead of flickering.
+
 `Matter` is what rays meet: geometry with its materials, of the scene or of
 its scenery. `Matter::dim` answers shadow rays with a share of light: panes,
 cut-outs and sheer cloth (`veils`) take some of it and turn nothing.

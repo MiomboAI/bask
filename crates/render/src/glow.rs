@@ -9,7 +9,7 @@
 //! body, so what is left of their noise sticks to it like a stain, and does
 //! not flicker. The sky lights a body evenly enough for paths to find.
 
-use crate::cells::{Cell, Cells};
+use crate::cells::{side, Cell, Cells};
 use crate::frame::Settings;
 use crate::matter::Sight;
 use crate::media::offsets;
@@ -103,11 +103,8 @@ impl Glow {
     /// numbers `u`.
     pub fn at(&self, item: u32, p: V3, n: V3, size: f32, u: [f32; 3]) -> V3 {
         let Some(Some(body)) = self.bodies.get(item as usize) else { return V3::ZERO };
-        let a = n.map(f32::abs);
-        let axis = if a.x > a.y.max(a.z) { V3::X } else if a.y > a.z { V3::Y } else { V3::Z };
-        let side = axis * n.dot(axis).signum();
-        let own = side.dot(V3::new(1.0, 2.0, 3.0)) as i32 as u32;
-        let cell = Cell::around(p, n, size.max(body.cell), u).of(combine64(1, (item as u64) << 32 | own as u64));
+        let (side, own) = side(n);
+        let cell = Cell::around(p, n, size.max(body.cell), u).of(combine64(own, item as u64));
         let [x, y, z] = self.cells.get(cell, |c| body.around(c.center(), side, c.edge()).to_array());
         V3::new(x, y, z)
     }

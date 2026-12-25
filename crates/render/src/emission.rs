@@ -10,14 +10,21 @@ use em_base::V3;
 use em_scene::{Light, LightShape};
 use std::f32::consts::{PI, TAU};
 
+/// The sun that shines in at a window also falls on its frame and into the
+/// depth of the wall: narrow strips, bright enough to light a room. So its
+/// rays are aimed at this much more than an opening on every side, cm, and set
+/// out this far from it.
+const FRAME: f32 = 15.0;
+const OUTSIDE: f32 = 30.0;
+
 /// What sends out rays: a lamp, or the sun through openings, the only rays of
 /// the sun that can be aimed.
 pub struct Emission {
     shape: LightShape,
     /// Exponent of the cosine that a focused lamp shines with.
     focus: f32,
-    /// Openings, and the area each shows to the sun.
-    openings: Vec<(Opening, f32)>,
+    /// Openings with their frames, after the area each shows to the sun.
+    openings: Vec<(f32, Opening)>,
     /// Phase space filled with rays, cm^2 sr.
     extent: f32,
     /// Luminous power that rays carry.
@@ -36,8 +43,12 @@ impl Emission {
             LightShape::Disc { r, .. } => PI * r * r * lobe,
             LightShape::Sphere { r, .. } => 4.0 * PI * r * r * lobe,
             LightShape::Sun { dir, angle } => {
-                seen = openings.iter().map(|o| (o.clone(), o.area_from(dir))).collect();
-                seen.iter().map(|o| o.1).sum::<f32>() * TAU * cone_gap(angle)
+                let framed = |o: &Opening| {
+                    let o = o.wider(FRAME);
+                    (o.area_from(dir), o)
+                };
+                seen = openings.iter().map(framed).collect();
+                seen.iter().map(|o| o.0).sum::<f32>() * TAU * cone_gap(angle)
             }
             LightShape::Portal { .. } => 0.0,
         };
@@ -60,11 +71,12 @@ impl Emission {
                 (c + n * r, lobe(n))
             }
             LightShape::Sun { dir, angle } => {
-                let mut a = a * self.openings.iter().map(|o| o.1).sum::<f32>();
+                let mut a = a * self.openings.iter().map(|o| o.0).sum::<f32>();
                 let last = self.openings.len() - 1;
-                let k = self.openings.iter().take(last).take_while(|o| a >= o.1 && { a -= o.1; true }).count();
-                let (o, area) = &self.openings[k];
-                (o.point((a / area).min(1.0), b), -around(dir, u * cone_gap(angle), v))
+                let k = self.openings.iter().take(last).take_while(|o| a >= o.0 && { a -= o.0; true }).count();
+                let (area, o) = &self.openings[k];
+                let to = around(dir, u * cone_gap(angle), v);
+                (o.point((a / area).min(1.0), b) + to * OUTSIDE, -to)
             }
             LightShape::Portal { .. } => (V3::ZERO, V3::Y),
         }
@@ -78,7 +90,10 @@ impl Emission {
             LightShape::Rect { u, v, .. } => lobe(u.cross(v).norm()),
             LightShape::Disc { n, .. } => lobe(n),
             LightShape::Sphere { .. } => 1.0 / self.extent,
-            LightShape::Sun { .. } => self.openings.iter().filter(|o| o.0.cross(p, d).is_some()).count() as f32 / self.extent,
+            LightShape::Sun { .. } => {
+                let crossed = |o: &Opening| o.cross(p - d * OUTSIDE, d).is_some();
+                self.openings.iter().filter(|o| crossed(&o.1)).count() as f32 / self.extent
+            }
             LightShape::Portal { .. } => 0.0,
         }
     }

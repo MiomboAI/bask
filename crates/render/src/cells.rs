@@ -51,12 +51,21 @@ impl Cell {
     }
 
     /// Never zero, and even: the lowest bit is free.
-    fn key(&self) -> u64 {
+    pub fn key(&self) -> u64 {
         let [x, y, z] = self.at.map(|v| v as u32 as u64);
         // The first half has to be mixed before the second meets it: small
         // numbers would cancel each other.
         combine64(combine64(self.owner, x << 32 | y), z << 32 | self.level as u32 as u64) << 1 | 1 << 63
     }
+}
+
+/// The axis that a normal `n` is closest to, and a well mixed number for it:
+/// what faces another way has cells of its own.
+pub fn side(n: V3) -> (V3, u64) {
+    let a = n.map(f32::abs);
+    let axis = if a.x > a.y.max(a.z) { V3::X } else if a.y > a.z { V3::Y } else { V3::Z };
+    let side = axis * n.dot(axis).signum();
+    (side, combine64(1, side.dot(v3(1.0, 2.0, 3.0)) as i64 as u64))
 }
 
 /// Places tried for a cell before its value is not kept.
@@ -87,6 +96,15 @@ impl<const N: usize> Cells<N> {
     pub fn new(count: usize) -> Self {
         let entry = || Entry { key: AtomicU64::new(0), value: from_fn(|_| AtomicU32::new(0)) };
         Cells { entries: (0..count.next_power_of_two()).map(|_| entry()).collect() }
+    }
+
+    /// The value of a cell if it has been worked out.
+    #[inline(always)]
+    pub fn peek(&self, c: Cell) -> Option<[f32; N]> {
+        let (key, mask) = (c.key(), self.entries.len() - 1);
+        let e = (0..PROBES).map(|k| &self.entries[((key >> 24) as usize + k) & mask]);
+        let e = e.take_while(|e| e.key.load(Ordering::Relaxed) != 0).find(|e| e.key.load(Ordering::Acquire) == key | 1)?;
+        Some(from_fn(|j| f32::from_bits(e.value[j].load(Ordering::Relaxed))))
     }
 
     /// The value of a cell, worked out by `make` if nobody has done so.

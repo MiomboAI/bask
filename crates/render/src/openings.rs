@@ -56,6 +56,12 @@ impl Opening {
         Opening { c, u, v, n: n.norm(), area: 4.0 * n.len(), lum, picture: None }
     }
 
+    /// The same with `by` cm more on every side, but without a picture.
+    pub fn wider(&self, by: f32) -> Opening {
+        let longer = |a: V3| a * (1.0 + by / a.len());
+        Opening::across(self.c, longer(self.u), longer(self.v), self.lum)
+    }
+
     /// An opening in scenery that `env` is a picture of. The picture sticks to
     /// the pane, so each spot of the pane looks the same from everywhere.
     pub fn onto(shape: &LightShape, env: &EnvMap, center: V3) -> Option<Opening> {
@@ -64,8 +70,7 @@ impl Opening {
         // reaches a little past its edge. It is part of the opening too.
         let to = pane.c - center;
         let texel = to.len() * TAU / env.map.w as f32 / to.norm().dot(pane.n).abs().max(0.1);
-        let wider = |a: V3| a * (1.0 + 1.5 * texel / a.len());
-        let o = Opening::across(pane.c, wider(pane.u), wider(pane.v), 0.0);
+        let o = pane.wider(1.5 * texel);
         let cell = 2.0 * o.u.len().max(o.v.len()) / CELLS;
         let [w, h] = [o.u, o.v].map(|a| (2.0 * a.len() / cell).round().max(1.0) as usize);
         let light = |x: usize, y: usize| {

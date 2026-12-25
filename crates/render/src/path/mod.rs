@@ -10,10 +10,12 @@ mod direct;
 mod record;
 mod scatter;
 mod segment;
+mod settle;
 mod shadow;
 pub(crate) mod surface;
 
 use crate::bodies::Inside;
+use crate::bounced::Asked;
 use crate::camera;
 use crate::frame::{Part, Settings, PARTS};
 use crate::lens::Lens;
@@ -26,6 +28,7 @@ use em_field::{Machine, CHUNK};
 use em_geo::{Hit, Ray};
 pub use record::{Probe, Record};
 use segment::Finds;
+pub(crate) use settle::{received, scout, Start};
 use shadow::ShadowRay;
 use std::array::from_fn;
 use surface::Faces;
@@ -201,15 +204,7 @@ mod work {
 /// Render the rectangle `[x, y, w, h]`. `range` tells how many samples a
 /// pixel already has and how many it shall have.
 pub fn render_tile(r: &Prepared, set: &Settings, [x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32)) -> Record {
-    let mut tracer = Tracer {
-        r,
-        set,
-        soften: soften(set),
-        machine: Machine::default(),
-        arrived: vec![vec![]; r.matter.materials.len()],
-        finds: Finds::default(),
-        shadows: vec![],
-    };
+    let mut tracer = Tracer::new(r, set, Errand::Picture);
     let mut out = Record::new(w, h);
     let mut spans = vec![];
     let mut room = BATCH as u32;
@@ -258,11 +253,26 @@ fn soften(set: &Settings) -> f32 {
     }
 }
 
+/// What paths are sent out for.
+#[derive(Copy, Clone, PartialEq)]
+enum Errand {
+    /// A picture.
+    Picture,
+    /// To see where in the scene those of the picture will ask `Bounced`.
+    Scout,
+    /// The light at a place where they do, but for what comes to it straight
+    /// from lamps.
+    Place,
+}
+
 struct Tracer<'a> {
     r: &'a Prepared<'a>,
     set: &'a Settings,
+    errand: Errand,
     soften: f32,
     machine: Machine,
+    /// What scouts have found.
+    asked: Vec<Asked>,
     // To be worked off in each wave.
     /// Paths at a surface, by its material.
     arrived: Vec<Vec<u32>>,
@@ -270,12 +280,32 @@ struct Tracer<'a> {
     shadows: Vec<ShadowRay>,
 }
 
-impl Tracer<'_> {
+impl<'a> Tracer<'a> {
+    fn new(r: &'a Prepared<'a>, set: &'a Settings, errand: Errand) -> Tracer<'a> {
+        Tracer {
+            r,
+            set,
+            errand,
+            soften: soften(set),
+            machine: Machine::default(),
+            asked: vec![],
+            arrived: vec![vec![]; r.matter.materials.len()],
+            finds: Finds::default(),
+            shadows: vec![],
+        }
+    }
+
     /// Trace the samples in `spans` to completion.
     fn batch(&mut self, spans: &[Span]) -> Paths {
-        let n = spans.iter().map(|s| s.count as usize).sum();
-        let mut p = Paths::new(n);
+        let mut p = Paths::new(spans.iter().map(|s| s.count as usize).sum());
         self.start(&mut p, spans);
+        self.trace(&mut p);
+        p
+    }
+
+    /// Follow paths that have set out to their ends.
+    fn trace(&mut self, p: &mut Paths) {
+        let n = p.o.len();
         let mut live: Vec<u32> = (0..n as u32).collect();
         let mut hits = vec![Hit::MISS; n];
         // Cut-outs, nested boundaries and clear bodies cost a wave but not a
@@ -290,24 +320,23 @@ impl Tracer<'_> {
                 p.work[i] += work::RAY;
             }
             for &i in &live {
-                self.segment(&mut p, i, &hits[i as usize], wave);
+                self.segment(p, i, &hits[i as usize], wave);
             }
-            self.collect(&mut p);
+            self.collect(p);
             for mat in 0..self.arrived.len() {
                 let mut arrived = std::mem::take(&mut self.arrived[mat]);
                 for idx in arrived.chunks(GROUP) {
-                    self.shade(&mut p, &hits, mat as u32, idx, wave);
+                    self.shade(p, &hits, mat as u32, idx, wave);
                 }
                 arrived.clear();
                 self.arrived[mat] = arrived;
             }
-            self.resolve_shadows(&mut p);
+            self.resolve_shadows(p);
             live.retain(|&i| std::mem::take(&mut p.goes_on[i as usize]));
             if live.is_empty() {
                 break;
             }
         }
-        p
     }
 
     /// What the camera shows along a ray. It looks through things that are off

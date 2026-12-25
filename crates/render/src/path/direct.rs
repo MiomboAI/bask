@@ -83,8 +83,9 @@ impl Tracer<'_> {
             // The lights in turn, and each time another quarter of them.
             let quarter = ((u + (look & 1) as f32) * 0.5, (v + (look >> 1) as f32) * 0.5);
             let found = lit.sample((pick + look as f32 / LOOKS as f32).fract(), quarter);
-            // `Glow` has asked for lamps already where light came from far.
-            let seen = lanes & found.pdf.gt(zero) & !(k.far & found.at_lamp());
+            // `Glow` has asked for lamps already where light came from far, and
+            // only lamps are left to ask for by those who have settled.
+            let seen = lanes & found.pdf.gt(zero) & !(k.far & found.at_lamp()) & !(k.settled & !found.at_lamp());
             if !seen.any() {
                 continue;
             }
@@ -94,7 +95,7 @@ impl Tracer<'_> {
             choice.offer(seen, found, k.beta * body * share, k.beta * e.glossy * share);
         }
         if k.wave + 1 < self.set.bounces && !self.r.spots.is_empty() {
-            self.places(k, lanes, &mut choice);
+            self.places(k, lanes & !k.settled, &mut choice);
         }
         let (kept, body, gloss) = choice.pick(chance);
         let light = lit.exact(&kept);
