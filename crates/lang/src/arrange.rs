@@ -209,7 +209,7 @@ impl Builder<'_> {
             _ => {
                 let on = |w: &str| matches!(w, "on" | "in");
                 let target = match &place.relation {
-                    Some((w, Some(t))) if on(w) => Some(names[t].solid.clone()),
+                    Some((w, Some(t))) if on(w) => Some(names[t].solid.top()),
                     // Next to something it is laid out by itself.
                     Some((w, _)) if !on(w) => None,
                     _ => support.cloned(),

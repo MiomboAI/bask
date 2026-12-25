@@ -8,6 +8,7 @@
 
 use crate::bake::Bake;
 use crate::bubbles;
+use crate::edge;
 use crate::film::Film;
 use crate::grid::{Grid, BLOCK, CELLS, NODES};
 use crate::ground::Ground;
@@ -16,7 +17,6 @@ use crate::pour::{Foot, Pour, State};
 use crate::strand::{self, Knot};
 use em_base::{par, v3, V3};
 use em_geo::Mesh;
-use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 pub struct Skin {
@@ -59,7 +59,8 @@ impl Skin {
         let mut depth = vec![DEEP * g.dx; g.len()];
         let mut shown: Vec<u32> = vec![];
         for (s, share) in [(a, 1.0 - f), (b, f)] {
-            for (i, d) in self.reach(film, s) {
+            let wet: Vec<(u32, f32)> = film.reached.iter().copied().zip(s.depth.iter().copied()).collect();
+            for (i, d) in edge::rounded(g, &wet, DEEP * g.dx) {
                 if depth[i as usize] == DEEP * g.dx {
                     shown.push(i);
                 }
@@ -77,34 +78,6 @@ impl Skin {
         let mut thread = strand::between(&a.strand, &b.strand, f);
         let heel = foot.map_or(vec![], |f| settle(&mut thread, &f));
         Moment { depth, shown, thread, heel }
-    }
-
-    /// Depth of a state on wet vertices, and as far beyond its edge as the
-    /// surface matters: there it goes on at the slope the edge holds.
-    fn reach(&self, film: &Film, s: &State) -> Vec<(u32, f32)> {
-        let g = &*self.ground;
-        let mut out: Vec<(u32, f32)> = film.reached.iter().copied().zip(s.depth.iter().copied()).collect();
-        let mut seen: HashMap<u32, f32> = HashMap::new();
-        let mut wet = vec![false; g.len()];
-        out.iter().for_each(|o| wet[o.0 as usize] = true);
-        let mut from = 0;
-        for _ in 0..4 {
-            let to = out.len();
-            for k in from..to {
-                let (i, d) = out[k];
-                for l in g.links(i as usize).iter().filter(|l| !wet[l.to as usize]) {
-                    let d = (d - l.len * film.grip(l.to)).min(0.0).max(DEEP * g.dx);
-                    let e = seen.entry(l.to).or_insert(d);
-                    *e = e.max(d);
-                }
-            }
-            let mut ring: Vec<(u32, f32)> = seen.drain().collect();
-            ring.sort_unstable_by_key(|r| r.0);
-            ring.iter().for_each(|r| wet[r.0 as usize] = true);
-            out.extend(ring);
-            from = to;
-        }
-        out
     }
 
     /// The liquid between two moments: the body with the thread's foot, and

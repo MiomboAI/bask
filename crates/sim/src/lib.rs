@@ -15,6 +15,7 @@ pub mod bubbles;
 pub mod cloth;
 pub mod coil;
 pub mod crown;
+pub mod edge;
 pub mod film;
 pub mod form;
 pub mod froth;

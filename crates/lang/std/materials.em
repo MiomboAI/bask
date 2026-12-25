@@ -622,6 +622,7 @@ mat carpet color=rgb(.25,.19,.13)
   bump = .16*(1-d^2)+.018*yarn
 mat leather color=rgb(.155,.075,.040)
   stock = .9,.3,2
+  fabric = 700,1.2
   w = p+.12*fbm(p*2.2,3)
   k = crack(w*3.6)
   fine = crack(w*9)

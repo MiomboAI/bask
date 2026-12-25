@@ -21,6 +21,7 @@ mat rug color=#8c3f33 ground=#c9b48f
   sheen = .6
 
 mat sheer
+  fabric = 45,.02
   color = rgb(.86,.85,.82)
   rough = .9
   through = .55

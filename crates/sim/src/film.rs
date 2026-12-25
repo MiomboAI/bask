@@ -163,11 +163,6 @@ impl Film {
         self.volume[r] += volume;
     }
 
-    /// Slope the liquid needs to creep onto a vertex.
-    pub fn grip(&self, vertex: u32) -> f32 {
-        self.grip[vertex as usize]
-    }
-
     /// Height at which something falling along the vertical through `(x, z)`
     /// meets liquid or ground.
     pub fn level(&self, x: f32, z: f32) -> f32 {

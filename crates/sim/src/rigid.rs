@@ -501,6 +501,22 @@ impl Rigid {
         self.contacts = contacts;
     }
 
+    /// Wake what lies on or next to an obstacle that is about to move.
+    fn rouse(&mut self) {
+        for m in &self.movers {
+            let (now, next) = (m.path.at(self.time), m.path.at(self.time + 1.0 / RATE));
+            if now == next {
+                continue;
+            }
+            let inv = now.inverse();
+            for b in self.bodies.iter_mut().filter(|b| b.asleep()) {
+                if m.skin.sample(inv.point(b.x)).0 < b.form.radius + m.skin.h {
+                    b.wake();
+                }
+            }
+        }
+    }
+
     /// Pairs close enough to meet during the coming tick.
     fn pairs(&self) -> Vec<(usize, usize)> {
         let mut order: Vec<usize> = (0..self.bodies.len()).filter(|&i| !self.bodies[i].absent()).collect();
@@ -631,6 +647,7 @@ impl Rigid {
                 }
             }
         }
+        self.rouse();
         let before = self.poses();
         for k in 0..LOOKS {
             among(k, &mut self.bodies);
@@ -744,6 +761,26 @@ mod tests {
         let ([heavy, hit], [light, _]) = (speeds(form.volume * 10.0), speeds(form.volume * 0.1));
         assert!(heavy > 28.0 && hit > heavy, "{heavy} {hit}");
         assert!(light < 5.0, "a light ball is stopped: {light}");
+    }
+
+    #[test]
+    fn what_lies_on_a_board_goes_with_it_and_falls_when_it_is_gone() {
+        let form = Arc::new(Form::new(&shapes::sphere(1.0, 32)));
+        // The board lies still for two seconds, goes sideways for one at
+        // 10 cm/s and is then pulled down.
+        let at = |k: usize| {
+            let t = k as f32 / RATE;
+            Xf::translate(v3(10.0 * (t - 2.0).clamp(0.0, 1.0), 20.0 - 900.0 * (t - 3.0).max(0.0), 0.0))
+        };
+        let board = Obstacle { shape: Arc::new(Shape::new(shapes::rounded_box(v3(20.0, 1.0, 10.0), 0.1, 2))), path: (0..240).map(at).collect() };
+        let touch = Touch { roll: 0.2, ..Touch::default() };
+        let one = Start { touch, ..start(&form, Xf::translate(v3(0.0, 22.05, 0.0))) };
+        let mut b = Bake::new(Rigid::new(&[floor(), board], vec![one], room()));
+        let p = b.at(1.9).0[0].0;
+        assert!((p - v3(0.0, 22.0, 0.0)).len() < 0.05, "{p:?}");
+        let p = b.at(2.95).0[0].0;
+        assert!(p.x > 1.0 && p.x < 10.0 && (p.y - 22.0).abs() < 0.05, "{p:?}");
+        assert!((b.at(6.0).0[0].0.y - 1.0).abs() < 0.05);
     }
 
     #[test]

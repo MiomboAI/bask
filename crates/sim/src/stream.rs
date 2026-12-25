@@ -83,10 +83,16 @@ impl Stream {
         (self.spout.rate / (PI * LEAVE)).sqrt()
     }
 
+    /// The path is rounded into a curve of steady acceleration (a cubic
+    /// B-spline): what falls keeps the speed it left with, so that any jump
+    /// in the speed of the spout would grow into a step of the thread.
     fn opening(&self, t: f32) -> V3 {
         let x = (t * crate::RATE).max(0.0);
-        let (k, last) = (x as usize, self.spout.path.len() - 1);
-        let p = self.spout.path[k.min(last)].mix(self.spout.path[(k + 1).min(last)], x.fract());
+        let (k, f, path) = (x as usize, x.fract(), &self.spout.path);
+        let at = |k: usize| path[k.saturating_sub(1).min(path.len() - 1)];
+        let g = 1.0 - f;
+        let weights = [g * g * g, 4.0 - 6.0 * f * f + 3.0 * f * f * f, 4.0 - 6.0 * g * g + 3.0 * g * g * g, f * f * f];
+        let p = (0..4).fold(V3::ZERO, |p, i| p + at(k + i) * (weights[i] / 6.0));
         // No hand is perfectly still.
         p + v3(waver(t * 1.3, 0.0), 0.0, waver(t * 1.3, 5.0)) * 0.1
     }
@@ -309,6 +315,26 @@ mod tests {
         // What passes the foot is what is poured.
         let flow = PI * wide * wide * thick;
         assert!((flow - 8.0).abs() < 1.5, "{flow}");
+    }
+
+    #[test]
+    fn a_swinging_spout_lets_go_a_smooth_curve() {
+        let x = |t: f32| 5.5 * (5.0 * t).sin();
+        let path = (0..90).map(|k| v3(x(k as f32 / crate::RATE), 15.0, 0.0)).collect();
+        let spout = Spout { path, rate: 5.0, from: 0.0, until: 2.0 };
+        let mut s = Stream::new(Liquid::kitchen(2.0), spout);
+        for _ in 0..600 {
+            s.advance(1.0 / 600.0, |_, _| 0.0);
+        }
+        // Every bit flies on with the speed it had. A hand trembles a little.
+        for b in s.beads.iter().filter(|b| b.born > 0.05) {
+            let flies = x(b.born) + 27.5 * (5.0 * b.born).cos() * (s.time - b.born);
+            assert!((b.p.x - flies).abs() < 0.2, "{} for {flies}", b.p.x);
+        }
+        // The lowest stretch is cut where it lands, the others are alike.
+        let xs: Vec<f32> = s.beads.iter().skip(1).map(|b| b.p.x).collect();
+        let bend = xs.windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs()).fold(0.0, f32::max);
+        assert!(bend < 0.003, "a step of {bend} cm");
     }
 
     #[test]
