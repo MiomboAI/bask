@@ -48,6 +48,16 @@ impl Surface {
         let spread = |r: Fx8| wide.select(r + r.inv() * 0.35, r);
         (self.rough, self.coat_rough) = (spread(self.rough), spread(self.coat_rough));
     }
+
+    /// Widen every lobe except mirrors by `blur`, a GGX width.
+    #[inline(always)]
+    pub fn widen(&mut self, blur: Fx8) {
+        let spread = |r: Fx8| {
+            let a = r.saturate().sq();
+            a.lt(Fx8::splat(MIRROR)).select(r, a.inv().mul_add(blur, a).sqrt())
+        };
+        (self.rough, self.coat_rough) = (spread(self.rough), spread(self.coat_rough));
+    }
 }
 
 /// Below this width a lobe is treated as a perfect mirror.
@@ -72,6 +82,8 @@ pub struct Sample {
     /// Throughput multiplier: value * cosine / pdf.
     pub weight: V3x8,
     pub pdf: Fx8,
+    /// GGX width of the lobe that was picked: 0 for a mirror, 1 for the body.
+    pub width: Fx8,
     /// Mirror-like: next-event estimation cannot see this path.
     pub mirror: Mx8,
     /// Continues on the far side of the surface.
@@ -537,6 +549,7 @@ impl Bsdf {
             wi,
             weight,
             pdf: e.pdf,
+            width: body.select(Fx8::one(), smooth.select(zero, ax.max(ay))),
             mirror: smooth,
             crossed,
             diffuse: body,

@@ -13,11 +13,14 @@ pub struct Settings {
     pub bounces: u32,
     /// Changes every random decision; use the frame number for animation.
     pub seed: u32,
+    /// Leave out shortcuts that only vanish with many samples per pixel, for
+    /// references averaged from many renders.
+    pub exact: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { w: 960, h: 540, spp: 16, bounces: 12, seed: 0 }
+        Settings { w: 960, h: 540, spp: 16, bounces: 12, seed: 0, exact: false }
     }
 }
 

@@ -55,7 +55,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
                 let mut sum = vec![V3::ZERO; W * H];
                 let passes = args.num("passes").unwrap_or(PASSES as f32) as u32;
                 for p in 0..passes {
-                    let set = Settings { w: W, h: H, spp: 32, seed: 1000 + p, ..Settings::default() };
+                    let set = Settings { w: W, h: H, spp: 32, seed: 1000 + p, exact: true, ..Settings::default() };
                     let b = trace(&scene, &mut shot_cache, &set).beauty();
                     sum.iter_mut().zip(b).for_each(|(s, b)| *s += b / passes as f32);
                 }

@@ -44,6 +44,8 @@ struct Paths {
     /// Radius of the ray footprint at `o` and its growth per cm.
     foot: Vec<f32>,
     spread: Vec<f32>,
+    /// GGX width by which the lobes of coming surfaces are widened.
+    blur: Vec<f32>,
     /// Clear bodies the path is inside of.
     inside: Vec<Inside>,
     /// Which kind of light the path is collecting.
@@ -73,6 +75,7 @@ impl Paths {
             pdf: vec![-1.0; n],
             foot: f(),
             spread: f(),
+            blur: f(),
             inside: vec![Inside::AIR; n],
             part: vec![Part::Air; n],
             seed: vec![0; n],
@@ -112,7 +115,7 @@ mod dim {
 
 /// Render the rectangle `[x, y, w, h]`.
 pub fn render_tile(r: &Prepared, set: &Settings, rect: [usize; 4]) -> Frame {
-    let mut tracer = Tracer { r, set, machine: Machine::default(), shadows: vec![] };
+    let mut tracer = Tracer { r, set, soften: soften(set), machine: Machine::default(), shadows: vec![] };
     let mut out = record::Record::new(rect[2], rect[3], set.spp);
     let mut done = 0;
     while done < set.spp {
@@ -123,9 +126,23 @@ pub fn render_tile(r: &Prepared, set: &Settings, rect: [usize; 4]) -> Frame {
     out.finish()
 }
 
+/// Path space regularisation (Kaplanyan and Dachsbacher 2013): the share of a
+/// lobe's width that later lobes on the path are widened by. A lamp seen in a
+/// glossy thing by a matte one is a rare bright accident; through a wider lobe
+/// it is found by asking the lamp. Shrinks with more samples, so the picture
+/// still converges to the exact one.
+fn soften(set: &Settings) -> f32 {
+    if set.exact {
+        0.0
+    } else {
+        0.4 * (set.spp as f32).powf(-0.25)
+    }
+}
+
 struct Tracer<'a> {
     r: &'a Prepared<'a>,
     set: &'a Settings,
+    soften: f32,
     machine: Machine,
     shadows: Vec<ShadowRay>,
 }

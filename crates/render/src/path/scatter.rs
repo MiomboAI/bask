@@ -103,6 +103,7 @@ impl Tracer<'_> {
         if m.drives(Slot::Haze) {
             surf.pick_lobe(q.get2(base + dim::CUT).1);
         }
+        surf.widen(Fx8::from_array(from_fn(|l| p.blur[idx[l] as usize])));
         let wo = -V3x8::from_lanes(|l| p.d[idx[l] as usize]);
         let n = V3x8::from_lanes(|l| lane(l).n);
         let eta = Fx8::from_array(from_fn(|l| lane(l).eta));
@@ -226,7 +227,7 @@ impl Tracer<'_> {
         let keep = if k.wave >= 3 { nb.max_comp().clamp(0.0, 0.95) } else { Fx8::one() };
         let alive = k.active & s.valid & rr.lt(keep) & nb.max_comp().gt(Fx8::zero());
         nb = nb / keep.max(Fx8::splat(1e-6));
-        let (nb, wi, pdf) = (nb.to_lanes(), s.wi.to_lanes(), s.pdf.to_array());
+        let (nb, wi, pdf, width) = (nb.to_lanes(), s.wi.to_lanes(), s.pdf.to_array(), s.width.to_array());
         let (pos, nn) = (k.at.to_lanes(), k.outward.to_lanes());
         let pure = k.bsdf.is_pure_mirror();
         for l in k.each(alive) {
@@ -246,6 +247,7 @@ impl Tracer<'_> {
             p.beta[i] = nb[l];
             p.pdf[i] = if bit(s.mirror) { -1.0 } else { pdf[l] };
             p.foot[i] = ln.foot;
+            p.blur[i] += (1.0 - p.blur[i]) * self.soften * width[l];
             if !bit(s.mirror) {
                 p.spread[i] = p.spread[i].max(if bit(s.diffuse) { 0.15 } else { 0.03 });
             }
