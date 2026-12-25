@@ -1,5 +1,6 @@
 //! The Emulsion language: a few words per shot in, a `Scene` per frame out.
 
+pub mod air;
 pub mod ast;
 pub mod error;
 pub mod lexer;

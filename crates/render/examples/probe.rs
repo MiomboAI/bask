@@ -64,7 +64,7 @@ fn main() {
     let eye = v3(10.0, 22.0, 60.0);
     let scene = Scene {
         items,
-        env: Env::Sky(Sky { sun: v3(-0.6, 0.35, 0.5).norm(), haze: 1.5, overcast: 0.0, ground: V3::splat(0.2) }),
+        env: Env::Sky(Sky { sun: v3(-0.6, 0.35, 0.5).norm(), haze: 1.5, ..Sky::default() }),
         camera: Camera {
             xf: [Xf::look_at(eye, v3(0.0, 4.0, 0.0), V3::Y); 2],
             focal: 50.0,

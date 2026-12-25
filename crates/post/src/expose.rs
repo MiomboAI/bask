@@ -140,8 +140,8 @@ fn balance(patches: &[Patch], look: &Look) -> V3 {
         }
         let seen = if sum.luma() > 0.0 { mired(sum) } else { DAY };
         // Beyond tungsten lamps film and eye stop following.
-        (DAY + ADAPTED * (seen - DAY)).min(265.0) - 45.0 * look.warmth
-    };
+        (DAY + ADAPTED * (seen - DAY)).min(265.0)
+    } - 45.0 * look.warmth;
     let g = V3::ONE / (color::blackbody(1e6 / neutral.max(40.0)) / color::blackbody(1e6 / DAY)).max(V3::splat(0.02));
     g / g.luma()
 }

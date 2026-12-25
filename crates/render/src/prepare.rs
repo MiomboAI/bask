@@ -1,7 +1,8 @@
 //! Per-frame set-up: resolves a `Scene` into the tables the integrator reads.
 
-use crate::env::{self, EnvMap};
+use crate::env::EnvMap;
 use crate::lights::Lights;
+use crate::sky::Dome;
 use em_base::{Aabb, V3};
 use em_geo::{Placed, World};
 use em_scene::{Env, Material, Scene, Sky};
@@ -11,14 +12,28 @@ use std::sync::Arc;
 /// Work that survives from frame to frame of a shot.
 #[derive(Default)]
 pub struct ShotCache {
-    sky: Option<(Sky, Arc<EnvMap>, V3)>,
+    sky: Option<(Sky, Arc<EnvMap>, Arc<Dome>)>,
     map: Option<(usize, Arc<EnvMap>)>,
+}
+
+/// Everything that lights a scene from outside.
+#[derive(Clone, Default)]
+pub struct Outside {
+    pub env: Option<Arc<EnvMap>>,
+    /// Direction to the sun and its illuminance.
+    pub sun: Option<(V3, V3)>,
+    /// The solved sky that `env` is a coarse picture of.
+    pub sky: Option<Arc<Dome>>,
+    /// How far the wind has carried the clouds, km.
+    pub drift: V3,
 }
 
 pub struct Prepared<'a> {
     pub scene: &'a Scene,
     pub world: World,
     pub lights: Lights,
+    /// The sky, when the scene stands under one.
+    pub sky: Option<Arc<Dome>>,
     pub materials: Vec<Arc<Material>>,
     /// First entry of each item in `slots`, and how many it has.
     item_slots: Vec<(u32, u32)>,
@@ -35,7 +50,7 @@ impl<'a> Prepared<'a> {
                 .map(|i| Placed { no_shadow: i.no_shadow, ..Placed::new(i.shape.clone(), i.xf[0], i.xf[1]) })
                 .collect(),
         );
-        let (env, sun) = cache.environment(&scene.env);
+        let outside = cache.environment(&scene.env);
         let mut materials = vec![];
         let mut seen: HashMap<*const Material, u32> = HashMap::new();
         let (mut item_slots, mut slots) = (vec![], vec![]);
@@ -49,7 +64,8 @@ impl<'a> Prepared<'a> {
             }
         }
         let bounds = world.bounds();
-        Prepared { lights: Lights::new(&scene.lights, env, sun), scene, world, materials, item_slots, slots, bounds }
+        let lights = Lights::new(&scene.lights, &outside);
+        Prepared { scene, world, lights, sky: outside.sky, materials, item_slots, slots, bounds }
     }
 
     /// Index into `materials` for a mesh slot of an item.
@@ -67,28 +83,29 @@ impl<'a> Prepared<'a> {
 }
 
 impl ShotCache {
-    fn environment(&mut self, env: &Env) -> (Option<Arc<EnvMap>>, Option<(V3, V3)>) {
+    fn environment(&mut self, env: &Env) -> Outside {
         match env {
-            Env::Uniform(c) if c.max_comp() <= 0.0 => (None, None),
-            Env::Uniform(c) => {
-                let mut m = em_base::Image::new(4, 2);
-                m.px.fill(*c);
-                (Some(Arc::new(EnvMap::new(m))), None)
-            }
+            Env::Uniform(c) if c.max_comp() <= 0.0 => Outside::default(),
+            Env::Uniform(c) => Outside { env: Some(Arc::new(EnvMap::paint(4, 2, |_| *c))), ..Outside::default() },
             Env::Sky(s) => {
-                if self.sky.as_ref().is_none_or(|(k, ..)| k != s) {
-                    let (map, sun) = env::bake_sky(s, 512, 256);
-                    self.sky = Some((s.clone(), Arc::new(EnvMap::new(map)), sun));
+                // The wind only shifts what has been painted already.
+                let still = Sky { drift: V3::ZERO, ..s.clone() };
+                if self.sky.as_ref().is_none_or(|(k, ..)| *k != still) {
+                    let dome = Dome::new(&still);
+                    let map = EnvMap::paint(512, 256, |d| dome.radiance(d, 0.012, V3::ZERO));
+                    self.sky = Some((still, Arc::new(map), Arc::new(dome)));
                 }
-                let (_, map, sun) = self.sky.as_ref().unwrap();
-                (Some(map.clone()), (sun.luma() > 0.0).then(|| (s.sun.norm(), *sun)))
+                let (_, map, dome) = self.sky.as_ref().unwrap();
+                let direct = dome.direct();
+                let sun = (direct.luma() > 0.0).then_some((s.sun, direct));
+                Outside { env: Some(map.clone()), sun, sky: Some(dome.clone()), drift: s.drift }
             }
             Env::Map(m) => {
                 let key = Arc::as_ptr(m) as usize;
                 if self.map.as_ref().is_none_or(|(k, _)| *k != key) {
                     self.map = Some((key, Arc::new(EnvMap::new((**m).clone()))));
                 }
-                (self.map.as_ref().map(|(_, e)| e.clone()), None)
+                Outside { env: self.map.as_ref().map(|(_, e)| e.clone()), ..Outside::default() }
             }
         }
     }

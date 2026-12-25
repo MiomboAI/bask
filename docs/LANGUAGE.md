@@ -28,8 +28,9 @@ into the surface of the object it is indented under, on all sides (`press .05`
 deep, `spiral` as plants grow, `where EXPR(p)`); `for i 10`, `if a>b`.
 **Materials** take settings (`oak color #a97 rough .3`) and treatments
 (`steel worn dusty .4`, `stone wet`). `clean` removes the usual traces of use.
-**Light** `sun 17:30`, `sun low back left`, `sky clear|hazy|overcast|sunset|night`,
-`haze 80m`; `light left high soft warm -1` (words for side, height, size,
+**Light** `sun 17:30`, `sun golden|sunset|dusk|low|high back left`, `moon low`,
+`sky clear|partly|cumulus|broken|cirrus|overcast hazy|night`, `haze 80m`;
+`light left high soft warm -1` (words for side, height, size,
 colour; a number is stops), `light window left`.
 **Camera** on the `shot` line, or a `camera` line in its block: lens and stop; `on X..`; `macro close medium wide far` or `fill 70%`;
 `top high eye level low` or `up 25`; `front left right side back` or

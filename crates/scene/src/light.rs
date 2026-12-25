@@ -27,16 +27,41 @@ pub struct Light {
     pub focus: f32,
 }
 
-/// Clear-to-hazy daylight.
+/// A sky by day or by night.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sky {
-    /// Unit vector towards the sun.
+    /// Unit vector towards the sun, or towards the moon if `moon` is set.
     pub sun: V3,
+    pub moon: bool,
     /// Aerosol load relative to a clear day (1 = clear, 5 = milky).
     pub haze: f32,
-    /// Fraction of the sky dome replaced by a bright uniform overcast.
+    /// Share of the light taken over by an even grey deck of cloud.
     pub overcast: f32,
+    /// Share of the sky covered by heaped fair-weather clouds and by a
+    /// broken sheet of lumpy cloud; strength of thin ice cloud far above.
+    pub cumulus: f32,
+    pub broken: f32,
+    pub cirrus: f32,
+    /// Albedo of the land around.
     pub ground: V3,
+    /// How far the wind has carried the clouds since the shot began, km.
+    pub drift: V3,
+}
+
+impl Default for Sky {
+    fn default() -> Self {
+        Sky {
+            sun: V3::Y,
+            moon: false,
+            haze: 1.0,
+            overcast: 0.0,
+            cumulus: 0.0,
+            broken: 0.0,
+            cirrus: 0.0,
+            ground: V3::splat(0.2),
+            drift: V3::ZERO,
+        }
+    }
 }
 
 /// Light arriving from outside the scene.

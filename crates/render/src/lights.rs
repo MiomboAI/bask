@@ -1,6 +1,8 @@
 //! Choosing where on which light to look, and how likely that choice was.
 
 use crate::env::{EnvMap, SUN_ANGLE};
+use crate::prepare::Outside;
+use crate::sky::Dome;
 use em_base::V3;
 use em_scene::{Light, LightShape};
 use std::f32::consts::{PI, TAU};
@@ -9,6 +11,8 @@ use std::sync::Arc;
 pub struct Lights {
     list: Vec<Light>,
     env: Option<Arc<EnvMap>>,
+    /// The sky in full detail, and how far the wind has carried its clouds.
+    sky: Option<(Arc<Dome>, V3)>,
     /// Openings exist, so the environment is only sampled through them.
     portals: bool,
 }
@@ -45,15 +49,16 @@ fn cross_rect(p: V3, d: V3, c: V3, u: V3, v: V3) -> Option<(f32, f32)> {
 }
 
 impl Lights {
-    pub fn new(lights: &[Light], env: Option<Arc<EnvMap>>, sun: Option<(V3, V3)>) -> Lights {
+    pub fn new(lights: &[Light], outside: &Outside) -> Lights {
         let mut list = lights.to_vec();
         // Index positions of scene lights must stay put; extras go last.
-        if let Some((dir, lux)) = sun {
+        if let Some((dir, lux)) = outside.sun {
             let r = lux / (PI * SUN_ANGLE.sin().powi(2));
             list.push(Light { shape: LightShape::Sun { dir, angle: SUN_ANGLE }, emit: r, focus: 0.0 });
         }
         let portals = list.iter().any(|l| matches!(l.shape, LightShape::Portal { .. }));
-        Lights { list, env, portals }
+        let sky = outside.sky.clone().map(|s| (s, outside.drift));
+        Lights { list, env: outside.env.clone(), sky, portals }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -202,12 +207,16 @@ impl Lights {
     }
 
     /// Sky and sun seen along an unobstructed ray from `p`, as
-    /// `(radiance, sampling density)` pairs. Tiny weights keep them separate.
-    pub fn escape(&self, p: V3, d: V3) -> [(V3, f32); 2] {
+    /// `(radiance, sampling density)` pairs, the sky in the detail that
+    /// `width` radians show. Tiny weights keep them separate.
+    pub fn escape(&self, p: V3, d: V3, width: f32) -> [(V3, f32); 2] {
         let total = self.total(p).max(1e-20);
         let mut sky = (V3::ZERO, 0.0);
         if let Some(e) = &self.env {
-            sky.0 = e.radiance(d);
+            sky.0 = match &self.sky {
+                Some((s, drift)) => s.radiance(d, width, *drift),
+                None => e.radiance(d),
+            };
             if self.portals {
                 for l in &self.list {
                     if let LightShape::Portal { c, u, v } = l.shape {
@@ -262,7 +271,7 @@ mod tests {
         ];
         let list: Vec<Light> =
             shapes.into_iter().map(|shape| Light { shape, emit: V3::splat(1000.0), focus: 0.0 }).collect();
-        let l = Lights::new(&list, None, None);
+        let l = Lights::new(&list, &Outside::default());
         let p = v3(5.0, 0.0, -3.0);
         let mut r = Rng::new(1);
         for _ in 0..2000 {

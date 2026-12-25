@@ -101,7 +101,7 @@ pub struct Builder<'a> {
 }
 
 /// Heads that describe the picture: collected, then handled by `film`.
-pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "haze", "light", "title"];
+pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "moon", "haze", "light", "title"];
 
 /// Material used when nothing names one.
 const PLAIN: &str = "matte";

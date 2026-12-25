@@ -11,7 +11,7 @@ use crate::parse::parse;
 use crate::survey::{self, Sight};
 use crate::view::Rig;
 use em_base::{hash, Aabb, Xf};
-use em_scene::{Cue, Item, Look, Scene};
+use em_scene::{Cue, Env, Item, Look, Scene};
 use std::collections::HashMap;
 
 /// The standard library, written in the language itself.
@@ -27,6 +27,8 @@ const STD: &[&str] = &[
 
 /// Fraction of the frame interval during which the shutter is open.
 const SHUTTER: f32 = 0.5;
+/// White balance outdoors, kelvin.
+const DAYLIGHT: f32 = 5400.0;
 
 pub struct Film {
     pub w: usize,
@@ -186,7 +188,7 @@ impl Stage<'_> {
             match c.head.as_str() {
                 "camera" => camera = Some(c),
                 "light" => lights.push((c, at)),
-                "sun" | "sky" | "haze" => air.push((c, at)),
+                "sun" | "moon" | "sky" | "haze" => air.push((c, at)),
                 "look" => {
                     if let Err(e) = b.look(&c, &mut look) {
                         b.errors.push(e);
@@ -222,6 +224,11 @@ impl Stage<'_> {
         match b.air(&air) {
             Ok((env, haze)) => (scene.env, scene.haze) = (env, haze),
             Err(e) => b.errors.push(e),
+        }
+        if matches!(scene.env, Env::Sky(_)) && look.white == 0.0 {
+            // Outdoors a photographer leaves the camera on daylight: grass
+            // stays green, skies blue and sunsets orange.
+            look.white = DAYLIGHT;
         }
         if !b.errors.is_empty() {
             let mut e = std::mem::take(&mut b.errors);

@@ -1,0 +1,121 @@
+//! A picture of the sky dome that is painted only where somebody looks, and
+//! only as finely as they look. A tile is a pure function of its place, so it
+//! does not matter which thread happens to ask for it first.
+
+use crate::env::{dir_to_uv, uv_to_dir};
+use em_base::V3;
+use std::f32::consts::TAU;
+use std::sync::OnceLock;
+
+/// Light arriving from something in the sky, and the share of the light from
+/// behind it that comes through.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Layer {
+    pub light: V3,
+    pub pass: f32,
+}
+
+impl Layer {
+    pub const CLEAR: Layer = Layer { light: V3::ZERO, pass: 1.0 };
+}
+
+/// Cells along a tile's edge; corners are shared with the next tile.
+pub const SIDE: usize = 64;
+/// Cells once around the horizon at the coarsest level. Each further level
+/// has twice as many; the finest resolves a pixel of a long lens.
+const ROUND: usize = 512;
+const LEVELS: usize = 8;
+
+/// What a painter is asked for.
+pub struct Tile {
+    /// Cells around the horizon at this level.
+    pub round: usize,
+    /// Position of the first corner, in cells from -z at the zenith.
+    pub col: usize,
+    pub row: usize,
+}
+
+impl Tile {
+    /// Angle between neighbouring corners.
+    pub fn step(&self) -> f32 {
+        TAU / self.round as f32
+    }
+    /// Directions of all `(SIDE + 1)^2` corners, row by row.
+    pub fn directions(&self) -> Vec<V3> {
+        let at = |k: usize| {
+            let (x, y) = (self.col + k % (SIDE + 1), self.row + k / (SIDE + 1));
+            uv_to_dir(x as f32 / self.round as f32, y as f32 * 2.0 / self.round as f32)
+        };
+        (0..(SIDE + 1) * (SIDE + 1)).map(at).collect()
+    }
+}
+
+pub trait Paint: Send + Sync {
+    fn paint(&self, tile: &Tile) -> Vec<Layer>;
+}
+
+/// The upper half of the dome; nothing is painted below the horizon.
+pub struct Canvas {
+    painter: Box<dyn Paint>,
+    levels: Vec<Vec<OnceLock<Vec<Layer>>>>,
+}
+
+impl Canvas {
+    pub fn new(painter: impl Paint + 'static) -> Canvas {
+        let tiles = |l: usize| {
+            let across = (ROUND << l) / SIDE;
+            (0..across * across / 4).map(|_| OnceLock::new()).collect()
+        };
+        Canvas { painter: Box::new(painter), levels: (0..LEVELS).map(tiles).collect() }
+    }
+
+    /// The layer in direction `d`, resolved to about `width` radians.
+    pub fn at(&self, d: V3, width: f32) -> Layer {
+        if d.y <= 0.0 {
+            return Layer::CLEAR;
+        }
+        let level = (TAU / ROUND as f32 / width.max(1e-6)).log2().round().clamp(0.0, LEVELS as f32 - 1.0) as usize;
+        let round = ROUND << level;
+        let (u, v) = dir_to_uv(d);
+        let (x, y) = (u * round as f32, v * 0.5 * round as f32);
+        let (cx, cy) = ((x as usize).min(round - 1), (y as usize).min(round / 4 - 1));
+        let (tx, ty) = (cx / SIDE, cy / SIDE);
+        let tile = self.levels[level][ty * (round / SIDE) + tx]
+            .get_or_init(|| self.painter.paint(&Tile { round, col: tx * SIDE, row: ty * SIDE }));
+        let (fx, fy) = (x - cx as f32, y - cy as f32);
+        let k = (cy % SIDE) * (SIDE + 1) + cx % SIDE;
+        let (a, b, c, d) = (tile[k], tile[k + 1], tile[k + SIDE + 1], tile[k + SIDE + 2]);
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        Layer {
+            light: a.light.mix(b.light, fx).mix(c.light.mix(d.light, fx), fy),
+            pass: mix(mix(a.pass, b.pass, fx), mix(c.pass, d.pass, fx), fy),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::hash::Rng;
+
+    /// Paints every corner with its own direction.
+    struct Compass;
+    impl Paint for Compass {
+        fn paint(&self, tile: &Tile) -> Vec<Layer> {
+            tile.directions().into_iter().map(|light| Layer { light, pass: 0.5 }).collect()
+        }
+    }
+
+    #[test]
+    fn tiles_meet_without_seams() {
+        let c = Canvas::new(Compass);
+        let mut r = Rng::new(3);
+        for i in 0..4000 {
+            let d = em_base::v3(r.range(-1.0, 1.0), r.range(0.02, 1.0), r.range(-1.0, 1.0)).norm();
+            let width = [0.05, 0.01, 0.002][i % 3];
+            let got = c.at(d, width);
+            assert!((got.light - d).len() < width.min(0.0123) && got.pass == 0.5, "{d:?} {got:?}");
+        }
+        assert_eq!(c.at(-V3::Y, 0.01), Layer::CLEAR);
+    }
+}

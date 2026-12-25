@@ -9,6 +9,9 @@ use em_base::hash::{combine, Rng};
 use em_base::V3;
 use em_geo::{Hit, Ray};
 
+/// Clear air is invisible over shorter distances, cm.
+const NEAR_AIR: f32 = 2_000.0;
+
 impl Tracer<'_> {
     /// Everything that happens between a ray's origin and its hit.
     pub(super) fn segment(&mut self, p: &mut Paths, id: u32, hit: &Hit, wave: u32, order: &mut Vec<(u32, u32)>, next: &mut Vec<u32>) {
@@ -56,6 +59,11 @@ impl Tracer<'_> {
                 }
                 p.beta[i] = p.beta[i] * tr;
             }
+            if let (Some(sky), true) = (&self.r.sky, hit.item != Hit::NONE && hit.t > NEAR_AIR) {
+                let (gain, pass) = sky.between(d, hit.t);
+                p.add(i, p.beta[i] * gain);
+                p.beta[i] = p.beta[i] * pass;
+            }
             for v in &self.r.scene.volumes {
                 let ray = Ray { o, d, tmin: 0.0, tmax: hit.t };
                 let (tr, emit, s) = media::volume(v, &mut self.machine, &ray, self.r.scene.time, &mut rng);
@@ -79,7 +87,7 @@ impl Tracer<'_> {
             }
         }
         if hit.item == Hit::NONE {
-            for (light, pdf) in self.r.lights.escape(o, d) {
+            for (light, pdf) in self.r.lights.escape(o, d, 2.0 * p.spread[i]) {
                 p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
             }
             if p.item[i] == NOWHERE {

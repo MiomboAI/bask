@@ -1,4 +1,4 @@
-//! Light and air: `light`, `sun`, `sky`, `haze`.
+//! Lights: the `light` statement and words for directions.
 
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::{Builder, Names};
@@ -7,22 +7,22 @@ use crate::eval::named_color;
 use crate::group::Group;
 use crate::lamps::white;
 use em_base::{v3, Xf, V3};
-use em_scene::{Env, Haze, LightShape, Sky};
+use em_scene::LightShape;
 
 /// Illuminance of a light of strength 0 on the subject, lux. Exposure is
 /// automatic, so this only matters next to practical lamps.
 const KEY_LUX: f32 = 1500.0;
 
 /// Direction words shared by lights and the sun: (word, azimuth).
-const FROM: &[(&str, f32)] = &[("front", 0.0), ("left", -68.0), ("right", 68.0), ("back", 180.0)];
+pub(crate) const FROM: &[(&str, f32)] = &[("front", 0.0), ("left", -68.0), ("right", 68.0), ("back", 180.0)];
 
 /// Azimuth from words: "back left" lies between back and left.
-struct Bearing {
-    az: Option<f32>,
+pub(crate) struct Bearing {
+    pub az: Option<f32>,
 }
 
 impl Bearing {
-    fn add(&mut self, w: &str) -> bool {
+    pub fn add(&mut self, w: &str) -> bool {
         let Some((_, a)) = FROM.iter().find(|f| f.0 == w) else { return false };
         self.az = Some(match self.az {
             None => *a,
@@ -34,7 +34,7 @@ impl Bearing {
     }
 }
 
-fn direction(az: f32, el: f32) -> V3 {
+pub(crate) fn direction(az: f32, el: f32) -> V3 {
     let (a, e) = (az.to_radians(), el.to_radians());
     v3(a.sin() * e.cos(), e.sin(), a.cos() * e.cos())
 }
@@ -138,94 +138,5 @@ impl Builder<'_> {
         }
         g.set = true;
         Ok(g)
-    }
-
-    /// `sun`, `sky` and `haze` statements, gathered into the environment.
-    pub(crate) fn air(&mut self, cmds: &[(Cmd, Span)]) -> Result<(Env, Option<Haze>)> {
-        let mut sun: Option<V3> = None;
-        let (mut haze_load, mut overcast) = (1.4, 0.0);
-        let mut ground = V3::splat(0.18);
-        let mut sky = false;
-        let mut fog = None;
-        let mut night = false;
-        for (c, _) in cmds {
-            let mut from = Bearing { az: None };
-            let (mut el, mut clock) = (None, None);
-            for a in &c.args {
-                let word = match &a.e {
-                    Expr::Name(w) => w.as_str(),
-                    e => {
-                        let v = self.env.value(e, a.span)?;
-                        match (c.head.as_str(), v.unit(), v.num()) {
-                            ("sun", Unit::Clock, Some(h)) => clock = Some(h),
-                            ("sun", _, Some(d)) => el = Some(d),
-                            ("haze", _, Some(d)) => fog = Some(d),
-                            ("sky", _, Some(d)) => haze_load = d,
-                            _ => return err(a.span, format!("{} does not take this", c.head)),
-                        }
-                        continue;
-                    }
-                };
-                if from.add(word) {
-                    continue;
-                }
-                match word {
-                    "low" => el = Some(9.0),
-                    "high" => el = Some(62.0),
-                    "clear" => haze_load = 1.2,
-                    "hazy" => haze_load = 4.0,
-                    "overcast" | "cloudy" => overcast = 1.0,
-                    "partly" => overcast = 0.45,
-                    "sunset" | "golden" => el = Some(5.0),
-                    "dusk" => el = Some(-3.0),
-                    "night" => night = true,
-                    "thin" => fog = Some(20_000.0),
-                    "thick" => fog = Some(2_500.0),
-                    _ => {
-                        let all = ["low", "high", "clear", "hazy", "overcast", "partly", "sunset", "dusk", "night", "thin", "thick"];
-                        return err(a.span, match nearest(word, all.into_iter().chain(FROM.iter().map(|f| f.0))) {
-                            Some(n) => format!("{} does not know '{word}' (did you mean {n}?)", c.head),
-                            None => format!("{} does not know '{word}'", c.head),
-                        });
-                    }
-                }
-            }
-            match c.head.as_str() {
-                "haze" => {
-                    fog = fog.or(Some(8_000.0));
-                    continue;
-                }
-                _ => sky = true,
-            }
-            if let Some(h) = clock {
-                // Day from 6 to 18:30, the sun crossing from right to left.
-                let k = (h - 6.0) / 12.5;
-                el = Some(62.0 * (std::f32::consts::PI * k).sin());
-                from.az = from.az.or(Some(95.0 - 190.0 * k));
-            }
-            if c.head == "sun" || el.is_some() {
-                sun = Some(direction(from.az.unwrap_or(-52.0), el.unwrap_or(36.0)));
-            }
-            if c.head == "sun" {
-                ground = V3::splat(0.2);
-            }
-        }
-        let env = if night {
-            Env::Uniform(v3(0.5, 0.75, 1.3) * 0.012)
-        } else if sky {
-            Env::Sky(Sky { sun: sun.unwrap_or(direction(-52.0, 40.0)), haze: haze_load, overcast, ground })
-        } else {
-            // Indoors without a set: a dim warm surround.
-            Env::Uniform(v3(1.12, 0.98, 0.82) * 22.0)
-        };
-        // `haze 80m` reads as the distance at which half the light is lost.
-        let haze = fog.map(|d| Haze {
-            scatter: V3::splat(0.693 / d),
-            absorb: V3::splat(0.02 / d),
-            g: 0.6,
-            base: 0.0,
-            half_height: if sky { 4_000.0 } else { f32::INFINITY },
-        });
-        Ok((env, haze))
     }
 }
