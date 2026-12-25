@@ -10,10 +10,11 @@ mat matte color=#b9b2a6
 // from somewhere in its own trunk: over the heart its rings are wide arches,
 // further out narrow lines. Everything follows one flow, sway, which sweeps
 // past the knots: bands, lines, fibres and pores, short dark dashes.
-// late is the dark share of a ring, vary how much boards differ. Colours are
-// those of oiled wood; open pores swallow part of the reflection.
+// grow is the width of a ring, late its dark share, vary how much boards
+// differ. Colours are those of oiled wood; open pores swallow part of the
+// reflection.
 
-mat wood color=rgb(.31,.17,.08) gloss=.40 ring=.5 late=.5 pore=.4 streak=.5 knot=.3 vary=.3 board=11 seam=.012
+mat wood color=rgb(.31,.17,.08) gloss=.40 grow=.43 ring=.5 late=.5 pore=.4 streak=.5 knot=.3 vary=.3 board=11 seam=.012
   stock = .65,3,18
   b = grain.z/board+.5
   s = floor(b)+17
@@ -24,7 +25,7 @@ mat wood color=rgb(.31,.17,.08) gloss=.40 ring=.5 late=.5 pore=.4 streak=.5 knot
   q = grain+o+(0,sway,sway)
   heart = (if(h>.5,1,-1)*(4+9*h),(hash((s,id*97,2))-.5)*36+(s-17)*board)
   r = len(grain.y-heart.x+grain.x*(h-.4)*.05+sway,grain.z-heart.y+sway)
-  f = fract(r*2.3+1.1*noise((r*.8,h*50,3)))
+  f = fract(r/grow+1.1*noise((r*.8,h*50,3)))
   dark = smooth(.97-late*1.3,.9,f)*(1-smooth(.92,1,f))
   fibre = fbm((q.x*.7,q.y*22,q.z*22),3)
   pores = pore*clamp(4*spots((q.x*1.9,q.y*9,q.z*9),2))
@@ -40,15 +41,15 @@ mat wood color=rgb(.31,.17,.08) gloss=.40 ring=.5 late=.5 pore=.4 streak=.5 knot
   bump = .0018*fibre-.004*pores-.0016*dark-.5*seam*joint
 
 // Large pores open where a ring begins, in rows that draw dark lines.
-mat oak : wood color=rgb(.37,.215,.098) ring=.15 late=.6 pore=.25 knot=.12 coarse=.65 board=17
+mat oak : wood color=rgb(.37,.215,.098) grow=.28 ring=.15 late=.6 pore=.25 knot=.12
   early = 1-smooth(0,.45,f)
-  open = clamp(5*spots((q.x*1.1,q.y*7,q.z*7)+3,2))*early
+  open = clamp(5*spots((q.x*1.7,q.y*11,q.z*11)+3,2))*early
   color = color*(1-(.30,.35,.40)*early)*(1-.6*open)
   rough = rough+.06*early+.2*open
   bump = bump-.003*early-.006*open
-mat ash : oak color=rgb(.45,.32,.185) streak=.25 coarse=1.6 board=10
+mat ash : oak color=rgb(.45,.32,.185) grow=.45 streak=.25
 mat walnut : wood color=rgb(.145,.067,.026) ring=.55 late=.25 pore=.9 streak=.9 knot=.7 vary=.6
-mat pine : wood color=rgb(.52,.30,.125) ring=.7 late=.55 pore=0 streak=.3 knot=1 coarse=1.5 board=7.3
+mat pine : wood color=rgb(.52,.30,.125) grow=.65 ring=.7 late=.55 pore=0 streak=.3 knot=1
 mat birch : wood color=rgb(.57,.40,.235) ring=.16 late=.2 pore=.15 streak=.35 knot=.1 vary=.15
 mat maple : wood color=rgb(.50,.33,.185) ring=.22 late=.2 pore=.12 streak=.35 knot=.1 vary=.15
 mat cherry : wood color=rgb(.27,.115,.048) ring=.3 late=.25 pore=.3 streak=.5
