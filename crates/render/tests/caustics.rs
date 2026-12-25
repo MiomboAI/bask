@@ -55,7 +55,7 @@ fn beams_agree_with_chance() {
     });
     let black = material(&[(Slot::Spec, 0.0), (Slot::ColorR, 0.0), (Slot::ColorG, 0.0), (Slot::ColorB, 0.0)], |_| {});
     for (name, shape, light) in [("ball", &ball, bulb), ("slab", &slab, panel)] {
-        let (beams, chance) = (floor(shape, &clear, light, 1.0, 4), floor(shape, &clear, light, 0.0, 200));
+        let (beams, chance) = (floor(shape, &clear, light, 1.0, 4), floor(shape, &clear, light, 0.0, 600));
         let sum = |v: &[f32]| v.iter().sum::<f32>();
         let past = sum(&floor(shape, &black, light, 0.0, 32));
         let (sent, found) = (sum(&beams) - past, sum(&chance) - past);
