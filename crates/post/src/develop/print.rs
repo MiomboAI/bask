@@ -7,6 +7,7 @@
 //! One curve serves all three layers, which keeps grey neutral; the colour
 //! of a stock lives in its blacks, its clear film and its tints.
 
+use crate::expose::Paper;
 use em_base::{Fx8, V3x8, V3};
 use em_scene::Look;
 
@@ -24,9 +25,15 @@ const LEAK: f32 = 0.13;
 /// Share of that leak which the inter-layer effects of the print take back.
 const RETURN: f32 = 0.10;
 
+/// How much of the colour that a harder paper adds is taken back, as a power
+/// of its grade.
+const CALM: f32 = 0.7;
+
 /// A look, resolved to the numbers the inner loop needs.
 pub struct Print {
+    /// Stops on the negative to stops on the paper: slope and offset.
     contrast: Fx8,
+    offset: Fx8,
     saturation: Fx8,
     shadows: V3x8,
     lights: V3x8,
@@ -37,11 +44,13 @@ pub struct Print {
 }
 
 impl Print {
-    pub fn new(look: &Look) -> Print {
+    pub fn new(look: &Look, paper: Paper) -> Print {
         let even = |c: V3| c / c.luma().max(1e-6);
         Print {
-            contrast: Fx8::splat(look.contrast),
-            saturation: Fx8::splat(look.saturation),
+            contrast: Fx8::splat(look.contrast * paper.grade),
+            offset: Fx8::splat(look.contrast * paper.middle * (1.0 - paper.grade)),
+            // Hard paper also drives the three layers apart.
+            saturation: Fx8::splat(look.saturation * paper.grade.powf(-CALM)),
             shadows: V3x8::splat(even(look.shadows)),
             lights: V3x8::splat(even(look.lights)),
             black: V3x8::splat(look.black),
@@ -69,7 +78,7 @@ impl Print {
     #[inline(always)]
     pub fn show(&self, stops: V3x8) -> V3x8 {
         let through = |s: Fx8| {
-            let z = ((s * self.contrast - BEND) * STEEP).exp() + 1.0;
+            let z = ((s * self.contrast + self.offset - BEND) * STEEP).exp() + 1.0;
             (z.powf(Fx8::splat(-SKEW)) * -DEPTH).exp()
         };
         let c = V3x8::new(through(stops.x), through(stops.y), through(stops.z));
@@ -93,8 +102,8 @@ fn encode(x: Fx8) -> Fx8 {
 }
 
 /// One colour through the whole response, without grain.
-pub fn tone(c: V3, look: &Look) -> V3 {
-    let p = Print::new(look);
+pub fn tone(c: V3, look: &Look, paper: Paper) -> V3 {
+    let p = Print::new(look, paper);
     p.show(p.expose(V3x8::splat(c))).lane(0)
 }
 
@@ -108,11 +117,11 @@ mod tests {
         let look = Look::default();
         let mut last = -1.0;
         for i in 0..200 {
-            let y = tone(V3::splat(1e-4 * 1.08f32.powi(i)), &look).y;
+            let y = tone(V3::splat(1e-4 * 1.08f32.powi(i)), &look, Paper::default()).y;
             assert!(y >= last && y <= 1.0, "step {i}: {last} -> {y}");
             last = y;
         }
-        let g = tone(V3::splat(0.18), &look).y;
+        let g = tone(V3::splat(0.18), &look, Paper::default()).y;
         assert!((0.44..0.49).contains(&g), "mid grey lands at code {g}");
     }
 
@@ -123,7 +132,7 @@ mod tests {
         let look = Look::default();
         for hue in [v3(1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), v3(1.0, 0.45, 0.05)] {
             let spread = |k: f32| {
-                let c = tone(hue * k, &look);
+                let c = tone(hue * k, &look, Paper::default());
                 c.max_comp() - c.x.min(c.y).min(c.z)
             };
             assert!(spread(400.0) < 0.12 && spread(400.0) < 0.3 * spread(0.7), "{hue:?}: {}", spread(400.0));

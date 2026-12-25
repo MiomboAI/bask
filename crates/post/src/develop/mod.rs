@@ -24,7 +24,7 @@ const ROWS: usize = 8;
 pub fn develop(light: &[V3], w: usize, h: usize, e: &Exposure, cam: &Camera, look: &Look, frame: u32) -> Vec<V3> {
     let mut px = optics::fringe(light, w, h, cam, e.balance * (e.scale * 2f32.powf(look.ev)));
     glare::spread(&mut px, w, h, cam, look);
-    let (grain, print) = (Grain::new(cam, look, w, frame), Print::new(look));
+    let (grain, print) = (Grain::new(cam, look, w, frame), Print::new(look, e.paper));
     let corners = optics::Corners::new(cam, look);
     let columns = Fx8::from_array(std::array::from_fn(|l| l as f32 + 0.5));
     let groups = w.div_ceil(LANES);
@@ -94,6 +94,7 @@ pub fn to_words(px: &[V3]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::expose::Paper;
     use em_base::v3;
 
     #[test]
@@ -109,7 +110,7 @@ mod tests {
     #[test]
     fn compensation_is_in_stops() {
         let print = |light: f32, ev: f32| {
-            let e = Exposure { scale: 0.7, balance: V3::ONE };
+            let e = Exposure { scale: 0.7, balance: V3::ONE, paper: Paper::default() };
             develop(&[V3::splat(light); 64], 8, 8, &e, &Camera::default(), &Look { ev, ..Look::default() }, 0)[27].y
         };
         assert!((print(0.4, -1.0) - print(0.2, 0.0)).abs() < 1e-5 && print(0.2, 1.0) > print(0.2, 0.0));
@@ -120,9 +121,9 @@ mod tests {
         let (w, h) = (64, 36);
         let look = Look { grain: 0.0, vignette: 1.0, bloom: 0.0, halation: 0.0, ..Look::default() };
         let light = vec![V3::splat(0.18); w * h];
-        let e = Exposure { scale: 1.0, balance: V3::ONE };
+        let e = Exposure { scale: 1.0, balance: V3::ONE, paper: Paper::default() };
         let corner = |focal: f32| develop(&light, w, h, &e, &Camera { focal, fstop: 8.0, ..Camera::default() }, &look, 0)[0].y;
         let (wide, long) = (corner(24.0), corner(200.0));
-        assert!(wide < long - 0.1 && (long - tone(V3::splat(0.18), &look).y).abs() < 0.01, "{wide} {long}");
+        assert!(wide < long - 0.1 && (long - tone(V3::splat(0.18), &look, Paper::default()).y).abs() < 0.01, "{wide} {long}");
     }
 }

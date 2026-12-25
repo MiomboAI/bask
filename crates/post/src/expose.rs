@@ -1,18 +1,35 @@
 //! Exposure and white balance, set once per shot the way a careful
 //! photographer does: read the light that falls on the subject, glance at
 //! how bright the picture is, make sure the highlights hold, and leave dim
-//! scenes dim and candle light golden.
+//! scenes dim and candle light golden. Then choose the paper: harder for a
+//! scene of little contrast, softer for a harsh one.
 
+use crate::develop::tone;
 use em_base::{color, V3};
 use em_render::{Frame, Part};
 use em_scene::Look;
 
 /// What the camera is set to: a scale from cd/m^2 to scene-linear values in
-/// which 0.18 is mid grey, and per-channel gains.
+/// which 0.18 is mid grey, and per-channel gains; and what it is printed on.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Exposure {
     pub scale: f32,
     pub balance: V3,
+    pub paper: Paper,
+}
+
+/// Contrast of the print. Tones move apart by the factor `grade`, except the
+/// one `middle` stops from mid grey, which stays as it is.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Paper {
+    pub grade: f32,
+    pub middle: f32,
+}
+
+impl Default for Paper {
+    fn default() -> Paper {
+        Paper { grade: 1.0, middle: 0.0 }
+    }
 }
 
 /// Pixels to a side of one reading: wide enough to average the noise out.
@@ -39,6 +56,14 @@ const BLACK: f32 = 0.004;
 const DAY: f32 = 154.0;
 const ADAPTED: f32 = 0.6;
 
+/// Spread of the tones a print aims at, as the standard deviation of its code
+/// values, of 1. Photographs have 0.15 to 0.30, half of them more than 0.22.
+const SPREAD: f32 = 0.22;
+/// Share of the way there that the paper goes (fog stays soft), and the
+/// grades there are.
+const ANSWER: f32 = 0.65;
+const GRADES: [f32; 2] = [0.85, 1.6];
+
 /// What the meter sees in one direction.
 struct Patch {
     /// Light coming from there.
@@ -55,17 +80,44 @@ struct Patch {
 /// look's corrections.
 pub fn meter(frames: &[Frame], look: &Look) -> Exposure {
     let patches: Vec<Vec<Patch>> = frames.iter().map(patches).collect();
-    let scale = match look.ev100 {
+    let balance = balance(&patches, look);
+    if let Some(ev) = look.ev100 {
         // Saturation-based speed: the scale puts 18% grey where a meter would.
-        Some(ev) => 1.0 / (1.2 * 2f32.powf(ev)),
-        None => {
-            // The middle one: a lamp may pass close by in another.
-            let mut scales: Vec<f32> = patches.iter().map(|p| automatic(p)).collect();
-            scales.sort_by(f32::total_cmp);
-            scales[scales.len() / 2]
-        }
+        return Exposure { scale: 1.0 / (1.2 * 2f32.powf(ev)), balance, paper: Paper::default() };
+    }
+    // The middle one: a lamp may pass close by in another.
+    let mut scales: Vec<f32> = patches.iter().map(|p| automatic(p)).collect();
+    scales.sort_by(f32::total_cmp);
+    let scale = scales[scales.len() / 2];
+    Exposure { scale, balance, paper: paper(&patches, balance * scale) }
+}
+
+/// The paper on which these tones, in the light that `gain` lets through,
+/// come close to the spread that photographs have.
+fn paper(patches: &[Vec<Patch>], gain: V3) -> Paper {
+    let count = patches.iter().map(Vec::len).sum::<usize>().max(1) as f32;
+    let stop = |p: &Patch| ((p.light * gain).luma().max(1e-9) / 0.18).log2().clamp(-5.0, 3.0);
+    let middle = patches.iter().flatten().map(stop).sum::<f32>() / count;
+    let spread = |grade: f32| {
+        let paper = Paper { grade, middle };
+        let deviation = |f: &Vec<Patch>| {
+            let codes: Vec<f32> = f.iter().map(|p| tone(p.light * gain, &Look::default(), paper).luma()).collect();
+            let n = codes.len().max(1) as f32;
+            let mean = codes.iter().sum::<f32>() / n;
+            (codes.iter().map(|c| (c - mean).powi(2)).sum::<f32>() / n).sqrt()
+        };
+        patches.iter().map(deviation).sum::<f32>() / patches.len() as f32
     };
-    Exposure { scale, balance: balance(&patches, look) }
+    let (mut lo, mut hi) = (0.5f32, 4.0f32);
+    for _ in 0..10 {
+        let mid = (lo * hi).sqrt();
+        if spread(mid) < SPREAD {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Paper { grade: lo.powf(ANSWER).clamp(GRADES[0], GRADES[1]), middle }
 }
 
 fn patches(f: &Frame) -> Vec<Patch> {
@@ -248,6 +300,26 @@ mod tests {
         let (blind, look) = (wall(0.3, V3::splat(1e5)), Look::default());
         let shot = meter(&[calm.clone(), blind, calm.clone()], &look);
         assert_eq!(shot.scale, meter(&[calm], &look).scale);
+    }
+
+    #[test]
+    fn flat_scenes_get_harder_paper_and_harsh_ones_softer() {
+        // Half of the wall in one tone, half in another.
+        let two = |a: f32, b: f32| {
+            let mut f = wall(a, V3::splat(1000.0));
+            (0..f.pos.len()).filter(|i| i % 64 < 32).for_each(|i| show(&mut f, i, b, V3::splat(1000.0 * b), V3::ZERO));
+            f
+        };
+        let shot = |f: &Frame, look: &Look| meter(std::slice::from_ref(f), look);
+        let (flat, harsh) = (two(0.3, 0.2), two(0.8, 0.01));
+        let (hard, soft) = (shot(&flat, &Look::default()), shot(&harsh, &Look::default()));
+        assert!(hard.paper.grade > 1.3 && soft.paper.grade < 1.0, "{hard:?} {soft:?}");
+        // The two tones move apart about where they were.
+        let print = |light: f32, paper: Paper| tone(V3::splat(light * hard.scale), &Look::default(), paper).y;
+        let [plain, on_it] = [Paper::default(), hard.paper].map(|p| [print(200.0, p), print(300.0, p)]);
+        assert!(on_it[0] < plain[0] - 0.01 && on_it[1] > plain[1] + 0.01, "{plain:?} {on_it:?}");
+        // Whoever sets the exposure by hand gets what they set.
+        assert_eq!(shot(&flat, &Look { ev100: Some(9.0), ..Look::default() }).paper, Paper::default());
     }
 
     #[test]

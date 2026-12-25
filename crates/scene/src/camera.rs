@@ -136,7 +136,7 @@ impl Default for Look {
             saturation: 0.95,
             shadows: V3::ONE,
             lights: V3::ONE,
-            black: v3(0.0060, 0.0049, 0.0041),
+            black: v3(0.0026, 0.0022, 0.0019),
             paper: v3(0.965, 0.945, 0.920),
             mono: V3::ZERO,
             grain: 0.35,
