@@ -75,7 +75,7 @@ impl Matter {
         Matter {
             veils: Veils::new(veils.map(|i| (i as u32, placed(items[i])))),
             world: World::new(
-                items.iter().map(|i| Placed { no_shadow: i.no_shadow || is_veil(i), ..placed(i) }).collect(),
+                items.iter().map(|i| placed(i).shadowless(i.no_shadow || is_veil(i))).collect(),
             ),
             materials,
             item_slots,

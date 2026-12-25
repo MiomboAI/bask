@@ -71,7 +71,7 @@ impl Sunshine {
 }
 
 fn keeps_still(i: &Placed) -> bool {
-    !i.moving && i.shape.mesh.motion.is_empty()
+    !i.moves() && i.shape.mesh.motion.is_empty()
 }
 
 /// Distance to the first thing that casts a shadow, of those that `count`.

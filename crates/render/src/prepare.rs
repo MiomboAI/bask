@@ -82,7 +82,7 @@ impl<'a> Prepared<'a> {
         let room = open.then(|| around.iter().fold(matter.world.bounds(), |b, w| b.union(&w.bounds())));
         let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, scene.camera.xf[0].o, &matter.world, &around));
         let paths = set.w * set.h * set.spp as usize;
-        let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|(dir, _)| Shafts::new(dir, &scene.camera, &matter.world, paths, set.seed));
+        let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|sun| Shafts::new(sun, &scene.camera, &matter.world, paths, set.seed));
         let view = View::new(&scene.camera, set);
         let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
         let lamps = [&scene.lights[..], &clouds.lamps].concat();

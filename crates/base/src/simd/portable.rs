@@ -286,3 +286,7 @@ impl Mx8 {
         Ix8(from_fn(|i| if self.0[i] { a.0[i] } else { b.0[i] }))
     }
 }
+
+/// Ask for the memory of `t` ahead of time; processors do so by themselves too.
+#[inline(always)]
+pub fn fetch<T>(_: &T) {}

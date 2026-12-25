@@ -7,8 +7,9 @@
 
 use crate::env::SUN_ANGLE;
 use crate::sunshine::first_blocker;
+use crate::table::cells;
 use em_base::hash::{combine, Rng};
-use em_base::{par, V3};
+use em_base::{par, Fx8, Mx8, V3x8, V3};
 use em_geo::World;
 use em_scene::Camera;
 use std::f32::consts::TAU;
@@ -32,7 +33,9 @@ pub struct Shafts {
     /// Across the rays, and towards the sun.
     a: V3,
     b: V3,
-    dir: V3,
+    pub dir: V3,
+    /// Light of the sun on what faces it.
+    pub lux: V3,
     side: usize,
     pictures: Vec<Picture>,
 }
@@ -40,7 +43,7 @@ pub struct Shafts {
 impl Shafts {
     /// For a frame made from `paths` paths; `seed` decides which part of the
     /// sun each texel looks from.
-    pub fn new(dir: V3, camera: &Camera, world: &World, paths: usize, seed: u32) -> Shafts {
+    pub fn new((dir, lux): (V3, V3), camera: &Camera, world: &World, paths: usize, seed: u32) -> Shafts {
         let (a, b) = dir.basis();
         let side = ((paths as f32 / 6.0).sqrt() as usize).clamp(48, FINEST);
         let bounds = world.bounds();
@@ -65,18 +68,28 @@ impl Shafts {
             };
             Picture { lo, cell, roof: par::map(side, row).concat() }
         };
-        Shafts { a, b, dir, side, pictures: (0..PICTURES).map(picture).collect() }
+        Shafts { a, b, dir, lux, side, pictures: (0..PICTURES).map(picture).collect() }
     }
 
-    /// Does the sun shine on `p`, a place in the air? Unknown far away.
-    pub fn lit(&self, p: V3, rng: &mut Rng) -> Option<bool> {
-        let (x, y) = (p.dot(self.a), p.dot(self.b));
-        self.pictures.iter().find_map(|q| {
-            // Texels run into one another.
-            let (i, j) = ((x - q.lo.0) / q.cell + rng.f() - 0.5, (y - q.lo.1) / q.cell + rng.f() - 0.5);
-            let inside = |k: f32| k >= 0.0 && k < self.side as f32;
-            (inside(i) && inside(j)).then(|| p.dot(self.dir) > q.roof[j as usize * self.side + i as usize])
-        })
+    /// Of which places `p` in the air is it known whether the sun shines there,
+    /// and where does it? Random numbers let texels run into one another.
+    pub fn lit(&self, p: V3x8, (u, v): (Fx8, Fx8)) -> (Mx8, Mx8) {
+        let along = |a: V3| p.dot(V3x8::splat(a));
+        let (x, y, high) = (along(self.a), along(self.b), along(self.dir));
+        let (mut known, mut lit) = (Mx8::splat(false), Mx8::splat(false));
+        for q in &self.pictures {
+            let (i, j) = ((x - q.lo.0) / q.cell + u - 0.5, (y - q.lo.1) / q.cell + v - 0.5);
+            let inside = |k: Fx8| k.ge(Fx8::zero()) & k.lt(Fx8::splat(self.side as f32));
+            let here = inside(i) & inside(j) & !known;
+            if here.any() {
+                let roof = Fx8::load_at(&q.roof, &cells(i, j, self.side, self.side));
+                (known, lit) = (known | here, lit | (here & high.gt(roof)));
+            }
+            if known.all() {
+                break;
+            }
+        }
+        (known, lit)
     }
 }
 
@@ -94,16 +107,17 @@ mod tests {
         let world = World::new((0..60).map(|i| at(v3((i % 8) as f32 * 130.0 - 500.0, 300.0, (i / 8) as f32 * 140.0 - 800.0))).collect());
         let camera = Camera { xf: [Xf::translate(v3(0.0, 100.0, 300.0)); 2], ..Camera::default() };
         let dir = v3(0.5, 0.7, -0.3).norm();
-        let m = Shafts::new(dir, &camera, &world, 4_000_000, 1);
+        let m = Shafts::new((dir, V3::ONE), &camera, &world, 4_000_000, 1);
         let mut r = Rng::new(3);
         let (mut agree, mut dark) = (0, 0);
         for _ in 0..4000 {
             let p = v3(r.range(-400.0, 400.0), r.range(0.0, 250.0), r.range(-600.0, 200.0));
             let clear = !world.blocked(Ray { o: p, d: dir, tmin: 1e-3, tmax: f32::INFINITY }, 0.5);
-            agree += (m.lit(p, &mut r) == Some(clear)) as u32;
+            let (known, lit) = m.lit(V3x8::splat(p), (Fx8::splat(r.f()), Fx8::splat(r.f())));
+            agree += (known.all() && lit.all() == clear && lit.any() == clear) as u32;
             dark += !clear as u32;
         }
         assert!(agree > 3800 && dark > 400, "{agree} agree, {dark} dark");
-        assert_eq!(m.lit(v3(9e5, 0.0, 9e5), &mut r), None);
+        assert!(!m.lit(V3x8::splat(v3(9e5, 0.0, 9e5)), (Fx8::zero(), Fx8::zero())).0.any());
     }
 }

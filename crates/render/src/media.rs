@@ -60,6 +60,52 @@ pub struct Within {
     pub across: f32,
 }
 
+/// A stretch of haze that light crosses.
+pub struct Way {
+    o: V3,
+    d: V3,
+    len: f32,
+    scatter: V3,
+    /// What the haze takes per cm, by colour and on the whole.
+    takes: V3,
+    e: f32,
+    pub g: f32,
+    /// Optical depth for unit extinction at the base height, and the logarithm
+    /// by which the haze thins out from end to end.
+    depth: f32,
+    thins: f32,
+}
+
+impl Way {
+    pub fn new(h: &Haze, o: V3, d: V3, len: f32) -> Way {
+        // Far enough that uniform haze saturates, near enough for f32.
+        let len = len.min(4e6);
+        let (depth, thins) = haze_along(h, o, d, len);
+        let takes = h.scatter + h.absorb;
+        Way { o, d, len, scatter: h.scatter, takes, e: takes.luma().max(1e-12), g: h.g, depth, thins }
+    }
+
+    /// Share of light that gets through.
+    pub fn passes(&self) -> V3 {
+        self.takes.map(|e| (-e * self.depth).exp())
+    }
+
+    /// Points on the way, one for every `u` in [0, 1), where the haze scatters
+    /// most: how far they are, and the throughput for light that it scatters
+    /// there to the start.
+    pub fn points(&self, u: Fx8) -> (Fx8, V3x8) {
+        let total = 1.0 - (-self.e * self.depth).exp();
+        let target = -(Fx8::one() - u * total).ln() * (1.0 / self.e);
+        let t = crossed(self.thins, target * (1.0 / self.depth.max(1e-20))) * self.len;
+        let kept = (V3x8::splat(V3::splat(self.e) - self.takes) * target).exp();
+        (t, kept * V3x8::splat(self.scatter * (total / self.e)))
+    }
+
+    pub fn at(&self, t: Fx8) -> V3x8 {
+        V3x8::splat(self.o) + V3x8::splat(self.d) * t
+    }
+}
+
 /// Haze along a way of length `len`: its optical depth for unit extinction at
 /// the base height, and the logarithm by which it thins out from end to end.
 fn haze_along(h: &Haze, o: V3, d: V3, len: f32) -> (f32, f32) {
@@ -76,36 +122,19 @@ fn haze_along(h: &Haze, o: V3, d: V3, len: f32) -> (f32, f32) {
 
 /// Share of a way through haze that thins out by `thins` after which a share
 /// `q` of its optical depth has been crossed.
-fn crossed(thins: f32, q: f32) -> f32 {
+fn crossed(thins: f32, q: Fx8) -> Fx8 {
     if thins == 0.0 {
         q
     } else if thins < 0.0 {
-        1.0 - crossed(-thins, 1.0 - q)
+        crossed(-thins, q.inv()).inv()
     } else {
-        (-(1.0 - q * (1.0 - (-thins).exp())).ln() / thins).min(1.0)
+        (-(Fx8::one() - q * (1.0 - (-thins).exp())).ln() * (1.0 / thins)).min(Fx8::one())
     }
 }
 
 /// Share of light that `len` of haze lets through.
 pub fn through_haze(h: &Haze, o: V3, d: V3, len: f32) -> V3 {
-    let (depth, _) = haze_along(h, o, d, len.min(4e6));
-    (h.scatter + h.absorb).map(|e| (-e * depth).exp())
-}
-
-/// A point in the haze on a way of length `len`, one for every `u` in [0, 1).
-pub fn haze(h: &Haze, o: V3, d: V3, len: f32, u: f32) -> Scatter {
-    let ext = h.scatter + h.absorb;
-    // Sky rays: far enough that uniform haze saturates, near enough for f32.
-    let len = len.min(4e6);
-    let (depth, thins) = haze_along(h, o, d, len);
-    let e = ext.luma().max(1e-12);
-    let total = 1.0 - (-e * depth).exp();
-    // Pick optical depth in proportion to what scatters, invert for distance.
-    let target = -(1.0 - u * total).ln() / e;
-    let t = crossed(thins, target / depth) * len;
-    let att = ext.map(|x| (-(x - e) * target).exp());
-    let weight = h.scatter * att * (total / e);
-    Scatter { p: o + d * t, weight, g: h.g, within: None }
+    Way::new(h, o, d, len).passes()
 }
 
 /// Safe distance to step off a surface at `p`.
@@ -139,12 +168,17 @@ mod tests {
         }
     }
 
+    /// Eight evenly spread numbers.
+    fn even() -> Fx8 {
+        Fx8::from_array(std::array::from_fn(|k| (k as f32 + 0.5) / 8.0))
+    }
+
     #[test]
     fn haze_scatters_what_it_removes() {
         let h = Haze { scatter: V3::splat(1e-3), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: 300.0 };
-        let (o, d) = (v3(0.0, 100.0, 0.0), v3(0.8, 0.6, 0.0));
-        let kept = through_haze(&h, o, d, 2000.0).x;
-        assert!((haze(&h, o, d, 2000.0, 0.4).weight.x + kept - 1.0).abs() < 1e-3);
+        let way = Way::new(&h, v3(0.0, 100.0, 0.0), v3(0.8, 0.6, 0.0), 2000.0);
+        let light = way.points(even()).1.x.to_array();
+        assert!(light.iter().all(|w| (w + way.passes().x - 1.0).abs() < 1e-3), "{light:?}");
     }
 
     #[test]
@@ -152,10 +186,10 @@ mod tests {
         let h = Haze { scatter: V3::splat(2e-3), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: 50.0 };
         for (o, d) in [(v3(0.0, 10.0, 0.0), v3(0.6, 0.8, 0.0)), (v3(0.0, 400.0, 0.0), v3(0.6, -0.8, 0.0)), (v3(0.0, 30.0, 0.0), V3::X)] {
             // Light removed up to the point looked at, against what was asked for.
-            let whole = 1.0 - through_haze(&h, o, d, 480.0).x;
-            for u in [0.1, 0.5, 0.9] {
-                let p = haze(&h, o, d, 480.0, u).p;
-                let part = 1.0 - through_haze(&h, o, d, (p - o).len()).x;
+            let way = Way::new(&h, o, d, 480.0);
+            let whole = 1.0 - way.passes().x;
+            for (u, t) in even().to_array().into_iter().zip(way.points(even()).0.to_array()) {
+                let part = 1.0 - through_haze(&h, o, d, t).x;
                 assert!((part / whole - u).abs() < 0.01, "{u}: {}", part / whole);
             }
         }

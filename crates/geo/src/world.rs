@@ -3,6 +3,7 @@
 use crate::bvh::{Bvh8, Ray};
 use crate::contact::{vertices, Vertex};
 use crate::mesh::Mesh;
+use em_base::simd::fetch;
 use em_base::{par, Aabb, Fx8, Mx8, Xf, V3, V3x8};
 use std::sync::Arc;
 
@@ -150,7 +151,7 @@ impl Shape {
     #[inline]
     pub fn hit(&self, ray: &mut Ray, s: f32) -> Option<(f32, f32, u32)> {
         let mut best = None;
-        self.bvh.walk(ray, |k, r| {
+        self.bvh.walk(ray, |k| fetch(&self.tris[k as usize]), |k, r| {
             let (m, t, u, v) = self.test(k, r, s);
             let mut bits = m.bits();
             if bits != 0 {
@@ -170,55 +171,90 @@ impl Shape {
 
     #[inline]
     pub fn blocked(&self, ray: &Ray, s: f32) -> bool {
-        self.bvh.any(ray, |k| self.test(k, ray, s).0.any())
+        self.bvh.any(ray, |k| fetch(&self.tris[k as usize]), |k| self.test(k, ray, s).0.any())
     }
+}
+
+/// How a thing moves while the shutter is open.
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum Motion {
+    Still,
+    /// It hardly turns, like a leaf in the wind: the way back from the world
+    /// is blended instead of the way there. That is as good, and what rays ask
+    /// for all the time.
+    Sways,
+    Turns,
 }
 
 /// A shape placed in the world, possibly moving during the shutter interval.
 #[derive(Clone)]
 pub struct Placed {
     pub shape: Arc<Shape>,
-    /// Object-to-world at shutter open and close.
-    pub xf: [Xf; 2],
-    pub inv: Xf,
-    pub moving: bool,
+    /// Object-to-world at shutter open and close, and world-to-object.
+    xf: [Xf; 2],
+    inv: [Xf; 2],
+    motion: Motion,
     /// Typical length of an object unit in the world.
     pub scale: f32,
     /// Shadow rays ignore this object.
     pub no_shadow: bool,
 }
 
+/// Largest change of a unit vector, in the space of the thing, that is no turn.
+const SWAY: f32 = 0.03;
+
 impl Placed {
     pub fn new(shape: Arc<Shape>, open: Xf, close: Xf) -> Placed {
-        let (inv, scale) = (open.inverse(), open.mean_scale().max(1e-9));
-        Placed { shape, xf: [open, close], inv, scale, moving: open != close, no_shadow: false }
+        let xf = [open, close];
+        let inv = xf.map(|x| x.inverse());
+        let motion = if open == close { Motion::Still } else if turn(&inv[0], &close) < SWAY { Motion::Sways } else { Motion::Turns };
+        Placed { shape, xf, inv, motion, scale: open.mean_scale().max(1e-9), no_shadow: false }
+    }
+
+    /// The same, throwing no shadow if `so`.
+    pub fn shadowless(self, so: bool) -> Placed {
+        Placed { no_shadow: so, ..self }
+    }
+
+    pub fn moves(&self) -> bool {
+        self.motion != Motion::Still
     }
 
     /// Object-to-world at shutter time `s` in [0, 1].
     #[inline(always)]
     pub fn at(&self, s: f32) -> Xf {
-        if self.moving {
-            self.xf[0].lerp(&self.xf[1], s)
-        } else {
-            self.xf[0]
+        match self.motion {
+            Motion::Still => self.xf[0],
+            Motion::Sways => self.inv_at(s).inverse(),
+            Motion::Turns => self.xf[0].lerp(&self.xf[1], s),
         }
     }
     #[inline(always)]
     pub fn inv_at(&self, s: f32) -> Xf {
-        if self.moving {
-            self.at(s).inverse()
-        } else {
-            self.inv
+        match self.motion {
+            Motion::Still => self.inv[0],
+            Motion::Sways => self.inv[0].lerp(&self.inv[1], s),
+            Motion::Turns => self.at(s).inverse(),
         }
     }
     pub fn bounds(&self) -> Aabb {
-        let b = self.shape.bounds();
-        let mut w = b.transformed(&self.xf[0]);
-        if self.moving {
-            w = w.union(&b.transformed(&self.xf[1]));
+        let ends = self.xf.map(|x| self.shape.bounds().transformed(&x));
+        let mut b = ends[0].union(&ends[1]);
+        if self.motion == Motion::Sways {
+            // On the way it strays from the straight line by the square of its
+            // turn at most.
+            let stray = turn(&self.inv[0], &self.xf[1]).powi(2) * b.size().len();
+            b = Aabb::new(b.lo - V3::splat(stray), b.hi + V3::splat(stray));
         }
-        w
+        b
     }
+}
+
+/// How far a thing turns or stretches from its place with the inverse `inv` to
+/// `to`: the largest change of a coordinate of a unit vector.
+fn turn(inv: &Xf, to: &Xf) -> f32 {
+    let [x, y, z] = [(to.x, V3::X), (to.y, V3::Y), (to.z, V3::Z)].map(|(v, own)| (inv.vector(v) - own).map(f32::abs).max_comp());
+    x.max(y).max(z)
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -265,7 +301,7 @@ impl World {
     pub fn hit(&self, ray: Ray, s: f32) -> Hit {
         let mut best = Hit::MISS;
         let mut ray = ray;
-        self.top.walk(&mut ray, |i, r| {
+        self.top.walk(&mut ray, |i| fetch(&self.items[i as usize]), |i, r| {
             let it = &self.items[i as usize];
             let mut local = to_local(r, &it.inv_at(s));
             if let Some((u, v, tri)) = it.shape.hit(&mut local, s) {
@@ -296,7 +332,7 @@ impl World {
     /// Is any of the items that count there?
     #[inline]
     pub fn meets(&self, ray: Ray, s: f32, counts: impl Fn(u32) -> bool) -> bool {
-        self.top.any(&ray, |i| {
+        self.top.any(&ray, |i| fetch(&self.items[i as usize]), |i| {
             let it = &self.items[i as usize];
             counts(i) && it.shape.blocked(&to_local(&ray, &it.inv_at(s)), s)
         })
@@ -326,6 +362,29 @@ mod tests {
             }
         }
         best
+    }
+
+    /// What sways a little and what turns fast both stay within their bounds,
+    /// arrive where they should, and are where `at` and `inv_at` both say.
+    #[test]
+    fn moving_things_are_where_they_say() {
+        let ball = Arc::new(Shape::new(shapes::sphere(1.0, 12)));
+        let here = Xf::translate(v3(40.0, 5.0, -80.0)) * Xf::rotate(v3(0.3, 1.0, 0.2).norm(), 0.8) * Xf::scale(v3(3.0, 20.0, 5.0));
+        let lean = |k: f32| Xf { y: v3(k, 1.0, 0.4 * k), ..Xf::ID };
+        for (step, kind) in [(Xf::ID, Motion::Still), (lean(0.004), Motion::Sways), (Xf::rotate(V3::Z, 0.5), Motion::Turns)] {
+            let there = here * step;
+            let i = Placed::new(ball.clone(), here, there);
+            assert_eq!(i.motion, kind);
+            assert!([(0.0, here), (1.0, there)].iter().all(|(s, x)| (i.at(*s).point(V3::ONE) - x.point(V3::ONE)).len() < 1e-3));
+            let b = i.bounds();
+            for s in [0.0, 0.3, 0.5, 0.9] {
+                for q in i.shape.mesh.p.iter().step_by(7) {
+                    let p = i.at(s).point(*q);
+                    assert!((i.inv_at(s).point(p) - *q).len() < 1e-4);
+                    assert!((p.max(b.lo).min(b.hi) - p).len() < 1e-4, "{p:?} outside {b:?}");
+                }
+            }
+        }
     }
 
     #[test]

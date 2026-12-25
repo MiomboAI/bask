@@ -5,7 +5,7 @@
 
 mod build;
 
-use em_base::simd::Stack;
+use em_base::simd::{fetch, Stack};
 use em_base::{Aabb, Fx8, V3, V3x8};
 
 /// Children of a node.
@@ -75,7 +75,8 @@ impl Bvh8 {
     /// Visit the leaves a ray crosses, nearest first. `leaf` shortens
     /// `ray.tmax` when it finds a hit, which prunes what lies behind.
     #[inline(always)]
-    pub fn walk(&self, ray: &mut Ray, mut leaf: impl FnMut(u32, &mut Ray)) {
+    pub fn walk(&self, ray: &mut Ray, soon: impl Fn(u32), mut leaf: impl FnMut(u32, &mut Ray)) {
+        let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch(&self.nodes[c as usize]) };
         let slabs = Slabs::new(ray);
         let mut stack: Stack<(u32, f32), STACK> = Stack::default();
         if !self.nodes.is_empty() {
@@ -101,10 +102,12 @@ impl Bvh8 {
                 let t = near.to_array();
                 let base = stack.len();
                 stack.push((n.child[i], t[i]));
+                soon(n.child[i]);
                 while hit != 0 {
                     let i = hit.trailing_zeros() as usize;
                     hit &= hit - 1;
                     stack.push((n.child[i], t[i]));
+                    soon(n.child[i]);
                     stack.sink(base, |a, b| a.1 > b.1);
                 }
                 cur = stack.pop().map_or(LEAF, |e| e.0);
@@ -118,7 +121,8 @@ impl Bvh8 {
     /// Does `leaf` hold for any leaf the ray crosses? Visits them in no
     /// particular order, which is cheaper than sorting.
     #[inline(always)]
-    pub fn any(&self, ray: &Ray, mut leaf: impl FnMut(u32) -> bool) -> bool {
+    pub fn any(&self, ray: &Ray, soon: impl Fn(u32), mut leaf: impl FnMut(u32) -> bool) -> bool {
+        let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch(&self.nodes[c as usize]) };
         let slabs = Slabs::new(ray);
         let mut stack: Stack<u32, STACK> = Stack::default();
         if !self.nodes.is_empty() {
@@ -134,7 +138,9 @@ impl Bvh8 {
             let n = &self.nodes[cur as usize];
             let mut hit = slabs.cross(n, ray.tmax).0;
             while hit != 0 {
-                stack.push(n.child[hit.trailing_zeros() as usize]);
+                let c = n.child[hit.trailing_zeros() as usize];
+                stack.push(c);
+                soon(c);
                 hit &= hit - 1;
             }
         }

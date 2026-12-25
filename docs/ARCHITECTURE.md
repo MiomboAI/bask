@@ -134,6 +134,16 @@ found by asking them instead of by accident. `Settings::exact` leaves both out,
 for references; `ShotCache::exact` does the same for the pictures of scenery
 behind them.
 
+Haze between two surfaces is lit at a few points of the way (`path/air`), by
+lamps and sky. The sun is looked after apart: `shafts` are pictures of the
+scene as the sun sees it, near the lens and wider, so sunbeams are read off at
+eight places on every line of sight without a ray.
+
+Under trees and in meadows most of the time goes into waiting for memory. So
+whatever a ray puts aside for later is asked for at once (`simd::fetch`). Leaves
+in the wind move, but hardly turn while the shutter is open: for them the way
+back from the world is blended instead of inverted for every ray (`Placed`).
+
 Light through glass and liquid and off mirrors is followed from the lamps
 (`caustics`), because paths from the camera find it only by accident. A regular
 lattice of beams goes from every lamp to every such body; a beam knows how its
@@ -197,7 +207,9 @@ are tuned against field recordings with `examples/texture.rs`.
 
 - One worktree per task under `../worktrees/<name>` on its own branch. The
   main checkout stays on `main` and clean. `tools/land` rebases, tests and
-  fast-forwards `main`.
+  fast-forwards `main`. To squash first, `git reset --soft $(git merge-base main
+  HEAD)`: `main` itself may have moved on, and a tree committed on top of it
+  would undo what others have landed.
 - The machine is shared. Run renders and benchmarks through `tools/slot`.
 - Compare processor seconds, not wall time, and interleave A and B.
 - Speed changes must not change the picture: `em bench` error must stay within

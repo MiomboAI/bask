@@ -1,12 +1,13 @@
 //! What happens to a path between two surfaces: absorption and scattering in
-//! the medium it is in, haze, smoke, escape to the sky, arrival at a lamp.
+//! the medium it is in, haze and smoke (see `air`), escape to the sky, arrival
+//! at a lamp.
 
+use super::air::Mote;
 use super::cone::{Beside, SURE};
-use super::shadow::ShadowRay;
 use super::{work, Chain, Paths, Tracer, LANES, NOWHERE, WORTH};
-use crate::frame::{Part, PARTS};
+use crate::frame::Part;
 use crate::matter::Sight;
-use crate::media::{self, Scatter};
+use crate::media::{self, Way};
 use em_base::hash::{combine, Rng};
 use em_base::sampler::evenly;
 use em_base::{Fx8, Ix8, V3x8, V3};
@@ -16,16 +17,6 @@ use std::array::from_fn;
 /// Clear air is invisible over shorter distances, cm, and shaded in rooms and
 /// under trees.
 const NEAR_AIR: f32 = 2_000.0;
-/// Points in the haze that are lit on the way from the lens. Shafts of light
-/// are made of them.
-const AIR: f32 = 8.0;
-/// Share of the light that haze takes on the way when that many are worth
-/// their while.
-const DENSE: f32 = 0.1;
-/// One in so many of them also looks at the sky ahead, from where haze passes
-/// on most.
-const AHEAD: u32 = 4;
-
 /// What stretches of paths have come upon, worked off in eights.
 #[derive(Default)]
 pub(super) struct Finds {
@@ -33,7 +24,7 @@ pub(super) struct Finds {
     gone: Vec<u32>,
     lamps: Vec<Glint>,
     /// Points in the air that scatter light.
-    motes: Vec<Mote>,
+    pub(super) motes: Vec<Mote>,
 }
 
 /// Light of a lamp that a path has come upon.
@@ -46,20 +37,6 @@ struct Glint {
     /// radiance one.
     light: V3,
     cloud: bool,
-}
-
-/// A point in the air that scatters light towards where a path came from.
-struct Mote {
-    path: u32,
-    at: Scatter,
-    /// Direction of the path and what it carried, into which part of the picture.
-    d: V3,
-    beta: V3,
-    part: Part,
-    /// Random numbers that pick a point on a light.
-    u: [f32; 3],
-    /// Looks ahead for each one at a light, on average, and here.
-    ahead: (f32, bool),
 }
 
 impl Tracer<'_> {
@@ -104,20 +81,9 @@ impl Tracer<'_> {
             let [place, pick, look @ ..] = evenly(combine(p.seed[i], 77 + wave), p.index[i]);
             if let Some(h) = &self.r.scene.haze {
                 let len = if hit.item == Hit::NONE { self.r.haze_ahead(h, o, d) } else { hit.t };
-                let pass = media::through_haze(h, o, d, len);
-                let points = ((1.0 - pass.luma()) / DENSE).min(1.0) * if wave == 0 { AIR } else { 1.0 };
-                let (n, share) = (points.ceil() as u32, points.min(1.0));
-                if wave < 3 && rng.f() < share {
-                    for k in 0..n {
-                        let place = (k as f32 + (pick + k as f32 * 0.618).fract()) / n as f32;
-                        let look = look.map(|u: f32| (u + k as f32 * 0.755).fract());
-                        let ahead = if n > 1 { (1.0 / AHEAD as f32, k % AHEAD == 0) } else { (1.0, true) };
-                        let at = media::haze(h, o, d, len, place);
-                        let at = Scatter { weight: at.weight / (n as f32 * share), ..at };
-                        self.finds.motes.push(Mote { ahead, ..p.mote(id, at, look) });
-                    }
-                }
-                p.beta[i] = p.beta[i] * pass;
+                let way = Way::new(h, o, d, len);
+                self.haze(p, id, &way, wave, (pick, look), &mut rng);
+                p.beta[i] = p.beta[i] * way.passes();
             }
             if let (Some(sky), true) = (&self.r.sky, hit.item != Hit::NONE && hit.t > NEAR_AIR) {
                 let (gain, pass) = sky.between(d, hit.t - NEAR_AIR);
@@ -231,62 +197,6 @@ impl Tracer<'_> {
             let light = if g.cloud { g.light } else { g.light * found[l].0 };
             p.add(g.path as usize, light * share[l]);
         }
-    }
-
-    /// Light points in the air directly.
-    fn light_air(&mut self, p: &Paths, motes: &[Mote]) {
-        let at = |l: usize| &motes[l.min(motes.len() - 1)];
-        let mut rng = Rng::new(combine(p.seed[at(0).path as usize], p.index[at(0).path as usize]));
-        let lit = self.r.lights.at(V3x8::from_lanes(|l| at(l).at.p), V3x8::zero());
-        let u = |k: usize| Fx8::from_array(from_fn(|l| at(l).u[k]));
-        let look = lit.sample(u(0), (u(1), u(2)));
-        let wide = !(look.at_lamp() | look.sun);
-        let (light, d, dist, pdf) = (lit.exact(&look).to_lanes(), look.d.to_lanes(), look.dist.to_array(), look.pdf.to_array());
-        for (l, m) in motes.iter().enumerate().filter(|(l, _)| pdf[*l] > 0.0) {
-            let sun = look.sun.has(l);
-            let passed = media::hg(m.at.g, m.d.dot(d[l]));
-            // Both ways to find the sky share its light.
-            let both = if wide.has(l) { pdf[l] + m.ahead.0 * passed } else { pdf[l] };
-            let mut ray = m.lit(p, d[l], dist[l], light[l] * (passed / both), rng.u32());
-            ray.sight.sun = sun;
-            if let (true, Some(shafts)) = (sun, &self.r.shafts) {
-                match shafts.lit(m.at.p, &mut rng) {
-                    Some(false) => continue,
-                    known => ray.sight.open = known.is_some(),
-                }
-            }
-            self.shadows.push(ray);
-        }
-        if !motes.iter().any(|m| m.ahead.1) {
-            return;
-        }
-        let d: [V3; LANES] = from_fn(|l| media::hg_sample(at(l).at.g, at(l).d, rng.f(), rng.f()));
-        let [(sky, pdf), _] = lit.escape(V3x8::from_lanes(|l| d[l]), Fx8::splat(0.02), motes.len());
-        let (sky, pdf) = (sky.to_lanes(), pdf.to_array());
-        for (l, m) in motes.iter().enumerate().filter(|(l, m)| m.ahead.1 && sky[*l] != V3::ZERO) {
-            let passed = media::hg(m.at.g, m.d.dot(d[l]));
-            let share = passed / (pdf[l] + m.ahead.0 * passed);
-            self.shadows.push(m.lit(p, d[l], f32::INFINITY, sky[l] * share, rng.u32()));
-        }
-    }
-}
-
-impl Mote {
-    /// `light` that comes from `dist` away in direction `d` and is passed on
-    /// along the path.
-    fn lit(&self, p: &Paths, d: V3, dist: f32, light: V3, seed: u32) -> ShadowRay {
-        let mut parts = [V3::ZERO; PARTS];
-        parts[self.part as usize] = self.beta * self.at.weight * light;
-        let turned = self.at.within.map(|w| (w, self.d.dot(d)));
-        let sight = Sight { turned, ..Sight::to_light(self.at.p, d, dist, false, p.s[self.path as usize], seed) };
-        ShadowRay { sight, path: self.path, light: parts }
-    }
-}
-
-impl Paths {
-    fn mote(&self, path: u32, at: Scatter, u: [f32; 3]) -> Mote {
-        let i = path as usize;
-        Mote { path, at, d: self.d[i], beta: self.beta[i], part: self.part[i], u, ahead: (0.0, false) }
     }
 }
 

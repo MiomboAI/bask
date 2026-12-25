@@ -403,3 +403,14 @@ impl Mx8 {
         }
     }
 }
+
+/// Ask for the memory of `t` ahead of time, which costs next to nothing.
+#[inline(always)]
+pub fn fetch<T>(t: &T) {
+    const LINE: usize = 64;
+    let p = (t as *const T).cast::<i8>();
+    for k in 0..size_of::<T>().div_ceil(LINE) {
+        // The address lies within `t`; what is asked for is not read.
+        unsafe { _mm_prefetch::<_MM_HINT_T0>(p.add(k * LINE)) };
+    }
+}

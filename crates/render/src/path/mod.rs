@@ -6,6 +6,7 @@
 //! eight lanes at a time (`scatter`), then traces the shadow rays that
 //! shading requested (`shadow`). `record` turns finished paths into pixels.
 
+mod air;
 mod cone;
 mod direct;
 mod record;

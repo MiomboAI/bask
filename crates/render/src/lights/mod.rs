@@ -205,6 +205,14 @@ impl Looks {
 }
 
 impl Lit<'_> {
+    /// The same but for the sun, in some lanes.
+    pub fn sunless(self, lanes: Mx8) -> Self {
+        match self.all.sun() {
+            Some(i) if lanes.any() => Lit { view: self.view.without(i, lanes), ..self },
+            _ => self,
+        }
+    }
+
     /// Colour of all light together, of luminance 1.
     pub fn tint(&self) -> V3x8 {
         self.view.tint()

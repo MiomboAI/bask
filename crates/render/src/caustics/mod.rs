@@ -74,7 +74,7 @@ impl Caustics {
         let mut casts = vec![];
         for &item in &glass {
             let it = &r.matter.world.items[item as usize];
-            let corners = it.xf.map(|x| it.shape.bounds().corners().map(|c| x.point(c))).concat();
+            let corners = [0.0, 1.0].map(|s| it.shape.bounds().corners().map(|c| it.at(s).point(c))).concat();
             let whole = it.bounds();
             let px = view.pixel(whole.center());
             for (i, l) in lights.iter().enumerate() {

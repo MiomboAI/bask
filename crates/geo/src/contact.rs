@@ -3,7 +3,7 @@
 use crate::mesh::Mesh;
 use crate::world::{Hit, Placed, World};
 use em_base::simd::{columns8, Normals8, LANES};
-use em_base::{Fx8, V3x8, Xf8, V3};
+use em_base::{Fx8, V3x8, Xf, Xf8, V3};
 use std::array::from_fn;
 
 /// Position, u, normal and v of a vertex: one row that loads in one go.
@@ -117,10 +117,8 @@ impl World {
         let ([du1, dv1], [du2, dv2]) = ([0, 1].map(|k| cb.uv[k] - ca.uv[k]), [0, 1].map(|k| cc.uv[k] - ca.uv[k]));
         let tangent = (e1 * dv2 - e2 * dv1) * Fx8::one().copysign(du1 * dv2 - du2 * dv1);
 
-        let mut xf = Xf8::load(items.map(|i| &i.xf[0]));
-        if items.iter().any(|i| i.moving) {
-            xf = Xf8::mix(&xf, &Xf8::load(items.map(|i| &i.xf[1])), s);
-        }
+        let xf: [Xf; LANES] = from_fn(|l| items[l].at(s.lane(l)));
+        let xf = Xf8::load(xf.each_ref());
         let normals = xf.normals();
         Contact {
             po,
