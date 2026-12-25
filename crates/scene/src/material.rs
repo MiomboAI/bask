@@ -126,6 +126,10 @@ impl Material {
     pub fn lets_light_by(&self) -> bool {
         (self.thin && self.drives(Slot::Clear)) || self.drives(Slot::Opacity)
     }
+    /// Does light that falls on one side show on the other?
+    pub fn lets_light_through(&self) -> bool {
+        self.thin || self.drives(Slot::Clear) || self.drives(Slot::Through)
+    }
     pub fn emits(&self) -> bool {
         self.drives(Slot::EmitR) || self.drives(Slot::EmitG) || self.drives(Slot::EmitB)
     }

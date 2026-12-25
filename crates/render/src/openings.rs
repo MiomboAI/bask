@@ -82,7 +82,13 @@ impl Opening {
         (mean > 0.0).then(|| Opening { lum: mean, picture: Some(Arc::new(Picture { table, looks })), ..o })
     }
 
-    fn point(&self, x: f32, y: f32) -> V3 {
+    /// Area as seen from direction `d`.
+    pub fn area_from(&self, d: V3) -> f32 {
+        self.area * self.n.dot(d).abs()
+    }
+
+    /// Point at `(x, y)` of the unit square.
+    pub fn point(&self, x: f32, y: f32) -> V3 {
         self.c + self.u * (2.0 * x - 1.0) + self.v * (2.0 * y - 1.0)
     }
 

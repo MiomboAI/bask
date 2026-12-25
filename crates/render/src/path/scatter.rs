@@ -6,6 +6,7 @@ use super::{dim, work, Chain, Paths, Tracer, LANES, WAVE_DIMS};
 use crate::camera;
 use crate::frame::{Part, PARTS};
 use crate::media::offset;
+use crate::spots::into_body;
 use crate::walk::{walk, Body};
 use em_base::hash::{combine, Rng};
 use em_base::sampler::Sampler8;
@@ -26,16 +27,21 @@ pub(super) struct Packet<'l> {
     lanes: &'l [Lane],
     pub idx: [u32; LANES],
     pub active: Mx8,
-    wave: u32,
+    pub wave: u32,
     pub q: Sampler8,
     /// First sampling dimension of this wave.
     pub base: u32,
     pub beta: V3x8,
+    /// Density per area with which the paths came here, as `Paths::found`.
+    pub found: Fx8,
     pub bsdf: Bsdf,
     /// Where light leaves the surface and the side it leaves on; differs from
     /// the hit after a walk through the body.
     pub at: V3x8,
     pub outward: V3x8,
+    /// What `Spots` takes the brightness of the body to be, for light from the
+    /// side the path came from and from the other.
+    flat: [V3x8; 2],
     /// Lanes whose light went through the body, and those among them whose
     /// direct light `Glow` knows because they went far.
     sub: Mx8,
@@ -55,8 +61,12 @@ impl Packet<'_> {
     }
     /// The side from which light counts; zero where it may come from both.
     pub fn side(&self) -> V3x8 {
-        let both = self.m.thin || self.m.drives(Slot::Clear) || self.m.drives(Slot::Through);
-        V3x8::select(self.sub | Mx8::splat(!both), self.outward, V3x8::zero())
+        V3x8::select(self.sub | Mx8::splat(!self.m.lets_light_through()), self.outward, V3x8::zero())
+    }
+    /// What `Spots` takes the body to send on of light that comes in at cosine
+    /// `side` from `outward`.
+    pub fn assumed(&self, side: Fx8) -> V3x8 {
+        V3x8::select(side.gt(Fx8::zero()), self.flat[0], self.flat[1]) * (side.abs() * FRAC_1_PI)
     }
     /// Random numbers by lane for interpolating what is stored in `Cells`.
     fn between_cells(&self) -> impl Fn(usize) -> [f32; 3] {
@@ -121,6 +131,10 @@ impl Tracer<'_> {
         let eta = Fx8::from_array(from_fn(|l| lane(l).eta));
         let bsdf = Bsdf::new(&surf, n, V3x8::from_lanes(|l| lane(l).t), wo, eta);
         let shown = (active & !bsdf.is_see_through()).bits();
+        let (at, outward) = (V3x8::from_lanes(|l| lane(l).pw), V3x8::from_lanes(|l| lane(l).ng));
+        let (pdf, way) = (Fx8::load_at(&p.pdf, &idx), at - V3x8::load_at(&p.from, &idx));
+        let r2 = way.len2().max(Fx8::splat(1e-8));
+        let met = pdf * way.dot(outward).abs() / (r2 * r2.sqrt());
         let mut k = Packet {
             m,
             lanes,
@@ -130,9 +144,11 @@ impl Tracer<'_> {
             q,
             base,
             beta,
+            found: pdf.lt(Fx8::zero()).select(Fx8::splat(f32::INFINITY), met),
             bsdf,
-            at: V3x8::from_lanes(|l| lane(l).pw),
-            outward: V3x8::from_lanes(|l| lane(l).ng),
+            at,
+            outward,
+            flat: [surf.through.inv(), surf.through].map(|side| surf.color * (into_body(&surf) * side)),
             sub: Mx8::splat(false),
             far: Mx8::splat(false),
             first: from_fn(|l| shown >> l & 1 == 1 && p.part[idx[l] as usize] == Part::Air),
@@ -190,6 +206,9 @@ impl Tracer<'_> {
             let moved = k.beta * k.bsdf.pass() * V3x8::from_lanes(|l| gain[l]) * (share / prob.max(Fx8::splat(1e-6)));
             k.beta = V3x8::select(k.sub, moved, straight);
             k.far = Mx8::from_bits(far);
+            let pass = k.bsdf.pass().max(V3x8::splat(V3::splat(1e-3)));
+            let out = V3x8::gray(into_body(surf)) / pass;
+            k.flat = [V3x8::select(k.sub, out, k.flat[0]), V3x8::select(k.sub, V3x8::zero(), k.flat[1])];
             k.at = V3x8::select(k.sub, V3x8::from_lanes(|l| exit_p[l]), k.at);
             let out_n = V3x8::select(k.sub, V3x8::from_lanes(|l| exit_n[l]), n);
             k.outward = V3x8::select(k.sub, out_n, k.outward);
@@ -197,7 +216,9 @@ impl Tracer<'_> {
         } else {
             k.beta = straight;
         }
-        k.bsdf.dim_body(k.sub.select(Fx8::one(), share.inv()));
+        let straight = k.sub.select(Fx8::one(), share.inv());
+        k.bsdf.dim_body(straight);
+        k.flat = k.flat.map(|f| f * straight);
     }
 
     /// Light that has crossed the body from far away.
@@ -256,6 +277,7 @@ impl Tracer<'_> {
         nb = nb / keep.max(Fx8::splat(1e-6));
         let (nb, wi, pdf, width) = (nb.to_lanes(), s.wi.to_lanes(), s.pdf.to_array(), s.width.to_array());
         let (pos, nn, side) = (k.at.to_lanes(), k.outward.to_lanes(), k.side().to_lanes());
+        let met = k.found.to_array();
         let pure = k.bsdf.is_pure_mirror();
         for l in k.each(alive) {
             let i = k.idx[l] as usize;
@@ -286,6 +308,7 @@ impl Tracer<'_> {
             p.beta[i] = nb[l];
             p.pdf[i] = if bit(s.mirror) { -1.0 } else { pdf[l] };
             p.side[i] = side[l];
+            p.found[i] = if bit(s.diffuse) { met[l] / wi[l].dot(nn[l]).abs().max(1e-6) } else { f32::INFINITY };
             p.chain[i] = match (bit(pure), p.chain[i]) {
                 (true, Chain::Seen) => Chain::Seen,
                 (true, _) => Chain::Past(ln.item),

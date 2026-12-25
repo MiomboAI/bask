@@ -7,7 +7,7 @@ use crate::frame::{Part, PARTS};
 use crate::matter::Sight;
 use crate::media::{self, offset, Scatter};
 use em_base::hash::{combine, Rng};
-use em_base::{Fx8, V3x8, V3};
+use em_base::{Fx8, Ix8, V3x8, V3};
 use em_geo::{Hit, Ray};
 use std::array::from_fn;
 
@@ -158,21 +158,19 @@ impl Tracer<'_> {
     /// Light from outside that paths leave towards.
     fn escape(&mut self, p: &mut Paths, gone: &[u32]) {
         let idx: [u32; LANES] = from_fn(|l| gone[l.min(gone.len() - 1)]);
-        let d = V3x8::load_at(&p.d, &idx);
-        let lit = self.r.lights.at(V3x8::load_at(&p.from, &idx), V3x8::load_at(&p.side, &idx));
+        let (from, d) = (V3x8::load_at(&p.from, &idx), V3x8::load_at(&p.d, &idx));
+        let lit = self.r.lights.at(from, V3x8::load_at(&p.side, &idx));
         let [sky, sun] = lit.escape(d, Fx8::load_at(&p.spread, &idx) * 2.0, gone.len());
         let (beta, pdf) = (V3x8::load_at(&p.beta, &idx), Fx8::load_at(&p.pdf, &idx));
         let counts = |(light, chance): (V3x8, Fx8)| (beta * light * mis(pdf, chance)).to_lanes();
         for (&i, light) in gone.iter().zip(counts(sky)) {
             p.add(i as usize, light);
         }
-        if !sun.0.max_comp().gt(Fx8::zero()).any() {
-            return;
-        }
+        let Some(lamp) = self.r.lights.sun().filter(|_| sun.0.max_comp().gt(Fx8::zero()).any()) else { return };
+        let left = self.r.spots.left(Ix8::splat(lamp as i32), from, d, sun.1, Fx8::load_at(&p.found, &idx));
         let mut shining = vec![];
-        for (&i, light) in gone.iter().zip(counts(sun)) {
-            let known = self.r.lights.sun().is_some_and(|s| self.is_known(p.chain[i as usize], s));
-            if light != V3::ZERO && !known {
+        for (&i, light) in gone.iter().zip(counts((sun.0 * left, sun.1))) {
+            if light != V3::ZERO && !self.is_known(p.chain[i as usize], lamp) {
                 let i = i as usize;
                 let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
                 shining.push((i, light, Sight::new(ray, p.s[i])));
@@ -186,13 +184,17 @@ impl Tracer<'_> {
 
     /// Light of lamps that paths end on.
     fn arrive(&mut self, p: &mut Paths, lamps: &[(u32, u32, f32)]) {
-        let idx: [u32; LANES] = from_fn(|l| lamps[l.min(lamps.len() - 1)].0);
-        let lit = self.r.lights.at(V3x8::load_at(&p.from, &idx), V3x8::load_at(&p.side, &idx));
+        let at = |l: usize| lamps[l.min(lamps.len() - 1)];
+        let idx: [u32; LANES] = from_fn(|l| at(l).0);
+        let from = V3x8::load_at(&p.from, &idx);
+        let lit = self.r.lights.at(from, V3x8::load_at(&p.side, &idx));
         let mut found = [(V3::ZERO, 0.0); LANES];
         for (l, &(i, lamp, t)) in lamps.iter().enumerate() {
             found[l] = lit.hit(l, lamp, p.d[i as usize], t);
         }
-        let share = mis(Fx8::load_at(&p.pdf, &idx), Fx8::from_array(found.map(|f| f.1))).to_array();
+        let (which, pdf) = (Ix8::from_array(from_fn(|l| at(l).1 as i32)), Fx8::from_array(found.map(|f| f.1)));
+        let left = self.r.spots.left(which, from, V3x8::load_at(&p.d, &idx), pdf, Fx8::load_at(&p.found, &idx));
+        let share = (mis(Fx8::load_at(&p.pdf, &idx), pdf) * left).to_array();
         for (l, &(i, ..)) in lamps.iter().enumerate() {
             let i = i as usize;
             p.add(i, p.beta[i] * found[l].0 * share[l]);

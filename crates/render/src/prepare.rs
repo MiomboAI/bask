@@ -8,9 +8,12 @@ use crate::glow::Glow;
 use crate::lights::Lights;
 use crate::matter::{Matter, Sight};
 use crate::media;
+use crate::openness::openness;
 use crate::scenery::{self, Scenery};
 use crate::sky::Dome;
+use crate::spots::Spots;
 use crate::sunshine::Sunshine;
+use crate::view::View;
 use em_base::hash::Rng;
 use em_base::{Aabb, V3};
 use em_field::Machine;
@@ -60,6 +63,7 @@ pub struct Prepared<'a> {
     scenery: Option<Arc<Scenery>>,
     pub caustics: Caustics,
     pub glow: Glow,
+    pub spots: Spots,
 }
 
 impl<'a> Prepared<'a> {
@@ -71,13 +75,15 @@ impl<'a> Prepared<'a> {
         let open = outside.sky.is_some() || outside.scenery.is_some();
         let room = open.then(|| around.iter().fold(bounds, |b, w| b.union(&w.bounds())));
         let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, scene.camera.xf[0].o, &matter.world, &around));
-        let lights = Lights::new(&scene.lights, &outside, sunshine);
+        let view = View::new(&scene.camera, set);
+        let lights = Lights::new(&scene.lights, &outside, sunshine, |env, openings| openness(&matter, env, openings, &view));
         let Outside { sky, scenery, .. } = outside;
         let bokeh = Bokeh::new(scene);
-        let (caustics, glow) = (Caustics::default(), Glow::default());
-        let mut r = Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, caustics, glow };
+        let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
+        let mut r = Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, caustics, glow, spots };
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
+        r.spots = Spots::new(&r, &view, set);
         r
     }
 

@@ -125,6 +125,10 @@ impl V3x8 {
         V3x8 { x: self.x.max(o.x), y: self.y.max(o.y), z: self.z.max(o.z) }
     }
     #[inline(always)]
+    pub fn abs(self) -> Self {
+        Self::new(self.x.abs(), self.y.abs(), self.z.abs())
+    }
+    #[inline(always)]
     pub fn max_comp(self) -> Fx8 {
         self.x.max(self.y).max(self.z)
     }

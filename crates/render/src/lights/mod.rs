@@ -8,7 +8,7 @@ use crate::openings::{Glimpse, Opening};
 use crate::prepare::Outside;
 use crate::sky::Dome;
 use crate::sunshine::Sunshine;
-use em_base::{Fx8, Mx8, V3x8, LANES, V3};
+use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
 use em_scene::{Light, LightShape};
 use lamp::Target;
 use std::array::from_fn;
@@ -17,6 +17,7 @@ use std::sync::Arc;
 use tree::{Tree, View};
 
 pub(crate) use lamp::beam;
+pub(crate) use tree::narrowness;
 pub use tree::Glow;
 
 pub struct Lights {
@@ -39,7 +40,7 @@ pub struct Lights {
     tint: V3,
 }
 
-/// Eight looks at lights.
+/// Eight looks at lights, or at places that `Spots` takes for some.
 #[derive(Clone, Copy)]
 pub struct Looks {
     pub d: V3x8,
@@ -51,8 +52,8 @@ pub struct Looks {
     /// Solid-angle density including the choice of light; zero where nothing
     /// shines this way.
     pub pdf: Fx8,
-    /// Looks at one of `Lights::list`, not at light from outside.
-    pub lamp: Mx8,
+    /// Which ones of `Lights::list`; negative for everything else.
+    pub lamp: Ix8,
     /// Looks at the sun: scenery that is otherwise only a picture can block it.
     pub sun: Mx8,
     guess: Mx8,
@@ -66,14 +67,15 @@ pub struct Lit<'a> {
 }
 
 impl Lights {
-    pub fn new(lights: &[Light], outside: &Outside, sunshine: Option<Sunshine>) -> Lights {
+    /// `sees` tells which share of the light of an environment is in sight
+    /// apart from what comes through openings.
+    pub fn new(lights: &[Light], outside: &Outside, sunshine: Option<Sunshine>, sees: impl Fn(&EnvMap, &[Opening]) -> f32) -> Lights {
         let env = outside.env.clone();
         let mean = env.as_ref().map_or(V3::ZERO, |e| e.mean);
-        // An opening in the scene itself is the only way in for the light
-        // outside; how bright it is from here is not known.
+        // How bright it is behind an opening in the scene itself is not known.
         let mut openings: Vec<Opening> = lights.iter().filter_map(|l| Opening::new(&l.shape, mean.luma())).collect();
-        let wide = if openings.is_empty() { mean.luma() * PI } else { 0.0 };
         openings.extend(outside.scenery.iter().flat_map(|s| s.openings.iter().cloned()));
+        let wide = env.as_ref().map_or(0.0, |e| mean.luma() * PI * sees(e, &openings));
         // Index positions of scene lights must stay put; extras go last.
         let mut list = lights.to_vec();
         let sun = outside.sun.map(|(dir, lux)| {
@@ -108,6 +110,11 @@ impl Lights {
     /// Place of the sun in `list`.
     pub fn sun(&self) -> Option<u32> {
         self.sun.as_ref().map(|s| s.0)
+    }
+
+    /// Where most of the light from outside comes in.
+    pub fn openings(&self) -> &[Opening] {
+        &self.openings
     }
 
     pub fn is_empty(&self) -> bool {
@@ -157,7 +164,19 @@ impl Looks {
     /// None at all.
     pub fn none() -> Looks {
         let (zero, no) = (Fx8::zero(), Mx8::splat(false));
-        Looks { d: V3x8::zero(), dist: zero, radiance: V3x8::zero(), pdf: zero, lamp: no, sun: no, guess: no }
+        Looks { d: V3x8::zero(), dist: zero, radiance: V3x8::zero(), pdf: zero, lamp: Ix8::splat(-1), sun: no, guess: no }
+    }
+
+    /// At points that are no lights but shine too, so that `light` arrives if
+    /// nothing is in the way.
+    pub fn at_places(d: V3x8, dist: Fx8, light: V3x8) -> Looks {
+        let pdf = light.max_comp().gt(Fx8::zero()).select(Fx8::one(), Fx8::zero());
+        Looks { d, dist, radiance: light, pdf, ..Looks::none() }
+    }
+
+    /// Those that go to one of `Lights::list`.
+    pub fn at_lamp(&self) -> Mx8 {
+        self.lamp.gt(Ix8::splat(-1))
     }
 
     /// At light from outside the scene, which comes along `d`.
@@ -173,7 +192,7 @@ impl Looks {
             dist: m.select(a.dist, b.dist),
             radiance: V3x8::select(m, a.radiance, b.radiance),
             pdf: m.select(a.pdf, b.pdf),
-            lamp: either(a.lamp, b.lamp),
+            lamp: m.select_int(a.lamp, b.lamp),
             sun: either(a.sun, b.sun),
             guess: either(a.guess, b.guess),
         }
@@ -212,7 +231,7 @@ impl Lit<'_> {
     fn at_lamps(&self, found: &[u32; LANES], at: (Fx8, Fx8)) -> Looks {
         let targets = found.map(|i| self.all.targets.get(i as usize).unwrap_or(&self.all.targets[0]));
         let a = lamp::aim(targets, self.p, at);
-        Looks { d: a.d, dist: a.dist, radiance: a.radiance, pdf: a.pdf, lamp: Mx8::splat(true), ..Looks::none() }
+        Looks { d: a.d, dist: a.dist, radiance: a.radiance, pdf: a.pdf, lamp: Ix8::from_array(found.map(|i| i as i32)), ..Looks::none() }
     }
 
     /// Looks at the wide sky, or at what surrounds the scene. What comes in
@@ -327,7 +346,7 @@ mod tests {
         let list: Vec<Light> =
             shapes.into_iter().map(|shape| Light::new(shape, V3::splat(1000.0))).collect();
         let sky = Arc::new(EnvMap::paint(64, 32, |d| V3::splat(300.0 + 900.0 * d.y.max(0.0))));
-        let l = Lights::new(&list, &Outside { env: Some(sky), sun: Some((v3(0.0, 0.6, 0.8), V3::splat(2000.0))), ..Outside::default() }, None);
+        let l = Lights::new(&list, &Outside { env: Some(sky), sun: Some((v3(0.0, 0.6, 0.8), V3::splat(2000.0))), ..Outside::default() }, None, |_, _| 1.0);
         let mut r = Rng::new(1);
         let mut kinds = [0; 3];
         for n in [V3::ZERO, V3::Y] {
@@ -343,7 +362,7 @@ mod tests {
                     let is = |m: Mx8| m.bits() >> k & 1 == 1;
                     let (kind, ok) = if is(s.sun) {
                         (0, near(sun.1.lane(k)))
-                    } else if !is(s.lamp) {
+                    } else if !is(s.at_lamp()) {
                         (1, near(sky.1.lane(k)) && (sky.0 - s.radiance).lane(k).len() < 0.05 * sky.0.lane(k).len())
                     } else {
                         (2, (0..3).any(|i| near(lit.hit(k, i, d, dist).1)))

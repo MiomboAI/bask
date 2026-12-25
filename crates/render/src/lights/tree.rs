@@ -82,7 +82,7 @@ pub struct View<'a> {
 
 /// The power to which a beam falls off with the cosine from its axis.
 pub fn narrowness(focus: f32) -> f32 {
-    focus * focus * 120.0
+    focus.max(0.0).powi(2) * 120.0
 }
 
 impl Tree {

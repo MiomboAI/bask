@@ -76,6 +76,10 @@ struct Paths {
     /// Density with which `d` was sampled; negative after a mirror, where
     /// light sampling had no chance and emission counts in full.
     pdf: Vec<f32>,
+    /// Density per area with which the path met the surface at `from`, over
+    /// the cosine at which it left. Infinite where `Spots` could not have led
+    /// there: behind a mirror, or if the lobe taken was not the matte one.
+    found: Vec<f32>,
     /// Radius of the ray footprint at `o` and its growth per cm.
     foot: Vec<f32>,
     spread: Vec<f32>,
@@ -118,6 +122,7 @@ impl Paths {
             side: v(),
             s: f(),
             pdf: vec![-1.0; n],
+            found: vec![f32::INFINITY; n],
             foot: f(),
             spread: f(),
             blur: f(),
@@ -162,7 +167,7 @@ impl Paths {
 const PASSING: u32 = 52;
 
 /// Dimension pairs used per wave, after those of the camera.
-const WAVE_DIMS: u32 = 8;
+const WAVE_DIMS: u32 = 9;
 mod dim {
     pub const LOBE: u32 = 0;
     pub const DIR: u32 = 1;
@@ -171,6 +176,7 @@ mod dim {
     pub const ROULETTE: u32 = 4;
     pub const CUT: u32 = 5;
     pub const BEAM: u32 = 6;
+    pub const SPOT: u32 = 8;
 }
 
 /// What the stages of a path cost, in closest-hit rays.

@@ -152,7 +152,11 @@ pub fn met(l: &Light, p: V3, d: V3, t: f32) -> (V3, f32) {
             let gap = cone_gap(Fx8::splat(r * r / (c - p).len2().max(r * r))).lane(0);
             return (l.emit, 1.0 / (TAU * gap));
         }
-        LightShape::Sun { .. } | LightShape::Portal { .. } => return (V3::ZERO, 0.0),
+        LightShape::Sun { .. } => {
+            let (light, pdf) = sunny(l, V3x8::splat(d));
+            return (light.lane(0), pdf.lane(0));
+        }
+        LightShape::Portal { .. } => return (V3::ZERO, 0.0),
     };
     if cos <= 1e-4 {
         return (V3::ZERO, 0.0);
