@@ -45,9 +45,10 @@ fn a_meadow_repeats_a_few_beds_and_never_pops() {
 fn nothing_grows_through_things() {
     let src = format!("def stalk h=12\n  cyl .2 h\nland\nsow stalk every 5 to 6m sway 0\nbox 60,20,60\n{VIEW}");
     let s = &scenes(&src, &[0.0])[0];
-    let stalks: Vec<_> = s.items.iter().filter(|i| i.shape.mesh.bounds().size().x < 1.0).collect();
-    assert!(stalks.len() > 50, "{}", stalks.len());
-    assert!(stalks.iter().all(|i| i.xf[0].o.x.abs() > 29.0 || i.xf[0].o.z.abs() > 29.0));
+    let stalks = s.items.iter().filter(|i| i.shape.mesh.bounds().size().y < 15.0 && i.shape.mesh.bounds().size().x < 1e3);
+    let away: Vec<f32> = stalks.flat_map(|i| i.shape.mesh.p.iter().map(|p| i.xf[0].point(*p))).map(|p| p.x.abs().max(p.z.abs())).collect();
+    let near = away.iter().fold(f32::INFINITY, |a, &b| a.min(b));
+    assert!(near > 29.0 && near < 34.0, "{near}");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! The register machine that runs compiled fields.
 
 use crate::graph::{Bin, Input, Pattern, Tex, Un};
-use crate::noise;
+use crate::{erosion, noise};
 use em_base::{Fx8, Mx8, V3x8};
 use std::cell::Cell;
 
@@ -226,6 +226,8 @@ fn tex(t: Tex, outs: usize, i: &Inst, r: &[Reg], n: usize) {
                     (Pattern::Spots, true) => noise::spots::<true>(p, w, o, k),
                     (Pattern::Scratch, false) => noise::scratch::<false>(p, w, o, k),
                     (Pattern::Scratch, true) => noise::scratch::<true>(p, w, o, k),
+                    (Pattern::Eroded, false) => erosion::eroded::<false>(p, w, o, k),
+                    (Pattern::Eroded, true) => erosion::eroded::<true>(p, w, o, k),
                 };
                 put(0, v.v);
                 put(1, v.lost);

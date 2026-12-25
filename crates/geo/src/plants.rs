@@ -26,7 +26,7 @@ pub struct Clump {
 }
 
 /// Texture coordinates of a part with random number `r` in [0, 1).
-fn mark(r: f32, across: f32, along: f32) -> [f32; 2] {
+pub(crate) fn mark(r: f32, across: f32, along: f32) -> [f32; 2] {
     [(r * 256.0).floor() + 0.02 + 0.96 * across, along]
 }
 
@@ -171,6 +171,200 @@ impl Leaf {
         }
         m.smooth(1.2);
         m
+    }
+}
+
+/// Leaves that fell on the ground, dry and curled.
+pub struct Fallen {
+    pub count: usize,
+    /// Radius of the patch they cover, how high they pile up.
+    pub radius: f32,
+    pub deep: f32,
+    /// Length of a leaf, and its width relative to that.
+    pub length: f32,
+    pub slim: f32,
+    pub seed: u32,
+}
+
+impl Fallen {
+    pub fn mesh(&self) -> Mesh {
+        let mut m = Mesh::default();
+        let mut r = Rng::new(self.seed);
+        for _ in 0..self.count {
+            self.one(&mut m, &mut r);
+        }
+        m
+    }
+
+    fn one(&self, m: &mut Mesh, r: &mut Rng) {
+        let (d, a) = (self.radius * r.f().sqrt(), r.range(0.0, TAU));
+        let up = (V3::Y + v3(r.gauss(), 0.0, r.gauss()) * 0.28).norm();
+        let along = {
+            let b = r.range(0.0, TAU);
+            let flat = v3(b.cos(), 0.0, b.sin());
+            (flat - up * flat.dot(up)).norm()
+        };
+        let side = along.cross(up);
+        let len = self.length * r.range(0.6, 1.2);
+        let w = 0.5 * self.slim * len;
+        // Dry leaves roll in from the sides and bend along the midrib.
+        let (roll, bend) = (r.range(0.0, 0.9), r.range(-0.25, 0.5));
+        let who = r.f();
+        let base = m.p.len() as u32;
+        let rows = [(0.0, 0.12), (0.28, 0.85), (0.62, 0.8), (1.0, 0.05)];
+        for (s, wide) in rows {
+            let q = s - 0.45;
+            let c = along * (q * len) + up * (bend * q * q * len);
+            for x in [-1.0f32, 0.0, 1.0] {
+                m.p.push(c + side * (x * wide * w * (1.0 - 0.3 * roll)) + up * (roll * x.abs() * wide * w * 0.8));
+                m.n.push((up - side * (0.7 * roll * x) - along * (2.0 * bend * q)).norm());
+                m.uv.push(mark(who, 0.5 + 0.5 * x, s));
+            }
+        }
+        for k in 0..rows.len() as u32 - 1 {
+            for i in 0..2 {
+                let a = base + k * 3 + i;
+                m.tri.push([a, a + 1, a + 3]);
+                m.tri.push([a + 1, a + 4, a + 3]);
+            }
+        }
+        // It lies on what fell before it.
+        let low = m.p[base as usize..].iter().fold(f32::MAX, |l, p| l.min(p.y));
+        let at = v3(d * a.cos(), self.deep * r.f().powi(2) - low, d * a.sin());
+        m.p[base as usize..].iter_mut().for_each(|p| *p += at);
+    }
+}
+
+/// Leaves made of many leaflets along a midrib, springing from one spot:
+/// ferns, palms, ash, acacia.
+pub struct Fronds {
+    pub count: usize,
+    pub length: f32,
+    /// Across the leaflets of both sides where they are longest, and where
+    /// along the frond that is.
+    pub width: f32,
+    pub widest: f32,
+    /// Leaflets on each side, and how wide they are relative to their length.
+    pub pairs: usize,
+    pub slim: f32,
+    /// Lobes on each side of a leaflet, for ferns.
+    pub lobes: usize,
+    /// Mean angle from upright at the foot, how far it varies among fronds,
+    /// and the further bending up to the tip, degrees.
+    pub lean: f32,
+    pub vary: f32,
+    pub curl: f32,
+    /// Degrees by which leaflets hang below the plane of the frond.
+    pub droop: f32,
+    /// Share of the midrib without leaflets.
+    pub bare: f32,
+    pub seed: u32,
+}
+
+impl Fronds {
+    pub fn mesh(&self) -> Mesh {
+        let mut m = Mesh::default();
+        let mut r = Rng::new(self.seed);
+        let first = r.range(0.0, TAU);
+        for k in 0..self.count {
+            // The youngest stand upright in the middle.
+            let age = (k as f32 + r.f()) / self.count as f32;
+            let lean = (self.lean + self.vary * (2.0 * age - 1.0)).to_radians();
+            let around = first + k as f32 * 2.399_963 + 0.3 * r.gauss();
+            self.frond(&mut m, &mut r, around, lean, 0.75 + 0.25 * age.sqrt());
+        }
+        m
+    }
+
+    fn frond(&self, m: &mut Mesh, r: &mut Rng, around: f32, lean: f32, size: f32) {
+        let out = v3(around.cos(), 0.0, around.sin());
+        let len = self.length * size * r.range(0.85, 1.12);
+        let curl = (self.curl * r.range(0.6, 1.4)).to_radians();
+        let (twist, who) = (0.35 * r.gauss(), r.f());
+        let steps = self.pairs.max(4);
+        let rib = 0.006 * self.length;
+        let mut p = V3::ZERO;
+        let mut row = None;
+        for k in 0..=steps {
+            let s = k as f32 / steps as f32;
+            let a = lean + curl * s.powf(1.4);
+            let along = out * a.sin() + V3::Y * a.cos();
+            p += along * (len / steps as f32);
+            let level = v3(-out.z, 0.0, out.x);
+            let up = level.cross(along) * -1.0;
+            let (sn, cs) = (twist * s).sin_cos();
+            let (side, up) = (level * cs + up * sn, up * cs - level * sn);
+            // The midrib is a ridge of two strips.
+            let w = rib * (1.0 - 0.85 * s);
+            let base = m.p.len() as u32;
+            for (x, h) in [(-1.0, 0.0), (0.0, 0.6), (1.0, 0.0)] {
+                m.p.push(p + side * (x * w) + up * (h * w));
+                m.n.push((up + side * (0.7 * x)).norm());
+                m.uv.push(mark(who, 0.5, s));
+            }
+            if let Some(a) = row.replace(base) {
+                for i in 0..2 {
+                    m.tri.push([a + i, a + i + 1, base + i]);
+                    m.tri.push([a + i + 1, base + i + 1, base + i]);
+                }
+            }
+            let q = (s - self.bare) / (1.0 - self.bare).max(1e-3);
+            if q <= 0.0 {
+                continue;
+            }
+            let w = self.widest.clamp(0.05, 0.95);
+            let k = if q < w { 0.35 + 0.65 * (q / w).sqrt() } else { 1.0 - ((q - w) / (1.0 - w)).powf(1.6) };
+            let long = 0.5 * self.width * size * k.max(0.05);
+            for hand in [-1.0, 1.0] {
+                // Leaflets point forward, more so towards the tip.
+                let f = 0.25 + 0.75 * q * q + 0.12 * r.gauss();
+                let d = (side * hand + along * f).norm();
+                let drop = (self.droop * r.range(0.6, 1.4)).to_radians();
+                let d = (d * drop.cos() - up * drop.sin()).norm();
+                self.leaflet(m, p, d, up, long * r.range(0.85, 1.1), hand, mark(who, 0.0, 0.0)[0].floor());
+            }
+        }
+    }
+
+    /// One leaflet from `p` along `d`; its tip bends down with its weight.
+    #[allow(clippy::too_many_arguments)]
+    fn leaflet(&self, m: &mut Mesh, p: V3, d: V3, up: V3, len: f32, hand: f32, who: f32) {
+        let side = d.cross(up).norm() * hand;
+        let up = side.cross(d) * hand;
+        let w = 0.5 * self.slim * len;
+        let sag = 0.25 * len * (self.droop / 45.0 + 0.2);
+        let spine = |s: f32| p + d * (s * len) - V3::Y * (sag * s * s);
+        let mut tri = |q: [V3; 3], s: [f32; 3], x: [f32; 3]| {
+            let base = m.p.len() as u32;
+            for k in 0..3 {
+                m.p.push(q[k]);
+                m.n.push((up - side * (0.3 * (x[k] - 0.5))).norm());
+                m.uv.push([who + 0.02 + 0.96 * x[k], s[k]]);
+            }
+            let n = (q[1] - q[0]).cross(q[2] - q[0]);
+            m.tri.push(if n.dot(up) > 0.0 { [base, base + 1, base + 2] } else { [base, base + 2, base + 1] });
+        };
+        if self.lobes == 0 {
+            // A narrow blade in two pieces, creased along the middle.
+            let (a, b, c) = (spine(0.0), spine(0.45), spine(1.0));
+            for x in [-1.0, 1.0] {
+                let e = b + side * (x * w) + up * (0.25 * w);
+                let u = 0.5 + 0.5 * x;
+                tri([a, b, e], [0.0, 0.45, 0.45], [0.5, 0.5, u]);
+                tri([b, c, e], [0.45, 1.0, 0.45], [0.5, 0.5, u]);
+            }
+            return;
+        }
+        for k in 0..self.lobes {
+            let (s0, s1) = (k as f32 / self.lobes as f32, (k as f32 + 1.0) / self.lobes as f32);
+            let (a, b) = (spine(s0), spine(s1));
+            let wide = w * (1.0 - s0 * s0).max(0.08);
+            for x in [-1.0, 1.0] {
+                let tip = a + (b - a) * 0.95 + side * (x * wide) - up * (0.12 * wide);
+                let u = 0.5 + 0.5 * x;
+                tri([a, b, tip], [s0, s1, s1], [0.5, 0.5, u]);
+            }
+        }
     }
 }
 

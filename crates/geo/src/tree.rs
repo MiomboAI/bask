@@ -1,0 +1,380 @@
+//! Trees that grow from a few numbers.
+//!
+//! A trunk, or the stems it forks into, carries limbs; those carry twigs, and
+//! twigs carry sprigs of leaves or needles. Limbs grow until they reach the
+//! outline of the crown, so its shape is given and everything inside follows.
+//! Bark is material slot 0, leaves are slot 1.
+
+use crate::plants::mark;
+use crate::Mesh;
+use em_base::hash::Rng;
+use em_base::{v3, V3};
+use std::f32::consts::TAU;
+
+pub struct Tree {
+    pub height: f32,
+    /// Radius of the trunk above its foot.
+    pub radius: f32,
+    /// Share of the height below the crown.
+    pub bare: f32,
+    /// Width of the crown relative to the height, and where it is widest:
+    /// near 0 at its foot like a spruce, near 1 at its top like a stone pine.
+    pub spread: f32,
+    pub widest: f32,
+    /// Stems the trunk splits into where the crown begins.
+    pub forks: usize,
+    /// Limbs of the whole tree, twigs of a long limb, sprigs of a long twig,
+    /// leaves of a sprig.
+    pub limbs: usize,
+    pub twigs: usize,
+    pub sprigs: usize,
+    pub leaves: usize,
+    /// Degrees between trunk and limbs at the foot of the crown, less above.
+    pub angle: f32,
+    /// How much limbs turn up towards their ends, and sprigs hang down.
+    pub lift: f32,
+    pub hang: f32,
+    /// How crooked everything grows, 0 to 1.
+    pub gnarl: f32,
+    /// Length of a leaf, and its width relative to that.
+    pub leaf: f32,
+    pub slim: f32,
+    /// Sprigs carry bundles of needles instead of leaves.
+    pub needles: bool,
+    /// Built from leaves this many times larger, and fewer of everything.
+    pub coarse: f32,
+    pub seed: u32,
+}
+
+/// A piece of wood about to grow.
+struct Shoot {
+    p: V3,
+    dir: V3,
+    len: f32,
+    r: f32,
+    /// Radius of its end relative to its beginning.
+    tip: f32,
+    /// 0 for stems, 1 limbs, 2 twigs, 3 sprigs.
+    order: usize,
+    /// Share of its length before the first branch.
+    bare: f32,
+    /// How many shoots of a tree that is not coarse it stands for.
+    many: f32,
+}
+
+/// Place, direction and radius along a grown shoot.
+type Joint = (V3, V3, f32);
+
+struct Growth<'a> {
+    t: &'a Tree,
+    m: Mesh,
+    r: Rng,
+    /// Direction the next branch grows in, seen along what carries it.
+    turn: f32,
+}
+
+/// Angle between successive branches, which keeps them out of each other's
+/// shade.
+const GOLDEN: f32 = 2.399_963;
+
+/// A unit vector at right angles to `d`, turned by `a` around it.
+fn around(d: V3, a: f32) -> V3 {
+    let (u, v) = d.basis();
+    u * a.cos() + v * a.sin()
+}
+
+/// `n` counted down for a coarser tree, but never to nothing.
+fn fewer(n: usize, by: f32) -> usize {
+    ((n as f32 / by.max(1.0)).ceil() as usize).max(1)
+}
+
+fn along(line: &[Joint], q: f32) -> Joint {
+    let last = line.len() - 1;
+    let x = (q * last as f32).clamp(0.0, last as f32 - 1e-3);
+    let (a, b, f) = (line[x as usize], line[x as usize + 1], x.fract());
+    (a.0 + (b.0 - a.0) * f, (a.1 + (b.1 - a.1) * f).norm(), a.2 + (b.2 - a.2) * f)
+}
+
+impl Tree {
+    pub fn mesh(&self) -> Mesh {
+        let mut g = Growth { t: self, m: Mesh::default(), r: Rng::new(self.seed), turn: 0.0 };
+        let lean = around(V3::Y, g.r.f() * TAU) * (0.02 + 0.10 * self.gnarl * g.r.f());
+        let (dir, r) = ((V3::Y + lean).norm(), self.radius);
+        if self.forks <= 1 {
+            g.shoot(Shoot { p: V3::ZERO, dir, len: self.height, r, tip: 0.05, order: 0, bare: self.bare, many: 1.0 });
+            return g.m;
+        }
+        let len = (self.bare + 0.06) * self.height;
+        let trunk = g.wood(&Shoot { p: V3::ZERO, dir, len, r, tip: 0.8, order: 0, bare: 1.0, many: 1.0 });
+        let first = g.r.f() * TAU;
+        for k in 0..self.forks {
+            // One stem goes on, the others lean out around it.
+            let a = first + (k as f32 + 0.6 * g.r.f()) / self.forks as f32 * TAU;
+            let tilt = if k == 0 { 0.12 } else { g.r.range(0.35, 0.75) };
+            let (p, d, r) = along(&trunk, 0.97 - 0.10 * g.r.f() * k.min(1) as f32);
+            let dir = (d + around(d, a) * tilt).norm();
+            let len = self.room(p, dir) * g.r.range(0.88, 1.0);
+            let r = r * (1.25 / self.forks as f32).sqrt() * g.r.range(0.8, 1.1);
+            g.shoot(Shoot { p, dir, len, r, tip: 0.07, order: 0, bare: 0.14, many: 1.0 });
+        }
+        g.m
+    }
+
+    /// Radius of the crown at height `y`.
+    fn crown(&self, y: f32) -> f32 {
+        let s = (y / self.height - self.bare) / (1.0 - self.bare).max(1e-3);
+        let w = self.widest.clamp(0.02, 0.98);
+        let k = if s < w { 0.5 + 0.5 * (s / w).max(-1.0) } else { ((1.0 - s) / (1.0 - w)).max(0.0) };
+        // Round if widest high up, straight like a cone if low.
+        0.5 * self.spread * self.height * k.max(0.0).powf(1.0 - 0.6 * w)
+    }
+
+    /// How far a shoot can grow from `p` in direction `d` within the crown.
+    fn room(&self, p: V3, d: V3) -> f32 {
+        let step = 0.02 * self.height;
+        let inside = |q: V3| v3(q.x, 0.0, q.z).len() < self.crown(q.y);
+        (1..60).map(|k| k as f32 * step).take_while(|&t| t < 0.08 * self.height || inside(p + d * t)).last().unwrap_or(step)
+    }
+}
+
+impl Growth<'_> {
+    /// Grow the wood of a shoot and give it its bark.
+    fn wood(&mut self, s: &Shoot) -> Vec<Joint> {
+        let t = self.t;
+        let steps = fewer([18, 9, 5, 2][s.order], t.coarse.sqrt()).max(2);
+        let wander = t.gnarl * [0.13, 0.30, 0.34, 0.2][s.order] * (9.0 / steps as f32).sqrt();
+        let mut line = vec![(s.p, s.dir, s.r)];
+        let (mut p, mut d) = (s.p, s.dir);
+        for k in 1..=steps {
+            let q = k as f32 / steps as f32;
+            let push = around(d, self.r.f() * TAU) * (wander * self.r.f());
+            // Limbs sag with their weight, then their ends turn to the light.
+            let up = match s.order {
+                0 => 0.0,
+                1 => t.lift * (q * 1.6 - 0.35),
+                2 => t.lift * 0.4 - t.hang * 0.8 * q,
+                _ => -t.hang * 1.6,
+            };
+            d = (d + push + V3::Y * (up * 2.0 / steps as f32)).norm();
+            p += d * (s.len / steps as f32);
+            line.push((p, d, s.r * (1.0 - (1.0 - s.tip) * q.powf(1.15))));
+        }
+        // Wood that is thin beside the leaves is not worth its triangles.
+        if t.coarse < [1e9, 24.0, 6.0, 1.5][s.order] {
+            self.bark(&line, s);
+        }
+        line
+    }
+
+    fn shoot(&mut self, s: Shoot) {
+        let t = self.t;
+        let line = self.wood(&s);
+        if s.order == 3 {
+            return self.sprig(&line, &s);
+        }
+        // Long shoots carry more than short ones.
+        let (most, usual, by) = match s.order {
+            0 => (t.limbs, t.height * (1.0 - t.bare) * t.forks.max(1) as f32, t.coarse / 16.0),
+            1 => (t.twigs, 0.42 * t.spread * t.height, t.coarse / 6.0),
+            _ => (t.sprigs, 0.13 * t.spread * t.height, t.coarse / 1.5),
+        };
+        let part = (s.len * (1.0 - s.bare) / usual).clamp(0.0, 1.3);
+        let all = ((most as f32 * part.powf(0.8)).round() as usize).max(2);
+        let n = fewer(all, by);
+        let many = s.many * (all + 1) as f32 / (n + 1) as f32;
+        for i in 0..n {
+            let q = s.bare + (0.99 - s.bare) * ((i as f32 + 0.15 + 0.7 * self.r.f()) / n as f32);
+            let (p, d, r) = along(&line, q);
+            self.branch(&s, p, d, r, q, many);
+        }
+        // The end itself goes on as a finer shoot.
+        let (p, d, r) = along(&line, 1.0);
+        let len = [0.09 * t.height, 0.3 * s.len, 0.4 * s.len][s.order];
+        self.shoot(Shoot { p, dir: d, len, r, tip: 0.3, order: (s.order + 1).max(2), bare: 0.1, many });
+    }
+
+    /// One branch at `q` along shoot `s`.
+    fn branch(&mut self, s: &Shoot, p: V3, d: V3, r: f32, q: f32, many: f32) {
+        let t = self.t;
+        self.turn += GOLDEN + 0.6 * (self.r.f() - 0.5);
+        let (angle, side) = match s.order {
+            0 => {
+                let up = ((p.y / t.height - t.bare) / (1.0 - t.bare).max(1e-3)).clamp(0.0, 1.0);
+                (t.angle * (1.0 - 0.5 * up), around(d, self.turn))
+            }
+            // Twigs and sprigs spread more to the sides than up and down.
+            _ => (52.0 - 14.0 * q, (around(d, self.turn) * v3(1.0, 0.6, 1.0)).norm()),
+        };
+        let a = (angle + 8.0 * self.r.gauss()).to_radians();
+        let dir = (d * a.cos() + side * a.sin()).norm();
+        let vary = self.r.range(0.7, 1.08);
+        let len = match s.order {
+            0 => t.room(p, dir) * vary,
+            1 => s.len * (0.46 - 0.26 * q) * vary + 0.012 * t.height,
+            _ => (s.len * (0.55 - 0.3 * q) * vary).max(2.5 * t.leaf),
+        };
+        // Shoots are as thick as their length needs, thinner than what
+        // carries them.
+        let r = (0.0085 * len * (len / 100.0).powf(0.22)).min(0.72 * r).max(0.1);
+        let bare = [0.0, 0.16, 0.12][s.order];
+        self.shoot(Shoot { p, dir, len, r, tip: 0.22, order: s.order + 1, bare, many });
+    }
+
+    /// A tube along `line`.
+    fn bark(&mut self, line: &[Joint], s: &Shoot) {
+        let t = self.t;
+        let sides = ([14.0, 7.0, 4.0, 3.0][s.order] / t.coarse.sqrt()).round().max(3.0) as u32;
+        let base = self.m.p.len() as u32;
+        let (mut u, _) = line[0].1.basis();
+        let mut far = 0.0;
+        for (k, &(p, d, r)) in line.iter().enumerate() {
+            u = (u - d * u.dot(d)).norm();
+            let v = d.cross(u);
+            if k > 0 {
+                far += (p - line[k - 1].0).len();
+            }
+            // The trunk widens into its roots, a branch into what carries it.
+            let foot = if s.p == V3::ZERO { 0.65 * (-far / (2.4 * r)).exp() } else { 0.25 * (-far / (2.0 * r)).exp() };
+            for i in 0..=sides {
+                let a = i as f32 / sides as f32 * TAU;
+                let n = u * a.cos() + v * a.sin();
+                let swell = 1.0 + foot * (0.75 + 0.5 * (a * 5.0 + t.seed as f32).sin() * (s.p == V3::ZERO) as u8 as f32);
+                self.m.p.push(p + n * (r * swell));
+                self.m.n.push(n);
+                self.m.uv.push([a * line[0].2, far]);
+            }
+        }
+        let row = sides + 1;
+        for k in 0..line.len() as u32 - 1 {
+            for i in 0..sides {
+                let a = base + k * row + i;
+                self.m.tri.push([a, a + 1, a + row]);
+                self.m.tri.push([a + 1, a + row + 1, a + row]);
+                self.m.slot.extend([0, 0]);
+            }
+        }
+    }
+
+    /// The leaves of one sprig.
+    fn sprig(&mut self, line: &[Joint], s: &Shoot) {
+        let t = self.t;
+        // Fewer but larger leaves cover as much.
+        let n = fewer(t.leaves, t.coarse);
+        let size = t.leaf * (s.many * t.leaves as f32 / n as f32).sqrt();
+        for _ in 0..n {
+            let (p, d, _) = along(line, self.r.f().powf(0.7));
+            self.turn += GOLDEN + 0.8 * self.r.f();
+            let out = around(d, self.turn);
+            let long = size * self.r.range(0.62, 1.18);
+            if t.needles {
+                self.needles(p, d, long);
+                continue;
+            }
+            // Leaves stand off the sprig and hang from their stalks.
+            let dir = (d * 0.6 + out - V3::Y * (0.15 + 0.75 * self.r.f() * (1.0 + t.hang))).norm();
+            let up = (V3::Y + around(V3::Y, self.r.f() * TAU) * (0.9 * self.r.f())).norm();
+            let p = p + (dir + out * 0.3) * (0.25 * long.min(s.len));
+            self.leaf(p, dir, up, long);
+        }
+    }
+
+    /// Two triangles that meet at the midrib.
+    fn leaf(&mut self, p: V3, dir: V3, up: V3, len: f32) {
+        let side = dir.cross(up).norm();
+        let n = side.cross(dir).norm();
+        let w = len * self.t.slim * 0.5;
+        let who = self.r.f();
+        let base = self.m.p.len() as u32;
+        // The sides rise above the midrib, the tip droops.
+        for (s, x, lift) in [(0.0, 0.0, 0.0), (0.42, -1.0, 0.3), (1.0, 0.0, -0.12 / self.t.slim), (0.42, 1.0, 0.3)] {
+            self.m.p.push(p + dir * (s * len) + side * (x * w) + n * (lift * w));
+            self.m.n.push((n - side * (0.35 * x) + dir * (0.25 * (s - 0.4))).norm());
+            self.m.uv.push(mark(who, x * 0.5 + 0.5, s));
+        }
+        for f in [[0, 2, 1], [0, 3, 2]] {
+            self.m.tri.push(f.map(|i| base + i));
+            self.m.slot.push(1);
+        }
+    }
+
+    /// A bundle of needles around the sprig, pointing forward.
+    fn needles(&mut self, p: V3, d: V3, len: f32) {
+        let who = self.r.f();
+        for _ in 0..5 {
+            self.turn += GOLDEN;
+            let dir = (d * self.r.range(0.3, 1.1) + around(d, self.turn)).norm();
+            let side = around(dir, self.r.f() * TAU);
+            let n = side.cross(dir);
+            let w = len * self.t.slim * 0.5;
+            let base = self.m.p.len() as u32;
+            for (s, x) in [(0.0, -1.0), (0.0, 1.0), (1.0, 0.0)] {
+                self.m.p.push(p + dir * (s * len) + side * (x * w));
+                self.m.n.push(n);
+                self.m.uv.push(mark(who, x * 0.5 + 0.5, s));
+            }
+            self.m.tri.push([base, base + 1, base + 2]);
+            self.m.slot.push(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn oak(coarse: f32) -> Tree {
+        Tree {
+            height: 1400.0,
+            radius: 32.0,
+            bare: 0.2,
+            spread: 0.95,
+            widest: 0.5,
+            forks: 4,
+            limbs: 30,
+            twigs: 13,
+            sprigs: 7,
+            leaves: 16,
+            angle: 62.0,
+            lift: 0.4,
+            hang: 0.1,
+            gnarl: 0.7,
+            leaf: 12.0,
+            slim: 0.55,
+            needles: false,
+            coarse,
+            seed: 4,
+        }
+    }
+
+    /// Area of the leaves.
+    fn green(m: &Mesh) -> f32 {
+        (0..m.tri.len()).filter(|&t| m.slot[t] == 1).map(|t| m.face_normal(t, 0.0).len() * 0.5).sum()
+    }
+
+    #[test]
+    fn a_tree_fills_its_crown_with_sound_triangles() {
+        let m = oak(1.0).mesh();
+        let b = m.bounds();
+        assert!(b.hi.y > 1200.0 && b.hi.y < 1650.0, "{b:?}");
+        assert!(b.size().x > 1000.0 && b.size().x < 1800.0, "{b:?}");
+        assert!(m.tri.len() > 40_000 && m.tri.len() < 220_000, "{}", m.tri.len());
+        assert_eq!(m.tri.len(), m.slot.len());
+        let agree = (0..m.tri.len()).filter(|&t| m.n[m.tri[t][0] as usize].dot(m.face_normal(t, 0.0)) > 0.0).count();
+        assert!(agree as f32 > 0.995 * m.tri.len() as f32, "{agree} of {}", m.tri.len());
+        // Its leaves would cover much of the ground below the crown.
+        let shade = std::f32::consts::PI * 660.0f32.powi(2);
+        assert!(green(&m) / shade > 0.6 && green(&m) / shade < 5.0, "{}", green(&m) / shade);
+    }
+
+    #[test]
+    fn coarser_trees_keep_their_crown() {
+        let fine = oak(1.0).mesh();
+        for (coarse, less) in [(2.0, 2), (8.0, 20), (32.0, 200)] {
+            let m = oak(coarse).mesh();
+            assert!(m.tri.len() * less < fine.tri.len(), "{coarse}: {} of {}", m.tri.len(), fine.tri.len());
+            let k = green(&m) / green(&fine);
+            assert!(k > 0.8 && k < 1.25, "{coarse}: leaf area changes by {k}");
+            assert!((m.bounds().hi.y / fine.bounds().hi.y - 1.0).abs() < 0.15);
+        }
+    }
+}

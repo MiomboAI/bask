@@ -32,12 +32,15 @@ const FINE: [f32; 4] = [0.2, 0.0, 0.4, 0.0];
 /// Distance over which `haze` takes half the light, cm.
 const FOG: &[(&str, f32)] = &[("thin", 20_000.0), ("thick", 2_500.0)];
 
+/// Height at which mist that lies on the ground is half as dense, cm.
+const MIST: f32 = 160.0;
+
 impl Builder<'_> {
     /// Gather the statements about light and air outdoors; no `Env` if none
     /// of them speaks of a sky.
     pub(crate) fn air(&mut self, cmds: &[(Cmd, Span)]) -> Result<(Option<Env>, Option<Haze>)> {
         let mut sky = Sky { haze: 1.4, ground: V3::splat(0.18), ..Sky::default() };
-        let (mut outdoors, mut el, mut az, mut fog) = (false, None, None, None);
+        let (mut outdoors, mut el, mut az, mut fog, mut lies) = (false, None, None, None, false);
         let mut clouds = FINE;
         for (c, _) in cmds.iter().filter(|c| c.0.head != "wind") {
             let head = c.head.as_str();
@@ -66,6 +69,8 @@ impl Builder<'_> {
                 if let ("sun" | "moon", "up" | "around") = (head, word) {
                     let v = Some(args.numbers(self, word, a.span)?[0]);
                     if word == "up" { el = v } else { az = v }
+                } else if (head, word) == ("haze", "low") {
+                    lies = true;
                 } else if from.add(word) {
                     az = from.az;
                 } else if let Some(h) = HEIGHTS.iter().find(|h| h.0 == word) {
@@ -101,7 +106,7 @@ impl Builder<'_> {
             absorb: V3::splat(0.02 / d),
             g: 0.6,
             base: 0.0,
-            half_height: if outdoors { 4_000.0 } else { f32::INFINITY },
+            half_height: if lies { MIST } else if outdoors { 4_000.0 } else { f32::INFINITY },
         });
         if !outdoors {
             return Ok((None, haze));

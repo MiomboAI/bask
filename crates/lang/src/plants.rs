@@ -3,7 +3,9 @@
 
 use crate::prims::D::*;
 use crate::prims::Prim;
-use em_geo::plants::{Clump, Leaf};
+use em_geo::plants::{Clump, Fallen, Fronds, Leaf};
+use em_geo::rocks::Rock;
+use em_geo::tree::Tree;
 
 pub const PLANTS: &[Prim] = &[
     Prim {
@@ -22,7 +24,7 @@ pub const PLANTS: &[Prim] = &[
         points: false,
         make: |a| {
             let c = Clump {
-                count: (a.num("count") + 0.5).clamp(0.0, 1e5) as usize,
+                count: a.count("count", 100_000),
                 radius: a.num("radius"),
                 height: a.num("height"),
                 width: a.num("width"),
@@ -70,6 +72,143 @@ pub const PLANTS: &[Prim] = &[
                 seed: a.num("seed") as u32,
             };
             Ok(l.mesh())
+        },
+    },
+    Prim {
+        name: "fronds",
+        params: &[
+            ("count", Req),
+            ("length", Req),
+            ("width", Num(20.0)),
+            ("widest", Num(0.35)),
+            ("pairs", Num(20.0)),
+            ("slim", Num(0.15)),
+            ("lobes", Num(0.0)),
+            ("lean", Num(40.0)),
+            ("vary", Num(15.0)),
+            ("curl", Num(50.0)),
+            ("droop", Num(15.0)),
+            ("bare", Num(0.15)),
+            ("seed", Num(0.0)),
+        ],
+        points: false,
+        make: |a| {
+            let f = Fronds {
+                count: a.count("count", 400),
+                length: a.num("length"),
+                width: a.num("width"),
+                widest: a.num("widest"),
+                pairs: a.count("pairs", 400),
+                slim: a.num("slim"),
+                lobes: a.count("lobes", 64),
+                lean: a.num("lean"),
+                vary: a.num("vary"),
+                curl: a.num("curl"),
+                droop: a.num("droop"),
+                bare: a.num("bare"),
+                seed: a.num("seed") as u32,
+            };
+            Ok(f.mesh())
+        },
+    },
+    Prim {
+        name: "fallen",
+        params: &[
+            ("count", Req),
+            ("radius", Req),
+            ("deep", Num(1.0)),
+            ("length", Num(7.0)),
+            ("slim", Num(0.6)),
+            ("seed", Num(0.0)),
+        ],
+        points: false,
+        make: |a| {
+            let f = Fallen {
+                count: a.count("count", 100_000),
+                radius: a.num("radius"),
+                deep: a.num("deep"),
+                length: a.num("length"),
+                slim: a.num("slim"),
+                seed: a.num("seed") as u32,
+            };
+            Ok(f.mesh())
+        },
+    },
+    Prim {
+        name: "growth",
+        params: &[
+            ("height", Req),
+            ("radius", Req),
+            ("leaves", Mat),
+            ("needles", Off),
+            ("bare", Num(0.25)),
+            ("spread", Num(0.7)),
+            ("widest", Num(0.45)),
+            ("forks", Num(1.0)),
+            ("limbs", Num(30.0)),
+            ("twigs", Num(12.0)),
+            ("sprigs", Num(6.0)),
+            ("each", Num(14.0)),
+            ("angle", Num(60.0)),
+            ("lift", Num(0.4)),
+            ("hang", Num(0.1)),
+            ("gnarl", Num(0.5)),
+            ("leaf", Num(9.0)),
+            ("slim", Num(0.6)),
+            ("coarse", Num(1.0)),
+            ("seed", Num(0.0)),
+        ],
+        points: false,
+        make: |a| {
+            let t = Tree {
+                height: a.num("height").max(1.0),
+                radius: a.num("radius"),
+                bare: a.num("bare").clamp(0.0, 0.95),
+                spread: a.num("spread"),
+                widest: a.num("widest"),
+                forks: a.count("forks", 12),
+                limbs: a.count("limbs", 400),
+                twigs: a.count("twigs", 100),
+                sprigs: a.count("sprigs", 100),
+                leaves: a.count("each", 200),
+                angle: a.num("angle"),
+                lift: a.num("lift"),
+                hang: a.num("hang"),
+                gnarl: a.num("gnarl"),
+                leaf: a.num("leaf"),
+                slim: a.num("slim"),
+                needles: a.on("needles"),
+                coarse: a.num("coarse").clamp(1.0, 64.0),
+                seed: a.num("seed") as u32,
+            };
+            Ok(t.mesh())
+        },
+    },
+    Prim {
+        name: "boulder",
+        params: &[
+            ("r", Req),
+            ("flat", Num(0.7)),
+            ("deep", Num(0.85)),
+            ("cuts", Num(14.0)),
+            ("worn", Num(0.5)),
+            ("sunk", Num(0.0)),
+            ("seg", Num(24.0)),
+            ("seed", Num(0.0)),
+        ],
+        points: false,
+        make: |a| {
+            let r = Rock {
+                radius: a.num("r"),
+                tall: a.num("flat"),
+                deep: a.num("deep"),
+                cuts: a.count("cuts", 200),
+                worn: a.num("worn"),
+                sunk: a.num("sunk"),
+                seg: a.count("seg", 256),
+                seed: a.num("seed") as u32,
+            };
+            Ok(r.mesh())
         },
     },
 ];

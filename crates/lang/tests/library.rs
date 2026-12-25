@@ -30,8 +30,8 @@ fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
             // Land to the horizon has hollows, and its price is per shot.
             return None;
         }
-        // A flame hangs above its wick.
-        let stands = b.lo.y.abs() < 0.05 * size || !scene.volumes.is_empty();
+        // A flame hangs above its wick, a stone is let into the ground.
+        let stands = (-0.2 * size..0.05 * size).contains(&b.lo.y) || !scene.volumes.is_empty();
         (!stands || triangles > 400_000).then(|| format!("{}: from y {} up, {triangles} triangles", names[i], b.lo.y))
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();
@@ -55,4 +55,21 @@ fn every_fixture_shines_from_where_it_is_asked_to_stand() {
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();
     assert!(faults.is_empty(), "{faults:#?}");
+}
+
+#[test]
+fn nothing_in_the_library_replaces_something_else() {
+    let mut seen = HashMap::new();
+    for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/std")).unwrap() {
+        let path = file.unwrap().path();
+        for line in std::fs::read_to_string(&path).unwrap().lines() {
+            let mut words = line.split([' ', '=']);
+            let (kind, name) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+            if ["mat", "mod", "def", "set", "look", "fixture"].contains(&kind) {
+                let before = seen.insert((kind.to_string(), name.to_string()), path.clone());
+                assert!(before.is_none(), "{kind} {name} is defined in {before:?} and in {path:?}");
+            }
+        }
+    }
+    assert!(seen.len() > 100);
 }

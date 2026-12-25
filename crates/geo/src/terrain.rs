@@ -15,7 +15,8 @@ pub struct Edge {
     /// Its middle, on the surface.
     pub mid: V3,
     pub len: f32,
-    /// How far the surface is from the straight edge there.
+    /// How far the surface is from the straight edge there, or must be
+    /// expected to be from what was found on a larger scale.
     pub error: f32,
     /// Normal of a triangle beside it.
     pub n: V3,
@@ -49,6 +50,9 @@ fn key(a: u32, b: u32) -> (u32, u32) {
 struct Builder {
     p: Vec<V3>,
     tri: Vec<[u32; 3]>,
+    /// Error to expect in each triangle: half of what its parent showed, as on
+    /// a smooth surface. One edge can agree with a rough one by accident.
+    felt: Vec<f32>,
     /// The one or two triangles along each edge.
     beside: Map<[u32; 2]>,
     /// Vertex in the middle of an edge, once it has been looked up.
@@ -96,13 +100,15 @@ impl Builder {
     /// Cut triangle `t` at the marked ones of its edges.
     fn cut(&mut self, t: u32, marked: &Map<()>, out: &mut Vec<u32>) {
         self.detach(t);
-        let mut todo = vec![(self.tri[t as usize], t)];
-        while let Some(([a, b, c], slot)) = todo.pop() {
+        let mut todo = vec![(self.tri[t as usize], t, self.felt[t as usize])];
+        while let Some(([a, b, c], slot, felt)) = todo.pop() {
             if !marked.contains_key(&key(a, b)) {
                 let at = if slot == NONE {
                     self.tri.push([a, b, c]);
+                    self.felt.push(felt);
                     self.tri.len() as u32 - 1
                 } else {
+                    self.felt[slot as usize] = felt;
                     self.tri[slot as usize] = [a, b, c];
                     slot
                 };
@@ -111,8 +117,8 @@ impl Builder {
                 continue;
             }
             let m = self.middle[&key(a, b)];
-            todo.push(([c, a, m], slot));
-            todo.push(([b, c, m], NONE));
+            todo.push(([c, a, m], slot, 0.5 * felt));
+            todo.push(([b, c, m], NONE, 0.5 * felt));
         }
     }
 }
@@ -129,9 +135,13 @@ impl Builder {
         for (e, &t) in edges.into_iter().zip(tris) {
             let [p, q, r] = self.tri[t as usize].map(|i| self.p[i as usize]);
             let mid = self.p[self.middle[&e] as usize];
-            let error = (mid.y - 0.5 * (p.y + q.y)).abs();
+            let felt = &mut self.felt[t as usize];
+            let error = (mid.y - 0.5 * (p.y + q.y)).abs().max(*felt);
+            *felt = error;
             let edge = Edge { mid, len: (p - q).len(), error, n: (q - p).cross(r - p).norm() };
-            if !marked.contains_key(&e) && cut(&edge) {
+            // Cutting does not make a sheer drop any smoother.
+            let sheer = (p.x - q.x).hypot(p.z - q.z) < 0.05 * edge.len;
+            if !sheer && !marked.contains_key(&e) && cut(&edge) {
                 marked.insert(e, ());
                 stack.push(e);
             }
@@ -180,6 +190,7 @@ pub fn terrain(reach: f32, most: usize, height: &Height, excess: &dyn Fn(&Edge) 
     let mut b = Builder {
         p: corners.iter().zip(y).map(|(c, y)| V3::new(c.x, y, c.z)).collect(),
         tri: vec![[2, 0, 1], [0, 2, 3]],
+        felt: vec![0.0; 2],
         beside: Map::default(),
         middle: Map::default(),
     };

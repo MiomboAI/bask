@@ -45,7 +45,11 @@ impl Args {
     pub(crate) fn num(&self, n: &str) -> f32 {
         self.vals.get(n).and_then(|v| v.num()).unwrap_or(0.0)
     }
-    fn on(&self, n: &str) -> bool {
+    /// A whole number up to `most`.
+    pub(crate) fn count(&self, n: &str, most: usize) -> usize {
+        ((self.num(n) + 0.5).max(0.0) as usize).min(most)
+    }
+    pub(crate) fn on(&self, n: &str) -> bool {
         self.num(n) != 0.0
     }
     /// One to three sizes; missing ones repeat the last.

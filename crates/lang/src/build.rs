@@ -296,7 +296,7 @@ impl<'a> Builder<'a> {
         added.forget(LAST);
         if self.depth == 0 && named.solid.group.ground(0.0, 0.0).is_some() {
             // Things stand on whichever is higher of all land and water.
-            let mut all = names.get(GROUND).map_or(Group::default(), |g| g.solid.group.clone());
+            let mut all = names.get(GROUND).map_or(Group { set: true, ..Group::default() }, |g| g.solid.group.clone());
             all.vistas.extend(named.solid.group.vistas.iter().cloned());
             let solid = Solid::new(all);
             added.enter(&[GROUND], Named { solid: solid.clone(), whole: solid, ..named.clone() });

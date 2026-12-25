@@ -23,7 +23,7 @@ fn what_it_mentions_in_passing_works_too() {
         "group turn t*20\n    box 3 at 5,0", "for i 3\n    ball 1 at i*3,0", "if 2>1\n    ball 1\n  else\n    ball 2",
         "mug loose after 1s", "drop 12 blueberry on table from 20", "ball 2 loose push 90,0,0 bounce .6",
         "pour honey on it", "pour honey on it from 0,20,0 rate 8 after 1s for 3s", "pour paint visc 5 on it after -2s", "text \"OPEN\" 12 depth 2 serif bold flat",
-        "box 9 oak color #a97 rough .3", "tumbler glass tint #3a7", "box 9 steel worn dusty .4", "box 9 stone wet",
+        "box 9 oak color #a97 rough .3", "tree birch 12m", "bush", "fern", "flower", "litter", "rock 30 mossy .5", "stones", "tumbler glass tint #3a7", "box 9 steel worn dusty .4", "box 9 stone wet",
         "tumbler with water 70%", "box 9,3,4 round .5", "cyl 3 5 top 2 hole 1", "disc 4 hole 1", "sheet 20,20",
         "extrude 0,0 4,0 4,3 height 2", "tube 0,0,0 3,4,0,.5 5,5,5 radius .2 flat 1", "band 0,0 3,2 6,0 width 4 thick .2",
         "tube cos(u*50),u*9,sin(u*50) radius .2", "height 20,20 noise(p)", "solid 9,9,9 len(p)-4 cut p.x-1 inner oak",
@@ -33,7 +33,8 @@ fn what_it_mentions_in_passing_works_too() {
     let around = [
         "sun 17:30", "sun golden", "sun low back left", "sun up 35 around -110", "moon low", "sky broken hazy", "haze 80m",
         "light window left", "light left high soft warm -1", "light at -40,120,60 on it", "room", "den", "void",
-        "ground grass", "ground sand dunes", "ground grass hills\nwind fresh left", "land 9*noise(p*.01) snow\nsow tuft every 6 where p.x>0 to 50m sway 0\nwind 5",
+        "ground grass", "ground sand dunes", "ground grass hills\nwind fresh left", "ground soil mountains", "ground grass lake", "meadow", "forest birch", "haze 80m low",
+        "land 9000*eroded(p/40000) stone\nsow rock 12 every 90 vary .6 to 30m", "sea fetch 5 swell 0", "land 9*noise(p*.01) snow\nsow tuft every 6 where p.x>0 to 50m sway 0\nwind 5",
         "title \"MORNING\" \"a film about coffee\" low left size 8% serif 1..3s fade .5 on black",
         "look moody ev -.5 grain 1", "fade in 1s", "sound rain 40%", "sound clink glass 1.2s 3s", "sound pour 1..3s",
         "sound drip every .8s", "sound none", "sound clock tempo 120 soft left", "music piano sad tempo 80 \"Dm9 G13 Cmaj9\"",

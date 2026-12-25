@@ -21,7 +21,7 @@ use crate::build::{Builder, Names};
 use crate::error::Result;
 use crate::group::Group;
 use crate::place::Place;
-use em_base::{hash, V3};
+use em_base::{hash, v3, V3};
 use std::rc::Rc;
 
 /// Statements handled here.
@@ -54,6 +54,40 @@ impl Vista {
             Wish::Sea(_) => Some(self.at.y),
             Wish::Sown(_) => None,
         }
+    }
+}
+
+/// Where things can grow: the land, as far as no water covers it.
+struct Soil {
+    land: Option<(Rc<Land>, V3)>,
+    water: f32,
+}
+
+impl Soil {
+    fn of(all: &[Vista]) -> Soil {
+        let mut s = Soil { land: None, water: f32::NEG_INFINITY };
+        for v in all {
+            match &v.wish {
+                Wish::Land(l) if s.land.is_none() => s.land = Some((l.clone(), v.at)),
+                Wish::Sea(_) => s.water = s.water.max(v.at.y),
+                _ => {}
+            }
+        }
+        s
+    }
+
+    /// Height at the centre of a patch of half size `r`, and its slopes.
+    fn lie(&self, x: f32, z: f32, r: f32) -> (f32, f32, f32) {
+        let Some((l, o)) = &self.land else { return (0.0, 0.0, 0.0) };
+        let (y, a, b) = l.lie(x - o.x, z - o.z, r);
+        (y + o.y, a, b)
+    }
+
+    /// `p` lifted onto the land.
+    fn on(&self, p: &[V3]) -> Vec<V3> {
+        let Some((l, o)) = &self.land else { return p.to_vec() };
+        let level: Vec<V3> = p.iter().map(|q| v3(q.x - o.x, 0.0, q.z - o.z)).collect();
+        l.over(&level).iter().zip(p).map(|(h, q)| v3(q.x, h + o.y, q.z)).collect()
     }
 }
 
@@ -137,15 +171,12 @@ impl Builder<'_> {
     /// Turn all wishes of `g` into pieces.
     pub(crate) fn grow(&mut self, g: &mut Group, now: &Conditions) -> Result<()> {
         let vistas = std::mem::take(&mut g.vistas);
-        let land = vistas.iter().find_map(|v| match &v.wish {
-            Wish::Land(l) => Some((l.clone(), v.at)),
-            _ => None,
-        });
+        let soil = Soil::of(&vistas);
         for v in &vistas {
             match &v.wish {
                 Wish::Land(l) => g.pieces.push(self.raise_land(l, v, now.view)),
                 Wish::Sea(s) => g.pieces.extend(self.raise_sea(s, v, now)?),
-                Wish::Sown(s) => self.raise_sown(s, v, land.as_ref(), now, g)?,
+                Wish::Sown(s) => self.raise_sown(s, v, &soil, now, g)?,
             }
         }
         Ok(())

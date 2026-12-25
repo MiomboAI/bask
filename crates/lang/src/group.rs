@@ -55,6 +55,8 @@ impl Group {
 
     /// Add everything in `o`; `id` keeps copies of one definition apart.
     pub fn append(&mut self, o: &Group, id: u64) {
+        // What consists of scenery only is scenery.
+        self.set = if o.is_empty() { self.set } else { o.set && (self.set || self.is_empty()) };
         let base = self.lights.len();
         self.pieces.extend(o.pieces.iter().map(|p| Piece {
             light: p.light.map(|l| l + base),

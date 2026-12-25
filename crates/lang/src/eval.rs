@@ -100,7 +100,7 @@ pub struct Env {
 
 pub const FUNCTIONS: &[&str] = &[
     "abs", "floor", "fract", "sqrt", "exp", "ln", "sin", "cos", "tan", "asin", "acos", "atan", "angle", "min", "max", "clamp",
-    "mix", "step", "smooth", "pow", "len", "dot", "cross", "norm", "noise", "fbm", "ridge", "cells", "crack", "cellid",
+    "mix", "step", "smooth", "pow", "len", "dot", "cross", "norm", "noise", "fbm", "ridge", "eroded", "cells", "crack", "cellid",
     "spots", "scratch", "hash", "osc", "key", "wobble", "rnd", "rgb", "hsv", "gray", "kelvin", "sum", "if", "smin",
     "boxed", "limb",
 ];

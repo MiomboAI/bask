@@ -35,7 +35,7 @@ impl Land {
     fn heights(&self, p: &[V3], spacing: impl Fn(usize) -> f32 + Copy) -> Vec<f32> {
         let field = |f: &Program, p: &[V3]| {
             let at = |i, k: usize| match i {
-                Input::Foot => spacing(k) * 0.5,
+                Input::Foot => spacing(k) * 0.25,
                 i => at_point(i, p[k], 0.0),
             };
             f.eval(p.len(), at).swap_remove(0)
@@ -51,9 +51,14 @@ impl Land {
         h
     }
 
+    /// Heights at some places as felt by a foot.
+    pub fn over(&self, p: &[V3]) -> Vec<f32> {
+        self.heights(p, |_| FOOT)
+    }
+
     /// Height at one place.
     pub fn at(&self, x: f32, z: f32) -> f32 {
-        self.heights(&[v3(x, 0.0, z)], |_| FOOT)[0]
+        self.over(&[v3(x, 0.0, z)])[0]
     }
 
     /// Height at the centre of a patch of half size `r`, and the slopes of

@@ -17,7 +17,7 @@ pub struct Noise {
 }
 
 impl Noise {
-    fn zero() -> Noise {
+    pub(crate) fn zero() -> Noise {
         Noise { v: Fx8::zero(), lost: Fx8::zero(), lost_slope: Fx8::zero(), g: V3x8::zero() }
     }
 }
@@ -37,12 +37,12 @@ const SCRATCH_MEAN: f32 = 0.0090;
 
 /// Share of a pattern with `freq` cells per unit that a footprint resolves.
 #[inline(always)]
-fn keep(width: Fx8, freq: f32) -> Fx8 {
+pub(crate) fn keep(width: Fx8, freq: f32) -> Fx8 {
     (Fx8::splat(1.5) - width * (freq * 2.0)).saturate()
 }
 
 #[inline(always)]
-fn lattice_hash(x: Ix8, y: Ix8, z: Ix8) -> Ix8 {
+pub(crate) fn lattice_hash(x: Ix8, y: Ix8, z: Ix8) -> Ix8 {
     let mut h = x * Ix8::splat(0x27d4_eb2f) + y * Ix8::splat(0x1656_67b1) + z * Ix8::splat(0x9e37_79b1u32 as i32);
     h = (h ^ h.shr::<15>()) * Ix8::splat(0x85eb_ca77u32 as i32);
     h ^ h.shr::<13>()
@@ -50,7 +50,7 @@ fn lattice_hash(x: Ix8, y: Ix8, z: Ix8) -> Ix8 {
 
 /// Three independent values in [-1, 1) from one hash.
 #[inline(always)]
-fn signed3(h: Ix8) -> V3x8 {
+pub(crate) fn signed3(h: Ix8) -> V3x8 {
     let m = Ix8::splat(1023);
     let k = 1.0 / 512.0;
     let f = |v: Ix8| (v & m).to_float() * k - 1.0;

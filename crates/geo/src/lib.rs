@@ -10,8 +10,10 @@ pub mod nets;
 pub mod plants;
 pub mod profile;
 pub mod relief;
+pub mod rocks;
 pub mod shapes;
 pub mod terrain;
+pub mod tree;
 pub mod waves;
 pub mod world;
 

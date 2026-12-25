@@ -38,14 +38,19 @@ into the surface of the object it is indented under, on all sides (`press .05`
 deep, `spiral` as plants grow, `where EXPR(p)`). `group turn t*20` moves the
 things in its block, placed by coordinates, as one. `for i 10`, `if a>b`,
 `else`.
-**Outdoors** `ground grass` (or `sand soil snow moss leaves shingle asphalt`,
-any material) reaches to the horizon; landforms are treatments: `ground sand
-dunes`, `ground grass hills`. `land EXPR(p) [material]` is the bare surface,
-`sow tuft every 6 where EXPR(p) to 50m` covers it with copies of any object
-(`sway 0` keeps them out of the wind), fine near the lens and coarse far away.
-`wind fresh left` (or m/s). `sea` is open water with waves for that wind
-(`sea fetch 5 swell 0`: 5 km of water upwind, no old waves), at height 0; land
-stands out of it.
+**Outdoors** `ground grass` (or `sand soil snow moss leaves gravel shingle
+asphalt`, any material) reaches to the horizon; landforms are treatments:
+`ground sand dunes`, `ground grass hills`, `mountains` (around an open valley);
+`ground grass lake` has water ahead of the origin and its shore under it.
+`meadow` is grass with flowers, `forest` (or `forest birch|pine|fir`) a wood
+with ferns, bushes and what fell. By themselves: `tree birch|pine|fir|palm 12m`,
+`bush fern flower tuft litter`, `rock 30 mossy .5` (radius, cm) and `stones`.
+`land EXPR(p) [material]` is the bare surface, with `eroded(p/40000)` for worn
+heights. `sow tuft every 6 where EXPR(p) to 50m` covers it with copies of any
+object (`vary .6` for old and young, `sway 0` out of the wind), fine near the
+lens and coarse far away. `wind fresh left` (or m/s). `sea` is open water with
+waves for that wind (`sea fetch 5 swell 0`: 5 km of water upwind, no old waves),
+at height 0; land stands out of it.
 **Physics** `loose` frees an object until something hits it, `push 90,0,0`
 (cm/s) and `spin` set it going, `drop 12 berry on bowl from 20` lets things
 fall; optional `after 1s`, `over 2s`, `bounce .6`. A `pile` has come to rest.
@@ -66,12 +71,12 @@ around). Small
 things stand on the set's table unless you bring one.
 **Light** `sun 17:30`, `sun golden|sunset|dusk|low|high back left`, `sun up 35
 around -110`, `moon low`, `sky clear|partly|cumulus|broken|cirrus|overcast
-hazy|night`, `haze 80m`; `light left high soft warm -1` (words for side, height,
-size, colour; a number is stops), `light at x,y,z on mug`. A fixture has a shape
-to be mirrored: `light window left`, `softbox strip dish lantern desklamp candles
-garland chandelier neon tv fireplace streetlamp headlights`, or any object that
-shines (`light candle right`). Lights stay where the shot begins and light the
-place as well.
+hazy|night`, `haze 80m` (`low`: only near the ground); `light left high soft
+warm -1` (words for side, height, size, colour; a number is stops), `light at
+x,y,z on mug`. A fixture has a shape to be mirrored: `light window left`,
+`softbox strip dish lantern desklamp candles garland chandelier neon tv
+fireplace streetlamp headlights`, or any object that shines (`light candle
+right`). Lights stay where the shot begins and light the place as well.
 **Camera** on the `shot` line, or a `camera` line in its block: lens and stop;
 `on X..`, or `on watch.balance` for a part named inside a `def` of your own;
 `macro close medium wide far` or `fill 70%` of the picture's height;

@@ -3,6 +3,7 @@
 // ---- Ground. Each has patterns from millimetres to tens of metres, so that
 // something is left of them at any distance. Relief is read off the plan (g).
 
+// Rough ground shades itself where it would shine: hardly any gloss at flat angles.
 mat soil color=rgb(.125,.082,.052) damp=.4
   g = (p.x,0,p.z)
   q = g+fbm(g*.5,3)*1.2
@@ -11,15 +12,17 @@ mat soil color=rgb(.125,.082,.052) damp=.4
   crumb = sqrt(max(0,pow(.15+.4*cellid(q*.8+7),2)-pow(cells(q*.8+7),2)))*1.25
   color = color*(1-.5*wet)*(1+.35*fbm(g*.02,4)+.3*(cellid(q*.8+7)-.5))*(.75+.25*smooth(0,.6,clod+crumb))
   rough = .95-.3*wet
+  spec = .1+.25*wet
   displace = .9*clod+.8*crumb+3*fbm(g*.02,3)+.25*fbm(g*.9,3)
   bump = .05*fbm(p*5,4)
 
 mat grass : soil color=rgb(.075,.062,.034) damp=.3
   green = smooth(-.25,.35,fbm(g*.07,4)+.4*fbm(g*.01+5,3))
-  color = mix(color,rgb(.062,.078,.022)*(1+.4*fbm(p*.4,4)),.75*green)
+  color = mix(color,rgb(.098,.128,.040)*(1+.4*fbm(p*.4,4)),.6+.35*green)
   rough = .9
+  spec = .1
 
-mat leaves : soil color=rgb(.10,.066,.042)
+mat leaves : soil color=rgb(.110,.062,.029) damp=.2
 
 mat moss color=rgb(.055,.072,.018)
   g = (p.x,0,p.z)
@@ -28,6 +31,7 @@ mat moss color=rgb(.055,.072,.018)
   tip = fbm(g*.9,4)
   color = mix(color*(1+.45*fbm(g*.03,4)),rgb(.125,.145,.036),smooth(.1,.5,tip+.5*fbm(g*.06,3)+.4*fbm(g*.008,3)))*(.6+.4*smooth(.2,.7,cushion))
   rough = .95
+  spec = .1
   sheen = .4
   displace = 5*cushion+.5*tip+4*fbm(g*.02,3)
   bump = .12*fbm(p*4,4)
@@ -66,6 +70,38 @@ mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slo
   rough = mix(.21,.9,white)
   spec = .264
 
+// Weathered stone, its pattern as large as on a boulder of 40 cm or `large`
+// times that. Lichen grows on top, moss where it is damp.
+mat pebble color=rgb(.235,.22,.195) damp=0 who=0 large=1
+  q = p/large+who+id*170
+  tone = fbm(q*.03+7,5)
+  chip = ridge(q*.10+3,5)
+  color = mix(color,rgb(.27,.20,.135),smooth(0,.5,tone))*(1+.5*fbm(q*.35,4)+.2*fbm(q*2.5,3))*(.72+.45*chip)
+  pale = smooth(.10,.36,fbm(q*.13+5,5)+.22*n.y-.10)
+  color = mix(color,rgb(.36,.37,.27),.75*pale)
+  green = smooth(.45,.75,.8*n.y+.7*fbm(q*.06+9,4)+damp-.45)*min(1,2*damp)
+  color = mix(color,rgb(.075,.095,.025)*(1+.5*fbm(q*1.5,3)),green)
+  rough = .92
+  spec = .22
+  bump = large*(.22*fbm(q*.8,5)+.5*chip)
+
+mat rockface : pebble
+  q = p/large+who
+  displace = large*(3.6*fbm(q*.045,4)+1.3*ridge(q*.10+3,2))
+
+// `rock 30`: about twice that wide, a different one each time.
+def rock r=20 flat=.7 worn=.45 sunk=.2 mossy=0 coarse=1
+  s = floor(0..9999)
+  if coarse<2
+    boulder r flat flat*rnd(.8,1.2) deep rnd(.65,.95) worn worn sunk sunk seed s rockface who s damp mossy large r/40
+  else
+    boulder r flat flat*rnd(.8,1.2) deep rnd(.65,.95) worn worn sunk sunk seg max(2,20/coarse) seed s pebble who s damp mossy large r/40
+
+// A handful of small stones, for `sow`.
+def stones r=2 spread=7 crowd=1 coarse=1
+  for i 5
+    boulder r*crowd*rnd(.35,1.15) flat rnd(.45,.8) deep rnd(.6,.95) worn rnd(.6,.95) sunk .3 seg max(2,6/coarse) seed 0..9999 pebble who i*31 large r/12 color rgb(.25,.225,.19)*rnd(.55,1.5) at rnd(-1,1)*spread*crowd,rnd(-1,1)*spread*crowd
+
 // Sand blown into ripples, with calm places between them.
 mod rippled every=9
   g = (p.x,0,p.z)
@@ -91,28 +127,195 @@ mod hills high=2500
   g = (p.x,0,p.z)
   displace = displace+high*(fbm(g*.00007,6,.42)+.3*fbm(g*.00003+3,2))
 
+// Worn mountains around an open valley: woods below, rock where it is steep,
+// snow high up.
+mod mountains high=150000 wide=380000 open=70000
+  g = (p.x,0,p.z)
+  rise = smooth(open*.5,open+wide*.6,len(g)*(1+.25*fbm(g/open,3)))
+  displace = displace+high*rise*eroded(g/wide+(.37,0,.61),9)
+  tall = p.y/high+.05*fbm(g*.00005,5)
+  steep = 1-up+.10*fbm(g*.0002,5)
+  color = mix(color,rgb(.024,.034,.017)*(1+.6*fbm(g*.0011,4)),smooth(.36,.27,tall)*smooth(.01,.03,tall))
+  rock = smooth(.22,.40,steep)*smooth(.02,.06,tall)
+  color = mix(color,rgb(.17,.16,.145)*(1+.7*fbm((p.x*.0002,p.y*.0012,p.z*.0002),6)),rock)
+  color = mix(color,rgb(.86,.88,.90),smooth(.44,.56,tall)*smooth(.52,.34,steep))
+  rough = .95
+  spec = .1
+
+// A hollow for a lake, with its shore at the origin and the water ahead.
+mod basin wide=60000 deep=500
+  c = (p.x,0,p.z+wide*.5)
+  shore = len(c)-wide*.5*(1+.5*fbm((p.x,0,p.z)*(2.2/wide),4)-.5*fbm((0,0,0),4))
+  bank = max(-deep,shore*.07)
+  displace = if(shore<0,bank,min(bank,60)+displace*smooth(0,6000,shore))
+
 // ---- Plants. One material colours all blades of a tuft: each carries a random
 // number in the whole part of uv.x, and uv.y runs from foot to tip.
 
-mat blade color=rgb(.069,.104,.038) dry=.12
+// Leaves pass on as much light as they reflect: `color` is both together.
+mat blade color=rgb(.135,.200,.052) dry=.12
   who = hash(floor(uv.x)+id*91)
   old = smooth(1-dry-.05,1-dry+.05,who+.25*fbm(wp*.004,3))
   tone = 1+.5*(hash(floor(uv.x)*1.7+3)-.5)+.3*fbm(wp*.01,4)
-  young = mix(color,rgb(.154,.19,.037),smooth(.2,1,uv.y)*.55+.25*fbm(wp*.006+5,3))
-  color = mix(young,rgb(.40,.30,.17),old)*tone
-  through = mix(.5,.25,old)
+  young = mix(color,rgb(.30,.36,.060),smooth(.2,1,uv.y)*.5+.25*fbm(wp*.006+5,3))
+  color = mix(young,rgb(.62,.47,.28),old)*tone
+  through = mix(.52,.35,old)
   rough = .42+.2*old
   spec = .4
   thin = 1
 
-def tuft crowd=1 h=16 : blade
-  blades 16 h width .52*crowd radius 4.2*crowd lean 13 curl 46 seg 5 seed 0..99999
-  blades 6 h*.55 width .42*crowd radius 4.8*crowd lean 30 curl 80 seg 4 seed 0..99999
+def tuft crowd=1 coarse=1 h=16 : blade
+  s = if(coarse>1,3,5)
+  blades 16 h width .52*crowd radius 4.2*crowd lean 13 curl 46 seg s seed 0..99999
+  blades 6 h*.55 width .42*crowd radius 4.8*crowd lean 30 curl 80 seg s seed 0..99999
+
+// ---- Trees. `growth` marks bark with uv.x around and uv.y along the wood, cm;
+// leaves are marked like blades.
+
+mat birchbark color=rgb(.52,.47,.40)
+  low = smooth(160,0,uv.y+60*fbm(uv.x*.05,2))
+  slit = smooth(.18,.42,fbm((uv.x*.10,uv.y*1.1,id),4))
+  scar = smooth(.22,.34,fbm((uv.x*.055,uv.y*.028,id+3),4)-.12+.3*low)
+  dark = clamp(max(.75*slit,scar),0,1)
+  color = mix(color*(1+.25*fbm((uv.x*.1,uv.y*.2,id),4)),rgb(.030,.026,.022),dark)
+  rough = .55+.4*dark
+  bump = .12*scar+.03*slit
+
+mat oakbark color=rgb(.17,.135,.10)
+  q = (uv.x*.30,uv.y*.045,id)+.35*fbm((uv.x*.2,uv.y*.08,id+5),3)
+  rise = smooth(.35,.95,ridge(q,4))
+  color = mix(rgb(.030,.022,.015),color*(1+.5*fbm(uv*.05,4)),rise)
+  color = mix(color,rgb(.085,.105,.045),.55*smooth(.05,.45,fbm(wp*.015,4)+.25*n.x))
+  rough = .95
+  bump = 1.1*rise
+
+mat pinebark color=rgb(.23,.125,.075)
+  q = (uv.x*.16,uv.y*.075,id)
+  plate = smooth(.03,.22,crack(q+.25*fbm(q*2,3)))
+  high = smooth(500,1100,uv.y)
+  color = mix(color,rgb(.40,.185,.080),high)*(.8+.5*cellid(q)+.4*fbm(uv*.3,4))
+  color = mix(rgb(.030,.018,.012),color,mix(plate,.75+.25*plate,high))
+  rough = .9
+  bump = mix(1.2,.25,high)*plate
+
+mat leafage color=rgb(.130,.196,.045) young=.4 dry=0
+  who = hash(floor(uv.x)+id*91)
+  tone = 1+.5*(who-.5)+.35*fbm(wp*.004,3)
+  fresh = young*smooth(.3,1,hash(floor(uv.x)*1.7+3)+.5*fbm(wp*.006+5,3))
+  color = mix(color,rgb(.330,.390,.060),fresh)*tone
+  color = mix(color,rgb(.55,.36,.13),smooth(1-dry-.03,1-dry+.03,who))
+  through = .54
+  rough = .38
+  spec = .5
+  thin = 1
+
+// Young leaves of what grows in the shade.
+mat greenery : leafage young=.7
+
+mat needle color=rgb(.072,.105,.042)
+  who = hash(floor(uv.x)+id*91)
+  color = mix(color,rgb(.18,.22,.07),.45*who*who)*(1+.4*fbm(wp*.005,3))
+  through = .3
+  rough = .45
+  spec = .5
+  thin = 1
+
+// `tree birch`, `tree pine 18m`: a different one each time.
+def tree h=0 birch=off pine=off fir=off palm=off coarse=1 crowd=1 kinds=12
+  s = floor(0..99999)
+  if birch
+    high = if(h>0,h,1500)*rnd(.88,1.1)
+    growth high high*.0105 bare .28 spread .42*crowd widest .35 limbs 36 twigs 12 sprigs 7 each 17 angle 48 lift .25 hang .85 gnarl .42 leaf 7.5 slim .8 coarse coarse seed s birchbark leaves leafage
+  else if pine
+    high = if(h>0,h,2000)*rnd(.88,1.1)
+    growth high high*.0115 bare .5 spread .38*crowd widest .55 limbs 32 twigs 12 sprigs 8 each 6 angle 82 lift .5 gnarl .6 leaf 11 slim .1 coarse coarse seed s needles pinebark leaves needle
+  else if fir
+    high = if(h>0,h,2200)*rnd(.85,1.1)
+    growth high high*.0105 bare .06 spread .36*crowd widest .04 limbs 90 twigs 16 sprigs 5 each 3 angle 96 lift .32 hang .25 gnarl .15 leaf 13 slim .17 coarse coarse seed s needles oakbark leaves needle
+  else if palm
+    high = if(h>0,h,900)*rnd(.85,1.1)
+    a = 0..2
+    tube 0,-2,0,21 high*.02,high*.05,0,15 high*.05*a,high*.4,0,12.5 high*.13*a,high*.75,0,11.5 high*.22*a,high,0,12 palmbark
+    fronds 27/crowd length 400 width 170*crowd pairs 62/coarse slim .075*coarse lean 72 vary 58 curl 62 droop 46 bare .2 widest .4 seed s at high*.22*a,high,0 leafage
+  else
+    high = if(h>0,h,1500)*rnd(.88,1.1)
+    growth high high*.022 bare .2 spread .95*crowd widest .5 forks 4 limbs 36 twigs 15 sprigs 8 each 17 angle 60 lift .4 hang .1 gnarl .7 leaf 13 slim .6 coarse coarse seed s oakbark leaves leafage
+
+mat palmbark color=rgb(.21,.175,.135)
+  ring = fract(uv.y*.16+.15*fbm(uv*.06,2))
+  color = color*(.55+.6*ring)*(1+.4*fbm((uv.x*.5,uv.y*.05,id),4))
+  rough = .9
+  bump = .5*ring
+
+// Leaves on the forest floor, from fresh yellow to rotten brown.
+mat fallenleaf color=rgb(.21,.125,.062)
+  who = hash(floor(uv.x)+id*91)
+  old = hash(floor(uv.x)*1.7+3)
+  color = mix(color,rgb(.41,.30,.12),smooth(.70,.95,who))*(.45+.9*old)
+  color = color*(1-.35*smooth(.06,0,abs(fract(uv.x)-.5))+.3*fbm(wp*1.5,3))
+  through = .25
+  rough = .55
+  spec = .4
+  thin = 1
+
+def litter crowd=1 length=7 : fallenleaf
+  fallen 9 radius 7*crowd deep 1.2 length length*crowd slim .6 seed 0..99999
+
+def fern crowd=1 h=55 : leafage young .8
+  fronds 11 length h*1.35 width h*.46*crowd pairs 24/crowd slim .36*crowd lobes 9/crowd lean 36 vary 18 curl 66 droop 12 bare .16 widest .34 seed 0..99999
+
+def bush h=170 crowd=1 coarse=1 kinds=12 : oakbark
+  growth h h*.013 bare .02 spread 1.25*crowd widest .3 forks 9 limbs 54 twigs 9 sprigs 6 each 10 angle 62 lift .35 hang .2 gnarl .8 leaf 6 slim .62 coarse coarse seed 0..99999 leaves greenery
+
+mat petal color=rgb(.78,.77,.72)
+  color = color*(.8+.35*fract(floor(uv.x)*.37))*mix(.75,1,uv.y)
+  through = .4
+  rough = .6
+  spec = .3
+  thin = 1
+
+// Wild flowers: `petal` rays around a heart, on a stem.
+def flower h=17..32 crowd=1 coarse=1 rays=15 r=1.25 petals=petal heart=rgb(.62,.36,.02)
+  s = r*crowd
+  few = max(4,rays/coarse)
+  blades 2 h width .16*crowd seg 2 lean 0 curl 0 seed 0..99999 blade
+  blades 3 h*.35 width .7*crowd radius .5 lean 35 curl 40 seg 3 seed 0..99999 blade
+  blades few s width s*5.7/few radius s*.18 lean 68..84 curl 6 seg if(coarse>2,1,3) seed 0..99999 petals at 0,h,0
+  ball s*.27 seg max(3,10/coarse) tall s*.3 heart matte at 0,h-.05,0
+
+// Grass with flowers in patches.
+def meadow : soil
+  ground grass hills 600
+  sow flower every 17 where fbm((p.x,0,p.z)*.004)*3-.3
+  sow flower rays 5 r .8 petals petal color rgb(.70,.46,.02) every 14 where fbm((p.x+900,0,p.z)*.005)*3-.4
+  sow flower rays 7 r 1.1 petals petal color rgb(.16,.13,.52) heart rgb(.1,.05,.2) every 26 where fbm((p.x,0,p.z+900)*.004)*3-.2
+
+// A wood: old and young trees, what grows under them and what fell.
+def forest birch=off pine=off fir=off
+  if birch
+    ground leaves hills 900
+    sow tree birch every 400 vary .6
+  else if pine
+    ground moss hills 900
+    sow tree pine every 520 vary .4
+    sow tree fir every 1300 vary .8
+  else if fir
+    ground moss hills 1500
+    sow tree fir every 420 vary .7
+  else
+    ground leaves hills 900
+    sow tree every 700 vary .6
+  sow bush every 900 where fbm((p.x,0,p.z)*.0012)*3
+  sow fern every 95 where fbm((p.x,0,p.z)*.0018)*3-.1
+  sow tuft every 11 where fbm((p.x+500,0,p.z)*.003)*3-.5
 
 // `ground grass`: the land to the horizon and what covers it. Any material
 // will do.
-def ground sand=off snow=off grass=off leaves=off moss=off rolling=1 : soil
-  if sand
+def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off rolling=1 : soil
+  if lake
+    land rolling*18*fbm((p.x,0,p.z)*.0011,4) basin level 25
+    sea fetch .6 swell 0 breeze 1.3
+  else if sand
     land rolling*18*fbm((p.x,0,p.z)*.0011,4) rippled
   else if snow
     land rolling*18*fbm((p.x,0,p.z)*.0011,4) drifted
@@ -120,3 +323,8 @@ def ground sand=off snow=off grass=off leaves=off moss=off rolling=1 : soil
     land rolling*18*fbm((p.x,0,p.z)*.0011,4)
   if grass
     sow tuft every 5.5
+  else if leaves
+    sow litter every 7 sway 0
+  else if gravel+shingle
+    sow stones every 14 sway 0
+    sow stones r 6 every 60 sway 0
