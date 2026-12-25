@@ -68,6 +68,7 @@ things that come in numbers. A setting of the material wins over a variable of
 the same name: `ball r ripe ripe`.
 Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2`, `disc r`, `sheet w,d`,
 `lathe r,y ..`, `extrude x,z .. height h`, `tube x,y,z[,r] .. radius r flat 1`,
+`band x,y .. width w thick t` (a strip: folded cloth, pages, straps),
 `height w,d EXPR(p)`, `solid w,h,d EXPR(p)` (matter where negative; several
 expressions meet in sharp edges; `cut EXPR inner MAT` takes away where positive
 and shows MAT there). `warp (X,Y,Z)`, in terms of `p`, bends any shape; relief

@@ -93,3 +93,119 @@ def strawberry_up kinds=4
 
 def strawberry
   strawberry_up tilt 75..108,0 turn 0..360 scale .9..1.12
+
+// ---- Citrus.
+
+mat rind color=rgb(.76,.45,.008) kind=0
+  g = cells(p*4.2+kind)
+  color = color*(1+.10*fbm(p*.5+id*30,3))*(1-.16*smooth(.32,.05,g))
+  rough = .4+.06*fbm(p*2,3)
+  coat = .4
+  coatrough = .25
+  sss = .25
+  radius = (.12,.07,.02)
+  displace = .1*fbm(p*.6+kind,3)
+  bump = -.02*smooth(.4,.05,g)+.01*fbm(p*2.4,3)
+
+// A cut face seen along the fruit's axis: juice sacs in segments, walls,
+// pith and the edge of the rind.
+mat pulp r=2.7 parts=9 kind=0 color=rgb(.80,.60,.10) skin=rgb(.76,.45,.008)
+  d = len(p.x,p.z)
+  a = atan(p.z,p.x)/6.2832*parts+.25*fbm(p*.7+kind,2)
+  i = floor(a)
+  wall = (.5-abs(fract(a)-.5))*6.2832*d/parts
+  pith = r*(.875+.03*fbm(p*1.3+kind,3))-d
+  in = min(min(wall-.022,pith),d-r*.07)-.1*smooth(.35,0,wall)*smooth(.35,0,pith)
+  flesh = smooth(0,.04,in)
+  q = (d*1.25+3*cellid((floor(fract(a)*4),i,kind)),fract(a)*4,i*7+kind)
+  sac = smooth(.02,.3,crack(q))
+  white = mix(rgb(.72,.62,.38),color,.25)
+  color = mix(mix(white,skin,smooth(.1,.04,r-d)),color*(.72+.28*sac)*(.8+.4*cellid(q)),flesh)
+  rough = mix(.55,.12,flesh)
+  coat = flesh
+  coatrough = .05
+  sss = mix(.6,1,flesh)
+  radius = (.4,.3,.08)
+  displace = .05*flesh*sac-.03*flesh+.02*fbm(p*2,3)*(1-flesh)
+
+def citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 skin=rgb(.76,.45,.008) flesh=rgb(.80,.60,.10) : rind
+  k = rnd()*50
+  m = long*.5
+  if cut==0
+    lathe 0,0 r*.13,.02 r*.24,m*.08 r*.6,m*.26 r*.93,m*.65 r,m r*.94,m*1.38 r*.62,m*1.75 r*.25,m*1.9 r*.16,m*2 0,m*1.99 smooth color skin kind k
+  if cut==1
+    lathe 0,0 r*.13,.02 r*.24,m*.08 r*.6,m*.26 r*.93,m*.65 r,m smooth color skin kind k
+    lathe 0,m r,m pulp r r parts parts kind k color flesh skin skin
+  if cut==2
+    lathe r*.99,0 r,.25 r*.99,.5 color skin kind k
+    lathe 0,.5 r*.99,.5 pulp r r parts parts kind k color flesh skin skin
+    lathe r*.99,0 0,0 pulp r r parts parts kind k color flesh skin skin
+
+def lemon half=off slice=off
+  citrus cut half+2*slice tilt (half+slice<.5)*(82..98)+half*(2..14),0 turn 0..360
+
+def orange half=off slice=off
+  citrus r 3.7 long 7.1 parts 10 cut half+2*slice skin rgb(.62,.20,.008) flesh rgb(.86,.21,.006) tilt (half+slice<.5)*(20..98)+half*(2..14),0 turn 0..360
+
+def lime half=off slice=off
+  citrus r 2.3 long 5.6 parts 10 cut half+2*slice skin rgb(.09,.16,.012) flesh rgb(.42,.52,.10) tilt (half+slice<.5)*(82..98)+half*(2..14),0 turn 0..360
+
+// ---- Bread.
+
+mat crumb kind=0 color=rgb(.62,.45,.25)
+  q = p+kind
+  a = cellid(q*(.9,1.15,.9))
+  b = cellid(q*2.6)
+  holes = max(smooth(.42*a,.2*a,cells(q*(.9,1.15,.9)))*step(.4,a),smooth(.45*b,.2*b,cells(q*2.6))*step(.3,b))
+  color = color*(1+.06*fbm(q*.6,3))*mix((1,1,1),(.78,.66,.5),holes)
+  rough = .9
+  sss = .8
+  radius = (.1,.07,.05)
+  displace = -.35*holes*(.3+.7*a)+.04*fbm(q*2.2,3)
+  bump = .035*fbm(q*7,3)-.03*smooth(.4,.1,cells(q*6))
+
+// Baked dough: darkest on top and on edges, dusted with flour, torn open
+// where it was slashed.
+mat crust kind=0 color=rgb(.40,.165,.045) flour=.5 slash=1
+  q = p+kind
+  s = p.z*.8+p.x*.55
+  k = s-6.2*floor(s/6.2+.5)
+  far = smooth(8.6,7,abs(p.x*.8-p.z*.55))*smooth(.35,.6,n.y)*slash
+  gash = far*smooth(1.15,.8,abs(k)+.35*fbm(q*.7,3))
+  lip = far*smooth(.35,0,abs(k-1.15))
+  bake = clamp(.45+.55*n.y+.6*fbm(q*.35,4)+.5*lip)
+  dust = flour*smooth(-.15,.45,fbm(q*.6,6)+.35*n.y-.1)*(1-gash)
+  skin = mix(rgb(.50,.27,.10),color*mix(1,.5,smooth(.6,1,bake)),bake)
+  color = mix(mix(skin,rgb(.60,.40,.20)*(1+.2*fbm(q*2,4)),gash*.85),rgb(.80,.72,.60),dust*.8)
+  rough = mix(.55,.92,max(dust,gash))
+  coat = .25*(1-max(dust,gash))
+  coatrough = .35
+  displace = .3*fbm(q*.22,2)+.05*fbm(q*1.1,4)+.35*lip-.5*gash+.12*gash*fbm(q*1.6,4)
+  bump = .02*fbm(q*5,4)-.03*smooth(.06,.01,crack(q*.9+.3*fbm(q*2,2)))*(1-gash)
+
+// The cut face of a slice is browned towards the crust around it.
+mat slice : crumb
+  brown = smooth(-.4,-.08,boxed(p-(0,p.y,.8),(7.6,20,8.2))-1.2-.5*smooth(1,-4,p.z)+.25*fbm(p*(.4,.1,.4)+kind,3))
+  color = mix(color,rgb(.42,.19,.06),brown)
+
+def bread kinds=3 : crust
+  lathe 0,0 7.6,0 9.3,.9 10.2,3 9.6,5.6 6.9,7.9 3,8.8 0,9 smooth kind rnd()*50 scale 1.25,1,.72
+
+// From a tin loaf, lying on its cut face.
+def bread_slice kinds=3 thick=1.3 : crust
+  k = rnd()*50
+  solid 11.5,thick,12.5 boxed(p-(0,0,.8),(7.6,20,8.2))-1.2-.5*smooth(1,-4,p.z)+.25*fbm(p*(.4,.1,.4)+k,3) cut max(p.y-thick+.02,.02-p.y) inner slice kind k slash 0 flour 0
+
+// ---- Coffee.
+
+mat roasted color=rgb(.058,.026,.013)
+  crease = smooth(.055,.015,abs(p.z-.05*sin(p.x*6)))*step(.55,n.y)
+  color = mix(color*(1+.3*fbm(p*3+id*50,3)),rgb(.20,.11,.055),crease*.7)
+  rough = .42+.08*fbm(p*5,3)
+  coat = .35
+  coatrough = .22
+  displace = -.11*crease+.012*fbm(p*4,3)
+  bump = .003*fbm(p*(9,9,14),3)
+
+def coffee_bean kinds=5 : roasted
+  solid 1,.42,.74 -smin(.36-.36*len(p.x/.47,(p.y-.36)/.35,p.z/.345),.39-p.y-.12*p.z*p.z,.04) res .02 tilt 0..180,0..60 scale .9..1.1

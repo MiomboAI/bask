@@ -2,7 +2,7 @@
 //! centred in x and z unless stated otherwise.
 
 use crate::mesh::Mesh;
-use em_base::{v3, V3};
+use em_base::{v3, Xf, V3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// Default crease angle: edges sharper than this stay sharp.
@@ -290,6 +290,44 @@ pub fn extrude(outline: &[(f32, f32)], h: f32, r: f32) -> Mesh {
     m
 }
 
+/// A strip `t` thick and `width` wide: `path` is its course in the xy plane,
+/// its width lies along z. Ends and edges are rounded.
+pub fn band(path: &[(f32, f32)], width: f32, t: f32) -> Mesh {
+    let n = path.len();
+    let across = |i: usize| {
+        let (a, b) = (path[i], path[i + 1]);
+        let l = (b.0 - a.0).hypot(b.1 - a.1).max(1e-9);
+        ((a.1 - b.1) / l, (b.0 - a.0) / l)
+    };
+    // At a corner both strips keep their thickness.
+    let left = |i: usize| {
+        let (u, v) = (across(i.max(1) - 1), across(i.min(n - 2)));
+        let k = 1.0 / (1.0 + u.0 * v.0 + u.1 * v.1).max(0.3);
+        ((u.0 + v.0) * k, (u.1 + v.1) * k)
+    };
+    let side = |i: usize, s: f32| {
+        let m = left(i);
+        (path[i].0 + m.0 * s * t * 0.5, path[i].1 + m.1 * s * t * 0.5)
+    };
+    // Along one side, around the end, back along the other.
+    let end = |i: usize, s: f32| {
+        let m = left(i);
+        (1..6).map(move |k| {
+            let (sn, cs) = (PI * k as f32 / 6.0).sin_cos();
+            let (a, b) = (cs * s * t * 0.5, sn * s * t * 0.5);
+            (path[i].0 + m.0 * a + m.1 * b, path[i].1 + m.1 * a - m.0 * b)
+        })
+    };
+    let mut outline: Vec<(f32, f32)> = (0..n).map(|i| side(i, 1.0)).collect();
+    outline.extend(end(n - 1, 1.0));
+    outline.extend((0..n).rev().map(|i| side(i, -1.0)));
+    outline.extend(end(0, -1.0));
+    let mut m = extrude(&outline, width, t * 0.3);
+    // The prism's outline lies in xz and its height along y: swap the two.
+    m.transform(&Xf { x: V3::X, y: V3::Z, z: V3::Y, o: v3(0.0, 0.0, -width * 0.5) });
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,6 +362,7 @@ mod tests {
             ("cylinder", lathe(&[(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (0.0, 2.0)], 96), 2.0 * PI),
             ("prism", extrude(&[(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (1.0, 1.0), (1.0, 3.0), (0.0, 3.0)], 2.0, 0.0), 10.0),
             ("rounded prism", extrude(&[(0.0, 0.0), (0.0, 4.0), (4.0, 4.0), (4.0, 0.0)], 2.0, 0.1), 32.0),
+            ("band", band(&[(0.0, 0.0), (10.0, 0.0), (10.0, 5.0)], 3.0, 0.1), 15.0 * 3.0 * 0.1),
             ("strap", tube(&[(V3::ZERO, 0.5), (v3(0.0, 40.0, 0.0), 0.5)], 0.3, 64), PI * 0.25 * 0.3 * 40.2),
             ("tube", tube(&[(V3::ZERO, 0.5), (v3(0.0, 4.0, 0.0), 0.5)], 1.0, 64), PI * 0.25 * 4.0 + 4.0 / 3.0 * PI * 0.125),
         ];

@@ -174,6 +174,24 @@ pub const PRIMS: &[Prim] = &[
         },
     },
     Prim {
+        // Its course is drawn in x,y and its width lies along z: folded cloth,
+        // turning pages, straps, coils.
+        name: "band",
+        params: &[("width", Req), ("thick", Num(0.1)), ("smooth", Off)],
+        points: true,
+        make: |a| {
+            let mut p = a.pairs()?;
+            if p.len() < 2 {
+                return Err("band needs at least two x,y points".into());
+            }
+            if a.on("smooth") {
+                let raw: Vec<[f32; 2]> = p.iter().map(|p| [p.0, p.1]).collect();
+                p = spline(&raw, 10).into_iter().map(|[x, y]| (x, y)).collect();
+            }
+            Ok(shapes::band(&p, a.num("width"), a.num("thick")))
+        },
+    },
+    Prim {
         name: "tube",
         params: &[("radius", Num(1.0)), ("flat", Num(1.0)), ("straight", Off), ("seg", Num(0.0))],
         points: true,

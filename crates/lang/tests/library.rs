@@ -1,0 +1,30 @@
+//! Every object of the standard library, as an author gets it without settings.
+
+use em_base::{par, Aabb};
+use em_lang::{Cache, Film};
+
+#[test]
+fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
+    let library = Film::compile("").unwrap();
+    let [names, ..] = library.vocabulary();
+    let faults = par::map(names.len(), |i| {
+        let film = Film::compile(names[i]).unwrap();
+        let mut stage = film.stage(0, Cache::default()).unwrap();
+        let scene = match stage.scene(0) {
+            Ok(s) => s,
+            Err(e) => return Some(format!("{}: {e:?}", names[i])),
+        };
+        let mut b = Aabb::EMPTY;
+        let mut triangles = 0;
+        for item in &scene.items {
+            b = b.union(&item.shape.bounds().transformed(&item.xf[0]));
+            triangles += item.shape.mesh.tri.len();
+        }
+        let size = b.size().max_comp();
+        // A flame hangs above its wick.
+        let stands = b.lo.y.abs() < 0.05 * size || !scene.volumes.is_empty();
+        (!stands || triangles > 400_000).then(|| format!("{}: from y {} up, {triangles} triangles", names[i], b.lo.y))
+    });
+    let faults: Vec<String> = faults.into_iter().flatten().collect();
+    assert!(faults.is_empty(), "{faults:#?}");
+}
