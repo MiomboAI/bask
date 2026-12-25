@@ -2,10 +2,10 @@
 
 use crate::args::Args;
 use crate::clock::Clock;
-use crate::encode::Encoder;
+use crate::encode::{Encoder, Format};
 use crate::sound;
 use em_lang::{Cache, Error, Film, Stage};
-use em_post::{denoise, develop, fade, meter, to_bytes, Exposure};
+use em_post::{denoise, develop, fade, meter, Exposure};
 use em_render::{render as trace, Settings, ShotCache};
 use em_sound::Track;
 use std::time::Instant;
@@ -28,7 +28,8 @@ pub fn render(args: &Args) -> Result<(), String> {
     let (w, h) = args.size((film.w, film.h));
     let spp = args.num("spp").unwrap_or(if args.on("draft") { 6.0 } else { 32.0 }) as u32;
     let out = args.get("o").unwrap_or("out.mp4");
-    let mut enc = Encoder::new(out, w, h, film.fps)?;
+    let format = Format::of(out)?;
+    let mut enc = None;
     let shots: Vec<usize> = match args.num("shot") {
         Some(n) => vec![(n as usize).clamp(1, film.shots.len()) - 1],
         None => (0..film.shots.len()).collect(),
@@ -49,12 +50,18 @@ pub fn render(args: &Args) -> Result<(), String> {
             let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
             let raw = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
             let px = clock.time("denoise", || denoise(&raw));
-            let rgb = clock.time("develop", || {
+            let px = clock.time("develop", || {
                 let mut px = develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32);
                 fade(&mut px, film.fade(s, f));
-                to_bytes(&px, f as u32)
+                px
             });
-            clock.time("encode", || enc.frame(&rgb))?;
+            // Opened with the first picture, so that a mistake in the film
+            // does not cost the previous version.
+            let enc = match &mut enc {
+                Some(e) => e,
+                None => enc.insert(Encoder::new(out, format, w, h, film.fps)?),
+            };
+            clock.time("encode", || enc.frame(&px, f as u32))?;
             done += 1;
             if done % 24 == 0 {
                 eprintln!("shot {} frame {f}: {:.2} s/frame", s + 1, start.elapsed().as_secs_f32() / done as f32);
@@ -63,10 +70,10 @@ pub fn render(args: &Args) -> Result<(), String> {
         track.shot(frames as f32 / film.fps, std::mem::take(&mut stage.sounds));
         cache = std::mem::take(&mut stage.cache);
     }
-    enc.finish()?;
+    enc.ok_or("no frames to render")?.finish()?;
     // A stretch of frames is for looking at; whole shots get their sound.
     if args.get("frames").is_none() {
-        clock.time("sound", || sound::join(out, track.finish()))?;
+        clock.time("sound", || sound::join(out, format, track.finish()))?;
     }
     eprintln!("{out}: {done} frames in {:.1} s; per frame: {}", start.elapsed().as_secs_f32(), clock.summary(done));
     Ok(())

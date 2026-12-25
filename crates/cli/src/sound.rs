@@ -1,6 +1,7 @@
 //! The soundtrack: joined to a rendered film, or alone with `em hear`.
 
 use crate::args::Args;
+use crate::encode::Format;
 use crate::film::report;
 use em_lang::{Cache, Film};
 use em_sound::{mix, Stereo, Track, RATE};
@@ -8,16 +9,18 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 /// Add the soundtrack to the video file `path`, leaving the picture as it is.
-pub fn join(path: &str, track: Track) -> Result<(), String> {
+pub fn join(path: &str, format: &Format, track: Track) -> Result<(), String> {
     if track.cues.is_empty() {
         return Ok(());
     }
     let sound = mix(&track);
-    let whole = format!("{path}.joined.mp4");
+    let whole = format!("{path}.joined.{}", format.ending);
     let mut ff = Command::new("ffmpeg")
         .args(["-y", "-loglevel", "error", "-i", path])
         .args(["-f", "f32le", "-ar", &(RATE as u32).to_string(), "-ac", "2", "-i", "-"])
-        .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", &whole])
+        .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy"])
+        .args(format.sound)
+        .arg(&whole)
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot start ffmpeg: {e}"))?;

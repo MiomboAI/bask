@@ -76,6 +76,21 @@ pub fn to_bytes(px: &[V3], frame: u32) -> Vec<u8> {
     out
 }
 
+/// Code values to 16 bits, little-endian, 256 to each of the 8-bit codes, as
+/// video tools count: deep enough to do without noise.
+pub fn to_words(px: &[V3]) -> Vec<u8> {
+    let mut out = vec![0u8; px.len() * 6];
+    const N: usize = 1 << 14;
+    par::chunks_mut(&mut out, N * 6, |part, bytes| {
+        for (b, p) in bytes.chunks_exact_mut(6).zip(&px[part * N..]) {
+            for (b, v) in b.chunks_exact_mut(2).zip(p.to_array()) {
+                b.copy_from_slice(&((v.clamp(0.0, 1.0) * (255.0 * 256.0) + 0.5) as u16).to_le_bytes());
+            }
+        }
+    });
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
