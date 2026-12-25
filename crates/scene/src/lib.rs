@@ -50,7 +50,6 @@ pub struct Scene {
     pub volumes: Vec<Volume>,
     pub camera: Camera,
     pub look: Look,
-    pub titles: Vec<Title>,
     /// Seconds since the shot began, at mid-shutter.
     pub time: f32,
 }

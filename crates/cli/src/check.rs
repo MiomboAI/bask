@@ -19,6 +19,11 @@ pub fn check(args: &Args) -> Result<(), String> {
     let mut said = HashSet::new();
     for s in source.shots(args) {
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
+        if film.shots[s].card {
+            say!("shot {} {}s: a title on black", s + 1, film.shots[s].dur);
+            cache = std::mem::take(&mut stage.cache);
+            continue;
+        }
         let v = stage.survey().map_err(|e| source.report(e))?;
         let tris: usize = v.scene.items.iter().map(|i| i.shape.mesh.tri.len()).sum();
         let c = &v.scene.camera;

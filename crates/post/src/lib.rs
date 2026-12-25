@@ -10,4 +10,4 @@ pub mod title;
 pub use denoise::{denoise, still, Plate};
 pub use develop::{develop, fade, to_bytes, to_words};
 pub use expose::{meter, Exposure};
-pub use title::title;
+pub use title::titles;

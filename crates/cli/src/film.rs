@@ -5,12 +5,11 @@ use crate::clock::Clock;
 use crate::encode::{Encoder, Format};
 use crate::sound;
 use crate::source::Source;
-use crate::window::Window;
+use crate::take::Take;
 use em_lang::{Cache, Error, Stage};
-use em_post::{denoise, develop, fade, meter, still, title, Exposure, Plate};
+use em_post::{meter, Exposure};
 use em_render::{render as trace, Settings, ShotCache};
 use em_sound::Track;
-use std::collections::HashMap;
 use std::time::Instant;
 
 /// Exposure for a whole shot, metered on small renders along its length.
@@ -37,28 +36,11 @@ pub fn render(args: &Args) -> Result<(), String> {
     let mut track = Track { fade: film.fades(), ..Track::default() };
     for s in source.shots(args) {
         let frames = film.frames(s);
-        let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
-        let mut shot_cache = ShotCache::new(Some(still));
-        let exposure = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
-        let (mut window, mut finish) = (Window::new(frames), HashMap::new());
+        let stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
+        let mut take = Take::new(film, s, stage, (w, h), spp);
         let (a, b) = args.range("frames").unwrap_or((0, frames));
         for f in a..b.min(frames) {
-            let around = window.around(f, |f| {
-                let scene = clock.time("scene", || stage.scene(f))?;
-                let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
-                let raw = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
-                finish.insert(f, (scene.look, scene.titles));
-                Ok(clock.time("denoise", || Plate::new(&raw)))
-            });
-            let (plates, mid) = around.map_err(|e| source.report(e))?;
-            let (look, titles) = finish.remove(&f).unwrap();
-            let px = clock.time("denoise", || denoise(plates, mid));
-            let px = clock.time("develop", || {
-                let mut px = develop(&px, w, h, &exposure, &plates[mid].camera, &look, f as u32);
-                titles.iter().for_each(|t| title(&mut px, w, h, t));
-                fade(&mut px, film.fade(s, f));
-                px
-            });
+            let px = take.picture(f, &mut clock).map_err(|e| source.report(e))?;
             // Opened with the first picture, so that a mistake in the film
             // does not cost the previous version.
             let enc = match &mut enc {
@@ -71,8 +53,8 @@ pub fn render(args: &Args) -> Result<(), String> {
                 eprintln!("shot {} frame {f}: {:.2} s/frame", s + 1, start.elapsed().as_secs_f32() / done as f32);
             }
         }
-        track.shot(frames as f32 / film.fps, std::mem::take(&mut stage.sounds));
-        cache = std::mem::take(&mut stage.cache);
+        track.shot(frames as f32 / film.fps, std::mem::take(&mut take.stage.sounds));
+        cache = std::mem::take(&mut take.stage.cache);
     }
     enc.ok_or("no frames to render")?.finish()?;
     // A stretch of frames is for looking at; whole shots get their sound.

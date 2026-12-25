@@ -2,7 +2,7 @@
 //! a title designer would unless told otherwise.
 
 use crate::args::Cursor;
-use crate::ast::{Cmd, Expr, Span, Unit};
+use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
 use em_base::{v3, V3};
@@ -51,24 +51,72 @@ fn find<T: Copy>(table: &[(&str, T)], w: &str) -> Option<T> {
     table.iter().find(|e| e.0 == w).map(|e| e.1)
 }
 
+/// Words that take the value after them.
+const TAKES: &[&str] = &["size", "fade", "track"];
+
+/// A title on black that belongs to no shot is one of its own, a card: how
+/// long it stands, and the statement without that time. Unless told
+/// otherwise it stands long enough to be read twice.
+pub(crate) fn card(c: &Cmd) -> Option<(f32, Cmd)> {
+    let is = |a: &Arg, w: &str| matches!(&a.e, Expr::Name(n) if n == w);
+    if !c.args.windows(2).any(|w| is(&w[0], "on") && is(&w[1], "black")) {
+        return None;
+    }
+    let (mut args, mut dur, mut words) = (vec![], None, 0);
+    let mut rest = c.args.iter();
+    while let Some(a) = rest.next() {
+        match &a.e {
+            Expr::Num(v, Unit::Time) => {
+                dur = Some(*v);
+                continue;
+            }
+            Expr::Range(from, to) => {
+                if let (Expr::Num(from, _), Expr::Num(to, _)) = (&**from, &**to) {
+                    dur = Some(to - from);
+                    continue;
+                }
+            }
+            Expr::Str(s) => words += s.split_whitespace().count(),
+            _ => {}
+        }
+        args.push(a.clone());
+        if TAKES.iter().any(|w| is(a, w)) {
+            args.extend(rest.next().cloned());
+        }
+    }
+    let read = (1.8 + 0.35 * words as f32).clamp(2.5, 7.0);
+    Some((dur.unwrap_or(read), Cmd { args, ..c.clone() }))
+}
+
 impl Builder<'_> {
-    /// The title as it stands at this moment, for a picture `aspect` times
-    /// as wide as high.
-    pub(crate) fn title(&mut self, c: &Cmd, at: Span, aspect: f32) -> Result<Title> {
+    /// All titles of a shot, `t` seconds into it.
+    pub(crate) fn titles(&mut self, all: &[(Cmd, Span)], t: f32, aspect: f32) -> Vec<Title> {
+        let mut titles = vec![];
+        for (c, at) in all {
+            match self.title(c, *at, t, aspect) {
+                Ok(t) => titles.push(t),
+                Err(e) => self.errors.push(e),
+            }
+        }
+        titles
+    }
+
+    /// One title at that moment, for a picture `aspect` times as wide as high.
+    fn title(&mut self, c: &Cmd, at: Span, t: f32, aspect: f32) -> Result<Title> {
         let wish = self.wish(c, at)?;
-        let clock = self.env.clock;
-        let rest = (0.12 * clock.dur).min(0.6);
-        let (from, to) = (wish.from.unwrap_or(rest), wish.to.unwrap_or(clock.dur - rest));
+        let dur = self.env.clock.dur;
+        let rest = (0.12 * dur).min(0.6);
+        let (from, to) = (wish.from.unwrap_or(rest), wish.to.unwrap_or(dur - rest));
         let fade = wish.fade.min(0.4 * (to - from)).max(1e-3);
         // Up from `a` on, gone at `b`.
         let shown = |a: f32, b: f32| {
-            let u = ((clock.t - a).min(b - clock.t) / fade).clamp(0.0, 1.0);
+            let u = ((t - a).min(b - t) / fade).clamp(0.0, 1.0);
             u * u * (3.0 - 2.0 * u)
         };
-        // Black comes before the letters and leaves after them, and stays
-        // where nothing would be seen before or after.
-        let first = if from < 2.0 * fade { f32::MIN } else { from - fade };
-        let last = if to > clock.dur - 2.0 * fade { f32::MAX } else { to + fade };
+        // Black comes before the letters and lifts after them if they were
+        // given a time that leaves some of the picture.
+        let first = wish.from.map(|t| t - fade).filter(|t| *t > 0.0).unwrap_or(f32::MIN);
+        let last = wish.to.map(|t| t + fade).filter(|t| *t < dur).unwrap_or(f32::MAX);
         let opacity = shown(from, to);
         Ok(Title {
             outlines: if opacity > 0.0 { wish.typeset(aspect) } else { vec![] },
@@ -109,6 +157,10 @@ impl Builder<'_> {
                 Expr::Name(n) => n.as_str(),
                 _ => "",
             };
+            if word == "color" {
+                // What follows says so by itself.
+                continue;
+            }
             if let Some(p) = find(PLACES, word) {
                 w.anchor = [w.anchor[0] + p[0], w.anchor[1] + p[1]];
             } else if let Some(s) = find(SIZES, word) {
@@ -117,7 +169,7 @@ impl Builder<'_> {
                 w.weight = k;
             } else if ["serif", "sans"].contains(&word) {
                 w.serif = word == "serif";
-            } else if ["size", "fade", "track"].contains(&word) {
+            } else if TAKES.contains(&word) {
                 let v = args.numbers(self, word, a.span)?[0];
                 match word {
                     "size" => w.size = Some(v),
@@ -204,11 +256,12 @@ impl Wish {
 #[cfg(test)]
 mod tests {
     use crate::{Cache, Film};
+    use em_base::v3;
     use em_scene::Title;
 
     fn titles(src: &str, frame: usize) -> Vec<Title> {
         let film = Film::compile(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
-        film.stage(0, Cache::default()).unwrap().scene(frame).unwrap_or_else(|e| panic!("{src}: {e:?}")).titles
+        film.stage(0, Cache::default()).unwrap().titles(frame).unwrap_or_else(|e| panic!("{src}: {e:?}"))
     }
     /// Left, bottom, right and top of the letters from their anchor.
     fn bounds(t: &Title) -> [f32; 4] {
@@ -219,6 +272,8 @@ mod tests {
     fn titles_come_and_go() {
         let at = |f: usize| titles("ball 3\nshot 4s\n  title \"DAWN\" 1..3s", f)[0].opacity;
         assert_eq!([at(0), at(24), at(48), at(72), at(95)], [0.0, 0.0, 1.0, 0.0, 0.0]);
+        let red = &titles("ball 3\nshot 2s\n  title \"DAWN\" colour #ff0000", 24)[0];
+        assert!((red.color - v3(1.0, 0.0, 0.0)).len() < 1e-3);
         assert!(at(30) > 0.1 && at(30) < 0.9);
     }
 
@@ -234,10 +289,35 @@ mod tests {
     }
 
     #[test]
-    fn outside_a_shot_it_opens_the_film() {
-        let film = Film::compile("title \"ONE\" on black\nball 3\nshot 2s\nshot 2s").unwrap();
-        let count = |s: usize| film.stage(s, Cache::default()).unwrap().scene(24).unwrap().titles.len();
-        assert_eq!((count(0), count(1)), (1, 0));
-        assert_eq!(titles("title \"ONE\" on black\nball 3\nshot 2s", 0)[0].black, 1.0);
+    fn times_count_from_the_start_of_the_shot() {
+        assert_eq!(titles("ball 3\nshot 4s from 10s\n  title \"DAWN\" 1..3s", 48)[0].opacity, 1.0);
+    }
+
+    #[test]
+    fn black_gives_the_picture_back() {
+        let at = |times: &str, f: usize| titles(&format!("ball 3\nshot 4s\n  title \"DAWN\" on black {times}"), f)[0].black;
+        // Up to its end there is only lettering, then the picture.
+        assert_eq!([at("0..2s", 0), at("0..2s", 46), at("0..2s", 72)], [1.0, 1.0, 0.0]);
+        assert_eq!([at("2..4s", 0), at("2..4s", 48), at("2..4s", 95)], [0.0, 1.0, 1.0]);
+        assert_eq!([at("", 0), at("fade .1s", 48), at("fade .1s", 95)], [1.0; 3]);
+    }
+
+    #[test]
+    fn on_black_outside_a_shot_it_is_a_card() {
+        let film = |src: &str| Film::compile(src).unwrap();
+        let shots = |f: &Film| f.shots.iter().map(|s| (s.card, s.dur)).collect::<Vec<_>>();
+        let f = film("fade in 1s\ntitle \"ONE\" on black fade .3s\nsound rain\nsound bell 1s\nball 3\nshot 2s\nshot 3s\ntitle \"END\" on black 4s");
+        assert_eq!(shots(&f), [(true, 2.5), (false, 2.0), (false, 3.0), (true, 4.0)]);
+        assert_eq!([0, 1, 2].map(|s| f.shots[s].fade[0]), [1.0, 1.0, 0.0]);
+        // Nothing of the scene shows, and only what lasts is heard.
+        let mut card = f.stage(0, Cache::default()).unwrap();
+        assert!((0..60).all(|k| card.titles(k).unwrap()[0].covers()));
+        assert_eq!((card.sounds.len(), f.stage(1, Cache::default()).unwrap().sounds.len()), (1, 2));
+        // Over the picture it belongs to the shot that follows.
+        let f = film("ball 3\nshot 2s\ntitle \"TWO\"\nshot 3s");
+        assert_eq!(shots(&f), [(false, 2.0), (false, 3.0)]);
+        assert_eq!([0, 1].map(|s| f.stage(s, Cache::default()).unwrap().titles(36).unwrap().len()), [0, 1]);
+        assert_eq!(shots(&film("title \"ALONE\" on black 0..3s")), [(true, 3.0)]);
+        assert_eq!(shots(&film("title \"ONE\" on black\nball 3")), [(true, 2.5), (false, 4.0)]);
     }
 }

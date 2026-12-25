@@ -71,7 +71,8 @@ whole film, sound included.
 **Titles** `title "MORNING" "a film about coffee"` (further lines are smaller),
 optional `low top left right`, `small large huge` or `size 8%` (capitals, of
 the picture's height), `serif light bold`, a colour, `1..3s`, `fade .5`, and
-`on black`. Above the first shot it opens the film.
+`on black`. Written between shots it lies over the next one, or `on black 4s`
+is a card of its own there, first and last in the film too.
 **Look** on a `look` or `shot` line: stocks `kodak fuji cinestill noir vintage
 documentary`, leanings `moody bright soft punchy faded warm cool mono clean`,
 `ev -.5`, and `contrast saturation grain bloom halation vignette` with a value
@@ -102,8 +103,9 @@ and `haze` are what is outside, and `lux` is the light it gives the subject.
 Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2 hole r`, `disc r`,
 `sheet w,d`, `lathe r,y ..`, `extrude x,z .. height h hole r`, `tube
 x,y,z[,r] .. radius r flat 1`, `band x,y .. width w thick t` (a strip: folded
-cloth, pages, straps), `text "OPEN" 12 depth 2 [serif bold light flat]`
-(letters 12 high; thin and `flat` on a surface they look printed);
+cloth, pages, straps), `text "OPEN" 12 depth 2 [serif bold light]` (letters
+12 high; `flat` lies down, thin it looks printed; `engraved` is a slab with sunk
+letters);
 points may be a formula in `u`, 0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2`
 is a spring;
 `height w,d EXPR(p)`, `solid w,h,d EXPR(p)` (matter where negative; several

@@ -16,3 +16,10 @@ pub struct Title {
     /// How much of the picture behind has given way to black.
     pub black: f32,
 }
+
+impl Title {
+    /// Does nothing of the picture behind show?
+    pub fn covers(&self) -> bool {
+        self.black >= 1.0
+    }
+}

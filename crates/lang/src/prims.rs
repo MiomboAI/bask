@@ -1,5 +1,6 @@
 //! Built-in shapes. Like every object they stand on y = 0, centred in x, z.
 
+use crate::letters;
 use crate::plants::PLANTS;
 use crate::value::Val;
 use em_base::{v3, Aabb, Xf, V3};
@@ -83,28 +84,6 @@ fn lift(mut m: Mesh, y: f32) -> Mesh {
     m
 }
 
-/// Solid letters with capitals of the given height: upright, or lying on
-/// their backs.
-fn lettering(line: &em_type::Line, height: f32, depth: f32, round: f32, lying: bool) -> Mesh {
-    let k = height / em_type::CAPS as f32;
-    let mut all = Mesh::default();
-    for glyph in &line.glyphs {
-        // Extrusion works on the ground, where the page runs towards the eye.
-        let page = |l: &em_type::Loop| -> Vec<P2> { l.iter().map(|p| ((p.0 - 0.5 * line.width) as f32 * k, p.1 as f32 * -k)).collect() };
-        let (solids, holes): (Vec<_>, Vec<_>) = glyph.iter().partition(|l| em_type::area(l) > 0.0);
-        for s in solids {
-            let own: Vec<Vec<P2>> = holes.iter().filter(|h| em_type::contains(s, h[0])).map(|h| page(h)).collect();
-            all.append(&shapes::extrude(&page(s), &own, depth, round));
-        }
-    }
-    if !lying {
-        all.transform(&Xf::rotate(V3::X, std::f32::consts::FRAC_PI_2));
-    }
-    let b = all.bounds();
-    all.transform(&Xf::translate(v3(0.0, -b.lo.y, -0.5 * (b.lo.z + b.hi.z))));
-    all
-}
-
 use D::*;
 
 pub const PRIMS: &[Prim] = &[
@@ -149,8 +128,8 @@ pub const PRIMS: &[Prim] = &[
         },
     },
     Prim {
-        // Letters standing on their line, facing the front. Thin ones laid
-        // on a surface look printed, thicker ones cut out.
+        // Letters standing on their line, facing the front, or sunk into a
+        // slab. Thin ones laid on a surface look printed.
         name: "text",
         params: &[
             ("line", Req),
@@ -162,16 +141,20 @@ pub const PRIMS: &[Prim] = &[
             ("bold", Off),
             ("light", Off),
             ("flat", Off),
+            ("engraved", Off),
         ],
         points: false,
         make: |a| {
             let Some(Val::Word(line)) = a.vals.get("line") else { return Err("text needs its letters in quotes: text \"OPEN\" 12".into()) };
             let weight = if a.on("bold") { 1.6 } else if a.on("light") { 0.68 } else { 1.0 };
             let face = if a.on("serif") { em_type::Face::serif(weight) } else { em_type::Face::sans(weight) };
-            let height = a.num("height");
-            let depth = if a.num("depth") < 0.0 { 0.15 * height } else { a.num("depth") };
-            let round = if a.num("round") < 0.0 { (0.012 * height).min(0.2 * depth) } else { a.num("round") };
-            Ok(lettering(&em_type::set(line, &face, a.num("track") as f64 * em_type::CAPS), height, depth, round, a.on("flat")))
+            let line = em_type::set(line, &face, a.num("track") as f64 * em_type::CAPS);
+            let (height, sunk) = (a.num("height"), a.on("engraved"));
+            let or = |name: &str, usual: f32| if a.num(name) < 0.0 { usual } else { a.num(name) };
+            let depth = or("depth", if sunk { 0.06 } else { 0.15 } * height);
+            let round = or("round", (0.012 * height).min(0.2 * depth));
+            let make = if sunk { letters::engraved } else { letters::raised };
+            Ok(letters::posed(make(&line, height, depth, round), a.on("flat")))
         },
     },
     Prim {

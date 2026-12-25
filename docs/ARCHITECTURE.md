@@ -128,8 +128,9 @@ the way of the light: `optics` (red and blue images of unequal size, dark
 corners), `glare` (scatter in the lens, halation in the film base) with `star`
 (spikes from the iris, stopped down only), `grain` in stops of exposure,
 `print` (one measured curve for negative and print, crosstalk, tints). `title`
-lays lettering over the developed picture with exact coverage. Constants are
-checked against the statistics of 48 photographs: tone, grain, edge widths.
+lays lettering over the developed picture with exact coverage; it comes from
+`Stage::titles`, not with the scene, so that frames under a black card are
+never rendered. Constants are checked against the statistics of 48 photographs: tone, grain, edge widths.
 
 ## Sound (`em-sound`)
 

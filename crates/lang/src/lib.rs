@@ -17,6 +17,7 @@ pub mod film;
 pub mod group;
 pub mod idiom;
 pub mod lamps;
+pub mod letters;
 pub mod look;
 pub mod material;
 pub mod motion;

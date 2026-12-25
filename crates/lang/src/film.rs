@@ -11,6 +11,7 @@ use crate::parse::parse;
 use crate::scenery::{self, Surroundings, Vantage};
 use crate::sims::Physics;
 use crate::survey::{self, Sight};
+use crate::title;
 use crate::view::Rig;
 use crate::vista::Viewpoint;
 use em_base::{hash, v3, Aabb, Xf, V3};
@@ -50,12 +51,14 @@ pub struct Shot {
     pub fade: [f32; 2],
     /// Statements outside any shot, present in all of them.
     common: Vec<Stmt>,
+    /// Lettering on black by itself: nothing of the scene shows.
+    pub card: bool,
     body: Vec<Stmt>,
 }
 
 impl Default for Shot {
     fn default() -> Shot {
-        Shot { dur: 4.0, start: 0.0, fade: [0.0; 2], common: vec![], body: vec![] }
+        Shot { dur: 4.0, start: 0.0, fade: [0.0; 2], card: false, common: vec![], body: vec![] }
     }
 }
 
@@ -119,6 +122,8 @@ impl Film {
             }
         }
         let mut errors = vec![];
+        // Titles waiting for the shot they lie over.
+        let mut waiting = vec![];
         for s in idiom::canonical(parse(src, 0)?, &f.lib) {
             let c = match &s.kind {
                 _ if f.define(&s) => continue,
@@ -155,24 +160,32 @@ impl Film {
                         }
                     }
                     shot.fade = take_fades(&mut shot.body, &mut errors);
+                    shot.body.append(&mut waiting);
                     f.shots.push(shot);
                 }
+                "title" => match title::card(c) {
+                    Some((dur, c)) => {
+                        let body = vec![Stmt { kind: StmtKind::Cmd(c), ..s }];
+                        f.shots.push(Shot { dur, card: true, body, ..Shot::default() });
+                    }
+                    None => waiting.push(s),
+                },
                 _ => common.push(s),
             }
         }
-        if f.shots.is_empty() {
+        let [open, close] = take_fades(&mut common, &mut errors);
+        let only_cards = f.shots.iter().all(|s| s.card);
+        if only_cards && (f.shots.is_empty() || !common.is_empty()) {
             f.shots.push(Shot::default());
         }
-        // Written outside any shot, they open and close the film, and a title
-        // opens it.
-        let is_title = |s: &Stmt| matches!(&s.kind, StmtKind::Cmd(c) if c.head == "title");
-        let (titles, mut common): (Vec<Stmt>, Vec<Stmt>) = common.into_iter().partition(is_title);
-        f.shots[0].body.extend(titles);
-        let [open, close] = take_fades(&mut common, &mut errors);
         f.shots.iter_mut().for_each(|s| s.join(&common));
-        let last = f.shots.len() - 1;
-        f.shots[0].fade[0] += open;
-        f.shots[last].fade[1] += close;
+        let first = f.shots.iter().position(|s| !s.card).unwrap_or(0);
+        let last = f.shots.iter().rposition(|s| !s.card).unwrap_or(0);
+        f.shots[last].body.append(&mut waiting);
+        // Fades outside any shot open and close the film: the cards at its
+        // ends, and the picture next to them.
+        f.shots[..=first].iter_mut().for_each(|s| s.fade[0] += open);
+        f.shots[last..].iter_mut().for_each(|s| s.fade[1] += close);
         if errors.is_empty() {
             Ok(f)
         } else {
@@ -240,6 +253,7 @@ impl Film {
             if let Some((c, at)) = &m.place {
                 b.attempt(|b| b.raise(c, *at, &Aabb::EMPTY));
             }
+            b.titles(&m.titles, 0.0, 1.0);
             all.extend(b.errors.into_iter().filter(|e| !all.contains(e)).collect::<Vec<_>>());
         }
         all.sort_by_key(|e| (e.span.file, e.span.line, e.span.col));
@@ -268,13 +282,14 @@ impl Film {
         let view = b.view(&camera, &m.names).map_err(|e| b.errors.push(e));
         let timed = std::mem::replace(&mut b.env.timed, others);
         let sky = b.air(&m.air).map_err(|e| b.errors.push(e));
+        let aspect = self.w as f32 / self.h as f32;
+        b.titles(&m.titles, 0.0, aspect);
         checked(&mut b)?;
         let (Ok(view), Ok((sky, _))) = (view, sky) else { unreachable!("errors were reported") };
         if things.is_empty() && set.is_some() {
             // Only a place: show the middle of it.
             things = Aabb::new(v3(-90.0, 0.0, -60.0), v3(90.0, 130.0, 60.0));
         }
-        let aspect = self.w as f32 / self.h as f32;
         let rig = Rig::new(view, aspect, dur, shot as u32, &m.names, &things);
         let (center, reach) = rig.interest(&m.names);
         let camera = timed.then_some((camera, things));
@@ -287,9 +302,15 @@ impl Film {
         let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect);
         let place = set.map(|set| Vantage { center, reach, views }.divide(set, sky));
         let heard = m.all.sounds.iter().chain(place.iter().flat_map(|p| &p.near.sounds));
-        let sounds = heard.map(|c| rig.hear(c)).collect();
+        let mut sounds: Vec<_> = heard.map(|c| rig.hear(c)).collect();
+        if self.shots[shot].card {
+            // Rain and music begin under the lettering, events wait for their
+            // picture.
+            sounds.retain(|c| c.voice.lasts() && c.from <= 0.0 && c.until.is_none());
+        }
+        let titled = !m.titles.is_empty();
         let first = m.names;
-        Ok(Stage { film: self, shot, sounds, cache, rig, camera, viewpoint, physics, place, first })
+        Ok(Stage { film: self, shot, sounds, cache, rig, camera, viewpoint, physics, place, first, titled })
     }
 }
 
@@ -304,7 +325,7 @@ struct Moment {
     /// The set it plays in.
     place: Option<(Cmd, Span)>,
     look: Look,
-    titles: Vec<Title>,
+    titles: Vec<(Cmd, Span)>,
 }
 
 impl Moment {
@@ -360,6 +381,7 @@ pub struct Stage<'a> {
     place: Option<Surroundings>,
     /// Every object as it is at the start of the shot.
     first: Names,
+    titled: bool,
 }
 
 /// Run all statements of a shot at scene time `t`.
@@ -382,10 +404,7 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
                     b.errors.push(e);
                 }
             }
-            "title" => match b.title(&c, at, film.w as f32 / film.h as f32) {
-                Ok(t) => m.titles.push(t),
-                Err(e) => b.errors.push(e),
-            },
+            "title" => m.titles.push((c, at)),
             w if b.is_set(w) => m.place = Some((c, at)),
             _ => {}
         }
@@ -447,7 +466,7 @@ impl Stage<'_> {
                 Err(e) => b.errors.push(e),
             }
         }
-        let mut scene = Scene { time: b.env.clock.t, look: m.look, titles: m.titles, ..Scene::default() };
+        let mut scene = Scene { time: b.env.clock.t, look: m.look, ..Scene::default() };
         match b.air(&m.air) {
             Ok((env, haze)) => (scene.env, scene.haze) = (env.unwrap_or_default(), haze),
             Err(e) => b.errors.push(e),
@@ -479,6 +498,19 @@ impl Stage<'_> {
         };
         let start = at(0.0)?;
         Ok(Survey { later: at(dur)?.sights, ..start })
+    }
+
+    /// The lettering over the picture of `frame`.
+    pub fn titles(&mut self, frame: usize) -> Fallible<Vec<Title>> {
+        if !self.titled {
+            return Ok(vec![]);
+        }
+        let t = frame as f32 / self.film.fps;
+        let start = self.film.shots[self.shot].start;
+        let (mut b, m) = lay_out(self.film, self.shot, &mut self.cache, start + t);
+        let titles = b.titles(&m.titles, t, self.film.w as f32 / self.film.h as f32);
+        checked(&mut b)?;
+        Ok(titles)
     }
 
     /// The scene during the exposure of `frame`.

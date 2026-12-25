@@ -10,14 +10,16 @@ use em_scene::Title;
 const SHADE: f32 = 0.6;
 const REACH: f32 = 0.016;
 
-/// Lay `t` over a picture of code values.
-pub fn title(px: &mut [V3], w: usize, h: usize, t: &Title) {
-    if t.black > 0.0 {
-        px.iter_mut().for_each(|p| *p = *p * (1.0 - t.black));
+/// Lay titles over a picture of code values: black goes behind all of them.
+pub fn titles(px: &mut [V3], w: usize, h: usize, all: &[Title]) {
+    let black = all.iter().map(|t| t.black).fold(0.0, f32::max);
+    if black > 0.0 {
+        px.iter_mut().for_each(|p| *p = *p * (1.0 - black));
     }
-    if t.opacity <= 0.0 {
-        return;
-    }
+    all.iter().filter(|t| t.opacity > 0.0).for_each(|t| letter(px, w, h, t));
+}
+
+fn letter(px: &mut [V3], w: usize, h: usize, t: &Title) {
     let scale = h as f32;
     let at = (0.5 * (1.0 + t.anchor[0]) * w as f32, 0.5 * (1.0 - t.anchor[1]) * scale);
     let mut lines: Vec<Vec<(f32, f32)>> =
@@ -158,9 +160,13 @@ mod tests {
     }
 
     #[test]
-    fn a_card_covers_the_picture() {
-        let mut px = vec![V3::splat(0.5); 64];
-        title(&mut px, 8, 8, &Title { black: 1.0, ..Title::default() });
-        assert!(px.iter().all(|p| *p == V3::ZERO));
+    fn black_goes_behind_every_title() {
+        let square = vec![vec![[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]];
+        let letters = Title { outlines: square, color: V3::ONE, opacity: 1.0, ..Title::default() };
+        let card = Title { black: 1.0, ..Title::default() };
+        let mut px = vec![V3::splat(0.5); 16 * 8];
+        titles(&mut px, 16, 8, &[letters, card]);
+        assert_eq!(px[4 * 16], V3::ZERO);
+        assert!((px[4 * 16 + 8].x - 1.0).abs() < 1e-4);
     }
 }

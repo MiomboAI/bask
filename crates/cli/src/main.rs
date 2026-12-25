@@ -16,6 +16,7 @@ mod encode;
 mod film;
 mod sheet;
 mod sound;
+mod take;
 mod window;
 mod source;
 

@@ -5,7 +5,7 @@ use crate::check::complaints;
 use crate::film::expose;
 use crate::source::Source;
 use em_lang::{Cache, Film};
-use em_post::{develop, still, title, to_bytes};
+use em_post::{develop, still, titles, to_bytes};
 use em_render::{render as trace, Settings, ShotCache};
 
 /// Which moments of which shots to show: the middle of each, unless times are
@@ -51,7 +51,8 @@ pub fn look(args: &Args) -> Result<(), String> {
     for (s, moments) in moments {
         let frames = film.frames(s);
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
-        for c in complaints(&stage.survey().map_err(|e| source.report(e))?) {
+        let survey = stage.survey().map_err(|e| source.report(e))?;
+        for c in complaints(&survey).iter().filter(|_| !film.shots[s].card) {
             eprintln!("! shot {}: {c}", s + 1);
         }
         let mut shot_cache = ShotCache::new(Some(still));
@@ -63,7 +64,7 @@ pub fn look(args: &Args) -> Result<(), String> {
             let raw = trace(&scene, &mut shot_cache, &set);
             let px = if args.on("raw") { raw.beauty() } else { still(&raw) };
             let mut px = develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32);
-            scene.titles.iter().for_each(|t| title(&mut px, w, h, t));
+            titles(&mut px, w, h, &stage.titles(f).map_err(|e| source.report(e))?);
             let rgb = to_bytes(&px, f as u32);
             let (x, y) = (k % cols * w, k / cols * h);
             for (j, row) in rgb.chunks_exact(w * 3).enumerate() {
