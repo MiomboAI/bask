@@ -69,7 +69,7 @@ pub fn fit(light: &[Signal], guides: &[&Plane]) -> Vec<Vec<Plane>> {
             let mut weight = vec![0.0; w];
             total(4 * k + 3, y, &mut weight);
             total(4 * k + c, y, row);
-            row.iter_mut().zip(&weight).for_each(|(v, w)| *v = (*v / w).max(0.0));
+            row.iter_mut().zip(&weight).for_each(|(v, w)| *v /= w);
         });
         p
     };
@@ -132,7 +132,10 @@ impl Tile<'_> {
                 v.mul_add(weight[i], Fx8::load(d)).store(d);
             };
             for c in 0..if dark { 0 } else { 3 } {
-                put(c, x.iter().zip(&slopes).fold(Fx8::zero(), |v, (x, s)| x[i].mul_add(Fx8::splat(s[c]), v)));
+                let said = x.iter().zip(&slopes).fold(Fx8::zero(), |v, (x, s)| x[i].mul_add(Fx8::splat(s[c]), v));
+                // Beside something very bright a straight line may lead below
+                // no light at all, and would take away from what others say.
+                put(c, said.max(Fx8::zero()));
             }
             put(3, Fx8::one());
         }
@@ -264,6 +267,22 @@ fn solve(x: &[Cells], weight: &Cells, light: &[Cells; 3], var: f32) -> Slopes {
 mod tests {
     use super::*;
     use em_base::{hash, V3};
+
+    /// Something very bright and noisy must not put out the light beside it.
+    #[test]
+    fn no_dark_blocks_beside_a_flame() {
+        let (w, h) = (64, 48);
+        let flame = |i: usize| (28..36).contains(&(i % w)) && (18..26).contains(&(i / w));
+        // Mean and standard deviation: wild within the flame, faint around it.
+        let of = |i: usize| if flame(i) { (60.0, 60.0) } else { (1.0, 0.3) };
+        let wild = |i: usize| -hash::Rng::new(i as u32).f().max(1e-3).ln() - 1.0;
+        let noisy = |i: usize| V3::splat((of(i).0 + of(i).1 * wild(i)).max(0.0));
+        let light = Signal::colour(w, h, noisy, |i| 3.0 * of(i).1 * of(i).1);
+        let ramp = Plane::from_fn(w, h, |i| (i % w) as f32 * 0.01);
+        let out = fit(std::slice::from_ref(&light), &[&ramp]);
+        let darkest = (0..w * h).filter(|i| !flame(*i)).map(|i| out[0][0].at((i % w) as isize, (i / w) as isize)).fold(f32::MAX, f32::min);
+        assert!(darkest > 0.3, "darkest {darkest}");
+    }
 
     /// Light that follows a guide and rises across the picture, under heavy
     /// noise: both relations must survive, up to the border.
