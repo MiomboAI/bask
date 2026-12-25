@@ -21,9 +21,11 @@ const GAP: f32 = 0.6;
 /// Beams followed together.
 const BATCH: u32 = 256;
 
-/// A window in front of a body and how finely its tiles are divided.
+/// A window in front of a body, the light that shines through it, and how
+/// finely its tiles are divided.
 pub struct Cast {
     window: Window,
+    light: u32,
     item: u32,
     tiles: [usize; 2],
     /// Cells along the side of each tile.
@@ -32,11 +34,11 @@ pub struct Cast {
 
 impl Cast {
     /// `px` is the size of a pixel at the body, cm.
-    pub fn new(window: Window, item: u32, px: f32) -> Cast {
+    pub fn new(window: Window, light: u32, item: u32, px: f32) -> Cast {
         let long = window.size[0].max(window.size[1]);
         let side = long / (long / (px * TILE)).clamp(TILES.0, TILES.1);
         let tiles = window.size.map(|s| (s / side).ceil().max(1.0) as usize);
-        Cast { window, item, tiles, fine: vec![1; tiles[0] * tiles[1]] }
+        Cast { window, light, item, tiles, fine: vec![1; tiles[0] * tiles[1]] }
     }
 
     pub fn cells(&self) -> u64 {
@@ -90,7 +92,8 @@ impl Cast {
         let mut ways: Vec<Sight> = beams.iter().filter_map(|b| self.window.to_sun(b)).collect();
         r.dim(&mut Machine::default(), &mut ways.iter_mut().collect::<Vec<_>>());
         beams.iter_mut().zip(&ways).for_each(|(b, way)| b.power = b.power * way.left);
-        follow(r, beams.into_iter().filter(|b| b.power != V3::ZERO).map(|b| (b, b.power.luma())).collect(), self.item)
+        let beams = beams.into_iter().filter(|b| b.power != V3::ZERO).map(|b| (b, b.power.luma()));
+        follow(r, beams.collect(), r.lights.goal(self.light), self.item)
     }
 }
 

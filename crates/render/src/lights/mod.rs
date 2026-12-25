@@ -4,6 +4,7 @@ mod lamp;
 mod tree;
 
 use crate::env::{EnvMap, SUN_ANGLE};
+use crate::matter::Goal;
 use crate::openings::{Glimpse, Opening, Openings, Pane};
 use crate::prepare::Outside;
 use crate::sky::Dome;
@@ -54,7 +55,7 @@ pub struct Looks {
     pub pdf: Fx8,
     /// Which ones of `Lights::list`; negative for everything else.
     pub lamp: Ix8,
-    /// Looks at the sun: scenery that is otherwise only a picture can block it.
+    /// Looks at the sun.
     pub sun: Mx8,
     guess: Mx8,
 }
@@ -112,6 +113,11 @@ impl Lights {
     /// Place of the sun in `list`.
     pub fn sun(&self) -> Option<u32> {
         self.sun.as_ref().map(|s| s.0)
+    }
+
+    /// What a line of sight to the light with number `i` heads for.
+    pub fn goal(&self, i: u32) -> Goal {
+        if self.sun() == Some(i) { Goal::Sun } else { Goal::Lamp(i) }
     }
 
     /// Where most of the light from outside comes in.
@@ -181,9 +187,13 @@ impl Looks {
         self.lamp.gt(Ix8::splat(-1))
     }
 
-    /// Those that go to places instead.
-    pub fn at_place(&self) -> Mx8 {
-        !self.at_lamp() & self.dist.lt(Fx8::splat(f32::INFINITY))
+    /// What the look in lane `l` heads for.
+    pub fn goal(&self, l: usize) -> Goal {
+        match u32::try_from(self.lamp.to_array()[l]) {
+            _ if self.sun.has(l) => Goal::Sun,
+            Ok(lamp) => Goal::Lamp(lamp),
+            Err(_) => Goal::Else,
+        }
     }
 
     /// At light from outside the scene, which comes along `d`.

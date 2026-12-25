@@ -32,7 +32,7 @@ const LOOK: u32 = 4;
 /// with clouds, and for those in front of scenery.
 const BENT_LOOK: u64 = 3;
 const CLOUD_LOOK: u64 = 2;
-const BACKDROP_LOOK: u64 = 2;
+const BACKDROP_LOOK: u64 = 3;
 
 pub fn bench(args: &Args) -> Result<(), String> {
     let dir = PathBuf::from(if args.file.is_empty() { "bench" } else { &args.file });

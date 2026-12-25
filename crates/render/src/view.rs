@@ -1,13 +1,14 @@
 //! What the camera can see, and how much detail.
 
+use crate::bokeh::Bokeh;
 use crate::camera::Projection;
 use crate::frame::Settings;
 use crate::matter::Matter;
 use crate::media::offset;
 use em_base::hash::Rng;
 use em_base::{v3, Fx8, V3};
-use em_geo::{Hit, Ray};
-use em_scene::Camera;
+use em_geo::{Hit, Ray, World};
+use em_scene::{Camera, Scene};
 use std::f32::consts::{PI, TAU};
 
 pub struct View<'a> {
@@ -15,11 +16,35 @@ pub struct View<'a> {
     projection: Projection,
     w: usize,
     h: usize,
+    /// Items that the camera looks through: those off camera, and lamps that
+    /// are drawn separately.
+    through: Vec<bool>,
 }
 
 impl View<'_> {
-    pub fn new<'a>(camera: &'a Camera, set: &Settings) -> View<'a> {
-        View { camera, projection: Projection::new(camera, set.w, set.h), w: set.w, h: set.h }
+    pub fn new<'a>(scene: &'a Scene, bokeh: &Bokeh, set: &Settings) -> View<'a> {
+        let camera = &scene.camera;
+        let through = scene.items.iter().enumerate().map(|(i, item)| item.off_camera || bokeh.draws(i as u32)).collect();
+        View { camera, projection: Projection::new(camera, set.w, set.h), w: set.w, h: set.h, through }
+    }
+
+    /// What the camera shows along a ray.
+    pub fn look(&self, world: &World, ray: Ray, s: f32) -> Hit {
+        self.past(world, ray, s).1
+    }
+
+    /// The same, and how far from the lens the last thing is that the camera
+    /// looks through on the way there, however many there are.
+    fn past(&self, world: &World, mut ray: Ray, s: f32) -> (f32, Hit) {
+        loop {
+            let hit = world.hit(ray, s);
+            if hit.item == Hit::NONE || !self.through[hit.item as usize] {
+                return (ray.tmin, hit);
+            }
+            // The next number there is: a larger step would skip what lies
+            // right behind, a smaller one could stay in place for ever.
+            ray.tmin = hit.t.next_up();
+        }
     }
 
     /// Random points on what the picture shows, just above the surface, and
@@ -28,7 +53,7 @@ impl View<'_> {
         let mut rng = Rng::new(0x5ee);
         let look = |_| {
             let (o, d) = self.ray(rng.f(), rng.f());
-            let h = matter.world.hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+            let h = self.look(&matter.world, Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
             let at = (h.item != Hit::NONE).then(|| matter.world.contact([&h; 8], Fx8::zero()))?;
             let (p, n) = (at.p.lane(0), at.ng.lane(0));
             let n = if n.dot(d) < 0.0 { n } else { -n };
@@ -38,17 +63,20 @@ impl View<'_> {
     }
 
     /// Places in the open between the lens and what the picture shows, near
-    /// and far, and the lens itself.
+    /// and far, and the lens itself. If the camera looks through something,
+    /// the place behind that stands for the lens.
     pub fn midway(&self, matter: &Matter) -> Vec<V3> {
         const SIDE: usize = 3;
         let place = |k: usize| {
             let at = |k: usize| (k as f32 + 0.5) / SIDE as f32;
             let (o, d) = self.ray(at(k % SIDE), at(k / SIDE));
-            let far = matter.world.hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+            let (near, far) = self.past(&matter.world, Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+            let near = near + offset(o + d * near);
             // The middle one stays at the lens.
             let share = (k * 2 % (SIDE * SIDE)) as f32 / (SIDE * SIDE) as f32;
             let share = if k == SIDE * SIDE / 2 { 0.0 } else { 0.1 + 0.8 * share };
-            (far.item != Hit::NONE || share == 0.0).then(|| if share > 0.0 { o + d * (far.t * share) } else { o })
+            let way = if share > 0.0 { (far.t - near) * share } else { 0.0 };
+            (far.item != Hit::NONE || share == 0.0).then(|| o + d * (near + way))
         };
         (0..SIDE * SIDE).filter_map(place).collect()
     }

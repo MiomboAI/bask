@@ -10,7 +10,7 @@
 //! only, which differ from sample to sample and fill the gaps between them.
 
 use crate::frame::Settings;
-use crate::matter::Sight;
+use crate::matter::{Goal, Sight};
 use crate::media::{hg, hg_later, Scatter, Within};
 use crate::view::View;
 use em_base::{hash, Aabb, Fx8, V3x8, Xf, LANES, V3};
@@ -102,7 +102,7 @@ impl Clouds {
     /// also sends light round about; one that glows is no obstacle to its own
     /// lamp, which stands for how it looks from outside.
     pub fn dim(&self, s: &mut Sight) {
-        for (k, c) in (0..).zip(&self.all).filter(|(_, c)| !c.holds_end(&s.ray)) {
+        for (k, c) in (0..).zip(&self.all).filter(|(_, c)| c.lamp.is_none_or(|own| s.goal != Goal::Lamp(own))) {
             let depth = c.march::<1>(&s.ray, hash::unit(s.seed)).map_or(0.0, |(_, rho)| rho[0].sum());
             let straight = c.ext.map(|e| (-e * depth).exp());
             s.left = s.left * match s.turned {
@@ -114,11 +114,6 @@ impl Clouds {
 }
 
 impl Cloud {
-    /// Does a line of sight end at the lamp of this cloud?
-    fn holds_end(&self, ray: &Ray) -> bool {
-        self.lamp.is_some() && ray.tmax.is_finite() && self.bounds.holds(self.inv.point(ray.o + ray.d * ray.tmax))
-    }
-
     /// Distances of places along a ray, by eights, and how much of the cloud
     /// it passes around each: density times length.
     #[inline(always)]

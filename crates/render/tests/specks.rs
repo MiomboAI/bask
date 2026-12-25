@@ -28,7 +28,7 @@ impl Case {
     /// The light in a picture that is sharp 1 m away, the ball in it or not.
     fn picture(&self, ball: Option<Item>, spp: u32) -> f32 {
         let c = v3(150.0, 200.0, 0.0);
-        let bulb = Item { light: Some(0), no_shadow: true, off_camera: true, ..item(shapes::sphere(0.1, 8), Arc::new(Material::default()), 1) };
+        let bulb = Item { light: Some(0), off_camera: true, ..item(shapes::sphere(0.1, 8), Arc::new(Material::default()), 1) };
         let scene = Scene {
             items: self.around.iter().cloned().chain([bulb]).chain(ball).collect(),
             lights: vec![Light::new(LightShape::Sphere { c, r: 10.0 }, V3::splat(1000.0))],

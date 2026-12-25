@@ -18,7 +18,6 @@ use crate::path::surface::{look_up, Faces};
 use crate::path::GROUP;
 use crate::prepare::Prepared;
 use crate::table::Table;
-use crate::view::View;
 use crate::walk::{walk, Body};
 use em_base::hash::{combine, combine64, unit, Rng};
 use em_base::{par, Aabb, Fx8, V3x8, LANES, V3};
@@ -85,8 +84,7 @@ impl Glow {
         if set.exact || r.lights.list().is_empty() || !r.scene.items.iter().any(soaks) {
             return Glow::default();
         }
-        let view = View::new(&r.scene.camera, set);
-        let lit = |(i, item)| if soaks(item) { Source::new(r, i as u32, &view, set).and_then(Source::lit) } else { None };
+        let lit = |(i, item)| if soaks(item) { Source::new(r, i as u32, set).and_then(Source::lit) } else { None };
         Glow { bodies: r.scene.items.iter().enumerate().map(lit).collect(), cells: Cells::new(set.w * set.h) }
     }
 
@@ -140,7 +138,7 @@ struct Start {
 impl<'a> Source<'a> {
     /// `None` for bodies that are too small in the picture, or that light does
     /// not cross.
-    fn new(r: &'a Prepared<'a>, item: u32, view: &View, set: &Settings) -> Option<Source<'a>> {
+    fn new(r: &'a Prepared<'a>, item: u32, set: &Settings) -> Option<Source<'a>> {
         let it = &r.matter.world.items[item as usize];
         let (mesh, xf) = (&it.shape.mesh, it.at(MIDDLE));
         let area = |t: usize| {
@@ -150,8 +148,8 @@ impl<'a> Source<'a> {
         };
         let table = Table::new(mesh.tri.len(), 1, |t, _| area(t));
         let (area, bounds) = (table.sum, it.bounds());
-        let seen = view.sees(bounds.center()) || bounds.corners().iter().any(|&c| view.sees(c));
-        let px = view.pixel(bounds.center()) * if seen { 1.0 } else { UNSEEN };
+        let seen = r.view.sees(bounds.center()) || bounds.corners().iter().any(|&c| r.view.sees(c));
+        let px = r.view.pixel(bounds.center()) * if seen { 1.0 } else { UNSEEN };
         let wanted = WALKS * area / (px * px);
         let walks = wanted.min((set.w * set.h) as f32);
         let far = FAR * px * (wanted / walks).sqrt();
@@ -215,7 +213,7 @@ impl<'a> Source<'a> {
             let (light, o, d, dist) = ((look.radiance * share).to_lanes(), o.to_lanes(), look.d.to_lanes(), look.dist.to_array());
             for (l, s) in spots.iter_mut().enumerate().filter(|(l, _)| light[*l] != V3::ZERO) {
                 s.light = light[l];
-                ways.push((Sight::to_light(o[l], d[l], dist[l], look.sun.has(l), MIDDLE, s.key), s));
+                ways.push((Sight::to_light(o[l], d[l], dist[l], look.goal(l), MIDDLE, s.key), s));
             }
         }
         self.r.dim(machine, &mut ways.iter_mut().map(|w| &mut w.0).collect::<Vec<_>>());

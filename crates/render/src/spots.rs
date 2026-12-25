@@ -21,7 +21,6 @@ use crate::media::{offset, offsets};
 use crate::path::surface::{look_up, surface, Faces};
 use crate::path::GROUP;
 use crate::prepare::Prepared;
-use crate::view::View;
 use crate::walk::{walk, Body};
 use em_base::hash::{combine, unit, Rng};
 use em_base::simd::{columns8, fetch};
@@ -152,7 +151,7 @@ impl Answers {
 
 impl Spots {
     /// None if paths find second-hand light well enough by themselves.
-    pub fn new(r: &Prepared, view: &View, set: &Settings) -> Spots {
+    pub fn new(r: &Prepared, set: &Settings) -> Spots {
         let aim = |l| Emission::new(l, r.lights.openings());
         let lamps: Vec<Option<Emission>> = r.lights.list().iter().map(aim).collect();
         let total: f32 = lamps.iter().flatten().map(|l| l.power).sum();
@@ -171,7 +170,7 @@ impl Spots {
         let skins = (0..n * LANES).map(skin).collect();
         let sent = |l: Emission| Lamp { sent: rays as f32 * l.power / total / n as f32, rays: l };
         let spots = Spots { places: groups, skins, lamps: lamps.into_iter().map(|l| l.map(sent)).collect() };
-        if spots.is_empty() || spots.uneven(r, view) < UNEVEN { Spots::default() } else { spots }
+        if spots.is_empty() || spots.uneven(r) < UNEVEN { Spots::default() } else { spots }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -181,10 +180,10 @@ impl Spots {
     /// How much noise paths would have from meeting the places by accident:
     /// the variance of what one path brings to a surface in the picture,
     /// relative to all light there. A third of the picture has more.
-    fn uneven(&self, r: &Prepared, view: &View) -> f32 {
+    fn uneven(&self, r: &Prepared) -> f32 {
         let mut rng = Rng::new(0x57a1);
         let (mut sights, mut lit) = (vec![], vec![]);
-        for (o, n) in view.surfaces(&r.matter, POINTS) {
+        for (o, n) in r.view.surfaces(&r.matter, POINTS) {
             let mut u = || Fx8::from_array(from_fn(|_| rng.f()));
             let (at, side) = (V3x8::splat(o), V3x8::splat(n));
             let straight = r.lights.at(at, side).sample(u(), (u(), u()));
@@ -193,9 +192,8 @@ impl Spots {
                 let share = looks.d.dot(side).max(Fx8::zero()) / looks.pdf / LANES as f32;
                 let lux = looks.pdf.gt(Fx8::zero()).select(looks.radiance.luma() * share, Fx8::zero());
                 for l in 0..LANES {
-                    let (sun, seed) = (looks.sun.bits() >> l & 1 == 1, sights.len() as u32);
-                    let sight = Sight::to_light(o, looks.d.lane(l), looks.dist.lane(l), sun, MIDDLE, seed);
-                    sights.push(Sight { place: looks.at_place().has(l), ..sight });
+                    let seed = sights.len() as u32;
+                    sights.push(Sight::to_light(o, looks.d.lane(l), looks.dist.lane(l), looks.goal(l), MIDDLE, seed));
                     lit.push((lux.lane(l), radiance.lane(l)));
                 }
             }
@@ -359,7 +357,7 @@ impl Sender<'_> {
             if self.r.scene.items[hit.item as usize].light.is_none() {
                 out.push(Landing { hit, key, lamp: lamp as u32, d, far });
             }
-            if !self.r.matter.world.items[hit.item as usize].no_shadow {
+            if self.r.matter.hides(hit.item, self.r.lights.goal(lamp as u32)) {
                 break;
             }
         }
@@ -419,8 +417,7 @@ impl Sender<'_> {
                     Place { p: p + up * offset(p), n: up, light: light * color, rare, skin: skin(n, to, across) }
                 };
                 if place.light.max_comp() > 0.0 {
-                    let ray = Ray { o, d: to, tmin: 0.0, tmax: from.far * 0.9999 };
-                    sights.push(Sight { sun: self.r.lights.sun() == Some(from.lamp), seed: from.key, ..Sight::new(ray, MIDDLE) });
+                    sights.push(Sight::to_light(o, to, from.far, self.r.lights.goal(from.lamp), MIDDLE, from.key));
                     out.push(place);
                 }
             }

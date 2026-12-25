@@ -364,24 +364,9 @@ impl<'a> Tracer<'a> {
         p.work[i] += work::RAY;
         let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
         if p.beside[i] == Beside::Lens {
-            self.look(ray, p.s[i])
+            self.r.view.look(&self.r.matter.world, ray, p.s[i])
         } else {
             self.r.matter.world.hit(ray, p.s[i])
-        }
-    }
-
-    /// What the camera shows along a ray. It looks through things that are off
-    /// camera and through lamps that are drawn separately, however many.
-    fn look(&self, mut ray: Ray, s: f32) -> Hit {
-        let shown = |item: u32| !self.r.scene.items[item as usize].off_camera && !self.r.bokeh.draws(item);
-        loop {
-            let hit = self.r.matter.world.hit(ray, s);
-            if hit.item == Hit::NONE || shown(hit.item) {
-                return hit;
-            }
-            // The next number there is: a larger step would skip what lies
-            // right behind, a smaller one could stay in place for ever.
-            ray.tmin = hit.t.next_up();
         }
     }
 

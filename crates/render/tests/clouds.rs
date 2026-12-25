@@ -109,7 +109,7 @@ fn beside(fire: bool, floor: &[(Slot, f32)], exact: bool) -> (f32, f32) {
     } else {
         let mut bulb = shapes::sphere(R, 48);
         bulb.transform(&Xf::translate(c));
-        scene.items.push(Item { light: Some(0), no_shadow: true, ..item(bulb, Arc::new(Material::default()), 2) });
+        scene.items.push(Item { light: Some(0), ..item(bulb, Arc::new(Material::default()), 2) });
         scene.lights.push(Light::new(LightShape::Sphere { c, r: R }, glow));
     }
     let eye = Xf::look_at(v3(0.0, 30.0, 40.0), V3::ZERO, V3::Y);

@@ -17,7 +17,7 @@ fn light(m: &Arc<Material>, c: V3, focus: f32, chance: bool, spp: u32, seed: u32
     let scene = Scene {
         items: vec![
             item(shapes::sphere(1.0, 96), m.clone(), 1),
-            Item { light: Some(0), no_shadow: true, ..item(bulb, Arc::new(Material::default()), 2) },
+            Item { light: Some(0), ..item(bulb, Arc::new(Material::default()), 2) },
         ],
         lights: vec![Light::new(LightShape::Sphere { c, r: 5.0 }, V3::splat(1000.0))],
         camera: Camera {

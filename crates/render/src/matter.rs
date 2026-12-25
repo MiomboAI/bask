@@ -15,6 +15,8 @@ pub struct Matter {
     pub materials: Vec<Arc<Material>>,
     /// First entry of each item in `slots`, and how many it has.
     item_slots: Vec<(u32, u32)>,
+    /// The lamp whose body each item is.
+    lamps: Vec<Option<u32>>,
     slots: Vec<u32>,
     /// A number in [0, 1) that tells each thing from its copies.
     pub ids: Vec<f32>,
@@ -24,17 +26,25 @@ pub struct Matter {
     unseen: Vec<bool>,
 }
 
-/// A straight way between a point and a light, or a place that shines with
-/// the light of others, and the share of the light that gets through.
+/// What a line of sight heads for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Goal {
+    /// A lamp of the scene, which does not stand in its own light.
+    Lamp(u32),
+    /// The sun, which scenery can hide too.
+    Sun,
+    /// The sky, or a place that shines with the light of others.
+    Else,
+}
+
+/// A straight way between a point and a light, and the share of the light that
+/// gets through.
 pub struct Sight {
     pub ray: Ray,
     /// Shutter time in [0, 1].
     pub s: f32,
     pub left: V3,
-    /// Heading for the sun, which scenery can hide.
-    pub sun: bool,
-    /// Heading for a lit place.
-    pub place: bool,
+    pub goal: Goal,
     /// Setting out from the lens, before which nothing stands in the way that
     /// the camera does not show.
     pub lens: bool,
@@ -49,11 +59,11 @@ pub struct Sight {
 
 impl Sight {
     pub fn new(ray: Ray, s: f32) -> Sight {
-        Sight { ray, s, left: V3::ONE, sun: false, place: false, lens: false, open: false, seed: 0, turned: None }
+        Sight { ray, s, left: V3::ONE, goal: Goal::Else, lens: false, open: false, seed: 0, turned: None }
     }
     /// From `o` to a light in direction `d` at distance `dist`.
-    pub fn to_light(o: V3, d: V3, dist: f32, sun: bool, s: f32, seed: u32) -> Sight {
-        Sight { sun, seed, ..Sight::new(Ray { o, d, tmin: 0.0, tmax: dist * 0.9999 }, s) }
+    pub fn to_light(o: V3, d: V3, dist: f32, goal: Goal, s: f32, seed: u32) -> Sight {
+        Sight { goal, seed, ..Sight::new(Ray { o, d, tmin: 0.0, tmax: dist * 0.9999 }, s) }
     }
     pub fn is_dark(&self) -> bool {
         self.left.max_comp() <= 0.0
@@ -85,6 +95,7 @@ impl Matter {
             ),
             materials,
             item_slots,
+            lamps: items.iter().map(|i| i.light).collect(),
             slots,
             ids: items.iter().map(|i| unit(mix32(i.id as u32))).collect(),
             time,
@@ -116,19 +127,23 @@ impl Matter {
         self.veils.has(i)
     }
 
+    /// Is an item the body of the very lamp that `goal` stands for?
+    #[inline(always)]
+    pub fn is_goal(&self, item: u32, goal: Goal) -> bool {
+        self.lamps[item as usize].is_some_and(|l| goal == Goal::Lamp(l))
+    }
+
+    /// Does no light from `goal` get past an item? Every lamp hides what is
+    /// behind it, but its own light starts on its body. Veils only dim.
+    #[inline(always)]
+    pub fn hides(&self, item: u32, goal: Goal) -> bool {
+        !self.world.items[item as usize].no_shadow && !self.is_goal(item, goal)
+    }
+
     /// Dim lines of sight by everything that stands in their way.
     pub fn dim(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
         for s in sights.iter_mut().filter(|s| !s.is_dark() && !s.open) {
-            // Lamps cast no shadows, so that they do not stand in their own
-            // light. But they hide the places around them that they light up.
-            let hidden = if s.place {
-                self.world.meets(s.ray, s.s, |i| !self.veils.has(i))
-            } else if s.lens {
-                self.world.meets(s.ray, s.s, |i| !self.world.items[i as usize].no_shadow && !self.unseen[i as usize])
-            } else {
-                self.world.blocked(s.ray, s.s)
-            };
-            if hidden {
+            if self.world.meets(s.ray, s.s, |i| self.hides(i, s.goal) && !(s.lens && self.unseen[i as usize])) {
                 s.left = V3::ZERO;
             }
         }

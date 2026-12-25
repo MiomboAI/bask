@@ -7,7 +7,7 @@
 
 use super::beam::Beam;
 use crate::bodies::{Crossing, Inside};
-use crate::matter::Matter;
+use crate::matter::{Goal, Matter};
 use crate::media::{self, offset};
 use crate::neighbours::Curve;
 use crate::path::surface::{look_up, surface, Faces};
@@ -37,9 +37,9 @@ pub struct Landing {
     pub item: u32,
 }
 
-/// Follow `beams`. Only those count that meet `first` before anything else.
-/// `full` is the light each started with.
-pub fn follow(r: &Prepared, beams: Vec<(Beam, f32)>, first: u32) -> Vec<Landing> {
+/// Follow `beams`, each with the light it started with, away from the lamp
+/// `from`. Only those count that meet `first` before anything else.
+pub fn follow(r: &Prepared, beams: Vec<(Beam, f32)>, from: Goal, first: u32) -> Vec<Landing> {
     let mut f = Follower { r, first, machine: Machine::default(), next: vec![], landed: vec![] };
     let mut live = beams;
     let mut order: Vec<(u32, u32)> = vec![];
@@ -53,10 +53,10 @@ pub fn follow(r: &Prepared, beams: Vec<(Beam, f32)>, first: u32) -> Vec<Landing>
             let item = &r.scene.items[h.item as usize];
             let (b, _) = &mut live[i];
             b.power = b.power * between(r, b, h.t);
-            if item.light.is_some() || item.no_shadow {
+            if item.no_shadow || r.matter.is_goal(h.item, from) {
                 step_over(b, h.t);
                 f.next.push(live[i]);
-            } else if b.bends > 0 || h.item == first || f.is_sheet(h) {
+            } else if item.light.is_none() && (b.bends > 0 || h.item == first || f.is_sheet(h)) {
                 order.push((r.matter.material_at(h), i as u32));
             }
         }

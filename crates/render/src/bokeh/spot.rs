@@ -4,12 +4,11 @@
 use super::SMALL;
 use crate::frame::Overlay;
 use crate::lens::Lens;
-use crate::matter::Sight;
+use crate::matter::{Goal, Sight};
 use crate::prepare::Prepared;
 use em_base::hash::{self, Rng};
 use em_base::{v3, Fx8, Ix8, V3x8, Xf, LANES, V3};
 use em_field::Machine;
-use em_geo::Ray;
 use em_scene::{Camera, LightShape, Scene};
 use std::f32::consts::PI;
 use std::ops::Range;
@@ -67,6 +66,7 @@ pub(super) struct Spot {
     image: Image,
     /// Centre and half-axes of the face that the thing turns to the lens.
     face: [V3; 3],
+    goal: Goal,
     /// Area of its image, were it sharp.
     area: f32,
     /// What it sends to the lens, and the share of the light from behind it
@@ -105,7 +105,7 @@ fn face(shape: &LightShape, eye: V3) -> Option<([V3; 3], f32)> {
 impl Spot {
     fn new(image: Image, face: [V3; 3], area: f32) -> Spot {
         let area = area * image.square;
-        Spot { image, face, area, light: V3::ZERO, cover: 0.0, instant: 0, at: (0.5, 0.5), plain: false, open: false }
+        Spot { image, face, goal: Goal::Else, area, light: V3::ZERO, cover: 0.0, instant: 0, at: (0.5, 0.5), plain: false, open: false }
     }
 
     /// Item number `item` at shutter time `s`, if it is a lamp with a body.
@@ -114,9 +114,10 @@ impl Spot {
         // Lights are given where they stand when the shutter opens.
         let moved = it.xf[0].lerp(&it.xf[1], s) * it.xf[0].inverse();
         let eye = moved.inverse().point(cam.xf[0].lerp(&cam.xf[1], s).o);
-        let ([c, u, v], area) = face(&scene.lights[it.light? as usize].shape, eye)?;
+        let lamp = it.light?;
+        let ([c, u, v], area) = face(&scene.lights[lamp as usize].shape, eye)?;
         let face = [moved.point(c), moved.vector(u), moved.vector(v)];
-        Some(Spot::new(Image::of(cam, face[0], s)?, face, area))
+        Some(Spot { goal: Goal::Lamp(lamp), ..Spot::new(Image::of(cam, face[0], s)?, face, area) })
     }
 
     /// Something of `area` square cm around `c`, in a picture with pixels of
@@ -273,8 +274,8 @@ impl Spot {
                 let far = ((i as f32 + 0.5) / (POINTS * TURNS) as f32).sqrt();
                 let (sin, cos) = (i as f32 * GOLDEN).sin_cos();
                 let (o, to) = self.line(start, (self.face[1] * cos + self.face[2] * sin) * far);
-                let ray = Ray { o, d: to.norm(), tmin: 0.0, tmax: to.len() * 0.9999 };
-                sights.push((l, Sight { seed: rng.u32(), lens: true, ..Sight::new(ray, self.image.s) }));
+                let sight = Sight::to_light(o, to.norm(), to.len(), self.goal, self.image.s, rng.u32());
+                sights.push((l, Sight { lens: true, ..sight }));
             }
         }
         r.matter.dim(m, &mut sights.iter_mut().map(|s| &mut s.1).collect::<Vec<_>>());
@@ -306,7 +307,7 @@ mod tests {
             materials: vec![Arc::new(Material::default())],
             id: 1,
             light: Some(0),
-            no_shadow: true,
+            no_shadow: false,
             off_camera: false,
         };
         Scene { items: vec![item], lights: vec![light], camera, ..Scene::default() }

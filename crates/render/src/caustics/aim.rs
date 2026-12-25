@@ -3,7 +3,7 @@
 
 use super::beam::Beam;
 use crate::lights::beam as beam_gain;
-use crate::matter::Sight;
+use crate::matter::{Goal, Sight};
 use em_base::V3;
 use em_scene::{Light, LightShape};
 use std::f32::consts::PI;
@@ -137,7 +137,7 @@ impl Window {
 
     /// The way to the sun, if that is where `b`, just started, comes from.
     pub fn to_sun(&self, b: &Beam) -> Option<Sight> {
-        matches!(self.lamp, Lamp::Far { .. }).then(|| Sight::to_light(b.o, -b.d, f32::INFINITY, true, b.s, b.key))
+        matches!(self.lamp, Lamp::Far { .. }).then(|| Sight::to_light(b.o, -b.d, f32::INFINITY, Goal::Sun, b.s, b.key))
     }
 
     /// The beam through a cell of the window: centre `(x, y)` and size as

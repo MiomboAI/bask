@@ -382,10 +382,11 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bokeh::Bokeh;
     use crate::frame::Settings;
     use em_base::{v3, Xf};
     use em_geo::{shapes, Shape};
-    use em_scene::{Camera, Item, Material};
+    use em_scene::{Camera, Item, Material, Scene};
     use std::sync::Arc;
 
     fn wall(lo: V3, hi: V3) -> Item {
@@ -405,8 +406,9 @@ mod tests {
     /// highest corners.
     fn seen(walls: &[Item], eye: V3, at: V3) -> Vec<(V3, V3)> {
         let camera = Camera { xf: [Xf::look_at(eye, at, V3::Y); 2], ..Camera::default() };
-        let matter = Matter::new(walls.iter(), 0.0, |_| false);
-        let found = gaps(&matter, &View::new(&camera, &Settings::default()));
+        let (scene, set) = (Scene { items: walls.to_vec(), camera, ..Scene::default() }, Settings::default());
+        let matter = Matter::new(scene.items.iter(), 0.0, |_| false);
+        let found = gaps(&matter, &View::new(&scene, &Bokeh::new(&scene, set.w), &set));
         let ends = |p: &Pane| {
             let r = p.u.map(f32::abs) + p.v.map(f32::abs);
             (p.c - r, p.c + r)
@@ -445,14 +447,25 @@ mod tests {
         ]
     }
 
-    #[test]
-    fn windows_are_found_where_they_are() {
-        let found = seen(&hall(), v3(150.0, 150.0, 400.0), v3(-100.0, 120.0, -300.0));
+    fn all_are_found(found: &[(V3, V3)]) {
         assert_eq!(found.len(), 3, "{found:?}");
         let truth = [(v3(-330.0, 90.0, -300.0), v3(-300.0, 220.0, -180.0)), (v3(-330.0, 90.0, 60.0), v3(-300.0, 220.0, 160.0)), (v3(50.0, 300.0, -100.0), v3(150.0, 320.0, 0.0))];
         for (lo, hi) in truth {
-            assert!(is_there(&found, lo, hi), "{lo:?} to {hi:?} not in {found:?}");
+            assert!(is_there(found, lo, hi), "{lo:?} to {hi:?} not in {found:?}");
         }
+    }
+
+    #[test]
+    fn windows_are_found_where_they_are() {
+        all_are_found(&seen(&hall(), v3(150.0, 150.0, 400.0), v3(-100.0, 120.0, -300.0)));
+    }
+
+    /// The camera stands outside, before a wall that it does not show.
+    #[test]
+    fn windows_are_found_past_what_is_off_camera() {
+        let mut hall = hall();
+        hall[3].off_camera = true;
+        all_are_found(&seen(&hall, v3(150.0, 150.0, 900.0), v3(-60.0, 120.0, -300.0)));
     }
 
     /// From there the wall hides most of the window.

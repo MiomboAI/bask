@@ -15,7 +15,7 @@ const BLOCK: usize = 16;
 /// Brightness of `items` in blocks of a picture taken from `eye` cm above the
 /// middle, or below it.
 fn blocks(mut items: Vec<Item>, (light, body): (&LightShape, &Mesh), eye: f32, caustics: f32, spp: u32) -> Vec<f32> {
-    items.push(Item { light: Some(0), no_shadow: true, ..item(body.clone(), Arc::new(Material::default()), 3) });
+    items.push(Item { light: Some(0), ..item(body.clone(), Arc::new(Material::default()), 3) });
     let scene = Scene {
         items,
         lights: vec![Light::new(light.clone(), V3::splat(1000.0))],

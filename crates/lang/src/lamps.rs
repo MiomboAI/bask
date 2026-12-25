@@ -135,7 +135,6 @@ impl Builder<'_> {
         let shape = self.shape(hash::combine64(key, 0x6c616d70), &mats, mesh).unwrap_or_else(|_| unreachable!());
         let mut g = self.piece(shape, mats.into());
         g.pieces[0].light = Some(0);
-        g.pieces[0].no_shadow = true;
         g.pieces[0].off_camera = hidden;
         g.lights.push(light);
         Ok(g)

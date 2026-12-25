@@ -23,7 +23,7 @@ fn corner(exact: bool, spp: u32) -> Vec<f32> {
     };
     let wall = at(shapes::plane(60.0, 60.0), Xf::translate(v3(0.0, 30.0, -30.0)) * Xf::rotate(V3::X, 1.570_796));
     let board = at(shapes::rounded_box(v3(20.0, 1.0, 12.0), 0.0, 0), Xf::translate(v3(0.0, 20.0, -24.0)));
-    let bulb = Item { light: Some(0), no_shadow: true, ..item(at(shapes::sphere(r, 32), Xf::translate(c)), gray(0.0), 4) };
+    let bulb = Item { light: Some(0), ..item(at(shapes::sphere(r, 32), Xf::translate(c)), gray(0.0), 4) };
     let scene = Scene {
         items: vec![item(shapes::plane(60.0, 60.0), gray(0.6), 1), item(wall, gray(0.8), 2), item(board, gray(0.5), 3), bulb],
         lights: vec![Light::new(LightShape::Sphere { c, r }, V3::splat(1e4))],

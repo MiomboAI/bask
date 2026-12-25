@@ -22,7 +22,6 @@ use crate::cells::{Cell, Cells};
 use crate::frame::Settings;
 use crate::path::surface::{look_up, surface, Faces};
 use crate::prepare::Prepared;
-use crate::view::View;
 use cast::Cast;
 use em_base::{hash, Fx8, V3x8, LANES, V3};
 use em_field::Machine;
@@ -70,13 +69,12 @@ impl Caustics {
             return Caustics::default();
         }
         let mut owned = vec![false; lights.len() * items];
-        let view = View::new(&r.scene.camera, set);
         let mut casts = vec![];
         for &item in &glass {
             let it = &r.matter.world.items[item as usize];
             let corners = [0.0, 1.0].map(|s| it.shape.bounds().corners().map(|c| it.at(s).point(c))).concat();
             let whole = it.bounds();
-            let px = view.pixel(whole.center());
+            let px = r.view.pixel(whole.center());
             for (i, l) in lights.iter().enumerate() {
                 let lamps = aim::patches(l, whole.center(), WIDEST);
                 let windows: Vec<_> = lamps.iter().filter_map(|p| aim::Window::new(*p, &corners)).collect();
@@ -85,13 +83,13 @@ impl Caustics {
                 }
                 owned[i * items + item as usize] = true;
                 if whole.size().len() >= px * SMALLEST {
-                    casts.extend(windows.into_iter().map(|w| Cast::new(w, item, px)));
+                    casts.extend(windows.into_iter().map(|w| Cast::new(w, i as u32, item, px)));
                 }
             }
         }
         // A coarse pass shows where the light goes and how finely it is drawn.
         // Detail that would be lost anyway.
-        let blur = |p: V3| view.pixel(p) * BLUR * if view.sees(p) { 1.0 } else { UNSEEN };
+        let blur = |p: V3| r.view.pixel(p) * BLUR * if r.view.sees(p) { 1.0 } else { UNSEEN };
         let first = cast::send(r, &casts, None);
         casts.iter_mut().zip(&first).for_each(|(c, landed)| c.refine(landed, blur));
         let cells: u64 = casts.iter().map(|c| c.cells()).sum();

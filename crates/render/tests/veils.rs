@@ -20,7 +20,7 @@ fn floor(veils: &[Arc<Material>], lids: usize, haze: Option<Haze>) -> f32 {
     let shape = LightShape::Rect { c, u: v3(12.0, 0.0, 0.0), v: v3(0.0, 0.0, 12.0) };
     let mut panel = shapes::plane(24.0, 24.0);
     panel.transform(&Xf::translate(c));
-    let lamp = Item { light: Some(0), no_shadow: true, off_camera: true, ..item(panel, Arc::new(Material::default()), 1) };
+    let lamp = Item { light: Some(0), off_camera: true, ..item(panel, Arc::new(Material::default()), 1) };
     let mut items = vec![item(shapes::plane(60.0, 60.0), dark, 2), lamp];
     let black = material(&BLACK, |_| {});
     let above = (0..lids).map(|i| (35.0 + 0.1 * i as f32, &black));
@@ -105,7 +105,7 @@ fn city_light(pane: Option<Arc<Material>>) -> f32 {
     let (c, r) = (v3(0.0, 0.0, -900.0), 4.0);
     let mut bulb = shapes::sphere(r, 24);
     bulb.transform(&Xf::translate(c));
-    let lamp = Item { light: Some(0), no_shadow: true, ..item(bulb, Arc::new(Material::default()), 1) };
+    let lamp = Item { light: Some(0), ..item(bulb, Arc::new(Material::default()), 1) };
     let pane = pane.map(|m| {
         let mut sheet = shapes::plane(60.0, 60.0);
         sheet.transform(&(Xf::translate(v3(0.0, 0.0, -50.0)) * Xf::rotate(V3::X, std::f32::consts::FRAC_PI_2)));

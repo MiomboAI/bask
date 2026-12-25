@@ -157,11 +157,10 @@ impl Tracer<'_> {
         let most = V3x8::select(k.settled & !looks.at_lamp(), k.known, V3x8::gray(Fx8::splat(f32::INFINITY)));
         let (body, gloss) = ((kept.body * light).max(-most).min(most).to_lanes(), (kept.gloss * light).to_lanes());
         let o = k.at + k.outward * offsets(k.at).copysign(looks.d.dot(k.outward));
-        let (o, d, dist, place) = (o.to_lanes(), looks.d.to_lanes(), looks.dist.to_array(), looks.at_place());
+        let (o, d, dist) = (o.to_lanes(), looks.d.to_lanes(), looks.dist.to_array());
         for l in lanes.each() {
             let i = k.idx[l] as usize;
-            let sight = Sight::to_light(o[l], d[l], dist[l], looks.sun.has(l), p.s[i], combine(p.seed[i], p.index[i]));
-            let sight = Sight { place: place.has(l), ..sight };
+            let sight = Sight::to_light(o[l], d[l], dist[l], looks.goal(l), p.s[i], combine(p.seed[i], p.index[i]));
             self.shadows.push(ShadowRay { sight, path: k.idx[l], light: k.parts(p, l, body[l], gloss[l]) });
         }
     }

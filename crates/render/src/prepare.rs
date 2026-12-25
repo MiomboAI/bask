@@ -9,7 +9,7 @@ use crate::frame::{Frame, Settings};
 use crate::gaps::gaps;
 use crate::glow::Glow;
 use crate::lights::Lights;
-use crate::matter::{Matter, Sight};
+use crate::matter::{Goal, Matter, Sight};
 use crate::media;
 use crate::openings::Pane;
 use crate::openness::openness;
@@ -58,6 +58,7 @@ pub struct Outside {
 
 pub struct Prepared<'a> {
     pub scene: &'a Scene,
+    pub view: View<'a>,
     pub matter: Matter,
     /// Openings of the scene itself.
     pub gaps: Vec<Pane>,
@@ -88,17 +89,17 @@ impl<'a> Prepared<'a> {
         let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, scene.camera.xf[0].o, &matter.world, &around));
         let paths = set.w * set.h * set.spp as usize;
         let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|sun| Shafts::new(sun, &scene.camera, &matter.world, paths, set.seed));
-        let view = View::new(&scene.camera, set);
+        let view = View::new(scene, &bokeh, set);
         let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
         let gaps = if outside.env.is_some() { gaps(&matter, &view) } else { vec![] };
         let lamps = [&scene.lights[..], &clouds.lamps].concat();
         let lights = Lights::new(&lamps, &outside, &gaps, sunshine, |env, openings| openness(&matter, env, openings, &view));
         let Outside { sky, scenery, .. } = outside;
         let (caustics, glow, spots, bounced) = (Caustics::default(), Glow::default(), Spots::default(), Bounced::default());
-        let mut r = Prepared { scene, matter, gaps, lights, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, shafts };
+        let mut r = Prepared { scene, view, matter, gaps, lights, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, shafts };
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
-        r.spots = Spots::new(&r, &view, set);
+        r.spots = Spots::new(&r, set);
         r.bounced = Bounced::new(&r, set);
         r
     }
@@ -121,7 +122,7 @@ impl<'a> Prepared<'a> {
     /// and smoke.
     pub fn dim(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
         self.matter.dim(machine, sights);
-        self.dim_sun(machine, &mut sights.iter_mut().filter(|s| s.sun).map(|s| &mut **s).collect::<Vec<_>>());
+        self.dim_sun(machine, &mut sights.iter_mut().filter(|s| s.goal == Goal::Sun).map(|s| &mut **s).collect::<Vec<_>>());
         for s in sights.iter_mut().filter(|s| !s.is_dark()) {
             if let Some(h) = &self.scene.haze {
                 let len = if s.ray.tmax.is_finite() { s.ray.tmax } else { self.haze_ahead(h, s.ray.o, s.ray.d) };
