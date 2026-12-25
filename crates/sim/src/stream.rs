@@ -6,7 +6,8 @@
 //! head and a tail that thins out when the pouring stops. Surface tension is
 //! left out: on a pour it carries about a hundredth of the momentum.
 
-use crate::film::Liquid;
+use crate::liquid::Liquid;
+use crate::strand::Strand;
 use crate::GRAVITY;
 use em_base::{v3, V3, V3x8};
 use em_field::noise;
@@ -24,6 +25,14 @@ pub struct Spout {
     pub until: f32,
 }
 
+impl Spout {
+    /// Everything that sets it apart from others.
+    pub fn numbers(&self) -> impl Iterator<Item = f32> + '_ {
+        let path = self.path.iter().flat_map(|p| [p.x, p.y, p.z]);
+        [self.rate, self.from, self.until].into_iter().chain(path)
+    }
+}
+
 /// A point on the thread's axis.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Bead {
@@ -33,6 +42,8 @@ pub struct Bead {
     pub volume: f32,
     /// When it left the spout.
     pub born: f32,
+    /// How far the section around it is from round, and how fast that changes.
+    pub flat: (f32, f32),
 }
 
 /// What went under during a step.
@@ -93,12 +104,22 @@ impl Stream {
         self.rate(self.time) > 0.0
     }
 
+    pub fn strand(&self) -> Strand {
+        Strand {
+            beads: self.beads.iter().copied().collect(),
+            radius: (0..self.beads.len()).map(|i| self.radius(i)).collect(),
+            head: self.head,
+            held: self.held(),
+        }
+    }
+
     /// Advance by `dt` and return what sank below `floor(x, z)`, the height
     /// of whatever the thread lands on.
     pub fn advance(&mut self, dt: f32, floor: impl Fn(f32, f32) -> f32) -> Option<Landed> {
         self.time += dt;
         self.pour(dt);
         self.fall(dt);
+        self.throb(dt);
         self.land(floor)
     }
 
@@ -114,7 +135,8 @@ impl Stream {
             // It starts as a drop that hangs until it is heavy enough.
             None => self.head = 0.7 * PI * self.mouth().powi(3),
         }
-        self.beads.push_back(Bead { p, v: v3(sideways.x, -LEAVE, sideways.z), volume: 0.0, born: t });
+        let v = v3(sideways.x, -LEAVE, sideways.z);
+        self.beads.push_back(Bead { p, v, volume: 0.0, born: t, flat: (self.lip(), 0.0) });
     }
 
     /// Length of thread between bead `i` and the next, never quite nothing.
@@ -172,6 +194,29 @@ impl Stream {
         }
     }
 
+    /// How runny the liquid is where it leaves: 1 swings freely, 0 creeps.
+    fn runny(&self) -> f32 {
+        let (pull, wear) = restore(&self.liquid, self.mouth());
+        1.0 / (1.0 + wear / pull.sqrt())
+    }
+
+    /// How far from round a lip lets it go. Thick liquids gather first.
+    fn lip(&self) -> f32 {
+        0.05 + 0.2 * self.runny()
+    }
+
+    /// Surface tension wants the section round. Runny liquid overshoots, so
+    /// that the thread is wide one way, then the other, all the way down.
+    fn throb(&mut self, dt: f32) {
+        for i in 0..self.beads.len() {
+            let (pull, wear) = restore(&self.liquid, self.radius(i).max(THIN));
+            let (a, v) = self.beads[i].flat;
+            // Both laws at the end of the step, solved together.
+            let v = (v - dt * pull * a) / (1.0 + 2.0 * dt * wear + dt * dt * pull);
+            self.beads[i].flat = (a + dt * v, v);
+        }
+    }
+
     fn land(&mut self, floor: impl Fn(f32, f32) -> f32) -> Option<Landed> {
         let first = *self.beads.front()?;
         let y = floor(first.p.x, first.p.z);
@@ -196,6 +241,7 @@ impl Stream {
             v: a.v.mix(b.v, f),
             volume: a.volume * (1.0 - f),
             born: a.born + (b.born - a.born) * f,
+            flat: (a.flat.0 + (b.flat.0 - a.flat.0) * f, a.flat.1 + (b.flat.1 - a.flat.1) * f),
         };
         Some(Landed { at, volume, speed })
     }
@@ -203,6 +249,12 @@ impl Stream {
     pub fn total(&self) -> f32 {
         self.head + self.beads.iter().map(|b| b.volume).sum::<f32>()
     }
+}
+
+/// Square of the pace at which a flattened thread of radius `r` swings about
+/// round, and the rate at which viscosity wears that down.
+fn restore(l: &Liquid, r: f32) -> (f32, f32) {
+    (6.0 * l.tension / (l.density * r.powi(3)), 4.0 * l.viscosity / (l.density * r * r))
 }
 
 /// A slow irregular swing about 0, mostly within 1.
@@ -216,7 +268,7 @@ mod tests {
     use super::*;
 
     fn pour(viscosity: f32, seconds: f32) -> (Stream, f32) {
-        let liquid = Liquid { density: 1.4, viscosity, tension: 55.0, grip: 0.5 };
+        let liquid = Liquid { density: 1.4, ..Liquid::kitchen(0.1 * viscosity) };
         let spout = Spout { path: vec![v3(0.0, 20.0, 0.0)], rate: 8.0, from: 0.0, until: 2.0 };
         let mut s = Stream::new(liquid, spout);
         let mut landed = 0.0;

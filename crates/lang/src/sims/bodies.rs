@@ -169,7 +169,10 @@ fn reach(p: V3, r: f32, speed: V3, end: f32) -> Aabb {
 impl Builder<'_> {
     /// Hand a finished object over to physics.
     pub(crate) fn let_go(&self, g: Group, free: Free, hidden: bool) -> Group {
-        let Group { pieces, mut sims, .. } = g;
+        let Group { mut pieces, mut sims, .. } = g;
+        // What it holds goes along as if it were frozen.
+        pieces.extend(sims.iter().filter_map(Order::still));
+        sims.retain(|o| o.fill().is_none());
         let id = self.env.seed;
         sims.push(Order { tag: id, id, xf: Xf::ID, task: Task::Body(Rc::new(Loose { pieces, free, hidden })) });
         Group { pieces: vec![], sims, ..g }

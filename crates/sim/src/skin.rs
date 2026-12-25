@@ -12,10 +12,10 @@ use crate::grid::{Grid, BLOCK, CELLS, NODES};
 use crate::ground::Ground;
 use crate::nets;
 use crate::pour::{Foot, Pour, State};
+use crate::strand::{self, Knot};
 use em_base::{par, v3, V3};
 use em_geo::Mesh;
 use std::collections::HashMap;
-use std::f32::consts::TAU;
 use std::sync::{Arc, OnceLock};
 
 pub struct Skin {
@@ -41,19 +41,8 @@ pub struct Moment {
     heel: Vec<Knot>,
 }
 
-#[derive(Copy, Clone, Debug)]
-struct Knot {
-    p: V3,
-    r: f32,
-    /// Turn of the thread's not quite round section.
-    twist: f32,
-}
-
 /// Depth given to ground far from any liquid, in cells.
 const DEEP: f32 = -3.0;
-/// Rings around, and knots along, the thread.
-const SIDES: usize = 32;
-const KNOTS: usize = 160;
 
 impl Skin {
     pub fn new(ground: Arc<Ground>) -> Skin {
@@ -82,7 +71,7 @@ impl Skin {
             }
             (a, b) => if f < 0.5 { a } else { b },
         };
-        let mut thread = threaded(a, b, f);
+        let mut thread = strand::between(&a.strand, &b.strand, f);
         let heel = foot.map_or(vec![], |f| settle(&mut thread, &f));
         Moment { depth, shown, thread, heel }
     }
@@ -125,7 +114,7 @@ impl Skin {
             let (now, then) = (self.field(open, &which), self.field(close, &which));
             body = finish(&now, &then, |p| carried(p, &open.heel, &close.heel));
         }
-        [body, thread(&open.thread, &close.thread)]
+        [body, strand::tube(&open.thread, &close.thread)]
     }
 
     /// Lattice blocks the surface may pass through at any of the moments.
@@ -332,104 +321,6 @@ fn finish(now: &Grid, then: &Grid, ahead: impl Fn(V3) -> V3 + Sync) -> Mesh {
     m
 }
 
-/// The thread between two ticks as evenly numbered knots, dense at the foot.
-fn threaded(a: &State, b: &State, f: f32) -> Vec<Knot> {
-    match (knots(a), knots(b)) {
-        (Some(a), Some(b)) => a.iter().zip(&b).map(|(a, b)| Knot {
-            p: a.p.mix(b.p, f),
-            r: a.r + (b.r - a.r) * f,
-            twist: a.twist + (b.twist - a.twist) * f,
-        }).collect(),
-        (Some(k), _) if f < 0.5 => k,
-        (_, Some(k)) if f >= 0.5 => k,
-        _ => vec![],
-    }
-}
-
-fn knots(s: &State) -> Option<Vec<Knot>> {
-    let t = &s.thread;
-    if t.len() < 3 {
-        return None;
-    }
-    let landed = s.head == 0.0;
-    let drop = (s.head * 0.75 / std::f32::consts::PI).cbrt();
-    let (low, high) = (t[0].p.y, t[t.len() - 1].p.y);
-    // A landed thread goes on for a bit below the surface.
-    let sunk = if landed { 3.0 * s.radius[1] } else { drop };
-    let mut k = 0;
-    let knot = |i: usize| {
-        let u = (i as f32 / (KNOTS - 1) as f32).powi(2);
-        let y = low - sunk + (high - low + sunk) * u;
-        while k + 2 < t.len() && t[k + 1].p.y < y {
-            k += 1;
-        }
-        let (a, b) = (&t[k], &t[k + 1]);
-        let f = ((y - a.p.y) / (b.p.y - a.p.y).max(1e-6)).clamp(0.0, 1.0);
-        let mut r = s.radius[k.max(1)] + (s.radius[k + 1] - s.radius[k.max(1)]) * f;
-        if !landed {
-            // The drop is round; the thread leaves it with a soft neck.
-            let ball = |e: f32| (drop * drop - (y - low).powi(2) + e).max(0.0).sqrt();
-            r = if y < low { ball(0.0) } else { r.max(ball(0.0)) + 0.5 * r * (-((y - low) / drop - 1.0).powi(2) * 6.0).exp() };
-        }
-        if !s.held {
-            // The end of the tail is drawn to a tip.
-            r *= ((high - y) / 0.5).clamp(0.0, 1.0).sqrt();
-        }
-        let p = a.p.mix(b.p, f);
-        Knot { p: v3(p.x, y, p.z), r, twist: 2.2 * (a.born + (b.born - a.born) * f) }
-    };
-    Some((0..KNOTS).map(knot).collect())
-}
-
-/// Tube through the knots.
-fn thread(open: &[Knot], close: &[Knot]) -> Mesh {
-    let mut m = Mesh::default();
-    if open.is_empty() {
-        return m;
-    }
-    let ring = |t: &[Knot], i: usize| -> [V3; SIDES] {
-        let k = &t[i];
-        let along = (t[(i + 1).min(t.len() - 1)].p - t[i.saturating_sub(1)].p).norm();
-        let u = (V3::X - along * along.x).norm();
-        let v = u.cross(along);
-        std::array::from_fn(|j| {
-            let a = j as f32 / SIDES as f32 * TAU;
-            // Lobes from the lip it left make light run in lines along it.
-            let r = k.r * (1.0 + 0.05 * (2.0 * a + k.twist).cos() + 0.03 * (3.0 * a - 1.7 * k.twist).cos());
-            k.p + (u * a.cos() + v * a.sin()) * r
-        })
-    };
-    let at = |t: &[Knot]| -> Vec<V3> { (0..t.len()).flat_map(|i| ring(t, i)).collect() };
-    let p = at(open);
-    let q = if close.is_empty() { p.clone() } else { at(close) };
-    for i in 0..open.len() {
-        let (lo, hi) = (i.saturating_sub(1), (i + 1).min(open.len() - 1));
-        for j in 0..SIDES {
-            let along = p[hi * SIDES + j] - p[lo * SIDES + j];
-            let round = p[i * SIDES + (j + 1) % SIDES] - p[i * SIDES + (j + SIDES - 1) % SIDES];
-            let n = along.cross(round);
-            let n = if n.len2() > 1e-16 { n.norm() } else { v3(0.0, if i == 0 { -1.0 } else { 1.0 }, 0.0) };
-            let here = p[i * SIDES + j];
-            m.motion.push(q[i * SIDES + j] - here);
-            m.push(here, n, [j as f32, here.y]);
-            if i + 1 < open.len() {
-                let (a, b) = ((i * SIDES + j) as u32, (i * SIDES + (j + 1) % SIDES) as u32);
-                m.quad(a, a + SIDES as u32, b + SIDES as u32, b);
-            }
-        }
-    }
-    // Close both ends.
-    for (k, up) in [(0, false), (open.len() - 1, true)] {
-        let c = m.push(open[k].p, v3(0.0, if up { 1.0 } else { -1.0 }, 0.0), [0.0; 2]);
-        m.motion.push(if close.is_empty() { V3::ZERO } else { close[k].p - open[k].p });
-        for j in 0..SIDES {
-            let (a, b) = ((k * SIDES + j) as u32, (k * SIDES + (j + 1) % SIDES) as u32);
-            m.tri.push(if up { [c, b, a] } else { [c, a, b] });
-        }
-    }
-    m
-}
-
 /// What a pour looks like while the shutter is open: `[body, thread]`.
 pub fn exposed(skin: &Skin, bake: &mut Bake<Pour>, open: f32, close: f32) -> [Mesh; 2] {
     bake.run(close);
@@ -443,7 +334,7 @@ pub fn exposed(skin: &Skin, bake: &mut Bake<Pour>, open: f32, close: f32) -> [Me
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::film::Liquid;
+    use crate::liquid::Liquid;
     use crate::stream::Spout;
     use em_base::{Aabb, Xf};
     use em_geo::shapes;
@@ -453,7 +344,7 @@ mod tests {
         let m = shapes::rounded_box(v3(10.0, 1.0, 10.0), 0.3, 4);
         let room = Aabb::new(v3(-6.0, -0.5, -6.0), v3(6.0, 2.5, 6.0));
         let ground = Arc::new(Ground::new(&[(&m, Xf::ID)], room, 0.1, 0.25, 1.5, |_| 1.5));
-        let liquid = Liquid { density: 1.4, viscosity: 80.0, tension: 55.0, grip: 0.6 };
+        let liquid = Liquid::kitchen(8.0);
         let spout = Spout { path: vec![v3(0.0, 12.0, 0.0)], rate: 8.0, from: 0.0, until: 1.0 };
         let mut bake = Bake::new(Pour::new(ground.clone(), liquid, spout));
         let skin = Skin::new(ground);

@@ -6,7 +6,7 @@
 //! make a stout, slow rope that folds once more, and that is what an eye or a
 //! camera notices. Runny liquids do not buckle at all.
 
-use crate::film::Liquid;
+use crate::liquid::Liquid;
 use crate::stream::waver;
 use crate::GRAVITY;
 use em_base::{v3, V3};
@@ -76,7 +76,7 @@ mod tests {
     #[test]
     fn honey_coils_slowly_enough_to_see_and_syrup_does_not_coil() {
         let after = |visc: f32, rate: f32, r: f32| {
-            let liquid = Liquid { density: 1.4, viscosity: visc, tension: 50.0, grip: 0.6 };
+            let liquid = Liquid { density: 1.4, ..Liquid::kitchen(0.1 * visc) };
             let mut c = Coil::default();
             (0..600).for_each(|k| c.advance(&liquid, r, pace(rate, r), k as f32 / 600.0, 1.0 / 600.0));
             c

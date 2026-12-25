@@ -11,20 +11,11 @@
 //! over about its own depth: (1 - div 4/3 h^2 grad) P' = P.
 
 use crate::ground::Ground;
+use crate::liquid::Liquid;
 use crate::GRAVITY;
 use em_base::{V3, V3x8};
 use em_field::noise;
 use std::sync::Arc;
-
-/// What flows. g, cm and s: 1 Pa s is 10 g/(cm s), 1 mN/m is 1 g/s^2.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub struct Liquid {
-    pub density: f32,
-    pub viscosity: f32,
-    pub tension: f32,
-    /// Slope at which its edge starts to creep over dry ground.
-    pub grip: f32,
-}
 
 pub struct Film {
     pub ground: Arc<Ground>,
@@ -350,7 +341,7 @@ mod tests {
     #[test]
     fn a_puddle_spreads_as_theory_says_and_keeps_its_volume() {
         // Huppert (1982): r = 0.894 (g V^3 / 3 nu)^(1/8) t^(1/8).
-        let liquid = Liquid { density: 1.3, viscosity: 30.0, tension: 5.0, grip: 0.02 };
+        let liquid = Liquid { density: 1.3, tension: 5.0, grip: 0.02, ..Liquid::kitchen(3.0) };
         let mut film = Film::new(slab(), liquid);
         drop_of(&mut film, 5.0);
         let theory = |t: f32| 0.894 * (GRAVITY * 125.0 / (3.0 * 30.0 / 1.3) * t).powf(0.125);
@@ -364,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_puddle_comes_to_rest_at_the_height_its_edge_can_hold() {
-        let liquid = Liquid { density: 1.3, viscosity: 3.0, tension: 50.0, grip: 0.7 };
+        let liquid = Liquid { density: 1.3, grip: 0.7, ..Liquid::kitchen(0.3) };
         let mut film = Film::new(slab(), liquid);
         drop_of(&mut film, 4.0);
         film.flow(3.0);

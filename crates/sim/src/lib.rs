@@ -9,18 +9,25 @@
 //! viscosities g/(cm s) (1 Pa s = 10), surface tensions g/s^2 (= mN/m).
 
 pub mod bake;
+pub mod bubbles;
 pub mod coil;
 pub mod film;
 pub mod form;
 pub mod grid;
 pub mod ground;
+pub mod liquid;
 pub mod nets;
+pub mod pool;
 pub mod pour;
 pub mod quat;
 pub mod rigid;
 pub mod sdf;
 pub mod skin;
+pub mod strand;
 pub mod stream;
+pub mod swirl;
+pub mod vessel;
+pub mod waves;
 
 pub use bake::{Bake, Process, RATE};
 pub use grid::Grid;

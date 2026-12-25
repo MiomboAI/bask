@@ -15,7 +15,7 @@ def mug h=9.6 r=4.1 : stoneware
 
 def cup h=6.2 r=4.5 : porcelain
   lathe 0,.3 r*.4,.3 r*.44,0 r*.5,0 r*.54,.45 r*.8,h*.3 r*.95,h*.62 r,h shell .26 smooth
-  tube r*.86,h*.78,0 r+1.2,h*.88,0 r+2.2,h*.64,0 r+1.5,h*.36,0 r*.74,h*.3,0 radius .44 flat .5
+  tube r*.935,h*.78,0 r+1.2,h*.88,0 r+2.2,h*.64,0 r+1.5,h*.36,0 r*.76,h*.3,0 radius .44 flat .5
 
 def espresso_cup : porcelain
   cup 5.4 3.2

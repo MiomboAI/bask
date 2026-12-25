@@ -404,8 +404,15 @@ mat water
   depth = 60
   visc = .001
 
+// Bubbles in a liquid: nothing, with priority.
+mat air : water
+  tint = #fff
+  ior = 1
+  rank = 9
+
 mat coffee : water
-  absorb = rgb(4.6,8,12)
+  absorb = rgb(3.6,7.5,14)
+  foam = 3
 mat tea : water
   absorb = rgb(.2,.75,2.1)
 mat wine : water
@@ -446,6 +453,13 @@ mat milk color=rgb(.88,.86,.76)
   sss = .8
   radius = (.16,.12,.07)
   visc = .002
+  foam = 3
+  clean = 1
+// Two liquids stirred together; uv.x is the share of the second. What one
+// absorbs and the other scatters makes the colour (Kubelka and Munk).
+mat stirred absorbs=rgb(4.6,8,12) scatters=.1 absorbs2=rgb(.2,.28,.8) scatters2=25 : milk
+  k = 2.7*mix(absorbs,absorbs2,uv.x)/mix(scatters,scatters2,uv.x)
+  color = 1+k-sqrt(k*k+2*k)
 mat juice : milk color=rgb(.84,.40,.035)
   radius = (.3,.15,.03)
 mat cream : milk color=rgb(.90,.84,.66)

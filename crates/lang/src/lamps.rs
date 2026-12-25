@@ -1,18 +1,18 @@
-//! Built-in things that are more than a surface: emitters, openings,
-//! vapour, and the liquid inside a vessel.
+//! Built-in things that are more than a surface: emitters, openings
+//! and vapour.
 
 use crate::args::Got;
 use crate::ast::Span;
 use crate::build::Builder;
 use crate::error::{err, Result};
-use crate::group::{Group, Solid};
+use crate::group::Group;
 use crate::material::MatRef;
 use crate::prims::D;
 use crate::value::Val;
 use em_base::{color, hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh};
 use em_scene::{Light, LightShape, Volume};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 use std::sync::Arc;
 
 pub struct Lamp {
@@ -140,88 +140,4 @@ impl Builder<'_> {
         g.lights.push(light);
         Ok(g)
     }
-
-    /// Pour a liquid into whatever `vessel` is, up to `level` of its depth.
-    /// The liquid's outline is found by probing the inner wall, so any open
-    /// container works.
-    pub(crate) fn fill(&mut self, vessel: &mut Group, mat: &MatRef, level: f32, at: Span) -> Result<()> {
-        let mat = self.material(mat, at)?;
-        let solid = Solid::new(vessel.clone());
-        let Some(mesh) = liquid(&solid, level) else {
-            return err(at, "nothing here can hold a liquid");
-        };
-        let shape = Arc::new(em_geo::Shape::new(mesh));
-        let mut g = self.piece(shape, [mat].into());
-        g.pieces[0].id = hash::combine64(g.pieces[0].id, 0x6c6971);
-        vessel.append(&g, 1);
-        Ok(())
-    }
-}
-
-/// Body of liquid inside a vessel standing at the origin.
-fn liquid(vessel: &Solid, level: f32) -> Option<Mesh> {
-    const SIDES: usize = 128;
-    const ROWS: usize = 28;
-    let floor = vessel.top_at(0.0, 0.0)?;
-    let wall = |y: f32, a: f32| vessel.cast(v3(0.0, y, 0.0), v3(a.cos(), 0.0, a.sin()));
-    let closed = |y: f32| (0..24).all(|i| wall(y, TAU * i as f32 / 24.0).is_some());
-    // The rim is the highest level still walled in all around.
-    let (mut lo, mut hi) = (floor + 1e-3 * (vessel.bounds.hi.y - floor), vessel.bounds.hi.y);
-    if !closed(lo) {
-        return None;
-    }
-    for _ in 0..24 {
-        let mid = (lo + hi) * 0.5;
-        if closed(mid) {
-            lo = mid
-        } else {
-            hi = mid
-        }
-    }
-    let top = floor + (lo - floor) * level.clamp(0.02, 0.99);
-    // Reach slightly into the wall: overlapping bodies are resolved by rank,
-    // a gap would show as a silvery film.
-    let bite = 0.03;
-    let mut m = Mesh::default();
-    let mut rows: Vec<Vec<V3>> = vec![];
-    for k in 0..=ROWS {
-        // Rows crowd towards the floor, where the wall curves most.
-        let f = (k as f32 / ROWS as f32).powi(2);
-        let y = floor + (top - floor) * f.max(2e-4);
-        let row = (0..SIDES).map(|i| {
-            let a = TAU * i as f32 / SIDES as f32;
-            let r = wall(y, a).unwrap_or(0.0) + bite;
-            v3(r * a.cos(), if k == 0 { floor - bite * 0.5 } else { y }, r * a.sin())
-        });
-        rows.push(row.collect());
-    }
-    // Surface with a meniscus climbing the wall.
-    let climb = 0.11;
-    for inset in [0.0, 0.03, 0.07, 0.12, 0.2, 0.32, 0.5, 0.9] {
-        let edge = &rows[ROWS];
-        let row = edge.iter().map(|p| {
-            let r = p.x.hypot(p.z);
-            let k = ((r - bite - inset) / r).max(0.02);
-            v3(p.x * k, top + climb * (-inset / 0.16f32).exp(), p.z * k)
-        });
-        let row = row.collect();
-        rows.push(row);
-    }
-    let mut centre = |y: f32| m.push(v3(0.0, y, 0.0), V3::Y, [0.0, 0.0]);
-    let (below, above) = (centre(floor - bite * 0.5), centre(top));
-    for r in &rows {
-        for p in r {
-            m.push(*p, V3::Y, [p.x, p.z]);
-        }
-    }
-    let at = |k: usize, i: usize| 2 + (k * SIDES + i % SIDES) as u32;
-    for i in 0..SIDES {
-        m.tri.push([below, at(0, i), at(0, i + 1)]);
-        for k in 0..rows.len() - 1 {
-            m.quad(at(k, i), at(k + 1, i), at(k + 1, i + 1), at(k, i + 1));
-        }
-        m.tri.push([above, at(rows.len() - 1, i + 1), at(rows.len() - 1, i)]);
-    }
-    m.smooth(1.0);
-    Some(m)
 }

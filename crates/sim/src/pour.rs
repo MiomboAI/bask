@@ -2,9 +2,11 @@
 
 use crate::bake::{Process, RATE};
 use crate::coil::Coil;
-use crate::film::{Film, Liquid};
+use crate::film::Film;
+use crate::liquid::Liquid;
 use crate::ground::Ground;
-use crate::stream::{Bead, Spout, Stream};
+use crate::strand::Strand;
+use crate::stream::{Spout, Stream};
 use em_base::V3;
 use std::sync::Arc;
 
@@ -33,14 +35,7 @@ pub struct State {
     /// Depth of liquid on each vertex of `Film::reached`, as far as it had
     /// come by then.
     pub depth: Vec<f32>,
-    /// The thread, from the lowest bead up.
-    pub thread: Vec<Bead>,
-    /// Radius of the thread at every bead.
-    pub radius: Vec<f32>,
-    /// Liquid in the drop that leads the thread.
-    pub head: f32,
-    /// Whether the thread still hangs from the spout.
-    pub held: bool,
+    pub strand: Strand,
     pub foot: Option<Foot>,
 }
 
@@ -59,15 +54,8 @@ impl Process for Pour {
     type State = State;
 
     fn state(&self) -> State {
-        let s = &self.stream;
-        State {
-            depth: self.film.reached.iter().map(|&i| self.film.depth(i)).collect(),
-            thread: s.beads.iter().copied().collect(),
-            radius: (0..s.beads.len()).map(|i| s.radius(i)).collect(),
-            head: s.head,
-            held: s.held(),
-            foot: self.foot,
-        }
+        let depth = self.film.reached.iter().map(|&i| self.film.depth(i)).collect();
+        State { depth, strand: self.stream.strand(), foot: self.foot }
     }
 
     fn tick(&mut self) {

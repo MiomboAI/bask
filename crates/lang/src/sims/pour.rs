@@ -6,14 +6,15 @@ use crate::ast::{Arg, Cmd, Span};
 use crate::build::{Builder, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
-use crate::material::Mat;
+use crate::material::{Mat, MatRef};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, Shape};
-use em_sim::film::Liquid;
+use em_sim::liquid::Liquid;
 use em_sim::ground::Ground;
 use em_sim::pour::Pour;
 use em_sim::skin::{exposed, Skin};
 use em_sim::stream::Spout;
+use em_sim::vessel::Vessel;
 use em_sim::{Bake, Obstacle, RATE};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -22,18 +23,45 @@ use std::sync::Arc;
 
 /// What a pouring statement asks for, in the coordinates of its group.
 pub struct Jug {
-    mats: Arc<[Mat]>,
-    liquid: Liquid,
+    pub mats: Arc<[Mat]>,
+    /// What bubbles are made of.
+    pub bubble: Arc<[Mat]>,
+    pub liquid: Liquid,
     /// Where the liquid leaves, and what it is meant to land on.
     pub from: V3,
     base: Aabb,
+    /// The vessel it lands in, if it is one, and whether that holds liquid.
+    vessel: Option<(Vessel, bool)>,
+    /// What it makes with that liquid, if that is a different one.
+    pub mixture: Option<Arc<[Mat]>>,
     /// cm^3 per second, from `after` on, for so many seconds.
     rate: f32,
-    after: f32,
+    pub after: f32,
     lasts: f32,
 }
 
 impl Jug {
+    /// The stream itself, where its opening is at `path` at every tick from
+    /// scene time 0 on. Its own time starts at `begin`, not after 0; what
+    /// starts before the scene does is under way when that begins.
+    pub fn spout(&self, path: &[V3], begin: f32, end: f32) -> Spout {
+        let early = vec![path[0]; (-begin * RATE).round() as usize];
+        let from = self.after - begin;
+        let lasts = self.lasts.min(end - self.after).max(0.0);
+        Spout { path: early.into_iter().chain(path.iter().copied()).collect(), rate: self.rate, from, until: from + lasts }
+    }
+
+    /// The vessel, placed by `xf`, that will fill up rather than have a bit
+    /// of liquid spread on its floor.
+    pub fn pool(&self, xf: &Xf, end: f32) -> Option<Vessel> {
+        let (v, filled) = self.vessel.as_ref()?;
+        let v = v.placed(xf);
+        let volume = self.rate * self.lasts.min(end - self.after).max(0.0);
+        // Runny liquid covers a floor sooner than one that mounds.
+        let enough = if self.liquid.viscosity > 2.0 { DEEP } else { 0.3 };
+        (*filled || v.level(volume) > enough).then_some(v)
+    }
+
     /// The column between the spout and what the liquid lands on.
     pub fn extent(&self) -> Aabb {
         let (p, side) = (self.from, v3(1.0, 0.0, 1.0));
@@ -44,11 +72,9 @@ impl Jug {
 /// Viscosity in Pa s of a material that says nothing about it: like paint.
 const THICK: f32 = 2.0;
 
-/// Liquid of a viscosity in Pa s. Thick liquids in a kitchen are sugar
-/// solutions and pastes, which are heavier than water.
-fn liquid(visc: f32) -> Liquid {
-    let sugar = ((visc.max(1e-3) / 0.01).log10() / 3.0).clamp(0.0, 1.0);
-    Liquid { density: 1.0 + 0.4 * sugar, viscosity: visc.max(1e-3) * 10.0, tension: 70.0 - 20.0 * sugar, grip: 0.6 }
+/// How a material flows.
+pub fn liquid(m: &Mat) -> Liquid {
+    Liquid { foam: m.foam, ..Liquid::kitchen(m.visc.unwrap_or(THICK)) }
 }
 
 /// Pours by what went into them, each worked out when first looked at.
@@ -76,26 +102,19 @@ pub(super) struct Poured {
 impl Poured {
     /// `path` is where the spout is at every tick from scene time 0 on.
     pub fn new(o: &Order, jug: &Jug, path: Vec<V3>, obstacles: &[Obstacle], end: f32, done: &mut Pours) -> Poured {
-        // What starts before the scene does is under way when it begins.
         let begin = jug.after.min(0.0);
-        let early = vec![path[0]; (-begin * RATE).round() as usize];
-        let path: Vec<V3> = early.into_iter().chain(path).collect();
-        let lasts = jug.lasts.min(end - jug.after).max(0.0);
-        let room = room(&path, &jug.base.transformed(&o.xf), jug.rate * lasts);
+        let spout = jug.spout(&path, begin, end);
+        let room = room(&spout.path, &jug.base.transformed(&o.xf), spout.rate * (spout.until - spout.from));
         let near = obstacles.iter().map(|o| (o.shape.clone(), o.path[0]));
         let near: Vec<(Arc<Shape>, Xf)> = near.filter(|(s, x)| s.bounds().transformed(x).meets(&room)).collect();
-        let from = jug.after - begin;
-        let spout = Spout { path, rate: jug.rate, from, until: from + lasts };
-        let l = jug.liquid;
         let mut key = 7;
-        let mut mix = |v: f32| key = hash::combine64(key, v.to_bits() as u64);
-        [l.density, l.viscosity, l.tension, l.grip, spout.rate, spout.from, spout.until].into_iter().for_each(&mut mix);
-        spout.path.iter().for_each(|p| [p.x, p.y, p.z].into_iter().for_each(&mut mix));
+        let mix = |v: f32| key = hash::combine64(key, v.to_bits() as u64);
+        jug.liquid.numbers().into_iter().chain(spout.numbers()).for_each(mix);
         for (s, x) in &near {
             key = keyed(hash::combine64(key, Arc::as_ptr(s) as u64), x);
         }
         let baked = done.entry(key).or_default().clone();
-        Poured { tag: o.tag, id: o.id, begin, mats: jug.mats.clone(), liquid: l, spout, room, near, baked }
+        Poured { tag: o.tag, id: o.id, begin, mats: jug.mats.clone(), liquid: jug.liquid, spout, room, near, baked }
     }
 
     fn bake(&self) -> RefCell<Baked> {
@@ -171,7 +190,8 @@ impl Builder<'_> {
             Some((_, Some(t))) => Some(names[t].solid.clone()),
             _ => support.cloned(),
         };
-        let base = base.map_or(Aabb::new(V3::ZERO, V3::ZERO), |b| b.bounds);
+        let solid = base;
+        let base = solid.as_ref().map_or(Aabb::new(V3::ZERO, V3::ZERO), |b| b.bounds);
         let shift = place.at.clone().unwrap_or_default();
         let shift = v3(shift.first().copied().unwrap_or(0.0), 0.0, shift.last().copied().unwrap_or(0.0));
         let up = match vals.get("from").map(|v| v.nums()) {
@@ -180,10 +200,30 @@ impl Builder<'_> {
             Some(Some(v)) if v.len() == 3 => v3(v[0], v[1], v[2]),
             _ => return err(at, "from takes a height or x,y,z"),
         };
+        // Over the middle of a vessel, handle or no handle.
+        let middle = solid.as_ref().map_or(V3::ZERO, |s| s.middle());
+        let from = v3(middle.x, base.hi.y, middle.z) + shift + up;
+        let fill = solid.as_ref().and_then(|s| s.group.sims.iter().find_map(Order::fill));
+        let mixture = match fill {
+            Some((_, f)) => self.mixture(&f.body[0].mats[0], &mat, at)?,
+            None => None,
+        };
+        // Bubbles show inside a clear liquid, and as films on top of others.
+        let body = mixture.as_ref().or(fill.map(|f| &f.1.body[0].mats[0])).unwrap_or(&mat);
+        let bubble = if body.mat.interior.is_some() { "air" } else { "bubble" };
+        let bubble = MatRef { name: bubble.into(), ..MatRef::default() };
+        let vessel = match (fill, &solid) {
+            (Some((xf, f)), _) => Some((f.vessel.placed(&xf), true)),
+            (None, Some(s)) => self.cache.bakes.pools.vessel(s, middle).map(|v| ((*v).clone(), false)),
+            _ => None,
+        };
         let jug = Jug {
-            liquid: liquid(mat.visc.unwrap_or(THICK)),
+            vessel,
+            mixture: mixture.map(|m| [m].into()),
+            bubble: [self.material(&bubble, at)?].into(),
+            liquid: liquid(&mat),
             mats: [mat].into(),
-            from: v3(base.center().x, base.hi.y, base.center().z) + shift + up,
+            from,
             base,
             rate: num("rate", 8.0)?.max(0.05),
             after: num("after", 0.0)?,

@@ -225,7 +225,7 @@ impl Grid {
 }
 
 /// Weights and their slopes of the four nodes around `f` in [0, 1).
-fn spline(f: f32) -> [(f32, f32); 4] {
+pub fn spline(f: f32) -> [(f32, f32); 4] {
     let (e, f2) = (1.0 - f, f * f);
     let s = 1.0 / 6.0;
     [

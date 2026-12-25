@@ -3,6 +3,7 @@
 //! played out against it, for the whole shot at once.
 
 mod bodies;
+mod pool;
 mod pour;
 
 use crate::build::Names;
@@ -11,6 +12,7 @@ use crate::group::{Group, Piece, Solid};
 use bodies::{Bodies, Cast};
 use em_base::{hash, Aabb, Xf, V3};
 use em_sim::{Obstacle, RATE};
+use pool::{Basin, Fill, Pools};
 use pour::{Jug, Poured, Pours};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -31,12 +33,15 @@ pub struct Order {
 pub enum Task {
     Body(Rc<Loose>),
     Pour(Rc<Jug>),
+    /// Liquid at rest in a vessel, unless something disturbs it.
+    Still(Rc<Fill>),
 }
 
 /// Finished simulations, by what went into them.
 #[derive(Default)]
 pub struct Bakes {
     pub(crate) bodies: Bodies,
+    pub(crate) pools: Pools,
     pours: Pours,
 }
 
@@ -45,8 +50,22 @@ impl Order {
     pub fn bodies(&self) -> &[Piece] {
         match &self.task {
             Task::Body(b) if !b.hidden => &b.pieces,
+            Task::Still(f) => &f.body,
             _ => &[],
         }
+    }
+
+    /// The liquid it stands for, and where that is.
+    fn fill(&self) -> Option<(Xf, &Rc<Fill>)> {
+        match &self.task {
+            Task::Still(f) => Some((self.xf, f)),
+            _ => None,
+        }
+    }
+
+    /// The same as something to look at, as long as it is at rest.
+    fn still(&self) -> Option<Piece> {
+        self.fill().map(|(xf, f)| Piece { xf: xf * f.body[0].xf, id: self.id, ..f.body[0].clone() })
     }
 }
 
@@ -56,6 +75,7 @@ impl Order {
 pub struct Physics {
     cast: Option<Cast>,
     pours: Vec<Poured>,
+    basins: Vec<Basin>,
 }
 
 impl Physics {
@@ -69,7 +89,7 @@ impl Physics {
         bakes: &mut Bakes,
         mut layout: impl FnMut(f32) -> Result<Group, Vec<Error>>,
     ) -> Result<Physics, Vec<Error>> {
-        if first.sims.is_empty() {
+        if first.sims.iter().all(|o| o.fill().is_some()) {
             return Ok(Physics::default());
         }
         let (mut paths, mut spouts): (HashMap<u64, Vec<Xf>>, HashMap<u64, Vec<V3>>) = Default::default();
@@ -102,14 +122,22 @@ impl Physics {
             })
             .collect();
         let cast = Cast::new(&first.sims, &obstacles, end, &mut bakes.bodies);
-        let mut pours = vec![];
+        let (mut pours, mut basins): (Vec<Poured>, Vec<Basin>) = Default::default();
         for o in &first.sims {
-            if let Task::Pour(j) = &o.task {
-                let path = spouts.remove(&o.id).unwrap_or(vec![o.xf.point(j.from)]);
+            let Task::Pour(j) = &o.task else { continue };
+            let path = spouts.remove(&o.id).unwrap_or(vec![o.xf.point(j.from)]);
+            let Some(vessel) = j.pool(&o.xf, end) else {
                 pours.push(Poured::new(o, j, path, &obstacles, end, &mut bakes.pours));
-            }
+                continue;
+            };
+            let k = basins.iter().position(|b| b.is(&vessel)).unwrap_or_else(|| {
+                basins.push(Basin::new(o, j, vessel, &first.sims));
+                basins.len() - 1
+            });
+            basins[k].add(o, j, path);
         }
-        Ok(Physics { cast, pours })
+        basins.iter_mut().for_each(|b| b.close(end, &mut bakes.pools));
+        Ok(Physics { cast, pours, basins })
     }
 
     /// Replace the orders in `all` by what has become of them at scene time
@@ -120,15 +148,19 @@ impl Physics {
         if all.sims.is_empty() {
             return;
         }
-        all.sims.clear();
+        let orders = std::mem::take(&mut all.sims);
+        let taken = |o: &Order| exposure.is_some() && self.basins.iter().any(|b| b.over == Some(o.id));
+        all.pieces.extend(orders.iter().filter(|o| !taken(o)).filter_map(Order::still));
         let mut made: Vec<(u64, Piece)> = self.cast.as_ref().map_or(vec![], |c| c.at(t));
         if let Some(open) = exposure {
             made.extend(self.pours.iter().flat_map(|p| p.at(t, open).into_iter().map(|m| (p.tag, m))));
+            made.extend(self.basins.iter().flat_map(|b| b.at(t, open)));
         }
         let played = |s: &Solid| {
             let mut g = s.group.clone();
             let mut reach = Aabb::EMPTY;
             for o in std::mem::take(&mut g.sims) {
+                g.pieces.extend(o.still());
                 g.pieces.extend(made.iter().filter(|m| m.0 == o.tag).map(|m| m.1.clone()));
                 if let Task::Pour(j) = &o.task {
                     reach = reach.union(&j.extent().transformed(&o.xf));

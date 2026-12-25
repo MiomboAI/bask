@@ -47,7 +47,8 @@ dunes`, `ground grass hills`. `land EXPR(p) [material]` is the bare surface,
 fall; optional `after 1s`, `over 2s`, `bounce .6`. A `pile` has come to rest.
 `pour honey on pancakes` (or any material; `visc`, in Pa s, says how thick it
 is) runs from 14 cm above, `from 0,20,0`, `rate 8` ml/s, `after 1s`, `for 3s`;
-`after -2s` starts under way.
+`after -2s` starts under way. A cup, bowl or glass fills up, with waves and
+bubbles; `pour milk in mug` clouds the coffee in it.
 **Materials** take settings (`oak color #a97 rough .3`, `glass tint #3a7`) and
 treatments (`steel worn dusty .4`, `stone wet`). `clean` removes the usual
 traces of use.
