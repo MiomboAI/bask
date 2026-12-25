@@ -101,10 +101,10 @@ impl Builder<'_> {
                 let g = |i: usize| s[i.min(s.len() - 1)];
                 let half = v3(g(0) * 0.5, 0.0, g(2) * 0.5);
                 let bounds = Aabb::new(-half, half + v3(0.0, g(1), 0.0));
-                let Some((e, span)) = &got.field else {
+                let Some((e, span)) = got.fields.get("density") else {
                     return err(at, "vapor needs a density over p, like fbm(p*.2-(0,t*6,0))");
                 };
-                let density = Arc::new(self.field(e, *span)?);
+                let density = Arc::new(self.field(e, *span, 1..=1)?);
                 let k = num("thick");
                 let c = tint.unwrap_or(V3::ONE);
                 let v = Volume {
@@ -131,8 +131,9 @@ impl Builder<'_> {
         at: Span,
     ) -> Result<Group> {
         let mat = self.surface(None, &MatRef::default(), at)?;
-        let shape = self.shape(hash::combine64(key, 0x6c616d70), &mat, mesh).unwrap_or_else(|_| unreachable!());
-        let mut g = self.piece(shape, mat);
+        let mats = [mat];
+        let shape = self.shape(hash::combine64(key, 0x6c616d70), &mats, mesh).unwrap_or_else(|_| unreachable!());
+        let mut g = self.piece(shape, mats.into());
         g.pieces[0].light = Some(0);
         g.pieces[0].no_shadow = true;
         g.pieces[0].off_camera = hidden;
@@ -150,7 +151,7 @@ impl Builder<'_> {
             return err(at, "nothing here can hold a liquid");
         };
         let shape = Arc::new(em_geo::Shape::new(mesh));
-        let mut g = self.piece(shape, mat);
+        let mut g = self.piece(shape, [mat].into());
         g.pieces[0].id = hash::combine64(g.pieces[0].id, 0x6c6971);
         vessel.append(&g, 1);
         Ok(())

@@ -2,7 +2,7 @@
 
 use crate::value::Val;
 use em_base::{v3, Aabb, Xf, V3};
-use em_field::Program;
+use em_field::{at_point, Program};
 use em_geo::profile::{fillet, shell, spline, spline3, P2};
 use em_geo::{nets, shapes, Mesh};
 use std::collections::HashMap;
@@ -17,6 +17,8 @@ pub enum D {
     Off,
     /// An expression over `p`, compiled rather than evaluated.
     Field,
+    /// A second material, for mesh slot 1.
+    Mat,
 }
 
 pub struct Prim {
@@ -32,7 +34,7 @@ pub struct Prim {
 pub struct Args {
     pub vals: HashMap<String, Val>,
     pub points: Vec<Vec<f32>>,
-    pub field: Option<Program>,
+    pub fields: HashMap<String, Program>,
 }
 
 impl Args {
@@ -173,7 +175,7 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "tube",
-        params: &[("radius", Num(1.0)), ("straight", Off), ("seg", Num(0.0))],
+        params: &[("radius", Num(1.0)), ("flat", Num(1.0)), ("straight", Off), ("seg", Num(0.0))],
         points: true,
         make: |a| {
             let p = a.path(a.num("radius"))?;
@@ -183,7 +185,7 @@ pub const PRIMS: &[Prim] = &[
             let p = if a.on("straight") || p.len() == 2 { p } else { spline3(&p, 12) };
             let r = p.iter().fold(0.0f32, |m, q| m.max(q.1));
             let seg = if a.num("seg") > 0.0 { a.num("seg") as usize } else { (12.0 + 14.0 * r.sqrt()).min(64.0) as usize };
-            Ok(shapes::tube(&p, seg))
+            Ok(shapes::tube(&p, a.num("flat").max(0.01), seg))
         },
     },
     Prim {
@@ -192,7 +194,7 @@ pub const PRIMS: &[Prim] = &[
         points: false,
         make: |a| {
             let s = a.size("size");
-            let f = a.field.as_ref().ok_or("height needs an expression over p, like fbm(p*.1)*5")?;
+            let f = a.fields.get("field").ok_or("height needs an expression over p, like fbm(p*.1)*5")?;
             let n = if a.num("res") > 0.0 { (s.x / a.num("res")) as usize } else { 512 }.clamp(2, 4096);
             let nz = ((n as f32 * s.y / s.x) as usize).clamp(2, 4096);
             let pts: Vec<V3> = (0..=nz)
@@ -204,20 +206,29 @@ pub const PRIMS: &[Prim] = &[
         },
     },
     Prim {
-        // The set of points where an expression over p is negative.
+        // The set of points where an expression over p is negative; a list of
+        // expressions is their intersection. `cut` takes away where it is
+        // positive and shows the `inner` material there.
         name: "solid",
-        params: &[("size", Req), ("field", Field), ("res", Num(0.0))],
+        params: &[("size", Req), ("field", Field), ("cut", Field), ("inner", Mat), ("res", Num(0.0))],
         points: false,
         make: |a| {
             let s = a.size("size");
-            let f = a.field.as_ref().ok_or("solid needs an expression over p that is negative inside")?;
+            let body = a.fields.get("field").ok_or("solid needs an expression over p that is negative inside")?;
+            let cut = a.fields.get("cut");
             let res = if a.num("res") > 0.0 { a.num("res") } else { s.x.max(s.y).max(s.z) / 140.0 };
             let half = v3(s.x * 0.5, 0.0, s.z * 0.5);
             let b = Aabb::new(-half, half + v3(0.0, s.y, 0.0));
-            let m = nets::surface(b, res, &|p: &[V3]| f.eval_points(p, 0.0));
+            let mut m = nets::surface(b, res, &|p: &[V3]| {
+                let at = |i, k: usize| at_point(i, p[k], 0.0);
+                let mut parts = body.eval(p.len(), at);
+                parts.extend(cut.map(|c| c.eval(p.len(), at)).unwrap_or_default());
+                parts
+            });
             if m.tri.is_empty() {
                 return Err("solid is empty: the expression is never negative within its size".into());
             }
+            m.slot.iter_mut().for_each(|s| *s = (*s as usize >= body.outputs()) as u8);
             Ok(m)
         },
     },

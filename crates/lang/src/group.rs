@@ -1,6 +1,7 @@
 //! What an object statement evaluates to: placed geometry and lights that
 //! move together, and the questions layout asks about them.
 
+use crate::cover::{surface_at, Dent};
 use crate::material::Mat;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{Hit, Placed, Ray, Shape, World};
@@ -85,20 +86,35 @@ pub struct Solid {
     pub bounds: Aabb,
     world: OnceCell<World>,
     pub taken: RefCell<Vec<Aabb>>,
+    /// Marks left by what has been set into the surface.
+    pub dents: RefCell<Vec<Dent>>,
 }
 
 impl Solid {
     pub fn new(group: Group) -> Rc<Solid> {
-        Rc::new(Solid { bounds: group.bounds(), group, world: OnceCell::new(), taken: RefCell::default() })
+        let (world, taken, dents) = (OnceCell::new(), RefCell::default(), RefCell::default());
+        Rc::new(Solid { bounds: group.bounds(), group, world, taken, dents })
     }
 
-    /// Distance along `d` from `o` to the first surface.
-    pub fn cast(&self, o: V3, d: V3) -> Option<f32> {
+    fn hit(&self, o: V3, d: V3) -> Option<Hit> {
         let w = self.world.get_or_init(|| {
             World::new(self.group.pieces.iter().map(|p| Placed::new(p.shape.clone(), p.xf, p.xf)).collect())
         });
         let h = w.hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
-        (h.item != Hit::NONE).then_some(h.t)
+        (h.item != Hit::NONE).then_some(h)
+    }
+
+    /// Distance along `d` from `o` to the first surface.
+    pub fn cast(&self, o: V3, d: V3) -> Option<f32> {
+        self.hit(o, d).map(|h| h.t)
+    }
+
+    /// First surface point along `d` from `o`, and the normal there.
+    pub fn touch(&self, o: V3, d: V3) -> Option<(V3, V3)> {
+        self.hit(o, d).map(|h| {
+            let p = &self.group.pieces[h.item as usize];
+            surface_at(&p.shape.mesh, &p.xf, h.tri as usize, h.u, h.v)
+        })
     }
 
     /// Highest surface at `(x, z)`.

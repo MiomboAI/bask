@@ -8,6 +8,12 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 /// Default crease angle: edges sharper than this stay sharp.
 pub const CREASE: f32 = 0.7;
 
+/// Sine and cosine after `i` of `seg` steps around; the last step ends
+/// exactly where the first began.
+fn turn(i: usize, seg: usize) -> (f32, f32) {
+    (TAU * (i % seg) as f32 / seg as f32).sin_cos()
+}
+
 /// Unit-topology sphere centred on the origin.
 pub fn sphere(r: f32, seg: usize) -> Mesh {
     let rings = seg.max(4) / 2;
@@ -16,9 +22,9 @@ pub fn sphere(r: f32, seg: usize) -> Mesh {
     for j in 0..=rings {
         let th = PI * j as f32 / rings as f32;
         for i in 0..=seg {
-            let ph = TAU * i as f32 / seg as f32;
-            let n = v3(th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin());
-            m.push(n * r, n, [ph * r, (PI - th) * r]);
+            let (s, c) = turn(i, seg);
+            let n = v3(th.sin() * c, th.cos(), th.sin() * s);
+            m.push(n * r, n, [TAU * i as f32 / seg as f32 * r, (PI - th) * r]);
         }
     }
     let w = seg as u32 + 1;
@@ -133,7 +139,7 @@ pub fn lathe(profile: &[(f32, f32)], seg: usize) -> Mesh {
             arc += (r - r0).hypot(y - y0);
         }
         for i in 0..=seg {
-            let (s, c) = (TAU * i as f32 / seg as f32).sin_cos();
+            let (s, c) = turn(i, seg);
             m.push(v3(r * c, y, r * s), V3::Y, [TAU * i as f32 / seg as f32 * r, arc]);
         }
     }
@@ -153,32 +159,37 @@ pub fn lathe(profile: &[(f32, f32)], seg: usize) -> Mesh {
     m
 }
 
-/// Round tube of varying radius along a polyline, with hemispherical ends.
-pub fn tube(path: &[(V3, f32)], seg: usize) -> Mesh {
+/// Tube of varying radius along a polyline, with rounded ends. `flat` is the
+/// thickness of its section over the width; the wide side lies across the
+/// plane the path bends in, as in the handle of a cup.
+pub fn tube(path: &[(V3, f32)], flat: f32, seg: usize) -> Mesh {
     let mut m = Mesh::default();
     if path.len() < 2 {
         return m;
     }
     let seg = seg.max(5);
     let dir = |i: usize| (path[(i + 1).min(path.len() - 1)].0 - path[i.saturating_sub(1)].0).norm();
-    let mut side = dir(0).basis().0;
+    let bend = (1..path.len()).fold(V3::ZERO, |s, i| s + dir(i - 1).cross(dir(i)));
+    let across = [bend, dir(0).cross(V3::Y), V3::X].into_iter().find(|v| v.len2() > 1e-6);
+    let mut side = across.expect("X is not zero");
     let mut rings: Vec<(V3, V3, V3, f32, f32)> = vec![]; // centre, side, tangent, radius, slope
-    let caps = 4;
+    let caps = 6;
     let mut ring = |c: V3, side: V3, t: V3, r: f32, bend: f32| rings.push((c, side, t, r, bend));
     for (i, &(c, r)) in path.iter().enumerate() {
         let t = dir(i);
         side = (side - t * side.dot(t)).norm(); // parallel transport
+        let reach = r * flat.min(1.0);
         if i == 0 {
             for k in 0..caps {
                 let a = FRAC_PI_2 * (1.0 - k as f32 / caps as f32);
-                ring(c - t * (r * a.sin()), side, t, r * a.cos(), -a.sin());
+                ring(c - t * (reach * a.sin()), side, t, r * a.cos(), -a.sin());
             }
         }
         ring(c, side, t, r, 0.0);
         if i + 1 == path.len() {
             for k in 1..=caps {
                 let a = FRAC_PI_2 * k as f32 / caps as f32;
-                ring(c + t * (r * a.sin()), side, t, r * a.cos(), a.sin());
+                ring(c + t * (reach * a.sin()), side, t, r * a.cos(), a.sin());
             }
         }
     }
@@ -189,10 +200,10 @@ pub fn tube(path: &[(V3, f32)], seg: usize) -> Mesh {
         }
         let b = t.cross(s);
         for i in 0..=seg {
-            let (sn, cs) = (TAU * i as f32 / seg as f32).sin_cos();
-            let radial = s * cs + b * sn;
-            let n = (radial * (1.0 - bend * bend).max(0.0).sqrt() + t * bend).norm();
-            m.push(c + radial * r, n, [TAU * i as f32 / seg as f32 * r, arc]);
+            let (sn, cs) = turn(i, seg);
+            let out = (s * (cs * flat) + b * sn).norm();
+            let n = (out * (1.0 - bend * bend).max(0.0).sqrt() + t * bend).norm();
+            m.push(c + (s * cs + b * (sn * flat)) * r, n, [TAU * i as f32 / seg as f32 * r, arc]);
         }
     }
     let w = seg as u32 + 1;
@@ -313,7 +324,8 @@ mod tests {
             ("cylinder", lathe(&[(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (0.0, 2.0)], 96), 2.0 * PI),
             ("prism", extrude(&[(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (1.0, 1.0), (1.0, 3.0), (0.0, 3.0)], 2.0, 0.0), 10.0),
             ("rounded prism", extrude(&[(0.0, 0.0), (0.0, 4.0), (4.0, 4.0), (4.0, 0.0)], 2.0, 0.1), 32.0),
-            ("tube", tube(&[(V3::ZERO, 0.5), (v3(0.0, 4.0, 0.0), 0.5)], 64), PI * 0.25 * 4.0 + 4.0 / 3.0 * PI * 0.125),
+            ("strap", tube(&[(V3::ZERO, 0.5), (v3(0.0, 40.0, 0.0), 0.5)], 0.3, 64), PI * 0.25 * 0.3 * 40.2),
+            ("tube", tube(&[(V3::ZERO, 0.5), (v3(0.0, 4.0, 0.0), 0.5)], 1.0, 64), PI * 0.25 * 4.0 + 4.0 / 3.0 * PI * 0.125),
         ];
         for (name, m, want) in cases {
             let v = volume(&m);

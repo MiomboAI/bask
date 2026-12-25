@@ -93,30 +93,39 @@ impl Program {
         }
     }
 
-    /// Convenience for set-up code: one output, any number of points, only
-    /// position (and time) as input.
-    pub fn eval_points(&self, pts: &[em_base::V3], time: f32) -> Vec<f32> {
+    /// Convenience for set-up code: every output at any number of points, one
+    /// list per output. `input` gives an input at a point.
+    pub fn eval(&self, n: usize, input: impl Fn(Input, usize) -> f32) -> Vec<Vec<f32>> {
         let mut m = Machine::default();
-        let mut out = vec![0.0; pts.len()];
-        for (c, pts) in pts.chunks(CHUNK * 8).enumerate() {
-            let p: Vec<V3x8> = pts.chunks(8).map(|g| V3x8::from_lanes(|i| g[i.min(g.len() - 1)])).collect();
-            let input = |i: Input, g: usize| match i {
-                Input::X | Input::Wx => p[g].x,
-                Input::Y | Input::Wy => p[g].y,
-                Input::Z | Input::Wz => p[g].z,
-                Input::Time => Fx8::splat(time),
-                Input::Ny | Input::Facing => Fx8::one(),
-                _ => Fx8::zero(),
+        let mut out = vec![vec![0.0; n]; self.outputs.len()];
+        for first in (0..n).step_by(CHUNK * 8) {
+            let count = (n - first).min(CHUNK * 8);
+            let lane = |i: Input, g: usize| {
+                Fx8::from_array(std::array::from_fn(|l| input(i, first + (g * 8 + l).min(count - 1))))
             };
-            self.run(&mut m, p.len(), input, |k, g, v| {
-                if k == 0 {
-                    let at = c * CHUNK * 8 + g * 8;
-                    let n = (out.len() - at).min(8);
-                    out[at..at + n].copy_from_slice(&v.to_array()[..n]);
-                }
+            self.run(&mut m, count.div_ceil(8), lane, |k, g, v| {
+                let to = &mut out[k][first + g * 8..(first + g * 8 + 8).min(n)];
+                to.copy_from_slice(&v.to_array()[..to.len()]);
             });
         }
         out
+    }
+
+    /// The first output at points in space, away from any surface.
+    pub fn eval_points(&self, pts: &[em_base::V3], time: f32) -> Vec<f32> {
+        self.eval(pts.len(), |i, k| at_point(i, pts[k], time)).swap_remove(0)
+    }
+}
+
+/// Inputs at a bare point: it faces up, and object and world space coincide.
+pub fn at_point(i: Input, p: em_base::V3, time: f32) -> f32 {
+    match i {
+        Input::X | Input::Wx => p.x,
+        Input::Y | Input::Wy => p.y,
+        Input::Z | Input::Wz => p.z,
+        Input::Time => time,
+        Input::Ny | Input::Facing => 1.0,
+        _ => 0.0,
     }
 }
 

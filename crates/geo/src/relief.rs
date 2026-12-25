@@ -1,0 +1,377 @@
+//! Changing a finished mesh: refining it where a function of the surface has
+//! detail, moving the surface by that function, bending the whole shape.
+
+use crate::mesh::Mesh;
+use em_base::{par, v3, V3};
+use std::array::from_fn;
+use std::collections::HashMap;
+
+/// Places on a surface in parallel lists, as relief functions see them.
+#[derive(Default)]
+pub struct Sites {
+    pub p: Vec<V3>,
+    pub n: Vec<V3>,
+    pub uv: Vec<[f32; 2]>,
+    /// Material slot.
+    pub slot: Vec<u8>,
+}
+
+/// How closely a refined mesh follows a function, in centimetres.
+struct Detail {
+    /// Longest edge anywhere, so that no feature is overlooked.
+    coarse: f32,
+    /// Edges are not split below this length.
+    fine: f32,
+    /// Error left at the middle of an edge.
+    error: f32,
+}
+
+/// Refining stops at this many triangles.
+const LIMIT: usize = 1_500_000;
+
+/// Every edge once, however many triangles share it. Edge `k` of a triangle
+/// runs from corner `k` to the next.
+struct Edges {
+    ends: Vec<[u32; 2]>,
+    of: Vec<[u32; 3]>,
+}
+
+impl Edges {
+    fn new(tri: &[[u32; 3]], vertices: usize) -> Edges {
+        let side = |t: &[u32; 3], k: usize| {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            (a.min(b), a.max(b))
+        };
+        // One bucket per lower end; each holds only a handful of edges.
+        let mut first = vec![0u32; vertices + 1];
+        for t in tri {
+            (0..3).for_each(|k| first[side(t, k).0 as usize + 1] += 1);
+        }
+        for i in 1..first.len() {
+            first[i] += first[i - 1];
+        }
+        let mut end = first.clone();
+        let mut known = vec![(0u32, 0u32); tri.len() * 3];
+        let (mut ends, mut of) = (vec![], Vec::with_capacity(tri.len()));
+        for t in tri {
+            of.push(from_fn(|k| {
+                let (a, b) = side(t, k);
+                let bucket = first[a as usize] as usize..end[a as usize] as usize;
+                if let Some(e) = known[bucket.clone()].iter().find(|e| e.0 == b) {
+                    return e.1;
+                }
+                ends.push([a, b]);
+                known[bucket.end] = (b, ends.len() as u32 - 1);
+                end[a as usize] += 1;
+                ends.len() as u32 - 1
+            }));
+        }
+        Edges { ends, of }
+    }
+}
+
+/// A mesh being refined. Corners have one vertex per face; `weld` gives all
+/// vertices at one place the same number, so that both sides of a crease are
+/// split alike and no cracks appear.
+struct Refiner<'m> {
+    m: &'m mut Mesh,
+    weld: Vec<u32>,
+    slot: Vec<u8>,
+}
+
+impl Refiner<'_> {
+    fn new(m: &mut Mesh) -> Refiner<'_> {
+        let key = |p: V3| [p.x, p.y, p.z].map(|c| ((c * 1e4).round() + 0.0).to_bits());
+        let mut seen: HashMap<[u32; 3], u32> = HashMap::with_capacity(m.p.len());
+        let weld = (0..m.p.len()).map(|i| *seen.entry(key(m.p[i])).or_insert(i as u32)).collect();
+        let mut slot = vec![0; m.p.len()];
+        for (t, tri) in m.tri.iter().enumerate() {
+            tri.iter().for_each(|&i| slot[i as usize] = m.slot_of(t));
+        }
+        Refiner { m, weld, slot }
+    }
+
+    /// Evaluate `f` halfway between pairs of vertices; a vertex paired with
+    /// itself stands for its own place.
+    fn halfway<T: Send>(&self, pairs: &[[u32; 2]], f: &(impl Fn(&Sites) -> Vec<T> + Sync)) -> Vec<T> {
+        const BLOCK: usize = 4096;
+        let m = &*self.m;
+        let blocks = par::map(pairs.len().div_ceil(BLOCK), |b| {
+            let mut s = Sites::default();
+            for &[i, j] in pairs.iter().skip(b * BLOCK).take(BLOCK) {
+                let (i, j) = (i as usize, j as usize);
+                s.p.push((m.p[i] + m.p[j]) * 0.5);
+                s.n.push((m.n[i] + m.n[j]).norm());
+                s.uv.push(from_fn(|c| (m.uv[i][c] + m.uv[j][c]) * 0.5));
+                s.slot.push(self.slot[i]);
+            }
+            f(&s)
+        });
+        blocks.into_iter().flatten().collect()
+    }
+
+    /// Split the edges `wanted` picks (given their two ends and length) and
+    /// whatever else keeps triangles well shaped. Returns the ends of each
+    /// vertex this added.
+    fn split(&mut self, wanted: impl FnOnce(&Self, &[[u32; 2]]) -> Vec<bool>) -> Vec<[u32; 2]> {
+        let count = self.m.p.len();
+        let edges = Edges::new(&self.m.tri, count);
+        let welded: Vec<[u32; 3]> = self.m.tri.iter().map(|t| t.map(|i| self.weld[i as usize])).collect();
+        let shared = Edges::new(&welded, count);
+        let mut cut = vec![false; shared.ends.len()];
+        let own = wanted(self, &edges.ends);
+        for (e, s) in edges.of.iter().zip(&shared.of) {
+            (0..3).for_each(|k| cut[s[k] as usize] |= own[e[k] as usize]);
+        }
+        // Halving a short side alone makes slivers: where a triangle is
+        // split, its longest side is split as well.
+        let length = |e: u32| {
+            let [a, b] = shared.ends[e as usize];
+            (self.m.p[a as usize] - self.m.p[b as usize]).len2()
+        };
+        let longest: Vec<u32> = shared
+            .of
+            .iter()
+            .map(|e| *e.iter().max_by(|a, b| length(**a).total_cmp(&length(**b)).then(b.cmp(a))).unwrap())
+            .collect();
+        let mut spread = true;
+        while spread {
+            spread = false;
+            for (e, l) in shared.of.iter().zip(&longest) {
+                if !cut[*l as usize] && e.iter().any(|&k| cut[k as usize]) {
+                    cut[*l as usize] = true;
+                    spread = true;
+                }
+            }
+        }
+
+        let mut middle = vec![u32::MAX; edges.ends.len()];
+        let mut meet = vec![u32::MAX; shared.ends.len()];
+        let mut added = vec![];
+        for (e, s) in edges.of.iter().zip(&shared.of) {
+            for k in 0..3 {
+                let (own, all) = (e[k] as usize, s[k] as usize);
+                if cut[all] && middle[own] == u32::MAX {
+                    let new = (count + added.len()) as u32;
+                    middle[own] = new;
+                    meet[all] = meet[all].min(new);
+                    added.push(edges.ends[own]);
+                    self.weld.push(meet[all]);
+                }
+            }
+        }
+        for &[i, j] in &added {
+            let (i, j) = (i as usize, j as usize);
+            let m = &mut *self.m;
+            m.push((m.p[i] + m.p[j]) * 0.5, (m.n[i] + m.n[j]).norm(), from_fn(|c| (m.uv[i][c] + m.uv[j][c]) * 0.5));
+            if !m.motion.is_empty() {
+                m.motion.push((m.motion[i] + m.motion[j]) * 0.5);
+            }
+            self.slot.push(self.slot[i]);
+        }
+        let old = std::mem::take(&mut self.m.tri);
+        let slots = std::mem::take(&mut self.m.slot);
+        for (t, (v, e)) in old.iter().zip(&edges.of).enumerate() {
+            let mid = e.map(|e| middle[e as usize]);
+            let on = mid.map(|m| m != u32::MAX);
+            let before = self.m.tri.len();
+            match on {
+                [false, false, false] => self.m.tri.push(*v),
+                [true, true, true] => {
+                    let ([a, b, c], [x, y, z]) = (*v, mid);
+                    self.m.tri.extend([[a, x, z], [x, b, y], [z, y, c], [x, y, z]]);
+                }
+                _ => {
+                    // Rotate so that the first edge is split and, with two
+                    // splits, the last one is not.
+                    let k = (0..3).find(|&k| on[k] && !on[(k + 2) % 3]).unwrap();
+                    let (a, b, c) = (v[k], v[(k + 1) % 3], v[(k + 2) % 3]);
+                    let (x, y) = (mid[k], mid[(k + 1) % 3]);
+                    if y != u32::MAX {
+                        self.m.tri.extend([[a, x, c], [x, b, y], [x, y, c]]);
+                    } else {
+                        self.m.tri.extend([[a, x, c], [x, b, c]]);
+                    }
+                }
+            }
+            if !slots.is_empty() {
+                self.m.slot.resize(self.m.slot.len() + self.m.tri.len() - before, slots[t]);
+            }
+        }
+        added
+    }
+
+    /// Refine until straight edges follow `f`. Returns `f` at every vertex.
+    fn follow(&mut self, d: Detail, f: &(impl Fn(&Sites) -> Vec<V3> + Sync)) -> Vec<V3> {
+        let long = |r: &Self, e: &[u32; 2], l: f32| (r.m.p[e[0] as usize] - r.m.p[e[1] as usize]).len2() > l * l;
+        while self.m.tri.len() < LIMIT {
+            if self.split(|r, ends| ends.iter().map(|e| long(r, e, d.coarse)).collect()).is_empty() {
+                break;
+            }
+        }
+        let itself: Vec<[u32; 2]> = (0..self.m.p.len() as u32).map(|i| [i, i]).collect();
+        let mut at = self.halfway(&itself, f);
+        // Edges between older vertices have been found straight before.
+        let mut fresh = 0;
+        while self.m.tri.len() < LIMIT {
+            let added = self.split(|r, ends| {
+                let test: Vec<usize> =
+                    (0..ends.len()).filter(|&i| ends[i][1] >= fresh && long(r, &ends[i], d.fine)).collect();
+                let pairs: Vec<[u32; 2]> = test.iter().map(|&i| ends[i]).collect();
+                let mid = r.halfway(&pairs, f);
+                let bend = |k: usize| {
+                    let [a, b] = pairs[k].map(|i| at[i as usize]);
+                    (mid[k] - (a + b) * 0.5).len2()
+                };
+                let mut cut = vec![false; ends.len()];
+                (0..test.len()).filter(|&k| bend(k) > d.error * d.error).for_each(|k| cut[test[k]] = true);
+                cut
+            });
+            if added.is_empty() {
+                break;
+            }
+            fresh = at.len() as u32;
+            at.extend(self.halfway(&added, f));
+        }
+        at
+    }
+}
+
+/// Solve `(sum of n n^T) x = sum of n h` for the point that lies at height
+/// `h` over every plane `n`; directions no plane constrains stay at zero.
+pub(crate) fn meet(planes: impl Iterator<Item = (V3, f32)>) -> V3 {
+    let mut m = [V3::ZERO; 3];
+    let mut b = V3::ZERO;
+    for (n, h) in planes {
+        (0..3).for_each(|k| m[k] += n * n[k]);
+        b += n * h;
+    }
+    let tiny = 1e-4 * (m[0].x + m[1].y + m[2].z).max(1e-12);
+    (0..3).for_each(|k| m[k][k] += tiny);
+    let [x, y, z] = m;
+    let det = x.dot(y.cross(z));
+    v3(b.dot(y.cross(z)), x.dot(b.cross(z)), x.dot(y.cross(b))) / det
+}
+
+impl Mesh {
+    /// Move the surface outwards by `f` centimetres, refining it first where
+    /// the relief has detail.
+    pub fn displace(&mut self, f: impl Fn(&Sites) -> Vec<f32> + Sync) {
+        let size = self.bounds().size().len();
+        let mut r = Refiner::new(self);
+        let detail = Detail { coarse: size / 90.0, fine: size / 900.0, error: size / 9000.0 };
+        let h = r.follow(detail, &|s: &Sites| f(s).into_iter().map(|h| v3(h, 0.0, 0.0)).collect());
+        let weld = r.weld;
+        // Faces that meet in an edge each move along their own normal; the
+        // edge goes where all of them are satisfied.
+        let mut order: Vec<u32> = (0..weld.len() as u32).collect();
+        order.sort_unstable_by_key(|&i| (weld[i as usize], i));
+        let mut group: HashMap<(u32, [i32; 3]), u32> = HashMap::with_capacity(weld.len());
+        let side: Vec<u32> = (0..weld.len())
+            .map(|i| {
+                let n = self.n[i];
+                let flat = [n.x, n.y, n.z].map(|c| (c * 512.0).round() as i32);
+                *group.entry((weld[i], flat)).or_insert(i as u32)
+            })
+            .collect();
+        for g in order.chunk_by(|a, b| weld[*a as usize] == weld[*b as usize]) {
+            let shift = meet(g.iter().map(|&i| (self.n[i as usize], h[i as usize].x)));
+            g.iter().for_each(|&i| self.p[i as usize] += shift);
+        }
+        // Faces that shared a normal before the move still share one.
+        let mut sum = vec![V3::ZERO; self.p.len()];
+        for (t, tri) in self.tri.iter().enumerate() {
+            let n = self.face_normal(t, 0.0).norm();
+            for k in 0..3 {
+                sum[side[tri[k] as usize] as usize] += n * self.corner_angle(t, k);
+            }
+        }
+        for (i, n) in self.n.iter_mut().enumerate() {
+            let s = sum[side[i] as usize];
+            if s.len2() > 1e-12 {
+                *n = s.norm();
+            }
+        }
+    }
+
+    /// Bend the shape as a whole. `f` gives the new place of a point and how
+    /// it changes along x, y and z.
+    pub fn warp(&mut self, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync) {
+        let size = self.bounds().size().len();
+        let mut r = Refiner::new(self);
+        let detail = Detail { coarse: size / 48.0, fine: size / 400.0, error: size / 5000.0 };
+        r.follow(detail, &|s: &Sites| f(s).into_iter().map(|w| w[0]).collect());
+        let itself: Vec<[u32; 2]> = (0..r.m.p.len() as u32).map(|i| [i, i]).collect();
+        let bent = r.halfway(&itself, &f);
+        for (i, [p, x, y, z]) in bent.into_iter().enumerate() {
+            let n = self.n[i];
+            self.p[i] = p;
+            self.n[i] = (y.cross(z) * n.x + z.cross(x) * n.y + x.cross(y) * n.z).norm();
+            if let Some(m) = self.motion.get_mut(i) {
+                *m = x * m.x + y * m.y + z * m.z;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shapes;
+
+    /// Every edge, matched by position, is used once each way.
+    fn closed(m: &Mesh) -> bool {
+        let key = |p: V3| [p.x, p.y, p.z].map(|c| (c * 1e3).round() as i32);
+        let mut edges: HashMap<([i32; 3], [i32; 3]), i32> = HashMap::new();
+        for t in &m.tri {
+            for k in 0..3 {
+                let (a, b) = (key(m.p[t[k] as usize]), key(m.p[t[(k + 1) % 3] as usize]));
+                if a != b {
+                    *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+                }
+            }
+        }
+        edges.values().all(|&c| c == 0)
+    }
+
+    #[test]
+    fn displacement_keeps_a_box_closed_and_refines_only_where_needed() {
+        let relief = |s: &Sites| -> Vec<f32> {
+            s.p.iter().map(|p| if p.x > 0.0 { (p.x * 40.0).sin() * 0.03 * p.x } else { 0.0 }).collect()
+        };
+        let mut m = shapes::rounded_box(v3(2.0, 2.0, 2.0), 0.0, 1);
+        m.displace(relief);
+        assert!(closed(&m));
+        let mut flat = shapes::rounded_box(v3(2.0, 2.0, 2.0), 0.0, 1);
+        flat.displace(|s| vec![0.0; s.p.len()]);
+        assert!(m.tri.len() * 2 > flat.tri.len() * 3, "{} vs {}", m.tri.len(), flat.tri.len());
+    }
+
+    #[test]
+    fn a_displaced_box_keeps_its_corners() {
+        let mut m = shapes::rounded_box(v3(2.0, 2.0, 2.0), 0.0, 1);
+        m.displace(|s| vec![0.1; s.p.len()]);
+        assert!((m.bounds().size() - v3(2.2, 2.2, 2.2)).len() < 1e-3);
+        for t in 0..m.tri.len() {
+            let f = m.face_normal(t, 0.0).norm();
+            assert!(m.tri[t].iter().all(|&i| f.dot(m.n[i as usize]) > 0.999));
+        }
+    }
+
+    #[test]
+    fn warping_bends_places_and_normals_together() {
+        // A flat strip rolled into an arc of radius 2.
+        let mut m = shapes::plane(3.0, 1.0);
+        m.warp(|s| {
+            let bend = |p: &V3| {
+                let (sn, cs) = (p.x / 2.0).sin_cos();
+                [v3(sn * (2.0 + p.y), cs * (2.0 + p.y), p.z), v3(cs, -sn, 0.0), v3(sn, cs, 0.0), V3::Z]
+            };
+            s.p.iter().map(bend).collect()
+        });
+        assert!(m.tri.len() > 40);
+        for (p, n) in m.p.iter().zip(&m.n) {
+            assert!((p.x.hypot(p.y) - 2.0).abs() < 1e-4 && n.dot(v3(p.x, p.y, 0.0).norm()) > 0.9999);
+        }
+    }
+}

@@ -3,13 +3,14 @@
 use crate::args::{Got, Want};
 use crate::ast::{Arg, Cmd, Expr, Span};
 use crate::build::{Builder, Names};
-use crate::error::Result;
+use crate::cover::{self, Dent};
+use crate::error::{err, Result};
 use crate::group::{Group, Solid};
 use crate::place::{rest, Place, RELATIONS};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use std::rc::Rc;
 
-pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile"];
+pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "cover"];
 
 /// Copies in a scattering differ, but only in this many ways, so that shapes
 /// are shared between them.
@@ -40,10 +41,17 @@ impl Builder<'_> {
             }
             _ => None,
         };
-        let want: Vec<(String, Want)> =
+        let mut want: Vec<(String, Want)> =
             ["count", "radius", "spread"].iter().map(|n| (n.to_string(), Want::Value)).collect();
+        if c.head == "cover" {
+            // How deep each copy presses in, where they go, and whether they
+            // follow a plant's spiral.
+            want.push(("press".into(), Want::Value));
+            want.push(("where".into(), Want::Field));
+            want.push(("spiral".into(), Want::Switch));
+        }
         let got = self.arguments(&c.head, &want, false, &own, names)?;
-        let Got { vals, place, .. } = got;
+        let Got { vals, fields, place, .. } = got;
         let count = vals.get("count").and_then(|v| v.nums()).unwrap_or(vec![1.0]);
         let n = count.iter().product::<f32>().clamp(0.0, 200_000.0) as usize;
         let radius = vals.get("radius").and_then(|v| v.num());
@@ -51,7 +59,7 @@ impl Builder<'_> {
         // One copy, built with its own randomness.
         let copy = |b: &mut Self, i: usize| -> Result<Group> {
             let outer = (b.env.seed, b.env.draws);
-            let varied = matches!(c.head.as_str(), "scatter" | "pile" | "stack");
+            let varied = matches!(c.head.as_str(), "scatter" | "pile" | "stack" | "cover");
             let v = if varied { hash::combine64(outer.0, i as u64) % VARIANTS } else { i as u64 };
             b.env.seed = hash::combine64(outer.0, v + 1);
             b.env.draws = 0;
@@ -124,6 +132,37 @@ impl Builder<'_> {
                     out.append(&g, i as u64);
                     below = Some(Solid::new(g));
                 }
+            }
+            "cover" => {
+                let target = match &place.relation {
+                    Some((_, Some(t))) => Some(&names[t].solid),
+                    _ => support,
+                };
+                let Some(base) = target else { return err(at, "cover needs something to cover: cover 90 seed on berry") };
+                let field = match fields.get("where") {
+                    Some((e, span)) => Some(self.field(e, *span, 1..=1)?),
+                    None => None,
+                };
+                let keep = |p: V3| field.as_ref().map_or(1.0, |f| f.eval_points(&[p], 0.0)[0]);
+                let mut parts = vec![];
+                for i in 0..n {
+                    parts.push(copy(self, i)?);
+                }
+                let reach: Vec<f32> = parts.iter().map(|g| g.bounds().size()).map(|s| 0.25 * (s.x + s.z)).collect();
+                let spots = match vals.get("spiral") {
+                    Some(_) => cover::spiral(base, n, keep),
+                    None => cover::strewn(base, &reach, keep, &mut rnd),
+                };
+                let depth = vals.get("press").and_then(|v| v.num()).unwrap_or(0.0);
+                for (i, (mut g, m)) in parts.into_iter().zip(spots).enumerate() {
+                    let Some(m) = m else { continue };
+                    if depth > 0.0 {
+                        base.dents.borrow_mut().push(Dent { p: m.o, radius: reach[i] * 2.4, depth });
+                    }
+                    g.transform(&(m * Xf::translate(v3(0.0, -depth, 0.0))));
+                    out.append(&g, i as u64);
+                }
+                return Ok((out, None));
             }
             _ => {
                 let target = match &place.relation {

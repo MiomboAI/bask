@@ -8,6 +8,7 @@
 use crate::arrange::ARRANGE;
 use crate::args::{Got, Want};
 use crate::ast::*;
+use crate::cover;
 use crate::error::{err, nearest, Error, Result};
 use crate::eval::{Env, Var};
 use crate::group::{Group, Piece, Solid};
@@ -15,10 +16,10 @@ use crate::lamps;
 use crate::material::{Mat, MatRef};
 use crate::place::Place;
 use crate::prims::{self, Prim, D};
+use crate::shape::{self, MOST};
 use crate::sound::SOUND;
 use crate::value::Val;
 use em_base::{hash, Aabb, Xf};
-use em_field::{Graph, Program};
 use em_geo::{Mesh, Shape};
 use em_scene::Slot;
 use std::collections::HashMap;
@@ -104,6 +105,9 @@ pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "haze", "light", "t
 
 /// Material used when nothing names one.
 const PLAIN: &str = "matte";
+
+/// Setting every primitive takes: where each point goes, over `p`.
+const WARP: &str = "warp";
 
 /// Fusing stops at this many triangles, so big shared shapes stay shared.
 const FUSE_LIMIT: usize = 400_000;
@@ -256,6 +260,10 @@ impl<'a> Builder<'a> {
             let base = Solid::new(own.clone());
             on_top = self.block(&c.body, Some(&base), &mut inner);
             taken = base.taken.take();
+            let dents = base.dents.take();
+            if !dents.is_empty() {
+                own.pieces.iter_mut().for_each(|p| p.shape = cover::dented(&p.shape, &p.xf, &dents));
+            }
         }
         own.transform(&lean);
         let posed = Solid::new(own);
@@ -395,7 +403,8 @@ impl<'a> Builder<'a> {
     }
 
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
-        let want: Vec<_> = p.params.iter().map(|(n, d)| (n.to_string(), want_of(d))).collect();
+        let own = p.params.iter().map(|(n, d)| (n.to_string(), want_of(d)));
+        let want: Vec<_> = own.chain([(WARP.to_string(), Want::Field)]).collect();
         let got = self.arguments(p.name, &want, p.points, args, names)?;
         let mut a = prims::Args { points: got.points, ..Default::default() };
         for (n, d) in p.params {
@@ -404,25 +413,41 @@ impl<'a> Builder<'a> {
                 (None, D::Num(d)) => a.vals.insert(n.to_string(), Val::k(*d)),
                 (None, D::Off) => a.vals.insert(n.to_string(), Val::k(0.0)),
                 (None, D::Req) => return err(at, format!("{} needs {n}", p.name)),
-                (None, D::Field) => None,
+                (None, D::Field | D::Mat) => None,
             };
         }
-        if let Some((e, span)) = &got.field {
-            a.field = Some(self.field(e, *span)?);
+        let mut bend = None;
+        for (n, (e, span)) in &got.fields {
+            if n == WARP {
+                bend = Some(self.bend(e, *span)?);
+            } else {
+                a.fields.insert(n.clone(), self.field(e, *span, 1..=MOST)?);
+            }
         }
-        let mat = self.surface(got.mat, &got.edits, at)?;
+        let mut mats = vec![self.surface(got.mat, &got.edits, at)?];
+        for (n, _) in p.params.iter().filter(|(_, d)| matches!(d, D::Mat)) {
+            if let Some(m) = got.parts.get(*n) {
+                mats.push(self.material(m, at)?);
+            }
+        }
         let mut key = hash::bytes64(p.name.as_bytes());
         for (n, _) in p.params {
             key = hash::combine64(key, a.vals.get(*n).map_or(7, |v| v.key()));
+            key = a.fields.get(*n).map_or(key, |f| hash::combine64(key, f.key()));
         }
         for q in &a.points {
             key = q.iter().fold(hash::combine64(key, q.len() as u64), |k, c| hash::combine64(k, c.to_bits() as u64));
         }
-        if let Some(f) = &a.field {
-            key = hash::combine64(key, f.key());
-        }
-        let shape = self.shape(key, &mat, || (p.make)(&a)).map_err(|msg| Error { span: at, msg })?;
-        Ok((Rc::new(self.piece(shape, mat)), got.place))
+        key = bend.as_ref().map_or(key, |f| hash::combine64(key, f.key()));
+        let make = || {
+            let mut m = (p.make)(&a)?;
+            if let Some(b) = &bend {
+                shape::warp(&mut m, b);
+            }
+            Ok(m)
+        };
+        let shape = self.shape(key, &mats, make).map_err(|msg| Error { span: at, msg })?;
+        Ok((Rc::new(self.piece(shape, mats.into())), got.place))
     }
 
     /// The material of a piece: its own, else the object's, with edits.
@@ -432,48 +457,10 @@ impl<'a> Builder<'a> {
         self.material(&m, at)
     }
 
-    /// Shape for `key`, generated on first use. Materials with real relief
-    /// displace the mesh, so they are part of the key.
-    pub(crate) fn shape(
-        &mut self,
-        key: u64,
-        mat: &Mat,
-        make: impl FnOnce() -> std::result::Result<Mesh, String>,
-    ) -> std::result::Result<Arc<Shape>, String> {
-        let key = mat.displace.as_ref().map_or(key, |d| hash::combine64(key, d.key()));
-        if let Some(s) = self.cache.shapes.get(&key) {
-            return Ok(s.clone());
-        }
-        let mut mesh = make()?;
-        if let Some(d) = &mat.displace {
-            mesh.displace(|p| d.eval_points(p, 0.0));
-        }
-        let s = Arc::new(Shape::new(mesh));
-        self.cache.shapes.insert(key, s.clone());
-        Ok(s)
-    }
-
-    pub(crate) fn piece(&self, shape: Arc<Shape>, mat: Mat) -> Group {
+    pub(crate) fn piece(&self, shape: Arc<Shape>, mats: Arc<[Mat]>) -> Group {
         let id = self.env.seed;
-        let mats: Arc<[Mat]> = Arc::new([mat]);
         let p = Piece { shape, xf: Xf::ID, mats, id, light: None, no_shadow: false, off_camera: false };
         Group { pieces: vec![p], ..Group::default() }
-    }
-
-    /// Compile an expression over `p` to a scalar program.
-    pub(crate) fn field(&mut self, e: &Expr, at: Span) -> Result<Program> {
-        let outer = self.env.graph.replace(Graph::new());
-        let v = self.env.value(e, at);
-        let g = std::mem::replace(&mut self.env.graph, outer).expect("set above");
-        let mut g = g;
-        match v?.parts()[..] {
-            [crate::value::S::N(n)] => Ok(g.compile(&[n])),
-            [crate::value::S::K(k)] => {
-                let n = g.k(k);
-                Ok(g.compile(&[n]))
-            }
-            _ => err(at, "expected a single number that depends on p"),
-        }
     }
 }
 
@@ -481,6 +468,7 @@ fn want_of(d: &D) -> Want {
     match d {
         D::Off => Want::Switch,
         D::Field => Want::Field,
+        D::Mat => Want::Mat,
         D::Req | D::Num(_) => Want::Value,
     }
 }

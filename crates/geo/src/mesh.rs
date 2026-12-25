@@ -85,6 +85,13 @@ impl Mesh {
         (b - a).cross(c - a)
     }
 
+    /// Angle at corner `k` of a triangle: its say in the normal there.
+    pub fn corner_angle(&self, t: usize, k: usize) -> f32 {
+        let q = self.tri[t].map(|i| self.p[i as usize]);
+        let (a, b) = ((q[(k + 1) % 3] - q[k]).norm(), (q[(k + 2) % 3] - q[k]).norm());
+        a.dot(b).clamp(-1.0, 1.0).acos()
+    }
+
     /// Recompute vertex normals, splitting vertices where neighbouring faces
     /// meet at more than `crease` radians. Coincident vertices are treated as
     /// one, so generators need not weld.
@@ -97,11 +104,6 @@ impl Mesh {
             }
         }
         let face: Vec<V3> = (0..self.tri.len()).map(|t| self.face_normal(t, 0.0).norm()).collect();
-        let weight = |t: usize, k: usize| {
-            let q = self.tri[t].map(|i| self.p[i as usize]);
-            let (a, b) = ((q[(k + 1) % 3] - q[k]).norm(), (q[(k + 2) % 3] - q[k]).norm());
-            a.dot(b).clamp(-1.0, 1.0).acos()
-        };
         let cos = crease.cos();
         let mut corner = vec![V3::ZERO; self.tri.len() * 3];
         for g in group.values() {
@@ -111,7 +113,7 @@ impl Mesh {
                 for &(t2, k2) in g {
                     let f2 = face[t2 as usize];
                     if f.dot(f2) >= cos {
-                        n += f2 * weight(t2 as usize, k2 as usize);
+                        n += f2 * self.corner_angle(t2 as usize, k2 as usize);
                     }
                 }
                 corner[(t * 3 + k) as usize] = if n.len2() > 1e-20 { n.norm() } else { f };
@@ -173,7 +175,7 @@ mod tests {
         same(&m, &end);
         // Edge midpoints move like the edges they split.
         let coarse = end.p.len();
-        m.refine(0.4, 100_000);
+        m.displace(|s| vec![0.0; s.p.len()]);
         assert!(m.tri.len() > coarse && m.motion.len() == m.p.len());
         let area = |m: &Mesh, s: f32| (0..m.tri.len()).map(|t| m.face_normal(t, s).len()).sum::<f32>();
         assert!((area(&m, 1.0) / area(&end, 0.0) - 1.0).abs() < 1e-3);

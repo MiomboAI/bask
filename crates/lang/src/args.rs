@@ -26,7 +26,7 @@ pub enum Want {
 pub struct Got {
     pub vals: HashMap<String, Val>,
     pub points: Vec<Vec<f32>>,
-    pub field: Option<(Expr, Span)>,
+    pub fields: HashMap<String, (Expr, Span)>,
     /// Material for the whole object, if named, and edits to it.
     pub mat: Option<MatRef>,
     pub edits: MatRef,
@@ -80,7 +80,7 @@ impl Builder<'_> {
                     }
                     Want::Field => {
                         let Some(a) = next else { return err(at, format!("{w} needs an expression")) };
-                        g.field = Some((a.e.clone(), a.span));
+                        g.fields.insert(name.clone(), (a.e.clone(), a.span));
                         i += 1;
                     }
                     Want::Mat => {
@@ -191,11 +191,10 @@ impl Builder<'_> {
 
     /// A value without a name in front of it.
     fn positional(&mut self, head: &str, want: &[(String, Want)], points: bool, e: &Expr, at: Span, g: &mut Got) -> Result<()> {
-        // Anything that reads `p` can only be the field.
-        if let Some((name, _)) = want.iter().find(|p| p.1 == Want::Field) {
-            if g.field.is_none() && mentions(e, "p") {
-                let _ = name;
-                g.field = Some((e.clone(), at));
+        // Anything that reads `p` can only be a field.
+        if let Some((name, _)) = want.iter().find(|p| p.1 == Want::Field && !g.fields.contains_key(&p.0)) {
+            if mentions(e, "p") {
+                g.fields.insert(name.clone(), (e.clone(), at));
                 return Ok(());
             }
         }

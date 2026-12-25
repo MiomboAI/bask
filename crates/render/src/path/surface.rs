@@ -18,6 +18,7 @@ pub(crate) type Slots = [[Fx8; CHUNK]; SLOTS];
 pub(crate) struct Lane {
     pub path: u32,
     pub item: u32,
+    pub tri: u32,
     /// The ray arrived from outside the object.
     pub outside: bool,
     pub po: V3,
@@ -112,6 +113,7 @@ pub(crate) fn locate(r: &Prepared, path: u32, h: &Hit, d: V3, s: f32, foot: f32)
     Lane {
         path,
         item: h.item,
+        tri: h.tri,
         outside,
         po,
         no,
@@ -147,6 +149,12 @@ pub(crate) fn look_up(r: &Prepared, machine: &mut Machine, m: &Material, lanes: 
             Input::Nz => pts.no[g].z,
             Input::U => pts.uv[g].0,
             Input::V => pts.uv[g].1,
+            Input::Ux => uv_slope(r, lanes, g, 0).x,
+            Input::Uy => uv_slope(r, lanes, g, 0).y,
+            Input::Uz => uv_slope(r, lanes, g, 0).z,
+            Input::Vx => uv_slope(r, lanes, g, 1).x,
+            Input::Vy => uv_slope(r, lanes, g, 1).y,
+            Input::Vz => uv_slope(r, lanes, g, 1).z,
             Input::Wx => pts.pw[g].x,
             Input::Wy => pts.pw[g].y,
             Input::Wz => pts.pw[g].z,
@@ -169,6 +177,20 @@ pub(crate) fn look_up(r: &Prepared, machine: &mut Machine, m: &Material, lanes: 
         }
     }
     slots
+}
+
+/// Object-space gradient of surface coordinate `c`. Worked out on demand:
+/// only relief that follows the surface coordinates asks for it.
+fn uv_slope(r: &Prepared, lanes: &[Lane], g: usize, c: usize) -> V3x8 {
+    V3x8::from_lanes(|l| {
+        let l = &lanes[(g * LANES + l).min(lanes.len() - 1)];
+        let mesh = &r.world.items[l.item as usize].shape.mesh;
+        let t = mesh.tri[l.tri as usize].map(|k| k as usize);
+        let (e1, e2) = (mesh.p[t[1]] - mesh.p[t[0]], mesh.p[t[2]] - mesh.p[t[0]]);
+        let (d1, d2) = (mesh.uv[t[1]][c] - mesh.uv[t[0]][c], mesh.uv[t[2]][c] - mesh.uv[t[0]][c]);
+        let n = e1.cross(e2);
+        (e2.cross(n) * d1 + n.cross(e1) * d2) / n.len2().max(1e-20)
+    })
 }
 
 impl Points {

@@ -7,9 +7,11 @@ pub mod bvh;
 pub mod mesh;
 pub mod nets;
 pub mod profile;
+pub mod relief;
 pub mod shapes;
 pub mod world;
 
 pub use bvh::{Bvh8, Ray};
 pub use mesh::Mesh;
+pub use relief::Sites;
 pub use world::{Hit, Placed, Shape, World};

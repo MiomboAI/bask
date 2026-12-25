@@ -17,6 +17,13 @@ pub enum Input {
     /// Surface coordinates.
     U,
     V,
+    /// Object-space gradients of the surface coordinates.
+    Ux,
+    Uy,
+    Uz,
+    Vx,
+    Vy,
+    Vz,
     /// Position in world space.
     Wx,
     Wy,
@@ -30,7 +37,7 @@ pub enum Input {
     /// Cosine between the normal and the direction to the viewer.
     Facing,
 }
-pub const INPUTS: usize = 15;
+pub const INPUTS: usize = 21;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Un {
@@ -236,7 +243,7 @@ impl Graph {
     }
 
     /// Partial derivative with respect to object-space x, y or z (`axis` 0-2).
-    /// Normals, surface coordinates and footprints count as constants.
+    /// Normals and footprints count as constants.
     pub fn deriv(&mut self, n: N, axis: u8) -> N {
         if let Some(&d) = self.derivs.get(&(n, axis)) {
             return d;
@@ -245,6 +252,8 @@ impl Graph {
             Node::In(Input::X) if axis == 0 => self.k(1.0),
             Node::In(Input::Y) if axis == 1 => self.k(1.0),
             Node::In(Input::Z) if axis == 2 => self.k(1.0),
+            Node::In(Input::U) => self.input([Input::Ux, Input::Uy, Input::Uz][axis as usize]),
+            Node::In(Input::V) => self.input([Input::Vx, Input::Vy, Input::Vz][axis as usize]),
             Node::K(_) | Node::In(_) | Node::Tex(..) => self.k(0.0),
             Node::Un(op, a) => {
                 let da = self.deriv(a, axis);
