@@ -1,5 +1,7 @@
 //! Running a process once and looking at any moment of it.
 
+use std::collections::VecDeque;
+
 /// Ticks per second of every simulation.
 pub const RATE: f32 = 60.0;
 
@@ -14,12 +16,23 @@ pub trait Process {
 /// whole ticks from the start, so the order of questions changes nothing.
 pub struct Bake<P: Process> {
     process: P,
-    seen: Vec<P::State>,
+    seen: VecDeque<P::State>,
+    /// Tick of the first state remembered.
+    first: usize,
+    /// For large states: how many to remember, and how to start over when an
+    /// earlier one is asked for.
+    again: Option<(usize, Box<dyn Fn() -> P>)>,
 }
 
 impl<P: Process> Bake<P> {
     pub fn new(process: P) -> Bake<P> {
-        Bake { seen: vec![process.state()], process }
+        Bake { seen: [process.state()].into(), process, first: 0, again: None }
+    }
+
+    /// One that forgets all but the last few states.
+    pub fn brief(keep: usize, make: impl Fn() -> P + 'static) -> Bake<P> {
+        let first = Bake::new(make());
+        Bake { again: Some((keep, Box::new(make))), ..first }
     }
 
     /// The states on either side of `t` seconds after the beginning, and how
@@ -29,11 +42,21 @@ impl<P: Process> Bake<P> {
         self.get(t)
     }
 
-    /// Make sure of everything up to `t`.
+    /// Make sure of the states around `t`.
     pub fn run(&mut self, t: f32) {
-        while self.seen.len() < (t * RATE).max(0.0) as usize + 2 {
+        let k = (t * RATE).max(0.0) as usize;
+        if let Some((_, make)) = self.again.as_ref().filter(|_| k < self.first) {
+            self.process = make();
+            self.seen = [self.process.state()].into();
+            self.first = 0;
+        }
+        while self.first + self.seen.len() < k + 2 {
             self.process.tick();
-            self.seen.push(self.process.state());
+            self.seen.push_back(self.process.state());
+            if self.again.as_ref().is_some_and(|a| self.seen.len() > a.0) {
+                self.seen.pop_front();
+                self.first += 1;
+            }
         }
     }
 
@@ -41,7 +64,7 @@ impl<P: Process> Bake<P> {
     pub fn get(&self, t: f32) -> (&P::State, &P::State, f32) {
         let x = (t * RATE).max(0.0);
         let k = x as usize;
-        (&self.seen[k], &self.seen[k + 1], x - k as f32)
+        (&self.seen[k - self.first], &self.seen[k + 1 - self.first], x - k as f32)
     }
 
     /// The process itself, for what never changes.
@@ -78,5 +101,9 @@ mod tests {
         assert_eq!(ask(&mut a, 0.1), ask(&mut b, 0.1));
         assert_eq!(ask(&mut b, 2.51), late);
         assert_eq!(ask(&mut a, -1.0), (0, 1, 0.0));
+        let mut c = Bake::brief(3, || Count(0));
+        assert_eq!(ask(&mut c, 2.51), late);
+        assert_eq!((ask(&mut c, 2.5).0, c.seen.len()), (150, 3));
+        assert_eq!(ask(&mut c, 0.1), ask(&mut a, 0.1));
     }
 }

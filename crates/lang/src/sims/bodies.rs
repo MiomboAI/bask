@@ -2,10 +2,9 @@
 //! `pile` finds.
 
 use super::{keyed, Order, Task};
-use crate::args::{Got, Want};
 use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Names};
-use crate::error::{err, Result};
+use crate::error::Result;
 use crate::group::{Group, Piece, Solid};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, Shape};
@@ -200,38 +199,23 @@ impl Builder<'_> {
     pub(crate) fn dropped(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
         const WORDS: &[&str] = &["from", "over", "radius", "after", "push", "spin", "bounce"];
         let many = self.many(c, WORDS, names);
-        let want: Vec<_> = ["count"].iter().chain(WORDS).map(|n| (n.to_string(), Want::Value)).collect();
-        let Got { vals, place, .. } = self.arguments(&c.head, &want, false, &many.own, names)?;
-        let num = |n: &str| vals.get(n).and_then(|v| v.num());
-        let vector = |n: &str| -> Result<V3> {
-            match vals.get(n) {
-                None => Ok(V3::ZERO),
-                Some(v) => v.v3().map_or_else(|| err(at, format!("{n} takes x,y,z")), Ok),
-            }
+        let words = [&["count"], WORDS].concat();
+        let asked = self.asked(&c.head, &words, &many.own, at, support, names)?;
+        let source = asked.from()?.unwrap_or(asked.over(20.0));
+        let n = asked.num("count")?.unwrap_or(1.0).clamp(0.0, 5000.0) as usize;
+        let (radius, over) = (asked.num("radius")?, asked.num("over")?);
+        let free = Free {
+            push: asked.vector("push")?,
+            spin: asked.vector("spin")?,
+            after: asked.num("after")?.unwrap_or(0.0),
+            bounce: asked.num("bounce")?,
         };
-        let base = match &place.relation {
-            Some((_, Some(t))) => Some(names[t].solid.clone()),
-            _ => support.cloned(),
-        };
-        let b = base.as_ref().map_or(Aabb::new(V3::ZERO, V3::ZERO), |b| b.bounds);
-        let shift = place.at.clone().unwrap_or_default();
-        let shift = v3(shift.first().copied().unwrap_or(0.0), 0.0, shift.last().copied().unwrap_or(0.0));
-        let source = match vals.get("from").map(|v| v.nums()) {
-            None => v3(0.0, 20.0, 0.0),
-            Some(Some(v)) if v.len() == 1 => v3(0.0, v[0], 0.0),
-            Some(Some(v)) if v.len() == 3 => v3(v[0], v[1], v[2]),
-            _ => return err(at, "from takes a height or x,y,z"),
-        };
-        let c0 = b.center();
-        let source = v3(c0.x, b.hi.y, c0.z) + shift + source;
-        let n = num("count").unwrap_or(1.0).clamp(0.0, 5000.0) as usize;
-        let free = Free { push: vector("push")?, spin: vector("spin")?, after: num("after").unwrap_or(0.0), bounce: num("bounce") };
         let mut out = Group::default();
         let mut clock = free.after;
         for i in 0..n {
             let mut g = self.copy(&many, c, i, true, at)?;
             let size = g.bounds().size();
-            let wide = num("radius").unwrap_or(if n > 1 { size.max_comp() * 0.8 } else { 0.0 });
+            let wide = radius.unwrap_or(if n > 1 { size.max_comp() * 0.8 } else { 0.0 });
             // Everyone tumbles a little; nobody lets go of things squarely.
             let mut draw = || self.env.draw();
             let (d, a) = (wide * draw().sqrt(), draw() * std::f32::consts::TAU);
@@ -245,7 +229,7 @@ impl Builder<'_> {
             out.append(&g, i as u64);
             // The next one comes when this one is out of its way.
             let clear = (2.0 * size.max_comp() / GRAVITY).sqrt() * 0.7;
-            clock += num("over").map_or(clear, |o| o / n as f32) * (0.5 + self.env.draw());
+            clock += over.map_or(clear, |o| o / n as f32) * (0.5 + self.env.draw());
         }
         Ok(Group { set: true, ..out })
     }

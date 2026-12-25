@@ -11,7 +11,7 @@ use crate::prims::D;
 use crate::value::Val;
 use em_base::{color, hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh};
-use em_scene::{Light, LightShape, Volume};
+use em_scene::{Density, Light, LightShape, Volume};
 use std::f32::consts::PI;
 use std::sync::Arc;
 
@@ -104,7 +104,7 @@ impl Builder<'_> {
                 let Some((e, span)) = got.fields.get("density") else {
                     return err(at, "vapor needs a density over p, like fbm(p*.2-(0,t*6,0))");
                 };
-                let density = Arc::new(self.field(e, *span, 1..=1)?);
+                let density = Density::Field(Arc::new(self.field(e, *span, 1..=1)?));
                 let k = num("thick");
                 let c = tint.unwrap_or(V3::ONE);
                 let v = Volume {

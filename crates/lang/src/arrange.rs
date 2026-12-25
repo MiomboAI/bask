@@ -1,4 +1,4 @@
-//! Repetition: rows, rings, stacks, scatterings, heaps and showers.
+//! Repetition: rows, rings, stacks, scatterings and heaps.
 
 use crate::args::{Got, Want};
 use crate::ast::{Arg, Cmd, Expr, Span};
@@ -10,7 +10,7 @@ use crate::place::{rest, Place, RELATIONS};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use std::rc::Rc;
 
-pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "cover", "drop", "pour"];
+pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "cover"];
 
 /// Switch of `cover`: the copies follow a plant's spiral.
 const SPIRAL: &str = "spiral";
@@ -85,12 +85,6 @@ impl Builder<'_> {
         support: Option<&Rc<Solid>>,
         names: &Names,
     ) -> Result<(Group, Option<Place>)> {
-        if c.head == "drop" {
-            return Ok((self.dropped(c, at, support, names)?, None));
-        }
-        if c.head == "pour" {
-            return Ok((self.poured(c, at, support, names)?, None));
-        }
         let many = self.many(c, &["gap", "spread", "press", "where", SPIRAL], names);
         let mut want: Vec<(String, Want)> =
             ["count", "radius", "spread"].iter().map(|n| (n.to_string(), Want::Value)).collect();

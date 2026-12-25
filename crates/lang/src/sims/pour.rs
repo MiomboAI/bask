@@ -1,8 +1,7 @@
 //! Liquid poured over things: `pour honey on pancakes`.
 
 use super::{keyed, Order, Task};
-use crate::args::{Got, Want};
-use crate::ast::{Arg, Cmd, Span};
+use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
@@ -179,36 +178,12 @@ impl Builder<'_> {
     /// `pour honey on pancakes from 0,20,0 rate 8 after 1 for 4`: a stream
     /// that begins `from` above the middle of the top of what it lands on.
     pub(crate) fn poured(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
-        const WORDS: &[&str] = &["from", "rate", "after", "for"];
-        let want: Vec<_> = WORDS.iter().map(|n| (n.to_string(), Want::Value)).collect();
+        let asked = self.asked(&c.head, &["from", "rate", "after", "for"], &c.args, at, support, names)?;
         // `pour cream` names the liquid; the rest are arguments like any.
-        let args: &[Arg] = &c.args;
-        let Got { vals, place, mat, edits, .. } = self.arguments(&c.head, &want, false, args, names)?;
-        let Some(mat) = mat else { return err(at, "pour takes a liquid, as in: pour honey on pancakes") };
-        let mat = self.material(&mat.edited(&edits), at)?;
-        let num = |n: &str, d: f32| -> Result<f32> {
-            match vals.get(n) {
-                None => Ok(d),
-                Some(v) => v.num().map_or_else(|| err(at, format!("{n} takes a number")), Ok),
-            }
-        };
-        let base = match &place.relation {
-            Some((_, Some(t))) => Some(names[t].solid.clone()),
-            _ => support.cloned(),
-        };
-        let solid = base;
-        let base = solid.as_ref().map_or(Aabb::new(V3::ZERO, V3::ZERO), |b| b.bounds);
-        let shift = place.at.clone().unwrap_or_default();
-        let shift = v3(shift.first().copied().unwrap_or(0.0), 0.0, shift.last().copied().unwrap_or(0.0));
-        let up = match vals.get("from").map(|v| v.nums()) {
-            None => v3(0.0, 14.0, 0.0),
-            Some(Some(v)) if v.len() == 1 => v3(0.0, v[0], 0.0),
-            Some(Some(v)) if v.len() == 3 => v3(v[0], v[1], v[2]),
-            _ => return err(at, "from takes a height or x,y,z"),
-        };
-        // Over the middle of a vessel, handle or no handle.
-        let middle = solid.as_ref().map_or(V3::ZERO, |s| s.middle());
-        let from = v3(middle.x, base.hi.y, middle.z) + shift + up;
+        let Some(mat) = &asked.got.mat else { return err(at, "pour takes a liquid, as in: pour honey on pancakes") };
+        let mat = self.material(&mat.clone().edited(&asked.got.edits), at)?;
+        let solid = &asked.base;
+        let from = asked.from()?.unwrap_or(asked.over(14.0));
         let fill = solid.as_ref().and_then(|s| s.group.sims.iter().find_map(Order::fill));
         let mixture = match fill {
             Some((_, f)) => self.mixture(&f.body[0].mats[0], &mat, at)?,
@@ -218,9 +193,9 @@ impl Builder<'_> {
         let body = mixture.as_ref().or(fill.map(|f| &f.1.body[0].mats[0])).unwrap_or(&mat);
         let bubble = if body.mat.interior.is_some() { "air" } else { "bubble" };
         let bubble = MatRef { name: bubble.into(), ..MatRef::default() };
-        let vessel = match (fill, &solid) {
+        let vessel = match (fill, solid) {
             (Some((xf, f)), _) => Some((f.vessel.placed(&xf), true)),
-            (None, Some(s)) => self.cache.bakes.pools.vessel(s, middle).map(|v| ((*v).clone(), false)),
+            (None, Some(s)) => self.cache.bakes.pools.vessel(s, s.middle()).map(|v| ((*v).clone(), false)),
             _ => None,
         };
         let jug = Jug {
@@ -230,10 +205,10 @@ impl Builder<'_> {
             liquid: liquid(&mat),
             mats: [mat].into(),
             from,
-            base,
-            rate: num("rate", 8.0)?.max(0.05),
-            after: num("after", 0.0)?,
-            lasts: num("for", f32::INFINITY)?.max(0.0),
+            base: asked.bounds(),
+            rate: asked.num("rate")?.unwrap_or(8.0).max(0.05),
+            after: asked.num("after")?.unwrap_or(0.0),
+            lasts: asked.num("for")?.unwrap_or(f32::INFINITY).max(0.0),
         };
         let id = self.env.seed;
         let order = Order { tag: id, id, xf: Xf::ID, task: Task::Pour(Rc::new(jug)) };

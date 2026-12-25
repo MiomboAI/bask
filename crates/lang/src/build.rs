@@ -6,6 +6,7 @@
 //! that never read the clock are evaluated once per shot.
 
 use crate::arrange::ARRANGE;
+use crate::sims::ACTS;
 use crate::args::{Got, Want};
 use crate::ast::*;
 use crate::cover;
@@ -162,7 +163,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn is_object(&self, w: &str) -> bool {
-        self.lib.defs.contains_key(w) || prims::find(w).is_some() || lamps::find(w).is_some() || ARRANGE.contains(&w) || VISTA.contains(&w)
+        self.lib.defs.contains_key(w) || prims::find(w).is_some() || lamps::find(w).is_some() || ARRANGE.contains(&w) || ACTS.contains(&w) || VISTA.contains(&w)
     }
 
     pub(crate) fn is_set(&self, w: &str) -> bool {
@@ -313,7 +314,7 @@ impl<'a> Builder<'a> {
         });
         match (&c.bind, item) {
             (Some(b), _) => b.clone(),
-            (None, Some(n)) if ARRANGE.contains(&c.head.as_str()) => format!("{} of {n}", c.head),
+            (None, Some(n)) if ARRANGE.contains(&c.head.as_str()) || ACTS.contains(&c.head.as_str()) => format!("{} of {n}", c.head),
             _ => c.head.clone(),
         }
     }
@@ -321,6 +322,10 @@ impl<'a> Builder<'a> {
     /// Build an object, what stands on it, and move both into position.
     pub(crate) fn placed(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Made> {
         let mut inner = Names::new();
+        if ACTS.contains(&c.head.as_str()) {
+            let all = self.act(c, at, support, names)?;
+            return Ok(Made { own: Solid::new(all.clone()), all, inner });
+        }
         let arranged = ARRANGE.contains(&c.head.as_str());
         let (mut own, mut place) = if c.head == GROUP {
             let place = self.arguments(GROUP, &[], false, &c.args, names)?.place;
@@ -394,7 +399,7 @@ impl<'a> Builder<'a> {
         }
         let Some(def) = self.lib.defs.get(head).cloned() else {
             let all = self.lib.defs.keys().map(|s| s.as_str()).chain(prims::all().map(|p| p.name));
-            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(VISTA).copied()).chain([GROUP]);
+            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(ACTS).chain(VISTA).copied()).chain([GROUP]);
             return err(at, match nearest(head, all) {
                 Some(n) => format!("unknown object '{head}' (did you mean {n}?)"),
                 None => format!("unknown object '{head}'; make it with: def {head}"),

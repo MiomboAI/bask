@@ -1,10 +1,10 @@
 //! Light in the air: phase functions, haze and bounded volumes.
 
 use em_base::hash::Rng;
-use em_base::{Fx8, V3};
+use em_base::{Fx8, V3x8, V3};
 use em_field::{Input, Machine, CHUNK};
 use em_geo::Ray;
-use em_scene::Haze;
+use em_scene::{Density, Haze};
 use std::f32::consts::{PI, TAU};
 
 /// Henyey-Greenstein density for the cosine between travel directions.
@@ -101,29 +101,50 @@ pub fn volume(
     if near >= far {
         return (V3::ONE, V3::ZERO, None);
     }
+    // Steps are spent where there is something to see.
+    let spans = match &v.density {
+        Density::Field(_) => vec![(near, far)],
+        Density::Lattice(l) => l.spans(o, d, near, far),
+    };
+    let long: f32 = spans.iter().map(|s| s.1 - s.0).sum();
+    let Some(&(mut from, _)) = spans.first() else { return (V3::ONE, V3::ZERO, None) };
     const STEPS: usize = 32;
-    let dt = (far - near) / STEPS as f32;
+    let dt = long / STEPS as f32;
     let jitter = rng.f();
-    let ts: [f32; STEPS] = std::array::from_fn(|i| near + (i as f32 + jitter) * dt);
+    let (mut span, mut before) = (0, 0.0);
+    let ts: [f32; STEPS] = std::array::from_fn(|i| {
+        let t = (i as f32 + jitter) * dt;
+        while span + 1 < spans.len() && t - before > spans[span].1 - spans[span].0 {
+            before += spans[span].1 - spans[span].0;
+            span += 1;
+            from = spans[span].0;
+        }
+        from + t - before
+    });
     let mut dens = [0.0f32; STEPS];
     const _: () = assert!(STEPS / 8 <= CHUNK);
     let at = |g: usize, axis: usize| Fx8::from_array(std::array::from_fn(|l| o[axis] + d[axis] * ts[g * 8 + l]));
-    v.density.run(
-        m,
-        STEPS / 8,
-        |i, g| match i {
-            Input::X | Input::Wx => at(g, 0),
-            Input::Y | Input::Wy => at(g, 1),
-            Input::Z | Input::Wz => at(g, 2),
-            Input::Time => Fx8::splat(time),
-            _ => Fx8::zero(),
-        },
-        |k, g, x| {
-            if k == 0 {
-                x.store(&mut dens[g * 8..g * 8 + 8]);
-            }
-        },
-    );
+    match &v.density {
+        Density::Field(f) => f.run(
+            m,
+            STEPS / 8,
+            |i, g| match i {
+                Input::X | Input::Wx => at(g, 0),
+                Input::Y | Input::Wy => at(g, 1),
+                Input::Z | Input::Wz => at(g, 2),
+                Input::Time => Fx8::splat(time),
+                _ => Fx8::zero(),
+            },
+            |k, g, x| {
+                if k == 0 {
+                    x.store(&mut dens[g * 8..g * 8 + 8]);
+                }
+            },
+        ),
+        Density::Lattice(l) => dens.chunks_exact_mut(8).enumerate().for_each(|(g, out)| {
+            l.sample(V3x8::new(at(g, 0), at(g, 1), at(g, 2))).store(out);
+        }),
+    }
     let ext = v.scatter + v.absorb;
     let (mut trans, mut emit) = (V3::ONE, V3::ZERO);
     let (mut sum, mut pick) = (0.0f32, None);

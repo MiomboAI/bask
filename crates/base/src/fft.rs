@@ -1,6 +1,13 @@
 //! Fast Fourier transform for power-of-two lengths, on separate real and
 //! imaginary arrays so the compiler can vectorise the butterflies.
 
+use crate::Fx8;
+use std::ops::{Add, Mul, Sub};
+
+/// One number, or eight that go through the same transform side by side.
+pub trait Lanes: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<f32, Output = Self> {}
+impl<T: Copy + Add<Output = T> + Sub<Output = T> + Mul<f32, Output = T>> Lanes for T {}
+
 pub struct Fft {
     n: usize,
     cos: Vec<f32>,
@@ -25,7 +32,7 @@ impl Fft {
     }
 
     /// In-place transform, `X[k] = sum x[j] exp(-2 pi i jk / n)`.
-    pub fn forward(&self, re: &mut [f32], im: &mut [f32]) {
+    pub fn forward<T: Lanes>(&self, re: &mut [T], im: &mut [T]) {
         let n = self.n;
         assert!(re.len() == n && im.len() == n);
         let shift = usize::BITS - n.trailing_zeros();
@@ -49,11 +56,45 @@ impl Fft {
                     let y = rb[k] * s[k] + ib[k] * c[k];
                     rb[k] = ra[k] - x;
                     ib[k] = ia[k] - y;
-                    ra[k] += x;
-                    ia[k] += y;
+                    ra[k] = ra[k] + x;
+                    ia[k] = ia[k] + y;
                 }
             }
             half *= 2;
+        }
+    }
+
+    /// Transform along one axis of a box: numbers that belong together lie
+    /// `step` apart, and there are at least eight along every axis.
+    pub fn along(&self, re: &mut [f32], im: &mut [f32], step: usize) {
+        let n = self.n;
+        // Eight that lie next to each other, or in eight rows.
+        let (block, apart) = if step == 1 { (8 * n, n) } else { (step * n, 1) };
+        assert!((step == 1 || step % 8 == 0) && re.len() % block == 0 && im.len() == re.len());
+        let (mut a, mut b) = (vec![Fx8::zero(); n], vec![Fx8::zero(); n]);
+        for (re, im) in re.chunks_exact_mut(block).zip(im.chunks_exact_mut(block)) {
+            for first in (0..step).step_by(8) {
+                let pick = |v: &[f32], k: usize| {
+                    let i = first + k * step;
+                    if apart == 1 { Fx8::load(&v[i..i + 8]) } else { Fx8::from_array(std::array::from_fn(|l| v[i + l * apart])) }
+                };
+                for k in 0..n {
+                    (a[k], b[k]) = (pick(re, k), pick(im, k));
+                }
+                self.forward(&mut a, &mut b);
+                let place = |v: &mut [f32], k: usize, x: Fx8| {
+                    let i = first + k * step;
+                    if apart == 1 {
+                        x.store(&mut v[i..i + 8]);
+                    } else {
+                        x.to_array().into_iter().enumerate().for_each(|(l, x)| v[i + l * apart] = x);
+                    }
+                };
+                for k in 0..n {
+                    place(re, k, a[k]);
+                    place(im, k, b[k]);
+                }
+            }
         }
     }
 
@@ -86,6 +127,17 @@ mod tests {
                 y += a[j] as f64 * w.sin() + b[j] as f64 * w.cos();
             }
             assert!((re[k] as f64 - x).abs() < 1e-5 && (im[k] as f64 - y).abs() < 1e-5);
+        }
+        // Along either axis of a sheet it comes to the same.
+        let row = |v: &[f32]| [vec![0.0; 3 * n], v.to_vec(), vec![0.0; 4 * n]].concat();
+        let column = |v: &[f32]| (0..8 * n).map(|i| if i % 8 == 3 { v[i / 8] } else { 0.0 }).collect::<Vec<f32>>();
+        let (mut ra, mut rb, mut ca, mut cb) = (row(&a), row(&b), column(&a), column(&b));
+        fft.along(&mut ra, &mut rb, 1);
+        fft.along(&mut ca, &mut cb, 8);
+        for k in 0..n {
+            for (x, y) in [(ra[3 * n + k], re[k]), (rb[3 * n + k], im[k]), (ca[8 * k + 3], re[k]), (cb[8 * k + 3], im[k])] {
+                assert!((x - y).abs() < 1e-5);
+            }
         }
         fft.inverse(&mut re, &mut im);
         assert!(re.iter().zip(&a).chain(im.iter().zip(&b)).all(|(x, y)| (x - y).abs() < 1e-6));

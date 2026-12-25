@@ -32,6 +32,13 @@ pub struct Fill {
     pub body: [Piece; 1],
 }
 
+impl Fill {
+    /// Height of the liquid over the floor.
+    pub fn level(&self) -> f32 {
+        self.vessel.level(self.volume)
+    }
+}
+
 /// Two vessels whose floors are closer than this are one.
 const SAME: f32 = 0.5;
 

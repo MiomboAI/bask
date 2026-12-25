@@ -2,7 +2,7 @@
 
 use crate::Scene;
 use em_base::{Aabb, Image, Xf, V3};
-use em_field::Program;
+use em_field::{Lattice, Program};
 use std::fmt;
 use std::sync::Arc;
 
@@ -123,14 +123,23 @@ pub struct Haze {
     pub half_height: f32,
 }
 
+/// How dense a cloud is from place to place, in its own space; negative counts
+/// as empty.
+#[derive(Clone, Debug)]
+pub enum Density {
+    /// An expression over position and time.
+    Field(Arc<Program>),
+    /// What a simulation has left at this instant.
+    Lattice(Arc<Lattice>),
+}
+
 /// A bounded cloud of smoke, steam, vapour or flame.
 #[derive(Clone, Debug)]
 pub struct Volume {
     /// World-to-local transform; bounds and density live in local space.
     pub inv: Xf,
     pub bounds: Aabb,
-    /// Density at a local position and time; negative counts as empty.
-    pub density: Arc<Program>,
+    pub density: Density,
     /// Coefficients per centimetre at density 1.
     pub scatter: V3,
     pub absorb: V3,

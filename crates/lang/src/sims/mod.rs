@@ -2,15 +2,19 @@
 //! leave orders behind; once everything else is in place the orders are
 //! played out against it, for the whole shot at once.
 
+mod asked;
 mod bodies;
+mod fume;
 mod heard;
 mod pool;
 mod pour;
 
-use crate::build::Names;
-use crate::error::Error;
+use crate::ast::{Cmd, Span};
+use crate::build::{Builder, Names};
+use crate::error::{self, Error};
 use crate::group::{Group, Piece, Solid};
 use bodies::{Bodies, Cast};
+use fume::{Fume, Fumes, Rising};
 use em_base::{hash, Aabb, Xf, V3};
 use em_scene::sound::{Cue, Stock};
 use em_sim::{Obstacle, RATE};
@@ -20,6 +24,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 pub use bodies::{Free, Loose};
+
+/// Statements that set something going.
+pub const ACTS: &[&str] = &["drop", "pour", "steam", "smoke"];
 
 /// Something to be simulated, in the coordinates of the group it is part of.
 #[derive(Clone)]
@@ -37,6 +44,7 @@ pub enum Task {
     Pour(Rc<Jug>),
     /// Liquid at rest in a vessel, unless something disturbs it.
     Still(Rc<Fill>),
+    Fume(Rc<Fume>),
 }
 
 /// Finished simulations, by what went into them.
@@ -45,6 +53,7 @@ pub struct Bakes {
     pub(crate) bodies: Bodies,
     pub(crate) pools: Pools,
     pours: Pours,
+    fumes: Fumes,
 }
 
 impl Order {
@@ -78,6 +87,7 @@ pub struct Physics {
     cast: Option<Cast>,
     pours: Vec<Poured>,
     basins: Vec<Basin>,
+    fumes: Vec<Rising>,
     /// What the pours sound like, in scene time.
     flows: Vec<Cue>,
 }
@@ -142,7 +152,14 @@ impl Physics {
             basins[k].add(o, j, path);
         }
         basins.iter_mut().for_each(|b| b.close(end, &mut bakes.pools));
-        Ok(Physics { cast, pours, basins, flows })
+        let mut fumes = vec![];
+        for o in &first.sims {
+            if let Task::Fume(f) = &o.task {
+                let solids: Vec<_> = first.solids().map(|(p, xf)| (p.shape.clone(), xf)).collect();
+                fumes.push(Rising::new(o, f, &solids, &mut bakes.fumes));
+            }
+        }
+        Ok(Physics { cast, pours, basins, fumes, flows })
     }
 
     /// Replace the orders in `all` by what has become of them at scene time
@@ -160,6 +177,7 @@ impl Physics {
         if let Some(open) = exposure {
             made.extend(self.pours.iter().flat_map(|p| p.at(t, open).into_iter().map(|m| (p.tag, m))));
             made.extend(self.basins.iter().flat_map(|b| b.at(t, open)));
+            all.volumes.extend(self.fumes.iter().filter_map(|f| f.at(t, open)));
         }
         let played = |s: &Solid| {
             let mut g = s.group.clone();
@@ -177,6 +195,17 @@ impl Physics {
             n.change(&played);
         }
         all.pieces.extend(made.into_iter().map(|m| m.1));
+    }
+}
+
+impl Builder<'_> {
+    /// Evaluate one of `ACTS`: what it does is left behind as orders.
+    pub(crate) fn act(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> error::Result<Group> {
+        match c.head.as_str() {
+            "drop" => self.dropped(c, at, support, names),
+            "pour" => self.poured(c, at, support, names),
+            _ => self.fuming(c, at, support, names),
+        }
     }
 }
 

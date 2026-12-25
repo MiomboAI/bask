@@ -202,18 +202,8 @@ pub fn smooth(f: &[f32], n: usize, x: f32, z: f32, h: f32) -> (f32, f32, f32) {
 
 /// Two-dimensional transform of a square of `n` by `n` complex numbers.
 fn transform(fft: &Fft, re: &mut [f32], im: &mut [f32], n: usize) {
-    for _ in 0..2 {
-        for (re, im) in re.chunks_exact_mut(n).zip(im.chunks_exact_mut(n)) {
-            fft.forward(re, im);
-        }
-        // Turning the square over makes columns into rows; twice restores it.
-        for j in 1..n {
-            for i in 0..j {
-                re.swap(j * n + i, i * n + j);
-                im.swap(j * n + i, i * n + j);
-            }
-        }
-    }
+    fft.along(re, im, 1);
+    fft.along(re, im, n);
 }
 
 /// For every wave vector, what a step of `dt` makes of height and flow.

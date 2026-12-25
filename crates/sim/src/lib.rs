@@ -8,6 +8,7 @@
 //! Units are centimetres, grams and seconds: densities are g/cm^3, dynamic
 //! viscosities g/(cm s) (1 Pa s = 10), surface tensions g/s^2 (= mN/m).
 
+pub mod air;
 pub mod bake;
 pub mod bubbles;
 pub mod coil;
@@ -17,6 +18,7 @@ pub mod grid;
 pub mod ground;
 pub mod liquid;
 pub mod nets;
+pub mod plume;
 pub mod pool;
 pub mod pour;
 pub mod quat;
