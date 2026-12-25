@@ -48,6 +48,13 @@ pub fn develop(light: &[V3], w: usize, h: usize, e: &Exposure, cam: &Camera, loo
     px
 }
 
+/// Darken a finished picture towards black, evenly to the eye.
+pub fn fade(px: &mut [V3], k: f32) {
+    if k < 1.0 {
+        px.iter_mut().for_each(|p| *p = *p * k);
+    }
+}
+
 /// Code values to bytes. A code of noise, renewed every frame, takes the
 /// place of the steps that smooth gradients would show.
 pub fn to_bytes(px: &[V3], frame: u32) -> Vec<u8> {

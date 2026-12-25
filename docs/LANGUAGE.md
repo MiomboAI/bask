@@ -38,6 +38,8 @@ colour; a number is stops), `light window left`.
 `around 40`; moves `push pull orbit truck rise sink pan tip zoom [amount]`;
 `focus X`, `rack A B 1..2.5`, `shift .2,0`, `handheld`, `still`, `follow`;
 or exact `from x,y,z to x,y,z`.
+**Cuts** `fade in 1s` and `fade out 1s` on a `shot` line, or alone for the
+whole film, sound included.
 **Look** stocks `kodak fuji cinestill noir vintage documentary`, leanings
 `moody bright soft punchy faded warm cool mono clean`, `ev -.5`, and `contrast
 saturation grain bloom halation vignette` with a value (1 is plenty).

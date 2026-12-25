@@ -44,7 +44,43 @@ pub struct Shot {
     pub dur: f32,
     /// Scene time at which the shot begins.
     pub start: f32,
+    /// Seconds in which the picture comes out of black, and goes back to it.
+    pub fade: [f32; 2],
     body: Vec<Stmt>,
+}
+
+impl Default for Shot {
+    fn default() -> Shot {
+        Shot { dur: 4.0, start: 0.0, fade: [0.0; 2], body: vec![] }
+    }
+}
+
+/// Remove the `fade` lines from a block and add up their seconds: out of
+/// black, into black.
+fn take_fades(body: &mut Vec<Stmt>, errors: &mut Vec<Error>) -> [f32; 2] {
+    let mut fade = [0.0; 2];
+    body.retain(|s| {
+        let StmtKind::Cmd(c) = &s.kind else { return true };
+        if c.head != "fade" {
+            return true;
+        }
+        let mut way = 1;
+        for (i, a) in c.args.iter().enumerate() {
+            let next = c.args.get(i + 1).map(|a| &a.e);
+            match &a.e {
+                Expr::Name(n) if n == "in" || n == "out" => {
+                    way = (n == "out") as usize;
+                    if !matches!(next, Some(Expr::Num(..))) {
+                        fade[way] = 1.0;
+                    }
+                }
+                Expr::Num(v, _) => fade[way] = *v,
+                _ => errors.push(Error { span: a.span, msg: "fade is written: fade in 1s, fade out 2s".into() }),
+            }
+        }
+        false
+    });
+    fade
 }
 
 type Fallible<T> = std::result::Result<T, Vec<Error>>;
@@ -84,7 +120,7 @@ impl Film {
                     }
                 }
                 "shot" => {
-                    let mut shot = Shot { dur: 4.0, start: 0.0, body: c.body.clone() };
+                    let mut shot = Shot { body: c.body.clone(), ..Shot::default() };
                     let mut from = false;
                     for a in &c.args {
                         match &a.e {
@@ -94,14 +130,20 @@ impl Film {
                             _ => errors.push(Error { span: a.span, msg: "shot takes a length: shot 4s, or shot 4s from 10s".into() }),
                         }
                     }
+                    shot.fade = take_fades(&mut shot.body, &mut errors);
                     f.shots.push(shot);
                 }
                 _ => f.common.push(s),
             }
         }
         if f.shots.is_empty() {
-            f.shots.push(Shot { dur: 4.0, start: 0.0, body: vec![] });
+            f.shots.push(Shot::default());
         }
+        // Written outside any shot, they open and close the film.
+        let [open, close] = take_fades(&mut f.common, &mut errors);
+        let last = f.shots.len() - 1;
+        f.shots[0].fade[0] += open;
+        f.shots[last].fade[1] += close;
         if errors.is_empty() {
             Ok(f)
         } else {
@@ -132,6 +174,22 @@ impl Film {
 
     pub fn frames(&self, shot: usize) -> usize {
         (self.shots[shot].dur * self.fps).round().max(1.0) as usize
+    }
+
+    /// Seconds in which the film as a whole opens and closes.
+    pub fn fades(&self) -> [f32; 2] {
+        [self.shots[0].fade[0], self.shots[self.shots.len() - 1].fade[1]]
+    }
+
+    /// Brightness left by the fades of a shot, 0 to 1.
+    pub fn fade(&self, shot: usize, frame: usize) -> f32 {
+        let [open, close] = self.shots[shot].fade.map(|s| s * self.fps);
+        let rest = (self.frames(shot) - 1).saturating_sub(frame);
+        let ease = |k: usize, over: f32| {
+            let u = if over > 0.0 { (k as f32 / over).min(1.0) } else { 1.0 };
+            u * u * (3.0 - 2.0 * u)
+        };
+        ease(frame, open) * ease(rest, close)
     }
 
     /// Prepare a shot: lay it out at its first instant and solve the camera.
@@ -299,4 +357,17 @@ fn flatten(g: Group, scene: &mut Scene) {
         .collect();
     scene.lights = g.lights;
     scene.volumes = g.volumes;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fades_on_the_shot_line_and_outside() {
+        let f = Film::compile("fade in 1s\nball 3\nshot 2s 50mm on ball fade out .5s\nshot 3s close on ball fade to black").unwrap();
+        assert_eq!([f.shots[0].fade, f.shots[1].fade], [[1.0, 0.5], [0.0, 1.0]]);
+        assert_eq!((f.fade(0, 0), f.fade(0, 30), f.fade(0, 47)), (0.0, 1.0, 0.0));
+        assert_eq!((f.fade(1, 0), f.fade(1, 71)), (1.0, 0.0));
+    }
 }

@@ -31,7 +31,7 @@ pub fn join(path: &str, track: Track) -> Result<(), String> {
 
 pub fn hear(args: &Args) -> Result<(), String> {
     let film = Film::compile(&args.source()?).map_err(|e| report(&args.file, e))?;
-    let mut track = Track::default();
+    let mut track = Track { fade: film.fades(), ..Track::default() };
     let mut cache = Cache::default();
     for s in 0..film.shots.len() {
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;

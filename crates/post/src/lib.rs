@@ -7,5 +7,5 @@ pub mod expose;
 pub mod metric;
 
 pub use denoise::denoise;
-pub use develop::{develop, to_bytes};
+pub use develop::{develop, fade, to_bytes};
 pub use expose::{meter, Exposure};

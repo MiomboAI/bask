@@ -198,6 +198,8 @@ const LOOK: Phrases = &[
     ("dreamy", "soft"),
 ];
 
+const FADE: Phrases = &[("to black", "out"), ("from black", "in"), ("to", "out"), ("from", "in"), ("black", "")];
+
 /// Rewrite a whole file.
 pub fn canonical(stmts: Vec<Stmt>, lib: &Library) -> Vec<Stmt> {
     let mut kinds: HashSet<String> = lib.defs.keys().cloned().collect();
@@ -264,14 +266,21 @@ impl Rewriter<'_> {
         out.push(Stmt { kind, span });
     }
 
-    /// `shot 4s 85mm close on mug push`: what is not a time is the camera.
+    /// `shot 4s 85mm close on mug push fade out 1s`: what is neither a time
+    /// nor a fade is the camera.
     fn shot(&self, mut c: Cmd, span: Span, known: &HashSet<String>) -> Cmd {
         let (mut time, mut view) = (vec![], vec![]);
+        let is_fade = |a: &Arg| matches!(&a.e, Expr::Name(n) if ["fade", "in", "out", "to", "from", "black"].contains(&n.as_str()));
         let mut args = std::mem::take(&mut c.args).into_iter().peekable();
         while let Some(a) = args.next() {
             let seconds = |a: &Arg| matches!(a.e, Expr::Num(_, Unit::Time | Unit::None));
             match &a.e {
                 Expr::Num(_, Unit::Time | Unit::None) if view.is_empty() => time.push(a),
+                Expr::Name(n) if n == "fade" => {
+                    let args = std::iter::from_fn(|| args.next_if(|a| is_fade(a) || seconds(a))).collect();
+                    let line = Cmd { head: "fade".into(), args, body: vec![], bind: None };
+                    c.body.push(Stmt { kind: StmtKind::Cmd(line), span: a.span });
+                }
                 Expr::Name(n) if n == "from" && args.peek().is_some_and(seconds) => {
                     time.push(a);
                     time.extend(args.next());
@@ -305,6 +314,7 @@ impl Rewriter<'_> {
             "sound" => SOUND,
             "music" => MUSIC,
             "look" => LOOK,
+            "fade" => FADE,
             _ if STAGE.contains(&head) => &[],
             _ => OBJECT,
         };

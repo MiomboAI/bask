@@ -5,7 +5,7 @@ use crate::clock::Clock;
 use crate::encode::Encoder;
 use crate::sound;
 use em_lang::{Cache, Error, Film, Stage};
-use em_post::{denoise, develop, meter, to_bytes, Exposure};
+use em_post::{denoise, develop, fade, meter, to_bytes, Exposure};
 use em_render::{render as trace, Settings, ShotCache};
 use em_sound::Track;
 use std::time::Instant;
@@ -39,7 +39,7 @@ pub fn render(args: &Args) -> Result<(), String> {
     let mut done = 0;
     let mut clock = Clock::default();
     let mut cache = Cache::default();
-    let mut track = Track::default();
+    let mut track = Track { fade: film.fades(), ..Track::default() };
     for s in shots {
         let frames = film.frames(s);
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;
@@ -52,7 +52,9 @@ pub fn render(args: &Args) -> Result<(), String> {
             let raw = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
             let px = clock.time("denoise", || denoise(&raw));
             let rgb = clock.time("develop", || {
-                to_bytes(&develop(&px, w, h, &exposure, &raw.camera, &stage.look, f as u32), f as u32)
+                let mut px = develop(&px, w, h, &exposure, &raw.camera, &stage.look, f as u32);
+                fade(&mut px, film.fade(s, f));
+                to_bytes(&px, f as u32)
             });
             clock.time("encode", || enc.frame(&rgb))?;
             done += 1;

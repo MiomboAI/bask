@@ -14,6 +14,8 @@ pub struct Track {
     pub seconds: f32,
     /// Moments where one shot ends and the next begins.
     pub cuts: Vec<f32>,
+    /// Seconds in which the whole comes out of silence, and goes back to it.
+    pub fade: [f32; 2],
 }
 
 impl Track {

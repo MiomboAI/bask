@@ -50,8 +50,9 @@ pub fn mix(track: &Track) -> Stereo {
         out.mix(0, &music, 0.8 * step_back);
         out.mix(0, &space::HALL.answer(&music), 0.42 * step_back);
     }
-    let end = track.seconds;
-    out.shape(|t| (t / 0.05).min(1.0) * ((end - t) / 1.1).clamp(0.0, 1.0).sqrt());
+    // Films never start or stop dead, faded or not.
+    let ([open, close], end) = (track.fade, track.seconds);
+    out.shape(|t| (t / open.max(0.05)).min(1.0) * ((end - t) / close.max(1.1)).clamp(0.0, 1.0).sqrt());
     let (target, boost) = if has_music { (-17.0, 30.0) } else { (-24.0, 10.0) };
     master::master(out, target, boost)
 }
