@@ -191,7 +191,10 @@ set garden lux=20000
   for i 9
     bush h=70..125 coarse=2 kinds=3 at -290+i*72+rnd(-14,14),0,-345+rnd(-30,30)
   for i 34
-    flower h=45..85 coarse=3 r=1.8..2.8 petals=petal color=hsv(if(i%3,.94,.13),rnd(.1,.75),.8) at rnd(-260,260),0,-285+rnd(-22,24)
+    if i%3
+      tulip h=38..60 coarse=3 color=hsv(if(i%2,.96,.12),rnd(.5,.97),.8) at rnd(-260,260),0,-285+rnd(-22,24)
+    else
+      daisy h=45..75 coarse=3 at rnd(-260,260),0,-285+rnd(-22,24)
   // Their crowns leave the way free for the sun.
   for i 4
     tree h=560..760 coarse=2 kinds=2 at -480+i*160,0,-340+rnd(-90,10)

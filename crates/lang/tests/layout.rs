@@ -189,3 +189,49 @@ fn a_block_can_speak_of_what_it_stands_on() {
         assert_eq!(v.sights.iter().filter(|s| s.size.x > 14.0 && s.size.x < 18.0).count(), 1, "{src}: {:?}", v.sights);
     }
 }
+
+/// Vertices of the first shot, one list for each piece.
+fn points(src: &str) -> Vec<Vec<em_base::V3>> {
+    let film = Film::compile(&format!("{src}\nvoid")).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+    let mut stage = film.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+    let scene = stage.scene(0).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+    scene.items.iter().map(|i| i.shape.mesh.p.iter().map(|p| i.xf[0].point(*p)).collect()).collect()
+}
+
+#[test]
+fn a_bunch_stays_inside_its_vessel_and_spreads_above_it() {
+    // A jar with walls 4 from its axis, and one with a neck.
+    let jar = "lathe 0,0 4,0 4,14 3.7,14 3.7,.3 0,.3";
+    let flask = "lathe 0,0 6,0 6,8 2.5,14 2.5,18 2.2,18 2.2,14 5.7,8 5.7,.3 0,.3";
+    let reed = "def reed h=20 cut=0\n  tube 0,0,0 0,max(h,cut*2),0 radius .15\n  ball 2 at 0,max(h,cut*2)-2,0\n";
+    for (vessel, thing, high) in [(jar, "reed", 14.0), (flask, "reed", 18.0), (jar, "cyl .2 22", 14.0)] {
+        let all = points(&format!("{reed}{vessel}\n  bunch 7 {thing}"));
+        let stems = &all[1..];
+        let below = stems.iter().flatten().filter(|p| p.y < high);
+        let wall = |y: f32| if vessel == jar { 3.7 } else { (5.7 - (y - 8.0).max(0.0) * 0.5834).max(2.2) };
+        for p in below {
+            assert!(p.x.hypot(p.z) < wall(p.y) + 0.05 && p.y > 0.25, "{thing}: {p:?}");
+        }
+        let top = stems.iter().flatten().filter(|p| p.y > high + 4.0).map(|p| p.x.hypot(p.z)).fold(0.0, f32::max);
+        assert!(top > 4.0, "{thing} reaches out {top}");
+    }
+}
+
+#[test]
+fn what_lies_is_stood_up_in_a_bunch() {
+    let spoon = "def dipper\n  cyl .3 16 tilt 90,0 at 0,.3,-8\n  ball 1.2 at 0,.3,8\n";
+    let all = points(&format!("{spoon}lathe 0,0 4,0 4,9 3.7,9 3.7,.3 0,.3\n  bunch 4 dipper"));
+    assert_eq!(all.len(), 5);
+    for p in &all[1..] {
+        let high = p.iter().map(|p| p.y).fold(0.0, f32::max);
+        // The thick end is on top.
+        let wide = |from: f32, to: f32| {
+            let end = p.iter().filter(|p| (from..to).contains(&p.y)).fold(Aabb::EMPTY, |mut b, p| {
+                b.grow(*p);
+                b
+            });
+            end.size().x
+        };
+        assert!(high > 14.0 && wide(high - 2.5, high + 1.0) > 2.0 && wide(0.0, 1.5) < 1.6, "{high}");
+    }
+}

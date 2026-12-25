@@ -52,6 +52,8 @@ const ON_TOP: u64 = 0x746f70;
 #[derive(Default)]
 pub struct Cache {
     pub shapes: HashMap<u64, Arc<Shape>>,
+    /// Stems before and after they were bent in a bunch.
+    pub bent: HashMap<u64, [Arc<Shape>; 2]>,
     pub mats: HashMap<u64, Held<Mat>>,
     /// Finished calls of definitions that do not depend on the clock.
     defs: HashMap<u64, Held<Rc<Group>>>,
@@ -171,6 +173,11 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn is_object(&self, w: &str) -> bool {
         self.lib.defs.contains_key(w) || prims::find(w).is_some() || lamps::find(w).is_some() || ARRANGE.contains(&w) || ACTS.contains(&w) || VISTA.contains(&w) || w == HANG
+    }
+
+    /// Has the definition of this object a parameter of that name?
+    pub(crate) fn asks(&self, head: &str, parameter: &str) -> bool {
+        self.lib.defs.get(head).is_some_and(|d| d.params.iter().any(|p| p.name == parameter))
     }
 
     pub(crate) fn is_set(&self, w: &str) -> bool {

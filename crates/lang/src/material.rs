@@ -304,7 +304,13 @@ impl Builder<'_> {
                 self.env.set(&n, v, false);
             }
         }
-        self.assignments(def)?;
+        self.assignments(def).map_err(|mut e| {
+            // `mat b : a far=8` hands `far` to the parent.
+            if let Some((n, _)) = left.iter().find(|(n, _)| e.msg.starts_with(&format!("unknown name '{n}'"))) {
+                e.msg = format!("unknown name '{n}'; a setting of its own stands before the colon: mat {} {n}=... : parent", def.name);
+            }
+            e
+        })?;
         Ok(left)
     }
 

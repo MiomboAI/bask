@@ -83,6 +83,13 @@ pub struct Cmd {
     pub bind: Option<String>,
 }
 
+impl Cmd {
+    /// Add `name value` to its arguments.
+    pub fn set(&mut self, name: &str, value: f32, at: Span) {
+        self.args.extend([Expr::Name(name.into()), Expr::Num(value, Unit::None)].map(|e| Arg { e, span: at }));
+    }
+}
+
 /// What a definition other than `mat` and `mod` makes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Role {

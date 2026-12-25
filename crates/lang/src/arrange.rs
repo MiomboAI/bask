@@ -10,7 +10,7 @@ use crate::place::{rest, Place, RELATIONS};
 use em_base::{hash, v3, Xf, V3};
 use std::rc::Rc;
 
-pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "cover"];
+pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "bunch", "cover"];
 
 /// Switch of `cover`: the copies follow a plant's spiral.
 const SPIRAL: &str = "spiral";
@@ -23,7 +23,7 @@ const VARIANTS: u64 = 12;
 /// that follows as an indented block.
 pub(crate) struct Many {
     pub own: Vec<Arg>,
-    item: Option<Cmd>,
+    pub item: Option<Cmd>,
 }
 
 impl Builder<'_> {
@@ -168,6 +168,7 @@ impl Builder<'_> {
                     below = Some(Solid::new(g));
                 }
             }
+            "bunch" => return self.bunch(many, c, at, n, place, support, names, &mut rnd),
             "cover" => {
                 let target = match &place.relation {
                     Some((_, Some(t))) => Some(&names[t].solid),

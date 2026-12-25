@@ -33,7 +33,8 @@ order. `cup = mug blue` names it. Any material fits any object: `mug glass`.
 `pile 12`, each followed by an object or a block: `row 5 gap 3 cup turn 40`
 turns every cup, `row 5 turn 40 cup` the row. What is indented under `row 3
 plate` lies on each plate, under `stack 4 pancake` or a `pile` on top of it
-all. `cover 90 seed` sets copies
+all. `bunch 9 tulip in vase` stands flowers, pencils or spoons in a vessel.
+`cover 90 seed` sets copies
 into the surface of the object it is indented under, on all sides (`press .05`
 deep, `spiral` as plants grow, `where EXPR(p)`). `group turn t*20` moves the
 things in its block, placed by coordinates, as one. `for i 10`, `if a>b`,
@@ -44,7 +45,9 @@ asphalt`, any material) reaches to the horizon; landforms are treatments:
 `ground grass lake` has water ahead of the origin and its shore under it.
 `meadow` is grass with flowers, `forest` (or `forest birch|pine|fir`) a wood
 with ferns, bushes and what fell. By themselves: `tree birch|pine|fir|palm 12m`,
-`bush fern flower tuft litter`, `rock 30 mossy .5` (radius, cm) and `stones`.
+`bush fern tuft litter`, `rock 30 mossy .5` (radius, cm) and `stones`; flowers
+`daisy poppy tulip rose cornflower buttercup sunflower` in any colour, with a
+`head` to look at (`close on f.head`).
 `land EXPR(p) [material]` is the bare surface, with `eroded(p/40000)` for worn
 heights. `sow tuft every 6 where EXPR(p) to 50m` covers it with copies of any
 object (`vary .6` for old and young, `sway 0` out of the wind), fine near the

@@ -28,6 +28,7 @@ const STD: &[&str] = &[
     include_str!("../std/parts.em"),
     include_str!("../std/food.em"),
     include_str!("../std/nature.em"),
+    include_str!("../std/flowers.em"),
     include_str!("../std/furniture.em"),
     include_str!("../std/sets.em"),
     include_str!("../std/venues.em"),

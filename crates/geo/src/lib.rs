@@ -3,6 +3,7 @@
 //! Everything the renderer intersects is a `Shape` (a mesh plus its BVH)
 //! placed in a `World` by a transform. Generators only ever produce meshes.
 
+pub mod bloom;
 pub mod bvh;
 pub mod contact;
 pub mod mesh;

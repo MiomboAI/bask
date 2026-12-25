@@ -324,9 +324,9 @@ impl Solid {
 
     /// First surface point along `d` from `o`, and the normal there.
     pub fn touch(&self, o: V3, d: V3) -> Option<(V3, V3)> {
-        self.hit(o, d).map(|h| {
-            let p = &self.group.pieces[h.item as usize];
-            surface_at(&p.shape.mesh, &p.xf, h.tri as usize, h.u, h.v)
+        self.hit(o, d).and_then(|h| {
+            let (p, xf) = self.group.solids().nth(h.item as usize)?;
+            Some(surface_at(&p.shape.mesh, &xf, h.tri as usize, h.u, h.v))
         })
     }
 

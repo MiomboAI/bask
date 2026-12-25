@@ -267,28 +267,12 @@ def fern crowd=1 h=55 : leafage young .8
 def bush h=170 crowd=1 coarse=1 kinds=12 : oakbark
   growth h h*.013 bare .02 spread 1.25*crowd widest .3 forks 9 limbs 54 twigs 9 sprigs 6 each 10 angle 62 lift .35 hang .2 gnarl .8 leaf 6 slim .62 coarse coarse seed 0..99999 leaves greenery
 
-mat petal color=rgb(.78,.77,.72)
-  color = color*(.8+.35*fract(floor(uv.x)*.37))*mix(.75,1,uv.y)
-  through = .4
-  rough = .6
-  spec = .3
-  thin = 1
-
-// Wild flowers: `petal` rays around a heart, on a stem.
-def flower h=17..32 crowd=1 coarse=1 rays=15 r=1.25 petals=petal heart=rgb(.62,.36,.02)
-  s = r*crowd
-  few = max(4,rays/coarse)
-  blades 2 h width .16*crowd seg 2 lean 0 curl 0 seed 0..99999 blade
-  blades 3 h*.35 width .7*crowd radius .5 lean 35 curl 40 seg 3 seed 0..99999 blade
-  blades few s width s*5.7/few radius s*.18 lean 68..84 curl 6 seg if(coarse>2,1,3) seed 0..99999 petals at 0,h,0
-  ball s*.27 seg max(3,10/coarse) tall s*.3 heart matte at 0,h-.05,0
-
 // Grass with flowers in patches.
 def meadow : soil
   ground grass hills 600
-  sow flower every 17 where fbm((p.x,0,p.z)*.004)*3-.3
-  sow flower rays 5 r .8 petals petal color rgb(.70,.46,.02) every 14 where fbm((p.x+900,0,p.z)*.005)*3-.4
-  sow flower rays 7 r 1.1 petals petal color rgb(.16,.13,.52) heart rgb(.1,.05,.2) every 26 where fbm((p.x,0,p.z+900)*.004)*3-.2
+  sow daisy every 19 where fbm((p.x,0,p.z)*.004)*3-.3
+  sow buttercup every 15 where fbm((p.x+900,0,p.z)*.005)*3-.4
+  sow cornflower every 28 where fbm((p.x,0,p.z+900)*.004)*3-.2
 
 // A wood: old and young trees, what grows under them and what fell.
 def forest birch=off pine=off fir=off

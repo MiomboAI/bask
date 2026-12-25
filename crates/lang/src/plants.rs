@@ -3,6 +3,7 @@
 
 use crate::prims::D::*;
 use crate::prims::Prim;
+use em_geo::bloom::Bloom;
 use em_geo::plants::{Clump, Fallen, Fronds, Leaf};
 use em_geo::rocks::Rock;
 use em_geo::tree::{Foliage, Tree};
@@ -109,6 +110,53 @@ pub const PLANTS: &[Prim] = &[
                 seed: a.num("seed") as u32,
             };
             Ok(f.mesh())
+        },
+    },
+    Prim {
+        name: "bloom",
+        params: &[
+            ("count", Req),
+            ("length", Req),
+            ("inner", Num(1.0)),
+            ("width", Req),
+            ("widest", Num(0.6)),
+            ("foot", Num(0.3)),
+            ("tip", Num(0.0)),
+            ("notch", Num(0.0)),
+            ("core", Num(0.3)),
+            ("open", Num(70.0)),
+            ("closed", Num(5.0)),
+            ("curl", Num(0.0)),
+            ("lip", Num(0.0)),
+            ("cup", Num(0.0)),
+            ("wave", Num(0.0)),
+            ("ring", Num(0.0)),
+            ("seg", Num(10.0)),
+            ("seed", Num(0.0)),
+        ],
+        points: false,
+        make: |a| {
+            let b = Bloom {
+                count: a.count("count", 2_000),
+                length: a.num("length"),
+                inner: a.num("inner"),
+                width: a.num("width"),
+                widest: a.num("widest"),
+                foot: a.num("foot"),
+                tip: a.num("tip"),
+                notch: a.num("notch"),
+                core: a.num("core"),
+                open: a.num("open"),
+                closed: a.num("closed"),
+                curl: a.num("curl"),
+                lip: a.num("lip"),
+                cup: a.num("cup"),
+                wave: a.num("wave"),
+                ring: a.count("ring", 2_000),
+                seg: a.num("seg").clamp(2.0, 64.0) as usize,
+                seed: a.num("seed") as u32,
+            };
+            Ok(b.mesh())
         },
     },
     Prim {

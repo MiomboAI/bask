@@ -21,6 +21,12 @@ fn a_word_far_from_all_others_is_answered_with_those_that_fit() {
 }
 
 #[test]
+fn a_setting_behind_the_parent_is_told_where_it_belongs() {
+    let e = told("mat a color=#888\n  rough = .5\nmat b : a color=#777 far=8\n  color = color*fract(p.x/far)\nball 3 b");
+    assert!(e.len() == 1 && e[0].1.contains("before the colon: mat b far="), "{e:?}");
+}
+
+#[test]
 fn a_right_film_has_nothing_to_tell() {
     assert!(told("table\n  mug\nlight left\nshot 2s close on mug").is_empty());
 }

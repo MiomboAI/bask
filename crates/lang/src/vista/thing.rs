@@ -2,7 +2,7 @@
 //! what it could see, to be carried out again for every copy.
 
 use crate::args::{Got, Want};
-use crate::ast::{Arg, Cmd, Expr, Span, Unit};
+use crate::ast::{Cmd, Expr, Span};
 use crate::build::{fuse, Builder, Names, Skin};
 use crate::error::{err, Result};
 use crate::eval::Var;
@@ -48,14 +48,14 @@ impl Builder<'_> {
 
     /// Does the thing know a setting by this name?
     pub(super) fn knows(&self, t: &Thing, setting: &str) -> bool {
-        self.lib.defs.get(t.name()).is_some_and(|d| d.params.iter().any(|p| p.name == setting))
+        self.asks(t.name(), setting)
     }
 
     /// Copy number `kind` of a thing, with some of its settings `told`.
     pub(super) fn specimen(&mut self, t: &Thing, seed: u64, told: &[(&str, f32)], kind: u64) -> Result<Rc<Group>> {
         let mut c = t.item.clone();
         for (name, v) in told {
-            c.args.extend([Expr::Name(name.to_string()), Expr::Num(*v, Unit::None)].map(|e| Arg { e, span: t.at }));
+            c.set(name, *v, t.at);
         }
         let scopes = std::mem::replace(&mut self.env.scopes, t.scopes.clone());
         let skin = std::mem::replace(&mut self.skin, t.skin.clone());

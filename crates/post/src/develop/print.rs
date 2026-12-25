@@ -26,8 +26,10 @@ const LEAK: f32 = 0.13;
 const RETURN: f32 = 0.10;
 
 /// How much of the colour that a harder paper adds is taken back, as a power
-/// of its grade.
+/// of its grade, and which share of that pure colours are spared: berries
+/// and petals are photographed with one layer all but black.
 const CALM: f32 = 0.7;
+const SPARED: f32 = 0.6;
 
 /// A look, resolved to the numbers the inner loop needs.
 pub struct Print {
@@ -35,6 +37,7 @@ pub struct Print {
     contrast: Fx8,
     offset: Fx8,
     saturation: Fx8,
+    calm: Fx8,
     shadows: V3x8,
     lights: V3x8,
     black: V3x8,
@@ -50,7 +53,8 @@ impl Print {
             contrast: Fx8::splat(look.contrast * paper.grade),
             offset: Fx8::splat(look.contrast * paper.middle * (1.0 - paper.grade)),
             // Hard paper also drives the three layers apart.
-            saturation: Fx8::splat(look.saturation * paper.grade.powf(-CALM)),
+            saturation: Fx8::splat(look.saturation),
+            calm: Fx8::splat(paper.grade.powf(-CALM)),
             shadows: V3x8::splat(even(look.shadows)),
             lights: V3x8::splat(even(look.lights)),
             black: V3x8::splat(look.black),
@@ -85,7 +89,10 @@ impl Print {
         let shared = (c.x + c.y + c.z) * (RETURN / 3.0);
         let c = (c - V3x8::gray(shared)) * (1.0 / (1.0 - RETURN));
         let l = c.luma().saturate();
-        let c = V3x8::gray(l) + (c - V3x8::gray(l)) * self.saturation;
+        let (most, least) = (c.x.max(c.y).max(c.z), c.x.min(c.y).min(c.z));
+        let pure = ((most - least) / most.max(Fx8::splat(1e-4))).saturate();
+        let keep = self.calm + (Fx8::one() - self.calm) * pure * pure * SPARED;
+        let c = V3x8::gray(l) + (c - V3x8::gray(l)) * (self.saturation * keep);
         // Tints cross over around mid grey, which stays put.
         let c = c * V3x8::mix(self.shadows, self.lights, l.sqrt());
         let c = self.black + self.span * c;
@@ -137,6 +144,16 @@ mod tests {
             };
             assert!(spread(400.0) < 0.12 && spread(400.0) < 0.3 * spread(0.7), "{hue:?}: {}", spread(400.0));
         }
+    }
+
+    #[test]
+    fn hard_paper_calms_soft_colours_and_leaves_pure_ones_pure() {
+        let hard = Paper { grade: 1.4, middle: 0.0 };
+        let red = tone(v3(0.72, 0.034, 0.004), &Look::default(), hard);
+        assert!(red.x > 0.7 && red.z < 0.12, "{red:?}");
+        let share = |c: V3| (c.x - c.z) / c.x;
+        let sand = |paper| share(tone(v3(0.24, 0.18, 0.12), &Look::default(), paper));
+        assert!(sand(hard) < 1.2 * sand(Paper::default()), "{} {}", sand(hard), sand(Paper::default()));
     }
 
     #[test]

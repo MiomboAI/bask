@@ -1,0 +1,200 @@
+//! Flower heads: petals in rings or in a spiral around a heart, from the rays
+//! of a daisy to the nested bowls of a rose.
+
+use crate::plants::mark;
+use crate::Mesh;
+use em_base::hash::Rng;
+use em_base::{v3, V3};
+use std::f32::consts::{PI, TAU};
+
+/// Petals stand on the origin, which is the top of the stem.
+pub struct Bloom {
+    pub count: usize,
+    /// Length of the outermost petals, and of the innermost relative to it.
+    pub length: f32,
+    pub inner: f32,
+    /// Greatest width, how far along the petal that is (0 to 1), and the
+    /// width of its foot relative to it.
+    pub width: f32,
+    pub widest: f32,
+    pub foot: f32,
+    /// How far the end is drawn out (0 round, 1 pointed) and how deep it is
+    /// notched, relative to the length.
+    pub tip: f32,
+    pub notch: f32,
+    /// Radius of the heart around which they grow.
+    pub core: f32,
+    /// Angle from upright at which the outermost and the innermost petals
+    /// leave the heart, degrees.
+    pub open: f32,
+    pub closed: f32,
+    /// Bending on the way to the tip, outwards if positive, and that of the
+    /// rim alone, degrees.
+    pub curl: f32,
+    pub lip: f32,
+    /// Degrees by which each side is bent up, besides following the round of
+    /// the flower.
+    pub cup: f32,
+    /// Crumpling of the rim relative to the width.
+    pub wave: f32,
+    /// Petals to a ring; 0 sets them in a spiral, as most flowers do that
+    /// have many.
+    pub ring: usize,
+    /// Steps along a petal.
+    pub seg: usize,
+    pub seed: u32,
+}
+
+/// Petals side by side in a spiral are this far apart, radians.
+const GOLDEN: f32 = 2.399_963;
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+impl Bloom {
+    pub fn mesh(&self) -> Mesh {
+        let mut m = Mesh::default();
+        let mut r = Rng::new(self.seed);
+        let first = r.range(0.0, TAU);
+        let rings = if self.ring > 0 { self.count.div_ceil(self.ring) } else { self.count };
+        for k in 0..self.count {
+            let (level, around) = match self.ring {
+                0 => (k, k as f32 * GOLDEN),
+                n => (k / n, ((k % n) as f32 + 0.5 * (k / n) as f32) * TAU / n as f32),
+            };
+            // From the innermost, 0, to the outermost, 1.
+            let q = if rings > 1 { level as f32 / (rings - 1) as f32 } else { 1.0 };
+            let gap = TAU / self.count.min(if self.ring > 0 { self.ring } else { 12 }) as f32;
+            let around = first + around + 0.09 * gap * r.gauss();
+            self.petal(&mut m, &mut r, around, q);
+        }
+        m.smooth(1.3);
+        m
+    }
+
+    /// Half width at `s` along the petal, relative to the greatest.
+    fn outline(&self, s: f32) -> f32 {
+        let w = self.widest.clamp(0.1, 0.95);
+        let k = if s < w { s / w } else { (1.0 - s) / (1.0 - w) };
+        let round = (1.0 - (1.0 - k).powi(2)).max(0.0).sqrt();
+        if s < w {
+            lerp(self.foot, 1.0, round)
+        } else {
+            lerp(round, k * k * (3.0 - 2.0 * k), self.tip).max(0.01)
+        }
+    }
+
+    fn petal(&self, m: &mut Mesh, r: &mut Rng, around: f32, q: f32) {
+        let out = v3(around.cos(), 0.0, around.sin());
+        let side = v3(-out.z, 0.0, out.x);
+        let size = lerp(self.inner, 1.0, q);
+        let len = self.length * size * r.range(0.9, 1.08);
+        let half = 0.5 * self.width * size * r.range(0.9, 1.08);
+        // The young ones in the middle stay closed for long.
+        let lean = (lerp(self.closed, self.open, q.powf(1.4)) + 3.5 * r.gauss()).to_radians();
+        let curl = (self.curl * r.range(0.75, 1.25)).to_radians();
+        let lip = (self.lip * lerp(0.3, 1.0, q) * r.range(0.5, 1.5)).to_radians();
+        let cup = (self.cup * r.range(0.7, 1.3)).to_radians();
+        let (phase, twist) = ([r.range(0.0, TAU), r.range(0.0, TAU)], 0.12 * r.gauss());
+        let who = r.f();
+        let ribs = (self.seg * 2 / 3).clamp(2, 24) as u32;
+        let base = m.p.len() as u32;
+        // Inner petals stand a little higher and closer to the middle.
+        let mut c = out * (self.core * lerp(0.82, 1.0, q)) - V3::Y * (0.015 * len * q);
+        let mut before = 0.0;
+        for k in 0..=self.seg {
+            // Closer steps where the end rounds off.
+            let s = 1.0 - (1.0 - k as f32 / self.seg as f32).powf(1.5);
+            let a = lean + curl * s.powf(1.3) + lip * ((s - 0.55).max(0.0) / 0.45).powi(2);
+            let (up, away) = (a.cos(), a.sin());
+            let along = out * away + V3::Y * up;
+            c += along * (len * (s - before));
+            before = s;
+            // Towards the middle of the flower.
+            let face = V3::Y * away - out * up;
+            let w = half * self.outline(s);
+            // What stands upright follows the round of the flower.
+            let round = w * up.max(0.0) / c.dot(out).max(0.15 * w);
+            let bend = (round + cup * (PI * s.min(0.5)).sin()).clamp(-2.6, 2.6);
+            let limp = self.wave * half * s * s;
+            for i in 0..=ribs {
+                let x = i as f32 / ribs as f32 * 2.0 - 1.0;
+                let (across, rise) = if bend.abs() > 1e-3 {
+                    ((x * bend).sin() / bend, (1.0 - (x * bend).cos()) / bend)
+                } else {
+                    (x, 0.0)
+                };
+                let crumple = (x * 4.1 + s * 5.0 + phase[0]).sin() * 0.6 + (x * 9.7 - s * 8.0 + phase[1]).sin() * 0.4;
+                let short = self.notch * len * s.powi(6) * (1.0 - x.abs()).powi(2);
+                let p = c + side * (across * w) + face * (rise * w + limp * crumple * (0.35 + 0.65 * x * x) + twist * x * w * s)
+                    - along * short;
+                m.p.push(p);
+                m.n.push(face);
+                m.uv.push(mark(who, 0.5 + 0.5 * x, s));
+            }
+            if k > 0 {
+                let row = ribs + 1;
+                let (a, b) = (base + (k as u32 - 1) * row, base + k as u32 * row);
+                for i in 0..ribs {
+                    m.tri.push([a + i, b + i, a + i + 1]);
+                    m.tri.push([a + i + 1, b + i, b + i + 1]);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROSE: Bloom = Bloom {
+        count: 24,
+        length: 4.0,
+        inner: 0.5,
+        width: 4.0,
+        widest: 0.65,
+        foot: 0.3,
+        tip: 0.2,
+        notch: 0.0,
+        core: 0.4,
+        open: 70.0,
+        closed: 4.0,
+        curl: -30.0,
+        lip: 60.0,
+        cup: 10.0,
+        wave: 0.05,
+        ring: 0,
+        seg: 12,
+        seed: 5,
+    };
+
+    #[test]
+    fn petals_face_the_middle_and_are_marked() {
+        let m = ROSE.mesh();
+        assert!(m.tri.len() > 24 * 100);
+        for t in 0..m.tri.len() {
+            let f = m.face_normal(t, 0.0);
+            let marks = m.tri[t].map(|i| m.uv[i as usize][0].floor());
+            assert!(marks[0] == marks[1] && marks[1] == marks[2]);
+            if f.len() > 1e-4 {
+                assert!(m.tri[t].iter().all(|&i| m.n[i as usize].dot(f) > 0.0), "triangle {t}");
+            }
+        }
+        // As wide as petals that lean out this far can be, and no higher
+        // than the longest is long.
+        let b = m.bounds();
+        assert!(b.size().x > 5.0 && b.size().x < 9.5 && b.hi.y < 4.4, "{b:?}");
+    }
+
+    #[test]
+    fn upright_petals_follow_the_round_of_the_flower() {
+        let tube = Bloom { count: 6, ring: 6, core: 2.0, open: 0.0, curl: 0.0, lip: 0.0, cup: 0.0, wave: 0.0, ..ROSE };
+        let m = tube.mesh();
+        // Each leans a few degrees its own way.
+        for p in &m.p {
+            assert!((p.x.hypot(p.z) - 2.0).abs() < 0.1 + 0.2 * p.y.max(0.0), "{p:?}");
+        }
+    }
+}
