@@ -63,7 +63,7 @@ pub fn meter(frames: &[Frame], look: &Look) -> Exposure {
             scales[scales.len() / 2]
         }
     };
-    Exposure { scale: scale * 2f32.powf(look.ev), balance: balance(&patches, look) }
+    Exposure { scale, balance: balance(&patches, look) }
 }
 
 fn patches(f: &Frame) -> Vec<Patch> {
@@ -171,7 +171,6 @@ fn mired(c: V3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use em_base::v3;
 
     /// A wall of one albedo under one light, all of it in focus.
     fn wall(albedo: f32, white: V3) -> Frame {
@@ -249,13 +248,5 @@ mod tests {
         assert!((0.95..1.15).contains(&day), "{day}");
         assert!(bulb > 1.5 && bulb < 2.6, "{bulb}");
         assert!(candle > 1.5 * bulb, "{candle}");
-    }
-
-    #[test]
-    fn compensation_is_in_stops() {
-        let f = [wall(0.4, v3(60.0, 50.0, 40.0))];
-        let a = meter(&f, &Look::default());
-        let b = meter(&f, &Look { ev: 1.0, ..Look::default() });
-        assert!((b.scale / a.scale - 2.0).abs() < 1e-4);
     }
 }

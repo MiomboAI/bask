@@ -131,7 +131,7 @@ impl Builder<'_> {
                         "tall" | "height" => g.place.tall = Some(v.x),
                         "wide" | "width" | "length" => g.place.wide = Some(v.x),
                         "size" => g.place.size = Some(v.x),
-                        _ => g.place.gap = Some(v.x),
+                        _ => g.place.gap = Some(v),
                     }
                     continue;
                 }

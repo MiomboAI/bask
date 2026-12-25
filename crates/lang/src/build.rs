@@ -76,7 +76,7 @@ pub struct Named {
 pub type Names = HashMap<String, Named>;
 
 /// Entry of `Names` that always holds the previous object.
-const LAST: &str = "\u{1}last";
+pub(crate) const LAST: &str = "\u{1}last";
 
 /// Materials handed down to the definition being built.
 #[derive(Clone, Default)]

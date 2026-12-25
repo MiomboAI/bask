@@ -255,13 +255,20 @@ impl Rig {
         let eye = r.eye(0.0).0;
         r.focus = if r.view.focus.is_empty() {
             let to = (aim - eye).len();
-            let front = |n: &Named| n.solid.cast(eye, (aim - eye).norm());
             let nearest = |t: &mut dyn Iterator<Item = f32>| t.min_by(f32::total_cmp).map(|t| t - to);
-            // On the subject's near side; on a given point; else on whatever
-            // is in the middle of the picture.
-            let subject = nearest(&mut r.view.subject.iter().filter_map(|s| front(&names[s])));
-            let point = r.view.to.map(|_| 0.0);
-            vec![subject.or(point).or_else(|| nearest(&mut names.values().filter_map(front))).unwrap_or(0.0)]
+            let toward = |n: &Named, p: V3| n.solid.cast(eye, (p - eye).norm());
+            // On the subject's near side, looking around the middle if one can
+            // see through it there; on a given point; else on whatever is in
+            // the middle of the picture.
+            let near = |s: &String| {
+                let around = (0..25).map(|k| v3((k % 5) as f32 - 2.0, (k / 5) as f32 - 2.0, 0.0) * 0.12);
+                let m = Xf::look_at(eye, aim, V3::Y);
+                toward(&names[s], aim).or_else(|| around.filter_map(|p| toward(&names[s], aim + m.vector(p * tall))).min_by(f32::total_cmp))
+            };
+            let subject = nearest(&mut r.view.subject.iter().filter_map(near));
+            let middle = || nearest(&mut names.values().filter_map(|n| toward(n, aim)));
+            let given = r.view.to.is_some() || !r.view.subject.is_empty();
+            vec![subject.or(given.then_some(0.0)).or_else(middle).unwrap_or(0.0)]
         } else {
             let fwd = (aim - eye).norm();
             let to = (aim - eye).len();

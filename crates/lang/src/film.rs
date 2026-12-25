@@ -12,7 +12,7 @@ use crate::sims::Physics;
 use crate::survey::{self, Sight};
 use crate::view::Rig;
 use em_base::{hash, Aabb, Xf};
-use em_scene::{Cue, Env, Item, Look, Scene};
+use em_scene::{Cue, Env, Item, Scene};
 use std::collections::HashMap;
 
 /// The standard library, written in the language itself.
@@ -199,7 +199,6 @@ impl Film {
             film: self,
             shot,
             cache,
-            look: Look::default(),
             sounds: vec![],
             rig: None,
             physics: Physics::default(),
@@ -207,8 +206,7 @@ impl Film {
         };
         st.cache.new_shot();
         st.rehearse()?;
-        let (_, names, look) = st.instant(0.0)?;
-        st.look = look;
+        let (_, names) = st.instant(0.0)?;
         st.first = names.iter().map(|(n, o)| (n.clone(), o.bounds)).collect();
         Ok(st)
     }
@@ -231,7 +229,6 @@ pub struct Stage<'a> {
     film: &'a Film,
     shot: usize,
     pub cache: Cache,
-    pub look: Look,
     /// What is heard, in shot time, as from the camera's first position.
     pub sounds: Vec<Cue>,
     rig: Option<Rig>,
@@ -280,20 +277,21 @@ impl Stage<'_> {
     }
 
     /// Evaluate everything at `t` seconds into the shot.
-    fn instant(&mut self, t: f32) -> Fallible<(Scene, Names, Look)> {
+    fn instant(&mut self, t: f32) -> Fallible<(Scene, Names)> {
         let shot = &self.film.shots[self.shot];
         let (mut b, mut all, mut names) = lay_out(self.film, self.shot, &mut self.cache, shot.start + t);
         self.physics.perform(shot.start + t, &mut all, &mut names);
 
         let deferred = std::mem::take(&mut b.deferred);
-        let (mut camera, mut lights, mut air, mut look) = (None, vec![], vec![], Look::default());
+        let mut scene = Scene { time: b.env.clock.t, ..Scene::default() };
+        let (mut camera, mut lights, mut air) = (None, vec![], vec![]);
         for (c, at) in deferred {
             match c.head.as_str() {
                 "camera" => camera = Some(c),
                 "light" => lights.push((c, at)),
                 "sun" | "moon" | "sky" | "haze" => air.push((c, at)),
                 "look" => {
-                    if let Err(e) = b.look(&c, &mut look) {
+                    if let Err(e) = b.look(&c, &mut scene.look) {
                         b.errors.push(e);
                     }
                 }
@@ -313,7 +311,6 @@ impl Stage<'_> {
                 Err(e) => b.errors.push(e),
             }
         }
-        let mut scene = Scene { time: b.env.clock.t, ..Scene::default() };
         if let Some(rig) = &self.rig {
             let (aim, reach) = rig.interest(&names);
             for (i, (c, at)) in lights.iter().enumerate() {
@@ -328,14 +325,14 @@ impl Stage<'_> {
             Ok((env, haze)) => (scene.env, scene.haze) = (env, haze),
             Err(e) => b.errors.push(e),
         }
-        if matches!(scene.env, Env::Sky(_)) && look.white == 0.0 {
+        if matches!(scene.env, Env::Sky(_)) && scene.look.white == 0.0 {
             // Outdoors a photographer leaves the camera on daylight: grass
             // stays green, skies blue and sunsets orange.
-            look.white = DAYLIGHT;
+            scene.look.white = DAYLIGHT;
         }
         checked(&mut b)?;
         flatten(all, &mut scene);
-        Ok((scene, names, look))
+        Ok((scene, names))
     }
 
     /// What the camera sees at the start and at the end of the shot.
@@ -343,7 +340,7 @@ impl Stage<'_> {
         let aspect = self.film.w as f32 / self.film.h as f32;
         let dur = self.film.shots[self.shot].dur;
         let mut at = |t: f32| -> Fallible<Survey> {
-            let (mut scene, names, _) = self.instant(t)?;
+            let (mut scene, names) = self.instant(t)?;
             let rig = self.rig.as_ref().expect("staged");
             scene.camera = rig.camera(t, t, [rig.drift(&names, &self.first); 2]);
             let buried_in = survey::buries(&names, scene.camera.xf[0].o);
@@ -361,8 +358,8 @@ impl Stage<'_> {
     }
 
     pub fn scene_between(&mut self, open: f32, close: f32) -> Fallible<Scene> {
-        let (mut a, names_a, _) = self.instant(open)?;
-        let (b, names_b, _) = self.instant(close)?;
+        let (mut a, names_a) = self.instant(open)?;
+        let (b, names_b) = self.instant(close)?;
         // Objects keep their identity, so the two instants pair up by id.
         if a.items.len() == b.items.len() && a.items.iter().zip(&b.items).all(|(x, y)| x.id == y.id) {
             for (x, y) in a.items.iter_mut().zip(&b.items) {

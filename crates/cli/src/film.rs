@@ -17,12 +17,10 @@ pub fn report(file: &str, errors: Vec<Error>) -> String {
 /// Exposure for a whole shot, metered on small renders along its length.
 pub fn expose(stage: &mut Stage, frames: usize, aspect: f32) -> Result<Exposure, Vec<Error>> {
     let set = Settings { w: 192, h: (192.0 / aspect) as usize & !1, spp: 16, seed: 7, ..Settings::default() };
-    let mut seen = vec![];
-    for k in [0.1, 0.5, 0.9] {
-        let scene = stage.scene((frames as f32 * k) as usize)?;
-        seen.push(trace(&scene, &mut ShotCache::default(), &set));
-    }
-    Ok(meter(&seen, &stage.look))
+    let mut at = |k: f32| stage.scene((frames as f32 * k) as usize);
+    let scenes = [at(0.1)?, at(0.5)?, at(0.9)?];
+    let seen = scenes.each_ref().map(|s| trace(s, &mut ShotCache::default(), &set));
+    Ok(meter(&seen, &scenes[1].look))
 }
 
 pub fn render(args: &Args) -> Result<(), String> {
@@ -52,7 +50,7 @@ pub fn render(args: &Args) -> Result<(), String> {
             let raw = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
             let px = clock.time("denoise", || denoise(&raw));
             let rgb = clock.time("develop", || {
-                let mut px = develop(&px, w, h, &exposure, &raw.camera, &stage.look, f as u32);
+                let mut px = develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32);
                 fade(&mut px, film.fade(s, f));
                 to_bytes(&px, f as u32)
             });

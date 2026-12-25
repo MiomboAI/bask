@@ -2,7 +2,7 @@
 
 use crate::args::{Got, Want};
 use crate::ast::{Arg, Cmd, Expr, Span};
-use crate::build::{Builder, Names};
+use crate::build::{Builder, Names, LAST};
 use crate::cover::{self, Dent};
 use crate::error::{err, Result};
 use crate::group::{Group, Solid};
@@ -110,7 +110,7 @@ impl Builder<'_> {
                     parts.push(self.copy(&many, c, i, varied, at)?);
                 }
                 let cell = parts.iter().fold(V3::ZERO, |m, g| m.max(g.bounds().size()));
-                let gap = place.gap.unwrap_or(cell.x.min(cell.z) * 0.2);
+                let gap = place.gap.unwrap_or(V3::splat(cell.x.min(cell.z) * 0.2));
                 let (nx, nz) = match (c.head.as_str(), &count[..]) {
                     ("grid", [a, b, ..]) => (*a as usize, *b as usize),
                     ("grid", _) => ((n as f32).sqrt().ceil() as usize, n.div_ceil((n as f32).sqrt().ceil() as usize)),
@@ -118,13 +118,13 @@ impl Builder<'_> {
                 };
                 for (i, g) in parts.into_iter().enumerate() {
                     let m = if c.head == "ring" {
-                        let r = radius.unwrap_or((cell.x.max(cell.z) + gap) * n as f32 / std::f32::consts::TAU);
+                        let r = radius.unwrap_or((cell.x.max(cell.z) + gap.x) * n as f32 / std::f32::consts::TAU);
                         let a = std::f32::consts::TAU * i as f32 / n as f32;
                         Xf::rotate(V3::Y, a) * Xf::translate(v3(0.0, 0.0, r))
                     } else {
                         let (x, z) = ((i % nx) as f32, (i / nx) as f32);
-                        let off = |k: f32, n: usize, s: f32| (k - (n as f32 - 1.0) * 0.5) * (s + gap);
-                        Xf::translate(v3(off(x, nx, cell.x), 0.0, off(z, nz, cell.z)))
+                        let off = |k: f32, n: usize, step: f32| (k - (n as f32 - 1.0) * 0.5) * step;
+                        Xf::translate(v3(off(x, nx, cell.x + gap.x), 0.0, off(z, nz, cell.z + gap.z)))
                     };
                     let mut g = g;
                     g.transform(&m);
@@ -152,7 +152,7 @@ impl Builder<'_> {
             "cover" => {
                 let target = match &place.relation {
                     Some((_, Some(t))) => Some(&names[t].solid),
-                    _ => support,
+                    _ => support.or(names.get(LAST).map(|n| &n.solid)),
                 };
                 let Some(base) = target else { return err(at, "cover needs something to cover: cover 90 seed on berry") };
                 let field = match fields.get("where") {

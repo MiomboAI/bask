@@ -57,6 +57,15 @@ impl Slot {
         0.0, 0.0, 0.0, // emission
         0.0, 0.0, 0.0, // relief
     ];
+
+    /// What a surface can physically be; a pattern may overshoot.
+    pub fn range(self) -> (f32, f32) {
+        match self {
+            Slot::ReliefX | Slot::ReliefY | Slot::ReliefZ => (f32::NEG_INFINITY, f32::INFINITY),
+            Slot::Film | Slot::EmitR | Slot::EmitG | Slot::EmitB | Slot::Spec => (0.0, f32::INFINITY),
+            _ => (0.0, 1.0),
+        }
+    }
 }
 
 /// A homogeneous participating medium; coefficients per centimetre.

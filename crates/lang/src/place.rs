@@ -27,7 +27,8 @@ pub struct Place {
     pub tall: Option<f32>,
     pub wide: Option<f32>,
     pub size: Option<f32>,
-    pub gap: Option<f32>,
+    /// Room left free, in x, y and z.
+    pub gap: Option<V3>,
     /// Relation word and the object it refers to.
     pub relation: Option<(String, Option<String>)>,
     /// A liquid filling the object, and how full.
@@ -140,7 +141,7 @@ impl Builder<'_> {
 
     fn next_to(&self, obj: &Solid, word: &str, o: &Aabb, place: &Place, support: Option<&Rc<Solid>>, d: V3) -> V3 {
         let b = obj.bounds;
-        let gap = place.gap.unwrap_or(0.12 * (o.size().x.min(b.size().x)).max(1.0));
+        let gap = place.gap.map_or(0.12 * (o.size().x.min(b.size().x)).max(1.0), |g| g.x);
         let c = o.center();
         let foot = o.lo.y - b.lo.y;
         let mut p = v3(c.x - b.center().x, foot, c.z - b.center().z);
@@ -149,8 +150,8 @@ impl Builder<'_> {
             "right" | "beside" => p.x = o.hi.x + gap - b.lo.x,
             "front" => p.z = o.hi.z + gap - b.lo.z,
             "behind" => p.z = o.lo.z - gap - b.hi.z,
-            "above" => p.y = o.hi.y + place.gap.unwrap_or(0.0) - b.lo.y,
-            _ => p.y = o.lo.y - place.gap.unwrap_or(0.0) - b.hi.y,
+            "above" => p.y = o.hi.y + place.gap.map_or(0.0, |g| g.y) - b.lo.y,
+            _ => p.y = o.lo.y - place.gap.map_or(0.0, |g| g.y) - b.hi.y,
         }
         p += d;
         if let (Some(s), false) = (support, matches!(word, "above" | "under")) {

@@ -184,6 +184,14 @@ const MUSIC: Phrases = &[
     ("violin", "strings"),
     ("vibraphone", "bells"),
     ("celesta", "bells"),
+    ("marimba", "bells"),
+    ("kalimba", "bells"),
+    ("glockenspiel", "bells"),
+    ("music box", "bells"),
+    ("harp", "guitar"),
+    ("pad", "strings"),
+    ("synth", "strings"),
+    ("orchestra", "strings bass"),
     ("with", ""),
 ];
 
@@ -466,7 +474,7 @@ mod tests {
             let c = &v.scene.camera;
             let mut o: Vec<String> = v.sights.iter().map(|s| format!("{} {:.2} {:.2} {:.2}", s.name, s.left, s.right, s.top)).collect();
             o.sort();
-            format!("{:?} {:.1} {:.1} {o:?} {} {:.2}", c.xf[0].o, c.focal, c.fstop, v.scene.lights.len(), s.look.ev)
+            format!("{:?} {:.1} {:.1} {o:?} {} {:.2}", c.xf[0].o, c.focal, c.fstop, v.scene.lights.len(), v.scene.look.ev)
         };
         assert_eq!(show(a), show(b), "{a}\n--- differs from ---\n{b}");
     }

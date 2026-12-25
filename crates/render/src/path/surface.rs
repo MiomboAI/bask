@@ -169,7 +169,10 @@ pub(crate) fn look_up(r: &Prepared, machine: &mut Machine, m: &Material, lanes: 
             Input::Up => pts.up[g],
             Input::Curve => curvature(r, lanes, g),
         },
-        |k, g, v| slots[m.slots[k] as usize][g] = v,
+        |k, g, v| {
+            let (least, most) = m.slots[k].range();
+            slots[m.slots[k] as usize][g] = v.clamp(least, most);
+        },
     );
     if m.drives(Slot::ReliefX) {
         for (g, lanes) in lanes.chunks_mut(LANES).enumerate() {

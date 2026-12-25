@@ -47,6 +47,7 @@ pub struct Scene {
     pub haze: Option<Haze>,
     pub volumes: Vec<Volume>,
     pub camera: Camera,
+    pub look: Look,
     /// Seconds since the shot began, at mid-shutter.
     pub time: f32,
 }

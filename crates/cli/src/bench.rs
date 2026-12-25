@@ -44,9 +44,8 @@ pub fn bench(args: &Args) -> Result<(), String> {
         let mut stage = film.stage(0, Cache::default()).map_err(|e| report(&name, e))?;
         let n = film.frames(0);
         let e = expose(&mut stage, n, W as f32 / H as f32).map_err(|e| report(&name, e))?;
-        let look = Look { grain: 0.0, ..stage.look.clone() };
         let mut clock = Clock::default();
-        let (mut raw, mut out, mut truth, mut cams) = (vec![], vec![], vec![], vec![]);
+        let (mut raw, mut out, mut truth, mut cams, mut looks) = (vec![], vec![], vec![], vec![], vec![]);
         for k in 0..2 {
             let scene = stage.scene(n / 2 + k).map_err(|e| report(&name, e))?;
             let path = dir.join("refs").join(format!("{name}{k}-{:08x}.f32", fingerprint(&scene) as u32));
@@ -71,9 +70,10 @@ pub fn bench(args: &Args) -> Result<(), String> {
             let frame: Frame = clock.time("trace", || trace(&scene, &mut cache, &set));
             out.push(clock.time("post", || denoise(&frame)));
             raw.push(frame.beauty());
+            looks.push(Look { grain: 0.0, ..scene.look });
             cams.push(frame.camera);
         }
-        let show = |p: &[Vec<V3>], k: usize| picture(&p[k], &e, &cams[k], &look);
+        let show = |p: &[Vec<V3>], k: usize| picture(&p[k], &e, &cams[k], &looks[k]);
         let (a, r) = ([show(&out, 0), show(&out, 1)], [show(&truth, 0), show(&truth, 1)]);
         let row = [
             clock.cpu("trace") / 2.0,

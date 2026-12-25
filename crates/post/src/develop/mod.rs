@@ -22,7 +22,7 @@ const ROWS: usize = 8;
 
 /// The picture as sRGB code values in [0, 1]. `frame` renews the grain.
 pub fn develop(light: &[V3], w: usize, h: usize, e: &Exposure, cam: &Camera, look: &Look, frame: u32) -> Vec<V3> {
-    let mut px = optics::fringe(light, w, h, cam, e.balance * e.scale);
+    let mut px = optics::fringe(light, w, h, cam, e.balance * (e.scale * 2f32.powf(look.ev)));
     glare::spread(&mut px, w, h, cam, look);
     let (grain, print) = (Grain::new(cam, look, w, frame), Print::new(look));
     let corners = optics::Corners::new(cam, look);
@@ -89,6 +89,15 @@ mod tests {
             let mean = b.iter().skip(k).step_by(3).map(|b| *b as f64).sum::<f64>() / 80_000.0;
             assert!((mean - want * 255.0).abs() < 0.02, "{mean} for {}", want * 255.0);
         }
+    }
+
+    #[test]
+    fn compensation_is_in_stops() {
+        let print = |light: f32, ev: f32| {
+            let e = Exposure { scale: 0.7, balance: V3::ONE };
+            develop(&[V3::splat(light); 64], 8, 8, &e, &Camera::default(), &Look { ev, ..Look::default() }, 0)[27].y
+        };
+        assert!((print(0.4, -1.0) - print(0.2, 0.0)).abs() < 1e-5 && print(0.2, 1.0) > print(0.2, 0.0));
     }
 
     #[test]

@@ -38,7 +38,7 @@ pub struct Env {
 }
 
 pub const FUNCTIONS: &[&str] = &[
-    "abs", "floor", "fract", "sqrt", "exp", "ln", "sin", "cos", "tan", "asin", "acos", "atan", "min", "max", "clamp",
+    "abs", "floor", "fract", "sqrt", "exp", "ln", "sin", "cos", "tan", "asin", "acos", "atan", "angle", "min", "max", "clamp",
     "mix", "step", "smooth", "pow", "len", "dot", "cross", "norm", "noise", "fbm", "ridge", "cells", "crack", "cellid",
     "spots", "scratch", "hash", "osc", "key", "wobble", "rnd", "rgb", "hsv", "gray", "kelvin", "sum", "if", "smin",
     "boxed",
@@ -414,6 +414,12 @@ impl Env {
                 let b = if a.len() == 2 { scalar(1)? } else { S::K(1.0) };
                 let x = scalar(0)?;
                 out(self.bin(Bin::Atan2, x, b))
+            }
+            "angle" => {
+                // Around the vertical axis, from the front to the right.
+                need(1, 1)?;
+                let [x, _, z] = a[0].parts()[..] else { return err(at, "angle() takes a point: angle(p)") };
+                out(self.bin(Bin::Atan2, x, z))
             }
             "min" | "max" | "pow" => {
                 need(2, 8)?;

@@ -121,9 +121,14 @@ mod tests {
     use crate::{Cache, Film};
     use em_scene::Look;
 
+    /// The look one second into a film.
+    fn developed(src: &str) -> Look {
+        let film = Film::compile(src).unwrap();
+        film.stage(0, Cache::default()).and_then(|mut s| s.scene(24)).unwrap_or_else(|e| panic!("{src}: {e:?}")).look
+    }
+
     fn look(words: &str) -> Look {
-        let film = Film::compile(&format!("look {words}\nball 1")).unwrap();
-        film.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{words}: {e:?}")).look
+        developed(&format!("look {words}\nball 1"))
     }
 
     #[test]
@@ -138,9 +143,13 @@ mod tests {
     }
 
     #[test]
+    fn exposure_can_change_in_a_shot() {
+        assert!((look("ev key(.5,0,1.5,-4)").ev + 2.0).abs() < 1e-4);
+    }
+
+    #[test]
     fn films_define_their_own_stock() {
-        let film = Film::compile("def dream\n  look kodak soft\n  look ev .3\nlook dream\nball 1").unwrap();
-        let l = film.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{e:?}")).look;
+        let l = developed("def dream\n  look kodak soft\n  look ev .3\nlook dream\nball 1");
         assert!(l.ev == 0.3 && l.warmth > 0.0 && l.contrast < 0.9);
         assert!(Film::compile("look kodk\nball 1").unwrap().stage(0, Cache::default()).is_err());
     }

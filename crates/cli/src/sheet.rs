@@ -38,7 +38,7 @@ pub fn look(args: &Args) -> Result<(), String> {
             let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
             let raw = trace(&scene, &mut ShotCache::default(), &set);
             let px = if args.on("raw") { raw.beauty() } else { denoise(&raw) };
-            let rgb = to_bytes(&develop(&px, w, h, &exposure, &raw.camera, &stage.look, f as u32), f as u32);
+            let rgb = to_bytes(&develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32), f as u32);
             let (x, y) = (k % cols * w, k / cols * h);
             for (j, row) in rgb.chunks_exact(w * 3).enumerate() {
                 page[((y + j) * cw + x) * 3..][..w * 3].copy_from_slice(row);

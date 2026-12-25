@@ -51,3 +51,17 @@ fn parameters_are_handed_on_by_name() {
     let own = |line: &str| boxes(&format!("def rod r=1 h=2\n  cyl r h\ndef two r=1 h=9\n  rod {line}\ntwo"), 0)[0].size().y;
     assert_eq!([own("r h"), own("h 7"), own("h h"), own("h"), own("r 2")].map(f32::round), [9.0, 7.0, 9.0, 9.0, 2.0]);
 }
+
+#[test]
+fn a_grid_takes_a_gap_each_way() {
+    let b = boxes("grid 3x2 gap 10,20 box 4", 0);
+    let all = b.iter().fold(Aabb::EMPTY, |a, b| a.union(b)).size();
+    assert_eq!([all.x, all.z].map(f32::round), [32.0, 28.0]);
+}
+
+#[test]
+fn cover_takes_the_object_before_it() {
+    let b = boxes("box 40,10,40 at 90,0\ncover 30 ball 1 where p.y-9", 0);
+    let all = b.iter().filter(|b| b.size().x < 10.0).fold(Aabb::EMPTY, |a, b| a.union(b));
+    assert!(all.lo.x > 60.0 && all.hi.x < 120.0 && all.lo.y > 8.0, "{all:?}");
+}
