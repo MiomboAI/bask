@@ -187,8 +187,8 @@ pub struct Bsdf {
 }
 
 impl Bsdf {
-    /// `n`: unit shading normal on the viewer's side. `t`: tangent for
-    /// anisotropy. `wo`: unit direction to the viewer. `eta`: far index over
+    /// `n`: unit shading normal on the viewer's side. `t`: the way brushed
+    /// scratches run. `wo`: unit direction to the viewer. `eta`: far index over
     /// near index for light crossing the surface away from the viewer.
     pub fn new(s: &Surface, n: V3x8, t: V3x8, wo: V3x8, eta: Fx8) -> Bsdf {
         let tab = Tables::get();
@@ -208,7 +208,11 @@ impl Bsdf {
         let alpha = rough.sq();
         let stretch = (one - s.aniso.saturate() * 0.9).sqrt();
         let floor = Fx8::splat(MIRROR * 0.5);
-        let (ax, ay) = ((alpha / stretch).max(floor), (alpha * stretch).max(floor));
+        // Scratches run along `t`: along them the surface is smooth, across
+        // them its slopes spread the light, at most as far as roughness 1.
+        let (ax, ay) = ((alpha * stretch).max(floor), (alpha / stretch).max(floor).min(one));
+        // The tables know round facets: ask them for the mean width.
+        let rough = rough.min((ax * ay).sqrt().sqrt());
 
         // A coat of .5 is a film of water, 1 is glaze or varnish; thinner
         // ones cover only part of the surface.

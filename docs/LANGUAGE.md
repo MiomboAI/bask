@@ -130,8 +130,10 @@ points may be a formula in `u`, 0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2`
 is a spring;
 `height w,d EXPR(p)`, `solid w,h,d EXPR(p)` (matter where negative; several
 expressions meet in sharp edges; `cut EXPR inner MAT` takes away where positive
-and shows MAT there). `warp (X,Y,Z)`, in terms of `p`, bends any shape; relief
-in `displace` is real geometry. Emitters `bulb r lumens 400
+and shows MAT there); `boxed(p,(w,h,d))` and `limb(p,(from),(to),r1,r2)` are such
+distances, and `smin(a,b,.2)` lets two flow together: figures, handles, horns.
+`warp (X,Y,Z)`, in terms of `p`, bends any shape; relief in `displace` is real
+geometry. Emitters `bulb r lumens 400
 kelvin 2700`, `panel w,h nits 4000`, `opening w,h` in the wall of a set lets
 the outside in; `vapor w,h,d EXPR(p,t)`.
 **Own materials** compute properties from the point `p`, the surface

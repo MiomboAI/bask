@@ -232,9 +232,14 @@ def king kinds=1 h=8.6 : maple
   box h*.034,h*.11,h*.034 round .03 at 0,h*.89,0
   box h*.09,h*.034,h*.034 round .03 at 0,h*.935,0
 
+// Neck, head, jaw and mane flow into each other; ears and eyes are cut last.
 def knight kinds=1 h=5.9 : maple
   lathe 0,0 h*.26,0 h*.27,h*.04 h*.24,h*.1 h*.2,h*.14 h*.22,h*.17 h*.17,h*.2 0,h*.21 smooth
-  extrude -.75,-.95 .85,-.95 .8,-1.8 .55,-2.6 1.05,-2.9 1.5,-2.55 1.85,-2.85 1.75,-3.35 1,-4.25 .75,-4.75 .45,-4.45 0,-4.35 -.6,-3.7 -.95,-2.6 -.95,-1.7 height 1.25 round .42 smooth tilt 90,0 at 0,.25,-.62 warp (p.x,p.y*(1-.10*(-p.z-1.5)),p.z)
+  solid 2.2,5,4.4 smin(smin(limb(p*(1.05,1,1),(0,.2,-.15),(0,2.3,-.62),1.02,.8),limb(p*(1.15,1,1),(0,2.3,-.62),(0,3.5,-.05),.8,.6),.25),smin(limb(p*(1.15,1,1),(0,3.45,.05),(0,2.55,1.3),.58,.36),limb(p*(1.3,1,1),(0,2.75,.2),(0,2.65,.4),.5,.45),.12),.12) res .045 at 0,1.05,0
+  solid 1,5,4 smin(limb(p*(2.6,1,1),(0,4.05,-.2),(0,3,-1.25),.34,.42),limb(p*(2.6,1,1),(0,3,-1.25),(0,1.2,-1.3),.42,.3),.2)-.05*sin(9*p.y+5*p.z) res .035 at 0,1.05,0
+  for i 2
+    tube 0,3.9,.02,.2 0,4.25,-.02,.15 0,4.62,.02,.05 flat .6 at (i-.5)*.62,1.05,0
+    ball .085 at (i-.5)*.86,4.35,.5
 
 mat squares_wood n=8 cell=5 : maple
   odd = fract((floor(p.x/cell)+floor(p.z/cell))*.5)*2*step(abs(p.x),n*cell*.5)*step(abs(p.z),n*cell*.5)
@@ -270,10 +275,10 @@ mat vinyl r=15.1 color=rgb(.012,.012,.013)
   gap = smooth(.10,.05,abs(fract(song/2.1)-.5)*2.1)
   groove = step(5.9,d)*step(d,r-.5)*step(.7,abs(n.y))*(1-gap)
   swell = fbm((d*9,atan(p.z,p.x)*.35,id*9),3)
-  lint = smooth(.35,.8,spots(p*2+id*40,3,.8))*step(.7,n.y)
+  lint = smooth(.5,.9,spots(p*7+id*40,2,.6))*smooth(.2,.5,fbm(p*.5+id*9,3))*step(.7,n.y)
   color = mix(color,rgb(.30,.28,.25),.35*lint)
-  rough = .13+.12*groove+.03*swell*groove+.3*lint
-  aniso = .85*groove
+  rough = .13+.24*groove+.03*swell*groove+.3*lint
+  aniso = groove
   coat = .25
   coatrough = .06
   bump = .0012*sin(d*420)*groove+.0006*swell*groove

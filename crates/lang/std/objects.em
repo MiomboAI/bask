@@ -80,9 +80,13 @@ mat candlewax h=10 r=3.6 kind=0 color=rgb(.86,.80,.66)
   radius = (.5,.4,.28)
   displace = (.07*fbm(p*.22+kind,2)+.012*fbm(p*1.6+kind,3)+.15*run)*(1-pool)
 
-def flame h=2.8 : 
-  vapor h*.5,h*1.1,h*.5 smooth(1,.55,len(p.x,p.z)/(h*.17*sqrt(max(p.y/h*4*(1-p.y/h)*(1.15-.55*p.y/h),.0001))))*(.25+.75*smooth(.1,.5,p.y/h)) thick 8 dark 1 nits 16000 kelvin 1950
-  bulb h*.09 lumens 13 kelvin 1900 at 0,h*.4,0
+// Bright and yellow above, dark around the wick; it leans, stretches and
+// flickers a little in the draught of the room.
+def flame h=2.8 draught=1 :
+  s = 1+.05*draught*wobble(2.6)
+  lean = .16*draught*wobble(.7)
+  vapor h*.6,h*1.2,h*.5 smooth(1,.55,len(p.x-lean*p.y*p.y/h,p.z)/(h*.17*sqrt(max(p.y/h/s*4*(1-p.y/h/s)*(1.15-.55*p.y/h/s),.0001))))*(.25+.75*smooth(.1,.5,p.y/h))*step(p.y,h*s) thick 8 dark 1 nits 16000 kelvin 1950
+  bulb h*.09 lumens 13*(1+.10*draught*wobble(3.4)) kelvin 1900 at 0,h*.4,0
 
 def candle h=8..12 r=3.2..3.7 lit=1 : candlewax
   k = rnd()*50
@@ -164,12 +168,13 @@ def tray w=44 d=30 : walnut
     box 1,3.4,d round .3 at (i-.5)*(w-1),.4,0
     tube 0,3.2,-4 .4,5.2,-3 .4,5.2,3 0,3.2,4 radius .45 brass at (i-.5)*(w-1),0,0
 
+// Woven stripes: a broad one between two thin ones, near both ends.
 mat towel color=#ddd6c6 stripe=rgb(.10,.17,.28) : linen
-  s = abs(uv.x-3.2)
-  color = mix(color,color*stripe*1.7,smooth(1.1,1,s)*(1-.8*smooth(.62,.55,s)*smooth(.3,.4,s)))
+  s = abs(abs(uv.y)-12.4)
+  color = mix(color,color*stripe*1.7,max(smooth(.62,.56,s),smooth(.14,.08,abs(s-1))))
 
-def tea_towel : towel
-  napkin 21..23 32..36
+def tea_towel cloth=towel
+  napkin 21..23 32..36 cloth
 
 def vase h=24 r=7 : stoneware
   lathe 0,.2 r*.45,.2 r*.5,0 r*.55,0 r*.62,.4 r,h*.4 r*.8,h*.66 r*.36,h*.86 r*.34,h*.92 r*.5,h shell .4 smooth

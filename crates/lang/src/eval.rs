@@ -102,7 +102,7 @@ pub const FUNCTIONS: &[&str] = &[
     "abs", "floor", "fract", "sqrt", "exp", "ln", "sin", "cos", "tan", "asin", "acos", "atan", "angle", "min", "max", "clamp",
     "mix", "step", "smooth", "pow", "len", "dot", "cross", "norm", "noise", "fbm", "ridge", "cells", "crack", "cellid",
     "spots", "scratch", "hash", "osc", "key", "wobble", "rnd", "rgb", "hsv", "gray", "kelvin", "sum", "if", "smin",
-    "boxed",
+    "boxed", "limb",
 ];
 
 /// Named colours an author can use without a hex code (sRGB).
@@ -622,6 +622,30 @@ impl Env {
                 let far = self.un(Un::Sqrt, out2);
                 let near = self.bin(Bin::Min, inside, S::K(0.0));
                 out(self.add(far, near))
+            }
+            "limb" => {
+                // Signed distance to a round limb from `a` to `b` that thins
+                // from one radius to the other.
+                need(5, 5)?;
+                let (p, from, to) = (a[0].parts(), a[1].parts(), a[2].parts());
+                if p.len() != 3 || from.len() != 3 || to.len() != 3 {
+                    return err(at, "limb(p, from, to, r1, r2) takes three points and two radii");
+                }
+                let (r1, r2) = (scalar(3)?, scalar(4)?);
+                let minus = |e: &mut Self, x: &[S], y: &[S]| -> Vec<S> { (0..3).map(|i| e.bin(Bin::Sub, x[i], y[i])).collect() };
+                let (q, axis) = (minus(self, &p, &from), minus(self, &to, &from));
+                let (along, whole) = (self.dot(&q, &axis), self.dot(&axis, &axis));
+                let k = self.bin(Bin::Div, along, whole);
+                let k = self.bin(Bin::Min, k, S::K(1.0));
+                let k = self.bin(Bin::Max, k, S::K(0.0));
+                let foot: Vec<S> = axis.iter().map(|x| self.mul(*x, k)).collect();
+                let off = minus(self, &q, &foot);
+                let d2 = self.dot(&off, &off);
+                let d = self.un(Un::Sqrt, d2);
+                let widen = self.bin(Bin::Sub, r2, r1);
+                let r = self.mul(widen, k);
+                let r = self.add(r1, r);
+                out(self.bin(Bin::Sub, d, r))
             }
             "sum" => {
                 need(1, 1)?;

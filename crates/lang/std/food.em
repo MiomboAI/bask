@@ -507,15 +507,18 @@ def cinnamon : bark
   band (.18+.62*u)*cos(u*13)+.62,.95+(.18+.62*u)*sin(u*13) width 7..9 thick .09
   band -(.18+.62*u)*cos(u*13)-.62,.95+(.18+.62*u)*sin(u*13) width 7..9 thick .09
 
-mat almond_skin color=rgb(.33,.145,.05)
+// A drop, flattened, in a dry skin that shrank into fine wrinkles.
+mat almond_skin color=rgb(.20,.072,.024)
   stock = 1,1.6,7
-  l = fbm((atan(p.y-.45,p.x)*5,p.z*.35,id*20),4)
-  color = color*(1+.35*l)*(1+.15*fbm(p*3+id*30,3))
-  rough = .62+.1*l
-  bump = .02*l
+  a = atan(p.y-.42,p.x)
+  l = fbm((a*4+.5*fbm(p*2+id*7,2),p.z*.8,id*20),4)
+  color = color*(1+.22*l)*(1+.18*fbm(p*3+id*30,3))
+  rough = .66+.1*l
+  sheen = .1
+  bump = .03*l*smooth(1.25,.9,abs(p.z))
 
 def almond kinds=5 : almond_skin
-  solid 1.5,.95,2.8 (len(p.x/(.62-.16*p.z),(p.y-.45)/(.42-.06*p.z))-sqrt(max(1-p.z*p.z/1.56,.0001)))*.4 res .045 scale .88..1.1 turn 0..360 tilt 0..25,0
+  solid 1.4,.9,2.8 (len(p.x/.6,(p.y-.42)/.38)-.95*sqrt(max(1+p.z/1.3,0))*pow(max(1-p.z/1.3,.0001),.8))*.38 res .04 scale .88..1.1 turn 0..360 tilt 0..14,0
 
 def honey_dipper : birch
   lathe 0,0 .45,.05 .9,.35 1.12,.6 1.12,.72 .55,.85 .55,.98 1.3,1.1 1.3,1.25 .6,1.38 .6,1.5 1.38,1.62 1.38,1.77 .6,1.9 .6,2.02 1.3,2.14 1.3,2.29 .55,2.42 .55,2.54 1.05,2.66 1.05,2.8 .45,3 .42,3.6 .36,8 .4,13 .5,14.6 .3,15.2 0,15.25 round .05 tilt 88,0

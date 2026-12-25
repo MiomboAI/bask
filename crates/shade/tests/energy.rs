@@ -78,7 +78,7 @@ fn white_surfaces_return_what_arrives() {
                 // nothing may give more than it gets.
                 let least = match name {
                     "metal" | "into glass" | "out of glass" | "sheet" => 0.94,
-                    "brushed" if rough > 0.5 => 0.7,
+                    "brushed" if rough >= 0.5 => 0.7,
                     _ => 0.88,
                 };
                 assert!(a > least && a < 1.04, "{name} mu {mu} rough {rough}: albedo {a}");
@@ -151,4 +151,14 @@ fn rough_bodies_return_light_to_where_it_came_from() {
     let (back, ahead) = (v3(0.8, 0.0, 0.6), v3(-0.8, 0.0, 0.6));
     assert!((at(0.0, back) - at(0.0, ahead)).abs() < 1e-4);
     assert!(at(1.0, back) > 1.5 * at(1.0, ahead));
+}
+
+#[test]
+fn scratches_spread_light_across_themselves() {
+    // Seen from straight above, the scratches running along x.
+    let s = Surface { metal: k(1.0), rough: k(0.4), aniso: k(0.8), ..white() };
+    let b = Bsdf::new(&s, V3x8::splat(V3::Z), V3x8::splat(V3::X), V3x8::splat(V3::Z), k(1.5));
+    let from = |d: V3| b.eval(V3x8::splat(d.norm())).glossy.x.to_array()[0];
+    let (along, across) = (from(v3(0.8, 0.0, 1.0)), from(v3(0.0, 0.8, 1.0)));
+    assert!(across > 5.0 * along, "across {across} along {along}");
 }
