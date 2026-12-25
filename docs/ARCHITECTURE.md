@@ -34,7 +34,8 @@ error, **how photographic** the result looks, and **tokens** an author spends.
   stable identities (object, pixel, sample, dimension), never from thread
   order or time. The same frame rendered twice is bit-identical.
 - Items keep their `id` from frame to frame; motion is the pair of transforms
-  at shutter open and close.
+  at shutter open and close. A mesh that changes shape also has
+  `Mesh::motion`: how far each vertex travels while the shutter is open.
 - No external crates, no `unsafe` outside `em-base::simd`, no global state.
 
 ## Language pipeline (`em-lang`)

@@ -14,55 +14,77 @@ struct Tri8 {
     id: [u32; 8],
 }
 
+/// Change of `v0`, `e1` and `e2` of eight triangles over the shutter interval.
+type Tri8Motion = [V3x8; 3];
+
 /// An immutable mesh with its ray-tracing index. Built once, shared by every
 /// instance and every frame that uses it.
 pub struct Shape {
     pub mesh: Mesh,
     tris: Vec<Tri8>,
+    /// Parallel to `tris` when the mesh deforms, otherwise empty.
+    moves: Vec<Tri8Motion>,
     bvh: Bvh8,
 }
 
 impl Shape {
     pub fn new(mesh: Mesh) -> Shape {
-        let boxes: Vec<Aabb> = mesh
-            .tri
-            .iter()
+        let still = mesh.motion.is_empty();
+        assert!(still || mesh.motion.len() == mesh.p.len(), "one motion vector per vertex");
+        let boxes: Vec<Aabb> = (0..mesh.tri.len())
             .map(|t| {
                 let mut b = Aabb::EMPTY;
-                t.iter().for_each(|&i| b.grow(mesh.p[i as usize]));
+                mesh.corners(t, 0.0).into_iter().for_each(|p| b.grow(p));
+                if !still {
+                    mesh.corners(t, 1.0).into_iter().for_each(|p| b.grow(p));
+                }
                 b
             })
             .collect();
         let mut tris = Vec::with_capacity(boxes.len() / 4 + 1);
+        let mut moves = vec![];
         let bvh = Bvh8::build(&boxes, 8, |ids| {
-            let v = |i: usize, k: usize| ids.get(i).map_or(V3::ZERO, |&t| mesh.p[mesh.tri[t as usize][k] as usize]);
-            tris.push(Tri8 {
-                v0: V3x8::from_lanes(|i| v(i, 0)),
-                e1: V3x8::from_lanes(|i| v(i, 1) - v(i, 0)),
-                e2: V3x8::from_lanes(|i| v(i, 2) - v(i, 0)),
-                id: std::array::from_fn(|i| ids.get(i).copied().unwrap_or(0)),
-            });
+            // First corner and both edges of every triangle at one instant.
+            let at = |s: f32| {
+                let q: [[V3; 3]; 8] = std::array::from_fn(|i| {
+                    let [a, b, c] = ids.get(i).map_or([V3::ZERO; 3], |&t| mesh.corners(t as usize, s));
+                    [a, b - a, c - a]
+                });
+                [0, 1, 2].map(|k| V3x8::from_lanes(|i| q[i][k]))
+            };
+            let [v0, e1, e2] = at(0.0);
+            tris.push(Tri8 { v0, e1, e2, id: std::array::from_fn(|i| ids.get(i).copied().unwrap_or(0)) });
+            if !still {
+                let end = at(1.0);
+                moves.push([end[0] - v0, end[1] - e1, end[2] - e2]);
+            }
             tris.len() as u32 - 1
         });
-        Shape { mesh, tris, bvh }
+        Shape { mesh, tris, moves, bvh }
     }
 
     pub fn bounds(&self) -> Aabb {
         self.bvh.bounds
     }
 
+    /// Packet `k` against a ray at shutter time `s`: `(hit, t, u, v)`.
     #[inline(always)]
-    fn test(&self, k: u32, r: &Ray) -> (Mx8, Fx8, Fx8, Fx8) {
+    fn test(&self, k: u32, r: &Ray, s: f32) -> (Mx8, Fx8, Fx8, Fx8) {
         let t8 = &self.tris[k as usize];
+        let (mut v0, mut e1, mut e2) = (t8.v0, t8.e1, t8.e2);
+        if let Some(m) = self.moves.get(k as usize) {
+            let s = Fx8::splat(s);
+            (v0, e1, e2) = (v0.madd(m[0], s), e1.madd(m[1], s), e2.madd(m[2], s));
+        }
         let (o, d) = (V3x8::splat(r.o), V3x8::splat(r.d));
-        let p = d.cross(t8.e2);
-        let det = t8.e1.dot(p);
+        let p = d.cross(e2);
+        let det = e1.dot(p);
         let inv = det.recip();
-        let s = o - t8.v0;
+        let s = o - v0;
         let u = s.dot(p) * inv;
-        let q = s.cross(t8.e1);
+        let q = s.cross(e1);
         let v = d.dot(q) * inv;
-        let t = t8.e2.dot(q) * inv;
+        let t = e2.dot(q) * inv;
         // A hair of tolerance keeps shared edges closed.
         let lo = Fx8::splat(-1e-6);
         let m = lo.le(u) & lo.le(v) & (u + v).le(Fx8::splat(1.000_001))
@@ -72,12 +94,13 @@ impl Shape {
         (m, t, u, v)
     }
 
-    /// Closest hit in object space: `(t, u, v, triangle)`.
+    /// Closest hit in object space at shutter time `s`: `(u, v, triangle)`,
+    /// with the distance left in `ray.tmax`.
     #[inline]
-    pub fn hit(&self, ray: &mut Ray) -> Option<(f32, f32, u32)> {
+    pub fn hit(&self, ray: &mut Ray, s: f32) -> Option<(f32, f32, u32)> {
         let mut best = None;
         self.bvh.walk(ray, |k, r| {
-            let (m, t, u, v) = self.test(k, r);
+            let (m, t, u, v) = self.test(k, r, s);
             let mut bits = m.bits();
             if bits != 0 {
                 let t = t.to_array();
@@ -96,8 +119,8 @@ impl Shape {
     }
 
     #[inline]
-    pub fn blocked(&self, ray: &mut Ray) -> bool {
-        self.bvh.walk(ray, |k, r| self.test(k, r).0.any())
+    pub fn blocked(&self, ray: &mut Ray, s: f32) -> bool {
+        self.bvh.walk(ray, |k, r| self.test(k, r, s).0.any())
     }
 }
 
@@ -192,7 +215,7 @@ impl World {
         self.top.walk(&mut ray, |i, r| {
             let it = &self.items[i as usize];
             let mut local = to_local(r, &it.inv_at(s));
-            if let Some((u, v, tri)) = it.shape.hit(&mut local) {
+            if let Some((u, v, tri)) = it.shape.hit(&mut local, s) {
                 r.tmax = local.tmax;
                 best = Hit { t: local.tmax, u, v, tri, item: i };
             }
@@ -206,7 +229,7 @@ impl World {
     pub fn hit_item(&self, ray: Ray, s: f32, item: u32) -> Hit {
         let it = &self.items[item as usize];
         let mut local = to_local(&ray, &it.inv_at(s));
-        match it.shape.hit(&mut local) {
+        match it.shape.hit(&mut local, s) {
             Some((u, v, tri)) => Hit { t: local.tmax, u, v, tri, item },
             None => Hit::MISS,
         }
@@ -218,7 +241,7 @@ impl World {
         let mut ray = ray;
         self.top.walk(&mut ray, |i, r| {
             let it = &self.items[i as usize];
-            !it.no_shadow && it.shape.blocked(&mut to_local(r, &it.inv_at(s)))
+            !it.no_shadow && it.shape.blocked(&mut to_local(r, &it.inv_at(s)), s)
         })
     }
 }
@@ -233,8 +256,8 @@ mod tests {
         let mut best = f32::INFINITY;
         for it in &w.items {
             let l = to_local(&r, &it.inv_at(s));
-            for t in &it.shape.mesh.tri {
-                let [a, b, c] = t.map(|i| it.shape.mesh.p[i as usize]);
+            for t in 0..it.shape.mesh.tri.len() {
+                let [a, b, c] = it.shape.mesh.corners(t, s);
                 let (e1, e2) = (b - a, c - a);
                 let p = l.d.cross(e2);
                 let inv = 1.0 / e1.dot(p);
@@ -253,6 +276,10 @@ mod tests {
         let mut rng = Rng::new(7);
         let ball = Arc::new(Shape::new(shapes::sphere(1.0, 24)));
         let cube = Arc::new(Shape::new(shapes::rounded_box(v3(2.0, 1.0, 1.5), 0.2, 3)));
+        // A drop that stretches, swings and twists while the shutter is open.
+        let mut drop = shapes::sphere(1.0, 24);
+        drop.motion = drop.p.iter().map(|p| v3(p.y * 0.8 - p.z * 0.3, p.y.abs() - 0.5, p.x * p.y)).collect();
+        let drop = Arc::new(Shape::new(drop));
         let items = (0..40)
             .map(|i| {
                 let mut at = || v3(rng.range(-6.0, 6.0), rng.range(-6.0, 6.0), rng.range(-6.0, 6.0));
@@ -260,7 +287,7 @@ mod tests {
                 let r = Xf::rotate(v3(0.3, 0.9, 0.2).norm(), i as f32);
                 let open = Xf::translate(a) * r;
                 let close = if i % 3 == 0 { Xf::translate(a + b * 0.05) * r } else { open };
-                Placed::new(if i % 2 == 0 { ball.clone() } else { cube.clone() }, open, close)
+                Placed::new([&ball, &cube, &drop][i / 2 % 3].clone(), open, close)
             })
             .collect();
         let w = World::new(items);

@@ -133,6 +133,9 @@ impl Mesh {
                         let (i, j) = (a.min(b) as usize, a.max(b) as usize);
                         let uv = [0, 1].map(|c| (self.uv[i][c] + self.uv[j][c]) * 0.5);
                         self.p.push((self.p[i] + self.p[j]) * 0.5);
+                        if !self.motion.is_empty() {
+                            self.motion.push((self.motion[i] + self.motion[j]) * 0.5);
+                        }
                         self.n.push((self.n[i] + self.n[j]).norm());
                         self.uv.push(uv);
                         self.p.len() as u32 - 1
@@ -205,7 +208,7 @@ mod tests {
             assert!((p.len() - 1.0).abs() < 1e-3 && n.dot(p.norm()) > 0.999);
         }
         for t in 0..m.tri.len() {
-            assert!(m.face_normal(t).dot(m.p[m.tri[t][0] as usize]) > 0.0);
+            assert!(m.face_normal(t, 0.0).dot(m.p[m.tri[t][0] as usize]) > 0.0);
         }
     }
 

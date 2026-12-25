@@ -13,12 +13,17 @@ pub struct Mesh {
     pub tri: Vec<[u32; 3]>,
     /// Material slot per triangle; empty means slot 0 everywhere.
     pub slot: Vec<u8>,
+    /// How far each vertex travels while the shutter is open, starting from
+    /// `p`: one entry per vertex, or empty for a mesh that keeps its shape.
+    pub motion: Vec<V3>,
 }
 
 impl Mesh {
+    /// Extent over the whole shutter interval.
     pub fn bounds(&self) -> Aabb {
         let mut b = Aabb::EMPTY;
         self.p.iter().for_each(|&p| b.grow(p));
+        self.p.iter().zip(&self.motion).for_each(|(&p, &m)| b.grow(p + m));
         b
     }
 
@@ -41,6 +46,7 @@ impl Mesh {
     pub fn transform(&mut self, m: &Xf) {
         let inv = m.inverse();
         self.p.iter_mut().for_each(|p| *p = m.point(*p));
+        self.motion.iter_mut().for_each(|v| *v = m.vector(*v));
         self.n.iter_mut().for_each(|n| *n = inv.normal_by_inverse(*n).norm());
         if m.det() < 0.0 {
             self.tri.iter_mut().for_each(|t| t.swap(1, 2));
@@ -53,14 +59,29 @@ impl Mesh {
             self.slot.extend((0..o.tri.len()).map(|t| o.slot_of(t)));
         }
         let base = self.p.len() as u32;
+        if !(self.motion.is_empty() && o.motion.is_empty()) {
+            self.motion.resize(self.p.len(), V3::ZERO);
+            self.motion.extend_from_slice(&o.motion);
+            self.motion.resize(self.p.len() + o.p.len(), V3::ZERO);
+        }
         self.p.extend_from_slice(&o.p);
         self.n.extend_from_slice(&o.n);
         self.uv.extend_from_slice(&o.uv);
         self.tri.extend(o.tri.iter().map(|t| t.map(|i| i + base)));
     }
 
-    pub fn face_normal(&self, t: usize) -> V3 {
-        let [a, b, c] = self.tri[t].map(|i| self.p[i as usize]);
+    /// Corners of triangle `t` at shutter time `s` in [0, 1].
+    #[inline(always)]
+    pub fn corners(&self, t: usize, s: f32) -> [V3; 3] {
+        self.tri[t].map(|i| match self.motion.get(i as usize) {
+            Some(&m) => self.p[i as usize] + m * s,
+            None => self.p[i as usize],
+        })
+    }
+
+    /// Normal of triangle `t` at shutter time `s`, as long as twice its area.
+    pub fn face_normal(&self, t: usize, s: f32) -> V3 {
+        let [a, b, c] = self.corners(t, s);
         (b - a).cross(c - a)
     }
 
@@ -75,7 +96,7 @@ impl Mesh {
                 group.entry(key(self.p[tri[k] as usize])).or_default().push((t as u32, k as u32));
             }
         }
-        let face: Vec<V3> = (0..self.tri.len()).map(|t| self.face_normal(t).norm()).collect();
+        let face: Vec<V3> = (0..self.tri.len()).map(|t| self.face_normal(t, 0.0).norm()).collect();
         let weight = |t: usize, k: usize| {
             let q = self.tri[t].map(|i| self.p[i as usize]);
             let (a, b) = ((q[(k + 1) % 3] - q[k]).norm(), (q[(k + 2) % 3] - q[k]).norm());
@@ -104,12 +125,57 @@ impl Mesh {
             for k in 0..3 {
                 let (v, n) = (tri[k], corner[t * 3 + k]);
                 let q = [n.x, n.y, n.z].map(|c| (c * 1024.0).round() as i32);
-                nt[k] = *seen
-                    .entry((v, q))
-                    .or_insert_with(|| out.push(self.p[v as usize], n, self.uv[v as usize]));
+                nt[k] = *seen.entry((v, q)).or_insert_with(|| {
+                    out.motion.extend(self.motion.get(v as usize));
+                    out.push(self.p[v as usize], n, self.uv[v as usize])
+                });
             }
             out.tri.push(nt);
         }
         *self = out;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shapes;
+    use em_base::v3;
+
+    /// Editing a deforming mesh gives the same triangles, at the end of the
+    /// shutter interval as at its start, as editing the two poses by hand.
+    #[test]
+    fn motion_follows_its_vertices() {
+        let bend = |p: V3| v3(p.y * 0.3, -0.1 * p.x, p.x * p.z);
+        let mut m = shapes::rounded_box(v3(2.0, 1.0, 1.5), 0.2, 2);
+        m.motion = m.p.iter().map(|&p| bend(p)).collect();
+        let mut end = m.clone();
+        end.p = m.p.iter().map(|&p| p + bend(p)).collect();
+        end.motion.clear();
+        let still = shapes::sphere(0.5, 8);
+        let turn = Xf::translate(v3(1.0, 2.0, 3.0)) * Xf::rotate(V3::Y, 0.7) * Xf::scale(v3(1.0, 2.0, 0.5));
+        for x in [&mut m, &mut end] {
+            x.append(&still);
+            x.transform(&turn);
+        }
+        assert_eq!(m.motion.len(), m.p.len());
+        let same = |a: &Mesh, b: &Mesh| {
+            assert_eq!(a.tri.len(), b.tri.len());
+            for t in 0..a.tri.len() {
+                let (p, q) = (a.corners(t, 1.0), b.corners(t, 0.0));
+                (0..3).for_each(|k| assert!((p[k] - q[k]).len() < 1e-4, "triangle {t}"));
+            }
+        };
+        same(&m, &end);
+        assert!((m.bounds().union(&end.bounds()).size() - m.bounds().size()).len() < 1e-4);
+        // Splitting vertices at creases keeps the order of triangles.
+        m.smooth(0.7);
+        same(&m, &end);
+        // Edge midpoints move like the edges they split.
+        let coarse = end.p.len();
+        m.refine(0.4, 100_000);
+        assert!(m.tri.len() > coarse && m.motion.len() == m.p.len());
+        let area = |m: &Mesh, s: f32| (0..m.tri.len()).map(|t| m.face_normal(t, s).len()).sum::<f32>();
+        assert!((area(&m, 1.0) / area(&end, 0.0) - 1.0).abs() < 1e-3);
     }
 }

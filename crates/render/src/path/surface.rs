@@ -126,7 +126,7 @@ impl Tracer<'_> {
         let mesh = &it.shape.mesh;
         let t = mesh.tri[h.tri as usize].map(|k| k as usize);
         let w = 1.0 - h.u - h.v;
-        let (a, b, c) = (mesh.p[t[0]], mesh.p[t[1]], mesh.p[t[2]]);
+        let [a, b, c] = mesh.corners(h.tri as usize, p.s[i]);
         let po = a * w + b * h.u + c * h.v;
         let no = (mesh.n[t[0]] * w + mesh.n[t[1]] * h.u + mesh.n[t[2]] * h.v).norm();
         let (ua, ub, uc) = (mesh.uv[t[0]], mesh.uv[t[1]], mesh.uv[t[2]]);

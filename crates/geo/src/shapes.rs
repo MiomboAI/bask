@@ -296,7 +296,7 @@ mod tests {
 
     fn normals_face_out(m: &Mesh) {
         for t in 0..m.tri.len() {
-            let f = m.face_normal(t);
+            let f = m.face_normal(t, 0.0);
             if f.len() > 1e-6 {
                 for i in m.tri[t] {
                     assert!(f.norm().dot(m.n[i as usize]) > 0.0, "triangle {t}");

@@ -184,7 +184,7 @@ pub fn walk(r: &Prepared, item: u32, s: f32, p: V3, n: V3, color: V3, radius: V3
             beta = beta * tr / w.dot(tr).max(1e-12);
             let it = &r.world.items[item as usize];
             let inv = it.inv_at(s);
-            let ng = inv.normal_by_inverse(it.shape.mesh.face_normal(hit.tri as usize)).norm();
+            let ng = inv.normal_by_inverse(it.shape.mesh.face_normal(hit.tri as usize, s)).norm();
             let ng = if ng.dot(d) < 0.0 { -ng } else { ng };
             return Some(Exit { p: o + d * t, n: ng, weight: beta });
         }
