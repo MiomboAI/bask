@@ -54,8 +54,8 @@ impl Named {
 pub struct Names {
     all: Vec<Named>,
     by_word: HashMap<String, usize>,
-    /// Parts of objects, as `watch.balance`: things to look at, not to build
-    /// with.
+    /// What can be spoken of here but is not of this block: parts of objects,
+    /// as `watch.balance`, and the thing the block stands on.
     parts: HashMap<String, Named>,
 }
 
@@ -68,6 +68,11 @@ impl Names {
     pub fn enter(&mut self, words: &[&str], n: Named) {
         self.by_word.extend(words.iter().map(|w| (w.to_string(), self.all.len())));
         self.all.push(n);
+    }
+
+    /// Let the thing this block stands on be spoken of as one of `words`.
+    pub fn stand_on(&mut self, words: &[&str], n: &Named) {
+        self.parts.extend(words.iter().map(|w| (w.to_string(), n.clone())));
     }
 
     /// Add what another block made; its words win.

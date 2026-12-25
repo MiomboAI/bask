@@ -395,6 +395,8 @@ impl<'a> Builder<'a> {
             return Default::default();
         }
         let base = Solid::new(own.clone());
+        let words: Vec<&str> = [c.head.as_str()].into_iter().chain(c.bind.as_deref()).collect();
+        inner.stand_on(&words, &Named { solid: base.clone(), whole: base.clone(), ..Named::missing(&self.called(c)) });
         let g = self.block(&c.body, Some(&base), inner);
         let dents = base.dents.take();
         if !dents.is_empty() {

@@ -172,6 +172,9 @@ impl Builder<'_> {
                         i += 1;
                         Some(n.clone())
                     }
+                    Some(Expr::Name(n)) if self.is_object(n) => {
+                        return err(args[i].span, format!("no {n} in this block: it sees what stands on the same thing, nothing outside of it"));
+                    }
                     Some(Expr::Name(n)) if matches!(w.as_str(), "on" | "in" | "under" | "above" | "beside") => {
                         return err(args[i].span, self.no_such(n, "object", names.keys()));
                     }

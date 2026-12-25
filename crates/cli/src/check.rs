@@ -64,6 +64,7 @@ pub fn complaints(v: &Survey) -> Vec<String> {
             Some(format!("cut through each other: {}{more}", some.join(", ")))
         }
     };
+    let cramped = v.cramped.map(|f| format!("no room to step back so far: a {f:.0}mm lens would show as much"));
     let under = v.buried_in.iter().map(|o| format!("the camera is in or under {o}"));
     let blurred = !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > 3.0);
     let unseen = v.things && v.sights.iter().all(|o| o.hidden > 0.995);
@@ -72,7 +73,7 @@ pub fn complaints(v: &Survey) -> Vec<String> {
         (_, true) => Some("nothing you made is in focus"),
         _ => None,
     };
-    cuts.into_iter().chain(under).chain(picture.map(String::from)).collect()
+    cuts.into_iter().chain(cramped).chain(under).chain(picture.map(String::from)).collect()
 }
 
 /// `mug 9x10x11cm centre 62%h sharp, 74%h at the end`

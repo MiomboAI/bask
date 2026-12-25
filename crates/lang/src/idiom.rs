@@ -225,8 +225,14 @@ struct Rewriter<'a> {
 impl Rewriter<'_> {
     /// Statements of one block. `known` holds the names visible in it.
     fn list(&self, stmts: Vec<Stmt>, known: &mut HashSet<String>, top: bool) -> Vec<Stmt> {
-        // A block sees what stands around it, whatever the order; only shots
-        // do not see into each other.
+        let out = self.each(stmts, known, top);
+        self.arrange(out, known)
+    }
+
+    /// Rewrite the statements of a block one by one. A block knows of what
+    /// stands around it, whatever the order; only shots do not see into each
+    /// other.
+    fn each(&self, stmts: Vec<Stmt>, known: &HashSet<String>, top: bool) -> Vec<Stmt> {
         let is_shot = |s: &Stmt| matches!(&s.kind, StmtKind::Cmd(c) if c.head == "shot" && top);
         let around: Vec<HashSet<String>> = stmts.iter().map(|s| if is_shot(s) { HashSet::new() } else { defines(s) }).collect();
         let mut out = vec![];
@@ -235,7 +241,7 @@ impl Rewriter<'_> {
             let visible = known.iter().cloned().chain(others).collect();
             self.statement(s, &visible, top, &mut out);
         }
-        self.arrange(out, known)
+        out
     }
 
     fn statement(&self, s: Stmt, known: &HashSet<String>, top: bool, out: &mut Vec<Stmt>) {
@@ -252,20 +258,14 @@ impl Rewriter<'_> {
                         out.push(Stmt { kind: StmtKind::Cmd(look), span });
                     }
                 }
-                let mut body = vec![];
-                for b in std::mem::take(&mut c.body) {
-                    // Camera and light speak about the picture wherever they
-                    // are written.
-                    let mut lifted = vec![];
-                    self.statement(b, known, false, &mut lifted);
-                    for b in lifted {
-                        match &b.kind {
-                            StmtKind::Cmd(k) if STAGE.contains(&k.head.as_str()) && !STAGE.contains(&c.head.as_str()) => out.push(b),
-                            _ => body.push(b),
-                        }
-                    }
-                }
                 let mut inner = known.clone();
+                inner.extend([c.head.clone()].into_iter().chain(c.bind.clone()));
+                let all = self.each(std::mem::take(&mut c.body), &inner, false);
+                // Camera and light speak about the picture wherever they are
+                // written.
+                let of_the_picture = |s: &Stmt| matches!(&s.kind, StmtKind::Cmd(k) if STAGE.contains(&k.head.as_str()) && !STAGE.contains(&c.head.as_str()));
+                let (lifted, body): (Vec<_>, Vec<_>) = all.into_iter().partition(of_the_picture);
+                out.extend(lifted);
                 c.body = self.arrange(body, &mut inner);
                 StmtKind::Cmd(c)
             }
@@ -393,40 +393,51 @@ impl Rewriter<'_> {
     /// on already exists, and every value it reads; and make supports that are
     /// only mentioned: `mug on table` brings a table.
     fn arrange(&self, stmts: Vec<Stmt>, known: &mut HashSet<String>) -> Vec<Stmt> {
-        let all: Vec<HashSet<String>> = stmts.iter().map(defines).collect();
-        let mut left: Vec<Option<Stmt>> = stmts.into_iter().map(Some).collect();
-        let mut out = vec![];
-        for i in 0..left.len() {
-            self.place(i, &all, &mut left, known, &mut out, 0);
+        let all = stmts.iter().map(defines).collect();
+        let left = stmts.into_iter().map(Some).collect();
+        let mut order = Order { all, left, here: HashSet::new(), out: vec![] };
+        for i in 0..order.left.len() {
+            self.place(i, &mut order, known, 0);
         }
-        out
+        known.extend(order.here);
+        order.out
     }
 
-    fn place(&self, i: usize, all: &[HashSet<String>], left: &mut [Option<Stmt>], known: &mut HashSet<String>, out: &mut Vec<Stmt>, depth: usize) {
-        let Some(s) = left[i].take() else { return };
+    fn place(&self, i: usize, o: &mut Order, known: &HashSet<String>, depth: usize) {
+        let Some(s) = o.left[i].take() else { return };
         for name in reads(&s) {
             let sets = |s: &Option<Stmt>| matches!(s, Some(Stmt { kind: StmtKind::Let(n, _), .. }) if *n == name);
-            if let Some(j) = left.iter().position(sets).filter(|_| !known.contains(&name) && depth <= 16) {
-                self.place(j, all, left, known, out, depth + 1);
+            if let Some(j) = o.left.iter().position(sets).filter(|_| !o.here.contains(&name) && depth <= 16) {
+                self.place(j, o, known, depth + 1);
             }
         }
         for need in leans_on(&s) {
-            if known.contains(&need) || depth > 16 {
+            if o.here.contains(&need) || depth > 16 {
                 continue;
             }
-            match (0..left.len()).find(|&j| left[j].is_some() && all[j].contains(&need)) {
-                Some(j) => self.place(j, all, left, known, out, depth + 1),
-                None if self.kinds.contains(&need) => {
+            match (0..o.left.len()).find(|&j| o.left[j].is_some() && o.all[j].contains(&need)) {
+                Some(j) => self.place(j, o, known, depth + 1),
+                None if self.kinds.contains(&need) && !known.contains(&need) => {
                     let c = Cmd { head: need.clone(), args: vec![], body: vec![], bind: None };
-                    out.push(Stmt { kind: StmtKind::Cmd(c), span: s.span });
-                    known.insert(need);
+                    o.out.push(Stmt { kind: StmtKind::Cmd(c), span: s.span });
+                    o.here.insert(need);
                 }
                 None => {}
             }
         }
-        known.extend(all[i].iter().cloned());
-        out.push(s);
+        o.here.extend(o.all[i].iter().cloned());
+        o.out.push(s);
     }
+}
+
+/// A block on its way into an order that works.
+struct Order {
+    /// Names each statement brings, and the statements not yet used.
+    all: Vec<HashSet<String>>,
+    left: Vec<Option<Stmt>>,
+    /// Names that exist in this block by now.
+    here: HashSet<String>,
+    out: Vec<Stmt>,
 }
 
 /// Take `as cup` out of a line: `mug blue as cup` is `cup = mug blue`.

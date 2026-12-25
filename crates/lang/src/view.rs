@@ -260,14 +260,26 @@ fn point(n: &[f32]) -> V3 {
     v3(g(0), g(1), g(2))
 }
 
+/// What a camera is set up among.
+pub struct Site<'a> {
+    pub names: &'a Names,
+    /// Extent of everything the film brings.
+    pub things: Aabb,
+    /// The space between the walls of the set.
+    pub room: Aabb,
+}
+
 /// Lens position solved for the start of the shot, moved from there on.
 #[derive(Clone)]
 pub struct Rig {
     view: View,
+    room: Aabb,
     aspect: f32,
     dur: f32,
     aim: V3,
     distance: f32,
+    /// The distance the framing asks for, if the room is too small for it.
+    wanted: Option<f32>,
     /// Direction from the subject in which the framing was solved.
     front: V3,
     /// Depth of each focus target from the lens, relative to the aim point.
@@ -317,6 +329,18 @@ fn centred(points: &[V3], aim: V3, back: V3, dist: f32) -> V3 {
     aim + m.x * ((x.0 + x.1) * 0.5 * dist) + m.y * ((y.0 + y.1) * 0.5 * dist)
 }
 
+/// Side of `room` through which a look from `o` along `d` gets in, by axis;
+/// none if it starts inside, and an axis there is not if it misses the room.
+fn entrance(room: &Aabb, o: V3, d: V3) -> Option<usize> {
+    let ways: [(f32, f32); 3] = std::array::from_fn(|k| {
+        let (a, b) = ((room.lo[k] - o[k]) / d[k], (room.hi[k] - o[k]) / d[k]);
+        (a.min(b), a.max(b))
+    });
+    let last = (0..3).max_by(|&i, &j| ways[i].0.total_cmp(&ways[j].0))?;
+    let (near, far) = (ways[last].0, ways.iter().map(|w| w.1).fold(f32::INFINITY, f32::min));
+    if near > far || far < 0.0 { Some(3) } else { (near > 0.0).then_some(last) }
+}
+
 fn direction(up: f32, around: f32) -> V3 {
     let (u, a) = (up.to_radians(), around.to_radians());
     v3(a.sin() * u.cos(), u.sin(), a.cos() * u.cos())
@@ -330,21 +354,22 @@ const HAND_WAY: f32 = 0.9;
 const BREATHING: f32 = 0.25;
 
 impl Rig {
-    pub fn new(view: View, aspect: f32, dur: f32, seed: u32, names: &Names, all: &Aabb) -> Rig {
+    pub fn new(view: View, aspect: f32, dur: f32, seed: u32, site: &Site) -> Rig {
         let front = direction(view.up.clamp(-89.0, 89.0), view.around);
-        Rig::framed(view, front, aspect, dur, seed, names, all)
+        Rig::framed(view, front, aspect, dur, seed, site)
     }
 
     /// The same shot with other settings, as they are at another time. The
     /// framing stays that of the start: a camera that goes around something
     /// keeps its distance.
-    pub fn with(&self, view: View, names: &Names, all: &Aabb) -> Rig {
-        Rig::framed(view, self.front, self.aspect, self.dur, self.seed, names, all)
+    pub fn with(&self, view: View, names: &Names, things: Aabb) -> Rig {
+        Rig::framed(view, self.front, self.aspect, self.dur, self.seed, &Site { names, things, room: self.room })
     }
 
-    fn framed(view: View, front: V3, aspect: f32, dur: f32, seed: u32, names: &Names, all: &Aabb) -> Rig {
+    fn framed(view: View, front: V3, aspect: f32, dur: f32, seed: u32, site: &Site) -> Rig {
+        let names = site.names;
         let b = view.subject.iter().fold(Aabb::EMPTY, |b, s| b.union(&names[s].bounds()));
-        let b = if b.is_empty() { *all } else { b };
+        let b = if b.is_empty() { site.things } else { b };
         let b = if b.is_empty() { Aabb::new(V3::splat(-10.0), V3::splat(10.0)) } else { b };
         let mut outline: Vec<V3> = view.subject.iter().flat_map(|s| names[s].whole.outline()).copied().collect();
         if outline.is_empty() {
@@ -369,9 +394,12 @@ impl Rig {
         };
         // Half the height that is in the picture at the subject.
         let tall = tan_h * distance * view.fill.min(1.0);
-        let mut r = Rig { aspect, dur, aim, distance, front, focus: vec![], view, seed };
-        if r.view.loose && r.view.from.is_none() {
-            r.stay_above(names);
+        let mut r = Rig { room: site.room, aspect, dur, aim, distance, wanted: None, front, focus: vec![], view, seed };
+        if r.view.from.is_none() {
+            r.stay_inside();
+            if r.view.loose {
+                r.stay_above(names);
+            }
         }
         let eye = r.eye(0.0).0;
         r.focus = if r.view.focus.is_empty() {
@@ -404,6 +432,39 @@ impl Rig {
             r.view.focus.iter().map(depth).collect()
         };
         r
+    }
+
+    /// A wall may be taken out for the camera, but nothing outside of the room
+    /// may show: the camera comes closer until that is so.
+    fn stay_inside(&mut self) {
+        let wanted = self.distance;
+        let mut steps = 0..60;
+        while !self.sees_only_the_room() {
+            if steps.next().is_none() {
+                self.distance = wanted;
+                return;
+            }
+            self.distance *= 0.95;
+        }
+        self.wanted = (self.distance < wanted).then_some(wanted);
+    }
+
+    /// Do all looks get into the room through the same wall?
+    fn sees_only_the_room(&self) -> bool {
+        [0.0, 0.5, 1.0].iter().all(|k| {
+            let (eye, aim, focal) = self.eye(k * self.dur);
+            let m = Xf::look_at(eye, aim, V3::Y);
+            let (w, h) = (18.0 / focal, 18.0 / focal / self.aspect);
+            let door = |x: f32, y: f32| entrance(&self.room, eye, m.vector(v3(x * w, y * h, -1.0)));
+            let middle = door(0.0, 0.0);
+            middle.is_none() || [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].iter().all(|&(x, y)| door(x, y) == middle)
+        })
+    }
+
+    /// The lens, in mm, that would frame the subject as asked from where the
+    /// room holds the camera.
+    pub fn cramped(&self) -> Option<f32> {
+        self.wanted.map(|d| self.view.focal * self.distance / d)
     }
 
     /// `low` is as low as the ground allows: a lens lies on the table or the

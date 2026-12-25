@@ -168,4 +168,15 @@ fn what_cannot_be_followed_is_told() {
     };
     assert!(told("bowl\n  scatter 6 turn 20 ball 1").contains("behind the object"));
     assert!(told("ball 9\n  cover 20 ball 1 at 2,3").contains("where"));
+    assert!(told("box 40,2,40\n  cyl 3 9\n  box 9,1,9 at 12,0\n    ball 1 right of cyl").contains("no cyl in this block"));
+}
+
+#[test]
+fn a_block_can_speak_of_what_it_stands_on() {
+    // One bowl, not a second one inside it.
+    for src in ["bowl\n  ball 1 in bowl", "it = bowl\n  ball 1 in it", "box 60,2,60\n  bowl\n    pile 3 ball 1 in bowl"] {
+        let film = Film::compile(&format!("{src}\nvoid")).unwrap();
+        let v = film.stage(0, Cache::default()).unwrap().survey().unwrap();
+        assert_eq!(v.sights.iter().filter(|s| s.size.x > 14.0 && s.size.x < 18.0).count(), 1, "{src}: {:?}", v.sights);
+    }
 }

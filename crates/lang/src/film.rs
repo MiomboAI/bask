@@ -14,7 +14,7 @@ use crate::sound;
 use crate::stage::{Fit, Subject};
 use crate::survey::{self, Sight};
 use crate::title;
-use crate::view::Rig;
+use crate::view::{Rig, Site};
 use crate::vista::{Conditions, Viewpoint, Wish};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_scene::{Cue, Env, Look, Scene, Title};
@@ -311,7 +311,8 @@ impl Film {
             // Only a place: show the middle of it.
             things = Aabb::new(v3(-90.0, 0.0, -60.0), v3(90.0, 130.0, 60.0));
         }
-        let rig = Rig::new(view, aspect, dur, shot as u32, &m.names, &things);
+        let room = set.as_ref().map_or(Aabb::new(V3::splat(-1e7), V3::splat(1e7)), |s| s.inside());
+        let rig = Rig::new(view, aspect, dur, shot as u32, &Site { names: &m.names, things, room });
         let (center, reach) = rig.interest(&m.names);
         let subject = Subject::new((center, reach), set.as_ref().and_then(|s| s.lux), sky.as_ref());
         let walls = set.as_ref().map(|s| s.walls());
@@ -330,7 +331,7 @@ impl Film {
         }
         let views = path.iter().step_by(4).map(|(t, r)| r.camera(*t, r, *t, [V3::ZERO; 2])).collect();
         let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect);
-        let place = set.map(|set| Vantage { center, reach, views }.divide(set, sky, &lamps));
+        let place = set.map(|set| Vantage { center, room, reach, views }.divide(set, sky, &lamps));
         let breeze = place.is_none().then(|| b.wind(&m.air).unwrap_or_default());
         let sea = m.all.vistas.iter().any(|v| matches!(v.wish, Wish::Sea(_)));
         let air = sound::air(breeze.as_ref(), sea);
@@ -393,6 +394,9 @@ pub struct Survey {
     pub collisions: Vec<(String, String)>,
     /// Objects the camera is in or under when the shot begins.
     pub buried_in: Vec<String>,
+    /// The lens that would show as much as was asked for, if the walls keep
+    /// the camera from stepping back.
+    pub cramped: Option<f32>,
     pub scene: Scene,
 }
 
@@ -467,7 +471,7 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
 /// The camera as its statement has it at the builder's time.
 fn rehung(b: &mut Builder, rig: &Rig, camera: &Option<(Cmd, Aabb)>, names: &Names) -> crate::error::Result<Rig> {
     Ok(match camera {
-        Some((c, things)) => rig.with(b.view(c, names)?, names, things),
+        Some((c, things)) => rig.with(b.view(c, names)?, names, *things),
         None => rig.clone(),
     })
 }
@@ -561,7 +565,8 @@ impl Stage<'_> {
             let buried_in = survey::buries(&names, scene.camera.xf[0].o);
             let sights = survey::sights(&scene, &names, aspect);
             let things = names.values().any(|n| !n.solid.group.pieces.is_empty());
-            Ok(Survey { sights, things, later: vec![], collisions: survey::collisions(&names), buried_in, scene })
+            let collisions = survey::collisions(&names);
+            Ok(Survey { sights, things, later: vec![], collisions, buried_in, cramped: rig.cramped(), scene })
         };
         let start = at(0.0)?;
         Ok(Survey { later: at(dur)?.sights, ..start })

@@ -41,10 +41,23 @@ pub(crate) struct Set {
     pub lux: Option<f32>,
 }
 
+/// How far curtains and the like reach into the room from their wall.
+const HANGINGS: f32 = 25.0;
+
 impl Set {
+    /// The space between its walls.
+    pub fn inside(&self) -> Aabb {
+        const FAR: f32 = 1e7;
+        let (walls, middle) = (self.walls(), v3(0.0, 40.0, 0.0));
+        let way = |d: V3| walls.cast(middle, d).unwrap_or(FAR);
+        let lo = v3(way(-V3::X), way(-V3::Y), way(-V3::Z));
+        let hi = v3(way(V3::X), way(V3::Y), way(V3::Z));
+        Aabb::new(middle - lo, middle + hi)
+    }
+
     /// The large things in it, which no light can stand behind.
     pub fn walls(&self) -> Rc<Solid> {
-        let large = self.group.pieces.iter().filter(|p| bounds(p).size().max_comp() > 200.0);
+        let large = self.group.pieces.iter().filter(|p| is_wall(&bounds(p)));
         let pieces = large.map(|p| Piece { light: None, ..p.clone() }).collect();
         Solid::new(Group { pieces, ..Group::default() })
     }
@@ -114,6 +127,8 @@ impl Builder<'_> {
 /// Decides what the renderer may reduce to a picture taken from `center`.
 pub(crate) struct Vantage {
     pub center: V3,
+    /// The space between the walls of the set.
+    pub room: Aabb,
     /// Size of what is being filmed.
     pub reach: f32,
     /// The camera at several moments of the shot.
@@ -169,11 +184,21 @@ impl Vantage {
         }
     }
 
-    /// Film sets have walls that can be taken out. So do ours: whatever stands
-    /// between the lens and the subject is not seen by the camera.
+    /// Film sets have walls that can be taken out. So do ours: behind the lens
+    /// everything goes that belongs to the wall it looks through, and so does
+    /// whatever stands between the lens and the subject.
     fn in_the_way(&self, p: &Piece) -> bool {
-        // Floors and ceilings are never in the way.
-        if bounds(p).size().y < 40.0 {
+        let (b, room) = (bounds(p), &self.room);
+        let behind = |o: V3| {
+            let past = |k: usize| o[k] > room.hi[k] && b.lo[k] > room.hi[k] - HANGINGS;
+            let short = |k: usize| o[k] < room.lo[k] && b.hi[k] < room.lo[k] + HANGINGS;
+            (0..3).any(|k| past(k) || short(k))
+        };
+        if self.views.iter().any(|v| behind(v.xf[0].o)) {
+            return true;
+        }
+        // Seen from inside, the room is never in the way.
+        if is_wall(&b) {
             return false;
         }
         let one = Solid::new(Group { pieces: vec![p.clone()], ..Group::default() });
@@ -187,6 +212,11 @@ impl Vantage {
             })
         })
     }
+}
+
+/// Walls, floor and ceiling are what is larger than any furniture.
+fn is_wall(b: &Aabb) -> bool {
+    b.size().max_comp() > 200.0
 }
 
 fn bounds(p: &Piece) -> Aabb {
@@ -232,6 +262,24 @@ mod tests {
         assert!(b.scene.items.len() > 10 && !b.scene.lights.is_empty(), "an empty room");
         let tops: Vec<f32> = s.items.iter().map(|i| i.shape.bounds().transformed(&i.xf[0]).hi.y).collect();
         assert!(tops.iter().any(|y| y.abs() < 0.01), "nothing to stand on at y = 0: {tops:?}");
+    }
+
+    #[test]
+    fn the_camera_shows_the_room_and_nothing_outside_of_it() {
+        let set = "set cell\n  box 400,4,400 at 0,-4,0\n  box 400,4,400 at 0,260,0\n  box 4,260,400 at -202,0,0\n  box 4,260,400 at 202,0,0\n  box 400,260,4 at 0,0,-202\n  box 400,260,4 at 0,0,202\n  box 60,9,4 at 0,100,196\n";
+        let shot = |line: &str| first(&format!("{set}cell\nbox 150,75,90\nshot 2s {line}"));
+        // Too far back for a room of 4 m: it comes closer, and the wall and
+        // what hangs on it are out of the picture.
+        let s = shot("35mm on box wide level");
+        let eye = s.camera.xf[0].o;
+        assert!(eye.z > 202.0 && eye.z < 420.0, "{eye:?}");
+        let there: Vec<_> = s.items.iter().filter(|i| !i.off_camera).map(|i| i.shape.bounds().transformed(&i.xf[0])).collect();
+        assert!(there.iter().all(|b| b.lo.z < 190.0), "{there:?}");
+        // Side walls stay, however close to the lens.
+        assert_eq!(there.iter().filter(|b| b.size().x < 5.0).count(), 2);
+        // Within the room nothing is changed.
+        let eye = shot("35mm on box medium level").camera.xf[0].o;
+        assert!(eye.z < 200.0 || eye.z > 202.0, "{eye:?}");
     }
 
     #[test]
