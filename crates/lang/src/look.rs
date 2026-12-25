@@ -8,9 +8,9 @@ use crate::error::{err, nearest, Result};
 use em_base::{v3, V3};
 use em_scene::Look;
 
-const NUMBERS: &[&str] = &["ev", "ev100", "white", "warmth", "contrast", "saturation", "grain", "bloom", "halation", "vignette"];
+pub(crate) const NUMBERS: &[&str] = &["ev", "ev100", "white", "warmth", "contrast", "saturation", "grain", "bloom", "halation", "vignette"];
 const COLORS: &[&str] = &["shadows", "lights", "black", "paper"];
-const WORDS: &[&str] = &["warm", "cool", "bright", "dark", "moody", "soft", "punchy", "faded", "mono", "clean"];
+pub(crate) const WORDS: &[&str] = &["warm", "cool", "bright", "dark", "moody", "soft", "punchy", "faded", "mono", "clean"];
 
 /// Response of an ordinary black-and-white film.
 const PANCHROMATIC: V3 = v3(0.30, 0.52, 0.18);

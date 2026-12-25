@@ -7,6 +7,7 @@
 
 use crate::ast::*;
 use crate::build::{Library, STAGE};
+use crate::look;
 use crate::parse::words;
 use crate::place::RELATIONS;
 use crate::prims;
@@ -238,6 +239,13 @@ impl Rewriter<'_> {
             StmtKind::Cmd(c) if c.head == "shot" && top => StmtKind::Cmd(self.shot(c, span, known)),
             StmtKind::Cmd(mut c) => {
                 c.args = self.phrases(&c.head, std::mem::take(&mut c.args), known);
+                if c.head == "camera" {
+                    let args = self.developing(&mut c.args);
+                    if !args.is_empty() {
+                        let look = Cmd { head: "look".into(), args, body: vec![], bind: None };
+                        out.push(Stmt { kind: StmtKind::Cmd(look), span });
+                    }
+                }
                 let mut body = vec![];
                 for b in std::mem::take(&mut c.body) {
                     // Camera and light speak about the picture wherever they
@@ -304,6 +312,23 @@ impl Rewriter<'_> {
         }
         c.body = self.list(c.body, &mut known.clone(), false);
         c
+    }
+
+    /// Take out of a camera line what is said about the film: `ev -1`,
+    /// `grain .5`, `moody`, `kodak`.
+    fn developing(&self, args: &mut Vec<Arg>) -> Vec<Arg> {
+        let mut film = vec![];
+        let mut i = 0;
+        while i < args.len() {
+            let n = match &args[i].e {
+                Expr::Name(n) if look::NUMBERS.contains(&n.as_str()) => 2,
+                Expr::Name(n) if look::WORDS.contains(&n.as_str()) || self.lib.looks.contains_key(n) => 1,
+                _ => 0,
+            };
+            film.extend(args.drain(i..(i + n).min(args.len())));
+            i += (n == 0) as usize;
+        }
+        film
     }
 
     fn phrases(&self, head: &str, args: Vec<Arg>, known: &HashSet<String>) -> Vec<Arg> {
@@ -470,7 +495,7 @@ mod tests {
             let c = &v.scene.camera;
             let mut o: Vec<String> = v.sights.iter().map(|s| format!("{} {:.2} {:.2} {:.2}", s.name, s.left, s.right, s.top)).collect();
             o.sort();
-            format!("{:?} {:.1} {:.1} {o:?} {}", c.xf[0].o, c.focal, c.fstop, v.scene.lights.len())
+            format!("{:?} {:.1} {:.1} {o:?} {} {:.2}", c.xf[0].o, c.focal, c.fstop, v.scene.lights.len(), s.look.ev)
         };
         assert_eq!(show(a), show(b), "{a}\n--- differs from ---\n{b}");
     }
@@ -485,6 +510,7 @@ mod tests {
         t("camera at 0,20,60 looking at cup", "camera from 0,20,60 on cup");
         t("camera on cup\nlight from above dim", "camera on cup\nlight top -1.5");
         t("shot 2s 85mm close on cup", "shot 2s\n  camera 85mm close on cup");
+        t("shot 2s 85mm close on cup ev -1 moody low", "shot 2s\n  camera 85mm close on cup low\n  look ev -1 moody");
     }
 
     #[test]
