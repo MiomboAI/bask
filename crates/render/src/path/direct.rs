@@ -13,35 +13,56 @@ use em_base::{Fx8, Mx8, V3x8};
 /// Points on lights that are compared for every shadow ray.
 const LOOKS: usize = 4;
 
-/// Of several looks each lane keeps one, in proportion to the light it would
-/// send on if nothing were in the way (Talbot et al. 2005).
+/// Looks to choose from.
 struct Choice {
-    chance: Fx8,
-    /// Light of all looks so far.
-    sum: Fx8,
-    kept: Looks,
-    /// What body and interface make of the kept look, for a radiance of one
-    /// and relative to what the look counted for.
-    body: V3x8,
-    gloss: V3x8,
+    n: usize,
+    /// Light that each would send on if nothing were in the way, added up.
+    upto: [Fx8; LOOKS + 1],
+    looks: [Looks; LOOKS + 1],
+    /// What body and interface make of a radiance of one.
+    body: [V3x8; LOOKS + 1],
+    gloss: [V3x8; LOOKS + 1],
 }
 
 impl Choice {
-    /// Weigh another look of the lanes `seen`; `body` and `gloss` are what the
-    /// surface makes of a radiance of one.
     #[inline(always)]
-    fn offer(&mut self, seen: Mx8, found: &Looks, body: V3x8, gloss: V3x8) {
-        let (zero, tiny) = (Fx8::zero(), Fx8::splat(1e-30));
-        let counts = seen.select(((body.abs() + gloss) * found.radiance).luma(), zero);
-        self.sum += counts;
-        let keep = counts / self.sum.max(tiny);
-        let take = self.chance.lt(keep);
-        // One random number is enough for all decisions.
-        self.chance = take.select(self.chance / keep, (self.chance - keep) / keep.inv());
-        let per = counts.max(tiny).recip();
-        self.body = V3x8::select(take, body * per, self.body);
-        self.gloss = V3x8::select(take, gloss * per, self.gloss);
-        self.kept = Looks::select(take, found, &self.kept);
+    fn new() -> Choice {
+        let dark = [V3x8::zero(); LOOKS + 1];
+        Choice { n: 0, upto: [Fx8::zero(); LOOKS + 1], looks: [Looks::none(); LOOKS + 1], body: dark, gloss: dark }
+    }
+
+    /// Weigh another look of the lanes `seen`.
+    #[inline(always)]
+    fn offer(&mut self, seen: Mx8, found: Looks, body: V3x8, gloss: V3x8) {
+        let counts = seen.select(((body.abs() + gloss) * found.radiance).luma(), Fx8::zero());
+        self.upto[self.n] = self.sum() + counts;
+        (self.looks[self.n], self.body[self.n], self.gloss[self.n]) = (found, body, gloss);
+        self.n += 1;
+    }
+
+    fn sum(&self) -> Fx8 {
+        if self.n > 0 { self.upto[self.n - 1] } else { Fx8::zero() }
+    }
+
+    /// Each lane keeps one look, in proportion to its light (Talbot et al.
+    /// 2005). In a row, not one against the other as they come: so numbers
+    /// `chance` that are spread evenly spread the looks evenly over a lamp.
+    /// Also what body and interface make of it, for all of them.
+    #[inline(always)]
+    fn pick(&self, chance: Fx8) -> (Looks, V3x8, V3x8) {
+        let (sum, tiny) = (self.sum(), Fx8::splat(1e-30));
+        let at = chance * sum;
+        let mut kept = (Looks::none(), V3x8::zero(), V3x8::zero());
+        let mut from = Fx8::zero();
+        for i in 0..self.n {
+            let take = at.ge(from) & at.lt(self.upto[i]);
+            let per = sum / (self.upto[i] - from).max(tiny);
+            kept.0 = Looks::select(take, &self.looks[i], &kept.0);
+            kept.1 = V3x8::select(take, self.body[i] * per, kept.1);
+            kept.2 = V3x8::select(take, self.gloss[i] * per, kept.2);
+            from = self.upto[i];
+        }
+        kept
     }
 }
 
@@ -57,11 +78,11 @@ impl Tracer<'_> {
         let (pick, chance) = k.q.get2(k.base + dim::LIGHT);
         let (u, v) = k.q.get2(k.base + dim::LIGHT_POS);
         let (zero, tiny) = (Fx8::zero(), Fx8::splat(1e-30));
-        let mut choice = Choice { chance, sum: zero, kept: Looks::none(), body: V3x8::zero(), gloss: V3x8::zero() };
+        let mut choice = Choice::new();
         for look in 0..LOOKS {
             // The lights in turn, and points on them well apart.
             let turn = |x: Fx8, step: f32| (x + look as f32 * step).fract();
-            let found = lit.sample(turn(pick, 1.0 / LOOKS as f32), (turn(u, 0.754_877_7), turn(v, 0.569_840_3)));
+            let found = lit.sample(turn(pick, 1.0 / LOOKS as f32), ((u + (look & 1) as f32) * 0.5, (v + (look >> 1) as f32) * 0.5));
             // `Glow` has asked for lamps already where light came from far.
             let seen = lanes & found.pdf.gt(zero) & !(k.far & found.at_lamp());
             if !seen.any() {
@@ -70,17 +91,17 @@ impl Tracer<'_> {
             let e = k.bsdf.eval(found.d);
             let share = found.pdf * (WORTH * WORTH / LOOKS as f32) / ((found.pdf * WORTH).sq() + e.pdf.sq()).max(tiny);
             let body = self.not_asked(k, &found, e.diffuse);
-            choice.offer(seen, &found, k.beta * body * share, k.beta * e.glossy * share);
+            choice.offer(seen, found, k.beta * body * share, k.beta * e.glossy * share);
         }
         if k.wave + 1 < self.set.bounces && !self.r.spots.is_empty() {
             self.places(k, lanes, &mut choice);
         }
-        let Choice { sum, kept, body, gloss, .. } = choice;
-        let light = lit.exact(&kept) * sum;
+        let (kept, body, gloss) = choice.pick(chance);
+        let light = lit.exact(&kept);
         let (body, gloss) = ((body * light).to_lanes(), (gloss * light).to_lanes());
         let o = k.at + k.outward * offsets(k.at).copysign(kept.d.dot(k.outward));
         let (o, d, dist) = (o.to_lanes(), kept.d.to_lanes(), kept.dist.to_array());
-        for l in (lanes & sum.gt(zero)).each() {
+        for l in (lanes & choice.sum().gt(zero)).each() {
             let i = k.idx[l] as usize;
             let sight = Sight::to_light(o[l], d[l], dist[l], kept.sun.has(l), p.s[i], combine(p.seed[i], p.index[i]));
             self.shadows.push(ShadowRay { sight, path: k.idx[l], light: k.parts(p, l, body[l], gloss[l]) });
@@ -94,7 +115,7 @@ impl Tracer<'_> {
         if seen.any() {
             let e = k.bsdf.eval(asked.looks.d);
             let share = asked.share(e.pdf);
-            choice.offer(seen, &asked.looks, k.beta * e.diffuse * share, k.beta * e.glossy * share);
+            choice.offer(seen, asked.looks, k.beta * e.diffuse * share, k.beta * e.glossy * share);
         }
     }
 
