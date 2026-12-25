@@ -30,6 +30,9 @@ const DEEPER: usize = 2;
 /// of the noise there. What is off by more is an edge that it does not see.
 const CHANGE: f32 = 0.3;
 
+/// How far around a pixel counts as near it.
+const NEAR: isize = 2;
+
 /// Distance between centres.
 const STRIDE: usize = 3;
 /// Rows of a window above and below its centre.
@@ -54,8 +57,13 @@ type Slopes = [[f32; 3]; MOST];
 ///
 /// A window only takes out noise finer than itself. Blotches wider than that
 /// are told from light by a fit to the picture at half the size, and so on.
+///
+/// Beside something as bright as the sun a straight line may lead anywhere. But
+/// no pixel is darker, or brighter, than all that was seen around it.
 pub fn fit(light: &[Signal], guides: &[&Plane]) -> Vec<Vec<Plane>> {
-    pyramid(light, guides, DEEPER, true).into_iter().map(|a| a.c).collect()
+    let clean = pyramid(light, guides, DEEPER, true);
+    let bound = |(a, s): (Answer, &Signal)| a.c.iter().zip(&s.c).map(|(c, seen)| c.within(seen, NEAR)).collect();
+    clean.into_iter().zip(light).map(bound).collect()
 }
 
 /// What the fits say of one kind of light: three channels, and the weight of
@@ -320,6 +328,19 @@ mod tests {
         let out = fit(std::slice::from_ref(&light), &[&ramp]);
         let darkest = (0..w * h).filter(|i| !flame(*i)).map(|i| out[0][0].at((i % w) as isize, (i / w) as isize)).fold(f32::MAX, f32::min);
         assert!(darkest > 0.3, "darkest {darkest}");
+    }
+
+    /// Nor may a speck of sunlight leave a hole beside it.
+    #[test]
+    fn no_hole_beside_the_sun() {
+        let (w, h) = (64, 48);
+        let sun = |i: usize| i == 24 * w + 31 || i == 24 * w + 32;
+        let noisy = |i: usize| V3::splat(if sun(i) { 1e6 } else { 1.0 + 0.5 * hash::Rng::new(i as u32).f() });
+        let light = Signal::colour(w, h, noisy, |i| if sun(i) { 1e12 } else { 0.1 });
+        let ramp = Plane::from_fn(w, h, |i| hash::Rng::new(i as u32 + 7).f());
+        let out = fit(std::slice::from_ref(&light), &[&ramp]);
+        let off = (0..w * h).filter(|i| !sun(*i)).map(|i| out[0][0].at((i % w) as isize, (i / w) as isize)).fold(f32::MAX, f32::min);
+        assert!(off > 0.99, "darkest {off}");
     }
 
     /// Under even light, blotches wider than a window have to go too.

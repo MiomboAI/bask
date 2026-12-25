@@ -70,6 +70,27 @@ impl Plane {
         out
     }
 
+    /// The same, where no pixel lies outside of what `seen` holds in the
+    /// `2 r + 1` square around it.
+    pub fn within(&self, seen: &Plane, r: isize) -> Plane {
+        let mut out = Plane::new(self.w, self.h);
+        out.fill_rows(|y, row| {
+            for (v, o) in row.chunks_mut(8).enumerate() {
+                let (x, y) = (8 * v as isize, y as isize);
+                let (mut lo, mut hi) = (seen.load(x, y), seen.load(x, y));
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        let v = seen.load(x + dx, y + dy);
+                        (lo, hi) = (lo.min(v), hi.max(v));
+                    }
+                }
+                o.copy_from_slice(&self.load(x, y).max(lo).min(hi).to_array()[..o.len()]);
+            }
+        });
+        out.pad();
+        out
+    }
+
     /// Values made from those of two pictures, the margin's too.
     pub fn with(&self, other: &Plane, f: impl Fn(f32, f32) -> f32) -> Plane {
         Plane { data: self.data.iter().zip(&other.data).map(|(a, b)| f(*a, *b)).collect(), ..*self }

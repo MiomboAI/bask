@@ -9,24 +9,28 @@ use crate::env::SUN_ANGLE;
 use crate::sunshine::first_blocker;
 use crate::table::cells;
 use em_base::hash::{combine, Rng};
-use em_base::{par, Fx8, Mx8, V3x8, V3};
+use em_base::{Fx8, Mx8, V3x8, LANES, V3};
 use em_geo::World;
 use em_scene::Camera;
 use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Half the width of the finest picture, cm, and how much wider the next is.
 const NEAREST: f32 = 600.0;
 const WIDER: f32 = 3.0;
 const PICTURES: i32 = 4;
-/// Texels along each side of a picture at most.
-const FINEST: usize = 512;
+/// Texels along each side of a picture.
+const SIDE: usize = 512;
+/// Of a texel that nobody has asked for.
+const UNKNOWN: u32 = u32::MAX;
 
 struct Picture {
-    /// Corner and size of a texel.
-    lo: (f32, f32),
+    /// First column and row, counted from the origin of the world, and size of
+    /// a texel.
+    first: (f32, f32),
     cell: f32,
     /// Height towards the sun of the topmost thing.
-    roof: Vec<f32>,
+    roof: Vec<AtomicU32>,
 }
 
 pub struct Shafts {
@@ -36,54 +40,69 @@ pub struct Shafts {
     pub dir: V3,
     /// Light of the sun on what faces it.
     pub lux: V3,
-    side: usize,
+    /// Heights towards the sun: of the lens, and above everything.
+    lens: f32,
+    top: f32,
     pictures: Vec<Picture>,
+    lot: u32,
 }
 
 impl Shafts {
-    /// For a frame made from `paths` paths; `seed` decides which part of the
-    /// sun each texel looks from.
-    pub fn new((dir, lux): (V3, V3), camera: &Camera, world: &World, paths: usize, seed: u32) -> Shafts {
+    /// `lot` decides which part of the sun each texel looks from. A texel
+    /// belongs to its place in the world, wherever the lens is: then what is
+    /// wrong with a shaft stays wrong in the same way from picture to picture,
+    /// instead of flickering.
+    pub fn new((dir, lux): (V3, V3), camera: &Camera, world: &World, lot: u32) -> Shafts {
         let (a, b) = dir.basis();
-        let side = ((paths as f32 / 6.0).sqrt() as usize).clamp(48, FINEST);
-        let bounds = world.bounds();
         let eye = &camera.xf[0];
         let picture = |k: i32| {
             let half = NEAREST * WIDER.powi(k);
+            let cell = 2.0 * half / SIDE as f32;
             // What is behind the lens does not show.
             let c = eye.o - eye.z.norm() * (0.8 * half);
-            let lo = (c.dot(a) - half, c.dot(b) - half);
-            let cell = 2.0 * half / side as f32;
-            let row = |y: usize| {
-                let mut r = Rng::new(combine(seed ^ (k as u32) << 16, y as u32));
-                let mut texel = |x: usize| {
-                    let p = a * (lo.0 + (x as f32 + r.f()) * cell) + b * (lo.1 + (y as f32 + r.f()) * cell) + dir * c.dot(dir);
-                    // The sun is a disc: its rays cross where the lens looks.
-                    let (turn, off) = (r.f() * TAU, r.f().sqrt() * SUN_ANGLE.tan());
-                    let d = (dir + (a * turn.cos() + b * turn.sin()) * off).norm();
-                    let top = bounds.corners().iter().map(|q| (*q - p).dot(dir)).fold(0.0, f32::max) + 1.0;
-                    (p + d * top).dot(dir) - first_blocker(world, p + d * top, -d, |_| true) * d.dot(dir)
-                };
-                (0..side).map(&mut texel).collect::<Vec<_>>()
-            };
-            Picture { lo, cell, roof: par::map(side, row).concat() }
+            let first = |axis: V3| (c.dot(axis) / cell).floor() - (SIDE / 2) as f32;
+            Picture { first: (first(a), first(b)), cell, roof: (0..SIDE * SIDE).map(|_| AtomicU32::new(UNKNOWN)).collect() }
         };
-        Shafts { a, b, dir, lux, side, pictures: (0..PICTURES).map(picture).collect() }
+        let top = world.bounds().corners().iter().map(|q| q.dot(dir)).fold(f32::MIN, f32::max) + 1.0;
+        Shafts { a, b, dir, lux, lens: eye.o.dot(dir), top, pictures: (0..PICTURES).map(picture).collect(), lot }
+    }
+
+    /// Height of the topmost thing in texel `at` of picture `k`. Most texels
+    /// are never asked for, so each is looked at when it is.
+    fn roof(&self, world: &World, k: usize, at: usize) -> f32 {
+        let q = &self.pictures[k];
+        let known = q.roof[at].load(Ordering::Relaxed);
+        if known != UNKNOWN {
+            return f32::from_bits(known);
+        }
+        let (x, y) = (q.first.0 + (at % SIDE) as f32, q.first.1 + (at / SIDE) as f32);
+        let mut r = Rng::new(combine(combine(x as i32 as u32, y as i32 as u32), combine(k as u32, self.lot)));
+        let p = self.a * ((x + r.f()) * q.cell) + self.b * ((y + r.f()) * q.cell) + self.dir * self.lens;
+        // The sun is a disc: its rays cross where the lens looks.
+        let (turn, off) = (r.f() * TAU, r.f().sqrt() * SUN_ANGLE.tan());
+        let d = (self.dir + (self.a * turn.cos() + self.b * turn.sin()) * off).norm();
+        let up = p + d * (self.top - self.lens).max(0.0);
+        let roof = up.dot(self.dir) - first_blocker(world, up, -d, |_| true) * d.dot(self.dir);
+        // Whoever else is at it right now finds the same.
+        q.roof[at].store(roof.to_bits(), Ordering::Relaxed);
+        roof
     }
 
     /// Of which places `p` in the air is it known whether the sun shines there,
     /// and where does it? Random numbers let texels run into one another.
-    pub fn lit(&self, p: V3x8, (u, v): (Fx8, Fx8)) -> (Mx8, Mx8) {
+    pub fn lit(&self, world: &World, p: V3x8, (u, v): (Fx8, Fx8)) -> (Mx8, Mx8) {
         let along = |a: V3| p.dot(V3x8::splat(a));
         let (x, y, high) = (along(self.a), along(self.b), along(self.dir));
         let (mut known, mut lit) = (Mx8::splat(false), Mx8::splat(false));
-        for q in &self.pictures {
-            let (i, j) = ((x - q.lo.0) / q.cell + u - 0.5, (y - q.lo.1) / q.cell + v - 0.5);
-            let inside = |k: Fx8| k.ge(Fx8::zero()) & k.lt(Fx8::splat(self.side as f32));
+        for (k, q) in self.pictures.iter().enumerate() {
+            let (i, j) = (x / q.cell - q.first.0 + u - 0.5, y / q.cell - q.first.1 + v - 0.5);
+            let inside = |k: Fx8| k.ge(Fx8::zero()) & k.lt(Fx8::splat(SIDE as f32));
             let here = inside(i) & inside(j) & !known;
             if here.any() {
-                let roof = Fx8::load_at(&q.roof, &cells(i, j, self.side, self.side));
-                (known, lit) = (known | here, lit | (here & high.gt(roof)));
+                let at = cells(i, j, SIDE, SIDE);
+                let mut roof = [0.0; LANES];
+                here.each().for_each(|l| roof[l] = self.roof(world, k, at[l] as usize));
+                (known, lit) = (known | here, lit | (here & high.gt(Fx8::from_array(roof))));
             }
             if known.all() {
                 break;
@@ -107,17 +126,22 @@ mod tests {
         let world = World::new((0..60).map(|i| at(v3((i % 8) as f32 * 130.0 - 500.0, 300.0, (i / 8) as f32 * 140.0 - 800.0))).collect());
         let camera = Camera { xf: [Xf::translate(v3(0.0, 100.0, 300.0)); 2], ..Camera::default() };
         let dir = v3(0.5, 0.7, -0.3).norm();
-        let m = Shafts::new((dir, V3::ONE), &camera, &world, 4_000_000, 1);
+        let m = Shafts::new((dir, V3::ONE), &camera, &world, 0);
+        let moved = Camera { xf: [Xf::translate(v3(1.7, 103.0, 291.0)); 2], ..camera.clone() };
+        let next = Shafts::new((dir, V3::ONE), &moved, &world, 0);
         let mut r = Rng::new(3);
-        let (mut agree, mut dark) = (0, 0);
+        let (mut agree, mut dark, mut stays) = (0, 0, 0);
         for _ in 0..4000 {
             let p = v3(r.range(-400.0, 400.0), r.range(0.0, 250.0), r.range(-600.0, 200.0));
             let clear = !world.blocked(Ray { o: p, d: dir, tmin: 1e-3, tmax: f32::INFINITY }, 0.5);
-            let (known, lit) = m.lit(V3x8::splat(p), (Fx8::splat(r.f()), Fx8::splat(r.f())));
+            let u = (Fx8::splat(r.f()), Fx8::splat(r.f()));
+            let (known, lit) = m.lit(&world, V3x8::splat(p), u);
+            stays += (next.lit(&world, V3x8::splat(p), u).1.bits() == lit.bits()) as u32;
             agree += (known.all() && lit.all() == clear && lit.any() == clear) as u32;
             dark += !clear as u32;
         }
         assert!(agree > 3800 && dark > 400, "{agree} agree, {dark} dark");
-        assert!(!m.lit(V3x8::splat(v3(9e5, 0.0, 9e5)), (Fx8::zero(), Fx8::zero())).0.any());
+        assert!(stays > 3990, "{stays} are the same after a step");
+        assert!(!m.lit(&world, V3x8::splat(v3(9e5, 0.0, 9e5)), (Fx8::zero(), Fx8::zero())).0.any());
     }
 }

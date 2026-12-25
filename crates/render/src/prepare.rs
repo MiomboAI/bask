@@ -92,8 +92,8 @@ impl<'a> Prepared<'a> {
         let view = View::new(scene, &bokeh, set);
         let seen: Vec<V3> = view.surfaces(&matter, SEEN).iter().map(|s| s.0).collect();
         let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, &seen, &matter.world, &around));
-        let paths = set.w * set.h * set.spp as usize;
-        let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|sun| Shafts::new(sun, &scene.camera, &matter.world, paths, set.seed));
+        let lot = if set.exact { set.seed } else { 0 };
+        let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|sun| Shafts::new(sun, &scene.camera, &matter.world, lot));
         let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
         let gaps = if outside.env.is_some() { gaps(&matter, &view) } else { vec![] };
         let lamps = [&scene.lights[..], &clouds.lamps].concat();

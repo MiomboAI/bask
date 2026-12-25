@@ -70,7 +70,7 @@ impl Tracer<'_> {
         let mut u = || Fx8::from_array(from_fn(|_| rng.f()));
         let (t, weight) = way.points((Fx8::from_array(from_fn(|k| k as f32)) + u()) * ((1.0 - 1e-6) / LANES as f32));
         let at = way.at(t);
-        let (known, lit) = shafts.lit(at, (u(), u()));
+        let (known, lit) = shafts.lit(&self.r.matter.world, at, (u(), u()));
         let counts = (lit | !known).select(weight.luma(), Fx8::zero()).to_array();
         let all: f32 = counts.iter().sum();
         let mut left = rng.f() * all;
@@ -93,7 +93,7 @@ impl Tracer<'_> {
         let look = lit.sample(u(0), (u(1), u(2)));
         let wide = !look.at_lamp();
         let (known, shone) = match &self.r.shafts {
-            Some(s) if look.sun.any() => s.lit(places, [0; 2].map(|_| Fx8::from_array(from_fn(|_| rng.f()))).into()),
+            Some(s) if look.sun.any() => s.lit(&self.r.matter.world, places, [0; 2].map(|_| Fx8::from_array(from_fn(|_| rng.f()))).into()),
             _ => (Mx8::splat(false), Mx8::splat(false)),
         };
         let (light, d, dist, pdf) = (lit.exact(&look).to_lanes(), look.d.to_lanes(), look.dist.to_array(), look.pdf.to_array());
