@@ -35,7 +35,7 @@ struct Packet<'l> {
     outward: V3x8,
     /// Lanes whose light went through the body.
     sub: Mx8,
-    /// Lanes that have not met a rough surface before.
+    /// Lanes at the first surface of their path that shows itself.
     first: [bool; LANES],
 }
 
@@ -107,6 +107,8 @@ impl Tracer<'_> {
         let wo = -V3x8::from_lanes(|l| p.d[idx[l] as usize]);
         let n = V3x8::from_lanes(|l| lane(l).n);
         let eta = Fx8::from_array(from_fn(|l| lane(l).eta));
+        let bsdf = Bsdf::new(&surf, n, V3x8::from_lanes(|l| lane(l).t), wo, eta);
+        let shown = (active & !bsdf.is_see_through()).bits();
         let mut k = Packet {
             m,
             lanes,
@@ -116,18 +118,18 @@ impl Tracer<'_> {
             q,
             base,
             beta,
-            bsdf: Bsdf::new(&surf, n, V3x8::from_lanes(|l| lane(l).t), wo, eta),
+            bsdf,
             at: V3x8::from_lanes(|l| lane(l).pw),
             outward: V3x8::from_lanes(|l| lane(l).ng),
             sub: Mx8::splat(false),
-            first: from_fn(|l| l < lanes.len() && p.part[idx[l] as usize] == Part::Air),
+            first: from_fn(|l| shown >> l & 1 == 1 && p.part[idx[l] as usize] == Part::Air),
         };
         // First rough surface: record what the denoiser should respect.
         if k.first.contains(&true) {
             let (body, gloss) = k.bsdf.albedo();
             let (body, gloss) = ((k.beta * body).to_lanes(), (k.beta * gloss).to_lanes());
             let shown = k.bsdf.normal().to_lanes();
-            for l in k.each(k.active & !k.bsdf.is_pure_mirror()).filter(|&l| k.first[l]) {
+            for l in k.each(k.active).filter(|&l| k.first[l]) {
                 let i = idx[l] as usize;
                 (p.body[i], p.gloss[i], p.normal[i]) = (body[l], gloss[l], shown[l]);
             }
@@ -230,7 +232,6 @@ impl Tracer<'_> {
         nb = nb / keep.max(Fx8::splat(1e-6));
         let (nb, wi, pdf, width) = (nb.to_lanes(), s.wi.to_lanes(), s.pdf.to_array(), s.width.to_array());
         let (pos, nn) = (k.at.to_lanes(), k.outward.to_lanes());
-        let pure = k.bsdf.is_pure_mirror();
         for l in k.each(alive) {
             let i = k.idx[l] as usize;
             let bit = |m: Mx8| m.bits() >> l & 1 == 1;
@@ -252,7 +253,7 @@ impl Tracer<'_> {
             if !bit(s.mirror) {
                 p.spread[i] = p.spread[i].max(if bit(s.diffuse) { 0.15 } else { 0.03 });
             }
-            if k.first[l] && !bit(pure) {
+            if k.first[l] {
                 p.part[i] = if bit(s.diffuse) { Part::Body } else { Part::Gloss };
             }
             next.push(k.idx[l]);

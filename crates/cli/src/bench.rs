@@ -2,18 +2,22 @@
 //! scenes that bring their own materials, so work on the library does not
 //! move them.
 //!
-//! Every scene is rendered as a pair of consecutive frames, so flicker is
-//! measured as well as error.
+//! Two consecutive frames of every scene are judged, so that flicker is
+//! measured as well as error. They are filtered together with the frames
+//! around them as in a film, or by themselves (`--alone`), which saves
+//! tracing the others.
 
 use crate::args::Args;
 use crate::clock::Clock;
 use crate::film::{expose, report};
+use crate::window::Window;
 use em_base::{hash, V3};
 use em_lang::{Cache, Film};
-use em_post::{denoise, develop, metric, to_bytes, Exposure};
-use em_render::{render as trace, Frame, Settings, ShotCache};
+use em_post::{denoise, develop, metric, still, to_bytes, Exposure, Plate};
+use em_render::{render as trace, Settings, ShotCache};
 use em_scene::{Camera, Look, Scene};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 const W: usize = 384;
 const H: usize = 216;
@@ -43,51 +47,82 @@ pub fn bench(args: &Args) -> Result<(), String> {
         let film = Film::compile(&src).map_err(|e| report(&name, e))?;
         let mut stage = film.stage(0, Cache::default()).map_err(|e| report(&name, e))?;
         let n = film.frames(0);
-        let mut shot_cache = ShotCache::new(Some(denoise));
+        let mut shot_cache = ShotCache::new(Some(still));
         let e = expose(&mut stage, n, W as f32 / H as f32, &mut shot_cache).map_err(|e| report(&name, e))?;
         let mut clock = Clock::default();
-        let (mut raw, mut out, mut truth, mut cams, mut looks) = (vec![], vec![], vec![], vec![], vec![]);
+        let mut window = if args.on("alone") { Window::alone(n) } else { Window::new(n) };
+        let (mut raw, mut scenes, mut judged) = (HashMap::new(), HashMap::new(), vec![]);
         for k in 0..2 {
-            let scene = stage.scene(n / 2 + k).map_err(|e| report(&name, e))?;
-            let path = dir.join("refs").join(format!("{name}{k}-{:08x}.f32", fingerprint(&scene) as u32));
+            let around = window.around(n / 2 + k, |f| {
+                // The two frames that are judged have the seeds 1 and 2.
+                let seed = ((f + n - n / 2) % n) as u32 + 1;
+                let scene = stage.scene(f)?;
+                let set = Settings { w: W, h: H, spp, seed, ..Settings::default() };
+                let frame = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
+                raw.insert(f, frame.beauty());
+                scenes.insert(f, scene);
+                Ok(clock.time("prepare", || Plate::new(&frame)))
+            });
+            let (plates, mid) = around.map_err(|e| report(&name, e))?;
+            let px = clock.time("denoise", || denoise(plates, mid));
+            let scene = &scenes[&(n / 2 + k)];
+            let path = dir.join("refs").join(format!("{name}{k}-{:08x}.f32", fingerprint(scene) as u32));
             if args.on("refs") || !path.exists() {
                 eprintln!("{name}: new picture, rendering its reference (minutes)");
-                let mut sum = vec![V3::ZERO; W * H];
                 let passes = args.num("passes").unwrap_or(PASSES as f32) as u32;
-                for p in 0..passes {
-                    let set = Settings { w: W, h: H, spp: 32, seed: 1000 + p, exact: true, ..Settings::default() };
-                    let b = trace(&scene, &mut shot_cache, &set).beauty();
-                    sum.iter_mut().zip(b).for_each(|(s, b)| *s += b / passes as f32);
-                }
-                std::fs::create_dir_all(dir.join("refs")).map_err(|e| e.to_string())?;
-                let bytes: Vec<u8> = sum.iter().flat_map(|p| p.to_array()).flat_map(f32::to_le_bytes).collect();
-                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+                converge(scene, &mut shot_cache, passes, &path).map_err(|e| e.to_string())?;
             }
-            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-            let v: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-            truth.push(v.chunks_exact(3).map(|c| V3::new(c[0], c[1], c[2])).collect::<Vec<_>>());
-            let set = Settings { w: W, h: H, spp, seed: k as u32 + 1, ..Settings::default() };
-            let frame: Frame = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
-            out.push(clock.time("post", || denoise(&frame)));
-            raw.push(frame.beauty());
-            looks.push(Look { grain: 0.0, ..scene.look });
-            cams.push(frame.camera);
+            let truth = read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let look = Look { grain: 0.0, ..scene.look.clone() };
+            let show = |px: &[V3]| picture(px, &e, &plates[mid].camera, &look);
+            judged.push(Judged {
+                raw: metric::rel_mse(&raw[&(n / 2 + k)], &truth),
+                out: metric::rel_mse(&px, &truth),
+                picture: show(&px),
+                truth: show(&truth),
+            });
         }
-        let show = |p: &[Vec<V3>], k: usize| picture(&p[k], &e, &cams[k], &looks[k]);
-        let (a, r) = ([show(&out, 0), show(&out, 1)], [show(&truth, 0), show(&truth, 1)]);
+        let [a, b] = &judged[..] else { unreachable!() };
         let row = [
-            clock.cpu("trace") / 2.0,
-            clock.cpu("post") / 2.0,
-            (metric::rel_mse(&raw[0], &truth[0]) + metric::rel_mse(&raw[1], &truth[1])) / 2.0,
-            (metric::rel_mse(&out[0], &truth[0]) + metric::rel_mse(&out[1], &truth[1])) / 2.0,
-            metric::psnr(&a[1], &r[1]),
-            metric::flicker([&a[0], &a[1]], [&r[0], &r[1]]),
+            clock.cpu("trace") / raw.len() as f32,
+            clock.cpu("prepare") / raw.len() as f32 + clock.cpu("denoise") / 2.0,
+            (a.raw + b.raw) / 2.0,
+            (a.out + b.out) / 2.0,
+            metric::psnr(&b.picture, &b.truth),
+            metric::flicker([&a.picture, &b.picture], [&a.truth, &b.truth]),
         ];
         line(&name, &row);
         sums.iter_mut().zip(row).for_each(|(s, r)| *s += r / files.len() as f32);
     }
     line("mean", &sums);
     Ok(())
+}
+
+/// A frame next to its reference: errors before and after filtering, and
+/// both as they look on screen.
+struct Judged {
+    raw: f32,
+    out: f32,
+    picture: Vec<u8>,
+    truth: Vec<u8>,
+}
+
+/// Render a reference to a file.
+fn converge(scene: &Scene, cache: &mut ShotCache, passes: u32, path: &Path) -> std::io::Result<()> {
+    let mut sum = vec![V3::ZERO; W * H];
+    for p in 0..passes {
+        let set = Settings { w: W, h: H, spp: 32, seed: 1000 + p, exact: true, ..Settings::default() };
+        let b = trace(scene, cache, &set).beauty();
+        sum.iter_mut().zip(b).for_each(|(s, b)| *s += b / passes as f32);
+    }
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let bytes: Vec<u8> = sum.iter().flat_map(|p| p.to_array()).flat_map(f32::to_le_bytes).collect();
+    std::fs::write(path, bytes)
+}
+
+fn read(path: &Path) -> std::io::Result<Vec<V3>> {
+    let v: Vec<f32> = std::fs::read(path)?.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    Ok(v.chunks_exact(3).map(|c| V3::new(c[0], c[1], c[2])).collect())
 }
 
 /// Hash of everything that decides what the picture shows.

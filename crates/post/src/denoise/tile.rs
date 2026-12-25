@@ -1,0 +1,135 @@
+//! Tiles for filters that compare a whole tile with a shifted or moved one
+//! before going on to the next: the difference of two patches is then a sum
+//! over differences of pixels that are computed only once.
+
+use super::plane::Plane;
+use super::signal::Signal;
+use em_base::{par, Fx8};
+
+const W: usize = 64;
+const H: usize = 32;
+/// Differences are kept with a rim, for patches of 3x3 pixels: a vector at
+/// the sides, a row above and below.
+const RIM_W: usize = W + 16;
+const RIM_H: usize = H + 2;
+
+/// A part of the picture, measured in vectors of eight pixels.
+pub struct Tile {
+    x: usize,
+    y: usize,
+    vecs: usize,
+    rows: usize,
+}
+
+impl Tile {
+    /// Eight pixels at a time: where they are in the picture and in a sum.
+    pub fn cells(&self) -> impl Iterator<Item = (isize, isize, usize)> + '_ {
+        (0..self.rows).flat_map(move |j| (0..self.vecs).map(move |v| ((self.x + 8 * v) as isize, (self.y + j) as isize, j * W + 8 * v)))
+    }
+
+    /// The same for the tile with its rim, and the place in a `Rimmed`.
+    pub fn rimmed(&self) -> impl Iterator<Item = (isize, isize, usize)> + '_ {
+        let (x, y) = (self.x as isize - 8, self.y as isize - 1);
+        (0..self.rows + 2).flat_map(move |j| (0..self.vecs + 2).map(move |v| (x + 8 * v as isize, y + j as isize, j * RIM_W + 8 * v)))
+    }
+}
+
+/// One value per pixel of a tile and its rim.
+pub struct Rimmed(Vec<f32>);
+
+impl Rimmed {
+    pub fn new() -> Rimmed {
+        Rimmed(vec![0.0; RIM_W * RIM_H])
+    }
+    #[inline(always)]
+    pub fn put(&mut self, at: usize, v: Fx8) {
+        v.store(&mut self.0[at..at + 8]);
+    }
+    #[inline(always)]
+    pub fn get(&self, at: usize) -> Fx8 {
+        Fx8::load(&self.0[at..at + 8])
+    }
+    /// The value at place `at` of a sum.
+    #[inline(always)]
+    pub fn inner(&self, at: usize) -> Fx8 {
+        self.get((at / W + 1) * RIM_W + 8 + at % W)
+    }
+    /// Mean over the 3x3 patch around place `at` of a sum.
+    #[inline(always)]
+    pub fn patch(&self, at: usize) -> Fx8 {
+        let corner = at / W * RIM_W + 7 + at % W;
+        let mut sum = Fx8::zero();
+        for row in 0..3 {
+            for col in 0..3 {
+                sum += self.get(corner + row * RIM_W + col);
+            }
+        }
+        sum * (1.0 / 9.0)
+    }
+}
+
+/// Weighted sums of a signal over a tile.
+pub struct Sum {
+    /// The channels, then the variance.
+    v: Vec<Vec<f32>>,
+    weight: Vec<f32>,
+}
+
+impl Sum {
+    /// For a signal of `n` channels.
+    pub fn new(n: usize) -> Sum {
+        Sum { v: vec![vec![0.0; W * H]; n + 1], weight: vec![0.0; W * H] }
+    }
+
+    #[inline(always)]
+    pub fn add(&mut self, at: usize, k: Fx8, c: impl Iterator<Item = Fx8>, var: Fx8) {
+        let (last, channels) = self.v.split_last_mut().unwrap();
+        for (a, c) in channels.iter_mut().zip(c) {
+            let a = &mut a[at..at + 8];
+            c.mul_add(k, Fx8::load(a)).store(a);
+        }
+        let a = &mut last[at..at + 8];
+        var.mul_add(k * k, Fx8::load(a)).store(a);
+        let a = &mut self.weight[at..at + 8];
+        (Fx8::load(a) + k).store(a);
+    }
+
+    /// Weighted means, and the variance that is left in them.
+    pub fn mean(mut self) -> Mean {
+        let n = self.v.len() - 1;
+        for (i, a) in self.v.iter_mut().enumerate() {
+            for (v, w) in a.iter_mut().zip(&self.weight) {
+                *v /= if i == n { w * w } else { *w };
+            }
+        }
+        Mean(self.v)
+    }
+}
+
+/// A filtered signal over one tile.
+pub struct Mean(Vec<Vec<f32>>);
+
+/// Compute signals tile by tile; `f` returns the same number of them, of the
+/// same shapes, for every tile.
+pub fn assemble(w: usize, h: usize, f: impl Fn(Tile) -> Vec<Mean> + Sync) -> Vec<Signal> {
+    let tx = w.div_ceil(W);
+    let tiles = par::map(tx * h.div_ceil(H), |t| {
+        let (x, y) = (t % tx * W, t / tx * H);
+        f(Tile { x, y, vecs: W.min(w - x).div_ceil(8), rows: H.min(h - y) })
+    });
+    let plane = |k: usize, c: usize| {
+        let mut p = Plane::new(w, h);
+        p.fill_rows(|y, row| {
+            for (i, part) in row.chunks_mut(W).enumerate() {
+                part.copy_from_slice(&tiles[y / H * tx + i][k].0[c][y % H * W..][..part.len()]);
+            }
+        });
+        p.pad();
+        p
+    };
+    let signal = |k: usize| {
+        let n = tiles[0][k].0.len() - 1;
+        Signal { c: (0..n).map(|c| plane(k, c)).collect(), var: plane(k, n) }
+    };
+    (0..tiles[0].len()).map(signal).collect()
+}

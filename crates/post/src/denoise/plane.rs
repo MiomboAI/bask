@@ -51,17 +51,6 @@ impl Plane {
         }
     }
 
-    /// Set the whole margin to `v`.
-    pub fn fence(&mut self, v: f32) {
-        let (w, h, s) = (self.w, self.h, self.stride);
-        self.data[..MARGIN * s].fill(v);
-        self.data[(MARGIN + h) * s..].fill(v);
-        for y in MARGIN..MARGIN + h {
-            self.data[y * s..][..MARGIN].fill(v);
-            self.data[y * s + MARGIN + w..(y + 1) * s].fill(v);
-        }
-    }
-
     /// Mean over the `2 r + 1` square around every pixel.
     pub fn blur(&self, r: isize) -> Plane {
         let mut out = Plane::new(self.w, self.h);
@@ -96,11 +85,19 @@ impl Plane {
     pub fn load(&self, x: isize, y: isize) -> Fx8 {
         Fx8::load(&self.data[self.index(x, y)..][..8])
     }
-}
 
-/// The three channels of a colour computed per pixel.
-pub fn colour(w: usize, h: usize, f: impl Fn(usize) -> V3 + Sync) -> Vec<Plane> {
-    (0..3).map(|c| Plane::from_fn(w, h, |i| f(i)[c])).collect()
+    /// Where pixel `i`, counted without the margin, is stored.
+    #[inline(always)]
+    pub fn place(&self, i: u32) -> u32 {
+        let (w, s, m) = (self.w as u32, self.stride as u32, MARGIN as u32);
+        (i / w + m) * s + i % w + m
+    }
+
+    /// Eight pixels by their places.
+    #[inline(always)]
+    pub fn fetch(&self, places: &[u32; 8]) -> Fx8 {
+        Fx8::load_at(&self.data, places)
+    }
 }
 
 /// Pixel `i` of three channels.

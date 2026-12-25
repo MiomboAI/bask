@@ -6,6 +6,6 @@ pub mod develop;
 pub mod expose;
 pub mod metric;
 
-pub use denoise::denoise;
+pub use denoise::{denoise, still, Plate};
 pub use develop::{develop, fade, to_bytes, to_words};
 pub use expose::{meter, Exposure};

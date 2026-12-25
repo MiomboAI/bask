@@ -1,47 +1,43 @@
-//! Noise filtering.
+//! Noise filtering, from a window of traced frames to one clean picture.
 //!
-//! Each part of the light is divided by the reflectance that patterns it, so
-//! that texture never enters the filter, averaged over look-alike pixels
-//! (`nlm`), and multiplied back.
+//! Every frame is made ready once (`plate`): fireflies are brought down
+//! (`outlier`) and light is divided by the reflectance that patterns it, so
+//! that texture never enters the filter. The frames of a window are averaged
+//! along the `motion` as far as they agree (`merge`), the guides are cleaned
+//! by comparison with themselves (`nlm`), and the noise that is left in the
+//! light is taken out by local regression on the guides (`fit`).
 
-mod guides;
+mod fit;
+mod merge;
+mod motion;
 mod nlm;
+mod outlier;
 mod plane;
+mod plate;
+mod signal;
+mod tile;
 
 use em_base::V3;
-use em_render::{Frame, Part, PARTS};
-use guides::Guides;
-use nlm::{Look, Window};
-use plane::Plane;
+use em_render::{Frame, Part};
+use plate::{under, Guide};
 
-/// How alike noisy light must be to be averaged, in standard deviations, by
-/// `Part`. Reflections hold detail that no guide announces.
-const TOLERANCE: [f32; PARTS] = [0.6, 0.6, 0.35];
-/// Reflectances below this divide nothing: there is no pattern to protect.
-const DARK: f32 = 0.02;
+pub use plate::Plate;
 
-/// Filtered radiance of a frame.
-pub fn denoise(f: &Frame) -> Vec<V3> {
-    let (w, h) = (f.w, f.h);
-    let guides = Guides::new(f);
-    let mut sum = f.lamps.clone();
-    for part in [Part::Air, Part::Body, Part::Gloss] {
-        let light = &f.light[part as usize];
-        let under = |i: usize| match part {
-            Part::Air => V3::ONE,
-            Part::Body => f.guides.body[i].max(V3::splat(DARK)),
-            Part::Gloss => f.guides.gloss[i].max(V3::splat(DARK)),
-        };
-        let c = plane::colour(w, h, |i| light.mean(i) / under(i));
-        let var = Plane::from_fn(w, h, |i| {
-            let v = light.var[i] / (under(i) * under(i));
-            v.x + v.y + v.z
-        });
-        let look = Look { c: &c, var: &var.blur(1), k: TOLERANCE[part as usize] };
-        let clean = nlm::filter(&c, &var, &look, &guides.checks(), Window { radius: 5, patch: 1 }).0;
-        for (i, s) in sum.iter_mut().enumerate() {
-            *s += plane::pixel(&clean, i) * under(i);
-        }
-    }
-    sum
+/// Frames before and after that help to clean one.
+pub const REACH: usize = 2;
+
+/// Clean radiance of a frame by itself.
+pub fn still(f: &Frame) -> Vec<V3> {
+    denoise(&[Plate::new(f)], 0)
+}
+
+/// Clean radiance of frame `mid` of a window of consecutive frames.
+pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
+    let seen = merge::merge(window, mid);
+    let guides = seen.guides.each_ref().map(|g| nlm::filter(g, 0.6, 2));
+    let light = fit::fit(&seen.light, &guides);
+    let (body, gloss) = (&guides[Guide::Body as usize], &guides[Guide::Gloss as usize]);
+    let shine = |part: Part, i: usize| plane::pixel(&light[part as usize], i) * under(part, body.pixel(i), gloss.pixel(i));
+    // Lamps come free of noise.
+    window[mid].lamps.iter().enumerate().map(|(i, lamp)| Part::ALL.into_iter().fold(*lamp, |s, part| s + shine(part, i))).collect()
 }

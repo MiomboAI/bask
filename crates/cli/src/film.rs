@@ -4,10 +4,12 @@ use crate::args::Args;
 use crate::clock::Clock;
 use crate::encode::{Encoder, Format};
 use crate::sound;
+use crate::window::Window;
 use em_lang::{Cache, Error, Film, Stage};
-use em_post::{denoise, develop, fade, meter, Exposure};
+use em_post::{denoise, develop, fade, meter, still, Exposure, Plate};
 use em_render::{render as trace, Settings, ShotCache};
 use em_sound::Track;
+use std::collections::HashMap;
 use std::time::Instant;
 
 pub fn report(file: &str, errors: Vec<Error>) -> String {
@@ -42,16 +44,23 @@ pub fn render(args: &Args) -> Result<(), String> {
     for s in shots {
         let frames = film.frames(s);
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;
-        let mut shot_cache = ShotCache::new(Some(denoise));
+        let mut shot_cache = ShotCache::new(Some(still));
         let exposure = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| report(&args.file, e))?;
+        let (mut window, mut looks) = (Window::new(frames), HashMap::new());
         let (a, b) = args.range("frames").unwrap_or((0, frames));
         for f in a..b.min(frames) {
-            let scene = clock.time("scene", || stage.scene(f)).map_err(|e| report(&args.file, e))?;
-            let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
-            let raw = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
-            let px = clock.time("denoise", || denoise(&raw));
+            let around = window.around(f, |f| {
+                let scene = clock.time("scene", || stage.scene(f))?;
+                let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
+                let raw = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
+                looks.insert(f, scene.look);
+                Ok(clock.time("denoise", || Plate::new(&raw)))
+            });
+            let (plates, mid) = around.map_err(|e| report(&args.file, e))?;
+            let look = looks.remove(&f).unwrap();
+            let px = clock.time("denoise", || denoise(plates, mid));
             let px = clock.time("develop", || {
-                let mut px = develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32);
+                let mut px = develop(&px, w, h, &exposure, &plates[mid].camera, &look, f as u32);
                 fade(&mut px, film.fade(s, f));
                 px
             });

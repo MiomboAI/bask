@@ -9,8 +9,7 @@ pub struct Record {
     /// Sums where the finished frame holds means, second moments where it
     /// holds variances.
     sum: Frame,
-    /// Samples in each half of a pixel and what they count for together.
-    count: [Vec<u32>; 2],
+    /// What the samples in each half of a pixel count for together.
     weight: [Vec<f32>; 2],
     work: Vec<f32>,
 }
@@ -29,7 +28,7 @@ pub struct Probe {
 impl Record {
     pub fn new(w: usize, h: usize) -> Record {
         let n = w * h;
-        Record { sum: Frame::new(w, h), count: [vec![0; n], vec![0; n]], weight: [vec![0.0; n], vec![0.0; n]], work: vec![0.0; n] }
+        Record { sum: Frame::new(w, h), weight: [vec![0.0; n], vec![0.0; n]], work: vec![0.0; n] }
     }
 
     /// Add a batch of finished paths.
@@ -37,7 +36,7 @@ impl Record {
         let f = &mut self.sum;
         for i in 0..p.o.len() {
             let (px, half) = (p.pixel[i] as usize, p.late[i] as usize);
-            self.count[half][px] += 1;
+            f.count[half][px] += 1;
             self.weight[half][px] += p.weight[i];
             self.work[px] += p.work[i];
             for k in 0..PARTS {
@@ -73,7 +72,7 @@ impl Record {
     /// before belong to the first half.
     pub fn extend(&mut self, more: &Record) {
         let (f, m) = (&mut self.sum, &more.sum);
-        for px in (0..more.count[0].len()).filter(|&px| more.count[1][px] > 0) {
+        for px in (0..m.count[0].len()).filter(|&px| m.count[1][px] > 0) {
             for (l, m) in f.light.iter_mut().zip(&m.light) {
                 let sum = l.half[1][px] + m.half[0][px];
                 l.half[0][px] += sum;
@@ -86,8 +85,8 @@ impl Record {
                 l.peak[1][px] = m.peak[1][px];
                 l.var[px] += m.var[px];
             }
-            self.count[0][px] += self.count[1][px] + more.count[0][px];
-            self.count[1][px] = more.count[1][px];
+            f.count[0][px] += f.count[1][px] + m.count[0][px];
+            f.count[1][px] = m.count[1][px];
             self.weight[0][px] += self.weight[1][px] + more.weight[0][px];
             self.weight[1][px] = more.weight[1][px];
             let (g, m) = (&mut f.guides, &m.guides);
@@ -102,7 +101,7 @@ impl Record {
     }
 
     pub fn probe(&self, px: usize) -> Probe {
-        let n = (self.count[0][px] + self.count[1][px]) as f32;
+        let n = (self.sum.count[0][px] + self.sum.count[1][px]) as f32;
         let k = n / (self.weight[0][px] + self.weight[1][px]);
         let (mut mean, mut var) = (V3::ZERO, V3::ZERO);
         for l in &self.sum.light {
@@ -115,8 +114,9 @@ impl Record {
 
     pub fn finish(mut self) -> Frame {
         let f = &mut self.sum;
-        for px in 0..self.count[0].len() {
-            let n = (self.count[0][px] + self.count[1][px]) as f32;
+        for px in 0..f.count[0].len() {
+            let count = [f.count[0][px], f.count[1][px]];
+            let n = (count[0] + count[1]) as f32;
             // Unbiased variance of a mean of `n`; one sample says nothing.
             let var = |sq: f32, mean2: f32| (sq / n - mean2).max(0.0) / (n - 1.0).max(1.0);
             // Weights even out the pixel, so that an even field comes out
@@ -126,12 +126,12 @@ impl Record {
             for l in &mut f.light {
                 let (sq, m) = (l.var[px] * (k * k), (l.half[0][px] + l.half[1][px]) * (k / n));
                 l.var[px] = V3::new(var(sq.x, m.x * m.x), var(sq.y, m.y * m.y), var(sq.z, m.z * m.z));
-                for h in (0..2).filter(|&h| self.count[h][px] > 0) {
+                for h in (0..2).filter(|&h| count[h] > 0) {
                     let k = 1.0 / self.weight[h][px];
                     l.half[h][px] *= k;
                     l.peak[h][px] *= k;
                 }
-                if self.count[0][px] == 0 {
+                if count[0] == 0 {
                     (l.half[0][px], l.peak[0][px]) = (l.half[1][px], l.peak[1][px]);
                 }
             }

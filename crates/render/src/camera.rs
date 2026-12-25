@@ -79,23 +79,38 @@ fn all_around(cam: &Camera, u: Fx8, v: Fx8, s: Fx8) -> Rays {
     Rays { o: V3x8::splat(m.o), d, s, weight: Fx8::one() }
 }
 
-/// Project a world point; returns pixel position and depth along the view axis.
-pub fn project(cam: &Camera, w: usize, h: usize, p: V3) -> Option<(f32, f32, f32)> {
-    let m = cam.xf[0].lerp(&cam.xf[1], 0.5).inverse();
-    let q = m.point(p);
-    if q.z > -1e-3 {
-        return None;
+/// Where points of the world land in the picture, at mid-shutter and seen
+/// from the centre of the lens.
+pub struct Projection {
+    view: Xf,
+    /// Half the picture, in pixels; the lens sees one half width at slope 1.
+    half: (f32, f32),
+    slope: f32,
+    distortion: f32,
+}
+
+impl Projection {
+    pub fn new(cam: &Camera, w: usize, h: usize) -> Projection {
+        let view = cam.xf[0].lerp(&cam.xf[1], 0.5).inverse();
+        Projection { view, half: (w as f32 * 0.5, h as f32 * 0.5), slope: cam.half_width(), distortion: cam.distortion }
     }
-    let mut f = v3(q.x, q.y, 0.0) / (-q.z * cam.half_width());
-    if cam.distortion != 0.0 {
-        // Invert the radial polynomial with a few fixed-point steps.
-        let target = f;
-        for _ in 0..4 {
-            f = target / (1.0 + f.len2() * cam.distortion);
+
+    /// Pixel position of a point; none behind the camera.
+    pub fn of(&self, p: V3) -> Option<(f32, f32)> {
+        let q = self.view.point(p);
+        if q.z > -1e-3 {
+            return None;
         }
+        let mut f = v3(q.x, q.y, 0.0) / (-q.z * self.slope);
+        if self.distortion != 0.0 {
+            // Invert the radial polynomial with a few fixed-point steps.
+            let target = f;
+            for _ in 0..4 {
+                f = target / (1.0 + f.len2() * self.distortion);
+            }
+        }
+        Some((self.half.0 + f.x * self.half.0, self.half.1 - f.y * self.half.0))
     }
-    let k = w as f32 * 0.5;
-    Some((k + f.x * k, h as f32 * 0.5 - f.y * k, -q.z))
 }
 
 #[cfg(test)]
@@ -118,7 +133,7 @@ mod tests {
             for i in 0..8 {
                 let (o, d) = (r.o.lane(i), r.d.lane(i));
                 let p = o + d * (cam.focus[0] / -d.dot(cam.xf[0].z));
-                let (px, py, _) = project(&cam, 960, 540, p).unwrap();
+                let (px, py) = Projection::new(&cam, 960, 540).of(p).unwrap();
                 assert!((px - x - 0.5).abs() < 2.0 && (py - y - 0.5).abs() < 2.0, "({x},{y}) -> ({px},{py})");
             }
         }

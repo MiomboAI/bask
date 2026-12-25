@@ -40,6 +40,10 @@ pub enum Part {
 }
 pub const PARTS: usize = 3;
 
+impl Part {
+    pub const ALL: [Part; PARTS] = [Part::Air, Part::Body, Part::Gloss];
+}
+
 /// Light of one kind. Pixels differ in their number of samples, which shows
 /// in the variance.
 #[derive(Clone, Default)]
@@ -92,6 +96,8 @@ impl Guides {
 pub struct Frame {
     pub w: usize,
     pub h: usize,
+    /// Samples in each half of a pixel.
+    pub count: [Vec<u32>; 2],
     /// Indexed by `Part`.
     pub light: [Light; PARTS],
     pub guides: Guides,
@@ -113,6 +119,7 @@ impl Frame {
         Frame {
             w,
             h,
+            count: [vec![0; n], vec![0; n]],
             light: std::array::from_fn(|_| Light::new(n)),
             guides: Guides::new(n),
             item: vec![u32::MAX; n],
@@ -145,6 +152,9 @@ impl Frame {
             }
         }
         let (dw, sw, at) = (self.w, t.w, y * self.w + x);
+        for (d, s) in self.count.iter_mut().zip(&t.count) {
+            copy(d, s, dw, sw, at);
+        }
         for (d, s) in self.light.iter_mut().zip(&t.light) {
             for k in 0..2 {
                 copy(&mut d.half[k], &s.half[k], dw, sw, at);

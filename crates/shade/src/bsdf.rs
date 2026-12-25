@@ -62,6 +62,9 @@ impl Surface {
 
 /// Below this width a lobe is treated as a perfect mirror.
 const MIRROR: f32 = 1e-3;
+/// Below this width what a surface reflects is easier to recognise than the
+/// surface itself.
+const SHARP: f32 = 0.02;
 /// Index of interference films: soap, oil and varnish on dielectrics, oxide
 /// on metals.
 const FILM: f32 = 1.4;
@@ -401,8 +404,17 @@ impl Bsdf {
     /// Lanes that act as a perfect mirror or window: no diffuse body and no
     /// lobe wide enough for light sampling.
     pub fn is_pure_mirror(&self) -> Mx8 {
+        self.narrower_than(MIRROR)
+    }
+    /// Lanes through which the picture shows other things rather than the
+    /// surface: windows and mirrors, polished ones included.
+    pub fn is_see_through(&self) -> Mx8 {
+        self.narrower_than(SHARP)
+    }
+    fn narrower_than(&self, width: f32) -> Mx8 {
+        let width = Fx8::splat(width);
         let bare = self.body().max_comp().max(self.fuzz.max_comp()).lt(Fx8::splat(1e-4));
-        bare & self.mirror_face() & (self.coat.le(Fx8::zero()) | self.mirror_coat())
+        bare & self.ax.max(self.ay).lt(width) & (self.coat.le(Fx8::zero()) | self.ac.lt(width))
     }
     pub fn normal(&self) -> V3x8 {
         self.n

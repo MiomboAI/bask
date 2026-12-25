@@ -4,7 +4,7 @@ use crate::args::Args;
 use crate::check::complaints;
 use crate::film::{expose, report};
 use em_lang::{Cache, Film};
-use em_post::{denoise, develop, to_bytes};
+use em_post::{develop, still, to_bytes};
 use em_render::{render as trace, Settings, ShotCache};
 
 pub fn look(args: &Args) -> Result<(), String> {
@@ -34,7 +34,7 @@ pub fn look(args: &Args) -> Result<(), String> {
         for c in complaints(&stage.survey().map_err(|e| report(&args.file, e))?) {
             eprintln!("! shot {}: {c}", s + 1);
         }
-        let mut shot_cache = ShotCache::new(Some(denoise));
+        let mut shot_cache = ShotCache::new(Some(still));
         let exposure = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| report(&args.file, e))?;
         let moments = times.clone().unwrap_or(vec![film.shots[s].dur * 0.5]);
         for t in moments {
@@ -42,7 +42,7 @@ pub fn look(args: &Args) -> Result<(), String> {
             let scene = stage.scene(f).map_err(|e| report(&args.file, e))?;
             let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
             let raw = trace(&scene, &mut shot_cache, &set);
-            let px = if args.on("raw") { raw.beauty() } else { denoise(&raw) };
+            let px = if args.on("raw") { raw.beauty() } else { still(&raw) };
             let rgb = to_bytes(&develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32), f as u32);
             let (x, y) = (k % cols * w, k / cols * h);
             for (j, row) in rgb.chunks_exact(w * 3).enumerate() {

@@ -18,7 +18,8 @@ pub mod prepare;
 pub mod scenery;
 pub mod sky;
 
-pub use frame::{Frame, Part, Settings, PARTS};
+pub use camera::Projection;
+pub use frame::{Frame, Light, Part, Settings, PARTS};
 pub use prepare::{Filter, Prepared, ShotCache};
 
 use em_base::par;
