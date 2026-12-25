@@ -97,7 +97,8 @@ fn a_foot_ring_stands_on_the_table_not_in_it() {
     let dish = "def dish\n  lathe 0,.25 6,.25 6.4,0 7,0 7.3,.4 12,2 shell .3 smooth\n";
     let b = boxes(&format!("{dish}box 100,5,100\n  dish at 3,2"), 0);
     let low = b.iter().map(|b| b.lo.y).fold(f32::NEG_INFINITY, f32::max);
-    assert!((low - 5.0).abs() < 0.01, "{b:?}");
+    // The curve through the foot swings half a millimetre below y = 0.
+    assert!((low - 5.0).abs() < 0.06, "{b:?}");
 }
 
 #[test]
@@ -106,4 +107,14 @@ fn a_cup_stands_with_its_axis_in_the_middle_of_the_saucer() {
     let b = boxes(&format!("{cup}cyl 8 1\n  cup\n    box 1"), 0);
     let spoon = b.iter().find(|b| b.size().max_comp() < 1.1).unwrap();
     assert!(spoon.center().x.abs() < 0.1, "{b:?}");
+}
+
+/// Roots, puddles and nails are modelled below y = 0.
+#[test]
+fn what_lies_below_an_objects_ground_is_let_into_the_support() {
+    let post = "def post\n  box 2,5,2 at 0,-1,0\nslab = box 20,3,20\n";
+    let low = |how: &str| boxes(&format!("{post}post on slab {how}\nvoid\ncamera on slab"), 0)[1].lo.y;
+    assert!((low("") - 2.0).abs() < 0.01);
+    // A leaning thing has no ground of its own: it lies on its lowest corner.
+    assert!((low("tilt 40") - 3.0).abs() < 0.05);
 }

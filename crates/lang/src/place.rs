@@ -74,6 +74,12 @@ impl Place {
             * Xf::scale(self.scale * k)
     }
 
+    /// Level of the object's own ground. What is modelled below it, such as a
+    /// puddle or a root, is let into the support; a leaning thing has none.
+    fn floor(&self) -> f32 {
+        if self.tilt == V3::ZERO { 0.0 } else { f32::NEG_INFINITY }
+    }
+
     /// Does the statement say anything about where the object goes?
     pub fn is_open(&self) -> bool {
         self.at.is_none() && self.relation.is_none()
@@ -139,7 +145,7 @@ impl Builder<'_> {
         } else {
             self.open_spot(&b, base)
         };
-        let y = rest(obj, base, x, z);
+        let y = rest(obj, base, x, z, place.floor());
         base.taken.borrow_mut().push(Aabb::new(b.lo + v3(x, y, z), b.hi + v3(x, y, z)));
         Ok(v3(x, y, z))
     }
@@ -160,7 +166,7 @@ impl Builder<'_> {
         }
         p += d;
         if let (Some(s), false) = (support, matches!(word, "above" | "under")) {
-            p.y = rest(obj, s, p.x, p.z) + d.y;
+            p.y = rest(obj, s, p.x, p.z, place.floor()) + d.y;
             s.taken.borrow_mut().push(Aabb::new(b.lo + p, b.hi + p));
         }
         p
@@ -210,21 +216,23 @@ impl Builder<'_> {
 
 /// Height at which `obj`, moved to `(x, z)`, just touches `base`: a corner of
 /// one meets the other, or two faces meet somewhere between their corners.
-pub fn rest(obj: &Solid, base: &Solid, x: f32, z: f32) -> f32 {
+/// Its parts below `floor` do not count.
+pub fn rest(obj: &Solid, base: &Solid, x: f32, z: f32, floor: f32) -> f32 {
     const N: usize = 5;
     let b = obj.bounds;
-    let feet = obj.feet().iter().filter_map(|f| Some(base.top_at(f.x + x, f.z + z)? - f.y));
+    let bottom_at = |x: f32, z: f32| obj.bottom_at(x, z).map(|y| y.max(floor));
+    let feet = obj.feet().iter().filter_map(|f| Some(base.top_at(f.x + x, f.z + z)? - f.y.max(floor)));
     let over = |p: &&V3| (b.lo.x..b.hi.x).contains(&(p.x - x)) && (b.lo.z..b.hi.z).contains(&(p.z - z));
-    let peaks = base.peaks().iter().filter(over).filter_map(|p| Some(p.y - obj.bottom_at(p.x - x, p.z - z)?));
+    let peaks = base.peaks().iter().filter(over).filter_map(|p| Some(p.y - bottom_at(p.x - x, p.z - z)?));
     let faces = (0..N * N).filter_map(|k| {
         let f = |k: usize| (k as f32 + 0.5) / N as f32;
         let (px, pz) = (b.lo.x + b.size().x * f(k % N), b.lo.z + b.size().z * f(k / N));
-        Some(base.top_at(px + x, pz + z)? - obj.bottom_at(px, pz)?)
+        Some(base.top_at(px + x, pz + z)? - bottom_at(px, pz)?)
     });
     let lift = feet.chain(peaks).chain(faces).fold(f32::NEG_INFINITY, f32::max);
     if lift.is_finite() {
         lift
     } else {
-        base.top_at(x, z).unwrap_or(base.bounds.hi.y) - b.lo.y
+        base.top_at(x, z).unwrap_or(base.bounds.hi.y) - b.lo.y.max(floor)
     }
 }

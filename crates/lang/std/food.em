@@ -39,12 +39,13 @@ mat buttery color=rgb(.80,.65,.25)
   radius = (.06,.05,.03)
   bump = .012*fbm(p*(1.1,5,1.1),3)*(1-foot)
 
-// A pat, softened at the foot and standing in what has melted.
+// A pat, softened at the foot and standing in what has melted; the puddle
+// reaches into what it lies on, so that it follows every dip.
 def butter kinds=4 melt=.4 : buttery
   k = rnd()*50
   solid 4,1.4,3.4 -smin(-boxed(p-(0,.6,0),(3.2,1.04,2.5))+.04-.05*fbm(p*.9+k,3)-.12*smooth(.3,0,p.y),p.y,.05) res .035
   if melt>0
-    solid 7,.25,6.4 p.y-.16*sqrt(max(1.5*melt-.6*fbm(p*(.45,0,.45)+k,3)-boxed(p,(3.2,3,2.5)),0)) oil color rgb(.9,.62,.12) depth .3 res .045
+    solid 7,.5,6.4 p.y-.32*smooth(-.4,.5,1.5*melt-.6*fbm(p*(.45,0,.45)+k,3)-boxed(p,(3.2,3,2.5))) oil color rgb(.9,.62,.12) depth .3 res .07 at 0,-.2,0
 
 // ---- Berries.
 
@@ -223,15 +224,15 @@ def coffee_bean kinds=5 : roasted
 
 mat drupe color=rgb(.44,.010,.024)
   color = color*(1+.25*fbm(p*2+id*30,2))
-  rough = .3
-  coat = .6
-  coatrough = .18
+  rough = .34+.1*fbm(p*5+id*9,2)
+  coat = .4
+  coatrough = .2
   sss = .85
   radius = (.16,.03,.035)
 
 def raspberry_up kinds=4 : drupe
-  lathe .35,.35 .75,0 .98,.35 .92,1.05 .6,1.6 0,1.85 0,1.2 .3,.9 .35,.35 smooth
-    cover 78 spiral where p.y-.05
+  lathe .35,.75 .75,.4 .98,.75 .92,1.45 .6,2 0,2.25 0,1.6 .3,1.3 .35,.75 smooth
+    cover 88 spiral where step(.43,p.y)
       ball .21..0.25 seg 20 at 0,-.2,0
       tube 0,.2,0 .03..0.12,.42,0 .1..0.25,.55,.05 radius .007 seg 5 color rgb(.55,.33,.14)
 
@@ -314,39 +315,42 @@ def grapes kinds=2 n=90 : grape_skin
       ball .86..1.05 seg 40 scale .95..1.03,1.02..1.15,.95..1.03 at 0,-.6..0,0
   tube 0,3.6,-6.6 0,4.6,-8.6 .5,4.9,-10.2 radius .22 stalk
 
-mat tomato_skin kind=0 color=rgb(.50,.022,.008)
+mat tomato_skin kind=0 color=rgb(.47,.020,.007)
   a = atan(p.z,p.x)
-  color = mix(color*(1+.12*fbm(p*.4+kind,3)),rgb(.36,.17,.02),smooth(1.6,.4,len(p.x,p.z)+.5*fbm(p+kind,2))*step(3,p.y))
+  top = smooth(1.9,.4,len(p.x,p.z)+.6*fbm(p+kind,2))*step(3,p.y)
+  fleck = smooth(.10,.05,cells(p*3.4+kind))
+  color = mix(color*(1+.2*fbm(p*.35+kind,4)),rgb(.38,.19,.03),max(top,.16*fleck))
   rough = .3
-  coat = 1
-  coatrough = .05
+  coat = .9
+  coatrough = .05+.05*smooth(0,.5,fbm(p*.6+kind,4))
   sss = .45
   radius = (.3,.05,.03)
-  displace = .16*cos(5*a+2*fbm(p*.2+kind,2))*smooth(4,.6,len(p.x,p.z))+.14*fbm(p*.25+kind,2)
+  displace = .2*cos(5*a+2*fbm(p*.2+kind,2))*smooth(4,.6,len(p.x,p.z))+.16*fbm(p*.25+kind,2)
 
 def tomato kinds=4 : tomato_skin
   lathe 0,.25 1.2,0 2.7,.7 3.55,2.5 3.2,4.3 2.1,5.15 .9,4.95 0,4.6 smooth kind rnd()*50 scale .94..1.06,.92..1.06,.94..1.06
   for i 5
-    leaflet 2..2.8 .22...32 -.1...35 at 0,4.75,0 turn i*72+(-12..12)
-  tube 0,4.6,0 .1,5.3,0 .3,5.9,.1,.2 radius .15 stalk
+    leaflet 2..2.9 .26...36 .3...65 at 0,5.2,0 turn i*72+(-12..12)
+  tube 0,4.6,0 .1,5.4,0 .35,6.1,.1,.2 radius .16 stalk
 
 // ---- Herbs.
 
-mat leaf color=rgb(.05,.15,.018) long=5
-  s = p.z-.55*abs(p.x)
-  side = smooth(.07,.015,abs(fract(s/long*5.2)-.5)*long/5.2)*smooth(.02,.25,abs(p.x))
-  vein = max(smooth(.06,.015,abs(p.x)),.6*side)
-  color = mix(color,color*1.5+rgb(.025,.03,.008),.5*vein)*(1+.22*fbm(p*.9+id*30,4))
-  rough = .4+.06*fbm(p*3,3)
+// Side veins leave the midrib slanting forward and bend towards the tip.
+mat leaf color=rgb(.085,.215,.022) long=5
+  s = (p.z-.9*abs(p.x)+.35*p.x*p.x/long*2)/long*5.4
+  side = smooth(.09,.02,abs(fract(s)-.5))*smooth(.02,.25,abs(p.x))
+  vein = max(smooth(.05,.015,abs(p.x)),.55*side)
+  color = mix(color,rgb(.21,.33,.07),.6*vein)*(1+.25*fbm(p*.8+id*30,4))
+  rough = .38+.08*fbm(p*3,3)
   coat = .3
-  coatrough = .3
+  coatrough = .28
   through = .3
-  bump = -.03*vein+.035*cos((s/long*5.2-.5)*6.283)*-1*smooth(.05,.6,abs(p.x))+.012*fbm(p*2.5,3)
+  bump = -.02*vein+.02*fbm(p*3,3)
 
-// Blistered between the veins, rim turned under.
+// Puffed up between the veins, the midrib sunk, the rim turned down.
 def basil_leaf kinds=4 long=3.4..5 : leaf
   w = long*.36
-  extrude 0,0 w*.5,long*.05 w*.95,long*.26 w,long*.48 w*.74,long*.72 w*.3,long*.92 0,long*1.02 -w*.3,long*.92 -w*.74,long*.72 -w,long*.48 -w*.95,long*.26 -w*.5,long*.05 height .03 smooth long long warp (p.x*.94,p.y+.10*p.x*p.x-.11*pow(abs(p.x)/w,4)+.75*sin(p.z/long*2.6)-.25*p.z/long+.05*sin(p.z*3.1+1)*abs(p.x),p.z)
+  extrude 0,0 w*.55,long*.04 w*.98,long*.24 w,long*.46 w*.76,long*.7 w*.34,long*.9 0,long*1.02 -w*.34,long*.9 -w*.76,long*.7 -w,long*.46 -w*.98,long*.24 -w*.55,long*.04 height .03 smooth long long warp (p.x*.92,p.y+w*.34*sin(min(abs(p.x)/w,1)*2.5)+.075*w*pow(abs(sin(3.1416*(p.z-.9*abs(p.x)+.7*p.x*p.x/long)/long*5.4)),.7)*smooth(.02,.5,abs(p.x)/w)+.8*sin(p.z/long*2.6)-.35*p.z/long,p.z)
 
 def basil : leaf
   for i 4

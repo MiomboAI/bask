@@ -94,7 +94,8 @@ optional `tempo 80` and `"Dm9 G13 Cmaj9"`; its beats settle on the cuts.
 times), `key(0,0, 2,30, 4,10)` (time,value pairs), `osc(hz)`, `wobble(hz)`;
 `2..5` is a random value, fixed per object; `.9..1.1,1,.9..1.1` three of them.
 
-**Own objects** stand on y=0, front towards +z:
+**Own objects** stand on y=0, front towards +z; what lies lower (roots, a
+puddle) is let into whatever carries them:
 ```
 def vase h=24 r=7 : porcelain           // default material
   lathe 0,0 r*.5,0 r,h*.4 r*.35,h*.85 r*.5,h shell .4 smooth

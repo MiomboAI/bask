@@ -155,7 +155,7 @@ impl Builder<'_> {
                     g.transform(&Xf::rotate(V3::Y, rnd() * std::f32::consts::TAU));
                     let (x, z) = ((rnd() - 0.5) * 2.0 * s, (rnd() - 0.5) * 2.0 * s);
                     let obj = Solid::new(g);
-                    let y = below.as_ref().map_or(0.0, |b| rest(&obj, b, x, z));
+                    let y = below.as_ref().map_or(0.0, |b| rest(&obj, b, x, z, 0.0));
                     let mut g = obj.group.clone();
                     g.transform(&Xf::translate(v3(x, y, z)));
                     out.append(&g, i as u64);
@@ -276,7 +276,7 @@ fn strew(
                 };
                 let y = match base {
                     Some(b) if !b.top_at(x, z).is_some_and(|top| steady(b, top)) => continue,
-                    Some(b) => rest(p, b, x, z),
+                    Some(b) => rest(p, b, x, z, 0.0),
                     None => 0.0,
                 };
                 grid.entry((kx, kz)).or_default().push(placed.len());
