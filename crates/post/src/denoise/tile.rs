@@ -8,10 +8,13 @@ use em_base::{par, Fx8};
 
 const W: usize = 64;
 const H: usize = 32;
-/// Differences are kept with a rim, for patches of 3x3 pixels: a vector at
-/// the sides, a row above and below.
+/// Differences are kept with a rim, for patches that hang over the tile: a
+/// vector at the sides, some rows above and below.
+const RIM: usize = 3;
 const RIM_W: usize = W + 16;
-const RIM_H: usize = H + 2;
+const RIM_H: usize = H + 2 * RIM;
+/// Side of the largest patch that the rim has room for.
+pub const BROAD: usize = 2 * RIM + 1;
 
 /// A part of the picture, measured in vectors of eight pixels.
 pub struct Tile {
@@ -27,10 +30,11 @@ impl Tile {
         (0..self.rows).flat_map(move |j| (0..self.vecs).map(move |v| ((self.x + 8 * v) as isize, (self.y + j) as isize, j * W + 8 * v)))
     }
 
-    /// The same for the tile with its rim, and the place in a `Rimmed`.
-    pub fn rimmed(&self) -> impl Iterator<Item = (isize, isize, usize)> + '_ {
-        let (x, y) = (self.x as isize - 8, self.y as isize - 1);
-        (0..self.rows + 2).flat_map(move |j| (0..self.vecs + 2).map(move |v| (x + 8 * v as isize, y + j as isize, j * RIM_W + 8 * v)))
+    /// The same for the tile with the rim that patches of `N` x `N` pixels
+    /// need, and the place in a `Rimmed`.
+    pub fn rimmed<const N: usize>(&self) -> impl Iterator<Item = (isize, isize, usize)> + '_ {
+        let (x, y, first) = (self.x as isize - 8, self.y as isize - (N / 2) as isize, RIM - N / 2);
+        (0..self.rows + N - 1).flat_map(move |j| (0..self.vecs + 2).map(move |v| (x + 8 * v as isize, y + j as isize, (first + j) * RIM_W + 8 * v)))
     }
 }
 
@@ -52,19 +56,19 @@ impl Rimmed {
     /// The value at place `at` of a sum.
     #[inline(always)]
     pub fn inner(&self, at: usize) -> Fx8 {
-        self.get((at / W + 1) * RIM_W + 8 + at % W)
+        self.get((at / W + RIM) * RIM_W + 8 + at % W)
     }
-    /// Mean over the 3x3 patch around place `at` of a sum.
+    /// Mean over the patch of `N` x `N` pixels around place `at` of a sum.
     #[inline(always)]
-    pub fn patch(&self, at: usize) -> Fx8 {
-        let corner = at / W * RIM_W + 7 + at % W;
+    pub fn patch<const N: usize>(&self, at: usize) -> Fx8 {
+        let corner = (at / W + RIM - N / 2) * RIM_W + 8 - N / 2 + at % W;
         let mut sum = Fx8::zero();
-        for row in 0..3 {
-            for col in 0..3 {
+        for row in 0..N {
+            for col in 0..N {
                 sum += self.get(corner + row * RIM_W + col);
             }
         }
-        sum * (1.0 / 9.0)
+        sum * (1.0 / (N * N) as f32)
     }
 }
 

@@ -7,16 +7,14 @@ use super::motion::{follow, LOST};
 use super::plane::Plane;
 use super::plate::{Guide, Layers, Plate, DARK, GUIDES};
 use super::signal::Signal;
-use super::tile::{assemble, Rimmed, Sum, Tile};
+use super::tile::{assemble, Rimmed, Sum, Tile, BROAD};
 use em_base::Fx8;
 use em_render::PARTS;
 
 /// Squared difference between guides that never counts.
 const SLACK: f32 = 1e-3;
-/// How many standard deviations of difference in light still count as equal,
-/// by `Part`. What is seen directly or in a mirror has edges that no guide
-/// announces, and in a mirror they move otherwise than the surface.
-const ALIKE: [f32; PARTS] = [0.5, 1.0, 1.0];
+/// How many standard deviations of difference in light still count as equal.
+const ALIKE: f32 = 2.0;
 /// Difference to a pixel that is not there.
 const NEVER: f32 = 1e9;
 
@@ -58,7 +56,7 @@ fn add(here: &Layers, there: &Layers, way: &[u32], tile: &Tile, sums: &mut [Sum]
     for ((k, s), m) in GUIDES.iter().zip(&here.guides).zip(&moved[PARTS..]) {
         compare(s, m, &found, tile, &mut diff, |value, var| var + slack(*k, value));
         for ((_, _, at), far) in tile.cells().zip(&mut far) {
-            *far = far.max(diff.patch(at));
+            *far = far.max(diff.patch::<3>(at));
         }
     }
     for (m, sum) in moved[PARTS..].iter().zip(&mut sums[PARTS..]) {
@@ -66,11 +64,50 @@ fn add(here: &Layers, there: &Layers, way: &[u32], tile: &Tile, sums: &mut [Sum]
             m.add_to(sum, at, (-*far).exp());
         }
     }
-    for (((s, m), sum), tolerance) in here.light.iter().zip(&moved).zip(sums).zip(ALIKE) {
-        compare(s, m, &found, tile, &mut diff, |_, var| var * (tolerance * tolerance) + 1e-12);
+    for ((s, m), sum) in here.light.iter().zip(&moved).zip(sums) {
+        compare(s, m, &found, tile, &mut diff, |_, var| var * (ALIKE * ALIKE) + 1e-12);
+        let drift = Drift::new(s, m, &found, tile);
         for ((_, _, at), far) in tile.cells().zip(&far) {
-            m.add_to(sum, at, (-(*far + diff.patch(at).max(Fx8::zero()))).exp());
+            let far = *far + diff.patch::<3>(at).max(Fx8::zero()) + drift.at(at);
+            m.add_to(sum, at, (-far).exp());
         }
+    }
+}
+
+/// How much brighter or darker a frame is than another. Averaged over a broad
+/// patch this shows a shadow or a mirror image that wanders, or a flame that
+/// flickers, long before single pixels do; unseen they would lag behind.
+struct Drift {
+    /// Zero for pixels that are not there.
+    c: Vec<Rimmed>,
+    var: Rimmed,
+}
+
+impl Drift {
+    fn new(s: &Signal, m: &Moved, found: &Found, tile: &Tile) -> Drift {
+        let mut out = Drift { c: s.c.iter().map(|_| Rimmed::new()).collect(), var: Rimmed::new() };
+        for (x, y, at) in tile.rimmed::<BROAD>() {
+            let there = found.lost.get(at).lt(Fx8::splat(NEVER));
+            let keep = |v: Fx8| there.select(v, Fx8::zero());
+            for ((d, here), other) in out.c.iter_mut().zip(&s.c).zip(&m.c) {
+                d.put(at, keep(here.load(x, y) - other.get(at)));
+            }
+            out.var.put(at, keep(s.var.load(x, y) + m.var.get(at)));
+        }
+        out
+    }
+
+    /// Squared difference of the means beyond what noise explains, relative
+    /// to what counts as equal.
+    #[inline(always)]
+    fn at(&self, at: usize) -> Fx8 {
+        let square = |c: &Rimmed| {
+            let d = c.patch::<BROAD>(at);
+            d * d
+        };
+        let d2 = self.c.iter().fold(Fx8::zero(), |s, c| s + square(c));
+        let var = self.var.patch::<BROAD>(at) * (1.0 / (BROAD * BROAD) as f32);
+        ((d2 - var) / (var * (ALIKE * ALIKE) + 1e-12)).max(Fx8::zero())
     }
 }
 
@@ -93,7 +130,7 @@ struct Found {
 impl Found {
     fn new(like: &Plane, way: &[u32], tile: &Tile) -> Found {
         let mut out = Found { places: vec![], lost: Rimmed::new() };
-        for (x, y, at) in tile.rimmed() {
+        for (x, y, at) in tile.rimmed::<BROAD>() {
             let row = y.clamp(0, like.h as isize - 1) as usize * like.w;
             let to: [u32; 8] = std::array::from_fn(|l| way[row + (x + l as isize).clamp(0, like.w as isize - 1) as usize]);
             out.lost.put(at, Fx8::from_array(to.map(|q| if q == LOST { NEVER } else { 0.0 })));
@@ -113,7 +150,7 @@ impl Moved {
     fn new(s: &Signal, found: &Found, tile: &Tile) -> Moved {
         let bring = |p: &Plane| {
             let mut out = Rimmed::new();
-            for ((_, _, at), places) in tile.rimmed().zip(&found.places) {
+            for ((_, _, at), places) in tile.rimmed::<BROAD>().zip(&found.places) {
                 out.put(at, p.fetch(places));
             }
             out
@@ -131,7 +168,7 @@ impl Moved {
 /// of the value and the variance.
 #[inline(always)]
 fn compare(s: &Signal, m: &Moved, found: &Found, tile: &Tile, diff: &mut Rimmed, scale: impl Fn(&[Fx8], Fx8) -> Fx8) {
-    for (x, y, at) in tile.rimmed() {
+    for (x, y, at) in tile.rimmed::<3>() {
         let mut value = [Fx8::zero(); 3];
         let mut d2 = Fx8::zero();
         for ((v, here), there) in value.iter_mut().zip(&s.c).zip(&m.c) {
@@ -181,23 +218,35 @@ mod tests {
         if (x as f32 - shift).rem_euclid(16.0) < 8.0 { 1.0 } else { 3.0 }
     }
 
-    /// Mean squared error away from the sides, where nothing is lost.
-    fn error(frames: Vec<Frame>, light: f32) -> f32 {
+    /// Mean error and mean squared error of the middle frame, away from the
+    /// sides, where nothing is lost.
+    fn error(frames: Vec<Frame>, light: f32) -> (f32, f32) {
         let window: Vec<Plate> = frames.iter().map(Plate::new).collect();
         let out = merge(&window, 2).light;
-        let inner = |i: &usize| (12..W - 12).contains(&(i % W));
-        let all = (0..W * H).filter(inner).map(|i| (out[Part::Body as usize].pixel(i).x - light * stripe(i % W, 6.0)).powi(2));
-        all.sum::<f32>() / (W * H) as f32
+        let inner: Vec<usize> = (0..W * H).filter(|i| (12..W - 12).contains(&(i % W))).collect();
+        let off = |i: &usize| out[Part::Body as usize].pixel(*i).x - light * stripe(i % W, 6.0);
+        let mean = |f: &dyn Fn(&usize) -> f32| inner.iter().map(f).sum::<f32>() / inner.len() as f32;
+        (mean(&off), mean(&|i| off(i).powi(2)))
     }
 
     #[test]
     fn follows_what_moves_and_leaves_what_changed() {
         let noise = SIGMA * SIGMA;
         // Five frames of a board that moves three pixels a frame.
-        let steady = error((0..5).map(|k| board(k, 3.0 * k as f32, 1.0)).collect(), 1.0);
+        let (_, steady) = error((0..5).map(|k| board(k, 3.0 * k as f32, 1.0)).collect(), 1.0);
         assert!(steady < noise * 0.3, "moving: {steady} of {noise}");
         // The lamp was only lit in the middle frame.
-        let flash = error((0..5).map(|k| board(k, 3.0 * k as f32, if k == 2 { 2.0 } else { 0.2 })).collect(), 2.0);
+        let (_, flash) = error((0..5).map(|k| board(k, 3.0 * k as f32, if k == 2 { 2.0 } else { 0.2 })).collect(), 2.0);
         assert!(flash < noise * 1.2, "flash: {flash} of {noise}");
+    }
+
+    /// Light that changes by less than the noise of a pixel must not lag.
+    #[test]
+    fn follows_light_that_changes_faintly() {
+        let faint = SIGMA * 0.5;
+        let (lag, _) = error((0..5).map(|k| board(k, 3.0 * k as f32, if k == 2 { 1.0 } else { 1.0 + faint })).collect(), 1.0);
+        // The stripes are 1 and 3 times as bright; four frames of five differ.
+        let all = faint * 2.0 * 0.8;
+        assert!(lag.abs() < all * 0.25, "lag of {lag}, {all} if nothing were noticed");
     }
 }

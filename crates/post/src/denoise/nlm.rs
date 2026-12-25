@@ -13,7 +13,7 @@ pub fn filter(s: &Signal, k: f32, radius: isize) -> Signal {
         let (mut diff, mut sum) = (Rimmed::new(), Sum::new(s.c.len()));
         for dy in -radius..=radius {
             for dx in -radius..=radius {
-                for (x, y, at) in tile.rimmed() {
+                for (x, y, at) in tile.rimmed::<3>() {
                     let (vp, vq) = (s.var.load(x, y), s.var.load(x + dx, y + dy));
                     let mut d2 = Fx8::zero();
                     for p in &s.c {
@@ -24,7 +24,7 @@ pub fn filter(s: &Signal, k: f32, radius: isize) -> Signal {
                 }
                 for (x, y, at) in tile.cells() {
                     let (x, y) = (x + dx, y + dy);
-                    let k = (-diff.patch(at).max(Fx8::zero())).exp();
+                    let k = (-diff.patch::<3>(at).max(Fx8::zero())).exp();
                     sum.add(at, k, s.c.iter().map(|c| c.load(x, y)), s.var.load(x, y));
                 }
             }
