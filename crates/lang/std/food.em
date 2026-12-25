@@ -43,7 +43,8 @@ mat buttery color=rgb(.80,.65,.25)
 // reaches into what it lies on, so that it follows every dip.
 def butter kinds=4 melt=.4 : buttery
   k = rnd()*50
-  solid 4,1.4,3.4 -smin(-boxed(p-(0,.6,0),(3.2,1.04,2.5))+.04-.05*fbm(p*.9+k,3)-.12*smooth(.3,0,p.y),p.y,.05) res .035
+  r = .05+.35*melt
+  solid 4,1.4,3.4 -smin(-boxed(p-(0,.6,0),(3.28,1.12,2.58)-2*r)+r-.07*fbm(p*.9+k,3)-.16*smooth(.4,0,p.y),p.y,.05) res .035
   if melt>0
     solid 7,.5,6.4 p.y-.32*smooth(-.4,.5,1.5*melt-.6*fbm(p*(.45,0,.45)+k,3)-boxed(p,(3.2,3,2.5))) oil color rgb(.9,.62,.12) depth .3 res .07 at 0,-.2,0
 
@@ -526,3 +527,65 @@ def almond kinds=5 : almond_skin
 
 def honey_dipper : birch
   lathe 0,0 .45,.05 .9,.35 1.12,.6 1.12,.72 .55,.85 .55,.98 1.3,1.1 1.3,1.25 .6,1.38 .6,1.5 1.38,1.62 1.38,1.77 .6,1.9 .6,2.02 1.3,2.14 1.3,2.29 .55,2.42 .55,2.54 1.05,2.66 1.05,2.8 .45,3 .42,3.6 .36,8 .4,13 .5,14.6 .3,15.2 0,15.25 round .05 tilt 88,0
+
+// ---- Sushi.
+
+mat rice color=rgb(.74,.71,.63)
+  stock = 1.1,1.5,3
+  color = color*(1+.06*(id-.5)+.05*fbm(p*3,2))
+  rough = .42
+  coat = .3
+  coatrough = .16
+  sss = .8
+  radius = (.10,.09,.07)
+
+// Lines of fat bend across the slice.
+mat salmon color=rgb(.62,.115,.030)
+  stock = 1.05,1.5,2
+  s = (uv.x+.5*uv.y+.16*uv.y*uv.y)/.75+.55*fbm(p*.45+id*20,4)
+  fat = smooth(.16+.14*fbm(p*1.3+id*40,3),0,abs(fract(s)-.5))
+  color = mix(color*(1+.22*fbm(p*1.1+id*9,3)),rgb(.80,.47,.30),.8*fat)
+  rough = .4
+  coat = .8
+  coatrough = .07+.08*smooth(0,.5,fbm(p*1.5+id*3,3))
+  sss = .75
+  radius = (.24,.06,.035)
+  bump = .02*fbm((s*3,uv.y*.8,id*9),3)
+
+mat nori color=rgb(.011,.016,.008)
+  stock = .4,1.5,8
+  color = color*(1+.5*fbm(p*2,4))
+  rough = .42+.1*fbm(p*3,3)
+  spec = .7
+  bump = .02*fbm(p*(3,1.2,3),4)
+
+mat cucumber color=rgb(.40,.52,.20)
+  stock = 1,1.5,3
+  seed = smooth(.35,.2,cells(p*(2.6,1,2.6)+id*9))*smooth(.55,.2,abs(p.z))
+  color = mix(color,rgb(.62,.66,.40),.6*seed)
+  rough = .3
+  coat = .6
+  sss = .7
+  radius = (.12,.14,.06)
+
+// Pressed by hand: grains lie close along the block, a few stand off.
+def nigiri kinds=3 fish=salmon : rice
+  k = rnd()*50
+  solid 6.4,2.2,3.4 boxed(p-(0,.98,0),(3.9,.9,1.2))-.5+.10*fbm(p*.8+k,2)
+    cover 420 gap -.35
+      ball .115 seg 10 scale .95,.8,2.2..2.8 turn 0..360 tilt -14..14,0 at 0,-.03,0
+  band -3.05,.7 -2.8,1.65 -1.6,2.24 0,2.4 1.6,2.24 2.8,1.6 3.1,.62 width 2.7 thick .4 smooth fish warp (p.x+.22*p.z,p.y-.11*p.z*p.z+.10*fbm((p.x*.6,k,p.z*.6),2),p.z+.10*fbm((p.x*.7,k+9,0),2))
+
+// Cut face up, the filling in the middle.
+def maki kinds=3 fish=salmon : rice
+  cyl 2 2.15 round .1
+    cover 160 gap -.35 where step(2.1,p.y)*step(len(p.x,p.z),1.84)*step(.05,boxed(p,(2,9,1.1)))
+      ball .115 seg 10 scale .95,.8,2.2..2.8 turn 0..360 tilt -20..20,0 at 0,-.04,0
+  lathe 2.05,0 2.11,0 2.11,2.36 2.05,2.36 2.05,0 nori
+  box .95,2.27,.8 round .14 fish at .42,0,.05 turn 4..16
+  box .72,2.24,.85 round .12 cucumber at -.5,0,-.02 turn -12..4
+
+// A pair, square at the back and round at the tip.
+def chopsticks : walnut
+  for i 2
+    tube 0,.36,-11.4,.36 0,.28,3,.27 0,.2,11.4,.17 at (i-.5)*1.1,0,0 turn (i-.5)*3
