@@ -39,18 +39,49 @@ impl Env {
     /// 0 where `x` is below `a`, 1 above `b`, smooth between.
     pub fn smooth(&mut self, a: S, b: S, x: S) -> S {
         let (w, d) = (self.bin(Bin::Sub, b, a), self.bin(Bin::Sub, x, a));
-        let mut k = self.bin(Bin::Div, d, w);
-        if let Some(v) = self.lost(x) {
-            let ww = self.mul(w, w);
-            let r = self.bin(Bin::Div, S::K(HUMP), ww);
-            let r = self.mul(v, r);
-            let r = self.add(r, S::K(1.0));
-            let wider = self.un(Un::Sqrt, r);
-            let c = self.add(k, S::K(-0.5));
-            let c = self.bin(Bin::Div, c, wider);
-            k = self.add(c, S::K(0.5));
-        }
-        self.un(Un::Ease, k)
+        let k = self.bin(Bin::Div, d, w);
+        let Some(v) = self.lost(x) else {
+            return self.un(Un::Ease, k);
+        };
+        let ww = self.mul(w, w);
+        let r = self.bin(Bin::Div, S::K(HUMP), ww);
+        let r = self.mul(v, r);
+        let r = self.add(r, S::K(1.0));
+        let wider = self.un(Un::Sqrt, r);
+        let c = self.add(k, S::K(-0.5));
+        let c = self.bin(Bin::Div, c, wider);
+        let k = self.add(c, S::K(0.5));
+        let share = self.un(Un::Ease, k);
+        // `blur` runs from 0, where all of `x` is seen, to 1, where the step
+        // is far narrower than what is not. The share of values on their way
+        // up is then the density at the step times its width, and the mean
+        // square of a smoothstep's slope is 6/5.
+        let sharp = self.bin(Bin::Div, S::K(1.0), wider);
+        let blur = self.bin(Bin::Sub, S::K(1.0), sharp);
+        let lost = self.apart(share);
+        let lost = self.mul(lost, blur);
+        let density = self.un(Un::EaseSlope, k);
+        let density = self.mul(density, sharp);
+        let steep = self.mul(blur, S::K(1.2));
+        let steep = self.add(density, steep);
+        let slope2 = self.mul(density, steep);
+        let slope2 = self.bin(Bin::Div, slope2, ww);
+        self.bend(share, x, lost, Some(slope2));
+        share
+    }
+
+    /// Variance of a value that is 1 on the share `m` of all places, else 0.
+    fn apart(&mut self, m: S) -> S {
+        let rest = self.bin(Bin::Sub, S::K(1.0), m);
+        self.mul(m, rest)
+    }
+
+    /// See `Graph::bend`.
+    fn bend(&mut self, y: S, x: S, lost: S, slope2: Option<S>) {
+        let (S::N(n), S::N(of)) = (y, x) else { return };
+        let lost = self.node(lost);
+        let slope2 = slope2.map(|s| self.node(s));
+        self.graph.as_mut().expect("a node comes from a graph").bend(n, of, lost, slope2);
     }
 
     /// 1 where `x` is positive, else 0.
@@ -63,18 +94,29 @@ impl Env {
         let w = self.un(Un::Sqrt, w);
         let k = self.bin(Bin::Div, x, w);
         let k = self.add(k, S::K(0.5));
-        self.un(Un::Ease, k)
+        let share = self.un(Un::Ease, k);
+        let lost = self.apart(share);
+        self.bend(share, x, lost, None);
+        share
     }
 
     pub fn abs(&mut self, x: S) -> S {
         let Some(v) = self.lost(x) else {
             return self.un(Un::Abs, x);
         };
-        // Mean distance from zero of a value spread around `x`.
-        let v = self.mul(v, S::K(std::f32::consts::FRAC_2_PI));
+        // Mean distance from zero of a value spread around `x`. Folding takes
+        // from the spread what it adds to the mean, most at the fold itself.
+        let most = self.mul(v, S::K(std::f32::consts::FRAC_2_PI));
         let xx = self.mul(x, x);
-        let s = self.add(xx, v);
-        self.un(Un::Sqrt, s)
+        let s = self.add(xx, most);
+        let s = self.add(s, S::K(1e-12));
+        let near = self.bin(Bin::Div, most, s);
+        let moved = self.mul(most, near);
+        let s = self.add(xx, moved);
+        let y = self.un(Un::Sqrt, s);
+        let lost = self.bin(Bin::Sub, v, moved);
+        self.bend(y, x, lost, Some(S::K(1.0)));
+        y
     }
 
     /// Fractional part; a pattern of stripes, so it filters like a noise.

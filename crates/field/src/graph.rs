@@ -167,8 +167,23 @@ enum For {
     Rate,
     /// How much a value hangs on each pattern: stop there. Moving a pattern
     /// about leaves it as strong as it was, so what its coordinates lost is
-    /// no loss of its own; only whole numbers grow with theirs.
+    /// no loss of its own; only whole numbers grow with theirs. Stop also at
+    /// bends of which it is known how much slope they pass on.
     Weight,
+    /// The same, but stopping at every bend that knows its own loss.
+    Spread,
+}
+
+/// A bent function of a blurred value, a fold or a threshold. Slopes at the
+/// mean tell little of what it does to the values around: at the fold of |x|
+/// there is no slope at all.
+#[derive(Copy, Clone, Debug)]
+struct Bend {
+    of: N,
+    /// Variance that is gone from the result.
+    lost: N,
+    /// Mean square of its slope over what `of` lost.
+    slope2: Option<N>,
 }
 
 /// How much a value hangs on a pattern: its derivative `by` the output `on`.
@@ -201,6 +216,7 @@ pub struct Graph {
     /// Which nodes depend on a place, and which on a pattern.
     reads: Vec<[bool; 2]>,
     derivs: HashMap<(N, For), Rc<HashMap<N, N>>>,
+    bends: HashMap<N, Bend>,
 }
 
 fn fold1(op: Un, a: f32) -> f32 {
@@ -450,9 +466,12 @@ impl Graph {
         // Nodes come after their operands.
         for i in (0..=n.0).rev().map(N) {
             let Some(&d) = by.get(&i) else { continue };
+            if self.is_end(i, what) {
+                continue;
+            }
             for (a, part) in self.pull(i, d, what) {
                 let [place, pattern] = self.reads[a.0 as usize];
-                let hangs = if what == For::Weight { pattern } else { place };
+                let hangs = if matches!(what, For::Weight | For::Spread) { pattern } else { place };
                 if !hangs || self.constant(part) == Some(0.0) {
                     continue;
                 }
@@ -485,9 +504,9 @@ impl Graph {
                 let (kind, p) = self.texture(t);
                 let whole = kind == Tex::Saw && k == WHOLE;
                 match (what, kind.gradient(k)) {
-                    (For::Weight, _) if whole => vec![(p[0], d)],
+                    (For::Weight | For::Spread, _) if whole => vec![(p[0], d)],
                     (For::Slope, _) if whole => vec![],
-                    (For::Weight, _) | (_, None) => vec![],
+                    (For::Weight | For::Spread, _) | (_, None) => vec![],
                     // Reading a gradient makes the noise work it out, so only
                     // where there is a slope to follow.
                     (_, Some(first)) => (0..3)
@@ -552,9 +571,9 @@ impl Graph {
     /// patterns it reads of what each lost, as `n` passes it on.
     pub fn lost(&mut self, n: N) -> N {
         let mut sum = self.k(0.0);
-        for w in self.weights(n) {
+        for w in self.weights(n, For::Spread) {
             if let Some(lost) = self.lost_output(w.on) {
-                let gain = self.mean_square(&w, 0.5);
+                let gain = self.mean_square(&w, For::Spread, 0.5);
                 let part = self.mul(gain, lost);
                 sum = self.sum(sum, part);
             }
@@ -566,12 +585,20 @@ impl Graph {
     /// over the two directions along the surface.
     pub fn lost_slope(&mut self, n: N) -> N {
         let zero = self.k(0.0);
-        let (mut axes, mut surface) = ([zero; 3], [zero; 2]);
-        for w in self.weights(n) {
+        let (mut axes, mut surface, mut bent) = ([zero; 3], [zero; 2], zero);
+        for w in self.weights(n, For::Weight) {
+            if let Some(&Bend { of, slope2: Some(slope2), .. }) = self.bends.get(&w.on) {
+                let gain = self.mean_square(&w, For::Weight, 1.0);
+                let inner = self.lost_slope(of);
+                let part = self.mul(slope2, inner);
+                let part = self.mul(gain, part);
+                bent = self.sum(bent, part);
+                continue;
+            }
             let (t, i) = self.output(w.on);
             let (kind, p) = self.texture(t);
             let Some((from, scale)) = kind.lost_slope(i) else { continue };
-            let gain = self.mean_square(&w, 1.0);
+            let gain = self.mean_square(&w, For::Weight, 1.0);
             let lost = self.scaled(t, from, scale);
             let part = self.mul(gain, lost);
             for c in p {
@@ -605,7 +632,23 @@ impl Graph {
             let part = self.mul(part, speed2);
             sum = self.sum(sum, part);
         }
-        sum
+        self.sum(sum, bent)
+    }
+
+    /// State what is known of `n`, a fold or a threshold of the blurred value
+    /// `of`: the variance gone from it, and the mean square of its slope over
+    /// the values that were blurred, if that is known too.
+    pub fn bend(&mut self, n: N, of: N, lost: N, slope2: Option<N>) {
+        self.bends.insert(n, Bend { of, lost, slope2 });
+    }
+
+    /// Whether a sweep for `what` ends at node `n`.
+    fn is_end(&self, n: N, what: For) -> bool {
+        match what {
+            For::Slope | For::Rate => false,
+            For::Weight => self.bends.get(&n).is_some_and(|b| b.slope2.is_some()),
+            For::Spread => self.bends.contains_key(&n),
+        }
     }
 
     /// Squared length of a slope that is an input.
@@ -621,9 +664,9 @@ impl Graph {
     /// Mean square of a weight over what its pattern lost. The weight itself
     /// varies with the pattern where that is bent: a row of domes x^2 has no
     /// slope at its mean x = 0. Patterns acting on each other are left out.
-    fn mean_square(&mut self, w: &Weight, share: f32) -> N {
+    fn mean_square(&mut self, w: &Weight, what: For, share: f32) -> N {
         let square = self.mul(w.by, w.by);
-        let bend = self.derivatives(w.by, For::Weight).get(&w.on).copied();
+        let bend = self.derivatives(w.by, what).get(&w.on).copied();
         let (Some(bend), Some(lost)) = (bend, self.lost_output(w.on)) else { return square };
         let share = self.k(share);
         let bend2 = self.mul(bend, bend);
@@ -632,8 +675,11 @@ impl Graph {
         self.sum(square, spread)
     }
 
-    /// Variance filtered out of the pattern output `o`.
+    /// Variance filtered out of `o`, the output of a pattern or a bend.
     fn lost_output(&mut self, o: N) -> Option<N> {
+        if let Some(bend) = self.bends.get(&o) {
+            return Some(bend.lost);
+        }
         let (t, i) = self.output(o);
         let (from, scale) = self.texture(t).0.lost(i)?;
         Some(self.scaled(t, from, scale))
@@ -653,10 +699,10 @@ impl Graph {
         }
     }
 
-    /// How strongly `n` hangs on each pattern it reads.
-    fn weights(&mut self, n: N) -> Vec<Weight> {
-        let by = self.derivatives(n, For::Weight);
-        let patterns = by.iter().filter(|(o, _)| matches!(self.nodes[o.0 as usize], Node::Out(..)));
+    /// How strongly `n` hangs on each pattern and bend it reads.
+    fn weights(&mut self, n: N, what: For) -> Vec<Weight> {
+        let by = self.derivatives(n, what);
+        let patterns = by.iter().filter(|(o, _)| matches!(self.nodes[o.0 as usize], Node::Out(..)) || self.is_end(**o, what));
         let mut found: Vec<Weight> = patterns.map(|(&on, &by)| Weight { on, by }).collect();
         // The same order every time, so that a frame is reproducible.
         found.sort_by_key(|w| w.on);

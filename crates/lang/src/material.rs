@@ -578,6 +578,18 @@ mod tests {
         assert!(bad.is_empty(), "{} materials change with distance:\n{}", bad.len(), bad.join("\n"));
     }
 
+    /// Veins, creases and cracks are folds of a noise. From afar they cover
+    /// as much of the surface as they do from near.
+    #[test]
+    fn folds_keep_their_share_from_afar() {
+        for share in ["smooth(.8,1.03,ridge(p,5))", "smooth(.8,1.03,ridge(p,5))^2", "smooth(.2,0,abs(fbm(p,4)))"] {
+            let s = scene(&format!("mat veins\n  color = {share}*(1,1,1)\nball 1 veins"));
+            let m = &s.items[0].materials[0];
+            let ((near, _), (far, _)) = (from_afar(m, 0.0), from_afar(m, 40.0));
+            assert!((near.x - far.x).abs() < 0.2 * near.x, "{share}: {} became {}", near.x, far.x);
+        }
+    }
+
     /// Nanoseconds per shaded point of every material, dearest first:
     /// `cargo test --release -p em-lang cost_of -- --ignored --nocapture`
     #[test]
