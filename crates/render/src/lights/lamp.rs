@@ -49,8 +49,6 @@ impl Target {
             }
             LightShape::Sphere { c, r } => round(c, r * r, 1.0),
             LightShape::Sun { dir, angle } => round(dir, angle.sin().powi(2), 0.0),
-            // Not a light of its own: an `Opening` stands for it.
-            LightShape::Portal { c, .. } => flat(c, V3::ZERO, V3::ZERO, V3::ZERO, 0.0, 0.0),
         }
     }
 }
@@ -84,8 +82,6 @@ pub fn glow(l: &Light) -> Glow {
         LightShape::Disc { c, n, r } => flat(c, r, n, PI * r * r),
         LightShape::Sphere { c, r } => Glow { near2: r * r, ..flat(c, r, V3::ZERO, PI * r * r) },
         LightShape::Sun { dir, angle } => Glow { far: true, near2: 1.0, ..flat(dir, angle, V3::ZERO, PI * angle * angle) },
-        // Not a light of its own: an `Opening` stands for it.
-        LightShape::Portal { c, .. } => flat(c, 0.0, V3::ZERO, 0.0),
     }
 }
 
@@ -156,7 +152,6 @@ pub fn met(l: &Light, p: V3, d: V3, t: f32) -> (V3, f32) {
             let (light, pdf) = sunny(l, V3x8::splat(d));
             return (light.lane(0), pdf.lane(0));
         }
-        LightShape::Portal { .. } => return (V3::ZERO, 0.0),
     };
     if cos <= 1e-4 {
         return (V3::ZERO, 0.0);

@@ -94,9 +94,9 @@ impl Tracer<'_> {
         }
         let known: [Option<V3>; LANES] = from_fn(|l| if ask.has(l) { self.r.bounced.at(&asked(l)) } else { None });
         k.settled = Mx8::from_bits((0..LANES).fold(0, |m, l| m | (known[l].is_some() as u32) << l));
-        let light = k.beta * body * V3x8::from_lanes(|l| known[l].unwrap_or(V3::ZERO));
+        k.known = k.beta * body * V3x8::from_lanes(|l| known[l].unwrap_or(V3::ZERO));
         for l in k.settled.each() {
-            p.add(k.idx[l] as usize, light.lane(l));
+            p.add(k.idx[l] as usize, k.known.lane(l));
         }
     }
 }

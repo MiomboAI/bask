@@ -84,7 +84,7 @@ set bar lux=90
   for i 4
     stool h=76 at (i-1.5)*86,0,82
   panel 150,120 nits 26 kelvin 9000 turn 180 at -190,100,630
-  glazing 156 126 cols=3 rows=2 ebony turn 180 at -190,97,624
+  casement 156 126 cols=3 rows=2 ebony turn 180 at -190,97,624
   floorlamp at 330,0,540
 
 // A bench, tools on the wall, drawers, tubes overhead, a dusty window.

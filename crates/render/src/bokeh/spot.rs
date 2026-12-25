@@ -98,7 +98,7 @@ fn face(shape: &LightShape, eye: V3) -> Option<([V3; 3], f32)> {
             let (a, b) = (c - eye).norm().basis();
             ([c, a * r, b * r], PI * r * r)
         }
-        LightShape::Sun { .. } | LightShape::Portal { .. } => return None,
+        LightShape::Sun { .. } => return None,
     })
 }
 

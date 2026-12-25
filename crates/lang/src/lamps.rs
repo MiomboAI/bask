@@ -1,5 +1,4 @@
-//! Built-in things that are more than a surface: emitters, openings
-//! and vapour.
+//! Built-in things that are more than a surface: emitters and vapour.
 
 use crate::args::Got;
 use crate::ast::Span;
@@ -29,8 +28,6 @@ pub const LAMPS: &[Lamp] = &[
         name: "panel",
         params: &[("size", D::Req), ("nits", D::Num(5000.0)), ("kelvin", D::Num(5600.0)), ("focus", D::Num(0.0)), ("fade", D::Num(0.0)), ("round", D::Off), ("hidden", D::Off)],
     },
-    // An opening that lets the sky into a room, facing +z.
-    Lamp { name: "opening", params: &[("size", D::Req)] },
     // A cloud: density is an expression over p and t. With `nits` it glows, and
     // sheds the light it shows.
     Lamp {
@@ -79,15 +76,11 @@ impl Builder<'_> {
                 };
                 self.emitter(hash::combine64(1, r.to_bits() as u64), mesh, Light::new(shape, emit), false, at)
             }
-            "panel" | "opening" => {
+            "panel" => {
                 let s = size()?;
                 let (w, h) = (s[0], s[1]);
                 let c = v3(0.0, h * 0.5, 0.0);
                 let (u, v) = (v3(w * 0.5, 0.0, 0.0), v3(0.0, h * 0.5, 0.0));
-                if l.name == "opening" {
-                    let light = Light::new(LightShape::Portal { c, u, v }, V3::ZERO);
-                    return Ok(Group { lights: vec![light], ..Group::default() });
-                }
                 let emit = light(num("kelvin")) * num("nits");
                 let round = num("round") > 0.0;
                 let r = w.min(h) * 0.5;

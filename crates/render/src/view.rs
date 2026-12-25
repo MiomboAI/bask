@@ -37,6 +37,22 @@ impl View<'_> {
         (0..n).filter_map(look).collect()
     }
 
+    /// Places in the open between the lens and what the picture shows, near
+    /// and far, and the lens itself.
+    pub fn midway(&self, matter: &Matter) -> Vec<V3> {
+        const SIDE: usize = 3;
+        let place = |k: usize| {
+            let at = |k: usize| (k as f32 + 0.5) / SIDE as f32;
+            let (o, d) = self.ray(at(k % SIDE), at(k / SIDE));
+            let far = matter.world.hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+            // The middle one stays at the lens.
+            let share = (k * 2 % (SIDE * SIDE)) as f32 / (SIDE * SIDE) as f32;
+            let share = if k == SIDE * SIDE / 2 { 0.0 } else { 0.1 + 0.8 * share };
+            (far.item != Hit::NONE || share == 0.0).then(|| if share > 0.0 { o + d * (far.t * share) } else { o })
+        };
+        (0..SIDE * SIDE).filter_map(place).collect()
+    }
+
     /// The ray through the middle of the lens to the point `(x, y)` of the
     /// picture, a unit square with y down.
     fn ray(&self, x: f32, y: f32) -> (V3, V3) {

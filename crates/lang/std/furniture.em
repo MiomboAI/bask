@@ -57,7 +57,7 @@ def holedwall w=400 h=260 hw=110 hh=150 x=0 sill=86 d=16 : paint color=#d8d2c6
   box hw,h-sill-hh,d round 0 at x,sill+hh,-d/2
 
 // Window frame with glazing bars and a sill, seen from inside.
-def glazing w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
+def casement w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
   for i 2
     box 6,h,8 round .5 at (i-.5)*(w-6),0,0
     box w,6,8 round .5 at 0,i*(h-6),0
@@ -66,11 +66,6 @@ def glazing w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
   for i rows-1
     box w,2.6,4 round .3 at 0,(i+1)*h/rows-1.3,0
   box w+16,3.5,20 round .8 at 0,-3.5,8
-
-// The same in the wall of a set, where it lets the outside in.
-def casement w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
-  glazing w=w h=h cols=cols rows=rows
-  opening w,h at 0,0,-3
 
 // Held at the top by a rail; it moves with the air of the room.
 def curtain w=120 h=220 full=1.9 : linen

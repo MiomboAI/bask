@@ -4,7 +4,7 @@ mod lamp;
 mod tree;
 
 use crate::env::{EnvMap, SUN_ANGLE};
-use crate::openings::{Glimpse, Opening};
+use crate::openings::{Glimpse, Opening, Openings, Pane};
 use crate::prepare::Outside;
 use crate::sky::Dome;
 use crate::sunshine::Sunshine;
@@ -35,7 +35,7 @@ pub struct Lights {
     /// Place of the sun in the list, and where it may shine.
     sun: Option<(u32, Option<Sunshine>)>,
     /// Where most of the light from outside comes in.
-    openings: Vec<Opening>,
+    openings: Openings,
     /// Colour of the light from outside, of luminance 1.
     tint: V3,
 }
@@ -67,14 +67,16 @@ pub struct Lit<'a> {
 }
 
 impl Lights {
-    /// `sees` tells which share of the light of an environment is in sight
-    /// apart from what comes through openings.
-    pub fn new(lights: &[Light], outside: &Outside, sunshine: Option<Sunshine>, sees: impl Fn(&EnvMap, &[Opening]) -> f32) -> Lights {
+    /// `gaps` let light from outside into the scene; `sees` tells which share
+    /// of the light of an environment is in sight apart from what comes
+    /// through openings.
+    pub fn new(lights: &[Light], outside: &Outside, gaps: &[Pane], sunshine: Option<Sunshine>, sees: impl Fn(&EnvMap, &Openings) -> f32) -> Lights {
         let env = outside.env.clone();
         let mean = env.as_ref().map_or(V3::ZERO, |e| e.mean);
         // How bright it is behind an opening in the scene itself is not known.
-        let mut openings: Vec<Opening> = lights.iter().filter_map(|l| Opening::new(&l.shape, mean.luma())).collect();
+        let mut openings: Vec<Opening> = gaps.iter().map(|g| Opening::new(*g, mean.luma())).collect();
         openings.extend(outside.scenery.iter().flat_map(|s| s.openings.iter().cloned()));
+        let openings = Openings::new(openings);
         let wide = env.as_ref().map_or(0.0, |e| mean.luma() * PI * sees(e, &openings));
         // Index positions of scene lights must stay put; extras go last.
         let mut list = lights.to_vec();
@@ -96,7 +98,7 @@ impl Lights {
             tint,
         };
         let glows: Vec<Glow> =
-            list.iter().map(lamp::glow).chain([sky]).chain(openings.iter().map(|o| o.glow(tint))).collect();
+            list.iter().map(lamp::glow).chain([sky]).chain(openings.list().iter().map(|o| o.glow(tint))).collect();
         let sky = outside.sky.clone().map(|s| (s, outside.drift));
         let targets = list.iter().map(Target::new).collect();
         Lights { lamps: Tree::new(&glows[..list.len()]), list, targets, tree: Tree::new(&glows), env, sky, sun, openings, tint }
@@ -114,7 +116,7 @@ impl Lights {
 
     /// Where most of the light from outside comes in.
     pub fn openings(&self) -> &[Opening] {
-        &self.openings
+        self.openings.list()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -255,7 +257,7 @@ impl Lit<'_> {
         let mut pdf = s.pdf;
         if !self.all.openings.is_empty() {
             let (p, d) = (self.p.to_lanes(), s.d.to_lanes());
-            pdf *= Fx8::from_array(from_fn(|l| self.opening(p[l], d[l]).is_none() as u32 as f32));
+            pdf *= Fx8::from_array(from_fn(|l| self.all.openings.first(p[l], d[l]).is_none() as u32 as f32));
         }
         Looks { pdf, guess: Mx8::splat(e.is_near()), ..Looks::afar(s.d, s.light) }
     }
@@ -265,8 +267,10 @@ impl Lit<'_> {
         let (p, u, v) = (self.p.to_lanes(), u.to_array(), v.to_array());
         let seen: [Option<Glimpse>; LANES] = from_fn(|l| {
             let o = which[l] as usize;
-            let g = self.all.openings.get(o)?.sample(p[l], (u[l], v[l]))?;
-            (o == 0 || self.opening(p[l], g.d).is_none_or(|(k, _)| k >= o)).then_some(g)
+            let g = self.all.openings.list().get(o)?.sample(p[l], (u[l], v[l]))?;
+            // Where several overlap the first counts, so that every direction
+            // belongs to one way of sampling only.
+            (o == 0 || self.all.openings.first(p[l], g.d).is_none_or(|at| at.which >= o)).then_some(g)
         });
         let d = V3x8::from_lanes(|l| seen[l].as_ref().map_or(V3::Y, |g| g.d));
         let lum = Fx8::from_array(from_fn(|l| seen[l].as_ref().and_then(|g| g.lum).unwrap_or(-1.0)));
@@ -288,15 +292,6 @@ impl Lit<'_> {
         }
     }
 
-    /// The opening through which light from direction `d` comes in to `p`, and
-    /// the density of looks through it that way. Where several overlap the
-    /// first counts, so that every direction belongs to one way of sampling
-    /// only.
-    #[inline(always)]
-    fn opening(&self, p: V3, d: V3) -> Option<(usize, f32)> {
-        self.all.openings.iter().enumerate().find_map(|(i, o)| Some((i, o.pdf(p, d)?)))
-    }
-
     /// Density with which `sample` looks along `d` for light from outside.
     fn sky_pdf(&self, e: &EnvMap, d: V3x8) -> Fx8 {
         let wide = self.all.list.len() as u32;
@@ -304,8 +299,8 @@ impl Lit<'_> {
         if !self.all.openings.is_empty() {
             let (p, d, mut each) = (self.p.to_lanes(), d.to_lanes(), pdf.to_array());
             for (l, pdf) in each.iter_mut().enumerate() {
-                if let Some((i, through)) = self.opening(p[l], d[l]) {
-                    *pdf = through * self.view.chance(l, wide + 1 + i as u32);
+                if let Some(at) = self.all.openings.first(p[l], d[l]) {
+                    *pdf = self.all.openings.list()[at.which].density(d[l], at) * self.view.chance(l, wide + 1 + at.which as u32);
                 }
             }
             pdf = Fx8::from_array(each);
@@ -359,7 +354,7 @@ mod tests {
         let list: Vec<Light> =
             shapes.into_iter().map(|shape| Light::new(shape, V3::splat(1000.0))).collect();
         let sky = Arc::new(EnvMap::paint(64, 32, |d| V3::splat(300.0 + 900.0 * d.y.max(0.0))));
-        let l = Lights::new(&list, &Outside { env: Some(sky), sun: Some((v3(0.0, 0.6, 0.8), V3::splat(2000.0))), ..Outside::default() }, None, |_, _| 1.0);
+        let l = Lights::new(&list, &Outside { env: Some(sky), sun: Some((v3(0.0, 0.6, 0.8), V3::splat(2000.0))), ..Outside::default() }, &[], None, |_, _| 1.0);
         let mut r = Rng::new(1);
         let mut kinds = [0; 3];
         for n in [V3::ZERO, V3::Y] {

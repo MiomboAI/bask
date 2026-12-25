@@ -5,7 +5,7 @@
 //! density, wherever it lands.
 
 use crate::lights::narrowness;
-use crate::openings::Opening;
+use crate::openings::{Opening, Openings};
 use em_base::V3;
 use em_scene::{Light, LightShape};
 use std::f32::consts::{PI, TAU};
@@ -23,8 +23,9 @@ pub struct Emission {
     shape: LightShape,
     /// Exponent of the cosine that a focused lamp shines with.
     focus: f32,
-    /// Openings with their frames, after the area each shows to the sun.
-    openings: Vec<(f32, Opening)>,
+    /// Openings with their frames, and the area each shows to the sun.
+    openings: Openings,
+    areas: Vec<f32>,
     /// Phase space filled with rays, cm^2 sr.
     extent: f32,
     /// Luminous power that rays carry.
@@ -37,23 +38,19 @@ impl Emission {
         let round = matches!(l.shape, LightShape::Sphere { .. });
         let focus = if round { 0.0 } else { narrowness(l.focus) };
         let lobe = TAU / (focus + 2.0);
-        let mut seen = vec![];
+        let (mut framed, mut areas) = (Openings::default(), vec![]);
         let extent = match l.shape {
             LightShape::Rect { u, v, .. } => 4.0 * u.cross(v).len() * lobe,
             LightShape::Disc { r, .. } => PI * r * r * lobe,
             LightShape::Sphere { r, .. } => 4.0 * PI * r * r * lobe,
             LightShape::Sun { dir, angle } => {
-                let framed = |o: &Opening| {
-                    let o = o.wider(FRAME);
-                    (o.area_from(dir), o)
-                };
-                seen = openings.iter().map(framed).collect();
-                seen.iter().map(|o| o.0).sum::<f32>() * TAU * cone_gap(angle)
+                framed = Openings::new(openings.iter().map(|o| o.wider(FRAME)).collect());
+                areas = framed.list().iter().map(|o| o.area_from(dir)).collect();
+                areas.iter().sum::<f32>() * TAU * cone_gap(angle)
             }
-            LightShape::Portal { .. } => 0.0,
         };
         let power = l.emit.luma() * extent;
-        (power > 0.0).then_some(Emission { shape: l.shape.clone(), focus, openings: seen, extent, power })
+        (power > 0.0).then_some(Emission { shape: l.shape.clone(), focus, openings: framed, areas, extent, power })
     }
 
     /// A ray by four random numbers: where it starts and its direction.
@@ -71,14 +68,12 @@ impl Emission {
                 (c + n * r, lobe(n))
             }
             LightShape::Sun { dir, angle } => {
-                let mut a = a * self.openings.iter().map(|o| o.0).sum::<f32>();
-                let last = self.openings.len() - 1;
-                let k = self.openings.iter().take(last).take_while(|o| a >= o.0 && { a -= o.0; true }).count();
-                let (area, o) = &self.openings[k];
+                let mut a = a * self.areas.iter().sum::<f32>();
+                let last = self.areas.len() - 1;
+                let k = self.areas.iter().take(last).take_while(|o| a >= **o && { a -= **o; true }).count();
                 let to = around(dir, u * cone_gap(angle), v);
-                (o.point((a / area).min(1.0), b) + to * OUTSIDE, -to)
+                (self.openings.list()[k].point((a / self.areas[k]).min(1.0), b) + to * OUTSIDE, -to)
             }
-            LightShape::Portal { .. } => (V3::ZERO, V3::Y),
         }
     }
 
@@ -90,11 +85,7 @@ impl Emission {
             LightShape::Rect { u, v, .. } => lobe(u.cross(v).norm()),
             LightShape::Disc { n, .. } => lobe(n),
             LightShape::Sphere { .. } => 1.0 / self.extent,
-            LightShape::Sun { .. } => {
-                let crossed = |o: &Opening| o.cross(p - d * OUTSIDE, d).is_some();
-                self.openings.iter().filter(|o| crossed(&o.1)).count() as f32 / self.extent
-            }
-            LightShape::Portal { .. } => 0.0,
+            LightShape::Sun { .. } => self.openings.count(p - d * OUTSIDE, d) as f32 / self.extent,
         }
     }
 }
@@ -117,6 +108,7 @@ fn cone_gap(angle: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::lights::Lights;
+    use crate::openings::Pane;
     use crate::prepare::Outside;
     use em_base::{hash::Rng, v3, Fx8, V3x8};
 
@@ -129,14 +121,16 @@ mod tests {
             (LightShape::Rect { c: v3(10.0, 90.0, 0.0), u: v3(30.0, 5.0, 0.0), v: v3(0.0, 0.0, 20.0) }, 0.2),
             (LightShape::Disc { c: v3(20.0, 80.0, 0.0), n: v3(0.0, -0.8, 0.6), r: 25.0 }, 0.1),
             (LightShape::Sphere { c: v3(-40.0, 60.0, 10.0), r: 9.0 }, 0.3),
-            (LightShape::Portal { c: v3(0.0, 70.0, 0.0), u: v3(25.0, 0.0, 0.0), v: v3(0.0, 0.0, 15.0) }, 0.0),
+            (LightShape::Sun { dir: v3(0.2, 0.9, 0.1).norm(), angle: 0.0 }, 0.0),
         ];
         let mut r = Rng::new(3);
         for (shape, focus) in lamps {
+            // The sun shines through an opening.
+            let sun = if let LightShape::Sun { dir, .. } = shape { Some((dir, V3::splat(5e4))) } else { None };
             let light = Light { focus, fade: 0.4, ..Light::new(shape, V3::splat(1000.0)) };
-            // The sun shines through the opening.
-            let sun = matches!(light.shape, LightShape::Portal { .. }).then_some((v3(0.2, 0.9, 0.1).norm(), V3::splat(5e4)));
-            let l = Lights::new(&[light], &Outside { sun, ..Outside::default() }, None, |_, _| 1.0);
+            let lamps = if sun.is_some() { vec![] } else { vec![light] };
+            let gap = Pane { c: v3(0.0, 70.0, 0.0), u: v3(25.0, 0.0, 0.0), v: v3(0.0, 0.0, 15.0) };
+            let l = Lights::new(&lamps, &Outside { sun, ..Outside::default() }, &[gap], None, |_, _| 1.0);
             let i = l.list().len() - 1;
             let rays = Emission::new(&l.list()[i], l.openings()).unwrap();
             let inside = |p: V3| p.x.abs() < 50.0 && p.z.abs() < 50.0;

@@ -56,6 +56,39 @@ impl Surface {
         let spread = |r: Fx8| wide.select(r + r.inv() * 0.35, r);
         (self.rough, self.coat_rough) = (spread(self.rough), spread(self.coat_rough));
     }
+
+    /// How many numbers decide what comes out of the body under the interface.
+    pub const BODY: usize = 13;
+
+    /// These numbers for lane `l`.
+    pub fn body(&self, l: usize) -> [f32; Self::BODY] {
+        let c = self.color.lane(l);
+        let one = [self.rough, self.body_rough, self.metal, self.spec, self.coat, self.coat_rough, self.sheen, self.clear, self.through, self.film];
+        std::array::from_fn(|k| if k < 3 { c[k] } else { one[k - 3].lane(l) })
+    }
+
+    /// Surfaces with such bodies. What else there is to them is not known.
+    pub fn of_bodies([r, g, b, rough, body_rough, metal, spec, coat, coat_rough, sheen, clear, through, film]: [Fx8; Self::BODY]) -> Surface {
+        let zero = Fx8::zero();
+        Surface {
+            color: V3x8::new(r, g, b),
+            rough,
+            body_rough,
+            haze: zero,
+            metal,
+            rim: V3x8::one(),
+            spec,
+            aniso: zero,
+            coat,
+            coat_rough,
+            blur: zero,
+            sheen,
+            clear,
+            through,
+            film,
+            thin: Mx8::splat(false),
+        }
+    }
 }
 
 /// Below this width a lobe is treated as a perfect mirror.

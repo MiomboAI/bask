@@ -271,7 +271,7 @@ fn blur(cam: &Camera, b: &Aabb) -> f32 {
 mod tests {
     use crate::build::Cache;
     use crate::film::Film;
-    use em_scene::{Env, LightShape, Scene};
+    use em_scene::{Env, Scene};
 
     fn first(src: &str) -> Scene {
         let film = Film::compile(src).unwrap();
@@ -346,16 +346,12 @@ mod tests {
 
     #[test]
     fn a_table_of_ones_own_replaces_that_of_the_room() {
-        let window = |s: &Scene| {
+        let floor = |s: &Scene| {
             let Env::Backdrop(b) = &s.env else { panic!("no room") };
-            let heights = b.scene.lights.iter().filter_map(|l| match l.shape {
-                LightShape::Portal { c, .. } => Some(c.y),
-                _ => None,
-            });
-            heights.fold(f32::INFINITY, f32::min)
+            b.scene.items.iter().map(|i| i.shape.bounds().transformed(&i.xf[0]).lo.y).fold(f32::INFINITY, f32::min)
         };
         // The mug is at y = 0 either way: on the table, or on the floor.
-        let drop = window(&first("table walnut\n  mug")) - window(&first("mug"));
+        let drop = floor(&first("table walnut\n  mug")) - floor(&first("mug"));
         assert!((60.0..90.0).contains(&drop), "table height {drop}");
     }
 

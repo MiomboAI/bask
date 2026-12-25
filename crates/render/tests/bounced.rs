@@ -61,9 +61,8 @@ fn room(eye: V3, at: V3, exact: bool, spp: u32) -> Vec<V3> {
         board(v3(-210.0, 90.0, 60.0), v3(-200.0, 210.0, 200.0), white, 9),
         board(v3(60.0, 0.0, -150.0), v3(150.0, 60.0, -90.0), wood, 10),
     ];
-    let window = LightShape::Portal { c: v3(-205.0, 150.0, 0.0), u: v3(0.0, 0.0, -60.0), v: v3(0.0, 60.0, 0.0) };
     let sun = LightShape::Sun { dir: v3(-0.75, 0.6, 0.25).norm(), angle: 0.01 };
-    let lights = vec![Light::new(window, V3::ONE), Light::new(sun, V3::splat(5e4))];
+    let lights = vec![Light::new(sun, V3::splat(5e4))];
     shoot(items, lights, 3e3, eye, at, exact, spp)
 }
 

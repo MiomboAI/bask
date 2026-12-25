@@ -57,7 +57,6 @@ set parlour lux=900
   for i 3
     box 6,146,4 round 0 plaster color=#e6e2d8 at -204,86,-40+(i-1)*42
   box 6,4,90 round 0 plaster color=#e6e2d8 at -204,158,0
-  opening 90,146 turn -90 at -209,86,5
   for i 5
     ball 100 seg 40 foliage scale 1.2..1.9 at -900+rnd(-200,200),rnd(-60,140),(i-2)*230
   box 150,72,42 round .6 wood color=#4a3020 at 95,0,-316

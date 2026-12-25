@@ -1,10 +1,10 @@
-//! Windows: openings through which the light from outside is sampled.
+//! Windows: openings through which the light from outside is sampled. Where
+//! they are is found by `gaps`.
 
 use crate::env::EnvMap;
 use crate::lights::Glow;
 use crate::table::{Grid, Table};
-use em_base::{V3x8, V3};
-use em_scene::LightShape;
+use em_base::{Fx8, Mx8, V3x8, LANES, V3};
 use std::f32::consts::TAU;
 use std::sync::Arc;
 
@@ -13,19 +13,88 @@ const CELLS: f32 = 40.0;
 /// Points along each side of the grid of those worth a look.
 const LOOKS: usize = 64;
 
-/// A parallelogram that lets the environment in.
+/// A parallelogram by its centre and half-axes.
+#[derive(Clone, Copy, Debug)]
+pub struct Pane {
+    pub c: V3,
+    pub u: V3,
+    pub v: V3,
+}
+
+impl Pane {
+    /// The point at `(x, y)`, both from -1 to 1.
+    pub fn at(&self, x: f32, y: f32) -> V3 {
+        self.c + self.u * x + self.v * y
+    }
+
+    pub fn area(&self) -> f32 {
+        4.0 * self.u.cross(self.v).len()
+    }
+
+    /// The same with `by` cm more on every side.
+    pub fn wider(&self, by: f32) -> Pane {
+        let longer = |a: V3| a * (1.0 + by / a.len());
+        Pane { u: longer(self.u), v: longer(self.v), ..*self }
+    }
+
+    pub fn normal(&self) -> V3 {
+        self.u.cross(self.v).norm()
+    }
+
+    /// Vectors whose products with a way from the centre say how far it goes
+    /// along each half-axis. These may be oblique.
+    fn rulers(&self) -> [V3; 2] {
+        let (uu, uv, vv) = (self.u.len2(), self.u.dot(self.v), self.v.len2());
+        let det = uu * vv - uv * uv;
+        [(self.u * vv - self.v * uv) / det, (self.v * uu - self.u * uv) / det]
+    }
+
+    /// Distance along `d` at which a ray from `p` passes.
+    pub fn cross(&self, p: V3, d: V3) -> Option<f32> {
+        let n = self.normal();
+        let t = (self.c - p).dot(n) / d.dot(n);
+        let q = p + d * t - self.c;
+        (t > 0.0 && self.rulers().iter().all(|r| q.dot(*r).abs() <= 1.0)).then_some(t)
+    }
+}
+
+/// A pane that lets the environment in.
 #[derive(Clone)]
 pub struct Opening {
-    /// Centre and half-axes.
-    c: V3,
-    u: V3,
-    v: V3,
+    pane: Pane,
     n: V3,
     area: f32,
     /// Mean luminance seen through it.
     lum: f32,
     /// How the light is spread over it, if that is known.
     picture: Option<Arc<Picture>>,
+}
+
+/// Openings that a ray is cut with all together.
+#[derive(Clone, Default)]
+pub struct Openings {
+    list: Vec<Opening>,
+    eights: Vec<Eight>,
+}
+
+/// Eight panes: centres, normals and rulers. Spare ones are never met.
+#[derive(Clone)]
+struct Eight {
+    c: V3x8,
+    n: V3x8,
+    x: V3x8,
+    y: V3x8,
+}
+
+/// Where a ray passes an opening.
+#[derive(Clone, Copy)]
+pub struct Pass {
+    /// Place of the opening in the list.
+    pub which: usize,
+    /// Distance along the ray, and the point of the unit square.
+    pub t: f32,
+    pub x: f32,
+    pub y: f32,
 }
 
 /// Brightness over an opening.
@@ -45,34 +114,25 @@ pub struct Glimpse {
 }
 
 impl Opening {
-    /// `None` for lights that are no openings.
-    pub fn new(shape: &LightShape, lum: f32) -> Option<Opening> {
-        let LightShape::Portal { c, u, v } = *shape else { return None };
-        Some(Opening::across(c, u, v, lum))
-    }
-
-    fn across(c: V3, u: V3, v: V3, lum: f32) -> Opening {
-        let n = u.cross(v);
-        Opening { c, u, v, n: n.norm(), area: 4.0 * n.len(), lum, picture: None }
+    pub fn new(pane: Pane, lum: f32) -> Opening {
+        Opening { pane, n: pane.normal(), area: pane.area(), lum, picture: None }
     }
 
     /// The same with `by` cm more on every side, but without a picture.
     pub fn wider(&self, by: f32) -> Opening {
-        let longer = |a: V3| a * (1.0 + by / a.len());
-        Opening::across(self.c, longer(self.u), longer(self.v), self.lum)
+        Opening::new(self.pane.wider(by), self.lum)
     }
 
     /// An opening in scenery that `env` is a picture of. The picture sticks to
     /// the pane, so each spot of the pane looks the same from everywhere.
-    pub fn onto(shape: &LightShape, env: &EnvMap, center: V3) -> Option<Opening> {
-        let pane = Opening::new(shape, 0.0)?;
+    pub fn onto(pane: &Pane, env: &EnvMap, center: V3) -> Option<Opening> {
         // Between texels the picture is smooth, so the light of a window
         // reaches a little past its edge. It is part of the opening too.
         let to = pane.c - center;
-        let texel = to.len() * TAU / env.map.w as f32 / to.norm().dot(pane.n).abs().max(0.1);
-        let o = pane.wider(1.5 * texel);
-        let cell = 2.0 * o.u.len().max(o.v.len()) / CELLS;
-        let [w, h] = [o.u, o.v].map(|a| (2.0 * a.len() / cell).round().max(1.0) as usize);
+        let texel = to.len() * TAU / env.map.w as f32 / to.norm().dot(pane.normal()).abs().max(0.1);
+        let o = Opening::new(pane.wider(1.5 * texel), 0.0);
+        let cell = 2.0 * o.pane.u.len().max(o.pane.v.len()) / CELLS;
+        let [w, h] = [o.pane.u, o.pane.v].map(|a| (2.0 * a.len() / cell).round().max(1.0) as usize);
         let light = |x: usize, y: usize| {
             let q = o.point((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
             env.radiance(V3x8::splat(center), V3x8::splat((q - center).norm())).lane(0).luma()
@@ -94,14 +154,14 @@ impl Opening {
 
     /// Point at `(x, y)` of the unit square.
     pub fn point(&self, x: f32, y: f32) -> V3 {
-        self.c + self.u * (2.0 * x - 1.0) + self.v * (2.0 * y - 1.0)
+        self.pane.at(2.0 * x - 1.0, 2.0 * y - 1.0)
     }
 
     /// How it shines from some distance, with light of colour `tint`.
     pub fn glow(&self, tint: V3) -> Glow {
         Glow {
-            c: self.c,
-            r: self.u.len() + self.v.len(),
+            c: self.pane.c,
+            r: self.pane.u.len() + self.pane.v.len(),
             far: false,
             n: self.n,
             both: true,
@@ -122,28 +182,56 @@ impl Opening {
         (cos > 1e-4).then(|| Glimpse { d: d / r, pdf: share * r * r / (self.area * cos), lum })
     }
 
-    /// Density of `sample` in direction `d`, if that is through the opening.
-    pub fn pdf(&self, p: V3, d: V3) -> Option<f32> {
-        self.cross(p, d).map(|(t, x, y)| {
-            let share = self.picture.as_ref().map_or(1.0, |i| i.table.density(x, y));
-            share * t * t / (self.area * d.dot(self.n).abs().max(1e-4))
+    /// Density of `sample` in direction `d` for a ray that passes there.
+    pub fn density(&self, d: V3, at: Pass) -> f32 {
+        let share = self.picture.as_ref().map_or(1.0, |i| i.table.density(at.x, at.y));
+        share * at.t * at.t / (self.area * d.dot(self.n).abs().max(1e-4))
+    }
+}
+
+impl Openings {
+    pub fn new(list: Vec<Opening>) -> Openings {
+        let eight = |some: &[Opening]| {
+            let v = |f: &dyn Fn(&Pane) -> V3| V3x8::from_lanes(|l| some.get(l).map_or(V3::ZERO, |o| f(&o.pane)));
+            Eight { c: v(&|p| p.c), n: v(&|p| p.normal()), x: v(&|p| p.rulers()[0]), y: v(&|p| p.rulers()[1]) }
+        };
+        Openings { eights: list.chunks(LANES).map(eight).collect(), list }
+    }
+
+    pub fn list(&self) -> &[Opening] {
+        &self.list
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// The first of the list that a ray from `p` along `d` goes through.
+    #[inline]
+    pub fn first(&self, p: V3, d: V3) -> Option<Pass> {
+        self.eights.iter().enumerate().find_map(|(k, e)| {
+            let (t, x, y, met) = e.cross(p, d);
+            met.each().next().map(|l| Pass { which: k * LANES + l, t: t.lane(l), x: x.lane(l) * 0.5 + 0.5, y: y.lane(l) * 0.5 + 0.5 })
         })
     }
 
-    /// Distance along `d` at which a ray from `p` passes, and where.
-    pub fn cross(&self, p: V3, d: V3) -> Option<(f32, f32, f32)> {
-        let den = d.dot(self.n);
-        if den.abs() < 1e-9 {
-            return None;
-        }
-        let t = (self.c - p).dot(self.n) / den;
+    /// How many it goes through.
+    pub fn count(&self, p: V3, d: V3) -> u32 {
+        self.eights.iter().map(|e| e.cross(p, d).3.bits().count_ones()).sum()
+    }
+}
+
+impl Eight {
+    /// Distances along `d` at which a ray from `p` passes, where, and whether
+    /// it does.
+    #[inline(always)]
+    fn cross(&self, p: V3, d: V3) -> (Fx8, Fx8, Fx8, Mx8) {
+        let (p, d, one) = (V3x8::splat(p), V3x8::splat(d), Fx8::one());
+        let t = (self.c - p).dot(self.n) / d.dot(self.n);
         let q = p + d * t - self.c;
-        // The axes may be oblique, so solve for both together.
-        let (uu, uv, vv) = (self.u.len2(), self.u.dot(self.v), self.v.len2());
-        let (qu, qv) = (q.dot(self.u), q.dot(self.v));
-        let det = uu * vv - uv * uv;
-        let (x, y) = ((qu * vv - qv * uv) / det, (qv * uu - qu * uv) / det);
-        (t > 0.0 && x.abs() <= 1.0 && y.abs() <= 1.0).then(|| (t, x * 0.5 + 0.5, y * 0.5 + 0.5))
+        let (x, y) = (q.dot(self.x), q.dot(self.y));
+        // Where there is no pane nothing is a number, and no number is less.
+        (t, x, y, t.gt(Fx8::zero()) & x.abs().le(one) & y.abs().le(one))
     }
 }
 
@@ -159,9 +247,9 @@ mod tests {
         let mut map = Image::new(64, 32);
         (0..64 * 32).for_each(|i| map.px[i] = V3::splat(1.0 + (i % 7) as f32));
         let env = EnvMap::new(map);
-        let shape = LightShape::Portal { c: v3(-200.0, 30.0, -40.0), u: v3(5.0, 0.0, 60.0), v: v3(0.0, 70.0, 8.0) };
+        let pane = Pane { c: v3(-200.0, 30.0, -40.0), u: v3(5.0, 0.0, 60.0), v: v3(0.0, 70.0, 8.0) };
         let p = v3(12.0, 5.0, 9.0);
-        for o in [Opening::new(&shape, 1.0).unwrap(), Opening::onto(&shape, &env, V3::ZERO).unwrap()] {
+        for o in [Opening::new(pane, 1.0), Opening::onto(&pane, &env, V3::ZERO).unwrap()] {
             let mut r = Rng::new(5);
             let n = 20_000;
             let all_around = |r: &mut Rng| {
@@ -169,12 +257,13 @@ mod tests {
                 let flat = (1.0 - y * y).sqrt();
                 v3(flat * turn.cos(), y, flat * turn.sin())
             };
-            let through = (0..10 * n).filter(|_| o.pdf(p, all_around(&mut r)).is_some()).count();
+            let all = Openings::new(vec![o.clone()]);
+            let through = (0..10 * n).filter(|_| all.first(p, all_around(&mut r)).is_some()).count();
             let angle = 2.0 * TAU * through as f32 / (10 * n) as f32;
             let mut sum = 0.0;
             for _ in 0..n {
                 let g = o.sample(p, (r.f(), r.f())).unwrap();
-                assert!(o.pdf(p, g.d).is_none_or(|pdf| (pdf / g.pdf - 1.0).abs() < 0.02));
+                assert!(all.first(p, g.d).is_none_or(|at| (o.density(g.d, at) / g.pdf - 1.0).abs() < 0.02));
                 sum += 1.0 / g.pdf / n as f32;
             }
             assert!((sum / angle - 1.0).abs() < 0.03, "{sum} for {angle}");

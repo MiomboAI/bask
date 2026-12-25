@@ -12,9 +12,9 @@ use crate::env::{texel_dir, EnvMap, Near};
 use crate::frame::Settings;
 use crate::matter::{Matter, Sight};
 use crate::openings::Opening;
-use crate::prepare::{Outside, ShotCache};
+use crate::picture;
+use crate::prepare::{Outside, Prepared, ShotCache};
 use crate::regain::regain;
-use crate::render;
 use em_base::{Image, Xf};
 use em_field::Machine;
 use em_geo::World;
@@ -72,18 +72,18 @@ pub fn bake(b: &Backdrop, cache: &ShotCache) -> Outside {
     let camera = Camera { xf: [Xf::translate(b.center); 2], panorama: true, ..Camera::default() };
     let (mut inner, set) = cache.inner(Settings { w, h, spp, seed: 0x5e7, sun_aside: true, ..Settings::default() });
     let outside = inner.environment(&b.scene.env);
-    let f = render(&Scene { camera, ..b.scene.clone() }, &mut inner, &set);
+    let scene = Scene { camera, ..b.scene.clone() };
+    let ready = Prepared::new(&scene, &mut inner, &set);
+    let f = picture(&ready, &set);
     let map = Image { w, h, px: cache.filter.map_or_else(|| f.beauty(), |filter| regain(&f, filter(&f))) };
 
     // The view sticks to the windows: what lies far behind a pane would
     // otherwise vanish for a viewer to whom the wall beside it hides it.
-    let portals: Vec<_> = b.scene.lights.iter().map(|l| &l.shape).collect();
-    let panes: Vec<Opening> = portals.iter().filter_map(|s| Opening::new(s, 0.0)).collect();
     let mut window = vec![false; w * h];
     let mut dist: Vec<f32> = f.guides.depth.iter().map(|d| d.exp2()).collect();
     for i in 0..w * h {
         let d = texel_dir(i % w, i / w, w, h);
-        let pane = panes.iter().filter_map(|o| o.cross(b.center, d)).map(|c| c.0).fold(f32::INFINITY, f32::min);
+        let pane = ready.gaps.iter().filter_map(|g| g.cross(b.center, d)).fold(f32::INFINITY, f32::min);
         if pane < dist[i] * 1.01 {
             (dist[i], window[i]) = (pane, true);
         }
@@ -91,7 +91,7 @@ pub fn bake(b: &Backdrop, cache: &ShotCache) -> Outside {
     let near = Near { center: b.center, dist };
     // Windows are sampled as openings, the rest of the picture by brightness.
     let env = EnvMap::around(map, near, |x, y| if window[y * w + x] { 0.0 } else { 1.0 });
-    let openings = portals.iter().filter_map(|s| Opening::onto(s, &env, b.center)).collect();
+    let openings = ready.gaps.iter().filter_map(|g| Opening::onto(g, &env, b.center)).collect();
 
     let matter = Matter::new(b.scene.items.iter().filter(|i| !i.off_camera), b.scene.time, |_| false);
     Outside {

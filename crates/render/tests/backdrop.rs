@@ -3,7 +3,7 @@
 use em_base::{v3, Xf, V3};
 use em_geo::{shapes, Shape};
 use em_render::{render, Settings, ShotCache};
-use em_scene::{Backdrop, Camera, Env, Item, Light, LightShape, Material, Scene, Sky};
+use em_scene::{Backdrop, Camera, Env, Item, Material, Scene, Sky};
 use std::sync::Arc;
 
 fn item(shape: em_geo::Mesh, at: V3) -> Item {
@@ -24,7 +24,6 @@ fn room(env: Env) -> Scene {
     let wall = |x: f32, y: f32, z: f32, at: V3| {
         item(shapes::rounded_box(v3(x, y, z), 0.0, 1), at - V3::Y * (y * 0.5))
     };
-    let window = LightShape::Portal { c: v3(-205.0, 20.0, 0.0), u: v3(0.0, 0.0, -60.0), v: v3(0.0, 60.0, 0.0) };
     Scene {
         items: vec![
             wall(420.0, 10.0, 420.0, v3(0.0, -205.0, 0.0)),
@@ -37,7 +36,6 @@ fn room(env: Env) -> Scene {
             wall(10.0, 120.0, 140.0, v3(-205.0, 20.0, -130.0)),
             wall(10.0, 120.0, 140.0, v3(-205.0, 20.0, 130.0)),
         ],
-        lights: vec![Light::new(window, V3::ONE)],
         env,
         ..Scene::default()
     }

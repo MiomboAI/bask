@@ -24,7 +24,6 @@ box 10,90,520 round 0 plaster at -315,0,0
 box 10,40,520 round 0 plaster at -315,222,0
 box 10,132,200 round 0 plaster at -315,90,-160
 box 10,132,200 round 0 plaster at -315,90,160
-opening 120,132 turn -90 at -311,90,0
 box 150,72,80 round 2 wood color=#5d3d28 at 120,0,-120
 box 90,45,90 round 6 cloth at -60,0,-150
 box 90,60,18 round 6 cloth at -60,45,-186

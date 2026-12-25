@@ -111,6 +111,11 @@ impl Matter {
         &self.materials[self.material(item, 0) as usize]
     }
 
+    /// Does item `i` let light by, as a pane does?
+    pub fn lets_by(&self, i: u32) -> bool {
+        self.veils.has(i)
+    }
+
     /// Dim lines of sight by everything that stands in their way.
     pub fn dim(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
         for s in sights.iter_mut().filter(|s| !s.is_dark() && !s.open) {

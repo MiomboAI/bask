@@ -254,7 +254,7 @@ fn face(l: &Light) -> Option<(V3, Option<V3>, f32)> {
         LightShape::Rect { c, u, v } => Some((c, Some(u.cross(v).norm()), 4.0 * u.cross(v).len())),
         LightShape::Disc { c, n, r } => Some((c, Some(n), PI * r * r)),
         LightShape::Sphere { c, r } => Some((c, None, PI * r * r)),
-        LightShape::Sun { .. } | LightShape::Portal { .. } => None,
+        LightShape::Sun { .. } => None,
     }
 }
 

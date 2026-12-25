@@ -5,7 +5,7 @@
 
 use crate::env::EnvMap;
 use crate::matter::Matter;
-use crate::openings::Opening;
+use crate::openings::Openings;
 use crate::view::View;
 use em_base::hash::Rng;
 use em_base::{Fx8, LANES};
@@ -18,7 +18,7 @@ const LEAST: f32 = 0.0005;
 
 /// Share of the light of `env` that reaches the surfaces in the picture other
 /// than through `openings`.
-pub fn openness(matter: &Matter, env: &EnvMap, openings: &[Opening], view: &View) -> f32 {
+pub fn openness(matter: &Matter, env: &EnvMap, openings: &Openings, view: &View) -> f32 {
     let mut rng = Rng::new(0x0be4);
     let (mut open, mut all) = (0.0f32, 0.0);
     for from in view.surfaces(matter, LOOKS).chunks(LANES) {
@@ -26,7 +26,7 @@ pub fn openness(matter: &Matter, env: &EnvMap, openings: &[Opening], view: &View
         for (&(o, n), d) in from.iter().zip(env.sample(u(), u()).d.to_lanes()) {
             let light = d.dot(n).max(0.0);
             all += light;
-            let asked = openings.iter().any(|w| w.cross(o, d).is_some());
+            let asked = openings.first(o, d).is_some();
             if light > 0.0 && !asked && !matter.world.blocked(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0) {
                 open += light;
             }

@@ -98,6 +98,10 @@ impl Tracer<'_> {
         if !lanes.any() {
             return;
         }
+        let spot = (k.wave + 1 < self.set.bounces && !self.r.spots.is_empty()).then(|| k.q.get2(k.base + dim::SPOT));
+        if let Some((u, _)) = spot {
+            self.r.spots.ahead(u);
+        }
         let lit = self.r.lights.at(k.at, k.side());
         // Every path has a lamp and a place on it of its own, spread as evenly
         // as can be. The look that finds it is the one to be kept if all send
@@ -126,11 +130,11 @@ impl Tracer<'_> {
             let share = |pdf: Fx8| found.pdf * (WORTH * WORTH / LOOKS as f32) / ((found.pdf * WORTH).sq() + pdf.sq()).max(tiny);
             // From bodies that have settled no path goes on to look for light.
             let on_body = share(k.settled.select(zero, e.pdf));
-            let body = V3x8::select(k.settled & !found.at_lamp(), k.uneven(&found, &e), self.not_asked(k, &found, e.diffuse));
+            let body = V3x8::select(k.settled & !found.at_lamp(), k.uneven(&found, &e), e.diffuse * self.not_asked(k, &found));
             choice.offer(seen, found, k.beta * body * on_body, k.beta * e.glossy * share(e.pdf));
         }
-        if k.wave + 1 < self.set.bounces && !self.r.spots.is_empty() {
-            self.places(k, rough, &mut choice);
+        if let Some(u) = spot {
+            self.places(k, u, rough, &mut choice);
         }
         let lanes = lanes & choice.sum().gt(zero);
         let (one, mut part) = (choice.pick(chance), Fx8::one());
@@ -148,7 +152,10 @@ impl Tracer<'_> {
     /// light from lamps.
     fn ask(&mut self, p: &Paths, k: &Packet, lanes: Mx8, lit: &Lit, kept: &Kept, part: Fx8) {
         let (light, looks) = (lit.exact(&kept.looks) * part, &kept.looks);
-        let (body, gloss) = ((kept.body * light).to_lanes(), (kept.gloss * light).to_lanes());
+        // A look may correct what is known, but not turn it around: one that
+        // finds what is hardly ever looked for would weigh far too much.
+        let most = V3x8::select(k.settled & !looks.at_lamp(), k.known, V3x8::gray(Fx8::splat(f32::INFINITY)));
+        let (body, gloss) = ((kept.body * light).max(-most).min(most).to_lanes(), (kept.gloss * light).to_lanes());
         let o = k.at + k.outward * offsets(k.at).copysign(looks.d.dot(k.outward));
         let (o, d, dist, place) = (o.to_lanes(), looks.d.to_lanes(), looks.dist.to_array(), looks.at_place());
         for l in lanes.each() {
@@ -160,28 +167,26 @@ impl Tracer<'_> {
     }
 
     /// Look at a place where the light of lamps is known to fall.
-    fn places(&self, k: &Packet, lanes: Mx8, choice: &mut Choice) {
-        let asked = self.r.spots.ask(k.at, k.outward, lanes, k.q.get2(k.base + dim::SPOT));
+    fn places(&self, k: &Packet, u: (Fx8, Fx8), lanes: Mx8, choice: &mut Choice) {
+        let asked = self.r.spots.ask(k.at, k.outward, lanes, u);
         let seen = lanes & asked.looks.pdf.gt(Fx8::zero());
         if seen.any() {
             let e = k.bsdf.eval(asked.looks.d);
-            let on_body = asked.share(k.settled.select(Fx8::zero(), e.pdf));
-            let body = V3x8::select(k.settled, k.uneven(&asked.looks, &e), e.diffuse);
-            choice.offer(seen, asked.looks, k.beta * body * on_body, k.beta * e.glossy * asked.share(e.pdf));
+            let share = asked.share(e.pdf);
+            // Bodies that have settled know of its light.
+            let body = V3x8::select(k.settled, V3x8::zero(), e.diffuse);
+            choice.offer(seen, asked.looks, k.beta * body * share, k.beta * e.glossy * share);
         }
     }
 
-    /// What the body sends on of looks at lights, `all` of it or less: the
-    /// vertex before may have asked this place already, and what it has
-    /// counted is left out.
+    /// Share that is left of what the body sends on of looks at lights: the
+    /// vertex before may have asked this place already.
     #[inline(always)]
-    fn not_asked(&self, k: &Packet, found: &Looks, all: V3x8) -> V3x8 {
+    fn not_asked(&self, k: &Packet, found: &Looks) -> Fx8 {
         if self.r.spots.is_empty() {
-            return all;
+            return Fx8::one();
         }
-        let side = found.d.dot(k.outward);
-        let met = k.found / side.abs().max(Fx8::splat(1e-6));
-        let left = self.r.spots.left(found.lamp, k.at, found.d, found.pdf, met);
-        all - k.assumed(side) * left.inv()
+        let met = k.found / found.d.dot(k.outward).abs().max(Fx8::splat(1e-6));
+        self.r.spots.left(found.lamp, k.at, found.d, found.pdf, met)
     }
 }

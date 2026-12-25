@@ -79,7 +79,6 @@ impl Group {
         for l in &mut self.lights {
             l.shape = match l.shape {
                 LightShape::Rect { c, u, v } => LightShape::Rect { c: m.point(c), u: m.vector(u), v: m.vector(v) },
-                LightShape::Portal { c, u, v } => LightShape::Portal { c: m.point(c), u: m.vector(u), v: m.vector(v) },
                 LightShape::Disc { c, n, r } => LightShape::Disc { c: m.point(c), n: m.vector(n).norm(), r: r * k },
                 LightShape::Sphere { c, r } => LightShape::Sphere { c: m.point(c), r: r * k },
                 LightShape::Sun { dir, angle } => LightShape::Sun { dir: m.vector(dir).norm(), angle },

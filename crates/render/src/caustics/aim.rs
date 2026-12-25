@@ -24,7 +24,6 @@ pub enum Lamp {
 pub fn patches(l: &Light, to: V3, widest: f32) -> Vec<Lamp> {
     let count = |half: V3, c: V3| ((half.len() / ((to - c).len() * widest)).ceil() as usize).clamp(1, 5);
     match l.shape {
-        LightShape::Portal { .. } => vec![],
         LightShape::Sun { dir, angle } => {
             let (a, b) = dir.basis();
             let s = angle * 0.5;

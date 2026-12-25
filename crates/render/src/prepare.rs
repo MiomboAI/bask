@@ -6,10 +6,12 @@ use crate::caustics::Caustics;
 use crate::clouds::Clouds;
 use crate::env::EnvMap;
 use crate::frame::{Frame, Settings};
+use crate::gaps::gaps;
 use crate::glow::Glow;
 use crate::lights::Lights;
 use crate::matter::{Matter, Sight};
 use crate::media;
+use crate::openings::Pane;
 use crate::openness::openness;
 use crate::scenery::{self, Scenery};
 use crate::shafts::Shafts;
@@ -57,6 +59,8 @@ pub struct Outside {
 pub struct Prepared<'a> {
     pub scene: &'a Scene,
     pub matter: Matter,
+    /// Openings of the scene itself.
+    pub gaps: Vec<Pane>,
     pub lights: Lights,
     /// The sky, when the scene stands under one.
     pub sky: Option<Arc<Dome>>,
@@ -86,11 +90,12 @@ impl<'a> Prepared<'a> {
         let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|sun| Shafts::new(sun, &scene.camera, &matter.world, paths, set.seed));
         let view = View::new(&scene.camera, set);
         let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
+        let gaps = if outside.env.is_some() { gaps(&matter, &view) } else { vec![] };
         let lamps = [&scene.lights[..], &clouds.lamps].concat();
-        let lights = Lights::new(&lamps, &outside, sunshine, |env, openings| openness(&matter, env, openings, &view));
+        let lights = Lights::new(&lamps, &outside, &gaps, sunshine, |env, openings| openness(&matter, env, openings, &view));
         let Outside { sky, scenery, .. } = outside;
         let (caustics, glow, spots, bounced) = (Caustics::default(), Glow::default(), Spots::default(), Bounced::default());
-        let mut r = Prepared { scene, matter, lights, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, shafts };
+        let mut r = Prepared { scene, matter, gaps, lights, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, shafts };
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
         r.spots = Spots::new(&r, &view, set);

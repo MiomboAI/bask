@@ -8,7 +8,6 @@ use crate::bodies::Crossing;
 use crate::camera;
 use crate::frame::{Part, PARTS};
 use crate::media::offsets;
-use crate::spots::into_body;
 use crate::walk::{walk, Body};
 use em_base::hash::{combine, Rng};
 use em_base::sampler::Sampler8;
@@ -56,9 +55,6 @@ pub(super) struct Packet<'l> {
     /// the hit after a walk through the body.
     pub at: V3x8,
     pub outward: V3x8,
-    /// What `Spots` takes the brightness of the body to be, for light from the
-    /// side the path came from and from the other.
-    flat: [V3x8; 2],
     /// Lanes whose light went through the body, and those among them whose
     /// direct light `Glow` knows because they went far.
     sub: Mx8,
@@ -68,17 +64,14 @@ pub(super) struct Packet<'l> {
     /// Lanes that know all light their body receives but for what comes
     /// straight from lamps.
     pub settled: Mx8,
+    /// What the path has got for that light.
+    pub known: V3x8,
 }
 
 impl Packet<'_> {
     /// The side from which light counts; zero where it may come from both.
     pub fn side(&self) -> V3x8 {
         V3x8::select(self.sub | Mx8::splat(!self.m.lets_light_through()), self.outward, V3x8::zero())
-    }
-    /// What `Spots` takes the body to send on of light that comes in at cosine
-    /// `side` from `outward`.
-    pub fn assumed(&self, side: Fx8) -> V3x8 {
-        V3x8::select(side.gt(Fx8::zero()), self.flat[0], self.flat[1]) * (side.abs() * FRAC_1_PI)
     }
     /// Light comes from one side only, and nothing shines through.
     pub fn is_opaque(&self) -> bool {
@@ -163,10 +156,10 @@ impl Tracer<'_> {
             cone,
             at,
             outward,
-            flat: [surf.through.inv(), surf.through].map(|side| surf.color * (into_body(&surf) * side)),
             sub: Mx8::splat(false),
             far: Mx8::splat(lampless),
             settled: Mx8::splat(false),
+            known: V3x8::zero(),
         };
         // First rough surface: record what the denoiser should respect.
         if k.first.any() {
@@ -224,9 +217,6 @@ impl Tracer<'_> {
             let moved = k.beta * k.bsdf.pass() * V3x8::from_lanes(|l| gain[l]) * (share / prob.max(Fx8::splat(1e-6)));
             k.beta = V3x8::select(k.sub, moved, straight);
             k.far = k.far | Mx8::from_bits(far);
-            let pass = k.bsdf.pass().max(V3x8::splat(V3::splat(1e-3)));
-            let out = V3x8::gray(into_body(surf)) / pass;
-            k.flat = [V3x8::select(k.sub, out, k.flat[0]), V3x8::select(k.sub, V3x8::zero(), k.flat[1])];
             k.at = V3x8::from_lanes(|l| exit_p[l]);
             let out_n = V3x8::from_lanes(|l| exit_n[l]);
             k.outward = V3x8::select(k.sub, out_n, k.outward);
@@ -236,7 +226,6 @@ impl Tracer<'_> {
         }
         let straight = k.sub.select(Fx8::one(), share.inv());
         k.bsdf.dim_body(straight);
-        k.flat = k.flat.map(|f| f * straight);
     }
 
     /// Light that has crossed the body from far away.

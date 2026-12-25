@@ -118,7 +118,11 @@ noise explains: what is off by more is an edge that the small picture misses.
 was, and what comes from there. Lamps, sun, sky and windows are leaves of one
 tree that weighs eight children at a time, so two lamps and two hundred cost
 about the same. Light from outside belongs to the window it comes in by, or
-else to the sky: every direction has one way of being asked for. A surface
+else to the sky: every direction has one way of being asked for. No author says
+where the windows are. `gaps` looks around from a few places in front of the
+lens, takes what shows the sky and has walls around it for a gap, and fits a
+rectangle into the wall there; in the open and under trees it finds none. A
+surface
 looks at four points on lights and sends a shadow ray to one of them, chosen by
 the light it would add with nothing in the way, or to two if it is the first
 that the path meets. Paths with little light left to carry are thinned out.
@@ -159,7 +163,9 @@ More light that paths would find late or by accident is worked out before a
 picture and left out by them. `glow` follows lamps into translucent bodies and
 keeps what comes out far from where it went in. `spots` are places that lamps
 light up, found by rays from the lamps; rough surfaces ask them like lamps,
-weighed against meeting them by chance. `bounced` is light that has been
+weighed against meeting them by chance. Each place keeps its surface (`Skin`)
+and answers with what that sends to the one who asks. `bounced` is light that
+has been
 around: a few rays find out where scattered paths will end up, each of these
 places is lit once, and a path that meets one knows what the body there gets.
 It goes on only for the gloss. `clouds` reads the density of smoke and steam

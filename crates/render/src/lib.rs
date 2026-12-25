@@ -14,6 +14,7 @@ pub mod clouds;
 pub mod emission;
 pub mod env;
 pub mod frame;
+mod gaps;
 pub mod glow;
 pub mod lens;
 pub mod lights;
@@ -47,11 +48,15 @@ use em_scene::Scene;
 /// Render one frame. `cache` carries work that stays valid between frames of
 /// a shot (the sky, light tables); pass the same one for the whole shot.
 pub fn render(scene: &Scene, cache: &mut ShotCache, set: &Settings) -> Frame {
-    let ready = Prepared::new(scene, cache, set);
-    let mut f = trace(&ready, set);
-    f.items = scene.items.iter().map(|i| (i.id, i.xf[0].lerp(&i.xf[1], 0.5))).collect();
-    f.camera = scene.camera.clone();
-    ready.bokeh.draw(&ready, set, &mut f);
+    picture(&Prepared::new(scene, cache, set), set)
+}
+
+/// The picture of a scene that is `ready`.
+pub(crate) fn picture(ready: &Prepared, set: &Settings) -> Frame {
+    let mut f = trace(ready, set);
+    f.items = ready.scene.items.iter().map(|i| (i.id, i.xf[0].lerp(&i.xf[1], 0.5))).collect();
+    f.camera = ready.scene.camera.clone();
+    ready.bokeh.draw(ready, set, &mut f);
     f
 }
 

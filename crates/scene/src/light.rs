@@ -14,15 +14,12 @@ pub enum LightShape {
     Sphere { c: V3, r: f32 },
     /// Directional source: unit vector towards it and angular radius (radians).
     Sun { dir: V3, angle: f32 },
-    /// An opening through which the environment lights an interior. Same
-    /// geometry as `Rect`, emission comes from `Env`.
-    Portal { c: V3, u: V3, v: V3 },
 }
 
 #[derive(Clone, Debug)]
 pub struct Light {
     pub shape: LightShape,
-    /// Radiance in cd/m^2 (ignored for portals).
+    /// Radiance in cd/m^2.
     pub emit: V3,
     /// 0 emits like a matte panel; towards 1 the beam narrows (grids, spots).
     pub focus: f32,

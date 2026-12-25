@@ -151,7 +151,7 @@ set bathroom lux=1100
   box 12,250,620 round 0 tile color=#dfe3e0 at 236,0,0
   box 440,250,12 round 0 paint color=#cfcabd at 20,0,306
   panel 104,134 nits 2300 kelvin 6300 fade .35 turn -90 at -168,86,-10
-  glazing 110 140 cols=2 rows=2 paint color=#f0eee9 turn -90 at -165,83,-10
+  casement 110 140 cols=2 rows=2 paint color=#f0eee9 turn -90 at -165,83,-10
   // The tub, its rim just below the table.
   box 180,58,78 round 12 porcelain at -40,0,-236
   drapes 52 50 matte color=#b98a45 at -88,10,-193
@@ -183,7 +183,6 @@ set attic lux=500
     box 6,190,900 round 0 planks at 0,240,0
     box 6,90,390 round 0 planks at 0,150,-255
     box 6,90,430 round 0 planks at 0,150,235
-    opening 80,90 turn 90 at 4,150,-20
     for i 9
       box 12,430,9 round .4 pine color=#7a5a38 at 8,0,(i-4.5)*95+30
   group tilt 0,0,38 at 250,40,0
