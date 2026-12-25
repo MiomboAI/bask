@@ -1,6 +1,6 @@
 //! The falling thread as something to look at.
 
-use crate::stream::Bead;
+use crate::thread::Bead;
 use em_base::{v3, V3};
 use em_geo::Mesh;
 use std::f32::consts::{PI, TAU};

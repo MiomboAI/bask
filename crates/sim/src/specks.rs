@@ -3,8 +3,8 @@
 
 use crate::bubbles::Bubble;
 use crate::film::Film;
-use crate::pour::Foot;
-use crate::stream::{Landed, Stream};
+use crate::fall::Foot;
+use crate::thread::{Landed, Thread};
 use crate::GRAVITY;
 use em_base::hash::Rng;
 use em_base::{v3, V3};
@@ -55,9 +55,9 @@ impl Specks {
         Specks { falling: VecDeque::new(), lying: vec![], rng: Rng::new(0x73706563), next: 0, due: 0.5 / MANY, hung: 0.0 }
     }
 
-    /// Follow a step of `dt` in which `landed` went from `stream` to `film`.
-    pub fn step(&mut self, dt: f32, stream: &Stream, film: &Film, landed: Option<(Landed, &Foot)>) {
-        let hung = stream.total();
+    /// Follow a step of `dt` in which `landed` went from `thread` to `film`.
+    pub fn step(&mut self, dt: f32, thread: &Thread, film: &Film, landed: Option<(Landed, &Foot)>) {
+        let hung = thread.total();
         let down = landed.map_or(0.0, |l| l.0.volume);
         self.due -= hung + down - self.hung;
         self.hung = hung;
@@ -82,13 +82,13 @@ impl Specks {
         }
     }
 
-    pub fn bubbles(&self, stream: &Stream, foot: Option<&Foot>) -> Vec<Bubble> {
+    pub fn bubbles(&self, thread: &Thread, foot: Option<&Foot>) -> Vec<Bubble> {
         let lying = self.lying.iter().map(|s| {
             let up = (s.up * s.depth).min(s.depth - 1.05 * s.r).max(s.r);
             Bubble { id: s.id, p: s.foot + s.n * up, r: s.r }
         });
         let falling = self.falling.iter().filter_map(|s| {
-            let (p, wide) = stream.above(s.below)?;
+            let (p, wide) = thread.above(s.below)?;
             let lean = foot.map_or(V3::ZERO, |f| f.coil.lean(p.y - f.at.y));
             let r = s.r.min(0.6 * wide);
             Some(Bubble { id: s.id, p: p + lean + s.off * (wide - r).max(0.0), r })

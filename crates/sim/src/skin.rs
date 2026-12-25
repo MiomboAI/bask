@@ -13,7 +13,8 @@ use crate::film::Film;
 use crate::grid::{Grid, BLOCK, CELLS, NODES};
 use crate::ground::Ground;
 use crate::nets;
-use crate::pour::{Foot, Pour, State};
+use crate::fall::Foot;
+use crate::pour::{Pour, State};
 use crate::shell::{self, Top};
 use crate::strand::{self, Knot};
 use em_base::{par, v3, V3};
@@ -67,7 +68,7 @@ impl Skin {
                 depth[i as usize] += share * (d - sunk);
             }
         }
-        let foot = match (a.foot, b.foot) {
+        let foot = match (a.stream.foot, b.stream.foot) {
             (Some(a), Some(b)) => {
                 let coil = a.coil.mix(&b.coil, f);
                 let axis = (a.at - a.coil.touch()).mix(b.at - b.coil.touch(), f);
@@ -75,7 +76,7 @@ impl Skin {
             }
             (a, b) => if f < 0.5 { a } else { b },
         };
-        let mut thread = strand::between(&a.strand, &b.strand, f);
+        let mut thread = strand::between(&a.stream.strand, &b.stream.strand, f);
         let heel = foot.map_or(vec![], |f| settle(&mut thread, &f));
         let tops = shell::tops(g, &mut depth, &shown);
         Moment { depth, tops, thread, heel }

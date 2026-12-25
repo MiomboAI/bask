@@ -152,7 +152,7 @@ impl Pool {
         for s in &mut self.streams {
             for _ in 0..FALLS {
                 if let Some(l) = s.advance(DT / FALLS as f32, |x, z| top + waves.sample(x, z).0) {
-                    let r = if s.beads.len() > 2 { s.radius(1) } else { s.mouth() };
+                    let r = if s.thread.beads.len() > 2 { s.thread.radius(1) } else { s.thread.mouth };
                     let rate = l.volume * FALLS as f32 / DT;
                     landed.push((l.at, r, l.volume));
                     jets.push(Plunge { at: l.at, r, speed: l.speed, rate: rate / FALLS as f32 });
@@ -220,7 +220,7 @@ impl Pool {
         State {
             level: self.level(),
             swell: self.waves.height.clone(),
-            strands: self.streams.iter().map(|s| s.strand()).collect(),
+            strands: self.streams.iter().map(|s| s.thread.strand()).collect(),
             bubbles: self.froth.bubbles(),
             share: self.other.iter().flat_map(|o| o.0.share.iter().map(|c| (c * 65535.0) as u16)).collect(),
             spray: self.spray.state(),
