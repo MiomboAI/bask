@@ -37,6 +37,9 @@ pub fn check(args: &Args) -> Result<(), String> {
         for (a, b) in &v.collisions {
             say!("! {a} and {b} cut through each other");
         }
+        for o in &v.buried_in {
+            say!("! the camera is in or under {o}");
+        }
         if !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > 3.0) {
             say!("! nothing named is in focus");
         }

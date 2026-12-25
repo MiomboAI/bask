@@ -141,6 +141,19 @@ pub fn collisions(names: &Names) -> Vec<(String, String)> {
     out
 }
 
+/// Objects the camera is inside of or beneath: above it, their outside is
+/// turned away.
+pub fn buries(names: &Names, eye: V3) -> Vec<String> {
+    let mut v: Vec<String> = names
+        .values()
+        .filter(|n| !n.parts && n.solid.touch(eye, V3::Y).is_some_and(|(_, up)| up.y > 0.0))
+        .map(|n| n.name.to_string())
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
 /// Is `p` inside the closed surface of `s`? Counts crossings along a ray.
 fn within(s: &Solid, p: V3) -> bool {
     let d = v3(0.271, 0.913, 0.305).norm();
@@ -212,6 +225,21 @@ mod tests {
         let get = |n: &str| s.sights.iter().find(|s| s.name == n).unwrap().hidden;
         assert!(get("b") > 0.9 && get("a") < 0.6);
         assert_eq!(s.collisions, [("a".to_string(), "c".to_string())]);
+    }
+
+    #[test]
+    fn low_stays_above_ground_and_buried_cameras_are_reported() {
+        let scene = "sheet 90000,90000\nbox 40,300,40\n";
+        let s = survey(&format!("{scene}camera on box low far"));
+        assert!(s.scene.camera.xf[0].o.y > 1.0 && s.buried_in.is_empty());
+        let s = survey(&format!("{scene}camera from 0,-50,900 on box"));
+        assert_eq!(s.buried_in, ["sheet"]);
+    }
+
+    #[test]
+    fn a_camera_on_a_point_is_focused_there() {
+        let s = survey("sheet 9000,9000\nbox 40\ncamera from 0,60,300 on 0,60,-100");
+        assert!((s.scene.camera.focus[0] - 400.0).abs() < 1.0);
     }
 
     #[test]

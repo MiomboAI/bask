@@ -20,6 +20,8 @@ pub struct View {
     fill: f32,
     /// Degrees above the horizon and around to the right.
     up: f32,
+    /// Was the height given as a word, which leaves room for judgement?
+    loose: bool,
     around: f32,
     roll: f32,
     from: Option<V3>,
@@ -73,6 +75,7 @@ impl Builder<'_> {
             subject: vec![],
             fill: 0.6,
             up: 16.0,
+            loose: true,
             around: 0.0,
             roll: 0.0,
             from: None,
@@ -149,7 +152,7 @@ impl Builder<'_> {
             }
             "from" => v.from = Some(point(&args.numbers(self, w, at)?)),
             "to" => v.to = Some(point(&args.numbers(self, w, at)?)),
-            "up" => v.up = args.numbers(self, w, at)?[0],
+            "up" => (v.up, v.loose) = (args.numbers(self, w, at)?[0], false),
             "around" => v.around = args.numbers(self, w, at)?[0],
             "roll" => v.roll = args.numbers(self, w, at)?[0],
             "fill" => {
@@ -246,12 +249,19 @@ impl Rig {
         let fit = (tall / (view.fill * tan_h)).max(across / (view.fill * tan_w));
         let distance = (fit + deep).max(deep * 1.25 + 1.0);
         let mut r = Rig { aspect, dur, aim, distance, focus: vec![], fixed: view.from, view, seed };
+        if r.view.loose && r.fixed.is_none() {
+            r.stay_above(names);
+        }
         let eye = r.eye(0.0).0;
         r.focus = if r.view.focus.is_empty() {
-            let front = |n: &Named| n.solid.cast(eye, (aim - eye).norm());
-            let near = r.view.subject.iter().filter_map(|s| front(&names[s])).fold(f32::INFINITY, f32::min);
             let to = (aim - eye).len();
-            vec![if near.is_finite() { near - to } else { -deep * 0.5 }]
+            let front = |n: &Named| n.solid.cast(eye, (aim - eye).norm());
+            let nearest = |t: &mut dyn Iterator<Item = f32>| t.min_by(f32::total_cmp).map(|t| t - to);
+            // On the subject's near side; on a given point; else on whatever
+            // is in the middle of the picture.
+            let subject = nearest(&mut r.view.subject.iter().filter_map(|s| front(&names[s])));
+            let point = r.view.to.map(|_| 0.0);
+            vec![subject.or(point).or_else(|| nearest(&mut names.values().filter_map(front))).unwrap_or(0.0)]
         } else {
             let fwd = (aim - eye).norm();
             let to = (aim - eye).len();
@@ -266,6 +276,21 @@ impl Rig {
             r.view.focus.iter().map(depth).collect()
         };
         r
+    }
+
+    /// `low` is as low as the ground allows: a lens lies on the table or the
+    /// grass, not under it.
+    fn stay_above(&mut self, names: &Names) {
+        for t in [0.0, self.dur] {
+            let (eye, aim, _) = self.eye(t);
+            let from = v3(eye.x, eye.y.max(aim.y) + 1.0, eye.z);
+            let below = names.values().filter_map(|n| n.solid.cast(from, -V3::Y)).min_by(f32::total_cmp);
+            let away = (eye - aim).len();
+            let least = below.map_or(f32::NEG_INFINITY, |t| from.y - t) + (0.03 * away).clamp(1.5, 40.0);
+            if eye.y < least {
+                self.view.up = ((least - aim.y) / away).clamp(-1.0, 1.0).asin().to_degrees();
+            }
+        }
     }
 
     /// Lens position, aim point and focal length at time `t`.

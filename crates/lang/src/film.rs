@@ -221,6 +221,8 @@ pub struct Survey {
     pub later: Vec<Sight>,
     /// Objects that cut through each other.
     pub collisions: Vec<(String, String)>,
+    /// Objects the camera is in or under when the shot begins.
+    pub buried_in: Vec<String>,
     pub scene: Scene,
 }
 
@@ -340,15 +342,16 @@ impl Stage<'_> {
     pub fn survey(&mut self) -> Fallible<Survey> {
         let aspect = self.film.w as f32 / self.film.h as f32;
         let dur = self.film.shots[self.shot].dur;
-        let mut at = |t: f32| -> Fallible<_> {
+        let mut at = |t: f32| -> Fallible<Survey> {
             let (mut scene, names, _) = self.instant(t)?;
             let rig = self.rig.as_ref().expect("staged");
             scene.camera = rig.camera(t, t, [rig.drift(&names, &self.first); 2]);
-            Ok((survey::sights(&scene, &names, aspect), survey::collisions(&names), scene))
+            let buried_in = survey::buries(&names, scene.camera.xf[0].o);
+            let sights = survey::sights(&scene, &names, aspect);
+            Ok(Survey { sights, later: vec![], collisions: survey::collisions(&names), buried_in, scene })
         };
-        let (sights, collisions, scene) = at(0.0)?;
-        let (later, ..) = at(dur)?;
-        Ok(Survey { sights, later, collisions, scene })
+        let start = at(0.0)?;
+        Ok(Survey { later: at(dur)?.sights, ..start })
     }
 
     /// The scene during the exposure of `frame`.
