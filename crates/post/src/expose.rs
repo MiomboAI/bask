@@ -52,11 +52,16 @@ struct Patch {
 /// Meter the frames of a shot (any size, noise tolerated) and apply the
 /// look's corrections.
 pub fn meter(frames: &[Frame], look: &Look) -> Exposure {
-    let patches: Vec<Patch> = frames.iter().flat_map(patches).collect();
+    let patches: Vec<Vec<Patch>> = frames.iter().map(patches).collect();
     let scale = match look.ev100 {
         // Saturation-based speed: the scale puts 18% grey where a meter would.
         Some(ev) => 1.0 / (1.2 * 2f32.powf(ev)),
-        None => automatic(&patches),
+        None => {
+            // The middle one: a lamp may pass close by in another.
+            let mut scales: Vec<f32> = patches.iter().map(|p| automatic(p)).collect();
+            scales.sort_by(f32::total_cmp);
+            scales[scales.len() / 2]
+        }
     };
     Exposure { scale: scale * 2f32.powf(look.ev), balance: balance(&patches, look) }
 }
@@ -127,12 +132,12 @@ fn automatic(patches: &[Patch]) -> f32 {
 }
 
 /// Gains that make part of the light's colour neutral.
-fn balance(patches: &[Patch], look: &Look) -> V3 {
+fn balance(patches: &[Vec<Patch>], look: &Look) -> V3 {
     let neutral = if look.white > 0.0 {
         1e6 / look.white
     } else {
         let mut sum = V3::ZERO;
-        for p in patches {
+        for p in patches.iter().flatten() {
             // The light on the subject, or what shines back where no card
             // could tell.
             let (c, k) = if p.trust > 0.0 { (p.card, p.trust) } else { (p.light, 0.05) };
@@ -222,6 +227,14 @@ mod tests {
         let e = meter(std::slice::from_ref(&f), &Look::default());
         let after = e.scale * f.radiance(64 * 20).luma();
         assert!((after / before).log2().abs() < 0.2, "{before} -> {after}");
+    }
+
+    #[test]
+    fn a_blinding_moment_does_not_darken_the_shot() {
+        let calm = wall(0.3, V3::splat(100.0));
+        let (blind, look) = (wall(0.3, V3::splat(1e5)), Look::default());
+        let shot = meter(&[calm.clone(), blind, calm.clone()], &look);
+        assert_eq!(shot.scale, meter(&[calm], &look).scale);
     }
 
     #[test]

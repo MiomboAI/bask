@@ -78,13 +78,21 @@ so every stage is 8-wide. Next-event estimation with multiple importance
 sampling. Clear bodies nest by `rank`. `Frame` carries diffuse and glossy
 light separately, with variance and features, for the filter in `em-post`.
 
+`camera` aims rays through `lens`: a pupil cut by iris and barrel, spherical
+aberration, field curvature. Small lamps far out of focus are not left to
+chance: `bokeh` works out through which patch of the pupil each pixel sees
+them and draws their discs without noise into `Frame::lamps`; paths walk
+through these lamps until they have met a surface.
+
 ## Finish (`em-post`)
 
 `expose` meters three small frames of a shot, once: the light on whatever is
 in focus, the brightness of the picture, the highlights. `develop` then goes
-the way of the light: `glare` (scatter in the lens, halation in the film base),
-fall-off, `grain` in stops of exposure, `print` (one measured curve for
-negative and print, crosstalk, tints), dither to bytes.
+the way of the light: `optics` (red and blue images of unequal size, dark
+corners), `glare` (scatter in the lens, halation in the film base) with `star`
+(spikes from the iris, stopped down only), `grain` in stops of exposure,
+`print` (one measured curve for negative and print, crosstalk, tints), dither
+to bytes.
 
 ## Sound (`em-sound`)
 

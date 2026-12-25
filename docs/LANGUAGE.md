@@ -39,7 +39,8 @@ colour; a number is stops), `light window left`.
 **Camera** on the `shot` line, or a `camera` line in its block: lens and stop; `on X..`; `macro close medium wide far` or `fill 70%`;
 `top high eye level low` or `up 25`; `front left right side back` or
 `around 40`; moves `push pull orbit truck rise sink pan tip zoom [amount]`;
-`focus X`, `rack A B 1..2.5`, `shift .2,0`, `handheld`, `still`, `follow`;
+`focus X`, `rack A B 1..2.5`, `shift .2,0`, `handheld`, `still`, `follow`,
+`anamorphic`;
 or exact `from x,y,z to x,y,z`.
 **Cuts** `fade in 1s` and `fade out 1s` on a `shot` line, or alone for the
 whole film, sound included.
