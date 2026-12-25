@@ -60,7 +60,8 @@ hazy|night`, `haze 80m`; `light window left`, `light left high soft warm -1`
 (words for side, height, size, colour; a number is stops), or exactly `light
 at x,y,z on mug`.
 **Camera** on the `shot` line, or a `camera` line in its block: lens and stop;
-`on X..`; `macro close medium wide far` or `fill 70%` of the picture's height;
+`on X..`, or `on watch.balance` for a part named inside a `def` of your own;
+`macro close medium wide far` or `fill 70%` of the picture's height;
 `top high eye level low` or `up 25`; `front left right side back` or
 `around 40`; moves `push pull orbit truck rise sink pan tip zoom`, each with an
 amount (`push 20%`, `truck left 30cm`, `orbit 40`) spread over the shot;

@@ -42,6 +42,8 @@ const OBJECT: Phrases = &[
     ("over !", "above"),
     ("below", "under"),
     ("beneath", "under"),
+    ("called", "as"),
+    ("named", "as"),
     ("full of", "with"),
     ("filled with", "with"),
 ];
@@ -236,6 +238,7 @@ impl Rewriter<'_> {
             StmtKind::Cmd(c) if c.head == "shot" && top => StmtKind::Cmd(self.shot(c, span, known)),
             StmtKind::Cmd(mut c) => {
                 c.args = self.phrases(&c.head, std::mem::take(&mut c.args), known);
+                c.bind = c.bind.or_else(|| christened(&mut c.args));
                 if c.head == "camera" {
                     let args = self.developing(&mut c.args);
                     if !args.is_empty() {
@@ -417,6 +420,15 @@ impl Rewriter<'_> {
         }
         known.extend(all[i].iter().cloned());
         out.push(s);
+    }
+}
+
+/// Take `as cup` out of a line: `mug blue as cup` is `cup = mug blue`.
+fn christened(args: &mut Vec<Arg>) -> Option<String> {
+    let i = args.windows(2).position(|a| matches!((&a[0].e, &a[1].e), (Expr::Name(w), Expr::Name(_)) if w == "as"))?;
+    match args.drain(i..i + 2).nth(1)?.e {
+        Expr::Name(n) => Some(n),
+        _ => None,
     }
 }
 

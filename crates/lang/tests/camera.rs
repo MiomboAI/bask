@@ -77,3 +77,35 @@ fn a_camera_going_around_a_long_thing_keeps_its_distance() {
     let [a, b] = eyes(src);
     assert!((a.len() - b.len()).abs() < 0.5, "{} {}", a.len(), b.len());
 }
+
+#[test]
+fn parts_inside_objects_can_be_looked_at() {
+    let watch = "def watch\n  plate = box 40,2,40\n  balance = ball 2 at 15,2,0\nwatch\n";
+    let whole = &seen(&format!("{watch}shot 4s 50mm still on watch"), &[0.0])[0];
+    let part = &seen(&format!("{watch}shot 4s 50mm still on watch.balance"), &[0.0])[0];
+    // Much closer, aimed at the ball and not at the middle of the plate.
+    assert!(part.xf[0].o.len() * 3.0 < whole.xf[0].o.len(), "{:?} {:?}", part.xf[0].o, whole.xf[0].o);
+    let to = V3::new(15.0, 4.0, 0.0) - part.xf[0].o;
+    assert!(to.norm().dot(-part.xf[0].z) > 0.999, "{:?}", part.xf[0]);
+}
+
+#[test]
+fn parts_go_where_their_object_goes() {
+    let watch = "def watch\n  box 40,2,40 as plate\n  ball 2 as balance at 15,2,0\n";
+    let at = |place: &str| {
+        let c = &seen(&format!("{watch}watch {place}\nshot 4s 50mm still from 0,60,200 on watch.balance"), &[0.0])[0];
+        // Where the axis of the lens meets the height of the ball.
+        let (o, d) = (c.xf[0].o, -c.xf[0].z);
+        o + d * ((4.0 - o.y) / d.y)
+    };
+    assert!(near(at("at 0,0,0"), V3::new(15.0, 4.0, 0.0)), "{:?}", at("at 0,0,0"));
+    assert!(near(at("at 30,0,0 turn 90"), V3::new(30.0, 4.0, 15.0)), "{:?}", at("at 30,0,0 turn 90"));
+}
+
+#[test]
+fn a_part_that_does_not_exist_is_reported_with_those_that_do() {
+    let src = "def watch\n  box 40,2,40 as plate\n  ball 2 at 15,2,0 as balance\nwatch\nshot 4s on watch.balanse";
+    let film = Film::compile(src).unwrap();
+    let e = film.stage(0, Cache::default()).err().expect("no such part").iter().map(|e| e.msg.clone()).collect::<Vec<_>>().join("; ");
+    assert!(e.contains("watch.balanse"), "{e}");
+}

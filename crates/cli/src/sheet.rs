@@ -55,7 +55,9 @@ pub fn look(args: &Args) -> Result<(), String> {
         let frames = film.frames(s);
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
         let survey = stage.survey().map_err(|e| source.report(e))?;
-        for c in complaints(&survey).iter().filter(|_| !film.shots[s].card) {
+        // A card has nothing in it that was filmed.
+        let filmed = !film.shots[s].card;
+        for c in complaints(&survey).iter().filter(|_| filmed) {
             eprintln!("! shot {}: {c}", s + 1);
         }
         let mut shot_cache = ShotCache::new(Some(still));
@@ -67,11 +69,11 @@ pub fn look(args: &Args) -> Result<(), String> {
             let raw = trace(&scene, &mut shot_cache, &set);
             let px = if args.on("raw") { raw.beauty() } else { still(&raw) };
             let mut px = develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32);
-            titles(&mut px, w, h, &stage.titles(f).map_err(|e| source.report(e))?);
-            let rgb = to_bytes(&px, f as u32);
-            for r in photo::unlike(&rgb, w, h).iter().take(REMARKS) {
+            for r in photo::unlike(&to_bytes(&px, f as u32), w, h).iter().take(REMARKS).filter(|_| filmed) {
                 eprintln!("! shot {} at {t}s: {r}", s + 1);
             }
+            titles(&mut px, w, h, &stage.titles(f).map_err(|e| source.report(e))?);
+            let rgb = to_bytes(&px, f as u32);
             let (x, y) = (k % cols * w, k / cols * h);
             for (j, row) in rgb.chunks_exact(w * 3).enumerate() {
                 page[((y + j) * cw + x) * 3..][..w * 3].copy_from_slice(row);

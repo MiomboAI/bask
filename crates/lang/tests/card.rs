@@ -42,8 +42,9 @@ fn what_it_mentions_in_passing_works_too() {
         "85mm f2 on it close low push 10%", "macro on it", "fill 70% up 25 around 40 on it", "on it truck left 30cm orbit 40",
         "on it focus it shift .2,0 handheld", "on it rack it mug 1..1.5 anamorphic", "from 0,90,80 on it follow",
         "from 0,90,80 to 20,90,80 on it", "on it side back kodak ev -1 fade out 1s", "on it zoom 85mm still",
+        "on it.ear",
     ];
-    let film = |thing: &str, around: &str, shot: &str| format!("{around}\nshot 2s {shot}\n  table\n    mug\n    it = ball 3\n    {}", thing.replace("\n", "\n  "));
+    let film = |thing: &str, around: &str, shot: &str| format!("def toy\n  ball 3\n  ear = ball 1 at 2,5,0\n{around}\nshot 2s {shot}\n  table\n    mug\n    it = toy\n    {}", thing.replace("\n", "\n  "));
     let all = things.iter().map(|t| film(t, "", "on it")).chain(around.iter().map(|a| film("", a, "on it"))).chain(shots.iter().map(|s| film("", "", s)));
     let faults: Vec<String> = all
         .filter_map(|src| match Film::compile(&src) {

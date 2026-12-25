@@ -25,7 +25,7 @@ use crate::vista::{Crop, VISTA};
 use em_base::{hash, Xf};
 use em_geo::{Mesh, Shape};
 use em_scene::Slot;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -35,6 +35,9 @@ pub struct Library {
     pub defs: HashMap<String, Rc<Def>>,
     pub mats: HashMap<String, Rc<Def>>,
     pub mods: HashMap<String, Rc<Def>>,
+    /// Names inside definitions that the film looks at from outside, as in
+    /// `on watch.balance`.
+    pub sought: HashSet<String>,
     pub looks: HashMap<String, Rc<Def>>,
     /// Places to be in: definitions written `set`.
     pub sets: HashMap<String, Rc<Def>>,
@@ -277,6 +280,9 @@ impl<'a> Builder<'a> {
             timed,
             blends: c.head == GROUP || c.head == "cover",
         };
+        for w in words.iter().filter(|w| self.depth > 0 && self.lib.sought.contains(**w)) {
+            out.parts.push(((*w).into(), named.whole.outline().to_vec()));
+        }
         let mut added = made.inner;
         added.forget(LAST);
         added.enter(&words, named);

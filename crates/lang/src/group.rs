@@ -38,6 +38,8 @@ pub struct Group {
     pub vistas: Vec<Vista>,
     /// Scenery (floor, room): never aimed at, never an obstacle.
     pub set: bool,
+    /// Outlines of the parts that the film looks at, by name.
+    pub parts: Vec<(Rc<str>, Vec<V3>)>,
 }
 
 impl Group {
@@ -64,6 +66,7 @@ impl Group {
         self.sounds.extend(o.sounds.iter().map(|c| Cue { id: hash::combine64(id, c.id), ..c.clone() }));
         self.sims.extend(o.sims.iter().map(|s| Order { id: hash::combine64(id, s.id), ..s.clone() }));
         self.vistas.extend(o.vistas.iter().map(|v| Vista { id: hash::combine64(id, v.id), ..v.clone() }));
+        self.parts.extend(o.parts.iter().cloned());
     }
 
     pub fn transform(&mut self, m: &Xf) {
@@ -92,6 +95,7 @@ impl Group {
         }
         // Land has no edges and no front: it can only be moved.
         self.vistas.iter_mut().for_each(|v| v.at = m.point(v.at));
+        self.parts.iter_mut().flat_map(|p| &mut p.1).for_each(|q| *q = m.point(*q));
     }
 
     /// The land in this group and where its origin stands.
@@ -211,6 +215,15 @@ impl Solid {
         };
         let (world, feet, peaks, outline) = Default::default();
         Rc::new(Solid { bounds, group, origin, world, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default() })
+    }
+
+    /// What `whole` is when only the points of `outline` matter for its size.
+    pub fn part(whole: &Solid, outline: Vec<V3>) -> Rc<Solid> {
+        let mut bounds = Aabb::EMPTY;
+        outline.iter().for_each(|p| bounds.grow(*p));
+        let (world, feet, peaks) = Default::default();
+        let (group, outline) = (whole.group.clone(), OnceCell::from(outline));
+        Rc::new(Solid { bounds, origin: bounds.center(), group, world, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default() })
     }
 
     pub fn moved(&self, m: &Xf) -> Rc<Solid> {

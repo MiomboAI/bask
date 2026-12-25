@@ -1,7 +1,7 @@
 //! The objects a statement can speak of, and all that were ever placed.
 
 use crate::group::{Group, Solid};
-use em_base::{Aabb, Xf};
+use em_base::{Aabb, Xf, V3};
 use std::collections::HashMap;
 use std::ops::Index;
 use std::rc::Rc;
@@ -33,6 +33,13 @@ impl Named {
         self.whole.bounds
     }
 
+    /// A part of this object, seen as `outline`. Rays still meet the object
+    /// as a whole.
+    fn part(&self, name: &str, outline: &[V3]) -> Named {
+        let solid = Solid::part(&self.whole, outline.to_vec());
+        Named { name: name.into(), solid: solid.clone(), whole: solid, timed: self.timed, blends: true }
+    }
+
     /// Put something else in its place, made from what it is.
     pub fn change(&mut self, f: impl Fn(&Solid) -> Rc<Solid>) {
         let bare = Rc::ptr_eq(&self.solid, &self.whole);
@@ -47,6 +54,9 @@ impl Named {
 pub struct Names {
     all: Vec<Named>,
     by_word: HashMap<String, usize>,
+    /// Parts of objects, as `watch.balance`: things to look at, not to build
+    /// with.
+    parts: HashMap<String, Named>,
 }
 
 impl Names {
@@ -72,15 +82,28 @@ impl Names {
         self.by_word.remove(word);
     }
 
+    /// Now that everything is in place, let the parts that objects have marked
+    /// be spoken of.
+    pub fn name_parts(&mut self) {
+        for (word, &i) in &self.by_word {
+            let n = &self.all[i];
+            for (part, outline) in &n.whole.group.parts {
+                let name = format!("{word}.{part}");
+                self.parts.insert(name.clone(), n.part(&name, outline));
+            }
+        }
+    }
+
     pub fn get(&self, word: &str) -> Option<&Named> {
-        self.by_word.get(word).map(|&i| &self.all[i])
+        self.by_word.get(word).map(|&i| &self.all[i]).or_else(|| self.parts.get(word))
     }
     pub fn contains_key(&self, word: &str) -> bool {
-        self.by_word.contains_key(word)
+        self.get(word).is_some()
     }
     pub fn keys(&self) -> impl Iterator<Item = &String> {
-        self.by_word.keys()
+        self.by_word.keys().chain(self.parts.keys())
     }
+    /// Every object, but not the parts.
     pub fn values(&self) -> impl Iterator<Item = &Named> {
         self.all.iter()
     }
@@ -98,7 +121,7 @@ impl Names {
 impl Index<&str> for Names {
     type Output = Named;
     fn index(&self, word: &str) -> &Named {
-        &self.all[self.by_word[word]]
+        self.get(word).expect("names are looked up before they are used")
     }
 }
 

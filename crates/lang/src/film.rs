@@ -1,7 +1,7 @@
 //! Whole programs: definitions, shots, and the scene at any instant.
 
 use crate::ast::*;
-use crate::build::{Builder, Cache, Library, Names};
+use crate::build::{Builder, Cache, Library, Names, STAGE};
 use crate::error::Error;
 use crate::eval::Clock;
 use crate::group::Group;
@@ -109,6 +109,19 @@ fn take_fades(body: &mut Vec<Stmt>, errors: &mut Vec<Error>) -> [f32; 2] {
     fade
 }
 
+/// Parts of objects that a statement about the picture speaks of:
+/// `camera on watch.balance`.
+fn parts_seen(s: &Stmt) -> Vec<String> {
+    let part = |a: &Arg| match &a.e {
+        Expr::Member(_, part) => Some(part.clone()),
+        _ => None,
+    };
+    match &s.kind {
+        StmtKind::Cmd(c) if STAGE.contains(&c.head.as_str()) => c.args.iter().filter_map(part).collect(),
+        _ => vec![],
+    }
+}
+
 type Fallible<T> = std::result::Result<T, Vec<Error>>;
 
 impl Film {
@@ -186,6 +199,8 @@ impl Film {
         // ends, and the picture next to them.
         f.shots[..=first].iter_mut().for_each(|s| s.fade[0] += open);
         f.shots[last..].iter_mut().for_each(|s| s.fade[1] += close);
+        let all = f.shots.iter().flat_map(|s| s.common.iter().chain(&s.body));
+        f.lib.sought = all.flat_map(parts_seen).collect();
         if errors.is_empty() {
             Ok(f)
         } else {
@@ -414,6 +429,7 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
         let sky = Cmd { head: "sky".into(), args: vec![], body: vec![], bind: None };
         m.air.push((sky, Span::default()));
     }
+    m.names.name_parts();
     (b, m)
 }
 

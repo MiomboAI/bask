@@ -182,14 +182,14 @@ impl Builder<'_> {
     fn view_setting(&mut self, w: &str, at: Span, args: &mut Cursor, names: &Names, v: &mut View) -> Result<()> {
         match w {
             "on" => {
-                while let Some(Expr::Name(n)) = args.peek() {
-                    if !names.contains_key(n) {
+                while let Some(n) = args.peek().and_then(spoken) {
+                    if !names.contains_key(&n) {
                         if v.subject.is_empty() {
-                            return err(at, self.no_such(n, "object", names.keys()));
+                            return err(at, self.no_such(&n, "object", names.keys()));
                         }
                         break;
                     }
-                    v.subject.push(n.clone());
+                    v.subject.push(n);
                     args.next();
                 }
                 if v.subject.is_empty() {
@@ -215,12 +215,12 @@ impl Builder<'_> {
             "follow" => v.follow = true,
             "focus" | "rack" => {
                 for _ in 0..if w == "rack" { 2 } else { 1 } {
-                    v.focus.push(match args.peek() {
-                        Some(Expr::Name(n)) if names.contains_key(n) => {
+                    v.focus.push(match args.peek().and_then(spoken) {
+                        Some(n) if names.contains_key(&n) => {
                             args.next();
-                            Focus::On(n.clone())
+                            Focus::On(n)
                         }
-                        Some(Expr::Name(n)) => return err(at, self.no_such(n, "object", names.keys())),
+                        Some(n) => return err(at, self.no_such(&n, "object", names.keys())),
                         _ => Focus::At(args.numbers(self, w, at)?[0]),
                     });
                 }
@@ -242,6 +242,15 @@ impl Builder<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// The object or the part of one an argument speaks of: `mug`, `mug.handle`.
+pub(crate) fn spoken(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Name(n) => Some(n.clone()),
+        Expr::Member(of, part) => Some(format!("{}.{part}", spoken(of)?)),
+        _ => None,
     }
 }
 

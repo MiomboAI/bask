@@ -8,6 +8,7 @@ use crate::eval::named_color;
 use crate::group::Group;
 use crate::lamps::white;
 use crate::value::Val;
+use crate::view::spoken;
 use em_base::{v3, Xf, V3};
 use em_scene::LightShape;
 
@@ -79,8 +80,11 @@ impl Builder<'_> {
                 "up" => el = args.numbers(self, w, a.span)?[0],
                 "around" => from.az = Some(args.numbers(self, w, a.span)?[0]),
                 "on" => {
-                    aim = match args.word(|n| names.get(n).map(|n| n.bounds().center())) {
-                        Some(p) => p,
+                    aim = match args.peek().and_then(spoken).and_then(|n| names.get(&n)) {
+                        Some(n) => {
+                            args.next();
+                            n.bounds().center()
+                        }
                         None => match args.value(self, "on", a.span)?.v3() {
                             Some(p) => p,
                             None => return err(a.span, "a light shines on an object or on x,y,z"),
