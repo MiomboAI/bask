@@ -26,8 +26,10 @@ pub struct Jug {
     /// What bubbles are made of.
     pub bubble: Arc<[Mat]>,
     pub liquid: Liquid,
-    /// Where the liquid leaves, and what it is meant to land on.
+    /// Where the liquid leaves, where it comes down if it is flung there, and
+    /// what it is meant to land on.
     pub from: V3,
+    aim: Option<V3>,
     base: Aabb,
     /// The vessel it lands in, if it is one, and whether that holds liquid.
     vessel: Option<(Vessel, bool)>,
@@ -47,7 +49,10 @@ impl Jug {
         let early = vec![path[0]; (-begin * RATE).round() as usize];
         let from = self.after - begin;
         let lasts = self.lasts.min(end - self.after).max(0.0);
-        Spout { path: early.into_iter().chain(path.iter().copied()).collect(), rate: self.rate, from, until: from + lasts }
+        let path: Vec<V3> = early.into_iter().chain(path.iter().copied()).collect();
+        // The aim keeps its place under the opening wherever that starts.
+        let aim = self.aim.map_or(path[0], |a| path[0] + (a - self.from));
+        Spout { path, rate: self.rate, from, until: from + lasts, ..Spout::default() }.aimed(aim)
     }
 
     /// How much is poured before `end`, in cm^3, and for how many seconds.
@@ -70,12 +75,19 @@ impl Jug {
     /// The column between the spout and what the liquid lands on.
     pub fn extent(&self) -> Aabb {
         let (p, side) = (self.from, v3(1.0, 0.0, 1.0));
-        Aabb::new(v3(p.x, self.base.hi.y, p.z) - side, p + side)
+        let foot = self.aim.unwrap_or(p);
+        let mut b = Aabb::new(v3(foot.x, self.base.hi.y, foot.z) - side, p + side);
+        b.grow(p - side);
+        b.grow(v3(foot.x, self.base.hi.y, foot.z) + side);
+        b
     }
 }
 
 /// Viscosity in Pa s of a material that says nothing about it: like paint.
 const THICK: f32 = 2.0;
+/// Below this, g/(cm s), a liquid keeps the speed it had at the lip; thicker
+/// ones creep over it and fall straight.
+const RUNNY: f32 = 3.0;
 
 /// How a material flows.
 pub fn liquid(m: &Mat) -> Liquid {
@@ -195,7 +207,6 @@ impl Builder<'_> {
         let Some(mat) = &asked.got.mat else { return err(at, "pour takes a liquid, as in: pour honey on pancakes") };
         let mat = self.material(&self.flowing(mat).edited(&asked.got.edits), at)?;
         let solid = &asked.base;
-        let from = asked.from()?.unwrap_or(asked.over(14.0));
         let fill = solid.as_ref().and_then(|s| s.group.sims.iter().find_map(Order::fill));
         let mixture = match fill {
             Some((_, f)) => self.mixture(&f.body[0].mats[0], &mat, at)?,
@@ -210,11 +221,18 @@ impl Builder<'_> {
             (None, Some(s)) => self.cache.bakes.pools.vessel(s, s.middle(), false).map(|v| ((*v).clone(), false)),
             _ => None,
         };
+        let liquid = liquid(&mat);
+        // What is runny leaves in an arc, from beside a vessel to its middle.
+        let into = vessel.as_ref().map(|v| &v.0).filter(|_| liquid.viscosity < RUNNY);
+        let aim = into.map(|v| v.foot + V3::Y * (0.5 * v.deep));
+        let beside = into.map_or(V3::ZERO, |v| v3(0.7 * v.reach + 2.0, 0.0, -0.4 * v.reach));
+        let from = asked.from()?.unwrap_or(asked.over(14.0) + beside);
         let jug = Jug {
+            aim,
             vessel,
             mixture: mixture.map(|m| [m].into()),
             bubble: [self.material(&bubble, at)?].into(),
-            liquid: liquid(&mat),
+            liquid,
             mats: [mat].into(),
             from,
             base: asked.bounds(),

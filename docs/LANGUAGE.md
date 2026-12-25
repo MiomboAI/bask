@@ -66,7 +66,7 @@ What falls into a drink or a bowl of milk splashes, and floats or sinks by the
 weight of its material (`stock .5,1,1`: g/cm3 comes first); with `after -3s` it
 is in there when the scene begins.
 `pour honey on pancakes` (`syrup chocolate caramel cream batter paint`, or any
-material; `visc`, in Pa s, says how thick it is) runs from 14 cm above, `from 0,20,0`, `rate 8` ml/s, `after 1s`, `for 3s`;
+material; `visc`, in Pa s, says how thick it is) runs from 14 cm above, `from 5,20,0` (drinks arc from there into the cup), `rate 8` ml/s, `after 1s`, `for 3s`;
 `after -2s` starts under way. A cup, bowl or glass fills up, with waves and
 bubbles; `pour milk in mug` clouds the coffee in it. `steam on mug` and `smoke
 on candle` rise in wisps: `thick 2`, `tall 30`, `draft 20,0,0` (cm/s), `after`,

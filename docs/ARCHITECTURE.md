@@ -109,6 +109,11 @@ The noise filter takes rare bright samples for sparks, which in a picture of few
 paths are the indirect light itself; `regain` gives every surface back what it
 lost that way.
 
+One window of the filter cannot tell blotches wider than itself from light. The
+fit is therefore repeated on the picture at half and at a quarter of its size,
+and each smaller answer corrects the next larger one, but by no more than the
+noise explains: what is off by more is an edge that the small picture misses.
+
 `lights` answers three questions: where to look for light, how likely that
 was, and what comes from there. Lamps, sun, sky and windows are leaves of one
 tree that weighs eight children at a time, so two lamps and two hundred cost
@@ -120,7 +125,9 @@ carry are thinned out.
 
 Half of the samples go evenly to all pixels; `plan` spreads the rest by how
 much the first ones disagreed and how much work they were, so `Settings::spp`
-is an average. Lobes that a path meets after a wide one are widened a little,
+is an average. How many a shot gets is found by trial (`effort` in `em-cli`):
+two of its frames are taken twice at four paths per pixel, and what is not the
+same in both after the filter would crawl from frame to frame. Lobes that a path meets after a wide one are widened a little,
 less the more samples there are: lamps seen by way of glossy things are then
 found by asking them instead of by accident. `Settings::exact` leaves both
 out, for references.

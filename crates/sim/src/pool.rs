@@ -369,7 +369,7 @@ mod tests {
         // Wide at the foot, and narrower at every height.
         let cast = |o: V3, d: V3| if d.y < 0.0 { Some(o.y) } else { (o.y < 9.0).then(|| 4.0 - 0.2 * o.y - o.x.hypot(o.z)) };
         let flask = Arc::new(Vessel::find(v3(0.0, 10.0, 0.0), cast).unwrap());
-        let spout = Spout { path: vec![v3(0.0, 18.0, 0.0)], rate: 60.0, from: 0.0, until: 3.0 };
+        let spout = Spout { path: vec![v3(0.0, 18.0, 0.0)], rate: 60.0, from: 0.0, until: 3.0, ..Spout::default() };
         let mut bake = alone(Pool::new(flask, Liquid::kitchen(0.001), 30.0, vec![spout], false));
         let mut sizes = vec![];
         for k in 0..60 {
@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn a_glass_fills_and_calms_down() {
         let water = Liquid::kitchen(0.001);
-        let spout = Spout { path: vec![v3(0.8, 18.0, 0.0)], rate: 40.0, from: 0.0, until: 1.0 };
+        let spout = Spout { path: vec![v3(0.8, 18.0, 0.0)], rate: 40.0, from: 0.0, until: 1.0, ..Spout::default() };
         let mut bake = alone(Pool::new(glass(), water, 30.0, vec![spout], true));
         let high = |s: &State| s.swell.iter().fold(0.0f32, |m, h| m.max(h.abs()));
         let area = std::f32::consts::PI * 3.5 * 3.5;

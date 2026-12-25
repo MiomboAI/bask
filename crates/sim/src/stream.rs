@@ -15,10 +15,12 @@ use std::collections::VecDeque;
 use std::f32::consts::PI;
 
 /// Where liquid comes from, and when. Seconds count from the first tick.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Spout {
     /// Position of the opening at every tick; the last one stays.
     pub path: Vec<V3>,
+    /// Speed sideways at which it leaves, cm/s.
+    pub fling: V3,
     /// cm^3 per second.
     pub rate: f32,
     pub from: f32,
@@ -26,9 +28,18 @@ pub struct Spout {
 }
 
 impl Spout {
+    /// The same tipped so that what leaves it comes down at `place`, as far
+    /// as a hand gets it to.
+    pub fn aimed(self, place: V3) -> Spout {
+        let way = place - self.path[0];
+        let falls = ((LEAVE * LEAVE - 2.0 * GRAVITY * way.y).max(0.0).sqrt() - LEAVE) / GRAVITY;
+        let fling = v3(way.x, 0.0, way.z) * (1.0 / falls.max(1e-2));
+        Spout { fling: fling * (FLING / fling.len().max(FLING)), ..self }
+    }
+
     /// Everything that sets it apart from others.
     pub fn numbers(&self) -> impl Iterator<Item = f32> + '_ {
-        let path = self.path.iter().flat_map(|p| [p.x, p.y, p.z]);
+        let path = [&self.fling].into_iter().chain(&self.path).flat_map(|p| [p.x, p.y, p.z]);
         [self.rate, self.from, self.until].into_iter().chain(path)
     }
 }
@@ -60,6 +71,8 @@ const EBB: f32 = 0.7;
 /// Speed at the opening, cm/s: that of a jug tipped by hand. What varies with
 /// the rate is how wide the liquid runs over the lip.
 const LEAVE: f32 = 14.0;
+/// The most it is flung sideways, by a narrow spout.
+const FLING: f32 = 70.0;
 /// Thinner than this, the thread snaps off the spout.
 const THIN: f32 = 0.006;
 
@@ -135,7 +148,7 @@ impl Stream {
             return;
         }
         let (p, before) = (self.opening(t), self.opening(t - dt));
-        let sideways = (p - before) / dt;
+        let sideways = (p - before) / dt + self.spout.fling;
         match self.beads.back_mut() {
             Some(b) => b.volume = q * dt,
             // It starts as a drop that hangs until it is heavy enough.
@@ -292,7 +305,7 @@ mod tests {
 
     fn pour(viscosity: f32, seconds: f32) -> (Stream, f32) {
         let liquid = Liquid { density: 1.4, ..Liquid::kitchen(0.1 * viscosity) };
-        let spout = Spout { path: vec![v3(0.0, 20.0, 0.0)], rate: 8.0, from: 0.0, until: 2.0 };
+        let spout = Spout { path: vec![v3(0.0, 20.0, 0.0)], rate: 8.0, from: 0.0, until: 2.0, ..Spout::default() };
         let mut s = Stream::new(liquid, spout);
         let mut landed = 0.0;
         for _ in 0..(seconds * 600.0) as usize {
@@ -321,7 +334,7 @@ mod tests {
     fn a_swinging_spout_lets_go_a_smooth_curve() {
         let x = |t: f32| 5.5 * (5.0 * t).sin();
         let path = (0..90).map(|k| v3(x(k as f32 / crate::RATE), 15.0, 0.0)).collect();
-        let spout = Spout { path, rate: 5.0, from: 0.0, until: 2.0 };
+        let spout = Spout { path, rate: 5.0, until: 2.0, ..Spout::default() };
         let mut s = Stream::new(Liquid::kitchen(2.0), spout);
         for _ in 0..600 {
             s.advance(1.0 / 600.0, |_, _| 0.0);
@@ -335,6 +348,18 @@ mod tests {
         let xs: Vec<f32> = s.beads.iter().skip(1).map(|b| b.p.x).collect();
         let bend = xs.windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs()).fold(0.0, f32::max);
         assert!(bend < 0.003, "a step of {bend} cm");
+    }
+
+    #[test]
+    fn an_aimed_stream_comes_down_where_it_should() {
+        let place = v3(-4.0, 3.0, 1.0);
+        let spout = Spout { path: vec![v3(2.0, 18.0, 0.0)], rate: 30.0, until: 2.0, ..Spout::default() };
+        let mut s = Stream::new(Liquid::kitchen(0.001), spout.aimed(place));
+        let landed = (0..600).filter_map(|_| s.advance(1.0 / 600.0, |_, _| place.y)).last().unwrap();
+        assert!((landed.at - place).len() < 0.4, "{:?}", landed.at);
+        // It bends on the way: half way down it is less than half way across.
+        let mid = s.beads.iter().find(|b| b.p.y > 10.5).unwrap().p;
+        assert!(mid.x < -1.0 - 0.3, "{mid:?}");
     }
 
     #[test]

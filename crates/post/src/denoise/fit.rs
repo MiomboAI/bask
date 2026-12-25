@@ -24,6 +24,11 @@ const ENOUGH: f32 = 2.0;
 const DAMP: f64 = 0.005;
 /// Damping that keeps the equations solvable where guides do not vary.
 const FIRM: f64 = 1e-6;
+/// How often the picture is halved for the sake of wide blotches.
+const DEEPER: usize = 2;
+/// How far a smaller picture may correct a larger one, in standard deviations
+/// of the noise there. What is off by more is an edge that it does not see.
+const CHANGE: f32 = 0.3;
 
 /// Distance between centres.
 const STRIDE: usize = 3;
@@ -46,10 +51,40 @@ const MOST: usize = 9;
 type Slopes = [[f32; 3]; MOST];
 
 /// Clean every kind of light by itself; returns its three channels.
+///
+/// A window only takes out noise finer than itself. Blotches wider than that
+/// are told from light by a fit to the picture at half the size, and so on.
 pub fn fit(light: &[Signal], guides: &[&Plane]) -> Vec<Vec<Plane>> {
+    pyramid(light, guides, DEEPER, true).into_iter().map(|a| a.c).collect()
+}
+
+/// What the fits say of one kind of light: three channels, and the weight of
+/// the answers that went into every pixel.
+struct Answer {
+    c: Vec<Plane>,
+    weight: Plane,
+}
+
+/// Fits at one size, put right by those at `deeper` smaller ones.
+fn pyramid(light: &[Signal], guides: &[&Plane], deeper: usize, whole: bool) -> Vec<Answer> {
+    let mut fine = level(light, guides, whole);
+    if deeper > 0 {
+        let light: Vec<Signal> = light.iter().map(Signal::half).collect();
+        let guides: Vec<Plane> = guides.iter().map(|g| g.half()).collect();
+        let coarse = pyramid(&light, &guides.iter().collect::<Vec<_>>(), deeper - 1, false);
+        for ((fine, coarse), light) in fine.iter_mut().zip(&coarse).zip(&light) {
+            let most = light.var.with(&coarse.weight, |v, w| CHANGE * (v * (1.0 / 3.0)).sqrt() * (w * (1.0 / ENOUGH)).min(1.0));
+            fine.c.iter_mut().zip(&coarse.c).for_each(|(f, c)| f.settle(c, &most));
+        }
+    }
+    fine
+}
+
+/// Fits at one size. If it is the `whole` answer, no pixel goes without.
+fn level(light: &[Signal], guides: &[&Plane], whole: bool) -> Vec<Answer> {
     let (w, h) = (light[0].var.w, light[0].var.h);
     let tx = w.div_ceil(TILE);
-    let tiles = par::map(tx * h.div_ceil(TILE), |t| tile(light, guides, t % tx * TILE, t / tx * TILE));
+    let tiles = par::map(tx * h.div_ceil(TILE), |t| tile(light, guides, t % tx * TILE, t / tx * TILE, whole));
     // Tiles overlap by their rims; they are added in fixed order, so that the
     // sum does not depend on the threads.
     let total = |k: usize, y: usize, row: &mut [f32]| {
@@ -63,17 +98,17 @@ pub fn fit(light: &[Signal], guides: &[&Plane]) -> Vec<Vec<Plane>> {
             row[a..b].iter_mut().zip(src).for_each(|(d, s)| *d += s);
         }
     };
-    let channel = |k: usize, c: usize| {
+    let summed = |k: usize| {
         let mut p = Plane::new(w, h);
-        p.fill_rows(|y, row| {
-            let mut weight = vec![0.0; w];
-            total(4 * k + 3, y, &mut weight);
-            total(4 * k + c, y, row);
-            row.iter_mut().zip(&weight).for_each(|(v, w)| *v /= w);
-        });
+        p.fill_rows(|y, row| total(k, y, row));
+        p.pad();
         p
     };
-    (0..light.len()).map(|k| (0..3).map(|c| channel(k, c)).collect()).collect()
+    let answer = |k: usize| {
+        let weight = summed(4 * k + 3);
+        Answer { c: (0..3).map(|c| summed(4 * k + c).with(&weight, |v, w| v / w.max(1e-6))).collect(), weight }
+    };
+    (0..light.len()).map(answer).collect()
 }
 
 /// What the fits around some centres say, summed over a tile and its rim.
@@ -88,7 +123,7 @@ struct Tile<'a> {
 }
 
 /// Weighted sums of what the fits of a tile say.
-fn tile(light: &[Signal], guides: &[&Plane], x: usize, y: usize) -> Vec<Vec<f32>> {
+fn tile(light: &[Signal], guides: &[&Plane], x: usize, y: usize, whole: bool) -> Vec<Vec<f32>> {
     let (w, h) = (guides[0].w, guides[0].h);
     let mut t = Tile { light, guides, x, y, sums: vec![vec![0.0; SIDE * SIDE]; light.len() * 4] };
     // Centres sit on one grid for the whole picture.
@@ -98,6 +133,9 @@ fn tile(light: &[Signal], guides: &[&Plane], x: usize, y: usize) -> Vec<Vec<f32>
             let around = Around::new(guides, cx, cy);
             (0..light.len()).for_each(|k| t.speak(k, &around));
         }
+    }
+    if !whole {
+        return t.sums;
     }
     // Pixels that look like none of these, on edges mostly, become centres.
     for cy in y..(y + TILE).min(h) {
@@ -282,6 +320,24 @@ mod tests {
         let out = fit(std::slice::from_ref(&light), &[&ramp]);
         let darkest = (0..w * h).filter(|i| !flame(*i)).map(|i| out[0][0].at((i % w) as isize, (i / w) as isize)).fold(f32::MAX, f32::min);
         assert!(darkest > 0.3, "darkest {darkest}");
+    }
+
+    /// Under even light, blotches wider than a window have to go too.
+    #[test]
+    fn no_blotches_on_a_wall() {
+        let (w, h) = (128, 96);
+        let noisy = |i: usize| V3::splat((1.0 + hash::Rng::new(i as u32).gauss()).max(0.0));
+        let light = Signal::colour(w, h, noisy, |_| 3.0);
+        let wall = Plane::from_fn(w, h, |_| 0.0);
+        // Root mean square error of the means over squares of 16 pixels.
+        let blotches = |c: &Plane| {
+            let p = c.half().half().half().half();
+            let mean = (0..48).map(|i| p.at(i % 8, i / 8)).sum::<f32>() / 48.0;
+            ((0..48).map(|i| (p.at(i % 8, i / 8) - mean).powi(2)).sum::<f32>() / 48.0).sqrt()
+        };
+        let one = &level(std::slice::from_ref(&light), &[&wall], true)[0].c[0];
+        let all = &fit(std::slice::from_ref(&light), &[&wall])[0][0];
+        assert!(blotches(all) < 0.75 * blotches(one), "{} of {}", blotches(all), blotches(one));
     }
 
     /// Light that follows a guide and rises across the picture, under heavy

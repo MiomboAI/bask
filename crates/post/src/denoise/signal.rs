@@ -21,6 +21,11 @@ impl Signal {
         Signal { c: vec![Plane::from_fn(w, h, c)], var: Plane::from_fn(w, h, var).blur(1) }
     }
 
+    /// The same at half the size, where noise is half as strong.
+    pub fn half(&self) -> Signal {
+        Signal { c: self.c.iter().map(Plane::half).collect(), var: self.var.half().map(|v| 0.25 * v) }
+    }
+
     /// Mean of the channels.
     pub fn grey(&self) -> Plane {
         let mut p = Plane::new(self.var.w, self.var.h);

@@ -136,7 +136,7 @@ mod tests {
         let m = shapes::rounded_box(v3(10.0, 1.0, 10.0), 0.3, 4);
         let room = Aabb::new(v3(-6.0, -0.5, -6.0), v3(6.0, 2.5, 6.0));
         let ground = Arc::new(Ground::new(&[(&m, Xf::ID)], room, 0.1, 0.25, 1.5, |_| 1.5));
-        let spout = Spout { path: vec![v3(0.0, 12.0, 0.0)], rate: 8.0, from: 0.0, until: 2.0 };
+        let spout = Spout { path: vec![v3(0.0, 12.0, 0.0)], rate: 8.0, from: 0.0, until: 2.0, ..Spout::default() };
         let mut bake = Bake::new(Pour::new(ground.clone(), Liquid::kitchen(8.0), spout));
         let (mut far, mut many) = (0.5, 0);
         for t in [0.6, 1.2, 1.8, 2.9, 5.0] {

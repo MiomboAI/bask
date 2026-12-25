@@ -25,7 +25,7 @@ pub fn render(args: &Args) -> Result<(), String> {
     let source = Source::open(args)?;
     let film = &source.film;
     let ((w, h), fps) = (args.size((film.w, film.h)), film.fps);
-    let spp = args.num("spp").unwrap_or(if args.on("draft") { 6.0 } else { 32.0 }) as u32;
+    let spp = args.num("spp").or(args.on("draft").then_some(4.0)).map(|n| n as u32);
     let out = args.get("o").unwrap_or("out.mp4");
     let format = Format::of(out)?;
     let mut enc = None;

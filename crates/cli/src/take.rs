@@ -6,6 +6,7 @@
 //! no thread waiting.
 
 use crate::clock::Clock;
+use crate::effort;
 use crate::film::expose;
 use crate::source::Source;
 use crate::window::Window;
@@ -25,8 +26,12 @@ pub struct Take<'a> {
     shot: usize,
     pub stage: Stage<'a>,
     size: (usize, usize),
-    spp: u32,
+    /// Paths per pixel; as many as the shot needs if it is not said.
+    spp: Option<u32>,
 }
+
+/// Paths per pixel that a shot is expected to need.
+const USUAL: u64 = 8;
 
 /// What lies over the picture of a frame.
 struct Slate {
@@ -36,7 +41,7 @@ struct Slate {
 
 impl<'a> Take<'a> {
     /// Set up a shot; `cache` holds what others have already built.
-    pub fn new(source: &'a Source, shot: usize, cache: Cache, size: (usize, usize), spp: u32) -> Result<Take<'a>, String> {
+    pub fn new(source: &'a Source, shot: usize, cache: Cache, size: (usize, usize), spp: Option<u32>) -> Result<Take<'a>, String> {
         let stage = source.film.stage(shot, cache).map_err(|e| source.report(e))?;
         Ok(Take { source, shot, stage, size, spp })
     }
@@ -53,11 +58,16 @@ impl<'a> Take<'a> {
         let hidden = |f: usize| slates[f - frames.start].letters.iter().any(Title::covers);
         let shown: Vec<usize> = frames.clone().filter(|f| !hidden(*f)).collect();
         let traced: Vec<usize> = (0..all).filter(|f| shown.iter().any(|s| s.abs_diff(*f) <= REACH)).collect();
-        let mut cache = ShotCache::new(Some(still), (w * h * all) as u64 * spp as u64);
-        let exposure = match shown[..] {
-            [] => None,
-            _ => Some(expose(stage, all, w as f32 / h as f32, &mut cache).map_err(|e| source.report(e))?),
+        let mut cache = ShotCache::new(Some(still), (w * h * all) as u64 * spp.map_or(USUAL, u64::from));
+        let mut prepare = || {
+            let exposure = expose(stage, all, w as f32 / h as f32, &mut cache)?;
+            let tell = |n: &u32| eprintln!("shot {}: {n} paths per pixel", self.shot + 1);
+            let needed = || effort::needed(stage, all, (w, h), &exposure, &mut cache).inspect(tell);
+            Ok((spp.map_or_else(needed, Ok)?, exposure))
         };
+        let prepared = clock.time("prepare", || (!shown.is_empty()).then(&mut prepare).transpose());
+        let (spp, exposure) = prepared.map_err(|e| source.report(e))?.unzip();
+        let spp = spp.unwrap_or(1);
         thread::scope(|s| {
             let (build, built) = sync_channel(1);
             let (expose, exposed) = sync_channel(0);

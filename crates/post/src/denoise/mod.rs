@@ -5,7 +5,8 @@
 //! that texture never enters the filter. The frames of a window are averaged
 //! along the `motion` as far as they agree (`merge`), the guides are cleaned
 //! by comparison with themselves (`nlm`), and the noise that is left in the
-//! light is taken out by local regression on the guides (`fit`).
+//! light is taken out by local regression on the guides (`fit`), at several
+//! sizes of the picture.
 
 mod fit;
 mod merge;

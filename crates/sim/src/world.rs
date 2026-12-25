@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn what_lies_on_the_floor_is_lifted_when_water_comes() {
-        let spout = Spout { path: vec![v3(4.0, 14.0, 0.0)], rate: 150.0, from: 1.5, until: 6.0 };
+        let spout = Spout { path: vec![v3(4.0, 14.0, 0.0)], rate: 150.0, from: 1.5, until: 6.0, ..Spout::default() };
         let mut b = basin(0.0, vec![spout], 0.8, &[v3(-2.0, 1.2, 0.0), v3(-3.0, 1.2, 3.0), v3(1.0, 1.2, 2.0)]);
         assert!(b.at(1.4).0.bodies.iter().all(|b| (b.0.y - 1.0).abs() < 0.02));
         let (end, ..) = b.at(9.0);

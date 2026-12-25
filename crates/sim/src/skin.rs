@@ -370,7 +370,7 @@ mod tests {
         let room = Aabb::new(v3(-6.0, -0.5, -6.0), v3(6.0, 2.5, 6.0));
         let ground = Arc::new(Ground::new(&[(&m, Xf::ID)], room, 0.1, 0.25, 1.5, |_| 1.5));
         let liquid = Liquid::kitchen(8.0);
-        let spout = Spout { path: vec![v3(0.0, 12.0, 0.0)], rate: 8.0, from: 0.0, until: 1.0 };
+        let spout = Spout { path: vec![v3(0.0, 12.0, 0.0)], rate: 8.0, from: 0.0, until: 1.0, ..Spout::default() };
         let mut bake = Bake::new(Pour::new(ground.clone(), liquid, spout));
         let skin = Skin::new(ground);
         let [body, ..] = exposed(&skin, &mut bake, 2.9, 2.92);
