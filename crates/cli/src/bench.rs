@@ -17,7 +17,7 @@ use em_lang::{Cache, Error, Film};
 use em_post::{denoise, develop, metric, still, to_bytes, Exposure, Plate};
 use em_render::sky::Dome;
 use em_render::{render as trace, Settings, ShotCache};
-use em_scene::{Camera, Env, Look, Scene};
+use em_scene::{Camera, Env, Look, Scene, Slot};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +28,8 @@ const PASSES: u32 = 32;
 /// same scene. References are named after it and after the scene they show,
 /// so nothing is ever compared with a reference of something else.
 const LOOK: u32 = 4;
+/// The same for scenes with clear bodies in them only.
+const CLEAR_LOOK: u64 = 1;
 
 pub fn bench(args: &Args) -> Result<(), String> {
     let dir = PathBuf::from(if args.file.is_empty() { "bench" } else { &args.file });
@@ -131,6 +133,9 @@ fn read(path: &Path) -> std::io::Result<Vec<V3>> {
 fn fingerprint(s: &Scene) -> u64 {
     let print = |v: &dyn std::fmt::Debug| hash::bytes64(format!("{v:?}").as_bytes());
     let mut h = print(&(LOOK, &s.lights, &s.env, &s.haze, &s.volumes, &s.camera, s.time));
+    if s.items.iter().any(|i| i.materials.iter().any(|m| m.drives(Slot::Clear))) {
+        h = hash::combine64(h, CLEAR_LOOK);
+    }
     if let Env::Sky(sky) = &s.env {
         // The painter of the sky can change while the settings stay the same.
         let dome = Dome::new(sky);

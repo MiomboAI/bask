@@ -153,9 +153,7 @@ impl Tracer<'_> {
 
         self.direct(p, &k);
         self.focused(p, &k);
-        if wave + 1 < self.set.bounces {
-            self.onward(p, &k, next);
-        }
+        self.onward(p, &k, next);
     }
 
     /// Part of the diffuse light travels through the body first: pick lanes
@@ -270,6 +268,12 @@ impl Tracer<'_> {
                 p.pass_by(i, ln);
                 next.push(k.idx[l]);
                 continue;
+            }
+            if !k.m.drives(Slot::Clear) || bit(s.diffuse) {
+                p.turns[i] += 1;
+                if p.turns[i] as u32 >= self.set.bounces {
+                    continue;
+                }
             }
             // A bumped normal can send light through the real surface.
             if (wi[l].dot(nn[l]) < 0.0) != crossed {

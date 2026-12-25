@@ -83,6 +83,9 @@ struct Paths {
     blur: Vec<f32>,
     /// Clear bodies the path is inside of.
     inside: Vec<Inside>,
+    /// Bounces so far, but for those off and through clear bodies: light runs
+    /// along in the wall of a glass for dozens of them.
+    turns: Vec<u8>,
     /// Which kind of light the path is collecting.
     part: Vec<Part>,
     chain: Vec<Chain>,
@@ -119,6 +122,7 @@ impl Paths {
             spread: f(),
             blur: f(),
             inside: vec![Inside::AIR; n],
+            turns: vec![0; n],
             part: vec![Part::Air; n],
             chain: vec![Chain::Seen; n],
             light: from_fn(|_| v()),
@@ -153,6 +157,9 @@ impl Paths {
         }
     }
 }
+
+/// Waves a path may spend on passing through things on top of its bounces.
+const PASSING: u32 = 52;
 
 /// Dimension pairs used per wave, after those of the camera.
 const WAVE_DIMS: u32 = 8;
@@ -246,9 +253,10 @@ impl Tracer<'_> {
         let mut live: Vec<u32> = (0..n as u32).collect();
         let mut hits = vec![Hit::MISS; n];
         let mut order: Vec<(u32, u32)> = vec![];
-        // Passing through cut-outs and nested boundaries costs a wave but not
-        // a bounce, so allow some extra.
-        for wave in 0..self.set.bounces + 8 {
+        // Cut-outs, nested boundaries and clear bodies cost a wave but not a
+        // bounce.
+        let most = self.set.bounces + PASSING;
+        for wave in 0..most {
             for &i in &live {
                 let i = i as usize;
                 let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
@@ -274,7 +282,7 @@ impl Tracer<'_> {
                 k = end;
             }
             self.resolve_shadows(&mut p);
-            if next.is_empty() || wave + 1 >= self.set.bounces + 8 {
+            if next.is_empty() || wave + 1 >= most {
                 break;
             }
             next.sort_unstable();
