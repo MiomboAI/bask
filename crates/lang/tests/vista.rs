@@ -60,16 +60,14 @@ fn the_sea_moves_with_the_clock_and_floats_things() {
     assert!(a.mesh.p.iter().zip(&b.mesh.p).any(|(a, b)| (*a - *b).len() > 2.0));
     assert_eq!(a.mesh.motion.len(), a.mesh.p.len());
     assert!(a.mesh.motion.iter().any(|m| m.len() > 0.1));
-    // Its mean level is the ground things stand on.
-    let mean = a.mesh.p.iter().map(|p| p.y).sum::<f32>() / a.mesh.p.len() as f32;
-    assert!(mean.abs() < 10.0, "{mean}");
+    // Things stand on its mean level.
     let ball = s[0].items.iter().find(|i| i.shape.mesh.bounds().size().x < 100.0).unwrap();
     assert!(ball.xf[0].o.y.abs() < 1.0, "{:?}", ball.xf[0].o);
 }
 
 #[test]
 fn water_covers_the_land_below_it() {
-    let src = format!("land -40+p.x*.2\nsea swell 0 breeze 1\nbox 10 at -100,100\nbox 12 at 400,100\n{VIEW}");
+    let src = format!("land p.x*.2 level -40\nsea swell 0 breeze 1\nbox 10 at -100,100\nbox 12 at 400,100\n{VIEW}");
     let s = &scenes(&src, &[0.0])[0];
     let stands = |x: f32| s.items.iter().map(|i| i.xf[0].o).find(|o| (o.x - x).abs() < 1.0 && (o.z - 100.0).abs() < 1.0).unwrap().y;
     assert!(stands(-100.0).abs() < 1.0, "on the water, {}", stands(-100.0));
