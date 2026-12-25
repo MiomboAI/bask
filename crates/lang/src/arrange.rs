@@ -7,7 +7,7 @@ use crate::cover::{self, Dent};
 use crate::error::{err, Result};
 use crate::group::{Group, Solid};
 use crate::place::{rest, Place, RELATIONS};
-use em_base::{hash, v3, Aabb, Xf, V3};
+use em_base::{hash, v3, Xf, V3};
 use std::rc::Rc;
 
 pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "cover"];
@@ -27,13 +27,24 @@ pub(crate) struct Many {
 }
 
 impl Builder<'_> {
+    /// Where in its arguments a repetition names what it repeats.
+    fn repeated(&self, c: &Cmd) -> Option<usize> {
+        c.args.iter().position(|a| matches!(&a.e, Expr::Name(n) if self.is_object(n)))
+    }
+
+    /// Whether the block under a repetition stands on the whole of it, as
+    /// butter does on `stack 4 pancake`. Else it is what is repeated, or
+    /// stands on each copy: `row 3 plate`.
+    pub(crate) fn heaped(&self, c: &Cmd) -> bool {
+        matches!(c.head.as_str(), "stack" | "pile") && self.repeated(c).is_some()
+    }
+
     /// What stands before the repeated object is about the arrangement, what
     /// follows it about each copy: `row 5 turn 30 chair` is a slanting row,
     /// `row 5 chair turn 30` one of slanting chairs. Where the whole goes and
     /// the settings in `words` may stand anywhere.
     pub(crate) fn many(&self, c: &Cmd, words: &[&str], names: &Names) -> Many {
-        let split = c.args.iter().position(|a| matches!(&a.e, Expr::Name(n) if self.is_object(n)));
-        let (own, item) = c.args.split_at(split.unwrap_or(c.args.len()));
+        let (own, item) = c.args.split_at(self.repeated(c).unwrap_or(c.args.len()));
         let mut own = own.to_vec();
         let Some((Arg { e: Expr::Name(head), .. }, more)) = item.split_first() else { return Many { own, item: None } };
         let (mut args, mut placed) = (vec![], false);
@@ -51,7 +62,8 @@ impl Builder<'_> {
             let named = |a: &&Arg| matches!(&a.e, Expr::Name(o) if names.contains_key(o) || matches!(n, "on" | "in" | "under" | "above" | "beside"));
             own.extend(more.next_if(|a| if relation { named(a) } else { n != SPIRAL }).cloned());
         }
-        Many { own, item: Some(Cmd { head: head.clone(), args, body: vec![], bind: None }) }
+        let body = if self.heaped(c) { vec![] } else { c.body.clone() };
+        Many { own, item: Some(Cmd { head: head.clone(), args, body, bind: None }) }
     }
 
     /// Copy number `i` of what `c` repeats, built with its own randomness.
@@ -188,11 +200,17 @@ impl Builder<'_> {
                     g.transform(&(m * Xf::translate(v3(0.0, -depth, 0.0))));
                     out.append(&g, i as u64);
                 }
-                return Ok((out, None));
+                if place.at.is_some() {
+                    return err(at, "a cover goes all around; where EXPR(p) keeps it to one side");
+                }
+                return lies(&place, &c.head, at).map(|_| (out, None));
             }
             _ => {
+                let on = |w: &str| matches!(w, "on" | "in");
                 let target = match &place.relation {
-                    Some((_, Some(t))) => Some(names[t].solid.clone()),
+                    Some((w, Some(t))) if on(w) => Some(names[t].solid.clone()),
+                    // Next to something it is laid out by itself.
+                    Some((w, _)) if !on(w) => None,
                     _ => support.cloned(),
                 };
                 let mut parts = vec![];
@@ -201,11 +219,21 @@ impl Builder<'_> {
                     g.transform(&Xf::rotate(V3::Y, rnd() * std::f32::consts::TAU));
                     parts.push(Solid::new(g));
                 }
-                let offset = place.at.clone().unwrap_or_default();
-                let spots = if c.head == "pile" {
-                    self.heap(&parts, target.as_deref(), radius)
-                } else {
-                    strew(&parts, target.as_deref(), radius, &offset, &mut rnd)
+                let heap = c.head == "pile";
+                // On a level place a heap is a thing like any other and goes
+                // where there is room.
+                let spread = heap.then(|| heaped(&parts, radius));
+                let target = target.filter(|b| !spread.is_some_and(|r| level(b, place.spot(), r)));
+                let spots = match &target {
+                    _ if heap => self.heap(&parts, target.as_ref(), radius, place.spot(), names),
+                    Some(b) => {
+                        // Around a point they lie close together, else all
+                        // over the surface.
+                        let radius = radius.or(place.at.as_ref().map(|_| 0.9 * area(&parts).sqrt()));
+                        let around = radius.map(|r| (r, place.spot()));
+                        strew(&parts, Some(b), around, place.gap, &mut rnd)
+                    }
+                    None => strew(&parts, None, radius.map(|r| (r, (0.0, 0.0))), place.gap, &mut rnd),
                 };
                 for (i, (p, m)) in parts.iter().zip(spots).enumerate() {
                     let Some(m) = m else { continue };
@@ -213,25 +241,63 @@ impl Builder<'_> {
                     g.transform(&m);
                     out.append(&g, i as u64);
                 }
-                return Ok((out, target.is_none().then_some(place)));
+                return match target {
+                    Some(_) => lies(&place, &c.head, at).map(|_| (out, None)),
+                    None => Ok((out, Some(Place { gap: place.gap.filter(|_| heap), ..place }))),
+                };
             }
         }
         Ok((out, Some(Place { gap: None, ..place })))
     }
 }
 
-/// Random spots without overlap, each copy lowered onto the surface.
+/// Copies that lie on something one by one can no longer be turned or sized as
+/// a whole.
+fn lies(place: &Place, head: &str, at: Span) -> Result<()> {
+    match place.posture() {
+        Some(w) => err(at, format!("{w} stands before the object and is about the whole {head}, which already lies on something; behind the object it changes every copy")),
+        None => Ok(()),
+    }
+}
+
+/// How far a heap of `parts` reaches out from its middle.
+fn heaped(parts: &[Rc<Solid>], radius: Option<f32>) -> f32 {
+    let size = parts.iter().map(|p| p.bounds.size().max_comp()).fold(0.0, f32::max);
+    radius.unwrap_or(0.5 * size * (parts.len() as f32).cbrt()) + 0.5 * size
+}
+
+/// Is `base` flat all around the spot?
+fn level(base: &Solid, (dx, dz): (f32, f32), reach: f32) -> bool {
+    let m = base.middle();
+    let top = |k: usize| {
+        let a = k as f32 * 2.399_963;
+        let r = reach * (k as f32 / 16.0).sqrt();
+        base.top_at(m.x + dx + r * a.cos(), m.z + dz + r * a.sin())
+    };
+    let Some(y) = top(0) else { return false };
+    (1..=16).all(|k| top(k).is_some_and(|v| (v - y).abs() < 0.02))
+}
+
+/// Room that things need when they lie side by side.
+fn area(parts: &[Rc<Solid>]) -> f32 {
+    parts.iter().map(|p| p.bounds.size().x * p.bounds.size().z).sum()
+}
+
+/// Random spots without overlap, each copy lowered onto the surface: within a
+/// radius around a spot, or anywhere.
 fn strew(
     parts: &[Rc<Solid>],
     base: Option<&Solid>,
-    radius: Option<f32>,
-    offset: &[f32],
+    around: Option<(f32, (f32, f32))>,
+    gap: Option<V3>,
     rnd: &mut impl FnMut() -> f32,
 ) -> Vec<Option<Xf>> {
-    let b = base.map_or(Aabb::EMPTY, |b| b.bounds);
-    let area: f32 = parts.iter().map(|p| p.bounds.size().x * p.bounds.size().z).sum();
-    let (c, half) = if base.is_some() { (b.center(), b.size() * 0.5) } else { (V3::ZERO, V3::splat(area.sqrt())) };
-    let (ox, oz) = (offset.first().copied().unwrap_or(0.0), offset.get(1).copied().unwrap_or(0.0));
+    let gap = gap.map_or(0.0, |g| g.x);
+    let (c, half) = match base {
+        Some(b) if around.is_some() => (b.middle(), V3::ZERO),
+        Some(b) => (b.bounds.center(), b.bounds.size() * 0.5),
+        None => (V3::ZERO, V3::splat(area(parts).sqrt())),
+    };
     let mut placed: Vec<(f32, f32, f32)> = vec![];
     // Buckets keep the overlap test cheap for thousands of copies.
     let largest = parts.iter().map(|p| p.bounds.size().x.max(p.bounds.size().z)).fold(1e-3, f32::max);
@@ -244,8 +310,8 @@ fn strew(
             let s = p.bounds.size();
             let r = s.x.max(s.z) * 0.5;
             for attempt in 0..60 {
-                let (x, z) = match radius {
-                    Some(m) => {
+                let (x, z) = match around {
+                    Some((m, (ox, oz))) => {
                         let (d, a) = (m * rnd().sqrt(), rnd() * std::f32::consts::TAU);
                         (c.x + ox + d * a.cos(), c.z + oz + d * a.sin())
                     }
@@ -255,7 +321,7 @@ fn strew(
                 let near = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (kx + i, kz + j)));
                 let hit = near.filter_map(|k| grid.get(&k)).flatten().any(|&i| {
                     let (px, pz, pr) = placed[i];
-                    (px - x).hypot(pz - z) < (pr + r) * 0.92
+                    (px - x).hypot(pz - z) < (pr + r) * 0.92 + gap
                 });
                 let occupied = taken.iter().any(|t| {
                     x + r > t.lo.x && x - r < t.hi.x && z + r > t.lo.z && z - r < t.hi.z

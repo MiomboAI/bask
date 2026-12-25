@@ -85,6 +85,18 @@ impl Mesh {
         (b - a).cross(c - a)
     }
 
+    /// Volume it encloses, if it is closed, and surface, as large as `m`
+    /// makes it.
+    pub fn measure(&self, m: &Xf) -> (f32, f32) {
+        let (mut volume, mut area) = (0.0f64, 0.0f64);
+        for t in 0..self.tri.len() {
+            let [a, b, c] = self.corners(t, 0.0).map(|p| m.vector(p));
+            volume += (a.dot(b.cross(c)) / 6.0) as f64;
+            area += (0.5 * (b - a).cross(c - a).len()) as f64;
+        }
+        (volume.abs() as f32, area as f32)
+    }
+
     /// Angle at corner `k` of a triangle: its say in the normal there.
     pub fn corner_angle(&self, t: usize, k: usize) -> f32 {
         let q = self.tri[t].map(|i| self.p[i as usize]);

@@ -414,7 +414,9 @@ impl Rig {
             let from = v3(eye.x, eye.y.max(aim.y) + 1.0, eye.z);
             let below = names.values().filter_map(|n| n.solid.cast(from, -V3::Y)).min_by(f32::total_cmp);
             let away = (eye - aim).len();
-            let least = below.map_or(f32::NEG_INFINITY, |t| from.y - t) + (0.03 * away).clamp(1.5, 40.0);
+            // Half as thick as a camera is, but no higher than looks low.
+            let body = (0.12 * away).min(4.0).max(0.03 * away).min(40.0);
+            let least = below.map_or(f32::NEG_INFINITY, |t| from.y - t) + body;
             if eye.y < least {
                 self.view.up = ((least - aim.y) / away).clamp(-1.0, 1.0).asin().to_degrees();
             }

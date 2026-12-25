@@ -384,6 +384,9 @@ struct Instant {
 /// A shot described rather than rendered.
 pub struct Survey {
     pub sights: Vec<Sight>,
+    /// Whether anything was made that could be missed: land and sea are not
+    /// things.
+    pub things: bool,
     /// The same at the end of the shot.
     pub later: Vec<Sight>,
     /// Objects that cut through each other.
@@ -557,7 +560,8 @@ impl Stage<'_> {
             scene.camera = rig.camera(t, &rig, t, [rig.drift(&names, &self.first); 2]);
             let buried_in = survey::buries(&names, scene.camera.xf[0].o);
             let sights = survey::sights(&scene, &names, aspect);
-            Ok(Survey { sights, later: vec![], collisions: survey::collisions(&names), buried_in, scene })
+            let things = names.values().any(|n| !n.solid.group.pieces.is_empty());
+            Ok(Survey { sights, things, later: vec![], collisions: survey::collisions(&names), buried_in, scene })
         };
         let start = at(0.0)?;
         Ok(Survey { later: at(dur)?.sights, ..start })

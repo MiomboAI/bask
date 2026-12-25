@@ -3,7 +3,7 @@
 
 use super::{keyed, Order, Task};
 use crate::ast::{Cmd, Span};
-use crate::build::{Builder, Names};
+use crate::build::{Builder, Named, Names};
 use crate::error::Result;
 use crate::group::{Group, Piece, Solid};
 use em_base::{hash, v3, Aabb, Xf, V3};
@@ -234,14 +234,27 @@ impl Builder<'_> {
         Ok(Group { set: true, ..out })
     }
 
-    /// Let `parts` fall into a heap on `base`; what rolls off is left out.
-    pub(crate) fn heap(&mut self, parts: &[Rc<Solid>], base: Option<&Solid>, radius: Option<f32>) -> Vec<Option<Xf>> {
+    /// Let `parts` fall into a heap on `base`, `spot` away from its middle and
+    /// against whatever stands there already; what rolls off is left out.
+    /// Without a base they fall on level ground around the origin.
+    pub(crate) fn heap(&mut self, parts: &[Rc<Solid>], base: Option<&Rc<Solid>>, radius: Option<f32>, spot: (f32, f32), names: &Names) -> Vec<Option<Xf>> {
         let Some(size) = parts.iter().map(|p| p.bounds.size().max_comp()).reduce(f32::max) else { return vec![] };
         let b = base.map_or(Aabb::new(V3::ZERO, V3::ZERO), |b| b.bounds);
         let heaped = size * (parts.len() as f32).cbrt() * 0.5;
         let spread = radius.unwrap_or(base.map_or(heaped, |b| heaped.min(b.bounds.size().x.min(b.bounds.size().z) * 0.3)));
         let layer = (0.6 * ((spread + 0.5 * size) / (0.5 * size)).powi(2)).max(1.0) as usize;
-        let top = v3(b.center().x, b.hi.y + 0.6 * size, b.center().z);
+        let middle = base.map_or(V3::ZERO, |b| b.middle() + v3(spot.0, 0.0, spot.1));
+        // What stands around, as far as anything of the heap could roll.
+        let wide = V3::splat(spread + 4.0 * size);
+        let around = Aabb::new(middle - wide, middle + wide);
+        let beside: Vec<&Named> = match base {
+            Some(b) => names.values().filter(|n| !n.timed && !n.blends && !Rc::ptr_eq(&n.solid, b) && n.solid.bounds.meets(&around)).collect(),
+            None => vec![],
+        };
+        let column = v3(spread, f32::INFINITY, spread);
+        let column = Aabb::new(middle - column, middle + column);
+        let high = beside.iter().map(|n| n.solid.bounds).filter(|o| o.meets(&column)).map(|o| o.hi.y).fold(b.hi.y, f32::max);
+        let top = v3(middle.x, high + 0.6 * size, middle.z);
         let mut starts = vec![];
         let mut frames = vec![];
         for (i, p) in parts.iter().enumerate() {
@@ -259,11 +272,14 @@ impl Builder<'_> {
             starts.push(Start { mass: form.volume * density(&pieces), form, at: at * frame, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch });
             frames.push(frame.inverse());
         }
-        let margin = v3(spread + 4.0 * size, 0.0, spread + 4.0 * size);
+        let margin = v3(wide.x, 0.0, wide.z);
         let high = top.y + size * (2.0 + 1.1 * (parts.len() / layer) as f32);
         let room = Aabb::new(v3(top.x, b.lo.y - size, top.z) - margin, v3(top.x, high, top.z) + margin);
         let obstacles: Vec<Obstacle> = match base {
-            Some(b) => b.group.solids().map(|(p, xf)| Obstacle::still(p.shape.clone(), xf)).collect(),
+            Some(b) => {
+                let all = [&**b].into_iter().chain(beside.iter().map(|n| &*n.solid));
+                all.flat_map(|s| s.group.solids()).map(|(p, xf)| Obstacle::still(p.shape.clone(), xf)).collect()
+            }
             None => vec![ground()],
         };
         let mut heap = Rigid::new(&obstacles, starts, room);

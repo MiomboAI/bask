@@ -6,7 +6,7 @@ use super::pour::Jug;
 use super::{Order, Physics};
 use crate::group::Piece;
 use em_base::{hash, v3, Aabb, Xf, V3};
-use em_geo::{Mesh, Ray, Shape};
+use em_geo::{Ray, Shape};
 use em_scene::sound::{Knock, Solid, Stock, Voice};
 use em_scene::Cue;
 use em_sim::rigid::{self, Other};
@@ -140,15 +140,9 @@ fn struck(parts: &[Part], body: &Xf, p: V3, n: V3) -> Option<usize> {
 fn measured<'a>(stock: Stock, parts: impl Iterator<Item = &'a Part<'a>>) -> Solid {
     let (mut bounds, mut volume, mut area) = (Aabb::EMPTY, 0.0, 0.0);
     for p in parts {
-        let m: &Mesh = &p.shape.mesh;
-        bounds = bounds.union(&m.bounds().transformed(&p.xf));
-        let mut signed = 0.0;
-        for t in 0..m.tri.len() {
-            let [a, b, c] = m.corners(t, 0.0).map(|q| p.xf.vector(q));
-            signed += a.dot(b.cross(c)) / 6.0;
-            area += 0.5 * (b - a).cross(c - a).len();
-        }
-        volume += signed.abs();
+        bounds = bounds.union(&p.shape.mesh.bounds().transformed(&p.xf));
+        let (v, a) = p.shape.mesh.measure(&p.xf);
+        (volume, area) = (volume + v, area + a);
     }
     let s = bounds.size();
     let mut size = [s.x, s.y, s.z];

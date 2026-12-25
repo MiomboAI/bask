@@ -135,11 +135,13 @@ pub fn collisions(names: &Names) -> Vec<(String, String)> {
                 continue;
             }
             tests += 1;
+            // What lies below a thing's own ground is let into its support.
+            let ground = x.origin.y.max(y.origin.y);
             let mut rng = Rng::new(7);
             let hits = (0..400)
                 .filter(|_| {
                     let p = both.lo + v3(rng.f() * size.x, rng.f() * size.y, rng.f() * size.z);
-                    within(x, p) && within(y, p)
+                    p.y > ground && within(x, p) && within(y, p)
                 })
                 .count();
             if hits > 4 {

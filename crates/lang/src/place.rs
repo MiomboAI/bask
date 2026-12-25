@@ -80,6 +80,31 @@ impl Place {
         if self.tilt == V3::ZERO { 0.0 } else { f32::NEG_INFINITY }
     }
 
+    /// Way from the middle of the support to where it goes, seen from above.
+    pub fn spot(&self) -> (f32, f32) {
+        match self.at.as_deref() {
+            Some([x]) => (*x, 0.0),
+            Some([x, z] | [x, _, z]) => (*x, *z),
+            _ => (0.0, 0.0),
+        }
+    }
+
+    /// The first word it says about size, lean or contents: only what is
+    /// moved as a whole can follow that.
+    pub fn posture(&self) -> Option<&'static str> {
+        let said = [
+            (self.turn != 0.0, "turn"),
+            (self.tilt != V3::ZERO, "tilt"),
+            (self.scale != V3::ONE, "scale"),
+            (self.tall.is_some(), "tall"),
+            (self.wide.is_some(), "wide"),
+            (self.size.is_some(), "size"),
+            (self.with.is_some(), "with"),
+            (self.free.is_some(), "loose"),
+        ];
+        said.into_iter().find(|s| s.0).map(|s| s.1)
+    }
+
     /// Does the statement say anything about where the object goes?
     pub fn is_open(&self) -> bool {
         self.at.is_none() && self.relation.is_none()

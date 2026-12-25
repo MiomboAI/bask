@@ -206,15 +206,30 @@ pub struct Rigid {
     floor: f32,
 }
 
+/// Nodes the lattice of the scene may have in a level plane.
+const NODES: f32 = 4e5;
+
+/// How thick a hollow thing is, on average; nothing for open surfaces.
+fn wall(m: &Mesh, xf: &Xf) -> Option<f32> {
+    let (volume, area) = m.measure(xf);
+    let size = m.bounds().transformed(xf).size();
+    (volume > 1e-3 * area * size.x.min(size.y).min(size.z)).then(|| 2.0 * volume / area)
+}
+
 impl Rigid {
     /// Bodies that move among `obstacles` within `room`; whatever leaves it
     /// is no longer supported by anything.
     pub fn new(obstacles: &[Obstacle], starts: Vec<Start>, room: Aabb) -> Rigid {
         let smallest = starts.iter().map(|s| s.form.radius).fold(f32::INFINITY, f32::min);
-        let h = (smallest / 6.0).max(room.size().max_comp() / 1500.0);
         let parts: Vec<(&Mesh, Xf)> =
             obstacles.iter().filter(|o| !o.moves()).map(|o| (&o.shape.mesh, o.path[0])).collect();
-        let still = distance(&parts, room, h, h * 4.0);
+        let size = room.size();
+        let h = (smallest / 6.0).max(size.max_comp() / 1500.0);
+        // What is thinner than the lattice is not there for it, and apples
+        // would fall through the wall of their bowl.
+        let wall = parts.iter().filter_map(|(m, xf)| wall(m, xf)).fold(f32::INFINITY, f32::min);
+        let fine = h.min(0.7 * wall).max((size.x * size.z / NODES).sqrt()).min(h);
+        let still = distance(&parts, room, fine, h * 4.0);
         let movers = obstacles.iter().filter(|o| o.moves()).map(|o| {
             let b = o.shape.bounds();
             let h = (b.size().max_comp() / 60.0).max(h * 0.5);
@@ -298,14 +313,14 @@ impl Rigid {
     fn surroundings(&self, i: usize) -> Vec<Contact> {
         let b = &self.bodies[i];
         let mut out = vec![];
-        let margin = b.margin(b.v.len()).min(3.0 * self.still.h);
+        let margin = b.margin(b.v.len()).min(0.75 * self.still.far);
         if self.still.sample(b.x).0 < b.form.radius + margin {
             let hits = entering(b, &self.still, margin, &|p| p, &|n| n);
             out.extend(manifold(hits).iter().map(|h| self.contact(i, Other::Still, h)));
         }
         for (k, m) in self.movers.iter().enumerate() {
             let inv = m.now.inverse();
-            let margin = b.margin((b.v - (m.next.o - m.now.o) / LOOK).len()).min(6.0 * m.skin.h);
+            let margin = b.margin((b.v - (m.next.o - m.now.o) / LOOK).len()).min(0.75 * m.skin.far);
             if m.skin.sample(inv.point(b.x)).0 < b.form.radius + margin {
                 let hits = entering(b, &m.skin, margin, &|p| inv.point(p), &|n| m.now.vector(n));
                 out.extend(manifold(hits).iter().map(|h| self.contact(i, Other::Mover(k), h)));

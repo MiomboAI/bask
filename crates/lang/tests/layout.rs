@@ -118,3 +118,54 @@ fn what_lies_below_an_objects_ground_is_let_into_the_support() {
     // A leaning thing has no ground of its own: it lies on its lowest corner.
     assert!((low("tilt 40") - 3.0).abs() < 0.05);
 }
+
+#[test]
+fn a_block_under_a_stack_stands_on_top_and_under_a_row_on_each() {
+    let of = |src: &str| boxes(src, 0);
+    let stack = of("stack 4 box 6,2,6\n  box 1");
+    assert_eq!(stack.len(), 5);
+    assert!((stack[4].lo.y - 8.0).abs() < 0.01, "{:?}", stack[4]);
+    let row = of("row 3 gap 4 box 6,2,6\n  box 1");
+    assert_eq!(row.len(), 6);
+    assert!(row.iter().skip(1).step_by(2).all(|b| (b.lo.y - 2.0).abs() < 0.01), "{row:?}");
+    // What stands on the whole can be spoken of.
+    let named = "it = stack 2 box 6,2,6\n  top = box 1\nball 1 right of top\nshot 1s on top close";
+    assert!(Film::compile(named).unwrap().stage(0, Cache::default()).is_ok());
+}
+
+#[test]
+fn a_heap_stays_inside_the_bowl_it_fell_into() {
+    let film = Film::compile("table\n  b = bowl\n    pile 5 ball 3.6").unwrap();
+    let mut stage = film.stage(0, Cache::default()).unwrap();
+    let v = stage.survey().unwrap();
+    assert!(v.collisions.is_empty(), "{:?}", v.collisions);
+}
+
+#[test]
+fn heaps_and_scatterings_lie_where_they_are_told() {
+    let middle = |b: &[Aabb]| b.iter().map(|b| b.center()).fold(em_base::V3::ZERO, |a, p| a + p) / b.len() as f32;
+    // On a level place, in a hollow and around a point.
+    for src in ["box 60,2,60\n  pile 5 ball 1 at 20,10", "box 60,2,60\n  scatter 6 box 1 at 20,10"] {
+        let b = boxes(src, 0);
+        let m = middle(&b[1..]);
+        assert!((m.x - 20.0).abs() < 1.5 && (m.z - 10.0).abs() < 1.5, "{src}: {m:?}");
+        assert!(b[1..].iter().all(|b| b.center().y > 2.45), "{src}: {b:?}");
+    }
+    // Next to something, not on it.
+    let b = boxes("box 60,2,60\n  cyl 4 9 at 0,0\n  scatter 6 box 1 left of cyl", 0);
+    assert!(b[2..].iter().all(|b| b.hi.x < -4.0 && (b.lo.y - 2.0).abs() < 0.01), "{b:?}");
+    // Where there is room.
+    let b = boxes("box 60,2,60\n  cyl 4 9 at 0,0\n  pile 4 ball 2", 0);
+    assert!(b[2..].iter().all(|b| b.center().x.hypot(b.center().z) > 5.0), "{b:?}");
+}
+
+#[test]
+fn what_cannot_be_followed_is_told() {
+    let told = |src: &str| {
+        let film = Film::compile(src).unwrap();
+        let r = film.stage(0, Cache::default()).map(|_| ());
+        r.err().map(|e| format!("{e:?}")).unwrap_or_default()
+    };
+    assert!(told("bowl\n  scatter 6 turn 20 ball 1").contains("behind the object"));
+    assert!(told("ball 9\n  cover 20 ball 1 at 2,3").contains("where"));
+}

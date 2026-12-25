@@ -23,7 +23,7 @@ use crate::sims::Bakes;
 use crate::sound::{silences, SOUND};
 use crate::value::Val;
 use crate::vista::{Crop, Swell, VISTA};
-use em_base::{hash, Xf};
+use em_base::{hash, Aabb, Xf};
 use em_geo::{Mesh, Shape};
 use em_scene::Slot;
 use std::collections::{HashMap, HashSet};
@@ -45,6 +45,9 @@ pub struct Library {
     /// What `light` can set up besides objects that shine.
     pub fixtures: HashMap<String, Rc<Def>>,
 }
+
+/// Sets what stands on an object apart from the object.
+const ON_TOP: u64 = 0x746f70;
 
 /// Results that outlive a frame, keyed by what produced them.
 #[derive(Default)]
@@ -333,10 +336,15 @@ impl<'a> Builder<'a> {
             let place = self.arguments(GROUP, &[], false, &c.args, names)?.place;
             (self.block(&c.body, None, &mut inner), place)
         } else if arranged {
-            let (group, place) = self.arrangement(c, at, support, names)?;
+            let (mut group, place) = self.arrangement(c, at, support, names)?;
             let Some(place) = place else {
-                let own = Solid::new(group.clone());
-                return Ok(Made { own, all: group, inner: Names::new() });
+                // The copies already lie where they belong.
+                let (on_top, taken) = self.on_top(c, &mut group, &mut inner);
+                let mut all = group.clone();
+                all.append(&on_top, ON_TOP);
+                let own = Solid::new(group);
+                own.taken.replace(taken);
+                return Ok(Made { own, all, inner });
             };
             (group, place)
         } else if VISTA.contains(&c.head.as_str()) {
@@ -358,17 +366,7 @@ impl<'a> Builder<'a> {
             own.transform(&size);
             inner.transform(&size);
         }
-        let mut on_top = Group::default();
-        let mut taken = vec![];
-        if !c.body.is_empty() && !arranged && c.head != GROUP && c.head != "sow" {
-            let base = Solid::new(own.clone());
-            on_top = self.block(&c.body, Some(&base), &mut inner);
-            taken = base.taken.take();
-            let dents = base.dents.take();
-            if !dents.is_empty() {
-                own.pieces.iter_mut().for_each(|p| p.shape = cover::dented(&p.shape, &p.xf, &dents));
-            }
-        }
+        let (mut on_top, taken) = self.on_top(c, &mut own, &mut inner);
         own.transform(&lean);
         let posed = Solid::new(own);
         let offset = self.settle(&posed, &place, support, names, at)?;
@@ -379,7 +377,7 @@ impl<'a> Builder<'a> {
         on_top.transform(&all_xf);
         inner.transform(&all_xf);
         let mut all = own.clone();
-        all.append(&on_top, 0x746f70);
+        all.append(&on_top, ON_TOP);
         if let Some(free) = place.free {
             // Whatever stands on a loose thing is part of it.
             (own, all) = (self.let_go(own, free, false), self.let_go(all, free, false));
@@ -387,6 +385,22 @@ impl<'a> Builder<'a> {
         let own = Solid::around(all_xf.o, own);
         own.taken.replace(taken.iter().map(|b| b.transformed(&all_xf)).collect());
         Ok(Made { own, all, inner })
+    }
+
+    /// What the block under `own` puts on it, and the room that takes. What is
+    /// pressed into the surface leaves dents there.
+    fn on_top(&mut self, c: &Cmd, own: &mut Group, inner: &mut Names) -> (Group, Vec<Aabb>) {
+        let alone = c.head == GROUP || c.head == "sow" || ARRANGE.contains(&c.head.as_str()) && !self.heaped(c);
+        if c.body.is_empty() || alone {
+            return Default::default();
+        }
+        let base = Solid::new(own.clone());
+        let g = self.block(&c.body, Some(&base), inner);
+        let dents = base.dents.take();
+        if !dents.is_empty() {
+            own.pieces.iter_mut().for_each(|p| p.shape = cover::dented(&p.shape, &p.xf, &dents));
+        }
+        (g, base.taken.take())
     }
 
     /// An object's own geometry, standing at the origin.

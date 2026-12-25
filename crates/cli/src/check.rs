@@ -10,7 +10,7 @@ use std::collections::HashSet;
 /// Objects listed per shot; the rest is counted.
 const LINES: usize = 10;
 /// Pairs of colliding objects likewise.
-const PAIRS: usize = 5;
+const PAIRS: usize = 4;
 
 pub fn check(args: &Args) -> Result<(), String> {
     let source = Source::open(args)?;
@@ -55,17 +55,24 @@ pub fn check(args: &Args) -> Result<(), String> {
 
 /// What is probably not meant.
 pub fn complaints(v: &Survey) -> Vec<String> {
-    let cuts = v.collisions.iter().take(PAIRS).map(|(a, b)| format!("{a} and {b} cut through each other"));
-    let more = v.collisions.len().checked_sub(PAIRS + 1).map(|n| format!("and {} more pairs do", n + 1));
+    let cuts = match &v.collisions[..] {
+        [] => None,
+        [(a, b)] => Some(format!("{a} and {b} cut through each other")),
+        all => {
+            let some: Vec<_> = all.iter().take(PAIRS).map(|(a, b)| format!("{a} + {b}")).collect();
+            let more = all.len().checked_sub(PAIRS + 1).map_or(String::new(), |n| format!(" and {} more pairs", n + 1));
+            Some(format!("cut through each other: {}{more}", some.join(", ")))
+        }
+    };
     let under = v.buried_in.iter().map(|o| format!("the camera is in or under {o}"));
     let blurred = !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > 3.0);
-    let unseen = v.sights.iter().all(|o| o.hidden > 0.995);
+    let unseen = v.things && v.sights.iter().all(|o| o.hidden > 0.995);
     let picture = match (unseen, blurred) {
         (true, _) => Some("nothing you made is in the picture"),
         (_, true) => Some("nothing you made is in focus"),
         _ => None,
     };
-    cuts.chain(more).chain(under).chain(picture.map(String::from)).collect()
+    cuts.into_iter().chain(under).chain(picture.map(String::from)).collect()
 }
 
 /// `mug 9x10x11cm centre 62%h sharp, 74%h at the end`
