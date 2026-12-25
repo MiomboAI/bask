@@ -18,14 +18,17 @@ struct Body {
 
 fn body(s: Stuff) -> Body {
     match s {
-        // Rim modes of a bowl grow with the square of their number.
-        Stuff::Glass => Body { hz: [1500.0, 2400.0], modes: &[1.0, 2.32, 4.25, 6.63, 1.013], fade: 0.55, slope: 0.7, noise: 0.05 },
-        Stuff::Ceramic => {
-            Body { hz: [1400.0, 2300.0], modes: &[1.0, 1.49, 2.31, 2.83, 3.77, 4.6, 5.4], fade: 0.12, slope: 0.6, noise: 0.18 }
+        // Rim modes of a cup: n(n^2-1)/sqrt(n^2+1) for n = 2 to 5. A handle or
+        // an uneven wall splits every mode into a slightly detuned pair.
+        Stuff::Glass => {
+            Body { hz: [880.0, 1450.0], modes: &[1.0, 1.012, 2.83, 2.85, 5.42, 8.77], fade: 0.5, slope: 0.95, noise: 0.05 }
         }
-        // A free bar.
+        Stuff::Ceramic => {
+            Body { hz: [1250.0, 1850.0], modes: &[1.0, 1.024, 2.83, 2.9, 5.42, 8.77, 1.73, 2.33], fade: 0.2, slope: 0.6, noise: 0.16 }
+        }
+        // A free bar, such as a spoon.
         Stuff::Metal => {
-            Body { hz: [1100.0, 1900.0], modes: &[1.0, 2.756, 5.404, 8.933, 1.52, 3.9], fade: 0.6, slope: 0.45, noise: 0.08 }
+            Body { hz: [600.0, 1100.0], modes: &[1.0, 2.756, 5.404, 8.933, 13.34], fade: 0.7, slope: 0.6, noise: 0.08 }
         }
         Stuff::Wood => Body { hz: [190.0, 420.0], modes: &[1.0, 1.61, 2.4, 3.3, 4.7], fade: 0.06, slope: 0.35, noise: 0.35 },
         Stuff::Stone | Stuff::Gravel | Stuff::Snow => {
