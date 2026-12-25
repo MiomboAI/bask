@@ -448,7 +448,8 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
     let mut m = Moment::default();
     b.env.seed = 1;
     m.all = b.block(&film.shots[shot].common, None, &mut m.names);
-    b.env.seed = hash::combine64(2, shot as u64);
+    // The same words make the same things in every shot.
+    b.env.seed = 2;
     let own = b.block(&film.shots[shot].body, None, &mut m.names);
     m.all.append(&own, 0);
     for (c, at) in std::mem::take(&mut b.deferred) {

@@ -129,3 +129,15 @@ pub struct Stmt {
     pub kind: StmtKind,
     pub span: Span,
 }
+
+impl Stmt {
+    /// What it makes: the name given to that, or else its kind.
+    pub fn word(&self) -> &str {
+        match &self.kind {
+            StmtKind::Cmd(c) => c.bind.as_ref().unwrap_or(&c.head),
+            StmtKind::Let(name, _) | StmtKind::For(name, ..) => name,
+            StmtKind::Def(d) | StmtKind::Mat(d) | StmtKind::Mod(d) => &d.name,
+            StmtKind::If(..) => "if",
+        }
+    }
+}

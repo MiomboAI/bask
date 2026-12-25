@@ -74,3 +74,20 @@ fn values_that_change_with_time_do_so_inside_definitions() {
     assert!((width(a) - 3.0).abs() < 0.01 && (width(b) - 4.0).abs() < 0.01, "{} {}", width(a), width(b));
     assert!((red(a) - 0.25).abs() < 0.01 && (red(b) - 0.5).abs() < 0.01, "{} {}", red(a), red(b));
 }
+
+/// Chance goes by what a line makes, so nobody loses the bunch of flowers they
+/// like by adding a lamp, and it is the same one when the camera comes closer.
+#[test]
+fn other_lines_do_not_change_what_chance_has_made() {
+    let rods = |src: &str| -> Vec<Vec<f32>> {
+        let heights = |s: &Scene| {
+            let rods = s.items.iter().map(|i| i.shape.mesh.bounds().size()).filter(|b| b.x < 3.0);
+            rods.map(|b| b.y).collect()
+        };
+        shots(&format!("def rod\n  cyl 1 5..90\n{src}"), 0).iter().map(heights).collect()
+    };
+    let one = rods("shot 1s\n  rod at -20\n  rod at 20");
+    assert!(one[0].len() == 2 && one[0][0] != one[0][1], "{one:?}");
+    let more = rods("shot 1s\n  h = 3..4\n  box 30\n  rod at -20\n  ball 9\n  rod at 20\nshot 1s\n  rod at 0\n  rod at 10");
+    assert_eq!(more, [one[0].clone(), one[0].clone()]);
+}

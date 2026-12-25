@@ -136,6 +136,7 @@ optional `tempo 80` and `"Dm9 G13 Cmaj9"`; its beats settle on the cuts.
 **Motion** any value may use `t`, `ease(1,3)` (0 to 1 between those
 times), `key(0,0, 2,30, 4,10)` (time,value pairs), `osc(hz)`, `wobble(hz)`;
 `2..5` is a random value, fixed per object; `.9..1.1,1,.9..1.1` three of them.
+Chance is the same in every shot: `bunch 9 tulip in vase` gives one bouquet.
 
 **Own objects** stand on y=0, front towards +z; what lies lower (roots, a
 puddle) is let into whatever carries them:

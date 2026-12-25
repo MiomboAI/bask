@@ -66,6 +66,10 @@ reach the author's own definitions and materials but not the library's: `eval`
 knows whose text it is running (`Voice`), and what a cached result has read is
 part of its key.
 
+Chance goes by what a line makes and how many of these its block has had before
+(`Builder::block`), not by where it stands: other lines may come and go, and
+the same line makes the same thing in every shot.
+
 The whole shot is re-evaluated for every instant. What does not read the
 clock is cached: statements per shot, definition calls by arguments, shapes
 and materials by content. Finished opaque objects are fused into one mesh.

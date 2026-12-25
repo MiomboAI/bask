@@ -196,9 +196,18 @@ impl<'a> Builder<'a> {
     /// their names become visible to later statements through `names`.
     pub fn block(&mut self, stmts: &[Stmt], support: Option<&Rc<Solid>>, names: &mut Names) -> Group {
         let mut out = Group::default();
-        for (k, s) in stmts.iter().enumerate() {
+        // Chance goes by what a line makes and how many of these there were
+        // before, so other lines may come and go.
+        let mut made: Vec<(&str, u64)> = vec![];
+        for s in stmts {
+            let word = s.word();
+            let k = made.iter().position(|m| m.0 == word).unwrap_or(made.len());
+            if k == made.len() {
+                made.push((word, 0));
+            }
+            made[k].1 += 1;
             let outer = (self.env.seed, self.env.draws);
-            self.env.seed = hash::combine64(self.env.seed, k as u64 + 1);
+            self.env.seed = hash::combine64(hash::combine64(self.env.seed, hash::bytes64(word.as_bytes())), made[k].1);
             self.env.draws = 0;
             if let Err(e) = self.statement(s, support, names, &mut out) {
                 if !self.errors.contains(&e) {
