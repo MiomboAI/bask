@@ -2,7 +2,7 @@
 //! goes under, wells up in clouds, and is drawn out into threads by the
 //! eddies it has set going until everything is one colour.
 
-use crate::bubbles::Plunge;
+use crate::froth::Plunge;
 use crate::stream::waver;
 use crate::vessel::Vessel;
 use em_base::{par, Fx8, V3x8};

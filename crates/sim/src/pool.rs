@@ -5,14 +5,15 @@
 //! that plunges in and by the eddies it leaves below.
 
 use crate::bake::{Bake, Process, RATE};
-use crate::bubbles::{Bubble, Bubbles, Plunge};
+use crate::bubbles::{self, Bubble};
+use crate::froth::{afloat, Froth, Plunge};
 use crate::liquid::Liquid;
 use crate::strand::{self, Strand};
 use crate::stream::{waver, Spout, Stream};
 use crate::swirl::Swirl;
 use crate::vessel::Vessel;
 use crate::waves::{self, Waves};
-use em_geo::{shapes, Mesh};
+use em_geo::Mesh;
 use std::sync::Arc;
 
 /// Steps of the waves per tick, and of the falling thread in each.
@@ -31,7 +32,7 @@ pub struct Pool {
     waves: Waves,
     /// Level the shore was last drawn for.
     shored: f32,
-    bubbles: Bubbles,
+    froth: Froth,
     /// What is poured in, if it is something else, and how much there is.
     other: Option<(Swirl, f32)>,
     time: f32,
@@ -58,7 +59,7 @@ impl Pool {
             other: mixes.then(|| (Swirl::new((vessel.foot.x, vessel.foot.z), half), 0.0)),
             waves: Waves::new(liquid, (vessel.foot.x, vessel.foot.z), POINTS, h),
             streams: spouts.into_iter().map(|s| Stream::new(liquid, s)).collect(),
-            bubbles: Bubbles::new(liquid),
+            froth: Froth::new(liquid),
             shored: f32::NEG_INFINITY,
             time: 0.0,
             vessel,
@@ -101,7 +102,7 @@ impl Pool {
         }
         jets.iter().for_each(|j| self.stir(j, dt / FALLS as f32));
         self.waves.step(dt, level.max(0.05));
-        self.bubbles.advance(dt, &self.vessel, level, &jets);
+        self.froth.advance(dt, &self.vessel, level, &jets);
         self.time += dt;
         jets
     }
@@ -132,7 +133,7 @@ impl Process for Pool {
             level: self.level(),
             swell: self.waves.height.clone(),
             strands: self.streams.iter().map(|s| s.strand()).collect(),
-            bubbles: self.bubbles.all.clone(),
+            bubbles: self.froth.bubbles(),
             share: self.other.iter().flat_map(|o| o.0.share.iter().map(|c| (c * 65535.0) as u16)).collect(),
         }
     }
@@ -168,10 +169,10 @@ pub fn exposed(bake: &mut Bake<Pool>, open: f32, close: f32, opaque: bool) -> Dr
     });
     let at = |t: f32| {
         let (a, b, f) = bake.get(t);
-        let mut all = meeting(&a.bubbles, &b.bubbles, f);
+        let mut all = bubbles::between(&a.bubbles, &b.bubbles, f);
         if opaque {
             let top = pool.vessel.foot.y + a.level + (b.level - a.level) * f;
-            all.retain(|b| b.afloat(top));
+            all.retain(|b| afloat(b, top));
             all.iter_mut().for_each(|b| b.p.y = top - 0.1 * b.r);
         }
         all
@@ -180,7 +181,7 @@ pub fn exposed(bake: &mut Bake<Pool>, open: f32, close: f32, opaque: bool) -> Dr
     Drawn {
         body: moving(pool.body(bake.get(open), rings), pool.body(bake.get(close), rings)),
         strands: strands.collect(),
-        bubbles: beads(&at(open), &at(close)),
+        bubbles: bubbles::spheres(&at(open), &at(close)),
     }
 }
 
@@ -244,63 +245,6 @@ impl Collar {
 fn moving(mut open: Mesh, close: Mesh) -> Mesh {
     open.motion = open.p.iter().zip(&close.p).map(|(a, b)| *b - *a).collect();
     open
-}
-
-/// Bubbles between two ticks. One that is there at only one of them counts
-/// for the half next to it.
-fn meeting(a: &[Bubble], b: &[Bubble], f: f32) -> Vec<Bubble> {
-    let mut out = vec![];
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() || j < b.len() {
-        let (x, y) = (a.get(i), b.get(j));
-        match (x, y) {
-            (Some(x), Some(y)) if x.id == y.id => {
-                let mut between = *x;
-                between.p = x.p.mix(y.p, f);
-                out.push(between);
-                (i, j) = (i + 1, j + 1);
-            }
-            (Some(x), y) if y.is_none_or(|y| x.id < y.id) => {
-                if f < 0.5 {
-                    out.push(*x);
-                }
-                i += 1;
-            }
-            (_, Some(y)) => {
-                if f >= 0.5 {
-                    out.push(*y);
-                }
-                j += 1;
-            }
-            _ => unreachable!(),
-        }
-    }
-    out
-}
-
-/// Bubbles as spheres. Those that would cut into a larger one are left out:
-/// a ray can only be inside of one at a time.
-fn beads(open: &[Bubble], close: &[Bubble]) -> Mesh {
-    let mut order: Vec<&Bubble> = open.iter().collect();
-    order.sort_by(|a, b| b.r.total_cmp(&a.r).then(a.id.cmp(&b.id)));
-    let mut kept: Vec<&Bubble> = vec![];
-    for b in order {
-        if kept.iter().all(|k| (k.p - b.p).len2() > (k.r + b.r).powi(2)) {
-            kept.push(b);
-        }
-    }
-    let ball = shapes::sphere(1.0, 16);
-    let mut m = Mesh::default();
-    for b in kept {
-        let then = close.binary_search_by_key(&b.id, |c| c.id).map_or(b.p, |k| close[k].p);
-        let first = m.p.len() as u32;
-        for (p, n) in ball.p.iter().zip(&ball.n) {
-            m.push(b.p + *p * b.r, *n, [0.0; 2]);
-            m.motion.push(then - b.p);
-        }
-        m.tri.extend(ball.tri.iter().map(|t| t.map(|i| i + first)));
-    }
-    m
 }
 
 #[cfg(test)]

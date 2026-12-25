@@ -1,158 +1,81 @@
-//! Air dragged under by a falling thread: bubbles that go down with it, are
-//! tossed about, rise, gather at the surface and burst.
+//! Bubbles as something to look at, whatever carries them.
 
-use crate::liquid::Liquid;
-use crate::vessel::Vessel;
-use crate::GRAVITY;
-use em_base::hash::Rng;
-use em_base::{v3, V3};
-use std::f32::consts::{PI, TAU};
+use em_base::V3;
+use em_geo::{shapes, Mesh};
 
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Bubble {
     /// Counts up, and with it the order they are kept in.
     pub id: u32,
     pub p: V3,
     pub r: f32,
-    /// Own drift in the churning liquid.
-    v: V3,
-    /// Seconds it lasts once it is at the surface.
-    left: f32,
 }
 
-/// Where a thread goes under, and how hard.
-#[derive(Copy, Clone, Debug)]
-pub struct Plunge {
-    pub at: V3,
-    pub r: f32,
-    pub speed: f32,
-    /// cm^3 per second.
-    pub rate: f32,
-}
-
-pub struct Bubbles {
-    pub all: Vec<Bubble>,
-    rng: Rng,
-    next: u32,
-    /// Air that has gone under but is not yet a bubble, and the size of the
-    /// one it will make.
-    due: f32,
-    size: f32,
-    liquid: Liquid,
-}
-
-/// Speed below which a thread slips in without air, cm/s.
-const QUIET: f32 = 80.0;
-/// Middle size.
-const SIZE: f32 = 0.055;
-
-impl Bubble {
-    /// Is it at the surface, which is at height `top`?
-    pub fn afloat(&self, top: f32) -> bool {
-        self.p.y > top - 1.3 * self.r
-    }
-}
-
-impl Bubbles {
-    pub fn new(liquid: Liquid) -> Bubbles {
-        Bubbles { all: vec![], rng: Rng::new(0x62756262), next: 0, due: 0.0, size: SIZE, liquid }
-    }
-
-    /// Go on for `dt` in liquid standing `level` high in `vessel`.
-    pub fn advance(&mut self, dt: f32, vessel: &Vessel, level: f32, jets: &[Plunge]) {
-        jets.iter().for_each(|j| self.entrain(dt, j));
-        let (top, foot) = (vessel.foot.y + level, vessel.foot);
-        let churn = jets.iter().map(|j| j.rate * j.speed).sum::<f32>() / vessel.volume(level).max(5.0);
-        let (rng, nu) = (&mut self.rng, self.liquid.viscosity / self.liquid.density);
-        self.all.retain_mut(|b| {
-            if b.afloat(top) {
-                b.left -= dt;
+/// Bubbles between two ticks. One that is there at only one of them counts
+/// for the half next to it.
+pub fn between(a: &[Bubble], b: &[Bubble], f: f32) -> Vec<Bubble> {
+    let mut out = vec![];
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() || j < b.len() {
+        let (x, y) = (a.get(i), b.get(j));
+        match (x, y) {
+            (Some(x), Some(y)) if x.id == y.id => {
+                out.push(Bubble { p: x.p.mix(y.p, f), r: x.r + (y.r - x.r) * f, ..*x });
+                (i, j) = (i + 1, j + 1);
             }
-            // Stokes for the smallest; larger ones flatten and slow down.
-            let slow = GRAVITY * b.r * b.r / (4.5 * nu);
-            let rise = 1.0 / (slow.powi(-2) + 23f32.powi(-2)).sqrt();
-            let mut u = V3::ZERO;
-            for j in jets {
-                u += flow(j, b.p, top, foot.y, vessel.reach);
+            (Some(x), y) if y.is_none_or(|y| x.id < y.id) => {
+                if f < 0.5 {
+                    out.push(*x);
+                }
+                i += 1;
             }
-            // Eddies push at random and are forgotten in a tenth of a second.
-            let toss = (2.0 * dt / 0.1).sqrt() * (1.0 + 2.2 * churn.sqrt() + 0.12 * u.len());
-            let kick = v3(rng.gauss(), rng.gauss(), rng.gauss()) * toss;
-            b.v = b.v * (1.0 - dt / 0.1) + kick;
-            b.p += (u + b.v + V3::Y * rise) * dt;
-            // Inside the vessel, under the surface.
-            b.p.y = b.p.y.max(foot.y + b.r + 0.02).min(top - 1.05 * b.r);
-            let (d, way) = vessel.shore(b.p.y - foot.y, b.p.x, b.p.z);
-            let over = b.r + 0.02 - d;
-            if over > 0.0 {
-                b.p += v3(way.0, 0.0, way.1) * over;
+            (_, Some(y)) => {
+                if f >= 0.5 {
+                    out.push(*y);
+                }
+                j += 1;
             }
-            b.left > 0.0
-        });
-    }
-
-    fn entrain(&mut self, dt: f32, j: &Plunge) {
-        // Runny liquids catch air; thick ones close around the thread.
-        let runny = 1.0 / (1.0 + (self.liquid.viscosity / 0.5).powf(1.5));
-        self.due += 0.12 * ((j.speed - QUIET) / 100.0).clamp(0.0, 1.5) * runny * j.rate * dt;
-        loop {
-            let r = self.size;
-            let volume = 4.0 / 3.0 * PI * r * r * r;
-            if self.due < volume {
-                break;
-            }
-            self.due -= volume;
-            let (a, q) = (TAU * self.rng.f(), j.r * (0.8 + 0.5 * self.rng.f()));
-            let p = j.at + v3(q * a.cos(), -self.rng.f() * 0.4 - r, q * a.sin());
-            let left = -self.liquid.foam * self.rng.f().max(1e-4).ln();
-            self.all.push(Bubble { id: self.next, p, r, v: V3::ZERO, left });
-            self.next += 1;
-            self.size = (SIZE * (0.5 * self.rng.gauss()).exp()).clamp(0.02, 0.17);
+            _ => unreachable!(),
         }
     }
+    out
 }
 
-/// How the liquid moves where a thread shoots down through it: a cone that
-/// widens and slows, spreads over the floor and comes up along the walls.
-fn flow(j: &Plunge, p: V3, top: f32, floor: f32, wide: f32) -> V3 {
-    let deep = (top - floor).max(0.1);
-    let down = (top - p.y).clamp(0.0, deep);
-    let (dx, dz) = (p.x - j.at.x, p.z - j.at.z);
-    let off = dx.hypot(dz).max(1e-3);
-    let core = j.r + 0.11 * down;
-    let axis = j.speed * (6.0 * j.r / (down + 6.0 * j.r)).min(1.0);
-    // The floor turns it aside.
-    let near = ((p.y - floor) / (0.35 * deep).max(0.4)).clamp(0.0, 1.0);
-    let fall = -axis * (-(off / core).powi(2)).exp() * near;
-    let carried = axis * core * core;
-    let back = carried / (wide * wide) * (off / wide).min(1.0) * near * (down / deep);
-    let out = 0.5 * carried / (off + core) / deep * 2.0;
-    // Outwards along the floor and, more gently, along the surface.
-    let out = out * ((1.0 - near) + 0.35 * (-down / 0.5).exp());
-    v3(dx / off * out, fall + back, dz / off * out)
+/// Bubbles as spheres. Those that would cut into a larger one are left out:
+/// a ray can only be inside of one at a time.
+pub fn spheres(open: &[Bubble], close: &[Bubble]) -> Mesh {
+    let mut order: Vec<&Bubble> = open.iter().collect();
+    order.sort_by(|a, b| b.r.total_cmp(&a.r).then(a.id.cmp(&b.id)));
+    let mut kept: Vec<&Bubble> = vec![];
+    for b in order {
+        if kept.iter().all(|k| (k.p - b.p).len2() > (k.r + b.r).powi(2)) {
+            kept.push(b);
+        }
+    }
+    let ball = shapes::sphere(1.0, 16);
+    let mut m = Mesh::default();
+    for b in kept {
+        let then = close.binary_search_by_key(&b.id, |c| c.id).map_or(b.p, |k| close[k].p);
+        let first = m.p.len() as u32;
+        for (p, n) in ball.p.iter().zip(&ball.n) {
+            m.push(b.p + *p * b.r, *n, [0.0; 2]);
+            m.motion.push(then - b.p);
+        }
+        m.tri.extend(ball.tri.iter().map(|t| t.map(|i| i + first)));
+    }
+    m
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_base::v3;
 
     #[test]
-    fn a_jet_of_water_drags_air_down_and_it_all_comes_back() {
-        let c = |o: V3, d: V3| if d.y < 0.0 { Some(o.y) } else { (o.y < 8.0).then(|| 3.5 - o.x.hypot(o.z)) };
-        let glass = Vessel::find(v3(0.0, 9.0, 0.0), c).unwrap();
-        let run = |visc: f32| {
-            let mut b = Bubbles::new(Liquid::kitchen(0.1 * visc));
-            let j = Plunge { at: v3(0.5, 6.0, 0.0), r: 0.25, speed: 150.0, rate: 30.0 };
-            (0..240).for_each(|_| b.advance(1.0 / 120.0, &glass, 6.0, &[j]));
-            b
-        };
-        let mut b = run(0.01);
-        assert!(b.all.len() > 60 && b.all.len() < 3000, "{}", b.all.len());
-        assert!(b.all.windows(2).all(|w| w[0].id < w[1].id));
-        assert!(b.all.iter().any(|b| b.p.y < 2.5), "none reaches the depth");
-        assert!(b.all.iter().all(|b| b.p.y > 0.0 && b.p.y < 6.0 && b.p.x.hypot(b.p.z) < 3.51));
-        (0..1200).for_each(|_| b.advance(1.0 / 120.0, &glass, 6.0, &[]));
-        assert!(b.all.is_empty(), "{} left", b.all.len());
-        assert!(run(50.0).all.len() < 10);
+    fn a_bubble_that_bursts_is_there_for_half_a_tick() {
+        let b = |id: u32, x: f32| Bubble { id, p: v3(x, 0.0, 0.0), r: 0.1 };
+        let (a, z) = ([b(1, 0.0), b(2, 1.0)], [b(2, 2.0), b(5, 4.0)]);
+        assert_eq!(between(&a, &z, 0.25), [b(1, 0.0), b(2, 1.25)]);
+        assert_eq!(between(&a, &z, 0.75), [b(2, 1.75), b(5, 4.0)]);
     }
 }

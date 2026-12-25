@@ -152,6 +152,23 @@ impl Stream {
         if length > 0.0 { (volume / (PI * length)).sqrt() } else { 0.0 }
     }
 
+    /// The point of the axis with so much of the liquid below it, and the
+    /// radius there.
+    pub fn above(&self, below: f32) -> Option<(V3, f32)> {
+        let mut left = below - self.head;
+        if left < 0.0 {
+            return self.beads.front().map(|b| (b.p, (self.head * 0.75 / PI).cbrt()));
+        }
+        for (i, b) in self.beads.iter().enumerate().take(self.beads.len().saturating_sub(1)) {
+            if left < b.volume {
+                let f = left / b.volume;
+                return Some((b.p.mix(self.beads[i + 1].p, f), self.radius(i) * (1.0 - f) + self.radius(i + 1) * f));
+            }
+            left -= b.volume;
+        }
+        None
+    }
+
     /// New speeds from weight and stretching, all at once (backward Euler, a
     /// tridiagonal system), then new places.
     fn fall(&mut self, dt: f32) {

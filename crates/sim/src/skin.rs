@@ -7,6 +7,7 @@
 //! by diving into the solid, with a clean line where the two surfaces cross.
 
 use crate::bake::Bake;
+use crate::bubbles;
 use crate::film::Film;
 use crate::grid::{Grid, BLOCK, CELLS, NODES};
 use crate::ground::Ground;
@@ -321,14 +322,19 @@ fn finish(now: &Grid, then: &Grid, ahead: impl Fn(V3) -> V3 + Sync) -> Mesh {
     m
 }
 
-/// What a pour looks like while the shutter is open: `[body, thread]`.
-pub fn exposed(skin: &Skin, bake: &mut Bake<Pour>, open: f32, close: f32) -> [Mesh; 2] {
+/// What a pour looks like while the shutter is open: `[body, thread, bubbles]`.
+pub fn exposed(skin: &Skin, bake: &mut Bake<Pour>, open: f32, close: f32) -> [Mesh; 3] {
     bake.run(close);
     let moment = |t: f32| {
         let (a, b, f) = bake.get(t);
         skin.moment(&bake.process().film, a, b, f)
     };
-    skin.draw(&moment(open), &moment(close))
+    let air = |t: f32| {
+        let (a, b, f) = bake.get(t);
+        bubbles::between(&a.bubbles, &b.bubbles, f)
+    };
+    let [body, thread] = skin.draw(&moment(open), &moment(close));
+    [body, thread, bubbles::spheres(&air(open), &air(close))]
 }
 
 #[cfg(test)]
@@ -348,7 +354,7 @@ mod tests {
         let spout = Spout { path: vec![v3(0.0, 12.0, 0.0)], rate: 8.0, from: 0.0, until: 1.0 };
         let mut bake = Bake::new(Pour::new(ground.clone(), liquid, spout));
         let skin = Skin::new(ground);
-        let [body, _] = exposed(&skin, &mut bake, 2.9, 2.92);
+        let [body, ..] = exposed(&skin, &mut bake, 2.9, 2.92);
         assert!(body.p.iter().chain(&body.motion).all(|p| p.is_finite()));
         // Volume between the liquid's surface and the slab's top at y = 1.
         let mut volume = 0.0;

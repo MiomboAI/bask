@@ -104,6 +104,33 @@ impl Film {
         self.volume.iter().sum()
     }
 
+    /// Depth of the liquid around a point of the ground, and its velocity
+    /// there, averaged from bottom to top.
+    pub fn drift(&self, at: V3) -> (f32, V3) {
+        let r2 = (1.7 * self.ground.dx).powi(2);
+        let (mut all, mut deep, mut flux) = (1e-6, 0.0, V3::ZERO);
+        for i in self.ground.near(at, r2.sqrt()) {
+            let w = (1.0 - (self.ground.p[i as usize] - at).len2() / r2).max(0.0).powi(2);
+            let h = self.depth(i);
+            all += w;
+            deep += w * h;
+            flux += self.pull(i) * (w * h.powi(3) / (3.0 * self.liquid.viscosity));
+        }
+        (deep / all, flux / deep.max(1e-6))
+    }
+
+    /// Steepest way down for the pressure on a vertex, along the ground.
+    fn pull(&self, vertex: u32) -> V3 {
+        let r = self.rank[vertex as usize];
+        if r as usize >= self.net.len() {
+            return V3::ZERO;
+        }
+        let p = |r: u32| self.ground.p[self.reached[r as usize] as usize];
+        let links = &self.net.link[self.net.of(r as usize)];
+        let sum = links.iter().fold(V3::ZERO, |s, &(to, w)| s + (p(to) - p(r)) * (w * (self.push[r as usize] - self.push[to as usize])));
+        sum / (2.0 * self.net.area[r as usize])
+    }
+
     /// Put `volume` on a vertex.
     pub fn add(&mut self, vertex: u32, volume: f32) {
         let r = self.wet(vertex);

@@ -97,6 +97,7 @@ pub(super) struct Poured {
     /// Scene time at which the bake begins.
     begin: f32,
     mats: Arc<[Mat]>,
+    bubble: Arc<[Mat]>,
     liquid: Liquid,
     spout: Spout,
     room: Aabb,
@@ -119,7 +120,8 @@ impl Poured {
             key = keyed(hash::combine64(key, Arc::as_ptr(s) as u64), x);
         }
         let baked = done.entry(key).or_default().clone();
-        Poured { tag: o.tag, id: o.id, begin, mats: jug.mats.clone(), liquid: jug.liquid, spout, room, near, baked }
+        let (mats, bubble) = (jug.mats.clone(), jug.bubble.clone());
+        Poured { tag: o.tag, id: o.id, begin, mats, bubble, liquid: jug.liquid, spout, room, near, baked }
     }
 
     fn bake(&self) -> RefCell<Baked> {
@@ -142,12 +144,14 @@ impl Poured {
     pub fn at(&self, t: f32, open: f32) -> Vec<Piece> {
         let Baked { bake, skin } = &mut *self.baked.get_or_init(|| self.bake()).borrow_mut();
         let t = t - self.begin;
-        let meshes = exposed(skin, bake, t, t + open);
-        let there = meshes.into_iter().enumerate().filter(|(_, m)| !m.tri.is_empty());
-        there.map(|(i, m)| Piece {
+        let [body, thread, bubbles] = exposed(skin, bake, t, t + open);
+        let clear = self.mats[0].mat.interior.is_some();
+        let all = [(body, &self.mats), (thread, &self.mats), (if clear { bubbles } else { Mesh::default() }, &self.bubble)];
+        let there = all.into_iter().enumerate().filter(|(_, m)| !m.0.tri.is_empty());
+        there.map(|(i, (m, mats))| Piece {
             shape: Arc::new(Shape::new(m)),
             xf: Xf::ID,
-            mats: self.mats.clone(),
+            mats: mats.clone(),
             id: hash::combine64(self.id, i as u64),
             light: None,
             no_shadow: false,
@@ -238,6 +242,7 @@ mod tests {
             let scene = s.scene(frame).unwrap();
             let honey: Vec<_> = scene.items.iter().filter(|i| i.materials[0].name == "honey").cloned().collect();
             assert_eq!(honey.len(), 2, "a body and a thread");
+            assert_eq!(scene.items.iter().filter(|i| i.materials[0].name == "air").count(), 1, "a few bubbles");
             honey
         };
         let late = wet(&mut a, 20);
