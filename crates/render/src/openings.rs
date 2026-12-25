@@ -3,7 +3,7 @@
 use crate::env::EnvMap;
 use crate::lights::Glow;
 use crate::table::{Grid, Table};
-use em_base::V3;
+use em_base::{V3x8, V3};
 use em_scene::LightShape;
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -70,7 +70,7 @@ impl Opening {
         let [w, h] = [o.u, o.v].map(|a| (2.0 * a.len() / cell).round().max(1.0) as usize);
         let light = |x: usize, y: usize| {
             let q = o.point((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
-            env.radiance(center, (q - center).norm()).luma()
+            env.radiance(V3x8::splat(center), V3x8::splat((q - center).norm())).lane(0).luma()
         };
         let mean = Table::new(w, h, light).sum / (w * h) as f32;
         // Dark spots keep a small share: the picture is only this fine.

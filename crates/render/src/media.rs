@@ -175,6 +175,12 @@ pub fn offset(p: V3) -> f32 {
     1e-4 + p.map(f32::abs).max_comp() * 4e-6
 }
 
+/// `offset` for eight points.
+#[inline(always)]
+pub fn offsets(p: V3x8) -> Fx8 {
+    p.x.abs().max(p.y.abs()).max(p.z.abs()) * 4e-6 + 1e-4
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

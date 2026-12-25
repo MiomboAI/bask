@@ -53,11 +53,10 @@ impl Packet<'_> {
         let bits = m.bits();
         (0..self.lanes.len()).filter(move |l| bits >> l & 1 == 1)
     }
-    /// The side from which light counts, by lane; zero where it may come from
-    /// both.
-    pub fn side(&self) -> [V3; LANES] {
+    /// The side from which light counts; zero where it may come from both.
+    pub fn side(&self) -> V3x8 {
         let both = self.m.thin || self.m.drives(Slot::Clear) || self.m.drives(Slot::Through);
-        V3x8::select(self.sub | Mx8::splat(!both), self.outward, V3x8::zero()).to_lanes()
+        V3x8::select(self.sub | Mx8::splat(!both), self.outward, V3x8::zero())
     }
     /// Random numbers by lane for interpolating what is stored in `Cells`.
     fn between_cells(&self) -> impl Fn(usize) -> [f32; 3] {
@@ -169,6 +168,7 @@ impl Tracer<'_> {
         let straight = k.beta / prob.inv().max(Fx8::splat(1e-6));
         if k.sub.any() {
             let color = surf.color.to_lanes();
+            let tint = self.r.lights.at(k.at, V3x8::zero()).tint().to_lanes();
             let (pw, nn) = (k.at.to_lanes(), k.outward.to_lanes());
             let mut gain = [V3::ZERO; LANES];
             let (mut exit_p, mut exit_n) = (pw, nn);
@@ -177,8 +177,8 @@ impl Tracer<'_> {
                 let i = k.idx[l] as usize;
                 let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x51f1), 131 + k.wave));
                 let body = Body::new(color[l], k.m.sss_radius);
-                let carried = p.beta[i] * self.r.lights.at(pw[l], V3::ZERO).tint();
-                let (out, steps) = walk(&self.r.matter.world, k.lane(l).item, p.s[i], (pw[l], nn[l]), &body, carried, &mut rng);
+                let (out, steps) =
+                    walk(&self.r.matter.world, k.lane(l).item, p.s[i], (pw[l], nn[l]), &body, p.beta[i] * tint[l], &mut rng);
                 p.work[i] += work::STEP * steps as f32;
                 if let Some(e) = out {
                     gain[l] = e.weight;
@@ -257,7 +257,7 @@ impl Tracer<'_> {
         let alive = k.active & s.valid & rr.lt(keep) & nb.max_comp().gt(Fx8::zero());
         nb = nb / keep.max(Fx8::splat(1e-6));
         let (nb, wi, pdf, width) = (nb.to_lanes(), s.wi.to_lanes(), s.pdf.to_array(), s.width.to_array());
-        let (pos, nn, side) = (k.at.to_lanes(), k.outward.to_lanes(), k.side());
+        let (pos, nn, side) = (k.at.to_lanes(), k.outward.to_lanes(), k.side().to_lanes());
         let pure = k.bsdf.is_pure_mirror();
         for l in k.each(alive) {
             let i = k.idx[l] as usize;

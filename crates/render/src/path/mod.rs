@@ -25,6 +25,7 @@ use em_base::{Fx8, Ix8, V3};
 use em_field::{Machine, CHUNK};
 use em_geo::{Hit, Ray};
 pub use record::{Probe, Record};
+use segment::Finds;
 use shadow::ShadowRay;
 use std::array::from_fn;
 use surface::Lane;
@@ -177,7 +178,7 @@ mod work {
 /// Render the rectangle `[x, y, w, h]`. `range` tells how many samples a
 /// pixel already has and how many it shall have.
 pub fn render_tile(r: &Prepared, set: &Settings, [x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32)) -> Record {
-    let mut tracer = Tracer { r, set, soften: soften(set), machine: Machine::default(), shadows: vec![] };
+    let mut tracer = Tracer { r, set, soften: soften(set), machine: Machine::default(), finds: Finds::default(), shadows: vec![] };
     let mut out = Record::new(w, h);
     let mut spans = vec![];
     let mut room = BATCH as u32;
@@ -231,6 +232,8 @@ struct Tracer<'a> {
     set: &'a Settings,
     soften: f32,
     machine: Machine,
+    /// To be worked off after each wave.
+    finds: Finds,
     shadows: Vec<ShadowRay>,
 }
 
@@ -257,6 +260,7 @@ impl Tracer<'_> {
             for &i in &live {
                 self.segment(&mut p, i, &hits[i as usize], wave, &mut order, &mut next);
             }
+            self.collect(&mut p);
             for &(_, i) in &order {
                 p.work[i as usize] += work::SHADE;
             }
@@ -317,12 +321,3 @@ impl Tracer<'_> {
 /// against directions chosen by the surface.
 const WORTH: f32 = 2.0;
 
-/// Power-heuristic weight for light found by following a sampled direction.
-fn mis(pdf: f32, light: f32) -> f32 {
-    if pdf < 0.0 {
-        1.0
-    } else {
-        let (a, b) = (pdf * pdf, (light * WORTH).powi(2));
-        a / (a + b).max(1e-30)
-    }
-}

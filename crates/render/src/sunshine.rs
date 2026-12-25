@@ -6,7 +6,8 @@
 //! one picture of the scene as the sun sees it settles the matter in advance.
 
 use crate::env::SUN_ANGLE;
-use em_base::{par, V3};
+use crate::table::cells;
+use em_base::{par, Fx8, Mx8, V3x8, V3};
 use em_geo::{Hit, Ray, World};
 
 /// Texels along each side of the picture.
@@ -60,11 +61,12 @@ impl Sunshine {
 
     /// May some of the sun be seen from `p`? A no is certain.
     #[inline]
-    pub fn may_reach(&self, p: V3) -> bool {
-        let (x, y) = ((p.dot(self.a) - self.lo.0) / self.cell, (p.dot(self.b) - self.lo.1) / self.cell);
-        let inside = |k: f32| k >= 0.0 && k < SIDE as f32;
-        let up = p.dot(self.dir) + self.cell;
-        !inside(x) || !inside(y) || up >= self.shade[y as usize * SIDE + x as usize]
+    pub fn may_reach(&self, p: V3x8) -> Mx8 {
+        let along = |a: V3| p.dot(V3x8::splat(a));
+        let (x, y) = ((along(self.a) - self.lo.0) / self.cell, (along(self.b) - self.lo.1) / self.cell);
+        let inside = |k: Fx8| k.ge(Fx8::zero()) & k.lt(Fx8::splat(SIDE as f32));
+        let shade = Fx8::load_at(&self.shade, &cells(x, y, SIDE, SIDE));
+        !(inside(x) & inside(y)) | (along(self.dir) + self.cell).ge(shade)
     }
 }
 
@@ -124,9 +126,10 @@ mod tests {
                 let ray = Ray { o: p, d, tmin: 1e-3, tmax: f32::INFINITY };
                 !near.blocked(ray, 0.0) && !far.blocked(ray, 0.0)
             });
-            assert!(!open || map.may_reach(p), "{p:?}");
+            let may = map.may_reach(V3x8::splat(p)).all();
+            assert!(!open || may, "{p:?}");
             dark += !open as u32;
-            known += !map.may_reach(p) as u32;
+            known += !may as u32;
         }
         assert!(known * 10 > dark * 8, "{known} of {dark}");
     }

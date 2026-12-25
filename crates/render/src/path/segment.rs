@@ -2,16 +2,40 @@
 //! the medium it is in, haze, smoke, escape to the sky, arrival at a lamp.
 
 use super::shadow::ShadowRay;
-use super::{mis, Chain, Paths, Tracer, NOWHERE};
+use super::{Chain, Paths, Tracer, LANES, NOWHERE, WORTH};
 use crate::frame::{Part, PARTS};
 use crate::matter::Sight;
-use crate::media::{self, offset};
+use crate::media::{self, offset, Scatter};
 use em_base::hash::{combine, Rng};
-use em_base::V3;
+use em_base::{Fx8, V3x8, V3};
 use em_geo::{Hit, Ray};
+use std::array::from_fn;
 
 /// Clear air is invisible over shorter distances, cm.
 const NEAR_AIR: f32 = 2_000.0;
+
+/// What stretches of paths have come upon, worked off in eights.
+#[derive(Default)]
+pub(super) struct Finds {
+    /// Paths that leave the scene.
+    gone: Vec<u32>,
+    /// Paths that end on a lamp: which, and how far from where it was asked for.
+    lamps: Vec<(u32, u32, f32)>,
+    /// Points in the air that scatter light.
+    motes: Vec<Mote>,
+}
+
+/// A point in the air that scatters light towards where a path came from.
+struct Mote {
+    path: u32,
+    at: Scatter,
+    /// Direction of the path and what it carried, into which part of the picture.
+    d: V3,
+    beta: V3,
+    part: Part,
+    /// Random numbers that pick a point on a light.
+    u: [f32; 3],
+}
 
 impl Tracer<'_> {
     /// Everything that happens between a ray's origin and its hit.
@@ -56,8 +80,8 @@ impl Tracer<'_> {
             if let Some(h) = &self.r.scene.haze {
                 let len = if hit.item == Hit::NONE { self.r.haze_ahead(h, o, d) } else { hit.t };
                 let (tr, s) = media::haze(h, o, d, len, rng.f());
-                if let (Some(s), true) = (s, wave < 3) {
-                    self.scatter_light(p, i, d, s, &mut rng);
+                if let (Some(at), true) = (s, wave < 3) {
+                    self.finds.motes.push(p.mote(id, at, &mut rng));
                 }
                 p.beta[i] = p.beta[i] * tr;
             }
@@ -70,8 +94,8 @@ impl Tracer<'_> {
                 let ray = Ray { o, d, tmin: 0.0, tmax: hit.t };
                 let (tr, emit, s) = media::volume(v, &mut self.machine, &ray, self.r.scene.time, &mut rng);
                 p.add(i, p.beta[i] * emit);
-                if let Some(s) = s {
-                    self.scatter_light(p, i, d, s, &mut rng);
+                if let Some(at) = s {
+                    self.finds.motes.push(p.mote(id, at, &mut rng));
                 }
                 p.beta[i] = p.beta[i] * tr;
             }
@@ -91,7 +115,7 @@ impl Tracer<'_> {
             }
         }
         if hit.item == Hit::NONE {
-            self.escape(p, i);
+            self.finds.gone.push(id);
             if p.item[i] == NOWHERE {
                 p.pos[i] = o + d * 1e7;
             }
@@ -103,8 +127,7 @@ impl Tracer<'_> {
         }
         if let Some(l) = self.r.scene.items[hit.item as usize].light {
             if !self.is_known(p.chain[i], l) {
-                let (light, pdf) = self.r.lights.at(p.from[i], p.side[i]).hit(l, d, (o + d * hit.t - p.from[i]).len());
-                p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
+                self.finds.lamps.push((id, l, (o + d * hit.t - p.from[i]).len()));
             }
             return;
         }
@@ -120,27 +143,89 @@ impl Tracer<'_> {
         }
     }
 
-    /// Collect the light from outside that path `i` leaves towards.
-    fn escape(&mut self, p: &mut Paths, i: usize) {
-        let [sky, sun] = self.r.lights.at(p.from[i], p.side[i]).escape(p.d[i], 2.0 * p.spread[i]);
-        p.add(i, p.beta[i] * sky.0 * mis(p.pdf[i], sky.1));
-        if sun.0 != V3::ZERO && !self.r.lights.sun().is_some_and(|s| self.is_known(p.chain[i], s)) {
-            let mut s = Sight::new(Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY }, p.s[i]);
-            self.r.dim_sun(&mut self.machine, &mut [&mut s]);
-            p.add(i, p.beta[i] * sun.0 * s.left * mis(p.pdf[i], sun.1));
+    /// Collect the light that `segment` has found.
+    pub(super) fn collect(&mut self, p: &mut Paths) {
+        let mut finds = std::mem::take(&mut self.finds);
+        finds.gone.chunks(LANES).for_each(|gone| self.escape(p, gone));
+        finds.lamps.chunks(LANES).for_each(|lamps| self.arrive(p, lamps));
+        finds.motes.chunks(LANES).for_each(|motes| self.light_air(p, motes));
+        finds.gone.clear();
+        finds.lamps.clear();
+        finds.motes.clear();
+        self.finds = finds;
+    }
+
+    /// Light from outside that paths leave towards.
+    fn escape(&mut self, p: &mut Paths, gone: &[u32]) {
+        let idx: [u32; LANES] = from_fn(|l| gone[l.min(gone.len() - 1)]);
+        let d = V3x8::load_at(&p.d, &idx);
+        let lit = self.r.lights.at(V3x8::load_at(&p.from, &idx), V3x8::load_at(&p.side, &idx));
+        let [sky, sun] = lit.escape(d, Fx8::load_at(&p.spread, &idx) * 2.0, gone.len());
+        let (beta, pdf) = (V3x8::load_at(&p.beta, &idx), Fx8::load_at(&p.pdf, &idx));
+        let counts = |(light, chance): (V3x8, Fx8)| (beta * light * mis(pdf, chance)).to_lanes();
+        for (&i, light) in gone.iter().zip(counts(sky)) {
+            p.add(i as usize, light);
+        }
+        if !sun.0.max_comp().gt(Fx8::zero()).any() {
+            return;
+        }
+        let mut shining = vec![];
+        for (&i, light) in gone.iter().zip(counts(sun)) {
+            let known = self.r.lights.sun().is_some_and(|s| self.is_known(p.chain[i as usize], s));
+            if light != V3::ZERO && !known {
+                let i = i as usize;
+                let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
+                shining.push((i, light, Sight::new(ray, p.s[i])));
+            }
+        }
+        self.r.dim_sun(&mut self.machine, &mut shining.iter_mut().map(|s| &mut s.2).collect::<Vec<_>>());
+        for (i, light, sight) in shining {
+            p.add(i, light * sight.left);
         }
     }
 
-    /// Light one scattering point in the air directly.
-    fn scatter_light(&mut self, p: &Paths, i: usize, d: V3, s: media::Scatter, rng: &mut Rng) {
-        let lit = self.r.lights.at(s.p, V3::ZERO);
-        if let Some(l) = lit.sample(rng.f(), (rng.f(), rng.f())) {
-            let f = media::hg(s.g, d.dot(l.d)) / l.pdf;
-            let light = p.beta[i] * s.weight * lit.exact(&l) * f;
-            let mut parts = [V3::ZERO; PARTS];
-            parts[p.part[i] as usize] = light;
-            let sight = Sight::to(&l, s.p, p.s[i], combine(p.seed[i], p.index[i]));
-            self.shadows.push(ShadowRay { sight, path: i as u32, light: parts });
+    /// Light of lamps that paths end on.
+    fn arrive(&mut self, p: &mut Paths, lamps: &[(u32, u32, f32)]) {
+        let idx: [u32; LANES] = from_fn(|l| lamps[l.min(lamps.len() - 1)].0);
+        let lit = self.r.lights.at(V3x8::load_at(&p.from, &idx), V3x8::load_at(&p.side, &idx));
+        let mut found = [(V3::ZERO, 0.0); LANES];
+        for (l, &(i, lamp, t)) in lamps.iter().enumerate() {
+            found[l] = lit.hit(l, lamp, p.d[i as usize], t);
+        }
+        let share = mis(Fx8::load_at(&p.pdf, &idx), Fx8::from_array(found.map(|f| f.1))).to_array();
+        for (l, &(i, ..)) in lamps.iter().enumerate() {
+            let i = i as usize;
+            p.add(i, p.beta[i] * found[l].0 * share[l]);
         }
     }
+
+    /// Light points in the air directly.
+    fn light_air(&mut self, p: &Paths, motes: &[Mote]) {
+        let at = |l: usize| &motes[l.min(motes.len() - 1)];
+        let lit = self.r.lights.at(V3x8::from_lanes(|l| at(l).at.p), V3x8::zero());
+        let u = |k: usize| Fx8::from_array(from_fn(|l| at(l).u[k]));
+        let look = lit.sample(u(0), (u(1), u(2)));
+        let (light, d, dist, pdf) = (lit.exact(&look).to_lanes(), look.d.to_lanes(), look.dist.to_array(), look.pdf.to_array());
+        for (l, m) in motes.iter().enumerate().filter(|(l, _)| pdf[*l] > 0.0) {
+            let i = m.path as usize;
+            let mut parts = [V3::ZERO; PARTS];
+            parts[m.part as usize] = m.beta * m.at.weight * light[l] * (media::hg(m.at.g, m.d.dot(d[l])) / pdf[l]);
+            let sun = look.sun.bits() >> l & 1 == 1;
+            let sight = Sight::to_light(m.at.p, d[l], dist[l], sun, p.s[i], combine(p.seed[i], p.index[i]));
+            self.shadows.push(ShadowRay { sight, path: m.path, light: parts });
+        }
+    }
+}
+
+impl Paths {
+    fn mote(&self, path: u32, at: Scatter, rng: &mut Rng) -> Mote {
+        let i = path as usize;
+        Mote { path, at, d: self.d[i], beta: self.beta[i], part: self.part[i], u: from_fn(|_| rng.f()) }
+    }
+}
+
+/// Power-heuristic weights for light found by following sampled directions.
+fn mis(pdf: Fx8, light: Fx8) -> Fx8 {
+    let (a, b) = (pdf.sq(), (light * WORTH).sq());
+    pdf.lt(Fx8::zero()).select(Fx8::one(), a / (a + b).max(Fx8::splat(1e-30)))
 }

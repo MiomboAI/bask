@@ -1,6 +1,6 @@
 //! Drawing points from a picture in proportion to its brightness.
 
-use em_base::par;
+use em_base::{par, Fx8, Ix8, LANES};
 
 /// Weights of a grid over the unit square, ready to draw from.
 #[derive(Clone)]
@@ -69,6 +69,22 @@ impl<T: Send + Clone> Grid<T> {
         let cell = |u: f32| ((u * self.side as f32) as usize).min(self.side - 1);
         &self.cells[cell(v) * self.side + cell(u)]
     }
+
+    /// `at` for eight points.
+    #[inline(always)]
+    pub fn at8(&self, u: Fx8, v: Fx8) -> [&T; LANES] {
+        let side = self.side as f32;
+        cells(u * side, v * side, self.side, self.side).map(|i| &self.cells[i as usize])
+    }
+}
+
+/// Which of `w` by `h` cells, counted row by row, each of eight points lies in.
+/// Points are given in cells from the first corner; those outside count for
+/// the nearest cell, and what is no number for the first.
+#[inline(always)]
+pub fn cells(x: Fx8, y: Fx8, w: usize, h: usize) -> [u32; LANES] {
+    let cell = |x: Fx8, n: usize| x.clamp(0.0, n as f32 - 1.0).to_int();
+    (cell(y, h) * Ix8::splat(w as i32) + cell(x, w)).to_array().map(|i| i as u32)
 }
 
 /// Bin and fractional position where a cumulative table reaches `u`.

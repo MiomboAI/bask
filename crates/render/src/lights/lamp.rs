@@ -1,18 +1,58 @@
-//! One light at a time: a point on it, and how densely its points are chosen.
+//! Single lights: points on them, and how densely those are chosen.
 
 use super::tree::{narrowness, Glow};
-use em_base::V3;
+use em_base::simd::columns8;
+use em_base::{Fx8, V3x8, LANES, V3};
 use em_scene::{Light, LightShape};
 use std::f32::consts::{PI, TAU};
 
-/// The way from a place to a point on a light.
-pub struct Aim {
-    pub d: V3,
+/// The ways from eight places to a point on a light each.
+pub struct Aims {
+    pub d: V3x8,
     /// Distance; infinite for the sun.
-    pub dist: f32,
-    pub radiance: V3,
-    /// Density of such points over solid angle.
-    pub pdf: f32,
+    pub dist: Fx8,
+    pub radiance: V3x8,
+    /// Density of such points over solid angle; zero where the light does not
+    /// shine this way.
+    pub pdf: Fx8,
+}
+
+/// What it takes to aim at a light, in rows that load in one go.
+///
+/// A flat light is a panel or a disc: points on it lie at `c + u x + v y`,
+/// with `x` and `y` from -1 to 1 or on the unit disc, and its radiance falls
+/// off as `middle - edge (x^2 + y^2)`. Of a round light only the cone matters
+/// that it fills, from here for a ball at `c`, from everywhere for the sun in
+/// the direction `c`.
+#[repr(align(32))]
+pub struct Target([[f32; 8]; 3]);
+
+impl Target {
+    pub fn new(l: &Light) -> Target {
+        let flat = |c: V3, u: V3, v: V3, n: V3, area: f32, disc: f32| {
+            let middle = l.profile(0.0, 0.0);
+            let edge = middle - l.profile(1.0, 0.0);
+            Target([
+                [c.x, c.y, c.z, area, n.x, n.y, n.z, narrowness(l.focus)],
+                [u.x, u.y, u.z, middle, v.x, v.y, v.z, edge],
+                [l.emit.x, l.emit.y, l.emit.z, disc, 0.0, 0.0, 0.0, 0.0],
+            ])
+        };
+        let round = |c: V3, r2: f32, near: f32| {
+            Target([[c.x, c.y, c.z, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0; 8], [l.emit.x, l.emit.y, l.emit.z, 1.0, r2, near, 0.0, 0.0]])
+        };
+        match l.shape {
+            LightShape::Rect { c, u, v } => flat(c, u, v, u.cross(v).norm(), 4.0 * u.cross(v).len(), 0.0),
+            LightShape::Disc { c, n, r } => {
+                let (a, b) = n.basis();
+                flat(c, a * r, b * r, n, PI * r * r, 1.0)
+            }
+            LightShape::Sphere { c, r } => round(c, r * r, 1.0),
+            LightShape::Sun { dir, angle } => round(dir, angle.sin().powi(2), 0.0),
+            // Not a light of its own: an `Opening` stands for it.
+            LightShape::Portal { c, .. } => flat(c, V3::ZERO, V3::ZERO, V3::ZERO, 0.0, 0.0),
+        }
+    }
 }
 
 /// Radiance of a focused light at cosine `c` from its axis, relative to that
@@ -49,48 +89,54 @@ pub fn glow(l: &Light) -> Glow {
     }
 }
 
-/// Aim from `p` at the point `(u, v)` of a light, if it shines this way.
+/// Aim from eight places `p` at the points `(u, v)` of a light each.
 #[inline(always)]
-pub fn aim(l: &Light, p: V3, (u, v): (f32, f32)) -> Option<Aim> {
-    let flat = |q: V3, n: V3, area: f32, shine: f32| {
-        let to = q - p;
-        let r2 = to.len2().max(1e-8);
-        let dist = r2.sqrt();
+pub fn aim(at: [&Target; LANES], p: V3x8, (u, v): (Fx8, Fx8)) -> Aims {
+    let row = |k: usize| columns8(at.map(|t| &t.0[k]));
+    let [cx, cy, cz, area, nx, ny, nz, narrow] = row(0);
+    let [ex, ey, ez, curved, r2, near, ..] = row(2);
+    let (c, emit) = (V3x8::new(cx, cy, cz), V3x8::new(ex, ey, ez));
+    let zero = Fx8::zero();
+    let round = r2.gt(zero);
+    let (sin, cos) = if curved.gt(zero).any() { (v * TAU).sin_cos() } else { (zero, zero) };
+
+    let mut out = Aims { d: V3x8::zero(), dist: zero, radiance: V3x8::zero(), pdf: zero };
+    if !round.all() {
+        let [ux, uy, uz, middle, vx, vy, vz, edge] = row(1);
+        let (disc, s) = (curved.gt(zero), u.sqrt());
+        let (x, y) = (disc.select(s * cos, u * 2.0 - 1.0), disc.select(s * sin, v * 2.0 - 1.0));
+        let to = c + V3x8::new(ux, uy, uz) * x + V3x8::new(vx, vy, vz) * y - p;
+        let far2 = to.len2().max(Fx8::splat(1e-8));
+        let dist = far2.sqrt();
         let d = to / dist;
-        let cos = -d.dot(n);
-        (cos > 1e-4).then(|| Aim { d, dist, radiance: l.emit * (shine * beam(l.focus, cos)), pdf: r2 / (area * cos) })
-    };
-    match l.shape {
-        LightShape::Rect { c, u: eu, v: ev } => {
-            let n = eu.cross(ev);
-            let area = n.len();
-            let (x, y) = (2.0 * u - 1.0, 2.0 * v - 1.0);
-            flat(c + eu * x + ev * y, n / area, 4.0 * area, l.profile(x, y))
+        let lean = -d.dot(V3x8::new(nx, ny, nz));
+        let mut shine = middle - edge * (x.sq() + y.sq());
+        if narrow.gt(zero).any() {
+            shine *= lean.max(Fx8::splat(1e-6)).powf(narrow);
         }
-        LightShape::Disc { c, n, r } => {
-            let (a, b) = n.basis();
-            let (s, t) = (TAU * v).sin_cos();
-            let x = u.sqrt();
-            flat(c + (a * t + b * s) * (r * x), n, PI * r * r, l.profile(x, 0.0))
-        }
-        LightShape::Sphere { c, r } => {
-            let w = c - p;
-            let d2 = w.len2();
-            if d2 <= r * r * 1.0001 {
-                return None;
-            }
-            let cos_max = (1.0 - r * r / d2).max(0.0).sqrt();
-            let d = cone(w / d2.sqrt(), cos_max, u, v);
-            let b = w.dot(d);
-            let dist = b - (r * r - (d2 - b * b)).max(0.0).sqrt();
-            Some(Aim { d, dist, radiance: l.emit, pdf: 1.0 / cone_angle(cos_max) })
-        }
-        LightShape::Sun { dir, angle } => {
-            let cos_max = angle.cos();
-            Some(Aim { d: cone(dir, cos_max, u, v), dist: f32::INFINITY, radiance: l.emit, pdf: 1.0 / cone_angle(cos_max) })
-        }
-        LightShape::Portal { .. } => None,
+        let pdf = lean.gt(Fx8::splat(1e-4)).select(far2 / (area * lean), zero);
+        out = Aims { d, dist, radiance: emit * shine, pdf };
     }
+    if round.any() {
+        let to = c - p * near;
+        let far2 = to.len2();
+        let (far, gap) = (far2.sqrt(), cone_gap(r2 / far2));
+        // Height above the base of the cone, and distance from its axis.
+        let down = u * gap;
+        let off2 = down * (Fx8::splat(2.0) - down);
+        let off = off2.sqrt();
+        let axis = to / far;
+        let (a, b) = axis.basis();
+        let d = (a * (off * cos) + b * (off * sin) + axis * down.inv()).norm();
+        let ball = near.gt(zero);
+        let dist = far * down.inv() - (r2 - far2 * off2).max(zero).sqrt();
+        let outside = !ball | far2.gt(r2 * 1.0001);
+        out.d = V3x8::select(round, d, out.d);
+        out.dist = round.select(ball.select(dist, Fx8::splat(f32::INFINITY)), out.dist);
+        out.radiance = V3x8::select(round, emit, out.radiance);
+        out.pdf = round.select(outside.select((gap * TAU).recip(), zero), out.pdf);
+    }
+    out
 }
 
 /// Radiance, and density of `aim`, where a ray from `p` meets a light after `t`.
@@ -103,14 +149,10 @@ pub fn met(l: &Light, p: V3, d: V3, t: f32) -> (V3, f32) {
         }
         LightShape::Disc { c, n, r } => (-d.dot(n), PI * r * r, l.profile((p + d * t - c).len() / r, 0.0)),
         LightShape::Sphere { c, r } => {
-            let cos_max = (1.0 - r * r / (c - p).len2().max(r * r)).max(0.0).sqrt();
-            return (l.emit, 1.0 / cone_angle(cos_max));
+            let gap = cone_gap(Fx8::splat(r * r / (c - p).len2().max(r * r))).lane(0);
+            return (l.emit, 1.0 / (TAU * gap));
         }
-        LightShape::Sun { dir, angle } => {
-            let cos_max = angle.cos();
-            return if d.dot(dir) >= cos_max { (l.emit, 1.0 / cone_angle(cos_max)) } else { (V3::ZERO, 0.0) };
-        }
-        LightShape::Portal { .. } => return (V3::ZERO, 0.0),
+        LightShape::Sun { .. } | LightShape::Portal { .. } => return (V3::ZERO, 0.0),
     };
     if cos <= 1e-4 {
         return (V3::ZERO, 0.0);
@@ -118,15 +160,18 @@ pub fn met(l: &Light, p: V3, d: V3, t: f32) -> (V3, f32) {
     (l.emit * (shine * beam(l.focus, cos)), t * t / (area * cos))
 }
 
-/// Solid angle of a cone; stable for the tiny angles of sun and distant lamps.
-fn cone_angle(cos_max: f32) -> f32 {
-    TAU * (1.0 - cos_max).max(1e-7)
+/// Radiance of the sun `l` in eight directions, and density of `aim`.
+pub fn sunny(l: &Light, d: V3x8) -> (V3x8, Fx8) {
+    let LightShape::Sun { dir, angle } = l.shape else { return (V3x8::zero(), Fx8::zero()) };
+    let gap = cone_gap(Fx8::splat(angle.sin().powi(2)));
+    let seen = d.dot(V3x8::splat(dir)).ge(gap.inv());
+    (V3x8::select(seen, V3x8::splat(l.emit), V3x8::zero()), seen.select((gap * TAU).recip(), Fx8::zero()))
 }
 
-fn cone(axis: V3, cos_max: f32, u: f32, v: f32) -> V3 {
-    let z = 1.0 - u * (1.0 - cos_max);
-    let r = (1.0 - z * z).max(0.0).sqrt();
-    let (s, c) = (TAU * v).sin_cos();
-    let (a, b) = axis.basis();
-    (a * (r * c) + b * (r * s) + axis * z).norm()
+/// One minus the cosine of an angle, given the square of its sine. The solid
+/// angle of such a cone is `TAU` times that. Stable for the tiny angles of the
+/// sun and of distant lamps.
+#[inline(always)]
+fn cone_gap(sin2: Fx8) -> Fx8 {
+    sin2 / (sin2.inv().max(Fx8::zero()).sqrt() + 1.0)
 }

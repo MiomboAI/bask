@@ -12,7 +12,7 @@
 use crate::cells::{Cell, Cells};
 use crate::frame::Settings;
 use crate::matter::Sight;
-use crate::media::offset;
+use crate::media::offsets;
 use crate::patches::Patches;
 use crate::path::surface::{locate, look_up, Lane};
 use crate::path::GROUP;
@@ -21,10 +21,11 @@ use crate::table::Table;
 use crate::view::View;
 use crate::walk::{walk, Body};
 use em_base::hash::{combine, combine64, unit, Rng};
-use em_base::{par, Aabb, Fx8, V3x8, V3};
+use em_base::{par, Aabb, Fx8, V3x8, LANES, V3};
 use em_field::Machine;
 use em_geo::Hit;
 use em_scene::Slot;
+use std::array::from_fn;
 use std::f32::consts::PI;
 
 /// Walks for every pixel's worth of surface.
@@ -197,14 +198,18 @@ impl<'a> Source<'a> {
     /// Let direct light fall on spots, one look at one lamp each.
     fn shine(&self, machine: &mut Machine, spots: &mut [Spot]) {
         let mut ways = vec![];
-        for s in spots.iter_mut() {
-            let (p, n) = self.place(&s.hit);
-            let u = |k: u32| unit(combine(s.key, k));
-            let o = p + n * offset(p);
-            let Some(l) = self.r.lights.lamps_at(o, n).sample(u(3), (u(4), u(5))) else { continue };
-            s.light = l.radiance * (l.d.dot(n).max(0.0) / l.pdf);
-            if s.light != V3::ZERO {
-                ways.push((Sight::to(&l, o, MIDDLE, s.key), s));
+        for spots in spots.chunks_mut(LANES) {
+            let at = |l: usize| &spots[l.min(spots.len() - 1)];
+            let place: [(V3, V3); LANES] = from_fn(|l| self.place(&at(l).hit));
+            let (p, n) = (V3x8::from_lanes(|l| place[l].0), V3x8::from_lanes(|l| place[l].1));
+            let u = |k: u32| Fx8::from_array(from_fn(|l| unit(combine(at(l).key, k))));
+            let o = p + n * offsets(p);
+            let look = self.r.lights.lamps_at(o, n).sample(u(3), (u(4), u(5)));
+            let share = look.pdf.gt(Fx8::zero()).select(look.d.dot(n).max(Fx8::zero()) / look.pdf, Fx8::zero());
+            let (light, o, d, dist) = ((look.radiance * share).to_lanes(), o.to_lanes(), look.d.to_lanes(), look.dist.to_array());
+            for (l, s) in spots.iter_mut().enumerate().filter(|(l, _)| light[*l] != V3::ZERO) {
+                s.light = light[l];
+                ways.push((Sight::to_light(o[l], d[l], dist[l], look.sun.bits() >> l & 1 == 1, MIDDLE, s.key), s));
             }
         }
         self.r.dim(machine, &mut ways.iter_mut().map(|w| &mut w.0).collect::<Vec<_>>());
@@ -262,7 +267,7 @@ impl Patch {
 impl Patch8 {
     fn new(p: &[&Patch]) -> Patch8 {
         let v = |f: fn(&Patch) -> V3| V3x8::from_lanes(|i| p.get(i).map_or(V3::ZERO, |p| f(p)));
-        let r2 = Fx8::from_array(std::array::from_fn(|i| p.get(i).map_or(1.0, |p| p.r * p.r)));
+        let r2 = Fx8::from_array(from_fn(|i| p.get(i).map_or(1.0, |p| p.r * p.r)));
         Patch8 { at: v(|p| p.at), n: v(|p| p.n), r2, light: v(|p| p.light) }
     }
 }

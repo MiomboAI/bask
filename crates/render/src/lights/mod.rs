@@ -4,12 +4,14 @@ mod lamp;
 mod tree;
 
 use crate::env::{EnvMap, SUN_ANGLE};
-use crate::openings::Opening;
+use crate::openings::{Glimpse, Opening};
 use crate::prepare::Outside;
 use crate::sky::Dome;
 use crate::sunshine::Sunshine;
-use em_base::V3;
+use em_base::{Fx8, Mx8, V3x8, LANES, V3};
 use em_scene::{Light, LightShape};
+use lamp::Target;
+use std::array::from_fn;
 use std::f32::consts::PI;
 use std::sync::Arc;
 use tree::{Tree, View};
@@ -20,6 +22,8 @@ pub use tree::Glow;
 pub struct Lights {
     /// The lights of the scene in their order there, then the sun.
     list: Vec<Light>,
+    /// The same, ready to be aimed at.
+    targets: Vec<Target>,
     /// Chooses from the list, then the wide sky, then `openings`.
     tree: Tree,
     /// Chooses from the list only.
@@ -35,26 +39,29 @@ pub struct Lights {
     tint: V3,
 }
 
-pub struct LightSample {
-    pub d: V3,
+/// Eight looks at lights.
+#[derive(Clone, Copy)]
+pub struct Looks {
+    pub d: V3x8,
     /// Distance to the light; infinite for sun and sky.
-    pub dist: f32,
-    /// What it sends from there. Good enough to compare samples; `Lit::exact`
+    pub dist: Fx8,
+    /// What it sends from there. Good enough to compare looks; `Lit::exact`
     /// has the last word.
-    pub radiance: V3,
-    /// Solid-angle density including the choice of light.
-    pub pdf: f32,
-    /// Which one of `Lights::list`; `None` for light from outside.
-    pub lamp: Option<u32>,
-    /// The sun: scenery that is otherwise only a picture can block it.
-    pub sun: bool,
-    guess: bool,
+    pub radiance: V3x8,
+    /// Solid-angle density including the choice of light; zero where nothing
+    /// shines this way.
+    pub pdf: Fx8,
+    /// Looks at one of `Lights::list`, not at light from outside.
+    pub lamp: Mx8,
+    /// Looks at the sun: scenery that is otherwise only a picture can block it.
+    pub sun: Mx8,
+    guess: Mx8,
 }
 
-/// The lights as they shine on one place.
+/// The lights as they shine on eight places.
 pub struct Lit<'a> {
     all: &'a Lights,
-    p: V3,
+    p: V3x8,
     view: View<'a>,
 }
 
@@ -89,7 +96,8 @@ impl Lights {
         let glows: Vec<Glow> =
             list.iter().map(lamp::glow).chain([sky]).chain(openings.iter().map(|o| o.glow(tint))).collect();
         let sky = outside.sky.clone().map(|s| (s, outside.drift));
-        Lights { lamps: Tree::new(&glows[..list.len()]), list, tree: Tree::new(&glows), env, sky, sun, openings, tint }
+        let targets = list.iter().map(Target::new).collect();
+        Lights { lamps: Tree::new(&glows[..list.len()]), list, targets, tree: Tree::new(&glows), env, sky, sun, openings, tint }
     }
 
     /// The lights of the scene in their order there, then the sun.
@@ -106,23 +114,23 @@ impl Lights {
         self.list.is_empty() && self.env.is_none()
     }
 
-    /// Look at the lights from `p`, where only light from the side to which
-    /// `n` points counts, or from everywhere if `n` is zero.
+    /// Look at the lights from places `p`, where only light from the side to
+    /// which `n` points counts, or from everywhere if `n` is zero.
     #[inline(always)]
-    pub fn at(&self, p: V3, n: V3) -> Lit<'_> {
+    pub fn at(&self, p: V3x8, n: V3x8) -> Lit<'_> {
         self.through(&self.tree, p, n)
     }
 
     /// The same without the light from outside, except for the sun.
-    pub fn lamps_at(&self, p: V3, n: V3) -> Lit<'_> {
+    pub fn lamps_at(&self, p: V3x8, n: V3x8) -> Lit<'_> {
         self.through(&self.lamps, p, n)
     }
 
     #[inline(always)]
-    fn through<'a>(&'a self, tree: &'a Tree, p: V3, n: V3) -> Lit<'a> {
+    fn through<'a>(&'a self, tree: &'a Tree, p: V3x8, n: V3x8) -> Lit<'a> {
         let view = tree.view(p, n);
         let view = match &self.sun {
-            Some((i, Some(s))) if !s.may_reach(p) => view.without(*i),
+            Some((i, Some(s))) => view.without(*i, !s.may_reach(p)),
             _ => view,
         };
         Lit { all: self, p, view }
@@ -130,7 +138,7 @@ impl Lights {
 
     /// Roughly how brightly `p` would be lit with nothing in the way, lux.
     pub fn level(&self, p: V3) -> f32 {
-        self.at(p, V3::ZERO).view.total()
+        self.at(V3x8::splat(p), V3x8::zero()).view.total().lane(0)
     }
 
     /// Radiance that light `i` sends along `d` to a place at distance `t`.
@@ -145,84 +153,161 @@ impl Lights {
     }
 }
 
+impl Looks {
+    /// None at all.
+    pub fn none() -> Looks {
+        let (zero, no) = (Fx8::zero(), Mx8::splat(false));
+        Looks { d: V3x8::zero(), dist: zero, radiance: V3x8::zero(), pdf: zero, lamp: no, sun: no, guess: no }
+    }
+
+    /// At light from outside the scene, which comes along `d`.
+    fn afar(d: V3x8, radiance: V3x8) -> Looks {
+        Looks { d, dist: Fx8::splat(f32::INFINITY), radiance, ..Looks::none() }
+    }
+
+    #[inline(always)]
+    pub fn select(m: Mx8, a: &Looks, b: &Looks) -> Looks {
+        let either = |a: Mx8, b: Mx8| (m & a) | (!m & b);
+        Looks {
+            d: V3x8::select(m, a.d, b.d),
+            dist: m.select(a.dist, b.dist),
+            radiance: V3x8::select(m, a.radiance, b.radiance),
+            pdf: m.select(a.pdf, b.pdf),
+            lamp: either(a.lamp, b.lamp),
+            sun: either(a.sun, b.sun),
+            guess: either(a.guess, b.guess),
+        }
+    }
+}
+
 impl Lit<'_> {
     /// Colour of all light together, of luminance 1.
-    pub fn tint(&self) -> V3 {
+    pub fn tint(&self) -> V3x8 {
         self.view.tint()
     }
 
-    /// Pick a light by `pick`, a point on it by `(u, v)`.
+    /// Pick lights by `pick`, a point on each by `at`.
     #[inline(always)]
-    pub fn sample(&self, pick: f32, (u, v): (f32, f32)) -> Option<LightSample> {
-        let (i, chance) = self.view.pick(pick)?;
-        let (i, lamps) = (i as usize, self.all.list.len());
-        if let Some(l) = self.all.list.get(i) {
-            let a = lamp::aim(l, self.p, (u, v))?;
-            let sun = matches!(l.shape, LightShape::Sun { .. });
-            let (lamp, pdf) = (Some(i as u32), a.pdf * chance);
-            return Some(LightSample { d: a.d, dist: a.dist, radiance: a.radiance, pdf, lamp, sun, guess: false });
+    pub fn sample(&self, pick: Fx8, at: (Fx8, Fx8)) -> Looks {
+        let (found, chance) = self.view.pick(pick);
+        let lamps = self.all.list.len() as u32;
+        let lit = chance.gt(Fx8::zero());
+        let which = |f: &dyn Fn(u32) -> bool| Mx8::from_bits((0..LANES).fold(0, |m, l| m | (f(found[l]) as u32) << l)) & lit;
+        let mut out = Looks::none();
+        let mut add = |lanes: Mx8, looks: &dyn Fn() -> Looks| {
+            if lanes.any() {
+                out = Looks::select(lanes, &looks(), &out);
+            }
+        };
+        add(which(&|i| i < lamps), &|| Looks { sun: which(&|i| Some(i) == self.all.sun()), ..self.at_lamps(&found, at) });
+        if let Some(e) = &self.all.env {
+            add(which(&|i| i == lamps), &|| self.at_sky(e, at));
+            add(which(&|i| i > lamps), &|| self.at_openings(e, &found.map(|i| i.wrapping_sub(lamps + 1)), at));
         }
-        let e = self.all.env.as_ref()?;
-        let sky = |d: V3, radiance: V3, pdf: f32, guess: bool| LightSample { d, dist: f32::INFINITY, radiance, pdf, lamp: None, sun: false, guess };
-        if i == lamps {
-            let s = e.sample(u, v);
-            return self.opening(s.d).is_none().then(|| sky(s.d, s.light, s.pdf * chance, e.is_near()));
-        }
-        let o = i - lamps - 1;
-        let g = self.all.openings[o].sample(self.p, (u, v))?;
-        let light = g.lum.map_or_else(|| e.glance(g.d), |lum| self.all.tint * lum);
-        let own = o == 0 || self.opening(g.d).is_none_or(|(k, _)| k >= o);
-        own.then(|| sky(g.d, light, g.pdf * chance, true))
+        Looks { pdf: out.pdf * chance, ..out }
     }
 
-    /// The light that sample `s` stands for.
+    /// Looks at lights of the list.
     #[inline(always)]
-    pub fn exact(&self, s: &LightSample) -> V3 {
+    fn at_lamps(&self, found: &[u32; LANES], at: (Fx8, Fx8)) -> Looks {
+        let targets = found.map(|i| self.all.targets.get(i as usize).unwrap_or(&self.all.targets[0]));
+        let a = lamp::aim(targets, self.p, at);
+        Looks { d: a.d, dist: a.dist, radiance: a.radiance, pdf: a.pdf, lamp: Mx8::splat(true), ..Looks::none() }
+    }
+
+    /// Looks at the wide sky, or at what surrounds the scene. What comes in
+    /// through an opening is looked for there.
+    #[inline(always)]
+    fn at_sky(&self, e: &EnvMap, at: (Fx8, Fx8)) -> Looks {
+        let s = e.sample(at.0, at.1);
+        let mut pdf = s.pdf;
+        if !self.all.openings.is_empty() {
+            let (p, d) = (self.p.to_lanes(), s.d.to_lanes());
+            pdf *= Fx8::from_array(from_fn(|l| self.opening(p[l], d[l]).is_none() as u32 as f32));
+        }
+        Looks { pdf, guess: Mx8::splat(e.is_near()), ..Looks::afar(s.d, s.light) }
+    }
+
+    /// Looks through openings, by their place in the list of them.
+    fn at_openings(&self, e: &EnvMap, which: &[u32; LANES], (u, v): (Fx8, Fx8)) -> Looks {
+        let (p, u, v) = (self.p.to_lanes(), u.to_array(), v.to_array());
+        let seen: [Option<Glimpse>; LANES] = from_fn(|l| {
+            let o = which[l] as usize;
+            let g = self.all.openings.get(o)?.sample(p[l], (u[l], v[l]))?;
+            (o == 0 || self.opening(p[l], g.d).is_none_or(|(k, _)| k >= o)).then_some(g)
+        });
+        let d = V3x8::from_lanes(|l| seen[l].as_ref().map_or(V3::Y, |g| g.d));
+        let lum = Fx8::from_array(from_fn(|l| seen[l].as_ref().and_then(|g| g.lum).unwrap_or(-1.0)));
+        let known = lum.ge(Fx8::zero());
+        let mut light = V3x8::splat(self.all.tint) * lum;
+        if !known.all() {
+            light = V3x8::select(known, light, e.glance(d));
+        }
+        let pdf = Fx8::from_array(from_fn(|l| seen[l].as_ref().map_or(0.0, |g| g.pdf)));
+        Looks { pdf, guess: Mx8::splat(true), ..Looks::afar(d, light) }
+    }
+
+    /// The light that looks `s` stand for.
+    #[inline(always)]
+    pub fn exact(&self, s: &Looks) -> V3x8 {
         match &self.all.env {
-            Some(e) if s.guess => e.radiance(self.p, s.d),
+            Some(e) if s.guess.any() => V3x8::select(s.guess, e.radiance(self.p, s.d), s.radiance),
             _ => s.radiance,
         }
     }
 
-    /// The opening through which light from direction `d` comes in, and the
-    /// density of looks through it that way. Where several overlap the first
-    /// counts, so that every direction belongs to one way of sampling only.
+    /// The opening through which light from direction `d` comes in to `p`, and
+    /// the density of looks through it that way. Where several overlap the
+    /// first counts, so that every direction belongs to one way of sampling
+    /// only.
     #[inline(always)]
-    fn opening(&self, d: V3) -> Option<(usize, f32)> {
-        self.all.openings.iter().enumerate().find_map(|(i, o)| Some((i, o.pdf(self.p, d)?)))
+    fn opening(&self, p: V3, d: V3) -> Option<(usize, f32)> {
+        self.all.openings.iter().enumerate().find_map(|(i, o)| Some((i, o.pdf(p, d)?)))
     }
 
     /// Density with which `sample` looks along `d` for light from outside.
-    fn sky_pdf(&self, e: &EnvMap, d: V3) -> f32 {
+    fn sky_pdf(&self, e: &EnvMap, d: V3x8) -> Fx8 {
         let wide = self.all.list.len() as u32;
-        match self.opening(d) {
-            Some((i, pdf)) => pdf * self.view.chance(wide + 1 + i as u32),
-            None => match self.view.chance(wide) {
-                chance if chance > 0.0 => chance * e.pdf(d),
-                _ => 0.0,
-            },
+        let mut pdf = e.pdf(d) * self.view.chance_of_far(wide);
+        if !self.all.openings.is_empty() {
+            let (p, d, mut each) = (self.p.to_lanes(), d.to_lanes(), pdf.to_array());
+            for (l, pdf) in each.iter_mut().enumerate() {
+                if let Some((i, through)) = self.opening(p[l], d[l]) {
+                    *pdf = through * self.view.chance(l, wide + 1 + i as u32);
+                }
+            }
+            pdf = Fx8::from_array(each);
         }
+        pdf
     }
 
-    /// Radiance and sampling density when a ray lands on light `i` after `t`.
-    pub fn hit(&self, i: u32, d: V3, t: f32) -> (V3, f32) {
-        let (light, pdf) = lamp::met(&self.all.list[i as usize], self.p, d, t);
-        (light, pdf * self.view.chance(i))
+    /// Radiance and sampling density when a ray from place `l` lands on light
+    /// `i` after `t`.
+    pub fn hit(&self, l: usize, i: u32, d: V3, t: f32) -> (V3, f32) {
+        let (light, pdf) = lamp::met(&self.all.list[i as usize], self.p.lane(l), d, t);
+        (light, pdf * self.view.chance(l, i))
     }
 
-    /// Sky and sun seen along an unobstructed ray, as `(radiance, sampling
+    /// Sky and sun seen along unobstructed rays, as `(radiance, sampling
     /// density)` pairs, the sky in the detail that `width` radians show. Tiny
-    /// weights keep them separate.
-    pub fn escape(&self, d: V3, width: f32) -> [(V3, f32); 2] {
-        let sky = self.all.env.as_ref().map_or((V3::ZERO, 0.0), |e| {
+    /// weights keep them separate. Only the first `n` lanes matter.
+    pub fn escape(&self, d: V3x8, width: Fx8, n: usize) -> [(V3x8, Fx8); 2] {
+        let dark = (V3x8::zero(), Fx8::zero());
+        let sky = self.all.env.as_ref().map_or(dark, |e| {
             let light = match &self.all.sky {
-                Some((s, drift)) => s.radiance(d, width, *drift),
+                Some((s, drift)) => {
+                    let (d, width) = (d.to_lanes(), width.to_array());
+                    V3x8::from_lanes(|l| if l < n { s.radiance(d[l], width[l], *drift) } else { V3::ZERO })
+                }
                 None => e.radiance(self.p, d),
             };
             (light, self.sky_pdf(e, d))
         });
-        let sun = self.all.sun.as_ref().map(|(i, _)| self.hit(*i, d, f32::INFINITY));
-        [sky, sun.unwrap_or((V3::ZERO, 0.0))]
+        let sun = self.all.sun().map_or(dark, |i| {
+            let (light, pdf) = lamp::sunny(&self.all.list[i as usize], d);
+            (light, pdf * self.view.chance_of_far(i))
+        });
+        [sky, sun]
     }
 }
 
@@ -246,21 +331,26 @@ mod tests {
         let mut r = Rng::new(1);
         let mut kinds = [0; 3];
         for n in [V3::ZERO, V3::Y] {
-            let lit = l.at(v3(5.0, 0.0, -3.0), n);
-            for _ in 0..2000 {
-                let s = lit.sample(r.f(), (r.f(), r.f())).unwrap();
-                assert!(s.pdf > 0.0 && (s.d.len() - 1.0).abs() < 1e-4);
-                let near = |pdf: f32| (pdf / s.pdf - 1.0).abs() < 0.02;
-                let [sky, sun] = lit.escape(s.d, 0.0);
-                let (kind, ok) = if s.sun {
-                    (0, near(sun.1))
-                } else if s.dist.is_infinite() {
-                    (1, near(sky.1) && (sky.0 - s.radiance).len() < 0.05 * sky.0.len())
-                } else {
-                    (2, (0..3).any(|i| near(lit.hit(i, s.d, s.dist).1)))
-                };
-                assert!(ok, "kind {kind}");
-                kinds[kind] += 1;
+            let lit = l.at(V3x8::splat(v3(5.0, 0.0, -3.0)), V3x8::splat(n));
+            for _ in 0..250 {
+                let mut any = || Fx8::from_array(from_fn(|_| r.f()));
+                let s = lit.sample(any(), (any(), any()));
+                let [sky, sun] = lit.escape(s.d, Fx8::zero(), LANES);
+                for k in 0..LANES {
+                    let (d, pdf, dist) = (s.d.lane(k), s.pdf.lane(k), s.dist.lane(k));
+                    assert!(pdf > 0.0 && (d.len() - 1.0).abs() < 1e-4);
+                    let near = |x: f32| (x / pdf - 1.0).abs() < 0.02;
+                    let is = |m: Mx8| m.bits() >> k & 1 == 1;
+                    let (kind, ok) = if is(s.sun) {
+                        (0, near(sun.1.lane(k)))
+                    } else if !is(s.lamp) {
+                        (1, near(sky.1.lane(k)) && (sky.0 - s.radiance).lane(k).len() < 0.05 * sky.0.lane(k).len())
+                    } else {
+                        (2, (0..3).any(|i| near(lit.hit(k, i, d, dist).1)))
+                    };
+                    assert!(ok, "kind {kind}");
+                    kinds[kind] += 1;
+                }
             }
         }
         assert!(kinds.iter().all(|&k| k > 50), "{kinds:?}");
