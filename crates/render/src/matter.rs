@@ -1,5 +1,6 @@
 //! The things in a scene as rays meet them: geometry, and what it is made of.
 
+use crate::media::Within;
 use crate::veils::Veils;
 use em_base::hash::{mix32, unit};
 use em_base::V3;
@@ -34,11 +35,14 @@ pub struct Sight {
     pub open: bool,
     /// Decides where smoke on the way is looked at.
     pub seed: u32,
+    /// Where it starts in a cloud, and the cosine by which the cloud turns the
+    /// light there towards the viewer.
+    pub turned: Option<(Within, f32)>,
 }
 
 impl Sight {
     pub fn new(ray: Ray, s: f32) -> Sight {
-        Sight { ray, s, left: V3::ONE, sun: false, open: false, seed: 0 }
+        Sight { ray, s, left: V3::ONE, sun: false, open: false, seed: 0, turned: None }
     }
     /// From `o` to a light in direction `d` at distance `dist`.
     pub fn to_light(o: V3, d: V3, dist: f32, sun: bool, s: f32, seed: u32) -> Sight {

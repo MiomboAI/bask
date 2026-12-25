@@ -10,6 +10,25 @@ pub fn hg(g: f32, cos: f32) -> f32 {
     (1.0 - g * g) / (4.0 * PI * d * d.sqrt())
 }
 
+/// The same for light that has wandered about in a cloud before, by way of
+/// other parts of it, relative to what the lamp would send if nothing were in
+/// between. `depth` is the optical depth on the way to the lamp, `across` that
+/// of the whole line of sight on which the light is seen, and `white` the share
+/// of it that scattering leaves.
+///
+/// Fitted to light followed through balls of fog a quarter to sixteen deep,
+/// lit from in front, from the side and from behind: off by a tenth on average,
+/// where to leave such light out makes a cloud two times too dark at a depth
+/// of one or two, and ten times at eight.
+pub fn hg_later(g: f32, cos: f32, white: f32, depth: f32, across: f32) -> f32 {
+    // The more light keeps its direction, the longer it takes to lose it.
+    let k = (1.0 - g).sqrt();
+    let all = depth + across;
+    let found = 3.0 * white * (1.0 - (-0.26 * k * all).exp()) / (1.0 + 1.4 * k * depth);
+    let kept = 1.0 / (1.0 + 0.5 * (1.0 - white) * all);
+    found * kept * hg(0.85 * g / (1.0 + 0.4 * k * all), cos)
+}
+
 /// Sample a travel direction after scattering.
 pub fn hg_sample(g: f32, d: V3, u: f32, v: f32) -> V3 {
     let cos = if g.abs() < 1e-3 {
@@ -30,6 +49,15 @@ pub struct Scatter {
     /// Throughput multiplier for light scattered towards the viewer at `p`.
     pub weight: V3,
     pub g: f32,
+    pub within: Option<Within>,
+}
+
+/// The cloud that a scattering event is in, and how much of it the segment
+/// passes in all: density times length.
+#[derive(Copy, Clone)]
+pub struct Within {
+    pub cloud: u32,
+    pub across: f32,
 }
 
 /// Haze along a way of length `len`: its optical depth for unit extinction at
@@ -81,7 +109,7 @@ pub fn haze(h: &Haze, o: V3, d: V3, len: f32, u: f32) -> (V3, Option<Scatter>) {
     let t = crossed(thins, target / depth) * len;
     let att = ext.map(|x| (-(x - e) * target).exp());
     let weight = h.scatter * att * (total / e);
-    (trans, Some(Scatter { p: o + d * t, weight, g: h.g }))
+    (trans, Some(Scatter { p: o + d * t, weight, g: h.g, within: None }))
 }
 
 /// Safe distance to step off a surface at `p`.

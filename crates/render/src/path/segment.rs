@@ -210,10 +210,12 @@ impl Tracer<'_> {
         for (l, m) in motes.iter().enumerate().filter(|(l, _)| pdf[*l] > 0.0) {
             let i = m.path as usize;
             let mut parts = [V3::ZERO; PARTS];
-            parts[m.part as usize] = m.beta * m.at.weight * light[l] * (media::hg(m.at.g, m.d.dot(d[l])) / pdf[l]);
+            let cos = m.d.dot(d[l]);
+            parts[m.part as usize] = m.beta * m.at.weight * light[l] * (media::hg(m.at.g, cos) / pdf[l]);
             let sun = look.sun.bits() >> l & 1 == 1;
             let seed = combine(p.seed[i], p.index[i]);
-            let mut sight = Sight::to_light(m.at.p, d[l], dist[l], sun, p.s[i], seed);
+            let turned = m.at.within.map(|w| (w, cos));
+            let mut sight = Sight { turned, ..Sight::to_light(m.at.p, d[l], dist[l], sun, p.s[i], seed) };
             if let (true, Some(shafts)) = (sun, &self.r.shafts) {
                 match shafts.lit(m.at.p, &mut Rng::new(combine(seed, l as u32))) {
                     Some(false) => continue,

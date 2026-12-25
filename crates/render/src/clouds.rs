@@ -7,7 +7,7 @@
 
 use crate::frame::Settings;
 use crate::matter::Sight;
-use crate::media::Scatter;
+use crate::media::{hg, hg_later, Scatter, Within};
 use crate::view::View;
 use em_base::{hash, par, Aabb, Fx8, V3x8, Xf, LANES, V3};
 use em_field::{Input, Lattice, Program};
@@ -79,17 +79,22 @@ impl Clouds {
     /// Follow a ray through each cloud. `seen` rays come from the lens; the
     /// numbers `u` place the steps and pick the mote.
     pub fn cross(&self, ray: &Ray, seen: bool, u: [f32; 2], mut met: impl FnMut(Passage)) {
-        for c in &self.0 {
-            let passage = if seen { c.cross::<SEEN>(ray, u) } else { c.cross::<1>(ray, u) };
+        for (k, c) in (0..).zip(&self.0) {
+            let passage = if seen { c.cross::<SEEN>(ray, k, u) } else { c.cross::<1>(ray, k, u) };
             passage.into_iter().for_each(&mut met);
         }
     }
 
-    /// Dim a line of sight by the clouds on the way.
+    /// Dim a line of sight by the clouds on the way. The one that it starts in
+    /// also sends light round about.
     pub fn dim(&self, s: &mut Sight) {
-        for c in &self.0 {
+        for (k, c) in (0..).zip(&self.0) {
             let depth = c.march::<1>(&s.ray, hash::unit(s.seed)).map_or(0.0, |(_, rho)| rho[0].sum());
-            s.left = s.left * c.ext.map(|e| (-e * depth).exp());
+            let straight = c.ext.map(|e| (-e * depth).exp());
+            s.left = s.left * match s.turned {
+                Some((from, cos)) if from.cloud == k => straight + c.detours(depth, from.across, cos),
+                _ => straight,
+            };
         }
     }
 }
@@ -117,7 +122,16 @@ impl Cloud {
         Some((t, t.map(|t| self.net.sample(o.madd(d, t)) * step)))
     }
 
-    fn cross<const N: usize>(&self, ray: &Ray, u: [f32; 2]) -> Option<Passage> {
+    /// Light that comes to a point by way of other parts of the cloud,
+    /// relative to what would come straight from the lamp with no cloud.
+    fn detours(&self, depth: f32, across: f32, cos: f32) -> V3 {
+        let by = |ext: f32, scatter: f32| hg_later(self.g, cos, scatter / ext.max(1e-12), ext * depth, ext * across);
+        let (e, s) = (self.ext, self.scatter);
+        V3::new(by(e.x, s.x), by(e.y, s.y), by(e.z, s.z)) / hg(self.g, cos)
+    }
+
+    /// `cloud` is the number of this one.
+    fn cross<const N: usize>(&self, ray: &Ray, cloud: u32, u: [f32; 2]) -> Option<Passage> {
         let (t, rho) = self.march::<N>(ray, u[0])?;
         let ext = V3x8::splat(self.ext);
         let albedo = V3x8::splat(self.scatter / self.ext.max(V3::splat(1e-12)));
@@ -145,7 +159,8 @@ impl Cloud {
         let mote = at.map(|k| {
             let gain = gains[k / LANES].lane(k % LANES);
             let p = ray.o + ray.d * t[k / LANES].lane(k % LANES);
-            Scatter { p, weight: gain / gain.luma() * sum, g: self.g }
+            let within = Some(Within { cloud, across: depth });
+            Scatter { p, weight: gain / gain.luma() * sum, g: self.g, within }
         });
         Some(Passage { trans: self.ext.map(|e| (-e * depth).exp()), emit, mote })
     }
