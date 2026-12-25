@@ -176,20 +176,25 @@ pub fn exposed(bake: &mut Bake<Pool>, open: f32, close: f32, opaque: bool) -> Dr
         }
         all
     };
+    let rings = pool.rings(bake.get(open));
     Drawn {
-        body: moving(pool.body(bake.get(open)), pool.body(bake.get(close))),
+        body: moving(pool.body(bake.get(open), rings), pool.body(bake.get(close), rings)),
         strands: strands.collect(),
         bubbles: beads(&at(open), &at(close)),
     }
 }
 
 impl Pool {
-    fn body(&self, (a, b, f): (&State, &State, f32)) -> Mesh {
+    fn rings(&self, (a, b, f): (&State, &State, f32)) -> usize {
+        self.vessel.rings(a.level + (b.level - a.level) * f, FINE)
+    }
+
+    fn body(&self, (a, b, f): (&State, &State, f32), rings: usize) -> Mesh {
         let level = a.level + (b.level - a.level) * f;
         let swell: Vec<f32> = a.swell.iter().zip(&b.swell).map(|(a, b)| a + (b - a) * f).collect();
         let (n, h, lo) = (self.waves.n, self.waves.h, self.waves.lo);
         let feet: Vec<Collar> = a.strands.iter().zip(&b.strands).filter_map(|(a, b)| Collar::between(a, b, f)).collect();
-        let mut m = self.vessel.body(level, FINE, |x, z| {
+        let mut m = self.vessel.body(level, rings, |x, z| {
             let (up, dx, dz) = waves::smooth(&swell, n, (x - lo.0) / h, (z - lo.1) / h, h);
             let mut s = (up.max(-0.8 * level), dx, dz);
             for c in &feet {
@@ -306,6 +311,25 @@ mod tests {
     fn glass() -> Arc<Vessel> {
         let cast = |o: V3, d: V3| if d.y < 0.0 { Some(o.y) } else { (o.y < 9.0).then(|| 3.5 - o.x.hypot(o.z)) };
         Arc::new(Vessel::find(v3(0.0, 10.0, 0.0), cast).unwrap())
+    }
+
+    #[test]
+    fn liquid_keeps_its_faces_while_the_shutter_is_open() {
+        // Wide at the foot, and narrower at every height.
+        let cast = |o: V3, d: V3| if d.y < 0.0 { Some(o.y) } else { (o.y < 9.0).then(|| 4.0 - 0.2 * o.y - o.x.hypot(o.z)) };
+        let flask = Arc::new(Vessel::find(v3(0.0, 10.0, 0.0), cast).unwrap());
+        let spout = Spout { path: vec![v3(0.0, 18.0, 0.0)], rate: 60.0, from: 0.0, until: 3.0 };
+        let mut bake = Bake::new(Pool::new(flask, Liquid::kitchen(0.001), 30.0, vec![spout], false));
+        let mut sizes = vec![];
+        for k in 0..60 {
+            let t = k as f32 / 24.0;
+            let m = exposed(&mut bake, t, t + 0.02, false).body;
+            // Were the faces others, points would jump from ring to ring.
+            let far = m.motion.iter().map(|v| v.x.hypot(v.z)).fold(0.0, f32::max);
+            assert!(m.motion.len() == m.p.len() && far < 0.1, "at {t}: {far}");
+            sizes.push(m.p.len());
+        }
+        assert!(sizes[0] > sizes[59], "the rings did not change");
     }
 
     #[test]

@@ -36,6 +36,13 @@ fn level(k: usize) -> f32 {
     (k as f32 / ROWS as f32).powi(2).max(2e-4)
 }
 
+/// The surface climbs the wall within so many cm of it.
+const RIM: f32 = 0.25;
+
+fn narrowest(edge: &[f32]) -> f32 {
+    edge.iter().copied().fold(f32::INFINITY, f32::min).max(0.1)
+}
+
 impl Vessel {
     /// The vessel around the upright line through `axis`, if there is one: its
     /// floor is what a drop falls on. `cast` gives the distance from a point
@@ -151,11 +158,21 @@ impl Vessel {
         self.deep * (level(k - 1) + (level(k) - level(k - 1)) * f)
     }
 
+    /// Distance from the axis to the wall all around, at height `y`.
+    fn edge(&self, y: f32) -> Vec<f32> {
+        (0..2 * SIDES).map(|i| self.wall(y, TAU * i as f32 / (2 * SIDES) as f32)).collect()
+    }
+
+    /// Rings no more than `fine` apart that cover a surface at height `y`.
+    pub fn rings(&self, y: f32, fine: f32) -> usize {
+        ((narrowest(&self.edge(y)) - RIM) / fine).ceil().max(4.0) as usize
+    }
+
     /// Body of liquid at height `y` over the floor. `swell` gives for a place
-    /// how far the surface is above that, and its slopes; rings `fine` apart
-    /// follow it.
-    pub fn body(&self, y: f32, fine: f32, swell: impl Fn(f32, f32) -> (f32, f32, f32)) -> Mesh {
-        let edge: Vec<f32> = (0..2 * SIDES).map(|i| self.wall(y, TAU * i as f32 / (2 * SIDES) as f32)).collect();
+    /// how far the surface is above that, and its slopes; so many `rings`
+    /// follow it. The same number of them makes the same faces.
+    pub fn body(&self, y: f32, rings: usize, swell: impl Fn(f32, f32) -> (f32, f32, f32)) -> Mesh {
+        let edge = self.edge(y);
         let sides = edge.len();
         let way = |i: usize| {
             let a = TAU * i as f32 / sides as f32;
@@ -173,10 +190,9 @@ impl Vessel {
         }
         let below = rows.len();
         // From the wall inwards: rings follow it first, then close in evenly.
-        let narrow = edge.iter().copied().fold(f32::INFINITY, f32::min).max(0.1);
-        let mut inset = vec![0.0, 0.03, 0.07, 0.12, 0.18, 0.25];
-        let rest = ((narrow - 0.25) / fine).ceil().max(4.0);
-        inset.extend((1..rest as usize).map(|k| 0.25 + (narrow - 0.25) * k as f32 / rest));
+        let narrow = narrowest(&edge);
+        let mut inset = vec![0.0, 0.03, 0.07, 0.12, 0.18, RIM];
+        inset.extend((1..rings).map(|k| RIM + (narrow - RIM) * k as f32 / rings as f32));
         for d in inset {
             let ring = (0..sides).map(|i| {
                 let r = edge[i] * (1.0 - (d / narrow).min(0.998));
@@ -278,7 +294,7 @@ mod tests {
     #[test]
     fn the_body_is_closed_and_faces_out() {
         let v = bowl().placed(&Xf { x: V3::Z * 2.0, y: V3::Y * 2.0, z: -V3::X * 2.0, o: V3::ZERO });
-        let m = v.body(4.0, 0.1, |x, _| (0.05 * x.sin(), 0.05 * x.cos(), 0.0));
+        let m = v.body(4.0, v.rings(4.0, 0.1), |x, _| (0.05 * x.sin(), 0.05 * x.cos(), 0.0));
         let mut edges = std::collections::HashMap::new();
         for t in &m.tri {
             (0..3).for_each(|k| *edges.entry((t[k], t[(k + 1) % 3])).or_insert(0) += 1);

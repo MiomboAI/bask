@@ -78,6 +78,11 @@ impl Order {
         }
     }
 
+    /// Whether it is something dropped, which is nowhere until its turn comes.
+    fn falls(&self) -> bool {
+        matches!(&self.task, Task::Body(b) if b.hidden)
+    }
+
     /// The liquid it stands for, and where that is.
     fn fill(&self) -> Option<(Xf, &Rc<Fill>)> {
         match &self.task {
@@ -106,6 +111,9 @@ pub struct Physics {
     basins: Vec<Basin>,
     fumes: Vec<Rising>,
     hangings: Vec<Hanging>,
+    /// What was dropped, where it lies in the end. One looks at where things
+    /// land, not at where they come from.
+    landed: Vec<(u64, Piece)>,
     /// What the pours sound like, in scene time.
     flows: Vec<Cue>,
 }
@@ -180,7 +188,9 @@ impl Physics {
                 _ => {}
             }
         }
-        Ok(Physics { cast, pours, basins, fumes, hangings, flows })
+        let dropped = first.sims.iter().any(Order::falls);
+        let landed = cast.as_ref().filter(|_| dropped).map_or(vec![], |c| c.at(end));
+        Ok(Physics { cast, pours, basins, fumes, hangings, landed, flows })
     }
 
     /// Replace the orders in `all` by what has become of them at scene time
@@ -207,7 +217,8 @@ impl Physics {
             let mut reach = Aabb::EMPTY;
             for o in std::mem::take(&mut g.sims) {
                 g.pieces.extend(o.still());
-                g.pieces.extend(made.iter().filter(|m| m.0 == o.tag).map(|m| m.1.clone()));
+                let from = if o.falls() { &self.landed } else { &made };
+                g.pieces.extend(from.iter().filter(|m| m.0 == o.tag).map(|m| m.1.clone()));
                 if let Task::Pour(j) = &o.task {
                     reach = reach.union(&j.extent().transformed(&o.xf));
                 }

@@ -109,3 +109,12 @@ fn a_part_that_does_not_exist_is_reported_with_those_that_do() {
     let e = film.stage(0, Cache::default()).err().expect("no such part").iter().map(|e| e.msg.clone()).collect::<Vec<_>>().join("; ");
     assert!(e.contains("watch.balanse"), "{e}");
 }
+
+#[test]
+fn what_falls_is_looked_at_where_it_lands() {
+    let c = &seen("table\n  d = drop 5 dice from 16\nshot 4s 100mm still from 0,90,60 on d", &[0.0])[0];
+    // From the eye along the view down to the table top.
+    let (eye, ahead) = (c.xf[0].o, -c.xf[0].z);
+    let at = eye + ahead * ((74.0 - eye.y) / ahead.y);
+    assert!(at.x.hypot(at.z) < 9.0, "{at:?}");
+}

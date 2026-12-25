@@ -215,7 +215,7 @@ impl Builder<'_> {
         let key = [y, inside.foot.x, inside.foot.z].iter().fold(Arc::as_ptr(&inside) as u64, |k, v| hash::combine64(k, v.to_bits() as u64));
         let mats = [mat];
         let still = inside.clone();
-        let shape = self.shape(key, &mats, move || Ok(still.body(y, 0.8, |_, _| (0.0, 0.0, 0.0)))).or_else(|e| err(at, e))?;
+        let shape = self.shape(key, &mats, move || Ok(still.body(y, still.rings(y, 0.8), |_, _| (0.0, 0.0, 0.0)))).or_else(|e| err(at, e))?;
         let id = hash::combine64(self.env.seed, 0x6c6971);
         let fill = Fill {
             volume: inside.volume(y),
