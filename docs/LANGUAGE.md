@@ -136,4 +136,4 @@ Patterns too fine for a pixel turn into their mean and into roughness.
 **Checking** `em check film.em` tells in words what each shot shows (place,
 height in the frame, blur, what hides or cuts through what) in a fraction of a
 second; `em look film.em` makes a picture of every shot, `em look film.em --at
-1.5,4` of these seconds.
+1.5,4` of these seconds, and says what sets them apart from photographs.

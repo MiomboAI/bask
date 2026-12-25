@@ -5,6 +5,7 @@ pub mod denoise;
 pub mod develop;
 pub mod expose;
 pub mod metric;
+pub mod photo;
 pub mod title;
 
 pub use denoise::{denoise, still, Plate};

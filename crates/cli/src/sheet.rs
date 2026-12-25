@@ -5,8 +5,11 @@ use crate::check::complaints;
 use crate::film::expose;
 use crate::source::Source;
 use em_lang::{Cache, Film};
-use em_post::{develop, still, titles, to_bytes};
+use em_post::{develop, photo, still, titles, to_bytes};
 use em_render::{render as trace, Settings, ShotCache};
+
+/// Differences from photographs told per picture.
+const REMARKS: usize = 3;
 
 /// Which moments of which shots to show: the middle of each, unless times are
 /// given. Those count from the start of the film, or of the only shot.
@@ -66,6 +69,9 @@ pub fn look(args: &Args) -> Result<(), String> {
             let mut px = develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32);
             titles(&mut px, w, h, &stage.titles(f).map_err(|e| source.report(e))?);
             let rgb = to_bytes(&px, f as u32);
+            for r in photo::unlike(&rgb, w, h).iter().take(REMARKS) {
+                eprintln!("! shot {} at {t}s: {r}", s + 1);
+            }
             let (x, y) = (k % cols * w, k / cols * h);
             for (j, row) in rgb.chunks_exact(w * 3).enumerate() {
                 page[((y + j) * cw + x) * 3..][..w * 3].copy_from_slice(row);
