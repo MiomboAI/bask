@@ -4,7 +4,7 @@
 
 use crate::args::Args;
 use crate::film::report;
-use em_lang::{Cache, Film, Sight};
+use em_lang::{Cache, Film, Sight, Survey};
 
 /// Objects listed per shot; the rest is counted.
 const LINES: usize = 10;
@@ -34,18 +34,20 @@ pub fn check(args: &Args) -> Result<(), String> {
         if v.sights.len() > LINES {
             say!("  and {} smaller", v.sights.len() - LINES);
         }
-        for (a, b) in &v.collisions {
-            say!("! {a} and {b} cut through each other");
-        }
-        for o in &v.buried_in {
-            say!("! the camera is in or under {o}");
-        }
-        if !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > 3.0) {
-            say!("! nothing named is in focus");
+        for c in complaints(&v) {
+            say!("! {c}");
         }
         cache = std::mem::take(&mut stage.cache);
     }
     Ok(())
+}
+
+/// What is probably not meant.
+pub fn complaints(v: &Survey) -> Vec<String> {
+    let cuts = v.collisions.iter().map(|(a, b)| format!("{a} and {b} cut through each other"));
+    let under = v.buried_in.iter().map(|o| format!("the camera is in or under {o}"));
+    let blurred = !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > 3.0);
+    cuts.chain(under).chain(blurred.then(|| "nothing named is in focus".into())).collect()
 }
 
 /// `mug 9x10x11cm centre 62%h sharp, 74%h at the end`

@@ -163,7 +163,7 @@ impl Env {
             return err(at, format!("'{w}' only has a value in materials, fields and after where"));
         }
         let names = self.scopes.iter().flat_map(|s| s.keys().map(|k| k.as_str()));
-        let known = names.chain(FUNCTIONS.iter().copied()).chain(["t", "p", "n", "uv", "pi"]);
+        let known = names.chain(FUNCTIONS.iter().copied()).chain(["t", "p", "n", "uv", "pi", "tau"]);
         err(at, match nearest(w, known) {
             Some(n) => format!("unknown name '{w}' (did you mean {n}?)"),
             None => format!("unknown name '{w}'"),
@@ -184,6 +184,7 @@ impl Env {
                 "n" => return Some(vec(g, [Nx, Ny, Nz])),
                 "wp" => return Some(vec(g, [Wx, Wy, Wz])),
                 "uv" => return Some(Val::Vec(vec![S::N(g.input(U)), S::N(g.input(V))])),
+                "u" => return Some(Val::Num(S::N(g.input(U)), Unit::None)),
                 "id" => return Some(Val::Num(S::N(g.input(Id)), Unit::None)),
                 "facing" => return Some(Val::Num(S::N(g.input(Facing)), Unit::None)),
                 "up" => return Some(Val::Num(S::N(g.input(Up)), Unit::None)),
@@ -199,6 +200,7 @@ impl Env {
             }
             "dur" => Some(Val::Num(S::K(self.clock.dur), Unit::Time)),
             "pi" => Some(Val::k(std::f32::consts::PI)),
+            "tau" => Some(Val::k(std::f32::consts::TAU)),
             _ => named_color(n).map(Val::color),
         }
     }
@@ -316,7 +318,14 @@ impl Env {
     }
 
     fn binary(&mut self, op: BinOp, a: Val, b: Val, at: Span) -> Result<Val> {
-        let f = move |e: &mut Env, x: S, y: S| match op {
+        // The opposite of a comparison is one minus it.
+        let (op, not) = match op {
+            BinOp::Le => (BinOp::Gt, true),
+            BinOp::Ge => (BinOp::Lt, true),
+            BinOp::Ne => (BinOp::Eq, true),
+            op => (op, false),
+        };
+        let plain = move |e: &mut Env, x: S, y: S| match op {
             BinOp::Add => e.add(x, y),
             BinOp::Sub => e.bin(Bin::Sub, x, y),
             BinOp::Mul | BinOp::And => e.mul(x, y),
@@ -337,11 +346,15 @@ impl Env {
                 let q = e.mul(q, y);
                 e.bin(Bin::Sub, x, q)
             }
-            BinOp::Eq => {
+            _ => {
                 let d = e.bin(Bin::Sub, x, y);
                 let d = e.un(Un::Abs, d);
                 e.bin(Bin::Less, d, S::K(1e-6))
             }
+        };
+        let f = move |e: &mut Env, x: S, y: S| {
+            let v = plain(e, x, y);
+            if not { e.bin(Bin::Sub, S::K(1.0), v) } else { v }
         };
         self.zip(a, b, at, f)
     }
@@ -654,6 +667,21 @@ mod tests {
         assert_eq!(run("r = 2m / 4").unit(), Unit::Length);
         assert_eq!(run("a = 4\nr = a % 3 + 2^3").num(), Some(9.0));
         assert_eq!(run("r = (3,4)\nr = len(r)").num(), Some(5.0));
+    }
+
+    #[test]
+    fn comparisons_in_the_usual_spellings() {
+        for (src, want) in [
+            ("3>=3", 1.0),
+            ("3 >= 4", 0.0),
+            ("2<=3", 1.0),
+            ("2!=2", 0.0),
+            ("!(2>1)", 0.0),
+            ("1<2 && 2<3", 1.0),
+            ("1>2 || 2<3", 1.0),
+        ] {
+            assert_eq!(run(&format!("r = {src}")).num(), Some(want), "{src}");
+        }
     }
 
     #[test]

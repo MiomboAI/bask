@@ -12,6 +12,7 @@ pub mod args;
 pub mod arrange;
 pub mod build;
 pub mod cover;
+pub mod curve;
 pub mod film;
 pub mod group;
 pub mod idiom;
@@ -31,5 +32,5 @@ pub mod view;
 
 pub use build::Cache;
 pub use error::Error;
-pub use film::{Film, Stage};
+pub use film::{Film, Stage, Survey};
 pub use survey::Sight;

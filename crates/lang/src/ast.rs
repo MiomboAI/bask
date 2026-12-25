@@ -34,7 +34,11 @@ pub enum BinOp {
     Pow,
     Lt,
     Gt,
+    /// At most, at least.
+    Le,
+    Ge,
     Eq,
+    Ne,
     And,
     Or,
 }

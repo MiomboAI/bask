@@ -144,11 +144,14 @@ fn statement(t: &[Token], body: Vec<Stmt>) -> Result<Stmt> {
 
 fn binary(op: &str) -> Option<(u8, BinOp)> {
     Some(match op {
-        "|" => (1, BinOp::Or),
-        "&" => (2, BinOp::And),
+        "|" | "||" => (1, BinOp::Or),
+        "&" | "&&" => (2, BinOp::And),
         "<" => (3, BinOp::Lt),
         ">" => (3, BinOp::Gt),
+        "<=" => (3, BinOp::Le),
+        ">=" => (3, BinOp::Ge),
         "==" => (3, BinOp::Eq),
+        "!=" => (3, BinOp::Ne),
         "+" => (4, BinOp::Add),
         "-" => (4, BinOp::Sub),
         "*" => (5, BinOp::Mul),
@@ -269,6 +272,9 @@ impl Cur<'_> {
                 Expr::Num(v, u) => Expr::Num(-v, u),
                 e => Expr::Neg(e.into()),
             });
+        }
+        if self.eat("!") {
+            return Ok(Expr::Bin(BinOp::Eq, self.unary(loose)?.into(), Expr::Num(0.0, Unit::None).into()));
         }
         let mut e = self.atom()?;
         while matches!(self.t.get(self.i), Some(Token { tok: Tok::Op("."), spaced: false, .. })) {

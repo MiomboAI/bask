@@ -34,6 +34,8 @@ pub struct Prim {
 pub struct Args {
     pub vals: HashMap<String, Val>,
     pub points: Vec<Vec<f32>>,
+    /// The points lie close together and need no smoothing.
+    pub traced: bool,
     pub fields: HashMap<String, Program>,
 }
 
@@ -156,10 +158,13 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "extrude",
-        params: &[("height", Req), ("round", Num(0.0)), ("smooth", Off), ("corner", Num(0.0))],
+        params: &[("height", Req), ("round", Num(0.0)), ("smooth", Off), ("corner", Num(0.0)), ("hole", Num(0.0))],
         points: true,
         make: |a| {
             let mut p = a.pairs()?;
+            if p.len() > 1 && (p[0].0 - p[p.len() - 1].0).hypot(p[0].1 - p[p.len() - 1].1) < 1e-4 {
+                p.pop();
+            }
             if p.len() < 3 {
                 return Err("extrude needs at least three x,z points".into());
             }
@@ -170,7 +175,11 @@ pub const PRIMS: &[Prim] = &[
                 p = s[20..20 + n * 10].iter().map(|q| (q[0], q[1])).collect();
             }
             let p = fillet(&p, a.num("corner"), true);
-            Ok(shapes::extrude(&p, a.num("height"), a.num("round")))
+            let r = a.num("hole");
+            let turn = std::f32::consts::TAU / a.segments(r) as f32;
+            let round = (0..a.segments(r)).map(|i| turn * i as f32).map(|a| (r * a.sin(), r * a.cos()));
+            let hole = (r > 0.0).then(|| round.collect());
+            Ok(shapes::extrude(&p, hole.as_slice(), a.num("height"), a.num("round")))
         },
     },
     Prim {
@@ -200,7 +209,7 @@ pub const PRIMS: &[Prim] = &[
             if p.len() < 2 {
                 return Err("tube needs at least two x,y,z points".into());
             }
-            let p = if a.on("straight") || p.len() == 2 { p } else { spline3(&p, 12) };
+            let p = if a.on("straight") || a.traced || p.len() == 2 { p } else { spline3(&p, 12) };
             let r = p.iter().fold(0.0f32, |m, q| m.max(q.1));
             let seg = if a.num("seg") > 0.0 { a.num("seg") as usize } else { (12.0 + 14.0 * r.sqrt()).min(64.0) as usize };
             Ok(shapes::tube(&p, a.num("flat").max(0.01), seg))

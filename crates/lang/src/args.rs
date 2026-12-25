@@ -28,6 +28,8 @@ pub enum Want {
 pub struct Got {
     pub vals: HashMap<String, Val>,
     pub points: Vec<Vec<f32>>,
+    /// The points come from a formula and lie close together.
+    pub traced: bool,
     pub fields: HashMap<String, (Expr, Span)>,
     /// Material for the whole object, if named, and edits to it.
     pub mat: Option<MatRef>,
@@ -240,6 +242,11 @@ impl Builder<'_> {
                 g.fields.insert(name.clone(), (e.clone(), at));
                 return Ok(());
             }
+        }
+        if points && self.is_curve(e) {
+            g.points.extend(self.curve(e, at)?);
+            g.traced = true;
+            return Ok(());
         }
         let v = match e {
             Expr::Str(s) => Val::Word(s.clone()),

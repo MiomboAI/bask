@@ -2,6 +2,7 @@
 //! centred in x and z unless stated otherwise.
 
 use crate::mesh::Mesh;
+use crate::profile::{area, joined, triangulate, P2};
 use em_base::{v3, Xf, V3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -216,83 +217,93 @@ pub fn tube(path: &[(V3, f32)], flat: f32, seg: usize) -> Mesh {
     m
 }
 
-/// Prism over a closed outline in the xz plane, from y = 0 to `h`, with the
-/// top and bottom edges rounded by `r`.
-pub fn extrude(outline: &[(f32, f32)], h: f32, r: f32) -> Mesh {
-    use crate::profile::triangulate;
-    let n = outline.len();
+/// Prism over a closed outline in the xz plane with holes in it, from y = 0
+/// to `h`, all edges rounded by `r`.
+pub fn extrude(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> Mesh {
     let mut m = Mesh::default();
-    if n < 3 {
+    if outline.len() < 3 {
         return m;
     }
-    let area: f32 = (0..n).map(|i| outline[i].0 * outline[(i + 1) % n].1 - outline[(i + 1) % n].0 * outline[i].1).sum();
-    // Counter-clockwise seen from above (+y towards the eye, z down the page).
-    let pts: Vec<(f32, f32)> = if area > 0.0 { outline.iter().rev().copied().collect() } else { outline.to_vec() };
-    let inset = |d: f32| -> Vec<(f32, f32)> {
-        (0..n)
-            .map(|i| {
-                let (a, p, b) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
-                let e = |a: (f32, f32), b: (f32, f32)| {
-                    let (x, z) = (b.0 - a.0, b.1 - a.1);
-                    let l = x.hypot(z).max(1e-9);
-                    (z / l, -x / l) // outward normal
-                };
-                let (u, v) = (e(a, p), e(p, b));
-                let k = d / (1.0 + u.0 * v.0 + u.1 * v.1).max(0.3);
-                (p.0 - (u.0 + v.0) * k, p.1 - (u.1 + v.1) * k)
-            })
-            .collect()
+    // Counter-clockwise seen from above (+y towards the eye, z down the page),
+    // holes the other way round, so that every edge has the solid on its left.
+    let wound = |o: &[P2], solid: bool| -> Vec<P2> {
+        if (area(o) > 0.0) == solid { o.iter().rev().copied().collect() } else { o.to_vec() }
     };
+    let loops: Vec<Vec<P2>> = [wound(outline, true)].into_iter().chain(holes.iter().map(|o| wound(o, false))).collect();
     let r = r.clamp(0.0, h * 0.5);
-    let steps = if r > 0.0 { 4 } else { 0 };
-    // Bottom edge from the inset underside out to the full outline; the top
-    // edge is its mirror image.
-    let edge: Vec<(f32, Vec<(f32, f32)>)> = (0..=steps)
-        .map(|k| {
-            let a = FRAC_PI_2 * k as f32 / steps.max(1) as f32;
-            (r * (1.0 - a.cos()), inset(r * (1.0 - a.sin())))
-        })
-        .collect();
-    let mut all = edge.clone();
-    all.extend(edge.into_iter().rev().map(|(y, o)| (h - y, o)));
-    let ring_start: Vec<u32> = all
-        .iter()
-        .map(|(y, o)| {
-            let first = m.p.len() as u32;
-            let mut arc = 0.0;
-            for i in 0..=n {
-                let p = o[i % n];
-                if i > 0 {
-                    let q = o[i - 1];
-                    arc += (p.0 - q.0).hypot(p.1 - q.1);
-                }
-                m.push(v3(p.0, *y, p.1), V3::Y, [arc, *y]);
-            }
-            first
-        })
-        .collect();
-    for w in ring_start.windows(2) {
-        for i in 0..n as u32 {
-            m.quad(w[0] + i, w[0] + i + 1, w[1] + i + 1, w[1] + i);
-        }
+    for o in &loops {
+        wall(&mut m, o, h, r);
     }
-    for (ring, up) in [(&all[0], false), (&all[all.len() - 1], true)] {
+    let rim: Vec<Vec<P2>> = loops.iter().map(|o| inset(o, r)).collect();
+    let face = joined(&rim);
+    let tris = triangulate(&face);
+    for (y, up) in [(0.0, false), (h, true)] {
         let first = m.p.len() as u32;
-        for p in &ring.1 {
-            m.push(v3(p.0, ring.0, p.1), if up { V3::Y } else { -V3::Y }, [p.0, p.1]);
+        for p in &face {
+            m.push(v3(p.0, y, p.1), if up { V3::Y } else { -V3::Y }, [p.0, p.1]);
         }
-        for t in triangulate(&ring.1) {
-            let t = t.map(|i| i + first);
-            m.tri.push(if up { t } else { [t[0], t[2], t[1]] });
-        }
+        m.tri.extend(tris.iter().map(|t| t.map(|i| i + first)).map(|[a, b, c]| if up { [a, b, c] } else { [a, c, b] }));
     }
     m.smooth(CREASE);
     m
 }
 
+/// The outline moved inwards by `d`, keeping its corners.
+fn inset(o: &[P2], d: f32) -> Vec<P2> {
+    let n = o.len();
+    let outward = |a: P2, b: P2| {
+        let (x, z) = (b.0 - a.0, b.1 - a.1);
+        let l = x.hypot(z).max(1e-9);
+        (z / l, -x / l)
+    };
+    (0..n)
+        .map(|i| {
+            let (a, p, b) = (o[(i + n - 1) % n], o[i], o[(i + 1) % n]);
+            let (u, v) = (outward(a, p), outward(p, b));
+            let k = d / (1.0 + u.0 * v.0 + u.1 * v.1).max(0.3);
+            (p.0 - (u.0 + v.0) * k, p.1 - (u.1 + v.1) * k)
+        })
+        .collect()
+}
+
+/// The side of a prism with rounded edges.
+fn wall(m: &mut Mesh, o: &[P2], h: f32, r: f32) {
+    let n = o.len();
+    let steps = if r > 0.0 { 4 } else { 0 };
+    // Bottom edge from the inset underside out to the full outline; the top
+    // edge is its mirror image.
+    let edge: Vec<(f32, Vec<P2>)> = (0..=steps)
+        .map(|k| {
+            let a = FRAC_PI_2 * k as f32 / steps.max(1) as f32;
+            (r * (1.0 - a.cos()), inset(o, r * (1.0 - a.sin())))
+        })
+        .collect();
+    let mut all = edge.clone();
+    all.extend(edge.into_iter().rev().map(|(y, o)| (h - y, o)));
+    let first = m.p.len() as u32;
+    let row = n as u32 + 1;
+    for (y, o) in &all {
+        let mut arc = 0.0;
+        for i in 0..=n {
+            let p = o[i % n];
+            if i > 0 {
+                let q = o[i - 1];
+                arc += (p.0 - q.0).hypot(p.1 - q.1);
+            }
+            m.push(v3(p.0, *y, p.1), V3::Y, [arc, *y]);
+        }
+    }
+    for k in 0..all.len() as u32 - 1 {
+        for i in 0..n as u32 {
+            let a = first + k * row + i;
+            m.quad(a, a + 1, a + row + 1, a + row);
+        }
+    }
+}
+
 /// A strip `t` thick and `width` wide: `path` is its course in the xy plane,
 /// its width lies along z. Ends and edges are rounded.
-pub fn band(path: &[(f32, f32)], width: f32, t: f32) -> Mesh {
+pub fn band(path: &[P2], width: f32, t: f32) -> Mesh {
     let n = path.len();
     let across = |i: usize| {
         let (a, b) = (path[i], path[i + 1]);
@@ -322,7 +333,7 @@ pub fn band(path: &[(f32, f32)], width: f32, t: f32) -> Mesh {
     outline.extend(end(n - 1, 1.0));
     outline.extend((0..n).rev().map(|i| side(i, -1.0)));
     outline.extend(end(0, -1.0));
-    let mut m = extrude(&outline, width, t * 0.3);
+    let mut m = extrude(&outline, &[], width, t * 0.3);
     // The prism's outline lies in xz and its height along y: swap the two.
     m.transform(&Xf { x: V3::X, y: V3::Z, z: V3::Y, o: v3(0.0, 0.0, -width * 0.5) });
     m
@@ -360,8 +371,18 @@ mod tests {
             ("sphere", sphere(2.0, 96), 4.0 / 3.0 * PI * 8.0),
             ("box", rounded_box(v3(2.0, 3.0, 4.0), 0.0, 1), 24.0),
             ("cylinder", lathe(&[(0.0, 0.0), (1.0, 0.0), (1.0, 2.0), (0.0, 2.0)], 96), 2.0 * PI),
-            ("prism", extrude(&[(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (1.0, 1.0), (1.0, 3.0), (0.0, 3.0)], 2.0, 0.0), 10.0),
-            ("rounded prism", extrude(&[(0.0, 0.0), (0.0, 4.0), (4.0, 4.0), (4.0, 0.0)], 2.0, 0.1), 32.0),
+            ("prism", extrude(&[(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (1.0, 1.0), (1.0, 3.0), (0.0, 3.0)], &[], 2.0, 0.0), 10.0),
+            ("rounded prism", extrude(&[(0.0, 0.0), (0.0, 4.0), (4.0, 4.0), (4.0, 0.0)], &[], 2.0, 0.1), 32.0),
+            (
+                "plate with two holes",
+                extrude(
+                    &[(-3.0, -2.0), (3.0, -2.0), (3.0, 2.0), (-3.0, 2.0)],
+                    &[vec![(-2.0, -1.0), (-1.0, -1.0), (-1.0, 1.0), (-2.0, 1.0)], vec![(1.0, -1.0), (1.0, 1.0), (2.0, 1.0), (2.0, -1.0)]],
+                    0.5,
+                    0.0,
+                ),
+                10.0,
+            ),
             ("band", band(&[(0.0, 0.0), (10.0, 0.0), (10.0, 5.0)], 3.0, 0.1), 15.0 * 3.0 * 0.1),
             ("strap", tube(&[(V3::ZERO, 0.5), (v3(0.0, 40.0, 0.0), 0.5)], 0.3, 64), PI * 0.25 * 0.3 * 40.2),
             ("tube", tube(&[(V3::ZERO, 0.5), (v3(0.0, 4.0, 0.0), 0.5)], 1.0, 64), PI * 0.25 * 4.0 + 4.0 / 3.0 * PI * 0.125),

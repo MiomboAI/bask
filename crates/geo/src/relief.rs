@@ -437,7 +437,7 @@ mod tests {
     #[test]
     fn a_long_outline_is_refined_into_round_triangles() {
         let outline: Vec<(f32, f32)> = (0..80).map(|i| (TAU * i as f32 / 80.0).sin_cos()).map(|(s, c)| (c * 0.3, s * 1.5)).collect();
-        let mut m = shapes::extrude(&outline, 0.03, 0.0);
+        let mut m = shapes::extrude(&outline, &[], 0.03, 0.0);
         let area = |m: &Mesh| (0..m.tri.len()).map(|t| m.face_normal(t, 0.0).len()).sum::<f32>();
         let before = area(&m);
         m.displace(|s| vec![0.0; s.p.len()]);

@@ -73,8 +73,10 @@ the same name: `ball r ripe ripe`.
 middle, `stand = table oak` in it carries small subjects, its own `sun`, `sky`
 and `haze` are what is outside, and `lux` is the light it gives the subject.
 Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2`, `disc r`, `sheet w,d`,
-`lathe r,y ..`, `extrude x,z .. height h`, `tube x,y,z[,r] .. radius r flat 1`,
-`band x,y .. width w thick t` (a strip: folded cloth, pages, straps),
+`lathe r,y ..`, `extrude x,z .. height h hole r`, `tube x,y,z[,r] .. radius r
+flat 1`, `band x,y .. width w thick t` (a strip: folded cloth, pages, straps);
+points may be a formula in `u`, 0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2`
+is a spring;
 `height w,d EXPR(p)`, `solid w,h,d EXPR(p)` (matter where negative; several
 expressions meet in sharp edges; `cut EXPR inner MAT` takes away where positive
 and shows MAT there). `warp (X,Y,Z)`, in terms of `p`, bends any shape; relief

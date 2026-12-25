@@ -121,35 +121,54 @@ pub fn shell(outer: &[P2], t: f32) -> Vec<P2> {
     out
 }
 
-/// Triangulate a simple polygon by ear clipping. Returns index triples with
-/// the polygon's own winding.
+/// Twice the area enclosed, positive when x turns towards y.
+pub fn area(p: &[P2]) -> f32 {
+    (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()])).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum()
+}
+
+/// One outline running around the first loop and, over bridges of no width,
+/// around each of the holes that follow.
+pub fn joined(loops: &[Vec<P2>]) -> Vec<P2> {
+    let mut out = loops[0].clone();
+    for hole in &loops[1..] {
+        let gap = |&(i, j): &(usize, usize)| (out[i].0 - hole[j].0).hypot(out[i].1 - hole[j].1);
+        let pairs = (0..out.len()).flat_map(|i| (0..hole.len()).map(move |j| (i, j)));
+        let Some((i, j)) = pairs.min_by(|a, b| gap(a).total_cmp(&gap(b))) else { continue };
+        let around = (0..=hole.len()).map(|k| hole[(j + k) % hole.len()]);
+        let path: Vec<P2> = around.chain([out[i]]).collect();
+        out.splice(i + 1..i + 1, path);
+    }
+    out
+}
+
+/// Triangles covering a simple outline, by cutting off its ears.
 pub fn triangulate(p: &[P2]) -> Vec<[u32; 3]> {
     let cross = |a: P2, b: P2, c: P2| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-    let area: f32 = (0..p.len()).map(|i| p[i].0 * p[(i + 1) % p.len()].1 - p[(i + 1) % p.len()].0 * p[i].1).sum();
-    let s = area.signum();
+    let s = area(p).signum();
     let mut idx: Vec<usize> = (0..p.len()).collect();
     let mut out = vec![];
-    let mut guard = 0;
-    while idx.len() > 3 && guard < p.len() * p.len() {
-        guard += 1;
+    let (mut i, mut tried) = (0, 0);
+    while idx.len() > 3 {
         let n = idx.len();
-        let ear = (0..n).find(|&i| {
-            let (a, b, c) = (p[idx[(i + n - 1) % n]], p[idx[i]], p[idx[(i + 1) % n]]);
-            cross(a, b, c) * s > 0.0
-                && idx.iter().all(|&k| {
-                    let q = p[k];
-                    q == a || q == b || q == c || {
-                        let (x, y, z) = (cross(a, b, q) * s, cross(b, c, q) * s, cross(c, a, q) * s);
-                        !(x >= 0.0 && y >= 0.0 && z >= 0.0)
-                    }
-                })
-        });
-        let i = ear.unwrap_or(0);
-        out.push([idx[(i + n - 1) % n] as u32, idx[i] as u32, idx[(i + 1) % n] as u32]);
-        idx.remove(i);
+        let at = [(i + n - 1) % n, i % n, (i + 1) % n].map(|k| idx[k]);
+        let [a, b, c] = at.map(|k| p[k]);
+        let ear = cross(a, b, c) * s > 0.0
+            && idx.iter().map(|&k| p[k]).all(|q| {
+                q == a || q == b || q == c || cross(a, b, q) * s < 0.0 || cross(b, c, q) * s < 0.0 || cross(c, a, q) * s < 0.0
+            });
+        // Outlines that cross themselves may run out of ears.
+        if ear || tried > n {
+            out.push(at.map(|k| k as u32));
+            idx.remove(i % n);
+            tried = 0;
+        } else {
+            tried += 1;
+        }
+        // Moving on after a cut keeps the triangles from forming a fan.
+        i = (i + 1) % idx.len();
     }
-    if idx.len() == 3 {
-        out.push([idx[0] as u32, idx[1] as u32, idx[2] as u32]);
+    if let [a, b, c] = idx[..] {
+        out.push([a, b, c].map(|k| k as u32));
     }
     out
 }

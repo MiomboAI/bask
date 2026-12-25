@@ -112,33 +112,38 @@ impl Builder<'_> {
         let opaque = self.env.get("clear").is_none() && self.env.get("glow").is_none();
         let everyday = (!clean && opaque && self.lib.mods.contains_key(EVERYDAY)).then(|| (EVERYDAY.into(), vec![]));
         for (name, sets) in everyday.iter().chain(&r.mods) {
-            let Some(def) = self.lib.mods.get(name).cloned() else {
-                return err(at, self.no_such(name, "treatment", self.lib.mods.keys()));
-            };
-            // Treatments may read any property, set or not.
-            for &(n, slot, width) in FIELDS {
-                if self.env.get(n).is_none() {
-                    let d = Slot::DEFAULTS[slot as usize];
-                    let v = if width == 3 { Val::color(V3::splat(d)) } else { Val::k(d) };
-                    self.env.set(n, v, false);
-                }
-            }
-            if self.env.get("bump").is_none() {
-                self.env.set("bump", Val::k(0.0), false);
-            }
-            for (i, p) in def.params.iter().enumerate() {
-                // An unnamed value is the first parameter.
-                let given = sets.iter().find(|s| s.0 == p.name || (s.0.is_empty() && i == 0));
-                let v = match (given, &p.default) {
-                    (Some((_, v)), _) => v.clone(),
-                    (None, Some(e)) => self.env.value(e, at)?,
-                    (None, None) => return err(at, format!("{name} needs {}", p.name)),
-                };
-                self.env.set(&p.name, v, false);
-            }
-            self.assignments(&def)?;
+            self.treat(name, sets, at)?;
         }
         Ok(())
+    }
+
+    /// Run a treatment on the material built so far.
+    fn treat(&mut self, name: &str, sets: &Sets, at: Span) -> Result<()> {
+        let Some(def) = self.lib.mods.get(name).cloned() else {
+            return err(at, self.no_such(name, "treatment", self.lib.mods.keys()));
+        };
+        // Treatments may read any property, set or not.
+        for &(n, slot, width) in FIELDS {
+            if self.env.get(n).is_none() {
+                let d = Slot::DEFAULTS[slot as usize];
+                let v = if width == 3 { Val::color(V3::splat(d)) } else { Val::k(d) };
+                self.env.set(n, v, false);
+            }
+        }
+        if self.env.get("bump").is_none() {
+            self.env.set("bump", Val::k(0.0), false);
+        }
+        for (i, p) in def.params.iter().enumerate() {
+            // An unnamed value is the first parameter.
+            let given = sets.iter().find(|s| s.0 == p.name || (s.0.is_empty() && i == 0));
+            let v = match (given, &p.default) {
+                (Some((_, v)), _) => v.clone(),
+                (None, Some(e)) => self.env.value(e, at)?,
+                (None, None) => return err(at, format!("{name} needs {}", p.name)),
+            };
+            self.env.set(&p.name, v, false);
+        }
+        self.assignments(&def)
     }
 
     fn assignments(&mut self, def: &Def) -> Result<()> {
@@ -190,16 +195,30 @@ impl Builder<'_> {
             let Expr::Name(parent) = &first.e else {
                 return err(first.span, "expected the parent material's name");
             };
-            let mut up: Sets = vec![];
-            for pair in def.base[1..].chunks(2) {
-                let (Expr::Name(k), Some(v)) = (&pair[0].e, pair.get(1)) else {
-                    return err(pair[0].span, "parent settings are written: name value");
+            // `steel worn .4 color #a97`: treatments, with an amount or not,
+            // and settings.
+            let (mut up, mut mods) = (vec![], vec![]);
+            let mut more = def.base[1..].iter().peekable();
+            while let Some(a) = more.next() {
+                let Expr::Name(k) = &a.e else {
+                    return err(a.span, "after the parent come settings (name value) and treatments");
                 };
-                up.push((k.clone(), self.env.value(&v.e, v.span)?));
+                let treatment = self.lib.mods.contains_key(k);
+                match more.next_if(|v| !treatment || !matches!(v.e, Expr::Name(_))) {
+                    Some(v) => {
+                        let v = self.env.value(&v.e, v.span)?;
+                        if treatment { mods.push((k, vec![(String::new(), v)])) } else { up.push((k.clone(), v)) }
+                    }
+                    None if treatment => mods.push((k, vec![])),
+                    None => return err(a.span, format!("{k} needs a value")),
+                }
             }
             // Settings the child does not declare go to the parent.
             up.extend(left);
             left = self.mat_body(parent, &up, first.span, depth + 1)?;
+            for (name, sets) in mods {
+                self.treat(name, &sets, first.span)?;
+            }
             // The parent may have reused a parameter name; the child's wins.
             for p in &def.params {
                 if let Some(v) = given(&p.name) {

@@ -498,7 +498,7 @@ impl<'a> Builder<'a> {
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
         let want: Vec<_> = wants(p.params).chain([(WARP.to_string(), Want::Field)]).collect();
         let got = self.arguments(p.name, &want, p.points, args, names)?;
-        let mut a = prims::Args { points: got.points, ..Default::default() };
+        let mut a = prims::Args { points: got.points, traced: got.traced, ..Default::default() };
         for (n, d) in p.params {
             match (got.vals.get(*n), d) {
                 (Some(v), _) => a.vals.insert(n.to_string(), v.clone()),

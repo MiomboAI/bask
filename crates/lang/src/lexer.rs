@@ -13,7 +13,7 @@ pub enum Tok {
     Color(V3),
     Name(String),
     Str(String),
-    /// One of `+ - * / % ^ < > = , : . ( ) & |` or `..`, `==`
+    /// One of `OPS`.
     Op(&'static str),
 }
 
@@ -29,8 +29,9 @@ pub struct Line {
     pub toks: Vec<Token>,
 }
 
-const OPS: [&str; 19] =
-    ["..", "==", "+", "-", "*", "/", "%", "^", "<", ">", "=", ",", ":", ".", "(", ")", "&", "|", "!"];
+/// Longer ones first.
+const OPS: [&str; 24] =
+    ["..", "==", "!=", "<=", ">=", "&&", "||", "+", "-", "*", "/", "%", "^", "<", ">", "=", ",", ":", ".", "(", ")", "&", "|", "!"];
 
 /// Scale to base units and the dimension of a suffix.
 fn unit(s: &str) -> Option<(f32, Unit)> {
