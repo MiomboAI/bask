@@ -146,6 +146,17 @@ impl V3x8 {
         let (x, y, z) = (self.x.to_array(), self.y.to_array(), self.z.to_array());
         std::array::from_fn(|i| V3::new(x[i], y[i], z[i]))
     }
+    /// `s[i[l]]` in lane `l`; indices must be in range.
+    #[inline(always)]
+    pub fn load_at(s: &[V3], i: &[u32; 8]) -> Self {
+        let [x, y, z] = load3_at(s, i);
+        V3x8 { x, y, z }
+    }
+    /// `s[i[l]] = self` for the lanes set in `lanes`.
+    #[inline(always)]
+    pub fn store_at(self, s: &mut [V3], i: &[u32; 8], lanes: u32) {
+        store3_at([self.x, self.y, self.z], s, i, lanes)
+    }
     #[inline(always)]
     pub fn from_lanes(f: impl Fn(usize) -> V3) -> Self {
         let mut a = [[0.0f32; 8]; 3];

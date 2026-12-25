@@ -1,6 +1,7 @@
 //! Shapes, their placement, and scene-level ray queries.
 
 use crate::bvh::{Bvh8, Ray};
+use crate::contact::{vertices, Vertex};
 use crate::mesh::Mesh;
 use em_base::{Aabb, Fx8, Mx8, Xf, V3, V3x8};
 use std::sync::Arc;
@@ -21,6 +22,7 @@ type Tri8Motion = [V3x8; 3];
 /// instance and every frame that uses it.
 pub struct Shape {
     pub mesh: Mesh,
+    pub(crate) vertices: Vec<Vertex>,
     tris: Vec<Tri8>,
     /// Parallel to `tris` when the mesh deforms, otherwise empty.
     moves: Vec<Tri8Motion>,
@@ -60,7 +62,7 @@ impl Shape {
             }
             tris.len() as u32 - 1
         });
-        Shape { mesh, tris, moves, bvh }
+        Shape { vertices: vertices(&mesh), mesh, tris, moves, bvh }
     }
 
     pub fn bounds(&self) -> Aabb {
@@ -113,14 +115,13 @@ impl Shape {
                     }
                 }
             }
-            false
         });
         best
     }
 
     #[inline]
-    pub fn blocked(&self, ray: &mut Ray, s: f32) -> bool {
-        self.bvh.walk(ray, |k, r| self.test(k, r, s).0.any())
+    pub fn blocked(&self, ray: &Ray, s: f32) -> bool {
+        self.bvh.any(ray, |k| self.test(k, ray, s).0.any())
     }
 }
 
@@ -132,13 +133,16 @@ pub struct Placed {
     pub xf: [Xf; 2],
     pub inv: Xf,
     pub moving: bool,
+    /// Typical length of an object unit in the world.
+    pub scale: f32,
     /// Shadow rays ignore this object.
     pub no_shadow: bool,
 }
 
 impl Placed {
     pub fn new(shape: Arc<Shape>, open: Xf, close: Xf) -> Placed {
-        Placed { shape, xf: [open, close], inv: open.inverse(), moving: open != close, no_shadow: false }
+        let (inv, scale) = (open.inverse(), open.mean_scale().max(1e-9));
+        Placed { shape, xf: [open, close], inv, scale, moving: open != close, no_shadow: false }
     }
 
     /// Object-to-world at shutter time `s` in [0, 1].
@@ -219,7 +223,6 @@ impl World {
                 r.tmax = local.tmax;
                 best = Hit { t: local.tmax, u, v, tri, item: i };
             }
-            false
         });
         best
     }
@@ -238,10 +241,9 @@ impl World {
     /// Is anything between `tmin` and `tmax`?
     #[inline]
     pub fn blocked(&self, ray: Ray, s: f32) -> bool {
-        let mut ray = ray;
-        self.top.walk(&mut ray, |i, r| {
+        self.top.any(&ray, |i| {
             let it = &self.items[i as usize];
-            !it.no_shadow && it.shape.blocked(&mut to_local(r, &it.inv_at(s)), s)
+            !it.no_shadow && it.shape.blocked(&to_local(&ray, &it.inv_at(s)), s)
         })
     }
 }

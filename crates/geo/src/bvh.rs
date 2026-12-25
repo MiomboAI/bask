@@ -3,7 +3,8 @@
 //! The same tree indexes triangles inside a shape and shapes inside a world;
 //! a leaf is just a `u32` payload handed to the caller's test.
 
-use em_base::{par, Aabb, Fx8, V3};
+use em_base::simd::Stack;
+use em_base::{par, Aabb, Fx8, V3, V3x8};
 
 #[derive(Copy, Clone, Debug)]
 pub struct Ray {
@@ -22,6 +23,41 @@ struct Node {
 }
 
 const LEAF: u32 = 1 << 31;
+/// Room for pending nodes: seven per level of a very deep tree.
+const STACK: usize = 256;
+
+/// A ray prepared for testing against the boxes of a node.
+struct Slabs {
+    o: V3x8,
+    inv: V3x8,
+    /// Which of `Node::b` the ray meets first, per axis.
+    near: [usize; 3],
+    tmin: Fx8,
+}
+
+impl Slabs {
+    #[inline(always)]
+    fn new(r: &Ray) -> Slabs {
+        let inv = r.d.map(|d| 1.0 / if d.abs() < 1e-12 { 1e-12f32.copysign(d) } else { d });
+        let near = [(inv.x < 0.0) as usize, 2 + (inv.y < 0.0) as usize, 4 + (inv.z < 0.0) as usize];
+        Slabs { o: V3x8::splat(r.o), inv: V3x8::splat(inv), near, tmin: Fx8::splat(r.tmin) }
+    }
+
+    /// Children the ray crosses before `tmax`, one bit each, and the
+    /// distances at which it enters them.
+    #[inline(always)]
+    fn cross(&self, n: &Node, tmax: f32) -> (u32, Fx8) {
+        let [x, y, z] = self.near;
+        let at = |x: usize, y: usize, z: usize| {
+            (V3x8::new(Fx8::load(&n.b[x]), Fx8::load(&n.b[y]), Fx8::load(&n.b[z])) - self.o) * self.inv
+        };
+        let (a, b) = (at(x, y, z), at(x ^ 1, y ^ 1, z ^ 1));
+        let near = a.max_comp().max(self.tmin);
+        // Pads the far plane so rounding never drops a grazing box (Ize 2013).
+        let far = b.x.min(b.y).min(b.z) * 1.000_000_5;
+        (near.le(far.min(Fx8::splat(tmax))).bits(), near)
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct Bvh8 {
@@ -178,73 +214,70 @@ impl Bvh8 {
         at as u32
     }
 
-    /// Visit leaves front to back. `leaf` may shorten `ray.tmax`; returning
-    /// `true` stops the walk (used for shadow rays).
+    /// Visit the leaves a ray crosses, nearest first. `leaf` shortens
+    /// `ray.tmax` when it finds a hit, which prunes what lies behind.
     #[inline(always)]
-    pub fn walk(&self, ray: &mut Ray, mut leaf: impl FnMut(u32, &mut Ray) -> bool) -> bool {
-        if self.nodes.is_empty() {
-            return false;
+    pub fn walk(&self, ray: &mut Ray, mut leaf: impl FnMut(u32, &mut Ray)) {
+        let slabs = Slabs::new(ray);
+        let mut stack: Stack<(u32, f32), STACK> = Stack::default();
+        if !self.nodes.is_empty() {
+            stack.push((0, ray.tmin));
         }
-        let safe = |d: f32| if d.abs() < 1e-12 { 1e-12f32.copysign(d) } else { d };
-        let inv = V3::new(1.0 / safe(ray.d.x), 1.0 / safe(ray.d.y), 1.0 / safe(ray.d.z));
-        let (nx, ny, nz) = ((inv.x < 0.0) as usize, 2 + (inv.y < 0.0) as usize, 4 + (inv.z < 0.0) as usize);
-        let (ox, oy, oz) = (Fx8::splat(ray.o.x), Fx8::splat(ray.o.y), Fx8::splat(ray.o.z));
-        let (ix, iy, iz) = (Fx8::splat(inv.x), Fx8::splat(inv.y), Fx8::splat(inv.z));
-        let tmin = Fx8::splat(ray.tmin);
-        // Pads the far plane so rounding never drops a grazing box (Ize 2013).
-        let pad = Fx8::splat(1.000_000_5);
-
-        let mut stack = [(0u32, 0.0f32); 128];
-        let mut top = 1;
-        stack[0] = (0, ray.tmin);
-        while top > 0 {
-            top -= 1;
-            let (mut cur, near) = stack[top];
+        while let Some((mut cur, near)) = stack.pop() {
             if near > ray.tmax {
                 continue;
             }
-            loop {
-                if cur & LEAF != 0 {
-                    if leaf(cur & !LEAF, ray) {
-                        return true;
-                    }
-                    break;
-                }
+            while cur & LEAF == 0 {
                 let n = &self.nodes[cur as usize];
-                let near = ((Fx8::load(&n.b[nx]) - ox) * ix)
-                    .max(((Fx8::load(&n.b[ny]) - oy) * iy).max(((Fx8::load(&n.b[nz]) - oz) * iz).max(tmin)));
-                let far = ((Fx8::load(&n.b[nx ^ 1]) - ox) * ix)
-                    .min(((Fx8::load(&n.b[ny ^ 1]) - oy) * iy).min((Fx8::load(&n.b[nz ^ 1]) - oz) * iz))
-                    * pad;
-                let mut m = near.le(far.min(Fx8::splat(ray.tmax))).bits();
-                if m == 0 {
+                let (mut hit, near) = slabs.cross(n, ray.tmax);
+                if hit == 0 {
                     break;
                 }
-                let i = m.trailing_zeros() as usize;
-                m &= m - 1;
-                if m == 0 {
+                let i = hit.trailing_zeros() as usize;
+                hit &= hit - 1;
+                if hit == 0 {
                     cur = n.child[i];
                     continue;
                 }
-                // Push all hit children, nearest last, then continue with it.
+                // Queue all children crossed, the nearest on top.
                 let t = near.to_array();
-                let base = top;
-                stack[top] = (n.child[i], t[i]);
-                top += 1;
-                while m != 0 {
-                    let i = m.trailing_zeros() as usize;
-                    m &= m - 1;
-                    let e = (n.child[i], t[i]);
-                    let mut k = top;
-                    while k > base && stack[k - 1].1 < e.1 {
-                        stack[k] = stack[k - 1];
-                        k -= 1;
-                    }
-                    stack[k] = e;
-                    top += 1;
+                let base = stack.len();
+                stack.push((n.child[i], t[i]));
+                while hit != 0 {
+                    let i = hit.trailing_zeros() as usize;
+                    hit &= hit - 1;
+                    stack.push((n.child[i], t[i]));
+                    stack.sink(base, |a, b| a.1 > b.1);
                 }
-                top -= 1;
-                cur = stack[top].0;
+                cur = stack.pop().map_or(LEAF, |e| e.0);
+            }
+            if cur & LEAF != 0 {
+                leaf(cur & !LEAF, ray);
+            }
+        }
+    }
+
+    /// Does `leaf` hold for any leaf the ray crosses? Visits them in no
+    /// particular order, which is cheaper than sorting.
+    #[inline(always)]
+    pub fn any(&self, ray: &Ray, mut leaf: impl FnMut(u32) -> bool) -> bool {
+        let slabs = Slabs::new(ray);
+        let mut stack: Stack<u32, STACK> = Stack::default();
+        if !self.nodes.is_empty() {
+            stack.push(0);
+        }
+        while let Some(cur) = stack.pop() {
+            if cur & LEAF != 0 {
+                if leaf(cur & !LEAF) {
+                    return true;
+                }
+                continue;
+            }
+            let n = &self.nodes[cur as usize];
+            let mut hit = slabs.cross(n, ray.tmax).0;
+            while hit != 0 {
+                stack.push(n.child[hit.trailing_zeros() as usize]);
+                hit &= hit - 1;
             }
         }
         false

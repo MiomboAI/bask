@@ -15,8 +15,12 @@ mod portable;
 pub use portable::*;
 
 mod math;
+mod stack;
 mod vec8;
+mod xf8;
+pub use stack::Stack;
 pub use vec8::V3x8;
+pub use xf8::{Normals8, Xf8};
 
 pub const LANES: usize = 8;
 
@@ -105,6 +109,14 @@ impl Fx8 {
     pub fn lane(self, i: usize) -> f32 {
         self.to_array()[i]
     }
+    /// `s[i[l]] = self` for the lanes set in `lanes`.
+    #[inline(always)]
+    pub fn store_at(self, s: &mut [f32], i: &[u32; 8], lanes: u32) {
+        let a = self.to_array();
+        for l in (0..LANES).filter(|l| lanes >> l & 1 == 1) {
+            s[i[l] as usize] = a[l];
+        }
+    }
     /// Sum of all lanes, in a fixed order so results do not depend on the backend.
     #[inline(always)]
     pub fn sum(self) -> f32 {
@@ -114,6 +126,14 @@ impl Fx8 {
     #[inline(always)]
     pub fn is_finite(self) -> Mx8 {
         self.abs().lt(Fx8::splat(f32::INFINITY))
+    }
+}
+
+impl Ix8 {
+    /// `s[i[l]]` in lane `l`; indices must be in range.
+    #[inline(always)]
+    pub fn load_at(s: &[u32], i: &[u32; 8]) -> Self {
+        Ix8::from_array(i.map(|k| s[k as usize] as i32))
     }
 }
 

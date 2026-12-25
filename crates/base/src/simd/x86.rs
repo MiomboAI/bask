@@ -1,5 +1,6 @@
 //! AVX2 + FMA backend for the 8-wide types. Same API as `portable.rs`.
 
+use crate::vec::{Xf, V3};
 use std::arch::x86_64::*;
 use std::ops::*;
 
@@ -15,6 +16,112 @@ pub struct Ix8(pub __m256i);
 #[derive(Copy, Clone)]
 #[repr(transparent)]
 pub struct Mx8(pub __m256);
+
+/// Panics unless every index is below `len`.
+#[inline(always)]
+fn check(i: &[u32; 8], len: usize) {
+    let ok = unsafe {
+        let v = _mm256_loadu_si256(i.as_ptr() as *const __m256i);
+        let last = _mm256_set1_epi32((len as u32).wrapping_sub(1) as i32);
+        _mm256_movemask_epi8(_mm256_cmpeq_epi32(_mm256_min_epu32(v, last), v))
+    };
+    assert!(ok == -1 && len - 1 < u32::MAX as usize, "index out of range");
+}
+
+/// Four floats at each of eight places, as columns.
+#[inline(always)]
+unsafe fn columns4_at(p: [*const f32; 8]) -> [Fx8; 4] {
+    unsafe {
+        let r = |i: usize| _mm256_insertf128_ps::<1>(_mm256_castps128_ps256(_mm_loadu_ps(p[i])), _mm_loadu_ps(p[i + 4]));
+        let (a, b, c, d) = (r(0), r(1), r(2), r(3));
+        let (ab, cd) = (_mm256_castps_pd(_mm256_unpacklo_ps(a, b)), _mm256_castps_pd(_mm256_unpacklo_ps(c, d)));
+        let (ef, gh) = (_mm256_castps_pd(_mm256_unpackhi_ps(a, b)), _mm256_castps_pd(_mm256_unpackhi_ps(c, d)));
+        [
+            Fx8(_mm256_castpd_ps(_mm256_unpacklo_pd(ab, cd))),
+            Fx8(_mm256_castpd_ps(_mm256_unpackhi_pd(ab, cd))),
+            Fx8(_mm256_castpd_ps(_mm256_unpacklo_pd(ef, gh))),
+            Fx8(_mm256_castpd_ps(_mm256_unpackhi_pd(ef, gh))),
+        ]
+    }
+}
+
+/// Eight rows of four as columns: lane `l` of column `c` is `rows[l][c]`.
+#[inline(always)]
+pub fn columns4(rows: [&[f32; 4]; 8]) -> [Fx8; 4] {
+    unsafe { columns4_at(rows.map(|r| r.as_ptr())) }
+}
+
+/// Eight rows of eight as columns: lane `l` of column `c` is `rows[l][c]`.
+#[inline(always)]
+pub fn columns8(rows: [&[f32; 8]; 8]) -> [Fx8; 8] {
+    unsafe {
+        let p = rows.map(|r| r.as_ptr());
+        let [a, b, c, d] = columns4_at(p);
+        let [e, f, g, h] = columns4_at(p.map(|p| p.add(4)));
+        [a, b, c, d, e, f, g, h]
+    }
+}
+
+/// The twelve numbers of eight transforms, as columns.
+#[inline(always)]
+pub(super) fn load12(m: [&Xf; 8]) -> [Fx8; 12] {
+    unsafe {
+        let p = m.map(|m| m as *const Xf as *const f32);
+        let [a, b, c, d] = columns4_at(p);
+        let [e, f, g, h] = columns4_at(p.map(|p| p.add(4)));
+        let [i, j, k, l] = columns4_at(p.map(|p| p.add(8)));
+        [a, b, c, d, e, f, g, h, i, j, k, l]
+    }
+}
+
+/// `s[i[l]]` for eight lanes, as three columns.
+#[inline(always)]
+pub(super) fn load3_at(s: &[V3], i: &[u32; 8]) -> [Fx8; 3] {
+    check(i, s.len());
+    unsafe {
+        // A row is read with the float after it, so stay clear of the end.
+        let last = s.len() as u32 - 1;
+        if i.contains(&last) {
+            let f = |k: usize| Fx8::from_array(std::array::from_fn(|l| s[i[l] as usize][k]));
+            return [f(0), f(1), f(2)];
+        }
+        let [x, y, z, _] = columns4_at(i.map(|k| s.as_ptr().add(k as usize) as *const f32));
+        [x, y, z]
+    }
+}
+
+/// `s[i[l]] = v` for the lanes set in `lanes`.
+#[inline(always)]
+pub(super) fn store3_at([x, y, z]: [Fx8; 3], s: &mut [V3], i: &[u32; 8], lanes: u32) {
+    check(i, s.len());
+    unsafe {
+        let (lo, hi) = (_mm256_unpacklo_ps(x.0, y.0), _mm256_unpackhi_ps(x.0, y.0));
+        let half = |v: __m256, h: bool| if h { _mm256_extractf128_ps::<1>(v) } else { _mm256_castps256_ps128(v) };
+        for h in [false, true] {
+            let (lo, hi, z) = (half(lo, h), half(hi, h), half(z.0, h));
+            for k in 0..4 {
+                let l = k + 4 * h as usize;
+                if lanes >> l & 1 == 0 {
+                    continue;
+                }
+                let p = s.as_mut_ptr().add(i[l] as usize) as *mut f32;
+                let xy = _mm_castps_pd(if k < 2 { lo } else { hi });
+                if k & 1 == 0 {
+                    _mm_storel_pd(p as *mut f64, xy);
+                } else {
+                    _mm_storeh_pd(p as *mut f64, xy);
+                }
+                let z = match k {
+                    0 => z,
+                    1 => _mm_movehdup_ps(z),
+                    2 => _mm_unpackhi_ps(z, z),
+                    _ => _mm_shuffle_ps::<0xff>(z, z),
+                };
+                _mm_store_ss(p.add(2), z);
+            }
+        }
+    }
+}
 
 macro_rules! bin {
     ($t:ty, $tr:ident, $f:ident, $i:ident) => {
@@ -90,6 +197,20 @@ impl Fx8 {
             let hi = _mm256_set1_epi32(s.len() as i32 - 1);
             let i = _mm256_min_epu32(i.0, hi);
             Fx8(_mm256_i32gather_ps::<4>(s.as_ptr(), i))
+        }
+    }
+    /// `s[i[l]]` in lane `l`; indices must be in range. Single loads beat the
+    /// gather instruction when the indices are not in a register anyway.
+    #[inline(always)]
+    pub fn load_at(s: &[f32], i: &[u32; 8]) -> Self {
+        check(i, s.len());
+        unsafe {
+            let p = |l: usize| _mm_load_ss(s.as_ptr().add(i[l] as usize));
+            let four = |k: usize| {
+                let v = _mm_insert_ps::<0x10>(p(k), p(k + 1));
+                _mm_insert_ps::<0x30>(_mm_insert_ps::<0x20>(v, p(k + 2)), p(k + 3))
+            };
+            Fx8(_mm256_insertf128_ps::<1>(_mm256_castps128_ps256(four(0)), four(4)))
         }
     }
     /// `self * a + b`
@@ -252,6 +373,12 @@ impl Mx8 {
     #[inline(always)]
     pub fn bits(self) -> u32 {
         unsafe { _mm256_movemask_ps(self.0) as u32 }
+    }
+    /// Inverse of `bits`.
+    #[inline(always)]
+    pub fn from_bits(b: u32) -> Self {
+        let k = Ix8::from_array([1, 2, 4, 8, 16, 32, 64, 128]);
+        (Ix8::splat(b as i32) & k).eq(k)
     }
     #[inline(always)]
     pub fn any(self) -> bool {

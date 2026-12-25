@@ -155,6 +155,7 @@ impl V3 {
 
 /// Affine transform stored as three basis columns and an origin.
 #[derive(Copy, Clone, Debug, PartialEq)]
+#[repr(C)]
 pub struct Xf {
     pub x: V3,
     pub y: V3,

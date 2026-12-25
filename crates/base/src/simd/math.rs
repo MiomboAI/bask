@@ -164,6 +164,35 @@ mod tests {
     }
 
     #[test]
+    fn indexed_loads_and_stores_agree_with_scalars() {
+        let src: Vec<crate::V3> = (0..20).map(|i| crate::v3(i as f32, i as f32 + 0.25, -(i as f32))).collect();
+        let flat: Vec<f32> = src.iter().map(|v| v.y).collect();
+        // The second set touches the last element, which has nothing after it.
+        for i in [[3u32, 0, 7, 7, 12, 18, 1, 2], [19, 4, 19, 0, 5, 6, 19, 11]] {
+            let v = V3x8::load_at(&src, &i);
+            let y = Fx8::load_at(&flat, &i);
+            assert!((0..8).all(|l| v.lane(l) == src[i[l] as usize] && y.lane(l) == flat[i[l] as usize]));
+        }
+        let i = [2u32, 19, 5, 0, 8, 11, 3, 6];
+        let mut dst = vec![crate::V3::ONE; 20];
+        V3x8::load_at(&src, &i).store_at(&mut dst, &i, 0b0101_1011);
+        for (k, d) in dst.iter().enumerate() {
+            let lane = i.iter().position(|&x| x as usize == k).filter(|l| 0b0101_1011 >> l & 1 == 1);
+            assert_eq!(*d, if lane.is_some() { src[k] } else { crate::V3::ONE }, "element {k}");
+        }
+        let rows: [[f32; 8]; 8] = std::array::from_fn(|r| std::array::from_fn(|c| (r * 8 + c) as f32));
+        let cols = columns8(std::array::from_fn(|r| &rows[r]));
+        assert!((0..64).all(|k| cols[k % 8].lane(k / 8) == k as f32));
+        assert_eq!(Mx8::from_bits(0b1010_0110).bits(), 0b1010_0110);
+    }
+
+    #[test]
+    #[should_panic(expected = "index out of")]
+    fn indexed_loads_check_their_range() {
+        V3x8::load_at(&[crate::V3::ONE; 9], &[0, 1, 2, 3, 4, 5, 9, 7]);
+    }
+
+    #[test]
     fn integer_ops() {
         let v = [1, 2, 3, 0x1234_5678, -1, 77, 1 << 30, 0];
         let r = Ix8::from_array(v).reverse_bits().to_array();

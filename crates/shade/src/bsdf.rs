@@ -478,7 +478,7 @@ impl Bsdf {
         let weight = V3x8::select(smooth, mirror_w, weight);
         let valid = below.bits() ^ crossed.bits();
         let ok = (smooth | e.pdf.gt(Fx8::splat(1e-10))) & weight.max_comp().is_finite();
-        let side = mask_from_bits(!valid);
+        let side = Mx8::from_bits(!valid);
         Sample {
             wi,
             weight,
@@ -489,13 +489,6 @@ impl Bsdf {
             valid: ok & side,
         }
     }
-}
-
-#[inline(always)]
-fn mask_from_bits(b: u32) -> Mx8 {
-    use em_base::Ix8;
-    let k = Ix8::from_array([1, 2, 4, 8, 16, 32, 64, 128]);
-    (Ix8::splat(b as i32) & k).eq(k)
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Array backend for the 8-wide types, used where AVX2 is not available.
 //! Loops are fixed-length so the compiler turns them into NEON/SSE.
 
+use crate::vec::{Xf, V3};
 use std::array::from_fn;
 use std::ops::*;
 
@@ -15,6 +16,38 @@ pub struct Ix8(pub [i32; 8]);
 #[derive(Copy, Clone)]
 #[repr(C, align(32))]
 pub struct Mx8(pub [bool; 8]);
+
+/// Eight rows of four as columns: lane `l` of column `c` is `rows[l][c]`.
+#[inline(always)]
+pub fn columns4(rows: [&[f32; 4]; 8]) -> [Fx8; 4] {
+    from_fn(|c| Fx8(from_fn(|l| rows[l][c])))
+}
+
+/// Eight rows of eight as columns: lane `l` of column `c` is `rows[l][c]`.
+#[inline(always)]
+pub fn columns8(rows: [&[f32; 8]; 8]) -> [Fx8; 8] {
+    from_fn(|c| Fx8(from_fn(|l| rows[l][c])))
+}
+
+/// The twelve numbers of eight transforms, as columns.
+#[inline(always)]
+pub(super) fn load12(m: [&Xf; 8]) -> [Fx8; 12] {
+    from_fn(|c| Fx8(from_fn(|l| [m[l].x, m[l].y, m[l].z, m[l].o][c / 3][c % 3])))
+}
+
+/// `s[i[l]]` for eight lanes, as three columns.
+#[inline(always)]
+pub(super) fn load3_at(s: &[V3], i: &[u32; 8]) -> [Fx8; 3] {
+    from_fn(|c| Fx8(from_fn(|l| s[i[l] as usize][c])))
+}
+
+/// `s[i[l]] = v` for the lanes set in `lanes`.
+#[inline(always)]
+pub(super) fn store3_at(v: [Fx8; 3], s: &mut [V3], i: &[u32; 8], lanes: u32) {
+    for l in (0..8).filter(|l| lanes >> l & 1 == 1) {
+        s[i[l] as usize] = V3::new(v[0].0[l], v[1].0[l], v[2].0[l]);
+    }
+}
 
 macro_rules! bin {
     ($t:ty, $tr:ident, $f:ident, |$a:ident, $b:ident| $e:expr) => {
@@ -86,6 +119,11 @@ impl Fx8 {
     pub fn gather(s: &[f32], i: Ix8) -> Self {
         let hi = s.len() - 1;
         Fx8(i.0.map(|k| s[(k as u32 as usize).min(hi)]))
+    }
+    /// `s[i[l]]` in lane `l`; indices must be in range.
+    #[inline(always)]
+    pub fn load_at(s: &[f32], i: &[u32; 8]) -> Self {
+        Fx8(i.map(|k| s[k as usize]))
     }
     /// `self * a + b`
     #[inline(always)]
@@ -225,6 +263,11 @@ impl Mx8 {
     #[inline(always)]
     pub fn bits(self) -> u32 {
         (0..8).fold(0, |m, i| m | (self.0[i] as u32) << i)
+    }
+    /// Inverse of `bits`.
+    #[inline(always)]
+    pub fn from_bits(b: u32) -> Self {
+        Mx8(from_fn(|i| b >> i & 1 == 1))
     }
     #[inline(always)]
     pub fn any(self) -> bool {

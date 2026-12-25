@@ -16,5 +16,5 @@ pub mod simd;
 pub mod vec;
 
 pub use img::Image;
-pub use simd::{Fx8, Ix8, Mx8, V3x8, LANES};
+pub use simd::{Fx8, Ix8, Mx8, V3x8, Xf8, LANES};
 pub use vec::{v3, Aabb, Xf, V3};
