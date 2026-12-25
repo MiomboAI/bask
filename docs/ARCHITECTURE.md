@@ -105,6 +105,9 @@ Clear bodies nest by `rank`. `Frame` carries the light in parts (`Air`, `Body`,
 `Gloss`) that are smooth in different ways, each in two halves with its
 variance, and averaged guides (reflectances, normal, depth) of the first
 surface that shows itself through glass and mirrors, for `em-post`.
+The noise filter takes rare bright samples for sparks, which in a picture of few
+paths are the indirect light itself; `regain` gives every surface back what it
+lost that way.
 
 `lights` answers three questions: where to look for light, how likely that
 was, and what comes from there. Lamps, sun, sky and windows are leaves of one

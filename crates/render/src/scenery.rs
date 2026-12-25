@@ -21,11 +21,12 @@ use em_geo::World;
 use em_scene::{Backdrop, Camera, Scene};
 use std::sync::Arc;
 
-/// Share of a shot's work that the picture may take: every frame profits.
-const SHARE: f64 = 0.05;
+/// Share of a shot's paths that the picture may take: every frame profits. A
+/// path between furniture costs about four of those that end in the picture.
+const SHARE: f64 = 0.02;
 /// Paths per texel, fewest and most. The picture is filtered, and mostly seen
 /// out of focus.
-const FEWEST: f64 = 16.0;
+const FEWEST: f64 = 8.0;
 const MOST: f64 = 64.0;
 /// Texels around the horizon beyond which nothing is gained.
 const WIDEST: usize = 1024;
@@ -109,9 +110,9 @@ mod tests {
     #[test]
     fn long_shots_deserve_finer_pictures() {
         let hd = 1920 * 1080 * 32;
-        assert_eq!(effort(512, 640 * 360 * 24), (512, 16));
-        assert_eq!(effort(512, hd), (512, 25));
-        assert_eq!(effort(512, hd * 10), (1024, 63));
+        assert_eq!(effort(512, 640 * 360 * 24), (512, 8));
+        assert_eq!(effort(512, hd), (512, 10));
+        assert_eq!(effort(512, hd * 10), (1024, 25));
         assert_eq!(effort(512, hd * 240), (1024, 64));
     }
 }
