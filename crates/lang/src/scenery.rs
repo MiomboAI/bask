@@ -31,6 +31,10 @@ const ROOMY: f32 = 360.0;
 /// Texels of a backdrop around the horizon.
 const DETAIL: usize = 512;
 
+/// A set lies this much lower than the film, whose own ground, a sheet of
+/// cloth or paper, would share a plane with the floor.
+const HAIR: f32 = 0.005;
+
 /// A set as built, before it is divided.
 pub(crate) struct Set {
     group: Group,
@@ -121,7 +125,7 @@ impl Builder<'_> {
         })?;
         // The film is laid out on y = 0: that is where the surface goes.
         let top = Solid::new(set.stand.clone()).top_at(0.0, 0.0).unwrap_or(0.0);
-        let pose = Xf::translate(v3(0.0, -top, 0.0)) * place.pose(&set.group.bounds());
+        let pose = Xf::translate(v3(0.0, -top - HAIR, 0.0)) * place.pose(&set.group.bounds());
         set.group.transform(&pose);
         set.stand.transform(&pose);
         Ok(set)
@@ -270,6 +274,14 @@ mod tests {
         assert!(b.scene.items.len() > 10 && !b.scene.lights.is_empty(), "an empty room");
         let tops: Vec<f32> = s.items.iter().map(|i| i.shape.bounds().transformed(&i.xf[0]).hi.y).collect();
         assert!(tops.iter().any(|y| y.abs() < 0.01), "nothing to stand on at y = 0: {tops:?}");
+    }
+
+    #[test]
+    fn a_sheet_on_the_floor_of_a_set_hides_it() {
+        let s = first("set hall\n  box 900,4,900 round 0 at 0,-4,0\nhall\nsheet 200,200 linen");
+        let tops: Vec<f32> = s.items.iter().map(|i| i.shape.bounds().transformed(&i.xf[0]).hi.y).collect();
+        let [sheet, below] = tops[..] else { panic!("{tops:?}") };
+        assert!(sheet.abs() < 1e-4 && below < -1e-3 && below > -0.01, "{tops:?}");
     }
 
     #[test]

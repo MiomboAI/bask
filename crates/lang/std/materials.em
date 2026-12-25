@@ -605,17 +605,20 @@ mat felt color=rgb(.115,.16,.085) fabric=(280,.45)
   sheen = .8
   bump = .006*hair+.02*fbm(p*.6,3)+.008*fbm(p*5,3)
 
-// Tufts of twisted yarn, leaning every way.
+// Tufts of yarn, each with its own shade and its fibres its own way.
 mat carpet color=rgb(.25,.19,.13)
   stock = .3,.1,1
-  c = p*2.6+.45*fbm(p*2.2,3)
+  c = p*2.6+.3*fbm(p*1.6,2)
   d = cells(c)
-  twist = fbm(c*6+cellid(c)*9,3,.75)
-  color = color*(.8+.4*cellid(c))*(.42+.80*smooth(.85,.1,d))*(1+.7*twist)*(1+.15*fbm(p*.1+id*50,4))
+  one = cellid(c)
+  way = (cos(6.3*one),.5,sin(6.3*one))/1.12
+  w = c*11
+  yarn = fbm(w-.92*way*dot(w,way)+one*50,2,.7)
+  color = color*(.75+.5*one)*(.35+.85*smooth(.9,.05,d))*(1+.5*yarn)*(1+.15*fbm(p*.1+id*50,4))
   rough = .95
-  spec = .05
+  spec = 0
   sheen = .8
-  bump = .20*smooth(.95,0,d)+.06*twist
+  bump = .16*(1-d^2)+.018*yarn
 mat leather color=rgb(.155,.075,.040)
   stock = .9,.3,2
   w = p+.12*fbm(p*2.2,3)
@@ -650,8 +653,9 @@ mat parchment : paper color=rgb(.70,.56,.36)
 mat card color=rgb(.36,.235,.135)
   stock = .7,1.8,5
   pulp = fbm(p*(2.5,7,7)+id*50,4)
-  fleck = smooth(.1,.5,spots(p*(1.5,6,6)+id*50,3))
-  color = color*(1+.16*pulp)*(1-.35*fleck)
+  hair = ridge(p*(5,9,9)+1.5*fbm(p*3,3),3)
+  fleck = smooth(.15,.6,spots(p*(5,9,9)+id*50,3))
+  color = color*(.93+.16*pulp+.14*hair)*(1-.28*fleck)
   rough = .86
   bump = .003*pulp+.02*fbm(p*.15,3)
 mat cardboard : card
