@@ -399,7 +399,7 @@ mod tests {
     fn what_is_drawn_holds_what_was_poured() {
         let m = shapes::rounded_box(v3(10.0, 1.0, 10.0), 0.3, 4);
         let room = Aabb::new(v3(-6.0, -0.5, -6.0), v3(6.0, 2.5, 6.0));
-        let ground = Arc::new(Ground::new(&[(&m, Xf::ID)], room, 0.1, 0.25, 1.5));
+        let ground = Arc::new(Ground::new(&[(&m, Xf::ID)], room, 0.1, 0.25, 1.5, |_| 1.5));
         let liquid = Liquid { density: 1.4, viscosity: 80.0, tension: 55.0, grip: 0.6 };
         let spout = Spout { path: vec![v3(0.0, 12.0, 0.0)], rate: 8.0, from: 0.0, until: 1.0 };
         let mut bake = Bake::new(Pour::new(ground.clone(), liquid, spout));

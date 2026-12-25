@@ -129,8 +129,9 @@ impl Physics {
             let mut g = n.solid.group.clone();
             for o in std::mem::take(&mut g.sims) {
                 g.pieces.extend(made.iter().filter(|m| m.0 == o.tag).map(|m| m.1.clone()));
-                let wet = self.pours.iter().filter(|p| p.tag == o.tag);
-                n.bounds = wet.fold(n.bounds, |b, p| b.union(&p.bounds(t)));
+                if let Task::Pour(j) = &o.task {
+                    n.bounds = n.bounds.union(&j.extent().transformed(&o.xf));
+                }
             }
             n.solid = Solid::new(g);
             n.bounds = n.bounds.union(&n.solid.bounds);

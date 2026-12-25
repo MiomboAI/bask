@@ -15,7 +15,7 @@ use em_sim::pour::Pour;
 use em_sim::skin::{exposed, Skin};
 use em_sim::stream::Spout;
 use em_sim::{Bake, Obstacle, RATE};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -33,6 +33,14 @@ pub struct Jug {
     lasts: f32,
 }
 
+impl Jug {
+    /// The column between the spout and what the liquid lands on.
+    pub fn extent(&self) -> Aabb {
+        let (p, side) = (self.from, v3(1.0, 0.0, 1.0));
+        Aabb::new(v3(p.x, self.base.hi.y, p.z) - side, p + side)
+    }
+}
+
 /// Viscosity in Pa s of a material that says nothing about it: like paint.
 const THICK: f32 = 2.0;
 
@@ -43,8 +51,8 @@ fn liquid(visc: f32) -> Liquid {
     Liquid { density: 1.0 + 0.4 * sugar, viscosity: visc.max(1e-3) * 10.0, tension: 70.0 - 20.0 * sugar, grip: 0.6 }
 }
 
-/// Finished pours, by what went into them.
-pub type Pours = HashMap<u64, Rc<RefCell<Baked>>>;
+/// Pours by what went into them, each worked out when first looked at.
+pub type Pours = HashMap<u64, Rc<OnceCell<RefCell<Baked>>>>;
 
 pub struct Baked {
     bake: Bake<Pour>,
@@ -58,7 +66,11 @@ pub(super) struct Poured {
     /// Scene time at which the bake begins.
     begin: f32,
     mats: Arc<[Mat]>,
-    baked: Rc<RefCell<Baked>>,
+    liquid: Liquid,
+    spout: Spout,
+    room: Aabb,
+    near: Vec<(Arc<Shape>, Xf)>,
+    baked: Rc<OnceCell<RefCell<Baked>>>,
 }
 
 impl Poured {
@@ -70,30 +82,41 @@ impl Poured {
         let path: Vec<V3> = early.into_iter().chain(path).collect();
         let lasts = jug.lasts.min(end - jug.after).max(0.0);
         let room = room(&path, &jug.base.transformed(&o.xf), jug.rate * lasts);
-        let near = obstacles.iter().map(|o| (&o.shape, o.path[0]));
-        let near: Vec<(&Arc<Shape>, Xf)> = near.filter(|(s, x)| s.bounds().transformed(x).meets(&room)).collect();
+        let near = obstacles.iter().map(|o| (o.shape.clone(), o.path[0]));
+        let near: Vec<(Arc<Shape>, Xf)> = near.filter(|(s, x)| s.bounds().transformed(x).meets(&room)).collect();
+        let from = jug.after - begin;
+        let spout = Spout { path, rate: jug.rate, from, until: from + lasts };
         let l = jug.liquid;
-        let numbers = [l.density, l.viscosity, l.tension, l.grip, jug.rate, jug.after - begin, lasts];
-        let mut key = numbers.iter().fold(7, |h, v| hash::combine64(h, v.to_bits() as u64));
+        let mut key = 7;
+        let mut mix = |v: f32| key = hash::combine64(key, v.to_bits() as u64);
+        [l.density, l.viscosity, l.tension, l.grip, spout.rate, spout.from, spout.until].into_iter().for_each(&mut mix);
+        spout.path.iter().for_each(|p| [p.x, p.y, p.z].into_iter().for_each(&mut mix));
         for (s, x) in &near {
             key = keyed(hash::combine64(key, Arc::as_ptr(s) as u64), x);
         }
-        key = path.iter().fold(key, |h, p| [p.x, p.y, p.z].iter().fold(h, |h, c| hash::combine64(h, c.to_bits() as u64)));
-        let baked = done.entry(key).or_insert_with(|| {
-            // Objects stand on y = 0, whether or not something is drawn there.
-            let table = shapes::plane(1e4, 1e4);
-            let parts: Vec<(&Mesh, Xf)> = near.iter().map(|(s, x)| (&s.mesh, *x)).chain([(&table, Xf::ID)]).collect();
-            let ground = Arc::new(Ground::new(&parts, room, CELL, BRIDGED, DEEPEST));
-            let from = jug.after - begin;
-            let spout = Spout { path, rate: jug.rate, from, until: from + lasts };
-            Rc::new(RefCell::new(Baked { bake: Bake::new(Pour::new(ground.clone(), l, spout)), skin: Skin::new(ground) }))
-        });
-        Poured { tag: o.tag, id: o.id, begin, mats: jug.mats.clone(), baked: baked.clone() }
+        let baked = done.entry(key).or_default().clone();
+        Poured { tag: o.tag, id: o.id, begin, mats: jug.mats.clone(), liquid: l, spout, room, near, baked }
+    }
+
+    fn bake(&self) -> RefCell<Baked> {
+        // Objects stand on y = 0, whether or not something is drawn there.
+        let table = shapes::plane(1e4, 1e4);
+        let parts = self.near.iter().map(|(s, x)| (&s.mesh, *x)).chain([(&table, Xf::ID)]);
+        let parts: Vec<(&Mesh, Xf)> = parts.collect();
+        let mut under = Aabb::EMPTY;
+        self.spout.path.iter().for_each(|&p| under.grow(p));
+        let mound = |p: V3| {
+            let away = (p - p.max(under.lo).min(under.hi)).map(f32::abs);
+            if away.x.max(away.z) < 3.0 { DEEPEST } else { DEEP }
+        };
+        let ground = Arc::new(Ground::new(&parts, self.room, CELL, BRIDGED, DEEPEST, mound));
+        let pour = Pour::new(ground.clone(), self.liquid, self.spout.clone());
+        RefCell::new(Baked { bake: Bake::new(pour), skin: Skin::new(ground) })
     }
 
     /// The liquid from scene time `t` on, for as long as the shutter is open.
     pub fn at(&self, t: f32, open: f32) -> Vec<Piece> {
-        let Baked { bake, skin } = &mut *self.baked.borrow_mut();
+        let Baked { bake, skin } = &mut *self.baked.get_or_init(|| self.bake()).borrow_mut();
         let t = t - self.begin;
         let meshes = exposed(skin, bake, t, t + open);
         let there = meshes.into_iter().enumerate().filter(|(_, m)| !m.tri.is_empty());
@@ -107,23 +130,15 @@ impl Poured {
             off_camera: false,
         }).collect()
     }
-
-    pub fn bounds(&self, t: f32) -> Aabb {
-        let bake = &mut self.baked.borrow_mut().bake;
-        let (state, ..) = bake.at(t - self.begin);
-        let (n, mut b) = (state.depth.len(), Aabb::EMPTY);
-        state.thread.iter().for_each(|k| b.grow(k.p));
-        let film = &bake.process().film;
-        film.reached[..n].iter().for_each(|&i| b.grow(film.ground.p[i as usize]));
-        b
-    }
 }
 
 /// Distance between the points a film is computed on, the width of gaps it
-/// bridges, and the greatest depth expected, all in cm.
+/// bridges, and the greatest depths expected under the stream and elsewhere,
+/// all in cm.
 const CELL: f32 = 0.1;
 const BRIDGED: f32 = 0.25;
 const DEEPEST: f32 = 1.8;
+const DEEP: f32 = 0.9;
 
 /// Where `volume` leaving from `path` can get to on `base`.
 fn room(path: &[V3], base: &Aabb, volume: f32) -> Aabb {
@@ -177,5 +192,32 @@ impl Builder<'_> {
         let id = self.env.seed;
         let order = Order { tag: id, id, xf: Xf::ID, task: Task::Pour(Rc::new(jug)) };
         Ok(Group { sims: vec![order], set: true, ..Group::default() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Cache, Film};
+    use em_base::Aabb;
+
+    #[test]
+    fn honey_lands_on_the_block_whichever_frame_is_asked_first() {
+        let film = Film::compile("box 7,3,7 round .5\npour honey on box from 8 rate 12 after -1\nshot 1s").unwrap();
+        let mut a = film.stage(0, Cache::default()).unwrap();
+        let mut b = film.stage(0, Cache::default()).unwrap();
+        let wet = |s: &mut crate::Stage, frame: usize| {
+            let scene = s.scene(frame).unwrap();
+            let honey: Vec<_> = scene.items.iter().filter(|i| i.materials[0].name == "honey").cloned().collect();
+            assert_eq!(honey.len(), 2, "a body and a thread");
+            honey
+        };
+        let late = wet(&mut a, 20);
+        wet(&mut b, 3);
+        let same = wet(&mut b, 20);
+        for (x, y) in late.iter().zip(&same) {
+            assert!(x.id == y.id && x.shape.mesh.p == y.shape.mesh.p && x.shape.mesh.motion == y.shape.mesh.motion);
+        }
+        let over = |b: &Aabb| b.hi.y > 3.2 && b.hi.y < 6.0 && b.hi.x < 5.5 && b.lo.x > -5.5;
+        assert!(over(&late[0].shape.bounds()), "{:?}", late[0].shape.bounds());
     }
 }

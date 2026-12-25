@@ -35,6 +35,14 @@ pub struct Bead {
     pub born: f32,
 }
 
+/// What went under during a step.
+#[derive(Copy, Clone, Debug)]
+pub struct Landed {
+    pub at: V3,
+    pub volume: f32,
+    pub speed: f32,
+}
+
 /// Seconds a pour takes to swell to its full rate, and to run dry.
 const SWELL: f32 = 0.12;
 const EBB: f32 = 0.7;
@@ -86,8 +94,8 @@ impl Stream {
     }
 
     /// Advance by `dt` and return what sank below `floor(x, z)`, the height
-    /// of whatever the thread lands on: volume, and where.
-    pub fn advance(&mut self, dt: f32, floor: impl Fn(f32, f32) -> f32) -> Option<(f32, V3)> {
+    /// of whatever the thread lands on.
+    pub fn advance(&mut self, dt: f32, floor: impl Fn(f32, f32) -> f32) -> Option<Landed> {
         self.time += dt;
         self.pour(dt);
         self.fall(dt);
@@ -164,32 +172,32 @@ impl Stream {
         }
     }
 
-    fn land(&mut self, floor: impl Fn(f32, f32) -> f32) -> Option<(f32, V3)> {
+    fn land(&mut self, floor: impl Fn(f32, f32) -> f32) -> Option<Landed> {
         let first = *self.beads.front()?;
         let y = floor(first.p.x, first.p.z);
         if first.p.y >= y {
             return None;
         }
-        let at = v3(first.p.x, y, first.p.z);
-        let mut landed = std::mem::take(&mut self.head);
+        let (at, speed) = (v3(first.p.x, y, first.p.z), -first.v.y);
+        let mut volume = std::mem::take(&mut self.head);
         while self.beads.len() > 1 && self.beads[1].p.y <= y {
-            landed += self.beads.pop_front().unwrap().volume;
+            volume += self.beads.pop_front().unwrap().volume;
         }
         if self.beads.len() == 1 {
             self.beads.clear();
-            return Some((landed, at));
+            return Some(Landed { at, volume, speed });
         }
         // The lowest stretch is cut where it goes under.
         let (a, b) = (self.beads[0], self.beads[1]);
         let f = ((y - a.p.y) / (b.p.y - a.p.y)).clamp(0.0, 1.0);
-        landed += a.volume * f;
+        volume += a.volume * f;
         self.beads[0] = Bead {
             p: a.p.mix(b.p, f),
             v: a.v.mix(b.v, f),
             volume: a.volume * (1.0 - f),
             born: a.born + (b.born - a.born) * f,
         };
-        Some((landed, at))
+        Some(Landed { at, volume, speed })
     }
 
     pub fn total(&self) -> f32 {
@@ -213,7 +221,7 @@ mod tests {
         let mut s = Stream::new(liquid, spout);
         let mut landed = 0.0;
         for _ in 0..(seconds * 600.0) as usize {
-            landed += s.advance(1.0 / 600.0, |_, _| 0.0).map_or(0.0, |l| l.0);
+            landed += s.advance(1.0 / 600.0, |_, _| 0.0).map_or(0.0, |l| l.volume);
         }
         (s, landed)
     }

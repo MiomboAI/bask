@@ -70,11 +70,12 @@ impl Process for Pour {
         let mut foot = None;
         for _ in 0..STEPS {
             let film = &self.film;
-            if let Some((volume, at)) = self.stream.advance(dt / STEPS as f32, |x, z| film.level(x, z)) {
-                let r = if self.stream.beads.len() > 2 { self.stream.radius(1) } else { self.stream.mouth() * 0.3 };
-                self.film.land(at, 1.5 * r, volume);
-                foot = Some(Foot { at, r });
-            }
+            let Some(l) = self.stream.advance(dt / STEPS as f32, |x, z| film.level(x, z)) else { continue };
+            let r = if self.stream.beads.len() > 2 { self.stream.radius(1) } else { self.stream.mouth() * 0.3 };
+            // Momentum that arrives, spread over the whole tick.
+            let force = self.film.liquid.density * l.volume * l.speed / dt;
+            self.film.land(l.at, 1.5 * r, l.volume, force);
+            foot = Some(Foot { at: l.at, r });
         }
         self.foot = foot;
         self.film.flow(dt);

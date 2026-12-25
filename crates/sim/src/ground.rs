@@ -7,7 +7,7 @@
 
 use crate::grid::Grid;
 use crate::nets::{self, Net};
-use crate::sdf::distance;
+use crate::sdf::{distance, distance_by};
 use em_base::{Aabb, Xf, V3};
 use em_geo::Mesh;
 use std::collections::HashMap;
@@ -40,8 +40,9 @@ pub struct Link {
 
 impl Ground {
     /// Ground over `parts` within `room`, bridging gaps a ball of radius
-    /// `ball` cannot enter. Heights above it are known up to `reach`.
-    pub fn new(parts: &[(&Mesh, Xf)], room: Aabb, dx: f32, ball: f32, reach: f32) -> Ground {
+    /// `ball` cannot enter. Heights above it are known up to `reach`, which
+    /// may differ from place to place and is at most `deepest`.
+    pub fn new(parts: &[(&Mesh, Xf)], room: Aabb, dx: f32, ball: f32, deepest: f32, reach: impl Fn(V3) -> f32) -> Ground {
         let mesh = |n: Net| {
             let mut m = Mesh { p: n.p, ..Mesh::default() };
             n.quad.iter().for_each(|q| m.quad(q[0], q[1], q[2], q[3]));
@@ -50,7 +51,8 @@ impl Ground {
         let below = ball + 4.0 * dx;
         // Grow by the ball, then shrink by it.
         let grown = mesh(nets::surface(&distance(parts, room, dx, below), ball));
-        let field = distance(&[(&grown, Xf::ID)], room, dx, below.max(reach - ball));
+        let band = |p: V3| below.max(reach(p) - ball);
+        let field = distance_by(&[(&grown, Xf::ID)], room, dx, below.max(deepest - ball), band);
         let mut net = nets::surface(&field, -ball);
         relax(&mut net, |p| {
             let (v, g) = field.smooth(p);
@@ -84,9 +86,13 @@ impl Ground {
         for same in ways.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
             let (i, j) = (same[0].0, same[0].1);
             let len = (p[i as usize] - p[j as usize]).len();
-            // Slivers can make a weight negative; liquid never flows uphill.
-            next.push(Link { to: j, w: same.iter().map(|w| w.2).sum::<f32>().max(0.02), len });
-            first[i as usize + 1] += 1;
+            let w: f32 = same.iter().map(|w| w.2).sum();
+            // The diagonal of a square carries nothing, and slivers must not
+            // make liquid flow uphill.
+            if w > 0.03 {
+                next.push(Link { to: j, w, len });
+                first[i as usize + 1] += 1;
+            }
         }
         for i in 0..p.len() {
             first[i + 1] += first[i];
@@ -181,7 +187,7 @@ mod tests {
         let at = |x: f32| Xf::translate(v3(x, 0.0, 0.0));
         let room = Aabb::new(v3(-5.0, -0.5, -3.0), v3(5.0, 2.0, 3.0));
         let lowest = |ball: f32| {
-            let g = Ground::new(&[(&slab, at(-2.1)), (&slab, at(2.1))], room, 0.1, ball, 0.3);
+            let g = Ground::new(&[(&slab, at(-2.1)), (&slab, at(2.1))], room, 0.1, ball, 0.3, |_| 0.3);
             let mid = g.around(0.0, 0.0, 0.12).into_iter().map(|i| g.p[i as usize]);
             (mid.map(|p| p.y).fold(f32::NEG_INFINITY, f32::max), g)
         };

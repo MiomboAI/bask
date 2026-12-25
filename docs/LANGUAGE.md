@@ -30,6 +30,9 @@ things in its block, placed by coordinates, as one; `for i 10`, `if a>b`.
 **Physics** `loose` frees an object until something hits it, `push 90,0,0`
 (cm/s) and `spin` set it going, `drop 12 berry on bowl from 20` lets things
 fall; optional `after 1s`, `over 2s`, `bounce .6`. A `pile` has come to rest.
+`pour honey on pancakes` (or any material; `visc`, in Pa s, says how thick it
+is) runs from 14 cm above, `from 0,20,0`, `rate 8` ml/s, `after 1s`, `for 3s`;
+`after -2s` starts under way.
 **Materials** take settings (`oak color #a97 rough .3`) and treatments
 (`steel worn dusty .4`, `stone wet`). `clean` removes the usual traces of use.
 **Place** one word: `room` (by the window; the default), `den` (dim; the

@@ -15,7 +15,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-base` | vectors, 8-wide SIMD, hashing, sampling, colour, threads, PNG | everything else |
 | `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients | geometry, light |
 | `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
-| `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies | materials, light, the language |
+| `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, film, skin) | materials, light, the language |
 | `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look | how it is made or used |
 | `em-shade` | surface scattering | scenes, geometry |
 | `em-render` | `render(&Scene, &mut ShotCache, &Settings) -> Frame` | the language |
@@ -68,6 +68,8 @@ and column, and suggest the nearest word.
 Statements about physics only leave an `Order` in their group. `Physics` plays
 all orders of a shot out against everything else in it, once, from scene time
 0, and every instant looks up its state. Bakes are cached by what went in.
+What changes its shape gets a new mesh for every picture, with the way each
+vertex travels while the shutter is open.
 
 Anything that can be written in the language belongs in `std/*.em`, not in
 Rust. Rust gets a new primitive only when the language cannot express it.

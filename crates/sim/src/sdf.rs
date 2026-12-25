@@ -14,17 +14,24 @@ type Tri = [V3; 3];
 /// Distance to `parts` within `region`, on nodes `h` apart. Values are exact
 /// up to `band` and cut off there.
 pub fn distance(parts: &[(&Mesh, Xf)], region: Aabb, h: f32, band: f32) -> Grid {
-    let tris = gather(parts, region, h, band);
-    let mut g = Grid::new(region, h, band);
-    let near = nearby(&tris, &g, band);
+    distance_by(parts, region, h, band, |_| band)
+}
+
+/// The same with a band that depends on the place and is at most `far`, the
+/// value given to everything outside of it.
+pub fn distance_by(parts: &[(&Mesh, Xf)], region: Aabb, h: f32, far: f32, band: impl Fn(V3) -> f32) -> Grid {
+    let tris = gather(parts, region, h, far);
+    let bands: Vec<f32> = tris.iter().map(|t| band((t[0] + t[1] + t[2]) / 3.0)).collect();
+    let mut g = Grid::new(region, h, far);
+    let near = nearby(&tris, &g, &bands);
     let which: Vec<usize> = near.iter().map(|n| n.0).collect();
     g.store(&which);
     let lines = Lines::new(&tris, &g);
     let place: Vec<[usize; 3]> = (0..g.len()).map(|b| g.place(b)).collect();
     let nodes: Vec<Nodes> = place.iter().map(|&at| nodes(&g, at)).collect();
     g.fill(|b, d| {
-        let mut sq = [band * band; NODES * NODES * NODES];
-        near[b].1.iter().for_each(|&t| closer(&mut sq, &tris[t as usize], &nodes[b], band));
+        let mut sq = [far * far; NODES * NODES * NODES];
+        near[b].1.iter().for_each(|&t| closer(&mut sq, &tris[t as usize], &nodes[b], bands[t as usize]));
         for k in 0..NODES {
             for i in 0..NODES {
                 let line = lines.at(place[b][0] * CELLS + i, place[b][2] * CELLS + k);
@@ -106,14 +113,15 @@ fn thin(p: &[V3], tri: &[[u32; 3]], cell: f32) -> Vec<Tri> {
 }
 
 /// For every block that some triangle comes near: its number and triangles.
-fn nearby(tris: &[Tri], g: &Grid, band: f32) -> Vec<(usize, Vec<u32>)> {
+fn nearby(tris: &[Tri], g: &Grid, bands: &[f32]) -> Vec<(usize, Vec<u32>)> {
     let side = g.h * CELLS as f32;
-    let reach = band + side * 0.5 * 3f32.sqrt();
     let n = g.blocks();
     const CHUNK: usize = 2048;
     let found = par::map(tris.len().div_ceil(CHUNK), |c| {
         let mut out: Vec<(u32, u32)> = vec![];
         for (t, tri) in tris.iter().enumerate().skip(c * CHUNK).take(CHUNK) {
+            let band = bands[t];
+            let reach = band + side * 0.5 * 3f32.sqrt();
             let (lo, hi) = (tri[0].min(tri[1]).min(tri[2]), tri[0].max(tri[1]).max(tri[2]));
             let from = [0, 1, 2].map(|a| (((lo[a] - band - g.lo[a]) / side).floor().max(0.0)) as usize);
             let to = [0, 1, 2].map(|a| (((hi[a] + band - g.lo[a]) / side).floor() + 1.0).clamp(0.0, n[a] as f32) as usize);

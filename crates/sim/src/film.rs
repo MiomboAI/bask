@@ -10,7 +10,7 @@
 //! a layer resists being sheared sideways as well, which spreads pressure
 //! over about its own depth: (1 - div 4/3 h^2 grad) P' = P.
 
-use crate::ground::{Ground, Link};
+use crate::ground::Ground;
 use crate::GRAVITY;
 use em_base::{V3, V3x8};
 use em_field::noise;
@@ -36,19 +36,69 @@ pub struct Film {
     rank: Vec<u32>,
     /// Slope needed to creep onto each vertex.
     grip: Vec<f32>,
-    /// Per reached vertex: volume, pressure as felt by the flow, surface.
+    /// Per reached vertex: volume, and pressure as felt by the flow.
     volume: Vec<f32>,
     push: Vec<f32>,
-    top: Vec<V3>,
+    /// Pressure from whatever lands, on reached vertices.
+    load: Vec<(u32, f32)>,
+    net: Net,
+}
+
+/// The ground's links among reached vertices, by their ranks.
+#[derive(Default)]
+struct Net {
+    first: Vec<u32>,
+    /// Neighbour's rank and width over distance.
+    link: Vec<(u32, f32)>,
+    area: Vec<f32>,
+    /// Links that lead onto dry ground.
+    shore: Vec<Shore>,
+}
+
+#[derive(Copy, Clone)]
+struct Shore {
+    from: u32,
+    to: u32,
+    w: f32,
+    /// Depth at `from` from which on it spreads there.
+    holds: f32,
+}
+
+impl Net {
+    fn new(g: &Ground, reached: &[u32], rank: &[u32], grip: &[f32]) -> Net {
+        let mut net = Net { first: vec![0], ..Net::default() };
+        for (r, &i) in reached.iter().enumerate() {
+            net.area.push(g.area[i as usize]);
+            for l in g.links(i as usize) {
+                match rank[l.to as usize] {
+                    DRY => net.shore.push(Shore { from: r as u32, to: l.to, w: l.w, holds: l.len * grip[l.to as usize] }),
+                    s => net.link.push((s, l.w)),
+                }
+            }
+            net.first.push(net.link.len() as u32);
+        }
+        net
+    }
+
+    fn len(&self) -> usize {
+        self.area.len()
+    }
+
+    /// Which of `link` belong to vertex `r`.
+    #[inline(always)]
+    fn of(&self, r: usize) -> std::ops::Range<usize> {
+        self.first[r] as usize..self.first[r + 1] as usize
+    }
 }
 
 const DRY: u32 = u32::MAX;
+
 
 impl Film {
     pub fn new(ground: Arc<Ground>, liquid: Liquid) -> Film {
         let grip = ground.p.iter().map(|&p| liquid.grip * unevenness(p)).collect();
         let rank = vec![DRY; ground.len()];
-        Film { ground, liquid, reached: vec![], rank, grip, volume: vec![], push: vec![], top: vec![] }
+        Film { ground, liquid, reached: vec![], rank, grip, volume: vec![], push: vec![], load: vec![], net: Net::default() }
     }
 
     /// Depth of liquid on a vertex, 0 where it is dry.
@@ -92,8 +142,10 @@ impl Film {
         sum / all
     }
 
-    /// Take in `volume` arriving from above at `at`, in a spot of radius `r`.
-    pub fn land(&mut self, at: V3, r: f32, volume: f32) {
+    /// Take in `volume` arriving from above at `at` in a spot of radius `r`.
+    /// Coming to a stop there it presses on the liquid with `force`, for as
+    /// long as the next flow lasts.
+    pub fn land(&mut self, at: V3, r: f32, volume: f32, force: f32) {
         let g = self.ground.clone();
         let r = r.max(1.2 * g.dx);
         let weight = |&i: &u32| {
@@ -107,6 +159,7 @@ impl Film {
         for (i, w) in spot {
             if w > 0.0 {
                 self.add(i, volume * w / all);
+                self.load.push((self.rank[i as usize], force * w / (all * g.area[i as usize])));
             }
         }
     }
@@ -117,10 +170,15 @@ impl Film {
             self.rank[i] = self.reached.len() as u32;
             self.reached.push(vertex);
             self.volume.push(0.0);
-            self.push.push(self.liquid.density * GRAVITY * self.ground.p[i].y);
-            self.top.push(self.ground.p[i]);
+            self.push.push(self.weight(self.ground.p[i].y));
         }
         self.rank[i] as usize
+    }
+
+    /// Pressure that goes with a height. It counts from the floor of the room
+    /// so that small differences are not lost in a large number.
+    fn weight(&self, y: f32) -> f32 {
+        self.liquid.density * GRAVITY * (y - self.ground.room.lo.y)
     }
 
     /// Longest step that keeps the shortest ripples from growing.
@@ -131,7 +189,7 @@ impl Film {
         let rate = |h: f32| {
             h.powi(3) / (3.0 * viscosity) * k2 * (density * GRAVITY + tension * k2) / (1.0 + 4.0 / 3.0 * h * h * k2)
         };
-        0.6 / rate(deep.max(0.02))
+        1.0 / rate(deep.max(0.02))
     }
 
     /// Let it flow for `time` seconds.
@@ -141,109 +199,109 @@ impl Film {
         }
         let steps = (time / self.step()).ceil().clamp(1.0, 400.0);
         (0..steps as usize).for_each(|_| self.advance(time / steps));
+        self.load.clear();
     }
 
     fn advance(&mut self, dt: f32) {
         let g = self.ground.clone();
-        let Liquid { density, viscosity, tension, .. } = self.liquid;
-        let n = self.reached.len();
-        let depth: Vec<f32> = (0..n).map(|r| self.volume[r] / g.area[self.reached[r] as usize]).collect();
-        for r in 0..n {
-            let i = self.reached[r] as usize;
-            self.top[r] = g.p[i] + g.n[i] * depth[r];
+        if self.net.len() != self.reached.len() {
+            self.net = Net::new(&g, &self.reached, &self.rank, &self.grip);
         }
-        let top = |j: u32| match self.rank[j as usize] {
-            DRY => g.p[j as usize],
-            r => self.top[r as usize],
-        };
-        let weight = density * GRAVITY;
-        let pressure: Vec<f32> = (0..n)
-            .map(|r| {
-                let i = self.reached[r] as usize;
-                let bend = g.links(i).iter().fold(V3::ZERO, |s, l| s + (top(l.to) - self.top[r]) * l.w);
-                weight * self.top[r].y - tension * bend.dot(g.n[i]) / g.area[i]
-            })
+        let net = std::mem::take(&mut self.net);
+        let n = net.len();
+        let depth: Vec<f32> = (0..n).map(|r| self.volume[r] / net.area[r]).collect();
+        let ground = |r: usize| self.reached[r] as usize;
+        let top: Vec<V3> = (0..n).map(|r| g.p[ground(r)] + g.n[ground(r)] * depth[r]).collect();
+        // How the free surface bends, from the way it leans to each side.
+        let mut bend: Vec<V3> = (0..n)
+            .map(|r| net.link[net.of(r)].iter().fold(V3::ZERO, |s, l| s + (top[l.0 as usize] - top[r]) * l.1))
             .collect();
-        self.spread(&pressure, &depth);
-        // What leaves each vertex, held back where it would run empty.
-        let flux = |r: usize, l: &Link| -> f32 {
-            let s = self.rank[l.to as usize];
-            let below = if s == DRY {
-                if depth[r] < l.len * self.grip[l.to as usize] {
-                    return 0.0;
-                }
-                weight * g.p[l.to as usize].y
-            } else {
-                self.push[s as usize]
-            };
-            l.w * depth[r].powi(3) / (3.0 * viscosity) * (self.push[r] - below).max(0.0) * dt
-        };
-        let mut moves: Vec<(u32, u32, f32)> = vec![];
-        for r in 0..n {
-            let links = g.links(self.reached[r] as usize);
-            let out: f32 = links.iter().map(|l| flux(r, l)).sum();
-            if out > 0.0 {
-                let keep = (0.4 * self.volume[r] / out).min(1.0);
-                moves.extend(links.iter().map(|l| (r as u32, l.to, flux(r, l) * keep)).filter(|m| m.2 > 0.0));
-            }
+        for s in &net.shore {
+            bend[s.from as usize] += (g.p[s.to as usize] - top[s.from as usize]) * s.w;
         }
-        for (r, to, v) in moves {
+        let tension = self.liquid.tension;
+        let mut pressure: Vec<f32> =
+            (0..n).map(|r| self.weight(top[r].y) - tension * bend[r].dot(g.n[ground(r)]) / net.area[r]).collect();
+        self.load.iter().for_each(|&(r, p)| pressure[r as usize] += p);
+        spread(&net, &depth, &pressure, &mut self.push);
+
+        // What leaves each vertex, held back where it would run empty.
+        let ease = dt / (3.0 * self.liquid.viscosity);
+        let run: Vec<f32> = depth.iter().map(|h| h.powi(3) * ease).collect();
+        let push = &self.push;
+        let mut out: Vec<f32> = (0..n)
+            .map(|r| run[r] * net.link[net.of(r)].iter().map(|l| l.1 * (push[r] - push[l.0 as usize]).max(0.0)).sum::<f32>())
+            .collect();
+        let mut wetted: Vec<(u32, u32, f32)> = vec![];
+        for s in net.shore.iter().filter(|s| depth[s.from as usize] >= s.holds) {
+            let v = run[s.from as usize] * s.w * (push[s.from as usize] - self.weight(g.p[s.to as usize].y)).max(0.0);
+            out[s.from as usize] += v;
+            wetted.push((s.from, s.to, v));
+        }
+        let keep: Vec<f32> = (0..n).map(|r| (0.4 * self.volume[r] / out[r].max(1e-20)).min(1.0)).collect();
+        for r in 0..n {
+            let mut v = self.volume[r] - out[r] * keep[r];
+            for l in &net.link[net.of(r)] {
+                let s = l.0 as usize;
+                v += run[s] * keep[s] * l.1 * (push[s] - push[r]).max(0.0);
+            }
+            self.volume[r] = v;
+        }
+        self.net = net;
+        for (from, to, v) in wetted.into_iter().filter(|w| w.2 > 0.0) {
             let s = self.wet(to);
-            self.volume[r as usize] -= v;
-            self.volume[s] += v;
+            self.volume[s] += v * keep[from as usize];
         }
     }
+}
 
-    /// Solve (1 - div 4/3 h^2 grad) push = pressure by conjugate gradients,
-    /// from the last solution on. A layer many cells deep ties far more
-    /// vertices together than a few sweeps of relaxation would reach.
-    fn spread(&mut self, pressure: &[f32], depth: &[f32]) {
-        let g = &*self.ground;
-        let n = pressure.len();
-        let tie = |r: usize, l: &Link| {
-            let s = self.rank[l.to as usize];
-            let h = if s == DRY { 0.0 } else { 0.5 * (depth[r] + depth[s as usize]) };
-            (s, l.w * (4.0 / 3.0) * h * h)
-        };
-        let area = |r: usize| g.area[self.reached[r] as usize];
-        // Row `r` of the matrix times `x`, and its diagonal.
-        let row = |x: &[f32], r: usize| {
-            let (mut sum, mut all) = (area(r) * x[r], area(r));
-            for l in g.links(self.reached[r] as usize) {
-                let (s, c) = tie(r, l);
-                if c > 0.0 {
-                    sum += c * (x[r] - x[s as usize]);
-                    all += c;
-                }
-            }
-            (sum, all)
-        };
-        let mut x = std::mem::take(&mut self.push);
-        let (mut res, mut diag) = (vec![0.0; n], vec![0.0; n]);
-        let mut goal = 0.0;
+/// Solve (1 - div 4/3 h^2 grad) push = pressure by conjugate gradients, from
+/// the last solution on. A layer many cells deep ties far more vertices
+/// together than a few sweeps of relaxation would reach.
+fn spread(net: &Net, depth: &[f32], pressure: &[f32], push: &mut [f32]) {
+    let n = net.len();
+    let mut tie = vec![0.0f32; net.link.len()];
+    let mut diag = net.area.clone();
+    for r in 0..n {
+        for k in net.of(r) {
+            let (s, w) = net.link[k];
+            let h = 0.5 * (depth[r] + depth[s as usize]);
+            tie[k] = w * (4.0 / 3.0) * h * h;
+            diag[r] += tie[k];
+        }
+    }
+    let times = |x: &[f32], y: &mut [f32]| {
         for r in 0..n {
-            let (ax, d) = row(&x, r);
-            res[r] = area(r) * pressure[r] - ax;
-            diag[r] = d;
-            goal += (area(r) * pressure[r]).powi(2) / d;
-        }
-        let mut dir: Vec<f32> = (0..n).map(|r| res[r] / diag[r]).collect();
-        let mut rho: f32 = (0..n).map(|r| res[r] * dir[r]).sum();
-        for _ in 0..60 {
-            if rho <= 1e-8 * goal {
-                break;
+            let mut sum = diag[r] * x[r];
+            for k in net.of(r) {
+                sum -= tie[k] * x[net.link[k].0 as usize];
             }
-            let ad: Vec<f32> = (0..n).map(|r| row(&dir, r).0).collect();
-            let a = rho / (0..n).map(|r| dir[r] * ad[r]).sum::<f32>();
-            for r in 0..n {
-                x[r] += a * dir[r];
-                res[r] -= a * ad[r];
-            }
-            let next: f32 = (0..n).map(|r| res[r] * res[r] / diag[r]).sum();
-            (0..n).for_each(|r| dir[r] = res[r] / diag[r] + next / rho * dir[r]);
-            rho = next;
+            y[r] = sum;
         }
-        self.push = x;
+    };
+    let dot = |a: &[f32], b: &[f32]| -> f32 { a.iter().zip(b).map(|(a, b)| a * b).sum() };
+    let mut along = vec![0.0; n];
+    times(push, &mut along);
+    let mut left: Vec<f32> = (0..n).map(|r| net.area[r] * pressure[r] - along[r]).collect();
+    let mut dir: Vec<f32> = (0..n).map(|r| left[r] / diag[r]).collect();
+    let mut rho = dot(&left, &dir);
+    // Good to a few thousandths of how much the pressure varies.
+    let all: f32 = net.area.iter().sum();
+    let mean = dot(&net.area, pressure) / all;
+    let goal: f32 = 1e-5 * (0..n).map(|r| net.area[r].powi(2) * (pressure[r] - mean).powi(2) / diag[r]).sum::<f32>();
+    for _ in 0..60 {
+        if rho <= goal {
+            break;
+        }
+        times(&dir, &mut along);
+        let a = rho / dot(&dir, &along);
+        for r in 0..n {
+            push[r] += a * dir[r];
+            left[r] -= a * along[r];
+        }
+        let next: f32 = (0..n).map(|r| left[r] * left[r] / diag[r]).sum();
+        (0..n).for_each(|r| dir[r] = left[r] / diag[r] + next / rho * dir[r]);
+        rho = next;
     }
 }
 
@@ -263,7 +321,7 @@ mod tests {
     fn slab() -> Arc<Ground> {
         let m = shapes::rounded_box(v3(16.0, 1.0, 16.0), 0.2, 3);
         let room = Aabb::new(v3(-7.0, -0.5, -7.0), v3(7.0, 2.0, 7.0));
-        Arc::new(Ground::new(&[(&m, Xf::ID)], room, 0.12, 0.25, 0.3))
+        Arc::new(Ground::new(&[(&m, Xf::ID)], room, 0.12, 0.25, 0.3, |_| 0.3))
     }
 
     fn drop_of(film: &mut Film, volume: f32) {
