@@ -59,3 +59,22 @@ fn shapes_and_materials_are_shared_between_copies() {
     assert_eq!(i.len(), 5);
     assert!(i.iter().all(|x| Arc::ptr_eq(&x.shape, &i[0].shape) && Arc::ptr_eq(&x.materials[0], &i[0].materials[0])));
 }
+
+#[test]
+fn copies_of_a_kind_share_their_shapes() {
+    let i = items("def stone kinds=3 : granite\n  ball 1..2\n    cover 5 ball .3 steel\nrow 20 stone");
+    let mut kinds: Vec<*const em_geo::Shape> = i.iter().map(|x| Arc::as_ptr(&x.shape)).collect();
+    kinds.sort();
+    kinds.dedup();
+    assert_eq!((i.len(), kinds.len()), (20, 3));
+    assert!(i.iter().enumerate().all(|(k, x)| i[..k].iter().all(|y| y.id != x.id)), "every copy has its own id");
+}
+
+#[test]
+fn a_definition_hands_its_parameters_on() {
+    let color = |src: &str| {
+        let i = items(&format!("mat skin ripe=0 : matte\n  color = (ripe,0,0)\ndef fig ripe=.2 : skin\n  ball ripe*0+1 ripe ripe\n{src}"));
+        i[0].materials[0].program.eval_points(&[em_base::V3::ZERO], 0.0)[0]
+    };
+    assert_eq!((color("fig"), color("fig ripe .7")), (0.2, 0.7));
+}

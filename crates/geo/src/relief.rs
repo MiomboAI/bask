@@ -201,13 +201,57 @@ impl Refiner<'_> {
         added
     }
 
+    /// Turn the side two flat triangles share wherever that makes them rounder
+    /// (Delaunay). Outlines are filled with slivers, and splitting slivers
+    /// yields ever more of them.
+    fn relax(&mut self) {
+        const NONE: u32 = u32::MAX;
+        loop {
+            let m = &mut *self.m;
+            let edges = Edges::new(&m.tri, m.p.len());
+            let mut sides = vec![[NONE; 2]; edges.ends.len()];
+            for (t, of) in edges.of.iter().enumerate() {
+                for &e in of {
+                    let s = &mut sides[e as usize];
+                    s[(s[0] != NONE) as usize] = t as u32;
+                }
+            }
+            let face: Vec<V3> = (0..m.tri.len()).map(|t| m.face_normal(t, 0.0).norm()).collect();
+            let mut busy = vec![false; m.tri.len()];
+            let mut turned = false;
+            for (&[a, b], &[t, u]) in edges.ends.iter().zip(&sides) {
+                let (i, j) = (t as usize, u as usize);
+                if u == NONE || busy[i] || busy[j] || face[i].dot(face[j]) < 0.99999 || m.slot_of(i) != m.slot_of(j) {
+                    continue;
+                }
+                let across = |t: usize| *m.tri[t].iter().find(|&&v| v != a && v != b).unwrap_or(&a);
+                let (c, d) = (across(i), across(j));
+                let angle = |k: u32| {
+                    let [a, b, k] = [a, b, k].map(|v| m.p[v as usize]);
+                    (a - k).cross(b - k).len().atan2((a - k).dot(b - k))
+                };
+                if angle(c) + angle(d) > std::f32::consts::PI + 1e-3 {
+                    let k = m.tri[i].iter().position(|&v| v == a).unwrap();
+                    let (a, b) = if m.tri[i][(k + 1) % 3] == b { (a, b) } else { (b, a) };
+                    (m.tri[i], m.tri[j]) = ([a, d, c], [d, b, c]);
+                    (busy[i], busy[j], turned) = (true, true, true);
+                }
+            }
+            if !turned {
+                break;
+            }
+        }
+    }
+
     /// Refine until straight edges follow `f`. Returns `f` at every vertex.
     fn follow(&mut self, d: Detail, f: &(impl Fn(&Sites) -> Vec<V3> + Sync)) -> Vec<V3> {
         let long = |r: &Self, e: &[u32; 2], l: f32| (r.m.p[e[0] as usize] - r.m.p[e[1] as usize]).len2() > l * l;
+        self.relax();
         while self.m.tri.len() < LIMIT {
             if self.split(|r, ends| ends.iter().map(|e| long(r, e, d.coarse)).collect()).is_empty() {
                 break;
             }
+            self.relax();
         }
         let itself: Vec<[u32; 2]> = (0..self.m.p.len() as u32).map(|i| [i, i]).collect();
         let mut at = self.halfway(&itself, f);
@@ -239,18 +283,27 @@ impl Refiner<'_> {
 
 /// Solve `(sum of n n^T) x = sum of n h` for the point that lies at height
 /// `h` over every plane `n`; directions no plane constrains stay at zero.
+/// Double precision, because one or two planes leave the matrix all but
+/// singular.
 pub(crate) fn meet(planes: impl Iterator<Item = (V3, f32)>) -> V3 {
-    let mut m = [V3::ZERO; 3];
-    let mut b = V3::ZERO;
+    let mut m = [[0f64; 3]; 3];
+    let mut b = [0f64; 3];
     for (n, h) in planes {
-        (0..3).for_each(|k| m[k] += n * n[k]);
-        b += n * h;
+        let n = [n.x, n.y, n.z].map(f64::from);
+        for (row, x) in n.iter().enumerate() {
+            (0..3).for_each(|k| m[row][k] += x * n[k]);
+            b[row] += x * f64::from(h);
+        }
     }
-    let tiny = 1e-4 * (m[0].x + m[1].y + m[2].z).max(1e-12);
+    let tiny = 1e-4 * (m[0][0] + m[1][1] + m[2][2]).max(1e-12);
     (0..3).for_each(|k| m[k][k] += tiny);
+    let det = |a: [f64; 3], b: [f64; 3], c: [f64; 3]| {
+        a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+    };
+    // The matrix is symmetric: its rows are also its columns.
     let [x, y, z] = m;
-    let det = x.dot(y.cross(z));
-    v3(b.dot(y.cross(z)), x.dot(b.cross(z)), x.dot(y.cross(b))) / det
+    let all = det(x, y, z);
+    v3((det(b, y, z) / all) as f32, (det(x, b, z) / all) as f32, (det(x, y, b) / all) as f32)
 }
 
 impl Mesh {
@@ -259,11 +312,12 @@ impl Mesh {
     pub fn displace(&mut self, f: impl Fn(&Sites) -> Vec<f32> + Sync) {
         let size = self.bounds().size().len();
         let mut r = Refiner::new(self);
-        let detail = Detail { coarse: size / 90.0, fine: size / 900.0, error: size / 9000.0 };
+        let detail = Detail { coarse: size / 56.0, fine: size / 700.0, error: size / 4000.0 };
         let h = r.follow(detail, &|s: &Sites| f(s).into_iter().map(|h| v3(h, 0.0, 0.0)).collect());
         let weld = r.weld;
         // Faces that meet in an edge each move along their own normal; the
-        // edge goes where all of them are satisfied.
+        // edge goes where all of them are satisfied. On a blade that would be
+        // far away, so the way is limited like a mitre.
         let mut order: Vec<u32> = (0..weld.len() as u32).collect();
         order.sort_unstable_by_key(|&i| (weld[i as usize], i));
         let mut group: HashMap<(u32, [i32; 3]), u32> = HashMap::with_capacity(weld.len());
@@ -276,6 +330,8 @@ impl Mesh {
             .collect();
         for g in order.chunk_by(|a, b| weld[*a as usize] == weld[*b as usize]) {
             let shift = meet(g.iter().map(|&i| (self.n[i as usize], h[i as usize].x)));
+            let most = 2.0 * g.iter().map(|&i| h[i as usize].x.abs()).fold(0.0, f32::max);
+            let shift = shift * (most / shift.len().max(1e-9)).min(1.0);
             g.iter().for_each(|&i| self.p[i as usize] += shift);
         }
         // Faces that shared a normal before the move still share one.
@@ -299,7 +355,7 @@ impl Mesh {
     pub fn warp(&mut self, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync) {
         let size = self.bounds().size().len();
         let mut r = Refiner::new(self);
-        let detail = Detail { coarse: size / 48.0, fine: size / 400.0, error: size / 5000.0 };
+        let detail = Detail { coarse: size / 32.0, fine: size / 400.0, error: size / 4000.0 };
         r.follow(detail, &|s: &Sites| f(s).into_iter().map(|w| w[0]).collect());
         let itself: Vec<[u32; 2]> = (0..r.m.p.len() as u32).map(|i| [i, i]).collect();
         let bent = r.halfway(&itself, &f);
@@ -318,6 +374,7 @@ impl Mesh {
 mod tests {
     use super::*;
     use crate::shapes;
+    use std::f32::consts::TAU;
 
     /// Every edge, matched by position, is used once each way.
     fn closed(m: &Mesh) -> bool {
@@ -356,6 +413,36 @@ mod tests {
             let f = m.face_normal(t, 0.0).norm();
             assert!(m.tri[t].iter().all(|&i| f.dot(m.n[i as usize]) > 0.999));
         }
+    }
+
+    #[test]
+    fn relief_on_a_lathe_goes_no_deeper_than_asked() {
+        let outline = [[0.0, 0.0], [4.9, 0.0], [5.75, 0.22], [6.02, 0.5], [5.88, 0.78], [5.0, 1.59], [0.0, 1.6]];
+        let outline: Vec<(f32, f32)> = crate::profile::spline(&outline, 12).into_iter().map(|[r, y]| (r, y)).collect();
+        let mut m = shapes::lathe(&outline, 96);
+        m.displace(|s| vec![0.1; s.p.len()]);
+        let off = |p: &V3| {
+            let q = v3(p.x.hypot(p.z), p.y, 0.0);
+            let side = |s: &[(f32, f32)]| {
+                let (a, b) = (v3(s[0].0, s[0].1, 0.0), v3(s[1].0, s[1].1, 0.0));
+                let t = ((q - a).dot(b - a) / (b - a).len2()).clamp(0.0, 1.0);
+                (a + (b - a) * t - q).len()
+            };
+            outline.windows(2).map(side).fold(9.0, f32::min)
+        };
+        let worst = m.p.iter().max_by(|a, b| (off(a) - 0.1).abs().total_cmp(&(off(b) - 0.1).abs())).unwrap();
+        assert!((off(worst) - 0.1).abs() < 0.01, "{worst:?} is {} away", off(worst));
+    }
+
+    #[test]
+    fn a_long_outline_is_refined_into_round_triangles() {
+        let outline: Vec<(f32, f32)> = (0..80).map(|i| (TAU * i as f32 / 80.0).sin_cos()).map(|(s, c)| (c * 0.3, s * 1.5)).collect();
+        let mut m = shapes::extrude(&outline, 0.03, 0.0);
+        let area = |m: &Mesh| (0..m.tri.len()).map(|t| m.face_normal(t, 0.0).len()).sum::<f32>();
+        let before = area(&m);
+        m.displace(|s| vec![0.0; s.p.len()]);
+        assert!(closed(&m) && (area(&m) / before - 1.0).abs() < 1e-3);
+        assert!(m.tri.len() < 13_000, "{} triangles", m.tri.len());
     }
 
     #[test]

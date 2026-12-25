@@ -376,6 +376,33 @@ impl<'a> Builder<'a> {
             return err(at, format!("{} does not know '{w}'{takes}", def.name));
         }
 
+        // Copies with a parameter `kinds` come in that many kinds. Copies of a
+        // kind draw the same random numbers and so share all their shapes.
+        let own_seed = self.env.seed;
+        if let Some(p) = def.params.iter().find(|p| p.name == "kinds") {
+            let kinds = match (vals.get("kinds"), &p.default) {
+                (Some(v), _) => v.num(),
+                (None, Some(e)) => self.env.value(e, at)?.num(),
+                (None, None) => None,
+            };
+            let kind = own_seed % (kinds.unwrap_or(1.0).max(1.0) as u64);
+            self.env.seed = hash::combine64(hash::bytes64(b"kind"), kind);
+        }
+        let made = self.instance(def, vals, parts, main, timed_args, at);
+        self.env.seed = own_seed;
+        Ok((made?, place))
+    }
+
+    /// The body of a definition, for settled arguments and the current seed.
+    fn instance(
+        &mut self,
+        def: &Rc<Def>,
+        vals: HashMap<String, Val>,
+        parts: HashMap<String, MatRef>,
+        main: Option<MatRef>,
+        timed_args: bool,
+        at: Span,
+    ) -> Result<Rc<Group>> {
         let mut key = hash::combine64(hash::bytes64(def.name.as_bytes()), self.env.seed);
         let mut given: Vec<_> = vals.iter().map(|(n, v)| (n, v.key())).collect();
         given.extend(parts.iter().map(|(n, m)| (n, m.key())));
@@ -385,7 +412,7 @@ impl<'a> Builder<'a> {
         }
         key = hash::combine64(key, main.as_ref().map_or(0, |m| m.key()));
         if let Some(g) = self.cache.defs.get(&key) {
-            return Ok((g.clone(), place));
+            return Ok(g.clone());
         }
 
         let caller = std::mem::replace(&mut self.env.scopes, vec![HashMap::new()]);
@@ -419,9 +446,9 @@ impl<'a> Builder<'a> {
             group = fuse(group, key);
             let g = Rc::new(group);
             self.cache.defs.insert(key, g.clone());
-            return Ok((g, place));
+            return Ok(g);
         }
-        Ok((Rc::new(group), place))
+        Ok(Rc::new(group))
     }
 
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {

@@ -55,13 +55,17 @@ far left right muffled`. Written inside an object or `def` it comes from there.
 optional `tempo 80` and `"Dm9 G13 Cmaj9"`; its beats settle on the cuts.
 **Motion** any value may use `t` (seconds), `ease(1,3)` (0 to 1 between those
 times), `key(0,0, 2,30, 4,10)` (time,value pairs), `osc(hz)`, `wobble(hz)`;
-`2..5` is a random value, fixed per object.
+`2..5` is a random value, fixed per object; `.9..1.1,1,.9..1.1` three of them.
 
 **Own objects** stand on y=0, front towards +z:
 ```
 def vase h=24 r=7 : porcelain           // default material
   lathe 0,0 r*.5,0 r,h*.4 r*.35,h*.85 r*.5,h shell .4 smooth
 ```
+A parameter called `kinds` (`def berry kinds=6`) limits how many different
+copies there are; copies of a kind share their shapes, so use it for heavy
+things that come in numbers. A setting of the material wins over a variable of
+the same name: `ball r ripe ripe`.
 Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2`, `disc r`, `sheet w,d`,
 `lathe r,y ..`, `extrude x,z .. height h`, `tube x,y,z[,r] .. radius r flat 1`,
 `height w,d EXPR(p)`, `solid w,h,d EXPR(p)` (matter where negative; several

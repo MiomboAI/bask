@@ -222,24 +222,24 @@ impl Cur<'_> {
 
     /// One expression. With `loose`, spaces around operators are fine.
     fn expr(&mut self, loose: bool) -> Result<Expr> {
-        let first = self.level(1, loose)?;
-        // Tuples and ranges bind loosest.
-        if self.tight(loose) && self.eat("..") {
-            let b = self.level(1, loose)?;
-            return Ok(Expr::Range(first.into(), b.into()));
-        }
-        if self.tight(loose) && self.peek() == Some(&Tok::Op(",")) {
-            let mut v = vec![first];
-            while self.tight(loose) && self.peek() == Some(&Tok::Op(",")) {
-                if !loose && self.t.get(self.i + 1).is_none_or(|t| t.spaced) {
-                    break;
-                }
-                self.i += 1;
-                v.push(self.level(1, loose)?);
+        let mut v = vec![self.range(loose)?];
+        while self.tight(loose) && self.peek() == Some(&Tok::Op(",")) {
+            if !loose && self.t.get(self.i + 1).is_none_or(|t| t.spaced) {
+                break;
             }
-            return Ok(if v.len() == 1 { v.remove(0) } else { Expr::Tuple(v) });
+            self.i += 1;
+            v.push(self.range(loose)?);
         }
-        Ok(first)
+        Ok(if v.len() == 1 { v.remove(0) } else { Expr::Tuple(v) })
+    }
+
+    /// `a` or `a..b`.
+    fn range(&mut self, loose: bool) -> Result<Expr> {
+        let a = self.level(1, loose)?;
+        if self.tight(loose) && self.eat("..") {
+            return Ok(Expr::Range(a.into(), self.level(1, loose)?.into()));
+        }
+        Ok(a)
     }
 
     /// May the token at the cursor continue the current expression?
@@ -294,7 +294,7 @@ impl Cur<'_> {
                     self.i += 1;
                     let mut args = vec![];
                     while !self.eat(")") {
-                        args.push(self.level_or_range()?);
+                        args.push(self.range(true)?);
                         if !self.eat(",") && self.peek() != Some(&Tok::Op(")")) {
                             return err(self.span(), format!("expected , or ) in {n}(...)"));
                         }
@@ -316,15 +316,6 @@ impl Cur<'_> {
             }
             t => return err(span, format!("did not expect {} here", describe(t))),
         })
-    }
-
-    fn level_or_range(&mut self) -> Result<Expr> {
-        let a = self.level(1, true)?;
-        if self.eat("..") {
-            let b = self.level(1, true)?;
-            return Ok(Expr::Range(a.into(), b.into()));
-        }
-        Ok(a)
     }
 }
 
@@ -356,6 +347,8 @@ mod tests {
         assert_eq!(c.args.len(), 7);
         assert!(matches!(&c.args[2].e, Expr::Tuple(v) if v.len() == 2));
         assert!(matches!(&c.args[6].e, Expr::Range(..)));
+        let c = cmd("mug scale .9..1.1,1,.9..1.1");
+        assert!(matches!(&c.args[1].e, Expr::Tuple(v) if v.len() == 3 && matches!(v[2], Expr::Range(..))));
     }
 
     #[test]

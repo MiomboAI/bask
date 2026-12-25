@@ -181,6 +181,16 @@ impl Builder<'_> {
                 g.edits.mods.push((w.clone(), sets));
                 continue;
             }
+            // A setting of the material wins over a variable of the same name,
+            // so a definition can hand its parameters on: `melt melt`.
+            let numeric = |e: &Expr| !matches!(e, Expr::Name(n) if self.env.get(n).is_none() && crate::eval::named_color(n).is_none());
+            let followed = next.is_some_and(|a| numeric(&a.e));
+            let main = g.mat.as_ref().or(self.skin.main.as_ref());
+            if followed && main.is_some_and(|m| self.takes(&m.name, w)) {
+                let v = value(self, w)?;
+                g.edits.sets.push((w.clone(), v));
+                continue;
+            }
             if self.env.get(w).is_some() {
                 self.positional(head, want, points, e, at, &mut g)?;
                 continue;
@@ -190,8 +200,7 @@ impl Builder<'_> {
                 continue;
             }
             // A property of the material, or a setting only it knows about.
-            let numeric = |e: &Expr| !matches!(e, Expr::Name(n) if self.env.get(n).is_none() && crate::eval::named_color(n).is_none());
-            if is_property(w) || next.is_some_and(|a| numeric(&a.e)) {
+            if is_property(w) || followed {
                 let v = value(self, w)?;
                 g.edits.sets.push((w.clone(), v));
                 continue;
@@ -240,6 +249,21 @@ impl Builder<'_> {
             }
             None => err(at, format!("{head} does not take another value here")),
         }
+    }
+
+    /// Is `set` a parameter of material `name` or of one it inherits from?
+    fn takes(&self, name: &str, set: &str) -> bool {
+        let mut next = Some(name);
+        while let Some(def) = next.and_then(|n| self.lib.mats.get(n)) {
+            if def.params.iter().any(|p| p.name == set) {
+                return true;
+            }
+            next = match def.base.first() {
+                Some(Arg { e: Expr::Name(parent), .. }) if *parent != def.name => Some(parent),
+                _ => None,
+            };
+        }
+        false
     }
 
     /// The material an expression names, seen from the current definition.
