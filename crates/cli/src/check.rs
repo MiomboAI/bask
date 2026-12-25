@@ -3,22 +3,27 @@
 //! short, one line per fact, complaints marked with `!`.
 
 use crate::args::Args;
-use crate::film::report;
+use crate::source::{list, Source};
 use em_lang::{Cache, Film, Sight, Survey};
+use std::collections::HashSet;
 
 /// Objects listed per shot; the rest is counted.
 const LINES: usize = 10;
+/// Pairs of colliding objects likewise.
+const PAIRS: usize = 5;
 
 pub fn check(args: &Args) -> Result<(), String> {
-    let film = Film::compile(&args.source()?).map_err(|e| report(&args.file, e))?;
+    let source = Source::open(args)?;
+    let film = &source.film;
     let mut cache = Cache::default();
-    for s in 0..film.shots.len() {
-        let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;
-        let v = stage.survey().map_err(|e| report(&args.file, e))?;
+    let mut said = HashSet::new();
+    for s in source.shots(args) {
+        let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
+        let v = stage.survey().map_err(|e| source.report(e))?;
         let tris: usize = v.scene.items.iter().map(|i| i.shape.mesh.tri.len()).sum();
         let c = &v.scene.camera;
         say!(
-            "shot {} {}s: {}mm f{} focus {:.0} cm; {} pieces, {}k triangles, {} lights",
+            "shot {} {}s: {:.0}mm f{} focus {:.0} cm; {} pieces, {}k triangles, {} lights",
             s + 1,
             film.shots[s].dur,
             c.focal,
@@ -34,7 +39,8 @@ pub fn check(args: &Args) -> Result<(), String> {
         if v.sights.len() > LINES {
             say!("  and {} smaller", v.sights.len() - LINES);
         }
-        for c in complaints(&v) {
+        // What stays wrong from shot to shot is told once.
+        for c in complaints(&v).into_iter().filter(|c| said.insert(c.clone())) {
             say!("! {c}");
         }
         cache = std::mem::take(&mut stage.cache);
@@ -44,10 +50,17 @@ pub fn check(args: &Args) -> Result<(), String> {
 
 /// What is probably not meant.
 pub fn complaints(v: &Survey) -> Vec<String> {
-    let cuts = v.collisions.iter().map(|(a, b)| format!("{a} and {b} cut through each other"));
+    let cuts = v.collisions.iter().take(PAIRS).map(|(a, b)| format!("{a} and {b} cut through each other"));
+    let more = v.collisions.len().checked_sub(PAIRS + 1).map(|n| format!("and {} more pairs do", n + 1));
     let under = v.buried_in.iter().map(|o| format!("the camera is in or under {o}"));
     let blurred = !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > 3.0);
-    cuts.chain(under).chain(blurred.then(|| "nothing named is in focus".into())).collect()
+    let unseen = v.sights.iter().all(|o| o.hidden > 0.995);
+    let picture = match (unseen, blurred) {
+        (true, _) => Some("nothing you made is in the picture"),
+        (_, true) => Some("nothing you made is in focus"),
+        _ => None,
+    };
+    cuts.chain(more).chain(under).chain(picture.map(String::from)).collect()
 }
 
 /// `mug 9x10x11cm centre 62%h sharp, 74%h at the end`
@@ -74,7 +87,7 @@ fn line(o: &Sight, end: Option<&Sight>) -> String {
 }
 
 pub fn words() -> Result<(), String> {
-    let film = Film::compile("").map_err(|e| report("std", e))?;
+    let film = Film::compile("").map_err(|e| list("std", &e))?;
     for (kind, names) in ["objects", "materials", "treatments", "looks", "places"].iter().zip(film.vocabulary()) {
         say!("{kind}: {}", names.join(" "));
     }

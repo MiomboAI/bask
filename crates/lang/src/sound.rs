@@ -11,7 +11,7 @@ use em_scene::sound::{Chord, Cue, Music, Voice, MOODS, PLAYERS, STUFF, VOICES};
 pub const SOUND: &[&str] = &["sound", "music"];
 
 /// Words both statements understand.
-const COMMON: &[&str] = &["soft", "loud", "near", "far", "left", "right", "muffled", "outside"];
+const COMMON: &[&str] = &["every", "from", "until", "soft", "loud", "near", "far", "left", "right", "muffled", "outside"];
 
 fn lookup<T: Clone>(table: &[(&str, T)], w: &str) -> Option<T> {
     table.iter().find(|e| e.0 == w).map(|e| e.1.clone())
@@ -23,7 +23,7 @@ impl Builder<'_> {
         let mut args = Cursor::new(&c.args);
         let mut voice = (c.head == "music").then(|| Voice::Music(Music::default()));
         let mut cue = Cue::new(Voice::Room);
-        let mut times = vec![];
+        let (mut times, mut every) = (vec![], None);
         while let Some(a) = args.next() {
             let w = match &a.e {
                 Expr::Name(w) => w,
@@ -83,7 +83,14 @@ impl Builder<'_> {
                 }
                 _ => {}
             }
+            let timed = matches!(args.peek(), Some(Expr::Num(..)));
             match w.as_str() {
+                "every" => every = Some(args.numbers(self, w, a.span)?[0].max(0.02)),
+                "tempo" => every = Some(60.0 / args.numbers(self, w, a.span)?[0].max(1.0)),
+                "from" if timed => times.push(args.numbers(self, w, a.span)?[0]),
+                "to" | "until" if timed => cue.until = Some(args.numbers(self, w, a.span)?[0]),
+                // `rain from left`
+                "from" => {}
                 "soft" => cue.gain -= 7.0,
                 "loud" => cue.gain += 6.0,
                 "near" => cue.far = 0.0,
@@ -116,6 +123,17 @@ impl Builder<'_> {
         if times.is_empty() {
             times.push(0.0);
         }
+        if let Some(step) = every {
+            if cue.voice.beats() {
+                cue.every = Some(step);
+            } else if cue.voice.lasts() {
+                return err(at, "every is for clock, steps and what happens once, like drip");
+            } else {
+                let end = cue.until.take().unwrap_or(self.env.clock.dur);
+                let first = times[0];
+                times.extend((1..500).map(|k| first + k as f32 * step).take_while(|t| *t < end));
+            }
+        }
         Ok(times.iter().enumerate().map(|(k, t)| Cue { from: *t, id: id ^ k as u64, ..cue.clone() }).collect())
     }
 }
@@ -138,6 +156,16 @@ mod tests {
         assert_eq!((c[0].force, c[0].gain, c[0].from), (0.5, -6.0, 0.0));
         assert_eq!((&c[1].voice, c[1].from, c[2].from), (&Voice::Clink(Stuff::Glass), 1.5, 2.0));
         assert_eq!((c[3].from, c[3].until), (1.0, Some(3.0)));
+    }
+
+    #[test]
+    fn what_repeats_says_how_often() {
+        let c = cues("shot 2s\n  sound drip every .5s from .3s\n  sound clock tempo 120 quiet");
+        let drips: Vec<f32> = c.iter().filter(|c| c.voice == Voice::Drip).map(|c| c.from).collect();
+        assert!(drips.iter().zip([0.3, 0.8, 1.3, 1.8]).all(|(a, b)| (a - b).abs() < 1e-4) && drips.len() == 4, "{drips:?}");
+        let clock = c.iter().find(|c| c.voice == Voice::Clock).unwrap();
+        assert_eq!((clock.every, clock.gain), (Some(0.5), -7.0));
+        assert!(Film::compile("sound rain every 1s").unwrap().stage(0, Cache::default()).is_err());
     }
 
     #[test]

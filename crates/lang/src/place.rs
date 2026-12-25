@@ -22,6 +22,8 @@ pub struct Place {
     pub at: Option<Vec<f32>>,
     pub turn: f32,
     pub tilt: V3,
+    /// Modelled hanging from its origin rather than standing on it.
+    pub hangs: bool,
     pub scale: V3,
     /// Uniform scaling to an overall height, width or largest extent.
     pub tall: Option<f32>,
@@ -43,6 +45,7 @@ impl Default for Place {
             at: None,
             turn: 0.0,
             tilt: V3::ZERO,
+            hangs: false,
             scale: V3::ONE,
             tall: None,
             wide: None,
@@ -115,18 +118,19 @@ impl Builder<'_> {
                 let Some(o) = other.or_else(|| names.get("\u{1}last")) else {
                     return err(at, format!("{word} of what?"));
                 };
-                return Ok(self.next_to(obj, word, &o.bounds, place, support.or(ground), v3(dx, dy.unwrap_or(0.0), dz)));
+                return Ok(self.next_to(obj, word, &o.bounds(), place, support.or(ground), v3(dx, dy.unwrap_or(0.0), dz)));
             }
         };
         let Some(base) = base.filter(|_| obj.group.vistas.is_empty()) else {
             // Bare ground, or inside a definition: plain coordinates.
             return Ok(match dy {
                 Some(y) => v3(dx, y, dz),
-                None if place.tilt != V3::ZERO => v3(dx, -b.lo.y, dz),
+                // A tilted thing lies on the ground, unless it hangs.
+                None if place.tilt != V3::ZERO && !place.hangs => v3(dx, -b.lo.y, dz),
                 None => v3(dx, 0.0, dz),
             });
         };
-        let c = base.bounds.center();
+        let c = base.middle();
         if let Some(y) = dy {
             return Ok(v3(c.x + dx, base.top_at(c.x + dx, c.z + dz).unwrap_or(base.bounds.hi.y) + y, c.z + dz));
         }
@@ -164,18 +168,21 @@ impl Builder<'_> {
 
     /// Nearest place to the support's centre that is not taken; the centre
     /// itself when nothing is free, as for rings lying inside each other.
-    /// Decided once per shot so that moving objects do not hop between spots.
+    /// It is the object's own origin that goes there: the axis of a cup, not
+    /// the middle between its handle and the other side. Decided once per shot
+    /// so that moving objects do not hop between spots.
     fn open_spot(&mut self, b: &Aabb, base: &Solid) -> (f32, f32) {
         if let Some(&s) = self.cache.spots.get(&self.env.seed) {
             return s;
         }
-        let c = base.bounds.center();
+        let (c, middle) = (base.bounds.center(), base.middle());
         let (half, m) = (b.size() * 0.5, b.center());
         let pad = 0.12 * half.x.max(half.z);
         // A little may stand over the edge.
         let room = (base.bounds.size() * 0.5 - half * 0.8).max(V3::ZERO);
         let taken = base.taken.borrow();
         let free = |x: f32, z: f32| {
+            let (x, z) = (x + m.x, z + m.z);
             (x - c.x).abs() <= room.x
                 && (z - c.z).abs() <= room.z
                 && taken.iter().all(|t| {
@@ -189,33 +196,32 @@ impl Builder<'_> {
             .map(|k| {
                 // Sunflower spiral, flattened a little: pictures are wider than deep.
                 let (r, a) = (step * (k as f32).sqrt(), k as f32 * 2.399_963);
-                (c.x + r * a.cos() * 1.3, c.z + r * a.sin() * 0.8)
+                (middle.x + r * a.cos() * 1.3, middle.z + r * a.sin() * 0.8)
             })
-            .take_while(|&(x, z)| (x - c.x).hypot(z - c.z) <= 1.3 * room.x.hypot(room.z) + step)
+            .take_while(|&(x, z)| (x - middle.x).hypot(z - middle.z) <= 1.3 * room.x.hypot(room.z) + step)
             .find(|&(x, z)| free(x, z))
-            .unwrap_or((c.x, c.z));
+            .unwrap_or((middle.x, middle.z));
         drop(taken);
-        let spot = (x - m.x, z - m.z);
+        let spot = (x, z);
         self.cache.spots.insert(self.env.seed, spot);
         spot
     }
 }
 
-/// Height at which `obj`, moved to `(x, z)`, just touches `base`.
+/// Height at which `obj`, moved to `(x, z)`, just touches `base`: a corner of
+/// one meets the other, or two faces meet somewhere between their corners.
 pub fn rest(obj: &Solid, base: &Solid, x: f32, z: f32) -> f32 {
+    const N: usize = 5;
     let b = obj.bounds;
-    let n = if obj.group.pieces.len() > 64 { 5 } else { 9 };
-    let mut lift = f32::NEG_INFINITY;
-    for j in 0..n {
-        for i in 0..n {
-            let f = |k: usize| (k as f32 + 0.5) / n as f32;
-            let px = b.lo.x + (b.hi.x - b.lo.x) * f(i);
-            let pz = b.lo.z + (b.hi.z - b.lo.z) * f(j);
-            if let (Some(under), Some(top)) = (obj.bottom_at(px, pz), base.top_at(px + x, pz + z)) {
-                lift = lift.max(top - under);
-            }
-        }
-    }
+    let feet = obj.feet().iter().filter_map(|f| Some(base.top_at(f.x + x, f.z + z)? - f.y));
+    let over = |p: &&V3| (b.lo.x..b.hi.x).contains(&(p.x - x)) && (b.lo.z..b.hi.z).contains(&(p.z - z));
+    let peaks = base.peaks().iter().filter(over).filter_map(|p| Some(p.y - obj.bottom_at(p.x - x, p.z - z)?));
+    let faces = (0..N * N).filter_map(|k| {
+        let f = |k: usize| (k as f32 + 0.5) / N as f32;
+        let (px, pz) = (b.lo.x + b.size().x * f(k % N), b.lo.z + b.size().z * f(k / N));
+        Some(base.top_at(px + x, pz + z)? - obj.bottom_at(px, pz)?)
+    });
+    let lift = feet.chain(peaks).chain(faces).fold(f32::NEG_INFINITY, f32::max);
     if lift.is_finite() {
         lift
     } else {

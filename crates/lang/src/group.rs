@@ -9,6 +9,7 @@ use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{Hit, Placed, Ray, Shape, World};
 use em_scene::{Cue, Item, Light, LightShape, Scene, Volume};
 use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -152,12 +153,41 @@ impl Group {
     }
 }
 
+/// The points that lie farthest out in some direction or other.
+fn farthest(points: impl Iterator<Item = V3>) -> Vec<V3> {
+    const N: usize = 128;
+    // Directions spread evenly over the sphere.
+    let way = |k: usize| {
+        let (y, a) = (1.0 - 2.0 * (k as f32 + 0.5) / N as f32, k as f32 * 2.399_963);
+        let r = (1.0 - y * y).sqrt();
+        v3(r * a.cos(), y, r * a.sin())
+    };
+    let ways: Vec<V3> = (0..N).map(way).collect();
+    let mut best = vec![(f32::NEG_INFINITY, V3::ZERO); N];
+    for p in points {
+        for (d, b) in ways.iter().zip(&mut best) {
+            let far = d.dot(p);
+            if far > b.0 {
+                *b = (far, p);
+            }
+        }
+    }
+    best.into_iter().filter(|b| b.0.is_finite()).map(|b| b.1).collect()
+}
+
 /// A finished object that others can stand on, with a ray index built on
 /// first use and a record of the spots already taken.
 pub struct Solid {
     pub group: Group,
     pub bounds: Aabb,
+    /// The point it is modelled around.
+    pub origin: V3,
     world: OnceCell<World>,
+    /// Lowest and highest points all over its footprint, and those that stand
+    /// out farthest in any direction.
+    feet: OnceCell<Vec<V3>>,
+    peaks: OnceCell<Vec<V3>>,
+    outline: OnceCell<Vec<V3>>,
     pub taken: RefCell<Vec<Aabb>>,
     /// Marks left by what has been set into the surface.
     pub dents: RefCell<Vec<Dent>>,
@@ -165,13 +195,76 @@ pub struct Solid {
 
 impl Solid {
     pub fn new(group: Group) -> Rc<Solid> {
-        let (world, taken, dents) = (OnceCell::new(), RefCell::default(), RefCell::default());
+        Solid::around(V3::ZERO, group)
+    }
+
+    pub fn around(origin: V3, group: Group) -> Rc<Solid> {
+        Solid::reaching(Aabb::EMPTY, origin, group)
+    }
+
+    /// One that will also fill `reach`, such as liquid still to come.
+    pub fn reaching(reach: Aabb, origin: V3, group: Group) -> Rc<Solid> {
         // Land goes on forever; its middle is its origin.
         let bounds = match group.land() {
             Some((_, o)) if group.pieces.is_empty() => Aabb::new(o, o),
-            _ => group.bounds(),
+            _ => group.bounds().union(&reach),
         };
-        Rc::new(Solid { bounds, group, world, taken, dents })
+        let (world, feet, peaks, outline) = Default::default();
+        Rc::new(Solid { bounds, group, origin, world, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default() })
+    }
+
+    pub fn moved(&self, m: &Xf) -> Rc<Solid> {
+        let mut g = self.group.clone();
+        g.transform(m);
+        Solid::around(m.point(self.origin), g)
+    }
+
+    /// Where things go that stand on it: its axis, handle or no handle. An
+    /// outline drawn from its corner has none, and its centre serves.
+    pub fn middle(&self) -> V3 {
+        let (c, reach) = (self.bounds.center(), self.bounds.size() * 0.25);
+        let off = (self.origin - c).map(f32::abs);
+        if off.x < reach.x && off.z < reach.z { self.origin } else { c }
+    }
+
+    /// The lowest points of the surface, one from each part of the footprint:
+    /// whatever it stands on touches one of them.
+    pub fn feet(&self) -> &[V3] {
+        self.feet.get_or_init(|| self.extremes(-1.0, 12))
+    }
+
+    /// The highest points likewise.
+    pub fn peaks(&self) -> &[V3] {
+        self.peaks.get_or_init(|| self.extremes(1.0, 24))
+    }
+
+    /// Points enough to tell how large it appears from any side.
+    pub fn outline(&self) -> &[V3] {
+        self.outline.get_or_init(|| {
+            let mut shapes: HashMap<*const Shape, Vec<V3>> = HashMap::new();
+            let all = self.group.solids().flat_map(|(p, xf)| {
+                let own = shapes.entry(Arc::as_ptr(&p.shape)).or_insert_with(|| farthest(p.shape.mesh.p.iter().copied()));
+                own.iter().map(|q| xf.point(*q)).collect::<Vec<_>>()
+            });
+            farthest(all)
+        })
+    }
+
+    /// The vertex farthest up (or down, for `way` -1) in each of `n` by `n`
+    /// cells over the footprint.
+    fn extremes(&self, way: f32, n: usize) -> Vec<V3> {
+        let (lo, size) = (self.bounds.lo, self.bounds.size());
+        let cell = |v: f32, w: f32| ((v / w.max(1e-6) * n as f32) as usize).min(n - 1);
+        let mut best: Vec<Option<V3>> = vec![None; n * n];
+        for (p, xf) in self.group.solids() {
+            for q in p.shape.mesh.p.iter().map(|q| xf.point(*q)) {
+                let c = &mut best[cell(q.z - lo.z, size.z) * n + cell(q.x - lo.x, size.x)];
+                if c.is_none_or(|b| q.y * way > b.y * way) {
+                    *c = Some(q);
+                }
+            }
+        }
+        best.into_iter().flatten().collect()
     }
 
     fn hit(&self, o: V3, d: V3) -> Option<Hit> {

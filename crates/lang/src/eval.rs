@@ -42,9 +42,34 @@ impl Sides {
     }
 }
 
+/// Whose lines are being read. Values set in the film are seen by the
+/// author's own definitions, never by the library's.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Voice {
+    #[default]
+    Film,
+    Author,
+    Library,
+}
+
+/// Values of the film that something was made from: name and content.
+pub type Reads = Vec<(String, u64)>;
+
+/// A result that holds as long as the values of the film it was made from.
+pub struct Held<T> {
+    pub made: T,
+    pub reads: Reads,
+}
+
 /// Expression evaluator with lexical scopes.
 #[derive(Default)]
 pub struct Env {
+    /// Values set in the film, outside any definition.
+    film: HashMap<String, Var>,
+    /// Those of them that a definition has read.
+    reads: Reads,
+    pub voice: Voice,
+    /// Scopes of the definition or block being read.
     pub scopes: Vec<HashMap<String, Var>>,
     pub clock: Clock,
     /// Present while compiling a field; expressions then build graph nodes.
@@ -91,10 +116,39 @@ impl Env {
         self.scopes.pop();
     }
     pub fn set(&mut self, name: &str, val: Val, timed: bool) {
-        self.scopes.last_mut().expect("a scope").insert(name.into(), Var { val, timed });
+        self.scopes.last_mut().unwrap_or(&mut self.film).insert(name.into(), Var { val, timed });
     }
+    /// A value set by those whose lines are being read.
+    pub fn own(&self, name: &str) -> Option<&Var> {
+        let film = || self.film.get(name).filter(|_| self.voice == Voice::Film);
+        self.scopes.iter().rev().find_map(|s| s.get(name)).or_else(film)
+    }
+    /// A value that can be seen from here.
     pub fn get(&self, name: &str) -> Option<&Var> {
-        self.scopes.iter().rev().find_map(|s| s.get(name))
+        self.own(name).or_else(|| self.film.get(name).filter(|_| self.voice == Voice::Author))
+    }
+
+    /// Begin to note which values of the film are read; returns the notes so
+    /// far, for `noted`.
+    pub fn note(&mut self) -> Reads {
+        std::mem::take(&mut self.reads)
+    }
+    /// What was read since `note`.
+    pub fn noted(&mut self, before: Reads) -> Reads {
+        let reads = std::mem::replace(&mut self.reads, before);
+        reads.iter().for_each(|(n, k)| self.read(n, *k));
+        reads
+    }
+    fn read(&mut self, name: &str, key: u64) {
+        if !self.reads.iter().any(|r| r.0 == name) {
+            self.reads.push((name.into(), key));
+        }
+    }
+    /// An earlier result, if the film's values are still those it was made from.
+    pub fn recall<T: Clone>(&mut self, h: Option<&Held<T>>) -> Option<T> {
+        let h = h.filter(|h| h.reads.iter().all(|(n, k)| self.film.get(n).is_some_and(|v| v.val.key() == *k)))?;
+        h.reads.iter().for_each(|(n, k)| self.read(n, *k));
+        Some(h.made.clone())
     }
 
     /// Evaluate and report whether the result depends on the clock.
@@ -186,7 +240,8 @@ impl Env {
         if ["p", "n", "uv"].contains(&w) {
             return err(at, format!("'{w}' only has a value in materials, fields and after where"));
         }
-        let names = self.scopes.iter().flat_map(|s| s.keys().map(|k| k.as_str()));
+        let film = Some(&self.film).filter(|_| self.voice != Voice::Library);
+        let names = self.scopes.iter().chain(film).flat_map(|s| s.keys().map(|k| k.as_str()));
         let known = names.chain(FUNCTIONS.iter().copied()).chain(["t", "p", "n", "uv", "pi", "tau"]);
         err(at, match nearest(w, known) {
             Some(n) => format!("unknown name '{w}' (did you mean {n}?)"),
@@ -195,8 +250,7 @@ impl Env {
     }
 
     fn lookup(&mut self, n: &str) -> Option<Val> {
-        if let Some(v) = self.get(n) {
-            let v = v.clone();
+        if let Some(v) = self.own(n).cloned() {
             self.timed |= v.timed;
             return Some(v.val);
         }
@@ -226,6 +280,11 @@ impl Env {
                 _ => {}
             }
         }
+        if let Some(v) = self.get(n).cloned() {
+            self.timed |= v.timed;
+            self.read(n, v.val.key());
+            return Some(v.val);
+        }
         match n {
             "t" => {
                 self.timed = true;
@@ -234,6 +293,10 @@ impl Env {
             "dur" => Some(Val::Num(S::K(self.clock.dur), Unit::Time)),
             "pi" => Some(Val::k(std::f32::consts::PI)),
             "tau" => Some(Val::k(std::f32::consts::TAU)),
+            // `n*mm`
+            "mm" => Some(Val::Num(S::K(0.1), Unit::Length)),
+            "cm" => Some(Val::Num(S::K(1.0), Unit::Length)),
+            "m" => Some(Val::Num(S::K(100.0), Unit::Length)),
             _ => named_color(n).map(Val::color),
         }
     }

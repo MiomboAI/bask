@@ -3,14 +3,20 @@
 //! mistakes of layout and framing show here, without rendering a picture.
 
 use crate::build::{Named, Names, GROUP};
-use crate::group::Solid;
+use crate::group::{Group, Solid};
 use em_base::hash::Rng;
 use em_base::{v3, Aabb, V3};
 use em_geo::{Placed, Ray, World};
 use em_scene::{Camera, Scene};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Rays across the picture; enough to tell a tenth from a fifth.
 const COLUMNS: usize = 128;
+/// Up to this many objects of one name are reported one by one.
+const APART: usize = 3;
+/// Pairs of objects looked at closely.
+const MOST_TESTS: usize = 400;
 
 /// One object as it appears.
 #[derive(Clone, Debug)]
@@ -73,17 +79,17 @@ pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
             }
         })
         .collect();
-    let mut out: Vec<Sight> = distinct(names)
+    let mut out: Vec<Sight> = listed(names)
         .into_iter()
-        .filter_map(|(name, n)| {
+        .filter_map(|(name, solid)| {
             let (mut seen, mut all) = (0, 0);
             let (mut left, mut right, mut top, mut bottom) = (w, 0, h, 0);
             let mut blur = f32::INFINITY;
             for (k, d) in rays.iter().enumerate() {
-                if !crosses(&n.solid.bounds, eye, *d) {
+                if !crosses(&solid.bounds, eye, *d) {
                     continue;
                 }
-                let Some(t) = n.solid.cast(eye, *d) else { continue };
+                let Some(t) = solid.cast(eye, *d) else { continue };
                 all += 1;
                 (left, right) = (left.min(k % w), right.max(k % w + 1));
                 (top, bottom) = (top.min(k / w), bottom.max(k / w + 1));
@@ -98,7 +104,7 @@ pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
             }
             Some(Sight {
                 name,
-                size: n.solid.bounds.size(),
+                size: solid.bounds.size(),
                 area: all as f32 / (w * h) as f32,
                 hidden: 1.0 - seen as f32 / all as f32,
                 left: left as f32 / w as f32,
@@ -113,24 +119,27 @@ pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
     out
 }
 
-/// Pairs of objects that occupy the same space, with the depth of the overlap.
+/// Pairs of objects that occupy the same space.
 pub fn collisions(names: &Names) -> Vec<(String, String)> {
-    let all: Vec<_> = distinct(names).into_iter().filter(|(_, n)| !n.blends).collect();
+    let mut all: Vec<_> = numbered(names).into_iter().filter(|(_, n)| !n.blends).map(|(label, n)| (label, &n.solid)).collect();
+    all.sort_by(|a, b| a.1.bounds.lo.x.total_cmp(&b.1.bounds.lo.x));
     let mut out = vec![];
+    let mut tests = 0;
     for (i, (a, x)) in all.iter().enumerate() {
-        for (b, y) in &all[i + 1..] {
-            let (p, q) = (x.solid.bounds, y.solid.bounds);
-            let both = Aabb::new(p.lo.max(q.lo), p.hi.min(q.hi));
+        for (b, y) in all[i + 1..].iter().take_while(|(_, y)| y.bounds.lo.x < x.bounds.hi.x) {
+            let both = Aabb::new(x.bounds.lo.max(y.bounds.lo), x.bounds.hi.min(y.bounds.hi));
             let size = both.size();
             // Objects that merely touch are resting on each other.
-            if size.x.min(size.y).min(size.z) < 0.25 {
+            let touch = 0.02 * x.bounds.size().max_comp().min(y.bounds.size().max_comp());
+            if size.x.min(size.y).min(size.z) < touch.min(0.25) || tests == MOST_TESTS {
                 continue;
             }
+            tests += 1;
             let mut rng = Rng::new(7);
-            let hits = (0..240)
+            let hits = (0..400)
                 .filter(|_| {
                     let p = both.lo + v3(rng.f() * size.x, rng.f() * size.y, rng.f() * size.z);
-                    within(&x.solid, p) && within(&y.solid, p)
+                    within(x, p) && within(y, p)
                 })
                 .count();
             if hits > 4 {
@@ -154,34 +163,57 @@ pub fn buries(names: &Names, eye: V3) -> Vec<String> {
     v
 }
 
-/// Is `p` inside the closed surface of `s`? Counts crossings along a ray.
+/// Is `p` inside the closed surface of `s`? What is open below, such as land,
+/// has no inside.
 fn within(s: &Solid, p: V3) -> bool {
     let d = v3(0.271, 0.913, 0.305).norm();
-    let (mut o, mut n) = (p, 0);
-    while let Some(t) = s.cast(o, d) {
-        n += 1;
-        if n > 64 {
-            break;
+    // Surfaces left minus surfaces entered on the way out.
+    let left = |d: V3| {
+        let (mut o, mut n) = (p, 0);
+        for _ in 0..64 {
+            let Some((q, up)) = s.touch(o, d) else { break };
+            n += if up.dot(d) > 0.0 { 1 } else { -1 };
+            o = q + d * 1e-3;
         }
-        o += d * (t + 1e-3);
-    }
-    n % 2 == 1
+        n
+    };
+    left(d) > 0 && left(-d) > 0
 }
 
-/// Each object once, in a fixed order; scenery and groups that were given no
-/// name left out.
-fn distinct(names: &Names) -> Vec<(String, &Named)> {
-    let shown = |n: &Named| !n.solid.group.set && !n.solid.bounds.is_empty() && *n.name != *GROUP;
-    let mut v: Vec<(&String, &Named)> = names.iter().filter(|(_, n)| shown(n)).collect();
-    v.sort_by(|a, b| (&a.1.name, a.0).cmp(&(&b.1.name, b.0)));
-    let mut out: Vec<(String, &Named)> = vec![];
-    for (_, n) in v {
-        // One object is entered under its kind, its name and as the latest.
-        if !out.iter().any(|(_, o)| o.name == n.name && o.solid.bounds == n.solid.bounds) {
-            out.push((n.name.to_string(), n));
+/// Every object that is there to be looked at, under a name of its own:
+/// `box`, `box 2`. Scenery is left out, and so are groups without a name.
+fn numbered(names: &Names) -> Vec<(String, &Named)> {
+    let shown = |n: &&Named| !n.solid.group.set && !n.solid.bounds.is_empty() && *n.name != *GROUP;
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    names
+        .values()
+        .filter(shown)
+        .map(|n| {
+            let k = count.entry(&n.name).or_default();
+            *k += 1;
+            (if *k == 1 { n.name.to_string() } else { format!("{} {k}", n.name) }, n)
+        })
+        .collect()
+}
+
+/// The same, with the many copies of one thing taken together: `box x19`.
+fn listed(names: &Names) -> Vec<(String, Rc<Solid>)> {
+    let mut kinds: Vec<Vec<(String, &Named)>> = vec![];
+    for (label, n) in numbered(names) {
+        match kinds.iter_mut().find(|k| k[0].1.name == n.name) {
+            Some(k) => k.push((label, n)),
+            None => kinds.push(vec![(label, n)]),
         }
     }
-    out
+    let together = |kind: Vec<(String, &Named)>| {
+        if kind.len() <= APART {
+            return kind.into_iter().map(|(label, n)| (label, n.solid.clone())).collect();
+        }
+        let mut g = Group::default();
+        kind.iter().for_each(|(_, n)| g.append(&n.solid.group, 0));
+        vec![(format!("{} x{}", kind[0].0, kind.len()), Solid::new(g))]
+    };
+    kinds.into_iter().flat_map(together).collect()
 }
 
 fn direction(cam: &Camera, x: f32, y: f32, w: usize, h: usize) -> V3 {
@@ -225,6 +257,23 @@ mod tests {
         let get = |n: &str| s.sights.iter().find(|s| s.name == n).unwrap().hidden;
         assert!(get("b") > 0.9 && get("a") < 0.6);
         assert_eq!(s.collisions, [("a".to_string(), "c".to_string())]);
+    }
+
+    #[test]
+    fn every_copy_is_looked_at() {
+        // Two thin gears of one name whose teeth cut through each other, and
+        // a third beside them that merely touches.
+        let s = survey("def wheel\n  gear 12 2 .1\nwheel at 0,0\nwheel at 3.2,0\nwheel at 0,5\ncamera top on wheel far");
+        assert_eq!(s.collisions, [("wheel".to_string(), "wheel 2".to_string())]);
+        let s = survey("for i 6\n  box 4 at i*9,0\ncamera from 20,40,60 on 20,0,0");
+        assert_eq!((s.sights.len(), s.sights[0].name.as_str()), (1, "box x6"));
+        assert!(s.collisions.is_empty() && s.sights[0].size.x > 45.0);
+    }
+
+    #[test]
+    fn land_is_no_body_to_cut_through() {
+        let s = survey("height 400,400 smooth(20,90,len(p))*40\nbox 10,30,10 at 40,-4,0\ncamera from 0,90,300 on 0,20,0");
+        assert!(s.collisions.is_empty(), "{:?}", s.collisions);
     }
 
     #[test]

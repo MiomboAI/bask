@@ -2,8 +2,8 @@
 
 use crate::args::Args;
 use crate::encode::Format;
-use crate::film::report;
-use em_lang::{Cache, Film};
+use crate::source::Source;
+use em_lang::Cache;
 use em_sound::{mix, Stereo, Track, RATE};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -33,18 +33,20 @@ pub fn join(path: &str, format: &Format, track: Track) -> Result<(), String> {
 }
 
 pub fn hear(args: &Args) -> Result<(), String> {
-    let film = Film::compile(&args.source()?).map_err(|e| report(&args.file, e))?;
+    let source = Source::open(args)?;
+    let film = &source.film;
     let mut track = Track { fade: film.fades(), ..Track::default() };
     let mut cache = Cache::default();
     for s in 0..film.shots.len() {
-        let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;
+        let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
         track.shot(film.frames(s) as f32 / film.fps, std::mem::take(&mut stage.sounds));
         cache = std::mem::take(&mut stage.cache);
     }
     let track = track.finish();
     for c in &track.cues {
         let until = c.until.map_or(String::new(), |u| format!(" to {u:.1}"));
-        say!("{:.1}{until} s: {}", c.from, format!("{:?}", c.voice).to_lowercase());
+        let beat = c.every.map_or(String::new(), |e| format!(" every {e:.2} s"));
+        say!("{:.2}{until} s: {}{beat}", c.from, format!("{:?}", c.voice).to_lowercase());
     }
     let sound = mix(&track);
     say!("{:.1} s, {:.1} LUFS", track.seconds, em_sound::master::loudness(&sound));

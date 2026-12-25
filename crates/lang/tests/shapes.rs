@@ -32,6 +32,36 @@ fn a_cut_shows_the_inner_material() {
     }
 }
 
+/// Is every edge shared by two triangles that run along it in opposite ways?
+fn closed(m: &Mesh) -> bool {
+    let key = |i: u32| m.p[i as usize].map(|v| (v * 1e3).round()).map(|v| if v == 0.0 { 0.0 } else { v });
+    let key = |i: u32| [key(i).x.to_bits(), key(i).y.to_bits(), key(i).z.to_bits()];
+    let mut edges = std::collections::HashMap::new();
+    for t in &m.tri {
+        for (a, b) in [(0, 1), (1, 2), (2, 0)].map(|(a, b)| (key(t[a]), key(t[b]))).into_iter().filter(|(a, b)| a != b) {
+            *edges.entry(if a < b { (a, b) } else { (b, a) }).or_insert(0) += if a < b { 1 } else { -1 };
+        }
+    }
+    edges.values().all(|n| *n == 0)
+}
+
+#[test]
+fn turned_things_may_be_open_in_the_middle() {
+    use std::f32::consts::PI;
+    for (src, want) in [
+        ("cyl 3 5 hole 1 round 0", PI * 8.0 * 5.0),
+        // The section of a ring closes itself.
+        ("lathe 3,0 4,0 4,2 3,2", PI * 7.0 * 2.0),
+        // A tube: a wall without a floor.
+        ("lathe 3,0 3,10 shell .2", 2.0 * PI * 2.9 * 0.2 * 10.0),
+        ("lathe 0,0 3,0 3,10 shell .2", PI * 9.0 * 0.2 + 2.0 * PI * 2.9 * 0.2 * 9.8),
+    ] {
+        let m = &items(src)[0].shape.mesh;
+        assert!((volume(m) / want - 1.0).abs() < 0.03, "{src}: {} instead of {want}", volume(m));
+        assert!(closed(m), "{src} has a gap");
+    }
+}
+
 #[test]
 fn warping_a_primitive_moves_its_points() {
     let i = items("box 10,1,2 warp (p.x,p.y+.02*p.x*p.x,p.z)");

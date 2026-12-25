@@ -137,6 +137,14 @@ fn digits(c: &[char], i: &mut usize) -> f32 {
         dot |= point;
         *i += 1;
     }
+    // `1.5e9`
+    let sign = matches!(c.get(*i + 1), Some('+' | '-')) as usize;
+    if matches!(c.get(*i), Some('e' | 'E')) && c.get(*i + 1 + sign).is_some_and(|d| d.is_ascii_digit()) {
+        *i += 1 + sign;
+        while c.get(*i).is_some_and(|d| d.is_ascii_digit()) {
+            *i += 1;
+        }
+    }
     c[s..*i].iter().collect::<String>().parse().unwrap_or(0.0)
 }
 
@@ -186,5 +194,6 @@ mod tests {
         assert_eq!(toks("1..2.5"), [Tok::Num(1.0, Unit::None), Tok::Op(".."), Tok::Num(2.5, Unit::None)]);
         assert_eq!(toks("p.x*.5")[3..], [Tok::Op("*"), Tok::Num(0.5, Unit::None)]);
         assert_eq!(toks("50% // note"), [Tok::Num(0.5, Unit::Percent)]);
+        assert_eq!(toks("1.5e3 2e-1s"), [Tok::Num(1500.0, Unit::None), Tok::Num(0.2, Unit::Time)]);
     }
 }

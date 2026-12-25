@@ -179,7 +179,7 @@ impl Builder<'_> {
     /// other from a height above the middle of what they are dropped on.
     pub(crate) fn dropped(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
         const WORDS: &[&str] = &["from", "over", "radius", "after", "push", "spin", "bounce"];
-        let many = self.many(c, WORDS);
+        let many = self.many(c, WORDS, names);
         let want: Vec<_> = ["count"].iter().chain(WORDS).map(|n| (n.to_string(), Want::Value)).collect();
         let Got { vals, place, .. } = self.arguments(&c.head, &want, false, &many.own, names)?;
         let num = |n: &str| vals.get(n).and_then(|v| v.num());

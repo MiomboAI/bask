@@ -109,7 +109,7 @@ fn statement(t: &[Token], body: Vec<Stmt>) -> Result<Stmt> {
             }
             let base = if c.eat(":") { c.args()? } else { vec![] };
             c.end()?;
-            let d = Rc::new(Def { name, params, base, body, scenery: head == "set" });
+            let d = Rc::new(Def { name, params, base, body, scenery: head == "set", span });
             match head.as_str() {
                 "mat" => StmtKind::Mat(d),
                 "mod" => StmtKind::Mod(d),

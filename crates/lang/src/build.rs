@@ -10,10 +10,11 @@ use crate::args::{Got, Want};
 use crate::ast::*;
 use crate::cover;
 use crate::error::{err, nearest, Error, Result};
-use crate::eval::{Env, Sides, Var};
+use crate::eval::{Env, Held, Sides, Var, Voice};
 use crate::group::{Group, Piece, Solid};
 use crate::lamps;
 use crate::material::{Mat, MatRef};
+pub use crate::names::{Named, Names};
 use crate::place::Place;
 use crate::prims::{self, Prim, D};
 use crate::shape::{self, MOST};
@@ -21,7 +22,7 @@ use crate::sims::Bakes;
 use crate::sound::SOUND;
 use crate::value::Val;
 use crate::vista::{Crop, VISTA};
-use em_base::{hash, Aabb, Xf};
+use em_base::{hash, Xf};
 use em_geo::{Mesh, Shape};
 use em_scene::Slot;
 use std::collections::HashMap;
@@ -43,11 +44,11 @@ pub struct Library {
 #[derive(Default)]
 pub struct Cache {
     pub shapes: HashMap<u64, Arc<Shape>>,
-    pub mats: HashMap<u64, Mat>,
+    pub mats: HashMap<u64, Held<Mat>>,
     /// Finished calls of definitions that do not depend on the clock.
-    defs: HashMap<u64, Rc<Group>>,
+    defs: HashMap<u64, Held<Rc<Group>>>,
     /// Finished top-level statements that do not depend on the clock.
-    fixed: HashMap<u64, (Rc<Group>, Vec<(String, Named)>)>,
+    fixed: HashMap<u64, (Rc<Group>, Rc<Names>)>,
     /// Automatically chosen spots, by statement.
     pub spots: HashMap<u64, (f32, f32)>,
     pub bakes: Bakes,
@@ -64,24 +65,7 @@ impl Cache {
     }
 }
 
-/// A placed object that later statements can refer to.
-#[derive(Clone)]
-pub struct Named {
-    /// What the author calls it: its given name, else its kind.
-    pub name: Rc<str>,
-    /// Its own body, without what stands on it.
-    pub solid: Rc<Solid>,
-    /// Extent including what stands on it.
-    pub bounds: Aabb,
-    pub timed: bool,
-    /// Reaches into other things by nature: a cover, or a group, whose parts
-    /// have names of their own.
-    pub blends: bool,
-}
-
-pub type Names = HashMap<String, Named>;
-
-/// Entry of `Names` that always holds the previous object.
+/// Word in `Names` for the previous object, whatever it is.
 pub(crate) const LAST: &str = "\u{1}last";
 /// Entry of `Names` for the land that everything stands on.
 pub(crate) const GROUND: &str = "\u{1}ground";
@@ -177,6 +161,13 @@ impl<'a> Builder<'a> {
         self.lib.sets.contains_key(w)
     }
 
+    /// Do something for the sake of the errors it may show.
+    pub(crate) fn attempt<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) {
+        if let Err(e) = f(self) {
+            self.errors.push(e);
+        }
+    }
+
     /// Run a block. Objects land on `support` when given, else on the ground;
     /// their names become visible to later statements through `names`.
     pub fn block(&mut self, stmts: &[Stmt], support: Option<&Rc<Solid>>, names: &mut Names) -> Group {
@@ -252,7 +243,7 @@ impl<'a> Builder<'a> {
         if self.depth == 0 {
             if let Some((g, added)) = self.cache.fixed.get(&id) {
                 out.append(g, id);
-                names.extend(added.iter().cloned());
+                names.extend(added);
                 return Ok(());
             }
         }
@@ -262,33 +253,60 @@ impl<'a> Builder<'a> {
         let timed = std::mem::replace(&mut self.env.timed, before);
         self.env.timed |= timed;
         self.depth -= 1;
-        let made = made?;
-        let name = c.bind.as_ref().unwrap_or(&c.head).as_str().into();
-        let named = Named { name, bounds: made.all.bounds(), solid: made.own, timed, blends: c.head == GROUP || c.head == "cover" };
-        let mut added: Vec<(String, Named)> = made.inner.into_iter().filter(|(n, _)| n != LAST).collect();
-        added.push((c.head.clone(), named.clone()));
-        if let Some(b) = &c.bind {
-            added.push((b.clone(), named.clone()));
-        }
-        if self.depth == 0 && named.solid.group.land().is_some() {
-            added.push((GROUND.into(), named.clone()));
+        let mut words = vec![c.head.as_str()];
+        words.extend(c.bind.as_deref());
+        let made = match made {
+            Ok(m) => m,
+            Err(e) => {
+                // What is said about it later is no further mistake.
+                names.enter(&words, Named::missing(c.bind.as_ref().unwrap_or(&c.head)));
+                return Err(e);
+            }
+        };
+        if self.depth == 0 && made.own.group.land().is_some() {
+            words.push(GROUND);
         }
         if !made.all.set {
-            added.push((LAST.into(), named));
+            words.push(LAST);
         }
-        names.extend(added.iter().cloned());
+        let bare = made.own.group.pieces.len() == made.all.pieces.len();
+        let named = Named {
+            name: self.called(c).into(),
+            whole: if bare { made.own.clone() } else { Solid::new(made.all.clone()) },
+            solid: made.own,
+            timed,
+            blends: c.head == GROUP || c.head == "cover",
+        };
+        let mut added = made.inner;
+        added.forget(LAST);
+        added.enter(&words, named);
+        names.extend(&added);
         out.append(&made.all, id);
         if self.depth == 0 && !timed {
-            self.cache.fixed.insert(id, (Rc::new(made.all), added));
+            self.cache.fixed.insert(id, (Rc::new(made.all), Rc::new(added)));
         }
         Ok(())
+    }
+
+    /// What to call an object when speaking to the author: its name, else
+    /// its kind, `row of lantern` for several.
+    fn called(&self, c: &Cmd) -> String {
+        let item = c.args.iter().find_map(|a| match &a.e {
+            Expr::Name(n) if self.is_object(n) => Some(n),
+            _ => None,
+        });
+        match (&c.bind, item) {
+            (Some(b), _) => b.clone(),
+            (None, Some(n)) if ARRANGE.contains(&c.head.as_str()) => format!("{} of {n}", c.head),
+            _ => c.head.clone(),
+        }
     }
 
     /// Build an object, what stands on it, and move both into position.
     pub(crate) fn placed(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Made> {
         let mut inner = Names::new();
         let arranged = ARRANGE.contains(&c.head.as_str());
-        let (mut own, place) = if c.head == GROUP {
+        let (mut own, mut place) = if c.head == GROUP {
             let place = self.arguments(GROUP, &[], false, &c.args, names)?.place;
             (self.block(&c.body, None, &mut inner), place)
         } else if arranged {
@@ -308,11 +326,14 @@ impl<'a> Builder<'a> {
             self.fill(&mut own, mat, *level, at)?;
         }
         // Size first: what stands on the object keeps its own size.
-        let pose = place.pose(&own.bounds());
+        let bounds = own.bounds();
+        place.hangs = bounds.center().y < 0.0;
+        let pose = place.pose(&bounds);
         let size = Xf::scale(em_base::v3(pose.x.len(), pose.y.len(), pose.z.len()));
         let lean = pose * size.inverse();
         if size != Xf::ID {
             own.transform(&size);
+            inner.transform(&size);
         }
         let mut on_top = Group::default();
         let mut taken = vec![];
@@ -333,18 +354,14 @@ impl<'a> Builder<'a> {
         own.transform(&shift);
         let all_xf = shift * lean;
         on_top.transform(&all_xf);
-        for n in inner.values_mut() {
-            let mut g = n.solid.group.clone();
-            g.transform(&all_xf);
-            *n = Named { bounds: n.bounds.transformed(&all_xf), solid: Solid::new(g), ..n.clone() };
-        }
+        inner.transform(&all_xf);
         let mut all = own.clone();
         all.append(&on_top, 0x746f70);
         if let Some(free) = place.free {
             // Whatever stands on a loose thing is part of it.
             (own, all) = (self.let_go(own, free, false), self.let_go(all, free, false));
         }
-        let own = Solid::new(own);
+        let own = Solid::around(all_xf.o, own);
         own.taken.replace(taken.iter().map(|b| b.transformed(&all_xf)).collect());
         Ok(Made { own, all, inner })
     }
@@ -395,17 +412,20 @@ impl<'a> Builder<'a> {
     /// The body of a definition, for settled arguments and the current seed.
     fn instance(&mut self, def: &Rc<Def>, bound: Bound, at: Span) -> Result<Rc<Group>> {
         let key = bound.key(def, self.env.seed);
-        if let Some(g) = self.cache.defs.get(&key) {
-            return Ok(g.clone());
+        if let Some(g) = self.env.recall(self.cache.defs.get(&key)) {
+            return Ok(g);
         }
         let timed_args = bound.timed;
-        let (group, timed) = self.within(def, bound, at, |b| Ok(b.block(&def.body, None, &mut Names::new())))?;
+        let before = self.env.note();
+        let built = self.within(def, bound, at, |b| Ok(b.block(&def.body, None, &mut Names::new())));
+        let reads = self.env.noted(before);
+        let (group, timed) = built?;
         if timed || timed_args {
             return Ok(Rc::new(group));
         }
-        let g = Rc::new(fuse(group, key));
-        self.cache.defs.insert(key, g.clone());
-        Ok(g)
+        let made = Rc::new(fuse(group, reads.iter().fold(key, |k, r| hash::combine64(k, r.1))));
+        self.cache.defs.insert(key, Held { made: made.clone(), reads });
+        Ok(made)
     }
 
     /// Match arguments to the parameters of a definition.
@@ -462,8 +482,17 @@ impl<'a> Builder<'a> {
         Ok(Bound { vals, main, parts, place, timed })
     }
 
-    /// Run `body` inside a definition: only its parameters are in scope.
-    /// Reports whether the result depends on the clock.
+    /// Read lines of `def`, which decide what of the film can be seen.
+    pub(crate) fn speaking_for<T>(&mut self, def: &Def, read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let voice = if def.span.file == 0 { Voice::Author } else { Voice::Library };
+        let outer = std::mem::replace(&mut self.env.voice, voice);
+        let out = read(self);
+        self.env.voice = outer;
+        out
+    }
+
+    /// Run `body` inside a definition, with its parameters in scope. Reports
+    /// whether the result depends on the clock.
     pub(crate) fn within<T>(
         &mut self,
         def: &Def,
@@ -481,21 +510,20 @@ impl<'a> Builder<'a> {
         if def.scenery {
             self.level = self.depth;
         }
-        let run = || -> Result<T> {
+        let made = self.speaking_for(def, |b| {
             for p in &def.params {
                 let v = match (bound.vals.get(&p.name), &p.default) {
                     (Some(v), _) => Var { val: v.clone(), timed: bound.timed },
-                    (None, Some(e)) if !self.skin.parts.contains_key(&p.name) => {
-                        let (val, timed) = self.env.tracked(|env| env.value(e, at))?;
+                    (None, Some(e)) if !b.skin.parts.contains_key(&p.name) => {
+                        let (val, timed) = b.env.tracked(|env| env.value(e, at))?;
                         Var { val, timed }
                     }
                     _ => continue,
                 };
-                self.env.scopes[0].insert(p.name.clone(), v);
+                b.env.scopes[0].insert(p.name.clone(), v);
             }
-            body(self)
-        };
-        let made = run();
+            body(b)
+        });
         self.level = level;
         self.depth -= 1;
         self.env.draws = draws;

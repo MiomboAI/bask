@@ -1,0 +1,26 @@
+//! What an author is told when something is wrong.
+
+use em_lang::Film;
+
+fn told(src: &str) -> Vec<(u32, String)> {
+    let film = Film::compile(src).unwrap_or_else(|e| panic!("{e:?}"));
+    film.proofread().into_iter().map(|e| (e.span.line, e.msg)).collect()
+}
+
+#[test]
+fn all_mistakes_are_told_at_once_and_only_once() {
+    let src = "ball 3 oakk\nmug\n  spoon at 1,flat\nlight lefft\nshot 2s\n  camera 50mm on ball clse\nshot 2s\n  sun nun\n  camera on mug farr";
+    let lines: Vec<u32> = told(src).iter().map(|e| e.0).collect();
+    assert_eq!(lines, [1, 3, 4, 6, 8, 9], "{:?}", told(src));
+}
+
+#[test]
+fn a_right_film_has_nothing_to_tell() {
+    assert!(told("table\n  mug\nlight left\nshot 2s close on mug").is_empty());
+}
+
+#[test]
+fn a_camera_cannot_stand_in_two_places() {
+    let e = told("ball 3\ncamera from 0,20,60 on ball low");
+    assert!(e.len() == 1 && e[0].1.contains("leave out 'low'"), "{e:?}");
+}

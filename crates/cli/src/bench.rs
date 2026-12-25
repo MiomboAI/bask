@@ -9,10 +9,11 @@
 
 use crate::args::Args;
 use crate::clock::Clock;
-use crate::film::{expose, report};
+use crate::film::expose;
+use crate::source::list;
 use crate::window::Window;
 use em_base::{hash, V3};
-use em_lang::{Cache, Film};
+use em_lang::{Cache, Error, Film};
 use em_post::{denoise, develop, metric, still, to_bytes, Exposure, Plate};
 use em_render::{render as trace, Settings, ShotCache};
 use em_scene::{Camera, Look, Scene};
@@ -44,11 +45,11 @@ pub fn bench(args: &Args) -> Result<(), String> {
     for f in &files {
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
         let src = std::fs::read_to_string(f).map_err(|e| e.to_string())?;
-        let film = Film::compile(&src).map_err(|e| report(&name, e))?;
-        let mut stage = film.stage(0, Cache::default()).map_err(|e| report(&name, e))?;
+        let film = Film::compile(&src).map_err(|e| list(&name, &e))?;
+        let mut stage = film.stage(0, Cache::default()).map_err(|e| list(&name, &e))?;
         let n = film.frames(0);
         let mut shot_cache = ShotCache::new(Some(still));
-        let e = expose(&mut stage, n, W as f32 / H as f32, &mut shot_cache).map_err(|e| report(&name, e))?;
+        let e = expose(&mut stage, n, W as f32 / H as f32, &mut shot_cache).map_err(|e| list(&name, &e))?;
         let mut clock = Clock::default();
         let mut window = if args.on("alone") { Window::alone(n) } else { Window::new(n) };
         let (mut raw, mut scenes, mut judged) = (HashMap::new(), HashMap::new(), vec![]);
@@ -63,7 +64,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
                 scenes.insert(f, scene);
                 Ok(clock.time("prepare", || Plate::new(&frame)))
             });
-            let (plates, mid) = around.map_err(|e| report(&name, e))?;
+            let (plates, mid) = around.map_err(|e: Vec<Error>| list(&name, &e))?;
             let px = clock.time("denoise", || denoise(plates, mid));
             let scene = &scenes[&(n / 2 + k)];
             let path = dir.join("refs").join(format!("{name}{k}-{:08x}.f32", fingerprint(scene) as u32));

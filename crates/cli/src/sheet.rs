@@ -2,20 +2,40 @@
 
 use crate::args::Args;
 use crate::check::complaints;
-use crate::film::{expose, report};
+use crate::film::expose;
+use crate::source::Source;
 use em_lang::{Cache, Film};
 use em_post::{develop, still, title, to_bytes};
 use em_render::{render as trace, Settings, ShotCache};
 
-pub fn look(args: &Args) -> Result<(), String> {
-    let film = Film::compile(&args.source()?).map_err(|e| report(&args.file, e))?;
-    let shots: Vec<usize> = match args.num("shot") {
-        Some(n) => vec![(n as usize).clamp(1, film.shots.len()) - 1],
-        None => (0..film.shots.len()).collect(),
+/// Which moments of which shots to show: the middle of each, unless times are
+/// given. Those count from the start of the film, or of the only shot.
+fn moments(film: &Film, shots: Vec<usize>, times: Option<Vec<f32>>) -> Vec<(usize, Vec<f32>)> {
+    let Some(times) = times else {
+        return shots.into_iter().map(|s| (s, vec![film.shots[s].dur * 0.5])).collect();
     };
-    // One moment per shot unless times are given.
-    let times = args.list("at");
-    let count = shots.len() * times.as_ref().map_or(1, |t| t.len());
+    if let [only] = shots[..] {
+        return vec![(only, times)];
+    }
+    let mut start = 0.0;
+    let mut out = vec![];
+    for s in shots {
+        let end = start + film.shots[s].dur;
+        let last = s + 1 == film.shots.len();
+        let within: Vec<f32> = times.iter().filter(|t| **t >= start && (**t < end || last)).map(|t| t - start).collect();
+        if !within.is_empty() {
+            out.push((s, within));
+        }
+        start = end;
+    }
+    out
+}
+
+pub fn look(args: &Args) -> Result<(), String> {
+    let source = Source::open(args)?;
+    let film = &source.film;
+    let moments = moments(film, source.shots(args), args.list("at"));
+    let count = moments.iter().map(|m| m.1.len()).sum::<usize>();
     let cols = (count as f32).sqrt().ceil() as usize;
     let default = if count == 1 { 960 } else { 1600 / cols };
     let mut one = args.size((default, default * film.h / film.w));
@@ -28,18 +48,17 @@ pub fn look(args: &Args) -> Result<(), String> {
     let mut page = vec![0u8; cw * ch * 3];
     let mut cache = Cache::default();
     let mut k = 0;
-    for s in shots {
+    for (s, moments) in moments {
         let frames = film.frames(s);
-        let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| report(&args.file, e))?;
-        for c in complaints(&stage.survey().map_err(|e| report(&args.file, e))?) {
+        let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
+        for c in complaints(&stage.survey().map_err(|e| source.report(e))?) {
             eprintln!("! shot {}: {c}", s + 1);
         }
         let mut shot_cache = ShotCache::new(Some(still));
-        let exposure = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| report(&args.file, e))?;
-        let moments = times.clone().unwrap_or(vec![film.shots[s].dur * 0.5]);
+        let exposure = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
         for t in moments {
             let f = ((t * film.fps) as usize).min(frames - 1);
-            let scene = stage.scene(f).map_err(|e| report(&args.file, e))?;
+            let scene = stage.scene(f).map_err(|e| source.report(e))?;
             let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
             let raw = trace(&scene, &mut shot_cache, &set);
             let px = if args.on("raw") { raw.beauty() } else { still(&raw) };

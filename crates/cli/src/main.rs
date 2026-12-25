@@ -17,12 +17,14 @@ mod film;
 mod sheet;
 mod sound;
 mod window;
+mod source;
 
 use args::Args;
 
 const HELP: &str = "em render FILE [-o out.mp4] [--shot N] [--frames A..B] [--size W[xH]] [--spp N] [--draft]
                                    .mp4 plays everywhere, .webm is small, .mov is a master
-em look FILE [-o sheet.png] [--at T,T,..] [--shot N] [--size W] [--spp N]   pictures of chosen moments
+em look FILE [-o sheet.png] [--at T,T,..] [--shot N] [--size W] [--spp N]   a picture of every shot, or of
+                                   moments of the film (with --shot: of the shot)
 em hear FILE [-o out.wav]          the soundtrack alone, and what is heard when
 em check FILE                      errors, layout and framing as text
 em words                           the whole vocabulary of the standard library

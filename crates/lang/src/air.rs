@@ -1,6 +1,7 @@
 //! Weather: what the `sun`, `moon`, `sky`, `haze` and `wind` statements add
 //! up to.
 
+use crate::args::Cursor;
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
@@ -41,7 +42,8 @@ impl Builder<'_> {
         for (c, _) in cmds.iter().filter(|c| c.0.head != "wind") {
             let head = c.head.as_str();
             let mut from = Bearing { az: None };
-            for a in &c.args {
+            let mut args = Cursor::new(&c.args);
+            while let Some(a) = args.next() {
                 let word = match &a.e {
                     Expr::Name(w) => w.as_str(),
                     e => {
@@ -61,7 +63,10 @@ impl Builder<'_> {
                         continue;
                     }
                 };
-                if from.add(word) {
+                if let ("sun" | "moon", "up" | "around") = (head, word) {
+                    let v = Some(args.numbers(self, word, a.span)?[0]);
+                    if word == "up" { el = v } else { az = v }
+                } else if from.add(word) {
                     az = from.az;
                 } else if let Some(h) = HEIGHTS.iter().find(|h| h.0 == word) {
                     el = Some(h.1);
@@ -78,7 +83,7 @@ impl Builder<'_> {
                     sky.moon = true;
                 } else {
                     let all = HEIGHTS.iter().map(|h| h.0).chain(CLOUDS.iter().map(|k| k.0)).chain(FOG.iter().map(|f| f.0));
-                    return err(a.span, match nearest(word, all.chain(["hazy", "night"]).chain(FROM.iter().map(|f| f.0))) {
+                    return err(a.span, match nearest(word, all.chain(["hazy", "night", "up", "around"]).chain(FROM.iter().map(|f| f.0))) {
                         Some(n) => format!("{head} does not know '{word}' (did you mean {n}?)"),
                         None => format!("{head} does not know '{word}'"),
                     });

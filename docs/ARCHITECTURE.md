@@ -46,12 +46,22 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 `lexer` -> `parse` (syntax tree) -> `idiom` (many phrasings to one) -> `film` (definitions, shots) -> `build`
 (statements to placed objects) with `args` (sorting words and values),
 `place` (relations to positions), `arrange` (rows, scatterings, heaps),
-`cover` (copies set into a surface), `prims` (shapes), `shape` (fields compiled
-for shapes, bending, relief, sharing), `lamps` (emitters, vapour, liquids), `material` (bodies to
-field programs) -> `sims` (physics) -> `stage` (light, air), `look` (exposure,
-film stock), `title` (lettering) and `view` (camera, moved by `motion`) -> `Scene`. `scenery` builds the set around a
-shot once and divides it: what is near the subject or sharp in the picture
-stays geometry, the rest becomes a `Backdrop`.
+`cover` (copies set into a surface), `prims` (shapes), `curve` (points by
+formula), `shape` (fields compiled for shapes, bending, relief, sharing),
+`lamps` (emitters, vapour, liquids), `material` (bodies to field programs) ->
+`sims` (physics) -> `stage` (light, air), `look` (exposure, film stock),
+`title` (lettering) and `view` (camera, moved by `motion`) -> `Scene`.
+`scenery` builds the set around a shot once and divides it: what is near the
+subject or sharp in the picture stays geometry, the rest becomes a `Backdrop`.
+`survey` describes a shot in words, `proofread` collects every mistake of a
+film.
+
+`names` holds every object of a block; a word stands for the latest object it
+was used for. Values are looked up from the inside out: the block's own, the
+inputs of a field (`p`, `n`), the film's, the built-in ones. The film's values
+reach the author's own definitions and materials but not the library's: `eval`
+knows whose text it is running (`Voice`), and what a cached result has read is
+part of its key.
 
 The whole shot is re-evaluated for every instant. What does not read the
 clock is cached: statements per shot, definition calls by arguments, shapes
@@ -64,7 +74,9 @@ knows which function made it, which is how a cut shows a second material.
 
 Natural phrasings are accepted in `idiom.rs`, one table line each, never by
 special cases further down. Errors are one line, name the author's own line
-and column, and suggest the nearest word.
+and column, and suggest the nearest word. Nothing that is accepted may be
+without effect: a word or value that would be ignored is an error. The card
+(`LANGUAGE.md`) is all an author reads; `tests/card.rs` runs what it says.
 
 Statements about physics only leave an `Order` in their group. `Physics` plays
 all orders of a shot out against everything else in it, once, from scene time

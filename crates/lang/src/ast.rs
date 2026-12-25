@@ -92,6 +92,7 @@ pub struct Def {
     pub body: Vec<Stmt>,
     /// Written `set`: a place around the subject rather than an object.
     pub scenery: bool,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]

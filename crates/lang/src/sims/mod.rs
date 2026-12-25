@@ -9,7 +9,7 @@ use crate::build::Names;
 use crate::error::Error;
 use crate::group::{Group, Piece, Solid};
 use bodies::{Bodies, Cast};
-use em_base::{hash, Xf, V3};
+use em_base::{hash, Aabb, Xf, V3};
 use em_sim::{Obstacle, RATE};
 use pour::{Jug, Poured, Pours};
 use std::collections::HashMap;
@@ -125,16 +125,19 @@ impl Physics {
         if let Some(open) = exposure {
             made.extend(self.pours.iter().flat_map(|p| p.at(t, open).into_iter().map(|m| (p.tag, m))));
         }
-        for n in names.values_mut().filter(|n| !n.solid.group.sims.is_empty()) {
-            let mut g = n.solid.group.clone();
+        let played = |s: &Solid| {
+            let mut g = s.group.clone();
+            let mut reach = Aabb::EMPTY;
             for o in std::mem::take(&mut g.sims) {
                 g.pieces.extend(made.iter().filter(|m| m.0 == o.tag).map(|m| m.1.clone()));
                 if let Task::Pour(j) = &o.task {
-                    n.bounds = n.bounds.union(&j.extent().transformed(&o.xf));
+                    reach = reach.union(&j.extent().transformed(&o.xf));
                 }
             }
-            n.solid = Solid::new(g);
-            n.bounds = n.bounds.union(&n.solid.bounds);
+            Solid::reaching(reach, s.origin, g)
+        };
+        for n in names.values_mut().filter(|n| !n.whole.group.sims.is_empty()) {
+            n.change(&played);
         }
         all.pieces.extend(made.into_iter().map(|m| m.1));
     }

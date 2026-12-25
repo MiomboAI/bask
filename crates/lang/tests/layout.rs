@@ -73,3 +73,37 @@ fn a_free_camera_focuses_on_the_point_it_is_given() {
     let cam = film.stage(0, Cache::default()).unwrap().scene(0).unwrap().camera;
     assert!((cam.focus[0] - 900.0).abs() < 1.0, "{:?}", cam.focus);
 }
+
+#[test]
+fn hanging_things_swing_from_their_origin() {
+    let b = boxes("def lamp\n  ball 5 at 0,-40,0\nrow 1 at 0,100,0\n  lamp tilt 10", 0)[0];
+    assert!(b.hi.y < 80.0 && b.center().x.abs() > 4.0, "{b:?}");
+    let b = boxes("box 10 tilt 10", 0)[0];
+    assert!(b.lo.y.abs() < 0.01, "{b:?}");
+}
+
+#[test]
+fn settings_behind_the_repeated_object_are_for_each_copy() {
+    // Two bars side by side: each turned, or the row as a whole.
+    let each = boxes("row 2 gap 10 box 20,1,2 turn 90 at 0,0,0", 0);
+    assert!(each.iter().all(|b| (b.size().z - 20.0).abs() < 0.1 && b.center().z.abs() < 0.1), "{each:?}");
+    let whole = boxes("row 2 gap 10 turn 90 box 20,1,2 at 0,0,0", 0);
+    assert!(whole.iter().all(|b| (b.size().z - 20.0).abs() < 0.1 && b.center().z.abs() > 10.0), "{whole:?}");
+}
+
+#[test]
+fn a_foot_ring_stands_on_the_table_not_in_it() {
+    // A thin foot that a coarse look at the underside misses.
+    let dish = "def dish\n  lathe 0,.25 6,.25 6.4,0 7,0 7.3,.4 12,2 shell .3 smooth\n";
+    let b = boxes(&format!("{dish}box 100,5,100\n  dish at 3,2"), 0);
+    let low = b.iter().map(|b| b.lo.y).fold(f32::NEG_INFINITY, f32::max);
+    assert!((low - 5.0).abs() < 0.01, "{b:?}");
+}
+
+#[test]
+fn a_cup_stands_with_its_axis_in_the_middle_of_the_saucer() {
+    let cup = "def cup\n  cyl 4 7\n  box 3,4,1 at 5,1,0\n";
+    let b = boxes(&format!("{cup}cyl 8 1\n  cup\n    box 1"), 0);
+    let spoon = b.iter().find(|b| b.size().max_comp() < 1.1).unwrap();
+    assert!(spoon.center().x.abs() < 0.1, "{b:?}");
+}

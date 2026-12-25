@@ -91,31 +91,46 @@ pub fn fillet(pts: &[P2], r: f32, closed: bool) -> Vec<P2> {
 
 /// Turn an open outer profile (axis at the bottom, out, up to the rim) into a
 /// closed wall of thickness `t` with a rounded rim, ending back on the axis.
+/// A profile that begins away from the axis has no floor: its wall is open at
+/// both ends, with a second rim.
 pub fn shell(outer: &[P2], t: f32) -> Vec<P2> {
+    let mut outer = outer.to_vec();
+    outer.dedup_by(|b, a| len(sub(*a, *b)) < 1e-5);
     let n = outer.len();
+    if n < 2 {
+        return outer;
+    }
+    // Left of travel: towards the inside.
     let normal = |i: usize| {
-        let a = outer[i.saturating_sub(1)];
-        let b = outer[(i + 1).min(n - 1)];
-        let d = norm(sub(b, a));
-        (-d.1, d.0) // left of travel: towards the inside
+        let d = norm(sub(outer[i + 1], outer[i]));
+        (-d.1, d.0)
     };
     let inner: Vec<P2> = (0..n)
         .map(|i| {
-            let m = normal(i);
-            ((outer[i].0 + m.0 * t).max(0.0), outer[i].1 + m.1 * t)
+            let (a, b) = (normal(i.saturating_sub(1)), normal(i.min(n - 2)));
+            // A mitre: as far from the wall before the corner as from the one
+            // behind it.
+            let m = norm((a.0 + b.0, a.1 + b.1));
+            let k = t / (m.0 * a.0 + m.1 * a.1).max(0.35);
+            ((outer[i].0 + m.0 * k).max(0.0), outer[i].1 + m.1 * k)
         })
         .collect();
-    let mut out = outer.to_vec();
-    let (o, i) = (outer[n - 1], inner[n - 1]);
-    let c = ((o.0 + i.0) * 0.5, (o.1 + i.1) * 0.5);
-    let r = (o.0 - c.0, o.1 - c.1);
-    for k in 1..8 {
-        // Half circle over the rim.
-        let (s, cs) = (std::f32::consts::PI * k as f32 / 8.0).sin_cos();
-        out.push((c.0 + r.0 * cs - r.1 * s, c.1 + r.1 * cs + r.0 * s));
-    }
+    // Half circle from one side of the wall to the other.
+    let rim = |from: P2, to: P2| {
+        let c = ((from.0 + to.0) * 0.5, (from.1 + to.1) * 0.5);
+        let r = (from.0 - c.0, from.1 - c.1);
+        (1..8).map(move |k| {
+            let (s, cs) = (std::f32::consts::PI * k as f32 / 8.0).sin_cos();
+            (c.0 + r.0 * cs - r.1 * s, c.1 + r.1 * cs + r.0 * s)
+        })
+    };
+    let mut out = outer.clone();
+    out.extend(rim(outer[n - 1], inner[n - 1]));
     out.extend(inner.iter().rev());
-    if let Some(l) = out.last_mut() {
+    if outer[0].0 > 1e-3 {
+        out.extend(rim(inner[0], outer[0]));
+        out.push(outer[0]);
+    } else if let Some(l) = out.last_mut() {
         l.0 = 0.0;
     }
     out

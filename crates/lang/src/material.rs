@@ -8,10 +8,12 @@
 use crate::ast::{Def, Expr, Span, StmtKind, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
+use crate::eval::{Held, Voice};
 use crate::value::{Val, S};
 use em_base::{hash, v3, V3};
 use em_field::{Graph, Input, Program, Un, N};
 use em_scene::{Material, Medium, Slot};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -90,33 +92,40 @@ impl MatRef {
 /// Treatment every material gets unless it is declared `clean`: nothing real
 /// is perfectly uniform.
 const EVERYDAY: &str = "everyday";
+/// Declares a material free of it, its own or that of the materials it is the
+/// parent of.
+const CLEAN: &str = "clean";
 
 impl Builder<'_> {
     /// Compile a material reference.
     pub fn material(&mut self, r: &MatRef, at: Span) -> Result<Mat> {
         let key = self.env.sides.0.iter().fold(r.key(), |k, &a| hash::combine64(k, a as u64));
-        if let Some(m) = self.cache.mats.get(&key) {
-            return Ok(m.clone());
+        if let Some(m) = self.env.recall(self.cache.mats.get(&key)) {
+            return Ok(m);
         }
         let outer = self.env.graph.replace(Graph::new());
-        let scopes = std::mem::take(&mut self.env.scopes);
-        self.env.push();
+        let scopes = std::mem::replace(&mut self.env.scopes, vec![HashMap::new()]);
+        let voice = std::mem::replace(&mut self.env.voice, Voice::Library);
+        let before = self.env.note();
         self.env.asked_sides = false;
         let built = self.treated(r, at).and_then(|_| self.finish_material(&r.name, key, at));
+        let reads = self.env.noted(before);
+        self.env.voice = voice;
         self.env.scopes = scopes;
         self.env.graph = outer;
-        let m = built?;
-        self.cache.mats.insert(key, m.clone());
-        Ok(m)
+        let mut made = built?;
+        made.key = reads.iter().fold(made.key, |k, r| hash::combine64(k, r.1));
+        self.cache.mats.insert(key, Held { made: made.clone(), reads });
+        Ok(made)
     }
 
     /// Run the material's body, then its treatments.
     fn treated(&mut self, r: &MatRef, at: Span) -> Result<()> {
         let left = self.mat_body(&r.name, &r.sets, at, 0)?;
         self.overrides(&r.name, &left, at)?;
-        let clean = r.mods.iter().any(|m| m.0 == "clean");
+        let clean = r.mods.iter().any(|m| m.0 == CLEAN) || self.env.own(CLEAN).is_some();
         // Treatments give every property a value, so unset may also be zero.
-        let without = |n: &str| self.env.get(n).is_none_or(|v| v.val.v3() == Some(V3::ZERO));
+        let without = |n: &str| self.env.own(n).is_none_or(|v| v.val.v3() == Some(V3::ZERO));
         let opaque = without("clear") && without("glow");
         let everyday = (!clean && opaque && self.lib.mods.contains_key(EVERYDAY)).then(|| (EVERYDAY.into(), vec![]));
         for (name, sets) in everyday.iter().chain(&r.mods) {
@@ -130,30 +139,36 @@ impl Builder<'_> {
         let Some(def) = self.lib.mods.get(name).cloned() else {
             return err(at, self.no_such(name, "treatment", self.lib.mods.keys()));
         };
+        if name == CLEAN {
+            self.env.set(CLEAN, Val::k(1.0), false);
+            return Ok(());
+        }
         // Treatments may read any property, set or not.
         for &(n, slot, width) in FIELDS {
-            if self.env.get(n).is_none() {
+            if self.env.own(n).is_none() {
                 let d = Slot::DEFAULTS[slot as usize];
                 let v = if width == 3 { Val::color(V3::splat(d)) } else { Val::k(d) };
                 self.env.set(n, v, false);
             }
         }
         for relief in ["bump", "displace"] {
-            if self.env.get(relief).is_none() {
+            if self.env.own(relief).is_none() {
                 self.env.set(relief, Val::k(0.0), false);
             }
         }
-        for (i, p) in def.params.iter().enumerate() {
-            // An unnamed value is the first parameter.
-            let given = sets.iter().find(|s| s.0 == p.name || (s.0.is_empty() && i == 0));
-            let v = match (given, &p.default) {
-                (Some((_, v)), _) => v.clone(),
-                (None, Some(e)) => self.env.value(e, at)?,
-                (None, None) => return err(at, format!("{name} needs {}", p.name)),
-            };
-            self.env.set(&p.name, v, false);
-        }
-        self.assignments(&def)
+        self.speaking_for(&def, |b| {
+            for (i, p) in def.params.iter().enumerate() {
+                // An unnamed value is the first parameter.
+                let given = sets.iter().find(|s| s.0 == p.name || (s.0.is_empty() && i == 0));
+                let v = match (given, &p.default) {
+                    (Some((_, v)), _) => v.clone(),
+                    (None, Some(e)) => b.env.value(e, at)?,
+                    (None, None) => return err(at, format!("{name} needs {}", p.name)),
+                };
+                b.env.set(&p.name, v, false);
+            }
+            b.assignments(&def)
+        })
     }
 
     fn assignments(&mut self, def: &Def) -> Result<()> {
@@ -184,13 +199,17 @@ impl Builder<'_> {
         if depth > MAX_DEPTH {
             return err(at, format!("material {name} inherits from itself"));
         }
+        self.speaking_for(&def, |b| b.mat_lines(&def, sets, at, depth))
+    }
+
+    fn mat_lines(&mut self, def: &Def, sets: &Sets, at: Span, depth: u32) -> Result<Sets> {
         let given = |n: &str| sets.iter().rev().find(|s| s.0 == n).map(|s| s.1.clone());
         let mut own: Sets = vec![];
         for p in &def.params {
             let v = match (given(&p.name), &p.default) {
                 (Some(v), _) => v,
                 (None, Some(e)) => self.env.value(e, at)?,
-                (None, None) => return err(at, format!("{name} needs {}", p.name)),
+                (None, None) => return err(at, format!("{} needs {}", def.name, p.name)),
             };
             self.env.set(&p.name, v.clone(), false);
             own.push((p.name.clone(), v));
@@ -234,7 +253,7 @@ impl Builder<'_> {
                 self.env.set(&n, v, false);
             }
         }
-        self.assignments(&def)?;
+        self.assignments(def)?;
         Ok(left)
     }
 
@@ -258,7 +277,7 @@ impl Builder<'_> {
     /// Settings that are not parameters replace what the body computed.
     fn overrides(&mut self, name: &str, sets: &Sets, at: Span) -> Result<()> {
         for (n, v) in sets {
-            if self.env.get(n).is_none() && !is_property(n) {
+            if self.env.own(n).is_none() && !is_property(n) {
                 let all = FIELDS.iter().map(|f| f.0).chain(REST.iter().copied());
                 let hint = nearest(n, all).map_or(String::new(), |h| format!(" (did you mean {h}?)"));
                 return err(at, format!("{name} has no setting '{n}'{hint}"));
@@ -269,7 +288,7 @@ impl Builder<'_> {
     }
 
     fn finish_material(&mut self, name: &str, key: u64, at: Span) -> Result<Mat> {
-        let get = |b: &Self, n: &str| b.env.get(n).map(|v| v.val.clone());
+        let get = |b: &Self, n: &str| b.env.own(n).map(|v| v.val.clone());
         let constant = |b: &Self, n: &str| -> Result<Option<V3>> {
             match get(b, n) {
                 None => Ok(None),
@@ -345,7 +364,7 @@ impl Builder<'_> {
     /// is filtered out of them, but it still spreads the light, so it goes
     /// into the roughness instead.
     fn relief(&mut self, name: &str, coated: bool, at: Span) -> Result<Option<[N; 3]>> {
-        let height = match self.env.get("bump").map(|v| v.val.clone()) {
+        let height = match self.env.own("bump").map(|v| v.val.clone()) {
             None => return Ok(None),
             Some(Val::Num(h, _)) => self.as_node(h),
             Some(_) => return err(at, format!("{name}: bump is a height, a single number")),
@@ -371,7 +390,7 @@ impl Builder<'_> {
         }
         let widened = [("rough", Slot::Rough), ("coatrough", Slot::CoatRough)];
         for (n, slot) in widened.into_iter().take(1 + coated as usize) {
-            let rough = match self.env.get(n).map(|v| v.val.clone()) {
+            let rough = match self.env.own(n).map(|v| v.val.clone()) {
                 Some(Val::Num(r, _)) => self.as_node(r),
                 _ => self.as_node(S::K(Slot::DEFAULTS[slot as usize])),
             };

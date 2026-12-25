@@ -10,6 +10,9 @@ pub struct Cue {
     pub from: f32,
     /// `None`: to the end of the shot, or as long as a single event takes.
     pub until: Option<f32>,
+    /// Seconds between one beat and the next, for voices that have a beat;
+    /// `None` is the usual pace.
+    pub every: Option<f32>,
     /// Change from the voice's natural level, dB.
     pub gain: f32,
     /// How much of it: a drizzle or a downpour, a touch or a blow. 0 to 1.
@@ -30,7 +33,7 @@ pub struct Cue {
 impl Cue {
     pub fn new(voice: Voice) -> Cue {
         let far = if voice.surrounds() { 0.0 } else { 0.15 };
-        Cue { voice, from: 0.0, until: None, gain: 0.0, force: 0.6, pan: 0.0, far, at: None, muffled: false, id: 0 }
+        Cue { voice, from: 0.0, until: None, every: None, gain: 0.0, force: 0.6, pan: 0.0, far, at: None, muffled: false, id: 0 }
     }
 }
 
@@ -113,6 +116,10 @@ impl Voice {
         use Voice::*;
         !matches!(self, Thunder | Drip | Splash | Clink(_) | Page | Cloth | Bell)
     }
+    /// Goes on in even beats.
+    pub fn beats(&self) -> bool {
+        matches!(self, Voice::Clock | Voice::Steps(_))
+    }
     /// Comes from all around rather than from one spot.
     pub fn surrounds(&self) -> bool {
         use Voice::*;
@@ -166,6 +173,7 @@ impl Chord {
             "madd9" => &[0, 3, 7, 14],
             "6" => &[0, 4, 7, 9],
             "m6" => &[0, 3, 7, 9],
+            "5" => &[0, 7],
             "sus2" => &[0, 2, 7],
             "sus4" | "sus" => &[0, 5, 7],
             "7sus4" => &[0, 5, 7, 10],

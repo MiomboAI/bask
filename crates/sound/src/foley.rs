@@ -70,11 +70,11 @@ pub fn clink(stuff: Stuff, force: f32, seed: u32) -> Vec<f32> {
     out
 }
 
-pub fn steps(n: usize, stuff: Stuff, force: f32, seed: u32) -> Stereo {
+pub fn steps(n: usize, stuff: Stuff, force: f32, every: Option<f32>, seed: u32) -> Stereo {
     let mut out = Stereo::silent(n);
     let mut rng = Rng::new(seed);
-    let pace = 0.56 - 0.08 * force;
-    let mut t = 0.15;
+    let pace = every.unwrap_or(0.56 - 0.08 * force).max(0.15);
+    let mut t = if every.is_some() { 0.0 } else { 0.15 };
     let mut k = 0u32;
     while samples(t) < n {
         let mut one = vec![0.0; samples(0.42)];
@@ -217,10 +217,11 @@ pub fn bell(force: f32, seed: u32) -> Vec<f32> {
     out
 }
 
-/// A mechanical clock.
-pub fn clock(n: usize, seed: u32) -> Stereo {
+/// A mechanical clock: two ticks a second, or one every `every` seconds from
+/// the very beginning, so that it can keep time with a picture.
+pub fn clock(n: usize, every: Option<f32>, seed: u32) -> Stereo {
     let mut out = Stereo::silent(n);
-    let mut t = 0.3;
+    let mut t = if every.is_some() { 0.0 } else { 0.3 };
     let mut k = 0u32;
     while samples(t) < n {
         let mut one = vec![0.0; samples(0.12)];
@@ -232,7 +233,7 @@ pub fn clock(n: usize, seed: u32) -> Stereo {
         // The escapement lets go in two stages.
         burst(&mut one[samples(0.013)..], combine(seed, k ^ 0x80), 2600.0 * up, 1.2, 0.006, 0.2);
         out.add(samples(t), &one, 0.5, 0.0);
-        t += 0.5;
+        t += every.unwrap_or(0.5).max(0.05);
         k += 1;
     }
     out

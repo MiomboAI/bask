@@ -83,8 +83,8 @@ fn sound(c: &Cue, track: &Track) -> Stereo {
         Room => people::room(n, f, seed),
         Cafe => people::cafe(n, f, seed),
         City => people::city(n, f, seed),
-        Clock => foley::clock(n, seed).level(-46.0),
-        Steps(s) => foley::steps(n, *s, f, seed).level(-36.0 + 6.0 * f),
+        Clock => foley::clock(n, c.every, seed).level(-46.0),
+        Steps(s) => foley::steps(n, *s, f, c.every, seed).level(-36.0 + 6.0 * f),
         Pour => foley::pour(n, f, seed).level(-31.0 + 5.0 * f),
         Splash => foley::splash(f, seed).level(-30.0 + 8.0 * f),
         Drip => event(foley::drip(f, seed)),
@@ -101,7 +101,7 @@ fn sound(c: &Cue, track: &Track) -> Stereo {
             s
         }
     };
-    if c.voice.lasts() && !matches!(c.voice, Music(_)) {
+    if c.voice.lasts() && !c.voice.beats() && !matches!(c.voice, Music(_)) {
         let (a, b) = (0.35f32.min(len * 0.3), 0.45f32.min(len * 0.3));
         x.shape(|t| ((t / a).clamp(0.0, 1.0) * ((len - t) / b).clamp(0.0, 1.0)).sqrt());
     }

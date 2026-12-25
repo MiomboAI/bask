@@ -68,7 +68,7 @@ impl Builder<'_> {
             };
             // The author's own names come first: `cyl r 1` in an object with a
             // radius `r` is not `cyl` with `r` of 1.
-            let mine = self.env.get(w).is_some();
+            let mine = self.env.own(w).is_some();
             let same = want.iter().find(|p| p.0 == *w);
             if let Some((name, kind)) = same.or_else(|| want.iter().find(|p| !mine && same_measure(&p.0, w))) {
                 // Variables called like the parameters are handed on, as in
@@ -313,16 +313,27 @@ impl<'c> Cursor<'c> {
     pub fn peek(&self) -> Option<&'c Expr> {
         self.args.get(self.i).map(|a| &a.e)
     }
-    /// The next argument as numbers, for the setting `what`.
-    pub fn numbers(&mut self, b: &mut Builder, what: &str, at: Span) -> Result<Vec<f32>> {
+    /// The next argument if it is a word for which `f` has an answer.
+    pub fn word<T>(&mut self, f: impl Fn(&str) -> Option<T>) -> Option<T> {
+        let Some(Expr::Name(w)) = self.peek() else { return None };
+        let found = f(w)?;
+        self.i += 1;
+        Some(found)
+    }
+    /// The next argument's value, for the setting `what`.
+    pub fn value(&mut self, b: &mut Builder, what: &str, at: Span) -> Result<Val> {
         let Some(a) = self.next() else { return err(at, format!("{what} needs a value")) };
-        b.env.value(&a.e, a.span)?.nums().map_or(err(a.span, format!("{what} needs a number")), Ok)
+        b.env.value(&a.e, a.span)
+    }
+    /// The next argument as numbers.
+    pub fn numbers(&mut self, b: &mut Builder, what: &str, at: Span) -> Result<Vec<f32>> {
+        self.value(b, what, at)?.nums().map_or(err(at, format!("{what} needs a number")), Ok)
     }
 }
 
 /// Is one word the short form of the other?
 fn same_measure(a: &str, b: &str) -> bool {
-    const SHORT: &[(&str, &str)] = &[("r", "radius"), ("h", "height"), ("w", "width"), ("d", "depth"), ("l", "length"), ("n", "count")];
+    const SHORT: &[(&str, &str)] = &[("r", "radius"), ("h", "height"), ("w", "width"), ("d", "depth"), ("l", "length"), ("n", "count"), ("round", "bevel")];
     SHORT.iter().any(|p| *p == (a, b) || *p == (b, a))
 }
 

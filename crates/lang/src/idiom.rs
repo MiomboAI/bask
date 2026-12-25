@@ -81,20 +81,13 @@ const CAMERA: Phrases = &[
     ("dolly !", "push"),
     ("pull out", "pull"),
     ("pull back", "pull"),
-    ("zoom in", "zoom"),
-    ("zoom out", "zoom -12%"),
-    ("pan left", "pan -6"),
-    ("pan right", "pan 6"),
-    ("truck left", "truck -12%"),
-    ("truck right", "truck 12%"),
-    ("track left", "truck -12%"),
-    ("track right", "truck 12%"),
-    ("orbit left", "orbit -14"),
-    ("orbit right", "orbit 14"),
-    ("tilt up", "tip 4"),
-    ("tilt down", "tip -4"),
+    ("to the left", "left"),
+    ("to the right", "right"),
+    ("track", "truck"),
+    ("tilt", "tip"),
     ("crane up", "rise"),
     ("crane down", "sink"),
+    ("crane !", "rise"),
     ("slow", ""),
     ("slowly", ""),
     ("static", "still"),
@@ -126,6 +119,8 @@ const LIGHT: Phrases = &[
     ("golden", "warm"),
     ("diffuse", "soft"),
     ("harsh", "hard"),
+    ("gold", "#ffc65c"),
+    ("aimed at", "on"),
 ];
 
 const SUN: Phrases = &[
@@ -142,6 +137,8 @@ const SUN: Phrases = &[
     ("golden hour", "17:50"),
     ("golden", "17:50"),
     ("sunset", "18:10"),
+    ("soft", "hazy"),
+    ("hard", "clear"),
 ];
 
 const SOUND: Phrases = &[
@@ -190,6 +187,7 @@ const MUSIC: Phrases = &[
     ("music box", "bells"),
     ("harp", "guitar"),
     ("pad", "strings"),
+    ("quiet", "soft"),
     ("synth", "strings"),
     ("orchestra", "strings bass"),
     ("with", ""),
@@ -265,7 +263,8 @@ impl Rewriter<'_> {
             StmtKind::For(v, e, body) => StmtKind::For(v, e, self.list(body, &mut known.clone(), false)),
             StmtKind::If(e, a, b) => StmtKind::If(e, self.list(a, &mut known.clone(), false), self.list(b, &mut known.clone(), false)),
             StmtKind::Def(d) => {
-                let body = self.list(d.body.clone(), &mut HashSet::new(), false);
+                let mut known = d.params.iter().map(|p| p.name.clone()).collect();
+                let body = self.list(d.body.clone(), &mut known, false);
                 StmtKind::Def(std::rc::Rc::new(Def { body, ..(*d).clone() }))
             }
             k => k,
@@ -382,8 +381,8 @@ impl Rewriter<'_> {
     }
 
     /// Put statements into an order in which every object an earlier one leans
-    /// on already exists, and make supports that are only mentioned:
-    /// `mug on table` brings a table.
+    /// on already exists, and every value it reads; and make supports that are
+    /// only mentioned: `mug on table` brings a table.
     fn arrange(&self, stmts: Vec<Stmt>, known: &mut HashSet<String>) -> Vec<Stmt> {
         let all: Vec<HashSet<String>> = stmts.iter().map(defines).collect();
         let mut left: Vec<Option<Stmt>> = stmts.into_iter().map(Some).collect();
@@ -396,6 +395,12 @@ impl Rewriter<'_> {
 
     fn place(&self, i: usize, all: &[HashSet<String>], left: &mut [Option<Stmt>], known: &mut HashSet<String>, out: &mut Vec<Stmt>, depth: usize) {
         let Some(s) = left[i].take() else { return };
+        for name in reads(&s) {
+            let sets = |s: &Option<Stmt>| matches!(s, Some(Stmt { kind: StmtKind::Let(n, _), .. }) if *n == name);
+            if let Some(j) = left.iter().position(sets).filter(|_| !known.contains(&name) && depth <= 16) {
+                self.place(j, all, left, known, out, depth + 1);
+            }
+        }
         for need in leans_on(&s) {
             if known.contains(&need) || depth > 16 {
                 continue;
@@ -448,6 +453,28 @@ fn defines(s: &Stmt) -> HashSet<String> {
         StmtKind::For(_, _, b) => b.iter().flat_map(defines).collect(),
         StmtKind::If(_, a, b) => a.iter().chain(b).flat_map(defines).collect(),
         _ => HashSet::new(),
+    }
+}
+
+/// Names a statement mentions in its values, those of its block included.
+fn reads(s: &Stmt) -> Vec<String> {
+    let block = |b: &[Stmt]| b.iter().flat_map(reads).collect::<Vec<_>>();
+    match &s.kind {
+        StmtKind::Let(_, e) => names(e),
+        StmtKind::Cmd(c) => c.args.iter().flat_map(|a| names(&a.e)).chain(block(&c.body)).collect(),
+        StmtKind::For(_, e, b) => [names(e), block(b)].concat(),
+        StmtKind::If(e, a, b) => [names(e), block(a), block(b)].concat(),
+        _ => vec![],
+    }
+}
+
+fn names(e: &Expr) -> Vec<String> {
+    match e {
+        Expr::Name(n) => vec![n.clone()],
+        Expr::Num(..) | Expr::Color(_) | Expr::Str(_) => vec![],
+        Expr::Neg(a) | Expr::Member(a, _) => names(a),
+        Expr::Bin(_, a, b) | Expr::Range(a, b) => [names(a), names(b)].concat(),
+        Expr::Call(_, a) | Expr::Tuple(a) => a.iter().flat_map(names).collect(),
     }
 }
 

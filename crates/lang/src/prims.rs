@@ -133,14 +133,19 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "cyl",
-        params: &[("radius", Req), ("height", Req), ("top", Num(-1.0)), ("round", Num(-1.0)), ("seg", Num(0.0))],
+        params: &[("radius", Req), ("height", Req), ("top", Num(-1.0)), ("round", Num(-1.0)), ("hole", Num(0.0)), ("seg", Num(0.0))],
         points: false,
         make: |a| {
             let (r, h) = (a.num("radius"), a.num("height"));
             let top = if a.num("top") < 0.0 { r } else { a.num("top") };
             let edge = if a.num("round") < 0.0 { (r.min(h) * 0.04).min(0.2) } else { a.num("round") };
-            let p = fillet(&[(0.0, 0.0), (r, 0.0), (top, h), (0.0, h)], edge, false);
-            Ok(shapes::lathe(&p, a.segments(r)))
+            // With a hole the outline starts and ends halfway up its wall.
+            let i = a.num("hole").min(r.min(top) * 0.99);
+            let p = match i > 0.0 {
+                true => vec![(i, h * 0.5), (i, 0.0), (r, 0.0), (top, h), (i, h), (i, h * 0.5)],
+                false => vec![(0.0, 0.0), (r, 0.0), (top, h), (0.0, h)],
+            };
+            Ok(shapes::lathe(&fillet(&p, edge, false), a.segments(r)))
         },
     },
     Prim {
@@ -171,9 +176,9 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "disc",
-        params: &[("radius", Req), ("seg", Num(0.0))],
+        params: &[("radius", Req), ("hole", Num(0.0)), ("seg", Num(0.0))],
         points: false,
-        make: |a| Ok(shapes::lathe(&[(a.num("radius"), 0.0), (0.0, 0.0)], a.segments(a.num("radius")))),
+        make: |a| Ok(shapes::lathe(&[(a.num("radius"), 0.0), (a.num("hole"), 0.0)], a.segments(a.num("radius")))),
     },
     Prim {
         name: "sheet",
@@ -197,9 +202,15 @@ pub const PRIMS: &[Prim] = &[
                 let raw: Vec<[f32; 2]> = p.iter().map(|p| [p.0, p.1]).collect();
                 p = spline(&raw, 12).into_iter().map(|[r, y]| (r.max(0.0), y)).collect();
             }
-            p = fillet(&p, a.num("round"), false);
+            let (first, last) = (p[0], p[p.len() - 1]);
             if a.num("shell") > 0.0 {
-                p = shell(&p, a.num("shell"));
+                p = shell(&fillet(&p, a.num("round"), false), a.num("shell"));
+            } else {
+                // Away from the axis at both ends it is the section of a ring.
+                if p.len() > 2 && first.0.min(last.0) > 1e-3 && first != last {
+                    p.push(first);
+                }
+                p = fillet(&p, a.num("round"), false);
             }
             let r = p.iter().fold(0.0f32, |m, q| m.max(q.0));
             Ok(shapes::lathe(&p, a.segments(r)))

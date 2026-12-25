@@ -78,7 +78,7 @@ impl Builder<'_> {
             let stand = if small { b.block(&stand, None, &mut names) } else { Group::default() };
             let air = std::mem::take(&mut b.deferred);
             let (outside, haze) = b.air(&air)?;
-            let lux = b.env.get("lux").and_then(|v| v.val.num());
+            let lux = b.env.own("lux").and_then(|v| v.val.num());
             Ok(Set { group, stand, outside, haze, lux })
         })?;
         // The film is laid out on y = 0: that is where the surface goes.

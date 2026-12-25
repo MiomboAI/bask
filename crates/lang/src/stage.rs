@@ -1,11 +1,13 @@
 //! Lights: the `light` statement and words for directions.
 
+use crate::args::Cursor;
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::{Builder, Names};
 use crate::error::{err, nearest, Result};
 use crate::eval::named_color;
 use crate::group::Group;
 use crate::lamps::white;
+use crate::value::Val;
 use em_base::{v3, Xf, V3};
 use em_scene::LightShape;
 
@@ -41,23 +43,27 @@ pub(crate) fn direction(az: f32, el: f32) -> V3 {
 
 impl Builder<'_> {
     /// One `light` statement: a fixture aimed at `aim` from the direction the
-    /// words describe, scaled to `reach`. A light of strength 0 matches the
-    /// light of the place, `lux`.
-    pub(crate) fn light(&mut self, c: &Cmd, at: Span, aim: V3, reach: f32, lux: Option<f32>, names: &Names) -> Result<Group> {
+    /// words describe or from an exact place, scaled to `reach`. A light of
+    /// strength 0 matches the light of the place, `lux`.
+    pub(crate) fn light(&mut self, c: &Cmd, at: Span, mut aim: V3, reach: f32, lux: Option<f32>, names: &Names) -> Result<Group> {
         let mut from = Bearing { az: None };
+        let mut spot: Option<V3> = None;
         let (mut el, mut size, mut stops, mut kelvin) = (38.0, 0.55, 0.0, 5200.0);
         let mut tint = None;
         let mut fixture: Option<String> = None;
         let mut far = 1.0;
-        for a in &c.args {
+        let mut args = Cursor::new(&c.args);
+        while let Some(a) = args.next() {
             let Expr::Name(w) = &a.e else {
                 let v = self.env.value(&a.e, a.span)?;
                 match (v.unit(), v.num()) {
                     (Unit::Kelvin, Some(k)) => kelvin = k,
                     (_, Some(s)) => stops = s,
                     _ => match v {
-                        crate::value::Val::Color(_) => tint = v.v3(),
-                        _ => return err(a.span, "light takes stops (-1), a temperature (3200K) or a colour"),
+                        Val::Color(_) => tint = v.v3(),
+                        // `light from -40,60,20`
+                        Val::Vec(_) if v.v3().is_some() => spot = v.v3(),
+                        _ => return err(a.span, "light takes stops (-1), a temperature (3200K), a colour or a place x,y,z"),
                     },
                 }
                 continue;
@@ -66,6 +72,21 @@ impl Builder<'_> {
                 continue;
             }
             match w.as_str() {
+                "at" => match args.value(self, "at", a.span)?.v3() {
+                    Some(p) => spot = Some(p),
+                    None => return err(a.span, "a light stands at x,y,z"),
+                },
+                "up" => el = args.numbers(self, w, a.span)?[0],
+                "around" => from.az = Some(args.numbers(self, w, a.span)?[0]),
+                "on" => {
+                    aim = match args.word(|n| names.get(n).map(|n| n.bounds().center())) {
+                        Some(p) => p,
+                        None => match args.value(self, "on", a.span)?.v3() {
+                            Some(p) => p,
+                            None => return err(a.span, "a light shines on an object or on x,y,z"),
+                        },
+                    }
+                }
                 "low" => el = 10.0,
                 "high" => el = 58.0,
                 "top" => el = 84.0,
@@ -80,7 +101,7 @@ impl Builder<'_> {
                 _ if self.lib.defs.contains_key(w) => fixture = Some(w.clone()),
                 _ => {
                     let all = FROM.iter().map(|f| f.0);
-                    let all = all.chain(["low", "high", "top", "soft", "hard", "strip", "warm", "cool", "near", "far"]);
+                    let all = all.chain(["at", "up", "around", "on", "low", "high", "top", "soft", "hard", "strip", "warm", "cool", "near", "far"]);
                     return err(a.span, match nearest(w, all.chain(self.lib.defs.keys().map(|s| s.as_str()))) {
                         Some(n) => format!("light does not know '{w}' (did you mean {n}?)"),
                         None => format!("light does not know '{w}'"),
@@ -89,8 +110,10 @@ impl Builder<'_> {
             }
         }
         let color = tint.map_or(white(kelvin), |c| c / c.luma().max(1e-6));
-        let dir = direction(from.az.unwrap_or(-50.0), el);
-        let dist = reach * 5.0 * far;
+        let (dir, dist) = match spot.map(|p| p - aim) {
+            Some(d) => (d.norm(), d.len().max(0.1)),
+            None => (direction(from.az.unwrap_or(-50.0), el), reach * 5.0 * far),
+        };
         let (mut g, upright) = match fixture {
             Some(name) => {
                 let cmd = Cmd { head: name, args: vec![], body: vec![], bind: None };

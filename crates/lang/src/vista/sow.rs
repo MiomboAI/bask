@@ -269,7 +269,7 @@ impl Builder<'_> {
             levels.push(Level { gap, n, beds: (cell / (gap * n as f32) + 0.5) as usize, cell, copies, single, bed });
         }
 
-        let things: Vec<Aabb> = names.values().filter(|n| !n.solid.group.set).map(|n| n.bounds).collect();
+        let things: Vec<Aabb> = names.values().filter(|n| !n.solid.group.set).map(|n| n.bounds()).collect();
         let height = |x: f32, z: f32, r: f32| match land {
             Some((l, o)) => {
                 let (y, a, b) = l.lie(x - o.x, z - o.z, r);

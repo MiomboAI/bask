@@ -12,6 +12,9 @@ use std::rc::Rc;
 
 pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "cover", "drop", "pour"];
 
+/// Switch of `cover`: the copies follow a plant's spiral.
+const SPIRAL: &str = "spiral";
+
 /// Copies in a scattering differ, but only in this many ways, so that shapes
 /// are shared between them.
 const VARIANTS: u64 = 12;
@@ -24,23 +27,31 @@ pub(crate) struct Many {
 }
 
 impl Builder<'_> {
-    /// Everything from the repeated object's name on belongs to it, except
-    /// where the whole arrangement goes and what `words` begin.
-    pub(crate) fn many(&self, c: &Cmd, words: &[&str]) -> Many {
+    /// What stands before the repeated object is about the arrangement, what
+    /// follows it about each copy: `row 5 turn 30 chair` is a slanting row,
+    /// `row 5 chair turn 30` one of slanting chairs. Where the whole goes and
+    /// the settings in `words` may stand anywhere.
+    pub(crate) fn many(&self, c: &Cmd, words: &[&str], names: &Names) -> Many {
         let split = c.args.iter().position(|a| matches!(&a.e, Expr::Name(n) if self.is_object(n)));
         let (own, item) = c.args.split_at(split.unwrap_or(c.args.len()));
         let mut own = own.to_vec();
-        let item = match item.split_first() {
-            Some((Arg { e: Expr::Name(head), .. }, more)) => {
-                let ours = |n: &str| n == "at" || RELATIONS.contains(&n) || words.contains(&n);
-                let cut = more.iter().position(|a| matches!(&a.e, Expr::Name(n) if ours(n)));
-                let (args, place) = more.split_at(cut.unwrap_or(more.len()));
-                own.extend_from_slice(place);
-                Some(Cmd { head: head.clone(), args: args.to_vec(), body: vec![], bind: None })
+        let Some((Arg { e: Expr::Name(head), .. }, more)) = item.split_first() else { return Many { own, item: None } };
+        let (mut args, mut placed) = (vec![], false);
+        let mut more = more.iter().peekable();
+        while let Some(a) = more.next() {
+            let n = if let Expr::Name(n) = &a.e { n.as_str() } else { "" };
+            let relation = RELATIONS.contains(&n);
+            placed |= relation || n == "at";
+            // Behind the place, a radius is that of the whole.
+            if !(relation || n == "at" || words.contains(&n) || placed && n == "radius") {
+                args.push(a.clone());
+                continue;
             }
-            _ => None,
-        };
-        Many { own, item }
+            own.push(a.clone());
+            let named = |a: &&Arg| matches!(&a.e, Expr::Name(o) if names.contains_key(o) || matches!(n, "on" | "in" | "under" | "above" | "beside"));
+            own.extend(more.next_if(|a| if relation { named(a) } else { n != SPIRAL }).cloned());
+        }
+        Many { own, item: Some(Cmd { head: head.clone(), args, body: vec![], bind: None }) }
     }
 
     /// Copy number `i` of what `c` repeats, built with its own randomness.
@@ -80,15 +91,14 @@ impl Builder<'_> {
         if c.head == "pour" {
             return Ok((self.poured(c, at, support, names)?, None));
         }
-        let many = self.many(c, &["gap", "spread", "press", "where", "spiral"]);
+        let many = self.many(c, &["gap", "spread", "press", "where", SPIRAL], names);
         let mut want: Vec<(String, Want)> =
             ["count", "radius", "spread"].iter().map(|n| (n.to_string(), Want::Value)).collect();
         if c.head == "cover" {
-            // How deep each copy presses in, where they go, and whether they
-            // follow a plant's spiral.
+            // How deep each copy presses in, and where they go.
             want.push(("press".into(), Want::Value));
             want.push(("where".into(), Want::Field));
-            want.push(("spiral".into(), Want::Switch));
+            want.push((SPIRAL.into(), Want::Switch));
         }
         let got = self.arguments(&c.head, &want, false, &many.own, names)?;
         let Got { vals, fields, place, .. } = got;
@@ -168,7 +178,7 @@ impl Builder<'_> {
                     parts.push(self.copy(&many, c, i, varied, at)?);
                 }
                 let reach: Vec<f32> = parts.iter().map(|g| g.bounds().size()).map(|s| 0.25 * (s.x + s.z)).collect();
-                let spots = match vals.get("spiral") {
+                let spots = match vals.get(SPIRAL) {
                     Some(_) => cover::spiral(base, n, keep),
                     None => cover::strewn(base, &reach, keep, &mut rnd),
                 };
