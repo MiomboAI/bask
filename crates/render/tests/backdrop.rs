@@ -50,7 +50,9 @@ fn measure(mut scene: Scene) -> [f32; 3] {
     scene.items.push(item(shapes::sphere(10.0, 48), at));
     let eye = at + v3(0.0, 0.0, 80.0);
     scene.camera = Camera { xf: [Xf::look_at(eye, at, V3::Y); 2], focus: [80.0; 2], ..Camera::default() };
-    let set = Settings { w: 32, h: 20, spp: 256, exact: true, ..Settings::default() };
+    // Few paths reach the patch of sun on the floor: with 256 samples the mean
+    // still wanders by a tenth.
+    let set = Settings { w: 32, h: 20, spp: 1536, exact: true, ..Settings::default() };
     let f = render(&scene, &mut ShotCache::default(), &set);
     let mut sum = [(0.0, 0.0f32); 3];
     // The ball is a disc 5.6 pixels in radius. Its outline is left out, where
@@ -106,5 +108,7 @@ fn sunshine_stays_where_it_falls() {
     let f = render(&scene, &mut ShotCache::default(), &Settings { w: 32, h: 20, spp: 64, ..Settings::default() });
     let light: Vec<f32> = f.beauty().iter().map(|c| c.luma()).collect();
     let mean = light.iter().sum::<f32>() / light.len() as f32;
-    assert!(light.iter().all(|&l| l < 5.0 * mean), "the sun shines through the wall: mean {mean}");
+    // The picture has few paths per texel, so some stand out; the sun itself
+    // would be a million times brighter.
+    assert!(light.iter().all(|&l| l < 50.0 * mean), "the sun shines through the wall: mean {mean}");
 }
