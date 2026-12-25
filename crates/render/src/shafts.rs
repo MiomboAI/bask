@@ -16,9 +16,9 @@ use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Half the width of the finest picture, cm, and how much wider the next is.
-const NEAREST: f32 = 600.0;
+const NEAREST: f32 = 200.0;
 const WIDER: f32 = 3.0;
-const PICTURES: i32 = 4;
+const PICTURES: i32 = 5;
 /// Texels along each side of a picture.
 const SIDE: usize = 512;
 /// Of a texel that nobody has asked for.

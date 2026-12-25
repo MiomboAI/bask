@@ -134,6 +134,16 @@ impl Lights {
         self.list.is_empty() && self.env.is_none()
     }
 
+    /// Does light come from outside, apart from the sun?
+    pub fn is_open(&self) -> bool {
+        self.env.is_some()
+    }
+
+    /// Are there lamps, apart from the sun?
+    pub fn has_lamps(&self) -> bool {
+        self.list.len() > self.sun.is_some() as usize
+    }
+
     /// Look at the lights from places `p`, where only light from the side to
     /// which `n` points counts, or from everywhere if `n` is zero.
     #[inline(always)]

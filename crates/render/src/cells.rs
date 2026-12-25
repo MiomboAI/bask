@@ -37,6 +37,15 @@ impl Cell {
         Cell { level: level as i32, at: from_fn(|a| (p[a] * k - 0.5 + u[a]).floor() as i32), owner: 0 }
     }
 
+    /// One of the cells around a point `p` in the air, with edges of about
+    /// `size`. Random numbers `u` pick it such that on average values are
+    /// interpolated linearly; the last softens the step between sizes.
+    pub fn within(p: V3, size: f32, u: [f32; 4]) -> Cell {
+        let level = (size.max(1e-4).log2() + 0.375 + u[3] * 0.25).floor();
+        let k = (-level).exp2();
+        Cell { level: level as i32, at: from_fn(|a| (p[a] * k - 0.5 + u[a]).floor() as i32), owner: 0 }
+    }
+
     /// The same cell in the lattice of something else.
     pub fn of(self, owner: u64) -> Cell {
         Cell { owner, ..self }

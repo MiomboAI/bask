@@ -31,6 +31,7 @@ use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
 use em_field::{Machine, CHUNK};
 use em_geo::{Hit, Ray};
 pub(crate) use aim::{sent, Aim};
+pub(crate) use air::{air_ahead, lit_air, Aired};
 use cone::{Beside, SURE};
 pub use record::{Probe, Record};
 use segment::Finds;

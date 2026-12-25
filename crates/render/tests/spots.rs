@@ -21,7 +21,7 @@ fn corner(exact: bool, spp: u32) -> Vec<f32> {
         m.transform(&xf);
         m
     };
-    let wall = at(shapes::plane(60.0, 60.0), Xf::translate(v3(0.0, 30.0, -30.0)) * Xf::rotate(V3::X, 1.570_796));
+    let wall = at(shapes::plane(60.0, 60.0), Xf::translate(v3(0.0, 30.0, -30.0)) * Xf::rotate(V3::X, std::f32::consts::FRAC_PI_2));
     let board = at(shapes::rounded_box(v3(20.0, 1.0, 12.0), 0.0, 0), Xf::translate(v3(0.0, 20.0, -24.0)));
     let bulb = Item { light: Some(0), ..item(at(shapes::sphere(r, 32), Xf::translate(c)), gray(0.0), 4) };
     let scene = Scene {

@@ -1,25 +1,44 @@
 //! Light that paths collect in the air between two surfaces: from haze, clouds
 //! and smoke that sky and lamps light up, and from sunbeams.
 
+use super::cone::Beside;
+use super::settle::all_over;
 use super::shadow::ShadowRay;
-use super::{Paths, Tracer, LANES};
-use crate::frame::{Part, PARTS};
+use super::{Errand, Paths, Tracer, LANES};
+use crate::airlight::place;
+use crate::cells::Cell;
+use crate::frame::{Part, Settings, PARTS};
 use crate::matter::{Goal, Sight};
 use crate::media::{self, Scatter, Way};
+use crate::prepare::Prepared;
 use em_base::hash::{combine, Rng};
+use em_base::sampler::evenly;
 use em_base::{Fx8, Mx8, V3x8, V3};
 use std::array::from_fn;
+use std::ops::Range;
 
 /// Points in the haze that are lit on the way from the lens, and how many if
-/// the sun is looked after apart from them.
+/// sun or sky are looked after apart from them.
 const POINTS: f32 = 4.0;
-const SUNLESS: f32 = 2.0;
+const FEWER: f32 = 2.0;
 /// Share of the light that haze takes on the way when that many are worth
 /// their while.
 const DENSE: f32 = 0.1;
 /// After so many waves only one point in some is lit, for all of them.
 const EARLY: u32 = 3;
 const RARE: f32 = 0.25;
+
+/// Which lights a point in the air still has to be asked about.
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Asks {
+    All,
+    /// All but the sun: `Shafts` knows about that.
+    Sunless,
+    /// Sky and windows: here `Airlight` does not know.
+    Outside,
+    /// Lamps: of sky and windows it does.
+    Lamps,
+}
 
 /// A point in the air that scatters light towards where a path came from.
 pub(super) struct Mote {
@@ -34,20 +53,91 @@ pub(super) struct Mote {
     /// Looks ahead for each one at a light, on average, and here. From ahead
     /// haze passes on most.
     ahead: (f32, bool),
-    /// The sun has been asked for already.
-    sunless: bool,
+    pub(super) asks: Asks,
+}
+
+/// A point in the haze where paths from the lens will ask for `cell`, at
+/// shutter time `s`.
+#[derive(Clone)]
+pub(crate) struct Aired {
+    pub p: V3,
+    pub s: f32,
+    pub cell: Cell,
+}
+
+/// What `Airlight` will be asked: some paths go ahead, all over the picture.
+/// These are the ones `which`.
+pub(crate) fn air_ahead(r: &Prepared, set: &Settings, which: Range<usize>) -> Vec<Aired> {
+    let Some(h) = &r.scene.haze else { return vec![] };
+    // The same ones for every frame.
+    let set = Settings { seed: 0xa19, ..set.clone() };
+    let tracer = Tracer::new(r, &set, Errand::Scout);
+    let mut p = Paths::new(which.len());
+    tracer.start(&mut p, &all_over(&set, which));
+    let mut out = Vec::with_capacity(p.o.len() * LANES);
+    for i in 0..p.o.len() {
+        let hit = tracer.meet(&mut p, i);
+        let len = if hit.t.is_finite() { hit.t } else { r.haze_ahead(h, p.o[i], p.d[i]) };
+        let way = Way::new(h, p.o[i], p.d[i], len);
+        let mut rng = Rng::new(combine(p.seed[i], p.index[i]));
+        let (t, _) = way.points(along(&mut rng));
+        let (at, t) = (way.at(t).to_lanes(), t.to_array());
+        out.extend((0..LANES).map(|l| Aired { p: at[l], s: p.s[i], cell: place(at[l], t[l], from_fn(|_| rng.f())) }));
+    }
+    out
+}
+
+/// Light from outside, but for the sun, that haze sends on towards the lens
+/// from some places, for all that it scatters. Every place has eights of points
+/// from which to look around.
+pub(crate) fn lit_air(r: &Prepared, set: &Settings, places: &[Vec<Aired>]) -> Vec<V3> {
+    let (Some(h), eye) = (&r.scene.haze, r.view.eye()) else { return vec![] };
+    let mut tracer = Tracer::new(r, set, Errand::Place);
+    let mut p = Paths::new(places.iter().map(|a| a.len()).sum());
+    let mut motes = Vec::with_capacity(p.o.len());
+    for a in places {
+        for (k, a) in a.iter().enumerate() {
+            let i = motes.len();
+            (p.seed[i], p.index[i], p.s[i]) = (a.cell.key() as u32, k as u32, a.s);
+            p.turn(i, a.p, (a.p - eye).norm());
+            let [_, _, look @ ..] = evenly(p.seed[i], p.index[i]);
+            let at = Scatter { p: a.p, weight: V3::ONE, g: h.g, within: None };
+            motes.push(Mote { ahead: (1.0, true), asks: Asks::Outside, ..p.mote(i as u32, at, look) });
+        }
+    }
+    motes.chunks(LANES).for_each(|m| tracer.light_air(&p, m));
+    tracer.resolve_shadows(&mut p);
+    let mut light = p.light[Part::Air as usize].iter();
+    places.iter().map(|a| light.by_ref().take(a.len()).fold(V3::ZERO, |s, l| s + *l) / a.len() as f32).collect()
+}
+
+/// Eight numbers in [0, 1), one in every eighth.
+fn along(rng: &mut Rng) -> Fx8 {
+    Fx8::from_array(from_fn(|k| (k as f32 + rng.f()) * ((1.0 - 1e-6) / LANES as f32)))
 }
 
 impl Tracer<'_> {
     /// Light the haze on the way that path `id` takes.
-    pub(super) fn haze(&mut self, p: &Paths, id: u32, way: &Way, wave: u32, (pick, look): (f32, [f32; 3]), rng: &mut Rng) {
+    pub(super) fn haze(&mut self, p: &mut Paths, id: u32, way: &Way, wave: u32, (pick, look): (f32, [f32; 3]), rng: &mut Rng) {
+        // Scouts bring no light home.
+        if self.errand == Errand::Scout {
+            return;
+        }
         // Still as the lens sees it.
         let seen = p.part[id as usize] == Part::Air;
-        let sunless = seen && self.r.shafts.is_some();
-        if sunless {
+        let mut asks = Asks::All;
+        if seen && self.r.shafts.is_some() {
             self.sunbeams(p, id, way, rng);
+            asks = Asks::Sunless;
         }
-        let most = if sunless { SUNLESS } else if seen { POINTS } else { 1.0 };
+        if seen && p.beside[id as usize] == Beside::Lens && !self.r.airlight.is_empty() {
+            self.daylight(p, id, way, rng);
+            if !self.r.lights.has_lamps() {
+                return;
+            }
+            asks = Asks::Lamps;
+        }
+        let most = if asks != Asks::All { FEWER } else if seen { POINTS } else { 1.0 };
         let points = ((1.0 - way.passes().luma()) / DENSE).min(1.0) * most * if wave < EARLY { 1.0 } else { RARE };
         let (n, share) = (points.ceil(), points.min(1.0));
         if rng.f() >= share {
@@ -56,10 +146,34 @@ impl Tracer<'_> {
         let place = |k: usize| (k as f32 + (pick + k as f32 * 0.618).fract()) / n;
         let (t, weight) = way.points(Fx8::from_array(from_fn(place)).min(Fx8::splat(1.0 - 1e-6)));
         let at = way.at(t);
+        // Any of them may look ahead for all: what they see differs.
+        let ahead = if asks == Asks::Lamps { n } else { rng.f() * n } as usize;
         for k in 0..n as usize {
             let at = Scatter { p: at.lane(k), weight: weight.lane(k) / (n * share), g: way.g, within: None };
             let look = look.map(|u: f32| (u + k as f32 * 0.755).fract());
-            self.finds.motes.push(Mote { ahead: (1.0 / n, k == 0), sunless, ..p.mote(id, at, look) });
+            self.finds.motes.push(Mote { ahead: (1.0 / n, k == ahead), asks, ..p.mote(id, at, look) });
+        }
+    }
+
+    /// Read how much light from outside the haze gets on the way from the lens,
+    /// and ask for it at one of the places where that is not known.
+    fn daylight(&mut self, p: &mut Paths, id: u32, way: &Way, rng: &mut Rng) {
+        let i = id as usize;
+        let (t, weight) = way.points(along(rng));
+        let (at, gone) = (way.at(t), (p.o[i] - p.from[i]).len());
+        let (mut light, mut unknown) = (V3::ZERO, [0.0; LANES]);
+        for (l, unknown) in unknown.iter_mut().enumerate() {
+            let weight = weight.lane(l) / LANES as f32;
+            match self.r.airlight.at(place(at.lane(l), gone + t.lane(l), from_fn(|_| rng.f()))) {
+                Some(known) => light += weight * known,
+                None => *unknown = weight.luma(),
+            }
+        }
+        p.add(i, p.beta[i] * light);
+        if let Some((l, share)) = one_of(&unknown, rng.f()) {
+            let at = Scatter { p: at.lane(l), weight: weight.lane(l) / (LANES as f32 * share), g: way.g, within: None };
+            let look = from_fn(|_| rng.f());
+            self.finds.motes.push(Mote { ahead: (1.0, true), asks: Asks::Outside, ..p.mote(id, at, look) });
         }
     }
 
@@ -67,37 +181,37 @@ impl Tracer<'_> {
     /// the places where it shines.
     fn sunbeams(&mut self, p: &Paths, id: u32, way: &Way, rng: &mut Rng) {
         let Some(shafts) = &self.r.shafts else { return };
-        let mut u = || Fx8::from_array(from_fn(|_| rng.f()));
-        let (t, weight) = way.points((Fx8::from_array(from_fn(|k| k as f32)) + u()) * ((1.0 - 1e-6) / LANES as f32));
+        let (t, weight) = way.points(along(rng));
         let at = way.at(t);
+        let mut u = || Fx8::from_array(from_fn(|_| rng.f()));
         let (known, lit) = shafts.lit(&self.r.matter.world, at, (u(), u()));
         let counts = (lit | !known).select(weight.luma(), Fx8::zero()).to_array();
-        let all: f32 = counts.iter().sum();
-        let mut left = rng.f() * all;
-        let Some(k) = (0..LANES).filter(|&k| counts[k] > 0.0).find(|&k| { left -= counts[k]; left <= 0.0 }) else { return };
-        let at = Scatter { p: at.lane(k), weight: weight.lane(k) * (all / (counts[k] * LANES as f32)), g: way.g, within: None };
+        let Some((k, share)) = one_of(&counts, rng.f()) else { return };
+        let at = Scatter { p: at.lane(k), weight: weight.lane(k) / (LANES as f32 * share), g: way.g, within: None };
         let mote = p.mote(id, at, [0.0; 3]);
         let light = shafts.lux * media::hg(way.g, mote.d.dot(shafts.dir));
         let ray = mote.lit(p, (shafts.dir, f32::INFINITY, Goal::Sun), light, rng.u32());
         self.shadows.push(ShadowRay { sight: Sight { open: known.has(k), ..ray.sight }, ..ray });
     }
 
-    /// Light points in the air directly.
+    /// Light points in the air directly; all ask for the same.
     pub(super) fn light_air(&mut self, p: &Paths, motes: &[Mote]) {
         let at = |l: usize| &motes[l.min(motes.len() - 1)];
         let mut rng = Rng::new(combine(p.seed[at(0).path as usize], p.index[at(0).path as usize]));
         let places = V3x8::from_lanes(|l| at(l).at.p);
-        let sunless = Mx8::from_bits((0..LANES).fold(0, |m, l| m | (at(l).sunless as u32) << l));
-        let lit = self.r.lights.at(places, V3x8::zero()).sunless(sunless);
+        let asks = at(0).asks;
+        let lit = if asks == Asks::Lamps { self.r.lights.lamps_at(places, V3x8::zero()) } else { self.r.lights.at(places, V3x8::zero()) };
+        let lit = lit.sunless(Mx8::splat(asks != Asks::All));
         let u = |k: usize| Fx8::from_array(from_fn(|l| at(l).u[k]));
         let look = lit.sample(u(0), (u(1), u(2)));
         let wide = !look.at_lamp();
+        let counts = wide | Mx8::splat(asks != Asks::Outside);
         let (known, shone) = match &self.r.shafts {
             Some(s) if look.sun.any() => s.lit(&self.r.matter.world, places, [0; 2].map(|_| Fx8::from_array(from_fn(|_| rng.f()))).into()),
             _ => (Mx8::splat(false), Mx8::splat(false)),
         };
         let (light, d, dist, pdf) = (lit.exact(&look).to_lanes(), look.d.to_lanes(), look.dist.to_array(), look.pdf.to_array());
-        for (l, m) in motes.iter().enumerate().filter(|(l, _)| pdf[*l] > 0.0) {
+        for (l, m) in motes.iter().enumerate().filter(|(l, _)| pdf[*l] > 0.0 && counts.has(*l)) {
             let known = look.sun.has(l) && known.has(l);
             if known && !shone.has(l) {
                 continue;
@@ -137,6 +251,14 @@ impl Mote {
 impl Paths {
     pub(super) fn mote(&self, path: u32, at: Scatter, u: [f32; 3]) -> Mote {
         let i = path as usize;
-        Mote { path, at, d: self.d[i], beta: self.beta[i], part: self.part[i], u, ahead: (0.0, false), sunless: false }
+        Mote { path, at, d: self.d[i], beta: self.beta[i], part: self.part[i], u, ahead: (0.0, false), asks: Asks::All }
     }
+}
+
+/// One of eight things, chosen by their weights, and its share of them.
+fn one_of(weights: &[f32; LANES], chance: f32) -> Option<(usize, f32)> {
+    let all: f32 = weights.iter().sum();
+    let mut left = chance * all;
+    let k = (0..LANES).filter(|&k| weights[k] > 0.0).find(|&k| { left -= weights[k]; left <= 0.0 })?;
+    Some((k, weights[k] / all))
 }

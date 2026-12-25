@@ -145,7 +145,11 @@ impl Tracer<'_> {
         let mut finds = std::mem::take(&mut self.finds);
         finds.gone.chunks(LANES).for_each(|gone| self.escape(p, gone));
         finds.lamps.chunks(LANES).for_each(|lamps| self.arrive(p, lamps));
-        finds.motes.chunks(LANES).for_each(|motes| self.light_air(p, motes));
+        // Those that ask for the same lights go together.
+        finds.motes.sort_by_key(|m| m.asks);
+        for alike in finds.motes.chunk_by(|a, b| a.asks == b.asks) {
+            alike.chunks(LANES).for_each(|motes| self.light_air(p, motes));
+        }
         finds.gone.clear();
         finds.lamps.clear();
         finds.motes.clear();

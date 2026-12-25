@@ -33,13 +33,18 @@ pub(crate) fn scout(r: &Prepared, set: &Settings, which: Range<usize>) -> Vec<As
     // The same ones for every frame.
     let set = Settings { seed: 0xa5c, ..set.clone() };
     let mut tracer = Tracer::new(r, &set, Errand::Scout);
+    tracer.batch(&all_over(&set, which));
+    tracer.asked
+}
+
+/// The paths `which`, spread evenly over the picture.
+pub(super) fn all_over(set: &Settings, which: Range<usize>) -> Vec<Span> {
     let span = |i: usize| {
         let [.., x, y] = evenly(set.seed, i as u32);
         let at = |u: f32, n: usize| ((u * n as f32) as usize).min(n - 1);
         Span { pixel: 0, x: at(x, set.w), y: at(y, set.h), first: i as u32, count: 1, half: 0 }
     };
-    tracer.batch(&which.map(span).collect::<Vec<_>>());
-    tracer.asked
+    which.map(span).collect()
 }
 
 /// Light that places would send on if they were white and matte, but for what

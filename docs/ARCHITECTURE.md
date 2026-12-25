@@ -154,10 +154,12 @@ found by asking them instead of by accident. `Settings::exact` leaves both out,
 for references; `ShotCache::exact` does the same for the pictures of scenery
 behind them.
 
-Haze between two surfaces is lit at a few points of the way (`path/air`), by
-lamps and sky. The sun is looked after apart: `shafts` are pictures of the
-scene as the sun sees it, near the lens and wider, so sunbeams are read off at
-eight places on every line of sight without a ray.
+Haze between two surfaces is lit at a few points of the way (`path/air`). On
+the way from the lens two things are looked after apart, each read at eight
+places on every line of sight without a ray. `shafts` are pictures of the scene
+as the sun sees it, near the lens and wider; their texels are anchored in the
+world, so what is wrong with a sunbeam does not flicker. `airlight` knows how
+much light sky and windows send into the haze, by place.
 
 Under trees and in meadows most of the time goes into waiting for memory. So
 whatever a ray puts aside for later is asked for at once (`simd::fetch`). Leaves
