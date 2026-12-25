@@ -5,6 +5,7 @@ pub mod ast;
 pub mod error;
 pub mod lexer;
 pub mod parse;
+pub mod pattern;
 pub mod eval;
 pub mod value;
 pub mod args;

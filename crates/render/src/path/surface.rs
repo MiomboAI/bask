@@ -10,6 +10,7 @@ use em_field::{Input, Machine, CHUNK};
 use em_geo::Hit;
 use em_scene::{Material, Slot, SLOTS};
 use std::array::from_fn;
+use std::cell::OnceCell;
 
 /// Outputs of a material program for a group of points.
 pub(crate) type Slots = [[Fx8; CHUNK]; SLOTS];
@@ -49,6 +50,7 @@ struct Points {
     foot: [Fx8; CHUNK],
     id: [Fx8; CHUNK],
     facing: [Fx8; CHUNK],
+    up: [Fx8; CHUNK],
 }
 
 impl Tracer<'_> {
@@ -137,6 +139,8 @@ pub(crate) fn locate(r: &Prepared, path: u32, h: &Hit, d: V3, s: f32, foot: f32)
 pub(crate) fn look_up(r: &Prepared, machine: &mut Machine, m: &Material, lanes: &mut [Lane]) -> Slots {
     let pts = Points::new(lanes);
     let mut slots: Slots = from_fn(|k| [Fx8::splat(Slot::DEFAULTS[k]); CHUNK]);
+    let uv: [[OnceCell<V3x8>; CHUNK]; 2] = Default::default();
+    let slope = |c: usize, g: usize| *uv[c][g].get_or_init(|| uv_slope(r, lanes, g, c));
     m.program.run(
         machine,
         lanes.len().div_ceil(LANES),
@@ -149,12 +153,12 @@ pub(crate) fn look_up(r: &Prepared, machine: &mut Machine, m: &Material, lanes: 
             Input::Nz => pts.no[g].z,
             Input::U => pts.uv[g].0,
             Input::V => pts.uv[g].1,
-            Input::Ux => uv_slope(r, lanes, g, 0).x,
-            Input::Uy => uv_slope(r, lanes, g, 0).y,
-            Input::Uz => uv_slope(r, lanes, g, 0).z,
-            Input::Vx => uv_slope(r, lanes, g, 1).x,
-            Input::Vy => uv_slope(r, lanes, g, 1).y,
-            Input::Vz => uv_slope(r, lanes, g, 1).z,
+            Input::Ux => slope(0, g).x,
+            Input::Uy => slope(0, g).y,
+            Input::Uz => slope(0, g).z,
+            Input::Vx => slope(1, g).x,
+            Input::Vy => slope(1, g).y,
+            Input::Vz => slope(1, g).z,
             Input::Wx => pts.pw[g].x,
             Input::Wy => pts.pw[g].y,
             Input::Wz => pts.pw[g].z,
@@ -162,6 +166,8 @@ pub(crate) fn look_up(r: &Prepared, machine: &mut Machine, m: &Material, lanes: 
             Input::Foot => pts.foot[g],
             Input::Time => Fx8::splat(r.scene.time),
             Input::Facing => pts.facing[g],
+            Input::Up => pts.up[g],
+            Input::Curve => curvature(r, lanes, g),
         },
         |k, g, v| slots[m.slots[k] as usize][g] = v,
     );
@@ -179,8 +185,24 @@ pub(crate) fn look_up(r: &Prepared, machine: &mut Machine, m: &Material, lanes: 
     slots
 }
 
+/// Strongest curvature along the edges of the triangles hit, in 1/cm of
+/// object space: how fast the normal turns. Positive where the shape bulges.
+fn curvature(r: &Prepared, lanes: &[Lane], g: usize) -> Fx8 {
+    Fx8::from_array(from_fn(|l| {
+        let l = &lanes[(g * LANES + l).min(lanes.len() - 1)];
+        let mesh = &r.world.items[l.item as usize].shape.mesh;
+        let t = mesh.tri[l.tri as usize].map(|k| k as usize);
+        [(0, 1), (1, 2), (2, 0)].into_iter().fold(0.0f32, |most, (a, b)| {
+            let (a, b) = (t[a], t[b]);
+            let e = mesh.p[b] - mesh.p[a];
+            let k = (mesh.n[b] - mesh.n[a]).dot(e) / e.len2().max(1e-12);
+            if k.abs() > most.abs() { k } else { most }
+        })
+    }))
+}
+
 /// Object-space gradient of surface coordinate `c`. Worked out on demand:
-/// only relief that follows the surface coordinates asks for it.
+/// only patterns that follow the surface coordinates ask for it.
 fn uv_slope(r: &Prepared, lanes: &[Lane], g: usize, c: usize) -> V3x8 {
     V3x8::from_lanes(|l| {
         let l = &lanes[(g * LANES + l).min(lanes.len() - 1)];
@@ -208,6 +230,7 @@ impl Points {
             foot: s(|l| l.foot_o),
             id: s(|l| l.id),
             facing: s(|l| l.facing),
+            up: s(|l| if l.outside { l.n.y } else { -l.n.y }),
         }
     }
 }

@@ -63,7 +63,9 @@ expressions meet in sharp edges; `cut EXPR inner MAT` takes away where positive
 and shows MAT there). `warp (X,Y,Z)`, in terms of `p`, bends any shape; relief
 in `displace` is real geometry. Emitters `bulb r lumens 400
 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d EXPR(p,t)`.
-**Own materials** compute properties from the point `p`, normal `n`, `id`:
+**Own materials** compute properties from the point `p`, the surface
+coordinates `uv` (cm), normal `n`, `up` (1 on top faces), `curve` (1/radius, >0
+on edges), `id`:
 ```
 mat rust age=.5 : steel                 // inherits
   k = smooth(.3,.6,fbm(p*.8)+age-.5)
@@ -71,10 +73,12 @@ mat rust age=.5 : steel                 // inherits
   metal = 1-k
   bump = .02*k*fbm(p*9)
 ```
-Properties: `color rough metal spec aniso coat coatrough sheen clear through
-sss opacity glow bump displace ior thin tint depth radius rank`. Functions:
-`noise fbm ridge cells crack cellid smooth step mix clamp min max smin abs sin
-cos len dot norm fract floor pow if`.
+Properties: `color rough haze metal rimtint spec aniso coat coatrough sheen
+film clear through sss opacity glow bump displace ior thin tint depth radius
+rank` (`haze`: share of a wide skirt around the highlight; `film`: nm). Functions:
+`noise fbm ridge spots scratch` (p, octaves, gain) `cells crack cellid hash
+smooth step mix clamp min max smin abs sin cos len dot norm fract floor pow if`.
+Patterns too fine for a pixel turn into their mean and into roughness.
 
 **Checking** `em check film.em` tells in words what each shot shows (place,
 height in the frame, blur, what hides or cuts through what) in a fraction of a

@@ -39,10 +39,10 @@ impl Stars {
 
 fn glow(d: V3x8, step: f32) -> V3x8 {
     let b = d.dot(V3x8::splat(POLE.norm()));
-    let n = noise::fbm(d * 3.0, Fx8::splat(step * 3.0), 7, 0.6).0;
+    let n = noise::fbm::<false>(d * 3.0, Fx8::splat(step * 3.0), 7, 0.6).v;
     let band = (b * b * -28.0).exp() * (n * 0.9 + 0.75).max(Fx8::zero());
     // Dust lanes run along the middle of the band.
-    let dust = noise::fbm(d * 5.0 + 9.0, Fx8::splat(step * 5.0), 6, 0.62).0;
+    let dust = noise::fbm::<false>(d * 5.0 + 9.0, Fx8::splat(step * 5.0), 6, 0.62).v;
     let dust = (dust * 1.6 + 0.35).saturate() * (b * b * -160.0).exp();
     let band = band * (Fx8::one() - dust * 0.75);
     // Looking low means looking through more of the glowing layer.

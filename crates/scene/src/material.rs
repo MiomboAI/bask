@@ -13,6 +13,8 @@ pub enum Slot {
     ColorB,
     /// Perceptual roughness of the base interface, 0 mirror to 1 matte.
     Rough,
+    /// Share of the highlight that belongs to a second, much wider lobe.
+    Haze,
     Metal,
     /// Strength of the dielectric highlight; 1 is what the index of refraction implies.
     Spec,
@@ -42,13 +44,13 @@ pub enum Slot {
     ReliefY,
     ReliefZ,
 }
-pub const SLOTS: usize = 21;
+pub const SLOTS: usize = 22;
 
 impl Slot {
     /// Value used when a material does not set the slot.
     pub const DEFAULTS: [f32; SLOTS] = [
         0.5, 0.5, 0.5, // colour
-        0.5, 0.0, 1.0, 0.0, // rough, metal, spec, aniso
+        0.5, 0.0, 0.0, 1.0, 0.0, // rough, haze, metal, spec, aniso
         0.0, 0.1, // coat
         0.0, 0.0, 0.0, 0.0, // sheen, clear, through, sss
         1.0, 0.0, // opacity, film
@@ -78,6 +80,8 @@ pub struct Material {
     pub slots: Vec<Slot>,
     /// Index of refraction of the body.
     pub ior: f32,
+    /// Metals: reflectance near the rim relative to a plain Schlick curve.
+    pub rim: V3,
     /// Zero-thickness sheet: light crosses without refracting (window, bubble, leaf).
     pub thin: bool,
     /// What fills the object behind the surface, for clear materials.
@@ -96,6 +100,7 @@ impl Default for Material {
             program: Program::default(),
             slots: vec![],
             ior: 1.5,
+            rim: V3::ONE,
             thin: false,
             interior: None,
             sss_radius: V3::splat(0.1),

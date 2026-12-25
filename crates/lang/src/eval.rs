@@ -4,7 +4,7 @@ use crate::ast::{BinOp, Expr, Span, Unit};
 use crate::error::{err, nearest, Result};
 use crate::value::{Val, S};
 use em_base::{color, hash, V3};
-use em_field::{Bin, Graph, Input, Tex, Un};
+use em_field::{Bin, Graph, Input, Pattern, Tex, Un};
 use std::collections::HashMap;
 
 /// Clock of the frame being built.
@@ -40,7 +40,8 @@ pub struct Env {
 pub const FUNCTIONS: &[&str] = &[
     "abs", "floor", "fract", "sqrt", "exp", "ln", "sin", "cos", "tan", "asin", "acos", "atan", "min", "max", "clamp",
     "mix", "step", "smooth", "pow", "len", "dot", "cross", "norm", "noise", "fbm", "ridge", "cells", "crack", "cellid",
-    "ease", "osc", "key", "wobble", "rnd", "rgb", "hsv", "gray", "kelvin", "sum", "if", "smin", "boxed",
+    "spots", "scratch", "hash", "osc", "key", "wobble", "rnd", "rgb", "hsv", "gray", "kelvin", "sum", "if", "smin",
+    "boxed",
 ];
 
 /// Named colours an author can use without a hex code (sRGB).
@@ -182,6 +183,8 @@ impl Env {
                 "uv" => return Some(Val::Vec(vec![S::N(g.input(U)), S::N(g.input(V))])),
                 "id" => return Some(Val::Num(S::N(g.input(Id)), Unit::None)),
                 "facing" => return Some(Val::Num(S::N(g.input(Facing)), Unit::None)),
+                "up" => return Some(Val::Num(S::N(g.input(Up)), Unit::None)),
+                "curve" => return Some(Val::Num(S::N(g.input(Curve)), Unit::None)),
                 "t" => return Some(Val::Num(S::N(g.input(Time)), Unit::Time)),
                 _ => {}
             }
@@ -199,7 +202,7 @@ impl Env {
 
     // Scalar operations, folding constants when nothing is symbolic.
 
-    fn node(&mut self, s: S) -> em_field::N {
+    pub fn node(&mut self, s: S) -> em_field::N {
         match s {
             S::N(n) => n,
             S::K(v) => self.graph.as_mut().expect("symbolic value outside a field").k(v),
@@ -316,8 +319,14 @@ impl Env {
             BinOp::Mul | BinOp::And => e.mul(x, y),
             BinOp::Div => e.bin(Bin::Div, x, y),
             BinOp::Pow => e.bin(Bin::Pow, x, y),
-            BinOp::Lt => e.bin(Bin::Less, x, y),
-            BinOp::Gt => e.bin(Bin::Less, y, x),
+            BinOp::Lt => {
+                let d = e.bin(Bin::Sub, y, x);
+                e.above(d)
+            }
+            BinOp::Gt => {
+                let d = e.bin(Bin::Sub, x, y);
+                e.above(d)
+            }
             BinOp::Or => e.bin(Bin::Max, x, y),
             BinOp::Mod => {
                 let q = e.bin(Bin::Div, x, y);
@@ -332,17 +341,6 @@ impl Env {
             }
         };
         self.zip(a, b, at, f)
-    }
-
-    fn smooth(&mut self, a: S, b: S, x: S) -> S {
-        let (w, d) = (self.bin(Bin::Sub, b, a), self.bin(Bin::Sub, x, a));
-        let k = self.bin(Bin::Div, d, w);
-        let k = self.bin(Bin::Max, k, S::K(0.0));
-        let k = self.bin(Bin::Min, k, S::K(1.0));
-        let two = self.mul(k, S::K(-2.0));
-        let r = self.add(two, S::K(3.0));
-        let kk = self.mul(k, k);
-        self.mul(kk, r)
     }
 
     fn dot(&mut self, a: &[S], b: &[S]) -> S {
@@ -370,7 +368,6 @@ impl Env {
             }
         };
         let un = match f {
-            "abs" => Some(Un::Abs),
             "floor" => Some(Un::Floor),
             "sqrt" => Some(Un::Sqrt),
             "exp" => Some(Un::Exp),
@@ -390,14 +387,18 @@ impl Env {
                 e.un(op, s)
             });
         }
+        if let Some(v) = self.pattern(f, &a, at) {
+            return v;
+        }
         let out = |s: S| Ok(Val::Num(s, Unit::None));
         match f {
+            "abs" => {
+                need(1, 1)?;
+                self.map(a[0].clone(), at, |e, s| e.abs(s))
+            }
             "fract" => {
                 need(1, 1)?;
-                self.map(a[0].clone(), at, |e, s| {
-                    let fl = e.un(Un::Floor, s);
-                    e.bin(Bin::Sub, s, fl)
-                })
+                self.map(a[0].clone(), at, |e, s| e.fract(s))
             }
             "tan" => {
                 need(1, 1)?;
@@ -442,7 +443,8 @@ impl Env {
             "step" => {
                 need(2, 2)?;
                 let (e, x) = (scalar(0)?, scalar(1)?);
-                out(self.bin(Bin::Less, e, x))
+                let d = self.bin(Bin::Sub, x, e);
+                out(self.above(d))
             }
             "smooth" => {
                 need(3, 3)?;
@@ -517,29 +519,6 @@ impl Env {
                 };
                 Ok(Val::Vec(vec![c(1, 2), c(2, 0), c(0, 1)]))
             }
-            "noise" | "fbm" | "ridge" => {
-                need(1, 3)?;
-                let k = |i: usize, d: f32| a.get(i).map_or(Some(d), |v| v.num());
-                let (Some(oct), Some(gain)) = (k(1, if f == "noise" { 1.0 } else { 5.0 }), k(2, 0.5)) else {
-                    return err(at, format!("{f}() octaves and gain must be constants"));
-                };
-                let kind = Tex::Fbm { octaves: oct.clamp(1.0, 12.0) as u8, gain: (gain * 256.0).clamp(1.0, 255.0) as u8 };
-                let v = self.texture(kind, 0, &a[0], at)?;
-                if f == "ridge" {
-                    let v = self.un(Un::Abs, v);
-                    return out(self.bin(Bin::Sub, S::K(1.0), v));
-                }
-                out(v)
-            }
-            "cells" | "cellid" => {
-                need(1, 1)?;
-                out(self.texture(Tex::Cells, if f == "cells" { 0 } else { 2 }, &a[0], at)?)
-            }
-            "crack" => {
-                need(1, 1)?;
-                let (f1, f2) = (self.texture(Tex::Cells, 0, &a[0], at)?, self.texture(Tex::Cells, 1, &a[0], at)?);
-                out(self.bin(Bin::Sub, f2, f1))
-            }
             // Motion helpers.
             "ease" => {
                 need(2, 3)?;
@@ -563,8 +542,7 @@ impl Env {
                 let w = scalar(0)?;
                 let x = self.mul(t, w);
                 let y = if a.len() > 1 { scalar(1)? } else { S::K((self.seed % 97) as f32) };
-                let p = Val::Vec(vec![x, y, S::K(0.5)]);
-                out(self.texture(Tex::Fbm { octaves: 2, gain: 128 }, 0, &p, at)?)
+                out(self.texture(Tex::Layers { pattern: Pattern::Fbm, octaves: 2, gain: 128 }, 0, vec![x, y, S::K(0.5)]))
             }
             "key" => {
                 // key(t0,v0, t1,v1, ...): smooth interpolation through keys.
@@ -640,27 +618,6 @@ impl Env {
         }
         self.timed = true;
         S::K(self.clock.t)
-    }
-
-    /// Output `i` of a noise at `p` (one to three components).
-    fn texture(&mut self, kind: Tex, i: u8, p: &Val, at: Span) -> Result<S> {
-        let mut c = p.parts();
-        if c.is_empty() || c.len() > 3 {
-            return err(at, "noise takes a position such as p*4");
-        }
-        c.resize(3, S::K(0.0));
-        if c.iter().all(|s| s.known().is_some()) {
-            // Outside a field: evaluate a throwaway one-point program.
-            let mut g = Graph::new();
-            let q = [0, 1, 2].map(|k| g.k(c[k].known().unwrap()));
-            let t = g.tex(kind, q);
-            let o = g.out(t, i);
-            return Ok(S::K(g.compile(&[o]).eval_points(&[V3::ZERO], 0.0)[0]));
-        }
-        let q = [self.node(c[0]), self.node(c[1]), self.node(c[2])];
-        let g = self.graph.as_mut().unwrap();
-        let t = g.tex(kind, q);
-        Ok(S::N(g.out(t, i)))
     }
 }
 

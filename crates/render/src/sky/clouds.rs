@@ -62,9 +62,9 @@ impl Heaps {
     /// `size`; positive inside.
     fn body(&self, p: V3x8) -> Fx8 {
         let q = V3x8::new(p.x, p.y - self.base, p.z) * (1.0 / self.size);
-        let bend = noise::gradient(q * 0.8 + V3x8::splat(v3(3.7, 0.0, 9.1))).1;
+        let bend = noise::gradient::<true>(q * 0.8 + V3x8::splat(v3(3.7, 0.0, 9.1))).1;
         // Heaps gather in streets and leave wide gaps elsewhere.
-        let crowd = noise::gradient(V3x8::new(q.x * 0.23, splat(5.5), q.z * 0.23)).0;
+        let crowd = noise::gradient::<false>(V3x8::new(q.x * 0.23, splat(5.5), q.z * 0.23)).0;
         let share = crowd * 0.45 + self.cover;
         let (x, z) = (q.x + bend.x * 0.16, q.z + bend.z * 0.16);
         let (fx, fz) = (x.floor(), z.floor());
@@ -101,7 +101,7 @@ impl Heaps {
             if !keep.gt(Fx8::zero()).any() {
                 break;
             }
-            sum += (splat(0.5) - noise::cells(q).f1) * keep * amp;
+            sum += (splat(0.5) - noise::cells::<false>(q, Fx8::zero()).f1) * keep * amp;
             q = q * 2.17 + V3x8::splat(v3(11.3, 4.7, -8.9));
             width = width * 2.17;
             amp *= 0.5;
@@ -239,10 +239,10 @@ impl Clouds {
         let width = t * step * (1.0 / 5.0) / d.y.max(splat(0.02));
         // Fall streaks drawn out along the wind and gently bent.
         let (x, z) = (p.x * 0.82 + p.z * 0.57, p.z * 0.82 - p.x * 0.57);
-        let bend = noise::fbm(V3x8::new(x * 0.13, splat(1.5), z * 0.16), width * 0.16, 3, 0.45).0;
+        let bend = noise::fbm::<false>(V3x8::new(x * 0.13, splat(1.5), z * 0.16), width * 0.16, 3, 0.45).v;
         let (u, v) = (x * 0.17 + bend * 0.5, z + bend * 1.7);
-        let threads = noise::fbm(V3x8::new(u, splat(7.3), v * 1.5), width * 1.5, 7, 0.62).0;
-        let patch = noise::fbm(V3x8::new(x * 0.1, splat(-3.1), z * 0.15), width * 0.15, 4, 0.5).0;
+        let threads = noise::fbm::<false>(V3x8::new(u, splat(7.3), v * 1.5), width * 1.5, 7, 0.62).v;
+        let patch = noise::fbm::<false>(V3x8::new(x * 0.1, splat(-3.1), z * 0.15), width * 0.15, 4, 0.5).v;
         let n = (patch * 1.2 + threads * 0.6 + (self.ice * 1.2 - 0.45)).saturate();
         let tau = n * n * self.ice * 0.9 / d.y.max(splat(0.12)).sqrt();
         let c = d.dot(V3x8::splat(self.sun));
@@ -255,7 +255,7 @@ impl Clouds {
         let t = reach(d.y, 1.0);
         let p = d * t;
         let width = t * step / d.y.max(splat(0.02));
-        let n = noise::fbm(V3x8::new(p.x * 0.4, splat(2.2), p.z * 0.55), width * 0.5, 5, 0.55).0;
+        let n = noise::fbm::<false>(V3x8::new(p.x * 0.4, splat(2.2), p.z * 0.55), width * 0.5, 5, 0.55).v;
         V3x8::splat(self.grey) * ((d.y * 2.0 + 1.0) * (1.0 / 3.0) * (n * 0.28 + 1.0))
     }
 

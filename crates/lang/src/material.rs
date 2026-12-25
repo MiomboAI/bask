@@ -5,12 +5,12 @@
 //! parent's body first and then edits the results; a `mod` does the same to
 //! any material it is added to.
 
-use crate::ast::{Def, Expr, Span, StmtKind};
+use crate::ast::{Def, Expr, Span, StmtKind, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
 use crate::value::{Val, S};
 use em_base::{hash, v3, V3};
-use em_field::{Graph, Program, N};
+use em_field::{Graph, Input, Program, Un, N};
 use em_scene::{Material, Medium, Slot};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -19,6 +19,7 @@ use std::sync::Arc;
 const FIELDS: &[(&str, Slot, usize)] = &[
     ("color", Slot::ColorR, 3),
     ("rough", Slot::Rough, 1),
+    ("haze", Slot::Haze, 1),
     ("metal", Slot::Metal, 1),
     ("spec", Slot::Spec, 1),
     ("aniso", Slot::Aniso, 1),
@@ -35,7 +36,7 @@ const FIELDS: &[(&str, Slot, usize)] = &[
 
 /// Properties of the whole body. `bump` and `displace` are heights in cm.
 const REST: &[&str] =
-    &["bump", "displace", "ior", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth"];
+    &["bump", "displace", "ior", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth"];
 
 /// Is `n` something any material accepts as an override?
 pub fn is_property(n: &str) -> bool {
@@ -237,6 +238,7 @@ impl Builder<'_> {
         let mut m = Material { name: name.into(), ..Material::default() };
         let scalar = |b: &Self, n: &str, d: f32| -> Result<f32> { Ok(constant(b, n)?.map_or(d, |v| v.x)) };
         m.ior = scalar(self, "ior", 1.5)?;
+        m.rim = constant(self, "rimtint")?.unwrap_or(m.rim);
         m.thin = scalar(self, "thin", 0.0)? > 0.0;
         m.rank = scalar(self, "rank", 0.0)?.clamp(0.0, 255.0) as u8;
         m.sss_radius = constant(self, "radius")?.unwrap_or(v3(0.12, 0.08, 0.05));
@@ -248,6 +250,7 @@ impl Builder<'_> {
         }
         let scatter = constant(self, "scatter")?.unwrap_or(V3::ZERO);
 
+        let slopes = self.relief(name, at)?;
         let mut outs: Vec<N> = vec![];
         for &(n, slot, width) in FIELDS {
             let Some(v) = get(self, n) else { continue };
@@ -269,17 +272,9 @@ impl Builder<'_> {
                 }
             }
         }
-        if let Some(h) = get(self, "bump") {
-            let Val::Num(h, _) = h else {
-                return err(at, format!("{name}: bump is a height, a single number"));
-            };
-            let node = self.as_node(h);
-            let g = self.env.graph.as_mut().unwrap();
-            let d = [0, 1, 2].map(|a| g.deriv(node, a));
-            if d.iter().any(|&d| g.constant(d) != Some(0.0)) {
-                outs.extend(d);
-                m.slots.extend([Slot::ReliefX, Slot::ReliefY, Slot::ReliefZ]);
-            }
+        if let Some(d) = slopes {
+            outs.extend(d);
+            m.slots.extend([Slot::ReliefX, Slot::ReliefY, Slot::ReliefZ]);
         }
         let displace = match get(self, "displace") {
             Some(Val::Num(h, _)) => {
@@ -293,6 +288,50 @@ impl Builder<'_> {
         }
         m.program = self.env.graph.as_ref().unwrap().compile(&outs);
         Ok(Mat { mat: Arc::new(m), displace, key })
+    }
+
+    /// Slopes of the bump height, if it has any. Relief too fine for a pixel
+    /// is filtered out of them, but it still spreads the light, so it goes
+    /// into the roughness instead.
+    fn relief(&mut self, name: &str, at: Span) -> Result<Option<[N; 3]>> {
+        let height = match self.env.get("bump").map(|v| v.val.clone()) {
+            None => return Ok(None),
+            Some(Val::Num(h, _)) => self.as_node(h),
+            Some(_) => return err(at, format!("{name}: bump is a height, a single number")),
+        };
+        let g = self.env.graph.as_mut().unwrap();
+        let slopes = [0, 1, 2].map(|a| g.deriv(height, a));
+        if slopes.iter().all(|&d| g.constant(d) == Some(0.0)) {
+            return Ok(None);
+        }
+        // The square of a lobe's width is twice the variance of the slopes:
+        // here the mean over the two directions along the surface.
+        let lost = g.lost_slope(height);
+        let mut width2 = g.k(0.0);
+        for (lost, n) in lost.into_iter().zip([Input::Nx, Input::Ny, Input::Nz]) {
+            let (n, one) = (g.input(n), g.k(1.0));
+            let nn = g.mul(n, n);
+            let along = g.sub(one, nn);
+            let part = g.mul(lost, along);
+            width2 = g.sum(width2, part);
+        }
+        if g.constant(width2) == Some(0.0) {
+            return Ok(Some(slopes));
+        }
+        for (n, slot) in [("rough", Slot::Rough), ("coatrough", Slot::CoatRough)] {
+            let rough = match self.env.get(n).map(|v| v.val.clone()) {
+                Some(Val::Num(r, _)) => self.as_node(r),
+                _ => self.as_node(S::K(Slot::DEFAULTS[slot as usize])),
+            };
+            let g = self.env.graph.as_mut().unwrap();
+            let r2 = g.mul(rough, rough);
+            let r4 = g.mul(r2, r2);
+            let sum = g.sum(r4, width2);
+            let root = g.un(Un::Sqrt, sum);
+            let wide = g.un(Un::Sqrt, root);
+            self.env.set(n, Val::Num(S::N(wide), Unit::None), false);
+        }
+        Ok(Some(slopes))
     }
 
     fn as_node(&mut self, s: S) -> N {
@@ -317,7 +356,9 @@ fn slot_at(first: Slot, k: usize) -> Slot {
 #[cfg(test)]
 mod tests {
     use crate::{Cache, Film};
-    use em_scene::Scene;
+    use em_base::{hash::Rng, v3, V3};
+    use em_field::Input;
+    use em_scene::{Material, Scene, Slot};
 
     fn scene(src: &str) -> Scene {
         let film = Film::compile(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
@@ -335,14 +376,80 @@ mod tests {
         assert_eq!(scene(&all).items.len(), mods.len() * 3);
     }
 
+    /// Mean colour and mean squared width of the highlight (roughness plus
+    /// relief) over many points, for a pixel that covers `foot` cm.
+    fn from_afar(m: &Material, foot: f32) -> (V3, f32) {
+        const N: usize = 6000;
+        let pts: Vec<[V3; 3]> = (0..N as u32)
+            .map(|k| {
+                let mut r = Rng::new(k);
+                let around = |r: &mut Rng, s: f32| v3(r.range(-s, s), r.range(-s, s), r.range(-s, s));
+                (around(&mut r, 25.0), around(&mut r, 1.0).norm(), around(&mut r, 25.0))
+            })
+            .map(|(p, n, uv)| [p, n, uv])
+            .collect();
+        let out = m.program.eval(N, |i, k| {
+            let [p, n, uv] = pts[k];
+            // Any two directions along the surface will do for u and v.
+            let (tu, tv) = n.basis();
+            match i {
+                Input::X | Input::Wx => p.x,
+                Input::Y | Input::Wy => p.y,
+                Input::Z | Input::Wz => p.z,
+                Input::Nx => n.x,
+                Input::Ny | Input::Up => n.y,
+                Input::Nz => n.z,
+                Input::U => uv.x,
+                Input::V => uv.y,
+                Input::Ux => tu.x,
+                Input::Uy => tu.y,
+                Input::Uz => tu.z,
+                Input::Vx => tv.x,
+                Input::Vy => tv.y,
+                Input::Vz => tv.z,
+                Input::Foot => foot,
+                Input::Id => 0.37,
+                Input::Facing => 0.8,
+                Input::Time | Input::Curve => 0.0,
+            }
+        });
+        let at = |s: Slot, k: usize| m.slots.iter().position(|x| *x == s).map_or(Slot::DEFAULTS[s as usize], |i| out[i][k]);
+        let (mut color, mut width) = (V3::ZERO, 0.0);
+        for (k, [_, n, _]) in pts.iter().enumerate() {
+            color += v3(at(Slot::ColorR, k), at(Slot::ColorG, k), at(Slot::ColorB, k)) / N as f32;
+            let g = v3(at(Slot::ReliefX, k), at(Slot::ReliefY, k), at(Slot::ReliefZ, k));
+            width += (at(Slot::Rough, k).powi(4) + (g - *n * g.dot(*n)).len2()) / N as f32;
+        }
+        (color, width)
+    }
+
+    #[test]
+    fn materials_look_the_same_from_afar() {
+        let film = Film::compile("").unwrap();
+        let [_, mats, ..] = film.vocabulary();
+        let mut bad = vec![];
+        for name in mats {
+            let s = scene(&format!("ball 1 {name}"));
+            let m = &s.items[0].materials[0];
+            let ((near, w0), (far, w1)) = (from_afar(m, 0.0), from_afar(m, 40.0));
+            let off = (near - far).map(f32::abs).max_comp() / near.max_comp().max(0.02);
+            // Lobe width as roughness.
+            let (r0, r1) = (w0.min(1.0).powf(0.25), w1.min(1.0).powf(0.25));
+            if off > 0.16 || (r0 - r1).abs() > 0.31 {
+                bad.push(format!("{name}: colour {near:.3?} became {far:.3?}, roughness {r0:.3} became {r1:.3}"));
+            }
+        }
+        assert!(bad.is_empty(), "{} materials change with distance:\n{}", bad.len(), bad.join("\n"));
+    }
+
     #[test]
     fn a_setting_reaches_the_ancestor_that_takes_it() {
         // `color` is a parameter of wood, so the grain survives a new colour;
         // steel computes no `sheen`, so that setting becomes the property.
         let src = "mat base color=#888\n  color = color*(1+.5*fbm(p))\nmat child : base\nball 1 child color #a00\nball 1 child sheen .5";
         let s = scene(src);
-        let varies = |i: usize| s.items[i].materials[0].program.reads(em_field::Input::X);
+        let varies = |i: usize| s.items[i].materials[0].program.reads(Input::X);
         assert!(varies(0) && varies(1));
-        assert!(s.items[1].materials[0].drives(em_scene::Slot::Sheen));
+        assert!(s.items[1].materials[0].drives(Slot::Sheen));
     }
 }

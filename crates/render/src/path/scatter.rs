@@ -83,12 +83,13 @@ impl Tracer<'_> {
             }
         }
 
-        let surf = Surface {
+        let mut surf = Surface {
             color: vec3(Slot::ColorR),
             rough: slot(Slot::Rough),
+            haze: slot(Slot::Haze),
             metal: slot(Slot::Metal),
+            rim: V3x8::splat(m.rim),
             spec: slot(Slot::Spec),
-            ior: Fx8::splat(m.ior),
             aniso: slot(Slot::Aniso),
             coat: slot(Slot::Coat),
             coat_rough: slot(Slot::CoatRough),
@@ -98,6 +99,9 @@ impl Tracer<'_> {
             film: slot(Slot::Film),
             thin: Mx8::splat(m.thin),
         };
+        if m.drives(Slot::Haze) {
+            surf.pick_lobe(q.get2(base + dim::CUT).1);
+        }
         let wo = -V3x8::from_lanes(|l| p.d[idx[l] as usize]);
         let n = V3x8::from_lanes(|l| lane(l).n);
         let eta = Fx8::from_array(from_fn(|l| lane(l).eta));
@@ -158,9 +162,7 @@ impl Tracer<'_> {
                     exit_n[l] = e.n;
                 }
             }
-            // body / color is what the layers above let through.
-            let pass = k.bsdf.body() / surf.color.max(V3x8::gray(Fx8::splat(1e-4)));
-            let moved = k.beta * pass * V3x8::from_lanes(|l| gain[l]) * (share / prob.max(Fx8::splat(1e-6)));
+            let moved = k.beta * k.bsdf.pass() * V3x8::from_lanes(|l| gain[l]) * (share / prob.max(Fx8::splat(1e-6)));
             k.beta = V3x8::select(k.sub, moved, straight);
             k.at = V3x8::select(k.sub, V3x8::from_lanes(|l| exit_p[l]), k.at);
             let out_n = V3x8::select(k.sub, V3x8::from_lanes(|l| exit_n[l]), n);

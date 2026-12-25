@@ -1,5 +1,6 @@
 //! `em bench`: processor time and error against converged references, on
-//! scenes that do not depend on the standard library's looks.
+//! scenes that bring their own materials, so work on the library does not
+//! move them.
 //!
 //! Every scene is rendered as a pair of consecutive frames, so flicker is
 //! measured as well as error.
@@ -7,16 +8,20 @@
 use crate::args::Args;
 use crate::clock::Clock;
 use crate::film::{expose, report};
-use em_base::V3;
+use em_base::{hash, V3};
 use em_lang::{Cache, Film};
 use em_post::{denoise, develop, metric, to_bytes, Exposure};
 use em_render::{render as trace, Frame, Settings, ShotCache};
-use em_scene::{Camera, Look};
+use em_scene::{Camera, Look, Scene};
 use std::path::PathBuf;
 
 const W: usize = 384;
 const H: usize = 216;
 const PASSES: u32 = 32;
+/// Raise this when the renderer deliberately makes a different picture of the
+/// same scene. References are named after it and after the scene they show,
+/// so nothing is ever compared with a reference of something else.
+const LOOK: u32 = 2;
 
 pub fn bench(args: &Args) -> Result<(), String> {
     let dir = PathBuf::from(if args.file.is_empty() { "bench" } else { &args.file });
@@ -44,8 +49,9 @@ pub fn bench(args: &Args) -> Result<(), String> {
         let (mut raw, mut out, mut truth, mut cams) = (vec![], vec![], vec![], vec![]);
         for k in 0..2 {
             let scene = stage.scene(n / 2 + k).map_err(|e| report(&name, e))?;
-            let path = dir.join("refs").join(format!("{name}{k}.f32"));
+            let path = dir.join("refs").join(format!("{name}{k}-{:08x}.f32", fingerprint(&scene) as u32));
             if args.on("refs") || !path.exists() {
+                eprintln!("{name}: new picture, rendering its reference (minutes)");
                 let mut sum = vec![V3::ZERO; W * H];
                 let passes = args.num("passes").unwrap_or(PASSES as f32) as u32;
                 for p in 0..passes {
@@ -82,6 +88,20 @@ pub fn bench(args: &Args) -> Result<(), String> {
     }
     line("mean", &sums);
     Ok(())
+}
+
+/// Hash of everything that decides what the picture shows.
+fn fingerprint(s: &Scene) -> u64 {
+    let print = |v: &dyn std::fmt::Debug| hash::bytes64(format!("{v:?}").as_bytes());
+    let mut h = print(&(LOOK, &s.lights, &s.env, &s.haze, &s.volumes, &s.camera, s.time));
+    for i in &s.items {
+        h = hash::combine64(h, print(&(&i.xf, &i.materials, i.id, i.no_shadow, i.off_camera)));
+        let mesh = &i.shape.mesh;
+        for v in mesh.p.iter().chain(&mesh.n) {
+            h = v.to_array().iter().fold(h, |h, x| (h ^ x.to_bits() as u64).wrapping_mul(0x0000_0100_0000_01b3));
+        }
+    }
+    h
 }
 
 fn picture(px: &[V3], e: &Exposure, cam: &Camera, look: &Look) -> Vec<u8> {

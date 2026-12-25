@@ -1,5 +1,6 @@
 //! The expression graph: construction, simplification, differentiation.
 
+use crate::noise;
 use crate::program::{Inst, Op, Program};
 use std::collections::HashMap;
 
@@ -36,8 +37,11 @@ pub enum Input {
     Time,
     /// Cosine between the normal and the direction to the viewer.
     Facing,
+    /// Height component of the world-space normal: 1 where dust settles.
+    Up,
+    /// Strongest curvature of the shape, 1/cm; positive on outward edges.
+    Curve,
 }
-pub const INPUTS: usize = 21;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Un {
@@ -67,13 +71,67 @@ pub enum Bin {
     Less,
 }
 
-/// Noise functions; each yields several outputs read through `Graph::tex`.
+/// Patterns with one value: noise of several octaves, each `gain`/256 as
+/// strong as the one before.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Pattern {
+    Fbm,
+    Spots,
+    Scratch,
+}
+
+/// Noise functions; each yields several outputs read through `Graph::out`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Tex {
-    /// Outputs: value, d/dx, d/dy, d/dz. `gain` is in 1/256ths.
-    Fbm { octaves: u8, gain: u8 },
-    /// Outputs: f1, f2, id, grad f1 (3), grad f2 (3).
+    /// Outputs: value, lost variance, lost slope variance, gradient (3).
+    Layers { pattern: Pattern, octaves: u8, gain: u16 },
+    /// Outputs: f1, f2, id, share of variance lost, grad f1 (3), grad f2 (3).
     Cells,
+    /// Random number per integer cell. Outputs: value, lost variance.
+    PerCell,
+    /// Fractional part of x. Outputs: value, lost variance, slope.
+    Saw,
+}
+
+impl Tex {
+    /// First output of the gradient belonging to output `i`.
+    fn gradient(self, i: u8) -> Option<u8> {
+        match (self, i) {
+            (Tex::Layers { .. }, 0) => Some(3),
+            (Tex::Cells, 0) => Some(4),
+            (Tex::Cells, 1) => Some(7),
+            (Tex::Saw, 0) => Some(2),
+            _ => None,
+        }
+    }
+
+    /// Variance filtered out of output `i`: another output and a factor.
+    fn lost(self, i: u8) -> Option<(u8, f32)> {
+        match (self, i) {
+            (Tex::Layers { .. } | Tex::PerCell | Tex::Saw, 0) => Some((1, 1.0)),
+            (Tex::Cells, 0..=2) => Some((3, noise::CELLS_VARIANCE[i as usize])),
+            _ => None,
+        }
+    }
+
+    /// Variance filtered out of the slope of output `i` along one axis.
+    fn lost_slope(self, i: u8) -> Option<(u8, f32)> {
+        match (self, i) {
+            (Tex::Layers { .. }, 0) => Some((2, 1.0)),
+            // Distances have unit slope in a random direction.
+            (Tex::Cells, 0 | 1) => Some((3, 1.0 / 3.0)),
+            _ => None,
+        }
+    }
+}
+
+/// What a derivative is taken with respect to.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+enum Wrt {
+    /// Object-space x, y or z.
+    Axis(u8),
+    /// Any other quantity in the graph.
+    Node(N),
 }
 
 /// Handle to a node.
@@ -97,7 +155,7 @@ enum Node {
 pub struct Graph {
     nodes: Vec<Node>,
     index: HashMap<Node, N>,
-    derivs: HashMap<(N, u8), N>,
+    derivs: HashMap<(N, Wrt), N>,
 }
 
 fn fold1(op: Un, a: f32) -> f32 {
@@ -245,18 +303,25 @@ impl Graph {
     /// Partial derivative with respect to object-space x, y or z (`axis` 0-2).
     /// Normals and footprints count as constants.
     pub fn deriv(&mut self, n: N, axis: u8) -> N {
-        if let Some(&d) = self.derivs.get(&(n, axis)) {
+        self.derive(n, Wrt::Axis(axis))
+    }
+
+    fn derive(&mut self, n: N, x: Wrt) -> N {
+        if x == Wrt::Node(n) {
+            return self.k(1.0);
+        }
+        if let Some(&d) = self.derivs.get(&(n, x)) {
             return d;
         }
-        let d = match self.nodes[n.0 as usize] {
-            Node::In(Input::X) if axis == 0 => self.k(1.0),
-            Node::In(Input::Y) if axis == 1 => self.k(1.0),
-            Node::In(Input::Z) if axis == 2 => self.k(1.0),
-            Node::In(Input::U) => self.input([Input::Ux, Input::Uy, Input::Uz][axis as usize]),
-            Node::In(Input::V) => self.input([Input::Vx, Input::Vy, Input::Vz][axis as usize]),
-            Node::K(_) | Node::In(_) | Node::Tex(..) => self.k(0.0),
-            Node::Un(op, a) => {
-                let da = self.deriv(a, axis);
+        let d = match (self.nodes[n.0 as usize], x) {
+            (Node::In(Input::X), Wrt::Axis(0)) => self.k(1.0),
+            (Node::In(Input::Y), Wrt::Axis(1)) => self.k(1.0),
+            (Node::In(Input::Z), Wrt::Axis(2)) => self.k(1.0),
+            (Node::In(Input::U), Wrt::Axis(a)) => self.input([Input::Ux, Input::Uy, Input::Uz][a as usize]),
+            (Node::In(Input::V), Wrt::Axis(a)) => self.input([Input::Vx, Input::Vy, Input::Vz][a as usize]),
+            (Node::K(_) | Node::In(_) | Node::Tex(..), _) => self.k(0.0),
+            (Node::Un(op, a), _) => {
+                let da = self.derive(a, x);
                 if self.constant(da) == Some(0.0) {
                     da
                 } else {
@@ -264,23 +329,17 @@ impl Graph {
                     self.mul(slope, da)
                 }
             }
-            Node::Bin(op, a, b) => self.deriv_bin(op, a, b, n, axis),
-            Node::Sel(c, a, b) => {
-                let (da, db) = (self.deriv(a, axis), self.deriv(b, axis));
+            (Node::Bin(op, a, b), _) => self.derive_bin(op, a, b, n, x),
+            (Node::Sel(c, a, b), _) => {
+                let (da, db) = (self.derive(a, x), self.derive(b, x));
                 self.select(c, da, db)
             }
-            Node::Out(t, i) => {
-                let Node::Tex(kind, p) = self.nodes[t.0 as usize] else { unreachable!("Out of a non-texture") };
-                let grad = match (kind, i) {
-                    (Tex::Fbm { .. }, 0) => Some(1),
-                    (Tex::Cells, 0) => Some(3),
-                    (Tex::Cells, 1) => Some(6),
-                    _ => None,
-                };
+            (Node::Out(t, i), _) => {
+                let (kind, p) = self.texture(t);
                 let mut sum = self.k(0.0);
-                if let Some(first) = grad {
-                    for (k, c) in p[..3].iter().enumerate() {
-                        let dc = self.deriv(*c, axis);
+                if let Some(first) = kind.gradient(i) {
+                    for (k, c) in p.iter().enumerate() {
+                        let dc = self.derive(*c, x);
                         if self.constant(dc) != Some(0.0) {
                             let g = self.out(t, first + k as u8);
                             let term = self.mul(g, dc);
@@ -291,8 +350,93 @@ impl Graph {
                 sum
             }
         };
-        self.derivs.insert((n, axis), d);
+        self.derivs.insert((n, x), d);
         d
+    }
+
+    /// Kind and coordinates of a noise node.
+    fn texture(&self, t: N) -> (Tex, [N; 3]) {
+        match self.nodes[t.0 as usize] {
+            Node::Tex(kind, [x, y, z, _]) => (kind, [x, y, z]),
+            _ => unreachable!("not a texture"),
+        }
+    }
+
+    /// Variance that footprint filters removed from `n`: to first order, the
+    /// sum over every noise it reads.
+    pub fn lost(&mut self, n: N) -> N {
+        let mut sum = self.k(0.0);
+        for (o, t, i) in self.noises(n) {
+            let (kind, _) = self.texture(t);
+            if let Some((from, scale)) = kind.lost(i) {
+                let part = self.passed_on(n, o, t, from, scale);
+                sum = self.sum(sum, part);
+            }
+        }
+        sum
+    }
+
+    /// Variance that footprint filters removed from the slope of `n` along
+    /// each object axis.
+    pub fn lost_slope(&mut self, n: N) -> [N; 3] {
+        let mut sum = [self.k(0.0); 3];
+        for (o, t, i) in self.noises(n) {
+            let (kind, p) = self.texture(t);
+            let Some((from, scale)) = kind.lost_slope(i) else { continue };
+            let part = self.passed_on(n, o, t, from, scale);
+            for (axis, sum) in sum.iter_mut().enumerate() {
+                for c in p {
+                    let rate = self.deriv(c, axis as u8);
+                    let rate2 = self.mul(rate, rate);
+                    let part = self.mul(part, rate2);
+                    *sum = self.sum(*sum, part);
+                }
+            }
+        }
+        sum
+    }
+
+    /// Output `from` of noise `t` times `scale`, seen through what `n` makes
+    /// of the noise's output `o`.
+    fn passed_on(&mut self, n: N, o: N, t: N, from: u8, scale: f32) -> N {
+        let s = self.derive(n, Wrt::Node(o));
+        if self.constant(s) == Some(0.0) {
+            return s;
+        }
+        let (v, k) = (self.out(t, from), self.k(scale));
+        let (s2, v) = (self.mul(s, s), self.mul(v, k));
+        self.mul(s2, v)
+    }
+
+    /// Noise outputs `n` depends on: the output, its noise and its number.
+    fn noises(&self, n: N) -> Vec<(N, N, u8)> {
+        let mut seen = vec![false; n.0 as usize + 1];
+        seen[n.0 as usize] = true;
+        let mut found = vec![];
+        for i in (0..seen.len()).rev() {
+            if !seen[i] {
+                continue;
+            }
+            for a in self.operands(i) {
+                seen[a.0 as usize] = true;
+            }
+            if let Node::Out(t, k) = self.nodes[i] {
+                found.push((N(i as u32), t, k));
+            }
+        }
+        found
+    }
+
+    /// Nodes that node `i` reads. They always come before it.
+    fn operands(&self, i: usize) -> Vec<N> {
+        match self.nodes[i] {
+            Node::K(_) | Node::In(_) => vec![],
+            Node::Un(_, a) => vec![a],
+            Node::Bin(_, a, b) => vec![a, b],
+            Node::Sel(c, a, b) => vec![c, a, b],
+            Node::Tex(_, p) => p.to_vec(),
+            Node::Out(t, _) => vec![t],
+        }
     }
 
     fn slope(&mut self, op: Un, a: N, value: N) -> N {
@@ -330,8 +474,8 @@ impl Graph {
         }
     }
 
-    fn deriv_bin(&mut self, op: Bin, a: N, b: N, value: N, axis: u8) -> N {
-        let (da, db) = (self.deriv(a, axis), self.deriv(b, axis));
+    fn derive_bin(&mut self, op: Bin, a: N, b: N, value: N, x: Wrt) -> N {
+        let (da, db) = (self.derive(a, x), self.derive(b, x));
         match op {
             Bin::Add => self.sum(da, db),
             Bin::Sub => self.sub(da, db),
@@ -381,19 +525,9 @@ impl Graph {
         for o in outputs {
             uses[o.0 as usize] += 1;
         }
-        let operands = |i: usize| -> Vec<N> {
-            match self.nodes[i] {
-                Node::K(_) | Node::In(_) => vec![],
-                Node::Un(_, a) => vec![a],
-                Node::Bin(_, a, b) => vec![a, b],
-                Node::Sel(c, a, b) => vec![c, a, b],
-                Node::Tex(_, p) => p.to_vec(),
-                Node::Out(t, _) => vec![t],
-            }
-        };
         for i in (0..n).rev() {
             if uses[i] > 0 {
-                for a in operands(i) {
+                for a in self.operands(i) {
                     uses[a.0 as usize] += 1;
                 }
             }
@@ -417,12 +551,22 @@ impl Graph {
             }
         }
 
+        // How many outputs of each noise are read; gradients come last, so
+        // noises used for colour alone skip them.
+        let mut width = vec![1u16; n];
+        for &i in &live {
+            if let Node::Out(t, k) = self.nodes[i] {
+                let w = &mut width[t.0 as usize];
+                *w = (*w).max(k as u16 + 1);
+            }
+        }
+
         let mut last = vec![0usize; n];
         for &i in &live {
             let ops = match mad.get(&i) {
                 Some(&(x, y, c)) => vec![x, y, c],
                 None if fused[i] => vec![],
-                None => operands(i),
+                None => self.operands(i),
             };
             for a in ops {
                 last[a.0 as usize] = i;
@@ -441,7 +585,8 @@ impl Graph {
 
         let mut p = Program::default();
         let mut reg = vec![u16::MAX; n];
-        let mut free: Vec<u16> = vec![];
+        // Free runs of registers, by length.
+        let mut free: HashMap<u16, Vec<u16>> = HashMap::new();
         let mut count = 0u16;
         // Constants and inputs hold their registers for the whole program.
         for &i in &live {
@@ -469,34 +614,31 @@ impl Graph {
                 continue;
             }
             let r = |a: N| reg[a.0 as usize];
-            let (op, args, width) = if let Some(&(x, y, c)) = mad.get(&i) {
-                (Op::Mad, [r(x), r(y), r(c), 0], 1)
+            let (op, args) = if let Some(&(x, y, c)) = mad.get(&i) {
+                (Op::Mad, [r(x), r(y), r(c), 0])
             } else {
                 match self.nodes[i] {
-                    Node::Un(u, a) => (Op::Un(u), [r(a), 0, 0, 0], 1),
-                    Node::Bin(b, x, y) => (Op::Bin(b), [r(x), r(y), 0, 0], 1),
-                    Node::Sel(c, a, b) => (Op::Sel, [r(c), r(a), r(b), 0], 1),
-                    Node::Tex(t @ Tex::Fbm { .. }, q) => (Op::Tex(t), q.map(r), 4),
-                    Node::Tex(t @ Tex::Cells, q) => (Op::Tex(t), q.map(r), 9),
+                    Node::Un(u, a) => (Op::Un(u), [r(a), 0, 0, 0]),
+                    Node::Bin(b, x, y) => (Op::Bin(b), [r(x), r(y), 0, 0]),
+                    Node::Sel(c, a, b) => (Op::Sel, [r(c), r(a), r(b), 0]),
+                    Node::Tex(t, q) => (Op::Tex(t, width[i] as u8), q.map(r)),
                     _ => unreachable!(),
                 }
             };
             for (first, w) in expiring.remove(&i).unwrap_or_default() {
-                free.extend(first..first + w);
+                free.entry(w).or_default().push(first);
             }
-            let dst = if width == 1 {
-                free.pop().unwrap_or_else(|| {
-                    count += 1;
-                    count - 1
-                })
-            } else {
-                count += width;
-                count - width
-            };
+            // A noise writes its outputs while still reading its operands,
+            // but group by group, so both may share registers.
+            let w = width[i];
+            let dst = free.entry(w).or_default().pop().unwrap_or_else(|| {
+                count += w;
+                count - w
+            });
             reg[i] = dst;
             p.code.push(Inst { op, dst, args });
             if last[i] != usize::MAX {
-                expiring.entry(last[i]).or_default().push((dst, width));
+                expiring.entry(last[i]).or_default().push((dst, w));
             }
         }
         p.regs = count as usize;

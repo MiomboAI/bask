@@ -1,6 +1,6 @@
 //! The register machine that runs compiled fields.
 
-use crate::graph::{Bin, Input, Tex, Un};
+use crate::graph::{Bin, Input, Pattern, Tex, Un};
 use crate::noise;
 use em_base::{Fx8, Mx8, V3x8};
 use std::cell::Cell;
@@ -15,7 +15,8 @@ pub(crate) enum Op {
     Bin(Bin),
     Mad,
     Sel,
-    Tex(Tex),
+    /// A noise and how many of its outputs are read.
+    Tex(Tex, u8),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -182,31 +183,62 @@ fn exec(i: &Inst, r: &[Reg], n: usize) {
         },
         Op::Mad => map3(r, i, n, |a, b, c| a.mul_add(b, c)),
         Op::Sel => map3(r, i, n, |c, a, b| c.gt(Fx8::zero()).select(a, b)),
-        Op::Tex(t) => {
-            let [x, y, z, w] = i.args.map(|k| &r[k as usize]);
-            let d = |k: usize| &r[i.dst as usize + k];
-            for g in 0..n {
-                let p = V3x8::new(x[g].get(), y[g].get(), z[g].get());
-                let store = |first: usize, v: V3x8| {
-                    d(first)[g].set(v.x);
-                    d(first + 1)[g].set(v.y);
-                    d(first + 2)[g].set(v.z);
+        Op::Tex(t, outs) => tex(t, outs as usize, i, r, n),
+    }
+}
+
+/// Run a noise. Outputs beyond the `outs` first ones are not wanted and may
+/// have no registers.
+fn tex(t: Tex, outs: usize, i: &Inst, r: &[Reg], n: usize) {
+    let [x, y, z, w] = i.args.map(|k| &r[k as usize]);
+    for g in 0..n {
+        let p = V3x8::new(x[g].get(), y[g].get(), z[g].get());
+        let w = w[g].get();
+        let put = |k: usize, v: Fx8| {
+            if k < outs {
+                r[i.dst as usize + k][g].set(v);
+            }
+        };
+        let put3 = |k: usize, v: V3x8| {
+            put(k, v.x);
+            put(k + 1, v.y);
+            put(k + 2, v.z);
+        };
+        match t {
+            Tex::Layers { pattern, octaves, gain } => {
+                let (o, k) = (octaves as u32, gain as f32 / 256.0);
+                let v = match (pattern, outs > 3) {
+                    (Pattern::Fbm, false) => noise::fbm::<false>(p, w, o, k),
+                    (Pattern::Fbm, true) => noise::fbm::<true>(p, w, o, k),
+                    (Pattern::Spots, false) => noise::spots::<false>(p, w, o, k),
+                    (Pattern::Spots, true) => noise::spots::<true>(p, w, o, k),
+                    (Pattern::Scratch, false) => noise::scratch::<false>(p, w, o, k),
+                    (Pattern::Scratch, true) => noise::scratch::<true>(p, w, o, k),
                 };
-                match t {
-                    Tex::Fbm { octaves, gain } => {
-                        let (v, dv) = noise::fbm(p, w[g].get(), octaves as u32, gain as f32 / 256.0);
-                        d(0)[g].set(v);
-                        store(1, dv);
-                    }
-                    Tex::Cells => {
-                        let c = noise::cells(p);
-                        d(0)[g].set(c.f1);
-                        d(1)[g].set(c.f2);
-                        d(2)[g].set(c.id);
-                        store(3, c.g1);
-                        store(6, c.g2);
-                    }
-                }
+                put(0, v.v);
+                put(1, v.lost);
+                put(2, v.lost_slope);
+                put3(3, v.g);
+            }
+            Tex::Cells => {
+                let c = if outs > 4 { noise::cells::<true>(p, w) } else { noise::cells::<false>(p, w) };
+                put(0, c.f1);
+                put(1, c.f2);
+                put(2, c.id);
+                put(3, c.lost);
+                put3(4, c.g1);
+                put3(7, c.g2);
+            }
+            Tex::PerCell => {
+                let (v, lost) = noise::per_cell(p, w);
+                put(0, v);
+                put(1, lost);
+            }
+            Tex::Saw => {
+                let (v, slope, lost) = noise::saw(p.x, w);
+                put(0, v);
+                put(1, lost);
+                put(2, slope);
             }
         }
     }
@@ -243,7 +275,7 @@ mod tests {
         let [x, y, z] = [Input::X, Input::Y, Input::Z].map(|i| g.input(i));
         let k = g.k(0.7);
         let p = [g.mul(x, k), g.mul(y, k), g.mul(z, k)];
-        let t = g.tex(Tex::Fbm { octaves: 2, gain: 128 }, p);
+        let t = g.tex(Tex::Layers { pattern: Pattern::Fbm, octaves: 2, gain: 128 }, p);
         let f = g.out(t, 0);
         let c = g.tex(Tex::Cells, p);
         let c = g.out(c, 0);

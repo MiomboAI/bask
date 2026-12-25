@@ -11,5 +11,5 @@ pub mod graph;
 pub mod noise;
 pub mod program;
 
-pub use graph::{Bin, Graph, Input, Tex, Un, N};
+pub use graph::{Bin, Graph, Input, Pattern, Tex, Un, N};
 pub use program::{at_point, Machine, Program, CHUNK};
