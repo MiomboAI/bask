@@ -398,7 +398,7 @@ impl Rig {
         if r.view.from.is_none() {
             r.stay_inside();
             if r.view.loose {
-                r.stay_above(names);
+                r.stay_above(names, b.lo.y);
             }
         }
         let eye = r.eye(0.0).0;
@@ -468,8 +468,9 @@ impl Rig {
     }
 
     /// `low` is as low as the ground allows: a lens lies on the table or the
-    /// grass, not under it.
-    fn stay_above(&mut self, names: &Names) {
+    /// grass, not under it, and does not look at the table from beyond and
+    /// below its edge.
+    fn stay_above(&mut self, names: &Names, foot: f32) {
         for t in [0.0, self.dur] {
             let (eye, aim, _) = self.eye(t);
             let from = v3(eye.x, eye.y.max(aim.y) + 1.0, eye.z);
@@ -477,7 +478,7 @@ impl Rig {
             let away = (eye - aim).len();
             // Half as thick as a camera is, but no higher than looks low.
             let body = (0.12 * away).min(4.0).max(0.03 * away).min(40.0);
-            let least = below.map_or(f32::NEG_INFINITY, |t| from.y - t) + body;
+            let least = below.map_or(foot, |t| foot.max(from.y - t)) + body;
             if eye.y < least {
                 self.view.up = ((least - aim.y) / away).clamp(-1.0, 1.0).asin().to_degrees();
             }

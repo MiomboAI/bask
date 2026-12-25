@@ -101,12 +101,17 @@ mat stone color=rgb(.30,.27,.225)
 mat marble color=rgb(.80,.77,.725) vein=rgb(.20,.19,.19) gloss=.13
   stock = 2.7,4.6,60
   q = p*.10+id*50
-  w = q+fbm(q*1.6,4)*(.55,.35,.45)
-  a = ridge(w*1.5,5)
-  b = ridge(w*4+9,4)
-  k = clamp(.8*smooth(.86,1.02,a)*(.35+.9*noise(w*3+5)^2*4)+.35*smooth(.9,1.02,b))
-  cloud = fbm(w*2.2+3,5)
-  color = mix(color*(1+.10*cloud-.10*smooth(.45,.95,a)),vein*(1.2+cloud),k*.75)
+  // Sheets of grey run one way through the stone, bent a little and frayed.
+  w = q+.22*(fbm(q*.7,3),fbm(q*.7+9,3),fbm(q*.7+17,3))+.02*fbm(q*9,3)
+  across = .62*w.x-.6*w.z+.5*w.y
+  along = .7*w.x+.71*w.z
+  way = (.35*along,1.5*across,.7*(w.y-.3*w.x))
+  a = ridge(way,5,.6)
+  b = ridge((1.3*along+1.1*across,2.6*across-.9*along,1.4*w.y)+4,4,.6)
+  here = smooth(-.35,.45,fbm(w*.9+5,3))
+  k = clamp(.75*here*smooth(.80,1.03,a)^2+.22*(1-.6*here)*smooth(.86,1.02,b)^2)
+  cloud = fbm(way*(3,2,3)+3,5)
+  color = mix(color*(1+.07*cloud-.16*here*smooth(.35,.98,a)),vein*(1.3+cloud),k)
   rough = gloss+.05*fbm(p*.5,3)+.05*k
   haze = .12
 

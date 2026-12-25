@@ -95,11 +95,12 @@ def leaflet long=1.5 wide=.3 curl=.5 : sepal
   extrude 0,0 wide*.8,long*.22 wide,long*.5 wide*.5,long*.8 0,long -wide*.5,long*.8 -wide,long*.5 -wide*.8,long*.22 height .035 smooth warp (p.x,p.y+curl*p.z*p.z/long+.6*p.x*p.x-.1*p.z,p.z)
 
 def strawberry_up kinds=4
-  lathe 0,0 .55,.08 1.15,.75 1.6,1.8 1.66,2.75 1.25,3.5 .5,3.72 0,3.6 smooth strawberry_flesh kind rnd()*50 scale .92..1.08,.9..1.1,.85..1.05
+  h = .9+.2*rnd()
+  lathe 0,0 .55,.08 1.15,.75 1.6,1.8 1.66,2.75 1.25,3.5 .5,3.72 0,3.6 smooth strawberry_flesh kind rnd()*50 scale .92..1.08,h,.85..1.05
     cover 180 spiral press .05 where step(p.y,3.5) ball .075 pip seg 8 scale .75,.45,1.25
   for i 9
-    leaflet 1.2..1.9 .24...36 -.1...5 at 0,3.68,0 turn i*40+(-14..14)
-  tube 0,3.5,0 .1,4.1,.05 .3,4.7,.1 radius .09 sepal
+    leaflet 1.2..1.9 .24...36 -.1...5 at 0,3.7*h+.03,0 turn i*40+(-14..14)
+  tube 0,3.5*h,0 .1,4.1*h,.05 .3,4.7*h,.1 radius .09 sepal
 
 def strawberry
   strawberry_up tilt 75..108,0 turn 0..360 scale .9..1.12
@@ -403,7 +404,7 @@ def egg half=off : eggshell
   else
     lathe 0,0 .8,.12 1.75,1 2.18,2.4 1.85,4.1 1.1,5.3 .5,5.72 0,5.82 smooth tilt 84..96,0 turn 0..360 scale .95..1.05
 
-mat cheese_paste color=rgb(.80,.52,.13)
+mat cheese_paste color=rgb(.90,.70,.27)
   color = color*(1+.05*fbm(p*.35,3))
   rough = .42+.08*fbm(p*1.3,3)
   sss = .85
