@@ -79,6 +79,7 @@ mat strawberry_flesh kind=0
   displace = .12*fbm(p*.6+kind,2)
 
 mat pip color=rgb(.60,.34,.07)
+  stock = 1.1,1.5,5
   color = color*(.75+.5*rnd())
   rough = .35
 
@@ -209,6 +210,7 @@ def bread_slice kinds=3 thick=1.3 : crust
 // ---- Coffee.
 
 mat roasted color=rgb(.058,.026,.013)
+  stock = .7,1.6,7
   crease = smooth(.055,.015,abs(p.z-.05*sin(p.x*6)))*step(.55,n.y)
   color = mix(color*(1+.3*fbm(p*3+id*50,3)),rgb(.20,.11,.055),crease*.7)
   rough = .42+.08*fbm(p*5,3)
@@ -385,6 +387,7 @@ def fried_egg kinds=3 : eggwhite
   lathe 1.75,.35 1.68,.85 1.35,1.25 .75,1.5 0,1.58 smooth yolk at .2,0,-.15
 
 mat eggshell color=rgb(.50,.25,.125)
+  stock = 1.1,2.5,20
   color = color*(1+.10*fbm(p*1.1+id*50,4))*(1+.35*smooth(.12,.04,cells(p*2.2+id*30))*step(.6,rnd()))
   rough = .55
   sss = .3
@@ -429,6 +432,7 @@ def croissant kinds=3 : pastry
   tube -5.2,.9,3.4,.35 -4.7,1.2,1.2,1 -3,1.7,-.7,1.75 0,2,-1.5,2.15 3,1.7,-.7,1.75 4.7,1.2,1.2,1 5.2,.9,3.4,.35 flat .82
 
 mat cookie_dough kind=0 color=rgb(.50,.27,.095)
+  stock = .7,.8,3
   q = p+kind
   c = crack(q*(.55,.2,.55)+.35*fbm(q*.8,3))
   edge = smooth(2.2,3.8,len(p.x,p.z))
@@ -440,6 +444,7 @@ mat cookie_dough kind=0 color=rgb(.50,.27,.095)
   bump = .02*fbm(q*6,4)
 
 mat cocoa color=rgb(.075,.030,.015)
+  stock = 1.3,1.4,5
   color = color*(1+.12*fbm(p*.8+id*20,3))
   rough = .3+.1*fbm(p*1.2+id*9,4)
   coat = .25
@@ -474,6 +479,7 @@ def chocolate w=4 d=6 : squares
 // ---- Sweet and spice.
 
 mat sugar color=rgb(.80,.79,.75)
+  stock = 1.6,2,6
   g = hash(floor(p*17))
   color = color*(.92+.12*g)
   rough = mix(.75,.12,step(.93,g))
@@ -491,6 +497,7 @@ def ice_cube kinds=4 : ice
   solid 3.6,3.4,3.6 boxed(p-(0,1.6,0),(2.7,2.5,2.7))-.3+.14*fbm(p*.7+k,2)+.02*fbm(p*2.2+k,2) res .05
 
 mat bark color=rgb(.24,.095,.035)
+  stock = .6,1.5,5
   color = color*(1+.25*fbm((uv.x*.5,uv.y*6,3),4))*(1+.12*fbm(p*2+id*9,3))
   rough = .75
   bump = .012*fbm((uv.x*.6,uv.y*9,3),4)
@@ -501,6 +508,7 @@ def cinnamon : bark
   band -(.18+.62*u)*cos(u*13)-.62,.95+(.18+.62*u)*sin(u*13) width 7..9 thick .09
 
 mat almond_skin color=rgb(.33,.145,.05)
+  stock = 1,1.6,7
   l = fbm((atan(p.y-.45,p.x)*5,p.z*.35,id*20),4)
   color = color*(1+.35*l)*(1+.15*fbm(p*3+id*30,3))
   rough = .62+.1*l

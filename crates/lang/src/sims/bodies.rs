@@ -9,6 +9,7 @@ use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, Shape};
+use em_scene::sound::Stock;
 use em_sim::form::Form;
 use em_sim::rigid::{Rigid, Start, Touch};
 use em_sim::{Bake, Obstacle, GRAVITY};
@@ -82,6 +83,17 @@ fn framed(pieces: &[Piece]) -> (Xf, Vec<Piece>) {
     (frame, pieces.iter().map(|p| Piece { xf: back * p.xf, ..p.clone() }).collect())
 }
 
+/// Weight per volume of a body made of several stuffs, by the size of the
+/// boxes around its parts.
+fn density(pieces: &[Piece]) -> f32 {
+    let room = |p: &Piece| {
+        let s = p.shape.bounds().transformed(&p.xf).size();
+        (s.x * s.y * s.z).max(1e-9)
+    };
+    let all = pieces.iter().fold((0.0, 0.0), |(m, v), p| (m + room(p) * p.mats[0].stock.density, v + room(p)));
+    all.0 / all.1
+}
+
 /// Objects stand on y = 0, whether or not something is drawn there.
 fn ground() -> Obstacle {
     Obstacle::still(Arc::new(Shape::new(shapes::plane(1e4, 1e4))), Xf::ID)
@@ -89,20 +101,23 @@ fn ground() -> Obstacle {
 
 /// All loose bodies of a shot.
 pub(super) struct Cast {
-    bake: Rc<RefCell<Bake<Rigid>>>,
-    actors: Vec<Actor>,
+    pub bake: Rc<RefCell<Bake<Rigid>>>,
+    pub actors: Vec<Actor>,
+    /// What they can run into, and what that is made of.
+    pub near: Vec<(Obstacle, Stock)>,
 }
 
-struct Actor {
-    tag: u64,
+pub(super) struct Actor {
+    pub tag: u64,
     /// When it appears.
     from: f32,
     /// In the body's frame.
-    pieces: Vec<Piece>,
+    pub pieces: Vec<Piece>,
 }
 
 impl Cast {
-    pub fn new(orders: &[Order], obstacles: &[Obstacle], end: f32, bakes: &mut Bodies) -> Option<Cast> {
+    /// `stocks` says what each of the `obstacles` is made of.
+    pub fn new(orders: &[Order], obstacles: &[Obstacle], stocks: &[Stock], end: f32, bakes: &mut Bodies) -> Option<Cast> {
         let (mut actors, mut starts) = (vec![], vec![]);
         let mut key = 0;
         let mut room = Aabb::EMPTY;
@@ -119,28 +134,30 @@ impl Cast {
             let spin = o.xf.vector(b.free.spin) * std::f32::consts::TAU;
             let wait = b.free.after.max(0.0);
             let touch = b.free.touch();
+            let mass = form.volume * density(&pieces);
             key = keyed(hash::combine64(key, form_key), &at);
-            for v in [speed.x, speed.y, speed.z, spin.x, spin.y, spin.z, wait, touch.bounce] {
+            for v in [speed.x, speed.y, speed.z, spin.x, spin.y, spin.z, wait, touch.bounce, mass] {
                 key = hash::combine64(key, v.to_bits() as u64);
             }
             room = room.union(&reach(at.point(form.center), form.radius, speed, end));
-            starts.push(Start { form, at, speed, spin, wait, hidden: b.hidden, touch });
+            starts.push(Start { form, mass, at, speed, spin, wait, hidden: b.hidden, touch });
             actors.push(Actor { tag: o.tag, from: if b.hidden { wait } else { 0.0 }, pieces });
         }
         if actors.is_empty() {
             return None;
         }
-        let around = |o: &&Obstacle| o.moves() || o.shape.bounds().transformed(&o.path[0]).meets(&room);
-        let mut near: Vec<Obstacle> = obstacles.iter().filter(around).cloned().collect();
-        near.push(ground());
-        for o in &near[..near.len() - 1] {
+        let around = |o: &(&Obstacle, &Stock)| o.0.moves() || o.0.shape.bounds().transformed(&o.0.path[0]).meets(&room);
+        let near: Vec<(Obstacle, Stock)> =
+            obstacles.iter().zip(stocks).filter(around).map(|(o, s)| (o.clone(), *s)).collect();
+        for (o, _) in &near {
             key = hash::combine64(key, Arc::as_ptr(&o.shape) as u64);
             key = o.path.iter().fold(key, keyed);
         }
         let bake = bakes.rigid.entry(key).or_insert_with(|| {
-            Rc::new(RefCell::new(Bake::new(Rigid::new(&near, starts, room))))
+            let all: Vec<Obstacle> = near.iter().map(|o| o.0.clone()).chain([ground()]).collect();
+            Rc::new(RefCell::new(Bake::new(Rigid::new(&all, starts, room))))
         });
-        Some(Cast { bake: bake.clone(), actors })
+        Some(Cast { bake: bake.clone(), actors, near })
     }
 
     /// The pieces of every body present at `t`, each with the tag of its order.
@@ -255,7 +272,7 @@ impl Builder<'_> {
             let (frame, pieces) = framed(&p.group.pieces);
             let form = self.cache.bakes.bodies.form(&pieces).1;
             let touch = Touch { bounce: 0.05, roll: 0.05, ..Touch::default() };
-            starts.push(Start { form, at: at * frame, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch });
+            starts.push(Start { mass: form.volume * density(&pieces), form, at: at * frame, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch });
             frames.push(frame.inverse());
         }
         let margin = v3(spread + 4.0 * size, 0.0, spread + 4.0 * size);

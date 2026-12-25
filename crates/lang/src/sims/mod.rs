@@ -3,6 +3,7 @@
 //! played out against it, for the whole shot at once.
 
 mod bodies;
+mod heard;
 mod pool;
 mod pour;
 
@@ -11,6 +12,7 @@ use crate::error::Error;
 use crate::group::{Group, Piece, Solid};
 use bodies::{Bodies, Cast};
 use em_base::{hash, Aabb, Xf, V3};
+use em_scene::sound::{Cue, Stock};
 use em_sim::{Obstacle, RATE};
 use pool::{Basin, Fill, Pools};
 use pour::{Jug, Poured, Pours};
@@ -76,6 +78,8 @@ pub struct Physics {
     cast: Option<Cast>,
     pours: Vec<Poured>,
     basins: Vec<Basin>,
+    /// What the pours sound like, in scene time.
+    flows: Vec<Cue>,
 }
 
 impl Physics {
@@ -108,11 +112,10 @@ impl Physics {
         } else {
             note(first);
         }
-        let solid = |p: &&Piece| !p.off_camera && p.light.is_none();
-        let obstacles: Vec<Obstacle> = first
-            .pieces
-            .iter()
-            .filter(solid)
+        let solid: Vec<&Piece> = first.pieces.iter().filter(|p| !p.off_camera && p.light.is_none()).collect();
+        let stocks: Vec<Stock> = solid.iter().map(|p| p.mats[0].stock).collect();
+        let obstacles: Vec<Obstacle> = solid
+            .into_iter()
             .map(|p| {
                 let mut path = paths.remove(&p.id).unwrap_or(vec![p.xf]);
                 if path.iter().all(|x| *x == path[0]) {
@@ -121,10 +124,12 @@ impl Physics {
                 Obstacle { shape: p.shape.clone(), path }
             })
             .collect();
-        let cast = Cast::new(&first.sims, &obstacles, end, &mut bakes.bodies);
+        let cast = Cast::new(&first.sims, &obstacles, &stocks, end, &mut bakes.bodies);
         let (mut pours, mut basins): (Vec<Poured>, Vec<Basin>) = Default::default();
+        let mut flows = vec![];
         for o in &first.sims {
             let Task::Pour(j) = &o.task else { continue };
+            flows.extend(heard::flow(o, j, end));
             let path = spouts.remove(&o.id).unwrap_or(vec![o.xf.point(j.from)]);
             let Some(vessel) = j.pool(&o.xf, end) else {
                 pours.push(Poured::new(o, j, path, &obstacles, end, &mut bakes.pours));
@@ -137,7 +142,7 @@ impl Physics {
             basins[k].add(o, j, path);
         }
         basins.iter_mut().for_each(|b| b.close(end, &mut bakes.pools));
-        Ok(Physics { cast, pours, basins })
+        Ok(Physics { cast, pours, basins, flows })
     }
 
     /// Replace the orders in `all` by what has become of them at scene time

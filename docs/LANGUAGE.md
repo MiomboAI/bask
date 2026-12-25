@@ -89,6 +89,7 @@ documentary`, leanings `moody bright soft punchy faded warm cool mono clean`,
 `rain sea wind fire stream birds crickets room cafe city clock steps pour
 thunder drip splash clink page cloth bell`; a number is dB, plus `soft loud near
 far left right muffled`. Written inside an object or `def` it comes from there.
+What physics moves or pours is heard without a word; `sound none` stops that.
 `music [piano strings guitar bass bells] [calm sad hopeful dark warm playful]`,
 optional `tempo 80` and `"Dm9 G13 Cmaj9"`; its beats settle on the cuts.
 **Motion** any value may use `t`, `ease(1,3)` (0 to 1 between those

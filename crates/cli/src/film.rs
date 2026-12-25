@@ -52,7 +52,7 @@ pub fn render(args: &Args) -> Result<(), String> {
             }
             Ok(())
         })?;
-        track.shot(frames as f32 / fps, std::mem::take(&mut take.stage.sounds));
+        track.shot(frames as f32 / fps, take.stage.sounds());
         cache = std::mem::take(&mut take.stage.cache);
     }
     enc.ok_or("no frames to render")?.finish()?;

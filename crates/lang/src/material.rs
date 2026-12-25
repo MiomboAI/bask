@@ -12,6 +12,7 @@ use crate::eval::{Coarse, Held, Voice};
 use crate::value::{Val, S};
 use em_base::{hash, v3, V3};
 use em_field::{Graph, Program, Un, N};
+use em_scene::sound::Stock;
 use em_scene::{Material, Medium, Slot};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -36,9 +37,11 @@ const FIELDS: &[(&str, Slot, usize)] = &[
     ("glow", Slot::EmitR, 3),
 ];
 
-/// Properties of the whole body. `bump` and `displace` are heights in cm.
+/// Properties of the whole body. `bump` and `displace` are heights in cm;
+/// `stock` is a density in g/cm^3, the speed of sound in km/s and the number of
+/// swings after which a blow has died down.
 const REST: &[&str] =
-    &["bump", "displace", "ior", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth", "visc", "foam"];
+    &["bump", "displace", "ior", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth", "visc", "foam", "stock"];
 
 /// Setting that enlarges the whole pattern of a material, relief included.
 const COARSE: &str = "coarse";
@@ -67,6 +70,7 @@ pub struct Mat {
     /// last on it.
     pub visc: Option<f32>,
     pub foam: f32,
+    pub stock: Stock,
     pub key: u64,
 }
 
@@ -385,7 +389,12 @@ impl Builder<'_> {
         m.program = self.env.graph.as_ref().unwrap().compile(&outs);
         let visc = constant(self, "visc")?.map(|v| v.x);
         let foam = scalar(self, "foam", 0.4)?.max(0.0);
-        Ok(Mat { mat: Arc::new(m), displace, grained: self.env.asked_sides, visc, foam, key })
+        let stock = constant(self, "stock")?.map_or(Stock::default(), |v| Stock {
+            density: v.x.max(0.01),
+            speed: v.y.max(0.01),
+            ring: v.z.max(0.5),
+        });
+        Ok(Mat { mat: Arc::new(m), displace, grained: self.env.asked_sides, visc, foam, stock, key })
     }
 
     /// Slopes of the bump height, if it has any. Relief too fine for a pixel

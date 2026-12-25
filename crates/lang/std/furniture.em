@@ -4,6 +4,7 @@
 // the wall behind it.
 
 mat floorboards color=#7a5a3c w=13
+  stock = .65,3,14
   i = floor(p.x/w)
   j = floor(p.z/190+cellid((i,3,1))*7)
   e = min(min(fract(p.x/w),1-fract(p.x/w))*w,min(fract(p.z/190+cellid((i,3,1))*7),1)*190)
@@ -37,6 +38,7 @@ mat crown : foliage color=#5d7a35
 
 // Lit from within, brightest where the bulb is.
 mat lampshade nits=1400 mid=11
+  stock = .3,1,2
   color = #e9d3b0
   rough = .9
   glow = kelvin(2600)*nits*(.45+.55*exp(-((p.y-mid)/9)*((p.y-mid)/9)))

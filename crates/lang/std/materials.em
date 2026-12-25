@@ -12,6 +12,7 @@ mat matte color=#b9b2a6
 // much boards differ. Colours are those of oiled wood.
 
 mat wood color=rgb(.31,.17,.08) gloss=.40 ring=.5 late=.5 pore=.4 streak=.5 vary=.3 board=11 seam=.012
+  stock = .65,3,18
   b = grain.z/board+.5
   s = floor(b)+17
   h = hash((s,id*97,1))
@@ -47,7 +48,9 @@ mat cherry : wood color=rgb(.27,.115,.048) ring=.3 late=.25 pore=.3 streak=.5
 mat mahogany : wood color=rgb(.155,.050,.023) ring=.15 late=.3 pore=.9 streak=.7
 mat teak : wood color=rgb(.25,.13,.056) ring=.4 late=.35 pore=.7 streak=.9
 mat ebony : wood color=rgb(.026,.020,.017) ring=.3 late=.3 pore=.4 streak=1 gloss=.28
+  stock = 1.1,3.8,30
 mat bamboo : wood color=rgb(.50,.30,.12) ring=.12 pore=.5 streak=.2 board=2
+  stock = .7,4,30
 
 // Paint over wood: brushed on, chipped where edges get knocked.
 mat painted color=#8fa39a gloss=.42 : wood color=rgb(.38,.26,.15) gloss=.7 seam=.05
@@ -70,6 +73,7 @@ mat plywood : birch
   color = mix(color,color*(.66+.4*ply)*(1+.3*fibre),1-abs(n.y))
 
 mat cork color=rgb(.40,.235,.12)
+  stock = .2,.5,2
   c = p*3.2+.35*fbm(p*4,2)
   k = crack(c)
   color = color*(.62+.6*cellid(c))*(1+.25*fbm(p*7,3))*(1-.6*smooth(.16,0,k))
@@ -79,6 +83,7 @@ mat cork color=rgb(.40,.235,.12)
 // ---- Stone and earth. o keeps two stones of one kind from being the same.
 
 mat stone color=rgb(.30,.27,.225)
+  stock = 2.6,3.8,25
   o = id*50
   lay = fbm(p*(.25,.5,.25)+o,4)
   grit = fbm(p*7+o,4)
@@ -87,6 +92,7 @@ mat stone color=rgb(.30,.27,.225)
   bump = .10*fbm(p*.5+o,3)+.045*ridge(p*1.4+o,5)+.012*grit
 
 mat marble color=rgb(.80,.77,.725) vein=rgb(.20,.19,.19) gloss=.13
+  stock = 2.7,4.6,60
   q = p*.10+id*50
   w = q+fbm(q*1.6,4)*(.55,.35,.45)
   a = ridge(w*1.5,5)
@@ -106,6 +112,7 @@ mat travertine : marble color=rgb(.62,.50,.36) vein=rgb(.36,.25,.155) gloss=.4
 
 // Crystals of feldspar, quartz and mica, cut and polished.
 mat granite color=rgb(.36,.33,.30) gloss=.14
+  stock = 2.7,4.8,60
   g = p*2.6+.25*fbm(p*5,2)+id*50
   a = cellid(g)
   c = cellid(g*2.3+9)
@@ -117,6 +124,7 @@ mat granite color=rgb(.36,.33,.30) gloss=.14
   bump = .0008*fbm(p*20,2)
 
 mat slate color=rgb(.062,.068,.077)
+  stock = 2.8,4.8,60
   o = id*50
   lay = fbm(p*(.16,2.2,.16)+o,4)
   rift = fbm(p*(.22,.5,.22)+o,5)
@@ -126,6 +134,7 @@ mat slate color=rgb(.062,.068,.077)
   bump = .028*steps+.05*rift+.004*fbm(p*9,4)
 
 mat sandstone color=rgb(.45,.33,.205)
+  stock = 2.2,3,15
   band = fbm((p.y*1.1+.5*fbm(p*.12,3),id*50,p.z*.02),5)
   grain = fbm(p*26,3)
   color = color*(1+.32*band+.22*grain)
@@ -135,6 +144,7 @@ mat sandstone color=rgb(.45,.33,.205)
 mat limestone : sandstone color=rgb(.56,.50,.40)
 
 mat concrete color=rgb(.33,.30,.26)
+  stock = 2.3,3.5,18
   o = id*50
   cloud = fbm(p*.09+o,5)
   pit = spots(p*.9+o,5,.8)*smooth(-.1,.35,fbm(p*.3+o,4))
@@ -144,6 +154,7 @@ mat concrete color=rgb(.33,.30,.26)
   bump = .012*fbm(p*2.5,4)-.30*pit+.03*fbm(p*.35,3)-.03*crazed
 
 mat plaster color=rgb(.76,.72,.63)
+  stock = 1.2,2,8
   sweep = fbm(p*(.22,.35,.22)+id*50,4)
   color = color*(1+.07*sweep+.05*fbm(p*3,4))
   rough = .84
@@ -154,6 +165,7 @@ mat chalk : plaster color=rgb(.79,.77,.72)
 
 // Courses run along the longer side of a face; one brick is 21 by 6.5 cm.
 mat brick color=rgb(.31,.115,.075) mortar=rgb(.30,.27,.225)
+  stock = 1.9,3,15
   c = uv/(22,7.5)+(0,.5)
   row = floor(c.y)
   x = c.x+.5*fract(row*.5)*2
@@ -170,6 +182,7 @@ mat brick color=rgb(.31,.115,.075) mortar=rgb(.30,.27,.225)
   bump = .55*body+.03*grit+.05*fbm(p*1.7,3)-.10*body*smooth(.05,.5,spots(p*1.3,4))
 
 mat terracotta color=rgb(.50,.215,.115)
+  stock = 1.9,3.2,40
   fire = fbm(p*.16+id*50,4)
   color = color*(1+.22*fire*(1,1.25,1.4)+.12*fbm(p*4,4))+rgb(.10,.085,.07)*smooth(.15,.7,fbm(p*.3+7,5))
   rough = .84+.08*fire
@@ -179,6 +192,7 @@ mat clay : terracotta color=rgb(.27,.17,.115)
 
 // Marble chips set in cement, ground flat and polished.
 mat terrazzo color=rgb(.62,.58,.51) gloss=.2
+  stock = 2.4,4.4,40
   c = p*.8+.18*fbm(p*2.4,3)+id*50
   d = p*2.1+.15*fbm(p*5,2)+7
   a = smooth(.10,.13,crack(c))*step(.35,cellid(c))
@@ -194,6 +208,7 @@ mat terrazzo color=rgb(.62,.58,.51) gloss=.2
   bump = .001*(a+b)
 
 mat asphalt color=rgb(.05,.047,.043)
+  stock = 2.3,1.5,3
   c = p*1.5+.2*fbm(p*3,3)
   k = crack(c)
   one = cellid(c)
@@ -204,6 +219,7 @@ mat asphalt color=rgb(.05,.047,.043)
   bump = .13*top+.05*smooth(.05,.35,crack(p*4))+.012*fbm(p*10,3)
 
 mat gravel color=rgb(.27,.245,.21)
+  stock = 2.6,2,6
   c = p*.62+.12*fbm(p*1.3,2)
   k = crack(c)
   one = cellid(c)
@@ -217,6 +233,7 @@ mat cobble : gravel color=rgb(.20,.185,.165) coarse=4.5
   bump = .05*fbm(p*1.6,5)
 
 mat sand color=rgb(.47,.345,.205)
+  stock = 1.6,.3,1
   grain = cells(p*22)
   color = color*(.72+.62*cellid(p*22))*(1+.12*fbm(p*.2,4))
   rough = .7
@@ -224,6 +241,7 @@ mat sand color=rgb(.47,.345,.205)
 
 // Loose crystals: dull in the mass, with facets that flash.
 mat snow color=rgb(.86,.88,.90)
+  stock = .3,.3,1
   c = p*13
   tilt = dot((hash(c),hash(c+31),hash(c+67))-.5,fract(c)-.5)
   rough = .34
@@ -234,6 +252,7 @@ mat snow color=rgb(.86,.88,.90)
 // between them, with iron specks burnt through from the clay.
 
 mat stoneware color=rgb(.62,.555,.44) speck=1 gloss=.13
+  stock = 2.3,4.6,150
   thrown = fbm((p.y*1.2,id*50,len(p.x,p.z)*.25),3)
   pool = fbm(p*.5+id*50,4)
   bare = smooth(1,5,curve+2*pool)*speck
@@ -246,6 +265,7 @@ mat stoneware color=rgb(.62,.555,.44) speck=1 gloss=.13
   bump = .018*thrown+.012*pool-.004*smooth(.1,.6,spots(p*7,2))
 
 mat porcelain : stoneware color=rgb(.75,.75,.725) speck=0 gloss=.05
+  stock = 2.4,5.2,260
   bump = bump*.5
 
 mat earthenware : terracotta color=rgb(.40,.15,.07)
@@ -273,6 +293,7 @@ mat enamel : porcelain color=rgb(.78,.79,.76)
   bump = bump-.05*chip
 
 mat tile color=rgb(.72,.75,.73) square=10 grout=rgb(.33,.31,.28) gloss=.07
+  stock = 2.2,4.5,50
   c = uv/square
   one = hash((floor(c.x),floor(c.y),id*97))
   two = hash((floor(c.x),floor(c.y)+57,id*97))
@@ -290,6 +311,7 @@ mat tile color=rgb(.72,.75,.73) square=10 grout=rgb(.33,.31,.28) gloss=.07
 // always leaves a wide faint skirt around the highlight.
 
 mat metal color=rgb(.669,.639,.598) rim=rgb(.79,.82,.87) gloss=.19 skirt=.3
+  stock = 7.8,5.1,600
   hand = fbm(p*.5+id*50,4)
   metal = 1
   rimtint = rim
@@ -301,33 +323,44 @@ mat steel : metal
 mat chrome : metal color=rgb(.62,.63,.635) rim=rgb(.73,.76,.82) gloss=.035 skirt=.07
   rough = gloss+.012*(1+hand)
 mat silver : metal color=rgb(.962,.949,.919) rim=rgb(.98,.99,1) gloss=.12
+  stock = 10.5,2.7,500
   color = color*(1-(.10,.17,.27)*smooth(-.1,.6,hand-.15*curve))
 mat gold : metal color=rgb(1,.77,.34) rim=rgb(.97,1,.98) gloss=.13
+  stock = 19.3,2,300
 mat brass : metal color=rgb(.89,.72,.37) rim=rgb(.95,.98,1) gloss=.17 skirt=.45
+  stock = 8.5,3.5,700
   dull = smooth(-.2,.6,fbm(p*.4+id*20,5)-.1*curve)
   color = color*(1-(.30,.38,.42)*dull)
   rough = rough+.12*dull
 mat copper : metal color=rgb(.91,.55,.41) rim=rgb(.98,.95,.95) gloss=.17 skirt=.4
+  stock = 8.9,3.7,300
   dull = smooth(-.25,.55,fbm(p*.35+id*20,6)-.1*curve)
   color = color*(1-(.28,.50,.58)*dull)
   rough = rough+.12*dull
 // Brown with handling, bright where hands and cloths have rubbed the edges.
 mat bronze : metal color=rgb(.80,.56,.36) rim=rgb(.97,.99,.98) gloss=.28 skirt=.4
+  stock = 8.8,3.5,900
   dull = smooth(-.75,.15,fbm(p*.4+id*20,5)-.28*curve)
   color = color*(1-(.60,.70,.76)*dull)
   rough = rough+.12*dull
 mat iron : metal color=rgb(.50,.485,.465) rim=rgb(.77,.77,.80) gloss=.36 skirt=.2
+  stock = 7.5,4.8,150
   scale = smooth(-.3,.4,fbm(p*.6+id*20,6)-.1*curve)
   color = color*(1-.62*scale)
   rough = rough+.14*scale
   bump = .02*fbm(p*.8,5)
 mat aluminium : metal color=rgb(.912,.914,.92) rim=rgb(.89,.92,.95) gloss=.3 skirt=.35
+  stock = 2.7,5.1,500
 mat aluminum : aluminium
 mat nickel : metal color=rgb(.70,.64,.56) rim=rgb(.81,.83,.87) gloss=.16 skirt=.1
 mat pewter : metal color=rgb(.55,.54,.52) rim=rgb(.8,.82,.85) gloss=.36
+  stock = 7.3,2.6,120
 mat tin : metal color=rgb(.72,.70,.66) rim=rgb(.8,.82,.85) gloss=.3
+  stock = 7.3,2.7,90
 mat titanium : metal color=rgb(.58,.555,.52) rim=rgb(.78,.81,.85) gloss=.32
+  stock = 4.5,5,800
 mat lead : metal color=rgb(.40,.40,.42) rim=rgb(.77,.78,.81) gloss=.5
+  stock = 11.3,1.2,8
 mat zinc : metal color=rgb(.76,.775,.79) rim=rgb(.8,.85,.9) gloss=.3
   one = cellid(p*.8+.16*fbm(p*2.5,3)+id*50)
   color = color*(.70+.4*one)
@@ -341,6 +374,7 @@ mat foil : aluminium gloss=.12
   bump = .30*crack(w)+.12*crack(w*2.3)+.03*crack(w*6)
 
 mat castiron color=rgb(.030,.028,.027)
+  stock = 7.2,4.5,80
   seasoned = fbm(p*.4+id*50,5)
   color = color*(1+.4*seasoned)
   rough = .46+.12*seasoned
@@ -348,6 +382,7 @@ mat castiron color=rgb(.030,.028,.027)
   bump = .035*fbm(p*3.2,4)-.02*smooth(.1,.6,spots(p*3,3))
 
 mat rust color=rgb(.175,.058,.018)
+  stock = 7,4,60
   m = fbm(p*.7+id*50,6,.6)
   flake = floor(m*5)+smooth(0,.3,fract(m*5))
   color = mix(color*(1+.5*fbm(p*5,4)),rgb(.36,.135,.04),smooth(-.1,.6,m))*(1-.55*smooth(.1,-.5,m))
@@ -358,6 +393,7 @@ mat rust color=rgb(.175,.058,.018)
 // absorb what is lost per cm. No glass is quite flat.
 
 mat glass
+  stock = 2.5,5.3,450
   color = #fff
   clear = 1
   rough = 0
@@ -376,6 +412,7 @@ mat amber : bottle
 mat cobalt : bottle
   tint = rgb(.02,.07,.62)
 mat crystal : glass
+  stock = 3.1,4,900
   ior = 1.56
   tint = rgb(.985,.985,.985)
   bump = .0005*fbm(p*.3+id*50,2)
@@ -384,6 +421,7 @@ mat window : glass
   thin = 1
   bump = .012*fbm(p*.11+id*50,2)
 mat ice : glass
+  stock = .92,3.6,30
   ior = 1.31
   tint = rgb(.93,.98,1)
   depth = 40
@@ -395,6 +433,7 @@ mat bubble : glass
   film = 330-p.y*26+190*fbm(p*(.22,.5,.22)+(0,t*.12,id*50),4)
 
 mat water
+  stock = 1,1.5,1
   color = #fff
   clear = 1
   rough = 0
@@ -447,6 +486,7 @@ mat ink : water
 
 // Cloudy ones: light goes in, wanders and comes out nearby.
 mat milk color=rgb(.88,.86,.76)
+  stock = 1,1.5,1
   rough = .06
   ior = 1.348
   sss = .8
@@ -469,6 +509,7 @@ mat cream : milk color=rgb(.90,.84,.66)
 // threads across.
 
 mat cloth color=rgb(.42,.37,.28) weft=1 count=13 twill=0 slub=.35 fuzz=.3
+  stock = .4,.1,1
   q = uv*count
   i = floor(q)
   f = fract(q)-.5
@@ -501,6 +542,7 @@ mat silk : cloth color=rgb(.55,.49,.40) count=55 slub=.3 fuzz=.1
   aniso = .5
   bump = bump+.03*fbm(p*.25,3)
 mat knit color=rgb(.44,.39,.31) count=2.6
+  stock = .3,.1,1
   q = uv*count*(1,1.45)
   x = fract(q.x*2)-.5
   y = fract(q.y+1.1*abs(fract(q.x)-.5))-.5
@@ -513,6 +555,7 @@ mat knit color=rgb(.44,.39,.31) count=2.6
   bump = (.42*h+.05*wisp)/count
 // Dark into the pile, bright along it.
 mat velvet color=rgb(.045,.0045,.008)
+  stock = .4,.1,1
   nap = fbm(p*.3+id*50,5)
   color = color*(1+.35*nap)
   rough = .9
@@ -520,6 +563,7 @@ mat velvet color=rgb(.045,.0045,.008)
   sheen = .8+.3*nap
   bump = .05*nap+.004*fbm(p*18,2)
 mat felt color=rgb(.115,.16,.085)
+  stock = .3,.1,1
   hair = ridge(p*(5,5,5)+1.5*fbm(p*2,3),4)
   color = color*(.72+.42*hair)*(1+.1*fbm(p*.3+id*50,4))
   rough = .95
@@ -529,6 +573,7 @@ mat felt color=rgb(.115,.16,.085)
 
 // Tufts of twisted yarn, leaning every way.
 mat carpet color=rgb(.25,.19,.13)
+  stock = .3,.1,1
   c = p*2.6+.45*fbm(p*2.2,3)
   d = cells(c)
   twist = fbm(c*6+cellid(c)*9,3,.75)
@@ -538,6 +583,7 @@ mat carpet color=rgb(.25,.19,.13)
   sheen = .8
   bump = .20*smooth(.95,0,d)+.06*twist
 mat leather color=rgb(.155,.075,.040)
+  stock = .9,.3,2
   w = p+.12*fbm(p*2.2,3)
   k = crack(w*3.6)
   fine = crack(w*9)
@@ -548,6 +594,7 @@ mat leather color=rgb(.155,.075,.040)
   haze = .2
   bump = .020*smooth(0,.35,k)+.006*smooth(0,.4,fine)-.035*crease+.02*use
 mat suede color=rgb(.165,.10,.055)
+  stock = .8,.2,1.5
   nap = fbm(p*.55+id*50,6)
   color = color*(1+.5*nap)
   rough = .95
@@ -558,6 +605,7 @@ mat suede color=rgb(.165,.10,.055)
 // ---- Paper, paint, plastic and the like.
 
 mat paper color=rgb(.80,.79,.75)
+  stock = .7,1.2,3
   pulp = fbm(p*(5,5,5)+1.2*fbm(p*3,2),4)
   color = color*(1+.035*pulp+.02*fbm(p*.3,3))
   rough = .82
@@ -566,6 +614,7 @@ mat parchment : paper color=rgb(.70,.56,.36)
   color = color*(1+.22*fbm(p*.35+id*50,5)*(.6,1,1.5))
   through = .3
 mat card color=rgb(.36,.235,.135)
+  stock = .7,1.8,5
   pulp = fbm(p*(2.5,7,7)+id*50,4)
   fleck = smooth(.1,.5,spots(p*(1.5,6,6)+id*50,3))
   color = color*(1+.16*pulp)*(1-.35*fleck)
@@ -574,6 +623,7 @@ mat card color=rgb(.36,.235,.135)
 mat cardboard : card
   bump = bump+.008*sin(uv.x*9)
 mat plastic color=rgb(.55,.53,.49)
+  stock = 1.1,1.7,12
   rough = .40+.05*fbm(p*.8+id*50,3)
   bump = .0016*fbm(p*16,3)+.006*fbm(p*.3,2)
 mat glossy : plastic
@@ -581,6 +631,7 @@ mat glossy : plastic
   haze = .15
   bump = .010*fbm(p*.4,3)
 mat foam color=rgb(.80,.80,.79)
+  stock = .03,.3,1
   c = p*2.2
   k = crack(c)
   color = color*(.86+.16*smooth(0,.2,k))*(.97+.06*cellid(c))
@@ -588,20 +639,24 @@ mat foam color=rgb(.80,.80,.79)
   sheen = .2
   bump = .03*smooth(0,.4,k)
 mat rubber color=rgb(.026,.026,.027)
+  stock = 1.2,.06,2
   color = color*(1+.4*fbm(p*.6+id*50,5))+rgb(.018,.017,.015)*smooth(.1,.6,fbm(p*.5+9,5))
   rough = .66+.08*fbm(p*.8,3)
   bump = .003*fbm(p*7,3)
 mat wax color=rgb(.85,.80,.68)
+  stock = .9,1,3
   rough = .34+.10*fbm(p*.7+id*50,4)
   sss = .8
   radius = (.32,.22,.13)
   bump = .03*fbm(p*.5,3)
 mat soap color=rgb(.74,.73,.62)
+  stock = 1,.8,3
   rough = .28+.14*fbm(p*.7+id*50,4)
   sss = .6
   radius = (.18,.14,.10)
   bump = .04*fbm(p*.35,3)
 mat jade color=rgb(.17,.34,.185)
+  stock = 3.3,5,80
   cloud = fbm(p*.4+.5*fbm(p*.4,3)+id*50,5)
   color = color*(1+.55*cloud*(1.3,.8,1.1))
   rough = .14+.04*cloud
@@ -609,11 +664,13 @@ mat jade color=rgb(.17,.34,.185)
   sss = .6
   radius = (.12,.2,.12)
 mat paint color=rgb(.38,.46,.48)
+  stock = .7,2.6,14
   roll = fbm(p*2.4,4)
   color = color*(1+.03*roll+.04*fbm(p*.08+id*50,3))
   rough = .42+.05*fbm(p*.5,3)
   bump = .009*roll
 mat lacquer color=rgb(.19,.012,.009)
+  stock = .8,2.6,16
   color = color*(1+.12*fbm(p*.3+id*50,3))
   rough = .4
   coat = 1
@@ -621,6 +678,7 @@ mat lacquer color=rgb(.19,.012,.009)
   haze = .08
   bump = .006*fbm(p*.5,3)
 mat carpaint color=rgb(.035,.075,.19)
+  stock = 7.8,5.1,60
   metal = .75
   color = color*(1+.12*fbm(p*22,2))
   rough = .34
@@ -628,6 +686,7 @@ mat carpaint color=rgb(.035,.075,.19)
   coatrough = .025
   bump = .0012*fbm(p*2.5,3)
 mat wallpaper color=rgb(.56,.54,.44) print=rgb(.37,.39,.29)
+  stock = .7,1.2,3
   s = abs(fract(uv.x/7)-.5)*7+.03*fbm(p*4,3)
   ink = smooth(1.05,.98,s)+smooth(1.38,1.43,s)-smooth(1.57,1.62,s)
   pulp = fbm(p*5,4)

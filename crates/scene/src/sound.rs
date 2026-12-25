@@ -58,10 +58,59 @@ pub enum Voice {
     Drip,
     Splash,
     Clink(Stuff),
+    /// What physics makes two bodies do to each other.
+    Knock(Knock),
     Page,
     Cloth,
     Bell,
     Music(Music),
+}
+
+/// What something is made of, as far as its weight and its sound go.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Stock {
+    /// Weight in g/cm^3.
+    pub density: f32,
+    /// Speed of sound in it in km/s: how stiff it is for its weight.
+    pub speed: f32,
+    /// Swings until a blow has died away.
+    pub ring: f32,
+}
+
+impl Default for Stock {
+    /// Firm flesh: fruit, bread, wax and whatever says nothing of itself.
+    fn default() -> Stock {
+        Stock { density: 1.0, speed: 0.2, ring: 1.5 }
+    }
+}
+
+/// A solid body as one hears it.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Solid {
+    pub stock: Stock,
+    /// Its three sides in cm, longest first.
+    pub size: [f32; 3],
+    /// Its surface in cm^2, inside and out.
+    pub area: f32,
+    /// Thickness of its walls in cm. A massive thing is all wall: a ball
+    /// counts as a third of its width.
+    pub wall: f32,
+}
+
+impl Solid {
+    /// In g.
+    pub fn mass(&self) -> f32 {
+        0.5 * self.stock.density * self.area * self.wall
+    }
+}
+
+/// Two bodies meeting.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Knock {
+    pub solids: [Solid; 2],
+    /// Speed at which they meet in cm/s, and the mass behind it in g.
+    pub speed: f32,
+    pub mass: f32,
 }
 
 /// What an impact or a step is made of.
@@ -114,7 +163,12 @@ impl Voice {
     /// Lasts until told otherwise, as opposed to happening once.
     pub fn lasts(&self) -> bool {
         use Voice::*;
-        !matches!(self, Thunder | Drip | Splash | Clink(_) | Page | Cloth | Bell)
+        !matches!(self, Thunder | Drip | Splash | Clink(_) | Knock(_) | Page | Cloth | Bell)
+    }
+    /// Asked for by the film, does this stand for `other`, which physics
+    /// brought about?
+    pub fn replaces(&self, other: &Voice) -> bool {
+        matches!((self, other), (Voice::Clink(_), Voice::Knock(_)) | (Voice::Pour, Voice::Pour))
     }
     /// Goes on in even beats.
     pub fn beats(&self) -> bool {
@@ -124,6 +178,10 @@ impl Voice {
     pub fn surrounds(&self) -> bool {
         use Voice::*;
         matches!(self, Rain | Sea | Wind | Birds | Crickets | Room | Cafe | City | Thunder | Music(_))
+    }
+    /// Leaves no silence between other sounds.
+    pub fn fills(&self) -> bool {
+        self.lasts() && self.surrounds() && !matches!(self, Voice::Music(_))
     }
     /// Only heard in the open air.
     pub fn outdoors(&self) -> bool {

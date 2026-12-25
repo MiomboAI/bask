@@ -1,12 +1,14 @@
 // --- Books and paper
 
 mat pages color=rgb(.70,.66,.55) edge=.012
+  stock = .8,.6,2
   l = fbm((p.x*.15,p.y/edge,p.z*.15),3)
   color = color*(1+.10*l)*(1+.05*fbm(p*.3,3))
   rough = .85
   bump = .004*l
 
 mat bookcloth color=rgb(.055,.10,.13) foil=rgb(.91,.72,.35) w=13 d=20
+  stock = .8,1.5,4
   x = abs(abs(p.x)-w*.5+1.3)
   z = abs(abs(p.z)-d*.5+1.3)
   frame = max(smooth(.05,.03,x)*step(abs(p.z),d*.5-1.26),smooth(.05,.03,z)*step(abs(p.x),w*.5-1.26))
@@ -79,6 +81,7 @@ def pencil paint=rgb(.62,.36,.02) : lacquer
   pencil_up paint paint tilt 90,0
 
 mat acetate color=rgb(.030,.013,.007)
+  stock = 1.3,1.6,12
   color = mix(color,rgb(.20,.075,.02),smooth(.05,.4,fbm(p*.9+id*9,4)))
   rough = .1
   coat = .6
@@ -95,6 +98,7 @@ def glasses : acetate
 
 // The picture follows the surface, so a display works at any angle.
 mat display lit=1 w=7 d=14.6 a=rgb(.02,.08,.35) b=rgb(.75,.16,.10)
+  stock = 2.4,5,60
   q = (uv.x/w,uv.y/d,0)
   wash = smooth(-.35,.45,fbm(q*2.2+3,2)+q.y*.7)
   fold = pow(.5+.5*sin(9*q.x+7*q.y+5*fbm(q*1.6,2)),3)
@@ -113,6 +117,7 @@ def phone lit=1 say="9:41" : aluminium color rgb(.10,.10,.11)
     text "Thursday 14 May" .3 depth .004 flat color rgb(.9,.9,.9) glow 600 at 0,.816,-5.4
 
 mat anodised color=rgb(.46,.465,.475)
+  stock = 2.7,5.1,300
   metal = 1
   rough = .4
   haze = .3
@@ -259,6 +264,7 @@ def chess : squares_wood
 // The groove is finer than a pixel and turns into a fan of light; songs are
 // parted by smooth bands.
 mat vinyl r=15.1 color=rgb(.012,.012,.013)
+  stock = 1.3,1.4,6
   d = len(p.x,p.z)
   song = d+.5*sin(d*1.7)
   gap = smooth(.10,.05,abs(fract(song/2.1)-.5)*2.1)

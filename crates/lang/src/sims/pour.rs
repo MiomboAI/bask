@@ -51,12 +51,18 @@ impl Jug {
         Spout { path: early.into_iter().chain(path.iter().copied()).collect(), rate: self.rate, from, until: from + lasts }
     }
 
+    /// How much is poured before `end`, in cm^3, and for how many seconds.
+    pub fn amount(&self, end: f32) -> (f32, f32) {
+        let lasts = self.lasts.min(end - self.after).max(0.0);
+        (self.rate * lasts, lasts)
+    }
+
     /// The vessel, placed by `xf`, that will fill up rather than have a bit
     /// of liquid spread on its floor.
     pub fn pool(&self, xf: &Xf, end: f32) -> Option<Vessel> {
         let (v, filled) = self.vessel.as_ref()?;
         let v = v.placed(xf);
-        let volume = self.rate * self.lasts.min(end - self.after).max(0.0);
+        let volume = self.amount(end).0;
         // Runny liquid covers a floor sooner than one that mounds.
         let enough = if self.liquid.viscosity > 2.0 { DEEP } else { 0.3 };
         (*filled || v.level(volume) > enough).then_some(v)

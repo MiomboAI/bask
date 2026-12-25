@@ -31,11 +31,17 @@ const STIFF: f32 = 750.0;
 const DAMP: f32 = 10.0;
 /// Fastest speed (cm/s) at which bodies that overlap are pushed apart.
 const PUSH_OUT: f32 = 60.0;
+/// Slowest meeting (cm/s) that counts as a knock, and the time in which one
+/// pair makes a single one, in seconds.
+const FAINT: f32 = 4.0;
+const ONCE: f32 = 0.012;
 
 /// How a body begins.
 #[derive(Clone)]
 pub struct Start {
     pub form: Arc<Form>,
+    /// Weight in g.
+    pub mass: f32,
     pub at: Xf,
     /// Velocity in cm/s and spin in radians per second.
     pub speed: V3,
@@ -135,12 +141,35 @@ struct Mover {
     next: Xf,
 }
 
-/// What a body touches.
-#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Other {
+/// What a body touches: something of what stands still, the obstacle that
+/// comes so many places after the first one that moves, or another body.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Other {
     Still,
     Mover(usize),
     Body(usize),
+}
+
+/// One body meeting something with a speed that can be heard.
+#[derive(Copy, Clone, Debug)]
+pub struct Knock {
+    /// Seconds since the beginning.
+    pub time: f32,
+    pub place: V3,
+    /// Direction out of what was hit.
+    pub n: V3,
+    pub body: usize,
+    pub other: Other,
+    /// Speed at which the two met in cm/s, and the mass behind it in g.
+    pub speed: f32,
+    pub mass: f32,
+}
+
+impl Knock {
+    /// In erg.
+    pub fn energy(&self) -> f32 {
+        0.5 * self.mass * self.speed * self.speed
+    }
 }
 
 /// Two surfaces touching, or about to. Levers and direction stay as they were
@@ -170,6 +199,8 @@ pub struct Rigid {
     still: Grid,
     movers: Vec<Mover>,
     contacts: Vec<Contact>,
+    /// Every impact so far, in the order they happened.
+    knocks: Vec<Knock>,
     /// Seconds since the beginning.
     time: f32,
     floor: f32,
@@ -193,7 +224,7 @@ impl Rigid {
         });
         let movers = movers.collect();
         let bodies = starts.into_iter().map(|s| Body {
-            inv_mass: 1.0 / s.form.volume.max(1e-6),
+            inv_mass: 1.0 / s.mass.max(1e-6),
             x: s.at.point(s.form.center),
             q: Quat::of(&s.at),
             v: s.speed,
@@ -206,7 +237,12 @@ impl Rigid {
             form: s.form,
         });
         let floor = room.lo.y - 100.0;
-        Rigid { bodies: bodies.collect(), still, movers, contacts: vec![], time: 0.0, floor }
+        Rigid { bodies: bodies.collect(), still, movers, contacts: vec![], knocks: vec![], time: 0.0, floor }
+    }
+
+    /// Every impact up to now, in the order they happened.
+    pub fn knocks(&self) -> &[Knock] {
+        &self.knocks
     }
 
     /// Nothing moves any more and nothing is about to.
@@ -396,6 +432,24 @@ impl Rigid {
         c.push = push;
     }
 
+    /// Remember the impacts among the contacts.
+    fn listen(&mut self) {
+        let contacts = std::mem::take(&mut self.contacts);
+        for c in contacts.iter().filter(|c| c.push > 0.0 && c.approach < -FAINT) {
+            let place = self.bodies[c.a].x + c.ra;
+            let mass = 1.0 / self.softness(c, c.n);
+            let new = Knock { time: self.time, place, n: c.n, body: c.a, other: c.b, speed: -c.approach, mass };
+            // A flat side lands on several points at once.
+            let mut recent = self.knocks.iter_mut().rev().take_while(|k| new.time - k.time < ONCE);
+            match recent.find(|k| (k.body, k.other) == (new.body, new.other)) {
+                Some(k) if new.energy() > k.energy() => *k = Knock { time: k.time, ..new },
+                Some(_) => {}
+                None => self.knocks.push(new),
+            }
+        }
+        self.contacts = contacts;
+    }
+
     /// Give back a share of the speed of every impact.
     fn rebound(&mut self) {
         let contacts = std::mem::take(&mut self.contacts);
@@ -536,6 +590,7 @@ impl Process for Rigid {
         for _ in 0..LOOKS {
             self.look(&pairs);
             (0..STEPS).for_each(|_| self.step());
+            self.listen();
             self.rebound();
         }
         for (b, (x, q)) in self.bodies.iter_mut().zip(before) {
@@ -567,7 +622,7 @@ mod tests {
     }
     fn start(form: &Arc<Form>, at: Xf) -> Start {
         let touch = Touch::default();
-        Start { form: form.clone(), at, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch }
+        Start { form: form.clone(), mass: form.volume, at, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch }
     }
 
     #[test]
@@ -599,6 +654,38 @@ mod tests {
         assert!((w * 2.0 + v).abs() < 1.5, "spin {w} at {v}");
         let high = (0..60).map(|k| b.at(k as f32 / 60.0).0[0].0.y).fold(0.0, f32::max);
         assert!(high < 2.03, "hops to {high}");
+    }
+
+    #[test]
+    fn every_bounce_is_one_knock_at_its_time_and_speed() {
+        let form = Arc::new(Form::new(&shapes::sphere(2.0, 48)));
+        let touch = Touch { bounce: 0.5, ..Touch::default() };
+        let s = Start { mass: 90.0, touch, ..start(&form, Xf::translate(v3(3.0, 22.0, 0.0))) };
+        let mut b = Bake::new(Rigid::new(&[floor()], vec![s], room()));
+        b.run(4.0);
+        let k = b.process().knocks();
+        // Down in 0.202 s at 198 cm/s, up and down again in as much time at
+        // half the speed, and so on.
+        for (k, (time, speed)) in k.iter().zip([(0.202, 198.0), (0.404, 99.0), (0.505, 49.5)]) {
+            assert!((k.time - time).abs() < 0.012 && (k.speed / speed - 1.0).abs() < 0.08, "{k:?}, not at {time} with {speed}");
+            assert!((k.mass - 90.0).abs() < 1.0 && (k.place - v3(3.0, 0.0, 0.0)).len() < 0.2 && k.n.y > 0.99);
+            assert_eq!((k.body, k.other), (0, Other::Still));
+        }
+        assert!(k.len() < 12, "goes on rattling: {} knocks", k.len());
+    }
+
+    #[test]
+    fn the_heavier_one_goes_on_and_the_lighter_one_flies() {
+        let form = Arc::new(Form::new(&shapes::sphere(2.0, 48)));
+        let speeds = |mass: f32| {
+            let one = Start { mass, speed: v3(60.0, 0.0, 0.0), ..start(&form, Xf::translate(v3(-6.0, 2.0, 0.0))) };
+            let mut b = Bake::new(Rigid::new(&[floor()], vec![one, start(&form, Xf::translate(v3(0.0, 2.0, 0.0)))], room()));
+            let (p, q, _) = b.at(0.12);
+            [0, 1].map(|i| (q[i].0 - p[i].0).x * RATE)
+        };
+        let ([heavy, hit], [light, _]) = (speeds(form.volume * 10.0), speeds(form.volume * 0.1));
+        assert!(heavy > 28.0 && hit > heavy, "{heavy} {hit}");
+        assert!(light < 5.0, "a light ball is stopped: {light}");
     }
 
     #[test]

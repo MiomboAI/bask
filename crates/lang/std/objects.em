@@ -66,6 +66,7 @@ def napkin w=17..19 d=17..19 : linen
 // --- Candles
 
 mat candlewax h=10 r=3.6 kind=0 color=rgb(.86,.80,.66)
+  stock = .9,1,3
   d = len(p.x,p.z)
   a = atan(p.z,p.x)*r
   pool = step(d,r-.35)*step(h-1.6,p.y)
@@ -181,6 +182,7 @@ def wicker_hoop r=10 w=.2 y=1 i=0 : rattan
   tube (r+w*sin(u*150.8+i*3.1416))*cos(u*6.2832),y,(r+w*sin(u*150.8+i*3.1416))*sin(u*6.2832) radius .27
 
 mat rattan color=rgb(.40,.235,.10)
+  stock = .5,2.5,8
   color = color*(1+.3*fbm((uv.y*.5,uv.x,id*30),4))
   rough = .55
   bump = .01*fbm((uv.y*.4,uv.x*7,2),3)

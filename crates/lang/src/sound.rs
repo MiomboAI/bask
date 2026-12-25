@@ -5,6 +5,7 @@ use crate::args::Cursor;
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
+use crate::vista::Wind;
 use em_base::V3;
 use em_scene::sound::{Chord, Cue, Music, Voice, MOODS, PLAYERS, STUFF, VOICES};
 
@@ -12,6 +13,25 @@ pub const SOUND: &[&str] = &["sound", "music"];
 
 /// Words both statements understand.
 const COMMON: &[&str] = &["every", "from", "until", "soft", "loud", "near", "far", "left", "right", "muffled", "outside"];
+
+/// `sound none`: only what the film asks for is heard, not what follows from
+/// the things that happen in it.
+pub fn silences(c: &Cmd) -> bool {
+    c.head == "sound" && matches!(c.args.as_slice(), [a] if matches!(&a.e, Expr::Name(w) if w == "none"))
+}
+
+/// What a place sounds like when nothing happens: a room, or the open with its
+/// wind, and the sea if there is one.
+pub fn air(wind: Option<&Wind>, sea: bool) -> Vec<Cue> {
+    let quiet = |voice: Voice, force: f32| Cue { gain: -10.0, force, id: 0x61_6972, ..Cue::new(voice) };
+    let Some(wind) = wind else { return vec![quiet(Voice::Room, 0.5)] };
+    let mut all = vec![quiet(Voice::Wind, (wind.over_land() / 14.0).min(1.0))];
+    if sea {
+        let force = (wind.over_land() / 12.0).clamp(0.2, 1.0);
+        all.push(Cue { gain: -2.0, id: 0x73_6561, ..quiet(Voice::Sea, force) });
+    }
+    all
+}
 
 fn lookup<T: Clone>(table: &[(&str, T)], w: &str) -> Option<T> {
     table.iter().find(|e| e.0 == w).map(|e| e.1.clone())
@@ -146,7 +166,7 @@ mod tests {
     fn cues(src: &str) -> Vec<Cue> {
         let f = Film::compile(src).unwrap();
         let s = f.stage(0, Cache::default()).unwrap();
-        s.sounds
+        s.sounds()
     }
 
     #[test]
@@ -180,7 +200,18 @@ mod tests {
     fn objects_carry_their_sounds() {
         // To the left of a camera that looks at the origin from the front.
         let c = cues("def hearth\n  box 20\n  sound fire\nshot 2s\n  hearth at -300,0\n  camera from 0,20,200 to 0,0,0");
-        assert_eq!(c.len(), 1);
-        assert!(c[0].pan < -0.4 && c[0].far > 0.15, "{:?}", c[0]);
+        assert!(c[0].voice == Voice::Fire && c[0].pan < -0.4 && c[0].far > 0.15, "{:?}", c[0]);
+    }
+
+    #[test]
+    fn a_place_is_never_quite_silent_unless_told_to_be() {
+        let voices = |src: &str| cues(src).into_iter().map(|c| c.voice).collect::<Vec<_>>();
+        assert_eq!(voices("ball 3"), [Voice::Room]);
+        assert_eq!(voices("sun golden\nball 3"), [Voice::Wind]);
+        assert_eq!(voices("sea\nsun golden\nball 3"), [Voice::Wind, Voice::Sea]);
+        assert_eq!(voices("sound rain\nball 3"), [Voice::Rain]);
+        assert_eq!(voices("sound none\nball 3"), []);
+        let breeze = |w: &str| cues(&format!("sun golden\nwind {w}\nball 3"))[0].force;
+        assert!(breeze("strong") > breeze("calm") + 0.5);
     }
 }

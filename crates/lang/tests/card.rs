@@ -36,7 +36,7 @@ fn what_it_mentions_in_passing_works_too() {
         "ground grass", "ground sand dunes", "ground grass hills\nwind fresh left", "land 9*noise(p*.01) snow\nsow tuft every 6 where p.x>0 to 50m sway 0\nwind 5",
         "title \"MORNING\" \"a film about coffee\" low left size 8% serif 1..3s fade .5 on black",
         "look moody ev -.5 grain 1", "fade in 1s", "sound rain 40%", "sound clink glass 1.2s 3s", "sound pour 1..3s",
-        "sound drip every .8s", "sound clock tempo 120 soft left", "music piano sad tempo 80 \"Dm9 G13 Cmaj9\"",
+        "sound drip every .8s", "sound none", "sound clock tempo 120 soft left", "music piano sad tempo 80 \"Dm9 G13 Cmaj9\"",
     ];
     let shots = [
         "85mm f2 on it close low push 10%", "macro on it", "fill 70% up 25 around 40 on it", "on it truck left 30cm orbit 40",

@@ -312,7 +312,7 @@ mod tests {
         // Nothing of the scene shows, and only what lasts is heard.
         let mut card = f.stage(0, Cache::default()).unwrap();
         assert!((0..60).all(|k| card.titles(k).unwrap()[0].covers()));
-        assert_eq!((card.sounds.len(), f.stage(1, Cache::default()).unwrap().sounds.len()), (1, 2));
+        assert_eq!((card.sounds().len(), f.stage(1, Cache::default()).unwrap().sounds().len()), (1, 2));
         // Over the picture it belongs to the shot that follows.
         let f = film("ball 3\nshot 2s\ntitle \"TWO\"\nshot 3s");
         assert_eq!(shots(&f), [(false, 2.0), (false, 3.0)]);

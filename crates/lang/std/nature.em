@@ -33,6 +33,7 @@ mat moss color=rgb(.055,.072,.018)
   bump = .12*fbm(p*4,4)
 
 mat shingle color=rgb(.24,.215,.185)
+  stock = 2.6,4,20
   g = (p.x,0,p.z)
   q = g+.35*fbm(g*.7,2)
   a = sqrt(max(0,pow(.3+.3*cellid(q*.32),2)-pow(cells(q*.32),2)))*3.1

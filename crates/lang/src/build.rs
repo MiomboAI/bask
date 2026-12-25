@@ -19,7 +19,7 @@ use crate::place::Place;
 use crate::prims::{self, Prim, D};
 use crate::shape::{self, MOST};
 use crate::sims::Bakes;
-use crate::sound::SOUND;
+use crate::sound::{silences, SOUND};
 use crate::value::Val;
 use crate::vista::{Crop, Swell, VISTA};
 use em_base::{hash, Xf};
@@ -213,6 +213,7 @@ impl<'a> Builder<'a> {
                 let g = self.block(&c.body, support, names);
                 out.append(&g, id);
             }
+            StmtKind::Cmd(c) if silences(c) => self.deferred.push((c.clone(), s.span)),
             StmtKind::Cmd(c) if SOUND.contains(&c.head.as_str()) => {
                 out.sounds.extend(self.cues(c, s.span, id)?);
             }

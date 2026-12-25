@@ -6,6 +6,7 @@
 pub mod dsp;
 mod foley;
 mod instrument;
+mod knock;
 pub mod master;
 mod nature;
 mod people;
@@ -89,6 +90,12 @@ fn sound(c: &Cue, track: &Track) -> Stereo {
         Splash => foley::splash(f, seed).level(-30.0 + 8.0 * f),
         Drip => event(foley::drip(f, seed)),
         Clink(s) => event(foley::clink(*s, f, seed)),
+        Knock(k) => {
+            let x = knock::knock(k, seed);
+            let mut s = Stereo::silent(x.len());
+            s.add(0, &x, 1.0, 0.0);
+            s
+        }
         Page => event(foley::page(seed)),
         Cloth => event(foley::cloth(f, seed)),
         Bell => event(foley::bell(f, seed)),

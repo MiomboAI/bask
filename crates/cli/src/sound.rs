@@ -4,6 +4,7 @@ use crate::args::Args;
 use crate::encode::Format;
 use crate::source::Source;
 use em_lang::Cache;
+use em_scene::sound::Voice;
 use em_sound::{mix, Stereo, Track, RATE};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -39,11 +40,15 @@ pub fn hear(args: &Args) -> Result<(), String> {
     let mut cache = Cache::default();
     for s in 0..film.shots.len() {
         let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
-        track.shot(film.frames(s) as f32 / film.fps, std::mem::take(&mut stage.sounds));
+        track.shot(film.frames(s) as f32 / film.fps, stage.sounds());
         cache = std::mem::take(&mut stage.cache);
     }
     let track = track.finish();
-    for c in &track.cues {
+    let (knocks, cues): (Vec<_>, Vec<_>) = track.cues.iter().partition(|c| matches!(c.voice, Voice::Knock(_)));
+    if let (Some(a), Some(b)) = (knocks.first(), knocks.last()) {
+        say!("{:.2} to {:.2} s: {} knocks", a.from, b.from, knocks.len());
+    }
+    for c in cues {
         let until = c.until.map_or(String::new(), |u| format!(" to {u:.1}"));
         let beat = c.every.map_or(String::new(), |e| format!(" every {e:.2} s"));
         say!("{:.2}{until} s: {}{beat}", c.from, format!("{:?}", c.voice).to_lowercase());

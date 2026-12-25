@@ -10,10 +10,11 @@ use crate::look::is_look;
 use crate::parse::parse;
 use crate::scenery::{self, Surroundings, Vantage};
 use crate::sims::Physics;
+use crate::sound;
 use crate::survey::{self, Sight};
 use crate::title;
 use crate::view::Rig;
-use crate::vista::{Conditions, Viewpoint};
+use crate::vista::{Conditions, Viewpoint, Wish};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_scene::{Cue, Env, Look, Scene, Title};
 use std::collections::HashMap;
@@ -318,16 +319,14 @@ impl Film {
         let views = path.iter().step_by(4).map(|(t, r)| r.camera(*t, r, *t, [V3::ZERO; 2])).collect();
         let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect);
         let place = set.map(|set| Vantage { center, reach, views }.divide(set, sky));
+        let breeze = place.is_none().then(|| b.wind(&m.air).unwrap_or_default());
+        let sea = m.all.vistas.iter().any(|v| matches!(v.wish, Wish::Sea(_)));
+        let air = sound::air(breeze.as_ref(), sea);
         let heard = m.all.sounds.iter().chain(place.iter().flat_map(|p| &p.near.sounds));
-        let mut sounds: Vec<_> = heard.map(|c| rig.hear(c)).collect();
-        if self.shots[shot].card {
-            // Rain and music begin under the lettering, events wait for their
-            // picture.
-            sounds.retain(|c| c.voice.lasts() && c.from <= 0.0 && c.until.is_none());
-        }
+        let written = heard.map(|c| rig.hear(c)).collect();
         let titled = !m.titles.is_empty();
-        let first = m.names;
-        Ok(Stage { film: self, shot, sounds, cache, rig, camera, viewpoint, physics, place, first, titled })
+        let (first, silent) = (m.names, m.silent);
+        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, physics, place, first, titled })
     }
 }
 
@@ -343,6 +342,8 @@ struct Moment {
     place: Option<(Cmd, Span)>,
     look: Look,
     titles: Vec<(Cmd, Span)>,
+    /// Only the sounds it asks for are heard.
+    silent: bool,
 }
 
 impl Moment {
@@ -385,8 +386,12 @@ pub struct Stage<'a> {
     film: &'a Film,
     shot: usize,
     pub cache: Cache,
-    /// What is heard, in shot time, as from the camera's first position.
-    pub sounds: Vec<Cue>,
+    /// The sounds the film asks for, as heard from the camera's first
+    /// position, and whether there are to be no others.
+    written: Vec<Cue>,
+    silent: bool,
+    /// What the place sounds like when nothing happens.
+    air: Vec<Cue>,
     rig: Rig,
     /// The camera statement, if what it says changes during the shot, and the
     /// extent of everything it could show.
@@ -422,6 +427,7 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
                 }
             }
             "title" => m.titles.push((c, at)),
+            "sound" => m.silent = true,
             w if b.is_set(w) => m.place = Some((c, at)),
             _ => {}
         }
@@ -503,6 +509,25 @@ impl Stage<'_> {
             scene.look.white = DAYLIGHT;
         }
         Ok(Instant { scene: m.all.into_scene(scene), names: m.names, rig })
+    }
+
+    /// What is heard, in shot time: what the film asks for, and what follows
+    /// from the things that happen in it.
+    pub fn sounds(&self) -> Vec<Cue> {
+        let Shot { start, dur, card, .. } = self.film.shots[self.shot];
+        let mut all = self.written.clone();
+        if card {
+            // Rain and music begin under the lettering, events wait for their
+            // picture.
+            all.retain(|c| c.voice.lasts() && c.from <= 0.0 && c.until.is_none());
+        } else if !self.silent {
+            let asked = |c: &Cue| self.written.iter().any(|w| w.voice.replaces(&c.voice));
+            all.extend(self.physics.heard(start, start + dur).iter().filter(|c| !asked(c)).map(|c| self.rig.hear(c)));
+            if !all.iter().any(|c| c.voice.fills()) {
+                all.extend(self.air.iter().cloned());
+            }
+        }
+        all
     }
 
     /// What the camera sees at the start and at the end of the shot.
