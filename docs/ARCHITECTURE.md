@@ -106,6 +106,15 @@ Clear bodies nest by `rank`. `Frame` carries the light in parts (`Air`, `Body`,
 variance, and averaged guides (reflectances, normal, depth) of the first
 surface that shows itself through glass and mirrors, for `em-post`.
 
+`lights` answers three questions: where to look for light, how likely that
+was, and what comes from there. Lamps, sun, sky and windows are leaves of one
+tree that weighs eight children at a time, so two lamps and two hundred cost
+about the same. Light from outside belongs to the window it comes in by, or
+else to the sky: every direction has one way of being asked for. A surface
+looks at four points on lights and sends a shadow ray to one of them, chosen by
+the light it would add with nothing in the way. Paths with little light left to
+carry are thinned out.
+
 Half of the samples go evenly to all pixels; `plan` spreads the rest by how
 much the first ones disagreed and how much work they were, so `Settings::spp`
 is an average. Lobes that a path meets after a wide one are widened a little,

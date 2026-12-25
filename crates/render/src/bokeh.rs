@@ -143,7 +143,7 @@ impl Bokeh {
             for k in 0..INSTANTS {
                 let Some(mut spot) = Spot::new(r.scene, i, (k as f32 + 0.5) / INSTANTS as f32) else { continue };
                 let to = spot.lamp[0] - spot.eye.o;
-                let (light, _) = r.lights.hit(r.scene.items[i].light.expect("a lamp"), spot.eye.o, to.norm(), to.len());
+                let light = r.lights.radiance(r.scene.items[i].light.expect("a lamp"), spot.eye.o, to.norm(), to.len());
                 let haze = r.scene.haze.map_or(V3::ONE, |h| media::haze(&h, spot.eye.o, to.norm(), to.len(), 0.5).0);
                 let air = r.sky.as_ref().map_or(V3::ONE, |s| s.between(to.norm(), to.len()).1);
                 spot.light = light * haze * air / INSTANTS as f32;

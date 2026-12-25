@@ -1,5 +1,7 @@
 //! Drawing points from a picture in proportion to its brightness.
 
+use em_base::par;
+
 /// Weights of a grid over the unit square, ready to draw from.
 #[derive(Clone)]
 pub struct Table {
@@ -45,6 +47,27 @@ impl Table {
         let y = ((v * self.h as f32) as usize).min(self.h - 1);
         let c = &self.cols[y * (self.w + 1)..];
         (c[x + 1] - c[x]) * (self.rows[y + 1] - self.rows[y]) * (self.w * self.h) as f32
+    }
+}
+
+/// A function of the unit square worked out in advance, at the centre of each
+/// of `side` by `side` cells. Drawing one of so many points is as good as
+/// drawing any, and a good deal faster.
+pub struct Grid<T> {
+    side: usize,
+    cells: Vec<T>,
+}
+
+impl<T: Send + Clone> Grid<T> {
+    pub fn new(side: usize, f: impl Fn(f32, f32) -> T + Sync) -> Grid<T> {
+        let at = |i: usize| (i as f32 + 0.5) / side as f32;
+        Grid { side, cells: par::map(side, |y| (0..side).map(|x| f(at(x), at(y))).collect::<Vec<_>>()).concat() }
+    }
+
+    #[inline(always)]
+    pub fn at(&self, u: f32, v: f32) -> &T {
+        let cell = |u: f32| ((u * self.side as f32) as usize).min(self.side - 1);
+        &self.cells[cell(v) * self.side + cell(u)]
     }
 }
 

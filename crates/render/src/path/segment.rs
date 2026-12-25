@@ -103,7 +103,7 @@ impl Tracer<'_> {
         }
         if let Some(l) = self.r.scene.items[hit.item as usize].light {
             if !self.is_known(p.chain[i], l) {
-                let (light, pdf) = self.r.lights.hit(l, p.from[i], d, (o + d * hit.t - p.from[i]).len());
+                let (light, pdf) = self.r.lights.at(p.from[i], p.side[i]).hit(l, d, (o + d * hit.t - p.from[i]).len());
                 p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
             }
             return;
@@ -122,7 +122,7 @@ impl Tracer<'_> {
 
     /// Collect the light from outside that path `i` leaves towards.
     fn escape(&mut self, p: &mut Paths, i: usize) {
-        let [sky, sun] = self.r.lights.escape(p.from[i], p.d[i], 2.0 * p.spread[i]);
+        let [sky, sun] = self.r.lights.at(p.from[i], p.side[i]).escape(p.d[i], 2.0 * p.spread[i]);
         p.add(i, p.beta[i] * sky.0 * mis(p.pdf[i], sky.1));
         if sun.0 != V3::ZERO && !self.r.lights.sun().is_some_and(|s| self.is_known(p.chain[i], s)) {
             let mut s = Sight::new(Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY }, p.s[i]);
@@ -133,9 +133,10 @@ impl Tracer<'_> {
 
     /// Light one scattering point in the air directly.
     fn scatter_light(&mut self, p: &Paths, i: usize, d: V3, s: media::Scatter, rng: &mut Rng) {
-        if let Some(l) = self.r.lights.sample(s.p, rng.f(), (rng.f(), rng.f())) {
+        let lit = self.r.lights.at(s.p, V3::ZERO);
+        if let Some(l) = lit.sample(rng.f(), (rng.f(), rng.f())) {
             let f = media::hg(s.g, d.dot(l.d)) / l.pdf;
-            let light = p.beta[i] * s.weight * l.radiance * f;
+            let light = p.beta[i] * s.weight * lit.exact(&l) * f;
             let mut parts = [V3::ZERO; PARTS];
             parts[p.part[i] as usize] = light;
             let sight = Sight::to(&l, s.p, p.s[i], combine(p.seed[i], p.index[i]));

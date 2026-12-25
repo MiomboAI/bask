@@ -201,7 +201,7 @@ impl<'a> Source<'a> {
             let (p, n) = self.place(&s.hit);
             let u = |k: u32| unit(combine(s.key, k));
             let o = p + n * offset(p);
-            let Some(l) = self.r.lights.sample_lamp(o, u(3), (u(4), u(5))) else { continue };
+            let Some(l) = self.r.lights.lamps_at(o, n).sample(u(3), (u(4), u(5))) else { continue };
             s.light = l.radiance * (l.d.dot(n).max(0.0) / l.pdf);
             if s.light != V3::ZERO {
                 ways.push((Sight::to(&l, o, MIDDLE, s.key), s));
@@ -239,7 +239,7 @@ impl<'a> Source<'a> {
         let world = &self.r.matter.world;
         for (l, body) in self.look(&mut Machine::default(), starts) {
             let s = &starts[l.path as usize];
-            let (exit, _) = walk(world, self.item, MIDDLE, (l.pw, l.ng), &body, &mut Rng::new(combine(s.key, 7)));
+            let (exit, _) = walk(world, self.item, MIDDLE, (l.pw, l.ng), &body, s.light, &mut Rng::new(combine(s.key, 7)));
             let Some(e) = exit else { continue };
             let way = (e.p - l.pw).len();
             if way >= self.far {

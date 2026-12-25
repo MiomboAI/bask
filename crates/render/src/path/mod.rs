@@ -6,6 +6,7 @@
 //! eight lanes at a time (`scatter`), then traces the shadow rays that
 //! shading requested (`shadow`). `record` turns finished paths into pixels.
 
+mod direct;
 mod record;
 mod scatter;
 mod segment;
@@ -67,6 +68,8 @@ struct Paths {
     /// it past things that do not turn the path. Lamps were asked for there.
     from: Vec<V3>,
     beta: Vec<V3>,
+    /// Side from which light was asked for at the last surface; zero for both.
+    side: Vec<V3>,
     /// Shutter time in [0, 1].
     s: Vec<f32>,
     /// Density with which `d` was sampled; negative after a mirror, where
@@ -108,6 +111,7 @@ impl Paths {
             d: v(),
             from: v(),
             beta: vec![V3::ONE; n],
+            side: v(),
             s: f(),
             pdf: vec![-1.0; n],
             foot: f(),
@@ -309,12 +313,16 @@ impl Tracer<'_> {
     }
 }
 
+/// How many independent samples the looks at lights are worth when weighed
+/// against directions chosen by the surface.
+const WORTH: f32 = 2.0;
+
 /// Power-heuristic weight for light found by following a sampled direction.
 fn mis(pdf: f32, light: f32) -> f32 {
     if pdf < 0.0 {
         1.0
     } else {
-        let (a, b) = (pdf * pdf, light * light);
+        let (a, b) = (pdf * pdf, (light * WORTH).powi(2));
         a / (a + b).max(1e-30)
     }
 }

@@ -77,8 +77,11 @@ impl Body {
 }
 
 /// Walk below the surface of `item`, from `p` with outward normal `n` until
-/// out again. Also tells the number of steps.
-pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, rng: &mut Rng) -> (Option<Exit>, u32) {
+/// out again. `carried` says how much each colour matters to the picture. Also
+/// tells the number of steps.
+#[allow(clippy::too_many_arguments)]
+pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, carried: V3, rng: &mut Rng) -> (Option<Exit>, u32) {
+    let carried = carried.max(V3::splat(carried.max_comp() * 1e-3));
     let mut beta = V3::ONE;
     let mut o = p - n * offset(p);
     let mut d = cosine_about(-n, rng);
@@ -87,7 +90,8 @@ pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, rng
     let mut guided = rng.f() < GUIDED;
     let (a, b) = n.basis();
     for step in 1..=LONGEST {
-        let w = beta / (beta.x + beta.y + beta.z).max(1e-20);
+        let w = beta * carried;
+        let w = w / (w.x + w.y + w.z).max(1e-20);
         let u = rng.f();
         let e = if u < w.x { body.extinct.x } else if u < w.x + w.y { body.extinct.y } else { body.extinct.z };
         // Free paths towards the surface are stretched, away from it squeezed.
@@ -151,7 +155,7 @@ mod tests {
         let start = (v3(0.0, world.bounds().hi.y, 0.0), V3::Y);
         for (c, r) in [(v3(0.1, 0.3, 0.5), v3(0.1, 0.1, 0.1)), (v3(0.95, 0.8, 0.6), v3(0.3, 0.1, 0.05))] {
             let (body, mut rng, n) = (Body::new(c, r), Rng::new(3), 40_000);
-            let sum = (0..n).filter_map(|_| walk(&world, 0, 0.0, start, &body, &mut rng).0).fold(V3::ZERO, |s, e| s + e.weight);
+            let sum = (0..n).filter_map(|_| walk(&world, 0, 0.0, start, &body, V3::ONE, &mut rng).0).fold(V3::ZERO, |s, e| s + e.weight);
             let off = sum / n as f32 - c;
             assert!(off.map(f32::abs).max_comp() < 0.015, "{c:?} came out as {:?}", sum / n as f32);
         }

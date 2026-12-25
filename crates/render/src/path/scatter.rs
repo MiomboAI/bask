@@ -1,13 +1,10 @@
 //! Scattering at a surface, eight paths at a time: emission, cut-outs, light
 //! through the body, direct light, and the next direction.
 
-use super::shadow::ShadowRay;
 use super::surface::{surface, Lane, Slots};
 use super::{dim, work, Chain, Paths, Tracer, LANES, WAVE_DIMS};
 use crate::camera;
 use crate::frame::{Part, PARTS};
-use crate::lights::LightSample;
-use crate::matter::Sight;
 use crate::media::offset;
 use crate::walk::{walk, Body};
 use em_base::hash::{combine, Rng};
@@ -24,25 +21,25 @@ const WORTHWHILE: f32 = 0.5;
 
 /// Eight paths at surfaces of one material. Spare lanes repeat the last path
 /// and are masked out.
-struct Packet<'l> {
+pub(super) struct Packet<'l> {
     m: &'l Material,
     lanes: &'l [Lane],
-    idx: [u32; LANES],
-    active: Mx8,
+    pub idx: [u32; LANES],
+    pub active: Mx8,
     wave: u32,
-    q: Sampler8,
+    pub q: Sampler8,
     /// First sampling dimension of this wave.
-    base: u32,
-    beta: V3x8,
-    bsdf: Bsdf,
+    pub base: u32,
+    pub beta: V3x8,
+    pub bsdf: Bsdf,
     /// Where light leaves the surface and the side it leaves on; differs from
     /// the hit after a walk through the body.
-    at: V3x8,
-    outward: V3x8,
+    pub at: V3x8,
+    pub outward: V3x8,
     /// Lanes whose light went through the body, and those among them whose
     /// direct light `Glow` knows because they went far.
     sub: Mx8,
-    far: Mx8,
+    pub far: Mx8,
     /// Lanes at the first surface of their path that shows itself.
     first: [bool; LANES],
 }
@@ -52,9 +49,15 @@ impl Packet<'_> {
         &self.lanes[l.min(self.lanes.len() - 1)]
     }
     /// Indices of the lanes set in `m`.
-    fn each(&self, m: Mx8) -> impl Iterator<Item = usize> {
+    pub fn each(&self, m: Mx8) -> impl Iterator<Item = usize> {
         let bits = m.bits();
         (0..self.lanes.len()).filter(move |l| bits >> l & 1 == 1)
+    }
+    /// The side from which light counts, by lane; zero where it may come from
+    /// both.
+    pub fn side(&self) -> [V3; LANES] {
+        let both = self.m.thin || self.m.drives(Slot::Clear) || self.m.drives(Slot::Through);
+        V3x8::select(self.sub | Mx8::splat(!both), self.outward, V3x8::zero()).to_lanes()
     }
     /// Random numbers by lane for interpolating what is stored in `Cells`.
     fn between_cells(&self) -> impl Fn(usize) -> [f32; 3] {
@@ -64,7 +67,7 @@ impl Packet<'_> {
     }
     /// Sort light that lane `l` sends on, off its body and off its interface,
     /// into the parts of the picture.
-    fn parts(&self, p: &Paths, l: usize, body: V3, gloss: V3) -> [V3; PARTS] {
+    pub fn parts(&self, p: &Paths, l: usize, body: V3, gloss: V3) -> [V3; PARTS] {
         let mut light = [V3::ZERO; PARTS];
         if self.first[l] {
             light[Part::Body as usize] = body;
@@ -174,7 +177,8 @@ impl Tracer<'_> {
                 let i = k.idx[l] as usize;
                 let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x51f1), 131 + k.wave));
                 let body = Body::new(color[l], k.m.sss_radius);
-                let (out, steps) = walk(&self.r.matter.world, k.lane(l).item, p.s[i], (pw[l], nn[l]), &body, &mut rng);
+                let carried = p.beta[i] * self.r.lights.at(pw[l], V3::ZERO).tint();
+                let (out, steps) = walk(&self.r.matter.world, k.lane(l).item, p.s[i], (pw[l], nn[l]), &body, carried, &mut rng);
                 p.work[i] += work::STEP * steps as f32;
                 if let Some(e) = out {
                     gain[l] = e.weight;
@@ -216,41 +220,6 @@ impl Tracer<'_> {
         }
     }
 
-    /// Next-event estimation: ask one light per lane.
-    fn direct(&mut self, p: &Paths, k: &Packet) {
-        let pick = k.q.get2(k.base + dim::LIGHT).0.to_array();
-        let (lu, lv) = k.q.get2(k.base + dim::LIGHT_POS);
-        let (lu, lv) = (lu.to_array(), lv.to_array());
-        let pos = k.at.to_lanes();
-        let mut found = from_fn::<Option<LightSample>, LANES, _>(|_| None);
-        for l in k.each(k.active & !k.bsdf.is_pure_mirror()) {
-            let known = |s: &LightSample| s.lamp.is_some() && k.far.bits() >> l & 1 == 1;
-            found[l] = self.r.lights.sample(pos[l], pick[l], (lu[l], lv[l])).filter(|s| !known(s));
-        }
-        if found.iter().all(|l| l.is_none()) {
-            return;
-        }
-        let dir = V3x8::from_lanes(|l| found[l].as_ref().map_or(V3::Y, |s| s.d));
-        let e = k.bsdf.eval(dir);
-        let pdf = Fx8::from_array(from_fn(|l| found[l].as_ref().map_or(0.0, |s| s.pdf)));
-        let weight = pdf / (pdf.sq() + e.pdf.sq()).max(Fx8::splat(1e-30));
-        let rad = V3x8::from_lanes(|l| found[l].as_ref().map_or(V3::ZERO, |s| s.radiance)) * weight;
-        let (fd, fg) = ((k.beta * e.diffuse * rad).to_lanes(), (k.beta * e.glossy * rad).to_lanes());
-        let side = dir.dot(k.outward).to_array();
-        let nn = k.outward.to_lanes();
-        for l in 0..k.lanes.len() {
-            let Some(s) = &found[l] else { continue };
-            if (fd[l] + fg[l]).max_comp() <= 0.0 {
-                continue;
-            }
-            let i = k.idx[l] as usize;
-            let light = k.parts(p, l, fd[l], fg[l]);
-            let o = pos[l] + nn[l] * offset(pos[l]).copysign(side[l]);
-            let sight = Sight::to(s, o, p.s[i], combine(p.seed[i], p.index[i]));
-            self.shadows.push(ShadowRay { sight, path: k.idx[l], light });
-        }
-    }
-
     /// Light that arrives through glass or off mirrors, followed beforehand.
     fn focused(&self, p: &mut Paths, k: &Packet) {
         let (pos, nn) = (k.at.to_lanes(), k.outward.to_lanes());
@@ -288,7 +257,7 @@ impl Tracer<'_> {
         let alive = k.active & s.valid & rr.lt(keep) & nb.max_comp().gt(Fx8::zero());
         nb = nb / keep.max(Fx8::splat(1e-6));
         let (nb, wi, pdf, width) = (nb.to_lanes(), s.wi.to_lanes(), s.pdf.to_array(), s.width.to_array());
-        let (pos, nn) = (k.at.to_lanes(), k.outward.to_lanes());
+        let (pos, nn, side) = (k.at.to_lanes(), k.outward.to_lanes(), k.side());
         let pure = k.bsdf.is_pure_mirror();
         for l in k.each(alive) {
             let i = k.idx[l] as usize;
@@ -312,6 +281,7 @@ impl Tracer<'_> {
             p.turn(i, pos[l] + nn[l] * offset(pos[l]).copysign(if crossed { -1.0 } else { 1.0 }), wi[l]);
             p.beta[i] = nb[l];
             p.pdf[i] = if bit(s.mirror) { -1.0 } else { pdf[l] };
+            p.side[i] = side[l];
             p.chain[i] = match (bit(pure), p.chain[i]) {
                 (true, Chain::Seen) => Chain::Seen,
                 (true, _) => Chain::Past(ln.item),
