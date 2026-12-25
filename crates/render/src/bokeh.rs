@@ -47,6 +47,9 @@ struct Spot {
     eye: Xf,
     s: f32,
     lamp: [V3; 3],
+    /// A ray keeps the point it is focused on if its start on the pupil moves
+    /// by this much for every step of its end on the lamp.
+    slip: f32,
 }
 
 /// Centre and two half-axes of the face a lamp turns towards `eye`, and its
@@ -91,7 +94,8 @@ impl Spot {
         // The lamp's face, projected onto a plane parallel to the film.
         let area = area * film * film * q.len() / depth;
         let reach = blur.0.abs().max(blur.1.abs());
-        Some(Spot { x: q.x * film, y: q.y * film, blur, area, reach, light: V3::ZERO, eye, s, lamp })
+        let slip = focus / (focus - depth);
+        Some(Spot { x: q.x * film, y: q.y * film, blur, area, reach, light: V3::ZERO, eye, s, lamp, slip })
     }
 
     /// Is the lamp's image small against its blur, and the blur worth it?
@@ -205,6 +209,14 @@ impl Spot {
         Seen { share: V3x8::new(r.0, g.0, b.0), x: g.1, y: g.2 }
     }
 
+    /// From the pupil to the lamp, `end` away from its centre. All such lines
+    /// that belong to one place on the film meet where it is focused, so that
+    /// edges there are as sharp before the lamp as before anything else.
+    fn line(&self, start: V3, end: V3) -> (V3, V3) {
+        let o = start + end * self.slip;
+        (o, self.lamp[0] + end - o)
+    }
+
     /// What reaches the pupil points of `c` of the lamp's light.
     #[allow(clippy::too_many_arguments)]
     fn unblocked(&self, r: &Prepared, cam: &Camera, c: &Seen, seed: Ix8, k: u32, n: usize, m: &mut Machine) -> V3x8 {
@@ -214,10 +226,11 @@ impl Spot {
         let mut out = [V3::ZERO; LANES];
         for l in (0..n).filter(|&l| lit[l] > 0.0) {
             let mut rng = Rng::new(hash::combine(seed[l] as u32, k));
-            let o = self.eye.point(v3(x[l] * rx, y[l] * ry, 0.0));
-            // Any point of the lamp, so that what hides it has soft edges.
-            let (a, b) = (rng.f() * 2.0 - 1.0, rng.f() * 2.0 - 1.0);
-            let to = self.lamp[0] + self.lamp[1] * (a * 0.8) + self.lamp[2] * (b * 0.8) - o;
+            // Any point of the lamp, a different quarter at every instant, so
+            // that what stands close to it hides it by degrees.
+            let mut within = |half: u32| 0.8 * ((half % 2) as f32 - 1.0 + rng.f());
+            let end = self.lamp[1] * within(k) + self.lamp[2] * within(k / 2);
+            let (o, to) = self.line(self.eye.point(v3(x[l] * rx, y[l] * ry, 0.0)), end);
             let ray = Ray { o, d: to.norm(), tmin: 0.0, tmax: to.len() * 0.9999 };
             if !r.world.blocked(ray, self.s) {
                 let through = |t: V3, v| t * media::volume(v, m, &ray, r.scene.time, &mut rng).0;
@@ -293,6 +306,21 @@ mod tests {
                 let got = spot.shine(&lens, &sc.camera, Fx8::splat(x), Fx8::splat(y), 2.0 / w as f32).share.lane(0).y;
                 assert!((got / want - 1.0).abs() < 0.1, "{c:?} at {k}: {got} for {want}");
             }
+        }
+    }
+
+    #[test]
+    fn lines_to_all_parts_of_a_lamp_meet_in_focus() {
+        for c in [v3(40.0, -20.0, -400.0), v3(-3.0, 1.0, -45.0)] {
+            let sc = scene(c, 0.02 * c.len(), 1.8);
+            let spot = Spot::new(&sc, 0, 0.5).unwrap();
+            let there = |end: V3| {
+                let (o, to) = spot.line(v3(1.1, -0.7, 0.0), end);
+                assert!((o + to - spot.lamp[0] - end).len() < 1e-3);
+                o + to * ((-sc.camera.focus[0] - o.z) / to.z)
+            };
+            let spread = |e: V3| (there(e) - there(V3::ZERO)).len() / e.len();
+            assert!([spot.lamp[1], spot.lamp[2], spot.lamp[1] * -0.5].iter().all(|e| spread(*e) < 0.01), "{c:?}");
         }
     }
 
