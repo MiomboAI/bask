@@ -10,7 +10,6 @@ use crate::build::{Library, STAGE};
 use crate::look;
 use crate::parse::words;
 use crate::place::RELATIONS;
-use crate::prims;
 use std::collections::HashSet;
 
 /// A phrase and its canonical form, which may be empty. A trailing `!` means:
@@ -203,22 +202,14 @@ const FADE: Phrases = &[("to black", "out"), ("from black", "in"), ("to", "out")
 
 /// Rewrite a whole file.
 pub fn canonical(stmts: Vec<Stmt>, lib: &Library) -> Vec<Stmt> {
-    let mut kinds: HashSet<String> = lib.defs.keys().cloned().collect();
-    let mut own = vec![];
-    for s in &stmts {
-        if let StmtKind::Def(d) = &s.kind {
-            kinds.insert(d.name.clone());
-            own.push(d.clone());
-        }
-    }
-    let r = Rewriter { lib, own, kinds };
+    let own = stmts.iter().filter_map(|s| if let StmtKind::Def(d) = &s.kind { Some(&d.name) } else { None });
+    let r = Rewriter { lib, kinds: lib.defs.keys().chain(own).cloned().collect() };
     let mut known = HashSet::new();
     r.list(stmts, &mut known, true)
 }
 
 struct Rewriter<'a> {
     lib: &'a Library,
-    own: Vec<std::rc::Rc<Def>>,
     /// Everything that can be made by name.
     kinds: HashSet<String>,
 }
@@ -363,39 +354,19 @@ impl Rewriter<'_> {
             }
         }
         if object {
-            self.dimensions(head, &mut out);
+            Self::spin(&mut out);
         }
         out
     }
 
-    /// `height 12` is whatever the object calls its height, else its overall
-    /// size; `spin 40` is a turn that goes on.
-    fn dimensions(&self, head: &str, args: &mut [Arg]) {
-        let has = |p: &str| match (self.own.iter().find(|d| d.name == head).or(self.lib.defs.get(head)), prims::find(head)) {
-            (Some(d), _) => d.params.iter().any(|q| q.name == p),
-            (_, Some(k)) => k.params.iter().any(|q| q.0 == p),
-            _ => false,
-        };
-        for i in 0..args.len().saturating_sub(1) {
-            let Expr::Name(w) = &args[i].e else { continue };
-            if has(w) {
-                continue;
+    /// `spin 40` is a turn that goes on.
+    fn spin(args: &mut [Arg]) {
+        for i in 1..args.len() {
+            if matches!(&args[i - 1].e, Expr::Name(w) if w == "spin") {
+                args[i - 1].e = Expr::Name("turn".into());
+                let speed = std::mem::replace(&mut args[i].e, Expr::Num(0.0, Unit::None));
+                args[i].e = Expr::Bin(BinOp::Mul, Expr::Name("t".into()).into(), speed.into());
             }
-            let to = match w.as_str() {
-                "height" if has("h") => "h",
-                "width" if has("w") => "w",
-                "depth" if has("d") => "d",
-                "radius" if has("r") => "r",
-                "height" => "tall",
-                "width" | "length" => "wide",
-                "spin" => {
-                    let speed = args[i + 1].e.clone();
-                    args[i + 1].e = Expr::Bin(BinOp::Mul, Expr::Name("t".into()).into(), speed.into());
-                    "turn"
-                }
-                _ => continue,
-            };
-            args[i].e = Expr::Name(to.into());
         }
     }
 
@@ -519,6 +490,7 @@ mod tests {
         t("cup on slab", "slab\ncup on slab");
         t("slab\n  cup to the left of ball\n  ball 3", "slab\n  ball 3\n  cup left ball");
         t("slab\n  cup height 12", "slab\n  cup h 12");
+        t("slab\n  cup\nbox 3 2 1", "slab\n  cup\nbox 3,2,1");
         t("slab\n  cup\n  camera on cup\n  light left", "slab\n  cup\nlight left");
     }
 

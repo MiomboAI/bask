@@ -73,7 +73,7 @@ impl Builder<'_> {
                         continue;
                     }
                     if let Some(mood) = lookup(MOODS, w) {
-                        m.mood = mood;
+                        m.moods.push(mood);
                         continue;
                     }
                     if w == "tempo" {

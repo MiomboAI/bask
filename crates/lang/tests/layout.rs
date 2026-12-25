@@ -35,3 +35,19 @@ fn a_group_moves_as_one() {
     assert!(c.iter().any(|p| p.x.abs() < 0.2 && (p.z.abs() - 10.0).abs() < 0.2 && p.y < 1.0), "{c:?}");
     assert!(c.iter().any(|p| p.z.abs() < 0.2 && (p.x.abs() - 10.0).abs() < 0.2 && p.y > 5.0), "{c:?}");
 }
+
+#[test]
+fn parameters_are_handed_on_by_name() {
+    let size = |line: &str| {
+        let b = boxes(&format!("def knob r=2 h=3\n  {line}\nknob 1 5"), 0)[0].size();
+        [b.x, b.y].map(|v| (v * 10.0).round() / 10.0)
+    };
+    for line in ["cyl r h", "cyl radius r height h", "cyl h h radius r", "cyl height h r"] {
+        assert_eq!(size(line), [2.0, 5.0], "{line}");
+    }
+    assert_eq!(size("cyl r r*2"), [2.0, 2.0]);
+    assert_eq!(size("cyl r 7"), [2.0, 7.0]);
+    assert_eq!(boxes("cyl r 1 h 5", 0)[0].size().y.round(), 5.0);
+    let own = |line: &str| boxes(&format!("def rod r=1 h=2\n  cyl r h\ndef two r=1 h=9\n  rod {line}\ntwo"), 0)[0].size().y;
+    assert_eq!([own("r h"), own("h 7"), own("h h"), own("h"), own("r 2")].map(f32::round), [9.0, 7.0, 9.0, 9.0, 2.0]);
+}

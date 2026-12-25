@@ -14,6 +14,8 @@ use std::collections::HashMap;
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Want {
     Value,
+    /// A value seldom given, which has to be named.
+    Named,
     /// Turned on by naming it.
     Switch,
     Mat,
@@ -62,12 +64,26 @@ impl Builder<'_> {
                     None => err(at, format!("{what} needs a value")),
                 }
             };
-            if let Some((name, kind)) = want.iter().find(|p| p.0 == *w) {
+            // The author's own names come first: `cyl r 1` in an object with a
+            // radius `r` is not `cyl` with `r` of 1.
+            let mine = self.env.get(w).is_some();
+            let same = want.iter().find(|p| p.0 == *w);
+            if let Some((name, kind)) = same.or_else(|| want.iter().find(|p| !mine && same_measure(&p.0, w))) {
+                // Variables called like the parameters are handed on, as in
+                // `lantern lumens` or `gear teeth size`.
+                let hands_on = next.is_none_or(|a| match &a.e {
+                    Expr::Name(n) => self.env.get(n).is_none() || n != w && want.iter().any(|p| p.0 == *n),
+                    _ => false,
+                });
+                if mine && hands_on && *kind == Want::Value {
+                    g.vals.insert(name.clone(), self.env.value(e, at)?);
+                    continue;
+                }
                 match kind {
                     Want::Switch => {
                         g.vals.insert(name.clone(), Val::k(1.0));
                     }
-                    Want::Value => {
+                    Want::Value | Want::Named => {
                         let v = match next.map(|a| &a.e) {
                             // A word such as a style name, passed through.
                             Some(Expr::Str(s)) => {
@@ -102,7 +118,7 @@ impl Builder<'_> {
                     }
                     continue;
                 }
-                "turn" | "scale" | "tilt" | "tall" | "wide" | "size" | "gap" => {
+                "turn" | "scale" | "tilt" | "tall" | "height" | "wide" | "width" | "length" | "size" | "gap" => {
                     let v = value(self, w)?;
                     let Some(v) = v.v3().or(v.nums().filter(|n| n.len() == 2).map(|n| V3::new(n[0], 0.0, n[1]))) else {
                         return err(at, format!("{w} takes a number"));
@@ -112,8 +128,8 @@ impl Builder<'_> {
                         "scale" => g.place.scale = v,
                         // One number leans to the right, two are x and z.
                         "tilt" => g.place.tilt = if v.x == v.z && v.x == v.y { V3::new(0.0, 0.0, -v.x) } else { v },
-                        "tall" => g.place.tall = Some(v.x),
-                        "wide" => g.place.wide = Some(v.x),
+                        "tall" | "height" => g.place.tall = Some(v.x),
+                        "wide" | "width" | "length" => g.place.wide = Some(v.x),
                         "size" => g.place.size = Some(v.x),
                         _ => g.place.gap = Some(v.x),
                     }
@@ -247,7 +263,14 @@ impl Builder<'_> {
                 g.vals.insert(name.clone(), v);
                 Ok(())
             }
-            None => err(at, format!("{head} does not take another value here")),
+            None => match g.vals.get_mut("size") {
+                // `box 3 2 1` is `box 3,2,1`.
+                Some(size) if want[0].0 == "size" && size.parts().len() + v.parts().len() <= 3 => {
+                    *size = Val::Vec([size.parts(), v.parts()].concat());
+                    Ok(())
+                }
+                _ => err(at, format!("{head} does not take another value here")),
+            },
         }
     }
 
@@ -299,6 +322,12 @@ impl<'c> Cursor<'c> {
         let Some(a) = self.next() else { return err(at, format!("{what} needs a value")) };
         b.env.value(&a.e, a.span)?.nums().map_or(err(a.span, format!("{what} needs a number")), Ok)
     }
+}
+
+/// Is one word the short form of the other?
+fn same_measure(a: &str, b: &str) -> bool {
+    const SHORT: &[(&str, &str)] = &[("r", "radius"), ("h", "height"), ("w", "width"), ("d", "depth"), ("l", "length"), ("n", "count")];
+    SHORT.iter().any(|p| *p == (a, b) || *p == (b, a))
 }
 
 /// Does the expression read the variable `v`?

@@ -21,6 +21,7 @@ pub struct Part {
     pub notes: Vec<Note>,
 }
 
+#[derive(Copy, Clone)]
 struct Style {
     tempo: f32,
     /// Progressions in C, one chord per bar; the first chord is home.
@@ -150,8 +151,16 @@ fn arc(u: f32) -> f32 {
     0.42 + 0.38 * up * up * (3.0 - 2.0 * up) - 0.34 * down * down
 }
 
+/// Several moods share the harmony of the first and the average pace.
+fn blend(moods: &[Mood]) -> Style {
+    let all: Vec<Style> = if moods.is_empty() { vec![style(Mood::Calm)] } else { moods.iter().map(|m| style(*m)).collect() };
+    let mean = |f: fn(&Style) -> f32| all.iter().map(f).sum::<f32>() / all.len() as f32;
+    let (tempo, talk) = (mean(|s| s.tempo), mean(|s| s.talk));
+    Style { tempo, talk, ..all[0] }
+}
+
 pub fn compose(m: &Music, seconds: f32, cuts: &[f32], seed: u32) -> Vec<Part> {
-    let st = style(m.mood);
+    let st = blend(&m.moods);
     let mut rng = Rng::new(combine(seed, 0x5c0e));
     let shift = if m.chords.is_empty() { rng.range(st.keys[0] as f32, st.keys[1] as f32 + 0.99).floor() as i32 } else { 0 };
     let cycle: Vec<Chord> = if m.chords.is_empty() {

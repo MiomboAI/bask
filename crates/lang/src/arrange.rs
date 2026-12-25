@@ -77,7 +77,7 @@ impl Builder<'_> {
         if c.head == "drop" {
             return Ok((self.dropped(c, at, support, names)?, None));
         }
-        let many = self.many(c, &[]);
+        let many = self.many(c, &["gap", "spread", "press", "where", "spiral"]);
         let mut want: Vec<(String, Want)> =
             ["count", "radius", "spread"].iter().map(|n| (n.to_string(), Want::Value)).collect();
         if c.head == "cover" {

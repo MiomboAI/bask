@@ -68,8 +68,9 @@ pub struct Named {
     /// Extent including what stands on it.
     pub bounds: Aabb,
     pub timed: bool,
-    /// A group: its parts have names of their own.
-    pub parts: bool,
+    /// Reaches into other things by nature: a cover, or a group, whose parts
+    /// have names of their own.
+    pub blends: bool,
 }
 
 pub type Names = HashMap<String, Named>;
@@ -221,7 +222,7 @@ impl<'a> Builder<'a> {
         self.depth -= 1;
         let made = made?;
         let name = c.bind.as_ref().unwrap_or(&c.head).as_str().into();
-        let named = Named { name, bounds: made.all.bounds(), solid: made.own, timed, parts: c.head == GROUP };
+        let named = Named { name, bounds: made.all.bounds(), solid: made.own, timed, blends: c.head == GROUP || c.head == "cover" };
         let mut added: Vec<(String, Named)> = made.inner.into_iter().filter(|(n, _)| n != LAST).collect();
         added.push((c.head.clone(), named.clone()));
         if let Some(b) = &c.bind {
@@ -307,7 +308,7 @@ impl<'a> Builder<'a> {
             return self.primitive(p, args, at, names);
         }
         if let Some(l) = lamps::find(head) {
-            let want: Vec<_> = l.params.iter().map(|(n, d)| (n.to_string(), want_of(d))).collect();
+            let want: Vec<_> = wants(l.params).collect();
             let got = self.arguments(head, &want, false, args, names)?;
             return Ok((Rc::new(self.lamp(l, &got, at)?), got.place));
         }
@@ -452,8 +453,7 @@ impl<'a> Builder<'a> {
     }
 
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
-        let own = p.params.iter().map(|(n, d)| (n.to_string(), want_of(d)));
-        let want: Vec<_> = own.chain([(WARP.to_string(), Want::Field)]).collect();
+        let want: Vec<_> = wants(p.params).chain([(WARP.to_string(), Want::Field)]).collect();
         let got = self.arguments(p.name, &want, p.points, args, names)?;
         let mut a = prims::Args { points: got.points, ..Default::default() };
         for (n, d) in p.params {
@@ -513,13 +513,19 @@ impl<'a> Builder<'a> {
     }
 }
 
-fn want_of(d: &D) -> Want {
-    match d {
-        D::Off => Want::Switch,
-        D::Field => Want::Field,
-        D::Mat => Want::Mat,
-        D::Req | D::Num(_) => Want::Value,
-    }
+/// Settings that have a default need their name, except the first of all:
+/// `bulb 3 lumens 800`.
+fn wants(params: &'static [(&'static str, D)]) -> impl Iterator<Item = (String, Want)> {
+    params.iter().enumerate().map(|(i, (n, d))| {
+        let want = match d {
+            D::Off => Want::Switch,
+            D::Field => Want::Field,
+            D::Mat => Want::Mat,
+            D::Num(_) if i > 0 => Want::Named,
+            D::Req | D::Num(_) => Want::Value,
+        };
+        (n.to_string(), want)
+    })
 }
 
 /// Merge the opaque pieces of a finished object into one mesh. Fewer, larger

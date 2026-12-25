@@ -159,6 +159,9 @@ impl Env {
     }
 
     pub fn unknown<T>(&self, w: &str, at: Span) -> Result<T> {
+        if ["p", "n", "uv"].contains(&w) {
+            return err(at, format!("'{w}' only has a value in materials, fields and after where"));
+        }
         let names = self.scopes.iter().flat_map(|s| s.keys().map(|k| k.as_str()));
         let known = names.chain(FUNCTIONS.iter().copied()).chain(["t", "p", "n", "uv", "pi"]);
         err(at, match nearest(w, known) {

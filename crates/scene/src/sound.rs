@@ -130,8 +130,9 @@ impl Voice {
 pub struct Music {
     /// Instruments in order of importance; empty means felt piano and strings.
     pub players: Vec<Player>,
-    pub mood: Mood,
-    /// Beats per minute; `None` follows the mood.
+    /// The first decides the harmony, all of them the pace.
+    pub moods: Vec<Mood>,
+    /// Beats per minute; `None` follows the moods.
     pub tempo: Option<f32>,
     /// One per bar, repeated; empty means a progression that suits the mood.
     pub chords: Vec<Chord>,
@@ -206,9 +207,8 @@ pub enum Player {
     Bells,
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Mood {
-    #[default]
     Calm,
     Sad,
     Hopeful,

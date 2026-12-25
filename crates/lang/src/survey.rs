@@ -115,7 +115,7 @@ pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
 
 /// Pairs of objects that occupy the same space, with the depth of the overlap.
 pub fn collisions(names: &Names) -> Vec<(String, String)> {
-    let all: Vec<_> = distinct(names).into_iter().filter(|(_, n)| !n.parts).collect();
+    let all: Vec<_> = distinct(names).into_iter().filter(|(_, n)| !n.blends).collect();
     let mut out = vec![];
     for (i, (a, x)) in all.iter().enumerate() {
         for (b, y) in &all[i + 1..] {
@@ -146,7 +146,7 @@ pub fn collisions(names: &Names) -> Vec<(String, String)> {
 pub fn buries(names: &Names, eye: V3) -> Vec<String> {
     let mut v: Vec<String> = names
         .values()
-        .filter(|n| !n.parts && n.solid.touch(eye, V3::Y).is_some_and(|(_, up)| up.y > 0.0))
+        .filter(|n| !n.blends && n.solid.touch(eye, V3::Y).is_some_and(|(_, up)| up.y > 0.0))
         .map(|n| n.name.to_string())
         .collect();
     v.sort();
