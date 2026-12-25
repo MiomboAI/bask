@@ -1,7 +1,7 @@
 //! Paths that end early because `Bounced` knows what they would go on to look
 //! for, and the paths that find out what it has to know.
 
-use super::scatter::{Packet, SCATTERED};
+use super::scatter::{Packet, NARROW, SCATTERED};
 use super::{Errand, Paths, Span, Tracer, NOWHERE};
 use crate::bounced::Asked;
 use crate::frame::{Part, Settings};
@@ -77,13 +77,17 @@ impl Tracer<'_> {
     /// that bodies receive from all around. Those that find it ask the lamps,
     /// and go on only for what the interface reflects: that comes from one
     /// side, and may be much darker or brighter than the rest.
+    ///
+    /// Not so after a narrow lobe. It would show single places instead of a
+    /// mean over many, and what each of them is off by as a spot of light in a
+    /// polished floor.
     pub(super) fn settle(&mut self, p: &mut Paths, k: &mut Packet) {
         let scout = self.errand == Errand::Scout;
         if !k.is_opaque() || (self.r.bounced.is_empty() && !scout) {
             return;
         }
         let (body, _) = k.bsdf.albedo();
-        let scattered = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.part[k.idx[l] as usize] != Part::Air) as u32) << l));
+        let scattered = Fx8::load_at(&p.spread, &k.idx).gt(Fx8::splat(NARROW));
         let ask = k.active & scattered & body.luma().gt(Fx8::splat(BLACK));
         if !ask.any() {
             return;

@@ -6,7 +6,7 @@
 //! on the same wall and ask the same question. So a few paths go ahead as
 //! scouts and find out which places will be asked and how often, and each of
 //! these is lit once, by paths that start there. A path that a rough surface
-//! has scattered and that meets such a place reads the answer.
+//! has scattered widely and that meets such a place reads the answer.
 //!
 //! The answer is how much light there is, not where it comes from. So for what
 //! the surface mirrors the path goes on; and what a rough body sends back to

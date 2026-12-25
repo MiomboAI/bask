@@ -6,7 +6,7 @@ mod common;
 use common::{item, material};
 use em_base::{par, v3, Xf, V3};
 use em_geo::shapes;
-use em_render::{render, Settings, ShotCache};
+use em_render::{render, Prepared, Settings, ShotCache};
 use em_scene::*;
 
 const SIDE: usize = 64;
@@ -19,15 +19,23 @@ fn board(lo: V3, hi: V3, rgb: V3, id: u64) -> Item {
 
 /// One with a sheen as of waxed wood where `spec` is 1.
 fn glossy(lo: V3, hi: V3, rgb: V3, spec: f32, id: u64) -> Item {
+    polished(lo, hi, rgb, spec, 0.4, id)
+}
+
+fn polished(lo: V3, hi: V3, rgb: V3, spec: f32, rough: f32, id: u64) -> Item {
     let mut mesh = shapes::rounded_box(hi - lo, 0.0, 0);
     mesh.transform(&Xf::translate(v3((lo.x + hi.x) * 0.5, lo.y, (lo.z + hi.z) * 0.5)));
-    let set = [(Slot::ColorR, rgb.x), (Slot::ColorG, rgb.y), (Slot::ColorB, rgb.z), (Slot::Spec, spec), (Slot::Rough, 0.4)];
+    let set = [(Slot::ColorR, rgb.x), (Slot::ColorG, rgb.y), (Slot::ColorB, rgb.z), (Slot::Spec, spec), (Slot::Rough, rough)];
     item(mesh, material(&set, |_| {}), id)
 }
 
-fn shoot(items: Vec<Item>, lights: Vec<Light>, sky: f32, eye: V3, at: V3, exact: bool, spp: u32) -> Vec<V3> {
+fn scene(items: Vec<Item>, lights: Vec<Light>, sky: f32, eye: V3, at: V3) -> Scene {
     let camera = Camera { xf: [Xf::look_at(eye, at, V3::Y); 2], fstop: 64.0, focus: [(at - eye).len(); 2], ..Camera::default() };
-    let scene = Scene { items, lights, env: Env::Uniform(V3::splat(sky)), camera, ..Scene::default() };
+    Scene { items, lights, env: Env::Uniform(V3::splat(sky)), camera, ..Scene::default() }
+}
+
+fn shoot(items: Vec<Item>, lights: Vec<Light>, sky: f32, eye: V3, at: V3, exact: bool, spp: u32) -> Vec<V3> {
+    let scene = scene(items, lights, sky, eye, at);
     // What is known by place has bounced twice before the count begins again.
     let bounces = if exact { 10 } else { 8 };
     let set = Settings { w: SIDE, h: SIDE, spp, bounces, exact, ..Settings::default() };
@@ -123,4 +131,19 @@ fn many_threads_paint_what_one_does() {
     };
     let (one, many) = (paint(1), paint(7));
     assert!(one == many, "{} pixels differ", one.iter().zip(&many).filter(|(a, b)| a != b).count());
+}
+
+/// A wall that shows in a rough black floor is read by place, in a polished
+/// one it is not: every place there would show with what it is off by.
+#[test]
+fn polished_things_show_no_places() {
+    let known = |rough: f32| {
+        let floor = polished(v3(-300.0, -10.0, -100.0), v3(300.0, 0.0, 300.0), V3::ZERO, 1.0, rough, 1);
+        let wall = board(v3(-300.0, 0.0, -110.0), v3(300.0, 400.0, -100.0), V3::splat(0.8), 2);
+        let scene = scene(vec![floor, wall], vec![], 1e3, v3(0.0, 50.0, 100.0), v3(0.0, 0.0, 50.0));
+        // Off the floor, off the wall, and no further.
+        let set = Settings { w: SIDE, h: SIDE, spp: 16, bounces: 2, ..Settings::default() };
+        !Prepared::new(&scene, &mut ShotCache::default(), &set).bounced.is_empty()
+    };
+    assert!(known(0.8) && !known(0.2));
 }
