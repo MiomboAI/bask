@@ -158,8 +158,8 @@ impl V3x8 {
     }
     /// `s[i[l]] = self` for the lanes set in `lanes`.
     #[inline(always)]
-    pub fn store_at(self, s: &mut [V3], i: &[u32; 8], lanes: u32) {
-        store3_at([self.x, self.y, self.z], s, i, lanes)
+    pub fn store_at(self, s: &mut [V3], i: &[u32; 8], lanes: Mx8) {
+        store3_at([self.x, self.y, self.z], s, i, lanes.bits())
     }
     #[inline(always)]
     pub fn from_lanes(f: impl Fn(usize) -> V3) -> Self {

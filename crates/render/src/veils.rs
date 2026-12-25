@@ -2,13 +2,14 @@
 //! sheer cloth. A shadow ray does not end at them, it only loses light.
 
 use crate::matter::{Matter, Sight};
-use crate::path::surface::{locate, look_up, surface, Lane};
+use crate::path::surface::{look_up, surface, Faces};
 use crate::path::GROUP;
-use em_base::{Fx8, V3x8, V3};
+use em_base::{Fx8, V3x8, LANES, V3};
 use em_field::Machine;
 use em_geo::{Hit, Placed, Ray, World};
 use em_scene::{Material, Slot};
 use em_shade::Bsdf;
+use std::array::from_fn;
 
 /// Layers that light may cross; hardly any is left after more.
 const MOST: usize = 12;
@@ -49,9 +50,14 @@ impl Veils {
             live.clear();
             for same in met.chunk_by(|a, b| a.0 == b.0) {
                 for part in same.chunks(GROUP) {
-                    let mut lanes: Vec<Lane> =
-                        part.iter().map(|&(_, h, ray, i)| locate(m, i as u32, &h, ray.d, sights[i].s, 0.0)).collect();
-                    let passed = let_by(m, machine, &m.materials[part[0].0 as usize], &mut lanes, |k| part[k].2.d);
+                    let looks = part.chunks(LANES).map(|part| {
+                        let at = |l: usize| &part[l.min(part.len() - 1)];
+                        let d = V3x8::from_lanes(|l| at(l).2.d);
+                        let s = Fx8::from_array(from_fn(|l| sights[at(l).3].s));
+                        (Faces::new(m, from_fn(|l| &at(l).1), d, s, Fx8::zero()), d)
+                    });
+                    let (mut faces, d): (Vec<Faces>, Vec<V3x8>) = looks.unzip();
+                    let passed = let_by(m, machine, &m.materials[part[0].0 as usize], &mut faces, &d);
                     for (&(_, h, ray, i), left) in part.iter().zip(passed) {
                         sights[i].left = sights[i].left * left;
                         if !sights[i].is_dark() {
@@ -66,19 +72,13 @@ impl Veils {
 }
 
 /// Shares of light that surfaces of material `m` let by in the directions `d`.
-fn let_by(matter: &Matter, machine: &mut Machine, m: &Material, lanes: &mut [Lane], d: impl Fn(usize) -> V3) -> Vec<V3> {
-    let slots = look_up(matter, machine, m, lanes);
-    let n = lanes.len();
-    let group = |g: usize| {
-        let at = |l: usize| (g * 8 + l).min(n - 1);
+fn let_by(matter: &Matter, machine: &mut Machine, m: &Material, faces: &mut [Faces], d: &[V3x8]) -> Vec<V3> {
+    let slots = look_up(matter, machine, m, faces);
+    let group = |(g, (f, d)): (usize, (&Faces, &V3x8))| {
         let solid = slots[Slot::Opacity as usize][g];
-        let normal = V3x8::from_lanes(|l| lanes[at(l)].n);
-        let wo = V3x8::from_lanes(|l| -d(at(l)));
-        let bsdf = Bsdf::new(&surface(m, &slots, g), normal, V3x8::from_lanes(|l| lanes[at(l)].t), wo, Fx8::splat(m.ior));
+        let bsdf = Bsdf::new(&surface(m, &slots, g), f.n, f.at.t, -*d, Fx8::splat(m.ior));
         let across = if m.thin { bsdf.mirror_shares().1 } else { V3x8::zero() };
         (V3x8::gray(solid.inv()) + across * solid).to_lanes()
     };
-    let mut out = (0..n.div_ceil(8)).flat_map(group).collect::<Vec<_>>();
-    out.truncate(n);
-    out
+    faces.iter().zip(d).enumerate().flat_map(group).collect()
 }

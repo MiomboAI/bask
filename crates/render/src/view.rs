@@ -4,9 +4,8 @@ use crate::camera::Projection;
 use crate::frame::Settings;
 use crate::matter::Matter;
 use crate::media::offset;
-use crate::path::surface::locate;
 use em_base::hash::Rng;
-use em_base::{v3, V3};
+use em_base::{v3, Fx8, V3};
 use em_geo::{Hit, Ray};
 use em_scene::Camera;
 use std::f32::consts::{PI, TAU};
@@ -30,8 +29,10 @@ impl View<'_> {
         let look = |_| {
             let (o, d) = self.ray(rng.f(), rng.f());
             let h = matter.world.hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
-            let l = (h.item != Hit::NONE).then(|| locate(matter, 0, &h, d, 0.0, 0.0))?;
-            Some((l.pw + l.ng * offset(l.pw), l.ng))
+            let at = (h.item != Hit::NONE).then(|| matter.world.contact([&h; 8], Fx8::zero()))?;
+            let (p, n) = (at.p.lane(0), at.ng.lane(0));
+            let n = if n.dot(d) < 0.0 { n } else { -n };
+            Some((p + n * offset(p), n))
         };
         (0..n).filter_map(look).collect()
     }

@@ -20,17 +20,18 @@ pub use splat::Found;
 
 use crate::cells::{Cell, Cells};
 use crate::frame::Settings;
-use crate::path::surface::{locate, look_up, surface};
+use crate::path::surface::{look_up, surface, Faces};
 use crate::prepare::Prepared;
 use crate::view::View;
 use cast::Cast;
-use em_base::{hash, Fx8, V3x8, V3};
+use em_base::{hash, Fx8, V3x8, LANES, V3};
 use em_field::Machine;
 use em_geo::Hit;
 use em_scene::Slot;
 use em_shade::Bsdf;
 use follow::Landing;
 use splat::{Splat, Splats};
+use std::array::from_fn;
 
 /// Widest patch of a light, in radians from its middle as seen from the glass.
 const WIDEST: f32 = 0.15;
@@ -153,11 +154,14 @@ fn bends_light(r: &Prepared, item: u32) -> bool {
     let mut machine = Machine::default();
     hits.chunk_by(|a, b| a.0 == b.0).any(|same| {
         let m = &r.matter.materials[same[0].0 as usize];
-        let mut lanes: Vec<_> = same.iter().map(|(_, h)| locate(&r.matter, 0, h, V3::Y, 0.0, 0.0)).collect();
-        let slots = look_up(&r.matter, &mut machine, m, &mut lanes);
-        (0..lanes.len().div_ceil(8)).any(|g| {
-            let n = V3x8::from_lanes(|l| lanes[(g * 8 + l).min(lanes.len() - 1)].n);
-            Bsdf::new(&surface(m, &slots, g), n, V3x8::zero(), n, Fx8::splat(m.ior)).is_pure_mirror().any()
+        let seen = |part: &[(u32, Hit)]| {
+            let hits = from_fn(|l| &part[l.min(part.len() - 1)].1);
+            Faces::new(&r.matter, hits, V3x8::splat(V3::Y), Fx8::zero(), Fx8::zero())
+        };
+        let mut faces: Vec<Faces> = same.chunks(LANES).map(seen).collect();
+        let slots = look_up(&r.matter, &mut machine, m, &mut faces);
+        faces.iter().enumerate().any(|(g, f)| {
+            Bsdf::new(&surface(m, &slots, g), f.n, V3x8::zero(), f.n, Fx8::splat(m.ior)).is_pure_mirror().any()
         })
     })
 }

@@ -111,11 +111,9 @@ impl Fx8 {
     }
     /// `s[i[l]] = self` for the lanes set in `lanes`.
     #[inline(always)]
-    pub fn store_at(self, s: &mut [f32], i: &[u32; 8], lanes: u32) {
+    pub fn store_at(self, s: &mut [f32], i: &[u32; 8], lanes: Mx8) {
         let a = self.to_array();
-        for l in (0..LANES).filter(|l| lanes >> l & 1 == 1) {
-            s[i[l] as usize] = a[l];
-        }
+        lanes.each().for_each(|l| s[i[l] as usize] = a[l]);
     }
     /// Sum of all lanes, in a fixed order so results do not depend on the backend.
     #[inline(always)]
@@ -134,6 +132,24 @@ impl Ix8 {
     #[inline(always)]
     pub fn load_at(s: &[u32], i: &[u32; 8]) -> Self {
         Ix8::from_array(i.map(|k| s[k as usize] as i32))
+    }
+}
+
+impl Mx8 {
+    /// Is lane `i` set?
+    #[inline(always)]
+    pub fn has(self, i: usize) -> bool {
+        self.bits() >> i & 1 == 1
+    }
+    /// Numbers of the lanes that are set.
+    #[inline(always)]
+    pub fn each(self) -> impl Iterator<Item = usize> {
+        let mut bits = self.bits();
+        std::iter::from_fn(move || {
+            let i = bits.trailing_zeros() as usize;
+            bits &= bits.wrapping_sub(1);
+            (i < LANES).then_some(i)
+        })
     }
 }
 

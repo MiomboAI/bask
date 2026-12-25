@@ -14,7 +14,7 @@ use crate::frame::Settings;
 use crate::matter::Sight;
 use crate::media::offsets;
 use crate::patches::Patches;
-use crate::path::surface::{locate, look_up, Lane};
+use crate::path::surface::{look_up, Faces};
 use crate::path::GROUP;
 use crate::prepare::Prepared;
 use crate::table::Table;
@@ -23,7 +23,7 @@ use crate::walk::{walk, Body};
 use em_base::hash::{combine, combine64, unit, Rng};
 use em_base::{par, Aabb, Fx8, V3x8, LANES, V3};
 use em_field::Machine;
-use em_geo::Hit;
+use em_geo::{Contact, Hit};
 use em_scene::Slot;
 use std::array::from_fn;
 use std::f32::consts::PI;
@@ -52,10 +52,13 @@ pub struct Glow {
     cells: Cells<3>,
 }
 
-/// A body that light crosses. Everything is in its own coordinates.
+/// A body that light crosses.
 struct Lit {
-    /// How far away walks must come out to be counted here.
+    /// How far away walks must come out to be counted here, cm.
     far: f32,
+    /// Least edge of the cells that light is stored in, and what it is worked
+    /// out from, both in the body's own coordinates.
+    cell: f32,
     patches: Patches<Patch8>,
 }
 
@@ -87,11 +90,11 @@ impl Glow {
         Glow { bodies: r.scene.items.iter().enumerate().map(lit).collect(), cells: Cells::new(set.w * set.h) }
     }
 
-    /// How far from its start a walk through `item` has to come out for its
-    /// direct light to be counted here, in the item's own coordinates.
+    /// Is the direct light counted here of walks through `item` that come out
+    /// `way` cm from their start?
     #[inline(always)]
-    pub fn far(&self, item: u32) -> f32 {
-        self.bodies.get(item as usize).and_then(|b| b.as_ref()).map_or(f32::INFINITY, |b| b.far)
+    pub fn is_far(&self, item: u32, way: f32) -> bool {
+        self.bodies.get(item as usize).and_then(|b| b.as_ref()).is_some_and(|b| way >= b.far)
     }
 
     /// Light from far away that leaves a unit of area of `item` around `p`,
@@ -104,7 +107,7 @@ impl Glow {
         let axis = if a.x > a.y.max(a.z) { V3::X } else if a.y > a.z { V3::Y } else { V3::Z };
         let side = axis * n.dot(axis).signum();
         let own = side.dot(V3::new(1.0, 2.0, 3.0)) as i32 as u32;
-        let cell = Cell::around(p, n, size.max(body.far * CELL), u).of(combine64(1, (item as u64) << 32 | own as u64));
+        let cell = Cell::around(p, n, size.max(body.cell), u).of(combine64(1, (item as u64) << 32 | own as u64));
         let [x, y, z] = self.cells.get(cell, |c| body.around(c.center(), side, c.edge()).to_array());
         V3::new(x, y, z)
     }
@@ -129,6 +132,14 @@ struct Spot {
     light: V3,
 }
 
+/// Where a walk sets out below a spot.
+struct Start {
+    spot: usize,
+    p: V3,
+    n: V3,
+    body: Body,
+}
+
 impl<'a> Source<'a> {
     /// `None` for bodies that are too small in the picture, or that light does
     /// not cross.
@@ -149,7 +160,7 @@ impl<'a> Source<'a> {
         let far = FAR * px * (wanted / walks).sqrt();
         let s = Source { r, item, table, area, walks, far };
         let spots: Vec<Spot> = (0..GROUP as u32).map(|i| s.spot(i)).collect();
-        let fades = s.look(&mut Machine::default(), &spots).iter().map(|(_, b)| b.fades()).fold(0.0, f32::max);
+        let fades = s.look(&mut Machine::default(), &spots).iter().map(|s| s.body.fades()).fold(0.0, f32::max);
         (fades > far * FADES && walks > 100.0).then_some(s)
     }
 
@@ -164,32 +175,31 @@ impl<'a> Source<'a> {
         Spot { hit, key, light: V3::ZERO }
     }
 
-    /// Point and outward normal of a spot.
-    fn place(&self, h: &Hit) -> (V3, V3) {
-        let it = &self.r.matter.world.items[self.item as usize];
-        let [a, b, c] = it.shape.mesh.corners(h.tri as usize, MIDDLE);
-        let n = it.inv_at(MIDDLE).normal_by_inverse((b - a).cross(c - a)).norm();
-        (it.at(MIDDLE).point(a * (1.0 - h.u - h.v) + b * h.u + c * h.v), n)
+    /// The body at eight spots.
+    fn places(&self, hits: [&Hit; LANES]) -> Contact {
+        self.r.matter.world.contact(hits, Fx8::splat(MIDDLE))
     }
 
-    /// Material at spots: where on the surface, and what is below.
-    fn look(&self, machine: &mut Machine, spots: &[Spot]) -> Vec<(Lane, Body)> {
+    /// Where walks from `spots` start, and what they go through.
+    fn look(&self, machine: &mut Machine, spots: &[Spot]) -> Vec<Start> {
         let m = &self.r.matter;
         let mut order: Vec<(u32, u32)> = spots.iter().enumerate().map(|(i, s)| (m.material_at(&s.hit), i as u32)).collect();
         order.sort_unstable();
         let mut out = vec![];
         for same in order.chunk_by(|a, b| a.0 == b.0).flat_map(|s| s.chunks(GROUP)) {
             let mat = &m.materials[same[0].0 as usize];
-            let lane = |&(_, i): &(u32, u32)| {
-                let h = &spots[i as usize].hit;
-                locate(m, i, h, -self.place(h).1, MIDDLE, 0.0)
+            let seen = |part: &[(u32, u32)]| {
+                let hits = from_fn(|l| &spots[part[l.min(part.len() - 1)].1 as usize].hit);
+                // Looked at from outside.
+                Faces::new(m, hits, -self.places(hits).ng, Fx8::splat(MIDDLE), Fx8::zero())
             };
-            let mut lanes: Vec<Lane> = same.iter().map(lane).collect();
-            let slots = look_up(m, machine, mat, &mut lanes);
-            out.extend(lanes.into_iter().enumerate().map(|(k, l)| {
-                let slot = |s: Slot| slots[s as usize][k / 8].lane(k % 8);
+            let mut faces: Vec<Faces> = same.chunks(LANES).map(seen).collect();
+            let slots = look_up(m, machine, mat, &mut faces);
+            out.extend(same.iter().enumerate().map(|(k, &(_, i))| {
+                let (f, l) = (&faces[k / LANES], k % LANES);
+                let slot = |s: Slot| slots[s as usize][k / LANES].lane(l);
                 let color = V3::new(slot(Slot::ColorR), slot(Slot::ColorG), slot(Slot::ColorB)).max(V3::splat(0.01));
-                (l, Body::new(color, mat.sss_radius))
+                Start { spot: i as usize, p: f.at.p.lane(l), n: f.ng.lane(l), body: Body::new(color, mat.sss_radius) }
             }));
         }
         out
@@ -200,8 +210,7 @@ impl<'a> Source<'a> {
         let mut ways = vec![];
         for spots in spots.chunks_mut(LANES) {
             let at = |l: usize| &spots[l.min(spots.len() - 1)];
-            let place: [(V3, V3); LANES] = from_fn(|l| self.place(&at(l).hit));
-            let (p, n) = (V3x8::from_lanes(|l| place[l].0), V3x8::from_lanes(|l| place[l].1));
+            let Contact { p, ng: n, .. } = self.places(from_fn(|l| &at(l).hit));
             let u = |k: u32| Fx8::from_array(from_fn(|l| unit(combine(at(l).key, k))));
             let o = p + n * offsets(p);
             let look = self.r.lights.lamps_at(o, n).sample(u(3), (u(4), u(5)));
@@ -209,7 +218,7 @@ impl<'a> Source<'a> {
             let (light, o, d, dist) = ((look.radiance * share).to_lanes(), o.to_lanes(), look.d.to_lanes(), look.dist.to_array());
             for (l, s) in spots.iter_mut().enumerate().filter(|(l, _)| light[*l] != V3::ZERO) {
                 s.light = light[l];
-                ways.push((Sight::to_light(o[l], d[l], dist[l], look.sun.bits() >> l & 1 == 1, MIDDLE, s.key), s));
+                ways.push((Sight::to_light(o[l], d[l], dist[l], look.sun.has(l), MIDDLE, s.key), s));
             }
         }
         self.r.dim(machine, &mut ways.iter_mut().map(|w| &mut w.0).collect::<Vec<_>>());
@@ -235,23 +244,24 @@ impl<'a> Source<'a> {
         let starts: Vec<Spot> = spots.into_iter().filter_map(start).collect();
         let patches = par::map(starts.len().div_ceil(GROUP), |b| self.follow(&starts[b * GROUP..starts.len().min((b + 1) * GROUP)]));
         let all: Vec<Patch> = patches.into_iter().flatten().collect();
-        let scale = self.r.matter.world.items[self.item as usize].scale;
-        (!all.is_empty()).then(|| Lit { far: self.far / scale, patches: Patches::new(all, Patch::bounds, Patch8::new) })
+        let cell = self.far * CELL / self.r.matter.world.items[self.item as usize].scale;
+        (!all.is_empty()).then(|| Lit { far: self.far, cell, patches: Patches::new(all, Patch::bounds, Patch8::new) })
     }
 
     fn follow(&self, starts: &[Spot]) -> Vec<Patch> {
         let mut out = vec![];
         let world = &self.r.matter.world;
-        for (l, body) in self.look(&mut Machine::default(), starts) {
-            let s = &starts[l.path as usize];
-            let (exit, _) = walk(world, self.item, MIDDLE, (l.pw, l.ng), &body, s.light, &mut Rng::new(combine(s.key, 7)));
+        let it = &world.items[self.item as usize];
+        let inv = it.inv_at(MIDDLE);
+        for Start { spot, p, n, body } in self.look(&mut Machine::default(), starts) {
+            let s = &starts[spot];
+            let (exit, _) = walk(world, self.item, MIDDLE, (p, n), &body, s.light, &mut Rng::new(combine(s.key, 7)));
             let Some(e) = exit else { continue };
-            let way = (e.p - l.pw).len();
+            let way = (e.p - p).len();
             if way >= self.far {
                 let r = way * WIDTH;
                 let light = s.light * e.weight / body.color() * (3.0 / (PI * r * r));
-                let scale = world.items[self.item as usize].scale;
-                out.push(Patch { at: l.inv.point(e.p), n: l.inv.vector(e.n).norm(), r: r / scale, light });
+                out.push(Patch { at: inv.point(e.p), n: inv.vector(e.n).norm(), r: r / it.scale, light });
             }
         }
         out

@@ -1,11 +1,12 @@
 //! Scattering at a surface, eight paths at a time: emission, cut-outs, light
 //! through the body, direct light, and the next direction.
 
-use super::surface::{surface, Lane, Slots};
+use super::surface::{surface, Faces, Slots};
 use super::{dim, work, Chain, Paths, Tracer, LANES, WAVE_DIMS};
+use crate::bodies::Crossing;
 use crate::camera;
 use crate::frame::{Part, PARTS};
-use crate::media::offset;
+use crate::media::offsets;
 use crate::spots::into_body;
 use crate::walk::{walk, Body};
 use em_base::hash::{combine, Rng};
@@ -13,18 +14,26 @@ use em_base::sampler::Sampler8;
 use em_base::{Fx8, Mx8, V3x8, V3};
 use em_scene::{Material, Slot};
 use em_shade::{Bsdf, Surface};
-use std::array::from_fn;
 use std::f32::consts::FRAC_1_PI;
 
 /// Paths that can still add at least this share of what their first surface
 /// reflects are always followed.
 const WORTHWHILE: f32 = 0.5;
 
-/// Eight paths at surfaces of one material. Spare lanes repeat the last path
-/// and are masked out.
+/// Up to eight paths that meet surfaces of one material.
+pub(super) struct Arrival {
+    /// Spare lanes repeat the last path; `active` leaves them out.
+    pub idx: [u32; LANES],
+    pub active: Mx8,
+    /// What it means to cross the surfaces.
+    pub over: Crossing,
+}
+
+/// The same while they are scattered.
 pub(super) struct Packet<'l> {
     m: &'l Material,
-    lanes: &'l [Lane],
+    faces: &'l Faces,
+    over: &'l Crossing,
     pub idx: [u32; LANES],
     pub active: Mx8,
     pub wave: u32,
@@ -47,18 +56,10 @@ pub(super) struct Packet<'l> {
     sub: Mx8,
     pub far: Mx8,
     /// Lanes at the first surface of their path that shows itself.
-    first: [bool; LANES],
+    first: Mx8,
 }
 
 impl Packet<'_> {
-    fn lane(&self, l: usize) -> &Lane {
-        &self.lanes[l.min(self.lanes.len() - 1)]
-    }
-    /// Indices of the lanes set in `m`.
-    pub fn each(&self, m: Mx8) -> impl Iterator<Item = usize> {
-        let bits = m.bits();
-        (0..self.lanes.len()).filter(move |l| bits >> l & 1 == 1)
-    }
     /// The side from which light counts; zero where it may come from both.
     pub fn side(&self) -> V3x8 {
         V3x8::select(self.sub | Mx8::splat(!self.m.lets_light_through()), self.outward, V3x8::zero())
@@ -78,7 +79,7 @@ impl Packet<'_> {
     /// into the parts of the picture.
     pub fn parts(&self, p: &Paths, l: usize, body: V3, gloss: V3) -> [V3; PARTS] {
         let mut light = [V3::ZERO; PARTS];
-        if self.first[l] {
+        if self.first.has(l) {
             light[Part::Body as usize] = body;
             light[Part::Gloss as usize] = gloss;
         } else {
@@ -89,55 +90,44 @@ impl Packet<'_> {
 }
 
 impl Tracer<'_> {
-    /// Scatter one packet; surviving paths are queued in `next`.
+    /// Scatter the paths of one arrival at `f`, group `g` of a look-up.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn scatter(&mut self, p: &mut Paths, m: &Material, lanes: &[Lane], slots: &Slots, g: usize, wave: u32, next: &mut Vec<u32>) {
-        let lane = |l: usize| &lanes[l.min(lanes.len() - 1)];
-        let idx: [u32; LANES] = from_fn(|l| lane(l).path);
+    pub(super) fn scatter(&mut self, p: &mut Paths, m: &Material, f: &Faces, a: &Arrival, slots: &Slots, g: usize, wave: u32) {
+        let (idx, mut active) = (a.idx, a.active);
         let q = p.sampler(&idx);
         let base = camera::DIMS + wave * WAVE_DIMS;
         let slot = |s: Slot| slots[s as usize][g];
-        let vec3 = |s: Slot| V3x8::new(slots[s as usize][g], slots[s as usize + 1][g], slots[s as usize + 2][g]);
-        let beta = V3x8::from_lanes(|l| p.beta[idx[l] as usize]);
+        let beta = V3x8::load_at(&p.beta, &idx);
 
         // Cut-outs: the ray carries on as if nothing were there.
-        let mut active = Mx8::first(lanes.len());
         if m.drives(Slot::Opacity) {
             let solid = q.get2(base + dim::CUT).0.lt(slot(Slot::Opacity));
-            let gone = (active & !solid).bits();
-            for l in (0..lanes.len()).filter(|l| gone >> l & 1 == 1) {
-                p.pass_by(idx[l] as usize, lane(l));
-                next.push(idx[l]);
-            }
+            p.pass_by(&idx, active & !solid, f);
             active = active & solid;
             if !active.any() {
                 return;
             }
         }
         if m.emits() {
-            let e = (beta * vec3(Slot::EmitR)).to_lanes();
-            for l in (0..lanes.len()).filter(|l| active.bits() >> l & 1 == 1) {
-                p.add(idx[l] as usize, e[l]);
-            }
+            let e = beta * V3x8::new(slot(Slot::EmitR), slot(Slot::EmitG), slot(Slot::EmitB));
+            active.each().for_each(|l| p.add(idx[l] as usize, e.lane(l)));
         }
 
         let mut surf = surface(m, slots, g);
         if m.drives(Slot::Haze) {
             surf.pick_lobe(q.get2(base + dim::CUT).1);
         }
-        surf.widen(Fx8::from_array(from_fn(|l| p.blur[idx[l] as usize])));
-        let wo = -V3x8::from_lanes(|l| p.d[idx[l] as usize]);
-        let n = V3x8::from_lanes(|l| lane(l).n);
-        let eta = Fx8::from_array(from_fn(|l| lane(l).eta));
-        let bsdf = Bsdf::new(&surf, n, V3x8::from_lanes(|l| lane(l).t), wo, eta);
-        let shown = (active & !bsdf.is_see_through()).bits();
-        let (at, outward) = (V3x8::from_lanes(|l| lane(l).pw), V3x8::from_lanes(|l| lane(l).ng));
+        surf.widen(Fx8::load_at(&p.blur, &idx));
+        let bsdf = Bsdf::new(&surf, f.n, f.at.t, -V3x8::load_at(&p.d, &idx), a.over.eta);
+        let (at, outward) = (f.at.p, f.ng);
         let (pdf, way) = (Fx8::load_at(&p.pdf, &idx), at - V3x8::load_at(&p.from, &idx));
         let r2 = way.len2().max(Fx8::splat(1e-8));
         let met = pdf * way.dot(outward).abs() / (r2 * r2.sqrt());
+        let unseen = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.part[idx[l] as usize] == Part::Air) as u32) << l));
         let mut k = Packet {
             m,
-            lanes,
+            faces: f,
+            over: &a.over,
             idx,
             active,
             wave,
@@ -145,62 +135,56 @@ impl Tracer<'_> {
             base,
             beta,
             found: pdf.lt(Fx8::zero()).select(Fx8::splat(f32::INFINITY), met),
+            first: active & !bsdf.is_see_through() & unseen,
             bsdf,
             at,
             outward,
             flat: [surf.through.inv(), surf.through].map(|side| surf.color * (into_body(&surf) * side)),
             sub: Mx8::splat(false),
             far: Mx8::splat(false),
-            first: from_fn(|l| shown >> l & 1 == 1 && p.part[idx[l] as usize] == Part::Air),
         };
         // First rough surface: record what the denoiser should respect.
-        if k.first.contains(&true) {
+        if k.first.any() {
             let (body, gloss) = k.bsdf.albedo();
-            let (body, gloss) = ((k.beta * body).to_lanes(), (k.beta * gloss).to_lanes());
-            let shown = k.bsdf.normal().to_lanes();
-            for l in k.each(k.active).filter(|&l| k.first[l]) {
-                let i = idx[l] as usize;
-                (p.body[i], p.gloss[i], p.normal[i]) = (body[l], gloss[l], shown[l]);
-            }
+            (k.beta * body).store_at(&mut p.body, &idx, k.first);
+            (k.beta * gloss).store_at(&mut p.gloss, &idx, k.first);
+            k.bsdf.normal().store_at(&mut p.normal, &idx, k.first);
         }
         if m.drives(Slot::Sss) {
-            self.through_body(p, &mut k, &surf, n, slot(Slot::Sss).saturate());
+            self.through_body(p, &mut k, &surf, slot(Slot::Sss).saturate());
         }
 
         self.direct(p, &k);
         self.focused(p, &k);
-        self.onward(p, &k, next);
+        self.onward(p, &k);
     }
 
     /// Part of the diffuse light travels through the body first: pick lanes
     /// in proportion and move them to where their light comes out.
-    fn through_body(&mut self, p: &mut Paths, k: &mut Packet, surf: &Surface, n: V3x8, share: Fx8) {
+    fn through_body(&mut self, p: &mut Paths, k: &mut Packet, surf: &Surface, share: Fx8) {
         self.glow(p, k, surf, share);
         let prob = k.bsdf.p_body() * share;
         let (_, u) = k.q.get2(k.base + dim::LOBE);
         k.sub = k.active & u.lt(prob);
         let straight = k.beta / prob.inv().max(Fx8::splat(1e-6));
         if k.sub.any() {
+            let f = k.faces;
             let color = surf.color.to_lanes();
             let tint = self.r.lights.at(k.at, V3x8::zero()).tint().to_lanes();
             let (pw, nn) = (k.at.to_lanes(), k.outward.to_lanes());
             let mut gain = [V3::ZERO; LANES];
-            let (mut exit_p, mut exit_n) = (pw, nn);
+            let (mut exit_p, mut exit_n) = (pw, f.n.to_lanes());
             let mut far = 0;
-            for l in k.each(k.sub) {
+            for l in k.sub.each() {
                 let i = k.idx[l] as usize;
                 let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x51f1), 131 + k.wave));
                 let body = Body::new(color[l], k.m.sss_radius);
                 let (out, steps) =
-                    walk(&self.r.matter.world, k.lane(l).item, p.s[i], (pw[l], nn[l]), &body, p.beta[i] * tint[l], &mut rng);
+                    walk(&self.r.matter.world, f.item[l], p.s[i], (pw[l], nn[l]), &body, p.beta[i] * tint[l], &mut rng);
                 p.work[i] += work::STEP * steps as f32;
                 if let Some(e) = out {
-                    gain[l] = e.weight;
-                    exit_p[l] = e.p;
-                    exit_n[l] = e.n;
-                    let ln = k.lane(l);
-                    let way = (ln.inv.point(e.p) - ln.po).len();
-                    far |= ((way >= self.r.glow.far(ln.item)) as u32) << l;
+                    (gain[l], exit_p[l], exit_n[l]) = (e.weight, e.p, e.n);
+                    far |= (self.r.glow.is_far(f.item[l], (e.p - pw[l]).len()) as u32) << l;
                 }
             }
             let moved = k.beta * k.bsdf.pass() * V3x8::from_lanes(|l| gain[l]) * (share / prob.max(Fx8::splat(1e-6)));
@@ -209,8 +193,8 @@ impl Tracer<'_> {
             let pass = k.bsdf.pass().max(V3x8::splat(V3::splat(1e-3)));
             let out = V3x8::gray(into_body(surf)) / pass;
             k.flat = [V3x8::select(k.sub, out, k.flat[0]), V3x8::select(k.sub, V3x8::zero(), k.flat[1])];
-            k.at = V3x8::select(k.sub, V3x8::from_lanes(|l| exit_p[l]), k.at);
-            let out_n = V3x8::select(k.sub, V3x8::from_lanes(|l| exit_n[l]), n);
+            k.at = V3x8::from_lanes(|l| exit_p[l]);
+            let out_n = V3x8::from_lanes(|l| exit_n[l]);
             k.outward = V3x8::select(k.sub, out_n, k.outward);
             k.bsdf = Bsdf::select(k.sub, &Bsdf::matte(out_n), &k.bsdf);
         } else {
@@ -224,14 +208,13 @@ impl Tracer<'_> {
     /// Light that has crossed the body from far away.
     fn glow(&self, p: &mut Paths, k: &Packet, surf: &Surface, share: Fx8) {
         let u = k.between_cells();
-        let light = V3x8::from_lanes(|l| {
-            let ln = k.lane(l);
-            self.r.glow.at(ln.item, ln.po, ln.no, 2.0 * ln.foot_o, u(l))
-        });
+        let f = k.faces;
+        let (po, no, foot) = (f.at.po.to_lanes(), f.at.no.to_lanes(), (f.foot_o * 2.0).to_array());
+        let light = V3x8::from_lanes(|l| self.r.glow.at(f.item[l], po[l], no[l], foot[l], u(l)));
         let light = k.beta * k.bsdf.pass() * surf.color * light * (share * FRAC_1_PI);
         let lit = k.active & light.max_comp().gt(Fx8::zero());
         let light = light.to_lanes();
-        for l in k.each(lit) {
+        for l in lit.each() {
             let parts = k.parts(p, l, light[l], V3::ZERO);
             for (sum, light) in p.light.iter_mut().zip(parts) {
                 sum[k.idx[l] as usize] += light;
@@ -241,11 +224,11 @@ impl Tracer<'_> {
 
     /// Light that arrives through glass or off mirrors, followed beforehand.
     fn focused(&self, p: &mut Paths, k: &Packet) {
-        let (pos, nn) = (k.at.to_lanes(), k.outward.to_lanes());
+        let (pos, nn, foot) = (k.at.to_lanes(), k.outward.to_lanes(), (k.faces.foot * 2.0).to_array());
         let u = k.between_cells();
         let mut found = [None; LANES];
-        for l in k.each(k.active & !k.bsdf.is_pure_mirror()) {
-            found[l] = self.r.caustics.at(pos[l], nn[l], 2.0 * k.lane(l).foot, u(l));
+        for l in (k.active & !k.bsdf.is_pure_mirror()).each() {
+            found[l] = self.r.caustics.at(pos[l], nn[l], foot[l], u(l));
         }
         if found.iter().all(|f| f.is_none()) {
             return;
@@ -253,7 +236,7 @@ impl Tracer<'_> {
         let e = k.bsdf.eval(V3x8::from_lanes(|l| found[l].map_or(V3::Y, |f| -f.d)));
         let flux = V3x8::from_lanes(|l| found[l].map_or(V3::ZERO, |f| f.flux));
         let (fd, fg) = ((k.beta * e.diffuse * flux).to_lanes(), (k.beta * e.glossy * flux).to_lanes());
-        for l in (0..k.lanes.len()).filter(|&l| found[l].is_some()) {
+        for l in (0..LANES).filter(|&l| found[l].is_some()) {
             let light = k.parts(p, l, fd[l], fg[l]);
             for (sum, light) in p.light.iter_mut().zip(light) {
                 sum[k.idx[l] as usize] += light;
@@ -262,69 +245,66 @@ impl Tracer<'_> {
     }
 
     /// Choose each path's next direction, or end it.
-    fn onward(&mut self, p: &mut Paths, k: &Packet, next: &mut Vec<u32>) {
+    fn onward(&mut self, p: &mut Paths, k: &Packet) {
+        let (f, idx) = (k.faces, &k.idx);
+        let (zero, one) = (Fx8::zero(), Fx8::one());
         let lobe = k.q.get2(k.base + dim::LOBE).0;
         let (du, dv) = k.q.get2(k.base + dim::DIR);
         let s = k.bsdf.sample(lobe, du, dv);
-        let mut nb = k.beta * s.weight;
+        let mut beta = k.beta * s.weight;
         // Roulette by how much a path can still add to what its first surface
         // shows: light that fell on dark leaves twice is hardly worth a ray.
         let rr = k.q.get2(k.base + dim::ROULETTE).0;
-        let shown = Fx8::from_array(k.idx.map(|i| (p.body[i as usize] + p.gloss[i as usize]).max_comp()));
-        let worth = nb.max_comp() / (shown * WORTHWHILE).max(Fx8::splat(1e-6));
-        let keep = if k.wave == 0 { Fx8::one() } else { worth.clamp(0.0, 1.0) };
-        let alive = k.active & s.valid & rr.lt(keep) & nb.max_comp().gt(Fx8::zero());
-        nb = nb / keep.max(Fx8::splat(1e-6));
-        let (nb, wi, pdf, width) = (nb.to_lanes(), s.wi.to_lanes(), s.pdf.to_array(), s.width.to_array());
-        let (pos, nn, side) = (k.at.to_lanes(), k.outward.to_lanes(), k.side().to_lanes());
-        let met = k.found.to_array();
+        let shown = (V3x8::load_at(&p.body, idx) + V3x8::load_at(&p.gloss, idx)).max_comp();
+        let worth = beta.max_comp() / (shown * WORTHWHILE).max(Fx8::splat(1e-6));
+        let keep = if k.wave == 0 { one } else { worth.clamp(0.0, 1.0) };
+        let alive = k.active & s.valid & rr.lt(keep) & beta.max_comp().gt(zero);
+        beta = beta / keep.max(Fx8::splat(1e-6));
+        beta.store_at(&mut p.beta, idx, alive);
+
+        // Straight through a pane, where shadow rays go too.
+        let crossed = s.crossed & !k.sub;
+        let straight = alive & crossed & s.mirror & Mx8::splat(k.m.thin);
+        p.pass_by(idx, straight, f);
+        // A bumped normal can send light through the real surface.
+        let side = s.wi.dot(k.outward);
+        let below = side.lt(zero);
+        let mut on = alive & !straight & ((below & crossed) | !(below | crossed));
+        let clear = k.m.drives(Slot::Clear);
+        let bounced = on & if clear { s.diffuse } else { on };
+        for l in bounced.each() {
+            p.turns[idx[l] as usize] += 1;
+        }
+        let spent = |l: usize| p.turns[idx[l] as usize] as u32 >= self.set.bounces;
+        on = on & !Mx8::from_bits(bounced.each().filter(|&l| spent(l)).fold(0, |m, l| m | 1 << l));
+        if clear && !k.m.thin {
+            k.over.store(&mut p.inside, idx, on & crossed & !s.diffuse);
+        }
+
+        p.turn8(idx, on, k.at + k.outward * offsets(k.at).copysign(crossed.select(-one, one)), s.wi);
+        s.mirror.select(-one, s.pdf).store_at(&mut p.pdf, idx, on);
+        k.side().store_at(&mut p.side, idx, on);
+        let found = k.found / side.abs().max(Fx8::splat(1e-6));
+        s.diffuse.select(found, Fx8::splat(f32::INFINITY)).store_at(&mut p.found, idx, on);
+        f.foot.store_at(&mut p.foot, idx, on);
+        let blur = Fx8::load_at(&p.blur, idx);
+        (blur + blur.inv() * s.width * self.soften).store_at(&mut p.blur, idx, on);
+        let wide = s.diffuse.select(Fx8::splat(0.15), Fx8::splat(0.03));
+        Fx8::load_at(&p.spread, idx).max(wide).store_at(&mut p.spread, idx, on & !s.mirror);
         let pure = k.bsdf.is_pure_mirror();
-        for l in k.each(alive) {
-            let i = k.idx[l] as usize;
-            let bit = |m: Mx8| m.bits() >> l & 1 == 1;
-            let ln = k.lane(l);
-            let crossed = bit(s.crossed) && !bit(k.sub);
-            if crossed && k.m.thin && bit(s.mirror) {
-                // Straight through a pane, where shadow rays go too.
-                p.beta[i] = nb[l];
-                p.pass_by(i, ln);
-                next.push(k.idx[l]);
-                continue;
-            }
-            if !k.m.drives(Slot::Clear) || bit(s.diffuse) {
-                p.turns[i] += 1;
-                if p.turns[i] as u32 >= self.set.bounces {
-                    continue;
-                }
-            }
-            // A bumped normal can send light through the real surface.
-            if (wi[l].dot(nn[l]) < 0.0) != crossed {
-                continue;
-            }
-            if crossed && !k.m.thin && k.m.drives(Slot::Clear) && !bit(s.diffuse) {
-                p.inside[i] = ln.far;
-            }
-            p.turn(i, pos[l] + nn[l] * offset(pos[l]).copysign(if crossed { -1.0 } else { 1.0 }), wi[l]);
-            p.beta[i] = nb[l];
-            p.pdf[i] = if bit(s.mirror) { -1.0 } else { pdf[l] };
-            p.side[i] = side[l];
-            p.found[i] = if bit(s.diffuse) { met[l] / wi[l].dot(nn[l]).abs().max(1e-6) } else { f32::INFINITY };
-            p.chain[i] = match (bit(pure), p.chain[i]) {
+        for l in on.each() {
+            let i = idx[l] as usize;
+            p.chain[i] = match (pure.has(l), p.chain[i]) {
                 (true, Chain::Seen) => Chain::Seen,
-                (true, _) => Chain::Past(ln.item),
-                (false, _) if bit(k.far) => Chain::Crossed,
-                (false, _) if bit(s.mirror) => Chain::Seen,
+                (true, _) => Chain::Past(f.item[l]),
+                (false, _) if k.far.has(l) => Chain::Crossed,
+                (false, _) if s.mirror.has(l) => Chain::Seen,
                 (false, _) => Chain::Wide,
             };
-            p.foot[i] = ln.foot;
-            p.blur[i] += (1.0 - p.blur[i]) * self.soften * width[l];
-            if !bit(s.mirror) {
-                p.spread[i] = p.spread[i].max(if bit(s.diffuse) { 0.15 } else { 0.03 });
+            if k.first.has(l) {
+                p.part[i] = if s.diffuse.has(l) { Part::Body } else { Part::Gloss };
             }
-            if k.first[l] {
-                p.part[i] = if bit(s.diffuse) { Part::Body } else { Part::Gloss };
-            }
-            next.push(k.idx[l]);
+            p.goes_on[i] = true;
         }
     }
 }

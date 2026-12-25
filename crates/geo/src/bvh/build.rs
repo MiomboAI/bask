@@ -1,0 +1,223 @@
+//! Building the tree.
+//!
+//! First a binary tree is split down to single primitives by the surface area
+//! heuristic. Then every part of it learns the cheapest way to hang under a
+//! wide node: as one child or as several, primitives gathered in leaves or not
+//! (Ylitie, Karras and Laine 2017).
+
+use super::{Bvh8, Node, LEAF, WIDE};
+use em_base::{par, Aabb};
+
+/// What a ray spends on a leaf it reaches, against what it spends on a node.
+const LEAF_COST: f32 = 1.3;
+const BINS: usize = 16;
+/// Up to so many primitives every split is tried.
+const FEW: usize = 8;
+
+#[derive(Copy, Clone)]
+struct Prim {
+    b: Aabb,
+    id: u32,
+}
+
+/// Part of the binary tree.
+struct Tree {
+    b: Aabb,
+    /// The primitives in it.
+    start: usize,
+    n: usize,
+    kids: Option<Box<(Tree, Tree)>>,
+    /// Best as a leaf, if it is to be a single child.
+    leaf: bool,
+    /// Least cost if it takes up to `i + 1` children of a wide node, and how
+    /// many of them its first half gets. 0: one child less does as well.
+    cost: [f32; WIDE],
+    first: [u8; WIDE],
+}
+
+impl Tree {
+    fn single(p: &Prim, start: usize) -> Tree {
+        Tree { b: p.b, start, n: 1, kids: None, leaf: true, cost: [p.b.half_area() * LEAF_COST; WIDE], first: [0; WIDE] }
+    }
+
+    fn join(l: Tree, r: Tree, leaf_max: usize) -> Tree {
+        let (b, n) = (l.b.union(&r.b), l.n + r.n);
+        // Cheapest way for the halves to share `i + 1` children.
+        let share = |i: usize| {
+            let by = |k: usize| (l.cost[k - 1] + r.cost[i - k], k as u8);
+            (1..=i).map(by).fold((f32::INFINITY, 0), |a, b| if b.0 < a.0 { b } else { a })
+        };
+        let most = n.min(WIDE);
+        let all = share(most - 1);
+        let whole = if n <= leaf_max { b.half_area() * LEAF_COST } else { f32::INFINITY };
+        let mut cost = [whole.min(b.half_area() + all.0); WIDE];
+        let mut first = [0; WIDE];
+        for i in 1..WIDE {
+            let s = if i + 1 < most { share(i) } else { all };
+            (cost[i], first[i]) = if s.0 < cost[i - 1] { s } else { (cost[i - 1], 0) };
+        }
+        first[0] = all.1;
+        Tree { b, start: l.start, n, leaf: whole <= cost[0], cost, first, kids: Some(Box::new((l, r))) }
+    }
+
+    /// The parts that become children of a wide node when this one may take up
+    /// to `i + 1` of them.
+    fn hang<'a>(&'a self, mut i: usize, out: &mut Vec<&'a Tree>) {
+        while i > 0 && self.first[i] == 0 {
+            i -= 1;
+        }
+        match &self.kids {
+            Some(kids) if i > 0 => {
+                let k = self.first[i] as usize;
+                kids.0.hang(k - 1, out);
+                kids.1.hang(i - k, out);
+            }
+            _ => out.push(self),
+        }
+    }
+}
+
+fn split(prims: &mut [Prim], start: usize, leaf_max: usize, depth: u32) -> Tree {
+    if let [one] = prims {
+        return Tree::single(one, start);
+    }
+    let mid = match prims.len() {
+        2 => 1,
+        3..=FEW => try_all(prims, leaf_max),
+        _ => bin(prims, leaf_max),
+    };
+    let (l, r) = prims.split_at_mut(mid);
+    let (l, r) = if l.len() + r.len() > 4096 && depth < 6 {
+        par::join(|| split(l, start, leaf_max, depth + 1), || split(r, start + mid, leaf_max, depth + 1))
+    } else {
+        (split(l, start, leaf_max, depth + 1), split(r, start + mid, leaf_max, depth + 1))
+    };
+    Tree::join(l, r, leaf_max)
+}
+
+/// What `n` primitives in `b` will cost, with leaves as full as they can be:
+/// a cut that fills them spares tests.
+fn cost(b: &Aabb, n: usize, leaf_max: usize) -> f32 {
+    b.half_area() * n.div_ceil(leaf_max) as f32
+}
+
+/// Order a few primitives so that the best place to cut lies where returned.
+fn try_all(prims: &mut [Prim], leaf_max: usize) -> usize {
+    let n = prims.len();
+    let sort = |p: &mut [Prim], axis: usize| p.sort_unstable_by(|a, b| (a.b.lo[axis] + a.b.hi[axis]).total_cmp(&(b.b.lo[axis] + b.b.hi[axis])));
+    let mut best = (f32::INFINITY, 0, n / 2);
+    for axis in 0..3 {
+        sort(prims, axis);
+        let mut right = [0.0; FEW];
+        let mut b = Aabb::EMPTY;
+        for i in (1..n).rev() {
+            b = b.union(&prims[i].b);
+            right[i] = cost(&b, n - i, leaf_max);
+        }
+        b = Aabb::EMPTY;
+        for i in 1..n {
+            b = b.union(&prims[i - 1].b);
+            let cost = cost(&b, i, leaf_max) + right[i];
+            if cost < best.0 {
+                best = (cost, axis, i);
+            }
+        }
+    }
+    if best.1 != 2 {
+        sort(prims, best.1);
+    }
+    best.2
+}
+
+/// Cut many primitives at one of a few evenly spaced places.
+fn bin(prims: &mut [Prim], leaf_max: usize) -> usize {
+    let n = prims.len();
+    let mut cb = Aabb::EMPTY;
+    prims.iter().for_each(|p| cb.grow(p.b.center()));
+    let ext = cb.size();
+    let mut best = (f32::INFINITY, 0usize, 0usize);
+    for axis in 0..3 {
+        if ext[axis] <= 1e-12 {
+            continue;
+        }
+        let k = BINS as f32 * 0.9999 / ext[axis];
+        let mut bin = [(Aabb::EMPTY, 0usize); BINS];
+        for p in prims.iter() {
+            let i = ((p.b.center()[axis] - cb.lo[axis]) * k) as usize;
+            bin[i].0 = bin[i].0.union(&p.b);
+            bin[i].1 += 1;
+        }
+        let mut right = [0.0f32; BINS];
+        let (mut acc, mut cnt) = (Aabb::EMPTY, 0);
+        for i in (1..BINS).rev() {
+            acc = acc.union(&bin[i].0);
+            cnt += bin[i].1;
+            right[i] = cost(&acc, cnt, leaf_max);
+        }
+        let (mut acc, mut cnt) = (Aabb::EMPTY, 0);
+        for i in 0..BINS - 1 {
+            acc = acc.union(&bin[i].0);
+            cnt += bin[i].1;
+            let c = cost(&acc, cnt, leaf_max) + right[i + 1];
+            if cnt > 0 && cnt < n && c < best.0 {
+                best = (c, axis, i);
+            }
+        }
+    }
+    if best.0.is_infinite() {
+        return n / 2; // all centroids coincide
+    }
+    let (_, axis, cut) = best;
+    let k = BINS as f32 * 0.9999 / ext[axis];
+    let mut m = 0;
+    for i in 0..n {
+        if ((prims[i].b.center()[axis] - cb.lo[axis]) * k) as usize <= cut {
+            prims.swap(i, m);
+            m += 1;
+        }
+    }
+    m
+}
+
+impl Bvh8 {
+    /// Build over `boxes`. `leaf_max` is how many primitives one leaf test
+    /// handles; `pack` turns a leaf's primitive ids into its payload (31 bits).
+    pub fn build(boxes: &[Aabb], leaf_max: usize, mut pack: impl FnMut(&[u32]) -> u32) -> Bvh8 {
+        let prims = boxes.iter().enumerate().filter(|(_, b)| !b.is_empty());
+        let mut prims: Vec<Prim> = prims.map(|(i, &b)| Prim { b, id: i as u32 }).collect();
+        if prims.is_empty() {
+            return Bvh8::default();
+        }
+        let tree = split(&mut prims, 0, leaf_max, 0);
+        let ids: Vec<u32> = prims.iter().map(|p| p.id).collect();
+        let mut out = Bvh8 { nodes: Vec::with_capacity(boxes.len() / 4 + 1), bounds: tree.b };
+        out.widen(&tree, &mut |t| pack(&ids[t.start..t.start + t.n]));
+        out
+    }
+
+    /// Add the wide node that stands for `tree`, and all below it.
+    fn widen(&mut self, tree: &Tree, pack: &mut dyn FnMut(&Tree) -> u32) -> u32 {
+        let mut kids = Vec::with_capacity(WIDE);
+        match &tree.kids {
+            Some(halves) if !tree.leaf => {
+                let k = tree.first[0] as usize;
+                halves.0.hang(k - 1, &mut kids);
+                halves.1.hang(WIDE - 1 - k, &mut kids);
+            }
+            _ => kids.push(tree),
+        }
+        let at = self.nodes.len();
+        let (inf, ninf) = ([f32::INFINITY; WIDE], [f32::NEG_INFINITY; WIDE]);
+        self.nodes.push(Node { b: [inf, ninf, inf, ninf, inf, ninf], child: [LEAF; WIDE] });
+        for (i, t) in kids.into_iter().enumerate() {
+            let c = if t.leaf { LEAF | pack(t) } else { self.widen(t, pack) };
+            let node = &mut self.nodes[at];
+            for axis in 0..3 {
+                node.b[axis * 2][i] = t.b.lo[axis];
+                node.b[axis * 2 + 1][i] = t.b.hi[axis];
+            }
+            node.child[i] = c;
+        }
+        at as u32
+    }
+}

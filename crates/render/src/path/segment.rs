@@ -2,7 +2,7 @@
 //! the medium it is in, haze, smoke, escape to the sky, arrival at a lamp.
 
 use super::shadow::ShadowRay;
-use super::{Chain, Paths, Tracer, LANES, NOWHERE, WORTH};
+use super::{work, Chain, Paths, Tracer, LANES, NOWHERE, WORTH};
 use crate::frame::{Part, PARTS};
 use crate::matter::Sight;
 use crate::media::{self, offset, Scatter};
@@ -39,7 +39,7 @@ struct Mote {
 
 impl Tracer<'_> {
     /// Everything that happens between a ray's origin and its hit.
-    pub(super) fn segment(&mut self, p: &mut Paths, id: u32, hit: &Hit, wave: u32, order: &mut Vec<(u32, u32)>, next: &mut Vec<u32>) {
+    pub(super) fn segment(&mut self, p: &mut Paths, id: u32, hit: &Hit, wave: u32) {
         let i = id as usize;
         let (o, d) = (p.o[i], p.d[i]);
         let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x9e37), 77 + wave));
@@ -70,7 +70,7 @@ impl Tracer<'_> {
                     let q = p.beta[i].max_comp().min(1.0);
                     if rng.f() < q {
                         p.beta[i] = p.beta[i] / q;
-                        next.push(id);
+                        p.goes_on[i] = true;
                     }
                     return;
                 }
@@ -110,7 +110,7 @@ impl Tracer<'_> {
             if self.r.scene.items[hit.item as usize].off_camera || self.r.bokeh.draws(hit.item) {
                 p.o[i] = o + d * (hit.t + offset(o + d * hit.t));
                 p.foot[i] += p.spread[i] * hit.t;
-                next.push(id);
+                p.goes_on[i] = true;
                 return;
             }
         }
@@ -131,7 +131,8 @@ impl Tracer<'_> {
             }
             return;
         }
-        order.push((self.r.matter.material_at(hit), id));
+        p.work[i] += work::SHADE;
+        self.arrived[self.r.matter.material_at(hit) as usize].push(id);
     }
 
     /// Has the light of a lamp that ends a path been counted beforehand?

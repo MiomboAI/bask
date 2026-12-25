@@ -256,9 +256,11 @@ pub fn rest(obj: &Solid, base: &Solid, x: f32, z: f32, floor: f32) -> f32 {
         Some(base.top_at(px + x, pz + z)? - bottom_at(px, pz)?)
     });
     let lift = feet.chain(peaks).chain(faces).fold(f32::NEG_INFINITY, f32::max);
-    if lift.is_finite() {
-        lift
-    } else {
-        base.top_at(x, z).unwrap_or(base.bounds.hi.y) - b.lo.y.max(floor)
-    }
+    let lift = if lift.is_finite() { lift } else { base.top_at(x, z).unwrap_or(base.bounds.hi.y) - b.lo.y.max(floor) };
+    lift + AIR
 }
+
+/// Things that touch have a little air between them, in cm, as real ones do.
+/// Without it light would leave the foot of a glass in the very plane where it
+/// meets the table, and rounding would decide which of the two comes first.
+const AIR: f32 = 0.005;

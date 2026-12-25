@@ -30,6 +30,7 @@ pub struct Beam {
 }
 
 /// Shading normal at a point and how it changes along two unit tangents.
+#[derive(Copy, Clone)]
 pub struct Curve {
     pub n: V3,
     pub tangents: [V3; 2],

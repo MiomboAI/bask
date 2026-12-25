@@ -1,12 +1,13 @@
 //! From hits to surface properties: geometry at the hit, nested clear bodies,
 //! and the material program, up to `GROUP` points at a time.
 
+use super::scatter::Arrival;
 use super::{Paths, Tracer, LANES};
-use crate::bodies::Inside;
+use crate::bodies::Crossing;
 use crate::matter::Matter;
-use em_base::{Fx8, Mx8, V3x8, V3};
+use em_base::{Fx8, Mx8, V3x8};
 use em_field::{Input, Machine, CHUNK};
-use em_geo::Hit;
+use em_geo::{Contact, Hit};
 use em_scene::{Material, Slot, SLOTS};
 use em_shade::Surface;
 use std::array::from_fn;
@@ -15,160 +16,124 @@ use std::cell::OnceCell;
 /// Outputs of a material program for a group of points.
 pub(crate) type Slots = [[Fx8; CHUNK]; SLOTS];
 
-/// One hit, in both object and world space, seen from the side the ray came from.
+/// Eight hits on surfaces of one material, each seen from the side its ray
+/// came from.
 #[derive(Clone)]
-pub(crate) struct Lane {
-    pub path: u32,
-    pub item: u32,
-    pub tri: u32,
+pub(crate) struct Faces {
+    pub item: [u32; LANES],
+    /// The surface as the object has it, facing outwards.
+    pub at: Contact,
     /// The ray arrived from outside the object.
-    pub outside: bool,
-    pub po: V3,
-    pub no: V3,
-    pub uv: [f32; 2],
-    pub pw: V3,
+    pub outside: Mx8,
     /// Geometric and shading normals, facing the viewer.
-    pub ng: V3,
-    pub n: V3,
-    pub t: V3,
-    pub inv: em_base::Xf,
-    pub foot: f32,
-    pub foot_o: f32,
-    pub id: f32,
-    pub facing: f32,
-    /// Far index of refraction over near.
-    pub eta: f32,
-    /// The clear bodies a ray is inside of after crossing here.
-    pub far: Inside,
+    pub ng: V3x8,
+    pub n: V3x8,
+    /// Radius of the ray's footprint, in the world and in the object.
+    pub foot: Fx8,
+    pub foot_o: Fx8,
+    id: Fx8,
+    facing: Fx8,
 }
 
-/// Geometry of up to `GROUP` hits that share a material.
-struct Points {
-    po: [V3x8; CHUNK],
-    no: [V3x8; CHUNK],
-    uv: [(Fx8, Fx8); CHUNK],
-    pw: [V3x8; CHUNK],
-    foot: [Fx8; CHUNK],
-    id: [Fx8; CHUNK],
-    facing: [Fx8; CHUNK],
-    up: [Fx8; CHUNK],
+impl Faces {
+    /// Where rays with directions `d` and shutter times `s` hit, with
+    /// footprints of the radius `foot`.
+    #[inline(always)]
+    pub fn new(matter: &Matter, hits: [&Hit; LANES], d: V3x8, s: Fx8, foot: Fx8) -> Faces {
+        let at = matter.world.contact(hits, s);
+        let outside = at.ng.dot(d).lt(Fx8::zero());
+        let item = hits.map(|h| h.item);
+        Faces {
+            item,
+            outside,
+            ng: V3x8::select(outside, at.ng, -at.ng),
+            n: V3x8::select(outside, at.n, -at.n),
+            foot,
+            foot_o: foot / at.scale,
+            id: Fx8::from_array(item.map(|i| matter.ids[i as usize])),
+            facing: at.n.dot(d).abs(),
+            at,
+        }
+    }
+
+    /// Turn the shading normals towards `no`, given in object space.
+    fn bend(&mut self, no: V3x8) {
+        let n = self.at.normal(no);
+        self.n = V3x8::select(self.outside, n, -n);
+    }
 }
 
 impl Tracer<'_> {
-    /// Shade hits `idx`, which all have material `mat`.
-    pub(super) fn shade(&mut self, p: &mut Paths, hits: &[Hit], mat: u32, idx: &[u32], wave: u32, next: &mut Vec<u32>) {
+    /// Shade the hits of paths `idx`, which all have material `mat`.
+    pub(super) fn shade(&mut self, p: &mut Paths, hits: &[Hit], mat: u32, idx: &[u32], wave: u32) {
         let matter = &self.r.matter;
         let m = &matter.materials[mat as usize];
-        let solid = m.drives(Slot::Clear) && !m.thin;
-        // Resolve boundaries between nested clear bodies first: a lower-ranked
-        // surface inside a higher-ranked body does not exist optically.
-        let mut lanes: Vec<Lane> = Vec::with_capacity(idx.len());
-        for &id in idx {
-            let i = id as usize;
-            let foot = p.foot[i] + p.spread[i] * hits[i].t;
-            let mut l = locate(matter, id, &hits[i], p.d[i], p.s[i], foot);
-            l.far = p.inside[i];
-            if solid {
-                let b = p.inside[i].boundary(matter, l.item, m, l.outside);
-                let Some(eta) = b.eta else {
-                    p.inside[i] = b.far;
-                    p.pass_by(i, &l);
-                    next.push(id);
-                    continue;
-                };
-                (l.eta, l.far) = (eta, b.far);
-            } else {
-                l.eta = m.ior / p.inside[i].owner(matter).map_or(1.0, |o| o.ior);
+        let (mut faces, mut arrivals) = (Vec::with_capacity(CHUNK), Vec::with_capacity(CHUNK));
+        for idx in idx.chunks(LANES) {
+            let here = Mx8::first(idx.len());
+            let idx: [u32; LANES] = from_fn(|l| idx[l.min(idx.len() - 1)]);
+            let hits = idx.map(|i| &hits[i as usize]);
+            let t = Fx8::from_array(hits.map(|h| h.t));
+            let foot = Fx8::load_at(&p.spread, &idx).mul_add(t, Fx8::load_at(&p.foot, &idx));
+            let f = Faces::new(matter, hits, V3x8::load_at(&p.d, &idx), Fx8::load_at(&p.s, &idx), foot);
+            let over = Crossing::new(matter, m, f.item, f.outside, idx.map(|i| p.inside[i as usize]));
+            // Where nothing is optically, paths just carry on.
+            let past = here & !over.real;
+            if past.any() {
+                over.store(&mut p.inside, &idx, past);
+                p.pass_by(&idx, past, &f);
             }
-            lanes.push(l);
+            arrivals.push(Arrival { idx, active: here & over.real, over });
+            faces.push(f);
         }
-        if lanes.is_empty() {
+        if !arrivals.iter().any(|a| a.active.any()) {
             return;
         }
-        let slots = look_up(matter, &mut self.machine, m, &mut lanes);
-        for (g, lanes) in lanes.chunks(LANES).enumerate() {
-            self.scatter(p, m, lanes, &slots, g, wave, next);
+        let slots = look_up(matter, &mut self.machine, m, &mut faces);
+        for (g, (f, a)) in faces.iter().zip(&arrivals).enumerate().filter(|(_, (_, a))| a.active.any()) {
+            self.scatter(p, m, f, a, &slots, g, wave);
         }
     }
 }
 
-/// Surface geometry where a ray with direction `d` and shutter time `s` hits.
-/// `foot` is the radius of the ray's footprint there.
-pub(crate) fn locate(matter: &Matter, path: u32, h: &Hit, d: V3, s: f32, foot: f32) -> Lane {
-    let it = &matter.world.items[h.item as usize];
-    let mesh = &it.shape.mesh;
-    let t = mesh.tri[h.tri as usize].map(|k| k as usize);
-    let w = 1.0 - h.u - h.v;
-    let [a, b, c] = mesh.corners(h.tri as usize, s);
-    let po = a * w + b * h.u + c * h.v;
-    let no = (mesh.n[t[0]] * w + mesh.n[t[1]] * h.u + mesh.n[t[2]] * h.v).norm();
-    let (ua, ub, uc) = (mesh.uv[t[0]], mesh.uv[t[1]], mesh.uv[t[2]]);
-    let uv = from_fn(|k| ua[k] * w + ub[k] * h.u + uc[k] * h.v);
-    let (e1, e2) = (b - a, c - a);
-    let (du1, dv1, du2, dv2) = (ub[0] - ua[0], ub[1] - ua[1], uc[0] - ua[0], uc[1] - ua[1]);
-    let tangent = (e1 * dv2 - e2 * dv1) * (1.0f32).copysign(du1 * dv2 - du2 * dv1);
-    let xf = it.at(s);
-    let inv = it.inv_at(s);
-    let ng = inv.normal_by_inverse(e1.cross(e2)).norm();
-    let outside = ng.dot(d) < 0.0;
-    let n = inv.normal_by_inverse(no).norm();
-    let flip = |v: V3| if outside { v } else { -v };
-    Lane {
-        path,
-        item: h.item,
-        tri: h.tri,
-        outside,
-        po,
-        no,
-        uv,
-        pw: xf.point(po),
-        ng: flip(ng),
-        n: flip(n),
-        t: xf.vector(tangent),
-        inv,
-        foot,
-        foot_o: foot / xf.mean_scale().max(1e-9),
-        id: matter.ids[h.item as usize],
-        facing: n.dot(d).abs(),
-        eta: 1.0,
-        far: Inside::AIR,
-    }
-}
-
-/// Run a material's program at up to `GROUP` points on it, and bend their
+/// Run a material's program on up to `GROUP` points on it, and bend their
 /// normals by its relief.
-pub(crate) fn look_up(matter: &Matter, machine: &mut Machine, m: &Material, lanes: &mut [Lane]) -> Slots {
-    let pts = Points::new(lanes);
+pub(crate) fn look_up(matter: &Matter, machine: &mut Machine, m: &Material, faces: &mut [Faces]) -> Slots {
     let mut slots: Slots = from_fn(|k| [Fx8::splat(Slot::DEFAULTS[k]); CHUNK]);
-    let uv: [[OnceCell<V3x8>; CHUNK]; 2] = Default::default();
-    let slope = |c: usize, g: usize| *uv[c][g].get_or_init(|| uv_slope(matter, lanes, g, c));
+    let slopes: [[OnceCell<V3x8>; CHUNK]; 2] = Default::default();
+    // Worked out on demand: only patterns that follow the surface coordinates
+    // ask for them.
+    let slope = |c: usize, g: usize| *slopes[c][g].get_or_init(|| faces[g].at.slope(c));
     m.program.run(
         machine,
-        lanes.len().div_ceil(LANES),
-        |i, g| match i {
-            Input::X => pts.po[g].x,
-            Input::Y => pts.po[g].y,
-            Input::Z => pts.po[g].z,
-            Input::Nx => pts.no[g].x,
-            Input::Ny => pts.no[g].y,
-            Input::Nz => pts.no[g].z,
-            Input::U => pts.uv[g].0,
-            Input::V => pts.uv[g].1,
-            Input::Ux => slope(0, g).x,
-            Input::Uy => slope(0, g).y,
-            Input::Uz => slope(0, g).z,
-            Input::Vx => slope(1, g).x,
-            Input::Vy => slope(1, g).y,
-            Input::Vz => slope(1, g).z,
-            Input::Wx => pts.pw[g].x,
-            Input::Wy => pts.pw[g].y,
-            Input::Wz => pts.pw[g].z,
-            Input::Id => pts.id[g],
-            Input::Foot => pts.foot[g],
-            Input::Time => Fx8::splat(matter.time),
-            Input::Facing => pts.facing[g],
-            Input::Up => pts.up[g],
-            Input::Curve => curvature(matter, lanes, g),
+        faces.len(),
+        |i, g| {
+            let f = &faces[g];
+            match i {
+                Input::X => f.at.po.x,
+                Input::Y => f.at.po.y,
+                Input::Z => f.at.po.z,
+                Input::Nx => f.at.no.x,
+                Input::Ny => f.at.no.y,
+                Input::Nz => f.at.no.z,
+                Input::U => f.at.u,
+                Input::V => f.at.v,
+                Input::Ux => slope(0, g).x,
+                Input::Uy => slope(0, g).y,
+                Input::Uz => slope(0, g).z,
+                Input::Vx => slope(1, g).x,
+                Input::Vy => slope(1, g).y,
+                Input::Vz => slope(1, g).z,
+                Input::Wx => f.at.p.x,
+                Input::Wy => f.at.p.y,
+                Input::Wz => f.at.p.z,
+                Input::Id => f.id,
+                Input::Foot => f.foot_o,
+                Input::Time => Fx8::splat(matter.time),
+                Input::Facing => f.facing,
+                Input::Up => f.at.n.y,
+                Input::Curve => f.at.curvature(),
+            }
         },
         |k, g, v| {
             let (least, most) = m.slots[k].range();
@@ -176,67 +141,13 @@ pub(crate) fn look_up(matter: &Matter, machine: &mut Machine, m: &Material, lane
         },
     );
     if m.drives(Slot::ReliefX) {
-        for (g, lanes) in lanes.chunks_mut(LANES).enumerate() {
+        for (g, f) in faces.iter_mut().enumerate() {
             let grad = V3x8::new(slots[Slot::ReliefX as usize][g], slots[Slot::ReliefY as usize][g], slots[Slot::ReliefZ as usize][g]);
-            let n = pts.no[g];
-            let bent = (n - (grad - n * grad.dot(n))).norm().to_lanes();
-            for (l, b) in lanes.iter_mut().zip(bent) {
-                let n = l.inv.normal_by_inverse(b).norm();
-                l.n = if l.outside { n } else { -n };
-            }
+            let n = f.at.no;
+            f.bend((n - (grad - n * grad.dot(n))).norm());
         }
     }
     slots
-}
-
-/// Strongest curvature along the edges of the triangles hit, in 1/cm of
-/// object space: how fast the normal turns. Positive where the shape bulges.
-fn curvature(matter: &Matter, lanes: &[Lane], g: usize) -> Fx8 {
-    Fx8::from_array(from_fn(|l| {
-        let l = &lanes[(g * LANES + l).min(lanes.len() - 1)];
-        let mesh = &matter.world.items[l.item as usize].shape.mesh;
-        let t = mesh.tri[l.tri as usize].map(|k| k as usize);
-        [(0, 1), (1, 2), (2, 0)].into_iter().fold(0.0f32, |most, (a, b)| {
-            let (a, b) = (t[a], t[b]);
-            let e = mesh.p[b] - mesh.p[a];
-            let k = (mesh.n[b] - mesh.n[a]).dot(e) / e.len2().max(1e-12);
-            if k.abs() > most.abs() { k } else { most }
-        })
-    }))
-}
-
-/// Object-space gradient of surface coordinate `c`. Worked out on demand:
-/// only patterns that follow the surface coordinates ask for it.
-fn uv_slope(matter: &Matter, lanes: &[Lane], g: usize, c: usize) -> V3x8 {
-    V3x8::from_lanes(|l| {
-        let l = &lanes[(g * LANES + l).min(lanes.len() - 1)];
-        let mesh = &matter.world.items[l.item as usize].shape.mesh;
-        let t = mesh.tri[l.tri as usize].map(|k| k as usize);
-        let (e1, e2) = (mesh.p[t[1]] - mesh.p[t[0]], mesh.p[t[2]] - mesh.p[t[0]]);
-        let (d1, d2) = (mesh.uv[t[1]][c] - mesh.uv[t[0]][c], mesh.uv[t[2]][c] - mesh.uv[t[0]][c]);
-        let n = e1.cross(e2);
-        (e2.cross(n) * d1 + n.cross(e1) * d2) / n.len2().max(1e-20)
-    })
-}
-
-impl Points {
-    fn new(lanes: &[Lane]) -> Points {
-        let n = lanes.len();
-        let at = |g: usize, l: usize| &lanes[(g * LANES + l).min(n - 1)];
-        let v = |f: fn(&Lane) -> V3| from_fn(|g| V3x8::from_lanes(|l| f(at(g, l))));
-        let s = |f: fn(&Lane) -> f32| from_fn(|g| Fx8::from_array(from_fn(|l| f(at(g, l)))));
-        let (u, w): ([Fx8; CHUNK], [Fx8; CHUNK]) = (s(|l| l.uv[0]), s(|l| l.uv[1]));
-        Points {
-            po: v(|l| l.po),
-            no: v(|l| l.no),
-            uv: from_fn(|g| (u[g], w[g])),
-            pw: v(|l| l.pw),
-            foot: s(|l| l.foot_o),
-            id: s(|l| l.id),
-            facing: s(|l| l.facing),
-            up: s(|l| if l.outside { l.n.y } else { -l.n.y }),
-        }
-    }
 }
 
 /// Inputs of the surface model for group `g` of a look-up.

@@ -2,7 +2,8 @@
 //! they share, and what crossing one of their surfaces means.
 
 use crate::matter::Matter;
-use em_scene::Material;
+use em_base::{Fx8, Mx8};
+use em_scene::{Material, Slot};
 
 const NOTHING: u32 = u32::MAX;
 
@@ -50,5 +51,40 @@ impl Inside {
         }
         let around = other.map_or(1.0, |o| o.ior);
         Boundary { eta: Some(if outside { m.ior / around } else { around / m.ior }), far }
+    }
+}
+
+/// Eight rays cross surfaces of items made of the same material.
+pub struct Crossing {
+    /// Lanes where a boundary is there optically: elsewhere a higher-ranked
+    /// body owns the space on both sides.
+    pub real: Mx8,
+    /// Far index of refraction over near.
+    pub eta: Fx8,
+    /// What the rays are inside of once they have crossed.
+    pub far: [Inside; 8],
+}
+
+impl Crossing {
+    /// Rays that are `inside` of these bodies meet surfaces of the items
+    /// `item`, made of `m`, from outside or from within.
+    pub fn new(matter: &Matter, m: &Material, item: [u32; 8], outside: Mx8, inside: [Inside; 8]) -> Crossing {
+        let (mut real, mut eta, mut far) = (0, [1.0; 8], inside);
+        for l in 0..8 {
+            if m.drives(Slot::Clear) && !m.thin {
+                let b = inside[l].boundary(matter, item[l], m, outside.has(l));
+                real |= (b.eta.is_some() as u32) << l;
+                (eta[l], far[l]) = (b.eta.unwrap_or(1.0), b.far);
+            } else {
+                real |= 1 << l;
+                eta[l] = m.ior / inside[l].owner(matter).map_or(1.0, |o| o.ior);
+            }
+        }
+        Crossing { real: Mx8::from_bits(real), eta: Fx8::from_array(eta), far }
+    }
+
+    /// Let the paths `idx` that are set in `lanes` cross.
+    pub fn store(&self, inside: &mut [Inside], idx: &[u32; 8], lanes: Mx8) {
+        lanes.each().for_each(|l| inside[idx[l] as usize] = self.far[l]);
     }
 }

@@ -175,9 +175,11 @@ mod tests {
         }
         let i = [2u32, 19, 5, 0, 8, 11, 3, 6];
         let mut dst = vec![crate::V3::ONE; 20];
-        V3x8::load_at(&src, &i).store_at(&mut dst, &i, 0b0101_1011);
+        let some = Mx8::from_bits(0b0101_1011);
+        V3x8::load_at(&src, &i).store_at(&mut dst, &i, some);
+        assert!(some.each().eq([0, 1, 3, 4, 6]) && Mx8::splat(true).each().eq(0..8) && Mx8::splat(false).each().next().is_none());
         for (k, d) in dst.iter().enumerate() {
-            let lane = i.iter().position(|&x| x as usize == k).filter(|l| 0b0101_1011 >> l & 1 == 1);
+            let lane = i.iter().position(|&x| x as usize == k).filter(|&l| some.has(l));
             assert_eq!(*d, if lane.is_some() { src[k] } else { crate::V3::ONE }, "element {k}");
         }
         let rows: [[f32; 8]; 8] = std::array::from_fn(|r| std::array::from_fn(|c| (r * 8 + c) as f32));

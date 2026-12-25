@@ -17,22 +17,21 @@ use crate::bodies::Inside;
 use crate::camera;
 use crate::frame::{Part, Settings, PARTS};
 use crate::lens::Lens;
-use crate::media::offset;
+use crate::media::offsets;
 use crate::prepare::Prepared;
 use em_base::hash::combine;
 use em_base::sampler::Sampler8;
-use em_base::{Fx8, Ix8, V3};
+use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
 use em_field::{Machine, CHUNK};
 use em_geo::{Hit, Ray};
 pub use record::{Probe, Record};
 use segment::Finds;
 use shadow::ShadowRay;
 use std::array::from_fn;
-use surface::Lane;
+use surface::Faces;
 
 /// Paths traced side by side.
 const BATCH: usize = 4096;
-const LANES: usize = 8;
 /// Most hits shaded by one run of a material program.
 pub(crate) const GROUP: usize = CHUNK * LANES;
 const NOWHERE: u32 = u32::MAX;
@@ -93,6 +92,8 @@ struct Paths {
     /// Which kind of light the path is collecting.
     part: Vec<Part>,
     chain: Vec<Chain>,
+    /// Has a next wave.
+    goes_on: Vec<bool>,
     // Results, as `Frame` describes them.
     light: [Vec<V3>; PARTS],
     body: Vec<V3>,
@@ -130,6 +131,7 @@ impl Paths {
             turns: vec![0; n],
             part: vec![Part::Air; n],
             chain: vec![Chain::Seen; n],
+            goes_on: vec![false; n],
             light: from_fn(|_| v()),
             body: v(),
             gloss: v(),
@@ -145,10 +147,18 @@ impl Paths {
         (self.o[i], self.from[i], self.d[i]) = (o, o, d);
     }
 
-    /// Carry on behind a surface as if it were not there.
-    fn pass_by(&mut self, i: usize, l: &Lane) {
-        self.o[i] = l.pw - l.ng * offset(l.pw);
-        self.foot[i] = l.foot;
+    /// The same for the paths `idx` that are set in `lanes`.
+    fn turn8(&mut self, idx: &[u32; LANES], lanes: Mx8, o: V3x8, d: V3x8) {
+        o.store_at(&mut self.o, idx, lanes);
+        o.store_at(&mut self.from, idx, lanes);
+        d.store_at(&mut self.d, idx, lanes);
+    }
+
+    /// Carry on behind surfaces as if they were not there.
+    fn pass_by(&mut self, idx: &[u32; LANES], lanes: Mx8, f: &Faces) {
+        (f.at.p - f.ng * offsets(f.at.p)).store_at(&mut self.o, idx, lanes);
+        f.foot.store_at(&mut self.foot, idx, lanes);
+        lanes.each().for_each(|l| self.goes_on[idx[l] as usize] = true);
     }
 
     fn add(&mut self, i: usize, light: V3) {
@@ -191,7 +201,15 @@ mod work {
 /// Render the rectangle `[x, y, w, h]`. `range` tells how many samples a
 /// pixel already has and how many it shall have.
 pub fn render_tile(r: &Prepared, set: &Settings, [x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32)) -> Record {
-    let mut tracer = Tracer { r, set, soften: soften(set), machine: Machine::default(), finds: Finds::default(), shadows: vec![] };
+    let mut tracer = Tracer {
+        r,
+        set,
+        soften: soften(set),
+        machine: Machine::default(),
+        arrived: vec![vec![]; r.matter.materials.len()],
+        finds: Finds::default(),
+        shadows: vec![],
+    };
     let mut out = Record::new(w, h);
     let mut spans = vec![];
     let mut room = BATCH as u32;
@@ -245,7 +263,9 @@ struct Tracer<'a> {
     set: &'a Settings,
     soften: f32,
     machine: Machine,
-    /// To be worked off after each wave.
+    // To be worked off in each wave.
+    /// Paths at a surface, by its material.
+    arrived: Vec<Vec<u32>>,
     finds: Finds,
     shadows: Vec<ShadowRay>,
 }
@@ -258,41 +278,32 @@ impl Tracer<'_> {
         self.start(&mut p, spans);
         let mut live: Vec<u32> = (0..n as u32).collect();
         let mut hits = vec![Hit::MISS; n];
-        let mut order: Vec<(u32, u32)> = vec![];
         // Cut-outs, nested boundaries and clear bodies cost a wave but not a
         // bounce.
-        let most = self.set.bounces + PASSING;
-        for wave in 0..most {
+        for wave in 0..self.set.bounces + PASSING {
             for &i in &live {
                 let i = i as usize;
                 let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
                 hits[i] = self.r.matter.world.hit(ray, p.s[i]);
                 p.work[i] += work::RAY;
             }
-            let mut next = Vec::with_capacity(live.len());
-            order.clear();
             for &i in &live {
-                self.segment(&mut p, i, &hits[i as usize], wave, &mut order, &mut next);
+                self.segment(&mut p, i, &hits[i as usize], wave);
             }
             self.collect(&mut p);
-            for &(_, i) in &order {
-                p.work[i as usize] += work::SHADE;
-            }
-            order.sort_unstable();
-            let mut k = 0;
-            while k < order.len() {
-                let mat = order[k].0;
-                let end = order[k..].iter().take(GROUP).take_while(|e| e.0 == mat).count() + k;
-                let idx: Vec<u32> = order[k..end].iter().map(|e| e.1).collect();
-                self.shade(&mut p, &hits, mat, &idx, wave, &mut next);
-                k = end;
+            for mat in 0..self.arrived.len() {
+                let mut arrived = std::mem::take(&mut self.arrived[mat]);
+                for idx in arrived.chunks(GROUP) {
+                    self.shade(&mut p, &hits, mat as u32, idx, wave);
+                }
+                arrived.clear();
+                self.arrived[mat] = arrived;
             }
             self.resolve_shadows(&mut p);
-            if next.is_empty() || wave + 1 >= most {
+            live.retain(|&i| std::mem::take(&mut p.goes_on[i as usize]));
+            if live.is_empty() {
                 break;
             }
-            next.sort_unstable();
-            live = next;
         }
         p
     }
@@ -319,15 +330,13 @@ impl Tracer<'_> {
             let at = idx.map(|i| place[i as usize]);
             let pixel = (Fx8::from_array(at.map(|a| a.0)), Fx8::from_array(at.map(|a| a.1)));
             let rays = camera::rays(cam, &lens, set.w, set.h, pixel, &p.sampler(&idx));
-            let (o, d, s, weight) = (rays.o.to_lanes(), rays.d.to_lanes(), rays.s.to_array(), rays.weight.to_array());
-            for l in 0..LANES.min(n - k) {
-                p.turn(k + l, o[l], d[l]);
-                p.s[k + l] = s[l];
-                p.weight[k + l] = weight[l];
-                p.beta[k + l] = V3::splat(weight[l]);
-                p.spread[k + l] = spread;
-            }
+            let lanes = Mx8::first(n - k);
+            p.turn8(&idx, lanes, rays.o, rays.d);
+            rays.s.store_at(&mut p.s, &idx, lanes);
+            rays.weight.store_at(&mut p.weight, &idx, lanes);
+            V3x8::gray(rays.weight).store_at(&mut p.beta, &idx, lanes);
         }
+        p.spread.fill(spread);
     }
 }
 

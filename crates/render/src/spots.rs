@@ -16,7 +16,7 @@ use crate::frame::Settings;
 use crate::lights::Looks;
 use crate::matter::Sight;
 use crate::media::{offset, offsets};
-use crate::path::surface::{locate, look_up, surface, Lane};
+use crate::path::surface::{look_up, surface, Faces};
 use crate::path::GROUP;
 use crate::prepare::Prepared;
 use crate::view::View;
@@ -316,28 +316,29 @@ impl Sender<'_> {
     fn light(&self, machine: &mut Machine, met: &[(u32, Landing)]) -> Vec<Place> {
         let matter = &self.r.matter;
         let m = &matter.materials[met[0].0 as usize];
-        let mut lanes: Vec<Lane> =
-            met.iter().enumerate().map(|(i, (_, l))| locate(matter, i as u32, &l.hit, l.d, MIDDLE, 0.0)).collect();
-        let slots = look_up(matter, machine, m, &mut lanes);
+        let seen = |part: &[(u32, Landing)]| {
+            let at = |l: usize| &part[l.min(part.len() - 1)].1;
+            Faces::new(matter, from_fn(|l| &at(l).hit), V3x8::from_lanes(|l| at(l).d), Fx8::splat(MIDDLE), Fx8::zero())
+        };
+        let mut faces: Vec<Faces> = met.chunks(LANES).map(seen).collect();
+        let slots = look_up(matter, machine, m, &mut faces);
         let mut sights = vec![];
         let mut out = vec![];
-        for (g, part) in lanes.chunks(8).enumerate() {
+        for (g, (f, part)) in faces.iter().zip(met.chunks(LANES)).enumerate() {
             let surf = surface(m, &slots, g);
             let pass = into_body(&surf);
             let solid = slots[Slot::Opacity as usize][g];
-            let at = |l: usize| &part[l.min(part.len() - 1)];
-            let u = |l: usize, k: u32| unit(combine(met[at(l).path as usize].1.key, k));
+            let u = |l: usize, k: u32| unit(combine(part[l.min(part.len() - 1)].1.key, k));
             let sss = slots[Slot::Sss as usize][g].to_array();
             let inside: [bool; LANES] = from_fn(|l| u(l, 5) < sss[l]);
-            let (p, up) = (V3x8::from_lanes(|l| at(l).pw), V3x8::from_lanes(|l| at(l).ng));
+            let (p, up) = (f.at.p, f.ng);
             let o = p + up * offsets(p);
             // Paths ask for the lamp from the same side.
             let both = Mx8::splat(m.lets_light_through()) & !Mx8::from_bits((0..LANES).fold(0, |b, l| b | (inside[l] as u32) << l));
             let lit = self.r.lights.at(o, V3x8::select(both, V3x8::zero(), up));
-            let o = o.to_lanes();
-            for (l, ln) in part.iter().enumerate() {
-                let from = &met[ln.path as usize].1;
-                let (to, o) = (-from.d, o[l]);
+            let (p, up, o) = (p.to_lanes(), up.to_lanes(), o.to_lanes());
+            for (l, (_, from)) in part.iter().enumerate() {
+                let (to, o, p, up) = (-from.d, o[l], p[l], up[l]);
                 let (radiance, pdf) = lit.hit(l, from.lamp, to, from.far);
                 let Some(Some(lamp)) = self.lamps.get(from.lamp as usize) else { continue };
                 let density = lamp.density(o, to) * self.rays as f32 * lamp.power / self.total;
@@ -346,16 +347,16 @@ impl Sender<'_> {
                 }
                 let light = radiance * (solid.lane(l) * pass.lane(l) * FRAC_1_PI / density);
                 let color = surf.color.lane(l);
-                let mut place = Place { p: o, n: ln.ng, light: light * color, rare: density * to.dot(ln.ng) / pdf };
+                let mut place = Place { p: o, n: up, light: light * color, rare: density * to.dot(up) / pdf };
                 if inside[l] {
                     let body = Body::new(color, m.sss_radius);
-                    let (exit, _) = walk(&matter.world, ln.item, MIDDLE, (ln.pw, ln.ng), &body, light, &mut Rng::new(combine(from.key, 6)));
+                    let (exit, _) = walk(&matter.world, f.item[l], MIDDLE, (p, up), &body, light, &mut Rng::new(combine(from.key, 6)));
                     // What comes out farther away is known to `Glow`.
-                    let Some(e) = exit.filter(|e| (ln.inv.point(e.p) - ln.po).len() < self.r.glow.far(ln.item)) else { continue };
+                    let Some(e) = exit.filter(|e| !self.r.glow.is_far(f.item[l], (e.p - p).len())) else { continue };
                     (place.p, place.n) = (e.p + e.n * offset(e.p), e.n);
                     place.light = light * e.weight;
                 } else if u(l, 7) < surf.through.lane(l) {
-                    (place.p, place.n) = (ln.pw - ln.ng * offset(ln.pw), -ln.ng);
+                    (place.p, place.n) = (p - up * offset(p), -up);
                 }
                 if place.light.max_comp() > 0.0 {
                     let ray = Ray { o, d: to, tmin: 0.0, tmax: from.far * 0.9999 };

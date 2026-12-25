@@ -1,7 +1,7 @@
 //! From ray hits to the geometry that shading needs, eight at a time.
 
 use crate::mesh::Mesh;
-use crate::world::{Hit, World};
+use crate::world::{Hit, Placed, World};
 use em_base::simd::{columns8, Normals8, LANES};
 use em_base::{Fx8, V3x8, Xf8, V3};
 use std::array::from_fn;
@@ -15,6 +15,7 @@ pub(crate) fn vertices(m: &Mesh) -> Vec<Vertex> {
 }
 
 /// Where eight rays met surfaces.
+#[derive(Clone)]
 pub struct Contact {
     /// Object-space position and unit shading normal.
     pub po: V3x8,
@@ -32,7 +33,16 @@ pub struct Contact {
     pub t: V3x8,
     /// Typical length of an object unit in the world.
     pub scale: Fx8,
+    corners: [Corner; 3],
     normals: Normals8,
+}
+
+/// One corner of eight triangles, in object space.
+#[derive(Copy, Clone)]
+struct Corner {
+    p: V3x8,
+    n: V3x8,
+    uv: [Fx8; 2],
 }
 
 impl Contact {
@@ -40,6 +50,27 @@ impl Contact {
     #[inline(always)]
     pub fn normal(&self, n: V3x8) -> V3x8 {
         self.normals.apply(n)
+    }
+
+    /// Strongest curvature along the edges of the triangles, in 1/cm of object
+    /// space: how fast the normal turns. Positive where the shape bulges.
+    pub fn curvature(&self) -> Fx8 {
+        let along = |a: usize, b: usize| {
+            let (a, b) = (&self.corners[a], &self.corners[b]);
+            let e = b.p - a.p;
+            (b.n - a.n).dot(e) / e.len2().max(Fx8::splat(1e-12))
+        };
+        let stronger = |a: Fx8, b: Fx8| b.abs().gt(a.abs()).select(b, a);
+        stronger(stronger(along(0, 1), along(1, 2)), along(2, 0))
+    }
+
+    /// Object-space gradient of a surface coordinate: 0 for u, 1 for v.
+    pub fn slope(&self, c: usize) -> V3x8 {
+        let [a, b, d] = &self.corners;
+        let (e1, e2) = (b.p - a.p, d.p - a.p);
+        let n = e1.cross(e2);
+        let along = e2.cross(n) * (b.uv[c] - a.uv[c]) + n.cross(e1) * (d.uv[c] - a.uv[c]);
+        along * n.len2().max(Fx8::splat(1e-20)).recip()
     }
 }
 
@@ -49,27 +80,16 @@ impl World {
     #[inline(always)]
     pub fn contact(&self, hits: [&Hit; LANES], s: Fx8) -> Contact {
         let items = hits.map(|h| &self.items[h.item as usize]);
-        let tri: [[u32; 3]; LANES] = from_fn(|l| items[l].shape.mesh.tri[hits[l].tri as usize]);
-        // Corners, moved along when the mesh deforms.
-        let deforms = items.iter().any(|i| !i.shape.mesh.motion.is_empty());
-        let corner = |k: usize| {
-            let [x, y, z, u, nx, ny, nz, v] = columns8(from_fn(|l| &items[l].shape.vertices[tri[l][k] as usize]));
-            let mut p = V3x8::new(x, y, z);
-            if deforms {
-                let travel = |l: usize| items[l].shape.mesh.motion.get(tri[l][k] as usize).copied();
-                p = p.madd(V3x8::from_lanes(|l| travel(l).unwrap_or(V3::ZERO)), s);
-            }
-            (p, V3x8::new(nx, ny, nz), u, v)
-        };
-        let ((pa, na, ua, va), (pb, nb, ub, vb), (pc, nc, uc, vc)) = (corner(0), corner(1), corner(2));
+        let corners = corners(items, hits, s);
+        let [ca, cb, cc] = &corners;
         let b = Fx8::from_array(from_fn(|l| hits[l].u));
         let c = Fx8::from_array(from_fn(|l| hits[l].v));
         let a = Fx8::one() - b - c;
-        let blend = |x: Fx8, y: Fx8, z: Fx8| x.mul_add(a, y.mul_add(b, z * c));
-        let po = pa * a + pb * b + pc * c;
-        let no = (na * a + nb * b + nc * c).norm();
-        let (e1, e2) = (pb - pa, pc - pa);
-        let (du1, dv1, du2, dv2) = (ub - ua, vb - va, uc - ua, vc - va);
+        let uv = |k: usize| ca.uv[k].mul_add(a, cb.uv[k].mul_add(b, cc.uv[k] * c));
+        let po = ca.p * a + cb.p * b + cc.p * c;
+        let no = (ca.n * a + cb.n * b + cc.n * c).norm();
+        let (e1, e2) = (cb.p - ca.p, cc.p - ca.p);
+        let ([du1, dv1], [du2, dv2]) = ([0, 1].map(|k| cb.uv[k] - ca.uv[k]), [0, 1].map(|k| cc.uv[k] - ca.uv[k]));
         let tangent = (e1 * dv2 - e2 * dv1) * Fx8::one().copysign(du1 * dv2 - du2 * dv1);
 
         let mut xf = Xf8::load(items.map(|i| &i.xf[0]));
@@ -80,16 +100,33 @@ impl World {
         Contact {
             po,
             no,
-            u: blend(ua, ub, uc),
-            v: blend(va, vb, vc),
+            u: uv(0),
+            v: uv(1),
             p: xf.point(po),
             ng: normals.apply(e1.cross(e2)),
             n: normals.apply(no),
             t: xf.vector(tangent),
             scale: Fx8::from_array(items.map(|i| i.scale)),
+            corners,
             normals,
         }
     }
+}
+
+/// Corners of the triangles hit, moved along where a mesh deforms.
+#[inline(always)]
+fn corners(items: [&Placed; LANES], hits: [&Hit; LANES], s: Fx8) -> [Corner; 3] {
+    let tri: [[u32; 3]; LANES] = from_fn(|l| items[l].shape.mesh.tri[hits[l].tri as usize]);
+    let deforms = items.iter().any(|i| !i.shape.mesh.motion.is_empty());
+    [0, 1, 2].map(|k| {
+        let [x, y, z, u, nx, ny, nz, v] = columns8(from_fn(|l| &items[l].shape.vertices[tri[l][k] as usize]));
+        let mut p = V3x8::new(x, y, z);
+        if deforms {
+            let travel = |l: usize| items[l].shape.mesh.motion.get(tri[l][k] as usize).copied();
+            p = p.madd(V3x8::from_lanes(|l| travel(l).unwrap_or(V3::ZERO)), s);
+        }
+        Corner { p, n: V3x8::new(nx, ny, nz), uv: [u, v] }
+    })
 }
 
 #[cfg(test)]
@@ -134,7 +171,22 @@ mod tests {
                 let out = (*p - at(h.item as usize) - V3::Y * if h.item > 1 { *s } else { 0.0 }).norm();
                 assert!(c.n.lane(l).dot(out) > 0.999 && c.ng.lane(l).dot(out) > 0.99);
                 assert!((c.normal(c.no).lane(l) - c.n.lane(l)).len() < 1e-6 && (c.scale.lane(l) - 1.3).abs() < 1e-5);
+                // The swelling ball is flatter by the end.
+                let r = if h.item % 2 == 1 { 1.0 + 0.5 * s } else { 1.0 };
+                assert!((c.curvature().lane(l) * r - 1.0).abs() < 0.01);
             }
         }
+    }
+
+    /// Along the slope of a coordinate the coordinate grows as it says.
+    #[test]
+    fn slopes_follow_the_surface_coordinates() {
+        let sheet = |p: V3| [3.0 * p.x + 0.5 * p.z, -2.0 * p.z];
+        let mut m = shapes::plane(4.0, 4.0);
+        m.uv = m.p.iter().map(|&p| sheet(p)).collect();
+        let w = World::new(vec![Placed::new(Arc::new(Shape::new(m)), Xf::ID, Xf::ID)]);
+        let h = w.hit(Ray { o: v3(0.3, 5.0, -0.9), d: -V3::Y, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+        let c = w.contact([&h; 8], Fx8::zero());
+        assert!((c.slope(0).lane(3) - v3(3.0, 0.0, 0.5)).len() < 1e-4 && (c.slope(1).lane(3) - v3(0.0, 0.0, -2.0)).len() < 1e-4);
     }
 }

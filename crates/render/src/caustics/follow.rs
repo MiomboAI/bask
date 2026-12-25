@@ -6,12 +6,14 @@
 //! out and the survivors widened to stand in for the rest.
 
 use super::beam::{Beam, Curve};
+use crate::bodies::{Crossing, Inside};
+use crate::matter::Matter;
 use crate::media::{self, offset};
-use crate::path::surface::{locate, look_up, surface, Lane, Slots};
+use crate::path::surface::{look_up, surface, Faces};
 use crate::path::GROUP;
 use crate::prepare::Prepared;
 use em_base::hash::{combine, unit};
-use em_base::{Fx8, V3x8, V3};
+use em_base::{Fx8, Mx8, V3x8, LANES, V3};
 use em_field::Machine;
 use em_geo::{Hit, Ray};
 use em_scene::{Material, Slot};
@@ -92,6 +94,25 @@ struct Follower<'a> {
     landed: Vec<Landing>,
 }
 
+/// How a surface treats a beam that has arrived on it.
+struct Interface {
+    item: u32,
+    /// Geometric normal, facing the beam.
+    ng: V3,
+    curve: Curve,
+    /// Far index of refraction over near, and what the beam is inside of once
+    /// it has crossed.
+    eta: f32,
+    far: Inside,
+    /// The part that is not cut out.
+    solid: f32,
+    /// Acts as a mirror or a window, which sends these shares of the light
+    /// back and across.
+    mirror: bool,
+    back: V3,
+    across: V3,
+}
+
 impl Follower<'_> {
     /// Can light pass straight through where `h` is?
     fn is_sheet(&self, h: &Hit) -> bool {
@@ -100,83 +121,91 @@ impl Follower<'_> {
 
     /// Beams `part` arrive on surfaces of `m`.
     fn meet(&mut self, m: &Material, part: &[(u32, u32)], live: &[(Beam, f32)], hits: &[Hit]) {
-        let solid = m.drives(Slot::Clear) && !m.thin;
-        let mut lanes: Vec<Lane> = Vec::with_capacity(part.len() * 3);
-        let (mut sides, mut who): (Vec<[Lane; 2]>, Vec<(Beam, f32)>) = (vec![], vec![]);
-        for &(_, i) in part {
-            let ((mut b, full), h) = (live[i as usize], &hits[i as usize]);
-            let mut l = locate(&self.r.matter, i, h, b.d, b.s, 0.0);
-            if solid {
-                let e = b.inside.boundary(&self.r.matter, h.item, m, l.outside);
-                let Some(eta) = e.eta else {
-                    b.inside = e.far;
-                    step_over(&mut b, h.t);
-                    self.next.push((b, full));
-                    continue;
-                };
-                (l.eta, l.far) = (eta, e.far);
+        let matter = &self.r.matter;
+        let (mut faces, mut groups) = (vec![], vec![]);
+        for part in part.chunks(LANES) {
+            let at = |l: usize| part[l.min(part.len() - 1)].1 as usize;
+            let mut beams = from_fn(|l| live[at(l)]);
+            let hit = from_fn(|l| &hits[at(l)]);
+            let f = seen(matter, hit, &beams);
+            let over = Crossing::new(matter, m, f.item, f.outside, beams.map(|b| b.0.inside));
+            let there = Mx8::first(part.len()) & over.real;
+            for l in 0..part.len() {
+                let b = &mut beams[l].0;
+                if there.has(l) {
+                    b.arrive(hit[l].t, f.at.p.lane(l), f.ng.lane(l));
+                } else {
+                    b.inside = over.far[l];
+                    step_over(b, hit[l].t);
+                    self.next.push(beams[l]);
+                }
             }
-            b.arrive(h.t, l.pw, l.ng);
-            sides.push(beside(self.r, &b, h, i, &l));
-            lanes.push(l);
-            who.push((b, full));
+            let near = beside(matter, hit, &beams, &f);
+            faces.push(f);
+            faces.extend(near);
+            groups.push((beams, there, over));
         }
-        let n = lanes.len();
-        if n == 0 {
-            return;
-        }
-        lanes.extend(sides.iter_mut().map(|s| s[0].clone()));
-        lanes.extend(sides.iter_mut().map(|s| s[1].clone()));
-        let slots = look_up(&self.r.matter, &mut self.machine, m, &mut lanes);
-        for (g, at) in (0..n).step_by(8).enumerate() {
-            let (mirror, back, across) = interface(m, &lanes, &slots, g, &who);
-            for i in at..n.min(at + 8) {
-                let (b, full) = who[i];
-                let l = i - at;
-                let near = [&lanes[i], &lanes[n + i], &lanes[2 * n + i]];
-                self.split(m, b, full, near, mirror >> l & 1 == 1, back[l], across[l], slots[Slot::Opacity as usize][g].lane(l));
+        let slots = look_up(matter, &mut self.machine, m, &mut faces);
+        for (g, (near, (beams, there, over))) in faces.chunks(3).zip(groups).enumerate() {
+            let f = &near[0];
+            let wo = -V3x8::from_lanes(|l| beams[l].0.d);
+            let bsdf = Bsdf::new(&surface(m, &slots, g * 3), f.n, f.at.t, wo, over.eta);
+            let (back, across) = bsdf.mirror_shares();
+            let (mirror, solid) = (bsdf.is_pure_mirror(), slots[Slot::Opacity as usize][g * 3]);
+            let curves = curves(near);
+            for l in there.each() {
+                let (b, full) = beams[l];
+                let at = Interface {
+                    item: f.item[l],
+                    ng: f.ng.lane(l),
+                    curve: curves[l],
+                    eta: over.eta.lane(l),
+                    far: over.far[l],
+                    solid: solid.lane(l),
+                    mirror: mirror.has(l),
+                    back: back.lane(l),
+                    across: across.lane(l),
+                };
+                self.split(b, full, m.thin, &at);
             }
         }
     }
 
     /// One beam goes its separate ways.
-    #[allow(clippy::too_many_arguments)]
-    fn split(&mut self, m: &Material, b: Beam, full: f32, near: [&Lane; 3], mirror: bool, back: V3, across: V3, solid: f32) {
-        let l = near[0];
-        if solid < 1.0 {
+    fn split(&mut self, b: Beam, full: f32, thin: bool, at: &Interface) {
+        if at.solid < 1.0 {
             // Cut-outs let the rest of the light by.
-            let mut b = Beam { power: b.power * (1.0 - solid), ..b };
+            let mut b = Beam { power: b.power * (1.0 - at.solid), ..b };
             b.o += b.d * offset(b.o);
             self.keep(b, full, 0);
         }
-        let b = Beam { power: b.power * solid, ..b };
-        if m.thin && mirror {
-            let mut b = Beam { power: b.power * across, ..b };
+        let b = Beam { power: b.power * at.solid, ..b };
+        if thin && at.mirror {
+            let mut b = Beam { power: b.power * at.across, ..b };
             b.o += b.d * offset(b.o);
             return self.keep(b, full, 1);
         }
         // A sheet in front of the body this light is meant for, but not one
         // that lets light by here.
-        if b.bends == 0 && l.item != self.first {
+        if b.bends == 0 && at.item != self.first {
             return;
         }
-        if !mirror {
+        if !at.mirror {
             if b.bends > 0 {
-                self.landed.push(Landing { beam: b, n: l.ng });
+                self.landed.push(Landing { beam: b, n: at.ng });
             }
             return;
         }
-        let c = curve(near);
         let off = |mut b: Beam, side: f32| {
-            b.o += l.ng * (offset(b.o) * side);
+            b.o += at.ng * (offset(b.o) * side);
             b.bends += 1;
             // A bent normal can send light through the real surface.
-            (b.d.dot(l.ng) * side > 0.0).then_some(b)
+            (b.d.dot(at.ng) * side > 0.0).then_some(b)
         };
-        if let Some(b) = off(Beam { power: b.power * back, ..b }.reflect(&c), 1.0) {
+        if let Some(b) = off(Beam { power: b.power * at.back, ..b }.reflect(&at.curve), 1.0) {
             self.keep(b, full, 2);
         }
-        let through = Beam { power: b.power * across, inside: l.far, ..b }.refract(&c, l.eta);
+        let through = Beam { power: b.power * at.across, inside: at.far, ..b }.refract(&at.curve, at.eta);
         if let Some(b) = through.and_then(|b| off(b, -1.0)) {
             self.keep(b, full, 3);
         }
@@ -196,38 +225,41 @@ impl Follower<'_> {
     }
 }
 
-/// The same surface a small step away in two directions, for its curvature.
-fn beside(r: &Prepared, b: &Beam, h: &Hit, i: u32, l: &Lane) -> [Lane; 2] {
-    let size = b.dp.iter().map(|v| v.len2()).fold(0.0, f32::max).sqrt();
-    let step = size.clamp(1e-3, 0.05);
-    let (t0, t1) = l.ng.basis();
-    let mesh = &r.matter.world.items[h.item as usize].shape.mesh;
-    let [pa, pb, pc] = mesh.corners(h.tri as usize, b.s);
-    let (e1, e2) = (pb - pa, pc - pa);
-    let nn = e1.cross(e2);
-    let k = 1.0 / nn.len2().max(1e-30);
-    [t0, t1].map(|t| {
-        let v = l.inv.vector(t * step);
-        let near = Hit { u: h.u + v.cross(e2).dot(nn) * k, v: h.v + e1.cross(v).dot(nn) * k, ..*h };
-        locate(&r.matter, i, &near, b.d, b.s, 0.0)
-    })
+/// Surfaces that beams meet.
+fn seen(matter: &Matter, hits: [&Hit; LANES], beams: &[(Beam, f32); LANES]) -> Faces {
+    let s = Fx8::from_array(from_fn(|l| beams[l].0.s));
+    Faces::new(matter, hits, V3x8::from_lanes(|l| beams[l].0.d), s, Fx8::zero())
 }
 
-/// Curvature of the shading normal from three nearby points.
-fn curve([a, b, c]: [&Lane; 3]) -> Curve {
-    let (u, v) = (b.pw - a.pw, c.pw - a.pw);
-    let (lu, lv) = (u.len().max(1e-9), v.len().max(1e-9));
-    Curve { n: a.n, tangents: [u / lu, v / lv], slopes: [(b.n - a.n) / lu, (c.n - a.n) / lv] }
+/// The same surfaces a small step away in two directions, for their curvature.
+fn beside(matter: &Matter, hits: [&Hit; LANES], beams: &[(Beam, f32); LANES], f: &Faces) -> [Faces; 2] {
+    let near: [[Hit; 2]; LANES] = from_fn(|l| {
+        let (h, b) = (hits[l], &beams[l].0);
+        let size = b.dp.iter().map(|v| v.len2()).fold(0.0, f32::max).sqrt();
+        let step = size.clamp(1e-3, 0.05);
+        let it = &matter.world.items[h.item as usize];
+        let inv = it.inv_at(b.s);
+        let [pa, pb, pc] = it.shape.mesh.corners(h.tri as usize, b.s);
+        let (e1, e2) = (pb - pa, pc - pa);
+        let nn = e1.cross(e2);
+        let k = 1.0 / nn.len2().max(1e-30);
+        let (t0, t1) = f.ng.lane(l).basis();
+        [t0, t1].map(|t| {
+            let v = inv.vector(t * step);
+            Hit { u: h.u + v.cross(e2).dot(nn) * k, v: h.v + e1.cross(v).dot(nn) * k, ..*h }
+        })
+    });
+    [0, 1].map(|k| seen(matter, from_fn(|l| &near[l][k]), beams))
 }
 
-/// Which of eight surfaces act as a mirror or window, and the shares of light
-/// they send back and let across.
-fn interface(m: &Material, lanes: &[Lane], slots: &Slots, g: usize, who: &[(Beam, f32)]) -> (u32, [V3; 8], [V3; 8]) {
-    let at = |l: usize| (g * 8 + l).min(who.len() - 1);
-    let n = V3x8::from_lanes(|l| lanes[at(l)].n);
-    let wo = V3x8::from_lanes(|l| -who[at(l)].0.d);
-    let eta = Fx8::from_array(from_fn(|l| lanes[at(l)].eta));
-    let f = Bsdf::new(&surface(m, slots, g), n, V3x8::from_lanes(|l| lanes[at(l)].t), wo, eta);
-    let (back, across) = f.mirror_shares();
-    (f.is_pure_mirror().bits(), back.to_lanes(), across.to_lanes())
+/// Curvature of the shading normals from three nearby points each.
+fn curves(near: &[Faces]) -> [Curve; LANES] {
+    let [a, b, c] = [&near[0], &near[1], &near[2]];
+    let along = |b: &Faces| {
+        let way = b.at.p - a.at.p;
+        let len = way.len().max(Fx8::splat(1e-9));
+        (way / len, (b.n - a.n) / len)
+    };
+    let ((u, du), (v, dv)) = (along(b), along(c));
+    from_fn(|l| Curve { n: a.n.lane(l), tangents: [u.lane(l), v.lane(l)], slopes: [du.lane(l), dv.lane(l)] })
 }

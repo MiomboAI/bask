@@ -130,7 +130,10 @@ fn a_block_under_a_stack_stands_on_top_and_under_a_row_on_each() {
     let of = |src: &str| boxes(src, 0);
     let stack = of("stack 4 box 6,2,6\n  box 1");
     assert_eq!(stack.len(), 5);
-    assert!((stack[4].lo.y - 8.0).abs() < 0.01, "{:?}", stack[4]);
+    // With a little air in every joint: no two faces may lie in one plane.
+    let gaps: Vec<f32> = stack.windows(2).map(|b| b[1].lo.y - b[0].hi.y).collect();
+    assert!(gaps.iter().all(|g| (0.002..0.01).contains(g)), "{gaps:?}");
+    assert!((stack[4].lo.y - 8.0).abs() < 0.03, "{:?}", stack[4]);
     let row = of("row 3 gap 4 box 6,2,6\n  box 1");
     assert_eq!(row.len(), 6);
     assert!(row.iter().skip(1).step_by(2).all(|b| (b.lo.y - 2.0).abs() < 0.01), "{row:?}");
