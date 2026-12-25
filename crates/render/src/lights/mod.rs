@@ -207,7 +207,8 @@ impl Looks {
         match u32::try_from(self.lamp.to_array()[l]) {
             _ if self.sun.has(l) => Goal::Sun,
             Ok(lamp) => Goal::Lamp(lamp),
-            Err(_) => Goal::Else,
+            Err(_) if self.dist.lane(l).is_finite() => Goal::Place,
+            Err(_) => Goal::Sky,
         }
     }
 

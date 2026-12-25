@@ -21,6 +21,7 @@ use crate::media::{offset, offsets};
 use crate::path::surface::{look_up, surface, Faces};
 use crate::path::GROUP;
 use crate::prepare::Prepared;
+use crate::veils;
 use crate::walk::{walk, Body};
 use em_base::hash::{combine, unit, Rng};
 use em_base::simd::{columns8, fetch};
@@ -35,8 +36,6 @@ use std::f32::consts::{FRAC_1_PI, PI};
 /// Paths for every ray. All paths share the places, so there must be many
 /// even where only a few of them shine.
 const PATHS: usize = 32;
-/// Things that a ray may pass that cast no shadow or let light by.
-const LAYERS: usize = 8;
 /// Points in the picture from which the places are judged, by eight looks each.
 const POINTS: usize = 128;
 /// Noise, as variance relative to brightness squared, from which on asking is
@@ -345,8 +344,8 @@ impl Sender<'_> {
         let Some(l) = &self.lamps[lamp] else { return vec![] };
         let (mut o, d) = l.ray([u(1), u(2), turn(0.671_043_606_7), turn(0.549_700_477_9)]);
         let start = o;
-        let mut out = vec![];
-        for _ in 0..LAYERS {
+        let (mut out, mut veils) = (vec![], 0);
+        while veils < veils::MOST {
             o += d * offset(o);
             let hit = self.r.matter.world.hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, MIDDLE);
             if hit.item == Hit::NONE {
@@ -357,6 +356,7 @@ impl Sender<'_> {
             if self.r.scene.items[hit.item as usize].light.is_none() {
                 out.push(Landing { hit, key, lamp: lamp as u32, d, far });
             }
+            veils += self.r.matter.lets_by(hit.item) as usize;
             if self.r.matter.hides(hit.item, self.r.lights.goal(lamp as u32)) {
                 break;
             }

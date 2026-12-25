@@ -12,7 +12,7 @@ use em_shade::Bsdf;
 use std::array::from_fn;
 
 /// Layers that light may cross; hardly any is left after more.
-const MOST: usize = 12;
+pub const MOST: usize = 12;
 
 pub struct Veils {
     /// The veils alone, and which item of the scene each of them is, in order.

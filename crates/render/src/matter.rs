@@ -34,8 +34,10 @@ pub enum Goal {
     Lamp(u32),
     /// The sun, which scenery can hide too.
     Sun,
-    /// The sky, or a place that shines with the light of others.
-    Else,
+    /// The sky.
+    Sky,
+    /// Something that shines with the light of others.
+    Place,
 }
 
 /// A straight way between a point and a light, and the share of the light that
@@ -60,7 +62,7 @@ pub struct Sight {
 
 impl Sight {
     pub fn new(ray: Ray, s: f32) -> Sight {
-        Sight { ray, s, left: V3::ONE, goal: Goal::Else, lens: false, open: false, seed: 0, turned: None }
+        Sight { ray, s, left: V3::ONE, goal: Goal::Place, lens: false, open: false, seed: 0, turned: None }
     }
     /// From `o` to a light in direction `d` at distance `dist`.
     pub fn to_light(o: V3, d: V3, dist: f32, goal: Goal, s: f32, seed: u32) -> Sight {
@@ -135,10 +137,13 @@ impl Matter {
     }
 
     /// Does no light from `goal` get past an item? Every lamp hides what is
-    /// behind it, but its own light starts on its body. Veils only dim.
+    /// behind it, but its own light starts on its body. Veils only dim. What
+    /// throws no shadow lets lamps and the sky shine through it, but hides the
+    /// places behind it: whoever looks for them sees it instead.
     #[inline(always)]
     pub fn hides(&self, item: u32, goal: Goal) -> bool {
-        !self.world.items[item as usize].no_shadow && !self.is_goal(item, goal)
+        let shows = !self.world.items[item as usize].no_shadow || (goal == Goal::Place && !self.lets_by(item));
+        shows && !self.is_goal(item, goal)
     }
 
     /// The next surface on a way that begins `inside` of these bodies. One

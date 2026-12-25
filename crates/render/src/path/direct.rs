@@ -171,10 +171,9 @@ impl Tracer<'_> {
         let seen = lanes & asked.looks.pdf.gt(Fx8::zero());
         if seen.any() {
             let e = k.bsdf.eval(asked.looks.d);
-            let share = asked.share(e.pdf);
-            // Bodies that have settled know of its light.
-            let body = V3x8::select(k.settled, V3x8::zero(), e.diffuse);
-            choice.offer(seen, asked.looks, k.beta * body * share, k.beta * e.glossy * share);
+            let on_body = asked.share(k.settled.select(Fx8::zero(), e.pdf));
+            let body = V3x8::select(k.settled, k.uneven(&asked.looks, &e), e.diffuse);
+            choice.offer(seen, asked.looks, k.beta * body * on_body, k.beta * e.glossy * asked.share(e.pdf));
         }
     }
 

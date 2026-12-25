@@ -231,7 +231,7 @@ impl Tracer<'_> {
         for (l, m) in motes.iter().enumerate().filter(|(l, m)| m.ahead.1 && sky[*l] != V3::ZERO) {
             let passed = media::hg(m.at.g, m.d.dot(d[l]));
             let share = passed / (pdf[l] + m.ahead.0 * passed);
-            self.shadows.push(m.lit(p, (d[l], f32::INFINITY, Goal::Else), sky[l] * share, rng.u32()));
+            self.shadows.push(m.lit(p, (d[l], f32::INFINITY, Goal::Sky), sky[l] * share, rng.u32()));
         }
     }
 }

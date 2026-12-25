@@ -114,7 +114,7 @@ fn face(shape: &LightShape, eye: V3) -> Option<([V3; 3], f32)> {
 impl Spot {
     fn new(image: Image, face: [V3; 3], area: f32) -> Spot {
         let area = area * image.square;
-        Spot { image, face, goal: Goal::Else, area, light: V3::ZERO, cover: 0.0, instant: 0, at: (0.5, 0.5), plain: false, open: false }
+        Spot { image, face, goal: Goal::Place, area, light: V3::ZERO, cover: 0.0, instant: 0, at: (0.5, 0.5), plain: false, open: false }
     }
 
     /// Item number `item` at shutter time `s`, if it is a lamp with a body.

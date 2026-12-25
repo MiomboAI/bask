@@ -193,7 +193,9 @@ still instead of flickering.
 `Matter` is what rays meet: geometry with its materials, of the scene or of
 its scenery. `Matter::dim` answers shadow rays with a share of light: panes,
 cut-outs and sheer cloth (`veils`) take some of it and turn nothing; anything
-solid hides a light, a lamp too, but not its own (`Goal`). `View` is what the
+solid hides a light, a lamp too, but not its own (`Goal`). A studio light's gear
+throws no shadow, so lamps and sky shine through it; but it hides lit places, as
+a path that looks for one ends on the gear. `View` is what the
 camera sees: rays from it pass what is off camera, and whoever wants to know
 what matters to the picture asks it for points there.
 
