@@ -1,0 +1,21 @@
+#!/bin/bash
+# Land the current worktree's branch on main: rebase, test, fast-forward.
+# One landing at a time; nothing lands unless it builds and passes.
+set -eu
+here=$(git rev-parse --show-toplevel)
+branch=$(git rev-parse --abbrev-ref HEAD)
+main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+[ "$branch" != main ] || { echo "land from a branch, not main"; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "commit your changes first"; git status --short; exit 1; }
+exec 8>/tmp/emulsion-land.lock
+flock 8
+git rebase main || { echo "resolve the conflicts, git rebase --continue, then land again"; exit 1; }
+cd "$here"
+nice cargo test --quiet 2>&1 | grep -vE "^$|^running|^\.+$" | tail -30
+[ "${PIPESTATUS[0]}" = 0 ] || { echo "tests fail: not landed"; exit 1; }
+nice cargo build --release --quiet -p em-cli
+for f in scenes/*.em; do
+  ./target/release/em check "$f" >/dev/null || { echo "$f no longer compiles: not landed"; exit 1; }
+done
+git -C "$main" merge --ff-only "$branch"
+echo "landed $branch on main at $(git rev-parse --short HEAD)"

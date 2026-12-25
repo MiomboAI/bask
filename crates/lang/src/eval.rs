@@ -487,8 +487,9 @@ impl Env {
                 out(self.dot(&v, &ones))
             }
             "len" => {
-                need(1, 1)?;
-                let v = a[0].parts();
+                // len(v), or the length of separate components: len(p.x,p.z).
+                need(1, 4)?;
+                let v: Vec<S> = a.iter().flat_map(|v| v.parts()).collect();
                 let d = self.dot(&v, &v);
                 out(self.un(Un::Sqrt, d))
             }

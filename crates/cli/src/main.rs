@@ -1,7 +1,9 @@
 //! `em`: render, inspect and measure films written in Emulsion.
 
 mod args;
+mod bench;
 mod check;
+mod clock;
 mod encode;
 mod film;
 mod sheet;
@@ -11,16 +13,19 @@ use args::Args;
 const HELP: &str = "em render FILE [-o out.mp4] [--shot N] [--frames A..B] [--size W[xH]] [--spp N] [--draft]
 em look FILE [-o sheet.png] [--at T,T,..] [--shot N] [--size W] [--spp N]   pictures of chosen moments
 em check FILE                      errors, layout and framing as text
-em words                           the whole vocabulary of the standard library";
+em words                           the whole vocabulary of the standard library
+em bench [--spp N] [--only A,B] [--refs]   processor time and error on fixed scenes";
 
 fn main() {
     let args = Args::parse(std::env::args().skip(1));
-    em_base::par::set_threads(args.num("threads").unwrap_or(0.0) as usize);
+    let env = std::env::var("EM_THREADS").ok().and_then(|v| v.parse().ok());
+    em_base::par::set_threads(args.num("threads").or(env).unwrap_or(0.0) as usize);
     let run = match args.command.as_str() {
         "render" => film::render(&args),
         "look" => sheet::look(&args),
         "check" => check::check(&args),
         "words" => check::words(),
+        "bench" => bench::bench(&args),
         _ => Err(HELP.to_string()),
     };
     if let Err(e) = run {

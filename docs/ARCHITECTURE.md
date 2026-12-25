@@ -1,0 +1,74 @@
+# Emulsion: how it is put together
+
+A film is a text file. `em` compiles it to one `Scene` per frame, path-traces
+the scene on the CPU, filters the noise, develops the picture and pipes it to
+ffmpeg, which only encodes. No models, textures, HDRIs, libraries or GPU:
+everything is computed from source.
+
+Three numbers decide every change: **processor seconds per frame** at equal
+error, **how photographic** the result looks, and **tokens** an author spends.
+
+## Crates, in dependency order
+
+| crate | job | knows nothing about |
+|---|---|---|
+| `em-base` | vectors, 8-wide SIMD, hashing, sampling, colour, threads, PNG | everything else |
+| `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients | geometry, light |
+| `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
+| `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look | how it is made or used |
+| `em-shade` | surface scattering | scenes, geometry |
+| `em-render` | `render(&Scene, &mut ShotCache, &Settings) -> Frame` | the language |
+| `em-post` | denoise, meter, develop, metrics | the language |
+| `em-lang` | source -> `Film` -> `Stage` -> `Scene`; standard library in `std/*.em` | the renderer |
+| `em-cli` | the `em` command | |
+
+`em-lang` and `em-render` meet only in `em-scene`. Keep it that way.
+
+## Conventions
+
+- Centimetres, seconds, y up, right-handed. The camera looks from +z: left is
+  -x, front is +z. Radians in Rust, degrees in the language.
+- Light is photometric linear Rec.709: the luma of a radiance is cd/m^2.
+- Objects are modelled standing on y = 0, centred in x and z, front to +z.
+- A frame is a pure function of its number. All randomness is hashed from
+  stable identities (object, pixel, sample, dimension), never from thread
+  order or time. The same frame rendered twice is bit-identical.
+- Items keep their `id` from frame to frame; motion is the pair of transforms
+  at shutter open and close.
+- No external crates, no `unsafe` outside `em-base::simd`, no global state.
+
+## Language pipeline (`em-lang`)
+
+`lexer` -> `parse` (syntax tree) -> `film` (definitions, shots) -> `build`
+(statements to placed objects) with `args` (sorting words and values),
+`place` (relations to positions), `arrange` (rows, scatterings, heaps),
+`prims` (shapes), `lamps` (emitters, vapour, liquids), `material` (bodies to
+field programs) -> `stage` (light, air, look) and `view` (camera) -> `Scene`.
+
+The whole shot is re-evaluated for every instant. What does not read the
+clock is cached: statements per shot, definition calls by arguments, shapes
+and materials by content. Finished opaque objects are fused into one mesh.
+
+Anything that can be written in the language belongs in `std/*.em`, not in
+Rust. Rust gets a new primitive only when the language cannot express it.
+
+## Renderer (`em-render`)
+
+Wavefront path tracer: 16x16 tiles, all paths of a tile advance together,
+one stage at a time (trace, shade per material, sample lights, shadow rays),
+so every stage is 8-wide. Next-event estimation with multiple importance
+sampling. Clear bodies nest by `rank`. `Frame` carries diffuse and glossy
+light separately, with variance and features, for the filter in `em-post`.
+
+## Working on it
+
+- One worktree per task under `../worktrees/<name>` on its own branch. The
+  main checkout stays on `main` and clean. `tools/land` rebases, tests and
+  fast-forwards `main`.
+- The machine is shared. Run renders and benchmarks through `tools/slot`.
+- Compare processor seconds, not wall time, and interleave A and B.
+- Speed changes must not change the picture: `em bench` error must stay within
+  noise. Picture changes are judged by eye on fixed frames, against photographs.
+- Log every experiment, also the failed ones, in `bench/ledger.jsonl`.
+- Code reads like the rest: small modules, one job each, comments say why.
+  If a feature does not fit the structure, change the structure first.

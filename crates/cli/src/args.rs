@@ -8,7 +8,7 @@ pub struct Args {
     opts: HashMap<String, String>,
 }
 
-const SWITCHES: &[&str] = &["draft", "raw"];
+const SWITCHES: &[&str] = &["draft", "raw", "refs"];
 
 impl Args {
     pub fn parse(mut it: impl Iterator<Item = String>) -> Args {

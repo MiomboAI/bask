@@ -1,0 +1,92 @@
+//! `em bench`: processor time and error against converged references, on
+//! scenes that do not depend on the standard library's looks.
+//!
+//! Every scene is rendered as a pair of consecutive frames, so flicker is
+//! measured as well as error.
+
+use crate::args::Args;
+use crate::clock::Clock;
+use crate::film::{expose, report};
+use em_base::V3;
+use em_lang::{Cache, Film};
+use em_post::{denoise, develop, metric, Exposure};
+use em_render::{render as trace, Frame, Settings, ShotCache};
+use em_scene::Look;
+use std::path::PathBuf;
+
+const W: usize = 384;
+const H: usize = 216;
+const PASSES: u32 = 32;
+
+pub fn bench(args: &Args) -> Result<(), String> {
+    let dir = PathBuf::from(if args.file.is_empty() { "bench" } else { &args.file });
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("scenes"))
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|f| f.ok().map(|f| f.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "em"))
+        .collect();
+    files.sort();
+    if let Some(only) = args.get("only") {
+        files.retain(|f| only.split(',').any(|o| f.file_stem().is_some_and(|s| s == o)));
+    }
+    let spp = args.num("spp").unwrap_or(16.0) as u32;
+    println!("{:<8} {:>9} {:>9} {:>9} {:>9} {:>7} {:>8}", "scene", "trace cpu", "post cpu", "raw err", "out err", "psnr", "flicker");
+    let mut sums = [0.0f32; 6];
+    for f in &files {
+        let name = f.file_stem().unwrap().to_string_lossy().into_owned();
+        let src = std::fs::read_to_string(f).map_err(|e| e.to_string())?;
+        let film = Film::compile(&src).map_err(|e| report(&name, e))?;
+        let mut stage = film.stage(0, Cache::default()).map_err(|e| report(&name, e))?;
+        let n = film.frames(0);
+        let e = expose(&mut stage, n, W as f32 / H as f32).map_err(|e| report(&name, e))?;
+        let look = Look { grain: 0.0, ..stage.look.clone() };
+        let mut clock = Clock::default();
+        let (mut raw, mut out, mut truth) = (vec![], vec![], vec![]);
+        for k in 0..2 {
+            let scene = stage.scene(n / 2 + k).map_err(|e| report(&name, e))?;
+            let path = dir.join("refs").join(format!("{name}{k}.f32"));
+            if args.on("refs") || !path.exists() {
+                let mut sum = vec![V3::ZERO; W * H];
+                let passes = args.num("passes").unwrap_or(PASSES as f32) as u32;
+                for p in 0..passes {
+                    let set = Settings { w: W, h: H, spp: 32, seed: 1000 + p, ..Settings::default() };
+                    let b = trace(&scene, &mut ShotCache::default(), &set).beauty();
+                    sum.iter_mut().zip(b).for_each(|(s, b)| *s += b / passes as f32);
+                }
+                std::fs::create_dir_all(dir.join("refs")).map_err(|e| e.to_string())?;
+                let bytes: Vec<u8> = sum.iter().flat_map(|p| p.to_array()).flat_map(f32::to_le_bytes).collect();
+                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            }
+            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            let v: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            truth.push(v.chunks_exact(3).map(|c| V3::new(c[0], c[1], c[2])).collect::<Vec<_>>());
+            let set = Settings { w: W, h: H, spp, seed: k as u32 + 1, ..Settings::default() };
+            let mut cache = ShotCache::default();
+            let frame: Frame = clock.time("trace", || trace(&scene, &mut cache, &set));
+            out.push(clock.time("post", || denoise(&frame)));
+            raw.push(frame.beauty());
+        }
+        let show = |p: &[V3]| picture(p, &e, &look);
+        let (a, r) = ([show(&out[0]), show(&out[1])], [show(&truth[0]), show(&truth[1])]);
+        let row = [
+            clock.cpu("trace") / 2.0,
+            clock.cpu("post") / 2.0,
+            (metric::rel_mse(&raw[0], &truth[0]) + metric::rel_mse(&raw[1], &truth[1])) / 2.0,
+            (metric::rel_mse(&out[0], &truth[0]) + metric::rel_mse(&out[1], &truth[1])) / 2.0,
+            metric::psnr(&a[1], &r[1]),
+            metric::flicker([&a[0], &a[1]], [&r[0], &r[1]]),
+        ];
+        line(&name, &row);
+        sums.iter_mut().zip(row).for_each(|(s, r)| *s += r / files.len() as f32);
+    }
+    line("mean", &sums);
+    Ok(())
+}
+
+fn picture(px: &[V3], e: &Exposure, look: &Look) -> Vec<u8> {
+    develop(px, W, H, e, look, 0)
+}
+
+fn line(name: &str, r: &[f32; 6]) {
+    println!("{name:<8} {:>9.3} {:>9.3} {:>9.5} {:>9.5} {:>7.2} {:>8.3}", r[0], r[1], r[2], r[3], r[4], r[5]);
+}

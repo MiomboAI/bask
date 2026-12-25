@@ -1,0 +1,65 @@
+# Emulsion on one page
+
+One statement per line, blocks by indentation, `//` comments. Lengths are cm
+unless marked (`mm m km`); `deg s K % f2.8 17:30 #a33` as expected. No spaces
+inside an argument: `at 3,h*2`, or parenthesise. Everything unstated gets a
+photographic default: exposure, focus, wear, handling, layout.
+
+```
+film 1920x1080 24fps          // optional, this is the default
+table walnut                  // outside a shot: present in every shot
+  mug with coffee 85%         // indented: stands on the table
+  plate behind mug
+    scatter 9 biscuit         // on the plate
+light window left
+shot 4s
+  camera 85mm f2 on mug close low push 10%
+shot 3s
+  camera 35mm on table wide high left orbit 20
+```
+
+**Objects** `name [value..] [material] [colour] [key value..] [where]`, in any
+order. `cup = mug blue` names it. Any material fits any object: `mug glass`.
+**Where** `on in under above left right front behind beside X`, `gap 2`,
+`at x,z` (from the support's centre) or `at x,y,z`, `turn 30 tilt 5 scale 1.2
+tall 20 wide 30`. Unplaced objects find a free spot. `with water 70%` fills
+any vessel.
+**Many** `row 5`, `grid 4x3`, `ring 8 radius 20`, `stack 4`, `scatter 30`,
+`pile 12`, each followed by an object or a block; `for i 10`, `if a>b`.
+**Materials** take settings (`oak color #a97 rough .3`) and treatments
+(`steel worn dusty .4`, `stone wet`). `clean` removes the usual traces of use.
+**Light** `sun 17:30`, `sun low back left`, `sky clear|hazy|overcast|sunset|night`,
+`haze 80m`; `light left high soft warm -1` (words for side, height, size,
+colour; a number is stops), `light window left`.
+**Camera** lens and stop; `on X..`; `macro close medium wide far` or `fill 70%`;
+`top high eye level low` or `up 25`; `front left right side back` or
+`around 40`; moves `push pull orbit truck rise sink pan tip zoom [amount]`;
+`focus X`, `rack A B 1..2.5`, `shift .2,0`, `handheld`, `still`, `follow`;
+or exact `from x,y,z to x,y,z`.
+**Look** `moody bright soft punchy faded warm cool mono clean`, `ev -.5`,
+`contrast grain bloom vignette` with a value.
+**Motion** any value may use `t` (seconds), `ease(1,3)` (0 to 1 between those
+times), `key(0,0, 2,30, 4,10)` (time,value pairs), `osc(hz)`, `wobble(hz)`;
+`2..5` is a random value, fixed per object.
+
+**Own objects** stand on y=0, front towards +z:
+```
+def vase h=24 r=7 : porcelain           // default material
+  lathe 0,0 r*.5,0 r,h*.4 r*.35,h*.85 r*.5,h shell .4 smooth
+```
+Shapes: `box w,h,d round r`, `ball r`, `cyl r h top r2`, `disc r`, `sheet w,d`,
+`lathe r,y ..`, `extrude x,z .. height h`, `tube x,y,z[,r] .. radius r`,
+`height w,d EXPR(p)`, `solid w,h,d EXPR(p)<0`; emitters `bulb r lumens 400
+kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d EXPR(p,t)`.
+**Own materials** compute properties from the point `p`, normal `n`, `id`:
+```
+mat rust age=.5 : steel                 // inherits
+  k = smooth(.3,.6,fbm(p*.8)+age-.5)
+  color = mix(color,#6b3518,k)
+  metal = 1-k
+  bump = .02*k*fbm(p*9)
+```
+Properties: `color rough metal spec aniso coat coatrough sheen clear through
+sss opacity glow bump displace ior thin tint depth radius rank`. Functions:
+`noise fbm ridge cells crack cellid smooth step mix clamp min max smin abs sin
+cos len dot norm fract floor pow if`.

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Run a heavy command when one of a few machine-wide slots is free.
+#   tools/slot em look scene.em ...
+# Keeps parallel workers from overloading the shared machine. Each slot gets
+# a share of the threads through EM_THREADS.
+set -u
+slots=${EM_SLOTS:-4}
+dir=/tmp/emulsion-slots
+mkdir -p "$dir"
+export EM_THREADS=${EM_THREADS:-6}
+while :; do
+  for i in $(seq 1 "$slots"); do
+    exec 9>"$dir/$i"
+    if flock -n 9; then
+      nice -n 10 "$@"
+      exit $?
+    fi
+  done
+  sleep 0.5
+done
