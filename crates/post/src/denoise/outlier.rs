@@ -6,8 +6,8 @@ use super::plane::Plane;
 use em_base::{par, Fx8, V3};
 use em_render::{Frame, Light};
 
-/// How many of the brightest samples of the neighbourhood (5x5 pixels, two
-/// halves) may be a coincidence; the next one is believed.
+/// How many of the brightest samples of the neighbourhood (5x5 pixels, two of
+/// each) may be a coincidence; the next one is believed.
 const RANK: usize = 5;
 /// A sample may stand out this much from the one that is believed ...
 const GAIN: f32 = 5.0;
@@ -16,7 +16,7 @@ const LEVEL: f32 = 30.0;
 
 /// Mean brightness around every pixel, the brightest samples left out.
 pub fn surroundings(f: &Frame) -> Plane {
-    let rest = |l: &Light, i: usize| (l.mean(i) - (l.peak[0][i] + l.peak[1][i]) * 0.5).luma().max(0.0);
+    let rest = |l: &Light, i: usize| (l.mean[i] - l.peak[0][i] - l.peak[1][i]).luma().max(0.0);
     Plane::from_fn(f.w, f.h, |i| f.light.iter().map(|l| rest(l, i)).sum()).blur(3)
 }
 
@@ -31,16 +31,14 @@ pub fn calm(f: &Frame, l: &Light, around: &Plane) -> (Vec<V3>, Vec<V3>) {
             let near = around.load(x as isize, y as isize).to_array();
             for k in 0..8.min(w - x) {
                 let i = y * w + x + k;
-                let count = [0, 1].map(|s| f.count[s][i].max(1) as f32);
-                let n = count[0] + count[1];
-                let (mut mean, mut var) = (l.mean(i), l.var[i]);
-                for (peak, count) in l.peak.iter().map(|p| p[i]).zip(count) {
-                    let keep = believed[k].max(LEVEL * near[k] / count) / peak.luma();
+                let n = l.count[i].max(1) as f32;
+                let (mut mean, mut var) = (l.mean[i], l.var[i]);
+                for peak in l.peak.each_ref().map(|p| p[i]) {
+                    let keep = believed[k].max(LEVEL * near[k] / n) / peak.luma();
                     if keep < 1.0 {
                         // Take the excess out of the mean and of the squares.
-                        let sample = peak * count;
-                        let squares = var * (n - 1.0) + mean * mean - sample * sample * ((1.0 - keep * keep) / n);
-                        mean = (mean - peak * ((1.0 - keep) * 0.5)).max(V3::ZERO);
+                        let squares = var * (n - 1.0) + mean * mean - peak * peak * ((1.0 - keep * keep) * n);
+                        mean = (mean - peak * (1.0 - keep)).max(V3::ZERO);
                         var = ((squares - mean * mean) / (n - 1.0)).max(V3::ZERO);
                     }
                 }
@@ -78,22 +76,20 @@ mod tests {
     fn sparks_go_and_lamps_stay() {
         let (w, h) = (32, 24);
         let mut f = Frame::new(w, h);
-        f.count = [vec![4; w * h], vec![4; w * h]];
         let l = &mut f.light[0];
+        l.count.fill(8);
         let at = |x: usize, y: usize| y * w + x;
         for i in 0..w * h {
             let lamp = (20..23).contains(&(i % w)) && (10..13).contains(&(i / w));
             let v = V3::splat(if lamp { 500.0 } else { 1.0 });
-            for s in 0..2 {
-                l.half[s][i] = v;
-                l.peak[s][i] = v * (1.0 / 4.0);
-            }
+            l.mean[i] = v;
+            l.peak.iter_mut().for_each(|p| p[i] = v * (1.0 / 8.0));
         }
-        // One of the four samples of a half is 4000 instead of 1.
+        // One of the eight samples is 4000 instead of 1.
         let spark = at(6, 6);
-        l.half[1][spark] = V3::splat(1000.75);
-        l.peak[1][spark] = V3::splat(1000.0);
-        let mean = 1001.75 / 2.0;
+        let mean = 4007.0 / 8.0;
+        l.mean[spark] = V3::splat(mean);
+        l.peak[0][spark] = V3::splat(500.0);
         let square = (4000.0f32 * 4000.0 + 7.0) / 8.0;
         l.var[spark] = V3::splat((square - mean * mean) / 7.0);
         let (mean, var) = calm(&f, &f.light[0], &surroundings(&f));

@@ -135,8 +135,8 @@ fn patches(f: &Frame) -> Vec<Patch> {
         let (mut body, mut gloss, mut light, mut albedo, mut sharp) = (V3::ZERO, V3::ZERO, V3::ZERO, V3::ZERO, 0.0);
         for j in 0..PATCH * PATCH {
             let p = (by * PATCH + j / PATCH) * f.w + bx * PATCH + j % PATCH;
-            body += f.light[Part::Body as usize].mean(p);
-            gloss += f.light[Part::Gloss as usize].mean(p);
+            body += f.light[Part::Body as usize].mean[p];
+            gloss += f.light[Part::Gloss as usize].mean[p];
             light += f.radiance(p);
             albedo += f.guides.body[p];
             let depth = (f.place(p) - eye).dot(fwd).max(1e-3);
@@ -249,7 +249,7 @@ mod tests {
     fn show(f: &mut Frame, i: usize, albedo: f32, body: V3, air: V3) {
         f.guides.body[i] = V3::splat(albedo);
         for (part, light) in [(Part::Body, body), (Part::Air, air)] {
-            f.light[part as usize].half.iter_mut().for_each(|h| h[i] = light);
+            f.light[part as usize].mean[i] = light;
         }
     }
 
@@ -271,7 +271,7 @@ mod tests {
     fn black_lacquer_stays_black_under_its_shine() {
         let day = V3::splat(3000.0);
         let mut f = wall(0.005, day);
-        f.light[Part::Gloss as usize].half.iter_mut().for_each(|h| h.fill(day * 0.04));
+        f.light[Part::Gloss as usize].mean.fill(day * 0.04);
         let e = meter(std::slice::from_ref(&f), &Look::default());
         assert!(e.scale * f.radiance(0).luma() < 0.12, "{}", e.scale * f.radiance(0).luma());
     }

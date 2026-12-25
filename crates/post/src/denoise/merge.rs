@@ -210,7 +210,7 @@ mod tests {
             f.guides.depth[i] = 6.6;
             let l = &mut f.light[Part::Body as usize];
             let v = light * stripe(i % W, shift) + hash::Rng::new((seed * W * H + i) as u32).gauss() * SIGMA;
-            (l.half[0][i], l.half[1][i]) = (V3::splat(v), V3::splat(v));
+            (l.mean[i], l.under[i]) = (V3::splat(v), V3::ONE);
             l.var[i] = V3::splat(SIGMA * SIGMA);
         }
         f

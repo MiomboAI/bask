@@ -69,8 +69,7 @@ mod tests {
             f.guides.normal[i] = V3::Z;
             let lucky = rng.f() < 1.0 / 32.0;
             let v = V3::splat(if window(i) { 1000.0 } else if lucky { 32.0 } else { 0.0 });
-            f.light[0].half[0][i] = v;
-            f.light[0].half[1][i] = v;
+            f.light[0].mean[i] = v;
         }
         let clean = (0..w * h).map(|i| V3::splat(if window(i) { 1000.0 } else { 0.3 })).collect();
         let whole = regain(&f, clean);

@@ -49,8 +49,9 @@ impl Plate {
         let (w, h, g) = (f.w, f.h, &f.guides);
         let around = outlier::surroundings(f);
         let light = Part::ALL.map(|part| {
-            let (mean, var) = outlier::calm(f, &f.light[part as usize], &around);
-            let under = |i: usize| under(part, g.body[i], g.gloss[i]);
+            let l = &f.light[part as usize];
+            let (mean, var) = outlier::calm(f, l, &around);
+            let under = |i: usize| under(part, l.under[i], l.under[i]);
             let summed = |v: V3| v.x + v.y + v.z;
             Signal::colour(w, h, |i| mean[i] / under(i), |i| summed(var[i] / (under(i) * under(i))))
         });

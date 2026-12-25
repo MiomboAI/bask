@@ -55,21 +55,22 @@ impl Part {
 /// in the variance.
 #[derive(Clone, Default)]
 pub struct Light {
-    /// The mean radiance, estimated twice from separate halves of the samples.
-    pub half: [Vec<V3>; 2],
-    /// What the brightest sample contributed to each half, to find outliers.
+    /// Samples by pixel, and their mean radiance.
+    pub count: Vec<u32>,
+    pub mean: Vec<V3>,
+    /// What the two brightest samples contributed to it, to find outliers.
     pub peak: [Vec<V3>; 2],
-    /// Variance of the mean of both halves, per channel.
+    /// Variance of the mean, per channel.
     pub var: Vec<V3>,
+    /// Reflectance through which these samples came, as `Guides` tell it for
+    /// all that there are. `Air` has met none.
+    pub under: Vec<V3>,
 }
 
 impl Light {
     fn new(n: usize) -> Light {
         let v = || vec![V3::ZERO; n];
-        Light { half: [v(), v()], peak: [v(), v()], var: v() }
-    }
-    pub fn mean(&self, i: usize) -> V3 {
-        (self.half[0][i] + self.half[1][i]) * 0.5
+        Light { count: vec![0; n], mean: v(), peak: [v(), v()], var: v(), under: v() }
     }
 }
 
@@ -103,8 +104,6 @@ impl Guides {
 pub struct Frame {
     pub w: usize,
     pub h: usize,
-    /// Samples in each half of a pixel.
-    pub count: [Vec<u32>; 2],
     /// Indexed by `Part`.
     pub light: [Light; PARTS],
     pub guides: Guides,
@@ -144,7 +143,6 @@ impl Frame {
         Frame {
             w,
             h,
-            count: [vec![0; n], vec![0; n]],
             light: std::array::from_fn(|_| Light::new(n)),
             guides: Guides::new(n),
             item: vec![u32::MAX; n],
@@ -157,7 +155,7 @@ impl Frame {
 
     /// Radiance of a pixel as rendered, before any filtering.
     pub fn radiance(&self, i: usize) -> V3 {
-        self.overlay[i].over(self.light.iter().fold(V3::ZERO, |s, l| s + l.mean(i)))
+        self.overlay[i].over(self.light.iter().fold(V3::ZERO, |s, l| s + l.mean[i]))
     }
 
     /// Luminance of a pixel as most are, be there a lamp in the picture or not:
@@ -182,21 +180,22 @@ impl Frame {
     /// its items and camera.
     pub(crate) fn of_tiles(w: usize, h: usize, rects: &[[usize; 4]], tiles: &[Frame]) -> Frame {
         let light = std::array::from_fn(|k| {
-            let [a, b, c, d, var] = joined([w, h], rects, tiles, |t| {
+            let [mean, a, b, var, under] = joined([w, h], rects, tiles, |t| {
                 let l = &t.light[k];
-                [&l.half[0], &l.half[1], &l.peak[0], &l.peak[1], &l.var]
+                [&l.mean, &l.peak[0], &l.peak[1], &l.var, &l.under]
             });
-            Light { half: [a, b], peak: [c, d], var }
+            let [count] = joined([w, h], rects, tiles, |t| [&t.light[k].count]);
+            Light { count, mean, peak: [a, b], var, under }
         });
         let [body, gloss, normal, pos] = joined([w, h], rects, tiles, |t| [&t.guides.body, &t.guides.gloss, &t.guides.normal, &t.pos]);
         let [depth, a, b, c, d] = joined([w, h], rects, tiles, |t| {
             let g = &t.guides;
             [&g.depth, &g.var[0], &g.var[1], &g.var[2], &g.var[3]]
         });
-        let [early, late, item] = joined([w, h], rects, tiles, |t| [&t.count[0], &t.count[1], &t.item]);
+        let [item] = joined([w, h], rects, tiles, |t| [&t.item]);
         let guides = Guides { body, gloss, normal, depth, var: [a, b, c, d] };
         let overlay = vec![Overlay::NOTHING; w * h];
-        Frame { w, h, count: [early, late], light, guides, item, pos, overlay, ..Frame::default() }
+        Frame { w, h, light, guides, item, pos, overlay, ..Frame::default() }
     }
 }
 

@@ -42,7 +42,7 @@ pub(super) fn all_over(set: &Settings, which: Range<usize>) -> Vec<Span> {
     let span = |i: usize| {
         let [.., x, y] = evenly(set.seed, i as u32);
         let at = |u: f32, n: usize| ((u * n as f32) as usize).min(n - 1);
-        Span { pixel: 0, x: at(x, set.w), y: at(y, set.h), first: i as u32, count: 1, half: 0 }
+        Span { pixel: 0, x: at(x, set.w), y: at(y, set.h), first: i as u32, count: 1 }
     };
     which.map(span).collect()
 }

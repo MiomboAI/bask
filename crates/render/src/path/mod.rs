@@ -66,8 +66,6 @@ struct Paths {
     /// Pixel of the tile and which sample of it this is.
     pixel: Vec<u32>,
     index: Vec<u32>,
-    /// Belongs to the second half of the pixel's samples.
-    late: Vec<bool>,
     seed: Vec<u32>,
     /// What the path counts for in its pixel, and the work it has made so far.
     weight: Vec<f32>,
@@ -129,7 +127,6 @@ impl Paths {
         Paths {
             pixel: vec![0; n],
             index: vec![0; n],
-            late: vec![false; n],
             seed: vec![0; n],
             weight: f(),
             work: vec![work::PATH; n],
@@ -234,7 +231,7 @@ pub fn render_tile(r: &Prepared, set: &Settings, [x0, y0, w, h]: [usize; 4], ran
         let (mut first, total) = range(x, y);
         while first < total {
             let count = room.min(total - first);
-            spans.push(Span { pixel, x, y, first, count, half: total / 2 });
+            spans.push(Span { pixel, x, y, first, count });
             (first, room) = (first + count, room - count);
             if room == 0 {
                 out.add(&tracer.batch(&spans));
@@ -257,8 +254,6 @@ struct Span {
     y: usize,
     first: u32,
     count: u32,
-    /// Where the second half of the pixel's samples begins.
-    half: u32,
 }
 
 /// Path space regularisation (Kaplanyan and Dachsbacher 2013): the share of a
@@ -386,7 +381,7 @@ impl<'a> Tracer<'a> {
             let seed = combine(combine(s.x as u32 | (s.y as u32) << 16, set.seed), 0x51_ab);
             for index in s.first..s.first + s.count {
                 let i = place.len();
-                (p.pixel[i], p.index[i], p.late[i], p.seed[i]) = (s.pixel, index, index >= s.half, seed);
+                (p.pixel[i], p.index[i], p.seed[i]) = (s.pixel, index, seed);
                 place.push((s.x as f32, s.y as f32));
             }
         }
