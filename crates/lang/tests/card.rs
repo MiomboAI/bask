@@ -33,7 +33,7 @@ fn what_it_mentions_in_passing_works_too() {
     let around = [
         "sun 17:30", "sun golden", "sun low back left", "sun up 35 around -110", "moon low", "sky broken hazy", "haze 80m",
         "light window left", "light left high soft warm -1", "light at -40,120,60 on it", "room", "den", "void",
-        "ground grass", "ground sand dunes", "ground grass hills\nwind fresh left", "ground soil mountains", "ground grass lake", "ground leaves brook", "ground asphalt puddles .5 rained", "sea rained", "meadow", "forest birch", "haze 80m low",
+        "ground grass", "ground sand dunes", "ground grass hills\nwind fresh left", "ground soil mountains", "ground grass lake", "ground leaves brook", "ground sand beach", "ground grass cliffs", "ground asphalt puddles .5 rained", "sea rained", "meadow", "forest birch", "haze 80m low",
         "snowfall thick 2\nwind 4", "rainfall", "leaffall", "rainpane 60 40 thick 1.5", "motes", "fireflies", "fall ball 1 gold every 40 speed 300 flutter 5 spin 1 to 9m where p.y-20",
         "land 9000*eroded(p/40000) stone\nsow rock 12 every 90 vary .6 to 30m", "sea fetch 5 swell 0", "land 9*noise(p*.01) snow\nsow tuft every 6 where p.x>0 to 50m sway 0\nwind 5",
         "title \"MORNING\" \"a film about coffee\" low left size 8% serif 1..3s fade .5 on black",

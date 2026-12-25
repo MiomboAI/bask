@@ -24,7 +24,8 @@ pub struct Land {
     /// Its material, whose relief is the land's as well: dunes and hills are
     /// treatments like any other.
     mat: Mat,
-    /// What to subtract so that the land has the right height at its origin.
+    /// What to subtract so that the origin lies at height 0, whatever the
+    /// relief.
     level: f32,
     key: u64,
 }
@@ -71,7 +72,7 @@ impl Land {
 
 impl Builder<'_> {
     pub(super) fn land(&mut self, args: &[Arg], at: Span, names: &Names) -> Result<(Land, Place)> {
-        let want = [("height".into(), Want::Field), ("level".into(), Want::Named)];
+        let want = [("height".into(), Want::Field)];
         let got = self.arguments("land", &want, false, args, names)?;
         let shape = match got.fields.get("height") {
             Some((e, span)) => Some(self.field(e, *span, 1..=1)?),
@@ -80,8 +81,7 @@ impl Builder<'_> {
         let mat = self.surface(got.mat, &got.edits, at)?;
         let key = hash::combine64(mat.key, shape.as_ref().map_or(0x1a9d, |f| f.key()));
         let mut land = Land { shape, mat, level: 0.0, key };
-        // The origin is at height 0 unless said otherwise, whatever the relief.
-        land.level = land.at(0.0, 0.0) - got.vals.get("level").and_then(|v| v.num()).unwrap_or(0.0);
+        land.level = land.at(0.0, 0.0);
         land.key = hash::combine64(land.key, land.level.to_bits() as u64);
         Ok((land, got.place))
     }

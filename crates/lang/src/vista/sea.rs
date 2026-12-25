@@ -2,9 +2,10 @@
 //!
 //! One net of particles serves the whole shot, fine where the lens comes
 //! close. Each exposure asks the waves where the particles are and where they
-//! go. Waves too short for the net are left to the material.
+//! go. Waves too short for the net are left to the material. Where the land
+//! comes up, waves break and leave a belt of foam.
 
-use super::{Conditions, Vista, REACH};
+use super::{Conditions, Soil, Vista, REACH};
 use crate::args::Want;
 use crate::ast::{Arg, Span};
 use crate::build::{Builder, Names};
@@ -13,10 +14,11 @@ use crate::group::Piece;
 use crate::material::{Mat, MatRef};
 use crate::place::Place;
 use crate::value::Val;
-use em_base::Xf;
+use em_base::{v3, Xf, V3};
 use em_geo::terrain::{terrain, Edge};
 use em_geo::waves::{Waves, Weather};
 use em_geo::{Mesh, Shape};
+use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -27,6 +29,12 @@ const BREEZE: f32 = 6.0;
 /// Edges of the net in pixels.
 const EDGE: f32 = 2.5;
 const MOST: usize = 700_000;
+/// Height of waves, trough to crest, below which they only lap, and from which
+/// on they break on the shore, cm.
+const LAPS: f32 = 12.0;
+const BREAKS: f32 = 45.0;
+/// How far out from the land there is foam, in wave heights.
+const BELT: [f32; 3] = [0.0, 1.5, 4.0];
 
 /// A recorded `sea` statement.
 pub struct Sea {
@@ -46,6 +54,31 @@ pub struct Swell {
     net: Shape,
     /// Distance to the neighbours of each particle.
     spacing: Vec<f32>,
+    /// Share of foam that waves leave at each particle when they break on the
+    /// shore, and their height.
+    surf: Vec<f32>,
+    tall: f32,
+}
+
+/// Where waves `tall` cm high break: in water less deep than they are high,
+/// and somewhat further out.
+fn surf(net: &[V3], tall: f32, soil: &Soil, at: V3) -> Vec<f32> {
+    let much = ((tall - LAPS) / (BREAKS - LAPS)).clamp(0.0, 1.0);
+    let mut foam = vec![0.0f32; net.len()];
+    if much == 0.0 || soil.land.is_none() {
+        return foam;
+    }
+    for (k, out) in BELT.into_iter().enumerate() {
+        for i in 0..if out > 0.0 { 6 } else { 1 } {
+            let (s, c) = ((i as f32 + 0.5 * k as f32) / 6.0 * TAU).sin_cos();
+            let there: Vec<V3> = net.iter().map(|p| *p + at + v3(c, 0.0, s) * (out * tall)).collect();
+            for (f, ground) in foam.iter_mut().zip(soil.on(&there)) {
+                let shallow = (1.3 + (ground.y - at.y) / tall).clamp(0.0, 1.0);
+                *f = f.max(much * shallow * (1.0 - 0.13 * out));
+            }
+        }
+    }
+    foam
 }
 
 /// Mean length of the edges at each vertex.
@@ -76,7 +109,7 @@ impl Builder<'_> {
     }
 
     /// Prepare a sea for the camera of the shot.
-    fn swell(&mut self, s: &Sea, v: &Vista, now: &Conditions) -> Result<Swell> {
+    fn swell(&mut self, s: &Sea, v: &Vista, soil: &Soil, now: &Conditions) -> Result<Swell> {
         let (view, wind) = (now.view, &now.wind);
         let weather = Weather { wind: wind.speed.unwrap_or(s.breeze), dir: wind.dir, fetch: s.fetch, swell: s.swell };
         let excess = |e: &Edge| {
@@ -99,22 +132,27 @@ impl Builder<'_> {
         ];
         skin.sets.extend(told.into_iter().filter(|t| self.takes(&s.skin.name, t.0)).map(|(n, v)| (n.to_string(), v)));
         let mat = self.material(&skin, s.at)?;
-        Ok(Swell { waves, mat, spacing: spacing(&net), net: Shape::new(net) })
+        let tall = 4.0 * waves.swing();
+        Ok(Swell { surf: surf(&net.p, tall, soil, v.at), tall, waves, mat, spacing: spacing(&net), net: Shape::new(net) })
     }
 
     /// The water while the shutter is open.
-    pub(super) fn raise_sea(&mut self, s: &Sea, v: &Vista, now: &Conditions) -> Result<Option<Piece>> {
+    pub(super) fn raise_sea(&mut self, s: &Sea, v: &Vista, soil: &Soil, now: &Conditions) -> Result<Option<Piece>> {
         let Some(exposure) = now.exposure else { return Ok(None) };
         let swell = match self.cache.seas.get(&v.id) {
             Some(k) => k.clone(),
             None => {
-                let k = Rc::new(self.swell(s, v, now)?);
+                let k = Rc::new(self.swell(s, v, soil, now)?);
                 self.cache.seas.insert(v.id, k.clone());
                 k
             }
         };
         let net = &swell.net.mesh;
-        let water = swell.waves.at(&net.p, &swell.spacing, self.env.clock.t, exposure);
+        let mut water = swell.waves.at(&net.p, &swell.spacing, self.env.clock.t, exposure);
+        for ((foam, surf), p) in water.foam.iter_mut().zip(&swell.surf).zip(&water.p) {
+            // More of it where a crest comes in.
+            *foam = foam.max((surf * (0.8 + p.y / swell.tall)).clamp(0.0, 1.0));
+        }
         let mesh = Mesh {
             p: water.p,
             n: water.n,

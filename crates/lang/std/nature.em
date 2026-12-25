@@ -172,7 +172,8 @@ mod mountains high=150000 wide=380000 open=70000
   rough = .95
   spec = .1
 
-// A hollow for a lake, with its shore at the origin and the water ahead.
+// A hollow for a lake, with its shore at the origin and the water, 25 cm lower,
+// ahead.
 mod basin wide=60000 deep=500
   c = (p.x,0,p.z+wide*.5)
   shore = len(c)-wide*.5*(1+.5*fbm((p.x,0,p.z)*(2.2/wide),4)-.5*fbm((0,0,0),4))
@@ -180,20 +181,58 @@ mod basin wide=60000 deep=500
   displace = if(shore<0,bank,min(bank,60)+displace*smooth(0,6000,shore))
   // Between water and turf lies what the waves have washed up.
   g = (p.x,0,p.z)
-  beach = smooth(48,14,p.y+30*fbm(g*.012,4))
-  wet = smooth(10,3,p.y+4*fbm(g*.05,2))
+  beach = smooth(23,-11,p.y+30*fbm(g*.012,4))
+  wet = smooth(-15,-22,p.y+4*fbm(g*.05,2))
   color = mix(color,rgb(.21,.19,.16)*(.85+.6*fbm(g*.3,4)),beach)*(1-.55*wet)
   rough = mix(rough,.3,.7*wet)
 
-// A brook that comes from the left far ahead and passes on the right.
+// Sand that slopes into the sea ahead of the origin, 60 cm below it, dark and
+// smooth as far as the waves have run up.
+mod beach slope=.06
+  g = (p.x,0,p.z)
+  shore = p.z+1000+1500*(fbm((p.x*.00012+.7,0,p.z*.00004),3)-fbm((.7,0,0),3))
+  run = p.y-14*fbm(g*.0025,3)
+  wet = smooth(-8,-16,run)
+  displace = max(-600,min(shore*slope,130)+displace*smooth(900,1300,shore)+5*fbm(g*.0025,3))
+  // What the last waves have left lies along the line.
+  color = color*(1-.5*wet)*(1-.5*smooth(2.5,0,abs(run+9))*smooth(.05,.3,fbm(g*.06,4)))
+  rough = mix(rough,.1,.9*smooth(-12,-26,run))
+  spec = mix(spec,.5,wet)
+  bump = bump*(1-.8*wet)
+
+// A coast that breaks off ahead of the origin, in bays and headlands, its rock
+// in layers.
+mod cliffs high=6000
+  g = (p.x,0,p.z)
+  edge = p.z+2600+11000*(fbm((p.x*.00005+.3,0,p.z*.00002),4)-fbm((.3,0,0),4))
+  // Water has cut gullies into the face.
+  cut = edge-900*ridge(g*.0006,4)
+  face = smooth(0,1500,cut)
+  displace = if(cut>1500,displace+high*.06*fbm(g*.0002,4)*smooth(1500,20000,cut),-high*1.05*(1-face))
+  bare = max(smooth(.30,.5,1-up+.12*fbm(g*.002,4)),smooth(1500,1350,cut))
+  deep = p.y+500*fbm(g*.0002,3)
+  layer = .8*fbm((p.x*.0004,deep*.009,p.z*.0004),5)-.5*smooth(.62,.85,ridge((g.x*.0001,deep*.0035,g.z*.0001),4))
+  // Joints divide the beds into blocks.
+  q = ((p.x-.6*p.z)*.002,deep*.014,0)+.4*fbm(p*.004,5)
+  joint = smooth(0,.05,crack(q))*(.7+.3*smooth(0,.06,crack(q*2.7+5)))
+  stone = (.75+.5*cellid(q))*(.55+.45*joint)*(1+.4*fbm(p*.03,5))
+  color = mix(color,rgb(.37,.325,.265)*(1+.7*layer+.35*fbm(p*.004,4))*stone,bare)
+  // Turf and soil hang over the edge, and the foot is dark with weed.
+  color = mix(color,rgb(.10,.075,.05)*(1+.5*fbm(p*.02,3)),bare*smooth(-260,-60,p.y+160*fbm(g*.004,4)))
+  color = color*(1-.75*smooth(-high+500,-high+150,p.y+200*fbm(g*.002,3)))
+  rough = mix(rough,.95,bare)
+  bump = mix(bump,25*layer+22*joint+6*fbm(p*.03,5),bare)
+
+// A brook that comes from the left far ahead and passes on the right, its water
+// 20 cm below the origin.
 mod gully wide=260 deep=16
   a = p.x*.5+p.z*.86
   off = p.x*.86-p.z*.5-250+260*fbm((a*.0011,0,3),3)
   bank = abs(off)-wide*(.5+.35*fbm((a*.004,9*step(0,off),0),3))
   displace = if(bank<0,-deep*smooth(0,70,-bank)*(1+.5*fbm((p.x,0,p.z)*.02,3)),min(bank*.4,34)+displace*smooth(0,2500,bank))
   g = (p.x,0,p.z)
-  beach = smooth(18,4,p.y+16*fbm(g*.02,4))
-  wet = smooth(9,2,p.y+4*fbm(g*.05,2))
+  beach = smooth(-2,-16,p.y+16*fbm(g*.02,4))
+  wet = smooth(-11,-18,p.y+4*fbm(g*.05,2))
   color = mix(color,rgb(.17,.15,.125)*(.75+.7*fbm(g*.3,4)),beach)*(1-.55*wet)
   rough = mix(rough,.3,.7*wet)
 
@@ -367,16 +406,22 @@ def forest birch=off pine=off fir=off
 
 // `ground grass`: the land to the horizon and what covers it. Any material
 // will do.
-def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off brook=off rolling=1 : soil
+def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off brook=off cliffs=off beach=off rolling=1 : soil
   if lake
-    land rolling*18*fbm((p.x,0,p.z)*.0011,4) basin level 25
-    sea fetch .6 swell 0 breeze .7
-    sow stones every 17 sway 0 where 1.3-p.y/34+fbm((p.x,0,p.z)*.02)
+    land rolling*18*fbm((p.x,0,p.z)*.0011,4) basin
+    sea fetch .6 swell 0 breeze .7 at 0,-25,0
+    sow stones every 17 sway 0 where .56-p.y/34+fbm((p.x,0,p.z)*.02)
+  else if beach
+    land rolling*18*fbm((p.x,0,p.z)*.0011,4) rippled beach
+    sea breeze 4 at 0,-60,0
+  else if cliffs
+    land rolling*18*fbm((p.x,0,p.z)*.0011,4) cliffs
+    sea at 0,-6000,0
   else if brook
-    land rolling*18*fbm((p.x,0,p.z)*.0011,4) gully level 20
-    sea seawater color rgb(.013,.012,.006) flowing fetch .05 swell 0 breeze 1
-    sow rock 30 mossy .6 every 85 vary .75 sway 0 to 90m where smooth(10,0,p.y)*(.45+2*fbm((p.x,0,p.z)*.006))
-    sow stones r 3 every 17 sway 0 to 60m where smooth(16,2,p.y+9*fbm((p.x,0,p.z)*.02))
+    land rolling*18*fbm((p.x,0,p.z)*.0011,4) gully
+    sea seawater color rgb(.013,.012,.006) flowing fetch .05 swell 0 breeze 1 at 0,-20,0
+    sow rock 30 mossy .6 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*fbm((p.x,0,p.z)*.006))
+    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*fbm((p.x,0,p.z)*.02))
   else if sand
     land rolling*18*fbm((p.x,0,p.z)*.0011,4) rippled
   else if snow
@@ -385,7 +430,9 @@ def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=of
     land rolling*18*fbm((p.x,0,p.z)*.0011,4)
   if grass
     if lake+brook
-      sow tuft every 5.5 where p.y/if(lake,20,5)-1.6+2*fbm((p.x,0,p.z)*.012,4)
+      sow tuft every 5.5 where if(lake,p.y/20-.35,p.y/5+2.4)+2*fbm((p.x,0,p.z)*.012,4)
+    else if cliffs
+      sow tuft every 5.5 where smooth(-260,-120,p.y)
     else
       sow tuft every 5.5
   else if leaves

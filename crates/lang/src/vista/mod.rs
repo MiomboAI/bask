@@ -88,6 +88,13 @@ impl Soil {
         (y + o.y, a, b)
     }
 
+    /// Lowest and highest place on a patch of half size `r`, as far as nine
+    /// looks tell.
+    fn span(&self, x: f32, z: f32, r: f32) -> (f32, f32) {
+        let looks: Vec<V3> = (0..9).map(|i| v3(x + r * (i % 3) as f32 - r, 0.0, z + r * (i / 3) as f32 - r)).collect();
+        self.on(&looks).iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)))
+    }
+
     /// `p` lifted onto the land.
     fn on(&self, p: &[V3]) -> Vec<V3> {
         let Some((l, o)) = &self.land else { return p.to_vec() };
@@ -186,7 +193,7 @@ impl Builder<'_> {
         for v in &vistas {
             match &v.wish {
                 Wish::Land(l) => g.pieces.push(self.raise_land(l, v, now.view)),
-                Wish::Sea(s) => g.pieces.extend(self.raise_sea(s, v, now)?),
+                Wish::Sea(s) => g.pieces.extend(self.raise_sea(s, v, &soil, now)?),
                 Wish::Sown(s) => self.raise_sown(s, v, &soil, now, g)?,
                 Wish::Falling(f) => self.raise_falling(f, v, &soil, now, g)?,
             }

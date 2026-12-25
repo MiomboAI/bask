@@ -42,9 +42,10 @@ things in its block, placed by coordinates, as one. `for i 10`, `if a>b`,
 **Outdoors** `ground grass` (or `sand soil snow moss leaves gravel shingle
 asphalt`, any material) reaches to the horizon; landforms are treatments:
 `ground sand dunes`, `ground grass hills`, `mountains` (around an open valley);
-`ground grass lake` has water ahead of the origin and its shore under it,
-`ground leaves brook` a stream that passes on the right; `ground asphalt
-puddles .5` is wet, and `rained` leaves rings of rain on it, as on a `sea rained`.
+`ground grass lake`, `ground sand beach` and `ground grass cliffs` have water
+ahead of the origin, `ground leaves brook` a stream that passes on the right;
+`ground asphalt puddles .5` is wet, and `rained` leaves rings of rain on it, as
+on a `sea rained`.
 `meadow` is grass with flowers, `forest` (or `forest birch|pine|fir`) a wood
 with ferns, bushes and what fell. By themselves: `tree birch|pine|fir|palm 12m`,
 `bush fern tuft litter`, `rock 30 mossy .5` (radius, cm) and `stones`;
@@ -56,7 +57,7 @@ heights. `sow tuft every 6 where EXPR(p) to 50m` covers it with copies of any
 object (`vary .6` for old and young, `sway 0` out of the wind), fine near the
 lens and coarse far away. `wind fresh left` (or m/s). `sea` is open water with
 waves for that wind (`sea fetch 5 swell 0`: 5 km of water upwind, no old waves),
-at height 0; land stands out of it.
+at height 0 (`at 0,-300,0`: lower); land stands out of it, whose origin is at 0.
 `snowfall rainfall leaffall motes fireflies` fill the air around the camera
 (`thick 2`: twice as many), `fall ball .4 gold every 40 speed 90` does so with any
 object: cm between neighbours and cm/s, optional `flutter 8` (cm to the sides),

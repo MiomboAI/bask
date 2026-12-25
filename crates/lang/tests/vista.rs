@@ -68,11 +68,11 @@ fn the_sea_moves_with_the_clock_and_floats_things() {
 
 #[test]
 fn water_covers_the_land_below_it() {
-    let src = format!("land p.x*.2 level -40\nsea swell 0 breeze 1\nbox 10 at -100,100\nbox 12 at 400,100\n{VIEW}");
+    let src = format!("land p.x*.2\nsea swell 0 breeze 1 at 0,40,0\nbox 10 at -100,100\nbox 12 at 400,100\n{VIEW}");
     let s = &scenes(&src, &[0.0])[0];
     let stands = |x: f32| s.items.iter().map(|i| i.xf[0].o).find(|o| (o.x - x).abs() < 1.0 && (o.z - 100.0).abs() < 1.0).unwrap().y;
-    assert!(stands(-100.0).abs() < 1.0, "on the water, {}", stands(-100.0));
-    assert!((stands(400.0) - 40.0).abs() < 2.0, "on the shore, {}", stands(400.0));
+    assert!((stands(-100.0) - 40.0).abs() < 1.0, "on the water, {}", stands(-100.0));
+    assert!((stands(400.0) - 80.0).abs() < 2.0, "on the shore, {}", stands(400.0));
 }
 
 #[test]
@@ -142,4 +142,22 @@ fn rain_leaves_streaks_along_its_way() {
     assert!(ways.len() > 10_000 && ways.iter().all(|w| w.dot(mean) > 0.995), "streaks in all directions");
     // Driven to the side, but still falling.
     assert!((0.6..0.98).contains(&mean.y), "{mean:?}");
+}
+
+#[test]
+fn waves_foam_where_the_land_comes_up() {
+    let foam = |src: &str| -> (f32, f32) {
+        let s = &scenes(&format!("land p.z*.05\n{src}\n{VIEW}"), &[1.0])[0];
+        let sea = &s.items.iter().find(|i| !i.shape.mesh.uv.is_empty() && i.shape.mesh.motion.len() == i.shape.mesh.p.len()).expect("the sea").shape.mesh;
+        let mean = |near: bool| {
+            let at = |p: &em_base::V3| if near { (-900.0..-100.0).contains(&p.z) } else { (-9000.0..-6000.0).contains(&p.z) };
+            let all: Vec<f32> = sea.p.iter().zip(&sea.uv).filter(|(p, _)| at(p) && p.x.abs() < 2000.0).map(|(_, uv)| uv[0]).collect();
+            all.iter().sum::<f32>() / all.len() as f32
+        };
+        (mean(true), mean(false))
+    };
+    let (shore, open) = foam("sea swell .6 breeze 3");
+    assert!(shore > 0.4 && open < 0.05, "{shore} {open}");
+    let (shore, _) = foam("sea fetch .5 swell 0 breeze 2");
+    assert!(shore < 0.01, "a lake only laps: {shore}");
 }

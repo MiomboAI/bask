@@ -342,9 +342,10 @@ impl Builder<'_> {
             let lv = &levels[l as usize];
             let half = lv.cell * 0.5;
             let (x, z) = (x0 + half, z0 + half);
-            let (y, ..) = soil.lie(x, z, half);
+            let (low, high) = soil.span(x, z, half);
+            let y = 0.5 * (low + high);
             let p = v3(x, y, z);
-            let r = half * 1.5 + tall;
+            let r = half * 1.5 + 0.5 * (high - low) + tall;
             let near = (view.distance(p) - r).max(0.0);
             // Out of the picture only what throws shadows into it counts.
             let seen = view.sees(p, r + 2.0 * tall);
