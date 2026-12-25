@@ -43,7 +43,7 @@ pub struct Swell {
     waves: Waves,
     mat: Mat,
     /// Particles at rest and the triangles between them.
-    net: Mesh,
+    net: Shape,
     /// Distance to the neighbours of each particle.
     spacing: Vec<f32>,
 }
@@ -99,7 +99,7 @@ impl Builder<'_> {
         ];
         skin.sets.extend(told.into_iter().filter(|t| self.takes(&s.skin.name, t.0)).map(|(n, v)| (n.to_string(), v)));
         let mat = self.material(&skin, s.at)?;
-        Ok(Swell { waves, mat, spacing: spacing(&net), net })
+        Ok(Swell { waves, mat, spacing: spacing(&net), net: Shape::new(net) })
     }
 
     /// The water while the shutter is open.
@@ -113,17 +113,18 @@ impl Builder<'_> {
                 k
             }
         };
-        let water = swell.waves.at(&swell.net.p, &swell.spacing, self.env.clock.t, exposure);
+        let net = &swell.net.mesh;
+        let water = swell.waves.at(&net.p, &swell.spacing, self.env.clock.t, exposure);
         let mesh = Mesh {
             p: water.p,
             n: water.n,
             motion: water.motion,
             uv: water.foam.iter().zip(&water.gust).map(|(&f, &g)| [f, g]).collect(),
-            tri: swell.net.tri.clone(),
+            tri: net.tri.clone(),
             slot: vec![],
         };
         Ok(Some(Piece {
-            shape: Arc::new(Shape::new(mesh)),
+            shape: Arc::new(swell.net.moved(mesh)),
             xf: Xf::translate(v.at),
             mats: vec![swell.mat.clone()].into(),
             id: v.id,

@@ -3,10 +3,11 @@
 use crate::bvh::{Bvh8, Ray};
 use crate::contact::{vertices, Vertex};
 use crate::mesh::Mesh;
-use em_base::{Aabb, Fx8, Mx8, Xf, V3, V3x8};
+use em_base::{par, Aabb, Fx8, Mx8, Xf, V3, V3x8};
 use std::sync::Arc;
 
-/// Eight triangles tested together. Unused lanes are degenerate.
+/// Eight triangles tested together. Unused lanes are degenerate and belong to
+/// triangle `VACANT`.
 #[derive(Clone)]
 struct Tri8 {
     v0: V3x8,
@@ -14,6 +15,8 @@ struct Tri8 {
     e2: V3x8,
     id: [u32; 8],
 }
+
+const VACANT: u32 = u32::MAX;
 
 /// Change of `v0`, `e1` and `e2` of eight triangles over the shutter interval.
 type Tri8Motion = [V3x8; 3];
@@ -29,40 +32,68 @@ pub struct Shape {
     bvh: Bvh8,
 }
 
+/// `f` of every number below `n`, many at a time on each thread.
+fn batched<T: Send + Clone>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    const BATCH: usize = 4096;
+    par::map(n.div_ceil(BATCH), |k| (k * BATCH..((k + 1) * BATCH).min(n)).map(&f).collect::<Vec<_>>()).concat()
+}
+
+/// All of a triangle while the shutter is open.
+fn around(mesh: &Mesh, t: usize) -> Aabb {
+    let mut b = Aabb::EMPTY;
+    mesh.corners(t, 0.0).into_iter().for_each(|p| b.grow(p));
+    if !mesh.motion.is_empty() {
+        mesh.corners(t, 1.0).into_iter().for_each(|p| b.grow(p));
+    }
+    b
+}
+
+/// Triangles `id` of a mesh side by side, and how they move.
+fn packet(mesh: &Mesh, id: [u32; 8]) -> (Tri8, Option<Tri8Motion>) {
+    // First corner and both edges of every triangle at one instant.
+    let at = |s: f32| {
+        let q = id.map(|t| {
+            let [a, b, c] = if t == VACANT { [V3::ZERO; 3] } else { mesh.corners(t as usize, s) };
+            [a, b - a, c - a]
+        });
+        [0, 1, 2].map(|k| V3x8::from_lanes(|i| q[i][k]))
+    };
+    let [v0, e1, e2] = at(0.0);
+    let moves = (!mesh.motion.is_empty()).then(|| {
+        let end = at(1.0);
+        [end[0] - v0, end[1] - e1, end[2] - e2]
+    });
+    (Tri8 { v0, e1, e2, id }, moves)
+}
+
 impl Shape {
     pub fn new(mesh: Mesh) -> Shape {
-        let still = mesh.motion.is_empty();
-        assert!(still || mesh.motion.len() == mesh.p.len(), "one motion vector per vertex");
-        let boxes: Vec<Aabb> = (0..mesh.tri.len())
-            .map(|t| {
-                let mut b = Aabb::EMPTY;
-                mesh.corners(t, 0.0).into_iter().for_each(|p| b.grow(p));
-                if !still {
-                    mesh.corners(t, 1.0).into_iter().for_each(|p| b.grow(p));
-                }
-                b
-            })
-            .collect();
-        let mut tris = Vec::with_capacity(boxes.len() / 4 + 1);
-        let mut moves = vec![];
-        let bvh = Bvh8::build(&boxes, 8, |ids| {
-            // First corner and both edges of every triangle at one instant.
-            let at = |s: f32| {
-                let q: [[V3; 3]; 8] = std::array::from_fn(|i| {
-                    let [a, b, c] = ids.get(i).map_or([V3::ZERO; 3], |&t| mesh.corners(t as usize, s));
-                    [a, b - a, c - a]
-                });
-                [0, 1, 2].map(|k| V3x8::from_lanes(|i| q[i][k]))
-            };
-            let [v0, e1, e2] = at(0.0);
-            tris.push(Tri8 { v0, e1, e2, id: std::array::from_fn(|i| ids.get(i).copied().unwrap_or(0)) });
-            if !still {
-                let end = at(1.0);
-                moves.push([end[0] - v0, end[1] - e1, end[2] - e2]);
-            }
-            tris.len() as u32 - 1
+        assert!(mesh.motion.is_empty() || mesh.motion.len() == mesh.p.len(), "one motion vector per vertex");
+        let boxes = batched(mesh.tri.len(), |t| around(&mesh, t));
+        let mut ids = Vec::with_capacity(boxes.len() / 4 + 1);
+        let bvh = Bvh8::build(&boxes, 8, |leaf| {
+            ids.push(std::array::from_fn(|i| leaf.get(i).copied().unwrap_or(VACANT)));
+            ids.len() as u32 - 1
         });
-        Shape { vertices: vertices(&mesh), mesh, tris, moves, bvh }
+        Shape::filled(mesh, ids, bvh)
+    }
+
+    /// The same triangles after their corners have moved: `mesh` may differ
+    /// from this shape's in places, normals and motion, not in what joins
+    /// what. Many times quicker than a new shape, and as quick to trace while
+    /// neighbours stay neighbours.
+    pub fn moved(&self, mesh: Mesh) -> Shape {
+        assert!(mesh.p.len() == self.mesh.p.len() && mesh.tri == self.mesh.tri, "a shape moves, but stays the same shape");
+        let ids: Vec<[u32; 8]> = self.tris.iter().map(|t| t.id).collect();
+        let leaf = |k: usize| ids[k].iter().filter(|&&t| t != VACANT).fold(Aabb::EMPTY, |b, &t| b.union(&around(&mesh, t as usize)));
+        let boxes = batched(ids.len(), leaf);
+        let bvh = self.bvh.refit(|k| boxes[k as usize]);
+        Shape::filled(mesh, ids, bvh)
+    }
+
+    fn filled(mesh: Mesh, ids: Vec<[u32; 8]>, bvh: Bvh8) -> Shape {
+        let (tris, moves): (Vec<_>, Vec<_>) = batched(ids.len(), |k| packet(&mesh, ids[k])).into_iter().unzip();
+        Shape { vertices: vertices(&mesh), mesh, tris, moves: moves.into_iter().flatten().collect(), bvh }
     }
 
     pub fn bounds(&self) -> Aabb {
@@ -271,6 +302,33 @@ mod tests {
             }
         }
         best
+    }
+
+    #[test]
+    fn a_shape_that_has_moved_is_as_good_as_new() {
+        let old = shapes::sphere(1.0, 40);
+        let mut now = old.clone();
+        now.p.iter_mut().for_each(|p| *p = v3(p.x * 1.5 + 0.3 * (4.0 * p.y).sin(), p.y * 0.7, p.z + 0.2 * p.x * p.x));
+        now.motion = now.p.iter().map(|p| v3(0.1 * p.y, 0.2, -0.1 * p.x)).collect();
+        let (moved, new) = (Shape::new(old).moved(now.clone()), Shape::new(now));
+        assert_eq!((moved.bounds().lo, moved.bounds().hi), (new.bounds().lo, new.bounds().hi));
+        let mut rng = Rng::new(3);
+        let mut hits = 0;
+        for i in 0..2000 {
+            let mut at = |r: f32| v3(rng.range(-r, r), rng.range(-r, r), rng.range(-r, r));
+            let (o, to) = (at(4.0), at(1.2));
+            let ray = Ray { o, d: (to - o).norm(), tmin: 0.0, tmax: f32::INFINITY };
+            let s = (i % 5) as f32 * 0.25;
+            let far = |shape: &Shape| {
+                let mut r = ray;
+                shape.hit(&mut r, s).map(|_| r.tmax)
+            };
+            let (a, b) = (far(&moved), far(&new));
+            assert_eq!(a, b, "{ray:?}");
+            assert_eq!(moved.blocked(&ray, s), new.blocked(&ray, s));
+            hits += a.is_some() as u32;
+        }
+        assert!(hits > 500, "{hits}");
     }
 
     #[test]

@@ -179,6 +179,15 @@ fn bin(prims: &mut [Prim], leaf_max: usize) -> usize {
     m
 }
 
+impl Node {
+    fn set(&mut self, i: usize, b: &Aabb) {
+        for axis in 0..3 {
+            self.b[axis * 2][i] = b.lo[axis];
+            self.b[axis * 2 + 1][i] = b.hi[axis];
+        }
+    }
+}
+
 impl Bvh8 {
     /// Build over `boxes`. `leaf_max` is how many primitives one leaf test
     /// handles; `pack` turns a leaf's primitive ids into its payload (31 bits).
@@ -193,6 +202,27 @@ impl Bvh8 {
         let mut out = Bvh8 { nodes: Vec::with_capacity(boxes.len() / 4 + 1), bounds: tree.b };
         out.widen(&tree, &mut |t| pack(&ids[t.start..t.start + t.n]));
         out
+    }
+
+    /// The same tree around primitives that have moved: `leaf` tells the box
+    /// of a payload. It stays a good tree while neighbours stay neighbours.
+    pub fn refit(&self, leaf: impl Fn(u32) -> Aabb) -> Bvh8 {
+        let mut nodes = self.nodes.clone();
+        let mut around = vec![Aabb::EMPTY; nodes.len()];
+        // Nodes come before what hangs below them.
+        for (k, node) in nodes.iter_mut().enumerate().rev() {
+            for i in 0..WIDE {
+                // Places left empty have a box turned inside out.
+                if node.b[0][i] > node.b[1][i] {
+                    continue;
+                }
+                let c = node.child[i];
+                let b = if c & LEAF != 0 { leaf(c & !LEAF) } else { around[c as usize] };
+                node.set(i, &b);
+                around[k] = around[k].union(&b);
+            }
+        }
+        Bvh8 { nodes, bounds: around.first().copied().unwrap_or(Aabb::EMPTY) }
     }
 
     /// Add the wide node that stands for `tree`, and all below it.
@@ -211,12 +241,8 @@ impl Bvh8 {
         self.nodes.push(Node { b: [inf, ninf, inf, ninf, inf, ninf], child: [LEAF; WIDE] });
         for (i, t) in kids.into_iter().enumerate() {
             let c = if t.leaf { LEAF | pack(t) } else { self.widen(t, pack) };
-            let node = &mut self.nodes[at];
-            for axis in 0..3 {
-                node.b[axis * 2][i] = t.b.lo[axis];
-                node.b[axis * 2 + 1][i] = t.b.hi[axis];
-            }
-            node.child[i] = c;
+            self.nodes[at].set(i, &t.b);
+            self.nodes[at].child[i] = c;
         }
         at as u32
     }

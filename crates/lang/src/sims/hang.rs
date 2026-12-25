@@ -122,7 +122,7 @@ impl Hanging {
         let (from, to) = (pose(t), pose(t + open));
         let mut mesh = cloth(&self.sheet, &from, &to, &make(&self.sheet), bake.process().ground());
         mesh.transform(&self.xf.inverse());
-        Piece { shape: Arc::new(Shape::new(mesh)), xf: self.xf, id: self.id, ..self.piece.clone() }
+        Piece { shape: Arc::new(self.piece.shape.moved(mesh)), xf: self.xf, id: self.id, ..self.piece.clone() }
     }
 }
 
