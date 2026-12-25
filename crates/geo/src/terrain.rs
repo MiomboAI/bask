@@ -42,6 +42,10 @@ type Map<V> = HashMap<(u32, u32), V, BuildHasherDefault<Mix>>;
 
 const NONE: u32 = u32::MAX;
 
+/// A height found among samples this many times as far apart as those around
+/// it are by now is looked up again.
+const STALE: f32 = 1.9;
+
 fn key(a: u32, b: u32) -> (u32, u32) {
     (a.min(b), a.max(b))
 }
@@ -49,6 +53,8 @@ fn key(a: u32, b: u32) -> (u32, u32) {
 /// Triangles `[a, b, c]`; the edge `a b` is the one to cut next.
 struct Builder {
     p: Vec<V3>,
+    /// Distance between samples for which the height of each was looked up.
+    spacing: Vec<f32>,
     tri: Vec<[u32; 3]>,
     /// Error to expect in each triangle: half of what its parent showed, as on
     /// a smooth surface. One edge can agree with a rough one by accident.
@@ -78,22 +84,42 @@ impl Builder {
         }
     }
 
+    fn len(&self, a: u32, b: u32) -> f32 {
+        (self.p[a as usize] - self.p[b as usize]).len()
+    }
+
     /// Look up the surface in the middle of every edge in `edges`.
     fn measure(&mut self, edges: &[(u32, u32)], height: &Height) {
         let fresh: Vec<_> = edges.iter().copied().filter(|e| !self.middle.contains_key(e)).collect();
         let mids: Vec<V3> = fresh.iter().map(|&(a, b)| (self.p[a as usize] + self.p[b as usize]) * 0.5).collect();
-        let len: Vec<f32> = fresh.iter().map(|&(a, b)| (self.p[a as usize] - self.p[b as usize]).len()).collect();
-        const BATCH: usize = 512;
-        let found = par::map(mids.len().div_ceil(BATCH), |k| {
-            let r = k * BATCH..((k + 1) * BATCH).min(mids.len());
-            height(&mids[r.clone()], &len[r])
-        });
-        for ((e, m), y) in fresh.iter().zip(&mids).zip(found.iter().flatten()) {
+        let len: Vec<f32> = fresh.iter().map(|&(a, b)| self.len(a, b)).collect();
+        for (k, y) in heights(&mids, &len, height).into_iter().enumerate() {
             // An edge can be listed twice.
-            if !self.middle.contains_key(e) {
-                self.middle.insert(*e, self.p.len() as u32);
-                self.p.push(V3::new(m.x, *y, m.z));
+            if !self.middle.contains_key(&fresh[k]) {
+                self.middle.insert(fresh[k], self.p.len() as u32);
+                self.p.push(V3 { y, ..mids[k] });
+                self.spacing.push(len[k]);
             }
+        }
+    }
+
+    /// Look up those corners of the triangles `tris` again that were found
+    /// when the mesh was much coarser there: what was then too small to count
+    /// would leave them as spikes and pits.
+    fn sharpen(&mut self, tris: &[u32], height: &Height) {
+        let mut stale: Vec<(u32, f32)> = vec![];
+        for &t in tris {
+            let c = self.tri[t as usize];
+            let len = self.len(c[0], c[1]);
+            stale.extend(c.iter().filter(|&&i| self.spacing[i as usize] > STALE * len).map(|&i| (i, len)));
+        }
+        // The finest triangle around a corner decides.
+        stale.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        stale.dedup_by_key(|s| s.0);
+        let (p, len): (Vec<V3>, Vec<f32>) = stale.iter().map(|&(i, len)| (self.p[i as usize], len)).unzip();
+        for ((i, len), y) in stale.into_iter().zip(heights(&p, &len, height)) {
+            self.p[i as usize].y = y;
+            self.spacing[i as usize] = len;
         }
     }
 
@@ -128,6 +154,7 @@ impl Builder {
     /// returns the triangles that came out of it.
     fn refine(&mut self, tris: &[u32], height: &Height, cut: &dyn Fn(&Edge) -> bool) -> Vec<u32> {
         let base = |b: &Builder, t: u32| key(b.tri[t as usize][0], b.tri[t as usize][1]);
+        self.sharpen(tris, height);
         let edges: Vec<_> = tris.iter().map(|&t| base(self, t)).collect();
         self.measure(&edges, height);
         let mut marked = Map::default();
@@ -174,6 +201,15 @@ impl Builder {
 /// Heights at points (their `y` is a guess) sampled `spacing` apart.
 pub type Height<'a> = dyn Fn(&[V3], &[f32]) -> Vec<f32> + Sync + 'a;
 
+fn heights(p: &[V3], spacing: &[f32], height: &Height) -> Vec<f32> {
+    const BATCH: usize = 512;
+    let found = par::map(p.len().div_ceil(BATCH), |k| {
+        let r = k * BATCH..((k + 1) * BATCH).min(p.len());
+        height(&p[r.clone()], &spacing[r])
+    });
+    found.concat()
+}
+
 /// Tolerances worked through, each time this much finer than before.
 const ROUNDS: i32 = 7;
 const FINER: f32 = 1.5;
@@ -189,6 +225,7 @@ pub fn terrain(reach: f32, most: usize, height: &Height, excess: &dyn Fn(&Edge) 
     let y = height(&corners, &[2.0 * r; 4]);
     let mut b = Builder {
         p: corners.iter().zip(y).map(|(c, y)| V3::new(c.x, y, c.z)).collect(),
+        spacing: vec![2.0 * r; 4],
         tri: vec![[2, 0, 1], [0, 2, 3]],
         felt: vec![0.0; 2],
         beside: Map::default(),
@@ -267,5 +304,19 @@ mod tests {
         let area: f32 = m.tri.iter().map(|t| t.map(|i| V3 { y: 0.0, ..m.p[i as usize] })).map(|[a, b, c]| (b - a).cross(c - a).y * 0.5).sum();
         assert!((area / 2048.0f32.powi(2) - 1.0).abs() < 1e-3);
         assert!(m.p.iter().all(|&p| (p.y - h(p)).abs() < 1e-3));
+    }
+
+    #[test]
+    fn what_was_too_small_to_count_from_afar_counts_up_close() {
+        // Relief about 40 wide that samples further apart do not show.
+        let h = |p: &V3, s: f32| (9.0 + 3.0 * (p.x * 0.15).sin()) * (1.5 - s / 40.0).clamp(0.0, 1.0);
+        let m = terrain(1000.0, 200_000, &|p, s| p.iter().zip(s).map(|(p, &s)| h(p, s)).collect(), &|e| {
+            e.len / (4.0 + 0.2 * e.mid.x.hypot(e.mid.z))
+        });
+        let close: Vec<_> = m.p.iter().filter(|p| p.x.hypot(p.z) < 60.0).collect();
+        assert!(close.len() > 100);
+        for p in close {
+            assert!((p.y - h(p, 0.0)).abs() < 1e-3, "{p:?} should be at {}", h(p, 0.0));
+        }
     }
 }
