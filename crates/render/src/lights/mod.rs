@@ -35,6 +35,8 @@ pub struct Lights {
     sky: Option<(Arc<Dome>, V3)>,
     /// Place of the sun in the list, and where it may shine.
     sun: Option<(u32, Option<Sunshine>)>,
+    /// Share of the light of the wide sky that gets to the picture.
+    sees: f32,
     /// Where most of the light from outside comes in.
     openings: Openings,
     /// Colour of the light from outside, of luminance 1.
@@ -55,6 +57,8 @@ pub struct Looks {
     pub pdf: Fx8,
     /// Which ones of `Lights::list`; negative for everything else.
     pub lamp: Ix8,
+    /// How likely nothing is in the way, as far as is known beforehand.
+    pub likely: Fx8,
     /// Looks at the sun.
     pub sun: Mx8,
     guess: Mx8,
@@ -78,7 +82,8 @@ impl Lights {
         let mut openings: Vec<Opening> = gaps.iter().map(|g| Opening::new(*g, mean.luma())).collect();
         openings.extend(outside.scenery.iter().flat_map(|s| s.openings.iter().cloned()));
         let openings = Openings::new(openings);
-        let wide = env.as_ref().map_or(0.0, |e| mean.luma() * PI * sees(e, &openings));
+        let sees = env.as_ref().map_or(0.0, |e| sees(e, &openings));
+        let wide = mean.luma() * PI * sees;
         // Index positions of scene lights must stay put; extras go last.
         let mut list = lights.to_vec();
         let sun = outside.sun.map(|(dir, lux)| {
@@ -102,7 +107,7 @@ impl Lights {
             list.iter().map(lamp::glow).chain([sky]).chain(openings.list().iter().map(|o| o.glow(tint))).collect();
         let sky = outside.sky.clone().map(|s| (s, outside.drift));
         let targets = list.iter().map(Target::new).collect();
-        Lights { lamps: Tree::new(&glows[..list.len()]), list, targets, tree: Tree::new(&glows), env, sky, sun, openings, tint }
+        Lights { lamps: Tree::new(&glows[..list.len()]), list, targets, tree: Tree::new(&glows), env, sky, sun, sees, openings, tint }
     }
 
     /// The lights of the scene in their order there, then the sun.
@@ -172,7 +177,7 @@ impl Looks {
     /// None at all.
     pub fn none() -> Looks {
         let (zero, no) = (Fx8::zero(), Mx8::splat(false));
-        Looks { d: V3x8::zero(), dist: zero, radiance: V3x8::zero(), pdf: zero, lamp: Ix8::splat(-1), sun: no, guess: no }
+        Looks { d: V3x8::zero(), dist: zero, radiance: V3x8::zero(), pdf: zero, lamp: Ix8::splat(-1), likely: Fx8::one(), sun: no, guess: no }
     }
 
     /// At points that are no lights but shine too, so that `light` arrives if
@@ -210,6 +215,7 @@ impl Looks {
             radiance: V3x8::select(m, a.radiance, b.radiance),
             pdf: m.select(a.pdf, b.pdf),
             lamp: m.select_int(a.lamp, b.lamp),
+            likely: m.select(a.likely, b.likely),
             sun: either(a.sun, b.sun),
             guess: either(a.guess, b.guess),
         }
@@ -269,7 +275,7 @@ impl Lit<'_> {
             let (p, d) = (self.p.to_lanes(), s.d.to_lanes());
             pdf *= Fx8::from_array(from_fn(|l| self.all.openings.first(p[l], d[l]).is_none() as u32 as f32));
         }
-        Looks { pdf, guess: Mx8::splat(e.is_near()), ..Looks::afar(s.d, s.light) }
+        Looks { pdf, likely: Fx8::splat(self.all.sees), guess: Mx8::splat(e.is_near()), ..Looks::afar(s.d, s.light) }
     }
 
     /// Looks through openings, by their place in the list of them.

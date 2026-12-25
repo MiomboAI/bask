@@ -56,6 +56,9 @@ pub struct Outside {
     pub scenery: Option<Arc<Scenery>>,
 }
 
+/// Points in the picture that tell where most of it lies.
+const SEEN: usize = 256;
+
 pub struct Prepared<'a> {
     pub scene: &'a Scene,
     pub view: View<'a>,
@@ -86,10 +89,11 @@ impl<'a> Prepared<'a> {
         let around = outside.scenery.as_ref().map_or(vec![], |s| s.worlds());
         let open = outside.sky.is_some() || outside.scenery.is_some();
         let room = open.then(|| around.iter().fold(matter.world.bounds(), |b, w| b.union(&w.bounds())));
-        let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, scene.camera.xf[0].o, &matter.world, &around));
+        let view = View::new(scene, &bokeh, set);
+        let seen: Vec<V3> = view.surfaces(&matter, SEEN).iter().map(|s| s.0).collect();
+        let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, &seen, &matter.world, &around));
         let paths = set.w * set.h * set.spp as usize;
         let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|sun| Shafts::new(sun, &scene.camera, &matter.world, paths, set.seed));
-        let view = View::new(scene, &bokeh, set);
         let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
         let gaps = if outside.env.is_some() { gaps(&matter, &view) } else { vec![] };
         let lamps = [&scene.lights[..], &clouds.lamps].concat();

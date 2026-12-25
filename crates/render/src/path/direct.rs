@@ -18,7 +18,7 @@ const LOOKS: usize = 4;
 /// Looks to choose from.
 struct Choice {
     n: usize,
-    /// Light that each would send on if nothing were in the way, added up.
+    /// Light that each is expected to send on, added up.
     upto: [Fx8; LOOKS + 1],
     looks: [Looks; LOOKS + 1],
     /// What body and interface make of a radiance of one.
@@ -45,7 +45,7 @@ impl Choice {
     /// Weigh another look of the lanes `seen`.
     #[inline(always)]
     fn offer(&mut self, seen: Mx8, found: Looks, body: V3x8, gloss: V3x8) {
-        let counts = seen.select(((body.abs() + gloss) * found.radiance).luma(), Fx8::zero());
+        let counts = seen.select(((body.abs() + gloss) * found.radiance).luma() * found.likely, Fx8::zero());
         self.upto[self.n] = self.sum() + counts;
         (self.looks[self.n], self.body[self.n], self.gloss[self.n]) = (found, body, gloss);
         self.n += 1;

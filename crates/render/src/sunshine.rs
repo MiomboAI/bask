@@ -32,13 +32,18 @@ pub struct Sunshine {
 
 impl Sunshine {
     /// Look at `world`, and at `more` around it, from the direction `dir`. Of
-    /// a wide scene only the part around `eye` is covered.
-    pub fn new(dir: V3, eye: V3, world: &World, more: &[&World]) -> Sunshine {
+    /// a wide scene only a part is covered, one that holds as many as it can
+    /// of the `points` that matter.
+    pub fn new(dir: V3, points: &[V3], world: &World, more: &[&World]) -> Sunshine {
         let (a, b) = dir.basis();
+        let across = |p: V3| (p.dot(a), p.dot(b));
         let bounds = world.bounds();
         let all = bounds.size().len() * 0.5 + 1.0;
-        let (c, half) = if all < REACH { (bounds.center(), all) } else { (eye, REACH) };
-        let lo = (c.dot(a) - half, c.dot(b) - half);
+        let points: Vec<(f32, f32)> = points.iter().map(|p| across(*p)).collect();
+        let held = |c: &(f32, f32)| points.iter().filter(|p| (p.0 - c.0).abs().max((p.1 - c.1).abs()) < REACH).count();
+        let best = points.iter().copied().max_by_key(held).filter(|_| all >= REACH);
+        let (c, half) = best.map_or((across(bounds.center()), all.min(REACH)), |c| (c, REACH));
+        let lo = (c.0 - half, c.1 - half);
         let cell = 2.0 * half / SIDE as f32;
         let top = more.iter().fold(bounds, |b, w| b.union(&w.bounds()));
         let high = top.corners().iter().map(|p| p.dot(dir)).fold(f32::MIN, f32::max) + 1.0;
@@ -118,7 +123,7 @@ mod tests {
         let roof = Arc::new(Shape::new(shapes::rounded_box(v3(120.0, 2.0, 60.0), 0.0, 1)));
         let far = World::new(vec![at(&roof, v3(40.0, 150.0, 20.0))]);
         let dir = v3(0.4, 0.8, 0.1).norm();
-        let map = Sunshine::new(dir, V3::ZERO, &near, &[&far]);
+        let map = Sunshine::new(dir, &[], &near, &[&far]);
         let mut r = Rng::new(2);
         let (mut dark, mut known) = (0, 0);
         for _ in 0..20_000 {
@@ -136,5 +141,18 @@ mod tests {
             known += !may as u32;
         }
         assert!(known * 10 > dark * 8, "{known} of {dark}");
+    }
+
+    /// Of a field with a roof far from its middle, seen mostly there.
+    #[test]
+    fn the_map_covers_what_matters() {
+        let place = |s: em_geo::Mesh, p: V3| Placed::new(Arc::new(Shape::new(s)), Xf::translate(p), Xf::translate(p));
+        let field = place(shapes::plane(1e4, 1e4), V3::ZERO);
+        let roof = place(shapes::rounded_box(v3(300.0, 2.0, 300.0), 0.0, 1), v3(3000.0, 200.0, 0.0));
+        let below = v3(3000.0, 1.0, 0.0);
+        let points: Vec<V3> = (0..30).map(|i| if i < 10 { v3(-400.0 * i as f32, 0.0, 0.0) } else { below + V3::X * (i as f32 * 5.0) }).collect();
+        let world = World::new(vec![field, roof]);
+        let may = |points: &[V3]| Sunshine::new(V3::Y, points, &world, &[]).may_reach(V3x8::splat(below)).any();
+        assert!(!may(&points) && may(&points[..10]));
     }
 }

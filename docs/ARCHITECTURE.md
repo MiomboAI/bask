@@ -109,7 +109,8 @@ distance of every texel (`scenery`, `env`), so that it shifts with the viewer,
 as finely as a small share of the shot's paths (`ShotCache::paths`) allows;
 its windows stay area lights, sampled by what is seen through them
 (`openings`), and its geometry still blocks the sun. `sunshine` is one look at
-the scene from the sun: where it surely cannot reach, no samples ask for it.
+what the picture shows from the sun: where it surely cannot reach, no samples
+ask for it.
 Clear bodies nest by `rank`. `Frame` carries the light in parts (`Air`, `Body`,
 `Gloss`) that are smooth in different ways, each in two halves with its
 variance, and averaged guides (reflectances, normal, depth) of the first
@@ -133,8 +134,8 @@ lens, takes what shows the sky and has walls around it for a gap, and fits a
 rectangle into the wall there; in the open and under trees it finds none. A
 surface
 looks at four points on lights and sends a shadow ray to one of them, chosen by
-the light it would add with nothing in the way, or to two if it is the first
-that the path meets. Paths with little light left to carry are thinned out.
+the light it is likely to add (between walls, the sky is not: `openness`), or to
+two if it is the first that the path meets. Paths with little light left to carry are thinned out.
 
 Half of the samples go evenly to all pixels; `plan` spreads the rest by how
 much the first ones disagreed and how much work they were, so `Settings::spp`
