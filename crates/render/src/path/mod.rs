@@ -16,6 +16,7 @@ use crate::bodies::Inside;
 use crate::camera;
 use crate::frame::{Part, Settings, PARTS};
 use crate::lens::Lens;
+use crate::media::offset;
 use crate::prepare::Prepared;
 use em_base::hash::combine;
 use em_base::sampler::Sampler8;
@@ -25,6 +26,7 @@ use em_geo::{Hit, Ray};
 pub use record::{Probe, Record};
 use shadow::ShadowRay;
 use std::array::from_fn;
+use surface::Lane;
 
 /// Paths traced side by side.
 const BATCH: usize = 4096;
@@ -58,6 +60,9 @@ struct Paths {
     work: Vec<f32>,
     o: Vec<V3>,
     d: Vec<V3>,
+    /// Where the straight stretch began that the path is on; `o` moves along
+    /// it past things that do not turn the path. Lamps were asked for there.
+    from: Vec<V3>,
     beta: Vec<V3>,
     /// Shutter time in [0, 1].
     s: Vec<f32>,
@@ -98,6 +103,7 @@ impl Paths {
             work: vec![work::PATH; n],
             o: v(),
             d: v(),
+            from: v(),
             beta: vec![V3::ONE; n],
             s: f(),
             pdf: vec![-1.0; n],
@@ -115,6 +121,17 @@ impl Paths {
             pos: v(),
             item: vec![NOWHERE; n],
         }
+    }
+
+    /// Set out from `o` in a new direction.
+    fn turn(&mut self, i: usize, o: V3, d: V3) {
+        (self.o[i], self.from[i], self.d[i]) = (o, o, d);
+    }
+
+    /// Carry on behind a surface as if it were not there.
+    fn pass_by(&mut self, i: usize, l: &Lane) {
+        self.o[i] = l.pw - l.ng * offset(l.pw);
+        self.foot[i] = l.foot;
     }
 
     fn add(&mut self, i: usize, light: V3) {
@@ -225,7 +242,7 @@ impl Tracer<'_> {
             for &i in &live {
                 let i = i as usize;
                 let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
-                hits[i] = self.r.world.hit(ray, p.s[i]);
+                hits[i] = self.r.matter.world.hit(ray, p.s[i]);
                 p.work[i] += work::RAY;
             }
             let mut next = Vec::with_capacity(live.len());
@@ -279,8 +296,7 @@ impl Tracer<'_> {
             let rays = camera::rays(cam, &lens, set.w, set.h, pixel, &p.sampler(&idx));
             let (o, d, s, weight) = (rays.o.to_lanes(), rays.d.to_lanes(), rays.s.to_array(), rays.weight.to_array());
             for l in 0..LANES.min(n - k) {
-                p.o[k + l] = o[l];
-                p.d[k + l] = d[l];
+                p.turn(k + l, o[l], d[l]);
                 p.s[k + l] = s[l];
                 p.weight[k + l] = weight[l];
                 p.beta[k + l] = V3::splat(weight[l]);

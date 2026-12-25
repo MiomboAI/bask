@@ -288,6 +288,14 @@ impl Aabb {
             d.x * d.y + d.y * d.z + d.z * d.x
         }
     }
+    /// Distances from `o` along `d` between which a line is inside. Outside
+    /// altogether if the first is larger.
+    pub fn span(&self, o: V3, d: V3) -> (f32, f32) {
+        let inv = d.map(|d| 1.0 / d);
+        let (a, b) = ((self.lo - o) * inv, (self.hi - o) * inv);
+        let far = a.max(b);
+        (a.min(b).max_comp(), far.x.min(far.y).min(far.z))
+    }
     pub fn corners(&self) -> [V3; 8] {
         std::array::from_fn(|i| {
             v3(

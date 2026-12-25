@@ -421,10 +421,11 @@ impl Bsdf {
         bare & self.ax.max(self.ay).lt(width) & (self.coat.le(Fx8::zero()) | self.ac.lt(width))
     }
     /// Shares of the light that a mirror-like interface sends back and lets
-    /// across, for the lanes of `is_pure_mirror`.
+    /// across; nothing where the interface is not smooth enough for that.
     pub fn mirror_shares(&self) -> (V3x8, V3x8) {
-        let r = self.face.at(self.wo.z);
-        (r * self.under, (V3x8::one() - r) * self.clear * self.under)
+        let r = V3x8::select(self.mirror_face(), self.face.at(self.wo.z), V3x8::zero());
+        let across = V3x8::select(self.mirror_face(), V3x8::one() - r, V3x8::zero());
+        (r * self.under, across * self.clear * self.under)
     }
     pub fn normal(&self) -> V3x8 {
         self.n

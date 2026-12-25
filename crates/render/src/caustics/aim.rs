@@ -4,6 +4,7 @@
 use super::beam::Beam;
 use crate::bodies::Inside;
 use crate::lights::beam as beam_gain;
+use crate::matter::Sight;
 use em_base::{Aabb, V3};
 use em_geo::Ray;
 use em_scene::{Light, LightShape};
@@ -139,9 +140,9 @@ impl Window {
 
     /// The way back from the window to the sun, if that is where `b`, just
     /// started, comes from.
-    pub fn to_sun(&self, b: &Beam) -> Option<Ray> {
-        let sun = matches!(self.lamp, Lamp::Far { .. });
-        sun.then(|| Ray { o: b.o + b.d * self.back, d: -b.d, tmin: 0.0, tmax: f32::INFINITY })
+    pub fn to_sun(&self, b: &Beam) -> Option<Sight> {
+        let ray = Ray { o: b.o + b.d * self.back, d: -b.d, tmin: 0.0, tmax: f32::INFINITY };
+        matches!(self.lamp, Lamp::Far { .. }).then(|| Sight::new(ray, b.s))
     }
 
     /// The beam through a cell of the window: centre `(x, y)` and size as

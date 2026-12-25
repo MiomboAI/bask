@@ -74,7 +74,7 @@ impl Caustics {
         let view = View::new(&r.scene.camera, set);
         let mut casts = vec![];
         for &item in &glass {
-            let it = &r.world.items[item as usize];
+            let it = &r.matter.world.items[item as usize];
             let corners = it.xf.map(|x| it.shape.bounds().corners().map(|c| x.point(c))).concat();
             let whole = it.bounds();
             let px = view.pixel(whole.center());
@@ -175,24 +175,24 @@ impl View<'_> {
 /// Does any part of an item act as a lens or a mirror?
 fn bends_light(r: &Prepared, item: u32) -> bool {
     const TRIES: usize = 32;
-    let it = &r.world.items[item as usize];
+    let it = &r.matter.world.items[item as usize];
     let n = it.shape.mesh.tri.len();
     let lamp = r.scene.items[item as usize].light.is_some();
     let may = |m: u32| {
-        let m = &r.materials[m as usize];
+        let m = &r.matter.materials[m as usize];
         !m.thin && (m.drives(Slot::Clear) || m.drives(Slot::Metal))
     };
     let mut hits: Vec<(u32, Hit)> = (0..TRIES.min(n))
         .map(|k| Hit { t: 0.0, u: 0.3, v: 0.3, tri: (k * n / TRIES.min(n)) as u32, item })
-        .map(|h| (r.material_at(&h), h))
+        .map(|h| (r.matter.material_at(&h), h))
         .filter(|(m, _)| !lamp && may(*m))
         .collect();
     hits.sort_by_key(|h| h.0);
     let mut machine = Machine::default();
     hits.chunk_by(|a, b| a.0 == b.0).any(|same| {
-        let m = &r.materials[same[0].0 as usize];
-        let mut lanes: Vec<_> = same.iter().map(|(_, h)| locate(r, 0, h, V3::Y, 0.0, 0.0)).collect();
-        let slots = look_up(r, &mut machine, m, &mut lanes);
+        let m = &r.matter.materials[same[0].0 as usize];
+        let mut lanes: Vec<_> = same.iter().map(|(_, h)| locate(&r.matter, 0, h, V3::Y, 0.0, 0.0)).collect();
+        let slots = look_up(&r.matter, &mut machine, m, &mut lanes);
         (0..lanes.len().div_ceil(8)).any(|g| {
             let n = V3x8::from_lanes(|l| lanes[(g * 8 + l).min(lanes.len() - 1)].n);
             Bsdf::new(&surface(m, &slots, g), n, V3x8::zero(), n, Fx8::splat(m.ior)).is_pure_mirror().any()

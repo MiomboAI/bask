@@ -4,6 +4,7 @@
 use super::shadow::ShadowRay;
 use super::{mis, Chain, Paths, Tracer, NOWHERE};
 use crate::frame::{Part, PARTS};
+use crate::matter::Sight;
 use crate::media::{self, offset};
 use em_base::hash::{combine, Rng};
 use em_base::V3;
@@ -19,7 +20,7 @@ impl Tracer<'_> {
         let (o, d) = (p.o[i], p.d[i]);
         let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x9e37), 77 + wave));
 
-        if let Some(m) = p.inside[i].owner(self.r).and_then(|m| m.interior) {
+        if let Some(m) = p.inside[i].owner(&self.r.matter).and_then(|m| m.interior) {
             if m.scatter.max_comp() <= 0.0 {
                 let len = hit.t.min(1e6);
                 p.beta[i] = p.beta[i] * m.absorb.map(|a| (-a * len).exp());
@@ -39,8 +40,7 @@ impl Tracer<'_> {
                         p.body[i] = p.beta[i];
                         p.depth[i] += t;
                     }
-                    p.o[i] = o + d * t;
-                    p.d[i] = media::hg_sample(m.g, d, rng.f(), rng.f());
+                    p.turn(i, o + d * t, media::hg_sample(m.g, d, rng.f(), rng.f()));
                     p.pdf[i] = -1.0;
                     p.chain[i] = Chain::Seen;
                     let q = p.beta[i].max_comp().min(1.0);
@@ -54,7 +54,8 @@ impl Tracer<'_> {
             }
         } else {
             if let Some(h) = &self.r.scene.haze {
-                let (tr, s) = media::haze(h, o, d, hit.t, rng.f());
+                let len = if hit.item == Hit::NONE { self.r.haze_ahead(h, o, d) } else { hit.t };
+                let (tr, s) = media::haze(h, o, d, len, rng.f());
                 if let (Some(s), true) = (s, wave < 3) {
                     self.scatter_light(p, i, d, s, &mut rng);
                 }
@@ -84,16 +85,19 @@ impl Tracer<'_> {
             // and through lamps that are drawn separately.
             if self.r.scene.items[hit.item as usize].off_camera || self.r.bokeh.draws(hit.item) {
                 p.o[i] = o + d * (hit.t + offset(o + d * hit.t));
+                p.foot[i] += p.spread[i] * hit.t;
                 next.push(id);
                 return;
             }
         }
         if hit.item == Hit::NONE {
-            let [sky, sun] = self.r.lights.escape(o, d, 2.0 * p.spread[i]);
+            let [sky, sun] = self.r.lights.escape(p.from[i], d, 2.0 * p.spread[i]);
             p.add(i, p.beta[i] * sky.0 * mis(p.pdf[i], sky.1));
             let known = matches!(p.chain[i], Chain::Past(item) if self.r.caustics.owns_sun(item));
-            if sun.0 != V3::ZERO && !known && !self.r.sun_hidden(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }) {
-                p.add(i, p.beta[i] * sun.0 * mis(p.pdf[i], sun.1));
+            if sun.0 != V3::ZERO && !known {
+                let mut s = Sight::new(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, p.s[i]);
+                self.r.dim_sun(&mut self.machine, &mut [&mut s]);
+                p.add(i, p.beta[i] * sun.0 * s.left * mis(p.pdf[i], sun.1));
             }
             if p.item[i] == NOWHERE {
                 p.pos[i] = o + d * 1e7;
@@ -101,17 +105,17 @@ impl Tracer<'_> {
             return;
         }
         if p.item[i] == NOWHERE {
-            p.pos[i] = self.r.world.items[hit.item as usize].inv_at(p.s[i]).point(o + d * hit.t);
+            p.pos[i] = self.r.matter.world.items[hit.item as usize].inv_at(p.s[i]).point(o + d * hit.t);
             p.item[i] = hit.item;
         }
         if let Some(l) = self.r.scene.items[hit.item as usize].light {
             if !matches!(p.chain[i], Chain::Past(item) if self.r.caustics.owns(l, item)) {
-                let (light, pdf) = self.r.lights.hit(l, o, d, hit.t);
+                let (light, pdf) = self.r.lights.hit(l, p.from[i], d, (o + d * hit.t - p.from[i]).len());
                 p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
             }
             return;
         }
-        order.push((self.r.material_at(hit), id));
+        order.push((self.r.matter.material_at(hit), id));
     }
 
     /// Light one scattering point in the air directly.
@@ -122,7 +126,7 @@ impl Tracer<'_> {
             let mut parts = [V3::ZERO; PARTS];
             parts[p.part[i] as usize] = light;
             let ray = Ray { o: s.p, d: l.d, tmin: 0.0, tmax: l.dist * 0.9999 };
-            self.shadows.push(ShadowRay { ray, s: p.s[i], path: i as u32, light: parts, sun: l.sun });
+            self.shadows.push(ShadowRay { sight: Sight::new(ray, p.s[i]), path: i as u32, light: parts, sun: l.sun });
         }
     }
 }

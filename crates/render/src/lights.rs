@@ -221,6 +221,12 @@ impl Lights {
         (l.emit * beam(l.focus, cos), t * t / (area * cos) * self.weight(l, p) / self.total(p).max(1e-20))
     }
 
+    /// How far the air of the scene goes along a ray that leaves it: to the
+    /// scenery around, where there is some.
+    pub fn reach(&self, p: V3, d: V3) -> f32 {
+        self.env.as_ref().map_or(f32::INFINITY, |e| e.distance(p, d))
+    }
+
     /// Sky and sun seen along an unobstructed ray from `p`, as
     /// `(radiance, sampling density)` pairs, the sky in the detail that
     /// `width` radians show. Tiny weights keep them separate.

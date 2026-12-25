@@ -1,11 +1,10 @@
 //! Light inside things and in the air: phase functions, haze, bounded
 //! volumes and subsurface random walks.
 
-use crate::prepare::Prepared;
 use em_base::hash::Rng;
 use em_base::{v3, Fx8, V3};
 use em_field::{Input, Machine, CHUNK};
-use em_geo::Ray;
+use em_geo::{Ray, World};
 use em_scene::Haze;
 use std::f32::consts::{PI, TAU};
 
@@ -98,11 +97,8 @@ pub fn volume(
 ) -> (V3, V3, Option<Scatter>) {
     // Local ray; the direction keeps its length so distances stay in world units.
     let (o, d) = (v.inv.point(ray.o), v.inv.vector(ray.d));
-    let inv = v3(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
-    let (a, b) = ((v.bounds.lo - o) * inv, (v.bounds.hi - o) * inv);
-    let near = a.min(b).max_comp().max(0.0);
-    let far = a.max(b);
-    let far = far.x.min(far.y).min(far.z).min(ray.tmax);
+    let (near, far) = v.bounds.span(o, d);
+    let (near, far) = (near.max(0.0), far.min(ray.tmax));
     if near >= far {
         return (V3::ONE, V3::ZERO, None);
     }
@@ -164,7 +160,7 @@ pub struct Exit {
 /// Random walk below the surface of `item`, starting at `p` with outward
 /// normal `n`. `color` is the overall diffuse albedo the body should show and
 /// `radius` its mean free path (Chiang et al. 2016 inversion).
-pub fn walk(r: &Prepared, item: u32, s: f32, p: V3, n: V3, color: V3, radius: V3, rng: &mut Rng) -> (Option<Exit>, u32) {
+pub fn walk(world: &World, item: u32, s: f32, p: V3, n: V3, color: V3, radius: V3, rng: &mut Rng) -> (Option<Exit>, u32) {
     let albedo = color.map(|a| {
         let a = a.clamp(0.0, 0.999);
         1.0 - (-5.094_06 * a + 2.611_88 * a * a - 4.318_05 * a * a * a).exp()
@@ -183,12 +179,12 @@ pub fn walk(r: &Prepared, item: u32, s: f32, p: V3, n: V3, color: V3, radius: V3
         let u = rng.f();
         let e = if u < w.x { ext.x } else if u < w.x + w.y { ext.y } else { ext.z };
         let t = -(1.0 - rng.f()).ln() / e;
-        let hit = r.world.hit_item(Ray { o, d, tmin: 0.0, tmax: t }, s, item);
+        let hit = world.hit_item(Ray { o, d, tmin: 0.0, tmax: t }, s, item);
         let t = t.min(hit.t);
         let tr = ext.map(|e| (-e * t).exp());
         if hit.t.is_finite() {
             beta = beta * tr / w.dot(tr).max(1e-12);
-            let it = &r.world.items[item as usize];
+            let it = &world.items[item as usize];
             let inv = it.inv_at(s);
             let ng = inv.normal_by_inverse(it.shape.mesh.face_normal(hit.tri as usize, s)).norm();
             let ng = if ng.dot(d) < 0.0 { -ng } else { ng };

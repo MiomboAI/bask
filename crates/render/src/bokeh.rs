@@ -9,6 +9,7 @@
 //! they have met a surface, so nothing is counted twice.
 
 use crate::lens::Lens;
+use crate::matter::Sight;
 use crate::media;
 use crate::prepare::Prepared;
 use em_base::hash::{self, Rng};
@@ -232,9 +233,11 @@ impl Spot {
             let end = self.lamp[1] * within(k) + self.lamp[2] * within(k / 2);
             let (o, to) = self.line(self.eye.point(v3(x[l] * rx, y[l] * ry, 0.0)), end);
             let ray = Ray { o, d: to.norm(), tmin: 0.0, tmax: to.len() * 0.9999 };
-            if !r.world.blocked(ray, self.s) {
+            let mut sight = Sight::new(ray, self.s);
+            r.matter.dim(m, &mut [&mut sight]);
+            if !sight.is_dark() {
                 let through = |t: V3, v| t * media::volume(v, m, &ray, r.scene.time, &mut rng).0;
-                out[l] = r.scene.volumes.iter().fold(V3::ONE, through);
+                out[l] = r.scene.volumes.iter().fold(sight.left, through);
             }
         }
         V3x8::from_lanes(|l| out[l])

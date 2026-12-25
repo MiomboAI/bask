@@ -3,8 +3,7 @@
 
 use super::{Paths, Tracer, LANES};
 use crate::bodies::Inside;
-use crate::media::offset;
-use crate::prepare::Prepared;
+use crate::matter::Matter;
 use em_base::{Fx8, Mx8, V3x8, V3};
 use em_field::{Input, Machine, CHUNK};
 use em_geo::Hit;
@@ -58,8 +57,8 @@ struct Points {
 impl Tracer<'_> {
     /// Shade hits `idx`, which all have material `mat`.
     pub(super) fn shade(&mut self, p: &mut Paths, hits: &[Hit], mat: u32, idx: &[u32], wave: u32, next: &mut Vec<u32>) {
-        let r = self.r;
-        let m = &r.materials[mat as usize];
+        let matter = &self.r.matter;
+        let m = &matter.materials[mat as usize];
         let solid = m.drives(Slot::Clear) && !m.thin;
         // Resolve boundaries between nested clear bodies first: a lower-ranked
         // surface inside a higher-ranked body does not exist optically.
@@ -67,26 +66,26 @@ impl Tracer<'_> {
         for &id in idx {
             let i = id as usize;
             let foot = p.foot[i] + p.spread[i] * hits[i].t;
-            let mut l = locate(r, id, &hits[i], p.d[i], p.s[i], foot);
+            let mut l = locate(matter, id, &hits[i], p.d[i], p.s[i], foot);
             l.far = p.inside[i];
             if solid {
-                let b = p.inside[i].boundary(r, l.item, m, l.outside);
+                let b = p.inside[i].boundary(matter, l.item, m, l.outside);
                 let Some(eta) = b.eta else {
                     p.inside[i] = b.far;
-                    p.o[i] = l.pw + p.d[i] * offset(l.pw);
+                    p.pass_by(i, &l);
                     next.push(id);
                     continue;
                 };
                 (l.eta, l.far) = (eta, b.far);
             } else {
-                l.eta = m.ior / p.inside[i].owner(r).map_or(1.0, |o| o.ior);
+                l.eta = m.ior / p.inside[i].owner(matter).map_or(1.0, |o| o.ior);
             }
             lanes.push(l);
         }
         if lanes.is_empty() {
             return;
         }
-        let slots = look_up(r, &mut self.machine, m, &mut lanes);
+        let slots = look_up(matter, &mut self.machine, m, &mut lanes);
         for (g, lanes) in lanes.chunks(LANES).enumerate() {
             self.scatter(p, m, lanes, &slots, g, wave, next);
         }
@@ -95,8 +94,8 @@ impl Tracer<'_> {
 
 /// Surface geometry where a ray with direction `d` and shutter time `s` hits.
 /// `foot` is the radius of the ray's footprint there.
-pub(crate) fn locate(r: &Prepared, path: u32, h: &Hit, d: V3, s: f32, foot: f32) -> Lane {
-    let it = &r.world.items[h.item as usize];
+pub(crate) fn locate(matter: &Matter, path: u32, h: &Hit, d: V3, s: f32, foot: f32) -> Lane {
+    let it = &matter.world.items[h.item as usize];
     let mesh = &it.shape.mesh;
     let t = mesh.tri[h.tri as usize].map(|k| k as usize);
     let w = 1.0 - h.u - h.v;
@@ -129,7 +128,7 @@ pub(crate) fn locate(r: &Prepared, path: u32, h: &Hit, d: V3, s: f32, foot: f32)
         inv,
         foot,
         foot_o: foot / xf.mean_scale().max(1e-9),
-        id: em_base::hash::unit(em_base::hash::mix32(r.scene.items[h.item as usize].id as u32)),
+        id: matter.ids[h.item as usize],
         facing: n.dot(d).abs(),
         eta: 1.0,
         far: Inside::AIR,
@@ -138,11 +137,11 @@ pub(crate) fn locate(r: &Prepared, path: u32, h: &Hit, d: V3, s: f32, foot: f32)
 
 /// Run a material's program at up to `GROUP` points on it, and bend their
 /// normals by its relief.
-pub(crate) fn look_up(r: &Prepared, machine: &mut Machine, m: &Material, lanes: &mut [Lane]) -> Slots {
+pub(crate) fn look_up(matter: &Matter, machine: &mut Machine, m: &Material, lanes: &mut [Lane]) -> Slots {
     let pts = Points::new(lanes);
     let mut slots: Slots = from_fn(|k| [Fx8::splat(Slot::DEFAULTS[k]); CHUNK]);
     let uv: [[OnceCell<V3x8>; CHUNK]; 2] = Default::default();
-    let slope = |c: usize, g: usize| *uv[c][g].get_or_init(|| uv_slope(r, lanes, g, c));
+    let slope = |c: usize, g: usize| *uv[c][g].get_or_init(|| uv_slope(matter, lanes, g, c));
     m.program.run(
         machine,
         lanes.len().div_ceil(LANES),
@@ -166,10 +165,10 @@ pub(crate) fn look_up(r: &Prepared, machine: &mut Machine, m: &Material, lanes: 
             Input::Wz => pts.pw[g].z,
             Input::Id => pts.id[g],
             Input::Foot => pts.foot[g],
-            Input::Time => Fx8::splat(r.scene.time),
+            Input::Time => Fx8::splat(matter.time),
             Input::Facing => pts.facing[g],
             Input::Up => pts.up[g],
-            Input::Curve => curvature(r, lanes, g),
+            Input::Curve => curvature(matter, lanes, g),
         },
         |k, g, v| {
             let (least, most) = m.slots[k].range();
@@ -192,10 +191,10 @@ pub(crate) fn look_up(r: &Prepared, machine: &mut Machine, m: &Material, lanes: 
 
 /// Strongest curvature along the edges of the triangles hit, in 1/cm of
 /// object space: how fast the normal turns. Positive where the shape bulges.
-fn curvature(r: &Prepared, lanes: &[Lane], g: usize) -> Fx8 {
+fn curvature(matter: &Matter, lanes: &[Lane], g: usize) -> Fx8 {
     Fx8::from_array(from_fn(|l| {
         let l = &lanes[(g * LANES + l).min(lanes.len() - 1)];
-        let mesh = &r.world.items[l.item as usize].shape.mesh;
+        let mesh = &matter.world.items[l.item as usize].shape.mesh;
         let t = mesh.tri[l.tri as usize].map(|k| k as usize);
         [(0, 1), (1, 2), (2, 0)].into_iter().fold(0.0f32, |most, (a, b)| {
             let (a, b) = (t[a], t[b]);
@@ -208,10 +207,10 @@ fn curvature(r: &Prepared, lanes: &[Lane], g: usize) -> Fx8 {
 
 /// Object-space gradient of surface coordinate `c`. Worked out on demand:
 /// only patterns that follow the surface coordinates ask for it.
-fn uv_slope(r: &Prepared, lanes: &[Lane], g: usize, c: usize) -> V3x8 {
+fn uv_slope(matter: &Matter, lanes: &[Lane], g: usize, c: usize) -> V3x8 {
     V3x8::from_lanes(|l| {
         let l = &lanes[(g * LANES + l).min(lanes.len() - 1)];
-        let mesh = &r.world.items[l.item as usize].shape.mesh;
+        let mesh = &matter.world.items[l.item as usize].shape.mesh;
         let t = mesh.tri[l.tri as usize].map(|k| k as usize);
         let (e1, e2) = (mesh.p[t[1]] - mesh.p[t[0]], mesh.p[t[2]] - mesh.p[t[0]]);
         let (d1, d2) = (mesh.uv[t[1]][c] - mesh.uv[t[0]][c], mesh.uv[t[2]][c] - mesh.uv[t[0]][c]);

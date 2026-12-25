@@ -1,7 +1,7 @@
 //! Nesting of clear bodies: which ones a ray is inside of, who owns the space
 //! they share, and what crossing one of their surfaces means.
 
-use crate::prepare::Prepared;
+use crate::matter::Matter;
 use em_scene::Material;
 
 const NOTHING: u32 = u32::MAX;
@@ -36,15 +36,15 @@ impl Inside {
     }
 
     /// The material that fills the space here: that of the highest rank.
-    pub fn owner<'r>(&self, r: &'r Prepared) -> Option<&'r Material> {
-        self.0.iter().filter(|&&i| i != NOTHING).map(|&i| r.body(i)).max_by_key(|m| m.rank)
+    pub fn owner<'r>(&self, matter: &'r Matter) -> Option<&'r Material> {
+        self.0.iter().filter(|&&i| i != NOTHING).map(|&i| matter.body(i)).max_by_key(|m| m.rank)
     }
 
     /// Meet the surface of `item`, made of `m`, from outside or from within.
-    pub fn boundary(&self, r: &Prepared, item: u32, m: &Material, outside: bool) -> Boundary {
+    pub fn boundary(&self, matter: &Matter, item: u32, m: &Material, outside: bool) -> Boundary {
         let rest = self.without(item);
         let far = if outside { rest.with(item) } else { rest };
-        let other = rest.owner(r);
+        let other = rest.owner(matter);
         if other.is_some_and(|o| o.rank > m.rank) {
             return Boundary { eta: None, far };
         }

@@ -1,0 +1,100 @@
+//! The things in a scene as rays meet them: geometry, and what it is made of.
+
+use crate::veils::Veils;
+use em_base::hash::{mix32, unit};
+use em_base::V3;
+use em_field::Machine;
+use em_geo::{Hit, Placed, Ray, World};
+use em_scene::{Item, Material};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+pub struct Matter {
+    pub world: World,
+    pub materials: Vec<Arc<Material>>,
+    /// First entry of each item in `slots`, and how many it has.
+    item_slots: Vec<(u32, u32)>,
+    slots: Vec<u32>,
+    /// A number in [0, 1) that tells each thing from its copies.
+    pub ids: Vec<f32>,
+    pub time: f32,
+    veils: Veils,
+}
+
+/// A straight way between a point and a light, and the share of the light
+/// that gets through.
+pub struct Sight {
+    pub ray: Ray,
+    /// Shutter time in [0, 1].
+    pub s: f32,
+    pub left: V3,
+}
+
+impl Sight {
+    pub fn new(ray: Ray, s: f32) -> Sight {
+        Sight { ray, s, left: V3::ONE }
+    }
+    pub fn is_dark(&self) -> bool {
+        self.left.max_comp() <= 0.0
+    }
+}
+
+impl Matter {
+    pub fn new<'a>(items: impl Iterator<Item = &'a Item>, time: f32) -> Matter {
+        let items: Vec<&Item> = items.collect();
+        let mut seen: HashMap<*const Material, u32> = HashMap::new();
+        let (mut materials, mut item_slots, mut slots) = (vec![], vec![], vec![]);
+        for i in &items {
+            item_slots.push((slots.len() as u32, i.materials.len() as u32));
+            for m in &i.materials {
+                slots.push(*seen.entry(Arc::as_ptr(m)).or_insert_with(|| {
+                    materials.push(m.clone());
+                    materials.len() as u32 - 1
+                }));
+            }
+        }
+        let placed = |i: &Item| Placed::new(i.shape.clone(), i.xf[0], i.xf[1]);
+        let is_veil = |i: &Item| i.materials.iter().any(|m| m.lets_light_by());
+        let veils = (0..items.len()).filter(|&i| is_veil(items[i]) && !items[i].no_shadow);
+        Matter {
+            veils: Veils::new(veils.map(|i| (i as u32, placed(items[i])))),
+            world: World::new(
+                items.iter().map(|i| Placed { no_shadow: i.no_shadow || is_veil(i), ..placed(i) }).collect(),
+            ),
+            materials,
+            item_slots,
+            slots,
+            ids: items.iter().map(|i| unit(mix32(i.id as u32))).collect(),
+            time,
+        }
+    }
+
+    /// Index into `materials` for a mesh slot of an item.
+    #[inline(always)]
+    pub fn material(&self, item: u32, slot: u8) -> u32 {
+        let (first, n) = self.item_slots[item as usize];
+        self.slots[(first + (slot as u32).min(n - 1)) as usize]
+    }
+
+    /// Index into `materials` where a ray has hit.
+    #[inline(always)]
+    pub fn material_at(&self, h: &Hit) -> u32 {
+        self.material(h.item, self.world.items[h.item as usize].shape.mesh.slot_of(h.tri as usize))
+    }
+
+    /// Material that fills an item, for nested clear bodies.
+    #[inline(always)]
+    pub fn body(&self, item: u32) -> &Material {
+        &self.materials[self.material(item, 0) as usize]
+    }
+
+    /// Dim lines of sight by everything that stands in their way.
+    pub fn dim(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
+        for s in sights.iter_mut().filter(|s| !s.is_dark()) {
+            if self.world.blocked(s.ray, s.s) {
+                s.left = V3::ZERO;
+            }
+        }
+        self.veils.dim(self, machine, sights);
+    }
+}

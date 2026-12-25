@@ -80,6 +80,11 @@ impl EnvMap {
         at(0, 0).mix(at(1, 0), fx).mix(at(0, 1).mix(at(1, 1), fx), fy)
     }
 
+    /// How far it is from `p` along `d` to what the picture shows there.
+    pub fn distance(&self, p: V3, d: V3) -> f32 {
+        self.near.as_ref().map_or(f32::INFINITY, |n| n.distance(p, d, self.map.w, self.map.h))
+    }
+
     /// Direction chosen in proportion to brightness, and its solid-angle pdf.
     pub fn sample(&self, u: f32, v: f32) -> (V3, f32) {
         let (u, v) = self.table.sample(u, v);
@@ -95,22 +100,27 @@ impl EnvMap {
 
 impl Near {
     /// Direction from the centre to what a ray from `p` along `d` meets.
+    fn seen(&self, p: V3, d: V3, w: usize, h: usize) -> V3 {
+        (p - self.center + d * self.distance(p, d, w, h)).norm()
+    }
+
+    /// Where a ray from `p` along `d` meets what the picture shows.
     ///
     /// The ray is cut with the sphere on which the texel in question lies,
     /// which names a new texel, and so on; the offset of `p` is small against
     /// the distances, so this settles within a few steps.
-    fn seen(&self, p: V3, d: V3, w: usize, h: usize) -> V3 {
+    fn distance(&self, p: V3, d: V3, w: usize, h: usize) -> f32 {
         let o = p - self.center;
         let b = o.dot(d);
         let miss2 = o.len2() - b * b;
-        let mut q = d;
+        let mut t = f32::INFINITY;
         for _ in 0..3 {
-            let (u, v) = dir_to_uv(q);
+            let (u, v) = dir_to_uv(if t.is_finite() { (o + d * t).norm() } else { d });
             let (x, y) = (((u * w as f32) as usize).min(w - 1), ((v * h as f32) as usize).min(h - 1));
             let r = self.dist[y * w + x];
-            q = (o + d * ((r * r - miss2).max(0.0).sqrt() - b)).norm();
+            t = (r * r - miss2).max(0.0).sqrt() - b;
         }
-        q
+        t
     }
 }
 

@@ -3,10 +3,11 @@
 //! own blur, or than the picture can show.
 
 use super::aim::Window;
-use super::beam::Beam;
 use super::follow::{follow, Landing};
+use crate::matter::Sight;
 use crate::prepare::Prepared;
 use em_base::{hash, par, V3};
+use em_field::Machine;
 use std::ops::Range;
 
 /// Tiles along the longer side of a window.
@@ -76,17 +77,19 @@ impl Cast {
             let (x, y, k) = ((t % self.tiles[0]) as f32, (t / self.tiles[0]) as f32, 1.0 / m as f32);
             for c in 0..m * m {
                 let (i, j) = ((c % m) as f32 + at[0], (c / m) as f32 + at[1]);
-                let beam = self.window.beam((x + i * k) * w, (y + j * k) * h, k * w, k * h);
-                let lit = |b: &Beam| !self.window.to_sun(b).is_some_and(|ray| r.sun_hidden(ray));
-                if let Some(mut b) = beam.filter(lit) {
+                if let Some(mut b) = self.window.beam((x + i * k) * w, (y + j * k) * h, k * w, k * h) {
                     b.tile = t as u32;
                     b.key = hash::combine(hash::combine(key, t as u32), c);
                     b.s = hash::unit(hash::combine(b.key, 0x5eed));
-                    beams.push((b, b.power.luma()));
+                    beams.push(b);
                 }
             }
         }
-        follow(r, beams, self.item)
+        // Scenery around the scene has a say in how much sun comes in.
+        let mut ways: Vec<Sight> = beams.iter().filter_map(|b| self.window.to_sun(b)).collect();
+        r.dim_sun(&mut Machine::default(), &mut ways.iter_mut().collect::<Vec<_>>());
+        beams.iter_mut().zip(&ways).for_each(|(b, way)| b.power = b.power * way.left);
+        follow(r, beams.into_iter().filter(|b| b.power != V3::ZERO).map(|b| (b, b.power.luma())).collect(), self.item)
     }
 }
 

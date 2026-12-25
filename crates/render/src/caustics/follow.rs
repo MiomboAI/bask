@@ -42,7 +42,7 @@ pub fn follow(r: &Prepared, beams: Vec<(Beam, f32)>, first: u32) -> Vec<Landing>
     for _ in 0..DEPTH {
         let hits: Vec<Hit> = live
             .iter()
-            .map(|(b, _)| r.world.hit(Ray { o: b.o, d: b.d, tmin: 0.0, tmax: f32::INFINITY }, b.s))
+            .map(|(b, _)| r.matter.world.hit(Ray { o: b.o, d: b.d, tmin: 0.0, tmax: f32::INFINITY }, b.s))
             .collect();
         order.clear();
         for (i, h) in hits.iter().enumerate().filter(|(_, h)| h.item != Hit::NONE) {
@@ -53,13 +53,13 @@ pub fn follow(r: &Prepared, beams: Vec<(Beam, f32)>, first: u32) -> Vec<Landing>
                 step_over(b, h.t);
                 f.next.push(live[i]);
             } else if b.bends > 0 || h.item == first || f.is_sheet(h) {
-                order.push((r.material_at(h), i as u32));
+                order.push((r.matter.material_at(h), i as u32));
             }
         }
         order.sort_unstable();
         for same in order.chunk_by(|a, b| a.0 == b.0) {
             for part in same.chunks(PART) {
-                f.meet(&r.materials[part[0].0 as usize], part, &live, &hits);
+                f.meet(&r.matter.materials[part[0].0 as usize], part, &live, &hits);
             }
         }
         live = std::mem::take(&mut f.next);
@@ -72,7 +72,7 @@ pub fn follow(r: &Prepared, beams: Vec<(Beam, f32)>, first: u32) -> Vec<Landing>
 
 /// Share of light left after `t` in whatever fills the space.
 fn between(r: &Prepared, b: &Beam, t: f32) -> V3 {
-    match b.inside.owner(r).and_then(|m| m.interior) {
+    match b.inside.owner(&r.matter).and_then(|m| m.interior) {
         Some(m) => (m.absorb + m.scatter).map(|e| (-e * t).exp()),
         None => r.scene.haze.map_or(V3::ONE, |h| media::through_haze(&h, b.o, b.d, t)),
     }
@@ -95,7 +95,7 @@ struct Follower<'a> {
 impl Follower<'_> {
     /// Can light pass straight through where `h` is?
     fn is_sheet(&self, h: &Hit) -> bool {
-        self.r.materials[self.r.material_at(h) as usize].lets_light_by()
+        self.r.matter.materials[self.r.matter.material_at(h) as usize].lets_light_by()
     }
 
     /// Beams `part` arrive on surfaces of `m`.
@@ -105,9 +105,9 @@ impl Follower<'_> {
         let (mut sides, mut who): (Vec<[Lane; 2]>, Vec<(Beam, f32)>) = (vec![], vec![]);
         for &(_, i) in part {
             let ((mut b, full), h) = (live[i as usize], &hits[i as usize]);
-            let mut l = locate(self.r, i, h, b.d, b.s, 0.0);
+            let mut l = locate(&self.r.matter, i, h, b.d, b.s, 0.0);
             if solid {
-                let e = b.inside.boundary(self.r, h.item, m, l.outside);
+                let e = b.inside.boundary(&self.r.matter, h.item, m, l.outside);
                 let Some(eta) = e.eta else {
                     b.inside = e.far;
                     step_over(&mut b, h.t);
@@ -127,7 +127,7 @@ impl Follower<'_> {
         }
         lanes.extend(sides.iter_mut().map(|s| s[0].clone()));
         lanes.extend(sides.iter_mut().map(|s| s[1].clone()));
-        let slots = look_up(self.r, &mut self.machine, m, &mut lanes);
+        let slots = look_up(&self.r.matter, &mut self.machine, m, &mut lanes);
         for (g, at) in (0..n).step_by(8).enumerate() {
             let (mirror, back, across) = interface(m, &lanes, &slots, g, &who);
             for i in at..n.min(at + 8) {
@@ -201,7 +201,7 @@ fn beside(r: &Prepared, b: &Beam, h: &Hit, i: u32, l: &Lane) -> [Lane; 2] {
     let size = b.dp.iter().map(|v| v.len2()).fold(0.0, f32::max).sqrt();
     let step = size.clamp(1e-3, 0.05);
     let (t0, t1) = l.ng.basis();
-    let mesh = &r.world.items[h.item as usize].shape.mesh;
+    let mesh = &r.matter.world.items[h.item as usize].shape.mesh;
     let [pa, pb, pc] = mesh.corners(h.tri as usize, b.s);
     let (e1, e2) = (pb - pa, pc - pa);
     let nn = e1.cross(e2);
@@ -209,7 +209,7 @@ fn beside(r: &Prepared, b: &Beam, h: &Hit, i: u32, l: &Lane) -> [Lane; 2] {
     [t0, t1].map(|t| {
         let v = l.inv.vector(t * step);
         let near = Hit { u: h.u + v.cross(e2).dot(nn) * k, v: h.v + e1.cross(v).dot(nn) * k, ..*h };
-        locate(r, i, &near, b.d, b.s, 0.0)
+        locate(&r.matter, i, &near, b.d, b.s, 0.0)
     })
 }
 

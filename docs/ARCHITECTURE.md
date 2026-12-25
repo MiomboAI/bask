@@ -118,6 +118,10 @@ values over space at the size of a pixel, each worked out when first asked for;
 paths leave out what is held there (`Caustics::owns`). Chance has no part in
 it: caustics are free of noise and move as smoothly as the glass.
 
+`Matter` is what rays meet: geometry with its materials, of the scene or of
+its scenery. `Matter::dim` answers shadow rays with a share of light: panes,
+cut-outs and sheer cloth (`veils`) take some of it and turn nothing.
+
 `camera` aims rays through `lens`: a pupil cut by iris and barrel, spherical
 aberration, field curvature. Small lamps far out of focus are not left to
 chance: `bokeh` works out through which patch of the pupil each pixel sees

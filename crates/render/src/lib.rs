@@ -13,6 +13,7 @@ pub mod env;
 pub mod frame;
 pub mod lens;
 pub mod lights;
+pub mod matter;
 pub mod media;
 pub mod openings;
 pub mod path;
@@ -22,6 +23,7 @@ pub mod scenery;
 pub mod sky;
 pub mod sunshine;
 pub mod table;
+pub mod veils;
 
 pub use camera::Projection;
 pub use frame::{Frame, Light, Part, Settings, PARTS};

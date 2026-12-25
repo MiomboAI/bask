@@ -10,11 +10,13 @@
 
 use crate::env::{texel_dir, EnvMap, Near};
 use crate::frame::Settings;
+use crate::matter::{Matter, Sight};
 use crate::openings::Opening;
 use crate::prepare::{Outside, ShotCache};
 use crate::render;
 use em_base::{Image, Xf};
-use em_geo::{Placed, Ray, World};
+use em_field::Machine;
+use em_geo::World;
 use em_scene::{Backdrop, Camera, Scene};
 use std::sync::Arc;
 
@@ -24,20 +26,23 @@ const SPP: u32 = 8;
 /// What the picture of the scenery leaves out.
 pub struct Scenery {
     pub openings: Vec<Opening>,
-    world: World,
+    matter: Matter,
     /// Scenery outside the windows of this one.
     beyond: Option<Arc<Scenery>>,
 }
 
 impl Scenery {
-    /// Does the scenery block a ray that leaves the scene?
-    pub fn blocks(&self, ray: Ray) -> bool {
-        self.world.blocked(ray, 0.0) || self.beyond.as_ref().is_some_and(|b| b.blocks(ray))
+    /// Dim lines of sight that leave the scene.
+    pub fn dim(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
+        self.matter.dim(machine, sights);
+        if let Some(b) = &self.beyond {
+            b.dim(machine, sights);
+        }
     }
 
     /// All geometry that is only in the picture, nearest first.
     pub fn worlds(&self) -> Vec<&World> {
-        let mut all = vec![&self.world];
+        let mut all = vec![&self.matter.world];
         all.extend(self.beyond.iter().flat_map(|b| b.worlds()));
         all
     }
@@ -72,14 +77,11 @@ pub fn bake(b: &Backdrop, cache: &ShotCache) -> Outside {
     let env = EnvMap::around(map, near, |x, y| if window[y * w + x] { 0.0 } else { 1.0 });
     let openings = portals.iter().filter_map(|s| Opening::onto(s, &env, b.center)).collect();
 
-    let items = b.scene.items.iter().filter(|i| !i.off_camera);
-    let world = World::new(
-        items.map(|i| Placed { no_shadow: i.no_shadow, ..Placed::new(i.shape.clone(), i.xf[0], i.xf[0]) }).collect(),
-    );
+    let matter = Matter::new(b.scene.items.iter().filter(|i| !i.off_camera), b.scene.time);
     Outside {
         env: Some(Arc::new(env)),
         sun: outside.sun,
-        scenery: Some(Arc::new(Scenery { openings, world, beyond: outside.scenery })),
+        scenery: Some(Arc::new(Scenery { openings, matter, beyond: outside.scenery })),
         ..Outside::default()
     }
 }

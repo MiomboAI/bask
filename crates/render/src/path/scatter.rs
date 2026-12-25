@@ -7,6 +7,7 @@ use super::{dim, work, Chain, Paths, Tracer, LANES, WAVE_DIMS};
 use crate::camera;
 use crate::frame::{Part, PARTS};
 use crate::lights::LightSample;
+use crate::matter::Sight;
 use crate::media::{self, offset};
 use em_base::hash::{combine, Rng};
 use em_base::sampler::Sampler8;
@@ -80,8 +81,7 @@ impl Tracer<'_> {
             let solid = q.get2(base + dim::CUT).0.lt(slot(Slot::Opacity));
             let gone = (active & !solid).bits();
             for l in (0..lanes.len()).filter(|l| gone >> l & 1 == 1) {
-                let i = idx[l] as usize;
-                p.o[i] = lane(l).pw + p.d[i] * offset(lane(l).pw);
+                p.pass_by(idx[l] as usize, lane(l));
                 next.push(idx[l]);
             }
             active = active & solid;
@@ -157,7 +157,7 @@ impl Tracer<'_> {
             for l in k.each(k.sub) {
                 let i = k.idx[l] as usize;
                 let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x51f1), 131 + k.wave));
-                let (out, steps) = media::walk(self.r, k.lane(l).item, p.s[i], pw[l], nn[l], color[l], k.m.sss_radius, &mut rng);
+                let (out, steps) = media::walk(&self.r.matter.world, k.lane(l).item, p.s[i], pw[l], nn[l], color[l], k.m.sss_radius, &mut rng);
                 p.work[i] += work::STEP * steps as f32;
                 if let Some(e) = out {
                     gain[l] = e.weight;
@@ -207,7 +207,7 @@ impl Tracer<'_> {
             let light = k.parts(p, l, fd[l], fg[l]);
             let o = pos[l] + nn[l] * offset(pos[l]).copysign(side[l]);
             let ray = Ray { o, d: s.d, tmin: 0.0, tmax: s.dist * 0.9999 };
-            self.shadows.push(ShadowRay { ray, s: p.s[i], path: k.idx[l], light, sun: s.sun });
+            self.shadows.push(ShadowRay { sight: Sight::new(ray, p.s[i]), path: k.idx[l], light, sun: s.sun });
         }
     }
 
@@ -253,6 +253,13 @@ impl Tracer<'_> {
             let bit = |m: Mx8| m.bits() >> l & 1 == 1;
             let ln = k.lane(l);
             let crossed = bit(s.crossed) && !bit(k.sub);
+            if crossed && k.m.thin && bit(s.mirror) {
+                // Straight through a pane, where shadow rays go too.
+                p.beta[i] = nb[l];
+                p.pass_by(i, ln);
+                next.push(k.idx[l]);
+                continue;
+            }
             // A bumped normal can send light through the real surface.
             if (wi[l].dot(nn[l]) < 0.0) != crossed {
                 continue;
@@ -260,8 +267,7 @@ impl Tracer<'_> {
             if crossed && !k.m.thin && k.m.drives(Slot::Clear) && !bit(s.diffuse) {
                 p.inside[i] = ln.far;
             }
-            p.o[i] = pos[l] + nn[l] * offset(pos[l]).copysign(if crossed { -1.0 } else { 1.0 });
-            p.d[i] = wi[l];
+            p.turn(i, pos[l] + nn[l] * offset(pos[l]).copysign(if crossed { -1.0 } else { 1.0 }), wi[l]);
             p.beta[i] = nb[l];
             p.pdf[i] = if bit(s.mirror) { -1.0 } else { pdf[l] };
             p.chain[i] = match (bit(pure), p.chain[i]) {

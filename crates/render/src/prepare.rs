@@ -5,13 +5,13 @@ use crate::caustics::Caustics;
 use crate::env::EnvMap;
 use crate::frame::{Frame, Settings};
 use crate::lights::Lights;
+use crate::matter::{Matter, Sight};
 use crate::scenery::{self, Scenery};
 use crate::sky::Dome;
 use crate::sunshine::Sunshine;
 use em_base::{Aabb, V3};
-use em_geo::{Hit, Placed, Ray, World};
-use em_scene::{Backdrop, Env, Material, Scene, Sky};
-use std::collections::HashMap;
+use em_field::Machine;
+use em_scene::{Backdrop, Env, Haze, Scene, Sky};
 use std::sync::Arc;
 
 /// Turns a noisy frame into clean radiance.
@@ -43,15 +43,13 @@ pub struct Outside {
 
 pub struct Prepared<'a> {
     pub scene: &'a Scene,
-    pub world: World,
+    pub matter: Matter,
     pub lights: Lights,
     /// The sky, when the scene stands under one.
     pub sky: Option<Arc<Dome>>,
-    pub materials: Vec<Arc<Material>>,
-    /// First entry of each item in `slots`, and how many it has.
-    item_slots: Vec<(u32, u32)>,
-    slots: Vec<u32>,
     pub bounds: Aabb,
+    /// All that is built, scenery too, where light comes in from outside.
+    room: Option<Aabb>,
     pub bokeh: Bokeh,
     scenery: Option<Arc<Scenery>>,
     pub caustics: Caustics,
@@ -59,60 +57,34 @@ pub struct Prepared<'a> {
 
 impl<'a> Prepared<'a> {
     pub fn new(scene: &'a Scene, cache: &mut ShotCache, set: &Settings) -> Prepared<'a> {
-        let world = World::new(
-            scene
-                .items
-                .iter()
-                .map(|i| Placed { no_shadow: i.no_shadow, ..Placed::new(i.shape.clone(), i.xf[0], i.xf[1]) })
-                .collect(),
-        );
+        let matter = Matter::new(scene.items.iter(), scene.time);
         let outside = cache.environment(&scene.env);
-        let mut materials = vec![];
-        let mut seen: HashMap<*const Material, u32> = HashMap::new();
-        let (mut item_slots, mut slots) = (vec![], vec![]);
-        for i in &scene.items {
-            item_slots.push((slots.len() as u32, i.materials.len() as u32));
-            for m in &i.materials {
-                slots.push(*seen.entry(Arc::as_ptr(m)).or_insert_with(|| {
-                    materials.push(m.clone());
-                    materials.len() as u32 - 1
-                }));
-            }
-        }
-        let bounds = world.bounds();
+        let bounds = matter.world.bounds();
         let around = outside.scenery.as_ref().map_or(vec![], |s| s.worlds());
-        let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, &world, &around));
+        let open = outside.sky.is_some() || outside.scenery.is_some();
+        let room = open.then(|| around.iter().fold(bounds, |b, w| b.union(&w.bounds())));
+        let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, &matter.world, &around));
         let lights = Lights::new(&scene.lights, &outside, sunshine);
         let Outside { sky, scenery, .. } = outside;
         let bokeh = Bokeh::new(scene);
         let caustics = Caustics::default();
-        let mut r = Prepared { scene, world, lights, sky, materials, item_slots, slots, bounds, bokeh, scenery, caustics };
+        let mut r = Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, caustics };
         r.caustics = Caustics::new(&r, set);
         r
     }
 
-    /// Does scenery that is only a picture hide the sun along `ray`?
-    pub fn sun_hidden(&self, ray: Ray) -> bool {
-        self.scenery.as_ref().is_some_and(|s| s.blocks(ray))
+    /// How far haze goes on along a ray that leaves the scene. Haze that is
+    /// the same at every height fills a room and ends with it.
+    pub fn haze_ahead(&self, h: &Haze, o: V3, d: V3) -> f32 {
+        let room = if h.half_height.is_finite() { None } else { self.room };
+        room.map_or(f32::INFINITY, |r| r.span(o, d).1.max(0.0)).min(self.lights.reach(o, d))
     }
 
-    /// Index into `materials` for a mesh slot of an item.
-    #[inline(always)]
-    pub fn material(&self, item: u32, slot: u8) -> u32 {
-        let (first, n) = self.item_slots[item as usize];
-        self.slots[(first + (slot as u32).min(n - 1)) as usize]
-    }
-
-    /// Index into `materials` where a ray has hit.
-    #[inline(always)]
-    pub fn material_at(&self, h: &Hit) -> u32 {
-        self.material(h.item, self.world.items[h.item as usize].shape.mesh.slot_of(h.tri as usize))
-    }
-
-    /// Material that fills an item, for nested clear bodies.
-    #[inline(always)]
-    pub fn body(&self, item: u32) -> &Material {
-        &self.materials[self.material(item, 0) as usize]
+    /// Dim lines of sight to the sun by scenery that is only a picture.
+    pub fn dim_sun(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
+        if let Some(s) = &self.scenery {
+            s.dim(machine, sights);
+        }
     }
 }
 
