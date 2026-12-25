@@ -79,7 +79,7 @@ impl Caustics {
             let px = view.pixel(whole.center());
             for (i, l) in lights.iter().enumerate() {
                 let lamps = aim::patches(l, whole.center(), WIDEST);
-                let windows: Vec<_> = lamps.iter().filter_map(|p| aim::Window::new(*p, &corners, r.bounds)).collect();
+                let windows: Vec<_> = lamps.iter().filter_map(|p| aim::Window::new(*p, &corners)).collect();
                 if windows.is_empty() || windows.len() < lamps.len() {
                     continue;
                 }

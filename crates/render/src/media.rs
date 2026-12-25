@@ -92,24 +92,20 @@ pub fn through_haze(h: &Haze, o: V3, d: V3, len: f32) -> V3 {
     (h.scatter + h.absorb).map(|e| (-e * depth).exp())
 }
 
-/// Transmittance of the haze over a segment and one scattering point in it.
-pub fn haze(h: &Haze, o: V3, d: V3, len: f32, u: f32) -> (V3, Option<Scatter>) {
+/// A point in the haze on a way of length `len`, one for every `u` in [0, 1).
+pub fn haze(h: &Haze, o: V3, d: V3, len: f32, u: f32) -> Scatter {
     let ext = h.scatter + h.absorb;
     // Sky rays: far enough that uniform haze saturates, near enough for f32.
     let len = len.min(4e6);
     let (depth, thins) = haze_along(h, o, d, len);
-    let trans = ext.map(|e| (-e * depth).exp());
     let e = ext.luma().max(1e-12);
     let total = 1.0 - (-e * depth).exp();
-    if total < 1e-6 {
-        return (trans, None);
-    }
     // Pick optical depth in proportion to what scatters, invert for distance.
     let target = -(1.0 - u * total).ln() / e;
     let t = crossed(thins, target / depth) * len;
     let att = ext.map(|x| (-(x - e) * target).exp());
     let weight = h.scatter * att * (total / e);
-    (trans, Some(Scatter { p: o + d * t, weight, g: h.g, within: None }))
+    Scatter { p: o + d * t, weight, g: h.g, within: None }
 }
 
 /// Safe distance to step off a surface at `p`.
@@ -147,8 +143,8 @@ mod tests {
     fn haze_scatters_what_it_removes() {
         let h = Haze { scatter: V3::splat(1e-3), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: 300.0 };
         let (o, d) = (v3(0.0, 100.0, 0.0), v3(0.8, 0.6, 0.0));
-        let (t, s) = haze(&h, o, d, 2000.0, 0.4);
-        assert!((s.unwrap().weight.x + t.x - 1.0).abs() < 1e-3);
+        let kept = through_haze(&h, o, d, 2000.0).x;
+        assert!((haze(&h, o, d, 2000.0, 0.4).weight.x + kept - 1.0).abs() < 1e-3);
     }
 
     #[test]
@@ -158,7 +154,7 @@ mod tests {
             // Light removed up to the point looked at, against what was asked for.
             let whole = 1.0 - through_haze(&h, o, d, 480.0).x;
             for u in [0.1, 0.5, 0.9] {
-                let p = haze(&h, o, d, 480.0, u).1.unwrap().p;
+                let p = haze(&h, o, d, 480.0, u).p;
                 let part = 1.0 - through_haze(&h, o, d, (p - o).len()).x;
                 assert!((part / whole - u).abs() < 0.01, "{u}: {}", part / whole);
             }

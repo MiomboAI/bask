@@ -45,7 +45,8 @@ asphalt`, any material) reaches to the horizon; landforms are treatments:
 `ground grass lake` has water ahead of the origin and its shore under it.
 `meadow` is grass with flowers, `forest` (or `forest birch|pine|fir`) a wood
 with ferns, bushes and what fell. By themselves: `tree birch|pine|fir|palm 12m`,
-`bush fern tuft litter`, `rock 30 mossy .5` (radius, cm) and `stones`; flowers
+`bush fern tuft litter`, `rock 30 mossy .5` (radius, cm) and `stones`;
+`cover 1600 dewdrop` under a `tuft h 18` for dew; flowers
 `daisy poppy tulip rose cornflower buttercup sunflower` in any colour, with a
 `head` to look at (`close on f.head`).
 `land EXPR(p) [material]` is the bare surface, with `eroded(p/40000)` for worn

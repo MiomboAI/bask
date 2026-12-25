@@ -85,9 +85,10 @@ impl Cast {
                 }
             }
         }
-        // Scenery around the scene has a say in how much sun comes in.
+        // Beams from the sun start at the body: from outside of a landscape a
+        // drop of water could not be aimed at.
         let mut ways: Vec<Sight> = beams.iter().filter_map(|b| self.window.to_sun(b)).collect();
-        r.dim_sun(&mut Machine::default(), &mut ways.iter_mut().collect::<Vec<_>>());
+        r.dim(&mut Machine::default(), &mut ways.iter_mut().collect::<Vec<_>>());
         beams.iter_mut().zip(&ways).for_each(|(b, way)| b.power = b.power * way.left);
         follow(r, beams.into_iter().filter(|b| b.power != V3::ZERO).map(|b| (b, b.power.luma())).collect(), self.item)
     }

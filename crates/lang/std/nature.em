@@ -67,6 +67,7 @@ mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slo
   lace = smooth(.55,.98,.6*ridge(g*.018+(0,t*.05,0),6)+.4*ridge(g*.07+(7,t*.08,3),4))
   white = smooth(1-uv.x,1.35-uv.x,lace)*smooth(0,.3,uv.x)
   color = mix(color,rgb(.50,.52,.53)*(.75+.35*fbm(g*.12,4)),white)
+  // Ripples too fine to be drawn blur what is mirrored; calm water has none.
   rough = mix((.65*slope)^.25,.9,white)
   ior = 1.333
 
@@ -148,6 +149,12 @@ mod basin wide=60000 deep=500
   shore = len(c)-wide*.5*(1+.5*fbm((p.x,0,p.z)*(2.2/wide),4)-.5*fbm((0,0,0),4))
   bank = max(-deep,shore*.07)
   displace = if(shore<0,bank,min(bank,60)+displace*smooth(0,6000,shore))
+  // Between water and turf lies what the waves have washed up.
+  g = (p.x,0,p.z)
+  beach = smooth(48,14,p.y+30*fbm(g*.012,4))
+  wet = smooth(10,3,p.y+4*fbm(g*.05,2))
+  color = mix(color,rgb(.21,.19,.16)*(.85+.6*fbm(g*.3,4)),beach)*(1-.55*wet)
+  rough = mix(rough,.3,.7*wet)
 
 // ---- Plants. One material colours all blades of a tuft: each carries a random
 // number in the whole part of uv.x, and uv.y runs from foot to tip.
@@ -158,8 +165,12 @@ mat blade color=rgb(.135,.200,.052) dry=.12
   old = smooth(1-dry-.05,1-dry+.05,who+.25*fbm(wp*.004,3))
   tone = 1+.5*(hash(floor(uv.x)*1.7+3)-.5)+.3*fbm(wp*.01,4)
   young = mix(color,rgb(.30,.36,.060),smooth(.2,1,uv.y)*.5+.25*fbm(wp*.006+5,3))
-  color = mix(young,rgb(.62,.47,.28),old)*tone
-  through = mix(.52,.35,old)
+  // Veins run from foot to tip on both sides of a rib.
+  veins = fbm((fract(uv.x)*11,uv.y*1.5,floor(uv.x)),2)
+  rib = smooth(.10,.03,abs(fract(uv.x)-.5))
+  color = mix(young,rgb(.62,.47,.28),old)*tone*(1+.45*veins+.3*rib)
+  through = mix(.52,.35,old)-.2*rib
+  bump = .004*veins
   rough = .42+.2*old
   spec = .4
   thin = 1
@@ -168,6 +179,10 @@ def tuft crowd=1 coarse=1 h=16 : blade
   s = if(coarse>1,3,5)
   blades 16 h width .52*crowd radius 4.2*crowd lean 13 curl 46 seg s seed 0..99999
   blades 6 h*.55 width .42*crowd radius 4.8*crowd lean 30 curl 80 seg s seed 0..99999
+
+// Water on leaves in the morning: many tiny drops, few large ones.
+def dewdrop r=.025+.11*pow(rnd(),2.5) kinds=6 : water
+  ball r seg 16
 
 // ---- Trees. `growth` marks bark with uv.x around and uv.y along the wood, cm;
 // leaves are marked like blades.
@@ -299,6 +314,7 @@ def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=of
   if lake
     land rolling*18*fbm((p.x,0,p.z)*.0011,4) basin level 25
     sea fetch .6 swell 0 breeze .7
+    sow stones every 17 sway 0 where 1.3-p.y/34+fbm((p.x,0,p.z)*.02)
   else if sand
     land rolling*18*fbm((p.x,0,p.z)*.0011,4) rippled
   else if snow
@@ -306,7 +322,10 @@ def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=of
   else
     land rolling*18*fbm((p.x,0,p.z)*.0011,4)
   if grass
-    sow tuft every 5.5
+    if lake
+      sow tuft every 5.5 where p.y/20-1.6+2*fbm((p.x,0,p.z)*.012,4)
+    else
+      sow tuft every 5.5
   else if leaves
     sow litter every 7 sway 0
   else if gravel+shingle

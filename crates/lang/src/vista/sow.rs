@@ -29,8 +29,8 @@ const BED: f32 = 64_000.0;
 /// Copies along the side of a bed at most.
 const WIDEST: usize = 32;
 /// Different copies, and different beds of them, per level of detail.
-const KINDS: u64 = 6;
-const BEDS: u64 = 4;
+const KINDS: usize = 6;
+const BEDS: usize = 4;
 /// Along the edges of patches beds down to an eighth as wide are used.
 const HALVINGS: usize = 4;
 /// Copies with more triangles than this come in fewer kinds.
@@ -39,7 +39,7 @@ const HEAVY: f32 = 20_000.0;
 const FINE: f32 = 0.8;
 /// Height in pixels below which one copy may stand for several.
 const SMALL: f32 = 26.0;
-const LEVELS: u32 = 8;
+const LEVELS: u32 = 12;
 
 /// A recorded `sow` statement.
 pub struct Sown {
@@ -80,9 +80,10 @@ struct Level {
     n: usize,
     beds: usize,
     cell: f32,
-    /// The different copies, and where they stand in `Crop::beds`. Beds
-    /// follow: first the largest, then those half as wide, and so on.
-    copies: Vec<Rc<Group>>,
+    /// How many different copies there are, and where they stand in
+    /// `Crop::beds`. Beds follow: first the largest, then those half as wide,
+    /// and so on.
+    kinds: usize,
     first: usize,
 }
 
@@ -105,16 +106,16 @@ impl Level {
 
     /// Where bed number `kind` stands in `Crop::beds` after `half` halvings.
     fn bed(&self, half: usize, kind: usize) -> usize {
-        self.first + self.copies.len() + half * BEDS as usize + kind
+        self.first + self.kinds + half * BEDS + kind
     }
 
-    /// All copies within a bed, as one shape.
-    fn plant(&self, seed: u64, half: usize, kind: usize, vary: f32, upright: bool) -> Group {
+    /// A bed full of `copies`, as one shape.
+    fn plant(&self, copies: &[Rc<Group>], seed: u64, half: usize, kind: usize, vary: f32, upright: bool) -> Group {
         let (key, n) = (hash::combine64(seed, self.bed(half, kind) as u64), self.n >> half);
         let mut g = Group::default();
         for i in 0..n * n {
             let (which, m) = within(key, i, n, self.gap, vary, upright);
-            let mut c = (*self.copies[which as usize % self.copies.len()]).clone();
+            let mut c = (*copies[which as usize % copies.len()]).clone();
             c.transform(&m);
             g.append(&c, i as u64);
         }
@@ -287,9 +288,7 @@ impl Builder<'_> {
         let mut levels: Vec<Level> = vec![];
         let mut kinds = 0;
         for l in 0..=top {
-            let n = if count > HEAVY { KINDS / 2 } else { KINDS };
-            let copies = (0..n).map(|k| self.plantlet(s, seed, (l as f32).exp2(), crowd(l), k)).collect::<Result<Vec<_>>>()?;
-            let tris = copies.iter().map(|c| fineness(c).1).sum::<f32>() / n as f32;
+            let tris = if l == 0 { count } else { fineness(&*self.plantlet(s, seed, (l as f32).exp2(), crowd(l), 0)?).1 };
             let gap = s.every * crowd(l);
             let most = power_below((BED / tris.max(1.0)).sqrt()).min(WIDEST);
             let cell = match levels.first() {
@@ -298,7 +297,8 @@ impl Builder<'_> {
                 None => gap * (power_below(from(1) / (5.0 * gap)) * 2).max(most) as f32,
             };
             let n = most.min((cell / gap + 0.5) as usize);
-            let lv = Level { gap, n, beds: (cell / (gap * n as f32) + 0.5) as usize, cell, copies, first: kinds };
+            let beds = (cell / (gap * n as f32) + 0.5) as usize;
+            let lv = Level { gap, n, beds, cell, kinds: if count > HEAVY { KINDS / 2 } else { KINDS }, first: kinds };
             kinds = lv.bed(lv.halvings(), 0);
             levels.push(lv);
         }
@@ -374,7 +374,7 @@ impl Builder<'_> {
                         let (y, a, b) = soil.lie(bx, bz, h);
                         let quarter = (dice.next() % 4) as f32 * std::f32::consts::FRAC_PI_2;
                         let tilt = Xf { x: v3(1.0, a, 0.0), y: V3::Y, z: v3(0.0, b, 1.0), o: v3(bx, y, bz) };
-                        let bed = lv.bed(half, (dice.next() % BEDS) as usize);
+                        let bed = lv.bed(half, dice.next() as usize % BEDS);
                         spots.push(Spot { bed, xf: tilt * Xf::rotate(V3::Y, quarter), id });
                     }
                     continue;
@@ -392,22 +392,21 @@ impl Builder<'_> {
                 let (y, a, b) = soil.lie(p.x, p.z, lv.gap * 0.5);
                 let (a, b) = if upright { (0.0, 0.0) } else { (a, b) };
                 let tilt = Xf { x: v3(1.0, a, 0.0), y: V3::Y, z: v3(0.0, b, 1.0), o: v3(p.x, y, p.z) };
-                let bed = lv.first + which as usize % lv.copies.len();
+                let bed = lv.first + which as usize % lv.kinds;
                 spots.push(Spot { bed, xf: tilt * Xf { o: V3::ZERO, ..m }, id });
             }
         }
         // Only what found a place is built.
-        let mut beds = vec![Rc::new(Group::default()); kinds];
         let mut wanted = vec![false; kinds];
         spots.iter().for_each(|s| wanted[s.bed] = true);
-        for lv in &levels {
-            for (k, c) in lv.copies.iter().enumerate().filter(|(k, _)| wanted[lv.first + k]) {
-                beds[lv.first + k] = c.clone();
+        let mut beds = vec![Rc::new(Group::default()); kinds];
+        for (l, lv) in (0..).zip(&levels) {
+            let mixed: Vec<_> = (0..lv.halvings()).flat_map(|h| (0..BEDS).map(move |k| (h, k))).filter(|&(h, k)| wanted[lv.bed(h, k)]).collect();
+            for k in (0..lv.kinds).filter(|k| wanted[lv.first + k] || !mixed.is_empty()) {
+                beds[lv.first + k] = self.plantlet(s, seed, (l as f32).exp2(), crowd(l), k as u64)?;
             }
-            for (half, k) in (0..lv.halvings()).flat_map(|h| (0..BEDS as usize).map(move |k| (h, k))) {
-                if wanted[lv.bed(half, k)] {
-                    beds[lv.bed(half, k)] = Rc::new(lv.plant(seed, half, k, s.vary, upright));
-                }
+            for (half, k) in mixed {
+                beds[lv.bed(half, k)] = Rc::new(lv.plant(&beds[lv.first..][..lv.kinds], seed, half, k, s.vary, upright));
             }
         }
         let sway = s.sway.unwrap_or(if upright { (100.0f32 / tall).powi(2) } else { 1.0 });

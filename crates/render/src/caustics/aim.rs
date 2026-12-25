@@ -4,8 +4,7 @@
 use super::beam::Beam;
 use crate::lights::beam as beam_gain;
 use crate::matter::Sight;
-use em_base::{Aabb, V3};
-use em_geo::Ray;
+use em_base::V3;
 use em_scene::{Light, LightShape};
 use std::f32::consts::PI;
 
@@ -103,14 +102,14 @@ pub struct Window {
     v: V3,
     lo: [f32; 2],
     pub size: [f32; 2],
-    /// How far back parallel light has to start to be outside the scene.
+    /// How far back parallel light has to start to be outside the body.
     back: f32,
 }
 
 impl Window {
     /// A window just large enough for a body with the given corner points.
     /// `None` when the lamp is inside or touches the body's bounds.
-    pub fn new(lamp: Lamp, corners: &[V3], scene: Aabb) -> Option<Window> {
+    pub fn new(lamp: Lamp, corners: &[V3]) -> Option<Window> {
         let mid = corners.iter().fold(V3::ZERO, |a, &c| a + c) / corners.len() as f32;
         let axis = match lamp {
             Lamp::Far { d, .. } => d,
@@ -133,15 +132,13 @@ impl Window {
                 (lo[k], hi[k]) = (lo[k].min(x), hi[k].max(x));
             }
         }
-        let back = (mid - scene.center()).len() + scene.size().len();
+        let back = corners.iter().map(|&c| (mid - c).dot(axis)).fold(0.0, f32::max) * 1.01 + 1e-3;
         Some(Window { lamp, mid, axis, u, v, lo, size: [hi[0] - lo[0], hi[1] - lo[1]], back })
     }
 
-    /// The way back from the window to the sun, if that is where `b`, just
-    /// started, comes from.
+    /// The way to the sun, if that is where `b`, just started, comes from.
     pub fn to_sun(&self, b: &Beam) -> Option<Sight> {
-        let ray = Ray { o: b.o + b.d * self.back, d: -b.d, tmin: 0.0, tmax: f32::INFINITY };
-        matches!(self.lamp, Lamp::Far { .. }).then(|| Sight::new(ray, b.s))
+        matches!(self.lamp, Lamp::Far { .. }).then(|| Sight::to_light(b.o, -b.d, f32::INFINITY, true, b.s, b.key))
     }
 
     /// The beam through a cell of the window: centre `(x, y)` and size as
@@ -186,7 +183,7 @@ const SPREAD: f32 = 0.55;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use em_base::v3;
+    use em_base::{v3, Aabb};
 
     /// Beams through all cells carry the light that falls on the window.
     #[test]
@@ -205,7 +202,7 @@ mod tests {
             let (mut sum, mut area) = (0.0, 0.0);
             let lamps = patches(&l, V3::ZERO, 0.1);
             for lamp in &lamps {
-                let w = Window::new(*lamp, &body, Aabb::new(V3::splat(-9.0), V3::splat(9.0))).unwrap();
+                let w = Window::new(*lamp, &body).unwrap();
                 area += w.size[0] * w.size[1] / lamps.len() as f32;
                 for k in 0..64 {
                     let b = w.beam((k % 8) as f32 / 8.0 + 0.0625, (k / 8) as f32 / 8.0 + 0.0625, 0.125, 0.125).unwrap();

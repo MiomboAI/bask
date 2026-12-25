@@ -318,6 +318,12 @@ impl Tracer<'_> {
         (blur + blur.inv() * s.width * self.soften).store_at(&mut p.blur, idx, on);
         let wide = s.diffuse.select(Fx8::splat(0.15), Fx8::splat(0.03));
         Fx8::load_at(&p.spread, idx).max(wide).store_at(&mut p.spread, idx, on & !s.mirror);
+        if (on & s.mirror).any() {
+            // Balls and drops show all around them within a few pixels.
+            let turn = f.foot * f.at.roundness().abs() / f.at.scale;
+            let bend = crossed.select((one - k.over.eta.recip()).abs(), Fx8::splat(2.0));
+            (Fx8::load_at(&p.fan, idx) + turn * bend).store_at(&mut p.fan, idx, on & s.mirror);
+        }
         let pure = k.bsdf.is_pure_mirror();
         for l in on.each() {
             let i = idx[l] as usize;

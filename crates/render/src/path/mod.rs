@@ -85,6 +85,9 @@ struct Paths {
     /// Radius of the ray footprint at `o` and its growth per cm.
     foot: Vec<f32>,
     spread: Vec<f32>,
+    /// By how much curved mirrors and lenses have opened the cone that a pixel
+    /// sees. Where they focus it is not known, so only the sky goes by it.
+    fan: Vec<f32>,
     /// GGX width by which the lobes of coming surfaces are widened.
     blur: Vec<f32>,
     /// Clear bodies the path is inside of.
@@ -129,6 +132,7 @@ impl Paths {
             found: vec![f32::INFINITY; n],
             foot: f(),
             spread: f(),
+            fan: f(),
             blur: f(),
             inside: vec![Inside::AIR; n],
             turns: vec![0; n],

@@ -58,7 +58,6 @@ pub struct Prepared<'a> {
     pub lights: Lights,
     /// The sky, when the scene stands under one.
     pub sky: Option<Arc<Dome>>,
-    pub bounds: Aabb,
     /// All that is built, scenery too, where light comes in from outside.
     room: Option<Aabb>,
     pub bokeh: Bokeh,
@@ -76,10 +75,9 @@ impl<'a> Prepared<'a> {
     pub fn new(scene: &'a Scene, cache: &mut ShotCache, set: &Settings) -> Prepared<'a> {
         let matter = Matter::new(scene.items.iter(), scene.time);
         let outside = cache.environment(&scene.env);
-        let bounds = matter.world.bounds();
         let around = outside.scenery.as_ref().map_or(vec![], |s| s.worlds());
         let open = outside.sky.is_some() || outside.scenery.is_some();
-        let room = open.then(|| around.iter().fold(bounds, |b, w| b.union(&w.bounds())));
+        let room = open.then(|| around.iter().fold(matter.world.bounds(), |b, w| b.union(&w.bounds())));
         let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, scene.camera.xf[0].o, &matter.world, &around));
         let paths = set.w * set.h * set.spp as usize;
         let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|(dir, _)| Shafts::new(dir, &scene.camera, &matter.world, paths, set.seed));
@@ -89,8 +87,7 @@ impl<'a> Prepared<'a> {
         let bokeh = Bokeh::new(scene);
         let clouds = Clouds::new(&scene.volumes, scene.time, &view, set);
         let (caustics, glow, spots, bounced) = (Caustics::default(), Glow::default(), Spots::default(), Bounced::default());
-        let mut r =
-            Prepared { scene, matter, lights, sky, bounds, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, shafts };
+        let mut r = Prepared { scene, matter, lights, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, shafts };
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
         r.spots = Spots::new(&r, &view, set);

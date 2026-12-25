@@ -55,13 +55,25 @@ impl Contact {
     /// Strongest curvature along the edges of the triangles, in 1/cm of object
     /// space: how fast the normal turns. Positive where the shape bulges.
     pub fn curvature(&self) -> Fx8 {
-        let along = |a: usize, b: usize| {
+        let stronger = |a: Fx8, b: Fx8| b.abs().gt(a.abs()).select(b, a);
+        let [a, b, c] = self.curvatures();
+        stronger(stronger(a, b), c)
+    }
+
+    /// Curvature in the direction in which there is least: that of a ball,
+    /// but none for a pipe.
+    pub fn roundness(&self) -> Fx8 {
+        let weaker = |a: Fx8, b: Fx8| b.abs().lt(a.abs()).select(b, a);
+        let [a, b, c] = self.curvatures();
+        weaker(weaker(a, b), c)
+    }
+
+    fn curvatures(&self) -> [Fx8; 3] {
+        [(0, 1), (1, 2), (2, 0)].map(|(a, b)| {
             let (a, b) = (&self.corners[a], &self.corners[b]);
             let e = b.p - a.p;
             (b.n - a.n).dot(e) / e.len2().max(Fx8::splat(1e-12))
-        };
-        let stronger = |a: Fx8, b: Fx8| b.abs().gt(a.abs()).select(b, a);
-        stronger(stronger(along(0, 1), along(1, 2)), along(2, 0))
+        })
     }
 
     /// Object-space gradient of a surface coordinate: 0 for u, 1 for v.
@@ -173,7 +185,7 @@ mod tests {
                 assert!((c.normal(c.no).lane(l) - c.n.lane(l)).len() < 1e-6 && (c.scale.lane(l) - 1.3).abs() < 1e-5);
                 // The swelling ball is flatter by the end.
                 let r = if h.item % 2 == 1 { 1.0 + 0.5 * s } else { 1.0 };
-                assert!((c.curvature().lane(l) * r - 1.0).abs() < 0.01);
+                assert!([c.curvature(), c.roundness()].iter().all(|k| (k.lane(l) * r - 1.0).abs() < 0.01));
             }
         }
     }

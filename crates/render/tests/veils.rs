@@ -71,3 +71,31 @@ fn the_camera_looks_through_what_is_hidden_however_much_there_is() {
     let same = floor(&[], 60, None) / floor(&[], 0, None);
     assert!((same - 1.0).abs() < 0.015, "{same} of the light behind sixty hidden sheets");
 }
+
+/// Thin haze between the lens and a black wall that throws no shadow, under an
+/// even sky. Nothing comes from below, where the haze never ends, and a little
+/// less than all from close to the horizon.
+#[test]
+fn haze_glows_under_the_sky_whichever_way_it_passes_light_on() {
+    let glow = |g: f32| {
+        let mut wall = shapes::plane(400.0, 400.0);
+        wall.transform(&Xf::rotate(V3::X, std::f32::consts::FRAC_PI_2));
+        wall.transform(&Xf::translate(v3(0.0, 0.0, -200.0)));
+        let level = Xf::look_at(V3::ZERO, v3(0.0, 0.0, -1.0), V3::Y);
+        let scene = Scene {
+            items: vec![Item { no_shadow: true, ..item(wall, material(&BLACK, |_| {}), 1) }],
+            env: Env::Uniform(V3::ONE),
+            camera: Camera { xf: [level; 2], focal: 500.0, focus: [200.0; 2], ..Camera::default() },
+            haze: Some(Haze { scatter: V3::splat(1e-5), absorb: V3::ZERO, g, base: 0.0, half_height: 50.0 }),
+            ..Scene::default()
+        };
+        let set = Settings { w: 32, h: 18, spp: 512, ..Settings::default() };
+        let light = render(&scene, &mut ShotCache::default(), &set).beauty();
+        light.iter().map(|p| p.x).sum::<f32>() / light.len() as f32
+    };
+    let all = 0.5 * 200.0 * 1e-5;
+    for g in [0.0, 0.5, 0.85] {
+        let share = glow(g) / all;
+        assert!((share - 1.0).abs() < 0.05, "{share} with {g}");
+    }
+}
