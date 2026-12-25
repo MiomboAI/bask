@@ -16,6 +16,7 @@ fn white() -> Surface {
     Surface {
         color: V3x8::one(),
         rough: k(0.5),
+        body_rough: k(0.5),
         haze: k(0.0),
         metal: k(0.0),
         rim: V3x8::one(),
@@ -69,7 +70,7 @@ fn white_surfaces_return_what_arrives() {
     for (name, eta, edit) in cases {
         for mu in VIEWS {
             for rough in [0.0, 0.2, 0.5, 0.8, 1.0] {
-                let mut s = Surface { rough: k(rough), ..white() };
+                let mut s = Surface { rough: k(rough), body_rough: k(rough), ..white() };
                 edit(&mut s);
                 let (a, _) = albedo(&s, mu, eta);
                 // Layers are matched for the way out only and stretched facets
@@ -92,8 +93,10 @@ fn any_mixture_conserves_energy_and_sampling_matches_evaluation() {
     for i in 0..160 {
         // Half of the settings at their ends, where layers interact most.
         let mut f = || if r.f() < 0.5 { r.f().round() } else { r.f() };
+        let rough = k(0.4 + 0.6 * f());
         let s = Surface {
-            rough: k(0.4 + 0.6 * f()),
+            rough,
+            body_rough: rough,
             haze: k(0.0),
             metal: k(f()),
             rim: V3x8::one() * (0.7 + 0.3 * f()),
@@ -131,7 +134,7 @@ fn smooth_glass_splits_by_fresnel() {
 fn rough_bodies_return_light_to_where_it_came_from() {
     let at = |rough: f32, wi: V3| {
         let wo = V3x8::splat(v3(0.8, 0.0, 0.6));
-        let s = Surface { rough: k(rough), spec: k(0.0), color: V3x8::gray(k(0.5)), ..white() };
+        let s = Surface { body_rough: k(rough), spec: k(0.0), color: V3x8::gray(k(0.5)), ..white() };
         let b = Bsdf::new(&s, V3x8::splat(V3::Z), V3x8::splat(V3::X), wo, k(1.5));
         b.eval(V3x8::splat(wi)).diffuse.x.lane(0)
     };

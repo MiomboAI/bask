@@ -1,8 +1,10 @@
 //! Choosing where on which light to look, and how likely that choice was.
 
 use crate::env::{EnvMap, SUN_ANGLE};
+use crate::openings::Opening;
 use crate::prepare::Outside;
 use crate::sky::Dome;
+use crate::sunshine::Sunshine;
 use em_base::V3;
 use em_scene::{Light, LightShape};
 use std::f32::consts::{PI, TAU};
@@ -13,10 +15,11 @@ pub struct Lights {
     env: Option<Arc<EnvMap>>,
     /// The sky in full detail, and how far the wind has carried its clouds.
     sky: Option<(Arc<Dome>, V3)>,
-    /// Rough illuminance from the environment outside of all portals.
+    /// Rough illuminance from the environment apart from `openings`.
     ambient: f32,
-    /// The list holds openings through which the environment shines.
-    portals: bool,
+    /// Where most of the light from outside comes in.
+    openings: Vec<Opening>,
+    sunshine: Option<Sunshine>,
 }
 
 pub struct LightSample {
@@ -39,41 +42,23 @@ fn beam(focus: f32, c: f32) -> f32 {
     }
 }
 
-/// Distance along `d` to the parallelogram and cosine to its normal, if
-/// crossed within it.
-pub(crate) fn cross_rect(p: V3, d: V3, c: V3, u: V3, v: V3) -> Option<(f32, f32)> {
-    let n = u.cross(v);
-    let den = d.dot(n);
-    if den.abs() < 1e-12 {
-        return None;
-    }
-    let t = (c - p).dot(n) / den;
-    let q = p + d * t - c;
-    let inside = q.dot(u).abs() <= u.len2() && q.dot(v).abs() <= v.len2();
-    (t > 0.0 && inside).then(|| (t, den / n.len()))
-}
-
 impl Lights {
-    pub fn new(lights: &[Light], outside: &Outside) -> Lights {
+    pub fn new(lights: &[Light], outside: &Outside, sunshine: Option<Sunshine>) -> Lights {
         let env = outside.env.clone();
         let mean = env.as_ref().map_or(0.0, |e| e.mean);
-        let mut list = lights.to_vec();
-        let portal = |l: &Light| matches!(l.shape, LightShape::Portal { .. });
         // An opening in the scene itself is the only way in for the light
         // outside; how bright it is from here is not known.
-        let shut = list.iter().any(portal);
-        list.iter_mut().filter(|l| portal(l)).for_each(|l| l.emit = V3::splat(mean));
+        let mut openings: Vec<Opening> = lights.iter().filter_map(|l| Opening::new(&l.shape, mean)).collect();
+        let ambient = if openings.is_empty() { mean * PI } else { 0.0 };
+        openings.extend(outside.scenery.iter().flat_map(|s| s.openings.iter().cloned()));
         // Index positions of scene lights must stay put; extras go last.
-        if let Some(s) = &outside.scenery {
-            list.extend(s.portals.iter().cloned());
-        }
+        let mut list = lights.to_vec();
         if let Some((dir, lux)) = outside.sun {
             let r = lux / (PI * SUN_ANGLE.sin().powi(2));
             list.push(Light { shape: LightShape::Sun { dir, angle: SUN_ANGLE }, emit: r, focus: 0.0 });
         }
-        let portals = list.iter().any(portal);
         let sky = outside.sky.clone().map(|s| (s, outside.drift));
-        Lights { list, env, sky, ambient: if shut { 0.0 } else { mean * PI }, portals }
+        Lights { list, env, sky, ambient, openings, sunshine }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -100,34 +85,29 @@ impl Lights {
             }
             LightShape::Disc { c, n, r } => area(c, n, PI * r * r, lum),
             LightShape::Sphere { c, r } => lum * PI * r * r / (p - c).len2().max(r * r),
-            LightShape::Sun { angle, .. } => lum * PI * angle * angle,
-            LightShape::Portal { c, u, v } => {
-                let n = u.cross(v);
-                let a = 4.0 * n.len();
-                let r2 = (p - c).len2().max(a * 0.1);
-                lum * a * (n.norm().dot(p - c).abs() / r2.sqrt()).max(0.05) / r2
+            LightShape::Sun { angle, .. } => {
+                let seen = self.sunshine.as_ref().is_none_or(|s| s.may_reach(p));
+                if seen { lum * PI * angle * angle } else { 0.0 }
             }
+            // Chosen among `openings`.
+            LightShape::Portal { .. } => 0.0,
         }
     }
 
     fn total(&self, p: V3) -> f32 {
-        self.list.iter().map(|l| self.weight(l, p)).sum::<f32>() + self.ambient
+        let lamps: f32 = self.list.iter().map(|l| self.weight(l, p)).sum();
+        lamps + self.ambient + self.openings.iter().map(|o| o.weight(p)).sum::<f32>()
     }
 
     /// Density with which `sample` looks along `d` for light from outside,
     /// whether through an opening or not.
     fn sky_pdf(&self, e: &EnvMap, p: V3, d: V3, total: f32) -> f32 {
-        let mut pdf = if self.ambient > 0.0 { e.pdf(d) * self.ambient } else { 0.0 };
-        if self.portals {
-            for l in &self.list {
-                if let LightShape::Portal { c, u, v } = l.shape {
-                    if let Some((t, cos)) = cross_rect(p, d, c, u, v) {
-                        pdf += t * t / (4.0 * u.cross(v).len() * cos.abs().max(1e-4)) * self.weight(l, p);
-                    }
-                }
-            }
-        }
-        pdf / total
+        let wide = if self.ambient > 0.0 { e.pdf(d) * self.ambient } else { 0.0 };
+        let through = |o: &Opening| {
+            let pdf = o.pdf(p, d);
+            if pdf > 0.0 { pdf * o.weight(p) } else { 0.0 }
+        };
+        (wide + self.openings.iter().map(through).sum::<f32>()) / total
     }
 
     /// Pick a light by `pick`, a point on it by `(u, v)`.
@@ -146,6 +126,13 @@ impl Lights {
             return Some(sky(e, e.sample(u, v).0));
         }
         x -= self.ambient;
+        for o in &self.openings {
+            let w = o.weight(p);
+            if x < w {
+                return Some(sky(self.env.as_ref()?, o.sample(p, (u, v))?.0)).filter(|s| s.pdf > 0.0);
+            }
+            x -= w;
+        }
         let mut chosen = None;
         for l in &self.list {
             let w = self.weight(l, p);
@@ -158,10 +145,6 @@ impl Lights {
             }
         }
         let (l, w) = chosen?;
-        if let LightShape::Portal { c, u: eu, v: ev } = l.shape {
-            let d = (c + eu * (2.0 * u - 1.0) + ev * (2.0 * v - 1.0) - p).norm();
-            return Some(sky(self.env.as_ref()?, d)).filter(|s| s.pdf > 0.0);
-        }
         let (d, dist, radiance, pdf) = self.sample_one(l, p, u, v)?;
         Some(LightSample { d, dist, radiance, pdf: pdf * w / total, sun: matches!(l.shape, LightShape::Sun { .. }) })
     }
@@ -204,7 +187,6 @@ impl Lights {
                 let cos_max = angle.cos();
                 Some((cone(dir, cos_max, u, v), f32::INFINITY, l.emit, 1.0 / cone_angle(cos_max)))
             }
-            // Only an opening: `sample` looks through it.
             LightShape::Portal { .. } => None,
         }
     }
@@ -283,7 +265,7 @@ mod tests {
         ];
         let list: Vec<Light> =
             shapes.into_iter().map(|shape| Light { shape, emit: V3::splat(1000.0), focus: 0.0 }).collect();
-        let l = Lights::new(&list, &Outside::default());
+        let l = Lights::new(&list, &Outside::default(), None);
         let p = v3(5.0, 0.0, -3.0);
         let mut r = Rng::new(1);
         for _ in 0..2000 {

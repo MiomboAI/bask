@@ -1,5 +1,6 @@
 //! Light from outside the scene and how it is sampled.
 
+use crate::table::Table;
 use em_base::{par, v3, Image, V3};
 use std::f32::consts::{PI, TAU};
 
@@ -9,9 +10,7 @@ pub const SUN_ANGLE: f32 = 0.004_65;
 /// Light from all around as a picture that can be looked up and sampled.
 pub struct EnvMap {
     pub map: Image<V3>,
-    /// Row and per-row column cumulative distributions, each ending at 1.
-    rows: Vec<f32>,
-    cols: Vec<f32>,
+    table: Table,
     /// Mean radiance luminance over the sphere, as far as it is sampled.
     pub mean: f32,
     /// Set when the picture shows things at a finite distance.
@@ -64,22 +63,9 @@ impl EnvMap {
     /// `share` scales how often a texel is sampled relative to its brightness.
     fn sampled(map: Image<V3>, share: impl Fn(usize, usize) -> f32) -> EnvMap {
         let (w, h) = (map.w, map.h);
-        let mut rows = vec![0.0; h + 1];
-        let mut cols = vec![0.0; (w + 1) * h];
-        let mut total = 0.0;
-        for y in 0..h {
-            let a = texel_angle(y, w, h);
-            let c = &mut cols[y * (w + 1)..][..w + 1];
-            for x in 0..w {
-                c[x + 1] = c[x] + (map.at(x, y).luma() * share(x, y)).max(1e-6) * a;
-            }
-            let sum = c[w];
-            c.iter_mut().for_each(|v| *v /= sum);
-            rows[y + 1] = rows[y] + sum;
-            total += sum;
-        }
-        rows.iter_mut().for_each(|v| *v /= total);
-        EnvMap { map, rows, cols, mean: total / (4.0 * PI), near: None }
+        let light = |x, y| (map.at(x, y).luma() * share(x, y)).max(1e-6) * texel_angle(y, w, h);
+        let table = Table::new(w, h, light);
+        EnvMap { mean: table.sum / (4.0 * PI), map, table, near: None }
     }
 
     /// Radiance arriving at `p` from direction `d`.
@@ -96,21 +82,14 @@ impl EnvMap {
 
     /// Direction chosen in proportion to brightness, and its solid-angle pdf.
     pub fn sample(&self, u: f32, v: f32) -> (V3, f32) {
-        let (y, fy) = invert(&self.rows, v);
-        let c = &self.cols[y * (self.map.w + 1)..][..self.map.w + 1];
-        let (x, fx) = invert(c, u);
-        let d = uv_to_dir((x as f32 + fx) / self.map.w as f32, (y as f32 + fy) / self.map.h as f32);
+        let (u, v) = self.table.sample(u, v);
+        let d = uv_to_dir(u, v);
         (d, self.pdf(d))
     }
 
     pub fn pdf(&self, d: V3) -> f32 {
         let (u, v) = dir_to_uv(d);
-        let (w, h) = (self.map.w, self.map.h);
-        let x = ((u * w as f32) as usize).min(w - 1);
-        let y = ((v * h as f32) as usize).min(h - 1);
-        let c = &self.cols[y * (w + 1)..];
-        let p = (c[x + 1] - c[x]) * (self.rows[y + 1] - self.rows[y]) * (w * h) as f32;
-        p / (2.0 * PI * PI * (v * PI).sin().max(1e-4))
+        self.table.density(u, v) / (2.0 * PI * PI * (v * PI).sin().max(1e-4))
     }
 }
 
@@ -133,12 +112,6 @@ impl Near {
         }
         q
     }
-}
-
-/// Bin and fractional position where a cumulative table reaches `u`.
-fn invert(cdf: &[f32], u: f32) -> (usize, f32) {
-    let i = cdf.partition_point(|&c| c <= u).clamp(1, cdf.len() - 1) - 1;
-    (i, ((u - cdf[i]) / (cdf[i + 1] - cdf[i]).max(1e-12)).clamp(0.0, 1.0))
 }
 
 #[cfg(test)]

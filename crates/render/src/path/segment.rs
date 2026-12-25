@@ -89,7 +89,7 @@ impl Tracer<'_> {
         }
         if hit.item == Hit::NONE {
             let [sky, mut sun] = self.r.lights.escape(o, d, 2.0 * p.spread[i]);
-            if sun.1 > 0.0 && self.r.sun_hidden(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }) {
+            if sun.0 != V3::ZERO && self.r.sun_hidden(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }) {
                 sun.0 = V3::ZERO;
             }
             for (light, pdf) in [sky, sun] {

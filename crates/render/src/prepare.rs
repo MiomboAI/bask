@@ -6,6 +6,7 @@ use crate::frame::Frame;
 use crate::lights::Lights;
 use crate::scenery::{self, Scenery};
 use crate::sky::Dome;
+use crate::sunshine::Sunshine;
 use em_base::{Aabb, V3};
 use em_geo::{Placed, Ray, World};
 use em_scene::{Backdrop, Env, Material, Scene, Sky};
@@ -77,7 +78,9 @@ impl<'a> Prepared<'a> {
             }
         }
         let bounds = world.bounds();
-        let lights = Lights::new(&scene.lights, &outside);
+        let around = outside.scenery.as_ref().map_or(vec![], |s| s.worlds());
+        let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, &world, &around));
+        let lights = Lights::new(&scene.lights, &outside, sunshine);
         let Outside { sky, scenery, .. } = outside;
         Prepared { scene, world, lights, sky, materials, item_slots, slots, bounds, bokeh: Bokeh::new(scene), scenery }
     }

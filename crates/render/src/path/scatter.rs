@@ -87,6 +87,7 @@ impl Tracer<'_> {
         let mut surf = Surface {
             color: vec3(Slot::ColorR),
             rough: slot(Slot::Rough),
+            body_rough: slot(Slot::Rough),
             haze: slot(Slot::Haze),
             metal: slot(Slot::Metal),
             rim: V3x8::splat(m.rim),

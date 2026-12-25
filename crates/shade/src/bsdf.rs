@@ -19,7 +19,11 @@ use std::f32::consts::FRAC_1_PI;
 #[derive(Copy, Clone, Debug)]
 pub struct Surface {
     pub color: V3x8,
+    /// Roughness of the interface, which shapes the highlight, and of the
+    /// matte body under it. They are the same thing in nature, but only the
+    /// highlight may be widened: a rougher body is a darker one from the side.
     pub rough: Fx8,
+    pub body_rough: Fx8,
     /// Share of the highlight that belongs to its wide skirt.
     pub haze: Fx8,
     pub metal: Fx8,
@@ -268,7 +272,7 @@ impl Bsdf {
         }
 
         let pass = (V3x8::one() - face) * ((s.metal.inv() - open) * under);
-        let matte = Matte::new(s.color, alpha, mu);
+        let matte = Matte::new(s.color, s.body_rough.saturate().sq(), mu);
 
         let see = clear.luma().max(face.luma());
         let w_coat = coat_albedo;

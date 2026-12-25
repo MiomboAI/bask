@@ -94,8 +94,10 @@ one stage at a time (trace, shade per material, sample lights, shadow rays),
 so every stage is 8-wide. Next-event estimation with multiple importance
 sampling. A `Backdrop` is path-traced once per shot into a panorama with the
 distance of every texel (`scenery`, `env`), so that it shifts with the viewer;
-its windows stay area lights and its geometry still blocks the sun. Clear
-bodies nest by `rank`. `Frame` carries the light in parts (`Air`, `Body`,
+its windows stay area lights, sampled by what is seen through them
+(`openings`), and its geometry still blocks the sun. `sunshine` is one look at
+the scene from the sun: where it surely cannot reach, no samples ask for it.
+Clear bodies nest by `rank`. `Frame` carries the light in parts (`Air`, `Body`,
 `Gloss`) that are smooth in different ways, each in two halves with its
 variance, and averaged guides (reflectances, normal, depth) of the first
 surface that shows itself through glass and mirrors, for `em-post`.
