@@ -6,7 +6,7 @@
 //! that never read the clock are evaluated once per shot.
 
 use crate::arrange::ARRANGE;
-use crate::sims::ACTS;
+use crate::sims::{Bakes, ACTS, HANG};
 use crate::args::{Got, Want};
 use crate::ast::*;
 use crate::cover;
@@ -19,7 +19,6 @@ pub use crate::names::{Named, Names};
 use crate::place::Place;
 use crate::prims::{self, Prim, D};
 use crate::shape::{self, MOST};
-use crate::sims::Bakes;
 use crate::sound::{silences, SOUND};
 use crate::value::Val;
 use crate::vista::{Crop, Swell, VISTA};
@@ -168,7 +167,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(crate) fn is_object(&self, w: &str) -> bool {
-        self.lib.defs.contains_key(w) || prims::find(w).is_some() || lamps::find(w).is_some() || ARRANGE.contains(&w) || ACTS.contains(&w) || VISTA.contains(&w)
+        self.lib.defs.contains_key(w) || prims::find(w).is_some() || lamps::find(w).is_some() || ARRANGE.contains(&w) || ACTS.contains(&w) || VISTA.contains(&w) || w == HANG
     }
 
     pub(crate) fn is_set(&self, w: &str) -> bool {
@@ -349,6 +348,8 @@ impl<'a> Builder<'a> {
             (group, place)
         } else if VISTA.contains(&c.head.as_str()) {
             self.vista(c, at, names)?
+        } else if c.head == HANG {
+            self.hung(c, at, names)?
         } else {
             let (g, p) = self.make(&c.head, &c.args, at, names)?;
             ((*g).clone(), p)
@@ -419,7 +420,7 @@ impl<'a> Builder<'a> {
         let fixture = || self.lib.fixtures.get(head).filter(|_| self.depth > 1);
         let Some(def) = self.lib.defs.get(head).or_else(fixture).cloned() else {
             let all = self.lib.defs.keys().map(|s| s.as_str()).chain(prims::all().map(|p| p.name));
-            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(ACTS).chain(VISTA).copied()).chain([GROUP]);
+            let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(ACTS).chain(VISTA).copied()).chain([GROUP, HANG]);
             return err(at, match nearest(head, all) {
                 _ if self.lib.fixtures.contains_key(head) => format!("{head} is set up by a light statement: light {head} left"),
                 Some(n) => format!("unknown object '{head}' (did you mean {n}?)"),

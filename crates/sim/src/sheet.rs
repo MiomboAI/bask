@@ -1,6 +1,7 @@
 //! A piece of cloth before anything happens to it: its fabric, its cut, the
 //! creases it brings along, and how it is held out.
 
+use crate::GRAVITY;
 use em_base::{v3, V3x8, V3};
 use em_field::noise;
 use std::f32::consts::TAU;
@@ -15,6 +16,13 @@ pub struct Fabric {
     pub stiff: f32,
 }
 
+impl Fabric {
+    /// The length in cm over which it bends under its own weight.
+    pub fn bends(&self) -> f32 {
+        (self.stiff / (self.weight * GRAVITY)).cbrt()
+    }
+}
+
 #[derive(Clone)]
 pub struct Sheet {
     pub fabric: Fabric,
@@ -22,27 +30,37 @@ pub struct Sheet {
     /// them when it lies flat.
     pub n: [usize; 2],
     pub h: f32,
-    /// Where they are, row by row, and which of them never move.
+    /// Where they are, row by row.
     pub start: Vec<V3>,
-    pub held: Vec<bool>,
+    /// How many times as heavy they are as the bare fabric; what is held
+    /// weighs infinitely much.
+    pub heavy: Vec<f32>,
     /// Creases: the relief in cm it would have without weight or strain.
     pub relief: Vec<f32>,
 }
 
-/// Points a sheet is made of, and how far apart they may be in cm.
-const POINTS: f32 = 24_000.0;
-const APART: [f32; 2] = [0.3, 1.2];
+/// How far apart its points may be in cm.
+const APART: [f32; 2] = [0.3, 1.6];
 /// Slope of a crease that was ironed in or slept on.
 const FOLDED: f32 = 0.35;
+/// Width of the folds a curtain is gathered in, in lengths it bends over, and
+/// how much one differs from the next.
+const FOLDS: f32 = 6.0;
+const UNEVEN: f32 = 0.9;
+/// A flag is sewn onto a band where it is held: so much heavier it is there,
+/// and that fades over so many threads. Its upper corner carries all of it
+/// when the wind drops, and a single thread could not.
+const BAND: (f32, f32) = (20.0, 5.0);
 /// Waves in a cloth that is held out, and the steepest of them.
 const WAVES: usize = 7;
 const STEEP: f32 = 0.25;
 
 impl Sheet {
-    /// Lying flat at y = 0, about `size` wide and deep around the origin.
-    pub fn cut(fabric: Fabric, size: [f32; 2]) -> Sheet {
+    /// Lying flat at y = 0, about `size` wide and deep around the origin and
+    /// made of about so many `points`.
+    pub fn cut(fabric: Fabric, size: [f32; 2], points: f32) -> Sheet {
         let eights = |cm: f32, h: f32| ((cm / h + 1.0) / 8.0).round().max(1.0) as usize * 8;
-        let h = (size[0] * size[1] / POINTS).sqrt().clamp(APART[0], APART[1]);
+        let h = (size[0] * size[1] / points).sqrt().clamp(APART[0], APART[1]);
         let down = eights(size[1], h);
         let h = size[1] / (down - 1) as f32;
         Sheet::flat(fabric, [eights(size[0], h), down], h)
@@ -53,7 +71,13 @@ impl Sheet {
         let count = n[0] * n[1];
         let half = v3((n[0] - 1) as f32, 0.0, (n[1] - 1) as f32) * 0.5;
         let start = (0..count).map(|k| (v3((k % n[0]) as f32, 0.0, (k / n[0]) as f32) - half) * h).collect();
-        Sheet { fabric, n, h, start, held: vec![false; count], relief: vec![0.0; count] }
+        Sheet { fabric, n, h, start, heavy: vec![1.0; count], relief: vec![0.0; count] }
+    }
+
+    /// All that decides what becomes of it.
+    pub fn numbers(&self) -> impl Iterator<Item = f32> + '_ {
+        let places = self.start.iter().flat_map(|p| [p.x, p.y, p.z]);
+        [self.fabric.weight, self.fabric.stiff, self.h].into_iter().chain(places).chain(self.relief.iter().copied())
     }
 
     /// Give a flat sheet its creases: sharp ones where it was folded to be
@@ -103,6 +127,54 @@ impl Sheet {
             *p = v3(p.x * x, up.sum(), p.z * z);
         }
     }
+
+    /// Hold a flat sheet upright by its first row, gathered to `width` in
+    /// folds, its lower edge at y = 0; `draw` gives numbers from 0 to 1.
+    pub fn gather(&mut self, width: f32, mut draw: impl FnMut() -> f32) {
+        let [across, down] = self.n;
+        let long = (across - 1) as f32 * self.h;
+        let full = (long / width).max(1.0);
+        // Along a line that swings to and fro like a river does, a fold takes
+        // up the cloth it is made of and nothing is stretched. How far it
+        // swings follows from the fullness.
+        let pitch = (FOLDS * self.fabric.bends()).max(10.0 * self.h / full).min(width / 2.5);
+        let folds = (width / pitch).round().max(1.0);
+        let covers = |swing: f32| (0..64).map(|k| (swing * (k as f32 / 64.0 * TAU).sin()).cos()).sum::<f32>() / 64.0;
+        let (mut lo, mut hi) = (0.0, 2.3);
+        for _ in 0..24 {
+            let mid = 0.5 * (lo + hi);
+            if covers(mid) > 1.0 / full { lo = mid } else { hi = mid }
+        }
+        // Folds wander from each other and back on their way down.
+        let drift: [[f32; 3]; 3] = std::array::from_fn(|k| [(k as f32 + 0.6 + 0.8 * draw()) * TAU, draw() * TAU, 5.0 * (draw() - 0.5)]);
+        let mut line = vec![V3::ZERO; across];
+        for (j, row) in self.start.chunks_mut(across).enumerate() {
+            let low = j as f32 / (down - 1) as f32;
+            for i in 1..across {
+                let u = (i as f32 - 0.5) / (across - 1) as f32;
+                let astray = drift.iter().map(|[f, phase, turns]| (f * u + phase + turns * low).sin()).sum::<f32>();
+                let way = lo * (1.0 + 0.12 * astray) * (folds * TAU * u + (0.5 + low) * UNEVEN * astray).sin();
+                line[i] = line[i - 1] + v3(way.cos(), 0.0, way.sin()) * self.h;
+            }
+            let end = line[across - 1];
+            for (i, (p, q)) in row.iter_mut().zip(&line).enumerate() {
+                let u = i as f32 / (across - 1) as f32;
+                *p = v3((q.x / end.x - 0.5) * width, (down - 1 - j) as f32 * self.h, q.z - end.z * u);
+            }
+        }
+        self.heavy[..across].fill(f32::INFINITY);
+    }
+
+    /// Hold a flat sheet upright by its left edge, where x = 0; its lower
+    /// edge is at y = 0.
+    pub fn hoist(&mut self) {
+        let [across, down] = self.n;
+        for (k, p) in self.start.iter_mut().enumerate() {
+            let (i, j) = (k % across, k / across);
+            *p = v3(i as f32, (down - 1 - j) as f32, 0.0) * self.h;
+            self.heavy[k] = if i == 0 { f32::INFINITY } else { 1.0 + BAND.0 * (-(i as f32) / BAND.1).exp() };
+        }
+    }
 }
 
 #[cfg(test)]
@@ -110,8 +182,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_gathered_curtain_has_the_asked_width_and_is_not_stretched() {
+        for full in [1.0, 1.4, 2.0, 2.6] {
+            let mut s = Sheet::cut(Fabric { weight: 0.019, stiff: 118.0 }, [100.0 * full, 60.0], 24e3);
+            let mut k = 0;
+            s.gather(100.0, || {
+                k += 1;
+                (k as f32 * 0.618).fract()
+            });
+            let top = &s.start[..s.n[0]];
+            let (a, b) = (top[0], top[s.n[0] - 1]);
+            assert!((b.x - a.x - 100.0).abs() < 0.1 && (b.z - a.z).abs() < 0.1, "{a:?} {b:?}");
+            let steps: Vec<f32> = top.windows(2).map(|w| (w[1] - w[0]).len() / s.h).collect();
+            let (least, most) = steps.iter().fold((9.0f32, 0.0f32), |(a, b), r| (a.min(*r), b.max(*r)));
+            assert!(least > 0.8 && most < 1.2, "{full}: {least} to {most}");
+            // Deep, but not so deep that folds run into each other.
+            let deep = top.iter().map(|p| p.z.abs()).fold(0.0, f32::max);
+            assert!(if full == 1.0 { deep < 1.0 } else { (1.5..15.0).contains(&deep) }, "{full}: {deep}");
+        }
+    }
+
+    #[test]
     fn a_sheet_in_waves_is_not_stretched() {
-        let mut s = Sheet::cut(Fabric { weight: 0.015, stiff: 50.0 }, [42.0, 60.0]);
+        let mut s = Sheet::cut(Fabric { weight: 0.015, stiff: 50.0 }, [42.0, 60.0], 24e3);
         assert!(s.n[0] % 8 == 0 && s.n[1] % 8 == 0);
         let mut k = 0;
         s.wave(1.0, || {

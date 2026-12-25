@@ -9,13 +9,13 @@ use crate::idiom;
 use crate::look::is_look;
 use crate::parse::parse;
 use crate::scenery::{self, Surroundings, Vantage};
-use crate::sims::Physics;
+use crate::sims::{Air, Physics};
 use crate::sound;
 use crate::stage::{Fit, Subject};
 use crate::survey::{self, Sight};
 use crate::title;
 use crate::view::{Rig, Site};
-use crate::vista::{Conditions, Viewpoint, Wish};
+use crate::vista::{Conditions, Viewpoint, Wind, Wish};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_scene::{Cue, Env, Look, Scene, Title};
 use std::collections::HashMap;
@@ -291,10 +291,7 @@ impl Film {
         let (mut b, mut m) = lay_out(self, shot, &mut cache, start);
         physics.perform(start, None, &mut m.all, &mut m.names);
         let mut things = m.things();
-        let place = m.place.take().or_else(|| {
-            let usual = scenery::usual(m.outdoors(), !m.lights.is_empty(), &things);
-            usual.map(|c| (c, Span::default()))
-        });
+        let place = m.setting();
         let mut set = None;
         if let Some((c, at)) = place {
             set = Some(b.raise(&c, at, &things).map_err(|e| vec![e])?);
@@ -364,6 +361,12 @@ impl Moment {
     /// Extent of everything that is not scenery.
     fn things(&self) -> Aabb {
         self.names.values().filter(|n| !n.solid.group.set).fold(Aabb::EMPTY, |a, n| a.union(&n.bounds()))
+    }
+
+    /// The place asked for, or the one that suits what there is.
+    fn setting(&self) -> Option<(Cmd, Span)> {
+        let usual = || scenery::usual(self.outdoors(), !self.lights.is_empty(), &self.things());
+        self.place.clone().or_else(|| usual().map(|c| (c, Span::default())))
     }
 
     fn outdoors(&self) -> bool {
@@ -488,13 +491,15 @@ fn checked(b: &mut Builder) -> Fallible<()> {
 fn rehearse(film: &Film, shot: usize, cache: &mut Cache) -> Fallible<Physics> {
     let Shot { start, dur, .. } = film.shots[shot];
     let mut bakes = std::mem::take(&mut cache.bakes);
-    let mut layout = |t: f32| -> Fallible<(Group, bool)> {
+    let mut layout = |t: f32| -> Fallible<(Moment, bool, Wind)> {
         let (mut b, m) = lay_out(film, shot, cache, t);
+        let wind = b.wind(&m.air).unwrap_or_default();
         checked(&mut b)?;
-        Ok((m.all, b.env.timed))
+        Ok((m, b.env.timed, wind))
     };
-    let (first, timed) = layout(start)?;
-    let physics = Physics::new(&first, timed, start + dur, &mut bakes, |t| Ok(layout(t)?.0));
+    let (first, timed, wind) = layout(start)?;
+    let air = Air { wind, indoors: first.setting().is_some() };
+    let physics = Physics::new(&first.all, timed, start + dur, air, &mut bakes, |t| Ok(layout(t)?.0.all));
     cache.bakes = bakes;
     physics
 }

@@ -10,6 +10,7 @@
 
 pub mod air;
 pub mod bake;
+pub mod breeze;
 pub mod bubbles;
 pub mod cloth;
 pub mod coil;

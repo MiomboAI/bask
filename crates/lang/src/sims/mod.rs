@@ -6,6 +6,7 @@ mod asked;
 mod bodies;
 mod cloth;
 mod fume;
+mod hang;
 mod heard;
 mod pool;
 mod pour;
@@ -17,6 +18,7 @@ use crate::group::{Group, Piece, Solid};
 use bodies::{Bodies, Cast};
 use cloth::Cloths;
 use fume::{Fume, Fumes, Rising};
+use hang::{Hanging, Hangings, Hung};
 use em_base::{hash, Aabb, Xf, V3};
 use em_scene::sound::{Cue, Stock};
 use em_sim::{Obstacle, RATE};
@@ -26,9 +28,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 pub use bodies::{Free, Loose};
+pub use hang::Air;
 
 /// Statements that set something going.
 pub const ACTS: &[&str] = &["drop", "pour", "steam", "smoke", "drape"];
+
+/// Cloth that moves: an object like any other, but for how it gets its shape.
+pub const HANG: &str = "hang";
 
 /// Something to be simulated, in the coordinates of the group it is part of.
 #[derive(Clone)]
@@ -47,6 +53,7 @@ pub enum Task {
     /// Liquid at rest in a vessel, unless something disturbs it.
     Still(Rc<Fill>),
     Fume(Rc<Fume>),
+    Hung(Rc<Hung>),
 }
 
 /// Finished simulations, by what went into them.
@@ -57,6 +64,7 @@ pub struct Bakes {
     pours: Pours,
     fumes: Fumes,
     cloths: Cloths,
+    hangings: Hangings,
 }
 
 impl Order {
@@ -65,6 +73,7 @@ impl Order {
         match &self.task {
             Task::Body(b) if !b.hidden => &b.pieces,
             Task::Still(f) => &f.body,
+            Task::Hung(h) => &h.body,
             _ => &[],
         }
     }
@@ -77,9 +86,14 @@ impl Order {
         }
     }
 
-    /// The same as something to look at, as long as it is at rest.
+    /// What it looks like as long as nothing moves it.
     fn still(&self) -> Option<Piece> {
-        self.fill().map(|(xf, f)| Piece { xf: xf * f.body[0].xf, id: self.id, ..f.body[0].clone() })
+        let body = match &self.task {
+            Task::Still(f) => &f.body[0],
+            Task::Hung(h) => &h.body[0],
+            _ => return None,
+        };
+        Some(Piece { xf: self.xf * body.xf, id: self.id, ..body.clone() })
     }
 }
 
@@ -91,6 +105,7 @@ pub struct Physics {
     pours: Vec<Poured>,
     basins: Vec<Basin>,
     fumes: Vec<Rising>,
+    hangings: Vec<Hanging>,
     /// What the pours sound like, in scene time.
     flows: Vec<Cue>,
 }
@@ -103,6 +118,7 @@ impl Physics {
         first: &Group,
         timed: bool,
         end: f32,
+        air: Air,
         bakes: &mut Bakes,
         mut layout: impl FnMut(f32) -> Result<Group, Vec<Error>>,
     ) -> Result<Physics, Vec<Error>> {
@@ -155,14 +171,16 @@ impl Physics {
             basins[k].add(o, j, path);
         }
         basins.iter_mut().for_each(|b| b.close(end, &mut bakes.pools));
-        let mut fumes = vec![];
+        let (mut fumes, mut hangings) = (vec![], vec![]);
+        let solids: Vec<_> = first.solids().map(|(p, xf)| (p.shape.clone(), xf)).collect();
         for o in &first.sims {
-            if let Task::Fume(f) = &o.task {
-                let solids: Vec<_> = first.solids().map(|(p, xf)| (p.shape.clone(), xf)).collect();
-                fumes.push(Rising::new(o, f, &solids, &mut bakes.fumes));
+            match &o.task {
+                Task::Fume(f) => fumes.push(Rising::new(o, f, &solids, &mut bakes.fumes)),
+                Task::Hung(h) => hangings.push(Hanging::new(o, h, &solids, air, &mut bakes.hangings)),
+                _ => {}
             }
         }
-        Ok(Physics { cast, pours, basins, fumes, flows })
+        Ok(Physics { cast, pours, basins, fumes, hangings, flows })
     }
 
     /// Replace the orders in `all` by what has become of them at scene time
@@ -174,12 +192,14 @@ impl Physics {
             return;
         }
         let orders = std::mem::take(&mut all.sims);
-        let taken = |o: &Order| exposure.is_some() && self.basins.iter().any(|b| b.over == Some(o.id));
+        let moves = |o: &Order| matches!(o.task, Task::Hung(_)) || self.basins.iter().any(|b| b.over == Some(o.id));
+        let taken = |o: &Order| exposure.is_some() && moves(o);
         all.pieces.extend(orders.iter().filter(|o| !taken(o)).filter_map(Order::still));
         let mut made: Vec<(u64, Piece)> = self.cast.as_ref().map_or(vec![], |c| c.at(t));
         if let Some(open) = exposure {
             made.extend(self.pours.iter().flat_map(|p| p.at(t, open).into_iter().map(|m| (p.tag, m))));
             made.extend(self.basins.iter().flat_map(|b| b.at(t, open)));
+            made.extend(self.hangings.iter().map(|h| (h.tag, h.at(t, open))));
             all.volumes.extend(self.fumes.iter().filter_map(|f| f.at(t, open)));
         }
         let played = |s: &Solid| {

@@ -63,6 +63,9 @@ on candle` rise in wisps: `thick 2`, `tall 30`, `draft 20,0,0` (cm/s), `after`,
 `drape linen on table` lays a cloth over it (`drape silk 60,40`: its size;
 `rumpled 2`; `rumpled 0` is ironed) that hangs, folds and carries what comes
 later; any material will do, `fabric 190,.12` is weight (g/m2) and stiffness.
+`curtain sheer 150 230` (`full 1.9`) stirs in the draught of a room, `flag silk
+90 60` flies in the wind, and `wind 1 back` moves both; `hang linen 120,220` is
+the cloth alone, held on top or, with `side`, on its left.
 **Materials** take settings (`oak color #a97 rough .3`, `glass tint #3a7`) and
 treatments (`steel worn dusty .4`, `stone wet`). `clean` removes the usual
 traces of use. Patterns are life size; `marble coarse 2` doubles any of them,

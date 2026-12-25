@@ -71,6 +71,20 @@ def casement w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
   glazing w=w h=h cols=cols rows=rows
   opening w,h at 0,0,-3
 
+// Held at the top by a rail; it moves with the air of the room.
+def curtain w=120 h=220 full=1.9 : linen
+  cloth = hang w,h full full
+  tube .9 -w*.5-7,h+1.2,0 w*.5+7,h+1.2,0 steel
+  ball 1.7 steel at -w*.5-8,h-.5,0
+  ball 1.7 steel at w*.5+8,h-.5,0
+
+// On its pole, and off with the wind.
+def flag w=90 h=60 pole=260 : cotton
+  cloth = hang w,h side at 1.3,pole-h-5,0
+  cyl 1.3 pole steel
+  ball 2.6 brass at 0,pole-1,0
+
+// From afar, cheap and still.
 def drapes w=50 h=190 fold=1 : sheer
   height w,h (sin(p.x*.62+sin(p.z*.02+2)*.8)*2.2+sin(p.x*1.31+1)*1.1)*fold res 1.6 tilt 90,0 at 0,h/2,0
 

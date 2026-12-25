@@ -18,6 +18,13 @@ pub struct Make {
     pub fine: f32,
 }
 
+impl Make {
+    /// The usual way to make up a sheet of a fabric so `thick`.
+    pub fn of(sheet: &Sheet, thick: f32) -> Make {
+        Make { thick, hem: (1.2f32).min(8.0 * sheet.h), fine: 0.55 * sheet.h }
+    }
+}
+
 /// Room left between a cloth and what it lies on, in steps of the net that
 /// this is known on: sharp corners stick out of it a little.
 const GAP: f32 = 0.15;

@@ -5,7 +5,7 @@ use em_base::{hash, v3, V3};
 use std::f32::consts::TAU;
 
 /// Wind near the ground.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Wind {
     /// Horizontal unit vector the air moves towards.
     pub dir: V3,
@@ -40,20 +40,25 @@ impl Wind {
         self.speed.unwrap_or(LIGHT)
     }
 
-    /// How far something soft at `p` leans at time `t`, as the tangent of the
-    /// angle in x and z.
-    pub fn lean(&self, p: V3, t: f32, id: u64) -> V3 {
+    /// How fast it blows at `p` at time `t`, in m/s.
+    pub fn gust(&self, p: V3, t: f32) -> f32 {
         let speed = self.over_land();
         if speed <= 0.0 {
-            return V3::ZERO;
+            return 0.0;
         }
         // Gusts outrun the mean wind; metres.
         let q = (p * 0.01) - self.dir * (speed * 1.4 * t);
         let side = v3(-self.dir.z, 0.0, self.dir.x);
         let (a, b) = (q.dot(self.dir), q.dot(side));
         let gust = 0.65 * swell(a / 4.5, b / 9.0, 1) + 0.35 * swell(a / 1.6 + 7.3, b / 2.7, 2);
-        let gust = (gust * 1.9 - 0.45).clamp(0.0, 1.4);
-        let force = speed * (0.35 + 0.95 * gust);
+        speed * (0.35 + 0.95 * (gust * 1.9 - 0.45).clamp(0.0, 1.4))
+    }
+
+    /// How far something soft at `p` leans at time `t`, as the tangent of the
+    /// angle in x and z.
+    pub fn lean(&self, p: V3, t: f32, id: u64) -> V3 {
+        let force = self.gust(p, t);
+        let side = v3(-self.dir.z, 0.0, self.dir.x);
         // Stems swing back and forth at their own pitch as well.
         let own = hash::unit(id as u32 ^ (id >> 32) as u32);
         let sway = 0.13 * (TAU * (1.1 + 0.7 * own) * t + TAU * 7.0 * own).sin();

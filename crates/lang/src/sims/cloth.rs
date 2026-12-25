@@ -8,10 +8,12 @@ use crate::group::{Group, Piece, Solid};
 use crate::material::Mat;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, Shape};
+use em_sim::breeze::Breeze;
 use em_sim::cloth::Cloth;
 use em_sim::sdf::distance;
 use em_sim::sheet::{Fabric, Sheet};
 use em_sim::weave::{cloth, Make};
+use em_sim::{Grid, Process};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -19,12 +21,14 @@ use std::sync::Arc;
 /// Cloths at rest, by what went into them.
 pub type Cloths = HashMap<u64, Arc<Shape>>;
 
+/// Points in the net of a cloth.
+const POINTS: f32 = 24e3;
 /// Seconds after which a cloth lies still at the latest.
 const RESTS: f32 = 4.0;
 
 /// The fabric a material stands for: weight per area and stiffness as textile
 /// labs give them, in g/m^2 and gf cm^2/cm. Thickness follows from the weight.
-fn fabric(m: &Mat) -> (Fabric, f32) {
+pub(super) fn fabric(m: &Mat) -> (Fabric, f32) {
     let [weight, stiff] = m.fabric;
     let fabric = Fabric { weight: weight * 1e-4, stiff: stiff * 981.0 };
     let thick = if m.mat.thin { 0.0 } else { (fabric.weight / m.stock.density).clamp(0.02, 0.4) };
@@ -58,7 +62,7 @@ impl Builder<'_> {
         };
         let rumpled = asked.num("rumpled")?.unwrap_or(0.4).max(0.0);
         let (fabric, thick) = fabric(&mat);
-        let mut sheet = Sheet::cut(fabric, size.map(|s| s.clamp(2.0, 2000.0)));
+        let mut sheet = Sheet::cut(fabric, size.map(|s| s.clamp(2.0, 2000.0)), POINTS);
         sheet.crease(rumpled, self.env.draw() * 100.0);
         // Nobody lays a cloth down quite square or quite smooth.
         let turn = asked.got.place.turn + 2.0 * (self.env.draw() - 0.5);
@@ -75,7 +79,7 @@ impl Builder<'_> {
         sheet.start.iter_mut().for_each(|p| p.y += up);
 
         let parts: Vec<(Arc<Shape>, Xf)> = solid.map_or(vec![], |s| s.group.solids().map(|(p, x)| (p.shape.clone(), x)).collect());
-        let numbers = [fabric.weight, fabric.stiff, thick, sheet.h].into_iter().chain(sheet.start.iter().flat_map(|p| [p.x, p.y, p.z])).chain(sheet.relief.iter().copied());
+        let numbers = sheet.numbers().chain([thick]);
         let key = numbers.fold(17, |k, v| hash::combine64(k, v.to_bits() as u64));
         let key = parts.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, Arc::as_ptr(s) as u64), x));
         let done = self.cache.bakes.cloths.get(&key).cloned();
@@ -92,15 +96,20 @@ impl Builder<'_> {
     }
 }
 
-/// What becomes of a sheet that is let go over `parts` standing on y = 0.
-fn rested(sheet: Sheet, thick: f32, parts: &[(Arc<Shape>, Xf)], region: Aabb) -> Mesh {
+/// How far it is to the nearest of `parts` or the floor at y = 0, as finely
+/// as a net of cloth with threads `h` apart needs to know.
+pub(super) fn ground(parts: &[(Arc<Shape>, Xf)], region: Aabb, h: f32) -> Arc<Grid> {
     let floor = shapes::plane(1e4, 1e4);
     let all: Vec<(&Mesh, Xf)> = parts.iter().map(|(s, x)| (&s.mesh, *x)).chain([(&floor, Xf::ID)]).collect();
-    let ground = Arc::new(distance(&all, region, (0.6 * sheet.h).max(0.2), 2.5 * sheet.h));
-    let make = Make { thick, hem: (1.2f32).min(8.0 * sheet.h), fine: 0.55 * sheet.h };
-    let mut c = Cloth::new(sheet, Some(ground.clone()), None);
+    Arc::new(distance(&all, region, (0.6 * h).max(0.2), 2.5 * h))
+}
+
+/// What becomes of a sheet that is let go over `parts`.
+fn rested(sheet: Sheet, thick: f32, parts: &[(Arc<Shape>, Xf)], region: Aabb) -> Mesh {
+    let (ground, make) = (ground(parts, region, sheet.h), Make::of(&sheet, thick));
+    let mut c = Cloth::new(sheet, Some(ground.clone()), Breeze::still());
     c.settle(RESTS);
-    let p = em_sim::Process::state(&c);
+    let p = c.state();
     cloth(&c.sheet, &p, &p, &make, Some(&ground))
 }
 
