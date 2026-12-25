@@ -34,7 +34,7 @@ em hear FILE [-o out.wav]          the soundtrack alone, and what is heard when
 em check FILE                      errors, layout and framing as text
 em light PLACE [-o around.png]     how much light a set gives, from where, and the view all around
 em words                           the whole vocabulary of the standard library
-em bench [--spp N] [--only A,B] [--alone] [--refs]   processor time and error on fixed scenes";
+em bench [--spp N] [--only A,B] [--zoom N] [--alone] [--refs]   processor time and error on fixed scenes";
 
 fn main() {
     let done = Args::parse(std::env::args().skip(1)).and_then(run);

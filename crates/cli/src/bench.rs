@@ -6,13 +6,23 @@
 //! measured as well as error. They are filtered together with the frames
 //! around them as in a film, or by themselves (`--alone`), which saves
 //! tracing the others.
+//!
+//! The pictures are small. Blur and detail are as many pixels wide as in a
+//! film with `--zoom 5`, which shows the middle of a picture five times as
+//! large, or `--zoom 5,-.6,.5`, which shows a place left of it and above.
+//! The first two errors are relative, on linear light, before and after the
+//! filter. `psnr` compares what is on the screen, `seen` what an eye makes of
+//! that; `flicker` and `stir` are the changes between the two frames, again on
+//! the screen and to the eye.
+//! `-o DIR` keeps what has been judged, the truth, and four times the
+//! difference.
 
 use crate::args::Args;
 use crate::clock::Clock;
 use crate::film::expose;
 use crate::source::list;
 use crate::window::Window;
-use em_base::{hash, v3, V3};
+use em_base::{hash, img, v3, Xf, V3};
 use em_lang::{Cache, Error, Film};
 use em_post::{denoise, develop, metric, still, to_bytes, Exposure, Plate};
 use em_render::sky::Dome;
@@ -46,8 +56,10 @@ pub fn bench(args: &Args) -> Result<(), String> {
         files.retain(|f| only.split(',').any(|o| f.file_stem().is_some_and(|s| s == o)));
     }
     let spp = args.num("spp").unwrap_or(16.0) as u32;
-    say!("{:<8} {:>9} {:>9} {:>9} {:>9} {:>7} {:>8}", "scene", "trace cpu", "post cpu", "raw err", "out err", "psnr", "flicker");
-    let mut sums = [0.0f32; 6];
+    let part = args.list("zoom").unwrap_or_default();
+    let heads = ["scene", "trace cpu", "post cpu", "raw err", "out err", "psnr", "seen", "flicker", "stir"];
+    say!("{:<8} {:>9} {:>9} {:>9} {:>9} {:>7} {:>7} {:>8} {:>7}", heads[0], heads[1], heads[2], heads[3], heads[4], heads[5], heads[6], heads[7], heads[8]);
+    let mut sums = [0.0f32; 8];
     for f in &files {
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
         let src = std::fs::read_to_string(f).map_err(|e| e.to_string())?;
@@ -63,7 +75,8 @@ pub fn bench(args: &Args) -> Result<(), String> {
             let around = window.around(n / 2 + k, |f| {
                 // The two frames that are judged have the seeds 1 and 2.
                 let seed = ((f + n - n / 2) % n) as u32 + 1;
-                let scene = stage.scene(f)?;
+                let mut scene = stage.scene(f)?;
+                go_near(&mut scene.camera, &part);
                 let set = Settings { w: W, h: H, spp, seed, ..Settings::default() };
                 let frame = clock.time("trace", || trace(&scene, &mut shot_cache, &set));
                 raw.insert(f, frame.beauty());
@@ -90,13 +103,19 @@ pub fn bench(args: &Args) -> Result<(), String> {
             });
         }
         let [a, b] = &judged[..] else { unreachable!() };
+        if let Some(dir) = args.get("o") {
+            keep(a, &Path::new(dir).join(format!("{name}.png"))).map_err(|e| format!("{dir}: {e}"))?;
+        }
+        let eye = |p: &[u8]| metric::by_eye(p, W);
         let row = [
             clock.cpu("trace") / raw.len() as f32,
             clock.cpu("prepare") / raw.len() as f32 + clock.cpu("denoise") / 2.0,
             (a.raw + b.raw) / 2.0,
             (a.out + b.out) / 2.0,
             metric::psnr(&b.picture, &b.truth),
+            metric::psnr(&eye(&b.picture), &eye(&b.truth)),
             metric::flicker([&a.picture, &b.picture], [&a.truth, &b.truth]),
+            metric::flicker([&eye(&a.picture), &eye(&b.picture)], [&eye(&a.truth), &eye(&b.truth)]),
         ];
         line(&name, &row);
         sums.iter_mut().zip(row).for_each(|(s, r)| *s += r / files.len() as f32);
@@ -114,16 +133,50 @@ struct Judged {
     truth: Vec<u8>,
 }
 
-/// Render a reference to a file.
+/// Fill the picture with a part of what the camera shows, `[times, x, y]`: how
+/// much larger, and how far to the right and above of the middle, in halves of
+/// the picture.
+fn go_near(cam: &mut Camera, part: &[f32]) {
+    let &[times, ref at @ ..] = part else { return };
+    let at = |k: usize| at.get(k).copied().unwrap_or(0.0) * cam.half_width();
+    let (x, y) = (at(0), at(1) * H as f32 / W as f32);
+    let longer = (1.0 + x * x + y * y).sqrt();
+    for m in &mut cam.xf {
+        let back = (m.z - m.x * x - m.y * y).norm();
+        let right = m.y.cross(back).norm();
+        *m = Xf { x: right, y: back.cross(right), z: back, o: m.o };
+    }
+    cam.focus = cam.focus.map(|f| f * longer);
+    cam.sensor /= times;
+}
+
+/// Write a picture, the truth, and how they differ.
+fn keep(j: &Judged, path: &Path) -> std::io::Result<()> {
+    let differ: Vec<u8> = j.picture.iter().zip(&j.truth).map(|(a, b)| (128 + (*a as i32 - *b as i32) * 4).clamp(0, 255) as u8).collect();
+    let page: Vec<u8> = [&j.picture, &j.truth, &differ].into_iter().flatten().copied().collect();
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    img::write_png(&mut std::fs::File::create(path)?, W, H * 3, &page)
+}
+
+/// Render a reference to a file. A pass that is `SPARK` times as bright
+/// somewhere as the others are on average has met with an accident there, and
+/// does not count.
 fn converge(scene: &Scene, cache: &mut ShotCache, passes: u32, path: &Path) -> std::io::Result<()> {
-    let mut sum = vec![V3::ZERO; W * H];
+    const SPARK: f32 = 8.0;
+    let (mut sum, mut most) = (vec![V3::ZERO; W * H], vec![V3::ZERO; W * H]);
     for p in 0..passes {
         let set = Settings { w: W, h: H, spp: 32, seed: 1000 + p, exact: true, ..Settings::default() };
-        let b = trace(scene, cache, &set).beauty();
-        sum.iter_mut().zip(b).for_each(|(s, b)| *s += b / passes as f32);
+        for ((s, m), b) in sum.iter_mut().zip(&mut most).zip(trace(scene, cache, &set).beauty()) {
+            *s += b;
+            *m = if b.luma() > m.luma() { b } else { *m };
+        }
     }
+    let truth = sum.iter().zip(&most).map(|(s, m)| {
+        let others = (*s - *m) / (passes.max(2) - 1) as f32;
+        if passes > 4 && m.luma() > others.luma() * SPARK { others } else { *s / passes as f32 }
+    });
     std::fs::create_dir_all(path.parent().unwrap())?;
-    let bytes: Vec<u8> = sum.iter().flat_map(|p| p.to_array()).flat_map(f32::to_le_bytes).collect();
+    let bytes: Vec<u8> = truth.flat_map(|p| p.to_array()).flat_map(f32::to_le_bytes).collect();
     std::fs::write(path, bytes)
 }
 
@@ -168,6 +221,6 @@ fn picture(px: &[V3], e: &Exposure, cam: &Camera, look: &Look) -> Vec<u8> {
     to_bytes(&develop(px, W, H, e, cam, look, 0), 0)
 }
 
-fn line(name: &str, r: &[f32; 6]) {
-    say!("{name:<8} {:>9.3} {:>9.3} {:>9.5} {:>9.5} {:>7.2} {:>8.3}", r[0], r[1], r[2], r[3], r[4], r[5]);
+fn line(name: &str, r: &[f32; 8]) {
+    say!("{name:<8} {:>9.3} {:>9.3} {:>9.5} {:>9.5} {:>7.2} {:>7.2} {:>8.3} {:>7.3}", r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
 }

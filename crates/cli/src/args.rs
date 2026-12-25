@@ -19,6 +19,7 @@ const OPTIONS: &[(&str, &str, fn(&str) -> bool)] = &[
     ("shot", "a number", |v| number(v).is_some()),
     ("spp", "a number", |v| number(v).is_some()),
     ("passes", "a number", |v| number(v).is_some()),
+    ("zoom", "how much larger, or that and a place, as 5,-.6,.5", |v| v.split(',').all(|v| number(v).is_some())),
     ("threads", "a number", |v| number(v).is_some()),
     ("at", "seconds, as 1.5,4", |v| v.split(',').all(|v| number(v).is_some())),
     ("frames", "a number, or two as 0..24", |v| range(v).is_some()),
