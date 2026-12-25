@@ -9,6 +9,8 @@ use crate::matter::Sight;
 use crate::media::offsets;
 use em_base::hash::combine;
 use em_base::{Fx8, Mx8, V3x8};
+use em_shade::Eval;
+use std::f32::consts::FRAC_1_PI;
 
 /// Points on lights that are compared for every shadow ray.
 const LOOKS: usize = 4;
@@ -66,6 +68,16 @@ impl Choice {
     }
 }
 
+impl Packet<'_> {
+    /// What the body sends on of a look, less what it would if it sent all light
+    /// on alike. Paths that settle know only how much light there is, not where
+    /// it comes from; but rough bodies send more of it back there.
+    #[inline(always)]
+    fn uneven(&self, found: &Looks, e: &Eval) -> V3x8 {
+        e.diffuse - self.bsdf.albedo().0 * (found.d.dot(self.bsdf.normal()).max(Fx8::zero()) * FRAC_1_PI)
+    }
+}
+
 impl Tracer<'_> {
     /// Each lane looks at a few points on lights and at a lit place, and asks
     /// for a shadow ray to one of them.
@@ -90,9 +102,8 @@ impl Tracer<'_> {
             let place = (u + (-right + (look & 1) as f32) * 0.5, v + (-up + (look >> 1) as f32) * 0.5);
             let turn = (-own + (LOOKS + look) as f32) * (1.0 / LOOKS as f32);
             let found = lit.sample((lamp + turn).fract(), place);
-            // `Glow` has asked for lamps already where light came from far, and
-            // only lamps are left to ask for by those who have settled.
-            let seen = lanes & found.pdf.gt(zero) & !(k.far & found.at_lamp()) & !(k.settled & !found.at_lamp());
+            // `Glow` has asked for lamps already where light came from far.
+            let seen = lanes & found.pdf.gt(zero) & !(k.far & found.at_lamp());
             if !seen.any() {
                 continue;
             }
@@ -101,12 +112,14 @@ impl Tracer<'_> {
                 e.glossy = V3x8::select(cone.lanes, cone.eval(found.d, found.dist), e.glossy);
                 e.pdf = cone.lanes.select(cone.density, e.pdf);
             }
-            let share = found.pdf * (WORTH * WORTH / LOOKS as f32) / ((found.pdf * WORTH).sq() + e.pdf.sq()).max(tiny);
-            let body = self.not_asked(k, &found, e.diffuse);
-            choice.offer(seen, found, k.beta * body * share, k.beta * e.glossy * share);
+            let share = |pdf: Fx8| found.pdf * (WORTH * WORTH / LOOKS as f32) / ((found.pdf * WORTH).sq() + pdf.sq()).max(tiny);
+            // From bodies that have settled no path goes on to look for light.
+            let on_body = share(k.settled.select(zero, e.pdf));
+            let body = V3x8::select(k.settled & !found.at_lamp(), k.uneven(&found, &e), self.not_asked(k, &found, e.diffuse));
+            choice.offer(seen, found, k.beta * body * on_body, k.beta * e.glossy * share(e.pdf));
         }
         if k.wave + 1 < self.set.bounces && !self.r.spots.is_empty() {
-            self.places(k, rough & !k.settled, &mut choice);
+            self.places(k, rough, &mut choice);
         }
         let (kept, body, gloss) = choice.pick(chance);
         let light = lit.exact(&kept);
@@ -127,8 +140,9 @@ impl Tracer<'_> {
         let seen = lanes & asked.looks.pdf.gt(Fx8::zero());
         if seen.any() {
             let e = k.bsdf.eval(asked.looks.d);
-            let share = asked.share(e.pdf);
-            choice.offer(seen, asked.looks, k.beta * e.diffuse * share, k.beta * e.glossy * share);
+            let on_body = asked.share(k.settled.select(Fx8::zero(), e.pdf));
+            let body = V3x8::select(k.settled, k.uneven(&asked.looks, &e), e.diffuse);
+            choice.offer(seen, asked.looks, k.beta * body * on_body, k.beta * e.glossy * asked.share(e.pdf));
         }
     }
 

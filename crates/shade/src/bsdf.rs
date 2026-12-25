@@ -21,7 +21,7 @@ pub struct Surface {
     pub color: V3x8,
     /// Roughness of the interface, which shapes the highlight, and of the
     /// matte body under it. They are the same thing in nature, but only the
-    /// highlight may be widened: a rougher body is a darker one from the side.
+    /// highlight has a skirt: a rougher body is a darker one from the side.
     pub rough: Fx8,
     pub body_rough: Fx8,
     /// Share of the highlight that belongs to its wide skirt.
@@ -33,6 +33,10 @@ pub struct Surface {
     pub aniso: Fx8,
     pub coat: Fx8,
     pub coat_rough: Fx8,
+    /// GGX width that every highlight has at least, unless it is a mirror. That
+    /// spreads the light but takes none away: a surface that rough would
+    /// reflect less of what comes in at a low angle.
+    pub blur: Fx8,
     pub sheen: Fx8,
     pub clear: Fx8,
     pub through: Fx8,
@@ -50,16 +54,6 @@ impl Surface {
     pub fn pick_lobe(&mut self, u: Fx8) {
         let wide = u.lt(self.haze);
         let spread = |r: Fx8| wide.select(r + r.inv() * 0.35, r);
-        (self.rough, self.coat_rough) = (spread(self.rough), spread(self.coat_rough));
-    }
-
-    /// Widen every lobe except mirrors by `blur`, a GGX width.
-    #[inline(always)]
-    pub fn widen(&mut self, blur: Fx8) {
-        let spread = |r: Fx8| {
-            let a = r.saturate().sq();
-            a.lt(Fx8::splat(MIRROR)).select(r, a.inv().mul_add(blur, a).sqrt())
-        };
         (self.rough, self.coat_rough) = (spread(self.rough), spread(self.coat_rough));
     }
 }
@@ -174,7 +168,8 @@ pub struct Bsdf {
     clear: V3x8,
     through: Fx8,
     thin: Mx8,
-    /// Covered share of the surface and normal reflectance of the coat.
+    /// Covered share of the surface, with the gain of the coat's lobe, and
+    /// normal reflectance of the coat.
     coat: Fx8,
     coat_f0: Fx8,
     fuzz: V3x8,
@@ -192,7 +187,7 @@ impl Bsdf {
     /// near index for light crossing the surface away from the viewer.
     pub fn new(s: &Surface, n: V3x8, t: V3x8, wo: V3x8, eta: Fx8) -> Bsdf {
         let tab = Tables::get();
-        let (zero, one) = (Fx8::zero(), Fx8::one());
+        let (zero, one, tiny) = (Fx8::zero(), Fx8::one(), Fx8::splat(1e-6));
         // Keep the viewer above the bumped surface.
         let c = n.dot(wo);
         let lift = (Fx8::splat(0.02) - c).max(zero);
@@ -213,16 +208,28 @@ impl Bsdf {
         let (ax, ay) = ((alpha * stretch).max(floor), (alpha / stretch).max(floor).min(one));
         // The tables know round facets: ask them for the mean width.
         let rough = rough.min((ax * ay).sqrt().sqrt());
+        // Blurred lobes are wider than the surface makes them and send back as
+        // much. So the tables are asked twice: for the true width, which tells
+        // how much that is, and for that of the lobe.
+        let spread = |a: Fx8| a.lt(Fx8::splat(MIRROR)).select(a, a.max(s.blur));
+        let (ax, ay, ac) = (spread(ax), spread(ay), spread(s.coat_rough.saturate().sq().max(floor)));
+        let blurred = s.blur.gt(zero).any();
+        let terms = |rough: Fx8, lobe: Fx8| {
+            let own = tab.interface(mu, rough);
+            (own, if blurred { tab.interface(mu, lobe) } else { own })
+        };
+        let lobe = if blurred { (ax * ay).sqrt().sqrt() } else { rough };
 
         // A coat of .5 is a film of water, 1 is glaze or varnish; thinner
         // ones cover only part of the surface.
         let coat = (s.coat * 2.0).saturate();
         let coat_f0 = s.coat.clamp(0.5, 1.0) * 0.04;
-        let coat_albedo = if coat.gt(zero).any() {
-            let (ca, cb) = tab.interface(mu, s.coat_rough);
-            coat * (ca * coat_f0 + cb)
+        let (coat_albedo, coat_gain) = if coat.gt(zero).any() {
+            let (own, wide) = terms(s.coat_rough, ac.sqrt());
+            let own = own.0 * coat_f0 + own.1;
+            (coat * own, own / (wide.0 * coat_f0 + wide.1).max(tiny))
         } else {
-            zero
+            (zero, one)
         };
         let (fuzz, fuzz_seen) = if s.sheen.gt(zero).any() {
             // Fibres show their colour more purely and lighter than the pile.
@@ -245,23 +252,21 @@ impl Bsdf {
             eta,
             sheet: s.thin & open.gt(zero),
         };
-        let (sa, sb) = tab.interface(mu, rough);
-        let boost = (sa + sb).max(Fx8::splat(1e-3)).recip();
+        let (own, wide) = terms(rough, lobe);
         let r0 = ((eta - 1.0) / (eta + 1.0)).sq() * spec;
         let f0 = V3x8::mix(V3x8::gray(r0), s.color, s.metal);
         // Dielectric grazing reflectance also scales with `spec`. What a film
         // reflects follows no simple curve, so it is looked up at this angle.
         let filmed = s.film.gt(zero);
-        let (f0, face) = if filmed.any() {
-            let r = interface.at(mu);
-            let bare = f0 * sa + V3x8::gray(sb * s.metal.max(spec));
-            (V3x8::select(filmed, r, f0), V3x8::select(filmed, r * (sa + sb), bare))
-        } else {
-            (f0, f0 * sa + V3x8::gray(sb * s.metal.max(spec)))
-        };
-        let mut gain = V3x8::one() + f0 * (boost - 1.0);
+        let f0 = if filmed.any() { V3x8::select(filmed, interface.at(mu), f0) } else { f0 };
+        let edge = filmed.select(zero, s.metal.max(spec));
+        let once = |(a, b): (Fx8, Fx8)| f0 * (a + filmed.select(b, zero)) + V3x8::gray(b * edge);
+        let boost = |(a, b): (Fx8, Fx8)| (a + b).max(Fx8::splat(1e-3)).recip();
+        let face = once(own) * (V3x8::one() + f0 * (boost(own) - 1.0));
+        // Without gloss it is one, for light that is trapped underneath.
+        let nil = V3x8::gray(tiny);
+        let mut gain = (face + nil) / (once(wide) + nil);
         let mut cross_gain = one;
-        let face = face * gain;
 
         // Solids are tinted by what fills them; a sheet carries its own tint.
         let tint = V3x8::select(s.thin, s.color, V3x8::one());
@@ -269,8 +274,8 @@ impl Bsdf {
         if open.gt(zero).any() {
             // Both lobes of a sheet mirror each other, so one factor fits
             // both; through a solid they share what is left of the light.
-            let solid = tab.clear(mu, rough, eta).recip();
-            let k = s.thin.select(boost, solid);
+            let solid = tab.clear(mu, lobe, eta).recip();
+            let k = s.thin.select(boost(wide), solid);
             gain = V3x8::mix(gain, V3x8::gray(k), open);
             cross_gain = k;
         }
@@ -294,7 +299,7 @@ impl Bsdf {
             wo,
             ax,
             ay,
-            ac: s.coat_rough.sq().max(floor),
+            ac,
             face: interface,
             gain,
             cross_gain,
@@ -304,7 +309,7 @@ impl Bsdf {
             clear,
             through: s.through,
             thin: s.thin,
-            coat,
+            coat: coat * coat_gain,
             coat_f0,
             fuzz,
             albedo,
@@ -401,7 +406,16 @@ impl Bsdf {
 
     /// Scale the diffuse body, keeping the lobe probabilities.
     pub fn dim_body(&mut self, k: Fx8) {
+        self.albedo.0 = self.albedo.0 - self.body() * k.inv();
         self.pass = self.pass * k;
+    }
+
+    /// Leave the body to others in the lanes `known`. It is evaluated as ever,
+    /// but directions are chosen for the sake of the interfaces alone.
+    pub fn skip_body(&mut self, known: Mx8) {
+        let rest = known.select((self.p_coat + self.p_face).max(Fx8::splat(1e-8)).recip(), Fx8::one());
+        (self.p_coat, self.p_face) = (self.p_coat * rest, self.p_face * rest);
+        self.p_body = known.select(Fx8::zero(), self.p_body);
     }
 
     /// The same surface with lobes at least `width` wide, except for mirrors.
@@ -534,7 +548,8 @@ impl Bsdf {
         out
     }
 
-    /// Choose a direction. `u` picks the lobe, `(v, w)` the direction.
+    /// Choose a direction. `u` picks the lobe, `(v, w)` the direction. A body
+    /// that is skipped has no part in the weight.
     pub fn sample(&self, u: Fx8, v: Fx8, w: Fx8) -> Sample {
         let zero = Fx8::zero();
         let wo = self.wo;
@@ -571,7 +586,7 @@ impl Bsdf {
 
         // Mirror lobes carry their own weight; everything else is evaluated.
         let e = self.eval(wi);
-        let f = e.diffuse + e.glossy;
+        let f = V3x8::select(self.p_body.gt(zero), e.diffuse, V3x8::zero()) + e.glossy;
         let weight = f / e.pdf.max(Fx8::splat(1e-12));
         let coat_w = V3x8::gray(self.coat_reflectance(c) / self.p_coat.max(Fx8::splat(1e-8)));
         let refl_w = r * (self.under / (self.p_face * pr).max(Fx8::splat(1e-8)));

@@ -24,6 +24,7 @@ fn white() -> Surface {
         aniso: k(0.0),
         coat: k(0.0),
         coat_rough: k(0.1),
+        blur: k(0.0),
         sheen: k(0.0),
         clear: k(0.0),
         through: k(0.0),
@@ -169,6 +170,33 @@ fn scratches_spread_light_across_themselves() {
     let from = |d: V3| b.eval(V3x8::splat(d.norm())).glossy.x.to_array()[0];
     let (along, across) = (from(v3(0.8, 0.0, 1.0)), from(v3(0.0, 0.8, 1.0)));
     assert!(across > 5.0 * along, "across {across} along {along}");
+}
+
+/// A blurred highlight sends back what a sharp one does, from low angles too,
+/// where a rougher surface would lose light.
+#[test]
+fn blurred_highlights_stay_as_bright() {
+    let black = Surface { color: V3x8::zero(), rough: k(0.3), ..white() };
+    let metal = Surface { metal: k(1.0), color: V3x8::gray(k(0.5)), ..black };
+    // The tables know Schlick's curve, which bodies without a coat and films
+    // do not quite follow.
+    let cases = [
+        ("gloss", 0.09, black),
+        ("varnish", 0.01, Surface { coat: k(1.0), coat_rough: k(0.2), rough: k(0.8), ..black }),
+        ("metal", 0.01, metal),
+        ("film", 0.09, Surface { film: k(300.0), ..metal }),
+        ("mirror", 0.01, Surface { rough: k(0.0), ..metal }),
+    ];
+    for (name, off, s) in cases {
+        for mu in VIEWS {
+            let (sharp, _) = albedo(&s, mu, 1.5);
+            let (sampled, evaluated) = albedo(&Surface { blur: k(0.25), ..s }, mu, 1.5);
+            assert!((sampled / sharp - 1.0).abs() < off, "{name} mu {mu}: {sharp} became {sampled}");
+            assert!(name == "mirror" || (evaluated / sharp - 1.0).abs() < off, "{name} mu {mu}: {sharp} became {evaluated}");
+        }
+    }
+    let rougher = Surface { rough: k(0.56), ..black };
+    assert!(albedo(&rougher, VIEWS[0], 1.5).0 < 0.8 * albedo(&black, VIEWS[0], 1.5).0);
 }
 
 /// Softened lobes send back as much light, less of it one way; mirrors are

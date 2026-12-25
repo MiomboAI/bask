@@ -127,10 +127,12 @@ Half of the samples go evenly to all pixels; `plan` spreads the rest by how
 much the first ones disagreed and how much work they were, so `Settings::spp`
 is an average. How many a shot gets is found by trial (`effort` in `em-cli`):
 two of its frames are taken twice at four paths per pixel, and what is not the
-same in both after the filter would crawl from frame to frame. Lobes that a path meets after a wide one are widened a little,
-less the more samples there are: lamps seen by way of glossy things are then
-found by asking them instead of by accident. `Settings::exact` leaves both
-out, for references.
+same in both after the filter would crawl from frame to frame. Narrow lobes
+that a path meets after a wide one are blurred a little, less the more samples
+there are, and at no loss of light: lamps seen by way of glossy things are then
+found by asking them instead of by accident. `Settings::exact` leaves both out,
+for references; `ShotCache::exact` does the same for the pictures of scenery
+behind them.
 
 Light through glass and liquid and off mirrors is followed from the lamps
 (`caustics`), because paths from the camera find it only by accident. A regular
@@ -149,9 +151,10 @@ keeps what comes out far from where it went in. `spots` are places that lamps
 light up, found by rays from the lamps; rough surfaces ask them like lamps,
 weighed against meeting them by chance. `bounced` is light that has been
 around: a few rays find out where scattered paths will end up, each of these
-places is lit once, and a path that meets one is done. `clouds` reads the
-density of smoke and steam from a net. None of them knows the seed, so what is
-left of their errors stands still instead of flickering.
+places is lit once, and a path that meets one knows what the body there gets.
+It goes on only for the gloss. `clouds` reads the density of smoke and steam
+from a net. None of them knows the seed, so what is left of their errors stands
+still instead of flickering.
 
 `Matter` is what rays meet: geometry with its materials, of the scene or of
 its scenery. `Matter::dim` answers shadow rays with a share of light: panes,

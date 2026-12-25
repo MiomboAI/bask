@@ -65,7 +65,8 @@ pub(super) struct Packet<'l> {
     pub far: Mx8,
     /// Lanes at the first surface of their path that shows itself.
     first: Mx8,
-    /// Lanes that know all light but what comes straight from lamps, and end.
+    /// Lanes that know all light their body receives but for what comes
+    /// straight from lamps.
     pub settled: Mx8,
 }
 
@@ -137,7 +138,7 @@ impl Tracer<'_> {
         if m.drives(Slot::Haze) {
             surf.pick_lobe(q.get2(base + dim::CUT).1);
         }
-        surf.widen(Fx8::load_at(&p.blur, &idx));
+        surf.blur = Fx8::load_at(&p.blur, &idx);
         let bsdf = Bsdf::new(&surf, f.n, f.at.t, -V3x8::load_at(&p.d, &idx), a.over.eta);
         let mirror = active & bsdf.is_pure_mirror() & Mx8::splat(!scout && self.set.caustics > 0.0);
         let cone = self.cone(p, &idx, f, &a.over, &bsdf, mirror, m.thin);
@@ -174,7 +175,7 @@ impl Tracer<'_> {
             (k.beta * gloss).store_at(&mut p.gloss, &idx, k.first);
             k.bsdf.normal().store_at(&mut p.normal, &idx, k.first);
         }
-        self.settle(p, &mut k, &surf);
+        self.settle(p, &mut k);
         if m.drives(Slot::Sss) {
             let share = slot(Slot::Sss).saturate();
             if !(lampless || scout) {
@@ -182,6 +183,7 @@ impl Tracer<'_> {
             }
             self.through_body(p, &mut k, &surf, share);
         }
+        k.bsdf.skip_body(k.settled);
 
         if !scout {
             self.direct(p, &k);
@@ -290,7 +292,7 @@ impl Tracer<'_> {
         let shown = (V3x8::load_at(&p.body, idx) + V3x8::load_at(&p.gloss, idx)).max_comp();
         let worth = beta.max_comp() / (shown * WORTHWHILE).max(Fx8::splat(1e-6));
         let keep = if k.wave == 0 { one } else { worth.clamp(0.0, 1.0) };
-        let alive = k.active & !k.settled & s.valid & rr.lt(keep) & beta.max_comp().gt(zero);
+        let alive = k.active & s.valid & rr.lt(keep) & beta.max_comp().gt(zero);
         beta = beta / keep.max(Fx8::splat(1e-6));
         beta.store_at(&mut p.beta, idx, alive);
 

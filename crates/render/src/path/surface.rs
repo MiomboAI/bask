@@ -164,6 +164,7 @@ pub(crate) fn surface(m: &Material, slots: &Slots, g: usize) -> Surface {
         aniso: slot(Slot::Aniso),
         coat: slot(Slot::Coat),
         coat_rough: slot(Slot::CoatRough),
+        blur: Fx8::zero(),
         sheen: slot(Slot::Sheen),
         clear: slot(Slot::Clear),
         through: slot(Slot::Through),

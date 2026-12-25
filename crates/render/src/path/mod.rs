@@ -92,7 +92,7 @@ struct Paths {
     /// By how much curved mirrors and lenses have opened the cone that a pixel
     /// sees. Where they focus it is not known, so only the sky goes by it.
     fan: Vec<f32>,
-    /// GGX width by which the lobes of coming surfaces are widened.
+    /// GGX width that the lobes of coming surfaces have at least.
     blur: Vec<f32>,
     /// Clear bodies the path is inside of.
     inside: Vec<Inside>,
@@ -258,7 +258,7 @@ struct Span {
 }
 
 /// Path space regularisation (Kaplanyan and Dachsbacher 2013): the share of a
-/// lobe's width that later lobes on the path are widened by. A lamp seen in a
+/// lobe's width that later lobes on the path have at least. A lamp seen in a
 /// glossy thing by a matte one is a rare bright accident; through a wider lobe
 /// it is found by asking the lamp. Shrinks with more samples, so the picture
 /// still converges to the exact one.

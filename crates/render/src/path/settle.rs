@@ -9,14 +9,11 @@ use crate::media::offset;
 use crate::prepare::Prepared;
 use em_base::sampler::evenly;
 use em_base::{Fx8, Mx8, V3x8, LANES, V3};
-use em_shade::Surface;
 use std::array::from_fn;
 use std::ops::Range;
 
-/// Gloss that sends on less than this share of the light, or that is wider, is
-/// taken for matte: a path that matte surfaces have scattered cannot tell.
-const FAINT: f32 = 0.12;
-const WIDE: f32 = 0.35;
+/// Bodies that send on less than this share of the light need not ask for it.
+const BLACK: f32 = 0.01;
 /// Stands for whatever item a path has met first, where nobody asks.
 const THERE: u32 = NOWHERE - 1;
 
@@ -67,23 +64,24 @@ pub(crate) fn received(r: &Prepared, set: &Settings, places: &[Vec<Start>]) -> V
         first = range.end;
         let sum = |v: &[V3]| v[range.clone()].iter().fold(V3::ZERO, |s, v| s + *v);
         let (light, albedo) = (sum(&p.light[Part::Body as usize]), sum(&p.body));
-        (albedo.luma() > 0.01 * a.len() as f32).then(|| light / albedo.max(V3::splat(1e-3 * a.len() as f32)))
+        (albedo.luma() > BLACK * a.len() as f32).then(|| light / albedo.max(V3::splat(1e-3 * a.len() as f32)))
     };
     places.iter().map(of).collect()
 }
 
 impl Tracer<'_> {
     /// Paths that have been scattered already read what is known of the light
-    /// around them. Those that find it need only ask the lamps.
-    pub(super) fn settle(&mut self, p: &mut Paths, k: &mut Packet, surf: &Surface) {
+    /// that bodies receive from all around. Those that find it ask the lamps,
+    /// and go on only for what the interface reflects: that comes from one
+    /// side, and may be much darker or brighter than the rest.
+    pub(super) fn settle(&mut self, p: &mut Paths, k: &mut Packet) {
         let scout = self.errand == Errand::Scout;
         if !k.is_opaque() || (self.r.bounced.is_empty() && !scout) {
             return;
         }
-        let (body, gloss) = k.bsdf.albedo();
-        let dull = gloss.luma().lt(Fx8::splat(FAINT)) | surf.rough.gt(Fx8::splat(WIDE));
+        let (body, _) = k.bsdf.albedo();
         let scattered = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.part[k.idx[l] as usize] != Part::Air) as u32) << l));
-        let ask = k.active & dull & scattered;
+        let ask = k.active & scattered & body.luma().gt(Fx8::splat(BLACK));
         if !ask.any() {
             return;
         }
@@ -96,7 +94,7 @@ impl Tracer<'_> {
         }
         let known: [Option<V3>; LANES] = from_fn(|l| if ask.has(l) { self.r.bounced.at(&asked(l)) } else { None });
         k.settled = Mx8::from_bits((0..LANES).fold(0, |m, l| m | (known[l].is_some() as u32) << l));
-        let light = k.beta * (body + gloss) * V3x8::from_lanes(|l| known[l].unwrap_or(V3::ZERO));
+        let light = k.beta * body * V3x8::from_lanes(|l| known[l].unwrap_or(V3::ZERO));
         for l in k.settled.each() {
             p.add(k.idx[l] as usize, light.lane(l));
         }

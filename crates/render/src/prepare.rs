@@ -30,6 +30,8 @@ pub type Filter = fn(&Frame) -> Vec<V3>;
 pub struct ShotCache {
     /// Applied to the pictures the renderer takes for its own use.
     pub filter: Option<Filter>,
+    /// Whether these pictures have to be exact, like a reference.
+    exact: bool,
     /// How many paths the whole shot takes, and so how much care the work
     /// done once for all of it deserves.
     pub paths: u64,
@@ -128,6 +130,17 @@ impl<'a> Prepared<'a> {
 impl ShotCache {
     pub fn new(filter: Option<Filter>, paths: u64) -> ShotCache {
         ShotCache { filter, paths, ..ShotCache::default() }
+    }
+
+    /// For references: spares no effort.
+    pub fn exact(filter: Option<Filter>) -> ShotCache {
+        ShotCache { exact: true, ..ShotCache::new(filter, u64::MAX) }
+    }
+
+    /// For a picture within a picture, and how to take it.
+    pub(crate) fn inner(&self, set: Settings) -> (ShotCache, Settings) {
+        let ShotCache { filter, exact, paths, .. } = *self;
+        (ShotCache { filter, exact, paths, ..ShotCache::default() }, Settings { exact, ..set })
     }
 
     pub(crate) fn environment(&mut self, env: &Env) -> Outside {

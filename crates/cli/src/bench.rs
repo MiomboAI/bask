@@ -28,10 +28,11 @@ const PASSES: u32 = 32;
 /// same scene. References are named after it and after the scene they show,
 /// so nothing is ever compared with a reference of something else.
 const LOOK: u32 = 4;
-/// The same for scenes only that have glass, liquid or metal in them, and for
-/// those with clouds.
+/// The same for scenes only that have glass, liquid or metal in them, for those
+/// with clouds, and for those in front of scenery.
 const BENT_LOOK: u64 = 3;
 const CLOUD_LOOK: u64 = 2;
+const BACKDROP_LOOK: u64 = 2;
 
 pub fn bench(args: &Args) -> Result<(), String> {
     let dir = PathBuf::from(if args.file.is_empty() { "bench" } else { &args.file });
@@ -53,7 +54,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
         let film = Film::compile(&src).map_err(|e| list(&name, &e))?;
         let mut stage = film.stage(0, Cache::default()).map_err(|e| list(&name, &e))?;
         let n = film.frames(0);
-        let mut shot_cache = ShotCache::new(Some(still), 0);
+        let (mut shot_cache, mut exact_cache) = (ShotCache::new(Some(still), 0), ShotCache::exact(Some(still)));
         let e = expose(&mut stage, n, W as f32 / H as f32, &mut shot_cache).map_err(|e| list(&name, &e))?;
         let clock = Clock::default();
         let mut window = if args.on("alone") { Window::alone(n) } else { Window::new(n) };
@@ -76,7 +77,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
             if args.on("refs") || !path.exists() {
                 eprintln!("{name}: new picture, rendering its reference (minutes)");
                 let passes = args.num("passes").unwrap_or(PASSES as f32) as u32;
-                converge(scene, &mut shot_cache, passes, &path).map_err(|e| e.to_string())?;
+                converge(scene, &mut exact_cache, passes, &path).map_err(|e| e.to_string())?;
             }
             let truth = read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let look = Look { grain: 0.0, ..scene.look.clone() };
@@ -140,6 +141,9 @@ fn fingerprint(s: &Scene) -> u64 {
     }
     if !s.volumes.is_empty() {
         h = hash::combine64(h, CLOUD_LOOK);
+    }
+    if let Env::Backdrop(_) = &s.env {
+        h = hash::combine64(h, BACKDROP_LOOK);
     }
     if let Env::Sky(sky) = &s.env {
         // The painter of the sky can change while the settings stay the same.

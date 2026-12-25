@@ -14,9 +14,14 @@ const BLOCK: usize = 16;
 
 /// A block between two corners.
 fn board(lo: V3, hi: V3, rgb: V3, id: u64) -> Item {
+    glossy(lo, hi, rgb, 0.0, id)
+}
+
+/// One with a sheen as of waxed wood where `spec` is 1.
+fn glossy(lo: V3, hi: V3, rgb: V3, spec: f32, id: u64) -> Item {
     let mut mesh = shapes::rounded_box(hi - lo, 0.0, 0);
     mesh.transform(&Xf::translate(v3((lo.x + hi.x) * 0.5, lo.y, (lo.z + hi.z) * 0.5)));
-    let set = [(Slot::ColorR, rgb.x), (Slot::ColorG, rgb.y), (Slot::ColorB, rgb.z), (Slot::Spec, 0.0), (Slot::Rough, 0.2)];
+    let set = [(Slot::ColorR, rgb.x), (Slot::ColorG, rgb.y), (Slot::ColorB, rgb.z), (Slot::Spec, spec), (Slot::Rough, 0.4)];
     item(mesh, material(&set, |_| {}), id)
 }
 
@@ -40,11 +45,12 @@ fn blocks(px: &[V3]) -> Vec<V3> {
 }
 
 /// A room 4 m wide with a window on the left, where the sun comes in, and a
-/// chest near the far corner.
-fn room(exact: bool, spp: u32) -> Vec<V3> {
+/// chest near the far corner. From low angles the dark floor mirrors more
+/// light than it scatters.
+fn room(eye: V3, at: V3, exact: bool, spp: u32) -> Vec<V3> {
     let (white, red, wood) = (v3(0.8, 0.78, 0.72), v3(0.7, 0.3, 0.2), v3(0.5, 0.33, 0.2));
     let items = vec![
-        board(v3(-210.0, -10.0, -210.0), v3(210.0, 0.0, 210.0), wood, 1),
+        glossy(v3(-210.0, -10.0, -210.0), v3(210.0, 0.0, 210.0), wood * 0.3, 1.0, 1),
         board(v3(-210.0, 260.0, -210.0), v3(210.0, 270.0, 210.0), white, 2),
         board(v3(-210.0, 0.0, -210.0), v3(210.0, 260.0, -200.0), white, 3),
         board(v3(-210.0, 0.0, 200.0), v3(210.0, 260.0, 210.0), white, 4),
@@ -58,16 +64,33 @@ fn room(exact: bool, spp: u32) -> Vec<V3> {
     let window = LightShape::Portal { c: v3(-205.0, 150.0, 0.0), u: v3(0.0, 0.0, -60.0), v: v3(0.0, 60.0, 0.0) };
     let sun = LightShape::Sun { dir: v3(-0.75, 0.6, 0.25).norm(), angle: 0.01 };
     let lights = vec![Light::new(window, V3::ONE), Light::new(sun, V3::splat(5e4))];
-    shoot(items, lights, 3e3, v3(100.0, 140.0, 190.0), v3(20.0, 90.0, -100.0), exact, spp)
+    shoot(items, lights, 3e3, eye, at, exact, spp)
+}
+
+fn corner(exact: bool, spp: u32) -> Vec<V3> {
+    room(v3(100.0, 140.0, 190.0), v3(20.0, 90.0, -100.0), exact, spp)
 }
 
 #[test]
 fn known_light_agrees_with_followed_light() {
-    let (known, followed) = (blocks(&room(false, 128)), blocks(&room(true, 1024)));
+    let (known, followed) = (blocks(&corner(false, 128)), blocks(&corner(true, 1024)));
     let mean = followed.iter().map(|c| c.luma()).sum::<f32>() / followed.len() as f32;
     for (i, (k, f)) in known.iter().zip(&followed).enumerate() {
         assert!((*k - *f).map(f32::abs).max_comp() < 0.04 * (f.luma() + 0.1 * mean), "block {i}: {k:?} known, {f:?} followed");
     }
+}
+
+/// The wall under the window looks at a brown floor. That mirrors the white
+/// window, but not back to where the light came from; and it is rough, which
+/// sends more than its share back there.
+#[test]
+fn places_remember_neither_gloss_nor_grain_and_paths_make_up_for_it() {
+    let below = |exact: bool, spp: u32| {
+        let px = room(v3(-120.0, 40.0, 0.0), v3(-200.0, 40.0, 0.0), exact, spp);
+        px.iter().fold(V3::ZERO, |s, p| s + *p) / px.len() as f32
+    };
+    let (known, followed) = (below(false, 128), below(true, 1024));
+    assert!((known / followed - V3::ONE).map(f32::abs).max_comp() < 0.03, "{known:?} known, {followed:?} followed");
 }
 
 #[test]
@@ -95,7 +118,7 @@ fn walls_keep_light_in() {
 fn many_threads_paint_what_one_does() {
     let paint = |threads: usize| {
         par::set_threads(threads);
-        let px = room(false, 8);
+        let px = corner(false, 8);
         par::set_threads(0);
         px
     };

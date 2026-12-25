@@ -70,9 +70,8 @@ pub fn bake(b: &Backdrop, cache: &ShotCache) -> Outside {
     let (w, spp) = effort(b.width, cache.paths);
     let h = w / 2;
     let camera = Camera { xf: [Xf::translate(b.center); 2], panorama: true, ..Camera::default() };
-    let mut inner = ShotCache::new(cache.filter, cache.paths);
+    let (mut inner, set) = cache.inner(Settings { w, h, spp, seed: 0x5e7, ..Settings::default() });
     let outside = inner.environment(&b.scene.env);
-    let set = Settings { w, h, spp, seed: 0x5e7, ..Settings::default() };
     let f = render(&Scene { camera, ..b.scene.clone() }, &mut inner, &set);
     let map = Image { w, h, px: cache.filter.map_or_else(|| f.beauty(), |filter| regain(&f, filter(&f))) };
 
