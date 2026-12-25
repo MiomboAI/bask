@@ -70,3 +70,7 @@ Properties: `color rough metal spec aniso coat coatrough sheen clear through
 sss opacity glow bump displace ior thin tint depth radius rank`. Functions:
 `noise fbm ridge cells crack cellid smooth step mix clamp min max smin abs sin
 cos len dot norm fract floor pow if`.
+
+**Checking** `em check film.em` tells in words what each shot shows (place,
+height in the frame, blur, what hides or cuts through what) in a fraction of a
+second; `em look film.em` makes a picture of every shot.

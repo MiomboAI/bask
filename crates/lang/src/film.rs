@@ -7,6 +7,7 @@ use crate::eval::Clock;
 use crate::group::Group;
 use crate::look::is_look;
 use crate::parse::parse;
+use crate::survey::{self, Sight};
 use crate::view::Rig;
 use em_base::{hash, Aabb, Xf};
 use em_scene::{Cue, Item, Look, Scene};
@@ -141,6 +142,16 @@ impl Film {
     }
 }
 
+/// A shot described rather than rendered.
+pub struct Survey {
+    pub sights: Vec<Sight>,
+    /// The same at the end of the shot.
+    pub later: Vec<Sight>,
+    /// Objects that cut through each other.
+    pub collisions: Vec<(String, String)>,
+    pub scene: Scene,
+}
+
 /// One shot, ready to produce scenes.
 pub struct Stage<'a> {
     film: &'a Film,
@@ -218,6 +229,21 @@ impl Stage<'_> {
         }
         flatten(all, &mut scene);
         Ok((scene, names, look))
+    }
+
+    /// What the camera sees at the start and at the end of the shot.
+    pub fn survey(&mut self) -> Fallible<Survey> {
+        let aspect = self.film.w as f32 / self.film.h as f32;
+        let dur = self.film.shots[self.shot].dur;
+        let mut at = |t: f32| -> Fallible<_> {
+            let (mut scene, names, _) = self.instant(t)?;
+            let rig = self.rig.as_ref().expect("staged");
+            scene.camera = rig.camera(t, t, [rig.drift(&names, &self.first); 2]);
+            Ok((survey::sights(&scene, &names, aspect), survey::collisions(&names), scene))
+        };
+        let (sights, collisions, scene) = at(0.0)?;
+        let (later, ..) = at(dur)?;
+        Ok(Survey { sights, later, collisions, scene })
     }
 
     /// The scene during the exposure of `frame`.

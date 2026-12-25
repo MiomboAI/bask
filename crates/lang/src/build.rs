@@ -58,6 +58,8 @@ impl Cache {
 /// A placed object that later statements can refer to.
 #[derive(Clone)]
 pub struct Named {
+    /// What the author calls it: its given name, else its kind.
+    pub name: Rc<str>,
     /// Its own body, without what stands on it.
     pub solid: Rc<Solid>,
     /// Extent including what stands on it.
@@ -206,7 +208,8 @@ impl<'a> Builder<'a> {
         self.env.timed |= timed;
         self.depth -= 1;
         let made = made?;
-        let named = Named { bounds: made.all.bounds(), solid: made.own, timed };
+        let name = c.bind.as_ref().unwrap_or(&c.head).as_str().into();
+        let named = Named { name, bounds: made.all.bounds(), solid: made.own, timed };
         let mut added: Vec<(String, Named)> = made.inner.into_iter().filter(|(n, _)| n != LAST).collect();
         added.push((c.head.clone(), named.clone()));
         if let Some(b) = &c.bind {
@@ -265,7 +268,7 @@ impl<'a> Builder<'a> {
         for n in inner.values_mut() {
             let mut g = n.solid.group.clone();
             g.transform(&all_xf);
-            *n = Named { bounds: n.bounds.transformed(&all_xf), solid: Solid::new(g), timed: n.timed };
+            *n = Named { name: n.name.clone(), bounds: n.bounds.transformed(&all_xf), solid: Solid::new(g), timed: n.timed };
         }
         let mut all = own.clone();
         all.append(&on_top, 0x746f70);

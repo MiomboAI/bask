@@ -18,8 +18,10 @@ pub mod place;
 pub mod prims;
 pub mod sound;
 pub mod stage;
+pub mod survey;
 pub mod view;
 
 pub use build::Cache;
 pub use error::Error;
 pub use film::{Film, Stage};
+pub use survey::Sight;
