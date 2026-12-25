@@ -1,14 +1,15 @@
 //! Per-frame set-up: resolves a `Scene` into the tables the integrator reads.
 
 use crate::bokeh::Bokeh;
+use crate::caustics::Caustics;
 use crate::env::EnvMap;
-use crate::frame::Frame;
+use crate::frame::{Frame, Settings};
 use crate::lights::Lights;
 use crate::scenery::{self, Scenery};
 use crate::sky::Dome;
 use crate::sunshine::Sunshine;
 use em_base::{Aabb, V3};
-use em_geo::{Placed, Ray, World};
+use em_geo::{Hit, Placed, Ray, World};
 use em_scene::{Backdrop, Env, Material, Scene, Sky};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -53,10 +54,11 @@ pub struct Prepared<'a> {
     pub bounds: Aabb,
     pub bokeh: Bokeh,
     scenery: Option<Arc<Scenery>>,
+    pub caustics: Caustics,
 }
 
 impl<'a> Prepared<'a> {
-    pub fn new(scene: &'a Scene, cache: &mut ShotCache) -> Prepared<'a> {
+    pub fn new(scene: &'a Scene, cache: &mut ShotCache, set: &Settings) -> Prepared<'a> {
         let world = World::new(
             scene
                 .items
@@ -82,7 +84,11 @@ impl<'a> Prepared<'a> {
         let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, &world, &around));
         let lights = Lights::new(&scene.lights, &outside, sunshine);
         let Outside { sky, scenery, .. } = outside;
-        Prepared { scene, world, lights, sky, materials, item_slots, slots, bounds, bokeh: Bokeh::new(scene), scenery }
+        let bokeh = Bokeh::new(scene);
+        let caustics = Caustics::default();
+        let mut r = Prepared { scene, world, lights, sky, materials, item_slots, slots, bounds, bokeh, scenery, caustics };
+        r.caustics = Caustics::new(&r, set);
+        r
     }
 
     /// Does scenery that is only a picture hide the sun along `ray`?
@@ -95,6 +101,12 @@ impl<'a> Prepared<'a> {
     pub fn material(&self, item: u32, slot: u8) -> u32 {
         let (first, n) = self.item_slots[item as usize];
         self.slots[(first + (slot as u32).min(n - 1)) as usize]
+    }
+
+    /// Index into `materials` where a ray has hit.
+    #[inline(always)]
+    pub fn material_at(&self, h: &Hit) -> u32 {
+        self.material(h.item, self.world.items[h.item as usize].shape.mesh.slot_of(h.tri as usize))
     }
 
     /// Material that fills an item, for nested clear bodies.

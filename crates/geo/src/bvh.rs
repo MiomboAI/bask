@@ -283,6 +283,35 @@ impl Bvh8 {
         false
     }
 
+    /// Visit every leaf whose box comes within `reach` of `p` along each axis.
+    #[inline(always)]
+    pub fn near(&self, p: V3, reach: f32, mut leaf: impl FnMut(u32)) {
+        let (lo, hi) = (p - V3::splat(reach), p + V3::splat(reach));
+        let b = &self.bounds;
+        if self.nodes.is_empty() || hi.min(b.lo) != b.lo || lo.max(b.hi) != b.hi {
+            return;
+        }
+        let (lo, hi) = (V3x8::splat(lo), V3x8::splat(hi));
+        let mut stack = [0u32; 128];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let n = &self.nodes[stack[top] as usize];
+            let within = |lo: Fx8, hi: Fx8, k: usize| Fx8::load(&n.b[k]).le(hi) & lo.le(Fx8::load(&n.b[k + 1]));
+            let mut m = (within(lo.x, hi.x, 0) & within(lo.y, hi.y, 2) & within(lo.z, hi.z, 4)).bits();
+            while m != 0 {
+                let c = n.child[m.trailing_zeros() as usize];
+                m &= m - 1;
+                if c & LEAF != 0 {
+                    leaf(c & !LEAF);
+                } else {
+                    stack[top] = c;
+                    top += 1;
+                }
+            }
+        }
+    }
+
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }

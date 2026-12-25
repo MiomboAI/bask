@@ -2,7 +2,7 @@
 //! the medium it is in, haze, smoke, escape to the sky, arrival at a lamp.
 
 use super::shadow::ShadowRay;
-use super::{mis, Paths, Tracer, NOWHERE};
+use super::{mis, Chain, Paths, Tracer, NOWHERE};
 use crate::frame::{Part, PARTS};
 use crate::media::{self, offset};
 use em_base::hash::{combine, Rng};
@@ -42,6 +42,7 @@ impl Tracer<'_> {
                     p.o[i] = o + d * t;
                     p.d[i] = media::hg_sample(m.g, d, rng.f(), rng.f());
                     p.pdf[i] = -1.0;
+                    p.chain[i] = Chain::Seen;
                     let q = p.beta[i].max_comp().min(1.0);
                     if rng.f() < q {
                         p.beta[i] = p.beta[i] / q;
@@ -88,12 +89,11 @@ impl Tracer<'_> {
             }
         }
         if hit.item == Hit::NONE {
-            let [sky, mut sun] = self.r.lights.escape(o, d, 2.0 * p.spread[i]);
-            if sun.0 != V3::ZERO && self.r.sun_hidden(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }) {
-                sun.0 = V3::ZERO;
-            }
-            for (light, pdf) in [sky, sun] {
-                p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
+            let [sky, sun] = self.r.lights.escape(o, d, 2.0 * p.spread[i]);
+            p.add(i, p.beta[i] * sky.0 * mis(p.pdf[i], sky.1));
+            let known = matches!(p.chain[i], Chain::Past(item) if self.r.caustics.owns_sun(item));
+            if sun.0 != V3::ZERO && !known && !self.r.sun_hidden(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }) {
+                p.add(i, p.beta[i] * sun.0 * mis(p.pdf[i], sun.1));
             }
             if p.item[i] == NOWHERE {
                 p.pos[i] = o + d * 1e7;
@@ -105,12 +105,13 @@ impl Tracer<'_> {
             p.item[i] = hit.item;
         }
         if let Some(l) = self.r.scene.items[hit.item as usize].light {
-            let (light, pdf) = self.r.lights.hit(l, o, d, hit.t);
-            p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
+            if !matches!(p.chain[i], Chain::Past(item) if self.r.caustics.owns(l, item)) {
+                let (light, pdf) = self.r.lights.hit(l, o, d, hit.t);
+                p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
+            }
             return;
         }
-        let slot = self.r.world.items[hit.item as usize].shape.mesh.slot_of(hit.tri as usize);
-        order.push((self.r.material(hit.item, slot), id));
+        order.push((self.r.material_at(hit), id));
     }
 
     /// Light one scattering point in the air directly.

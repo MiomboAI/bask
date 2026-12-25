@@ -130,6 +130,16 @@ fn smooth_glass_splits_by_fresnel() {
     assert!((a - 1.0).abs() < 0.01, "{a}");
 }
 
+/// A matte sheet without any highlight passes on exactly its colour.
+#[test]
+fn translucent_sheets_conserve_energy() {
+    for through in [0.0, 0.5, 1.0] {
+        let s = Surface { spec: k(0.0), through: k(through), ..white() };
+        let (a, e) = albedo(&s, 0.95, 1.5);
+        assert!((a - 1.0).abs() < 0.01 && (e - 1.0).abs() < 0.01, "through {through}: sampled {a} evaluated {e}");
+    }
+}
+
 #[test]
 fn rough_bodies_return_light_to_where_it_came_from() {
     let at = |rough: f32, wi: V3| {

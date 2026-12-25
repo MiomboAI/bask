@@ -5,10 +5,11 @@ use super::{Paths, Tracer, LANES};
 use crate::bodies::Inside;
 use crate::media::offset;
 use crate::prepare::Prepared;
-use em_base::{Fx8, V3x8, V3};
+use em_base::{Fx8, Mx8, V3x8, V3};
 use em_field::{Input, Machine, CHUNK};
 use em_geo::Hit;
 use em_scene::{Material, Slot, SLOTS};
+use em_shade::Surface;
 use std::array::from_fn;
 use std::cell::OnceCell;
 
@@ -16,6 +17,7 @@ use std::cell::OnceCell;
 pub(crate) type Slots = [[Fx8; CHUNK]; SLOTS];
 
 /// One hit, in both object and world space, seen from the side the ray came from.
+#[derive(Clone)]
 pub(crate) struct Lane {
     pub path: u32,
     pub item: u32,
@@ -235,5 +237,27 @@ impl Points {
             facing: s(|l| l.facing),
             up: s(|l| if l.outside { l.n.y } else { -l.n.y }),
         }
+    }
+}
+
+/// Inputs of the surface model for group `g` of a look-up.
+pub(crate) fn surface(m: &Material, slots: &Slots, g: usize) -> Surface {
+    let slot = |s: Slot| slots[s as usize][g];
+    Surface {
+        color: V3x8::new(slot(Slot::ColorR), slot(Slot::ColorG), slot(Slot::ColorB)),
+        rough: slot(Slot::Rough),
+        body_rough: slot(Slot::Rough),
+        haze: slot(Slot::Haze),
+        metal: slot(Slot::Metal),
+        rim: V3x8::splat(m.rim),
+        spec: slot(Slot::Spec),
+        aniso: slot(Slot::Aniso),
+        coat: slot(Slot::Coat),
+        coat_rough: slot(Slot::CoatRough),
+        sheen: slot(Slot::Sheen),
+        clear: slot(Slot::Clear),
+        through: slot(Slot::Through),
+        film: slot(Slot::Film),
+        thin: Mx8::splat(m.thin),
     }
 }

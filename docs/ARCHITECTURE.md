@@ -109,6 +109,15 @@ less the more samples there are: lamps seen by way of glossy things are then
 found by asking them instead of by accident. `Settings::exact` leaves both
 out, for references.
 
+Light through glass and liquid and off mirrors is followed from the lamps
+(`caustics`), because paths from the camera find it only by accident. A regular
+lattice of beams goes from every lamp to every such body; a beam knows how its
+neighbours run (ray differentials), so it knows the size of its patch where it
+lands. Rough surfaces read the sum of the patches from `cells`, a table of
+values over space at the size of a pixel, each worked out when first asked for;
+paths leave out what is held there (`Caustics::owns`). Chance has no part in
+it: caustics are free of noise and move as smoothly as the glass.
+
 `camera` aims rays through `lens`: a pupil cut by iris and barrel, spherical
 aberration, field curvature. Small lamps far out of focus are not left to
 chance: `bokeh` works out through which patch of the pupil each pixel sees

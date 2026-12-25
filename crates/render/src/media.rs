@@ -52,6 +52,12 @@ fn haze_depth(h: &Haze, o: V3, d: V3, len: f32) -> f32 {
     at(o.y) * len * (1.0 - (-dy).exp()) / dy
 }
 
+/// Share of light that `len` of haze lets through.
+pub fn through_haze(h: &Haze, o: V3, d: V3, len: f32) -> V3 {
+    let depth = haze_depth(h, o, d, len.min(4e6));
+    (h.scatter + h.absorb).map(|e| (-e * depth).exp())
+}
+
 /// Transmittance of the haze over a segment and one scattering point in it.
 pub fn haze(h: &Haze, o: V3, d: V3, len: f32, u: f32) -> (V3, Option<Scatter>) {
     let ext = h.scatter + h.absorb;

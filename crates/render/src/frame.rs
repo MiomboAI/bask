@@ -16,11 +16,14 @@ pub struct Settings {
     /// Leave out shortcuts that only vanish with many samples per pixel, for
     /// references averaged from many renders.
     pub exact: bool,
+    /// Density of the light followed through glass and off mirrors relative
+    /// to what the picture resolves; 0 leaves caustics to chance.
+    pub caustics: f32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { w: 960, h: 540, spp: 16, bounces: 12, seed: 0, exact: false }
+        Settings { w: 960, h: 540, spp: 16, bounces: 12, seed: 0, exact: false, caustics: 1.0 }
     }
 }
 

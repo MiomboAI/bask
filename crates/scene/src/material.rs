@@ -122,6 +122,10 @@ impl Material {
     pub fn drives(&self, s: Slot) -> bool {
         self.slots.contains(&s)
     }
+    /// Can light cross in a straight line, through a thin sheet or cut-outs?
+    pub fn lets_light_by(&self) -> bool {
+        (self.thin && self.drives(Slot::Clear)) || self.drives(Slot::Opacity)
+    }
     pub fn emits(&self) -> bool {
         self.drives(Slot::EmitR) || self.drives(Slot::EmitG) || self.drives(Slot::EmitB)
     }

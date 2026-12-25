@@ -2,8 +2,8 @@
 //! through the body, direct light, and the next direction.
 
 use super::shadow::ShadowRay;
-use super::surface::{Lane, Slots};
-use super::{dim, work, Paths, Tracer, LANES, WAVE_DIMS};
+use super::surface::{surface, Lane, Slots};
+use super::{dim, work, Chain, Paths, Tracer, LANES, WAVE_DIMS};
 use crate::camera;
 use crate::frame::{Part, PARTS};
 use crate::lights::LightSample;
@@ -48,6 +48,18 @@ impl Packet<'_> {
         let bits = m.bits();
         (0..self.lanes.len()).filter(move |l| bits >> l & 1 == 1)
     }
+    /// Sort light that lane `l` sends on, off its body and off its interface,
+    /// into the parts of the picture.
+    fn parts(&self, p: &Paths, l: usize, body: V3, gloss: V3) -> [V3; PARTS] {
+        let mut light = [V3::ZERO; PARTS];
+        if self.first[l] {
+            light[Part::Body as usize] = body;
+            light[Part::Gloss as usize] = gloss;
+        } else {
+            light[p.part[self.idx[l] as usize] as usize] = body + gloss;
+        }
+        light
+    }
 }
 
 impl Tracer<'_> {
@@ -84,23 +96,7 @@ impl Tracer<'_> {
             }
         }
 
-        let mut surf = Surface {
-            color: vec3(Slot::ColorR),
-            rough: slot(Slot::Rough),
-            body_rough: slot(Slot::Rough),
-            haze: slot(Slot::Haze),
-            metal: slot(Slot::Metal),
-            rim: V3x8::splat(m.rim),
-            spec: slot(Slot::Spec),
-            aniso: slot(Slot::Aniso),
-            coat: slot(Slot::Coat),
-            coat_rough: slot(Slot::CoatRough),
-            sheen: slot(Slot::Sheen),
-            clear: slot(Slot::Clear),
-            through: slot(Slot::Through),
-            film: slot(Slot::Film),
-            thin: Mx8::splat(m.thin),
-        };
+        let mut surf = surface(m, slots, g);
         if m.drives(Slot::Haze) {
             surf.pick_lobe(q.get2(base + dim::CUT).1);
         }
@@ -140,6 +136,7 @@ impl Tracer<'_> {
         }
 
         self.direct(p, &k);
+        self.focused(p, &k);
         if wave + 1 < self.set.bounces {
             self.onward(p, &k, next);
         }
@@ -207,16 +204,33 @@ impl Tracer<'_> {
                 continue;
             }
             let i = k.idx[l] as usize;
-            let mut light = [V3::ZERO; PARTS];
-            if k.first[l] {
-                light[Part::Body as usize] = fd[l];
-                light[Part::Gloss as usize] = fg[l];
-            } else {
-                light[p.part[i] as usize] = fd[l] + fg[l];
-            }
+            let light = k.parts(p, l, fd[l], fg[l]);
             let o = pos[l] + nn[l] * offset(pos[l]).copysign(side[l]);
             let ray = Ray { o, d: s.d, tmin: 0.0, tmax: s.dist * 0.9999 };
             self.shadows.push(ShadowRay { ray, s: p.s[i], path: k.idx[l], light, sun: s.sun });
+        }
+    }
+
+    /// Light that arrives through glass or off mirrors, followed beforehand.
+    fn focused(&self, p: &mut Paths, k: &Packet) {
+        let (pos, nn) = (k.at.to_lanes(), k.outward.to_lanes());
+        let (a, b) = k.q.get2(k.base + dim::BEAM);
+        let u = [a, b, k.q.get2(k.base + dim::BEAM + 1).0].map(|u| u.to_array());
+        let mut found = [None; LANES];
+        for l in k.each(k.active & !k.bsdf.is_pure_mirror()) {
+            found[l] = self.r.caustics.at(pos[l], nn[l], 2.0 * k.lane(l).foot, from_fn(|i| u[i][l]));
+        }
+        if found.iter().all(|f| f.is_none()) {
+            return;
+        }
+        let e = k.bsdf.eval(V3x8::from_lanes(|l| found[l].map_or(V3::Y, |f| -f.d)));
+        let flux = V3x8::from_lanes(|l| found[l].map_or(V3::ZERO, |f| f.flux));
+        let (fd, fg) = ((k.beta * e.diffuse * flux).to_lanes(), (k.beta * e.glossy * flux).to_lanes());
+        for l in (0..k.lanes.len()).filter(|&l| found[l].is_some()) {
+            let light = k.parts(p, l, fd[l], fg[l]);
+            for (sum, light) in p.light.iter_mut().zip(light) {
+                sum[k.idx[l] as usize] += light;
+            }
         }
     }
 
@@ -233,6 +247,7 @@ impl Tracer<'_> {
         nb = nb / keep.max(Fx8::splat(1e-6));
         let (nb, wi, pdf, width) = (nb.to_lanes(), s.wi.to_lanes(), s.pdf.to_array(), s.width.to_array());
         let (pos, nn) = (k.at.to_lanes(), k.outward.to_lanes());
+        let pure = k.bsdf.is_pure_mirror();
         for l in k.each(alive) {
             let i = k.idx[l] as usize;
             let bit = |m: Mx8| m.bits() >> l & 1 == 1;
@@ -249,6 +264,12 @@ impl Tracer<'_> {
             p.d[i] = wi[l];
             p.beta[i] = nb[l];
             p.pdf[i] = if bit(s.mirror) { -1.0 } else { pdf[l] };
+            p.chain[i] = match (bit(pure), p.chain[i]) {
+                (true, Chain::Seen) => Chain::Seen,
+                (true, _) => Chain::Past(ln.item),
+                (false, _) if bit(s.mirror) => Chain::Seen,
+                (false, _) => Chain::Wide,
+            };
             p.foot[i] = ln.foot;
             p.blur[i] += (1.0 - p.blur[i]) * self.soften * width[l];
             if !bit(s.mirror) {

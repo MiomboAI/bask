@@ -34,7 +34,7 @@ pub struct LightSample {
 }
 
 /// Radiance multiplier of a focused emitter at cosine `c` from its axis.
-fn beam(focus: f32, c: f32) -> f32 {
+pub(crate) fn beam(focus: f32, c: f32) -> f32 {
     if focus <= 0.0 {
         1.0
     } else {
@@ -59,6 +59,11 @@ impl Lights {
         }
         let sky = outside.sky.clone().map(|s| (s, outside.drift));
         Lights { list, env, sky, ambient, openings, sunshine }
+    }
+
+    /// The lights of the scene in their order there, then the sun.
+    pub fn list(&self) -> &[Light] {
+        &self.list
     }
 
     pub fn is_empty(&self) -> bool {
@@ -108,6 +113,11 @@ impl Lights {
             if pdf > 0.0 { pdf * o.weight(p) } else { 0.0 }
         };
         (wide + self.openings.iter().map(through).sum::<f32>()) / total
+    }
+
+    /// Roughly how brightly `p` would be lit with nothing in the way, lux.
+    pub fn level(&self, p: V3) -> f32 {
+        self.total(p)
     }
 
     /// Pick a light by `pick`, a point on it by `(u, v)`.

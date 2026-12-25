@@ -26,7 +26,7 @@ const PASSES: u32 = 32;
 /// Raise this when the renderer deliberately makes a different picture of the
 /// same scene. References are named after it and after the scene they show,
 /// so nothing is ever compared with a reference of something else.
-const LOOK: u32 = 3;
+const LOOK: u32 = 4;
 
 pub fn bench(args: &Args) -> Result<(), String> {
     let dir = PathBuf::from(if args.file.is_empty() { "bench" } else { &args.file });

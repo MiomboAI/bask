@@ -30,8 +30,21 @@ use std::array::from_fn;
 const BATCH: usize = 4096;
 const LANES: usize = 8;
 /// Most hits shaded by one run of a material program.
-const GROUP: usize = CHUNK * LANES;
+pub(crate) const GROUP: usize = CHUNK * LANES;
 const NOWHERE: u32 = u32::MAX;
+
+/// What lies between a path's last wide scattering and its next surface. Light
+/// that crosses a clear body or mirror last (`Past`) after such scattering
+/// may already have been counted by `Caustics`.
+#[derive(Copy, Clone, PartialEq)]
+enum Chain {
+    /// Still as the lens would see it, or as a mirror lobe does.
+    Seen,
+    /// Left a rough surface by a wide lobe.
+    Wide,
+    /// Then passed mirror-like surfaces, that of this item last.
+    Past(u32),
+}
 
 struct Paths {
     /// Pixel of the tile and which sample of it this is.
@@ -60,6 +73,7 @@ struct Paths {
     inside: Vec<Inside>,
     /// Which kind of light the path is collecting.
     part: Vec<Part>,
+    chain: Vec<Chain>,
     // Results, as `Frame` describes them.
     light: [Vec<V3>; PARTS],
     body: Vec<V3>,
@@ -92,6 +106,7 @@ impl Paths {
             blur: f(),
             inside: vec![Inside::AIR; n],
             part: vec![Part::Air; n],
+            chain: vec![Chain::Seen; n],
             light: from_fn(|_| v()),
             body: v(),
             gloss: v(),
@@ -123,6 +138,7 @@ mod dim {
     pub const LIGHT_POS: u32 = 3;
     pub const ROULETTE: u32 = 4;
     pub const CUT: u32 = 5;
+    pub const BEAM: u32 = 6;
 }
 
 /// What the stages of a path cost, in closest-hit rays.
