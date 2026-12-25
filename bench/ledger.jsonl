@@ -1,0 +1,2 @@
+{"date":"2026-12-25","by":"lead","change":"baseline path tracer, 384x216, 16 spp","metric":"glass trace 2.25 cpu-s, out err 0.0129; metal 1.29 cpu-s, out err 0.0117","verdict":"baseline"}
+{"date":"2026-12-25","by":"lead","change":"split path.rs into stage modules","metric":"identical error to all printed digits","verdict":"accepted"}

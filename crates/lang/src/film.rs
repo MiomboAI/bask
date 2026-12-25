@@ -12,7 +12,14 @@ use em_scene::{Item, Look, Scene};
 use std::collections::HashMap;
 
 /// The standard library, written in the language itself.
-const STD: &[&str] = &[include_str!("../std/materials.em"), include_str!("../std/objects.em"), include_str!("../std/sets.em")];
+const STD: &[&str] = &[
+    include_str!("../std/materials.em"),
+    include_str!("../std/objects.em"),
+    include_str!("../std/food.em"),
+    include_str!("../std/nature.em"),
+    include_str!("../std/sets.em"),
+    include_str!("../std/lights.em"),
+];
 
 /// Fraction of the frame interval during which the shutter is open.
 const SHUTTER: f32 = 0.5;

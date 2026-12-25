@@ -1,0 +1,111 @@
+//! What happens to a path between two surfaces: absorption and scattering in
+//! the medium it is in, haze, smoke, escape to the sky, arrival at a lamp.
+
+use super::shadow::ShadowRay;
+use super::{mis, Class, Paths, Tracer, NOWHERE};
+use crate::media::{self, offset};
+use em_base::hash::{combine, Rng};
+use em_base::V3;
+use em_geo::{Hit, Ray};
+use em_scene::Material;
+
+impl Tracer<'_> {
+    /// The clear body with the highest rank among those a path is inside of.
+    pub(super) fn owner(&self, inside: &[u32; 4]) -> Option<&Material> {
+        inside.iter().filter(|&&i| i != NOWHERE).map(|&i| self.r.body(i)).max_by_key(|m| m.rank)
+    }
+
+    /// Everything that happens between a ray's origin and its hit.
+    pub(super) fn segment(&mut self, p: &mut Paths, id: u32, hit: &Hit, wave: u32, order: &mut Vec<(u32, u32)>, next: &mut Vec<u32>) {
+        let i = id as usize;
+        let (o, d) = (p.o[i], p.d[i]);
+        let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x9e37), 77 + wave));
+
+        if let Some(m) = self.owner(&p.inside[i]).and_then(|m| m.interior) {
+            if m.scatter.max_comp() <= 0.0 {
+                let len = hit.t.min(1e6);
+                p.beta[i] = p.beta[i] * m.absorb.map(|a| (-a * len).exp());
+            } else {
+                let ext = m.absorb + m.scatter;
+                let w = p.beta[i] / (p.beta[i].x + p.beta[i].y + p.beta[i].z).max(1e-20);
+                let u = rng.f();
+                let e = if u < w.x { ext.x } else if u < w.x + w.y { ext.y } else { ext.z };
+                let t = -(1.0 - rng.f()).ln() / e.max(1e-9);
+                let len = t.min(hit.t);
+                let tr = ext.map(|e| (-e * len).exp());
+                if t < hit.t {
+                    p.beta[i] = p.beta[i] * m.scatter * tr / w.dot(ext * tr).max(1e-20);
+                    p.o[i] = o + d * t;
+                    p.d[i] = media::hg_sample(m.g, d, rng.f(), rng.f());
+                    p.pdf[i] = -1.0;
+                    let q = p.beta[i].max_comp().min(1.0);
+                    if rng.f() < q {
+                        p.beta[i] = p.beta[i] / q;
+                        next.push(id);
+                    }
+                    return;
+                }
+                p.beta[i] = p.beta[i] * tr / w.dot(tr).max(1e-20);
+            }
+        } else {
+            if let Some(h) = &self.r.scene.haze {
+                let (tr, s) = media::haze(h, o, d, hit.t, rng.f());
+                if let (Some(s), true) = (s, wave < 3) {
+                    self.scatter_light(p, i, d, s, &mut rng);
+                }
+                p.beta[i] = p.beta[i] * tr;
+            }
+            for v in &self.r.scene.volumes {
+                let ray = Ray { o, d, tmin: 0.0, tmax: hit.t };
+                let (tr, emit, s) = media::volume(v, &mut self.machine, &ray, self.r.scene.time, &mut rng);
+                p.add(i, p.beta[i] * emit);
+                if let Some(s) = s {
+                    self.scatter_light(p, i, d, s, &mut rng);
+                }
+                p.beta[i] = p.beta[i] * tr;
+            }
+        }
+
+        if wave < 8 && hit.item != Hit::NONE && p.class[i] == Class::Undecided && p.pdf[i] < 0.0 && p.item[i] == NOWHERE {
+            // Still on the way from the lens: walk through off-camera objects.
+            if self.r.scene.items[hit.item as usize].off_camera {
+                p.o[i] = o + d * (hit.t + offset(o + d * hit.t));
+                next.push(id);
+                return;
+            }
+        }
+        if hit.item == Hit::NONE {
+            for (light, pdf) in self.r.lights.escape(o, d) {
+                p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
+            }
+            if p.item[i] == NOWHERE && p.depth[i] == 0.0 {
+                p.pos[i] = o + d * 1e7;
+                p.depth[i] = 1e7;
+            }
+            return;
+        }
+        if p.item[i] == NOWHERE && p.depth[i] == 0.0 {
+            p.pos[i] = o + d * hit.t;
+            p.depth[i] = hit.t;
+            p.item[i] = hit.item;
+        }
+        if let Some(l) = self.r.scene.items[hit.item as usize].light {
+            let (light, pdf) = self.r.lights.hit(l, o, d, hit.t);
+            p.add(i, p.beta[i] * light * mis(p.pdf[i], pdf));
+            return;
+        }
+        let slot = self.r.world.items[hit.item as usize].shape.mesh.slot_of(hit.tri as usize);
+        order.push((self.r.material(hit.item, slot), id));
+    }
+
+    /// Light one scattering point in the air directly.
+    fn scatter_light(&mut self, p: &Paths, i: usize, d: V3, s: media::Scatter, rng: &mut Rng) {
+        if let Some(l) = self.r.lights.sample(s.p, rng.f(), (rng.f(), rng.f())) {
+            let f = media::hg(s.g, d.dot(l.d)) / l.pdf;
+            let light = p.beta[i] * s.weight * l.radiance * f;
+            let (diffuse, glossy) = if p.class[i] == Class::Diffuse { (light, V3::ZERO) } else { (V3::ZERO, light) };
+            let ray = Ray { o: s.p, d: l.d, tmin: 0.0, tmax: l.dist * 0.9999 };
+            self.shadows.push(ShadowRay { ray, s: p.s[i], path: i as u32, diffuse, glossy });
+        }
+    }
+}
