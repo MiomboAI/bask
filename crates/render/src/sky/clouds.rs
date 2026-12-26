@@ -3,7 +3,7 @@
 
 use super::air::Air;
 use super::canvas::{Layer, Paint, Tile};
-use em_base::{v3, Fx8, Ix8, V3, V3x8};
+use em_base::{v3, Fx8, Ix8, Mx8, V3, V3x8};
 use em_field::noise;
 use em_scene::Sky;
 use std::f32::consts::PI;
@@ -12,6 +12,12 @@ use std::sync::Arc;
 const EARTH: f32 = 6360.0;
 /// Extinction inside a heap, per kilometre.
 const DENSE: f32 = 45.0;
+/// Light that has lost all direction dims with 1 / (1 + this times the depth)
+/// on its way through (two-stream solution for droplets), and its share.
+const SEEPS: f32 = 0.11;
+const DIFFUSE: f32 = 0.25;
+/// Share of the light of the air that comes straight from the sun.
+const BEAM: f32 = 0.8;
 /// Height of the ice clouds.
 const ICE: f32 = 8.5;
 /// Beyond this distance the air hides everything.
@@ -20,11 +26,32 @@ const FAR: f32 = 140.0;
 /// Lumps are looked up at the outline of their heap, but for this share of the
 /// way: there they stand on it, while in free space some would float.
 const OUTSIDE: f32 = 0.85;
+/// Heaps this close to each other grow together, in units of their distance.
+const MERGE: f32 = 0.12;
+/// No lump rises higher than this above the outline of its heap.
+const HIGH: f32 = 0.3;
+/// How far heaps stay beside the way to the sun, per distance.
+const CLEAR: f32 = 0.03;
 
-/// Where to look up the lumps on a heap, and how large they may be to be carried by it.
-struct Lumps {
+/// A heap as seen from a place: how deep that lies below its smooth outline,
+/// in units of the distance between heaps and positive inside, where to look
+/// up the lumps that stand on it there, and how large it can carry them, in
+/// units of the largest there are.
+#[derive(Copy, Clone)]
+struct Heap {
+    depth: Fx8,
     at: V3x8,
     large: Fx8,
+}
+
+impl Heap {
+    fn none() -> Heap {
+        Heap { depth: splat(-1.0), at: V3x8::zero(), large: Fx8::zero() }
+    }
+
+    fn select(m: Mx8, a: Heap, b: Heap) -> Heap {
+        Heap { depth: m.select(a.depth, b.depth), at: V3x8::select(m, a.at, b.at), large: m.select(a.large, b.large) }
+    }
 }
 
 /// A sheet of heaped clouds that grow from a common base.
@@ -36,7 +63,8 @@ struct Heaps {
     tall: f32,
     /// Share of the places where a heap could stand that are taken.
     cover: f32,
-    /// Sunlight, and the light coming from above and from below.
+    /// Direction to the sun, its light, and what comes from above and below.
+    to_sun: V3,
     sun: V3,
     above: V3,
     below: V3,
@@ -68,9 +96,8 @@ fn phase(g: f32, c: Fx8) -> Fx8 {
 }
 
 impl Heaps {
-    /// Signed depth below the smooth outline of the heaps, in units of
-    /// `size`, positive inside, and the lumps that stand on it there.
-    fn body(&self, p: V3x8) -> (Fx8, Lumps) {
+    /// The two heaps that are nearest to `p`.
+    fn around(&self, p: V3x8) -> [Heap; 2] {
         let q = V3x8::new(p.x, p.y - self.base, p.z) * (1.0 / self.size);
         let bend = noise::gradient::<true>(q * 0.8 + V3x8::splat(v3(3.7, 0.0, 9.1))).1;
         // Heaps gather in streets and leave wide gaps elsewhere.
@@ -79,8 +106,7 @@ impl Heaps {
         let (x, z) = (q.x + bend.x * 0.16, q.z + bend.z * 0.16);
         let (fx, fz) = (x.floor(), z.floor());
         let (ix, iz) = (fx.to_int(), fz.to_int());
-        let mut best = splat(-1.0);
-        let mut lumps = Lumps { at: p, large: Fx8::zero() };
+        let [mut first, mut second] = [Heap::none(); 2];
         for k in 0..9 {
             let (cx, cz) = (k % 3 - 1, k / 3 - 1);
             let h = (ix + Ix8::splat(cx)) * Ix8::splat(0x27d4_eb2f) + (iz + Ix8::splat(cz)) * Ix8::splat(0x1656_67b1);
@@ -92,28 +118,50 @@ impl Heaps {
             let v = part((h * Ix8::splat(0x1b87_3593)).shr::<13>());
             // Heaps shrink towards the gaps instead of ending abruptly.
             let r = (u * u * 0.55 + 0.22) * (0.75 + 0.5 * self.cover) * ((share - v) * 5.0).saturate();
-            let dx = x - fx - jx - cx as f32;
-            let dz = z - fz - jz - cz as f32;
+            let m = V3x8::new(fx + jx + cx as f32, splat(self.base / self.size), fz + jz + cz as f32);
+            // Those that would hide the sun stay smaller, to keep its disc clear.
+            let along = m.dot(V3x8::splat(self.to_sun)).max(Fx8::zero());
+            let beside = (m.dot(m) - along * along).max(Fx8::zero()).sqrt();
+            let r = r.min((beside - along * CLEAR) * 0.8);
+            let (dx, dz) = (x - m.x, z - m.z);
             let dy = q.y / ((u * 0.7 + 0.65) * self.tall);
             let far = (dx * dx + dz * dz + dy * dy).sqrt();
-            let depth = r - far;
-            let there = r.gt(splat(0.09));
-            let nearest = there & depth.gt(best);
             // Towards the outline, as seen from the middle of the heap.
             let out = (r / far.max(splat(0.05)) - 1.0) * (OUTSIDE * self.size);
-            lumps.at = V3x8::select(nearest, p + V3x8::new(dx, q.y, dz) * out, lumps.at);
-            lumps.large = nearest.select((r * 2.6).min(Fx8::one()), lumps.large);
-            best = there.select(join(best, depth, 0.12), best);
+            let this = Heap {
+                depth: r.gt(splat(0.09)).select(r - far, splat(-1.0)),
+                at: p + V3x8::new(dx, q.y, dz) * out,
+                // Lumps larger than what carries them would float beside it.
+                large: r * 2.6,
+            };
+            let nearer = this.depth.gt(first.depth);
+            let next = Heap::select(nearer, first, this);
+            first = Heap::select(nearer, this, first);
+            second = Heap::select(next.depth.gt(second.depth), next, second);
         }
-        (best, lumps)
+        [first, second]
+    }
+
+    /// Signed depth below the lumpy surface of the heaps around `p`, and by
+    /// how much lumps raise it there; `layers` tells how fine they are.
+    fn body(&self, p: V3x8, width: Fx8, layers: u32) -> (Fx8, Fx8) {
+        let [first, second] = self.around(p);
+        let raise = |h: &Heap, near: Mx8| {
+            let near = near & h.depth.gt(splat(-HIGH));
+            near.select(if near.any() { self.lumps(h, width, layers) } else { Fx8::zero() }, Fx8::zero())
+        };
+        let raised = raise(&first, Mx8::splat(true));
+        // Where two meet each keeps its own lumps, or there would be a seam.
+        let other = second.depth + raise(&second, (first.depth - second.depth).lt(splat(0.3)));
+        (join(first.depth + raised, other, MERGE), raised)
     }
 
     /// Rounded lumps on lumps, from the size of a house block to the finest
     /// the `width` of a sample can show; in units of `size`.
-    fn lumps(&self, p: V3x8, width: Fx8, layers: u32) -> Fx8 {
-        let mut q = p * (1.9 / self.size);
+    fn lumps(&self, on: &Heap, width: Fx8, layers: u32) -> Fx8 {
+        let mut q = on.at * (1.9 / self.size);
         let mut width = width * (1.9 / self.size);
-        let (mut amp, mut sum) = (0.4, Fx8::zero());
+        let (mut amp, mut large, mut sum) = (0.4, on.large, Fx8::zero());
         for _ in 0..layers {
             let keep = (splat(1.6) - width * 2.0).saturate();
             if !keep.gt(Fx8::zero()).any() {
@@ -121,9 +169,10 @@ impl Heaps {
             }
             // Round on top, with sharp creases between.
             let near = noise::cells::<false>(q, Fx8::zero()).near;
-            sum += (splat(0.36) - near * near) * keep * amp;
+            sum += (splat(0.36) - near * near) * keep * large.min(Fx8::one()) * amp;
             q = q * 2.17 + V3x8::splat(v3(11.3, 4.7, -8.9));
             width = width * 2.17;
+            large = large * 2.17;
             amp *= 0.56;
         }
         sum
@@ -152,25 +201,32 @@ impl Heaps {
     }
 
     /// Optical depth from `p` towards the sun.
-    fn shade(&self, p: V3x8, sun: V3, width: Fx8) -> Fx8 {
+    fn shade(&self, p: V3x8, width: Fx8) -> Fx8 {
         let (mut from, mut tau) = (0.0, Fx8::zero());
         for k in 0..6 {
             let to = 0.035 * 2f32.powi(k);
-            let q = p.madd(V3x8::splat(sun), splat((from + to) * 0.5 * self.size));
-            let (d, on) = self.body(q);
-            let d = if d.gt(splat(-0.25)).any() { d + self.lumps(on.at, width, 3) * on.large } else { d };
-            tau += self.density(d, q.y) * ((to - from) * self.size * DENSE);
+            let q = p.madd(V3x8::splat(self.to_sun), splat((from + to) * 0.5 * self.size));
+            tau += self.density(self.body(q, width, 3).0, q.y) * ((to - from) * self.size * DENSE);
             from = to;
         }
         tau
     }
 
+    /// How much of the `t` km of air in front of a heap the sun shines on, if
+    /// seen at this cosine to it. The rest lies in the shadow of the heap:
+    /// against the light this is most of the way, and makes it dark.
+    fn sunlit(&self, t: Fx8, c: Fx8) -> Fx8 {
+        let across = (Fx8::one() - c * c).sqrt().max(splat(0.03));
+        let shadow = (c * 4.0).saturate() * (0.5 * self.size) / across;
+        t * t / (t + shadow).max(splat(1e-3))
+    }
+
     /// March eight rays through the sheet. Adds light to `light`, dims `pass`
     /// and returns the mean distance of what was seen.
-    fn march(&self, d: V3x8, sun: V3, step: f32, light: &mut V3x8, pass: &mut Fx8) -> Fx8 {
+    fn march(&self, d: V3x8, step: f32, light: &mut V3x8, pass: &mut Fx8) -> Fx8 {
         let top = self.base + self.size * self.tall * 1.1;
         let (lo, hi) = (reach(d.y, self.base), reach(d.y, top));
-        let c = d.dot(V3x8::splat(sun));
+        let c = d.dot(V3x8::splat(self.to_sun));
         // Uneven steps turn terraces on the surface into faint grain.
         let grain = noise_of(d);
         let (mut t, mut seen, mut sum) = (lo + grain * (0.01 * self.size), Fx8::zero(), Fx8::zero());
@@ -181,15 +237,10 @@ impl Heaps {
             }
             let p = at(d, t);
             let width = t * step;
-            let (mut depth, on) = self.body(p);
-            // A gap in the clouds keeps the sun's disc clear.
-            let near_sun = (d.dot(V3x8::splat(sun)) - 0.9945) * 90.0;
-            depth = depth - near_sun.max(Fx8::zero());
-            let (mut ao, mut thick) = (Fx8::one(), Fx8::zero());
-            if depth.gt(splat(-0.25)).any() {
-                let l = self.lumps(on.at, width, 7) * on.large;
-                depth += l + self.wisps(p, width) * on.large;
-                ao = (l * 2.4 + 0.7).clamp(0.2, 1.0);
+            let (mut depth, raised) = self.body(p, width, 7);
+            let mut thick = Fx8::zero();
+            if depth.gt(splat(-HIGH)).any() {
+                depth += self.wisps(p, width);
                 thick = self.thick(p, width);
             }
             let rho = live.select(self.density(depth, p.y + thick * (0.05 * self.size)), Fx8::zero());
@@ -197,20 +248,26 @@ impl Heaps {
             // Approach the surface as fast as is safe, then take small steps.
             let fine = width.max(splat(0.006 * self.size)).min(splat(0.05 * self.size));
             let fine = fine * ((grain + k as f32 * 0.618).fract() * 0.8 + 0.6);
-            let go = inside.select(fine, (depth * (-0.32 * self.size)).max(fine).min(splat(0.5 * self.size)));
+            // From afar this is as far as lumps may reach, not into them.
+            let free = depth.lt(splat(-HIGH)).select((depth + HIGH) * -0.4, depth * -0.32) * self.size;
+            let go = inside.select(fine, free.max(fine).min(splat(0.5 * self.size)));
             if inside.any() {
-                let tau = self.shade(p, sun, width);
+                let tau = self.shade(p, width);
                 let mut s = V3x8::zero();
                 // Light that has scattered n times: dimmer, softer, deeper.
                 let (mut a, mut b, mut g) = (1.0, 1.0, 1.0);
                 for _ in 0..6 {
                     let f = phase(0.78 * g, c) * 0.75 + phase(-0.25 * g, c) * 0.25;
                     s += V3x8::splat(self.sun) * (f * (tau * -b).exp() * a);
-                    (a, b, g) = (a * 0.68, b * 0.42, g * 0.55);
+                    (a, b, g) = (a * 0.62, b * 0.42, g * 0.55);
                 }
+                // In the end it seeps through and comes out evenly to all
+                // sides, which is what lights the far side of a cloud.
+                s += V3x8::splat(self.sun) * (tau * SEEPS + 1.0).recip() * (DIFFUSE / PI);
                 let h = ((p.y - self.base) * (1.4 / (self.size * self.tall))).saturate();
+                let creases = (raised * 2.4 + 0.7).clamp(0.2, 1.0);
                 let under = Fx8::one() - thick * (Fx8::one() - h) * 1.1;
-                s += V3x8::mix(V3x8::splat(self.below), V3x8::splat(self.above), h) * ao * under;
+                s += V3x8::mix(V3x8::splat(self.below), V3x8::splat(self.above), h) * creases * under;
                 let gone = Fx8::one() - (rho * go * -DENSE).exp();
                 let w = *pass * gone;
                 *light += s * w;
@@ -255,6 +312,7 @@ impl Clouds {
             size,
             tall,
             cover,
+            to_sun: sky.sun,
             sun: air.beam(base + size * tall * 0.3),
             above: air.dome * (0.7 / PI),
             below: ground + air.dome * (0.12 / PI),
@@ -302,23 +360,27 @@ impl Clouds {
     fn look(&self, d: V3x8, step: f32) -> (V3x8, Fx8) {
         let mut out = V3x8::zero();
         let mut pass = Fx8::one();
-        // Light of a layer at distance `t` on its way through the air.
-        let mut behind_air = |light: V3x8, share: Fx8, t: Fx8| {
-            let (l, s, t, d) = (light.to_lanes(), share.to_array(), t.to_array(), d.to_lanes());
+        // Light of a layer at distance `t` on its way through the air, of
+        // which the sun shines on the first `sunlit` km.
+        let mut behind_air = |light: V3x8, share: Fx8, t: Fx8, sunlit: Fx8| {
+            let (l, s, t, near, d) = (light.to_lanes(), share.to_array(), t.to_array(), sunlit.to_array(), d.to_lanes());
             out += V3x8::from_lanes(|i| {
-                let (gain, thru) = if s[i] > 0.0 { self.air.between(d[i], t[i]) } else { (V3::ZERO, V3::ONE) };
-                gain * s[i] + thru * l[i]
+                if s[i] <= 0.0 {
+                    return l[i];
+                }
+                let (gain, thru) = self.air.between(d[i], t[i]);
+                gain.mix(self.air.between(d[i], near[i]).0, BEAM) * s[i] + thru * l[i]
             });
         };
         for h in &self.heaps {
             let (mut light, before) = (V3x8::zero(), pass);
-            let t = h.march(d, self.sun, step, &mut light, &mut pass);
-            behind_air(light, before - pass, t);
+            let t = h.march(d, step, &mut light, &mut pass);
+            behind_air(light, before - pass, t, h.sunlit(t, d.dot(V3x8::splat(self.sun))));
         }
         if self.ice > 0.0 {
             let (light, thru, t) = self.ice(d, step);
             let share = pass * (Fx8::one() - thru);
-            behind_air(light * share, share, t);
+            behind_air(light * share, share, t, t);
             pass = pass * thru;
         }
         // The deck hides whatever is above it.
@@ -338,5 +400,52 @@ impl Paint for Clouds {
             out.extend((0..c.len()).map(|i| Layer { light: l[i], pass: p[i] }));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::v3;
+
+    /// Light and share of passed light of a cloudy sky with the sun `up`
+    /// degrees high, `off` degrees beside it and `high` above the horizon;
+    /// and the light of the clear sky there.
+    fn seen(up: f32, off: f32, high: f32) -> (f32, f32, f32) {
+        let turned = |up: f32, off: f32| {
+            let (e, a) = (up.to_radians(), off.to_radians());
+            v3(e.cos() * a.sin(), e.sin(), -e.cos() * a.cos())
+        };
+        let sky = Sky { sun: turned(up, 0.0), cumulus: 0.5, ..Sky::default() };
+        let air = Arc::new(Air::new(sky.sun, V3::ONE, sky.haze, sky.ground));
+        let d = turned(high, off);
+        let clear = air.sky(d).luma();
+        let (light, pass) = Clouds::new(&sky, air).expect("clouds").look(V3x8::splat(d), 0.001);
+        (light.to_lanes()[0].luma(), pass.to_array()[0], clear)
+    }
+
+    /// Brightness of the thick clouds in a band of the sky, relative to the
+    /// clear sky beside them.
+    fn thick(up: f32, from: f32) -> f32 {
+        let all = (0..60).map(|i| seen(up, from + (i % 12) as f32 * 1.5, 5.0 + (i / 12) as f32 * 2.0));
+        let mut dense: Vec<f32> = all.filter(|s| s.1 < 0.02).map(|s| s.0 / s.2).collect();
+        assert!(dense.len() > 8, "only {} views meet a cloud", dense.len());
+        dense.sort_by(f32::total_cmp);
+        dense[dense.len() / 2]
+    }
+
+    #[test]
+    fn clouds_are_dark_against_a_low_sun_and_bright_opposite() {
+        let (against, opposite) = (thick(4.0, 6.0), thick(8.0, 160.0));
+        assert!(against < 0.6, "{against} of the sky beside them");
+        assert!(opposite > 1.5, "{opposite} of the sky beside them");
+    }
+
+    #[test]
+    fn the_sun_stays_clear() {
+        for up in [3.0, 8.0, 20.0, 45.0, 70.0] {
+            let (_, pass, _) = seen(up, 0.0, up);
+            assert!(pass > 0.95, "only {pass} of the sun {up} degrees up gets through");
+        }
     }
 }

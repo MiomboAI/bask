@@ -1,8 +1,9 @@
 //! A sky by itself, for work on clouds: no scene, no paths.
 //!
-//!   cargo run --release -p em-render --example sky -- OUT.png UP AROUND CUMULUS BROKEN CIRRUS [LENS [TIP [WIDTH]]]
+//!   cargo run --release -p em-render --example sky -- OUT.png UP AROUND CUMULUS BROKEN CIRRUS [LENS [TIP [TURN [WIDTH]]]]
 //!
-//! The sun stands UP degrees high and AROUND degrees to the right of the view.
+//! The sun stands UP degrees high and AROUND degrees to the right of -z. The
+//! camera is tipped TIP degrees up and turned TURN degrees to the right.
 
 use em_base::{img, par, v3, V3};
 use em_render::sky::Dome;
@@ -14,13 +15,15 @@ fn main() {
     let (up, around) = (num(2, 8.0).to_radians(), num(3, -90.0).to_radians());
     let sun = v3(up.cos() * around.sin(), up.sin(), -up.cos() * around.cos());
     let dome = Dome::new(&Sky { sun, cumulus: num(4, 0.4), broken: num(5, 0.0), cirrus: num(6, 0.35), ..Sky::default() });
-    let (tan, tip, w) = (18.0 / num(7, 35.0), num(8, 8.0).to_radians(), num(9, 960.0) as usize);
+    let (tan, tip, turn) = (18.0 / num(7, 35.0), num(8, 8.0).to_radians(), num(9, 0.0).to_radians());
+    let w = num(10, 960.0) as usize;
     let h = w * 9 / 16;
     let rows = par::map(h, |j| {
         let at = |i: usize| {
             let (x, y) = ((i as f32 + 0.5) / w as f32 * 2.0 - 1.0, (h as f32 * 0.5 - j as f32 - 0.5) / w as f32 * 2.0);
-            let d = v3(x * tan, y * tan * tip.cos() + tip.sin(), y * tan * tip.sin() - tip.cos()).norm();
-            dome.radiance(d, 2.0 * tan / w as f32, V3::ZERO)
+            let (x, ahead) = (x * tan, tip.cos() - y * tan * tip.sin());
+            let d = v3(x * turn.cos() + ahead * turn.sin(), y * tan * tip.cos() + tip.sin(), x * turn.sin() - ahead * turn.cos());
+            dome.radiance(d.norm(), 2.0 * tan / w as f32, V3::ZERO)
         };
         (0..w).map(at).collect::<Vec<V3>>()
     });
