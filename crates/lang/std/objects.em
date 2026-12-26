@@ -79,10 +79,12 @@ def jug h=16 r=5.2 : porcelain
 def tumbler h=10.5 r=3.7 : glass
   lathe 0,.12 r*.55,.05 r*.72,0 r*.78,.12 r*.81,.5 r,h r-.23,h r*.81-.33,1.4 r*.7-.33,1.05 0,.95 round .11
 
-// Foot and stem, then an egg cut off at the rim; formulas keep the
-// curvature even, or reflections break up.
+// Foot and stem are solid; the bowl on them is an egg cut off at the rim, a
+// wall of even thickness: what is seen through it stays where it is, and all
+// bending of light happens at its sides and in the drop at its bottom.
 def wineglass h=21.5 r=4.2 : crystal
-  lathe 0,.12 r*.8,.02 r*.86,.06 .34+(r*.84-.34)*exp(-20*u*u)+.4*exp(10*u*u-10),.1+h*.44*u*u r*cos(2.04*u-1.396),h*(.65+if(u<.684,.2,.583)*sin(2.04*u-1.396)) r*.8-.04,h+.03 (r-.1)*cos(.6435-2.2143*u),h*.65+if(u>.29,h*.2-.25,h*.583)*sin(.6435-2.2143*u)
+  lathe 0,.12 r*.8,.02 r*.86,.06 .34+(r*.84-.34)*exp(-20*u*u)+.8*exp((u*u-1)*h*1.29),.1+h*.444*u*u 0,h*.443
+  lathe r*sin(2.215*u),h*(.65-cos(2.215*u)*(.395-.197*cos(2.215*u)/sqrt(cos(2.215*u)^2+.12))) shell .09
 
 // --- Cutlery
 
@@ -106,11 +108,13 @@ def napkin w=17..19 d=17..19 : linen
 
 // --- Candles
 
-mat candlewax h=10 r=3.6 kind=0 color=rgb(.86,.80,.66)
+// Beeswax. It swallows blue and scatters all colours alike, so what glows in
+// it keeps its hue: gold where the flame is near, amber further down.
+mat candlewax h=10 r=3.6 kind=0 color=rgb(.86,.82,.48)
   stock = .9,1,3
   d = len(p.x,p.z)
   a = atan(p.z,p.x)*r
-  pool = step(d,r-.5)*step(h-1.2,p.y)
+  pool = step(d,r-.5)*step(h-1.3,p.y)
   c = floor(a/2.1)
   run = step(.72,cellid((c+.5,3,kind)))*smooth(.55,.1,abs(a-(c+.5)*2.1)+.12*sfbm(p*.6+kind,2))*smooth(0,1.5,p.y-h*(.95-.8*cellid((c+.5,7,kind))))
   color = color*(1+.03*sfbm(p*.3,3))*mix((1,1,1),(1,.93,.72),pool)
@@ -118,7 +122,7 @@ mat candlewax h=10 r=3.6 kind=0 color=rgb(.86,.80,.66)
   coat = pool
   coatrough = .02
   sss = 1
-  radius = (.5,.4,.28)
+  radius = (.173,.168,.102)
   displace = (.07*sfbm(p*.22+kind,2)+.012*sfbm(p*1.6+kind,3)+.15*run)*(1-pool)
 
 // Soot glows yellow above, the wick shows through the clear foot, and a blue
@@ -129,15 +133,16 @@ def flame h=3.1 draught=1 :
   vapor h*.5,h*1.1,h*.4 smooth(1,.62,len(p.x-lean*p.y*p.y/h,p.z)/(h*.31*sqrt(max(p.y/h/s,.0001))*pow(max(1-p.y/h/s,.0001),1.15)))*(.0012+pow(smooth(.18,.52,p.y/h),2))*step(p.y,h*s) thick 9 dark 1 nits 17500*(1+.1*draught*wobble(3.4)) kelvin 1950
   vapor h*.4,h*.4,h*.4 smooth(.07,.02,abs(len(p.x,p.z)-h*.31*sqrt(max(p.y/h,.0001))*pow(max(1-p.y/h,.0001),1.15)))*smooth(0,.04,p.y/h)*smooth(.34,.14,p.y/h) thick 3 dark 1 nits 260 color rgb(.16,.17,1)
 
-// Burnt down a little: a thin rim, low where it ran over, around a clear pool.
+// Burnt down a little: a thin uneven rim, low where it ran over, around a clear
+// pool as deep as a finger is wide.
 def candle h=8..12 r=3.2..3.7 lit=1 : candlewax
   k = rnd()*50
   way = rnd()*6.28
-  lathe 0,0 r-.1,0 r,.12 r,h-.8 r-.01,h-.25 r-.06,h-.04 r-.16,h r-.26,h-.06 r-.34,h-.25 r-.44,h-.52 r-.7,h-.64 r-1,h-.66 0,h-.66 smooth h h r r kind k warp (p.x,p.y+smooth(h-.9,h-.2,p.y)*(.16*sfbm((atan(p.z,p.x)*1.1,k,0),2)-.34*smooth(.55,1,cos(atan(p.z,p.x)-way))),p.z)
-  tube .02,h-.8,0 0,h-.5,0 .03,h-.15,.01 .13,h+.12,.03 .24,h+.24,.04 radius .085 cotton color rgb(.010,.008,.007)
+  lathe 0,0 r-.1,0 r,.12 r,h-.8 r-.01,h-.25 r-.06,h-.04 r-.16,h r-.27,h-.07 r-.37,h-.3 r-.48,h-.7 r-.7,h-.94 r-1,h-1 0,h-1 smooth h h r r kind k warp (p.x,p.y+smooth(h-1.2,h-.2,p.y)*(.30*sfbm((atan(p.z,p.x)*1.1,k,0),2)-.42*smooth(.55,1,cos(atan(p.z,p.x)-way))),p.z)
+  tube .02,h-1.1,0 0,h-.8,0 .03,h-.45,.01 .13,h-.18,.03 .24,h-.06,.04 radius .085 cotton color rgb(.010,.008,.007)
   if lit
-    ball .075 seg 8 matte color rgb(.02,.01,.008) glow 900*rgb(1,.22,.03) at .25,h+.18,.04
-    flame 2.9..3.4 at .08,h-.36,.02
+    ball .075 seg 8 matte color rgb(.02,.01,.008) glow 900*rgb(1,.22,.03) at .25,h-.12,.04
+    flame 3.1..3.6 at .08,h-.70,.02
 
 // --- Kitchen
 
@@ -148,21 +153,27 @@ def teapot h=11 r=7.2 : porcelain
   mouth = disc .47 matte color rgb(.02,.02,.02) tilt 0,-52 at r*1.81,h*.995,0
   tube -r*.78,h*.76,0 -r*1.2,h*.92,0 -r*1.6,h*.7,0 -r*1.5,h*.38,0 -r*.93,h*.24,0 radius .8 flat .6
 
-// A pour-over kettle: a cone drawn from sheet, its foot rolled in, with a long
-// thin spout welded on and an open grip on a riveted strap. Steam finds its
-// way out where a def names a `mouth`: here the spout and a hole in the lid.
+// A pour-over kettle: a cone drawn from sheet, its foot rolled in, a long thin
+// spout that flares out of its side, and an open grip. That sits on a strap,
+// bent once, whose plate is riveted to the body. Steam finds its way out where
+// a def names a `mouth`: here the spout and a hole in the lid.
 def kettle h=13 r=7.5 : steel brushed
   lathe 0,.1 r*.93,.1 r*.95,0 r*.985,.04 r,.16 r*.995,.3 r*.975,.36 r*.98,.5 r*.965,h*.2 r*.735,h*.86 r*.72,h*.885 r*.715,h*.905 r*.70,h*.915 r*.685,h*.905 r*.68,h*.88 r*.68,h*.8 0,h*.8 smooth round .06
   lathe 0,h*.86 r*.655,h*.86 r*.665,h*.885 r*.662,h*.91 r*.645,h*.922 r*.2,h*.955 r*.12,h*.965 r*.1,h*1.02 r*.2,h*1.05 r*.205,h*1.12 r*.17,h*1.14 0,h*1.145 smooth round .05
   mouth = cyl .16 .03 matte color rgb(.01,.01,.01) at r*.38,h*.938,r*.1
-  tube r*.9,h*.165,0,1.22 r*1.16,h*.168,0,.98 r*1.42,h*.21,0,.8 r*1.56,h*.33,0,.7 r*1.64,h*.6,0,.58 r*1.77,h*.86,0,.5 r*1.95,h*.925,0,.46 r*2.1,h*.905,0,.44 radius .6
-  tube sqrt(r*r*.95-1.5*sin(u*6.2832)^2),h*.165+1.2*cos(u*6.2832),1.2*sin(u*6.2832) radius .1
+  tube r*.86,h*.165,0,1.75 r*.965,h*.165,0,1.42 r*1.05,h*.165,0,1.12 r*1.2,h*.172,0,.95 r*1.42,h*.21,0,.8 r*1.56,h*.33,0,.7 r*1.64,h*.6,0,.58 r*1.77,h*.86,0,.5 r*1.95,h*.925,0,.46 r*2.1,h*.905,0,.44 radius .6
   cyl .44 .9 hole .35 round .03 tilt 0,-101 at r*2.08,h*.91,0
   mouth = disc .37 matte color rgb(.01,.01,.01) tilt 0,-101 at r*2.17,h*.892,0
-  band -r*.72,h*.79 -r*.752,h*.84 -r*.86,h*.873 -r*1.05,h*.885 -r*1.3,h*.88 width 1.3 thick .18 smooth
+  // The plate lies against the cone, bent round it.
+  k = r*.23/(h*.66)
+  y = h*.665
+  b = r*.735+k*(h*.86-y)
+  box .16,2.7,2.1 round .07 warp (-(b+.06-p.x-k*p.y)*cos(p.z/b),y+p.y,(b+.06-p.x-k*p.y)*sin(p.z/b))
   for i 2
-    ball .25 scale 1,.45,1 at -r*(.862+.085*i),h*(.874+.006*i)+.09,0
-  tube -r*1.04,h*.885,0,.78 -r*1.16,h*.893,0,1.05 -r*1.42,h*.86,0,1.12 -r*1.64,h*.74,0,1.18 -r*1.72,h*.55,0,1.2 -r*1.7,h*.34,0,1.08 -r*1.68,h*.28,0,.95 radius 1 flat .66 rubber
+    ball .27 steel polished scale .42,1,1 at -(b+.13-k*.6)*cos(.57/b),y+.33,(i*2-1)*.57
+  band -b+k*1.2-.16,y+1.2 -b+k*2.4-.16,y+2.4 -b+k*3-.2,y+3 -b+.35,y+3.55 -b-.2,y+3.95 -b-1.1,y+4.08 -b-3.4,y+4.08 width 1.35 thick .2 smooth
+  box .5,.34,1.56 round .04 matte color rgb(.008,.008,.008) at -b-2.32,y+3.91,0
+  tube -b-2.2,y+4.08,0,.92 -b-2.7,y+4.12,0,1.04 -b-4.0,y+3.75,0,1.1 -b-5.3,y+2.7,0,1.17 -b-6.1,y+.6,0,1.2 -b-6.2,y-1.9,0,1.12 -b-6.05,y-3.4,0,1.0 radius 1 flat .7 plastic color rgb(.022,.022,.023) rough .5
 
 // Lettering wrapped around a body of radius r.
 def _wraptext words="FRAGILE" high=1 r=4 : matte
