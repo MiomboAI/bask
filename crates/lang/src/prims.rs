@@ -64,7 +64,7 @@ impl Args {
             .map(|p| if p.len() == 2 { Ok((p[0], p[1])) } else { Err("points here are pairs: x,y".to_string()) })
             .collect()
     }
-    fn path(&self, radius: f32) -> Result<Vec<(V3, f32)>, String> {
+    pub(crate) fn path(&self, radius: f32) -> Result<Vec<(V3, f32)>, String> {
         self.points
             .iter()
             .map(|p| match p[..] {

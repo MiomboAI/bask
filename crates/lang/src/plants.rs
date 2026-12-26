@@ -4,7 +4,8 @@
 use crate::prims::D::*;
 use crate::prims::Prim;
 use em_geo::bloom::Bloom;
-use em_geo::plants::{Clump, Fallen, Fronds, Leaf};
+use em_geo::plants::{Bristles, Clump, Fallen, Fronds, Leaf};
+use em_geo::profile::spline3;
 use em_geo::rocks::Rock;
 use em_geo::runnels::Runnels;
 use em_geo::tree::{Foliage, Tree};
@@ -37,6 +38,27 @@ pub const PLANTS: &[Prim] = &[
                 seed: a.num("seed") as u32,
             };
             Ok(c.mesh())
+        },
+    },
+    Prim {
+        // Hairs all over a tube along the same points.
+        name: "bristles",
+        params: &[
+            ("radius", Num(1.0)),
+            ("count", Req),
+            ("long", Num(0.25)),
+            ("width", Num(0.02)),
+            ("seed", Num(0.0)),
+        ],
+        points: true,
+        make: |a| {
+            let p = a.path(a.num("radius"))?;
+            if p.len() < 2 {
+                return Err("bristles need at least two x,y,z points".into());
+            }
+            let p = if a.traced || p.len() == 2 { p } else { spline3(&p, 12) };
+            let b = Bristles { count: a.count("count", 100_000), long: a.num("long"), width: a.num("width"), seed: a.num("seed") as u32 };
+            Ok(b.mesh(&p))
         },
     },
     Prim {
@@ -132,6 +154,7 @@ pub const PLANTS: &[Prim] = &[
             ("lip", Num(0.0)),
             ("cup", Num(0.0)),
             ("wave", Num(0.0)),
+            ("crumple", Num(0.0)),
             ("ring", Num(0.0)),
             ("seg", Num(10.0)),
             ("seed", Num(0.0)),
@@ -155,6 +178,7 @@ pub const PLANTS: &[Prim] = &[
                 lip: a.num("lip"),
                 cup: a.num("cup"),
                 wave: a.num("wave"),
+                crumple: a.num("crumple"),
                 ring: a.count("ring", 2_000),
                 seg: a.num("seg").clamp(2.0, 64.0) as usize,
                 seed: a.num("seed") as u32,

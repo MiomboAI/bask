@@ -34,6 +34,11 @@ fn swell(x: f32, z: f32, seed: u32) -> f32 {
 
 /// Over land when nothing is said, m/s: outdoors nothing is ever quite still.
 const LIGHT: f32 = 2.2;
+/// What a stem remembers of the wind: share of the critical damping, swings
+/// until it has forgotten, and moments looked at in that time.
+const DAMPED: f32 = 0.16;
+const SWINGS: f32 = 1.75;
+const PAST: usize = 14;
 
 impl Wind {
     pub fn over_land(&self) -> f32 {
@@ -50,7 +55,7 @@ impl Wind {
         let q = (p * 0.01) - self.dir * (speed * 1.4 * t);
         let side = v3(-self.dir.z, 0.0, self.dir.x);
         let (a, b) = (q.dot(self.dir), q.dot(side));
-        let gust = 0.65 * swell(a / 4.5, b / 9.0, 1) + 0.35 * swell(a / 1.6 + 7.3, b / 2.7, 2);
+        let gust = 0.55 * swell(a / 4.5, b / 9.0, 1) + 0.45 * swell(a / 1.3 + 7.3, b / 1.9, 2);
         speed * (0.35 + 0.95 * (gust * 1.9 - 0.45).clamp(0.0, 1.4))
     }
 
@@ -62,16 +67,24 @@ impl Wind {
     }
 
     /// How far something soft at `p` leans at time `t`, as the tangent of the
-    /// angle in x and z.
+    /// angle in x and z. Each stem is a spring with a pitch of its own: gusts
+    /// push it over, it swings back and past, and comes to rest.
     pub fn lean(&self, p: V3, t: f32, id: u64) -> V3 {
-        let force = self.gust(p, t);
+        let own = |k: u32| hash::unit(hash::combine(id as u32 ^ (id >> 32) as u32, k));
+        let pitch = TAU * (0.8 + 1.5 * own(0));
+        let step = SWINGS * TAU / pitch / PAST as f32;
+        let (mut push, mut all) = (0.0, 0.0);
+        for k in 0..PAST {
+            let ago = (k as f32 + 0.5) * step;
+            let still = (-DAMPED * pitch * ago).exp() * (pitch * ago).sin();
+            push += still * self.gust(p, t - ago);
+            all += still;
+        }
         let side = v3(-self.dir.z, 0.0, self.dir.x);
-        // Stems swing back and forth at their own pitch as well.
-        let own = hash::unit(id as u32 ^ (id >> 32) as u32);
-        let sway = 0.13 * (TAU * (1.1 + 0.7 * own) * t + TAU * 7.0 * own).sin();
-        let along = 0.085 * force * (1.0 + sway);
-        let across = 0.03 * force * (TAU * (0.8 + 0.6 * own) * t + 19.0 * own).sin();
-        self.dir * (along / (1.0 + along)) + side * across
+        let along = 0.10 * (0.7 + 0.6 * own(1)) * (push / all).max(-0.5 * LIGHT);
+        // Eddies behind its neighbours push it to the sides.
+        let across = 0.03 * self.gust(p + side * 340.0, t) * (pitch * 0.83 * t + TAU * own(2)).sin();
+        self.dir * (along / (1.0 + along.abs())) + side * across
     }
 }
 

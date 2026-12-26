@@ -174,6 +174,49 @@ impl Leaf {
     }
 }
 
+/// Stiff hairs that stand off a stem, a bud or a brush on all sides.
+pub struct Bristles {
+    pub count: usize,
+    pub long: f32,
+    pub width: f32,
+    pub seed: u32,
+}
+
+impl Bristles {
+    /// Hairs all over the round body of varying radius along `path`.
+    pub fn mesh(&self, path: &[(V3, f32)]) -> Mesh {
+        let mut m = Mesh::default();
+        let mut r = Rng::new(self.seed);
+        let mut ends = vec![0.0f32];
+        for w in path.windows(2) {
+            ends.push(ends[ends.len() - 1] + (w[1].0 - w[0].0).len());
+        }
+        let all = ends[ends.len() - 1];
+        for i in 0..self.count {
+            let at = all * (i as f32 + r.f()) / self.count as f32;
+            let k = ends.partition_point(|e| *e <= at).clamp(1, path.len() - 1);
+            let ((a, wide), (b, narrow)) = (path[k - 1], path[k]);
+            let t = ((at - ends[k - 1]) / (ends[k] - ends[k - 1]).max(1e-6)).min(1.0);
+            let along = (b - a).norm();
+            let (u, v) = along.basis();
+            let (sn, cs) = r.range(0.0, TAU).sin_cos();
+            let out = u * cs + v * sn;
+            let foot = a + (b - a) * t + out * (0.9 * (wide + (narrow - wide) * t));
+            let dir = (out + along * (0.25 * r.gauss()) + (v * cs - u * sn) * (0.2 * r.gauss())).norm();
+            let side = dir.cross(along).norm() * r.range(0.4, 1.0) + along * r.range(-0.8, 0.8);
+            let (tip, half) = (foot + dir * (self.long * r.range(0.6, 1.1)), side.norm() * (0.5 * self.width));
+            let (n, who, base) = (dir.cross(half).norm(), r.f(), m.p.len() as u32);
+            for (p, x, s) in [(foot - half, 0.0, 0.0), (foot + half, 1.0, 0.0), (tip, 0.5, 1.0)] {
+                m.p.push(p);
+                m.n.push(n);
+                m.uv.push(mark(who, x, s));
+            }
+            m.tri.push([base, base + 1, base + 2]);
+        }
+        m
+    }
+}
+
 /// Leaves that fell on the ground, dry and curled.
 pub struct Fallen {
     pub count: usize,

@@ -67,12 +67,57 @@ struct Shoot {
     order: usize,
     /// Share of its length before the first branch.
     bare: f32,
+    /// How much of its beginning is inside of what carries it, cm.
+    hidden: f32,
     /// How many shoots of a tree that is not coarse it stands for.
     many: f32,
 }
 
 /// Place, direction and radius along a grown shoot.
 type Joint = (V3, V3, f32);
+
+/// How far wood is from being round: a trunk stands on its roots, a branch
+/// widens into what carries it, and all of it has grown unevenly.
+struct Girth {
+    /// How many roots, and where the first of them is; none for a branch.
+    roots: Option<(f32, f32)>,
+    /// Where it comes to light, cm from its beginning, and its radius there.
+    from: f32,
+    r: f32,
+    /// Waves around and along it: how many around, radians per cm, phase,
+    /// height relative to the radius.
+    lumps: Vec<[f32; 4]>,
+}
+
+impl Girth {
+    fn new(s: &Shoot, from: f32, r: &mut Rng) -> Girth {
+        let roots = (s.p == V3::ZERO).then(|| (4.0 + (r.f() * 3.99).floor(), r.f() * TAU));
+        // Those of twigs nobody sees.
+        let lumps = (0..[8, 4, 0, 0][s.order]).map(|j| {
+            let many = 1.0 + (j as f32 * 1.4 + 2.0 * r.f()).floor();
+            // Longer than they are wide.
+            let along = many / s.r.max(1.0) * r.range(0.15, 0.6) * if r.f() < 0.5 { 1.0 } else { -1.0 };
+            [many, along, r.f() * TAU, 0.032 / many.sqrt()]
+        });
+        let lumps = lumps.collect();
+        Girth { roots, from, r: s.r, lumps }
+    }
+
+    /// Radius relative to that of a round one, in direction `a` around it and
+    /// `far` cm along it.
+    fn at(&self, a: f32, far: f32) -> f32 {
+        let up = (far - self.from).max(-0.4 * self.r) / self.r;
+        let foot = match self.roots {
+            Some((n, first)) => {
+                let ridge = (0.5 + 0.5 * (n * (a - first) + 0.7 * (2.0 * a + first).sin()).cos()).powf(1.6);
+                (-up / 0.85).exp() * (0.16 + 0.85 * ridge) + 0.07 * ridge * (-up / 6.0).exp()
+            }
+            None => 0.5 * (-up.max(0.0) / 1.1).exp(),
+        };
+        let lumps: f32 = self.lumps.iter().map(|[n, k, p, high]| high * (n * a + k * far + p).sin()).sum();
+        1.0 + foot + lumps
+    }
+}
 
 struct Growth<'a> {
     t: &'a Tree,
@@ -81,6 +126,10 @@ struct Growth<'a> {
     /// Direction the next branch grows in, seen along what carries it.
     turn: f32,
 }
+
+/// Width of the facets of a trunk and their height, cm.
+const FACET: f32 = 2.4;
+const TALL: f32 = 5.0;
 
 /// Angle between successive branches, which keeps them out of each other's
 /// shade.
@@ -97,6 +146,22 @@ fn fewer(n: usize, by: f32) -> usize {
     ((n as f32 / by.max(1.0)).ceil() as usize).max(1)
 }
 
+/// The same wood in steps of about `step`, bending evenly.
+fn even(line: &[Joint], step: f32) -> Vec<Joint> {
+    let mut out = vec![line[0]];
+    for w in line.windows(2) {
+        let ((p, d, r), (q, e, s)) = (w[0], w[1]);
+        let long = (q - p).len();
+        let n = (long / step).ceil().max(1.0) as usize;
+        out.extend((1..=n).map(|i| {
+            let t = i as f32 / n as f32;
+            let bow = (d * (1.0 - t) - e * t) * (t * (1.0 - t) * long);
+            (p + (q - p) * (t * t * (3.0 - 2.0 * t)) + bow, (d + (e - d) * t).norm(), r + (s - r) * t)
+        }));
+    }
+    out
+}
+
 fn along(line: &[Joint], q: f32) -> Joint {
     let last = line.len() - 1;
     let x = (q * last as f32).clamp(0.0, last as f32 - 1e-3);
@@ -110,21 +175,23 @@ impl Tree {
         let lean = around(V3::Y, g.r.f() * TAU) * (0.02 + 0.10 * self.gnarl * g.r.f());
         let (dir, r) = ((V3::Y + lean).norm(), self.radius);
         if self.forks <= 1 {
-            g.shoot(Shoot { p: V3::ZERO, dir, len: self.height, r, tip: 0.05, order: 0, bare: self.bare, many: 1.0 });
+            g.shoot(Shoot { p: V3::ZERO, dir, len: self.height, r, tip: 0.05, order: 0, bare: self.bare, hidden: 0.0, many: 1.0 });
             return g.m;
         }
         let len = (self.bare + 0.06) * self.height;
-        let trunk = g.wood(&Shoot { p: V3::ZERO, dir, len, r, tip: 0.8, order: 0, bare: 1.0, many: 1.0 });
+        let trunk = g.wood(&Shoot { p: V3::ZERO, dir, len, r, tip: 0.8, order: 0, bare: 1.0, hidden: 0.0, many: 1.0 });
         let first = g.r.f() * TAU;
         for k in 0..self.forks {
-            // One stem goes on, the others lean out around it.
+            // One stem goes on, the others lean out around it, some of them
+            // further down.
             let a = first + (k as f32 + 0.6 * g.r.f()) / self.forks as f32 * TAU;
-            let tilt = if k == 0 { 0.12 } else { g.r.range(0.35, 0.75) };
-            let (p, d, r) = along(&trunk, 0.97 - 0.10 * g.r.f() * k.min(1) as f32);
+            let (tilt, part, low) = if k == 0 { (0.10, 0.76, 0.0) } else { (g.r.range(0.4, 0.8), 0.5, 0.4 * g.r.f()) };
+            let (p, d, r) = along(&trunk, 0.97 - low);
             let dir = (d + around(d, a) * tilt).norm();
             let len = self.room(p, dir) * g.r.range(0.88, 1.0);
-            let r = r * (1.25 / self.forks as f32).sqrt() * g.r.range(0.8, 1.1);
-            g.shoot(Shoot { p, dir, len, r, tip: 0.07, order: 0, bare: 0.14, many: 1.0 });
+            let hidden = if k == 0 { 0.0 } else { 0.8 * r / (tilt / (1.0 + tilt * tilt).sqrt()) };
+            let r = r * part * g.r.range(0.85, 1.1);
+            g.shoot(Shoot { p, dir, len, r, tip: 0.07, order: 0, bare: 0.14, hidden, many: 1.0 });
         }
         g.m
     }
@@ -209,7 +276,7 @@ impl Growth<'_> {
         // The end itself goes on as a finer shoot.
         let (p, d, r) = along(&line, 1.0);
         let len = [0.09 * t.height, 0.3 * s.len, 0.4 * s.len][s.order];
-        self.shoot(Shoot { p, dir: d, len, r, tip: 0.3, order: (s.order + 1).max(2), bare: 0.1, many });
+        self.shoot(Shoot { p, dir: d, len, r, tip: 0.3, order: (s.order + 1).max(2), bare: 0.1, hidden: 0.0, many });
     }
 
     /// One branch at `q` along shoot `s`.
@@ -234,37 +301,43 @@ impl Growth<'_> {
         };
         // Shoots are as thick as their length needs, thinner than what
         // carries them.
+        let hidden = r / a.sin().max(0.4);
         let r = (0.0085 * len * (len / 100.0).powf(0.22)).min(0.72 * r).max(0.1);
         let bare = [0.0, 0.16, 0.12][s.order];
-        self.shoot(Shoot { p, dir, len, r, tip: 0.22, order: s.order + 1, bare, many });
+        self.shoot(Shoot { p, dir, len, r, tip: 0.22, order: s.order + 1, bare, hidden, many });
     }
 
     /// A tube along `line`.
     fn bark(&mut self, line: &[Joint], s: &Shoot) {
         let t = self.t;
-        let sides = ([14.0, 7.0, 4.0, 3.0][s.order] / t.coarse.sqrt()).round().max(3.0) as u32;
+        let sides = ([14.0, 7.0, 4.0, 3.0][s.order] / t.coarse.sqrt()).round().max(3.0);
+        // Close to the lens the wood of a trunk is seen to be uneven.
+        let fine = s.order == 0 && t.coarse <= 1.0;
+        let sides = if fine { (s.r * TAU / FACET).clamp(sides, 96.0) } else { sides } as u32;
+        let even = if fine { even(line, TALL.max(0.3 * s.r)) } else { line.to_vec() };
+        let hidden = if s.p == V3::ZERO { (line[1].0 - line[0].0).len() } else { s.hidden };
+        let girth = Girth::new(s, hidden, &mut Rng::new(t.seed ^ self.m.p.len() as u32));
         let base = self.m.p.len() as u32;
         let (mut u, _) = line[0].1.basis();
         let mut far = 0.0;
-        for (k, &(p, d, r)) in line.iter().enumerate() {
+        for (k, &(p, d, r)) in even.iter().enumerate() {
             u = (u - d * u.dot(d)).norm();
             let v = d.cross(u);
             if k > 0 {
-                far += (p - line[k - 1].0).len();
+                far += (p - even[k - 1].0).len();
             }
-            // The trunk widens into its roots, a branch into what carries it.
-            let foot = if s.p == V3::ZERO { 0.65 * (-far / (2.4 * r)).exp() } else { 0.25 * (-far / (2.0 * r)).exp() };
             for i in 0..=sides {
                 let a = i as f32 / sides as f32 * TAU;
-                let n = u * a.cos() + v * a.sin();
-                let swell = 1.0 + foot * (0.75 + 0.5 * (a * 5.0 + t.seed as f32).sin() * (s.p == V3::ZERO) as u8 as f32);
-                self.m.p.push(p + n * (r * swell));
-                self.m.n.push(n);
+                let (n, turn) = (u * a.cos() + v * a.sin(), v * a.cos() - u * a.sin());
+                let wide = girth.at(a, far);
+                let (more, on) = (girth.at(a + 0.03, far) - wide, girth.at(a, far + 1.0) - wide);
+                self.m.p.push(p + n * (r * wide));
+                self.m.n.push((n - turn * (more / (0.03 * wide)) - d * (on * r)).norm());
                 self.m.uv.push([a * line[0].2, far]);
             }
         }
         let row = sides + 1;
-        for k in 0..line.len() as u32 - 1 {
+        for k in 0..even.len() as u32 - 1 {
             for i in 0..sides {
                 let a = base + k * row + i;
                 self.m.tri.push([a, a + 1, a + row]);
@@ -316,7 +389,7 @@ impl Growth<'_> {
         };
         corner(0.0, 0.0, 0.0, 0.0);
         corner(1.0, 0.0, 0.0, -0.12 / self.t.slim);
-        let sides: &[_] = if self.t.coarse <= 1.0 { &[(0.26, 0.86), (0.60, 0.80)] } else { &[(0.42, 1.0)] };
+        let sides: &[_] = if self.t.coarse <= 1.0 { &[(0.26, 0.86), (0.60, 0.80)] } else { &[(0.42, 1.1)] };
         for x in [-1.0, 1.0] {
             sides.iter().for_each(|&(s, wide)| corner(s, x, wide, 0.3));
         }
@@ -427,7 +500,7 @@ mod tests {
         let b = m.bounds();
         assert!(b.hi.y > 1200.0 && b.hi.y < 1650.0, "{b:?}");
         assert!(b.size().x > 1000.0 && b.size().x < 1800.0, "{b:?}");
-        assert!(m.tri.len() > 40_000 && m.tri.len() < 220_000, "{}", m.tri.len());
+        assert!(m.tri.len() > 40_000 && m.tri.len() < 280_000, "{}", m.tri.len());
         assert_eq!(m.tri.len(), m.slot.len());
         let agree = (0..m.tri.len()).filter(|&t| m.n[m.tri[t][0] as usize].dot(m.face_normal(t, 0.0)) > 0.0).count();
         assert!(agree as f32 > 0.995 * m.tri.len() as f32, "{agree} of {}", m.tri.len());
@@ -439,10 +512,13 @@ mod tests {
     #[test]
     fn coarser_trees_keep_their_crown() {
         let fine = oak(1.0).mesh();
+        // One tree may lose a stem, a wood does not.
+        let wood = |coarse: f32| (4..8).map(|seed| green(&Tree { seed, ..oak(coarse) }.mesh())).sum::<f32>();
+        let full = wood(1.0);
         for (coarse, less) in [(2.0, 2), (8.0, 20), (32.0, 200)] {
             let m = oak(coarse).mesh();
             assert!(m.tri.len() * less < fine.tri.len(), "{coarse}: {} of {}", m.tri.len(), fine.tri.len());
-            let k = green(&m) / green(&fine);
+            let k = wood(coarse) / full;
             assert!(k > 0.8 && k < 1.25, "{coarse}: leaf area changes by {k}");
             assert!((m.bounds().hi.y / fine.bounds().hi.y - 1.0).abs() < 0.15);
         }

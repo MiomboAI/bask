@@ -38,8 +38,10 @@ pub struct Bloom {
     /// Degrees by which each side is bent up, besides following the round of
     /// the flower.
     pub cup: f32,
-    /// Crumpling of the rim relative to the width.
+    /// Undulation of the rim, and depth of the folds that a petal keeps from
+    /// being packed in its bud, relative to the width.
     pub wave: f32,
+    pub crumple: f32,
     /// Petals to a ring; 0 sets them in a spiral, as most flowers do that
     /// have many.
     pub ring: usize,
@@ -53,6 +55,26 @@ const GOLDEN: f32 = 2.399_963;
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+/// Creases every which way, but most of them along the petal: sums of waves
+/// that break at their crests, the narrower the lower.
+struct Folds([[f32; 4]; 9]);
+
+impl Folds {
+    fn new(seed: u32) -> Folds {
+        let mut r = Rng::new(seed);
+        Folds(std::array::from_fn(|j| {
+            let many = 2.2 * 1.36f32.powi(j as i32);
+            let slant = r.range(-0.9, 0.9);
+            [many * slant.cos(), many * slant.sin() * 1.3, r.range(0.0, PI), many.powf(-0.8)]
+        }))
+    }
+
+    /// Height at `x` across, from -1 to 1, and `s` along the petal.
+    fn at(&self, x: f32, s: f32) -> f32 {
+        self.0.iter().map(|[a, b, p, high]| high * (2.0 / PI - (a * x + b * s + p).sin().abs())).sum()
+    }
 }
 
 impl Bloom {
@@ -102,7 +124,10 @@ impl Bloom {
         let seat = self.seat.to_radians();
         let (phase, twist) = ([r.range(0.0, TAU), r.range(0.0, TAU)], 0.12 * r.gauss());
         let who = r.f();
-        let ribs = (self.seg * 2 / 3).clamp(2, 24) as u32;
+        // Folds want as many steps across as along.
+        let square = if self.crumple > 0.0 { (self.width / self.length).max(1.0) * 1.4 } else { 1.0 };
+        let ribs = ((self.seg as f32 * square * 2.0 / 3.0) as usize).clamp(2, 48) as u32;
+        let folds = Folds::new(self.seed ^ m.p.len() as u32);
         let base = m.p.len() as u32;
         // Inner petals stand a little higher and closer to the middle.
         let mut c = out * (self.core * lerp(0.82, 1.0, q)) - V3::Y * (0.015 * len * q);
@@ -123,6 +148,7 @@ impl Bloom {
             let round = w * up.max(0.0) / c.dot(out).max(0.15 * w);
             let bend = (round + cup * (PI * s.min(0.5)).sin()).clamp(-2.6, 2.6);
             let limp = self.wave * half * s * s;
+            let packed = self.crumple * half * (s * 3.0).min(1.0);
             // At a round foot they lie around the heart like tiles.
             let far = c.dot(out).max(1e-3);
             let laid = if seat == 0.0 { 0.0 } else { (1.0 - up).max(0.0) * (1.0 - s / 0.35).max(0.0) / far };
@@ -137,7 +163,7 @@ impl Bloom {
                 let short = self.notch * len * s.powi(6) * (1.0 - x.abs()).powi(2);
                 let turn = across * w * laid;
                 let across = across * if turn.abs() > 1e-3 { turn.sin() / turn } else { 1.0 };
-                let p = c - out * (far * (1.0 - turn.cos())) + side * (across * w) + face * (rise * w + limp * crumple * (0.35 + 0.65 * x * x) + twist * x * w * s)
+                let p = c - out * (far * (1.0 - turn.cos())) + side * (across * w) + face * (rise * w + limp * crumple * (0.35 + 0.65 * x * x) + packed * folds.at(x, s) + twist * x * w * s)
                     - along * short;
                 m.p.push(p);
                 m.n.push(face);
@@ -176,6 +202,7 @@ mod tests {
         lip: 60.0,
         cup: 10.0,
         wave: 0.05,
+        crumple: 0.0,
         ring: 0,
         seg: 12,
         seed: 5,

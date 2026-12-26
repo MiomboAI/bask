@@ -47,12 +47,21 @@ mat floret color=rgb(.66,.40,.015)
   rough = .75
   spec = .2
 
-def _stem h=20 r=.12 bow=1 cut=0 coarse=1 : greenstem
+mat stemhair color=rgb(.62,.60,.40)
+  through = .6
+  rough = .6
+  spec = .2
+  thin = 1
+
+def _stem h=20 r=.12 bow=1 cut=0 hairy=0 coarse=1 : greenstem
   a = -1..1
   b = -1..1
+  c = -1..1
   s = max(cut,h*.02)
   if coarse<2
-    tube 0,-.3,0,r*1.2 0,s,0,r*1.15 bow*a,s+(h-s)*.4,bow*b,r*1.05 bow*.6*a,s+(h-s)*.75,bow*.6*b,r 0,h,0,r seg 10
+    tube 0,-.3,0,r*1.2 0,s,0,r*1.15 bow*a,s+(h-s)*.4,bow*b,r*1.05 bow*.7*c,s+(h-s)*.75,bow*.6*b,r 0,h,0,r seg 10
+    if hairy
+      bristles 0,s,0,r bow*a,s+(h-s)*.4,bow*b,r bow*.7*c,s+(h-s)*.75,bow*.6*b,r 0,h,0,r count h*10 long hairy width .025 seed 0..99999 stemhair
   else
     tube 0,0,0,r*1.2 bow*a,s+(h-s)*.4,bow*b,r 0,h,0,r straight seg 3
 
@@ -77,20 +86,54 @@ mat poppypod color=rgb(.115,.145,.055)
   rough = .7
   spec = .3
 
-def poppy h=38..62 r=3.6..4.7 cut=0 crowd=1 coarse=1 kinds=12 : petal color rgb(.72,.034,.004) foot rgb(.018,.004,.010) deep .34 veins .16
+// Petals of crumpled silk with a black blotch at the foot.
+mat poppypetal : petal color=rgb(.80,.045,.006) foot=rgb(.015,.004,.010) veins=.10
+  blot = smooth(.30,.20,uv.y+.10*line+.10*abs(fract(uv.x)-.5))
+  color = mix(color*(1+.25*line),foot,blot)
+  through = mix(.62,.2,blot)
+  bump = .035*line+.02*sfbm((uv.x*13,uv.y*9,id),3)
+  rough = .45
+  spec = .2
+  sheen = .15
+
+// The bud nods on its hook until it opens.
+def _poppybud h=40 coarse=1 : greenstem
+  a = -2..2
+  b = .8..1.6
+  r = .45..0.6
+  tube 0,-.3,0,.11 a,h*.45,a*.4,.1 0,h*.9,0,.085 b*.3,h,0,.08 b,h+.1,0,.075 b*1.35,h-1,0,.08 seg max(3,7/coarse)
+  group at b*1.35,h-1-r*1.7,0
+    ball r seg 20/coarse scale 1,1.7,1 greenstem color rgb(.13,.19,.07)
+    if coarse<2
+      bristles 0,-1.6*r,0,.3*r 0,-.9*r,0,.85*r 0,0,0,r 0,.9*r,0,.85*r 0,1.6*r,0,.3*r count 110 long .22 width .025 seed 0..99999 stemhair
+  if coarse<2
+    bristles 0,h*.05,0,.1 a,h*.45,a*.4,.1 0,h*.9,0,.085 b*.3,h,0,.08 b,h+.1,0,.075 b*1.35,h-1,0,.08 count h*10 width .025 seed 0..99999 stemhair
+
+// What is left when the petals have fallen: a barrel with a flat lid.
+def _poppyhead h=44 coarse=1 : greenstem
+  r = .42..0.58
+  _stem h=h r=.10 bow=h*.06 hairy .2 coarse coarse
+  lathe 0,0 .12,0 .32,.18 r,.7 r*1.02,1.15 r*.9,1.45 r*1.1,1.5 r*1.12,1.56 r*.4,1.7 0,1.74 at 0,h,0 seg 20/coarse poppypod
+
+// Where it grows, buds and seed heads stand beside the flower.
+def poppy h=42..58 r=3.4..4.4 cut=0 crowd=1 coarse=1 kinds=16 : poppypetal
   long = if(cut>0,max(14,cut*(1.7..2.1)),h)
   s = r*crowd
-  wide = 34..74
-  _stem long .15*crowd bow long*.08 cut cut coarse coarse
+  wide = 22..64
+  _stem h=long r=.11*crowd bow=long*.07 cut cut hairy .22 coarse coarse
   if cut<1&coarse<4
-    fronds 4 length long*.42 width long*.16 pairs 7/coarse slim .32 lean 40 curl 45 bare .2 seed 0..99999 stalkleaf
-  head = group at 0,long,0 turn 0..360 tilt 4..46
-    bloom 4 s width s*1.42 ring 2 inner .9 widest .66 foot .34 core s*.07 open wide closed wide-11 curl -26 lip 24 cup 4 wave .11 seg max(3,20/coarse) seed 0..99999
+    fronds 6 length long*.42 width long*.16 pairs 7/coarse slim .32 lean 34 curl 45 bare .2 seed 0..99999 stalkleaf
+    if rnd()<.7
+      _poppybud long*(.6..0.92) coarse coarse at -5..5,0,-5..5 turn 0..360
+    if rnd()<.4
+      _poppyhead long*(.75..1.02) coarse coarse at -6..6,0,-6..6
+  head = group at 0,long,0 turn 0..360 tilt 4..38
+    bloom if(rnd()<.12,3,4) s width s*1.5 ring 2 inner .94 widest .68 foot .42 core s*.06 seat 48 open wide closed wide-9 curl -12..6 lip 8..34 cup 6 wave .10 crumple .10 seg max(3,24/coarse) seed 0..99999
     if coarse<4
-      lathe 0,0 s*.07,0 s*.105,s*.12 s*.11,s*.20 s*.15,s*.225 s*.13,s*.245 0,s*.27 seg 24/coarse poppypod
-      blades 90/coarse s*.34 width s*.016*coarse radius s*.10 lean 38 curl 12 seg 2 seed 0..99999 matte color rgb(.012,.010,.016)
-      for i floor(80/coarse^2)
-        ball s*.020*coarse seg 8/coarse scale 1,1.5,1 at cos(i*2.4)*s*(.14+.16*hash(i)),s*(.16+.14*hash(i+9)),sin(i*2.4)*s*(.14+.16*hash(i)) matte color rgb(.018,.013,.028)
+      lathe 0,0 s*.06,0 s*.10,s*.10 s*.12,s*.20 s*.15,s*.225 s*.14,s*.245 0,s*.26 seg 24/coarse poppypod
+      blades 110/coarse s*.27 width s*.014*coarse radius s*.09 lean 40 curl 10 seg 2 seed 0..99999 matte color rgb(.012,.010,.016)
+      for i floor(90/coarse^2)
+        ball s*.017*coarse seg 8/coarse scale 1,1.6,1 at cos(i*2.4)*s*(.13+.13*hash(i)),s*(.13+.12*hash(i+9)),sin(i*2.4)*s*(.13+.13*hash(i)) matte color rgb(.018,.013,.028)
 
 // Six broad petals that overlap, cream at the foot, with a deeper line up the
 // middle and paler towards their edges, silky along the grain.
