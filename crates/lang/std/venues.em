@@ -148,7 +148,7 @@ set studio lux=1600 color=#b7b1a6
 
 // Night, after rain: shop windows, signs, lamps and cars, and all of it again
 // in the wet road. The subject stands on a low wall.
-set street lux=30
+set street lux=200
   stand = box 150,92,46 round 1.5 concrete worn
   moon low back
   box 3000,4,9000 round 0 asphalt wet puddles .35 at 0,-4,-3000
@@ -163,9 +163,9 @@ set street lux=30
       panel 90,140 nits 4..40 kelvin 2300..4200 turn -90 at -606,420+(i%4)*290,100-floor(i/4)*430+rnd(-40,40)
     if rnd()>.45
       panel 90,140 nits 4..40 kelvin 2300..4200 turn 90 at 806,420+(i%4)*290,60-floor(i/4)*430+rnd(-40,40)
-  // Shops at street level.
+  // Shops at street level; the first one is open and lights the subject.
   for i 9
-    panel 300,190 nits 50..190 kelvin 2700..5200 fade .4 turn -90 at -604,60,150-i*620
+    panel 300,190 nits if(i,rnd(50,190),1500) kelvin if(i,rnd(2700,5200),3300) fade .4 turn -90 at -604,60,150-i*620
     panel 300,190 nits 50..190 kelvin 2700..5200 fade .4 turn 90 at 804,60,-100-i*620
     panel 220,36 nits 120..420 color=hsv(rnd(),rnd(.5,.95),1) turn -90 at -598,285,150-i*620
     panel 40,150 nits 150..500 color=hsv(rnd(),rnd(.6,.95),1) at 730,260,-160-i*620
