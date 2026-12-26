@@ -17,6 +17,16 @@ const ICE: f32 = 8.5;
 /// Beyond this distance the air hides everything.
 const FAR: f32 = 140.0;
 
+/// Lumps are looked up at the outline of their heap, but for this share of the
+/// way: there they stand on it, while in free space some would float.
+const OUTSIDE: f32 = 0.85;
+
+/// Where to look up the lumps on a heap, and how large they may be to be carried by it.
+struct Lumps {
+    at: V3x8,
+    large: Fx8,
+}
+
 /// A sheet of heaped clouds that grow from a common base.
 struct Heaps {
     base: f32,
@@ -59,17 +69,18 @@ fn phase(g: f32, c: Fx8) -> Fx8 {
 
 impl Heaps {
     /// Signed depth below the smooth outline of the heaps, in units of
-    /// `size`; positive inside.
-    fn body(&self, p: V3x8) -> Fx8 {
+    /// `size`, positive inside, and the lumps that stand on it there.
+    fn body(&self, p: V3x8) -> (Fx8, Lumps) {
         let q = V3x8::new(p.x, p.y - self.base, p.z) * (1.0 / self.size);
         let bend = noise::gradient::<true>(q * 0.8 + V3x8::splat(v3(3.7, 0.0, 9.1))).1;
         // Heaps gather in streets and leave wide gaps elsewhere.
-        let crowd = noise::gradient::<false>(V3x8::new(q.x * 0.23, splat(5.5), q.z * 0.23)).0;
-        let share = crowd * 0.45 + self.cover;
+        let crowd = noise::gradient::<false>(V3x8::new(q.x * 0.21, splat(5.5), q.z * 0.21)).0;
+        let share = crowd * 0.8 + self.cover;
         let (x, z) = (q.x + bend.x * 0.16, q.z + bend.z * 0.16);
         let (fx, fz) = (x.floor(), z.floor());
         let (ix, iz) = (fx.to_int(), fz.to_int());
         let mut best = splat(-1.0);
+        let mut lumps = Lumps { at: p, large: Fx8::zero() };
         for k in 0..9 {
             let (cx, cz) = (k % 3 - 1, k / 3 - 1);
             let h = (ix + Ix8::splat(cx)) * Ix8::splat(0x27d4_eb2f) + (iz + Ix8::splat(cz)) * Ix8::splat(0x1656_67b1);
@@ -80,14 +91,21 @@ impl Heaps {
             let (jx, jz, u) = (part(h), part(h.shr::<10>()), part(h.shr::<20>()));
             let v = part((h * Ix8::splat(0x1b87_3593)).shr::<13>());
             // Heaps shrink towards the gaps instead of ending abruptly.
-            let r = (u * u * 0.5 + 0.24) * (0.75 + 0.5 * self.cover) * ((share - v) * 5.0).saturate();
+            let r = (u * u * 0.55 + 0.22) * (0.75 + 0.5 * self.cover) * ((share - v) * 5.0).saturate();
             let dx = x - fx - jx - cx as f32;
             let dz = z - fz - jz - cz as f32;
             let dy = q.y / ((u * 0.7 + 0.65) * self.tall);
-            let depth = r - (dx * dx + dz * dz + dy * dy).sqrt();
-            best = r.gt(splat(0.05)).select(join(best, depth, 0.12), best);
+            let far = (dx * dx + dz * dz + dy * dy).sqrt();
+            let depth = r - far;
+            let there = r.gt(splat(0.09));
+            let nearest = there & depth.gt(best);
+            // Towards the outline, as seen from the middle of the heap.
+            let out = (r / far.max(splat(0.05)) - 1.0) * (OUTSIDE * self.size);
+            lumps.at = V3x8::select(nearest, p + V3x8::new(dx, q.y, dz) * out, lumps.at);
+            lumps.large = nearest.select((r * 2.6).min(Fx8::one()), lumps.large);
+            best = there.select(join(best, depth, 0.12), best);
         }
-        best
+        (best, lumps)
     }
 
     /// Rounded lumps on lumps, from the size of a house block to the finest
@@ -101,7 +119,9 @@ impl Heaps {
             if !keep.gt(Fx8::zero()).any() {
                 break;
             }
-            sum += (splat(0.5) - noise::cells::<false>(q, Fx8::zero()).near) * keep * amp;
+            // Round on top, with sharp creases between.
+            let near = noise::cells::<false>(q, Fx8::zero()).near;
+            sum += (splat(0.36) - near * near) * keep * amp;
             q = q * 2.17 + V3x8::splat(v3(11.3, 4.7, -8.9));
             width = width * 2.17;
             amp *= 0.56;
@@ -112,8 +132,8 @@ impl Heaps {
     /// Droplet density in [0, 1] from the depth inside a heap at height `y`.
     /// It rises slowly at first: where dry air mixes in, a cloud thins out.
     fn density(&self, depth: Fx8, y: Fx8) -> Fx8 {
-        let floor = ((y - self.base) * (7.0 / self.size)).saturate();
-        let k = (depth * 24.0).saturate();
+        let floor = ((y - self.base) * (24.0 / self.size)).saturate();
+        let k = (depth * 40.0).saturate();
         k * (k * 0.8 + 0.2) * floor
     }
 
@@ -124,14 +144,21 @@ impl Heaps {
         noise::fbm::<false>(q, width * f, 5, 0.6).v * 0.045
     }
 
+    /// How much more cloud than usual there is over a place on the base: it
+    /// hangs lower there and is darker. About 0.
+    fn thick(&self, p: V3x8, width: Fx8) -> Fx8 {
+        let f = 1.6 / self.size;
+        noise::fbm::<false>(V3x8::new(p.x * f, splat(3.5), p.z * f), width * f, 5, 0.55).v
+    }
+
     /// Optical depth from `p` towards the sun.
     fn shade(&self, p: V3x8, sun: V3, width: Fx8) -> Fx8 {
         let (mut from, mut tau) = (0.0, Fx8::zero());
         for k in 0..6 {
             let to = 0.035 * 2f32.powi(k);
             let q = p.madd(V3x8::splat(sun), splat((from + to) * 0.5 * self.size));
-            let d = self.body(q);
-            let d = if d.gt(splat(-0.25)).any() { d + self.lumps(q, width, 3) } else { d };
+            let (d, on) = self.body(q);
+            let d = if d.gt(splat(-0.25)).any() { d + self.lumps(on.at, width, 3) * on.large } else { d };
             tau += self.density(d, q.y) * ((to - from) * self.size * DENSE);
             from = to;
         }
@@ -154,17 +181,18 @@ impl Heaps {
             }
             let p = at(d, t);
             let width = t * step;
-            let mut depth = self.body(p);
+            let (mut depth, on) = self.body(p);
             // A gap in the clouds keeps the sun's disc clear.
             let near_sun = (d.dot(V3x8::splat(sun)) - 0.9945) * 90.0;
             depth = depth - near_sun.max(Fx8::zero());
-            let mut ao = Fx8::one();
+            let (mut ao, mut thick) = (Fx8::one(), Fx8::zero());
             if depth.gt(splat(-0.25)).any() {
-                let l = self.lumps(p, width, 6);
-                depth += l + self.wisps(p, width);
+                let l = self.lumps(on.at, width, 7) * on.large;
+                depth += l + self.wisps(p, width) * on.large;
                 ao = (l * 2.4 + 0.7).clamp(0.2, 1.0);
+                thick = self.thick(p, width);
             }
-            let rho = live.select(self.density(depth, p.y), Fx8::zero());
+            let rho = live.select(self.density(depth, p.y + thick * (0.05 * self.size)), Fx8::zero());
             let inside = rho.gt(Fx8::zero());
             // Approach the surface as fast as is safe, then take small steps.
             let fine = width.max(splat(0.006 * self.size)).min(splat(0.05 * self.size));
@@ -181,7 +209,8 @@ impl Heaps {
                     (a, b, g) = (a * 0.68, b * 0.42, g * 0.55);
                 }
                 let h = ((p.y - self.base) * (1.4 / (self.size * self.tall))).saturate();
-                s += V3x8::mix(V3x8::splat(self.below), V3x8::splat(self.above), h) * ao;
+                let under = Fx8::one() - thick * (Fx8::one() - h) * 1.1;
+                s += V3x8::mix(V3x8::splat(self.below), V3x8::splat(self.above), h) * ao * under;
                 let gone = Fx8::one() - (rho * go * -DENSE).exp();
                 let w = *pass * gone;
                 *light += s * w;
