@@ -71,8 +71,9 @@ pub(super) struct Basin {
     liquid: Liquid,
     /// Tag, id and material of what was there first, or of the first pour.
     body: (u64, u64, Arc<[Mat]>),
-    /// The air and the skin that bubbles are made of, if anything makes some.
-    bubble: Option<[Arc<[Mat]>; 2]>,
+    /// The air, the skin and the froth that bubbles are made of, if anything
+    /// makes some.
+    bubble: Option<[Arc<[Mat]>; 3]>,
     /// Whether two different liquids meet.
     mixes: bool,
     /// The fill this replaces.
@@ -169,10 +170,11 @@ impl Basin {
         // A ray keeps apart which bodies it is inside of by their pieces: what
         // may overlap has to be several.
         let mut all = vec![own(1, d.body, mats), own(3, d.drops, mats)];
-        if let Some([air, skin]) = &self.bubble {
-            all.extend([own(2, d.bubbles, air), own(4, d.domes, skin)]);
+        if let Some([air, skin, froth]) = &self.bubble {
+            let [wide, fine] = d.domes;
+            all.extend([own(2, d.bubbles, air), own(4, wide, skin), own(5, fine, froth)]);
         }
-        all.extend(d.crowns.into_iter().map(|(k, m)| own(5 + k as u64, m, mats)));
+        all.extend(d.crowns.into_iter().map(|(k, m)| own(6 + k as u64, m, mats)));
         all.extend(d.strands.into_iter().zip(&self.pours).map(|(m, p)| (p.tag, p.id, m, &p.jug.mats)));
         all.retain(|m| !m.2.tri.is_empty());
         let piece = |(tag, id, m, mats): (u64, u64, _, &Arc<[Mat]>)| (tag, Piece {
@@ -212,7 +214,12 @@ impl Builder<'_> {
         if a.key == b.key || (a.mat.interior.is_some() && b.mat.interior.is_some()) {
             return Ok(None);
         }
-        let ((absorbs, scatters), (absorbs2, scatters2)) = (substance(a), substance(b));
+        self.stirred(substance(a), substance(b), at).map(Some)
+    }
+
+    /// Something that takes light away and scatters it, both per cm, on its way
+    /// to something else that does.
+    fn stirred(&mut self, (absorbs, scatters): (V3, f32), (absorbs2, scatters2): (V3, f32), at: Span) -> Result<Mat> {
         let sets = [
             ("absorbs", Val::color(absorbs)),
             ("scatters", Val::k(scatters)),
@@ -220,7 +227,15 @@ impl Builder<'_> {
             ("scatters2", Val::k(scatters2)),
         ];
         let sets = sets.into_iter().map(|(n, v)| (n.to_string(), v)).collect();
-        self.material(&MatRef { name: "stirred".into(), sets, mods: vec![] }, at).map(Some)
+        self.material(&MatRef { name: "stirred".into(), sets, mods: vec![] }, at)
+    }
+
+    /// What bubbles of a liquid too fine to look through are together: its own
+    /// films, with walls everywhere that scatter light.
+    pub(super) fn froth(&mut self, liquid: &Mat, at: Span) -> Result<Mat> {
+        const WALLS: f32 = 24.0;
+        let films = (substance(liquid).0, WALLS);
+        self.stirred(films, films, at)
     }
 
     /// What a liquid does to something porous that has drunk it: what light

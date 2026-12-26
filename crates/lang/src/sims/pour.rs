@@ -24,8 +24,9 @@ use std::sync::Arc;
 /// What a pouring statement asks for, in the coordinates of its group.
 pub struct Jug {
     pub mats: Arc<[Mat]>,
-    /// What bubbles in it are made of, and the skin of those that float on it.
-    pub bubble: [Arc<[Mat]>; 2],
+    /// What bubbles in it are made of, the skin of those that float on it, and
+    /// the froth that the finest of them are.
+    pub bubble: [Arc<[Mat]>; 3],
     /// What it does to a thing that soaks it up.
     stain: Arc<[Mat]>,
     pub liquid: Liquid,
@@ -292,7 +293,7 @@ impl Builder<'_> {
             None => None,
         };
         let [air, skin] = ["air", "bubble"].map(|m| MatRef { name: m.into(), ..MatRef::default() });
-        let stain = self.stain(&mat, at)?;
+        let (stain, froth) = (self.stain(&mat, at)?, self.froth(&mat, at)?);
         let vessel = match (fill, solid) {
             (Some((xf, f)), _) => Some((f.vessel.placed(&xf), true)),
             (None, Some(s)) => self.cache.bakes.pools.vessel(s, s.middle(), false).map(|v| ((*v).clone(), false)),
@@ -316,7 +317,7 @@ impl Builder<'_> {
             aim,
             vessel,
             mixture: mixture.map(|m| [m].into()),
-            bubble: [[self.material(&air, at)?].into(), [self.material(&skin, at)?].into()],
+            bubble: [[self.material(&air, at)?].into(), [self.material(&skin, at)?].into(), [froth].into()],
             stain: [stain].into(),
             liquid,
             mats: [mat].into(),

@@ -201,9 +201,9 @@ mat pulp r=2.7 parts=9 kind=0 color=rgb(.87,.74,.13) skin=rgb(.76,.45,.008)
   q = (d*1.15+3*cellid((floor(f*6),i,kind))+.2*sfbm(p*1.5,2),f*6+.25*sfbm(p*1.1+kind,2),i*7+kind)
   sac = smooth(0,.34,crack(q))
   white = mix(rgb(.84,.76,.54),color,.10)
-  color = mix(mix(white,skin,smooth(.09,.03,r-d)),color*(.62+.42*sac)*(.85+.3*cellid(q)),flesh)
-  rough = mix(.6,.10,flesh)
-  coat = flesh
+  color = mix(mix(white,skin,smooth(.09,.03,r-d)*step(.5,n.y)),mix(white,color,.82+.18*sac)*(.85+.3*cellid(q)),flesh)
+  rough = mix(.6,.2,flesh)
+  coat = .7*flesh
   coatrough = .04
   sss = mix(.6,1,flesh)
   radius = (.42,.34,.12)
@@ -224,7 +224,7 @@ def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 seeds=2 skin=rgb(.76,.45,.008)
     lathe 0,0 r*.13,.02 r*.24,m*.08 r*.6,m*.26 r*.93,m*.65 r,m r*.94,m*1.38 r*.62,m*1.75 r*.25,m*1.9 r*.16,m*2 0,m*1.99 smooth color skin kind k
   if cut==1
     lathe 0,0 r*.13,.02 r*.24,m*.08 r*.6,m*.26 r*.93,m*.65 r,m smooth color skin kind k
-    lathe 0,m r,m r*.985,m-.4 pulp r r parts parts kind k color flesh skin skin
+    lathe 0,m r,m r*.94,m-.4 pulp r r parts parts kind k color flesh skin skin
     for i seeds
       group turn i*140+(0..100)
         lathe 0,0 .06,.08 .19,.45 .22,.7 .12,.92 0,.97 smooth _seed tilt 86..94,0 at 0,m-(0...12),r*(.2...36)
@@ -667,7 +667,7 @@ def ice_cube size=2.6 kinds=4 : ice
   for i 240
     d = m*(.04+.62*rnd())
     l = m*(.05...3)
-    tube 0,d,0 -.02...02,d+l*.5,0 0,d+l,0 radius .003...012 seg 4 _needle tilt 0..180,0 turn 0..360 at m*(-.3...3),m*(.75..1.25),m*(-.3...3)
+    tube 0,d,0 -.02...02,d+l*.5,0 0,d+l,0 radius .003...012 seg 4 _needle tilt 0..180,0 turn 0..360 at m*(-.42...42),m*(.65..1.35),m*(-.42...42)
   for i 40
     ball .012...04 seg 8 _needle at m*(-.45...45),m*(.5..1.5),m*(-.45...45)
   for i 3

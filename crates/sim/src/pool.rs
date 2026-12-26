@@ -243,9 +243,10 @@ pub struct Drawn {
     pub body: Mesh,
     /// One for each stream, empty before it begins and after it ends.
     pub strands: Vec<Mesh>,
-    /// Air in the liquid, and the skins of what floats on it.
+    /// Air in the liquid, and the skins of what floats on it: of what is wide
+    /// enough to look through, and of froth.
     pub bubbles: Mesh,
-    pub domes: Mesh,
+    pub domes: [Mesh; 2],
     /// What a splash has thrown up: crowns by their numbers, and drops.
     pub crowns: Vec<(u32, Mesh)>,
     pub drops: Mesh,

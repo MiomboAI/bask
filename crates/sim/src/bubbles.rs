@@ -76,19 +76,25 @@ pub fn spheres(open: &[Bubble], close: &[Bubble]) -> Mesh {
     copies(open, close, |_| 0, &[shapes::sphere(1.0, 16)])
 }
 
-/// Only the upper halves of them, coarser for small ones.
-pub fn domes(open: &[Bubble], close: &[Bubble]) -> Mesh {
+/// Only the upper halves of them: those one can see through, and those so fine
+/// that they only scatter light, as froth does.
+pub fn domes(open: &[Bubble], close: &[Bubble]) -> [Mesh; 2] {
     let half = |sides| {
         let mut m = shapes::sphere(1.0, sides);
         let p = std::mem::take(&mut m.tri);
         m.tri = p.into_iter().filter(|t| t.iter().all(|&i| m.p[i as usize].y > -1e-3)).collect();
         m
     };
-    copies(open, close, |b| (b.r < SMALL) as usize, &[half(24), half(12)])
+    let balls = [half(24), half(12), half(8)];
+    [false, true].map(|fine| {
+        let these: Vec<Bubble> = open.iter().filter(|b| (b.r < FINE) == fine).copied().collect();
+        copies(&these, close, |b| if fine { 2 } else { (b.r < SMALL) as usize }, &balls)
+    })
 }
 
-/// Up to this radius a bubble is small, cm.
-const SMALL: f32 = 0.06;
+/// Up to these radii a bubble is small, and part of the froth, cm.
+const SMALL: f32 = 0.08;
+const FINE: f32 = 0.045;
 
 #[cfg(test)]
 mod tests {
