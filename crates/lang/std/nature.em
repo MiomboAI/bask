@@ -377,6 +377,25 @@ def tallgrass h=42..68 crowd=1 coarse=1 kinds=12 : haystalk
       for i floor(12/coarse)
         blades 6 .75 width .2*coarse radius .04 lean 16 curl 8 seg 2 at i*coarse*.06,i*coarse*.55,0 seed 0..99999 hayear
 
+mat cane : blade color=rgb(.19,.20,.085) dry=.35
+  through = .15
+  rough = .45
+
+mat plume : hayear color=rgb(.15,.115,.095)
+
+// Reeds stand in shallow water, taller than a man, with leaves all along and a
+// brown plume. Among them are dry canes of last year.
+def reed h=110..200 crowd=1 coarse=1 kinds=12 : cane
+  old = rnd()<.3
+  bend = h*(.03..0.13)
+  tube 0,-30,0,.36*crowd bend*.12,h*.4,0,.32*crowd bend*.45,h*.75,0,.24*crowd bend,h,0,.12*crowd seg max(3,5/coarse) cane dry if(old,1,.35)
+  for i if(old,2,7)
+    t = .2+i*.11
+    blades 1 h*(.15..0.27) width (1.4..2.6)*crowd radius .1 lean 22 curl 85 seg max(3,6/coarse) seed 0..99999 at bend*t*t,h*t,0 turn -70..70 blade
+  if rnd()<.75
+    for i floor(9/coarse)
+      blades 9 h*.075*(1-i*coarse*.07) width .3*coarse radius .1 lean 26 curl 75 seg 3 at bend+i*coarse*.35,h-3+i*coarse*1.7,0 seed 0..99999 plume
+
 // Water on leaves in the morning: many tiny drops, few large ones.
 def dewdrop r=.025+.11*pow(rnd(),2.5) kinds=6 : water
   ball r seg 16
@@ -564,7 +583,7 @@ def ground woods=off sand=off snow=off grass=off leaves=off moss=off gravel=off 
     sea fetch .6 swell 0 breeze .7 at 0,-25,0
     sow stones every 17 sway 0 where .56-p.y/34+sfbm((p.x,0,p.z)*.02)
     sow rock 26 every 130 vary .7 sway 0 to 200m where smooth(-44,-34,p.y)*smooth(4,-14,p.y)
-    sow tallgrass h 115 every 13 to 150m where smooth(-52,-40,p.y)*smooth(-8,-20,p.y)*smooth(.05,.25,sfbm((p.x+3000,0,p.z)*.0016,3))
+    sow reed every 12 to 150m where smooth(-52,-40,p.y)*smooth(-8,-20,p.y)*smooth(.05,.25,sfbm((p.x+3000,0,p.z)*.0016,3))
     sow tree fir every 800 vary .7 to 1500m where smooth(80,300,p.y)*smooth(-.12,.1,sfbm((p.x,0,p.z)*.00008+2,3))
   else if beach
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) rippled beach

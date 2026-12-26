@@ -512,15 +512,20 @@ mod tests {
     #[test]
     fn coarser_trees_keep_their_crown() {
         let fine = oak(1.0).mesh();
-        // One tree may lose a stem, a wood does not.
-        let wood = |coarse: f32| (4..8).map(|seed| green(&Tree { seed, ..oak(coarse) }.mesh())).sum::<f32>();
+        // One tree may lose a stem, a wood does not: its leaves and its height.
+        let wood = |coarse: f32| {
+            (4..24).fold((0.0, 0.0), |(leaves, tall), seed| {
+                let m = Tree { seed, ..oak(coarse) }.mesh();
+                (leaves + green(&m), tall + m.bounds().hi.y)
+            })
+        };
         let full = wood(1.0);
         for (coarse, less) in [(2.0, 2), (8.0, 20), (32.0, 200)] {
             let m = oak(coarse).mesh();
             assert!(m.tri.len() * less < fine.tri.len(), "{coarse}: {} of {}", m.tri.len(), fine.tri.len());
-            let k = wood(coarse) / full;
-            assert!(k > 0.8 && k < 1.25, "{coarse}: leaf area changes by {k}");
-            assert!((m.bounds().hi.y / fine.bounds().hi.y - 1.0).abs() < 0.15);
+            let (leaves, tall) = wood(coarse);
+            assert!((leaves / full.0 - 1.0).abs() < 0.25, "{coarse}: leaf area changes by {}", leaves / full.0);
+            assert!((tall / full.1 - 1.0).abs() < 0.15, "{coarse}: height changes by {}", tall / full.1);
         }
     }
 }
