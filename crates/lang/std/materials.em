@@ -792,13 +792,11 @@ mod wet k=.8
 // Cold glass in warm air: beads of dew up to a height, usually that of the
 // drink, and tracks where some have run down.
 mod misted high=999 k=.5
-  a = p*2.1
-  c = p*4.3+7
-  e = p*9+3
-  big = step(.62-.3*k,cellid(a))*(.18+.24*fract(cellid(a)*37))
-  mid = step(.5-.4*k,cellid(c))*(.2+.24*fract(cellid(c)*37))
-  low = .22+.24*fract(cellid(e)*37)
-  dome = max((sqrt(max(1.7*big*big-cells(a)^2,0))-.84*big)/2.1,(sqrt(max(1.7*mid*mid-cells(c)^2,0))-.84*mid)/4.3,(sqrt(max(1.7*low*low-cells(e)^2,0))-.84*low)/9,0)
+  a = p*2.7
+  c = p*7.5+7
+  big = step(.6-.4*k,cellid(a))*(.14+.36*fract(cellid(a)*37)^2)
+  low = .16+.3*fract(cellid(c)*37)^2
+  dome = max((sqrt(max(1.7*big*big-cells(a)^2,0))-.84*big)/2.7,(sqrt(max(1.7*low*low-cells(c)^2,0))-.84*low)/7.5,0)
   turn = atan(p.z,p.x)*2.6
   lane = (floor(turn),floor(p.y/7),id*97)
   way = fract(p.y/7)-hash(lane+50)
