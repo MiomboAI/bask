@@ -49,8 +49,9 @@ const SLIPS: f32 = 1.0;
 const FALLS: f32 = 1.7;
 const FOOTING: f32 = 40.0;
 /// Beds lie only where the ground is even up to this share of the height of
-/// what is in them.
+/// what is in them. Trunks may stand off the ground by so many cm or pixels.
 const EVEN: f32 = 0.5;
+const STANDS: (f32, f32) = (12.0, 2.0);
 
 /// Things that would reach the lens if they were so much taller are kept away
 /// from it: they lean and grow on humps.
@@ -555,7 +556,8 @@ impl Plan<'_> {
         // or from afar by small beds.
         let small = q.half + 1 >= lv.halvings() || h < NARROW * self.view.pixel * away;
         let bulge = looks[1..].iter().map(|p| p.y).sum::<f32>() / 4.0 - looks[0].y;
-        let whole = (lo > 0.9 && bulge.abs() < EVEN * self.tall) || (q.level > 0 && small);
+        let even = if self.upright { STANDS.0.max(STANDS.1 * self.view.pixel * away) } else { EVEN * self.tall };
+        let whole = (lo > 0.9 && bulge.abs() < even) || (q.level > 0 && small && (!self.upright || bulge.abs() < even));
         if q.half < lv.halvings() && whole && !self.is_blocked(q.x, q.z, h) && !self.in_the_lens(q.x, q.z, h) {
             let (roll, chance) = (dice.f(), share[0] * fade);
             if roll < chance {
