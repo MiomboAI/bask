@@ -19,6 +19,9 @@ const BACK: f32 = 45.0;
 /// Seconds that takes, and until it is out of the way.
 const RIGHTED: f32 = 0.8;
 const GONE: f32 = 1.6;
+/// How far its lip reaches past and below the point where the liquid leaves,
+/// in cm: that comes out of the neck and over the lip.
+const LIP: (f32, f32) = (1.1, 1.15);
 /// How far that is to the side and up, in cm.
 const AWAY: (f32, f32) = (60.0, 25.0);
 
@@ -47,8 +50,10 @@ impl Held {
                 let high = vessel.bounds().hi.y;
                 let of = |p: Option<V3>| p.map_or(1.0, |p| across(&p)).max(1e-3);
                 let (rim, body) = (of(widest(&mut points().filter(|p| p.y > 0.995 * high))), of(widest(&mut points())));
-                // From the side: what is written on it stays to be read.
-                let way = V3::X * if toward.x > 0.0 { 1.0 } else { -1.0 };
+                // Away from its handle, or else to the side: what is written
+                // on it stays to be read.
+                let lop = vessel.bounds().lo.x + vessel.bounds().hi.x;
+                let way = V3::X * if lop.abs() > 0.1 * high { -lop } else { toward.x }.signum();
                 (way * rim + V3::Y * high, way, OPEN + NARROW * (1.0 - rim / body))
             }
         };
@@ -66,7 +71,7 @@ impl Held {
         let away = ease((off - 0.5 * RIGHTED) / GONE);
         let turn = toward.x.atan2(toward.z) - self.way.x.atan2(self.way.z);
         let over = V3::Y.cross(toward).norm();
-        let place = Xf::translate(spout + (V3::Y * AWAY.1 - toward * AWAY.0) * away)
+        let place = Xf::translate(spout + toward * LIP.0 - V3::Y * LIP.1 + (V3::Y * AWAY.1 - toward * AWAY.0) * away)
             * Xf::rotate(over, tip)
             * Xf::rotate(V3::Y, turn)
             * Xf::translate(-self.lip);
@@ -98,5 +103,12 @@ mod tests {
         assert!(held.lo.y > rim + 2.0 && held.lo.y < rim + 9.0, "{held:?} over {rim}");
         assert!(held.lo.x > -2.0 && held.lo.x < 8.0 && held.hi.x > 25.0, "{held:?}");
         assert!(extent(src, "bottle", 130).lo.x > 45.0);
+    }
+
+    #[test]
+    fn a_jug_is_held_by_its_handle() {
+        // That would reach over the glass on the side it pours to.
+        let jug = extent("w = wineglass at 0,0\npour milk in w from jug", "porcelain", 24);
+        assert!(jug.lo.x > 2.0 && jug.hi.x > 15.0, "{jug:?}");
     }
 }
