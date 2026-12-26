@@ -159,6 +159,12 @@ impl Plane {
         (i / w + m) * s + i % w + m
     }
 
+    /// Pixel `i`, counted without the margin.
+    #[inline(always)]
+    pub fn pixel(&self, i: usize) -> f32 {
+        self.data[self.place(i as u32) as usize]
+    }
+
     /// Eight pixels by their places.
     #[inline(always)]
     pub fn fetch(&self, places: &[u32; 8]) -> Fx8 {
@@ -168,8 +174,7 @@ impl Plane {
 
 /// Pixel `i` of three channels.
 pub fn pixel(c: &[Plane], i: usize) -> V3 {
-    let (x, y) = ((i % c[0].w) as isize, (i / c[0].w) as isize);
-    V3::new(c[0].at(x, y), c[1].at(x, y), c[2].at(x, y))
+    V3::new(c[0].pixel(i), c[1].pixel(i), c[2].pixel(i))
 }
 
 #[cfg(test)]

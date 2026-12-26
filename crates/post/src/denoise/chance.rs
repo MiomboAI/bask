@@ -4,6 +4,9 @@
 //! tell how it went: around every pixel light is about a straight line over
 //! reflectance, and along this line it is moved to the reflectance that is
 //! there by all accounts.
+//!
+//! The pixels around also tell how far off the light of one may be: as far as
+//! theirs is from the line. By itself it would have too few samples to know.
 
 use super::plane::Plane;
 use super::plate::DARK;
@@ -21,34 +24,30 @@ const PROOF: f32 = 16.0;
 /// Spread of a reflectance, relative to its square, below which a line over it
 /// says nothing.
 const SPREAD: f32 = 0.01;
-/// Share of the variance that stays, however much is explained.
-const LEFT: f32 = 0.05;
+/// How much of its own distance from the line a pixel is unsure of: with a
+/// spark in it, it knows less than those around.
+const OWN: f32 = 0.5;
 
 /// Three channels in planes.
 type Colour = [Plane; 3];
 
-/// A reflectance by pixel, and the variance of what is said about it.
-type Told<'a> = (&'a [V3], &'a (dyn Fn(usize) -> f32 + Sync));
-
-/// Light of variance `var` whose samples have `met` a reflectance, divided by
-/// the one that is `there` as far as all samples can tell.
-pub fn even(w: usize, h: usize, (light, var): (&[V3], &[V3]), (met, noise): Told, (there, doubt): Told) -> Signal {
+/// Light whose samples have `met` a reflectance, divided by the one that is
+/// `there` as far as all samples can tell, with their `doubt` about it as
+/// variance.
+pub fn even(w: usize, h: usize, light: &[V3], met: &[V3], (there, doubt): (&[V3], &[f32])) -> Signal {
     let colour = |v: &[V3]| -> Colour { from_fn(|c| Plane::from_fn(w, h, |i| v[i][c])) };
-    let known = known(&colour(there), &Plane::from_fn(w, h, doubt));
-    let noise = Plane::from_fn(w, h, noise);
-    let (light, var, met) = (colour(light), colour(var), colour(met));
+    let known = known(&colour(there), &Plane::from_fn(w, h, |i| doubt[i]));
+    let (light, met) = (colour(light), colour(met));
     let [r, g, b, var] = fill(w, h, |x, y| {
-        let lines: [Line; 3] = from_fn(|c| Line::new(&met[c], &light[c], x, y));
-        // The variance of what was met is known for all channels together.
-        let luck = noise.load(x, y) / (lines[0].spread + lines[1].spread + lines[2].spread + 1e-12);
         let mut out = [Fx8::zero(); 4];
-        for (c, line) in lines.iter().enumerate() {
-            let (known, v) = (known[c].load(x, y), var[c].load(x, y));
+        for c in 0..3 {
+            let (light, met) = (&light[c], &met[c]);
+            let line = Line::new(met, light, x, y);
+            let (l, m, known) = (light.load(x, y), met.load(x, y), known[c].load(x, y));
             let share = known.max(Fx8::splat(DARK)).recip();
-            let moved = light[c].load(x, y) - line.slope * (met[c].load(x, y) - known);
-            let left = (v - line.slope.sq() * line.spread * luck).max(v * LEFT);
-            out[c] = moved.max(Fx8::zero()) * share;
-            out[3] = share.sq().mul_add(left, out[3]);
+            let off = l - line.at(m);
+            out[c] = (l - line.slope * (m - known)).max(Fx8::zero()) * share;
+            out[3] = share.sq().mul_add(line.left.max(off.sq() * OWN), out[3]);
         }
         out
     });
@@ -80,8 +79,10 @@ fn known(there: &Colour, doubt: &Plane) -> Colour {
 /// How light goes with the reflectance `met` around eight pixels.
 struct Line {
     slope: Fx8,
-    /// Variance of the reflectance there.
-    spread: Fx8,
+    /// Mean reflectance and light, through which the line goes.
+    mid: [Fx8; 2],
+    /// Variance of the light about the line.
+    left: Fx8,
 }
 
 impl Line {
@@ -103,7 +104,15 @@ impl Line {
         let (explained, all) = (off * off, spread * rest);
         let chance = (all - explained).max(Fx8::zero()) * (PROOF / (COUNT - 2.0));
         let sure = (Fx8::one() - chance / (explained + 1e-20)).max(Fx8::zero());
-        Line { slope: ratio + off * sure / (spread + u * u * SPREAD + 1e-9), spread }
+        let slope = ratio + off * sure / (spread + u * u * SPREAD + 1e-9);
+        let left = (lights - slope * (both + both - slope * spread)).max(Fx8::zero()) * (COUNT / (COUNT - 2.0));
+        Line { slope, mid: [u, l], left }
+    }
+
+    /// Light that goes with a reflectance.
+    #[inline(always)]
+    fn at(&self, met: Fx8) -> Fx8 {
+        self.slope.mul_add(met - self.mid[0], self.mid[1])
     }
 }
 
@@ -150,7 +159,7 @@ mod tests {
     /// what its samples have met. Every pixel shows the first surface to a
     /// `share` of its own.
     fn error([a, b]: [f32; 2], lamps: [f32; 2], all: usize, share: impl Fn(usize) -> f32) -> [f32; 2] {
-        let (mut light, mut var, mut met, mut there, mut noise) = (vec![], vec![], vec![], vec![], vec![]);
+        let (mut light, mut met, mut there, mut noise) = (vec![], vec![], vec![], vec![]);
         for i in 0..W * H {
             let mut rng = Rng::new(i as u32 + 1);
             let first: Vec<bool> = (0..all).map(|_| rng.f() < share(i)).collect();
@@ -159,15 +168,13 @@ mod tests {
                 let mean = v.clone().sum::<f32>() / n as f32;
                 (mean, v.map(|v| (v - mean).powi(2)).sum::<f32>() / (n * (n - 1)) as f32)
             };
-            let ((l, v), m, (t, n)) = (of([a * lamps[0], b * lamps[1]], N), of([a, b], N).0, of([a, b], all));
+            let (l, m, (t, n)) = (of([a * lamps[0], b * lamps[1]], N).0, of([a, b], N).0, of([a, b], all));
             light.push(V3::splat(l));
-            var.push(V3::splat(v));
             met.push(V3::splat(m));
             there.push(V3::splat(t));
             noise.push(3.0 * n);
         }
-        let fewer = (all / N) as f32;
-        let out = even(W, H, (&light, &var), (&met, &|i| noise[i] * fewer), (&there, &|i| noise[i]));
+        let out = even(W, H, &light, &met, (&there, &noise));
         let mix = |[a, b]: [f32; 2], i: usize| a * share(i) + b * (1.0 - share(i));
         // The filter multiplies light by the reflectance that is there.
         let rms = |v: &dyn Fn(usize) -> f32| {
@@ -190,6 +197,22 @@ mod tests {
     fn even_light_stays_even() {
         let [now, _] = error([0.1, 0.4], [200.0, 200.0], N, |_| 0.5);
         assert!(now < 1e-3, "off by {now}");
+    }
+
+    /// The variance is that of the light, and a pixel with a spark in it knows
+    /// that it knows less.
+    #[test]
+    fn pixels_around_tell_how_far_off_light_is() {
+        let (albedo, sigma, spark) = (0.4, 5.0, 10 * W + 20);
+        let lit = |i: usize| 100.0 * albedo + Rng::new(i as u32 + 1).gauss() * sigma + if i == spark { 200.0 } else { 0.0 };
+        let light: Vec<V3> = (0..W * H).map(|i| V3::splat(lit(i))).collect();
+        let surface = vec![V3::splat(albedo); W * H];
+        let out = even(W, H, &light, &surface, (&surface, &vec![0.0; W * H]));
+        let told = |i: usize| out.var.pixel(i) * albedo * albedo / (3.0 * sigma * sigma);
+        let far: Vec<f32> = (16 * W..W * H).map(told).collect();
+        let mean = far.iter().sum::<f32>() / far.len() as f32;
+        assert!((0.9..1.4).contains(&mean), "{mean} of the variance");
+        assert!(told(spark) > 50.0, "{} times that of the others beside a spark", told(spark));
     }
 
     /// Leaves finer than a pixel, in the sun before a dark wood: every pixel

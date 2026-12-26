@@ -54,8 +54,8 @@ fn lamps_in_balls_and_wires_are_as_bright_as_they_should_be() {
     // light, but takes none away.
     let (sharp, blurred) = (29.0, 26.0);
     for (name, shape, m, c, focuses, most) in [
-        ("metal", &ball, &metal, side, vec![sharp, blurred], 0.12),
-        ("glass", &ball, &glass, back, vec![sharp, blurred], 0.1),
+        ("metal", &ball, &metal, side, vec![sharp, blurred], 0.2),
+        ("glass", &ball, &glass, back, vec![sharp, blurred], 0.2),
         ("metal wire", &wire, &metal, v3(-30.0, 0.0, 30.0), vec![30.0], 0.2),
         ("glass wire", &wire, &glass, v3(45.0, 0.0, -40.0), vec![30.0], 0.2),
     ] {

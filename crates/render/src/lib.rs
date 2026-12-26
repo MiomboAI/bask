@@ -50,6 +50,7 @@ pub use prepare::{Filter, Prepared, ShotCache};
 use em_base::par;
 use em_scene::Scene;
 use path::Errand;
+use plan::{Plan, SIDE};
 
 /// Render one frame. `cache` carries work that stays valid between frames of
 /// a shot (the sky, light tables); pass the same one for the whole shot.
@@ -73,20 +74,21 @@ fn trace(r: &Prepared, set: &Settings) -> Frame {
         .step_by(TILE)
         .flat_map(|y| (0..set.w).step_by(TILE).map(move |x| [x, y, TILE.min(set.w - x), TILE.min(set.h - y)]))
         .collect();
-    let few = if set.exact { set.spp } else { plan::first_round(set.spp) };
-    let tiles = par::map(rects.len(), |i| path::render_tile(r, set, Errand::Picture, rects[i], |_, _| (0, few)));
-    let plan = (few < set.spp).then(|| {
-        let probes = par::map(rects.len(), |i| tiles[i].probes());
-        plan::Plan::new(set.w, few, set.spp, &frame::paste(set.w, set.h, &rects, |i| &probes[i]))
-    });
-    let sun = r.lights.sun().and_then(|l| bokeh::SunSeen::new(&r.lights.list()[l as usize], &r.scene.camera, set.w, set.h));
-    let least = |x: usize, y: usize| sun.as_ref().map_or(0, |s| s.samples(x, y));
-    let tiles = par::map_into(tiles, |i, mut t| {
-        if let Some(plan) = &plan {
-            t.extend(&path::render_tile(r, set, Errand::Picture, rects[i], |x, y| (few, plan.paths(x, y))));
+    let first = if set.exact { set.spp } else { plan::first_round(set.spp) };
+    let mut tiles = par::map(rects.len(), |i| path::render_tile(r, set, Errand::Picture, rects[i], |_, _| (0, first)));
+    if !set.exact {
+        let probes = par::map(rects.len(), |i| tiles[i].probes(SIDE));
+        let squares: Vec<[usize; 4]> = rects.iter().map(|r| r.map(|v| v.div_ceil(SIDE))).collect();
+        let (w, h) = (set.w.div_ceil(SIDE), set.h.div_ceil(SIDE));
+        let plan = Plan::new(w, first, set.spp, &frame::paste(w, h, &squares, |i| &probes[i]));
+        let sun = r.lights.sun().and_then(|l| bokeh::SunSeen::new(&r.lights.list()[l as usize], &r.scene.camera, set.w, set.h));
+        let least = |x: usize, y: usize| sun.as_ref().map_or(0, |s| s.samples(x, y));
+        tiles = par::map_into(tiles, |i, mut t| {
+            t.extend(&path::render_tile(r, set, Errand::Picture, rects[i], |x, y| (first, plan.paths(x, y))));
             t.extend(&path::render_tile(r, set, Errand::Glance, rects[i], |x, y| (plan.paths(x, y), plan.samples(x, y).max(least(x, y)))));
-        }
-        t.finish()
-    });
+            t
+        });
+    }
+    let tiles = par::map_into(tiles, |_, t| t.finish());
     Frame::of_tiles(set.w, set.h, &rects, &tiles)
 }

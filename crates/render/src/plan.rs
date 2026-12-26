@@ -1,9 +1,10 @@
 //! How many samples each pixel of a picture gets.
 //!
-//! Rendering goes in two rounds. In the first every pixel gets the same few
-//! paths. How much they disagree, relative to the brightness of the place,
-//! and how much work they are tells how to spread the others: the least error
-//! is left when their number follows the root of variance over work.
+//! Rendering goes in two rounds. In the first every pixel gets as many paths,
+//! often just one. How much those of neighbours disagree, relative to the
+//! brightness of the place, and how much work they are tells how to spread the
+//! others: the least error is left when their number follows the root of
+//! variance over work.
 //!
 //! There are two kinds of samples: paths, which bring light, and glances, which
 //! only see where it would come from. Where leaves or edges share a pixel most
@@ -11,18 +12,22 @@
 //! along with the reflectance that paths have met, glances take it out as well
 //! as paths would, for a fraction of the work.
 //!
-//! Only what the pixels around it have found decides about a pixel. If it had
-//! a say itself, one that has met a rare glint would get more paths that water
-//! it down, one that has missed it would not get another chance, and glints
-//! would come out too dark.
+//! Pixels are judged by squares of four, and only what the squares around it
+//! have found decides about one. If it had a say itself, one that has met a
+//! rare glint would get more paths that water it down, one that has missed it
+//! would not get another chance, and glints would come out too dark.
 
 use crate::path::Probe;
 use em_base::par;
 
-/// Most samples a pixel gets, in first rounds.
-const MOST: f32 = 32.0;
-/// Pixels to each side that decide about the one in the middle.
+/// Side of the squares of pixels that are judged together.
+pub const SIDE: usize = 2;
+/// Squares to each side that decide about the one in the middle.
 const REACH: usize = 2;
+/// Most samples that a pixel gets, as a multiple of the average.
+const MOST: u32 = 16;
+/// Fewest: one alone does not tell how far off it may be.
+const LEAST: u32 = 2;
 /// Largest variance relative to the brightness squared that counts. Beyond it
 /// are rare bright samples, which more of them would hardly even out.
 const WILD: f32 = 16.0;
@@ -35,25 +40,25 @@ const BARE: f32 = 2.0;
 const LEAST_LIT: f32 = 0.1;
 
 pub struct Plan {
+    /// Squares side by side.
     w: usize,
-    /// Number of paths by pixel, and of samples in all.
+    /// By square, how many paths each of its pixels gets, and how many samples
+    /// in all.
     counts: Vec<[u32; 2]>,
 }
 
-/// Samples per pixel in the first round, for an average of `spp`.
+/// Paths per pixel in the first round, for an average of `spp`: a quarter of
+/// them, if there are so many.
 pub fn first_round(spp: u32) -> u32 {
-    if spp < 3 {
-        return spp;
-    }
-    1 << (spp / 2).ilog2().max(1)
+    1 << (spp / 4).max(1).ilog2()
 }
 
-/// `few` times a small whole number close to `ask / few`. The sampling
-/// sequence is most even in blocks of that size.
-fn round(ask: f32, few: u32) -> u32 {
-    let k = (ask / few as f32).clamp(1.0, MOST);
-    let step = 2f32.powf(k.log2().floor() - 1.0).max(1.0);
-    (k / step).round() as u32 * step as u32 * few
+/// A power of two close to `ask`, or half as much again: the sampling sequence
+/// is most even in such blocks.
+fn round(ask: f32, [least, most]: [u32; 2]) -> u32 {
+    let ask = ask.clamp(least as f32, most as f32);
+    let step = 2f32.powf(ask.log2().floor() - 1.0).max(1.0);
+    (ask / step).round() as u32 * step as u32
 }
 
 /// Wishes are sorted into bins, so that adding them up is a small matter.
@@ -61,21 +66,21 @@ const BINS: usize = 2048;
 /// Bins to a doubling: wishes that agree to one part in 90 count as the same.
 const STEPS: f32 = 64.0;
 /// Wishes below 2^-24 are as good as none.
-const LEAST: f32 = -24.0;
+const NONE: f32 = -24.0;
 
 fn bin(wish: f32) -> u16 {
-    (((wish.log2().max(LEAST) - LEAST) * STEPS) as usize).min(BINS - 1) as u16
+    (((wish.log2().max(NONE) - NONE) * STEPS) as usize).min(BINS - 1) as u16
 }
 
 /// Samples for each bin when all wishes are scaled alike.
-fn grant(scale: f32, few: u32) -> [u32; BINS] {
-    std::array::from_fn(|k| round(2f32.powf((k as f32 + 0.5) / STEPS + LEAST) * scale, few))
+fn grant(scale: f32, range: [u32; 2]) -> [u32; BINS] {
+    std::array::from_fn(|k| round(2f32.powf((k as f32 + 0.5) / STEPS + NONE) * scale, range))
 }
 
 impl Plan {
-    /// Spread the work of `spp` paths per pixel over a picture `w` wide, after
-    /// a first round of `few`.
-    pub fn new(w: usize, few: u32, spp: u32, probes: &[Probe]) -> Plan {
+    /// Spread the work of `spp` paths per pixel over a picture that is `w`
+    /// squares wide, by what those of the `first` round say of each.
+    pub fn new(w: usize, first: u32, spp: u32, probes: &[Probe]) -> Plan {
         let n = probes.len();
         let mean = probes.iter().map(|p| p.light).sum::<f32>() / n as f32;
         let dark = (mean * DARK).powi(2).max(1e-30);
@@ -106,39 +111,44 @@ impl Plan {
         }
         // Find the scale at which the wishes add up to what there is.
         let budget = sums.iter().sum::<f64>() * spp as f64;
+        let range = [first, MOST * spp];
         let (mut lo, mut hi) = (1e-6f32, 1e6f32);
         for _ in 0..32 {
             let mid = (lo * hi).sqrt();
-            let used: f64 = grant(mid, few).iter().zip(&sums).map(|(n, w)| *n as f64 * w).sum();
+            let used: f64 = grant(mid, range).iter().zip(&sums).map(|(n, w)| *n as f64 * w).sum();
             if used <= budget {
                 lo = mid;
             } else {
                 hi = mid;
             }
         }
-        let grant = grant(lo, few);
+        let grant = grant(lo, range);
         Plan { w, counts: rows(w, n, |y, x| bins[y * w + x].map(|k| grant[k as usize])) }
     }
 
     /// How many paths a pixel gets.
     pub fn paths(&self, x: usize, y: usize) -> u32 {
-        self.counts[y * self.w + x][0]
+        self.of(x, y)[0]
     }
 
     /// How many samples it gets in all.
     pub fn samples(&self, x: usize, y: usize) -> u32 {
-        self.counts[y * self.w + x][1]
+        self.of(x, y)[1].max(LEAST)
+    }
+
+    fn of(&self, x: usize, y: usize) -> [u32; 2] {
+        self.counts[y / SIDE * self.w + x / SIDE]
     }
 }
 
-/// `f(y, x)` for a picture of `n` pixels.
+/// `f(y, x)` for a picture of `n` squares.
 fn rows<T: Default + Copy + Send>(w: usize, n: usize, f: impl Fn(usize, usize) -> T + Sync) -> Vec<T> {
     let mut out = vec![T::default(); n];
     par::chunks_mut(&mut out, w, |y, row| row.iter_mut().enumerate().for_each(|(x, v)| *v = f(y, x)));
     out
 }
 
-/// Mean of `f` over the pixels up to `REACH` to each side, but for the one in
+/// Mean of `f` over the squares up to `REACH` to each side, but for the one in
 /// the middle.
 fn around(w: usize, probes: &[Probe], f: impl Fn(&Probe) -> f32 + Sync) -> Vec<f32> {
     let near = |i: usize, n: usize| i.saturating_sub(REACH)..(i + REACH + 1).min(n);
@@ -163,13 +173,12 @@ mod tests {
     fn samples_go_where_the_noise_is() {
         let (w, h) = (64, 32);
         let probe = |i: usize| Probe { lit: if i % w < 16 { 1.0 } else { 0.01 }, ..PROBE };
-        let p = Plan::new(w, 4, 16, &(0..w * h).map(probe).collect::<Vec<_>>());
+        let p = Plan::new(w, 1, 16, &(0..w * h).map(probe).collect::<Vec<_>>());
         let sum: u32 = p.counts.iter().map(|c| c[0]).sum();
         assert!(sum <= (16 * w * h) as u32 && sum > (12 * w * h) as u32, "{sum}");
-        assert!(p.paths(4, 10) >= 32 && p.paths(50, 10) <= 12, "{} {}", p.paths(4, 10), p.paths(50, 10));
+        assert!(p.paths(4, 10) >= 32 && p.paths(100, 10) <= 12, "{} {}", p.paths(4, 10), p.paths(100, 10));
         assert_eq!(p.samples(4, 10), p.paths(4, 10), "nothing but light to be found out");
-        assert_eq!([1, 2, 3, 4, 6, 16, 24, 64].map(first_round), [1, 2, 2, 2, 2, 8, 8, 32]);
-        assert_eq!([0.0, 13.0, 27.0, 39.0, 53.0, 1e9].map(|v| round(v, 8)), [8, 16, 24, 32, 48, 256]);
+        assert_eq!([0.3, 1.4, 2.6, 5.2, 7.2, 1e9].map(|v| round(v, [1, 64])), [1, 1, 3, 6, 8, 64]);
     }
 
     /// Where light goes along with what the samples meet, or is seen directly,
@@ -182,19 +191,19 @@ mod tests {
         let leaves = Probe { lit: 1.0, met: [0.0625, 0.0], both: [0.25, 0.0], ..PROBE };
         let lamps = Probe { lit: 0.0, seen: 1.0, ..PROBE };
         let probe = |i: usize| if i % w < 32 { leaves } else { lamps };
-        let p = Plan::new(w, 4, 16, &(0..w * h).map(probe).collect::<Vec<_>>());
-        for x in [10, 50] {
-            assert!(p.paths(x, 10) == 4 && p.samples(x, 10) >= 48, "{} of {}", p.paths(x, 10), p.samples(x, 10));
+        let p = Plan::new(w, 1, 16, &(0..w * h).map(probe).collect::<Vec<_>>());
+        for x in [10, 100] {
+            assert!(p.paths(x, 10) == 1 && p.samples(x, 10) >= 48, "{} of {}", p.paths(x, 10), p.samples(x, 10));
         }
     }
 
-    /// A pixel that has met a glint gets as many as one that has not.
+    /// Pixels that have met a glint get as many as those that have not.
     #[test]
     fn nobody_judges_himself() {
         let (w, h, at, far) = (64, 32, 8 * 64 + 9, 20 * 64 + 40);
         let mut probes = vec![PROBE; w * h];
         probes[at] = Probe { light: 9.0, lit: 700.0, seen: 700.0, ..PROBE };
-        let counts = Plan::new(w, 8, 16, &probes).counts;
+        let counts = Plan::new(w, 1, 16, &probes).counts;
         assert_eq!(counts[at], counts[far]);
         assert!(counts[at + 1] > counts[far], "{:?} {:?}", counts[at + 1], counts[far]);
     }

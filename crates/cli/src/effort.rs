@@ -1,51 +1,59 @@
 //! How many paths each pixel of a shot needs.
 //!
-//! The filter cleans some pictures from four paths per pixel and others hardly
-//! from forty, and how noisy they are before it does not tell which. So a few
-//! frames are taken twice with different random numbers: whatever is not the
-//! same in both once they are clean would crawl from frame to frame.
+//! The filter cleans some pictures from one path per pixel and others hardly
+//! from forty, and how noisy they are before it does not tell which. So the
+//! frames in the middle of the shot are taken with few paths, and the one in
+//! their midst is cleaned twice, each time with the help of half of the
+//! others: whatever is not the same in both would crawl from frame to frame.
 
 use em_base::V3;
 use em_lang::{Error, Stage};
-use em_post::{develop, still, Exposure};
+use em_post::denoise::REACH;
+use em_post::{denoise, develop, Exposure, Plate};
 use em_render::{render as trace, Settings, ShotCache};
 
-/// Paths per pixel of the trial, enough for most shots, and the most that a
+/// Paths per pixel of the trial, enough for many shots, and the most that a
 /// shot gets.
-const FEW: u32 = 4;
+const FEW: u32 = 1;
 const MOST: u32 = 32;
 /// Squares across the picture that are compared: what is finer than that
 /// passes for film grain.
 const SQUARES: usize = 240;
-/// The moments tried, as parts of the shot.
-const MOMENTS: [f32; 2] = [0.25, 0.75];
-/// Difference that nobody sees move, of 255.
-const CALM: f32 = 1.2;
+/// Difference that nobody sees move, of 255. The film itself, with the help of
+/// all frames around, has three quarters of it.
+const CALM: f32 = 1.6;
+/// The number of paths has to grow by this power of the difference that is too
+/// much: the filter takes more from few of them.
+const TOIL: f32 = 2.5;
 /// Where brightness varies by more than so much, of 255, differences are
 /// harder to see; they have to grow by this power of it.
 const PLAIN: f32 = 4.0;
 const MASK: f32 = 0.7;
 
-/// Paths per pixel for a shot of so many `frames`, by the worst of its moments.
+/// Paths per pixel for a shot of so many `frames`.
 pub fn needed(stage: &mut Stage, frames: usize, (w, h): (usize, usize), exposure: &Exposure, cache: &mut ShotCache) -> Result<u32, Vec<Error>> {
-    let mut left = 0.0f32;
-    for k in MOMENTS {
-        let f = (frames as f32 * k) as usize;
-        let scene = stage.scene(f)?;
-        let [a, b] = [1, 2].map(|seed| {
-            let raw = trace(&scene, cache, &Settings { w, h, spp: FEW, seed, ..Settings::default() });
-            develop(&still(&raw), w, h, exposure, &raw.camera, &scene.look, f as u32)
-        });
-        left = left.max(unlike(&a, &b, w, (w / SQUARES).max(1)));
-    }
-    Ok(grant(left))
+    let mid = frames / 2;
+    let look = stage.scene(mid)?.look;
+    let mut half = |odd: usize| -> Result<Vec<V3>, Vec<Error>> {
+        let near = (mid.saturating_sub(REACH)..frames.min(mid + REACH + 1)).filter(|f| *f == mid || f.abs_diff(mid) % 2 == odd);
+        let near: Vec<usize> = near.collect();
+        let mut plates = vec![];
+        for f in &near {
+            let set = Settings { w, h, spp: FEW, seed: (2 * f + odd) as u32, ..Settings::default() };
+            plates.push(Plate::new(&trace(&stage.scene(*f)?, cache, &set)));
+        }
+        let at = near.iter().position(|f| *f == mid).expect("is among them");
+        Ok(develop(&denoise(&plates, at), w, h, exposure, &plates[at].camera, &look, mid as u32))
+    };
+    let (a, b) = (half(0)?, half(1)?);
+    Ok(grant(unlike(&a, &b, w, (w / SQUARES).max(1))))
 }
 
-/// Paths that bring the difference left by `FEW` down to `CALM`, if noise
-/// falls with the root of their number, in steps that the sampler likes.
+/// Paths that bring the difference left by `FEW` down to `CALM`, in steps that
+/// the sampler likes.
 fn grant(left: f32) -> u32 {
-    let ask = FEW as f32 * (left / CALM).powi(2);
-    [4, 6, 8, 12, 16, 24, MOST].into_iter().find(|n| *n as f32 >= 0.85 * ask).unwrap_or(MOST)
+    let ask = FEW as f32 * (left / CALM).powf(TOIL);
+    [1, 2, 3, 4, 6, 8, 12, 16, 24, MOST].into_iter().find(|n| *n as f32 >= 0.85 * ask).unwrap_or(MOST)
 }
 
 /// How much the difference between two pictures `w` wide shows, of 255: the
@@ -97,6 +105,6 @@ mod tests {
         let busy = |p: &[V3]| p.iter().enumerate().map(|(i, v)| *v + V3::splat(if i % 3 == 0 { 0.2 } else { -0.1 })).collect::<Vec<_>>();
         let hidden = unlike(&busy(&flat), &busy(&blotches), w, 4);
         assert!(hidden < 0.4 * seen, "{hidden} of {seen}");
-        assert_eq!([0.4, 1.0, 1.6, 2.4, 9.0].map(|d| grant(d * CALM)), [4, 4, 12, 24, 32]);
+        assert_eq!([0.4, 1.0, 1.3, 1.6, 2.4, 9.0].map(|d| grant(d * CALM)), [1, 1, 2, 3, 8, 32]);
     }
 }

@@ -40,7 +40,9 @@ fn floor(exact: bool, through: bool) -> (f32, f32) {
     let body = &f.light[Part::Body as usize];
     let n = (SIDE * SIDE) as f32;
     let mean = body.mean.iter().map(|l| l.x).sum::<f32>() / n;
-    let var = body.var.iter().zip(&body.count).map(|(v, n)| v.x * *n as f32).sum::<f32>() / n;
+    // The floor is lit evenly, so what neighbours differ by is chance.
+    let chance = |i: usize| (body.mean[i].x - body.mean[i + 1].x).powi(2) / (1.0 / body.count[i] as f32 + 1.0 / body.count[i + 1] as f32);
+    let var = (0..SIDE * SIDE).filter(|i| i % SIDE + 1 < SIDE).map(chance).sum::<f32>() / n;
     (mean, var.sqrt() / mean)
 }
 

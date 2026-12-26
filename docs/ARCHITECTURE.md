@@ -123,15 +123,19 @@ its windows stay area lights, sampled by what is seen through them
 is one look at what the picture shows from the sun: where it surely cannot
 reach, no samples ask for it.
 Clear bodies nest by `rank`. `Frame` carries the light in parts (`Air`, `Body`,
-`Gloss`) that are smooth in different ways, each with its variance, and
-averaged guides (reflectances, normal, depth) of the first surface that shows
-itself through glass and mirrors, for `em-post`. At a clear surface a path from
-the lens does not choose: it goes the way that more of the light takes, and a
-companion (`Paths::split`) goes the other. Both make one sample, so what is seen
-in a glass and what is seen through it are there in every pixel.
-The noise filter takes rare bright samples for sparks, which in a picture of few
-paths are the indirect light itself; `regain` gives every surface back what it
-lost that way.
+`Gloss`) that are smooth in different ways, and averaged guides (reflectances,
+normal, depth) of the first surface that shows itself through glass and mirrors,
+for `em-post`. At a clear surface a path from the lens does not choose: it goes
+the way that more of the light takes, and a companion (`Paths::split`) goes the
+other. Both make one sample, so what is seen in a glass and what is seen through
+it are there in every pixel.
+
+The filter has to make do with one path per pixel, of which nobody can say how
+far off it is. So it always asks the pixels around: a sample is a spark if it is
+far brighter than the sixth brightest of some 75 samples near it (`outlier`),
+and light may be as far off as that of the pixels around is from what their
+reflectance explains (`chance`). `regain` gives every surface back what it lost
+with its sparks, which in a picture of few paths are the indirect light itself.
 
 One window of the filter cannot tell blotches wider than itself from light. The
 fit is therefore repeated on the picture at half and at a quarter of its size,
@@ -164,24 +168,27 @@ a tenth of the picture wide; finer ones gain nothing. This only guides: what
 paths find is weighed by how likely they were to ask, so a path keeps what it
 went by (`Facing::sees`) until it knows whether its next ray meets a light.
 
-Half of the samples go evenly to all pixels; `plan` spreads the rest by how
-much the first ones disagreed and how much work they were, so `Settings::spp`
-is an average. The neighbours of a pixel decide about it, not what it has found
-itself: otherwise a rare glint would be watered down where it was met and given
-up where it was missed. There are two kinds of samples: paths, which bring
-light, and glances (`Errand::Glance`), which end at the first rough surface and
-tell what is there. Where leaves are finer than a pixel or things out of focus,
-this is most of what paths disagree about, and a glance settles it for a tenth
-to a half of the work: light goes along with the reflectance that the few paths
-have met (`Guides::met`), and is moved to the one that all samples have seen
+A quarter of the paths, but at least one, goes to every pixel; `plan` spreads
+the rest by how much these disagreed and how much work they were, so
+`Settings::spp` is an average. Pixels are judged by squares of four, and by the
+squares around their own, not by what they have found themselves: otherwise a
+rare glint would be watered down where it was met and given up where it was
+missed. There are two kinds of samples: paths, which bring light, and glances
+(`Errand::Glance`), which end at the first rough surface and tell what is there.
+Where leaves are finer than a pixel or things out of focus, this is most of what
+paths disagree about, and a glance settles it for a tenth to a half of the work:
+light goes along with the reflectance that the few paths have met
+(`Guides::met`), and is moved to the one that all samples have seen
 (`denoise/chance`). Work is counted in nanoseconds, but from what a path did
 (`path::work`, fitted to 19 scenes), never by a clock: the same film has to be
 the same picture. Pixels that may show the sun get enough samples for some
 dozens to meet it (`bokeh/sun`), because how much of it leaves let through
 decides about the glare over half of the picture; far out of focus it is drawn
-like any lamp. How many a shot gets is found by trial (`effort` in
-`em-cli`): two of its frames are taken twice at four paths per pixel, and what
-is not the same in both after the filter would crawl from frame to frame.
+like any lamp. How many a shot gets is found by trial (`effort` in `em-cli`):
+one of its frames is taken twice with one path per pixel and cleaned with the
+help of every other frame around it, once the even and once the odd ones. What
+is not the same in both would crawl from frame to frame. Large pictures need
+fewer paths per pixel, since their pixels are smaller to the eye.
 Narrow lobes that a path meets after a wide one are blurred a little, less the
 more samples there are, and at no loss of light: lamps seen by way of glossy
 things are then found by asking them instead of by accident. `Settings::exact`
@@ -266,7 +273,8 @@ each find what it sends to the lens. All this is laid over the filtered picture
 (`cli/window.rs` traces ahead, cut at the ends of a shot; `still` does without):
 fireflies down, light freed of the `chance` of which surfaces the samples of a
 pixel have met and divided by reflectance, `merge` along the motion of items
-and camera, `fit` by local linear regression on the guides. A frame stays a
+and camera as far as light has not changed on the way, `fit` by local linear
+regression on the guides. A frame stays a
 function of its number: it gets the same window wherever a rendering starts.
 
 `expose` meters three small frames of a shot, once: the light on whatever is

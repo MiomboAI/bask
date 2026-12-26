@@ -13,8 +13,10 @@ use em_render::PARTS;
 
 /// Squared difference between guides that never counts.
 const SLACK: f32 = 1e-3;
-/// How many standard deviations of difference in light still count as equal.
+/// How many standard deviations of difference in light still count as equal,
+/// between pixels and between the means of broad patches.
 const ALIKE: f32 = 2.0;
+const STEADY: f32 = 2.5;
 /// Difference to a pixel that is not there.
 const NEVER: f32 = 1e9;
 
@@ -90,26 +92,29 @@ fn dark(s: &Signal, m: &Moved, tile: &Tile) -> bool {
 /// patch this shows a shadow or a mirror image that wanders, or a flame that
 /// flickers, long before single pixels do; unseen they would lag behind.
 ///
-/// Tells the squared difference of the means beyond what noise explains,
-/// relative to what counts as equal.
+/// Tells the squared difference of the means beyond what chance explains,
+/// relative to what counts as equal. How far chance goes the differences tell
+/// themselves: whatever pattern the light has is not in them any more.
 #[inline(always)]
 fn drift(s: &Signal, m: &Moved, found: &Found, tile: &Tile) -> impl Fn(usize) -> Fx8 {
     // Zero for pixels that are not there.
     let mut diff: [Rimmed; 3] = std::array::from_fn(|_| Rimmed::new());
-    let mut var = Rimmed::new();
+    let mut square = Rimmed::new();
     for (x, y, at) in tile.rimmed::<BROAD>() {
         let there = found.lost.get(at).lt(Fx8::splat(NEVER));
-        let keep = |v: Fx8| there.select(v, Fx8::zero());
+        let mut d2 = Fx8::zero();
         for ((d, here), other) in diff.iter_mut().zip(&s.c).zip(&m.c) {
-            d.put(at, keep(here.load(x, y) - other.get(at)));
+            let v = there.select(here.load(x, y) - other.get(at), Fx8::zero());
+            d.put(at, v);
+            d2 = v.mul_add(v, d2);
         }
-        var.put(at, keep(s.var.load(x, y) + m.var.get(at)));
+        square.put(at, d2);
     }
-    let (diff, var) = (diff.map(|d| d.patches::<BROAD>(tile)), var.patches::<BROAD>(tile));
+    let (diff, square) = (diff.map(|d| d.patches::<BROAD>(tile)), square.patches::<BROAD>(tile));
     move |at| {
         let d2 = diff.iter().map(|d| d.at(at)).fold(Fx8::zero(), |s, d| d.mul_add(d, s));
-        let var = var.at(at) * (1.0 / (BROAD * BROAD) as f32);
-        ((d2 - var) / (var * (ALIKE * ALIKE) + 1e-12)).max(Fx8::zero())
+        let var = (square.at(at) - d2).max(Fx8::zero()) * (1.0 / (BROAD * BROAD - 1) as f32);
+        ((d2 - var) / (var * (STEADY * STEADY) + 1e-12)).max(Fx8::zero())
     }
 }
 
@@ -212,7 +217,6 @@ mod tests {
             let l = &mut f.light[Part::Body as usize];
             let v = light * stripe(i % W, shift) + hash::Rng::new((seed * W * H + i) as u32).gauss() * SIGMA;
             l.mean[i] = V3::splat(v);
-            l.var[i] = V3::splat(SIGMA * SIGMA);
         }
         f
     }
