@@ -67,8 +67,10 @@ fn mean(v: &[f32]) -> f32 {
 }
 
 /// Mean distance of pixels from what they should be, as a share of the mean.
+/// Not that of the squares: haze close to what glows gives a rare path so much
+/// light that a single one would decide about them.
 fn off(v: &[f32], truth: &[f32]) -> f32 {
-    (v.iter().zip(truth).map(|(a, b)| (a - b).powi(2)).sum::<f32>() / v.len() as f32).sqrt() / mean(truth)
+    v.iter().zip(truth).map(|(a, b)| (a - b).abs()).sum::<f32>() / v.len() as f32 / mean(truth)
 }
 
 /// Whoever has a few paths only gets as much light from what glows as from a
@@ -93,7 +95,7 @@ fn what_glows_shines_like_a_lamp() {
             let much = mean(&light(false, exact, 256)) / mean(&truth);
             assert!((much - 1.0).abs() < 0.025, "{name}, exact {exact}: {much} of the light");
             let [lamp, glow] = [true, false].map(|lamp| off(&light(lamp, exact, 8), &truth));
-            assert!(glow < 2.0 * lamp + 0.2, "{name}, exact {exact}: noise {glow}, that of a lamp {lamp}");
+            assert!(glow < 1.5 * lamp + 0.1, "{name}, exact {exact}: noise {glow}, that of a lamp {lamp}");
         }
     }
 }
