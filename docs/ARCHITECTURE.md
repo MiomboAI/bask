@@ -204,10 +204,10 @@ camera sees: rays from it pass what is off camera, and whoever wants to know
 what matters to the picture asks it for points there.
 
 `camera` aims rays through `lens`: a pupil cut by iris and barrel, spherical
-aberration, field curvature. Small lamps far out of focus are not left to
-chance: `bokeh` works out through which patch of the pupil each pixel sees
-them and draws their discs without noise; paths walk through these lamps until
-they have met a surface. Raindrops, flakes, dust and fireflies are drawn the
+aberration, field curvature. Lamps that are small against their blur or a
+pixel are not left to chance: `bokeh` works out through which patch of the pupil
+each pixel sees them and draws their discs without noise; paths walk through
+these lamps until they have met a surface. Raindrops, flakes, dust and fireflies are drawn the
 same way, as is anything that throws no shadow and is small against its blur, a
 pixel or the way it comes during the exposure. Such specks stand apart from the
 tree, so no ray meets them but those inside of a drop, and a few paths aimed at
@@ -227,7 +227,8 @@ starts.
 in focus, the brightness of the picture, the highlights. `develop` then goes
 the way of the light: `optics` (red and blue images of unequal size, dark
 corners), `glare` (scatter in the lens, halation in the film base) with `star`
-(spikes from the iris, stopped down only), `grain` in stops of exposure,
+(spikes from the iris, stopped down only), `burnt` (grains fill up one by one,
+so that the rim of a lamp is an edge like any other), `grain` in stops of exposure,
 `print` (one measured curve for negative and print, crosstalk, tints). `title`
 lays lettering over the developed picture with exact coverage; it comes from
 `Stage::titles`, not with the scene, so that frames under a black card are

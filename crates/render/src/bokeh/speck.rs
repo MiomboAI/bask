@@ -190,7 +190,7 @@ impl Finder<'_> {
         let at = |s: f32| {
             let (c, r) = around(it, s);
             let image = Image::of(&self.r.scene.camera, c, s)?;
-            Some(Spot::of_speck(image, c, PI * r * r * speck.filled, self.lens, pixel))
+            Some(Spot::of_speck(image, c, PI * r * r * speck.filled).eased(self.lens, pixel))
         };
         let Some(mid) = at(0.5) else { return };
         let chance = (mid.density() * (light.luma() / self.usual).max(1.0) / FAINT).min(1.0);

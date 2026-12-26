@@ -6,7 +6,7 @@
 //! red rim around burnt highlights, from light that went through the
 //! emulsion and came back off the base.
 
-use super::star;
+use super::{burnt, star};
 use em_base::{par, v3, V3};
 use em_scene::{Camera, Look};
 
@@ -22,8 +22,11 @@ const EMULSION: f32 = 0.010;
 const HALO: V3 = v3(0.050, 0.013, 0.001);
 const HALO_SIZE: [(f32, f32); 2] = [(0.055, 0.65), (0.16, 0.35)];
 
-/// Spread the light of a picture as lens and film would.
+/// Spread the light of a picture as lens and film would. What the grains take
+/// up where it falls is limited; what is scattered on the way there is not.
 pub fn spread(px: &mut Vec<V3>, w: usize, h: usize, cam: &Camera, look: &Look) {
+    let scattered = scattered(px, w, h, cam, look);
+    burnt::hold(px, w, h);
     let mut blur = (EMULSION / cam.sensor * w as f32).powi(2);
     while blur > 1e-2 {
         // One pass can blur by no more than this without ringing.
@@ -31,9 +34,19 @@ pub fn spread(px: &mut Vec<V3>, w: usize, h: usize, cam: &Camera, look: &Look) {
         *px = soften(px, w, h, step * 0.5);
         blur -= step;
     }
+    let Some(sum) = scattered else { return };
+    let kept = 1.0 - look.bloom * SCATTER;
+    par::chunks_mut(px, w, |y, row| {
+        let line = sum.line(y, h);
+        row.iter_mut().enumerate().for_each(|(x, p)| *p = *p * kept + sample(&line, x, w));
+    });
+}
+
+/// The light that ends up elsewhere, at half the size of the picture.
+fn scattered(px: &[V3], w: usize, h: usize, cam: &Camera, look: &Look) -> Option<Level> {
     let lost = look.bloom * SCATTER;
     if lost <= 0.0 && look.halation <= 0.0 || w.min(h) < 8 {
-        return;
+        return None;
     }
     let mut levels = vec![half(px, w, h)];
     while let Some(l) = levels.last().filter(|l| l.w.min(l.h) > 5) {
@@ -61,10 +74,7 @@ pub fn spread(px: &mut Vec<V3>, w: usize, h: usize, cam: &Camera, look: &Look) {
         let around = |x: usize, y: usize| wide.px[(y * wide.h / l.h) * wide.w + x * wide.w / l.w].luma();
         star::draw(&mut sum.px, &l.px, l.w, l.h, cam, around);
     }
-    par::chunks_mut(px, w, |y, row| {
-        let line = sum.line(y, h);
-        row.iter_mut().enumerate().for_each(|(x, p)| *p = *p * (1.0 - lost) + sample(&line, x, w));
-    });
+    Some(sum)
 }
 
 /// One step of the pyramid.
@@ -152,26 +162,26 @@ mod tests {
         assert!((sum - 1.0).abs() < 1e-5 && (var - 0.7).abs() < 1e-5, "{sum} {var}");
     }
 
-    fn lamp(w: usize, h: usize) -> Vec<V3> {
+    fn lamp(w: usize, h: usize, light: f32) -> Vec<V3> {
         let mut px = vec![V3::splat(0.2); w * h];
-        px[h / 2 * w + w / 2] = V3::splat(500.0);
+        px[h / 2 * w + w / 2] = V3::splat(light);
         px
     }
 
     #[test]
     fn a_lens_loses_no_light() {
         let (w, h) = (128, 72);
-        let mut px = lamp(w, h);
+        let mut px = lamp(w, h, 10.0);
         let before: f32 = px.iter().map(|p| p.x).sum();
         spread(&mut px, w, h, &Camera::default(), &Look { halation: 0.0, bloom: 1.0, ..Look::default() });
         let after: f32 = px.iter().map(|p| p.x).sum();
-        assert!((after / before - 1.0).abs() < 0.03, "{before} -> {after}");
+        assert!((after / before - 1.0).abs() < 0.001, "{before} -> {after}");
     }
 
     #[test]
     fn film_glows_red_near_a_lamp() {
         let (w, h) = (256, 144);
-        let mut px = lamp(w, h);
+        let mut px = lamp(w, h, 500.0);
         // A small format, so that the pixels resolve the glow.
         let cam = Camera { sensor: 6.0, ..Camera::default() };
         spread(&mut px, w, h, &cam, &Look { halation: 1.0, bloom: 0.0, ..Look::default() });

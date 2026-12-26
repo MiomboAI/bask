@@ -1,8 +1,9 @@
 //! From light on the film to a finished picture.
 //!
-//! `optics` and `glare` are what lens and film base do to the light, `grain`
-//! the texture of the emulsion, `print` its response.
+//! `optics` and `glare` are what lens and film base do to the light, `burnt`
+//! and `grain` the texture of the emulsion, `print` its response.
 
+mod burnt;
 mod glare;
 mod grain;
 mod optics;

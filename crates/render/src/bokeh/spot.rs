@@ -19,6 +19,8 @@ const BLURRED: f32 = 0.004;
 /// Different points of a lamp that instants ask for, and how many each.
 const TURNS: usize = 4;
 const POINTS: usize = 4;
+/// Radius of the disc that a pixel is as good as.
+const GRAIN: f32 = 0.6;
 /// Points one after the other this far around a circle never line up.
 const GOLDEN: f32 = 2.399_963_2;
 
@@ -129,24 +131,30 @@ impl Spot {
         Some(Spot { goal: Goal::Lamp(lamp), ..Spot::new(Image::of(cam, face[0], s)?, face, area) })
     }
 
-    /// Something of `area` square cm around `c`, in a picture with pixels of
-    /// this size. It may be in focus: a blur that is not large against the
-    /// thing, a pixel and the errors of the lens is replaced by one that is,
-    /// and that spreads the light as far as all of them do together.
-    pub fn of_speck(image: Image, c: V3, area: f32, lens: &Lens, pixel: f32) -> Spot {
-        let mut spot = Spot::new(image, [c, V3::ZERO, V3::ZERO], area);
-        let (blur, own) = (spot.least_blur(), spot.radius(pixel));
-        let (shift, rest) = lens.near_focus(spot.image.x.powi(2) + spot.image.y.powi(2));
-        spot.plain = blur < needed(lens);
-        let widened = |b: f32| match spot.plain {
-            true => (b + shift, own.hypot(rest)),
-            false => (b, own),
-        };
-        let large = |(b, own): (f32, f32)| {
+    /// Something of `area` square cm around `c`.
+    pub fn of_speck(image: Image, c: V3, area: f32) -> Spot {
+        Spot::new(image, [c, V3::ZERO, V3::ZERO], area)
+    }
+
+    /// As it is drawn in a picture with pixels of this size. It may be in
+    /// focus: a blur that is not large against the thing, a pixel and the
+    /// errors of the lens is replaced by one that is, and that spreads the
+    /// light as far as all of them do together.
+    pub fn eased(mut self, lens: &Lens, pixel: f32) -> Spot {
+        self.plain = self.least_blur() < needed(lens);
+        let (own, extra) = (self.radius(pixel), if self.plain { self.errors(lens) } else { (0.0, 0.0) });
+        let wide = |b: f32| {
+            let (b, own) = (b + extra.0, own.hypot(extra.1));
             if own > SMALL * b.abs() { ((b * b + own * own) / (1.0 + SMALL * SMALL)).sqrt().copysign(b) } else { b }
         };
-        spot.image.blur = (large(widened(spot.image.blur.0)), large(widened(spot.image.blur.1)));
-        spot
+        self.image.blur = (wide(self.image.blur.0), wide(self.image.blur.1));
+        self
+    }
+
+    /// What those of the lens add to its blur radius, and the radius of what
+    /// they make of a point.
+    fn errors(&self, lens: &Lens) -> (f32, f32) {
+        lens.near_focus(self.image.x.powi(2) + self.image.y.powi(2))
     }
 
     fn least_blur(&self) -> f32 {
@@ -155,15 +163,17 @@ impl Spot {
 
     /// Radius of the sharp image, as pixels see it.
     fn radius(&self, pixel: f32) -> f32 {
-        (self.area / PI).sqrt().hypot(pixel * 0.6)
+        (self.area / PI).sqrt().hypot(GRAIN * pixel)
     }
 
-    /// Is the image so small against its blur that paths would miss it, and
-    /// the blur worth it?
-    pub fn is_lost(&self, lens: &Lens) -> bool {
+    /// Is the image so small against its blur or a pixel that most paths would
+    /// miss it?
+    pub fn is_lost(&self, lens: &Lens, pixel: f32) -> bool {
         let turned = self.image.depth / (self.face[0] - self.image.eye.o).len();
         let size = self.face[1].len().max(self.face[2].len()) * self.image.scale * turned;
-        size < SMALL * self.least_blur() && self.least_blur() > needed(lens)
+        let blur = self.least_blur();
+        let (shift, rest) = if blur < needed(lens) { self.errors(lens) } else { (0.0, 0.0) };
+        size < SMALL * (blur + shift).hypot(rest).hypot(GRAIN * pixel)
     }
 
     /// From the middle of the lens to the thing: start, direction, distance.
@@ -269,9 +279,10 @@ impl Spot {
 
     /// From the pupil to the thing, `end` away from its centre. All such lines
     /// that belong to one place on the film meet where it is focused, so that
-    /// edges there are as sharp before the thing as before anything else.
+    /// edges there are as sharp before the thing as before anything else. In
+    /// focus itself they need not be moved for that.
     fn line(&self, start: V3, end: V3) -> (V3, V3) {
-        let slip = self.image.focus / (self.image.focus - self.image.depth);
+        let slip = if self.plain { 0.0 } else { self.image.focus / (self.image.focus - self.image.depth) };
         let o = if end == V3::ZERO { start } else { start + end * slip };
         (o, self.face[0] + end - o)
     }
@@ -312,7 +323,7 @@ impl Spot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bokeh::Bokeh;
+    use crate::bokeh::{instant, Bokeh, INSTANTS};
     use crate::camera;
     use em_base::sampler::Sampler8;
     use em_scene::{Item, Light, Material};
@@ -345,9 +356,8 @@ mod tests {
             let ray = camera::rays(&sc.camera, &lens, w, h, (Fx8::splat(x), Fx8::splat(y)), &q);
             for l in 0..LANES {
                 let (o, d, t) = (ray.o.lane(l), ray.d.lane(l), ray.weight.to_array()[l]);
-                let b = (c - o).dot(d);
                 all += t;
-                if (c - o).len2() - b * b < r * r {
+                if (c - o - d * (c - o).dot(d)).len2() < r * r {
                     hit += t;
                 }
             }
@@ -377,6 +387,41 @@ mod tests {
                 let got = spot.shine(&lens, &sc.camera, Fx8::splat(x), Fx8::splat(y), 2.0 / w as f32).share.lane(0).y;
                 assert!((got / want - 1.0).abs() < 0.1, "{c:?} at {k}: {got} for {want}");
             }
+        }
+    }
+
+    /// Neither light nor its spread is lost where the errors of the lens or
+    /// the pixels are as large as the blur.
+    #[test]
+    fn lamps_almost_in_focus_are_as_large_and_bright_as_found_ones() {
+        let (w, h) = (960, 540);
+        let pixel = 2.0 / w as f32;
+        for (c, r, fstop) in [(v3(12.0, 4.0, -125.0), 0.12, 2.8), (v3(-9.0, 5.0, -101.0), 0.012, 4.0), (v3(1.0, 1.0, -160.0), 0.3, 5.6)] {
+            let sc = scene(c, r, fstop);
+            assert!(Bokeh::new(&sc, w).draws(0), "{c:?} should be drawn");
+            let lens = Lens::new(&sc.camera);
+            let spot = Spot::of_lamp(&sc, 0, 0.5).unwrap().eased(&lens, pixel);
+            let plain = Camera { flaws: 0.0, ..sc.camera.clone() };
+            let drawn = if spot.plain { Lens::new(&plain) } else { Lens::new(&sc.camera) };
+            let (mx, my) = ((spot.image.x + 1.0) / pixel, h as f32 * 0.5 - spot.image.y / pixel);
+            let far = (spot.reach() / pixel) as i32 + 6;
+            // Sum and mean square distance from the middle, by both ways.
+            let (mut got, mut want) = ((0.0, 0.0), (0.0, 0.0));
+            for (i, j) in (-far..=far).flat_map(|j| (-far..=far).map(move |i| (i, j))) {
+                let (px, py) = ((mx as i32 + i) as f32, (my as i32 + j) as f32);
+                let d2 = (px + 0.5 - mx).powi(2) + (py + 0.5 - my).powi(2);
+                let at = |k: usize| {
+                    let (x, y) = instant(k).1;
+                    let (x, y) = (Fx8::splat((px + x) * pixel - 1.0), Fx8::splat((h as f32 * 0.5 - py - y) * pixel));
+                    spot.shine(&drawn, &sc.camera, x, y, pixel).share.lane(0).y
+                };
+                let a = (0..INSTANTS).map(at).sum::<f32>() / INSTANTS as f32;
+                let b = found(&sc, w, h, px, py);
+                (got.0, got.1, want.0, want.1) = (got.0 + a, got.1 + a * d2, want.0 + b, want.1 + b * d2);
+            }
+            let [size, wanted] = [got, want].map(|s| (s.1 / s.0).sqrt());
+            assert!((got.0 / want.0 - 1.0).abs() < 0.08, "{c:?}: light {} for {}", got.0, want.0);
+            assert!((size / wanted - 1.0).abs() < 0.2, "{c:?}: size {size} for {wanted}");
         }
     }
 

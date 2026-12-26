@@ -53,7 +53,7 @@ impl Bokeh {
             return Bokeh { drawn: vec![None; scene.items.len()], ..Bokeh::default() };
         }
         let lens = Lens::new(&scene.camera);
-        let is_lamp = |i: usize| Spot::of_lamp(scene, i, 0.5).is_some_and(|s| s.is_lost(&lens));
+        let is_lamp = |i: usize| Spot::of_lamp(scene, i, 0.5).is_some_and(|s| s.is_lost(&lens, 2.0 / w as f32));
         let kind = |i: usize| match &scene.items[i] {
             item if item.off_camera => None,
             item if item.light.is_some() => is_lamp(i).then_some(Drawn::Lamp),
@@ -79,13 +79,14 @@ impl Bokeh {
     /// Lay them over a picture of everything else.
     pub fn draw(&self, r: &Prepared, set: &Settings, f: &mut Frame) {
         let (w, h, cam) = (set.w, set.h, &r.scene.camera);
-        let mut spots = self.shining(r);
+        let lens = Lens::new(cam);
+        let mut spots: Vec<Spot> = self.shining(r).into_iter().map(|s| s.eased(&lens, 2.0 / w as f32)).collect();
         if !self.specks.is_empty() {
             spots.extend(speck::spots(r, set, &self.specks, f.usual()));
         }
         // Close to the focus the errors of the lens are part of the blur.
         let plain = Camera { flaws: 0.0, ..cam.clone() };
-        let [lens, plain] = [cam, &plain].map(Lens::new);
+        let plain = Lens::new(&plain);
         let rows: Vec<_> = spots.iter().map(|s| s.rows(w, h, &lens)).collect();
         par::chunks_mut(&mut f.overlay, w * BAND, |band, lines| {
             let mut machine = Machine::default();
@@ -103,11 +104,10 @@ impl Bokeh {
         let mut spots = vec![];
         for &i in &self.lamps {
             for k in 0..INSTANTS {
-                let Some(mut spot) = Spot::of_lamp(r.scene, i, (k as f32 + 0.5) / INSTANTS as f32) else { continue };
+                let Some(mut spot) = Spot::of_lamp(r.scene, i, instant(k).0) else { continue };
                 let (eye, d, dist) = spot.sight();
                 spot.light = r.lights.radiance(r.scene.items[i].light.expect("a lamp"), eye, d, dist) * passes(r, eye, d, dist) / INSTANTS as f32;
-                // Each instant looks through another part of the pixel.
-                (spot.instant, spot.at) = (k as u32, ((k as f32 + 0.5) / INSTANTS as f32, [0.375, 0.875, 0.125, 0.625][k % 4]));
+                (spot.instant, spot.at) = (k as u32, instant(k).1);
                 if spot.light.luma() > 0.0 {
                     spots.push(spot);
                 }
@@ -115,6 +115,13 @@ impl Bokeh {
         }
         spots
     }
+}
+
+/// When number `k` of them is, as a part of the exposure, and the place in every
+/// pixel that it looks through.
+fn instant(k: usize) -> (f32, (f32, f32)) {
+    let s = (k as f32 + 0.5) / INSTANTS as f32;
+    (s, (s, [0.375, 0.875, 0.125, 0.625][k % 4]))
 }
 
 /// Share of the light that air and haze let through to `eye` over `dist` cm.
