@@ -81,7 +81,7 @@ pub struct Sown {
     keep: Option<Program>,
     /// Distance from the camera up to which copies are placed.
     far: Option<f32>,
-    /// How much they give way to the wind.
+    /// How much they give way to the wind, relative to what is usual.
     sway: Option<f32>,
     /// How much smaller than usual the smallest copies are.
     vary: f32,
@@ -359,7 +359,13 @@ impl Builder<'_> {
         }
 
         let upright = tall > 100.0;
-        let sway = s.sway.unwrap_or(if upright { (100.0f32 / tall).powi(2) } else { 1.0 });
+        // What has springs bends, everything else leans as a whole.
+        let bends = first.gives();
+        let sway = match s.sway {
+            _ if bends => 0.0,
+            Some(k) => k,
+            None => if upright { (100.0f32 / tall).powi(2) } else { 1.0 },
+        };
         // Nobody films from inside a tree: tall things keep off the lens.
         let above = |e: V3| e.y - soil.lie(e.x, e.z, 0.0).0;
         let off = |e: V3| (e, 1.2 * girth(&first, above(e), 0.1 * tall) + 15.0);
@@ -373,7 +379,7 @@ impl Builder<'_> {
             keep: s.keep.as_ref(),
             // Nothing grows in water, but stones, which no wind moves, lie
             // there too.
-            wet: soil.water - if sway > 0.0 { 0.0 } else { (WADES * tall).min(KNEE) },
+            wet: soil.water - if s.sway == Some(0.0) { (WADES * tall).min(KNEE) } else { 0.0 },
             soil,
             view,
             things: names.values().filter(|n| !n.solid.group.set).flat_map(|n| feet(&n.whole.group, tall)).collect(),
@@ -396,6 +402,9 @@ impl Builder<'_> {
             for bed in mixed {
                 beds[lv.bed(bed.0, bed.1)] = Rc::new(lv.plant(&beds[lv.first..][..lv.kinds], seed, bed, s.vary, upright, coarse));
             }
+        }
+        if let (true, Some(k)) = (bends, s.sway) {
+            beds.iter_mut().for_each(|b| *b = Rc::new(b.softer(k)));
         }
         Ok(Crop { beds, spots, sway })
     }

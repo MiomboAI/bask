@@ -17,7 +17,7 @@ use crate::survey::{self, Sight};
 use crate::title;
 use crate::traces;
 use crate::view::{Rig, Site};
-use crate::vista::{Conditions, Viewpoint, Wind, Wish};
+use crate::vista::{stir, Conditions, Viewpoint, Wind, Wish};
 use em_base::{hash, v3, Aabb, V3};
 use em_geo::Shape;
 use em_scene::{Cue, Env, Item, Look, Scene, Title};
@@ -367,7 +367,7 @@ impl Film {
         let written = heard.map(|c| rig.hear(c)).collect();
         let titled = !m.titles.is_empty();
         let (first, silent) = (m.names, m.silent);
-        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, physics, place, subject, fits, first, titled })
+        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, breeze, physics, place, subject, fits, first, titled })
     }
 }
 
@@ -455,6 +455,8 @@ pub struct Stage<'a> {
     camera: Option<(Cmd, Aabb)>,
     /// What the camera does, for scenery to suit it.
     viewpoint: Viewpoint,
+    /// The wind, out of doors.
+    breeze: Option<Wind>,
     physics: Physics,
     /// The set around the subject; none out of doors.
     place: Option<Surroundings>,
@@ -668,6 +670,10 @@ impl Stage<'_> {
         let (first, last) = (self.instant(open, Some(close - open))?, self.instant(close, None)?);
         let (mut a, b) = (first.scene, last.scene);
         expose(&mut a.items, &b.items);
+        if let Some(wind) = &self.breeze {
+            let start = self.film.shots[self.shot].start;
+            stir(&mut a.items, wind, &self.viewpoint, [open, close].map(|t| start + t));
+        }
         let drift = [&first.names, &last.names].map(|n| self.rig.drift(n, &self.first));
         a.camera = first.rig.camera(open, &last.rig, close, drift);
         a.time = (a.time + b.time) * 0.5;

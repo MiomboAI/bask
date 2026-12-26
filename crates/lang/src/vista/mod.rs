@@ -10,6 +10,7 @@ mod fall;
 mod land;
 mod sea;
 mod sow;
+mod stir;
 mod thing;
 mod wind;
 
@@ -17,6 +18,7 @@ pub use fall::{Falling, Flock};
 pub use land::Land;
 pub use sea::{Sea, Swell};
 pub use sow::{Crop, Sown};
+pub use stir::stir;
 use thing::Thing;
 pub use wind::Wind;
 

@@ -171,7 +171,7 @@ impl Builder<'_> {
             motion: water.motion,
             uv: water.foam.iter().zip(&water.gust).map(|(&f, &g)| [f, g]).collect(),
             tri: net.tri.clone(),
-            slot: vec![],
+            ..Mesh::default()
         };
         Ok(Some(Piece {
             shape: Arc::new(swell.net.moved(mesh)),

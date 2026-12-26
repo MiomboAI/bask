@@ -1,7 +1,9 @@
 //! Indexed triangle meshes.
 
+use crate::Spring;
 use em_base::{Aabb, Xf, V3};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
@@ -16,6 +18,8 @@ pub struct Mesh {
     /// How far each vertex travels while the shutter is open, starting from
     /// `p`: one entry per vertex, or empty for a mesh that keeps its shape.
     pub motion: Vec<V3>,
+    /// What in it gives way to the wind. Lost when it is cut or refined.
+    pub springs: Arc<Vec<Spring>>,
 }
 
 impl Mesh {
@@ -53,6 +57,9 @@ impl Mesh {
         self.p.iter_mut().for_each(|p| *p = m.point(*p));
         self.motion.iter_mut().for_each(|v| *v = m.vector(*v));
         self.n.iter_mut().for_each(|n| *n = inv.normal_by_inverse(*n).norm());
+        if !self.springs.is_empty() {
+            self.springs = Arc::new(self.springs.iter().map(|s| s.transformed(m)).collect());
+        }
         if m.det() < 0.0 {
             self.tri.iter_mut().for_each(|t| t.swap(1, 2));
         }
@@ -68,6 +75,10 @@ impl Mesh {
             self.motion.resize(self.p.len(), V3::ZERO);
             self.motion.extend_from_slice(&o.motion);
             self.motion.resize(self.p.len() + o.p.len(), V3::ZERO);
+        }
+        if !o.springs.is_empty() {
+            let before = self.springs.len() as u32;
+            Arc::make_mut(&mut self.springs).extend(o.springs.iter().map(|s| s.after(base, before)));
         }
         self.p.extend_from_slice(&o.p);
         self.n.extend_from_slice(&o.n);

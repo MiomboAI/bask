@@ -107,6 +107,8 @@ impl Refiner<'_> {
         let mut seen: HashMap<[u32; 3], u32> = HashMap::with_capacity(m.p.len());
         let weld = (0..m.p.len()).map(|i| *seen.entry(key(m.p[i])).or_insert(i as u32)).collect();
         let mut slot = vec![0; m.p.len()];
+        // Corners that are yet to come belong to none of them.
+        m.springs = Default::default();
         for (t, tri) in m.tri.iter().enumerate() {
             tri.iter().for_each(|&i| slot[i as usize] = m.slot_of(t));
         }

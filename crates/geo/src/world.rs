@@ -3,6 +3,7 @@
 use crate::bvh::{Bvh8, Moving, Ray, Rays};
 use crate::contact::{vertices, Vertex};
 use crate::mesh::Mesh;
+use crate::Spring;
 use em_base::simd::fetch;
 use em_base::{par, Aabb, Fx8, Mx8, Xf, Xf8, LANES, V3, V3x8};
 use std::sync::Arc;
@@ -28,6 +29,7 @@ type Tri8Motion = [V3x8; 3];
 
 /// An immutable mesh with its ray-tracing index. Built once, shared by every
 /// instance and every frame that uses it.
+#[derive(Clone)]
 pub struct Shape {
     pub mesh: Mesh,
     pub(crate) vertices: Vec<Vertex>,
@@ -41,6 +43,7 @@ pub struct Shape {
 /// Boxes around the parts of a shape, by centre and half size, eight side by
 /// side. When it is turned, these fit into a much smaller box than the one
 /// around all of it does.
+#[derive(Clone)]
 struct Parts(Vec<[V3x8; 2]>);
 
 impl Parts {
@@ -145,6 +148,12 @@ impl Shape {
     fn filled(mesh: Mesh, ids: Vec<[u32; 8]>, bvh: Bvh8) -> Shape {
         let (tris, moves): (Vec<_>, Vec<_>) = batched(ids.len(), |k| packet(&mesh, ids[k])).into_iter().unzip();
         Shape { vertices: vertices(&mesh), mesh, tris, moves: moves.into_iter().flatten().collect(), parts: Parts::new(&bvh), bvh }
+    }
+
+    /// The same, but whatever gives way in it does so `k` times as much.
+    pub fn softer(&self, k: f32) -> Shape {
+        let springs = self.mesh.springs.iter().map(|s| Spring { soft: s.soft * k, ..s.clone() }).collect();
+        Shape { mesh: Mesh { springs: Arc::new(springs), ..self.mesh.clone() }, ..self.clone() }
     }
 
     pub fn bounds(&self) -> Aabb {

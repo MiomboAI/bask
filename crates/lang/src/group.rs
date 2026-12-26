@@ -64,6 +64,17 @@ impl Group {
         Group { pieces, ..self.clone() }
     }
 
+    /// Is there anything in it that bends in the wind?
+    pub fn gives(&self) -> bool {
+        self.pieces.iter().any(|p| !p.shape.mesh.springs.is_empty())
+    }
+
+    /// The same, giving way to the wind `k` times as much.
+    pub fn softer(&self, k: f32) -> Group {
+        let pieces = self.pieces.iter().map(|p| Piece { shape: Arc::new(p.shape.softer(k)), ..p.clone() }).collect();
+        Group { pieces, ..self.clone() }
+    }
+
     /// Add everything in `o`; `id` keeps copies of one definition apart.
     pub fn append(&mut self, o: &Group, id: u64) {
         // What consists of scenery only is scenery.

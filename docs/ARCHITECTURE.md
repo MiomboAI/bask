@@ -64,9 +64,15 @@ film.
 
 `vista` holds land, water and what is sown until the camera is known, and then
 builds them for it: levels of detail by what its `Viewpoint` shows at a distance
-(pixels, blur, haze), a few beds of plants repeated and turned. Definitions may take `coarse` or `crowd` and draw themselves with
-less; everything else is made coarser from without (`em-geo::coarser`), its
-smallest parts by lot over a whole bed, so that far fields keep their colours.
+(pixels, blur, haze), a few beds of plants repeated and turned. Definitions may
+take `coarse` or `crowd` and draw themselves with less; everything else is made
+coarser from without (`em-geo::coarser`), its smallest parts by lot over a whole
+bed, so that far fields keep their colours.
+
+Grass leans in the wind as a whole. What grows like a tree brings `springs`
+with its mesh: every branch and leaf is held by the one it grows on and bends
+from there. `vista::stir` lets all copies of a mesh bend alike, once per frame
+and only where one would see it.
 
 `names` holds every object of a block; a word stands for the latest object it
 was used for. Values are looked up from the inside out: the block's own, the
