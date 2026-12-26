@@ -99,7 +99,8 @@ to rest. What falls into a drink splashes, and floats or sinks by the weight of
 its material (`stock .5,1,1`: g/cm3 comes first); with `after -3s` it is in there
 when the shot begins.
 **Pouring** `pour honey on pancakes` (`syrup chocolate caramel cream batter
-paint`, or any material; `visc` in Pa s) runs from 14 cm above, or `from 5,20,0`
+paint`, or any material; `visc` in Pa s, and how deep it goes into what it lies
+on is that one's `soaks` in cm) runs from 14 cm above, or `from 5,20,0`
 (`from 3*sin(t),20,0` swings the spout), as fast as suits the size, or `rate 8`
 ml/s, `after 1s`, `for 3s`; `after -2s` starts under way, and with `rate 10 after
 -4s` honey runs down the front from the first frame on. It covers what lies there

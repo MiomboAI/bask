@@ -67,7 +67,7 @@ const SMOKE: Kind = Kind {
 /// up while it mixes with the air and turns into mist there.
 fn jet(r: f32) -> Kind {
     let look = Look { scatter: V3::splat(1.2), absorb: V3::ZERO, g: 0.75 };
-    Kind { r, degrees: 60.0, leaves: 90.0, dry: 0.06, look }
+    Kind { r, degrees: 60.0, leaves: 90.0, dry: 0.04, look }
 }
 
 /// What a definition calls the places where a thing lets out steam.

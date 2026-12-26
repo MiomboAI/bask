@@ -154,7 +154,7 @@ const STOUT: f32 = 2.5;
 
 impl Film {
     pub fn new(ground: Arc<Ground>, liquid: Liquid) -> Film {
-        let grip = ground.p.iter().map(|&p| liquid.grip * unevenness(p)).collect();
+        let grip = (0..ground.len()).map(|i| liquid.grip * ground.sucks(i) * unevenness(ground.p[i])).collect();
         let rank = vec![DRY; ground.len()];
         Film { ground, liquid, reached: vec![], rank, grip, volume: vec![], bend: vec![], space: vec![], push: vec![], load: vec![], net: Net::default() }
     }
@@ -334,6 +334,14 @@ impl Film {
         let all: Vec<(usize, f32)> = self.above(site, rest).map(|(r, v)| (r, v * share)).collect();
         all.iter().for_each(|&(r, v)| self.volume[r] -= v);
         all.iter().map(|a| a.1).sum()
+    }
+
+    /// Take away up to `volume` over the vertex reached as number `r`, and say
+    /// how much that was. A little always stays.
+    pub fn drain_at(&mut self, r: usize, volume: f32) -> f32 {
+        let taken = volume.min(0.5 * self.volume[r]);
+        self.volume[r] -= taken;
+        taken
     }
 
     /// Lower the pressure over `site` by up to `pressure`, for as long as the

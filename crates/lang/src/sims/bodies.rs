@@ -218,7 +218,7 @@ impl Cast {
             let same = later.iter().find(|q| q.1.id == p.1.id);
             same.is_some_and(|q| (q.1.xf.o - p.1.xf.o).len() + (q.1.xf.x - p.1.xf.x).len() + (q.1.xf.y - p.1.xf.y).len() < 0.03)
         };
-        then.iter().filter(stays).map(|(_, p)| Obstacle::still(p.shape.clone(), p.xf)).collect()
+        then.iter().filter(stays).map(|(_, p)| Obstacle { soaks: p.mats[0].soaks, ..Obstacle::still(p.shape.clone(), p.xf) }).collect()
     }
 
     /// Whether the liquid at rest that has this id is stirred.

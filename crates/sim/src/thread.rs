@@ -115,6 +115,12 @@ impl Thread {
         (self.beads[i + 1].p.y - self.beads[i].p.y).max(1e-3)
     }
 
+    /// How fast the thread gets longer at bead `i`, as a share per second.
+    fn stretch(&self, i: usize) -> f32 {
+        let i = i.min(self.beads.len().saturating_sub(2));
+        self.beads.get(i + 1).map_or(0.0, |up| ((up.v.y - self.beads[i].v.y) / self.length(i)).max(0.0))
+    }
+
     /// Radius of the thread around bead `i`.
     pub fn radius(&self, i: usize) -> f32 {
         let (lo, hi) = (i.saturating_sub(1), (i + 1).min(self.beads.len() - 1));
@@ -187,20 +193,24 @@ impl Thread {
         1.0 / (1.0 + wear / pull.sqrt())
     }
 
-    /// How far from round a lip lets it go. Thick liquids gather first.
+    /// How far from round a lip lets it go: over a rim runny liquid comes as a
+    /// flat tongue, thick liquid gathers first.
     fn lip(&self) -> f32 {
-        0.05 + 0.2 * self.runny()
+        0.05 + 0.33 * self.runny()
     }
 
     /// Surface tension wants the section round. Runny liquid overshoots, so
-    /// that the thread is wide one way, then the other, all the way down. And
-    /// it wants drops: it squeezes the thread where that is thin already.
+    /// that the thread is wide one way, then the other, all the way down, like
+    /// the links of a chain. And it wants drops: it squeezes the thread where
+    /// that is thin already.
     fn throb(&mut self, dt: f32) {
         for i in 0..self.beads.len() {
             let (pull, wear) = restore(&self.liquid, self.radius(i).max(THIN));
             let (a, v) = self.beads[i].flat;
-            // Both laws at the end of the step, solved together.
-            let v = (v - dt * pull * a) / (1.0 + 2.0 * dt * wear + dt * dt * pull);
+            // All of it at the end of the step, solved together. As the thread
+            // gets thinner, what swings has less far to go and keeps its
+            // impulse: it swings the faster.
+            let v = (v - dt * pull * a) / (1.0 + dt * (2.0 * wear - self.stretch(i)).max(0.0) + dt * dt * pull);
             self.beads[i].flat = (a + dt * v, v);
             // Rayleigh's pace for the waist that grows fastest.
             let pace = 0.14 * pull.sqrt();

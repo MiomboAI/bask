@@ -15,7 +15,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-base` | vectors, 8-wide SIMD, hashing, sampling, colour, threads, PNG | everything else |
 | `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients; fields given on a net | geometry, light |
 | `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
-| `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, coil, film, drips, skin), liquid in vessels (waves, swirl, bubbles) and bodies in it (buoyancy, splashes), steam and smoke (air on a net, motes), cloth | materials, light, the language |
+| `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, coil, film, drips, what soaks in, skin), liquid in vessels (waves, swirl, bubbles) and bodies in it (buoyancy, splashes), steam and smoke (air on a net, motes, the fog they make), cloth | materials, light, the language |
 | `em-type` | lettering: two faces drawn with a pen from one skeleton, optical spacing, clean outlines | everything else |
 | `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look, titles | how it is made or used |
 | `em-shade` | surface scattering | scenes, geometry |

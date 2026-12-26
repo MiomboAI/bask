@@ -33,6 +33,8 @@ const FALLS: usize = 3;
 /// between rings of the drawn surface in cm.
 const POINTS: usize = 128;
 const FINE: f32 = 0.08;
+/// How much the pressure under a thread changes as its waists arrive.
+const KNOCKS: f32 = 0.6;
 
 pub struct Pool {
     vessel: Arc<Vessel>,
@@ -203,7 +205,9 @@ impl Pool {
     fn stir(&mut self, j: &Plunge, dt: f32) {
         let (t, l) = (self.time, self.liquid);
         let press = (0.5 * l.density * j.speed * j.speed).min(2.0 * l.tension / j.r);
-        self.waves.press(j.at.x, j.at.z, 1.5 * j.r, press * (0.6 + 0.5 * waver(t * 13.0, 40.0)), dt);
+        // The waists in it knock as they go under, which sends out rings.
+        let beats = 0.6 + 0.5 * waver(t * 13.0, 40.0) + KNOCKS * waver(t * strand::PACE, 44.0);
+        self.waves.press(j.at.x, j.at.z, 1.5 * j.r, press * beats, dt);
         let speed = j.speed / (1.0 + 2.0 * l.viscosity);
         let knock = 0.02 * l.density * speed * speed;
         for k in 0..6 {
@@ -239,7 +243,9 @@ pub struct Drawn {
     pub body: Mesh,
     /// One for each stream, empty before it begins and after it ends.
     pub strands: Vec<Mesh>,
+    /// Air in the liquid, and the skins of what floats on it.
     pub bubbles: Mesh,
+    pub domes: Mesh,
     /// What a splash has thrown up: crowns by their numbers, and drops.
     pub crowns: Vec<(u32, Mesh)>,
     pub drops: Mesh,
@@ -247,23 +253,28 @@ pub struct Drawn {
 
 impl Pool {
     /// What there is to see between the two moments at which the shutter opens
-    /// and closes. If nothing shows through the liquid, only the domes of
-    /// bubbles afloat do.
+    /// and closes. If nothing shows through the liquid, no more of bubbles than
+    /// stands out of it.
     pub fn exposed(&self, open: &Sight, close: &Sight, opaque: bool) -> Drawn {
         let (from, to) = (open.states, close.states);
         let strands = (0..self.streams.len()).map(|i| {
             let at = |(a, b, f): (&State, &State, f32)| strand::between(&a.strands[i], &b.strands[i], f);
             strand::tube(&at(from), &at(to))
         });
-        let foam = |(a, b, f): (&State, &State, f32)| {
+        // What is afloat rides on the waves, half of it above them.
+        let foam = |seen: (&State, &State, f32)| {
+            let (a, b, f) = seen;
+            let top = self.vessel.foot.y + a.level + (b.level - a.level) * f;
+            let swell = self.swell(seen);
             let mut all = bubbles::between(&a.bubbles, &b.bubbles, f);
-            if opaque {
-                let top = self.vessel.foot.y + a.level + (b.level - a.level) * f;
-                all.retain(|b| afloat(b, top));
-                all.iter_mut().for_each(|b| b.p.y = top - 0.1 * b.r);
+            let mut out = vec![];
+            for b in all.iter_mut().filter(|b| afloat(b, top)) {
+                b.p.y = top + swell(b.p.x, b.p.z).0 - 0.1 * b.r;
+                out.push(*b);
             }
-            all
+            (all, out)
         };
+        let ((under, afloat), (under2, afloat2)) = (foam(from), foam(to));
         let drops = |(a, b, f): (&State, &State, f32)| bubbles::between(&a.spray.drops, &b.spray.drops, f);
         let sheet = |(a, b, f): (&State, &State, f32), id: u32| {
             let find = |s: &State| s.spray.crowns.iter().position(|c| c.0 == id);
@@ -277,10 +288,18 @@ impl Pool {
         Drawn {
             body: moving(self.body(open, rings), self.body(close, rings)),
             strands: strands.collect(),
-            bubbles: bubbles::spheres(&foam(from), &foam(to)),
+            bubbles: if opaque { Mesh::default() } else { bubbles::spheres(&under, &under2) },
+            domes: bubbles::domes(&afloat, &afloat2),
             crowns: crowns.collect(),
             drops: bubbles::spheres(&drops(from), &drops(to)),
         }
+    }
+
+    /// Height of the waves at a place, and their slopes.
+    fn swell(&self, (a, b, f): (&State, &State, f32)) -> impl Fn(f32, f32) -> (f32, f32, f32) {
+        let swell: Vec<f32> = a.swell.iter().zip(&b.swell).map(|(a, b)| a + (b - a) * f).collect();
+        let (n, h, lo) = (self.waves.n, self.waves.h, self.waves.lo);
+        move |x, z| waves::smooth(&swell, n, (x - lo.0) / h, (z - lo.1) / h, h)
     }
 
     fn rings(&self, (a, b, f): (&State, &State, f32)) -> usize {
@@ -291,13 +310,12 @@ impl Pool {
         let (a, b, f) = seen.states;
         let level = a.level + (b.level - a.level) * f;
         let top = self.vessel.foot.y + level;
-        let swell: Vec<f32> = a.swell.iter().zip(&b.swell).map(|(a, b)| a + (b - a) * f).collect();
-        let (n, h, lo) = (self.waves.n, self.waves.h, self.waves.lo);
+        let swell = self.swell(seen.states);
         let feet: Vec<Collar> = a.strands.iter().zip(&b.strands).filter_map(|(a, b)| Collar::between(a, b, f)).collect();
         let near = |b: &&(&Form, (V3, Quat))| (b.1.0.y - top).abs() < b.0.radius + 1.0;
         let bodies: Vec<_> = seen.bodies.iter().filter(near).collect();
         let mut m = self.vessel.body(level, rings, |x, z| {
-            let (up, dx, dz) = waves::smooth(&swell, n, (x - lo.0) / h, (z - lo.1) / h, h);
+            let (up, dx, dz) = swell(x, z);
             let mut s = (up.max(-0.8 * level), dx, dz);
             let p = v3(x, top + s.0, z);
             let sides = bodies.iter().map(|(form, pose)| collar(form, *pose, p));

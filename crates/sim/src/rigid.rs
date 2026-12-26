@@ -777,7 +777,7 @@ mod tests {
             let t = k as f32 / RATE;
             Xf::translate(v3(10.0 * (t - 2.0).clamp(0.0, 1.0), 20.0 - 900.0 * (t - 3.0).max(0.0), 0.0))
         };
-        let board = Obstacle { shape: Arc::new(Shape::new(shapes::rounded_box(v3(20.0, 1.0, 10.0), 0.1, 2))), path: (0..240).map(at).collect() };
+        let board = Obstacle { shape: Arc::new(Shape::new(shapes::rounded_box(v3(20.0, 1.0, 10.0), 0.1, 2))), path: (0..240).map(at).collect(), soaks: 0.0 };
         let touch = Touch { roll: 0.2, ..Touch::default() };
         let one = Start { touch, ..start(&form, Xf::translate(v3(0.0, 22.05, 0.0))) };
         let mut b = Bake::new(Rigid::new(&[floor(), board], vec![one], room()));

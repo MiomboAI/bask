@@ -31,6 +31,8 @@ const SKIN: f32 = 1e-3;
 const BITE: f32 = 0.03;
 /// Height and width of the edge that climbs the wall.
 const CLIMB: (f32, f32) = (0.11, 0.16);
+/// Share of a wave that this edge goes along with.
+const GIVES: f32 = 0.15;
 
 fn level(k: usize) -> f32 {
     (k as f32 / ROWS as f32).powi(2).max(2e-4)
@@ -193,12 +195,12 @@ impl Vessel {
             (a.cos(), a.sin())
         };
         let at = |r: f32, i: usize, up: f32| self.foot + v3(r * way(i).0, up, r * way(i).1);
-        // A wave climbs the wall, and up there the wall may be elsewhere. It
-        // cannot climb over the brim, only heap up away from it.
+        // The edge clings to the wall. Waves lift it by little, and no more than
+        // to the brim, and the surface bends over a short way to meet it.
         let brim = (0.98 * self.deep - y).max(0.0);
         let shore: Vec<(f32, f32)> = (0..sides).map(|i| {
             let p = at(edge[i], i, y);
-            let high = y + swell(p.x, p.z).0.clamp(-0.9 * y, brim);
+            let high = y + (GIVES * swell(p.x, p.z).0).clamp(-0.9 * y, brim);
             (high, self.wall(high, TAU * i as f32 / sides as f32))
         }).collect();
         let mut rows: Vec<Vec<(V3, V3)>> = vec![];
@@ -222,10 +224,11 @@ impl Vessel {
                 let p = at(r, i, y);
                 let (h, dx, dz) = swell(p.x, p.z);
                 let h = h.min(brim + 2.0 * far);
-                let climb = CLIMB.0 * (-far / CLIMB.1).exp();
-                let out = climb / CLIMB.1;
-                let n = v3(-dx - out * way(i).0, 1.0, -dz - out * way(i).1);
-                (p + V3::Y * (h + climb), n.norm())
+                let near = (-far / CLIMB.1).exp();
+                let free = 1.0 - (1.0 - GIVES) * near;
+                let out = (CLIMB.0 - h * (1.0 - GIVES)) * near / CLIMB.1;
+                let n = v3(-dx * free - out * way(i).0, 1.0, -dz * free - out * way(i).1);
+                (p + V3::Y * (h * free + CLIMB.0 * near), n.norm())
             });
             rows.push(ring.collect());
         }

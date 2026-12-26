@@ -41,9 +41,9 @@ pub fn between(a: &[Bubble], b: &[Bubble], f: f32) -> Vec<Bubble> {
     out
 }
 
-/// Bubbles as spheres. Those that would cut into a larger one are left out:
-/// a ray can only be inside of one at a time.
-pub fn spheres(open: &[Bubble], close: &[Bubble]) -> Mesh {
+/// Those of `open` that do not cut into a larger one, by size: a ray can only
+/// be inside of one at a time.
+fn apart(open: &[Bubble]) -> Vec<&Bubble> {
     let mut order: Vec<&Bubble> = open.iter().collect();
     order.sort_by(|a, b| b.r.total_cmp(&a.r).then(a.id.cmp(&b.id)));
     let mut kept: Vec<&Bubble> = vec![];
@@ -52,11 +52,16 @@ pub fn spheres(open: &[Bubble], close: &[Bubble]) -> Mesh {
             kept.push(b);
         }
     }
-    let ball = shapes::sphere(1.0, 16);
+    kept
+}
+
+/// Copies of `ball`, of radius 1, at the place of every bubble that goes with
+/// it, on the way to where it is at `close`.
+fn copies(open: &[Bubble], close: &[Bubble], ball: impl Fn(&Bubble) -> usize, balls: &[Mesh]) -> Mesh {
     let mut m = Mesh::default();
-    for b in kept {
+    for b in apart(open) {
         let then = close.binary_search_by_key(&b.id, |c| c.id).map_or(b.p, |k| close[k].p);
-        let first = m.p.len() as u32;
+        let (ball, first) = (&balls[ball(b)], m.p.len() as u32);
         for (p, n) in ball.p.iter().zip(&ball.n) {
             m.push(b.p + *p * b.r, *n, [0.0; 2]);
             m.motion.push(then - b.p);
@@ -65,6 +70,25 @@ pub fn spheres(open: &[Bubble], close: &[Bubble]) -> Mesh {
     }
     m
 }
+
+/// Bubbles as spheres.
+pub fn spheres(open: &[Bubble], close: &[Bubble]) -> Mesh {
+    copies(open, close, |_| 0, &[shapes::sphere(1.0, 16)])
+}
+
+/// Only the upper halves of them, coarser for small ones.
+pub fn domes(open: &[Bubble], close: &[Bubble]) -> Mesh {
+    let half = |sides| {
+        let mut m = shapes::sphere(1.0, sides);
+        let p = std::mem::take(&mut m.tri);
+        m.tri = p.into_iter().filter(|t| t.iter().all(|&i| m.p[i as usize].y > -1e-3)).collect();
+        m
+    };
+    copies(open, close, |b| (b.r < SMALL) as usize, &[half(24), half(12)])
+}
+
+/// Up to this radius a bubble is small, cm.
+const SMALL: f32 = 0.06;
 
 #[cfg(test)]
 mod tests {

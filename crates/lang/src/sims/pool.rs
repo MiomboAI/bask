@@ -71,8 +71,8 @@ pub(super) struct Basin {
     liquid: Liquid,
     /// Tag, id and material of what was there first, or of the first pour.
     body: (u64, u64, Arc<[Mat]>),
-    /// What bubbles are made of, if anything makes some.
-    bubble: Option<Arc<[Mat]>>,
+    /// The air and the skin that bubbles are made of, if anything makes some.
+    bubble: Option<[Arc<[Mat]>; 2]>,
     /// Whether two different liquids meet.
     mixes: bool,
     /// The fill this replaces.
@@ -169,8 +169,10 @@ impl Basin {
         // A ray keeps apart which bodies it is inside of by their pieces: what
         // may overlap has to be several.
         let mut all = vec![own(1, d.body, mats), own(3, d.drops, mats)];
-        all.extend(self.bubble.iter().map(|air| own(2, d.bubbles.clone(), air)));
-        all.extend(d.crowns.into_iter().map(|(k, m)| own(4 + k as u64, m, mats)));
+        if let Some([air, skin]) = &self.bubble {
+            all.extend([own(2, d.bubbles, air), own(4, d.domes, skin)]);
+        }
+        all.extend(d.crowns.into_iter().map(|(k, m)| own(5 + k as u64, m, mats)));
         all.extend(d.strands.into_iter().zip(&self.pours).map(|(m, p)| (p.tag, p.id, m, &p.jug.mats)));
         all.retain(|m| !m.2.tri.is_empty());
         let piece = |(tag, id, m, mats): (u64, u64, _, &Arc<[Mat]>)| (tag, Piece {
@@ -219,6 +221,17 @@ impl Builder<'_> {
         ];
         let sets = sets.into_iter().map(|(n, v)| (n.to_string(), v)).collect();
         self.material(&MatRef { name: "stirred".into(), sets, mods: vec![] }, at).map(Some)
+    }
+
+    /// What a liquid does to something porous that has drunk it: what light
+    /// comes back out has been on its way through that for `WANDERS` cm, and
+    /// has got out of pores that are full.
+    pub(super) fn stain(&mut self, liquid: &Mat, at: Span) -> Result<Mat> {
+        const WANDERS: f32 = 1.8;
+        const FULL: f32 = 0.5;
+        let light = substance(liquid).0.map(|a| (FULL * (-a * WANDERS).exp()).sqrt());
+        let sets = vec![("stain".to_string(), Val::color(light))];
+        self.material(&MatRef { name: "soaked".into(), sets, mods: vec![] }, at)
     }
 
     /// Pour a liquid into whatever `vessel` is, up to `level` of its depth.

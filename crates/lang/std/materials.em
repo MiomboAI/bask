@@ -447,12 +447,6 @@ mat ice : glass
   tint = rgb(.93,.98,1)
   depth = 40
   bump = .05*sfbm(p*.5+id*50,3)
-// Where the last water froze: air in bubbles too fine to see.
-mat _cloud : ice
-  scatter = rgb(1.1,1.15,1.2)
-  phase = .6
-  rank = 3
-  bump = 0
 // A soap film drains: thin and pale at the top, bands of colour below.
 mat bubble : glass
   thin = 1
@@ -476,7 +470,7 @@ mat air : water
   rank = 9
 
 mat coffee : water
-  absorb = rgb(3.6,7.5,14)
+  absorb = rgb(5.4,9.6,17)
   foam = 3
 mat tea : water
   absorb = rgb(.105,.32,1.4)
@@ -526,6 +520,14 @@ mat milk color=rgb(.88,.86,.76)
 mat stirred absorbs=rgb(4.6,8,12) scatters=.1 absorbs2=rgb(.2,.28,.8) scatters2=25 : milk
   k = 2.7*mix(absorbs,absorbs2,uv.x)/mix(scatters,scatters2,uv.x)
   color = 1+k-sqrt(k*k+2*k)
+// What crumb looks like through where it has drunk: a filter close over it, as
+// full as uv.x says.
+mat soaked stain=rgb(.65,.49,.13)
+  thin = 1
+  clear = 1
+  ior = 1
+  rough = 0
+  color = mix((1,1,1),stain,smooth(.04,.5,uv.x+.3*smooth(0,.12,uv.x)*sfbm(p*4.5,4)))
 mat juice : milk color=rgb(.84,.40,.035)
   radius = (.3,.15,.03)
 mat cream : milk color=rgb(.90,.84,.66)

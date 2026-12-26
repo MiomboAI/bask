@@ -24,8 +24,10 @@ use std::sync::Arc;
 /// What a pouring statement asks for, in the coordinates of its group.
 pub struct Jug {
     pub mats: Arc<[Mat]>,
-    /// What bubbles are made of.
-    pub bubble: Arc<[Mat]>,
+    /// What bubbles in it are made of, and the skin of those that float on it.
+    pub bubble: [Arc<[Mat]>; 2],
+    /// What it does to a thing that soaks it up.
+    stain: Arc<[Mat]>,
     pub liquid: Liquid,
     /// Where the liquid leaves, where it comes down if it is flung there, and
     /// what it is meant to land on.
@@ -128,11 +130,14 @@ pub(super) struct Poured {
     /// Scene time at which the bake begins.
     begin: f32,
     mats: Arc<[Mat]>,
-    bubble: Arc<[Mat]>,
+    /// What bubbles in it are made of, and what it does to what soaks it up.
+    air: Arc<[Mat]>,
+    stain: Arc<[Mat]>,
     liquid: Liquid,
     spout: Spout,
     room: Aabb,
-    near: Vec<(Arc<Shape>, Xf)>,
+    /// What is in its way, and how much of it that takes in.
+    near: Vec<(Arc<Shape>, Xf, f32)>,
     baked: Rc<OnceCell<RefCell<Baked>>>,
 }
 
@@ -143,17 +148,17 @@ impl Poured {
         let spout = jug.spout(&path, begin, end);
         let base = jug.base.transformed(&o.xf);
         let room = room(&spout.path, &base, obstacles, spout.rate * (spout.until - spout.from));
-        let near = obstacles.iter().map(|o| (o.shape.clone(), o.path[0]));
-        let near: Vec<(Arc<Shape>, Xf)> = near.filter(|(s, x)| s.bounds().transformed(x).meets(&room)).collect();
+        let near = obstacles.iter().map(|o| (o.shape.clone(), o.path[0], o.soaks));
+        let near: Vec<(Arc<Shape>, Xf, f32)> = near.filter(|(s, x, _)| s.bounds().transformed(x).meets(&room)).collect();
         let mut key = 7;
         let mix = |v: f32| key = hash::combine64(key, v.to_bits() as u64);
         jug.liquid.numbers().into_iter().chain(spout.numbers()).for_each(mix);
-        for (s, x) in &near {
-            key = keyed(hash::combine64(key, Arc::as_ptr(s) as u64), x);
+        for (s, x, soaks) in &near {
+            key = keyed(hash::combine64(key ^ soaks.to_bits() as u64, Arc::as_ptr(s) as u64), x);
         }
         let baked = done.entry(key).or_default().clone();
-        let (mats, bubble) = (jug.mats.clone(), jug.bubble.clone());
-        Poured { tag: o.tag, id: o.id, begin, mats, bubble, liquid: jug.liquid, spout, room, near, baked }
+        let (mats, air, stain) = (jug.mats.clone(), jug.bubble[0].clone(), jug.stain.clone());
+        Poured { tag: o.tag, id: o.id, begin, mats, air, stain, liquid: jug.liquid, spout, room, near, baked }
     }
 
     /// Radius of the ball that finds no way into the gaps the liquid passes
@@ -166,15 +171,17 @@ impl Poured {
     fn bake(&self) -> RefCell<Baked> {
         // Objects stand on y = 0, whether or not something is drawn there.
         let table = shapes::plane(1e4, 1e4);
-        let parts = self.near.iter().map(|(s, x)| (&s.mesh, *x)).chain([(&table, Xf::ID)]);
-        let parts: Vec<(&Mesh, Xf)> = parts.collect();
+        let soaking = self.near.iter().map(|(s, x, soaks)| (&s.mesh, *x, *soaks)).chain([(&table, Xf::ID, 0.0)]);
+        let soaking: Vec<(&Mesh, Xf, f32)> = soaking.collect();
+        let parts: Vec<(&Mesh, Xf)> = soaking.iter().map(|p| (p.0, p.1)).collect();
         let mut under = Aabb::EMPTY;
         self.spout.path.iter().for_each(|&p| under.grow(p));
         let mound = |p: V3| {
             let away = (p - p.max(under.lo).min(under.hi)).map(f32::abs);
             if away.x.max(away.z) < 3.0 { DEEPEST } else { DEEP }
         };
-        let ground = Arc::new(Ground::new(&parts, self.room, cell(&self.liquid), self.bridged(), DEEPEST, mound));
+        let ground = Ground::new(&parts, self.room, cell(&self.liquid), self.bridged(), DEEPEST, mound);
+        let ground = Arc::new(ground.soaking(&soaking));
         let pour = Pour::new(ground.clone(), self.liquid, self.spout.clone());
         RefCell::new(Baked { bake: Bake::new(pour), skin: Skin::new(ground) })
     }
@@ -183,9 +190,10 @@ impl Poured {
     pub fn at(&self, t: f32, open: f32) -> Vec<Piece> {
         let Baked { bake, skin } = &mut *self.baked.get_or_init(|| self.bake()).borrow_mut();
         let t = t - self.begin;
-        let [body, thread, bubbles] = exposed(skin, bake, t, t + open);
+        let [body, thread, bubbles, stain] = exposed(skin, bake, t, t + open);
         let clear = self.mats[0].mat.interior.is_some();
-        let all = [(body, &self.mats), (thread, &self.mats), (if clear { bubbles } else { Mesh::default() }, &self.bubble)];
+        let bubbles = if clear { bubbles } else { Mesh::default() };
+        let all = [(body, &self.mats), (thread, &self.mats), (bubbles, &self.air), (stain, &self.stain)];
         let there = all.into_iter().enumerate().filter(|(_, m)| !m.0.tri.is_empty());
         there.map(|(i, (m, mats))| Piece {
             shape: Arc::new(Shape::new(m)),
@@ -283,10 +291,8 @@ impl Builder<'_> {
             Some((_, f)) => self.mixture(&f.body[0].mats[0], &mat, at)?,
             None => None,
         };
-        // Bubbles show inside a clear liquid, and as films on top of others.
-        let body = mixture.as_ref().or(fill.map(|f| &f.1.body[0].mats[0])).unwrap_or(&mat);
-        let bubble = if body.mat.interior.is_some() { "air" } else { "bubble" };
-        let bubble = MatRef { name: bubble.into(), ..MatRef::default() };
+        let [air, skin] = ["air", "bubble"].map(|m| MatRef { name: m.into(), ..MatRef::default() });
+        let stain = self.stain(&mat, at)?;
         let vessel = match (fill, solid) {
             (Some((xf, f)), _) => Some((f.vessel.placed(&xf), true)),
             (None, Some(s)) => self.cache.bakes.pools.vessel(s, s.middle(), false).map(|v| ((*v).clone(), false)),
@@ -310,7 +316,8 @@ impl Builder<'_> {
             aim,
             vessel,
             mixture: mixture.map(|m| [m].into()),
-            bubble: [self.material(&bubble, at)?].into(),
+            bubble: [[self.material(&air, at)?].into(), [self.material(&skin, at)?].into()],
+            stain: [stain].into(),
             liquid,
             mats: [mat].into(),
             from,

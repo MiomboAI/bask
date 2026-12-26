@@ -45,7 +45,7 @@ const SEED: f32 = 0.015;
 const DEEPEST: f32 = 0.16;
 /// Waists that leave the lip per second, about: those that grow fastest on a
 /// thread some millimetres wide as fast as it falls from a jug.
-const PACE: f32 = 90.0;
+pub const PACE: f32 = 90.0;
 
 /// Rings around, and knots along, the thread.
 const SIDES: usize = 32;
@@ -111,11 +111,14 @@ pub fn tube(open: &[Knot], close: &[Knot]) -> Mesh {
         let along = (t[(i + 1).min(t.len() - 1)].p - t[i.saturating_sub(1)].p).norm();
         let u = (V3::X - along * along.x).norm();
         let v = u.cross(along);
+        // The same amount goes through a flat section, and the hand turns it.
+        let even = (1.0 + 0.5 * k.flat * k.flat).sqrt().recip();
+        let lies = 0.9 * waver(1.7 * k.born, 33.0);
         std::array::from_fn(|j| {
             let a = j as f32 / SIDES as f32 * TAU;
             // An uneven section makes light run in lines along the thread.
-            let r = k.r * (1.0 + k.flat * (2.0 * a + 0.66 * k.born).cos() + 0.03 * (3.0 * a - 3.74 * k.born).cos());
-            k.p + (u * a.cos() + v * a.sin()) * r
+            let r = 1.0 + k.flat * (2.0 * (a - lies)).cos() + 0.03 * (3.0 * a - 3.74 * k.born).cos();
+            k.p + (u * a.cos() + v * a.sin()) * (k.r * even * r)
         })
     };
     let at = |t: &[Knot]| -> Vec<V3> { (0..t.len()).flat_map(|i| ring(t, i)).collect() };

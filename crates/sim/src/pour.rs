@@ -1,5 +1,5 @@
-//! Liquid poured from a spout: a thread that falls, the film it feeds, and
-//! what drips off that.
+//! Liquid poured from a spout: a thread that falls, the film it feeds, what
+//! drips off that and what goes into the ground.
 
 use crate::bake::{Process, RATE};
 use crate::bubbles::Bubble;
@@ -8,6 +8,7 @@ use crate::fall::{Fall, Fell};
 use crate::film::Film;
 use crate::ground::Ground;
 use crate::liquid::Liquid;
+use crate::soak::Soak;
 use crate::specks::Specks;
 use crate::stream::Spout;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ pub struct Pour {
     stream: Fall,
     drips: Drips,
     specks: Specks,
+    pub soak: Soak,
 }
 
 pub const STREAM: u32 = 0;
@@ -35,12 +37,15 @@ pub struct State {
     /// from the film.
     pub threads: Vec<(u32, Fell)>,
     pub bubbles: Vec<Bubble>,
+    /// How full of it the ground is, where any has gone in by then.
+    pub soaked: Vec<f32>,
 }
 
 impl Pour {
     pub fn new(ground: Arc<Ground>, liquid: Liquid, spout: Spout) -> Pour {
         let stream = Fall::new(spout.thread(liquid));
-        Pour { film: Film::new(ground, liquid), spout, stream, drips: Drips::default(), specks: Specks::new() }
+        let soak = Soak::new(ground.clone(), liquid.viscosity);
+        Pour { film: Film::new(ground, liquid), spout, stream, drips: Drips::default(), specks: Specks::new(), soak }
     }
 
     /// Liquid in the air and on the ground.
@@ -56,12 +61,13 @@ impl Process for Pour {
         let depth = self.film.reached.iter().map(|&i| self.film.depth(i)).collect();
         let bubbles = self.specks.bubbles(&self.stream.thread, self.stream.foot.as_ref());
         let threads = [(STREAM, self.stream.state())].into_iter().chain(self.drips.state()).collect();
-        State { depth, threads, bubbles }
+        State { depth, threads, bubbles, soaked: self.soak.state() }
     }
 
     fn tick(&mut self) {
         self.stream.foot = None;
         self.drips.gather(1.0 / RATE, &mut self.film);
+        self.soak.drink(1.0 / RATE, &mut self.film);
         let dt = 1.0 / (RATE * STEPS as f32);
         for _ in 0..STEPS {
             let feed = self.spout.leaves(self.stream.thread.time + dt, dt);

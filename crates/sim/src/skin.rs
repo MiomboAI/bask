@@ -320,8 +320,9 @@ fn finish(now: &Grid, then: &Grid, ahead: impl Fn(V3) -> V3 + Sync) -> Mesh {
     m
 }
 
-/// What a pour looks like while the shutter is open: `[body, thread, bubbles]`.
-pub fn exposed(skin: &Skin, bake: &mut Bake<Pour>, open: f32, close: f32) -> [Mesh; 3] {
+/// What a pour looks like while the shutter is open: `[body, thread, bubbles,
+/// stain]`.
+pub fn exposed(skin: &Skin, bake: &mut Bake<Pour>, open: f32, close: f32) -> [Mesh; 4] {
     bake.run(close);
     let moment = |t: f32| {
         let (a, b, f) = bake.get(t);
@@ -332,7 +333,9 @@ pub fn exposed(skin: &Skin, bake: &mut Bake<Pour>, open: f32, close: f32) -> [Me
         bubbles::between(&a.bubbles, &b.bubbles, f)
     };
     let [body, thread] = skin.draw(&moment(open), &moment(close));
-    [body, thread, bubbles::spheres(&air(open), &air(close))]
+    let (a, b, f) = bake.get(open);
+    let stain = bake.process().soak.stain(&a.soaked, &b.soaked, f);
+    [body, thread, bubbles::spheres(&air(open), &air(close)), stain]
 }
 
 #[cfg(test)]

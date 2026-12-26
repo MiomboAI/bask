@@ -16,6 +16,11 @@ pub struct Ground {
     pub p: Vec<V3>,
     pub n: Vec<V3>,
     pub area: Vec<f32>,
+    /// Its faces, by their corners.
+    pub quad: Vec<[u32; 4]>,
+    /// Depth of liquid that goes into it at each vertex, cm; empty if all of it
+    /// is tight.
+    pub soaks: Vec<f32>,
     /// Distance between neighbours, about.
     pub dx: f32,
     pub room: Aabb,
@@ -46,6 +51,8 @@ pub struct Link {
 /// Relief narrower than about this is not felt by a deep layer: root mean
 /// square distance, in cm, over which the ground is averaged for it.
 const BROAD: f32 = 0.35;
+/// How steep liquid stands on something porous, relative to other ground.
+const WETS: f32 = 0.35;
 
 impl Ground {
     /// Ground over `parts` within `room`, bridging gaps a ball of radius
@@ -112,10 +119,29 @@ impl Ground {
         for (i, q) in p.iter().enumerate() {
             columns.entry(Self::column(q.x, q.z)).or_default().push(i as u32);
         }
-        let mut g = Ground { p, n, area, dx, room, field, ball, first, next, broad: vec![], columns };
+        let mut g = Ground { p, n, area, quad, soaks: vec![], dx, room, field, ball, first, next, broad: vec![], columns };
         g.broad = g.averaged();
         g.bend();
         g
+    }
+
+    /// The same where each of the parts takes in liquid to such a depth, in cm.
+    pub fn soaking(mut self, parts: &[(&Mesh, Xf, f32)]) -> Ground {
+        let mut depths: Vec<f32> = parts.iter().map(|p| p.2).collect();
+        depths.sort_by(f32::total_cmp);
+        depths.dedup();
+        if depths.iter().all(|&d| d == 0.0) {
+            return self;
+        }
+        // Every vertex belongs to the part that it is nearest to.
+        let far = self.ball + 4.0 * self.dx;
+        let all: Vec<(f32, Grid)> = depths.into_iter().map(|d| {
+            let like: Vec<(&Mesh, Xf)> = parts.iter().filter(|p| p.2 == d).map(|p| (p.0, p.1)).collect();
+            (d, distance(&like, self.room, self.dx, far))
+        }).collect();
+        let depth = |p: &V3| all.iter().map(|(d, g)| (g.sample(*p).0, *d)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0.0, |n| n.1);
+        self.soaks = self.p.iter().map(depth).collect();
+        self
     }
 
     /// Work out how the ground bends along each link.
@@ -149,6 +175,12 @@ impl Ground {
             now = em_base::par::map(now.len().div_ceil(4096), part).concat();
         }
         now.into_iter().map(|(n, c)| (n.norm(), c)).collect()
+    }
+
+    /// How steep the edge of a liquid stands on a vertex, next to one on tight
+    /// ground: what is porous draws it out thin.
+    pub fn sucks(&self, vertex: usize) -> f32 {
+        if self.soaks.get(vertex).is_some_and(|s| *s > 0.0) { WETS } else { 1.0 }
     }
 
     pub fn len(&self) -> usize {

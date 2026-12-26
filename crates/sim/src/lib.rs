@@ -38,6 +38,7 @@ pub mod sdf;
 pub mod sheet;
 pub mod shell;
 pub mod skin;
+pub mod soak;
 pub mod specks;
 pub mod spray;
 pub mod strand;
@@ -67,11 +68,13 @@ pub struct Obstacle {
     pub shape: Arc<Shape>,
     /// Object-to-world at tick 0, 1, 2 and so on; the last one stays.
     pub path: Vec<Xf>,
+    /// Depth of liquid that goes into it, cm.
+    pub soaks: f32,
 }
 
 impl Obstacle {
     pub fn still(shape: Arc<Shape>, xf: Xf) -> Obstacle {
-        Obstacle { shape, path: vec![xf] }
+        Obstacle { shape, path: vec![xf], soaks: 0.0 }
     }
     pub fn moves(&self) -> bool {
         self.path.len() > 1

@@ -48,7 +48,8 @@ pub fn rounded(g: &Ground, grip: f32, wet: &[(u32, f32)], deepest: f32) -> Vec<(
         let v = 2.0 * z.cover - 1.0;
         let well = v.abs().powi(5);
         // About the distance from the edge, out of bounds further away.
-        let up = RISE * grip * EVEN * g.dx * 1.25 * v / (1.0 - well).max(1e-4);
+        let rise = RISE * grip * g.sucks(z.vertex as usize);
+        let up = rise * EVEN * g.dx * 1.25 * v / (1.0 - well).max(1e-4);
         if up <= 0.0 {
             return (z.vertex, up.max(deepest));
         }

@@ -159,7 +159,7 @@ impl Physics {
                 if path.iter().all(|x| *x == path[0]) {
                     path.truncate(1);
                 }
-                Obstacle { shape: p.shape.clone(), path }
+                Obstacle { shape: p.shape.clone(), path, soaks: p.mats[0].soaks }
             })
             .collect();
         let (mut spread, mut basins): (Vec<_>, Vec<Basin>) = Default::default();

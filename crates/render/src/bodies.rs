@@ -85,7 +85,9 @@ impl Crossing {
                 (eta[l], far[l]) = (b.eta.unwrap_or(1.0), b.far);
             } else {
                 real |= 1 << l;
-                eta[l] = m.ior / inside[l].ior(matter);
+                // A thin sheet that bends nothing in air is a mere filter, and
+                // bends nothing in a liquid either.
+                eta[l] = if m.thin && m.ior == 1.0 { 1.0 } else { m.ior / inside[l].ior(matter) };
             }
         }
         Crossing { real: Mx8::from_bits(real), eta: Fx8::from_array(eta), far }
