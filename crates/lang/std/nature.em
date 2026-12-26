@@ -442,9 +442,9 @@ def reed h=70..230 crowd=1 coarse=1 kinds=16 : cane
   if old&rnd()<.5
     k = .3..0.65
     down = h*(1-k)*(.4..0.9)
-    tube 0,-30,0,.36*crowd bend*.2*k,h*k*.6,0,.33*crowd bend*k*k,h*k,0,.30*crowd bend*k*k+down*.3,h*k*.96,-down*.1,.26*crowd bend*k*k+down*.9,h*k*(.25..0.7),-down*.3,.12*crowd straight seg max(3,5/coarse) cane dry 1
+    tube 0,-h*.05,0,.36*crowd bend*.2*k,h*k*.6,0,.33*crowd bend*k*k,h*k,0,.30*crowd bend*k*k+down*.3,h*k*.96,-down*.1,.26*crowd bend*k*k+down*.9,h*k*(.25..0.7),-down*.3,.12*crowd straight seg max(3,5/coarse) cane dry 1
   else
-    tube 0,-30,0,.36*crowd bend*.12,h*.4,0,.32*crowd bend*.45,h*.75,0,.24*crowd bend,h,0,.12*crowd seg max(3,5/coarse) cane dry if(old,1,.35)
+    tube 0,-h*.05,0,.36*crowd bend*.12,h*.4,0,.32*crowd bend*.45,h*.75,0,.24*crowd bend,h,0,.12*crowd seg max(3,5/coarse) cane dry if(old,1,.35)
     for i if(old,2,7)
       t = .2+i*.11
       blades 1 h*(.15..0.27) width (1.4..2.6)*crowd radius .1 lean 22 curl 85 seg max(3,6/coarse) seed 0..99999 at bend*t*t,h*t,0 turn -70..70 blade
