@@ -7,12 +7,20 @@ use em_base::hash::Rng;
 use em_base::{color, v3, Fx8, V3, V3x8};
 use em_field::noise;
 
-/// Stars down to magnitude 6.5, as the eye sees them, over the whole sphere.
+/// Stars over the whole sphere down to the last magnitude the eye sees.
 const COUNT: usize = 9000;
+const LAST: f32 = 6.5;
 /// Illuminance of a star of magnitude 0, lux.
 const MAGNITUDE_0: f32 = 2.54e-6;
 /// Luminance of the moonless sky itself, cd/m^2.
 const AIRGLOW: V3 = v3(3.6e-4, 3.8e-4, 4.4e-4);
+/// Magnitudes that starlight loses on its way through as much air as lies
+/// straight above, and to the glare of a full moon.
+const AIR: f32 = 0.25;
+const GLARE: f32 = 3.0;
+/// Around the moon nothing shows up to the first of these angles; from the
+/// second on its glare is even.
+const AROUND: [f32; 2] = [0.2, 0.6];
 /// Pole of the galactic plane as it stands over the scene.
 const POLE: V3 = v3(0.72, 0.35, 0.6);
 
@@ -21,19 +29,32 @@ pub struct Stars {
     list: Vec<(f32, f32, V3)>,
 }
 
+/// How much air there is in a direction `y` above the horizon, against
+/// straight up (Kasten and Young 1989).
+fn slant(y: f32) -> f32 {
+    let up = y.asin().to_degrees();
+    1.0 / (y + 0.505_72 * (up + 6.079_95).powf(-1.636_4))
+}
+
 impl Stars {
-    pub fn new() -> Stars {
+    /// Those that show beside the `moon`, if there is one.
+    pub fn new(moon: Option<V3>) -> Stars {
         let mut r = Rng::new(0x57a2);
         let star = |_| {
             let (y, a) = (r.range(-1.0, 1.0), r.range(0.0, std::f32::consts::TAU));
             let h = (1.0 - y * y).sqrt();
-            let magnitude = 6.5 + r.f().max(1e-5).log10() / 0.51;
+            let magnitude = LAST + r.f().max(1e-5).log10() / 0.51;
             let kelvin = 3200.0 + 9000.0 * r.f() * r.f();
-            let (u, v) = dir_to_uv(v3(h * a.cos(), y, h * a.sin()));
-            let c = color::blackbody(kelvin);
-            (u, v, c / c.luma() * (MAGNITUDE_0 * 10f32.powf(-0.4 * magnitude)))
+            (v3(h * a.cos(), y, h * a.sin()), magnitude, kelvin)
         };
-        Stars { list: (0..COUNT).map(star).filter(|s| s.1 < 0.5).collect() }
+        let seen = |(d, magnitude, kelvin): (V3, f32, f32)| {
+            let clear = moon.map_or(1.0, |m| ((d.dot(m).clamp(-1.0, 1.0).acos() - AROUND[0]) / (AROUND[1] - AROUND[0])).clamp(0.0, 1.0));
+            let dim = magnitude + if moon.is_some() { GLARE } else { 0.0 } + if d.y > 0.0 { AIR * slant(d.y) } else { f32::INFINITY };
+            let (u, v) = dir_to_uv(d);
+            let c = color::blackbody(kelvin);
+            (clear > 0.0 && dim < LAST + AIR).then(|| (u, v, c / c.luma() * (clear * MAGNITUDE_0 * 10f32.powf(-0.4 * dim))))
+        };
+        Stars { list: (0..COUNT).map(star).filter_map(seen).collect() }
     }
 }
 

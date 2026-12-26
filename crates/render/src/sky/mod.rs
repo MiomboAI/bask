@@ -40,7 +40,7 @@ impl Dome {
         Dome {
             dull: clouds.as_ref().map_or(V3::ZERO, |c| c.grey * 0.33),
             clouds: clouds.map(Canvas::new),
-            stars: dark.then(|| Canvas::new(Stars::new())),
+            stars: dark.then(|| Canvas::new(Stars::new(sky.moon.then_some(sky.sun)))),
             deck: sky.overcast,
             air,
         }
