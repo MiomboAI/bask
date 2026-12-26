@@ -26,7 +26,7 @@ use plate::{under, Guide};
 pub use plate::Plate;
 
 /// Frames before and after that help to clean one.
-pub const REACH: usize = 2;
+pub const REACH: usize = 4;
 
 /// Clean radiance of a frame by itself.
 pub fn still(f: &Frame) -> Vec<V3> {

@@ -41,6 +41,11 @@ impl<T> Window<T> {
 mod tests {
     use super::*;
 
+    /// Reaches two frames to each side.
+    fn window(frames: usize) -> Window<usize> {
+        Window { reach: 2, ..Window::new(frames) }
+    }
+
     fn numbers(w: &mut Window<usize>, f: usize, made: &mut Vec<usize>) -> (Vec<usize>, usize) {
         let make = |k: usize| {
             made.push(k);
@@ -53,17 +58,17 @@ mod tests {
     #[test]
     fn a_frame_sees_the_same_neighbours_from_any_start() {
         let mut made = vec![];
-        let mut whole = Window::new(6);
+        let mut whole = window(6);
         let all: Vec<_> = (0..6).map(|f| numbers(&mut whole, f, &mut made)).collect();
         assert_eq!(made, [0, 1, 2, 3, 4, 5], "each frame is traced once");
         assert_eq!(all[0], (vec![0, 1, 2], 0));
         assert_eq!(all[3], (vec![1, 2, 3, 4, 5], 2));
         assert_eq!(all[5], (vec![3, 4, 5], 2));
         for start in 1..6 {
-            assert_eq!(numbers(&mut Window::new(6), start, &mut vec![]), all[start]);
+            assert_eq!(numbers(&mut window(6), start, &mut vec![]), all[start]);
         }
         // Frames that were left out in between are not missed.
-        let mut jump = Window::new(20);
+        let mut jump = window(20);
         numbers(&mut jump, 2, &mut vec![]);
         assert_eq!(numbers(&mut jump, 12, &mut vec![]), (vec![10, 11, 12, 13, 14], 2));
         assert_eq!(numbers(&mut Window::alone(6), 4, &mut vec![]), (vec![4], 0));

@@ -244,7 +244,7 @@ each find what it sends to the lens. All this is laid over the filtered picture
 
 ## Finish (`em-post`)
 
-`denoise` works on a `Plate` per frame and a window of two frames either side
+`denoise` works on a `Plate` per frame and a window of four frames either side
 (`cli/window.rs` traces ahead, cut at the ends of a shot; `still` does without):
 fireflies down, light freed of the `chance` of which surfaces the samples of a
 pixel have met and divided by reflectance, `merge` along the motion of items
