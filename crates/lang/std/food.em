@@ -177,7 +177,7 @@ mat pulp r=2.7 parts=9 kind=0 color=rgb(.80,.60,.10) skin=rgb(.76,.45,.008)
   coat = flesh
   coatrough = .05
   sss = mix(.6,1,flesh)
-  radius = (.25,.20,.09)
+  radius = .17
   displace = .05*flesh*sac-.03*flesh+.02*sfbm(p*2,3)*(1-flesh)
 
 def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 skin=rgb(.76,.45,.008) flesh=rgb(.80,.60,.10) : rind
