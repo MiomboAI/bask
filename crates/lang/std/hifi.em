@@ -13,7 +13,7 @@ mat vinyl r=15.1 color=rgb(.0075,.0075,.0082)
   q = p*2.6+id*40
   dust = smooth(.10,.05,cells(q))*step(.994,cellid(q))*step(.7,n.y)
   color = mix(color,rgb(.30,.28,.25),dust)
-  rough = mix(mix(.07,.44+.05*loud,groove),.9,dust)
+  rough = mix(mix(.07,.40+.05*loud,groove),.9,dust)
   spec = 1-groove*clamp(.3-.55*loud)
   aniso = groove
 
@@ -99,7 +99,7 @@ def turntable say="Night Songs" sleeve=rgb(.42,.07,.03) deck=rgb(.014,.014,.015)
   lathe 0,0 2.2,0 2.25,.1 2.15,1.3 1.9,1.45 0,1.4 round .06 aluminium brushed at 17.4,9.75,12.6
   for i 2
     box 1.7,.35,.95 round .1 aluminium brushed at 11.2+i*2.1,9.75,14.6
-  cyl .22 .1 matte color rgb(1,.12,.04) glow 260*turning at 14.6,9.75,12.6
+  cyl .22 .1 matte color rgb(.3,.03,.02) glow (120,9,4)*turning at 14.6,9.75,12.6
 
 // --- Headphones, laid down: the cups turned flat, the band on its edge.
 

@@ -255,7 +255,9 @@ impl Bsdf {
 
         let rough = s.rough.saturate();
         let alpha = rough.sq();
-        let stretch = (one - s.aniso.saturate() * 0.9).sqrt();
+        // At most some thirty times as wide across them as along, as in the
+        // groove of a record.
+        let stretch = (one - s.aniso.saturate() * 0.97).sqrt();
         let floor = Fx8::splat(MIRROR * 0.5);
         // Scratches run along `t`: along them the surface is smooth, across
         // them its slopes spread the light, at most as far as roughness 1.
