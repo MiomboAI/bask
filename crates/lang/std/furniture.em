@@ -45,13 +45,16 @@ mat _leaves : matte color=rgb(.01,.014,.006)
   b = cells(p*.075+9)
   opacity = mix(.86,1,smooth(.40,.30,min(a,b)-.22*sfbm(p*.006,2)))
 
-// Lit from within, brightest where the bulb is, which shines through a little.
-mat lampshade nits=350 mid=11
+// Lit from within, brightest where the bulb is, darker where the cloth is
+// folded over the wire. The glow is all that comes through; what the bulb adds
+// goes out above and below. Cloth that lets half of the light through cannot
+// throw much of it back.
+mat lampshade nits=350 mid=11 h=25
   stock = .3,1,2
-  color = #e9d3b0
+  color = #a8977a
   rough = .9
-  opacity = .6
-  glow = kelvin(2600)*nits*(.45+.55*exp(-((p.y-mid)/9)*((p.y-mid)/9)))
+  hem = smooth(.75,.6,min(p.y,h-p.y))
+  glow = kelvin(2600)*nits*(.32+.78*exp(-((p.y-mid)/9)*((p.y-mid)/9)))*(1-.45*hem)
 
 // --- Walls and windows
 
@@ -319,14 +322,16 @@ def potplant h=95 coarse=1 : terracotta
 
 def tablelamp h=46 shade=350 : celadon
   lathe 0,0 6,0 7,1.5 4.5,4 7.6,11 7.4,15 3,21 1.2,23 1.2,h-18 0,h-18 smooth
-  cyl 15 21 top 11 lampshade nits=shade at 0,h-21,0
-  bulb 2.4 lumens .9*shade kelvin 2650 hidden at 0,h-17,0
+  cyl 1.7 3 round .3 rubber at 0,h-19,0
+  lathe 15,0 11,21 shell .12 seg 48 lampshade nits=shade mid=8 h=21 at 0,h-21,0
+  bulb 2.4 lumens .9*shade kelvin 2650 hidden at 0,h-13.4,0
 
 def floorlamp h=152 shade=350 : steel color=#2a2826
   cyl 13 2 round .4
   cyl .9 h-20 at 0,2,0
-  cyl 21 25 top 16 lampshade nits=shade mid=13 at 0,h-26,0
-  bulb 2.6 lumens 1.5*shade kelvin 2650 hidden at 0,h-18,0
+  cyl 1.8 3.2 round .3 rubber at 0,h-19.2,0
+  lathe 21,0 16,25 shell .12 seg 48 lampshade nits=shade mid=13 at 0,h-26,0
+  bulb 2.6 lumens 1.5*shade kelvin 2650 hidden at 0,h-13.2,0
 
 // Hung by its cord, the rim of the shade at the origin.
 def pendant r=17 cord=90 power=640 : enamel color=#23413c

@@ -67,7 +67,7 @@ fixture chandelier n=7 up=62 : brass
     a = i*6.2832/n
     tube 34*u*sin(a),132-16*sin(u*3.1416)+4*u,-70+34*u*cos(a) radius .7 seg 8
     cyl 1.1 9 candlewax at 34*sin(a),136,-70+34*cos(a) seg 20
-    bulb 1.5 lumens 300 kelvin 2550 at 34*sin(a),145,-70+34*cos(a)
+    bulb 1.5 lumens 300 kelvin 2550 at 34*sin(a),146.6,-70+34*cos(a)
   lathe 0,-9 3,-8 5,-3 2,2 1.5,10 3,14 1,18 1,80 0,80 smooth seg 32 at 0,130,-70
 
 // Glass tubes bent to a frame around an arrow.
