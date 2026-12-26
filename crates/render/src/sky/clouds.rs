@@ -119,10 +119,12 @@ impl Heaps {
             // Heaps shrink towards the gaps instead of ending abruptly.
             let r = (u * u * 0.55 + 0.22) * (0.75 + 0.5 * self.cover) * ((share - v) * 5.0).saturate();
             let m = V3x8::new(fx + jx + cx as f32, splat(self.base / self.size), fz + jz + cz as f32);
-            // Those that would hide the sun stay smaller, to keep its disc clear.
+            // Those that would hide the sun stay smaller, to keep its disc
+            // clear, or away if little would be left of them.
             let along = m.dot(V3x8::splat(self.to_sun)).max(Fx8::zero());
             let beside = (m.dot(m) - along * along).max(Fx8::zero()).sqrt();
-            let r = r.min((beside - along * CLEAR) * 0.8);
+            let room = (beside - along * CLEAR) * 0.8;
+            let r = room.gt(r * 0.6).select(r.min(room), Fx8::zero());
             let (dx, dz) = (x - m.x, z - m.z);
             let dy = q.y / ((u * 0.7 + 0.65) * self.tall);
             let far = (dx * dx + dz * dz + dy * dy).sqrt();
