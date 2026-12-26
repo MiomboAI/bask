@@ -26,7 +26,8 @@ mat batter kind=0 high=1.6 brown=1 color=rgb(.70,.52,.215) crust=rgb(.52,.235,.0
   torn = smooth(.10+.16*v,.03+.1*v,cells(q*(.75,1.3,.75))+.05*sfbm(q*4,3))*step(.72,v)
   w = cellid(q*(3.4,4.6,3.4))
   hole = smooth(.08+.26*w*w,.02,cells(q*(3.4,4.6,3.4)))*step(.5,w)
-  pore = smooth(.42,.12,cells(q*(12,15,12)))
+  u = cellid(q*(12,15,12))
+  pore = smooth(.08+.36*u*u,.04,cells(q*(12,15,12)))
   side = smooth(-.1,-.5,in)
   open = max(torn,.6*hole)*side
   fold = smooth(.26,0,abs(p.y-.72-.22*sfbm(q*.3+3,2)))*smooth(-.3,.35,sfbm(q*.25+5,2))
@@ -39,7 +40,7 @@ mat batter kind=0 high=1.6 brown=1 color=rgb(.70,.52,.215) crust=rgb(.52,.235,.0
   sss = .8*(1-skin)
   radius = (.08,.055,.035)
   displace = .34*sfbm(q*(.2,.12,.2),2)*(1-.8*abs(n.y))+.035*sfbm(q*(.9,1.3,.9),3)-.15*fold*side-.26*torn*side-.12*hole*side
-  bump = .006*sfbm(q*(9,9,9),3)*(1-.6*skin)-.012*pore*side+(.008*ring-.014*smooth(.09,.03,cells(q*(1.7,.1,1.7))))*skin
+  bump = .006*sfbm(q*(9,9,9),3)*(1-.6*skin)-.009*pore*side+(.008*ring-.014*smooth(.09,.03,cells(q*(1.7,.1,1.7))))*skin
 
 // No two spread alike in the pan, and none stays quite flat.
 def pancake k=floor(0..6) : batter
@@ -69,7 +70,7 @@ def butter kinds=4 melt=.4 : buttery
 
 // Dark skin under a bloom of pale wax that rubs off where berries touch, and
 // at the top what is left of the flower: a ragged star around a dark pit.
-mat blueberry_skin kind=0 bloom=.95
+mat blueberry_skin kind=0 bloom=.9
   q = p+kind*37
   d = len(p.x,p.z)
   a = atan(p.z,p.x)
@@ -79,9 +80,9 @@ mat blueberry_skin kind=0 bloom=.95
   tip = rim+.05+.17*star*star
   crown = up*smooth(tip+.02,tip-.05,d)*smooth(rim-.05,rim+.01,d)
   pit = up*smooth(rim,rim-.07,d)
-  rub = smooth(.12,.42,sfbm(q*(2,.8,1.3),3))
+  rub = smooth(.05,.38,sfbm(q*(2,.8,1.3),3))
   wax = bloom*smooth(-.6,.1,sfbm(q*1.2+id*50,5)+.2*sfbm(q*9,3))*(1-.7*rub)*(1-pit)
-  color = mix(mix(rgb(.018,.014,.034),rgb(.19,.26,.43),wax),mix(rgb(.045,.035,.05),rgb(.012,.008,.010),pit),max(pit,.75*crown))
+  color = mix(mix(rgb(.018,.014,.034),rgb(.145,.205,.355),wax),mix(rgb(.045,.035,.05),rgb(.012,.008,.010),pit),max(pit,.75*crown))
   rough = mix(.24,.68,max(wax,crown,pit))
   displace = .075*crown*(.4+.6*smooth(rim,tip,d))-.17*pit-.05*up*smooth(tip+.3,tip,d)+.035*sfbm(q*1.1,2)
   bump = .003*sfbm(q*12,3)+.02*crown*sfbm(q*(9,2,9),2)
