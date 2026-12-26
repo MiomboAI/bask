@@ -202,8 +202,10 @@ mat pulp r=2.7 parts=9 kind=0 color=rgb(.87,.74,.13) skin=rgb(.76,.45,.008)
   sac = smooth(0,.34,crack(q))
   white = mix(rgb(.84,.76,.54),color,.10)
   color = mix(mix(white,skin,smooth(.09,.03,r-d)*step(.5,n.y)),mix(white,color,.82+.18*sac)*(.85+.3*cellid(q)),flesh)
+  // Under a film of juice flesh has no gloss of its own: both bend light alike.
+  spec = mix(.3,0,flesh)
   rough = mix(.6,.2,flesh)
-  coat = .7*flesh
+  coat = .5*flesh
   coatrough = .04
   sss = mix(.6,1,flesh)
   radius = (.42,.34,.12)
