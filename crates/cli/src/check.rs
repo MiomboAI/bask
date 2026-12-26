@@ -32,7 +32,7 @@ pub fn check(args: &Args) -> Result<(), String> {
             s + 1,
             film.shots[s].dur,
             c.focal,
-            c.fstop,
+            (c.fstop * 10.0).round() / 10.0,
             c.focus[0],
             v.scene.items.len(),
             tris / 1000,

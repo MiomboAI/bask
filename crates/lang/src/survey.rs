@@ -124,10 +124,14 @@ pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
 }
 
 /// Objects of which none of the `seen` shows anything: they are outside of the
-/// picture or behind something.
+/// picture or behind something. What carries or holds a thing that shows is
+/// not missed.
 pub fn missed(names: &Names, seen: &[&Sight]) -> Vec<String> {
-    let shown = |name: &String| seen.iter().any(|s| s.name == *name && s.shows());
-    listed(names).into_iter().map(|(name, _)| name).filter(|name| !shown(name)).collect()
+    let shows = |name: &String| seen.iter().any(|s| s.name == *name && s.shows());
+    let (shown, lost): (Vec<_>, Vec<_>) = listed(names).into_iter().partition(|(name, _)| shows(name));
+    let below = |b: &Aabb, c: V3| (b.lo.x..=b.hi.x).contains(&c.x) && (b.lo.z..=b.hi.z).contains(&c.z);
+    let carries = |b: &Aabb| shown.iter().any(|(_, s)| below(b, s.bounds.center()));
+    lost.into_iter().filter(|(_, s)| !carries(&s.bounds)).map(|(name, _)| name).collect()
 }
 
 /// Pairs of objects that occupy the same space.
@@ -276,6 +280,14 @@ mod tests {
     fn what_never_gets_into_the_picture_is_missed() {
         let s = survey("a = box 10 at 0,0\nb = box 4 at 0,-20\nc = box 4 at 90,0\nd = ball 3 at -60+t*30,20\nshot 4s\n  camera 85mm still level front on a fill 40%");
         assert_eq!(s.missed, ["b", "c"]);
+        let s = survey("table oak\n  bowl\n    a = ball 3\n  b = ball 3 at 30,0\ncamera close on a");
+        assert_eq!(s.missed, ["b"]);
+    }
+
+    #[test]
+    fn things_without_a_place_find_room_in_a_place_that_brings_the_table() {
+        let s = survey("bar\ntumbler with whisky 40%\nmug at 12,0\nbottle\nlemon half");
+        assert!(s.collisions.is_empty() && s.missed.is_empty(), "{:?} {:?}", s.collisions, s.missed);
     }
 
     #[test]
