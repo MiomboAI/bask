@@ -45,13 +45,10 @@ const PUSH: f32 = 0.35;
 /// per halving of the light.
 const BRIGHT: f32 = 1000.0;
 const DIMMING: f32 = 0.16;
-/// Illuminance below which it is night, lux: the stops that pictures are
-/// darker by for every further halving, and the halvings after which it looks
-/// as blue as nights do to us, `BLUE` mired away from what the light is.
+/// Illuminance below which it is night, lux, and the stops that pictures are
+/// darker by for every further halving.
 const NIGHT: f32 = 1.0;
 const DARKENING: f32 = 0.35;
-const FALLEN: f32 = 2.0;
-const BLUE: f32 = 100.0;
 /// Scene-linear value that the brightest few per cent of the picture should
 /// stay under, and the stops that may be given up for it.
 const CEILING: f32 = 3.0;
@@ -233,20 +230,17 @@ fn balance(patches: &[Vec<Patch>], look: &Look) -> V3 {
     let neutral = if look.white > 0.0 {
         1e6 / look.white
     } else {
-        let (mut sum, mut count) = (V3::ZERO, 0.0);
+        let mut sum = V3::ZERO;
         for p in patches.iter().flatten() {
             // The light on the subject, or what shines back where no card
             // could tell.
             let (c, k) = if p.trust > 0.0 { (p.card, p.trust) } else { (p.light, 0.05) };
             sum += c * (p.subject * k);
-            count += p.subject * k;
         }
         let seen = if sum.luma() > 0.0 { mired(sum) } else { DAY };
-        let lux = sum.luma() / count * std::f32::consts::PI;
-        let night = ((NIGHT / lux).log2() / FALLEN).clamp(0.0, 1.0);
         let off = seen - DAY;
-        let told = off.clamp(0.0, SUNNY) + ADAPTED * (off - SUNNY).max(0.0) + SHADE * (1.0 - night) * off.min(0.0);
-        (DAY + told).min(TUNGSTEN) + BLUE * night
+        let told = off.clamp(0.0, SUNNY) + ADAPTED * (off - SUNNY).max(0.0) + SHADE * off.min(0.0);
+        (DAY + told).min(TUNGSTEN)
     } - 45.0 * look.warmth;
     let g = V3::ONE / (color::blackbody(1e6 / neutral.max(40.0)) / color::blackbody(1e6 / DAY)).max(V3::splat(0.02));
     g / g.luma()
@@ -272,7 +266,6 @@ fn mired(c: V3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use em_base::v3;
 
     /// A wall of one albedo under one light, all of it in focus.
     fn wall(albedo: f32, white: V3) -> Frame {
@@ -374,16 +367,13 @@ mod tests {
     }
 
     #[test]
-    fn moonlight_stays_dark_and_blue() {
-        let blue = v3(0.7, 0.95, 1.3);
+    fn moonlight_stays_dark() {
         let print = |lux: f32| {
-            let f = wall(0.2, blue * (lux / std::f32::consts::PI));
-            let e = meter(std::slice::from_ref(&f), &Look::default());
-            f.radiance(0) * e.balance * e.scale
+            let f = wall(0.2, V3::splat(lux / std::f32::consts::PI));
+            f.radiance(0).luma() * meter(std::slice::from_ref(&f), &Look::default()).scale
         };
         let (day, night) = (print(20_000.0), print(0.1));
-        assert!((night.luma() / day.luma()).log2() < -3.0, "{day:?} {night:?}");
-        assert!(day.z / day.x < 1.35 && night.z / night.x > 1.7, "{day:?} {night:?}");
+        assert!((night / day).log2() < -3.0, "{day:?} {night:?}");
     }
 
     #[test]

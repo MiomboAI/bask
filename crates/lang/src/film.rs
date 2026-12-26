@@ -45,8 +45,11 @@ const MATERIALS: &str = "materials";
 
 /// Fraction of the frame interval during which the shutter is open.
 const SHUTTER: f32 = 0.5;
-/// White balance outdoors, kelvin.
+/// White balance outdoors, kelvin. A photographer leaves the camera on
+/// daylight: grass stays green, skies blue and sunsets orange. The moon is no
+/// bluer than the sun, but nights are to us.
 const DAYLIGHT: f32 = 5400.0;
+const MOONLIGHT: f32 = 3900.0;
 
 pub struct Film {
     pub w: usize,
@@ -578,10 +581,12 @@ impl Stage<'_> {
             scene.env = p.env.clone();
             scene.haze = scene.haze.or(p.haze);
         }
-        if matches!(scene.env, Env::Sky(_)) && scene.look.white == 0.0 {
-            // Outdoors a photographer leaves the camera on daylight: grass
-            // stays green, skies blue and sunsets orange.
-            scene.look.white = DAYLIGHT;
+        if scene.look.white == 0.0 {
+            scene.look.white = match &scene.env {
+                Env::Sky(sky) if sky.moon => MOONLIGHT,
+                Env::Sky(_) => DAYLIGHT,
+                _ => 0.0,
+            };
         }
         Ok(Instant { scene: m.all.into_scene(scene), names: m.names, rig })
     }
@@ -665,5 +670,14 @@ mod tests {
         assert_eq!([f.shots[0].fade, f.shots[1].fade], [[1.0, 0.5], [0.0, 1.0]]);
         assert_eq!((f.fade(0, 0), f.fade(0, 30), f.fade(0, 47)), (0.0, 1.0, 0.0));
         assert_eq!((f.fade(1, 0), f.fade(1, 71)), (1.0, 0.0));
+    }
+
+    #[test]
+    fn the_camera_is_set_for_the_light_outdoors() {
+        let white = |air: &str| {
+            let f = Film::compile(&format!("ball 3\nshot 1s 50mm on ball\n  {air}")).unwrap();
+            f.stage(0, Cache::default()).unwrap().scene(0).unwrap().look.white
+        };
+        assert_eq!([white("sun 20"), white("moon 20"), white("light soft")], [DAYLIGHT, MOONLIGHT, 0.0]);
     }
 }
