@@ -123,7 +123,10 @@ ask for it.
 Clear bodies nest by `rank`. `Frame` carries the light in parts (`Air`, `Body`,
 `Gloss`) that are smooth in different ways, each with its variance, and
 averaged guides (reflectances, normal, depth) of the first surface that shows
-itself through glass and mirrors, for `em-post`.
+itself through glass and mirrors, for `em-post`. At a clear surface a path from
+the lens does not choose: it goes the way that more of the light takes, and a
+companion (`Paths::split`) goes the other. Both make one sample, so what is seen
+in a glass and what is seen through it are there in every pixel.
 The noise filter takes rare bright samples for sparks, which in a picture of few
 paths are the indirect light itself; `regain` gives every surface back what it
 lost that way.
@@ -219,13 +222,15 @@ each find what it sends to the lens. All this is laid over the filtered picture
 
 `denoise` works on a `Plate` per frame and a window of two frames either side
 (`cli/window.rs` traces ahead, cut at the ends of a shot; `still` does without):
-fireflies down, light divided by reflectance, `merge` along the motion of
-items and camera, `fit` by local linear regression on the guides. A frame
-stays a function of its number: it gets the same window wherever a rendering
-starts.
+fireflies down, light freed of the `chance` of which surfaces the samples of a
+pixel have met and divided by reflectance, `merge` along the motion of items
+and camera, `fit` by local linear regression on the guides. A frame stays a
+function of its number: it gets the same window wherever a rendering starts.
 
 `expose` meters three small frames of a shot, once: the light on whatever is
-in focus, the brightness of the picture, the highlights. `develop` then goes
+in focus, the brightness of the picture, the highlights. Its colour is set to
+neutral if it is that of sun or window, and only partly so for lamps, shade and
+dusk, which are to look like what they are. `develop` then goes
 the way of the light: `optics` (red and blue images of unequal size, dark
 corners), `glare` (scatter in the lens, halation in the film base) with `star`
 (spikes from the iris, stopped down only), `burnt` (grains fill up one by one,

@@ -8,6 +8,7 @@
 //! light is taken out by local regression on the guides (`fit`), at several
 //! sizes of the picture.
 
+mod chance;
 mod fit;
 mod merge;
 mod motion;

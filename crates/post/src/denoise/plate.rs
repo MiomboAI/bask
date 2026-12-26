@@ -2,6 +2,7 @@
 //! divided by the reflectance that patterns it, everything laid out in
 //! planes.
 
+use super::chance;
 use super::outlier;
 use super::signal::Signal;
 use em_base::{Xf, V3};
@@ -51,9 +52,13 @@ impl Plate {
         let light = Part::ALL.map(|part| {
             let l = &f.light[part as usize];
             let (mean, var) = outlier::calm(f, l, &around);
-            let under = |i: usize| under(part, l.under[i], l.under[i]);
-            let summed = |v: V3| v.x + v.y + v.z;
-            Signal::colour(w, h, |i| mean[i] / under(i), |i| summed(var[i] / (under(i) * under(i))))
+            let (guide, met) = match part {
+                // What is seen directly has met nothing to divide it by.
+                Part::Air => return Signal::colour(w, h, |i| mean[i], |i| var[i].x + var[i].y + var[i].z),
+                Part::Body => (Guide::Body, &g.body),
+                Part::Gloss => (Guide::Gloss, &g.gloss),
+            };
+            chance::even(w, h, (&mean, &var), (met, &g.var[guide as usize]))
         });
         let guides = GUIDES.map(|k| {
             let var = &g.var[k as usize];
