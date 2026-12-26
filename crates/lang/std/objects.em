@@ -10,8 +10,8 @@ def table w=150 d=90 h=74 : oak
 // --- Tableware
 
 def mug h=9.6 r=4.1 : stoneware
-  lathe 0,0 r*.6,0 r*.8,.15 r*.94,h*.09 r,h*.28 r*.99,h*.65 r*1.03,h shell .38 smooth
-  tube r*.93,h*.8,0 r+1.7,h*.83,0 r+3,h*.62,0 r+2.7,h*.36,0 r*.93,h*.24,0 radius .62 flat .62
+  lathe 0,.12 r*.5,.12 r*.55,0 r*.72,0 r*.8,.12 r*.94,h*.09 r,h*.28 r*.99,h*.65 r*1.03,h shell .38 smooth
+  tube r*.9,h*.79,0,1.35 r*1.06,h*.815,0,1.12 r+1.7,h*.84,0,1.03 r+2.75,h*.7,0,1.05 r+2.95,h*.53,0,1.02 r+2.35,h*.34,0,.94 r*1.08,h*.235,0,1 r*.9,h*.2,0,1.2 radius 1 flat .5
 
 def cup h=6.2 r=4.5 : porcelain
   lathe 0,.3 r*.4,.3 r*.44,0 r*.5,0 r*.54,.45 r*.8,h*.3 r*.95,h*.62 r,h shell .26 smooth
@@ -23,8 +23,8 @@ def espresso_cup : porcelain
 def saucer r=7.6 : porcelain
   lathe 0,.3 r*.38,.3 r*.42,0 r*.48,0 r*.5,.4 r*.75,.9 r,2 shell .34 smooth
 
-def plate r=13 : stoneware
-  lathe 0,.25 r*.5,.25 r*.54,0 r*.6,0 r*.63,.4 r*.73,1 r,2.2 shell .42 smooth
+def plate r=13.5 : stoneware
+  lathe 0,.3 r*.52,.3 r*.55,0 r*.6,0 r*.62,.3 r*.7,.42 r*.77,.85 r*.84,1.35 r,2 shell .42 smooth
 
 def bowl r=8 h=6.5 : stoneware
   lathe 0,.35 r*.38,.35 r*.42,0 r*.48,0 r*.52,.6 r*.82,h*.45 r,h shell .42 smooth
@@ -104,15 +104,24 @@ def teapot h=11 r=7.2 : porcelain
   lathe 0,.3 r*.55,.3 r*.6,0 r*.66,0 r*.7,.4 r*.97,h*.3 r,h*.48 r*.8,h*.8 r*.52,h*.93 r*.5,h*.97 smooth
   lathe r*.55,h*.94 r*.56,h r*.42,h*1.07 r*.16,h*1.12 r*.1,h*1.15 r*.17,h*1.2 r*.12,h*1.25 0,h*1.26 smooth
   tube r*.8,h*.34,0,1.7 r*1.28,h*.46,0,1.15 r*1.5,h*.74,0,.8 r*1.76,h*.96,0,.62 radius 1
-  disc .47 matte color rgb(.02,.02,.02) tilt 0,-52 at r*1.81,h*.995,0
+  mouth = disc .47 matte color rgb(.02,.02,.02) tilt 0,-52 at r*1.81,h*.995,0
   tube -r*.78,h*.76,0 -r*1.2,h*.92,0 -r*1.6,h*.7,0 -r*1.5,h*.38,0 -r*.93,h*.24,0 radius .8 flat .6
 
-// A pour-over kettle with a long thin spout.
+// A pour-over kettle: a cone drawn from sheet, its foot rolled in, with a long
+// thin spout welded on and an open grip on a riveted strap. Steam finds its
+// way out where a def names a `mouth`: here the spout and a hole in the lid.
 def kettle h=13 r=7.5 : steel brushed
-  lathe 0,0 r*.94,0 r,.25 r*.98,h*.2 r*.74,h*.86 r*.7,h*.9 r*.66,h*.905 smooth round .1
-  lathe r*.66,h*.9 r*.64,h*.95 r*.2,h*.975 r*.12,h*.98 r*.1,h*1.03 r*.2,h*1.06 r*.2,h*1.13 0,h*1.15 smooth
-  tube r*.9,h*.16,0,1 r*1.5,h*.24,0,.75 r*1.62,h*.55,0,.6 r*1.8,h*.88,0,.52 r*2.15,h*.9,0,.45 radius .6
-  tube -r*.72,h*.84,0 -r*1.3,h*.88,0 -r*1.75,h*.72,0 -r*1.72,h*.3,0 radius .95 flat .55 rubber
+  lathe 0,.1 r*.93,.1 r*.95,0 r*.985,.04 r,.16 r*.995,.3 r*.975,.36 r*.98,.5 r*.965,h*.2 r*.735,h*.86 r*.72,h*.885 r*.715,h*.905 r*.70,h*.915 r*.685,h*.905 r*.68,h*.88 r*.68,h*.8 0,h*.8 smooth round .06
+  lathe 0,h*.86 r*.655,h*.86 r*.665,h*.885 r*.662,h*.91 r*.645,h*.922 r*.2,h*.955 r*.12,h*.965 r*.1,h*1.02 r*.2,h*1.05 r*.205,h*1.12 r*.17,h*1.14 0,h*1.145 smooth round .05
+  mouth = cyl .16 .03 matte color rgb(.01,.01,.01) at r*.38,h*.938,r*.1
+  tube r*.9,h*.165,0,1.22 r*1.16,h*.168,0,.98 r*1.42,h*.21,0,.8 r*1.56,h*.33,0,.7 r*1.64,h*.6,0,.58 r*1.77,h*.86,0,.5 r*1.95,h*.925,0,.46 r*2.1,h*.905,0,.44 radius .6
+  tube sqrt(r*r*.95-1.5*sin(u*6.2832)^2),h*.165+1.2*cos(u*6.2832),1.2*sin(u*6.2832) radius .1
+  cyl .44 .9 hole .35 round .03 tilt 0,-101 at r*2.08,h*.91,0
+  mouth = disc .37 matte color rgb(.01,.01,.01) tilt 0,-101 at r*2.17,h*.892,0
+  band -r*.72,h*.80 -r*.755,h*.845 -r*.9,h*.875 -r*1.22,h*.89 width 1.9 thick .22 smooth
+  for i 2
+    ball .3 scale 1,.45,1 at -r*(.88+.13*i),h*.882+.03,0
+  tube -r*1.04,h*.885,0,.78 -r*1.16,h*.893,0,1.05 -r*1.42,h*.86,0,1.12 -r*1.64,h*.74,0,1.18 -r*1.72,h*.55,0,1.2 -r*1.7,h*.34,0,1.08 -r*1.68,h*.28,0,.95 radius 1 flat .66 rubber
 
 // Lettering wrapped around a body of radius r.
 def _wraptext words="FRAGILE" high=1 r=4 : matte

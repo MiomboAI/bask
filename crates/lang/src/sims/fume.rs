@@ -61,6 +61,15 @@ const SMOKE: Kind = Kind {
     look: Look { scatter: v3(2.6, 3.0, 3.5), absorb: V3::splat(0.2), g: 0.5 },
 };
 
+/// Out of an opening it comes as a jet, hotter and thicker.
+const JET: Kind = Kind {
+    r: 0.5,
+    degrees: 65.0,
+    leaves: 40.0,
+    dry: 0.16,
+    look: Look { scatter: V3::splat(0.7), absorb: V3::ZERO, g: 0.75 },
+};
+
 /// What a definition calls the places where a thing lets out steam.
 pub(crate) const MOUTH: &str = "mouth";
 
@@ -132,41 +141,62 @@ impl Builder<'_> {
     pub(super) fn fuming(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
         let asked = self.asked(&c.head, &["thick", "tall", "draft", "after", "for", "from"], &c.args, at, support, names)?;
         let steam = c.head == "steam";
-        let kind = if steam { STEAM } else { SMOKE };
-        let (spots, wide) = match (asked.from(asked.over(0.0))?, &asked.base) {
-            (Some(p), _) => (vec![p], 0.0),
-            (None, Some(b)) => {
-                let (spots, wide) = if steam { surface(b) } else { (vec![peak(b)], 0.0) };
-                (spots.into_iter().map(|p| p + asked.shift).collect(), wide)
-            }
-            (None, None) => (vec![asked.over(0.0)], 0.0),
+        let kind = if steam { &STEAM } else { &SMOKE };
+        let moved = |p: V3| p + asked.shift;
+        // The places it comes from and how wide each is.
+        let sources: Vec<(&Kind, Vec<V3>, f32)> = match (asked.from(asked.over(0.0))?, &asked.base) {
+            (Some(p), _) => vec![(kind, vec![p], 0.0)],
+            (None, Some(b)) if steam => match mouths(b) {
+                m if m.is_empty() => {
+                    let (spots, wide) = surface(b);
+                    vec![(kind, spots.into_iter().map(moved).collect(), wide)]
+                }
+                m => m.into_iter().map(|p| (&JET, vec![moved(p)], 0.0)).collect(),
+            },
+            (None, Some(b)) => vec![(kind, vec![moved(peak(b))], 0.0)],
+            (None, None) => vec![(kind, vec![asked.over(0.0)], 0.0)],
         };
-        if spots.is_empty() {
+        if sources.iter().any(|s| s.1.is_empty()) {
             return err(at, format!("{} finds no surface to come off", c.head));
         }
         let from = asked.num("after")?.unwrap_or(-UNDER_WAY);
-        let source = Source {
-            spots,
-            r: kind.r,
-            area: PI * (0.5 * wide + kind.r).powi(2),
-            degrees: kind.degrees,
-            leaves: kind.leaves,
-            dry: kind.dry,
-            tall: asked.num("tall")?.unwrap_or(if steam { (1.8 * wide).clamp(10.0, 30.0) } else { 40.0 }).max(2.0),
-            draft: asked.vector("draft")?,
-            from,
-            until: from + asked.num("for")?.unwrap_or(f32::INFINITY).max(0.0),
-        };
+        let until = from + asked.num("for")?.unwrap_or(f32::INFINITY).max(0.0);
+        let (tall, draft) = (asked.num("tall")?, asked.vector("draft")?);
         let thick = asked.num("thick")?.unwrap_or(1.0).max(0.0);
-        let tint = asked.got.edits.sets.iter().find(|s| s.0 == "color").and_then(|s| s.1.v3());
-        // Dark smoke swallows what a light one would scatter.
-        let (light, k) = (tint.unwrap_or(V3::ONE), kind.look);
-        let dark = k.scatter * (V3::ONE - light);
-        let look = Look { scatter: k.scatter * light * thick, absorb: (k.absorb + dark) * thick, g: k.g };
-        let id = self.env.seed;
-        let order = Order { tag: id, id, xf: Xf::ID, task: Task::Fume(Rc::new(Fume { source, look })) };
-        Ok(Group { sims: vec![order], set: true, ..Group::default() })
+        let tint = asked.got.edits.sets.iter().find(|s| s.0 == "color").and_then(|s| s.1.v3()).unwrap_or(V3::ONE);
+        let order = |(k, (kind, spots, wide)): (usize, (&Kind, Vec<V3>, f32))| {
+            let usual = if wide > 0.0 { (1.8 * wide).clamp(10.0, 30.0) } else { HIGH };
+            let source = Source {
+                spots,
+                r: kind.r,
+                area: PI * (0.5 * wide + kind.r).powi(2),
+                degrees: kind.degrees,
+                leaves: kind.leaves,
+                dry: kind.dry,
+                tall: tall.unwrap_or(usual).max(2.0),
+                draft,
+                from,
+                until,
+            };
+            // Dark smoke swallows what a light one would scatter.
+            let own = kind.look;
+            let dark = own.scatter * (V3::ONE - tint);
+            let look = Look { scatter: own.scatter * tint * thick, absorb: (own.absorb + dark) * thick, g: own.g };
+            let id = hash::combine64(self.env.seed, k as u64);
+            Order { tag: id, id, xf: Xf::ID, task: Task::Fume(Rc::new(Fume { source, look })) }
+        };
+        let sims = sources.into_iter().enumerate().map(order).collect();
+        Ok(Group { sims, set: true, ..Group::default() })
     }
+}
+
+/// How high it rises from a single place, in cm.
+const HIGH: f32 = 40.0;
+
+/// The openings of a thing.
+fn mouths(b: &Solid) -> Vec<V3> {
+    let all = b.group.parts.iter().filter(|p| &*p.0 == MOUTH);
+    all.map(|p| p.1.iter().fold(Aabb::EMPTY, |mut b, &q| { b.grow(q); b }).center()).collect()
 }
 
 /// Where a thing burns: at its highest point, such as the tip of a stick, or
