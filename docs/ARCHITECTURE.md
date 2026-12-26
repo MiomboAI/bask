@@ -199,7 +199,8 @@ few rays find out where scattered paths will end up, each of these places is
 lit once, and a path that meets one knows what the body there gets. It goes on
 only for the gloss. `blurred` does the same for what the lens shows out of
 focus, for all of its light: a pixel sees a dozen such places, so they may be
-lit by few paths each and settle the rest among themselves (`pooled`).
+lit by few paths each and settle the rest among themselves (`pooled`): what one
+of them alone has got is spread over those around it, as far as nobody sees it.
 `clouds` reads the density of smoke and steam from a net. None of them knows
 the seed, so what is left of their errors stands still instead of flickering.
 

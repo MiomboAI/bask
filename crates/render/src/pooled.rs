@@ -5,12 +5,19 @@
 //! lit as it is. So what one path has brought is taken down to what those
 //! support, and then each place takes the mean over all around it that differ
 //! by no more than noise explains; and again, with wider and wider steps.
+//! Before that, what stands out above all around it gives to them what it has
+//! more: places are finer than what is seen of them, so that no light falls on
+//! one alone.
 //! Shadows and pools of light keep their edges.
 
 use crate::cells::Cells;
 use crate::places::{Asked, Received};
 use em_base::{par, V3};
+use std::array::from_fn;
 
+/// What a place has more than any around it is shared among them all as long
+/// as it makes them brighter by no more than this share. More would show.
+const SUBTLE: f32 = 0.1;
 /// Rounds of taking means, each with steps twice as wide as the one before.
 const ROUNDS: u32 = 3;
 /// How far apart places may be that are lit alike, in standard deviations.
@@ -43,6 +50,8 @@ pub fn pooled(places: &[&[Asked]], lit: &[Received]) -> Vec<[V3; 2]> {
         std::iter::once((i, 1.0)).chain(others).collect()
     };
     let mut known = par::map(places.len(), |i| calm(lit, &around(i, 1)));
+    let luck = par::map(places.len(), |i| luck(&known, &around(i, 1)));
+    known = par::map(places.len(), |i| Known { light: shared(&luck, &around(i, 1)), ..known[i] });
     for round in 0..ROUNDS {
         known = par::map(places.len(), |i| mean(&known, lit, &around(i, 1 << round)));
     }
@@ -71,6 +80,37 @@ fn calm(lit: &[Received], places: &[(usize, f32)]) -> Known {
     };
     let [(body, a), (gloss, b)] = [of(0), of(1)];
     Known { light: [body, gloss], var: [a, b] }
+}
+
+/// How far a place stands out from those around it.
+#[derive(Copy, Clone)]
+struct Luck {
+    /// As much of its light as the brightest of them has.
+    rest: [V3; 2],
+    /// The rest of it, for each unit of light there is around.
+    spare: [V3; 2],
+}
+
+/// How far the first of `places` stands out from the others.
+fn luck(known: &[Known], places: &[(usize, f32)]) -> Luck {
+    let of = |k: usize| {
+        let own = known[places[0].0].light[k];
+        let others = || places[1..].iter().map(|(j, _)| known[*j].light[k].luma());
+        let Some(most) = others().reduce(f32::max) else { return (own, V3::ZERO) };
+        let rest = own * (most / own.luma().max(1e-20)).min(1.0);
+        let spare = (own - rest) / (others().sum::<f32>() + rest.luma()).max(1e-20);
+        (rest, spare * (SUBTLE / spare.luma().max(1e-20)).min(1.0))
+    };
+    let [(body, a), (gloss, b)] = [of(0), of(1)];
+    Luck { rest: [body, gloss], spare: [a, b] }
+}
+
+/// The light of the first of `places` once each has shared its luck with those
+/// around it, by how bright they are: light that falls on one place alone would
+/// show as a spot, and yet some of it falls on them all.
+fn shared(luck: &[Luck], places: &[(usize, f32)]) -> [V3; 2] {
+    let own = luck[places[0].0].rest;
+    from_fn(|k| own[k] + places.iter().fold(V3::ZERO, |sum, (j, _)| sum + luck[*j].spare[k]) * own[k].luma())
 }
 
 /// The mean over those of `places` that are lit as the first is.
@@ -135,6 +175,10 @@ mod tests {
         let (before, after) = (error(&|i| lit[i].light[0].x, false), error(&|i| known[i][0].x, false));
         assert!(after < 0.15 && after < before * 0.1, "error {before} before, {after} after");
         assert!(error(&|i| known[i][1].x, true) < 0.25, "the lamp lost its light");
+        // No lucky place is left to show as a spot.
+        let even = |i: &usize| (6..N).contains(&(i / N)) && (i % N).abs_diff(N / 2) > 3;
+        let most = (0..N * N).filter(even).map(|i| known[i][0].x / truth[i]).fold(0.0, f32::max);
+        assert!(most < 1.2, "a place with {most} times its light");
         // The last places on the darker side and the first on the brighter one.
         let column = |x: usize| (4..N).map(|y| known[y * N + x][0].x).sum::<f32>() / (N - 4) as f32;
         assert!(column(N / 2 - 1) < 1.2 && column(N / 2) > 3.6, "an edge from {} to {}", column(N / 2 - 1), column(N / 2));
