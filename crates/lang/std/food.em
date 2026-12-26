@@ -495,8 +495,8 @@ mat pastry kind=0 color=rgb(.42,.18,.05) pale=rgb(.74,.52,.26)
   sss = .25
   radius = (.09,.05,.025)
   sole = smooth(-.55,-.9,n.y)
-  displace = (.15*thick*rise+.05*blister+.03*skin-.05*smooth(-.1,-.3,tear)+.012*wrinkle)*(1-.8*sole)+.12*sfbm(q*.45,2)*(1-sole)
-  bump = .012*sfbm(o*(11,2.5,1),4)+.006*sfbm(q*9,3)
+  displace = (.15*thick*rise+.05*blister-.05*smooth(-.1,-.3,tear))*(1-.8*sole)+.12*sfbm(q*.45,2)*(1-sole)
+  bump = .03*skin+.012*(wrinkle+sfbm(o*(11,2.5,1),4))+.006*sfbm(q*9,3)
 
 // What came off the crust.
 mat flaky : pastry
