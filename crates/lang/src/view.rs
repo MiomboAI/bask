@@ -7,6 +7,7 @@ use crate::build::{Builder, Named, Names, TABLE};
 use crate::compose::{self, Mass};
 use crate::error::{err, unknown, Result};
 use crate::motion::{pushed, travel, unrest};
+use crate::outlines;
 use crate::value::{Val, S};
 use crate::vista::Pose;
 use em_base::{hash, v3, Aabb, Xf, V3};
@@ -22,10 +23,8 @@ pub struct View {
     /// Share of the frame height (or width) the subject takes up.
     fill: f32,
     /// Degrees above the horizon and around to the right.
-    up: Option<f32>,
-    /// Was the height given as a number, which leaves no room for judgement?
-    exact: bool,
-    around: Option<f32>,
+    up: Option<Angle>,
+    around: Option<Angle>,
     roll: f32,
     /// Where the camera stands, if that is given, and where it goes from there.
     from: Option<V3>,
@@ -42,6 +41,24 @@ pub struct View {
     focus: Vec<Focus>,
     /// Interval of a focus pull, seconds.
     pull: (f32, f32),
+}
+
+/// Where the camera stands, as a word, which leaves room for judgement, or as
+/// an exact number.
+#[derive(Copy, Clone)]
+struct Angle {
+    degrees: f32,
+    exact: bool,
+}
+
+impl Angle {
+    fn about(degrees: f32) -> Option<Angle> {
+        Some(Angle { degrees, exact: false })
+    }
+
+    fn exactly(degrees: f32) -> Option<Angle> {
+        Some(Angle { degrees, exact: true })
+    }
 }
 
 #[derive(Clone)]
@@ -106,7 +123,6 @@ impl Builder<'_> {
             subject: vec![],
             fill: 0.5,
             up: None,
-            exact: false,
             around: None,
             roll: 0.0,
             from: None,
@@ -142,10 +158,10 @@ impl Builder<'_> {
             if let Some((_, f)) = table(FRAMING, w) {
                 v.fill = f;
             } else if let Some((_, h)) = table(HEIGHT, w) {
-                v.up = Some(h);
+                v.up = Angle::about(h);
             } else if let Some((_, s)) = table(SIDE, w) {
                 // "back left" is behind and to the left.
-                v.around = Some(match (v.around.unwrap_or(0.0), s == 180.0) {
+                v.around = Angle::about(match (v.around.map_or(0.0, |a| a.degrees), s == 180.0) {
                     (0.0, _) => s,
                     (a, true) => 180.0 - a,
                     (a, _) => a - s,
@@ -201,8 +217,8 @@ impl Builder<'_> {
             }
             "from" => v.from = Some(point(&args.numbers(self, w, at)?)),
             "to" => v.way = Some(point(&args.numbers(self, w, at)?)),
-            "up" => (v.up, v.exact) = (Some(args.numbers(self, w, at)?[0]), true),
-            "around" => v.around = Some(args.numbers(self, w, at)?[0]),
+            "up" => v.up = Angle::exactly(args.numbers(self, w, at)?[0]),
+            "around" => v.around = Angle::exactly(args.numbers(self, w, at)?[0]),
             "roll" => v.roll = args.numbers(self, w, at)?[0],
             "fill" => {
                 let n = args.numbers(self, w, at)?[0];
@@ -424,24 +440,32 @@ impl Rig {
         let hold = Hold {
             focal: view.focal.unwrap_or(compose::lens(view.fill)),
             fstop: view.fstop.unwrap_or(0.0),
-            up: view.up.unwrap_or(compose::height(target.size.size())),
-            around: view.around.unwrap_or(compose::around(side, seed)),
+            up: view.up.map_or(compose::height(target.size.size()), |a| a.degrees),
+            around: view.around.map_or(compose::around(side, seed), |a| a.degrees),
             shift: view.shift.unwrap_or_default(),
         };
         let free = view.from.is_none() && view.at.is_none();
         let (stop, shift) = (view.fstop, view.shift.or((!free || view.subject.is_empty()).then_some((0.0, 0.0))));
-        let framed = |more: f32| {
-            let hold = Hold { up: hold.up + more, ..hold };
+        let framed = |up: f32, around: f32| {
+            let hold = Hold { up: hold.up + up, around: hold.around + around, ..hold };
             let front = direction(hold.up.clamp(-89.0, 89.0), hold.around);
             Rig::framed(view.clone(), hold, front, aspect, dur, seed, site)
         };
+        let judged = |a: Option<Angle>| free && a.is_none_or(|a| !a.exact);
+        let (mut r, mut up) = (framed(0.0, 0.0), 0.0);
         // A strip of what is beyond the table looks like a mistake: the camera
         // goes up until it is gone, or down until there is something to see.
-        let judged = free && !view.exact;
-        let other = (2..if judged { 16 } else { 2 }).map(|k| if k % 2 == 0 { k as f32 } else { 1.0 - k as f32 });
-        let mut r = framed(0.0);
-        if r.strip(site.names) {
-            r = other.map(framed).find(|r| !r.strip(site.names)).unwrap_or(r);
+        if judged(view.up) && r.strip(site.names) {
+            let mut other = (2..16).map(|k| if k % 2 == 0 { k as f32 } else { 1.0 - k as f32 }).map(|up| (framed(up, 0.0), up));
+            (r, up) = other.find(|(r, _)| !r.strip(site.names)).unwrap_or((r, up));
+        }
+        // Outlines that run along each other part when it steps aside.
+        if judged(view.around) && r.touches(site.names) > 0.0 {
+            let steps = compose::ASIDE.map(|k| {
+                let r = framed(up, k);
+                (r.touches(site.names) + compose::strain(k), r)
+            });
+            r = steps.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map_or(r, |best| best.1);
         }
         if shift.is_none() {
             r.hold.shift.0 = 0.5 * r.balanced(&target, side, site.names);
@@ -458,11 +482,13 @@ impl Rig {
     /// keeps its distance.
     pub fn with(&self, view: View, names: &Names, things: Aabb) -> Rig {
         let first = self.hold;
+        // Words mean what was made of them when the shot began.
+        let now = |a: Option<Angle>| a.filter(|a| a.exact).map(|a| a.degrees);
         let hold = Hold {
             focal: view.focal.unwrap_or(first.focal),
             fstop: view.fstop.unwrap_or(first.fstop),
-            up: view.up.unwrap_or(first.up),
-            around: view.around.unwrap_or(first.around),
+            up: now(view.up).unwrap_or(first.up),
+            around: now(view.around).unwrap_or(first.around),
             shift: view.shift.unwrap_or(first.shift),
         };
         Rig::framed(view, hold, self.front, self.aspect, self.dur, self.seed, &Site { names, things, room: self.room })
@@ -492,7 +518,7 @@ impl Rig {
         let mut r = Rig { room: site.room, aspect, dur, aim, distance, wanted: None, front, focus: vec![], view, hold, seed };
         if r.view.from.is_none() {
             r.stay_inside();
-            if !r.view.exact {
+            if r.view.up.is_none_or(|a| !a.exact) {
                 r.stay_above(names, size.lo.y);
             }
         }
@@ -542,6 +568,13 @@ impl Rig {
             let up = extent(&[edge], aim, (eye - aim).norm(), far)[1].0 * focal * self.aspect / 18.0;
             aim.z > table.lo.z && (1.0 - 2.0 * NARROW..1.0).contains(&up)
         })
+    }
+
+    /// How far outlines run along each other when the shot begins and when it
+    /// ends.
+    fn touches(&self, names: &Names) -> f32 {
+        let at = |t: f32| outlines::touching(names, &self.camera(t, self, t, [V3::ZERO; 2]), self.aspect);
+        [0.0, self.dur].iter().flat_map(|t| at(*t)).map(|(_, _, along)| along).sum()
     }
 
     /// Where the subject goes, in half widths from the middle, so that the

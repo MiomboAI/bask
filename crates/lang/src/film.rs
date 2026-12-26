@@ -7,6 +7,7 @@ use crate::eval::Clock;
 use crate::group::Group;
 use crate::idiom;
 use crate::look::is_look;
+use crate::outlines;
 use crate::parse::parse;
 use crate::scenery::{self, Surroundings, Vantage};
 use crate::sims::{Air, Physics, MOUTH};
@@ -427,6 +428,8 @@ pub struct Survey {
     pub missed: Vec<String>,
     /// Objects that cut through each other.
     pub collisions: Vec<(String, String)>,
+    /// Objects whose outlines run along each other in the picture.
+    pub touching: Vec<(String, String)>,
     /// Objects the camera is in or under when the shot begins.
     pub buried_in: Vec<String>,
     /// The lens that would show as much as was asked for, if the walls keep
@@ -626,8 +629,9 @@ impl Stage<'_> {
             let sights = survey::sights(&scene, &names, aspect);
             let things = names.values().any(|n| !n.solid.group.pieces.is_empty());
             let collisions = survey::collisions(&names);
+            let touching = outlines::touching(&names, &scene.camera, aspect).into_iter().map(|(a, b, _)| (a, b)).collect();
             let cramped = rig.cramped();
-            Ok((Survey { sights, things, later: vec![], missed: vec![], collisions, buried_in, cramped, scene }, names))
+            Ok((Survey { sights, things, later: vec![], missed: vec![], collisions, touching, buried_in, cramped, scene }, names))
         };
         let (start, names) = at(0.0)?;
         let [halfway, later] = [at(0.5 * dur)?.0.sights, at(dur)?.0.sights];

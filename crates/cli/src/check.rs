@@ -63,6 +63,8 @@ pub fn complaints(v: &Survey) -> Vec<String> {
             Some(format!("cut through each other: {}", few(&pairs)))
         }
     };
+    let touching: Vec<_> = v.touching.iter().map(|(a, b)| format!("{a} + {b}")).collect();
+    let touching = (!touching.is_empty()).then(|| format!("outlines touch in the picture: {}; move one or the camera", few(&touching)));
     let cramped = v.cramped.map(|f| format!("no room to step back so far: a {f:.0}mm lens would show as much"));
     let under = v.buried_in.iter().map(|o| format!("the camera is in or under {o}"));
     let blurred = !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > 3.0);
@@ -73,7 +75,7 @@ pub fn complaints(v: &Survey) -> Vec<String> {
         (_, true) => Some("nothing you made is in focus"),
         _ => None,
     };
-    cuts.into_iter().chain(cramped).chain(under).chain(missed).chain(picture.map(String::from)).collect()
+    cuts.into_iter().chain(touching).chain(cramped).chain(under).chain(missed).chain(picture.map(String::from)).collect()
 }
 
 /// `a, b, c, d and 3 more`

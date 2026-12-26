@@ -24,6 +24,7 @@ pub mod look;
 pub mod material;
 pub mod motion;
 pub mod names;
+pub mod outlines;
 pub mod place;
 pub mod plants;
 pub mod prims;

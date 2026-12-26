@@ -199,7 +199,7 @@ fn within(s: &Solid, p: V3) -> bool {
 
 /// Every object that is there to be looked at, under a name of its own:
 /// `box`, `box 2`. Scenery is left out, and so are groups without a name.
-fn numbered(names: &Names) -> Vec<(String, &Named)> {
+pub(crate) fn numbered(names: &Names) -> Vec<(String, &Named)> {
     let shown = |n: &&Named| !n.solid.group.set && !n.solid.bounds.is_empty() && *n.name != *GROUP;
     let mut count: HashMap<&str, usize> = HashMap::new();
     names
@@ -233,13 +233,15 @@ fn listed(names: &Names) -> Vec<(String, Rc<Solid>)> {
     kinds.into_iter().flat_map(together).collect()
 }
 
-fn direction(cam: &Camera, x: f32, y: f32, w: usize, h: usize) -> V3 {
+/// Where the ray through column `x` and row `y` of `w` by `h` goes.
+pub(crate) fn direction(cam: &Camera, x: f32, y: f32, w: usize, h: usize) -> V3 {
     let k = cam.half_width() * 2.0 / w as f32;
     let m = &cam.xf[0];
     (m.x * ((x - w as f32 * 0.5) * k) + m.y * ((h as f32 * 0.5 - y) * k) - m.z).norm()
 }
 
-fn crosses(b: &Aabb, o: V3, d: V3) -> bool {
+/// Does the way from `o` along `d` lead through a box?
+pub(crate) fn crosses(b: &Aabb, o: V3, d: V3) -> bool {
     let (mut near, mut far) = (0.0f32, f32::INFINITY);
     for (lo, hi, o, d) in [(b.lo.x, b.hi.x, o.x, d.x), (b.lo.y, b.hi.y, o.y, d.y), (b.lo.z, b.hi.z, o.z, d.z)] {
         let (a, b) = ((lo - o) / d, (hi - o) / d);

@@ -89,6 +89,15 @@ pub fn around(side: f32, seed: u32) -> f32 {
     -side * ASKEW * (0.8 + 0.4 * hash::unit(hash::combine(seed, 0x6172)))
 }
 
+/// Degrees by which one steps aside if two outlines touch, and none.
+pub const ASIDE: [f32; 7] = [0.0, 5.0, -5.0, 10.0, -10.0, 15.0, -15.0];
+
+/// What such a step costs, measured in how far outlines may touch instead, as
+/// a share of the picture's width.
+pub fn strain(aside: f32) -> f32 {
+    0.002 * aside.abs()
+}
+
 /// Where the subject goes, in half widths to the right of the middle: off
 /// centre, with the wider part of the picture on the `side` where the rest
 /// is, and so that nothing else is cut in an ugly way.
