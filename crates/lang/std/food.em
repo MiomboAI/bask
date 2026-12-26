@@ -155,8 +155,8 @@ def _leaflet long=1.5 wide=.3 curl=.5 : sepal
 def _calyx_leaf kinds=9 : sepal
   l = 1.1..2.1
   w = l*(.2...28)
-  roll = -.25...6
-  extrude 0,0 w*.7,l*.14 w,l*.36 w*1.12,l*.44 w*.86,l*.47 w*.62,l*.7 w*.2,l*.9 0,l -w*.25,l*.88 -w*.7,l*.66 -w*.92,l*.52 -w*1.1,l*.4 -w*.94,l*.32 -w*.66,l*.12 height .028 smooth warp (p.x+.25*(-1..1)*p.z*p.z/l,p.y+(.1...5)*abs(p.x)+roll*p.z*p.z*p.z/(l*l)-.04*p.z*p.z,p.z-.45*max(roll,0)*p.z*p.z*p.z*p.z/(l*l*l))
+  roll = -.14...6
+  extrude 0,0 w*.7,l*.14 w,l*.36 w*1.12,l*.44 w*.86,l*.47 w*.62,l*.7 w*.2,l*.9 0,l -w*.25,l*.88 -w*.7,l*.66 -w*.92,l*.52 -w*1.1,l*.4 -w*.94,l*.32 -w*.66,l*.12 height .028 smooth warp (p.x+.25*(-1..1)*p.z*p.z/l,p.y+(.1...5)*abs(p.x)+roll*p.z*p.z*p.z/(l*l),p.z-.45*max(roll,0)*p.z*p.z*p.z*p.z/(l*l*l))
 
 // A cone, a wedge or a heart, by kind; the seeds crowd at the tip.
 def _strawberry_up kinds=6
@@ -572,8 +572,8 @@ mat pastry kind=0 color=rgb(.38,.14,.034) pale=rgb(.66,.40,.15)
   radius = (.09,.05,.025)
   sole = smooth(-.55,-.9,n.y)
   rise = smooth(-.03,.08,f)*(1-.6*smooth(.25,1,f))
-  displace = (.17*thick*rise+.07*blister+.03*edge*leaves)*(1-.8*sole)+.14*sfbm(q*.45,2)*(1-sole)
-  bump = .035*edge*leaves+.014*wrinkle+.014*(1-leaves)*sfbm(q*(3,3,3),3)+.007*sfbm(q*9,3)
+  displace = (.17*thick*rise+.07*blister)*(1-.8*sole)+.14*sfbm(q*.45,2)*(1-sole)
+  bump = .055*edge*leaves+.014*wrinkle+.014*(1-leaves)*sfbm(q*(3,3,3),3)+.007*sfbm(q*9,3)
 
 // What came off the crust.
 mat flaky : pastry

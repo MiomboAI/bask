@@ -496,7 +496,7 @@ mat honey : water
   visc = 5
 mat syrup : water
   ior = 1.458
-  absorb = rgb(.075,.40,1.9)
+  absorb = rgb(.30,1.3,6)
   visc = .3
 mat oil : water
   ior = 1.469

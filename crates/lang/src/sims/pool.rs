@@ -227,7 +227,7 @@ impl Builder<'_> {
     /// comes back out has been on its way through that for `WANDERS` cm, and
     /// has got out of pores that are full.
     pub(super) fn stain(&mut self, liquid: &Mat, at: Span) -> Result<Mat> {
-        const WANDERS: f32 = 1.8;
+        const WANDERS: f32 = 0.45;
         const FULL: f32 = 0.5;
         let light = substance(liquid).0.map(|a| (FULL * (-a * WANDERS).exp()).sqrt());
         let sets = vec![("stain".to_string(), Val::color(light))];
