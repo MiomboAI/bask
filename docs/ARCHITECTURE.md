@@ -287,7 +287,7 @@ are tuned against field recordings with `examples/texture.rs`.
 
 - One worktree per task under `../worktrees/<name>` on its own branch. The
   main checkout stays on `main` and clean. `tools/land` rebases, tests and
-  fast-forwards `main`. To squash first, `git reset --soft $(git merge-base main
+  fast-forwards `main`. `tools/test` runs all tests side by side. To squash first, `git reset --soft $(git merge-base main
   HEAD)`: `main` itself may have moved on, and a tree committed on top of it
   would undo what others have landed.
 - The machine is shared. Run renders and benchmarks through `tools/slot`.

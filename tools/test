@@ -1,0 +1,29 @@
+#!/bin/bash
+# Run all tests, several test programs at a time.
+#   tools/test [CARGO OPTIONS]     such as -p em-render
+# cargo runs its test programs one after the other. Few of them take most of
+# the time, so side by side all are done with the slowest. Prints what fails
+# and one line at the end.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+
+# Build; what cannot be compiled is said by cargo itself.
+cargo test --no-run --quiet --message-format=json-render-diagnostics "$@" > "$out/built"
+
+# Folder of the crate and test program, line by line.
+sed -n 's|.*"manifest_path":"\([^"]*\)/Cargo.toml".*"profile":{[^}]*"test":true}.*"executable":"\([^"]*\)".*|\1 \2|p' \
+  "$out/built" > "$out/programs"
+[ -s "$out/programs" ] || { echo "no tests found"; exit 1; }
+
+one() {
+  name=$(basename "$1")-$(basename "$2" | sed 's/-[0-9a-f]*$//')
+  cd "$1"
+  "$2" --quiet > "$out/$name.log" 2>&1 || { echo "$name fails:"; grep -vE '^$|^running|^[.F]+( [0-9]+/[0-9]+)?$' "$out/$name.log" | tail -30; exit 1; }
+}
+export -f one
+export out
+export EM_THREADS=${EM_THREADS:-4} RUST_TEST_THREADS=${RUST_TEST_THREADS:-4}
+xargs -P 4 -L 1 bash -c 'one "$0" "$1"' < "$out/programs" || { echo "tests fail"; exit 1; }
+awk '/^test result: ok/ { n += $4 } END { print "all " n " tests pass" }' "$out"/*.log

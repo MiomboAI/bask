@@ -11,11 +11,10 @@ exec 8>/tmp/emulsion-land.lock
 flock 8
 git rebase main || { echo "resolve the conflicts, git rebase --continue, then land again"; exit 1; }
 cd "$here"
-nice cargo test --quiet 2>&1 | grep -vE "^$|^running|^\.+$" | tail -30
-[ "${PIPESTATUS[0]}" = 0 ] || { echo "tests fail: not landed"; exit 1; }
-nice cargo build --release --quiet -p em-cli
-for f in scenes/*.em; do
-  tools/em check "$f" >/dev/null || { echo "$f no longer compiles: not landed"; exit 1; }
-done
+nice cargo build --release --quiet -p em-cli & build=$!
+nice tools/test || { echo "not landed"; exit 1; }
+wait $build || { echo "no release build: not landed"; exit 1; }
+printf '%s\n' scenes/*.em | nice xargs -P 4 -I{} sh -c 'tools/em check {} > /dev/null || { echo "{} no longer compiles"; exit 1; }' ||
+  { echo "not landed"; exit 1; }
 git -C "$main" merge --ff-only "$branch"
 echo "landed $branch on main at $(git rev-parse --short HEAD)"
