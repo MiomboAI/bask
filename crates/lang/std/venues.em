@@ -184,8 +184,9 @@ set street lux=30
 
 // Out at the back on a fine afternoon, under the trees, the sun behind them.
 set garden lux=20000
-  stand = table 170 90 planks
-  sun back right 41
+  stand = gardentable 170 90
+  // Past the crowns and the clouds, through a few leaves.
+  sun up 36 around 120
   sky partly
   box 4000,4,4000 round 0 lawn at 0,-4,0
   for i 9

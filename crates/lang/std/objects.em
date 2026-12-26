@@ -7,6 +7,16 @@ def table w=150 d=90 h=74 : oak
   for i 4
     box 6,h-3.2,6 round .4 at (i%2-.5)*(w-14),0,(floor(i/2)-.5)*(d-14)
 
+// Slats on two bars, rain runs off between them.
+def gardentable w=170 d=90 h=74 : planks
+  n = floor(d/9.8)
+  for i n
+    box w,2.4,9.2 round .28 planks board 40 seam 0 at 0,h-2.4+rnd(-.03,0),((i+.5)/n-.5)*d turn rnd(-.08,.08)
+  for i 2
+    box 7,4,d-6 at (i-.5)*(w-40),h-6.4,0
+    for j 2
+      box 7,h-6.4,7 round .3 at (i-.5)*(w-40),0,(j-.5)*(d-20)
+
 // --- Tableware
 
 def mug h=9.6 r=4.1 : stoneware
@@ -35,8 +45,8 @@ def jug h=16 r=5.2 : porcelain
 
 // --- Glass
 
-def tumbler h=11 r=3.7 : glass
-  lathe 0,0 r*.86,0 r*.88,.3 r,h shell .28 round .25
+def tumbler h=10.5 r=3.7 : glass
+  lathe 0,.12 r*.55,.05 r*.72,0 r*.78,.12 r*.81,.5 r,h r-.23,h r*.81-.33,1.4 r*.7-.33,1.05 0,.95 round .11
 
 // Foot and stem, then an egg cut off at the rim; formulas keep the
 // curvature even, or reflections break up.

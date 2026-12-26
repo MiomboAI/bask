@@ -445,6 +445,12 @@ mat ice : glass
   tint = rgb(.93,.98,1)
   depth = 40
   bump = .05*sfbm(p*.5+id*50,3)
+// Where the last water froze: air in bubbles too fine to see.
+mat _cloud : ice
+  scatter = rgb(1.1,1.15,1.2)
+  phase = .6
+  rank = 3
+  bump = 0
 // A soap film drains: thin and pale at the top, bands of colour below.
 mat bubble : glass
   thin = 1
@@ -782,6 +788,22 @@ mod wet k=.8
   bump = bump*(1-.85*m)+.004*m*sfbm(p*.8,2)
   coatrough = mix(coatrough,.03,m)
   coat = max(coat,.5*m)
+
+// Cold glass in warm air: beads of dew up to a height, usually that of the
+// drink, and tracks where some have run down.
+mod misted high=999 k=.5
+  a = p*2.1+.2*sfbm(p*1.7,2)
+  c = p*4.3+7
+  e = p*9+3
+  big = step(.62-.3*k,cellid(a))*(.18+.24*cellid(a+50))
+  mid = step(.5-.4*k,cellid(c))*(.2+.24*cellid(c+50))
+  low = .22+.24*cellid(e+50)
+  dome = max(sqrt(max(big*big-cells(a)^2,0))/2.1,sqrt(max(mid*mid-cells(c)^2,0))/4.3,sqrt(max(low*low-cells(e)^2,0))/9)
+  turn = atan(p.z,p.x)*2.6
+  lane = (floor(turn),floor(p.y/7),id*97)
+  way = fract(p.y/7)-hash(lane+50)
+  run = step(.62,hash(lane))*smooth(.13,.09,abs(fract(turn)-.5+.10*sfbm((p.y*.7,lane.x,3),2)))*step(way,0)*step(-.6,way)
+  bump = bump+.75*dome*(1-run)*step(0,p.x*n.x+p.z*n.z)*smooth(high+.2,high-.4,p.y)
 
 // Settles on what faces up and in hollows, wiped off the edges.
 mod dusty k=.5

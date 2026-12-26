@@ -148,15 +148,16 @@ def strawberry
 // ---- Citrus.
 
 mat rind color=rgb(.76,.45,.008) kind=0
-  g = cells(p*4.2+kind)
-  color = color*(1+.10*sfbm(p*.5+id*30,3))*(1-.16*smooth(.32,.05,g))
-  rough = .4+.06*sfbm(p*2,3)
-  coat = .4
-  coatrough = .25
+  c = p*7+kind+.3*sfbm(p*2,2)
+  dip = smooth(.42,.10,cells(c))*(.5+.7*cellid(c))
+  color = color*(1+.12*sfbm(p*.5+id*30,3))*(1-.10*dip)
+  rough = .42+.05*sfbm(p*2,3)
+  coat = .5
+  coatrough = .22+.06*sfbm(p*.7+kind,2)
   sss = .25
   radius = (.12,.07,.02)
-  displace = .1*sfbm(p*.6+kind,3)
-  bump = -.02*smooth(.4,.05,g)+.01*sfbm(p*2.4,3)
+  displace = .09*sfbm(p*.6+kind,3)+.02*sfbm(p*1.7+kind,2)
+  bump = -.022*dip+.006*sfbm(p*3,3)
 
 // A cut face seen along the fruit's axis: juice sacs in segments, walls,
 // pith and the edge of the rind.
@@ -176,7 +177,7 @@ mat pulp r=2.7 parts=9 kind=0 color=rgb(.80,.60,.10) skin=rgb(.76,.45,.008)
   coat = flesh
   coatrough = .05
   sss = mix(.6,1,flesh)
-  radius = (.4,.3,.08)
+  radius = (.25,.20,.09)
   displace = .05*flesh*sac-.03*flesh+.02*sfbm(p*2,3)*(1-flesh)
 
 def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 skin=rgb(.76,.45,.008) flesh=rgb(.80,.60,.10) : rind
@@ -186,20 +187,20 @@ def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 skin=rgb(.76,.45,.008) flesh=r
     lathe 0,0 r*.13,.02 r*.24,m*.08 r*.6,m*.26 r*.93,m*.65 r,m r*.94,m*1.38 r*.62,m*1.75 r*.25,m*1.9 r*.16,m*2 0,m*1.99 smooth color skin kind k
   if cut==1
     lathe 0,0 r*.13,.02 r*.24,m*.08 r*.6,m*.26 r*.93,m*.65 r,m smooth color skin kind k
-    lathe 0,m r,m pulp r r parts parts kind k color flesh skin skin
+    lathe 0,m r,m r*.985,m-.4 pulp r r parts parts kind k color flesh skin skin
   if cut==2
     lathe r*.99,0 r,.25 r*.99,.5 color skin kind k
     lathe 0,.5 r*.99,.5 pulp r r parts parts kind k color flesh skin skin
     lathe r*.99,0 0,0 pulp r r parts parts kind k color flesh skin skin
 
 def lemon half=off slice=off
-  _citrus cut half+2*slice tilt (half+slice<.5)*(82..98)+half*(2..14),0 turn 0..360
+  _citrus cut half+2*slice tilt (half+slice<.5)*(82..98)+half*(38..48),0 turn if(half,-40..40,0..360)
 
 def orange half=off slice=off
-  _citrus r 3.7 long 7.1 parts 10 cut half+2*slice skin rgb(.62,.20,.008) flesh rgb(.86,.21,.006) tilt (half+slice<.5)*(20..98)+half*(2..14),0 turn 0..360
+  _citrus r 3.7 long 7.1 parts 10 cut half+2*slice skin rgb(.62,.20,.008) flesh rgb(.86,.21,.006) tilt (half+slice<.5)*(20..98)+half*(38..48),0 turn if(half,-40..40,0..360)
 
 def lime half=off slice=off
-  _citrus r 2.3 long 5.6 parts 10 cut half+2*slice skin rgb(.09,.16,.012) flesh rgb(.42,.52,.10) tilt (half+slice<.5)*(82..98)+half*(2..14),0 turn 0..360
+  _citrus r 2.3 long 5.6 parts 10 cut half+2*slice skin rgb(.09,.16,.012) flesh rgb(.42,.52,.10) tilt (half+slice<.5)*(82..98)+half*(38..48),0 turn if(half,-40..40,0..360)
 
 // ---- Bread.
 
@@ -402,6 +403,39 @@ def basil : leaf
     _basil_leaf long i*.35+(3..4) at 0,.35*i,0 turn i*95+(-15..15)
   tube 0,0,0 .1,.8,0 0,1.7,.05 radius .11 color rgb(.16,.27,.06)
 
+mat _mint color=rgb(.075,.165,.028) long=4
+  s = (p.z-1.0*abs(p.x)+.5*p.x*p.x/long*2)/long*7.5
+  side = smooth(.16,.03,abs(fract(s)-.5))*smooth(.02,.2,abs(p.x))
+  net = smooth(.12,.02,crack(p*7))
+  vein = max(smooth(.05,.012,abs(p.x)),.7*side)
+  color = mix(color*(.85+.3*sfbm(p*1.1+id*30,3)),rgb(.15,.25,.075),.45*vein)*(1-.07*net)
+  rough = .46+.06*sfbm(p*3,3)
+  coat = .22
+  coatrough = .36
+  through = .35
+  sheen = .12
+  bump = -.045*vein-.006*net+.015*sfbm(p*2.4,3)
+
+// An egg with teeth, folded along the midrib, puffed up between the veins.
+def _mint_leaf kinds=5 long=3.6 lift=.3 : _mint
+  w = long*.27
+  k = rnd()
+  extrude ((sin(u*tau)*(1.10+.35*cos(u*tau))*(1+.09*fract(4.5-4.5*cos(u*tau)))*w),(.5-.5*cos(u*tau))*long) height .022 long long warp (p.x*(.94-.10*k),p.y+(.30+.25*k)*abs(p.x)+.05*long*pow(abs(sin(3.1416*(p.z-1.0*abs(p.x)+p.x*p.x/long)/long*7.5)),.6)*smooth(.02,.4,abs(p.x)/w)*.32+lift*long*sin(p.z/long*2.3)-.34*lift*long*p.z/long+.05*sin(p.z*3+p.x*4+k*9),p.z)
+
+// A sprig that lies there: leaves in pairs, every other one flat on the table.
+def mint long=6 : _mint color rgb(.10,.13,.045)
+  tube 0,.13,0 long*.3,.16,.12 long*.65,.35,-.05 long,.75,.05 radius .12 seg 4
+  for i 4
+    for j 2
+      group at i*long*.28,.14+.06*i*i,0 turn 90+(j*2-1)*(62..80)
+        tube 0,0,0 0,.05,.35 radius .06
+        if i%2==0
+          _mint_leaf long (4.1-i*.55)*(.9..1.1) lift .12..0.3 at 0,.03,.3 tilt -4,0,(j*2-1)*(6..14)
+        else
+          _mint_leaf long (3.8-i*.55)*(.9..1.1) lift .3..0.5 at 0,.03,.3 tilt -(20..46),0
+  for i 6
+    _mint_leaf long (.9..1.7) lift .2..0.5 at long,.74,.05 tilt -(28..74),0 turn i*62+(-14..14)
+
 // ---- Eggs and cheese.
 
 mat eggwhite r=4 yolk=1.7 kind=0 fried=1
@@ -575,9 +609,17 @@ mat sugar color=rgb(.80,.79,.75)
 def sugar_cube kinds=4 : sugar
   box 1.55,1.35,1.55 round .07
 
-def ice_cube kinds=4 : ice
+mat _crack kind=0 : air
+  bump = .03*sfbm(p*2+kind,2)
+
+// Clear outside, where it froze slowly, cloudy within, with a crack or two.
+def ice_cube size=2.4 kinds=4 : ice
   k = rnd()*50
-  solid 3.6,3.4,3.6 boxed(p-(0,1.6,0),(2.7,2.5,2.7))-.3+.14*sfbm(p*.7+k,2)+.02*sfbm(p*2.2+k,2) res .05
+  m = size*.5
+  solid size+.5,size+.4,size+.5 boxed(p-(0,m,0),(size-.6,size-.7,size-.6))-.3+.10*(1.3-len(p.x,p.y-m,p.z)/m)+.10*sfbm(p*.7+k,2)+.012*sfbm(p*2.4+k,2) res .05
+  solid size,size,size mix(len(p.x,(p.y-m)*.9,p.z),max(abs(p.x),abs(p.y-m),abs(p.z))*1.15,.6)-m*(.24+.5*ridge(norm(p-(0,m,0))*4.1+k,2)+.2*sfbm(p*1.5+k,2)) _cloud res .05
+  for i 2
+    lathe 0,-.007 .4,-.005 .75,0 .4,.005 0,.007 smooth _crack kind k+i*9 tilt rnd(20,160),0 turn rnd(0,360) at rnd(-.3,.3),m+rnd(-.3,.3),rnd(-.3,.3)
 
 // Fibres run along the stick; the scraped outside shows paler streaks.
 mat bark color=rgb(.22,.082,.030)
