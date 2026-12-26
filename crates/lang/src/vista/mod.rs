@@ -133,8 +133,8 @@ pub struct Viewpoint {
     lens: Vec<(f32, f32)>,
     /// Smallest angle a pixel covers in a picture `PIXELS` wide.
     pub pixel: f32,
-    /// How far it sees: haze hides what is beyond.
-    pub reach: f32,
+    /// Share of the light that haze takes per cm.
+    haze: f32,
 }
 
 /// Width of the picture that detail is made for. Finer geometry would only
@@ -159,15 +159,35 @@ impl Viewpoint {
             lens.push((0.1 * p.focal / p.fstop, p.focus));
             pixel = pixel.min(2.0 * tan / PIXELS);
         }
-        let reach = haze.map_or(f32::INFINITY, |h| -HIDDEN.ln() / (h.scatter + h.absorb).luma());
-        Viewpoint { poses: all, lens, pixel, reach }
+        let haze = haze.map_or(0.0, |h| (h.scatter + h.absorb).luma());
+        Viewpoint { poses: all, lens, pixel, haze }
+    }
+
+    /// How far it sees: haze hides what is beyond.
+    pub fn reach(&self) -> f32 {
+        if self.haze > 0.0 { -HIDDEN.ln() / self.haze } else { f32::INFINITY }
     }
 
     /// Distance from which on parts of this size do not show: they are smaller
     /// than a pixel, or lie so far behind what is sharp that they blur away.
     pub fn loses(&self, size: f32) -> f32 {
         let blurred = |&(pupil, focus): &(f32, f32)| focus * (1.0 + size / (LOST * pupil));
-        self.lens.iter().map(blurred).fold(0.0, f32::max).min(size / self.pixel)
+        self.lens.iter().map(blurred).fold(0.0, f32::max).min(self.pales(size / self.pixel))
+    }
+
+    /// Haze takes contrast as distance takes size: what clear air would show up
+    /// to `far` is lost where both together have taken as much.
+    fn pales(&self, far: f32) -> f32 {
+        let all = self.haze * far;
+        if all < 1e-3 {
+            return far;
+        }
+        // Newton's way to the w with w exp(w) = all.
+        let mut w = all.ln_1p();
+        for _ in 0..4 {
+            w -= (w - all * (-w).exp()) / (1.0 + w);
+        }
+        w / self.haze
     }
 
     /// Around each place of the lens, how near is too near for what stands as
@@ -206,7 +226,7 @@ impl Viewpoint {
 
     fn key(&self) -> u64 {
         let nums = |q: &(V3, V3, f32)| [q.0.x, q.0.y, q.0.z, q.1.x, q.1.y, q.1.z, q.2];
-        let lens = self.lens.iter().flat_map(|l| [l.0, l.1]).chain([self.reach]);
+        let lens = self.lens.iter().flat_map(|l| [l.0, l.1]).chain([self.haze]);
         self.poses.iter().flat_map(nums).chain(lens).fold(self.pixel.to_bits() as u64, |k, v| hash::combine64(k, v.to_bits() as u64))
     }
 }

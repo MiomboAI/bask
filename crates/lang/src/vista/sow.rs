@@ -327,7 +327,7 @@ impl Builder<'_> {
         let b = first.bounds();
         let tall = b.hi.y.max(b.size().x).max(0.05);
         let (fine, count) = fineness(&first);
-        let far = s.far.unwrap_or(4.0 * tall / view.pixel).min(REACH).min(view.reach + 4.0 * tall);
+        let far = s.far.unwrap_or(4.0 * tall / view.pixel).min(REACH).min(view.reach() + 4.0 * tall);
         // Where the parts of level `l` no longer show, unless that makes them
         // as large as the thing itself.
         let parts = |l: u32| fine * (l as f32).exp2();
