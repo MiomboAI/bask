@@ -27,7 +27,10 @@ pub(crate) fn scout(r: &Prepared, set: &Settings, store: Store, which: Range<usi
     // The same ones for every frame.
     let set = Settings { seed: 0xa5c, ..set.clone() };
     let mut tracer = Tracer::new(r, &set, Errand::Scout(store));
-    tracer.batch(&all_over(&set, which));
+    let mut p = Paths::new(which.len());
+    tracer.start(&mut p, &all_over(&set, which));
+    // Far from each other, they have no use for company.
+    tracer.trace(&mut p);
     tracer.asked
 }
 

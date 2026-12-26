@@ -4,9 +4,14 @@
 //! a leaf is just a `u32` payload handed to the caller's test.
 
 mod build;
+mod bundle;
+mod moving;
 
 use em_base::simd::{fetch, Stack};
 use em_base::{Aabb, Fx8, V3, V3x8};
+
+pub use bundle::Rays;
+pub use moving::Moving;
 
 /// Children of a node.
 const WIDE: usize = 8;
@@ -50,11 +55,11 @@ impl Slabs {
     }
 
     /// Children the ray crosses before `tmax`, one bit each, and the
-    /// distances at which it enters them.
+    /// distances at which it enters them. `plane(k)` is `Node::b[k]`.
     #[inline(always)]
-    fn cross(&self, n: &Node, tmax: f32) -> (u32, Fx8) {
+    fn cross(&self, plane: impl Fn(usize) -> Fx8, tmax: f32) -> (u32, Fx8) {
         let at = |far: usize| {
-            let [x, y, z] = self.near.map(|k| Fx8::load(&n.b[k ^ far]));
+            let [x, y, z] = self.near.map(|k| plane(k ^ far));
             [x.mul_sub(self.inv.x, self.o.x), y.mul_sub(self.inv.y, self.o.y), z.mul_sub(self.inv.z, self.o.z)]
         };
         let (a, b) = (at(0), at(1));
@@ -81,12 +86,20 @@ impl Bvh8 {
     }
 
     /// Visit the leaves a ray crosses, nearest first. `leaf` shortens
-    /// `ray.tmax` when it finds a hit, which prunes what lies behind.
+    /// `ray.tmax` when it finds a hit, which prunes what lies behind. Tells
+    /// how many nodes and leaves there were on the way.
     #[inline(always)]
-    pub fn walk(&self, ray: &mut Ray, soon: impl Fn(u32), mut leaf: impl FnMut(u32, &mut Ray)) {
+    pub fn walk(&self, ray: &mut Ray, soon: impl Fn(u32), leaf: impl FnMut(u32, &mut Ray)) -> u32 {
+        self.visit(ray, |n, k| Fx8::load(&self.nodes[n].b[k]), soon, leaf)
+    }
+
+    /// The same if plane `k` of the boxes in node `n` is at `plane(n, k)`.
+    #[inline(always)]
+    fn visit(&self, ray: &mut Ray, plane: impl Fn(usize, usize) -> Fx8, soon: impl Fn(u32), mut leaf: impl FnMut(u32, &mut Ray)) -> u32 {
         let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch(&self.nodes[c as usize]) };
         let slabs = Slabs::new(ray);
         let mut stack: Stack<(u32, f32), STACK> = Stack::default();
+        let mut steps = 0;
         if !self.nodes.is_empty() {
             stack.push((0, ray.tmin));
         }
@@ -95,8 +108,9 @@ impl Bvh8 {
                 continue;
             }
             while cur & LEAF == 0 {
+                steps += 1;
                 let n = &self.nodes[cur as usize];
-                let (mut hit, near) = slabs.cross(n, ray.tmax);
+                let (mut hit, near) = slabs.cross(|k| plane(cur as usize, k), ray.tmax);
                 if hit == 0 {
                     break;
                 }
@@ -121,15 +135,23 @@ impl Bvh8 {
                 cur = stack.pop().map_or(LEAF, |e| e.0);
             }
             if cur & LEAF != 0 {
+                steps += 1;
                 leaf(cur & !LEAF, ray);
             }
         }
+        steps
     }
 
     /// Does `leaf` hold for any leaf the ray crosses? Visits them in no
     /// particular order, which is cheaper than sorting.
     #[inline(always)]
-    pub fn any(&self, ray: &Ray, soon: impl Fn(u32), mut leaf: impl FnMut(u32) -> bool) -> bool {
+    pub fn any(&self, ray: &Ray, soon: impl Fn(u32), leaf: impl FnMut(u32) -> bool) -> bool {
+        self.search(ray, |n, k| Fx8::load(&self.nodes[n].b[k]), soon, leaf)
+    }
+
+    /// The same if plane `k` of the boxes in node `n` is at `plane(n, k)`.
+    #[inline(always)]
+    fn search(&self, ray: &Ray, plane: impl Fn(usize, usize) -> Fx8, soon: impl Fn(u32), mut leaf: impl FnMut(u32) -> bool) -> bool {
         let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch(&self.nodes[c as usize]) };
         let slabs = Slabs::new(ray);
         let mut stack: Stack<u32, STACK> = Stack::default();
@@ -144,7 +166,7 @@ impl Bvh8 {
                 continue;
             }
             let n = &self.nodes[cur as usize];
-            let mut hit = slabs.cross(n, ray.tmax).0;
+            let mut hit = slabs.cross(|k| plane(cur as usize, k), ray.tmax).0;
             while hit != 0 {
                 let c = n.child[hit.trailing_zeros() as usize];
                 stack.push(c);

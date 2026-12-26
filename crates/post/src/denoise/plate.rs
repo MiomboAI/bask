@@ -52,13 +52,15 @@ impl Plate {
         let light = Part::ALL.map(|part| {
             let l = &f.light[part as usize];
             let (mean, var) = outlier::calm(f, l, &around);
-            let (guide, met) = match part {
+            let (there, met, spread) = match part {
                 // What is seen directly has met nothing to divide it by.
                 Part::Air => return Signal::colour(w, h, |i| mean[i], |i| var[i].x + var[i].y + var[i].z),
-                Part::Body => (Guide::Body, &g.body),
-                Part::Gloss => (Guide::Gloss, &g.gloss),
+                Part::Body => (&g.body, &g.met[0], &g.var[Guide::Body as usize]),
+                Part::Gloss => (&g.gloss, &g.met[1], &g.var[Guide::Gloss as usize]),
             };
-            chance::even(w, h, (&mean, &var), (met, &g.var[guide as usize]))
+            // Of the samples that saw what is there only some brought light.
+            let fewer = |i: usize| f.light[Part::Air as usize].count[i] as f32 / l.count[i].max(1) as f32;
+            chance::even(w, h, (&mean, &var), (met, &|i| spread[i] * fewer(i)), (there, &|i| spread[i]))
         });
         let guides = GUIDES.map(|k| {
             let var = &g.var[k as usize];

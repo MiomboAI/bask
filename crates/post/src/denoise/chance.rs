@@ -27,13 +27,16 @@ const LEFT: f32 = 0.05;
 /// Three channels in planes.
 type Colour = [Plane; 3];
 
-/// Light of variance `var` whose samples have `met` a reflectance of variance
-/// `noise`, divided by the reflectance that is there.
-pub fn even(w: usize, h: usize, (light, var): (&[V3], &[V3]), (met, noise): (&[V3], &[f32])) -> Signal {
+/// A reflectance by pixel, and the variance of what is said about it.
+type Told<'a> = (&'a [V3], &'a (dyn Fn(usize) -> f32 + Sync));
+
+/// Light of variance `var` whose samples have `met` a reflectance, divided by
+/// the one that is `there` as far as all samples can tell.
+pub fn even(w: usize, h: usize, (light, var): (&[V3], &[V3]), (met, noise): Told, (there, doubt): Told) -> Signal {
     let colour = |v: &[V3]| -> Colour { from_fn(|c| Plane::from_fn(w, h, |i| v[i][c])) };
-    let noise = Plane::from_fn(w, h, |i| noise[i]);
+    let known = known(&colour(there), &Plane::from_fn(w, h, doubt));
+    let noise = Plane::from_fn(w, h, noise);
     let (light, var, met) = (colour(light), colour(var), colour(met));
-    let known = known(&met, &noise);
     let [r, g, b, var] = fill(w, h, |x, y| {
         let lines: [Line; 3] = from_fn(|c| Line::new(&met[c], &light[c], x, y));
         // The variance of what was met is known for all channels together.
@@ -55,22 +58,22 @@ pub fn even(w: usize, h: usize, (light, var): (&[V3], &[V3]), (met, noise): (&[V
 /// A reflectance as all samples around a pixel tell it together. What differs
 /// by more than their noise is a pattern, and stays: even a small part of what
 /// lies across an edge would bring its light along.
-fn known(met: &Colour, noise: &Plane) -> Colour {
-    fill(noise.w, noise.h, |x, y| {
+fn known(there: &Colour, doubt: &Plane) -> Colour {
+    fill(doubt.w, doubt.h, |x, y| {
         let (mut sum, mut squares, mut luck) = ([Fx8::zero(); 3], Fx8::zero(), Fx8::zero());
         for (x, y) in around(x, y) {
-            for (s, p) in sum.iter_mut().zip(met) {
+            for (s, p) in sum.iter_mut().zip(there) {
                 let v = p.load(x, y);
                 *s += v;
                 squares = v.mul_add(v, squares);
             }
-            luck += noise.load(x, y);
+            luck += doubt.load(x, y);
         }
         let mean = sum.map(|s| s * (1.0 / COUNT));
         let spread = mean.iter().fold(squares * (1.0 / COUNT), |s, m| s - m.sq()).max(Fx8::splat(1e-12));
         let luck = luck * (1.0 / COUNT) / spread;
         let pattern = (Fx8::one() - luck * luck * luck).max(Fx8::zero());
-        from_fn(|c| mean[c] + (met[c].load(x, y) - mean[c]) * pattern)
+        from_fn(|c| mean[c] + (there[c].load(x, y) - mean[c]) * pattern)
     })
 }
 
@@ -137,33 +140,40 @@ mod tests {
 
     const W: usize = 48;
     const H: usize = 32;
-    /// Samples by pixel.
+    /// Samples by pixel that bring light.
     const N: usize = 4;
 
-    /// A pixel by its samples, each of which meets one of two surfaces of the
-    /// reflectances `[a, b]`, lit by `lamps`. Returns the light that is left
-    /// beside the true one, relative to that: its root mean square, and that
-    /// of light divided by what its samples have met.
-    fn error([a, b]: [f32; 2], lamps: [f32; 2], share: f32) -> [f32; 2] {
-        let (mut light, mut var, mut met, mut noise) = (vec![], vec![], vec![], vec![]);
+    /// A pixel by its samples, `all` of which meet one of two surfaces of the
+    /// reflectances `[a, b]`, and the first few of which bring light that
+    /// `lamps` throw there. Returns the light that is left beside the true one,
+    /// relative to that: its root mean square, and that of light divided by
+    /// what its samples have met. Every pixel shows the first surface to a
+    /// `share` of its own.
+    fn error([a, b]: [f32; 2], lamps: [f32; 2], all: usize, share: impl Fn(usize) -> f32) -> [f32; 2] {
+        let (mut light, mut var, mut met, mut there, mut noise) = (vec![], vec![], vec![], vec![], vec![]);
         for i in 0..W * H {
             let mut rng = Rng::new(i as u32 + 1);
-            let first: Vec<bool> = (0..N).map(|_| rng.f() < share).collect();
-            let of = |[a, b]: [f32; 2]| {
-                let v = first.iter().map(|f| if *f { a } else { b });
-                let mean = v.clone().sum::<f32>() / N as f32;
-                (mean, v.map(|v| (v - mean).powi(2)).sum::<f32>() / (N * (N - 1)) as f32)
+            let first: Vec<bool> = (0..all).map(|_| rng.f() < share(i)).collect();
+            let of = |[a, b]: [f32; 2], n: usize| {
+                let v = first[..n].iter().map(|f| if *f { a } else { b });
+                let mean = v.clone().sum::<f32>() / n as f32;
+                (mean, v.map(|v| (v - mean).powi(2)).sum::<f32>() / (n * (n - 1)) as f32)
             };
-            let ((l, v), (m, n)) = (of([a * lamps[0], b * lamps[1]]), of([a, b]));
+            let ((l, v), m, (t, n)) = (of([a * lamps[0], b * lamps[1]], N), of([a, b], N).0, of([a, b], all));
             light.push(V3::splat(l));
             var.push(V3::splat(v));
             met.push(V3::splat(m));
+            there.push(V3::splat(t));
             noise.push(3.0 * n);
         }
-        let out = even(W, H, (&light, &var), (&met, &noise));
-        let mix = |[a, b]: [f32; 2]| a * share + b * (1.0 - share);
-        let (truth, there) = (mix([a * lamps[0], b * lamps[1]]), mix([a, b]));
-        let rms = |v: &dyn Fn(usize) -> f32| ((0..W * H).map(|i| (v(i) * there / truth - 1.0).powi(2)).sum::<f32>() / (W * H) as f32).sqrt();
+        let fewer = (all / N) as f32;
+        let out = even(W, H, (&light, &var), (&met, &|i| noise[i] * fewer), (&there, &|i| noise[i]));
+        let mix = |[a, b]: [f32; 2], i: usize| a * share(i) + b * (1.0 - share(i));
+        // The filter multiplies light by the reflectance that is there.
+        let rms = |v: &dyn Fn(usize) -> f32| {
+            let off = |i: usize| (v(i) * mix([a, b], i) / mix([a * lamps[0], b * lamps[1]], i) - 1.0).powi(2);
+            ((0..W * H).map(off).sum::<f32>() / (W * H) as f32).sqrt()
+        };
         [rms(&|i| out.pixel(i).x), rms(&|i| light[i].x / met[i].x)]
     }
 
@@ -171,14 +181,24 @@ mod tests {
     /// the light, pixels show the right mix of both, whatever they have met.
     #[test]
     fn soft_edges_do_not_show_what_samples_have_met() {
-        let [now, before] = error([0.1, 0.4], [900.0, 60.0], 0.6);
+        let [now, before] = error([0.1, 0.4], [900.0, 60.0], N, |_| 0.6);
         assert!(before > 0.8 && now < 0.4, "off by {now}, and by {before} without");
     }
 
     /// Under even light nothing is to be explained.
     #[test]
     fn even_light_stays_even() {
-        let [now, _] = error([0.1, 0.4], [200.0, 200.0], 0.5);
+        let [now, _] = error([0.1, 0.4], [200.0, 200.0], N, |_| 0.5);
         assert!(now < 1e-3, "off by {now}");
+    }
+
+    /// Leaves finer than a pixel, in the sun before a dark wood: every pixel
+    /// has its own share of them, and many glances tell it better than the few
+    /// paths that bring light.
+    #[test]
+    fn glances_tell_how_much_of_a_leaf_a_pixel_shows() {
+        let share = |i: usize| Rng::new(i as u32 + 9000).f();
+        let [few, many] = [N, 8 * N].map(|all| error([0.5, 0.05], [100.0, 10.0], all, share)[0]);
+        assert!(many < 0.6 * few, "off by {many} with glances, by {few} without");
     }
 }

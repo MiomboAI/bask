@@ -14,6 +14,8 @@ use std::sync::Arc;
 pub struct Matter {
     pub world: World,
     pub materials: Vec<Arc<Material>>,
+    /// About how long it takes to look each of them up at a place, nanoseconds.
+    pub looks: Vec<f32>,
     /// First entry of each item in `slots`, and how many it has.
     item_slots: Vec<(u32, u32)>,
     /// The lamp whose body each item is.
@@ -96,6 +98,7 @@ impl Matter {
             world: World::new(
                 (0..).zip(&items).map(|(k, i)| placed(i).shadowless(i.no_shadow || is_veil(i)).aside(apart(k))).collect(),
             ),
+            looks: materials.iter().map(|m| m.program.cost()).collect(),
             materials,
             item_slots,
             lamps: items.iter().map(|i| i.light).collect(),

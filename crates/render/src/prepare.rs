@@ -6,7 +6,7 @@ use crate::bokeh::Bokeh;
 use crate::bounced::Bounced;
 use crate::caustics::Caustics;
 use crate::clouds::Clouds;
-use crate::env::EnvMap;
+use crate::env::{EnvMap, SUN_ANGLE};
 use crate::frame::{Frame, Settings};
 use crate::gaps::gaps;
 use crate::glow::Glow;
@@ -23,7 +23,8 @@ use crate::sunshine::Sunshine;
 use crate::view::View;
 use em_base::{Aabb, V3};
 use em_field::Machine;
-use em_scene::{Backdrop, Env, Haze, Scene, Sky};
+use em_scene::{Backdrop, Env, Haze, Light, LightShape, Scene, Sky};
+use std::f32::consts::PI;
 use std::sync::Arc;
 
 /// Turns a noisy frame into clean radiance.
@@ -58,6 +59,14 @@ pub struct Outside {
     pub scenery: Option<Arc<Scenery>>,
 }
 
+impl Outside {
+    /// The sun as a lamp.
+    pub fn sunlight(&self) -> Option<Light> {
+        let light = |(dir, lux): (V3, V3)| Light::new(LightShape::Sun { dir, angle: SUN_ANGLE }, lux / (PI * SUN_ANGLE.sin().powi(2)));
+        self.sun.map(light)
+    }
+}
+
 /// Points in the picture that tell where most of it lies.
 const SEEN: usize = 256;
 
@@ -88,9 +97,9 @@ pub struct Prepared<'a> {
 
 impl<'a> Prepared<'a> {
     pub fn new(scene: &'a Scene, cache: &mut ShotCache, set: &Settings) -> Prepared<'a> {
-        let bokeh = Bokeh::new(scene, set.w);
-        let matter = Matter::new(scene.items.iter(), scene.time, |i| bokeh.has_speck(i));
         let outside = cache.environment(&scene.env);
+        let bokeh = Bokeh::new(scene, outside.sunlight(), set.w);
+        let matter = Matter::new(scene.items.iter(), scene.time, |i| bokeh.has_speck(i));
         let around = outside.scenery.as_ref().map_or(vec![], |s| s.worlds());
         let open = outside.sky.is_some() || outside.scenery.is_some();
         let room = open.then(|| around.iter().fold(matter.world.bounds(), |b, w| b.union(&w.bounds())));

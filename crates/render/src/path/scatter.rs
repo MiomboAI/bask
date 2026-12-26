@@ -200,6 +200,10 @@ impl Tracer<'_> {
             (k.beta * body).store_at(&mut p.body, &idx, k.first);
             (k.beta * gloss).store_at(&mut p.gloss, &idx, k.first);
             k.bsdf.normal().store_at(&mut p.normal, &idx, k.first);
+            k.first.each().for_each(|l| p.glance[idx[l] as usize] = p.work[idx[l] as usize]);
+            if self.errand == Errand::Glance {
+                k.active = k.active & !k.first;
+            }
         }
         self.end_in_blur(p, &mut k);
         if !k.active.any() {
@@ -264,7 +268,7 @@ impl Tracer<'_> {
                 let body = Body::new(color[l], k.m.sss_radius);
                 let (out, steps) =
                     walk(&self.r.matter.world, f.item[l], p.s[i], (pw[l], nn[l]), &body, p.beta[i] * tint[l], &mut rng);
-                p.work[i] += work::STEP * steps as f32;
+                p.work[i] += work::BELOW * steps as f32;
                 if let Some(e) = out {
                     (gain[l], exit_p[l], exit_n[l]) = (e.weight, e.p, e.n);
                     far |= (self.r.glow.is_far(f.item[l], (e.p - pw[l]).len()) as u32) << l;
@@ -327,7 +331,7 @@ impl Tracer<'_> {
     fn onward(&mut self, p: &mut Paths, k: &Packet) {
         let (du, dv, lobe) = k.q.get3(k.base + dim::LOBE);
         let mut s = k.bsdf.sample(lobe, du, dv);
-        if self.errand == Errand::Picture && k.m.drives(Slot::Clear) {
+        if matches!(self.errand, Errand::Picture | Errand::Glance) && k.m.drives(Slot::Clear) {
             self.accompany(p, k, lobe, &mut s);
         }
         self.go(p, k, &k.idx, k.active, &s);

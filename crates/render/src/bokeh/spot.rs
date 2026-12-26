@@ -10,7 +10,7 @@ use crate::prepare::Prepared;
 use em_base::hash::{self, Rng};
 use em_base::{v3, Fx8, Ix8, V3x8, Xf, LANES, V3};
 use em_field::Machine;
-use em_scene::{Camera, LightShape, Scene};
+use em_scene::{Camera, Light, LightShape, Scene};
 use std::f32::consts::PI;
 use std::ops::Range;
 
@@ -21,6 +21,8 @@ const TURNS: usize = 4;
 const POINTS: usize = 4;
 /// Radius of the disc that a pixel is as good as.
 const GRAIN: f32 = 0.6;
+/// The sun stands as good as infinitely far away, cm.
+const AWAY: f32 = 1e7;
 /// Points one after the other this far around a circle never line up.
 const GOLDEN: f32 = 2.399_963_2;
 
@@ -129,6 +131,14 @@ impl Spot {
         let ([c, u, v], area) = face(&scene.lights[lamp as usize].shape, eye)?;
         let face = [moved.point(c), moved.vector(u), moved.vector(v)];
         Some(Spot { goal: Goal::Lamp(lamp), ..Spot::new(Image::of(cam, face[0], s)?, face, area) })
+    }
+
+    /// The sun as `cam` sees it at shutter time `s`.
+    pub fn of_sun(cam: &Camera, sun: &Light, s: f32) -> Option<Spot> {
+        let LightShape::Sun { dir, angle } = sun.shape else { return None };
+        let c = cam.xf[0].lerp(&cam.xf[1], s).o + dir * AWAY;
+        let ((a, b), r) = (dir.basis(), AWAY * angle.tan());
+        Some(Spot { goal: Goal::Sun, ..Spot::new(Image::of(cam, c, s)?, [c, a * r, b * r], PI * r * r) })
     }
 
     /// Something of `area` square cm around `c`.
@@ -310,7 +320,11 @@ impl Spot {
                 sights.push((l, Sight { lens: true, ..sight }));
             }
         }
-        r.matter.dim(m, &mut sights.iter_mut().map(|s| &mut s.1).collect::<Vec<_>>());
+        let mut all: Vec<&mut Sight> = sights.iter_mut().map(|s| &mut s.1).collect();
+        r.matter.dim(m, &mut all);
+        if self.goal == Goal::Sun {
+            r.dim_sun(m, &mut all);
+        }
         let mut out = [V3::ZERO; LANES];
         for (l, mut sight) in sights {
             r.clouds.dim(&mut sight);
@@ -326,7 +340,7 @@ mod tests {
     use crate::bokeh::{instant, Bokeh, INSTANTS};
     use crate::camera;
     use em_base::sampler::Sampler8;
-    use em_scene::{Item, Light, Material};
+    use em_scene::{Item, Material};
     use std::sync::Arc;
 
     /// A camera at the origin focused at 100 cm and one lamp at `c`.
@@ -376,7 +390,7 @@ mod tests {
             (v3(-20.0, 5.0, -300.0), 2.0, 2.8),
         ] {
             let sc = scene(c, r, fstop);
-            assert!(Bokeh::new(&sc, w).draws(0), "{c:?} should be drawn");
+            assert!(Bokeh::new(&sc, None, w).draws(0), "{c:?} should be drawn");
             let spot = Spot::of_lamp(&sc, 0, 0.5).unwrap();
             let lens = Lens::new(&sc.camera);
             // From the middle of the disc to its rim.
@@ -390,6 +404,31 @@ mod tests {
         }
     }
 
+    /// Out of focus the sun is as bright as if paths had to find it, and in
+    /// focus it is left to them.
+    #[test]
+    fn drawn_suns_are_as_bright_as_found_ones() {
+        let (w, h) = (960, 540);
+        let light = Light::new(LightShape::Sun { dir: v3(0.08, 0.05, -1.0).norm(), angle: 0.004_65 }, V3::ONE);
+        let camera = |fstop: f32| Camera { xf: [Xf::ID; 2], fstop, focal: 85.0, ..Camera::default() };
+        let sc = Scene { camera: camera(2.0), ..Scene::default() };
+        assert!(Bokeh::new(&sc, Some(light.clone()), w).draws_sun());
+        assert!(!Bokeh::new(&Scene { camera: camera(22.0), ..Scene::default() }, Some(light.clone()), w).draws_sun());
+        let spot = Spot::of_sun(&sc.camera, &light, 0.5).unwrap();
+        let lens = Lens::new(&sc.camera);
+        // A ball far away that looks as large.
+        let far = 1e6;
+        let LightShape::Sun { dir, angle } = light.shape else { unreachable!() };
+        let ball = Scene { lights: vec![Light::new(LightShape::Sphere { c: dir * far, r: angle * far }, V3::ONE)], ..sc.clone() };
+        for k in [0.0, 0.6, 0.95] {
+            let (x, y) = (spot.image.x + spot.image.blur.0 * k * 0.6, spot.image.y - spot.image.blur.1 * k * 0.8);
+            let (px, py) = ((x + 1.0) * w as f32 * 0.5, h as f32 * 0.5 - y * w as f32 * 0.5);
+            let want = found(&ball, w, h, px - 0.5, py - 0.5);
+            let got = spot.shine(&lens, &sc.camera, Fx8::splat(x), Fx8::splat(y), 2.0 / w as f32).share.lane(0).y;
+            assert!((got / want - 1.0).abs() < 0.1, "at {k}: {got} for {want}");
+        }
+    }
+
     /// Neither light nor its spread is lost where the errors of the lens or
     /// the pixels are as large as the blur.
     #[test]
@@ -398,7 +437,7 @@ mod tests {
         let pixel = 2.0 / w as f32;
         for (c, r, fstop) in [(v3(12.0, 4.0, -125.0), 0.12, 2.8), (v3(-9.0, 5.0, -101.0), 0.012, 4.0), (v3(1.0, 1.0, -160.0), 0.3, 5.6)] {
             let sc = scene(c, r, fstop);
-            assert!(Bokeh::new(&sc, w).draws(0), "{c:?} should be drawn");
+            assert!(Bokeh::new(&sc, None, w).draws(0), "{c:?} should be drawn");
             let lens = Lens::new(&sc.camera);
             let spot = Spot::of_lamp(&sc, 0, 0.5).unwrap().eased(&lens, pixel);
             let plain = Camera { flaws: 0.0, ..sc.camera.clone() };
@@ -442,7 +481,7 @@ mod tests {
 
     #[test]
     fn lamps_in_focus_are_left_to_the_paths() {
-        assert!(!Bokeh::new(&scene(v3(0.0, 0.0, -103.0), 1.0, 1.8), 960).draws(0));
-        assert!(!Bokeh::new(&scene(v3(0.0, 0.0, -400.0), 2.0, 16.0), 960).draws(0));
+        assert!(!Bokeh::new(&scene(v3(0.0, 0.0, -103.0), 1.0, 1.8), None, 960).draws(0));
+        assert!(!Bokeh::new(&scene(v3(0.0, 0.0, -400.0), 2.0, 16.0), None, 960).draws(0));
     }
 }

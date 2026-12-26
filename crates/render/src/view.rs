@@ -6,8 +6,8 @@ use crate::frame::Settings;
 use crate::matter::Matter;
 use crate::media::offset;
 use em_base::hash::Rng;
-use em_base::{v3, Fx8, V3};
-use em_geo::{Hit, Ray, World};
+use em_base::{v3, Fx8, LANES, V3};
+use em_geo::{Hit, Ray, Rays, World};
 use em_scene::{Camera, Scene};
 use std::f32::consts::{PI, TAU};
 
@@ -31,6 +31,17 @@ impl View<'_> {
     /// What the camera shows along a ray.
     pub fn look(&self, world: &World, ray: Ray, s: f32) -> Hit {
         self.past(world, ray, s).1
+    }
+
+    /// The same for rays that run side by side, at their shutter times `s`.
+    pub fn look_together(&self, world: &World, rays: Rays, s: Fx8) -> [Hit; LANES] {
+        let mut hits = world.hit_together(rays, s);
+        for (l, h) in hits.iter_mut().enumerate() {
+            if h.item != Hit::NONE && self.through[h.item as usize] {
+                *h = self.look(world, rays.each()[l], s.lane(l));
+            }
+        }
+        hits
     }
 
     /// The same, and how far from the lens the last thing is that the camera

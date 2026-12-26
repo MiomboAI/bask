@@ -231,6 +231,24 @@ impl Fx8 {
     pub fn max(self, o: Self) -> Self {
         unsafe { Fx8(_mm256_max_ps(self.0, o.0)) }
     }
+    /// The least of all lanes.
+    #[inline(always)]
+    pub fn least(self) -> f32 {
+        unsafe {
+            let v = _mm_min_ps(_mm256_castps256_ps128(self.0), _mm256_extractf128_ps::<1>(self.0));
+            let v = _mm_min_ps(v, _mm_movehl_ps(v, v));
+            _mm_cvtss_f32(_mm_min_ss(v, _mm_movehdup_ps(v)))
+        }
+    }
+    /// The greatest of all lanes.
+    #[inline(always)]
+    pub fn most(self) -> f32 {
+        unsafe {
+            let v = _mm_max_ps(_mm256_castps256_ps128(self.0), _mm256_extractf128_ps::<1>(self.0));
+            let v = _mm_max_ps(v, _mm_movehl_ps(v, v));
+            _mm_cvtss_f32(_mm_max_ss(v, _mm_movehdup_ps(v)))
+        }
+    }
     #[inline(always)]
     pub fn sqrt(self) -> Self {
         unsafe { Fx8(_mm256_sqrt_ps(self.0)) }

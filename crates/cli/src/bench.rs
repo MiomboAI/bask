@@ -104,7 +104,9 @@ pub fn bench(args: &Args) -> Result<(), String> {
         }
         let [a, b] = &judged[..] else { unreachable!() };
         if let Some(dir) = args.get("o") {
-            keep(a, &Path::new(dir).join(format!("{name}.png"))).map_err(|e| format!("{dir}: {e}"))?;
+            for (j, k) in [(a, ""), (b, "-next")] {
+                keep(j, &Path::new(dir).join(format!("{name}{k}.png"))).map_err(|e| format!("{dir}: {e}"))?;
+            }
         }
         let eye = |p: &[u8]| metric::by_eye(p, W);
         let row = [

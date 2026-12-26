@@ -8,10 +8,12 @@
 //! against the outline of the pupil and tested for things in the way (`spot`).
 //! Lamps are as bright as they say; what other things send to the lens is
 //! found by a few paths aimed at each of them (`speck`). Paths of the picture
-//! ignore all these, so nothing is counted twice.
+//! ignore all these, so nothing is counted twice. The sun is such a lamp too;
+//! where it is almost in focus it gets more samples instead (`sun`).
 
 mod speck;
 mod spot;
+mod sun;
 
 use crate::frame::{Frame, Settings};
 use crate::lens::Lens;
@@ -19,8 +21,9 @@ use crate::media;
 use crate::prepare::Prepared;
 use em_base::{par, V3};
 use em_field::Machine;
-use em_scene::{Camera, Scene};
+use em_scene::{Camera, Light, Scene};
 use spot::Spot;
+pub use sun::SunSeen;
 
 /// Largest image of a thing, relative to its blur disc, that is drawn here;
 /// anything larger is found by paths often enough.
@@ -34,6 +37,7 @@ const BAND: usize = 8;
 /// The things of a scene that are drawn instead of found.
 #[derive(Default)]
 pub struct Bokeh {
+    sun: Option<Light>,
     lamps: Vec<usize>,
     specks: Vec<usize>,
     /// By item.
@@ -47,13 +51,14 @@ enum Drawn {
 }
 
 impl Bokeh {
-    /// For pictures `w` pixels wide.
-    pub fn new(scene: &Scene, w: usize) -> Bokeh {
+    /// For pictures `w` pixels wide, with the `sun` in the sky.
+    pub fn new(scene: &Scene, sun: Option<Light>, w: usize) -> Bokeh {
         if scene.camera.panorama {
             return Bokeh { drawn: vec![None; scene.items.len()], ..Bokeh::default() };
         }
         let lens = Lens::new(&scene.camera);
-        let is_lamp = |i: usize| Spot::of_lamp(scene, i, 0.5).is_some_and(|s| s.is_lost(&lens, 2.0 / w as f32));
+        let is_lost = |s: Spot| s.is_lost(&lens, 2.0 / w as f32);
+        let is_lamp = |i: usize| Spot::of_lamp(scene, i, 0.5).is_some_and(is_lost);
         let kind = |i: usize| match &scene.items[i] {
             item if item.off_camera => None,
             item if item.light.is_some() => is_lamp(i).then_some(Drawn::Lamp),
@@ -62,13 +67,20 @@ impl Bokeh {
         };
         let drawn: Vec<_> = (0..scene.items.len()).map(kind).collect();
         let all = |k: Drawn| (0..drawn.len()).filter(|&i| drawn[i] == Some(k)).collect();
-        Bokeh { lamps: all(Drawn::Lamp), specks: all(Drawn::Speck), drawn }
+        let sun = sun.filter(|sun| Spot::of_sun(&scene.camera, sun, 0.5).is_some_and(is_lost));
+        Bokeh { sun, lamps: all(Drawn::Lamp), specks: all(Drawn::Speck), drawn }
     }
 
     /// Is this item a lamp whose direct image is drawn here?
     #[inline(always)]
     pub fn draws(&self, item: u32) -> bool {
         self.drawn[item as usize] == Some(Drawn::Lamp)
+    }
+
+    /// Is the direct image of the sun drawn here?
+    #[inline(always)]
+    pub fn draws_sun(&self) -> bool {
+        self.sun.is_some()
     }
 
     /// Is this item something small that nothing else needs to know of?
@@ -99,9 +111,17 @@ impl Bokeh {
         });
     }
 
-    /// The lamps, some times each.
+    /// The lamps and the sun, some times each.
     fn shining(&self, r: &Prepared) -> Vec<Spot> {
         let mut spots = vec![];
+        for (k, sun) in (0..INSTANTS).flat_map(|k| self.sun.iter().map(move |s| (k, s))) {
+            let Some(mut spot) = Spot::of_sun(&r.scene.camera, sun, instant(k).0) else { continue };
+            let (eye, d, _) = spot.sight();
+            let haze = r.scene.haze.map_or(V3::ONE, |h| media::through_haze(&h, eye, d, r.haze_ahead(&h, eye, d)));
+            spot.light = sun.emit * haze / INSTANTS as f32;
+            (spot.instant, spot.at) = (k as u32, instant(k).1);
+            spots.push(spot);
+        }
         for &i in &self.lamps {
             for k in 0..INSTANTS {
                 let Some(mut spot) = Spot::of_lamp(r.scene, i, instant(k).0) else { continue };

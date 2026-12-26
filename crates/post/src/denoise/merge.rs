@@ -206,6 +206,7 @@ mod tests {
             f.item[i] = 0;
             f.pos[i] = v3((x - shift) * px, -y * px, -100.0);
             f.guides.body[i] = V3::ONE;
+            f.guides.met[0][i] = V3::ONE;
             f.guides.normal[i] = V3::Z;
             f.guides.depth[i] = 6.6;
             let l = &mut f.light[Part::Body as usize];

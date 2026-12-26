@@ -25,7 +25,8 @@ const FEWER: f32 = 2.0;
 /// Share of the light that haze takes on the way when that many are worth
 /// their while.
 const DENSE: f32 = 0.1;
-/// After so many waves only one point in some is lit, for all of them.
+/// After so many waves only one point in some is lit, for all of them, and so
+/// it is for glances.
 const EARLY: u32 = 3;
 const RARE: f32 = 0.25;
 
@@ -139,7 +140,8 @@ impl Tracer<'_> {
             asks = Asks::Lamps;
         }
         let most = if asks != Asks::All { FEWER } else if seen { POINTS } else { 1.0 };
-        let points = ((1.0 - way.passes().luma()) / DENSE).min(1.0) * most * if wave < EARLY { 1.0 } else { RARE };
+        let often = if wave < EARLY { self.often() } else { RARE };
+        let points = ((1.0 - way.passes().luma()) / DENSE).min(1.0) * most * often;
         let (n, share) = (points.ceil(), points.min(1.0));
         if rng.f() >= share {
             return;
@@ -154,6 +156,11 @@ impl Tracer<'_> {
             let look = look.map(|u: f32| (u + k as f32 * 0.755).fract());
             self.finds.motes.push(Mote { ahead: (1.0 / n, k == ahead), asks, ..p.mote(id, at, look) });
         }
+    }
+
+    /// How often light in the haze is asked for.
+    fn often(&self) -> f32 {
+        if self.errand == Errand::Glance { RARE } else { 1.0 }
     }
 
     /// Read how much light from outside the haze gets on the way from the lens,
@@ -171,8 +178,9 @@ impl Tracer<'_> {
             }
         }
         p.add(i, p.beta[i] * light);
-        if let Some((l, share)) = one_of(&unknown, rng.f()) {
-            let at = Scatter { p: at.lane(l), weight: weight.lane(l) / (LANES as f32 * share), g: way.g, within: None };
+        let often = self.often();
+        if let Some((l, share)) = one_of(&unknown, rng.f() / often) {
+            let at = Scatter { p: at.lane(l), weight: weight.lane(l) / (LANES as f32 * share * often), g: way.g, within: None };
             let look = from_fn(|_| rng.f());
             self.finds.motes.push(Mote { ahead: (1.0, true), asks: Asks::Outside, ..p.mote(id, at, look) });
         }
@@ -257,8 +265,12 @@ impl Paths {
     }
 }
 
-/// One of eight things, chosen by their weights, and its share of them.
+/// One of eight things, chosen by their weights, and its share of them. None
+/// if `chance` is above one.
 fn one_of(weights: &[f32; LANES], chance: f32) -> Option<(usize, f32)> {
+    if chance >= 1.0 {
+        return None;
+    }
     let all: f32 = weights.iter().sum();
     let mut left = chance * all;
     let k = (0..LANES).filter(|&k| weights[k] > 0.0).find(|&k| { left -= weights[k]; left <= 0.0 })?;

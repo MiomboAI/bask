@@ -30,7 +30,7 @@ use em_base::hash::combine;
 use em_base::sampler::Sampler8;
 use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
 use em_field::{Machine, CHUNK};
-use em_geo::{Hit, Ray};
+use em_geo::{Hit, Ray, Rays};
 pub(crate) use aim::{sent, Aim};
 pub(crate) use air::{air_ahead, lit_air, Aired};
 use cone::{Beside, SURE};
@@ -72,9 +72,13 @@ struct Paths {
     seed: Vec<u32>,
     /// The path for which this one collects, itself unless it is a companion.
     of: Vec<u32>,
-    /// What the path counts for in its pixel, and the work it has made so far.
+    /// What the path counts for in its pixel, the work it has made so far, and
+    /// how much that was when it had found out what there is to see.
     weight: Vec<f32>,
     work: Vec<f32>,
+    glance: Vec<f32>,
+    /// How many steps the last ray took.
+    steps: Vec<f32>,
     o: Vec<V3>,
     d: Vec<V3>,
     /// Where the straight stretch began that the path is on; `o` moves along
@@ -140,6 +144,8 @@ impl Paths {
             of: (0..n as u32).collect(),
             weight: f(),
             work: vec![work::PATH; n],
+            glance: vec![f32::INFINITY; n],
+            steps: f(),
             o: v(),
             d: v(),
             from: v(),
@@ -183,7 +189,7 @@ impl Paths {
         [&mut self.o, &mut self.d, &mut self.from, &mut self.beta, &mut self.side, &mut self.mirrors, &mut self.sends]
             .into_iter()
             .for_each(|v| twice(v, i));
-        [&mut self.s, &mut self.pdf, &mut self.found, &mut self.foot, &mut self.spread, &mut self.fan, &mut self.blur]
+        [&mut self.steps, &mut self.s, &mut self.pdf, &mut self.found, &mut self.foot, &mut self.spread, &mut self.fan, &mut self.blur]
             .into_iter()
             .for_each(|v| twice(v, i));
         twice(&mut self.inside, i);
@@ -196,6 +202,7 @@ impl Paths {
         let nothing = [&mut self.body, &mut self.gloss, &mut self.normal, &mut self.pos];
         self.light.iter_mut().chain(nothing).for_each(|v| v.push(V3::ZERO));
         [&mut self.weight, &mut self.work, &mut self.depth].into_iter().for_each(|v| v.push(0.0));
+        self.glance.push(f32::INFINITY);
         self.item.push(self.item[i]);
         k
     }
@@ -210,8 +217,14 @@ impl Paths {
                 let more = v[k];
                 v[i] += more;
             }
+            self.glance[i] = self.glance_work(i) + self.glance_work(k);
             self.work[i] += self.work[k];
         }
+    }
+
+    /// What it would have cost to find out only what there is to see.
+    fn glance_work(&self, i: usize) -> f32 {
+        self.glance[i].min(self.work[i])
     }
 
     /// Set out from `o` in a new direction.
@@ -279,20 +292,28 @@ mod dim {
     pub const SPOT: u32 = 8;
 }
 
-/// What the stages of a path cost, in closest-hit rays.
+/// What the stages of a path cost, nanoseconds. Fitted to the times of paths
+/// and glances in 19 scenes, which it tells to within a fifth or so; only the
+/// proportions matter.
 mod work {
-    pub const PATH: f32 = 1.0;
-    pub const RAY: f32 = 1.0;
-    pub const SHADE: f32 = 3.0;
-    /// One step of a walk below a surface.
-    pub const STEP: f32 = 0.5;
+    pub const PATH: f32 = 220.0;
+    /// A step of a ray through the trees.
+    pub const STEP: f32 = 46.0;
+    /// To look a surface up, times what its material costs by itself.
+    pub const LOOK: f32 = 0.6;
+    /// A shadow ray, and what it costs more for every step that the ray before
+    /// it took: both are in the same thicket.
+    pub const SHADOW: f32 = 456.0;
+    pub const SHADOW_STEP: f32 = 28.0;
+    /// A step of a walk below a surface.
+    pub const BELOW: f32 = 392.0;
 }
 
-/// Render the rectangle `[x, y, w, h]`. `range` tells how many samples a
-/// pixel already has and how many it shall have.
-pub fn render_tile(r: &Prepared, set: &Settings, [x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32)) -> Record {
-    let mut tracer = Tracer::new(r, set, Errand::Picture);
-    let mut out = Record::new(w, h);
+/// Send paths into the rectangle `[x, y, w, h]`. `range` tells how many
+/// samples a pixel already has and how many it shall have.
+pub fn render_tile(r: &Prepared, set: &Settings, errand: Errand, [x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32)) -> Record {
+    let mut tracer = Tracer::new(r, set, errand);
+    let mut out = Record::new(w, h, errand == Errand::Picture);
     let mut spans = vec![];
     let mut room = BATCH as u32;
     for pixel in 0..(w * h) as u32 {
@@ -343,6 +364,11 @@ pub(crate) fn soften(set: &Settings) -> f32 {
 pub enum Errand {
     /// A picture.
     Picture,
+    /// Only what is to be seen in it, not the light that falls there: they end
+    /// at the first rough surface. Where leaves are finer than a pixel, or
+    /// things out of focus, this is most of what paths disagree about, and it
+    /// is found out for a fraction of the work.
+    Glance,
     /// To see for which places those of the picture will ask.
     Scout(Store),
     /// The light at such a place.
@@ -397,12 +423,28 @@ impl<'a> Tracer<'a> {
         blur + blur.inv() * width * self.soften
     }
 
-    /// Trace the samples in `spans` to completion.
+    /// Trace the samples in `spans`, one pixel after its neighbour, to
+    /// completion.
     fn batch(&mut self, spans: &[Span]) -> Paths {
         let mut p = Paths::new(spans.iter().map(|s| s.count as usize).sum());
         self.start(&mut p, spans);
-        self.trace(&mut p);
+        let first = self.look(&p);
+        self.follow(&mut p, first);
         p
+    }
+
+    /// What paths meet that set out from the lens. Those next to each other
+    /// belong to one pixel or to neighbours, and go together.
+    fn look(&self, p: &Paths) -> Vec<Hit> {
+        let n = p.o.len();
+        let eight = |k: usize| {
+            let idx: [u32; LANES] = from_fn(|l| (k + l).min(n - 1) as u32);
+            let rays = Rays { o: V3x8::load_at(&p.o, &idx), d: V3x8::load_at(&p.d, &idx), tmin: Fx8::zero(), tmax: Fx8::splat(f32::INFINITY) };
+            self.r.view.look_together(&self.r.matter.world, rays.only(Mx8::first(n - k)), Fx8::load_at(&p.s, &idx))
+        };
+        let mut hits: Vec<Hit> = (0..n).step_by(LANES).flat_map(eight).collect();
+        hits.truncate(n);
+        hits
     }
 
     /// Follow paths that have set out to their ends.
@@ -445,8 +487,7 @@ impl<'a> Tracer<'a> {
     }
 
     /// The next thing on the way of a path.
-    fn meet(&self, p: &mut Paths, i: usize) -> Hit {
-        p.work[i] += work::RAY;
+    fn meet(&self, p: &Paths, i: usize) -> Hit {
         let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
         if p.beside[i] == Beside::Lens {
             self.r.view.look(&self.r.matter.world, ray, p.s[i])

@@ -156,7 +156,18 @@ Half of the samples go evenly to all pixels; `plan` spreads the rest by how
 much the first ones disagreed and how much work they were, so `Settings::spp`
 is an average. The neighbours of a pixel decide about it, not what it has found
 itself: otherwise a rare glint would be watered down where it was met and given
-up where it was missed. How many a shot gets is found by trial (`effort` in
+up where it was missed. There are two kinds of samples: paths, which bring
+light, and glances (`Errand::Glance`), which end at the first rough surface and
+tell what is there. Where leaves are finer than a pixel or things out of focus,
+this is most of what paths disagree about, and a glance settles it for a tenth
+to a half of the work: light goes along with the reflectance that the few paths
+have met (`Guides::met`), and is moved to the one that all samples have seen
+(`denoise/chance`). Work is counted in nanoseconds, but from what a path did
+(`path::work`, fitted to 19 scenes), never by a clock: the same film has to be
+the same picture. Pixels that may show the sun get enough samples for some
+dozens to meet it (`bokeh/sun`), because how much of it leaves let through
+decides about the glare over half of the picture; far out of focus it is drawn
+like any lamp. How many a shot gets is found by trial (`effort` in
 `em-cli`): two of its frames are taken twice at four paths per pixel, and what
 is not the same in both after the filter would crawl from frame to frame.
 Narrow lobes that a path meets after a wide one are blurred a little, less the
@@ -176,6 +187,13 @@ Under trees and in meadows most of the time goes into waiting for memory. So
 whatever a ray puts aside for later is asked for at once (`simd::fetch`). Leaves
 in the wind move, but hardly turn while the shutter is open: for them the way
 back from the world is blended instead of inverted for every ray (`Placed`).
+Rays from the lens go through the trees in eights and look at every box once
+(`bvh/bundle`). They are held by the ranges of their starts and directions,
+counted from where they come closest to each other, which is where the lens is
+focused; rays that do not belong together must go singly. What leaves its place
+while the shutter is open is in a tree of its own, whose boxes go along with it
+(`bvh/moving`): boxes around all of the way of the 170 seeds of a falling
+strawberry lie on top of each other, and a ray would have to look into them all.
 
 Light through glass and liquid and off mirrors is followed from the lamps
 (`caustics`), because paths from the camera find it only by accident. A regular

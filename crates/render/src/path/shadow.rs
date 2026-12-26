@@ -1,6 +1,6 @@
 //! Shadow rays: requested while shading, traced together afterwards.
 
-use super::{Paths, Tracer};
+use super::{work, Paths, Tracer};
 use crate::frame::PARTS;
 use crate::matter::Sight;
 use em_base::V3;
@@ -16,6 +16,10 @@ pub(super) struct ShadowRay {
 impl Tracer<'_> {
     pub(super) fn resolve_shadows(&mut self, p: &mut Paths) {
         let mut jobs = std::mem::take(&mut self.shadows);
+        for j in jobs.iter().filter(|j| !j.sight.open) {
+            let i = j.path as usize;
+            p.work[i] += work::SHADOW + work::SHADOW_STEP * p.steps[i];
+        }
         self.r.dim(&mut self.machine, &mut jobs.iter_mut().map(|j| &mut j.sight).collect::<Vec<_>>());
         for j in jobs.iter().filter(|j| !j.sight.is_dark()) {
             for (sum, light) in p.light.iter_mut().zip(j.light) {

@@ -4,7 +4,7 @@
 
 use super::air::Mote;
 use super::cone::{Beside, SURE};
-use super::{work, Chain, Paths, Tracer, LANES, NOWHERE, WORTH};
+use super::{work, Chain, Errand, Paths, Tracer, LANES, NOWHERE, WORTH};
 use crate::frame::Part;
 use crate::matter::Sight;
 use crate::media::{self, Way};
@@ -44,6 +44,8 @@ impl Tracer<'_> {
     pub(super) fn segment(&mut self, p: &mut Paths, id: u32, hit: &Hit, wave: u32) {
         let i = id as usize;
         let (o, d) = (p.o[i], p.d[i]);
+        p.steps[i] = hit.steps;
+        p.work[i] += work::STEP * hit.steps;
         let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x9e37), 77 + wave));
 
         if let Some(m) = p.inside[i].owner(&self.r.matter).and_then(|m| m.interior) {
@@ -65,6 +67,10 @@ impl Tracer<'_> {
                         p.part[i] = Part::Body;
                         p.body[i] = p.beta[i];
                         p.depth[i] += t;
+                        p.glance[i] = p.work[i];
+                        if self.errand == Errand::Glance {
+                            return;
+                        }
                     }
                     p.turn(i, o + d * t, media::hg_sample(m.g, d, rng.f(), rng.f()));
                     (p.pdf[i], p.chain[i], p.beside[i]) = (-SURE, Chain::Seen, Beside::Unknown);
@@ -127,8 +133,9 @@ impl Tracer<'_> {
             }
             return;
         }
-        p.work[i] += work::SHADE;
-        self.arrived[self.r.matter.material_at(hit) as usize].push(id);
+        let material = self.r.matter.material_at(hit) as usize;
+        p.work[i] += work::LOOK * self.r.matter.looks[material];
+        self.arrived[material].push(id);
     }
 
     /// Has the light of a lamp that ends a path been counted beforehand?
@@ -173,7 +180,8 @@ impl Tracer<'_> {
             return;
         }
         let left = self.r.spots.left(Ix8::splat(lamp as i32), from, d, matte, Fx8::load_at(&p.found, &idx));
-        let aside = |i: usize| self.set.sun_aside && p.beside[i] == Beside::Lens;
+        let drawn = self.set.sun_aside || self.r.bokeh.draws_sun();
+        let aside = |i: usize| drawn && p.beside[i] == Beside::Lens;
         let mut shining = vec![];
         for (&i, light) in gone.iter().zip(counts((light * left, pdf))) {
             let i = i as usize;

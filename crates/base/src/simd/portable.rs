@@ -144,6 +144,16 @@ impl Fx8 {
     pub fn max(self, o: Self) -> Self {
         Fx8(from_fn(|i| if self.0[i] > o.0[i] { self.0[i] } else { o.0[i] }))
     }
+    /// The least of all lanes.
+    #[inline(always)]
+    pub fn least(self) -> f32 {
+        self.0.into_iter().fold(f32::INFINITY, f32::min)
+    }
+    /// The greatest of all lanes.
+    #[inline(always)]
+    pub fn most(self) -> f32 {
+        self.0.into_iter().fold(f32::NEG_INFINITY, f32::max)
+    }
     #[inline(always)]
     pub fn sqrt(self) -> Self {
         Fx8(self.0.map(f32::sqrt))

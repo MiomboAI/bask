@@ -167,7 +167,7 @@ impl<'a> Source<'a> {
         let u = (i as f64 * 0.618_033_988_749_895).fract() as f32;
         let tri = (self.table.sample(u, 0.5).0 * mesh.tri.len() as f32) as usize;
         let (a, b) = (unit(combine(key, 1)).sqrt(), unit(combine(key, 2)));
-        let hit = Hit { t: 0.0, u: 1.0 - a, v: a * b, tri: tri.min(mesh.tri.len() - 1) as u32, item: self.item };
+        let hit = Hit { t: 0.0, u: 1.0 - a, v: a * b, tri: tri.min(mesh.tri.len() - 1) as u32, item: self.item, ..Hit::MISS };
         Spot { hit, key, light: V3::ZERO }
     }
 

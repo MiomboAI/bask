@@ -86,13 +86,16 @@ pub struct Guides {
     pub depth: Vec<f32>,
     /// Variance of the four means above, summed over channels.
     pub var: [Vec<f32>; 4],
+    /// `body` and `gloss` as only those samples have met them that brought
+    /// light from there. The others merely had a look.
+    pub met: [Vec<V3>; 2],
 }
 
 impl Guides {
     fn new(n: usize) -> Guides {
         let v = || vec![V3::ZERO; n];
         let f = || vec![0.0; n];
-        Guides { body: v(), gloss: v(), normal: v(), depth: f(), var: [f(), f(), f(), f()] }
+        Guides { body: v(), gloss: v(), normal: v(), depth: f(), var: [f(), f(), f(), f()], met: [v(), v()] }
     }
 }
 
@@ -185,12 +188,13 @@ impl Frame {
             Light { count, mean, peak: [a, b], var }
         });
         let [body, gloss, normal, pos] = joined([w, h], rects, tiles, |t| [&t.guides.body, &t.guides.gloss, &t.guides.normal, &t.pos]);
+        let met = joined([w, h], rects, tiles, |t| [&t.guides.met[0], &t.guides.met[1]]);
         let [depth, a, b, c, d] = joined([w, h], rects, tiles, |t| {
             let g = &t.guides;
             [&g.depth, &g.var[0], &g.var[1], &g.var[2], &g.var[3]]
         });
         let [item] = joined([w, h], rects, tiles, |t| [&t.item]);
-        let guides = Guides { body, gloss, normal, depth, var: [a, b, c, d] };
+        let guides = Guides { body, gloss, normal, depth, var: [a, b, c, d], met };
         let overlay = vec![Overlay::NOTHING; w * h];
         Frame { w, h, light, guides, item, pos, overlay, ..Frame::default() }
     }

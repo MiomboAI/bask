@@ -23,7 +23,8 @@ fn picture(mesh: Mesh, close: Xf) -> Vec<V3> {
         camera: Camera { xf: [Xf::look_at(eye, V3::ZERO, V3::Y); 2], focus: [20.0; 2], ..Camera::default() },
         ..Scene::default()
     };
-    let set = Settings { w: 48, h: 32, spp: 16, ..Settings::default() };
+    // As many paths everywhere: what is more work gets fewer, and other noise.
+    let set = Settings { w: 48, h: 32, spp: 16, exact: true, ..Settings::default() };
     render(&scene, &mut ShotCache::default(), &set).beauty()
 }
 

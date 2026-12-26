@@ -19,6 +19,28 @@ pub(crate) enum Op {
     Tex(Tex, u8),
 }
 
+impl Op {
+    /// About how long it takes for a group of eight points, nanoseconds.
+    fn cost(self) -> f32 {
+        match self {
+            Op::Un(Un::Exp | Un::Ln | Un::Sin | Un::Cos | Un::Asin | Un::Acos) | Op::Bin(Bin::Pow | Bin::Atan2) => 8.0,
+            Op::Un(_) | Op::Bin(_) | Op::Mad | Op::Sel => 1.5,
+            Op::Tex(Tex::Layers { pattern, octaves, .. }, outs) => {
+                let (least, each, slopes) = match pattern {
+                    Pattern::Fbm => (90.0, 65.0, 1.2),
+                    Pattern::Spots => (90.0, 20.0, 1.1),
+                    Pattern::Scratch => (80.0, 32.0, 1.1),
+                    Pattern::Eroded => (220.0, 180.0, 4.6),
+                    Pattern::Waves => (65.0, 75.0, 1.2),
+                };
+                (least + each * octaves as f32) * if outs > 3 { slopes } else { 1.0 }
+            }
+            Op::Tex(Tex::Cells, _) => 400.0,
+            Op::Tex(Tex::PerCell | Tex::Saw, _) => 40.0,
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) struct Inst {
     pub op: Op,
@@ -50,6 +72,10 @@ impl Program {
     }
     pub fn is_empty(&self) -> bool {
         self.code.is_empty()
+    }
+    /// About how long it takes to run for one point, nanoseconds.
+    pub fn cost(&self) -> f32 {
+        self.code.iter().map(|i| i.op.cost()).sum::<f32>() / 8.0
     }
     /// Content hash: equal programs compute equal fields.
     pub fn key(&self) -> u64 {

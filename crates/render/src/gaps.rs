@@ -408,7 +408,7 @@ mod tests {
         let camera = Camera { xf: [Xf::look_at(eye, at, V3::Y); 2], ..Camera::default() };
         let (scene, set) = (Scene { items: walls.to_vec(), camera, ..Scene::default() }, Settings::default());
         let matter = Matter::new(scene.items.iter(), 0.0, |_| false);
-        let found = gaps(&matter, &View::new(&scene, &Bokeh::new(&scene, set.w), &set));
+        let found = gaps(&matter, &View::new(&scene, &Bokeh::new(&scene, None, set.w), &set));
         let ends = |p: &Pane| {
             let r = p.u.map(f32::abs) + p.v.map(f32::abs);
             (p.c - r, p.c + r)

@@ -219,7 +219,7 @@ fn divide(matter: &Matter, item: u32, most: usize, lot: u32) -> (Vec<Patch>, Vec
             let u = (i as f32 + unit(combine(key, 0))) / (POINTS * TRIES) as f32;
             let at = (table.sample(u, 0.5).0 * g.pieces.len() as f32) as usize;
             let (a, b) = (unit(combine(key, 1)).sqrt(), unit(combine(key, 2)));
-            Hit { t: 0.0, u: 1.0 - a, v: a * b, tri: g.pieces[at.min(g.pieces.len() - 1)].tri as u32, item }
+            Hit { t: 0.0, u: 1.0 - a, v: a * b, tri: g.pieces[at.min(g.pieces.len() - 1)].tri as u32, item, ..Hit::MISS }
         }));
     }
     let mut points = lit(matter, &hits);

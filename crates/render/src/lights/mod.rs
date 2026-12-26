@@ -4,14 +4,14 @@ mod lamp;
 mod luminous;
 mod tree;
 
-use crate::env::{EnvMap, SUN_ANGLE};
+use crate::env::EnvMap;
 use crate::matter::Goal;
 use crate::openings::{Glimpse, Opening, Openings, Pane};
 use crate::prepare::Outside;
 use crate::sky::Dome;
 use crate::sunshine::Sunshine;
 use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
-use em_scene::{Light, LightShape};
+use em_scene::Light;
 use lamp::Target;
 use std::array::from_fn;
 use std::f32::consts::PI;
@@ -99,9 +99,8 @@ impl Lights {
         let wide = mean.luma() * PI * sees;
         // Index positions of scene lights must stay put; extras go last.
         let mut list = lights.to_vec();
-        let sun = outside.sun.map(|(dir, lux)| {
-            let emit = lux / (PI * SUN_ANGLE.sin().powi(2));
-            list.push(Light::new(LightShape::Sun { dir, angle: SUN_ANGLE }, emit));
+        let sun = outside.sunlight().map(|light| {
+            list.push(light);
             (list.len() as u32 - 1, sunshine)
         });
         let tint = if mean.luma() > 0.0 { mean / mean.luma() } else { V3::ONE };
@@ -424,6 +423,7 @@ impl Lit<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_scene::LightShape;
     use em_base::{hash::Rng, v3};
 
     /// `hit` and `escape` report the density with which `sample` has chosen.

@@ -156,7 +156,7 @@ fn struck(parts: &[Part], body: &Xf, p: V3, n: V3) -> Option<usize> {
         }
         let inv = xf.inverse();
         let mut ray = Ray { o: inv.point(from), d: inv.vector(n), tmin: 0.0, tmax: 2.0 * REACH };
-        part.shape.hit(&mut ray, 0.0).map(|_| (ray.tmax - REACH).abs())
+        part.shape.hit(&mut ray, 0.0).0.map(|_| (ray.tmax - REACH).abs())
     };
     let near = parts.iter().enumerate().filter_map(|(i, part)| Some((i, away(part)?)));
     near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)

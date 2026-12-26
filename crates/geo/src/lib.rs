@@ -20,7 +20,7 @@ pub mod tree;
 pub mod waves;
 pub mod world;
 
-pub use bvh::{Bvh8, Ray};
+pub use bvh::{Bvh8, Ray, Rays};
 pub use contact::Contact;
 pub use mesh::Mesh;
 pub use relief::Sites;

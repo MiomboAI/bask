@@ -148,7 +148,7 @@ fn bends_light(r: &Prepared, item: u32) -> bool {
         !m.thin && (m.drives(Slot::Clear) || m.drives(Slot::Metal))
     };
     let mut hits: Vec<(u32, Hit)> = (0..TRIES.min(n))
-        .map(|k| Hit { t: 0.0, u: 0.3, v: 0.3, tri: (k * n / TRIES.min(n)) as u32, item })
+        .map(|k| Hit { t: 0.0, u: 0.3, v: 0.3, tri: (k * n / TRIES.min(n)) as u32, item, ..Hit::MISS })
         .map(|h| (r.matter.material_at(&h), h))
         .filter(|(m, _)| may(*m))
         .collect();

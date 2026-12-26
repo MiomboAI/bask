@@ -4,14 +4,23 @@ use super::Paths;
 use crate::frame::{Frame, Part, PARTS};
 use em_base::V3;
 
+/// The parts of a picture that come from a rough surface: they are as patterned
+/// as its body and its gloss are.
+const LIT: [Part; 2] = [Part::Body, Part::Gloss];
+
 /// Running sums over the samples of a tile.
 pub struct Record {
     /// Sums where the finished frame holds means, second moments where it
     /// holds variances.
     sum: Frame,
+    /// Do paths bring light from the surfaces, or do they only look at them?
+    lit: bool,
     /// What the samples of a pixel count for together, by `Part`.
     weight: [Vec<f32>; PARTS],
+    /// Light of the `LIT` parts times what it met there, summed over channels.
+    both: [Vec<f32>; LIT.len()],
     work: Vec<f32>,
+    glance: Vec<f32>,
 }
 
 /// What the samples of a pixel say about it so far.
@@ -19,16 +28,24 @@ pub struct Record {
 pub struct Probe {
     /// Mean luminance.
     pub light: f32,
-    /// Variance of one sample, summed over channels.
-    pub var: f32,
-    /// Mean work of a sample.
+    /// Variance of one sample, summed over channels: of what is seen directly,
+    /// and of light from surfaces.
+    pub seen: f32,
+    pub lit: f32,
+    /// Variance of the reflectance that samples met, and how it goes along with
+    /// their light, by kind.
+    pub met: [f32; LIT.len()],
+    pub both: [f32; LIT.len()],
+    /// Mean work of a sample, and of one that only has a look.
     pub work: f32,
+    pub glance: f32,
 }
 
 impl Record {
-    pub fn new(w: usize, h: usize) -> Record {
-        let n = w * h;
-        Record { sum: Frame::new(w, h), weight: [vec![0.0; n], vec![0.0; n], vec![0.0; n]], work: vec![0.0; n] }
+    /// For paths that bring light from the surfaces if `lit`.
+    pub fn new(w: usize, h: usize, lit: bool) -> Record {
+        let f = || vec![0.0; w * h];
+        Record { sum: Frame::new(w, h), lit, weight: [f(), f(), f()], both: [f(), f()], work: f(), glance: f() }
     }
 
     /// Add a batch of finished paths.
@@ -37,7 +54,8 @@ impl Record {
         for i in 0..p.own {
             let px = p.pixel[i] as usize;
             self.work[px] += p.work[i];
-            for part in Part::ALL {
+            self.glance[px] += p.glance_work(i);
+            for part in Part::ALL.into_iter().filter(|part| self.lit || *part == Part::Air) {
                 let k = part as usize;
                 let (l, c) = (&mut f.light[k], p.light[k][i]);
                 l.count[px] += 1;
@@ -49,6 +67,15 @@ impl Record {
                 }
             }
             let g = &mut f.guides;
+            if self.lit {
+                for (k, met) in [p.body[i], p.gloss[i]].into_iter().enumerate() {
+                    g.met[k][px] += met;
+                    let light = p.light[LIT[k] as usize][i];
+                    if light.is_finite() {
+                        self.both[k][px] += light.dot(met);
+                    }
+                }
+            }
             let depth = p.depth[i].max(1e-3).log2();
             g.body[px] += p.body[i];
             g.gloss[px] += p.gloss[i];
@@ -85,24 +112,39 @@ impl Record {
             for (v, m) in g.var.iter_mut().zip(&m.var) {
                 v[px] += m[px];
             }
+            for (v, m) in g.met.iter_mut().zip(&m.met) {
+                v[px] += m[px];
+            }
         }
     }
 
+    /// Of paths that all bring light.
     pub fn probes(&self) -> Vec<Probe> {
         (0..self.work.len()).map(|px| self.probe(px)).collect()
     }
 
     fn probe(&self, px: usize) -> Probe {
-        let (mut mean, mut var) = (V3::ZERO, V3::ZERO);
-        for (l, weight) in self.sum.light.iter().zip(&self.weight) {
-            let n = l.count[px] as f32;
-            let k = n / weight[px];
-            let m = l.mean[px] * (k / n);
-            mean += m;
-            var += (l.var[px] * (k * k / n) - m * m).max(V3::ZERO) * (n / (n - 1.0).max(1.0));
+        let (f, all) = (&self.sum, Part::Air as usize);
+        let n = f.light[all].count[px] as f32;
+        let (per, square) = (1.0 / self.weight[all][px], n / self.weight[all][px].powi(2));
+        let often = n / (n - 1.0).max(1.0);
+        // How two things go along, from the sum of their products and their sums.
+        let along = |ab: f32, a: V3, b: V3| (ab * square - a.dot(b) * per * per) * often;
+        let var = |k: usize| {
+            let l = &f.light[k];
+            along(l.var[px].x + l.var[px].y + l.var[px].z, l.mean[px], l.mean[px]).max(0.0)
+        };
+        let g = &f.guides;
+        let light = f.light.iter().fold(V3::ZERO, |s, l| s + l.mean[px]) * per;
+        Probe {
+            light: light.luma(),
+            seen: var(all),
+            lit: LIT.iter().map(|k| var(*k as usize)).sum(),
+            met: [0, 1].map(|k| along(g.var[k][px], g.met[k][px], g.met[k][px]).max(0.0)),
+            both: [0, 1].map(|k| along(self.both[k][px], f.light[LIT[k] as usize].mean[px], g.met[k][px])),
+            work: self.work[px] / n,
+            glance: self.glance[px] / n,
         }
-        let paths = self.sum.light[Part::Body as usize].count[px] as f32;
-        Probe { light: mean.luma(), var: var.x + var.y + var.z, work: self.work[px] / paths }
     }
 
     pub fn finish(mut self) -> Frame {
@@ -124,6 +166,9 @@ impl Record {
             }
         }
         let (g, all) = (&mut f.guides, Part::Air as usize);
+        for (met, part) in g.met.iter_mut().zip(LIT) {
+            met.iter_mut().zip(&self.weight[part as usize]).for_each(|(m, w)| *m *= 1.0 / w);
+        }
         for (px, weight) in self.weight[all].iter().enumerate() {
             let n = f.light[all].count[px] as f32;
             let (share, k2) = (1.0 / weight, (n / weight).powi(2));

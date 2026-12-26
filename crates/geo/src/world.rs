@@ -1,10 +1,10 @@
 //! Shapes, their placement, and scene-level ray queries.
 
-use crate::bvh::{Bvh8, Ray};
+use crate::bvh::{Bvh8, Moving, Ray, Rays};
 use crate::contact::{vertices, Vertex};
 use crate::mesh::Mesh;
 use em_base::simd::fetch;
-use em_base::{par, Aabb, Fx8, Mx8, Xf, LANES, V3, V3x8};
+use em_base::{par, Aabb, Fx8, Mx8, Xf, Xf8, LANES, V3, V3x8};
 use std::sync::Arc;
 
 /// Eight triangles tested together. Unused lanes are degenerate and belong to
@@ -179,11 +179,11 @@ impl Shape {
     }
 
     /// Closest hit in object space at shutter time `s`: `(u, v, triangle)`,
-    /// with the distance left in `ray.tmax`.
+    /// with the distance left in `ray.tmax`; and how many steps it took.
     #[inline]
-    pub fn hit(&self, ray: &mut Ray, s: f32) -> Option<(f32, f32, u32)> {
+    pub fn hit(&self, ray: &mut Ray, s: f32) -> (Option<(f32, f32, u32)>, u32) {
         let mut best = None;
-        self.bvh.walk(ray, |k| fetch(&self.tris[k as usize]), |k, r| {
+        let steps = self.bvh.walk(ray, |k| fetch(&self.tris[k as usize]), |k, r| {
             let (m, t, u, v) = self.test(k, r, s);
             let mut bits = m.bits();
             if bits != 0 {
@@ -198,7 +198,33 @@ impl Shape {
                 }
             }
         });
-        best
+        (best, steps)
+    }
+
+    /// The same for a bundle: `found(lane, u, v, triangle)` for every hit that
+    /// is nearer than all before it. Tells how many steps it took.
+    #[inline]
+    fn hit_together(&self, rays: &mut Rays, waist: f32, s: &[f32; LANES], mut found: impl FnMut(usize, f32, f32, u32)) -> u32 {
+        let mut each = rays.each();
+        let mut one = |l: usize, k: u32, r: &mut Ray| {
+            let (m, t, u, v) = self.test(k, r, s[l]);
+            for i in m.each() {
+                let at = t.lane(i);
+                if at < r.tmax {
+                    r.tmax = at;
+                    found(l, u.lane(i), v.lane(i), self.tris[k as usize].id[i]);
+                }
+            }
+        };
+        let together = self.bvh.walk_together(rays, waist, |k| fetch(&self.tris[k as usize]), |k, lanes, rays| {
+            lanes.each().for_each(|l| one(l, k, &mut each[l]));
+            rays.tmax = Fx8::from_array(each.map(|r| r.tmax));
+        });
+        together.unwrap_or_else(|| {
+            let steps = rays.lanes().each().map(|l| self.bvh.walk(&mut each[l], |k| fetch(&self.tris[k as usize]), |k, r| one(l, k, r))).sum();
+            rays.tmax = Fx8::from_array(each.map(|r| r.tmax));
+            steps
+        })
     }
 
     #[inline]
@@ -276,16 +302,37 @@ impl Placed {
             Motion::Turns => self.at(s).inverse(),
         }
     }
-    pub fn bounds(&self) -> Aabb {
-        let ends = self.xf.map(|x| self.shape.parts.around(&x));
-        let mut b = ends[0].union(&ends[1]);
-        if self.motion == Motion::Sways {
-            // On the way it strays from the straight line by the square of its
-            // turn at most.
-            let stray = turn(&self.inv[0], &self.xf[1]).powi(2) * b.size().len();
-            b = Aabb::new(b.lo - V3::splat(stray), b.hi + V3::splat(stray));
+    /// World-to-object at eight shutter times.
+    #[inline(always)]
+    fn inv_together(&self, s: Fx8, times: &[f32; LANES]) -> Xf8 {
+        match self.motion {
+            Motion::Still => Xf8::load([&self.inv[0]; LANES]),
+            Motion::Sways => Xf8::mix(&Xf8::load([&self.inv[0]; LANES]), &Xf8::load([&self.inv[1]; LANES]), s),
+            Motion::Turns => {
+                let at = times.map(|s| self.inv_at(s));
+                Xf8::load(std::array::from_fn(|l| &at[l]))
+            }
         }
-        b
+    }
+    pub fn bounds(&self) -> Aabb {
+        let [open, close] = self.way();
+        open.union(&close)
+    }
+    /// The boxes around it when the shutter opens and when it closes. In
+    /// between it is in the box between them.
+    fn way(&self) -> [Aabb; 2] {
+        let open = self.shape.parts.around(&self.xf[0]);
+        if self.motion == Motion::Still {
+            return [open; 2];
+        }
+        let ends = [open, self.shape.parts.around(&self.xf[1])];
+        if self.motion == Motion::Turns {
+            return ends;
+        }
+        // Blended back, it strays from the straight line by the square of its
+        // turn at most.
+        let stray = turn(&self.inv[0], &self.xf[1]).powi(2) * ends[0].union(&ends[1]).size().len();
+        ends.map(|b| Aabb::new(b.lo - V3::splat(stray), b.hi + V3::splat(stray)))
     }
 }
 
@@ -304,18 +351,33 @@ pub struct Hit {
     pub tri: u32,
     /// Index into `World::items`, or `Hit::NONE`.
     pub item: u32,
+    /// How many nodes and leaves of trees the ray came by: how much work it
+    /// was.
+    pub steps: f32,
 }
 
 impl Hit {
     pub const NONE: u32 = u32::MAX;
-    pub const MISS: Hit = Hit { t: f32::INFINITY, u: 0.0, v: 0.0, tri: 0, item: Hit::NONE };
+    pub const MISS: Hit = Hit { t: f32::INFINITY, u: 0.0, v: 0.0, tri: 0, item: Hit::NONE, steps: 0.0 };
 }
 
-/// All placed shapes of one frame plus the top-level tree.
+/// All placed shapes of one frame plus the trees over them.
 #[derive(Clone, Default)]
 pub struct World {
     pub items: Vec<Placed>,
-    top: Bvh8,
+    /// Over what stays about where it is while the shutter is open,
+    still: Bvh8,
+    /// and over what goes away.
+    moving: Moving,
+}
+
+/// Times its own size that the box around all of the way of a thing may have
+/// if that counts as staying.
+const STAYS: f32 = 1.5;
+
+/// Does what goes between these boxes leave its place?
+fn leaves([open, close]: &[Aabb; 2]) -> bool {
+    open.union(close).half_area() > STAYS * open.half_area().max(close.half_area())
 }
 
 #[inline(always)]
@@ -329,13 +391,19 @@ impl World {
         // What has no surface is nowhere, and has no bounds to sort it by.
         let there = |i: &Placed| !i.apart && !i.shape.mesh.tri.is_empty();
         let there: Vec<u32> = (0..items.len() as u32).filter(|&i| there(&items[i as usize])).collect();
-        let boxes = batched(there.len(), |k| items[there[k] as usize].bounds());
-        let top = Bvh8::build(&boxes, 1, |ids| there[ids[0] as usize]);
-        World { items, top }
+        let ways = batched(there.len(), |k| (there[k], items[there[k] as usize].way()));
+        let (moving, still): (Vec<_>, Vec<_>) = ways.into_iter().partition(|(_, way)| leaves(way));
+        let boxes: Vec<Aabb> = still.iter().map(|(_, [open, close])| open.union(close)).collect();
+        World { still: Bvh8::build(&boxes, 1, |k| still[k[0] as usize].0), moving: Moving::new(&moving), items }
     }
 
     pub fn bounds(&self) -> Aabb {
-        self.top.bounds
+        self.still.bounds.union(&self.moving.bounds)
+    }
+
+    #[inline(always)]
+    fn soon(&self) -> impl Fn(u32) + '_ {
+        |i| fetch(&self.items[i as usize])
     }
 
     /// Closest hit at shutter time `s`.
@@ -343,14 +411,51 @@ impl World {
     pub fn hit(&self, ray: Ray, s: f32) -> Hit {
         let mut best = Hit::MISS;
         let mut ray = ray;
-        self.top.walk(&mut ray, |i| fetch(&self.items[i as usize]), |i, r| {
+        let mut test = |i: u32, r: &mut Ray| self.test(i, r, s, &mut best);
+        let steps = self.still.walk(&mut ray, self.soon(), &mut test) + self.moving.walk(&mut ray, s, self.soon(), &mut test);
+        Hit { steps: best.steps + steps as f32, ..best }
+    }
+
+    /// Item `i` against a ray: what is nearer than `best` takes its place.
+    #[inline(always)]
+    fn test(&self, i: u32, r: &mut Ray, s: f32, best: &mut Hit) {
+        let it = &self.items[i as usize];
+        let mut local = to_local(r, &it.inv_at(s));
+        let (hit, steps) = it.shape.hit(&mut local, s);
+        best.steps += steps as f32;
+        if let Some((u, v, tri)) = hit {
+            r.tmax = local.tmax;
+            *best = Hit { t: local.tmax, u, v, tri, item: i, ..*best };
+        }
+    }
+
+    /// Closest hits of rays that run side by side, at their shutter times `s`.
+    pub fn hit_together(&self, mut rays: Rays, s: Fx8) -> [Hit; LANES] {
+        let mut best = [Hit::MISS; LANES];
+        let (all, times) = (rays.each(), s.to_array());
+        let lanes = rays.lanes();
+        let mut inner = 0;
+        // Distances are the same in the space of a shape.
+        let waist = rays.waist();
+        let together = self.still.walk_together(&mut rays, waist, self.soon(), |i, lanes, rays| {
             let it = &self.items[i as usize];
-            let mut local = to_local(r, &it.inv_at(s));
-            if let Some((u, v, tri)) = it.shape.hit(&mut local, s) {
-                r.tmax = local.tmax;
-                best = Hit { t: local.tmax, u, v, tri, item: i };
-            }
+            let inv = it.inv_together(s, &times);
+            let mut local = Rays { o: inv.point(rays.o), d: inv.vector(rays.d), ..rays.only(lanes) };
+            inner += it.shape.hit_together(&mut local, waist, &times, |l, u, v, tri| best[l] = Hit { u, v, tri, item: i, ..best[l] });
+            rays.tmax = lanes.select(local.tmax, rays.tmax);
         });
+        let Some(steps) = together else {
+            return std::array::from_fn(|l| if lanes.has(l) { self.hit(all[l], times[l]) } else { Hit::MISS });
+        };
+        let steps = (steps + inner) as f32 / lanes.each().count().max(1) as f32;
+        for (h, t) in best.iter_mut().zip(rays.tmax.to_array()) {
+            *h = Hit { t: if h.item == Hit::NONE { h.t } else { t }, steps, ..*h };
+        }
+        // Each ray has its own time, and at that things are elsewhere.
+        for l in rays.meet(&self.moving.bounds).each() {
+            let (mut ray, h) = (Ray { tmax: rays.tmax.lane(l), ..all[l] }, &mut best[l]);
+            h.steps += self.moving.walk(&mut ray, times[l], self.soon(), |i, r| self.test(i, r, times[l], h)) as f32;
+        }
         best
     }
 
@@ -360,10 +465,9 @@ impl World {
     pub fn hit_item(&self, ray: Ray, s: f32, item: u32) -> Hit {
         let it = &self.items[item as usize];
         let mut local = to_local(&ray, &it.inv_at(s));
-        match it.shape.hit(&mut local, s) {
-            Some((u, v, tri)) => Hit { t: local.tmax, u, v, tri, item },
-            None => Hit::MISS,
-        }
+        let (hit, steps) = it.shape.hit(&mut local, s);
+        let hit = hit.map_or(Hit::MISS, |(u, v, tri)| Hit { t: local.tmax, u, v, tri, item, ..Hit::MISS });
+        Hit { steps: steps as f32, ..hit }
     }
 
     /// Is anything that casts shadows between `tmin` and `tmax`?
@@ -375,10 +479,11 @@ impl World {
     /// Is any of the items that count there?
     #[inline]
     pub fn meets(&self, ray: Ray, s: f32, counts: impl Fn(u32) -> bool) -> bool {
-        self.top.any(&ray, |i| fetch(&self.items[i as usize]), |i| {
+        let test = |i: u32| {
             let it = &self.items[i as usize];
             counts(i) && it.shape.blocked(&to_local(&ray, &it.inv_at(s)), s)
-        })
+        };
+        self.still.any(&ray, self.soon(), test) || self.moving.any(&ray, s, self.soon(), test)
     }
 }
 
@@ -405,6 +510,64 @@ mod tests {
             }
         }
         best
+    }
+
+    /// Rays that go together find what each would by itself, be they close
+    /// together or not, and some lanes empty.
+    #[test]
+    fn bundles_find_what_single_rays_do() {
+        let ball = Arc::new(Shape::new(shapes::sphere(10.0, 24)));
+        let mut rng = Rng::new(11);
+        let place = |rng: &mut Rng, (turn, fall): (f32, f32)| {
+            let axis = v3(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).norm();
+            let (to, a) = (v3(rng.range(-90.0, 90.0), rng.range(-90.0, 90.0), rng.range(-90.0, 90.0)), rng.range(0.0, 6.0));
+            let at = |a: f32, fall: f32| Xf::translate(to - V3::Y * fall) * Xf::rotate(axis, a) * Xf::scale(v3(1.0, 0.4, 0.7));
+            Placed::new(ball.clone(), at(a, 0.0), at(a + turn, fall))
+        };
+        let world = World::new((0..90).map(|k| place(&mut rng, [(0.0, 0.0), (0.02, 0.1), (0.4, 0.0), (0.3, 60.0)][k % 4])).collect());
+        let mut met = 0;
+        for k in 0..3000 {
+            // From rays of one pixel to such as have nothing in common.
+            let wide = [1e-3, 0.05, 2.0][k % 3];
+            let (o, d) = (v3(rng.range(-150.0, 150.0), rng.range(-150.0, 150.0), 200.0), v3(rng.range(-0.5, 0.5), rng.range(-0.5, 0.5), -1.0));
+            let mut near = |v: V3, by: f32| {
+                let all: [V3; LANES] = std::array::from_fn(|_| v + v3(rng.range(-by, by), rng.range(-by, by), rng.range(-by, by)));
+                V3x8::from_lanes(|l| all[l])
+            };
+            let rays = Rays { o: near(o, wide), d: near(d, wide), tmin: Fx8::zero(), tmax: Fx8::splat(f32::INFINITY) };
+            let (lanes, s) = (Mx8::from_bits(k as u32 % 251 + 3), Fx8::from_array(std::array::from_fn(|l| l as f32 / 7.0)));
+            let hits = world.hit_together(rays.only(lanes), s);
+            for (l, (r, h)) in rays.each().into_iter().zip(hits).enumerate() {
+                let one = if lanes.has(l) { world.hit(r, s.lane(l)) } else { Hit::MISS };
+                assert_eq!((h.item, h.tri), (one.item, one.tri), "bundle {k}, lane {l}");
+                assert!(h.t == one.t || (h.t - one.t).abs() < 1e-3, "{} and {}", h.t, one.t);
+                met += (h.item != Hit::NONE) as u32;
+            }
+        }
+        assert!(met > 1000, "{met} hits");
+    }
+
+    /// A heap that falls by many times the size of what it is made of is no
+    /// more work than one that lies.
+    #[test]
+    fn what_falls_is_as_little_work_as_what_lies() {
+        let ball = Arc::new(Shape::new(shapes::sphere(0.3, 12)));
+        let steps = |fall: f32| {
+            let mut rng = Rng::new(3);
+            let mut drop = || {
+                let at = Xf::translate(v3(rng.range(-5.0, 5.0), rng.range(-5.0, 5.0), rng.range(-5.0, 5.0)));
+                Placed::new(ball.clone(), at, Xf::translate(V3::Y * -fall) * at)
+            };
+            let world = World::new((0..400).map(|_| drop()).collect());
+            let through = |k: usize| {
+                let s = (k % 10) as f32 / 9.0;
+                let ray = Ray { o: v3((k % 37) as f32 * 0.25 - 4.5, (k % 41) as f32 * 0.22 - 4.5 - fall * s, 50.0), d: -V3::Z, tmin: 0.0, tmax: f32::INFINITY };
+                world.hit(ray, s).steps
+            };
+            (0..1500).map(through).sum::<f32>()
+        };
+        let (falls, lies) = (steps(40.0), steps(0.0));
+        assert!(falls < 1.3 * lies, "{falls} steps against {lies}");
     }
 
     /// One thing without a surface does not make all others vanish.
@@ -461,7 +624,7 @@ mod tests {
             let s = (i % 5) as f32 * 0.25;
             let far = |shape: &Shape| {
                 let mut r = ray;
-                shape.hit(&mut r, s).map(|_| r.tmax)
+                shape.hit(&mut r, s).0.map(|_| r.tmax)
             };
             let (a, b) = (far(&moved), far(&new));
             assert_eq!(a, b, "{ray:?}");
@@ -517,7 +680,7 @@ mod tests {
                 let (a, b) = (at(), at());
                 let r = Xf::rotate(v3(0.3, 0.9, 0.2).norm(), i as f32);
                 let open = Xf::translate(a) * r;
-                let close = if i % 3 == 0 { Xf::translate(a + b * 0.05) * r } else { open };
+                let close = [Xf::translate(a + b * 0.05) * r, open, Xf::translate(b) * r * r][i % 3];
                 Placed::new([&ball, &cube, &drop][i / 2 % 3].clone(), open, close)
             })
             .collect();
