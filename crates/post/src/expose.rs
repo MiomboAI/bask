@@ -45,10 +45,22 @@ const PUSH: f32 = 0.35;
 /// per halving of the light.
 const BRIGHT: f32 = 1000.0;
 const DIMMING: f32 = 0.16;
+/// Illuminance below which it is night, lux: the stops that pictures are
+/// darker by for every further halving, and the halvings after which it looks
+/// as blue as nights do to us, `BLUE` mired away from what the light is.
+const NIGHT: f32 = 1.0;
+const DARKENING: f32 = 0.35;
+const FALLEN: f32 = 2.0;
+const BLUE: f32 = 100.0;
 /// Scene-linear value that the brightest few per cent of the picture should
 /// stay under, and the stops that may be given up for it.
 const CEILING: f32 = 3.0;
 const YIELD: f32 = 1.2;
+/// Who takes a picture of the sky exposes for it: the scene-linear value that
+/// its brightest tenth stays under, and the shares of the picture from which
+/// on it has a say and all of the say.
+const HEAVEN: f32 = 1.0;
+const SKYLINE: [f32; 2] = [0.05, 0.35];
 /// Albedo from which the light on a surface can be read off it.
 const BLACK: f32 = 0.004;
 /// Daylight in mired, the unit in which steps of colour temperature look
@@ -76,6 +88,8 @@ struct Patch {
     trust: f32,
     /// How much of the subject this is: in focus and near the middle.
     subject: f32,
+    /// Nothing but open sky.
+    sky: bool,
 }
 
 /// Meter the frames of a shot (any size, noise tolerated) and apply the
@@ -132,13 +146,14 @@ fn patches(f: &Frame) -> Vec<Patch> {
     let mut out = Vec::with_capacity(nx * ny);
     for i in 0..nx * ny {
         let (bx, by) = (i % nx, i / nx);
-        let (mut body, mut gloss, mut light, mut albedo, mut sharp) = (V3::ZERO, V3::ZERO, V3::ZERO, V3::ZERO, 0.0);
+        let (mut body, mut gloss, mut light, mut albedo, mut sharp, mut sky) = (V3::ZERO, V3::ZERO, V3::ZERO, V3::ZERO, 0.0, true);
         for j in 0..PATCH * PATCH {
             let p = (by * PATCH + j / PATCH) * f.w + bx * PATCH + j % PATCH;
             body += f.light[Part::Body as usize].mean[p];
             gloss += f.light[Part::Gloss as usize].mean[p];
             light += f.radiance(p);
             albedo += f.guides.body[p];
+            sky &= f.item[p] == u32::MAX;
             let depth = (f.place(p) - eye).dot(fwd).max(1e-3);
             sharp += 1.0 / (1.0 + ((1.0 - focus / depth) * blur / 0.02).powi(2));
         }
@@ -159,6 +174,7 @@ fn patches(f: &Frame) -> Vec<Patch> {
             card,
             trust: if light.luma() > 0.0 { solid * sent } else { 0.0 },
             subject: (-(x * x + y * y) * 5.0).exp() * (0.05 + sharp / n),
+            sky,
         });
     }
     out
@@ -184,13 +200,26 @@ fn automatic(patches: &[Patch]) -> f32 {
     // Without anything to hold a card to, assume things of middling grey.
     let card = if trust > 0.0 { lit / trust } else { seen / 0.25 };
     let say = INCIDENT * trust / all;
+    let lux = card * std::f32::consts::PI;
     let mut ev = -say * card.log2() - (1.0 - say) * (seen / 0.18).log2() + PUSH;
-    ev -= DIMMING * (BRIGHT / (card * std::f32::consts::PI)).log2().clamp(0.0, 12.0);
+    ev -= DIMMING * (BRIGHT / lux).log2().clamp(0.0, 12.0) + DARKENING * (NIGHT / lux).log2().clamp(0.0, 6.0);
     let over = (at(0.96) / CEILING).log2() + ev;
     if over > 0.0 {
         ev -= YIELD * (1.0 - (-over / YIELD).exp());
     }
+    let (say, sky) = heaven(patches);
+    ev -= say * ((sky / HEAVEN).log2() + ev).max(0.0);
     ev.exp2()
+}
+
+/// How much say the open sky has, and the light of its brightest tenth.
+fn heaven(patches: &[Patch]) -> (f32, f32) {
+    let mut sky: Vec<f32> = patches.iter().filter(|p| p.sky).map(|p| p.light.luma()).collect();
+    sky.sort_by(f32::total_cmp);
+    let share = sky.len() as f32 / patches.len() as f32;
+    let k = ((share - SKYLINE[0]) / (SKYLINE[1] - SKYLINE[0])).clamp(0.0, 1.0);
+    let light = sky.get(sky.len() * 9 / 10).copied().unwrap_or(0.0);
+    (k * k * (3.0 - 2.0 * k), light.max(1e-9))
 }
 
 /// Gains that make part of the light's colour neutral.
@@ -198,15 +227,19 @@ fn balance(patches: &[Vec<Patch>], look: &Look) -> V3 {
     let neutral = if look.white > 0.0 {
         1e6 / look.white
     } else {
-        let mut sum = V3::ZERO;
+        let (mut sum, mut count) = (V3::ZERO, 0.0);
         for p in patches.iter().flatten() {
             // The light on the subject, or what shines back where no card
             // could tell.
             let (c, k) = if p.trust > 0.0 { (p.card, p.trust) } else { (p.light, 0.05) };
             sum += c * (p.subject * k);
+            count += p.subject * k;
         }
         let seen = if sum.luma() > 0.0 { mired(sum) } else { DAY };
-        (DAY + ADAPTED * (seen - DAY)).min(TUNGSTEN)
+        let lux = sum.luma() / count * std::f32::consts::PI;
+        let night = ((NIGHT / lux).log2() / FALLEN).clamp(0.0, 1.0);
+        let adapted = if seen < DAY { ADAPTED * (1.0 - night) } else { ADAPTED };
+        (DAY + adapted * (seen - DAY)).min(TUNGSTEN) + BLUE * night
     } - 45.0 * look.warmth;
     let g = V3::ONE / (color::blackbody(1e6 / neutral.max(40.0)) / color::blackbody(1e6 / DAY)).max(V3::splat(0.02));
     g / g.luma()
@@ -232,6 +265,7 @@ fn mired(c: V3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_base::v3;
 
     /// A wall of one albedo under one light, all of it in focus.
     fn wall(albedo: f32, white: V3) -> Frame {
@@ -239,6 +273,7 @@ mod tests {
         let eye = f.camera.xf[0].o;
         let p = eye - f.camera.xf[0].z * f.camera.focus[0];
         f.pos.fill(p);
+        f.item.fill(0);
         for i in 0..f.pos.len() {
             show(&mut f, i, albedo, white * albedo, V3::ZERO);
         }
@@ -309,6 +344,39 @@ mod tests {
             let after = grey(&f);
             assert!((after / before).log2().abs() < 0.1, "{before} -> {after}");
         }
+    }
+
+    #[test]
+    fn a_sunset_is_exposed_for_its_sky() {
+        // A dark sea below a bright sky.
+        let mut f = wall(0.02, V3::splat(1000.0));
+        for i in 0..64 * 20 {
+            f.item[i] = u32::MAX;
+            show(&mut f, i, 0.0, V3::ZERO, V3::splat(16_000.0));
+        }
+        let sky = grey(&f);
+        assert!(sky > 0.7 && sky < 1.05, "{sky}");
+        // What is seen through a small window does not matter.
+        let mut g = wall(0.2, V3::splat(1000.0));
+        let room = grey(&g);
+        for i in 0..64 * 2 {
+            g.item[i] = u32::MAX;
+        }
+        let after = meter(std::slice::from_ref(&g), &Look::default()).scale * g.radiance(64 * 20).luma();
+        assert!((after / room).log2().abs() < 0.1, "{room} -> {after}");
+    }
+
+    #[test]
+    fn moonlight_stays_dark_and_blue() {
+        let blue = v3(0.7, 0.95, 1.3);
+        let print = |lux: f32| {
+            let f = wall(0.2, blue * (lux / std::f32::consts::PI));
+            let e = meter(std::slice::from_ref(&f), &Look::default());
+            f.radiance(0) * e.balance * e.scale
+        };
+        let (day, night) = (print(20_000.0), print(0.1));
+        assert!((night.luma() / day.luma()).log2() < -3.0, "{day:?} {night:?}");
+        assert!(day.z / day.x < 1.35 && night.z / night.x > 1.7, "{day:?} {night:?}");
     }
 
     #[test]

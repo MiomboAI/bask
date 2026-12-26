@@ -28,6 +28,7 @@ const LAYERED: &[(&str, Pattern, f32, f32)] = &[
     ("spots", Pattern::Spots, 3.0, 1.0),
     ("scratch", Pattern::Scratch, 2.0, 1.0),
     ("eroded", Pattern::Eroded, 7.0, 0.5),
+    ("waves", Pattern::Waves, 3.0, 0.5),
 ];
 
 impl Env {

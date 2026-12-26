@@ -211,7 +211,7 @@ film clear through sss opacity glow bump displace ior thin tint depth radius
 rank` (`haze`: share of a wide skirt around the highlight; `film`: nm;
 `displace`, from `p`, `uv` and `n` only, is real geometry).
 **Functions** `noise fbm ridge` (p, octaves, gain; 0 to 1, `snoise sfbm` sway
-about 0), `spots scratch cells crack cellid hash smooth step mix clamp min max
+about 0), `waves` (water that runs along x, y is its clock), `spots scratch cells crack cellid hash smooth step mix clamp min max
 smin abs sin cos len dot norm angle fract floor pow if`, operators `+ - * / % ^ <
 >= == & |`. Patterns too fine for a pixel turn into their mean and into
 roughness.

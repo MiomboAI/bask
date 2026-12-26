@@ -33,6 +33,8 @@ pub(crate) struct Faces {
     pub foot_o: Fx8,
     id: Fx8,
     facing: Fx8,
+    /// The way the rays came.
+    d: V3x8,
 }
 
 impl Faces {
@@ -52,14 +54,18 @@ impl Faces {
             foot_o: foot / at.scale,
             id: Fx8::from_array(item.map(|i| matter.ids[i as usize])),
             facing: at.n.dot(d).abs(),
+            d,
             at,
         }
     }
 
-    /// Turn the shading normals towards `no`, given in object space.
+    /// Turn the shading normals towards `no`, given in object space. A side
+    /// of the relief that looks away from the viewer is hidden behind another
+    /// that leans as far his way, so that one is what he sees.
     fn bend(&mut self, no: V3x8) {
         let n = self.at.normal(no);
-        self.n = V3x8::select(self.outside, n, -n);
+        let n = V3x8::select(self.outside, n, -n);
+        self.n = n - self.d * (n.dot(self.d).max(Fx8::zero()) * 2.0);
     }
 }
 

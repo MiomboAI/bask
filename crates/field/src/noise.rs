@@ -32,6 +32,7 @@ struct Spread {
 const GRADIENT: Spread = Spread { value: 0.0570, slope: 0.388 };
 const SPOTS: Spread = Spread { value: 0.00660, slope: 0.234 };
 const SCRATCH: Spread = Spread { value: 0.00389, slope: 11.7 };
+const WAVES: Spread = Spread { value: 0.0465, slope: 0.823 };
 const SPOTS_MEAN: f32 = 0.0140;
 const SCRATCH_MEAN: f32 = 0.0090;
 
@@ -217,6 +218,51 @@ pub fn scratch<const G: bool>(p: V3x8, width: Fx8, octaves: u32, gain: f32) -> N
     sum
 }
 
+/// The waves of one octave, all equally steep but for those that run across the
+/// wind: how fast their phase grows along the wind and across it, the root of
+/// both together, height and phase.
+const RIPPLES: [[f32; 5]; 8] = [
+    [5.9976, -0.4808, 2.4529, 0.1249, 0.0000],
+    [7.3298, 2.6756, 2.7934, 0.0908, 3.1000],
+    [4.3907, -2.5140, 2.2493, 0.1293, 1.3167],
+    [4.9759, 4.2769, 2.5615, 0.0871, 0.9335],
+    [4.6062, 0.5554, 2.1540, 0.1613, 1.9503],
+    [6.8766, -1.9774, 2.6749, 0.1013, 4.3671],
+    [2.9811, 4.6428, 2.3489, 0.0738, 1.9006],
+    [5.2893, -6.6654, 2.9170, 0.0551, 0.8342],
+];
+
+/// Waves of water about 0, a unit long and running along x, with crests across
+/// it; `p.y` is their clock. Longer ones are faster: a unit of time takes a
+/// wave of length l on by its root over 2.5.
+pub fn waves<const G: bool>(p: V3x8, width: Fx8, octaves: u32, gain: f32) -> Noise {
+    let mut sum = Noise::zero();
+    let (mut amp, mut freq) = (1.0f32, 1.0f32);
+    for k in 0..octaves {
+        let shown = keep(width, freq);
+        let gone = (shown * shown).inv();
+        sum.lost += gone * (WAVES.value * amp * amp);
+        sum.lost_slope += gone * (WAVES.slope * (amp * freq).powi(2));
+        if shown.gt(Fx8::zero()).any() {
+            // Every octave runs a little differently.
+            let (side, rate) = (if k % 2 == 0 { freq } else { -freq }, freq.sqrt());
+            for [along, across, root, high, phase] in RIPPLES {
+                let (kx, kz, w) = (along * freq, across * side, root * rate);
+                let (s, c) = (p.x * kx + p.z * kz - p.y * w + (phase + k as f32 * 2.4)).sin_cos();
+                let high = shown * (high * amp);
+                sum.v += c * high;
+                if G {
+                    let s = s * high;
+                    sum.g += V3x8::new(s * -kx, s * w, s * -kz);
+                }
+            }
+        }
+        amp *= gain;
+        freq *= 2.0;
+    }
+    sum
+}
+
 /// Mean of a layered pattern whose single layer has mean `one`.
 fn mean_of(one: f32, octaves: u32, gain: f32) -> f32 {
     (0..octaves).map(|k| one * gain.powi(k as i32)).sum()
@@ -320,10 +366,12 @@ mod tests {
     use super::*;
 
     type Pattern = fn(V3x8, Fx8) -> Noise;
-    const PATTERNS: [(&str, Pattern); 3] = [
-        ("fbm", |p, w| fbm::<true>(p, w, 3, 0.5)),
-        ("spots", |p, w| spots::<true>(p, w, 3, 0.7)),
-        ("scratch", |p, w| scratch::<true>(p, w, 2, 0.7)),
+    /// Every pattern, and the axes along which it lies in space.
+    const PATTERNS: [(&str, [usize; 2], Pattern); 4] = [
+        ("fbm", [0, 1], |p, w| fbm::<true>(p, w, 3, 0.5)),
+        ("waves", [0, 2], |p, w| waves::<true>(p, w, 3, 0.5)),
+        ("spots", [0, 1], |p, w| spots::<true>(p, w, 3, 0.7)),
+        ("scratch", [0, 1], |p, w| scratch::<true>(p, w, 2, 0.7)),
     ];
 
     /// Points spread evenly over many cells.
@@ -334,14 +382,15 @@ mod tests {
         V3x8::new(f(0.754_877_666_246_69), f(0.569_840_290_998_05), f(0.362_156_878_126_3))
     }
 
-    /// Mean, variance, and mean square slope along one axis.
-    fn moments(n: i32, f: impl Fn(V3x8) -> (Fx8, V3x8)) -> (f32, f32, f32) {
+    /// Mean, variance, and mean square slope along one of `axes`.
+    fn moments(n: i32, axes: [usize; 2], f: impl Fn(V3x8) -> (Fx8, V3x8)) -> (f32, f32, f32) {
         let (mut a, mut b, mut s) = (0.0f64, 0.0f64, 0.0f64);
         for k in 0..n {
             let (v, g) = f(at(k));
             a += v.sum() as f64;
             b += (v * v).sum() as f64;
-            s += g.len2().sum() as f64 / 3.0;
+            let g = [g.x, g.y, g.z];
+            s += axes.map(|i| (g[i] * g[i]).sum() as f64).iter().sum::<f64>() / 2.0;
         }
         let n = n as f64 * 8.0;
         ((a / n) as f32, (b / n - (a / n).powi(2)) as f32, (s / n) as f32)
@@ -355,7 +404,7 @@ mod tests {
     fn gradients_match_differences() {
         let e = 1e-3;
         let axes = [(e, 0.0, 0.0), (0.0, e, 0.0), (0.0, 0.0, e)].map(|(x, y, z)| V3x8::new(Fx8::splat(x), Fx8::splat(y), Fx8::splat(z)));
-        for (name, f) in PATTERNS {
+        for (name, _, f) in PATTERNS {
             for width in [0.0, 0.15] {
                 let w = Fx8::splat(width);
                 let mut bad = 0;
@@ -376,14 +425,14 @@ mod tests {
     #[test]
     fn filters_report_the_variance_they_remove() {
         const N: i32 = 60_000;
-        for (name, f) in PATTERNS {
-            let full = moments(N, |p| {
+        for (name, axes, f) in PATTERNS {
+            let full = moments(N, axes, |p| {
                 let n = f(p, Fx8::zero());
                 (n.v, n.g)
             });
             for width in [0.1, 0.2, 0.4, 2.0] {
                 let w = Fx8::splat(width);
-                let part = moments(N, |p| {
+                let part = moments(N, axes, |p| {
                     let n = f(p, w);
                     (n.v, n.g)
                 });
@@ -398,7 +447,7 @@ mod tests {
 
     #[test]
     fn cells_keep_their_means() {
-        let of = |w: f32, pick: fn(Cells) -> (Fx8, V3x8)| moments(20_000, |p| pick(cells::<true>(p, Fx8::splat(w))));
+        let of = |w: f32, pick: fn(Cells) -> (Fx8, V3x8)| moments(20_000, [0, 1], |p| pick(cells::<true>(p, Fx8::splat(w))));
         let picks: [fn(Cells) -> (Fx8, V3x8); 3] = [|c| (c.near, c.g_near), |c| (c.gap, c.g_gap), |c| (c.id, V3x8::zero())];
         for (i, pick) in picks.into_iter().enumerate() {
             let (full, half, gone) = (of(0.0, pick), of(0.5, pick), of(2.0, pick));

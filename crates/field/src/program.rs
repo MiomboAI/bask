@@ -233,6 +233,8 @@ fn tex(t: Tex, outs: usize, i: &Inst, r: &[Reg], n: usize) {
                     (Pattern::Scratch, true) => noise::scratch::<true>(p, w, o, k),
                     (Pattern::Eroded, false) => erosion::eroded::<false>(p, w, o, k),
                     (Pattern::Eroded, true) => erosion::eroded::<true>(p, w, o, k),
+                    (Pattern::Waves, false) => noise::waves::<false>(p, w, o, k),
+                    (Pattern::Waves, true) => noise::waves::<true>(p, w, o, k),
                 };
                 put(0, v.v);
                 put(1, v.lost);

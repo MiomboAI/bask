@@ -102,6 +102,7 @@ pub enum Pattern {
     Spots,
     Scratch,
     Eroded,
+    Waves,
 }
 
 /// Noise functions; each yields several outputs read through `Graph::out`.

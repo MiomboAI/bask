@@ -255,7 +255,9 @@ impl Clouds {
         let n = (patch * 1.2 + threads * 0.6 + (self.ice * 1.2 - 0.45)).saturate();
         let tau = n * n * self.ice * 0.9 / d.y.max(splat(0.12)).sqrt();
         let c = d.dot(V3x8::splat(self.sun));
-        let f = phase(0.72, c) * 0.55 + phase(0.0, c) * 0.9;
+        // The bulk of what crystals bend, what their edges throw close around
+        // the sun, and what goes everywhere.
+        let f = phase(0.66, c) * 0.4 + phase(0.96, c) * 0.15 + phase(0.0, c) * 0.9;
         let light = V3x8::splat(self.air.beam(ICE)) * f + V3x8::splat(self.air.dome * (0.35 / PI));
         (light, (tau * -1.0).exp(), t)
     }

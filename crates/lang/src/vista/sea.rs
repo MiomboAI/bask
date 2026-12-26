@@ -5,7 +5,7 @@
 //! go. Waves too short for the net are left to the material. Where the land
 //! comes up, waves break and leave a belt of foam.
 
-use super::{Conditions, Soil, Vista, REACH};
+use super::{Conditions, Soil, Viewpoint, Vista, REACH};
 use crate::args::Want;
 use crate::ast::{Arg, Span};
 use crate::build::{Builder, Names};
@@ -26,9 +26,11 @@ use std::sync::Arc;
 const WATER: &str = "seawater";
 /// Wind over the sea when the film does not say, m/s.
 const BREEZE: f32 = 6.0;
-/// Edges of the net in pixels.
-const EDGE: f32 = 2.5;
-const MOST: usize = 700_000;
+/// Edges of the net in pixels, along the view as well as across it: from low
+/// down waves are seen one behind the other, and what shows of each is as
+/// high as it is, not as long as the water it covers.
+const EDGE: f32 = 4.5;
+const MOST: usize = 1_100_000;
 /// Height of waves, trough to crest, below which they only lap, and from which
 /// on they break on the shore, cm.
 const LAPS: f32 = 12.0;
@@ -96,6 +98,16 @@ fn spacing(m: &Mesh) -> Vec<f32> {
     sum.iter().map(|s| s.0 / s.1.max(1.0)).collect()
 }
 
+/// Width of the meshes in sight as a share of their distance.
+fn grain(net: &[V3], spacing: &[f32], at: V3, view: &Viewpoint) -> f32 {
+    let (mut sum, mut n) = (0.0, 0.0);
+    for (p, gap) in net.iter().zip(spacing).filter(|(p, _)| view.sees(**p + at, 0.0)) {
+        sum += gap / view.nearest(*p + at).len().max(1.0);
+        n += 1.0;
+    }
+    if n > 0.0 { sum / n } else { EDGE * view.pixel }
+}
+
 impl Builder<'_> {
     pub(super) fn sea(&mut self, args: &[Arg], at: Span, names: &Names) -> Result<(Sea, Place)> {
         let want = ["fetch", "swell", "breeze"].map(|n| (n.to_string(), Want::Named));
@@ -116,10 +128,10 @@ impl Builder<'_> {
             let mid = e.mid + v.at;
             let to_eye = view.nearest(mid);
             let unseen = if view.sees(mid, e.len) { 1.0 } else { 10.0 };
-            let long = 1.0 / e.n.dot(to_eye.norm()).abs().max(1e-3).sqrt();
-            e.len / (EDGE * view.pixel * to_eye.len().max(1.0) * long * unseen)
+            e.len / (EDGE * view.pixel * to_eye.len().max(1.0) * unseen)
         };
         let net = terrain(REACH, MOST, &|p, _| vec![0.0; p.len()], &excess);
+        let spacing = spacing(&net);
         let waves = Waves::new(&weather, v.id as u32);
         // What the material must know to go on where the net ends.
         let mut skin = s.skin.clone();
@@ -127,13 +139,13 @@ impl Builder<'_> {
         let told = [
             ("eye", Val::vec3(eye)),
             ("wind", Val::vec3(weather.dir)),
-            ("edge", Val::k(EDGE * view.pixel)),
+            ("edge", Val::k(grain(&net.p, &spacing, v.at, view))),
             ("slope", Val::k(waves.slope_per_octave())),
         ];
         skin.sets.extend(told.into_iter().filter(|t| self.takes(&s.skin.name, t.0)).map(|(n, v)| (n.to_string(), v)));
         let mat = self.material(&skin, s.at)?;
         let tall = 4.0 * waves.swing();
-        Ok(Swell { surf: surf(&net.p, tall, soil, v.at), tall, waves, mat, spacing: spacing(&net), net: Shape::new(net) })
+        Ok(Swell { surf: surf(&net.p, tall, soil, v.at), tall, waves, mat, spacing, net: Shape::new(net) })
     }
 
     /// The water while the shutter is open.
