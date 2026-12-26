@@ -214,12 +214,7 @@ impl Builder<'_> {
         if a.key == b.key || (a.mat.interior.is_some() && b.mat.interior.is_some()) {
             return Ok(None);
         }
-        self.stirred(substance(a), substance(b), at).map(Some)
-    }
-
-    /// Something that takes light away and scatters it, both per cm, on its way
-    /// to something else that does.
-    fn stirred(&mut self, (absorbs, scatters): (V3, f32), (absorbs2, scatters2): (V3, f32), at: Span) -> Result<Mat> {
+        let ((absorbs, scatters), (absorbs2, scatters2)) = (substance(a), substance(b));
         let sets = [
             ("absorbs", Val::color(absorbs)),
             ("scatters", Val::k(scatters)),
@@ -227,15 +222,13 @@ impl Builder<'_> {
             ("scatters2", Val::k(scatters2)),
         ];
         let sets = sets.into_iter().map(|(n, v)| (n.to_string(), v)).collect();
-        self.material(&MatRef { name: "stirred".into(), sets, mods: vec![] }, at)
+        self.material(&MatRef { name: "stirred".into(), sets, mods: vec![] }, at).map(Some)
     }
 
-    /// What bubbles of a liquid too fine to look through are together: its own
-    /// films, with walls everywhere that scatter light.
+    /// What bubbles of a liquid too fine to look through are together.
     pub(super) fn froth(&mut self, liquid: &Mat, at: Span) -> Result<Mat> {
-        const WALLS: f32 = 24.0;
-        let films = (substance(liquid).0, WALLS);
-        self.stirred(films, films, at)
+        let sets = vec![("absorbs".to_string(), Val::color(substance(liquid).0))];
+        self.material(&MatRef { name: "froth".into(), sets, mods: vec![] }, at)
     }
 
     /// What a liquid does to something porous that has drunk it: what light

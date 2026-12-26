@@ -538,6 +538,11 @@ mat milk color=rgb(.88,.86,.76)
 mat stirred absorbs=rgb(4.6,8,12) scatters=.1 absorbs2=rgb(.2,.28,.8) scatters2=25 : milk
   k = 2.7*mix(absorbs,absorbs2,uv.x)/mix(scatters,scatters2,uv.x)
   color = 1+k-sqrt(k*k+2*k)
+// Films of a liquid around bubbles too fine to look through, with walls all over
+// that scatter light, some 24 of them per cm.
+mat froth absorbs=rgb(4.6,8,12) : milk
+  k = 2.7*absorbs/24
+  color = 1+k-sqrt(k*k+2*k)
 // What crumb looks like through where it has drunk: a filter close over it, as
 // full as uv.x says.
 mat soaked stain=rgb(.65,.49,.13)
