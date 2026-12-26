@@ -45,12 +45,6 @@ mat _leaves : matte color=rgb(.01,.014,.006)
   b = cells(p*.075+9)
   opacity = mix(.86,1,smooth(.40,.30,min(a,b)-.22*sfbm(p*.006,2)))
 
-// The shade of crowns: flecks where the sun finds a way between the leaves.
-mat _canopy : matte color=rgb(.02,.03,.012)
-  a = cells(p*.022+.3*sfbm(p*.02,2)+3)
-  b = cells(p*.036+9)
-  opacity = 1-smooth(.31,.24,min(a,b)-.16*sfbm(p*.004,2))
-
 // Lit from within, brightest where the bulb is, which shines through a little.
 mat lampshade nits=350 mid=11
   stock = .3,1,2

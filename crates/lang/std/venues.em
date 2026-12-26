@@ -202,9 +202,8 @@ set garden lux=20000
   sun up 36 around 120
   sky partly
   box 4000,4,4000 round 0 lawn at 0,-4,0
-  // A border in the shade of the trees, sunny grass behind it, and there a
-  // hedge: dark, pale and dark again.
-  box 900,1,330 round 0 _canopy at 620,520,-690
+  // A border under the trees, sunny grass behind it, and there a hedge: dark,
+  // pale and dark again.
   for i 10
     bush h=(24+9*abs(i-4.5))*rnd(.75,1.15) coarse=3 kinds=3 at -330+i*74+rnd(-20,20),0,-350+rnd(-34,34)
   for i 13
@@ -214,9 +213,10 @@ set garden lux=20000
       tulip h=38..60 coarse=3 color=hsv(if(i%2,.96,.12),rnd(.5,.97),.8) at rnd(-260,260),0,-285+rnd(-22,24)
     else
       daisy h=30..50 coarse=3 at rnd(-260,260),0,-285+rnd(-22,24)
-  // Their crowns leave the way free for the sun.
-  for i 4
-    tree h=560..760 coarse=2 kinds=2 at -480+i*160,0,-420+rnd(-90,10)
+  // They leave the way free for the sun, and light between them.
+  for i 3
+    tree h=560..760 coarse=2 kinds=2 at -1000+i*480,0,-480+rnd(-90,10)
+  tree h=700 coarse=2 at 340,0,-1050
   // The garden ends in trees all around.
   for i 15
     tree h=600..900 coarse=4 kinds=3 at sin(i*.42)*rnd(900,1400),0,cos(i*.42)*rnd(900,1400)
