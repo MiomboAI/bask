@@ -48,7 +48,7 @@ set room lux=800
   // the window: it reaches the far wall and nothing on the table.
   sun around -35 up 13
   sky clear
-  parlour shade=130
+  parlour shade=100
   box 420,520,1 round 0 _leaves turn 35 at -560,-60,560
   // The house next door, and the trees that stand in its shade.
   box 2600,1500,40 round 0 paint color=#b9b2a4 at -2230,-120,920
@@ -110,7 +110,6 @@ set kitchen lux=1300
     ball 3.8 seg 20 glossy color=#d9731a at 116+rnd(-7,7),94+rnd(0,5),-292+rnd(-7,7)
   potplant h=46 coarse=2 at 158,90,-308
   drapes 26 52 matte color=#8c5a4c at 42,16,-263
-  basket r=17 h=26 at -166,0,-228
   pendant at -46,186,-30
   pendant at 52,182,-22
   panel 90,190 nits 1100 kelvin 5300 turn 180 at 190,8,378

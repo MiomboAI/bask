@@ -326,13 +326,13 @@ def potplant h=95 coarse=1 : terracotta
 def tablelamp h=46 shade=350 : celadon
   lathe 0,0 6,0 7,1.5 4.5,4 7.6,11 7.4,15 3,21 1.2,23 1.2,h-18 0,h-18 smooth
   cyl 15 21 top 11 lampshade nits=shade at 0,h-21,0
-  bulb 2.4 lumens 320 kelvin 2650 hidden at 0,h-17,0
+  bulb 2.4 lumens .9*shade kelvin 2650 hidden at 0,h-17,0
 
 def floorlamp h=152 shade=350 : steel color=#2a2826
   cyl 13 2 round .4
   cyl .9 h-20 at 0,2,0
   cyl 21 25 top 16 lampshade nits=shade mid=13 at 0,h-26,0
-  bulb 2.6 lumens 520 kelvin 2650 hidden at 0,h-18,0
+  bulb 2.6 lumens 1.5*shade kelvin 2650 hidden at 0,h-18,0
 
 // Hung by its cord, the rim of the shade at the origin.
 def pendant r=17 cord=90 power=640 : enamel color=#23413c

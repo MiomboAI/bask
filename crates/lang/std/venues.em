@@ -193,9 +193,9 @@ set garden lux=20000
   // hedge: dark, pale and dark again.
   box 900,1,330 round 0 _canopy at 620,520,-690
   for i 10
-    bush h=26..64 coarse=2 kinds=3 at -330+i*74+rnd(-20,20),0,-350+rnd(-34,34)
+    bush h=(24+9*abs(i-4.5))*rnd(.75,1.15) coarse=3 kinds=3 at -330+i*74+rnd(-20,20),0,-350+rnd(-34,34)
   for i 13
-    bush h=150..240 coarse=3 kinds=3 at -620+i*104+rnd(-24,24),0,-960+rnd(-40,40)
+    bush h=150..240 coarse=6 kinds=3 at -620+i*104+rnd(-24,24),0,-960+rnd(-40,40)
   for i 34
     if i%3
       tulip h=38..60 coarse=3 color=hsv(if(i%2,.96,.12),rnd(.5,.97),.8) at rnd(-260,260),0,-285+rnd(-22,24)
@@ -206,7 +206,7 @@ set garden lux=20000
     tree h=560..760 coarse=2 kinds=2 at -480+i*160,0,-420+rnd(-90,10)
   // The garden ends in trees all around.
   for i 15
-    tree h=600..900 coarse=3 kinds=3 at sin(i*.42)*rnd(900,1400),0,cos(i*.42)*rnd(900,1400)
+    tree h=600..900 coarse=4 kinds=3 at sin(i*.42)*rnd(900,1400),0,cos(i*.42)*rnd(900,1400)
   chair oak turn 30 at 120,0,-150
   chair oak turn 200 at -100,0,140
   box 560,130,4 round 0 planks color=#8b8375 at 420,0,-880
