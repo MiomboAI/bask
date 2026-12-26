@@ -735,9 +735,10 @@ def ground high=16 woods=off sand=off snow=off grass=off leaves=off moss=off gra
   else
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4)
   if woods
-    // A belt of trees and bushes hides that there is no more behind it.
-    sow tree every 900 to 360m vary .5 where smooth(24000,27000,len((p.x,0,p.z))+6000*sfbm((p.x,0,p.z)*.00006,2))
-    sow bush h 420 every 480 to 330m vary .5 where smooth(23600,24600,len((p.x,0,p.z))+6000*sfbm((p.x,0,p.z)*.00006,2))
+    // A belt of trees, closed down to the ground, hides that there is no more
+    // behind it.
+    sow _crown high 1000..2000 every 1000 to 460m vary .4 sway 0 where smooth(24000,27000,len((p.x,0,p.z))+6000*sfbm((p.x,0,p.z)*.00006,2))
+    sow _crown every 650 to 520m vary .6 sway 0 where smooth(23600,25600,len((p.x,0,p.z))+6000*sfbm((p.x,0,p.z)*.00006,2))
   if sand+snow+bare<1
     // Firs on all higher ground, as far as they can be told apart.
     sow _spire every 420 vary .5 sway 0 to 7000m where if(lake,smooth(-8,30,p.y+45*sfbm((p.x,0,p.z)*.0007,4))*smooth(9000,15000,len(p.x,p.z)),smooth(1500,2500,p.y))*smooth(-.25,0,sfbm((p.x,0,p.z)*.00008+2,3))*smooth(52000,40000,p.y+9000*sfbm((p.x,0,p.z)*.0003,3))
@@ -754,7 +755,7 @@ def ground high=16 woods=off sand=off snow=off grass=off leaves=off moss=off gra
     else if cliffs
       sow tuft every 5.5 where smooth(-260,-120,p.y)
     else
-      sow tuft h high every 1.4*high^.5
+      sow tuft h high every 5.5*(high/16)^.75
   else if leaves
     if waterfall
       // None stay where the water runs over the rock.

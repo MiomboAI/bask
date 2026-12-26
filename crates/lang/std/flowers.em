@@ -119,7 +119,8 @@ def _poppystem h=50 r=.12 bow=h*.055 coarse=1 : greenstem color rgb(.155,.215,.0
   w = bow
   if coarse<3
     tube 0,-.3,0,r*1.3 w*a,h*.24,w*b,r*1.15 w*1.5*c,h*.48,w*1.5*d,r w*1.2*b,h*.72,w*1.2*a,r*.9 w*.5*d,h*.91,w*.5*c,r*.8 0,h,0,r*.85 seg 8/coarse
-    bristles 0,h*.02,0,r w*a,h*.24,w*b,r*1.15 w*1.5*c,h*.48,w*1.5*d,r w*1.2*b,h*.72,w*1.2*a,r*.9 w*.5*d,h*.91,w*.5*c,r*.8 0,h,0,r*.8 count h*11/coarse long .30 width .03*coarse seed 0..99999 stemhair
+    if coarse<2
+      bristles 0,h*.02,0,r w*a,h*.24,w*b,r*1.15 w*1.5*c,h*.48,w*1.5*d,r w*1.2*b,h*.72,w*1.2*a,r*.9 w*.5*d,h*.91,w*.5*c,r*.8 0,h,0,r*.8 count h*11 long .30 width .03 seed 0..99999 stemhair
   else
     tube 0,0,0,r*1.2 w*1.5*c,h*.48,w*1.5*d,r 0,h,0,r straight seg 3
 
@@ -144,10 +145,10 @@ def _poppybud h=40 coarse=1 : greenstem color rgb(.155,.215,.065)
   tube 0,-.3,0,.12 w*a,h*.35,w*b,.11 -w*b,h*.68,w*a,.095 0,h*.93,0,.085 c*.35,h,0,.08 c,h-.2,0,.075 c*1.25,h-1.3,0,.08 seg max(3,7/coarse)
   group at c*1.25,h-1.3-r*1.65,0
     ball r seg 20/coarse scale 1,1.7,1 greenstem color rgb(.13,.18,.075)
-    if coarse<3
+    if coarse<2
       bristles 0,-1.6*r,0,.3*r 0,-.9*r,0,.85*r 0,0,0,r 0,.9*r,0,.85*r 0,1.6*r,0,.3*r count 120 long .26 width .03 seed 0..99999 stemhair
-  if coarse<3
-    bristles 0,h*.05,0,.12 w*a,h*.35,w*b,.11 -w*b,h*.68,w*a,.095 0,h*.93,0,.085 c*.35,h,0,.08 c,h-.2,0,.075 c*1.25,h-1.3,0,.08 count h*11/coarse long .30 width .03*coarse seed 0..99999 stemhair
+  if coarse<2
+    bristles 0,h*.05,0,.12 w*a,h*.35,w*b,.11 -w*b,h*.68,w*a,.095 0,h*.93,0,.085 c*.35,h,0,.08 c,h-.2,0,.075 c*1.25,h-1.3,0,.08 count h*11 long .30 width .03 seed 0..99999 stemhair
 
 // What is left when the petals have fallen: a barrel with a flat lid, on the
 // tallest stems.
