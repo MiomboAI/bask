@@ -59,3 +59,27 @@ fn the_view_goes_on_behind_what_is_off_camera() {
     let points = r.view.surfaces(&r.matter, 100);
     assert!(points.len() == 100 && points.iter().all(|(p, n)| p.y.abs() < 0.1 && n.y > 0.99), "{:?}", points[0]);
 }
+
+/// What a pane mirrors is there in every pixel, and as bright as it should be,
+/// though it is little beside what goes through.
+#[test]
+fn glass_shows_what_is_on_both_sides_of_it() {
+    let glass = material(&[(Slot::Rough, 0.0), (Slot::Clear, 1.0)], |m| m.interior = Some(Medium::VACUUM));
+    let black = [(Slot::Spec, 0.0), (Slot::Rough, 1.0), (Slot::ColorR, 0.0), (Slot::ColorG, 0.0), (Slot::ColorB, 0.0)];
+    let mut pane = item(shapes::rounded_box(v3(60.0, 1.0, 60.0), 0.1, 2), glass, 2);
+    pane.xf = [Xf::translate(v3(0.0, 20.0, 0.0)); 2];
+    let board = item(shapes::plane(400.0, 400.0), material(&black, |_| {}), 1);
+    let scene = Scene { items: vec![board, pane], env: Env::Uniform(V3::splat(1000.0)), camera: from_above(60.0, 400.0), ..Scene::default() };
+    let face = (0.5f32 / 2.5).powi(2);
+    let whole = 1000.0 * 2.0 * face / (1.0 + face);
+    let light = |spp: u32| -> Vec<f32> {
+        let set = Settings { w: 32, h: 32, spp, caustics: 0.0, ..Settings::default() };
+        render(&scene, &mut ShotCache::default(), &set).beauty().iter().map(|p| p.x / whole).collect()
+    };
+    let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+    let all = mean(&light(256));
+    assert!((all - 1.0).abs() < 0.02, "{all} of what there should be");
+    // By chance alone one sample in thirteen would bring it.
+    let noise = mean(&light(4).iter().map(|p| (p - 1.0).powi(2)).collect::<Vec<_>>()).sqrt();
+    assert!(noise < 0.7, "noise of {noise}");
+}

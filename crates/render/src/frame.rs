@@ -62,15 +62,12 @@ pub struct Light {
     pub peak: [Vec<V3>; 2],
     /// Variance of the mean, per channel.
     pub var: Vec<V3>,
-    /// Reflectance through which these samples came, as `Guides` tell it for
-    /// all that there are. `Air` has met none.
-    pub under: Vec<V3>,
 }
 
 impl Light {
     fn new(n: usize) -> Light {
         let v = || vec![V3::ZERO; n];
-        Light { count: vec![0; n], mean: v(), peak: [v(), v()], var: v(), under: v() }
+        Light { count: vec![0; n], mean: v(), peak: [v(), v()], var: v() }
     }
 }
 
@@ -180,12 +177,12 @@ impl Frame {
     /// its items and camera.
     pub(crate) fn of_tiles(w: usize, h: usize, rects: &[[usize; 4]], tiles: &[Frame]) -> Frame {
         let light = std::array::from_fn(|k| {
-            let [mean, a, b, var, under] = joined([w, h], rects, tiles, |t| {
+            let [mean, a, b, var] = joined([w, h], rects, tiles, |t| {
                 let l = &t.light[k];
-                [&l.mean, &l.peak[0], &l.peak[1], &l.var, &l.under]
+                [&l.mean, &l.peak[0], &l.peak[1], &l.var]
             });
             let [count] = joined([w, h], rects, tiles, |t| [&t.light[k].count]);
-            Light { count, mean, peak: [a, b], var, under }
+            Light { count, mean, peak: [a, b], var }
         });
         let [body, gloss, normal, pos] = joined([w, h], rects, tiles, |t| [&t.guides.body, &t.guides.gloss, &t.guides.normal, &t.pos]);
         let [depth, a, b, c, d] = joined([w, h], rects, tiles, |t| {

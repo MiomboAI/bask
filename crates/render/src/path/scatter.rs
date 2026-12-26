@@ -14,7 +14,7 @@ use em_base::hash::{combine, Rng};
 use em_base::sampler::Sampler8;
 use em_base::{Fx8, Mx8, V3x8, V3};
 use em_scene::{Material, Slot};
-use em_shade::{Bsdf, Surface};
+use em_shade::{Bsdf, Sample, Surface};
 use std::f32::consts::FRAC_1_PI;
 
 /// Paths that can still add at least this share of what their first surface
@@ -27,6 +27,10 @@ pub(super) const SCATTERED: f32 = 0.15;
 /// The same for other lobes by their width, and the least of it.
 const OPENS: f32 = 0.3;
 pub(super) const NARROW: f32 = 0.03;
+
+/// How much more often than its share of the light calls for a companion goes
+/// the way that less of it takes.
+const EAGER: f32 = 4.0;
 
 /// How well the direction of light is known that was followed beforehand and
 /// is held as one direction per place, as the width of a lobe. Seen in a
@@ -290,10 +294,42 @@ impl Tracer<'_> {
 
     /// Choose each path's next direction, or end it.
     fn onward(&mut self, p: &mut Paths, k: &Packet) {
-        let (f, idx) = (k.faces, &k.idx);
-        let (zero, one) = (Fx8::zero(), Fx8::one());
         let (du, dv, lobe) = k.q.get3(k.base + dim::LOBE);
-        let s = k.bsdf.sample(lobe, du, dv);
+        let mut s = k.bsdf.sample(lobe, du, dv);
+        if self.errand == Errand::Picture && k.m.drives(Slot::Clear) {
+            self.accompany(p, k, lobe, &mut s);
+        }
+        self.go(p, k, &k.idx, k.active, &s);
+    }
+
+    /// What is seen in glass and what is seen through it are both there all
+    /// over a pixel. Paths from the lens that had to choose would show now one
+    /// and now the other. So they go the way that more of the light takes, as
+    /// `s` says then, and companions go the other, which they do not split up
+    /// again: always at the first surface, and at later ones, of which there
+    /// may be many, by a `chance`.
+    fn accompany(&mut self, p: &mut Paths, k: &Packet, chance: Fx8, s: &mut Sample) {
+        let (both, [back, across]) = k.bsdf.both_ways();
+        let own = |i: u32| p.part[i as usize] == Part::Air && p.of[i as usize] == i;
+        let both = k.active & both & Mx8::from_bits((0..LANES).fold(0, |m, l| m | (own(k.idx[l]) as u32) << l));
+        if !both.any() {
+            return;
+        }
+        let more = back.weight.luma().gt(across.weight.luma());
+        *s = Sample::select(both, &Sample::select(more, &back, &across), s);
+        let mut other = Sample::select(more, &across, &back);
+        let often = if k.wave == 0 { Fx8::one() } else { (other.weight.luma() * EAGER).min(Fx8::one()) };
+        other.weight = other.weight / often;
+        let sent = both & chance.lt(often);
+        let mut idx = k.idx;
+        sent.each().for_each(|l| idx[l] = p.split(k.idx[l] as usize));
+        self.go(p, k, &idx, sent, &other);
+    }
+
+    /// Paths `idx`, which are at `k`, leave it as `s` says.
+    fn go(&mut self, p: &mut Paths, k: &Packet, idx: &[u32; LANES], active: Mx8, s: &Sample) {
+        let f = k.faces;
+        let (zero, one) = (Fx8::zero(), Fx8::one());
         let mut beta = k.beta * s.weight;
         // Roulette by how much a path can still add to what its first surface
         // shows: light that fell on dark leaves twice is hardly worth a ray.
@@ -301,7 +337,7 @@ impl Tracer<'_> {
         let shown = (V3x8::load_at(&p.body, idx) + V3x8::load_at(&p.gloss, idx)).max_comp();
         let worth = beta.max_comp() / (shown * WORTHWHILE).max(Fx8::splat(1e-6));
         let keep = if k.wave == 0 { one } else { worth.clamp(0.0, 1.0) };
-        let alive = k.active & s.valid & rr.lt(keep) & beta.max_comp().gt(zero);
+        let alive = active & s.valid & rr.lt(keep) & beta.max_comp().gt(zero);
         beta = beta / keep.max(Fx8::splat(1e-6));
         beta.store_at(&mut p.beta, idx, alive);
 

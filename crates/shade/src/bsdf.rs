@@ -131,6 +131,23 @@ pub struct Sample {
     pub valid: Mx8,
 }
 
+impl Sample {
+    /// Lane by lane one or the other.
+    pub fn select(m: Mx8, a: &Sample, b: &Sample) -> Sample {
+        let either = |a: Mx8, b: Mx8| (m & a) | (!m & b);
+        Sample {
+            wi: V3x8::select(m, a.wi, b.wi),
+            weight: V3x8::select(m, a.weight, b.weight),
+            pdf: m.select(a.pdf, b.pdf),
+            width: m.select(a.width, b.width),
+            mirror: either(a.mirror, b.mirror),
+            crossed: either(a.crossed, b.crossed),
+            diffuse: either(a.diffuse, b.diffuse),
+            valid: either(a.valid, b.valid),
+        }
+    }
+}
+
 /// How much the interface under the coat reflects, by angle.
 #[derive(Copy, Clone)]
 struct Interface {
@@ -602,6 +619,31 @@ impl Bsdf {
             out.pdf += on.select(k * facet::g1(wo, self.ac, self.ac) * self.p_coat, zero);
         }
         out
+    }
+
+    /// The two ways light takes at a bare clear interface as smooth as a
+    /// mirror, off it and across, each with its full share; and the lanes that
+    /// have both.
+    pub fn both_ways(&self) -> (Mx8, [Sample; 2]) {
+        let (zero, never) = (Fx8::zero(), Mx8::splat(false));
+        let (sent, across) = self.mirror_shares();
+        let some = |share: V3x8| share.luma().gt(Fx8::splat(1e-6));
+        let n = V3x8::splat(V3::Z);
+        let back = self.wo.reflect(n);
+        let bent = facet::refract(self.wo, n, self.wo.z, self.face.eta);
+        let through = V3x8::select(self.thin, V3x8::new(back.x, back.y, -back.z), bent);
+        let way = |local: V3x8, weight: V3x8, crossed: bool| Sample {
+            wi: (self.t * local.x + self.b * local.y + self.n * local.z).norm(),
+            weight,
+            pdf: zero,
+            width: zero,
+            mirror: Mx8::splat(true),
+            crossed: Mx8::splat(crossed),
+            diffuse: never,
+            valid: Mx8::splat(!crossed) | local.z.lt(zero),
+        };
+        let bare = self.p_face.gt(Fx8::splat(0.999));
+        (bare & some(sent) & some(across), [way(back, sent, false), way(through, across, true)])
     }
 
     /// Choose a direction. `u` picks the lobe, `(v, w)` the direction. A body

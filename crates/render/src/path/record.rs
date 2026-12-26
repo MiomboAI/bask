@@ -34,7 +34,7 @@ impl Record {
     /// Add a batch of finished paths.
     pub(super) fn add(&mut self, p: &Paths) {
         let f = &mut self.sum;
-        for i in 0..p.o.len() {
+        for i in 0..p.own {
             let px = p.pixel[i] as usize;
             self.work[px] += p.work[i];
             for part in Part::ALL {
@@ -42,11 +42,6 @@ impl Record {
                 let (l, c) = (&mut f.light[k], p.light[k][i]);
                 l.count[px] += 1;
                 self.weight[k][px] += p.weight[i];
-                l.under[px] += match part {
-                    Part::Air => V3::ZERO,
-                    Part::Body => p.body[i],
-                    Part::Gloss => p.gloss[i],
-                };
                 if c.is_finite() {
                     l.mean[px] += c;
                     l.var[px] += c * c;
@@ -77,7 +72,6 @@ impl Record {
                 l.count[px] += m.count[px];
                 l.mean[px] += m.mean[px];
                 l.var[px] += m.var[px];
-                l.under[px] += m.under[px];
                 m.peak.iter().for_each(|p| keep_brightest(&mut l.peak, px, p[px]));
             }
             for (w, m) in self.weight.iter_mut().zip(&more.weight) {
@@ -122,7 +116,7 @@ impl Record {
             for (px, weight) in weight.iter().enumerate() {
                 let n = l.count[px] as f32;
                 let share = 1.0 / weight;
-                for v in [&mut l.mean, &mut l.under].into_iter().chain(&mut l.peak) {
+                for v in std::iter::once(&mut l.mean).chain(&mut l.peak) {
                     v[px] *= share;
                 }
                 let (sq, m) = (l.var[px] * (n * share).powi(2), l.mean[px]);

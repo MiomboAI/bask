@@ -63,10 +63,14 @@ enum Chain {
 }
 
 struct Paths {
+    /// How many there are but for companions, which stand behind the others.
+    own: usize,
     /// Pixel of the tile and which sample of it this is.
     pixel: Vec<u32>,
     index: Vec<u32>,
     seed: Vec<u32>,
+    /// The path for which this one collects, itself unless it is a companion.
+    of: Vec<u32>,
     /// What the path counts for in its pixel, and the work it has made so far.
     weight: Vec<f32>,
     work: Vec<f32>,
@@ -125,9 +129,11 @@ impl Paths {
         let v = || vec![V3::ZERO; n];
         let f = || vec![0.0f32; n];
         Paths {
+            own: n,
             pixel: vec![0; n],
             index: vec![0; n],
             seed: vec![0; n],
+            of: (0..n as u32).collect(),
             weight: f(),
             work: vec![work::PATH; n],
             o: v(),
@@ -156,6 +162,47 @@ impl Paths {
             depth: f(),
             pos: v(),
             item: vec![NOWHERE; n],
+        }
+    }
+
+    /// A companion for path `i`: it stands where that one does, as if it had
+    /// come the same way, and has collected nothing yet.
+    fn split(&mut self, i: usize) -> u32 {
+        fn twice<T: Clone>(v: &mut Vec<T>, i: usize) {
+            v.push(v[i].clone());
+        }
+        let k = self.o.len() as u32;
+        [&mut self.pixel, &mut self.index, &mut self.of].into_iter().for_each(|v| twice(v, i));
+        self.seed.push(combine(self.seed[i], 0xc0));
+        [&mut self.o, &mut self.d, &mut self.from, &mut self.beta, &mut self.side].into_iter().for_each(|v| twice(v, i));
+        [&mut self.s, &mut self.pdf, &mut self.found, &mut self.foot, &mut self.spread, &mut self.fan, &mut self.blur]
+            .into_iter()
+            .for_each(|v| twice(v, i));
+        twice(&mut self.inside, i);
+        twice(&mut self.turns, i);
+        twice(&mut self.part, i);
+        twice(&mut self.chain, i);
+        self.neighbours.dp.iter_mut().chain(&mut self.neighbours.dd).for_each(|v| twice(v, i));
+        twice(&mut self.beside, i);
+        self.goes_on.push(false);
+        let nothing = [&mut self.body, &mut self.gloss, &mut self.normal, &mut self.pos];
+        self.light.iter_mut().chain(nothing).for_each(|v| v.push(V3::ZERO));
+        [&mut self.weight, &mut self.work, &mut self.depth].into_iter().for_each(|v| v.push(0.0));
+        self.item.push(self.item[i]);
+        k
+    }
+
+    /// Companions hand over what they have collected. Where things are is told
+    /// by the paths themselves, which went the way that more of the light
+    /// takes.
+    fn gather(&mut self) {
+        for k in self.own..self.o.len() {
+            let i = self.of[k] as usize;
+            for v in self.light.iter_mut().chain([&mut self.body, &mut self.gloss]) {
+                let more = v[k];
+                v[i] += more;
+            }
+            self.work[i] += self.work[k];
         }
     }
 
@@ -362,6 +409,8 @@ impl<'a> Tracer<'a> {
                 self.arrived[mat] = arrived;
             }
             self.resolve_shadows(p);
+            live.extend(hits.len() as u32..p.o.len() as u32);
+            hits.resize(p.o.len(), Hit::MISS);
             live.retain(|&i| std::mem::take(&mut p.goes_on[i as usize]));
             if live.is_empty() {
                 break;
@@ -370,6 +419,7 @@ impl<'a> Tracer<'a> {
                 hits[i as usize] = self.meet(p, i as usize);
             }
         }
+        p.gather();
     }
 
     /// The next thing on the way of a path.
