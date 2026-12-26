@@ -26,6 +26,14 @@ struct Detail {
     error: f32,
 }
 
+impl Detail {
+    /// These parts of the size of a thing, but no closer than the closest lens
+    /// would show: a crumb needs no thousands of triangles.
+    fn of(size: f32, [coarse, fine, error]: [f32; 3]) -> Detail {
+        Detail { coarse: (size / coarse).max(0.024), fine: (size / fine).max(0.01), error: (size / error).max(0.0012) }
+    }
+}
+
 /// Refining stops at this many triangles.
 const LIMIT: usize = 1_500_000;
 
@@ -351,7 +359,7 @@ impl Mesh {
     pub fn displace(&mut self, f: impl Fn(&Sites) -> Vec<f32> + Sync) {
         let size = self.bounds().size().len();
         let mut r = Refiner::new(self);
-        let detail = Detail { coarse: size / 56.0, fine: size / 700.0, error: size / 4000.0 };
+        let detail = Detail::of(size, [56.0, 700.0, 4000.0]);
         let h = r.follow(detail, &|s: &Sites| f(s).into_iter().map(|h| v3(h, 0.0, 0.0)).collect());
         let weld = r.weld;
         // Faces that meet in an edge each move along their own normal; the
@@ -394,7 +402,7 @@ impl Mesh {
     pub fn warp(&mut self, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync) {
         let size = self.bounds().size().len();
         let mut r = Refiner::new(self);
-        let detail = Detail { coarse: size / 32.0, fine: size / 400.0, error: size / 2000.0 };
+        let detail = Detail::of(size, [32.0, 400.0, 2000.0]);
         r.follow(detail, &|s: &Sites| f(s).into_iter().map(|w| w[0]).collect());
         let itself: Vec<[u32; 2]> = (0..r.m.p.len() as u32).map(|i| [i, i]).collect();
         let bent = r.halfway(&itself, &f);

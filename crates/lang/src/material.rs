@@ -538,16 +538,17 @@ mod tests {
     fn use_of_another_kind_builds_on_everyday_use() {
         let twice = "mod everyday\n  rough = rough*2\nmod sticky k=1 : everyday\n  rough = rough+.1*k\n";
         let rough = |m: &str| {
-            let s = scene(&format!("{twice}mat plain\n  rough = .2\nmat pristine : plain\n  clean = 1\nball 1 {m}"));
-            let (_, out) = sampled(&s.items[0].mats[0], 1, 1.0, 0.0);
-            out[s.items[0].mats[0].slots.iter().position(|s| *s == Slot::Rough).unwrap()][0]
+            let s = scene(&format!("{twice}mat plain\n  rough = .11\nmat pristine : plain\n  clean = 1\nball 1 {m}"));
+            let m = &s.items[0].materials[0];
+            let (_, out) = sampled(m, 1, 1.0, 0.0);
+            out[m.slots.iter().position(|s| *s == Slot::Rough).unwrap()][0]
         };
         let near = |m: &str, r: f32| assert!((rough(m) - r).abs() < 1e-3, "{m}: {}", rough(m));
-        near("plain", 0.4);
-        near("plain sticky", 0.5);
-        near("plain sticky 2", 0.6);
-        near("plain sticky clean", 0.2);
-        near("pristine sticky", 0.2);
+        near("plain", 0.22);
+        near("plain sticky", 0.32);
+        near("plain sticky 2", 0.42);
+        near("plain sticky clean", 0.11);
+        near("pristine sticky", 0.11);
         let odd = Film::compile("mod wet2 : wet\n  rough = 0\nball 1 steel wet2\nvoid").and_then(|f| f.stage(0, Cache::default()).map(|_| ()));
         assert!(odd.is_err());
     }

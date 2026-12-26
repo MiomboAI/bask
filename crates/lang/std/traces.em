@@ -39,4 +39,4 @@ def soilcrumb r=.04+.22*pow(rnd(),2.6) : _breadcrumb color rgb(.10,.066,.040)
   breadcrumb r _breadcrumb color rgb(.10,.066,.040)
 
 def dryleaf long=2.6..4.8 : fallenleaf
-  fallen 1 radius .1 deep .5 length long slim .55 seed 0..99999
+  fallen 1 radius .1 deep 0 length long slim .55 seed 0..99999

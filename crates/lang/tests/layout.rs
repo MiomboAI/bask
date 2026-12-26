@@ -71,7 +71,7 @@ fn traces_of_use_are_in_nobodys_way() {
     let stand = |how: &str| boxes(&format!("{desk}shot 2s\ndesk {how}\n  box 20,9,20 glass at 5,0\n  plate\n  box 3 loose at -20,9,0"), 47);
     let (used, clean) = (stand(""), stand("clean"));
     let near = |a: &Aabb, b: &Aabb| (a.lo - b.lo).len() + (a.hi - b.hi).len() < 1e-3;
-    let (things, traces): (Vec<_>, Vec<_>) = used.iter().partition(|b| clean.iter().any(|c| near(b, c)));
+    let (things, traces): (Vec<&Aabb>, Vec<&Aabb>) = used.iter().partition(|b| clean.iter().any(|c| near(b, c)));
     // What stands and falls there does so as if they were not there.
     assert_eq!(things.len(), clean.len());
     // They lie on the top, and one sees none through the glass.
