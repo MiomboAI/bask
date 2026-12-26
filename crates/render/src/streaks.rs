@@ -8,6 +8,7 @@
 
 use crate::bokeh::Image;
 use crate::plan::SIDE;
+use em_base::par;
 use em_scene::{Camera, Item, Scene};
 
 /// Looks that make a streak smooth. A shorter one needs one for every pixel of
@@ -51,11 +52,30 @@ impl Trail {
         Some(Trail { ends, reach: (reach + blur) * half + 1.0, looks: (way * half).min(SMOOTH) })
     }
 
-    fn covers(&self, x: f32, y: f32) -> bool {
-        let [a, b] = self.ends;
-        let (px, py, dx, dy) = (x - a.0, y - a.1, b.0 - a.0, b.1 - a.1);
-        let along = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
-        (px - along * dx).hypot(py - along * dy) < self.reach
+    /// What it covers of the line at height `y`: a round end, the other, and
+    /// all in between, which has a straight edge to each side.
+    fn across(&self, y: f32) -> Option<(f32, f32)> {
+        let ([a, b], r) = (self.ends, self.reach);
+        if y <= a.1.min(b.1) - r || y >= a.1.max(b.1) + r {
+            return None;
+        }
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len = dx.hypot(dy).max(1e-6);
+        let (mut from, mut to) = (f32::INFINITY, f32::NEG_INFINITY);
+        let mut meet = |x: f32| (from, to) = (from.min(x), to.max(x));
+        for (x, high) in [a, b].map(|e| (e.0, y - e.1)) {
+            if high.abs() < r {
+                let half = (r * r - high * high).sqrt();
+                [x - half, x + half].into_iter().for_each(&mut meet);
+            }
+        }
+        for side in [r, -r] {
+            let along = (y - a.1 - dx / len * side) / dy;
+            if (0.0..=1.0).contains(&along) {
+                meet(a.0 - dy / len * side + along * dx);
+            }
+        }
+        (from < to).then_some((from, to))
     }
 }
 
@@ -68,28 +88,21 @@ pub struct Streaks {
 impl Streaks {
     /// For a picture of `w` by `h` pixels, if anything flies through it.
     pub fn new(scene: &Scene, w: usize, h: usize) -> Option<Streaks> {
-        let trails: Vec<Trail> = scene.items.iter().filter_map(|i| Trail::new(i, &scene.camera, w, h)).collect();
+        let trails = par::map(scene.items.len(), |i| Trail::new(&scene.items[i], &scene.camera, w, h));
+        let trails: Vec<Trail> = trails.into_iter().flatten().collect();
         if trails.is_empty() || scene.camera.panorama {
             return None;
         }
         let (cols, rows) = (w.div_ceil(SIDE), h.div_ceil(SIDE));
         let mut looks = vec![0.0f32; cols * rows];
-        for t in &trails {
-            // Squares between two places of the picture.
-            let range = |a: f32, b: f32, n: usize| {
-                let to = |v: f32| (v / SIDE as f32).clamp(0.0, n as f32) as usize;
-                to(a.min(b) - t.reach)..(to(a.max(b) + t.reach) + 1).min(n)
-            };
-            let [a, b] = t.ends;
-            for y in range(a.1, b.1, rows) {
-                for x in range(a.0, b.0, cols) {
-                    let mid = |k: usize| (k as f32 + 0.5) * SIDE as f32;
-                    if t.covers(mid(x), mid(y)) {
-                        looks[y * cols + x] = looks[y * cols + x].max(t.looks);
-                    }
-                }
+        par::chunks_mut(&mut looks, cols, |y, row| {
+            for t in &trails {
+                let Some((from, to)) = t.across((y as f32 + 0.5) * SIDE as f32) else { continue };
+                // The first square with its middle beyond `x`.
+                let first = |x: f32| (x / SIDE as f32 - 0.5).ceil().clamp(0.0, cols as f32) as usize;
+                row[first(from)..first(to)].iter_mut().for_each(|l| *l = l.max(t.looks));
             }
-        }
+        });
         // A storm of leaves must not cost more than the picture behind it.
         let share = (MOST * looks.len() as f32 / looks.iter().sum::<f32>().max(1.0)).min(1.0);
         Some(Streaks { w: cols, looks: looks.iter().map(|n| (n * share).ceil() as u32).collect() })
@@ -131,6 +144,26 @@ mod tests {
             assert_eq!(at(x, 0.0), SMOOTH as u32, "{x} cm");
         }
         assert_eq!([at(far + 5.0, 0.0), at(0.0, 5.0)], [0; 2], "beside its way");
+    }
+
+    /// A trail covers just what is nearer to its middle line than it reaches.
+    #[test]
+    fn spans_are_what_is_near() {
+        let ends = [(3.0, 4.0), (40.0, 25.0), (3.0, 25.0), (40.0, 4.0), (3.0, 4.0)];
+        for (a, b) in ends.iter().zip(&ends[1..]).chain([(&ends[0], &ends[0]), (&ends[0], &ends[3]), (&ends[0], &ends[2])]) {
+            let t = Trail { ends: [*a, *b], reach: 6.0, looks: 1.0 };
+            let near = |x: f32, y: f32| {
+                let (px, py, dx, dy) = (x - a.0, y - a.1, b.0 - a.0, b.1 - a.1);
+                let along = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+                (px - along * dx).hypot(py - along * dy) < t.reach
+            };
+            for y in (-9..40).map(|y| y as f32 + 0.3) {
+                let (from, to) = t.across(y).unwrap_or((0.0, 0.0));
+                for x in (-9..60).map(|x| x as f32 + 0.6) {
+                    assert_eq!((from..to).contains(&x), near(x, y), "{a:?} to {b:?} at {x}, {y}");
+                }
+            }
+        }
     }
 
     #[test]
