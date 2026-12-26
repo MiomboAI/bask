@@ -67,11 +67,11 @@ set den lux=400
 set livingroom
   room
 
-// In the morning. The window over the sink is to the left; its sun falls past
-// the worktop and comes back from floor and cupboards. The oven is on.
+// In the morning. The window over the sink is to the left; low sun comes in
+// there and crosses the worktop, cut up by the bars. The oven is on.
 set kitchen lux=1300
   stand = units 200 h=88 d=86 n=3 slab=marble paint color=#2f3b46
-  sun back left 41
+  sun around -108 up 20
   sky clear hazy
   box 1200,4,1200 round 0 tile square=30 color=#8d5a43 at 0,-4,0
   box 560,4,760 round 0 paint color=#e6e3dc at 60,255,0
