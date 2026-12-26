@@ -95,7 +95,7 @@ mat poppypod color=rgb(.115,.145,.055)
 // Petals of crumpled silk, thin enough for the sun to shine through, some
 // already faded. Outside they darken towards the stem; the black blotches are
 // inside.
-mat poppypetal : petal color=rgb(.92,.040,.005) foot=rgb(.20,.006,.006) deep=.15 veins=.11
+mat poppypetal : petal color=rgb(.80,.022,.002) foot=rgb(.17,.004,.005) deep=.15 veins=.11
   one = hash(id*37+4)
   color = mix(foot,mix(color,rgb(.86,.14,.045),.5*one^4)*(1+.30*line+.22*(who-.5)),smooth(0,deep,uv.y+.07*line))
   through = .68

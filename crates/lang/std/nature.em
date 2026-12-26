@@ -491,22 +491,27 @@ mat oakbark color=rgb(.165,.135,.105)
 
 // Beech, hornbeam, maple: grey and smooth with fine level wrinkles, the scars of
 // lost branches, pale crusts, and green where the rain runs down.
-mat beechbark color=rgb(.165,.150,.120)
+mat beechbark color=rgb(.160,.147,.120)
   q = (uv.x*.035,uv.y*.02,id)
   blotch = sfbm(q,5)
-  // Level wrinkles gather here and there, most of all around scars.
+  // Rain runs down in streaks; level wrinkles gather around scars.
+  streak = sfbm((uv.x*.13,uv.y*.006,id+8),4)
   wrinkle = sfbm((uv.x*.10,uv.y*.55+1.5*blotch,id+2),5)*smooth(-.35,.45,sfbm(q*1.7+4,3))
-  grain = sfbm((uv.x*.9,uv.y*.9,id+6),5)
+  grain = sfbm((uv.x*1.3,uv.y*.9,id+6),6)
+  fissure = smooth(.05,.0,crack((uv.x*.21,uv.y*.028,id+1)+.22*sfbm(uv*.35,4)))*smooth(-.05,.25,sfbm(q*2.3+2,3))
+  pore = smooth(.24,.10,cells((uv.x*.45,uv.y*1.5,id+4)))
   scar = smooth(.16,.05,cells((uv.x*.018+.2*blotch,uv.y*.013,id+5)))
-  color = color*(1+.65*blotch+.22*wrinkle+.22*grain)*(1-.55*scar)
-  pale = smooth(.06,.24,sfbm(q*2.7+9,6)-.12*scar)
-  color = mix(color,rgb(.27,.285,.225)*(1+.5*grain),.6*pale)
+  color = color*(1+.55*blotch+.22*wrinkle+.35*grain+.55*streak)*(1-.6*scar)*(1-.65*fissure)*(1-.30*pore)
+  // Crusts of lichen, each with an edge of its own.
+  disc = cells((uv.x*.085,uv.y*.075,id+7)+.16*sfbm(uv*.45,5))
+  crust = smooth(.36,.33,disc+.55*sfbm(q*1.3+7,3)+.06*grain)
+  color = mix(color,mix(rgb(.25,.265,.21),rgb(.34,.34,.28),cellid((uv.x*.085,uv.y*.075,id+7)))*(1+.55*grain)*(.8+.6*smooth(.22,.34,disc)),.75*crust)
   damp = .9*smooth(150,0,uv.y-40+90*sfbm(uv*.02,3))+.55*smooth(-.1,.7,sfbm(wp*.008,3)+.55*n.x)
-  green = smooth(.42,.85,damp+.55*sfbm(uv*.12,5)-.05)
-  color = mix(color,mix(rgb(.038,.050,.014),rgb(.115,.135,.036),smooth(-.2,.5,sfbm(uv*1.7,3))),green)
+  green = smooth(.42,.85,damp+.55*sfbm(uv*.12,6)-.05)
+  color = mix(color,mix(rgb(.030,.042,.012),rgb(.110,.130,.036),smooth(-.2,.5,sfbm(uv*1.7,4))),green)
   rough = .9
   spec = .2
-  bump = .07*wrinkle+.08*grain+.5*blotch-.6*scar+green*(.35+.35*sfbm(uv*.9,4))
+  bump = .07*wrinkle+.10*grain+.4*blotch-.6*scar-.35*fissure-.08*pore+.06*crust+green*(.35+.45*sfbm(uv*.9,5))
 
 mat pinebark color=rgb(.23,.125,.075)
   q = (uv.x*.16,uv.y*.075,id)
