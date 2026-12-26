@@ -37,7 +37,7 @@ set cafe lux=1000
       tablelamp h=32 at -20+i*118,74,-318
     chair turn rnd(-40,40) at -40+i*118+rnd(-8,8),0,-245-(i%2)*120
     chair turn 180+rnd(-30,30) at -36+i*118+rnd(-8,8),0,-130-(i%2)*120
-  potplant h=130 at -108,0,-226
+  potplant h=130 coarse=2 at -108,0,-226
   sofa w=220 leather color=#5b3420 turn -90 at 470,0,-150
   picture 70 90 turn -90 at 504,120,-60
   picture 50 60 turn -90 at 504,130,-190
@@ -189,8 +189,15 @@ set garden lux=20000
   sun up 36 around 120
   sky partly
   box 4000,4,4000 round 0 lawn at 0,-4,0
-  for i 9
-    bush h=70..125 coarse=2 kinds=3 at -290+i*72+rnd(-14,14),0,-345+rnd(-30,30)
+  // A border in the shade of the trees, sunny grass behind it, and there a
+  // hedge: dark, pale and dark again.
+  box 900,1,330 round 0 _canopy at 620,520,-690
+  for i 10
+    bush h=26..64 coarse=2 kinds=3 at -330+i*74+rnd(-20,20),0,-350+rnd(-34,34)
+  for i 110
+    ball .35..0.95 seg 8 _glint at rnd(-340,340),12+58*rnd(),-296-rnd(0,40)
+  for i 13
+    bush h=150..240 coarse=3 kinds=3 at -620+i*104+rnd(-24,24),0,-960+rnd(-40,40)
   for i 34
     if i%3
       tulip h=38..60 coarse=3 color=hsv(if(i%2,.96,.12),rnd(.5,.97),.8) at rnd(-260,260),0,-285+rnd(-22,24)
@@ -198,10 +205,10 @@ set garden lux=20000
       daisy h=45..75 coarse=3 at rnd(-260,260),0,-285+rnd(-22,24)
   // Their crowns leave the way free for the sun.
   for i 4
-    tree h=560..760 coarse=2 kinds=2 at -480+i*160,0,-340+rnd(-90,10)
+    tree h=560..760 coarse=2 kinds=2 at -480+i*160,0,-420+rnd(-90,10)
   // The garden ends in trees all around.
   for i 15
     tree h=600..900 coarse=3 kinds=3 at sin(i*.42)*rnd(900,1400),0,cos(i*.42)*rnd(900,1400)
   chair oak turn 30 at 120,0,-150
   chair oak turn 200 at -100,0,140
-  box 560,130,4 round 0 planks color=#8b8375 at 200,0,-470
+  box 560,130,4 round 0 planks color=#8b8375 at 420,0,-880
