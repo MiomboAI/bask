@@ -11,7 +11,8 @@ mat matte color=#b9b2a6
 // below the face. So the rings come out as nested arches in the middle of a
 // board and as close lines along its sides, and bend around knots. Fibres and
 // vessels run straight through all that: short dark dashes, crowded where a
-// ring begins (`rows`).
+// ring begins (`rows`). They run in strands, so that arches fray along the
+// grain; from two metres those strands are what says wood.
 // grow is the width of a ring, late its dark share, no two rings alike; vary
 // is how much boards differ, ribbon the stripes of fibres that lean now this
 // way, now that. Colours are those of oiled wood under a satin varnish, which
@@ -31,17 +32,18 @@ mat wood color=rgb(.31,.17,.08) gloss=.34 grow=.45 ring=.5 late=.4 pore=.4 rows=
   r = len(deep,g.z+(j-.5)*1.5*board+1.2*wind)+.10*snoise((g.x*.16+o.y,g.z*.55+o.x,g.y*.5))+3*eye
   q = g+o+(0,0,g.x*(h-.5)*.035+1.4*wind+1.2*eye)
   fibre = sfbm((q.x*.5,q.y*24,q.z*24),2,.8)
-  n1 = r/grow+1.1*snoise((r*.3/grow,h*50,3))+.13*fibre
+  strand = sfbm((q.x*.07,q.y*2.6,q.z*2.6)+9,4,.8)
+  n1 = r/grow+1.1*snoise((r*.3/grow,h*50,3))+(.07+.32*pore)*strand+.06*fibre
   f = fract(n1)
-  dark = smooth(.95-late,.90,f)*(1-smooth(.94,1,f))*(.35+.9*hash((floor(n1),s,id*97)))
-  pores = pore*smooth(.05,.30,snoise((q.x+5,q.y*21,q.z*21))+rows*(.4-smooth(.1,.55,f)))
-  tone = streak*(snoise((q.x*.025,q.y*.2,q.z*.45)+5)+.55*sfbm((q.x*.05,q.y*2.2,q.z*2.2)+9,2))
+  dark = smooth(.97-late,.95,f)*(1-smooth(.985,1,f))*(.35+.9*hash((floor(n1),s,id*97)))
+  pores = pore*smooth(.05,.30,snoise((q.x+5,q.y*21,q.z*21))+rows*(.4-smooth(.1,.55,f)+.7*strand))
+  tone = streak*(snoise((q.x*.025,q.y*.2,q.z*.45)+5)+.6*strand)
   wave = snoise((q.x*.55,q.y*.3,q.z*.16)+13)
   cut = endgrain^2
   joint = clamp((seam-(.5-abs(fract(b)-.5))*board)*50+1)
   one = vary*(hash((s,id*97,3))-.5)
   color = pow(color,1+.55*ring*(dark-.35)+.22*tone-.5*one)*(1+.9*one)
-  color = color*(1+.20*tone+.22*fibre+.05*wave+.10*ribbon*snoise((q.x*.03+2,q.y*.2,q.z*.9)))
+  color = color*(1+.20*tone+.13*strand+.22*fibre+.05*wave+.10*ribbon*snoise((q.x*.03+2,q.y*.2,q.z*.9)))
   color = color*(1-.5*pores)*(1-.28*cut)*(1-.75*joint)*(1-.55*smooth(.35,.9,eye/(knot+.001)))
   bare = color
   rough = gloss+.05*fibre+.22*pores+.14*cut+.03*wave
@@ -173,9 +175,9 @@ mat concrete color=rgb(.33,.30,.26)
   stock = 2.3,3.5,18
   o = id*50
   cloud = sfbm(p*.09+o,5)
-  pit = spots(p*.9+o,5,.8)*smooth(-.1,.35,sfbm(p*.3+o,4))
+  pit = spots(p*.9+o,3,.7)*smooth(-.25,.5,sfbm(p*.3+o,3))
   crazed = smooth(.05,.0,crack(p*.12+.12*sfbm(p*.5,4)+o))*smooth(.1,.5,sfbm(p*.05,3))
-  color = color*(1+.28*cloud+.13*sfbm(p*5,4))*(1-.5*smooth(.05,.7,pit))*(1-.5*crazed)
+  color = color*(1+.28*cloud+.13*sfbm(p*5,4))*(1-.5*smooth(.12,.7,pit))*(1-.5*crazed)
   rough = .78-.12*cloud
   bump = .012*sfbm(p*2.5,4)-.30*pit+.03*sfbm(p*.35,3)-.03*crazed
 
