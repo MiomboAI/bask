@@ -40,6 +40,10 @@ const UNSEEN: f32 = 8.0;
 const FADES: f32 = 0.33;
 /// Radius of a patch relative to the way its light has come.
 const WIDTH: f32 = 0.35;
+/// Light may come out where the body has another colour than where it went in.
+/// What is missing there, but for this share of the strongest colour, is not
+/// made up for: the pith of a lemon would glow blue behind its yellow rind.
+const MISSING: f32 = 0.12;
 /// Edge of the cells that light is stored in, relative to the shortest way.
 const CELL: f32 = 0.12;
 /// Shutter time at which bodies are looked at.
@@ -256,7 +260,8 @@ impl<'a> Source<'a> {
             let way = (e.p - p).len();
             if way >= self.far {
                 let r = way * WIDTH;
-                let light = s.light * e.weight / body.color() * (3.0 / (PI * r * r));
+                let color = body.color().max(V3::splat(MISSING * body.color().max_comp()));
+                let light = s.light * e.weight / color * (3.0 / (PI * r * r));
                 out.push(Patch { at: inv.point(e.p), n: inv.vector(e.n).norm(), r: r / it.scale, light });
             }
         }

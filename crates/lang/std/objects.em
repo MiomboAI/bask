@@ -27,11 +27,11 @@ def gardentable w=170 d=90 h=74 : planks
 
 def mug h=9.6 r=4.1 : stoneware
   lathe 0,.12 r*.5,.12 r*.55,0 r*.72,0 r*.8,.12 r*.94,h*.09 r,h*.28 r*.99,h*.65 r*1.03,h shell .38 smooth
-  tube r*.9,h*.79,0,1.35 r*1.06,h*.815,0,1.12 r+1.7,h*.84,0,1.03 r+2.75,h*.7,0,1.05 r+2.95,h*.53,0,1.02 r+2.35,h*.34,0,.94 r*1.08,h*.235,0,1 r*.9,h*.2,0,1.2 radius 1 flat .5
+  tube r*1.1,h*.8,0,1.3 r*1.22,h*.825,0,1.1 r+1.7,h*.84,0,1.03 r+2.75,h*.7,0,1.05 r+2.95,h*.53,0,1.02 r+2.35,h*.34,0,.94 r*1.2,h*.245,0,1 r*1.07,h*.21,0,1.2 radius 1 flat .5
 
 def cup h=6.2 r=4.5 : porcelain
   lathe 0,.3 r*.4,.3 r*.44,0 r*.5,0 r*.54,.45 r*.8,h*.3 r*.95,h*.62 r,h shell .26 smooth
-  tube r*.935,h*.78,0 r+1.2,h*.88,0 r+2.2,h*.64,0 r+1.5,h*.36,0 r*.76,h*.3,0 radius .44 flat .5
+  tube r*.97,h*.78,0 r+1.2,h*.88,0 r+2.2,h*.64,0 r+1.5,h*.36,0 r*.81,h*.31,0 radius .44 flat .5
 
 def espresso_cup : porcelain
   cup 5.4 3.2
@@ -47,7 +47,7 @@ def bowl r=8 h=6.5 : stoneware
 
 def jug h=16 r=5.2 : porcelain
   lathe 0,0 r*.7,0 r*.86,.3 r,h*.25 r*.94,h*.5 r*.66,h*.78 r*.76,h shell .36 smooth warp (p.x*(1-.42*smooth(h*.8,h,p.y)*clamp(-p.x/r)),p.y+.5*smooth(h*.8,h,p.y)*clamp(-p.x/r),p.z*(1-.3*smooth(h*.8,h,p.y)*clamp(-p.x/r)))
-  tube r*.66,h*.86,0,1.05 r+1.9,h*.91,0,.85 r+3,h*.66,0,.74 r+1.6,h*.40,0,.76 r*.93,h*.27,0,1.05 radius .8 flat .62
+  tube r*.79,h*.86,0,1.05 r+1.9,h*.91,0,.85 r+3,h*.66,0,.74 r+1.6,h*.40,0,.76 r*1.07,h*.28,0,1.05 radius .8 flat .62
 
 // --- Glass
 
