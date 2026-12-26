@@ -47,7 +47,7 @@ impl Spout {
         let weights = [g * g * g, 4.0 - 6.0 * f * f + 3.0 * f * f * f, 4.0 - 6.0 * g * g + 3.0 * g * g * g, f * f * f];
         let p = (0..4).fold(V3::ZERO, |p, i| p + at(k + i) * (weights[i] / 6.0));
         // No hand is perfectly still.
-        p + v3(waver(t * 1.3, 0.0), 0.0, waver(t * 1.3, 5.0)) * 0.1
+        p + v3(waver(t * 1.3, 0.0), 0.0, waver(t * 1.3, 5.0)) * 0.1 + v3(waver(t * 5.5, 13.0), 0.0, waver(t * 5.5, 17.0)) * 0.03
     }
 
     /// cm^3 per second leaving the spout.

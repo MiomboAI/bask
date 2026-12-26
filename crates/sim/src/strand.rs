@@ -1,5 +1,6 @@
 //! The falling thread as something to look at.
 
+use crate::stream::waver;
 use crate::thread::Bead;
 use em_base::{v3, V3};
 use em_geo::Mesh;
@@ -24,9 +25,27 @@ pub struct Knot {
     pub r: f32,
     /// How far the section is from round: longer one way, shorter across.
     pub flat: f32,
-    /// Turn of a finer unevenness left by the lip.
-    pub twist: f32,
+    /// When what is there left the lip, and how far waists in it have grown.
+    pub born: f32,
+    pub grown: f32,
 }
+
+impl Knot {
+    /// With the bulges and waists that run down with the liquid.
+    fn waisted(self) -> Knot {
+        let deep = (SEED * self.grown.exp()).min(DEEPEST);
+        let wave = waver(PACE * self.born, 21.0) + 0.6 * waver(1.8 * PACE * self.born, 27.0);
+        Knot { r: self.r * (1.0 + deep * wave), ..self }
+    }
+}
+
+/// How uneven a lip lets the liquid go, and how uneven a thread gets before it
+/// falls apart, as shares of its radius.
+const SEED: f32 = 0.015;
+const DEEPEST: f32 = 0.16;
+/// Waists that leave the lip per second, about: those that grow fastest on a
+/// thread some millimetres wide as fast as it falls from a jug.
+const PACE: f32 = 90.0;
 
 /// Rings around, and knots along, the thread.
 const SIDES: usize = 32;
@@ -37,10 +56,10 @@ pub fn between(a: &Strand, b: &Strand, f: f32) -> Vec<Knot> {
     match (knots(a), knots(b)) {
         (Some(a), Some(b)) => a.iter().zip(&b).map(|(a, b)| {
             let m = |a: f32, b: f32| a + (b - a) * f;
-            Knot { p: a.p.mix(b.p, f), r: m(a.r, b.r), flat: m(a.flat, b.flat), twist: m(a.twist, b.twist) }
+            Knot { p: a.p.mix(b.p, f), r: m(a.r, b.r), flat: m(a.flat, b.flat), born: m(a.born, b.born), grown: m(a.grown, b.grown) }.waisted()
         }).collect(),
-        (Some(k), _) if f < 0.5 => k,
-        (_, Some(k)) if f >= 0.5 => k,
+        (Some(k), _) if f < 0.5 => k.into_iter().map(Knot::waisted).collect(),
+        (_, Some(k)) if f >= 0.5 => k.into_iter().map(Knot::waisted).collect(),
         _ => vec![],
     }
 }
@@ -76,7 +95,7 @@ fn knots(s: &Strand) -> Option<Vec<Knot>> {
             r *= ((high - y) / 0.5).clamp(0.0, 1.0).sqrt();
         }
         let p = a.p.mix(b.p, f);
-        Knot { p: v3(p.x, y, p.z), r, flat: m(a.flat.0, b.flat.0), twist: 2.2 * m(a.born, b.born) }
+        Knot { p: v3(p.x, y, p.z), r, flat: m(a.flat.0, b.flat.0), born: m(a.born, b.born), grown: m(a.grown, b.grown) }
     };
     Some((0..KNOTS).map(knot).collect())
 }
@@ -95,7 +114,7 @@ pub fn tube(open: &[Knot], close: &[Knot]) -> Mesh {
         std::array::from_fn(|j| {
             let a = j as f32 / SIDES as f32 * TAU;
             // An uneven section makes light run in lines along the thread.
-            let r = k.r * (1.0 + k.flat * (2.0 * a + 0.3 * k.twist).cos() + 0.03 * (3.0 * a - 1.7 * k.twist).cos());
+            let r = k.r * (1.0 + k.flat * (2.0 * a + 0.66 * k.born).cos() + 0.03 * (3.0 * a - 3.74 * k.born).cos());
             k.p + (u * a.cos() + v * a.sin()) * r
         })
     };

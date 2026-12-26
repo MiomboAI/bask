@@ -196,7 +196,7 @@ fn line(id: u32, a: &Fell, b: &Fell, f: f32) -> Line {
         (Some(a), Some(b)) => {
             let coil = a.coil.mix(&b.coil, f);
             let axis = (a.at - a.coil.touch()).mix(b.at - b.coil.touch(), f);
-            Some(Foot { at: axis + coil.touch(), r: a.r + (b.r - a.r) * f, coil })
+            Some(Foot { at: axis + coil.touch(), r: a.r + (b.r - a.r) * f, coil, clings: a.clings.mix(b.clings, f) })
         }
         (a, b) => if f < 0.5 { a } else { b },
     };
@@ -240,10 +240,14 @@ fn weld(d: &mut [f32; BLOCK], corner: V3, h: f32, end: &End) {
 }
 
 /// Bend the thread to where it touches down, and return its lower end: as
-/// stout there as what it lays, slipping inside the thread further up.
+/// stout there as what it lays, slipping inside the thread further up. What
+/// meets a steep side bends to that and ends in there, out of sight.
 fn settle(thread: &mut [Knot], f: &Foot) -> Option<End> {
+    let high = 4.0 * f.r + f.clings.len();
     for k in thread.iter_mut() {
-        k.p += f.coil.lean(k.p.y - f.at.y);
+        let up = k.p.y - f.at.y;
+        let near = (1.0 - up / high).clamp(0.0, 1.0);
+        k.p += f.coil.lean(up) + f.clings * (near * near);
     }
     let up = |k: &Knot| (k.p.y - f.at.y).max(0.0) / f.coil.rope;
     let low = thread.iter().filter(|k| k.p.y > f.at.y - f.coil.rope && up(k) < 3.0);

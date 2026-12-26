@@ -22,6 +22,8 @@ pub struct Foot {
     /// Radius of the thread, and how it lies down.
     pub r: f32,
     pub coil: Coil,
+    /// Way from there into a steep side next to it: none on level ground.
+    pub clings: V3,
 }
 
 /// A falling thread at the end of a tick.
@@ -57,7 +59,10 @@ impl Fall {
         // Its momentum presses on the liquid, shared out by the loops.
         let force = film.liquid.density * landed.volume * landed.speed / dt;
         film.press(axis, self.coil.wide + self.coil.rope, force);
-        self.foot = Some(Foot { at: landed.at + off, r, coil: self.coil });
+        let at = landed.at + off;
+        let (gap, n) = film.ground.height(at);
+        let clings = v3(n.x, 0.0, n.z) * -(gap.max(0.0) + r);
+        self.foot = Some(Foot { at, r, coil: self.coil, clings });
         Some(landed)
     }
 }

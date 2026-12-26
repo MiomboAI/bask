@@ -3,8 +3,9 @@
 //! The thread is a chain of beads on its axis with a known volume between any
 //! two. Gravity stretches it, viscosity resists, and its radius follows from
 //! the volume: thick where it comes from, thin where it lands, with a drop at
-//! its head and a tail that thins out when no more comes. Surface tension is
-//! left out: on a pour it carries about a hundredth of the momentum.
+//! its head and a tail that thins out when no more comes. Surface tension does
+//! not slow it down: on a pour it carries about a hundredth of the momentum.
+//! But it makes the section swing about round, and any waist narrower.
 
 use crate::liquid::Liquid;
 use crate::strand::Strand;
@@ -24,6 +25,8 @@ pub struct Bead {
     pub born: f32,
     /// How far the section around it is from round, and how fast that changes.
     pub flat: (f32, f32),
+    /// How many times over a waist around it has grown e-fold.
+    pub grown: f32,
 }
 
 /// What went under during a step.
@@ -104,7 +107,7 @@ impl Thread {
         } else {
             self.beads[n - 1].volume = f.volume;
         }
-        self.beads.push_back(Bead { p: f.at, v: f.v, volume: 0.0, born: self.time, flat: (self.lip(), 0.0) });
+        self.beads.push_back(Bead { p: f.at, v: f.v, volume: 0.0, born: self.time, flat: (self.lip(), 0.0), grown: 0.0 });
     }
 
     /// Length of thread between bead `i` and the next, never quite nothing.
@@ -190,7 +193,8 @@ impl Thread {
     }
 
     /// Surface tension wants the section round. Runny liquid overshoots, so
-    /// that the thread is wide one way, then the other, all the way down.
+    /// that the thread is wide one way, then the other, all the way down. And
+    /// it wants drops: it squeezes the thread where that is thin already.
     fn throb(&mut self, dt: f32) {
         for i in 0..self.beads.len() {
             let (pull, wear) = restore(&self.liquid, self.radius(i).max(THIN));
@@ -198,6 +202,9 @@ impl Thread {
             // Both laws at the end of the step, solved together.
             let v = (v - dt * pull * a) / (1.0 + 2.0 * dt * wear + dt * dt * pull);
             self.beads[i].flat = (a + dt * v, v);
+            // Rayleigh's pace for the waist that grows fastest.
+            let pace = 0.14 * pull.sqrt();
+            self.beads[i].grown += dt * pace * pace / (pace + wear);
         }
     }
 
@@ -226,6 +233,7 @@ impl Thread {
             volume: a.volume * (1.0 - f),
             born: a.born + (b.born - a.born) * f,
             flat: (a.flat.0 + (b.flat.0 - a.flat.0) * f, a.flat.1 + (b.flat.1 - a.flat.1) * f),
+            grown: a.grown + (b.grown - a.grown) * f,
         };
         Some(Landed { at, volume, speed })
     }
