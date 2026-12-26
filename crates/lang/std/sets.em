@@ -72,7 +72,7 @@ set livingroom
 set kitchen lux=1300
   stand = units 200 h=88 d=86 n=3 slab=marble paint color=#2f3b46
   sun around -108 up 20
-  sky clear hazy
+  sky clear
   box 1200,4,1200 round 0 tile square=30 color=#8d5a43 at 0,-4,0
   box 560,4,760 round 0 paint color=#e6e3dc at 60,255,0
   _holedwall w=760 h=255 x=20 hw=170 hh=112 sill=106 paint color=#dcd8cd turn -90 at -205,0,0

@@ -82,7 +82,7 @@ mat blueberry_skin kind=0 bloom=.9
   pit = up*smooth(rim,rim-.07,d)
   rub = smooth(.05,.38,sfbm(q*(2,.8,1.3),3))
   wax = bloom*smooth(-.6,.1,sfbm(q*1.2+id*50,5)+.2*sfbm(q*9,3))*(1-.7*rub)*(1-pit)
-  color = mix(mix(rgb(.018,.014,.034),rgb(.145,.205,.355),wax),mix(rgb(.045,.035,.05),rgb(.012,.008,.010),pit),max(pit,.75*crown))
+  color = mix(mix(rgb(.018,.014,.034),rgb(.12,.175,.32),wax),mix(rgb(.045,.035,.05),rgb(.012,.008,.010),pit),max(pit,.75*crown))
   rough = mix(.24,.68,max(wax,crown,pit))
   displace = .075*crown*(.4+.6*smooth(rim,tip,d))-.17*pit-.05*up*smooth(tip+.3,tip,d)+.035*sfbm(q*1.1,2)
   bump = .003*sfbm(q*12,3)+.02*crown*sfbm(q*(9,2,9),2)
@@ -92,10 +92,10 @@ def blueberry kinds=9 : blueberry_skin
 
 mat strawberry_flesh kind=0
   ripe = smooth(4.3,3.6,p.y+.4*sfbm(p*(1.1,.5,1.1)+kind,2))
-  color = mix(rgb(.80,.42,.20),rgb(.60,.022,.012),ripe)*(1+.2*sfbm(p*.9+id*20,3))
+  color = mix(rgb(.72,.36,.17),rgb(.47,.013,.009),ripe)*(1+.2*sfbm(p*.9+id*20,3))
   rough = .33
   coat = .9
-  coatrough = .07+.08*smooth(-.3,.5,sfbm(p*1.3+kind,3))
+  coatrough = .05+.07*smooth(-.3,.5,sfbm(p*1.3+kind,3))
   sss = .65
   radius = (.32,.05,.035)
   displace = .2*sfbm(p*(.42,.3,.42)+kind,2)+.03*sfbm(p*1.6+kind,2)
