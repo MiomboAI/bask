@@ -536,7 +536,7 @@ def cheese kinds=3 : cheese_paste
 // A strip of dough and butter in layers, wide at one end, rolled up from there
 // and bent into a crescent: on both sides of the middle its edge winds outwards
 // in a spiral. Darkest is the lip of every lap.
-mat pastry kind=0 color=rgb(.38,.14,.034) pale=rgb(.66,.40,.15)
+mat pastry kind=0 color=rgb(.40,.145,.032) pale=rgb(.64,.335,.105)
   q = p+kind*37
   // Along the crescent, whose middle lies at z -2, and around its body.
   along = 6*atan(p.x,4-p.z)
@@ -548,32 +548,35 @@ mat pastry kind=0 color=rgb(.38,.14,.034) pale=rgb(.66,.40,.15)
   f = fract(lap)
   // Over a lap and around the body, in cm.
   o = (2.35*f,turn*6.2832*thick,i*7+kind)
-  // Every lap ends in sheets of dough that stop one behind the other: thin
-  // edges side by side, all the way around, browned along their rims; some
-  // are torn off early or stick together.
-  s = 20*f+1.3*sfbm(o*(.3,.26,1)+3,3)+.35*sfbm(o*(2,.8,1),3)
+  // Every lap ends in sheets of dough that stop one behind the other, some close
+  // together, some with a few millimetres of pale dough between them: thin
+  // browned rims all the way around, a few of them torn off early.
+  s = 12*f+2.4*sfbm((f*2.6,o.y*.14,o.z+3),2)+.45*sfbm(o*(1.6,.9,1),3)
   sheet = fract(s)
-  there = smooth(-.42,.35,sfbm((floor(s)*2.3,o.y*.5,o.z),3)+.3*sfbm(o*(1,1.6,1),2))
-  leaves = max(smooth(.20,.42,f+.2*sfbm(o*(.3,.4,1)+9,3)),smooth(6.3,7,far))
-  edge = smooth(.3,.85,sheet)*smooth(1,.9,sheet)*there
-  // Before that lies a smooth skin with blisters, under a wash of egg.
+  own = cellid((floor(s),i,kind))
+  there = smooth(-.40,.30,sfbm((floor(s)*2.3,o.y*.5,o.z),3)+.3*sfbm(o*(1,1.6,1),2))
+  leaves = max(smooth(.30,.48,f+.22*sfbm(o*(.3,.4,1)+9,3)),smooth(6.3,7,far))
+  edge = smooth(.45+.3*own,.9,sheet)*smooth(1,.93,sheet)*there
+  // Before that lies a smooth skin with blisters, under a wash of egg. It
+  // browns most along its lip and at the tips of the crescent.
   c = cells(q*2.1)
   blister = smooth(.42,.1,c)*step(.55,cellid(q*2.1))*(1-leaves)
   wrinkle = sfbm(o*(6,.9,1),4)
-  lip = smooth(.16,.02,f)
-  bake = clamp(.42+.26*n.y+.45*sfbm(q*.6,2)+.24*sfbm(q*2.4,3)+.25*blister+.35*lip)
-  brown = mix(mix(pale,color,smooth(0,.4,bake)),color*(.36,.30,.34),smooth(.35,1.05,bake))
-  dough = mix(pale,color*1.3,.8*smooth(.15,1,bake+.3*wrinkle))
-  color = mix(brown*(1+.2*wrinkle),mix(dough,brown*.7,.85*edge),leaves)*mix(1,.62,smooth(.14,0,sheet)*leaves*there)
-  rough = mix(.36,.6,leaves*(1-edge))
-  coat = mix(.9,.65*edge,leaves)
+  lip = smooth(.13,.02,f)
+  bake = clamp(.36+.3*smooth(4.4,7.4,far)+.26*n.y+.45*sfbm(q*.6,2)+.24*sfbm(q*2.4,3)+.25*blister+.5*lip)
+  brown = mix(mix(pale,color,smooth(0,.45,bake)),color*(.34,.26,.30),smooth(.4,1.05,bake))
+  dough = mix(pale,color*1.25,.85*smooth(.15,.95,bake+.35*wrinkle+.4*(own-.5)))
+  rim = edge*(.6+.4*smooth(-.3,.3,wrinkle))
+  color = mix(brown*(1+.2*wrinkle),mix(dough,color*(.42,.30,.30),rim),leaves)*mix(1,.62,smooth(.12,0,sheet)*leaves*there)
+  rough = mix(.34,.6,leaves*(1-edge))
+  coat = mix(.95,.7*edge,leaves)
   coatrough = .10+.18*smooth(-.3,.4,sfbm(q*2.1,3))
   sss = .2
   radius = (.09,.05,.025)
   sole = smooth(-.55,-.9,n.y)
   rise = smooth(-.03,.08,f)*(1-.6*smooth(.25,1,f))
   displace = (.17*thick*rise+.07*blister)*(1-.8*sole)+.14*sfbm(q*.45,2)*(1-sole)
-  bump = .055*edge*leaves+.014*wrinkle+.014*(1-leaves)*sfbm(q*(3,3,3),3)+.007*sfbm(q*9,3)
+  bump = .07*edge*leaves+.014*wrinkle+.014*(1-leaves)*sfbm(q*(3,3,3),3)+.007*sfbm(q*9,3)
 
 // What came off the crust.
 mat flaky : pastry
