@@ -72,6 +72,14 @@ pub struct Bvh8 {
 }
 
 impl Bvh8 {
+    /// Boxes that hold everything between them: those two nodes down, or as far
+    /// as there are any.
+    pub fn parts(&self) -> Vec<Aabb> {
+        let below = |k: usize| self.nodes.get(k).into_iter().flat_map(|n| (0..WIDE).map(|i| (n.child[i], n.child_box(i)))).filter(|(_, b)| !b.is_empty());
+        let finer = |(c, b): (u32, Aabb)| if c & LEAF != 0 { vec![b] } else { below(c as usize).map(|k| k.1).collect() };
+        below(0).flat_map(finer).collect()
+    }
+
     /// Visit the leaves a ray crosses, nearest first. `leaf` shortens
     /// `ray.tmax` when it finds a hit, which prunes what lies behind.
     #[inline(always)]

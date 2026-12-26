@@ -4,7 +4,7 @@ use crate::bvh::{Bvh8, Ray};
 use crate::contact::{vertices, Vertex};
 use crate::mesh::Mesh;
 use em_base::simd::fetch;
-use em_base::{par, Aabb, Fx8, Mx8, Xf, V3, V3x8};
+use em_base::{par, Aabb, Fx8, Mx8, Xf, LANES, V3, V3x8};
 use std::sync::Arc;
 
 /// Eight triangles tested together. Unused lanes are degenerate and belong to
@@ -35,6 +35,38 @@ pub struct Shape {
     /// Parallel to `tris` when the mesh deforms, otherwise empty.
     moves: Vec<Tri8Motion>,
     bvh: Bvh8,
+    parts: Parts,
+}
+
+/// Boxes around the parts of a shape, by centre and half size, eight side by
+/// side. When it is turned, these fit into a much smaller box than the one
+/// around all of it does.
+struct Parts(Vec<[V3x8; 2]>);
+
+impl Parts {
+    fn new(bvh: &Bvh8) -> Parts {
+        // Grown by a hair, for the rounding that is to come.
+        let half = |b: &Aabb| b.size() * 0.5 + (b.lo.map(f32::abs) + b.hi.map(f32::abs)) * 1e-6;
+        let eight = |b: &[Aabb]| {
+            let at = |l: usize| &b[l.min(b.len() - 1)];
+            [V3x8::from_lanes(|l| at(l).center()), V3x8::from_lanes(|l| half(at(l)))]
+        };
+        Parts(bvh.parts().chunks(LANES).map(eight).collect())
+    }
+
+    /// The box around them where `xf` puts them.
+    fn around(&self, xf: &Xf) -> Aabb {
+        let axes = [xf.x, xf.y, xf.z];
+        let (to, size) = (axes.map(V3x8::splat), axes.map(|v| V3x8::splat(v.map(f32::abs))));
+        let sum = |by: &V3x8, axes: &[V3x8; 3]| axes[0] * by.x + axes[1] * by.y + axes[2] * by.z;
+        let mut all = Aabb::EMPTY;
+        for [c, half] in &self.0 {
+            let (c, half) = (sum(c, &to) + V3x8::splat(xf.o), sum(half, &size));
+            let (lo, hi) = ((c - half).to_lanes(), (c + half).to_lanes());
+            lo.into_iter().chain(hi).for_each(|p| all.grow(p));
+        }
+        all
+    }
 }
 
 /// `f` of every number below `n`, many at a time on each thread.
@@ -112,7 +144,7 @@ impl Shape {
 
     fn filled(mesh: Mesh, ids: Vec<[u32; 8]>, bvh: Bvh8) -> Shape {
         let (tris, moves): (Vec<_>, Vec<_>) = batched(ids.len(), |k| packet(&mesh, ids[k])).into_iter().unzip();
-        Shape { vertices: vertices(&mesh), mesh, tris, moves: moves.into_iter().flatten().collect(), bvh }
+        Shape { vertices: vertices(&mesh), mesh, tris, moves: moves.into_iter().flatten().collect(), parts: Parts::new(&bvh), bvh }
     }
 
     pub fn bounds(&self) -> Aabb {
@@ -245,7 +277,7 @@ impl Placed {
         }
     }
     pub fn bounds(&self) -> Aabb {
-        let ends = self.xf.map(|x| self.shape.bounds().transformed(&x));
+        let ends = self.xf.map(|x| self.shape.parts.around(&x));
         let mut b = ends[0].union(&ends[1]);
         if self.motion == Motion::Sways {
             // On the way it strays from the straight line by the square of its
@@ -297,7 +329,7 @@ impl World {
         // What has no surface is nowhere, and has no bounds to sort it by.
         let there = |i: &Placed| !i.apart && !i.shape.mesh.tri.is_empty();
         let there: Vec<u32> = (0..items.len() as u32).filter(|&i| there(&items[i as usize])).collect();
-        let boxes: Vec<Aabb> = there.iter().map(|&i| items[i as usize].bounds()).collect();
+        let boxes = batched(there.len(), |k| items[there[k] as usize].bounds());
         let top = Bvh8::build(&boxes, 1, |ids| there[ids[0] as usize]);
         World { items, top }
     }
@@ -502,5 +534,31 @@ mod tests {
             hits += b.is_finite() as u32;
         }
         assert!(hits > 500);
+    }
+
+    /// A box holds its shape however it is turned and wherever it goes while
+    /// the shutter is open, and with less room to spare than a turned box has.
+    #[test]
+    fn boxes_fit_turned_shapes() {
+        let ball = Arc::new(Shape::new(shapes::sphere(10.0, 32)));
+        let mut rng = Rng::new(5);
+        for turn in [0.0, 0.02, 0.4] {
+            let (mut fits, mut loose) = (0.0, 0.0);
+            for _ in 0..20 {
+                let axis = v3(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).norm();
+                let (far, a) = (v3(rng.range(-500.0, 500.0), 0.0, 40.0), rng.range(0.0, 6.0));
+                let at = |a: f32| Xf::translate(far) * Xf::rotate(axis, a) * Xf::translate(v3(0.0, 10.0, 0.0));
+                let placed = Placed::new(ball.clone(), at(a), at(a + turn));
+                let (b, mut own) = (placed.bounds(), Aabb::EMPTY);
+                for s in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    let xf = placed.at(s);
+                    ball.mesh.p.iter().for_each(|p| own.grow(xf.point(*p)));
+                }
+                assert_eq!((b.lo.min(own.lo), b.hi.max(own.hi)), (b.lo, b.hi), "turned by {turn}");
+                fits += b.half_area() / own.half_area();
+                loose += ball.bounds().transformed(&placed.at(0.0)).half_area() / own.half_area();
+            }
+            assert!(fits < 0.85 * loose, "turned by {turn}: {fits} against {loose}");
+        }
     }
 }

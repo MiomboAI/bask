@@ -181,7 +181,7 @@ fn bin(prims: &mut [Prim], leaf_max: usize) -> usize {
 
 impl Node {
     /// Turned inside out where there is no child.
-    fn child_box(&self, i: usize) -> Aabb {
+    pub(super) fn child_box(&self, i: usize) -> Aabb {
         let at = |side: usize| self.b[side][i];
         Aabb::new(v3(at(0), at(2), at(4)), v3(at(1), at(3), at(5)))
     }
