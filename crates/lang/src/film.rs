@@ -629,7 +629,7 @@ impl Stage<'_> {
             let sights = survey::sights(&scene, &names, aspect);
             let things = names.values().any(|n| !n.solid.group.pieces.is_empty());
             let collisions = survey::collisions(&names);
-            let touching = outlines::touching(&names, &scene.camera, aspect).into_iter().map(|(a, b, _)| (a, b)).collect();
+            let touching = outlines::touching(&names, &scene.camera, aspect);
             let cramped = rig.cramped();
             Ok((Survey { sights, things, later: vec![], missed: vec![], collisions, touching, buried_in, cramped, scene }, names))
         };

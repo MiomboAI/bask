@@ -3,7 +3,7 @@
 //! where their edges merely touch, depth is lost and the eye sticks to the spot.
 
 use crate::names::{Named, Names};
-use crate::survey::{crosses, direction, numbered};
+use crate::survey::{crosses, direction, numbered, spread};
 use em_base::Aabb;
 use em_scene::Camera;
 use std::collections::HashMap;
@@ -14,13 +14,19 @@ const COLUMNS: i32 = 96;
 const CROSSING: usize = 8;
 /// More than this of one kind are a heap or a row, in which all things touch.
 const FEW: usize = 3;
+/// A thing whose edge is spread over more than this share of the picture's
+/// width has none that could touch another.
+const SOFT: f32 = 0.01;
 
 /// Pairs of things that stand side by side and whose outlines run along each
-/// other, and how far, as a share of the picture's width.
-pub fn touching(names: &Names, cam: &Camera, aspect: f32) -> Vec<(String, String, f32)> {
+/// other.
+pub fn touching(names: &Names, cam: &Camera, aspect: f32) -> Vec<(String, String)> {
     let mut kinds: HashMap<&str, usize> = HashMap::new();
     names.values().for_each(|n| *kinds.entry(&n.name).or_default() += 1);
-    let things: Vec<_> = numbered(names).into_iter().filter(|(_, n)| !n.blends && kinds[&*n.name] <= FEW).collect();
+    let (eye, ahead) = (cam.xf[0].o, -cam.xf[0].z);
+    let sharp = |n: &Named| spread(cam, ahead.dot(n.bounds().center() - eye)) < SOFT;
+    let single = |n: &Named| !n.blends && kinds[&*n.name] <= FEW;
+    let things: Vec<_> = numbered(names).into_iter().filter(|(_, n)| single(n) && sharp(n)).collect();
     let mut edges: Vec<Option<Vec<(i32, i32)>>> = vec![None; things.len()];
     let mut out = vec![];
     for i in 0..things.len() {
@@ -33,9 +39,8 @@ pub fn touching(names: &Names, cam: &Camera, aspect: f32) -> Vec<(String, String
             }
             let (Some(a), Some(b)) = (&edges[i], &edges[j]) else { continue };
             let near = |p: &&(i32, i32)| b.iter().any(|q| (p.0 - q.0).abs() <= 1 && (p.1 - q.1).abs() <= 1);
-            let along = a.iter().filter(near).count();
-            if along > CROSSING {
-                out.push((things[i].0.clone(), things[j].0.clone(), (along - CROSSING) as f32 / COLUMNS as f32));
+            if a.iter().filter(near).count() > CROSSING {
+                out.push((things[i].0.clone(), things[j].0.clone()));
             }
         }
     }
@@ -85,6 +90,14 @@ mod tests {
         assert!(two(12.0, "around 0").is_empty() && two(3.0, "around 0").is_empty());
         // Nobody asked for exactly this side.
         assert!(two(7.2, "front").is_empty() && two(7.2, "").is_empty());
+    }
+
+    #[test]
+    fn what_is_out_of_focus_has_no_edge_to_touch() {
+        let behind = |stop: &str| {
+            touching(&format!("a = box 10,16,4 at 0,0\nb = box 6,12,4 at 10.3,-60\nshot 2s 85mm {stop} still on a medium around 0 level shift 0"))
+        };
+        assert!(behind("f22").len() == 1 && behind("f1.8").is_empty());
     }
 
     #[test]

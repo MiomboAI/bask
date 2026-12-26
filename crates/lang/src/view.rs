@@ -449,7 +449,9 @@ impl Rig {
         let framed = |up: f32, around: f32| {
             let hold = Hold { up: hold.up + up, around: hold.around + around, ..hold };
             let front = direction(hold.up.clamp(-89.0, 89.0), hold.around);
-            Rig::framed(view.clone(), hold, front, aspect, dur, seed, site)
+            let mut r = Rig::framed(view.clone(), hold, front, aspect, dur, seed, site);
+            r.hold.fstop = stop.unwrap_or_else(|| r.stopped(&target));
+            r
         };
         let judged = |a: Option<Angle>| free && a.is_none_or(|a| !a.exact);
         let (mut r, mut up) = (framed(0.0, 0.0), 0.0);
@@ -459,13 +461,10 @@ impl Rig {
             let mut other = (2..16).map(|k| if k % 2 == 0 { k as f32 } else { 1.0 - k as f32 }).map(|up| (framed(up, 0.0), up));
             (r, up) = other.find(|(r, _)| !r.strip(site.names)).unwrap_or((r, up));
         }
-        // Outlines that run along each other part when it steps aside.
-        if judged(view.around) && r.touches(site.names) > 0.0 {
-            let steps = compose::ASIDE.map(|k| {
-                let r = framed(up, k);
-                (r.touches(site.names) + compose::strain(k), r)
-            });
-            r = steps.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map_or(r, |best| best.1);
+        // Outlines that run along each other part when it steps aside; if they
+        // do not, it stays.
+        if judged(view.around) && r.touches(site.names) {
+            r = compose::ASIDE.iter().map(|k| framed(up, *k)).find(|r| !r.touches(site.names)).unwrap_or(r);
         }
         if shift.is_none() {
             r.hold.shift.0 = 0.5 * r.balanced(&target, side, site.names);
@@ -570,11 +569,10 @@ impl Rig {
         })
     }
 
-    /// How far outlines run along each other when the shot begins and when it
-    /// ends.
-    fn touches(&self, names: &Names) -> f32 {
+    /// Do outlines run along each other when the shot begins or when it ends?
+    fn touches(&self, names: &Names) -> bool {
         let at = |t: f32| outlines::touching(names, &self.camera(t, self, t, [V3::ZERO; 2]), self.aspect);
-        [0.0, self.dur].iter().flat_map(|t| at(*t)).map(|(_, _, along)| along).sum()
+        [0.0, self.dur].iter().any(|t| !at(*t).is_empty())
     }
 
     /// Where the subject goes, in half widths from the middle, so that the

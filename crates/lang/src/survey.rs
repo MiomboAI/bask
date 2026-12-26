@@ -99,8 +99,7 @@ pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
                 (top, bottom) = (top.min(k / w), bottom.max(k / w + 1));
                 if t < first[k] * 1.0005 + 1e-3 {
                     seen += 1;
-                    let depth = t * -cam.xf[0].z.dot(*d);
-                    blur = blur.min(cam.pupil() * (1.0 / depth - 1.0 / cam.focus[0]).abs() / cam.half_width());
+                    blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(*d)));
                 }
             }
             if all == 0 {
@@ -231,6 +230,11 @@ fn listed(names: &Names) -> Vec<(String, Rc<Solid>)> {
         vec![(format!("{} x{}", kind[0].0, kind.len()), Solid::new(g))]
     };
     kinds.into_iter().flat_map(together).collect()
+}
+
+/// How far a point at this depth is spread, as a share of the picture's width.
+pub(crate) fn spread(cam: &Camera, depth: f32) -> f32 {
+    cam.pupil() * (1.0 / depth - 1.0 / cam.focus[0]).abs() / cam.half_width()
 }
 
 /// Where the ray through column `x` and row `y` of `w` by `h` goes.
