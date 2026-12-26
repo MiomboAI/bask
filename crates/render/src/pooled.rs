@@ -8,12 +8,16 @@
 //! Before that, what stands out above all around it gives to them what it has
 //! more: places are finer than what is seen of them, so that no light falls on
 //! one alone.
-//! Shadows and pools of light keep their edges.
+//! Shadows and pools of light keep their edges. But luck is part of the light:
+//! what only one path in a thousand finds is real, and all of them would find
+//! too little without it. So in the end every region gets as much light as its
+//! paths have found.
 
 use crate::cells::Cells;
 use crate::places::{Asked, Received};
 use em_base::{par, V3};
 use std::array::from_fn;
+use std::collections::HashMap;
 
 /// What a place has more than any around it is shared among them all as long
 /// as it makes them brighter by no more than this share. More would show.
@@ -29,6 +33,11 @@ const LUCKY: f32 = 12.0;
 /// of this many more.
 const RARE: f32 = 6.0;
 const WITNESSES: usize = 2;
+/// Regions that keep their light are `2^REGION` places wide.
+const REGION: i32 = 4;
+/// Paths of a region that know as much about what was lost there as is known
+/// from everywhere.
+const SURE: f32 = 256.0;
 
 /// What is known of the light that body and interface of a place send on, and
 /// the variance of it.
@@ -55,7 +64,47 @@ pub fn pooled(places: &[&[Asked]], lit: &[Received]) -> Vec<[V3; 2]> {
     for round in 0..ROUNDS {
         known = par::map(places.len(), |i| mean(&known, lit, &around(i, 1 << round)));
     }
-    known.into_iter().map(|k| k.light).collect()
+    let (regions, all) = accounts(&known, lit, places);
+    par::map(places.len(), |i| {
+        let near = places[i][0].cell.between(REGION).filter_map(|(c, share)| Some((regions.get(&c.key())?, share)));
+        let owed = near.fold(Account::default(), |sum, (a, share)| sum.and(a, share)).owed(&all);
+        from_fn(|k| known[i].light[k] * owed[k])
+    })
+}
+
+/// Light that the paths of a region have found and that its places know of.
+#[derive(Copy, Clone, Default)]
+struct Account {
+    paths: f32,
+    found: [V3; 2],
+    known: [V3; 2],
+}
+
+impl Account {
+    fn and(&self, a: &Account, share: f32) -> Account {
+        let sum = |x: &[V3; 2], y: &[V3; 2]| from_fn(|k| x[k] + y[k] * share);
+        Account { paths: self.paths + a.paths * share, found: sum(&self.found, &a.found), known: sum(&self.known, &a.known) }
+    }
+
+    /// How many times as bright as they are known its places should be. Few
+    /// paths have not much to say against `all`.
+    fn owed(&self, all: &Account) -> [V3; 2] {
+        let ratio = |a: &Account, k: usize| (a.found[k] + V3::splat(1e-12)) / (a.known[k] + V3::splat(1e-12));
+        let sure = self.paths / (self.paths + SURE);
+        from_fn(|k| ratio(self, k) * sure + ratio(all, k) * (1.0 - sure))
+    }
+}
+
+/// The accounts of all regions by the keys of their cells, and of them all.
+fn accounts(known: &[Known], lit: &[Received], places: &[&[Asked]]) -> (HashMap<u64, Account>, Account) {
+    let (mut regions, mut all) = (HashMap::<u64, Account>::new(), Account::default());
+    for ((k, l), a) in known.iter().zip(lit).zip(places) {
+        let own = Account { paths: 1.0, found: l.light, known: k.light };
+        let region = regions.entry(a[0].cell.wider(REGION).key()).or_default();
+        *region = region.and(&own, l.paths);
+        all = all.and(&own, l.paths);
+    }
+    (regions, all)
 }
 
 /// What the first of `places` knows, but for what a path has brought by luck.
@@ -150,10 +199,11 @@ mod tests {
         (0..N * N).map(place).unzip()
     }
 
-    /// One path in 400 brings a hundred times as much as it should.
+    /// One path in 400 brings a hundred times as much as others do. All have
+    /// found `truth` on average.
     fn found(truth: f32, r: &mut Rng) -> Received {
         const PATHS: usize = 8;
-        let paths: [f32; PATHS] = std::array::from_fn(|_| truth * r.f() * 2.0 * if r.f() < 0.0025 { 100.0 } else { 1.0 });
+        let paths: [f32; PATHS] = from_fn(|_| truth * r.f() * 2.0 / 1.2475 * if r.f() < 0.0025 { 100.0 } else { 1.0 });
         let mean = paths.iter().sum::<f32>() / PATHS as f32;
         let var = paths.iter().map(|p| (p - mean).powi(2)).sum::<f32>() / PATHS as f32;
         let peak = paths.iter().fold(0.0f32, |a, b| a.max(*b)) / PATHS as f32;
@@ -174,6 +224,10 @@ mod tests {
         };
         let (before, after) = (error(&|i| lit[i].light[0].x, false), error(&|i| known[i][0].x, false));
         assert!(after < 0.15 && after < before * 0.1, "error {before} before, {after} after");
+        // As much light as was found in all.
+        let sum = |light: &dyn Fn(usize) -> f32| (0..N * N).map(light).sum::<f32>();
+        let (found, kept) = (sum(&|i| lit[i].light[0].x), sum(&|i| known[i][0].x));
+        assert!((kept / found - 1.0).abs() < 0.02, "{kept} of {found} is left");
         assert!(error(&|i| known[i][1].x, true) < 0.25, "the lamp lost its light");
         // No lucky place is left to show as a spot.
         let even = |i: &usize| (6..N).contains(&(i / N)) && (i % N).abs_diff(N / 2) > 3;

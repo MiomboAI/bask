@@ -69,6 +69,26 @@ impl Cell {
         })
     }
 
+    /// The cell `2^n` times as large that this one is in.
+    pub fn wider(self, n: i32) -> Cell {
+        Cell { level: self.level + n, at: self.at.map(|a| a >> n), ..self }
+    }
+
+    /// The cells `2^n` times as large with this one between their centres, and
+    /// the share of each in a value that is interpolated here.
+    pub fn between(self, n: i32) -> impl Iterator<Item = (Cell, f32)> {
+        let half = 1 << (n - 1);
+        let from = self.at.map(|a| a.wrapping_sub(half));
+        (0..8).map(move |k| {
+            let up = [k & 1, k >> 1 & 1, k >> 2];
+            let share = (0..3).fold(1.0, |w, a| {
+                let part = ((from[a] & ((1 << n) - 1)) as f32 + 0.5) / (1 << n) as f32;
+                w * if up[a] == 1 { part } else { 1.0 - part }
+            });
+            (Cell { level: self.level + n, at: from_fn(|a| (from[a] >> n) + up[a]), ..self }, share)
+        })
+    }
+
     /// Never zero, and even: the lowest bit is free.
     pub fn key(&self) -> u64 {
         let [x, y, z] = self.at.map(|v| v as u32 as u64);
@@ -169,6 +189,18 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), n);
         assert!(keys.iter().all(|k| k & 1 == 0));
+    }
+
+    #[test]
+    fn large_cells_interpolate_at_small_ones() {
+        let f = |p: V3| 3.0 + p.x * 2.0 - p.y + p.z * 0.5;
+        for at in [[0, 0, 0], [-1, 5, 7], [-9, -8, 3], [100, -101, 64]] {
+            let c = Cell { level: -1, at, owner: 3 };
+            let (share, value) = c.between(3).fold((0.0, 0.0), |(s, v), (b, w)| (s + w, v + w * f(b.center())));
+            assert!((share - 1.0).abs() < 1e-6 && (value - f(c.center())).abs() < 1e-3, "{at:?}: {share} {value}");
+            let off = (c.wider(3).center() - c.center()).map(f32::abs);
+            assert!(c.wider(3).edge() == 4.0 && off.x.max(off.y).max(off.z) < 2.0, "{at:?} is not in {:?}", c.wider(3));
+        }
     }
 
     /// Many threads fill a small table and always read what belongs to a cell;
