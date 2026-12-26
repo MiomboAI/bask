@@ -41,7 +41,7 @@ const FIELDS: &[(&str, Slot, usize)] = &[
 /// `stock` is a density in g/cm^3, the speed of sound in km/s and the number of
 /// swings after which a blow has died down.
 const REST: &[&str] =
-    &["bump", "displace", "ior", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth", "visc", "foam", "soaks", "fabric", "stock"];
+    &["bump", "displace", "ior", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth", "visc", "foam", "fizz", "soaks", "fabric", "stock"];
 
 /// Setting that enlarges the whole pattern of a material, relief included.
 const COARSE: &str = "coarse";
@@ -76,6 +76,8 @@ pub struct Mat {
     /// last on it.
     pub visc: Option<f32>,
     pub foam: f32,
+    /// As a drink: how much it sparkles.
+    pub fizz: f32,
     /// What it takes in of a liquid poured over it, as a depth in cm.
     pub soaks: f32,
     /// As cloth: g/m^2, and resistance to bending in gf cm^2/cm.
@@ -444,6 +446,7 @@ impl Builder<'_> {
         m.program = self.env.graph.as_ref().unwrap().compile(&outs);
         let visc = constant(self, "visc")?.map(|v| v.x);
         let foam = scalar(self, "foam", 0.4)?.max(0.0);
+        let fizz = scalar(self, "fizz", 0.0)?.max(0.0);
         let soaks = scalar(self, "soaks", 0.0)?.max(0.0);
         let fabric = match self.env.own("fabric").map(|v| v.val.nums()) {
             None => [160.0, 0.08],
@@ -455,7 +458,7 @@ impl Builder<'_> {
             speed: v.y.max(0.01),
             ring: v.z.max(0.5),
         });
-        Ok(Mat { mat: Arc::new(m), displace, grained: self.env.asked_sides, visc, foam, soaks, fabric, stock, key })
+        Ok(Mat { mat: Arc::new(m), displace, grained: self.env.asked_sides, visc, foam, fizz, soaks, fabric, stock, key })
     }
 
     /// Slopes of the bump height, if it has any. Relief too fine for a pixel

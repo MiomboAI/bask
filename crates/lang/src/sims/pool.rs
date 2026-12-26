@@ -1,6 +1,7 @@
 //! Liquid in vessels: `mug with coffee 85%`, at rest until something is
 //! poured or falls in.
 
+use super::fizz::Fizz;
 use super::pour::{liquid, Jug};
 use super::{Order, Task};
 use crate::ast::Span;
@@ -253,8 +254,15 @@ impl Builder<'_> {
         let key = [y, inside.foot.x, inside.foot.z].iter().fold(Arc::as_ptr(&inside) as u64, |k, v| hash::combine64(k, v.to_bits() as u64));
         let mats = [mat];
         let still = inside.clone();
+        let much = mats[0].fizz;
         let shape = self.shape(key, &mats, move || Ok(still.body(y, still.rings(y, 0.8), |_, _| (0.0, 0.0, 0.0)))).or_else(|e| err(at, e))?;
         let id = hash::combine64(self.env.seed, 0x6c6971);
+        if much > 0.0 {
+            let air = self.material(&MatRef { name: "air".into(), ..MatRef::default() }, at)?;
+            let fizz = Fizz { vessel: inside.clone(), level: y, much, mats: [air].into() };
+            let id = hash::combine64(id, 1);
+            vessel.sims.push(Order { tag: id, id, xf: Xf::ID, task: Task::Fizz(Rc::new(fizz)) });
+        }
         let fill = Fill {
             volume: inside.volume(y),
             liquid: liquid(&mats[0]),
@@ -303,6 +311,15 @@ mod tests {
             assert!((ball - milk - 0.7).abs() < 0.15, "{ball} over {milk}: {src}");
             assert!((top(&mut s, 20, "plastic") - ball).abs() < 0.05);
         }
+    }
+
+    #[test]
+    fn soda_sparkles_and_water_does_not() {
+        let highest = |s: &mut crate::Stage, frame: usize| made_of(s, frame, "air").iter().map(|i| i.shape.bounds().hi.y).fold(0.0, f32::max);
+        let [soda, water] = ["soda", "water"].map(|d| Film::compile(&format!("tumbler with {d} 70%\nshot 1s")).unwrap());
+        let (mut soda, mut water) = (soda.stage(0, Cache::default()).unwrap(), water.stage(0, Cache::default()).unwrap());
+        assert!(highest(&mut soda, 0) > 5.0 && highest(&mut soda, 0) != highest(&mut soda, 9));
+        assert_eq!(highest(&mut water, 0), 0.0);
     }
 
     #[test]

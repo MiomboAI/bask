@@ -481,6 +481,10 @@ mat water
   depth = 60
   visc = .001
 
+// Water that sparkles: `fizz` says how much.
+mat soda : water
+  fizz = 1
+
 // Bubbles in a liquid: nothing, with priority.
 mat air : water
   tint = #fff
@@ -499,13 +503,13 @@ mat whitewine : wine
   absorb = rgb(.055,.08,.24)
 mat rose : wine
   absorb = rgb(.05,.34,.27)
-mat beer : water
+mat beer : soda
   ior = 1.345
   absorb = rgb(.06,.165,.55)
 mat whisky : water
   ior = 1.357
   absorb = rgb(.08,.34,1.3)
-mat cola : water
+mat cola : soda
   ior = 1.349
   absorb = rgb(1.3,2.9,5.6)
 mat honey : water
@@ -840,19 +844,19 @@ mod wet k=.8
 // drink, and tracks where some have run down. Some are still on their way, by
 // fits and starts, a heavy drop at the head.
 mod misted high=999 k=.5
-  a = p*2.7
-  c = p*7.5+7
-  big = step(.6-.4*k,cellid(a))*(.14+.36*fract(cellid(a)*37)^2)
-  low = .16+.3*fract(cellid(c)*37)^2
-  dome = max((sqrt(max(1.7*big*big-cells(a)^2,0))-.84*big)/2.7,(sqrt(max(1.7*low*low-cells(c)^2,0))-.84*low)/7.5,0)
+  a = p*2.5
+  c = p*7+7
+  big = step(.5-.4*k,cellid(a))*(.22+.36*fract(cellid(a)*37)^2)
+  low = .24+.3*fract(cellid(c)*37)^2
+  dome = max((sqrt(max(1.7*big*big-cells(a)^2,0))-.84*big)/2.5,(sqrt(max(1.7*low*low-cells(c)^2,0))-.84*low)/7,0)
   turn = atan(p.z,p.x)*2.6
   lane = (floor(turn),floor(p.y/7),id*97)
   side = fract(turn)-.5+.06*sin(p.y*1.9+lane.x)+.03*sin(p.y*4.7)
   way = fract(p.y/7)-hash(lane+50)
-  long = if(hash(lane+21)>.5,.10+.05*t+.02*sin(t*2.6+9*hash(lane)),.6)
-  here = step(.62,hash(lane))
-  run = here*smooth(.13,.09,abs(side))*step(way,0)*step(-long,way)
-  head = here*max(sqrt(max(.05-(side*1.4)^2-((way+long)*7)^2,0))-.13,0)
+  long = if(hash(lane+21)>.3,.12+.07*t+.03*sin(t*2.6+9*hash(lane)),.6)
+  here = step(.45,hash(lane))
+  run = here*smooth(.15,.10,abs(side))*step(way,0)*step(-long,way)
+  head = here*max(sqrt(max(.06-(side*1.4)^2-((way+long)*7)^2,0))-.13,0)
   bump = bump+.65*max(dome*(1-run),head)*step(0,p.x*n.x+p.z*n.z)*smooth(high+.2,high-.4,p.y)
 
 // Settles on what faces up and in hollows, wiped off the edges.

@@ -107,8 +107,8 @@ on is that one's `soaks` in cm) runs from 14 cm above, or `from 5,20,0`
 ml/s, `after 1s`, `for 3s`; `after -2s` starts under way, and with `rate 10 after
 -4s` honey runs down the front from the first frame on. It covers what lies there
 and strings down from what is held in the air (`honey_dipper tilt -35,0 at
-0,14,0`). A cup, bowl or glass fills up (`with water 70%` fills it before), with
-waves and bubbles; `pour milk in mug` clouds the coffee. `pour wine in glass
+0,14,0`). A cup, bowl or glass fills up (`with water 70%` fills it before, `with
+soda 70%` sparkles), with waves and bubbles; `pour milk in mug` clouds the coffee. `pour wine in glass
 from bottle` shows what it comes out of, held over the glass (`kettle`, `jug`, any
 object of yours: out of the part it calls `mouth`, or over its rim).
 **Steam** `steam on mug` and `smoke on candle`: `thick 2`, `tall 30`, `draft

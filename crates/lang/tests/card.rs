@@ -24,7 +24,7 @@ fn what_it_mentions_in_passing_works_too() {
         "mug loose after 1s", "drop 12 blueberry on table from 20", "ball 2 loose push 90,0,0 bounce .6",
         "pour honey on it", "pour honey on it from 0,20,0 rate 8 after 1s for 3s", "pour paint visc 5 on it after -2s", "text \"OPEN\" 12 depth 2 serif bold flat",
         "box 9 oak color #a97 rough .3", "tree birch 12m", "bush", "fern", "flower", "litter", "poppy", "tulip yellow", "sunflower", "vase\n    bunch 5 rose", "bunch 3 spoon in mug", "rock 30 mossy .5", "stones", "tumbler glass tint #3a7", "box 9 steel worn dusty .4", "box 9 stone wet",
-        "tumbler with water 70%", "box 9,3,4 round .5", "cyl 3 5 top 2 hole 1", "disc 4 hole 1", "sheet 20,20",
+        "tumbler with water 70%", "tumbler with soda 70%", "box 9,3,4 round .5", "cyl 3 5 top 2 hole 1", "disc 4 hole 1", "sheet 20,20",
         "extrude 0,0 4,0 4,3 height 2", "tube 0,0,0 3,4,0,.5 5,5,5 radius .2 flat 1", "band 0,0 3,2 6,0 width 4 thick .2",
         "tube cos(u*50),u*9,sin(u*50) radius .2", "height 20,20 noise(p)", "solid 9,9,9 len(p)-4 cut p.x-1 inner oak",
         "box 9 warp (p.x,p.y+.1*p.x,p.z)", "bulb 3 lumens 400 kelvin 2700", "panel 5,5 nits 4000", "vapor 5,9,5 noise(p+t)", "vapor 5,9,5 noise(p+t) nits 9000",
