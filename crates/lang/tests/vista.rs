@@ -272,3 +272,35 @@ fn waves_foam_where_the_land_comes_up() {
     let (shore, _) = foam("sea fetch .5 swell 0 breeze 2");
     assert!(shore < 0.01, "a lake only laps: {shore}");
 }
+
+/// Highest thing over the horizon in each of 18 directions across a view 54
+/// degrees wide, in degrees.
+fn skyline(ground: &str) -> Vec<f32> {
+    let s = &scenes(&format!("{ground}\nshot 1s 35mm from 0,160,0 to 0,160,-1000\n"), &[0.0])[0];
+    let mut high = vec![0.0f32; 18];
+    for i in s.items.iter().filter(|i| i.shape.bounds().size().y > 100.0) {
+        for p in i.shape.mesh.p.iter().map(|p| i.xf[0].point(*p) - v3(0.0, 160.0, 0.0)) {
+            let (across, up) = ((p.x / -p.z).atan().to_degrees(), (p.y / p.x.hypot(p.z)).atan().to_degrees());
+            if p.z < 0.0 && across.abs() < 27.0 {
+                let k = ((across + 27.0) / 3.0) as usize;
+                high[k.min(17)] = high[k.min(17)].max(up);
+            }
+        }
+    }
+    high
+}
+
+#[test]
+fn trees_close_the_view_over_open_ground() {
+    let far = skyline("ground soil");
+    let seen = far.iter().filter(|h| (0.3..5.0).contains(*h)).count();
+    assert!(seen > 12 && far.iter().all(|h| *h < 5.0), "{far:?}");
+    assert!(skyline("ground soil bare").iter().all(|h| *h < 0.3));
+}
+
+#[test]
+fn mountains_rise_ahead_of_an_open_valley() {
+    let high = skyline("ground sand mountains");
+    let top = high.iter().copied().fold(0.0, f32::max);
+    assert!(top > 8.0 && top < 30.0, "{high:?}");
+}

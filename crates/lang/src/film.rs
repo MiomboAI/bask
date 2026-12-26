@@ -34,6 +34,7 @@ const STD: &[(&str, &str)] = &[
     ("parts", include_str!("../std/parts.em")),
     ("food", include_str!("../std/food.em")),
     ("outdoors", include_str!("../std/nature.em")),
+    ("outdoors", include_str!("../std/far.em")),
     ("flowers", include_str!("../std/flowers.em")),
     ("furniture", include_str!("../std/furniture.em")),
     ("places", include_str!("../std/sets.em")),

@@ -71,11 +71,12 @@ hills`, `mountains` (around an open valley); `ground grass lake`, `ground sand
 beach` and `ground grass cliffs` have water ahead of the origin, `ground leaves
 brook` a stream that passes on the right, and with `waterfall` it comes over a
 ledge ahead, 3 m high. `ground asphalt puddles .5` is wet, and `rained` leaves
-rings of rain on it, as on a `sea rained`. `ground grass woods` ends at trees.
+rings of rain on it, as on a `sea rained`. Hedges, a farm and firs on the heights
+close the view, a belt of `woods` closes it nearer by, `bare` ground is empty.
 `land EXPR(p) [material]` is the bare surface, with `eroded(p/40000)` for worn
 heights. `sea` is open water with waves for the wind (`sea fetch 5 swell 0`: 5 km
 of water upwind, no old waves), at height 0 (`at 0,-300,0`: lower); land stands
-out of it, whose origin is at 0.
+out of it, whose origin is at 0. `ship` is a coaster for its horizon.
 **Plants** `meadow` is grass with flowers, `forest` (`birch|pine|fir`) a wood with
 ferns, bushes and what fell. By themselves: `tree birch|pine|fir|palm 12m`, `bush
 fern tuft tallgrass reed litter`, `rock 30 mossy .5` (radius) and `stones`; flowers `daisy poppy
