@@ -21,7 +21,7 @@ use crate::bodies::Inside;
 use crate::camera;
 use crate::frame::{Part, Settings, PARTS};
 use crate::lens::Lens;
-use crate::lights::Facing;
+use crate::lights::{Facing, Sees};
 use crate::media::offsets;
 use crate::neighbours::Neighbours;
 use crate::places::Asked;
@@ -86,10 +86,11 @@ struct Paths {
     from: Vec<V3>,
     beta: Vec<V3>,
     /// For whose sake light was asked for at the last surface, as `Facing` has
-    /// it: `side`, `mirrors`, and `body`, `gloss` and `width2` in one.
+    /// it: `side`, `mirrors`, `body`, `gloss` and `width2` in one, and `sees`.
     side: Vec<V3>,
     mirrors: Vec<V3>,
     sends: Vec<V3>,
+    sees: Vec<Sees>,
     /// Shutter time in [0, 1].
     s: Vec<f32>,
     /// Density with which `d` was sampled, against which the chance to find
@@ -153,6 +154,7 @@ impl Paths {
             side: v(),
             mirrors: v(),
             sends: vec![V3::X; n],
+            sees: vec![Sees::ALL; n],
             s: f(),
             pdf: vec![-SURE; n],
             found: vec![f32::INFINITY; n],
@@ -192,6 +194,7 @@ impl Paths {
         [&mut self.steps, &mut self.s, &mut self.pdf, &mut self.found, &mut self.foot, &mut self.spread, &mut self.fan, &mut self.blur]
             .into_iter()
             .for_each(|v| twice(v, i));
+        twice(&mut self.sees, i);
         twice(&mut self.inside, i);
         twice(&mut self.turns, i);
         twice(&mut self.part, i);
@@ -252,12 +255,13 @@ impl Paths {
         f.side.store_at(&mut self.side, idx, lanes);
         f.mirrors.store_at(&mut self.mirrors, idx, lanes);
         V3x8::new(f.body, f.gloss, f.width2).store_at(&mut self.sends, idx, lanes);
+        lanes.each().for_each(|l| self.sees[idx[l] as usize] = f.sees[l]);
     }
 
     fn facing(&self, idx: &[u32; LANES]) -> Facing {
         let sends = V3x8::load_at(&self.sends, idx);
         let (side, mirrors) = (V3x8::load_at(&self.side, idx), V3x8::load_at(&self.mirrors, idx));
-        Facing { side, mirrors, body: sends.x, gloss: sends.y, width2: sends.z }
+        Facing { side, mirrors, body: sends.x, gloss: sends.y, width2: sends.z, sees: idx.map(|i| self.sees[i as usize]) }
     }
 
     fn add(&mut self, i: usize, light: V3) {
@@ -378,6 +382,8 @@ pub enum Errand {
 /// Who knows light by place.
 #[derive(Copy, Clone, PartialEq)]
 pub enum Store {
+    /// Which lights can be seen, for all that ask them.
+    Outlook,
     /// All but what comes straight from lamps, for paths that have been
     /// scattered.
     Bounced,

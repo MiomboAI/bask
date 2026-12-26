@@ -15,6 +15,7 @@ use crate::matter::{Goal, Matter, Sight};
 use crate::media;
 use crate::openings::Pane;
 use crate::openness::openness;
+use crate::outlook::Outlook;
 use crate::scenery::{self, Scenery};
 use crate::shafts::Shafts;
 use crate::sky::Dome;
@@ -77,6 +78,8 @@ pub struct Prepared<'a> {
     /// Openings of the scene itself.
     pub gaps: Vec<Pane>,
     pub lights: Lights,
+    /// Which of them can be seen from where.
+    pub outlook: Outlook,
     /// The sky, when the scene stands under one.
     pub sky: Option<Arc<Dome>>,
     /// All that is built, scenery too, where light comes in from outside.
@@ -104,19 +107,24 @@ impl<'a> Prepared<'a> {
         let open = outside.sky.is_some() || outside.scenery.is_some();
         let room = open.then(|| around.iter().fold(matter.world.bounds(), |b, w| b.union(&w.bounds())));
         let view = View::new(scene, &bokeh, set);
-        let seen: Vec<V3> = view.surfaces(&matter, SEEN).iter().map(|s| s.0).collect();
-        let sunshine = outside.sun.map(|(dir, _)| Sunshine::new(dir, &seen, &matter.world, &around));
         let lot = if set.exact { set.seed } else { 0 };
         let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|sun| Shafts::new(sun, &scene.camera, &matter.world, lot));
         let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
         let gaps = if outside.env.is_some() { gaps(&matter, &view) } else { vec![] };
+        // In the open it can reach nearly everything.
+        let between_walls = !gaps.is_empty() || outside.scenery.as_ref().is_some_and(|s| !s.openings.is_empty());
+        let sunshine = outside.sun.filter(|_| between_walls).map(|(dir, _)| {
+            let seen: Vec<V3> = view.surfaces(&matter, SEEN).iter().map(|s| s.0).collect();
+            Sunshine::new(dir, &seen, &matter.world, &around)
+        });
         let lamps = [&scene.lights[..], &clouds.lamps].concat();
         let luminous = Luminous::new(&scene.items, &matter, |i| bokeh.has_speck(i), lot);
         let lights = Lights::new(&lamps, luminous, &outside, &gaps, sunshine, |env, openings| openness(&matter, env, openings, &view));
         let Outside { sky, scenery, .. } = outside;
         let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
-        let (bounced, blurred, airlight) = (Bounced::default(), Blurred::default(), Airlight::default());
-        let mut r = Prepared { scene, view, matter, gaps, lights, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts, airlight };
+        let (outlook, bounced, blurred, airlight) = (Outlook::default(), Bounced::default(), Blurred::default(), Airlight::default());
+        let mut r = Prepared { scene, view, matter, gaps, lights, outlook, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts, airlight };
+        r.outlook = Outlook::new(&r, set);
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
         r.spots = Spots::new(&r, set);

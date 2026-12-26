@@ -25,6 +25,7 @@ pub mod media;
 mod neighbours;
 pub mod openings;
 pub mod openness;
+pub mod outlook;
 pub mod patches;
 pub mod path;
 mod places;

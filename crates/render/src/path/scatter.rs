@@ -7,9 +7,11 @@ use super::surface::{surface, Faces, Slots};
 use super::{dim, work, Chain, Errand, Paths, Store, Tracer, LANES, WAVE_DIMS};
 use crate::bodies::Crossing;
 use crate::camera;
+use crate::cells::Cell;
 use crate::frame::{Part, PARTS};
-use crate::lights::Facing;
+use crate::lights::{Facing, Sees};
 use crate::media::offsets;
+use crate::places::Asked;
 use crate::spots::tells_gloss;
 use crate::walk::{walk, Body};
 use em_base::hash::{combine, Rng};
@@ -85,6 +87,8 @@ pub(super) struct Packet<'l> {
     pub settled: Mx8,
     /// What the path has got for that light.
     pub known: V3x8,
+    /// Which lights can be seen from there.
+    pub sees: [Sees; LANES],
     /// For whose sake it asks for light.
     pub facing: Facing,
 }
@@ -93,11 +97,14 @@ impl Packet<'_> {
     /// What it makes of light by where that comes from.
     fn faces(&self) -> Facing {
         let o = self.bsdf.outline();
-        let side = V3x8::select(self.sub | Mx8::splat(!self.m.lets_light_through()), self.outward, V3x8::zero());
         // Which lamps the rays of a pixel find in a mirror depends on how far
         // away these are, so all of them are asked.
         let body = self.cone.as_ref().map_or(o.body, |c| c.lanes.select(Fx8::one(), o.body));
-        Facing { side, body, gloss: o.gloss, mirrors: o.mirrors, width2: o.width.sq() }
+        Facing { side: self.side(), body, gloss: o.gloss, mirrors: o.mirrors, width2: o.width.sq(), sees: self.sees }
+    }
+    /// The side from which light counts; zero if it may come from all around.
+    pub fn side(&self) -> V3x8 {
+        V3x8::select(self.sub | Mx8::splat(!self.m.lets_light_through()), self.outward, V3x8::zero())
     }
     /// Light comes from one side only, and nothing shines through.
     pub fn is_opaque(&self) -> bool {
@@ -109,6 +116,12 @@ impl Packet<'_> {
     /// Radius of the footprints.
     pub fn foot(&self) -> Fx8 {
         self.faces.foot
+    }
+    /// Where lane `l` is, as what a scout has found out: it lies in `cell` and
+    /// gets its light from the side of `n`.
+    pub fn asked(&self, p: &Paths, l: usize, cell: Cell, n: V3) -> Asked {
+        let i = self.idx[l] as usize;
+        Asked { cell, p: self.at.lane(l), n, d: p.d[i], s: p.s[i], foot: self.faces.foot.lane(l) }
     }
     /// Random numbers by lane for interpolating what is stored in `Cells`.
     pub fn between_cells(&self) -> impl Fn(usize) -> [f32; 3] {
@@ -192,6 +205,7 @@ impl Tracer<'_> {
             far: Mx8::splat(lampless),
             settled: Mx8::splat(false),
             known: V3x8::zero(),
+            sees: [Sees::ALL; LANES],
             facing: Facing::matte(V3x8::zero()),
         };
         // First rough surface: record what the denoiser should respect.
@@ -218,6 +232,7 @@ impl Tracer<'_> {
             self.through_body(p, &mut k, &surf, share);
         }
         k.bsdf.skip_body(k.settled);
+        self.see(p, &mut k);
         k.facing = k.faces();
 
         if !scout {

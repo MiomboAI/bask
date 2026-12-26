@@ -117,9 +117,9 @@ sampling. A `Backdrop` is path-traced once per shot into a panorama with the
 distance of every texel (`scenery`, `env`), so that it shifts with the viewer,
 as finely as a small share of the shot's paths (`ShotCache::paths`) allows;
 its windows stay area lights, sampled by what is seen through them
-(`openings`), and its geometry still blocks the sun. `sunshine` is one look at
-what the picture shows from the sun: where it surely cannot reach, no samples
-ask for it.
+(`openings`), and its geometry still blocks the sun. Between walls, `sunshine`
+is one look at what the picture shows from the sun: where it surely cannot
+reach, no samples ask for it.
 Clear bodies nest by `rank`. `Frame` carries the light in parts (`Air`, `Body`,
 `Gloss`) that are smooth in different ways, each with its variance, and
 averaged guides (reflectances, normal, depth) of the first surface that shows
@@ -151,6 +151,16 @@ none. A surface looks at four points on lights and sends a shadow ray to one of
 them, chosen by the light it is likely to add (between walls, the sky is not:
 `openness`), or to two if it is the first that the path meets. Paths with little
 light left to carry are thinned out.
+
+What a light would send with nothing in the way says little about a room: in
+the shade of a window nine of ten shadow rays went to the sun or to openings
+round the corner, in vain, and the light that the tenth found was ten times too
+bright. So before a picture scouts find out where lights will be asked for, some
+lines of sight are tried from there to each of the eight branches of the tree,
+and paths go by the share of its light that got through (`outlook`). Places are
+a tenth of the picture wide; finer ones gain nothing. This only guides: what
+paths find is weighed by how likely they were to ask, so a path keeps what it
+went by (`Facing::sees`) until it knows whether its next ray meets a light.
 
 Half of the samples go evenly to all pixels; `plan` spreads the rest by how
 much the first ones disagreed and how much work they were, so `Settings::spp`

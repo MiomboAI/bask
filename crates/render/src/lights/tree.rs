@@ -10,6 +10,8 @@ use std::array::from_fn;
 
 /// Children of a node, which are weighed together.
 const WIDE: usize = LANES;
+/// Those of the root: places may know how much of each gets through to them.
+pub const BRANCHES: usize = WIDE;
 
 /// What a light, or several close together, looks like from some distance.
 #[derive(Clone, Copy)]
@@ -49,13 +51,32 @@ pub struct Facing {
     pub gloss: Fx8,
     pub mirrors: V3x8,
     pub width2: Fx8,
+    pub sees: [Sees; LANES],
+}
+
+/// The share of the light of every branch of the tree that nothing keeps from a
+/// place, as far as is known. Roots are kept: small shares count too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sees([u8; BRANCHES]);
+
+impl Sees {
+    pub const ALL: Sees = Sees([u8::MAX; BRANCHES]);
+
+    pub fn new(shares: [f32; BRANCHES]) -> Sees {
+        Sees(shares.map(|s| (s.sqrt() * u8::MAX as f32).round() as u8))
+    }
+
+    /// By branch, for eight places.
+    fn by_branch(of: &[Sees; LANES]) -> [Fx8; BRANCHES] {
+        from_fn(|k| (Fx8::from_array(from_fn(|l| of[l].0[k] as f32)) * (1.0 / u8::MAX as f32)).sq())
+    }
 }
 
 impl Facing {
-    /// White and matte.
+    /// White and matte, with nothing in the way.
     pub fn matte(side: V3x8) -> Facing {
         let zero = Fx8::zero();
-        Facing { side, body: Fx8::one(), gloss: zero, mirrors: V3x8::zero(), width2: zero }
+        Facing { side, body: Fx8::one(), gloss: zero, mirrors: V3x8::zero(), width2: zero, sees: [Sees::ALL; LANES] }
     }
 
     /// That of lane `l` in all lanes.
@@ -67,12 +88,13 @@ impl Facing {
             gloss: one(self.gloss),
             mirrors: V3x8::splat(self.mirrors.lane(l)),
             width2: one(self.width2),
+            sees: [self.sees[l]; LANES],
         }
     }
 }
 
-/// What lights are worth to a surface as it is, and to a matte one in its
-/// place.
+/// What lights are worth to a surface as it is and by what it can see, and to
+/// a matte one in its place that knows nothing of that.
 #[derive(Clone, Copy)]
 pub struct Worth<T> {
     pub own: T,
@@ -133,6 +155,17 @@ pub struct View<'a> {
     /// What the children of the root are worth there, and all of them together.
     each: [Worth<Fx8>; WIDE],
     sum: Worth<Fx8>,
+    /// Share of each that gets through.
+    sees: [Fx8; WIDE],
+}
+
+/// Lights that eight places have chosen.
+pub struct Picked {
+    pub light: [u32; LANES],
+    /// How likely each choice was: not at all where no light comes from.
+    pub chance: Worth<Fx8>,
+    /// Share of what this branch of the tree sends that gets through.
+    pub sees: Fx8,
 }
 
 /// The power to which a beam falls off with the cosine from its axis.
@@ -192,12 +225,20 @@ impl Tree {
         id
     }
 
+    pub fn branches(&self) -> usize {
+        self.top.len()
+    }
+
     /// Look at the lights from places `p` with such surfaces.
     #[inline(always)]
     pub fn view(&self, p: V3x8, facing: &Facing) -> View<'_> {
-        let mut each = [Worth { own: Fx8::zero(), matte: Fx8::zero() }; WIDE];
-        each.iter_mut().zip(&self.top).for_each(|(w, g)| *w = g.weigh(p, facing));
-        View { tree: self, p, facing: *facing, sum: sum(&each[..self.top.len()]), each }
+        let mut each = [Worth::none(); WIDE];
+        let sees = Sees::by_branch(&facing.sees);
+        for ((w, g), sees) in each.iter_mut().zip(&self.top).zip(&sees) {
+            *w = g.weigh(p, facing);
+            w.own = w.own * *sees;
+        }
+        View { tree: self, p, facing: *facing, sum: sum(&each[..self.top.len()]), each, sees }
     }
 
     /// Go on from `node` to one of the lights below it, seen from lane `l` of
@@ -238,9 +279,14 @@ impl Worth<f32> {
     }
 }
 
+impl Worth<Fx8> {
+    fn none() -> Worth<Fx8> {
+        Worth { own: Fx8::zero(), matte: Fx8::zero() }
+    }
+}
+
 fn sum(each: &[Worth<Fx8>]) -> Worth<Fx8> {
-    let none = Worth { own: Fx8::zero(), matte: Fx8::zero() };
-    each.iter().fold(none, |s, e| Worth { own: s.own + e.own, matte: s.matte + e.matte })
+    each.iter().fold(Worth::none(), |s, e| Worth { own: s.own + e.own, matte: s.matte + e.matte })
 }
 
 impl View<'_> {
@@ -258,40 +304,47 @@ impl View<'_> {
         self
     }
 
+    /// Leave out all but branch `k`.
+    pub fn only(mut self, k: usize) -> Self {
+        self.each = from_fn(|i| if i == k { self.each[i] } else { Worth::none() });
+        self.sum = self.each[k];
+        self
+    }
+
     /// Colour of all light together, of luminance 1.
     pub fn tint(&self) -> V3x8 {
         let c = self.tree.top.iter().zip(&self.each).fold(V3x8::zero(), |c, (g, w)| c + g.tint * w.matte);
         V3x8::select(self.total().gt(Fx8::zero()), c / self.total(), V3x8::one())
     }
 
-    /// Lights chosen by `u`, and how likely each choice was: not at all where
-    /// no light comes from.
+    /// Lights chosen by `u`.
     #[inline(always)]
-    pub fn pick(&self, u: Fx8) -> ([u32; LANES], Worth<Fx8>) {
+    pub fn pick(&self, u: Fx8) -> Picked {
         let zero = Fx8::zero();
         let x = u * self.sum.own;
-        let (mut k, mut share, mut matte, mut rest) = (Ix8::splat(0), zero, zero, zero);
+        let (mut k, mut share, mut matte, mut rest, mut sees) = (Ix8::splat(0), zero, zero, zero, zero);
         let mut before = zero;
         for (i, each) in self.each[..self.tree.top.len()].iter().enumerate() {
             let here = before.le(x) & each.own.gt(zero);
             k = here.select_int(Ix8::splat(i as i32), k);
             (share, matte, rest) = (here.select(each.own, share), here.select(each.matte, matte), here.select(x - before, rest));
+            sees = here.select(self.sees[i], sees);
             before += each.own;
         }
         let tiny = Fx8::splat(1e-30);
         let mut chance = Worth { own: share / self.sum.own.max(tiny), matte: matte / self.sum.matte.max(tiny) };
-        let Some(root) = self.tree.nodes.first() else { return ([0; LANES], Worth { own: zero, matte: zero }) };
-        let mut found = k.to_array().map(|k| root.child[k as usize]);
-        if found.iter().any(|f| f & NODE != 0) {
+        let Some(root) = self.tree.nodes.first() else { return Picked { light: [0; LANES], chance: Worth::none(), sees } };
+        let mut light = k.to_array().map(|k| root.child[k as usize]);
+        if light.iter().any(|f| f & NODE != 0) {
             let u = (rest / share).clamp(0.0, 0.999_999_9).to_array();
             let (mut own, mut matte) = ([1.0; LANES], [1.0; LANES]);
-            for (l, f) in found.iter_mut().enumerate().filter(|(_, f)| **f & NODE != 0) {
-                let (light, below) = self.tree.descend(*f & !NODE, self, l, u[l]);
-                (*f, own[l], matte[l]) = (light, below.own, below.matte);
+            for (l, f) in light.iter_mut().enumerate().filter(|(_, f)| **f & NODE != 0) {
+                let (one, below) = self.tree.descend(*f & !NODE, self, l, u[l]);
+                (*f, own[l], matte[l]) = (one, below.own, below.matte);
             }
             chance = Worth { own: chance.own * Fx8::from_array(own), matte: chance.matte * Fx8::from_array(matte) };
         }
-        (found, chance)
+        Picked { light, chance, sees }
     }
 
     /// How likely `pick` is to choose light `i`, one that is far.
@@ -422,7 +475,7 @@ mod tests {
             let (p, n) = (turns(V3::ZERO, v3(100.0, 190.0, -50.0)), turns(V3::Y, V3::ZERO));
             // And two kinds of surface.
             let by_turns = |a: f32, b: f32| Fx8::from_array(from_fn(|l| if l % 4 < 2 { a } else { b }));
-            let gloss = Facing { body: by_turns(1.0, 0.1), gloss: by_turns(0.0, 0.8), mirrors: V3x8::splat(v3(0.6, 0.8, 0.0)), width2: Fx8::splat(0.1), side: n };
+            let gloss = Facing { body: by_turns(1.0, 0.1), gloss: by_turns(0.0, 0.8), mirrors: V3x8::splat(v3(0.6, 0.8, 0.0)), width2: Fx8::splat(0.1), ..Facing::matte(n) };
             let view = tree.view(p, &gloss);
             let fair: Vec<Fx8> = lamps.iter().map(|&g| Eight::new(&[g; WIDE]).weigh(p, &gloss).own).collect();
             for l in 0..LANES {
@@ -431,7 +484,7 @@ mod tests {
                 assert!((own - 1.0).abs() < 1e-3 && (matte - 1.0).abs() < 1e-3, "{count} lamps: {own} {matte}");
             }
             for _ in 0..50 {
-                let (picked, chances) = view.pick(Fx8::from_array(from_fn(|_| r.f())));
+                let Picked { light: picked, chance: chances, .. } = view.pick(Fx8::from_array(from_fn(|_| r.f())));
                 for (l, i) in picked.into_iter().enumerate() {
                     let (told, chance) = (view.chance(l, i), chances.own.lane(l));
                     assert!((told.own / chance - 1.0).abs() < 1e-3 && (told.matte / chances.matte.lane(l) - 1.0).abs() < 1e-3);
@@ -442,6 +495,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What hardly gets through is hardly asked for, and `pick` and `chance`
+    /// agree about that. A matte surface that knows nothing of it does not care.
+    #[test]
+    fn places_ask_for_what_they_see() {
+        let lamps = [0.0, 120.0, 240.0].map(|a: f32| lamp(v3(a.to_radians().cos() * 100.0, 50.0, a.to_radians().sin() * 100.0), 1.0));
+        let tree = Tree::new(&lamps);
+        // In which branch a lamp stands is up to the tree.
+        let hidden = tree.place[1].1 as usize;
+        let sees = [Sees::new(from_fn(|k| if k == hidden { 0.01 } else { 1.0 })); LANES];
+        let view = tree.view(V3x8::zero(), &Facing { sees, ..Facing::matte(V3x8::splat(V3::Y)) });
+        for i in 0..3 {
+            let (w, fair) = (view.chance(0, i), if i == 1 { 0.01 / 2.01 } else { 1.0 / 2.01 });
+            assert!((w.own / fair - 1.0).abs() < 0.05 && (w.matte - 1.0 / 3.0).abs() < 1e-4, "{i}: {} {}", w.own, w.matte);
+        }
+        let mut asked = [0; 3];
+        for k in 0..1000 {
+            let Picked { light, chance, sees } = view.pick(Fx8::splat((k as f32 + 0.5) / 1000.0));
+            asked[light[0] as usize] += 1;
+            assert!((chance.own.lane(0) / view.chance(0, light[0]).own - 1.0).abs() < 1e-3);
+            assert_eq!(sees.lane(0) < 1.0, light[0] == 1);
+        }
+        assert!((3..8).contains(&asked[1]), "{asked:?}");
     }
 
     /// Lamps behind a surface are not asked, nor those left out.

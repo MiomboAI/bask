@@ -16,7 +16,8 @@ use std::ops::Range;
 const LOAD: usize = 1024;
 
 /// A path has come to the point `p` of a surface with normal `n`, in direction
-/// `d` and at shutter time `s`.
+/// `d` and at shutter time `s`. It tells apart there what is `foot` away from
+/// each other.
 #[derive(Clone)]
 pub struct Asked {
     pub cell: Cell,
@@ -24,6 +25,7 @@ pub struct Asked {
     pub n: V3,
     pub d: V3,
     pub s: f32,
+    pub foot: f32,
 }
 
 /// What a place sends on of the light that it gets, its body and its interface

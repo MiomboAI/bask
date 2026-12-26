@@ -116,6 +116,11 @@ impl View<'_> {
         (p - self.eye()).len() * 2.0 * self.camera.half_pixel(self.w)
     }
 
+    /// How much the picture shows across at the distance of `p`, cm.
+    pub fn width(&self, p: V3) -> f32 {
+        self.pixel(p) * self.w as f32
+    }
+
     /// Is `p` in the picture, or not far outside?
     pub fn sees(&self, p: V3) -> bool {
         let (w, h) = (self.w as f32, self.h as f32);

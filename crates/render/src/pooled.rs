@@ -145,7 +145,7 @@ mod tests {
         let place = |i: usize| {
             let p = v3((i % N) as f32 + 0.5, 0.0, (i / N) as f32 + 0.5);
             let truth = if i % N < 3 && i / N < 3 { 100.0 } else if i % N < N / 2 { 1.0 } else { 4.0 };
-            (vec![Asked { cell: Cell::around(p, V3::Y, 1.0, [0.5; 3]), p, n: V3::Y, d: -V3::Y, s: 0.0 }], truth)
+            (vec![Asked { cell: Cell::around(p, V3::Y, 1.0, [0.5; 3]), p, n: V3::Y, d: -V3::Y, s: 0.0, foot: 0.0 }], truth)
         };
         (0..N * N).map(place).unzip()
     }

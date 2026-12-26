@@ -16,12 +16,12 @@ use lamp::Target;
 use std::array::from_fn;
 use std::f32::consts::PI;
 use std::sync::Arc;
-use tree::{Tree, View, Worth};
+use tree::{Picked, Tree, View, Worth};
 
 pub(crate) use lamp::beam;
 pub use luminous::Luminous;
 pub(crate) use tree::narrowness;
-pub use tree::{Facing, Glow};
+pub use tree::{Facing, Glow, Sees, BRANCHES};
 
 pub struct Lights {
     /// The lights of the scene in their order there, then the sun.
@@ -157,6 +157,11 @@ impl Lights {
         self.list.is_empty() && self.env.is_none() && self.luminous.is_empty()
     }
 
+    /// How many branches the tree has that chooses among them.
+    pub fn branches(&self) -> usize {
+        self.tree.branches()
+    }
+
     /// Does light come from outside, apart from the sun?
     pub fn is_open(&self) -> bool {
         self.env.is_some()
@@ -275,10 +280,15 @@ impl Lit<'_> {
         self.view.tint()
     }
 
+    /// Only the lights of branch `k`.
+    pub fn only(self, k: usize) -> Self {
+        Lit { view: self.view.only(k), ..self }
+    }
+
     /// Pick lights by `pick`, a point on each by `at`.
     #[inline(always)]
     pub fn sample(&self, pick: Fx8, at: (Fx8, Fx8)) -> Looks {
-        let (found, chance) = self.view.pick(pick);
+        let Picked { light: found, chance, sees } = self.view.pick(pick);
         let lamps = self.all.list.len() as u32;
         let bodies = self.all.first_body();
         let lit = chance.own.gt(Fx8::zero());
@@ -295,7 +305,7 @@ impl Lit<'_> {
             add(which(&|i| i > lamps && i < bodies), &|| self.at_openings(e, &found.map(|i| i.wrapping_sub(lamps + 1)), at));
         }
         add(which(&|i| i >= bodies), &|| self.at_bodies(&found.map(|i| i.wrapping_sub(bodies)), at));
-        Looks { pdf: out.pdf * chance.own, matte: out.pdf * chance.matte, ..out }
+        Looks { pdf: out.pdf * chance.own, matte: out.pdf * chance.matte, likely: out.likely * sees, ..out }
     }
 
     /// Looks at lights of the list.

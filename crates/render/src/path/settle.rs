@@ -4,10 +4,11 @@
 use super::scatter::{Packet, NARROW, SCATTERED, WORTHWHILE};
 use super::{dim, Errand, Paths, Span, Store, Tracer, NOWHERE};
 use crate::frame::{Part, Settings};
+use crate::lights::Sees;
 use crate::media::offset;
 use crate::places::{Asked, Received};
 use crate::prepare::Prepared;
-use crate::{blurred, bounced};
+use crate::{blurred, bounced, outlook};
 use em_base::sampler::evenly;
 use em_base::{Fx8, Mx8, V3x8, LANES, V3};
 use std::array::from_fn;
@@ -59,7 +60,7 @@ pub(crate) fn received(r: &Prepared, set: &Settings, errand: Errand, places: &[(
         p.spread.fill(SCATTERED);
     }
     for (i, (a, k)) in starts.enumerate() {
-        (p.seed[i], p.index[i], p.s[i], p.weight[i]) = (a.cell.key() as u32, k as u32, a.s, 1.0);
+        (p.seed[i], p.index[i], p.s[i], p.weight[i], p.foot[i]) = (a.cell.key() as u32, k as u32, a.s, 1.0, a.foot);
         p.turn(i, a.p - a.d * (4.0 * offset(a.p) / a.d.dot(a.n).abs().max(0.05)), a.d);
     }
     tracer.trace(&mut p);
@@ -85,6 +86,23 @@ pub(crate) fn received(r: &Prepared, set: &Settings, errand: Errand, places: &[(
 }
 
 impl Tracer<'_> {
+    /// Surfaces that ask for light look up which lights can be seen from there.
+    pub(super) fn see(&mut self, p: &Paths, k: &mut Packet) {
+        let scout = self.errand == Errand::Scout(Store::Outlook);
+        let ask = k.active & !k.bsdf.is_pure_mirror();
+        if !(scout || !self.r.outlook.is_empty()) || !ask.any() {
+            return;
+        }
+        let (at, side, foot, u) = (k.at.to_lanes(), k.side().to_lanes(), k.foot().to_array(), k.between_cells());
+        let place = |l: usize| outlook::place(at[l], side[l], self.r.view.width(at[l]), foot[l], u(l));
+        if scout {
+            let asked = |l: usize| k.asked(p, l, place(l), side[l]);
+            self.asked.extend(ask.each().map(asked));
+        } else {
+            k.sees = from_fn(|l| if ask.has(l) { self.r.outlook.at(place(l)) } else { Sees::ALL });
+        }
+    }
+
     /// Paths from the lens that meet something far out of focus read what is
     /// known of its light. They go on only for what a smooth interface mirrors,
     /// and seldom if that is little.
@@ -98,10 +116,7 @@ impl Tracer<'_> {
         let (at, n, disc, u) = (k.at.to_lanes(), k.outward.to_lanes(), disc.to_array(), k.between_cells());
         let place = |l: usize| blurred::place(at[l], n[l], self.r.matter.material(k.item(l), 0), disc[l], u(l));
         if scout {
-            let asked = |l: usize| {
-                let i = k.idx[l] as usize;
-                Asked { cell: place(l), p: at[l], n: n[l], d: p.d[i], s: p.s[i] }
-            };
+            let asked = |l: usize| k.asked(p, l, place(l), n[l]);
             self.asked.extend(ask.each().map(asked));
             k.active = k.active & !k.first;
             return;
@@ -151,7 +166,7 @@ impl Tracer<'_> {
         let (at, n, foot, u) = (k.at.to_lanes(), k.outward.to_lanes(), k.foot().to_array(), k.between_cells());
         let place = |l: usize| bounced::place(at[l], n[l], foot[l], u(l));
         if scout {
-            let asked = |l: usize| Asked { cell: place(l), p: at[l], n: n[l], d: -n[l], s: p.s[k.idx[l] as usize] };
+            let asked = |l: usize| Asked { d: -n[l], ..k.asked(p, l, place(l), n[l]) };
             self.asked.extend(ask.each().map(asked));
             k.settled = ask;
             return;
