@@ -69,30 +69,34 @@ mat candlewax h=10 r=3.6 kind=0 color=rgb(.86,.80,.66)
   stock = .9,1,3
   d = len(p.x,p.z)
   a = atan(p.z,p.x)*r
-  pool = step(d,r-.35)*step(h-1.6,p.y)
+  pool = step(d,r-.5)*step(h-1.2,p.y)
   c = floor(a/2.1)
   run = step(.72,cellid((c+.5,3,kind)))*smooth(.55,.1,abs(a-(c+.5)*2.1)+.12*sfbm(p*.6+kind,2))*smooth(0,1.5,p.y-h*(.95-.8*cellid((c+.5,7,kind))))
   color = color*(1+.03*sfbm(p*.3,3))*mix((1,1,1),(1,.93,.72),pool)
-  rough = mix(.42+.1*sfbm(p*.9,3),.03,pool)
+  rough = mix(.42+.1*sfbm(p*.9,3),.02,pool)
   coat = pool
   coatrough = .02
   sss = 1
   radius = (.5,.4,.28)
   displace = (.07*sfbm(p*.22+kind,2)+.012*sfbm(p*1.6+kind,3)+.15*run)*(1-pool)
 
-// Bright and yellow above, dark around the wick; it leans, stretches and
-// flickers a little in the draught of the room.
-def flame h=2.8 draught=1 :
+// Soot glows yellow above, the wick shows through the clear foot, and a blue
+// hem burns around that; it leans, stretches and flickers in the draught.
+def flame h=3.1 draught=1 :
   s = 1+.05*draught*wobble(2.6)
   lean = .16*draught*wobble(.7)
-  vapor h*.6,h*1.2,h*.5 smooth(1,.55,len(p.x-lean*p.y*p.y/h,p.z)/(h*.17*sqrt(max(p.y/h/s*4*(1-p.y/h/s)*(1.15-.55*p.y/h/s),.0001))))*(.25+.75*smooth(.1,.5,p.y/h))*step(p.y,h*s) thick 8 dark 1 nits 9000*(1+.1*draught*wobble(3.4)) kelvin 1950
+  vapor h*.5,h*1.1,h*.4 smooth(1,.62,len(p.x-lean*p.y*p.y/h,p.z)/(h*.31*sqrt(max(p.y/h/s,.0001))*pow(max(1-p.y/h/s,.0001),1.15)))*(.0012+pow(smooth(.18,.52,p.y/h),2))*step(p.y,h*s) thick 9 dark 1 nits 17500*(1+.1*draught*wobble(3.4)) kelvin 1950
+  vapor h*.4,h*.4,h*.4 smooth(.07,.02,abs(len(p.x,p.z)-h*.31*sqrt(max(p.y/h,.0001))*pow(max(1-p.y/h,.0001),1.15)))*smooth(0,.04,p.y/h)*smooth(.34,.14,p.y/h) thick 3 dark 1 nits 260 color rgb(.16,.17,1)
 
+// Burnt down a little: a thin rim, low where it ran over, around a clear pool.
 def candle h=8..12 r=3.2..3.7 lit=1 : candlewax
   k = rnd()*50
-  lathe 0,0 r-.1,0 r,.12 r,h-1 r-.03,h-.1 r-.15,h+.05 r-.35,h-.25 r-.6,h-.75 r-1,h-.9 0,h-.92 smooth h h r r kind k warp (p.x,p.y+.3*smooth(h-1.5,h,p.y)*sfbm((atan(p.z,p.x)*1.2,k,0),2),p.z)
-  tube 0,h-1,0 .04,h-.3,0 .16,h+.15,.05 radius .085 cotton color rgb(.02,.017,.015)
+  way = rnd()*6.28
+  lathe 0,0 r-.1,0 r,.12 r,h-.8 r-.01,h-.25 r-.06,h-.04 r-.16,h r-.26,h-.06 r-.34,h-.25 r-.44,h-.52 r-.7,h-.64 r-1,h-.66 0,h-.66 smooth h h r r kind k warp (p.x,p.y+smooth(h-.9,h-.2,p.y)*(.16*sfbm((atan(p.z,p.x)*1.1,k,0),2)-.34*smooth(.55,1,cos(atan(p.z,p.x)-way))),p.z)
+  tube .02,h-.8,0 0,h-.5,0 .03,h-.15,.01 .13,h+.12,.03 .24,h+.24,.04 radius .085 cotton color rgb(.010,.008,.007)
   if lit
-    flame 2.6..3.1 at .1,h-.1,.03
+    ball .075 seg 8 matte color rgb(.02,.01,.008) glow 900*rgb(1,.22,.03) at .25,h+.18,.04
+    flame 2.9..3.4 at .08,h-.36,.02
 
 // --- Kitchen
 

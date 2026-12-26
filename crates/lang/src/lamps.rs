@@ -114,7 +114,7 @@ impl Builder<'_> {
                     g: num("phase"),
                     // Where it is dense enough to hide what is behind, it
                     // looks that bright.
-                    emit: white(num("kelvin")) * num("nits") * k,
+                    emit: light(num("kelvin")) * num("nits") * k,
                 };
                 Ok(Group { volumes: vec![v], ..Group::default() })
             }

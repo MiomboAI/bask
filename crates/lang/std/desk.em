@@ -2,10 +2,13 @@
 
 mat pages color=rgb(.70,.66,.55) edge=.012
   stock = .8,.6,2
+  side = 1-abs(n.y)
   l = sfbm((p.x*.15,p.y/edge,p.z*.15),3)
-  color = color*(1+.10*l)*(1+.05*sfbm(p*.3,3))
+  // Leaves in bundles, some thumbed more than others; dust on the top edge.
+  bundle = sfbm((p.x*.05,p.y*6+.25*sfbm(p*.4,2),p.z*.05+id*30),3)
+  color = color*(1+side*(.17*l+.22*bundle))*(1+.05*sfbm(p*.3,3))*mix((1,1,1),(.84,.82,.80),smooth(-.5,-.9,n.z))
   rough = .85
-  bump = .004*l
+  bump = .004*l+.012*bundle*side
 
 mat bookcloth color=rgb(.055,.10,.13) foil=rgb(.91,.72,.35) w=13 d=20
   stock = .8,1.5,4
@@ -22,12 +25,35 @@ mat bookcloth color=rgb(.055,.10,.13) foil=rgb(.91,.72,.35) w=13 d=20
   sheen = .3*(1-gilt)
   bump = .002*weave-.006*gilt
 
+def _title say="A" high=1 : gold
+  text say high depth .012 flat serif
+
+// Bound in cloth, read before: the boards stand out beyond the pages, the
+// upper one no longer closes, a few leaves have slipped.
 def book w=13 d=20 h=2.2..3.6 cover=bookcloth say=""
-  text say w*.085 depth .012 flat serif gold at 0,h,-d*.2
-  box w-.5,h-.5,d-.6 pages at .15,.25,0 round .01 warp (p.x-.5*(1-4*(p.y/(h-.5)-.5)*(p.y/(h-.5)-.5))+.3,p.y,p.z)
+  k = floor(rnd()*5)
+  box w-.8,h-.54,d-.7 pages at -.05,.27,0 round .01 warp (p.x-.35*(1-4*(p.y/(h-.54)-.5)*(p.y/(h-.54)-.5))+.2,p.y,p.z)
+  for i 3
+    box w-.9,.014,d-.7 pages at .02..0.1,h*(.2..0.8),-.05..0.05
+  box w,.27,d cover w w d d round .07 warp (p.x,p.y+.10*smooth(.45,.15,abs(p.x+w*.5-.75)),p.z)
+  group tilt 0,0,.35..1.1 at -w*.5,h-.27,0
+    box w,.27,d cover w w d d round .07 at w*.5,0,0 warp (p.x,p.y-.10*smooth(.45,.15,abs(p.x+w*.5-.75)),p.z)
+    group at w*.5+.5,.27,-d*.2
+      if say!=""
+        _title say w*.075
+      else if k<1
+        _title "THE LONG WAY" w*.058
+      else if k<2
+        _title "NORTH WIND" w*.066
+      else if k<3
+        _title "WINTER LIGHT" w*.060
+      else if k<4
+        _title "A QUIET SEA" w*.062
+      else
+        _title "NIGHT TRAINS" w*.060
+  band -w*.5+.12,.10 -w*.5-.22,.26 -w*.5-.40,h*.5 -w*.5-.22,h-.26 -w*.5+.12,h-.10 width d thick .2 smooth cover w w d d
   for i 2
-    box w,.24,d cover w w d d round .05 at 0,i*(h-.24),0 warp (p.x,p.y-(1-2*p.y/.24)*0-.07*smooth(.35,.1,abs(p.x+w*.5-.75))*step(.1,p.y),p.z)
-  band -w*.5+.1,.12 -w*.5-.25,.3 -w*.5-.42,h*.5 -w*.5-.25,h-.3 -w*.5+.1,h-.12 width d thick .22 smooth cover w w d d
+    tube -w*.5+.05,.4,0 -w*.5-.12,h*.5,0 -w*.5+.05,h-.4,0 radius .11 cotton color rgb(.42,.05,.04) at 0,0,(i-.5)*(d-.62)
 
 // Print seen from reading distance: words in lines, every letter a little
 // block of its own.
@@ -264,43 +290,7 @@ def chess : squares_wood
   _chess_side at 0,2,0
   _chess_side men ebony turn 180 at 0,2,0
 
-// --- Sound and pictures
-
-// The groove is finer than a pixel and turns into a fan of light; songs are
-// parted by smooth bands.
-mat vinyl r=15.1 color=rgb(.012,.012,.013)
-  stock = 1.3,1.4,6
-  d = len(p.x,p.z)
-  song = d+.5*sin(d*1.7)
-  gap = smooth(.10,.05,abs(fract(song/2.1)-.5)*2.1)
-  groove = step(5.9,d)*step(d,r-.5)*step(.7,abs(n.y))*(1-gap)
-  swell = sfbm((d*9,atan(p.z,p.x)*.35,id*9),3)
-  lint = smooth(.5,.9,spots(p*7+id*40,2,.6))*smooth(.2,.5,sfbm(p*.5+id*9,3))*step(.7,n.y)
-  color = mix(color,rgb(.30,.28,.25),.35*lint)
-  rough = .13+.24*groove+.03*swell*groove+.3*lint
-  aniso = groove
-  coat = .25
-  coatrough = .06
-  bump = .0012*sin(d*420)*groove+.0006*swell*groove
-
-def record say="Side One" sleeve=rgb(.42,.07,.03) : vinyl clean
-  lathe .36,0 15.1,0 15.1,.18 .36,.18 .36,0 round .04 seg 160
-  lathe .36,.185 5,.185 5,.2 .36,.2 seg 96 paper color sleeve
-  text say .75 depth .004 flat serif color rgb(.75,.66,.45) at 0,.2,-1.9
-  text "STEREO  33 1/3" .32 depth .004 flat color rgb(.75,.66,.45) at 0,.2,2.6
-
-mat cushion : leather color=rgb(.022,.020,.019)
-  crease = sfbm((atan(p.y-4.1,p.z)*9,p.x*2,id*30),3)
-  bump = .05*crease+.004*sfbm(p*9,3)
-
-def headphones : anodised color rgb(.05,.05,.053)
-  tube 8.4*cos(3.1416*u),6.92+8.2*sin(3.1416*u),0 radius 1.5 flat .22 cushion
-  tube 8.7*cos(3.1416*u),7.02+8.5*sin(3.1416*u),0 radius 1.1 flat .12
-  for i 2
-    group at (i-.5)*2*8.2,4.12,0 turn i*180
-      tube .5,3.4,0 .75,2.6,0 .9,0,0 radius .7 flat .25
-      lathe 0,-1.6 3.4,-1.6 3.7,-1 3.7,.4 3.2,1 2,1.25 0,1.3 round .25 tilt 0,-90 smooth
-      tube -1.9,2.8*cos(u*6.2832)*1.1,2.8*sin(u*6.2832) radius 1.05 cushion
+// --- Things one wears
 
 // A film camera with a separate finder.
 mat strap w=2 thread=rgb(.55,.44,.30) : leather
