@@ -792,18 +792,18 @@ mod wet k=.8
 // Cold glass in warm air: beads of dew up to a height, usually that of the
 // drink, and tracks where some have run down.
 mod misted high=999 k=.5
-  a = p*2.1+.2*sfbm(p*1.7,2)
+  a = p*2.1
   c = p*4.3+7
   e = p*9+3
-  big = step(.62-.3*k,cellid(a))*(.18+.24*cellid(a+50))
-  mid = step(.5-.4*k,cellid(c))*(.2+.24*cellid(c+50))
-  low = .22+.24*cellid(e+50)
-  dome = max(sqrt(max(big*big-cells(a)^2,0))/2.1,sqrt(max(mid*mid-cells(c)^2,0))/4.3,sqrt(max(low*low-cells(e)^2,0))/9)
+  big = step(.62-.3*k,cellid(a))*(.18+.24*fract(cellid(a)*37))
+  mid = step(.5-.4*k,cellid(c))*(.2+.24*fract(cellid(c)*37))
+  low = .22+.24*fract(cellid(e)*37)
+  dome = max((sqrt(max(1.7*big*big-cells(a)^2,0))-.84*big)/2.1,(sqrt(max(1.7*mid*mid-cells(c)^2,0))-.84*mid)/4.3,(sqrt(max(1.7*low*low-cells(e)^2,0))-.84*low)/9,0)
   turn = atan(p.z,p.x)*2.6
   lane = (floor(turn),floor(p.y/7),id*97)
   way = fract(p.y/7)-hash(lane+50)
-  run = step(.62,hash(lane))*smooth(.13,.09,abs(fract(turn)-.5+.10*sfbm((p.y*.7,lane.x,3),2)))*step(way,0)*step(-.6,way)
-  bump = bump+.75*dome*(1-run)*step(0,p.x*n.x+p.z*n.z)*smooth(high+.2,high-.4,p.y)
+  run = step(.62,hash(lane))*smooth(.13,.09,abs(fract(turn)-.5+.06*sin(p.y*1.9+lane.x)+.03*sin(p.y*4.7)))*step(way,0)*step(-.6,way)
+  bump = bump+.65*dome*(1-run)*step(0,p.x*n.x+p.z*n.z)*smooth(high+.2,high-.4,p.y)
 
 // Settles on what faces up and in hollows, wiped off the edges.
 mod dusty k=.5

@@ -404,7 +404,7 @@ def basil : leaf
   tube 0,0,0 .1,.8,0 0,1.7,.05 radius .11 color rgb(.16,.27,.06)
 
 mat _mint color=rgb(.075,.165,.028) long=4
-  s = (p.z-1.0*abs(p.x)+.5*p.x*p.x/long*2)/long*7.5
+  s = (p.z-1.0*abs(p.x)+.5*p.x*p.x/long*2)/long*7.5+.3*sfbm(p*.9+id*30,2)
   side = smooth(.16,.03,abs(fract(s)-.5))*smooth(.02,.2,abs(p.x))
   net = smooth(.12,.02,crack(p*7))
   vein = max(smooth(.05,.012,abs(p.x)),.7*side)
@@ -414,13 +414,13 @@ mat _mint color=rgb(.075,.165,.028) long=4
   coatrough = .36
   through = .35
   sheen = .12
-  bump = -.045*vein-.006*net+.015*sfbm(p*2.4,3)
+  bump = .012*long*smooth(.02,.4,abs(p.x))*pow(abs(sin(3.1416*(s-.5))),.7)-.03*vein-.006*net+.015*sfbm(p*2.4,3)
 
-// An egg with teeth, folded along the midrib, puffed up between the veins.
+// An egg with teeth, folded along the midrib, its tip bent down.
 def _mint_leaf kinds=5 long=3.6 lift=.3 : _mint
   w = long*.27
   k = rnd()
-  extrude ((sin(u*tau)*(1.10+.35*cos(u*tau))*(1+.09*fract(4.5-4.5*cos(u*tau)))*w),(.5-.5*cos(u*tau))*long) height .022 long long warp (p.x*(.94-.10*k),p.y+(.30+.25*k)*abs(p.x)+.05*long*pow(abs(sin(3.1416*(p.z-1.0*abs(p.x)+p.x*p.x/long)/long*7.5)),.6)*smooth(.02,.4,abs(p.x)/w)*.32+lift*long*sin(p.z/long*2.3)-.34*lift*long*p.z/long+.05*sin(p.z*3+p.x*4+k*9),p.z)
+  extrude ((sin(u*tau)*(1.10+.35*cos(u*tau))*(1+.09*fract(4.5-4.5*cos(u*tau)))*w),(.5-.5*cos(u*tau))*long) height .022 long long warp (p.x*(.94-.10*k),p.y+(.30+.25*k)*abs(p.x)+lift*long*(sin(p.z/long*2.3)-.34*p.z/long)+.05*sin(p.z*3+p.x*4+k*9),p.z)
 
 // A sprig that lies there: leaves in pairs, every other one flat on the table.
 def mint long=6 : _mint color rgb(.10,.13,.045)
