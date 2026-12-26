@@ -46,7 +46,7 @@ mat wood color=rgb(.31,.17,.08) gloss=.34 grow=.45 ring=.5 late=.4 pore=.4 rows=
   bare = color
   rough = gloss+.05*fibre+.22*pores+.14*cut+.03*wave
   haze = .2
-  bump = .0011*fibre-.0035*pores-.0012*dark-.5*seam*joint
+  bump = .0011*fibre-.0035*pores-.0012*dark-.008*joint
 
 mat oak : wood color=rgb(.40,.245,.118) grow=.42 ring=.35 late=.55 pore=.75 rows=.8 streak=.22 knot=.08
 mat ash : oak color=rgb(.47,.335,.20) grow=.55 streak=.15 knot=.03
@@ -609,12 +609,14 @@ mat velvet color=rgb(.045,.0045,.008) fabric=(320,.12)
   bump = .06*sfbm(p*.35+id*50,3)+.014*pile
 mat felt color=rgb(.115,.16,.085) fabric=(280,.45)
   stock = .3,.1,1
-  hair = ridge(p*13+1.6*sfbm(p*4,3),3)
-  color = color*(.84+.24*hair)*(1+.1*sfbm(p*.3+id*50,5))
+  q = p+.05*sfbm(p*5,2)
+  hair = smooth(.80,.97,max(ridge(q*(9,9,16)+3,2),ridge((q.x*17+q.z*5,q.y*9,q.z*8-q.x*3)+31,2)))
+  nap = sfbm(p*1.6+id*50,3)
+  color = color*(.80+.12*nap+.5*hair*(.8,1,.85))*(1+.08*sfbm(p*.3+id*50,3))
   rough = .95
   spec = .1
-  sheen = .8
-  bump = .006*hair+.02*sfbm(p*.6,3)+.008*sfbm(p*5,3)
+  sheen = .15+.35*hair
+  bump = .010*hair+.012*nap
 
 // Tufts of yarn, each with its own shade and its fibres its own way.
 mat carpet color=rgb(.25,.19,.13)
@@ -630,18 +632,16 @@ mat carpet color=rgb(.25,.19,.13)
   spec = 0
   sheen = .8
   bump = .16*(1-d^2)+.018*yarn
-mat leather color=rgb(.155,.075,.040)
+mat leather color=rgb(.155,.075,.040) nub=.15
   stock = .9,.3,2
   fabric = 700,1.2
-  w = p+.12*sfbm(p*2.2,3)
-  k = crack(w*3.6)
-  fine = crack(w*9)
-  use = sfbm(p*.2+id*50+31,6)
-  crease = smooth(.74,1.0,ridge(p*(.35,.9,.35)+id*50,5))*smooth(-.35,.35,sfbm(p*.3+7,3))
-  color = color*(1+.3*use)*(.62+.42*smooth(0,.25,k))*(1+(.9,.7,.5)*smooth(1,5,curve+.6*use))*(1-.3*crease)
-  rough = .40-.10*use+.10*smooth(.25,0,k)
+  k = crack(p/nub+.35*sfbm(p*.24/nub,2))
+  use = sfbm(p*.2+id*50+31,5)
+  crease = smooth(.78,1.0,ridge(p*(.35,.9,.35)+id*50,4))*smooth(-.2,.45,sfbm(p*.3+7,2))
+  color = color*(1+.25*use)*(.80+.24*smooth(0,.3,k))*(1+(.9,.7,.5)*smooth(1,5,curve+.6*use))*(1-.25*crease)
+  rough = .38-.08*use+.08*smooth(.3,0,k)
   haze = .2
-  bump = .020*smooth(0,.35,k)+.006*smooth(0,.4,fine)-.035*crease+.02*use
+  bump = nub*.07*smooth(0,.4,k)-.02*crease+.02*use
 mat suede color=rgb(.165,.10,.055)
   stock = .8,.2,1.5
   nap = sfbm(p*.55+id*50,6)
@@ -680,6 +680,12 @@ mat glossy : plastic
   rough = .11+.04*sfbm(p*.6+id*50,3)
   haze = .15
   bump = .010*sfbm(p*.4,3)
+// Cast and polished, light goes a little way into it: dice, buttons, keys.
+mat resin : glossy color=rgb(.76,.70,.57)
+  rough = .13+.03*sfbm(p*.6+id*50,3)
+  sss = .5
+  radius = (.10,.08,.05)
+  bump = .0005*sfbm(p*1.3+id*20,2)
 mat foam color=rgb(.80,.80,.79)
   stock = .03,.3,1
   c = p*2.2

@@ -1,6 +1,7 @@
 // --- Books and paper
 
-mat pages color=rgb(.70,.66,.55) edge=.012
+// The cut edges of many sheets, grey for the gaps between them.
+mat pages color=rgb(.56,.51,.40) edge=.012
   stock = .8,.6,2
   side = 1-abs(n.y)
   l = sfbm((p.x*.15,p.y/edge,p.z*.15),3)
@@ -77,7 +78,7 @@ def papers h=.8..2 w=21 d=29.7 : paper
 
 // Bound in black, rounded corners, held shut by a band.
 def notebook w=13 d=21 h=1.5 cover=leather : pages
-  extrude -w*.5+.15,-d*.5+.15 w*.5-.15,-d*.5+.15 w*.5-.15,d*.5-.15 -w*.5+.15,d*.5-.15 height h-.2 corner .8 pages color rgb(.72,.66,.50) at 0,.1,0
+  extrude -w*.5+.15,-d*.5+.15 w*.5-.15,-d*.5+.15 w*.5-.15,d*.5-.15 -w*.5+.15,d*.5-.15 height h-.2 corner .8 pages at 0,.1,0
   for i 2
     extrude -w*.5,-d*.5 w*.5,-d*.5 w*.5,d*.5 -w*.5,d*.5 height .13 corner .9 round .05 cover color rgb(.016,.015,.015) at 0,i*(h-.13),0
   box .12,h-.02,d-1.9 round .05 cover color rgb(.016,.015,.015) at -w*.5+.03,.01,0
@@ -230,16 +231,13 @@ def key : iron worn
   lathe 0,0 .3,.04 .34,.16 .3,.28 .24,.36 .33,.48 .22,.6 .17,4.9 .2,5 .1,5.12 0,5.14 smooth tilt 90,0 at 0,.16,-2.4
   extrude .1,1 .95,1 .95,1.35 .62,1.35 .62,1.6 .95,1.6 .95,2.25 .5,2.25 .5,2 .1,2 height .2 round .03 at 0,.06,0
 
-// Opposite faces add up to seven; the spots are drilled and painted.
-mat spots_black : plastic color=rgb(.02,.02,.02)
+// Opposite faces add up to seven; the spots are drilled and lacquered.
+mat _spots : lacquer color=rgb(.010,.010,.011)
 
-def die w=1.6 : plastic color rgb(.72,.68,.56) rough .2
-  s = w*.26
-  g = w*.62
-  solid w+.1,w+.1,w+.1 boxed(p-(0,w*.5,0),(w*.8,w*.8,w*.8))-w*.1 cut w*.2-min(len(p.x,p.z,p.y-w*.5-g),len(min(len(p.x-s,p.z-s),len(p.x+s,p.z+s)),p.y-w*.5-g*9),len(abs(p.x)-s,min(abs(p.z),abs(abs(p.z)-s)),p.y-w*.5+g),len(min(len(p.y-w*.5-s,p.z-s),len(p.y-w*.5+s,p.z+s)),p.x-g),len(min(len(p.y-w*.5,p.z),len(abs(p.y-w*.5)-s,abs(p.z)-s)),p.x+g),len(min(len(p.x,p.y-w*.5),len(p.x-s,p.y-w*.5-s),len(p.x+s,p.y-w*.5+s)),p.z-g),len(abs(p.x)-s,abs(p.y-w*.5)-s,p.z+g)) inner spots_black res .035 turn 0..360
-
-def dice : plastic
-  scatter 2 die radius 3
+def dice w=1.6 : resin
+  s = w*.25
+  g = w*.654
+  solid w+.1,w+.1,w+.1 boxed(p-(0,w*.5,0),(w*.88,w*.88,w*.88))-w*.06 cut w*.186-min(len(p.x,p.z,p.y-w*.5-g),len(min(len(p.x-s,p.z-s),len(p.x+s,p.z+s)),p.y-w*.5-g*9),len(abs(p.x)-s,min(abs(p.z),abs(abs(p.z)-s)),p.y-w*.5+g),len(min(len(p.y-w*.5-s,p.z-s),len(p.y-w*.5+s,p.z+s)),p.x-g),len(min(len(p.y-w*.5,p.z),len(abs(p.y-w*.5)-s,abs(p.z)-s)),p.x+g),len(min(len(p.x,p.y-w*.5),len(p.x-s,p.y-w*.5-s),len(p.x+s,p.y-w*.5+s)),p.z-g),len(abs(p.x)-s,abs(p.y-w*.5)-s,p.z+g)) inner _spots res .03 turn 0..360
 
 def pawn kinds=1 h=5 : maple
   lathe 0,0 h*.29,0 h*.3,h*.04 h*.27,h*.09 h*.22,h*.14 h*.24,h*.17 h*.13,h*.26 h*.095,h*.5 h*.12,h*.58 h*.2,h*.61 h*.12,h*.65 h*.155,h*.72 h*.175,h*.83 h*.12,h*.95 0,h smooth
@@ -293,31 +291,44 @@ def chess : squares_wood
 // --- Things one wears
 
 // A film camera with a separate finder.
-mat strap w=2 thread=rgb(.55,.44,.30) : leather
-  edge = abs(abs(uv.y)-(w*.5-.2))
-  sewn = smooth(.045,.025,edge)*smooth(.36,.28,abs(fract(uv.x/.36)-.5)*.9+edge)
-  color = mix(color,thread,sewn)
-  bump = bump+.03*sewn-.02*smooth(.10,.03,edge)
+// Sewn along both sides with thick waxed thread, the cut edges painted.
+mat strap w=1.8 thread=rgb(.62,.52,.37) : leather color=rgb(.120,.052,.022) nub=.06
+  a = (fract(uv.x/.37)-.5)*.37
+  c = abs(uv.y)-w*.5+.24+.12*a
+  sewn = smooth(.026,.018,abs(c))*smooth(.155,.14,abs(a))
+  hole = smooth(.045,.02,len(c,abs(a)-.17))
+  color = mix(color*(1-.35*smooth(.08,.03,abs(c))),thread*(1+.25*sin(a*90+c*60)),sewn)*(1-.8*hole)
+  color = mix(color,rgb(.05,.024,.013),smooth(w*.5-.05,w*.5-.015,abs(uv.y)))
+  rough = mix(rough,.7,sewn)
+  bump = bump-.012*smooth(.09,.03,abs(c))+.022*sewn*sqrt(max(1-(c/.026)^2,0))-.02*hole
 
 // Its strap closed, standing on it; the hands go, eight steps a second.
-def watch hour=10 minute=8 dial=rgb(.012,.028,.085) say="Automatic" : steel polished
+def watch hour=10 minute=8 dial=rgb(.012,.028,.085) brand="Meridian" say="Automatic" date="26" : steel polished
   sec = 36+floor(t*8)/8
+  silver = rgb(.72,.72,.70)
   group tilt 68,0 at 0,4.42,0
     lathe 0,0 1.6,0 1.7,.04 1.96,.14 2,.3 2,.58 1.95,.66 1.82,.82 1.74,.84 1.72,.6 0,.6 round .025
-    for i 4
-      tube (floor(i/2)-.5)*2.26,.42,(i%2-.5)*2.9,.27 (floor(i/2)-.5)*2.34,.36,(i%2-.5)*4.1,.22 (floor(i/2)-.5)*2.34,.14,(i%2-.5)*4.8,.13
+    for i 2
+      group turn i*180
+        for j 2
+          extrude -.54,1.3 -.52,1.75 -.42,2.15 -.24,2.48 -.10,2.62 .02,2.60 .02,2.3 -.06,1.9 -.08,1.3 height .32 round .035 tilt 0,-90 at .92-j*2.16,0,0
+        tube -.89,.17,2.28 .89,.17,2.28 radius .175 leather nub .06 color rgb(.05,.022,.012)
     extrude (sin(u*tau),cos(u*tau))*(.30+.014*cos(u*tau*26)) height .32 round .03 tilt 0,-90 at 2,.36,0
     lathe 1.72,.61 1.72,.74 1.60,.625 1.60,.61 1.72,.61 steel brushed
     cyl 1.62 .02 anodised color dial brushed at 0,.6,0
     ring 12 radius 1.30 box .07,.04,.34 round .012 at 0,.62,0
-    ring 60 radius 1.545 box .014,.004,.07 paint color rgb(.7,.7,.68) at 0,.62,0
-    text say .15 depth .004 flat color rgb(.7,.7,.68) at 0,.62,.72
-    hand .92 .13 .02 at 0,.665,0 turn (hour+minute/60)*30
-    hand 1.42 .10 .02 at 0,.69,0 turn minute*6+sec*.1
-    hand 1.5 .022 .01 at 0,.715,0 turn sec*6
-    cyl .05 .13 at 0,.62,0
-    lathe 1.72,.82 1.60,.875 1.1,.93 0,.95 smooth window tint rgb(.985,.985,1)
-    band -2.3,.2 -3.05,-.6 -3.35,-2.2 -2.7,-4.1 -.8,-5.3 1.2,-5.2 2.9,-3.9 3.35,-2 3.05,-.6 2.3,.2 width 2 thick .3 smooth strap turn 90
+    ring 60 radius 1.545 box .014,.004,.07 paint color silver at 0,.62,0
+    box .36,.045,.25 round .01 at 1.28,.62,0
+    box .30,.05,.19 round 0 paint color rgb(.75,.75,.72) at 1.28,.62,0
+    text date .15 depth .003 flat bold paint color rgb(.02,.02,.02) at 1.28,.67,.02
+    text brand .19 depth .004 flat bold paint color silver at 0,.62,-.62
+    text say .115 depth .004 flat bold paint color silver at 0,.62,.74
+    hand .92 .15 at 0,.66,0 turn (hour+minute/60)*30
+    hand 1.40 .11 at 0,.70,0 turn minute*6+sec*.1
+    box .016,.012,1.95 round .004 at 0,.75,-.52 turn sec*6
+    cyl .075 .14 round .03 at 0,.62,0
+    lathe 1.72,.80 1.66,.88 1.35,1.02 .75,1.13 0,1.17 smooth window spec .25
+    band -2.26,.17 -2.62,.06 -3.1,-.62 -3.35,-2.2 -2.7,-4.1 -.8,-5.3 1.2,-5.2 2.9,-3.9 3.35,-2 3.1,-.62 2.62,.06 2.26,.17 width 1.76 thick .32 smooth strap w 1.76 turn 90
 
 def rangefinder : anodised color rgb(.42,.42,.43)
   extrude -5.6,-1.6 5.6,-1.6 6.6,-1.1 7,0 6.6,1.1 5.6,1.6 -5.6,1.6 -6.6,1.1 -7,0 -6.6,-1.1 height 7.6 corner .5 round .15

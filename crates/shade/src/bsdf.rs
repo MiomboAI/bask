@@ -91,6 +91,10 @@ impl Surface {
     }
 }
 
+/// Least chance of looking at what a clear sheet reflects. It is little of a
+/// window, but still brighter than most things behind the pane. A solid has
+/// more surfaces, and each would add a chance of its own.
+const GLANCE: f32 = 0.125;
 /// Below this width a lobe is treated as a perfect mirror.
 const MIRROR: f32 = 1e-3;
 /// Below this width what a surface reflects is easier to recognise than the
@@ -521,7 +525,8 @@ impl Bsdf {
     fn p_reflect(&self, r: V3x8) -> Fx8 {
         let f = r.luma();
         let t = f.inv().max(Fx8::zero()) * self.clear.luma();
-        (t / (f + t).max(Fx8::splat(1e-8))).inv().clamp(0.0, 1.0)
+        let p = (t / (f + t).max(Fx8::splat(1e-8))).inv().clamp(0.0, 1.0);
+        (self.thin & t.gt(Fx8::zero())).select(p.max(Fx8::splat(GLANCE)), p)
     }
 
     #[inline(always)]

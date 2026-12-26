@@ -46,6 +46,8 @@ def bearing r=2.6 h=.9 balls=9 : steel polished
   lathe r,0 r*.82,0 r*.82,h*.2 r*.865,h*.5 r*.82,h*.8 r*.82,h r,h r,0 round .03
   ring balls radius r*.685 ball r*.17 chrome at 0,h*.5-r*.17,0
 
-// A clock hand pointing to -z.
+// A clock hand pointing to -z: two flats that meet in a ridge, so one side
+// shines while the other is dark.
 def hand l=4 w=.28 h=.04 : steel polished
-  extrude -w*.35,l*.22 -w*.5,0 0,-l w*.5,0 w*.35,l*.22 height h round h*.3
+  for i 2
+    extrude 0,-l w*(i-.5),-l*.02 0,l*.32 height h*.3 tilt 0,(.5-i)*32
