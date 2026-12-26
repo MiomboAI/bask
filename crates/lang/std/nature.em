@@ -182,10 +182,10 @@ mod mountains high=150000 wide=380000 open=70000
   crease = high*rise*(eroded(q,8)-eroded(q))*.001
   woods = smooth(.34,.27,tall+.06*sfbm(g*.0004,4))*smooth(.42,.34,steep)
   turf = smooth(.52,.40,tall)*smooth(.30,.22,steep+.10*sfbm(g*.0006,4))
-  // Beds of rock share one tilt. Water darkens the gullies.
+  // Thick beds of rock share one tilt. Water darkens the gullies.
   bed = p.y+.33*p.x-.12*p.z+1200*sfbm(g*.0002,4)
-  layer = sfbm((p.x*.00006,bed*.0011,p.z*.00006),6)
-  grain = sfbm((p.x*.0011,bed*.0024,p.z*.0011),6)
+  layer = sfbm((p.x*.00005,bed*.0003,p.z*.00005),4)
+  grain = sfbm(p*(.0011,.0016,.0011),6)
   rock = rgb(.140,.133,.125)*(1+.5*layer+.45*grain)*(1-.6*smooth(-.1,.5,crease))
   scree = rgb(.19,.178,.160)*(1+.25*sfbm(g*.0005,4)+.3*sfbm(g*.012,3))
   stone = mix(scree,rock,smooth(.20,.30,steep))
@@ -195,7 +195,7 @@ mod mountains high=150000 wide=380000 open=70000
   lies = tall+.022*hollow+.05*sfbm(g*.0012,6)
   snow = smooth(.465,.48,lies)*smooth(.43,.40,steep-.03*hollow+.06*layer+.05*sfbm(p*.0016,4))
   color = mix(color,rgb(.86,.88,.90),snow)
-  bump = mix(bump,220*layer+240*grain,smooth(.20,.34,steep)*smooth(.03,.08,p.y/high)*(1-snow))
+  bump = mix(bump,260*grain,smooth(.20,.34,steep)*smooth(.03,.08,p.y/high)*(1-snow))
   rough = .95
   spec = .1
 
@@ -707,7 +707,9 @@ def ground high=16 woods=off sand=off snow=off grass=off leaves=off moss=off gra
     sow rock 9 every 42 vary .75 sway 0 to 150m where smooth(0,-14,p.y+22*sfbm((p.x+900,0,p.z)*.009,3))*smooth(-60,-40,p.y)
     sow rock 27 every 210 vary .7 sway 0 to 250m where smooth(-4,-16,p.y+14*sfbm((p.x-900,0,p.z)*.004,3))*smooth(-60,-40,p.y)
     sow _bough driftwood every 260 sway 0 to 200m where .8*smooth(-24,-20,p.y)*smooth(-6,-13,p.y)
-    sow reed every 9 to 200m where smooth(-62,-50,p.y)*smooth(-23,-27,p.y)*smooth(.10,.20,sfbm((p.x+3000,0,p.z)*.0022,4))
+    sow reed every 9 to 200m where smooth(-62,-50,p.y)*smooth(-23,-27,p.y)*smooth(.10,.20,sfbm((p.x+2000,0,p.z)*.0022,4))
+    // Bushes line the far shores, where it is wet.
+    sow _crown high 150..450 every 380 vary .5 sway 0 to 7000m where smooth(9000,15000,len(p.x,p.z))*smooth(-22,-8,p.y)*smooth(110,40,p.y+70*sfbm((p.x,0,p.z)*.0009,3))
   else if beach
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) rippled beach
     sea breeze 4 at 0,-60,0
