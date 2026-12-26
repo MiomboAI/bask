@@ -110,13 +110,15 @@ fn deviations(p: f32) -> f32 {
 /// Raise the short waves until all slopes together have the mean square
 /// `slope`. The spectrum fits heights, which the long waves make up; measured
 /// slopes (Cox and Munk 1954) are up to three times what its tail contains.
+/// Every octave gets its share: were it more for the shortest, the water would
+/// look like cloth.
 fn steepen(waves: &mut [Wave], peak: f32, slope: f32) {
-    let raised = |w: &Wave, q: f32| w.a * (w.w / (2.5 * peak)).max(1.0).powf(q);
-    let sum = |q: f32| waves.iter().map(|w| (raised(w, q) * TAU / w.length).powi(2) * 0.5).sum::<f32>();
-    let (mut lo, mut hi) = (0.0, 1.5);
+    let raised = |w: &Wave, k: f32| w.a * (1.0 + (k - 1.0) * ((w.w / (1.5 * peak)).ln()).clamp(0.0, 1.0));
+    let sum = |k: f32| waves.iter().map(|w| (raised(w, k) * TAU / w.length).powi(2) * 0.5).sum::<f32>();
+    let (mut lo, mut hi) = (1.0, 8.0);
     for _ in 0..24 {
-        let q = 0.5 * (lo + hi);
-        *if sum(q) < slope { &mut lo } else { &mut hi } = q;
+        let k = 0.5 * (lo + hi);
+        *if sum(k) < slope { &mut lo } else { &mut hi } = k;
     }
     waves.iter_mut().for_each(|w| w.a = raised(w, lo));
 }
