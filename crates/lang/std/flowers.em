@@ -36,7 +36,7 @@ mat strapleaf color=rgb(.115,.190,.070)
 mat stalkleaf : strapleaf color=rgb(.085,.145,.040)
   line = 0
 
-mat rosegreen : strapleaf color=rgb(.060,.115,.032)
+mat rosegreen : leafage color=rgb(.060,.115,.032) young=0
   rough = .3
 
 // Florets packed in a disc.
