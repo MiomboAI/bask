@@ -333,7 +333,7 @@ impl Film {
         let aspect = self.w as f32 / self.h as f32;
         b.titles(&m.titles, 0.0, aspect);
         checked(&mut b)?;
-        let (Ok(view), Ok((sky, _))) = (view, sky) else { unreachable!("errors were reported") };
+        let (Ok(view), Ok((sky, haze))) = (view, sky) else { unreachable!("errors were reported") };
         if things.is_empty() && set.is_some() {
             // Only a place: show the middle of it.
             things = Aabb::new(v3(-90.0, 0.0, -60.0), v3(90.0, 130.0, 60.0));
@@ -357,7 +357,7 @@ impl Film {
             path.push((t, rehung(&mut b, &rig, &camera, &m.names).map_err(|e| vec![e])?));
         }
         let views = path.iter().step_by(4).map(|(t, r)| r.camera(*t, r, *t, [V3::ZERO; 2])).collect();
-        let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect);
+        let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect, haze.as_ref());
         let place = set.map(|set| Vantage { center, room, reach, views }.divide(set, sky, &lamps));
         let breeze = place.is_none().then(|| b.wind(&m.air).unwrap_or_default());
         let sea = m.all.vistas.iter().any(|v| matches!(v.wish, Wish::Sea(_)));

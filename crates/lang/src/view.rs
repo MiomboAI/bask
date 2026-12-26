@@ -8,6 +8,7 @@ use crate::compose::{self, Mass};
 use crate::error::{err, unknown, Result};
 use crate::motion::{pushed, travel, unrest};
 use crate::value::{Val, S};
+use crate::vista::Pose;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_scene::{Camera, Cue};
 
@@ -747,10 +748,10 @@ impl Rig {
         }
     }
 
-    /// Lens position, direction and focal length in mm at time `t`.
-    pub fn pose(&self, t: f32) -> (V3, V3, f32) {
-        let (m, focal, _) = self.at(t, V3::ZERO);
-        (m.o, -m.z, focal)
+    /// Where the camera is at time `t`, and what it is set to.
+    pub fn pose(&self, t: f32) -> Pose {
+        let (m, focal, focus) = self.at(t, V3::ZERO);
+        Pose { eye: m.o, dir: -m.z, focal, fstop: self.hold.fstop, focus }
     }
 
     /// Where lights and sets should gather: the aim point and a length scale.

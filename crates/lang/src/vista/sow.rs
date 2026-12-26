@@ -52,6 +52,10 @@ const FOOTING: f32 = 40.0;
 /// what is in them.
 const EVEN: f32 = 0.5;
 
+/// Things that would reach the lens if they were so much taller are kept away
+/// from it: they lean and grow on humps.
+const LEVEL: f32 = 1.4;
+
 /// Beds are not divided into some narrower than this many pixels.
 const NARROW: f32 = 8.0;
 /// Squares of land that one thread looks at together.
@@ -59,10 +63,12 @@ const BATCH: usize = 64;
 /// Beds and single copies in one field at most.
 const MOST: usize = 500_000;
 
-/// Size of the finest parts in pixels at which the next level takes over.
+/// The next level takes over where the finest parts are this much smaller than
+/// what shows.
 const FINE: f32 = 0.8;
-/// Height in pixels below which one copy may stand for several.
-const SMALL: f32 = 26.0;
+/// One copy may stand for several where it is not this many times as high as
+/// its finest parts.
+const SMALL: f32 = 21.0;
 const LEVELS: u32 = 12;
 
 /// A recorded `sow` statement.
@@ -320,15 +326,16 @@ impl Builder<'_> {
         let b = first.bounds();
         let tall = b.hi.y.max(b.size().x).max(0.05);
         let (fine, count) = fineness(&first);
-        let far = s.far.unwrap_or(4.0 * tall / view.pixel).min(REACH);
-        // Where the parts of level `l` have shrunk to a pixel, unless that
-        // makes them as large as the thing itself.
-        let from = |l: u32| FINE * fine * (l as f32).exp2() / view.pixel;
-        let holds = |&l: &u32| from(l) < far && fine * (l as f32).exp2() < 0.4 * tall;
+        let far = s.far.unwrap_or(4.0 * tall / view.pixel).min(REACH).min(view.reach + 4.0 * tall);
+        // Where the parts of level `l` no longer show, unless that makes them
+        // as large as the thing itself.
+        let parts = |l: u32| fine * (l as f32).exp2();
+        let from = |l: u32| view.loses(FINE * parts(l));
+        let holds = |&l: &u32| from(l) < far && parts(l) < 0.4 * tall;
         let top = (0..LEVELS).rev().find(holds).unwrap_or(0);
         // Only what is small in the picture may be replaced by fewer and
         // wider copies.
-        let alone = (1..=top).take_while(|&l| tall > SMALL * view.pixel * from(l)).count() as u32;
+        let alone = (1..=top).take_while(|&l| tall > SMALL * parts(l)).count() as u32;
         let crowd = |l: u32| if s.crowds { (l.saturating_sub(alone) as f32).exp2() } else { 1.0 };
 
         let mut levels: Vec<Level> = vec![];
@@ -353,7 +360,8 @@ impl Builder<'_> {
         let upright = tall > 100.0;
         let sway = s.sway.unwrap_or(if upright { (100.0f32 / tall).powi(2) } else { 1.0 });
         // Nobody films from inside a tree: tall things keep off the lens.
-        let off = |e: V3| (e, 1.2 * girth(&first, e.y - soil.lie(e.x, e.z, 0.0).0, 0.1 * tall) + 15.0);
+        let above = |e: V3| e.y - soil.lie(e.x, e.z, 0.0).0;
+        let off = |e: V3| (e, 1.2 * girth(&first, above(e), 0.1 * tall) + 15.0);
         let plan = Plan {
             seed,
             tall,
@@ -368,7 +376,7 @@ impl Builder<'_> {
             soil,
             view,
             things: names.values().filter(|n| !n.solid.group.set).flat_map(|n| feet(&n.whole.group, tall)).collect(),
-            clear: if upright { view.eyes().map(off).collect() } else { vec![] },
+            clear: if upright { view.eyes().map(off).collect() } else { view.elbow_room().filter(|q| above(q.0) < LEVEL * tall).collect() },
             levels: &levels,
         };
         let Some(spots) = plan.spots() else {
@@ -498,6 +506,11 @@ impl Plan<'_> {
         self.things.iter().any(|b| x + r > b.lo.x && x - r < b.hi.x && z + r > b.lo.z && z - r < b.hi.z)
     }
 
+    /// Does anything within `r` of here stand too close to the lens?
+    fn in_the_lens(&self, x: f32, z: f32, r: f32) -> bool {
+        self.clear.iter().any(|(e, room)| (e.x - x).hypot(e.z - z) < room + r)
+    }
+
     fn look_at(&self, these: &[Square]) -> Planted {
         let corners = |q: &Square| {
             let h = self.levels[q.level].reach(q.half);
@@ -543,7 +556,7 @@ impl Plan<'_> {
         let small = q.half + 1 >= lv.halvings() || h < NARROW * self.view.pixel * away;
         let bulge = looks[1..].iter().map(|p| p.y).sum::<f32>() / 4.0 - looks[0].y;
         let whole = (lo > 0.9 && bulge.abs() < EVEN * self.tall) || (q.level > 0 && small);
-        if q.half < lv.halvings() && whole && !self.is_blocked(q.x, q.z, h) {
+        if q.half < lv.halvings() && whole && !self.is_blocked(q.x, q.z, h) && !self.in_the_lens(q.x, q.z, h) {
             let (roll, chance) = (dice.f(), share[0] * fade);
             if roll < chance {
                 let quarter = (dice.next() % 4) as f32 * std::f32::consts::FRAC_PI_2;
@@ -558,9 +571,8 @@ impl Plan<'_> {
         }
         let (which, m) = within(id, 0, 1, lv.gap, self.vary, self.upright);
         let (x, z) = (q.x + m.o.x, q.z + m.o.z);
-        let in_the_lens = self.clear.iter().any(|(e, r)| (e.x - x).hypot(e.z - z) < *r);
         let (roll, chance) = (dice.f(), self.share(&self.soil.on(&[v3(x, 0.0, z)]))[0] * fade);
-        if roll < chance && !in_the_lens && !self.is_blocked(x, z, 0.3 * lv.gap.min(self.tall)) {
+        if roll < chance && !self.in_the_lens(x, z, 0.0) && !self.is_blocked(x, z, 0.3 * lv.gap.min(self.tall)) {
             plant(lv.first + which as usize % lv.kinds, Xf { o: V3::ZERO, ..m }, (x, z), (lv.gap * 0.5).min(FOOTING), self.upright, roll / chance);
         }
     }

@@ -26,6 +26,7 @@ use crate::error::Result;
 use crate::group::Group;
 use crate::place::Place;
 use em_base::{hash, v3, V3};
+use em_scene::Haze;
 use std::rc::Rc;
 
 /// Statements handled here.
@@ -114,29 +115,65 @@ pub struct Conditions<'a> {
     pub names: &'a Names,
 }
 
+/// The camera at one moment of a shot.
+pub struct Pose {
+    pub eye: V3,
+    pub dir: V3,
+    /// Focal length in mm, stop, and distance of what is sharp, cm.
+    pub focal: f32,
+    pub fstop: f32,
+    pub focus: f32,
+}
+
 /// Everything the camera does during a shot, as far as detail depends on it.
 pub struct Viewpoint {
     /// Lens positions, unit directions and half the angle across the corners.
     poses: Vec<(V3, V3, f32)>,
+    /// Width of the pupil and distance of what is sharp at each of them, cm.
+    lens: Vec<(f32, f32)>,
     /// Smallest angle a pixel covers in a picture `PIXELS` wide.
     pub pixel: f32,
+    /// How far it sees: haze hides what is beyond.
+    pub reach: f32,
 }
 
 /// Width of the picture that detail is made for. Finer geometry would only
 /// be averaged away again.
 const PIXELS: f32 = 1000.0;
+/// What is smaller than this share of the disc into which the lens blurs every
+/// point of it does not show.
+const LOST: f32 = 0.2;
+/// Share of the light from behind haze that nobody misses.
+const HIDDEN: f32 = 0.002;
+/// Nobody films through what stands nearer than this share of the way to what
+/// is sharp.
+const ELBOW: f32 = 0.36;
 
 impl Viewpoint {
-    /// `poses` gives position, direction and focal length in mm over the shot.
-    pub fn new(poses: impl Iterator<Item = (V3, V3, f32)>, aspect: f32) -> Viewpoint {
-        let (mut all, mut pixel) = (vec![], f32::INFINITY);
-        for (eye, dir, focal) in poses {
-            let tan = 18.0 / focal;
+    pub fn new(poses: impl Iterator<Item = Pose>, aspect: f32, haze: Option<&Haze>) -> Viewpoint {
+        let (mut all, mut lens, mut pixel) = (vec![], vec![], f32::INFINITY);
+        for p in poses {
+            let tan = 18.0 / p.focal;
             // Handheld cameras stray a little from their path.
-            all.push((eye, dir.norm(), (tan * (1.0 + 1.0 / (aspect * aspect)).sqrt()).atan() * 1.06 + 0.02));
+            all.push((p.eye, p.dir.norm(), (tan * (1.0 + 1.0 / (aspect * aspect)).sqrt()).atan() * 1.06 + 0.02));
+            lens.push((0.1 * p.focal / p.fstop, p.focus));
             pixel = pixel.min(2.0 * tan / PIXELS);
         }
-        Viewpoint { poses: all, pixel }
+        let reach = haze.map_or(f32::INFINITY, |h| -HIDDEN.ln() / (h.scatter + h.absorb).luma());
+        Viewpoint { poses: all, lens, pixel, reach }
+    }
+
+    /// Distance from which on parts of this size do not show: they are smaller
+    /// than a pixel, or lie so far behind what is sharp that they blur away.
+    pub fn loses(&self, size: f32) -> f32 {
+        let blurred = |&(pupil, focus): &(f32, f32)| focus * (1.0 + size / (LOST * pupil));
+        self.lens.iter().map(blurred).fold(0.0, f32::max).min(size / self.pixel)
+    }
+
+    /// Around each place of the lens, how near is too near for what stands as
+    /// high as the lens: it would be a blot across the picture.
+    pub fn elbow_room(&self) -> impl Iterator<Item = (V3, f32)> + '_ {
+        self.eyes().zip(&self.lens).map(|(e, l)| (e, ELBOW * l.1))
     }
 
     /// From `p` to the nearest the lens ever comes.
@@ -169,7 +206,8 @@ impl Viewpoint {
 
     fn key(&self) -> u64 {
         let nums = |q: &(V3, V3, f32)| [q.0.x, q.0.y, q.0.z, q.1.x, q.1.y, q.1.z, q.2];
-        self.poses.iter().flat_map(nums).fold(self.pixel.to_bits() as u64, |k, v| hash::combine64(k, v.to_bits() as u64))
+        let lens = self.lens.iter().flat_map(|l| [l.0, l.1]).chain([self.reach]);
+        self.poses.iter().flat_map(nums).chain(lens).fold(self.pixel.to_bits() as u64, |k, v| hash::combine64(k, v.to_bits() as u64))
     }
 }
 

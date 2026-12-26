@@ -61,8 +61,8 @@ light the rest of the place.
 film.
 
 `vista` holds land, water and what is sown until the camera is known, and then
-builds them for it: levels of detail by distance, a few beds of plants repeated
-and turned. Definitions may take `coarse` or `crowd` and draw themselves with
+builds them for it: levels of detail by what its `Viewpoint` shows at a distance
+(pixels, blur, haze), a few beds of plants repeated and turned. Definitions may take `coarse` or `crowd` and draw themselves with
 less; everything else is made coarser from without (`em-geo::coarser`), its
 smallest parts by lot over a whole bed, so that far fields keep their colours.
 
