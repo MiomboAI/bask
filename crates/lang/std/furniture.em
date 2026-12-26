@@ -99,14 +99,17 @@ def _squab w=70 h=17 d=62 kinds=4
   k = floor(rnd()*4)
   box w,h,d round h*.4 warp (p.x,h/2+(p.y-h/2)*(1+.35*(1-(2*p.x/w)^2)*(1-(2*p.z/d)^2))+1.1*sfbm((p.x*.045,k*7,p.z*.06),4),p.z)
 
+// One cushion for everybody who has room on it: an armchair is a narrow one.
 def sofa w=190 : linen
-  seat = (w-40)/2
+  n = max(1,floor((w-20)/75))
+  seat = (w-40)/n
   box w-3,20,82 round 3 at 0,13,-1
   box w-10,44,18 round 8 at 0,32,-33
+  for i n
+    _squab seat-.8 17 66 at (i-(n-1)/2)*seat,32,8
+    _squab seat-3 15 47 tilt 76,0 at (i-(n-1)/2)*seat,73,-22
   for i 2
     box 20,46,86 round 8 warp (p.x+.9*sfbm((p.x*.05,p.y*.06,p.z*.04+i*9),3),p.y,p.z) at (i-.5)*(w-20),12,0
-    _squab seat-.8 17 66 at (i-.5)*seat,32,8
-    _squab seat-3 15 47 tilt 76,0 at (i-.5)*seat,73,-22
     cyl 2.4 13 walnut at (i-.5)*(w-24),0,36
 
 // Filled with down: thin along the seam, and the corners stand out.
@@ -125,10 +128,26 @@ def sideboard w=180 h=46 d=40 doors=3 : walnut
     box w/doors-1.4,h-14.5,1.6 round .3 at (i+.5-doors/2)*w/doors,12.8,d/2
     ball 1 seg 16 brass at (i+.8-doors/2)*w/doors,h*.62,d/2+2
 
+mat _binding color=rgb(.10,.06,.04)
+  color = color*(1+.12*sfbm(p*.8+id*30,3))
+  rough = .55
+  spec = .5
+
 // Bindings are mostly the colours of leather and paper, some blue, few green.
-def _volume kinds=9 : bookcloth
+// Many backs carry a title in gold or a label, and most a line at both ends.
+def _volume kinds=24 : _binding
   hue = if(rnd()>.25,rnd(.0,.13),rnd(.35,.68))
-  box 2.2..3.6,18..25,13..17 round 0 color=hsv(hue,rnd(.1,.7),.02+.25*rnd()*rnd())
+  w = 1.8..4.2
+  h = 17..25
+  d = 13..17
+  box w,h,d round .12 color=hsv(hue,rnd(.1,.75),.03+.5*rnd()^2)
+  gold = rgb(.50,.36,.14)
+  said = rnd()
+  if said>.4
+    box w*if(said<.7,.34,.78),h*(.10..0.28),.05 round 0 paper color=if(said<.7,gold,if(said<.87,rgb(.47,.41,.30),rgb(.09,.015,.012))) at 0,h*(.52..0.62),d/2
+  if said>.15
+    for i 2
+      box w*.94,.2,.05 round 0 paper color=gold at 0,h*(.07+.84*i),d/2
 
 def bookrow n=20
   for i n
