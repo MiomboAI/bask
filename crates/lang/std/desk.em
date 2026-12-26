@@ -254,7 +254,7 @@ def pawn kinds=1 h=5 : maple
   lathe 0,0 h*.29,0 h*.3,h*.04 h*.27,h*.09 h*.22,h*.14 h*.24,h*.17 h*.13,h*.26 h*.095,h*.5 h*.12,h*.58 h*.2,h*.61 h*.12,h*.65 h*.155,h*.72 h*.175,h*.83 h*.12,h*.95 0,h smooth
 
 def rook kinds=1 h=5.4 : maple
-  solid h*.62,h+.2,h*.62 len(p.x,p.z)-h*(.12+.17*smooth(.32,.06,p.y/h)+.07*smooth(.62,.74,p.y/h)+.02*smooth(.03,0,abs(p.y/h-.17))) abs(p.y-h*.5)-h*.5 cut max(h*.135-len(p.x,p.z),min(.16-abs(p.x),h*.3),min(.16-abs(p.z),h*.3))*step(h*.88,p.y)-.02 inner maple res .06
+  solid h*.62,h+.2,h*.62 (len(p.x,p.z)-h*(.12+.17*smooth(.32,.06,p.y/h)+.07*smooth(.62,.74,p.y/h)+.02*smooth(.03,0,abs(p.y/h-.17))),abs(p.y-h*.5)-h*.5) cut max(h*.135-len(p.x,p.z),min(.16-abs(p.x),h*.3),min(.16-abs(p.z),h*.3))*step(h*.88,p.y)-.02 inner maple res .06
 
 def bishop kinds=1 h=6.6 : maple
   lathe 0,0 h*.23,0 h*.24,h*.04 h*.2,h*.09 h*.17,h*.12 h*.19,h*.15 h*.1,h*.23 h*.07,h*.52 h*.09,h*.57 h*.15,h*.6 h*.09,h*.63 h*.125,h*.7 h*.13,h*.76 h*.07,h*.9 h*.03,h*.93 h*.045,h*.96 h*.03,h*.99 0,h smooth
@@ -299,48 +299,9 @@ def chess : squares_wood
   _chess_side at 0,2,0
   _chess_side men ebony turn 180 at 0,2,0
 
-// --- Things one wears
+// --- Pastimes
 
 // A film camera with a separate finder.
-// Sewn along both sides with thick waxed thread, the cut edges painted.
-mat strap w=1.8 thread=rgb(.62,.52,.37) : leather color=rgb(.120,.052,.022) nub=.06
-  a = (fract(uv.x/.37)-.5)*.37
-  c = abs(uv.y)-w*.5+.24+.12*a
-  sewn = smooth(.026,.018,abs(c))*smooth(.155,.14,abs(a))
-  hole = smooth(.045,.02,len(c,abs(a)-.17))
-  color = mix(color*(1-.35*smooth(.08,.03,abs(c))),thread*(1+.25*sin(a*90+c*60)),sewn)*(1-.8*hole)
-  color = mix(color,rgb(.05,.024,.013),smooth(w*.5-.05,w*.5-.015,abs(uv.y)))
-  rough = mix(rough,.7,sewn)
-  bump = bump-.012*smooth(.09,.03,abs(c))+.022*sewn*sqrt(max(1-(c/.026)^2,0))-.02*hole
-
-// Its strap closed, standing on it; the hands go, eight steps a second.
-def watch hour=10 minute=8 dial=rgb(.012,.028,.085) brand="Meridian" say="Automatic" date="26" : steel polished
-  sec = 36+floor(t*8)/8
-  silver = rgb(.72,.72,.70)
-  group tilt 68,0 at 0,4.42,0
-    lathe 0,0 1.6,0 1.7,.04 1.96,.14 2,.3 2,.58 1.95,.66 1.82,.82 1.74,.84 1.72,.6 0,.6 round .025
-    for i 2
-      group turn i*180
-        for j 2
-          extrude -.54,1.3 -.52,1.75 -.42,2.15 -.24,2.48 -.10,2.62 .02,2.60 .02,2.3 -.06,1.9 -.08,1.3 height .32 round .035 tilt 0,-90 at .92-j*2.16,0,0
-        tube -.89,.17,2.28 .89,.17,2.28 radius .175 leather nub .06 color rgb(.05,.022,.012)
-    extrude (sin(u*tau),cos(u*tau))*(.30+.014*cos(u*tau*26)) height .32 round .03 tilt 0,-90 at 2,.36,0
-    lathe 1.72,.61 1.72,.74 1.60,.625 1.60,.61 1.72,.61 steel brushed
-    cyl 1.62 .02 anodised color dial brushed at 0,.6,0
-    ring 12 radius 1.30 box .07,.04,.34 round .012 at 0,.62,0
-    ring 60 radius 1.545 box .014,.004,.07 paint color silver at 0,.62,0
-    box .36,.045,.25 round .01 at 1.28,.62,0
-    box .30,.05,.19 round 0 paint color rgb(.75,.75,.72) at 1.28,.62,0
-    text date .15 depth .003 flat bold paint color rgb(.02,.02,.02) at 1.28,.67,.02
-    text brand .19 depth .004 flat bold paint color silver at 0,.62,-.62
-    text say .115 depth .004 flat bold paint color silver at 0,.62,.74
-    hand .92 .15 at 0,.66,0 turn (hour+minute/60)*30
-    hand 1.40 .11 at 0,.70,0 turn minute*6+sec*.1
-    box .016,.012,1.95 round .004 at 0,.75,-.52 turn sec*6
-    cyl .075 .14 round .03 at 0,.62,0
-    lathe 1.72,.80 1.66,.88 1.35,1.02 .75,1.13 0,1.17 smooth window spec .25
-    band -2.26,.17 -2.62,.06 -3.1,-.62 -3.35,-2.2 -2.7,-4.1 -.8,-5.3 1.2,-5.2 2.9,-3.9 3.35,-2 3.1,-.62 2.62,.06 2.26,.17 width 1.76 thick .32 smooth strap w 1.76 turn 90
-
 def rangefinder : anodised color rgb(.42,.42,.43)
   extrude -5.6,-1.6 5.6,-1.6 6.6,-1.1 7,0 6.6,1.1 5.6,1.6 -5.6,1.6 -6.6,1.1 -7,0 -6.6,-1.1 height 7.6 corner .5 round .15
   extrude -5.65,-1.66 5.65,-1.66 6.67,-1.14 7.06,0 6.67,1.14 5.65,1.66 -5.65,1.66 -6.67,1.14 -7.06,0 -6.67,-1.14 height 4 corner .5 round .05 leather color rgb(.017,.016,.016) at 0,1.2,0

@@ -144,7 +144,7 @@ shot may set its own.
 
 ## picture
 
-`film 1920x1080 24fps` is the default. **Camera** also `on watch.balance` for a
+`film 1920x1080 24fps` is the default. **Camera** also `on watch.face` for a
 part named inside a `def`, `far`, `sink`, `shift .2,0`, `still`, `follow`,
 `anamorphic`; `eye level`, `front`, `side`; a `camera` line in the shot's block.
 What is not said is judged by what stands there: height, side, lens and stop, and
