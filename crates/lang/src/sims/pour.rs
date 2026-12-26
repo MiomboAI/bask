@@ -142,7 +142,7 @@ impl Poured {
         let begin = jug.after.min(0.0);
         let spout = jug.spout(&path, begin, end);
         let base = jug.base.transformed(&o.xf);
-        let room = room(&spout.path, &base, clearance(&base, obstacles), spout.rate * (spout.until - spout.from));
+        let room = room(&spout.path, &base, obstacles, spout.rate * (spout.until - spout.from));
         let near = obstacles.iter().map(|o| (o.shape.clone(), o.path[0]));
         let near: Vec<(Arc<Shape>, Xf)> = near.filter(|(s, x)| s.bounds().transformed(x).meets(&room)).collect();
         let mut key = 7;
@@ -222,32 +222,32 @@ fn plenty(base: &Aabb, vessel: Option<&(Vessel, bool)>, l: &Liquid) -> f32 {
     }
 }
 
-/// How far down it is from `base` to what lies below it. The ground at height
-/// 0 is always there.
-fn clearance(base: &Aabb, obstacles: &[Obstacle]) -> f32 {
-    let world = World::new(obstacles.iter().map(|o| Placed::new(o.shape.clone(), o.path[0], o.path[0])).collect());
-    const N: usize = 5;
-    let down = |k: usize| {
-        let at = |i: usize, lo: f32, hi: f32| lo + (hi - lo) * (i as f32 + 0.5) / N as f32;
-        let o = v3(at(k % N, base.lo.x, base.hi.x), base.lo.y - 0.01, at(k / N, base.lo.z, base.hi.z));
-        let hit = world.hit(Ray { o, d: -V3::Y, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
-        if hit.item == Hit::NONE { f32::INFINITY } else { hit.t }
-    };
-    (0..N * N).map(down).fold(base.lo.y.max(0.0), f32::min)
-}
-
-/// Where `volume` leaving from `path` can get to on `base`, and on what lies
-/// `clear` below that if it is held in the air.
-fn room(path: &[V3], base: &Aabb, clear: f32, volume: f32) -> Aabb {
-    /// A smaller gap means that it stands there. Drops are followed so far.
-    const STANDS: f32 = 0.5;
+/// Where `volume` leaving from `path` can get to: on `base`, and from there
+/// down to the lowest of what lies around it.
+fn room(path: &[V3], base: &Aabb, obstacles: &[Obstacle], volume: f32) -> Aabb {
+    /// How far down it is followed.
     const FALLS: f32 = 40.0;
     let mut b = Aabb::EMPTY;
     path.iter().for_each(|&p| b.grow(p));
     let wide = 1.3 * (volume / (0.25 * std::f32::consts::PI)).sqrt() + 3.0;
-    let low = if clear < STANDS { (base.lo.y - 2.0).max(base.hi.y - 15.0) } else { base.lo.y - (clear + 4.0).min(FALLS) };
+    let side = v3(wide, 0.0, wide);
+    let low = lowest(&Aabb::new(b.lo - side, b.hi + side), base.hi.y, obstacles).min(base.lo.y);
     let high = (base.hi.y + 6.0).min(b.lo.y - 0.5).max(base.hi.y + 0.5);
-    Aabb::new(v3(b.lo.x - wide, low, b.lo.z - wide), v3(b.hi.x + wide, high, b.hi.z + wide))
+    Aabb::new(v3(b.lo.x, low.max(base.hi.y - FALLS) - 2.0, b.lo.z) - side, v3(b.hi.x, high, b.hi.z) + side)
+}
+
+/// The lowest place one gets to on the way down from height `from`, wherever
+/// over `area` one starts. The ground at height 0 is always there.
+fn lowest(area: &Aabb, from: f32, obstacles: &[Obstacle]) -> f32 {
+    let world = World::new(obstacles.iter().map(|o| Placed::new(o.shape.clone(), o.path[0], o.path[0])).collect());
+    const N: usize = 5;
+    let down = |k: usize| {
+        let at = |i: usize, lo: f32, hi: f32| lo + (hi - lo) * (i as f32 + 0.5) / N as f32;
+        let o = v3(at(k % N, area.lo.x, area.hi.x), from, at(k / N, area.lo.z, area.hi.z));
+        let hit = world.hit(Ray { o, d: -V3::Y, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+        if hit.item == Hit::NONE { 0.0 } else { from - hit.t }
+    };
+    (0..N * N).map(down).fold(from, f32::min)
 }
 
 impl Builder<'_> {
