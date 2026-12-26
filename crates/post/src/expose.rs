@@ -64,9 +64,15 @@ const SKYLINE: [f32; 2] = [0.05, 0.35];
 /// Albedo from which the light on a surface can be read off it.
 const BLACK: f32 = 0.004;
 /// Daylight in mired, the unit in which steps of colour temperature look
-/// equal, and the share of the way from there that the eye adapts.
+/// equal.
 const DAY: f32 = 154.0;
-const ADAPTED: f32 = 0.7;
+/// Light up to so much warmer, of the sun or in a room by day, is set to
+/// neutral, as nobody wants yellow china for breakfast. For the rest of the
+/// way to lamps the balance goes this share along, and for the blue light of
+/// shade and dusk that one: they are to show what they are.
+const SUNNY: f32 = 50.0;
+const ADAPTED: f32 = 0.55;
+const SHADE: f32 = 0.7;
 /// Beyond tungsten lamps film and eye stop following, mired.
 const TUNGSTEN: f32 = 310.0;
 
@@ -238,8 +244,9 @@ fn balance(patches: &[Vec<Patch>], look: &Look) -> V3 {
         let seen = if sum.luma() > 0.0 { mired(sum) } else { DAY };
         let lux = sum.luma() / count * std::f32::consts::PI;
         let night = ((NIGHT / lux).log2() / FALLEN).clamp(0.0, 1.0);
-        let adapted = if seen < DAY { ADAPTED * (1.0 - night) } else { ADAPTED };
-        (DAY + adapted * (seen - DAY)).min(TUNGSTEN) + BLUE * night
+        let off = seen - DAY;
+        let told = off.clamp(0.0, SUNNY) + ADAPTED * (off - SUNNY).max(0.0) + SHADE * (1.0 - night) * off.min(0.0);
+        (DAY + told).min(TUNGSTEN) + BLUE * night
     } - 45.0 * look.warmth;
     let g = V3::ONE / (color::blackbody(1e6 / neutral.max(40.0)) / color::blackbody(1e6 / DAY)).max(V3::splat(0.02));
     g / g.luma()
@@ -415,8 +422,9 @@ mod tests {
             let c = f.radiance(0) * e.balance;
             c.x / c.z
         };
-        let (candle, bulb, day) = (print(1900.0), print(2900.0), print(5600.0));
-        assert!((0.95..1.15).contains(&day), "{day}");
+        let (candle, bulb, day, room) = (print(1900.0), print(2900.0), print(5600.0), print(4900.0));
+        assert!([day, room].iter().all(|c| (0.97..1.03).contains(c)), "{day} {room}");
+        assert!((0.7..0.97).contains(&print(9000.0)), "shade is no longer blue");
         assert!(bulb > 1.5 && bulb < 2.6, "{bulb}");
         assert!(candle > 1.5 * bulb, "{candle}");
     }

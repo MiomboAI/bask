@@ -2,10 +2,10 @@
 // screen colour of black and of clear film, and the handling that goes with
 // them. A look is any definition made of `look` lines.
 
-// Warm and gentle, golden in the lights: portraits, food.
+// Warm and gentle, a touch of gold in the lights: portraits, food.
 def kodak
-  look warmth .3 contrast .98 saturation .98
-  look shadows #f4fbff lights #fff9ee paper #fcf7ed black #15110d grain .38
+  look warmth .12 contrast 1 saturation 1
+  look shadows #f6fbff lights #fffcf5 paper #fbf8f2 black #0e0c0a grain .38
 
 // Cooler, green in the shadows, clean lights: landscape, city.
 def fuji

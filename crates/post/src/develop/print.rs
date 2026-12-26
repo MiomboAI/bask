@@ -19,6 +19,10 @@ const STEEP: f32 = 0.668;
 const BEND: f32 = -1.398;
 const SKEW: f32 = 1.056;
 
+/// Light that still comes through the print where it is densest. The look says
+/// how black that is.
+const DENSEST: f32 = 0.001_89;
+
 /// Share of each layer's exposure that the other layers see too. It bends
 /// strong colours towards white as they get brighter, as dyes do.
 const LEAK: f32 = 0.13;
@@ -52,8 +56,8 @@ impl Print {
             saturation: Fx8::splat(look.saturation),
             shadows: V3x8::splat(even(look.shadows)),
             lights: V3x8::splat(even(look.lights)),
-            black: V3x8::splat(look.black),
-            span: V3x8::splat(look.paper - look.black),
+            black: V3x8::splat(look.black - (look.paper - look.black) * (DENSEST / (1.0 - DENSEST))),
+            span: V3x8::splat((look.paper - look.black) / (1.0 - DENSEST)),
             mono: (look.mono.max_comp() > 0.0)
                 .then(|| V3x8::splat(look.mono / (look.mono.x + look.mono.y + look.mono.z))),
         }
@@ -125,6 +129,18 @@ mod tests {
         }
         let g = tone(V3::splat(0.18), &look, Paper::default()).y;
         assert!((0.44..0.49).contains(&g), "mid grey lands at code {g}");
+    }
+
+    /// Without light the print is as black as the look says, and no darker.
+    #[test]
+    fn black_is_what_the_look_says() {
+        assert!(((-DEPTH).exp() - DENSEST).abs() < 1e-5);
+        let look = Look { black: v3(0.003, 0.0025, 0.002), ..Look::default() };
+        let c = tone(V3::ZERO, &look, Paper::default());
+        for (got, want) in c.to_array().into_iter().zip(look.black.to_array()) {
+            assert!((got - want * 12.92).abs() < 0.001, "{got} for {want}");
+        }
+        assert!(tone(V3::splat(0.004), &look, Paper::default()).y > c.y + 0.004);
     }
 
     /// Whatever its colour, a light that is bright enough burns out to the
