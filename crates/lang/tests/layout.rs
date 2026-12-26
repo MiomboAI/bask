@@ -235,6 +235,18 @@ fn a_block_can_speak_of_what_it_stands_on() {
     }
 }
 
+/// Only what the library knows as a thing one puts down, and only if it can lie
+/// one way or another.
+#[test]
+fn things_lie_as_they_were_put_down() {
+    let size = |line: &str| boxes(&format!("box 60,2,60\n  {line}"), 0)[1..].iter().fold(Aabb::EMPTY, |a, b| a.union(b));
+    let (loose, straight) = (size("notebook").size(), size("notebook turn 0").size());
+    assert!(loose.x > straight.x + 0.3 && loose.x < straight.x + 5.0, "{loose:?} {straight:?}");
+    assert!((size("notebook at 0,0").size() - straight).len() < 0.01);
+    let brick = "def brick\n  box 20,5,10\nbrick";
+    assert!((boxes(brick, 0)[0].size().x - 20.0).abs() < 0.01);
+}
+
 /// Vertices of the first shot, one list for each piece.
 fn points(src: &str) -> Vec<Vec<em_base::V3>> {
     let film = Film::compile(&format!("{src}\nvoid")).unwrap_or_else(|e| panic!("{src}: {e:?}"));

@@ -123,7 +123,7 @@ impl Builder<'_> {
                         return err(at, format!("{w} takes a number"));
                     };
                     match w.as_str() {
-                        "turn" => g.place.turn += v.x,
+                        "turn" => *g.place.turn.get_or_insert(0.0) += v.x,
                         "scale" => g.place.scale = v,
                         // One number leans to the right, two are x and z.
                         "tilt" => g.place.tilt = if v.x == v.z && v.x == v.y { V3::new(0.0, 0.0, -v.x) } else { v },

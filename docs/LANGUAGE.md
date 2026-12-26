@@ -143,6 +143,9 @@ shot may set its own.
 `film 1920x1080 24fps` is the default. **Camera** also `on watch.balance` for a
 part named inside a `def`, `far`, `sink`, `shift .2,0`, `still`, `follow`,
 `anamorphic`; `eye level`, `front`, `side`; a `camera` line in the shot's block.
+What is not said is judged by what stands there: height, side, lens and stop, and
+how far off the middle the subject goes. `front shift 0` is square and centred;
+`turn 0` lays something straight that says no place.
 **Look** stocks `kodak fuji cinestill noir vintage documentary`, leanings `moody
 bright soft punchy faded warm cool mono clean`, and `contrast saturation grain
 bloom halation vignette` with a value (1 is plenty).

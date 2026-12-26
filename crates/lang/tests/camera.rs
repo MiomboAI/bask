@@ -82,7 +82,7 @@ fn a_camera_going_around_a_long_thing_keeps_its_distance() {
 fn parts_inside_objects_can_be_looked_at() {
     let watch = "def watch\n  plate = box 40,2,40\n  balance = ball 2 at 15,2,0\nwatch\n";
     let whole = &seen(&format!("{watch}shot 4s 50mm still on watch"), &[0.0])[0];
-    let part = &seen(&format!("{watch}shot 4s 50mm still on watch.balance"), &[0.0])[0];
+    let part = &seen(&format!("{watch}shot 4s 50mm still on watch.balance shift 0"), &[0.0])[0];
     // Much closer, aimed at the ball and not at the middle of the plate.
     assert!(part.xf[0].o.len() * 3.0 < whole.xf[0].o.len(), "{:?} {:?}", part.xf[0].o, whole.xf[0].o);
     let to = V3::new(15.0, 4.0, 0.0) - part.xf[0].o;
@@ -117,4 +117,34 @@ fn what_falls_is_looked_at_where_it_lands() {
     let (eye, ahead) = (c.xf[0].o, -c.xf[0].z);
     let at = eye + ahead * ((74.0 - eye.y) / ahead.y);
     assert!(at.x.hypot(at.z) < 9.0, "{at:?}");
+}
+
+/// How far to the right of the middle a point is seen, in half widths.
+fn aside(c: &Camera, p: V3) -> f32 {
+    let d = p - c.xf[0].o;
+    d.dot(c.xf[0].x) / -d.dot(c.xf[0].z) * c.focal / 18.0
+}
+
+#[test]
+fn what_is_not_said_is_judged_by_what_stands_there() {
+    let two = "a = ball 5 at 0,-5,0\nball 4 at 20,-4,-4\n";
+    let c = &seen(&format!("{two}shot 4s still on a medium"), &[0.0])[0];
+    // Room for the other one, which lies behind it rather than beside it.
+    assert!((-0.6..-0.1).contains(&aside(c, V3::ZERO)), "{}", aside(c, V3::ZERO));
+    assert!(aside(c, V3::new(20.0, 0.0, -4.0)) < 0.95 && c.xf[0].o.x < -5.0, "{:?}", c.xf[0].o);
+    // What is said holds.
+    let c = &seen(&format!("{two}shot 4s 85mm f4 still on a medium front up 10 shift 0"), &[0.0])[0];
+    let o = c.xf[0].o;
+    assert!(aside(c, V3::ZERO).abs() < 0.01 && o.x.abs() < 0.05 && (o.y / o.z - 10f32.to_radians().tan()).abs() < 0.01, "{o:?}");
+    assert!((c.focal - 85.0).abs() < 1.0 && c.fstop == 4.0);
+}
+
+#[test]
+fn no_strip_of_the_floor_shows_beyond_a_table() {
+    for way in ["", " high", " low", " wide", " close"] {
+        let c = &seen(&format!("table oak at 0,0\nb = bowl\nshot 4s still on b{way}"), &[0.0])[0];
+        let d = V3::new(0.0, 74.0, -45.0) - c.xf[0].o;
+        let up = d.dot(c.xf[0].y) / -d.dot(c.xf[0].z) * c.focal / 18.0 * 16.0 / 9.0;
+        assert!(!(0.78..0.99).contains(&up), "{way}: {up}");
+    }
 }

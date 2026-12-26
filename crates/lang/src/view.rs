@@ -3,26 +3,28 @@
 
 use crate::args::Cursor;
 use crate::ast::{Arg, Cmd, Expr, Span, Unit};
-use crate::build::{Builder, Named, Names};
+use crate::build::{Builder, Named, Names, TABLE};
+use crate::compose::{self, Mass};
 use crate::error::{err, unknown, Result};
-use crate::motion::{travel, unrest};
+use crate::motion::{pushed, travel, unrest};
 use crate::value::{Val, S};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_scene::{Camera, Cue};
 
-/// What the camera statement asks for.
+/// What the camera statement asks for. What it does not say is left to the
+/// operator, who decides it once the subject is there (`Hold`).
 #[derive(Clone)]
 pub struct View {
-    focal: f32,
-    fstop: f32,
+    focal: Option<f32>,
+    fstop: Option<f32>,
     subject: Vec<String>,
     /// Share of the frame height (or width) the subject takes up.
     fill: f32,
     /// Degrees above the horizon and around to the right.
-    up: f32,
-    /// Was the height given as a word, which leaves room for judgement?
-    loose: bool,
-    around: f32,
+    up: Option<f32>,
+    /// Was the height given as a number, which leaves no room for judgement?
+    exact: bool,
+    around: Option<f32>,
     roll: f32,
     /// Where the camera stands, if that is given, and where it goes from there.
     from: Option<V3>,
@@ -30,7 +32,7 @@ pub struct View {
     /// What it looks at, given as a point.
     at: Option<V3>,
     /// Picture offset in frame widths and heights.
-    shift: (f32, f32),
+    shift: Option<(f32, f32)>,
     moves: Vec<Move>,
     shake: f32,
     /// How much taller than wide the lens draws its blur.
@@ -98,18 +100,18 @@ fn table(t: &[(&'static str, f32)], w: &str) -> Option<(&'static str, f32)> {
 impl Builder<'_> {
     pub(crate) fn view(&mut self, c: &Cmd, names: &Names) -> Result<View> {
         let mut v = View {
-            focal: 50.0,
-            fstop: 2.8,
+            focal: None,
+            fstop: None,
             subject: vec![],
             fill: 0.5,
-            up: 16.0,
-            loose: true,
-            around: 0.0,
+            up: None,
+            exact: false,
+            around: None,
             roll: 0.0,
             from: None,
             way: None,
             at: None,
-            shift: (0.0, 0.0),
+            shift: None,
             moves: vec![],
             // A camera on a tripod that is not quite still.
             shake: 0.3,
@@ -127,8 +129,8 @@ impl Builder<'_> {
             let Expr::Name(w) = e else {
                 let x = self.env.value(e, at)?;
                 match (x.unit(), x.num()) {
-                    (Unit::Length, Some(mm)) => v.focal = mm * 10.0,
-                    (Unit::FStop, Some(f)) => v.fstop = f,
+                    (Unit::Length, Some(mm)) => v.focal = Some(mm * 10.0),
+                    (Unit::FStop, Some(f)) => v.fstop = Some(f),
                     _ => return err(at, "camera takes a lens like 50mm and a stop like f2.8 here"),
                 }
                 continue;
@@ -139,14 +141,14 @@ impl Builder<'_> {
             if let Some((_, f)) = table(FRAMING, w) {
                 v.fill = f;
             } else if let Some((_, h)) = table(HEIGHT, w) {
-                v.up = h;
+                v.up = Some(h);
             } else if let Some((_, s)) = table(SIDE, w) {
                 // "back left" is behind and to the left.
-                v.around = match (v.around == 0.0, s == 180.0) {
-                    (true, _) => s,
-                    (_, true) => 180.0 - v.around,
-                    _ => v.around - s,
-                };
+                v.around = Some(match (v.around.unwrap_or(0.0), s == 180.0) {
+                    (0.0, _) => s,
+                    (a, true) => 180.0 - a,
+                    (a, _) => a - s,
+                });
             } else if let Some((m, usual)) = table(MOVES, w) {
                 v.moves.push(self.movement(m, usual, &mut args, at)?);
             } else {
@@ -198,8 +200,8 @@ impl Builder<'_> {
             }
             "from" => v.from = Some(point(&args.numbers(self, w, at)?)),
             "to" => v.way = Some(point(&args.numbers(self, w, at)?)),
-            "up" => (v.up, v.loose) = (args.numbers(self, w, at)?[0], false),
-            "around" => v.around = args.numbers(self, w, at)?[0],
+            "up" => (v.up, v.exact) = (Some(args.numbers(self, w, at)?[0]), true),
+            "around" => v.around = Some(args.numbers(self, w, at)?[0]),
             "roll" => v.roll = args.numbers(self, w, at)?[0],
             "fill" => {
                 let n = args.numbers(self, w, at)?[0];
@@ -207,7 +209,7 @@ impl Builder<'_> {
             }
             "shift" => {
                 let n = args.numbers(self, w, at)?;
-                v.shift = (n[0], n.get(1).copied().unwrap_or(0.0));
+                v.shift = Some((n[0], n.get(1).copied().unwrap_or(0.0)));
             }
             "handheld" => v.shake = 1.0,
             "still" => v.shake = 0.0,
@@ -266,10 +268,22 @@ pub struct Site<'a> {
     pub room: Aabb,
 }
 
+/// How the camera is held: as the statement says, and where it says nothing as
+/// the operator judges. That is decided when the shot begins.
+#[derive(Copy, Clone)]
+struct Hold {
+    focal: f32,
+    fstop: f32,
+    up: f32,
+    around: f32,
+    shift: (f32, f32),
+}
+
 /// Lens position solved for the start of the shot, moved from there on.
 #[derive(Clone)]
 pub struct Rig {
     view: View,
+    hold: Hold,
     room: Aabb,
     aspect: f32,
     dur: f32,
@@ -350,31 +364,112 @@ const HAND_WAY: f32 = 0.9;
 /// How much a lens magnifies as it focuses closer, relative to an ideal one.
 const BREATHING: f32 = 0.25;
 
+/// What the camera is aimed at: its extent, and points enough to tell how large
+/// it appears from any side.
+struct Target {
+    size: Aabb,
+    outline: Vec<V3>,
+}
+
+impl Target {
+    /// The subject, or without one everything there is.
+    fn of(view: &View, site: &Site) -> Target {
+        let names = site.names;
+        let b = view.subject.iter().fold(Aabb::EMPTY, |b, s| b.union(&names[s].bounds()));
+        let b = if b.is_empty() { site.things } else { b };
+        let size = if b.is_empty() { Aabb::new(V3::splat(-10.0), V3::splat(10.0)) } else { b };
+        let mut outline: Vec<V3> = view.subject.iter().flat_map(|s| names[s].whole.outline()).copied().collect();
+        if outline.is_empty() {
+            let side = |k: usize, a: usize| if k >> a & 1 == 0 { size.lo[a] } else { size.hi[a] };
+            outline.extend((0..8).map(|k| V3::new(side(k, 0), side(k, 1), side(k, 2))));
+        }
+        Target { size, outline }
+    }
+
+    /// Other things beside it: neither what it stands on nor what is in it.
+    fn rest<'a>(&'a self, names: &'a Names) -> impl Iterator<Item = &'a Named> {
+        let (b, high) = (self.size, self.size.size().y);
+        let covers = |a: &Aabb, p: V3| (a.lo.x..=a.hi.x).contains(&p.x) && (a.lo.z..=a.hi.z).contains(&p.z);
+        names.values().filter(move |n| {
+            let o = n.bounds();
+            let apart = !covers(&o, b.center()) && !covers(&b, o.center());
+            apart && !n.solid.group.set && !n.blends && !o.is_empty() && o.hi.y > b.lo.y + 0.3 + 0.02 * high
+        })
+    }
+
+    /// How far something sticks out of it to the right (or left, below 0):
+    /// most of its outline is on the other side of its middle.
+    fn faces(&self) -> f32 {
+        let (c, half) = (self.size.center().x, 0.5 * self.size.size().x);
+        let mean = self.outline.iter().map(|p| p.x - c).sum::<f32>() / self.outline.len() as f32;
+        -mean / half.max(1e-3)
+    }
+}
+
 impl Rig {
     pub fn new(view: View, aspect: f32, dur: f32, seed: u32, site: &Site) -> Rig {
-        let front = direction(view.up.clamp(-89.0, 89.0), view.around);
-        Rig::framed(view, front, aspect, dur, seed, site)
+        let target = Target::of(&view, site);
+        let c = target.size.center();
+        let reach = target.size.size().max_comp().max(1.0);
+        let beside = |n: &Named| {
+            let (o, s) = (n.bounds(), n.bounds().size());
+            let at = (o.center().x - c.x) / (2.0 * reach);
+            Mass { from: at, to: at, weight: (s.max_comp() / reach).clamp(0.1, 1.0) }
+        };
+        let beside: Vec<Mass> = target.rest(site.names).map(beside).collect();
+        let side = compose::side(&beside, target.faces(), seed);
+        let hold = Hold {
+            focal: view.focal.unwrap_or(compose::lens(view.fill)),
+            fstop: view.fstop.unwrap_or(0.0),
+            up: view.up.unwrap_or(compose::height(target.size.size())),
+            around: view.around.unwrap_or(compose::around(side, seed)),
+            shift: view.shift.unwrap_or_default(),
+        };
+        let free = view.from.is_none() && view.at.is_none();
+        let (stop, shift) = (view.fstop, view.shift.or((!free || view.subject.is_empty()).then_some((0.0, 0.0))));
+        let framed = |more: f32| {
+            let hold = Hold { up: hold.up + more, ..hold };
+            let front = direction(hold.up.clamp(-89.0, 89.0), hold.around);
+            Rig::framed(view.clone(), hold, front, aspect, dur, seed, site)
+        };
+        // A strip of what is beyond the table looks like a mistake: the camera
+        // goes up until it is gone, or down until there is something to see.
+        let judged = free && !view.exact;
+        let other = (2..if judged { 16 } else { 2 }).map(|k| if k % 2 == 0 { k as f32 } else { 1.0 - k as f32 });
+        let mut r = framed(0.0);
+        if r.strip(site.names) {
+            r = other.map(framed).find(|r| !r.strip(site.names)).unwrap_or(r);
+        }
+        if shift.is_none() {
+            r.hold.shift.0 = 0.5 * r.balanced(&target, side, site.names);
+            r.stay_inside();
+        }
+        if stop.is_none() {
+            r.hold.fstop = r.stopped(&target);
+        }
+        r
     }
 
     /// The same shot with other settings, as they are at another time. The
     /// framing stays that of the start: a camera that goes around something
     /// keeps its distance.
     pub fn with(&self, view: View, names: &Names, things: Aabb) -> Rig {
-        Rig::framed(view, self.front, self.aspect, self.dur, self.seed, &Site { names, things, room: self.room })
+        let first = self.hold;
+        let hold = Hold {
+            focal: view.focal.unwrap_or(first.focal),
+            fstop: view.fstop.unwrap_or(first.fstop),
+            up: view.up.unwrap_or(first.up),
+            around: view.around.unwrap_or(first.around),
+            shift: view.shift.unwrap_or(first.shift),
+        };
+        Rig::framed(view, hold, self.front, self.aspect, self.dur, self.seed, &Site { names, things, room: self.room })
     }
 
-    fn framed(view: View, front: V3, aspect: f32, dur: f32, seed: u32, site: &Site) -> Rig {
+    fn framed(view: View, hold: Hold, front: V3, aspect: f32, dur: f32, seed: u32, site: &Site) -> Rig {
         let names = site.names;
-        let b = view.subject.iter().fold(Aabb::EMPTY, |b, s| b.union(&names[s].bounds()));
-        let b = if b.is_empty() { site.things } else { b };
-        let b = if b.is_empty() { Aabb::new(V3::splat(-10.0), V3::splat(10.0)) } else { b };
-        let mut outline: Vec<V3> = view.subject.iter().flat_map(|s| names[s].whole.outline()).copied().collect();
-        if outline.is_empty() {
-            let side = |k: usize, a: usize| if k >> a & 1 == 0 { b.lo[a] } else { b.hi[a] };
-            outline.extend((0..8).map(|k| V3::new(side(k, 0), side(k, 1), side(k, 2))));
-        }
-        let mut aim = view.at.unwrap_or(b.center());
-        let tan_w = 18.0 / view.focal;
+        let Target { size, outline } = Target::of(&view, site);
+        let mut aim = view.at.unwrap_or(size.center());
+        let tan_w = 18.0 / hold.focal;
         let tan_h = tan_w / aspect;
         let distance = match view.from {
             Some(p) => (p - aim).len().max(1.0),
@@ -391,11 +486,11 @@ impl Rig {
         };
         // Half the height that is in the picture at the subject.
         let tall = tan_h * distance * view.fill.min(1.0);
-        let mut r = Rig { room: site.room, aspect, dur, aim, distance, wanted: None, front, focus: vec![], view, seed };
+        let mut r = Rig { room: site.room, aspect, dur, aim, distance, wanted: None, front, focus: vec![], view, hold, seed };
         if r.view.from.is_none() {
             r.stay_inside();
-            if r.view.loose {
-                r.stay_above(names, b.lo.y);
+            if !r.view.exact {
+                r.stay_above(names, size.lo.y);
             }
         }
         let eye = r.eye(0.0).0;
@@ -403,13 +498,15 @@ impl Rig {
             let to = (aim - eye).len();
             let nearest = |t: &mut dyn Iterator<Item = f32>| t.min_by(f32::total_cmp).map(|t| t - to);
             let toward = |n: &Named, p: V3| n.solid.cast(eye, (p - eye).norm());
-            // On the subject's near side, looking around the middle if one can
-            // see through it there; on a given point; else on whatever is in
-            // the middle of the picture.
+            // On the subject's near side: of what a few looks around its middle
+            // meet, the nearer part, as things may lie scattered or be seen
+            // through; on a given point; else on whatever is in the middle.
             let near = |s: &String| {
-                let around = (0..25).map(|k| v3((k % 5) as f32 - 2.0, (k / 5) as f32 - 2.0, 0.0) * 0.12);
                 let m = Xf::look_at(eye, aim, V3::Y);
-                toward(&names[s], aim).or_else(|| around.filter_map(|p| toward(&names[s], aim + m.vector(p * tall))).min_by(f32::total_cmp))
+                let around = (0..25).map(|k| v3((k % 5) as f32 - 2.0, (k / 5) as f32 - 2.0, 0.0) * (0.12 * tall));
+                let mut met: Vec<f32> = around.filter_map(|p| toward(&names[s], aim + m.vector(p))).collect();
+                met.sort_by(f32::total_cmp);
+                met.get(met.len() / 4).copied()
             };
             let subject = nearest(&mut r.view.subject.iter().filter_map(near));
             let middle = || nearest(&mut names.values().filter_map(|n| toward(n, aim)));
@@ -431,10 +528,64 @@ impl Rig {
         r
     }
 
+    /// Is there no more than a strip to be seen of what is beyond the table?
+    fn strip(&self, names: &Names) -> bool {
+        const NARROW: f32 = 0.12;
+        let Some(table) = names.get(TABLE).map(|n| n.bounds()) else { return false };
+        [0.0, self.dur].iter().any(|t| {
+            let (eye, aim, focal) = self.eye(*t);
+            let edge = v3(aim.x, table.hi.y, table.lo.z);
+            let far = (eye - aim).len();
+            let up = extent(&[edge], aim, (eye - aim).norm(), far)[1].0 * focal * self.aspect / 18.0;
+            aim.z > table.lo.z && (1.0 - 2.0 * NARROW..1.0).contains(&up)
+        })
+    }
+
+    /// Where the subject goes, in half widths from the middle, so that the
+    /// picture is in balance with the rest at both ends of the shot.
+    fn balanced(&self, target: &Target, side: f32, names: &Names) -> f32 {
+        let ends = [0.0, self.dur].map(|t| {
+            let (eye, aim, focal) = self.eye(t);
+            (aim, (eye - aim).norm(), (eye - aim).len(), 18.0 / focal)
+        });
+        let seen = |points: &[V3], (aim, back, far, tan): (V3, V3, f32, f32)| {
+            let [x, y] = extent(points, aim, back, far);
+            (x.0 / tan, x.1 / tan, (x.1 - x.0) * (y.1 - y.0) / (tan * tan))
+        };
+        let mut subject = Mass { from: f32::INFINITY, to: f32::NEG_INFINITY, weight: 1.0 };
+        let mut rest = vec![];
+        for end in ends {
+            let (from, to, area) = seen(&target.outline, end);
+            (subject.from, subject.to) = (subject.from.min(from), subject.to.max(to));
+            for n in target.rest(names) {
+                let (aim, back, far, _) = end;
+                let before = (n.bounds().center() - aim).dot(back);
+                if before > 0.9 * far {
+                    continue;
+                }
+                let (from, to, own) = seen(n.whole.outline(), end);
+                // What is close to the lens frames the picture; it may be cut.
+                let near = if before > 0.35 * far { 0.4 } else { 1.0 };
+                rest.push(Mass { from, to, weight: 0.5 * near * (own / area.max(1e-6)).sqrt().clamp(0.15, 1.0) });
+            }
+        }
+        compose::offset(subject, &rest, side)
+    }
+
+    /// The stop that keeps the near half of the subject sharp.
+    fn stopped(&self, target: &Target) -> f32 {
+        let (eye, aim, focal) = self.eye(0.0);
+        let ahead = (aim - eye).norm();
+        let far = (self.distance + self.focus[0]).max(1.0);
+        let depth = target.outline.iter().map(|p| (*p - eye).dot(ahead));
+        let (near, last) = depth.fold((f32::INFINITY, 0.0f32), |(a, b), d| (a.min(d), b.max(d)));
+        compose::stop(focal, far, 0.5 * (last - near).max(0.0))
+    }
+
     /// A wall may be taken out for the camera, but nothing outside of the room
     /// may show: the camera comes closer until that is so.
     fn stay_inside(&mut self) {
-        let wanted = self.distance;
+        let wanted = self.wanted.unwrap_or(self.distance);
         let mut steps = 0..60;
         while !self.sees_only_the_room() {
             if steps.next().is_none() {
@@ -450,7 +601,8 @@ impl Rig {
     fn sees_only_the_room(&self) -> bool {
         [0.0, 0.5, 1.0].iter().all(|k| {
             let (eye, aim, focal) = self.eye(k * self.dur);
-            let m = Xf::look_at(eye, aim, V3::Y);
+            let (yaw, pitch) = self.aside(focal);
+            let m = Xf::look_at(eye, aim, V3::Y) * Xf::rotate(V3::Y, yaw) * Xf::rotate(V3::X, pitch);
             let (w, h) = (18.0 / focal, 18.0 / focal / self.aspect);
             let door = |x: f32, y: f32| entrance(&self.room, eye, m.vector(v3(x * w, y * h, -1.0)));
             let middle = door(0.0, 0.0);
@@ -461,7 +613,7 @@ impl Rig {
     /// The lens, in mm, that would frame the subject as asked from where the
     /// room holds the camera.
     pub fn cramped(&self) -> Option<f32> {
-        self.wanted.map(|d| self.view.focal * self.distance / d)
+        self.wanted.map(|d| self.hold.focal * self.distance / d)
     }
 
     /// `low` is as low as the ground allows: a lens lies on the table or the
@@ -477,22 +629,27 @@ impl Rig {
             let body = (0.12 * away).min(4.0).max(0.03 * away).min(40.0);
             let least = below.map_or(foot, |t| foot.max(from.y - t)) + body;
             if eye.y < least {
-                self.view.up = ((least - aim.y) / away).clamp(-1.0, 1.0).asin().to_degrees();
+                self.hold.up = ((least - aim.y) / away).clamp(-1.0, 1.0).asin().to_degrees();
             }
         }
     }
 
+    /// Share of the camera's moves that is done at time `t`.
+    fn gone(&self, t: f32) -> f32 {
+        if self.view.shake > 0.0 { pushed(self.seed, t, self.dur) } else { travel(t, self.dur) }
+    }
+
     /// Lens position, aim point and focal length at time `t`.
     fn eye(&self, t: f32) -> (V3, V3, f32) {
-        let k = travel(t, self.dur);
-        let v = &self.view;
+        let k = self.gone(t);
+        let (v, hold) = (&self.view, &self.hold);
         let mut aim = self.aim;
         let mut eye = match v.from {
             Some(p) => p + (v.way.unwrap_or(p) - p) * k,
-            None => aim + direction(v.up.clamp(-89.0, 89.0), v.around) * self.distance,
+            None => aim + direction(hold.up.clamp(-89.0, 89.0), hold.around) * self.distance,
         };
         let far = (eye - aim).len();
-        let (mut around, mut dist, mut focal) = (0.0, far, v.focal);
+        let (mut around, mut dist, mut focal) = (0.0, far, hold.focal);
         // Way to the side and up: as a share of the picture's width, and in cm.
         let mut slide = [(0.0, 0.0); 2];
         for m in &v.moves {
@@ -504,7 +661,7 @@ impl Rig {
                 "truck" => slide[m.long as usize].0 += m.by * (k - 0.5),
                 "rise" => slide[m.long as usize].1 += m.by * (k - 0.5),
                 "sink" => slide[m.long as usize].1 -= m.by * (k - 0.5),
-                "zoom" if m.long => focal += (m.by * 10.0 - v.focal) * k,
+                "zoom" if m.long => focal += (m.by * 10.0 - hold.focal) * k,
                 "zoom" => focal *= 1.0 + d * k,
                 _ => {}
             }
@@ -518,15 +675,23 @@ impl Rig {
         (eye, aim, focal)
     }
 
+    /// Angles by which the lens looks past its aim, to the right and up: these
+    /// put the subject off centre.
+    fn aside(&self, focal: f32) -> (f32, f32) {
+        let (x, y) = self.hold.shift;
+        let tan_w = 18.0 / focal;
+        ((x * 2.0 * tan_w).atan(), (y * -2.0 * tan_w / self.aspect).atan())
+    }
+
     /// Pose, focal length and focus distance at `t`; `drift` is how far the
     /// followed subject has moved since the start.
     fn at(&self, t: f32, drift: V3) -> (Xf, f32, f32) {
         let (eye, aim, focal) = self.eye(t);
         let (mut eye, aim) = (eye + drift, aim + drift);
         let v = &self.view;
-        let k = travel(t, self.dur);
+        let k = self.gone(t);
         let turn = |name: &str| v.moves.iter().filter(|m| m.way == name).map(|m| m.by).sum::<f32>() * (k - 0.5);
-        let tan_w = 18.0 / focal;
+        let aside = self.aside(focal);
         let hand = |axis: u32| v.shake * unrest(hash::combine(self.seed, axis), t);
         // The body sways while the hand keeps the subject in place, so what
         // is behind it shifts; what the hand misses moves the whole picture.
@@ -535,14 +700,15 @@ impl Rig {
         let far = (eye - aim).len();
         eye += (m.x * hand(4) + m.y * (0.5 * hand(5))) * (HAND_WAY * far / (far + 80.0));
         let angle = HAND_ANGLE * (50.0 / focal).sqrt();
-        let yaw = -turn("pan").to_radians() + (v.shift.0 * 2.0 * tan_w).atan() + angle * hand(1);
-        let pitch = turn("tip").to_radians() + (v.shift.1 * -2.0 * tan_w / self.aspect).atan() + angle * hand(2);
+        let yaw = -turn("pan").to_radians() + aside.0 + angle * hand(1);
+        let pitch = turn("tip").to_radians() + aside.1 + angle * hand(2);
         let roll = v.roll.to_radians() + angle * 0.4 * hand(3);
         let m = Xf::look_at(eye, aim, V3::Y)
             * Xf::rotate(V3::Y, yaw)
             * Xf::rotate(V3::X, pitch)
             * Xf::rotate(V3::Z, roll);
-        let to = (eye - aim).len();
+        // Sharp is a plane across the lens, not a sphere around it.
+        let to = (eye - aim).len() * aside.0.cos() * aside.1.cos();
         let f = match self.focus[..] {
             [a, b] => {
                 let (t0, t1) = v.pull;
@@ -570,7 +736,7 @@ impl Rig {
         Camera {
             xf: [a.0, b.0],
             focal: (a.1 + b.1) * 0.5,
-            fstop: self.view.fstop,
+            fstop: self.hold.fstop,
             focus: [a.2, b.2],
             squeeze: self.view.squeeze,
             // Wide lenses bow straight lines outwards.

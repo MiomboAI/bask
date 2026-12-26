@@ -50,7 +50,8 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 formula), `shape` (fields compiled for shapes, bending, relief, sharing),
 `lamps` (emitters, vapour, liquids), `material` (bodies to field programs) ->
 `sims` (physics) -> `stage` (light, air), `look` (exposure, film stock),
-`title` (lettering) and `view` (camera, moved by `motion`) -> `Scene`.
+`title` (lettering) and `view` (camera, moved by `motion`; what its statement
+leaves open is judged by `compose`) -> `Scene`.
 `scenery` builds the set around a shot once and divides it: what is near the
 subject or sharp in the picture stays geometry, the rest becomes a `Backdrop`.
 It is divided object by object; a `def` is one object, a `set` within a set is

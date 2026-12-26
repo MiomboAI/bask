@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn framing_is_reported_as_asked_for() {
-        let s = survey("a = box 10 at 0,0\nshot 2s\n  camera 50mm still level on a fill 50%");
+        let s = survey("a = box 10 at 0,0\nshot 2s\n  camera 50mm still level on a fill 50% shift 0");
         let a = &s.sights[0];
         assert_eq!((a.name.as_str(), a.place().as_str()), ("a", "centre"));
         assert!((0.4..0.6).contains(&a.height()), "{a:?}");

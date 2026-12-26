@@ -23,6 +23,12 @@ pub fn travel(t: f32, dur: f32) -> f32 {
     }
 }
 
+/// The same by hand: whoever pushes the dolly is never quite even.
+pub fn pushed(seed: u32, t: f32, dur: f32) -> f32 {
+    let k = travel(t, dur);
+    k + 0.12 * k * (1.0 - k) * wander(seed ^ 0x7075, t / 1.4)
+}
+
 /// Seconds between corrections, and how long one takes.
 const BEAT: f32 = 1.5;
 const TURN: f32 = 0.6;

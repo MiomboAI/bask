@@ -29,6 +29,9 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// The file that a film is written in; others are those of the library.
+const OWN: u16 = 0;
+
 /// Definitions available to a film: the standard library plus its own.
 #[derive(Default)]
 pub struct Library {
@@ -388,6 +391,9 @@ impl<'a> Builder<'a> {
         // Size first: what stands on the object keeps its own size.
         let bounds = own.bounds();
         place.hangs = bounds.center().y < 0.0;
+        if self.env.voice == Voice::Film && self.lib.defs.get(&c.head).is_some_and(|d| d.span.file != OWN) {
+            place.put_down(&own, self.env.seed as u32);
+        }
         let pose = place.pose(&bounds);
         let size = Xf::scale(em_base::v3(pose.x.len(), pose.y.len(), pose.z.len()));
         let lean = pose * size.inverse();
@@ -557,7 +563,7 @@ impl<'a> Builder<'a> {
 
     /// Read lines of `def`, which decide what of the film can be seen.
     pub(crate) fn speaking_for<T>(&mut self, def: &Def, read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        let voice = if def.span.file == 0 { Voice::Author } else { Voice::Library };
+        let voice = if def.span.file == OWN { Voice::Author } else { Voice::Library };
         let outer = std::mem::replace(&mut self.env.voice, voice);
         let out = read(self);
         self.env.voice = outer;

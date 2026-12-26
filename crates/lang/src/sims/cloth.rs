@@ -65,7 +65,7 @@ impl Builder<'_> {
         let mut sheet = Sheet::cut(fabric, size.map(|s| s.clamp(2.0, 2000.0)), POINTS);
         sheet.crease(rumpled, self.env.draw() * 100.0);
         // Nobody lays a cloth down quite square or quite smooth.
-        let turn = asked.got.place.turn + 2.0 * (self.env.draw() - 0.5);
+        let turn = asked.got.place.turn.unwrap_or(0.0) + 2.0 * (self.env.draw() - 0.5);
         sheet.wave(0.4 + 0.3 * rumpled, || self.env.draw());
         let solid = asked.base.as_deref();
         let middle = solid.map_or(V3::ZERO, |s| s.middle()) + asked.shift;

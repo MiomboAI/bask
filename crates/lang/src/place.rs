@@ -8,20 +8,27 @@
 use crate::ast::Span;
 use crate::build::{Builder, Names, GROUND, LAST, TABLE};
 use crate::error::{err, Result};
-use crate::group::Solid;
+use crate::group::{Group, Solid};
 use crate::material::MatRef;
 use crate::scenery::HANDY;
 use crate::sims::Free;
-use em_base::{v3, Aabb, Xf, V3};
+use em_base::{hash, v3, Aabb, Xf, V3};
 use std::rc::Rc;
 
 pub const RELATIONS: &[&str] = &["on", "in", "under", "above", "left", "right", "front", "behind", "beside"];
+
+/// How far something is turned, in degrees, that is put down without a
+/// thought, and how far out of line, as a share of its size: at most.
+const ASKEW: f32 = 11.0;
+const OUT_OF_LINE: f32 = 0.3;
 
 /// Where an object goes, as its statement says it.
 #[derive(Clone)]
 pub struct Place {
     pub at: Option<Vec<f32>>,
-    pub turn: f32,
+    pub turn: Option<f32>,
+    /// How far out of line with what it stands beside, in shares of its size.
+    pub aside: f32,
     pub tilt: V3,
     /// Modelled hanging from its origin rather than standing on it.
     pub hangs: bool,
@@ -44,7 +51,8 @@ impl Default for Place {
     fn default() -> Self {
         Place {
             at: None,
-            turn: 0.0,
+            turn: None,
+            aside: 0.0,
             tilt: V3::ZERO,
             hangs: false,
             scale: V3::ONE,
@@ -69,10 +77,28 @@ impl Place {
             _ => self.size.map_or(1.0, |s| s / size.max_comp().max(1e-6)),
         };
         let rad = std::f32::consts::PI / 180.0;
-        Xf::rotate(V3::Y, -self.turn * rad)
+        Xf::rotate(V3::Y, -self.turn.unwrap_or(0.0) * rad)
             * Xf::rotate(V3::X, self.tilt.x * rad)
             * Xf::rotate(V3::Z, self.tilt.z * rad)
             * Xf::scale(self.scale * k)
+    }
+
+    /// Nobody lines things up on a table: what is said to go nowhere exactly
+    /// lies as it was put down. `kind` makes two things lie differently.
+    pub fn put_down(&mut self, thing: &Group, kind: u32) {
+        let exact = self.at.is_some() || self.turn.is_some() || self.tilt != V3::ZERO || self.free.is_some();
+        let (b, size) = (thing.bounds(), thing.bounds().size());
+        if exact || size.x > HANDY.x || size.y > HANDY.y || size.z > HANDY.z {
+            return;
+        }
+        let chance = |k: u32| 2.0 * hash::unit(hash::combine(kind, k)) - 1.0;
+        self.aside = OUT_OF_LINE * chance(1);
+        // What is round is the same from all sides.
+        let (c, reach) = (b.center(), 0.53 * size.x.max(size.z));
+        let mut points = thing.solids().flat_map(|(p, xf)| p.shape.mesh.p.iter().map(move |q| xf.point(*q)));
+        if points.any(|p| (p.x - c.x).hypot(p.z - c.z) > reach) {
+            self.turn = Some(ASKEW * chance(0));
+        }
     }
 
     /// Level of the object's own ground. What is modelled below it, such as a
@@ -94,7 +120,7 @@ impl Place {
     /// moved as a whole can follow that.
     pub fn posture(&self) -> Option<&'static str> {
         let said = [
-            (self.turn != 0.0, "turn"),
+            (self.turn.is_some_and(|a| a != 0.0), "turn"),
             (self.tilt != V3::ZERO, "tilt"),
             (self.scale != V3::ONE, "scale"),
             (self.tall.is_some(), "tall"),
@@ -212,11 +238,12 @@ impl Builder<'_> {
         let c = o.center();
         let foot = o.lo.y - b.lo.y;
         let mut p = v3(c.x - b.center().x, foot, c.z - b.center().z);
+        let aside = b.size() * place.aside;
         match word {
-            "left" => p.x = o.lo.x - gap - b.hi.x,
-            "right" | "beside" => p.x = o.hi.x + gap - b.lo.x,
-            "front" => p.z = o.hi.z + gap - b.lo.z,
-            "behind" => p.z = o.lo.z - gap - b.hi.z,
+            "left" => (p.x, p.z) = (o.lo.x - gap - b.hi.x, p.z + aside.z),
+            "right" | "beside" => (p.x, p.z) = (o.hi.x + gap - b.lo.x, p.z + aside.z),
+            "front" => (p.x, p.z) = (p.x + aside.x, o.hi.z + gap - b.lo.z),
+            "behind" => (p.x, p.z) = (p.x + aside.x, o.lo.z - gap - b.hi.z),
             "above" => p.y = o.hi.y + place.gap.map_or(0.0, |g| g.y) - b.lo.y,
             _ => p.y = o.lo.y - place.gap.map_or(0.0, |g| g.y) - b.hi.y,
         }
