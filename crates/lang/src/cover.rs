@@ -18,6 +18,8 @@ pub struct Dent {
 
 /// Fraction of a turn between neighbours on a plant's spiral.
 const GOLDEN: f32 = 0.381_966;
+/// How far one may be off its place there, in distances to the next.
+const LOOSE: f32 = 0.2;
 
 /// Pose of something at `p` that stands along `n` with its front downhill.
 fn stand(p: V3, n: V3) -> Xf {
@@ -66,38 +68,47 @@ pub fn strewn(base: &Solid, reach: &[f32], keep: impl Fn(V3) -> f32, rnd: &mut i
     reach.iter().map(|&r| place(r)).collect()
 }
 
-/// `n` places along the spiral plants grow by, around the vertical axis.
-pub fn spiral(base: &Solid, n: usize, keep: impl Fn(V3) -> f32) -> Vec<Option<Xf>> {
+/// `n` places along the spiral plants grow by, around the vertical axis: twice
+/// as many on the same surface where `keep` is twice as much, and none where it
+/// is 0. No plant grows by the ruler, so each is a little off.
+pub fn spiral(base: &Solid, n: usize, keep: impl Fn(V3) -> f32, rnd: &mut impl FnMut() -> f32) -> Vec<Option<Xf>> {
     const RINGS: usize = 200;
+    const AROUND: usize = 6;
     let (c, size) = (base.bounds.center(), base.bounds.size());
     let far = size.len();
     let from = |y: f32, a: f32| {
         let d = v3(a.cos(), 0.0, a.sin());
         base.touch(v3(c.x, y, c.z) + d * far, -d)
     };
-    // Equal areas lie between places: sum the outline's surface bottom up.
-    let height = |k: usize| base.bounds.lo.y + size.y * (k as f32 + 0.5) / RINGS as f32;
-    let radius: Vec<f32> = (0..RINGS)
-        .map(|k| {
-            let r = |a: usize| from(height(k), TAU * a as f32 / 6.0).map_or(0.0, |(p, _)| (p.x - c.x).hypot(p.z - c.z));
-            (0..6).map(r).sum::<f32>() / 6.0
-        })
-        .collect();
-    let mut area = vec![0.0];
-    for k in 0..RINGS {
-        let r = |k: isize| if (0..RINGS as isize).contains(&k) { radius[k as usize] } else { 0.0 };
+    let height = |k: f32| base.bounds.lo.y + size.y * k / RINGS as f32;
+    // Radius of the outline at each height, and how many are wanted there.
+    let ring = |k: usize| {
+        let there = (0..AROUND).filter_map(|a| from(height(k as f32 + 0.5), TAU * a as f32 / AROUND as f32));
+        let sum = there.fold((0.0, 0.0), |s, (p, _)| (s.0 + (p.x - c.x).hypot(p.z - c.z), s.1 + keep(p).max(0.0)));
+        (sum.0 / AROUND as f32, sum.1 / AROUND as f32)
+    };
+    let outline: Vec<(f32, f32)> = (0..RINGS).map(ring).collect();
+    let radius = |k: isize| usize::try_from(k).ok().and_then(|k| outline.get(k)).map_or(0.0, |r| r.0);
+    // As much surface, weighed so, lies between any two.
+    let mut sum = vec![0.0];
+    for (k, (r, wanted)) in outline.iter().enumerate() {
         let k = k as isize;
-        let slant = (size.y / RINGS as f32).hypot((r(k + 1) - r(k - 1)) * 0.5);
-        area.push(area[k as usize] + radius[k as usize] * slant);
+        let slant = (size.y / RINGS as f32).hypot((radius(k + 1) - radius(k - 1)) * 0.5);
+        sum.push(sum[k as usize] + r * slant * wanted);
     }
+    let each = sum[RINGS] / n as f32;
     (0..n)
         .map(|i| {
-            let want = area[RINGS] * (i as f32 + 0.5) / n as f32;
-            let k = area.partition_point(|&a| a < want).clamp(1, RINGS) - 1;
-            let part = (want - area[k]) / (area[k + 1] - area[k]).max(1e-9);
-            let y = base.bounds.lo.y + size.y * (k as f32 + part) / RINGS as f32;
-            let (p, n) = from(y, TAU * (i as f32 * GOLDEN).fract())?;
-            (keep(p) > 0.5).then(|| stand(p, n))
+            let want = (i as f32 + 0.5) * each;
+            let k = sum.partition_point(|&a| a < want).clamp(1, RINGS) - 1;
+            let part = (want - sum[k]) / (sum[k + 1] - sum[k]).max(1e-9);
+            // The distance to the next on all sides, if they were evenly spread.
+            let (r, wanted) = outline[k];
+            let apart = (TAU * each / wanted.max(1e-6)).sqrt();
+            let mut off = |most: f32| LOOSE * apart * (2.0 * rnd() - 1.0) / most.max(apart);
+            let (up, side) = (off(size.y), off(r));
+            let (p, n) = from(height(k as f32 + part) + up * size.y, TAU * (i as f32 * GOLDEN).fract() + side)?;
+            (keep(p) > 0.0).then(|| stand(p, n))
         })
         .collect()
 }

@@ -198,7 +198,7 @@ impl Builder<'_> {
                 let reach = |g: &Group| 0.25 * (g.bounds().size().x + g.bounds().size().z) + gap;
                 let reach: Vec<f32> = parts.iter().map(reach).collect();
                 let spots = match vals.get(SPIRAL) {
-                    Some(_) => cover::spiral(base, n, keep),
+                    Some(_) => cover::spiral(base, n, keep, &mut rnd),
                     None => cover::strewn(base, &reach, keep, &mut rnd),
                 };
                 let depth = vals.get("press").and_then(|v| v.num()).unwrap_or(0.0);
