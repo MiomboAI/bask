@@ -660,8 +660,8 @@ def bush h=170 crowd=1 coarse=1 kinds=12 : oakbark
 def meadow poppy=off : soil
   if poppy
     ground grass high 30 woods
-    sow tallgrass every 15 vary .3 where .75+sfbm((p.x+500,0,p.z)*.01,2)
-    sow _herb every 26 vary .4
+    sow tallgrass every 18 to 60m vary .3 where .75+sfbm((p.x+500,0,p.z)*.01,2)
+    sow _herb every 30 to 40m vary .4
     sow poppy every 25 vary .3 where .75+1.6*sfbm((p.x,0,p.z)*.006,2)
     sow cornflower every 95
   else
