@@ -92,16 +92,49 @@ def poppy h=38..62 r=3.6..4.7 cut=0 crowd=1 coarse=1 kinds=12 : petal color rgb(
       for i floor(80/coarse^2)
         ball s*.020*coarse seg 8/coarse scale 1,1.5,1 at cos(i*2.4)*s*(.14+.16*hash(i)),s*(.16+.14*hash(i+9)),sin(i*2.4)*s*(.14+.16*hash(i)) matte color rgb(.018,.013,.028)
 
-def tulip h=26..36 r=2.7..3.1 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.74,.045,.035) foot rgb(.72,.55,.10) deep .16
-  long = if(cut>0,max(14,cut*(1.7..2)),h)
+// Six broad petals that overlap, cream at the foot, with a deeper line up the
+// middle and paler towards their edges, silky along the grain.
+mat tulipetal young=0 : petal color=rgb(.74,.045,.035) foot=rgb(.80,.68,.34) deep=.20 veins=.13
+  side = 2*abs(fract(uv.x)-.5)
+  flame = smooth(1,.1,side+.45*uv.y+.10*line)
+  color = color*(1-.26*smooth(.10,.02,side)*smooth(1,.5,uv.y))*mix((1,1,1),(1.14,1.30,1.26),smooth(.25,1,side)*smooth(.1,.5,uv.y))*(1-.13*flame)
+  color = mix(color,rgb(.40,.52,.20),young*smooth(.9,.1,side+.7*uv.y))
+  rough = .40
+  spec = .5
+  sheen = .12
+  bump = .010*line-.020*smooth(.14,0,side)
+
+// Broad, blunt and grey-green with bloom, a channel along the middle.
+mat tulipleaf : strapleaf color=rgb(.105,.180,.095)
+  side = 2*abs(fract(uv.x)-.5)
+  bloomy = smooth(-.5,.7,sfbm((uv.x*3,uv.y*2,id+3),4))
+  color = mix(color,rgb(.21,.29,.215),.42*bloomy)*(1+.10*smooth(.06,0,side))
+  rough = .52
+  bump = .012*line
+
+// `stage` runs from the bud, 0, to a flower that has opened in a warm room, 1;
+// then one sees its yellow foot and the stamens.
+def tulip h=26..36 r=2.6..3 cut=0 crowd=1 coarse=1 stage=0..1 kinds=8 : tulipetal
+  long = if(cut>0,max(14,cut*(1.6..2.15)),h)
   s = r*crowd
-  shut = 0..14
-  _stem long .34*crowd bow long*.07 cut cut coarse coarse
+  o = stage^1.3
+  bud = smooth(.35,0,stage)
+  _stem long .33*crowd bow long*.07 cut cut coarse coarse
   if cut>0
-    bloom 2 (long-cut)*(.8..1) width 3.6*crowd widest .4 foot .55 tip .8 core .36 open 8..20 curl 24..60 cup 50 wave .05 seg 16 seed 0..99999 strapleaf at 0,cut*1.05,0
+    bloom 1 (long-cut)*(.72..1.02) width 4.4..5.6 widest .42 foot .5 tip .26 core .36 open 6..16 curl 4..44 cup 34 wave .07 seg 16 seed 0..99999 tulipleaf at 0,cut*1.05,0
+    if rnd()>.4
+      bloom 1 (long-cut)*(.6..0.86) width 3.4..4.8 widest .45 foot .5 tip .26 core .36 open 14..30 curl 40..125 cup 30 wave .08 seg 16 seed 0..99999 tulipleaf at 0,cut*1.05,0
   else
-    bloom 3 long*.92 width 4.6*crowd ring 3 widest .42 foot .5 tip .75 core .55 open 16..30 curl 28 cup 34 wave .04 seg max(3,16/coarse) seed 0..99999 strapleaf
-  head = bloom 6 s*2.05 width s*1.42 ring 3 inner .95 widest .46 foot .5 tip .55 core s*.13 open 47-shut*.4 closed 41-shut*.4 curl -56-shut lip 14 wave .025 seg max(3,20/coarse) seed 0..99999 at 0,long,0 turn 0..360 tilt 0..12
+    bloom 3 long*.92 width 5.2*crowd ring 3 widest .42 foot .5 tip .45 core .55 open 16..30 curl 28 cup 34 wave .06 seg max(3,16/coarse) seed 0..99999 tulipleaf
+  head = group at 0,long,0 turn 0..360 tilt 0..16
+    for i 2
+      bloom 3 s*(2.1-.05*i) width s*(1.62-.10*i) ring 3 widest .56 foot .22 tip .16 core s*(.15-.03*i) open 27+20*o-4*i closed 27+20*o-4*i seat 58 curl -60+22*o+3*i lip -6+30*o cup 10-6*o wave .035+.03*o seg max(3,22/coarse) seed 0..99999 young bud*.6 turn i*60
+    if coarse<4
+      cyl s*.09 s*.66 top s*.075 greenstem at 0,-.02*s,0
+      ball s*.12 seg 12/coarse color rgb(.72,.66,.20) scale 1,.5,1 at 0,s*.63,0
+      for i 6
+        tube cos(i*1.0472)*s*.12,0,sin(i*1.0472)*s*.12 cos(i*1.0472)*s*.24,s*.34,sin(i*1.0472)*s*.24 radius s*.022 seg 5 color rgb(.66,.60,.28)
+        ball s*.05 seg 8/coarse scale 1,3.4,1 matte color rgb(.045,.028,.040) at cos(i*1.0472)*s*.25,s*.30,sin(i*1.0472)*s*.25
 
 // Five leaflets on a stalk that leaves the stem at its origin.
 def _roseleaf long=12 coarse=1 : rosegreen

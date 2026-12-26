@@ -27,6 +27,8 @@ const HEAD: f32 = 0.12;
 const ROOM: f32 = 0.8;
 /// Greatest angle to which plants spread, radians.
 const WIDEST: f32 = 0.85;
+/// By how much more some of the outer ones hang over, radians at most.
+const LIMP: f32 = 1.0;
 /// Neighbours in a spiral that fills a disc evenly are so far apart, radians.
 const GOLDEN: f32 = 2.399_963;
 
@@ -177,7 +179,8 @@ fn spread(parts: &[Rc<Solid>], hold: &Hold, soft: bool, rnd: &mut impl FnMut() -
         let low = -part.bounds.lo.y;
         let below = |d: V3| ((hold.height - low - stem * d.x.hypot(d.z)) / d.y).min((1.0 - SHOWN) * long(part));
         let along = |lean: f32| out * lean.sin() + V3::Y * lean.cos();
-        let wanted = widest * q * (0.85 + 0.3 * rnd());
+        let hangs = if soft { LIMP * rnd().powi(3) * q * q } else { 0.0 };
+        let wanted = widest * q * (0.85 + 0.3 * rnd()) + hangs;
         let mut lean = wanted;
         while lean > 0.01 && !hold.fits(p, along(lean), below(along(lean)), stem) {
             lean *= 0.92;

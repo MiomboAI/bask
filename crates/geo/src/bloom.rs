@@ -28,6 +28,9 @@ pub struct Bloom {
     /// leave the heart, degrees.
     pub open: f32,
     pub closed: f32,
+    /// Degrees by which they leave the heart flatter than that, until a
+    /// quarter of their length has come upright: the round foot of a cup.
+    pub seat: f32,
     /// Bending on the way to the tip, outwards if positive, and that of the
     /// rim alone, degrees.
     pub curl: f32,
@@ -96,6 +99,7 @@ impl Bloom {
         let curl = (self.curl * r.range(0.75, 1.25)).to_radians();
         let lip = (self.lip * lerp(0.3, 1.0, q) * r.range(0.5, 1.5)).to_radians();
         let cup = (self.cup * r.range(0.7, 1.3)).to_radians();
+        let seat = self.seat.to_radians();
         let (phase, twist) = ([r.range(0.0, TAU), r.range(0.0, TAU)], 0.12 * r.gauss());
         let who = r.f();
         let ribs = (self.seg * 2 / 3).clamp(2, 24) as u32;
@@ -104,9 +108,10 @@ impl Bloom {
         let mut c = out * (self.core * lerp(0.82, 1.0, q)) - V3::Y * (0.015 * len * q);
         let mut before = 0.0;
         for k in 0..=self.seg {
-            // Closer steps where the end rounds off.
-            let s = 1.0 - (1.0 - k as f32 / self.seg as f32).powf(1.5);
-            let a = lean + curl * s.powf(1.3) + lip * ((s - 0.55).max(0.0) / 0.45).powi(2);
+            // Closer steps where the end rounds off, and a round foot.
+            let u = k as f32 / self.seg as f32;
+            let s = if seat == 0.0 { 1.0 - (1.0 - u).powf(1.5) } else { lerp(u, u * u * (3.0 - 2.0 * u), 0.6) };
+            let a = lean + seat * (1.0 - s / 0.25).max(0.0).powi(2) + curl * s.powf(1.3) + lip * ((s - 0.55).max(0.0) / 0.45).powi(2);
             let (up, away) = (a.cos(), a.sin());
             let along = out * away + V3::Y * up;
             c += along * (len * (s - before));
@@ -118,6 +123,9 @@ impl Bloom {
             let round = w * up.max(0.0) / c.dot(out).max(0.15 * w);
             let bend = (round + cup * (PI * s.min(0.5)).sin()).clamp(-2.6, 2.6);
             let limp = self.wave * half * s * s;
+            // At a round foot they lie around the heart like tiles.
+            let far = c.dot(out).max(1e-3);
+            let laid = if seat == 0.0 { 0.0 } else { (1.0 - up).max(0.0) * (1.0 - s / 0.35).max(0.0) / far };
             for i in 0..=ribs {
                 let x = i as f32 / ribs as f32 * 2.0 - 1.0;
                 let (across, rise) = if bend.abs() > 1e-3 {
@@ -127,7 +135,9 @@ impl Bloom {
                 };
                 let crumple = (x * 4.1 + s * 5.0 + phase[0]).sin() * 0.6 + (x * 9.7 - s * 8.0 + phase[1]).sin() * 0.4;
                 let short = self.notch * len * s.powi(6) * (1.0 - x.abs()).powi(2);
-                let p = c + side * (across * w) + face * (rise * w + limp * crumple * (0.35 + 0.65 * x * x) + twist * x * w * s)
+                let turn = across * w * laid;
+                let across = across * if turn.abs() > 1e-3 { turn.sin() / turn } else { 1.0 };
+                let p = c - out * (far * (1.0 - turn.cos())) + side * (across * w) + face * (rise * w + limp * crumple * (0.35 + 0.65 * x * x) + twist * x * w * s)
                     - along * short;
                 m.p.push(p);
                 m.n.push(face);
@@ -161,6 +171,7 @@ mod tests {
         core: 0.4,
         open: 70.0,
         closed: 4.0,
+        seat: 0.0,
         curl: -30.0,
         lip: 60.0,
         cup: 10.0,
