@@ -9,16 +9,17 @@ mat matte color=#b9b2a6
 // through its thinnest. Wide things are glued up from boards, as in life, each
 // from somewhere in its own trunk, whose heart runs at a slight angle some way
 // below the face. So the rings come out as nested arches in the middle of a
-// board and as close lines along its sides, and bend around knots. Fibres and
-// vessels run straight through all that: short dark dashes, crowded where a
-// ring begins (`rows`). They run in strands, so that arches fray along the
-// grain; from two metres those strands are what says wood.
-// grow is the width of a ring, late its dark share, no two rings alike; vary
-// is how much boards differ, ribbon the stripes of fibres that lean now this
-// way, now that. Colours are those of oiled wood under a satin varnish, which
-// open vessels break up.
+// board and as close lines along its sides. Years are not alike, and streaks of
+// colour follow them: they, and boards that differ from their neighbours, are
+// what says wood when it is out of focus. Close by it is the vessels that do:
+// short dark dashes along the grain, crowded where a ring begins (`rows`), on
+// which arches fray and the highlight breaks up.
+// grow is the width of a ring, late its dark share; vary is how much boards
+// differ, streak how much years do, ribbon the stripes of fibres that lean now
+// this way, now that; knot is the chance of a knot on 70 cm of a board, and the
+// grain flows around it. Colours are those of oiled wood under a satin varnish.
 
-mat wood color=rgb(.31,.17,.08) gloss=.34 grow=.45 ring=.5 late=.4 pore=.4 rows=.4 streak=.3 knot=.2 ribbon=0 vary=.3 board=12 seam=.012
+mat wood color=rgb(.31,.17,.08) gloss=.34 grow=.32 ring=.5 late=.35 pore=.4 rows=.4 streak=.3 knot=.12 ribbon=0 vary=.25 board=12 seam=.02
   stock = .65,3,18
   b = grain.z/board+.5
   s = floor(b)+17
@@ -26,39 +27,46 @@ mat wood color=rgb(.31,.17,.08) gloss=.34 grow=.45 ring=.5 late=.4 pore=.4 rows=
   j = hash((s,id*97,2))
   o = (h*91,h*37,id*53)
   g = (grain.x,grain.y*if(h>.5,1,-1),(fract(b)-.5)*board)
+  kx = g.x/70+h*9
+  kn = floor(kx)
+  big = (.45+.7*hash((kn,s,id*97+9)))*step(hash((kn,s,id*97+2)),knot)+.0001
+  kz = g.z-(hash((kn,s,id*97+5))-.5)*.7*board
+  away = (((fract(kx)-.2-.6*hash((kn,s,id*97+7)))*42)^2+kz^2)^.5
+  core = smooth(big*1.1,big*.8,away)
   wind = sfbm((g.x*.012+o.x,g.z*.045+o.y,g.y*.05+o.z),3,.35)
-  eye = knot*spots((g.x*.045+o.x,h*9+id*7,g.z*.10+o.z),1)
+  z = g.z-.85*kz*smooth(big*4.5,big*.6,away)
   deep = 3+9*h*h+g.y+g.x*(.02+.045*j)*if(fract(j*9)>.5,1,-1)+1.5*wind
-  r = len(deep,g.z+(j-.5)*1.5*board+1.2*wind)+.10*snoise((g.x*.16+o.y,g.z*.55+o.x,g.y*.5))+3*eye
-  q = g+o+(0,0,g.x*(h-.5)*.035+1.4*wind+1.2*eye)
+  r = len(deep,z+(j-.5)*1.5*board+1.2*wind)+.05*snoise((g.x*.16+o.y,z*.55+o.x,g.y*.5))
+  q = g+o+(0,0,z-g.z+g.x*(h-.5)*.035+1.4*wind)
   fibre = sfbm((q.x*.5,q.y*24,q.z*24),2,.8)
-  strand = sfbm((q.x*.07,q.y*2.6,q.z*2.6)+9,4,.8)
-  n1 = r/grow+1.1*snoise((r*.3/grow,h*50,3))+(.07+.32*pore)*strand+.06*fibre
+  strand = sfbm((q.x*.22,q.y*6,q.z*6)+9,3,.7)
+  years = r/grow+.9*snoise((r*.3/grow,h*50,3))+1.6*snoise((r*.11/grow,h*50,7))
+  n1 = years+(.03+.16*pore)*strand+.05*fibre
   f = fract(n1)
-  dark = smooth(.97-late,.95,f)*(1-smooth(.985,1,f))*(.35+.9*hash((floor(n1),s,id*97)))
-  pores = pore*smooth(.05,.30,snoise((q.x+5,q.y*21,q.z*21))+rows*(.4-smooth(.1,.55,f)+.7*strand))
-  tone = streak*(snoise((q.x*.025,q.y*.2,q.z*.45)+5)+.6*strand)
-  wave = snoise((q.x*.55,q.y*.3,q.z*.16)+13)
+  dark = smooth(.97-late,.95,f)*(1-smooth(.985,1,f))*(.45+.8*hash((floor(n1),s,id*97)))
+  pores = pore*smooth(.05,.30,snoise((q.x+5,q.y*21,q.z*21))+rows*(.4-smooth(.1,.55,f)+.4*strand))
+  tone = streak*(1.1*snoise((years*.17,s*7,1))+.8*snoise((years*.61,s*7,9))+.25*strand)
   cut = endgrain^2
   joint = clamp((seam-(.5-abs(fract(b)-.5))*board)*50+1)
-  one = vary*(hash((s,id*97,3))-.5)
-  color = pow(color,1+.55*ring*(dark-.35)+.22*tone-.5*one)*(1+.9*one)
-  color = color*(1+.20*tone+.13*strand+.22*fibre+.05*wave+.10*ribbon*snoise((q.x*.03+2,q.y*.2,q.z*.9)))
-  color = color*(1-.5*pores)*(1-.28*cut)*(1-.75*joint)*(1-.55*smooth(.35,.9,eye/(knot+.001)))
+  one = vary*(.7*(hash((s,id*97,3))-.5)+.6*(fract(s*.5)-.25))
+  color = pow(color,1+.55*ring*(dark-.35)+.30*tone-.5*one)*(1+.9*one)
+  color = color*(1+.20*tone+.08*strand+.20*fibre+.10*ribbon*snoise((q.x*.03+2,q.y*.2,q.z*.9)))
+  color = color*(1-.5*pores)*(1-.28*cut)*(1-.75*joint)
+  color = color*(1-core*(.55+.2*fract(away*7)))*(1-.35*smooth(big*2.2,big,away)*step(.001,big))
   bare = color
-  rough = gloss+.05*fibre+.22*pores+.14*cut+.03*wave
+  rough = gloss+.05*fibre+.22*pores+.14*cut
   haze = .2
   bump = .0011*fibre-.0035*pores-.0012*dark-.008*joint
 
-mat oak : wood color=rgb(.40,.245,.118) grow=.42 ring=.35 late=.55 pore=.75 rows=.8 streak=.22 knot=.08
-mat ash : oak color=rgb(.47,.335,.20) grow=.55 streak=.15 knot=.03
-mat walnut : wood color=rgb(.145,.079,.043) grow=.62 late=.5 pore=.75 rows=.35 streak=.8 knot=.15 vary=.45
-mat pine : wood color=rgb(.56,.345,.155) grow=.5 ring=.8 late=.45 pore=0 streak=.15 knot=.6 vary=.25
-mat birch : wood color=rgb(.57,.40,.235) ring=.16 late=.25 pore=.12 rows=.1 knot=.05 vary=.15
-mat maple : wood color=rgb(.52,.355,.205) grow=.5 ring=.18 late=.2 pore=.12 rows=.1 streak=.2 knot=.05 vary=.2
-mat cherry : wood color=rgb(.27,.125,.055) ring=.3 late=.25 pore=.3 rows=.2 knot=.1
-mat mahogany : wood color=rgb(.160,.068,.033) grow=.8 ring=.2 late=.3 pore=.8 rows=.1 streak=.35 knot=0 ribbon=1
-mat teak : wood color=rgb(.25,.135,.062) grow=.6 late=.4 pore=.6 rows=.6 streak=.6 knot=.05
+mat oak : wood color=rgb(.40,.245,.118) grow=.27 ring=.35 late=.5 pore=.75 rows=.8 streak=.22 knot=.05
+mat ash : oak color=rgb(.47,.335,.20) grow=.36 streak=.15 knot=.02
+mat walnut : wood color=rgb(.145,.079,.043) grow=.33 late=.4 pore=.75 rows=.35 streak=.7 knot=.08 vary=.32
+mat pine : wood color=rgb(.56,.345,.155) grow=.38 ring=.8 late=.4 pore=0 streak=.15 knot=.5 vary=.2
+mat birch : wood color=rgb(.57,.40,.235) ring=.16 late=.25 pore=.12 rows=.1 knot=.03 vary=.12
+mat maple : wood color=rgb(.52,.355,.205) grow=.36 ring=.18 late=.2 pore=.12 rows=.1 streak=.2 knot=.02 vary=.16
+mat cherry : wood color=rgb(.27,.125,.055) ring=.3 late=.25 pore=.3 rows=.2 knot=.06
+mat mahogany : wood color=rgb(.160,.068,.033) grow=.5 ring=.2 late=.3 pore=.8 rows=.1 streak=.35 knot=0 ribbon=1
+mat teak : wood color=rgb(.25,.135,.062) grow=.4 late=.4 pore=.6 rows=.6 streak=.6 knot=.03
 mat ebony : wood color=rgb(.026,.020,.017) ring=.2 pore=.4 streak=1 knot=0 gloss=.26
   stock = 1.1,3.8,30
 mat bamboo : wood color=rgb(.50,.30,.12) grow=2 ring=.12 pore=.5 rows=0 streak=.2 knot=0 board=2
@@ -73,18 +81,20 @@ mat painted color=#8fa39a gloss=.42 : wood color=rgb(.38,.26,.15) gloss=.7 seam=
   haze = 0
   bump = .0016*brushed-.002*pores-.01*chip-.5*seam*joint
 
-// Out in the weather: bleached to grey where the wood is soft, with cracks
-// along the grain.
-mat planks : wood color=rgb(.29,.205,.13) gloss=.62 pore=.3 streak=.5 knot=.4 vary=.5 seam=.22
+// Out in the weather: bleached to grey where the wood is soft, the hard lines
+// of late summer standing out, with cracks along the grain where it has dried,
+// and the marks of what stood and dripped there.
+mat planks : wood color=rgb(.29,.205,.13) gloss=.62 pore=.3 streak=.5 knot=.35 vary=.4 seam=.22
   grey = smooth(-.3,.45,sfbm((q.x*.05,q.y*.6,q.z*.6)+7,3)-.3*dark)
-  split = smooth(.84,.97,ridge((q.x*.045,q.y*1.1,q.z*1.1)+3,2))
-  color = mix(color,rgb(.30,.28,.25)*(1+.3*fibre)*(1-.3*dark),.6*grey)*(1-.65*split)
+  split = smooth(.935,.985,ridge((q.x*.035,q.y*.8,q.z*.8)+3,2))*smooth(-.1,.25,snoise((q.x*.06,q.y*.3,q.z*.3)+21))
+  spill = smooth(.12,.5,sfbm(p*.11+id*31,4))
+  color = mix(color,rgb(.30,.28,.25)*(1+.3*fibre)*(1-.35*dark),.65*grey)*(1-.8*split)*(1-.22*spill)
   haze = 0
-  bump = bump*2.5-.05*split
+  bump = bump*2.5+.006*dark-.06*split-.02*core
 
 // Years of sun and rain: silver, the soft wood washed out between the rings.
-mat driftwood : wood color=rgb(.29,.255,.215) gloss=.86 ring=.35 pore=.3 streak=.5 knot=1 seam=.35
-  split = smooth(.88,1,ridge((q.x*.07,q.y*1.3,q.z*1.3)+3,3))
+mat driftwood : wood color=rgb(.29,.255,.215) gloss=.86 ring=.35 pore=.3 streak=.5 knot=.9 seam=.35
+  split = smooth(.92,.99,ridge((q.x*.07,q.y*1.3,q.z*1.3)+3,3))
   color = color*(1-.45*split)
   haze = 0
   bump = bump*3+.03*dark-.09*split
@@ -112,21 +122,29 @@ mat stone color=rgb(.30,.27,.225)
   rough = .82+.1*grit
   bump = .10*sfbm(p*.5+o,3)+.045*ridge(p*1.4+o,5)+.012*grit
 
+// Cracks that other minerals once filled: they run one way through the stone and
+// never close, crisp on one side and seeping into the stone on the other. A
+// second set lies on the first for a while and then parts from it: these are
+// the forks. What lies between is calm.
 mat marble color=rgb(.80,.77,.725) vein=rgb(.20,.19,.19) gloss=.13
   stock = 2.7,4.6,60
-  q = p*.10+id*50
-  // Sheets of grey run one way through the stone, bent a little and frayed.
-  w = q+.22*(sfbm(q*.7,3),sfbm(q*.7+9,3),sfbm(q*.7+17,3))+.02*sfbm(q*9,3)
-  across = .62*w.x-.6*w.z+.5*w.y
-  along = .7*w.x+.71*w.z
-  way = (.35*along,1.5*across,.7*(w.y-.3*w.x))
-  a = ridge(way,5,.6)
-  b = ridge((1.3*along+1.1*across,2.6*across-.9*along,1.4*w.y)+4,4,.6)
-  here = smooth(-.35,.45,sfbm(w*.9+5,3))
-  k = clamp(.75*here*smooth(.80,1.03,a)^2+.22*(1-.6*here)*smooth(.86,1.02,b)^2)
-  cloud = sfbm(way*(3,2,3)+3,5)
-  color = mix(color*(1+.07*cloud-.16*here*smooth(.35,.98,a)),vein*(1.3+cloud),k)
-  rough = gloss+.05*sfbm(p*.5,3)+.05*k
+  q = p+id*97
+  bend = 9*snoise(q*.021+3)+2.2*snoise(q*.075)+.42*sfbm(q*.33+7,4,.55)
+  main = (.74*q.x-.62*q.z+.5*q.y+bend)/9
+  part = .5*clamp(1.6*snoise(q*.05+11)-.05)
+  s1 = (fract(main)-.35-.3*hash((floor(main),3)))*9
+  s2 = (fract(main+part)-.35-.3*hash((floor(main+part),3)))*9
+  much = smooth(-.5,.55,sfbm(q*.06+floor(main)*9,2))*(.3+.7*hash((floor(main),8)))
+  wide = .05+.2*much^2
+  wisp = .6+.8*sfbm((s1*1.4,main*3+bend,(.62*q.x+.74*q.z)*.12),3)
+  seep = step(s1,0)*(.6*smooth(-1.2,0,s1)^2+.3*smooth(-4.5,0,s1))*(.2+.8*much)*wisp
+  fork = clamp(part*7)*(.3+.7*much)*(.75*smooth(wide*.6,0,abs(s2))+.2*step(s2,0)*smooth(-.9,0,s2)^2)
+  hair = (.55*q.x+.83*q.z-.3*q.y+4*snoise(q*.06+5)+.5*sfbm(q*.4+2,3))/5
+  flaw = .3*smooth(.03,0,abs(fract(hair)-.5)*5)*smooth(0,.4,snoise(q*.09+8))
+  k = clamp(max(smooth(wide,0,abs(s1))*(.4+.6*much),max(seep,max(fork,flaw))))
+  cloud = sfbm(q*.045,2)
+  color = mix(color*(1+.035*cloud),vein*(1+.3*cloud),.62*k)
+  rough = gloss+.02*cloud+.05*k
   haze = .12
 
 mat travertine : marble color=rgb(.62,.50,.36) vein=rgb(.36,.25,.155) gloss=.4
@@ -617,16 +635,20 @@ mat velvet color=rgb(.045,.0045,.008) fabric=(320,.12)
   spec = 0
   sheen = clamp(.55+.22*nap)*(1+.9*pile)
   bump = .06*sfbm(p*.35+id*50,3)+.014*pile
+// A mat of short fibres, straight and any way, brushed now to this side and now
+// to that. `cardtable` has some that stand up.
 mat felt color=rgb(.115,.16,.085) fabric=(280,.45)
   stock = .3,.1,1
-  q = p+.05*sfbm(p*5,2)
-  hair = smooth(.80,.97,max(ridge(q*(9,9,16)+3,2),ridge((q.x*17+q.z*5,q.y*9,q.z*8-q.x*3)+31,2)))
-  nap = sfbm(p*1.6+id*50,3)
-  color = color*(.80+.12*nap+.5*hair*(.8,1,.85))*(1+.08*sfbm(p*.3+id*50,3))
+  q = p+.03*sfbm(p*6,2)+id*9
+  hair = clamp(scratch(q*2.7,2,1)+.8*scratch((q.x*3.1-q.z*1.9,q.y*3,q.z*3.1+q.x*1.9)+31,2,1))
+  mat_ = sfbm(q*(15,9,15),2,.7)
+  way = smooth(-.22,.22,sfbm((p.x*.10+p.z*.05,p.y*.1,p.z*.22-p.x*.03)+id*50,3))
+  nap = sfbm(p*1.1+id*50,3)
+  color = color*(.86+.16*mat_+.07*nap)*(.93+.14*way)*(1+.75*hair*(.85,1,.9))
   rough = .95
   spec = .1
-  sheen = .15+.35*hair
-  bump = .010*hair+.012*nap
+  sheen = .14+.10*way+.30*hair
+  bump = .006*hair+.004*mat_+.012*nap
 
 // Tufts of yarn, each with its own shade and its fibres its own way.
 mat carpet color=rgb(.25,.19,.13)
@@ -790,10 +812,12 @@ mod used k=1 : everyday
   hair = scratch(p*.19+id*9)+.7*scratch(p*.31+id*9+7)
   at = (p.x-9-14*hash((id*97,1)),p.z+10*hash((id*97,2)))*if(hash((id*97,3))>.5,1,-1)
   ring = smooth(.13,.03,abs(len(at.x,at.y)-3.5-.03*sfbm(p*.9,2)))*smooth(-.25,.35,sfbm(p*.33+id*9,2))
-  color = color*(1-flat*(.05*lane+(.06,.08,.10)*ring))
-  rough = rough*(1+.45*flat*lane)+flat*(.10*hair+.10*ring)
+  // Where hands and sleeves rub, the edge has lost its shine and its stain.
+  rim = k*smooth(1.2,3.5,curve)*smooth(-.12,.3,sfbm(p*.9+id*9,3))
+  color = mix(color*(1-flat*(.05*lane+(.06,.08,.10)*ring)),pow(color,.72),.8*rim)
+  rough = rough*(1+.45*flat*lane)+flat*(.10*hair+.10*ring)+.1*rim
   coatrough = coatrough*(1+.45*flat*lane)+flat*(.10*hair+.10*ring)
-  bump = bump-.0006*flat*hair
+  bump = bump-.0006*flat*hair-.004*rim
 
 mod clean
 
@@ -808,7 +832,8 @@ mod wet k=.8
   coat = max(coat,.5*m)
 
 // Cold glass in warm air: beads of dew up to a height, usually that of the
-// drink, and tracks where some have run down.
+// drink, and tracks where some have run down. Some are still on their way, by
+// fits and starts, a heavy drop at the head.
 mod misted high=999 k=.5
   a = p*2.7
   c = p*7.5+7
@@ -817,9 +842,13 @@ mod misted high=999 k=.5
   dome = max((sqrt(max(1.7*big*big-cells(a)^2,0))-.84*big)/2.7,(sqrt(max(1.7*low*low-cells(c)^2,0))-.84*low)/7.5,0)
   turn = atan(p.z,p.x)*2.6
   lane = (floor(turn),floor(p.y/7),id*97)
+  side = fract(turn)-.5+.06*sin(p.y*1.9+lane.x)+.03*sin(p.y*4.7)
   way = fract(p.y/7)-hash(lane+50)
-  run = step(.62,hash(lane))*smooth(.13,.09,abs(fract(turn)-.5+.06*sin(p.y*1.9+lane.x)+.03*sin(p.y*4.7)))*step(way,0)*step(-.6,way)
-  bump = bump+.65*dome*(1-run)*step(0,p.x*n.x+p.z*n.z)*smooth(high+.2,high-.4,p.y)
+  long = if(hash(lane+21)>.5,.10+.05*t+.02*sin(t*2.6+9*hash(lane)),.6)
+  here = step(.62,hash(lane))
+  run = here*smooth(.13,.09,abs(side))*step(way,0)*step(-long,way)
+  head = here*max(sqrt(max(.05-(side*1.4)^2-((way+long)*7)^2,0))-.13,0)
+  bump = bump+.65*max(dome*(1-run),head)*step(0,p.x*n.x+p.z*n.z)*smooth(high+.2,high-.4,p.y)
 
 // Settles on what faces up and in hollows, wiped off the edges.
 mod dusty k=.5

@@ -10,18 +10,43 @@ def table w=150 d=90 h=74 : oak
   traces 80 dustfleck on top radius 26
   traces 14 lint on top radius 26
 
-// Slats on two bars, rain runs off between them.
+// Boards screwed to three beams; rain runs off between them.
 def gardentable w=170 d=90 h=74 : planks
   n = floor(d/9.8)
   top = group
     for i n
-      box w,2.4,9.2 round .28 planks board 40 seam 0 at 0,h-2.4+rnd(-.03,0),((i+.5)/n-.5)*d turn rnd(-.08,.08)
+      box w,2.4,9.2 round .22 planks board 40 seam 0 at 0,h-2.4+rnd(-.03,0),((i+.5)/n-.5)*d turn rnd(-.08,.08)
+  for j 3
+    x = (j-1)*(w/2-20)-if(j==1,7,0)
+    box 7,4,d-6 at x,h-6.4,0
+    for i n
+      _screw at x+rnd(-1,1),h-.06,((i+.5)/n-.5)*d+rnd(-1,1)
+  for i 4
+    box 7,h-6.4,7 round .3 at (i%2-.5)*(w-40),0,(floor(i/2)-.5)*(d-20)
   traces 4 dryleaf on top radius 22
   traces 60 soilcrumb on top radius 26
+
+// Head of a screw, let in a little, with dirt around it.
+def _screw kinds=3 : steel color=#5b5750 rough=.5 worn=1
+  disc .47 matte color rgb(.03,.024,.018) at 0,.058,0
+  cyl .37 .075 round .02 seg 20
   for i 2
-    box 7,4,d-6 at (i-.5)*(w-40),h-6.4,0
-    for j 2
-      box 7,h-6.4,7 round .3 at (i-.5)*(w-40),0,(j-.5)*(d-20)
+    box .44,.01,.09 matte color #0b0a09 at 0,.07,0 turn i*90+rnd(0,40)
+
+// Cloth in a frame of wood, for games. The cloth has a nap: fibres stand up from
+// it, which one sees around what lies in the middle.
+def cardtable w=100 d=100 h=74 : felt
+  top = box w-8,1,d-8 at 0,h-1,0
+  for i 4
+    a = i%2
+    box if(a,w,d),2.6,4.6 round .7 walnut used at if(a,0,(i-1)*(w/2-2.2)),h-1.6,if(a,(i-2)*(d/2-2.2),0) turn if(a,0,90)
+    box 5,h-1.6,5 round .5 walnut at (a-.5)*(w-8),0,(floor(i/2)-.5)*(d-8)
+  traces 700 _nap on top radius 5
+  traces 9 lint on top radius 8
+  traces 30 dustfleck on top radius 14
+
+def _nap kinds=9
+  blades 34 .24 width .0045 radius .34 lean 76 curl 40 seg 3
 
 // --- Tableware
 

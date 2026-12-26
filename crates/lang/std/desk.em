@@ -232,12 +232,23 @@ def key : iron worn
   extrude .1,1 .95,1 .95,1.35 .62,1.35 .62,1.6 .95,1.6 .95,2.25 .5,2.25 .5,2 .1,2 height .2 round .03 at 0,.06,0
 
 // Opposite faces add up to seven; the spots are drilled and lacquered.
-mat _spots : lacquer color=rgb(.010,.010,.011)
+mat _spots : lacquer color=rgb(.012,.012,.013)
+  rough = .34
 
-def dice w=1.6 : resin
+// Celluloid that went through many hands: hairlines, corners rubbed, no two of
+// quite the same white.
+mat _ivory : resin
+  rim = smooth(3,11,curve)
+  hair = scratch(p*1.1+id*50,2,1)
+  smear = sfbm(p*.9+id*50,3)
+  color = color*(1+(.05,.03,-.02)*(id*2-1))*(1+.05*rim+.05*smear)*(1-.10*hair)
+  rough = rough+.10*hair+.05*smear+.16*rim*smooth(-.2,.3,sfbm(p*5,2))
+  bump = bump-.0007*hair-.004*rim*smooth(.15,.5,sfbm(p*4+id*9,2))
+
+def dice w=1.6 : _ivory
   s = w*.25
   g = w*.654
-  solid w+.1,w+.1,w+.1 boxed(p-(0,w*.5,0),(w*.88,w*.88,w*.88))-w*.06 cut w*.186-min(len(p.x,p.z,p.y-w*.5-g),len(min(len(p.x-s,p.z-s),len(p.x+s,p.z+s)),p.y-w*.5-g*9),len(abs(p.x)-s,min(abs(p.z),abs(abs(p.z)-s)),p.y-w*.5+g),len(min(len(p.y-w*.5-s,p.z-s),len(p.y-w*.5+s,p.z+s)),p.x-g),len(min(len(p.y-w*.5,p.z),len(abs(p.y-w*.5)-s,abs(p.z)-s)),p.x+g),len(min(len(p.x,p.y-w*.5),len(p.x-s,p.y-w*.5-s),len(p.x+s,p.y-w*.5+s)),p.z-g),len(abs(p.x)-s,abs(p.y-w*.5)-s,p.z+g)) inner _spots res .03 turn 0..360
+  solid w+.1,w+.1,w+.1 boxed(p-(0,w*.5,0),(w*.91,w*.91,w*.91))-w*.045 cut w*.186-min(len(p.x,p.z,p.y-w*.5-g),len(min(len(p.x-s,p.z-s),len(p.x+s,p.z+s)),p.y-w*.5-g*9),len(abs(p.x)-s,min(abs(p.z),abs(abs(p.z)-s)),p.y-w*.5+g),len(min(len(p.y-w*.5-s,p.z-s),len(p.y-w*.5+s,p.z+s)),p.x-g),len(min(len(p.y-w*.5,p.z),len(abs(p.y-w*.5)-s,abs(p.z)-s)),p.x+g),len(min(len(p.x,p.y-w*.5),len(p.x-s,p.y-w*.5-s),len(p.x+s,p.y-w*.5+s)),p.z-g),len(abs(p.x)-s,abs(p.y-w*.5)-s,p.z+g)) inner _spots res .03 turn 0..360
 
 def pawn kinds=1 h=5 : maple
   lathe 0,0 h*.29,0 h*.3,h*.04 h*.27,h*.09 h*.22,h*.14 h*.24,h*.17 h*.13,h*.26 h*.095,h*.5 h*.12,h*.58 h*.2,h*.61 h*.12,h*.65 h*.155,h*.72 h*.175,h*.83 h*.12,h*.95 0,h smooth
