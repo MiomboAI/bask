@@ -50,6 +50,10 @@ impl Sight {
             _ => format!("{y} {x}").trim().into(),
         }
     }
+    /// Is more of it to be seen than a sliver between other things?
+    pub fn shows(&self) -> bool {
+        self.hidden < 0.995
+    }
     /// Edges of the picture it runs into.
     pub fn cut(&self) -> Vec<&'static str> {
         let e = 1.2 / COLUMNS as f32;
@@ -117,6 +121,13 @@ pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
         .collect();
     out.sort_by(|a, b| b.area.total_cmp(&a.area).then(a.name.cmp(&b.name)));
     out
+}
+
+/// Objects of which none of the `seen` shows anything: they are outside of the
+/// picture or behind something.
+pub fn missed(names: &Names, seen: &[&Sight]) -> Vec<String> {
+    let shown = |name: &String| seen.iter().any(|s| s.name == *name && s.shows());
+    listed(names).into_iter().map(|(name, _)| name).filter(|name| !shown(name)).collect()
 }
 
 /// Pairs of objects that occupy the same space.
@@ -255,10 +266,16 @@ mod tests {
 
     #[test]
     fn hidden_and_overlapping_objects_are_noticed() {
-        let s = survey("a = box 10 at 0,0\nb = box 4 at 0,-20\nc = ball 4 at 6,0\nshot 2s\n  camera 85mm still level on a fill 40%");
+        let s = survey("a = box 10 at 0,0\nb = box 4 at 0,-20\nc = ball 4 at 6,0\nshot 2s\n  camera 85mm still level front on a fill 40%");
         let get = |n: &str| s.sights.iter().find(|s| s.name == n).unwrap().hidden;
         assert!(get("b") > 0.9 && get("a") < 0.6);
         assert_eq!(s.collisions, [("a".to_string(), "c".to_string())]);
+    }
+
+    #[test]
+    fn what_never_gets_into_the_picture_is_missed() {
+        let s = survey("a = box 10 at 0,0\nb = box 4 at 0,-20\nc = box 4 at 90,0\nd = ball 3 at -60+t*30,20\nshot 4s\n  camera 85mm still level front on a fill 40%");
+        assert_eq!(s.missed, ["b", "c"]);
     }
 
     #[test]

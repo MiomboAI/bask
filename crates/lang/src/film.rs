@@ -416,6 +416,8 @@ pub struct Survey {
     pub things: bool,
     /// The same at the end of the shot.
     pub later: Vec<Sight>,
+    /// What does not get into the picture at any time.
+    pub missed: Vec<String>,
     /// Objects that cut through each other.
     pub collisions: Vec<(String, String)>,
     /// Objects the camera is in or under when the shot begins.
@@ -607,17 +609,20 @@ impl Stage<'_> {
     pub fn survey(&mut self) -> Fallible<Survey> {
         let aspect = self.film.w as f32 / self.film.h as f32;
         let dur = self.film.shots[self.shot].dur;
-        let mut at = |t: f32| -> Fallible<Survey> {
+        let mut at = |t: f32| -> Fallible<(Survey, Names)> {
             let Instant { mut scene, names, rig } = self.instant(t, None)?;
             scene.camera = rig.camera(t, &rig, t, [rig.drift(&names, &self.first); 2]);
             let buried_in = survey::buries(&names, scene.camera.xf[0].o);
             let sights = survey::sights(&scene, &names, aspect);
             let things = names.values().any(|n| !n.solid.group.pieces.is_empty());
             let collisions = survey::collisions(&names);
-            Ok(Survey { sights, things, later: vec![], collisions, buried_in, cramped: rig.cramped(), scene })
+            let cramped = rig.cramped();
+            Ok((Survey { sights, things, later: vec![], missed: vec![], collisions, buried_in, cramped, scene }, names))
         };
-        let start = at(0.0)?;
-        Ok(Survey { later: at(dur)?.sights, ..start })
+        let (start, names) = at(0.0)?;
+        let [halfway, later] = [at(0.5 * dur)?.0.sights, at(dur)?.0.sights];
+        let seen: Vec<&Sight> = start.sights.iter().chain(&halfway).chain(&later).collect();
+        Ok(Survey { missed: survey::missed(&names, &seen), later, ..start })
     }
 
     /// The lettering over the picture of `frame`.
