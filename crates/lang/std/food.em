@@ -132,14 +132,14 @@ def _calyx_leaf kinds=9 : sepal
 
 // A cone, a wedge or a heart, by kind. Under the leaves the shoulder is pale.
 def _strawberry_up kinds=6
-  h = .85..1.15
   s = .86..1.12
   k = rnd()*50
-  lathe 0,0 .5,.07 1.05*s,.75 1.52*s,1.8 1.7,2.75 1.4,3.45 .6,3.66 0,3.5 smooth strawberry_flesh kind k scale 1.04..1.22,h,.82..1
-    cover 170 spiral press .07 where step(p.y,3.4) ball .07 pip seg 8 scale .7,.45,1.3
-  for i 11
-    _calyx_leaf at 0,3.62*h+.05+.012*i,0 turn i*32.7+(-12..12)
-  tube 0,3.4*h,0 .08,4*h,.05 .25...5,4.5*h,.1 radius .07 sepal
+  group scale 1.04..1.22,.85..1.15,.82..1
+    lathe 0,0 .5,.07 1.05*s,.75 1.52*s,1.8 1.7,2.75 1.4,3.45 .6,3.66 0,3.5 smooth strawberry_flesh kind k
+      cover 170 spiral press .07 where step(p.y,3.4) ball .07 pip seg 8 scale .7,.45,1.3
+    for i 11
+      _calyx_leaf at 0,3.62+.012*i,0 turn i*32.7+(-12..12)
+    tube 0,3.4,0 .08,4,.05 .25...5,4.5,.1 radius .07 sepal
 
 def strawberry
   _strawberry_up tilt 75..108,0 turn 0..360 scale .8..1.12

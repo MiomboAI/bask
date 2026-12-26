@@ -118,9 +118,9 @@ def kettle h=13 r=7.5 : steel brushed
   tube sqrt(r*r*.95-1.5*sin(u*6.2832)^2),h*.165+1.2*cos(u*6.2832),1.2*sin(u*6.2832) radius .1
   cyl .44 .9 hole .35 round .03 tilt 0,-101 at r*2.08,h*.91,0
   mouth = disc .37 matte color rgb(.01,.01,.01) tilt 0,-101 at r*2.17,h*.892,0
-  band -r*.72,h*.80 -r*.755,h*.845 -r*.9,h*.875 -r*1.22,h*.89 width 1.9 thick .22 smooth
+  band -r*.72,h*.79 -r*.752,h*.84 -r*.86,h*.873 -r*1.05,h*.885 -r*1.3,h*.88 width 1.3 thick .18 smooth
   for i 2
-    ball .3 scale 1,.45,1 at -r*(.88+.13*i),h*.882+.03,0
+    ball .25 scale 1,.45,1 at -r*(.862+.085*i),h*(.874+.006*i)+.09,0
   tube -r*1.04,h*.885,0,.78 -r*1.16,h*.893,0,1.05 -r*1.42,h*.86,0,1.12 -r*1.64,h*.74,0,1.18 -r*1.72,h*.55,0,1.2 -r*1.7,h*.34,0,1.08 -r*1.68,h*.28,0,.95 radius 1 flat .66 rubber
 
 // Lettering wrapped around a body of radius r.
