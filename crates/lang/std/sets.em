@@ -51,6 +51,9 @@ set room lux=1400
     box 70,4,5 round .4 paint color=#eceae4 at 120,2+i*100.5,383
   drapes 30 222 turn 180 at 164,6,366
   drapes 24 222 turn 180 at 74,6,366
+  // The floors above and the houses beside. Trees behind them stand in their
+  // shade: in the sun they would be a light that nothing in here can aim at.
+  box 480,1300,2600 round 0 paint color=#b9b2a4 at 60,264,700
   // Trees outside.
   for i 7
     tree h=420..640 coarse=3 kinds=3 at -960+rnd(-160,160),-120,(i-3)*230
