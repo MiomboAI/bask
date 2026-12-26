@@ -243,7 +243,9 @@ impl Fallen {
 
     fn one(&self, m: &mut Mesh, r: &mut Rng) {
         let (d, a) = (self.radius * r.f().sqrt(), r.range(0.0, TAU));
-        let up = (V3::Y + v3(r.gauss(), 0.0, r.gauss()) * 0.28).norm();
+        // Most lie flat, some lean on others or stand on edge.
+        let askew = if r.f() < 0.35 { 0.9 } else { 0.24 };
+        let up = (V3::Y + v3(r.gauss(), 0.0, r.gauss()) * askew).norm();
         let along = {
             let b = r.range(0.0, TAU);
             let flat = v3(b.cos(), 0.0, b.sin());
@@ -253,7 +255,7 @@ impl Fallen {
         let len = self.length * r.range(0.6, 1.2);
         let w = 0.5 * self.slim * len * r.range(0.75, 1.15);
         // Dry leaves roll in from the sides and bend along the midrib.
-        let (roll, bend) = (r.range(0.0, 0.9), r.range(-0.25, 0.5));
+        let (roll, bend) = (1.2 * r.f().powi(2), r.range(-0.3, 0.7));
         let who = r.f();
         let base = m.p.len() as u32;
         let near = [(0.0, 0.08), (0.12, 0.50), (0.30, 0.90), (0.50, 1.0), (0.70, 0.80), (0.87, 0.42), (1.0, 0.03)];

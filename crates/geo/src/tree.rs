@@ -1,7 +1,8 @@
 //! Trees that grow from a few numbers.
 //!
 //! A trunk, or the stems it forks into, carries limbs; those carry twigs, and
-//! twigs carry sprigs of leaves or needles. Limbs grow until they reach the
+//! twigs carry sprigs of leaves or needles. Below the crown are the stubs of
+//! branches that got no light, and roots that run out over the ground. Limbs grow until they reach the
 //! outline of the crown, so its shape is given and everything inside follows.
 //! Bark is material slot 0, leaves are slot 1.
 
@@ -23,8 +24,13 @@ pub struct Tree {
     pub widest: f32,
     /// Stems the trunk splits into where the crown begins.
     pub forks: usize,
+    /// Dead branches on the trunk below the crown, most of them broken off.
+    pub stubs: usize,
+    /// Roots that come to light around the foot.
+    pub roots: usize,
     /// Limbs of the whole tree, twigs of a long limb, sprigs of a long twig,
-    /// leaves of a sprig.
+    /// leaves of a sprig. Without limbs it is a dead trunk whose top has
+    /// broken off.
     pub limbs: usize,
     pub twigs: usize,
     pub sprigs: usize,
@@ -71,6 +77,8 @@ struct Shoot {
     hidden: f32,
     /// How many shoots of a tree that is not coarse it stands for.
     many: f32,
+    /// Roots go down into the ground, all others up to the light.
+    root: bool,
 }
 
 /// Place, direction and radius along a grown shoot.
@@ -127,6 +135,11 @@ struct Growth<'a> {
     turn: f32,
 }
 
+/// Radius relative to its beginning at which wood has broken off, and share of
+/// the dead branches that are still whole.
+const BROKEN: f32 = 0.72;
+const WHOLE: f32 = 0.3;
+
 /// Width of the facets of a trunk and their height, cm.
 const FACET: f32 = 2.4;
 const TALL: f32 = 5.0;
@@ -174,12 +187,20 @@ impl Tree {
         let mut g = Growth { t: self, m: Mesh::default(), r: Rng::new(self.seed), turn: 0.0 };
         let lean = around(V3::Y, g.r.f() * TAU) * (0.02 + 0.10 * self.gnarl * g.r.f());
         let (dir, r) = ((V3::Y + lean).norm(), self.radius);
-        if self.forks <= 1 {
-            g.shoot(Shoot { p: V3::ZERO, dir, len: self.height, r, tip: 0.05, order: 0, bare: self.bare, hidden: 0.0, many: 1.0 });
+        g.roots();
+        let trunk = Shoot { p: V3::ZERO, dir, len: self.height, r, tip: 0.05, order: 0, bare: self.bare, hidden: 0.0, many: 1.0, root: false };
+        if self.limbs == 0 {
+            let line = g.wood(&Shoot { tip: BROKEN, ..trunk });
+            g.stubs(&line, 1.0);
             return g.m;
         }
-        let len = (self.bare + 0.06) * self.height;
-        let trunk = g.wood(&Shoot { p: V3::ZERO, dir, len, r, tip: 0.8, order: 0, bare: 1.0, hidden: 0.0, many: 1.0 });
+        if self.forks <= 1 {
+            let line = g.shoot(trunk);
+            g.stubs(&line, self.bare);
+            return g.m;
+        }
+        let trunk = g.wood(&Shoot { len: (self.bare + 0.06) * self.height, tip: 0.8, bare: 1.0, ..trunk });
+        g.stubs(&trunk, 0.9);
         let first = g.r.f() * TAU;
         for k in 0..self.forks {
             // One stem goes on, the others lean out around it, some of them
@@ -191,7 +212,7 @@ impl Tree {
             let len = self.room(p, dir) * g.r.range(0.88, 1.0);
             let hidden = if k == 0 { 0.0 } else { 0.8 * r / (tilt / (1.0 + tilt * tilt).sqrt()) };
             let r = r * part * g.r.range(0.85, 1.1);
-            g.shoot(Shoot { p, dir, len, r, tip: 0.07, order: 0, bare: 0.14, hidden, many: 1.0 });
+            g.shoot(Shoot { p, dir, len, r, tip: 0.07, order: 0, bare: 0.14, hidden, many: 1.0, root: false });
         }
         g.m
     }
@@ -214,6 +235,41 @@ impl Tree {
 }
 
 impl Growth<'_> {
+    /// Roots run out from the foot, now above the ground and now below it.
+    fn roots(&mut self) {
+        let (n, r) = (self.t.roots, self.t.radius);
+        for k in 0..n {
+            let a = (k as f32 + 0.7 * self.r.f()) / n as f32 * TAU;
+            let out = v3(a.cos(), 0.0, a.sin());
+            let (thick, len) = (r * self.r.range(0.28, 0.46), r * self.r.range(3.0, 6.0));
+            let p = out * (0.55 * r) + V3::Y * (0.75 * r);
+            let dir = (out - V3::Y * self.r.range(0.34, 0.60)).norm();
+            self.wood(&Shoot { p, dir, len, r: thick, tip: 0.3, order: 1, bare: 1.0, hidden: 0.7 * r, many: 1.0, root: true });
+        }
+    }
+
+    /// Branches that died in the shade, along the share `until` of a trunk.
+    fn stubs(&mut self, trunk: &[Joint], until: f32) {
+        for _ in 0..self.t.stubs {
+            let (p, d, r) = along(trunk, until * self.r.range(0.10, 1.0));
+            self.turn += GOLDEN + 0.8 * (self.r.f() - 0.5);
+            let a = self.r.range(58.0, 104.0).to_radians();
+            let dir = d * a.cos() + around(d, self.turn) * a.sin();
+            // Some still have their twigs.
+            let whole = self.r.f() < WHOLE;
+            let long = if whole { self.r.range(45.0, 190.0) } else { self.r.range(4.0, 34.0) };
+            let thick = (0.011 * long + self.r.range(0.4, 1.4)).min(0.4 * r);
+            let stub = Shoot { p, dir, len: r + long, r: thick, tip: if whole { 0.2 } else { BROKEN }, order: 1, bare: 1.0, hidden: r, many: 1.0, root: false };
+            let line = self.wood(&stub);
+            for _ in 0..if whole { 4 } else { 0 } {
+                let (p, d, r) = along(&line, self.r.range(0.4, 0.95));
+                let dir = (d + around(d, self.r.f() * TAU) * self.r.range(0.5, 1.2)).norm();
+                let len = long * self.r.range(0.12, 0.4);
+                self.wood(&Shoot { p, dir, len, r: 0.6 * r, tip: 0.3, order: 2, bare: 1.0, hidden: r, many: 1.0, root: false });
+            }
+        }
+    }
+
     /// Grow the wood of a shoot and give it its bark.
     fn wood(&mut self, s: &Shoot) -> Vec<Joint> {
         let t = self.t;
@@ -226,6 +282,7 @@ impl Growth<'_> {
             let push = around(d, self.r.f() * TAU) * (wander * self.r.f());
             // Limbs sag with their weight, then their ends turn to the light.
             let up = match s.order {
+                _ if s.root => -0.5 * q,
                 0 => 0.0,
                 1 => t.lift * (q * 1.6 - 0.35),
                 2 => t.lift * 0.4 - t.hang * 0.8 * q,
@@ -252,11 +309,13 @@ impl Growth<'_> {
         line
     }
 
-    fn shoot(&mut self, s: Shoot) {
+    /// Grow a shoot and all that it carries.
+    fn shoot(&mut self, s: Shoot) -> Vec<Joint> {
         let t = self.t;
         let line = self.wood(&s);
         if s.order == 3 {
-            return self.sprig(&line, &s);
+            self.sprig(&line, &s);
+            return line;
         }
         // Long shoots carry more than short ones.
         let (most, usual, by) = match s.order {
@@ -276,7 +335,8 @@ impl Growth<'_> {
         // The end itself goes on as a finer shoot.
         let (p, d, r) = along(&line, 1.0);
         let len = [0.09 * t.height, 0.3 * s.len, 0.4 * s.len][s.order];
-        self.shoot(Shoot { p, dir: d, len, r, tip: 0.3, order: (s.order + 1).max(2), bare: 0.1, hidden: 0.0, many });
+        self.shoot(Shoot { p, dir: d, len, r, tip: 0.3, order: (s.order + 1).max(2), bare: 0.1, hidden: 0.0, many, root: false });
+        line
     }
 
     /// One branch at `q` along shoot `s`.
@@ -304,7 +364,7 @@ impl Growth<'_> {
         let hidden = r / a.sin().max(0.4);
         let r = (0.0085 * len * (len / 100.0).powf(0.22)).min(0.72 * r).max(0.1);
         let bare = [0.0, 0.16, 0.12][s.order];
-        self.shoot(Shoot { p, dir, len, r, tip: 0.22, order: s.order + 1, bare, hidden, many });
+        self.shoot(Shoot { p, dir, len, r, tip: 0.22, order: s.order + 1, bare, hidden, many, root: false });
     }
 
     /// A tube along `line`.
@@ -473,6 +533,8 @@ mod tests {
             spread: 0.95,
             widest: 0.5,
             forks: 4,
+            stubs: 0,
+            roots: 0,
             limbs: 30,
             twigs: 13,
             sprigs: 7,

@@ -42,6 +42,13 @@ pub struct Bloom {
     /// being packed in its bud, relative to the width.
     pub wave: f32,
     pub crumple: f32,
+    /// Depth of the channel along the middle, relative to the width, and
+    /// degrees by which they turn about their own length on the way to the
+    /// tip, to either side: broad leaves.
+    pub fold: f32,
+    pub twist: f32,
+    /// Degrees by which some have come loose and lean out more than the rest.
+    pub loose: f32,
     /// Petals to a ring; 0 sets them in a spiral, as most flowers do that
     /// have many.
     pub ring: usize,
@@ -117,16 +124,22 @@ impl Bloom {
         let len = self.length * size * r.range(0.9, 1.08);
         let half = 0.5 * self.width * size * r.range(0.9, 1.08);
         // The young ones in the middle stay closed for long.
-        let lean = (lerp(self.closed, self.open, q.powf(1.4)) + 3.5 * r.gauss()).to_radians();
+        let lean = lerp(self.closed, self.open, q.powf(1.4)) + 3.5 * r.gauss();
         let curl = (self.curl * r.range(0.75, 1.25)).to_radians();
         let lip = (self.lip * lerp(0.3, 1.0, q) * r.range(0.5, 1.5)).to_radians();
         let cup = (self.cup * r.range(0.7, 1.3)).to_radians();
         let seat = self.seat.to_radians();
-        let (phase, twist) = ([r.range(0.0, TAU), r.range(0.0, TAU)], 0.12 * r.gauss());
+        let (phase, skew) = ([r.range(0.0, TAU), r.range(0.0, TAU)], 0.12 * r.gauss());
         let who = r.f();
+        // Drawn only if asked for: all others stay as they are.
+        let mut some = |by: f32, draw: fn(&mut Rng) -> f32| if by == 0.0 { 0.0 } else { by * draw(r) };
+        let lean = (lean + some(self.loose, |r| r.f().powi(4))).to_radians();
+        let turned = some(self.twist, Rng::gauss).to_radians();
         // Folds want as many steps across as along.
         let square = if self.crumple > 0.0 { (self.width / self.length).max(1.0) * 1.4 } else { 1.0 };
         let ribs = ((self.seg as f32 * square * 2.0 / 3.0) as usize).clamp(2, 48) as u32;
+        // A channel has its bottom in the middle.
+        let ribs = if self.fold == 0.0 { ribs } else { ribs + ribs % 2 };
         let folds = Folds::new(self.seed ^ m.p.len() as u32);
         let base = m.p.len() as u32;
         // Inner petals stand a little higher and closer to the middle.
@@ -143,6 +156,8 @@ impl Bloom {
             before = s;
             // Towards the middle of the flower.
             let face = V3::Y * away - out * up;
+            let (sn, cs) = (turned * s).sin_cos();
+            let (side, face) = (side * cs + face * sn, face * cs - side * sn);
             let w = half * self.outline(s);
             // What stands upright follows the round of the flower.
             let round = w * up.max(0.0) / c.dot(out).max(0.15 * w);
@@ -163,7 +178,7 @@ impl Bloom {
                 let short = self.notch * len * s.powi(6) * (1.0 - x.abs()).powi(2);
                 let turn = across * w * laid;
                 let across = across * if turn.abs() > 1e-3 { turn.sin() / turn } else { 1.0 };
-                let p = c - out * (far * (1.0 - turn.cos())) + side * (across * w) + face * (rise * w + limp * crumple * (0.35 + 0.65 * x * x) + packed * folds.at(x, s) + twist * x * w * s)
+                let p = c - out * (far * (1.0 - turn.cos())) + side * (across * w) + face * (rise * w + limp * crumple * (0.35 + 0.65 * x * x) + packed * folds.at(x, s) + (skew * x * s + self.fold * x.abs()) * w)
                     - along * short;
                 m.p.push(p);
                 m.n.push(face);
@@ -203,6 +218,9 @@ mod tests {
         cup: 10.0,
         wave: 0.05,
         crumple: 0.0,
+        fold: 0.0,
+        twist: 0.0,
+        loose: 0.0,
         ring: 0,
         seg: 12,
         seed: 5,
