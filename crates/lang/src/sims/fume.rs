@@ -8,7 +8,8 @@ use crate::group::{Group, Solid};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{Mesh, Shape};
 use em_scene::{Density, Volume};
-use em_sim::plume::{exposed, Plume, Source};
+use em_sim::fog::exposed;
+use em_sim::plume::{Plume, Source};
 use em_sim::Bake;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -62,10 +63,11 @@ const SMOKE: Kind = Kind {
     look: Look { scatter: v3(2.6, 3.0, 3.5), absorb: V3::splat(0.2), g: 0.5 },
 };
 
-/// Out of an opening of radius `r` it comes as a jet, hot and thick, that
-/// opens up while it mixes with the air.
+/// Out of an opening of radius `r` it comes as a jet, hot and clear, that opens
+/// up while it mixes with the air and turns into mist there.
 fn jet(r: f32) -> Kind {
-    Kind { r, degrees: 60.0, leaves: 150.0, dry: 0.2, look: Look { scatter: V3::splat(1.2), absorb: V3::ZERO, g: 0.75 } }
+    let look = Look { scatter: V3::splat(1.2), absorb: V3::ZERO, g: 0.75 };
+    Kind { r, degrees: 60.0, leaves: 90.0, dry: 0.06, look }
 }
 
 /// What a definition calls the places where a thing lets out steam.
@@ -141,20 +143,22 @@ impl Builder<'_> {
         let steam = c.head == "steam";
         let kind = if steam { STEAM } else { SMOKE };
         let moved = |p: V3| p + asked.shift;
-        // The places it comes from and how wide each is.
-        let sources: Vec<(Kind, Vec<V3>, f32)> = match (asked.from(asked.over(0.0))?, &asked.base) {
-            (Some(p), _) => vec![(kind, vec![p], 0.0)],
+        // The places it comes from, how wide they are together, and which way
+        // the opening looks if it is one.
+        let all = |kind, spots: Vec<V3>, wide| Opening { kind, spots, wide, way: V3::ZERO };
+        let sources: Vec<Opening> = match (asked.from(asked.over(0.0))?, &asked.base) {
+            (Some(p), _) => vec![all(kind, vec![p], 0.0)],
             (None, Some(b)) if steam => match mouths(b) {
                 m if m.is_empty() => {
                     let (spots, wide) = surface(b);
-                    vec![(kind, spots.into_iter().map(moved).collect(), wide)]
+                    vec![all(kind, spots.into_iter().map(moved).collect(), wide)]
                 }
-                m => m.into_iter().map(|(p, r)| (jet(r), vec![moved(p)], 0.0)).collect(),
+                m => m.into_iter().map(|(p, r, way)| Opening { kind: jet(r), spots: vec![moved(p)], wide: 0.0, way }).collect(),
             },
-            (None, Some(b)) => vec![(kind, vec![moved(peak(b))], 0.0)],
-            (None, None) => vec![(kind, vec![asked.over(0.0)], 0.0)],
+            (None, Some(b)) => vec![all(kind, vec![moved(peak(b))], 0.0)],
+            (None, None) => vec![all(kind, vec![asked.over(0.0)], 0.0)],
         };
-        if sources.iter().any(|s| s.1.is_empty()) {
+        if sources.iter().any(|s| s.spots.is_empty()) {
             return err(at, format!("{} finds no surface to come off", c.head));
         }
         let from = asked.num("after")?.unwrap_or(-UNDER_WAY);
@@ -162,14 +166,19 @@ impl Builder<'_> {
         let (tall, draft) = (asked.num("tall")?, asked.vector("draft")?);
         let thick = asked.num("thick")?.unwrap_or(1.0).max(0.0);
         let tint = asked.got.edits.sets.iter().find(|s| s.0 == "color").and_then(|s| s.1.v3()).unwrap_or(V3::ONE);
-        let order = |(k, (kind, spots, wide)): (usize, (Kind, Vec<V3>, f32))| {
-            let usual = if wide > 0.0 { (1.8 * wide).clamp(10.0, 30.0) } else { HIGH };
+        let order = |(k, Opening { kind, spots, wide, way }): (usize, Opening)| {
+            let usual = match way {
+                V3::ZERO if wide > 0.0 => (1.8 * wide).clamp(10.0, 30.0),
+                V3::ZERO => HIGH,
+                _ => SHOOTS * kind.r,
+            };
             let source = Source {
                 spots,
                 r: kind.r,
                 area: PI * (0.5 * wide + kind.r).powi(2),
                 degrees: kind.degrees,
                 leaves: kind.leaves,
+                way,
                 dry: kind.dry,
                 tall: tall.unwrap_or(usual).max(2.0),
                 draft,
@@ -188,18 +197,37 @@ impl Builder<'_> {
     }
 }
 
-/// How high it rises from a single place, in cm.
+/// How high it rises from a single place, in cm, and out of an opening, in
+/// radii of that.
 const HIGH: f32 = 40.0;
+const SHOOTS: f32 = 48.0;
 
-/// The openings of a thing, and their radii.
-fn mouths(b: &Solid) -> Vec<(V3, f32)> {
-    let all = b.group.parts.iter().filter(|p| &*p.0 == MOUTH);
-    all.map(|p| {
-        let mut b = Aabb::EMPTY;
-        p.1.iter().for_each(|&q| b.grow(q));
-        let s = b.size();
-        (b.center(), 0.5 * s.x.max(s.y).max(s.z))
-    }).collect()
+/// Where steam gets out of a thing.
+struct Opening {
+    kind: Kind,
+    spots: Vec<V3>,
+    wide: f32,
+    way: V3,
+}
+
+/// The openings of a thing, their radii, and which way they face: away from its
+/// middle.
+fn mouths(b: &Solid) -> Vec<(V3, f32, V3)> {
+    let one = |outline: &[V3]| {
+        let mut around = Aabb::EMPTY;
+        outline.iter().for_each(|&q| around.grow(q));
+        let (c, s) = (around.center(), around.size());
+        // Of all planes through its middle and two of its points the opening
+        // lies in the one that the others are least far from.
+        let sides = || outline.iter().map(|&p| p - c).filter(|p| p.len2() > 1e-6);
+        let planes = sides().flat_map(|p| sides().map(move |q| p.cross(q))).filter(|n| n.len2() > 1e-9).map(V3::norm);
+        let off = |n: &V3| sides().map(|p| p.dot(*n).abs()).fold(0.0, f32::max);
+        let n = planes.min_by(|a, b| off(a).total_cmp(&off(b))).unwrap_or(V3::Y);
+        let middle = b.bounds.center();
+        let out = v3(c.x - middle.x, 0.1, c.z - middle.z);
+        (c, 0.5 * s.x.max(s.y).max(s.z), n * n.dot(out).signum())
+    };
+    b.group.parts.iter().filter(|p| &*p.0 == MOUTH).map(|p| one(&p.1)).collect()
 }
 
 /// Where a thing burns: at its highest point, such as the tip of a stick, or

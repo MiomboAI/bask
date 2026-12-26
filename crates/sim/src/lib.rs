@@ -20,6 +20,7 @@ pub mod eddies;
 pub mod edge;
 pub mod fall;
 pub mod film;
+pub mod fog;
 pub mod form;
 pub mod froth;
 pub mod grid;
