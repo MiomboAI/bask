@@ -66,6 +66,22 @@ fn a_grid_takes_a_gap_each_way() {
 }
 
 #[test]
+fn traces_of_use_are_in_nobodys_way() {
+    let desk = "def desk : oak\n  top = box 90,3,60 at 0,70,0\n  traces 300 ball .3 on top\n";
+    let stand = |how: &str| boxes(&format!("{desk}shot 2s\ndesk {how}\n  box 20,9,20 glass at 5,0\n  plate\n  box 3 loose at -20,9,0"), 47);
+    let (used, clean) = (stand(""), stand("clean"));
+    let near = |a: &Aabb, b: &Aabb| (a.lo - b.lo).len() + (a.hi - b.hi).len() < 1e-3;
+    let (things, traces): (Vec<_>, Vec<_>) = used.iter().partition(|b| clean.iter().any(|c| near(b, c)));
+    // What stands and falls there does so as if they were not there.
+    assert_eq!(things.len(), clean.len());
+    // They lie on the top, and one sees none through the glass.
+    assert!(traces.len() > 150, "{}", traces.len());
+    assert!(traces.iter().all(|b| (b.lo.y - 73.0).abs() < 0.01 && b.size().y < 0.7), "{traces:?}");
+    let under = |b: &&&Aabb| (b.center().x - 5.0).abs() < 10.0 && b.center().z.abs() < 10.0;
+    assert_eq!(traces.iter().filter(under).count(), 0);
+}
+
+#[test]
 fn cover_takes_the_object_before_it() {
     let b = boxes("box 40,10,40 at 90,0\ncover 30 ball 1 where p.y-9", 0);
     let all = b.iter().filter(|b| b.size().x < 10.0).fold(Aabb::EMPTY, |a, b| a.union(b));

@@ -191,6 +191,17 @@ positive and shows MAT there); `boxed(p,(w,h,d))` and `limb(p,(from),(to),r1,r2)
 are such distances, and `smin(a,b,.2)` lets two flow together: figures, handles,
 horns. `warp (X,Y,Z)`, in terms of `p`, bends any shape. Angles in formulas are
 radians, or `cos(30deg)`.
+**Traces** of use belong to every top that people sit or work at; `table walnut
+clean` has none. A thing of your own gets them so:
+```
+def desk w=120 d=60 h=74 : oak
+  top = box w,3,d round .2 used at 0,h-3,0    // hairlines, dull lanes, a glass ring
+  traces 20 breadcrumb on top                 // strewn in handfuls about its middle
+  traces 5 waterdrop on top at 30,-10 radius 6
+```
+They are seen, but nothing rests on them or makes room for them. Any thing may be
+strewn; made for it are `breadcrumb saltgrain waterdrop lint dustfleck soilcrumb
+dryleaf`. `mod sticky : everyday` is a treatment for what is used in another way.
 **Emitters** `bulb r lumens 400 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d
 EXPR(p,t)`, with `nits 9000` a flame.
 

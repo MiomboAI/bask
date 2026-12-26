@@ -32,7 +32,7 @@ pub fn strewn(base: &Solid, reach: &[f32], keep: impl Fn(V3) -> f32, rnd: &mut i
     // Triangles are picked by area through a running sum.
     let mut sum = 0.0;
     let mut table: Vec<(f32, usize, usize)> = vec![];
-    for (k, piece) in base.group.pieces.iter().enumerate() {
+    for (k, piece) in base.group.pieces.iter().enumerate().filter(|p| !p.1.slight) {
         let m = &piece.shape.mesh;
         for t in 0..m.tri.len() {
             let [a, b, c] = m.tri[t].map(|i| piece.xf.point(m.p[i as usize]));

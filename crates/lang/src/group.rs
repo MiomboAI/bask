@@ -24,6 +24,9 @@ pub struct Piece {
     pub light: Option<usize>,
     pub no_shadow: bool,
     pub off_camera: bool,
+    /// Left lying by use, as crumbs are: one sees it, but nothing rests on it,
+    /// runs into it or makes room for it.
+    pub slight: bool,
 }
 
 #[derive(Clone, Default)]
@@ -43,10 +46,11 @@ pub struct Group {
 }
 
 impl Group {
-    /// Its pieces, and those of loose bodies where they begin.
+    /// Its pieces, and those of loose bodies where they begin: all that has a
+    /// size and gets in the way.
     pub fn solids(&self) -> impl Iterator<Item = (&Piece, Xf)> {
         let loose = self.sims.iter().flat_map(|o| o.bodies().iter().map(|p| (p, o.xf * p.xf)));
-        self.pieces.iter().map(|p| (p, p.xf)).chain(loose)
+        self.pieces.iter().filter(|p| !p.slight).map(|p| (p, p.xf)).chain(loose)
     }
 
     pub fn bounds(&self) -> Aabb {

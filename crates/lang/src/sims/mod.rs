@@ -150,7 +150,7 @@ impl Physics {
         } else {
             note(first);
         }
-        let solid: Vec<&Piece> = first.pieces.iter().filter(|p| !p.off_camera && p.light.is_none()).collect();
+        let solid: Vec<&Piece> = first.pieces.iter().filter(|p| !p.off_camera && !p.slight && p.light.is_none()).collect();
         let stocks: Vec<Stock> = solid.iter().map(|p| p.mats[0].stock).collect();
         let obstacles: Vec<Obstacle> = solid
             .into_iter()

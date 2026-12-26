@@ -90,7 +90,7 @@ impl Builder<'_> {
         });
         self.cache.bakes.cloths.insert(key, shape.clone());
         let id = self.env.seed;
-        let piece = Piece { shape, xf: Xf::ID, mats: [mat].into(), id, light: None, no_shadow: false, off_camera: false };
+        let piece = Piece { shape, xf: Xf::ID, mats: [mat].into(), id, light: None, no_shadow: false, off_camera: false, slight: false };
         hidden.iter().for_each(|s| s.cover_with(&piece));
         Ok(Group { pieces: vec![piece], ..Group::default() })
     }

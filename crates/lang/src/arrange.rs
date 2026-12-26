@@ -7,10 +7,11 @@ use crate::cover::{self, Dent};
 use crate::error::{err, Result};
 use crate::group::{Group, Solid};
 use crate::place::{rest, Place, RELATIONS};
+use crate::traces::{self, TRACES};
 use em_base::{hash, v3, Xf, V3};
 use std::rc::Rc;
 
-pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "bunch", "cover"];
+pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "bunch", "cover", TRACES];
 
 /// Switch of `cover`: the copies follow a plant's spiral.
 const SPIRAL: &str = "spiral";
@@ -111,7 +112,7 @@ impl Builder<'_> {
         let count = vals.get("count").and_then(|v| v.nums()).unwrap_or(vec![1.0]);
         let n = count.iter().product::<f32>().clamp(0.0, 200_000.0) as usize;
         let radius = vals.get("radius").and_then(|v| v.num());
-        let varied = matches!(c.head.as_str(), "scatter" | "pile" | "stack" | "cover");
+        let varied = matches!(c.head.as_str(), "scatter" | "pile" | "stack" | "cover" | TRACES);
 
         let mut out = Group::default();
         let seed = self.env.seed;
@@ -169,12 +170,20 @@ impl Builder<'_> {
                 }
             }
             "bunch" => return self.bunch(many, c, at, n, place, support, names, &mut rnd),
+            TRACES => {
+                let Some(base) = bearer(&place, support, names) else { return err(at, "traces lie on something: traces 30 breadcrumb on top") };
+                if self.unused() {
+                    return Ok((out, None));
+                }
+                let mut parts = vec![];
+                for i in 0..n {
+                    parts.push(self.copy(&many, c, i, varied, at)?);
+                }
+                out = traces::left_on(base, parts, radius, place.at.as_ref().map(|_| place.spot()), &mut rnd);
+                return lies(&place, &c.head, at).map(|_| (out, None));
+            }
             "cover" => {
-                let target = match &place.relation {
-                    Some((_, Some(t))) => Some(&names[t].solid),
-                    _ => support.or(names.get(LAST).map(|n| &n.solid)),
-                };
-                let Some(base) = target else { return err(at, "cover needs something to cover: cover 90 seed on berry") };
+                let Some(base) = bearer(&place, support, names) else { return err(at, "cover needs something to cover: cover 90 seed on berry") };
                 let field = match fields.get("where") {
                     Some((e, span)) => Some(self.field(e, *span, 1..=1)?),
                     None => None,
@@ -253,6 +262,15 @@ impl Builder<'_> {
             }
         }
         Ok((out, Some(Place { gap: None, ..place })))
+    }
+}
+
+/// What copies are laid on one by one: what the statement names, what it is
+/// indented under, or else the thing before it.
+fn bearer<'n>(place: &Place, support: Option<&'n Rc<Solid>>, names: &'n Names) -> Option<&'n Rc<Solid>> {
+    match &place.relation {
+        Some((_, Some(t))) => Some(&names[t].solid),
+        _ => support.or(names.get(LAST).map(|n| &n.solid)),
     }
 }
 

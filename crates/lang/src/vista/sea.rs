@@ -181,6 +181,7 @@ impl Builder<'_> {
             light: None,
             no_shadow: false,
             off_camera: false,
+            slight: false,
         }))
     }
 }

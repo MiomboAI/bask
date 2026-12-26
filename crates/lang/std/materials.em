@@ -779,6 +779,20 @@ mod everyday k=1
   rough = rough*(1+.4*k*use)+.2*dust+.10*rub*(1-rough)
   coatrough = coatrough*(1+.4*k*use)+.03*k*clamp(use)+.2*dust+.10*rub
 
+// A top where people sit and work: besides all that, hairlines where things
+// were pushed about, lanes that a cloth left dull, and the ring of a wet glass
+// that stood off the middle. Only what lies flat has them.
+mod used k=1 : everyday
+  flat = k*smooth(.8,.97,up)
+  lane = sfbm((len(p.x+40*(id-.5),p.z-65)*.28,p.x*.015,id*40),3)
+  hair = scratch(p*.19+id*9)+.7*scratch(p*.31+id*9+7)
+  at = (p.x-9-14*hash((id*97,1)),p.z+10*hash((id*97,2)))*if(hash((id*97,3))>.5,1,-1)
+  ring = smooth(.13,.03,abs(len(at.x,at.y)-3.5-.03*sfbm(p*.9,2)))*smooth(-.25,.35,sfbm(p*.33+id*9,2))
+  color = color*(1-flat*(.05*lane+(.06,.08,.10)*ring))
+  rough = rough*(1+.45*flat*lane)+flat*(.10*hair+.10*ring)
+  coatrough = coatrough*(1+.45*flat*lane)+flat*(.10*hair+.10*ring)
+  bump = bump-.0006*flat*hair
+
 mod clean
 
 // Water fills the relief and, in anything porous, darkens and deepens the

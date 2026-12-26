@@ -14,6 +14,7 @@ use crate::sound;
 use crate::stage::{Fit, Subject};
 use crate::survey::{self, Sight};
 use crate::title;
+use crate::traces;
 use crate::view::{Rig, Site};
 use crate::vista::{Conditions, Viewpoint, Wind, Wish};
 use em_base::{hash, v3, Aabb, V3};
@@ -26,6 +27,7 @@ use std::sync::Arc;
 /// are about. Names that begin with `_` are of use only within it.
 const STD: &[(&str, &str)] = &[
     (MATERIALS, include_str!("../std/materials.em")),
+    ("traces", include_str!("../std/traces.em")),
     ("table", include_str!("../std/objects.em")),
     ("desk", include_str!("../std/desk.em")),
     ("desk", include_str!("../std/hifi.em")),
@@ -243,7 +245,7 @@ impl Film {
         let l = &self.lib;
         let about = |d: &Def| (d.span.file as usize).checked_sub(1).map_or("", |i| STD[i].0);
         let mut all: Vec<(&str, Vec<&str>)> = vec![];
-        for subject in ["table", "food", "desk", "furniture", "flowers", "outdoors", "parts"] {
+        for subject in ["table", "food", "desk", "furniture", "flowers", "outdoors", "parts", "traces"] {
             all.push((subject, things.iter().copied().filter(|n| !n.starts_with('_') && about(&l.defs[*n]) == subject).collect()));
         }
         let common = mats.into_iter().filter(|n| about(&l.mats[*n]) == MATERIALS).collect();
@@ -581,6 +583,7 @@ impl Stage<'_> {
             scene.env = p.env.clone();
             scene.haze = scene.haze.or(p.haze);
         }
+        traces::wiped(&mut m.all);
         if scene.look.white == 0.0 {
             scene.look.white = match &scene.env {
                 Env::Sky(sky) if sky.moon => MOONLIGHT,

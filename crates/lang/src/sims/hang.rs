@@ -161,7 +161,7 @@ impl Builder<'_> {
         let still = cloth(&sheet, &sheet.start, &sheet.start, &make(&sheet), None);
         let id = self.env.seed;
         let shape = Arc::new(Shape::new(still));
-        let body = [Piece { shape, xf: Xf::ID, mats: [mat].into(), id, light: None, no_shadow: false, off_camera: false }];
+        let body = [Piece { shape, xf: Xf::ID, mats: [mat].into(), id, light: None, no_shadow: false, off_camera: false, slight: false }];
         let order = Order { tag: id, id, xf: Xf::ID, task: Task::Hung(Rc::new(Hung { sheet, body })) };
         Ok((Group { sims: vec![order], ..Group::default() }, got.place))
     }

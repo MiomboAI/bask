@@ -5,7 +5,7 @@
 //! parent's body first and then edits the results; a `mod` does the same to
 //! any material it is added to.
 
-use crate::ast::{Def, Expr, Span, StmtKind, Unit};
+use crate::ast::{Arg, Def, Expr, Span, StmtKind, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
 use crate::eval::{Coarse, Held, Voice};
@@ -112,6 +112,10 @@ impl MatRef {
         self
     }
 
+    fn is_clean(&self) -> bool {
+        self.mods.iter().any(|m| m.0 == CLEAN)
+    }
+
     pub fn key(&self) -> u64 {
         let sets = |h: u64, s: &Sets| {
             s.iter().fold(h, |h, (n, v)| hash::combine64(hash::combine64(h, hash::bytes64(n.as_bytes())), v.key()))
@@ -122,10 +126,10 @@ impl MatRef {
 }
 
 /// Treatment every material gets unless it is declared `clean`: nothing real
-/// is perfectly uniform.
+/// is perfectly uniform. Others may build on it, for what is used more.
 const EVERYDAY: &str = "everyday";
-/// Declares a material free of it, its own or that of the materials it is the
-/// parent of.
+/// Declares a material free of such treatments, its own or that of the
+/// materials it is the parent of.
 const CLEAN: &str = "clean";
 
 impl Builder<'_> {
@@ -156,22 +160,41 @@ impl Builder<'_> {
     fn treated(&mut self, r: &MatRef, at: Span) -> Result<()> {
         let left = self.mat_body(&r.name, &r.sets, at, 0)?;
         self.overrides(&r.name, &left, at)?;
-        let clean = self.scenery || r.mods.iter().any(|m| m.0 == CLEAN) || self.env.own(CLEAN).is_some();
+        let clean = self.scenery || r.is_clean() || self.env.own(CLEAN).is_some();
         // Treatments give every property a value, so unset may also be zero.
         let without = |n: &str| self.env.own(n).is_none_or(|v| v.val.v3() == Some(V3::ZERO));
         let opaque = without("clear") && without("glow");
-        let everyday = (!clean && opaque && self.lib.mods.contains_key(EVERYDAY)).then(|| (EVERYDAY.into(), vec![]));
-        for (name, sets) in everyday.iter().chain(&r.mods) {
+        let (use_, other): (Vec<_>, Vec<_>) = r.mods.iter().partition(|m| self.is_use(&m.0));
+        let everyday = self.lib.mods.contains_key(EVERYDAY).then(|| (EVERYDAY.into(), vec![]));
+        let use_ = if use_.is_empty() { everyday.iter().collect() } else { use_ };
+        for (name, sets) in use_.into_iter().filter(|_| !clean && opaque).chain(other) {
             self.treat(name, sets, at)?;
         }
         Ok(())
     }
 
-    /// Run a treatment on the material built so far.
+    /// Is this treatment what everybody's use does to a thing, or built on it?
+    fn is_use(&self, treatment: &str) -> bool {
+        let parent = |d: &Rc<Def>| matches!(d.base.first(), Some(Arg { e: Expr::Name(n), .. }) if n == EVERYDAY);
+        treatment == EVERYDAY || self.lib.mods.get(treatment).is_some_and(parent)
+    }
+
+    /// Is what is being built to look as if nobody had ever used it?
+    pub(crate) fn unused(&self) -> bool {
+        self.scenery || self.skin.main.as_ref().is_some_and(MatRef::is_clean)
+    }
+
+    /// Run a treatment on the material built so far, after the one it builds
+    /// on.
     fn treat(&mut self, name: &str, sets: &Sets, at: Span) -> Result<()> {
         let Some(def) = self.lib.mods.get(name).cloned() else {
             return err(at, self.no_such(name, "treatment", self.lib.mods.keys()));
         };
+        match &def.base[..] {
+            [] => {}
+            [Arg { e: Expr::Name(parent), .. }] if parent == EVERYDAY && name != EVERYDAY => self.treat(EVERYDAY, &vec![], at)?,
+            [first, ..] => return err(first.span, format!("a treatment builds on {EVERYDAY} or on nothing: mod {name} : {EVERYDAY}")),
+        }
         if name == CLEAN {
             self.env.set(CLEAN, Val::k(1.0), false);
             return Ok(());
@@ -509,6 +532,24 @@ mod tests {
         assert_eq!(scene(&all).items.len(), mats.len());
         let all: String = mods.iter().map(|m| format!("ball 1 steel {m} .7\nball 1 glass {m}\nball 1 linen {m} .2\n")).collect();
         assert_eq!(scene(&all).items.len(), mods.len() * 3);
+    }
+
+    #[test]
+    fn use_of_another_kind_builds_on_everyday_use() {
+        let twice = "mod everyday\n  rough = rough*2\nmod sticky k=1 : everyday\n  rough = rough+.1*k\n";
+        let rough = |m: &str| {
+            let s = scene(&format!("{twice}mat plain\n  rough = .2\nmat pristine : plain\n  clean = 1\nball 1 {m}"));
+            let (_, out) = sampled(&s.items[0].mats[0], 1, 1.0, 0.0);
+            out[s.items[0].mats[0].slots.iter().position(|s| *s == Slot::Rough).unwrap()][0]
+        };
+        let near = |m: &str, r: f32| assert!((rough(m) - r).abs() < 1e-3, "{m}: {}", rough(m));
+        near("plain", 0.4);
+        near("plain sticky", 0.5);
+        near("plain sticky 2", 0.6);
+        near("plain sticky clean", 0.2);
+        near("pristine sticky", 0.2);
+        let odd = Film::compile("mod wet2 : wet\n  rough = 0\nball 1 steel wet2\nvoid").and_then(|f| f.stage(0, Cache::default()).map(|_| ()));
+        assert!(odd.is_err());
     }
 
     /// Every output of a material at `n` points strewn over `reach` cm in all

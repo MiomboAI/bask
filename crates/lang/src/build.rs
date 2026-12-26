@@ -685,7 +685,7 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn piece(&self, shape: Arc<Shape>, mats: Arc<[Mat]>) -> Group {
         let id = self.env.seed;
-        let p = Piece { shape, xf: Xf::ID, mats, id, light: None, no_shadow: false, off_camera: false };
+        let p = Piece { shape, xf: Xf::ID, mats, id, light: None, no_shadow: false, off_camera: false, slight: false };
         Group { pieces: vec![p], ..Group::default() }
     }
 }
@@ -706,10 +706,11 @@ fn wants(params: &'static [(&'static str, D)]) -> impl Iterator<Item = (String, 
 }
 
 /// Merge the opaque pieces of a finished object into one mesh. Fewer, larger
-/// objects trace faster, and copies of the object then share everything.
+/// objects trace faster, and copies of the object then share everything. What
+/// use has left on it stays apart: it can still be wiped away.
 pub(crate) fn fuse(g: Group, key: u64) -> Group {
     let solid = |p: &Piece| {
-        p.light.is_none() && !p.no_shadow && !p.off_camera && p.mats.iter().all(|m| !m.mat.drives(Slot::Clear))
+        p.light.is_none() && !p.no_shadow && !p.off_camera && !p.slight && p.mats.iter().all(|m| !m.mat.drives(Slot::Clear))
     };
     let (mut melt, keep): (Vec<Piece>, Vec<Piece>) = g.pieces.into_iter().partition(solid);
     let tris: usize = melt.iter().map(|p| p.shape.mesh.tri.len()).sum();
@@ -746,6 +747,7 @@ pub(crate) fn fuse(g: Group, key: u64) -> Group {
         light: None,
         no_shadow: false,
         off_camera: false,
+        slight: false,
     };
     let mut pieces = vec![one];
     pieces.extend(keep);

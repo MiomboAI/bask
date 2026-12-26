@@ -189,7 +189,10 @@ def _shelfthings n=7
 def units w=240 h=90 d=62 n=4 slab=oak : paint color=#41504b
   box w,h-14,d-5 round 0 at 0,10,-2
   box w,10,d-12 round 0 matte color=#141414 at 0,0,-4
-  box w+2,4,d round .3 slab at 0,h-4,0
+  top = box w+2,4,d round .3 slab used at 0,h-4,0
+  traces 24 breadcrumb on top
+  traces 30 saltgrain on top radius 12
+  traces 8 waterdrop on top
   for i n
     box w/n-1,h-17,2 round .3 at (i+.5-n/2)*w/n,11.5,d/2-4
     cyl 1.3 2.4 round .3 seg 14 brass tilt 90,0 at (i+.5-n/2)*w/n-(i%2-.5)*(w/n-9),h*.68,d/2-3
@@ -227,7 +230,10 @@ def pastrycase w=150 h=44 d=46 : walnut
     ball 2.8..4 seg 14 matte color=hsv(rnd(.05,.1),.7,rnd(.2,.55)) scale 1,.8,1 at (i+.5-floor(w/9)/2)*9+rnd(-1,1),h*.5+.8,rnd(-9,12)
 
 def cafetable r=36 slab=marble : castiron
-  cyl r 2.4 round .6 slab at 0,72,0
+  top = cyl r 2.4 round .6 slab used at 0,72,0
+  traces 14 breadcrumb on top
+  traces 16 saltgrain on top radius 10
+  traces 4 waterdrop on top
   cyl 2.6 70 seg 20 at 0,2,0
   cyl 20 2.4 top 17 seg 32
 

@@ -181,6 +181,7 @@ impl Basin {
             light: None,
             no_shadow: false,
             off_camera: false,
+            slight: false,
         });
         all.into_iter().map(piece).collect()
     }

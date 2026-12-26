@@ -3,15 +3,21 @@
 // --- Furniture
 
 def table w=150 d=90 h=74 : oak
-  box w,3.2,d round .25 at 0,h-3.2,0
   for i 4
     box 6,h-3.2,6 round .4 at (i%2-.5)*(w-14),0,(floor(i/2)-.5)*(d-14)
+  top = box w,3.2,d round .25 used at 0,h-3.2,0
+  traces 30 breadcrumb on top
+  traces 80 dustfleck on top radius 26
+  traces 14 lint on top radius 26
 
 // Slats on two bars, rain runs off between them.
 def gardentable w=170 d=90 h=74 : planks
   n = floor(d/9.8)
-  for i n
-    box w,2.4,9.2 round .28 planks board 40 seam 0 at 0,h-2.4+rnd(-.03,0),((i+.5)/n-.5)*d turn rnd(-.08,.08)
+  top = group
+    for i n
+      box w,2.4,9.2 round .28 planks board 40 seam 0 at 0,h-2.4+rnd(-.03,0),((i+.5)/n-.5)*d turn rnd(-.08,.08)
+  traces 4 dryleaf on top radius 22
+  traces 60 soilcrumb on top radius 26
   for i 2
     box 7,4,d-6 at (i-.5)*(w-40),h-6.4,0
     for j 2

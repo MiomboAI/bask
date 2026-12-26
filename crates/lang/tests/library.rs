@@ -2,7 +2,7 @@
 
 use em_base::{par, Aabb};
 use em_lang::{Cache, Film};
-use em_scene::{Env, Item, Light, LightShape};
+use em_scene::{Env, Item, Light, LightShape, Scene};
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::sync::Arc;
@@ -104,12 +104,12 @@ fn every_place_offers_a_lit_table_and_is_mostly_a_picture() {
             b.size().x > 30.0 && b.lo.max(-b.hi).max_comp() < 0.1
         };
         let triangles = triangles(&far.items);
+        // Crumbs and such do not count.
+        let things = |s: &Scene| s.items.iter().filter(|i| i.shape.bounds().size().max_comp() > 2.0).count();
+        let (n, f) = (things(&near), things(far));
         let lit = !far.lights.is_empty() || matches!(far.env, Env::Sky(_));
-        let good = near.items.iter().any(holds) && lit && near.items.len() < far.items.len() && triangles < 1_200_000;
-        (!good).then(|| {
-            let (n, f) = (near.items.len(), far.items.len());
-            format!("{}: {n} pieces near, {f} far with {triangles} triangles, lit: {lit}", places[i])
-        })
+        let good = near.items.iter().any(holds) && lit && n < f && triangles < 1_200_000;
+        (!good).then(|| format!("{}: {n} things near, {f} far with {triangles} triangles, lit: {lit}", places[i]))
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();
     assert!(faults.is_empty(), "{faults:#?}");

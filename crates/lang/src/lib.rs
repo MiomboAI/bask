@@ -34,6 +34,7 @@ pub mod sound;
 pub mod stage;
 pub mod survey;
 pub mod title;
+pub mod traces;
 pub mod view;
 pub mod vista;
 

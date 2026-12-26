@@ -30,6 +30,7 @@ fn what_it_mentions_in_passing_works_too() {
         "box 9 warp (p.x,p.y+.1*p.x,p.z)", "bulb 3 lumens 400 kelvin 2700", "panel 5,5 nits 4000", "vapor 5,9,5 noise(p+t)", "vapor 5,9,5 noise(p+t) nits 9000",
         "ball 3 at 0,ease(1,3)*4,0", "ball key(0,1, 1,2, 2,1)", "ball 2 at osc(1),0", "ball 2..5", "ball 4 scale .9..1.1,1,.9..1.1",
         "mug with coffee\n    steam on mug", "drop 12 blueberry over 2 from 20", "pour coffee in mug after 1 for 3", "vase\n    bunch 9 tulip",
+        "traces 20 breadcrumb on table", "traces 5 waterdrop on table at 30,-10 radius 6",
         "candle\n    smoke on candle", "drape linen on table", "tree oak 12m", "stack 4 pancake\n    butter",
     ];
     let around = [
