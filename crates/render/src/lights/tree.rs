@@ -24,6 +24,9 @@ pub struct Glow {
     pub n: V3,
     /// A flat light that shines from both sides.
     pub both: bool,
+    /// How far one that is only nearly flat bends away from where it faces:
+    /// the sine of that angle.
+    pub bent: f32,
     /// How narrow the beam is, as in `Light`.
     pub focus: f32,
     /// Illuminance times squared distance.
@@ -90,6 +93,7 @@ struct Eight {
     n: V3x8,
     flat: Mx8,
     both: Mx8,
+    bent: Fx8,
     /// Exponent of the beam, if any is narrow.
     beam: Option<Fx8>,
     power: Fx8,
@@ -332,7 +336,7 @@ impl Glow {
         let r = lights.clone().map(|l| (l.c - c).len() + l.r).fold(0.0, f32::max);
         // From among them, the light comes from all sides at about half the
         // radius.
-        Glow { c, r, far: false, n: V3::ZERO, both: false, focus: 0.0, power: sum, near2: 0.25 * r * r, tint: mean(|l| l.tint) }
+        Glow { c, r, far: false, n: V3::ZERO, both: false, bent: 0.0, focus: 0.0, power: sum, near2: 0.25 * r * r, tint: mean(|l| l.tint) }
     }
 }
 
@@ -350,6 +354,7 @@ impl Eight {
             n: v(&|g| g.n),
             flat: m(&|g| g.n != V3::ZERO),
             both: m(&|g| g.both),
+            bent: s(&|g| g.bent),
             beam: g.iter().any(|g| g.focus > 0.0).then(|| s(&|g| narrowness(g.focus))),
             power: s(&|g| g.power),
             near2: s(&|g| g.near2).max(Fx8::splat(1e-20)),
@@ -369,6 +374,9 @@ impl Eight {
         if self.flat.any() {
             let cos = -to.dot(self.n) * inv;
             let cos = self.both.select(cos.abs(), cos);
+            // Of a bent one a part is still in sight from behind.
+            let rest = (cos + self.bent).max(zero).sq() / (self.bent * 4.0).max(Fx8::splat(1e-6));
+            let cos = cos.lt(self.bent).select(rest, cos);
             // Never quite dark at the edge, where a rough guess may be wrong.
             let mut shed = cos.gt(zero).select(cos.max(Fx8::splat(0.05)), zero);
             if let Some(b) = self.beam {
@@ -394,7 +402,7 @@ mod tests {
     use em_base::{hash::Rng, v3};
 
     fn lamp(c: V3, power: f32) -> Glow {
-        Glow { c, r: 0.5, far: false, n: V3::ZERO, both: false, focus: 0.0, power, near2: 0.25, tint: V3::ONE }
+        Glow { c, r: 0.5, far: false, n: V3::ZERO, both: false, bent: 0.0, focus: 0.0, power, near2: 0.25, tint: V3::ONE }
     }
 
     /// Whatever the number of lamps, `pick` and `chance` agree, all chances

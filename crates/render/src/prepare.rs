@@ -10,7 +10,7 @@ use crate::env::EnvMap;
 use crate::frame::{Frame, Settings};
 use crate::gaps::gaps;
 use crate::glow::Glow;
-use crate::lights::Lights;
+use crate::lights::{Lights, Luminous};
 use crate::matter::{Goal, Matter, Sight};
 use crate::media;
 use crate::openings::Pane;
@@ -102,7 +102,8 @@ impl<'a> Prepared<'a> {
         let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
         let gaps = if outside.env.is_some() { gaps(&matter, &view) } else { vec![] };
         let lamps = [&scene.lights[..], &clouds.lamps].concat();
-        let lights = Lights::new(&lamps, &outside, &gaps, sunshine, |env, openings| openness(&matter, env, openings, &view));
+        let luminous = Luminous::new(&scene.items, &matter, |i| bokeh.has_speck(i), lot);
+        let lights = Lights::new(&lamps, luminous, &outside, &gaps, sunshine, |env, openings| openness(&matter, env, openings, &view));
         let Outside { sky, scenery, .. } = outside;
         let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
         let (bounced, blurred, airlight) = (Bounced::default(), Blurred::default(), Airlight::default());

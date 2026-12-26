@@ -139,16 +139,18 @@ noise explains: what is off by more is an edge that the small picture misses.
 `lights` answers three questions: where to look for light, how likely that
 was, and what comes from there. Lamps, sun, sky and windows are leaves of one
 tree that weighs eight children at a time, so two lamps and two hundred cost
-about the same. They are weighed by what the surface would send on of them
-(`Facing`): its body of all, its gloss of those that it mirrors. Light from outside belongs to the window it comes in by, or
-else to the sky: every direction has one way of being asked for. No author says
-where the windows are. `gaps` looks around from a few places in front of the
-lens, takes what shows the sky and has walls around it for a gap, and fits a
-rectangle into the wall there; in the open and under trees it finds none. A
-surface
-looks at four points on lights and sends a shadow ray to one of them, chosen by
-the light it is likely to add (between walls, the sky is not: `openness`), or to
-two if it is the first that the path meets. Paths with little light left to carry are thinned out.
+about the same. So is what glows without being a lamp, such as a lampshade or a
+screen: it is cut into patches that face one way each (`luminous`). Lights are
+weighed by what the surface would send on of them (`Facing`): its body of all,
+its gloss of those that it mirrors. Light from outside belongs to the window it
+comes in by, or else to the sky: every direction has one way of being asked for.
+No author says where the windows are. `gaps` looks around from a few places in
+front of the lens, takes what shows the sky and has walls around it for a gap,
+and fits a rectangle into the wall there; in the open and under trees it finds
+none. A surface looks at four points on lights and sends a shadow ray to one of
+them, chosen by the light it is likely to add (between walls, the sky is not:
+`openness`), or to two if it is the first that the path meets. Paths with little
+light left to carry are thinned out.
 
 Half of the samples go evenly to all pixels; `plan` spreads the rest by how
 much the first ones disagreed and how much work they were, so `Settings::spp`

@@ -2,6 +2,7 @@
 //! through the body, direct light, and the next direction.
 
 use super::cone::{Beside, Cone, SURE};
+use super::segment::mis;
 use super::surface::{surface, Faces, Slots};
 use super::{dim, work, Chain, Errand, Paths, Store, Tracer, LANES, WAVE_DIMS};
 use crate::bodies::Crossing;
@@ -16,6 +17,7 @@ use em_base::sampler::Sampler8;
 use em_base::{Fx8, Mx8, V3x8, V3};
 use em_scene::{Material, Slot};
 use em_shade::{Bsdf, Sample, Surface};
+use std::array::from_fn;
 use std::f32::consts::FRAC_1_PI;
 
 /// Paths that can still add at least this share of what their first surface
@@ -148,7 +150,8 @@ impl Tracer<'_> {
             }
         }
         if m.emits() {
-            let e = beta * V3x8::new(slot(Slot::EmitR), slot(Slot::EmitG), slot(Slot::EmitB));
+            let e = V3x8::new(slot(Slot::EmitR), slot(Slot::EmitG), slot(Slot::EmitB));
+            let e = beta * e * self.left_to_paths(p, &idx, active, f, e.luma() * slot(Slot::Opacity));
             active.each().for_each(|l| p.add(idx[l] as usize, e.lane(l)));
         }
 
@@ -220,6 +223,24 @@ impl Tracer<'_> {
             self.focused(p, &k);
         }
         self.onward(p, &k);
+    }
+
+    /// Share of the light of luminous surfaces at `f` that is left to the paths
+    /// that come upon them, where these have the luminance `lum`: whoever sent
+    /// the paths may have asked for it.
+    fn left_to_paths(&self, p: &Paths, idx: &[u32; LANES], active: Mx8, f: &Faces, lum: Fx8) -> Fx8 {
+        let at = |l: usize| (f.item[l], f.tri[l], !f.outside.has(l));
+        let asked = |l: usize| active.has(l) && p.pdf[idx[l] as usize] >= 0.0 && self.r.lights.asks_body(at(l));
+        if !(0..LANES).any(asked) {
+            return Fx8::one();
+        }
+        let from = V3x8::load_at(&p.from, idx);
+        let lit = self.r.lights.at(from, &p.facing(idx));
+        let on_body = Fx8::from_array(from_fn(|l| if asked(l) { lit.on_body(l, at(l), lum.lane(l)) } else { 0.0 }));
+        let way = f.at.p - from;
+        let r2 = way.len2();
+        let per_angle = r2 * r2.sqrt() / way.dot(f.ng).abs().max(Fx8::splat(1e-12));
+        mis(Fx8::load_at(&p.pdf, idx), on_body * per_angle)
     }
 
     /// Part of the diffuse light travels through the body first: pick lanes

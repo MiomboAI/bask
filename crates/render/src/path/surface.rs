@@ -21,6 +21,7 @@ pub(crate) type Slots = [[Fx8; CHUNK]; SLOTS];
 #[derive(Clone)]
 pub(crate) struct Faces {
     pub item: [u32; LANES],
+    pub tri: [u32; LANES],
     /// The surface as the object has it, facing outwards.
     pub at: Contact,
     /// The ray arrived from outside the object.
@@ -47,6 +48,7 @@ impl Faces {
         let item = hits.map(|h| h.item);
         Faces {
             item,
+            tri: hits.map(|h| h.tri),
             outside,
             ng: V3x8::select(outside, at.ng, -at.ng),
             n: V3x8::select(outside, at.n, -at.n),

@@ -165,6 +165,7 @@ impl Opening {
             far: false,
             n: self.n,
             both: true,
+            bent: 0.0,
             focus: 0.0,
             power: self.lum * self.area,
             near2: self.area * 0.1,

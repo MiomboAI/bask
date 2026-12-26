@@ -72,6 +72,7 @@ pub fn glow(l: &Light) -> Glow {
         far: false,
         n,
         both: false,
+        bent: 0.0,
         focus: l.focus,
         power: lum * area,
         near2: area * 0.1,

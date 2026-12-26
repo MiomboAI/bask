@@ -1,6 +1,7 @@
 //! Choosing where on which light to look, and how likely that choice was.
 
 mod lamp;
+mod luminous;
 mod tree;
 
 use crate::env::{EnvMap, SUN_ANGLE};
@@ -18,6 +19,7 @@ use std::sync::Arc;
 use tree::{Tree, View, Worth};
 
 pub(crate) use lamp::beam;
+pub use luminous::Luminous;
 pub(crate) use tree::narrowness;
 pub use tree::{Facing, Glow};
 
@@ -26,7 +28,8 @@ pub struct Lights {
     list: Vec<Light>,
     /// The same, ready to be aimed at.
     targets: Vec<Target>,
-    /// Chooses from the list, then the wide sky, then `openings`.
+    /// Chooses from the list, then the wide sky, then `openings`, then what is
+    /// `luminous`.
     tree: Tree,
     /// Chooses from the list only.
     lamps: Tree,
@@ -39,6 +42,8 @@ pub struct Lights {
     sees: f32,
     /// Where most of the light from outside comes in.
     openings: Openings,
+    /// What shines but is no lamp.
+    luminous: Luminous,
     /// Colour of the light from outside, of luminance 1.
     tint: V3,
 }
@@ -76,7 +81,14 @@ impl Lights {
     /// `gaps` let light from outside into the scene; `sees` tells which share
     /// of the light of an environment is in sight apart from what comes
     /// through openings.
-    pub fn new(lights: &[Light], outside: &Outside, gaps: &[Pane], sunshine: Option<Sunshine>, sees: impl Fn(&EnvMap, &Openings) -> f32) -> Lights {
+    pub fn new(
+        lights: &[Light],
+        luminous: Luminous,
+        outside: &Outside,
+        gaps: &[Pane],
+        sunshine: Option<Sunshine>,
+        sees: impl Fn(&EnvMap, &Openings) -> f32,
+    ) -> Lights {
         let env = outside.env.clone();
         let mean = env.as_ref().map_or(V3::ZERO, |e| e.mean);
         // How bright it is behind an opening in the scene itself is not known.
@@ -99,16 +111,17 @@ impl Lights {
             far: true,
             n: V3::ZERO,
             both: false,
+            bent: 0.0,
             focus: 0.0,
             power: wide,
             near2: 1.0,
             tint,
         };
         let glows: Vec<Glow> =
-            list.iter().map(lamp::glow).chain([sky]).chain(openings.list().iter().map(|o| o.glow(tint))).collect();
+            list.iter().map(lamp::glow).chain([sky]).chain(openings.list().iter().map(|o| o.glow(tint))).chain(luminous.glows()).collect();
         let sky = outside.sky.clone().map(|s| (s, outside.drift));
         let targets = list.iter().map(Target::new).collect();
-        Lights { lamps: Tree::new(&glows[..list.len()]), list, targets, tree: Tree::new(&glows), env, sky, sun, sees, openings, tint }
+        Lights { lamps: Tree::new(&glows[..list.len()]), list, targets, tree: Tree::new(&glows), env, sky, sun, sees, openings, luminous, tint }
     }
 
     /// The lights of the scene in their order there, then the sun.
@@ -131,8 +144,18 @@ impl Lights {
         self.openings.list()
     }
 
+    /// Is a triangle of an item asked for its light, from its front or `back`?
+    pub fn asks_body(&self, (item, tri, back): (u32, u32, bool)) -> bool {
+        self.luminous.aspect(item, tri, back).is_some()
+    }
+
+    /// Place of the first luminous body in `tree`.
+    fn first_body(&self) -> u32 {
+        (self.list.len() + 1 + self.openings.list().len()) as u32
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.list.is_empty() && self.env.is_none()
+        self.list.is_empty() && self.env.is_none() && self.luminous.is_empty()
     }
 
     /// Does light come from outside, apart from the sun?
@@ -202,12 +225,17 @@ impl Looks {
         self.lamp.gt(Ix8::splat(-1))
     }
 
+    /// Those at light from outside the scene, the sun among it.
+    pub fn from_afar(&self) -> Mx8 {
+        self.dist.eq(Fx8::splat(f32::INFINITY))
+    }
+
     /// What the look in lane `l` heads for.
     pub fn goal(&self, l: usize) -> Goal {
         match u32::try_from(self.lamp.to_array()[l]) {
             _ if self.sun.has(l) => Goal::Sun,
             Ok(lamp) => Goal::Lamp(lamp),
-            Err(_) if self.dist.lane(l).is_finite() => Goal::Place,
+            Err(_) if !self.from_afar().has(l) => Goal::Place,
             Err(_) => Goal::Sky,
         }
     }
@@ -253,6 +281,7 @@ impl Lit<'_> {
     pub fn sample(&self, pick: Fx8, at: (Fx8, Fx8)) -> Looks {
         let (found, chance) = self.view.pick(pick);
         let lamps = self.all.list.len() as u32;
+        let bodies = self.all.first_body();
         let lit = chance.own.gt(Fx8::zero());
         let which = |f: &dyn Fn(u32) -> bool| Mx8::from_bits((0..LANES).fold(0, |m, l| m | (f(found[l]) as u32) << l)) & lit;
         let mut out = Looks::none();
@@ -264,8 +293,9 @@ impl Lit<'_> {
         add(which(&|i| i < lamps), &|| Looks { sun: which(&|i| Some(i) == self.all.sun()), ..self.at_lamps(&found, at) });
         if let Some(e) = &self.all.env {
             add(which(&|i| i == lamps), &|| self.at_sky(e, at));
-            add(which(&|i| i > lamps), &|| self.at_openings(e, &found.map(|i| i.wrapping_sub(lamps + 1)), at));
+            add(which(&|i| i > lamps && i < bodies), &|| self.at_openings(e, &found.map(|i| i.wrapping_sub(lamps + 1)), at));
         }
+        add(which(&|i| i >= bodies), &|| self.at_bodies(&found.map(|i| i.wrapping_sub(bodies)), at));
         Looks { pdf: out.pdf * chance.own, matte: out.pdf * chance.matte, ..out }
     }
 
@@ -309,6 +339,28 @@ impl Lit<'_> {
         }
         let pdf = Fx8::from_array(from_fn(|l| seen[l].as_ref().map_or(0.0, |g| g.pdf)));
         Looks { pdf, guess: Mx8::splat(true), ..Looks::afar(d, light) }
+    }
+
+    /// Looks at luminous bodies, by their place in the list of them.
+    fn at_bodies(&self, which: &[u32; LANES], (u, v): (Fx8, Fx8)) -> Looks {
+        let (p, u, v) = (self.p.to_lanes(), u.to_array(), v.to_array());
+        let seen: [Option<luminous::Look>; LANES] = from_fn(|l| self.all.luminous.sample(which[l] as usize, p[l], (u[l], v[l])));
+        let of = |f: &dyn Fn(&luminous::Look) -> f32| Fx8::from_array(from_fn(|l| seen[l].as_ref().map_or(0.0, f)));
+        Looks {
+            d: V3x8::from_lanes(|l| seen[l].as_ref().map_or(V3::Y, |s| s.d)),
+            dist: of(&|s| s.dist),
+            radiance: V3x8::from_lanes(|l| seen[l].as_ref().map_or(V3::ZERO, |s| s.light)),
+            pdf: of(&|s| s.pdf),
+            likely: of(&|s| s.clears),
+            ..Looks::none()
+        }
+    }
+
+    /// Density per area with which `sample` looks from place `l` at a triangle
+    /// of an item, from its front or `back`, where its luminance is `lum`.
+    pub fn on_body(&self, l: usize, (item, tri, back): (u32, u32, bool), lum: f32) -> f32 {
+        let aspect = self.all.luminous.aspect(item, tri, back);
+        aspect.map_or(0.0, |(k, density)| self.view.chance(l, self.all.first_body() + k).own * density * lum)
     }
 
     /// The light that looks `s` stand for.
@@ -385,7 +437,7 @@ mod tests {
         let list: Vec<Light> =
             shapes.into_iter().map(|shape| Light::new(shape, V3::splat(1000.0))).collect();
         let sky = Arc::new(EnvMap::paint(64, 32, |d| V3::splat(300.0 + 900.0 * d.y.max(0.0))));
-        let l = Lights::new(&list, &Outside { env: Some(sky), sun: Some((v3(0.0, 0.6, 0.8), V3::splat(2000.0))), ..Outside::default() }, &[], None, |_, _| 1.0);
+        let l = Lights::new(&list, Luminous::default(), &Outside { env: Some(sky), sun: Some((v3(0.0, 0.6, 0.8), V3::splat(2000.0))), ..Outside::default() }, &[], None, |_, _| 1.0);
         let mut r = Rng::new(1);
         let mut kinds = [0; 3];
         let shiny = Facing { body: Fx8::splat(0.2), gloss: Fx8::splat(0.6), mirrors: V3x8::splat(v3(0.6, 0.8, 0.0)), width2: Fx8::splat(0.01), ..Facing::matte(V3x8::splat(V3::Y)) };

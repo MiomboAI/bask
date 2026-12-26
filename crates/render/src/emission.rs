@@ -107,7 +107,7 @@ fn cone_gap(angle: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lights::{Facing, Lights};
+    use crate::lights::{Facing, Lights, Luminous};
     use crate::openings::Pane;
     use crate::prepare::Outside;
     use em_base::{hash::Rng, v3, Fx8, V3x8};
@@ -130,7 +130,7 @@ mod tests {
             let light = Light { focus, fade: 0.4, ..Light::new(shape, V3::splat(1000.0)) };
             let lamps = if sun.is_some() { vec![] } else { vec![light] };
             let gap = Pane { c: v3(0.0, 70.0, 0.0), u: v3(25.0, 0.0, 0.0), v: v3(0.0, 0.0, 15.0) };
-            let l = Lights::new(&lamps, &Outside { sun, ..Outside::default() }, &[gap], None, |_, _| 1.0);
+            let l = Lights::new(&lamps, Luminous::default(), &Outside { sun, ..Outside::default() }, &[gap], None, |_, _| 1.0);
             let i = l.list().len() - 1;
             let rays = Emission::new(&l.list()[i], l.openings()).unwrap();
             let inside = |p: V3| p.x.abs() < 50.0 && p.z.abs() < 50.0;

@@ -206,8 +206,8 @@ impl Tracer<'_> {
         let lit = lit.sunless(Mx8::splat(asks != Asks::All));
         let u = |k: usize| Fx8::from_array(from_fn(|l| at(l).u[k]));
         let look = lit.sample(u(0), (u(1), u(2)));
-        let wide = !look.at_lamp();
-        let counts = wide | Mx8::splat(asks != Asks::Outside);
+        let counts = !look.at_lamp() | Mx8::splat(asks != Asks::Outside);
+        let wide = !look.at_lamp() & look.from_afar();
         let (known, shone) = match &self.r.shafts {
             Some(s) if look.sun.any() => s.lit(&self.r.matter.world, places, [0; 2].map(|_| Fx8::from_array(from_fn(|_| rng.f()))).into()),
             _ => (Mx8::splat(false), Mx8::splat(false)),

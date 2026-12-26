@@ -210,7 +210,7 @@ impl Tracer<'_> {
 }
 
 /// Power-heuristic weights for light found by following sampled directions.
-fn mis(pdf: Fx8, light: Fx8) -> Fx8 {
+pub(super) fn mis(pdf: Fx8, light: Fx8) -> Fx8 {
     let (a, b) = (pdf.sq(), (light * WORTH).sq());
     a / (a + b).max(Fx8::splat(1e-30))
 }
