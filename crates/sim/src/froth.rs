@@ -44,7 +44,7 @@ pub struct Froth {
 const QUIET: f32 = 80.0;
 /// Share of a thread's volume that it takes along as air for every metre per
 /// second above that.
-const AIR: f32 = 0.03;
+const AIR: f32 = 0.024;
 /// Middle size, and by how much, as a logarithm, most differ from it.
 const SIZE: f32 = 0.036;
 const DIFFER: f32 = 0.6;
