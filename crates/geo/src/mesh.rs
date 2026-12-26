@@ -75,6 +75,26 @@ impl Mesh {
         self.tri.extend(o.tri.iter().map(|t| t.map(|i| i + base)));
     }
 
+    /// The triangles that `keep` picks by their numbers, and their corners.
+    pub fn part(&self, keep: impl Fn(usize) -> bool) -> Mesh {
+        const NONE: u32 = u32::MAX;
+        let mut to = vec![NONE; self.p.len()];
+        let mut out = Mesh::default();
+        for t in (0..self.tri.len()).filter(|&t| keep(t)) {
+            let tri = self.tri[t].map(|i| {
+                let k = i as usize;
+                if to[k] == NONE {
+                    to[k] = out.push(self.p[k], self.n[k], self.uv[k]);
+                    out.motion.extend(self.motion.get(k));
+                }
+                to[k]
+            });
+            out.tri.push(tri);
+            out.slot.extend(self.slot.get(t));
+        }
+        out
+    }
+
     /// Corners of triangle `t` at shutter time `s` in [0, 1].
     #[inline(always)]
     pub fn corners(&self, t: usize, s: f32) -> [V3; 3] {

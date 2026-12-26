@@ -62,19 +62,28 @@ impl Bodies {
             // Copies of a thing differ in the last digits of their transforms.
             let round = |v: V3| v.map(|c| (c * 1e3).round() * 1e-3);
             let m = Xf { x: round(p.xf.x), y: round(p.xf.y), z: round(p.xf.z), o: round(p.xf.o) };
+            let h = p.mats.iter().fold(h, |h, m| hash::combine64(h, m.stock.speed.to_bits() as u64));
             keyed(hash::combine64(h, Arc::as_ptr(&p.shape) as u64), &m)
         });
-        let form = self.forms.entry(key).or_insert_with(|| {
-            let mut mesh = Mesh::default();
-            for p in pieces {
-                let mut m = p.shape.mesh.clone();
-                m.transform(&p.xf);
-                mesh.append(&m);
-            }
-            Arc::new(Form::new(&mesh))
-        });
+        let form = self.forms.entry(key).or_insert_with(|| Arc::new(Form::new(&firm(pieces))));
         (key, form.clone())
     }
+}
+
+/// What a body leans on: all of it but parts far softer than the rest, which
+/// bend aside. A berry would else stand on its leaves as on legs.
+fn firm(pieces: &[Piece]) -> Mesh {
+    const GIVES: f32 = 0.6;
+    let least = GIVES * mixed(pieces).speed;
+    let mut mesh = Mesh::default();
+    for p in pieces {
+        let m = &p.shape.mesh;
+        let holds = |t: usize| p.mats[(m.slot_of(t) as usize).min(p.mats.len() - 1)].stock.speed >= least;
+        let mut m = m.part(holds);
+        m.transform(&p.xf);
+        mesh.append(&m);
+    }
+    mesh
 }
 
 /// Turn pieces into the frame of the first one, freed of its scale.
@@ -388,5 +397,19 @@ mod tests {
         for (i, a) in heap.iter().enumerate() {
             assert!(heap[..i].iter().all(|b| (*a - *b).len() > 1.36));
         }
+    }
+
+    #[test]
+    fn a_thing_comes_to_rest_on_what_is_firm_of_it() {
+        // A ball held half a centimetre up by three legs, with its middle
+        // 1.3 cm over the table, or 0.7 if they give way.
+        let toy = "def toy : plastic\n  ball 1 at 0,.5,0\n  for i 3\n    tube 0,1,0 1.4*cos(i*2.1),0,1.4*sin(i*2.1) radius .1";
+        let rests = |legs: &str| {
+            let src = format!("mat limp\n  stock = .8,.1,1\n{toy} {legs}\ntable\n  drop toy from 1");
+            let film = Film::compile(&src).unwrap();
+            plastic(&mut film.stage(0, Cache::default()).unwrap(), 60)[0].y - 74.0
+        };
+        let (firm, limp) = (rests("steel"), rests("limp"));
+        assert!((limp - 0.7).abs() < 0.05 && (firm - 1.3).abs() < 0.05, "{limp} and {firm}");
     }
 }
