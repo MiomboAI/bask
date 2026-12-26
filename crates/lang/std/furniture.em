@@ -38,6 +38,24 @@ mat foliage color=#4d6b2e
 mat lawn : matte
   color = mix(#39521c,#7c8a45,sfbm(p*.013,4)*.7+sfbm(p*.3,2)*.4)
 
+// Twigs in leaf before a window, as the sun sees them: what falls through is
+// a tenth of it, or it would outshine all that the window lights by itself.
+mat _leaves : matte color=rgb(.01,.014,.006)
+  a = cells(p*.045+.35*sfbm(p*.03,2)+3)
+  b = cells(p*.075+9)
+  opacity = mix(.86,1,smooth(.40,.30,min(a,b)-.22*sfbm(p*.006,2)))
+
+// The shade of crowns: flecks where the sun finds a way between the leaves.
+mat _canopy : matte color=rgb(.02,.03,.012)
+  a = cells(p*.022+.3*sfbm(p*.02,2)+3)
+  b = cells(p*.036+9)
+  opacity = 1-smooth(.31,.24,min(a,b)-.16*sfbm(p*.004,2))
+
+// What the sun leaves on waxy leaves and dew: too small to be modelled, too
+// bright to be left out. Out of focus each becomes a disc.
+mat _glint : matte
+  glow = kelvin(5200)*(60000+1400000*cellid(floor(p*.02))^3)
+
 // Lit from within, brightest where the bulb is, which shines through a little.
 mat lampshade nits=350 mid=11
   stock = .3,1,2
@@ -80,9 +98,11 @@ def flag w=90 h=60 pole=260 : cotton
   cyl 1.3 pole steel
   ball 2.6 brass at 0,pole-1,0
 
-// From afar, cheap and still.
-def drapes w=50 h=190 fold=1 : sheer
-  height w,h (sin(p.x*.62+sin(p.z*.02+2)*.8)*2.2+sin(p.x*1.31+1)*1.1)*fold res 1.6 tilt 90,0 at 0,h/2,0
+// From afar, cheap and still: gathered on a rail, no two folds alike, some of
+// them running into one another on their way down.
+def drapes w=50 h=190 fold=1 kinds=6 : sheer
+  k = floor(rnd()*6)*9
+  height w,h (sin(p.x*.5+7*sfbm((p.x*.03,p.z*.003,k),2)+1.6*sfbm((p.x*.05,p.z*.012,k+3),2))*(1.5+1.6*fbm((p.x*.06,p.z*.005,k+5),2))+.9*sin(p.x*1.37+2.5*sfbm((p.x*.07,p.z*.008,k+7),2)))*fold*(.75+.35*smooth(-h*.5,h*.4,-p.z)) res 1.2 tilt 90,0 at 0,h/2,0
 
 // --- Seats
 
@@ -94,29 +114,37 @@ def chair h=84 : oak
     cyl .8 h-48 round 0 seg 10 at (i-2.5)*6.4,45,-18.5
   box 42,6,2.4 round 1 at 0,h-6,-18.5
 
-// Loose upholstery: full in the middle, dented and creased by who sat there.
+// Loose upholstery: full in the middle, dented and creased by who sat there,
+// and drawn together along its seams.
 def _squab w=70 h=17 d=62 kinds=4
   k = floor(rnd()*4)
-  box w,h,d round h*.4 warp (p.x,h/2+(p.y-h/2)*(1+.35*(1-(2*p.x/w)^2)*(1-(2*p.z/d)^2))+1.1*sfbm((p.x*.045,k*7,p.z*.06),4),p.z)
+  box w,h,d round h*.32 warp (p.x*(1-.03*(1-(2*p.z/d)^2)),h/2+(p.y-h/2)*(1+.42*(1-(2*p.x/w)^2)*(1-(2*p.z/d)^2)-.10*exp(-156*(abs(2*p.x/w)-.93)^2))+1.5*sfbm((p.x*.04,k*7,p.z*.05),3)+.7*ridge((p.x*.09+k,p.y*.05,p.z*.03),2)*smooth(.45,1,abs(2*p.x/w)),p.z+1.0*sfbm((p.x*.05,p.y*.08,k*9),3))
 
 // One cushion for everybody who has room on it: an armchair is a narrow one.
+// The covers are loose: arms and backs bulge and sag, no edge is straight.
 def sofa w=190 : linen
   n = max(1,floor((w-20)/75))
-  seat = (w-40)/n
-  box w-3,20,82 round 3 at 0,13,-1
-  box w-10,44,18 round 8 at 0,32,-33
+  seat = (w-44)/n
+  box w-8,17,80 round 2.5 at 0,14,-1
+  box w-16,40,16 round 7 warp (p.x,p.y+1.6*sfbm((p.x*.03,2,1),2),p.z+1.2*sfbm((p.x*.04,p.y*.05,4),3)) at 0,32,-35
   for i n
-    _squab seat-.8 17 66 at (i-(n-1)/2)*seat,32,8
-    _squab seat-3 15 47 tilt 76,0 at (i-(n-1)/2)*seat,73,-22
+    _squab seat-.6 17 68 at (i-(n-1)/2)*seat,30,8
+    _down 50 22 .025 tilt -20,-3..3 turn -5..5 at (i-(n-1)/2)*seat,43,-14
   for i 2
-    box 20,46,86 round 8 warp (p.x+.9*sfbm((p.x*.05,p.y*.06,p.z*.04+i*9),3),p.y,p.z) at (i-.5)*(w-20),12,0
-    cyl 2.4 13 walnut at (i-.5)*(w-24),0,36
+    box 22,46,86 round 9 warp (p.x*(1+.10*sin(clamp(p.y/46)*3.14))+1.4*sfbm((p.x*.04,p.y*.05,p.z*.035+i*9),3),p.y+1.2*sfbm((p.x*.05,1,p.z*.04+i*5),3)*step(20,p.y),p.z+.8*sfbm((p.x*.05,p.y*.06,i*7),2)) at (i-.5)*(w-22),13,0
+    cyl 2.2 14 walnut at (i-.5)*(w-24),0,36
 
-// Filled with down: thin along the seam, and the corners stand out.
-def cushion size=44 kinds=4 : cloth
-  k = floor(rnd()*4)
+// Stuffed with down: four blunt ears, sides drawn in between them, a dent where
+// a hand has knocked it in on top, and creases that run from the ears.
+def _down size=45 thick=15 drawn=.08 kinds=5
+  k = floor(rnd()*5)
   s = size/2
-  box size,size,15 round .7 warp (p.x*(1-.10*(1-(p.y/s-1)^2)),s+(p.y-s)*(1-.10*(1-(p.x/s)^2)),p.z*(.08+1.05*(clamp(1-(p.x/s)^2)*clamp(1-(p.y/s-1)^2))^.45)+.7*sfbm((p.x*.06,p.y*.06,k*7),4)) tilt -20 turn -25..25
+  dent = (cellid((k,3,1))-.5)*.5
+  box size,size,thick round .7 warp (p.x*(1-drawn*(1-(p.y/s-1)^2)),s+(p.y-s)*(1-drawn*(1-(p.x/s)^2))-drawn*(12+44*cellid((k,5,2)))*exp(-11*(p.x/s-dent)^2)*smooth(0,1,p.y/s-1),p.z*(.08+1.0*(clamp(1-(p.x/s)^4)*clamp(1-(p.y/s-1)^4))^.55)+1.6*sfbm((p.x*.05,p.y*.05,k*7),3)+.8*sfbm((atan(abs(p.x/s)-1.15,abs(p.y/s-1)-1.15)*4,k*3,1),2)*smooth(1.0,.3,len(abs(p.x/s)-1,abs(p.y/s-1)-1)))
+
+// It leans back and has sunk into what it stands on.
+def cushion size=45 : cloth
+  _down size tilt -24,-4..4 turn -10..10 at 0,-2.5,0
 
 // --- Cupboards and what stands on them
 
@@ -184,6 +212,37 @@ def _shelfthings n=7
     _keepsake at (i-(n-1)/2)*15+(-3..3),0,-2..2 turn -20..20
 
 // --- Kitchens and counters
+
+// Things that have been put away: plates on edge, bowls in one another, cups.
+def _crockery w=90 : stoneware
+  for i floor(w/16)
+    k = rnd()
+    x = (i+.5-floor(w/16)/2)*16+(-2..2)
+    glaze = hsv(rnd(.05,.60),.08..0.4,.25..0.75)
+    if k<.4
+      for j 2..5
+        lathe 0,.4 6.5,.6 8,1.6 shell .4 smooth seg 28 color glaze at x,j*1.1,0
+    else if k<.7
+      for j 1..3
+        lathe 0,0 2.6,0 3,.4 6.2,4 7,6.4 shell .4 smooth seg 28 color glaze at x,j*2.2,0
+    else
+      for j 2
+        cyl 3.9 8.5 top 4.2 hole 3.6 seg 24 color glaze at x+(j-.5)*8.6,0,0
+
+// Spoons and spatulas in a crock.
+def _utensils kinds=3 : earthenware
+  lathe 0,0 5.4,0 5.8,1 6,14 shell .6 smooth seg 28 color=#b9b0a0
+  for i 7
+    tube 0,3,0 rnd(-4,4),16,rnd(-4,4) rnd(-8,8),25..31,rnd(-5,5),.5..1.8 radius .5 seg 8 oak color hsv(.08,rnd(.3,.6),rnd(.15,.5))
+
+// Records on edge in a crate, some leaning, a few pulled up.
+def _crate n=22 : pine color rgb(.36,.22,.11)
+  for i 2
+    box 37,31,1.4 round .2 at 0,0,(i-.5)*33
+    box 1.4,31,33 round .2 at (i-.5)*36,0,0
+  box 36,1.4,33 round .1
+  for i n
+    box .5,31.4,31 round 0 paper color hsv(rnd(),rnd(.1,.8),.05+.6*rnd()^2) tilt 0,(-2..3) at (i+.5-n/2)*33/n,1.5+(0..1.2)*step(.7,rnd()),0
 
 // A run of cupboards under a worktop, doors towards +z.
 def units w=240 h=90 d=62 n=4 slab=oak : paint color=#41504b
@@ -263,23 +322,22 @@ def car lit=1 : paint color=hsv(rnd(),.35,.14)
 
 // --- Plants and lamps
 
-def potplant h=95 n=30 : terracotta
-  lathe 0,0 9,0 12,20 13,21 13,24 11.5,24 11.5,22 0,22
-  for i n
-    a = i*2.4+rnd(-.35,.35)
-    r = rnd(8,26)
-    ball 1 seg 12 foliage scale 5..8,.4,12..19 tilt -50..15 turn a*180/pi at sin(a)*r,rnd(34,h),cos(a)*r
+// A young rubber tree: leathery leaves on stems, most of them near the top.
+def potplant h=95 coarse=1 : terracotta
+  k = min(1,h/90)
+  lathe 0,0 9,0 12,20 13,21 13,24 11.5,24 11.5,22 0,22 scale k,k,k
+  growth h-34*k .8*k bare .15 spread .5 widest .6 forks 3 limbs 14 twigs 3 sprigs 2 each 4 angle 48 lift .5 hang .25 gnarl .35 leaf 13*k slim .5 coarse coarse seed 0..99999 leaves foliage at 0,21*k,0
 
 def tablelamp h=46 shade=350 : celadon
   lathe 0,0 6,0 7,1.5 4.5,4 7.6,11 7.4,15 3,21 1.2,23 1.2,h-18 0,h-18 smooth
   cyl 15 21 top 11 lampshade nits=shade at 0,h-21,0
-  bulb 2.4 lumens 320 kelvin 2650 at 0,h-25,0
+  bulb 2.4 lumens 320 kelvin 2650 hidden at 0,h-17,0
 
 def floorlamp h=152 shade=350 : steel color=#2a2826
   cyl 13 2 round .4
   cyl .9 h-20 at 0,2,0
   cyl 21 25 top 16 lampshade nits=shade mid=13 at 0,h-26,0
-  bulb 2.6 lumens 520 kelvin 2650 at 0,h-18,0
+  bulb 2.6 lumens 520 kelvin 2650 hidden at 0,h-18,0
 
 // Hung by its cord, the rim of the shade at the origin.
 def pendant r=17 cord=90 power=640 : enamel color=#23413c
@@ -293,9 +351,10 @@ def tubelight l=120 : paint color=#d9dad6
   for i 2
     panel l,3 nits 6500 kelvin 3900 tilt 90,0 at 0,0,i*9-6
 
-// Small bulbs on a slack wire, no two alike. The right end is `rise` higher.
+// Small bulbs of all sizes on a cord, most of them faint, a few bright.
 def fairylights n=12 w=150 sag=12 rise=0 : rubber
-  tube (u-.5)*w,5+rise*u+sag*(1-4*u*(1-u)),0 radius .1
+  tube (u-.5)*w,5+rise*u+sag*(1-4*u*(1-u)),0 radius .16
   for i n
     k = (i+rnd(.1,.9))/n
-    bulb .8..1.6 lumens 2..18 kelvin 2200..2900 at (k-.5)*w,rise*k+sag*(1-4*k*(1-k))+rnd(0,4),rnd(-3,3)
+    b = rnd()^3
+    bulb .6+1.8*b lumens .06+6*b kelvin 1850..2500 at (k-.5)*w,rise*k+sag*(1-4*k*(1-k))+rnd(0,4),rnd(-3,3)

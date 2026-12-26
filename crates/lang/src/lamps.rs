@@ -20,8 +20,12 @@ pub struct Lamp {
 }
 
 pub const LAMPS: &[Lamp] = &[
-    // A glowing ball: `bulb .6 lumens 400 kelvin 2400`.
-    Lamp { name: "bulb", params: &[("radius", D::Num(1.0)), ("lumens", D::Num(800.0)), ("kelvin", D::Num(2700.0))] },
+    // A glowing ball: `bulb .6 lumens 400 kelvin 2400`. Of a `hidden` one the
+    // camera sees only the light.
+    Lamp {
+        name: "bulb",
+        params: &[("radius", D::Num(1.0)), ("lumens", D::Num(800.0)), ("kelvin", D::Num(2700.0)), ("hidden", D::Off)],
+    },
     // A glowing rectangle, or a disc if `round`, standing in the xy plane and
     // facing +z. `fade` darkens its edge, `focus` narrows its beam.
     Lamp {
@@ -74,7 +78,7 @@ impl Builder<'_> {
                     m.transform(&Xf::translate(v3(0.0, r, 0.0)));
                     Ok(m)
                 };
-                self.emitter(hash::combine64(1, r.to_bits() as u64), mesh, Light::new(shape, emit), false, at)
+                self.emitter(hash::combine64(1, r.to_bits() as u64), mesh, Light::new(shape, emit), num("hidden") > 0.0, at)
             }
             "panel" => {
                 let s = size()?;
