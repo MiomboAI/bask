@@ -27,7 +27,7 @@ def gardentable w=170 d=90 h=74 : planks
   traces 60 soilcrumb on top radius 26
 
 // Head of a screw, let in a little, with dirt around it.
-def _screw kinds=3 : steel color=#5b5750 rough=.5 worn=1
+def _screw kinds=3 : steel color=#9a948a rough=.58 worn=1
   disc .47 matte color rgb(.03,.024,.018) at 0,.058,0
   cyl .37 .075 round .02 seg 20
   for i 2
@@ -46,7 +46,7 @@ def cardtable w=100 d=100 h=74 : felt
   traces 30 dustfleck on top radius 14
 
 def _nap kinds=9
-  blades 34 .24 width .0045 radius .34 lean 76 curl 40 seg 3
+  blades 34 .24 width .0045 radius .34 lean 76 curl 40 seg 3 thin 1 through .6
 
 // --- Tableware
 

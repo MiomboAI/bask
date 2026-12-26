@@ -577,6 +577,12 @@ impl Stage<'_> {
                 Err(e) => b.errors.push(e),
             }
         }
+        for (i, s) in self.place.iter().flat_map(|p| &p.shades).enumerate() {
+            match b.shade(s) {
+                Ok(g) => m.all.append(&g, 0x7368 + i as u64),
+                Err(e) => b.errors.push(e),
+            }
+        }
         let mut scene = Scene { time: b.env.clock.t, look: m.look, ..Scene::default() };
         match b.air(&m.air) {
             Ok((env, haze)) => (scene.env, scene.haze) = (env.unwrap_or_default(), haze),

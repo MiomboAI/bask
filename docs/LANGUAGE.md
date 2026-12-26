@@ -136,10 +136,12 @@ light the place as well.
 **Places of your own** `set yard lux=900` in place of `def` (see `modelling`): it
 stands around an empty middle, `stand = table oak` in it carries small things, its
 own `sun`, `sky` and `haze` are what is outside, and `lux` is the light it gives
-the subject. It may name another place to build on. `fixture ring` makes one for
-`light ring left`: modelled behind a subject at the origin, facing it, at its
-natural distance; with `up=30` it hangs that high above the subject, with
-`unseen=1` the camera sees it only behind the subject, and mirrors always.
+the subject. `shade = group turn sin(t)` stands between its light and the subject,
+out of the picture: what sways there sways as shade. It may name another place to
+build on. `fixture ring` makes one for `light ring left`: modelled behind a
+subject at the origin, facing it, at its natural distance; with `up=30` it hangs
+that high above the subject, with `unseen=1` the camera sees it only behind the
+subject, and mirrors always.
 **Values** set at the top (`w = 12`) reach your own things and materials too; a
 shot may set its own.
 

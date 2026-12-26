@@ -3,9 +3,9 @@
 //! A set is modelled standing on a floor at y = 0 around an empty middle. It
 //! is built once per shot and then divided. What is close to the subject, or
 //! sharp in the picture, stays real geometry; the rest becomes a backdrop,
-//! which costs nothing per frame.
+//! which costs nothing per frame. Only what shades the subject may move.
 
-use crate::ast::{Cmd, Span, StmtKind};
+use crate::ast::{Cmd, Span, Stmt, StmtKind};
 use crate::build::{Builder, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
@@ -24,6 +24,11 @@ const LAMPLIT: &str = "den";
 /// on. It is left out when the film brings its own.
 const STAND: &str = "stand";
 
+/// The object of this name in a set is in the way of the light, out of the
+/// picture: a branch that stirs, a blind. The camera never sees it. All that
+/// shows is how its shade moves, so it is built anew for every instant.
+const SHADE: &str = "shade";
+
 /// Things up to this size belong on furniture, not on the floor.
 pub(crate) const HANDY: V3 = v3(110.0, 50.0, 90.0);
 /// Things beyond this size do not fit into an ordinary room.
@@ -40,9 +45,18 @@ pub(crate) struct Set {
     group: Group,
     /// Furniture under the film's own things, its top at y = 0.
     stand: Group,
+    shades: Vec<Shade>,
     outside: Option<Env>,
     haze: Option<Haze>,
     pub lux: Option<f32>,
+}
+
+/// A set that has something in the way of its light, and how it stands around
+/// the film.
+pub(crate) struct Shade {
+    set: Cmd,
+    at: Span,
+    pose: Xf,
 }
 
 /// How far curtains and the like reach into the room from their wall.
@@ -73,6 +87,7 @@ impl Set {
 pub(crate) struct Surroundings {
     /// Parts that stay real.
     pub near: Group,
+    pub shades: Vec<Shade>,
     pub env: Env,
     pub haze: Option<Haze>,
 }
@@ -100,8 +115,8 @@ impl Builder<'_> {
         let place = std::mem::take(&mut bound.place);
         let size = things.size();
         let small = size.x < HANDY.x && size.y < HANDY.y && size.z < HANDY.z;
-        let is_stand = |k: &StmtKind| matches!(k, StmtKind::Cmd(c) if c.bind.as_deref() == Some(STAND));
-        let (stand, rest): (Vec<_>, Vec<_>) = def.body.iter().cloned().partition(|s| is_stand(&s.kind));
+        let (stand, rest) = named(STAND, &def.body);
+        let (shade, rest) = named(SHADE, &rest);
         let (mut set, _) = self.within(&def, bound, at, |b| {
             let mut names = Names::new();
             b.scenery = true;
@@ -109,13 +124,17 @@ impl Builder<'_> {
             b.scenery = false;
             group.set = true;
             let stand = if small { b.block(&stand, None, &mut names) } else { Group::default() };
+            // What is wrong with it is said now.
+            b.block(&shade, None, &mut names);
+            let shades = if shade.is_empty() { vec![] } else { vec![Shade { set: c.clone(), at, pose: Xf::ID }] };
             let (sets, air): (Vec<_>, Vec<_>) = std::mem::take(&mut b.deferred).into_iter().partition(|(c, _)| b.is_set(&c.head));
             let (outside, haze) = b.air(&air)?;
             let lux = b.env.own("lux").and_then(|v| v.val.num());
-            let mut set = Set { group, stand, outside, haze, lux };
+            let mut set = Set { group, stand, shades, outside, haze, lux };
             for (i, (c, at)) in sets.iter().enumerate() {
                 let base = b.raise(c, *at, things)?;
                 set.group.append(&base.group, 0x7365_74 + i as u64);
+                set.shades.extend(base.shades);
                 set.outside = set.outside.or(base.outside);
                 set.haze = set.haze.or(base.haze);
                 set.lux = set.lux.or(base.lux);
@@ -130,8 +149,31 @@ impl Builder<'_> {
         let pose = Xf::translate(v3(0.0, -top - HAIR, 0.0)) * place.pose(&set.group.bounds());
         set.group.transform(&pose);
         set.stand.transform(&pose);
+        set.shades.iter_mut().for_each(|s| s.pose = pose * s.pose);
         Ok(set)
     }
+
+    /// What is in the way of the light at the builder's time.
+    pub(crate) fn shade(&mut self, s: &Shade) -> Result<Group> {
+        let def = self.lib.sets[&s.set.head].clone();
+        let bound = self.bind(&def, &s.set.args, s.at, &Names::new())?;
+        // The same branch at every instant.
+        self.env.seed = 4;
+        let (mut g, _) = self.within(&def, bound, s.at, |b| {
+            b.scenery = true;
+            let g = b.block(&named(SHADE, &def.body).0, None, &mut Names::new());
+            b.scenery = false;
+            Ok(g)
+        })?;
+        g.transform(&s.pose);
+        g.pieces.iter_mut().for_each(|p| p.off_camera = true);
+        Ok(g)
+    }
+}
+
+/// The statements that make the object `name`, and all others.
+fn named(name: &str, body: &[Stmt]) -> (Vec<Stmt>, Vec<Stmt>) {
+    body.iter().cloned().partition(|s| matches!(&s.kind, StmtKind::Cmd(c) if c.bind.as_deref() == Some(name)))
 }
 
 /// Decides what the renderer may reduce to a picture taken from `center`.
@@ -151,7 +193,7 @@ impl Vantage {
     pub fn divide(&self, set: Set, sky: Option<Env>, lamps: &Group) -> Surroundings {
         // Nothing at all outside is an even, dim, warm glow.
         let env = sky.or(set.outside).unwrap_or(Env::Uniform(v3(1.12, 0.98, 0.82) * 22.0));
-        let haze = set.haze;
+        let (haze, shades) = (set.haze, set.shades);
         // Under a roof, light goes from wall to wall and out at the window. A
         // picture of some of the walls keeps sending what would have been
         // lost, so either all of them are real or none.
@@ -167,7 +209,7 @@ impl Vantage {
         near.append(&set.stand, 0x73_7461_6e64);
         if far.pieces.is_empty() {
             near.append(&far, 0);
-            return Surroundings { near, env, haze };
+            return Surroundings { near, shades, env, haze };
         }
         // What stays real is not in the picture, and yet it shades and lights
         // the rest: without the roof, a far wall would stand in the sun. The
@@ -182,7 +224,7 @@ impl Vantage {
         far.append(&unseen, 0x6e65_6172);
         let scene = far.into_scene(Scene { env, ..Scene::default() });
         let env = Env::Backdrop(Arc::new(Backdrop { scene, center: self.center, width: DETAIL }));
-        Surroundings { near, env, haze }
+        Surroundings { near, shades, env, haze }
     }
 
     /// Small enough in angle, and blurred enough, for a panorama.
@@ -353,6 +395,21 @@ mod tests {
         // The mug is at y = 0 either way: on the table, or on the floor.
         let drop = floor(&first("table walnut\n  mug")) - floor(&first("mug"));
         assert!((60.0..90.0).contains(&drop), "table height {drop}");
+    }
+
+    #[test]
+    fn a_branch_in_the_way_of_the_light_stirs_and_is_not_seen() {
+        let yard = "set yard\n  sun 40 90\n  stand = box 60,75,60\n  shade = box 9,1,7 at 70,130,0 turn 40*t\n";
+        let film = Film::compile(&format!("{yard}yard\nmug\nshot 1s")).unwrap();
+        let mut stage = film.stage(0, Cache::default()).unwrap();
+        let mut branch = |frame: usize| {
+            let s = stage.scene(frame).unwrap();
+            let i = s.items.iter().find(|i| i.off_camera && !i.no_shadow).expect("a branch");
+            // It stands around the table, whose top is the film's ground.
+            assert!((i.xf[0].o.y - 55.0).abs() < 0.1 && i.xf[0].x != i.xf[1].x, "{:?}", i.xf);
+            i.xf[0].x
+        };
+        assert_ne!(branch(0), branch(12));
     }
 
     #[test]

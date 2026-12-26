@@ -38,5 +38,20 @@ def dustfleck s=.008...022 : matte color rgb(.50,.47,.43) sheen .4
 def soilcrumb r=.04+.22*pow(rnd(),2.6) : _breadcrumb color rgb(.10,.066,.040)
   breadcrumb r _breadcrumb color rgb(.10,.066,.040)
 
-def dryleaf long=2.6..4.8 : fallenleaf
-  fallen 1 radius .1 deep 0 length long slim .55 seed 0..99999
+mat _dryleaf color=rgb(.24,.125,.05)
+  side = abs(fract(uv.x)-.5)
+  vein = max(smooth(.045,.012,side),.55*smooth(.13,.03,abs(fract(uv.y*7-side*4)-.5)))
+  blot = sfbm(p*1.6+id*40,4)
+  color = mix(color,rgb(.40,.25,.10),smooth(-.1,.6,blot+.5*(id-.5)))*(1-.45*smooth(.05,.4,-blot))*(1+.35*vein)
+  bump = .02*vein+.012*sfbm(p*4+id*40,3)
+  through = .2
+  rough = .6
+  spec = .35
+  thin = 1
+
+// Dry leaves roll up from their edges.
+def dryleaf long=2.2..4.2 : _dryleaf
+  w = long*(.42...6)
+  roll = .5..1.3
+  leaf long w widest .42 teeth 14 fold .1 droop rnd(-30,10) wave .12 seg 20 seed 0..99999 warp (p.x*.88,.05+p.y+roll*(p.x/w)^2*w*(.5+p.z/long)+.1*sfbm(p*.9+roll*9,2)*w,p.z)
+  tube 0,.05,0 rnd(-.1,.1),.09,-long*.12 rnd(-.3,.3),.16,-long*.3 radius .035 seg 6

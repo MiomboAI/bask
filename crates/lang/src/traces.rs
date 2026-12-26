@@ -22,6 +22,10 @@ const CLOSE: f32 = 2.4;
 const MIDDLE: f32 = 0.2;
 /// How far below the highest level of the surface they still lie on it, cm.
 const LEVEL: f32 = 1.0;
+/// Crumbs lie half under a thing. What is longer than this, cm, would stick
+/// into it, unless that is as large as furniture.
+const LONG: f32 = 1.5;
+const HANDY: f32 = 60.0;
 
 /// Lay `parts` on top of `base`, crowded within `radius` around its middle or
 /// the `spot` counted from there.
@@ -53,7 +57,8 @@ pub(crate) fn left_on(base: &Solid, parts: Vec<Group>, radius: Option<f32>, spot
 }
 
 /// Wipe away what cannot be under the things that stand there: one would see it
-/// through a glass, and it would come out at the top of a sheet of paper.
+/// through a glass, it would come out at the top of a sheet of paper, and a
+/// leaf would stick into a lemon.
 pub(crate) fn wiped(g: &mut Group) {
     if !g.pieces.iter().any(|p| p.slight) {
         return;
@@ -68,6 +73,11 @@ pub(crate) fn wiped(g: &mut Group) {
         let b = bounds(p);
         let (c, high) = (b.center(), b.size().y);
         let over = |o: &Aabb| (o.lo.x..o.hi.x).contains(&c.x) && (o.lo.z..o.hi.z).contains(&c.z) && (o.lo.y - b.lo.y).abs() < high;
-        !others.iter().any(|(o, clear)| over(o) && (*clear || o.size().y < 1.5 * high))
+        let long = b.size().max_comp() > LONG;
+        let into = |o: &Aabb| {
+            let meets = |k: usize| o.lo[k] < b.hi[k] && b.lo[k] < o.hi[k];
+            long && o.size().max_comp() < HANDY && o.hi.y > b.lo.y + LEVEL && (0..3).all(meets)
+        };
+        !others.iter().any(|(o, clear)| into(o) || over(o) && (*clear || o.size().y < 1.5 * high))
     });
 }

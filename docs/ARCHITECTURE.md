@@ -15,7 +15,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-base` | vectors, 8-wide SIMD, hashing, sampling, colour, threads, PNG | everything else |
 | `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients; fields given on a net | geometry, light |
 | `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
-| `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, coil, film, drips, what soaks in, skin), liquid in vessels (waves, swirl, bubbles) and bodies in it (buoyancy, splashes), steam and smoke (air on a net, motes, the fog they make), cloth | materials, light, the language |
+| `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, coil, film, drips, what soaks in, skin), liquid in vessels (waves, swirl, bubbles, fizz) and bodies in it (buoyancy, splashes), steam and smoke (air on a net, motes, the fog they make), cloth | materials, light, the language |
 | `em-type` | lettering: two faces drawn with a pen from one skeleton, optical spacing, clean outlines | everything else |
 | `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look, titles | how it is made or used |
 | `em-shade` | surface scattering | scenes, geometry |
@@ -57,7 +57,8 @@ things run along each other) -> `Scene`.
 subject or sharp in the picture stays geometry, the rest becomes a `Backdrop`.
 It is divided object by object; a `def` is one object, a `set` within a set is
 not. The lights a film sets up (`stage`) stay real; hidden copies in the backdrop
-light the rest of the place.
+light the rest of the place. Only what a set has in the way of its light (`shade`)
+is built for every instant, unseen by the camera, so that light can move.
 `survey` describes a shot in words, `proofread` collects every mistake of a
 film.
 
