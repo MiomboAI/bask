@@ -71,27 +71,28 @@ mat _black : plastic
   color = rgb(.021,.021,.022)
 
 // Plugged into the arm by its collar: a plate with two slots, and a cartridge
-// screwed to it from above. Its axis runs along +z, the needle is 1.9 below.
+// screwed to it from above. It stands on its needle, its axis runs along +z.
 def _headshell : aluminium brushed
-  lathe 0,-1.3 .43,-1.3 .46,-1.27 .46,-1.12 .55,-1.09 .55,-.98 .5,-.95 .5,-.9 0,-.9 round .015 steel polished tilt 90,0
-  extrude (sin(u*tau),cos(u*tau))*(.565+.014*cos(u*tau*44)) height .5 round .035 steel polished tilt 90,0 at 0,0,-.9
-  lathe 0,-.4 .5,-.4 .5,-.35 .56,-.32 .56,-.06 .53,-.03 0,-.03 round .015 steel polished tilt 90,0
-  cyl .5 .08 rubber tilt 90,0 at 0,0,-.04
-  box 1.74,.26,5.05 round .035 at 0,-.10,2.55
-  box 1.74,.34,.3 round .035 at 0,-.36,.19
-  text "STEREO" .20 depth .003 flat bold paint color rgb(.03,.03,.03) turn 90 at 0,.16,2.2
-  for i 2
-    extrude .15*sin(u*tau),.15*cos(u*tau)+if(cos(u*tau)>0,.46,-.46) height .004 matte color rgb(.006,.006,.006) at (i-.5)*1.24,.16,3.75
-    screw .21 .11 turn i*50+20 at (i-.5)*1.24,.16,3.85
-    box .22,.06,.22 brass at (i-.5)*.62,-.30,2.6
-  tube .84,.03,2.7 1.15,.05,2.74 1.6,.02,2.95 2.05,-.10,3.3 2.35,-.3,3.6 radius .15 flat .3 steel polished
-  box 1.72,.22,1.75 round .04 _black at 0,-.32,3.8
-  box 1.46,.86,2.1 round .1 _black at 0,-1.14,3.75
-  box 1.30,.62,1.25 round .12 plastic color rgb(.42,.018,.012) tilt 7,0 at 0,-1.42,4.35
-  tube 0,-1.40,4.2 0,-1.84,5.0 radius .028 aluminium
-  lathe 0,0 .02,.05 .035,.12 0,.12 steel at 0,-1.90,5.0
-  for i 4
-    tube (i-1.5)*.16,-.02-.16*(i%2),.1 (i-1.5)*.30,-.30-.16*(i%2),.9 (i-1.5)*.34,-.42-.2*(i%2),1.8 (i-1.5)*.26,-.52-.24*(i%2),2.75 radius .035 plastic color if(i<1,rgb(.5,.03,.02),if(i<2,rgb(.03,.22,.07),if(i<3,rgb(.7,.7,.68),rgb(.03,.09,.35))))
+  group at 0,1.9,0
+    lathe 0,-1.3 .43,-1.3 .46,-1.27 .46,-1.12 .55,-1.09 .55,-.98 .5,-.95 .5,-.9 0,-.9 round .015 steel polished tilt 90,0
+    extrude (sin(u*tau),cos(u*tau))*(.565+.014*cos(u*tau*44)) height .5 round .035 steel polished tilt 90,0 at 0,0,-.9
+    lathe 0,-.4 .5,-.4 .5,-.35 .56,-.32 .56,-.06 .53,-.03 0,-.03 round .015 steel polished tilt 90,0
+    cyl .5 .08 rubber tilt 90,0 at 0,0,-.04
+    box 1.74,.26,5.05 round .035 at 0,-.10,2.55
+    box 1.74,.34,.3 round .035 at 0,-.36,.19
+    text "STEREO" .20 depth .003 flat bold paint color rgb(.03,.03,.03) turn 90 at 0,.16,2.2
+    for i 2
+      extrude .15*sin(u*tau),.15*cos(u*tau)+if(cos(u*tau)>0,.46,-.46) height .004 matte color rgb(.006,.006,.006) at (i-.5)*1.24,.16,3.75
+      screw .21 .11 turn i*50+20 at (i-.5)*1.24,.16,3.85
+      box .22,.06,.22 brass at (i-.5)*.62,-.30,2.6
+    tube .84,.03,2.7 1.15,.05,2.74 1.6,.02,2.95 2.05,-.10,3.3 2.35,-.3,3.6 radius .15 flat .3 steel polished
+    box 1.72,.22,1.75 round .04 _black at 0,-.32,3.8
+    box 1.46,.86,2.1 round .1 _black at 0,-1.14,3.75
+    box 1.30,.62,1.25 round .12 plastic color rgb(.42,.018,.012) tilt 7,0 at 0,-1.42,4.35
+    tube 0,-1.40,4.2 0,-1.84,5.0 radius .028 aluminium
+    lathe 0,0 .02,.05 .035,.12 0,.12 steel at 0,-1.90,5.0
+    for i 4
+      tube (i-1.5)*.16,-.02-.16*(i%2),.1 (i-1.5)*.30,-.30-.16*(i%2),.9 (i-1.5)*.34,-.42-.2*(i%2),1.8 (i-1.5)*.26,-.52-.24*(i%2),2.75 radius .035 plastic color if(i<1,rgb(.5,.03,.02),if(i<2,rgb(.03,.22,.07),if(i<3,rgb(.7,.7,.68),rgb(.03,.09,.35))))
 
 // The arm lies with its pivot at 0 and points to +z: out, round and back, so
 // that the needle ends up straight ahead of the pivot.
@@ -135,7 +136,8 @@ def turntable say="Night Songs" sleeve=rgb(.42,.07,.03) deck=rgb(.014,.014,.015)
     box 2,8,32 walnut board 40 at (i-.5)*43,1.5,0
   for i 4
     lathe 0,0 2.2,0 2.3,.3 2,1.6 0,1.6 round .15 rubber at (i%2-.5)*36,0,(floor(i/2)-.5)*27
-  box 44,.4,35 round .16 lacquer color deck rough .22 at 0,9.35,0
+  top = box 44,.4,35 round .16 lacquer color deck rough .22 scratched .15 at 0,9.35,0
+  traces 70 dustfleck on top at 14,3 radius 11
   group at -4.6,9.75,.8
     lathe 0,.15 14.4,.15 14.6,0 15.1,.1 15.25,.35 15.25,1.7 15.1,2 14.75,2.15 0,2.15 seg 180 round .06 aluminium brushed
     cyl 14.7 .3 round .08 _rubbermat at 0,2.15,0
@@ -145,7 +147,7 @@ def turntable say="Night Songs" sleeve=rgb(.42,.07,.03) deck=rgb(.014,.014,.015)
     _armbase
     group tilt .05*sin(a*1deg),0 turn 31 at 0,4.5,0
       _tonearm
-      head = _headshell turn 21 at 1.752,0,18.77
+      head = _headshell turn 21 at 1.752,-1.9,18.77
   _armrest at 15.6,9.75,-2.2
   lathe 0,0 2.2,0 2.25,.1 2.15,1.3 1.9,1.45 0,1.4 round .06 aluminium brushed at 17.4,9.75,12.6
   for i 2

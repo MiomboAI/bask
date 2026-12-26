@@ -31,7 +31,7 @@ def hairspring r=2 turns=9 wire=.012 h=.12 wind=0 : blued
   tube (cos(u*a),0,sin(u*a))*r*(.12+.88*u)+(0,h*.5,0) radius h*.5 flat wire/h
 
 def screw r=.3 h=.18 : steel polished
-  solid 2*r,h,2*r len(p.x,p.z)-r p.y-h*(1-.12*(len(p.x,p.z)/r)^4) cut min(r*.13-abs(p.x),p.y-h*.45)
+  solid 2*r,h,2*r len(p.x,p.z)-r p.y-h*(1-.12*(len(p.x,p.z)/r)^4) cut min(r*.13-abs(p.x),p.y-h*.45) res r*.07
 
 def nut r=.8 h=.65 bore=.45 : steel brushed
   extrude (sin(floor(u*5.999)*60deg),cos(floor(u*5.999)*60deg))*r height h round .05 hole bore

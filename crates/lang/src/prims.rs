@@ -156,7 +156,9 @@ pub const PRIMS: &[Prim] = &[
             let (height, sunk) = (a.num("height"), a.on("engraved"));
             let or = |name: &str, usual: f32| if a.num(name) < 0.0 { usual } else { a.num(name) };
             let depth = or("depth", if sunk { 0.06 } else { 0.15 } * height);
-            let round = or("round", (0.012 * height).min(0.2 * depth));
+            // What is as thin as print has no edges that could catch light.
+            let edge = if depth < 0.06 * height { 0.0 } else { (0.012 * height).min(0.2 * depth) };
+            let round = or("round", edge);
             let make = if sunk { letters::engraved } else { letters::raised };
             Ok(letters::posed(make(&line, height, depth, round), a.on("flat")))
         },

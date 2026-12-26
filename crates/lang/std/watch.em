@@ -28,18 +28,17 @@ mat strap half=1 taper=.02 start=.45 pitch=.31 sew=.17 holes=0 : leather color=r
   rough = mix(rough,.34,edge)
   bump = bump-.018*line-.03*hole
 
-// Both ends of a strap, and the thread in them, share one bend: thick and
-// arched where it is padded, down from the lugs, up again towards its end.
-def _stitch s=1 x=.8 : cotton color rgb(.60,.50,.35)
-  tube x-.008,.34,s-.135 x-.006,.405,s-.085 x,.42,s x+.006,.405,s+.085 x+.008,.34,s+.135 radius .028 warp (p.x,p.y*(.5+.5*smooth(3.6,.2,p.z)*(1-.35*p.x*p.x))+.36*max(1-p.z/2.1,0)^2+.03*max(p.z-4.5,0)^2,p.z+2.02)
-
-// The end with the holes and the tip, or else that with the buckle.
+// The end with the holes and the tip, or else that with the buckle. Leather and
+// thread share one bend: thick and arched where it is padded, down from the
+// lugs and up again towards its end.
 def _strap long=7 tip=1 : strap
   t = .15/(long-.435)
   extrude -1,-.265 -.8,-.165 -.55,-.076 -.3,-.022 0,0 .3,-.022 .55,-.076 .8,-.165 1,-.265 .85,long-.7 .85-.23*tip,long-.18 .85-.65*tip,long -.85+.65*tip,long -.85+.23*tip,long-.18 -.85,long-.7 height .4 round .07 strap taper t holes tip warp (p.x,p.y*(.5+.5*smooth(3.6,.2,p.z)*(1-.35*p.x*p.x))+.36*max(1-p.z/2.1,0)^2+.03*max(p.z-4.5,0)^2,p.z+2.02)
   for i floor((long-1.6)/.31)
     for j 2
-      _stitch .45+i*.31 (j*2-1)*(1-t*(.45+i*.31)-.17)
+      s = .45+i*.31
+      x = (j*2-1)*(1-t*s-.17)
+      tube x-.008,.34,s-.135 x-.006,.405,s-.085 x,.42,s x+.006,.405,s+.085 x+.008,.34,s+.135 radius .028 cotton color rgb(.60,.50,.35) warp (p.x,p.y*(.5+.5*smooth(3.6,.2,p.z)*(1-.35*p.x*p.x))+.36*max(1-p.z/2.1,0)^2+.03*max(p.z-4.5,0)^2,p.z+2.02)
   if tip<1
     group at 0,.12+.03*(long-4.5)^2,long+2.02 steel polished
       tube -.95,.02,-.1 -1.02,.06,.35 -.98,.1,.78 -.7,.12,.92 .7,.12,.92 .98,.1,.78 1.02,.06,.35 .95,.02,-.1 radius .11 flat .7
