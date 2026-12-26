@@ -34,7 +34,6 @@ set parlour lux=400 shade=350
   floorlamp shade=shade at 262,0,-306
   box 230,1,170 round 0 rug at 60,0,-170
   _crate at 26,1,-236 turn 12
-  _crate 19 at 24,32,-236 turn 7
   _crate 15 at 72,1,-222 turn -9
   shelves 100 200 turn 90 at -156,0,-262
   // Behind the camera, for whatever mirrors it.
@@ -43,7 +42,7 @@ set parlour lux=400 shade=350
 
 // Where a film is that names no place and no light: by day. All light comes
 // from the big window to the left, so that everything has a lit and a dark side.
-set room lux=1400
+set room lux=800
   stand = table walnut
   // Low, past the corner of the house next door and through the tree before
   // the window: it reaches the far wall and nothing on the table.
@@ -63,7 +62,7 @@ set den lux=400
   sun dusk back left
   parlour
   tablelamp h=36 shade=300 at 72,33,-222
-  fairylights 11 w=150 sag=14 rise=-12 turn 14 at 50,56,-206
+  fairylights 9 w=190 sag=26 rise=-16 turn 14 at 50,62,-206
   fairylights 9 w=130 sag=14 rise=26 turn 24 at 30,52,-262
   fairylights 9 w=120 sag=10 rise=-22 turn -30 at -92,58,-268
 
@@ -121,8 +120,8 @@ set kitchen lux=1300
   chair turn 160 at 90,0,250
   // Where breakfast is had: in the sun of the second window.
   cafetable r=38 slab=birch at 64,0,-182
-  jug h=19 at 76,74.4,-196
-  mug color=#b9c4c8 at 50,74.4,-178
+  jug h=19 color=#7b8f96 at 76,74.4,-196
+  mug color=#9a6a4c at 50,74.4,-178
   chair turn 34 at 112,0,-226
   chair turn -52 at 10,0,-214
   for i 6

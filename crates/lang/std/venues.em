@@ -194,15 +194,13 @@ set garden lux=20000
   box 900,1,330 round 0 _canopy at 620,520,-690
   for i 10
     bush h=26..64 coarse=2 kinds=3 at -330+i*74+rnd(-20,20),0,-350+rnd(-34,34)
-  for i 110
-    ball .35..0.95 seg 8 _glint at rnd(-340,340),12+58*rnd(),-296-rnd(0,40)
   for i 13
     bush h=150..240 coarse=3 kinds=3 at -620+i*104+rnd(-24,24),0,-960+rnd(-40,40)
   for i 34
     if i%3
       tulip h=38..60 coarse=3 color=hsv(if(i%2,.96,.12),rnd(.5,.97),.8) at rnd(-260,260),0,-285+rnd(-22,24)
     else
-      daisy h=45..75 coarse=3 at rnd(-260,260),0,-285+rnd(-22,24)
+      daisy h=30..50 coarse=3 at rnd(-260,260),0,-285+rnd(-22,24)
   // Their crowns leave the way free for the sun.
   for i 4
     tree h=560..760 coarse=2 kinds=2 at -480+i*160,0,-420+rnd(-90,10)

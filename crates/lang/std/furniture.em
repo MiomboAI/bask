@@ -51,11 +51,6 @@ mat _canopy : matte color=rgb(.02,.03,.012)
   b = cells(p*.036+9)
   opacity = 1-smooth(.31,.24,min(a,b)-.16*sfbm(p*.004,2))
 
-// What the sun leaves on waxy leaves and dew: too small to be modelled, too
-// bright to be left out. Out of focus each becomes a disc.
-mat _glint : matte
-  glow = kelvin(5200)*(60000+1400000*cellid(floor(p*.02))^3)
-
 // Lit from within, brightest where the bulb is, which shines through a little.
 mat lampshade nits=350 mid=11
   stock = .3,1,2
@@ -356,5 +351,5 @@ def fairylights n=12 w=150 sag=12 rise=0 : rubber
   tube (u-.5)*w,5+rise*u+sag*(1-4*u*(1-u)),0 radius .16
   for i n
     k = (i+rnd(.1,.9))/n
-    b = rnd()^3
-    bulb .6+1.8*b lumens .06+6*b kelvin 1850..2500 at (k-.5)*w,rise*k+sag*(1-4*k*(1-k))+rnd(0,4),rnd(-3,3)
+    b = rnd()^4
+    bulb .5+1.7*b lumens .05+5*b kelvin 1850..2500 at (k-.5)*w,rise*k+sag*(1-4*k*(1-k))+rnd(0,4),rnd(-3,3)
