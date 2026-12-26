@@ -74,10 +74,7 @@ pub(crate) fn wiped(g: &mut Group) {
         let (c, high) = (b.center(), b.size().y);
         let over = |o: &Aabb| (o.lo.x..o.hi.x).contains(&c.x) && (o.lo.z..o.hi.z).contains(&c.z) && (o.lo.y - b.lo.y).abs() < high;
         let long = b.size().max_comp() > LONG;
-        let into = |o: &Aabb| {
-            let meets = |k: usize| o.lo[k] < b.hi[k] && b.lo[k] < o.hi[k];
-            long && o.size().max_comp() < HANDY && o.hi.y > b.lo.y + LEVEL && (0..3).all(meets)
-        };
+        let into = |o: &Aabb| long && o.size().max_comp() < HANDY && o.hi.y > b.lo.y + LEVEL && o.meets(&b);
         !others.iter().any(|(o, clear)| into(o) || over(o) && (*clear || o.size().y < 1.5 * high))
     });
 }

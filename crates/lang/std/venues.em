@@ -186,7 +186,7 @@ set street lux=200
 def _spray long=62 kinds=4 : leafage young .6
   tube 0,0,0 long*.5,rnd(-3,3),rnd(-5,5) long,-5,rnd(-8,8) radius .3 seg 5 oakbark
   for i 22
-    leaf rnd(6.5,9.5) rnd(3.8,5.4) droop 30 at long*(.12+.9*i/22),-2*i/22,0 turn (i%2)*180+rnd(-35,35) tilt rnd(-30,20) seed 0..99999
+    leaf rnd(6.5,9.5) rnd(3.8,5.4) droop 30 seg 4 at long*(.12+.9*i/22),-2*i/22,0 turn (i%2)*180+rnd(-35,35) tilt rnd(-30,20) seed 0..99999
 
 // Out at the back on a fine afternoon, under the trees, the sun behind them.
 set garden lux=20000
@@ -196,7 +196,8 @@ set garden lux=20000
     for i 13
       high = rnd(80,170)
       sway = 3*sin(t*(1.6..2.6)+i*2)
-      _spray at rnd(-85,35)+1.19*high,high,rnd(-60,45)-.69*high turn rnd(0,360)+.4*sway tilt sway,0
+      group at rnd(-85,35)+1.19*high,high,rnd(-60,45)-.69*high turn rnd(0,360)+.4*sway tilt sway,0
+        _spray
   // Past the crowns and the clouds, through a few leaves.
   sun up 36 around 120
   sky partly

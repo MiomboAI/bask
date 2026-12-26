@@ -82,6 +82,16 @@ fn traces_of_use_are_in_nobodys_way() {
 }
 
 #[test]
+fn a_leaf_on_the_table_sticks_into_nothing() {
+    let desk = "def desk : oak\n  top = box 90,3,60 at 0,70,0\n  traces 200 box 2.6,.1,1 on top radius 12\n";
+    let b = boxes(&format!("{desk}desk\n  box 9,8,9 at 0,0"), 0);
+    let thing = b.iter().find(|b| (b.size().y - 8.0).abs() < 0.01).unwrap();
+    let leaves: Vec<&Aabb> = b.iter().filter(|b| b.size().y < 0.2).collect();
+    assert!(leaves.len() > 100, "{}", leaves.len());
+    assert!(!leaves.iter().any(|l| l.meets(thing)));
+}
+
+#[test]
 fn cover_takes_the_object_before_it() {
     let b = boxes("box 40,10,40 at 90,0\ncover 30 ball 1 where p.y-9", 0);
     let all = b.iter().filter(|b| b.size().x < 10.0).fold(Aabb::EMPTY, |a, b| a.union(b));
