@@ -585,3 +585,5 @@
 {"date": "2026-12-26", "by": "land", "change": "march to where lumps may begin, not into them", "metric": "stripes on thin clouds seen from below are gone", "verdict": "accepted"}
 {"date": "2026-12-26", "by": "land", "change": "beds of rock 30 m thick, fractured in all directions, instead of fine layers", "metric": "reads as weathered granite, before as combed", "verdict": "accepted"}
 {"date": "2026-12-26", "by": "land", "change": "bushes along the far shore of a lake", "metric": "the far edge is no longer a ruled light green line", "verdict": "accepted"}
+{"date": "2026-12-26", "by": "things", "change": "walks that carry a candle's light through its wax not drawn back to where they started", "metric": "of 400 000 walks into a slab the 30 000 that come out farther than 1.5 cm are worth 28 700 even ones, 29 100 when drawn back; 60 % more steps", "verdict": "rejected"}
+{"date": "2026-12-26", "by": "things", "change": "wax with a pale core (absorbs blue only) under an amber skin", "metric": "gold where the flame is near, amber to brown below, no red or violet; the foot takes the light of the window without turning blue", "verdict": "kept"}
