@@ -144,10 +144,10 @@ const PIXELS: f32 = 1000.0;
 /// point of it does not show.
 const LOST: f32 = 0.2;
 /// Share of the light from behind haze that nobody misses.
-const HIDDEN: f32 = 0.002;
-/// Nobody films through what stands nearer than this share of the way to what
-/// is sharp.
-const ELBOW: f32 = 0.36;
+const HIDDEN: f32 = 0.005;
+/// Nobody films through what the lens would blur over more than this share of
+/// the picture's width.
+const BLOT: f32 = 0.025;
 
 impl Viewpoint {
     pub fn new(poses: impl Iterator<Item = Pose>, aspect: f32, haze: Option<&Haze>) -> Viewpoint {
@@ -193,7 +193,8 @@ impl Viewpoint {
     /// Around each place of the lens, how near is too near for what stands as
     /// high as the lens: it would be a blot across the picture.
     pub fn elbow_room(&self) -> impl Iterator<Item = (V3, f32)> + '_ {
-        self.eyes().zip(&self.lens).map(|(e, l)| (e, ELBOW * l.1))
+        let blot = BLOT * PIXELS * self.pixel;
+        self.eyes().zip(&self.lens).map(move |(e, &(pupil, focus))| (e, 1.0 / (blot / pupil + 1.0 / focus)))
     }
 
     /// From `p` to the nearest the lens ever comes.
