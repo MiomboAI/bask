@@ -37,6 +37,7 @@ pub mod scenery;
 pub mod shafts;
 pub mod sky;
 pub mod spots;
+pub mod streaks;
 pub mod sunshine;
 pub mod table;
 pub mod veils;
@@ -51,6 +52,7 @@ use em_base::par;
 use em_scene::Scene;
 use path::Errand;
 use plan::{Plan, SIDE};
+use streaks::Streaks;
 
 /// Render one frame. `cache` carries work that stays valid between frames of
 /// a shot (the sky, light tables); pass the same one for the whole shot.
@@ -82,7 +84,8 @@ fn trace(r: &Prepared, set: &Settings) -> Frame {
         let (w, h) = (set.w.div_ceil(SIDE), set.h.div_ceil(SIDE));
         let plan = Plan::new(w, first, set.spp, &frame::paste(w, h, &squares, |i| &probes[i]));
         let sun = r.lights.sun().and_then(|l| bokeh::SunSeen::new(&r.lights.list()[l as usize], &r.scene.camera, set.w, set.h));
-        let least = |x: usize, y: usize| sun.as_ref().map_or(0, |s| s.samples(x, y));
+        let streaks = Streaks::new(r.scene, set.w, set.h);
+        let least = |x: usize, y: usize| sun.as_ref().map_or(0, |s| s.samples(x, y)).max(streaks.as_ref().map_or(0, |s| s.samples(x, y)));
         tiles = par::map_into(tiles, |i, mut t| {
             t.extend(&path::render_tile(r, set, Errand::Picture, rects[i], |x, y| (first, plan.paths(x, y))));
             t.extend(&path::render_tile(r, set, Errand::Glance, rects[i], |x, y| (plan.paths(x, y), plan.samples(x, y).max(least(x, y)))));

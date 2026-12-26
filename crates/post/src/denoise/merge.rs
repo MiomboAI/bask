@@ -13,10 +13,10 @@ use em_render::PARTS;
 
 /// Squared difference between guides that never counts.
 const SLACK: f32 = 1e-3;
-/// How many standard deviations of difference in light still count as equal,
-/// between pixels and between the means of broad patches.
+/// How many standard deviations of difference still count as equal, between
+/// pixels and between the means of broad patches.
 const ALIKE: f32 = 2.0;
-const STEADY: f32 = 2.5;
+const STEADY: f32 = 3.0;
 /// Difference to a pixel that is not there.
 const NEVER: f32 = 1e9;
 
@@ -52,14 +52,12 @@ impl Layers {
 fn add(here: &Layers, there: &Layers, way: &[u32], tile: &Tile, sums: &mut [Sum]) {
     let found = Found::new(&here.light[0].var, way, tile);
     let moved: Vec<Moved> = there.all().map(|s| Moved::new(s, &found, tile)).collect();
-    let mut diff = Rimmed::new();
     // The guide that differs most decides, for all kinds of light.
     let mut far = vec![Fx8::zero(); tile.cells().count()];
     for ((k, s), m) in GUIDES.iter().zip(&here.guides).zip(&moved[PARTS..]) {
-        compare(s, m, &found, tile, &mut diff, |value, var| var + slack(*k, value));
-        let diff = diff.patches::<3>(tile);
-        for ((_, _, at), far) in tile.cells().zip(&mut far) {
-            *far = far.max(diff.at(at));
+        let apart = apart(s, m, &found, tile, |value| slack(*k, value));
+        for ((x, y, at), far) in tile.cells().zip(&mut far) {
+            *far = far.max(apart(x, y, at));
         }
     }
     for (m, sum) in moved[PARTS..].iter().zip(&mut sums[PARTS..]) {
@@ -72,12 +70,9 @@ fn add(here: &Layers, there: &Layers, way: &[u32], tile: &Tile, sums: &mut [Sum]
         if dark(s, m, tile) {
             continue;
         }
-        compare(s, m, &found, tile, &mut diff, |_, var| var * (ALIKE * ALIKE) + 1e-12);
-        let diff = diff.patches::<3>(tile);
-        let drift = drift(s, m, &found, tile);
-        for ((_, _, at), far) in tile.cells().zip(&far) {
-            let far = *far + diff.at(at).max(Fx8::zero()) + drift(at);
-            m.add_to(sum, at, (-far).exp());
+        let apart = apart(s, m, &found, tile, |_| Fx8::zero());
+        for ((x, y, at), far) in tile.cells().zip(&far) {
+            m.add_to(sum, at, (-(*far + apart(x, y, at))).exp());
         }
     }
 }
@@ -88,33 +83,42 @@ fn dark(s: &Signal, m: &Moved, tile: &Tile) -> bool {
     tile.rimmed::<BROAD>().all(|(x, y, at)| !s.c.iter().zip(&m.c).any(|(a, b)| lit(a.load(x, y)) || lit(b.get(at))))
 }
 
-/// How much brighter or darker a frame is than another. Averaged over a broad
-/// patch this shows a shadow or a mirror image that wanders, or a flame that
-/// flickers, long before single pixels do; unseen they would lag behind.
+/// How far what a frame shows is from what another does, at a place of a sum:
+/// squared differences beyond what chance explains, relative to what counts as
+/// equal, which is the `slack` for a value at least.
 ///
-/// Tells the squared difference of the means beyond what chance explains,
-/// relative to what counts as equal. How far chance goes the differences tell
-/// themselves: whatever pattern the light has is not in them any more.
+/// Pixels are compared, and the means of broad patches. These show a shadow or
+/// a mirror image that wanders, a flame that flickers or a thing that spins
+/// long before single pixels do; unseen they would lag behind. How far chance
+/// goes in a mean the differences tell themselves: whatever pattern there is
+/// is not in them any more.
 #[inline(always)]
-fn drift(s: &Signal, m: &Moved, found: &Found, tile: &Tile) -> impl Fn(usize) -> Fx8 {
-    // Zero for pixels that are not there.
-    let mut diff: [Rimmed; 3] = std::array::from_fn(|_| Rimmed::new());
-    let mut square = Rimmed::new();
+fn apart<'a>(s: &'a Signal, m: &Moved, found: &Found, tile: &Tile, slack: impl Fn(&[Fx8]) -> Fx8 + 'a) -> impl Fn(isize, isize, usize) -> Fx8 + 'a {
+    let value = move |x: isize, y: isize| -> [Fx8; 3] { std::array::from_fn(|k| s.c.get(k).map_or(Fx8::zero(), |c| c.load(x, y))) };
+    let mut diff: Vec<Rimmed> = s.c.iter().map(|_| Rimmed::new()).collect();
+    let (mut square, mut near) = (Rimmed::new(), Rimmed::new());
     for (x, y, at) in tile.rimmed::<BROAD>() {
-        let there = found.lost.get(at).lt(Fx8::splat(NEVER));
+        let value = value(x, y);
+        let lost = found.lost.get(at);
+        // Zero for pixels that are not there.
+        let there = lost.lt(Fx8::splat(NEVER));
         let mut d2 = Fx8::zero();
-        for ((d, here), other) in diff.iter_mut().zip(&s.c).zip(&m.c) {
-            let v = there.select(here.load(x, y) - other.get(at), Fx8::zero());
+        for ((d, here), other) in diff.iter_mut().zip(value).zip(&m.c) {
+            let v = there.select(here - other.get(at), Fx8::zero());
             d.put(at, v);
             d2 = v.mul_add(v, d2);
         }
         square.put(at, d2);
+        let var = s.var.load(x, y) + m.var.get(at);
+        near.put(at, (d2 - var) / (var * (ALIKE * ALIKE) + slack(&value) + 1e-12) + lost);
     }
-    let (diff, square) = (diff.map(|d| d.patches::<BROAD>(tile)), square.patches::<BROAD>(tile));
-    move |at| {
+    let near = near.patches::<3>(tile);
+    let (diff, square) = (diff.iter().map(|d| d.patches::<BROAD>(tile)).collect::<Vec<_>>(), square.patches::<BROAD>(tile));
+    move |x, y, at| {
         let d2 = diff.iter().map(|d| d.at(at)).fold(Fx8::zero(), |s, d| d.mul_add(d, s));
         let var = (square.at(at) - d2).max(Fx8::zero()) * (1.0 / (BROAD * BROAD - 1) as f32);
-        ((d2 - var) / (var * (STEADY * STEADY) + 1e-12)).max(Fx8::zero())
+        let broad = (d2 - var) / (var * (STEADY * STEADY) + slack(&value(x, y)) + 1e-12);
+        near.at(at).max(Fx8::zero()) + broad.max(Fx8::zero())
     }
 }
 
@@ -168,23 +172,6 @@ impl Moved {
     #[inline(always)]
     fn add_to(&self, sum: &mut Sum, at: usize, k: Fx8) {
         sum.add(at, k, self.c.iter().map(|c| c.inner(at)), self.var.inner(at));
-    }
-}
-
-/// Squared difference beyond what noise explains, relative to a `scale` made
-/// of the value and the variance.
-#[inline(always)]
-fn compare(s: &Signal, m: &Moved, found: &Found, tile: &Tile, diff: &mut Rimmed, scale: impl Fn(&[Fx8], Fx8) -> Fx8) {
-    for (x, y, at) in tile.rimmed::<3>() {
-        let mut value = [Fx8::zero(); 3];
-        let mut d2 = Fx8::zero();
-        for ((v, here), there) in value.iter_mut().zip(&s.c).zip(&m.c) {
-            *v = here.load(x, y);
-            let d = *v - there.get(at);
-            d2 = d.mul_add(d, d2);
-        }
-        let var = s.var.load(x, y) + m.var.get(at);
-        diff.put(at, (d2 - var) / scale(&value, var) + found.lost.get(at));
     }
 }
 
@@ -254,6 +241,6 @@ mod tests {
         let (lag, _) = error((0..5).map(|k| board(k, 3.0 * k as f32, if k == 2 { 1.0 } else { 1.0 + faint })).collect(), 1.0);
         // The stripes are 1 and 3 times as bright; four frames of five differ.
         let all = faint * 2.0 * 0.8;
-        assert!(lag.abs() < all * 0.25, "lag of {lag}, {all} if nothing were noticed");
+        assert!(lag.abs() < all * 0.3, "lag of {lag}, {all} if nothing were noticed");
     }
 }

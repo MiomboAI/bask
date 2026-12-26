@@ -23,6 +23,7 @@ use em_base::{par, V3};
 use em_field::Machine;
 use em_scene::{Camera, Light, Scene};
 use spot::Spot;
+pub(crate) use spot::Image;
 pub use sun::SunSeen;
 
 /// Largest image of a thing, relative to its blur disc, that is drawn here;

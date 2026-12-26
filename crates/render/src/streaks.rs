@@ -1,0 +1,144 @@
+//! Streaks that things leave in a picture when they fly through it while the
+//! shutter is open.
+//!
+//! What lies behind shows through a streak, and a pixel of few samples would
+//! have one or the other as luck will have it. The first paths do not tell:
+//! where a streak is thin most of them miss it. But it is known what flies and
+//! how far it gets, so all pixels on its way look more often at what is there.
+
+use crate::bokeh::Image;
+use crate::plan::SIDE;
+use em_scene::{Camera, Item, Scene};
+
+/// Looks that make a streak smooth. A shorter one needs one for every pixel of
+/// its length.
+const SMOOTH: f32 = 16.0;
+/// Shortest streak that counts, pixels.
+const SHORT: f32 = 2.0;
+/// Most looks for all streaks together, by pixel of the picture.
+const MOST: f32 = 1.0;
+
+/// The way of one thing over the picture, in pixels: a line, and how far from
+/// it the thing and its blur reach.
+struct Trail {
+    ends: [(f32, f32); 2],
+    reach: f32,
+    looks: f32,
+}
+
+impl Trail {
+    /// Nothing for what stays where it is or is hardly smeared.
+    fn new(item: &Item, cam: &Camera, w: usize, h: usize) -> Option<Trail> {
+        if item.off_camera || item.xf[0] == item.xf[1] || item.shape.bounds().is_empty() {
+            return None;
+        }
+        let half = 0.5 * w as f32;
+        let b = item.shape.bounds();
+        let corners: [_; 8] = std::array::from_fn(|k| b.lo + (b.hi - b.lo) * em_base::v3((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32));
+        let at = |k: usize, p| Image::of(cam, item.xf[k].point(p), k as f32);
+        let mids = [at(0, b.center())?, at(1, b.center())?];
+        let (mut reach, mut way) = (0.0f32, 0.0f32);
+        for c in corners {
+            let ends = [at(0, c)?, at(1, c)?];
+            way = way.max(ends[0].way(&ends[1]));
+            reach = ends.iter().zip(&mids).fold(reach, |r, (c, mid)| r.max(c.way(mid)));
+        }
+        if way * half < SHORT {
+            return None;
+        }
+        let blur = mids.iter().map(|m| m.blur.0.abs().max(m.blur.1.abs())).fold(0.0, f32::max);
+        let ends = mids.map(|m| (half + m.x * half, 0.5 * h as f32 - m.y * half));
+        Some(Trail { ends, reach: (reach + blur) * half + 1.0, looks: (way * half).min(SMOOTH) })
+    }
+
+    fn covers(&self, x: f32, y: f32) -> bool {
+        let [a, b] = self.ends;
+        let (px, py, dx, dy) = (x - a.0, y - a.1, b.0 - a.0, b.1 - a.1);
+        let along = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+        (px - along * dx).hypot(py - along * dy) < self.reach
+    }
+}
+
+/// The least number of samples that pixels need, by the squares of `plan`.
+pub struct Streaks {
+    w: usize,
+    looks: Vec<u32>,
+}
+
+impl Streaks {
+    /// For a picture of `w` by `h` pixels, if anything flies through it.
+    pub fn new(scene: &Scene, w: usize, h: usize) -> Option<Streaks> {
+        let trails: Vec<Trail> = scene.items.iter().filter_map(|i| Trail::new(i, &scene.camera, w, h)).collect();
+        if trails.is_empty() || scene.camera.panorama {
+            return None;
+        }
+        let (cols, rows) = (w.div_ceil(SIDE), h.div_ceil(SIDE));
+        let mut looks = vec![0.0f32; cols * rows];
+        for t in &trails {
+            // Squares between two places of the picture.
+            let range = |a: f32, b: f32, n: usize| {
+                let to = |v: f32| (v / SIDE as f32).clamp(0.0, n as f32) as usize;
+                to(a.min(b) - t.reach)..(to(a.max(b) + t.reach) + 1).min(n)
+            };
+            let [a, b] = t.ends;
+            for y in range(a.1, b.1, rows) {
+                for x in range(a.0, b.0, cols) {
+                    let mid = |k: usize| (k as f32 + 0.5) * SIDE as f32;
+                    if t.covers(mid(x), mid(y)) {
+                        looks[y * cols + x] = looks[y * cols + x].max(t.looks);
+                    }
+                }
+            }
+        }
+        // A storm of leaves must not cost more than the picture behind it.
+        let share = (MOST * looks.len() as f32 / looks.iter().sum::<f32>().max(1.0)).min(1.0);
+        Some(Streaks { w: cols, looks: looks.iter().map(|n| (n * share).ceil() as u32).collect() })
+    }
+
+    /// Least number of samples that a pixel needs.
+    pub fn samples(&self, x: usize, y: usize) -> u32 {
+        self.looks[y / SIDE * self.w + x / SIDE]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::{v3, Xf, V3};
+    use em_geo::{shapes, Shape};
+    use std::sync::Arc;
+
+    const W: usize = 160;
+    const H: usize = 90;
+
+    /// Balls of 1 cm, 100 cm away, that move from one place to another.
+    fn balls(ways: &[[V3; 2]]) -> Scene {
+        let shape = Arc::new(Shape::new(shapes::sphere(1.0, 12)));
+        let item = |k: usize| Item { shape: shape.clone(), xf: ways[k].map(Xf::translate), materials: vec![], id: k as u64, light: None, no_shadow: false, off_camera: false };
+        let camera = Camera { xf: [Xf::look_at(v3(0.0, 0.0, 100.0), V3::ZERO, V3::Y); 2], focus: [100.0; 2], ..Camera::default() };
+        Scene { items: (0..ways.len()).map(item).collect(), camera, ..Scene::default() }
+    }
+
+    #[test]
+    fn what_flies_is_looked_at_all_along_its_way() {
+        assert!(Streaks::new(&balls(&[[V3::ZERO; 2]]), W, H).is_none(), "a thing at rest");
+        let far = 10.0;
+        let s = Streaks::new(&balls(&[[v3(-far, 0.0, 0.0), v3(far, 0.0, 0.0)]]), W, H).unwrap();
+        let cam = Camera::default();
+        let pixels = |cm: f32| cm / (100.0 * cam.half_width()) * 0.5 * W as f32;
+        let at = |x: f32, y: f32| s.samples((80.0 + pixels(x)) as usize, (45.0 - pixels(y)) as usize);
+        for x in [-far, -0.5 * far, 0.0, far] {
+            assert_eq!(at(x, 0.0), SMOOTH as u32, "{x} cm");
+        }
+        assert_eq!([at(far + 5.0, 0.0), at(0.0, 5.0)], [0; 2], "beside its way");
+    }
+
+    #[test]
+    fn a_storm_costs_little_more_than_a_leaf() {
+        let place = |k: usize| v3((k % 40) as f32 - 20.0, (k / 40) as f32 - 11.0, 0.0);
+        let ways: Vec<_> = (0..900).map(|k| [place(k), place(k) + v3(9.0, 0.0, 0.0)]).collect();
+        let s = Streaks::new(&balls(&ways), W, H).unwrap();
+        let all: u32 = s.looks.iter().sum();
+        assert!(all > 0 && all <= 2 * s.looks.len() as u32, "{all} looks at {} squares", s.looks.len());
+    }
+}

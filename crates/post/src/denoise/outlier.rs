@@ -23,9 +23,12 @@ const LEVEL: f32 = 30.0;
 /// `Air` light.
 pub fn calm(f: &Frame) -> ([Vec<V3>; PARTS], Vec<f32>) {
     let believed = f.light.each_ref().map(|l| believed(f, l));
-    // By how much single samples of a pixel are above what is believed there.
+    // By how much single samples of a pixel are above what is believed there,
+    // or is brought by its others: the sun between leaves shines on some of
+    // the many samples of very few pixels.
     let over = |l: &Light, most: f32, i: usize| {
-        let most = most / l.count[i].max(1) as f32;
+        let others = (l.mean[i] - l.peak[0][i] - l.peak[1][i]).luma();
+        let most = (most / l.count[i].max(1) as f32).max(others);
         l.peak.each_ref().map(|p| (1.0 - most / p[i].luma().max(1e-30)).max(0.0))
     };
     let sure = |l: &Light, b: &Plane, i: usize| {
@@ -95,8 +98,9 @@ fn ranked(peaks: &[Plane; 2], reach: isize, x: isize, y: isize) -> Fx8 {
 mod tests {
     use super::*;
 
-    /// One wild sample must go, and with it the variance it brought; a lamp
-    /// that fills several pixels must stay as it is.
+    /// One wild sample must go, and with it the variance it brought. A lamp
+    /// that fills several pixels must stay as it is, and so must the sun where
+    /// it shows between leaves in a single one.
     #[test]
     fn sparks_go_and_lamps_stay() {
         let (w, h) = (32, 24);
@@ -117,7 +121,14 @@ mod tests {
         l.peak[0][spark] = V3::splat(500.0);
         let square = (4000.0f32 * 4000.0 + 7.0) / 8.0;
         f.var[spark] = 3.0 * (square - mean * mean) / 7.0;
+        // Four of sixty-four samples meet the sun.
+        let sun = at(26, 18);
+        l.count[sun] = 64;
+        l.mean[sun] = V3::splat((4.0 * 1e6 + 60.0) / 64.0);
+        l.peak.iter_mut().for_each(|p| p[sun] = V3::splat(1e6 / 64.0));
+        let whole = l.mean[sun].x;
         let ([mean, ..], var) = calm(&f);
+        assert_eq!(mean[sun].x, whole);
         assert!(mean[spark].x < 8.0, "spark left at {}", mean[spark].x);
         assert!(var[spark] < 60.0, "variance left at {}", var[spark]);
         assert_eq!(mean[at(21, 11)].x, 500.0);

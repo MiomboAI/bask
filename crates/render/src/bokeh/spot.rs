@@ -27,7 +27,7 @@ const AWAY: f32 = 1e7;
 const GOLDEN: f32 = 2.399_963_2;
 
 /// How a point of the world shows on the film at one instant.
-pub(super) struct Image {
+pub(crate) struct Image {
     /// Its place, in half-widths of the picture.
     pub x: f32,
     pub y: f32,

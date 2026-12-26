@@ -36,7 +36,7 @@ pub fn still(f: &Frame) -> Vec<V3> {
 /// Clean radiance of frame `mid` of a window of consecutive frames.
 pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
     let seen = merge::merge(window, mid);
-    let guides = seen.guides.each_ref().map(|g| nlm::filter(g, 0.6, 2));
+    let guides = seen.guides.each_ref().map(|g| nlm::filter(g, 0.8, 2));
     let (body, gloss) = (&guides[Guide::Body as usize], &guides[Guide::Gloss as usize]);
     // How bright a reflectance is tells a fit as much as its colour does.
     let told = [body.grey(), gloss.grey()];

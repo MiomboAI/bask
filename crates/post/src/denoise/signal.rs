@@ -6,19 +6,24 @@ use em_base::V3;
 pub struct Signal {
     pub c: Vec<Plane>,
     /// Variance summed over the channels. Few samples tell it badly, so it is
-    /// shared among neighbours.
+    /// shared among neighbours, and nobody knows better than those around.
     pub var: Plane,
+}
+
+fn shared(var: Plane) -> Plane {
+    let near = var.blur(1);
+    near.with(&near.blur(1), f32::max)
 }
 
 impl Signal {
     /// Three channels computed per pixel, with their variance.
     pub fn colour(w: usize, h: usize, c: impl Fn(usize) -> V3 + Sync, var: impl Fn(usize) -> f32 + Sync) -> Signal {
         let c = (0..3).map(|k| Plane::from_fn(w, h, |i| c(i)[k])).collect();
-        Signal { c, var: Plane::from_fn(w, h, var).blur(1) }
+        Signal { c, var: shared(Plane::from_fn(w, h, var)) }
     }
 
     pub fn scalar(w: usize, h: usize, c: impl Fn(usize) -> f32 + Sync, var: impl Fn(usize) -> f32 + Sync) -> Signal {
-        Signal { c: vec![Plane::from_fn(w, h, c)], var: Plane::from_fn(w, h, var).blur(1) }
+        Signal { c: vec![Plane::from_fn(w, h, c)], var: shared(Plane::from_fn(w, h, var)) }
     }
 
     /// The same at half the size, where noise is half as strong.
