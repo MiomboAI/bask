@@ -177,7 +177,7 @@ impl Spots {
         if set.exact || total <= 0.0 {
             return Spots::default();
         }
-        let rays = (set.w * set.h * set.spp as usize / PATHS).clamp(4096, 262_144);
+        let rays = (set.paths() / PATHS).clamp(4096, 262_144);
         let send = |b: usize| Sender { r, lamps: &lamps, total, rays }.send(b * GROUP..rays.min((b + 1) * GROUP));
         let mut places = par::map(rays.div_ceil(GROUP), send).concat();
         // Neighbours in the list come from all over the lamps.

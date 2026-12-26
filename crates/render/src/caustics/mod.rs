@@ -54,6 +54,8 @@ const UNSEEN: f32 = 8.0;
 pub struct Caustics {
     splats: Splats,
     cells: Cells<6>,
+    /// Pixels to the side of what light is looked at in.
+    grain: f32,
     /// By light, then by item: is the light they pass on held here?
     owned: Vec<bool>,
     items: usize,
@@ -89,11 +91,12 @@ impl Caustics {
         }
         // A coarse pass shows where the light goes and how finely it is drawn.
         // Detail that would be lost anyway.
-        let blur = |p: V3| r.view.pixel(p) * BLUR * if r.view.sees(p) { 1.0 } else { UNSEEN };
+        let grain = set.side as f32;
+        let blur = |p: V3| r.view.pixel(p) * grain * BLUR * if r.view.sees(p) { 1.0 } else { UNSEEN };
         let first = cast::send(r, &casts, None);
         casts.iter_mut().zip(&first).for_each(|(c, landed)| c.refine(landed, blur));
         let cells: u64 = casts.iter().map(|c| c.cells()).sum();
-        let most = ((set.w * set.h) as f32 * BEAMS).clamp(1e4, 1e6);
+        let most = (set.squares() as f32 * BEAMS).clamp(1e4, 1e6);
         let fine = set.caustics * if set.exact { EXACT } else { 1.0 };
         casts.iter_mut().for_each(|c| c.scale(fine * (most / cells as f32).sqrt().min(1.0)));
         let landed = cast::send(r, &casts, set.exact.then_some(set.seed));
@@ -106,7 +109,7 @@ impl Caustics {
                 Splat::new(l, 0.1 * blur(b.o)).thinned(faint, hash::unit(b.key))
             })
             .collect();
-        Caustics { splats: Splats::new(splats), cells: Cells::new(set.w * set.h * 4), owned, items }
+        Caustics { splats: Splats::new(splats), cells: Cells::new(set.squares() * 4), grain, owned, items }
     }
 
     /// Light at `p`, on the surface of `item` with normal `n`, that came
@@ -117,7 +120,7 @@ impl Caustics {
         if self.splats.is_empty() {
             return None;
         }
-        let cell = Cell::around(p, n, size, u).of(hash::combine64(1, item as u64));
+        let cell = Cell::around(p, n, size * self.grain, u).of(hash::combine64(1, item as u64));
         let [r, g, b, x, y, z] = self.cells.get(cell, |c| {
             let f = self.splats.around(item, c.center(), c.edge() * SOFT);
             [f.flux.x, f.flux.y, f.flux.z, f.d.x, f.d.y, f.d.z]

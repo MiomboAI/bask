@@ -5,6 +5,10 @@
 //! frames in the middle of the shot are taken with few paths, and the one in
 //! their midst is cleaned twice, each time with the help of half of the
 //! others: whatever is not the same in both would crawl from frame to frame.
+//!
+//! What an eye sees of noise depends on how many paths there are to a piece of
+//! the picture, not on how many pixels it is cut into. So a large picture may
+//! have less than one per pixel.
 
 use em_base::V3;
 use em_lang::{Error, Stage};
@@ -12,10 +16,11 @@ use em_post::denoise::REACH;
 use em_post::{denoise, develop, Exposure, Plate};
 use em_render::{render as trace, Settings, ShotCache};
 
-/// Paths per pixel of the trial, enough for many shots, and the most that a
-/// shot gets.
-const FEW: u32 = 1;
-const MOST: u32 = 32;
+/// Paths of the trial, for the whole picture: one per pixel if it is 960 by
+/// 540. That is enough for many shots, and edges and textures want no less.
+const FEW: f32 = 518_400.0;
+/// Paths per pixel that the sampler likes.
+const STEPS: [f32; 13] = [0.25, 0.5, 0.75, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0];
 /// Squares across the picture that are compared: what is finer than that
 /// passes for film grain.
 const SQUARES: usize = 240;
@@ -31,29 +36,37 @@ const PLAIN: f32 = 4.0;
 const MASK: f32 = 0.7;
 
 /// Paths per pixel for a shot of so many `frames`.
-pub fn needed(stage: &mut Stage, frames: usize, (w, h): (usize, usize), exposure: &Exposure, cache: &mut ShotCache) -> Result<u32, Vec<Error>> {
-    let mid = frames / 2;
+pub fn needed(stage: &mut Stage, frames: usize, (w, h): (usize, usize), exposure: &Exposure, cache: &mut ShotCache) -> Result<f32, Vec<Error>> {
+    let (mid, few) = (frames / 2, fewest(w, h));
     let look = stage.scene(mid)?.look;
     let mut half = |odd: usize| -> Result<Vec<V3>, Vec<Error>> {
         let near = (mid.saturating_sub(REACH)..frames.min(mid + REACH + 1)).filter(|f| *f == mid || f.abs_diff(mid) % 2 == odd);
         let near: Vec<usize> = near.collect();
         let mut plates = vec![];
         for f in &near {
-            let set = Settings { w, h, spp: FEW, seed: (2 * f + odd) as u32, ..Settings::default() };
+            let set = Settings { w, h, seed: (2 * f + odd) as u32, ..Settings::default() }.with_paths(few);
             plates.push(Plate::new(&trace(&stage.scene(*f)?, cache, &set)));
         }
         let at = near.iter().position(|f| *f == mid).expect("is among them");
         Ok(develop(&denoise(&plates, at), w, h, exposure, &plates[at].camera, &look, mid as u32))
     };
     let (a, b) = (half(0)?, half(1)?);
-    Ok(grant(unlike(&a, &b, w, (w / SQUARES).max(1))))
+    Ok(grant(few, unlike(&a, &b, w, (w / SQUARES).max(1))))
 }
 
-/// Paths that bring the difference left by `FEW` down to `CALM`, in steps that
-/// the sampler likes.
-fn grant(left: f32) -> u32 {
-    let ask = FEW as f32 * (left / CALM).powf(TOIL);
-    [1, 2, 3, 4, 6, 8, 12, 16, 24, MOST].into_iter().find(|n| *n as f32 >= 0.85 * ask).unwrap_or(MOST)
+/// Paths per pixel that make `FEW` of a picture.
+pub fn fewest(w: usize, h: usize) -> f32 {
+    step(FEW / (w * h) as f32)
+}
+
+/// Paths per pixel that bring the difference `left` by `few` down to `CALM`.
+fn grant(few: f32, left: f32) -> f32 {
+    step(few * (left / CALM).powf(TOIL)).max(few)
+}
+
+/// The first of the `STEPS` that is not much below `ask`.
+fn step(ask: f32) -> f32 {
+    STEPS.into_iter().find(|n| *n >= 0.85 * ask).unwrap_or(STEPS[STEPS.len() - 1])
 }
 
 /// How much the difference between two pictures `w` wide shows, of 255: the
@@ -105,6 +118,13 @@ mod tests {
         let busy = |p: &[V3]| p.iter().enumerate().map(|(i, v)| *v + V3::splat(if i % 3 == 0 { 0.2 } else { -0.1 })).collect::<Vec<_>>();
         let hidden = unlike(&busy(&flat), &busy(&blotches), w, 4);
         assert!(hidden < 0.4 * seen, "{hidden} of {seen}");
-        assert_eq!([0.4, 1.0, 1.3, 1.6, 2.4, 9.0].map(|d| grant(d * CALM)), [1, 1, 2, 3, 8, 32]);
+    }
+
+    #[test]
+    fn large_pictures_need_fewer_paths_per_pixel() {
+        let sizes = [(320, 180), (640, 360), (960, 540), (1280, 720), (1920, 1080), (3840, 2160)];
+        assert_eq!(sizes.map(|(w, h)| fewest(w, h)), [8.0, 2.0, 1.0, 0.5, 0.25, 0.25]);
+        assert_eq!([0.4, 1.0, 1.3, 1.6, 2.4, 9.0].map(|d| grant(1.0, d * CALM)), [1.0, 1.0, 2.0, 3.0, 8.0, 32.0]);
+        assert_eq!([0.4, 1.0, 1.3, 1.6, 2.4, 9.0].map(|d| grant(0.25, d * CALM)), [0.25, 0.25, 0.5, 0.75, 2.0, 32.0]);
     }
 }

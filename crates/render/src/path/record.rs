@@ -97,6 +97,9 @@ impl Record {
     pub fn extend(&mut self, more: &Record) {
         let (f, m) = (&mut self.sum, &more.sum);
         for px in 0..self.work.len() {
+            if f.light[Part::Air as usize].count[px] == 0 {
+                (f.pos[px], f.item[px]) = (m.pos[px], m.item[px]);
+            }
             for (l, m) in f.light.iter_mut().zip(&m.light) {
                 l.count[px] += m.count[px];
                 l.mean[px] += m.mean[px];
@@ -163,16 +166,17 @@ impl Record {
         // Weights even out the pixel, so that an even field comes out without
         // noise. The darkening by the barrel, lost here, is part of
         // development.
+        let share = |weight: f32| if weight > 0.0 { 1.0 / weight } else { 0.0 };
         for (l, weight) in f.light.iter_mut().zip(&self.weight) {
             for (px, weight) in weight.iter().enumerate() {
                 for v in std::iter::once(&mut l.mean).chain(&mut l.peak) {
-                    v[px] *= 1.0 / weight;
+                    v[px] *= share(*weight);
                 }
             }
         }
         let (g, all) = (&mut f.guides, Part::Air as usize);
         for (met, part) in g.met.iter_mut().zip(LIT) {
-            met.iter_mut().zip(&self.weight[part as usize]).for_each(|(m, w)| *m *= 1.0 / w);
+            met.iter_mut().zip(&self.weight[part as usize]).for_each(|(m, w)| *m *= share(*w));
         }
         for (px, weight) in self.weight[all].iter().enumerate() {
             let n = f.light[all].count[px] as f32;

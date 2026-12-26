@@ -27,7 +27,8 @@ use args::Args;
 
 const HELP: &str = "em render FILE [-o out.mp4] [--shot N] [--frames A..B] [--size W[xH]] [--spp N] [--draft] [--apart]
                                    .mp4 plays everywhere, .webm is small, .mov is a master;
-                                   every shot gets the paths per pixel it needs, unless --spp says;
+                                   every shot gets the paths per pixel it needs, unless --spp says
+                                   (.25 .5 .75 or a whole number) or --draft: as few as may do;
                                    --apart tells the processor time of every stage
 em look FILE [-o sheet.png] [--at T,T,..] [--shot N] [--size W] [--spp N]   a picture of every shot, or of
                                    moments of the film (with --shot: of the shot)

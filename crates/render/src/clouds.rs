@@ -65,7 +65,7 @@ pub struct Passage {
 impl Clouds {
     /// Lamps of clouds are numbered from `first`.
     pub fn new(volumes: &[Volume], first: usize, time: f32, view: &View, set: &Settings) -> Clouds {
-        let points = ((set.w * set.h) as f32 * set.spp as f32 * EACH).clamp(POINTS[0], POINTS[1]);
+        let points = (set.paths() as f32 * EACH).clamp(POINTS[0], POINTS[1]);
         let mut lamps = vec![];
         let cloud = |v: &Volume| {
             let nearest = v.inv.point(view.eye()).max(v.bounds.lo).min(v.bounds.hi);

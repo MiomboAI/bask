@@ -1,5 +1,6 @@
 //! Renderer settings and output buffers.
 
+use em_base::hash::combine;
 use em_base::{par, Xf, V3};
 use em_scene::Camera;
 
@@ -7,8 +8,11 @@ use em_scene::Camera;
 pub struct Settings {
     pub w: usize,
     pub h: usize,
-    /// Paths per pixel on average; noisy places get more of them.
+    /// Paths per square on average; noisy places get more of them. Every pixel
+    /// is looked at, so that what is there is seen in full.
     pub spp: u32,
+    /// Pixels along a side of such a square, 1 or 2.
+    pub side: usize,
     /// Longest path, counted in surface interactions.
     pub bounces: u32,
     /// Changes every random decision; use the frame number for animation.
@@ -27,7 +31,38 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { w: 960, h: 540, spp: 16, bounces: 12, seed: 0, exact: false, caustics: 1.0, sun_aside: false }
+        Settings { w: 960, h: 540, spp: 16, side: 1, bounces: 12, seed: 0, exact: false, caustics: 1.0, sun_aside: false }
+    }
+}
+
+impl Settings {
+    /// The same with so many paths per pixel on average. Less than one is
+    /// shared by a square of four.
+    pub fn with_paths(self, per_pixel: f32) -> Settings {
+        let (each, side) = if per_pixel < 1.0 { (4.0 * per_pixel, 2) } else { (per_pixel, 1) };
+        Settings { spp: each.round().max(1.0) as u32, side, ..self }
+    }
+
+    /// How many of the first `n` paths of a square go through its pixel at
+    /// `x`, `y`. They take turns, from corner to corner across the middle, and
+    /// every frame begins with another corner.
+    pub(crate) fn share(&self, n: u32, x: usize, y: usize) -> u32 {
+        if self.side == 1 {
+            return n;
+        }
+        let frame = combine((x / 2) as u32, (y / 2) as u32).wrapping_add(self.seed) as usize % 4;
+        let turn = [0, 2, 3, 1][(y % 2 * 2 + x % 2) ^ [0, 1, 3, 2][frame]];
+        (n + 3 - turn) / 4
+    }
+
+    /// How many paths the whole picture gets.
+    pub fn paths(&self) -> usize {
+        self.squares() * self.spp as usize
+    }
+
+    /// How many squares it has. Light is no finer than these.
+    pub(crate) fn squares(&self) -> usize {
+        self.w * self.h / (self.side * self.side)
     }
 }
 
@@ -54,7 +89,8 @@ impl Part {
 /// Light of one kind.
 #[derive(Clone, Default)]
 pub struct Light {
-    /// Samples by pixel, and their mean radiance.
+    /// Samples by pixel, and their mean radiance. Paths that are shared by a
+    /// square of pixels go through single ones, and the others have none.
     pub count: Vec<u32>,
     pub mean: Vec<V3>,
     /// What the two brightest samples contributed to it, to find outliers.
@@ -101,6 +137,8 @@ impl Guides {
 pub struct Frame {
     pub w: usize,
     pub h: usize,
+    /// Side of the squares of pixels that share the light from surfaces.
+    pub side: usize,
     /// Indexed by `Part`.
     pub light: [Light; PARTS],
     /// Variance of the mean of `Air` light, summed over channels. For light
@@ -143,6 +181,7 @@ impl Frame {
         Frame {
             w,
             h,
+            side: 1,
             light: std::array::from_fn(|_| Light::new(n)),
             var: vec![0.0; n],
             guides: Guides::new(n),
@@ -156,7 +195,18 @@ impl Frame {
 
     /// Radiance of a pixel as rendered, before any filtering.
     pub fn radiance(&self, i: usize) -> V3 {
-        self.overlay[i].over(self.light.iter().fold(V3::ZERO, |s, l| s + l.mean[i]))
+        self.overlay[i].over(self.light.iter().fold(V3::ZERO, |s, l| s + self.shared(l, i)))
+    }
+
+    /// Light of a pixel, or that of its square if it has none of its own.
+    fn shared(&self, l: &Light, i: usize) -> V3 {
+        if self.side == 1 || l.count[i] > 0 {
+            return l.mean[i];
+        }
+        let near = |i: usize, n: usize| i / self.side * self.side..((i / self.side + 1) * self.side).min(n);
+        let square = near(i / self.w, self.h).flat_map(|y| near(i % self.w, self.w).map(move |x| y * self.w + x));
+        let (sum, n) = square.fold((V3::ZERO, 0), |(s, n), k| (s + l.mean[k] * l.count[k] as f32, n + l.count[k]));
+        sum * (1.0 / n.max(1) as f32)
     }
 
     /// Luminance of a pixel as most are, be there a lamp in the picture or not:
@@ -198,7 +248,7 @@ impl Frame {
         let [item] = joined([w, h], rects, tiles, |t| [&t.item]);
         let guides = Guides { body, gloss, normal, depth, var: [a, b, c, d], met };
         let overlay = vec![Overlay::NOTHING; w * h];
-        Frame { w, h, light, var, guides, item, pos, overlay, ..Frame::default() }
+        Frame { w, h, side: 1, light, var, guides, item, pos, overlay, ..Frame::default() }
     }
 }
 
@@ -220,4 +270,33 @@ pub(crate) fn paste<'t, T: Copy + Default + 't>(w: usize, h: usize, rects: &[[us
         }
     }
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixels_of_a_square_take_turns() {
+        for (per_pixel, n) in [(0.25, 1), (0.5, 2), (0.75, 3)] {
+            let set = Settings { w: 8, h: 6, ..Settings::default() }.with_paths(per_pixel);
+            assert_eq!((set.spp, set.side, set.paths()), (n, 2, 12 * n as usize));
+            let mut met = [0; 48];
+            for seed in 0..4 {
+                let set = Settings { seed, ..set.clone() };
+                for i in 0..12 {
+                    let corner = [i % 4 * 2, i / 4 * 2];
+                    let all: Vec<u32> = (0..4).map(|k| set.share(n, corner[0] + k % 2, corner[1] + k / 2)).collect();
+                    assert_eq!(all.iter().sum::<u32>(), n, "{all:?}");
+                    // Two paths go through corners that face each other.
+                    assert!(n != 2 || all[0] == all[3], "{all:?}");
+                    (0..4).for_each(|k| met[(corner[1] + k / 2) * 8 + corner[0] + k % 2] += all[k]);
+                }
+            }
+            // After four frames every pixel has had as many as any other.
+            assert!(met.iter().all(|m| *m == n), "{met:?}");
+        }
+        let whole = Settings::default().with_paths(3.0);
+        assert_eq!((whole.spp, whole.side, whole.share(5, 7, 9)), (3, 1, 5));
+    }
 }

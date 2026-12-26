@@ -27,11 +27,11 @@ pub struct Take<'a> {
     pub stage: Stage<'a>,
     size: (usize, usize),
     /// Paths per pixel; as many as the shot needs if it is not said.
-    spp: Option<u32>,
+    spp: Option<f32>,
 }
 
-/// Paths per pixel that a shot is expected to need.
-const USUAL: u64 = 8;
+/// Paths that a shot is expected to need, for one of the fewest.
+const USUAL: f32 = 2.0;
 
 /// What lies over the picture of a frame.
 struct Slate {
@@ -41,7 +41,7 @@ struct Slate {
 
 impl<'a> Take<'a> {
     /// Set up a shot; `cache` holds what others have already built.
-    pub fn new(source: &'a Source, shot: usize, cache: Cache, size: (usize, usize), spp: Option<u32>) -> Result<Take<'a>, String> {
+    pub fn new(source: &'a Source, shot: usize, cache: Cache, size: (usize, usize), spp: Option<f32>) -> Result<Take<'a>, String> {
         let stage = source.film.stage(shot, cache).map_err(|e| source.report(e))?;
         Ok(Take { source, shot, stage, size, spp })
     }
@@ -58,10 +58,11 @@ impl<'a> Take<'a> {
         let hidden = |f: usize| slates[f - frames.start].letters.iter().any(Title::covers);
         let shown: Vec<usize> = frames.clone().filter(|f| !hidden(*f)).collect();
         let traced: Vec<usize> = (0..all).filter(|f| shown.iter().any(|s| s.abs_diff(*f) <= REACH)).collect();
-        let mut cache = ShotCache::new(Some(still), (w * h * all) as u64 * spp.map_or(USUAL, u64::from));
+        let expected = spp.unwrap_or_else(|| USUAL * effort::fewest(w, h));
+        let mut cache = ShotCache::new(Some(still), ((w * h * all) as f32 * expected) as u64);
         let mut prepare = || {
             let (exposure, page) = expose(stage, all, w as f32 / h as f32, &mut cache)?;
-            let tell = |n: &u32| eprintln!("shot {}: {n} paths per pixel", self.shot + 1);
+            let tell = |n: &f32| eprintln!("shot {}: {n} paths per pixel", self.shot + 1);
             let needed = || effort::needed(stage, all, (w, h), &exposure, &mut cache).inspect(tell);
             Ok((spp.map_or_else(needed, Ok)?, (exposure, page)))
         };
@@ -71,13 +72,13 @@ impl<'a> Take<'a> {
         if let Some(p) = page {
             slates.iter_mut().flat_map(|s| &mut s.letters).for_each(|t| p.settle(t));
         }
-        let spp = spp.unwrap_or(1);
+        let spp = spp.unwrap_or(1.0);
         thread::scope(|s| {
             let (build, built) = sync_channel(1);
             let (expose, exposed) = sync_channel(0);
             s.spawn(move || {
                 for (f, scene) in built {
-                    let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
+                    let set = Settings { w, h, seed: f as u32 + 1, ..Settings::default() }.with_paths(spp);
                     let raw = clock.time("trace", || trace(&scene, &mut cache, &set));
                     if expose.send((raw, scene.look)).is_err() {
                         break;

@@ -9,7 +9,6 @@ use super::plate::{Guide, Layers, Plate, DARK, GUIDES};
 use super::signal::Signal;
 use super::tile::{assemble, Rimmed, Sum, Tile, BROAD};
 use em_base::Fx8;
-use em_render::PARTS;
 
 /// Squared difference between guides that never counts.
 const SLACK: f32 = 1e-3;
@@ -20,26 +19,32 @@ const STEADY: f32 = 3.0;
 /// Difference to a pixel that is not there.
 const NEVER: f32 = 1e9;
 
-/// Frame `mid` of a window with the samples of all of them.
-pub fn merge(window: &[Plate], mid: usize) -> Layers {
-    let f = &window[mid];
-    let others = window.iter().enumerate().filter(|(k, _)| *k != mid).map(|(_, o)| (&o.layers, follow(f, o)));
+/// Light and guides of frame `mid` of a window with the samples of all of them.
+pub struct Merged {
+    pub light: Vec<Signal>,
+    pub guides: [Signal; GUIDES.len()],
+}
+
+/// The layers `k` of the plates, which are of one size.
+pub fn merge(window: &[Plate], mid: usize, k: usize) -> Merged {
+    let (f, here) = (&window[mid], &window[mid].layers[k]);
+    let others = window.iter().enumerate().filter(|(i, _)| *i != mid).map(|(_, o)| (&o.layers[k], follow(f, o, k)));
     let others: Vec<(&Layers, Vec<u32>)> = others.collect();
     let all = |tile: Tile| {
-        let mut sums: Vec<Sum> = f.layers.all().map(|s| Sum::new(s.c.len())).collect();
-        for (s, sum) in f.layers.all().zip(&mut sums) {
+        let mut sums: Vec<Sum> = here.all().map(|s| Sum::new(s.c.len())).collect();
+        for (s, sum) in here.all().zip(&mut sums) {
             for (x, y, at) in tile.cells() {
                 sum.add(at, Fx8::one(), s.c.iter().map(|c| c.load(x, y)), s.var.load(x, y));
             }
         }
         for (there, way) in &others {
-            add(&f.layers, there, way, &tile, &mut sums);
+            add(here, there, way, &tile, &mut sums);
         }
         sums.into_iter().map(Sum::mean).collect()
     };
-    let mut merged = assemble(f.w, f.h, all).into_iter();
-    let mut next = || merged.next().unwrap();
-    Layers { light: std::array::from_fn(|_| next()), guides: std::array::from_fn(|_| next()) }
+    let mut light = assemble(here.w, here.h, all);
+    let mut guides = light.split_off(here.light.len()).into_iter();
+    Merged { light, guides: std::array::from_fn(|_| guides.next().unwrap()) }
 }
 
 impl Layers {
@@ -54,13 +59,14 @@ fn add(here: &Layers, there: &Layers, way: &[u32], tile: &Tile, sums: &mut [Sum]
     let moved: Vec<Moved> = there.all().map(|s| Moved::new(s, &found, tile)).collect();
     // The guide that differs most decides, for all kinds of light.
     let mut far = vec![Fx8::zero(); tile.cells().count()];
-    for ((k, s), m) in GUIDES.iter().zip(&here.guides).zip(&moved[PARTS..]) {
+    let kinds = here.light.len();
+    for ((k, s), m) in GUIDES.iter().zip(&here.guides).zip(&moved[kinds..]) {
         let apart = apart(s, m, &found, tile, |value| slack(*k, value));
         for ((x, y, at), far) in tile.cells().zip(&mut far) {
             *far = far.max(apart(x, y, at));
         }
     }
-    for (m, sum) in moved[PARTS..].iter().zip(&mut sums[PARTS..]) {
+    for (m, sum) in moved[kinds..].iter().zip(&mut sums[kinds..]) {
         for ((_, _, at), far) in tile.cells().zip(&far) {
             m.add_to(sum, at, (-*far).exp());
         }
@@ -216,7 +222,7 @@ mod tests {
     /// sides, where nothing is lost.
     fn error(frames: Vec<Frame>, light: f32) -> (f32, f32) {
         let window: Vec<Plate> = frames.iter().map(Plate::new).collect();
-        let out = merge(&window, 2).light;
+        let out = merge(&window, 2, 0).light;
         let inner: Vec<usize> = (0..W * H).filter(|i| (12..W - 12).contains(&(i % W))).collect();
         let off = |i: &usize| out[Part::Body as usize].pixel(*i).x - light * stripe(i % W, 6.0);
         let mean = |f: &dyn Fn(&usize) -> f32| inner.iter().map(f).sum::<f32>() / inner.len() as f32;

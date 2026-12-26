@@ -47,7 +47,7 @@ pub fn look(args: &Args) -> Result<(), String> {
         one = (one.0 & !1, one.1 & !1);
     }
     let (w, h) = one;
-    let spp = args.num("spp").unwrap_or(24.0) as u32;
+    let spp = args.num("spp").unwrap_or(24.0);
     let part = args.list("zoom").unwrap_or_default();
     let (cw, ch) = (cols * w, count.div_ceil(cols) * h);
     let mut page = vec![0u8; cw * ch * 3];
@@ -62,13 +62,13 @@ pub fn look(args: &Args) -> Result<(), String> {
         for c in complaints(&survey).iter().filter(|_| filmed) {
             eprintln!("! shot {}: {c}", s + 1);
         }
-        let mut shot_cache = ShotCache::new(Some(still), (w * h * moments.len()) as u64 * spp as u64);
+        let mut shot_cache = ShotCache::new(Some(still), ((w * h * moments.len()) as f32 * spp) as u64);
         let (exposure, behind) = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
         for t in moments {
             let f = ((t * film.fps) as usize).min(frames - 1);
             let mut scene = stage.scene(f).map_err(|e| source.report(e))?;
             go_near(&mut scene.camera, &part);
-            let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
+            let set = Settings { w, h, seed: f as u32 + 1, ..Settings::default() }.with_paths(spp);
             let raw = trace(&scene, &mut shot_cache, &set);
             let px = if args.on("raw") { raw.beauty() } else { still(&raw) };
             let mut px = develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32);

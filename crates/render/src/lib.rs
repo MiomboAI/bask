@@ -77,21 +77,25 @@ fn trace(r: &Prepared, set: &Settings) -> Frame {
         .flat_map(|y| (0..set.w).step_by(TILE).map(move |x| [x, y, TILE.min(set.w - x), TILE.min(set.h - y)]))
         .collect();
     let first = if set.exact { set.spp } else { plan::first_round(set.spp) };
-    let mut tiles = par::map(rects.len(), |i| path::render_tile(r, set, Errand::Picture, rects[i], |_, _| (0, first)));
+    let mut tiles = par::map(rects.len(), |i| path::render_tile(r, set, Errand::Picture, rects[i], |x, y| (0, set.share(first, x, y))));
     if !set.exact {
-        let probes = par::map(rects.len(), |i| tiles[i].probes(SIDE));
-        let squares: Vec<[usize; 4]> = rects.iter().map(|r| r.map(|v| v.div_ceil(SIDE))).collect();
-        let (w, h) = (set.w.div_ceil(SIDE), set.h.div_ceil(SIDE));
-        let plan = Plan::new(w, first, set.spp, &frame::paste(w, h, &squares, |i| &probes[i]));
+        let side = SIDE * set.side;
+        let probes = par::map(rects.len(), |i| tiles[i].probes(side));
+        let squares: Vec<[usize; 4]> = rects.iter().map(|r| r.map(|v| v.div_ceil(side))).collect();
+        let (w, h) = (set.w.div_ceil(side), set.h.div_ceil(side));
+        let plan = Plan::new([w, side], first, set.spp, &frame::paste(w, h, &squares, |i| &probes[i]));
+        let paths = |x: usize, y: usize| set.share(plan.paths(x, y), x, y);
         let sun = r.lights.sun().and_then(|l| bokeh::SunSeen::new(&r.lights.list()[l as usize], &r.scene.camera, set.w, set.h));
         let streaks = Streaks::new(r.scene, set.w, set.h);
         let least = |x: usize, y: usize| sun.as_ref().map_or(0, |s| s.samples(x, y)).max(streaks.as_ref().map_or(0, |s| s.samples(x, y)));
+        let looks = |x: usize, y: usize| set.share(plan.samples(x, y), x, y).max(plan::LEAST).max(least(x, y));
         tiles = par::map_into(tiles, |i, mut t| {
-            t.extend(&path::render_tile(r, set, Errand::Picture, rects[i], |x, y| (first, plan.paths(x, y))));
-            t.extend(&path::render_tile(r, set, Errand::Glance, rects[i], |x, y| (plan.paths(x, y), plan.samples(x, y).max(least(x, y)))));
+            t.extend(&path::render_tile(r, set, Errand::Picture, rects[i], |x, y| (set.share(first, x, y), paths(x, y))));
+            t.extend(&path::render_tile(r, set, Errand::Glance, rects[i], |x, y| (paths(x, y), looks(x, y))));
             t
         });
     }
     let tiles = par::map_into(tiles, |_, t| t.finish());
-    Frame::of_tiles(set.w, set.h, &rects, &tiles)
+    Frame { side: set.side, ..Frame::of_tiles(set.w, set.h, &rects, &tiles) }
 }
+

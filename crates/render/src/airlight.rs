@@ -47,7 +47,7 @@ impl Airlight {
         if set.exact || r.scene.haze.is_none() || !r.lights.is_open() {
             return Airlight::default();
         }
-        let scouts = (set.w * set.h * set.spp as usize / PATHS).clamp(SCOUTS[0], SCOUTS[1]);
+        let scouts = (set.paths() / PATHS).clamp(SCOUTS[0], SCOUTS[1]);
         let load = |k: usize| path::air_ahead(r, set, k * LOAD..scouts.min((k + 1) * LOAD));
         let mut asked = par::map(scouts.div_ceil(LOAD), load).concat();
         asked.sort_by_key(|a| a.cell.key());

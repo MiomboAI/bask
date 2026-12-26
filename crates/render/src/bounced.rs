@@ -57,7 +57,7 @@ impl Bounced {
         if set.exact {
             return Bounced::default();
         }
-        let scouts = (set.w * set.h * set.spp as usize / PATHS).clamp(4096, 262_144);
+        let scouts = (set.paths() / PATHS).clamp(4096, 262_144);
         let asked = scouted(scouts, |which| path::scout(r, set, Store::Bounced, which));
         let places: Vec<&[Asked]> = asked.chunk_by(|a, b| a.cell == b.cell).filter(|a| is_whole(r, a)).collect();
         let lit = light(r, set, Errand::Place(Store::Bounced), &places, |a| a.len() * EACH);

@@ -2,10 +2,10 @@
 //! them. Spread by a filter they turn into blotches, so they are first
 //! brought down to what their surroundings support.
 
+use super::lit::{all, Lit, LIT};
 use super::plane::Plane;
-use em_base::{par, Fx8, V3};
+use em_base::{Fx8, V3};
 use em_render::{Frame, Light, Part, PARTS};
-use std::array::from_fn;
 
 /// How many of the brightest samples around a pixel may be a coincidence; the
 /// next one is believed.
@@ -19,52 +19,79 @@ const GAIN: f32 = 5.0;
 /// ... or from the mean brightness around it.
 const LEVEL: f32 = 30.0;
 
-/// The mean of every kind of light without its outliers, and the variance of
-/// `Air` light.
-pub fn calm(f: &Frame) -> ([Vec<V3>; PARTS], Vec<f32>) {
-    let believed = f.light.each_ref().map(|l| believed(f, l));
-    // By how much single samples of a pixel are above what is believed there,
-    // or is brought by its others: the sun between leaves shines on some of
-    // the many samples of very few pixels.
-    let over = |l: &Light, most: f32, i: usize| {
-        let others = (l.mean[i] - l.peak[0][i] - l.peak[1][i]).luma();
-        let most = (most / l.count[i].max(1) as f32).max(others);
-        l.peak.each_ref().map(|p| (1.0 - most / p[i].luma().max(1e-30)).max(0.0))
-    };
-    let sure = |l: &Light, b: &Plane, i: usize| {
-        let [x, y] = over(l, b.pixel(i), i);
-        (l.mean[i] - l.peak[0][i] * x - l.peak[1][i] * y).luma().max(0.0)
-    };
-    let around = Plane::from_fn(f.w, f.h, |i| f.light.iter().zip(&believed).map(|(l, b)| sure(l, b, i)).sum()).blur(3);
-    let excess = |k: usize, i: usize| over(&f.light[k], believed[k].pixel(i).max(LEVEL * around.pixel(i)), i);
-    let mean = from_fn(|k| {
-        let l = &f.light[k];
-        let calm = |i: usize| {
-            let [x, y] = excess(k, i);
-            (l.mean[i] - l.peak[0][i] * x - l.peak[1][i] * y).max(V3::ZERO)
-        };
-        all(f, calm)
-    });
-    let k = Part::Air as usize;
-    let var = |i: usize| {
-        let (l, n) = (&f.light[k], f.light[k].count[i].max(1) as f32);
-        // The excess is taken out of the sum of the squares as well.
-        let wild: f32 = excess(k, i).iter().zip(&l.peak).map(|(x, p)| p[i].len2() * (1.0 - (1.0 - x).powi(2)) * n).sum();
-        let squares = f.var[i] * (n - 1.0) + l.mean[i].len2() - wild;
-        ((squares - mean[k][i].len2()) / (n - 1.0).max(1.0)).max(0.0)
-    };
-    let var = all(f, var);
-    (mean, var)
+/// Kinds of light of one size.
+struct Sheet<'a> {
+    w: usize,
+    h: usize,
+    light: Vec<&'a Light>,
+    /// How bright samples may be by the brightest ones around them.
+    believed: Vec<Plane>,
 }
 
-/// A value for every pixel.
-fn all<T: Send>(f: &Frame, of: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    par::map(f.h, |y| (y * f.w..(y + 1) * f.w).map(&of).collect::<Vec<_>>()).into_iter().flatten().collect()
+impl<'a> Sheet<'a> {
+    fn new(w: usize, h: usize, light: Vec<&'a Light>) -> Sheet<'a> {
+        let believed = light.iter().map(|l| believed(w, h, l)).collect();
+        Sheet { w, h, light, believed }
+    }
+
+    /// Mean brightness around every pixel, as far as it is certain.
+    fn around(&self) -> Plane {
+        let sure = |(l, b): (&&Light, &Plane), i: usize| {
+            let [x, y] = over(l, b.pixel(i), i);
+            (l.mean[i] - l.peak[0][i] * x - l.peak[1][i] * y).luma().max(0.0)
+        };
+        Plane::from_fn(self.w, self.h, |i| self.light.iter().zip(&self.believed).map(|s| sure(s, i)).sum()).blur(3)
+    }
+
+    /// By how much the two brightest samples of a pixel are above what is
+    /// believed, if it is so bright `around`.
+    fn excess(&self, k: usize, around: impl Fn(usize) -> f32, i: usize) -> [f32; 2] {
+        over(self.light[k], self.believed[k].pixel(i).max(LEVEL * around(i)), i)
+    }
+
+    fn calm(&self, k: usize, around: impl Fn(usize) -> f32 + Sync) -> Vec<V3> {
+        let l = self.light[k];
+        all(self.w, self.h, |i| {
+            let [x, y] = self.excess(k, &around, i);
+            (l.mean[i] - l.peak[0][i] * x - l.peak[1][i] * y).max(V3::ZERO)
+        })
+    }
+}
+
+/// By how much single samples of a pixel are above what is believed there, or
+/// is brought by its others: the sun between leaves shines on some of the many
+/// samples of very few pixels.
+fn over(l: &Light, most: f32, i: usize) -> [f32; 2] {
+    let others = (l.mean[i] - l.peak[0][i] - l.peak[1][i]).luma();
+    let most = (most / l.count[i].max(1) as f32).max(others);
+    l.peak.each_ref().map(|p| (1.0 - most / p[i].luma().max(1e-30)).max(0.0))
+}
+
+/// The mean of every kind of light without its outliers, and the variance of
+/// `Air` light. That from surfaces comes by the squares of `lit`.
+pub fn calm(f: &Frame, lit: &Lit) -> ([Vec<V3>; PARTS], Vec<f32>) {
+    let air = Sheet::new(f.w, f.h, vec![&f.light[Part::Air as usize]]);
+    let from = Sheet::new(lit.w, lit.h, LIT.iter().enumerate().map(|(k, _)| &*lit.light[k]).collect());
+    // Either kind of light makes the other's sparks more likely to be true.
+    let (seen, thrown) = (air.around(), from.around());
+    let shared = if f.side == 1 { seen.clone() } else { seen.half() };
+    let square = |i: usize| i / f.w / f.side * lit.w + i % f.w / f.side;
+    let around = |i: usize| seen.pixel(i) + thrown.pixel(square(i));
+    let [body, gloss] = [0, 1].map(|k| from.calm(k, |s| shared.pixel(s) + thrown.pixel(s)));
+    let mean = air.calm(0, around);
+    let var = |i: usize| {
+        let (l, n) = (air.light[0], air.light[0].count[i].max(1) as f32);
+        // The excess is taken out of the sum of the squares as well.
+        let wild: f32 = air.excess(0, around, i).iter().zip(&l.peak).map(|(x, p)| p[i].len2() * (1.0 - (1.0 - x).powi(2)) * n).sum();
+        let squares = f.var[i] * (n - 1.0) + l.mean[i].len2() - wild;
+        ((squares - mean[i].len2()) / (n - 1.0).max(1.0)).max(0.0)
+    };
+    let var = all(f.w, f.h, var);
+    ([mean, body, gloss], var)
 }
 
 /// How bright a sample may be, by the brightest ones around it.
-fn believed(f: &Frame, l: &Light) -> Plane {
-    let (w, h) = (f.w, f.h);
+fn believed(w: usize, h: usize, l: &Light) -> Plane {
     let each = l.count.iter().sum::<u32>() as f32 / (w * h) as f32;
     let reach = (2..FAR).find(|r| ((2 * r + 1) * (2 * r + 1)) as f32 * each >= ENOUGH).unwrap_or(FAR);
     let peaks = [0, 1].map(|s| Plane::from_fn(w, h, |i| l.peak[s][i].luma() * l.count[i] as f32));
@@ -127,7 +154,7 @@ mod tests {
         l.mean[sun] = V3::splat((4.0 * 1e6 + 60.0) / 64.0);
         l.peak.iter_mut().for_each(|p| p[sun] = V3::splat(1e6 / 64.0));
         let whole = l.mean[sun].x;
-        let ([mean, ..], var) = calm(&f);
+        let ([mean, ..], var) = calm(&f, &Lit::new(&f));
         assert_eq!(mean[sun].x, whole);
         assert!(mean[spark].x < 8.0, "spark left at {}", mean[spark].x);
         assert!(var[spark] < 60.0, "variance left at {}", var[spark]);

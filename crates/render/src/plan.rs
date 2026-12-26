@@ -12,22 +12,23 @@
 //! along with the reflectance that paths have met, glances take it out as well
 //! as paths would, for a fraction of the work.
 //!
-//! Pixels are judged by squares of four, and only what the squares around it
-//! have found decides about one. If it had a say itself, one that has met a
+//! Pixels are judged by squares of four, or by four such squares if every one
+//! shares its paths, and only what the squares around it have found decides
+//! about one. If it had a say itself, one that has met a
 //! rare glint would get more paths that water it down, one that has missed it
 //! would not get another chance, and glints would come out too dark.
 
 use crate::path::Probe;
 use em_base::par;
 
-/// Side of the squares of pixels that are judged together.
+/// Side of the squares of places that are judged together.
 pub const SIDE: usize = 2;
 /// Squares to each side that decide about the one in the middle.
 const REACH: usize = 2;
 /// Most samples that a pixel gets, as a multiple of the average.
 const MOST: u32 = 16;
 /// Fewest: one alone does not tell how far off it may be.
-const LEAST: u32 = 2;
+pub const LEAST: u32 = 2;
 /// Largest variance relative to the brightness squared that counts. Beyond it
 /// are rare bright samples, which more of them would hardly even out.
 const WILD: f32 = 16.0;
@@ -40,10 +41,11 @@ const BARE: f32 = 2.0;
 const LEAST_LIT: f32 = 0.1;
 
 pub struct Plan {
-    /// Squares side by side.
+    /// Squares side by side, and pixels along the side of one.
     w: usize,
-    /// By square, how many paths each of its pixels gets, and how many samples
-    /// in all.
+    side: usize,
+    /// By square, how many paths there are to a place in it, and how many
+    /// samples in all.
     counts: Vec<[u32; 2]>,
 }
 
@@ -78,9 +80,10 @@ fn grant(scale: f32, range: [u32; 2]) -> [u32; BINS] {
 }
 
 impl Plan {
-    /// Spread the work of `spp` paths per pixel over a picture that is `w`
-    /// squares wide, by what those of the `first` round say of each.
-    pub fn new(w: usize, first: u32, spp: u32, probes: &[Probe]) -> Plan {
+    /// Spread the work of `spp` paths per place over a picture that is `w`
+    /// squares of `side` pixels wide, by what those of the `first` round say
+    /// of each. A place is a pixel, or several that share their paths.
+    pub fn new([w, side]: [usize; 2], first: u32, spp: u32, probes: &[Probe]) -> Plan {
         let n = probes.len();
         let mean = probes.iter().map(|p| p.light).sum::<f32>() / n as f32;
         let dark = (mean * DARK).powi(2).max(1e-30);
@@ -123,21 +126,21 @@ impl Plan {
             }
         }
         let grant = grant(lo, range);
-        Plan { w, counts: rows(w, n, |y, x| bins[y * w + x].map(|k| grant[k as usize])) }
+        Plan { w, side, counts: rows(w, n, |y, x| bins[y * w + x].map(|k| grant[k as usize])) }
     }
 
-    /// How many paths a pixel gets.
+    /// How many paths the place of a pixel gets.
     pub fn paths(&self, x: usize, y: usize) -> u32 {
         self.of(x, y)[0]
     }
 
     /// How many samples it gets in all.
     pub fn samples(&self, x: usize, y: usize) -> u32 {
-        self.of(x, y)[1].max(LEAST)
+        self.of(x, y)[1]
     }
 
     fn of(&self, x: usize, y: usize) -> [u32; 2] {
-        self.counts[y / SIDE * self.w + x / SIDE]
+        self.counts[y / self.side * self.w + x / self.side]
     }
 }
 
@@ -173,7 +176,7 @@ mod tests {
     fn samples_go_where_the_noise_is() {
         let (w, h) = (64, 32);
         let probe = |i: usize| Probe { lit: if i % w < 16 { 1.0 } else { 0.01 }, ..PROBE };
-        let p = Plan::new(w, 1, 16, &(0..w * h).map(probe).collect::<Vec<_>>());
+        let p = Plan::new([w, SIDE], 1, 16, &(0..w * h).map(probe).collect::<Vec<_>>());
         let sum: u32 = p.counts.iter().map(|c| c[0]).sum();
         assert!(sum <= (16 * w * h) as u32 && sum > (12 * w * h) as u32, "{sum}");
         assert!(p.paths(4, 10) >= 32 && p.paths(100, 10) <= 12, "{} {}", p.paths(4, 10), p.paths(100, 10));
@@ -191,7 +194,7 @@ mod tests {
         let leaves = Probe { lit: 1.0, met: [0.0625, 0.0], both: [0.25, 0.0], ..PROBE };
         let lamps = Probe { lit: 0.0, seen: 1.0, ..PROBE };
         let probe = |i: usize| if i % w < 32 { leaves } else { lamps };
-        let p = Plan::new(w, 1, 16, &(0..w * h).map(probe).collect::<Vec<_>>());
+        let p = Plan::new([w, SIDE], 1, 16, &(0..w * h).map(probe).collect::<Vec<_>>());
         for x in [10, 100] {
             assert!(p.paths(x, 10) == 1 && p.samples(x, 10) >= 48, "{} of {}", p.paths(x, 10), p.samples(x, 10));
         }
@@ -203,7 +206,7 @@ mod tests {
         let (w, h, at, far) = (64, 32, 8 * 64 + 9, 20 * 64 + 40);
         let mut probes = vec![PROBE; w * h];
         probes[at] = Probe { light: 9.0, lit: 700.0, seen: 700.0, ..PROBE };
-        let counts = Plan::new(w, 1, 16, &probes).counts;
+        let counts = Plan::new([w, SIDE], 1, 16, &probes).counts;
         assert_eq!(counts[at], counts[far]);
         assert!(counts[at + 1] > counts[far], "{:?} {:?}", counts[at + 1], counts[far]);
     }

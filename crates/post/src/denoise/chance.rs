@@ -28,15 +28,13 @@ const SPREAD: f32 = 0.01;
 /// spark in it, it knows less than those around.
 const OWN: f32 = 0.5;
 
-/// Three channels in planes.
-type Colour = [Plane; 3];
-
 /// Light whose samples have `met` a reflectance, divided by the one that is
 /// `there` as far as all samples can tell, with their `doubt` about it as
 /// variance.
-pub fn even(w: usize, h: usize, light: &[V3], met: &[V3], (there, doubt): (&[V3], &[f32])) -> Signal {
-    let colour = |v: &[V3]| -> Colour { from_fn(|c| Plane::from_fn(w, h, |i| v[i][c])) };
-    let known = known(&colour(there), &Plane::from_fn(w, h, |i| doubt[i]));
+pub fn even(light: &[V3], met: &[V3], there: &[Plane], doubt: &Plane) -> Signal {
+    let (w, h) = (doubt.w, doubt.h);
+    let colour = |v: &[V3]| -> [Plane; 3] { from_fn(|c| Plane::from_fn(w, h, |i| v[i][c])) };
+    let known = known(there, doubt);
     let (light, met) = (colour(light), colour(met));
     let [r, g, b, var] = fill(w, h, |x, y| {
         let mut out = [Fx8::zero(); 4];
@@ -57,7 +55,7 @@ pub fn even(w: usize, h: usize, light: &[V3], met: &[V3], (there, doubt): (&[V3]
 /// A reflectance as all samples around a pixel tell it together. What differs
 /// by more than their noise is a pattern, and stays: even a small part of what
 /// lies across an edge would bring its light along.
-fn known(there: &Colour, doubt: &Plane) -> Colour {
+fn known(there: &[Plane], doubt: &Plane) -> [Plane; 3] {
     fill(doubt.w, doubt.h, |x, y| {
         let (mut sum, mut squares, mut luck) = ([Fx8::zero(); 3], Fx8::zero(), Fx8::zero());
         for (x, y) in around(x, y) {
@@ -152,6 +150,10 @@ mod tests {
     /// Samples by pixel that bring light.
     const N: usize = 4;
 
+    fn planes(v: &[V3]) -> [Plane; 3] {
+        from_fn(|c| Plane::from_fn(W, H, |i| v[i][c]))
+    }
+
     /// A pixel by its samples, `all` of which meet one of two surfaces of the
     /// reflectances `[a, b]`, and the first few of which bring light that
     /// `lamps` throw there. Returns the light that is left beside the true one,
@@ -174,7 +176,7 @@ mod tests {
             there.push(V3::splat(t));
             noise.push(3.0 * n);
         }
-        let out = even(W, H, &light, &met, (&there, &noise));
+        let out = even(&light, &met, &planes(&there), &Plane::from_fn(W, H, |i| noise[i]));
         let mix = |[a, b]: [f32; 2], i: usize| a * share(i) + b * (1.0 - share(i));
         // The filter multiplies light by the reflectance that is there.
         let rms = |v: &dyn Fn(usize) -> f32| {
@@ -207,7 +209,7 @@ mod tests {
         let lit = |i: usize| 100.0 * albedo + Rng::new(i as u32 + 1).gauss() * sigma + if i == spark { 200.0 } else { 0.0 };
         let light: Vec<V3> = (0..W * H).map(|i| V3::splat(lit(i))).collect();
         let surface = vec![V3::splat(albedo); W * H];
-        let out = even(W, H, &light, &surface, (&surface, &vec![0.0; W * H]));
+        let out = even(&light, &surface, &planes(&surface), &Plane::new(W, H));
         let told = |i: usize| out.var.pixel(i) * albedo * albedo / (3.0 * sigma * sigma);
         let far: Vec<f32> = (16 * W..W * H).map(told).collect();
         let mean = far.iter().sum::<f32>() / far.len() as f32;

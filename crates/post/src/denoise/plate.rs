@@ -3,10 +3,12 @@
 //! planes.
 
 use super::chance;
+use super::lit::{Lit, LIT};
 use super::outlier;
+use super::plane::Plane;
 use super::signal::Signal;
 use em_base::{Xf, V3};
-use em_render::{Frame, Overlay, Part, PARTS};
+use em_render::{Frame, Overlay, Part};
 use em_scene::Camera;
 
 /// Reflectances below this divide nothing: there is no pattern to protect.
@@ -25,39 +27,34 @@ pub enum Guide {
 }
 pub const GUIDES: [Guide; 4] = [Guide::Body, Guide::Gloss, Guide::Normal, Guide::Depth];
 
-/// Everything the filter looks at.
+/// A picture of light and of what tells which of its pixels belong together.
 pub struct Layers {
-    /// Light by `Part`, divided by its reflectance.
-    pub light: [Signal; PARTS],
+    pub w: usize,
+    pub h: usize,
+    /// Kinds of light, and they themselves divided by their reflectance.
+    pub kinds: &'static [Part],
+    pub light: Vec<Signal>,
     /// Indexed by `Guide`.
     pub guides: [Signal; GUIDES.len()],
+    /// First surfaces, as in `Frame`.
+    pub item: Vec<u32>,
+    pub pos: Vec<V3>,
 }
 
 pub struct Plate {
     pub w: usize,
     pub h: usize,
     pub camera: Camera,
-    pub(super) layers: Layers,
+    /// All kinds of light in the order of `Part`. Those from surfaces are in a
+    /// smaller picture of their own if squares of pixels share them.
+    pub(super) layers: Vec<Layers>,
     pub(super) overlay: Vec<Overlay>,
-    /// First surfaces, as in `Frame`.
-    pub(super) item: Vec<u32>,
-    pub(super) pos: Vec<V3>,
     pub(super) items: Vec<(u64, Xf)>,
 }
 
 impl Plate {
     pub fn new(f: &Frame) -> Plate {
-        let (w, h, g) = (f.w, f.h, &f.guides);
-        let (calm, var) = outlier::calm(f);
-        let light = Part::ALL.map(|part| {
-            let light = &calm[part as usize];
-            match part {
-                // What is seen directly has met nothing to divide it by.
-                Part::Air => Signal::colour(w, h, |i| light[i], |i| var[i]),
-                Part::Body => chance::even(w, h, light, &g.met[0], (&g.body, &g.var[Guide::Body as usize])),
-                Part::Gloss => chance::even(w, h, light, &g.met[1], (&g.gloss, &g.var[Guide::Gloss as usize])),
-            }
-        });
+        let (w, h, g, lit) = (f.w, f.h, &f.guides, Lit::new(f));
         let guides = GUIDES.map(|k| {
             let var = &g.var[k as usize];
             match k {
@@ -67,16 +64,27 @@ impl Plate {
                 Guide::Depth => Signal::scalar(w, h, |i| g.depth[i] * DEPTH, |i| var[i] * DEPTH * DEPTH),
             }
         });
-        Plate {
-            w,
-            h,
-            camera: f.camera.clone(),
-            layers: Layers { light, guides },
-            overlay: f.overlay.clone(),
-            item: f.item.clone(),
-            pos: f.pos.clone(),
-            items: f.items.clone(),
-        }
+        // The same for squares, if light comes by them.
+        let small = (f.side > 1).then(|| guides.each_ref().map(Signal::half));
+        let doubt = |k: usize| {
+            let own = Plane::from_fn(w, h, |i| g.var[k][i]);
+            if f.side > 1 { own.half().map(|v| 0.25 * v) } else { own }
+        };
+        let (calm, var) = outlier::calm(f, &lit);
+        let [air, body, gloss] = &calm;
+        let there = small.as_ref().unwrap_or(&guides);
+        let even = |light: &[V3], k: usize| chance::even(light, &lit.met[k], &there[k].c, &doubt(k));
+        // What is seen directly has met nothing to divide it by.
+        let (air, from) = (Signal::colour(w, h, |i| air[i], |i| var[i]), [even(body, 0), even(gloss, 1)]);
+        let picture = |kinds, light: Vec<Signal>, guides| Layers { w, h, kinds, light, guides, item: f.item.clone(), pos: f.pos.clone() };
+        let layers = match small {
+            None => vec![picture(&Part::ALL, std::iter::once(air).chain(from).collect(), guides)],
+            Some(small) => {
+                let from = Layers { w: lit.w, h: lit.h, kinds: &LIT, light: from.into(), guides: small, item: lit.item.to_vec(), pos: lit.pos.to_vec() };
+                vec![picture(&[Part::Air], vec![air], guides), from]
+            }
+        };
+        Plate { w, h, camera: f.camera.clone(), layers, overlay: f.overlay.clone(), items: f.items.clone() }
     }
 }
 

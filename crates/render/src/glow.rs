@@ -90,7 +90,7 @@ impl Glow {
             return Glow::default();
         }
         let lit = |(i, item)| if soaks(item) { Source::new(r, i as u32, set).and_then(Source::lit) } else { None };
-        Glow { bodies: r.scene.items.iter().enumerate().map(lit).collect(), cells: Cells::new(set.w * set.h) }
+        Glow { bodies: r.scene.items.iter().enumerate().map(lit).collect(), cells: Cells::new(set.squares()) }
     }
 
     /// Is the direct light counted here of walks through `item` that come out
@@ -154,9 +154,9 @@ impl<'a> Source<'a> {
         let table = Table::new(mesh.tri.len(), 1, |t, _| area(t));
         let (area, bounds) = (table.sum, it.bounds());
         let seen = r.view.sees(bounds.center()) || bounds.corners().iter().any(|&c| r.view.sees(c));
-        let px = r.view.pixel(bounds.center()) * if seen { 1.0 } else { UNSEEN };
+        let px = r.view.pixel(bounds.center()) * set.side as f32 * if seen { 1.0 } else { UNSEEN };
         let wanted = WALKS * area / (px * px);
-        let walks = wanted.min((set.w * set.h) as f32);
+        let walks = wanted.min(set.squares() as f32);
         let far = FAR * px * (wanted / walks).sqrt();
         let s = Source { r, item, table, area, walks, far };
         let spots: Vec<Spot> = (0..GROUP as u32).map(|i| s.spot(i)).collect();

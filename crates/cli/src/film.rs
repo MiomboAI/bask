@@ -2,6 +2,7 @@
 
 use crate::args::Args;
 use crate::clock::Clock;
+use crate::effort::fewest;
 use crate::encode::{Encoder, Format};
 use crate::sound;
 use crate::source::Source;
@@ -28,7 +29,7 @@ pub fn render(args: &Args) -> Result<(), String> {
     let source = Source::open(args)?;
     let film = &source.film;
     let ((w, h), fps) = (args.size((film.w, film.h)), film.fps);
-    let spp = args.num("spp").or(args.on("draft").then_some(4.0)).map(|n| n as u32);
+    let spp = args.num("spp").or(args.on("draft").then(|| fewest(w, h).min(1.0)));
     let out = args.get("o").unwrap_or("out.mp4");
     let format = Format::of(out)?;
     let mut enc = None;
