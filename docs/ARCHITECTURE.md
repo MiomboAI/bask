@@ -151,14 +151,16 @@ two if it is the first that the path meets. Paths with little light left to carr
 
 Half of the samples go evenly to all pixels; `plan` spreads the rest by how
 much the first ones disagreed and how much work they were, so `Settings::spp`
-is an average. How many a shot gets is found by trial (`effort` in `em-cli`):
-two of its frames are taken twice at four paths per pixel, and what is not the
-same in both after the filter would crawl from frame to frame. Narrow lobes
-that a path meets after a wide one are blurred a little, less the more samples
-there are, and at no loss of light: lamps seen by way of glossy things are then
-found by asking them instead of by accident. `Settings::exact` leaves both out,
-for references; `ShotCache::exact` does the same for the pictures of scenery
-behind them.
+is an average. The neighbours of a pixel decide about it, not what it has found
+itself: otherwise a rare glint would be watered down where it was met and given
+up where it was missed. How many a shot gets is found by trial (`effort` in
+`em-cli`): two of its frames are taken twice at four paths per pixel, and what
+is not the same in both after the filter would crawl from frame to frame.
+Narrow lobes that a path meets after a wide one are blurred a little, less the
+more samples there are, and at no loss of light: lamps seen by way of glossy
+things are then found by asking them instead of by accident. `Settings::exact`
+leaves both out, for references; `ShotCache::exact` does the same for the
+pictures of scenery behind them.
 
 Haze between two surfaces is lit at a few points of the way (`path/air`). On
 the way from the lens two things are looked after apart, each read at eight

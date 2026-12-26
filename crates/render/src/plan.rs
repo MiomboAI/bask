@@ -4,14 +4,18 @@
 //! paths. How much they disagree, relative to the brightness of the place,
 //! and how much work they are tells how to spread the others: the least error
 //! is left when their number follows the root of variance over work.
+//!
+//! Only what the pixels around it have found decides about a pixel. If it had
+//! a say itself, one that has met a rare glint would get more paths that water
+//! it down, one that has missed it would not get another chance, and glints
+//! would come out too dark.
 
 use crate::path::Probe;
 use em_base::par;
 
 /// Most samples a pixel gets, in first rounds.
 const MOST: f32 = 32.0;
-/// Pixels to each side whose spread is taken together: a few samples of one
-/// pixel say little.
+/// Pixels to each side that decide about the one in the middle.
 const REACH: usize = 2;
 /// Largest variance relative to the brightness squared that counts. Beyond it
 /// are rare bright samples, which more of them would hardly even out.
@@ -63,11 +67,11 @@ impl Plan {
     pub fn new(w: usize, few: u32, spp: u32, probes: &[Probe]) -> Plan {
         let mean = probes.iter().map(|p| p.light).sum::<f32>() / probes.len() as f32;
         let dark = (mean * DARK).powi(2).max(1e-30);
-        let noise = blur(w, probes, |p| (p.var / (p.light * p.light + dark)).min(WILD));
-        let work = blur(w, probes, |p| p.work);
+        let noise = around(w, probes, |p| (p.var / (p.light * p.light + dark)).min(WILD));
+        let work = around(w, probes, |p| p.work);
         let bins = rows(w, probes.len(), |y, x| bin((noise[y * w + x] / work[y * w + x]).sqrt()));
         let mut sums = [0.0f64; BINS];
-        bins.iter().zip(&work).for_each(|(k, w)| sums[*k as usize] += *w as f64);
+        bins.iter().zip(probes).for_each(|(k, p)| sums[*k as usize] += p.work as f64);
         // Find the scale at which the wishes add up to what there is.
         let budget = sums.iter().sum::<f64>() * spp as f64;
         let (mut lo, mut hi) = (1e-6f32, 1e6f32);
@@ -96,18 +100,18 @@ fn rows<T: Default + Copy + Send>(w: usize, n: usize, f: impl Fn(usize, usize) -
     out
 }
 
-/// Mean of `f` over a square of `REACH` pixels to each side.
-fn blur(w: usize, probes: &[Probe], f: impl Fn(&Probe) -> f32 + Sync) -> Vec<f32> {
-    /// Mean of `at` over the numbers below `n` that are close to `i`.
-    fn mean(i: usize, n: usize, at: impl Fn(usize) -> f32) -> f32 {
-        let near = i.saturating_sub(REACH)..(i + REACH + 1).min(n);
-        let len = near.len();
-        near.map(at).sum::<f32>() / len as f32
-    }
+/// Mean of `f` over the pixels up to `REACH` to each side, but for the one in
+/// the middle.
+fn around(w: usize, probes: &[Probe], f: impl Fn(&Probe) -> f32 + Sync) -> Vec<f32> {
+    let near = |i: usize, n: usize| i.saturating_sub(REACH)..(i + REACH + 1).min(n);
     let (n, h) = (probes.len(), probes.len() / w);
     let own = rows(w, n, |y, x| f(&probes[y * w + x]));
-    let across = rows(w, n, |y, x| mean(x, w, |x| own[y * w + x]));
-    rows(w, n, |y, x| mean(y, h, |y| across[y * w + x]))
+    let across = rows(w, n, |y, x| near(x, w).map(|x| own[y * w + x]).sum::<f32>());
+    rows(w, n, |y, x| {
+        let all = near(y, h).map(|y| across[y * w + x]).sum::<f32>();
+        let others = near(x, w).len() * near(y, h).len() - 1;
+        (all - own[y * w + x]).max(0.0) / others.max(1) as f32
+    })
 }
 
 #[cfg(test)]
@@ -125,5 +129,16 @@ mod tests {
         assert!(p.total(4, 10) >= 32 && p.total(50, 10) <= 12, "{} {}", p.total(4, 10), p.total(50, 10));
         assert_eq!([1, 2, 4, 6, 16, 24, 64].map(first_round), [1, 2, 2, 2, 8, 8, 32]);
         assert_eq!([0.0, 13.0, 27.0, 39.0, 53.0, 1e9].map(|v| round(v, 8)), [8, 16, 24, 32, 48, 256]);
+    }
+
+    /// A pixel that has met a glint gets as many as one that has not.
+    #[test]
+    fn nobody_judges_himself() {
+        let (w, h, at, far) = (64, 32, 8 * 64 + 9, 20 * 64 + 40);
+        let mut probes = vec![Probe { light: 1.0, var: 0.01, work: 5.0 }; w * h];
+        probes[at] = Probe { light: 9.0, var: 700.0, work: 5.0 };
+        let total = Plan::new(w, 8, 16, &probes).total;
+        assert_eq!(total[at], total[far]);
+        assert!(total[at + 1] > total[far], "{} {}", total[at + 1], total[far]);
     }
 }
