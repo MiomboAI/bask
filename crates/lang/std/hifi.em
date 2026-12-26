@@ -80,8 +80,8 @@ def _tonearm : steel polished
 def turntable say="Night Songs" sleeve=rgb(.42,.07,.03) deck=rgb(.014,.014,.015) turning=1 : walnut
   a = turning*t*200
   for i 2
-    box 45,8,2 round .2 at 0,1.5,(i-.5)*34
-    box 2,8,32 at (i-.5)*43,1.5,0
+    box 45,8,2 round .2 walnut board 40 at 0,1.5,(i-.5)*34
+    box 2,8,32 walnut board 40 at (i-.5)*43,1.5,0
   for i 4
     lathe 0,0 2.2,0 2.3,.3 2,1.6 0,1.6 round .15 rubber at (i%2-.5)*36,0,(floor(i/2)-.5)*27
   box 44,.4,35 round .16 lacquer color deck rough .22 at 0,9.35,0
