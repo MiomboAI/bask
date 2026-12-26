@@ -332,7 +332,7 @@ impl Film {
             things = Aabb::new(v3(-90.0, 0.0, -60.0), v3(90.0, 130.0, 60.0));
         }
         let room = set.as_ref().map_or(Aabb::new(V3::splat(-1e7), V3::splat(1e7)), |s| s.inside());
-        let rig = Rig::new(view, aspect, dur, shot as u32, &Site { names: &m.names, things, room });
+        let rig = Rig::new(view, aspect, dur, &Site { names: &m.names, things, room });
         let (center, reach) = rig.interest(&m.names);
         let subject = Subject::new((center, reach), set.as_ref().and_then(|s| s.lux), sky.as_ref());
         let walls = set.as_ref().map(|s| s.walls());

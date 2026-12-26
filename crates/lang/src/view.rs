@@ -295,7 +295,8 @@ pub struct Rig {
     front: V3,
     /// Depth of each focus target from the lens, relative to the aim point.
     focus: Vec<f32>,
-    /// Makes the hand of this shot its own.
+    /// What is left to chance, the hand and the side taken: it hangs on what
+    /// is filmed, so that other shots in the film change nothing here.
     seed: u32,
 }
 
@@ -407,8 +408,9 @@ impl Target {
 }
 
 impl Rig {
-    pub fn new(view: View, aspect: f32, dur: f32, seed: u32, site: &Site) -> Rig {
+    pub fn new(view: View, aspect: f32, dur: f32, site: &Site) -> Rig {
         let target = Target::of(&view, site);
+        let seed = view.subject.iter().fold(0, |h, name| hash::combine(h, hash::bytes64(name.as_bytes()) as u32));
         let c = target.size.center();
         let reach = target.size.size().max_comp().max(1.0);
         let beside = |n: &Named| {
