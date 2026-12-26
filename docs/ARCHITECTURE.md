@@ -130,12 +130,21 @@ the way that more of the light takes, and a companion (`Paths::split`) goes the
 other. Both make one sample, so what is seen in a glass and what is seen through
 it are there in every pixel.
 
-The filter has to make do with one path per pixel, of which nobody can say how
-far off it is. So it always asks the pixels around: a sample is a spark if it is
-far brighter than the sixth brightest of some 75 samples near it (`outlier`),
-and light may be as far off as that of the pixels around is from what their
-reflectance explains (`chance`). `regain` gives every surface back what it lost
-with its sparks, which in a picture of few paths are the indirect light itself.
+The filter has to make do with one path per pixel or less, of which nobody can
+say how far off it is. So it always asks the pixels around: a sample is a spark
+if it is far brighter than the sixth brightest of some 75 samples near it
+(`outlier`), and light may be as far off as that of the pixels around is from
+what their reflectance explains (`chance`). `regain` gives every surface back
+what it lost with its sparks, which in a picture of few paths are the indirect
+light itself.
+
+What an eye sees of noise goes by the paths there are to a piece of the
+picture, not by how many pixels it is cut into. With less than one path per
+pixel, squares of four share them (`Settings::side`). Every pixel is still
+looked at twice, so that edges and textures are those of the whole picture.
+What surfaces send is a picture of half the size until it is clean
+(`denoise/lit`). Then the guides tell how it goes on between the squares: a
+pixel takes the light of those that look like it (`denoise/enlarge`).
 
 One window of the filter cannot tell blotches wider than itself from light. The
 fit is therefore repeated on the picture at half and at a quarter of its size,
@@ -170,30 +179,29 @@ went by (`Facing::sees`) until it knows whether its next ray meets a light.
 
 A quarter of the paths, but at least one, goes to every pixel; `plan` spreads
 the rest by how much these disagreed and how much work they were, so
-`Settings::spp` is an average. Pixels are judged by squares of four, and by the
-squares around their own, not by what they have found themselves: otherwise a
-rare glint would be watered down where it was met and given up where it was
-missed. There are two kinds of samples: paths, which bring light, and glances
-(`Errand::Glance`), which end at the first rough surface and tell what is there.
-Where leaves are finer than a pixel or things out of focus, this is most of what
-paths disagree about, and a glance settles it for a tenth to a half of the work:
-light goes along with the reflectance that the few paths have met
-(`Guides::met`), and is moved to the one that all samples have seen
-(`denoise/chance`). Work is counted in nanoseconds, but from what a path did
-(`path::work`, fitted to 19 scenes), never by a clock: the same film has to be
-the same picture. Pixels that may show the sun get enough samples for some
-dozens to meet it (`bokeh/sun`), because how much of it leaves let through
+`Settings::spp` is an average, of squares if these share their paths. Pixels are
+judged by squares of four, and by the squares around their own, not by what they
+have found themselves: otherwise a rare glint would be watered down where it was
+met and given up where it was missed. There are two kinds of samples: paths,
+which bring light, and glances (`Errand::Glance`), which end at the first rough
+surface and tell what is there. Where leaves are finer than a pixel or things
+out of focus, this is most of what paths disagree about, and a glance settles it
+for a tenth to a half of the work: light goes along with the reflectance that
+the few paths have met (`Guides::met`), and is moved to the one that all samples
+have seen (`denoise/chance`). Work is counted in nanoseconds, but from what a
+path did (`path::work`, fitted to 19 scenes), never by a clock: the same film
+has to be the same picture. Pixels that may show the sun get enough samples for
+some dozens to meet it (`bokeh/sun`), because how much of it leaves let through
 decides about the glare over half of the picture; far out of focus it is drawn
 like any lamp. How many a shot gets is found by trial (`effort` in `em-cli`):
-one of its frames is taken twice with one path per pixel and cleaned with the
-help of every other frame around it, once the even and once the odd ones. What
-is not the same in both would crawl from frame to frame. Large pictures need
-fewer paths per pixel, since their pixels are smaller to the eye.
-Narrow lobes that a path meets after a wide one are blurred a little, less the
-more samples there are, and at no loss of light: lamps seen by way of glossy
-things are then found by asking them instead of by accident. `Settings::exact`
-leaves both out, for references; `ShotCache::exact` does the same for the
-pictures of scenery behind them.
+one of its frames is taken twice with half a million paths, the fewest that a
+picture gets whatever its size, and cleaned with the help of every other frame
+around it, once the even and once the odd ones. What is not the same in both
+would crawl from frame to frame. Narrow lobes that a path meets after a wide one
+are blurred a little, less the more samples there are, and at no loss of light:
+lamps seen by way of glossy things are then found by asking them instead of by
+accident. `Settings::exact` leaves both out, for references; `ShotCache::exact`
+does the same for the pictures of scenery behind them.
 
 Haze between two surfaces is lit at a few points of the way (`path/air`). On
 the way from the lens two things are looked after apart, each read at eight
@@ -236,16 +244,18 @@ picture and left out by them. `glow` follows lamps into translucent bodies and
 keeps what comes out far from where it went in. `spots` are places that lamps
 light up, found by rays from the lamps; rough surfaces ask them like lamps,
 weighed against meeting them by chance. Each place keeps its surface (`Skin`)
-and answers with what that sends to the one who asks, but for narrow
-highlights, which paths find better. `bounced` is light that has been around: a
-few rays find out where scattered paths will end up, each of these places is
-lit once, and a path that meets one knows what the body there gets. It goes on
-only for the gloss. `blurred` does the same for what the lens shows out of
-focus, for all of its light: a pixel sees a dozen such places, so they may be
-lit by few paths each and settle the rest among themselves (`pooled`): what one
-of them alone has got is spread over those around it, as far as nobody sees it.
-`clouds` reads the density of smoke and steam from a net. None of them knows
-the seed, so what is left of their errors stands still instead of flickering.
+and answers with what that sends to the one who asks, but for narrow highlights,
+which paths find better. `bounced` is light that has been around: a few rays
+find out where scattered paths will end up, each of these places is lit once,
+and a path that meets one knows what the body there gets. It goes on only for
+the gloss. `blurred` does the same for what the lens shows out of focus, for all
+of its light: a pixel sees a dozen such places, so they may be lit by few paths
+each, all in all as many as the sharp parts of the picture get, and settle the
+rest among themselves (`pooled`). What one of them alone has got is spread over
+those around it, as far as nobody sees it, and in the end every region has as
+much light as its paths have found: luck is rare, but it is light. `clouds`
+reads the density of smoke and steam from a net. None of them knows the seed, so
+what is left of their errors stands still instead of flickering.
 
 `Matter` is what rays meet: geometry with its materials, of the scene or of
 its scenery. `Matter::dim` answers shadow rays with a share of light: panes,
@@ -311,8 +321,11 @@ are tuned against field recordings with `examples/texture.rs`.
 - Speed changes must not change the picture: `em bench` error must stay within
   noise. Picture changes are judged by eye on fixed frames, against photographs.
   The bench shows small pictures; blur, edges and texture are as many pixels
-  wide as in a film with `--zoom 5`. `seen` and `stir` are error and flicker as
-  an eye sees them, which blends grain but not blotches.
+  wide as in a film with `--zoom 5`. `psnr`, `seen` and `patch` are the error by
+  pixel, blended as an eye does, and of broad patches; `flicker`, `stir` and
+  `sway` are the same for what changes from one frame to the next. Frames that
+  are clean each by itself may still sway, and then the filter takes it for a
+  change of light: look at films, not only at pictures.
 - Log every experiment, also the failed ones, in `bench/ledger.jsonl`.
 - Code reads like the rest: small modules, one job each, comments say why.
   If a feature does not fit the structure, change the structure first.
