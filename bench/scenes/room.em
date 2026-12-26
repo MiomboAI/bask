@@ -2,10 +2,10 @@
 // real geometry, nothing is baked.
 mod everyday
 mat plaster color=#d8d2c6
-  color = color*(1+.05*fbm(p*.05,3))
+  color = color*(1+.05*sfbm(p*.05,3))
   rough = .7
 mat wood color=#9a6b42
-  color = color*(1+.2*fbm(p*(.02,.3,.3),3))
+  color = color*(1+.2*sfbm(p*(.02,.3,.3),3))
   rough = .42
 mat cloth color=#7d3f34
   rough = .9

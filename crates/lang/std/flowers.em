@@ -9,8 +9,8 @@
 // `foot` tints where they grow from the heart, as far up as `deep`.
 mat petal color=rgb(.80,.79,.75) foot=rgb(.62,.66,.40) deep=.22 veins=.10
   who = hash(floor(uv.x)+id*91)
-  line = fbm((uv.x*34,uv.y*1.6,id),4)
-  patch = fbm((uv.x*3,uv.y*2.5,id+5),3)
+  line = sfbm((uv.x*34,uv.y*1.6,id),4)
+  patch = sfbm((uv.x*3,uv.y*2.5,id+5),3)
   color = mix(foot,color,smooth(0,deep,uv.y+.12*line))*(1+.24*(who-.5)+2*veins*line+.22*patch)
   through = .48
   rough = .5
@@ -19,13 +19,13 @@ mat petal color=rgb(.80,.79,.75) foot=rgb(.62,.66,.40) deep=.22 veins=.10
   thin = 1
 
 mat greenstem color=rgb(.125,.205,.055)
-  color = color*(1+.35*fbm((p.x*3,p.y*.3,p.z*3),3))
+  color = color*(1+.35*sfbm((p.x*3,p.y*.3,p.z*3),3))
   rough = .5
   spec = .4
 
 // Broad smooth leaves with lines along them, and duller ones.
 mat strapleaf color=rgb(.115,.190,.070)
-  line = fbm((uv.x*40,uv.y*1.5,id),3)
+  line = sfbm((uv.x*40,uv.y*1.5,id),3)
   color = color*(1+.25*line+.3*(hash(floor(uv.x)+id*7)-.5))
   through = .42
   rough = .40
@@ -47,7 +47,7 @@ mat floret color=rgb(.66,.40,.015)
   rough = .75
   spec = .2
 
-def stem h=20 r=.12 bow=1 cut=0 coarse=1 : greenstem
+def _stem h=20 r=.12 bow=1 cut=0 coarse=1 : greenstem
   a = -1..1
   b = -1..1
   s = max(cut,h*.02)
@@ -60,7 +60,7 @@ def daisy h=22..38 r=2.4 cut=0 crowd=1 coarse=1 kinds=8 : petal
   long = if(cut>0,max(14,cut*(1.7..2.1)),h)
   few = max(8,floor(21/coarse))
   s = r*crowd
-  stem long .11*crowd bow long*.05 cut cut coarse coarse
+  _stem long .11*crowd bow long*.05 cut cut coarse coarse
   if coarse<4
     for i 3
       leaf long*(.13..0.2) 1.1*crowd widest .75 tip .6 teeth 5 depth .3 droop 40..80 seg 8/coarse at 0,max(cut*1.15,long*(.02+.13*i)),0 turn i*137 strapleaf
@@ -73,7 +73,7 @@ def daisy h=22..38 r=2.4 cut=0 crowd=1 coarse=1 kinds=8 : petal
 // A seed head with velvet rays on its lid.
 mat poppypod color=rgb(.115,.145,.055)
   ray = smooth(.35,.05,abs(fract(angle(p)*1.5915)-.5))*smooth(.8,.95,up)
-  color = mix(color,rgb(.030,.020,.022),ray)*(1+.3*fbm(p*9,3))
+  color = mix(color,rgb(.030,.020,.022),ray)*(1+.3*sfbm(p*9,3))
   rough = .7
   spec = .3
 
@@ -81,7 +81,7 @@ def poppy h=38..62 r=3.6..4.7 cut=0 crowd=1 coarse=1 kinds=12 : petal color rgb(
   long = if(cut>0,max(14,cut*(1.7..2.1)),h)
   s = r*crowd
   wide = 34..74
-  stem long .15*crowd bow long*.08 cut cut coarse coarse
+  _stem long .15*crowd bow long*.08 cut cut coarse coarse
   if cut<1&coarse<4
     fronds 4 length long*.42 width long*.16 pairs 7/coarse slim .32 lean 40 curl 45 bare .2 seed 0..99999 stalkleaf
   head = group at 0,long,0 turn 0..360 tilt 4..46
@@ -96,7 +96,7 @@ def tulip h=26..36 r=2.7..3.1 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.
   long = if(cut>0,max(14,cut*(1.7..2)),h)
   s = r*crowd
   shut = 0..14
-  stem long .34*crowd bow long*.07 cut cut coarse coarse
+  _stem long .34*crowd bow long*.07 cut cut coarse coarse
   if cut>0
     bloom 2 (long-cut)*(.8..1) width 3.6*crowd widest .4 foot .55 tip .8 core .36 open 8..20 curl 24..60 cup 50 wave .05 seg 16 seed 0..99999 strapleaf at 0,cut*1.05,0
   else
@@ -104,7 +104,7 @@ def tulip h=26..36 r=2.7..3.1 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.
   head = bloom 6 s*2.05 width s*1.42 ring 3 inner .95 widest .46 foot .5 tip .55 core s*.13 open 47-shut*.4 closed 41-shut*.4 curl -56-shut lip 14 wave .025 seg max(3,20/coarse) seed 0..99999 at 0,long,0 turn 0..360 tilt 0..12
 
 // Five leaflets on a stalk that leaves the stem at its origin.
-def roseleaf long=12 coarse=1 : rosegreen
+def _roseleaf long=12 coarse=1 : rosegreen
   tube 0,0,0 0,long*.16,long*.34 0,long*.17,long*.62 radius .08 seg 6 greenstem
   leaf long*.46 long*.30 widest .42 tip .7 teeth 12 fold .22 droop 34 wave .05 seg 14/coarse seed 0..99999 at 0,long*.17,long*.60
   for i 4
@@ -114,10 +114,10 @@ def rose h=34..46 r=3.2..3.9 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.6
   long = if(cut>0,max(14,cut*(1.7..2.1)),h)
   s = r*crowd
   low = max(long*.30,cut*1.06)
-  stem long .26*crowd bow long*.04 cut cut coarse coarse
+  _stem long .26*crowd bow long*.04 cut cut coarse coarse
   if coarse<6
     for i 3
-      roseleaf long*.30 coarse coarse at 0,low+(long-low)*(.08+.26*i),0 turn i*137+(-30..30)
+      _roseleaf long*.30 coarse coarse at 0,low+(long-low)*(.08+.26*i),0 turn i*137+(-30..30)
   head = group at 0,long,0 turn 0..360 tilt 0..22
     bloom max(12,30/coarse) s*1.22 width s*1.45 inner .74 widest .66 foot .42 tip .16 core s*.09 open 66 closed 0 curl -44 lip 84 cup 8 wave .035 seg max(3,18/coarse) seed 0..99999
     if coarse<4
@@ -127,7 +127,7 @@ def rose h=34..46 r=3.2..3.9 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.6
 def cornflower h=34..52 r=1.9 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.055,.085,.62) foot rgb(.10,.05,.40) deep .3
   long = if(cut>0,max(14,cut*(1.7..2.1)),h)
   s = r*crowd
-  stem long .09*crowd bow long*.08 cut cut coarse coarse
+  _stem long .09*crowd bow long*.08 cut cut coarse coarse
   blades 5/coarse (long-cut)*.55 width .35*crowd radius .2 lean 14 curl 35 seg max(2,5/coarse) seed 0..99999 blade at 0,cut,0
   head = group at 0,long,0 turn 0..360 tilt 0..38
     bloom 11 s*1.05 width s*.60 widest .86 foot .10 notch .34 core s*.18 open 74 closed 56 curl 14 cup 48 wave .16 seg max(2,14/coarse) seed 0..99999
@@ -139,7 +139,7 @@ def cornflower h=34..52 r=1.9 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.
 def buttercup h=22..36 r=1.15 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.80,.52,.008) foot rgb(.70,.50,.02) veins .04 rough .28 spec .5
   long = if(cut>0,max(14,cut*(1.7..2.1)),h)
   s = r*crowd
-  stem long .07*crowd bow long*.10 cut cut coarse coarse
+  _stem long .07*crowd bow long*.10 cut cut coarse coarse
   if cut<1&coarse<4
     fronds 4 length long*.34 width long*.24 pairs 4 slim .3 lean 44 curl 40 bare .4 seed 0..99999 stalkleaf
   head = group at 0,long,0 turn 0..360 tilt 0..34
@@ -161,7 +161,7 @@ def sunflower h=150..190 r=7..9 cut=0 crowd=1 coarse=1 kinds=6 : petal color rgb
   long = if(cut>0,max(20,cut*(1.7..2.1)),h)
   s = r*crowd
   low = max(long*.24,cut*1.1)
-  stem long (.55+long*.0035)*crowd bow long*.03 cut cut coarse coarse
+  _stem long (.55+long*.0035)*crowd bow long*.03 cut cut coarse coarse
   for i 5
     leaf long*(.15..0.2) long*.15 widest .32 tip .85 teeth 9 stalk long*.06 droop 60 fold .1 wave .10 seg max(3,14/coarse) at 0,low+(long-low)*.16*i,0 turn i*137 stalkleaf
   head = group at 0,long,0 turn if(cut>0,0..360,-20..20) tilt 40..80,0,0

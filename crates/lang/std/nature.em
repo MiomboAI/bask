@@ -6,19 +6,19 @@
 // Rough ground shades itself where it would shine: hardly any gloss at flat angles.
 mat soil color=rgb(.125,.082,.052) damp=.4
   g = (p.x,0,p.z)
-  q = g+fbm(g*.5,3)*1.2
-  wet = smooth(.2,.75,.5+.6*fbm(g*.006+3,4)+.25*fbm(g*.05,4)+damp-.5)
+  q = g+sfbm(g*.5,3)*1.2
+  wet = smooth(.2,.75,.5+.6*sfbm(g*.006+3,4)+.25*sfbm(g*.05,4)+damp-.5)
   clod = sqrt(max(0,pow(.12+.42*cellid(q*.21),2)-pow(cells(q*.21),2)))*4.7
   crumb = sqrt(max(0,pow(.15+.4*cellid(q*.8+7),2)-pow(cells(q*.8+7),2)))*1.25
-  color = color*(1-.5*wet)*(1+.35*fbm(g*.02,4)+.3*(cellid(q*.8+7)-.5))*(.75+.25*smooth(0,.6,clod+crumb))
+  color = color*(1-.5*wet)*(1+.35*sfbm(g*.02,4)+.3*(cellid(q*.8+7)-.5))*(.75+.25*smooth(0,.6,clod+crumb))
   rough = .95-.3*wet
   spec = .1+.25*wet
-  displace = .9*clod+.8*crumb+3*fbm(g*.02,3)+.25*fbm(g*.9,3)
-  bump = .05*fbm(p*5,4)
+  displace = .9*clod+.8*crumb+3*sfbm(g*.02,3)+.25*sfbm(g*.9,3)
+  bump = .05*sfbm(p*5,4)
 
 mat grass : soil color=rgb(.075,.062,.034) damp=.3
-  green = smooth(-.25,.35,fbm(g*.07,4)+.4*fbm(g*.01+5,3))
-  color = mix(color,rgb(.098,.128,.040)*(1+.4*fbm(p*.4,4)),.6+.35*green)
+  green = smooth(-.25,.35,sfbm(g*.07,4)+.4*sfbm(g*.01+5,3))
+  color = mix(color,rgb(.098,.128,.040)*(1+.4*sfbm(p*.4,4)),.6+.35*green)
   rough = .9
   spec = .1
 
@@ -26,27 +26,27 @@ mat leaves : soil color=rgb(.110,.062,.029) damp=.2
 
 mat moss color=rgb(.055,.072,.018)
   g = (p.x,0,p.z)
-  q = g+1.5*fbm(g*.12,3)
+  q = g+1.5*sfbm(g*.12,3)
   cushion = sqrt(max(0,.55-pow(cells(q*.11),2)))
-  tip = fbm(g*.9,4)
-  color = mix(color*(1+.45*fbm(g*.03,4)),rgb(.125,.145,.036),smooth(.1,.5,tip+.5*fbm(g*.06,3)+.4*fbm(g*.008,3)))*(.6+.4*smooth(.2,.7,cushion))
+  tip = sfbm(g*.9,4)
+  color = mix(color*(1+.45*sfbm(g*.03,4)),rgb(.125,.145,.036),smooth(.1,.5,tip+.5*sfbm(g*.06,3)+.4*sfbm(g*.008,3)))*(.6+.4*smooth(.2,.7,cushion))
   rough = .95
   spec = .1
   sheen = .4
-  displace = 5*cushion+.5*tip+4*fbm(g*.02,3)
-  bump = .12*fbm(p*4,4)
+  displace = 5*cushion+.5*tip+4*sfbm(g*.02,3)
+  bump = .12*sfbm(p*4,4)
 
 mat shingle color=rgb(.24,.215,.185)
   stock = 2.6,4,20
   g = (p.x,0,p.z)
-  q = g+.35*fbm(g*.7,2)
+  q = g+.35*sfbm(g*.7,2)
   a = sqrt(max(0,pow(.3+.3*cellid(q*.32),2)-pow(cells(q*.32),2)))*3.1
   b = sqrt(max(0,pow(.3+.35*cellid(q*.9+5),2)-pow(cells(q*.9+5),2)))*1.1
   who = mix(cellid(q*.9+5),cellid(q*.32),smooth(-.05,.05,a-b-.25))
-  color = mix(color,rgb(.30,.22,.15),.6*(1-who))*(.4+1.2*who)*(1+.2*fbm(g*.01,4))
+  color = mix(color,rgb(.30,.22,.15),.6*(1-who))*(.4+1.2*who)*(1+.2*sfbm(g*.01,4))
   rough = .8
-  displace = max(a,b)+2*fbm(g*.015,3)
-  bump = .02*fbm(p*4,4)
+  displace = max(a,b)+2*sfbm(g*.015,3)
+  bump = .02*sfbm(p*4,4)
 
 // Open water as `sea` makes it: uv.x is foam, uv.y how ruffled it is. Where the
 // net of particles is too wide for waves of some length, they are added here,
@@ -59,14 +59,14 @@ mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slo
   a = p.x*wind.x+p.z*wind.z
   c = (p.z*wind.x-p.x*wind.z)*.6
   steep = sqrt(slope/.66)*uv.y
-  long = smooth(40,160,gap)*fbm((a-170*t,40*t,c)*.0055,2)/.0055
-  mid = smooth(10,40,gap)*fbm((a+.3*c-90*t,30*t,c-.2*a)*.022,2)/.022
-  short = smooth(2.5,10,gap)*fbm((a-.3*c-50*t,20*t,c+.25*a)*.088,2)/.088
-  ripple = smooth(.6,2.5,gap)*fbm((a-30*t,14*t,c)*.35,2)/.35
+  long = smooth(40,160,gap)*sfbm((a-170*t,40*t,c)*.0055,2)/.0055
+  mid = smooth(10,40,gap)*sfbm((a+.3*c-90*t,30*t,c-.2*a)*.022,2)/.022
+  short = smooth(2.5,10,gap)*sfbm((a-.3*c-50*t,20*t,c+.25*a)*.088,2)/.088
+  ripple = smooth(.6,2.5,gap)*sfbm((a-30*t,14*t,c)*.35,2)/.35
   bump = steep*(long+mid+short+ripple)
   lace = smooth(.55,.98,.6*ridge(g*.018+(0,t*.05,0),6)+.4*ridge(g*.07+(7,t*.08,3),4))
   white = smooth(1-uv.x,1.35-uv.x,lace)*smooth(0,.3,uv.x)
-  color = mix(color,rgb(.50,.52,.53)*(.75+.35*fbm(g*.12,4)),white)
+  color = mix(color,rgb(.50,.52,.53)*(.75+.35*sfbm(g*.12,4)),white)
   // Ripples too fine to be drawn blur what is mirrored; calm water has none.
   rough = mix((.65*slope)^.25,.9,white)
   ior = 1.333
@@ -75,20 +75,20 @@ mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slo
 // times that. Lichen grows on top, moss where it is damp.
 mat pebble color=rgb(.235,.22,.195) damp=0 who=0 large=1
   q = p/large+who+id*170
-  tone = fbm(q*.03+7,5)
+  tone = sfbm(q*.03+7,5)
   chip = ridge(q*.10+3,5)
-  color = mix(color,rgb(.27,.20,.135),smooth(0,.5,tone))*(1+.5*fbm(q*.35,4)+.2*fbm(q*2.5,3))*(.72+.45*chip)
-  pale = smooth(.10,.36,fbm(q*.13+5,5)+.22*n.y-.10-.25*damp)
+  color = mix(color,rgb(.27,.20,.135),smooth(0,.5,tone))*(1+.5*sfbm(q*.35,4)+.2*sfbm(q*2.5,3))*(.72+.45*chip)
+  pale = smooth(.10,.36,sfbm(q*.13+5,5)+.22*n.y-.10-.25*damp)
   color = mix(color,rgb(.36,.37,.27),.75*pale)*(1-.45*min(1,damp))
-  green = smooth(.45,.75,.8*n.y+.7*fbm(q*.06+9,4)+damp-.45)*min(1,2*damp)
-  color = mix(color,rgb(.075,.095,.025)*(1+.5*fbm(q*1.5,3)),green)
+  green = smooth(.45,.75,.8*n.y+.7*sfbm(q*.06+9,4)+damp-.45)*min(1,2*damp)
+  color = mix(color,rgb(.075,.095,.025)*(1+.5*sfbm(q*1.5,3)),green)
   rough = .92
   spec = .22
-  bump = large*(.22*fbm(q*.8,5)+.5*chip)
+  bump = large*(.22*sfbm(q*.8,5)+.5*chip)
 
 mat rockface : pebble
   q = p/large+who
-  displace = large*(3.6*fbm(q*.045,4)+1.3*ridge(q*.10+3,2))
+  displace = large*(3.6*sfbm(q*.045,4)+1.3*ridge(q*.10+3,2))
 
 // `rock 30`: about twice that wide, a different one each time.
 def rock r=20 flat=.7 worn=.45 sunk=.2 mossy=0 coarse=1
@@ -106,20 +106,20 @@ def stones r=2 spread=7 crowd=1 coarse=1
 // Sand blown into ripples, with calm places between them.
 mod rippled every=9
   g = (p.x,0,p.z)
-  s = fract((p.x*.95+p.z*.3+14*fbm(g*.008,3)+2.5*fbm(g*.05,2))/every)
-  crest = min(s/.7,(1-s)/.3)*smooth(-.5,.25,fbm(g*.0035+9,3))
-  color = color*(1-.13*smooth(.55,1,crest)+.15*fbm(g*.02,4))
+  s = fract((p.x*.95+p.z*.3+14*sfbm(g*.008,3)+2.5*sfbm(g*.05,2))/every)
+  crest = min(s/.7,(1-s)/.3)*smooth(-.5,.25,sfbm(g*.0035+9,3))
+  color = color*(1-.13*smooth(.55,1,crest)+.15*sfbm(g*.02,4))
   displace = displace+every*.075*crest
 
 // Snow as the wind left it.
 mod drifted
   g = (p.x*.4,0,p.z)
-  displace = displace+16*fbm(g*.008,4)+5*ridge(g*.02+4,4)
+  displace = displace+16*sfbm(g*.008,4)+5*ridge(g*.02+4,4)
 
 // Water that stands in the hollows: `ground asphalt puddles .6` has more of it.
 mod puddles k=.4
   g = (p.x,0,p.z)
-  level = 1.15*k-.62-fbm(g*.006+id*3,5)-.12*fbm(g*.05,3)
+  level = 1.15*k-.62-sfbm(g*.006+id*3,5)-.12*sfbm(g*.05,3)
   pool = smooth(0,.03,level)
   damp = smooth(-.35,-.02,level)
   porous = .47*damp*smooth(.25,.6,rough)
@@ -148,26 +148,26 @@ mod rained k=1 every=30
 // Landforms are treatments of the ground: `ground sand dunes`.
 mod dunes high=900 every=9000
   g = (p.x,0,p.z)
-  w = p.x*.96+p.z*.28+3000*fbm(g*.00008,3)
+  w = p.x*.96+p.z*.28+3000*sfbm(g*.00008,3)
   s = fract(w/every+.35)
-  long = .5+.5*fbm(g*.00006+7,3)
-  displace = displace+high*(.35+.9*long)*smin(s/.74,(1-s)/.26,.06)+high*.12*fbm(g*.0006,3)
+  long = .5+.5*sfbm(g*.00006+7,3)
+  displace = displace+high*(.35+.9*long)*smin(s/.74,(1-s)/.26,.06)+high*.12*sfbm(g*.0006,3)
 
 mod hills high=2500
   g = (p.x,0,p.z)
-  displace = displace+high*(fbm(g*.00007,6,.42)+.3*fbm(g*.00003+3,2))
+  displace = displace+high*(sfbm(g*.00007,6,.42)+.3*sfbm(g*.00003+3,2))
 
 // Worn mountains around an open valley: woods below, rock where it is steep,
 // snow high up.
 mod mountains high=150000 wide=380000 open=70000
   g = (p.x,0,p.z)
-  rise = smooth(open*.5,open+wide*.6,len(g)*(1+.25*fbm(g/open,3)))
+  rise = smooth(open*.5,open+wide*.6,len(g)*(1+.25*sfbm(g/open,3)))
   displace = displace+high*rise*eroded(g/wide+(.37,0,.61),9)
-  tall = p.y/high+.05*fbm(g*.00005,5)
-  steep = 1-up+.10*fbm(g*.0002,5)
-  color = mix(color,rgb(.024,.034,.017)*(1+.6*fbm(g*.0011,4)),smooth(.36,.27,tall)*smooth(.01,.03,tall))
+  tall = p.y/high+.05*sfbm(g*.00005,5)
+  steep = 1-up+.10*sfbm(g*.0002,5)
+  color = mix(color,rgb(.024,.034,.017)*(1+.6*sfbm(g*.0011,4)),smooth(.36,.27,tall)*smooth(.01,.03,tall))
   rock = smooth(.22,.40,steep)*smooth(.02,.06,tall)
-  color = mix(color,rgb(.17,.16,.145)*(1+.7*fbm((p.x*.0002,p.y*.0012,p.z*.0002),6)),rock)
+  color = mix(color,rgb(.17,.16,.145)*(1+.7*sfbm((p.x*.0002,p.y*.0012,p.z*.0002),6)),rock)
   color = mix(color,rgb(.86,.88,.90),smooth(.44,.56,tall)*smooth(.52,.34,steep))
   rough = .95
   spec = .1
@@ -176,26 +176,26 @@ mod mountains high=150000 wide=380000 open=70000
 // ahead.
 mod basin wide=60000 deep=500
   c = (p.x,0,p.z+wide*.5)
-  shore = len(c)-wide*.5*(1+.5*fbm((p.x,0,p.z)*(2.2/wide),4)-.5*fbm((0,0,0),4))
+  shore = len(c)-wide*.5*(1+.5*sfbm((p.x,0,p.z)*(2.2/wide),4)-.5*sfbm((0,0,0),4))
   bank = max(-deep,shore*.07)
   displace = if(shore<0,bank,min(bank,60)+displace*smooth(0,6000,shore))
   // Between water and turf lies what the waves have washed up.
   g = (p.x,0,p.z)
-  beach = smooth(23,-11,p.y+30*fbm(g*.012,4))
-  wet = smooth(-15,-22,p.y+4*fbm(g*.05,2))
-  color = mix(color,rgb(.21,.19,.16)*(.85+.6*fbm(g*.3,4)),beach)*(1-.55*wet)
+  beach = smooth(23,-11,p.y+30*sfbm(g*.012,4))
+  wet = smooth(-15,-22,p.y+4*sfbm(g*.05,2))
+  color = mix(color,rgb(.21,.19,.16)*(.85+.6*sfbm(g*.3,4)),beach)*(1-.55*wet)
   rough = mix(rough,.3,.7*wet)
 
 // Sand that slopes into the sea ahead of the origin, 60 cm below it, dark and
 // smooth as far as the waves have run up.
 mod beach slope=.06
   g = (p.x,0,p.z)
-  shore = p.z+1000+1500*(fbm((p.x*.00012+.7,0,p.z*.00004),3)-fbm((.7,0,0),3))
-  run = p.y-14*fbm(g*.0025,3)
+  shore = p.z+1000+1500*(sfbm((p.x*.00012+.7,0,p.z*.00004),3)-sfbm((.7,0,0),3))
+  run = p.y-14*sfbm(g*.0025,3)
   wet = smooth(-8,-16,run)
-  displace = max(-600,min(shore*slope,130)+displace*smooth(900,1300,shore)+5*fbm(g*.0025,3))
+  displace = max(-600,min(shore*slope,130)+displace*smooth(900,1300,shore)+5*sfbm(g*.0025,3))
   // What the last waves have left lies along the line.
-  color = color*(1-.5*wet)*(1-.5*smooth(2.5,0,abs(run+9))*smooth(.05,.3,fbm(g*.06,4)))
+  color = color*(1-.5*wet)*(1-.5*smooth(2.5,0,abs(run+9))*smooth(.05,.3,sfbm(g*.06,4)))
   rough = mix(rough,.1,.9*smooth(-12,-26,run))
   spec = mix(spec,.5,wet)
   bump = bump*(1-.8*wet)
@@ -204,36 +204,36 @@ mod beach slope=.06
 // in layers.
 mod cliffs high=6000
   g = (p.x,0,p.z)
-  edge = p.z+2600+11000*(fbm((p.x*.00005+.3,0,p.z*.00002),4)-fbm((.3,0,0),4))
+  edge = p.z+2600+11000*(sfbm((p.x*.00005+.3,0,p.z*.00002),4)-sfbm((.3,0,0),4))
   // Water has cut gullies into the face.
   cut = edge-900*ridge(g*.0006,4)
   face = smooth(0,1500,cut)
-  displace = if(cut>1500,displace+high*.06*fbm(g*.0002,4)*smooth(1500,20000,cut),-high*1.05*(1-face))
-  bare = max(smooth(.30,.5,1-up+.12*fbm(g*.002,4)),smooth(1500,1350,cut))
-  deep = p.y+500*fbm(g*.0002,3)
-  layer = .8*fbm((p.x*.0004,deep*.009,p.z*.0004),5)-.5*smooth(.62,.85,ridge((g.x*.0001,deep*.0035,g.z*.0001),4))
+  displace = if(cut>1500,displace+high*.06*sfbm(g*.0002,4)*smooth(1500,20000,cut),-high*1.05*(1-face))
+  bare = max(smooth(.30,.5,1-up+.12*sfbm(g*.002,4)),smooth(1500,1350,cut))
+  deep = p.y+500*sfbm(g*.0002,3)
+  layer = .8*sfbm((p.x*.0004,deep*.009,p.z*.0004),5)-.5*smooth(.62,.85,ridge((g.x*.0001,deep*.0035,g.z*.0001),4))
   // Joints divide the beds into blocks.
-  q = ((p.x-.6*p.z)*.002,deep*.014,0)+.4*fbm(p*.004,5)
+  q = ((p.x-.6*p.z)*.002,deep*.014,0)+.4*sfbm(p*.004,5)
   joint = smooth(0,.05,crack(q))*(.7+.3*smooth(0,.06,crack(q*2.7+5)))
-  stone = (.75+.5*cellid(q))*(.55+.45*joint)*(1+.4*fbm(p*.03,5))
-  color = mix(color,rgb(.37,.325,.265)*(1+.7*layer+.35*fbm(p*.004,4))*stone,bare)
+  stone = (.75+.5*cellid(q))*(.55+.45*joint)*(1+.4*sfbm(p*.03,5))
+  color = mix(color,rgb(.37,.325,.265)*(1+.7*layer+.35*sfbm(p*.004,4))*stone,bare)
   // Turf and soil hang over the edge, and the foot is dark with weed.
-  color = mix(color,rgb(.10,.075,.05)*(1+.5*fbm(p*.02,3)),bare*smooth(-260,-60,p.y+160*fbm(g*.004,4)))
-  color = color*(1-.75*smooth(-high+500,-high+150,p.y+200*fbm(g*.002,3)))
+  color = mix(color,rgb(.10,.075,.05)*(1+.5*sfbm(p*.02,3)),bare*smooth(-260,-60,p.y+160*sfbm(g*.004,4)))
+  color = color*(1-.75*smooth(-high+500,-high+150,p.y+200*sfbm(g*.002,3)))
   rough = mix(rough,.95,bare)
-  bump = mix(bump,25*layer+22*joint+6*fbm(p*.03,5),bare)
+  bump = mix(bump,25*layer+22*joint+6*sfbm(p*.03,5),bare)
 
 // A brook that comes from the left far ahead and passes on the right, its water
 // 20 cm below the origin.
 mod gully wide=260 deep=16
   a = p.x*.5+p.z*.86
-  off = p.x*.86-p.z*.5-250+260*fbm((a*.0011,0,3),3)
-  bank = abs(off)-wide*(.5+.35*fbm((a*.004,9*step(0,off),0),3))
-  displace = if(bank<0,-deep*smooth(0,70,-bank)*(1+.5*fbm((p.x,0,p.z)*.02,3)),min(bank*.4,34)+displace*smooth(0,2500,bank))
+  off = p.x*.86-p.z*.5-250+260*sfbm((a*.0011,0,3),3)
+  bank = abs(off)-wide*(.5+.35*sfbm((a*.004,9*step(0,off),0),3))
+  displace = if(bank<0,-deep*smooth(0,70,-bank)*(1+.5*sfbm((p.x,0,p.z)*.02,3)),min(bank*.4,34)+displace*smooth(0,2500,bank))
   g = (p.x,0,p.z)
-  beach = smooth(-2,-16,p.y+16*fbm(g*.02,4))
-  wet = smooth(-11,-18,p.y+4*fbm(g*.05,2))
-  color = mix(color,rgb(.17,.15,.125)*(.75+.7*fbm(g*.3,4)),beach)*(1-.55*wet)
+  beach = smooth(-2,-16,p.y+16*sfbm(g*.02,4))
+  wet = smooth(-11,-18,p.y+4*sfbm(g*.05,2))
+  color = mix(color,rgb(.17,.15,.125)*(.75+.7*sfbm(g*.3,4)),beach)*(1-.55*wet)
   rough = mix(rough,.3,.7*wet)
 
 // Running water: waves that stand still where the bed makes them, others that
@@ -241,8 +241,8 @@ mod gully wide=260 deep=16
 mod flowing speed=55
   a = p.x*.5+p.z*.86
   c = p.x*.86-p.z*.5
-  rush = .2+1.2*smooth(-.25,.35,fbm((a*.006,c*.012,0),3))
-  bump = bump+rush*(1.5*fbm((a*.055,c*.026,t*.35),3)+.9*fbm(((a-speed*t)*.08,c*.07,t*.6),3))
+  rush = .2+1.2*smooth(-.25,.35,sfbm((a*.006,c*.012,0),3))
+  bump = bump+rush*(1.5*sfbm((a*.055,c*.026,t*.35),3)+.9*sfbm(((a-speed*t)*.08,c*.07,t*.6),3))
 
 // Rock across the brook, 3 m high in three steps, at which its water falls. To
 // the sides it runs out into slopes.
@@ -252,32 +252,32 @@ mod ledge
   side = abs(c)
   // Where the water runs it has worn the steps straight, the lowest away.
   free = .12+.88*smooth(50,150,side)
-  edge = (a+650+90*(fbm((c*.006,0,5),3)-fbm((0,0,5),3))*free)/(1+7*smooth(80,700,side))
-  worn = 16*free*fbm((c*.03,a*.012,2),4)
-  step1 = smooth(14,-10,edge-150+worn+40*free*fbm((c*.012,0,11),2))
-  step2 = smooth(12,-12,edge-85-worn+30*free*fbm((c*.015,0,23),2))
+  edge = (a+650+90*(sfbm((c*.006,0,5),3)-sfbm((0,0,5),3))*free)/(1+7*smooth(80,700,side))
+  worn = 16*free*sfbm((c*.03,a*.012,2),4)
+  step1 = smooth(14,-10,edge-150+worn+40*free*sfbm((c*.012,0,11),2))
+  step2 = smooth(12,-12,edge-85-worn+30*free*sfbm((c*.015,0,23),2))
   step3 = smooth(14,-14,edge+worn)
   low = .1*smooth(75,125,side)
-  middle = .52+.16*(fbm((c*.004,0,31),2)-fbm((0,0,31),2))
+  middle = .52+.16*(sfbm((c*.004,0,31),2)-sfbm((0,0,31),2))
   rise = low*step1+(middle-low)*step2+(1-middle)*step3
-  groove = 20*smooth(100,55,side+12*fbm((a*.01,0,4),2))*smooth(.3,.5,rise)
+  groove = 20*smooth(100,55,side+12*sfbm((a*.01,0,4),2))*smooth(.3,.5,rise)
   pool = 45*exp(-(c*c+(a+500)^2)/30000)*(1-smooth(0,.05,rise))
-  displace = displace*(1-.5*rise)+330*rise*(1+.25*fbm((c*.004,0,8),2)*smooth(100,300,side))-groove-pool
-  bare = smooth(.16,.42,1-up+.25*fbm(p*.02,3))
-  damp = smooth(260,60,side+80*fbm(p*.01,3))
-  crevice = smooth(.07,0,crack((c*.011,p.y*.022,a*.011)+.35*fbm(p*.015,3)))
-  stone = rgb(.10,.092,.08)*(1+.9*fbm(p*.02,5)+.35*fbm(p*.2,4))*(1-.45*crevice)*(1-.55*damp)
+  displace = displace*(1-.5*rise)+330*rise*(1+.25*sfbm((c*.004,0,8),2)*smooth(100,300,side))-groove-pool
+  bare = smooth(.16,.42,1-up+.25*sfbm(p*.02,3))
+  damp = smooth(260,60,side+80*sfbm(p*.01,3))
+  crevice = smooth(.07,0,crack((c*.011,p.y*.022,a*.011)+.35*sfbm(p*.015,3)))
+  stone = rgb(.10,.092,.08)*(1+.9*sfbm(p*.02,5)+.35*sfbm(p*.2,4))*(1-.45*crevice)*(1-.55*damp)
   color = mix(color,stone,bare)
-  green = bare*smooth(.35,.75,fbm(p*.03+3,4)+.8*up+.25*damp-.2)
-  color = mix(color,rgb(.05,.075,.016)*(1+.6*fbm(p*.3,4)),green)
+  green = bare*smooth(.35,.75,sfbm(p*.03+3,4)+.8*up+.25*damp-.2)
+  color = mix(color,rgb(.05,.075,.016)*(1+.6*sfbm(p*.3,4)),green)
   rough = mix(rough,mix(.8,.25,damp),bare*(1-green))
-  bump = mix(bump,7*fbm(p*.03,6),bare)
+  bump = mix(bump,7*sfbm(p*.03,6),bare)
   // Water rushes over the flat parts.
-  runs = smooth(75,50,side+22*fbm((c*.02,a*.02,1),3))*smooth(.02,.12,rise)*smooth(.35,.7,up)
-  froth = smooth(-.35,.45,fbm((c*.07,(a-190*t)*.018,t*1.5),4)+.3*fbm((c*.3,(a-190*t)*.08,t*4),3))
+  runs = smooth(75,50,side+22*sfbm((c*.02,a*.02,1),3))*smooth(.02,.12,rise)*smooth(.35,.7,up)
+  froth = smooth(-.35,.45,sfbm((c*.07,(a-190*t)*.018,t*1.5),4)+.3*sfbm((c*.3,(a-190*t)*.08,t*4),3))
   color = mix(color,rgb(.50,.52,.52)*froth+rgb(.02,.022,.018)*(1-froth),runs)
   rough = mix(rough,.2+.6*froth,runs)
-  bump = mix(bump,2*fbm((c*.07,(a-190*t)*.03,t*2),4),runs)
+  bump = mix(bump,2*sfbm((c*.07,(a-190*t)*.03,t*2),4),runs)
 
 // Foam and waves where the water comes down, and what the brook carries off.
 mod churned
@@ -287,10 +287,10 @@ mod churned
   q = (c*.018,(a-45*t)*.013,t*.12)
   lace = .6*ridge(q,5)+.4*ridge(q*3.7+(7,0,3),4)
   boil = exp(-far/150)
-  white = max(smooth(.8,1.1,lace+.85*boil-.16),smooth(.72,.95,boil+.35*fbm((c*.06,a*.06,t*1.5),3)))
-  color = mix(color,rgb(.50,.52,.52)*(.8+.4*fbm((c*.1,a*.1,t),3)),white)
+  white = max(smooth(.8,1.1,lace+.85*boil-.16),smooth(.72,.95,boil+.35*sfbm((c*.06,a*.06,t*1.5),3)))
+  color = mix(color,rgb(.50,.52,.52)*(.8+.4*sfbm((c*.1,a*.1,t),3)),white)
   rough = mix(rough,.9,white)
-  bump = bump+2.2*exp(-far/170)*sin(far*.16-t*7+3*fbm((c*.02,a*.02,t*.5),2))+5*exp(-far/110)*fbm((c*.05,a*.05,t*1.4),3)
+  bump = bump+2.2*exp(-far/170)*sin(far*.16-t*7+3*sfbm((c*.02,a*.02,t*.5),2))+5*exp(-far/110)*sfbm((c*.05,a*.05,t*1.4),3)
 
 // Water in free fall. Every bit of it keeps its place in the pattern from the
 // moment it leaves the ledge, so strands grow longer the faster they fall.
@@ -298,8 +298,8 @@ mod churned
 mat torrent color=rgb(.68,.715,.73) high=300 span=100 who=0
   age = uv.y*.01
   left = t-age*(2*high/980)^.5
-  strands = fbm((uv.x*.05,left*2.2,who),4)+.7*fbm((uv.x*.035,0,who+20),2)
-  drops = fbm((uv.x*.45,left*11,who+7),6,.6)
+  strands = sfbm((uv.x*.05,left*2.2,who),4)+.7*sfbm((uv.x*.035,0,who+20),2)
+  drops = sfbm((uv.x*.45,left*11,who+7),6,.6)
   rim = min(uv.x,span-uv.x)/span
   thick = .45+1.1*strands+.9*drops-.9*smooth(.22,0,rim)-.6*smooth(.1,0,age)
   opacity = smooth(-.2,1,thick)
@@ -312,10 +312,10 @@ mat torrent color=rgb(.68,.715,.73) high=300 span=100 who=0
 // It leaves the ledge at the height `high` over its foot and lands `out` in
 // front of it.
 def fallingwater w=100 high=300 out=70 who=0..99
-  sheet w,100 torrent high high span w who who warp (p.x*(1.12+.0025*p.z)+9*fbm((p.x*.03,p.z*.02,who),3),high*(1-max(0,.425+.0115*p.z)^2)+3,out*(.5+.01*p.z)-12+12*fbm((p.x*.035,p.z*.012,who+3),3))
+  sheet w,100 torrent high high span w who who warp (p.x*(1.12+.0025*p.z)+9*sfbm((p.x*.03,p.z*.02,who),3),high*(1-max(0,.425+.0115*p.z)^2)+3,out*(.5+.01*p.z)-12+12*sfbm((p.x*.035,p.z*.012,who+3),3))
 
 // What comes down over `ledge`.
-def cascade
+def _cascade
   for i 3
     fallingwater 85-14*i 176 46+12*i at 250-6*i,104,-650
   fallingwater 56 146 50 at 202,-28,-563
@@ -330,11 +330,11 @@ def cascade
 // Leaves pass on as much light as they reflect: `color` is both together.
 mat blade color=rgb(.135,.200,.052) dry=.12
   who = hash(floor(uv.x)+id*91)
-  old = smooth(1-dry-.05,1-dry+.05,who+.25*fbm(wp*.004,3))
-  tone = 1+.5*(hash(floor(uv.x)*1.7+3)-.5)+.3*fbm(wp*.01,4)
-  young = mix(color,rgb(.30,.36,.060),smooth(.2,1,uv.y)*.5+.25*fbm(wp*.006+5,3))
+  old = smooth(1-dry-.05,1-dry+.05,who+.25*sfbm(wp*.004,3))
+  tone = 1+.5*(hash(floor(uv.x)*1.7+3)-.5)+.3*sfbm(wp*.01,4)
+  young = mix(color,rgb(.30,.36,.060),smooth(.2,1,uv.y)*.5+.25*sfbm(wp*.006+5,3))
   // Veins run from foot to tip on both sides of a rib.
-  veins = fbm((fract(uv.x)*11,uv.y*1.5,floor(uv.x)),2)
+  veins = sfbm((fract(uv.x)*11,uv.y*1.5,floor(uv.x)),2)
   rib = smooth(.10,.03,abs(fract(uv.x)-.5))
   color = mix(young,rgb(.62,.47,.28),old)*tone*(1+.45*veins+.3*rib)
   through = mix(.52,.35,old)-.2*rib
@@ -356,35 +356,35 @@ def dewdrop r=.025+.11*pow(rnd(),2.5) kinds=6 : water
 // leaves are marked like blades.
 
 mat birchbark color=rgb(.52,.47,.40)
-  low = smooth(160,0,uv.y+60*fbm(uv.x*.05,2))
-  slit = smooth(.18,.42,fbm((uv.x*.10,uv.y*1.1,id),4))
-  scar = smooth(.22,.34,fbm((uv.x*.055,uv.y*.028,id+3),4)-.12+.3*low)
+  low = smooth(160,0,uv.y+60*sfbm(uv.x*.05,2))
+  slit = smooth(.18,.42,sfbm((uv.x*.10,uv.y*1.1,id),4))
+  scar = smooth(.22,.34,sfbm((uv.x*.055,uv.y*.028,id+3),4)-.12+.3*low)
   dark = clamp(max(.75*slit,scar),0,1)
-  color = mix(color*(1+.25*fbm((uv.x*.1,uv.y*.2,id),4)),rgb(.030,.026,.022),dark)
+  color = mix(color*(1+.25*sfbm((uv.x*.1,uv.y*.2,id),4)),rgb(.030,.026,.022),dark)
   rough = .55+.4*dark
   bump = .12*scar+.03*slit
 
 mat oakbark color=rgb(.17,.135,.10)
-  q = (uv.x*.30,uv.y*.045,id)+.35*fbm((uv.x*.2,uv.y*.08,id+5),3)
+  q = (uv.x*.30,uv.y*.045,id)+.35*sfbm((uv.x*.2,uv.y*.08,id+5),3)
   rise = smooth(.35,.95,ridge(q,4))
-  color = mix(rgb(.030,.022,.015),color*(1+.5*fbm(uv*.05,4)),rise)
-  color = mix(color,rgb(.085,.105,.045),.55*smooth(.05,.45,fbm(wp*.015,4)+.25*n.x))
+  color = mix(rgb(.030,.022,.015),color*(1+.5*sfbm(uv*.05,4)),rise)
+  color = mix(color,rgb(.085,.105,.045),.55*smooth(.05,.45,sfbm(wp*.015,4)+.25*n.x))
   rough = .95
   bump = 1.1*rise
 
 mat pinebark color=rgb(.23,.125,.075)
   q = (uv.x*.16,uv.y*.075,id)
-  plate = smooth(.03,.22,crack(q+.25*fbm(q*2,3)))
+  plate = smooth(.03,.22,crack(q+.25*sfbm(q*2,3)))
   high = smooth(500,1100,uv.y)
-  color = mix(color,rgb(.40,.185,.080),high)*(.8+.5*cellid(q)+.4*fbm(uv*.3,4))
+  color = mix(color,rgb(.40,.185,.080),high)*(.8+.5*cellid(q)+.4*sfbm(uv*.3,4))
   color = mix(rgb(.030,.018,.012),color,mix(plate,.75+.25*plate,high))
   rough = .9
   bump = mix(1.2,.25,high)*plate
 
 mat leafage color=rgb(.130,.196,.045) young=.4 dry=0
   who = hash(floor(uv.x)+id*91)
-  tone = 1+.5*(who-.5)+.35*fbm(wp*.004,3)
-  fresh = young*smooth(.3,1,hash(floor(uv.x)*1.7+3)+.5*fbm(wp*.006+5,3))
+  tone = 1+.5*(who-.5)+.35*sfbm(wp*.004,3)
+  fresh = young*smooth(.3,1,hash(floor(uv.x)*1.7+3)+.5*sfbm(wp*.006+5,3))
   color = mix(color,rgb(.330,.390,.060),fresh)*tone
   color = mix(color,rgb(.55,.36,.13),smooth(1-dry-.03,1-dry+.03,who))
   // Veins branch off the midrib.
@@ -402,7 +402,7 @@ mat greenery : leafage young=.7
 
 mat needle color=rgb(.072,.105,.042)
   who = hash(floor(uv.x)+id*91)
-  color = mix(color,rgb(.18,.22,.07),.45*who*who)*(1+.4*fbm(wp*.005,3))
+  color = mix(color,rgb(.18,.22,.07),.45*who*who)*(1+.4*sfbm(wp*.005,3))
   through = .3
   rough = .45
   spec = .5
@@ -430,8 +430,8 @@ def tree h=0 birch=off pine=off fir=off palm=off coarse=1 crowd=1 kinds=12
     growth high high*.022 bare .2 spread .95*crowd widest .5 forks 4 limbs 36 twigs 15 sprigs 8 each 17 angle 60 lift .4 hang .1 gnarl .7 leaf 13 slim .6 coarse coarse seed s oakbark leaves leafage
 
 mat palmbark color=rgb(.21,.175,.135)
-  ring = fract(uv.y*.16+.15*fbm(uv*.06,2))
-  color = color*(.55+.6*ring)*(1+.4*fbm((uv.x*.5,uv.y*.05,id),4))
+  ring = fract(uv.y*.16+.15*sfbm(uv*.06,2))
+  color = color*(.55+.6*ring)*(1+.4*sfbm((uv.x*.5,uv.y*.05,id),4))
   rough = .9
   bump = .5*ring
 
@@ -442,7 +442,7 @@ mat fallenleaf color=rgb(.21,.125,.062)
   color = mix(color,rgb(.41,.30,.12),smooth(.70,.95,who))*(.45+.9*old)
   side = abs(fract(uv.x)-.5)
   vein = max(smooth(.05,.01,side),.6*smooth(.16,.03,abs(fract(uv.y*8-side*5)-.5)))
-  color = color*(1-.35*vein+.3*fbm(wp*1.5,3))
+  color = color*(1-.35*vein+.3*sfbm(wp*1.5,3))
   bump = .02*vein
   through = .25
   rough = .55
@@ -461,9 +461,9 @@ def bush h=170 crowd=1 coarse=1 kinds=12 : oakbark
 // Grass with flowers in patches.
 def meadow : soil
   ground grass hills 600
-  sow daisy every 19 where fbm((p.x,0,p.z)*.004)*3-.3
-  sow buttercup every 15 where fbm((p.x+900,0,p.z)*.005)*3-.4
-  sow cornflower every 28 where fbm((p.x,0,p.z+900)*.004)*3-.2
+  sow daisy every 19 where sfbm((p.x,0,p.z)*.004)*3-.3
+  sow buttercup every 15 where sfbm((p.x+900,0,p.z)*.005)*3-.4
+  sow cornflower every 28 where sfbm((p.x,0,p.z+900)*.004)*3-.2
 
 // A wood: old and young trees, what grows under them and what fell.
 def forest birch=off pine=off fir=off
@@ -480,44 +480,44 @@ def forest birch=off pine=off fir=off
   else
     ground leaves hills 900
     sow tree every 700 vary .6
-  sow bush every 900 where fbm((p.x,0,p.z)*.0012)*3
-  sow fern every 95 where fbm((p.x,0,p.z)*.0018)*3-.1
-  sow tuft every 11 where fbm((p.x+500,0,p.z)*.003)*3-.5
+  sow bush every 900 where sfbm((p.x,0,p.z)*.0012)*3
+  sow fern every 95 where sfbm((p.x,0,p.z)*.0018)*3-.1
+  sow tuft every 11 where sfbm((p.x+500,0,p.z)*.003)*3-.5
 
 // `ground grass`: the land to the horizon and what covers it. Any material
 // will do.
 def ground sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off brook=off waterfall=off cliffs=off beach=off rolling=1 : soil
   if lake
-    land rolling*18*fbm((p.x,0,p.z)*.0011,4) basin
+    land rolling*18*sfbm((p.x,0,p.z)*.0011,4) basin
     sea fetch .6 swell 0 breeze .7 at 0,-25,0
-    sow stones every 17 sway 0 where .56-p.y/34+fbm((p.x,0,p.z)*.02)
+    sow stones every 17 sway 0 where .56-p.y/34+sfbm((p.x,0,p.z)*.02)
   else if beach
-    land rolling*18*fbm((p.x,0,p.z)*.0011,4) rippled beach
+    land rolling*18*sfbm((p.x,0,p.z)*.0011,4) rippled beach
     sea breeze 4 at 0,-60,0
   else if cliffs
-    land rolling*18*fbm((p.x,0,p.z)*.0011,4) cliffs
+    land rolling*18*sfbm((p.x,0,p.z)*.0011,4) cliffs
     sea at 0,-6000,0
   else if brook
-    land rolling*18*fbm((p.x,0,p.z)*.0011,4) gully
+    land rolling*18*sfbm((p.x,0,p.z)*.0011,4) gully
     sea seawater color rgb(.013,.012,.006) flowing fetch .05 swell 0 breeze 1 at 0,-20,0
-    sow rock 30 mossy .6 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*fbm((p.x,0,p.z)*.006))
-    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*fbm((p.x,0,p.z)*.02))
+    sow rock 30 mossy .6 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
+    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
   else if waterfall
-    land rolling*18*fbm((p.x,0,p.z)*.0011,4) gully ledge
+    land rolling*18*sfbm((p.x,0,p.z)*.0011,4) gully ledge
     sea seawater color rgb(.013,.012,.006) flowing churned fetch .05 swell 0 breeze 1 at 0,-20,0
-    cascade at 0,0,0 turn -30
+    _cascade at 0,0,0 turn -30
     sow rock 45 mossy .8 every 120 vary .7 sway 0 to 60m where .8*smooth(-30,40,p.y)*smooth(420,300,p.y)
-    sow rock 30 mossy .7 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*fbm((p.x,0,p.z)*.006))
-    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*fbm((p.x,0,p.z)*.02))
+    sow rock 30 mossy .7 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
+    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
   else if sand
-    land rolling*18*fbm((p.x,0,p.z)*.0011,4) rippled
+    land rolling*18*sfbm((p.x,0,p.z)*.0011,4) rippled
   else if snow
-    land rolling*18*fbm((p.x,0,p.z)*.0011,4) drifted
+    land rolling*18*sfbm((p.x,0,p.z)*.0011,4) drifted
   else
-    land rolling*18*fbm((p.x,0,p.z)*.0011,4)
+    land rolling*18*sfbm((p.x,0,p.z)*.0011,4)
   if grass
     if lake+brook+waterfall
-      sow tuft every 5.5 where if(lake,p.y/20-.35,p.y/5+2.4)+2*fbm((p.x,0,p.z)*.012,4)
+      sow tuft every 5.5 where if(lake,p.y/20-.35,p.y/5+2.4)+2*sfbm((p.x,0,p.z)*.012,4)
     else if cliffs
       sow tuft every 5.5 where smooth(-260,-120,p.y)
     else
@@ -557,9 +557,9 @@ def rainpane w=60 h=40 thick=1 : water
   sheet w,h window tilt 90,0 at 0,h/2,.01
 
 def leaffall thick=1
-  fall airborne every 90*pow(thick,-1/3) speed 105 flutter 32 spin .5
+  fall _airborne every 90*pow(thick,-1/3) speed 105 flutter 32 spin .5
 
-def airborne : fallenleaf
+def _airborne : fallenleaf
   fallen 1 radius 0 deep 0 length 5..9 slim .6 seed 0..99999
 
 // Dust that a sunbeam shows.
@@ -568,11 +568,11 @@ mat mote color=rgb(.9,.87,.8)
   thin = 1
   spec = 0
 
-def dustmote long=min(.2,.05*pow(rnd(),-.5)) : mote
+def _dustmote long=min(.2,.05*pow(rnd(),-.5)) : mote
   blades 1 long width long*.8 radius 0 lean 0 curl 0 seg 1
 
 def motes thick=1
-  fall dustmote every 6*pow(thick,-1/3) speed 1.6 flutter 5 spin .2 to 500
+  fall _dustmote every 6*pow(thick,-1/3) speed 1.6 flutter 5 spin .2 to 500
 
 mat firefly
   color = rgb(.08,.06,.03)

@@ -2,8 +2,8 @@
 
 mat pages color=rgb(.70,.66,.55) edge=.012
   stock = .8,.6,2
-  l = fbm((p.x*.15,p.y/edge,p.z*.15),3)
-  color = color*(1+.10*l)*(1+.05*fbm(p*.3,3))
+  l = sfbm((p.x*.15,p.y/edge,p.z*.15),3)
+  color = color*(1+.10*l)*(1+.05*sfbm(p*.3,3))
   rough = .85
   bump = .004*l
 
@@ -13,9 +13,9 @@ mat bookcloth color=rgb(.055,.10,.13) foil=rgb(.91,.72,.35) w=13 d=20
   z = abs(abs(p.z)-d*.5+1.3)
   frame = max(smooth(.05,.03,x)*step(abs(p.z),d*.5-1.26),smooth(.05,.03,z)*step(abs(p.x),w*.5-1.26))
   bar = smooth(.05,.03,abs(abs(p.z)-d*.28))*step(p.x,-w*.5+.2)
-  gilt = max(frame*step(.7,n.y),bar)*smooth(-.45,-.2,fbm(p*3,4))
+  gilt = max(frame*step(.7,n.y),bar)*smooth(-.45,-.2,sfbm(p*3,4))
   weave = sin(p.x*170)*sin(p.z*170)*step(.5,abs(n.y))
-  rub = smooth(.3,.9,.45*fbm(p*.7+id*30,4)+.7*smooth(.45,.02,min(w*.5-abs(p.x),d*.5-abs(p.z))))
+  rub = smooth(.3,.9,.45*sfbm(p*.7+id*30,4)+.7*smooth(.45,.02,min(w*.5-abs(p.x),d*.5-abs(p.z))))
   color = mix(color*(1+.12*weave)*(1+.5*rub),foil,gilt)
   metal = gilt
   rough = mix(.75,.25,gilt)
@@ -47,7 +47,7 @@ mat printed w=21 d=29.7 line=.52 : paper color=rgb(.79,.79,.76)
 def papers h=.8..2 w=21 d=29.7 : paper
   box w,h,d pages edge .011 round .01
   for i 5
-    box w,.012,d printed w w d d turn -3..3 at -.5..0.5,h+i*.016,-.5..0.5 warp (p.x,p.y+.02*(i+1)*pow(abs(p.x)/w*2,4)+.05*smooth(9,15,p.z)*fbm((p.x*.1,i,0),2),p.z)
+    box w,.012,d printed w w d d turn -3..3 at -.5..0.5,h+i*.016,-.5..0.5 warp (p.x,p.y+.02*(i+1)*pow(abs(p.x)/w*2,4)+.05*smooth(9,15,p.z)*sfbm((p.x*.1,i,0),2),p.z)
 
 // Bound in black, rounded corners, held shut by a band.
 def notebook w=13 d=21 h=1.5 cover=leather : pages
@@ -58,7 +58,7 @@ def notebook w=13 d=21 h=1.5 cover=leather : pages
   box .55,h+.07,d+.07 round .03 cotton color rgb(.02,.02,.02) at w*.5-1.5,-.035,0
   band 0,0 .7,.02 1.6,.05 2.3,.04 width .5 thick .03 silk color rgb(.25,.02,.02) smooth turn -80 at -1.5,h*.5,d*.5-.4
 
-def pen_up color=rgb(.010,.014,.032) : lacquer
+def _pen_up color=rgb(.010,.014,.032) : lacquer
   lathe 0,0 .045,.03 .06,.25 .15,.35 .33,1.5 .37,1.62 .37,1.75 round .03 steel polished
   lathe .37,1.75 .47,3.2 .51,5 .52,8.1 color color
   lathe .52,8.1 .56,8.13 .56,8.42 .52,8.45 round .03 steel polished
@@ -67,22 +67,22 @@ def pen_up color=rgb(.010,.014,.032) : lacquer
   box .24,.35,.55 round .03 steel polished at 0,13.2,.4
 
 def pen color=rgb(.010,.014,.032) : lacquer
-  pen_up color color tilt 90,0
+  _pen_up color color tilt 90,0
 
 // Six-sided, sharpened: the cone cuts through paint into wood and lead.
 mat sharpened : birch color=rgb(.62,.42,.24)
-  color = mix(rgb(.03,.03,.032),color*(1+.1*fbm(p*(9,1,9),3)),step(.12,len(p.x,p.z)))
+  color = mix(rgb(.03,.03,.032),color*(1+.1*sfbm(p*(9,1,9),3)),step(.12,len(p.x,p.z)))
   rough = mix(.35,.7,step(.12,len(p.x,p.z)))
 
-def pencil_up long=9..17 paint=rgb(.62,.36,.02) : lacquer
+def _pencil_up long=9..17 paint=rgb(.62,.36,.02) : lacquer
   solid .84,long,.84 max(abs(p.x),abs(p.x)*.5+abs(p.z)*.866)-.36 cut max(len(p.x,p.z)-.19*p.y-.012,p.y-long+.02) inner sharpened color paint res .025
 
 def pencil paint=rgb(.62,.36,.02) : lacquer
-  pencil_up paint paint tilt 90,0
+  _pencil_up paint paint tilt 90,0
 
 mat acetate color=rgb(.030,.013,.007)
   stock = 1.3,1.6,12
-  color = mix(color,rgb(.20,.075,.02),smooth(.05,.4,fbm(p*.9+id*9,4)))
+  color = mix(color,rgb(.20,.075,.02),smooth(.05,.4,sfbm(p*.9+id*9,4)))
   rough = .1
   coat = .6
   coatrough = .06
@@ -100,8 +100,8 @@ def glasses : acetate
 mat display lit=1 w=7 d=14.6 a=rgb(.02,.08,.35) b=rgb(.75,.16,.10)
   stock = 2.4,5,60
   q = (uv.x/w,uv.y/d,0)
-  wash = smooth(-.35,.45,fbm(q*2.2+3,2)+q.y*.7)
-  fold = pow(.5+.5*sin(9*q.x+7*q.y+5*fbm(q*1.6,2)),3)
+  wash = smooth(-.35,.45,sfbm(q*2.2+3,2)+q.y*.7)
+  fold = pow(.5+.5*sin(9*q.x+7*q.y+5*sfbm(q*1.6,2)),3)
   color = rgb(.008,.008,.009)
   rough = .05
   coat = 1
@@ -121,7 +121,7 @@ mat anodised color=rgb(.46,.465,.475)
   metal = 1
   rough = .4
   haze = .3
-  bump = .0004*fbm(p*60,2)
+  bump = .0004*sfbm(p*60,2)
 
 def laptop lit=1 open=108 : anodised clean
   extrude -15.2,-10.6 15.2,-10.6 15.2,10.6 -15.2,10.6 height .95 corner 1 round .12
@@ -151,10 +151,10 @@ def lamp h=40 lit=1 : enamel color rgb(.014,.045,.038)
 mat landscape w=18 h=24 kind=0
   x = uv.x/w-.5
   y = uv.y/h-.5
-  far = smooth(.02,0,y-.12-.10*fbm((x*2,kind,1),4))
-  mid = smooth(.012,0,y+.06-.12*fbm((x*2.4,kind,5),4))
-  near = smooth(.008,0,y+.24-.14*fbm((x*3,kind,9),5))
-  sky = mix(rgb(.70,.60,.47),rgb(.36,.46,.52),smooth(-.05,.5,y+.05*fbm((x*2,y*6,kind),4)))
+  far = smooth(.02,0,y-.12-.10*sfbm((x*2,kind,1),4))
+  mid = smooth(.012,0,y+.06-.12*sfbm((x*2.4,kind,5),4))
+  near = smooth(.008,0,y+.24-.14*sfbm((x*3,kind,9),5))
+  sky = mix(rgb(.70,.60,.47),rgb(.36,.46,.52),smooth(-.05,.5,y+.05*sfbm((x*2,y*6,kind),4)))
   disk = smooth(.012,0,len((x-.16)*w/h,y-.28)-.045)
   color = mix(mix(mix(mix(sky,rgb(.82,.72,.56),disk),rgb(.33,.38,.40),far),rgb(.13,.19,.21),mid),rgb(.035,.055,.06),near)
   rough = .8
@@ -175,7 +175,7 @@ mat carton w=30 d=22 : card
   coat = .5*tape
   coatrough = .15
   bump = bump+.004*flute*(1-tape)+.012*tape
-  displace = .15*fbm(p*.09,2)
+  displace = .15*sfbm(p*.09,2)
 
 def parcel w=30 h=20 d=22 : carton
   box w,h,d round .25 w w d d
@@ -190,7 +190,7 @@ mat minted r=1.2 color=rgb(.90,.76,.41) : brass
   star = smooth(.03,-.03,d-r*(.34+.13*cos(5*a)))
   rays = smooth(-.2,.5,cos(a*30))*smooth(r*.50,r*.56,d)*smooth(r*.76,r*.70,d)
   raised = flat*max(smooth(r-.13,r-.07,d),star,.7*rays)
-  worn = smooth(-.1,.5,fbm(p*2.2+id*40,4))
+  worn = smooth(-.1,.5,sfbm(p*2.2+id*40,4))
   color = mix(color*mix((.42,.33,.26),(1,1,1),max(raised,.35*worn)),color,.25)
   rough = mix(.38,.2,raised)
   displace = .035*raised
@@ -249,7 +249,7 @@ mat squares_wood n=8 cell=5 : maple
 def chessboard cell=5 : squares_wood
   box cell*9.2,2,cell*9.2 round .2 cell cell
 
-def chess_side men=maple
+def _chess_side men=maple
   for i 8
     pawn men at (i-3.5)*5+(-.3..0.3),0,12.5+(-.3..0.3) turn 0..360
   for i 2
@@ -261,8 +261,8 @@ def chess_side men=maple
 
 def chess : squares_wood
   chessboard
-  chess_side at 0,2,0
-  chess_side men ebony turn 180 at 0,2,0
+  _chess_side at 0,2,0
+  _chess_side men ebony turn 180 at 0,2,0
 
 // --- Sound and pictures
 
@@ -274,8 +274,8 @@ mat vinyl r=15.1 color=rgb(.012,.012,.013)
   song = d+.5*sin(d*1.7)
   gap = smooth(.10,.05,abs(fract(song/2.1)-.5)*2.1)
   groove = step(5.9,d)*step(d,r-.5)*step(.7,abs(n.y))*(1-gap)
-  swell = fbm((d*9,atan(p.z,p.x)*.35,id*9),3)
-  lint = smooth(.5,.9,spots(p*7+id*40,2,.6))*smooth(.2,.5,fbm(p*.5+id*9,3))*step(.7,n.y)
+  swell = sfbm((d*9,atan(p.z,p.x)*.35,id*9),3)
+  lint = smooth(.5,.9,spots(p*7+id*40,2,.6))*smooth(.2,.5,sfbm(p*.5+id*9,3))*step(.7,n.y)
   color = mix(color,rgb(.30,.28,.25),.35*lint)
   rough = .13+.24*groove+.03*swell*groove+.3*lint
   aniso = groove
@@ -290,8 +290,8 @@ def record say="Side One" sleeve=rgb(.42,.07,.03) : vinyl clean
   text "STEREO  33 1/3" .32 depth .004 flat color rgb(.75,.66,.45) at 0,.2,2.6
 
 mat cushion : leather color=rgb(.022,.020,.019)
-  crease = fbm((atan(p.y-4.1,p.z)*9,p.x*2,id*30),3)
-  bump = .05*crease+.004*fbm(p*9,3)
+  crease = sfbm((atan(p.y-4.1,p.z)*9,p.x*2,id*30),3)
+  bump = .05*crease+.004*sfbm(p*9,3)
 
 def headphones : anodised color rgb(.05,.05,.053)
   tube 8.4*cos(3.1416*u),6.92+8.2*sin(3.1416*u),0 radius 1.5 flat .22 cushion
@@ -349,15 +349,15 @@ def rangefinder : anodised color rgb(.42,.42,.43)
 mat spruce color=rgb(.62,.355,.13)
   stock = .42,5,60
   x = abs(uv.x)
-  late = smooth(.45,.95,fract(x*(6.5-.12*x)+.5*fbm((x*.5,uv.y*.03,id*9),2)))
-  color = color*(1-.30*late)*(1+.10*fbm((uv.x*9,uv.y*.7,3),3))*(1+.14*fbm(p*.06,3))
+  late = smooth(.45,.95,fract(x*(6.5-.12*x)+.5*sfbm((x*.5,uv.y*.03,id*9),2)))
+  color = color*(1-.30*late)*(1+.10*sfbm((uv.x*9,uv.y*.7,3),3))*(1+.14*sfbm(p*.06,3))
   rough = .4
   coat = 1
-  coatrough = .03+.06*smooth(0,.6,fbm(p*.15+3,4))
+  coatrough = .03+.06*smooth(0,.6,sfbm(p*.15+3,4))
 
 mat bone color=rgb(.70,.63,.48)
   stock = 1.9,3.5,40
-  color = color*(1+.1*fbm(p*.8,3))
+  color = color*(1+.1*sfbm(p*.8,3))
   rough = .3
   sss = .4
   radius = (.08,.06,.04)
@@ -367,16 +367,16 @@ mat rosette : lacquer
   weave = step(.5,fract(atan(p.y-33.2,p.x)*14+floor(d*9)*.5))
   color = mix(rgb(.030,.014,.008),rgb(.62,.47,.26),if(abs(d-5.95)<.3,weave,step(.5,fract(d*7))))
 
-def guitar_plate h=.35 open=5 : spruce
+def _guitar_plate h=.35 open=5 : spruce
   extrude 0,33.2 9,32.6 16,28 19.3,20 17.6,12 13.2,5 12,1 13.2,-5 13.8,-10 11.4,-14.6 5,-16.2 0,-16.3 -5,-16.2 -11.4,-14.6 -13.8,-10 -13.2,-5 -12,1 -13.2,5 -17.6,12 -19.3,20 -16,28 -9,32.6 height h hole open round .08 smooth
 
 // Standing on its tail, strings to the front; 65 cm from nut to saddle.
 def guitar top=spruce sides=mahogany : steel
   group tilt 90,0 at 0,33.2,-5
-    guitar_plate .3 0 sides
-    guitar_plate 9.5 5.4 sides at 0,.2,0
-    guitar_plate .3 5.6 bone at 0,9.5,0 scale 1.007,1,1.007
-    guitar_plate .35 5 top at 0,9.6,0
+    _guitar_plate .3 0 sides
+    _guitar_plate 9.5 5.4 sides at 0,.2,0
+    _guitar_plate .3 5.6 bone at 0,9.5,0 scale 1.007,1,1.007
+    _guitar_plate .35 5 top at 0,9.6,0
     lathe 5.2,0 6.7,0 6.7,.02 5.2,.02 5.2,0 rosette at 0,9.94,0
     box 17,1,2.7 round .35 ebony at 0,9.9,15.4
     box 7.6,1.35,.28 round .08 bone at 0,9.9,16.4

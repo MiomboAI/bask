@@ -29,6 +29,8 @@ fn what_it_mentions_in_passing_works_too() {
         "tube cos(u*50),u*9,sin(u*50) radius .2", "height 20,20 noise(p)", "solid 9,9,9 len(p)-4 cut p.x-1 inner oak",
         "box 9 warp (p.x,p.y+.1*p.x,p.z)", "bulb 3 lumens 400 kelvin 2700", "panel 5,5 nits 4000", "vapor 5,9,5 noise(p+t)", "vapor 5,9,5 noise(p+t) nits 9000",
         "ball 3 at 0,ease(1,3)*4,0", "ball key(0,1, 1,2, 2,1)", "ball 2 at osc(1),0", "ball 2..5", "ball 4 scale .9..1.1,1,.9..1.1",
+        "mug with coffee\n    steam on mug", "drop 12 blueberry over 2 from 20", "pour coffee in mug after 1 for 3", "vase\n    bunch 9 tulip",
+        "candle\n    smoke on candle", "drape linen on table", "tree oak 12m", "stack 4 pancake\n    butter",
     ];
     let around = [
         "sun 17:30", "sun golden", "sun low back left", "sun up 35 around -110", "moon low", "sky broken hazy", "haze 80m",
@@ -38,13 +40,13 @@ fn what_it_mentions_in_passing_works_too() {
         "land 9000*eroded(p/40000) stone\nsow rock 12 every 90 vary .6 to 30m", "sea fetch 5 swell 0", "land 9*noise(p*.01) snow\nsow tuft every 6 where p.x>0 to 50m sway 0\nwind 5",
         "title \"MORNING\" \"a film about coffee\" low left size 8% serif 1..3s fade .5 on black",
         "look moody ev -.5 grain 1", "fade in 1s", "sound rain 40%", "sound clink glass 1.2s 3s", "sound pour 1..3s",
-        "sound drip every .8s", "sound none", "sound clock tempo 120 soft left", "music piano sad tempo 80 \"Dm9 G13 Cmaj9\"",
+        "sound drip every .8s", "sound none", "sound clock tempo 120 soft left", "light candle right", "sow poppy every 20\nground grass", "wind 3 left", "music piano strings calm tempo 72", "music piano sad tempo 80 \"Dm9 G13 Cmaj9\"",
     ];
     let shots = [
         "85mm f2 on it close low push 10%", "macro on it", "fill 70% up 25 around 40 on it", "on it truck left 30cm orbit 40",
         "on it focus it shift .2,0 handheld", "on it rack it mug 1..1.5 anamorphic", "from 0,90,80 on it follow",
         "from 0,90,80 to 20,90,80 on it", "on it side back kodak ev -1 fade out 1s", "on it zoom 85mm still",
-        "on it.ear",
+        "on it.ear", "on it wide high left orbit 20", "on it top", "on it cinestill warm", "on it tip 5 rise 10cm",
     ];
     let film = |thing: &str, around: &str, shot: &str| format!("def toy\n  ball 3\n  ear = ball 1 at 2,5,0\n{around}\nshot 2s {shot}\n  table\n    mug\n    it = toy\n    {}", thing.replace("\n", "\n  "));
     let all = things.iter().map(|t| film(t, "", "on it")).chain(around.iter().map(|a| film("", a, "on it"))).chain(shots.iter().map(|s| film("", "", s)));

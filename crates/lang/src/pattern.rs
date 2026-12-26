@@ -22,6 +22,8 @@ const HUMP: f32 = 20.0;
 const LAYERED: &[(&str, Pattern, f32, f32)] = &[
     ("noise", Pattern::Fbm, 1.0, 0.5),
     ("fbm", Pattern::Fbm, 5.0, 0.5),
+    ("snoise", Pattern::Fbm, 1.0, 0.5),
+    ("sfbm", Pattern::Fbm, 5.0, 0.5),
     ("ridge", Pattern::Fbm, 5.0, 0.5),
     ("spots", Pattern::Spots, 3.0, 1.0),
     ("scratch", Pattern::Scratch, 2.0, 1.0),
@@ -169,11 +171,18 @@ impl Env {
             };
             let (octaves, gain) = (octaves.clamp(1.0, 12.0) as u8, (gain * 256.0).clamp(1.0, 1024.0) as u16);
             let v = self.texture(Tex::Layers { pattern, octaves, gain }, 0, p);
-            if f == "ridge" {
-                let v = self.abs(v);
-                return Ok(self.bin(Bin::Sub, S::K(1.0), v));
-            }
-            return Ok(v);
+            return Ok(match f {
+                // From 0 to 1; what sways about zero has an `s` before its name.
+                "noise" | "fbm" => {
+                    let half = self.mul(v, S::K(0.5));
+                    self.add(half, S::K(0.5))
+                }
+                "ridge" => {
+                    let v = self.abs(v);
+                    self.bin(Bin::Sub, S::K(1.0), v)
+                }
+                _ => v,
+            });
         }
         Ok(match f {
             "cells" => self.texture(Tex::Cells, 0, p),

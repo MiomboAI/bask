@@ -13,17 +13,17 @@ set void
 set parlour lux=400 shade=350
   box 1200,4,1200 round 0 floorboards at 0,-4,60
   box 480,4,760 round 0 paint color=#e4e2dc at 60,260,0
-  holedwall w=760 x=35 hw=150 hh=165 sill=82 paint color=#dad7cf turn -90 at -172,0,10
+  _holedwall w=760 x=35 hw=150 hh=165 sill=82 paint color=#dad7cf turn -90 at -172,0,10
   box 480,260,12 round 0 paint color=#3a444a at 60,0,-346
   box 12,260,760 round 0 paint color=#cfcbc2 at 296,0,0
-  holedwall w=480 x=-60 hw=70 hh=205 sill=2 paint color=#c9c4b9 turn 180 at 60,0,380
+  _holedwall w=480 x=-60 hw=70 hh=205 sill=2 paint color=#c9c4b9 turn 180 at 60,0,380
   casement 150 165 cols=3 rows=3 paint color=#eceae4 turn -90 at -176,82,-25
   drapes 46 200 turn -90 at -162,52,-116
   drapes 34 200 turn -90 at -162,52,64
   sideboard h=34 paint color=#46524c at -20,0,-318
   tablelamp shade=shade at -86,34,-316
   bookrow 9 at -40,34,-314
-  shelfthings 3 at 14,34,-316
+  _shelfthings 3 at 14,34,-316
   picture 90 64 at -30,112,-338
   potplant at -132,0,-262
   fairylights 5 w=60 sag=16 rise=34 turn 60 at -124,13,-240
@@ -75,7 +75,7 @@ set kitchen lux=1300
   sky clear hazy
   box 1200,4,1200 round 0 tile square=30 color=#8d5a43 at 0,-4,0
   box 560,4,760 round 0 paint color=#e6e3dc at 60,255,0
-  holedwall w=760 h=255 x=20 hw=170 hh=112 sill=106 paint color=#dcd8cd turn -90 at -205,0,0
+  _holedwall w=760 h=255 x=20 hw=170 hh=112 sill=106 paint color=#dcd8cd turn -90 at -205,0,0
   casement 170 112 cols=3 rows=2 paint color=#efede8 turn -90 at -209,106,-20
   box 560,255,12 round 0 tile square=11 color=#c9d0c8 at 60,0,-336
   box 12,255,760 round 0 paint color=#d9c9ab at 336,0,0
@@ -113,7 +113,7 @@ set study lux=700
   sky overcast
   box 1200,4,1200 round 0 floorboards color=#5d412c at 0,-4,0
   box 560,4,700 round 0 paint color=#d8d2c4 at -40,270,0
-  holedwall w=700 h=270 x=10 hw=120 hh=175 sill=70 paint color=#8d9a86 turn 90 at 190,0,0
+  _holedwall w=700 h=270 x=10 hw=120 hh=175 sill=70 paint color=#8d9a86 turn 90 at 190,0,0
   casement 120 175 cols=2 rows=4 paint color=#e6e3da turn 90 at 194,70,10
   drapes 44 214 matte color=#7a4a34 turn 90 at 180,50,-64
   drapes 44 214 matte color=#7a4a34 turn 90 at 180,50,86
@@ -191,7 +191,7 @@ set attic lux=500
       box 12,430,9 round .4 pine color=#7a5a38 at -8,0,(i-4.5)*95+30
   for i 2
     box 12,46,900 round 0 plaster at (i*2-1)*254,-2,0
-  holedwall w=520 h=330 x=60 hw=64 hh=84 sill=34 planks color=#6b5136 at 0,0,-330
+  _holedwall w=520 h=330 x=60 hw=64 hh=84 sill=34 planks color=#6b5136 at 0,0,-330
   casement 64 84 cols=2 rows=2 planks at 60,34,-334
   box 520,330,12 round 0 planks color=#6b5136 at 0,0,330
   // Forgotten things.

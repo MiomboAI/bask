@@ -20,7 +20,7 @@ fn things_stand_on_the_land() {
     let ball = s.items.iter().map(|i| i.xf[0].o).find(|o| (o.x - 100.0).abs() < 1.0).expect("the ball");
     // Its lowest point touches the plane beside it.
     assert!((ball.y - 25.0).abs() < 2.0, "{ball:?}");
-    let level = &scenes(&format!("land 500+30*fbm(p*.01)\nball 10\n{VIEW}"), &[0.0])[0];
+    let level = &scenes(&format!("land 500+30*sfbm(p*.01)\nball 10\n{VIEW}"), &[0.0])[0];
     let ball = level.items.iter().min_by(|a, b| a.xf[0].o.len().total_cmp(&b.xf[0].o.len())).unwrap();
     assert!(ball.xf[0].o.y.abs() < 12.0, "the subject stays at the height it was given");
 }
@@ -48,7 +48,7 @@ fn a_meadow_repeats_a_few_beds_and_never_pops() {
 #[test]
 fn things_of_ones_own_fill_a_field() {
     let field = "def daisy h=14\n  cyl .12 h #3f6b22\n  ball .55 #e2b21c at 0,h,0\nland\n";
-    let s = &scenes(&format!("{field}sow daisy every 7 where noise(p*.01)*2\n{VIEW}"), &[0.0])[0];
+    let s = &scenes(&format!("{field}sow daisy every 7 where snoise(p*.01)*2\n{VIEW}"), &[0.0])[0];
     assert!(s.items.len() < 60_000, "{} pieces", s.items.len());
     let mut kept: Vec<_> = s.items.iter().skip(1).map(|i| (std::sync::Arc::as_ptr(&i.shape), i.shape.mesh.tri.len())).collect();
     kept.sort();

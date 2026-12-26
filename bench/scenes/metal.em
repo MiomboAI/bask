@@ -1,13 +1,13 @@
 // Sharp and blurred reflections, moving fast enough to smear.
 mod everyday
 mat plaster color=#d9d3c8
-  color = color*(1+.05*fbm(p*.05,3))
+  color = color*(1+.05*sfbm(p*.05,3))
   rough = .85
-  bump = .02*fbm(p*1.2,4)
+  bump = .02*sfbm(p*1.2,4)
 mat steel gloss=.22
   color = rgb(.56,.55,.53)
   metal = 1
-  rough = gloss+.05*fbm(p*2,3)
+  rough = gloss+.05*sfbm(p*2,3)
 mat gold : steel
   color = rgb(1,.77,.34)
 table plaster color=#3a3c40

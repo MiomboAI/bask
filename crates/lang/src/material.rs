@@ -588,7 +588,7 @@ mod tests {
     /// as much of the surface as they do from near.
     #[test]
     fn folds_keep_their_share_from_afar() {
-        for share in ["smooth(.8,1.03,ridge(p,5))", "smooth(.8,1.03,ridge(p,5))^2", "smooth(.2,0,abs(fbm(p,4)))"] {
+        for share in ["smooth(.8,1.03,ridge(p,5))", "smooth(.8,1.03,ridge(p,5))^2", "smooth(.2,0,abs(sfbm(p,4)))"] {
             let s = scene(&format!("mat veins\n  color = {share}*(1,1,1)\nball 1 veins"));
             let m = &s.items[0].materials[0];
             let ((near, _), (far, _)) = (from_afar(m, 0.0), from_afar(m, 40.0));
@@ -627,7 +627,7 @@ mod tests {
     fn a_setting_reaches_the_ancestor_that_takes_it() {
         // `color` is a parameter of wood, so the grain survives a new colour;
         // steel computes no `sheen`, so that setting becomes the property.
-        let src = "mat base color=#888\n  color = color*(1+.5*fbm(p))\nmat child : base\nball 1 child color #a00\nball 1 child sheen .5";
+        let src = "mat base color=#888\n  color = color*(1+.5*sfbm(p))\nmat child : base\nball 1 child color #a00\nball 1 child sheen .5";
         let s = scene(src);
         let varies = |i: usize| s.items[i].materials[0].program.reads(Input::X);
         assert!(varies(0) && varies(1));
@@ -650,7 +650,7 @@ mod tests {
     #[test]
     fn a_coarse_pattern_is_the_same_one_enlarged() {
         // `apart` is coarse through its parent; the author's 2 comes on top.
-        let src = "mat base\n  color = gray(.5+.2*fbm(p*.8)+.2*fbm(uv))\n  bump = .1*fbm(p*2)\nmat apart : base coarse=3\n\
+        let src = "mat base\n  color = gray(.5+.2*sfbm(p*.8)+.2*sfbm(uv))\n  bump = .1*sfbm(p*2)\nmat apart : base coarse=3\n\
                    ball 1 base clean\nball 1 base coarse 2 clean\nball 1 apart coarse 2 clean";
         let s = scene(src);
         let at = |i: usize, k: f32| sampled(&s.items[i].materials[0], 500, 50.0 * k, 0.1 * k).1;
@@ -665,7 +665,7 @@ mod tests {
     #[test]
     fn displacement_only_reads_what_it_can_know() {
         let compile = |by: &str| {
-            let src = format!("mat m\n  displace = .1*fbm(p+{by})\nball 1 m\nvoid");
+            let src = format!("mat m\n  displace = .1*sfbm(p+{by})\nball 1 m\nvoid");
             Film::compile(&src).unwrap().stage(0, Cache::default()).and_then(|mut s| s.scene(0)).map(|_| ())
         };
         assert!(compile("n").is_ok());

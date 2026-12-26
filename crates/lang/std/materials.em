@@ -21,15 +21,15 @@ mat wood color=rgb(.31,.17,.08) gloss=.40 grow=.43 ring=.5 late=.5 pore=.4 strea
   h = hash((s,id*97,1))
   o = (h*91,h*37,id*53)
   eye = spots((grain.x*.05+o.x,h*9+id*7,grain.z*.11+o.z),1)
-  sway = (.4+.8*knot)*fbm((grain.x*.018+o.x,grain.y*.2,grain.z*.1+o.z),3,.35)+1.6*knot*eye
+  sway = (.4+.8*knot)*sfbm((grain.x*.018+o.x,grain.y*.2,grain.z*.1+o.z),3,.35)+1.6*knot*eye
   q = grain+o+(0,sway,sway)
   heart = (if(h>.5,1,-1)*(4+9*h),(hash((s,id*97,2))-.5)*36+(s-17)*board)
   r = len(grain.y-heart.x+grain.x*(h-.4)*.05+sway,grain.z-heart.y+sway)
-  f = fract(r/grow+1.1*noise((r*.8,h*50,3)))
+  f = fract(r/grow+1.1*snoise((r*.8,h*50,3)))
   dark = smooth(.97-late*1.3,.9,f)*(1-smooth(.92,1,f))
-  fibre = fbm((q.x*.7,q.y*22,q.z*22),3)
+  fibre = sfbm((q.x*.7,q.y*22,q.z*22),3)
   pores = pore*clamp(4*spots((q.x*1.9,q.y*9,q.z*9),2))
-  tone = streak*(fbm((q.x*.03,q.y*.3,q.z*.3)+5,3)+.6*fbm((q.x*.06,q.y*4,q.z*4)+9,3,.65))
+  tone = streak*(sfbm((q.x*.03,q.y*.3,q.z*.3)+5,3)+.6*sfbm((q.x*.06,q.y*4,q.z*4)+9,3,.65))
   cut = endgrain^2
   joint = clamp((seam-(.5-abs(fract(b)-.5))*board)*50+1)
   one = vary*(hash((s,id*97,3))-.5)
@@ -62,9 +62,9 @@ mat bamboo : wood color=rgb(.50,.30,.12) ring=.12 pore=.4 streak=.2 knot=0 board
 
 // Paint over wood: brushed on, chipped where edges get knocked.
 mat painted color=#8fa39a gloss=.42 : wood color=rgb(.38,.26,.15) gloss=.7 seam=.05
-  brushed = fbm((grain.x*.25,grain.y*9,grain.z*9),3)
-  chip = smooth(.75,.95,.35*smooth(.8,3,curve)+.55*fbm(p*1.3+id*9,5)+.45)
-  color = mix(color*(1+.05*brushed+.08*fbm(p*.2,3))*(1-.5*joint),bare,chip)
+  brushed = sfbm((grain.x*.25,grain.y*9,grain.z*9),3)
+  chip = smooth(.75,.95,.35*smooth(.8,3,curve)+.55*sfbm(p*1.3+id*9,5)+.45)
+  color = mix(color*(1+.05*brushed+.08*sfbm(p*.2,3))*(1-.5*joint),bare,chip)
   rough = mix(gloss+.08*brushed,.75,chip)
   spec = 1
   bump = .0016*brushed-.002*pores-.01*chip-.5*seam*joint
@@ -83,42 +83,42 @@ mat plywood : birch
 
 mat cork color=rgb(.40,.235,.12)
   stock = .2,.5,2
-  c = p*3.2+.35*fbm(p*4,2)
+  c = p*3.2+.35*sfbm(p*4,2)
   k = crack(c)
-  color = color*(.62+.6*cellid(c))*(1+.25*fbm(p*7,3))*(1-.6*smooth(.16,0,k))
+  color = color*(.62+.6*cellid(c))*(1+.25*sfbm(p*7,3))*(1-.6*smooth(.16,0,k))
   rough = .88
-  bump = .03*smooth(0,.3,k)+.02*fbm(p*6,4)-.05*smooth(.1,.6,spots(p*1.7,3))
+  bump = .03*smooth(0,.3,k)+.02*sfbm(p*6,4)-.05*smooth(.1,.6,spots(p*1.7,3))
 
 // ---- Stone and earth. o keeps two stones of one kind from being the same.
 
 mat stone color=rgb(.30,.27,.225)
   stock = 2.6,3.8,25
   o = id*50
-  lay = fbm(p*(.25,.5,.25)+o,4)
-  grit = fbm(p*7+o,4)
+  lay = sfbm(p*(.25,.5,.25)+o,4)
+  grit = sfbm(p*7+o,4)
   color = color*(1+.28*lay+.22*grit)*(1-.35*smooth(.1,.7,spots(p*5,3)))
   rough = .82+.1*grit
-  bump = .10*fbm(p*.5+o,3)+.045*ridge(p*1.4+o,5)+.012*grit
+  bump = .10*sfbm(p*.5+o,3)+.045*ridge(p*1.4+o,5)+.012*grit
 
 mat marble color=rgb(.80,.77,.725) vein=rgb(.20,.19,.19) gloss=.13
   stock = 2.7,4.6,60
   q = p*.10+id*50
   // Sheets of grey run one way through the stone, bent a little and frayed.
-  w = q+.22*(fbm(q*.7,3),fbm(q*.7+9,3),fbm(q*.7+17,3))+.02*fbm(q*9,3)
+  w = q+.22*(sfbm(q*.7,3),sfbm(q*.7+9,3),sfbm(q*.7+17,3))+.02*sfbm(q*9,3)
   across = .62*w.x-.6*w.z+.5*w.y
   along = .7*w.x+.71*w.z
   way = (.35*along,1.5*across,.7*(w.y-.3*w.x))
   a = ridge(way,5,.6)
   b = ridge((1.3*along+1.1*across,2.6*across-.9*along,1.4*w.y)+4,4,.6)
-  here = smooth(-.35,.45,fbm(w*.9+5,3))
+  here = smooth(-.35,.45,sfbm(w*.9+5,3))
   k = clamp(.75*here*smooth(.80,1.03,a)^2+.22*(1-.6*here)*smooth(.86,1.02,b)^2)
-  cloud = fbm(way*(3,2,3)+3,5)
+  cloud = sfbm(way*(3,2,3)+3,5)
   color = mix(color*(1+.07*cloud-.16*here*smooth(.35,.98,a)),vein*(1.3+cloud),k)
-  rough = gloss+.05*fbm(p*.5,3)+.05*k
+  rough = gloss+.05*sfbm(p*.5,3)+.05*k
   haze = .12
 
 mat travertine : marble color=rgb(.62,.50,.36) vein=rgb(.36,.25,.155) gloss=.4
-  band = fbm(p*(.05,.9,.05)+id*50,5)
+  band = sfbm(p*(.05,.9,.05)+id*50,5)
   hole = spots(p*(.7,2.4,.7),3)*smooth(0,.35,band)
   color = color*(1+.3*band)*(1-.7*smooth(.05,.6,hole))
   rough = gloss+.4*smooth(.05,.3,hole)
@@ -127,57 +127,57 @@ mat travertine : marble color=rgb(.62,.50,.36) vein=rgb(.36,.25,.155) gloss=.4
 // Crystals of feldspar, quartz and mica, cut and polished.
 mat granite color=rgb(.36,.33,.30) gloss=.14
   stock = 2.7,4.8,60
-  g = p*2.6+.25*fbm(p*5,2)+id*50
+  g = p*2.6+.25*sfbm(p*5,2)+id*50
   a = cellid(g)
   c = cellid(g*2.3+9)
   white = step(.42,a)*(1+.5*(a-.6))
   mica = step(.80,c)
-  color = color*(.55+1.05*white)*(1+.18*fbm(g*2,3))*(1-.9*mica)
+  color = color*(.55+1.05*white)*(1+.18*sfbm(g*2,3))*(1-.9*mica)
   rough = gloss+.05*white+.12*mica
   haze = .1
-  bump = .0008*fbm(p*20,2)
+  bump = .0008*sfbm(p*20,2)
 
 // Split along its layers: broad plates with long low edges, silky between.
 mat slate color=rgb(.062,.068,.077)
   stock = 2.8,4.8,60
   o = id*50
-  lay = fbm(p*(.16,2.2,.16)+o,4)
-  rift = 4*fbm(p*(.07,.5,.07)+o,2)+.12*fbm(p*(.9,1.5,.9)+o,3)
+  lay = sfbm(p*(.16,2.2,.16)+o,4)
+  rift = 4*sfbm(p*(.07,.5,.07)+o,2)+.12*sfbm(p*(.9,1.5,.9)+o,3)
   plate = floor(rift)+smooth(0,.12,fract(rift))
-  silk = fbm(p*(2.2,5,.9)+o,4)
-  color = color*(1+.35*lay+.3*silk)+rgb(.035,.020,.009)*smooth(.0,.9,fbm(p*.12+9,6,.6))
+  silk = sfbm(p*(2.2,5,.9)+o,4)
+  color = color*(1+.35*lay+.3*silk)+rgb(.035,.020,.009)*smooth(.0,.9,sfbm(p*.12+9,6,.6))
   rough = .52+.10*silk+.05*lay
-  bump = .026*plate+.05*fbm(p*(.3,.6,.3)+o,3)+.006*silk+.003*fbm(p*9,3)
+  bump = .026*plate+.05*sfbm(p*(.3,.6,.3)+o,3)+.006*silk+.003*sfbm(p*9,3)
 
 mat sandstone color=rgb(.45,.33,.205)
   stock = 2.2,3,15
-  band = fbm((p.y*1.1+.5*fbm(p*.12,3),id*50,p.z*.02),5)
-  grain = fbm(p*26,3)
+  band = sfbm((p.y*1.1+.5*sfbm(p*.12,3),id*50,p.z*.02),5)
+  grain = sfbm(p*26,3)
   color = color*(1+.32*band+.22*grain)
   rough = .92
-  bump = .03*band+.008*grain+.05*fbm(p*.7,4)-.03*smooth(.1,.6,spots(p*2,3))
+  bump = .03*band+.008*grain+.05*sfbm(p*.7,4)-.03*smooth(.1,.6,spots(p*2,3))
 
 mat limestone : sandstone color=rgb(.56,.50,.40)
 
 mat concrete color=rgb(.33,.30,.26)
   stock = 2.3,3.5,18
   o = id*50
-  cloud = fbm(p*.09+o,5)
-  pit = spots(p*.9+o,5,.8)*smooth(-.1,.35,fbm(p*.3+o,4))
-  crazed = smooth(.05,.0,crack(p*.12+.12*fbm(p*.5,4)+o))*smooth(.1,.5,fbm(p*.05,3))
-  color = color*(1+.28*cloud+.13*fbm(p*5,4))*(1-.5*smooth(.05,.7,pit))*(1-.5*crazed)
+  cloud = sfbm(p*.09+o,5)
+  pit = spots(p*.9+o,5,.8)*smooth(-.1,.35,sfbm(p*.3+o,4))
+  crazed = smooth(.05,.0,crack(p*.12+.12*sfbm(p*.5,4)+o))*smooth(.1,.5,sfbm(p*.05,3))
+  color = color*(1+.28*cloud+.13*sfbm(p*5,4))*(1-.5*smooth(.05,.7,pit))*(1-.5*crazed)
   rough = .78-.12*cloud
-  bump = .012*fbm(p*2.5,4)-.30*pit+.03*fbm(p*.35,3)-.03*crazed
+  bump = .012*sfbm(p*2.5,4)-.30*pit+.03*sfbm(p*.35,3)-.03*crazed
 
 mat plaster color=rgb(.76,.72,.63)
   stock = 1.2,2,8
-  sweep = fbm(p*(.22,.35,.22)+id*50,4)
-  color = color*(1+.07*sweep+.05*fbm(p*3,4))
+  sweep = sfbm(p*(.22,.35,.22)+id*50,4)
+  color = color*(1+.07*sweep+.05*sfbm(p*3,4))
   rough = .84
-  bump = .05*sweep+.01*fbm(p*2.2,4)-.03*smooth(.1,.5,spots(p*.8,4))
+  bump = .05*sweep+.01*sfbm(p*2.2,4)-.03*smooth(.1,.5,spots(p*.8,4))
 
 mat chalk : plaster color=rgb(.79,.77,.72)
-  bump = bump+.012*fbm(p*8,3)
+  bump = bump+.012*sfbm(p*8,3)
 
 // Courses run along the longer side of a face; one brick is 21 by 6.5 cm.
 mat brick color=rgb(.31,.115,.075) mortar=rgb(.30,.27,.225)
@@ -186,38 +186,38 @@ mat brick color=rgb(.31,.115,.075) mortar=rgb(.30,.27,.225)
   row = floor(c.y)
   x = c.x+.5*fract(row*.5)*2
   at = (fract(x)*22,fract(c.y)*7.5)
-  edge = min(min(at.x,22-at.x),min(at.y,7.5-at.y))+.28*fbm(p*1.4,4)
+  edge = min(min(at.x,22-at.x),min(at.y,7.5-at.y))+.28*sfbm(p*1.4,4)
   body = smooth(.42,.62,edge)
   one = hash((floor(x),row,id*97))
   two = hash((floor(x)+31,row,id*97))
-  grit = fbm(p*8,4)
-  burnt = smooth(.0,.7,fbm(p*.35+one*40,4)+.5*two-.3)
+  grit = sfbm(p*8,4)
+  burnt = smooth(.0,.7,sfbm(p*.35+one*40,4)+.5*two-.3)
   color = color*(.72+.6*one)*(1+.3*grit)*(1-.5*burnt*(.7,1,1))
-  color = mix(mortar*(1+.25*grit+.15*fbm(p*.4,3)),color,body)
+  color = mix(mortar*(1+.25*grit+.15*sfbm(p*.4,3)),color,body)
   rough = .9
-  bump = .55*body+.03*grit+.05*fbm(p*1.7,3)-.10*body*smooth(.05,.5,spots(p*1.3,4))
+  bump = .55*body+.03*grit+.05*sfbm(p*1.7,3)-.10*body*smooth(.05,.5,spots(p*1.3,4))
 
 mat terracotta color=rgb(.50,.215,.115)
   stock = 1.9,3.2,40
-  fire = fbm(p*.16+id*50,4)
-  color = color*(1+.22*fire*(1,1.25,1.4)+.12*fbm(p*4,4))+rgb(.07,.06,.05)*smooth(-.1,.9,fbm(p*.1+7,6,.6))
+  fire = sfbm(p*.16+id*50,4)
+  color = color*(1+.22*fire*(1,1.25,1.4)+.12*sfbm(p*4,4))+rgb(.07,.06,.05)*smooth(-.1,.9,sfbm(p*.1+7,6,.6))
   rough = .84+.08*fire
-  bump = .012*fbm(p*(.5,3,.5),4)+.004*fbm(p*14,3)-.015*smooth(.1,.5,spots(p*2.4,3))
+  bump = .012*sfbm(p*(.5,3,.5),4)+.004*sfbm(p*14,3)-.015*smooth(.1,.5,spots(p*2.4,3))
 
 mat clay : terracotta color=rgb(.27,.17,.115)
 
 // Marble chips set in cement, ground flat and polished.
 mat terrazzo color=rgb(.62,.58,.51) gloss=.2
   stock = 2.4,4.4,40
-  c = p*.8+.18*fbm(p*2.4,3)+id*50
-  d = p*2.1+.15*fbm(p*5,2)+7
+  c = p*.8+.18*sfbm(p*2.4,3)+id*50
+  d = p*2.1+.15*sfbm(p*5,2)+7
   a = smooth(.10,.13,crack(c))*step(.35,cellid(c))
   b = smooth(.12,.17,crack(d))*step(.55,cellid(d))
   kind = cellid(c+100)
   chips = mix(mix(rgb(.74,.70,.62),rgb(.40,.115,.07),step(.45,kind)),rgb(.075,.10,.095),step(.72,kind))
-  chips = chips*(1+.25*fbm(p*3,4))
+  chips = chips*(1+.25*sfbm(p*3,4))
   fines = mix(rgb(.70,.62,.50),rgb(.17,.14,.12),step(.78,cellid(d+50)))
-  color = mix(color*(1+.08*fbm(p*4,3)),fines,b)
+  color = mix(color*(1+.08*sfbm(p*4,3)),fines,b)
   color = mix(color,chips,a)
   rough = gloss+.1*(1-a)*(1-b)
   haze = .1
@@ -225,35 +225,35 @@ mat terrazzo color=rgb(.62,.58,.51) gloss=.2
 
 mat asphalt color=rgb(.05,.047,.043)
   stock = 2.3,1.5,3
-  c = p*1.5+.2*fbm(p*3,3)
+  c = p*1.5+.2*sfbm(p*3,3)
   k = crack(c)
   one = cellid(c)
-  worn = clamp(.45+fbm(p*.08+id*50,4))
+  worn = clamp(.45+sfbm(p*.08+id*50,4))
   top = smooth(.04,.30,k)*smooth(.25,.6,one)
-  color = color*(1+.5*fbm(p*9,3))+rgb(.10,.092,.08)*top*worn*(.3+1.4*one)
+  color = color*(1+.5*sfbm(p*9,3))+rgb(.10,.092,.08)*top*worn*(.3+1.4*one)
   rough = .84-.12*top
-  bump = .13*top+.05*smooth(.05,.35,crack(p*4))+.012*fbm(p*10,3)
+  bump = .13*top+.05*smooth(.05,.35,crack(p*4))+.012*sfbm(p*10,3)
 
 mat gravel color=rgb(.27,.245,.21)
   stock = 2.6,2,6
-  c = p*.62+.12*fbm(p*1.3,2)
+  c = p*.62+.12*sfbm(p*1.3,2)
   k = crack(c)
   one = cellid(c)
-  color = color*(.45+1.15*one)*(1+.3*fbm(p*3+one*40,4))*smooth(-.05,.22,k)
+  color = color*(.45+1.15*one)*(1+.3*sfbm(p*3+one*40,4))*smooth(-.05,.22,k)
   rough = .82
   displace = .55*smooth(0,.55,k)*(.6+.6*one)
-  bump = .02*fbm(p*5,4)
+  bump = .02*sfbm(p*5,4)
 
 mat cobble : gravel color=rgb(.20,.185,.165) coarse=4.5
   rough = .7
-  bump = .05*fbm(p*1.6,5)
+  bump = .05*sfbm(p*1.6,5)
 
 mat sand color=rgb(.47,.345,.205)
   stock = 1.6,.3,1
   grain = cells(p*22)
-  color = color*(.72+.62*cellid(p*22))*(1+.12*fbm(p*.2,4))
+  color = color*(.72+.62*cellid(p*22))*(1+.12*sfbm(p*.2,4))
   rough = .7
-  bump = .22*fbm(p*.22,4)-.03*grain
+  bump = .22*sfbm(p*.22,4)-.03*grain
 
 // Loose crystals: dull in the mass, with facets that flash.
 mat snow color=rgb(.86,.88,.90)
@@ -262,21 +262,21 @@ mat snow color=rgb(.86,.88,.90)
   tilt = dot((hash(c),hash(c+31),hash(c+67))-.5,fract(c)-.5)
   rough = .34
   sheen = .3
-  bump = .06*tilt+.12*fbm(p*.35,5)+.02*fbm(p*6,3)
+  bump = .06*tilt+.12*sfbm(p*.35,5)+.02*sfbm(p*6,3)
 
 // ---- Glazed and fired. A glaze runs: thin and brown over edges, pooled
 // between them, with iron specks burnt through from the clay.
 
 mat stoneware color=rgb(.62,.555,.44) speck=1 gloss=.13 hand=1
   stock = 2.3,4.6,150
-  thrown = fbm((p.y*1.2,id*50,len(p.x,p.z)*.25),3)
-  pool = fbm(p*.5+id*50,4)
+  thrown = sfbm((p.y*1.2,id*50,len(p.x,p.z)*.25),3)
+  pool = sfbm(p*.5+id*50,4)
   bare = smooth(1,5,curve+2*pool)*speck
-  iron = smooth(.08,.4,spots(p*4.2+id*50,4,.9))*smooth(-.3,.4,fbm(p*.5,3))*speck
+  iron = smooth(.08,.4,spots(p*4.2+id*50,4,.9))*smooth(-.3,.4,sfbm(p*.5,3))*speck
   color = color*(1+hand*(.12*pool+.05*thrown))*(1-(.45,.62,.75)*.8*bare)*(1-(.6,.75,.85)*iron)
   rough = .45
   coat = 1-.5*bare
-  coatrough = gloss+.07*fbm(p*.6+9,4)+.2*bare
+  coatrough = gloss+.07*sfbm(p*.6+9,4)+.2*bare
   haze = .15
   bump = hand*(.018*thrown+.012*pool-.004*smooth(.1,.6,spots(p*7,2)))
 
@@ -286,24 +286,24 @@ mat porcelain : stoneware color=rgb(.75,.75,.725) speck=0 gloss=.05 hand=.15
 
 mat earthenware : terracotta color=rgb(.40,.15,.07)
   coat = .9
-  coatrough = .1+.1*fbm(p*.6,4)
+  coatrough = .1+.1*sfbm(p*.6,4)
   haze = .15
 
 mat celadon : stoneware color=rgb(.335,.44,.35) speck=0 gloss=.07
-  craze = smooth(.018,.0,crack(p*1.1+.1*fbm(p*2,3)))
+  craze = smooth(.018,.0,crack(p*1.1+.1*sfbm(p*2,3)))
   color = color*(1-(.32,.16,.22)*smooth(.6,-2,curve+1.2*pool))*(1-.22*craze)
 
 // White glaze shocked in cold ash: carbon blackens every crack.
 mat raku : stoneware color=rgb(.60,.56,.48) speck=0 gloss=.16
-  w = p+.18*fbm(p*2,3)
+  w = p+.18*sfbm(p*2,3)
   big = smooth(.05,.018,crack(w*.55+id*50))
   fine = smooth(.05,.015,crack(w*1.5+id*50))
-  smoke = smooth(.05,.6,fbm(p*.3+id*20,5))
-  color = color*(1-.75*smoke)*(1-.93*big)*(1-.7*fine*smooth(-.1,.4,fbm(p*.4+3,3)))
+  smoke = smooth(.05,.6,sfbm(p*.3+id*20,5))
+  color = color*(1-.75*smoke)*(1-.93*big)*(1-.7*fine*smooth(-.1,.4,sfbm(p*.4+3,3)))
   bump = bump-.006*big
 
 mat enamel : porcelain color=rgb(.78,.79,.76)
-  chip = smooth(.62,.7,.32*smooth(1,5,curve)+.75*fbm(p*.9+id*50,5)+.02)
+  chip = smooth(.62,.7,.32*smooth(1,5,curve)+.75*sfbm(p*.9+id*50,5)+.02)
   color = mix(color,rgb(.03,.03,.035),chip)
   coat = 1-chip
   bump = bump-.05*chip
@@ -314,13 +314,13 @@ mat tile color=rgb(.72,.75,.73) square=10 grout=rgb(.33,.31,.28) gloss=.07
   one = hash((floor(c.x),floor(c.y),id*97))
   two = hash((floor(c.x),floor(c.y)+57,id*97))
   g = (fract(c.x)-.5,fract(c.y)-.5)
-  edge = (.5-max(abs(g.x),abs(g.y)))*square+.02*fbm(p*3,3)
+  edge = (.5-max(abs(g.x),abs(g.y)))*square+.02*sfbm(p*3,3)
   k = smooth(.08,.15,edge)
-  color = mix(grout*(1+.3*fbm(p*3,4)),color*(.93+.14*one)*(1+.05*fbm(p*.4,3)),k)
+  color = mix(grout*(1+.3*sfbm(p*3,4)),color*(.93+.14*one)*(1+.05*sfbm(p*.4,3)),k)
   rough = mix(.9,.35,k)
   coat = k
-  coatrough = gloss+.05*fbm(p*.5+9,3)
-  bump = k*(.10+.03*smooth(.1,1.2,edge)+square*.008*(g.x*(one-.5)+g.y*(two-.5))+.006*fbm(p*.5,2))
+  coatrough = gloss+.05*sfbm(p*.5+9,3)
+  bump = k*(.10+.03*smooth(.1,1.2,edge)+square*.008*(g.x*(one-.5)+g.y*(two-.5))+.006*sfbm(p*.5,2))
 
 // ---- Metal. Colour is the reflectance seen straight on, rim how it departs
 // from the textbook curve near the edge, both from measured n and k. Polish
@@ -330,14 +330,14 @@ mat tile color=rgb(.72,.75,.73) square=10 grout=rgb(.33,.31,.28) gloss=.07
 
 mat metal color=rgb(.669,.639,.598) rim=rgb(.79,.82,.87) gloss=.19 skirt=.3 tarnish=0 dim=.5
   stock = 7.8,5.1,600
-  hand = fbm(p*.5+id*50,4)
-  dull = tarnish*clamp(.55+.45*fbm(p*.22+id*20,6)-.10*curve)
+  hand = sfbm(p*.5+id*50,4)
+  dull = tarnish*clamp(.55+.45*sfbm(p*.22+id*20,6)-.10*curve)
   color = color*(1-dim*dull)
   metal = 1
   rimtint = rim
-  rough = gloss+.05*hand+.03*fbm(p*4,3)+.05*dull
+  rough = gloss+.05*hand+.03*sfbm(p*4,3)+.05*dull
   haze = skirt
-  bump = .004*fbm(p*.35+id*30,3)
+  bump = .004*sfbm(p*.35+id*30,3)
 
 mat steel : metal
 mat chrome : metal color=rgb(.62,.63,.635) rim=rgb(.73,.76,.82) gloss=.035 skirt=.07
@@ -355,7 +355,7 @@ mat bronze : metal color=rgb(.74,.50,.31) rim=rgb(.97,.99,.98) gloss=.28 skirt=.
 // Black with scale from the forge.
 mat iron : metal color=rgb(.44,.425,.41) rim=rgb(.77,.77,.80) gloss=.38 skirt=.2 tarnish=1.2 dim=.55
   stock = 7.5,4.8,150
-  bump = .02*fbm(p*.8,5)
+  bump = .02*sfbm(p*.8,5)
 mat aluminium : metal color=rgb(.912,.914,.92) rim=rgb(.89,.92,.95) gloss=.3 skirt=.35
   stock = 2.7,5.1,500
 mat aluminum : aluminium
@@ -369,32 +369,32 @@ mat titanium : metal color=rgb(.58,.555,.52) rim=rgb(.78,.81,.85) gloss=.32
 mat lead : metal color=rgb(.40,.40,.42) rim=rgb(.77,.78,.81) gloss=.5
   stock = 11.3,1.2,8
 mat zinc : metal color=rgb(.76,.775,.79) rim=rgb(.8,.85,.9) gloss=.3
-  one = cellid(p*.8+.16*fbm(p*2.5,3)+id*50)
+  one = cellid(p*.8+.16*sfbm(p*2.5,3)+id*50)
   color = color*(.70+.4*one)
   rough = rough+.2*(one-.4)
 mat mirror : metal color=rgb(.90,.915,.90) rim=1 gloss=0 skirt=0
   rough = 0
-  bump = .0008*fbm(p*.05,2)
+  bump = .0008*sfbm(p*.05,2)
 // Pressed flat, crumpled, smoothed out again.
 mat foil : aluminium gloss=.12
-  w = p*.5+.25*fbm(p*.6,3)+id*50
+  w = p*.5+.25*sfbm(p*.6,3)+id*50
   bump = .30*crack(w)+.12*crack(w*2.3)+.03*crack(w*6)
 
 mat castiron color=rgb(.030,.028,.027)
   stock = 7.2,4.5,80
-  seasoned = fbm(p*.4+id*50,5)
+  seasoned = sfbm(p*.4+id*50,5)
   color = color*(1+.25*seasoned)
   rough = .46+.07*seasoned
   haze = .3
-  bump = .035*fbm(p*3.2,4)-.02*smooth(.1,.6,spots(p*3,3))
+  bump = .035*sfbm(p*3.2,4)-.02*smooth(.1,.6,spots(p*3,3))
 
 mat rust color=rgb(.175,.058,.018)
   stock = 7,4,60
-  m = fbm(p*.24+id*50,8,.64)
+  m = sfbm(p*.24+id*50,8,.64)
   flake = floor(m*5)+smooth(0,.3,fract(m*5))
-  color = mix(color*(1+.4*fbm(p*5,4)),rgb(.30,.112,.035),smooth(-.6,.9,m))*(1-.35*smooth(.2,-1,m))
+  color = mix(color*(1+.4*sfbm(p*5,4)),rgb(.30,.112,.035),smooth(-.6,.9,m))*(1-.35*smooth(.2,-1,m))
   rough = .93
-  bump = .022*flake+.018*fbm(p*5,5)
+  bump = .022*flake+.018*sfbm(p*5,5)
 
 // ---- Clear things. tint is what is left of white light after depth cm,
 // absorb what is lost per cm; for drinks it is fitted to the light through a
@@ -410,12 +410,12 @@ mat glass
   tint = rgb(.93,.97,.95)
   depth = 8
   rank = 2
-  bump = .0012*fbm(p*.45+id*50,2)
+  bump = .0012*sfbm(p*.45+id*50,2)
 
 mat bottle : glass
   tint = rgb(.17,.29,.04)
   depth = .5
-  bump = .005*fbm(p*.5+id*50,3)
+  bump = .005*sfbm(p*.5+id*50,3)
 mat amber : bottle
   tint = rgb(.75,.28,.02)
 mat cobalt : bottle
@@ -424,22 +424,22 @@ mat crystal : glass
   stock = 3.1,4,900
   ior = 1.56
   tint = rgb(.985,.985,.985)
-  bump = .0005*fbm(p*.3+id*50,2)
+  bump = .0005*sfbm(p*.3+id*50,2)
 mat window : glass
   color = rgb(.975,.99,.98)
   thin = 1
-  bump = .012*fbm(p*.11+id*50,2)
+  bump = .012*sfbm(p*.11+id*50,2)
 mat ice : glass
   stock = .92,3.6,30
   ior = 1.31
   tint = rgb(.93,.98,1)
   depth = 40
-  bump = .05*fbm(p*.5+id*50,3)
+  bump = .05*sfbm(p*.5+id*50,3)
 // A soap film drains: thin and pale at the top, bands of colour below.
 mat bubble : glass
   thin = 1
   tint = #fff
-  film = 330-p.y*26+190*fbm(p*(.22,.5,.22)+(0,t*.12,id*50),4)
+  film = 330-p.y*26+190*sfbm(p*(.22,.5,.22)+(0,t*.12,id*50),4)
 
 mat water
   stock = 1,1.5,1
@@ -551,38 +551,38 @@ mat cloth color=rgb(.42,.37,.28) weft=1 count=13 twill=0 slub=.35 fuzz=.3 fabric
   over = if(twill,step(.25,fract((i.x+i.y+.5)/4)),plain)
   h = mix((1-3.4*f.y^2)*(1-1.7*f.x^2),(1-3.4*f.x^2)*(1-1.7*f.y^2),over)
   one = mix(hash((i.y,id*97,2)),hash((i.x,id*97,1)),over)-.5
-  yarn = mix(fbm((q.x*.12,q.y*1.1,id*50),4),fbm((q.x*1.1,q.y*.12,id*50+9),4),over)
-  color = color*mix(weft,1,over)*(.34+.86*h)*(1+slub*(one+yarn))*(1+.06*fbm(p*.25+id*50,4))
+  yarn = mix(sfbm((q.x*.12,q.y*1.1,id*50),4),sfbm((q.x*1.1,q.y*.12,id*50+9),4),over)
+  color = color*mix(weft,1,over)*(.34+.86*h)*(1+slub*(one+yarn))*(1+.06*sfbm(p*.25+id*50,4))
   rough = .84
   spec = .4
   sheen = fuzz
-  bump = (.26*h+.14*slub*yarn)/count+.02*fbm(p*.4+id*50,3)
+  bump = (.26*h+.14*slub*yarn)/count+.02*sfbm(p*.4+id*50,3)
 
 mat linen : cloth color=rgb(.55,.48,.36) count=12 slub=.7 fabric=(190,.12)
 mat cotton : cloth color=rgb(.72,.70,.64) count=26 slub=.2 fabric=(130,.05)
 mat canvas : cloth color=rgb(.52,.44,.31) count=9 slub=.35 fabric=(340,.6)
 mat burlap : cloth color=rgb(.32,.22,.115) count=4.2 slub=.9 fuzz=.5 fabric=(300,.45)
 mat denim : cloth color=rgb(.050,.075,.135) weft=(7,4.8,2.8) count=21 twill=1 slub=.9 fabric=(400,.35)
-  color = color*(1+(.28,.25,.2)*fbm(p*.12+id*50,5)+(.8,.7,.5)*smooth(1,6,curve))
+  color = color*(1+(.28,.25,.2)*sfbm(p*.12+id*50,5)+(.8,.7,.5)*smooth(1,6,curve))
 mat tweed : cloth color=rgb(.17,.135,.09) weft=(1.9,1.8,1.7) count=6 twill=1 slub=.8 fuzz=.8 fabric=(330,.2)
   color = color+rgb(.20,.09,.03)*smooth(.2,.6,spots(p*2.6+id*50,2))
 mat wool : cloth color=rgb(.40,.35,.28) count=7 slub=.4 fuzz=.9 fabric=(260,.12)
-  hair = ridge(p*6+1.2*fbm(p*3,2),3)
+  hair = ridge(p*6+1.2*sfbm(p*3,2),3)
   color = color*(.75+.35*hair)
   bump = bump*.6+.03*hair
 mat silk : cloth color=rgb(.55,.49,.40) count=55 slub=.3 fuzz=.1 fabric=(60,.015)
   rough = .34
   spec = 1
   aniso = .5
-  bump = bump+.03*fbm(p*.25,3)
+  bump = bump+.03*sfbm(p*.25,3)
 mat knit color=rgb(.44,.39,.31) count=2.6 fabric=(300,.05)
   stock = .3,.1,1
   q = uv*count*(1,1.45)
   x = fract(q.x*2)-.5
   y = fract(q.y+1.1*abs(fract(q.x)-.5))-.5
   h = (1-3.5*y^2)*(1-2.75*x^2)
-  wisp = fbm((x*3,q.y*9,floor(q.x*2)),4)
-  color = color*(.32+1.0*h)*(1+.28*wisp)*(1+.08*fbm(p*.2+id*50,3))
+  wisp = sfbm((x*3,q.y*9,floor(q.x*2)),4)
+  color = color*(.32+1.0*h)*(1+.28*wisp)*(1+.08*sfbm(p*.2+id*50,3))
   rough = .9
   spec = .3
   sheen = .9
@@ -590,32 +590,32 @@ mat knit color=rgb(.44,.39,.31) count=2.6 fabric=(300,.05)
 // Dark into the pile, bright along it.
 mat velvet color=rgb(.045,.0045,.008) fabric=(320,.12)
   stock = .4,.1,1
-  nap = fbm(p*(.2,.5,.2)+id*50,6)
-  pile = fbm(p*34,3,.8)
+  nap = sfbm(p*(.2,.5,.2)+id*50,6)
+  pile = sfbm(p*34,3,.8)
   color = color*(1+.2*nap)*(1+.9*pile)
   rough = .95
   spec = 0
   sheen = clamp(.55+.22*nap)*(1+.9*pile)
-  bump = .06*fbm(p*.35+id*50,3)+.014*pile
+  bump = .06*sfbm(p*.35+id*50,3)+.014*pile
 mat felt color=rgb(.115,.16,.085) fabric=(280,.45)
   stock = .3,.1,1
-  hair = ridge(p*13+1.6*fbm(p*4,3),3)
-  color = color*(.84+.24*hair)*(1+.1*fbm(p*.3+id*50,5))
+  hair = ridge(p*13+1.6*sfbm(p*4,3),3)
+  color = color*(.84+.24*hair)*(1+.1*sfbm(p*.3+id*50,5))
   rough = .95
   spec = .1
   sheen = .8
-  bump = .006*hair+.02*fbm(p*.6,3)+.008*fbm(p*5,3)
+  bump = .006*hair+.02*sfbm(p*.6,3)+.008*sfbm(p*5,3)
 
 // Tufts of yarn, each with its own shade and its fibres its own way.
 mat carpet color=rgb(.25,.19,.13)
   stock = .3,.1,1
-  c = p*2.6+.3*fbm(p*1.6,2)
+  c = p*2.6+.3*sfbm(p*1.6,2)
   d = cells(c)
   one = cellid(c)
   way = (cos(6.3*one),.5,sin(6.3*one))/1.12
   w = c*11
-  yarn = fbm(w-.92*way*dot(w,way)+one*50,2,.7)
-  color = color*(.75+.5*one)*(.35+.85*smooth(.9,.05,d))*(1+.5*yarn)*(1+.15*fbm(p*.1+id*50,4))
+  yarn = sfbm(w-.92*way*dot(w,way)+one*50,2,.7)
+  color = color*(.75+.5*one)*(.35+.85*smooth(.9,.05,d))*(1+.5*yarn)*(1+.15*sfbm(p*.1+id*50,4))
   rough = .95
   spec = 0
   sheen = .8
@@ -623,53 +623,53 @@ mat carpet color=rgb(.25,.19,.13)
 mat leather color=rgb(.155,.075,.040)
   stock = .9,.3,2
   fabric = 700,1.2
-  w = p+.12*fbm(p*2.2,3)
+  w = p+.12*sfbm(p*2.2,3)
   k = crack(w*3.6)
   fine = crack(w*9)
-  use = fbm(p*.2+id*50+31,6)
-  crease = smooth(.74,1.0,ridge(p*(.35,.9,.35)+id*50,5))*smooth(-.35,.35,fbm(p*.3+7,3))
+  use = sfbm(p*.2+id*50+31,6)
+  crease = smooth(.74,1.0,ridge(p*(.35,.9,.35)+id*50,5))*smooth(-.35,.35,sfbm(p*.3+7,3))
   color = color*(1+.3*use)*(.62+.42*smooth(0,.25,k))*(1+(.9,.7,.5)*smooth(1,5,curve+.6*use))*(1-.3*crease)
   rough = .40-.10*use+.10*smooth(.25,0,k)
   haze = .2
   bump = .020*smooth(0,.35,k)+.006*smooth(0,.4,fine)-.035*crease+.02*use
 mat suede color=rgb(.165,.10,.055)
   stock = .8,.2,1.5
-  nap = fbm(p*.55+id*50,6)
+  nap = sfbm(p*.55+id*50,6)
   color = color*(1+.3*nap)
   rough = .95
   spec = .15
   sheen = .7
-  bump = .01*nap+.005*fbm(p*14,3)
+  bump = .01*nap+.005*sfbm(p*14,3)
 
 // ---- Paper, paint, plastic and the like.
 
 mat paper color=rgb(.80,.79,.75)
   stock = .7,1.2,3
-  pulp = fbm(p*(5,5,5)+1.2*fbm(p*3,2),4)
-  color = color*(1+.035*pulp+.02*fbm(p*.3,3))
+  pulp = sfbm(p*(5,5,5)+1.2*sfbm(p*3,2),4)
+  color = color*(1+.035*pulp+.02*sfbm(p*.3,3))
   rough = .82
-  bump = .0014*pulp+.03*fbm(p*.12+id*50,3)
+  bump = .0014*pulp+.03*sfbm(p*.12+id*50,3)
 mat parchment : paper color=rgb(.70,.56,.36)
-  color = color*(1+.12*fbm(p*.2+id*50,6)*(.6,1,1.5))
+  color = color*(1+.12*sfbm(p*.2+id*50,6)*(.6,1,1.5))
   through = .3
 mat card color=rgb(.36,.235,.135)
   stock = .7,1.8,5
-  pulp = fbm(p*(2.5,7,7)+id*50,4)
-  hair = ridge(p*(5,9,9)+1.5*fbm(p*3,3),3)
+  pulp = sfbm(p*(2.5,7,7)+id*50,4)
+  hair = ridge(p*(5,9,9)+1.5*sfbm(p*3,3),3)
   fleck = smooth(.15,.6,spots(p*(5,9,9)+id*50,3))
   color = color*(.93+.16*pulp+.14*hair)*(1-.28*fleck)
   rough = .86
-  bump = .003*pulp+.02*fbm(p*.15,3)
+  bump = .003*pulp+.02*sfbm(p*.15,3)
 mat cardboard : card
   bump = bump+.008*sin(uv.x*9)
 mat plastic color=rgb(.55,.53,.49)
   stock = 1.1,1.7,12
-  rough = .40+.05*fbm(p*.8+id*50,3)
-  bump = .0016*fbm(p*16,3)+.006*fbm(p*.3,2)
+  rough = .40+.05*sfbm(p*.8+id*50,3)
+  bump = .0016*sfbm(p*16,3)+.006*sfbm(p*.3,2)
 mat glossy : plastic
-  rough = .11+.04*fbm(p*.6+id*50,3)
+  rough = .11+.04*sfbm(p*.6+id*50,3)
   haze = .15
-  bump = .010*fbm(p*.4,3)
+  bump = .010*sfbm(p*.4,3)
 mat foam color=rgb(.80,.80,.79)
   stock = .03,.3,1
   c = p*2.2
@@ -680,24 +680,24 @@ mat foam color=rgb(.80,.80,.79)
   bump = .03*smooth(0,.4,k)
 mat rubber color=rgb(.026,.026,.027)
   stock = 1.2,.06,2
-  color = color*(1+.25*fbm(p*.6+id*50,5))+rgb(.012,.011,.010)*smooth(-.3,.8,fbm(p*.2+9,6))
-  rough = .66+.08*fbm(p*.8,3)
-  bump = .003*fbm(p*7,3)
+  color = color*(1+.25*sfbm(p*.6+id*50,5))+rgb(.012,.011,.010)*smooth(-.3,.8,sfbm(p*.2+9,6))
+  rough = .66+.08*sfbm(p*.8,3)
+  bump = .003*sfbm(p*7,3)
 mat wax color=rgb(.85,.80,.68)
   stock = .9,1,3
-  rough = .34+.10*fbm(p*.7+id*50,4)
+  rough = .34+.10*sfbm(p*.7+id*50,4)
   sss = .8
   radius = (.32,.22,.13)
-  bump = .03*fbm(p*.5,3)
+  bump = .03*sfbm(p*.5,3)
 mat soap color=rgb(.74,.73,.62)
   stock = 1,.8,3
-  rough = .28+.14*fbm(p*.7+id*50,4)
+  rough = .28+.14*sfbm(p*.7+id*50,4)
   sss = .6
   radius = (.18,.14,.10)
-  bump = .04*fbm(p*.35,3)
+  bump = .04*sfbm(p*.35,3)
 mat jade color=rgb(.17,.34,.185)
   stock = 3.3,5,80
-  cloud = fbm(p*.4+.5*fbm(p*.4,3)+id*50,5)
+  cloud = sfbm(p*.4+.5*sfbm(p*.4,3)+id*50,5)
   color = color*(1+.38*cloud*(1.3,.8,1.1))
   rough = .14+.04*cloud
   haze = .12
@@ -705,34 +705,34 @@ mat jade color=rgb(.17,.34,.185)
   radius = (.12,.2,.12)
 mat paint color=rgb(.38,.46,.48)
   stock = .7,2.6,14
-  roll = fbm(p*2.4,4)
-  color = color*(1+.03*roll+.04*fbm(p*.08+id*50,3))
-  rough = .42+.05*fbm(p*.5,3)
+  roll = sfbm(p*2.4,4)
+  color = color*(1+.03*roll+.04*sfbm(p*.08+id*50,3))
+  rough = .42+.05*sfbm(p*.5,3)
   bump = .009*roll
 mat lacquer color=rgb(.19,.012,.009)
   stock = .8,2.6,16
-  color = color*(1+.12*fbm(p*.3+id*50,3))
+  color = color*(1+.12*sfbm(p*.3+id*50,3))
   rough = .4
   coat = 1
-  coatrough = .03+.03*fbm(p*.4+9,4)
+  coatrough = .03+.03*sfbm(p*.4+9,4)
   haze = .08
-  bump = .006*fbm(p*.5,3)
+  bump = .006*sfbm(p*.5,3)
 mat carpaint color=rgb(.035,.075,.19)
   stock = 7.8,5.1,60
   metal = .75
-  color = color*(1+.12*fbm(p*22,2))
+  color = color*(1+.12*sfbm(p*22,2))
   rough = .34
   coat = 1
   coatrough = .025
-  bump = .0012*fbm(p*2.5,3)
+  bump = .0012*sfbm(p*2.5,3)
 mat wallpaper color=rgb(.56,.54,.44) print=rgb(.37,.39,.29)
   stock = .7,1.2,3
-  s = abs(fract(uv.x/7)-.5)*7+.03*fbm(p*4,3)
+  s = abs(fract(uv.x/7)-.5)*7+.03*sfbm(p*4,3)
   ink = smooth(1.05,.98,s)+smooth(1.38,1.43,s)-smooth(1.57,1.62,s)
-  pulp = fbm(p*5,4)
-  color = mix(color,print,ink*(.9+.2*pulp))*(1+.04*pulp+.05*fbm(p*.03+id*50,4))
+  pulp = sfbm(p*5,4)
+  color = mix(color,print,ink*(.9+.2*pulp))*(1+.04*pulp+.05*sfbm(p*.03+id*50,4))
   rough = .82-.1*ink
-  bump = .002*pulp+.003*ink+.012*fbm(p*.2,3)
+  bump = .002*pulp+.003*ink+.012*sfbm(p*.2,3)
 
 // ---- Treatments, for any material.
 
@@ -743,9 +743,9 @@ mat wallpaper color=rgb(.56,.54,.44) print=rgb(.37,.39,.29)
 // faint smudges into camouflage.
 mod everyday k=1
   a = 6.3*id
-  drift = fbm(p*.11+id*40,3)
+  drift = sfbm(p*.11+id*40,3)
   q = (p.x*cos(a)+p.z*sin(a),p.y,p.z*cos(a)-p.x*sin(a))+2.5*drift
-  use = (.7*drift+.4*fbm((q.x*.10,q.y*.9,q.z*.9)+id*40,4))*(1-.35*metal)
+  use = (.7*drift+.4*sfbm((q.x*.10,q.y*.9,q.z*.9)+id*40,4))*(1-.35*metal)
   rub = k*smooth(.8,5,abs(curve)+2.2*use)
   lint = smooth(.25,.8,spots(p*4+id*40,3,.8))*smooth(.05,.4,use)
   dust = k*clamp(up)^3*(.04+.05*use+.2*lint)
@@ -760,17 +760,17 @@ mod clean
 // Water fills the relief and, in anything porous, darkens and deepens the
 // colour, by what light trapped under the surface loses on its way out.
 mod wet k=.8
-  m = smooth(.3,.7,.5+.6*fbm(p*.3+id*20,5)+1.2*(k-.5)-.05*curve)
+  m = smooth(.3,.7,.5+.6*sfbm(p*.3+id*20,5)+1.2*(k-.5)-.05*curve)
   porous = m*(1-metal)*(1-coat)*smooth(.25,.6,rough)*.47
   color = color*(1-porous)/(1-porous*color)
-  bump = bump*(1-.85*m)+.004*m*fbm(p*.8,2)
+  bump = bump*(1-.85*m)+.004*m*sfbm(p*.8,2)
   coatrough = mix(coatrough,.03,m)
   coat = max(coat,.5*m)
 
 // Settles on what faces up and in hollows, wiped off the edges.
 mod dusty k=.5
-  w = fbm(p*.2+id*20,5)
-  grain = fbm(p*11,3)
+  w = sfbm(p*.2+id*20,5)
+  grain = sfbm(p*11,3)
   m = clamp(k*(.08+.92*clamp(up))*(.95+.15*w+.3*grain)-.3*smooth(1,6,curve)+.3*k*smooth(-.2,-2,curve))
   color = mix(color,rgb(.40,.355,.295)*(1+.2*grain),m)
   metal = metal*(1-m)
@@ -783,14 +783,14 @@ mod dusty k=.5
 // Metal is too hard to wear pale and takes only shallow dents.
 mod worn k=.5
   soft = 1-metal
-  w = fbm(p*.6+id*20,6)
+  w = sfbm(p*.6+id*20,6)
   m = clamp(1.6*k*(smooth(.3,4,curve+1.6*w)+.3*smooth(.1,.7,w)))
   nick = 1.6*k*smooth(.15,.5,spots(p*1.4+id*20,4))*smooth(-.1,.5,w+.1*curve)
   pale = dot(color,(.3,.6,.1))*.6+.05
   color = mix(color,color*.75+pale,m*soft)*(1-.35*nick*soft)
   coat = coat*(1-.8*m)
   rough = mix(rough,.55,.6*m*soft)*(1+.3*m*metal)
-  bump = bump+.003*m*fbm(p*6,3)*(.3+.7*soft)-.03*nick*(.12+.88*soft)
+  bump = bump+.003*m*sfbm(p*6,3)*(.3+.7*soft)-.03*nick*(.12+.88*soft)
 
 // Hairlines every way, a few of them deep.
 mod scratched k=.5
@@ -802,20 +802,20 @@ mod scratched k=.5
 
 // Spilled in drops and pools and dried: darkest at the edge.
 mod stained k=.5 stain=rgb(.215,.115,.05)
-  c = (p+.7*fbm(p*.35,5))*.14+id*30
+  c = (p+.7*sfbm(p*.35,5))*.14+id*30
   one = cellid(c)
   r = .12+.38*one
   in = r-cells(c)
-  m = smooth(-.012,.012,in)*(.30+.25*fbm(p*.5,4)+.55*smooth(.07,0,in))*smooth(0,.06,crack(c))
+  m = smooth(-.012,.012,in)*(.30+.25*sfbm(p*.5,4)+.55*smooth(.07,0,in))*smooth(0,.06,crack(c))
   m = m*step(1-1.1*k,cellid(c+50))
   color = mix(color,color*stain*3.4,m)
   rough = rough+.1*m
   coatrough = coatrough+.15*m
 
 mod frosted k=.5
-  rough = max(rough,.27+.25*k)+.03*fbm(p*2,3)
+  rough = max(rough,.27+.25*k)+.03*sfbm(p*2,3)
   coatrough = max(coatrough,.3+.3*k)
-  bump = bump+.0015*fbm(p*14,3)
+  bump = bump+.0015*sfbm(p*14,3)
 
 mod polished
   rough = rough*.35
@@ -824,28 +824,28 @@ mod polished
 
 // Fine parallel scratches along u: around turned things, along flat ones.
 mod brushed k=.7
-  s = fbm((uv.x*.1,uv.y*24,id*30),4,.8)
+  s = sfbm((uv.x*.1,uv.y*24,id*30),4,.8)
   aniso = k
   rough = max(rough,.2+.15*k)+.07*s
   color = color*(1+.05*s)
   bump = bump+.0004*s
 
 mod cracked k=.5
-  w = p+.22*fbm(p*1.1,4)
-  wide = (.02+.05*k)*(1+.9*fbm(p*.4+id*20,3))
+  w = p+.22*sfbm(p*1.1,4)
+  wide = (.02+.05*k)*(1+.9*sfbm(p*.4+id*20,3))
   gap = crack(w*.3+id*20)
   l = smooth(wide,wide*.3,gap)
-  fine = smooth(.035,.008,crack(w*1.1+id*20))*smooth(0,.5,fbm(p*.3+5,4)+k-.5)
+  fine = smooth(.035,.008,crack(w*1.1+id*20))*smooth(0,.5,sfbm(p*.3+5,4)+k-.5)
   color = color*(1-.85*l)*(1-.55*fine)
   rough = mix(rough,.9,l)
   coat = coat*(1-l)
   bump = bump-.10*l-.015*fine-.02*k*smooth(.14,0,gap)
 
 mod oily k=.5
-  w = fbm(p*.16+id*20,5)
+  w = sfbm(p*.16+id*20,5)
   m = smooth(0,1,.5+.8*w+1.2*(k-.5))
   color = color*(1-.17*m*(1-metal))
-  coatrough = mix(coatrough,.15*(1+.5*fbm(p*(.3,1,.3),4)),m)
+  coatrough = mix(coatrough,.15*(1+.5*sfbm(p*(.3,1,.3),4)),m)
   coat = max(coat,.7*m)
 
 // Whole prints where a hand has been, ridges half a millimetre apart. Grease
@@ -858,9 +858,9 @@ mod fingerprints k=.5
   turn = 6.3*hash((i,3))
   a = at.x*cos(turn)+at.y*sin(turn)
   b = (at.y*cos(turn)-at.x*sin(turn))*.72
-  touched = clamp(k+1.4*fbm((i.x*.3,i.y*.3,id*50),2)-.1)
-  print = smooth(1,.75,len(a,b)/(.5+.22*hash((i,17)))+.25*fbm(p*1.6,3))*step(hash((i,11)),touched)
-  ridges = smooth(.15,.35,abs(fract(len(a,b+.3)*21+1.2*fbm((a*1.3,b*1.3,turn),2))-.5))
+  touched = clamp(k+1.4*sfbm((i.x*.3,i.y*.3,id*50),2)-.1)
+  print = smooth(1,.75,len(a,b)/(.5+.22*hash((i,17)))+.25*sfbm(p*1.6,3))*step(hash((i,11)),touched)
+  ridges = smooth(.15,.35,abs(fract(len(a,b+.3)*21+1.2*sfbm((a*1.3,b*1.3,turn),2))-.5))
   grease = print*(.3+.7*ridges)*(.55+.45*hash((i,13)))
   color = color*(1-.10*grease*(1-metal))
   haze = haze+.4*grease
@@ -870,57 +870,57 @@ mod fingerprints k=.5
 // Cushions of fine tufts, dark between them. They bend the surface, so where
 // they grow hangs on p alone; up is not the same before and after.
 mod mossy k=.5
-  w = fbm(p*.2,7,.6)
+  w = sfbm(p*.2,7,.6)
   m = smooth(.35,.65,.55+.7*w+1.2*(k-.5))
-  cushion = smooth(.75,.1,cells(p*.7+.35*fbm(p*.8,3)))
-  tuft = fbm(p*9,3,.7)
-  color = mix(color,rgb(.060,.088,.014)*(1+.9*fbm(p*.9,5))*(.35+.9*cushion)*(1+.8*tuft),m)
+  cushion = smooth(.75,.1,cells(p*.7+.35*sfbm(p*.8,3)))
+  tuft = sfbm(p*9,3,.7)
+  color = mix(color,rgb(.060,.088,.014)*(1+.9*sfbm(p*.9,5))*(.35+.9*cushion)*(1+.8*tuft),m)
   metal = metal*(1-m)
   coat = coat*(1-m)
   rough = mix(rough,.95,m)
   sheen = mix(sheen,.7,m)
   bump = mix(bump,.05*tuft,m)
-  displace = displace+m*(.08+.32*cushion*(.7+.8*fbm(p*.4,3)))
+  displace = displace+m*(.08+.32*cushion*(.7+.8*sfbm(p*.4,3)))
 
 // Lies on what faces up, on steeper things the more there is. The white goes
 // further down than the lift, to cover the sides of the layer.
 mod snowy k=.5
   from = .9-.8*k
-  rag = .25*fbm(p*.5,5)
+  rag = .25*sfbm(p*.5,5)
   m = smooth(-.06,.14,up+rag-max(.15,from-.35))
   color = mix(color,rgb(.86,.88,.90),m)
   metal = metal*(1-m)
   coat = coat*(1-m)
   clear = clear*(1-m)
   rough = mix(rough,.5,m)
-  bump = mix(bump,.05*fbm(p*2,5),m)
-  displace = displace+k*smooth(0,.2,n.y+rag-from)*(1.2+.6*fbm(p*.25,3))
+  bump = mix(bump,.05*sfbm(p*2,5),m)
+  displace = displace+k*smooth(0,.2,n.y+rag-from)*(1.2+.6*sfbm(p*.25,3))
 
 // Eats in from patches and edges, with a brown bloom running ahead of it.
 mod rusty k=.5
-  w = fbm(p*.2+id*20,8,.6)+.9*(k-.5)+.04*curve
+  w = sfbm(p*.2+id*20,8,.6)+.9*(k-.5)+.04*curve
   m = smooth(0,.14,w)
   bloom = smooth(-.28,.05,w)
-  r = fbm(p*1.7+id*20,6,.6)
+  r = sfbm(p*1.7+id*20,6,.6)
   scab = floor(r*4)+smooth(0,.3,fract(r*4))
-  crust = mix(rgb(.10,.032,.012),rgb(.36,.135,.04),smooth(-.4,.5,r))*(1+.4*fbm(p*7,3))
+  crust = mix(rgb(.10,.032,.012),rgb(.36,.135,.04),smooth(-.4,.5,r))*(1+.4*sfbm(p*7,3))
   color = mix(color*(1-(.35,.55,.7)*bloom),crust,m)
   metal = metal*(1-m)
   coat = coat*(1-bloom)
   rough = mix(rough+.25*bloom,.94,m)
-  bump = bump*(1-m)+m*(.025*scab+.012*fbm(p*5,4)+.02)
+  bump = bump*(1-m)+m*(.025*scab+.012*sfbm(p*5,4)+.02)
 
 // Verdigris: brown first, then green out of the hollows and down from the top.
 mod patina k=.6
-  w = fbm(p*.16+id*20,8,.6)-.10*curve+.15*up+1.1*(k-.6)
+  w = sfbm(p*.16+id*20,8,.6)-.10*curve+.15*up+1.1*(k-.6)
   m = smooth(-.15,.45,w)
   color = color*(1-(.35,.55,.6)*smooth(-.7,0,w))
-  color = mix(color,rgb(.155,.30,.235)*(1+.3*fbm(p*1.8,5))+rgb(.10,.10,.085)*smooth(.1,.8,w),m)
+  color = mix(color,rgb(.155,.30,.235)*(1+.3*sfbm(p*1.8,5))+rgb(.10,.10,.085)*smooth(.1,.8,w),m)
   metal = metal*(1-m)
   rough = mix(rough+.12*smooth(-.7,0,w),.9,m)
-  bump = bump+.010*m*fbm(p*3,5)+.006*m
+  bump = bump+.010*m*sfbm(p*3,5)+.006*m
 
 // Straw, purple and blue: the oxide a flame leaves on steel or titanium.
 mod heated k=.5
-  film = (40+420*k)*clamp(.55+.8*fbm(p*.16+id*20,3))
+  film = (40+420*k)*clamp(.55+.8*sfbm(p*.16+id*20,3))
   color = color*.9

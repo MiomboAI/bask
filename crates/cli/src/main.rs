@@ -10,6 +10,7 @@ macro_rules! say {
 
 mod args;
 mod bench;
+mod card;
 mod check;
 mod clock;
 mod effort;
@@ -33,7 +34,8 @@ em look FILE [-o sheet.png] [--at T,T,..] [--shot N] [--size W] [--spp N]   a pi
 em hear FILE [-o out.wav]          the soundtrack alone, and what is heard when
 em check FILE                      errors, layout and framing as text
 em light PLACE [-o around.png]     how much light a set gives, from where, and the view all around
-em words                           the whole vocabulary of the standard library
+em card [TOPIC]                    the language on one page, and more about a topic
+em words                           the things, materials, places and lights there are
 em bench [--spp N] [--only A,B] [--zoom N] [--alone] [--refs]   processor time and error on fixed scenes";
 
 fn main() {
@@ -53,6 +55,7 @@ fn run(args: Args) -> Result<(), String> {
         "hear" => sound::hear(&args),
         "check" => check::check(&args),
         "light" => light::light(&args),
+        "card" => card::card(&args.file),
         "words" => check::words(),
         "bench" => bench::bench(&args),
         _ => Err(HELP.to_string()),

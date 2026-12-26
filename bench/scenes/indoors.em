@@ -3,19 +3,19 @@
 mod everyday
 mat wood color=#9a6b42
   q = p+(id*71,id*37,id*53)
-  a = (q.y*.9+fbm(q*(.02,.1,.1),3)*1.4+3, q.z*.28+fbm(q*(.03,.12,.12)+7,3)*1.2)
+  a = (q.y*.9+sfbm(q*(.02,.1,.1),3)*1.4+3, q.z*.28+sfbm(q*(.03,.12,.12)+7,3)*1.2)
   r = fract(len(a)*1.6)
   late = smooth(.35,.9,r)*(1-smooth(.92,1,r))
-  fibre = fbm(q*(.5,9,9),4)
+  fibre = sfbm(q*(.5,9,9),4)
   color = color*(1-.38*late)*(1+.1*fibre)
   rough = .42+.12*fibre
   bump = .0035*fibre-.003*late
 mat stoneware color=#d8cfbf
-  color = color*(1+.07*fbm(p*.25,3))
+  color = color*(1+.07*sfbm(p*.25,3))
   rough = .4
   coat = 1
-  coatrough = .05+.05*fbm(p*.7+9,3)
-  bump = .012*fbm(p*.6,2)+.0015*fbm(p*5,2)
+  coatrough = .05+.05*sfbm(p*.7+9,3)
+  bump = .012*sfbm(p*.6,2)+.0015*sfbm(p*5,2)
 mat polished
   color = rgb(.56,.55,.53)
   metal = 1
@@ -36,7 +36,7 @@ mat water
   tint = rgb(.985,.995,1)
   depth = 60
 mat plaster color=#d8d2c6
-  color = color*(1+.05*fbm(p*.05,3))
+  color = color*(1+.05*sfbm(p*.05,3))
   rough = .7
 mat foliage
   color = rgb(.16,.22,.08)*(.6+cells(p*.08))

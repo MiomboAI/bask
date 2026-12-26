@@ -100,7 +100,7 @@ pub struct Env {
 
 pub const FUNCTIONS: &[&str] = &[
     "abs", "floor", "fract", "sqrt", "exp", "ln", "sin", "cos", "tan", "asin", "acos", "atan", "angle", "min", "max", "clamp",
-    "mix", "step", "smooth", "pow", "len", "dot", "cross", "norm", "noise", "fbm", "ridge", "eroded", "cells", "crack", "cellid",
+    "mix", "step", "smooth", "pow", "len", "dot", "cross", "norm", "noise", "fbm", "snoise", "sfbm", "ridge", "eroded", "cells", "crack", "cellid",
     "spots", "scratch", "hash", "osc", "key", "wobble", "rnd", "rgb", "hsv", "gray", "kelvin", "sum", "if", "smin",
     "boxed", "limb",
 ];
@@ -824,6 +824,21 @@ mod tests {
             ("1>2 || 2<3", 1.0),
         ] {
             assert_eq!(run(&format!("r = {src}")).num(), Some(want), "{src}");
+        }
+    }
+
+    /// As everybody expects: `noise` and `fbm` fill 0 to 1 around a half.
+    #[test]
+    fn noises_run_from_zero_to_one_and_signed_ones_about_zero() {
+        for (f, least) in [("noise", 0.1), ("fbm", 0.1), ("snoise", 0.2), ("sfbm", 0.2)] {
+            let at = |i: usize| run(&format!("r = {f}(({},{},{}))", i as f32 * 1.37, i as f32 * 0.71, i as f32 * 2.93)).num().unwrap();
+            let v: Vec<f32> = (0..2000).map(at).collect();
+            let mean = v.iter().sum::<f32>() / v.len() as f32;
+            let spread = (v.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / v.len() as f32).sqrt();
+            let half = if f.starts_with('s') { 0.0 } else { 0.5 };
+            assert!((mean - half).abs() < 0.03 && spread > least, "{f}: {mean} +- {spread}");
+            let outside = v.iter().filter(|v| (**v - half).abs() > if half > 0.0 { 0.5 } else { 1.0 }).count();
+            assert!(outside < 10, "{f}: {outside} beyond its range, spread {spread}");
         }
     }
 

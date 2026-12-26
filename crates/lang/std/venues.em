@@ -8,7 +8,7 @@ set cafe lux=1000
   sky partly overcast
   box 1600,4,1800 round 0 floorboards color=#6a4c35 at 0,-4,-200
   box 700,4,1200 round 0 paint color=#e6e0d3 at 160,300,-200
-  holedwall w=1200 h=300 x=-200 hw=310 hh=205 sill=48 paint color=#23332f turn -90 at -150,0,-200
+  _holedwall w=1200 h=300 x=-200 hw=310 hh=205 sill=48 paint color=#23332f turn -90 at -150,0,-200
   casement 310 205 cols=3 rows=2 paint color=#1d2a27 turn -90 at -154,48,0
   box 700,300,12 round 0 paint color=#2b3a36 at 160,0,-806
   box 12,300,1200 round 0 brick color=#a8988a mortar=#b5aa9c at 512,0,-200
@@ -93,7 +93,7 @@ set workshop lux=700
   sky overcast
   box 1200,4,1200 round 0 concrete at 0,-4,0
   box 640,4,760 round 0 paint color=#b9b8b2 at 40,290,0
-  holedwall w=760 h=290 x=30 hw=180 hh=100 sill=112 brick color=#9a8f86 turn -90 at -210,0,0
+  _holedwall w=760 h=290 x=30 hw=180 hh=100 sill=112 brick color=#9a8f86 turn -90 at -210,0,0
   casement 180 100 cols=5 rows=3 steel worn turn -90 at -214,112,-30
   box 640,290,12 round 0 brick color=#8f8780 at 40,0,-346
   box 12,290,760 round 0 paint color=#a9ada6 at 356,0,0
@@ -125,7 +125,7 @@ set workshop lux=700
 // Paper from a roll, a big soft light, a strip, black flags. `color` is the
 // paper's.
 set studio lux=1600 color=#b7b1a6
-  stand = sweep color=color at 0,75,0
+  stand = _sweep color=color at 0,75,0
   box 1600,4,1600 round 0 concrete color=#3b3b3b at 0,-4,0
   box 900,5,900 round 0 paint color=#2b2b2c at 0,340,0
   box 900,340,12 round 0 paint color=#1d1d1e at 0,0,-456

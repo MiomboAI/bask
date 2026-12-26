@@ -8,7 +8,7 @@ mat floorboards color=#7a5a3c w=13
   i = floor(p.x/w)
   j = floor(p.z/190+cellid((i,3,1))*7)
   e = min(min(fract(p.x/w),1-fract(p.x/w))*w,min(fract(p.z/190+cellid((i,3,1))*7),1)*190)
-  g = fbm((p.x*.5+i*9,1,p.z*.02+j*5),4)
+  g = sfbm((p.x*.5+i*9,1,p.z*.02+j*5),4)
   color = color*(.72+.5*cellid((i*3,j*5,2)))*(1+.25*g)*smooth(0,.25,e)
   rough = .34+.12*g
 
@@ -16,7 +16,7 @@ mat rug color=#8c3f33 ground=#c9b48f
   a = abs(p.x)%24-12
   b = abs(p.z)%24-12
   d = abs(a)+abs(b)
-  color = mix(color,ground,step(d,8)+step(10,d)*step(d,11.5))*(.8+.35*fbm(p*.4,3))
+  color = mix(color,ground,step(d,8)+step(10,d)*step(d,11.5))*(.8+.35*sfbm(p*.4,3))
   rough = .95
   sheen = .6
 
@@ -29,14 +29,14 @@ mat sheer
   thin = 1
 
 mat foliage color=#4d6b2e
-  color = color*(.55+.9*cellid(p*.09))*(1+.3*fbm(p*.02,2))
+  color = color*(.55+.9*cellid(p*.09))*(1+.3*sfbm(p*.02,2))
   rough = .5
   through = .4
   thin = 1
 
 // Grass from far away.
 mat lawn : matte
-  color = mix(#39521c,#7c8a45,fbm(p*.013,4)*.7+fbm(p*.3,2)*.4)
+  color = mix(#39521c,#7c8a45,sfbm(p*.013,4)*.7+sfbm(p*.3,2)*.4)
 
 // Lit from within, brightest where the bulb is, which shines through a little.
 mat lampshade nits=350 mid=11
@@ -49,7 +49,7 @@ mat lampshade nits=350 mid=11
 // --- Walls and windows
 
 // A wall seen from its +z side, with a hole of size hw,hh at x,sill.
-def holedwall w=400 h=260 hw=110 hh=150 x=0 sill=86 d=16 : paint color=#d8d2c6
+def _holedwall w=400 h=260 hw=110 hh=150 x=0 sill=86 d=16 : paint color=#d8d2c6
   box w/2+x-hw/2,h,d round 0 at -w/2+(w/2+x-hw/2)/2,0,-d/2
   box w/2-x-hw/2,h,d round 0 at w/2-(w/2-x-hw/2)/2,0,-d/2
   if sill>0
@@ -116,14 +116,14 @@ def sideboard w=180 h=46 d=40 doors=3 : walnut
     ball 1 seg 16 brass at (i+.8-doors/2)*w/doors,h*.62,d/2+2
 
 // Bindings are mostly the colours of leather and paper, some blue, few green.
-def volume kinds=9 : bookcloth
+def _volume kinds=9 : bookcloth
   hue = if(rnd()>.25,rnd(.0,.13),rnd(.35,.68))
   box 2.2..3.6,18..25,13..17 round 0 color=hsv(hue,rnd(.1,.7),.02+.25*rnd()*rnd())
 
 def bookrow n=20
   for i n
     if rnd()>.1
-      volume at (i+.5-n/2)*3.5,0,0 tilt 0,-3..3
+      _volume at (i+.5-n/2)*3.5,0,0 tilt 0,-3..3
 
 def shelves w=90 h=190 d=28 rows=5 : walnut
   for i 2
@@ -134,7 +134,7 @@ def shelves w=90 h=190 d=28 rows=5 : walnut
   for i rows
     bookrow floor((w-14)/3.5*rnd(.6,1)) at rnd(-6,2),i*(h-2.2)/rows+2.2,2
 
-def shelfthings n=7
+def _shelfthings n=7
   for i n
     if rnd()>.35
       cyl 2..5 8..24 stoneware color=hsv(rnd(),.25,.45) at (i-(n-1)/2)*15+rnd(-3,3),0,rnd(-2,2)
@@ -195,7 +195,7 @@ def stool h=66 : oak
     cyl 1.5 h-3 round 0 seg 10 tilt (floor(i/2)-.5)*13,0,(.5-i%2)*13 at (i%2-.5)*32,0,(floor(i/2)-.5)*32
 
 // Paper from a roll, curving up behind.
-def sweep color=#b7b1a6 : paper
+def _sweep color=#b7b1a6 : paper
   band 130,0 -70,0 -118,3 -146,19 -160,49 -166,105 -168,225 width 270 thick .3 smooth paper color=color turn 90
 
 // --- Out of doors

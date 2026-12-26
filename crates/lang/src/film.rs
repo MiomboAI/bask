@@ -22,21 +22,25 @@ use em_scene::{Cue, Env, Item, Look, Scene, Title};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The standard library, written in the language itself.
-const STD: &[&str] = &[
-    include_str!("../std/materials.em"),
-    include_str!("../std/objects.em"),
-    include_str!("../std/desk.em"),
-    include_str!("../std/parts.em"),
-    include_str!("../std/food.em"),
-    include_str!("../std/nature.em"),
-    include_str!("../std/flowers.em"),
-    include_str!("../std/furniture.em"),
-    include_str!("../std/sets.em"),
-    include_str!("../std/venues.em"),
-    include_str!("../std/lights.em"),
-    include_str!("../std/looks.em"),
+/// The standard library, written in the language itself, and what its files
+/// are about. Names that begin with `_` are of use only within it.
+const STD: &[(&str, &str)] = &[
+    (MATERIALS, include_str!("../std/materials.em")),
+    ("table", include_str!("../std/objects.em")),
+    ("desk", include_str!("../std/desk.em")),
+    ("parts", include_str!("../std/parts.em")),
+    ("food", include_str!("../std/food.em")),
+    ("outdoors", include_str!("../std/nature.em")),
+    ("flowers", include_str!("../std/flowers.em")),
+    ("furniture", include_str!("../std/furniture.em")),
+    ("places", include_str!("../std/sets.em")),
+    ("places", include_str!("../std/venues.em")),
+    ("light", include_str!("../std/lights.em")),
+    ("look", include_str!("../std/looks.em")),
 ];
+/// Where the materials are that suit anything; those elsewhere belong to one
+/// thing.
+const MATERIALS: &str = "materials";
 
 /// Fraction of the frame interval during which the shutter is open.
 const SHUTTER: f32 = 0.5;
@@ -136,7 +140,7 @@ impl Film {
     pub fn compile(src: &str) -> Fallible<Film> {
         let mut f = Film { w: 1920, h: 1080, fps: 24.0, shots: vec![], lib: Library::default() };
         let mut common = vec![];
-        for (i, s) in STD.iter().enumerate() {
+        for (i, (_, s)) in STD.iter().enumerate() {
             let stmts = parse(s, i as u16 + 1)?;
             for s in stmts {
                 f.define(&s);
@@ -229,8 +233,22 @@ impl Film {
         true
     }
 
-    /// Names in the library, for tools: objects, materials, treatments, looks,
-    /// places and fixtures.
+    /// What an author can ask for, by subject.
+    pub fn words(&self) -> Vec<(&'static str, Vec<&str>)> {
+        let [things, mats, mods, looks, places, fixtures] = self.vocabulary();
+        let l = &self.lib;
+        let about = |d: &Def| (d.span.file as usize).checked_sub(1).map_or("", |i| STD[i].0);
+        let mut all: Vec<(&str, Vec<&str>)> = vec![];
+        for subject in ["table", "food", "desk", "furniture", "flowers", "outdoors", "parts"] {
+            all.push((subject, things.iter().copied().filter(|n| !n.starts_with('_') && about(&l.defs[*n]) == subject).collect()));
+        }
+        let common = mats.into_iter().filter(|n| about(&l.mats[*n]) == MATERIALS).collect();
+        all.extend([(MATERIALS, common), ("treatments", mods), ("places", places), ("light", fixtures), ("look", looks)]);
+        all
+    }
+
+    /// All names in the library: objects, materials, treatments, looks, places
+    /// and fixtures.
     pub fn vocabulary(&self) -> [Vec<&str>; 6] {
         let l = &self.lib;
         [&l.defs, &l.mats, &l.mods, &l.looks, &l.sets, &l.fixtures].map(|m| {

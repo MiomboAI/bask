@@ -61,7 +61,7 @@ def knife : steel polished
 def napkin w=17..19 d=17..19 : linen
   k = rnd()*50
   m = w*.5
-  band m-.3,.12 0,.1 -m+.5,.12 -m+.05,.27 -m+.5,.42 0,.36 m-.9,.4 m-.35,.56 m-.8,.7 0,.66 -m+.8,.7 -m+.4,.87 -m+.9,1 0,.98 m-.6,.94 width d thick .13 smooth warp (p.x+.35*fbm((p.z*.12,p.y*.8,k),2),p.y*(1+.35*fbm((p.x*.1,k,p.z*.1),2))+.12*(1+fbm((p.x*.25,k,p.z*.25),3))*p.y,p.z+.5*fbm((p.x*.1,p.y*1.3,k+9),2))
+  band m-.3,.12 0,.1 -m+.5,.12 -m+.05,.27 -m+.5,.42 0,.36 m-.9,.4 m-.35,.56 m-.8,.7 0,.66 -m+.8,.7 -m+.4,.87 -m+.9,1 0,.98 m-.6,.94 width d thick .13 smooth warp (p.x+.35*sfbm((p.z*.12,p.y*.8,k),2),p.y*(1+.35*sfbm((p.x*.1,k,p.z*.1),2))+.12*(1+sfbm((p.x*.25,k,p.z*.25),3))*p.y,p.z+.5*sfbm((p.x*.1,p.y*1.3,k+9),2))
 
 // --- Candles
 
@@ -71,14 +71,14 @@ mat candlewax h=10 r=3.6 kind=0 color=rgb(.86,.80,.66)
   a = atan(p.z,p.x)*r
   pool = step(d,r-.35)*step(h-1.6,p.y)
   c = floor(a/2.1)
-  run = step(.72,cellid((c+.5,3,kind)))*smooth(.55,.1,abs(a-(c+.5)*2.1)+.12*fbm(p*.6+kind,2))*smooth(0,1.5,p.y-h*(.95-.8*cellid((c+.5,7,kind))))
-  color = color*(1+.03*fbm(p*.3,3))*mix((1,1,1),(1,.93,.72),pool)
-  rough = mix(.42+.1*fbm(p*.9,3),.03,pool)
+  run = step(.72,cellid((c+.5,3,kind)))*smooth(.55,.1,abs(a-(c+.5)*2.1)+.12*sfbm(p*.6+kind,2))*smooth(0,1.5,p.y-h*(.95-.8*cellid((c+.5,7,kind))))
+  color = color*(1+.03*sfbm(p*.3,3))*mix((1,1,1),(1,.93,.72),pool)
+  rough = mix(.42+.1*sfbm(p*.9,3),.03,pool)
   coat = pool
   coatrough = .02
   sss = 1
   radius = (.5,.4,.28)
-  displace = (.07*fbm(p*.22+kind,2)+.012*fbm(p*1.6+kind,3)+.15*run)*(1-pool)
+  displace = (.07*sfbm(p*.22+kind,2)+.012*sfbm(p*1.6+kind,3)+.15*run)*(1-pool)
 
 // Bright and yellow above, dark around the wick; it leans, stretches and
 // flickers a little in the draught of the room.
@@ -89,7 +89,7 @@ def flame h=2.8 draught=1 :
 
 def candle h=8..12 r=3.2..3.7 lit=1 : candlewax
   k = rnd()*50
-  lathe 0,0 r-.1,0 r,.12 r,h-1 r-.03,h-.1 r-.15,h+.05 r-.35,h-.25 r-.6,h-.75 r-1,h-.9 0,h-.92 smooth h h r r kind k warp (p.x,p.y+.3*smooth(h-1.5,h,p.y)*fbm((atan(p.z,p.x)*1.2,k,0),2),p.z)
+  lathe 0,0 r-.1,0 r,.12 r,h-1 r-.03,h-.1 r-.15,h+.05 r-.35,h-.25 r-.6,h-.75 r-1,h-.9 0,h-.92 smooth h h r r kind k warp (p.x,p.y+.3*smooth(h-1.5,h,p.y)*sfbm((atan(p.z,p.x)*1.2,k,0),2),p.z)
   tube 0,h-1,0 .04,h-.3,0 .16,h+.15,.05 radius .085 cotton color rgb(.02,.017,.015)
   if lit
     flame 2.6..3.1 at .1,h-.1,.03
@@ -111,18 +111,18 @@ def kettle h=13 r=7.5 : steel brushed
   tube -r*.72,h*.84,0 -r*1.3,h*.88,0 -r*1.75,h*.72,0 -r*1.72,h*.3,0 radius .95 flat .55 rubber
 
 // Lettering wrapped around a body of radius r.
-def wraptext words="FRAGILE" high=1 r=4 : matte
+def _wraptext words="FRAGILE" high=1 r=4 : matte
   text words high depth .012 serif color rgb(.05,.03,.02) warp ((r+p.z)*sin(p.x/r),p.y,(r+p.z)*cos(p.x/r))
 
 mat label h=9 w=16 color=rgb(.70,.655,.55) : paper
   edge = min(abs(uv.x-.3),abs(uv.x-w+.3),abs(abs(uv.y)-h/2+.3))
-  color = mix(color*(1+.05*fbm(uv*.6+id*9,3)),rgb(.22,.13,.045),step(edge,.045))
+  color = mix(color*(1+.05*sfbm(uv*.6+id*9,3)),rgb(.22,.13,.045),step(edge,.045))
 
 def bottle h=30 r=3.75 say="Beaumont" : bottle
   lathe 0,1.6 r*.45,1.2 r*.8,.06 r*.93,.1 r,.7 r,1.2 r,h*.55 r,h*.58 r*.93,h*.655 r*.52,h*.735 r*.395,h*.79 r*.385,h*.95 r*.45,h*.955 r*.45,h*.985 r*.4,h shell .32 smooth
   band (r+.03)*cos(4.1*u-.48),(r+.03)*sin(4.1*u-.48) width h*.3 thick .02 label h h*.3 w r*4.1 tilt 90,0 at 0,h*.29,0
-  wraptext say r*.27 r+.05 at 0,h*.335,0
-  wraptext "GRAND VIN 1998" r*.13 r+.05 at 0,h*.27,0
+  _wraptext say r*.27 r+.05 at 0,h*.335,0
+  _wraptext "GRAND VIN 1998" r*.13 r+.05 at 0,h*.27,0
 
 def beer_bottle say="Pilsner" : amber
   bottle 23 3.05 say amber
@@ -152,13 +152,13 @@ def pot r=10 h=13 lid=1 : enamel color rgb(.04,.09,.085)
   if lid
     lathe r+.15,h r+.15,h+.3 r*.9,h+1.1 r*.4,h+2 .7,h+2.2 .6,h+2.9 1.5,h+3.4 1.4,h+4 0,h+4.2 round .15 smooth
 
-def whisk_up : steel polished
+def _whisk_up : steel polished
   for i 5
     tube 2.9*sin(u*6.2832)*(1+.4*cos(u*6.2832)),5.6-5.4*cos(u*6.2832),0 radius .07 turn i*36
   tube 0,10,0 0,12,0,.62 0,21,0,.8 0,23,0,.6 radius .5
 
 def whisk : steel polished
-  whisk_up tilt 82,0
+  _whisk_up tilt 82,0
 
 def tray w=44 d=30 : walnut
   box w,1,d round .25
@@ -187,9 +187,9 @@ def wicker_hoop r=10 w=.2 y=.27 i=0 : rattan
 
 mat rattan color=rgb(.40,.235,.10)
   stock = .5,2.5,8
-  color = color*(1+.3*fbm((uv.y*.5,uv.x,id*30),4))
+  color = color*(1+.3*sfbm((uv.y*.5,uv.x,id*30),4))
   rough = .55
-  bump = .01*fbm((uv.y*.4,uv.x*7,2),3)
+  bump = .01*sfbm((uv.y*.4,uv.x*7,2),3)
 
 def basket r=11 h=12 : rattan
   n = floor(h/.56)

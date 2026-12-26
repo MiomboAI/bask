@@ -94,7 +94,9 @@ Natural phrasings are accepted in `idiom.rs`, one table line each, never by
 special cases further down. Errors are one line, name the author's own line
 and column, and suggest the nearest word. Nothing that is accepted may be
 without effect: a word or value that would be ignored is an error. The card
-(`LANGUAGE.md`) is all an author reads; `tests/card.rs` runs what it says.
+(`LANGUAGE.md`, printed by `em card`) is all an author reads: its first page for
+any film, the page of a topic when it is needed. `tests/card.rs` runs what it
+says.
 
 Statements about physics only leave an `Order` in their group. `Physics` plays
 all orders of a shot out against everything else in it, once, from scene time
