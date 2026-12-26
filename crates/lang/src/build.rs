@@ -22,7 +22,7 @@ use crate::shape::{self, Shapes, MOST};
 use crate::sound::{silences, SOUND};
 use crate::value::Val;
 use crate::vista::{Crop, Flock, Swell, VISTA};
-use em_base::{hash, Xf};
+use em_base::{hash, Aabb, Xf};
 use em_geo::{Mesh, Shape};
 use em_scene::Slot;
 use std::collections::{HashMap, HashSet};
@@ -146,6 +146,8 @@ pub struct Builder<'a> {
     level: u32,
     /// Building scenery, which nobody handles: it shows no traces of use.
     pub(crate) scenery: bool,
+    /// Room taken by what the film has placed so far.
+    pub(crate) standing: Vec<Aabb>,
 }
 
 /// Heads that describe the picture: collected, then handled by `film`.
@@ -167,7 +169,7 @@ const FUSE_LIMIT: usize = 400_000;
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
         let (env, skin) = (Env::default(), Skin::default());
-        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, depth: 0, level: 0, scenery: false }
+        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, depth: 0, level: 0, scenery: false, standing: vec![] }
     }
 
     pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s String>) -> String {
@@ -407,6 +409,9 @@ impl<'a> Builder<'a> {
         let stands = support.is_none() && !place.hangs && posed.group.vistas.is_empty();
         let table = if stands { self.table_under(posed.bounds.size(), &mut place, names) } else { None };
         let offset = self.settle(&posed, &place, support.or(table.as_ref()), names, at)?;
+        if self.depth == 1 {
+            self.standing.push(Aabb::new(posed.bounds.lo + offset, posed.bounds.hi + offset));
+        }
         let shift = Xf::translate(offset);
         let mut own = posed.group.clone();
         own.transform(&shift);

@@ -22,6 +22,15 @@ pub const RELATIONS: &[&str] = &["on", "in", "under", "above", "left", "right", 
 const ASKEW: f32 = 11.0;
 const OUT_OF_LINE: f32 = 0.3;
 
+/// Where things can be put down, and what stands there already.
+struct Room<'a> {
+    bounds: Aabb,
+    middle: V3,
+    taken: &'a [Aabb],
+    /// Is there anything to stand on at this point?
+    over: &'a dyn Fn(f32, f32) -> bool,
+}
+
 /// Where an object goes, as its statement says it.
 #[derive(Clone)]
 pub struct Place {
@@ -30,6 +39,8 @@ pub struct Place {
     /// How far out of line with what it stands beside, in shares of its size.
     pub aside: f32,
     pub tilt: V3,
+    /// Put down by the film: where nothing is said, it goes where there is room.
+    pub put: bool,
     /// Modelled hanging from its origin rather than standing on it.
     pub hangs: bool,
     pub scale: V3,
@@ -54,6 +65,7 @@ impl Default for Place {
             turn: None,
             aside: 0.0,
             tilt: V3::ZERO,
+            put: false,
             hangs: false,
             scale: V3::ONE,
             tall: None,
@@ -86,9 +98,10 @@ impl Place {
     /// Nobody lines things up on a table: what is said to go nowhere exactly
     /// lies as it was put down. `kind` makes two things lie differently.
     pub fn put_down(&mut self, thing: &Group, kind: u32) {
-        let exact = self.at.is_some() || self.turn.is_some() || self.tilt != V3::ZERO || self.free.is_some();
         let (b, size) = (thing.bounds(), thing.bounds().size());
-        if exact || size.x > HANDY.x || size.y > HANDY.y || size.z > HANDY.z {
+        self.put = size.x <= HANDY.x && size.y <= HANDY.y && size.z <= HANDY.z;
+        let exact = self.at.is_some() || self.turn.is_some() || self.tilt != V3::ZERO || self.free.is_some();
+        if exact || !self.put {
             return;
         }
         let chance = |k: u32| 2.0 * hash::unit(hash::combine(kind, k)) - 1.0;
@@ -210,12 +223,10 @@ impl Builder<'_> {
         };
         let Some(base) = base.filter(|_| obj.group.vistas.is_empty()) else {
             // Bare ground, or inside a definition: plain coordinates.
-            return Ok(match dy {
-                Some(y) => v3(dx, y, dz),
-                // A tilted thing lies on the ground, unless it hangs.
-                None if place.tilt != V3::ZERO && !place.hangs => v3(dx, -obj.lowest(), dz),
-                None => v3(dx, 0.0, dz),
-            });
+            let (x, z) = if place.put && place.at.is_none() && self.depth == 1 { self.bare_spot(&b) } else { (dx, dz) };
+            // A tilted thing lies on the ground, unless it hangs.
+            let lies = place.tilt != V3::ZERO && !place.hangs;
+            return Ok(v3(x, dy.unwrap_or(if lies { -obj.lowest() } else { 0.0 }), z));
         };
         let base = &base.top();
         let c = base.middle();
@@ -225,7 +236,8 @@ impl Builder<'_> {
         let (x, z) = if place.at.is_some() || obj.group.set {
             (c.x + dx, c.z + dz)
         } else {
-            self.open_spot(&b, base)
+            let over = |x: f32, z: f32| base.top_at(x, z).is_some();
+            self.open_spot(&b, &Room { bounds: base.bounds, middle: c, taken: &base.taken.borrow(), over: &over })
         };
         let y = rest(obj, base, x, z, place.floor());
         base.taken.borrow_mut().push(Aabb::new(b.lo + v3(x, y, z), b.hi + v3(x, y, z)));
@@ -255,30 +267,40 @@ impl Builder<'_> {
         p
     }
 
-    /// Nearest place to the support's centre that is not taken; the centre
+    /// A spot for something that the film puts down where it names nothing to
+    /// stand on. There the furniture of the place will be, so all of it
+    /// together may take up no more than belongs on that.
+    fn bare_spot(&mut self, b: &Aabb) -> (f32, f32) {
+        let taken = std::mem::take(&mut self.standing);
+        let bounds = Aabb::new(HANDY * -0.5, HANDY * 0.5);
+        let spot = self.open_spot(b, &Room { bounds, middle: V3::ZERO, taken: &taken, over: &|_, _| true });
+        self.standing = taken;
+        spot
+    }
+
+    /// Nearest place to the middle of the `room` that is not taken; the middle
     /// itself when nothing is free, as for rings lying inside each other.
     /// It is the object's own origin that goes there: the axis of a cup, not
     /// the middle between its handle and the other side. Decided once per shot
     /// so that moving objects do not hop between spots.
-    fn open_spot(&mut self, b: &Aabb, base: &Solid) -> (f32, f32) {
+    fn open_spot(&mut self, b: &Aabb, room: &Room) -> (f32, f32) {
         if let Some(&s) = self.cache.spots.get(&self.env.seed) {
             return s;
         }
-        let (c, middle) = (base.bounds.center(), base.middle());
+        let (c, middle) = (room.bounds.center(), room.middle);
         let (half, m) = (b.size() * 0.5, b.center());
         let pad = 0.12 * half.x.max(half.z);
         // A little may stand over the edge.
-        let room = (base.bounds.size() * 0.5 - half * 0.8).max(V3::ZERO);
-        let taken = base.taken.borrow();
+        let reach = (room.bounds.size() * 0.5 - half * 0.8).max(V3::ZERO);
         let free = |x: f32, z: f32| {
             let (x, z) = (x + m.x, z + m.z);
-            (x - c.x).abs() <= room.x
-                && (z - c.z).abs() <= room.z
-                && taken.iter().all(|t| {
+            (x - c.x).abs() <= reach.x
+                && (z - c.z).abs() <= reach.z
+                && room.taken.iter().all(|t| {
                     let (o, r) = (t.center(), t.size() * 0.5);
                     (x - o.x).abs() > half.x + r.x + pad || (z - o.z).abs() > half.z + r.z + pad
                 })
-                && base.top_at(x, z).is_some()
+                && (room.over)(x, z)
         };
         let step = (half.x.min(half.z) * 0.5).max(0.05);
         let (x, z) = (0..4000)
@@ -287,10 +309,9 @@ impl Builder<'_> {
                 let (r, a) = (step * (k as f32).sqrt(), k as f32 * 2.399_963);
                 (middle.x + r * a.cos() * 1.3, middle.z + r * a.sin() * 0.8)
             })
-            .take_while(|&(x, z)| (x - middle.x).hypot(z - middle.z) <= 1.3 * room.x.hypot(room.z) + step)
+            .take_while(|&(x, z)| (x - middle.x).hypot(z - middle.z) <= 1.3 * reach.x.hypot(reach.z) + step)
             .find(|&(x, z)| free(x, z))
             .unwrap_or((middle.x, middle.z));
-        drop(taken);
         let spot = (x, z);
         self.cache.spots.insert(self.env.seed, spot);
         spot
