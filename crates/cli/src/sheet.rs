@@ -1,6 +1,7 @@
 //! `em look`: a few moments of a film as one picture.
 
 use crate::args::Args;
+use crate::bench::go_near;
 use crate::check::complaints;
 use crate::film::expose;
 use crate::source::Source;
@@ -47,6 +48,7 @@ pub fn look(args: &Args) -> Result<(), String> {
     }
     let (w, h) = one;
     let spp = args.num("spp").unwrap_or(24.0) as u32;
+    let part = args.list("zoom").unwrap_or_default();
     let (cw, ch) = (cols * w, count.div_ceil(cols) * h);
     let mut page = vec![0u8; cw * ch * 3];
     let mut cache = Cache::default();
@@ -64,7 +66,8 @@ pub fn look(args: &Args) -> Result<(), String> {
         let exposure = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
         for t in moments {
             let f = ((t * film.fps) as usize).min(frames - 1);
-            let scene = stage.scene(f).map_err(|e| source.report(e))?;
+            let mut scene = stage.scene(f).map_err(|e| source.report(e))?;
+            go_near(&mut scene.camera, &part);
             let set = Settings { w, h, spp, seed: f as u32 + 1, ..Settings::default() };
             let raw = trace(&scene, &mut shot_cache, &set);
             let px = if args.on("raw") { raw.beauty() } else { still(&raw) };

@@ -136,7 +136,7 @@ struct Judged {
 /// Fill the picture with a part of what the camera shows, `[times, x, y]`: how
 /// much larger, and how far to the right and above of the middle, in halves of
 /// the picture.
-fn go_near(cam: &mut Camera, part: &[f32]) {
+pub fn go_near(cam: &mut Camera, part: &[f32]) {
     let &[times, ref at @ ..] = part else { return };
     let at = |k: usize| at.get(k).copied().unwrap_or(0.0) * cam.half_width();
     let (x, y) = (at(0), at(1) * H as f32 / W as f32);
