@@ -21,6 +21,7 @@ use crate::bodies::Inside;
 use crate::camera;
 use crate::frame::{Part, Settings, PARTS};
 use crate::lens::Lens;
+use crate::lights::Facing;
 use crate::media::offsets;
 use crate::neighbours::Neighbours;
 use crate::places::Asked;
@@ -80,8 +81,11 @@ struct Paths {
     /// it past things that do not turn the path. Lamps were asked for there.
     from: Vec<V3>,
     beta: Vec<V3>,
-    /// Side from which light was asked for at the last surface; zero for both.
+    /// For whose sake light was asked for at the last surface, as `Facing` has
+    /// it: `side`, `mirrors`, and `body`, `gloss` and `width2` in one.
     side: Vec<V3>,
+    mirrors: Vec<V3>,
+    sends: Vec<V3>,
     /// Shutter time in [0, 1].
     s: Vec<f32>,
     /// Density with which `d` was sampled, against which the chance to find
@@ -141,6 +145,8 @@ impl Paths {
             from: v(),
             beta: vec![V3::ONE; n],
             side: v(),
+            mirrors: v(),
+            sends: vec![V3::X; n],
             s: f(),
             pdf: vec![-SURE; n],
             found: vec![f32::INFINITY; n],
@@ -174,7 +180,9 @@ impl Paths {
         let k = self.o.len() as u32;
         [&mut self.pixel, &mut self.index, &mut self.of].into_iter().for_each(|v| twice(v, i));
         self.seed.push(combine(self.seed[i], 0xc0));
-        [&mut self.o, &mut self.d, &mut self.from, &mut self.beta, &mut self.side].into_iter().for_each(|v| twice(v, i));
+        [&mut self.o, &mut self.d, &mut self.from, &mut self.beta, &mut self.side, &mut self.mirrors, &mut self.sends]
+            .into_iter()
+            .for_each(|v| twice(v, i));
         [&mut self.s, &mut self.pdf, &mut self.found, &mut self.foot, &mut self.spread, &mut self.fan, &mut self.blur]
             .into_iter()
             .for_each(|v| twice(v, i));
@@ -223,6 +231,20 @@ impl Paths {
         (f.at.p - f.ng * offsets(f.at.p)).store_at(&mut self.o, idx, lanes);
         f.foot.store_at(&mut self.foot, idx, lanes);
         lanes.each().for_each(|l| self.goes_on[idx[l] as usize] = true);
+    }
+
+    /// Surfaces of the kind `f` ask for light for the paths `idx` that are set
+    /// in `lanes`.
+    fn face(&mut self, idx: &[u32; LANES], lanes: Mx8, f: &Facing) {
+        f.side.store_at(&mut self.side, idx, lanes);
+        f.mirrors.store_at(&mut self.mirrors, idx, lanes);
+        V3x8::new(f.body, f.gloss, f.width2).store_at(&mut self.sends, idx, lanes);
+    }
+
+    fn facing(&self, idx: &[u32; LANES]) -> Facing {
+        let sends = V3x8::load_at(&self.sends, idx);
+        let (side, mirrors) = (V3x8::load_at(&self.side, idx), V3x8::load_at(&self.mirrors, idx));
+        Facing { side, mirrors, body: sends.x, gloss: sends.y, width2: sends.z }
     }
 
     fn add(&mut self, i: usize, light: V3) {

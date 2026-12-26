@@ -107,7 +107,7 @@ fn cone_gap(angle: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lights::Lights;
+    use crate::lights::{Facing, Lights};
     use crate::openings::Pane;
     use crate::prepare::Outside;
     use em_base::{hash::Rng, v3, Fx8, V3x8};
@@ -134,18 +134,19 @@ mod tests {
             let i = l.list().len() - 1;
             let rays = Emission::new(&l.list()[i], l.openings()).unwrap();
             let inside = |p: V3| p.x.abs() < 50.0 && p.z.abs() < 50.0;
+            let up = Facing::matte(V3x8::splat(V3::Y));
             const N: usize = 60_000;
             let (mut sent, mut asked) = (0.0, 0.0);
             for _ in 0..N {
                 let (o, d) = rays.ray([0; 4].map(|_| r.f()));
                 let p = o - d * (o.y / d.y);
                 if d.y < 0.0 && inside(p) {
-                    let light = l.at(V3x8::splat(p), V3x8::splat(V3::Y)).hit(0, i as u32, -d, (o - p).len()).0;
+                    let light = l.at(V3x8::splat(p), &up).hit(0, i as u32, -d, (o - p).len()).0;
                     sent += light.x / rays.density(p, -d) / N as f32;
                 }
                 let q = v3(r.range(-50.0, 50.0), 0.0, r.range(-50.0, 50.0));
                 let u = [0; 3].map(|_| Fx8::splat(r.f()));
-                let s = l.at(V3x8::splat(q), V3x8::splat(V3::Y)).sample(u[0], (u[1], u[2]));
+                let s = l.at(V3x8::splat(q), &up).sample(u[0], (u[1], u[2]));
                 let (d, pdf) = (s.d.lane(0), s.pdf.lane(0));
                 if pdf > 0.0 && rays.density(q, d) > 0.0 {
                     asked += s.radiance.x.lane(0) * d.y.max(0.0) / pdf * 1e4 / N as f32;

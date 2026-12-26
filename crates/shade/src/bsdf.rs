@@ -131,6 +131,18 @@ pub struct Sample {
     pub valid: Mx8,
 }
 
+/// What a surface makes of light, roughly, by where it comes from.
+#[derive(Copy, Clone, Debug)]
+pub struct Outline {
+    /// Shares that body and gloss send on. Mirrors have no gloss: nobody can
+    /// ask for their light.
+    pub body: Fx8,
+    pub gloss: Fx8,
+    /// Direction of what the gloss mirrors, and the GGX width of its lobe.
+    pub mirrors: V3x8,
+    pub width: Fx8,
+}
+
 impl Sample {
     /// Lane by lane one or the other.
     pub fn select(m: Mx8, a: &Sample, b: &Sample) -> Sample {
@@ -621,6 +633,22 @@ impl Bsdf {
             out.pdf += on.select(k * facet::g1(wo, self.ac, self.ac) * self.p_coat, zero);
         }
         out
+    }
+
+    /// Where the light comes from that it sends on, in few words.
+    pub fn outline(&self) -> Outline {
+        let zero = Fx8::zero();
+        let (face, coat) = (!self.mirror_face(), self.coat.gt(zero) & !self.mirror_coat());
+        let by_coat = coat & (!face | self.p_coat.gt(self.p_face));
+        // What a clear body lets through counts with what matte ones do.
+        let (seen, clear) = (self.albedo.1.luma(), self.clear.luma().saturate());
+        let back = self.wo.reflect(V3x8::splat(V3::Z));
+        Outline {
+            body: self.albedo.0.luma() + face.select(seen * clear, zero),
+            gloss: (face | coat).select(seen * clear.inv(), zero),
+            mirrors: self.t * back.x + self.b * back.y + self.n * back.z,
+            width: by_coat.select(self.ac, self.ax.max(self.ay)),
+        }
     }
 
     /// The two ways light takes at a bare clear interface as smooth as a

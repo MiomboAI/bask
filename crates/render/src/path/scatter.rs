@@ -7,6 +7,7 @@ use super::{dim, work, Chain, Errand, Paths, Store, Tracer, LANES, WAVE_DIMS};
 use crate::bodies::Crossing;
 use crate::camera;
 use crate::frame::{Part, PARTS};
+use crate::lights::Facing;
 use crate::media::offsets;
 use crate::spots::tells_gloss;
 use crate::walk::{walk, Body};
@@ -82,12 +83,19 @@ pub(super) struct Packet<'l> {
     pub settled: Mx8,
     /// What the path has got for that light.
     pub known: V3x8,
+    /// For whose sake it asks for light.
+    pub facing: Facing,
 }
 
 impl Packet<'_> {
-    /// The side from which light counts; zero where it may come from both.
-    pub fn side(&self) -> V3x8 {
-        V3x8::select(self.sub | Mx8::splat(!self.m.lets_light_through()), self.outward, V3x8::zero())
+    /// What it makes of light by where that comes from.
+    fn faces(&self) -> Facing {
+        let o = self.bsdf.outline();
+        let side = V3x8::select(self.sub | Mx8::splat(!self.m.lets_light_through()), self.outward, V3x8::zero());
+        // Which lamps the rays of a pixel find in a mirror depends on how far
+        // away these are, so all of them are asked.
+        let body = self.cone.as_ref().map_or(o.body, |c| c.lanes.select(Fx8::one(), o.body));
+        Facing { side, body, gloss: o.gloss, mirrors: o.mirrors, width2: o.width.sq() }
     }
     /// Light comes from one side only, and nothing shines through.
     pub fn is_opaque(&self) -> bool {
@@ -181,6 +189,7 @@ impl Tracer<'_> {
             far: Mx8::splat(lampless),
             settled: Mx8::splat(false),
             known: V3x8::zero(),
+            facing: Facing::matte(V3x8::zero()),
         };
         // First rough surface: record what the denoiser should respect.
         if k.first.any() {
@@ -202,6 +211,7 @@ impl Tracer<'_> {
             self.through_body(p, &mut k, &surf, share);
         }
         k.bsdf.skip_body(k.settled);
+        k.facing = k.faces();
 
         if !scout {
             self.direct(p, &k);
@@ -222,7 +232,7 @@ impl Tracer<'_> {
         if k.sub.any() {
             let f = k.faces;
             let color = surf.color.to_lanes();
-            let tint = self.r.lights.at(k.at, V3x8::zero()).tint().to_lanes();
+            let tint = self.r.lights.at(k.at, &Facing::matte(V3x8::zero())).tint().to_lanes();
             let (pw, nn) = (k.at.to_lanes(), k.outward.to_lanes());
             let mut gain = [V3::ZERO; LANES];
             let (mut exit_p, mut exit_n) = (pw, f.n.to_lanes());
@@ -363,7 +373,7 @@ impl Tracer<'_> {
         p.turn8(idx, on, k.at + k.outward * offsets(k.at).copysign(crossed.select(-one, one)), s.wi);
         let alone = k.cone.as_ref().map_or(Fx8::splat(SURE), |c| c.going(crossed));
         s.mirror.select(-alone, s.pdf).store_at(&mut p.pdf, idx, on);
-        k.side().store_at(&mut p.side, idx, on);
+        p.face(idx, on, &k.facing);
         let found = k.found / side.abs().max(Fx8::splat(1e-6));
         (s.diffuse | k.told).select(found, Fx8::splat(f32::INFINITY)).store_at(&mut p.found, idx, on);
         f.foot.store_at(&mut p.foot, idx, on);

@@ -8,6 +8,7 @@ use super::{Errand, Paths, Store, Tracer, LANES};
 use crate::airlight::place;
 use crate::cells::Cell;
 use crate::frame::{Part, Settings, PARTS};
+use crate::lights::Facing;
 use crate::matter::{Goal, Sight};
 use crate::media::{self, Scatter, Way};
 use crate::prepare::Prepared;
@@ -200,7 +201,8 @@ impl Tracer<'_> {
         let mut rng = Rng::new(combine(p.seed[at(0).path as usize], p.index[at(0).path as usize]));
         let places = V3x8::from_lanes(|l| at(l).at.p);
         let asks = at(0).asks;
-        let lit = if asks == Asks::Lamps { self.r.lights.lamps_at(places, V3x8::zero()) } else { self.r.lights.at(places, V3x8::zero()) };
+        let around = Facing::matte(V3x8::zero());
+        let lit = if asks == Asks::Lamps { self.r.lights.lamps_at(places, &around) } else { self.r.lights.at(places, &around) };
         let lit = lit.sunless(Mx8::splat(asks != Asks::All));
         let u = |k: usize| Fx8::from_array(from_fn(|l| at(l).u[k]));
         let look = lit.sample(u(0), (u(1), u(2)));
@@ -226,7 +228,7 @@ impl Tracer<'_> {
             return;
         }
         let d: [V3; LANES] = from_fn(|l| media::hg_sample(at(l).at.g, at(l).d, rng.f(), rng.f()));
-        let [(sky, pdf), _] = lit.escape(V3x8::from_lanes(|l| d[l]), Fx8::splat(0.02), motes.len());
+        let (sky, pdf) = lit.sky(V3x8::from_lanes(|l| d[l]), Fx8::splat(0.02), motes.len());
         let (sky, pdf) = (sky.to_lanes(), pdf.to_array());
         for (l, m) in motes.iter().enumerate().filter(|(l, m)| m.ahead.1 && sky[*l] != V3::ZERO) {
             let passed = media::hg(m.at.g, m.d.dot(d[l]));

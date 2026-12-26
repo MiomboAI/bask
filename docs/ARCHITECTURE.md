@@ -139,7 +139,8 @@ noise explains: what is off by more is an edge that the small picture misses.
 `lights` answers three questions: where to look for light, how likely that
 was, and what comes from there. Lamps, sun, sky and windows are leaves of one
 tree that weighs eight children at a time, so two lamps and two hundred cost
-about the same. Light from outside belongs to the window it comes in by, or
+about the same. They are weighed by what the surface would send on of them
+(`Facing`): its body of all, its gloss of those that it mirrors. Light from outside belongs to the window it comes in by, or
 else to the sky: every direction has one way of being asked for. No author says
 where the windows are. `gaps` looks around from a few places in front of the
 lens, takes what shows the sky and has walls around it for a gap, and fits a

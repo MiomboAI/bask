@@ -102,7 +102,7 @@ impl Tracer<'_> {
         if let Some((u, _)) = spot {
             self.r.spots.ahead(u);
         }
-        let lit = self.r.lights.at(k.at, k.side());
+        let lit = self.r.lights.at(k.at, &k.facing);
         // Every path has a lamp and a place on it of its own, spread as evenly
         // as can be. The look that finds it is the one to be kept if all send
         // the same; the others go to the other quarters, of the lamps as well
@@ -188,6 +188,6 @@ impl Tracer<'_> {
             return Fx8::one();
         }
         let met = k.found / found.d.dot(k.outward).abs().max(Fx8::splat(1e-6));
-        self.r.spots.left(found.lamp, k.at, found.d, found.pdf, met)
+        self.r.spots.left(found.lamp, k.at, found.d, found.matte, met)
     }
 }

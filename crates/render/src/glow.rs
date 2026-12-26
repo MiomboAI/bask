@@ -11,6 +11,7 @@
 
 use crate::cells::{side, Cell, Cells};
 use crate::frame::Settings;
+use crate::lights::Facing;
 use crate::matter::Sight;
 use crate::media::offsets;
 use crate::patches::Patches;
@@ -208,7 +209,7 @@ impl<'a> Source<'a> {
             let Contact { p, ng: n, .. } = self.places(from_fn(|l| &at(l).hit));
             let u = |k: u32| Fx8::from_array(from_fn(|l| unit(combine(at(l).key, k))));
             let o = p + n * offsets(p);
-            let look = self.r.lights.lamps_at(o, n).sample(u(3), (u(4), u(5)));
+            let look = self.r.lights.lamps_at(o, &Facing::matte(n)).sample(u(3), (u(4), u(5)));
             let share = look.pdf.gt(Fx8::zero()).select(look.d.dot(n).max(Fx8::zero()) / look.pdf, Fx8::zero());
             let (light, o, d, dist) = ((look.radiance * share).to_lanes(), o.to_lanes(), look.d.to_lanes(), look.dist.to_array());
             for (l, s) in spots.iter_mut().enumerate().filter(|(l, _)| light[*l] != V3::ZERO) {

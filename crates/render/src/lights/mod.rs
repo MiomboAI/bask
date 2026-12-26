@@ -15,11 +15,11 @@ use lamp::Target;
 use std::array::from_fn;
 use std::f32::consts::PI;
 use std::sync::Arc;
-use tree::{Tree, View};
+use tree::{Tree, View, Worth};
 
 pub(crate) use lamp::beam;
 pub(crate) use tree::narrowness;
-pub use tree::Glow;
+pub use tree::{Facing, Glow};
 
 pub struct Lights {
     /// The lights of the scene in their order there, then the sun.
@@ -53,8 +53,9 @@ pub struct Looks {
     /// has the last word.
     pub radiance: V3x8,
     /// Solid-angle density including the choice of light; zero where nothing
-    /// shines this way.
+    /// shines this way. And what it would be for a matte surface.
     pub pdf: Fx8,
+    pub matte: Fx8,
     /// Which ones of `Lights::list`; negative for everything else.
     pub lamp: Ix8,
     /// How likely nothing is in the way, as far as is known beforehand.
@@ -144,21 +145,20 @@ impl Lights {
         self.list.len() > self.sun.is_some() as usize
     }
 
-    /// Look at the lights from places `p`, where only light from the side to
-    /// which `n` points counts, or from everywhere if `n` is zero.
+    /// Look at the lights from places `p`, for the sake of such surfaces.
     #[inline(always)]
-    pub fn at(&self, p: V3x8, n: V3x8) -> Lit<'_> {
-        self.through(&self.tree, p, n)
+    pub fn at(&self, p: V3x8, facing: &Facing) -> Lit<'_> {
+        self.through(&self.tree, p, facing)
     }
 
     /// The same without the light from outside, except for the sun.
-    pub fn lamps_at(&self, p: V3x8, n: V3x8) -> Lit<'_> {
-        self.through(&self.lamps, p, n)
+    pub fn lamps_at(&self, p: V3x8, facing: &Facing) -> Lit<'_> {
+        self.through(&self.lamps, p, facing)
     }
 
     #[inline(always)]
-    fn through<'a>(&'a self, tree: &'a Tree, p: V3x8, n: V3x8) -> Lit<'a> {
-        let view = tree.view(p, n);
+    fn through<'a>(&'a self, tree: &'a Tree, p: V3x8, facing: &Facing) -> Lit<'a> {
+        let view = tree.view(p, facing);
         let view = match &self.sun {
             Some((i, Some(s))) => view.without(*i, !s.may_reach(p)),
             _ => view,
@@ -168,7 +168,7 @@ impl Lights {
 
     /// Roughly how brightly `p` would be lit with nothing in the way, lux.
     pub fn level(&self, p: V3) -> f32 {
-        self.at(V3x8::splat(p), V3x8::zero()).view.total().lane(0)
+        self.at(V3x8::splat(p), &Facing::matte(V3x8::zero())).view.total().lane(0)
     }
 
     /// Radiance that light `i` sends along `d` to a place at distance `t`.
@@ -187,7 +187,7 @@ impl Looks {
     /// None at all.
     pub fn none() -> Looks {
         let (zero, no) = (Fx8::zero(), Mx8::splat(false));
-        Looks { d: V3x8::zero(), dist: zero, radiance: V3x8::zero(), pdf: zero, lamp: Ix8::splat(-1), likely: Fx8::one(), sun: no, guess: no }
+        Looks { d: V3x8::zero(), dist: zero, radiance: V3x8::zero(), pdf: zero, matte: zero, lamp: Ix8::splat(-1), likely: Fx8::one(), sun: no, guess: no }
     }
 
     /// At points that are no lights but shine too, so that `light` arrives if
@@ -225,6 +225,7 @@ impl Looks {
             dist: m.select(a.dist, b.dist),
             radiance: V3x8::select(m, a.radiance, b.radiance),
             pdf: m.select(a.pdf, b.pdf),
+            matte: m.select(a.matte, b.matte),
             lamp: m.select_int(a.lamp, b.lamp),
             likely: m.select(a.likely, b.likely),
             sun: either(a.sun, b.sun),
@@ -252,7 +253,7 @@ impl Lit<'_> {
     pub fn sample(&self, pick: Fx8, at: (Fx8, Fx8)) -> Looks {
         let (found, chance) = self.view.pick(pick);
         let lamps = self.all.list.len() as u32;
-        let lit = chance.gt(Fx8::zero());
+        let lit = chance.own.gt(Fx8::zero());
         let which = |f: &dyn Fn(u32) -> bool| Mx8::from_bits((0..LANES).fold(0, |m, l| m | (f(found[l]) as u32) << l)) & lit;
         let mut out = Looks::none();
         let mut add = |lanes: Mx8, looks: &dyn Fn() -> Looks| {
@@ -265,7 +266,7 @@ impl Lit<'_> {
             add(which(&|i| i == lamps), &|| self.at_sky(e, at));
             add(which(&|i| i > lamps), &|| self.at_openings(e, &found.map(|i| i.wrapping_sub(lamps + 1)), at));
         }
-        Looks { pdf: out.pdf * chance, ..out }
+        Looks { pdf: out.pdf * chance.own, matte: out.pdf * chance.matte, ..out }
     }
 
     /// Looks at lights of the list.
@@ -322,12 +323,12 @@ impl Lit<'_> {
     /// Density with which `sample` looks along `d` for light from outside.
     fn sky_pdf(&self, e: &EnvMap, d: V3x8) -> Fx8 {
         let wide = self.all.list.len() as u32;
-        let mut pdf = e.pdf(d) * self.view.chance_of_far(wide);
+        let mut pdf = e.pdf(d) * self.view.chance_of_far(wide).own;
         if !self.all.openings.is_empty() {
             let (p, d, mut each) = (self.p.to_lanes(), d.to_lanes(), pdf.to_array());
             for (l, pdf) in each.iter_mut().enumerate() {
                 if let Some(at) = self.all.openings.first(p[l], d[l]) {
-                    *pdf = self.all.openings.list()[at.which].density(d[l], at) * self.view.chance(l, wide + 1 + at.which as u32);
+                    *pdf = self.all.openings.list()[at.which].density(d[l], at) * self.view.chance(l, wide + 1 + at.which as u32).own;
                 }
             }
             pdf = Fx8::from_array(each);
@@ -335,19 +336,20 @@ impl Lit<'_> {
         pdf
     }
 
-    /// Radiance and sampling density when a ray from place `l` lands on light
-    /// `i` after `t`.
-    pub fn hit(&self, l: usize, i: u32, d: V3, t: f32) -> (V3, f32) {
+    /// Radiance when a ray from place `l` lands on light `i` after `t`, and the
+    /// density with which `sample` looks there, for the surface and for a matte
+    /// one.
+    pub fn hit(&self, l: usize, i: u32, d: V3, t: f32) -> (V3, [f32; 2]) {
         let (light, pdf) = lamp::met(&self.all.list[i as usize], self.p.lane(l), d, t);
-        (light, pdf * self.view.chance(l, i))
+        let Worth { own, matte } = self.view.chance(l, i);
+        (light, [pdf * own, pdf * matte])
     }
 
-    /// Sky and sun seen along unobstructed rays, as `(radiance, sampling
-    /// density)` pairs, the sky in the detail that `width` radians show. Tiny
-    /// weights keep them separate. Only the first `n` lanes matter.
-    pub fn escape(&self, d: V3x8, width: Fx8, n: usize) -> [(V3x8, Fx8); 2] {
-        let dark = (V3x8::zero(), Fx8::zero());
-        let sky = self.all.env.as_ref().map_or(dark, |e| {
+    /// The sky seen along unobstructed rays, in the detail that `width` radians
+    /// show, and the density with which `sample` looks there. Only the first
+    /// `n` lanes matter.
+    pub fn sky(&self, d: V3x8, width: Fx8, n: usize) -> (V3x8, Fx8) {
+        self.all.env.as_ref().map_or((V3x8::zero(), Fx8::zero()), |e| {
             let light = match &self.all.sky {
                 Some((s, drift)) => {
                     let (d, width) = (d.to_lanes(), width.to_array());
@@ -356,12 +358,14 @@ impl Lit<'_> {
                 None => e.radiance(self.p, d),
             };
             (light, self.sky_pdf(e, d))
-        });
-        let sun = self.all.sun().map_or(dark, |i| {
-            let (light, pdf) = lamp::sunny(&self.all.list[i as usize], d);
-            (light, pdf * self.view.chance_of_far(i))
-        });
-        [sky, sun]
+        })
+    }
+
+    /// The sun `i` seen that way, with densities as for `hit`.
+    pub fn sun(&self, i: u32, d: V3x8) -> (V3x8, [Fx8; 2]) {
+        let (light, pdf) = lamp::sunny(&self.all.list[i as usize], d);
+        let Worth { own, matte } = self.view.chance_of_far(i);
+        (light, [pdf * own, pdf * matte])
     }
 }
 
@@ -384,23 +388,24 @@ mod tests {
         let l = Lights::new(&list, &Outside { env: Some(sky), sun: Some((v3(0.0, 0.6, 0.8), V3::splat(2000.0))), ..Outside::default() }, &[], None, |_, _| 1.0);
         let mut r = Rng::new(1);
         let mut kinds = [0; 3];
-        for n in [V3::ZERO, V3::Y] {
-            let lit = l.at(V3x8::splat(v3(5.0, 0.0, -3.0)), V3x8::splat(n));
-            for _ in 0..250 {
+        let shiny = Facing { body: Fx8::splat(0.2), gloss: Fx8::splat(0.6), mirrors: V3x8::splat(v3(0.6, 0.8, 0.0)), width2: Fx8::splat(0.01), ..Facing::matte(V3x8::splat(V3::Y)) };
+        for facing in [Facing::matte(V3x8::zero()), Facing::matte(V3x8::splat(V3::Y)), shiny] {
+            let lit = l.at(V3x8::splat(v3(5.0, 0.0, -3.0)), &facing);
+            for _ in 0..200 {
                 let mut any = || Fx8::from_array(from_fn(|_| r.f()));
                 let s = lit.sample(any(), (any(), any()));
-                let [sky, sun] = lit.escape(s.d, Fx8::zero(), LANES);
+                let (sky, (_, [sun, _])) = (lit.sky(s.d, Fx8::zero(), LANES), lit.sun(l.sun().unwrap(), s.d));
                 for k in 0..LANES {
                     let (d, pdf, dist) = (s.d.lane(k), s.pdf.lane(k), s.dist.lane(k));
                     assert!(pdf > 0.0 && (d.len() - 1.0).abs() < 1e-4);
                     let near = |x: f32| (x / pdf - 1.0).abs() < 0.02;
                     let is = |m: Mx8| m.bits() >> k & 1 == 1;
                     let (kind, ok) = if is(s.sun) {
-                        (0, near(sun.1.lane(k)))
+                        (0, near(sun.lane(k)))
                     } else if !is(s.at_lamp()) {
                         (1, near(sky.1.lane(k)) && (sky.0 - s.radiance).lane(k).len() < 0.05 * sky.0.lane(k).len())
                     } else {
-                        (2, (0..3).any(|i| near(lit.hit(k, i, d, dist).1)))
+                        (2, (0..3).any(|i| near(lit.hit(k, i, d, dist).1[0])))
                     };
                     assert!(ok, "kind {kind}");
                     kinds[kind] += 1;

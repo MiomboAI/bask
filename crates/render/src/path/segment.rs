@@ -160,19 +160,22 @@ impl Tracer<'_> {
     fn escape(&mut self, p: &mut Paths, gone: &[u32]) {
         let idx: [u32; LANES] = from_fn(|l| gone[l.min(gone.len() - 1)]);
         let (from, d) = (V3x8::load_at(&p.from, &idx), V3x8::load_at(&p.d, &idx));
-        let lit = self.r.lights.at(from, V3x8::load_at(&p.side, &idx));
+        let lit = self.r.lights.at(from, &p.facing(&idx));
         let wide = Fx8::load_at(&p.spread, &idx) + Fx8::load_at(&p.fan, &idx);
-        let [sky, sun] = lit.escape(d, wide * 2.0, gone.len());
         let (beta, pdf) = (V3x8::load_at(&p.beta, &idx), Fx8::load_at(&p.pdf, &idx));
         let counts = |(light, chance): (V3x8, Fx8)| (beta * light * mis(pdf, chance)).to_lanes();
-        for (&i, light) in gone.iter().zip(counts(sky)) {
+        for (&i, light) in gone.iter().zip(counts(lit.sky(d, wide * 2.0, gone.len()))) {
             p.add(i as usize, light);
         }
-        let Some(lamp) = self.r.lights.sun().filter(|_| sun.0.max_comp().gt(Fx8::zero()).any()) else { return };
-        let left = self.r.spots.left(Ix8::splat(lamp as i32), from, d, sun.1, Fx8::load_at(&p.found, &idx));
+        let Some(lamp) = self.r.lights.sun() else { return };
+        let (light, [pdf, matte]) = lit.sun(lamp, d);
+        if !light.max_comp().gt(Fx8::zero()).any() {
+            return;
+        }
+        let left = self.r.spots.left(Ix8::splat(lamp as i32), from, d, matte, Fx8::load_at(&p.found, &idx));
         let aside = |i: usize| self.set.sun_aside && p.beside[i] == Beside::Lens;
         let mut shining = vec![];
-        for (&i, light) in gone.iter().zip(counts((sun.0 * left, sun.1))) {
+        for (&i, light) in gone.iter().zip(counts((light * left, pdf))) {
             let i = i as usize;
             if light != V3::ZERO && !self.is_known(p.chain[i], lamp) && !aside(i) {
                 let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
@@ -190,13 +193,14 @@ impl Tracer<'_> {
         let at = |l: usize| &lamps[l.min(lamps.len() - 1)];
         let idx: [u32; LANES] = from_fn(|l| at(l).path);
         let from = V3x8::load_at(&p.from, &idx);
-        let lit = self.r.lights.at(from, V3x8::load_at(&p.side, &idx));
-        let mut found = [(V3::ZERO, 0.0); LANES];
+        let lit = self.r.lights.at(from, &p.facing(&idx));
+        let mut found = [(V3::ZERO, [0.0; 2]); LANES];
         for (l, g) in lamps.iter().enumerate() {
             found[l] = lit.hit(l, g.lamp, p.d[g.path as usize], g.way);
         }
-        let (which, pdf) = (Ix8::from_array(from_fn(|l| at(l).lamp as i32)), Fx8::from_array(found.map(|f| f.1)));
-        let left = self.r.spots.left(which, from, V3x8::load_at(&p.d, &idx), pdf, Fx8::load_at(&p.found, &idx));
+        let which = Ix8::from_array(from_fn(|l| at(l).lamp as i32));
+        let [pdf, matte] = [0, 1].map(|k| Fx8::from_array(found.map(|f| f.1[k])));
+        let left = self.r.spots.left(which, from, V3x8::load_at(&p.d, &idx), matte, Fx8::load_at(&p.found, &idx));
         let share = (mis(Fx8::load_at(&p.pdf, &idx), pdf) * left).to_array();
         for (l, g) in lamps.iter().enumerate() {
             let light = if g.cloud { g.light } else { g.light * found[l].0 };

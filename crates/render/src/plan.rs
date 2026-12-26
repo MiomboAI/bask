@@ -31,10 +31,10 @@ pub struct Plan {
 
 /// Samples per pixel in the first round, for an average of `spp`.
 pub fn first_round(spp: u32) -> u32 {
-    if spp < 4 {
+    if spp < 3 {
         return spp;
     }
-    1 << (spp / 2).ilog2()
+    1 << (spp / 2).ilog2().max(1)
 }
 
 /// `few` times a small whole number close to `ask / few`. The sampling
@@ -127,7 +127,7 @@ mod tests {
         let sum: u32 = p.total.iter().sum();
         assert!(sum <= (16 * w * h) as u32 && sum > (12 * w * h) as u32, "{sum}");
         assert!(p.total(4, 10) >= 32 && p.total(50, 10) <= 12, "{} {}", p.total(4, 10), p.total(50, 10));
-        assert_eq!([1, 2, 4, 6, 16, 24, 64].map(first_round), [1, 2, 2, 2, 8, 8, 32]);
+        assert_eq!([1, 2, 3, 4, 6, 16, 24, 64].map(first_round), [1, 2, 2, 2, 2, 8, 8, 32]);
         assert_eq!([0.0, 13.0, 27.0, 39.0, 53.0, 1e9].map(|v| round(v, 8)), [8, 16, 24, 32, 48, 256]);
     }
 

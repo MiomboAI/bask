@@ -16,7 +16,7 @@
 use crate::bodies::{Crossing, Inside};
 use crate::emission::Emission;
 use crate::frame::Settings;
-use crate::lights::Looks;
+use crate::lights::{Facing, Looks};
 use crate::matter::Sight;
 use crate::media::{offset, offsets};
 use crate::path::surface::{look_up, surface, Faces};
@@ -206,7 +206,7 @@ impl Spots {
         for (o, n) in r.view.surfaces(&r.matter, POINTS) {
             let mut u = || Fx8::from_array(from_fn(|_| rng.f()));
             let (at, side) = (V3x8::splat(o), V3x8::splat(n));
-            let straight = r.lights.at(at, side).sample(u(), (u(), u()));
+            let straight = r.lights.at(at, &Facing::matte(side)).sample(u(), (u(), u()));
             let second = self.ask(at, side, Mx8::splat(true), Fx8::splat(blur), (u(), u()));
             for (looks, radiance) in [(straight, Fx8::zero()), (second.looks, second.radiance)] {
                 let share = looks.d.dot(side).max(Fx8::zero()) / looks.pdf / LANES as f32;
@@ -301,7 +301,8 @@ impl Spots {
     }
 
     /// Share of the light from `lamp` that is left to paths which look along
-    /// `d` from lit places `p`, where that lamp is sampled with density `pdf`.
+    /// `d` from lit places `p`, where that lamp would be sampled with density
+    /// `pdf` if all was matte: `ask` does not know who asks.
     /// `found` is the density per area with which such paths have met `p`,
     /// over the cosine of `d` there; infinite if `ask` cannot stand in.
     pub fn left(&self, lamp: Ix8, p: V3x8, d: V3x8, pdf: Fx8, found: Fx8) -> Fx8 {
@@ -413,11 +414,11 @@ impl Sender<'_> {
             let o = p + up * offsets(p);
             // Paths ask for the lamp from the same side.
             let both = Mx8::splat(m.lets_light_through()) & !Mx8::from_bits((0..LANES).fold(0, |b, l| b | (inside[l] as u32) << l));
-            let lit = self.r.lights.at(o, V3x8::select(both, V3x8::zero(), up));
+            let lit = self.r.lights.at(o, &Facing::matte(V3x8::select(both, V3x8::zero(), up)));
             let (p, up, o) = (p.to_lanes(), up.to_lanes(), o.to_lanes());
             for (l, (_, from)) in part.iter().enumerate() {
                 let (to, o, p, up) = (-from.d, o[l], p[l], up[l]);
-                let (radiance, pdf) = lit.hit(l, from.lamp, to, from.far);
+                let (radiance, [_, pdf]) = lit.hit(l, from.lamp, to, from.far);
                 let Some(Some(lamp)) = self.lamps.get(from.lamp as usize) else { continue };
                 let density = lamp.density(o, to) * self.rays as f32 * lamp.power / self.total;
                 if density <= 0.0 || pdf <= 0.0 {
