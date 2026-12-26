@@ -223,10 +223,18 @@ def bottle h=30 r=3.75 say="Beaumont" full=.60 kinds=9 : bottle
     _wraptext "MIS EN BOUTEILLE AU DOMAINE" r*.058 r+.03 at 0,h*.212,0
     _wraptext "750 ML   PRODUCE OF FRANCE   13% VOL" r*.050 r+.03 at 0,h*.194,0
 
-mat _drawncork : cork
-  color = mix(color,rgb(.10,.006,.012),smooth(-1.65,-1.95,p.y+.12*sfbm(p*4,3))*.9)
+// Punched from bark: one tan all over, drawn out along the bark's years, with
+// the dark pores that run through it. The end that stood in the wine is red.
+mat _drawncork color=rgb(.50,.31,.165)
+  stock = .2,.5,2
+  pits = smooth(.25,.6,spots((p.x*1.3,p.y*2.8,p.z*1.3)+id*30,3))
+  years = sfbm((p.x*2.4,p.y*.2,p.z*.35)+id*9,3)
+  wet = smooth(-1.65,-1.95,p.y+.12*sfbm(p*4,3))
+  color = mix(color*(1+.22*years+.14*sfbm(p*7,3))*(1-.7*pits),rgb(.17,.028,.045),.85*wet)
+  rough = .88
+  bump = .012*sfbm(p*8,3)-.05*pits
 
-// Drawn, its wet end dark; it lies where it rolled to.
+// Drawn; it lies where it rolled to.
 def cork : _drawncork
   cyl 1.18 4.6 round .12 seg 40 warp (p.x*(1+.05*smooth(3.4,1.2,p.y)),p.y-2.3,p.z*(1+.05*smooth(3.4,1.2,p.y))) tilt 90,0
 

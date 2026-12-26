@@ -5,26 +5,29 @@ mat pages color=rgb(.56,.51,.40) edge=.012
   stock = .8,.6,2
   side = 1-abs(n.y)
   l = sfbm((p.x*.15,p.y/edge,p.z*.15),3)
-  // Leaves in bundles, some thumbed more than others; dust on the top edge.
-  bundle = sfbm((p.x*.05,p.y*6+.25*sfbm(p*.4,2),p.z*.05+id*30),3)
-  color = color*(1+side*(.17*l+.22*bundle))*(1+.05*sfbm(p*.3,3))*mix((1,1,1),(.84,.82,.80),smooth(-.5,-.9,n.z))
+  // Leaves lie dead straight, some sections thumbed more than others; dust on
+  // the top edge.
+  bundle = sfbm((p.x*.02,p.y*9,p.z*.02+id*30),3)
+  color = color*(1+side*(.2*l+.14*bundle))*(1+.05*sfbm(p*.3,3))*mix((1,1,1),(.84,.82,.80),smooth(-.5,-.9,n.z))
   rough = .85
-  bump = .004*l+.012*bundle*side
+  bump = .004*l+.006*bundle*side
 
-mat bookcloth color=rgb(.055,.10,.13) foil=rgb(.91,.72,.35) w=13 d=20
+// Cloth over board, rubbed pale where it is held and pushed into shelves, with
+// two bars of foil across the spine.
+mat bookcloth foil=rgb(.91,.72,.35) w=13 d=20 : cloth color=rgb(.065,.12,.155) count=20 slub=.2 fuzz=.25
   stock = .8,1.5,4
-  x = abs(abs(p.x)-w*.5+1.3)
-  z = abs(abs(p.z)-d*.5+1.3)
-  frame = max(smooth(.05,.03,x)*step(abs(p.z),d*.5-1.26),smooth(.05,.03,z)*step(abs(p.x),w*.5-1.26))
-  bar = smooth(.05,.03,abs(abs(p.z)-d*.28))*step(p.x,-w*.5+.2)
-  gilt = max(frame*step(.7,n.y),bar)*smooth(-.45,-.2,sfbm(p*3,4))
-  weave = sin(p.x*170)*sin(p.z*170)*step(.5,abs(n.y))
-  rub = smooth(.3,.9,.45*sfbm(p*.7+id*30,4)+.7*smooth(.45,.02,min(w*.5-abs(p.x),d*.5-abs(p.z))))
-  color = mix(color*(1+.12*weave)*(1+.5*rub),foil,gilt)
+  rub = smooth(.5,1.1,.3*sfbm(p*1.4+id*30,4)+smooth(.3,0,min(w*.5-abs(p.x),d*.5-abs(p.z))))
+  gilt = smooth(.07,.05,abs(abs(p.z)-d*.28))*step(p.x,-w*.5+.2)
+  color = mix(color*(1+.9*rub),foil,gilt)
   metal = gilt
-  rough = mix(.75,.25,gilt)
-  sheen = .3*(1-gilt)
-  bump = .002*weave-.006*gilt
+  rough = mix(.8,.24,gilt)
+  sheen = .25*(1-gilt)
+  bump = mix(bump,-.004,gilt)
+
+// Sewn in two colours over the end of the spine.
+mat _headband
+  color = mix(rgb(.55,.50,.38),rgb(.20,.035,.03),step(.5,fract(p.y/.13)))
+  rough = .7
 
 def _title say="A" high=1 : gold
   text say high depth .012 flat serif
@@ -54,7 +57,7 @@ def book w=13 d=20 h=2.2..3.6 cover=bookcloth say=""
         _title "NIGHT TRAINS" w*.060
   band -w*.5+.12,.10 -w*.5-.22,.26 -w*.5-.40,h*.5 -w*.5-.22,h-.26 -w*.5+.12,h-.10 width d thick .2 smooth cover w w d d
   for i 2
-    tube -w*.5+.05,.4,0 -w*.5-.12,h*.5,0 -w*.5+.05,h-.4,0 radius .11 cotton color rgb(.42,.05,.04) at 0,0,(i-.5)*(d-.62)
+    tube -w*.5+.05,.36,0 -w*.5-.12,h*.5,0 -w*.5+.05,h-.36,0 radius .09 _headband at 0,0,(i-.5)*(d-.62)
 
 // Print seen from reading distance: words in lines, every letter a little
 // block of its own.
