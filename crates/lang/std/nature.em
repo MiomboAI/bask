@@ -78,7 +78,7 @@ mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slo
   white = smooth(1-uv.x,1.35-uv.x,lace)*smooth(0,.3,uv.x)
   color = mix(color,rgb(.50,.52,.53)*(.75+.35*sfbm(g*.12,4)),white)
   // Ripples too fine to be drawn blur what is mirrored; calm water has none.
-  rough = mix(((.04+.16*fine)*slope*uv.y*uv.y)^.25,.9,white)
+  rough = mix(((.002+.198*fine)*slope*uv.y*uv.y)^.25,.9,white)
   ior = 1.333
 
 // Weathered stone, its pattern as large as on a boulder of 40 cm or `large`
