@@ -72,7 +72,7 @@ def _tonearm : steel polished
   lathe 1.76,0 1.8,.05 1.8,.5 1.76,.55 1.5,.55 1.5,0 steel brushed tilt 90,0 at 0,0,-4.1
   group turn 21 at .35,-.12,20.1
     cyl .62 .9 round .08 steel brushed tilt 90,0 at 0,0,-.2
-    box 1.75,.22,4 round .08 lacquer color rgb(.012,.012,.013) at 0,.1,.5
+    box 1.75,.22,2.1 round .08 lacquer color rgb(.012,.012,.013) at 0,-.03,1.55
     box 1.5,1.05,1.75 round .1 plastic color rgb(.16,.012,.012) at 0,-.95,2.2
     lathe 0,0 .03,.03 .09,.5 0,.5 at 0,-1.42,3.5
     tube .87,.2,2.6 1.6,.25,2.9 2.1,.7,3.1 radius .07 flat .5
