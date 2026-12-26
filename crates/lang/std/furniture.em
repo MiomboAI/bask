@@ -94,16 +94,26 @@ def chair h=84 : oak
     cyl .8 h-48 round 0 seg 10 at (i-2.5)*6.4,45,-18.5
   box 42,6,2.4 round 1 at 0,h-6,-18.5
 
-def sofa w=190 : linen
-  box w,22,86 round 4 at 0,14,0
-  box w,48,24 round 9 at 0,34,-32
-  for i 2
-    box 21,44,86 round 8 at (i-.5)*(w-21),14,0
-    box (w-44)/2,17,62 round 6 at (i-.5)*(w-43)/2,35,10
-    cyl 2.4 14 walnut at (i-.5)*(w-24),0,36
+// Loose upholstery: full in the middle, dented and creased by who sat there.
+def _squab w=70 h=17 d=62 kinds=4
+  k = floor(rnd()*4)
+  box w,h,d round h*.4 warp (p.x,h/2+(p.y-h/2)*(1+.35*(1-(2*p.x/w)^2)*(1-(2*p.z/d)^2))+1.1*sfbm((p.x*.045,k*7,p.z*.06),4),p.z)
 
-def cushion size=44 : cloth
-  box size,size,15 round 7 tilt -20 turn -25..25
+def sofa w=190 : linen
+  seat = (w-40)/2
+  box w-3,20,82 round 3 at 0,13,-1
+  box w-10,44,18 round 8 at 0,32,-33
+  for i 2
+    box 20,46,86 round 8 warp (p.x+.9*sfbm((p.x*.05,p.y*.06,p.z*.04+i*9),3),p.y,p.z) at (i-.5)*(w-20),12,0
+    _squab seat-.8 17 66 at (i-.5)*seat,32,8
+    _squab seat-3 15 47 tilt 76,0 at (i-.5)*seat,73,-22
+    cyl 2.4 13 walnut at (i-.5)*(w-24),0,36
+
+// Filled with down: thin along the seam, and the corners stand out.
+def cushion size=44 kinds=4 : cloth
+  k = floor(rnd()*4)
+  s = size/2
+  box size,size,15 round .7 warp (p.x*(1-.10*(1-(p.y/s-1)^2)),s+(p.y-s)*(1-.10*(1-(p.x/s)^2)),p.z*(.08+1.05*(clamp(1-(p.x/s)^2)*clamp(1-(p.y/s-1)^2))^.45)+.7*sfbm((p.x*.06,p.y*.06,k*7),4)) tilt -20 turn -25..25
 
 // --- Cupboards and what stands on them
 
@@ -134,12 +144,25 @@ def shelves w=90 h=190 d=28 rows=5 : walnut
   for i rows
     bookrow floor((w-14)/3.5*rnd(.6,1)) at rnd(-6,2),i*(h-2.2)/rows+2.2,2
 
+// What gathers on a shelf: pots, a bowl, a small picture that leans.
+def _keepsake kinds=12 : stoneware
+  kind = rnd()
+  h = 12..24
+  r = h*(.26..0.40)
+  glaze = hsv(rnd(.02,.60),.15..0.5,.10..0.55)
+  if kind<.5
+    lathe 0,0 r*.5,0 r*.9,h*.16 r,h*.38 r*.78,h*.64 r*(.28..0.45),h*.84 r*.5,h shell .5 smooth seg 32 color glaze
+  else if kind<.7
+    lathe 0,.5 r*.5,.5 r*.55,0 r*.65,.4 r*1.5,h*.4 r*1.7,h*.55 shell .5 smooth seg 32 color glaze
+  else
+    group tilt -8,0 turn -16..16
+      box h*.8,h*1.1,1.4 round .2 oak
+      box h*.8-2.4,h*1.1-2.4,.2 round 0 paper color rgb(.62,.58,.50) at 0,1.2,.7
+      box h*.8-7,h*1.1-7,.2 round 0 paper color glaze at 0,3.5,.8
+
 def _shelfthings n=7
   for i n
-    if rnd()>.35
-      cyl 2..5 8..24 stoneware color=hsv(rnd(),.25,.45) at (i-(n-1)/2)*15+rnd(-3,3),0,rnd(-2,2)
-    else
-      box 5..10,14..22,9..13 matte color=hsv(rnd(.02,.12),.4,.3) at (i-(n-1)/2)*15,0,0
+    _keepsake at (i-(n-1)/2)*15+(-3..3),0,-2..2 turn -20..20
 
 // --- Kitchens and counters
 
@@ -250,4 +273,4 @@ def fairylights n=12 w=150 sag=12 rise=0 : rubber
   tube (u-.5)*w,5+rise*u+sag*(1-4*u*(1-u)),0 radius .1
   for i n
     k = (i+rnd(.1,.9))/n
-    bulb .8..1.6 lumens 6..60 kelvin 2200..2900 at (k-.5)*w,rise*k+sag*(1-4*k*(1-k))+rnd(0,4),rnd(-3,3)
+    bulb .8..1.6 lumens 2..18 kelvin 2200..2900 at (k-.5)*w,rise*k+sag*(1-4*k*(1-k))+rnd(0,4),rnd(-3,3)

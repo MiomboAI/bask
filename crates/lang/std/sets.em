@@ -29,8 +29,8 @@ set parlour lux=400 shade=350
   fairylights 5 w=60 sag=16 rise=34 turn 60 at -124,13,-240
   fairylights 8 w=190 sag=18 rise=14 turn 164 at 36,9,-280
   sofa color=#a89f92 turn -38 at 196,0,-232
-  cushion color=#b0793a at 150,50,-228
-  cushion color=#5f7484 at 205,50,-262
+  cushion color=#b0793a turn -30 at 158,53,-203
+  cushion color=#5f7484 turn -46 at 222,53,-250
   box 210,1,150 round 0 rug at 90,0,-190
   // Behind the camera, for whatever mirrors it.
   floorlamp shade=shade at 236,0,150
