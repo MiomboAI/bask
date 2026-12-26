@@ -23,17 +23,20 @@ pub struct Air {
     solid: Vec<bool>,
     /// Upward pull of warmth 1 in cm/s^2.
     lift: f32,
+    /// How fast friction evens out speeds and warmth, cm^2/s.
+    viscosity: f32,
     fft: [Fft; 3],
 }
 
-/// Kinematic viscosity of air, cm^2/s; heat spreads much alike.
+/// Kinematic viscosity of calm air, cm^2/s; heat spreads much alike.
 pub const VISCOSITY: f32 = 0.15;
 /// Share of the box on each side where the air of the room takes over.
 const RIM: f32 = 0.14;
 
 impl Air {
     /// Still air; `degrees` is how much warmer than the room warmth 1 is.
-    pub fn new(lo: V3, n: [usize; 3], h: f32, degrees: f32, solid: impl Fn(V3) -> bool) -> Air {
+    /// Eddies finer than the net add to its `viscosity`.
+    pub fn new(lo: V3, n: [usize; 3], h: f32, degrees: f32, viscosity: f32, solid: impl Fn(V3) -> bool) -> Air {
         let all = n.iter().product();
         let place = |i: usize| lo + v3((i % n[0]) as f32, (i / n[0] % n[1]) as f32, (i / n[0] / n[1]) as f32) * h;
         Air {
@@ -41,6 +44,7 @@ impl Air {
             flow: vec![[0.0; 4]; all],
             work: std::array::from_fn(|_| vec![0.0; all]),
             lift: GRAVITY * degrees / 293.0,
+            viscosity,
             fft: n.map(Fft::new),
             n,
             h,
@@ -136,7 +140,7 @@ impl Air {
         }
         let wave = |n: usize| -> Vec<(f32, f32)> {
             let k = |i: usize| (if i <= n / 2 { i as f32 } else { i as f32 - n as f32 }) * TAU / (n as f32 * h);
-            (0..n).map(|i| (k(i), (-VISCOSITY * k(i) * k(i) * dt).exp())).collect()
+            (0..n).map(|i| (k(i), (-self.viscosity * k(i) * k(i) * dt).exp())).collect()
         };
         let waves = n.map(wave);
         let twin = |i: usize, n: usize| (n - i) % n;
@@ -255,7 +259,7 @@ mod tests {
 
     #[test]
     fn warm_air_rises_as_a_column_and_draws_in_the_rest() {
-        let mut a = Air::new(V3::ZERO, [16, 32, 16], 0.5, 40.0, |_| false);
+        let mut a = Air::new(V3::ZERO, [16, 32, 16], 0.5, 40.0, VISCOSITY, |_| false);
         let foot = v3(4.0, 1.0, 4.0);
         for _ in 0..60 {
             for i in 0..a.flow.len() {

@@ -26,7 +26,7 @@ pub struct Source {
     pub area: f32,
     /// How much warmer than the room it is, and the speed at which its heat
     /// and vapour get into the air next to it, cm/s: a few off something wet,
-    /// tens off something that glows.
+    /// tens off something that glows, more than a hundred out of a spout.
     pub degrees: f32,
     pub leaves: f32,
     /// Share of the first density at which it is gone: steam dries up where
@@ -60,6 +60,8 @@ pub struct Mote {
     pub was: V3,
     /// What is left of it, from 1 down.
     pub left: f32,
+    /// When it left the source.
+    born: f32,
 }
 
 pub struct Plume {
@@ -69,8 +71,9 @@ pub struct Plume {
     /// Points of the air's net that the source warms, and how many cm^2 of it
     /// belong to each.
     warm: Vec<(usize, f32)>,
-    /// How wide the source is.
+    /// How wide the source is, and how much it stirs the air, from 0 to 1.
     wide: f32,
+    stirs: f32,
     rng: Rng,
     time: f32,
 }
@@ -88,6 +91,14 @@ const EDDY: f32 = 2.2;
 const LIVELY: f32 = 0.35;
 const CALM: f32 = 120.0;
 const STIRRED: f32 = 600.0;
+/// A stirred jet: how well it mixes with the air around it, as a share of its
+/// speed times its width, how much wider it gets per cm, and how often per
+/// width of the source that comes out it throws a billow.
+const MIXES: f32 = 0.03;
+const OPENS: f32 = 0.35;
+const BILLOWS: f32 = 0.11;
+/// How many turns a second its eddies take.
+const TUMBLES: f32 = 8.0;
 /// Share per second that gets lost in the room whatever happens.
 const LOST: f32 = 0.5;
 /// How much wider a plume gets per cm on its way up.
@@ -100,6 +111,11 @@ const FINE: f32 = 2.0;
 const POINTS: f32 = 4e6;
 /// Greatest density drawn, where the source's is 1.
 const MOST: f32 = 1.5;
+
+/// How much air tumbles that goes at some speed over some width, from 0 to 1.
+fn stir(speed: f32, wide: f32) -> f32 {
+    ((speed * wide / VISCOSITY - CALM) / (STIRRED - CALM)).clamp(0.0, 1.0)
+}
 
 impl Plume {
     /// The box it is worked out in.
@@ -121,7 +137,9 @@ impl Plume {
         let wall = (!parts.is_empty()).then(|| distance(parts, room, h, 2.0 * h));
         // Walls thinner than the net is wide still hold the air back.
         let solid = |p: V3| wall.as_ref().is_some_and(|w| w.sample(p).0 < 0.5 * h);
-        let air = Air::new(room.lo, [WIDE, HIGH, WIDE], h, source.degrees, solid);
+        let flux = source.leaves * 2.0 * source.r;
+        let stirs = stir(source.leaves, 2.0 * source.r);
+        let air = Air::new(room.lo, [WIDE, HIGH, WIDE], h, source.degrees, VISCOSITY + stirs * MIXES * flux, solid);
         // Shared out among the points around, so that the column stands over
         // the source and not over the nearest point.
         let mut warm = BTreeMap::<usize, f32>::new();
@@ -134,6 +152,7 @@ impl Plume {
         Plume {
             warm: warm.into_iter().collect(),
             wide: size.x.max(size.z) + 2.0 * source.r,
+            stirs,
             air,
             source,
             motes: vec![],
@@ -155,14 +174,16 @@ impl Plume {
             let p = self.air.place(i);
             let beat = (0.8 + 0.8 * waver(self.time * 1.1 + p.x * 0.5, p.z * 0.5)).max(0.0);
             let share = 1.0 - (-dt * beat * s.leaves * area / self.air.h.powi(3)).exp();
-            let warmth = &mut self.air.flow[i][3];
+            let [_, up, _, warmth] = &mut self.air.flow[i];
             *warmth += (1.0 - *warmth).max(0.0) * share;
+            *up += (s.leaves - *up).max(0.0) * share * self.stirs;
         }
         // Where the cells of warm air over a wide surface meet, what comes
         // off it is swept together: it leaves along lines, which become
         // curtains and wisps.
         let wide = s.spots.len() > 1;
-        let apart = (s.area / s.spots.len() as f32).sqrt();
+        // A jet fills no more than its opening.
+        let apart = if self.stirs > 0.0 { 0.0 } else { (s.area / s.spots.len() as f32).sqrt() };
         let mut left = MOTES;
         for _ in 0..12 * MOTES {
             let spot = s.spots[self.rng.u32() as usize % s.spots.len()];
@@ -176,7 +197,7 @@ impl Plume {
             }
             // Spread over the tick, or each would come as a puff.
             let was = p - self.air.at(p).0 * (self.rng.f() * dt);
-            self.motes.push(Mote { p, was, left: 1.0 });
+            self.motes.push(Mote { p, was, left: 1.0, born: self.time });
             left -= 1;
             if left == 0 {
                 break;
@@ -203,22 +224,30 @@ impl Process for Plume {
         }
         self.air.advance(dt, draft);
         let (air, s) = (&self.air, &self.source);
-        let (foot, top) = (s.spots[0].y, s.spots[0].y + s.tall);
+        let (foot, top) = (s.spots[0], s.spots[0].y + s.tall);
+        let spreads = SPREADS + (OPENS - SPREADS) * self.stirs;
+        let width = |p: V3| self.wide + spreads * (p.y - foot.y).max(0.0);
+        // The eddies of a jet are as wide as it is there and go up with it.
+        let beat = BILLOWS * s.leaves / self.wide;
+        let eddy = |q: &Mote| {
+            let side = (q.p - foot) / width(q.p);
+            if self.stirs > 0.0 { v3(side.x, q.born * beat, side.z) } else { q.p / (air.h * EDDY) }
+        };
         const PART: usize = 8192;
         let seed = self.rng.u32();
         let moved = par::map(self.motes.len().div_ceil(PART), |k| {
             let mut rng = Rng::new(seed ^ (k as u32).wrapping_mul(0x9e37_79b9));
             let part = &self.motes[k * PART..((k + 1) * PART).min(self.motes.len())];
             let mut out = Vec::with_capacity(part.len());
-            let places: Vec<V3> = part.iter().map(|q| q.p).collect();
-            let small = eddies(&places, air.h * EDDY, t * 0.9);
+            let places: Vec<V3> = part.iter().map(eddy).collect();
+            let small = eddies(&places, 1.0, t * (0.9 + TUMBLES * self.stirs));
             for (q, e) in part.iter().zip(small) {
                 let (u, _) = air.at(q.p);
                 let half = q.p + u * (0.5 * dt);
                 let toss = v3(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 0.03;
                 // Thin and slow air flows smoothly, a wide column tumbles.
-                let (speed, wide) = (u.len(), self.wide + SPREADS * (q.p.y - foot).max(0.0));
-                let stir = ((speed * wide / VISCOSITY - CALM) / (STIRRED - CALM)).clamp(0.0, 1.0);
+                let speed = u.len();
+                let stir = stir(speed, width(q.p)).max(self.stirs);
                 let (u, warmth) = air.at(half);
                 let p = q.p + (u + e * (LIVELY * stir * speed)) * dt + toss;
                 // Thinned out it dries up, what gets to the top fades, and in
@@ -230,7 +259,7 @@ impl Process for Plume {
                 let fades = 12.0 * high * high * u.y.max(3.0) / last;
                 let left = q.left * (-dt * (LOST + 5.0 * thin + fades)).exp();
                 if left > 0.02 && air.holds(p) {
-                    out.push(Mote { p, was: q.p, left });
+                    out.push(Mote { p, was: q.p, left, ..*q });
                 }
             }
             out

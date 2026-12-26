@@ -33,6 +33,7 @@ struct Look {
 }
 
 /// What sets steam and smoke apart, before anything is said about them.
+#[derive(Copy, Clone)]
 struct Kind {
     /// Layer over the source, degrees over the room, how fast heat and vapour
     /// get into the air, share of the first density at which it has dried up.
@@ -61,14 +62,11 @@ const SMOKE: Kind = Kind {
     look: Look { scatter: v3(2.6, 3.0, 3.5), absorb: V3::splat(0.2), g: 0.5 },
 };
 
-/// Out of an opening it comes as a jet, hotter and thicker.
-const JET: Kind = Kind {
-    r: 0.5,
-    degrees: 65.0,
-    leaves: 40.0,
-    dry: 0.16,
-    look: Look { scatter: V3::splat(0.7), absorb: V3::ZERO, g: 0.75 },
-};
+/// Out of an opening of radius `r` it comes as a jet, hot and thick, that
+/// opens up while it mixes with the air.
+fn jet(r: f32) -> Kind {
+    Kind { r, degrees: 60.0, leaves: 150.0, dry: 0.2, look: Look { scatter: V3::splat(1.2), absorb: V3::ZERO, g: 0.75 } }
+}
 
 /// What a definition calls the places where a thing lets out steam.
 pub(crate) const MOUTH: &str = "mouth";
@@ -141,17 +139,17 @@ impl Builder<'_> {
     pub(super) fn fuming(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
         let asked = self.asked(&c.head, &["thick", "tall", "draft", "after", "for", "from"], &c.args, at, support, names)?;
         let steam = c.head == "steam";
-        let kind = if steam { &STEAM } else { &SMOKE };
+        let kind = if steam { STEAM } else { SMOKE };
         let moved = |p: V3| p + asked.shift;
         // The places it comes from and how wide each is.
-        let sources: Vec<(&Kind, Vec<V3>, f32)> = match (asked.from(asked.over(0.0))?, &asked.base) {
+        let sources: Vec<(Kind, Vec<V3>, f32)> = match (asked.from(asked.over(0.0))?, &asked.base) {
             (Some(p), _) => vec![(kind, vec![p], 0.0)],
             (None, Some(b)) if steam => match mouths(b) {
                 m if m.is_empty() => {
                     let (spots, wide) = surface(b);
                     vec![(kind, spots.into_iter().map(moved).collect(), wide)]
                 }
-                m => m.into_iter().map(|p| (&JET, vec![moved(p)], 0.0)).collect(),
+                m => m.into_iter().map(|(p, r)| (jet(r), vec![moved(p)], 0.0)).collect(),
             },
             (None, Some(b)) => vec![(kind, vec![moved(peak(b))], 0.0)],
             (None, None) => vec![(kind, vec![asked.over(0.0)], 0.0)],
@@ -164,7 +162,7 @@ impl Builder<'_> {
         let (tall, draft) = (asked.num("tall")?, asked.vector("draft")?);
         let thick = asked.num("thick")?.unwrap_or(1.0).max(0.0);
         let tint = asked.got.edits.sets.iter().find(|s| s.0 == "color").and_then(|s| s.1.v3()).unwrap_or(V3::ONE);
-        let order = |(k, (kind, spots, wide)): (usize, (&Kind, Vec<V3>, f32))| {
+        let order = |(k, (kind, spots, wide)): (usize, (Kind, Vec<V3>, f32))| {
             let usual = if wide > 0.0 { (1.8 * wide).clamp(10.0, 30.0) } else { HIGH };
             let source = Source {
                 spots,
@@ -193,10 +191,15 @@ impl Builder<'_> {
 /// How high it rises from a single place, in cm.
 const HIGH: f32 = 40.0;
 
-/// The openings of a thing.
-fn mouths(b: &Solid) -> Vec<V3> {
+/// The openings of a thing, and their radii.
+fn mouths(b: &Solid) -> Vec<(V3, f32)> {
     let all = b.group.parts.iter().filter(|p| &*p.0 == MOUTH);
-    all.map(|p| p.1.iter().fold(Aabb::EMPTY, |mut b, &q| { b.grow(q); b }).center()).collect()
+    all.map(|p| {
+        let mut b = Aabb::EMPTY;
+        p.1.iter().for_each(|&q| b.grow(q));
+        let s = b.size();
+        (b.center(), 0.5 * s.x.max(s.y).max(s.z))
+    }).collect()
 }
 
 /// Where a thing burns: at its highest point, such as the tip of a stick, or
