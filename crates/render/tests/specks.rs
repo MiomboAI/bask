@@ -69,19 +69,19 @@ fn sheet(x: [f32; 2], z: f32, v: f32) -> Item {
 #[test]
 fn specks_are_as_bright_as_paths_find_them() {
     let far = v3(0.0, 0.0, -160.0);
-    for (name, within, case) in [
-        ("behind the focus", 0.08, Case::still(far, 0.6)),
-        ("before the focus", 0.08, Case::still(v3(1.0, 1.0, -60.0), 0.35)),
-        ("in focus", 0.08, Case::still(v3(-2.0, 1.0, -100.0), 0.2)),
-        ("falling", 0.08, Case { at: [v3(1.0, 3.0, -160.0), v3(1.5, -3.0, -158.0)], ..Case::still(far, 0.6) }),
-        ("half hidden", 0.08, Case { around: vec![sheet([-9.0, 0.0], 50.0, 0.0)], ..Case::still(far, 0.6) }),
-        ("near a corner that a wide lens bends", 0.08, Case { distortion: -0.12, ..Case::still(v3(8.2, 8.2, -130.0), 0.35) }),
-        // It bends the light of a lamp that is not in the picture. Each of the
-        // few paths stands for all that run through a good part of it.
-        ("a drop", 0.25, Case { of: water(), lamp: v3(40.0, 60.0, -300.0), ..Case::still(far, 0.6) }),
-        ("before a wall", 0.08, Case { around: vec![sheet([-200.0, 200.0], 300.0, 0.9)], ..Case::still(far, 0.6) }),
+    for (name, within, paths, case) in [
+        ("behind the focus", 0.08, 1024, Case::still(far, 0.6)),
+        ("before the focus", 0.08, 1024, Case::still(v3(1.0, 1.0, -60.0), 0.35)),
+        ("in focus", 0.08, 1024, Case::still(v3(-2.0, 1.0, -100.0), 0.2)),
+        ("falling", 0.08, 1024, Case { at: [v3(1.0, 3.0, -160.0), v3(1.5, -3.0, -158.0)], ..Case::still(far, 0.6) }),
+        ("half hidden", 0.08, 1024, Case { around: vec![sheet([-9.0, 0.0], 50.0, 0.0)], ..Case::still(far, 0.6) }),
+        ("near a corner that a wide lens bends", 0.08, 1024, Case { distortion: -0.12, ..Case::still(v3(8.2, 8.2, -130.0), 0.35) }),
+        // It bends the light of a lamp that is not in the picture, which only
+        // one path in thirty that meets it can see.
+        ("a drop", 0.25, 8192, Case { of: water(), lamp: v3(40.0, 60.0, -300.0), ..Case::still(far, 0.6) }),
+        ("before a wall", 0.08, 1024, Case { around: vec![sheet([-200.0, 200.0], 300.0, 0.9)], ..Case::still(far, 0.6) }),
     ] {
-        let (drawn, found) = (case.adds(true, 100, 1), case.adds(false, 1, 1024));
+        let (drawn, found) = (case.adds(true, 100, 1), case.adds(false, 1, paths));
         println!("{name}: {drawn} drawn, {found} found");
         assert!((drawn / found - 1.0).abs() < within, "{name}: {drawn} drawn, {found} found");
     }

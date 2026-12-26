@@ -23,10 +23,13 @@ use std::array::from_fn;
 const FILM: f32 = 0.82;
 const PUPIL: f32 = 0.5;
 /// Density per steradian of neighbours so close together that lamps are left
-/// to paths, and the lowest that is used: where they go all over the place,
-/// first order says little.
+/// to paths.
 const CLOSE: f32 = 2e4;
-const APART: f32 = 10.0;
+/// How far those that a path speaks for may part from it along any axis:
+/// standard deviation of their directions, as a multiple of `again`. A rim or a
+/// wire sends its neighbours all around, but first order knows no way around: it
+/// has them go farther than any direction lies, and their light would be lost.
+const APART: f32 = 0.3;
 
 /// Share of a pixel's spread that is taken for that of the neighbours. Paths
 /// vary in all of it already, so whatever is asked for gets blurred once more
@@ -66,6 +69,8 @@ pub(super) struct Cone {
     d: V3x8,
     across: (V3x8, V3x8),
     pub density: Fx8,
+    /// One over the largest variance along an axis that is used.
+    least: f32,
     /// Lanes whose neighbours are known, and those after the surface: sent
     /// back and let across.
     known: Mx8,
@@ -97,31 +102,32 @@ impl Cone {
         lanes.each().for_each(|l| p.beside[idx[l] as usize] = Beside::Known);
     }
 
-    /// Covariance of the directions of neighbours, as seen from `dist` away,
-    /// and the root of its determinant.
+    /// How the neighbours lie around the path, as seen from `dist` away: the
+    /// inverse of the covariance of their directions, and how dense they are in
+    /// the middle, per steradian.
     fn spread(&self, dist: Fx8) -> ([Fx8; 3], Fx8) {
         let near = dist.recip();
         let [back, across] = &self.after;
-        let mut sum = [Fx8::splat(1e-12), Fx8::zero(), Fx8::splat(1e-12)];
+        let [mut xx, mut xy, mut yy] = [Fx8::splat(1e-12), Fx8::zero(), Fx8::splat(1e-12)];
         for k in 0..4 {
             let v = V3x8::select(self.back, back.dd[k] + back.dp[k] * near, across.dd[k] + across.dp[k] * near);
             let (x, y) = (v.dot(self.across.0), v.dot(self.across.1));
-            sum = [sum[0] + x * x, sum[1] + x * y, sum[2] + y * y];
+            (xx, xy, yy) = (xx + x * x, xy + x * y, yy + y * y);
         }
-        let [xx, xy, yy] = sum;
-        (sum, (xx * yy - xy * xy).max(xx * yy * 1e-4).sqrt())
+        let det = (xx * yy - xy * xy).max(xx * yy * 1e-4);
+        let (per, least) = (det.recip(), self.least);
+        let both = (Fx8::one() + (xx + yy) * least) * per + least * least;
+        ([yy * per + least, -(xy * per), xx * per + least], both.sqrt() * PEAK)
     }
 
     /// How many neighbours per steradian see what lies `dist` away in
     /// direction `d`, times what the surface sends on of it.
     pub fn eval(&self, d: V3x8, dist: Fx8) -> V3x8 {
-        let ([xx, xy, yy], size) = self.spread(dist);
-        let closer = (size * (APART / PEAK)).max(Fx8::one());
-        let (x, y) = (d.dot(self.across.0), d.dot(self.across.1));
-        let e = (x * x * yy - x * y * xy * 2.0 + y * y * xx) / (size * size) * closer;
-        let there = d.dot(self.d).gt(Fx8::zero()) & e.lt(Fx8::splat(REACH));
-        let density = (Fx8::one() - e / REACH).sq() * PEAK / size * closer;
-        self.share * there.select(density, Fx8::zero())
+        let ([xx, xy, yy], density) = self.spread(dist);
+        let (x, y, cos) = (d.dot(self.across.0), d.dot(self.across.1), d.dot(self.d));
+        let e = x * x * xx + x * y * xy * 2.0 + y * y * yy;
+        let there = cos.gt(Fx8::zero()) & e.lt(Fx8::splat(REACH));
+        self.share * there.select((Fx8::one() - e / REACH).sq() * density * cos, Fx8::zero())
     }
 }
 
@@ -198,10 +204,11 @@ impl Tracer<'_> {
             d,
             across: d.basis(),
             density: one,
+            least: (APART * again(self.set)).powi(-2),
             known,
             after: bends.map(|b| near.turn(V3x8::load_at(&p.d, idx), &c, &b)),
         };
-        cone.density = (cone.spread(Fx8::splat(f32::INFINITY)).1.recip() * PEAK).max(Fx8::splat(APART));
+        cone.density = cone.spread(Fx8::splat(f32::INFINITY)).1;
         cone.lanes = cone.lanes & cone.density.lt(Fx8::splat(CLOSE));
         Some(cone)
     }
