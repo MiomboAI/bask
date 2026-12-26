@@ -180,8 +180,12 @@ mod mountains high=150000 wide=380000 open=70000
   // below its closer surroundings.
   hollow = high*rise*(eroded(q,5)-eroded(q))*.001
   crease = high*rise*(eroded(q,8)-eroded(q))*.001
-  woods = smooth(.34,.27,tall+.06*sfbm(g*.0004,4))*smooth(.42,.34,steep)
-  turf = smooth(.52,.40,tall)*smooth(.30,.22,steep+.10*sfbm(g*.0006,4))
+  // The ground of the valley tells how it is up there: where that is snow, it
+  // lies all the way down, and above sand nothing grows.
+  white = step(.5,color.z)
+  green = 1-step(.25,color.x)*step(color.z,.6*color.x)
+  woods = green*smooth(.34,.27,tall+.06*sfbm(g*.0004,4))*smooth(.42,.34,steep)
+  turf = green*smooth(.52,.40,tall)*smooth(.30,.22,steep+.10*sfbm(g*.0006,4))
   // Thick beds of rock share one tilt. Water darkens the gullies.
   bed = p.y+.33*p.x-.12*p.z+1200*sfbm(g*.0002,4)
   layer = sfbm((p.x*.00005,bed*.0003,p.z*.00005),4)
@@ -192,7 +196,7 @@ mod mountains high=150000 wide=380000 open=70000
   stone = mix(stone,rgb(.062,.064,.028)*(1+.5*sfbm(g*.0008,5)),turf)
   color = mix(color,mix(stone,rgb(.018,.027,.014)*(1+.6*sfbm(g*.0011,4)),woods),smooth(.012,.03,p.y/high))
   // It lies where it does not slide, longest where the wind drops it.
-  lies = tall+.022*hollow+.05*sfbm(g*.0012,6)
+  lies = tall+white+.022*hollow+.05*sfbm(g*.0012,6)
   snow = smooth(.465,.48,lies)*smooth(.43,.40,steep-.03*hollow+.06*layer+.05*sfbm(p*.0016,4))
   color = mix(color,rgb(.86,.88,.90),snow)
   bump = mix(bump,260*grain,smooth(.20,.34,steep)*smooth(.03,.08,p.y/high)*(1-snow))
@@ -739,12 +743,16 @@ def ground high=16 woods=off sand=off snow=off grass=off leaves=off moss=off gra
     // behind it.
     sow _crown high 1000..2000 every 1000 to 460m vary .4 sway 0 where smooth(24000,27000,len((p.x,0,p.z))+6000*sfbm((p.x,0,p.z)*.00006,2))
     sow _crown every 650 to 520m vary .6 sway 0 where smooth(23600,25600,len((p.x,0,p.z))+6000*sfbm((p.x,0,p.z)*.00006,2))
-  if sand+snow+bare<1
+  if sand+bare<1
     // Firs on all higher ground, as far as they can be told apart.
     sow _spire every 420 vary .5 sway 0 to 7000m where if(lake,smooth(-8,30,p.y+45*sfbm((p.x,0,p.z)*.0007,4))*smooth(9000,15000,len(p.x,p.z)),smooth(1500,2500,p.y))*smooth(-.25,0,sfbm((p.x,0,p.z)*.00008+2,3))*smooth(52000,40000,p.y+9000*sfbm((p.x,0,p.z)*.0003,3))
     if lake+beach+cliffs+woods<1
-      // Hedges and small woods between the fields, here and there a farm.
-      sow _crown every 700 vary .6 sway 0 to 3000m where smooth(22000,27000,len(p.x,p.z))*(smooth(.05,.03,crack((p.x,0,p.z)/42000+(.3,0,.2)))+smooth(.84,.88,cellid((p.x,0,p.z)/42000+(.3,0,.2)))+.004)
+      // Hedges and small woods between the fields, of firs where it is winter,
+      // here and there a farm.
+      if snow
+        sow _spire every 600 vary .6 sway 0 to 3000m where smooth(22000,27000,len(p.x,p.z))*smooth(.80,.86,cellid((p.x,0,p.z)/42000+(.3,0,.2)))
+      else
+        sow _crown every 700 vary .6 sway 0 to 3000m where smooth(22000,27000,len(p.x,p.z))*(smooth(.05,.03,crack((p.x,0,p.z)/42000+(.3,0,.2)))+smooth(.84,.88,cellid((p.x,0,p.z)/42000+(.3,0,.2)))+.004)
       sow _farm every 40000 sway 0 to 3000m where .6*smooth(26000,32000,len(p.x,p.z))
   if grass
     if lake
