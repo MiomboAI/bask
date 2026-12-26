@@ -12,8 +12,11 @@ use em_base::{v3, V3};
 use em_geo::{Ray, World};
 use std::f32::consts::TAU;
 
-/// Share of steps that are drawn back to the surface.
-const GUIDED: f32 = 0.6;
+/// Share of steps that are drawn back to the surface: where every way out is
+/// welcome, and where light is to cross the body. Of walks drawn back few do,
+/// and those weigh so much that they leave stains.
+pub const HOME: f32 = 0.6;
+pub const ACROSS: f32 = 0.0;
 /// Longest walk. What is still inside a very bright body after so many steps
 /// lies deep: this power of the body's colour comes out, taken to be where it
 /// went in.
@@ -77,17 +80,17 @@ impl Body {
 }
 
 /// Walk below the surface of `item`, from `p` with outward normal `n` until
-/// out again. `carried` says how much each colour matters to the picture. Also
-/// tells the number of steps.
+/// out again. `carried` says how much each colour matters to the picture, and
+/// `drawn` is the share of steps drawn back. Also tells the number of steps.
 #[allow(clippy::too_many_arguments)]
-pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, carried: V3, rng: &mut Rng) -> (Option<Exit>, u32) {
+pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, carried: V3, drawn: f32, rng: &mut Rng) -> (Option<Exit>, u32) {
     let carried = carried.max(V3::splat(carried.max_comp() * 1e-3));
     let mut beta = V3::ONE;
     let mut o = p - n * offset(p);
     let mut d = cosine_about(-n, rng);
     // How much likelier than by chance guidance would have picked `d`.
     let mut favour = 1.0;
-    let mut guided = rng.f() < GUIDED;
+    let mut guided = rng.f() < drawn;
     let (a, b) = n.basis();
     for step in 1..=LONGEST {
         let w = beta * carried;
@@ -101,14 +104,14 @@ pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, car
         let out = hit.t.is_finite();
         let t = t.min(hit.t);
         let through = body.extinct.map(|e| (-e * t).exp());
-        let drawn = body.extinct.map(|e| (-e * stretch * t).exp()) * favour;
-        let (gain, chance, drawn) = if out {
-            (through, through, drawn)
+        let steered = body.extinct.map(|e| (-e * stretch * t).exp()) * favour;
+        let (gain, chance, steered) = if out {
+            (through, through, steered)
         } else {
             let scattered = body.extinct * through;
-            (scattered * body.albedo, scattered, body.extinct * drawn * stretch)
+            (scattered * body.albedo, scattered, body.extinct * steered * stretch)
         };
-        beta = beta * gain / w.dot(chance * (1.0 - GUIDED) + drawn * GUIDED).max(1e-20);
+        beta = beta * gain / w.dot(chance * (1.0 - drawn) + steered * drawn).max(1e-20);
         if out {
             let it = &world.items[item as usize];
             let inv = it.inv_at(s);
@@ -124,7 +127,7 @@ pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, car
             }
             beta = beta / q;
         }
-        guided = rng.f() < GUIDED;
+        guided = rng.f() < drawn;
         let cos = if guided { body.reach - (body.reach + 1.0) * (-rng.f() * body.norm).exp() } else { 1.0 - 2.0 * rng.f() };
         favour = 2.0 / ((body.reach - cos) * body.norm);
         let (sin, cos_about) = (TAU * rng.f()).sin_cos();
@@ -155,9 +158,28 @@ mod tests {
         let start = (v3(0.0, world.bounds().hi.y, 0.0), V3::Y);
         for (c, r) in [(v3(0.1, 0.3, 0.5), v3(0.1, 0.1, 0.1)), (v3(0.95, 0.8, 0.6), v3(0.3, 0.1, 0.05))] {
             let (body, mut rng, n) = (Body::new(c, r), Rng::new(3), 40_000);
-            let sum = (0..n).filter_map(|_| walk(&world, 0, 0.0, start, &body, V3::ONE, &mut rng).0).fold(V3::ZERO, |s, e| s + e.weight);
+            let sum = (0..n).filter_map(|_| walk(&world, 0, 0.0, start, &body, V3::ONE, HOME, &mut rng).0).fold(V3::ZERO, |s, e| s + e.weight);
             let off = sum / n as f32 - c;
             assert!(off.map(f32::abs).max_comp() < 0.015, "{c:?} came out as {:?}", sum / n as f32);
         }
+    }
+
+    /// Across three centimetres of wax the same light comes out either way,
+    /// but walks left to chance are worth more: they share it evenly.
+    #[test]
+    fn walks_left_to_chance_carry_light_across() {
+        let slab = Arc::new(Shape::new(shapes::rounded_box(v3(400.0, 3.0, 400.0), 0.0, 1)));
+        let world = World::new(vec![Placed::new(slab, Xf::ID, Xf::ID)]);
+        let (low, start) = (world.bounds().lo.y + 0.01, (v3(0.0, world.bounds().hi.y, 0.0), V3::Y));
+        let body = Body::new(V3::splat(0.85), V3::splat(0.17));
+        let crossed = |drawn: f32| {
+            let mut rng = Rng::new(3);
+            let exits = (0..60_000).filter_map(|_| walk(&world, 0, 0.0, start, &body, V3::ONE, drawn, &mut rng).0);
+            let (sum, squares) = exits.filter(|e| e.p.y < low).fold((0.0, 0.0), |(s, q), e| (s + e.weight.x, q + e.weight.x.powi(2)));
+            (sum, sum * sum / squares)
+        };
+        let (chance, drawn) = (crossed(ACROSS), crossed(HOME));
+        assert!((chance.0 / drawn.0 - 1.0).abs() < 0.1, "{} {}", chance.0, drawn.0);
+        assert!(chance.1 > 2.0 * drawn.1, "{} {}", chance.1, drawn.1);
     }
 }

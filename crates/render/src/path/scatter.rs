@@ -13,7 +13,7 @@ use crate::lights::{Facing, Sees};
 use crate::media::offsets;
 use crate::places::Asked;
 use crate::spots::tells_gloss;
-use crate::walk::{walk, Body};
+use crate::walk::{walk, Body, HOME};
 use em_base::hash::{combine, Rng};
 use em_base::sampler::Sampler8;
 use em_base::{Fx8, Mx8, V3x8, V3};
@@ -282,7 +282,7 @@ impl Tracer<'_> {
                 let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x51f1), 131 + k.wave));
                 let body = Body::new(color[l], k.m.sss_radius);
                 let (out, steps) =
-                    walk(&self.r.matter.world, f.item[l], p.s[i], (pw[l], nn[l]), &body, p.beta[i] * tint[l], &mut rng);
+                    walk(&self.r.matter.world, f.item[l], p.s[i], (pw[l], nn[l]), &body, p.beta[i] * tint[l], HOME, &mut rng);
                 p.work[i] += work::BELOW * steps as f32;
                 if let Some(e) = out {
                     (gain[l], exit_p[l], exit_n[l]) = (e.weight, e.p, e.n);

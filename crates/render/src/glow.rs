@@ -19,7 +19,7 @@ use crate::path::surface::{look_up, Faces};
 use crate::path::GROUP;
 use crate::prepare::Prepared;
 use crate::table::Table;
-use crate::walk::{walk, Body};
+use crate::walk::{walk, Body, ACROSS};
 use em_base::hash::{combine, combine64, unit, Rng};
 use em_base::{par, Aabb, Fx8, V3x8, LANES, V3};
 use em_field::Machine;
@@ -255,7 +255,7 @@ impl<'a> Source<'a> {
         let inv = it.inv_at(MIDDLE);
         for Start { spot, p, n, body } in self.look(&mut Machine::default(), starts) {
             let s = &starts[spot];
-            let (exit, _) = walk(world, self.item, MIDDLE, (p, n), &body, s.light, &mut Rng::new(combine(s.key, 7)));
+            let (exit, _) = walk(world, self.item, MIDDLE, (p, n), &body, s.light, ACROSS, &mut Rng::new(combine(s.key, 7)));
             let Some(e) = exit else { continue };
             let way = (e.p - p).len();
             if way >= self.far {

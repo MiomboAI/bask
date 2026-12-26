@@ -23,7 +23,7 @@ use crate::path::surface::{look_up, surface, Faces};
 use crate::path::{soften, GROUP, WORTH};
 use crate::prepare::Prepared;
 use crate::veils;
-use crate::walk::{walk, Body, Exit};
+use crate::walk::{walk, Body, Exit, HOME};
 use em_base::hash::{combine, unit, Rng};
 use em_base::simd::{columns8, fetch};
 use em_base::{par, Fx8, Ix8, Mx8, V3x8, LANES, V3};
@@ -436,7 +436,7 @@ impl Sender<'_> {
                 };
                 let places = if inside[l] {
                     let body = Body::new(color, m.sss_radius);
-                    let (exit, _) = walk(&matter.world, f.item[l], MIDDLE, (p, up), &body, light, &mut Rng::new(combine(from.key, 6)));
+                    let (exit, _) = walk(&matter.world, f.item[l], MIDDLE, (p, up), &body, light, HOME, &mut Rng::new(combine(from.key, 6)));
                     // What comes out farther away is known to `Glow`.
                     let exit = exit.filter(|e| !self.r.glow.is_far(f.item[l], (e.p - p).len()));
                     let out = |e: Exit| Place { p: e.p + e.n * offset(e.p), n: e.n, light: light * e.weight, rare, skin: skin(&surf, e.n, V3::ZERO, gets * e.weight) };
