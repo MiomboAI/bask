@@ -20,25 +20,30 @@ pub fn rel_mse(a: &[V3], reference: &[V3]) -> f32 {
     e[..keep].iter().sum::<f32>() / keep as f32
 }
 
-/// Standard deviation, in pixels of a film on a screen, of what an eye in front
-/// of it sees as one.
-const EYE: f32 = 2.0;
+/// Standard deviations, in pixels of a film on a screen, over which light
+/// blends: for the eye of somebody in front of it, and for patches that show
+/// when they are off as a whole.
+pub const EYE: f32 = 2.0;
+pub const PATCH: f32 = 6.0;
 
-/// An 8-bit picture `w` pixels wide as an eye sees it: grain finer than that
-/// blends together, blotches stay.
-pub fn by_eye(a: &[u8], w: usize) -> Vec<f32> {
-    let reach = (EYE * 2.5) as isize;
-    let kernel: Vec<f32> = (-reach..=reach).map(|d| (-(d * d) as f32 / (2.0 * EYE * EYE)).exp()).collect();
-    let h = a.len() / (3 * w);
+/// Light of a picture `w` pixels wide that has blended over `size` pixels:
+/// grain finer than that is gone, blotches stay. Light beyond `white` looks the
+/// same as that. Blended after it has been developed, a reference with some
+/// noise left would be too dark.
+pub fn blended(px: &[V3], w: usize, size: f32, white: f32) -> Vec<V3> {
+    let reach = (size * 2.5) as isize;
+    let kernel: Vec<f32> = (-reach..=reach).map(|d| (-(d * d) as f32 / (2.0 * size * size)).exp()).collect();
+    let all: f32 = kernel.iter().sum();
+    let h = px.len() / w;
     // Mean of what lies `step` values apart on the line of `n` pixels.
-    let blur = |v: &[f32], at: usize, x: usize, n: usize, step: usize| {
+    let blur = |v: &[V3], at: usize, x: usize, n: usize, step: usize| {
         let near = |d: isize| (x as isize + d).clamp(0, n as isize - 1) - x as isize;
-        let sum = |(d, k): (isize, &f32)| k * v[(at as isize + near(d) * step as isize) as usize];
-        (-reach..).zip(&kernel).map(sum).sum::<f32>() / kernel.iter().sum::<f32>()
+        let sum = |s: V3, (d, k): (isize, &f32)| s + v[(at as isize + near(d) * step as isize) as usize] * *k;
+        (-reach..).zip(&kernel).fold(V3::ZERO, sum) / all
     };
-    let across = |v: &[f32]| (0..v.len()).map(|i| blur(v, i, i / 3 % w, w, 3)).collect::<Vec<_>>();
-    let down = |v: &[f32]| (0..v.len()).map(|i| blur(v, i, i / 3 / w, h, 3 * w)).collect::<Vec<_>>();
-    down(&across(&a.iter().map(|v| *v as f32).collect::<Vec<_>>()))
+    let shown: Vec<V3> = px.iter().map(|p| *p * (white / p.max_comp().max(white))).collect();
+    let across: Vec<V3> = (0..px.len()).map(|i| blur(&shown, i, i % w, w, 1)).collect();
+    (0..px.len()).map(|i| blur(&across, i, i / w, h, w)).collect()
 }
 
 /// Peak signal-to-noise ratio of two pictures in 8-bit codes.
@@ -72,14 +77,29 @@ mod tests {
     #[test]
     fn eyes_see_blotches_not_grain() {
         let (w, h) = (96, 64);
-        let picture = |size: usize| -> Vec<u8> {
-            let of = |i: usize| Rng::new((i / 3 % w / size + i / 3 / w / size * w) as u32).f() * 40.0 + 100.0;
-            (0..3 * w * h).map(|i| of(i) as u8).collect()
+        let picture = |size: usize| -> Vec<V3> {
+            let of = |i: usize| Rng::new((i % w / size + i / w / size * w) as u32).f() * 0.4 + 0.8;
+            (0..w * h).map(|i| V3::splat(of(i))).collect()
         };
-        let flat = vec![120u8; 3 * w * h];
+        let flat = vec![V3::ONE; w * h];
+        let codes = |px: &[V3]| px.iter().map(|p| p.x * 100.0).collect::<Vec<f32>>();
+        let off = |px: &[V3]| psnr(&codes(px), &codes(&flat));
         let (grain, blotches) = (picture(1), picture(12));
-        assert!((psnr(&grain, &flat) - psnr(&blotches, &flat)).abs() < 1.0);
-        let seen = |a: &[u8]| psnr(&by_eye(a, w), &by_eye(&flat, w));
+        assert!((off(&grain) - off(&blotches)).abs() < 1.0);
+        let seen = |px: &[V3]| off(&blended(px, w, EYE, 8.0));
         assert!(seen(&grain) > seen(&blotches) + 10.0, "{} {}", seen(&grain), seen(&blotches));
+    }
+
+    /// Light that few of many paths bring is as bright as the same light from
+    /// all of them, and a spark is no brighter than white.
+    #[test]
+    fn rare_light_is_not_darker() {
+        let (w, h) = (96, 64);
+        let some = |every: usize, light: f32| (0..w * h).map(|i| V3::splat(if (i % w + 3 * (i / w)) % every == 0 { light } else { 0.0 })).collect::<Vec<_>>();
+        for (px, light) in [(some(5, 5.0), 1.0), (some(5, 1e6), 1.6)] {
+            let out = blended(&px, w, PATCH, 8.0);
+            let mid = out[h / 2 * w + w / 2].x;
+            assert!((mid / light - 1.0).abs() < 0.01, "{mid}");
+        }
     }
 }
