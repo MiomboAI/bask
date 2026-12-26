@@ -1,146 +1,304 @@
-//! Mountains worn by water.
+//! Mountain country as water and gravity leave it.
 //!
-//! Masses and main ridges come from two layers of noise. Every finer layer
-//! adds rows of gullies that run down the slope found so far; as they change
-//! that slope, the gullies of the next layer branch into them like brooks
-//! into a stream. Works on x and z; y picks another range of mountains.
+//! Some places are lifted faster than others. Water runs down from
+//! everywhere, gathers and cuts in the deeper the more of it there is (the
+//! stream power law, solved downstream first: Braun and Willett 2013), and
+//! what gets steeper than rock can stand comes down. That leaves plane faces
+//! between sharp ridges, gullies that join on their way, and scree at the
+//! foot. The piece is a square that goes on on its other side, so land made of
+//! it has no end. Lengths count in mountains, heights in the highest of them.
 
-use crate::noise::{gradient, keep, lattice_hash, signed3, Noise};
-use em_base::{Fx8, Ix8, V3x8};
+use em_base::{hash, Fx8};
 use std::f32::consts::TAU;
 
-/// Rows of gullies within one cell of the main ridges.
-const GULLIES: f32 = 5.0;
-/// Depth of the first gullies relative to the height of the mountains.
-const DEPTH: f32 = 0.075;
-/// Slope at which gullies have reached half their depth.
-const STEEP: f32 = 0.5;
+/// Mountains along each side of the piece.
+pub const SIDE: f32 = 4.0;
+/// Points along each side of the first net, on which valleys find their way.
+/// From one net to the next each mesh is divided in four.
+const FIRST: usize = 128;
+/// Steps of time taken on each net, and how long they are.
+const STEPS: [usize; 5] = [70, 36, 20, 8, 4];
+const STEP: f32 = 0.03;
+/// How fast water cuts, against how fast the land rises.
+const CUT: f32 = 8.0;
+/// Slopes, as height over length: 1 is 21 degrees where mountains are 0.4
+/// times as high as wide. Loose stones lie at the first, rock stands at up to
+/// something between the other two.
+const LOOSE: f32 = 1.6;
+const ROCK: [f32; 2] = [2.2, 4.6];
+/// Up to this height the foot of a wall may lie under what fell from it.
+const APRON: [f32; 2] = [0.10, 0.42];
+/// How far lines are bent at the end.
+const BEND: f32 = 0.05;
+/// How much stronger or weaker rock is from one point to the next.
+const UNEVEN: f32 = 0.4;
 
-/// Ridges and gullies in rows about one unit apart, sharp above and round
-/// below: height in [-1, 1], and its slope in direction `across` in which
-/// they follow one another. The slope is that of rounded ridges: it steers
-/// what comes next, which must not jump from one side to the other.
-#[inline(always)]
-fn furrows(p: V3x8, across: (Fx8, Fx8)) -> (Fx8, Fx8) {
-    let (fx, fy, fz) = (p.x.floor(), p.y.floor(), p.z.floor());
-    let (ix, iy, iz) = (fx.to_int(), fy.to_int(), fz.to_int());
-    let (x, z) = (p.x - fx - 0.5, p.z - fz - 0.5);
-    let (mut c, mut s, mut all) = (Fx8::splat(1e-6), Fx8::zero(), Fx8::splat(1e-6));
-    for k in 0..9 {
-        let (cx, cz) = (k % 3 - 1, k / 3 - 1);
-        let j = signed3(lattice_hash(ix + Ix8::splat(cx), iy, iz + Ix8::splat(cz)));
-        let (dx, dz) = (x - cx as f32 - j.x * 0.35, z - cz as f32 - j.z * 0.35);
-        // Gone where the point leaves the nine cells looked at.
-        let near = (Fx8::one() - (dx * dx + dz * dz) * (1.0 / 1.32)).max(Fx8::zero());
-        let (sn, cs) = ((dx * across.0 + dz * across.1) * TAU).sin_cos();
-        let near = near * near;
-        c += near * cs;
-        s += near * sn;
-        all += near;
-    }
-    // Only the mean phase of neighbouring rows counts, and it counts less
-    // where they disagree.
-    let m = (c * c + s * s).sqrt();
-    let agree = (m / all * 2.0).min(Fx8::one());
-    let c = (c / m).clamp(-1.0, 1.0);
-    let half = |v: Fx8| (v * 0.5 + 0.5).max(Fx8::zero()).sqrt();
-    ((Fx8::one() - half(-c) * 2.0) * agree, s / m * agree * (-0.7 * TAU))
-}
+/// Neighbours of a point.
+const AROUND: [(isize, isize); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
 
-/// Height in about [0, 1], gullies `octaves` layers deep, each `gain` as deep
-/// as the last. The variance reported is a rough bound.
-pub fn eroded<const G: bool>(p: V3x8, width: Fx8, octaves: u32, gain: f32) -> Noise {
-    let mut n = Noise::zero();
-    (n.v, n.lost, n.lost_slope) = height(p, width, octaves, gain);
-    if G {
-        let e = width.max(Fx8::splat(0.02 / (GULLIES * 2f32.powi(octaves as i32))));
-        let at = |d: V3x8| height(p + d * e, width, octaves, gain).0;
-        let (x, z) = (V3x8::new(Fx8::one(), Fx8::zero(), Fx8::zero()), V3x8::new(Fx8::zero(), Fx8::zero(), Fx8::one()));
-        let half = (e * 2.0).recip();
-        n.g = V3x8::new((at(x) - at(-x)) * half, Fx8::zero(), (at(z) - at(-z)) * half);
-    }
-    n
-}
+/// A sum of waves that repeats with the piece: smooth, about 0, mostly within
+/// 1. `per` is how many of them pass in the width of a mountain.
+struct Swell(Vec<[f32; 4]>);
 
-fn height(p: V3x8, width: Fx8, octaves: u32, gain: f32) -> (Fx8, Fx8, Fx8) {
-    let shift = |f: f32, o: f32| V3x8::new(p.x * f + o, p.y + o, p.z * f - o);
-    // Masses, and ridges that reach as high as the mass they stand on.
-    let (a, ga) = gradient::<true>(shift(0.8, 3.7));
-    let (b, gb) = gradient::<true>(shift(1.7, -11.3));
-    let fold = (b * b + 0.006).sqrt();
-    let ridge = Fx8::one() - fold * 1.8;
-    let mass = a * 0.55 + 0.45;
-    let mut h = mass * (ridge * 0.55 + 0.45);
-    let slope = |ga: Fx8, gb: Fx8| ga * (0.8 * 0.55) * (ridge * 0.55 + 0.45) - mass * (b / fold) * gb * (1.8 * 1.7 * 0.55);
-    let (mut sx, mut sz) = (slope(ga.x, gb.x), slope(ga.z, gb.z));
-    let (mut lost, mut lost_slope) = (Fx8::zero(), Fx8::zero());
-    let (mut f, mut deep) = (GULLIES, DEPTH);
-    for _ in 0..octaves {
-        let k = keep(width, f);
-        let gone = (k * k).inv();
-        lost += gone * (0.3 * deep * deep);
-        lost_slope += gone * (0.5 * (deep * f * TAU * 0.5).powi(2));
-        if k.gt(Fx8::zero()).any() {
-            let s2 = sx * sx + sz * sz;
-            let r = (s2 + 1e-9).sqrt().recip();
-            let across = (-(sz * r), sx * r);
-            // Nothing runs down where it is flat.
-            let d = k * deep * (s2 / (s2 + STEEP * STEEP));
-            let (v, g) = furrows(V3x8::new(p.x * f, p.y + f, p.z * f), across);
-            h += d * v;
-            let g = d * g * f;
-            sx += across.0 * g;
-            sz += across.1 * g;
-        }
-        f *= 2.03;
-        deep *= gain;
-    }
-    (h, lost, lost_slope)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(k: i32) -> V3x8 {
-        let f = |s: f64| Fx8::from_array(std::array::from_fn(|i| (((k * 8 + i as i32) as f64 * s).fract() * 40.0) as f32));
-        V3x8::new(f(0.754_877_666), Fx8::splat(0.5), f(0.569_840_291))
-    }
-
-    #[test]
-    fn gullies_run_down_the_slope() {
-        // What the first layer adds changes far less along the slope than
-        // across it.
-        let (w, e) = (Fx8::zero(), 0.02f32);
-        let (mut along, mut over) = (0.0, 0.0);
-        for k in 0..400 {
-            let p = at(k);
-            let base = |p| height(p, w, 0, 0.5).0;
-            let part = |p| height(p, w, 1, 0.5).0 - base(p);
-            let step = |x: Fx8, z: Fx8| V3x8::new(x, Fx8::zero(), z);
-            let g = |f: &dyn Fn(V3x8) -> Fx8, x: Fx8, z: Fx8| (f(p + step(x, z) * e) - f(p - step(x, z) * e)) * (0.5 / e);
-            let (one, no) = (Fx8::one(), Fx8::zero());
-            let (sx, sz) = (g(&base, one, no), g(&base, no, one));
-            let r = (sx * sx + sz * sz + 1e-9).sqrt().recip();
-            along += g(&part, sx * r, sz * r).abs().sum();
-            over += g(&part, -(sz * r), sx * r).abs().sum();
-        }
-        assert!(along < 0.45 * over, "{along} along, {over} across");
-    }
-
-    #[test]
-    fn heights_stay_in_range_and_fade_with_the_footprint() {
-        let (mut lo, mut hi, mut far) = (f32::MAX, f32::MIN, 0.0f32);
-        for k in 0..2000 {
-            let v = eroded::<false>(at(k), Fx8::zero(), 7, 0.5).v;
-            let smooth = eroded::<false>(at(k), Fx8::splat(10.0), 7, 0.5).v;
-            let base = height(at(k), Fx8::zero(), 0, 0.5).0;
-            far = far.max((smooth - base).abs().to_array().into_iter().fold(0.0, f32::max));
-            for v in v.to_array() {
-                (lo, hi) = (lo.min(v), hi.max(v));
+impl Swell {
+    fn new(seed: u32, per: [f32; 2]) -> Swell {
+        let mut r = hash::Rng::new(seed);
+        let mut waves: Vec<[f32; 4]> = vec![];
+        while waves.len() < 28 {
+            let f = per[0] * (per[1] / per[0]).powf(r.f());
+            let (s, c) = (r.f() * TAU).sin_cos();
+            let (kx, kz) = ((f * c * SIDE).round(), (f * s * SIDE).round());
+            if kx != 0.0 || kz != 0.0 {
+                waves.push([kx * TAU / SIDE, kz * TAU / SIDE, r.f() * TAU, per[0] / f]);
             }
         }
-        assert!(lo > -0.7 && hi < 1.7 && hi > 0.8, "{lo} {hi}");
-        assert!(far < 1e-6);
+        let all = waves.iter().map(|w| w[3] * w[3] * 0.5).sum::<f32>().sqrt() * 1.6;
+        waves.iter_mut().for_each(|w| w[3] /= all);
+        Swell(waves)
     }
+
+    fn at(&self, x: f32, z: f32) -> f32 {
+        self.0.iter().map(|w| w[3] * (x * w[0] + z * w[1] + w[2]).cos()).sum()
+    }
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let k = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
+}
+
+/// The land on one net while it is being worn.
+struct Land {
+    n: usize,
+    h: Vec<f32>,
+    /// How fast it rises. Where it does not, it stays: there the valleys end.
+    lift: Vec<f32>,
+    /// Slope at which rock comes down, and how high the scree reaches.
+    stands: Vec<f32>,
+    apron: Vec<f32>,
+}
+
+/// Values on a net twice as fine as that of `v`, `n` along each side.
+fn halved(v: &[f32], n: usize) -> Vec<f32> {
+    let m = 2 * n;
+    let at = |x: usize, z: usize| v[(z % n) * n + x % n];
+    let row = |z: usize| {
+        let (a, b) = (z / 2, z.div_ceil(2));
+        (0..m).map(|x| 0.25 * (at(x / 2, a) + at(x.div_ceil(2), a) + at(x / 2, b) + at(x.div_ceil(2), b))).collect::<Vec<_>>()
+    };
+    em_base::par::map(m, row).concat()
+}
+
+impl Land {
+    fn new(n: usize) -> Land {
+        let (mass, detail) = (Swell::new(11, [0.35, 0.8]), Swell::new(5, [0.8, 3.5]));
+        let (hard, foot) = (Swell::new(23, [0.8, 5.0]), Swell::new(31, [1.0, 6.0]));
+        let over = |f: &dyn Fn(f32, f32) -> f32| -> Vec<f32> {
+            let at = |i: usize| i as f32 * SIDE / n as f32;
+            (0..n * n).map(|i| f(at(i % n), at(i / n))).collect()
+        };
+        let between = |r: [f32; 2], k: f32| r[0] + (r[1] - r[0]) * smooth(-0.8, 0.8, k);
+        let lift = over(&|x, z| {
+            let m = mass.at(x, z) + 0.35 * detail.at(x, z);
+            0.07 * smooth(-1.0, -0.8, m) + 1.3 * smooth(-0.35, 1.0, m)
+        });
+        Land {
+            n,
+            // Uneven from the start, or all water would run in straight lines.
+            h: lift.iter().enumerate().map(|(i, l)| if *l > 0.0 { 0.03 * hash::unit(hash::mix32(i as u32)) } else { 0.0 }).collect(),
+            lift,
+            stands: over(&|x, z| between(ROCK, hard.at(x, z))),
+            apron: over(&|x, z| between(APRON, foot.at(x, z))),
+        }
+    }
+
+    /// The same land on a net twice as fine. Rock is of uneven strength on
+    /// every scale, which leaves ribs, ledges and gullies in the faces.
+    fn finer(&self) -> Land {
+        let half = |v: &[f32]| halved(v, self.n);
+        let mut stands = half(&self.stands);
+        for (i, s) in stands.iter_mut().enumerate() {
+            *s *= 1.0 + UNEVEN * (2.0 * hash::unit(hash::combine(i as u32, self.n as u32)) - 1.0);
+        }
+        Land { n: 2 * self.n, h: half(&self.h), lift: half(&self.lift), stands, apron: half(&self.apron) }
+    }
+
+    /// Its heights with all lines a little bent: on a square net valleys come
+    /// to run in eight directions.
+    fn bent(&self) -> Vec<f32> {
+        let (n, cell) = (self.n, self.cell());
+        let [over, down] = [41, 43].map(|seed| Swell::new(seed, [0.9, 2.2]));
+        let row = |j: usize| {
+            let at = |i: usize| {
+                let (x, z) = (i as f32 * cell, j as f32 * cell);
+                let (x, z) = (x + BEND * over.at(x, z), z + BEND * down.at(x, z));
+                let (x, z) = ((x / cell).rem_euclid(n as f32), (z / cell).rem_euclid(n as f32));
+                let (cx, cz) = (x as usize, z as usize);
+                let h = |a: usize, b: usize| self.h[((cz + b) % n) * n + (cx + a) % n];
+                let (fx, fz) = (x - cx as f32, z - cz as f32);
+                (h(0, 0) * (1.0 - fx) + h(1, 0) * fx) * (1.0 - fz) + (h(0, 1) * (1.0 - fx) + h(1, 1) * fx) * fz
+            };
+            (0..n).map(at).collect::<Vec<_>>()
+        };
+        em_base::par::map(n, row).concat()
+    }
+
+    /// Does the land stay where it is there?
+    fn rests(&self, i: usize) -> bool {
+        self.lift[i] <= 0.0
+    }
+
+    fn cell(&self) -> f32 {
+        SIDE / self.n as f32
+    }
+
+    fn beside(&self, i: usize, k: usize) -> usize {
+        // The sides are powers of two long.
+        let (last, (dx, dz)) = (self.n - 1, AROUND[k]);
+        let (x, z) = ((i & last).wrapping_add_signed(dx), (i >> self.n.trailing_zeros()).wrapping_add_signed(dz));
+        (z & last) << self.n.trailing_zeros() | (x & last)
+    }
+
+    /// Way to neighbour `k`, a little longer or shorter each time: on a
+    /// perfect net water would run in eight directions only.
+    fn way(&self, i: usize, k: usize, time: u32) -> f32 {
+        let r = hash::unit(hash::combine(i as u32 * 8 + k as u32, time));
+        self.cell() * if k % 2 == 0 { 1.0 } else { 1.414 } * (0.7 + 0.6 * r)
+    }
+
+    /// Fill what has no way out, and tell for every point where it drains to.
+    fn flood(&mut self) -> Vec<u32> {
+        const LEVELS: usize = 4096;
+        let top = self.h.iter().fold(1e-6f32, |m, h| m.max(*h));
+        let level = |h: f32| ((h / top * LEVELS as f32) as usize).min(LEVELS - 1);
+        let mut to = vec![u32::MAX; self.h.len()];
+        let mut wait: Vec<Vec<u32>> = vec![vec![]; LEVELS];
+        for i in 0..self.h.len() {
+            if self.rests(i) {
+                to[i] = i as u32;
+                wait[0].push(i as u32);
+            }
+        }
+        for l in 0..LEVELS {
+            let mut k = 0;
+            while k < wait[l].len() {
+                let i = wait[l][k] as usize;
+                k += 1;
+                for d in 0..8 {
+                    let j = self.beside(i, d);
+                    if to[j] == u32::MAX {
+                        to[j] = i as u32;
+                        self.h[j] = self.h[j].max(self.h[i]);
+                        wait[level(self.h[j]).max(l)].push(j as u32);
+                    }
+                }
+            }
+            wait[l] = vec![];
+        }
+        to
+    }
+
+    /// The steepest way down from every point.
+    fn drain(&self, time: u32) -> Vec<u32> {
+        let row = |z: usize| {
+            let down = |i: usize| {
+                if self.rests(i) {
+                    return i as u32;
+                }
+                let fall = |k: usize| (self.h[i] - self.h[self.beside(i, k)]) / self.way(i, k, time);
+                let best = (0..8).map(|k| (fall(k), k)).max_by(|a, b| a.0.total_cmp(&b.0)).expect("eight neighbours");
+                if best.0 > 0.0 { self.beside(i, best.1) as u32 } else { i as u32 }
+            };
+            (z * self.n..(z + 1) * self.n).map(down).collect::<Vec<_>>()
+        };
+        em_base::par::map(self.n, row).concat()
+    }
+
+    /// How high point `i` may be if the land is to fall by no more than `fall`
+    /// from one point to the next, in whichever direction it falls.
+    fn steepest(&self, i: usize, fall: f32) -> f32 {
+        let a: [f32; 8] = std::array::from_fn(|k| self.h[self.beside(i, k)]);
+        // Planes through the point, one straight beside it and one at the
+        // corner next to that.
+        let beside = Fx8::from_array([a[0], a[0], a[2], a[2], a[4], a[4], a[6], a[6]]);
+        let corner = Fx8::from_array([a[1], a[7], a[3], a[1], a[5], a[3], a[7], a[5]]);
+        let along = (beside - corner).clamp(0.0, fall * std::f32::consts::FRAC_1_SQRT_2);
+        (beside.min(corner + along) + (Fx8::splat(fall * fall) - along * along).sqrt()).least()
+    }
+
+    /// Let water run along `to` for a while.
+    fn wear(&mut self, to: &[u32], dt: f32) {
+        let n = to.len();
+        // Every point after the one it drains to.
+        let mut first = vec![0u32; n + 1];
+        for (i, &t) in to.iter().enumerate() {
+            first[t as usize + 1] += (t as usize != i) as u32;
+        }
+        for i in 0..n {
+            first[i + 1] += first[i];
+        }
+        let mut next = first.clone();
+        let mut from = vec![0u32; first[n] as usize];
+        let mut wait = vec![];
+        for (i, &t) in to.iter().enumerate() {
+            if t as usize == i {
+                wait.push(i as u32);
+            } else {
+                from[next[t as usize] as usize] = i as u32;
+                next[t as usize] += 1;
+            }
+        }
+        // One valley after the other: what is near in the land is near in
+        // memory too.
+        let mut order: Vec<u32> = Vec::with_capacity(n);
+        while let Some(i) = wait.pop() {
+            order.push(i);
+            wait.extend_from_slice(&from[first[i as usize] as usize..first[i as usize + 1] as usize]);
+        }
+        let cell = self.cell();
+        let mut water = vec![cell * cell; n];
+        for &i in order.iter().rev() {
+            let t = to[i as usize];
+            if t != i {
+                water[t as usize] += water[i as usize];
+            }
+        }
+        for &i in &order {
+            let (i, t) = (i as usize, to[i as usize] as usize);
+            if i == t {
+                if !self.rests(i) {
+                    // A hole fills up until water runs over its rim.
+                    let rim = (0..8).map(|k| self.h[self.beside(i, k)]).fold(f32::INFINITY, f32::min);
+                    self.h[i] = self.h[i].max(rim) + 0.01 * cell;
+                }
+                continue;
+            }
+            let (x, z) = ((i % self.n) as i32 - (t % self.n) as i32, (i / self.n) as i32 - (t / self.n) as i32);
+            let way = if x == 0 || z == 0 { cell } else { cell * 1.414 };
+            let f = CUT * dt * water[i].sqrt() / way;
+            let low = self.h[t];
+            let h = (self.h[i] + dt * self.lift[i] + f * low) / (1.0 + f);
+            let most = LOOSE + (self.stands[i] - LOOSE) * smooth(-0.05, 0.05, low - self.apron[i]);
+            // Never below what it drains to.
+            self.h[i] = h.min(self.steepest(i, most * cell)).max(low + 0.01 * cell);
+        }
+    }
+}
+
+/// The finished land: how many points are along its sides, and their heights.
+pub fn worn() -> (usize, Vec<f32>) {
+    let mut land = Land::new(FIRST);
+    let mut time = 0;
+    for (k, steps) in STEPS.into_iter().enumerate() {
+        if k > 0 {
+            land = land.finer();
+        }
+        let mut to = land.flood();
+        for _ in 0..steps {
+            land.wear(&to, STEP);
+            time += 1;
+            to = land.drain(time);
+        }
+    }
+    (land.n, land.bent())
 }

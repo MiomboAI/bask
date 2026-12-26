@@ -17,18 +17,20 @@ use em_field::{Bin, Graph, Pattern, Tex, Un};
 /// The hump whose running sum is a smoothstep of width 1 has variance 1/20.
 const HUMP: f32 = 20.0;
 
-/// Language functions that sum octaves of a pattern, with the octaves and
-/// gain they have unless told otherwise.
-const LAYERED: &[(&str, Pattern, f32, f32)] = &[
-    ("noise", Pattern::Fbm, 1.0, 0.5),
-    ("fbm", Pattern::Fbm, 5.0, 0.5),
-    ("snoise", Pattern::Fbm, 1.0, 0.5),
-    ("sfbm", Pattern::Fbm, 5.0, 0.5),
-    ("ridge", Pattern::Fbm, 5.0, 0.5),
-    ("spots", Pattern::Spots, 3.0, 1.0),
-    ("scratch", Pattern::Scratch, 2.0, 1.0),
-    ("eroded", Pattern::Eroded, 7.0, 0.5),
-    ("waves", Pattern::Waves, 3.0, 0.5),
+/// A language function that sums octaves of a pattern, with the octaves and
+/// gain it has unless told otherwise. What was worn in one piece has no gain.
+type Layered = (&'static str, Pattern, f32, Option<f32>);
+
+const LAYERED: &[Layered] = &[
+    ("noise", Pattern::Fbm, 1.0, Some(0.5)),
+    ("fbm", Pattern::Fbm, 5.0, Some(0.5)),
+    ("snoise", Pattern::Fbm, 1.0, Some(0.5)),
+    ("sfbm", Pattern::Fbm, 5.0, Some(0.5)),
+    ("ridge", Pattern::Fbm, 5.0, Some(0.5)),
+    ("spots", Pattern::Spots, 3.0, Some(1.0)),
+    ("scratch", Pattern::Scratch, 2.0, Some(1.0)),
+    ("eroded", Pattern::Eroded, 12.0, None),
+    ("waves", Pattern::Waves, 3.0, Some(0.5)),
 ];
 
 impl Env {
@@ -156,10 +158,14 @@ impl Env {
         Some(self.pattern_value(f, layered, a, at).map(|s| Val::Num(s, crate::ast::Unit::None)))
     }
 
-    fn pattern_value(&mut self, f: &str, layered: Option<&(&str, Pattern, f32, f32)>, a: &[Val], at: Span) -> Result<S> {
-        let most = if layered.is_some() { 3 } else { 1 };
+    fn pattern_value(&mut self, f: &str, layered: Option<&Layered>, a: &[Val], at: Span) -> Result<S> {
+        let (most, more) = match layered {
+            None => (1, ""),
+            Some((.., None)) => (2, " and octaves"),
+            Some(_) => (3, ", octaves and gain"),
+        };
         if a.is_empty() || a.len() > most {
-            return err(at, format!("{f}() takes a position such as p*4{}", ["", ", octaves and gain"][(most > 1) as usize]));
+            return err(at, format!("{f}() takes a position such as p*4{more}"));
         }
         let p = a[0].parts();
         if p.is_empty() || p.len() > 3 {
@@ -167,7 +173,7 @@ impl Env {
         }
         if let Some(&(_, pattern, octaves, gain)) = layered {
             let k = |i: usize, d: f32| a.get(i).map_or(Some(d), |v| v.num());
-            let (Some(octaves), Some(gain)) = (k(1, octaves), k(2, gain)) else {
+            let (Some(octaves), Some(gain)) = (k(1, octaves), k(2, gain.unwrap_or(1.0))) else {
                 return err(at, format!("{f}() octaves and gain must be constants"));
             };
             let (octaves, gain) = (octaves.clamp(1.0, 12.0) as u8, (gain * 256.0).clamp(1.0, 1024.0) as u16);

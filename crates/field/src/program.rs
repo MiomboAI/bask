@@ -1,7 +1,7 @@
 //! The register machine that runs compiled fields.
 
 use crate::graph::{Bin, Input, Pattern, Tex, Un};
-use crate::{erosion, noise};
+use crate::{noise, range};
 use em_base::{Fx8, Mx8, V3x8};
 use std::cell::Cell;
 
@@ -30,7 +30,7 @@ impl Op {
                     Pattern::Fbm => (90.0, 65.0, 1.2),
                     Pattern::Spots => (90.0, 20.0, 1.1),
                     Pattern::Scratch => (80.0, 32.0, 1.1),
-                    Pattern::Eroded => (220.0, 180.0, 4.6),
+                    Pattern::Eroded => (160.0, 0.0, 1.0),
                     Pattern::Waves => (65.0, 75.0, 1.2),
                 };
                 (least + each * octaves as f32) * if outs > 3 { slopes } else { 1.0 }
@@ -257,8 +257,8 @@ fn tex(t: Tex, outs: usize, i: &Inst, r: &[Reg], n: usize) {
                     (Pattern::Spots, true) => noise::spots::<true>(p, w, o, k),
                     (Pattern::Scratch, false) => noise::scratch::<false>(p, w, o, k),
                     (Pattern::Scratch, true) => noise::scratch::<true>(p, w, o, k),
-                    (Pattern::Eroded, false) => erosion::eroded::<false>(p, w, o, k),
-                    (Pattern::Eroded, true) => erosion::eroded::<true>(p, w, o, k),
+                    (Pattern::Eroded, false) => range::eroded::<false>(p, w, o),
+                    (Pattern::Eroded, true) => range::eroded::<true>(p, w, o),
                     (Pattern::Waves, false) => noise::waves::<false>(p, w, o, k),
                     (Pattern::Waves, true) => noise::waves::<true>(p, w, o, k),
                 };
