@@ -236,7 +236,8 @@ corners), `glare` (scatter in the lens, halation in the film base) with `star`
 (spikes from the iris, stopped down only), `burnt` (grains fill up one by one,
 so that the rim of a lamp is an edge like any other), `grain` in stops of exposure,
 `print` (one measured curve for negative and print, crosstalk, tints). `title`
-lays lettering over the developed picture with exact coverage; it comes from
+lays lettering over the developed picture with exact coverage; `page` finds the
+calm part of a shot's metered pictures for what nobody has put anywhere. It comes from
 `Stage::titles`, not with the scene, so that frames under a black card are
 never rendered. Constants are checked against the statistics of 48 photographs: tone, grain, edge widths.
 

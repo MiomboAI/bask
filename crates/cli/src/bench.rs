@@ -67,7 +67,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
         let mut stage = film.stage(0, Cache::default()).map_err(|e| list(&name, &e))?;
         let n = film.frames(0);
         let (mut shot_cache, mut exact_cache) = (ShotCache::new(Some(still), 0), ShotCache::exact(Some(still)));
-        let e = expose(&mut stage, n, W as f32 / H as f32, &mut shot_cache).map_err(|e| list(&name, &e))?;
+        let (e, _) = expose(&mut stage, n, W as f32 / H as f32, &mut shot_cache).map_err(|e| list(&name, &e))?;
         let clock = Clock::default();
         let mut window = if args.on("alone") { Window::alone(n) } else { Window::new(n) };
         let (mut raw, mut scenes, mut judged) = (HashMap::new(), HashMap::new(), vec![]);

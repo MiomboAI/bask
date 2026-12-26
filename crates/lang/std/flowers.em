@@ -136,6 +136,10 @@ def tulip h=26..36 r=2.6..3 cut=0 crowd=1 coarse=1 stage=0..1 kinds=8 : tulipeta
         tube cos(i*1.0472)*s*.12,0,sin(i*1.0472)*s*.12 cos(i*1.0472)*s*.24,s*.34,sin(i*1.0472)*s*.24 radius s*.022 seg 5 color rgb(.66,.60,.28)
         ball s*.05 seg 8/coarse scale 1,3.4,1 matte color rgb(.045,.028,.040) at cos(i*1.0472)*s*.25,s*.30,sin(i*1.0472)*s*.25
 
+// One that a tulip has dropped, lying as it fell.
+def petal s=2.5..3 kinds=8 : tulipetal
+  bloom 1 s*2 width s*1.5 widest .56 foot .07 tip .16 core .03 open 86 curl -30 cup 30 wave .10 seg 24 seed 0..99999 turn 0..360 at 0,s*.045,0
+
 // Five leaflets on a stalk that leaves the stem at its origin.
 def _roseleaf long=12 coarse=1 : rosegreen
   tube 0,0,0 0,long*.16,long*.34 0,long*.17,long*.62 radius .08 seg 6 greenstem

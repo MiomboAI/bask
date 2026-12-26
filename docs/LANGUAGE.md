@@ -105,7 +105,9 @@ ml/s, `after 1s`, `for 3s`; `after -2s` starts under way, and with `rate 10 afte
 -4s` honey runs down the front from the first frame on. It covers what lies there
 and strings down from what is held in the air (`honey_dipper tilt -35,0 at
 0,14,0`). A cup, bowl or glass fills up (`with water 70%` fills it before), with
-waves and bubbles; `pour milk in mug` clouds the coffee.
+waves and bubbles; `pour milk in mug` clouds the coffee. `pour wine in glass
+from bottle` shows what it comes out of, held over the glass (`kettle`, `jug`, any
+object of yours: out of the part it calls `mouth`, or over its rim).
 **Steam** `steam on mug` and `smoke on candle`: `thick 2`, `tall 30`, `draft
 20,0,0` (cm/s), `after`, `for`, `from` a place over the thing, a colour for smoke.
 **Cloth** `drape linen on table` (`drape silk 60,40`: its size; `rumpled 2`, 0 is
@@ -151,8 +153,9 @@ bright soft punchy faded warm cool mono clean`, and `contrast saturation grain
 bloom halation vignette` with a value (1 is plenty).
 **Titles** further lines are smaller; `low top left right`, `small large huge` or
 `size 8%` (capitals, of the height), `serif light bold`, a colour, `1..3s`, `fade
-.5`, `on black`. Written between shots one lies over the next, or `on black 4s`
-is a card of its own there, first and last in the film too.
+.5`, `on black`. Without a place or a colour they go where the picture is calm,
+dark on what is pale. Written between shots one lies over the next, or `on black
+4s` is a card of its own there, first and last in the film too.
 
 ## sound
 

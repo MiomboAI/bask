@@ -17,7 +17,7 @@ pub use cloud::{Density, Volume};
 pub use light::{Backdrop, Env, Haze, Light, LightShape, Sky};
 pub use material::{Material, Medium, Slot, SLOTS};
 pub use sound::Cue;
-pub use title::Title;
+pub use title::{Free, Title};
 
 use em_base::Xf;
 use em_geo::Shape;

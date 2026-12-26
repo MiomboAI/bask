@@ -15,6 +15,16 @@ pub struct Title {
     pub opacity: f32,
     /// How much of the picture behind has given way to black.
     pub black: f32,
+    pub free: Free,
+}
+
+/// What nobody has decided about a title, so that it can go by the picture.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct Free {
+    /// How high it hangs.
+    pub place: bool,
+    /// Whether it is white or dark.
+    pub tone: bool,
 }
 
 impl Title {

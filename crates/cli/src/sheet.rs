@@ -63,7 +63,7 @@ pub fn look(args: &Args) -> Result<(), String> {
             eprintln!("! shot {}: {c}", s + 1);
         }
         let mut shot_cache = ShotCache::new(Some(still), (w * h * moments.len()) as u64 * spp as u64);
-        let exposure = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
+        let (exposure, behind) = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
         for t in moments {
             let f = ((t * film.fps) as usize).min(frames - 1);
             let mut scene = stage.scene(f).map_err(|e| source.report(e))?;
@@ -75,7 +75,9 @@ pub fn look(args: &Args) -> Result<(), String> {
             for r in photo::unlike(&to_bytes(&px, f as u32), w, h).iter().take(REMARKS).filter(|_| filmed) {
                 eprintln!("! shot {} at {t}s: {r}", s + 1);
             }
-            titles(&mut px, w, h, &stage.titles(f).map_err(|e| source.report(e))?);
+            let mut letters = stage.titles(f).map_err(|e| source.report(e))?;
+            letters.iter_mut().for_each(|t| behind.settle(t));
+            titles(&mut px, w, h, &letters);
             let rgb = to_bytes(&px, f as u32);
             let (x, y) = (k % cols * w, k / cols * h);
             for (j, row) in rgb.chunks_exact(w * 3).enumerate() {

@@ -6,7 +6,7 @@ use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, unknown, Result};
 use em_base::{v3, V3};
-use em_scene::Title;
+use em_scene::{Free, Title};
 use em_type::{Face, CAPS};
 
 /// White of a lamp-lit page rather than of the bare screen.
@@ -33,14 +33,15 @@ const OTHER: &[&str] = &["serif", "sans", "size", "fade", "track", "on"];
 /// What an author can say about a title.
 struct Wish {
     lines: Vec<String>,
-    anchor: [f32; 2],
+    /// Where it was put, if it was.
+    anchor: Option<[f32; 2]>,
     /// Height of the capitals in picture heights, if given, and a factor.
     size: Option<f32>,
     scale: f32,
     weight: f32,
     serif: bool,
     track: Option<f32>,
-    color: V3,
+    color: Option<V3>,
     from: Option<f32>,
     to: Option<f32>,
     fade: f32,
@@ -120,10 +121,11 @@ impl Builder<'_> {
         let opacity = shown(from, to);
         Ok(Title {
             outlines: if opacity > 0.0 { wish.typeset(aspect) } else { vec![] },
-            anchor: wish.anchor,
-            color: wish.color,
+            anchor: wish.anchor.unwrap_or_default(),
+            color: wish.color.unwrap_or(PAPER),
             opacity,
             black: if wish.black { shown(first, last) } else { 0.0 },
+            free: Free { place: wish.anchor.is_none() && !wish.black, tone: wish.color.is_none() && !wish.black },
         })
     }
 
@@ -131,13 +133,13 @@ impl Builder<'_> {
         let mut args = Cursor::new(&c.args);
         let mut w = Wish {
             lines: vec![],
-            anchor: [0.0; 2],
+            anchor: None,
             size: None,
             scale: 1.0,
             weight: 1.0,
             serif: false,
             track: None,
-            color: PAPER,
+            color: None,
             from: None,
             to: None,
             fade: 0.7,
@@ -162,7 +164,8 @@ impl Builder<'_> {
                 continue;
             }
             if let Some(p) = find(PLACES, word) {
-                w.anchor = [w.anchor[0] + p[0], w.anchor[1] + p[1]];
+                let [x, y] = w.anchor.unwrap_or_default();
+                w.anchor = Some([x + p[0], y + p[1]]);
             } else if let Some(s) = find(SIZES, word) {
                 w.scale = s;
             } else if let Some(k) = find(WEIGHTS, word) {
@@ -194,7 +197,7 @@ impl Builder<'_> {
                 match (v.unit(), v.num(), v.v3()) {
                     (Unit::Time, Some(t), _) => w.from = Some(t),
                     (Unit::Percent, Some(s), _) => w.size = Some(s),
-                    (_, None, Some(c)) => w.color = c,
+                    (_, None, Some(c)) => w.color = Some(c),
                     _ => return err(a.span, "title takes times (1..3s), a size (8%) and a colour"),
                 }
             }
@@ -212,7 +215,7 @@ impl Wish {
     fn typeset(&self, aspect: f32) -> Vec<Vec<[f32; 2]>> {
         let face = if self.serif { Face::serif } else { Face::sans };
         let face = face(self.weight as f64);
-        let [across, up] = self.anchor.map(|v| v.clamp(-1.0, 1.0));
+        let [across, up] = self.anchor.unwrap_or_default().map(|v| v.clamp(-1.0, 1.0));
         let main = self.size.unwrap_or(if (across, up) == (0.0, 0.0) { 0.062 } else { 0.04 }) * self.scale;
         // Capitals by themselves want air, all the more the smaller they are.
         let set = |(i, line): (usize, &String)| {

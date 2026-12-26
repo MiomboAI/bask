@@ -52,7 +52,7 @@ impl<'a> Take<'a> {
         let (w, h, spp, film) = (*w, *h, *spp, &source.film);
         let all = film.frames(self.shot);
         let slate = |f| Ok(Slate { letters: stage.titles(f)?, fade: film.fade(self.shot, f) });
-        let slates = frames.clone().map(slate).collect::<Result<Vec<_>, _>>().map_err(|e| source.report(e))?;
+        let mut slates = frames.clone().map(slate).collect::<Result<Vec<_>, _>>().map_err(|e| source.report(e))?;
         // Under a black card there is nothing to render. Any other picture is
         // cleaned with the help of the frames around it.
         let hidden = |f: usize| slates[f - frames.start].letters.iter().any(Title::covers);
@@ -60,13 +60,17 @@ impl<'a> Take<'a> {
         let traced: Vec<usize> = (0..all).filter(|f| shown.iter().any(|s| s.abs_diff(*f) <= REACH)).collect();
         let mut cache = ShotCache::new(Some(still), (w * h * all) as u64 * spp.map_or(USUAL, u64::from));
         let mut prepare = || {
-            let exposure = expose(stage, all, w as f32 / h as f32, &mut cache)?;
+            let (exposure, page) = expose(stage, all, w as f32 / h as f32, &mut cache)?;
             let tell = |n: &u32| eprintln!("shot {}: {n} paths per pixel", self.shot + 1);
             let needed = || effort::needed(stage, all, (w, h), &exposure, &mut cache).inspect(tell);
-            Ok((spp.map_or_else(needed, Ok)?, exposure))
+            Ok((spp.map_or_else(needed, Ok)?, (exposure, page)))
         };
         let prepared = clock.time("prepare", || (!shown.is_empty()).then(&mut prepare).transpose());
-        let (spp, exposure) = prepared.map_err(|e| source.report(e))?.unzip();
+        let (spp, light) = prepared.map_err(|e| source.report(e))?.unzip();
+        let (exposure, page) = light.unzip();
+        if let Some(p) = page {
+            slates.iter_mut().flat_map(|s| &mut s.letters).for_each(|t| p.settle(t));
+        }
         let spp = spp.unwrap_or(1);
         thread::scope(|s| {
             let (build, built) = sync_channel(1);
