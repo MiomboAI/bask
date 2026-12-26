@@ -1,5 +1,6 @@
 //! Liquid poured over things: `pour honey on pancakes`.
 
+use super::held::{Held, FULL};
 use super::{keyed, Order, Task};
 use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Names};
@@ -39,9 +40,23 @@ pub struct Jug {
     rate: f32,
     pub after: f32,
     lasts: f32,
+    /// What it is poured from, if that is to be seen.
+    held: Option<Held>,
 }
 
 impl Jug {
+    /// Which way it is poured, on the level.
+    fn toward(&self) -> V3 {
+        let way = self.aim.map_or(V3::ZERO, |a| v3(a.x - self.from.x, 0.0, a.z - self.from.z));
+        if way.len() > 0.1 { way.norm() } else { -V3::X }
+    }
+
+    /// What it is poured from at scene time `t`.
+    pub fn held(&self, t: f32) -> impl Iterator<Item = Piece> + '_ {
+        let off = (self.after - t).max(t - self.after - self.lasts).max(0.0);
+        self.held.iter().flat_map(move |h| h.at(self.from, self.toward(), off))
+    }
+
     /// The stream itself, where its opening is at `path` at every tick from
     /// scene time 0 on. Its own time starts at `begin`, not after 0; what
     /// starts before the scene does is under way when that begins.
@@ -85,6 +100,10 @@ impl Jug {
 
 /// Viscosity in Pa s of a material that says nothing about it: like paint.
 const THICK: f32 = 2.0;
+/// How far over what it lands on it leaves: out of sight if nobody says from
+/// what, and close if one is to see that.
+const HIGH: f32 = 14.0;
+const NEAR: f32 = 6.0;
 /// Below this, g/(cm s), a liquid keeps the speed it had at the lip; thicker
 /// ones creep over it and fall straight.
 const RUNNY: f32 = 3.0;
@@ -232,6 +251,15 @@ fn room(path: &[V3], base: &Aabb, clear: f32, volume: f32) -> Aabb {
 }
 
 impl Builder<'_> {
+    /// A thing of that kind to pour from, full if it can be.
+    fn full(&mut self, kind: &str, at: Span, names: &Names) -> Result<Group> {
+        let mut c = Cmd { head: kind.into(), args: vec![], body: vec![], bind: None };
+        if self.asks(kind, FULL) {
+            c.set(FULL, 1.0, at);
+        }
+        Ok((*self.make(&c.head, &c.args, at, names)?.0).clone())
+    }
+
     /// A material as long as it flows: paint in the pot is not the dry coat
     /// that goes by the same name. The library calls it `wet_paint`.
     pub(super) fn flowing(&self, m: &MatRef) -> MatRef {
@@ -241,7 +269,8 @@ impl Builder<'_> {
     }
 
     /// `pour honey on pancakes from 0,20,0 rate 8 after 1 for 4`: a stream
-    /// that begins `from` above the middle of the top of what it lands on.
+    /// that begins `from` above the middle of the top of what it lands on, or
+    /// leaves what stands there: `pour wine in glass from bottle`.
     pub(crate) fn poured(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
         let asked = self.asked(&c.head, &["from", "rate", "after", "for"], &c.args, at, support, names)?;
         // `pour cream` names the liquid; the rest are arguments like any.
@@ -270,9 +299,13 @@ impl Builder<'_> {
         // A dent in the top of a pancake does not make it a vessel.
         let hollow = vessel.as_ref().filter(|(v, filled)| *filled || v.deep > DEEP);
         let place = if hollow.is_some() { asked.over(0.0) } else { asked.crest() };
-        let from = asked.from(place)?.unwrap_or(place + V3::Y * 14.0 + beside);
+        let (source, from) = match asked.source() {
+            Some(kind) => (Some(self.full(kind, at, names)?), place + V3::Y * NEAR + beside),
+            None => (None, asked.from(place)?.unwrap_or(place + V3::Y * HIGH + beside)),
+        };
         let rate = asked.num("rate")?.unwrap_or(plenty(&asked.bounds(), hollow, &liquid)).max(0.05);
-        let jug = Jug {
+        let mut jug = Jug {
+            held: None,
             aim,
             vessel,
             mixture: mixture.map(|m| [m].into()),
@@ -285,6 +318,7 @@ impl Builder<'_> {
             after: asked.num("after")?.unwrap_or(0.0),
             lasts: asked.num("for")?.unwrap_or(f32::INFINITY).max(0.0),
         };
+        jug.held = source.map(|g| Held::new(g, jug.toward()));
         let id = self.env.seed;
         let order = Order { tag: id, id, xf: Xf::ID, task: Task::Pour(Rc::new(jug)) };
         Ok(Group { sims: vec![order], set: true, ..Group::default() })

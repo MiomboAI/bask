@@ -9,6 +9,9 @@ use crate::group::Solid;
 use em_base::{v3, Aabb, V3};
 use std::rc::Rc;
 
+/// Word for where something comes from: a height, a place, or what holds it.
+const FROM: &str = "from";
+
 pub(super) struct Asked {
     pub got: Got,
     /// What it is done to.
@@ -29,7 +32,7 @@ impl Builder<'_> {
         support: Option<&Rc<Solid>>,
         names: &Names,
     ) -> Result<Asked> {
-        let want: Vec<_> = words.iter().map(|n| (n.to_string(), Want::Value)).collect();
+        let want: Vec<_> = words.iter().map(|n| (n.to_string(), if *n == FROM { Want::Thing } else { Want::Value })).collect();
         let mut got = self.arguments(head, &want, false, args, names)?;
         let base = match &got.place.relation {
             Some((_, Some(t))) => Some(names[t].solid.clone()),
@@ -62,11 +65,19 @@ impl Asked {
         self.base.as_ref().map_or(Aabb::new(V3::ZERO, V3::ZERO), |b| b.bounds)
     }
 
+    /// `from bottle`: the kind of thing it comes out of.
+    pub fn source(&self) -> Option<&str> {
+        self.got.things.get(FROM).map(|n| n.as_str())
+    }
+
     /// `from 8` is that high over `place`, `from x,y,z` a place over the middle
     /// of the thing's top.
     pub fn from(&self, place: V3) -> Result<Option<V3>> {
-        match self.got.vals.get("from").map(|v| v.nums()) {
-            None => Ok(None),
+        match self.got.vals.get(FROM).map(|v| v.nums()) {
+            None => match self.source() {
+                None => Ok(None),
+                Some(n) => err(self.at, format!("from takes a height or x,y,z here, not {n}")),
+            },
             Some(Some(v)) if v.len() == 1 => Ok(Some(place + V3::Y * v[0])),
             Some(Some(v)) if v.len() == 3 => Ok(Some(self.over(0.0) + v3(v[0], v[1], v[2]))),
             _ => err(self.at, "from takes a height or x,y,z"),

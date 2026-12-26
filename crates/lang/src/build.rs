@@ -443,7 +443,7 @@ impl<'a> Builder<'a> {
     }
 
     /// An object's own geometry, standing at the origin.
-    fn make(&mut self, head: &str, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
+    pub(crate) fn make(&mut self, head: &str, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
         if let Some(p) = prims::find(head) {
             return self.primitive(p, args, at, names);
         }

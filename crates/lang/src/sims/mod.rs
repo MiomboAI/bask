@@ -8,6 +8,7 @@ mod cloth;
 mod fume;
 mod hang;
 mod heard;
+mod held;
 mod pool;
 mod pour;
 
@@ -28,6 +29,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 pub use bodies::{Free, Loose};
+pub(crate) use fume::MOUTH;
 pub use hang::Air;
 
 /// Statements that set something going.
@@ -207,6 +209,11 @@ impl Physics {
             return;
         }
         let orders = std::mem::take(&mut all.sims);
+        for o in &orders {
+            if let Task::Pour(j) = &o.task {
+                all.pieces.extend(j.held(t).map(|p| Piece { xf: o.xf * p.xf, id: hash::combine64(o.id, p.id), ..p }));
+            }
+        }
         let moves = |o: &Order| matches!(o.task, Task::Hung(_)) || self.cast.as_ref().is_some_and(|c| c.stirs(o.id));
         let taken = |o: &Order| exposure.is_some() && moves(o);
         all.pieces.extend(orders.iter().filter(|o| !taken(o)).filter_map(Order::still));

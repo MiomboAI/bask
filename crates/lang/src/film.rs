@@ -9,7 +9,7 @@ use crate::idiom;
 use crate::look::is_look;
 use crate::parse::parse;
 use crate::scenery::{self, Surroundings, Vantage};
-use crate::sims::{Air, Physics};
+use crate::sims::{Air, Physics, MOUTH};
 use crate::sound;
 use crate::stage::{Fit, Subject};
 use crate::survey::{self, Sight};
@@ -213,7 +213,7 @@ impl Film {
         f.shots[..=first].iter_mut().for_each(|s| s.fade[0] += open);
         f.shots[last..].iter_mut().for_each(|s| s.fade[1] += close);
         let all = f.shots.iter().flat_map(|s| s.common.iter().chain(&s.body));
-        f.lib.sought = all.flat_map(parts_seen).collect();
+        f.lib.sought = all.flat_map(parts_seen).chain([MOUTH.to_string()]).collect();
         if errors.is_empty() {
             Ok(f)
         } else {

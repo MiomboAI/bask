@@ -118,15 +118,55 @@ def kettle h=13 r=7.5 : steel brushed
 def _wraptext words="FRAGILE" high=1 r=4 : matte
   text words high depth .012 serif color rgb(.05,.03,.02) warp ((r+p.z)*sin(p.x/r),p.y,(r+p.z)*cos(p.x/r))
 
-mat label h=9 w=16 color=rgb(.70,.655,.55) : paper
-  edge = min(abs(uv.x-.3),abs(uv.x-w+.3),abs(abs(uv.y)-h/2+.3))
-  color = mix(color*(1+.05*sfbm(uv*.6+id*9,3)),rgb(.22,.13,.045),step(edge,.045))
+// An engraving of a house on a hill, a fine line around it, and where a drop
+// ran down when it was poured last.
+mat label h=9 w=10 color=rgb(.70,.665,.57) : paper
+  x = uv.x-1.5*w-.03
+  z = -uv.y
+  y = z-h*.16
+  edge = min(abs(abs(x)-w*.5+.35),abs(abs(z)-h*.5+.35))
+  hill = -.75+.35*sin(x*.9+1)+.12*sfbm((x*1.3,2,1),3)
+  house = max(step(abs(x-.35),.62)*step(y,.35),step(abs(x-.35)+(y-.35)*.8,.75)*step(.3,y),step(abs(x+.75),.22)*step(y,.95),step(abs(x+.75)*2.2+(y-.95),.55)*step(.9,y))*step(hill,y)
+  ground = step(y,hill)*step(-1.35,y)*step(abs(x),2.6-.5*abs(y+.9))
+  hatch = max(ground*step(fract(y*11+.5*sfbm((x*2,y*2,3),2)),.25+.35*fbm(p*1.4,3)),house*step(fract(y*13),.62),step(abs(y-hill),.018)*step(abs(x),2.6))
+  drip = smooth(.10,.05,abs(x-w*.31-.06*sfbm((z*.8,1,1),2)))*step(-h*.32,z)*smooth(-h*.32,-h*.29,z)
+  ink = max(step(edge,.022),.8*hatch)
+  color = mix(color*(1+.07*sfbm(p*.6+id*9,3)-.10*smooth(.5,0,min(w*.5-abs(x),h*.5-abs(z)))),rgb(.13,.075,.035),ink)*mix((1,1,1),(.62,.22,.20),.75*drip)
 
-def bottle h=30 r=3.75 say="Beaumont" : bottle
-  lathe 0,1.6 r*.45,1.2 r*.8,.06 r*.93,.1 r,.7 r,1.2 r,h*.55 r,h*.58 r*.93,h*.655 r*.52,h*.735 r*.395,h*.79 r*.385,h*.95 r*.45,h*.955 r*.45,h*.985 r*.4,h shell .32 smooth
-  band (r+.03)*cos(4.1*u-.48),(r+.03)*sin(4.1*u-.48) width h*.3 thick .02 label h h*.3 w r*4.1 tilt 90,0 at 0,h*.29,0
-  _wraptext say r*.27 r+.05 at 0,h*.335,0
-  _wraptext "GRAND VIN 1998" r*.13 r+.05 at 0,h*.27,0
+// What is seen of wine through dark glass.
+mat _darkwine color=rgb(.010,.002,.002)
+  rough = 1
+  spec = 0
+
+mat _capsule color=rgb(.115,.010,.012)
+  stock = 2,3,20
+  a = atan(p.z,p.x)
+  fold = ridge((a*2.6,p.y*.5,id*9),3)
+  rough = .42+.1*sfbm(p*3,2)
+  metal = .55
+  bump = .06*fold+.012*sfbm(p*7,3)
+
+// Opened and begun: `full` is how much of it is wine.
+def bottle h=30 r=3.75 say="Beaumont" full=.60 kinds=9 : bottle
+  lathe 0,1.6 r*.45,1.2 r*.8,.06 r*.93,.1 r,.7 r,1.2 r,h*.55 r,h*.58 r*.93,h*.655 r*.52,h*.735 r*.385,h*.79 r*.365,h*.95 r*.40,h*.955 r*.40,h*.985 r*.36,h shell .32 smooth
+  if full>.7
+    lathe 0,2 r-.4,1.6 r-.3,2.2 r-.3,h*.58 r*.93-.3,h*.655 r*.52-.28,h*.735 r*.385-.3,h*.79 r*.365-.3,h*.985 0,h*.985 _darkwine smooth
+  else
+    lathe 0,2 r-.4,1.6 r-.3,2.2 r-.3,h*full 0,h*full _darkwine
+  lathe r*.40,h*.795 r*.40,h*.80 r*.382,h*.86 r*.378,h*.925 r*.37,h*.925 _capsule
+  group turn -26..26
+    band (r+.02)*cos(2.75*u+.196),(r+.02)*sin(2.75*u+.196) width h*.30 thick .018 label h h*.30 w r*2.75 warp p*(1+.03*smooth(.35,0,abs(atan(p.y,p.x)-.2))*smooth(h*.09,h*.15,p.z)*(1,1,0)) tilt 90,0 at 0,h*.32,0
+    _wraptext say r*.27 r+.03 at 0,h*.262,0
+    _wraptext "GRAND VIN  -  1998" r*.105 r+.03 at 0,h*.237,0
+    _wraptext "MIS EN BOUTEILLE AU DOMAINE" r*.058 r+.03 at 0,h*.212,0
+    _wraptext "750 ML   PRODUCE OF FRANCE   13% VOL" r*.050 r+.03 at 0,h*.194,0
+
+mat _drawncork : cork
+  color = mix(color,rgb(.10,.006,.012),smooth(-1.65,-1.95,p.y+.12*sfbm(p*4,3))*.9)
+
+// Drawn, its wet end dark; it lies where it rolled to.
+def cork : _drawncork
+  cyl 1.18 4.6 round .12 seg 40 warp (p.x*(1+.05*smooth(3.4,1.2,p.y)),p.y-2.3,p.z*(1+.05*smooth(3.4,1.2,p.y))) tilt 90,0
 
 def beer_bottle say="Pilsner" : amber
   bottle 23 3.05 say amber

@@ -61,6 +61,9 @@ const SMOKE: Kind = Kind {
     look: Look { scatter: v3(2.6, 3.0, 3.5), absorb: V3::splat(0.2), g: 0.5 },
 };
 
+/// What a definition calls the places where a thing lets out steam.
+pub(crate) const MOUTH: &str = "mouth";
+
 /// Plumes by what went into them, each worked out when first looked at.
 pub type Fumes = HashMap<u64, Rc<OnceCell<RefCell<Bake<Plume>>>>>;
 

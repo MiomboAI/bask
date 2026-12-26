@@ -14,6 +14,8 @@ use std::collections::HashMap;
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Want {
     Value,
+    /// A value, or a kind of thing: `from 8`, `from bottle`.
+    Thing,
     /// A value seldom given, which has to be named.
     Named,
     /// Turned on by naming it.
@@ -27,6 +29,8 @@ pub enum Want {
 #[derive(Default)]
 pub struct Got {
     pub vals: HashMap<String, Val>,
+    /// Kinds of things given to named parameters.
+    pub things: HashMap<String, String>,
     pub points: Vec<Vec<f32>>,
     /// The points come from a formula and lie close together.
     pub traced: bool,
@@ -89,7 +93,11 @@ impl Builder<'_> {
                             g.mat = self.as_material(e);
                         }
                     }
-                    Want::Value | Want::Named => {
+                    Want::Thing if next.is_some_and(|a| self.kind(&a.e).is_some()) => {
+                        g.things.extend(next.and_then(|a| self.kind(&a.e)).map(|k| (name.clone(), k)));
+                        i += 1;
+                    }
+                    Want::Value | Want::Named | Want::Thing => {
                         let v = value(self, w)?;
                         g.vals.insert(name.clone(), v);
                     }
@@ -229,6 +237,14 @@ impl Builder<'_> {
             return err(at, unknown(head, w, want.iter().map(|p| p.0.as_str()), known));
         }
         Ok(g)
+    }
+
+    /// The kind of thing an expression names.
+    fn kind(&self, e: &Expr) -> Option<String> {
+        match e {
+            Expr::Name(n) if self.env.get(n).is_none() && self.is_object(n) => Some(n.clone()),
+            _ => None,
+        }
     }
 
     /// A value without a name in front of it.
