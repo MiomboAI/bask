@@ -627,7 +627,7 @@ mod tests {
         let dish = shapes::height_grid(8.0, 8.0, 160, 160, &rows);
         let room = Aabb::new(v3(-3.8, 0.5, -3.8), v3(3.8, 3.0, 3.8));
         let g = Arc::new(Ground::new(&[(&dish, Xf::ID)], room, 0.12, 0.25, 1.2, |_| 1.2));
-        let mut film = Film::new(g.clone(), Liquid::kitchen(3.0));
+        let mut film = Film::new(g.clone(), Liquid { grip: 0.6, ..Liquid::kitchen(3.0) });
         for k in 0..150 {
             if k < 60 {
                 film.land(v3(0.0, 9.0, 0.0), 0.4, 15.0 / 60.0);

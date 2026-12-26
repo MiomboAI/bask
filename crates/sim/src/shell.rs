@@ -8,6 +8,7 @@
 
 use crate::grid::{slot, Grid, BLOCK, CELLS, NODES};
 use crate::ground::Ground;
+use crate::liquid::Liquid;
 use em_base::{par, v3, V3};
 
 /// A point of the layer's surface.
@@ -23,8 +24,9 @@ pub struct Top {
 /// Distance up to which a point counts, in cells, where they lie as dense as
 /// on level ground.
 const REACH: f32 = 2.0;
-/// Distance over which the surface is evened out, in depths of the layer.
-const EVEN: f32 = 0.45;
+/// Share of its depth that evening out leaves a layer anywhere, however sharp
+/// the ridge it lies on.
+const LEFT: f32 = 0.35;
 /// Vertices worked on at a time.
 const CHUNK: usize = 4096;
 /// Weight of what is known from the nearest vertex alone. It decides far from
@@ -33,7 +35,7 @@ const COARSE: f32 = 0.05;
 
 /// The points over the vertices `shown`, for depths on all of them. Where the
 /// surface is evened out the depths follow.
-pub fn tops(g: &Ground, depth: &mut [f32], shown: &[u32]) -> Vec<Top> {
+pub fn tops(g: &Ground, liquid: &Liquid, depth: &mut [f32], shown: &[u32]) -> Vec<Top> {
     let one = |&vertex: &u32| {
         let i = vertex as usize;
         let (p, n, h, (broad, curve)) = (g.p[i], g.n[i], depth[i], g.broad(vertex));
@@ -46,21 +48,22 @@ pub fn tops(g: &Ground, depth: &mut [f32], shown: &[u32]) -> Vec<Top> {
         Top { p: p + n * h, n: lean, broad, r: REACH * g.dx * wider.sqrt().min(2.0) }
     };
     let mut tops: Vec<Top> = shown.iter().map(one).collect();
-    even(g, depth, shown, &mut tops);
+    even(g, liquid, depth, shown, &mut tops);
     tops
 }
 
-/// A deep layer's surface has no detail finer than it is deep, whatever the
-/// ground does: even it out over a part of that.
-fn even(g: &Ground, depth: &mut [f32], shown: &[u32], tops: &mut [Top]) {
+/// Whatever the ground does, a layer's surface has no detail finer than its
+/// tension leaves it.
+fn even(g: &Ground, liquid: &Liquid, depth: &mut [f32], shown: &[u32], tops: &mut [Top]) {
     let deepest = shown.iter().map(|&i| depth[i as usize]).fold(1e-3, f32::max);
     // Half the way to the mean of the neighbours adds a quarter of a cell
     // squared to the spread along each axis. The last sweep is not a whole one
     // but shared out among all, or the surface would jump as the layer grows.
-    let whole = ((EVEN * deepest / g.dx).powi(2) * 4.0).min(80.0);
+    let most = liquid.level(deepest);
+    let whole = ((most / g.dx).powi(2) * 4.0).min(80.0);
     let sweeps = whole.ceil();
     let half = 0.5 * whole / sweeps;
-    let parts: Vec<f32> = shown.iter().map(|&i| half * (depth[i as usize] / deepest).clamp(0.0, 1.0).powi(2)).collect();
+    let parts: Vec<f32> = shown.iter().map(|&i| half * (liquid.level(depth[i as usize]) / most).powi(2)).collect();
     let mut place = vec![u32::MAX; g.len()];
     shown.iter().enumerate().for_each(|(k, &i)| place[i as usize] = k as u32);
     let mut now: Vec<(V3, V3)> = tops.iter().map(|t| (t.p, t.n)).collect();
@@ -89,6 +92,9 @@ fn even(g: &Ground, depth: &mut [f32], shown: &[u32], tops: &mut [Top]) {
     for (k, &i) in shown.iter().enumerate() {
         let (i, area) = (i as usize, g.area[i as usize]);
         let left = (now[k].0 - g.p[i]).dot(g.n[i]);
+        let short = if depth[i] > 0.0 { (LEFT * depth[i] - left).max(0.0) } else { 0.0 };
+        now[k].0 += g.n[i] * short;
+        let left = left + short;
         lost += (depth[i] - left) * area;
         worn += parts[k] * area;
         depth[i] = left;

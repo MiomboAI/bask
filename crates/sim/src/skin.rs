@@ -76,7 +76,7 @@ impl Skin {
         let mut shown: Vec<u32> = vec![];
         for (s, share) in [(a, 1.0 - f), (b, f)] {
             let wet: Vec<(u32, f32)> = film.reached.iter().copied().zip(s.depth.iter().copied()).collect();
-            for (i, d) in edge::rounded(g, &wet, sunk) {
+            for (i, d) in edge::rounded(g, film.liquid.grip, &wet, sunk) {
                 if depth[i as usize] == sunk {
                     shown.push(i);
                 }
@@ -90,7 +90,7 @@ impl Skin {
             let of = |s: &State| s.threads.iter().find(|t| t.0 == id).map(|t| t.1.clone()).unwrap_or_default();
             line(id, &of(a), &of(b), f)
         }).collect();
-        let tops = shell::tops(g, &mut depth, &shown);
+        let tops = shell::tops(g, &film.liquid, &mut depth, &shown);
         Moment { depth, tops, lines }
     }
 
