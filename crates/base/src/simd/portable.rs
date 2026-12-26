@@ -144,6 +144,11 @@ impl Fx8 {
     pub fn max(self, o: Self) -> Self {
         Fx8(from_fn(|i| if self.0[i] > o.0[i] { self.0[i] } else { o.0[i] }))
     }
+    /// Lane `l` gets what lane `l + k` has, round and round.
+    #[inline(always)]
+    pub fn turned(self, k: usize) -> Self {
+        Fx8(from_fn(|l| self.0[(l + k) % 8]))
+    }
     /// The least of all lanes.
     #[inline(always)]
     pub fn least(self) -> f32 {

@@ -81,6 +81,27 @@ impl<V: Vector> Curve<V> {
     }
 }
 
+impl Curve<V3x8> {
+    /// Eight curves at the points `at`, each bent only as much as it can be
+    /// trusted to be. Ripples bend sharply, but to and fro: what follows from
+    /// the bend alone leads far beyond what is there. So each asks those of
+    /// the others that lie on the same `item`, less than the square root of
+    /// `reach` away, how much their normals differ from its own, and sets that
+    /// against how much it says they would.
+    #[inline(always)]
+    pub fn trusted(self, at: V3x8, item: Fx8, reach: Fx8) -> Self {
+        let (mut is, mut said) = (Fx8::splat(1e-12), Fx8::splat(1e-12));
+        for k in 1..8 {
+            let step = at.turned(k) - at;
+            let near = step.len2().lt(reach) & item.turned(k).eq(item);
+            is = is + near.select((self.n.turned(k) - self.n).len2(), Fx8::zero());
+            said = said + near.select(self.along(step).len2(), Fx8::zero());
+        }
+        let trust = (is / said).min(Fx8::one());
+        Curve { slopes: self.slopes.map(|v| v * trust), ..self }
+    }
+}
+
 /// What a surface makes of a direction: so much of the direction itself and so
 /// much of the normal, and by how much more of that with the cosine between
 /// the two.
@@ -142,5 +163,32 @@ impl<V: Vector> Neighbours<V> {
             self.dd[k] = self.dd[k] * bend.d + n * bend.n + c.n * (bend.gain * turn);
         }
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::array::from_fn;
+
+    /// Eight points along x on the curve with this normal and this slope of it,
+    /// and what is left of their bend when they have asked each other.
+    fn trust(normal: impl Fn(f32) -> V3, slope: impl Fn(f32) -> V3) -> [f32; 8] {
+        let x: [f32; 8] = from_fn(|l| l as f32 * 0.7);
+        let ways = [V3x8::splat(V3::X), V3x8::splat(V3::Z)];
+        let slopes = [V3x8::from_lanes(|l| slope(x[l])), V3x8::zero()];
+        let curve = Curve { n: V3x8::from_lanes(|l| normal(x[l])), ways, slopes };
+        let at = V3x8::from_lanes(|l| V3::X * x[l]);
+        let left = curve.trusted(at, Fx8::zero(), Fx8::splat(1e3)).slopes[0];
+        from_fn(|l| left.lane(l).len() / slope(x[l]).len())
+    }
+
+    #[test]
+    fn a_ball_is_trusted_and_ripples_are_not() {
+        let ball = trust(|x| V3::new(x * 0.02, 1.0, 0.0), |_| V3::X * 0.02);
+        assert!(ball.iter().all(|t| (t - 1.0).abs() < 1e-3), "{ball:?}");
+        // Fifty to and fro between the first point and the last.
+        let ripples = trust(|x| V3::new((x * 63.0).sin() * 0.05, 1.0, 0.0), |x| V3::X * ((x * 63.0).cos() * 0.05 * 63.0));
+        assert!(ripples.iter().filter(|t| **t < 0.01).count() >= 6, "{ripples:?}");
     }
 }

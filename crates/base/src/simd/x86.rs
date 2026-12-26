@@ -231,6 +231,13 @@ impl Fx8 {
     pub fn max(self, o: Self) -> Self {
         unsafe { Fx8(_mm256_max_ps(self.0, o.0)) }
     }
+    /// Lane `l` gets what lane `l + k` has, round and round.
+    #[inline(always)]
+    pub fn turned(self, k: usize) -> Self {
+        // Only the last three bits of an index count.
+        let from = unsafe { _mm256_add_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32(k as i32)) };
+        Fx8(unsafe { _mm256_permutevar8x32_ps(self.0, from) })
+    }
     /// The least of all lanes.
     #[inline(always)]
     pub fn least(self) -> f32 {

@@ -29,17 +29,21 @@ const CLOSE: f32 = 2e4;
 /// standard deviation of their directions, as a multiple of `again`. A rim or a
 /// wire sends its neighbours all around, but first order knows no way around: it
 /// has them go farther than any direction lies, and their light would be lost.
-const APART: f32 = 0.3;
+const APART: f32 = 0.8;
+/// How far away others tell how a surface goes on, squared, over the squared
+/// size of the patch that a pixel sees of it.
+const ASKED: f32 = 4.0;
 
 /// Share of a pixel's spread that is taken for that of the neighbours. Paths
 /// vary in all of it already, so whatever is asked for gets blurred once more
-/// by this much. Shrinks with more samples, so the picture still converges to
-/// the exact one.
+/// by this much: lamps look wider than they are, and where ripples show them
+/// as glints some of their light goes where nobody looks. Shrinks with more
+/// samples, so the picture still converges to the exact one.
 fn again(set: &Settings) -> f32 {
     if set.exact {
         0.3
     } else {
-        0.8 * (set.spp as f32 / 16.0).powf(-0.25).clamp(0.4, 1.2)
+        0.95 * (set.spp as f32).cbrt().recip().max(0.2)
     }
 }
 
@@ -189,7 +193,9 @@ impl Tracer<'_> {
 
         let (n, one) = (bsdf.normal(), Fx8::one());
         let (ways, slopes) = f.at.turns();
-        let c = Curve { n, ways, slopes: slopes.map(|v| v * f.outside.select(one, -one)) };
+        let patch = near.dp.iter().fold(Fx8::zero(), |sum, p| sum + p.len2()) * again(self.set).powi(-2);
+        let c = Curve { n, ways, slopes: slopes.map(|v| v * f.outside.select(one, -one)) }
+            .trusted(f.at.p, Fx8::from_array(f.item.map(|i| i as f32)), patch * ASKED);
         let (eta, cos) = (over.eta.recip(), d.dot(n));
         let deep = one - eta.sq() * (one - cos.sq());
         let bends = [Bend::mirror(cos), Bend::lens(eta, cos, -deep.max(Fx8::splat(1e-6)).sqrt())];

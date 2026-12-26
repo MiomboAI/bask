@@ -70,6 +70,11 @@ impl V3x8 {
     pub fn zero() -> Self {
         Self::gray(Fx8::zero())
     }
+    /// Lane `l` gets what lane `l + k` has, round and round.
+    #[inline(always)]
+    pub fn turned(self, k: usize) -> Self {
+        V3x8 { x: self.x.turned(k), y: self.y.turned(k), z: self.z.turned(k) }
+    }
     #[inline(always)]
     pub fn one() -> Self {
         Self::gray(Fx8::one())
@@ -183,5 +188,22 @@ impl V3x8 {
             V3x8 { x: (s * self.x * self.x).mul_add(a, Fx8::one()), y: s * b, z: -(s * self.x) },
             V3x8 { x: b, y: (self.y * self.y).mul_add(a, s), z: -self.y },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lanes_turn_round() {
+        let x = Fx8::from_array(std::array::from_fn(|l| l as f32));
+        let v = V3x8::new(x, x * 2.0, x * 3.0);
+        for k in 0..8 {
+            for l in 0..8 {
+                let from = (l + k) % 8;
+                assert_eq!(v.turned(k).lane(l), v.lane(from), "{k} {l}");
+            }
+        }
     }
 }

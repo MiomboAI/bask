@@ -216,6 +216,12 @@ pixel, each worked out when first asked for; paths leave out what is held there
 (`Caustics::owns`). Chance has no part in it: caustics are free of noise and
 move as smoothly as the glass.
 
+Lamps seen in drops, glass and mirrors are asked for by paths in place of
+their neighbours (`path/cone`): first order tells how these part where the
+surface bends. On ripples it tells far too much, as they bend to and fro. So
+the eight paths of a packet compare their normals with what the bend of each
+has them be, and trust it only as far as that holds (`Curve::trusted`).
+
 More light that paths would find late or by accident is worked out before a
 picture and left out by them. `glow` follows lamps into translucent bodies and
 keeps what comes out far from where it went in. `spots` are places that lamps
