@@ -25,9 +25,9 @@ mat wood color=rgb(.31,.17,.08) gloss=.34 grow=.45 ring=.5 late=.4 pore=.4 rows=
   j = hash((s,id*97,2))
   o = (h*91,h*37,id*53)
   g = (grain.x,grain.y*if(h>.5,1,-1),(fract(b)-.5)*board)
-  wind = sfbm((g.x*.018+o.x,g.z*.045+o.y,g.y*.05+o.z),3,.45)
+  wind = sfbm((g.x*.012+o.x,g.z*.045+o.y,g.y*.05+o.z),3,.35)
   eye = knot*spots((g.x*.045+o.x,h*9+id*7,g.z*.10+o.z),1)
-  deep = 3+9*h*h+g.y+g.x*(.02+.045*j)*if(fract(j*9)>.5,1,-1)+3.2*wind
+  deep = 3+9*h*h+g.y+g.x*(.02+.045*j)*if(fract(j*9)>.5,1,-1)+1.5*wind
   r = len(deep,g.z+(j-.5)*1.5*board+1.2*wind)+.10*snoise((g.x*.16+o.y,g.z*.55+o.x,g.y*.5))+3*eye
   q = g+o+(0,0,g.x*(h-.5)*.035+1.4*wind+1.2*eye)
   fibre = sfbm((q.x*.5,q.y*24,q.z*24),2,.8)
