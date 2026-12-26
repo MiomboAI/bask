@@ -3,44 +3,50 @@
 
 // ---- From the pan.
 
-// Browned where it lay in the pan: an even brown face that ends in wavering,
-// broken lines of darker fat, and from there turns gold and then pale. The
-// sides are a fine sponge with a few holes torn open, and hang over a crease.
-mat batter kind=0 high=1.6 brown=1 color=rgb(.70,.52,.215) crust=rgb(.52,.235,.078)
+// Browned where it lay in the pan: a freckled face that ends in wavering, broken
+// lines of darker fat, one inside the other, and from there turns gold and then
+// pale. The sides are a fine sponge, full of small holes along the middle, with
+// a few bubbles torn open, and hang over a crease.
+mat batter kind=0 high=1.6 brown=1 color=rgb(.79,.63,.335) crust=rgb(.50,.215,.062)
   q = p+kind*37
   d = len(p.x,p.z)
   // How far in from where the face bends down to the side.
   gap = min(high-p.y,p.y+.06)
   in = 5.65-d-1.5*max(gap-.08,0)+.42*sfbm(q*(.45,0,.45),4)
-  skin = smooth(-.05,.3,in)
-  gold = smooth(-.75,.1,in)
+  skin = smooth(-.12,.22,in+.10*sfbm(q*(3,1,3),3))
+  gold = smooth(-.95,.05,in+.3*sfbm(q*(.7,.7,.7),2)+.14*sfbm(q*(2.2,1,2.2),3))
+  side = smooth(.02,-.4,in)
   // There it crept outwards in the pan as it set, and burnt line by line.
-  line = in-.16+.3*sfbm(q*(.8,0,.8)+9,3)
-  seam = smooth(.17,.03,abs(line))*smooth(-.35,.3,sfbm(q*(.55,0,.55)+5,3))+.6*smooth(.09,.02,abs(line-.3))*smooth(0,.35,sfbm(q*(.5,0,.5)+21,3))
-  ring = sfbm((d*2.6+kind,atan(p.z,p.x)*.5,kind),3)
-  // Where a bubble kept the batter off the pan it stayed lighter.
+  line = in-.10+.22*sfbm(q*(.8,0,.8)+9,3)
+  inner = in-.52+.45*sfbm(q*(.6,0,.6)+21,3)
+  seam = max(smooth(.13,.02,abs(line))*smooth(-.45,.2,sfbm(q*(.55,0,.55)+5,3)),.75*smooth(.09,.015,abs(inner))*smooth(-.12,.3,sfbm(q*(.5,0,.5)+33,3)))
+  // Freckles, where the skin touched the pan or did not.
+  tone = .5*sfbm(q*(.35,.1,.35),3)+.55*sfbm(q*(2.6,.4,2.6),5)
   c = cells(q*(.8,.2,.8))
-  lace = .5*smooth(.3,.12,c)*step(.45,cellid(q*(.8,.2,.8)))-.35*smooth(.07,.02,abs(c-.34))
-  tone = .5*sfbm(q*(.35,.1,.35),3)+.3*sfbm(q*(2.6,.4,2.6),4)
-  v = cellid(q*(.75,1.3,.75))
-  torn = smooth(.10+.16*v,.03+.1*v,cells(q*(.75,1.3,.75))+.05*sfbm(q*4,3))*step(.72,v)
-  w = cellid(q*(3.4,4.6,3.4))
-  hole = smooth(.08+.26*w*w,.02,cells(q*(3.4,4.6,3.4)))*step(.5,w)
-  u = cellid(q*(12,15,12))
-  pore = smooth(.08+.36*u*u,.04,cells(q*(12,15,12)))
-  side = smooth(-.1,-.5,in)
-  open = max(torn,.6*hole)*side
-  fold = smooth(.26,0,abs(p.y-.72-.22*sfbm(q*.3+3,2)))*smooth(-.3,.35,sfbm(q*.25+5,2))
-  pale = color*(1+.09*sfbm(q*1.2,4)-.12*pore)*mix((1,1,1.12),(1,.97,.86),smooth(.1,1.1,p.y))
-  face = crust*(1+.3*tone+.16*ring)*(1+.35*lace)
-  color = mix(mix(pale,rgb(.66,.36,.08),.9*gold*gold),face,skin)
-  color = mix(color,rgb(.24,.06,.01),min(.85*seam,.9)*brown)*mix((1,1,1),(.52,.36,.2),max(smooth(.1,.7,open),.3*fold*side))
-  rough = mix(.85,.75,skin)
-  spec = .2
+  lace = .45*smooth(.3,.12,c)*step(.55,cellid(q*(.8,.2,.8)))
+  // Bubbles torn open on the side: a few wide ones, many fine ones that run
+  // together along the middle.
+  belt = smooth(.75,.1,abs(p.y-.72+.12*sfbm(q*.4,2)))
+  b = q*(1,1.25,1)+.10*sfbm(q*3,3)
+  u = cellid(b*1.15)
+  torn = smooth(.10+.20*u,.02+.13*u,cells(b*1.15))*step(.8,u)
+  v = cellid(b*4.2)
+  hole = smooth(.30*v,.30*v-.12,cells(b*4.2))*step(.54-.3*belt,v)
+  w = cellid(b*9.5)
+  pore = smooth(.40*w,.40*w-.16,cells(b*9.5))*step(.45-.3*belt,w)
+  open = max(torn,.85*hole,.6*pore)*side
+  fold = smooth(.2,0,abs(p.y-.42-.16*sfbm(q*.35+3,2)))*smooth(-.2,.35,sfbm(q*.3+5,2))
+  pale = color*(1+.12*sfbm(q*1.2,4)+.09*sfbm(q*8,3))*mix((1,1,1.08),(1,.95,.80),smooth(.2,1.2,p.y))
+  face = crust*(1+.6*tone)*(1+.7*lace)
+  color = mix(mix(pale,rgb(.68,.36,.075),.85*gold*gold),face,skin)
+  color = mix(color,rgb(.20,.045,.008),min(.9*seam,.9)*brown)*mix((1,1,1),(.60,.44,.26),max(open,.35*fold*side))
+  rough = mix(.9,.72,skin)
+  spec = .25
   sss = .8*(1-skin)
-  radius = (.08,.055,.035)
-  displace = .34*sfbm(q*(.2,.12,.2),2)*(1-.8*abs(n.y))+.035*sfbm(q*(.9,1.3,.9),3)-.15*fold*side-.26*torn*side-.12*hole*side
-  bump = .006*sfbm(q*(9,9,9),3)*(1-.6*skin)-.009*pore*side+(.008*ring-.014*smooth(.09,.03,cells(q*(1.7,.1,1.7))))*skin
+  radius = (.06,.045,.03)
+  displace = .34*sfbm(q*(.2,.12,.2),2)*(1-.8*abs(n.y))+.04*sfbm(q*(.9,1.3,.9),3)-.13*fold*side-.26*torn*side-.10*hole*side
+  bump = (.022*sfbm(q*7,4)-.045*pore)*side+(.009*sfbm(q*(6,1,6),4)-.012*smooth(.09,.03,cells(q*(1.7,.1,1.7))))*skin
+  soaks = .1
 
 // No two spread alike in the pan, and none stays quite flat.
 def pancake k=floor(0..6) : batter
@@ -48,64 +54,85 @@ def pancake k=floor(0..6) : batter
 
 // ---- Dairy.
 
-mat buttery color=rgb(.83,.70,.36)
-  foot = smooth(.16,.02,p.y+.06*sfbm(p*1.5,2))
-  color = color*(1+.05*sfbm(p*.8,3))*mix((1,1,1),(1,.9,.62),.7*foot)
-  rough = mix(.38+.12*sfbm(p*1.7,3),.08,foot)
+mat buttery color=rgb(.85,.69,.33)
+  foot = smooth(.2,.03,p.y+.08*sfbm(p*1.5,2))
+  color = color*(1+.04*sfbm(p*.8,3)+.03*sfbm(p*6,3))*mix((1,1,1),(1,.9,.6),.75*foot)
+  rough = mix(.42+.12*sfbm(p*1.7,3),.1,foot)
   sss = .9
-  radius = (.07,.055,.03)
-  bump = (.008*sfbm(p*(.7,9,.7),3)+.012*sfbm(p*(1.1,5,1.1),3))*(1-foot)
+  radius = (.045,.035,.02)
+  bump = (.010*sfbm(p*(.7,9,.7),3)+.012*sfbm(p*(1.1,5,1.1),3))*(1-foot)
 
-// A pat cut from the block, its edges just rounded, that softens at the foot
-// and stands in what has melted; the puddle reaches into what it lies on, so
-// that it follows every dip.
-def butter kinds=4 melt=.4 : buttery
+// A pat cut from the block, its edges just rounded, that sags at the foot and
+// leans a little, in what has melted; the puddle reaches into what it lies on,
+// so that it follows every dip.
+def butter kinds=4 melt=.5 : buttery
   k = rnd()*50
-  r = .04+.16*melt
-  solid 4,1.5,3.4 -smin(-boxed(p-(0,.62,0),(3.4,1.2,2.6)-2*r)+r-.05*sfbm(p*.8+k,3)-.14*smooth(.35,0,p.y),p.y,.05) res .035
+  r = .05+.12*melt
+  solid 4,1.6,3.9 -smin(-boxed(p-(0,.56+.05*p.x-.04*p.z,0),(3.1,1.1,2.8)-2*r)+r-.05*sfbm(p*.8+k,3)-melt*(.5*smooth(.4,0,p.y)+.35*smooth(.12,0,p.y)),p.y,.04) res .035
   if melt>0
-    solid 7,.5,6.4 p.y-.32*smooth(-.4,.5,1.5*melt-.6*sfbm(p*(.45,0,.45)+k,3)-boxed(p,(3.2,3,2.5))) oil color rgb(.9,.62,.12) depth .3 res .07 at 0,-.2,0
+    solid 7,.5,6.4 p.y-.30*smooth(-.4,.5,1.5*melt-.6*sfbm(p*(.45,0,.45)+k,3)-boxed(p,(2.9,3,2.7))) oil color rgb(.95,.74,.22) depth .3 res .07 at 0,-.2,0
 
 // ---- Berries.
 
 // Dark skin under a bloom of pale wax that rubs off where berries touch, and
-// at the top what is left of the flower: a ragged star around a dark pit.
+// at the top the pit that the flower left.
 mat blueberry_skin kind=0 bloom=.9
   q = p+kind*37
   d = len(p.x,p.z)
-  a = atan(p.z,p.x)
   up = step(.3,p.y)
-  star = .5+.5*cos(5*a+.7*sfbm(q*1.6,2))
-  rim = .2+.05*sfbm(q*3,2)
-  tip = rim+.05+.17*star*star
-  crown = up*smooth(tip+.02,tip-.05,d)*smooth(rim-.05,rim+.01,d)
-  pit = up*smooth(rim,rim-.07,d)
-  rub = smooth(.05,.38,sfbm(q*(2,.8,1.3),3))
-  wax = bloom*smooth(-.6,.1,sfbm(q*1.2+id*50,5)+.2*sfbm(q*9,3))*(1-.7*rub)*(1-pit)
-  color = mix(mix(rgb(.018,.014,.034),rgb(.12,.175,.32),wax),mix(rgb(.045,.035,.05),rgb(.012,.008,.010),pit),max(pit,.75*crown))
-  rough = mix(.24,.68,max(wax,crown,pit))
-  displace = .075*crown*(.4+.6*smooth(rim,tip,d))-.17*pit-.05*up*smooth(tip+.3,tip,d)+.035*sfbm(q*1.1,2)
-  bump = .003*sfbm(q*12,3)+.02*crown*sfbm(q*(9,2,9),2)
+  pit = up*smooth(.21,.13,d)
+  rub = smooth(.02,.3,sfbm(q*(2,.8,1.3),3)+.25*sfbm(q*(7,3,5),3))
+  wax = bloom*smooth(-.55,.15,sfbm(q*1.2+id*50,5)+.35*sfbm(q*11,4))*(1-.85*rub)*(1-pit)
+  color = mix(rgb(.010,.012,.036),rgb(.095,.165,.40),wax)*mix(1,.35,pit)
+  rough = mix(.2,.62,wax)
+  coat = .6*(1-wax)
+  coatrough = .12
+  displace = .035*smooth(.36,.2,d)*up-.2*pit+.035*sfbm(q*1.1,2)
+  bump = .004*sfbm(q*14,3)*wax
 
-def blueberry kinds=9 : blueberry_skin
-  ball .74 kind rnd()*9 scale .8..1.16,.76...92,.8..1.16 tilt 0..150,0..70
+// What is left of the flower: five torn, dry lobes around the pit.
+mat _crown : blueberry_skin
+  dry = smooth(.24,.36,len(p.x,p.z)+.05*sfbm(p*9,2))
+  color = mix(rgb(.03,.035,.075),rgb(.055,.036,.03),dry)*(1+.4*sfbm(p*12,2))
+  rough = .7
+  displace = 0
 
+def _blueberry_up kinds=9
+  k = rnd()*9
+  s = .7..1.1
+  group scale s*(.96..1.04),s*(.83...93),s
+    ball .74 blueberry_skin kind k
+    for i 5
+      extrude -.10,.13 -.13,.2 -.10,.27 -.02,.29+.09*rnd() .05,.26 .11,.24 .13,.18 .10,.13 height .025 _crown warp (p.x,p.y+1.475+(.05...14)*smooth(.12,.3,p.z)-.75*p.z*p.z,p.z) turn i*72+(-9..9)
+
+def blueberry
+  _blueberry_up tilt -100..100,-60..60 turn 0..360
+
+// Ripe from the tip up: that is deepest, the shoulder paler, and a ring under
+// the leaves, where no sun came, stays white. Between the seeds the flesh
+// swells into cushions, each with a glint of its own.
 mat strawberry_flesh kind=0
-  ripe = smooth(4.3,3.6,p.y+.4*sfbm(p*(1.1,.5,1.1)+kind,2))
-  color = mix(rgb(.72,.36,.17),rgb(.47,.013,.009),ripe)*(1+.2*sfbm(p*.9+id*20,3))
-  rough = .33
-  coat = .9
-  coatrough = .05+.07*smooth(-.3,.5,sfbm(p*1.3+kind,3))
-  sss = .65
-  radius = (.32,.05,.035)
-  displace = .2*sfbm(p*(.42,.3,.42)+kind,2)+.03*sfbm(p*1.6+kind,2)
+  q = p+kind
+  up = p.y/3.6+.12*sfbm(q*(.9,.35,.9),3)
+  blush = smooth(-.4,.5,sfbm(q*(.45,.3,.45)+7,2))
+  ripe = mix(rgb(.24,.004,.004),rgb(.45,.013,.009),smooth(.05,.8,up+.25*blush))
+  ripe = mix(ripe,rgb(.57,.07,.026),smooth(.74,1,up)*(.3+.5*blush))
+  color = mix(ripe,rgb(.72,.46,.27),smooth(.95,1.06,up+.05*sfbm(q*(4,.4,4),2)))*(1+.10*sfbm(q*2.1,3))
+  rough = .30
+  coat = 1
+  coatrough = .045+.08*smooth(-.2,.5,sfbm(q*1.3,3))
+  sss = .8
+  radius = (.13,.025,.018)
+  displace = .22*sfbm(q*(.42,.3,.42),2)+.035*sfbm(q*1.5,2)
+  bump = .004*sfbm(q*5,3)
 
 // Straw-coloured on the sunny side, green and red-brown elsewhere.
-mat pip color=rgb(.62,.38,.09)
+mat pip color=rgb(.62,.40,.10)
   stock = 1.1,1.5,5
   k = cellid(p*2.7)
-  color = mix(mix(color,rgb(.36,.36,.06),step(.62,k)),rgb(.36,.11,.03),step(.8,k))*(.75+.5*cellid(p*2.7+40))
-  rough = .35
+  color = mix(mix(color,rgb(.40,.40,.08),step(.55,k)),rgb(.26,.075,.022),step(.78,k))*(.7+.6*cellid(p*2.7+40))
+  rough = .3
+  coat = .5
 
 // Limp and light: it bends aside for whatever is heavier.
 mat sepal color=rgb(.16,.29,.055)
@@ -126,20 +153,20 @@ def _leaflet long=1.5 wide=.3 curl=.5 : sepal
 // Lance-shaped, folded along the middle, with a tooth here and there; the end
 // rolls up or hangs over the shoulder of the berry.
 def _calyx_leaf kinds=9 : sepal
-  l = 1.1..1.9
-  w = l*(.17...24)
-  roll = -.08...75
+  l = 1.1..2.1
+  w = l*(.2...28)
+  roll = -.25...6
   extrude 0,0 w*.7,l*.14 w,l*.36 w*1.12,l*.44 w*.86,l*.47 w*.62,l*.7 w*.2,l*.9 0,l -w*.25,l*.88 -w*.7,l*.66 -w*.92,l*.52 -w*1.1,l*.4 -w*.94,l*.32 -w*.66,l*.12 height .028 smooth warp (p.x+.25*(-1..1)*p.z*p.z/l,p.y+(.1...5)*abs(p.x)+roll*p.z*p.z*p.z/(l*l)-.04*p.z*p.z,p.z-.45*max(roll,0)*p.z*p.z*p.z*p.z/(l*l*l))
 
-// A cone, a wedge or a heart, by kind. Under the leaves the shoulder is pale.
+// A cone, a wedge or a heart, by kind; the seeds crowd at the tip.
 def _strawberry_up kinds=6
-  s = .86..1.12
+  s = .84..1.1
   k = rnd()*50
-  group scale 1.04..1.22,.85..1.15,.82..1
-    lathe 0,0 .5,.07 1.05*s,.75 1.52*s,1.8 1.7,2.75 1.4,3.45 .6,3.66 0,3.5 smooth strawberry_flesh kind k
-      cover 170 spiral press .07 where step(p.y,3.4) ball .07 pip seg 8 scale .7,.45,1.3
-    for i 11
-      _calyx_leaf at 0,3.62+.012*i,0 turn i*32.7+(-12..12)
+  group scale .98..1.2,.88..1.25,.84..1
+    lathe 0,0 .42,.06 .98*s,.7 1.46*s,1.75 1.68,2.7 1.45,3.35 .8,3.62 .3,3.5 0,3.45 smooth strawberry_flesh kind k
+      cover 190 spiral press .06 where step(p.y,3.4)*(1+1.5*smooth(2.2,.2,p.y)) ball .06 pip seg 8 scale .72,.42,1.15
+    for i 12
+      _calyx_leaf at 0,3.5+.012*i,0 turn i*31+(-12..12)
     tube 0,3.4,0 .08,4,.05 .25...5,4.5,.1 radius .07 sepal
 
 def strawberry
@@ -159,28 +186,38 @@ mat rind color=rgb(.76,.45,.008) kind=0
   displace = .09*sfbm(p*.6+kind,3)+.02*sfbm(p*1.7+kind,2)
   bump = -.022*dip+.006*sfbm(p*3,3)
 
-// A cut face seen along the fruit's axis: juice sacs in segments, walls,
-// pith and the edge of the rind.
-mat pulp r=2.7 parts=9 kind=0 color=rgb(.80,.60,.10) skin=rgb(.76,.45,.008)
+// A cut face seen along the fruit's axis: slim sacs of juice that hang from the
+// pith towards the core, clear enough to glow; thin walls, pith and the edge of
+// the rind.
+mat pulp r=2.7 parts=9 kind=0 color=rgb(.87,.74,.13) skin=rgb(.76,.45,.008)
   d = len(p.x,p.z)
   a = atan(p.z,p.x)/6.2832*parts+.25*sfbm(p*.7+kind,2)
   i = floor(a)
-  wall = (.5-abs(fract(a)-.5))*6.2832*d/parts
+  f = fract(a)
+  wall = (.5-abs(f-.5))*6.2832*d/parts
   pith = r*(.875+.03*sfbm(p*1.3+kind,3))-d
-  in = min(min(wall-.022,pith),d-r*.07)-.1*smooth(.35,0,wall)*smooth(.35,0,pith)
-  flesh = smooth(0,.04,in)
-  q = (d*1.25+3*cellid((floor(fract(a)*4),i,kind)),fract(a)*4,i*7+kind)
-  sac = smooth(.02,.3,crack(q))
-  white = mix(rgb(.72,.62,.38),color,.25)
-  color = mix(mix(white,skin,smooth(.1,.04,r-d)),color*(.72+.28*sac)*(.8+.4*cellid(q)),flesh)
-  rough = mix(.55,.12,flesh)
+  in = min(min(wall-.020,pith),d-r*(.075+.03*sfbm(p*4+kind,2)))-.1*smooth(.35,0,wall)*smooth(.35,0,pith)
+  flesh = smooth(0,.03,in)
+  q = (d*1.15+3*cellid((floor(f*6),i,kind))+.2*sfbm(p*1.5,2),f*6+.25*sfbm(p*1.1+kind,2),i*7+kind)
+  sac = smooth(0,.34,crack(q))
+  white = mix(rgb(.84,.76,.54),color,.10)
+  color = mix(mix(white,skin,smooth(.09,.03,r-d)),color*(.62+.42*sac)*(.85+.3*cellid(q)),flesh)
+  rough = mix(.6,.10,flesh)
   coat = flesh
-  coatrough = .05
+  coatrough = .04
   sss = mix(.6,1,flesh)
-  radius = .17
-  displace = .05*flesh*sac-.03*flesh+.02*sfbm(p*2,3)*(1-flesh)
+  radius = (.42,.34,.12)
+  displace = .06*flesh*sac-.03*flesh+.02*sfbm(p*2,3)*(1-flesh)
+  bump = .035*flesh*sac
 
-def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 skin=rgb(.76,.45,.008) flesh=rgb(.80,.60,.10) : rind
+mat _seed color=rgb(.70,.58,.35)
+  color = color*(1+.2*sfbm(p*2+id*9,3))
+  rough = .4
+  coat = .6
+  coatrough = .12
+  sss = .4
+
+def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 seeds=2 skin=rgb(.76,.45,.008) flesh=rgb(.87,.74,.13) : rind
   k = rnd()*50
   m = long*.5
   if cut==0
@@ -188,6 +225,9 @@ def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 skin=rgb(.76,.45,.008) flesh=r
   if cut==1
     lathe 0,0 r*.13,.02 r*.24,m*.08 r*.6,m*.26 r*.93,m*.65 r,m smooth color skin kind k
     lathe 0,m r,m r*.985,m-.4 pulp r r parts parts kind k color flesh skin skin
+    for i seeds
+      group turn i*140+(0..100)
+        lathe 0,0 .06,.08 .19,.45 .22,.7 .12,.92 0,.97 smooth _seed tilt 86..94,0 at 0,m-(0...12),r*(.2...36)
   if cut==2
     lathe r*.99,0 r,.25 r*.99,.5 color skin kind k
     lathe 0,.5 r*.99,.5 pulp r r parts parts kind k color flesh skin skin
@@ -200,7 +240,7 @@ def orange half=off slice=off
   _citrus r 3.7 long 7.1 parts 10 cut half+2*slice skin rgb(.62,.20,.008) flesh rgb(.86,.21,.006) tilt (half+slice<.5)*(20..98)+half*(38..48),0 turn if(half,-40..40,0..360)
 
 def lime half=off slice=off
-  _citrus r 2.3 long 5.6 parts 10 cut half+2*slice skin rgb(.09,.16,.012) flesh rgb(.42,.52,.10) tilt (half+slice<.5)*(82..98)+half*(38..48),0 turn if(half,-40..40,0..360)
+  _citrus r 2.3 long 5.6 parts 10 seeds 0 cut half+2*slice skin rgb(.09,.16,.012) flesh rgb(.42,.52,.10) tilt (half+slice<.5)*(82..98)+half*(38..48),0 turn if(half,-40..40,0..360)
 
 // ---- Bread.
 
@@ -214,6 +254,7 @@ mat crumb kind=0 color=rgb(.74,.60,.39)
   color = color*(1+.05*sfbm(q*.5,3))*mix((1,1,1),(.78,.62,.42),max(holes,.36*fine))
   rough = .9
   sss = .85
+  soaks = .15
   radius = (.12,.08,.05)
   displace = -.3*holes+.05*sfbm(q*1.6,3)
   bump = .03*sfbm(q*9,3)-.05*fine
@@ -278,7 +319,7 @@ mat drupe color=rgb(.31,.006,.016)
 
 def _raspberry_up kinds=4 : drupe
   lathe .35,.75 .75,.4 .98,.75 .92,1.45 .6,2 0,2.25 0,1.6 .3,1.3 .35,.75 smooth at 0,-.18,0
-    cover 88 spiral where step(.43,p.y)
+    cover 66 spiral where step(.43,p.y)
       ball .21..0.25 seg 20 at 0,-.2,0
       tube 0,.2,0 .02..0.07,.27,0 .06..0.18,.26...38,.03 radius .004 seg 5 color rgb(.42,.20,.08)
 
@@ -494,44 +535,45 @@ def cheese kinds=3 : cheese_paste
 
 // A strip of dough and butter in layers, wide at one end, rolled up from there
 // and bent into a crescent: on both sides of the middle its edge winds outwards
-// in a spiral, torn and lifted, with pale layers in the break. Each lap is
-// palest where the one above it kept the heat off, darkest just before its own
-// edge. The skin has flaked away in places.
-mat pastry kind=0 color=rgb(.42,.18,.05) pale=rgb(.74,.52,.26)
+// in a spiral. Darkest is the lip of every lap.
+mat pastry kind=0 color=rgb(.38,.14,.034) pale=rgb(.66,.40,.15)
   q = p+kind*37
   // Along the crescent, whose middle lies at z -2, and around its body.
   along = 6*atan(p.x,4-p.z)
-  thick = .55+2.25*(1-pow(min(abs(along)/7.6,1),1.7))
+  thick = .8+2*(1-pow(min(abs(along)/7.6,1),1.9))
   turn = atan(len(p.x,p.z-4)-6,p.y-.84*thick)/6.2832
   far = abs(along)
-  lap = far/2.35+.13*sin(1.5*far+kind+2*step(0,along))*smooth(.2,1.6,far)-turn+.5+.07*sfbm(q*(.9,.9,.9),4)
+  lap = far/2.35+.13*sin(1.5*far+kind+2*step(0,along))*smooth(.2,1.6,far)-turn+.5+.05*sfbm(q*.9,3)
   i = floor(lap)
   f = fract(lap)
   // Over a lap and around the body, in cm.
   o = (2.35*f,turn*6.2832*thick,i*7+kind)
-  // Its edge is a stair of four leaves, each a little shorter than the one
-  // below it and singed along its own rim.
-  e = clamp((f-.8+.03*sfbm(o*(.4,.5,1)+7,3))/.18)*4+.3*sfbm(o*(.6,.9,1),3)*smooth(.7,.85,f)
-  leaf = floor(e)
-  rim = smooth(.72,.95,fract(e))
-  rise = smooth(-.05,.55,f)*(1-.24*clamp(leaf+smooth(.88,1,fract(e)),0,4))
-  tear = sfbm(o*(1.1,.45,1),5)
-  skin = smooth(-.12,-.07,tear)
-  c = cells(q*2.3)
-  blister = smooth(.4,.1,c)*step(.62,cellid(q*2.3))*skin
-  wrinkle = sfbm(o*(5,.9,1),4)
-  bake = clamp(.12+.62*smooth(.05,.7,f)+.2*n.y+.42*sfbm(q*.7,2)+.16*sfbm(q*2.4,3)+.2*blister-.3*(1-skin))
-  brown = mix(color*1.6,color*(.46,.36,.32),smooth(.55,1.15,bake))
-  open = smooth(.6,1.1,e)
-  color = mix(mix(pale,brown,smooth(.05,.5,bake)),mix(pale*(1.05,1,.9),brown*.75,rim),.8*open)*(1+.22*wrinkle)
-  rough = .5+.25*(1-skin)
-  coat = .55*skin*(1-open)
-  coatrough = .16+.22*smooth(-.3,.4,sfbm(q*2.1,3))
-  sss = .25
+  // Every lap ends in sheets of dough that stop one behind the other: thin
+  // edges side by side, all the way around, browned along their rims; some
+  // are torn off early or stick together.
+  s = 20*f+1.3*sfbm(o*(.3,.26,1)+3,3)+.35*sfbm(o*(2,.8,1),3)
+  sheet = fract(s)
+  there = smooth(-.42,.35,sfbm((floor(s)*2.3,o.y*.5,o.z),3)+.3*sfbm(o*(1,1.6,1),2))
+  leaves = max(smooth(.20,.42,f+.2*sfbm(o*(.3,.4,1)+9,3)),smooth(6.3,7,far))
+  edge = smooth(.3,.85,sheet)*smooth(1,.9,sheet)*there
+  // Before that lies a smooth skin with blisters, under a wash of egg.
+  c = cells(q*2.1)
+  blister = smooth(.42,.1,c)*step(.55,cellid(q*2.1))*(1-leaves)
+  wrinkle = sfbm(o*(6,.9,1),4)
+  lip = smooth(.16,.02,f)
+  bake = clamp(.42+.26*n.y+.45*sfbm(q*.6,2)+.24*sfbm(q*2.4,3)+.25*blister+.35*lip)
+  brown = mix(mix(pale,color,smooth(0,.4,bake)),color*(.36,.30,.34),smooth(.35,1.05,bake))
+  dough = mix(pale,color*1.3,.8*smooth(.15,1,bake+.3*wrinkle))
+  color = mix(brown*(1+.2*wrinkle),mix(dough,brown*.7,.85*edge),leaves)*mix(1,.62,smooth(.14,0,sheet)*leaves*there)
+  rough = mix(.36,.6,leaves*(1-edge))
+  coat = mix(.9,.65*edge,leaves)
+  coatrough = .10+.18*smooth(-.3,.4,sfbm(q*2.1,3))
+  sss = .2
   radius = (.09,.05,.025)
   sole = smooth(-.55,-.9,n.y)
-  displace = (.15*thick*rise+.05*blister-.05*smooth(-.1,-.3,tear))*(1-.8*sole)+.12*sfbm(q*.45,2)*(1-sole)
-  bump = .03*skin+.012*(wrinkle+sfbm(o*(11,2.5,1),4))+.006*sfbm(q*9,3)
+  rise = smooth(-.03,.08,f)*(1-.6*smooth(.25,1,f))
+  displace = (.17*thick*rise+.07*blister+.03*edge*leaves)*(1-.8*sole)+.14*sfbm(q*.45,2)*(1-sole)
+  bump = .035*edge*leaves+.014*wrinkle+.014*(1-leaves)*sfbm(q*(3,3,3),3)+.007*sfbm(q*9,3)
 
 // What came off the crust.
 mat flaky : pastry
@@ -542,7 +584,7 @@ def flake kinds=7 size=.2...75 : flaky kind rnd()*50
   extrude 0,-.4*size .5*size,-.3*size .3*size,.1*size .55*size,.4*size -.1*size,.5*size -.45*size,.2*size -.35*size,-.25*size height .02 warp (p.x,p.y+(.3..1.1)*(p.x*p.x+.3*p.z*p.z)/size,p.z)
 
 def croissant kinds=4 crumbs=14 : pastry
-  tube 6*sin(1.267*(2*u-1)),.84*(.55+2.25*(1-pow(abs(2*u-1),1.7))),4-6*cos(1.267*(2*u-1)),.55+2.25*(1-pow(abs(2*u-1),1.7)) flat 1.1 kind rnd()*50 warp (p.x,-smin(-p.y,0,.25),p.z) scale .95..1.06
+  tube 6*sin(1.267*(2*u-1)),.84*(.8+2*(1-pow(abs(2*u-1),1.9))),4-6*cos(1.267*(2*u-1)),.8+2*(1-pow(abs(2*u-1),1.9)) flat 1.1 kind rnd()*50 warp (p.x,-smin(-p.y,0,.25),p.z) scale .95..1.06
   for j crumbs
     a = -1.4..1.4
     d = if(rnd()<.6,8.7..10.2,1.6..3.6)
@@ -612,14 +654,24 @@ def sugar_cube kinds=4 : sugar
 mat _crack kind=0 : air
   bump = .03*sfbm(p*2+kind,2)
 
-// Clear outside, where it froze slowly, cloudy within, with a crack or two.
-def ice_cube size=2.4 kinds=4 : ice
+// Ice freezes from the outside in and drives the air before it: clear around,
+// fine needles and strings of bubbles at heart, thinning out towards the faces,
+// with a few cracks across.
+mat _needle : air
+  bump = 0
+
+def ice_cube size=2.6 kinds=4 : ice
   k = rnd()*50
   m = size*.5
   solid size+.5,size+.4,size+.5 boxed(p-(0,m,0),(size-.6,size-.7,size-.6))-.3+.10*(1.3-len(p.x,p.y-m,p.z)/m)+.10*sfbm(p*.7+k,2)+.012*sfbm(p*2.4+k,2) res .05
-  solid size,size,size mix(len(p.x,(p.y-m)*.9,p.z),max(abs(p.x),abs(p.y-m),abs(p.z))*1.15,.6)-m*(.24+.5*ridge(norm(p-(0,m,0))*4.1+k,2)+.2*sfbm(p*1.5+k,2)) _cloud res .05
-  for i 2
-    lathe 0,-.007 .4,-.005 .75,0 .4,.005 0,.007 smooth _crack kind k+i*9 tilt rnd(20,160),0 turn rnd(0,360) at rnd(-.3,.3),m+rnd(-.3,.3),rnd(-.3,.3)
+  for i 240
+    d = m*(.04+.62*rnd())
+    l = m*(.05...3)
+    tube 0,d,0 -.02...02,d+l*.5,0 0,d+l,0 radius .003...012 seg 4 _needle tilt 0..180,0 turn 0..360 at m*(-.3...3),m*(.75..1.25),m*(-.3...3)
+  for i 40
+    ball .012...04 seg 8 _needle at m*(-.45...45),m*(.5..1.5),m*(-.45...45)
+  for i 3
+    lathe 0,-.007 .4,-.005 .75,0 .4,.005 0,.007 smooth _crack kind k+i*9 tilt 20..160,0 turn 0..360 scale .6..1.3,1,.5..1 at m*(-.3...3),m*(.7..1.3),m*(-.3...3)
 
 // Fibres run along the stick; the scraped outside shows paler streaks.
 mat bark color=rgb(.22,.082,.030)
