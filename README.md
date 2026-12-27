@@ -9,10 +9,10 @@
 dependency is ffmpeg.**
 
 [![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fderekblair%2Femulsion%2Fbadges%2Ftests.json)](tools/test)
-[![Licence: MIT](https://img.shields.io/badge/licence-MIT-1c9bd1)](LICENSE)
-[![Rust, no other crates](https://img.shields.io/badge/Rust-no_other_crates-d6277e?logo=rust)](Cargo.lock)
-[![Needs only ffmpeg](https://img.shields.io/badge/needs-only_ffmpeg-f2b705?logo=ffmpeg)](crates/cli/src/encode.rs)
-![No GPU](https://img.shields.io/badge/GPU-none-1b1714)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-57606a)](LICENSE)
+[![Rust, no other crates](https://img.shields.io/badge/Rust-no_other_crates-57606a?logo=rust)](Cargo.lock)
+[![Needs only ffmpeg](https://img.shields.io/badge/needs-only_ffmpeg-57606a?logo=ffmpeg)](crates/cli/src/encode.rs)
+![No GPU](https://img.shields.io/badge/GPU-none-57606a)
 
 Paste this to your coding agent:
 
