@@ -29,8 +29,11 @@ pub fn render(args: &Args) -> Result<(), String> {
     let source = Source::open(args)?;
     let film = &source.film;
     let ((w, h), fps) = (args.size((film.w, film.h)), film.fps);
+    if args.on("draft") && args.on("spp") {
+        return Err("--draft says itself how many paths of light there are: leave out that or --spp".into());
+    }
     let spp = args.num("spp").or(args.on("draft").then(|| fewest(w, h).min(1.0)));
-    let out = args.get("o").unwrap_or("out.mp4");
+    let out = args.get("o").expect("has a default");
     let format = Format::of(out)?;
     let mut enc = None;
     let start = Instant::now();
@@ -38,7 +41,7 @@ pub fn render(args: &Args) -> Result<(), String> {
     let clock = if args.on("apart") { Clock::apart() } else { Clock::default() };
     let mut cache = Cache::default();
     let mut track = Track { fade: film.fades(), ..Track::default() };
-    for s in source.shots(args) {
+    for s in source.shots(args)? {
         let frames = film.frames(s);
         let mut take = Take::new(&source, s, std::mem::take(&mut cache), (w, h), spp)?;
         let (a, b) = args.range("frames").unwrap_or((0, frames));

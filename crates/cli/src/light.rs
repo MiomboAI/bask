@@ -4,7 +4,7 @@
 use crate::args::Args;
 use crate::source::list;
 use em_base::{color, img, v3, Xf, V3};
-use em_lang::{Cache, Film};
+use em_lang::{Cache, Film, Kind};
 use em_post::expose::Paper;
 use em_post::{develop, still, to_bytes, Exposure};
 use em_render::env::{texel_angle, texel_dir};
@@ -17,20 +17,29 @@ const H: usize = W / 2;
 /// Where the light is taken: a hand's breadth above the table.
 const SPOT: V3 = v3(0.0, 8.0, 0.0);
 
-/// `em light FILE`, or the name of a place in place of the file.
+/// The film of that name, or else one that shows the place of that name.
+fn text(args: &Args) -> Result<String, String> {
+    let place = args.file();
+    args.source().or_else(|e| {
+        let library = Film::compile("").map_err(|e| list("std", &e))?;
+        // Something may be said about it: `bar lux 40`.
+        let meant = library.explain(place.split(' ').next().unwrap_or_default());
+        if meant.iter().all(|e| e.kind != Kind::Place) {
+            return Err(format!("{e}; nor is there a place of that name, em words lists them"));
+        }
+        // A crumb to look at brings the camera indoors, where no wall is taken
+        // out of its way.
+        Ok(format!("{place}\nball .3 at 0,0"))
+    })
+}
+
 pub fn light(args: &Args) -> Result<(), String> {
-    // A crumb to look at brings the camera indoors, where no wall is taken
-    // out of its way.
-    let text = args.source().unwrap_or_else(|_| format!("{}\nball .3 at 0,0", args.file));
-    let fail = |e: Vec<em_lang::Error>| list(&args.file, &e);
-    let film = Film::compile(&text).map_err(fail)?;
+    let fail = |e: Vec<em_lang::Error>| list(args.file(), &e);
+    let film = Film::compile(&text(args)?).map_err(fail)?;
     let mut scene = film.stage(0, Cache::default()).map_err(fail)?.scene(0).map_err(fail)?;
     let camera = Camera { xf: [Xf::translate(SPOT); 2], panorama: true, flaws: 0.0, ..Camera::default() };
     scene.camera = camera.clone();
-    let spp = args.num("spp").unwrap_or(16.0);
-    if spp < 1.0 {
-        return Err("em light takes whole paths per pixel".into());
-    }
+    let spp = args.num("spp").expect("has a default");
     let set = Settings { w: W, h: H, spp: spp as u32, exact: true, ..Settings::default() };
     let px = still(&trace(&scene, &mut ShotCache::new(Some(still), 0), &set));
 

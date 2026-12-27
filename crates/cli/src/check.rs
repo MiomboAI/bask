@@ -5,7 +5,7 @@
 use crate::args::Args;
 use crate::phrase::{few, short};
 use crate::report::{complaints, event, light, sight};
-use crate::source::{list, Source};
+use crate::source::Source;
 use em_lang::{Cache, Film, Sight, What};
 use std::collections::HashSet;
 
@@ -15,7 +15,7 @@ const LINES: usize = 10;
 pub fn check(args: &Args) -> Result<(), String> {
     let source = Source::open(args)?;
     let film = &source.film;
-    let shots = source.shots(args);
+    let shots = source.shots(args)?;
     say!("{}", title(film));
     let mut cache = Cache::default();
     let mut said = HashSet::new();
@@ -57,14 +57,6 @@ pub fn check(args: &Args) -> Result<(), String> {
     }
     if let Some(names) = never.filter(|n| !n.is_empty() && shots.len() == film.shots.len()) {
         say!("! in none of the shots: {}", few(&names));
-    }
-    Ok(())
-}
-
-pub fn words() -> Result<(), String> {
-    let film = Film::compile("").map_err(|e| list("std", &e))?;
-    for (about, names) in film.words() {
-        say!("{about}: {}", names.join(" "));
     }
     Ok(())
 }

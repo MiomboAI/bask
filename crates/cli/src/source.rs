@@ -10,16 +10,18 @@ pub struct Source {
 
 impl Source {
     pub fn open(args: &Args) -> Result<Source, String> {
-        let film = Film::compile(&args.source()?).map_err(|e| list(&args.file, &e))?;
-        Ok(Source { file: args.file.clone(), film })
+        let film = Film::compile(&args.source()?).map_err(|e| list(args.file(), &e))?;
+        Ok(Source { file: args.file().into(), film })
     }
 
     /// The shots asked for: one, or all.
-    pub fn shots(&self, args: &Args) -> Vec<usize> {
+    pub fn shots(&self, args: &Args) -> Result<Vec<usize>, String> {
         let all = self.film.shots.len();
-        match args.num("shot") {
-            Some(n) => vec![(n as usize).clamp(1, all) - 1],
-            None => (0..all).collect(),
+        match args.num("shot").map(|n| n as usize) {
+            Some(n) if (1..=all).contains(&n) => Ok(vec![n - 1]),
+            Some(n) if all == 1 => Err(format!("{}: there is no shot {n}, only one", self.file)),
+            Some(n) => Err(format!("{}: there is no shot {n}, only 1 to {all}", self.file)),
+            None => Ok((0..all).collect()),
         }
     }
 

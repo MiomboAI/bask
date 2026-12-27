@@ -1,34 +1,47 @@
-//! Command line: `em COMMAND FILE --key value`. What is not understood is an
-//! error, never passed over.
+//! Command line: `em COMMAND FILE --key value`, read by the table in
+//! `commands`. What is not understood is an error, never passed over.
 
+use crate::commands::{find, Command};
 use em_render::Settings;
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 
 #[derive(Debug)]
 pub struct Args {
-    pub command: String,
-    pub file: String,
-    opts: HashMap<String, String>,
+    pub command: &'static Command,
+    /// What stands without a dash: a film, or names.
+    pub words: Vec<String>,
+    opts: HashMap<&'static str, String>,
 }
 
-const SWITCHES: &[&str] = &["draft", "raw", "refs", "alone", "apart"];
+/// What the value of an option looks like.
+#[derive(Debug)]
+pub struct Form {
+    /// Stands for it where the option is explained.
+    pub sign: &'static str,
+    /// The same in words, for those who wrote something else.
+    pub like: &'static str,
+    pub fits: fn(&str) -> bool,
+}
 
-/// Options with a value, what that looks like, and whether a text does.
-const OPTIONS: &[(&str, &str, fn(&str) -> bool)] = &[
-    ("o", "a file", |_| true),
-    ("only", "names, as mug,honey", |_| true),
-    ("shot", "a number", |v| number(v).is_some()),
-    ("spp", ".25, .5, .75 or a whole number", |v| number(v).is_some_and(Settings::can_have)),
-    ("passes", "a number", |v| number(v).is_some()),
-    ("zoom", "how much larger, or that and a place, as 5,-.6,.5", |v| v.split(',').all(|v| number(v).is_some())),
-    ("threads", "a number", |v| number(v).is_some()),
-    ("at", "seconds, as 1.5,4", |v| v.split(',').all(|v| number(v).is_some())),
-    ("frames", "a number, or two as 0..24", |v| range(v).is_some()),
-    ("size", "a width, or both as 1280x720", |v| size(v).is_some()),
-];
+pub const FILE: Form = Form { sign: "FILE", like: "a file", fits: |_| true };
+pub const NAMES: Form = Form { sign: "A,B,..", like: "names, as mug,honey", fits: |_| true };
+pub const WHOLE: Form = Form { sign: "N", like: "a whole number, 1 or more", fits: |v| v.parse::<u32>().is_ok_and(|n| n > 0) };
+pub const PATHS: Form = Form { sign: "N", like: ".25, .5, .75 or a whole number", fits: |v| number(v).is_some_and(Settings::can_have) };
+pub const PART: Form = Form { sign: "K[,X,Y]", like: "how much larger, or that and a place, as 5,-.6,.5", fits: |v| list(v).is_some_and(|k| k[0] > 0.0 && k.len() < 4) };
+pub const SECONDS: Form = Form { sign: "T,T,..", like: "seconds, as 1.5,4", fits: |v| list(v).is_some() };
+pub const FRAMES: Form = Form { sign: "A..B", like: "a number, or two as 0..24", fits: |v| range(v).is_some() };
+pub const SIZE: Form = Form { sign: "W[xH]", like: "a width from 16 to 8192, or both sides as 1280x720", fits: |v| size(v).is_some() };
+
+/// Pixels along one side of a picture.
+const SIDE: RangeInclusive<usize> = 16..=8192;
 
 fn number(v: &str) -> Option<f32> {
-    v.trim().trim_end_matches('s').parse().ok()
+    v.trim().trim_end_matches('s').parse().ok().filter(|v: &f32| v.is_finite())
+}
+
+fn list(v: &str) -> Option<Vec<f32>> {
+    v.split(',').map(number).collect()
 }
 
 fn range(v: &str) -> Option<(usize, usize)> {
@@ -41,40 +54,54 @@ fn range(v: &str) -> Option<(usize, usize)> {
 
 /// Width, and height if it is given.
 fn size(v: &str) -> Option<(usize, Option<usize>)> {
+    let side = |v: &str| v.parse().ok().filter(|n| SIDE.contains(n));
     match v.split_once('x') {
-        Some((w, h)) => Some((w.parse().ok()?, Some(h.parse().ok()?))),
-        None => Some((v.parse().ok()?, None)),
+        Some((w, h)) => Some((side(w)?, Some(side(h)?))),
+        None => Some((side(v)?, None)),
     }
 }
 
 impl Args {
+    /// Read a command line. Asked for help anywhere on it, that is what is
+    /// given, about the command it names.
     pub fn parse(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
-        let command = it.next().unwrap_or_default();
-        let (mut file, mut opts) = (String::new(), HashMap::new());
+        let asks = |a: &str| ["--help", "-help", "-h", "-?"].contains(&a);
+        let help = |about: Option<&str>| Ok(Args { command: find("help")?, words: about.map(String::from).into_iter().collect(), opts: HashMap::new() });
+        let command = match it.next() {
+            Some(c) if !asks(&c) => find(&c)?,
+            _ => return help(None),
+        };
+        let mut args = Args { command, words: vec![], opts: HashMap::new() };
         while let Some(a) = it.next() {
+            if asks(&a) {
+                return help(Some(command.name));
+            }
             let Some(k) = a.strip_prefix("--").or(a.strip_prefix('-')) else {
-                if !file.is_empty() {
-                    return Err(format!("one file at a time: {file} or {a}"));
-                }
-                file = a;
+                args.words.push(a);
                 continue;
             };
-            if SWITCHES.contains(&k) {
-                opts.insert(k.to_string(), String::new());
-                continue;
+            let (k, given) = k.split_once('=').map_or((k, None), |(k, v)| (k, Some(v.to_string())));
+            let option = command.option(k).ok_or_else(|| command.lacks(k))?;
+            let v = match (&option.value, given) {
+                (None, None) => String::new(),
+                (None, Some(_)) => return Err(format!("{} takes no value", option.flag())),
+                (Some(form), given) => given.or_else(|| it.next()).filter(|v| (form.fits)(v)).ok_or_else(|| format!("{} takes {}", option.flag(), form.like))?,
+            };
+            if args.opts.insert(option.name, v).is_some() {
+                return Err(format!("{} is given twice", option.flag()));
             }
-            let (_, what, fits) = OPTIONS.iter().find(|o| o.0 == k).ok_or_else(|| {
-                let all: Vec<&str> = OPTIONS.iter().map(|o| o.0).chain(SWITCHES.iter().copied()).collect();
-                format!("there is no option {a}, only {}", all.join(" "))
-            })?;
-            let v = it.next().filter(|v| fits(v)).ok_or_else(|| format!("{a} takes {what}"))?;
-            opts.insert(k.to_string(), v);
         }
-        Ok(Args { command, file, opts })
+        command.takes(&args.words)?;
+        Ok(args)
     }
 
+    /// The film or the name a command is about, empty if it may do without.
+    pub fn file(&self) -> &str {
+        self.words.first().map_or("", |w| w)
+    }
+    /// What an option is set to, or what holds if it is not given.
     pub fn get(&self, k: &str) -> Option<&str> {
-        self.opts.get(k).map(|s| s.as_str())
+        self.opts.get(k).map(|s| s.as_str()).or_else(|| self.command.option(k)?.default)
     }
     pub fn on(&self, k: &str) -> bool {
         self.opts.contains_key(k)
@@ -87,15 +114,16 @@ impl Args {
         self.get(k).and_then(range)
     }
     pub fn list(&self, k: &str) -> Option<Vec<f32>> {
-        Some(self.get(k)?.split(',').filter_map(number).collect())
+        self.get(k).and_then(list)
     }
     /// Picture size: `W` keeps the film's shape, `WxH` sets both.
     pub fn size(&self, film: (usize, usize)) -> (usize, usize) {
         let (w, h) = self.get("size").and_then(size).unwrap_or((film.0, Some(film.1)));
-        (w & !1, h.unwrap_or(w * film.1 / film.0) & !1)
+        // A strip is never thinner than video can be.
+        (w & !1, (h.unwrap_or(w * film.1 / film.0) & !1).max(2))
     }
     pub fn source(&self) -> Result<String, String> {
-        std::fs::read_to_string(&self.file).map_err(|e| format!("{}: {e}", self.file))
+        std::fs::read_to_string(self.file()).map_err(|e| format!("{}: {e}", self.file()))
     }
 }
 
@@ -109,22 +137,55 @@ mod tests {
 
     #[test]
     fn options_are_read() {
-        let a = parse("render a.em --size 1280 --frames 4..8 --apart -o a.mp4 --at 1.5s,4").unwrap();
-        assert_eq!((a.command.as_str(), a.file.as_str(), a.get("o")), ("render", "a.em", Some("a.mp4")));
+        let a = parse("render a.em --size 1280 --frames 4..8 --apart -o a.mp4").unwrap();
+        assert_eq!((a.command.name, a.file(), a.get("o")), ("render", "a.em", Some("a.mp4")));
         assert_eq!((a.size((1920, 1080)), a.range("frames"), a.on("apart")), ((1280, 720), Some((4, 8)), true));
-        assert_eq!((a.list("at"), a.on("raw"), a.num("spp")), (Some(vec![1.5, 4.0]), false, None));
-        assert_eq!(parse("render a.em --size 640x640 --frames 7..").unwrap().size((1920, 1080)), (640, 640));
+        assert_eq!((a.on("draft"), a.num("spp")), (false, None));
+        assert_eq!(parse("render a.em --size=640x640 --frames 7..").unwrap().size((1920, 1080)), (640, 640));
+        assert_eq!(parse("look a.em --size 33").unwrap().size((4000, 100)), (32, 2));
+        assert_eq!(parse("look --at 1.5s,4 a.em").unwrap().list("at"), Some(vec![1.5, 4.0]));
+        assert_eq!(parse("words mug glazed").unwrap().words, ["mug", "glazed"]);
+    }
+
+    #[test]
+    fn without_an_option_its_default_holds() {
+        let a = parse("look a.em").unwrap();
+        assert_eq!((a.num("spp"), a.get("o"), a.get("size"), a.on("spp")), (Some(24.0), Some("look.png"), None, false));
+        assert_eq!(parse("look a.em --spp 2 -o b.png").unwrap().num("spp"), Some(2.0));
+    }
+
+    #[test]
+    fn help_is_given_wherever_it_is_asked_for() {
+        for (line, about) in [("--help", ""), ("-h", ""), ("help", ""), ("look --help", "look"), ("look a.em --raw -h", "look"), ("help look", "look")] {
+            let a = parse(line).unwrap();
+            assert_eq!((a.command.name, a.file()), ("help", about), "{line}");
+        }
+        assert_eq!(Args::parse(std::iter::empty()).unwrap().command.name, "help");
     }
 
     #[test]
     fn what_is_not_understood_is_an_error() {
         for (line, about) in [
-            ("render a.em --samples 4", "no option --samples"),
+            ("render a.em --samples 4", "em render does not know --samples, only"),
+            // An option of another command would be without effect.
+            ("look a.em --draft", "em look does not know --draft, only --at"),
+            ("card --size 640", "em card has no options"),
             ("render a.em --frames 4,8", "0..24"),
             ("render a.em --spp", "--spp takes .25, .5, .75 or a whole number"),
             ("render a.em --spp 1.5", "--spp takes .25, .5, .75 or a whole number"),
             ("render a.em --size big", "1280x720"),
-            ("render a.em b.em", "one file"),
+            ("render a.em --size 0", "from 16 to 8192"),
+            ("look a.em --size 640x99999", "from 16 to 8192"),
+            ("look a.em --zoom 0", "--zoom takes how much larger"),
+            ("look a.em --at 1,,2", "--at takes seconds"),
+            ("look a.em --at nan", "--at takes seconds"),
+            ("look a.em --raw --spp 4 --raw", "--raw is given twice"),
+            ("render a.em --draft=1", "--draft takes no value"),
+            ("render a.em --shot 1.5", "--shot takes a whole number"),
+            ("render a.em b.em", "one FILE: a.em or b.em"),
+            ("render", "em render needs a FILE, as in: em render "),
+            ("lok a.em", "no command 'lok' (did you mean look?)"),
+            ("a.em", "em help lists"),
         ] {
             let e = parse(line).expect_err(line);
             assert!(e.contains(about), "{line}: {e}");

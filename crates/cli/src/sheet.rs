@@ -12,6 +12,10 @@ use em_render::{render as trace, Settings, ShotCache};
 /// Differences from photographs told per picture.
 const REMARKS: usize = 3;
 
+/// Width of a picture by itself, and of all that stand side by side.
+pub const ALONE: usize = 960;
+pub const ABREAST: usize = 1600;
+
 /// Which moments of which shots to show: the middle of each, unless times are
 /// given. Those count from the start of the film, or of the only shot.
 fn moments(film: &Film, shots: Vec<usize>, times: Option<Vec<f32>>) -> Vec<(usize, Vec<f32>)> {
@@ -38,16 +42,12 @@ fn moments(film: &Film, shots: Vec<usize>, times: Option<Vec<f32>>) -> Vec<(usiz
 pub fn look(args: &Args) -> Result<(), String> {
     let source = Source::open(args)?;
     let film = &source.film;
-    let moments = moments(film, source.shots(args), args.list("at"));
+    let moments = moments(film, source.shots(args)?, args.list("at"));
     let count = moments.iter().map(|m| m.1.len()).sum::<usize>();
     let cols = (count as f32).sqrt().ceil() as usize;
-    let default = if count == 1 { 960 } else { 1600 / cols };
-    let mut one = args.size((default, default * film.h / film.w));
-    if args.get("size").is_none() {
-        one = (one.0 & !1, one.1 & !1);
-    }
-    let (w, h) = one;
-    let spp = args.num("spp").unwrap_or(24.0);
+    let default = if count == 1 { ALONE } else { ABREAST / cols };
+    let (w, h) = args.size((default, default * film.h / film.w));
+    let spp = args.num("spp").expect("has a default");
     let part = args.list("zoom").unwrap_or_default();
     let (cw, ch) = (cols * w, count.div_ceil(cols) * h);
     let mut page = vec![0u8; cw * ch * 3];
@@ -87,7 +87,7 @@ pub fn look(args: &Args) -> Result<(), String> {
         }
         cache = std::mem::take(&mut stage.cache);
     }
-    let out = args.get("o").unwrap_or("look.png");
+    let out = args.get("o").expect("has a default");
     let mut file = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
     em_base::img::write_png(&mut file, cw, ch, &page).map_err(|e| format!("{out}: {e}"))?;
     Ok(())

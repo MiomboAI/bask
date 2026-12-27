@@ -33,11 +33,10 @@ use std::path::{Path, PathBuf};
 
 const W: usize = 384;
 const H: usize = 216;
-const PASSES: f32 = 32.0;
 /// Exposed light, with mid grey at .18, from which on all is white.
 const WHITE: f32 = 8.0;
 pub fn bench(args: &Args) -> Result<(), String> {
-    let dir = PathBuf::from(if args.file.is_empty() { "bench" } else { &args.file });
+    let dir = PathBuf::from(if args.file().is_empty() { "bench" } else { args.file() });
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("scenes"))
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(|f| f.ok().map(|f| f.path()))
@@ -47,11 +46,11 @@ pub fn bench(args: &Args) -> Result<(), String> {
     if let Some(only) = args.get("only") {
         files.retain(|f| only.split(',').any(|o| f.file_stem().is_some_and(|s| s == o)));
     }
-    let spp = args.num("spp").unwrap_or(16.0);
+    let spp = args.num("spp").expect("has a default");
     let part = args.list("zoom").unwrap_or_default();
     let heads = ["scene", "trace cpu", "post cpu", "raw err", "out err", "psnr", "seen", "patch", "flicker", "stir", "sway"];
     say!("{:<8} {}", heads[0], heads[1..].iter().map(|h| format!("{h:>9}")).collect::<Vec<_>>().join(" "));
-    let passes = args.num("passes").unwrap_or(PASSES) as u32;
+    let passes = args.num("passes").expect("has a default") as u32;
     let mut references = References::new(dir.join("refs"), (W, H), passes, args.on("refs"));
     let mut sums = [0.0f32; 10];
     for f in &files {

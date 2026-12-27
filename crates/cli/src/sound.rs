@@ -55,7 +55,7 @@ pub fn hear(args: &Args) -> Result<(), String> {
     }
     let sound = mix(&track);
     say!("{:.1} s, {:.1} LUFS", track.seconds, em_sound::master::loudness(&sound));
-    let out = args.get("o").unwrap_or("out.wav");
+    let out = args.get("o").expect("has a default");
     std::fs::write(out, wav(&sound)).map_err(|e| format!("{out}: {e}"))
 }
 

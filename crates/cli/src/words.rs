@@ -1,0 +1,111 @@
+//! `em words`: every word of the library by subject, or what single words
+//! mean.
+
+use crate::args::Args;
+use crate::card;
+use crate::phrase::{few, size};
+use crate::source::list;
+use em_lang::{nearest, Entry, Film, Kind, Takes};
+
+pub fn words(args: &Args) -> Result<(), String> {
+    let film = Film::compile("").map_err(|e| list("std", &e))?;
+    if args.words.is_empty() {
+        for (about, names) in film.words() {
+            say!("{about}: {}", names.join(" "));
+        }
+    }
+    for line in args.words.iter().flat_map(|w| explain(&film, w)) {
+        say!("{line}");
+    }
+    Ok(())
+}
+
+/// What the library knows about a word, or else what the card says about it,
+/// or else the words that are nearest.
+fn explain(film: &Film, word: &str) -> Vec<String> {
+    let word = &*word.to_lowercase();
+    let known: Vec<String> = film.explain(word).iter().flat_map(|e| entry(word, e)).collect();
+    if !known.is_empty() {
+        return known;
+    }
+    let said = card::about(word);
+    if !said.is_empty() {
+        let page = |name: &str| if name.is_empty() { "em card".into() } else { format!("em card {name}") };
+        return said.iter().map(|(name, text)| format!("{word}, from {}: {}", page(name), text.replace('\n', " "))).collect();
+    }
+    let mut near = film.like(word);
+    if let Some(w) = nearest(word, card::words()).filter(|w| !near.contains(w)) {
+        near.insert(0, w);
+    }
+    let near = if near.is_empty() { "em words lists all there are".into() } else { format!("near it: {}", near.join(", ")) };
+    vec![format!("{word}: no such word; {near}")]
+}
+
+/// `mug: thing, 12x10x9 cm. A mug with a handle.`, what it takes, and what it
+/// is made of.
+fn entry(word: &str, e: &Entry) -> Vec<String> {
+    let kind = match e.kind {
+        Kind::Thing => "thing",
+        Kind::Material => "material",
+        Kind::Treatment => "treatment of a material",
+        Kind::Place => "place",
+        Kind::Light => "light",
+        Kind::Look => "look",
+        Kind::Color => "colour",
+    };
+    let parent = e.parent.as_ref().map(|p| format!(", a kind of {p}"));
+    let extent = e.built.as_ref().map(|b| format!(", {}", size(b.size)));
+    let about = (!e.about.is_empty()).then(|| format!(". {}", e.about));
+    let head = [Some(format!("{word}: {kind}")), parent, extent, about].into_iter().flatten().collect();
+    let takes = match (e.kind, &e.takes[..]) {
+        (Kind::Treatment, [s]) => Some(format!("  takes one number: {}, otherwise {}", s.name, s.default)),
+        _ => settings(e),
+    };
+    let of = e.built.as_ref().map(|b| format!("  made of {}", few(&b.of)));
+    [Some(head), takes, of].into_iter().flatten().collect()
+}
+
+/// `  numbers h 9.6, r 4.1; text say "Pilsner"; words half slice`
+fn settings(e: &Entry) -> Option<String> {
+    let groups = [("numbers", Takes::Number), ("text", Takes::Text), ("colours", Takes::Color), ("materials", Takes::Material), ("words", Takes::Word)];
+    let told = groups.iter().filter_map(|(name, takes)| {
+        let own: Vec<String> = e.takes.iter().filter(|s| s.takes == *takes).map(|s| format!("{} {}", s.name, s.default).trim_end().into()).collect();
+        (!own.is_empty()).then(|| format!("{name} {}", own.join(", ")))
+    });
+    let told: Vec<String> = told.collect();
+    (!told.is_empty()).then(|| format!("  {}", told.join("; ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(word: &str) -> Vec<String> {
+        explain(&Film::compile("").unwrap(), word)
+    }
+
+    #[test]
+    fn a_thing_is_told_with_its_size_and_what_it_takes() {
+        let all = told("record");
+        assert_eq!(all.len(), 3, "{all:?}");
+        assert!(all[0].starts_with("record: thing, 3") && all[0].contains("cm. "), "{all:?}");
+        assert!(all[1].starts_with("  text say \"Night Songs\"; colours sleeve ") && all[2].starts_with("  made of "), "{all:?}");
+    }
+
+    #[test]
+    fn materials_and_treatments_tell_what_can_be_set() {
+        let all = told("walnut");
+        assert!(all[0].starts_with("walnut: material, a kind of wood. ") && all[1].contains("colours color "), "{all:?}");
+        assert!(told("dusty")[1].starts_with("  takes one number: k, otherwise 0.5"));
+        assert_eq!(told("window").iter().filter(|l| l.starts_with("window: ")).count(), 2);
+    }
+
+    #[test]
+    fn other_words_are_told_from_the_card_or_by_what_is_near() {
+        assert!(told("drop")[0].starts_with("drop, from em card: ") && told("drop")[0].contains("`drop "));
+        assert!(told("mugg")[0].starts_with("mugg: no such word; near it: mug"));
+        assert!(told("Mug")[0].starts_with("mug: thing, "));
+        assert_eq!(told(""), [": no such word; em words lists all there are"]);
+        assert_eq!(told("qwrtzu"), ["qwrtzu: no such word; em words lists all there are"]);
+    }
+}
