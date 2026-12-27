@@ -163,7 +163,11 @@ def teapot h=11 r=7.2 : porcelain
 // a def names a `mouth`: here the spout and a hole in the lid.
 def kettle h=13 r=7.5 : steel brushed
   lathe 0,.1 r*.93,.1 r*.95,0 r*.985,.04 r,.16 r*.995,.3 r*.975,.36 r*.98,.5 r*.965,h*.2 r*.735,h*.86 r*.72,h*.885 r*.715,h*.905 r*.70,h*.915 r*.685,h*.905 r*.68,h*.88 r*.68,h*.8 0,h*.8 smooth round .06
-  lathe 0,h*.86 r*.655,h*.86 r*.665,h*.885 r*.662,h*.91 r*.645,h*.922 r*.2,h*.955 r*.12,h*.965 r*.1,h*1.02 r*.2,h*1.05 r*.205,h*1.12 r*.17,h*1.14 0,h*1.145 smooth round .05
+  lathe 0,h*.86 r*.655,h*.86 r*.665,h*.885 r*.662,h*.91 r*.645,h*.922 r*.2,h*.955 r*.13,h*.962 smooth round .03
+  lathe r*.13,h*.958 r*.12,h*.966 r*.1,h*1.02 r*.2,h*1.05 r*.205,h*1.12 r*.17,h*1.14 0,h*1.145 smooth steel polished
+  // The rims are turned bright.
+  lathe r*.72,h*.880 r*.723,h*.893 r*.712,h*.912 r*.70,h*.917 r*.686,h*.908 smooth steel polished
+  lathe r*.966,.02 r*.99,.05 r*1.003,.16 r*.997,.3 r*.978,.355 smooth steel polished
   mouth = cyl .16 .03 matte color rgb(.01,.01,.01) at r*.38,h*.938,r*.1
   tube r*.86,h*.165,0,1.75 r*.965,h*.165,0,1.42 r*1.05,h*.165,0,1.12 r*1.2,h*.172,0,.95 r*1.42,h*.21,0,.8 r*1.56,h*.33,0,.7 r*1.64,h*.6,0,.58 r*1.77,h*.86,0,.5 r*1.95,h*.925,0,.46 r*2.1,h*.905,0,.44 radius .6
   cyl .44 .9 hole .35 round .03 tilt 0,-101 at r*2.08,h*.91,0

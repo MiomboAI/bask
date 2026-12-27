@@ -919,17 +919,19 @@ mod frosted k=.5
   bump = bump+.0015*sfbm(p*14,3)
 
 mod polished
-  rough = rough*.35
+  rough = rough*.25
+  haze = haze*.2
   coatrough = coatrough*.5
   bump = bump*.35
 
 // Fine parallel scratches along u: around turned things, along flat ones.
 mod brushed k=.7
-  s = sfbm((uv.x*.1,uv.y*24,id*30),4,.8)
+  s = .7*sfbm((uv.x*.1,uv.y*24,id*30),4,.8)+.6*sfbm((uv.x*.05,uv.y*5,id*30+7),3)
   aniso = k
-  rough = max(rough,.2+.15*k)+.07*s
-  color = color*(1+.05*s)
-  bump = bump+.0004*s
+  haze = haze*.6
+  rough = max(rough,.14+.13*k)+.09*s
+  color = color*(1+.11*s)
+  bump = bump+.0005*s
 
 mod cracked k=.5
   w = p+.22*sfbm(p*1.1,4)
