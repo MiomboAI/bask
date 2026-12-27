@@ -8,7 +8,7 @@ mod march;
 mod sheet;
 
 use super::air::Air;
-use super::canvas::{Layer, Paint, Tile};
+use super::canvas::{Layer, Paint, Tile, SIDE};
 use em_base::{v3, Fx8, V3, V3x8};
 use em_field::noise;
 use em_scene::Sky;
@@ -27,6 +27,8 @@ const FAR: f32 = 140.0;
 /// dull day.
 const BASE: f32 = 1.1;
 const DECK: f32 = 1.0;
+/// Places of the sky that differ by less than this share are alike.
+const ALIKE: f32 = 0.02;
 
 pub struct Clouds {
     air: Arc<Air>,
@@ -120,16 +122,52 @@ impl Clouds {
     }
 }
 
+/// Corners from one row of a tile to the next.
+const ACROSS: usize = SIDE + 1;
+
+/// Every other corner of a tile, and those between them.
+fn corners() -> (Vec<usize>, Vec<usize>) {
+    (0..ACROSS * ACROSS).partition(|k| (k % ACROSS) % 2 + (k / ACROSS) % 2 == 0)
+}
+
+impl Clouds {
+    /// Look at some corners of a tile.
+    fn see(&self, dirs: &[V3], step: f32, corners: &[usize], out: &mut [Layer]) {
+        for c in corners.chunks(8) {
+            let (light, pass) = self.look(V3x8::from_lanes(|i| dirs[c[i.min(c.len() - 1)]]), step);
+            for (i, &k) in c.iter().enumerate() {
+                out[k] = Layer { light: light.lane(i), pass: pass.lane(i) };
+            }
+        }
+    }
+
+    /// Fill in what lies `between` corners that have been looked at, where these
+    /// are alike. The others are left.
+    fn fill(&self, dirs: &[V3], between: Vec<usize>, out: &mut [Layer]) -> Vec<usize> {
+        let differs = |&k: &usize| {
+            let (dx, dy) = ((k % ACROSS) % 2, (k / ACROSS) % 2 * ACROSS);
+            let near = [k - dx - dy, k + dx + dy, k - dx + dy, k + dx - dy].map(|k| out[k]);
+            let back = self.air.sky(dirs[k]);
+            let ends = |of: [f32; 4]| (of.into_iter().fold(f32::MAX, f32::min), of.into_iter().fold(f32::MIN, f32::max));
+            let (dark, bright) = ends(near.map(|l| (l.light + back * l.pass).luma()));
+            let (thick, thin) = ends(near.map(|l| l.pass));
+            out[k] = Layer { light: near.iter().fold(V3::ZERO, |s, l| s + l.light) * 0.25, pass: near.iter().map(|l| l.pass).sum::<f32>() * 0.25 };
+            thin - thick > ALIKE || bright - dark > ALIKE * bright
+        };
+        between.into_iter().filter(differs).collect()
+    }
+}
+
 impl Paint for Clouds {
+    /// Most of a sky is smooth, and only edges need all of the corners. So every
+    /// other one comes first, and those between them only where they differ.
     fn paint(&self, tile: &Tile) -> Vec<Layer> {
         let dirs = tile.directions();
-        let mut out = Vec::with_capacity(dirs.len());
-        for c in dirs.chunks(8) {
-            let d = V3x8::from_lanes(|i| c[i.min(c.len() - 1)]);
-            let (light, pass) = self.look(d, tile.step());
-            let (l, p) = (light.to_lanes(), pass.to_array());
-            out.extend((0..c.len()).map(|i| Layer { light: l[i], pass: p[i] }));
-        }
+        let mut out = vec![Layer::CLEAR; dirs.len()];
+        let (first, between) = corners();
+        self.see(&dirs, tile.step(), &first, &mut out);
+        let rest = self.fill(&dirs, between, &mut out);
+        self.see(&dirs, tile.step(), &rest, &mut out);
         out
     }
 }
@@ -179,6 +217,30 @@ mod tests {
             let (_, pass, _) = seen(up, 0.0, up);
             assert!(pass > 0.95, "only {pass} of the sun {up} degrees up gets through");
         }
+    }
+
+    /// Many corners of a tile need no look of their own, and nobody would see
+    /// which.
+    #[test]
+    fn smooth_parts_are_painted_in_passing() {
+        let sky = Sky { sun: turned(35.0, 0.0), cumulus: 0.4, cirrus: 0.35, ..Sky::default() };
+        let air = Arc::new(Air::new(sky.sun, V3::ONE, sky.haze, sky.ground));
+        let clouds = Clouds::new(&sky, air.clone()).expect("clouds");
+        let (mut spared, mut off) = (0, vec![]);
+        for col in [512, 1024, 3072, 5120] {
+            let tile = Tile { round: 8192, col, row: 1600 };
+            let (dirs, painted) = (tile.directions(), clouds.paint(&tile));
+            let mut full = painted.clone();
+            clouds.see(&dirs, tile.step(), &(0..dirs.len()).collect::<Vec<_>>(), &mut full);
+            let between = corners().1;
+            spared += between.len() - clouds.fill(&dirs, between, &mut full.clone()).len();
+            let seen = |l: &Layer, d: V3| (l.light + air.sky(d) * l.pass).luma();
+            off.extend(dirs.iter().zip(painted.iter().zip(&full)).map(|(d, (a, b))| (seen(a, *d) / seen(b, *d) - 1.0).abs()));
+        }
+        off.sort_by(f32::total_cmp);
+        let worst = off[off.len() * 99 / 100];
+        assert!(spared * 3 > off.len(), "only {spared} of {} corners are spared", off.len());
+        assert!(worst < 0.025, "one in a hundred is off by {worst}");
     }
 
     /// Around the moon veils shine and what is thick is darker. Next to it veils
