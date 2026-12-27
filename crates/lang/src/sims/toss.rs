@@ -21,9 +21,19 @@ const RUN: (f32, f32) = (6.0, 14.0);
 /// What stops a brick on its way, and what a ball, as shares of its weight. A
 /// brick slides, hops and tumbles, which is a little less than what rubs.
 const DRAG: (f32, f32) = (0.30, 0.04);
-/// Ways to throw, in degrees from the right to the back, the best first: one
-/// sits on the near side of a table.
-const WAYS: [f32; 6] = [22.0, 158.0, 60.0, 120.0, -20.0, 200.0];
+/// Ways to throw, as far to the right and to the back, the best first: one sits
+/// on the near side of a table. These are the cosines and sines of 22, 158, 60,
+/// 120, -20 and 200 degrees. A compiler that works them out itself may round
+/// the last digit otherwise than the machine does, and dice that begin so much
+/// elsewhere end up in another place.
+const WAYS: [(f32, f32); 6] = [
+    (0.927_183_87, 0.374_606_6),
+    (-0.927_183_87, 0.374_606_6),
+    (0.5, 0.866_025_4),
+    (-0.5, 0.866_025_4),
+    (0.939_692_6, -0.342_020_13),
+    (-0.939_692_6, -0.342_020_13),
+];
 /// Differences in speed between things that leave one hand, as shares of it:
 /// along the way and across.
 const UNEVEN: (f32, f32) = (0.08, 0.07);
@@ -87,7 +97,7 @@ impl Goal {
             let margin = V3::splat(wide);
             path.into_iter().all(|p| about.iter().all(|b| !b.meets(&Aabb::new(p - margin, p + margin))))
         };
-        let ways = WAYS.map(|a| v3(a.to_radians().cos(), 0.0, -a.to_radians().sin()));
+        let ways = WAYS.map(|(right, back)| v3(right, 0.0, -back));
         let way = ways.iter().find(|w| clear(w)).unwrap_or(&ways[0]);
         (from(*way), *way)
     }
@@ -166,5 +176,18 @@ impl Toss {
         let spin = self.spin + rolls * (0.6 + 0.2 * odd()) + own * (0.7 + 0.5 * odd() + 0.1 * rolls.len());
         let turn = Xf::rotate(own, 0.5 * TAU * odd());
         Leaving { after: *clock, pose: Xf::translate(place) * turn, speed, spin }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WAYS;
+
+    #[test]
+    fn the_ways_to_throw_are_the_angles_they_are_said_to_be() {
+        for ((right, back), degrees) in WAYS.into_iter().zip([22.0f32, 158.0, 60.0, 120.0, -20.0, 200.0]) {
+            let a = degrees.to_radians();
+            assert!((right - a.cos()).hypot(back - a.sin()) < 1e-6, "{degrees}");
+        }
     }
 }
