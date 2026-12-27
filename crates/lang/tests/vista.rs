@@ -149,7 +149,9 @@ fn water_is_as_steep_as_measured_near_and_far() {
     let times = [2.0, 14.0, 26.0, 38.0];
     let moments = scenes("sea swell 0 breeze 7\nshot 50s 50mm from 0,190,0 to 0,190,-3000\n", &times);
     for near in [600.0, 2_400.0, 9_600.0, 38_400.0, 153_600.0] {
-        let (mut sum, mut count) = (0.0, 0);
+        // Close by, all of the water lies in one gust or between two. As much
+        // more as the wind strikes there, by so much is it steeper.
+        let (mut sum, mut struck, mut count) = (0.0, 0.0, 0);
         for (s, &t) in moments.iter().zip(&times) {
             let sea = s.items.iter().find(|i| i.shape.bounds().size().x > 1e5).expect("the sea");
             let (mesh, skin) = (&sea.shape.mesh, &sea.materials[0]);
@@ -174,11 +176,12 @@ fn water_is_as_steep_as_measured_near_and_far() {
                 let (n, up) = (mesh.n[i], v3(slot(Slot::ReliefX, k), slot(Slot::ReliefY, k), slot(Slot::ReliefZ, k)));
                 let n = (n - (up - n * up.dot(n))).norm();
                 sum += 1.0 / (n.y * n.y) - 1.0 + slot(Slot::Rough, k).powi(4);
+                struck += mesh.uv[i][1].powi(2);
             }
             count += some.len();
         }
-        let share = sum / count as f32 / measured;
-        assert!(count > 500 && (share - 1.1).abs() < 0.25, "{share} of the slopes at {near} cm");
+        let share = sum / struck / measured;
+        assert!(count > 500 && (share - 1.0).abs() < 0.25, "{share} of the slopes at {near} cm");
     }
 }
 
