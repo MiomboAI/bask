@@ -8,9 +8,9 @@
 
 use em_base::{par, v3, V3};
 
-/// Light in which everything is full, mid grey being 0.18: the print shows no
-/// more beyond it.
-const FULL: f32 = 12.0;
+/// Light in which everything is full, mid grey being 0.18: the print is clear
+/// there.
+pub const FULL: f32 = 12.0;
 
 /// What the grains of each pixel hold. How much of a pixel is bright follows
 /// from where it stands between its darkest and its brightest neighbour.

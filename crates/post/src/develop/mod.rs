@@ -23,9 +23,10 @@ const ROWS: usize = 8;
 
 /// The picture as sRGB code values in [0, 1]. `frame` renews the grain.
 pub fn develop(light: &[V3], w: usize, h: usize, e: &Exposure, cam: &Camera, look: &Look, frame: u32) -> Vec<V3> {
-    let mut px = optics::fringe(light, w, h, cam, e.balance * (e.scale * 2f32.powf(look.ev)));
+    let scale = e.scale * 2f32.powf(look.ev);
+    let mut px = optics::fringe(light, w, h, cam, e.balance * scale);
     glare::spread(&mut px, w, h, cam, look);
-    let (grain, print) = (Grain::new(cam, look, w, frame), Print::new(look, e.paper));
+    let (grain, print) = (Grain::new(cam, look, w, frame, scale), Print::new(look, e.paper));
     let corners = optics::Corners::new(cam, look);
     let columns = Fx8::from_array(std::array::from_fn(|l| l as f32 + 0.5));
     let groups = w.div_ceil(LANES);
@@ -39,7 +40,7 @@ pub fn develop(light: &[V3], w: usize, h: usize, e: &Exposure, cam: &Camera, loo
                 let c = V3x8::from_lanes(|l| out[l.min(out.len() - 1)]) * corners.at(u * u + v * v);
                 let stops = print.expose(c);
                 let n = noise[j * groups + g];
-                let n = V3x8::new(n.x * Grain::at(stops.x), n.y * Grain::at(stops.y), n.z * Grain::at(stops.z));
+                let n = V3x8::new(n.x * grain.at(stops.x), n.y * grain.at(stops.y), n.z * grain.at(stops.z));
                 let c = print.show(stops + n).to_lanes();
                 out.iter_mut().zip(c).for_each(|(o, c)| *o = c);
             }

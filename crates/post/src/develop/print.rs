@@ -7,6 +7,7 @@
 //! One curve serves all three layers, which keeps grey neutral; the colour
 //! of a stock lives in its blacks, its clear film and its tints.
 
+use super::burnt::FULL;
 use crate::expose::Paper;
 use em_base::{Fx8, V3x8, V3};
 use em_scene::Look;
@@ -29,6 +30,10 @@ const LEAK: f32 = 0.13;
 /// Share of that leak which the inter-layer effects of the print take back.
 const RETURN: f32 = 0.10;
 
+/// Share of the light of clear film from which on the tint of the lights gives
+/// way. What is burnt out has lost all of its dyes: it is as white as the film.
+const CLEAR: f32 = 0.8;
+
 /// A look, resolved to the numbers the inner loop needs.
 pub struct Print {
     /// Stops of light and dark that the paper adds for every stop away from
@@ -38,6 +43,8 @@ pub struct Print {
     /// Stops on the negative to stops on the print.
     contrast: Fx8,
     saturation: Fx8,
+    /// One over the light through the print where the negative is full.
+    clear: Fx8,
     shadows: V3x8,
     lights: V3x8,
     black: V3x8,
@@ -52,15 +59,20 @@ pub struct Print {
 impl Print {
     pub fn new(look: &Look, paper: Paper) -> Print {
         let even = |c: V3| c / c.luma().max(1e-6);
+        let harder = paper.grade - 1.0;
+        let full = (FULL / 0.18).log2();
+        let clear = through(Fx8::splat((full + (full - paper.middle) * harder) * look.contrast)).lane(0).recip();
+        let dense = DENSEST * clear;
         Print {
-            harder: Fx8::splat(paper.grade - 1.0),
+            harder: Fx8::splat(harder),
             middle: Fx8::splat(paper.middle),
             contrast: Fx8::splat(look.contrast),
             saturation: Fx8::splat(look.saturation),
+            clear: Fx8::splat(clear),
             shadows: V3x8::splat(even(look.shadows)),
             lights: V3x8::splat(even(look.lights)),
-            black: V3x8::splat(look.black - (look.paper - look.black) * (DENSEST / (1.0 - DENSEST))),
-            span: V3x8::splat((look.paper - look.black) / (1.0 - DENSEST)),
+            black: V3x8::splat(look.black - (look.paper - look.black) * (dense / (1.0 - dense))),
+            span: V3x8::splat((look.paper - look.black) / (1.0 - dense)),
             floor: Fx8::splat(paper.ends[0]),
             stretch: Fx8::splat(1.0 / (paper.ends[1] - paper.ends[0])),
             mono: (look.mono.max_comp() > 0.0)
@@ -88,21 +100,26 @@ impl Print {
     /// The picture made from an exposure, as sRGB code values in [0, 1].
     #[inline(always)]
     pub fn show(&self, stops: V3x8) -> V3x8 {
-        let through = |s: Fx8| {
-            let z = ((s * self.contrast - BEND) * STEEP).exp() + 1.0;
-            (z.powf(Fx8::splat(-SKEW)) * -DEPTH).exp()
-        };
-        let c = V3x8::new(through(stops.x), through(stops.y), through(stops.z));
+        let light = |s: Fx8| through(s * self.contrast) * self.clear;
+        let c = V3x8::new(light(stops.x), light(stops.y), light(stops.z));
         let shared = (c.x + c.y + c.z) * (RETURN / 3.0);
         let c = (c - V3x8::gray(shared)) * (1.0 / (1.0 - RETURN));
         let l = c.luma().saturate();
         let c = V3x8::gray(l) + (c - V3x8::gray(l)) * self.saturation;
         // Tints cross over around mid grey, which stays put.
-        let c = c * V3x8::mix(self.shadows, self.lights, l.sqrt());
+        let gone = ((l - CLEAR) * (1.0 / (1.0 - CLEAR))).saturate();
+        let c = c * V3x8::mix(V3x8::mix(self.shadows, self.lights, l.sqrt()), V3x8::gray(Fx8::one()), gone);
         let c = self.black + self.span * c;
         let code = |x: Fx8| ((encode(x) - self.floor) * self.stretch).saturate();
         V3x8::new(code(c.x), code(c.y), code(c.z))
     }
+}
+
+/// Light that comes through the print after so many stops from mid grey.
+#[inline(always)]
+fn through(stops: Fx8) -> Fx8 {
+    let z = ((stops - BEND) * STEEP).exp() + 1.0;
+    (z.powf(Fx8::splat(-SKEW)) * -DEPTH).exp()
 }
 
 /// Linear display light to sRGB code value, limited to what a screen shows.
@@ -147,6 +164,20 @@ mod tests {
             assert!((got - want * 12.92).abs() < 0.001, "{got} for {want}");
         }
         assert!(tone(V3::splat(0.004), &look, Paper::default()).y > c.y + 0.004);
+    }
+
+    /// The moon burns out to white on every stock, however warm its lights are,
+    /// and on an old print to the colour of its paper.
+    #[test]
+    fn what_is_full_is_clear_film() {
+        let warm = Look { lights: v3(1.0, 0.94, 0.8), ..Look::default() };
+        let old = Look { paper: v3(0.92, 0.83, 0.67), ..warm.clone() };
+        for (look, grade, contrast) in [(&warm, 1.0, 1.0), (&warm, 0.85, 0.86), (&warm, 1.6, 1.2), (&old, 1.0, 0.86)] {
+            let look = Look { contrast, ..look.clone() };
+            let c = tone(V3::splat(FULL), &look, Paper { grade, ..Paper::default() });
+            let paper = look.paper.map(|x| encode(Fx8::splat(x)).lane(0));
+            assert!((c - paper).to_array().iter().all(|d| d.abs() < 0.5 / 255.0), "{c:?} for {paper:?}, grade {grade}");
+        }
     }
 
     /// Whatever its colour, a light that is bright enough burns out to the

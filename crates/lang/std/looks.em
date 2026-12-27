@@ -5,17 +5,17 @@
 // Warm and gentle, a touch of gold in the lights: portraits, food.
 def kodak
   look warmth .12 contrast 1 saturation 1
-  look shadows #f6fbff lights #fffcf5 paper #fffcf6 black #040302 grain .38
+  look shadows #fdfffd lights #fff9ec black #040302 grain .38
 
 // Cooler, green in the shadows, clean lights: landscape, city.
 def fuji
   look warmth -.35 contrast 1.05 saturation .97
-  look shadows #edfbf8 lights #fffcff paper #fbfdfc black #040605 grain .3
+  look shadows #effffb lights #fefdff black #040605 grain .3
 
 // Tungsten film without its backing: red glow around lamps, night streets.
 def cinestill
   look warmth -.7 contrast 1.02 saturation .95 halation 1.6 bloom .5
-  look shadows #eaf8ff lights #fffaf2 black #05060b grain .55
+  look shadows #eefaff lights #fff8ee black #05060b grain .55
 
 // Black and white through a yellow filter, deep and grainy.
 def noir
@@ -30,4 +30,4 @@ def vintage
 // Plain and true, a news camera.
 def documentary
   look contrast 1.04 saturation .84 grain .5 halation .12 bloom .15 vignette .35
-  look black #050506 paper #fcfcfa
+  look black #050506

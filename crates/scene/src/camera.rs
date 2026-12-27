@@ -115,7 +115,7 @@ pub struct Look {
     /// Sensitivity of a black-and-white film to red, green and blue; zero for
     /// colour film.
     pub mono: V3,
-    /// Film grain, 0 none, 1 a pushed 800-speed stock.
+    /// Film grain by daylight, 0 none, 1 a pushed 800-speed stock.
     pub grain: f32,
     /// Veiling glare and highlight bloom.
     pub bloom: f32,
@@ -137,7 +137,7 @@ impl Default for Look {
             shadows: V3::ONE,
             lights: V3::ONE,
             black: v3(0.0004, 0.00035, 0.0003),
-            paper: v3(1.0, 0.985, 0.965),
+            paper: V3::ONE,
             mono: V3::ZERO,
             grain: 0.35,
             bloom: 0.3,
