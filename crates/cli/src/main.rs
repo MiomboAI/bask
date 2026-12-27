@@ -20,6 +20,7 @@ mod light;
 mod sheet;
 mod sound;
 mod take;
+mod truth;
 mod window;
 mod source;
 
