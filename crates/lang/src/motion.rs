@@ -29,40 +29,32 @@ pub fn pushed(seed: u32, t: f32, dur: f32) -> f32 {
     k + 0.12 * k * (1.0 - k) * wander(seed ^ 0x7075, t / 1.4)
 }
 
-/// Seconds between corrections, and how long one takes.
-const BEAT: f32 = 1.5;
-const TURN: f32 = 0.6;
-
-/// Minimum-jerk step from 0 to 1, the profile of a deliberate movement.
-fn reach(u: f32) -> f32 {
-    let u = u.clamp(0.0, 1.0);
-    u * u * u * (10.0 - u * (15.0 - 6.0 * u))
-}
-
-/// Smooth random curve through one normal variate per unit of `x`.
+/// Smooth random curve with a spread of one. Every unit of `x` pulls it to a
+/// new place, and it turns to the next before it has got there: a curve through
+/// its knots would stand still at each of them.
 fn wander(seed: u32, x: f32) -> f32 {
-    let knot = |i: f32| Rng::new(combine(seed, i as i32 as u32)).gauss();
-    let i = x.floor();
-    knot(i) + (knot(i + 1.0) - knot(i)) * reach(x - i)
+    /// What the mean of four knots, weighed so, has less of a spread than one.
+    const EVENED: f32 = 1.445;
+    let (i, f) = (x.floor(), x - x.floor());
+    let g = 1.0 - f;
+    let near = |f: f32| 4.0 - 6.0 * f * f + 3.0 * f * f * f;
+    let knot = |k: f32| Rng::new(combine(seed, (i + k) as i32 as u32)).gauss();
+    let sum = g * g * g * knot(-1.0) + near(f) * knot(0.0) + near(g) * knot(1.0) + f * f * f * knot(2.0);
+    sum * (EVENED / 6.0)
 }
+
+/// Pulls per second of the slowest sway of a hand, how many octaves there are
+/// from there up to its tremor, and how much smaller each is than the last.
+const SWAYS: f32 = 0.4;
+const OCTAVES: i32 = 6;
+const FALLS: f32 = 0.55;
 
 /// Deviation of a hand-held camera along one axis at time `t`, with a spread
-/// of about one. The body sways, the aim drifts off, and every second or two
-/// the operator brings it back, never quite to the same place. A trace of
-/// tremor lies on top.
+/// of about one. Breath, balance and muscles all pull at it, the faster the
+/// less, and never do all of them rest at once.
 pub fn unrest(seed: u32, t: f32) -> f32 {
-    let at = |i: f32| {
-        let mut r = Rng::new(combine(seed ^ 0x6869, i as i32 as u32));
-        let start = (i + 0.5 * r.f()) * BEAT;
-        (start, 0.45 * r.gauss() + 0.5 * r.gauss() * (t - start))
-    };
-    let mut i = (t / BEAT).floor();
-    if t < at(i).0 {
-        i -= 1.0;
-    }
-    let ((start, new), (_, old)) = (at(i), at(i - 1.0));
-    let aim = old + (new - old) * reach((t - start) / TURN);
-    0.75 * wander(seed ^ 0x7377, t / 2.7) + aim + 0.025 * wander(seed ^ 0x7472, t * 14.0)
+    let all = (0..OCTAVES).map(|k| FALLS.powi(k) * wander(combine(seed, k as u32), t * SWAYS * 2f32.powi(k)));
+    all.sum::<f32>() * (1.0 - FALLS * FALLS).sqrt()
 }
 
 #[cfg(test)]
@@ -89,8 +81,25 @@ mod tests {
             let x: Vec<f32> = (0..4800).map(|i| unrest(seed, i as f32 * dt)).collect();
             let rms = (x.iter().map(|v| v * v).sum::<f32>() / 4800.0).sqrt();
             assert!((0.6..1.5).contains(&rms), "{seed}: {rms}");
-            assert!(x.windows(2).all(|w| (w[1] - w[0]).abs() < 0.35), "{seed}");
+            assert!(x.windows(2).all(|w| (w[1] - w[0]).abs() < 0.2), "{seed}");
         }
         assert!((unrest(1, 3.0) - unrest(2, 3.0)).abs() > 1e-3);
+    }
+
+    #[test]
+    fn hands_are_never_still_and_do_not_shake() {
+        let at = |i: usize| [1, 2].map(|axis| unrest(axis, i as f32 / 24.0));
+        let gone = |i: usize, n: usize| {
+            let (a, b) = (at(i), at(i + n));
+            (b[0] - a[0]).hypot(b[1] - a[1])
+        };
+        let mean = |n: usize| (0..4800).map(|i| gone(i, n)).sum::<f32>() / 4800.0;
+        let step = mean(1);
+        // The least it moves in a quarter of a second, in usual steps.
+        let least = (0..4800).map(|i| (i..i + 6).map(|k| gone(k, 1)).sum::<f32>() / 6.0).fold(f32::INFINITY, f32::min);
+        assert!(least > 0.2 * step, "rests at {least} of {step}");
+        // Slow sway is most of it: in half a second it gets nearly as far as
+        // twelve steps in a row would.
+        assert!(mean(12) > 0.4 * 12.0 * step, "{} in twelve steps of {step}", mean(12));
     }
 }
