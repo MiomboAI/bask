@@ -661,8 +661,8 @@ mat _crack kind=0 : air
   bump = .03*sfbm(p*2+kind,2)
 
 // Ice freezes from the outside in and drives the air before it: clear around,
-// fine needles and strings of bubbles at heart, thinning out towards the faces,
-// with a few cracks across.
+// at heart a cloud of fine bubbles, drawn out along the way the frost took, and
+// needles that thin out towards the faces, with a crack or two across.
 mat _needle : air
   bump = 0
 
@@ -670,14 +670,17 @@ def ice_cube size=2.6 kinds=4 : ice
   k = rnd()*50
   m = size*.5
   solid size+.5,size+.4,size+.5 boxed(p-(0,m,0),(size-.6,size-.7,size-.6))-.3+.10*(1.3-len(p.x,p.y-m,p.z)/m)+.10*sfbm(p*.7+k,2)+.012*sfbm(p*2.4+k,2) res .05
-  for i 240
-    d = m*(.04+.62*rnd())
-    l = m*(.05...3)
-    tube 0,d,0 -.02...02,d+l*.5,0 0,d+l,0 radius .003...012 seg 4 _needle tilt 0..180,0 turn 0..360 at m*(-.42...42),m*(.65..1.35),m*(-.42...42)
-  for i 40
-    ball .012...04 seg 8 _needle at m*(-.45...45),m*(.5..1.5),m*(-.45...45)
-  for i 3
-    lathe 0,-.007 .4,-.005 .75,0 .4,.005 0,.007 smooth _crack kind k+i*9 tilt 20..160,0 turn 0..360 scale .6..1.3,1,.5..1 at m*(-.3...3),m*(.7..1.3),m*(-.3...3)
+  for i 420
+    far = m*.62*rnd()^1.6
+    a = 0..360
+    b = -90..90
+    ball (.004...018)*(1.2-far/m) seg 6 _needle scale 1,1..4,1 tilt b,0 turn a at far*sin(a*1deg)*cos(b*1deg)*1.2,m+far*sin(b*1deg),far*cos(a*1deg)*cos(b*1deg)
+  for i 60
+    d = m*(.2+.5*rnd())
+    l = m*(.1...35)
+    tube 0,d,0 0,d+l,0 radius .001...005 seg 4 _needle tilt 0..180,0 turn 0..360 at m*(-.2...2),m*(.85..1.15),m*(-.2...2)
+  for i 2
+    lathe 0,-.004 .5,-.003 .8,0 .5,.003 0,.004 smooth _crack kind k+i*9 warp (p.x*(1+.5*sfbm((atan(p.z,p.x)*1.2,k+i*7,0),3)),p.y+.12*p.x*p.x,p.z*(1+.5*sfbm((atan(p.z,p.x)*1.2,k+i*7,0),3))) tilt 20..160,0 turn 0..360 scale .7..1.4,1,.5..1 at m*(-.3...3),m*(.7..1.3),m*(-.3...3)
 
 // Fibres run along the stick; the scraped outside shows paler streaks.
 mat bark color=rgb(.22,.082,.030)
