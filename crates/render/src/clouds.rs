@@ -50,8 +50,10 @@ pub struct Clouds {
     pub lamps: Vec<Light>,
 }
 
-/// What a ray meets in a cloud.
+/// What a ray meets in a cloud, between two distances.
 pub struct Passage {
+    pub near: f32,
+    pub far: f32,
     /// Share of the light behind that gets through.
     pub trans: V3,
     /// Light of its own, and which lamp sheds the same.
@@ -179,6 +181,7 @@ impl Cloud {
             let within = Some(Within { cloud, across: depth });
             Scatter { p, weight: gain / gain.luma() * sum, g: self.g, within }
         });
-        Some(Passage { trans: self.ext.map(|e| (-e * depth).exp()), emit, lamp: self.lamp, mote })
+        let (near, far) = (t[0].lane(0), t[N - 1].lane(LANES - 1));
+        Some(Passage { near, far, trans: self.ext.map(|e| (-e * depth).exp()), emit, lamp: self.lamp, mote })
     }
 }

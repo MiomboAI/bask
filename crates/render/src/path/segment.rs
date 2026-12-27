@@ -97,6 +97,7 @@ impl Tracer<'_> {
                 p.beta[i] = p.beta[i] * pass;
             }
             self.r.clouds.cross(&Ray { o, d, tmin: 0.0, tmax: hit.t }, wave == 0, [place, pick], |c| {
+                self.shows(p, i, c.near, c.far);
                 let light = p.beta[i] * c.emit;
                 match c.lamp {
                     // Nobody could ask for it before the first surface.
@@ -116,6 +117,7 @@ impl Tracer<'_> {
             p.depth[i] += hit.t.min(1e7);
         }
         if hit.item == Hit::NONE {
+            self.shows(p, i, 1e7, 1e7);
             self.finds.gone.push(id);
             if p.item[i] == NOWHERE {
                 p.pos[i] = o + d * 1e7;
@@ -127,6 +129,7 @@ impl Tracer<'_> {
             p.item[i] = hit.item;
         }
         if let Some(l) = self.r.scene.items[hit.item as usize].light {
+            self.shows(p, i, hit.t, hit.t);
             if !self.is_known(p.chain[i], l) {
                 let way = (o + d * hit.t - p.from[i]).len();
                 self.finds.lamps.push(Glint { path: id, lamp: l, way, light: p.beta[i], cloud: false });
@@ -136,6 +139,16 @@ impl Tracer<'_> {
         let material = self.r.matter.material_at(hit) as usize;
         p.work[i] += work::LOOK * self.r.matter.looks[material];
         self.arrived[material].push(id);
+    }
+
+    /// Path `i` comes upon something between two distances, before it has met
+    /// a rough surface. How much the lens blurs it is known if nothing has
+    /// turned the path.
+    fn shows(&self, p: &mut Paths, i: usize, near: f32, far: f32) {
+        if p.part[i] == Part::Air {
+            let straight = p.beside[i] == Beside::Lens;
+            p.disc[i] = p.disc[i].min(if straight { self.r.view.disc(p.d[i], near, far) } else { 0.0 });
+        }
     }
 
     /// Has the light of a lamp that ends a path been counted beforehand?

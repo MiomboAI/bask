@@ -214,6 +214,9 @@ impl Tracer<'_> {
             (k.beta * body).store_at(&mut p.body, &idx, k.first);
             (k.beta * gloss).store_at(&mut p.gloss, &idx, k.first);
             k.bsdf.normal().store_at(&mut p.normal, &idx, k.first);
+            let (blur, half) = self.patch(p, &idx, k.at);
+            let disc = blur / (half * 2.0).max(Fx8::splat(1e-9));
+            disc.min(Fx8::load_at(&p.disc, &idx)).store_at(&mut p.disc, &idx, k.first);
             k.first.each().for_each(|l| p.glance[idx[l] as usize] = p.work[idx[l] as usize]);
             if self.errand == Errand::Glance {
                 k.active = k.active & !k.first;

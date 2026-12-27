@@ -13,6 +13,8 @@ const H: usize = 32;
 const RIM: usize = 3;
 const RIM_W: usize = W + 16;
 const RIM_H: usize = H + 2 * RIM;
+/// Less of a sample than this is none.
+const SOME: f32 = 0.01;
 /// Side of the largest patch that the rim has room for.
 pub const BROAD: usize = 2 * RIM + 1;
 
@@ -28,6 +30,11 @@ impl Tile {
     /// Eight pixels at a time: where they are in the picture and in a sum.
     pub fn cells(&self) -> impl Iterator<Item = (isize, isize, usize)> + '_ {
         (0..self.rows).flat_map(move |j| (0..self.vecs).map(move |v| ((self.x + 8 * v) as isize, (self.y + j) as isize, j * W + 8 * v)))
+    }
+
+    /// Which of `rimmed` these are.
+    pub fn within<const N: usize>(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.rows).flat_map(move |j| (0..self.vecs).map(move |v| (j + N / 2) * (self.vecs + 2) + v + 1))
     }
 
     /// The same for the tile with the rim that patches of `N` x `N` pixels
@@ -116,24 +123,34 @@ impl Sum {
         (Fx8::load(a) + k).store(a);
     }
 
-    /// Weighted means, and the variance that is left in them.
+    /// Weighted means, and the variance that is left in them. Nothing where
+    /// hardly anything was added: it does not look like what is there.
     pub fn mean(mut self) -> Mean {
         let n = self.v.len() - 1;
+        self.weight.iter_mut().filter(|w| **w < SOME).for_each(|w| *w = 0.0);
         for (i, a) in self.v.iter_mut().enumerate() {
             for (v, w) in a.iter_mut().zip(&self.weight) {
-                *v /= if i == n { w * w } else { *w };
+                *v *= if *w > 0.0 { 1.0 / if i == n { w * w } else { *w } } else { 0.0 };
             }
         }
+        self.v.push(self.weight);
         Mean(self.v)
     }
 }
 
-/// A filtered signal over one tile.
+/// Channels, variance and weight of a mean over one tile.
 pub struct Mean(Vec<Vec<f32>>);
 
-/// Compute signals tile by tile; `f` returns the same number of them, of the
+/// The same over a whole picture.
+pub struct Total {
+    pub mean: Signal,
+    /// How much was added in every pixel.
+    pub weight: Plane,
+}
+
+/// Compute means tile by tile; `f` returns the same number of them, of the
 /// same shapes, for every tile.
-pub fn assemble(w: usize, h: usize, f: impl Fn(Tile) -> Vec<Mean> + Sync) -> Vec<Signal> {
+pub fn assemble(w: usize, h: usize, f: impl Fn(Tile) -> Vec<Mean> + Sync) -> Vec<Total> {
     let tx = w.div_ceil(W);
     let tiles = par::map(tx * h.div_ceil(H), |t| {
         let (x, y) = (t % tx * W, t / tx * H);
@@ -149,9 +166,9 @@ pub fn assemble(w: usize, h: usize, f: impl Fn(Tile) -> Vec<Mean> + Sync) -> Vec
         p.pad();
         p
     };
-    let signal = |k: usize| {
-        let n = tiles[0][k].0.len() - 1;
-        Signal { c: (0..n).map(|c| plane(k, c)).collect(), var: plane(k, n) }
+    let total = |k: usize| {
+        let n = tiles[0][k].0.len() - 2;
+        Total { mean: Signal { c: (0..n).map(|c| plane(k, c)).collect(), var: plane(k, n) }, weight: plane(k, n + 1) }
     };
-    (0..tiles[0].len()).map(signal).collect()
+    (0..tiles[0].len()).map(total).collect()
 }

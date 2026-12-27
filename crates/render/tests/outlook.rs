@@ -5,7 +5,6 @@ mod common;
 use common::{item, material};
 use em_base::{v3, Xf, V3};
 use em_geo::shapes;
-use em_render::frame::Part;
 use em_render::{render, Settings, ShotCache};
 use em_scene::*;
 
@@ -37,7 +36,7 @@ fn floor(exact: bool, through: bool) -> (f32, f32) {
     // Light that comes from the lamps on the first way.
     let set = Settings { w: SIDE, h: SIDE, spp: 16, bounces: 1, exact, ..Settings::default() };
     let f = render(&scene, &mut ShotCache::default(), &set);
-    let body = &f.light[Part::Body as usize];
+    let body = &f.lit[0].light;
     let n = (SIDE * SIDE) as f32;
     let mean = body.mean.iter().map(|l| l.x).sum::<f32>() / n;
     // The floor is lit evenly, so what neighbours differ by is chance.

@@ -91,12 +91,13 @@ impl Caustics {
         }
         // A coarse pass shows where the light goes and how finely it is drawn.
         // Detail that would be lost anyway.
-        let grain = set.side as f32;
+        let squares = set.squares();
+        let grain = squares.side as f32;
         let blur = |p: V3| r.view.pixel(p) * grain * BLUR * if r.view.sees(p) { 1.0 } else { UNSEEN };
         let first = cast::send(r, &casts, None);
         casts.iter_mut().zip(&first).for_each(|(c, landed)| c.refine(landed, blur));
         let cells: u64 = casts.iter().map(|c| c.cells()).sum();
-        let most = (set.squares() as f32 * BEAMS).clamp(1e4, 1e6);
+        let most = (squares.len() as f32 * BEAMS).clamp(1e4, 1e6);
         let fine = set.caustics * if set.exact { EXACT } else { 1.0 };
         casts.iter_mut().for_each(|c| c.scale(fine * (most / cells as f32).sqrt().min(1.0)));
         let landed = cast::send(r, &casts, set.exact.then_some(set.seed));
@@ -109,7 +110,7 @@ impl Caustics {
                 Splat::new(l, 0.1 * blur(b.o)).thinned(faint, hash::unit(b.key))
             })
             .collect();
-        Caustics { splats: Splats::new(splats), cells: Cells::new(set.squares() * 4), grain, owned, items }
+        Caustics { splats: Splats::new(splats), cells: Cells::new(squares.len() * 4), grain, owned, items }
     }
 
     /// Light at `p`, on the surface of `item` with normal `n`, that came

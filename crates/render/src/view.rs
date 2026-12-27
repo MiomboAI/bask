@@ -111,6 +111,19 @@ impl View<'_> {
         self.camera.xf[0].o
     }
 
+    /// Radius of the smallest blur disc, in pixels, that anything has which
+    /// lies between two distances from the lens in the direction `d`.
+    pub fn disc(&self, d: V3, near: f32, far: f32) -> f32 {
+        let c = self.camera;
+        if c.panorama {
+            return 0.0;
+        }
+        let ahead = -d.dot(c.xf[0].z);
+        let (across, up) = c.pupil_axes();
+        let blur = |focus: f32| (1.0 / focus - 1.0 / (ahead * (focus / ahead).clamp(near, far))).abs();
+        across.min(up) * blur(c.focus[0]).min(blur(c.focus[1])) / (2.0 * c.half_pixel(self.w))
+    }
+
     /// Size of a pixel at `p`, cm.
     pub fn pixel(&self, p: V3) -> f32 {
         (p - self.eye()).len() * 2.0 * self.camera.half_pixel(self.w)

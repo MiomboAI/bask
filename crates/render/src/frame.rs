@@ -3,6 +3,7 @@
 use em_base::hash::combine;
 use em_base::{par, Xf, V3};
 use em_scene::Camera;
+use std::array::from_fn;
 
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -36,11 +37,18 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// The same with so many paths per pixel on average. Less than one is
-    /// shared by a square of four.
+    /// The same with so many paths per pixel on average, as `can_have` has it.
+    /// Less than one is shared by a square of four.
     pub fn with_paths(self, per_pixel: f32) -> Settings {
         let (each, side) = if per_pixel < 1.0 { (4.0 * per_pixel, 2) } else { (per_pixel, 1) };
         Settings { spp: each.round().max(1.0) as u32, side, ..self }
+    }
+
+    /// Can a picture have so many paths per pixel? Whole ones, or quarters of
+    /// one.
+    pub fn can_have(per_pixel: f32) -> bool {
+        let each = if per_pixel < 1.0 { 4.0 * per_pixel } else { per_pixel };
+        each >= 1.0 && each.fract() == 0.0
     }
 
     /// How many of the first `n` paths of a square go through its pixel at
@@ -57,12 +65,52 @@ impl Settings {
 
     /// How many paths the whole picture gets.
     pub fn paths(&self) -> usize {
-        self.squares() * self.spp as usize
+        self.squares().len() * self.spp as usize
     }
 
-    /// How many squares it has. Light is no finer than these.
-    pub(crate) fn squares(&self) -> usize {
-        self.w * self.h / (self.side * self.side)
+    /// The squares whose pixels share their paths.
+    pub fn squares(&self) -> Squares {
+        Squares::new(self.w, self.h, self.side)
+    }
+}
+
+/// A picture cut into squares of pixels.
+#[derive(Copy, Clone, Default, Debug, PartialEq, Eq)]
+pub struct Squares {
+    /// How many there are across and down.
+    pub w: usize,
+    pub h: usize,
+    /// Pixels along the side of one: 1 or 2, as `Settings::share` knows no
+    /// others.
+    pub side: usize,
+    /// Pixels across the picture and down.
+    pub size: [usize; 2],
+}
+
+impl Squares {
+    pub fn new(w: usize, h: usize, side: usize) -> Squares {
+        assert!(side == 1 || side == 2, "squares of {side} pixels");
+        Squares { w: w.div_ceil(side), h: h.div_ceil(side), side, size: [w, h] }
+    }
+
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.w * self.h
+    }
+
+    /// The one that a pixel lies in.
+    #[inline(always)]
+    pub fn of(&self, pixel: usize) -> usize {
+        let [w, _] = self.size;
+        pixel / w / self.side * self.w + pixel % w / self.side
+    }
+
+    /// The pixels of one.
+    pub fn pixels(&self, square: usize) -> impl Iterator<Item = usize> + Clone + use<> {
+        let (side, [w, h]) = (self.side, self.size);
+        let near = move |k: usize, n: usize| k * side..((k + 1) * side).min(n);
+        let (across, down) = (near(square % self.w, w), near(square / self.w, h));
+        down.flat_map(move |y| across.clone().map(move |x| y * w + x))
     }
 }
 
@@ -84,13 +132,16 @@ pub const PARTS: usize = 3;
 
 impl Part {
     pub const ALL: [Part; PARTS] = [Part::Air, Part::Body, Part::Gloss];
+    /// Those that come from a rough surface: they are as patterned as its body
+    /// and its gloss are.
+    pub const LIT: [Part; 2] = [Part::Body, Part::Gloss];
 }
 
 /// Light of one kind.
 #[derive(Clone, Default)]
 pub struct Light {
-    /// Samples by pixel, and their mean radiance. Paths that are shared by a
-    /// square of pixels go through single ones, and the others have none.
+    /// Samples of a pixel, and their mean radiance: nothing where there are
+    /// none.
     pub count: Vec<u32>,
     pub mean: Vec<V3>,
     /// What the two brightest samples contributed to it, to find outliers.
@@ -98,9 +149,32 @@ pub struct Light {
 }
 
 impl Light {
-    fn new(n: usize) -> Light {
+    pub(crate) fn new(n: usize) -> Light {
         let v = || vec![V3::ZERO; n];
         Light { count: vec![0; n], mean: v(), peak: [v(), v()] }
+    }
+
+    /// Mean radiance of all samples of some pixels.
+    fn of(&self, pixels: impl Iterator<Item = usize>) -> V3 {
+        let add = |(s, n): (V3, u32), i: usize| (s + self.mean[i] * self.count[i] as f32, n + self.count[i]);
+        let (sum, n) = pixels.fold((V3::ZERO, 0), add);
+        sum * (1.0 / n.max(1) as f32)
+    }
+}
+
+/// Light of one kind from the first rough surfaces, and what it has met there.
+/// Only paths bring such light, and there may be none in a pixel. All other
+/// samples merely have a look.
+#[derive(Clone, Default)]
+pub struct Lit {
+    pub light: Light,
+    /// Mean reflectance that these samples have met.
+    pub met: Vec<V3>,
+}
+
+impl Lit {
+    pub(crate) fn new(n: usize) -> Lit {
+        Lit { light: Light::new(n), met: vec![V3::ZERO; n] }
     }
 }
 
@@ -119,16 +193,16 @@ pub struct Guides {
     pub depth: Vec<f32>,
     /// Variance of the four means above, summed over channels.
     pub var: [Vec<f32>; 4],
-    /// `body` and `gloss` as only those samples have met them that brought
-    /// light from there. The others merely had a look.
-    pub met: [Vec<V3>; 2],
+    /// Radius of the smallest blur disc of all that is seen, in pixels; none
+    /// where that is not known.
+    pub blur: Vec<f32>,
 }
 
 impl Guides {
-    fn new(n: usize) -> Guides {
+    pub(crate) fn new(n: usize) -> Guides {
         let v = || vec![V3::ZERO; n];
         let f = || vec![0.0; n];
-        Guides { body: v(), gloss: v(), normal: v(), depth: f(), var: [f(), f(), f(), f()], met: [v(), v()] }
+        Guides { body: v(), gloss: v(), normal: v(), depth: f(), var: [f(), f(), f(), f()], blur: f() }
     }
 }
 
@@ -137,13 +211,14 @@ impl Guides {
 pub struct Frame {
     pub w: usize,
     pub h: usize,
-    /// Side of the squares of pixels that share the light from surfaces.
-    pub side: usize,
-    /// Indexed by `Part`.
-    pub light: [Light; PARTS],
-    /// Variance of the mean of `Air` light, summed over channels. For light
-    /// from surfaces a pixel has too few samples to know it.
+    /// Those whose pixels have shared their paths.
+    pub squares: Squares,
+    /// `Air` light, and the variance of its mean, summed over channels. For
+    /// light from surfaces there are too few samples to know that.
+    pub air: Light,
     pub var: Vec<f32>,
+    /// In the order of `Part::LIT`.
+    pub lit: [Lit; Part::LIT.len()],
     pub guides: Guides,
     /// First surface hit: index into `items` and position in the item's own
     /// space. For the sky `u32::MAX` and a far point in the world.
@@ -176,14 +251,16 @@ impl Overlay {
 }
 
 impl Frame {
+    /// An empty one, every pixel of which will have paths of its own.
     pub fn new(w: usize, h: usize) -> Frame {
         let n = w * h;
         Frame {
             w,
             h,
-            side: 1,
-            light: std::array::from_fn(|_| Light::new(n)),
+            squares: Squares::new(w, h, 1),
+            air: Light::new(n),
             var: vec![0.0; n],
+            lit: from_fn(|_| Lit::new(n)),
             guides: Guides::new(n),
             item: vec![u32::MAX; n],
             pos: vec![V3::ZERO; n],
@@ -193,20 +270,20 @@ impl Frame {
         }
     }
 
-    /// Radiance of a pixel as rendered, before any filtering.
-    pub fn radiance(&self, i: usize) -> V3 {
-        self.overlay[i].over(self.light.iter().fold(V3::ZERO, |s, l| s + self.shared(l, i)))
+    /// Light of one kind as rendered. Pixels that share their paths share what
+    /// these have brought.
+    pub fn light(&self, part: Part, i: usize) -> V3 {
+        let near = |l: &Light| if self.squares.side == 1 { l.mean[i] } else { l.of(self.squares.pixels(self.squares.of(i))) };
+        match part {
+            Part::Air => self.air.mean[i],
+            Part::Body => near(&self.lit[0].light),
+            Part::Gloss => near(&self.lit[1].light),
+        }
     }
 
-    /// Light of a pixel, or that of its square if it has none of its own.
-    fn shared(&self, l: &Light, i: usize) -> V3 {
-        if self.side == 1 || l.count[i] > 0 {
-            return l.mean[i];
-        }
-        let near = |i: usize, n: usize| i / self.side * self.side..((i / self.side + 1) * self.side).min(n);
-        let square = near(i / self.w, self.h).flat_map(|y| near(i % self.w, self.w).map(move |x| y * self.w + x));
-        let (sum, n) = square.fold((V3::ZERO, 0), |(s, n), k| (s + l.mean[k] * l.count[k] as f32, n + l.count[k]));
-        sum * (1.0 / n.max(1) as f32)
+    /// Radiance of a pixel as rendered, before any filtering.
+    pub fn radiance(&self, i: usize) -> V3 {
+        self.overlay[i].over(Part::ALL.into_iter().fold(V3::ZERO, |s, part| s + self.light(part, i)))
     }
 
     /// Luminance of a pixel as most are, be there a lamp in the picture or not:
@@ -229,26 +306,25 @@ impl Frame {
 
     /// A picture put together from the tiles that fill `rects`, still without
     /// its items and camera.
-    pub(crate) fn of_tiles(w: usize, h: usize, rects: &[[usize; 4]], tiles: &[Frame]) -> Frame {
-        let light = std::array::from_fn(|k| {
-            let [mean, a, b] = joined([w, h], rects, tiles, |t| {
-                let l = &t.light[k];
-                [&l.mean, &l.peak[0], &l.peak[1]]
-            });
-            let [count] = joined([w, h], rects, tiles, |t| [&t.light[k].count]);
+    pub(crate) fn of_tiles(squares: Squares, rects: &[[usize; 4]], tiles: &[Frame]) -> Frame {
+        let size @ [w, h] = squares.size;
+        let light = |of: &(dyn Fn(&Frame) -> &Light + Sync)| {
+            let [mean, a, b] = joined(size, rects, tiles, |t| [&of(t).mean, &of(t).peak[0], &of(t).peak[1]]);
+            let [count] = joined(size, rects, tiles, |t| [&of(t).count]);
             Light { count, mean, peak: [a, b] }
-        });
-        let [var] = joined([w, h], rects, tiles, |t| [&t.var]);
-        let [body, gloss, normal, pos] = joined([w, h], rects, tiles, |t| [&t.guides.body, &t.guides.gloss, &t.guides.normal, &t.pos]);
-        let met = joined([w, h], rects, tiles, |t| [&t.guides.met[0], &t.guides.met[1]]);
-        let [depth, a, b, c, d] = joined([w, h], rects, tiles, |t| {
+        };
+        let [body, gloss, normal, pos] = joined(size, rects, tiles, |t| [&t.guides.body, &t.guides.gloss, &t.guides.normal, &t.pos]);
+        let [var, depth, blur, a, b, c, d] = joined(size, rects, tiles, |t| {
             let g = &t.guides;
-            [&g.depth, &g.var[0], &g.var[1], &g.var[2], &g.var[3]]
+            [&t.var, &g.depth, &g.blur, &g.var[0], &g.var[1], &g.var[2], &g.var[3]]
         });
-        let [item] = joined([w, h], rects, tiles, |t| [&t.item]);
-        let guides = Guides { body, gloss, normal, depth, var: [a, b, c, d], met };
+        let [item] = joined(size, rects, tiles, |t| [&t.item]);
+        let met = joined(size, rects, tiles, |t| t.lit.each_ref().map(|l| &l.met));
+        let mut lit = met.map(|met| Lit { light: Light::default(), met });
+        lit.iter_mut().enumerate().for_each(|(k, l)| l.light = light(&|t| &t.lit[k].light));
+        let guides = Guides { body, gloss, normal, depth, var: [a, b, c, d], blur };
         let overlay = vec![Overlay::NOTHING; w * h];
-        Frame { w, h, side: 1, light, var, guides, item, pos, overlay, ..Frame::default() }
+        Frame { w, h, squares, air: light(&|t| &t.air), var, lit, guides, item, pos, overlay, ..Frame::default() }
     }
 }
 
@@ -298,5 +374,23 @@ mod tests {
         }
         let whole = Settings::default().with_paths(3.0);
         assert_eq!((whole.spp, whole.side, whole.share(5, 7, 9)), (3, 1, 5));
+    }
+
+    /// Every pixel is one of those of its square, also where the picture ends
+    /// in the middle of one.
+    #[test]
+    fn squares_know_their_pixels() {
+        for (squares, len) in [(Squares::new(6, 4, 2), 6), (Squares::new(7, 5, 2), 12), (Squares::new(7, 5, 1), 35)] {
+            assert_eq!(squares.len(), len);
+            let [w, h] = squares.size;
+            let mut met = vec![0; w * h];
+            for s in 0..len {
+                for i in squares.pixels(s) {
+                    assert_eq!(squares.of(i), s, "{i}");
+                    met[i] += 1;
+                }
+            }
+            assert!(met.iter().all(|n| *n == 1), "{met:?}");
+        }
     }
 }

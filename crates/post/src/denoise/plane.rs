@@ -2,6 +2,7 @@
 //! border without a test per pixel.
 
 use em_base::{par, Fx8, V3};
+use std::array::from_fn;
 
 /// Widest reach of any filter window, patch included.
 pub const MARGIN: usize = 16;
@@ -170,6 +171,16 @@ impl Plane {
     pub fn fetch(&self, places: &[u32; 8]) -> Fx8 {
         Fx8::load_at(&self.data, places)
     }
+}
+
+/// A value for every pixel of a picture.
+pub fn all<T: Send>(w: usize, h: usize, of: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    par::map(h, |y| (y * w..(y + 1) * w).map(&of).collect::<Vec<_>>()).into_iter().flatten().collect()
+}
+
+/// The channels of a colour for every pixel.
+pub fn colour(w: usize, h: usize, of: impl Fn(usize) -> V3 + Sync) -> [Plane; 3] {
+    from_fn(|c| Plane::from_fn(w, h, |i| of(i)[c]))
 }
 
 /// Pixel `i` of three channels.

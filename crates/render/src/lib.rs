@@ -45,7 +45,7 @@ pub mod view;
 pub mod walk;
 
 pub use camera::Projection;
-pub use frame::{Frame, Light, Overlay, Part, Settings, PARTS};
+pub use frame::{Frame, Light, Lit, Overlay, Part, Settings, Squares, PARTS};
 pub use prepare::{Filter, Prepared, ShotCache};
 
 use em_base::par;
@@ -79,11 +79,11 @@ fn trace(r: &Prepared, set: &Settings) -> Frame {
     let first = if set.exact { set.spp } else { plan::first_round(set.spp) };
     let mut tiles = par::map(rects.len(), |i| path::render_tile(r, set, Errand::Picture, rects[i], |x, y| (0, set.share(first, x, y))));
     if !set.exact {
-        let side = SIDE * set.side;
+        let side = SIDE * set.squares().side;
         let probes = par::map(rects.len(), |i| tiles[i].probes(side));
-        let squares: Vec<[usize; 4]> = rects.iter().map(|r| r.map(|v| v.div_ceil(side))).collect();
+        let judged: Vec<[usize; 4]> = rects.iter().map(|r| r.map(|v| v.div_ceil(side))).collect();
         let (w, h) = (set.w.div_ceil(side), set.h.div_ceil(side));
-        let plan = Plan::new([w, side], first, set.spp, &frame::paste(w, h, &squares, |i| &probes[i]));
+        let plan = Plan::new([w, side], first, set.spp, &frame::paste(w, h, &judged, |i| &probes[i]));
         let paths = |x: usize, y: usize| set.share(plan.paths(x, y), x, y);
         let sun = r.lights.sun().and_then(|l| bokeh::SunSeen::new(&r.lights.list()[l as usize], &r.scene.camera, set.w, set.h));
         let streaks = Streaks::new(r.scene, set.w, set.h);
@@ -96,6 +96,6 @@ fn trace(r: &Prepared, set: &Settings) -> Frame {
         });
     }
     let tiles = par::map_into(tiles, |_, t| t.finish());
-    Frame { side: set.side, ..Frame::of_tiles(set.w, set.h, &rects, &tiles) }
+    Frame::of_tiles(set.squares(), &rects, &tiles)
 }
 

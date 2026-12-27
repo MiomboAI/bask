@@ -1,26 +1,86 @@
 //! From finished paths to pixels: means, variances and guides.
 
 use super::Paths;
-use crate::frame::{Frame, Part, PARTS};
+use crate::frame::{Frame, Guides, Light, Lit, Part};
 use em_base::V3;
+use std::array::from_fn;
 
-/// The parts of a picture that come from a rough surface: they are as patterned
-/// as its body and its gloss are.
-const LIT: [Part; 2] = [Part::Body, Part::Gloss];
+const LIT: usize = Part::LIT.len();
+
+/// Samples of one kind of light, added up.
+struct Sums {
+    /// Sums where the finished light has means.
+    light: Light,
+    /// What the samples of a pixel count for together, and the sum of their
+    /// squares over channels.
+    weight: Vec<f32>,
+    squares: Vec<f32>,
+}
+
+impl Sums {
+    fn new(n: usize) -> Sums {
+        Sums { light: Light::new(n), weight: vec![0.0; n], squares: vec![0.0; n] }
+    }
+
+    fn add(&mut self, px: usize, light: V3, weight: f32) {
+        self.light.count[px] += 1;
+        self.weight[px] += weight;
+        if light.is_finite() {
+            self.light.mean[px] += light;
+            self.squares[px] += light.len2();
+            keep_brightest(&mut self.light.peak, px, light);
+        }
+    }
+
+    fn extend(&mut self, more: &Sums) {
+        let (l, m) = (&mut self.light, &more.light);
+        for i in 0..l.count.len() {
+            l.count[i] += m.count[i];
+            l.mean[i] += m.mean[i];
+            m.peak.iter().for_each(|p| keep_brightest(&mut l.peak, i, p[i]));
+        }
+        sum(&mut self.weight, &more.weight);
+        sum(&mut self.squares, &more.squares);
+    }
+
+    /// Means in place of the sums. Weights even out a pixel, so that an even
+    /// field comes out without noise. The darkening by the barrel, lost here,
+    /// is part of development.
+    fn finish(mut self) -> Light {
+        for v in std::iter::once(&mut self.light.mean).chain(&mut self.light.peak) {
+            v.iter_mut().zip(&self.weight).for_each(|(v, w)| *v *= share(*w));
+        }
+        self.light
+    }
+}
+
+/// Add up what is known by pixels.
+fn sum<T: Copy + std::ops::AddAssign>(to: &mut [T], more: &[T]) {
+    to.iter_mut().zip(more).for_each(|(a, b)| *a += *b);
+}
+
+fn share(weight: f32) -> f32 {
+    if weight > 0.0 { 1.0 / weight } else { 0.0 }
+}
 
 /// Running sums over the samples of a tile.
 pub struct Record {
-    /// Sums where the finished frame holds means, second moments where it
-    /// holds variances.
-    sum: Frame,
+    w: usize,
+    h: usize,
     /// Do paths bring light from the surfaces, or do they only look at them?
     lit: bool,
-    /// What the samples of a pixel count for together, by `Part`, and the sum
-    /// of their squares over channels.
-    weight: [Vec<f32>; PARTS],
-    squares: [Vec<f32>; PARTS],
-    /// Light of the `LIT` parts times what it met there, summed over channels.
-    both: [Vec<f32>; LIT.len()],
+    air: Sums,
+    /// In the order of `Part::LIT`: light, the reflectance it met, and the sum
+    /// of their products over channels.
+    from: [Sums; LIT],
+    met: [Vec<V3>; LIT],
+    both: [Vec<f32>; LIT],
+    /// Second moments where the finished guides hold variances.
+    guides: Guides,
+    blur: Vec<f32>,
+    /// First surface hit, as in `Frame`.
+    item: Vec<u32>,
+    pos: Vec<V3>,
     work: Vec<f32>,
     glance: Vec<f32>,
 }
@@ -36,8 +96,8 @@ pub struct Probe {
     pub lit: f32,
     /// Variance of the reflectance that samples met, and how it goes along with
     /// their light, by kind.
-    pub met: [f32; LIT.len()],
-    pub both: [f32; LIT.len()],
+    pub met: [f32; LIT],
+    pub both: [f32; LIT],
     /// Mean work of a sample, and of one that only has a look.
     pub work: f32,
     pub glance: f32,
@@ -46,38 +106,35 @@ pub struct Probe {
 impl Record {
     /// For paths that bring light from the surfaces if `lit`.
     pub fn new(w: usize, h: usize, lit: bool) -> Record {
-        let f = || vec![0.0; w * h];
-        Record { sum: Frame::new(w, h), lit, weight: [f(), f(), f()], squares: [f(), f(), f()], both: [f(), f()], work: f(), glance: f() }
+        let n = w * h;
+        Record {
+            w,
+            h,
+            lit,
+            air: Sums::new(n),
+            from: from_fn(|_| Sums::new(n)),
+            met: from_fn(|_| vec![V3::ZERO; n]),
+            both: from_fn(|_| vec![0.0; n]),
+            guides: Guides::new(n),
+            blur: vec![f32::INFINITY; n],
+            item: vec![u32::MAX; n],
+            pos: vec![V3::ZERO; n],
+            work: vec![0.0; n],
+            glance: vec![0.0; n],
+        }
     }
 
     /// Add a batch of finished paths.
     pub(super) fn add(&mut self, p: &Paths) {
-        let f = &mut self.sum;
         for i in 0..p.own {
             let px = p.pixel[i] as usize;
             self.work[px] += p.work[i];
             self.glance[px] += p.glance_work(i);
-            for part in Part::ALL.into_iter().filter(|part| self.lit || *part == Part::Air) {
-                let k = part as usize;
-                let (l, c) = (&mut f.light[k], p.light[k][i]);
-                l.count[px] += 1;
-                self.weight[k][px] += p.weight[i];
-                if c.is_finite() {
-                    l.mean[px] += c;
-                    self.squares[k][px] += c.len2();
-                    keep_brightest(&mut l.peak, px, c);
-                }
-            }
-            let g = &mut f.guides;
+            self.air.add(px, p.light[Part::Air as usize][i], p.weight[i]);
             if self.lit {
-                for (k, met) in [p.body[i], p.gloss[i]].into_iter().enumerate() {
-                    g.met[k][px] += met;
-                    let light = p.light[LIT[k] as usize][i];
-                    if light.is_finite() {
-                        self.both[k][px] += light.dot(met);
-                    }
-                }
+                self.add_lit(p, i, px);
             }
+            let g = &mut self.guides;
             let depth = p.depth[i].max(1e-3).log2();
             g.body[px] += p.body[i];
             g.gloss[px] += p.gloss[i];
@@ -86,102 +143,101 @@ impl Record {
             for (v, sq) in g.var.iter_mut().zip([p.body[i].len2(), p.gloss[i].len2(), p.normal[i].len2(), depth * depth]) {
                 v[px] += sq;
             }
+            self.blur[px] = self.blur[px].min(p.sharpest(i));
             if p.index[i] == 0 {
-                f.pos[px] = p.pos[i];
-                f.item[px] = p.item[i];
+                (self.item[px], self.pos[px]) = (p.item[i], p.pos[i]);
+            }
+        }
+    }
+
+    /// Add what path `i` brought from the surfaces to its pixel.
+    fn add_lit(&mut self, p: &Paths, i: usize, px: usize) {
+        for (k, met) in [p.body[i], p.gloss[i]].into_iter().enumerate() {
+            let light = p.light[Part::LIT[k] as usize][i];
+            self.from[k].add(px, light, p.weight[i]);
+            self.met[k][px] += met;
+            if light.is_finite() {
+                self.both[k][px] += light.dot(met);
             }
         }
     }
 
     /// Add later samples of the same tile.
     pub fn extend(&mut self, more: &Record) {
-        let (f, m) = (&mut self.sum, &more.sum);
-        for px in 0..self.work.len() {
-            if f.light[Part::Air as usize].count[px] == 0 {
-                (f.pos[px], f.item[px]) = (m.pos[px], m.item[px]);
-            }
-            for (l, m) in f.light.iter_mut().zip(&m.light) {
-                l.count[px] += m.count[px];
-                l.mean[px] += m.mean[px];
-                m.peak.iter().for_each(|p| keep_brightest(&mut l.peak, px, p[px]));
-            }
-            for (s, m) in self.weight.iter_mut().chain(&mut self.squares).zip(more.weight.iter().chain(&more.squares)) {
-                s[px] += m[px];
-            }
-            let (g, m) = (&mut f.guides, &m.guides);
-            g.body[px] += m.body[px];
-            g.gloss[px] += m.gloss[px];
-            g.normal[px] += m.normal[px];
-            g.depth[px] += m.depth[px];
-            for (v, m) in g.var.iter_mut().zip(&m.var) {
-                v[px] += m[px];
-            }
-            for (v, m) in g.met.iter_mut().zip(&m.met) {
-                v[px] += m[px];
-            }
+        for i in (0..self.item.len()).filter(|i| self.air.light.count[*i] == 0) {
+            (self.item[i], self.pos[i]) = (more.item[i], more.pos[i]);
         }
+        self.air.extend(&more.air);
+        self.from.iter_mut().zip(&more.from).for_each(|(s, m)| s.extend(m));
+        self.met.iter_mut().zip(&more.met).for_each(|(s, m)| sum(s, m));
+        let (g, m) = (&mut self.guides, &more.guides);
+        sum(&mut g.body, &m.body);
+        sum(&mut g.gloss, &m.gloss);
+        sum(&mut g.normal, &m.normal);
+        sum(&mut g.depth, &m.depth);
+        g.var.iter_mut().zip(&m.var).for_each(|(s, m)| sum(s, m));
+        self.blur.iter_mut().zip(&more.blur).for_each(|(b, m)| *b = b.min(*m));
     }
 
     /// What the samples say so far, by squares of `side` pixels, if all of them
     /// have brought light.
     pub fn probes(&self, side: usize) -> Vec<Probe> {
-        let (w, h) = (self.sum.w, self.sum.h);
-        let corners = (0..h).step_by(side).flat_map(|y| (0..w).step_by(side).map(move |x| (x, y)));
-        let square = |(x, y): (usize, usize)| (y..(y + side).min(h)).flat_map(move |y| (x..(x + side).min(w)).map(move |x| y * w + x));
-        corners.map(|corner| self.probe(square(corner))).collect()
+        let (across, down) = (self.w.div_ceil(side), self.h.div_ceil(side));
+        let near = |k: usize, n: usize| k * side..((k + 1) * side).min(n);
+        let probe = |i: usize| self.probe(near(i / across, self.h).flat_map(move |y| near(i % across, self.w).map(move |x| y * self.w + x)));
+        (0..across * down).map(probe).collect()
     }
 
     fn probe(&self, pixels: impl Iterator<Item = usize> + Clone) -> Probe {
-        let (f, all) = (&self.sum, Part::Air as usize);
-        let sum = |v: &[f32]| pixels.clone().map(|px| v[px]).sum::<f32>();
-        let total = |v: &[V3]| pixels.clone().fold(V3::ZERO, |s, px| s + v[px]);
-        let n = pixels.clone().map(|px| f.light[all].count[px]).sum::<u32>() as f32;
-        let weight = sum(&self.weight[all]);
+        fn all<T: Copy + std::iter::Sum>(at: &(impl Iterator<Item = usize> + Clone), v: &[T]) -> T {
+            at.clone().map(|i| v[i]).sum()
+        }
+        fn colour(at: &(impl Iterator<Item = usize> + Clone), v: &[V3]) -> V3 {
+            at.clone().fold(V3::ZERO, |s, i| s + v[i])
+        }
+        let n = all(&pixels, &self.air.light.count) as f32;
+        if n == 0.0 {
+            // The path of a square that the edge of the picture cuts may have
+            // been outside.
+            return Probe::default();
+        }
+        let weight = all(&pixels, &self.air.weight);
         let (per, square) = (1.0 / weight, n / weight.powi(2));
         let often = n / (n - 1.0).max(1.0);
         // How two things go along, from the sum of their products and their sums.
         let along = |ab: f32, a: V3, b: V3| (ab * square - a.dot(b) * per * per) * often;
-        let var = |k: usize| {
-            let mean = total(&f.light[k].mean);
-            along(sum(&self.squares[k]), mean, mean).max(0.0)
-        };
-        let g = &f.guides;
-        let light = f.light.iter().fold(V3::ZERO, |s, l| s + total(&l.mean)) * per;
-        let met = g.met.each_ref().map(|v| total(v));
+        let air = colour(&pixels, &self.air.light.mean);
+        let from = self.from.each_ref().map(|s| colour(&pixels, &s.light.mean));
+        let met = self.met.each_ref().map(|m| colour(&pixels, m));
         Probe {
-            light: light.luma(),
-            seen: var(all),
-            lit: LIT.iter().map(|k| var(*k as usize)).sum(),
-            met: [0, 1].map(|k| along(sum(&g.var[k]), met[k], met[k]).max(0.0)),
-            both: [0, 1].map(|k| along(sum(&self.both[k]), total(&f.light[LIT[k] as usize].mean), met[k])),
-            work: sum(&self.work) / n,
-            glance: sum(&self.glance) / n,
+            light: ((air + from[0] + from[1]) * per).luma(),
+            seen: along(all(&pixels, &self.air.squares), air, air).max(0.0),
+            lit: (0..LIT).map(|k| along(all(&pixels, &self.from[k].squares), from[k], from[k]).max(0.0)).sum(),
+            met: from_fn(|k| along(all(&pixels, &self.guides.var[k]), met[k], met[k]).max(0.0)),
+            both: from_fn(|k| along(all(&pixels, &self.both[k]), from[k], met[k])),
+            work: all(&pixels, &self.work) / n,
+            glance: all(&pixels, &self.glance) / n,
         }
     }
 
-    pub fn finish(mut self) -> Frame {
+    pub fn finish(self) -> Frame {
         // Unbiased variance of a mean of `n`; one sample says nothing.
         let var = |sq: f32, mean2: f32, n: f32| (sq / n - mean2).max(0.0) / (n - 1.0).max(1.0);
-        let f = &mut self.sum;
-        // Weights even out the pixel, so that an even field comes out without
-        // noise. The darkening by the barrel, lost here, is part of
-        // development.
-        let share = |weight: f32| if weight > 0.0 { 1.0 / weight } else { 0.0 };
-        for (l, weight) in f.light.iter_mut().zip(&self.weight) {
-            for (px, weight) in weight.iter().enumerate() {
-                for v in std::iter::once(&mut l.mean).chain(&mut l.peak) {
-                    v[px] *= share(*weight);
-                }
-            }
-        }
-        let (g, all) = (&mut f.guides, Part::Air as usize);
-        for (met, part) in g.met.iter_mut().zip(LIT) {
-            met.iter_mut().zip(&self.weight[part as usize]).for_each(|(m, w)| *m *= share(*w));
-        }
-        for (px, weight) in self.weight[all].iter().enumerate() {
-            let n = f.light[all].count[px] as f32;
+        let Record { w, h, air, from, met, guides, blur, item, pos, .. } = self;
+        let mut g = Guides { blur, ..guides };
+        let mut met = met.into_iter();
+        let lit = from.map(|from| {
+            let mut met = met.next().unwrap_or_default();
+            met.iter_mut().zip(&from.weight).for_each(|(m, w)| *m *= share(*w));
+            Lit { light: from.finish(), met }
+        });
+        let (weight, moment) = (air.weight.clone(), air.squares.clone());
+        let air = air.finish();
+        let mut spread = vec![0.0; weight.len()];
+        for (px, weight) in weight.iter().enumerate() {
+            let n = air.count[px] as f32;
             let (share, k2) = (1.0 / weight, (n / weight).powi(2));
-            f.var[px] = var(self.squares[all][px] * k2, f.light[all].mean[px].len2(), n);
+            spread[px] = var(moment[px] * k2, air.mean[px].len2(), n);
             g.body[px] *= share;
             g.gloss[px] *= share;
             g.normal[px] *= 1.0 / n;
@@ -193,7 +249,7 @@ impl Record {
                 v[px] = var(v[px], m, n);
             }
         }
-        self.sum
+        Frame { w, h, air, var: spread, lit, guides: g, item, pos, ..Frame::default() }
     }
 }
 

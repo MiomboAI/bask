@@ -1,15 +1,15 @@
-//! A traced frame made ready for the filter: fireflies brought down, light
-//! divided by the reflectance that patterns it, everything laid out in
-//! planes.
+//! A traced frame made ready for the filter: fireflies brought down,
+//! everything laid out in planes, and light divided by the reflectance that
+//! patterns it, so that it can be compared with that of other frames.
 
 use super::chance;
-use super::lit::{Lit, LIT};
-use super::outlier;
-use super::plane::Plane;
+use super::outlier::{self, Calm};
+use super::plane::{colour, Plane};
 use super::signal::Signal;
 use em_base::{Xf, V3};
 use em_render::{Frame, Overlay, Part};
 use em_scene::Camera;
+use std::array::from_fn;
 
 /// Reflectances below this divide nothing: there is no pattern to protect.
 pub const DARK: f32 = 0.02;
@@ -27,34 +27,42 @@ pub enum Guide {
 }
 pub const GUIDES: [Guide; 4] = [Guide::Body, Guide::Gloss, Guide::Normal, Guide::Depth];
 
-/// A picture of light and of what tells which of its pixels belong together.
-pub struct Layers {
-    pub w: usize,
-    pub h: usize,
-    /// Kinds of light, and they themselves divided by their reflectance.
-    pub kinds: &'static [Part],
-    pub light: Vec<Signal>,
-    /// Indexed by `Guide`.
-    pub guides: [Signal; GUIDES.len()],
-    /// First surfaces, as in `Frame`.
-    pub item: Vec<u32>,
-    pub pos: Vec<V3>,
+/// Light of one kind from surfaces. A pixel through which no path went has none
+/// of its own.
+pub struct Lit {
+    /// What paths have brought, and the reflectance they met.
+    pub light: [Plane; 3],
+    pub met: [Plane; 3],
+    /// The same divided by the reflectance that is there, for every pixel: how
+    /// much falls on a surface is told by its surroundings where it has to be.
+    pub even: Signal,
 }
 
 pub struct Plate {
     pub w: usize,
     pub h: usize,
     pub camera: Camera,
-    /// All kinds of light in the order of `Part`. Those from surfaces are in a
-    /// smaller picture of their own if squares of pixels share them.
-    pub(super) layers: Vec<Layers>,
-    pub(super) overlay: Vec<Overlay>,
+    /// Light that is seen directly. It has met nothing to divide it by.
+    pub(super) air: Signal,
+    /// That from surfaces, in the order of `Part::LIT`, and how many paths of
+    /// every pixel have brought it.
+    pub(super) lit: [Lit; Part::LIT.len()],
+    pub(super) paths: Plane,
+    /// Indexed by `Guide`.
+    pub(super) guides: [Signal; GUIDES.len()],
+    /// First surfaces, as in `Frame`.
+    pub(super) item: Vec<u32>,
+    pub(super) pos: Vec<V3>,
     pub(super) items: Vec<(u64, Xf)>,
+    /// Radius of the smallest blur disc in every pixel.
+    pub(super) blur: Plane,
+    pub(super) overlay: Vec<Overlay>,
 }
 
 impl Plate {
     pub fn new(f: &Frame) -> Plate {
-        let (w, h, g, lit) = (f.w, f.h, &f.guides, Lit::new(f));
+        let (w, h, g) = (f.w, f.h, &f.guides);
+        let Calm { air, var, lit } = outlier::calm(f);
         let guides = GUIDES.map(|k| {
             let var = &g.var[k as usize];
             match k {
@@ -64,27 +72,28 @@ impl Plate {
                 Guide::Depth => Signal::scalar(w, h, |i| g.depth[i] * DEPTH, |i| var[i] * DEPTH * DEPTH),
             }
         });
-        // The same for squares, if light comes by them.
-        let small = (f.side > 1).then(|| guides.each_ref().map(Signal::half));
-        let doubt = |k: usize| {
-            let own = Plane::from_fn(w, h, |i| g.var[k][i]);
-            if f.side > 1 { own.half().map(|v| 0.25 * v) } else { own }
-        };
-        let (calm, var) = outlier::calm(f, &lit);
-        let [air, body, gloss] = &calm;
-        let there = small.as_ref().unwrap_or(&guides);
-        let even = |light: &[V3], k: usize| chance::even(light, &lit.met[k], &there[k].c, &doubt(k));
-        // What is seen directly has met nothing to divide it by.
-        let (air, from) = (Signal::colour(w, h, |i| air[i], |i| var[i]), [even(body, 0), even(gloss, 1)]);
-        let picture = |kinds, light: Vec<Signal>, guides| Layers { w, h, kinds, light, guides, item: f.item.clone(), pos: f.pos.clone() };
-        let layers = match small {
-            None => vec![picture(&Part::ALL, std::iter::once(air).chain(from).collect(), guides)],
-            Some(small) => {
-                let from = Layers { w: lit.w, h: lit.h, kinds: &LIT, light: from.into(), guides: small, item: lit.item.to_vec(), pos: lit.pos.to_vec() };
-                vec![picture(&[Part::Air], vec![air], guides), from]
-            }
-        };
-        Plate { w, h, camera: f.camera.clone(), layers, overlay: f.overlay.clone(), items: f.items.clone() }
+        let paths = Plane::from_fn(w, h, |i| f.lit[0].light.count[i] as f32);
+        // The first two guides are the reflectances.
+        let lit = from_fn(|k| {
+            let (light, met) = (colour(w, h, |i| lit[k][i]), colour(w, h, |i| f.lit[k].met[i]));
+            let there = chance::known(&guides[k].c, &Plane::from_fn(w, h, |i| g.var[k][i]));
+            let even = chance::even(&light, &met, &paths, &there);
+            Lit { light, met, even }
+        });
+        Plate {
+            w,
+            h,
+            camera: f.camera.clone(),
+            air: Signal::colour(w, h, |i| air[i], |i| var[i]),
+            lit,
+            paths,
+            guides,
+            item: f.item.clone(),
+            pos: f.pos.clone(),
+            items: f.items.clone(),
+            blur: Plane::from_fn(w, h, |i| g.blur[i]),
+            overlay: f.overlay.clone(),
+        }
     }
 }
 

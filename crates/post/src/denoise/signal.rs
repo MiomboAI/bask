@@ -18,17 +18,11 @@ fn shared(var: Plane) -> Plane {
 impl Signal {
     /// Three channels computed per pixel, with their variance.
     pub fn colour(w: usize, h: usize, c: impl Fn(usize) -> V3 + Sync, var: impl Fn(usize) -> f32 + Sync) -> Signal {
-        let c = (0..3).map(|k| Plane::from_fn(w, h, |i| c(i)[k])).collect();
-        Signal { c, var: shared(Plane::from_fn(w, h, var)) }
+        Signal { c: plane::colour(w, h, c).into(), var: shared(Plane::from_fn(w, h, var)) }
     }
 
     pub fn scalar(w: usize, h: usize, c: impl Fn(usize) -> f32 + Sync, var: impl Fn(usize) -> f32 + Sync) -> Signal {
         Signal { c: vec![Plane::from_fn(w, h, c)], var: shared(Plane::from_fn(w, h, var)) }
-    }
-
-    /// The same at half the size, where noise is half as strong.
-    pub fn half(&self) -> Signal {
-        Signal { c: self.c.iter().map(Plane::half).collect(), var: self.var.half().map(|v| 0.25 * v) }
     }
 
     /// Mean of the channels.

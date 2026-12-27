@@ -129,6 +129,9 @@ struct Paths {
     normal: Vec<V3>,
     /// Distance travelled before the first rough surface.
     depth: Vec<f32>,
+    /// Radius of the smallest blur disc, in pixels, of what a path has seen on
+    /// its way there.
+    disc: Vec<f32>,
     pos: Vec<V3>,
     item: Vec<u32>,
 }
@@ -174,6 +177,7 @@ impl Paths {
             gloss: v(),
             normal: v(),
             depth: f(),
+            disc: vec![f32::INFINITY; n],
             pos: v(),
             item: vec![NOWHERE; n],
         }
@@ -205,7 +209,7 @@ impl Paths {
         let nothing = [&mut self.body, &mut self.gloss, &mut self.normal, &mut self.pos];
         self.light.iter_mut().chain(nothing).for_each(|v| v.push(V3::ZERO));
         [&mut self.weight, &mut self.work, &mut self.depth].into_iter().for_each(|v| v.push(0.0));
-        self.glance.push(f32::INFINITY);
+        [&mut self.glance, &mut self.disc].into_iter().for_each(|v| v.push(f32::INFINITY));
         self.item.push(self.item[i]);
         k
     }
@@ -221,6 +225,7 @@ impl Paths {
                 v[i] += more;
             }
             self.glance[i] = self.glance_work(i) + self.glance_work(k);
+            self.disc[i] = self.sharpest(i).min(self.sharpest(k));
             self.work[i] += self.work[k];
         }
     }
@@ -228,6 +233,12 @@ impl Paths {
     /// What it would have cost to find out only what there is to see.
     fn glance_work(&self, i: usize) -> f32 {
         self.glance[i].min(self.work[i])
+    }
+
+    /// Radius of the smallest blur disc of all that a path has seen: none if it
+    /// came to nothing that has one.
+    fn sharpest(&self, i: usize) -> f32 {
+        if self.disc[i].is_finite() { self.disc[i] } else { 0.0 }
     }
 
     /// Set out from `o` in a new direction.

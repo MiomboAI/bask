@@ -32,7 +32,7 @@ pub fn filter(s: &Signal, k: f32, radius: isize) -> Signal {
         }
         vec![sum.mean()]
     });
-    out.remove(0)
+    out.remove(0).mean
 }
 
 #[cfg(test)]
