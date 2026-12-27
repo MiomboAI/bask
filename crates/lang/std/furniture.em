@@ -56,7 +56,7 @@ mat lampshade nits=350 mid=11 h=25
   color = #a8977a
   rough = .9
   hem = smooth(.75,.6,min(p.y,h-p.y))
-  glow = kelvin(2600)*nits*(.35+1.45*exp(-((p.y-mid)/6.5)*((p.y-mid)/6.5)))*(.35+.65*facing*facing)*(1-.45*hem)
+  glow = kelvin(2600)*nits*(.3+1.1*exp(-((p.y-mid)/6.5)*((p.y-mid)/6.5)))*(.35+.65*facing*facing)*(1-.45*hem)
 
 // --- Walls and windows
 
