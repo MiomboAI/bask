@@ -213,21 +213,23 @@ def parcel w=30 h=20 d=22 : carton
 
 // --- Small change and games
 
+// Stars and rays stand a fifth of a millimetre over the field, all inside the
+// turned rim: that is what coins are stacked on.
 mat minted r=1.2 color=rgb(.90,.76,.41) : brass
   d = len(p.x,p.z)
   a = atan(p.z,p.x)
   flat = step(.7,abs(n.y))
   star = smooth(.03,-.03,d-r*(.34+.13*cos(5*a)))
   rays = smooth(-.2,.5,cos(a*30))*smooth(r*.50,r*.56,d)*smooth(r*.76,r*.70,d)
-  raised = flat*max(smooth(r-.13,r-.07,d),star,.7*rays)
+  raised = flat*max(star,.7*rays)
+  rim = flat*smooth(r-.12,r-.09,d)
   worn = smooth(-.1,.5,sfbm(p*2.2+id*40,4))
-  color = mix(color*mix((.42,.33,.26),(1,1,1),max(raised,.35*worn)),color,.25)
-  rough = mix(.38,.2,raised)
-  displace = .035*raised
-  bump = .02*sin(a*110)*(1-flat)-.004*scratch(p*3+id*20,2)
+  color = mix(color*mix((.42,.33,.26),(1,1,1),max(raised,rim,.35*worn)),color,.25)
+  rough = mix(.38,.2,max(raised,rim))
+  bump = .02*raised+.02*sin(a*110)*(1-flat)-.004*scratch(p*3+id*20,2)
 
 def coin r=1.2 color=rgb(.90,.76,.41) : minted
-  lathe 0,0 r,0 r,.17 0,.17 round .02 r r color color
+  lathe 0,.02 r-.12,.02 r-.09,0 r,0 r,.2 r-.09,.2 r-.12,.18 0,.18 round .012 r r color color
 
 def key : iron worn
   tube .95*sin(u*6.2832)*(1+.18*cos(u*18.85)),.16,-3.3+.95*cos(u*6.2832)*(1+.18*cos(u*18.85)) radius .16
@@ -238,20 +240,20 @@ def key : iron worn
 mat _spots : lacquer color=rgb(.012,.012,.013)
   rough = .34
 
-// Celluloid that went through many hands: hairlines, corners rubbed, no two of
-// quite the same white.
+// Celluloid, polished, that went through many hands: the cloth and the lamps
+// show in its sides; hairlines, corners rubbed, no two of quite the same white.
 mat _ivory : resin
   rim = smooth(3,11,curve)
   hair = scratch(p*1.1+id*50,2,1)
   smear = sfbm(p*.9+id*50,3)
   color = color*(1+(.05,.03,-.02)*(id*2-1))*(1+.05*rim+.05*smear)*(1-.10*hair)
-  rough = rough+.10*hair+.05*smear+.16*rim*smooth(-.2,.3,sfbm(p*5,2))
+  rough = .06+.10*hair+.04*smear+.16*rim*smooth(-.2,.3,sfbm(p*5,2))
   bump = bump-.0007*hair-.004*rim*smooth(.15,.5,sfbm(p*4+id*9,2))
 
 def dice w=1.6 : _ivory
   s = w*.25
   g = w*.654
-  solid w+.1,w+.1,w+.1 boxed(p-(0,w*.5,0),(w*.91,w*.91,w*.91))-w*.045 cut w*.186-min(len(p.x,p.z,p.y-w*.5-g),len(min(len(p.x-s,p.z-s),len(p.x+s,p.z+s)),p.y-w*.5-g*9),len(abs(p.x)-s,min(abs(p.z),abs(abs(p.z)-s)),p.y-w*.5+g),len(min(len(p.y-w*.5-s,p.z-s),len(p.y-w*.5+s,p.z+s)),p.x-g),len(min(len(p.y-w*.5,p.z),len(abs(p.y-w*.5)-s,abs(p.z)-s)),p.x+g),len(min(len(p.x,p.y-w*.5),len(p.x-s,p.y-w*.5-s),len(p.x+s,p.y-w*.5+s)),p.z-g),len(abs(p.x)-s,abs(p.y-w*.5)-s,p.z+g)) inner _spots res .03 turn 0..360
+  solid w+.1,w+.1,w+.1 boxed(p-(0,w*.5,0),(w*.85,w*.85,w*.85))-w*.075 cut w*.186-min(len(p.x,p.z,p.y-w*.5-g),len(min(len(p.x-s,p.z-s),len(p.x+s,p.z+s)),p.y-w*.5-g*9),len(abs(p.x)-s,min(abs(p.z),abs(abs(p.z)-s)),p.y-w*.5+g),len(min(len(p.y-w*.5-s,p.z-s),len(p.y-w*.5+s,p.z+s)),p.x-g),len(min(len(p.y-w*.5,p.z),len(abs(p.y-w*.5)-s,abs(p.z)-s)),p.x+g),len(min(len(p.x,p.y-w*.5),len(p.x-s,p.y-w*.5-s),len(p.x+s,p.y-w*.5+s)),p.z-g),len(abs(p.x)-s,abs(p.y-w*.5)-s,p.z+g)) inner _spots res .03 turn 0..360
 
 def pawn kinds=1 h=5 : maple
   lathe 0,0 h*.29,0 h*.3,h*.04 h*.27,h*.09 h*.22,h*.14 h*.24,h*.17 h*.13,h*.26 h*.095,h*.5 h*.12,h*.58 h*.2,h*.61 h*.12,h*.65 h*.155,h*.72 h*.175,h*.83 h*.12,h*.95 0,h smooth
