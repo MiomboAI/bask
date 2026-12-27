@@ -289,6 +289,10 @@ impl Cur<'_> {
     }
 
     fn unary(&mut self, loose: bool) -> Result<Expr> {
+        // A sign belongs to what it touches: `ev +1` says 1 and that it is more.
+        if self.t.get(self.i + 1).is_some_and(|t| !t.spaced) && self.eat("+") {
+            return self.unary(loose);
+        }
         if self.eat("-") {
             let e = self.unary(loose)?;
             return Ok(match e {
@@ -411,6 +415,17 @@ mod tests {
         assert_eq!([p.len(), yes.len(), no.len(), y.len(), z.len()], [1, 1, 1, 1, 2]);
         assert!(parse("if a\n  x\nelse\n  y\nelse\n  z\n", 0).is_err());
         assert!(parse("ball\nelse\n  z\n", 0).is_err());
+    }
+
+    #[test]
+    fn a_sign_belongs_to_its_number() {
+        for (line, wanted) in [("look ev +1", 1.0), ("look ev -1", -1.0), ("look ev +.5", 0.5), ("look ev=+2", 2.0)] {
+            let c = cmd(line);
+            assert!(matches!(c.args[..], [_, Arg { e: Expr::Num(v, _), .. }] if v == wanted), "{line}: {:?}", c.args);
+        }
+        assert!(matches!(&cmd("mug at +3,-4").args[1].e, Expr::Tuple(v) if matches!(v[..], [Expr::Num(x, _), Expr::Num(z, _)] if (x, z) == (3.0, -4.0))));
+        assert!(matches!(cmd("mug turn 3+4").args[1].e, Expr::Bin(BinOp::Add, ..)));
+        assert_eq!(cmd("mug turn 3 +4").args.len(), 3, "as with minus");
     }
 
     #[test]
