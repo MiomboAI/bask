@@ -316,6 +316,7 @@ impl<'a> Builder<'a> {
         let bare = made.own.group.pieces.len() == made.all.pieces.len();
         let named = Named {
             name: self.called(c).into(),
+            kind: self.item(c).unwrap_or(&c.head).into(),
             whole: if bare { made.own.clone() } else { Solid::new(made.all.clone()) },
             solid: made.own,
             timed,
@@ -345,15 +346,28 @@ impl<'a> Builder<'a> {
     /// What to call an object when speaking to the author: its name, else
     /// its kind, `row of lantern` for several.
     fn called(&self, c: &Cmd) -> String {
-        let item = c.args.iter().find_map(|a| match &a.e {
-            Expr::Name(n) if self.is_object(n) => Some(n),
-            _ => None,
-        });
-        match (&c.bind, item) {
+        match (&c.bind, self.item(c)) {
             (Some(b), _) => b.clone(),
-            (None, Some(n)) if ARRANGE.contains(&c.head.as_str()) || ACTS.contains(&c.head.as_str()) => format!("{} of {n}", c.head),
+            (None, Some(n)) => format!("{} of {n}", c.head),
             _ => c.head.clone(),
         }
+    }
+
+    /// What a statement repeats, drops, pours or drapes: named in its line, or
+    /// the only thing below it.
+    fn item<'c>(&self, c: &'c Cmd) -> Option<&'c str> {
+        let head = c.head.as_str();
+        let thing = head == "drop" || ARRANGE.contains(&head);
+        let stuff = matches!(head, "pour" | "drape");
+        let is = |n: &str| thing && self.is_object(n) || stuff && self.lib.mats.contains_key(n);
+        let named = c.args.iter().find_map(|a| match &a.e {
+            Expr::Name(n) if is(n) => Some(n.as_str()),
+            _ => None,
+        });
+        named.or(match &c.body[..] {
+            [Stmt { kind: StmtKind::Cmd(one), .. }] if thing => Some(&one.head),
+            _ => None,
+        })
     }
 
     /// Build an object, what stands on it, and move both into position.

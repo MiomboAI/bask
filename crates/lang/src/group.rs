@@ -43,6 +43,9 @@ pub struct Group {
     pub set: bool,
     /// Outlines of the parts that the film looks at, by name.
     pub parts: Vec<(Rc<str>, Vec<V3>)>,
+    /// How many copies of one thing this is; none unless they were made by a
+    /// statement about several.
+    pub copies: usize,
 }
 
 impl Group {
@@ -91,6 +94,12 @@ impl Group {
         self.sims.extend(o.sims.iter().map(|s| Order { id: hash::combine64(id, s.id), ..s.clone() }));
         self.vistas.extend(o.vistas.iter().map(|v| Vista { id: hash::combine64(id, v.id), ..v.clone() }));
         self.parts.extend(o.parts.iter().cloned());
+    }
+
+    /// Add copy number `i` of what is repeated here.
+    pub fn repeat(&mut self, o: &Group, i: usize) {
+        self.append(o, i as u64);
+        self.copies += 1;
     }
 
     pub fn transform(&mut self, m: &Xf) {

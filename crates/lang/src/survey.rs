@@ -22,7 +22,12 @@ const MOST_TESTS: usize = 400;
 #[derive(Clone, Debug)]
 pub struct Sight {
     pub name: String,
-    /// Width, height and depth, cm.
+    /// What it is, whatever it is called, and how many of these: 3 of `apple`
+    /// for `fruit = row 3 apple`.
+    pub kind: String,
+    pub count: usize,
+    /// The middle of it in the world, and its width, height and depth, cm.
+    pub at: V3,
     pub size: V3,
     /// Picture area it covers, and the share of it hidden by other things.
     pub area: f32,
@@ -62,8 +67,16 @@ impl Sight {
     }
 }
 
-/// Objects in the picture of `scene`, largest first.
-pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
+/// What the report has a line for: an object, or all copies of one.
+pub(crate) struct Listed {
+    pub name: String,
+    pub kind: Rc<str>,
+    pub count: usize,
+    pub solid: Rc<Solid>,
+}
+
+/// Those of the `things` that are in the picture of `scene`, largest first.
+pub(crate) fn sights(scene: &Scene, things: &[Listed], aspect: f32) -> Vec<Sight> {
     let world = World::new(scene.items.iter().map(|i| Placed::new(i.shape.clone(), i.xf[0], i.xf[0])).collect());
     let cam = &scene.camera;
     let (w, h) = (COLUMNS, (COLUMNS as f32 / aspect) as usize);
@@ -83,9 +96,9 @@ pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
             }
         })
         .collect();
-    let mut out: Vec<Sight> = listed(names)
-        .into_iter()
-        .filter_map(|(name, solid)| {
+    let mut out: Vec<Sight> = things
+        .iter()
+        .filter_map(|Listed { name, kind, count, solid }| {
             let (mut seen, mut all) = (0, 0);
             let (mut left, mut right, mut top, mut bottom) = (w, 0, h, 0);
             let mut blur = f32::INFINITY;
@@ -106,7 +119,10 @@ pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
                 return None;
             }
             Some(Sight {
-                name,
+                name: name.clone(),
+                kind: kind.to_string(),
+                count: *count,
+                at: solid.bounds.center(),
                 size: solid.bounds.size(),
                 area: all as f32 / (w * h) as f32,
                 hidden: 1.0 - seen as f32 / all as f32,
@@ -126,11 +142,11 @@ pub fn sights(scene: &Scene, names: &Names, aspect: f32) -> Vec<Sight> {
 /// picture or behind something. What carries or holds a thing that shows is
 /// not missed.
 pub fn missed(names: &Names, seen: &[&Sight]) -> Vec<String> {
-    let shows = |name: &String| seen.iter().any(|s| s.name == *name && s.shows());
-    let (shown, lost): (Vec<_>, Vec<_>) = listed(names).into_iter().partition(|(name, _)| shows(name));
+    let shows = |l: &Listed| seen.iter().any(|s| s.name == l.name && s.shows());
+    let (shown, lost): (Vec<_>, Vec<_>) = listed(names).into_iter().partition(shows);
     let below = |b: &Aabb, c: V3| (b.lo.x..=b.hi.x).contains(&c.x) && (b.lo.z..=b.hi.z).contains(&c.z);
-    let carries = |b: &Aabb| shown.iter().any(|(_, s)| below(b, s.bounds.center()));
-    lost.into_iter().filter(|(_, s)| !carries(&s.bounds)).map(|(name, _)| name).collect()
+    let carries = |b: &Aabb| shown.iter().any(|l| below(b, l.solid.bounds.center()));
+    lost.into_iter().filter(|l| !carries(&l.solid.bounds)).map(|l| l.name).collect()
 }
 
 /// Pairs of objects that occupy the same space.
@@ -196,24 +212,28 @@ fn within(s: &Solid, p: V3) -> bool {
     left(d) > 0 && left(-d) > 0
 }
 
-/// Every object that is there to be looked at, under a name of its own:
-/// `box`, `box 2`. Scenery is left out, and so are groups without a name.
+/// Tells things of one name apart: `box`, `box 2`.
+#[derive(Default)]
+pub(crate) struct Labels(HashMap<String, usize>);
+
+impl Labels {
+    pub fn next(&mut self, name: &str) -> String {
+        let k = self.0.entry(name.into()).or_default();
+        *k += 1;
+        if *k == 1 { name.into() } else { format!("{name} {k}") }
+    }
+}
+
+/// Every object that is there to be looked at, under a name of its own.
+/// Scenery is left out, and so are groups without a name.
 pub(crate) fn numbered(names: &Names) -> Vec<(String, &Named)> {
     let shown = |n: &&Named| !n.solid.group.set && !n.solid.bounds.is_empty() && *n.name != *GROUP;
-    let mut count: HashMap<&str, usize> = HashMap::new();
-    names
-        .values()
-        .filter(shown)
-        .map(|n| {
-            let k = count.entry(&n.name).or_default();
-            *k += 1;
-            (if *k == 1 { n.name.to_string() } else { format!("{} {k}", n.name) }, n)
-        })
-        .collect()
+    let mut labels = Labels::default();
+    names.values().filter(shown).map(|n| (labels.next(&n.name), n)).collect()
 }
 
 /// The same, with the many copies of one thing taken together: `box x19`.
-fn listed(names: &Names) -> Vec<(String, Rc<Solid>)> {
+pub(crate) fn listed(names: &Names) -> Vec<Listed> {
     let mut kinds: Vec<Vec<(String, &Named)>> = vec![];
     for (label, n) in numbered(names) {
         match kinds.iter_mut().find(|k| k[0].1.name == n.name) {
@@ -221,13 +241,15 @@ fn listed(names: &Names) -> Vec<(String, Rc<Solid>)> {
             None => kinds.push(vec![(label, n)]),
         }
     }
-    let together = |kind: Vec<(String, &Named)>| {
-        if kind.len() <= APART {
-            return kind.into_iter().map(|(label, n)| (label, n.solid.clone())).collect();
+    let one = |(name, n): (String, &Named)| Listed { name, kind: n.kind.clone(), count: n.count(), solid: n.solid.clone() };
+    let together = |all: Vec<(String, &Named)>| {
+        if all.len() <= APART {
+            return all.into_iter().map(one).collect();
         }
         let mut g = Group::default();
-        kind.iter().for_each(|(_, n)| g.append(&n.solid.group, 0));
-        vec![(format!("{} x{}", kind[0].0, kind.len()), Solid::new(g))]
+        all.iter().for_each(|(_, n)| g.append(&n.solid.group, 0));
+        let (name, kind) = (format!("{} x{}", all[0].0, all.len()), all[0].1.kind.clone());
+        vec![Listed { name, kind, count: all.iter().map(|n| n.1.count()).sum(), solid: Solid::new(g) }]
     };
     kinds.into_iter().flat_map(together).collect()
 }

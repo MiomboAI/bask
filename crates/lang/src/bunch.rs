@@ -238,7 +238,7 @@ impl Builder<'_> {
                 self.bow_over(&mut g, bow);
             }
             g.transform(&(foot * stand.xf));
-            out.append(&g, i as u64);
+            out.repeat(&g, i);
         }
         Ok((out, hold.vessel.is_none().then_some(place)))
     }

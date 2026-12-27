@@ -148,7 +148,7 @@ impl Builder<'_> {
                     };
                     let mut g = g;
                     g.transform(&m);
-                    out.append(&g, i as u64);
+                    out.repeat(&g, i);
                 }
             }
             "stack" => {
@@ -165,7 +165,7 @@ impl Builder<'_> {
                     let y = below.as_ref().map_or(0.0, |b| rest(&obj, b, x, z, 0.0));
                     let mut g = obj.group.clone();
                     g.transform(&Xf::translate(v3(x, y, z)));
-                    out.append(&g, i as u64);
+                    out.repeat(&g, i);
                     below = Some(Solid::new(g));
                 }
             }
@@ -208,7 +208,7 @@ impl Builder<'_> {
                         base.dents.borrow_mut().push(Dent { p: m.o, radius: reach[i] * 2.4, depth });
                     }
                     g.transform(&(m * Xf::translate(v3(0.0, -depth, 0.0))));
-                    out.append(&g, i as u64);
+                    out.repeat(&g, i);
                 }
                 if place.at.is_some() {
                     return err(at, "a cover goes all around; where EXPR(p) keeps it to one side");
@@ -253,7 +253,7 @@ impl Builder<'_> {
                     let Some(m) = m else { continue };
                     let mut g = p.group.clone();
                     g.transform(&m);
-                    out.append(&g, i as u64);
+                    out.repeat(&g, i);
                 }
                 return match target {
                     Some(_) => lies(&place, &c.head, at).map(|_| (out, None)),

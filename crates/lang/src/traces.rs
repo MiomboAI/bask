@@ -51,7 +51,7 @@ pub(crate) fn left_on(base: &Solid, parts: Vec<Group>, radius: Option<f32>, spot
         let Some(p) = lies else { continue };
         g.transform(&(Xf::translate(p) * Xf::rotate(V3::Y, TAU * rnd())));
         g.pieces.iter_mut().for_each(|p| p.slight = true);
-        out.append(&g, i as u64);
+        out.repeat(&g, i);
     }
     out
 }

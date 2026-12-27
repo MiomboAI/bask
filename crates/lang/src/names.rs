@@ -11,6 +11,9 @@ use std::rc::Rc;
 pub struct Named {
     /// What the author calls it: its given name, else its kind.
     pub name: Rc<str>,
+    /// What it is, whatever it is called: `apple` for `a = apple` and for
+    /// `row 3 apple`, and for what is poured the liquid.
+    pub kind: Rc<str>,
     /// Its own body, without what stands on it.
     pub solid: Rc<Solid>,
     /// The same with everything that stands on it.
@@ -25,7 +28,7 @@ impl Named {
     /// Stands for an object that could not be made.
     pub fn missing(name: &str) -> Named {
         let nothing = Solid::new(Group::default());
-        Named { name: name.into(), solid: nothing.clone(), whole: nothing, timed: false, blends: true }
+        Named { name: name.into(), kind: name.into(), solid: nothing.clone(), whole: nothing, timed: false, blends: true }
     }
 
     /// Extent including what stands on it.
@@ -37,7 +40,12 @@ impl Named {
     /// as a whole.
     fn part(&self, name: &str, outline: &[V3]) -> Named {
         let solid = Solid::part(&self.whole, outline.to_vec());
-        Named { name: name.into(), solid: solid.clone(), whole: solid, timed: self.timed, blends: true }
+        Named { name: name.into(), kind: name.into(), solid: solid.clone(), whole: solid, timed: self.timed, blends: true }
+    }
+
+    /// How many of its kind it stands for.
+    pub fn count(&self) -> usize {
+        self.solid.group.copies.max(1)
     }
 
     /// Put something else in its place, made from what it is.

@@ -2,6 +2,7 @@
 //! leave orders behind; once everything else is in place the orders are
 //! played out against it, for the whole shot at once.
 
+mod acts;
 mod asked;
 mod bodies;
 mod cloth;
@@ -28,6 +29,7 @@ use pour::{Jug, Poured, Pours};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+pub(crate) use acts::{Act, Way};
 pub use bodies::{Free, Loose};
 pub(crate) use fume::MOUTH;
 pub use hang::Air;

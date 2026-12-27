@@ -4,13 +4,14 @@ use crate::ast::*;
 use crate::build::{Builder, Cache, Library, Names, STAGE};
 use crate::error::Error;
 use crate::eval::Clock;
+use crate::events::{self, Event};
 use crate::group::Group;
 use crate::idiom;
 use crate::look::is_look;
 use crate::outlines;
 use crate::parse::parse;
 use crate::scenery::{self, Surroundings, Vantage};
-use crate::sims::{Air, Physics, MOUTH};
+use crate::sims::{Act, Air, Physics, MOUTH};
 use crate::sound;
 use crate::stage::{Fit, Subject};
 use crate::survey::{self, Sight};
@@ -319,6 +320,7 @@ impl Film {
         let physics = rehearse(self, shot, &mut cache)?;
         let Shot { start, dur, .. } = self.shots[shot];
         let (mut b, mut m) = lay_out(self, shot, &mut cache, start);
+        let acts = physics.acts(&m.names, start + dur);
         physics.perform(start, None, &mut m.all, &mut m.names);
         let mut things = m.things();
         let place = m.setting();
@@ -367,7 +369,7 @@ impl Film {
         let written = heard.map(|c| rig.hear(c)).collect();
         let titled = !m.titles.is_empty();
         let (first, silent) = (m.names, m.silent);
-        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, breeze, physics, place, subject, fits, first, titled })
+        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, breeze, physics, acts, place, subject, fits, first, titled })
     }
 }
 
@@ -438,6 +440,17 @@ pub struct Survey {
     pub scene: Scene,
 }
 
+/// One moment of a shot.
+pub struct Glimpse {
+    /// What is in the picture, largest first, things on their way down too.
+    pub sights: Vec<Sight>,
+    /// Where the camera is.
+    pub eye: V3,
+    pub outdoors: bool,
+    /// Whether the sun is up, be it behind clouds or walls.
+    pub daylight: bool,
+}
+
 /// One shot, ready to produce scenes.
 pub struct Stage<'a> {
     film: &'a Film,
@@ -458,6 +471,8 @@ pub struct Stage<'a> {
     /// The wind, out of doors.
     breeze: Option<Wind>,
     physics: Physics,
+    /// What falls and what is poured.
+    acts: Vec<Act>,
     /// The set around the subject; none out of doors.
     place: Option<Surroundings>,
     /// What the lights are set up around, and how each of them was fitted.
@@ -634,7 +649,7 @@ impl Stage<'_> {
             let Instant { mut scene, names, rig } = self.instant(t, None)?;
             scene.camera = rig.camera(t, &rig, t, [rig.drift(&names, &self.first); 2]);
             let buried_in = survey::buries(&names, scene.camera.xf[0].o);
-            let sights = survey::sights(&scene, &names, aspect);
+            let sights = survey::sights(&scene, &survey::listed(&names), aspect);
             let things = names.values().any(|n| !n.solid.group.pieces.is_empty());
             let collisions = survey::collisions(&names);
             let touching = outlines::touching(&names, &scene.camera, aspect);
@@ -645,6 +660,43 @@ impl Stage<'_> {
         let [halfway, later] = [at(0.5 * dur)?.0.sights, at(dur)?.0.sights];
         let seen: Vec<&Sight> = start.sights.iter().chain(&halfway).chain(&later).collect();
         Ok(Survey { missed: survey::missed(&names, &seen), later, ..start })
+    }
+
+    /// What falls, is poured or moves.
+    pub fn events(&mut self) -> Fallible<Vec<Event>> {
+        let Shot { start, dur, .. } = self.film.shots[self.shot];
+        let mut at = |t: f32| self.instant(t, None).map(|now| survey::listed(&now.names));
+        let [first, half, last] = [at(0.0)?, at(0.5 * dur)?, at(dur)?];
+        let begun = self.acts.iter().filter(|a| a.from < start + dur && a.until > start);
+        let mut all: Vec<Event> = begun.map(|a| events::done(a, start, &half)).collect();
+        all.extend(events::moves(&first, [&half, &last], dur));
+        Ok(all)
+    }
+
+    /// What the camera sees `t` seconds into the shot.
+    pub fn glimpse(&mut self, t: f32) -> Fallible<Glimpse> {
+        let Instant { mut scene, names, rig } = self.instant(t, None)?;
+        scene.camera = rig.camera(t, &rig, t, [rig.drift(&names, &self.first); 2]);
+        let now = self.film.shots[self.shot].start + t;
+        let mut things = survey::listed(&names);
+        things.extend(self.acts.iter().filter_map(|a| self.physics.dropped(a, now)));
+        let sky = match &scene.env {
+            Env::Backdrop(b) => &b.scene.env,
+            env => env,
+        };
+        Ok(Glimpse {
+            sights: survey::sights(&scene, &things, self.film.w as f32 / self.film.h as f32),
+            eye: scene.camera.xf[0].o,
+            outdoors: matches!(scene.env, Env::Sky(_)),
+            daylight: matches!(sky, Env::Sky(s) if !s.moon && s.sun.y > 0.0),
+        })
+    }
+
+    /// What the titles say.
+    pub fn says(&mut self) -> Vec<String> {
+        let start = self.film.shots[self.shot].start;
+        let titles = lay_out(self.film, self.shot, &mut self.cache, start).1.titles;
+        titles.iter().map(|(c, _)| title::says(c)).collect()
     }
 
     /// The lettering over the picture of `frame`.

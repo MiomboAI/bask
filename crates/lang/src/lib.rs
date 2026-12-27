@@ -7,6 +7,7 @@ pub mod lexer;
 pub mod parse;
 pub mod pattern;
 pub mod eval;
+pub mod events;
 pub mod value;
 pub mod args;
 pub mod arrange;
@@ -41,5 +42,6 @@ pub mod vista;
 
 pub use build::Cache;
 pub use error::Error;
-pub use film::{Film, Stage, Survey};
+pub use events::{Event, What};
+pub use film::{Film, Glimpse, Stage, Survey};
 pub use survey::Sight;

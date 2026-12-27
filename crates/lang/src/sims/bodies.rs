@@ -127,7 +127,7 @@ pub(super) struct Cast {
 pub(super) struct Actor {
     pub tag: u64,
     /// When it appears, in scene time.
-    from: f32,
+    pub from: f32,
     /// In the body's frame.
     pub pieces: Vec<Piece>,
 }
@@ -290,7 +290,7 @@ impl Builder<'_> {
             g.transform(&(to * own * Xf::translate(-g.bounds().center())));
             let spin = free.spin + if n > 1 { axis * (wobble * 1.5) } else { V3::ZERO };
             let g = self.let_go(g, Free { after: clock, spin, ..free }, true);
-            out.append(&g, i as u64);
+            out.repeat(&g, i);
             // The next one comes when this one is out of its way.
             let clear = (2.0 * size.max_comp() / GRAVITY).sqrt() * 0.7;
             clock += over.map_or(clear, |o| o / n as f32) * (0.5 + self.env.draw());

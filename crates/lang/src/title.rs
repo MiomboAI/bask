@@ -48,6 +48,15 @@ struct Wish {
     black: bool,
 }
 
+/// Its lines after one another.
+pub(crate) fn says(c: &Cmd) -> String {
+    let lines = c.args.iter().filter_map(|a| match &a.e {
+        Expr::Str(s) => Some(s.as_str()),
+        _ => None,
+    });
+    lines.collect::<Vec<_>>().join(" ")
+}
+
 fn find<T: Copy>(table: &[(&str, T)], w: &str) -> Option<T> {
     table.iter().find(|e| e.0 == w).map(|e| e.1)
 }

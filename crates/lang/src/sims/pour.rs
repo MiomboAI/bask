@@ -91,13 +91,18 @@ impl Jug {
         (*filled || v.level(volume) > enough).then_some(v)
     }
 
+    /// Where it comes down, at the height of the top of what it is meant for.
+    pub fn foot(&self) -> V3 {
+        let foot = self.aim.unwrap_or(self.from);
+        v3(foot.x, self.base.hi.y, foot.z)
+    }
+
     /// The column between the spout and what the liquid lands on.
     pub fn extent(&self) -> Aabb {
-        let (p, side) = (self.from, v3(1.0, 0.0, 1.0));
-        let foot = self.aim.unwrap_or(p);
-        let mut b = Aabb::new(v3(foot.x, self.base.hi.y, foot.z) - side, p + side);
+        let (p, foot, side) = (self.from, self.foot(), v3(1.0, 0.0, 1.0));
+        let mut b = Aabb::new(foot - side, p + side);
         b.grow(p - side);
-        b.grow(v3(foot.x, self.base.hi.y, foot.z) + side);
+        b.grow(foot + side);
         b
     }
 }
