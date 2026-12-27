@@ -8,7 +8,7 @@
 **Photorealistic films from a few lines of text. Pure Rust, and the only
 dependency is ffmpeg.**
 
-[![Tests](https://github.com/derekblair/emulsion/actions/workflows/tests.yml/badge.svg)](https://github.com/derekblair/emulsion/actions/workflows/tests.yml)
+[![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fderekblair%2Femulsion%2Fbadges%2Ftests.json)](tools/test)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-1c9bd1)](LICENSE)
 [![Rust, no other crates](https://img.shields.io/badge/Rust-no_other_crates-d6277e?logo=rust)](Cargo.lock)
 [![Needs only ffmpeg](https://img.shields.io/badge/needs-only_ffmpeg-f2b705?logo=ffmpeg)](crates/cli/src/encode.rs)

@@ -17,14 +17,26 @@ if { git diff main...HEAD | grep '^+'; git log main..HEAD --format=%B | grep -v 
   echo "private, so not landed: take it out of the files and messages above"
   exit 1
 fi
-nice cargo build --release --quiet -p em-cli & build=$!
-nice tools/test || { echo "not landed"; exit 1; }
-wait $build || { echo "no release build: not landed"; exit 1; }
-printf '%s\n' scenes/*.em | nice xargs -P 4 -I{} sh -c 'tools/em check {} > /dev/null || { echo "{} no longer compiles"; exit 1; }' ||
-  { echo "not landed"; exit 1; }
+# The front page has nothing that a test could find.
+passed=
+if git diff --name-only main...HEAD | grep -qvE '^(README[.]md|LICENSE|docs/.*[.](svg|jpg|png)|[.]github/.*)$'; then
+  nice cargo build --release --quiet -p em-cli & build=$!
+  passed=$(nice tools/test) || { echo "$passed"; echo "not landed"; exit 1; }
+  echo "$passed"
+  wait $build || { echo "no release build: not landed"; exit 1; }
+  printf '%s\n' scenes/*.em | nice xargs -P 4 -I{} sh -c 'tools/em check {} > /dev/null || { echo "{} no longer compiles"; exit 1; }' ||
+    { echo "not landed"; exit 1; }
+fi
 git -C "$main" merge --ff-only "$branch"
 echo "landed $branch on main at $(git rev-parse --short HEAD)"
 # GitHub has what main has.
 if git -C "$main" remote get-url origin > /dev/null 2>&1; then
   git -C "$main" push --quiet origin main || { echo "landed, but not on GitHub: git push origin main"; exit 1; }
+  # What the badge on the front page says, on a branch of its own.
+  if [ -n "$passed" ]; then
+    n=$(sed -n 's/^all \([0-9]*\) tests pass$/\1/p' <<< "$passed")
+    file=$(printf '{"schemaVersion":1,"label":"tests","message":"%s pass","color":"2ea44f"}' "$n" | git hash-object -w --stdin)
+    tree=$(printf '100644 blob %s\ttests.json\n' "$file" | git mktree)
+    git push --quiet --force origin "$(git commit-tree "$tree" -m "Tests at $(git rev-parse --short HEAD)"):refs/heads/badges"
+  fi
 fi
