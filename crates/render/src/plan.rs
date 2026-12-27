@@ -14,7 +14,9 @@
 //!
 //! Where the sun glitters, on water mostly, even that is not enough: every
 //! glint is there for a frame or two, so no other frame tells of it. Such
-//! places get more glances than they have a share in, on top of all others.
+//! places get more glances than they have a share in, on top of all others, and
+//! the more so the more paths there are: with too few of them strokes of light
+//! on the waves fall apart into dots, however clean all the rest is.
 //!
 //! Pixels are judged by squares of four, or by four such squares if every one
 //! shares its paths, and only what the squares around it have found decides
@@ -34,7 +36,8 @@ const MOST: u32 = 16;
 /// Fewest: one alone does not tell how far off it may be. No pixel has to give
 /// up paths for these.
 pub const LEAST: u32 = 2;
-/// Most that a pixel gets on top because the sun glitters there.
+/// Most that a pixel gets because the sun glitters there, for every path of an
+/// average one, or for one if that has less.
 const GLITTER: f32 = 8.0;
 /// Largest variance relative to the brightness squared that counts. Beyond it
 /// are rare bright samples, which more of them would hardly even out.
@@ -140,7 +143,8 @@ impl Plan {
         // Glints are so rare that brightness and variance have to be compared
         // by whole neighbourhoods.
         let (light, shine) = (of(&|p| p.light), of(&|p| p.shine));
-        let glitter = |i: usize| round((shine[i] / (light[i].powi(2) + dark)).min(GLITTER) * pixels as f32, [1, u32::MAX]);
+        let looks = spp.max(pixels) as f32;
+        let glitter = |i: usize| round((shine[i] / (light[i].powi(2) + dark)).min(GLITTER) * looks, [1, u32::MAX]);
         let counts = rows(w, n, |y, x| {
             let i = y * w + x;
             let [paths, all] = bins[i].map(|k| grant[k as usize]);
@@ -241,13 +245,15 @@ mod tests {
     }
 
     /// Where the sun glitters there are more looks, up to a limit, and as many
-    /// paths as ever.
+    /// paths as ever. More paths make glints cleaner like all else.
     #[test]
     fn glitter_gets_looks_of_its_own() {
-        let (w, h, side) = (32, 16, 2 * SIDE);
-        let sea = |shine: f32| Plan::new([w, side], 1, 2, &vec![Probe { shine, ..PROBE }; w * h]).counts[w * 4 + 9];
-        let calm = sea(0.0);
-        assert_eq!([sea(0.5), sea(4.0), sea(1e6)], [calm, [calm[0], 16], [calm[0], 32]]);
+        let (w, h) = (32, 16);
+        let sea = |side: usize, spp: u32, shine: f32| Plan::new([w, side], 1, spp, &vec![Probe { shine, ..PROBE }; w * h]).counts[w * 4 + 9];
+        let shared = |shine: f32| sea(2 * SIDE, 2, shine);
+        let calm = shared(0.0);
+        assert_eq!([shared(0.5), shared(4.0), shared(1e6)], [calm, [calm[0], 16], [calm[0], 32]]);
+        assert_eq!([1, 4, 32].map(|spp| sea(SIDE, spp, 4.0)), [[1, 4], [4, 16], [32, 128]]);
     }
 
     /// Pixels that have met a glint get as many as those that have not.
