@@ -29,6 +29,9 @@ pub(crate) struct Faces {
     /// Geometric and shading normals, facing the viewer.
     pub ng: V3x8,
     pub n: V3x8,
+    /// How far the latter changes across what a sample stands for, in two ways:
+    /// not at all where nobody asks.
+    pub tilt: [V3x8; 2],
     /// Radius of the ray's footprint, in the world and in the object.
     pub foot: Fx8,
     pub foot_o: Fx8,
@@ -52,6 +55,7 @@ impl Faces {
             outside,
             ng: V3x8::select(outside, at.ng, -at.ng),
             n: V3x8::select(outside, at.n, -at.n),
+            tilt: [V3x8::zero(); 2],
             foot,
             foot_o: foot / at.scale,
             id: Fx8::from_array(item.map(|i| matter.ids[i as usize])),
@@ -59,6 +63,13 @@ impl Faces {
             d,
             at,
         }
+    }
+
+    /// The same surface a small `step` further in the world, still without its
+    /// relief.
+    pub fn moved(&self, step: V3x8) -> Faces {
+        let at = self.at.moved(step);
+        Faces { n: V3x8::select(self.outside, at.n, -at.n), at, ..self.clone() }
     }
 
     /// Turn the shading normals towards `no`, given in object space. A side
@@ -98,6 +109,7 @@ impl Tracer<'_> {
             return;
         }
         let slots = look_up(matter, &mut self.machine, m, &mut faces);
+        self.tilt(p, m, &arrivals, &slots, &mut faces);
         for (g, (f, a)) in faces.iter().zip(&arrivals).enumerate().filter(|(_, (_, a))| a.active.any()) {
             self.scatter(p, m, f, a, &slots, g, wave);
         }

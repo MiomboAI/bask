@@ -11,12 +11,18 @@
 use super::plane::Plane;
 use super::signal::Signal;
 use em_base::{par, Fx8};
-use em_render::{Part, PARTS};
+use em_render::Part;
 use std::array::from_fn;
 
-/// How many standard deviations of difference still count as equal, by
-/// `Part`. What is seen directly has edges that no guide announces.
-const ALIKE: [f32; PARTS] = [0.35, 0.6, 0.5];
+/// How many standard deviations of difference still count as equal. What is
+/// seen directly has edges that no guide announces.
+fn tolerance(part: Part) -> f32 {
+    match part {
+        Part::Air | Part::Shine => 0.35,
+        Part::Body => 0.6,
+        Part::Gloss => 0.5,
+    }
+}
 /// Weight of the answers that a pixel needs, one being that of a fit around
 /// the pixel itself.
 const ENOUGH: f32 = 2.0;
@@ -198,7 +204,7 @@ impl Tile<'_> {
         let light = [0, 1, 2].map(|c| window(&s.c[c], a.cx, a.cy));
         // Much of a picture has no light of some kind: nothing to fit there.
         let dark = light.iter().flatten().all(|v| !v.gt(Fx8::zero()).any());
-        let weight = if dark { a.inside } else { alike(s, ALIKE[*part as usize], &a.inside, a.cx, a.cy) };
+        let weight = if dark { a.inside } else { alike(s, tolerance(*part), &a.inside, a.cx, a.cy) };
         let x = &a.x[..3 + self.guides.len()];
         let slopes = if dark {
             Slopes::default()

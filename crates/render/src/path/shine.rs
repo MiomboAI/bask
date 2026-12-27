@@ -1,0 +1,95 @@
+//! The sun in smooth surfaces: on ripples, metal and varnish.
+//!
+//! Its image there is small and very bright. Where paths have to come upon it
+//! by chance, few do, and these few look like the sparks that a filter takes
+//! out. But whoever looks at a surface can tell what it sends on of the sun:
+//! so every sample works that out, those that merely have a look too, and the
+//! picture keeps it as a kind of light of its own (`Part::Shine`).
+//!
+//! Relief breaks the image into glints that are smaller than a pixel. So a
+//! sample does not stand for a point but for an area, and sees how far the
+//! normal changes across it.
+
+use super::scatter::{Arrival, Packet};
+use super::shadow::ShadowRay;
+use super::surface::{look_up, surface, Faces, Slots};
+use super::{dim, Errand, Paths, Tracer};
+use crate::frame::{Part, PARTS};
+use crate::matter::Sight;
+use crate::media::offsets;
+use em_base::hash::combine;
+use em_base::{Fx8, Mx8, V3x8, V3};
+use em_scene::{Material, Slot};
+use std::f32::consts::PI;
+
+/// Widest lobes in which the sun is told apart from all other light. In wider
+/// ones it is as soft as that is.
+const SMOOTH: f32 = 0.3;
+/// Side of the area that a sample stands for, in pixels: they are not spread so
+/// evenly that a larger one would have no overlap.
+const SIDE: f32 = 0.7;
+/// Least cosine between a normal and the one that would send the sun to the
+/// viewer. No relief within a pixel makes up for more.
+const LEAN: f32 = 0.8;
+/// An image of the sun that is fainter than this share of a white wall beside
+/// it need not cost every sample a ray.
+const FAINT: f32 = 0.01;
+
+impl Tracer<'_> {
+    /// Direction and size of the sun, if this errand is about how it shines.
+    fn shining(&self) -> Option<(V3, f32)> {
+        let shown = matches!(self.errand, Errand::Picture | Errand::Glance) && !self.set.exact;
+        self.r.lights.sun_disc().filter(|_| shown)
+    }
+
+    /// Find out how far the normals of `faces` change across what a sample
+    /// stands for, where the sun may shine in them.
+    pub(super) fn tilt(&mut self, p: &Paths, m: &Material, arrivals: &[Arrival], slots: &Slots, faces: &mut [Faces]) {
+        let Some((sun, _)) = self.shining() else { return };
+        let (sun, zero) = (V3x8::splat(sun), Fx8::zero());
+        let may = |(g, (f, a)): (usize, (&Faces, &Arrival))| {
+            let s = surface(m, slots, g);
+            let smooth = |rough: Fx8| rough.sq().lt(Fx8::splat(SMOOTH));
+            let turned = (sun - V3x8::load_at(&p.d, &a.idx)).norm().dot(f.n).gt(Fx8::splat(LEAN));
+            a.active & p.unmet(&a.idx) & turned & f.ng.dot(sun).gt(zero) & (smooth(s.rough) | s.coat.gt(zero) & smooth(s.coat_rough))
+        };
+        if !faces.iter().zip(arrivals).enumerate().any(|all| may(all).any()) {
+            return;
+        }
+        let sides: Vec<[V3x8; 2]> = faces.iter().zip(arrivals).map(|(f, a)| self.pixel(p, &a.idx, f)).collect();
+        for k in 0..2 {
+            let mut there: Vec<Faces> = faces.iter().zip(&sides).map(|(f, side)| f.moved(side[k] * SIDE)).collect();
+            if m.drives(Slot::ReliefX) {
+                look_up(&self.r.matter, &mut self.machine, m, &mut there);
+            }
+            for (f, there) in faces.iter_mut().zip(there) {
+                f.tilt[k] = there.n - f.n;
+            }
+        }
+    }
+
+    /// Request shadow rays to the sun for its image in the surfaces that `lanes`
+    /// see, and leave it out of all other light that these send on.
+    pub(super) fn shine(&mut self, p: &Paths, k: &mut Packet, lanes: Mx8) {
+        let (Some((dir, size)), true) = (self.shining(), k.is_opaque()) else { return };
+        k.shines = lanes & !k.bsdf.is_rough(SMOOTH) & !k.bsdf.is_pure_mirror();
+        if !k.shines.any() {
+            return;
+        }
+        // A shadow ray goes to some point of the disc, all of which shines.
+        let looks = self.r.lights.at(k.at, &k.facing).at_sun(k.q.get2(k.base + dim::SPOT));
+        let image = k.bsdf.glint(V3x8::splat(dir), size, k.tilt());
+        let sure = (image.luma() * (PI / FAINT)).min(Fx8::one());
+        let asks = k.shines & looks.pdf.gt(Fx8::zero()) & k.q.get1(k.base + dim::LOOK).lt(sure);
+        let light = (k.beta * image * looks.radiance / (looks.pdf * sure).max(Fx8::splat(1e-30))).to_lanes();
+        let o = k.at + k.outward * offsets(k.at).copysign(looks.d.dot(k.outward));
+        let (o, d, dist) = (o.to_lanes(), looks.d.to_lanes(), looks.dist.to_array());
+        for l in asks.each() {
+            let i = k.idx[l] as usize;
+            let sight = Sight::to_light(o[l], d[l], dist[l], looks.goal(l), p.s[i], combine(p.seed[i], p.index[i]));
+            let mut parts = [V3::ZERO; PARTS];
+            parts[Part::Shine as usize] = light[l];
+            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: parts });
+        }
+    }
+}

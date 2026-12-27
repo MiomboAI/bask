@@ -34,7 +34,7 @@ fn frame(side: usize, seed: usize) -> Frame {
         let met = reflects(on);
         f.item[i] = on as u32;
         f.pos[i] = v3((x as f32 + 0.5 - W as f32 * 0.5) * px, -(y as f32 + 0.5 - H as f32 * 0.5) * px, -100.0);
-        f.air.count[i] = 2;
+        f.air.light.count[i] = 2;
         [f.guides.body[i], f.guides.gloss[i]] = met;
         (f.guides.normal[i], f.guides.depth[i]) = if on { (V3::Z, 6.0) } else { (V3::X, 7.0) };
         if side == 1 || x % 2 + y % 2 * 2 == (seed + x / 2 + y / 2) % 4 {

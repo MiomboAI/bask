@@ -42,6 +42,10 @@ const EAGER: f32 = 4.0;
 /// narrower one it would be a spark where there is a soft shine.
 const KNOWN: f32 = 0.1;
 
+/// Radius of the blur, in pixels, from which on an image of the sun is so soft
+/// that it belongs to all other light.
+const SOFT: f32 = 8.0;
+
 /// Up to eight paths that meet surfaces of one material.
 pub(super) struct Arrival {
     /// Spare lanes repeat the last path; `active` leaves them out.
@@ -82,6 +86,8 @@ pub(super) struct Packet<'l> {
     pub far: Mx8,
     /// Lanes at the first surface of their path that shows itself.
     pub first: Mx8,
+    /// Lanes that have been asked for the sun in them.
+    pub shines: Mx8,
     /// Lanes that know all light their body receives but for what comes
     /// straight from lamps.
     pub settled: Mx8,
@@ -112,6 +118,10 @@ impl Packet<'_> {
     }
     pub fn item(&self, l: usize) -> u32 {
         self.faces.item[l]
+    }
+    /// How far its normals change across what a sample stands for.
+    pub fn tilt(&self) -> [V3x8; 2] {
+        self.faces.tilt
     }
     /// Radius of the footprints.
     pub fn foot(&self) -> Fx8 {
@@ -182,7 +192,7 @@ impl Tracer<'_> {
         let (pdf, way) = (Fx8::load_at(&p.pdf, &idx), at - V3x8::load_at(&p.from, &idx));
         let r2 = way.len2().max(Fx8::splat(1e-8));
         let met = pdf * way.dot(outward).abs() / (r2 * r2.sqrt());
-        let unseen = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.part[idx[l] as usize] == Part::Air) as u32) << l));
+        let shown = active & p.unmet(&idx);
         let mut k = Packet {
             m,
             faces: f,
@@ -194,7 +204,8 @@ impl Tracer<'_> {
             base,
             beta,
             found: pdf.lt(Fx8::zero()).select(Fx8::splat(f32::INFINITY), met),
-            first: active & !bsdf.is_see_through() & unseen,
+            first: shown & !bsdf.is_see_through(),
+            shines: Mx8::splat(false),
             bsdf,
             blur: surf.blur,
             told: tells_gloss(&surf),
@@ -208,14 +219,15 @@ impl Tracer<'_> {
             sees: [Sees::ALL; LANES],
             facing: Facing::matte(V3x8::zero()),
         };
+        let (blur, half) = if shown.any() { self.patch(p, &idx, k.at) } else { (Fx8::zero(), Fx8::zero()) };
+        let disc = blur / (half * 2.0).max(Fx8::splat(1e-9));
+        self.shine(p, &mut k, shown & disc.lt(Fx8::splat(SOFT)));
         // First rough surface: record what the denoiser should respect.
         if k.first.any() {
             let (body, gloss) = k.bsdf.albedo();
             (k.beta * body).store_at(&mut p.body, &idx, k.first);
             (k.beta * gloss).store_at(&mut p.gloss, &idx, k.first);
             k.bsdf.normal().store_at(&mut p.normal, &idx, k.first);
-            let (blur, half) = self.patch(p, &idx, k.at);
-            let disc = blur / (half * 2.0).max(Fx8::splat(1e-9));
             disc.min(Fx8::load_at(&p.disc, &idx)).store_at(&mut p.disc, &idx, k.first);
             k.first.each().for_each(|l| p.glance[idx[l] as usize] = p.work[idx[l] as usize]);
             if self.errand == Errand::Glance {
@@ -437,6 +449,7 @@ impl Tracer<'_> {
                 (true, Chain::Seen) => Chain::Seen,
                 (true, _) => Chain::Past(f.item[l]),
                 (false, _) if k.far.has(l) => Chain::Crossed,
+                (false, _) if k.shines.has(l) && !s.diffuse.has(l) => Chain::Shone,
                 (false, _) if s.mirror.has(l) => Chain::Seen,
                 (false, _) => Chain::Wide,
             };

@@ -65,6 +65,25 @@ impl Contact {
         ([e2.cross(nn) * k, nn.cross(e1) * k], [self.normal(b.n) - n, self.normal(c.n) - n])
     }
 
+    /// The same surface a small `step` further in the world, as if the triangle
+    /// went on beyond its edges.
+    pub fn moved(&self, step: V3x8) -> Contact {
+        let [a, b, c] = &self.corners;
+        let (ways, _) = self.turns();
+        let (x, y) = (step.dot(ways[0]), step.dot(ways[1]));
+        let uv = |k: usize| (b.uv[k] - a.uv[k]) * x + (c.uv[k] - a.uv[k]) * y;
+        let no = (self.no + (b.n - a.n) * x + (c.n - a.n) * y).norm();
+        Contact {
+            po: self.po + (b.p - a.p) * x + (c.p - a.p) * y,
+            no,
+            u: self.u + uv(0),
+            v: self.v + uv(1),
+            p: self.p + step,
+            n: self.normal(no),
+            ..self.clone()
+        }
+    }
+
     /// Strongest curvature along the edges of the triangles, in 1/cm of object
     /// space: how fast the normal turns. Positive where the shape bulges.
     pub fn curvature(&self) -> Fx8 {
@@ -156,7 +175,7 @@ fn corners(items: [&Placed; LANES], hits: [&Hit; LANES], s: Fx8) -> [Corner; 3] 
 #[cfg(test)]
 mod tests {
     use crate::{shapes, Hit, Placed, Ray, Shape, World};
-    use em_base::{hash::Rng, v3, Fx8, Xf, V3};
+    use em_base::{hash::Rng, v3, Fx8, V3x8, Xf, V3};
     use std::sync::Arc;
 
     /// Every lane reports the point its ray hit and normals that belong to
@@ -200,6 +219,33 @@ mod tests {
                 assert!([c.curvature(), c.roundness()].iter().all(|k| (k.lane(l) * r - 1.0).abs() < 0.01));
             }
         }
+    }
+
+    /// A step along a triangle leads to what a ray meets there.
+    #[test]
+    fn steps_lead_to_what_is_there() {
+        let mut ball = shapes::sphere(1.0, 24);
+        ball.motion = ball.p.iter().map(|&p| p * 0.2).collect();
+        let turn = Xf::rotate(V3::Y, 0.4) * Xf::rotate(V3::X, 0.3) * Xf::scale(v3(1.3, 0.8, 1.0));
+        let w = World::new(vec![Placed::new(Arc::new(Shape::new(ball)), turn, Xf::translate(V3::X * 0.1) * turn)]);
+        let hit = |x: f32, y: f32| w.hit(Ray { o: v3(x, y, 9.0), d: -V3::Z, tmin: 0.0, tmax: f32::INFINITY }, 0.5);
+        let mut met = 0;
+        for i in 0..400 {
+            let (x, y) = ((i % 20) as f32 * 0.06 - 0.6, (i / 20) as f32 * 0.05 - 0.5);
+            let (from, to) = (hit(x, y), hit(x + 0.01, y - 0.02));
+            if from.item == Hit::NONE || to.item == Hit::NONE || from.tri != to.tri {
+                continue;
+            }
+            met += 1;
+            let [from, to] = [&from, &to].map(|h| w.contact([h; 8], Fx8::splat(0.5)));
+            let step = to.p - from.p;
+            let there = from.moved(step);
+            let off = |a: V3x8, b: V3x8| (a - b).lane(5).len();
+            assert!(off(there.p, to.p) < 1e-5 && off(there.po, to.po) < 1e-4, "{}", off(there.po, to.po));
+            assert!(off(there.n, to.n) < 1e-3 && off(there.no, to.no) < 1e-3, "{}", off(there.n, to.n));
+            assert!((there.u - to.u).lane(5).abs() < 1e-4 && (there.v - to.v).lane(5).abs() < 1e-4);
+        }
+        assert!(met > 200, "{met}");
     }
 
     /// Along the slope of a coordinate the coordinate grows as it says.

@@ -1,7 +1,7 @@
 //! From finished paths to pixels: means, variances and guides.
 
 use super::Paths;
-use crate::frame::{Frame, Guides, Light, Lit, Part};
+use crate::frame::{Frame, Guides, Light, Lit, Part, Seen};
 use em_base::V3;
 use std::array::from_fn;
 
@@ -43,6 +43,16 @@ impl Sums {
         sum(&mut self.squares, &more.squares);
     }
 
+    /// Means in place of the sums, with their variance.
+    fn told(self) -> Seen {
+        let var = |i: usize| {
+            let (n, share) = (self.light.count[i] as f32, share(self.weight[i]));
+            spread(self.squares[i] * (n * share).powi(2), self.light.mean[i].len2() * share.powi(2), n)
+        };
+        let var = (0..self.weight.len()).map(var).collect();
+        Seen { light: self.finish(), var }
+    }
+
     /// Means in place of the sums. Weights even out a pixel, so that an even
     /// field comes out without noise. The darkening by the barrel, lost here,
     /// is part of development.
@@ -63,6 +73,12 @@ fn share(weight: f32) -> f32 {
     if weight > 0.0 { 1.0 / weight } else { 0.0 }
 }
 
+/// Unbiased variance of a mean of `n`, from the sum of the squares and the
+/// square of the mean. One sample says nothing.
+fn spread(squares: f32, mean2: f32, n: f32) -> f32 {
+    (squares / n - mean2).max(0.0) / (n - 1.0).max(1.0)
+}
+
 /// Running sums over the samples of a tile.
 pub struct Record {
     w: usize,
@@ -70,6 +86,7 @@ pub struct Record {
     /// Do paths bring light from the surfaces, or do they only look at them?
     lit: bool,
     air: Sums,
+    shine: Sums,
     /// In the order of `Part::LIT`: light, the reflectance it met, and the sum
     /// of their products over channels.
     from: [Sums; LIT],
@@ -91,8 +108,9 @@ pub struct Probe {
     /// Mean luminance.
     pub light: f32,
     /// Variance of one sample, summed over channels: of what is seen directly,
-    /// and of light from surfaces.
+    /// of the sun in smooth surfaces, and of all other light from surfaces.
     pub seen: f32,
+    pub shine: f32,
     pub lit: f32,
     /// Variance of the reflectance that samples met, and how it goes along with
     /// their light, by kind.
@@ -112,6 +130,7 @@ impl Record {
             h,
             lit,
             air: Sums::new(n),
+            shine: Sums::new(n),
             from: from_fn(|_| Sums::new(n)),
             met: from_fn(|_| vec![V3::ZERO; n]),
             both: from_fn(|_| vec![0.0; n]),
@@ -131,6 +150,7 @@ impl Record {
             self.work[px] += p.work[i];
             self.glance[px] += p.glance_work(i);
             self.air.add(px, p.light[Part::Air as usize][i], p.weight[i]);
+            self.shine.add(px, p.light[Part::Shine as usize][i], p.weight[i]);
             if self.lit {
                 self.add_lit(p, i, px);
             }
@@ -168,6 +188,7 @@ impl Record {
             (self.item[i], self.pos[i]) = (more.item[i], more.pos[i]);
         }
         self.air.extend(&more.air);
+        self.shine.extend(&more.shine);
         self.from.iter_mut().zip(&more.from).for_each(|(s, m)| s.extend(m));
         self.met.iter_mut().zip(&more.met).for_each(|(s, m)| sum(s, m));
         let (g, m) = (&mut self.guides, &more.guides);
@@ -206,12 +227,13 @@ impl Record {
         let often = n / (n - 1.0).max(1.0);
         // How two things go along, from the sum of their products and their sums.
         let along = |ab: f32, a: V3, b: V3| (ab * square - a.dot(b) * per * per) * often;
-        let air = colour(&pixels, &self.air.light.mean);
+        let [air, shine] = [&self.air, &self.shine].map(|s| colour(&pixels, &s.light.mean));
         let from = self.from.each_ref().map(|s| colour(&pixels, &s.light.mean));
         let met = self.met.each_ref().map(|m| colour(&pixels, m));
         Probe {
-            light: ((air + from[0] + from[1]) * per).luma(),
+            light: ((air + shine + from[0] + from[1]) * per).luma(),
             seen: along(all(&pixels, &self.air.squares), air, air).max(0.0),
+            shine: along(all(&pixels, &self.shine.squares), shine, shine).max(0.0),
             lit: (0..LIT).map(|k| along(all(&pixels, &self.from[k].squares), from[k], from[k]).max(0.0)).sum(),
             met: from_fn(|k| along(all(&pixels, &self.guides.var[k]), met[k], met[k]).max(0.0)),
             both: from_fn(|k| along(all(&pixels, &self.both[k]), from[k], met[k])),
@@ -221,9 +243,7 @@ impl Record {
     }
 
     pub fn finish(self) -> Frame {
-        // Unbiased variance of a mean of `n`; one sample says nothing.
-        let var = |sq: f32, mean2: f32, n: f32| (sq / n - mean2).max(0.0) / (n - 1.0).max(1.0);
-        let Record { w, h, air, from, met, guides, blur, item, pos, .. } = self;
+        let Record { w, h, air, shine, from, met, guides, blur, item, pos, .. } = self;
         let mut g = Guides { blur, ..guides };
         let mut met = met.into_iter();
         let lit = from.map(|from| {
@@ -231,13 +251,9 @@ impl Record {
             met.iter_mut().zip(&from.weight).for_each(|(m, w)| *m *= share(*w));
             Lit { light: from.finish(), met }
         });
-        let (weight, moment) = (air.weight.clone(), air.squares.clone());
-        let air = air.finish();
-        let mut spread = vec![0.0; weight.len()];
-        for (px, weight) in weight.iter().enumerate() {
-            let n = air.count[px] as f32;
+        for (px, (n, weight)) in air.light.count.iter().zip(&air.weight).enumerate() {
+            let n = *n as f32;
             let (share, k2) = (1.0 / weight, (n / weight).powi(2));
-            spread[px] = var(moment[px] * k2, air.mean[px].len2(), n);
             g.body[px] *= share;
             g.gloss[px] *= share;
             g.normal[px] *= 1.0 / n;
@@ -246,10 +262,10 @@ impl Record {
             g.var[1][px] *= k2;
             let mean2 = [g.body[px].len2(), g.gloss[px].len2(), g.normal[px].len2(), g.depth[px] * g.depth[px]];
             for (v, m) in g.var.iter_mut().zip(mean2) {
-                v[px] = var(v[px], m, n);
+                v[px] = spread(v[px], m, n);
             }
         }
-        Frame { w, h, air, var: spread, lit, guides: g, item, pos, ..Frame::default() }
+        Frame { w, h, air: air.told(), shine: shine.told(), lit, guides: g, item, pos, ..Frame::default() }
     }
 }
 

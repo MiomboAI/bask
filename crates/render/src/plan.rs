@@ -12,6 +12,10 @@
 //! along with the reflectance that paths have met, glances take it out as well
 //! as paths would, for a fraction of the work.
 //!
+//! Where the sun glitters, on water mostly, even that is not enough: every
+//! glint is there for a frame or two, so no other frame tells of it. Such
+//! places get more glances than they have a share in, on top of all others.
+//!
 //! Pixels are judged by squares of four, or by four such squares if every one
 //! shares its paths, and only what the squares around it have found decides
 //! about one. If it had a say itself, one that has met a
@@ -30,6 +34,8 @@ const MOST: u32 = 16;
 /// Fewest: one alone does not tell how far off it may be. No pixel has to give
 /// up paths for these.
 pub const LEAST: u32 = 2;
+/// Most that a pixel gets on top because the sun glitters there.
+const GLITTER: f32 = 8.0;
 /// Largest variance relative to the brightness squared that counts. Beyond it
 /// are rare bright samples, which more of them would hardly even out.
 const WILD: f32 = 16.0;
@@ -114,7 +120,8 @@ impl Plan {
             sums[k[0] as usize][0] += (p.work - p.glance) as f64;
             sums[k[1] as usize][1] += p.glance as f64;
         }
-        let free = LEAST * ((side / SIDE) as u32).pow(2);
+        let pixels = ((side / SIDE) as u32).pow(2);
+        let free = LEAST * pixels;
         let cost = |n: u32, [light, glance]: &[f64; 2]| n as f64 * light + n.max(free) as f64 * glance;
         // Find the scale at which the wishes add up to what there is.
         let budget: f64 = sums.iter().map(|s| cost(spp, s)).sum();
@@ -130,7 +137,16 @@ impl Plan {
             }
         }
         let grant = grant(lo, range);
-        Plan { w, side, counts: rows(w, n, |y, x| bins[y * w + x].map(|k| grant[k as usize])) }
+        // Glints are so rare that brightness and variance have to be compared
+        // by whole neighbourhoods.
+        let (light, shine) = (of(&|p| p.light), of(&|p| p.shine));
+        let glitter = |i: usize| round((shine[i] / (light[i].powi(2) + dark)).min(GLITTER) * pixels as f32, [1, u32::MAX]);
+        let counts = rows(w, n, |y, x| {
+            let i = y * w + x;
+            let [paths, all] = bins[i].map(|k| grant[k as usize]);
+            [paths, all.max(glitter(i))]
+        });
+        Plan { w, side, counts }
     }
 
     /// How many paths the place of a pixel gets.
@@ -173,7 +189,7 @@ fn around(w: usize, probes: &[Probe], f: impl Fn(&Probe) -> f32 + Sync) -> Vec<f
 mod tests {
     use super::*;
 
-    const PROBE: Probe = Probe { light: 1.0, seen: 0.0, lit: 0.01, met: [0.0; 2], both: [0.0; 2], work: 5.0, glance: 1.0 };
+    const PROBE: Probe = Probe { light: 1.0, seen: 0.0, shine: 0.0, lit: 0.01, met: [0.0; 2], both: [0.0; 2], work: 5.0, glance: 1.0 };
 
     /// Noisy places get more, everything together gets what was asked for.
     #[test]
@@ -222,6 +238,16 @@ mod tests {
             }
         }
         assert!(p.paths(4, 20) > p.paths(100, 20));
+    }
+
+    /// Where the sun glitters there are more looks, up to a limit, and as many
+    /// paths as ever.
+    #[test]
+    fn glitter_gets_looks_of_its_own() {
+        let (w, h, side) = (32, 16, 2 * SIDE);
+        let sea = |shine: f32| Plan::new([w, side], 1, 2, &vec![Probe { shine, ..PROBE }; w * h]).counts[w * 4 + 9];
+        let calm = sea(0.0);
+        assert_eq!([sea(0.5), sea(4.0), sea(1e6)], [calm, [calm[0], 16], [calm[0], 32]]);
     }
 
     /// Pixels that have met a glint get as many as those that have not.

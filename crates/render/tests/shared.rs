@@ -45,7 +45,7 @@ fn shared_paths_show_the_same_picture() {
         let f = blocks(per_pixel);
         assert_eq!((whole.squares.side, f.squares.side), (1, 2));
         // Everything is looked at twice, and every square has a path.
-        let [air, body] = [&f.air.count, &f.lit[0].light.count];
+        let [air, body] = [&f.air.light.count, &f.lit[0].light.count];
         assert!(air.iter().all(|n| *n >= 2), "{per_pixel}: some pixels are not looked at twice");
         let mut paths = vec![0; W * H / 4];
         body.iter().enumerate().for_each(|(i, n)| paths[i / W / 2 * (W / 2) + i % W / 2] += n);

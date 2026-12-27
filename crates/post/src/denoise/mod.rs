@@ -6,7 +6,9 @@
 //! along the `motion` as far as they agree (`merge`), the guides are cleaned
 //! by comparison with themselves (`nlm`), and the noise that is left in the
 //! light is taken out by local regression on the guides (`fit`), at several
-//! sizes of the picture. In the end noise goes that is finer than anything can
+//! sizes of the picture. The sun in smooth surfaces is left as it is by then:
+//! samples know it well, and a glint looks like nothing else but noise. In the
+//! end noise goes that is finer than anything can
 //! be which is out of `focus`.
 //!
 //! If there is less than one path for each pixel, only some have light from the
@@ -47,7 +49,7 @@ pub fn still(f: &Frame) -> Vec<V3> {
 pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
     let here = &window[mid];
     assert!(window.iter().all(|p| (p.w, p.h) == (here.w, here.h)), "frames of one film are of one size");
-    let merge::Merged { air, lit, guides } = merge::merge(window, mid);
+    let merge::Merged { air, shine, lit, guides } = merge::merge(window, mid);
     let guides: Vec<_> = guides.iter().map(|g| nlm::filter(g, 0.8, 2)).collect();
     let [body, gloss, normal, depth] = [Guide::Body, Guide::Gloss, Guide::Normal, Guide::Depth].map(|g| &guides[g as usize]);
     // How bright a reflectance is tells a fit as much as its colour does.
@@ -61,10 +63,10 @@ pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
     let light: Vec<Kind> = once(Kind::new(Part::Air, air.mean, &air.weight)).chain(lit).collect();
     let blur = focus::nearby(&here.blur);
     let clean = fit::fit(&light, &told, &blur);
-    let shine = |i: usize| {
+    let sum = |i: usize| {
         let (body, gloss) = (body.pixel(i), gloss.pixel(i));
-        light.iter().zip(&clean).fold(V3::ZERO, |s, (k, c)| s + plane::pixel(c, i) * under(k.part, body, gloss))
+        light.iter().zip(&clean).fold(shine.mean.pixel(i), |s, (k, c)| s + plane::pixel(c, i) * under(k.part, body, gloss))
     };
-    let clean = focus::soften(plane::all(here.w, here.h, shine), &blur);
+    let clean = focus::soften(plane::all(here.w, here.h, sum), &blur);
     here.overlay.iter().zip(clean).map(|(o, c)| o.over(c)).collect()
 }

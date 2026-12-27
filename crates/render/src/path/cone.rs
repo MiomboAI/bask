@@ -169,12 +169,27 @@ impl Tracer<'_> {
         near
     }
 
+    /// Sides of the area that a pixel sees of the surfaces `f`, as steps along
+    /// them. None where neighbours are not known.
+    pub(super) fn pixel(&self, p: &Paths, idx: &[u32; LANES], f: &Faces) -> [V3x8; 2] {
+        let mut near = self.neighbours(p, idx, f.at.p);
+        let d = V3x8::load_at(&p.d, idx);
+        near.land(d, f.ng, (-d.dot(f.ng)).max(Fx8::splat(0.02)).recip());
+        let per = self.known(p, idx).select(Fx8::splat(2.0 / (again(self.set) * FILM)), Fx8::zero());
+        [near.dp[0] * per, near.dp[1] * per]
+    }
+
+    /// Lanes whose neighbours are known.
+    fn known(&self, p: &Paths, idx: &[u32; LANES]) -> Mx8 {
+        Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.beside[idx[l] as usize] != Beside::Unknown) as u32) << l))
+    }
+
     /// Radius of the patch that pixels see around the points `at`, where the
     /// paths `idx` have come from the lens, because of its blur; and what it
     /// would be if all were sharp. No blur where neighbours are not known.
     pub(super) fn patch(&self, p: &Paths, idx: &[u32; LANES], at: V3x8) -> (Fx8, Fx8) {
         let near = self.neighbours(p, idx, at);
-        let known = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.beside[idx[l] as usize] != Beside::Unknown) as u32) << l));
+        let known = self.known(p, idx);
         let size = |k: usize, part: f32| (near.dp[k].len2() * near.dp[k + 1].len2()).sqrt().sqrt() * (1.0 / (again(self.set) * part));
         (known.select(size(2, PUPIL), Fx8::zero()), size(0, FILM))
     }

@@ -129,9 +129,9 @@ its windows stay area lights, sampled by what is seen through them
 is one look at what the picture shows from the sun: where it surely cannot
 reach, no samples ask for it.
 Clear bodies nest by `rank`. `Frame` carries the light in parts (`Air`, `Body`,
-`Gloss`) that are smooth in different ways, and averaged guides (reflectances,
-normal, depth) of the first surface that shows itself through glass and mirrors,
-for `em-post`. At a clear surface a path from the lens does not choose: it goes
+`Gloss`, `Shine`) that are smooth in different ways, and averaged guides
+(reflectances, normal, depth) of the first surface that shows itself through
+glass and mirrors, for `em-post`. At a clear surface a path from the lens does not choose: it goes
 the way that more of the light takes, and a companion (`Paths::split`) goes the
 other. Both make one sample, so what is seen in a glass and what is seen through
 it are there in every pixel.
@@ -220,6 +220,16 @@ are blurred a little, less the more samples there are, and at no loss of light:
 lamps seen by way of glossy things are then found by asking them instead of by
 accident. `Settings::exact` leaves both out, for references; `ShotCache::exact`
 does the same for the pictures of scenery behind them.
+
+Sun and moon in ripples, metal and varnish are a few dots, far brighter than all
+around them. Paths that come upon one by chance look like sparks, and the filter
+took them out: water lost its glitter. But a surface that is known tells what it
+sends on of the sun, so every sample works that out and asks only whether
+something is in the way, glances too (`path/shine`, `Part::Shine`). A sample
+stands for an area, across which relief turns the normal: `Bsdf::glint` spreads
+the lobe by that, and by the size of the sun. Where most of the light is such
+glitter, pixels are looked at more often (`plan::GLITTER`). The filter takes this
+light as it is and lays it over other frames only where these show the same dots.
 
 Haze between two surfaces is lit at a few points of the way (`path/air`). On
 the way from the lens two things are looked after apart, each read at eight
@@ -316,7 +326,8 @@ the way of the light: `optics` (red and blue images of unequal size, dark
 corners), `glare` (scatter in the lens, halation in the film base) with `star`
 (spikes from the iris, stopped down only), `burnt` (grains fill up one by one,
 so that the rim of a lamp is an edge like any other), `grain` in stops of exposure,
-`print` (one measured curve for negative and print, crosstalk, tints). `title`
+`print` (one measured curve for negative and print, crosstalk, tints, and black
+and white where a photograph has them). `title`
 lays lettering over the developed picture with exact coverage; `page` finds the
 calm part of a shot's metered pictures for what nobody has put anywhere. It comes from
 `Stage::titles`, not with the scene, so that frames under a black card are

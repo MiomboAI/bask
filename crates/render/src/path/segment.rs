@@ -156,6 +156,7 @@ impl Tracer<'_> {
         match chain {
             Chain::Crossed => true,
             Chain::Past(item) => self.r.caustics.owns(lamp, item),
+            Chain::Shone => self.r.lights.sun() == Some(lamp),
             Chain::Seen | Chain::Wide => false,
         }
     }

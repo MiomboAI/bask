@@ -15,6 +15,7 @@ mod scatter;
 mod segment;
 mod settle;
 mod shadow;
+mod shine;
 pub(crate) mod surface;
 
 use crate::bodies::Inside;
@@ -50,13 +51,16 @@ const NOWHERE: u32 = u32::MAX;
 /// What lies between a path's last wide scattering and its next surface. Some
 /// light that is met after it has been counted already: by `Caustics` if the
 /// path crossed a clear body or mirror last (`Past`), by `Glow` if it came
-/// straight out of a body that it had crossed.
+/// straight out of a body that it had crossed, as `Part::Shine` if it is the sun
+/// in a smooth surface.
 #[derive(Copy, Clone, PartialEq)]
 enum Chain {
     /// Still as the lens would see it, or as a mirror lobe does.
     Seen,
     /// Left a rough surface by a wide lobe.
     Wide,
+    /// Left a smooth one that has been asked for the sun in it.
+    Shone,
     /// Then passed mirror-like surfaces, that of this item last.
     Past(u32),
     /// Left a translucent body far from where it had entered.
@@ -277,6 +281,11 @@ impl Paths {
 
     fn add(&mut self, i: usize, light: V3) {
         self.light[self.part[i] as usize][i] += light;
+    }
+
+    /// Those of the paths `idx` that have not met a rough surface yet.
+    fn unmet(&self, idx: &[u32; LANES]) -> Mx8 {
+        Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((self.part[idx[l] as usize] == Part::Air) as u32) << l))
     }
 
     fn sampler(&self, idx: &[u32; LANES]) -> Sampler8 {

@@ -11,7 +11,7 @@ use crate::prepare::Outside;
 use crate::sky::Dome;
 use crate::sunshine::Sunshine;
 use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
-use em_scene::Light;
+use em_scene::{Light, LightShape};
 use lamp::Target;
 use std::array::from_fn;
 use std::f32::consts::PI;
@@ -133,6 +133,19 @@ impl Lights {
         self.sun.as_ref().map(|s| s.0)
     }
 
+    /// Its direction and angular radius.
+    pub fn sun_disc(&self) -> Option<(V3, f32)> {
+        match self.list[self.sun()? as usize].shape {
+            LightShape::Sun { dir, angle } => Some((dir, angle)),
+            _ => None,
+        }
+    }
+
+    /// Which places `p` it may reach, as far as that is known beforehand.
+    pub fn sun_may_reach(&self, p: V3x8) -> Mx8 {
+        self.sun.as_ref().map_or(Mx8::splat(false), |(_, s)| s.as_ref().map_or(Mx8::splat(true), |s| s.may_reach(p)))
+    }
+
     /// What a line of sight to the light with number `i` heads for.
     pub fn goal(&self, i: u32) -> Goal {
         if self.sun() == Some(i) { Goal::Sun } else { Goal::Lamp(i) }
@@ -187,7 +200,7 @@ impl Lights {
     fn through<'a>(&'a self, tree: &'a Tree, p: V3x8, facing: &Facing) -> Lit<'a> {
         let view = tree.view(p, facing);
         let view = match &self.sun {
-            Some((i, Some(s))) => view.without(*i, !s.may_reach(p)),
+            Some((i, Some(_))) => view.without(*i, !self.sun_may_reach(p)),
             _ => view,
         };
         Lit { all: self, p, view }
@@ -314,6 +327,11 @@ impl Lit<'_> {
         let targets = found.map(|i| self.all.targets.get(i as usize).unwrap_or(&self.all.targets[0]));
         let a = lamp::aim(targets, self.p, at);
         Looks { d: a.d, dist: a.dist, radiance: a.radiance, pdf: a.pdf, lamp: Ix8::from_array(found.map(|i| i as i32)), ..Looks::none() }
+    }
+
+    /// Looks at the sun, if there is one.
+    pub fn at_sun(&self, at: (Fx8, Fx8)) -> Looks {
+        self.all.sun().map_or(Looks::none(), |i| Looks { sun: Mx8::splat(true), ..self.at_lamps(&[i; LANES], at) })
     }
 
     /// Looks at the wide sky, or at what surrounds the scene. What comes in

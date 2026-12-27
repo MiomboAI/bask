@@ -44,8 +44,10 @@ pub struct Plate {
     pub w: usize,
     pub h: usize,
     pub camera: Camera,
-    /// Light that is seen directly. It has met nothing to divide it by.
+    /// Light that is seen directly, and the sun in smooth surfaces. There is
+    /// nothing to divide them by.
     pub(super) air: Signal,
+    pub(super) shine: Signal,
     /// That from surfaces, in the order of `Part::LIT`, and how many paths of
     /// every pixel have brought it.
     pub(super) lit: [Lit; Part::LIT.len()],
@@ -87,6 +89,7 @@ impl Plate {
             h,
             camera: f.camera.clone(),
             air: Signal::colour(w, h, |i| air[i], |i| var[i]),
+            shine: Signal::colour(w, h, |i| f.shine.light.mean[i], |i| f.shine.var[i]),
             lit,
             paths,
             guides,
@@ -102,7 +105,7 @@ impl Plate {
 /// The reflectance a kind of light is divided by.
 pub fn under(part: Part, body: V3, gloss: V3) -> V3 {
     match part {
-        Part::Air => V3::ONE,
+        Part::Air | Part::Shine => V3::ONE,
         Part::Body => body.max(V3::splat(DARK)),
         Part::Gloss => gloss.max(V3::splat(DARK)),
     }

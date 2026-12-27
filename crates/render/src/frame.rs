@@ -127,11 +127,14 @@ pub enum Part {
     Body,
     /// Off the interface of the first rough surface: highlights, reflections.
     Gloss,
+    /// The sun in smooth surfaces, the first rough one included: every sample
+    /// can tell how much there is of it.
+    Shine,
 }
-pub const PARTS: usize = 3;
+pub const PARTS: usize = 4;
 
 impl Part {
-    pub const ALL: [Part; PARTS] = [Part::Air, Part::Body, Part::Gloss];
+    pub const ALL: [Part; PARTS] = [Part::Air, Part::Body, Part::Gloss, Part::Shine];
     /// Those that come from a rough surface: they are as patterned as its body
     /// and its gloss are.
     pub const LIT: [Part; 2] = [Part::Body, Part::Gloss];
@@ -159,6 +162,21 @@ impl Light {
         let add = |(s, n): (V3, u32), i: usize| (s + self.mean[i] * self.count[i] as f32, n + self.count[i]);
         let (sum, n) = pixels.fold((V3::ZERO, 0), add);
         sum * (1.0 / n.max(1) as f32)
+    }
+}
+
+/// Light of a kind that all samples of a pixel find, those that merely have a
+/// look too. So there are enough of them to know how far they go apart.
+#[derive(Clone, Default)]
+pub struct Seen {
+    pub light: Light,
+    /// Variance of the mean, summed over channels.
+    pub var: Vec<f32>,
+}
+
+impl Seen {
+    fn new(n: usize) -> Seen {
+        Seen { light: Light::new(n), var: vec![0.0; n] }
     }
 }
 
@@ -213,11 +231,10 @@ pub struct Frame {
     pub h: usize,
     /// Those whose pixels have shared their paths.
     pub squares: Squares,
-    /// `Air` light, and the variance of its mean, summed over channels. For
-    /// light from surfaces there are too few samples to know that.
-    pub air: Light,
-    pub var: Vec<f32>,
-    /// In the order of `Part::LIT`.
+    /// `Air` light, and `Shine`.
+    pub air: Seen,
+    pub shine: Seen,
+    /// The other kinds, in the order of `Part::LIT`.
     pub lit: [Lit; Part::LIT.len()],
     pub guides: Guides,
     /// First surface hit: index into `items` and position in the item's own
@@ -258,8 +275,8 @@ impl Frame {
             w,
             h,
             squares: Squares::new(w, h, 1),
-            air: Light::new(n),
-            var: vec![0.0; n],
+            air: Seen::new(n),
+            shine: Seen::new(n),
             lit: from_fn(|_| Lit::new(n)),
             guides: Guides::new(n),
             item: vec![u32::MAX; n],
@@ -275,7 +292,8 @@ impl Frame {
     pub fn light(&self, part: Part, i: usize) -> V3 {
         let near = |l: &Light| if self.squares.side == 1 { l.mean[i] } else { l.of(self.squares.pixels(self.squares.of(i))) };
         match part {
-            Part::Air => self.air.mean[i],
+            Part::Air => self.air.light.mean[i],
+            Part::Shine => self.shine.light.mean[i],
             Part::Body => near(&self.lit[0].light),
             Part::Gloss => near(&self.lit[1].light),
         }
@@ -314,17 +332,20 @@ impl Frame {
             Light { count, mean, peak: [a, b] }
         };
         let [body, gloss, normal, pos] = joined(size, rects, tiles, |t| [&t.guides.body, &t.guides.gloss, &t.guides.normal, &t.pos]);
-        let [var, depth, blur, a, b, c, d] = joined(size, rects, tiles, |t| {
+        let [depth, blur, a, b, c, d] = joined(size, rects, tiles, |t| {
             let g = &t.guides;
-            [&t.var, &g.depth, &g.blur, &g.var[0], &g.var[1], &g.var[2], &g.var[3]]
+            [&g.depth, &g.blur, &g.var[0], &g.var[1], &g.var[2], &g.var[3]]
         });
+        let [air_var, shine_var] = joined(size, rects, tiles, |t| [&t.air.var, &t.shine.var]);
+        let air = Seen { light: light(&|t| &t.air.light), var: air_var };
+        let shine = Seen { light: light(&|t| &t.shine.light), var: shine_var };
         let [item] = joined(size, rects, tiles, |t| [&t.item]);
         let met = joined(size, rects, tiles, |t| t.lit.each_ref().map(|l| &l.met));
         let mut lit = met.map(|met| Lit { light: Light::default(), met });
         lit.iter_mut().enumerate().for_each(|(k, l)| l.light = light(&|t| &t.lit[k].light));
         let guides = Guides { body, gloss, normal, depth, var: [a, b, c, d], blur };
         let overlay = vec![Overlay::NOTHING; w * h];
-        Frame { w, h, squares, air: light(&|t| &t.air), var, lit, guides, item, pos, overlay, ..Frame::default() }
+        Frame { w, h, squares, air, shine, lit, guides, item, pos, overlay, ..Frame::default() }
     }
 }
 

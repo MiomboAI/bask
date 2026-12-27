@@ -45,7 +45,7 @@ pub mod view;
 pub mod walk;
 
 pub use camera::Projection;
-pub use frame::{Frame, Light, Lit, Overlay, Part, Settings, Squares, PARTS};
+pub use frame::{Frame, Light, Lit, Overlay, Part, Seen, Settings, Squares, PARTS};
 pub use prepare::{Filter, Prepared, ShotCache};
 
 use em_base::par;

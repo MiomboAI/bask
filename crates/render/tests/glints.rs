@@ -1,9 +1,11 @@
-//! Lamps seen by way of balls, drops and rims.
+//! Lamps seen by way of balls, drops and rims, and the sun in what is smooth
+//! but no mirror.
 
 mod common;
 
 use common::{item, material};
 use em_base::{v3, Xf, V3};
+use em_field::{Graph, Input, Un, N};
 use em_geo::{shapes, Mesh};
 use em_render::{render, Settings, ShotCache};
 use em_scene::*;
@@ -92,4 +94,61 @@ fn ripples_glint_as_brightly_as_they_should() {
     let mean = asked.iter().sum::<f32>() / asked.len() as f32;
     println!("ripples: {mean} by asking, {chance} by chance");
     assert!((mean / chance - 1.0).abs() < 0.08, "{mean} by asking, {chance} by chance");
+}
+
+/// Pixels of a picture of a plate made of `m` that mirrors the sun, half of it
+/// in the shade.
+fn sunlit(m: &Arc<Material>, exact: bool, spp: u32, seed: u32) -> Vec<f32> {
+    let dir = v3(0.0, 20.0, -28.0).norm();
+    let mut roof = shapes::plane(20.0, 40.0);
+    roof.transform(&Xf::translate(dir * 40.0 + V3::X * 10.0));
+    let scene = Scene {
+        items: vec![item(shapes::plane(40.0, 40.0), m.clone(), 1), item(roof, Arc::new(Material::default()), 2)],
+        lights: vec![Light::new(LightShape::Sun { dir, angle: 0.005 }, V3::splat(1000.0))],
+        camera: Camera {
+            xf: [Xf::look_at(v3(0.0, 20.0, 28.0), V3::ZERO, V3::Y); 2],
+            focal: 150.0,
+            fstop: 16.0,
+            focus: [34.4; 2],
+            ..Camera::default()
+        },
+        ..Scene::default()
+    };
+    let set = Settings { w: 32, h: 32, spp, seed, exact, ..Settings::default() };
+    render(&scene, &mut ShotCache::default(), &set).beauty().iter().map(|p| p.x).collect()
+}
+
+/// Every sample works out how much of the sun a smooth surface sends on. That is
+/// as much as paths find that come upon it, in metal, under varnish and on
+/// ripples, and not where the sun does not shine. On ripples it is less a matter
+/// of luck, as a sample knows how these go on around it.
+#[test]
+fn the_sun_in_smooth_surfaces_is_as_bright_as_it_should_be() {
+    let metal = material(&[(Slot::Rough, 0.4), (Slot::Metal, 1.0)], |_| {});
+    let varnish = material(&[(Slot::Rough, 0.7), (Slot::Coat, 1.0), (Slot::CoatRough, 0.3)], |_| {});
+    // Waves four pixels long, as steep as those that wind makes on a lake.
+    let ripples = {
+        let mut g = Graph::new();
+        let (x, z) = (g.input(Input::X), g.input(Input::Z));
+        let wave = |g: &mut Graph, n: N, steep: f32| {
+            let (turn, steep) = (g.k(std::f32::consts::TAU / 1.0), g.k(steep));
+            let turned = g.mul(n, turn);
+            let cos = g.un(Un::Cos, turned);
+            g.mul(cos, steep)
+        };
+        let outs = [g.k(0.01), g.k(0.01), g.k(0.01), g.k(0.35), wave(&mut g, x, 0.15), wave(&mut g, z, 0.15)];
+        let slots = vec![Slot::ColorR, Slot::ColorG, Slot::ColorB, Slot::Rough, Slot::ReliefX, Slot::ReliefZ];
+        Arc::new(Material { program: g.compile(&outs), slots, ..Material::default() })
+    };
+    for (name, m, most) in [("metal", &metal, 1.3), ("varnish", &varnish, 1.3), ("ripples", &ripples, 0.8)] {
+        let chance = sunlit(m, true, 4096, 1);
+        let told: Vec<Vec<f32>> = (0..16).map(|seed| sunlit(m, false, 4, seed)).collect();
+        let sum = |p: &[f32]| p.iter().sum::<f32>();
+        let mean = told.iter().map(|p| sum(p)).sum::<f32>() / told.len() as f32;
+        let off = |p: &[f32]| (p.iter().zip(&chance).map(|(a, b)| (a - b).powi(2)).sum::<f32>() / p.len() as f32).sqrt() / (sum(&chance) / p.len() as f32);
+        let (told, luck) = (off(&told[0]), off(&sunlit(m, true, 4, 1)));
+        println!("{name}: {} of the light, a picture is off by {told}, by chance by {luck}", mean / sum(&chance));
+        assert!((mean / sum(&chance) - 1.0).abs() < 0.02, "{name}: {mean} for {}", sum(&chance));
+        assert!(told < luck * most, "{name}: off by {told}, by chance by {luck}");
+    }
 }

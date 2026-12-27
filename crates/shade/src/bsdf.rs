@@ -8,6 +8,8 @@
 //! Radiance is carried divided by the square of the refractive index, so
 //! refraction needs no extra scale factor.
 
+mod glint;
+
 use crate::diffuse::Matte;
 use crate::fresnel::{self, Ground, Metal};
 use crate::microfacet as facet;

@@ -11,7 +11,6 @@ use super::signal::Signal;
 use super::tile::{assemble, Patches, Rimmed, Sum, Tile, Total, BROAD};
 use em_base::Fx8;
 use std::array::from_fn;
-use std::iter::once;
 
 /// Squared difference between guides that never counts.
 const SLACK: f32 = 1e-3;
@@ -19,13 +18,17 @@ const SLACK: f32 = 1e-3;
 /// pixels and between the means of broad patches.
 const ALIKE: f32 = 2.0;
 const STEADY: f32 = 3.0;
+/// How much more differences count in images of the sun. Glints come and go
+/// within a frame or two while the water that they are on moves along.
+const FLEETING: f32 = 8.0;
 /// Difference to a pixel that is not there.
 const NEVER: f32 = 1e9;
 
 /// What all frames of a window say about one of them.
 pub struct Merged {
-    /// Light that is seen directly.
+    /// Light that is seen directly, and the sun in smooth surfaces.
     pub air: Total,
+    pub shine: Total,
     /// In the order of `Part::LIT`: light from surfaces and the reflectance it
     /// has met, three channels each, by the paths that brought it. No paths of
     /// any frame may have come to a pixel.
@@ -45,11 +48,12 @@ pub fn merge(window: &[Plate], mid: usize) -> Merged {
     let mut all = assemble(here.w, here.h, |tile| {
         let mut sums = Sums::new(here, &tile);
         others.iter().for_each(|o| sums.add(here, o, &tile));
-        once(sums.air).chain(sums.lit).chain(sums.guides).map(Sum::mean).collect()
+        sums.seen.into_iter().chain(sums.lit).chain(sums.guides).map(Sum::mean).collect()
     });
-    let guides = all.split_off(1 + here.lit.len()).into_iter().map(|t| t.mean).collect();
-    let lit = all.split_off(1);
-    Merged { air: all.remove(0), lit, guides }
+    let guides = all.split_off(2 + here.lit.len()).into_iter().map(|t| t.mean).collect();
+    let lit = all.split_off(2);
+    let (shine, air) = (all.remove(1), all.remove(0));
+    Merged { air, shine, lit, guides }
 }
 
 /// Another frame, the pixels of it that show what this one does, and how alike
@@ -62,7 +66,8 @@ struct Other<'a> {
 
 /// Sums over the frames for one tile.
 struct Sums {
-    air: Sum,
+    /// `Air` and `Shine`.
+    seen: [Sum; 2],
     lit: Vec<Sum>,
     guides: Vec<Sum>,
 }
@@ -83,7 +88,7 @@ impl Sums {
                 sum.add(at, here.paths.load(x, y), l.light.iter().chain(&l.met).map(|c| c.load(x, y)), Fx8::zero());
             }
         }
-        Sums { air: whole(&here.air), lit, guides: here.guides.iter().map(whole).collect() }
+        Sums { seen: [&here.air, &here.shine].map(whole), lit, guides: here.guides.iter().map(whole).collect() }
     }
 
     /// Add what another frame shows of the surfaces of a tile.
@@ -103,12 +108,16 @@ impl Sums {
                 m.add_to(sum, at, (-*far).exp());
             }
         }
-        let air = Moved::new(&there.air, &found, tile);
-        // Much of a picture has no light of some kind, in no frame.
-        if !dark(&here.air, &air, tile) {
-            let apart = apart(&here.air, &air, &found, tile, None, |_| Fx8::zero());
+        let seen = [(&here.air, &there.air, 1.0), (&here.shine, &there.shine, FLEETING)];
+        for ((s, o, counts), sum) in seen.into_iter().zip(&mut self.seen) {
+            let m = Moved::new(o, &found, tile);
+            // Much of a picture has no light of some kind, in no frame.
+            if dark(s, &m, tile) {
+                continue;
+            }
+            let apart = apart(s, &m, &found, tile, None, |_| Fx8::zero());
             for ((x, y, at), far) in tile.cells().zip(&far) {
-                air.add_to(&mut self.air, at, (-(*far + apart(x, y, at))).exp());
+                m.add_to(sum, at, (-(*far + apart(x, y, at) * counts)).exp());
             }
         }
         let (paths, places) = (found.bring(&there.paths, tile), found.inner(tile));
@@ -381,6 +390,39 @@ mod tests {
         let inner = (0..W * H).filter(|i| (12..W - 12).contains(&(i % W)));
         let (light, n) = inner.fold((0.0, 0.0), |(l, n), i| (l + all.mean.pixel(i).x * all.weight.pixel(i), n + all.weight.pixel(i)));
         assert!((light / n - 0.4).abs() < 0.06, "{} instead of 0.4", light / n);
+    }
+
+    /// Glints on ripples are others in every frame, those on a kettle stay where
+    /// they are. The former keep their brightness, though they stand out of the
+    /// noise by little, and the latter lose their noise.
+    #[test]
+    fn glints_come_and_go() {
+        const GLINT: f32 = 4.0 * SIGMA;
+        // Is there one at this place of the board?
+        let glints = |x: usize, y: usize, seed: usize, stay: bool| {
+            let place = ((x + W - 3 * seed) * H + y) * 8 + if stay { 0 } else { seed };
+            hash::Rng::new(place as u32).f() < 0.15
+        };
+        let error = |stay: bool| {
+            let frame = |seed: usize| {
+                let mut f = board(seed, 3.0 * seed as f32, 1.0);
+                for i in 0..W * H {
+                    let noise = hash::Rng::new((seed * W * H + i) as u32).gauss() * SIGMA;
+                    let light = if glints(i % W, i / W, seed, stay) { GLINT } else { 0.0 };
+                    f.shine.light.mean[i] = V3::splat(light + noise);
+                    (f.shine.light.count[i], f.shine.var[i]) = (1, SIGMA * SIGMA);
+                }
+                f
+            };
+            let window: Vec<Plate> = (0..5).map(|k| Plate::new(&frame(k))).collect();
+            let shine = &merge(&window, 2).shine.mean;
+            let on: Vec<usize> = (0..W * H).filter(|i| (12..W - 12).contains(&(i % W)) && glints(i % W, i / W, 2, stay)).collect();
+            let mean = |f: &dyn Fn(f32) -> f32| on.iter().map(|i| f(shine.pixel(*i).x / GLINT)).sum::<f32>() / on.len() as f32;
+            (mean(&|v| v), mean(&|v| (v - 1.0).powi(2)) / (SIGMA / GLINT).powi(2))
+        };
+        let ((come, _), (stay, noise)) = (error(false), error(true));
+        assert!(come > 0.9, "glints that come and go keep {come} of their light");
+        assert!((stay - 1.0).abs() < 0.05 && noise < 0.8, "glints that stay keep {stay} of their light and {noise} of their noise");
     }
 
     /// Light that changes by less than the noise of a pixel must not lag.

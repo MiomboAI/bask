@@ -79,7 +79,7 @@ pub struct Calm {
 }
 
 pub fn calm(f: &Frame) -> Calm {
-    let air = Sheet::new(f.w, f.h, vec![&f.air]);
+    let air = Sheet::new(f.w, f.h, vec![&f.air.light]);
     let from = Sheet::new(f.w, f.h, f.lit.iter().map(|l| &l.light).collect());
     // Either kind of light makes the other's sparks more likely to be true.
     let (seen, thrown) = (air.around(), from.around());
@@ -90,7 +90,7 @@ pub fn calm(f: &Frame) -> Calm {
         let (l, n) = (air.light[0], air.light[0].count[i].max(1) as f32);
         // The excess is taken out of the sum of the squares as well.
         let wild: f32 = air.excess(0, around, i).iter().zip(&l.peak).map(|(x, p)| p[i].len2() * (1.0 - (1.0 - x).powi(2)) * n).sum();
-        let squares = f.var[i] * (n - 1.0) + l.mean[i].len2() - wild;
+        let squares = f.air.var[i] * (n - 1.0) + l.mean[i].len2() - wild;
         ((squares - mean[i].len2()) / (n - 1.0).max(1.0)).max(0.0)
     };
     let var = all(f.w, f.h, var);
@@ -139,7 +139,7 @@ mod tests {
     fn sparks_go_and_lamps_stay() {
         let (w, h) = (32, 24);
         let mut f = Frame::new(w, h);
-        let l = &mut f.air;
+        let l = &mut f.air.light;
         l.count.fill(8);
         let at = |x: usize, y: usize| y * w + x;
         for i in 0..w * h {
@@ -154,7 +154,7 @@ mod tests {
         l.mean[spark] = V3::splat(mean);
         l.peak[0][spark] = V3::splat(500.0);
         let square = (4000.0f32 * 4000.0 + 7.0) / 8.0;
-        f.var[spark] = 3.0 * (square - mean * mean) / 7.0;
+        f.air.var[spark] = 3.0 * (square - mean * mean) / 7.0;
         // Four of sixty-four samples meet the sun.
         let sun = at(26, 18);
         l.count[sun] = 64;

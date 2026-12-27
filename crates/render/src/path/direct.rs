@@ -132,7 +132,7 @@ impl Tracer<'_> {
             let on_body = share(k.settled.select(zero, e.pdf));
             let left = self.not_asked(k, &found);
             let body = V3x8::select(k.settled & !found.at_lamp(), k.uneven(&found, &e), e.diffuse * left);
-            let gloss = e.glossy * k.told.select(left, Fx8::one());
+            let gloss = V3x8::select(k.shines & found.sun, V3x8::zero(), e.glossy * k.told.select(left, Fx8::one()));
             choice.offer(seen, found, k.beta * body * on_body, k.beta * gloss * share(e.pdf));
         }
         if let Some(u) = spot {

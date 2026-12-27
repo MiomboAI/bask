@@ -312,7 +312,7 @@ mod tests {
     /// Paint one pixel.
     fn show(f: &mut Frame, i: usize, albedo: f32, body: V3, air: V3) {
         f.guides.body[i] = V3::splat(albedo);
-        (f.lit[0].light.mean[i], f.air.mean[i]) = (body, air);
+        (f.lit[0].light.mean[i], f.air.light.mean[i]) = (body, air);
     }
 
     fn grey(f: &Frame) -> f32 {
