@@ -557,12 +557,12 @@ mat pastry kind=0 color=rgb(.40,.145,.032) pale=rgb(.64,.335,.105)
   // Every lap ends in sheets of dough that stop one behind the other, some close
   // together, some with a few millimetres of pale dough between them: thin
   // browned rims all the way around, a few of them torn off early.
-  s = 12*f+2.4*sfbm((f*2.6,o.y*.14,o.z+3),2)+.45*sfbm(o*(1.6,.9,1),3)
+  s = 13*f+3.4*sfbm((f*3.1,o.y*.14,o.z+3),3)+.5*sfbm(o*(1.6,.9,1),3)
   sheet = fract(s)
   own = cellid((floor(s),i,kind))
-  there = smooth(-.40,.30,sfbm((floor(s)*2.3,o.y*.5,o.z),3)+.3*sfbm(o*(1,1.6,1),2))
-  leaves = max(smooth(.30,.48,f+.22*sfbm(o*(.3,.4,1)+9,3)),smooth(6.3,7,far))
-  edge = smooth(.45+.3*own,.9,sheet)*smooth(1,.93,sheet)*there
+  there = smooth(-.55,.10,sfbm((floor(s)*2.3,o.y*.5,o.z),3)+.3*sfbm(o*(1,1.6,1),2))
+  leaves = max(smooth(.30,.42,f+.30*sfbm(o*(.3,.4,1)+9,3)),smooth(6.3,7,far))
+  edge = smooth(.35+.35*own,.88,sheet)*smooth(1,.94,sheet)*there
   // Before that lies a smooth skin with blisters, under a wash of egg. It
   // browns most along its lip and at the tips of the crescent.
   c = cells(q*2.1)
@@ -572,17 +572,18 @@ mat pastry kind=0 color=rgb(.40,.145,.032) pale=rgb(.64,.335,.105)
   bake = clamp(.36+.3*smooth(4.4,7.4,far)+.26*n.y+.45*sfbm(q*.6,2)+.24*sfbm(q*2.4,3)+.25*blister+.5*lip)
   brown = mix(mix(pale,color,smooth(0,.45,bake)),color*(.34,.26,.30),smooth(.4,1.05,bake))
   dough = mix(pale,color*1.25,.85*smooth(.15,.95,bake+.35*wrinkle+.4*(own-.5)))
-  rim = edge*(.6+.4*smooth(-.3,.3,wrinkle))
-  color = mix(brown*(1+.2*wrinkle),mix(dough,color*(.42,.30,.30),rim),leaves)*mix(1,.62,smooth(.12,0,sheet)*leaves*there)
+  rim = edge*(.75+.35*smooth(-.3,.3,wrinkle))
+  color = mix(brown*(1+.2*wrinkle),mix(dough,color*(.46,.30,.26),rim),leaves)*mix(1,.42,smooth(.16,0,sheet)*leaves*there)
   rough = mix(.34,.6,leaves*(1-edge))
   coat = mix(.95,.7*edge,leaves)
-  coatrough = .10+.18*smooth(-.3,.4,sfbm(q*2.1,3))
+  coatrough = .05+.15*smooth(-.3,.4,sfbm(q*2.1,3))
   sss = .2
   radius = (.09,.05,.025)
   sole = smooth(-.55,-.9,n.y)
   rise = smooth(-.03,.08,f)*(1-.6*smooth(.25,1,f))
-  displace = (.17*thick*rise+.07*blister)*(1-.8*sole)+.14*sfbm(q*.45,2)*(1-sole)
-  bump = .07*edge*leaves+.014*wrinkle+.014*(1-leaves)*sfbm(q*(3,3,3),3)+.007*sfbm(q*9,3)
+  displace = (.20*thick*rise+.07*blister)*(1-.8*sole)+.14*sfbm(q*.45,2)*(1-sole)
+  // Each sheet lifts towards its rim and stands over the next.
+  bump = .085*sheet*smooth(1,.95,sheet)*leaves*there+.014*wrinkle+.014*(1-leaves)*sfbm(q*(3,3,3),3)+.007*sfbm(q*9,3)
 
 // What came off the crust.
 mat flaky : pastry
@@ -594,6 +595,11 @@ def flake kinds=7 size=.2...75 : flaky kind rnd()*50
 
 def croissant kinds=4 crumbs=14 : pastry
   tube 6*sin(1.267*(2*u-1)),.84*(.8+2*(1-pow(abs(2*u-1),1.9))),4-6*cos(1.267*(2*u-1)),.8+2*(1-pow(abs(2*u-1),1.9)) flat 1.1 kind rnd()*50 warp (p.x,-smin(-p.y,0,.25),p.z) scale .95..1.06
+  // Leaves that have come loose on top.
+  for j 9
+    a = -.95..1.05
+    high = .8+2*(1-pow(abs(a/1.267),1.9))
+    flake size .5..1.05 at (6-(-.5...5)*high)*sin(a),1.80*high-.06,4-(6-(-.5...5)*high)*cos(a) turn 0..360 tilt -14..14,0,-14..14
   for j crumbs
     a = -1.4..1.4
     d = if(rnd()<.6,8.7..10.2,1.6..3.6)
