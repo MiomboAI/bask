@@ -53,8 +53,8 @@ mat floret color=rgb(.66,.40,.015)
   rough = .75
   spec = .2
 
-mat stemhair color=rgb(.62,.60,.40)
-  through = .6
+mat stemhair color=rgb(.90,.88,.66)
+  through = .7
   rough = .6
   spec = .2
   thin = 1
@@ -85,33 +85,39 @@ def daisy h=22..38 r=2.4 cut=0 crowd=1 coarse=1 kinds=8 : petal
     if coarse<4
       ball s*.30 seg 14/coarse greenstem scale 1,.5,1 at 0,-.23*s,0
 
-// A seed head with velvet rays on its lid.
-mat poppypod color=rgb(.115,.145,.055)
-  ray = smooth(.35,.05,abs(fract(angle(p)*1.5915)-.5))*smooth(.8,.95,up)
-  color = mix(color,rgb(.030,.020,.022),ray)*(1+.3*sfbm(p*9,3))
+// A seed head, pale with bloom, with velvet rays on its lid.
+mat poppypod color=rgb(.205,.250,.125)
+  ray = smooth(.38,.05,abs(fract(angle(p)*1.5915)-.5))*smooth(.75,.95,up)
+  color = mix(color*(1+.3*sfbm(p*9,3)+.25*sfbm(p*(2,.4,2),2)),rgb(.055,.028,.034),max(ray,.55*smooth(.75,.95,up)))
   rough = .7
   spec = .3
 
-// Petals of crumpled silk, thin enough for the sun to shine through, some
-// already faded. Outside they darken towards the stem; the black blotches are
-// inside.
-mat poppypetal : petal color=rgb(.80,.022,.002) foot=rgb(.17,.004,.005) deep=.15 veins=.11
+// Petals of crumpled silk, thin enough for the sun to shine through. They keep
+// the creases of the bud: fine ones run out from the foot like a fan, others
+// break across. A few are already faded. Most have a black blotch at the foot.
+mat poppypetal : petal color=rgb(.62,.058,.0012) foot=rgb(.24,.004,.003) deep=.30 veins=.13
   one = hash(id*37+4)
-  color = mix(foot,mix(color,rgb(.86,.14,.045),.5*one^4)*(1+.30*line+.22*(who-.5)),smooth(0,deep,uv.y+.07*line))
-  through = .68
-  bump = .035*line+.022*sfbm((uv.x*13,uv.y*9,id),3)
+  side = 2*abs(fract(uv.x)-.5)
+  fan = ridge((uv.x*7,uv.y*.8,id),4)
+  across = ridge((uv.x*4,uv.y*4.5,id+3),3)
+  fresh = mix(color,rgb(.64,.12,.03),.6*one^4)
+  color = mix(foot,fresh*(1+.35*line+.22*(who-.5))*(.70+.42*fan+.18*across),smooth(0,deep,uv.y+.07*line))
+  blotch = step(.3,hash(id*53+1))*smooth(.27,.18,uv.y+.09*side^2+.05*line)
+  color = mix(color,rgb(.014,.008,.012),.95*blotch)
+  through = .60-.35*blotch
+  bump = .020*line+.055*fan+.045*across
   rough = .5
   spec = .12
-  sheen = .08
+  sheen = .10
 
-mat poppyheart color=rgb(.016,.011,.020)
+mat poppyheart color=rgb(.028,.020,.034)
   through = .15
   thin = 1
   rough = .6
   spec = .2
 
 // Wiry: no stem of a poppy is straight.
-def _poppystem h=50 r=.12 bow=h*.055 coarse=1 : greenstem color rgb(.155,.215,.065)
+def _poppystem h=50 r=.12 bow=h*.055 coarse=1 : greenstem color rgb(.205,.275,.090)
   a = -1..1
   b = -1..1
   c = -1..1
@@ -120,23 +126,24 @@ def _poppystem h=50 r=.12 bow=h*.055 coarse=1 : greenstem color rgb(.155,.215,.0
   if coarse<3
     tube 0,-.3,0,r*1.3 w*a,h*.24,w*b,r*1.15 w*1.5*c,h*.48,w*1.5*d,r w*1.2*b,h*.72,w*1.2*a,r*.9 w*.5*d,h*.91,w*.5*c,r*.8 0,h,0,r*.85 seg 8/coarse
     if coarse<2
-      bristles 0,h*.02,0,r w*a,h*.24,w*b,r*1.15 w*1.5*c,h*.48,w*1.5*d,r w*1.2*b,h*.72,w*1.2*a,r*.9 w*.5*d,h*.91,w*.5*c,r*.8 0,h,0,r*.8 count h*11 long .30 width .03 seed 0..99999 stemhair
+      bristles 0,h*.02,0,r w*a,h*.24,w*b,r*1.15 w*1.5*c,h*.48,w*1.5*d,r w*1.2*b,h*.72,w*1.2*a,r*.9 w*.5*d,h*.91,w*.5*c,r*.8 0,h,0,r*.8 count h*30 long .42 width .034 seed 0..99999 stemhair
   else
     tube 0,0,0,r*1.2 w*1.5*c,h*.48,w*1.5*d,r 0,h,0,r straight seg 3
 
 // A bowl or a disc of four petals around a green heart in a ring of stamens.
+// One in ten has lost half of them.
 def _poppyflower s=4 coarse=1 : poppypetal
   wide = 32+48*rnd()
-  bloom if(rnd()<.15,3,4) s width s*1.75 ring 2 inner .93 widest .72 foot .34 core s*.05 seat 44 open wide closed wide-9 curl -(6+44*rnd()) lip -8..44 cup 8 wave .13 crumple .11 loose 40 seg max(3,24/coarse) seed 0..99999
+  left = rnd()
+  bloom if(left<.1,2,if(left<.2,3,4)) s width s*1.75 ring 2 inner .93 widest .72 foot .34 core s*.05 seat 44 open wide closed wide-9 curl -(6+44*rnd()) lip -8..44 cup 8 wave .15 crumple .12 loose 40 seg max(3,20/coarse) seed 0..99999
   if coarse<4
-    bloom 4 s*.36 width s*.44 ring 2 widest .66 foot .5 core s*.03 seat 40 open wide-10 closed wide-17 seg 4 seed 0..99999 poppyheart
     lathe 0,0 s*.06,0 s*.10,s*.10 s*.12,s*.20 s*.15,s*.225 s*.14,s*.245 0,s*.26 seg 24/coarse poppypod
     blades 110/coarse s*.27 width s*.014*coarse radius s*.09 lean 40 curl 10 seg 2 seed 0..99999 poppyheart
     for i floor(70/coarse^2)
       ball s*.018*coarse seg 6/coarse scale 1,1.6,1 at cos(i*2.4)*s*(.13+.13*hash(i)),s*(.13+.12*hash(i+9)),sin(i*2.4)*s*(.13+.13*hash(i)) poppyheart
 
 // The bud nods on its hook until it opens, hairy all over.
-def _poppybud h=40 coarse=1 : greenstem color rgb(.155,.215,.065)
+def _poppybud h=40 coarse=1 : greenstem color rgb(.205,.275,.090)
   a = -1..1
   b = -1..1
   c = .9..1.8
@@ -144,19 +151,19 @@ def _poppybud h=40 coarse=1 : greenstem color rgb(.155,.215,.065)
   r = .42..0.62
   tube 0,-.3,0,.12 w*a,h*.35,w*b,.11 -w*b,h*.68,w*a,.095 0,h*.93,0,.085 c*.35,h,0,.08 c,h-.2,0,.075 c*1.25,h-1.3,0,.08 seg max(3,7/coarse)
   group at c*1.25,h-1.3-r*1.65,0
-    ball r seg 20/coarse scale 1,1.7,1 greenstem color rgb(.13,.18,.075)
+    ball r seg 20/coarse scale 1,1.7,1 greenstem color rgb(.175,.235,.095)
     if coarse<2
-      bristles 0,-1.6*r,0,.3*r 0,-.9*r,0,.85*r 0,0,0,r 0,.9*r,0,.85*r 0,1.6*r,0,.3*r count 120 long .26 width .03 seed 0..99999 stemhair
+      bristles 0,-1.6*r,0,.3*r 0,-.9*r,0,.85*r 0,0,0,r 0,.9*r,0,.85*r 0,1.6*r,0,.3*r count 320 long .36 width .034 seed 0..99999 stemhair
   if coarse<2
-    bristles 0,h*.05,0,.12 w*a,h*.35,w*b,.11 -w*b,h*.68,w*a,.095 0,h*.93,0,.085 c*.35,h,0,.08 c,h-.2,0,.075 c*1.25,h-1.3,0,.08 count h*11 long .30 width .03 seed 0..99999 stemhair
+    bristles 0,h*.05,0,.12 w*a,h*.35,w*b,.11 -w*b,h*.68,w*a,.095 0,h*.93,0,.085 c*.35,h,0,.08 c,h-.2,0,.075 c*1.25,h-1.3,0,.08 count h*30 long .42 width .034 seed 0..99999 stemhair
 
 // What is left when the petals have fallen: a barrel with a flat lid, on the
 // tallest stems.
 def _poppyhead h=44 coarse=1 : greenstem
   r = .34..0.6
   k = r*2.5
-  _poppystem h .10 coarse coarse
-  lathe 0,0 .12,0 .28,.10*k r*.86,.42*k r,.66*k r*.92,.84*k r*1.12,.88*k r*1.14,.93*k r*.4,k 0,1.02*k at 0,h,0 tilt -14..14 seg 20/coarse poppypod color mix(rgb(.115,.145,.055),rgb(.20,.13,.055),rnd()^3)
+  _poppystem h h r .10 coarse coarse
+  lathe 0,0 .12,0 .28,.10*k r*.86,.42*k r,.66*k r*.92,.84*k r*1.12,.88*k r*1.14,.93*k r*.4,k 0,1.02*k at 0,h,0 tilt -14..14 seg 20/coarse poppypod color mix(rgb(.205,.250,.125),rgb(.27,.19,.095),rnd()^3)
 
 // A plant with a few of its stems: beside the flower stand buds, seed heads,
 // smaller flowers and, up to half their height, leaves cut like feathers.
@@ -188,7 +195,8 @@ mat tulipstem color=rgb(.190,.270,.085)
 
 // Six broad petals: deep along the middle, pale to white towards their edges,
 // cream or green at the foot, silky along the grain. No two flowers of a bunch
-// have the same tone.
+// have the same tone: one is flamed all over, the next hardly, and some have
+// begun to fade.
 mat tulipetal young=0 : petal color=rgb(.74,.045,.035) foot=rgb(.80,.72,.40) deep=.17 veins=.10
   who = hash(floor(uv.x)+id*91)
   one = hash(id*37+4)
@@ -196,10 +204,13 @@ mat tulipetal young=0 : petal color=rgb(.74,.045,.035) foot=rgb(.80,.72,.40) dee
   line = sfbm((uv.x*34,uv.y*1.6,id),4)
   broad = sfbm((uv.x*9,uv.y*1.3,id+7),3)
   pale = min(min(color.x,color.y),color.z)/max(max(color.x,color.y),color.z)
+  strong = .30+.90*hash(id*23+6)
+  faded = .5*hash(id*59+2)^3
   flame = smooth(1.02,.22,side+.55*uv.y^2+.16*broad+.10*line)
   rich = color^(1.25+(2.2+one)*pale)
   rim = mix(color,(.93,.86,.80),.25+.75*pale)
-  color = mix(rim,rich,flame*(.72+.28*who))*(1+.10*line)*(.86+.24*one)
+  color = mix(rim,rich,min(1,flame*strong*(.75+.35*who)))*(1+.10*line)*(.80+.34*one)
+  color = mix(color,rgb(.88,.74,.62),faded*smooth(.1,.9,uv.y+.3*side))
   color = mix(foot,color,smooth(0,deep,uv.y+.05*line-.03*flame))
   color = mix(color,rgb(.34,.46,.15),(.25+.75*young)*smooth(.34,.05,side+.10*line)*smooth(.95,.25,uv.y))
   through = .50
@@ -224,12 +235,13 @@ mat tulipleaf : strapleaf color=rgb(.135,.188,.050)
 
 // `stage` runs from the bud, 0, to a flower that has opened in a warm room, 1;
 // then one sees its yellow foot and the stamens. In a vase leaves hide most of
-// the stems, and one in three hangs over.
-def tulip h=26..36 r=2.1..3 cut=0 crowd=1 coarse=1 stage=pow(rnd(),1.3) kinds=12 : tulipetal
-  long = if(cut>0,max(14,cut*(1.5..2.2)),h)
+// the stems, one in three hangs over, and now and then a petal has gone.
+def tulip h=26..36 r=1.9..3.1 cut=0 crowd=1 coarse=1 stage=pow(rnd(),1.3) kinds=12 : tulipetal
+  long = if(cut>0,max(14,cut*(1.35..2.4)),h)
   s = r*crowd
   o = stage^1.3
   bud = smooth(.35,0,stage)
+  lost = floor(rnd()*7)
   up = long-cut
   _stem long .32*crowd bow long*.07 cut cut coarse coarse tulipstem
   if cut>0
@@ -241,7 +253,7 @@ def tulip h=26..36 r=2.1..3 cut=0 crowd=1 coarse=1 stage=pow(rnd(),1.3) kinds=12
     bloom 3 long*.92 width 5.2*crowd ring 3 widest .42 foot .5 tip .45 core .55 open 16..30 curl 28 cup 30 fold .14 twist 30 wave .06 seg max(3,16/coarse) seed 0..99999 tulipleaf
   head = group at 0,long,0 turn 0..360 tilt 0..18
     for i 2
-      bloom 3 s*(2.12-.06*i) width s*(1.66-.12*i) ring 3 widest .54 foot .22 tip .20 core s*(.15-.03*i) open 25+19*o-4*i closed 25+19*o-4*i seat 60 curl -62+24*o+4*i lip -12+30*o cup 10-6*o fold .05 loose 26*stage^2 wave .045+.04*o seg max(3,26/coarse) seed 0..99999 young bud*.6 turn i*60
+      bloom if(lost==i,2,3) s*(2.12-.06*i) width s*(1.66-.12*i) ring 3 widest .54 foot .22 tip .20 core s*(.15-.03*i) open 23+34*o-4*i closed 23+34*o-4*i seat 60 curl -62+30*o+4*i lip -12+44*o cup 10-6*o fold .05 loose 34*stage^2 wave .045+.06*o seg max(3,26/coarse) seed 0..99999 young bud*.6 turn i*60
     if coarse<4
       cyl s*.09 s*.66 top s*.075 greenstem at 0,-.02*s,0
       ball s*.12 seg 12/coarse color rgb(.72,.66,.20) scale 1,.5,1 at 0,s*.63,0
