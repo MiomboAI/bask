@@ -22,9 +22,13 @@ pub const LOOKS: usize = 8;
 const STEPS: usize = 2;
 const LOOK: f32 = 1.0 / (RATE * LOOKS as f32);
 const DT: f32 = LOOK / STEPS as f32;
-/// Slower than this (cm/s) for `DOZE` ticks counts as lying still.
-const STILL: f32 = 0.6;
+/// What gets no farther than this share of its radius, and this many cm, within
+/// `DOZE` ticks lies still, even if it trembles: in a stack that was struck every
+/// piece goes on finding its place.
+const NEAR: (f32, f32) = (0.1, 0.15);
 const DOZE: u32 = 18;
+/// Speed (cm/s) from which something wakes what it touches.
+const QUICK: f32 = 1.8;
 
 /// Contact spring: undamped frequency in radians per second and damping
 /// ratio. A body at rest sinks in by `GRAVITY / STIFF^2`, some 20 um.
@@ -32,6 +36,11 @@ const STIFF: f32 = 750.0;
 const DAMP: f32 = 10.0;
 /// Fastest speed (cm/s) at which bodies that overlap are pushed apart.
 const PUSH_OUT: f32 = 60.0;
+/// Slowest meeting (cm/s) from which something bounces: a little more than what
+/// lies still picks up between two looks.
+const LIVELY: f32 = 3.0 * GRAVITY * LOOK;
+/// Rounds in which contacts hit at the same time agree on what each gives back.
+const ROUNDS: usize = 6;
 /// Slowest meeting (cm/s) that counts as a knock, and the time in which one
 /// pair makes a single one, in seconds.
 const FAINT: f32 = 4.0;
@@ -80,9 +89,8 @@ pub struct Body {
     /// Ticks until it is let go; nothing meets a hidden body before that.
     wait: u32,
     hidden: bool,
-    /// Speed of its fastest point, averaged over the last tick.
-    bustle: f32,
-    /// Ticks spent lying still; asleep from `DOZE` on.
+    /// Where it has been for `calm` ticks now; asleep from `DOZE` on.
+    spot: (V3, Quat),
     calm: u32,
     /// The liquid it is in, if it is in one.
     held: Option<Hold>,
@@ -112,6 +120,11 @@ impl Body {
     }
     fn absent(&self) -> bool {
         self.hidden && self.wait > 0
+    }
+    /// Does it move enough to disturb what lies still? What only trembles does
+    /// not, or the pieces of a stack would keep each other awake.
+    fn quick(&self) -> bool {
+        self.wait == 0 && self.calm < DOZE / 3 && self.v.len() + self.w.len() * self.form.radius > QUICK
     }
     fn world(&self, p: V3) -> V3 {
         self.x + self.q.turn(p)
@@ -211,9 +224,12 @@ struct Contact {
     gap: f32,
     /// Velocity of an obstacle there.
     drift: V3,
-    /// Impulses found so far, along `n` and across it.
+    /// Impulses found so far, along `n` and across it, and the hardest push
+    /// since it was found: the corner that lands first is free again before
+    /// the look is over.
     push: f32,
     hold: V3,
+    most: f32,
     /// Speed of separation when the contact was found.
     approach: f32,
 }
@@ -262,22 +278,50 @@ impl Rigid {
             Mover { skin, path: o.clone(), now: o.path[0], next: o.path[0] }
         });
         let movers = movers.collect();
+        let place = |s: &Start| (s.at.point(s.form.center), Quat::of(&s.at));
         let bodies = starts.into_iter().map(|s| Body {
             inv_mass: 1.0 / s.mass.max(1e-6),
-            x: s.at.point(s.form.center),
-            q: Quat::of(&s.at),
+            x: place(&s).0,
+            q: place(&s).1,
+            spot: place(&s),
             v: s.speed,
             w: s.spin,
             wait: (s.wait * RATE).round().max(0.0) as u32,
             hidden: s.hidden,
             touch: s.touch,
-            bustle: 0.0,
             calm: 0,
             held: None,
             form: s.form,
         });
         let floor = room.lo.y - 100.0;
-        Rigid { bodies: bodies.collect(), still, movers, contacts: vec![], knocks: vec![], time: 0.0, floor }
+        let mut all = Rigid { bodies: bodies.collect(), still, movers, contacts: vec![], knocks: vec![], time: 0.0, floor };
+        // What stands when it all begins goes on standing until it is hit; it
+        // would else shift a little as it finds its place.
+        let stands: Vec<usize> = (0..all.bodies.len()).filter(|&i| all.stands(i)).collect();
+        stands.into_iter().for_each(|i| all.bodies[i].calm = DOZE);
+        all
+    }
+
+    /// Whether a body is at rest on others or on what stands still, with its
+    /// weight between the places that carry it. What begins inside of something
+    /// is not: it has to get out first.
+    fn stands(&self, i: usize) -> bool {
+        let b = &self.bodies[i];
+        if b.wait > 0 || b.v != V3::ZERO || b.w != V3::ZERO {
+            return false;
+        }
+        let others = (0..self.bodies.len()).filter(|&j| j != i && !self.bodies[j].absent());
+        let touching: Vec<Contact> = others.flat_map(|j| self.between((i, j))).chain(self.surroundings(i)).collect();
+        let slack = 0.03 * b.form.radius;
+        if touching.iter().any(|c| c.gap < -slack) {
+            return false;
+        }
+        let feet: Vec<V3> = touching.iter().filter(|c| c.n.y > 0.5).map(|c| c.ra).collect();
+        let held = |k: usize| {
+            let a = k as f32 / 16.0 * std::f32::consts::TAU;
+            feet.iter().any(|f| f.x * a.cos() + f.z * a.sin() > -slack)
+        };
+        (0..16).all(held)
     }
 
     /// Every impact up to now, in the order they happened.
@@ -380,8 +424,20 @@ impl Rigid {
         let (mark, ra) = (self.bodies[a].local(h.p), h.p - self.bodies[a].x);
         let other = if let Other::Body(j) = b { self.bodies[j].form.rolls(self.bodies[j].local(q)) } else { 0.0 };
         let rolls = [self.bodies[a].form.rolls(mark), other];
-        let c = Contact { a, b, mark, ra, rb, rolls, n: h.n, gap: h.gap, drift, push: 0.0, hold: V3::ZERO, approach: 0.0 };
+        let c = Contact { a, b, mark, ra, rb, rolls, n: h.n, gap: h.gap, drift, push: 0.0, hold: V3::ZERO, most: 0.0, approach: 0.0 };
         Contact { approach: self.slip(&c).dot(h.n), ..c }
+    }
+
+    /// Something quick wakes what it touches.
+    fn startle(&mut self) {
+        for k in 0..self.contacts.len() {
+            let Contact { a, b: Other::Body(b), .. } = self.contacts[k] else { continue };
+            for (a, b) in [(a, b), (b, a)] {
+                if self.bodies[a].quick() {
+                    self.bodies[b].wake();
+                }
+            }
+        }
     }
 
     fn step(&mut self) {
@@ -451,18 +507,23 @@ impl Rigid {
         (self.bodies[c.a].softness(c.ra, n) + other).max(1e-20)
     }
 
-    /// Correct the impulses of one contact: friction against sliding, then
-    /// the push that keeps the bodies apart.
-    fn press(&mut self, c: &mut Contact, spring: bool) {
+    /// Friction against sliding, as much as `load` allows.
+    fn rub(&mut self, c: &mut Contact, load: f32) {
         let v = self.slip(c);
         let across = v - c.n * v.dot(c.n);
         let l = across.len();
         if l > 1e-6 {
             let want = c.hold - across / self.softness(c, across / l);
-            let hold = want * (self.both(c, |t| t.friction) * c.push / want.len().max(1e-20)).min(1.0);
+            let hold = want * (self.both(c, |t| t.friction) * load / want.len().max(1e-20)).min(1.0);
             self.act(c, hold - c.hold);
             c.hold = hold;
         }
+    }
+
+    /// Correct the impulses of one contact: friction, then the push that keeps
+    /// the bodies apart.
+    fn press(&mut self, c: &mut Contact, spring: bool) {
+        self.rub(c, c.push);
         let (a1, w) = (2.0 * DAMP + DT * STIFF, DT * STIFF);
         let (bias, scale, leak) = if c.gap > 0.0 {
             // Not there yet: take away only the speed that would overshoot.
@@ -476,12 +537,13 @@ impl Rigid {
         let push = (c.push + change).max(0.0);
         self.act(c, c.n * (push - c.push));
         c.push = push;
+        c.most = c.most.max(push);
     }
 
     /// Remember the impacts among the contacts.
     fn listen(&mut self) {
         let contacts = std::mem::take(&mut self.contacts);
-        for c in contacts.iter().filter(|c| c.push > 0.0 && c.approach < -FAINT) {
+        for c in contacts.iter().filter(|c| c.most > 0.0 && c.approach < -FAINT) {
             let place = self.bodies[c.a].x + c.ra;
             let mass = 1.0 / self.softness(c, c.n);
             let new = Knock { time: self.time, place, n: c.n, body: c.a, other: c.b, speed: -c.approach, mass };
@@ -496,13 +558,26 @@ impl Rigid {
         self.contacts = contacts;
     }
 
-    /// Give back a share of the speed of every impact.
+    /// Give back a share of the speed of every impact, and rub while doing so.
+    /// Where a flat side lands, all its corners take part.
     fn rebound(&mut self) {
-        let contacts = std::mem::take(&mut self.contacts);
-        for c in contacts.iter().filter(|c| c.push > 0.0 && c.approach < -20.0 * GRAVITY * DT) {
-            let want = -self.both(c, |t| t.bounce) * c.approach - self.slip(c).dot(c.n);
-            self.act(c, c.n * (want / self.softness(c, c.n)).max(0.0));
+        let mut contacts = std::mem::take(&mut self.contacts);
+        let mut hit: Vec<(&mut Contact, f32, f32)> =
+            contacts.iter_mut().filter(|c| c.most > 0.0 && c.approach < -LIVELY).map(|c| (c, 0.0, 0.0)).collect();
+        for (c, speed, _) in &mut hit {
+            *speed = -self.both(c, |t| t.bounce) * c.approach;
         }
+        for _ in 0..ROUNDS {
+            for (c, speed, given) in &mut hit {
+                let more = (*speed - self.slip(c).dot(c.n)) / self.softness(c, c.n);
+                let all = (*given + more).max(0.0);
+                self.act(c, c.n * (all - *given));
+                *given = all;
+                self.rub(c, c.most + all);
+            }
+        }
+        // They part, and carry no load into the next look.
+        hit.into_iter().for_each(|(c, ..)| (c.push, c.hold) = (0.0, V3::ZERO));
         self.contacts = contacts;
     }
 
@@ -644,27 +719,24 @@ impl Rigid {
     /// whatever else acts on the bodies has its say.
     pub fn advance(&mut self, mut among: impl FnMut(usize, &mut [Body])) {
         let pairs = self.pairs();
-        // Something quick wakes whatever it is about to meet.
-        for &(i, j) in &pairs {
-            for (a, b) in [(i, j), (j, i)] {
-                if !self.bodies[a].asleep() && self.bodies[a].bustle > 3.0 * STILL {
-                    self.bodies[b].calm = 0;
-                }
-            }
-        }
         self.rouse();
-        let before = self.poses();
         for k in 0..LOOKS {
             among(k, &mut self.bodies);
             self.look(&pairs);
+            self.startle();
             (0..STEPS).for_each(|_| self.step());
             self.listen();
             self.rebound();
         }
-        for (b, (x, q)) in self.bodies.iter_mut().zip(before) {
-            b.bustle = (b.x - x).len().max(b.q.since(q).len() * b.form.radius) * RATE;
+        for b in &mut self.bodies {
             b.wait = b.wait.saturating_sub(1);
-            b.calm = if b.wait == 0 && b.bustle < STILL { b.calm + 1 } else { b.calm / 2 };
+            let (x, q) = b.spot;
+            let gone = (b.x - x).len().max(b.q.since(q).len() * b.form.radius);
+            if b.wait > 0 || gone > (NEAR.0 * b.form.radius).min(NEAR.1) {
+                (b.spot, b.calm) = ((b.x, b.q), 0);
+            } else {
+                b.calm += 1;
+            }
             if b.calm >= DOZE {
                 (b.v, b.w) = (V3::ZERO, V3::ZERO);
             }
@@ -718,6 +790,29 @@ mod tests {
         assert!((top - 5.0).abs() < 1.0, "bounced to {top}");
         assert!((y(&mut b, 4.0) - 2.0).abs() < 0.02, "rests at {}", y(&mut b, 4.0));
         assert!(b.process().settled());
+    }
+
+    /// Energy per gram of the first body in cm^2/s^2, counted from the floor.
+    fn energy(r: &Rigid) -> f32 {
+        let b = &r.bodies[0];
+        let l = b.q.back().turn(b.w);
+        0.5 * b.v.len2() + 0.5 * l.dot(b.form.inertia.vector(l)) + GRAVITY * b.x.y
+    }
+
+    #[test]
+    fn a_die_that_loses_nothing_goes_on_forever() {
+        let cube = Arc::new(Form::new(&shapes::rounded_box(v3(1.6, 1.6, 1.6), 0.07, 2)));
+        let touch = Touch { friction: 0.0, bounce: 1.0, roll: 0.0 };
+        for k in 0..4 {
+            let at = Xf::translate(v3(0.0, 16.0, 0.0)) * Xf::rotate(v3(0.6, 0.0, 0.8), 0.4 * k as f32);
+            let s = Start { touch, speed: v3(20.0, 0.0, 0.0), spin: v3(3.0, 5.0, 9.0), ..start(&cube, at) };
+            let mut r = Rigid::new(&[floor()], vec![s], room());
+            let first = energy(&r);
+            for t in 0..120 {
+                r.tick();
+                assert!((0.88..1.03).contains(&(energy(&r) / first)), "{k}: {} left at tick {t}", energy(&r) / first);
+            }
+        }
     }
 
     #[test]

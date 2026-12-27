@@ -62,6 +62,12 @@ impl Form {
         let round = step / turns;
         round / (1.0 + (round / (2.0 * self.radius)).powi(4))
     }
+
+    /// How well it rolls all in all: 1 for a ball, next to nothing for a brick.
+    pub fn roundness(&self) -> f32 {
+        let all: f32 = self.points.iter().map(|&p| self.rolls(p)).sum();
+        (all / (self.points.len() as f32 * self.radius)).min(1.0)
+    }
 }
 
 /// Middles of the cubes of side `cell` that make up the inside of a body
