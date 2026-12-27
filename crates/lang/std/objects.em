@@ -98,6 +98,12 @@ def wineglass h=21.5 r=4.2 : crystal
   lathe 0,.12 r*.8,.02 r*.86,.06 .34+(r*.84-.34)*exp(-20*u*u)+.8*exp((u*u-1)*h*1.29),.1+h*.444*u*u 0,h*.443
   lathe r*sin(2.215*u),h*(.65-cos(2.215*u)*(.395-.197*cos(2.215*u)/sqrt(cos(2.215*u)^2+.12))) shell .09
 
+// A glass to taste whisky from: a tulip on a short heavy foot, narrow at the rim
+// so that it holds the scent. `tasting_glass with whisky 9%` is a drop left over.
+def tasting_glass h=11.5 r=3.3 : crystal
+  lathe 0,.27 r*.3,.24 r*.49,.1 r*.56,0 r*.61,.04 r*.65,.2 r*.66,.5 r*.63,.95 r*.55,h*.13 r*.48,h*.17 r*.45,h*.19 r*.56,h*.23 0,h*.262 smooth
+  lathe r*.47,h*.2 r*.69,h*.258 r*.835,h*.303 r*.93,h*.352 r*.98,h*.4 r,h*.465 r*.99,h*.517 r*.957,h*.574 r*.9,h*.635 r*.84,h*.696 r*.76,h*.84 r*.715,h shell .13 smooth
+
 // --- Cutlery
 
 // A tablespoon lying on its back.
@@ -125,21 +131,24 @@ def napkin w=17..19 d=17..19 : linen
 
 // Ivory wax. Light goes far in it, blue less far than the rest: cream where the
 // flame is near, amber further down. All colours are scattered after the same
-// way (`radius` makes up for what `color` does to it), so what glows inside is
-// even: otherwise every beam would come out in a hue of its own.
-mat candlewax h=10 r=3.6 kind=0 color=rgb(.90,.825,.67)
+// `way` in cm, so what glows inside is even: otherwise every beam would come out
+// in a hue of its own. A dye swallows its share each time: a red candle glows
+// red, and the longer the `way`, the further down (`candle red way 1.2`).
+mat candlewax h=10 r=3.6 kind=0 deep=1 way=.36 color=rgb(.90,.825,.67)
   stock = .9,1,3
+  left = 1-(4.097+4.209*color-(9.592+41.68*color+17.71*color^2)^.5)^2
+  radius = way*left/(1.9-color+3.5*(color-.8)^2)
   d = len(p.x,p.z)
   a = atan(p.z,p.x)*r
-  pool = step(d,r-.5)*step(h-1.3,p.y)
+  pool = step(d,r-.5)*step(h-1.3*deep,p.y)
   c = floor(a/2.1)
   run = step(.72,cellid((c+.5,3,kind)))*smooth(.55,.1,abs(a-(c+.5)*2.1)+.12*sfbm(p*.6+kind,2))*smooth(0,1.5,p.y-h*(.95-.8*cellid((c+.5,7,kind))))
-  color = color*(1+.03*sfbm(p*.3,3))*mix((1,1,1),(1,.95,.80),pool)
+  // Molten it is clearer and deeper in colour.
+  color = mix(color*(1+.03*sfbm(p*.3,3)),color^1.4,pool)
   rough = mix(.42+.1*sfbm(p*.9,3),.02,pool)
   coat = pool
   coatrough = .02
   sss = 1
-  radius = (.348,.335,.279)
   displace = (.07*sfbm(p*.22+kind,2)+.012*sfbm(p*1.6+kind,3)+.15*run)*(1-pool)
 
 // The flame of a candle. Soot glows yellow above, the wick shows through the
@@ -150,19 +159,32 @@ def flame h=3.1 draught=1 :
   s = 1+.02*draught*wobble(1.3)+.4*gust*wobble(5)
   lean = .06*draught*wobble(.8)+.5*gust*wobble(3.1)
   vapor h*.55,h*1.25,h*.4 smooth(1,.62,len(p.x-lean*p.y*p.y/h,p.z)/(h*.31*sqrt(max(p.y/h/s,.0001))*pow(max(1-p.y/h/s,.0001),1.15)))*(.0004+pow(smooth(.18,.66,p.y/h/s),3))*step(p.y,h*s) thick 9 dark 1 nits 22000*(1+.04*draught*wobble(3.4)+.5*gust*wobble(6)) kelvin 1880
-  vapor h*.4,h*.4,h*.4 smooth(.06,.02,abs(len(p.x,p.z)-h*.30*sqrt(max(p.y/h,.0001))*pow(max(1-p.y/h,.0001),1.15)))*smooth(0,.05,p.y/h)*smooth(.34,.10,p.y/h) thick 3 dark 1 nits 9 color rgb(.13,.20,1)
+  vapor h*.4,h*.4,h*.4 smooth(.06,.02,abs(len(p.x,p.z)-h*.30*sqrt(max(p.y/h,.0001))*pow(max(1-p.y/h,.0001),1.15)))*smooth(0,.05,p.y/h)*smooth(.34,.10,p.y/h) thick 3 dark 1 nits 6 color rgb(.15,.22,1)
 
-// A thick candle. It burns by itself and lights what is around it; `lit 0` puts
-// it out. Burnt down a little: a thin uneven rim, low where it ran over, around
-// a clear pool as deep as a finger is wide.
-def candle h=8..12 r=3.2..3.7 lit=1 : candlewax
+// Burnt cotton, ash on its threads, aglow at the `tip` (its height) as long as it
+// burns.
+mat _wick tip=0 color=rgb(.013,.010,.008)
+  threads = sfbm(p*(16,5,16),3)
+  color = mix(color,rgb(.16,.145,.13),smooth(.12,.5,threads))
+  rough = 1
+  spec = .1
+  bump = .02*threads
+  glow = 260*rgb(1,.20,.02)*smooth(tip-.12,tip,p.y+.05*threads)
+
+// A thick candle, or `candle red`. It burns by itself and lights what is around
+// it; `lit 0` puts it out. Burnt down a little: a thin uneven rim, low where it
+// ran over, around a clear pool that lies `deep` below it, in cm.
+def candle h=8..12 r=3.2..3.7 lit=1 deep=1 : candlewax
   k = rnd()*50
-  way = rnd()*6.28
-  lathe 0,0 r-.1,0 r,.12 r,h-.8 r-.01,h-.25 r-.06,h-.04 r-.16,h r-.27,h-.07 r-.37,h-.3 r-.48,h-.7 r-.7,h-.94 r-1,h-1 0,h-1 smooth h h r r kind k warp (p.x,p.y+smooth(h-1.2,h-.2,p.y)*(.30*sfbm((atan(p.z,p.x)*1.1,k,0),2)-.42*smooth(.55,1,cos(atan(p.z,p.x)-way))),p.z)
-  tube .02,h-1.1,0 0,h-.8,0 .03,h-.45,.01 .13,h-.18,.03 .24,h-.06,.04 radius .085 cotton color rgb(.010,.008,.007)
+  low = rnd()*6.28
+  lathe 0,0 r-.1,0 r,.12 r,h-.8 r-.01,h-.25 r-.06,h-.04 r-.16,h r-.27,h-.07*deep r-.37,h-.3*deep r-.48,h-.7*deep r-.7,h-.94*deep r-1,h-deep 0,h-deep smooth h h r r deep deep kind k warp (p.x,p.y+deep*smooth(h-deep,h-.2*deep,p.y)*(.30*sfbm((atan(p.z,p.x)*1.1,k,0),2)-.42*smooth(.55,1,cos(atan(p.z,p.x)-low))),p.z)
+  // The wick is twisted from three strands and leans over.
+  y = h-deep
+  for i 3
+    a = i*120deg
+    tube .02+.26*u^3+.035*sin(u*20+a),y-.1+1.06*u-.05*u^4,.04*u+.035*cos(u*20+a) radius .05 _wick tip if(lit,y+.95,99)
   if lit
-    ball .075 seg 8 matte color rgb(.02,.01,.008) glow 900*rgb(1,.22,.03) at .25,h-.12,.04
-    flame 3.1..3.6 at .08,h-.70,.02
+    flame 3.1..3.6 at .08,y+.30,.02
 
 // --- Kitchen
 

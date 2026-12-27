@@ -1106,6 +1106,16 @@ mod fingerprints k=.5
   rough = rough+.08*grease
   coatrough = coatrough+.22*grease
 
+// The film that a wiper, a cloth or running water leaves on a pane, in upright
+// strokes: it glows around lamps and lies as a veil over what is dark.
+mod smeared k=.5
+  q = (p.x+.1*sfbm(p*.6,2),p.y+p.z,id*50)
+  fine = sfbm((q.x*11,q.y*.3,q.z),4,.65)
+  wide = sfbm((q.x*2.2,q.y*.10,q.z+4),3)
+  thick = smooth(-.25,.5,.6*fine+.75*wide)*(.45+.55*smooth(-.3,.4,sfbm((q.x*.3,q.y*.22,q.z+8),2)))
+  haze = haze+k*(.1+.6*thick)
+  bump = bump+.0018*k*sfbm((q.x*9,q.y*.10,q.z+2),3)
+
 // Cushions of fine tufts, dark between them. They bend the surface, so where
 // they grow hangs on p alone; up is not the same before and after.
 mod mossy k=.5

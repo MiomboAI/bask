@@ -42,7 +42,7 @@ you bring one. Outdoors: `ground grass|sand|snow|leaves..` to the horizon, with
 **Light** `sun 17:30`, `sun golden|sunset|low|high back left`, `moon low`, `sky
 clear|partly|torn|cirrus|overcast|night`, `haze 80m`; `light window left`,
 `light left high soft warm -1` (side, height, size, colour, stops). A `candle`
-burns by itself.
+burns by itself (`candle red`).
 **Camera** on the `shot` line: lens, stop; `on X`; `macro close medium wide` or
 `fill 70%` of the height; `top high low` or `up 25`; `left right back` or `around
 40`; moves `push pull orbit truck rise pan tip zoom`, each with an amount (`push
@@ -84,7 +84,8 @@ out of it, whose origin is at 0. `ship` is a coaster for its horizon. `pool 900
 800` is a swimming pool with sunlight on its floor, `stir 2` with higher waves.
 **Plants** `meadow` is grass with flowers (`meadow poppy`: a red field), `forest`
 (`birch|pine|fir`) a wood of all ages with ferns, bushes and what fell. By themselves: `tree birch|pine|fir|palm 12m`, `bush
-fern tuft tallgrass reed litter`, `rock 30 mossy .5` (radius) and `stones`; flowers `daisy poppy
+fern tuft tallgrass reed litter` (`tree bare`, `bush bare` in winter), `trunk` (a
+tall pine, bare below), `rock 30 mossy .5` (radius) and `stones`; flowers `daisy poppy
 tulip rose cornflower buttercup sunflower` in any colour, with a `head` to look
 at (`close on f.head`); `tuft h 18 beads` has dew along its blades.
 `sow tuft every 6 where EXPR(p) to 50m` covers land with copies of anything
@@ -96,7 +97,7 @@ every 40 speed 90` does so with anything: cm between neighbours and cm/s, option
 `flutter 8` (cm to the sides), `spin .5`, `to 20m`, `where EXPR(p)`. `rainpane 60
 40` is a window to look out through, with rain running down its far side (`runs
 0`: only clinging to it, `wind 30` slanting, `greasy 1` in steep drops, `drawn .5`
-out by the wind of a train).
+out by the wind of a train, `smeared` by a cloth).
 
 ## physics
 

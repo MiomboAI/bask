@@ -603,18 +603,20 @@ mat needle color=rgb(.052,.080,.034)
   thin = 1
 
 // A broad tree, or `tree birch`, `tree pine 18m`: a different one each time.
-// Without a number it is as high as its kind grows, 9 to 22 m.
-def tree h=0 birch=off pine=off fir=off palm=off coarse=1 crowd=1 kinds=12
+// Without a number it is as high as its kind grows, 9 to 22 m. `tree bare` has
+// lost its leaves, `tree pine bare` its needles.
+def tree h=0 birch=off pine=off fir=off palm=off bare=off coarse=1 crowd=1 kinds=12
   s = floor(0..99999)
+  leafy = if(bare,0,1)
   if birch
     high = if(h>0,h,1500)*rnd(.88,1.1)
-    growth high high*.0105 bare .28 spread .42*crowd widest .35 limbs 36 twigs 12 sprigs 7 each 17 angle 48 lift .25 hang .85 gnarl .42 leaf 7.5 slim .8 coarse coarse seed s birchbark leaves leafage
+    growth high high*.0105 bare .28 spread .42*crowd widest .35 limbs 36 twigs 12 sprigs 7 each 17*leafy angle 48 lift .25 hang .85 gnarl .42 leaf 7.5 slim .8 coarse coarse seed s birchbark leaves leafage
   else if pine
     high = if(h>0,h,2000)*rnd(.88,1.1)
-    growth high high*.0115 bare .5 spread .38*crowd widest .55 limbs 32 twigs 12 sprigs 8 each 6 angle 82 lift .5 gnarl .6 leaf 11 slim .1 coarse coarse seed s tufts pinebark leaves needle
+    growth high high*.0115 bare .5 spread .38*crowd widest .55 limbs 32 twigs 12 sprigs 8 each 6*leafy angle 82 lift .5 gnarl .6 leaf 11 slim .1 coarse coarse seed s tufts pinebark leaves needle
   else if fir
     high = if(h>0,h,2200)*rnd(.85,1.1)
-    growth high high*.0092 bare .05 spread .36*crowd widest .04 limbs 150 twigs 16 sprigs 15 each 8 angle 98 lift .32 hang .3 gnarl .15 leaf 8.5 slim .17 coarse coarse seed s combs oakbark leaves needle
+    growth high high*.0092 bare .05 spread .36*crowd widest .04 limbs 150 twigs 16 sprigs 15 each 8*leafy angle 98 lift .32 hang .3 gnarl .15 leaf 8.5 slim .17 coarse coarse seed s combs oakbark leaves needle
   else if palm
     high = if(h>0,h,900)*rnd(.85,1.1)
     a = 0..2
@@ -622,7 +624,13 @@ def tree h=0 birch=off pine=off fir=off palm=off coarse=1 crowd=1 kinds=12
     fronds 27/crowd length 400 width 170*crowd pairs 62/coarse slim .075*coarse lean 72 vary 58 curl 62 droop 46 bare .2 widest .4 seed s at high*.22*a,high,0 leafage
   else
     high = if(h>0,h,1500)*rnd(.88,1.1)
-    growth high high*.022 bare rnd(.17,.38) spread .95*crowd widest .5 forks 4 limbs 36 twigs 15 sprigs 8 each 17 angle 60 lift .4 hang .1 gnarl .7 leaf 13 slim .6 coarse coarse seed s oakbark leaves leafage
+    growth high high*.022 bare rnd(.17,.38) spread .95*crowd widest .5 forks 4 limbs 36 twigs 15 sprigs 8 each 17*leafy angle 60 lift .4 hang .1 gnarl .7 leaf 13 slim .6 coarse coarse seed s oakbark leaves leafage
+
+// The trunk of a pine that grew close to others, `d` cm thick: long and bare but
+// for the stubs of dead branches, its small crown far up. `sow trunk every 480`
+// makes a wood of them.
+def trunk d=24..34 h=2300 coarse=1 kinds=8 : pinebark
+  growth h d*.5 bare .62 spread .3 widest .6 stubs 44 whole .16 stout 1.2 limbs 22 twigs 11 sprigs 8 each 6 angle 80 lift .4 gnarl .55 leaf 10 slim .1 coarse coarse seed floor(0..99999) tufts leaves needle
 
 // A tree that grew among others: a long bare trunk with the stubs of branches
 // that died in the shade, a small crown up in the light, and leaves heaped
@@ -714,9 +722,9 @@ def fern crowd=1 h=32..72 kinds=12 : frond
   fronds floor(5..11) length h*1.35 width h*.46*crowd pairs 24/crowd slim .36*crowd lobes 9/crowd lean 40 vary 24 curl 62 droop 12 bare .16 widest .34 seed 0..99999
   fronds floor(1..4) length h*(.7..1.1) width h*.40*crowd pairs 22/crowd slim .36*crowd lobes 9/crowd lean 66 vary 18 curl 70 droop 26 bare .2 widest .34 seed 0..99999 frond dry .5
 
-// A round bush, `h` cm high.
-def bush h=170 crowd=1 coarse=1 kinds=12 : oakbark
-  growth h h*.013 bare .02 spread 1.25*crowd widest .3 forks 9 limbs 54 twigs 9 sprigs 6 each 10 angle 62 lift .35 hang .2 gnarl .8 leaf 6 slim .62 coarse coarse seed 0..99999 leaves greenery
+// A round bush, `h` cm high. `bush bare` has lost its leaves.
+def bush h=170 bare=off crowd=1 coarse=1 kinds=12 : oakbark
+  growth h h*.013 bare .02 spread 1.25*crowd widest .3 forks 9 limbs 54 twigs 9 sprigs 6 each if(bare,0,10) angle 62 lift .35 hang .2 gnarl .8 leaf 6 slim .62 coarse coarse seed 0..99999 leaves greenery
 
 // Tall grass with flowers in patches, or red with poppies.
 def meadow poppy=off : soil
@@ -878,11 +886,12 @@ def rainfall thick=1
 // down it, relative to an ordinary rain, and `wind` makes them lean. A drizzle
 // has left nothing larger than `big`, the radius in cm. On glass that is `greasy`
 // or waxed, up to 1, they stand up steeply; on a train or in a gale they are
-// `drawn` out, up to 1. No two panes are alike. A camera that shows half of its
-// width needs `detail 2`.
-def rainpane w=60 h=40 thick=1 runs=1 wind=0 big=.26 greasy=0 drawn=0 detail=1 seed=0..9999 : water
-  runnels w h thick thick big big runs runs wind wind greasy greasy drawn drawn detail detail time t seed seed turn 180
-  sheet w,h window tilt 90,0 at 0,h/2,.01
+// `drawn` out, up to 1. What is said of it holds for the glass: `rainpane
+// smeared` glows around lamps. No two panes are alike. A camera that shows half
+// of its width needs `detail 2`.
+def rainpane w=60 h=40 thick=1 runs=1 wind=0 big=.26 greasy=0 drawn=0 detail=1 seed=0..9999 : window
+  runnels w h thick thick big big runs runs wind wind greasy greasy drawn drawn detail detail time t seed seed turn 180 water
+  sheet w,h tilt 90,0 at 0,h/2,.01
 
 // Dry leaves sailing down on all sides of the lens.
 def leaffall thick=1
