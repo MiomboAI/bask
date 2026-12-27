@@ -12,6 +12,7 @@ macro_rules! say {
 mod args;
 mod blind;
 mod json;
+mod tokens;
 
 use args::{Command, Opt};
 
@@ -35,6 +36,13 @@ const COMMANDS: &[Command] = &[
         files: &["KEY", "VERDICT..."],
         does: "how well judges told them apart; judges who saw other sets follow with their own KEY",
         run: blind::score,
+    },
+    Command {
+        name: "tokens",
+        options: &[Opt { name: "vocabulary", value: "FILE", needed: true }],
+        files: &["FILM.em..."],
+        does: "how long films are to a language model, as cl100k_base counts",
+        run: tokens::tokens,
     },
 ];
 
