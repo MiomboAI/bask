@@ -64,9 +64,11 @@ const SMOKE: Kind = Kind {
 };
 
 /// Out of an opening of radius `r` it comes as a jet, hot and clear, that opens
-/// up while it mixes with the air and turns into mist there.
+/// up while it mixes with the air and turns into mist there. That is so dense
+/// that light goes from drop to drop before it leaves, by when it has forgotten
+/// where it came from: seen from the side it is white, not grey.
 fn jet(r: f32) -> Kind {
-    let look = Look { scatter: V3::splat(0.66), absorb: V3::ZERO, g: 0.75 };
+    let look = Look { scatter: V3::splat(3.6), absorb: V3::ZERO, g: 0.2 };
     Kind { r, degrees: 60.0, leaves: 90.0, dry: 0.04, look }
 }
 
