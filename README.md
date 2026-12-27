@@ -8,11 +8,11 @@
 **Photorealistic films from a few lines of text. Pure Rust, and the only
 dependency is ffmpeg.**
 
-[![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fderekblair%2Femulsion%2Fbadges%2Ftests.json)](tools/test)
-[![Licence: MIT](https://img.shields.io/badge/licence-MIT-57606a)](LICENSE)
-[![Rust, no other crates](https://img.shields.io/badge/Rust-no_other_crates-57606a?logo=rust)](Cargo.lock)
-[![Needs only ffmpeg](https://img.shields.io/badge/needs-only_ffmpeg-57606a?logo=ffmpeg)](crates/cli/src/encode.rs)
-![No GPU](https://img.shields.io/badge/GPU-none-57606a)
+[![Tests](https://raw.githubusercontent.com/derekblair/emulsion/badges/tests.svg)](tools/test)
+[![MIT licence](docs/badges/licence.svg)](LICENSE)
+[![Rust, no other crates](docs/badges/crates.svg)](Cargo.lock)
+[![Needs only ffmpeg](docs/badges/ffmpeg.svg)](crates/cli/src/encode.rs)
+![No GPU](docs/badges/gpu.svg)
 
 Paste this to your coding agent:
 

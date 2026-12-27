@@ -1,0 +1,12 @@
+#!/bin/bash
+# tools/badge TEXT: a badge for the front page, as SVG. Made here, so that no
+# other service has to answer before the page is whole.
+text=$1
+large=${text//[^A-Z]/}
+wide=$((${#text} * 56 / 10 + ${#large} * 3 + 18))
+cat <<SVG
+<svg xmlns="http://www.w3.org/2000/svg" width="$wide" height="20" role="img" aria-label="$text">
+<rect width="100%" height="20" rx="3" fill="#57606a"/>
+<text x="50%" y="14" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="11.5" fill="#fff">$text</text>
+</svg>
+SVG

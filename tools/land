@@ -35,8 +35,8 @@ if git -C "$main" remote get-url origin > /dev/null 2>&1; then
   # What the badge on the front page says, on a branch of its own.
   if [ -n "$passed" ]; then
     n=$(sed -n 's/^all \([0-9]*\) tests pass$/\1/p' <<< "$passed")
-    file=$(printf '{"schemaVersion":1,"label":"tests","message":"%s pass","color":"2ea44f"}' "$n" | git hash-object -w --stdin)
-    tree=$(printf '100644 blob %s\ttests.json\n' "$file" | git mktree)
+    file=$(tools/badge "$n tests pass" | git hash-object -w --stdin)
+    tree=$(printf '100644 blob %s\ttests.svg\n' "$file" | git mktree)
     git push --quiet --force origin "$(git commit-tree "$tree" -m "Tests at $(git rev-parse --short HEAD)"):refs/heads/badges"
   fi
 fi
