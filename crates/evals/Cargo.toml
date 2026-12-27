@@ -1,0 +1,12 @@
+[package]
+name = "em-evals"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+em-base.workspace = true
+
+[[bin]]
+name = "evals"
+path = "src/main.rs"

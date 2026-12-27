@@ -21,6 +21,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "em-evals"
+version = "0.1.0"
+dependencies = [
+ "em-base",
+]
+
+[[package]]
 name = "em-field"
 version = "0.1.0"
 dependencies = [
