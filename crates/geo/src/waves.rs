@@ -22,8 +22,12 @@ const LAGS: [f32; 6] = [0.0, 0.35, 0.8, 1.5, 2.6, 4.2];
 /// How far particles follow their circles sideways. All the way, the sum of
 /// so many waves folds over at some crests.
 const CHOP: f32 = 0.85;
-/// Wind that ruffles all of the water, m/s.
+/// Wind that ruffles all of the water, m/s, and the one from which on it does so
+/// everywhere alike. Less leaves calm lanes between the patches it strikes.
 const RUFFLES: f32 = 2.0;
+const EVENLY: f32 = 5.0;
+/// Wind of the days before, m/s, whose waves still run.
+const BEFORE: f32 = 10.0;
 /// Seconds in which foam fades to a third.
 const FOAM_LIFE: f32 = 2.0;
 
@@ -69,8 +73,11 @@ pub struct Surface {
 pub struct Waves {
     /// Longest first.
     waves: Vec<Wave>,
-    /// Slow swells of the wind that ruffle the water here and there.
+    /// Slow swells of the wind that ruffle the water here and there, how much
+    /// more or less than the mean they may, and what is left between them.
     gusts: Vec<Wave>,
+    patchy: f32,
+    calm: f32,
     /// How rare a crest must be to break, in standard deviations.
     rare: f32,
 }
@@ -127,8 +134,9 @@ impl Waves {
     pub fn new(at: &Weather, seed: u32) -> Waves {
         let u = at.wind.max(0.3);
         // Waves stop growing where they outrun the wind.
-        let fetch = (at.fetch * 1000.0).min(1737.0 * u * u);
-        let peak = (22.0 * (G * G / (u * fetch)).powf(1.0 / 3.0)).max(0.855 * G / u);
+        let grown = |u: f32| (at.fetch * 1000.0).min(1737.0 * u * u);
+        let highest = |u: f32| (22.0 * (G * G / (u * grown(u))).powf(1.0 / 3.0)).max(0.855 * G / u);
+        let (fetch, peak) = (grown(u), highest(u));
         let mut r = Rng::new(seed);
         let turn = at.dir.z.atan2(at.dir.x);
         let make = |w: f32, a: f32, way: f32, r: &mut Rng| {
@@ -171,25 +179,29 @@ impl Waves {
         if at.swell > 0.0 {
             const N: usize = 24;
             let side = turn + 0.7;
+            // Long on a sea, short on a pond.
+            let long = TAU / number(highest(BEFORE));
             for i in 0..N {
-                let length = 55.0 * 1.9f32.powf((i as f32 + r.f()) / N as f32);
+                let length = long * 0.63 * 1.9f32.powf((i as f32 + r.f()) / N as f32);
                 let a = at.swell * 100.0 / 4.0 * (2.0 / N as f32).sqrt();
                 let way = side + 0.16 * r.gauss();
                 waves.push(make(frequency(TAU / length), a, way, &mut r));
             }
         }
         waves.sort_by(|a, b| b.length.total_cmp(&a.length));
-        let gusts = (0..14)
+        const GUSTS: usize = 18;
+        let gusts = (0..GUSTS)
             .map(|_| {
-                let length = 900.0 * 12f32.powf(r.f());
+                let length = 900.0 * 60f32.powf(r.f());
                 let (uz, ux) = (turn + 0.9 * r.gauss()).sin_cos();
                 let k = TAU / length;
                 // They travel with the wind.
                 let w = k * u * 100.0 * 0.8;
-                Wave { kx: ux * k, kz: uz * k, ux, uz, a: 0.13, w, phase: r.f() * TAU, length }
+                Wave { kx: ux * k, kz: uz * k, ux, uz, a: 0.115, w, phase: r.f() * TAU, length }
             })
             .collect();
-        Waves { waves, gusts, rare: deviations(whitecaps(u)) }
+        let even = (u / EVENLY).min(1.0);
+        Waves { waves, gusts, patchy: 2.6 - 1.6 * even, calm: 0.05 + 0.2 * even, rare: deviations(whitecaps(u)) }
     }
 
     /// The surface at rest positions `x`, `spacing` apart, at time `t`, and
@@ -235,12 +247,12 @@ impl Waves {
     #[inline(always)]
     fn eight(&self, x: Fx8, z: Fx8, gap: Fx8, t: f32, dt: f32) -> (V3x8, V3x8, V3x8, Fx8, Fx8) {
         let zero = Fx8::zero();
-        let mut gust = Fx8::one();
+        let mut gust = Fx8::zero();
         for g in &self.gusts {
             let phase = x * g.kx + z * g.kz + Fx8::splat(g.phase - g.w * t);
             gust = gust + phase.cos() * g.a;
         }
-        let gust = gust.max(Fx8::splat(0.25));
+        let gust = (gust * self.patchy + 1.0).max(Fx8::splat(self.calm));
         let nearest = gap.to_array().into_iter().fold(f32::INFINITY, f32::min);
         let half = Fx8::splat(0.5) / gap;
         let (mut d, mut later) = (V3x8::zero(), V3x8::zero());
@@ -328,12 +340,37 @@ mod tests {
     fn a_lake_becomes_a_mirror_when_the_wind_dies() {
         let slope = |wind: f32| {
             let w = Waves::new(&Weather { wind, dir: V3::X, fetch: 0.6, swell: 0.0 }, 5);
-            let x = patch(400.0, 60);
+            // Patches of 4 m all over the lake: some lie calm in any wind.
+            let x: Vec<V3> = patch(48_000.0, 5).into_iter().flat_map(|c| patch(400.0, 20).into_iter().map(move |p| p + c)).collect();
             let s = w.at(&x, &vec![4.0; x.len()], 3.0, 0.02);
             (s.n.iter().map(|n| (n.x * n.x + n.z * n.z) / (n.y * n.y)).sum::<f32>() / x.len() as f32).sqrt()
         };
         let [none, air, breeze] = [0.0, 0.7, 3.0].map(slope);
         assert!(none < 0.01 && (0.01..0.04).contains(&air) && breeze > 0.08, "{none} {air} {breeze}");
+    }
+
+    #[test]
+    fn light_airs_leave_calm_lanes_and_a_breeze_does_not() {
+        let share = |wind: f32| {
+            let x = patch(60_000.0, 90);
+            let gust = sea(wind).at(&x, &vec![600.0; x.len()], 3.0, 0.02).gust;
+            let mean = gust.iter().sum::<f32>() / gust.len() as f32;
+            assert!((0.8..1.25).contains(&mean), "{mean} of the wind");
+            gust.iter().filter(|g| **g < 0.35).count() as f32 / gust.len() as f32
+        };
+        let (airs, breeze) = (share(1.0), share(8.0));
+        assert!(airs > 0.12 && breeze < 0.05, "{airs} {breeze} of the water lie calm");
+    }
+
+    #[test]
+    fn old_waves_are_as_long_as_the_water_lets_them_grow() {
+        // The longest of them, metres, on a lake and on the sea.
+        let longest = |fetch: f32| {
+            let w = Waves::new(&Weather { wind: 0.5, dir: V3::X, fetch, swell: 0.3 }, 5);
+            w.waves[0].length * 0.01
+        };
+        let (lake, sea) = (longest(0.6), longest(300.0));
+        assert!((1.5..4.0).contains(&lake) && (80.0..130.0).contains(&sea), "{lake} {sea}");
     }
 
     #[test]
