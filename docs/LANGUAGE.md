@@ -40,9 +40,9 @@ you bring one. Outdoors: `ground grass|sand|snow|leaves..` to the horizon, with
 `hills dunes mountains lake`, `sea`, `meadow`, `forest birch`, `tree pine 12m`;
 `wind 3 left`, `snowfall rainfall`.
 **Light** `sun 17:30`, `sun golden|sunset|low|high back left`, `moon low`, `sky
-clear|partly|cirrus|overcast|night`, `haze 80m`; `light window left`, `light left
-high soft warm -1` (side, height, size, colour, stops). A `candle` burns by
-itself.
+clear|partly|torn|cirrus|overcast|night`, `haze 80m`; `light window left`,
+`light left high soft warm -1` (side, height, size, colour, stops). A `candle`
+burns by itself.
 **Camera** on the `shot` line: lens, stop; `on X`; `macro close medium wide` or
 `fill 70%` of the height; `top high low` or `up 25`; `left right back` or `around
 40`; moves `push pull orbit truck rise pan tip zoom`, each with an amount (`push
@@ -134,8 +134,9 @@ plants grow, `where EXPR(p)`). `group turn t*20` moves the things in its block,
 placed by coordinates, as one. `for i 10`, `if a>b`, `else`. `.9..1.1,1,.9..1.1`
 is random by axis. Chance is the same in every shot: `bunch 9 tulip in vase`
 gives one bouquet.
-**Light** `sun up 35 around -110`, `sky broken|cumulus|hazy`, `haze 80m low`
-(near the ground), `light at x,y,z on mug`. Fixtures have a shape to be mirrored:
+**Light** `sun up 35 around -110`, `sky broken|cumulus|hazy`, `sky torn .5` (half
+as hazy as a clear day), `haze 80m low` (near the ground), `light at x,y,z on
+mug`. Fixtures have a shape to be mirrored:
 `light window|softbox|strip|dish|lantern|desklamp|candles|garland|chandelier|neon|
 tv|fireplace|streetlamp|headlights left`. Lights stay where the shot begins and
 light the place as well.

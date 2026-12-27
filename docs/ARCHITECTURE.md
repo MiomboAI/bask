@@ -242,7 +242,8 @@ sends on of the sun, so every sample works that out and asks only whether
 something is in the way, glances too (`path/shine`, `Part::Shine`). A sample
 stands for an area, across which relief turns the normal: `Bsdf::glint` spreads
 the lobe by that, and by the size of the sun. Where most of the light is such
-glitter, pixels are looked at more often (`plan::GLITTER`). The filter takes this
+glitter, pixels are looked at up to eight times for every path (`plan::GLITTER`),
+or the strokes of light on waves would fall apart into dots. The filter takes this
 light as it is and lays it over other frames only where these show the same dots.
 
 Haze between two surfaces is lit at a few points of the way (`path/air`). On
@@ -309,10 +310,13 @@ The sky is solved once per shot. `sky/air` follows sunlight through the air into
 tables, but keeps what aerosol throws forward apart and turns it to every ray by
 itself: close around the sun it changes faster than a table can hold. `sky/canvas`
 paints what is slow to find out in tiles, each as fine as the lens asks for, when
-somebody looks there: the stars, and the `clouds`. Those are bodies of droplets.
-`heaps` says where these are, `light` how much of the light of sun and sky gets to
-a place among them, `march` what an eye sees of all that, and `ice` draws the
-streaks high above. The wind carries the picture along.
+somebody looks there: the stars, and the `clouds`, of which only edges and texture
+are looked up at every corner of a tile. Those are layers of droplets: `heaps` and
+the torn `sheet` say where these are, `light` how much of the light of sun and sky
+gets to a place among them (half of it only bends round droplets, by a degree or
+two: hence the bright lining next to the moon), `march` what an eye sees of all
+that, and `ice` draws the streaks high above. The wind carries the picture along,
+and what passes before the sun or the moon dims it.
 
 `Matter` is what rays meet: geometry with its materials, of the scene or of
 its scenery. `Matter::dim` answers shadow rays with a share of light: panes,
@@ -363,9 +367,10 @@ dusk, which are to look like what they are. `develop` then goes
 the way of the light: `optics` (red and blue images of unequal size, dark
 corners), `glare` (scatter in the lens, halation in the film base) with `star`
 (spikes from the iris, stopped down only), `burnt` (grains fill up one by one,
-so that the rim of a lamp is an edge like any other), `grain` in stops of exposure,
-`print` (one measured curve for negative and print, crosstalk, tints, and black
-and white where a photograph has them). `title`
+so that the rim of a lamp is an edge like any other), `grain` in stops of exposure
+(by moonlight that of a faster, fogged film), `print` (one measured curve for
+negative and print, crosstalk, tints that burnt-out light has lost, and black and
+white where a photograph has them). `title`
 lays lettering over the developed picture with exact coverage; `page` finds the
 calm part of a shot's metered pictures for what nobody has put anywhere. It comes from
 `Stage::titles`, not with the scene, so that frames under a black card are
