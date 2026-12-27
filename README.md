@@ -38,8 +38,18 @@ The film: (say here what you want to see)
 
 https://github.com/user-attachments/assets/58795383-6474-43ec-a2f6-76009bb563d0
 
-29 seconds with sound, from [`scenes/goodnight.em`](scenes/goodnight.em): 37 lines,
-376 tokens.
+29 seconds with sound, from [`scenes/goodnight.em`](scenes/goodnight.em), 731 tokens.
+
+Nine of the short films in [`scenes`](scenes), one still each, and how long the
+whole text of the film is:
+
+| ![Sunlight in a swimming pool](docs/stills/pool.jpg) | ![Lamps in trees at night, out of focus](docs/stills/lamps.jpg) | ![The sun going down over the sea](docs/stills/sunset.jpg) |
+|:---:|:---:|:---:|
+| [`pool.em`](scenes/pool.em), 84 tokens | [`lamps.em`](scenes/lamps.em), 201 tokens | [`sunset.em`](scenes/sunset.em), 85 tokens |
+| ![Pines in winter fog with the sun behind them](docs/stills/pines.jpg) | ![Raindrops on a window, the lights of a street behind it](docs/stills/window.jpg) | ![A little whisky in a tasting glass](docs/stills/whisky.jpg) |
+| [`pines.em`](scenes/pines.em), 131 tokens | [`window.em`](scenes/window.em), 99 tokens | [`whisky.em`](scenes/whisky.em), 70 tokens |
+| ![A red candle in the dark](docs/stills/candle.jpg) | ![A forest in the morning, sunbeams in the mist](docs/stills/forest.jpg) | ![Calm water in the evening sun](docs/stills/calm.jpg) |
+| [`candle.em`](scenes/candle.em), 86 tokens | [`forest.em`](scenes/forest.em), 74 tokens | [`calm.em`](scenes/calm.em), 77 tokens |
 
 ## How it works, in simple terms
 
@@ -106,8 +116,6 @@ The program is `target/release/em`:
 | `em words mug oak` | what these are and take |
 | `em help look` | what a command can be told, with an example |
 
-![A forest in fog, pancakes with syrup, tulips, a glass of sparkling water, dice, and a turntable](docs/stills.jpg)
-
 ## A longer film
 
 *One day*: 75 seconds, 15 shots, 930 tokens. This is an earlier version, whose
@@ -125,11 +133,12 @@ included.
 | | Now |
 |---|---|
 | **Speed** | 4 to 11 seconds per full HD frame, depending on the scene, on one 8-core server processor |
-| **Realism** | not there yet: six AI judges, shown stills mixed with real photographs, picked out 88 of 90 renders at a glance. The turntable comes closest |
+| **Realism** | close for the plainest subjects, not there yet for the rest. AI judges see a still beside a photograph of the same kind of thing and say which was rendered, where 3 of 6 is guessing. The latest six named the lamps 3 times, the pool and the sunset 5 times, and two other pictures of the sea every time |
 | **Length of a film** | 60 tokens for the watch, 930 for the 75 seconds |
 
-What gives it away most: edges that are out of focus look grainy, wood lacks its
-fine pores, and liquids and steam still behave too simply.
+What gives it away most, say the judges: things are too clean and too much alike.
+Nothing lies on the floor of the pool, waves come in even rows, and trees share
+one kind of bark.
 
 ## Evals
 
@@ -137,10 +146,10 @@ What decides whether it gets better, for anybody to run: [`evals`](evals/README.
 
 | Question | Latest result |
 |---|---|
-| Can a judge tell its pictures from photographs? | nearly always: six AI judges named 88 of 90 renders and 90 of 90 photographs right at a glance |
+| Can a judge tell its pictures from photographs? | mostly: with a photograph of the same kind beside each, six AI judges named 25 of 30 renders at a glance, where 15 is guessing. One round earlier it was 35 of 36 |
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief |
 | How far are its pictures from the exact ones? | 34.3 dB on average over ten small test scenes, last measured in full on 26 December 2026 |
-| How long is a film? | the 27 in [`scenes`](scenes) have 133 tokens on average |
+| How long is a film? | the 37 in [`scenes`](scenes) have 146 tokens on average |
 
 ## Find your way
 

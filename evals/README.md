@@ -85,6 +85,17 @@ the files helped cannot be ruled out. That is why all files are alike now. The
 second test also counted an answer of exactly 50 as half right; `evals score`
 counts it as one for a photograph.
 
+### In pairs
+
+Since 27 December 2026 we ask a harder question: here are two pictures of the same
+kind of thing, which one was rendered? Among the pairs are some with two
+photographs. A judge first sees both pictures whole, then four parts of each at
+three times the size, and says each time how sure it is, from 50 to 100. Every
+new version of a picture meets the same photographs again. What counts is how
+often the render is named: half of the pairs is guessing. In
+[`results.jsonl`](results.jsonl) these rounds are called `pairs`. There is no
+command for them yet.
+
 ## 2. Cold start
 
 A new agent gets a brief and has to make the film. It shows whether the language
@@ -204,5 +215,5 @@ versions of the language, with one another.
 
 [`results.jsonl`](results.jsonl) has one line for every run, the oldest first,
 with at least a `date`, the `commit` of the version that was measured, the `eval`
-(`blind`, `cold start`, `bench` or `tokens`), and its numbers. Add a line for
+(`blind`, `pairs`, `cold start`, `bench` or `tokens`), and its numbers. Add a line for
 every run, whatever comes out.
