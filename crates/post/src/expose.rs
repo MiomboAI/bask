@@ -1,9 +1,10 @@
 //! Exposure and white balance, set once per shot the way a careful
 //! photographer does: read the light that falls on the subject, glance at
 //! how bright the picture is, make sure the highlights hold, and leave dim
-//! scenes dim and candle light golden. Then choose the paper: harder for a
-//! scene of little contrast, softer for a harsh one, and exposed until its
-//! darkest corner is black.
+//! scenes dim and candle light golden. Then, for film, choose the paper: harder
+//! for a scene of little contrast, softer for a harsh one, and exposed until its
+//! darkest corner is black. A camera has one curve for all: haze stays pale and
+//! the troughs of a calm sea grey.
 
 use crate::develop::tone;
 use em_base::{color, V3};
@@ -115,13 +116,17 @@ pub fn meter(frames: &[Frame], look: &Look) -> Exposure {
     let mut scales: Vec<f32> = patches.iter().map(|p| automatic(p)).collect();
     scales.sort_by(f32::total_cmp);
     let scale = scales[scales.len() / 2];
-    Exposure { scale, balance, paper: paper(&patches, scale, balance, look.response) }
+    let paper = match look.response {
+        Response::Film => paper(&patches, scale, balance),
+        Response::Sensor => Paper::default(),
+    };
+    Exposure { scale, balance, paper }
 }
 
 /// The paper on which these tones, exposed like this, come close to the spread
 /// and to the range that photographs have.
-fn paper(patches: &[Vec<Patch>], scale: f32, balance: V3, response: Response) -> Paper {
-    let look = Look { response, ..Look::default() };
+fn paper(patches: &[Vec<Patch>], scale: f32, balance: V3) -> Paper {
+    let look = Look::default();
     let gain = balance * scale;
     let count = patches.iter().map(Vec::len).sum::<usize>().max(1) as f32;
     let stop = |p: &Patch| ((p.light * gain).luma().max(1e-9) / 0.18).log2().clamp(-5.0, 3.0);
@@ -429,8 +434,11 @@ mod tests {
         let print = |light: f32, paper: Paper| tone(V3::splat(light * hard.scale), &Look::default(), paper, V3::ONE).y;
         let [plain, on_it] = [Paper::default(), hard.paper].map(|p| [print(200.0, p), print(300.0, p)]);
         assert!(on_it[0] < plain[0] - 0.01 && on_it[1] > plain[1] + 0.01, "{plain:?} {on_it:?}");
-        // Whoever sets the exposure by hand gets what they set.
-        assert_eq!(shot(&flat, &Look { ev100: Some(9.0), ..Look::default() }).paper, Paper::default());
+        // Whoever sets the exposure by hand gets what they set, and a camera
+        // has no paper.
+        for look in [Look { ev100: Some(9.0), ..Look::default() }, Look { response: Response::Sensor, ..Look::default() }] {
+            assert_eq!(shot(&flat, &look).paper, Paper::default());
+        }
     }
 
     /// Pictures without black or white get some of it, those with both stay as
