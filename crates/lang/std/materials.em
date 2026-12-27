@@ -60,7 +60,13 @@ mat wood color=rgb(.31,.17,.08) gloss=.34 grow=.32 ring=.5 late=.35 pore=.4 rows
 
 mat oak : wood color=rgb(.40,.245,.118) grow=.27 ring=.35 late=.5 pore=.75 rows=.8 streak=.22 knot=.05
 mat ash : oak color=rgb(.47,.335,.20) grow=.36 streak=.15 knot=.02
-mat walnut : wood color=rgb(.145,.079,.043) grow=.33 late=.4 pore=.75 rows=.35 streak=.7 knot=.08 vary=.32
+// Walnut has brown shades that drift along the board rather than sharp lines,
+// is full of short dark pores and mostly oiled.
+mat walnut : wood color=rgb(.225,.108,.050) gloss=.46 grow=.21 ring=.26 late=.55 pore=.95 rows=.25 streak=.5 knot=.06 vary=.22
+  drift = sfbm((q.x*.03,q.y*.8,q.z*.8)+31,3)
+  color = pow(color,1+.22*drift)*(1-.22*smooth(.02,.34,strand)*pore)
+  spec = .28
+  haze = .03
 mat pine : wood color=rgb(.56,.345,.155) grow=.38 ring=.8 late=.4 pore=0 streak=.15 knot=.5 vary=.2
 mat birch : wood color=rgb(.57,.40,.235) ring=.16 late=.25 pore=.12 rows=.1 knot=.03 vary=.12
 mat maple : wood color=rgb(.52,.355,.205) grow=.36 ring=.18 late=.2 pore=.12 rows=.1 streak=.2 knot=.02 vary=.16

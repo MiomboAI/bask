@@ -28,7 +28,7 @@ set parlour lux=400 shade=350
   tablelamp shade=shade at 14,42,-312
   picture 90 64 at -40,120,-338
   potplant h=104 coarse=2 at 128,0,-306
-  sofa color=#cfc6b6 turn 40 at 196,0,-214
+  sofa color=#948d6b turn 40 at 196,0,-214
   cushion color=#b0793a turn 44 at 168,42,-180
   cushion color=#5f7484 turn 34 at 226,42,-216
   floorlamp shade=shade at 262,0,-306

@@ -108,6 +108,19 @@ def chair h=84 : oak
     cyl .8 h-48 round 0 seg 10 at (i-2.5)*6.4,45,-18.5
   box 42,6,2.4 round 1 at 0,h-6,-18.5
 
+// What seats are covered with: thick soft yarn, two threads in shades of one
+// colour, woven so loosely that from across the room it is just cloth.
+mat upholstery color=rgb(.40,.335,.245) count=4.5 fabric=(420,.4)
+  q = uv*count
+  weft = snoise((q.x*.35,q.y*1.6,id*50))
+  warp = snoise((q.x*1.6,q.y*.35,id*50+9))
+  lint = sfbm(uv*count*4,3)
+  color = color*(1+.16*weft-.12*warp+.10*lint)
+  rough = .95
+  spec = .2
+  sheen = .45
+  bump = .035*max(weft,warp)+.012*lint
+
 // Loose upholstery: full in the middle, dented and creased by who sat there,
 // and drawn together along its seams.
 def _squab w=70 h=17 d=62 kinds=4
@@ -116,7 +129,7 @@ def _squab w=70 h=17 d=62 kinds=4
 
 // One cushion for everybody who has room on it: an armchair is a narrow one.
 // The covers are loose: arms and backs bulge and sag, no edge is straight.
-def sofa w=190 : linen
+def sofa w=190 : upholstery
   n = max(1,floor((w-20)/75))
   seat = (w-44)/n
   box w-8,17,80 round 2.5 at 0,14,-1
