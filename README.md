@@ -3,11 +3,44 @@
 **Photorealistic films from a few lines of text. Pure Rust, and the only
 dependency is ffmpeg.**
 
+Paste this to your coding agent:
+
+```text
+Make a short photorealistic film with Emulsion. A film is a small text file in its own
+language. The renderer is written in Rust, but you never need to touch the Rust code.
+
+1. Get it. It needs Rust, ffmpeg and an x86-64 processor with AVX2:
+   git clone https://github.com/derekblair/emulsion && cd emulsion && cargo build --release
+2. Learn the language, one page: target/release/em card
+   Every thing, material, place and light it knows: target/release/em words
+   Films to start from: scenes/*.em
+3. Write film.em. Say little: whatever you leave out gets a sensible default.
+4. Read what each shot shows, in words: target/release/em check film.em
+5. Make a picture of every shot: target/release/em look film.em -o look.png
+   Open it, be critical, change film.em and look again until it is right.
+6. Make a quick version with sound: target/release/em render film.em --size 640 -o film.mp4
+   Without --size it is full HD, at 4 to 11 seconds per frame on 8 cores.
+
+The film: (say here what you want to see)
+```
+
 https://github.com/user-attachments/assets/67470747-a0a2-4f5a-8a80-ca3cb7d5d939
 
-In a small language of its own, you write down what is in a shot and where the
-camera stands. Emulsion builds the things, moves them by physics, follows the
-light through the scene, finishes the picture like film and makes the sound.
+## How it works, in simple terms
+
+You write down what is in a shot and where the camera stands, in a small language
+made for that. The program does the rest:
+
+1. **Build.** It makes every object out of maths. Words such as `watch` and `study`
+   come from a library written in the same language
+   ([`crates/lang/std`](crates/lang/std)).
+2. **Move.** Physics moves whatever falls, pours, floats, steams or drapes.
+3. **Light.** It follows rays of light through the scene to find the colour of
+   every pixel. Most of the realism comes from this.
+4. **Clean.** Few rays leave noise, so each frame is cleaned with the help of the
+   frames around it.
+5. **Finish.** Exposure, lens and film grain follow measured photographs, and the
+   sound is made from the same description.
 
 All of that is Rust written for this project on the standard library alone: no
 other crates, no C, no GPU. ffmpeg packs the finished frames and sound into a
@@ -58,19 +91,6 @@ The program is `target/release/em`:
 
 ![A forest in fog, pancakes with syrup, tulips, a glass of sparkling water, dice, and a turntable](docs/stills.jpg)
 
-## How it works
-
-1. **Build.** Words such as `watch` and `study` come from a library written in
-   the same language ([`crates/lang/std`](crates/lang/std)). It makes every shape
-   and material out of maths.
-2. **Move.** Things that fall, pour, float, steam or drape are simulated.
-3. **Light.** For every pixel, rays of light are followed as they bounce through
-   the scene. That is where most of the realism comes from.
-4. **Clean.** Few rays leave noise, so each frame is cleaned with the help of the
-   frames around it.
-5. **Finish.** Exposure, lens and film grain follow measured photographs, and the
-   sound is synthesised from the same description.
-
 ## A longer film
 
 *One day*: 75 seconds, 15 shots, 930 tokens. This is an earlier version, whose
@@ -80,8 +100,10 @@ https://github.com/user-attachments/assets/1603fa05-cc55-4839-b46d-f3d95d11aaa2
 
 ## Where it stands
 
-Three numbers decide every change, and [`bench/ledger.jsonl`](bench/ledger.jsonl)
-records what was tried, failures included.
+Emulsion is hill-climbed by AI agents on picture error, speed and token count,
+with blind AI critics pointing out what still looks rendered.
+[`bench/ledger.jsonl`](bench/ledger.jsonl) records what was tried, failures
+included.
 
 | | Now |
 |---|---|
