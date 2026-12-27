@@ -35,7 +35,10 @@ language. The renderer is written in Rust, but you never need to touch the Rust 
 The film: (say here what you want to see)
 ```
 
-https://github.com/user-attachments/assets/67470747-a0a2-4f5a-8a80-ca3cb7d5d939
+https://github.com/user-attachments/assets/58795383-6474-43ec-a2f6-76009bb563d0
+
+29 seconds with sound, from [`scenes/goodnight.em`](scenes/goodnight.em): 37 lines,
+376 tokens.
 
 ## How it works, in simple terms
 
@@ -119,11 +122,11 @@ included.
 | | Now |
 |---|---|
 | **Speed** | 4 to 11 seconds per full HD frame, depending on the scene, on one 8-core server processor |
-| **Realism** | nothing passes for real footage yet: AI judges, shown stills mixed with real photographs, picked out every one |
+| **Realism** | not there yet: six AI judges, shown stills mixed with real photographs, picked out 88 of 90 renders at a glance. The turntable comes closest |
 | **Length of a film** | 60 tokens for the watch, 930 for the 75 seconds |
 
-What gives it away most: things that move fast or are out of focus are smeared by
-the noise filter, and liquids and steam still behave too simply.
+What gives it away most: edges that are out of focus look grainy, wood lacks its
+fine pores, and liquids and steam still behave too simply.
 
 ## Find your way
 
