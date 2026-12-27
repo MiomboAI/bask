@@ -61,15 +61,16 @@ impl Jug {
     }
 
     /// The stream itself, where its opening is at `path` at every tick from
-    /// scene time 0 on. Its own time starts at `begin`, not after 0; what
-    /// starts before the scene does is under way when that begins.
-    pub fn spout(&self, path: &[V3], begin: f32, end: f32) -> Spout {
+    /// scene time 0 on and its group is placed by `xf`. Its own time starts at
+    /// `begin`, not after 0; what starts before the scene does is under way when
+    /// that begins.
+    pub fn spout(&self, xf: &Xf, path: &[V3], begin: f32, end: f32) -> Spout {
         let early = vec![path[0]; (-begin * RATE).round() as usize];
         let from = self.after - begin;
         let lasts = self.lasts.min(end - self.after).max(0.0);
         let path: Vec<V3> = early.into_iter().chain(path.iter().copied()).collect();
         // The aim keeps its place under the opening wherever that starts.
-        let aim = self.aim.map_or(path[0], |a| path[0] + (a - self.from));
+        let aim = self.aim.map_or(path[0], |a| path[0] + xf.vector(a - self.from));
         Spout { path, rate: self.rate, from, until: from + lasts, ..Spout::default() }.aimed(aim)
     }
 
@@ -146,7 +147,7 @@ impl Poured {
     /// `path` is where the spout is at every tick from scene time 0 on.
     pub fn new(o: &Order, jug: &Jug, path: Vec<V3>, obstacles: &[Obstacle], end: f32, done: &mut Pours) -> Poured {
         let begin = jug.after.min(0.0);
-        let spout = jug.spout(&path, begin, end);
+        let spout = jug.spout(&o.xf, &path, begin, end);
         let base = jug.base.transformed(&o.xf);
         let room = room(&spout.path, &base, obstacles, spout.rate * (spout.until - spout.from));
         let near = obstacles.iter().map(|o| (o.shape.clone(), o.path[0], o.soaks));

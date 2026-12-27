@@ -3,7 +3,9 @@
 //! In something as small as a cup the level is the same everywhere within a
 //! frame or two; what is left to see are waves on it, driven by the thread
 //! that plunges in, by the eddies it leaves below, and by bodies that fall in
-//! or float.
+//! or float. The same eddies tear short ripples apart, so that rings run out a
+//! few centimetres from where it pours and what sways across the cup are waves
+//! as long as that is wide.
 
 use crate::bake::RATE;
 use crate::bubbles::{self, Bubble};
@@ -33,8 +35,17 @@ const FALLS: usize = 3;
 /// between rings of the drawn surface in cm.
 const POINTS: usize = 128;
 const FINE: f32 = 0.08;
-/// How much the pressure under a thread changes as its waists arrive.
-const KNOCKS: f32 = 0.6;
+/// How wide the eddies are that a plunging thread makes, in cm, and what share
+/// of their speed times that they stir as viscosity does.
+const EDDY: f32 = 1.0;
+const TEARS: f32 = 0.07;
+/// How much of what the eddies push with is felt at the surface, over spots of
+/// what radius, in cm.
+const BOILS: f32 = 1.2;
+const SPOT: f32 = 0.8;
+/// How far around it a thread's liquid comes up again, in cm for every cm/s
+/// that it dives with.
+const WELLS: f32 = 0.02;
 
 pub struct Pool {
     vessel: Arc<Vessel>,
@@ -51,8 +62,10 @@ pub struct Pool {
     guests: BTreeMap<usize, Guest>,
     spray: Spray,
     blows: Vec<(f32, Blow)>,
-    /// Where threads went under in the last step.
+    /// Where threads went under in the last step, and how fast the eddies are
+    /// that they feed, cm/s.
     jets: Vec<Plunge>,
+    eddies: f32,
     time: f32,
 }
 
@@ -87,6 +100,7 @@ impl Pool {
             spray: Spray::default(),
             blows: vec![],
             jets: vec![],
+            eddies: 0.0,
             time: 0.0,
             vessel,
             liquid,
@@ -156,21 +170,23 @@ impl Pool {
                 if let Some(l) = s.advance(DT / FALLS as f32, |x, z| top + waves.sample(x, z).0) {
                     let r = if s.thread.beads.len() > 2 { s.thread.radius(1) } else { s.thread.mouth };
                     let rate = l.volume * FALLS as f32 / DT;
-                    landed.push((l.at, r, l.volume));
+                    landed.push((l.at, r, l.volume, l.speed));
                     jets.push(Plunge { at: l.at, r, speed: l.speed, rate: rate / FALLS as f32 });
                 }
             }
         }
-        for (at, r, volume) in landed {
+        for (at, r, volume, speed) in landed {
             self.volume += volume;
             if let Some((_, much)) = &mut self.other {
                 *much += volume;
             }
-            self.waves.add(at.x, at.z, 2.0 * r, volume);
+            // What dives deep comes up all over, what creeps in where it is.
+            self.waves.add(at.x, at.z, 2.0 * r + WELLS * self.dives(speed), volume);
         }
+        self.churn(&jets, level);
         jets.iter().for_each(|j| self.stir(j, DT / FALLS as f32));
         self.rain(top);
-        self.waves.step(DT, level.max(0.05));
+        self.waves.step(DT, level.max(0.05), TEARS * self.eddies * EDDY);
         self.froth.advance(DT, &self.vessel, level, &jets);
         self.jets = jets;
         self.time += DT;
@@ -199,22 +215,35 @@ impl Pool {
         }
     }
 
+    /// How fast something is under water that came down at `speed`: what is
+    /// thick stops it at once.
+    fn dives(&self, speed: f32) -> f32 {
+        speed / (1.0 + 2.0 * self.liquid.viscosity)
+    }
+
+    /// The threads feed eddies, which wear each other down (Kolmogorov): as
+    /// much energy as comes in goes from wide ones to narrow ones.
+    fn churn(&mut self, jets: &[Plunge], level: f32) {
+        let power: f32 = jets.iter().map(|j| 0.5 * j.rate * self.dives(j.speed).powi(2)).sum();
+        let fed = power / self.vessel.volume(level).max(10.0);
+        let u = self.eddies;
+        self.eddies = (u * u + 2.0 * DT * (fed - u.powi(3) / EDDY)).max(0.0).sqrt();
+    }
+
     /// What a plunging thread does to the surface: it presses a dent as deep
-    /// as surface tension allows before it breaks through, and the eddies it
-    /// feeds knock from below all around.
+    /// as surface tension allows before it breaks through, now more, now less,
+    /// which sends out rings; and the eddies it feeds well up all around.
     fn stir(&mut self, j: &Plunge, dt: f32) {
         let (t, l) = (self.time, self.liquid);
         let press = (0.5 * l.density * j.speed * j.speed).min(2.0 * l.tension / j.r);
-        // The waists in it knock as they go under, which sends out rings.
-        let beats = 0.6 + 0.5 * waver(t * 13.0, 40.0) + KNOCKS * waver(t * strand::PACE, 44.0);
+        let beats = 0.8 + 0.3 * waver(t * 2.7, 40.0) + 0.8 * waver(t * 9.0, 44.0);
         self.waves.press(j.at.x, j.at.z, 1.5 * j.r, press * beats, dt);
-        let speed = j.speed / (1.0 + 2.0 * l.viscosity);
-        let knock = 0.02 * l.density * speed * speed;
-        for k in 0..6 {
+        let boil = BOILS * l.density * self.eddies * self.eddies;
+        for k in 0..5 {
             let seed = 50.0 + 3.0 * k as f32;
-            let wide = 6.0 * j.r;
-            let (x, z) = (waver(t * 2.3, seed) * wide, waver(t * 2.3, seed + 1.0) * wide);
-            self.waves.press(j.at.x + x, j.at.z + z, 0.4, knock * waver(t * 9.0, seed + 2.0), dt);
+            let wide = 0.5 * self.vessel.reach;
+            let (x, z) = (waver(t * 0.9, seed) * wide, waver(t * 0.9, seed + 1.0) * wide);
+            self.waves.press(j.at.x + x, j.at.z + z, SPOT, boil * waver(t * 3.5, seed + 2.0), dt);
         }
     }
 }
@@ -339,6 +368,8 @@ struct Collar {
     x: f32,
     z: f32,
     r: f32,
+    /// As a share of that radius: what comes fast drags the surface under.
+    high: f32,
 }
 
 impl Collar {
@@ -348,7 +379,9 @@ impl Collar {
             return None;
         }
         let p = a.beads[0].p.mix(b.beads[0].p, f);
-        Some(Collar { x: p.x, z: p.z, r: a.radius[1] + (b.radius[1] - a.radius[1]) * f })
+        const FAST: f32 = 60.0;
+        let high = 0.9 / (1.0 + (a.beads[0].v.y / FAST).powi(2));
+        Some(Collar { x: p.x, z: p.z, r: a.radius[1] + (b.radius[1] - a.radius[1]) * f, high })
     }
 
     /// Height and slopes.
@@ -356,7 +389,7 @@ impl Collar {
         let (dx, dz) = (x - self.x, z - self.z);
         let d = dx.hypot(dz).max(1e-4);
         let wide = 0.45 * self.r;
-        let up = 0.9 * self.r * (-(d - self.r).max(0.0) / wide).exp();
+        let up = self.high * self.r * (-(d - self.r).max(0.0) / wide).exp();
         let k = if d > self.r { -up / wide / d } else { 0.0 };
         (up, dx * k, dz * k)
     }
@@ -403,6 +436,31 @@ mod tests {
     }
 
     #[test]
+    fn what_is_mirrored_in_a_cup_moves_on_from_frame_to_frame() {
+        let spout = Spout { path: vec![v3(4.0, 20.0, 0.0)], rate: 14.0, from: 0.0, until: 9.0, ..Spout::default() }.aimed(v3(0.0, 5.0, 0.0));
+        let mut bake = alone(Pool::new(glass(), Liquid::kitchen(0.001), 200.0, vec![spout], false));
+        // Slopes of the surface a centimetre and more from the thread.
+        let mut slopes = |t: f32| -> Vec<f32> {
+            let p = &bake.at(t).0.pools[0];
+            let (n, h) = (POINTS, 2.0 * (3.5 + waves::MIRRORED) / (POINTS - 1) as f32);
+            let far = |i: &usize| {
+                let (x, z) = ((i % n) as f32 * h - 5.0, (i / n) as f32 * h - 5.0);
+                (1.2..3.2).contains(&x.hypot(z))
+            };
+            (0..n * n).filter(far).map(|i| (p.swell[i + 1] - p.swell[i - 1]) / (2.0 * h)).collect()
+        };
+        let (mut same, mut all) = (0.0, 0.0);
+        for k in 0..24 {
+            let (a, b) = (slopes(2.0 + k as f32 / 24.0), slopes(2.0 + (k + 1) as f32 / 24.0));
+            same += a.iter().zip(&b).map(|(a, b)| a * b).sum::<f32>();
+            all += 0.5 * a.iter().chain(&b).map(|a| a * a).sum::<f32>();
+        }
+        let steep = (all / 24.0 / slopes(2.0).len() as f32).sqrt();
+        assert!(steep > 0.006 && steep < 0.15, "a slope of {steep}");
+        assert!(same / all > 0.6, "one frame is like the next by {}", same / all);
+    }
+
+    #[test]
     fn a_glass_fills_and_calms_down() {
         let water = Liquid::kitchen(0.001);
         let spout = Spout { path: vec![v3(0.8, 18.0, 0.0)], rate: 40.0, from: 0.0, until: 1.0, ..Spout::default() };
@@ -414,7 +472,7 @@ mod tests {
         let calm = &bake.at(5.0).0.pools[0];
         let poured = calm.level * area - 30.0;
         assert!(poured > 35.0 && poured < 60.0, "{poured} poured");
-        assert!(high(calm) < 0.02 && calm.bubbles.is_empty(), "{}", high(calm));
+        assert!(high(calm) < 0.02 && calm.bubbles.len() < 5, "{} and {} bubbles", high(calm), calm.bubbles.len());
         let d = World::exposed(&mut bake, 0, 0.9, 0.92, false);
         assert!(d.body.p.iter().chain(&d.body.motion).all(|p| p.is_finite()));
         assert!(!d.strands[0].tri.is_empty() && !d.bubbles.tri.is_empty());

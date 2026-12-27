@@ -27,8 +27,8 @@ pub struct Waves {
     fft: Fft,
     /// What one step does to a wave: height and flow from height and flow.
     turn: Vec<[f32; 4]>,
-    /// Depth and step `turn` was made for.
-    made: (f32, f32),
+    /// Depth, step and churn `turn` was made for.
+    made: (f32, f32, f32),
 }
 
 /// A point beyond the wall and what it copies: the corner of a square of four
@@ -63,7 +63,7 @@ impl Waves {
             liquid,
             fft: Fft::new(n),
             turn: vec![],
-            made: (0.0, 0.0),
+            made: (0.0, 0.0, 0.0),
         }
     }
 
@@ -96,11 +96,13 @@ impl Waves {
         }
     }
 
-    /// Advance by `dt` over liquid `depth` deep.
-    pub fn step(&mut self, dt: f32, depth: f32) {
-        if dt != self.made.1 || (depth / self.made.0 - 1.0).abs() > 0.05 {
-            self.turn = turns(self.n, self.h, &self.liquid, depth, dt);
-            self.made = (depth, dt);
+    /// Advance by `dt` over liquid `depth` deep, in which eddies stir as if it
+    /// had `churn` cm^2/s more of viscosity.
+    pub fn step(&mut self, dt: f32, depth: f32, churn: f32) {
+        let far = |now: f32, then: f32| (now - then).abs() > 0.05 * then.max(0.02);
+        if dt != self.made.1 || far(depth, self.made.0) || far(churn, self.made.2) {
+            self.turn = turns(self.n, self.h, &self.liquid, depth, dt, churn);
+            self.made = (depth, dt, churn);
         }
         let n = self.n;
         for f in [&mut self.height, &mut self.flow] {
@@ -237,8 +239,9 @@ fn transform(fft: &Fft, re: &mut [f32], im: &mut [f32], n: usize) {
 }
 
 /// For every wave vector, what a step of `dt` makes of height and flow.
-fn turns(n: usize, h: f32, l: &Liquid, depth: f32, dt: f32) -> Vec<[f32; 4]> {
-    let nu = l.viscosity / l.density;
+fn turns(n: usize, h: f32, l: &Liquid, depth: f32, dt: f32, churn: f32) -> Vec<[f32; 4]> {
+    let still = l.viscosity / l.density;
+    let nu = still + churn;
     let one = |i: usize| -> [f32; 4] {
         let along = |i: usize| (if i <= n / 2 { i as f32 } else { i as f32 - n as f32 }) * TAU / (n as f32 * h);
         let k2 = along(i % n).powi(2) + along(i / n).powi(2);
@@ -253,7 +256,7 @@ fn turns(n: usize, h: f32, l: &Liquid, depth: f32, dt: f32) -> Vec<[f32; 4]> {
         let swing = rise * back;
         let slow = (nu * k2).powi(2) / swing;
         // Friction at the walls outlasts that inside for long waves.
-        let wear = nu * k2 * (2.0 - slow / (1.0 + slow)) + 0.35 * (nu / 0.01).sqrt().min(3.0);
+        let wear = nu * k2 * (2.0 - slow / (1.0 + slow)) + 0.35 * (still / 0.01).sqrt().min(3.0);
         let s2 = wear * wear - swing;
         let (c, s) = if s2 < 0.0 {
             let w = (-s2).sqrt();
@@ -304,7 +307,7 @@ mod tests {
         // Count the time between two crossings of the level at the centre.
         let (mut last, mut crossed) = (w.sample(0.0, 0.0).0, vec![]);
         for i in 1..240 {
-            w.step(dt, 5.0);
+            w.step(dt, 5.0, 0.0);
             let now = w.sample(0.0, 0.0).0;
             if (now > 0.0) != (last > 0.0) {
                 crossed.push((i as f32 - now / (now - last)) * dt);
@@ -321,18 +324,18 @@ mod tests {
         let highest = |w: &Waves| w.height.iter().fold(0.0f32, |m, h| m.max(h.abs()));
         let bump = |d: f32| 0.3 * (-d * d / 0.25).exp();
         let mut w = cup(Liquid::kitchen(0.001), 4.0, bump);
-        w.step(1.0 / 240.0, 5.0);
+        w.step(1.0 / 240.0, 5.0, 0.0);
         let start = highest(&w);
-        (0..240).for_each(|_| w.step(1.0 / 240.0, 5.0));
+        (0..240).for_each(|_| w.step(1.0 / 240.0, 5.0, 0.0));
         let later = highest(&w);
         assert!(later < 0.35 * start && later > 0.001 * start, "{start} to {later}");
-        (0..5 * 240).for_each(|_| w.step(1.0 / 240.0, 5.0));
+        (0..5 * 240).for_each(|_| w.step(1.0 / 240.0, 5.0, 0.0));
         assert!(highest(&w) < 0.15 * later, "{}", highest(&w));
         // Thick liquid never swings below its level by much.
         let mut w = cup(Liquid::kitchen(10.0), 4.0, bump);
         for _ in 0..240 {
             let before = w.sample(0.0, 0.0).0;
-            w.step(1.0 / 240.0, 5.0);
+            w.step(1.0 / 240.0, 5.0, 0.0);
             assert!(w.sample(0.0, 0.0).0 <= before + 1e-5);
         }
         assert!(highest(&w) < 0.05);

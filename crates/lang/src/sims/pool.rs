@@ -86,6 +86,7 @@ pub(super) struct Basin {
 struct Pouring {
     tag: u64,
     id: u64,
+    xf: Xf,
     jug: Rc<Jug>,
     path: Vec<V3>,
 }
@@ -132,7 +133,7 @@ impl Basin {
             (self.body.2, self.mixes) = (both.clone(), true);
         }
         self.bubble = Some(jug.bubble.clone());
-        self.pours.push(Pouring { tag: o.tag, id: o.id, jug: jug.clone(), path });
+        self.pours.push(Pouring { tag: o.tag, id: o.id, xf: o.xf, jug: jug.clone(), path });
     }
 
     /// The room it takes up.
@@ -148,7 +149,7 @@ impl Basin {
 
     /// The simulation from `begin` to `end`, and a key that stands for it.
     pub fn pool(&self, begin: f32, end: f32) -> (u64, Pool) {
-        let spouts: Vec<_> = self.pours.iter().map(|p| p.jug.spout(&p.path, begin, end)).collect();
+        let spouts: Vec<_> = self.pours.iter().map(|p| p.jug.spout(&p.xf, &p.path, begin, end)).collect();
         let mut key = hash::combine64(11 + self.mixes as u64, self.volume.to_bits() as u64);
         let mut mix = |v: f32| key = hash::combine64(key, v.to_bits() as u64);
         let v = &self.vessel;
@@ -297,9 +298,23 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_finds_the_middle_of_a_mug_however_that_is_turned() {
+        for turn in [0, 70, -130] {
+            let film = Film::compile(&format!("mug turn {turn} at 0,0\npour coffee in mug from 4,8,-1 after -1\nshot 1s")).unwrap();
+            let mut s = film.stage(0, Cache::default()).unwrap();
+            let all = made_of(&mut s, 5, "coffee");
+            let thread = all.iter().max_by(|a, b| a.shape.bounds().hi.y.total_cmp(&b.shape.bounds().hi.y)).unwrap();
+            let foot = thread.shape.mesh.p.iter().min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+            assert!(foot.x.hypot(foot.z) < 1.5, "at {foot:?}, turned by {turn}");
+        }
+    }
+
+    #[test]
     fn berries_float_whether_they_fall_in_or_the_milk_comes_to_them() {
         let top = |s: &mut crate::Stage, frame: usize, mat: &str| {
-            made_of(s, frame, mat).iter().map(|i| i.shape.bounds().transformed(&i.xf[0]).hi.y).fold(f32::NEG_INFINITY, f32::max)
+            // Point by point: the box around a ball that has turned is larger.
+            let high = |i: &Item| i.shape.mesh.p.iter().map(|p| i.xf[0].point(*p).y).fold(f32::NEG_INFINITY, f32::max);
+            made_of(s, frame, mat).iter().map(high).fold(f32::NEG_INFINITY, f32::max)
         };
         let fall = "table\n  b = bowl with milk 60%\n  drop ball .8 plastic stock .5,1,1 on b from 20 after -4\nshot 1s";
         let come = "table\n  b = bowl\n  drop ball .8 plastic stock .5,1,1 on b from 5 after -6\npour milk in b from 3,14,0 rate 120 after -5 for 2.5\nshot 1s";

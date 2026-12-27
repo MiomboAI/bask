@@ -46,8 +46,9 @@ impl Spout {
         let g = 1.0 - f;
         let weights = [g * g * g, 4.0 - 6.0 * f * f + 3.0 * f * f * f, 4.0 - 6.0 * g * g + 3.0 * g * g * g, f * f * f];
         let p = (0..4).fold(V3::ZERO, |p, i| p + at(k + i) * (weights[i] / 6.0));
-        // No hand is perfectly still.
-        p + v3(waver(t * 1.3, 0.0), 0.0, waver(t * 1.3, 5.0)) * 0.1 + v3(waver(t * 5.5, 13.0), 0.0, waver(t * 5.5, 17.0)) * 0.03
+        // No hand is perfectly still. But a thread flies on with the speed it
+        // left with, so a quick tremble would shake it like a stick.
+        p + v3(waver(t * 0.8, 0.0), 0.0, waver(t * 0.8, 5.0)) * 0.12 + v3(waver(t * 2.9, 13.0), 0.0, waver(t * 2.9, 17.0)) * 0.012
     }
 
     /// cm^3 per second leaving the spout.
@@ -55,7 +56,8 @@ impl Spout {
         let Spout { rate, from, until, .. } = *self;
         let swell = if t < from { 0.0 } else { (0.4 + (t - from) / SWELL).min(1.0) };
         let ebb = (1.0 - (t - until) / EBB).clamp(0.0, 1.0);
-        rate * swell * ebb * ebb * (1.0 + 0.12 * waver(t * 2.1, 9.0))
+        // It gulps a little: air has to get in where liquid comes out.
+        rate * swell * ebb * ebb * (1.0 + 0.12 * waver(t * 2.1, 9.0) + 0.06 * waver(t * 8.0, 11.0))
     }
 
     /// What leaves it in the `dt` seconds before `t`.
@@ -132,9 +134,9 @@ mod tests {
         let ((thin, _), (thick, wide)) = (foot(0.05), foot(150.0));
         assert!((thin / free - 1.0).abs() < 0.05, "{thin} for {free}");
         assert!(thick < 0.9 * free && thick > 0.4 * free, "{thick} for {free}");
-        // What passes the foot is what is poured.
+        // What passes the foot is what is poured, more or less as it gulps.
         let flow = PI * wide * wide * thick;
-        assert!((flow - 8.0).abs() < 1.5, "{flow}");
+        assert!((flow - 8.0).abs() < 2.0, "{flow}");
     }
 
     #[test]
@@ -167,6 +169,32 @@ mod tests {
         // It bends on the way: half way down it is less than half way across.
         let mid = s.thread.beads.iter().find(|b| b.p.y > 10.5).unwrap().p;
         assert!(mid.x < -1.0 - 0.3, "{mid:?}");
+    }
+
+    #[test]
+    fn coffee_falls_like_a_twisted_chain_and_honey_like_a_rod() {
+        // How wide a thread looks from the front, 3 to 8 cm above where it
+        // lands, next to the centimetre above and below: the least and the most.
+        let seen = |visc: f32| {
+            let spout = Spout { path: vec![v3(0.0, 15.0, 0.0)], rate: 14.0, until: 9.0, ..Spout::default() };
+            let mut s = Stream::new(Liquid::kitchen(visc), spout);
+            (0..600).for_each(|_| {
+                s.advance(1.0 / 720.0, |_, _| 0.0);
+            });
+            let now = s.thread.strand();
+            let tube = crate::strand::tube(&crate::strand::between(&now, &now, 0.0), &[]);
+            let wide = |k: usize| {
+                let y = 3.0 + 0.25 * k as f32;
+                let ring = tube.p.iter().filter(|p| (p.y - y).abs() < 0.12).map(|p| p.x);
+                ring.clone().fold(f32::MIN, f32::max) - ring.fold(f32::MAX, f32::min)
+            };
+            let all: Vec<f32> = (0..20).map(wide).collect();
+            let against = all.windows(9).map(|w| w[4] / (w.iter().sum::<f32>() / 9.0));
+            (against.clone().fold(f32::MAX, f32::min), against.fold(0.0, f32::max))
+        };
+        let ((thin, wide), (least, most)) = (seen(0.001), seen(8.0));
+        assert!(thin < 0.91 && wide > 1.07 && wide / thin < 1.7, "coffee is {thin} to {wide} times as wide");
+        assert!(most / least < 1.06, "honey is {least} to {most} times as wide");
     }
 
     #[test]

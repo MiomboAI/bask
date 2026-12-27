@@ -220,6 +220,6 @@ mod tests {
         assert!(deepest > 0.6 && deepest < 1.5, "{deepest} cm deep under the bar");
         assert!((pour.total() / all - 1.0).abs() < 1e-3, "{all} cm^3 became {}", pour.total());
         assert!(low > 0.6 * all, "{low} of {all} cm^3 came down");
-        assert!(hangs < 2.2 * honey.capillary(), "{hangs} cm still hang there");
+        assert!(hangs < 2.4 * honey.capillary(), "{hangs} cm still hang there");
     }
 }

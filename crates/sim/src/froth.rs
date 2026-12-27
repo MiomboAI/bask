@@ -44,10 +44,15 @@ pub struct Froth {
 const QUIET: f32 = 80.0;
 /// Share of a thread's volume that it takes along as air for every metre per
 /// second above that.
-const AIR: f32 = 0.024;
-/// Middle size, and by how much, as a logarithm, most differ from it.
-const SIZE: f32 = 0.036;
+const AIR: f32 = 0.016;
+/// Middle size, and by how much, as a logarithm, most differ from it; the
+/// smallest and the largest there are.
+const SIZE: f32 = 0.05;
 const DIFFER: f32 = 0.6;
+const SIZES: (f32, f32) = (0.018, 0.24);
+/// A surface has a skin that holds back what floats on it: its speed as a share
+/// of what is below.
+const SKIN: f32 = 0.35;
 /// How far apart bubbles afloat feel each other, and the wall, cm; how fast one
 /// a centimetre wide draws another that is a centimetre away, how fast the edge
 /// draws one that is next to it, and the most of all that together, cm/s.
@@ -92,6 +97,9 @@ impl Froth {
                 u += flow(j, b.p, top, foot.y, vessel.reach);
             }
             u += turns.next().unwrap_or(V3::ZERO) * (stirred + 0.12 * u.len());
+            if afloat(b, top) {
+                u *= SKIN;
+            }
             b.p += (u + V3::Y * rise) * dt;
             *left > 0.0
         });
@@ -173,10 +181,11 @@ impl Froth {
             self.due -= volume;
             let (a, q) = (TAU * self.rng.f(), j.r * (0.8 + 0.5 * self.rng.f()));
             let p = j.at + v3(q * a.cos(), -self.rng.f() * 0.4 - r, q * a.sin());
-            let left = -self.liquid.foam * self.rng.f().max(1e-4).ln();
+            // Wide skins tear sooner than narrow ones.
+            let left = -self.liquid.foam * (SIZE / r).sqrt() * self.rng.f().max(1e-4).ln();
             self.all.push(Tossed { b: Bubble { id: self.next, p, r }, left });
             self.next += 1;
-            self.size = (SIZE * (DIFFER * self.rng.gauss()).exp()).clamp(0.014, 0.14);
+            self.size = (SIZE * (DIFFER * self.rng.gauss()).exp()).clamp(SIZES.0, SIZES.1);
         }
     }
 }
@@ -196,8 +205,9 @@ fn flow(j: &Plunge, p: V3, top: f32, floor: f32, wide: f32) -> V3 {
     let carried = axis * core * core;
     let back = carried / (wide * wide) * (off / wide).min(1.0) * near * (down / deep);
     let out = 0.5 * carried / (off + core) / deep * 2.0;
-    // Outwards along the floor and, more gently, along the surface.
-    let out = out * ((1.0 - near) + 0.35 * (-down / 0.5).exp());
+    // Outwards along the floor and, more gently, along the surface, where the
+    // bubbles that come up around it take the liquid along.
+    let out = out * (1.0 - near) + 0.045 * j.speed * off / (off + 1.0).powi(2) * (-down / 0.5).exp();
     v3(dx / off * out, fall + back, dz / off * out)
 }
 

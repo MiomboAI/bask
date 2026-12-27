@@ -23,8 +23,10 @@ pub struct Strand {
 pub struct Knot {
     pub p: V3,
     pub r: f32,
-    /// How far the section is from round: longer one way, shorter across.
-    pub flat: f32,
+    /// How far the section is from round: longer one way, shorter across, and
+    /// with three lobes; and how far all that has turned.
+    pub flat: [f32; 2],
+    pub turned: f32,
     /// When what is there left the lip, and how far waists in it have grown.
     pub born: f32,
     pub grown: f32,
@@ -42,10 +44,13 @@ impl Knot {
 /// How uneven a lip lets the liquid go, and how uneven a thread gets before it
 /// falls apart, as shares of its radius.
 const SEED: f32 = 0.015;
-const DEEPEST: f32 = 0.16;
-/// Waists that leave the lip per second, about: those that grow fastest on a
-/// thread some millimetres wide as fast as it falls from a jug.
-pub const PACE: f32 = 90.0;
+const DEEPEST: f32 = 0.2;
+/// Waists that leave the lip per second, about. On a thread some millimetres
+/// wide shorter ones grow faster still, but they are gone past while a shutter
+/// is open: what a film shows of a pour are the long ones.
+const PACE: f32 = 40.0;
+/// Lobes of a section that is otherwise round, as a share of its radius.
+const UNEVEN: f32 = 0.03;
 
 /// Rings around, and knots along, the thread.
 const SIDES: usize = 32;
@@ -56,7 +61,8 @@ pub fn between(a: &Strand, b: &Strand, f: f32) -> Vec<Knot> {
     match (knots(a), knots(b)) {
         (Some(a), Some(b)) => a.iter().zip(&b).map(|(a, b)| {
             let m = |a: f32, b: f32| a + (b - a) * f;
-            Knot { p: a.p.mix(b.p, f), r: m(a.r, b.r), flat: m(a.flat, b.flat), born: m(a.born, b.born), grown: m(a.grown, b.grown) }.waisted()
+            let flat = std::array::from_fn(|k| m(a.flat[k], b.flat[k]));
+            Knot { p: a.p.mix(b.p, f), r: m(a.r, b.r), flat, turned: m(a.turned, b.turned), born: m(a.born, b.born), grown: m(a.grown, b.grown) }.waisted()
         }).collect(),
         (Some(k), _) if f < 0.5 => k.into_iter().map(Knot::waisted).collect(),
         (_, Some(k)) if f >= 0.5 => k.into_iter().map(Knot::waisted).collect(),
@@ -95,7 +101,8 @@ fn knots(s: &Strand) -> Option<Vec<Knot>> {
             r *= ((high - y) / 0.5).clamp(0.0, 1.0).sqrt();
         }
         let p = a.p.mix(b.p, f);
-        Knot { p: v3(p.x, y, p.z), r, flat: m(a.flat.0, b.flat.0), born: m(a.born, b.born), grown: m(a.grown, b.grown) }
+        let flat = std::array::from_fn(|k| m(a.flat[k].0, b.flat[k].0));
+        Knot { p: v3(p.x, y, p.z), r, flat, turned: m(a.turned, b.turned), born: m(a.born, b.born), grown: m(a.grown, b.grown) }
     };
     Some((0..KNOTS).map(knot).collect())
 }
@@ -112,12 +119,13 @@ pub fn tube(open: &[Knot], close: &[Knot]) -> Mesh {
         let u = (V3::X - along * along.x).norm();
         let v = u.cross(along);
         // The same amount goes through a flat section, and the hand turns it.
-        let even = (1.0 + 0.5 * k.flat * k.flat).sqrt().recip();
-        let lies = 0.9 * waver(1.7 * k.born, 33.0);
+        let [oval, lobed] = k.flat;
+        let even = (1.0 + 0.5 * (oval * oval + lobed * lobed)).sqrt().recip();
+        let lies = k.turned + 0.9 * waver(1.7 * k.born, 33.0);
         std::array::from_fn(|j| {
             let a = j as f32 / SIDES as f32 * TAU;
             // An uneven section makes light run in lines along the thread.
-            let r = 1.0 + k.flat * (2.0 * (a - lies)).cos() + 0.03 * (3.0 * a - 3.74 * k.born).cos();
+            let r = 1.0 + oval * (2.0 * (a - lies)).cos() + (UNEVEN + lobed) * (3.0 * (a - lies)).cos();
             k.p + (u * a.cos() + v * a.sin()) * (k.r * even * r)
         })
     };

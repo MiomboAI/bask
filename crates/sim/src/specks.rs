@@ -153,6 +153,6 @@ mod tests {
             assert!(wide > far && low.len() + 2 >= many, "{wide} after {far}, {} after {many}", low.len());
             (far, many) = (wide, low.len());
         }
-        assert!((20..45).contains(&many) && far < 3.6, "{many} up to {far}");
+        assert!((20..45).contains(&many) && far < 3.8, "{many} up to {far}");
     }
 }

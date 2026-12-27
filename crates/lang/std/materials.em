@@ -492,13 +492,14 @@ mat air : water
   rank = 9
 
 mat coffee : water
-  absorb = rgb(5.4,9.6,17)
+  absorb = rgb(2.6,5.4,12)
   foam = 3
 mat tea : water
   absorb = rgb(.105,.32,1.4)
 mat wine : water
   ior = 1.342
   absorb = rgb(.6,3.8,4.4)
+  foam = 1.2
 mat whitewine : wine
   absorb = rgb(.055,.08,.24)
 mat rose : wine

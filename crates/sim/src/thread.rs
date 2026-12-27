@@ -5,10 +5,13 @@
 //! the volume: thick where it comes from, thin where it lands, with a drop at
 //! its head and a tail that thins out when no more comes. Surface tension does
 //! not slow it down: on a pour it carries about a hundredth of the momentum.
-//! But it makes the section swing about round, and any waist narrower.
+//! But it makes the section swing about round, and any waist narrower. What
+//! turned slowly in the lip turns the faster the thinner it gets, as a skater
+//! does, and winds the whole up like a rope.
 
 use crate::liquid::Liquid;
 use crate::strand::Strand;
+use crate::stream::waver;
 use crate::GRAVITY;
 use em_base::{v3, V3};
 use std::collections::VecDeque;
@@ -23,8 +26,11 @@ pub struct Bead {
     pub volume: f32,
     /// When it began to fall.
     pub born: f32,
-    /// How far the section around it is from round, and how fast that changes.
-    pub flat: (f32, f32),
+    /// How far the section around it is from round, as an oval and with three
+    /// lobes, and how fast that changes.
+    pub flat: [(f32, f32); 2],
+    /// How far that has turned about the axis.
+    pub turned: f32,
     /// How many times over a waist around it has grown e-fold.
     pub grown: f32,
 }
@@ -49,6 +55,12 @@ pub struct Feed {
 const THIN: f32 = 0.006;
 /// Beads leave with at least this between them, in cm.
 const FINE: f32 = 0.01;
+/// How often the section goes in and out, once around.
+const LOBES: [f32; 2] = [2.0, 3.0];
+/// Turns of runny liquid where it leaves, radians per second, and how fast
+/// eddies in the thread wear down what swings far.
+const SPIN: f32 = 6.0;
+const EDDIES: f32 = 0.3;
 
 pub struct Thread {
     liquid: Liquid,
@@ -107,7 +119,7 @@ impl Thread {
         } else {
             self.beads[n - 1].volume = f.volume;
         }
-        self.beads.push_back(Bead { p: f.at, v: f.v, volume: 0.0, born: self.time, flat: (self.lip(), 0.0), grown: 0.0 });
+        self.beads.push_back(Bead { p: f.at, v: f.v, volume: 0.0, born: self.time, flat: self.lip().map(|a| (a, 0.0)), turned: 0.0, grown: 0.0 });
     }
 
     /// Length of thread between bead `i` and the next, never quite nothing.
@@ -189,14 +201,14 @@ impl Thread {
 
     /// How runny the liquid is where it leaves: 1 swings freely, 0 creeps.
     fn runny(&self) -> f32 {
-        let (pull, wear) = restore(&self.liquid, self.mouth);
+        let (pull, wear) = restore(&self.liquid, self.mouth, LOBES[0]);
         1.0 / (1.0 + wear / pull.sqrt())
     }
 
     /// How far from round a lip lets it go: over a rim runny liquid comes as a
-    /// flat tongue, thick liquid gathers first.
-    fn lip(&self) -> f32 {
-        0.05 + 0.33 * self.runny()
+    /// flat tongue, thicker on one side, thick liquid gathers first.
+    fn lip(&self) -> [f32; 2] {
+        [0.05 + 0.33 * self.runny(), 0.14 * self.runny()]
     }
 
     /// Surface tension wants the section round. Runny liquid overshoots, so
@@ -204,17 +216,22 @@ impl Thread {
     /// the links of a chain. And it wants drops: it squeezes the thread where
     /// that is thin already.
     fn throb(&mut self, dt: f32) {
+        let spin = SPIN * self.runny();
         for i in 0..self.beads.len() {
-            let (pull, wear) = restore(&self.liquid, self.radius(i).max(THIN));
-            let (a, v) = self.beads[i].flat;
-            // All of it at the end of the step, solved together. As the thread
-            // gets thinner, what swings has less far to go and keeps its
-            // impulse: it swings the faster.
-            let v = (v - dt * pull * a) / (1.0 + dt * (2.0 * wear - self.stretch(i)).max(0.0) + dt * dt * pull);
-            self.beads[i].flat = (a + dt * v, v);
+            let (r, thins) = (self.radius(i).max(THIN), self.stretch(i));
+            for (k, lobes) in LOBES.into_iter().enumerate() {
+                let (pull, wear) = restore(&self.liquid, r, lobes);
+                let (a, v) = self.beads[i].flat[k];
+                // As the thread gets thinner, what swings has less far to go
+                // and keeps its impulse: it swings the faster.
+                self.beads[i].flat[k] = swing((a, v), pull, 2.0 * wear - thins + EDDIES * v.abs(), dt);
+            }
+            let (pull, wear) = restore(&self.liquid, r, LOBES[0]);
             // Rayleigh's pace for the waist that grows fastest.
             let pace = 0.14 * pull.sqrt();
-            self.beads[i].grown += dt * pace * pace / (pace + wear);
+            let b = &mut self.beads[i];
+            b.grown += dt * pace * pace / (pace + wear);
+            b.turned += dt * spin * (self.mouth / r).powi(2) * (1.0 + 0.5 * waver(0.6 * b.born, 37.0));
         }
     }
 
@@ -242,7 +259,8 @@ impl Thread {
             v: a.v.mix(b.v, f),
             volume: a.volume * (1.0 - f),
             born: a.born + (b.born - a.born) * f,
-            flat: (a.flat.0 + (b.flat.0 - a.flat.0) * f, a.flat.1 + (b.flat.1 - a.flat.1) * f),
+            flat: std::array::from_fn(|k| (a.flat[k].0 + (b.flat[k].0 - a.flat[k].0) * f, a.flat[k].1 + (b.flat[k].1 - a.flat[k].1) * f)),
+            turned: a.turned + (b.turned - a.turned) * f,
             grown: a.grown + (b.grown - a.grown) * f,
         };
         Some(Landed { at, volume, speed })
@@ -253,8 +271,28 @@ impl Thread {
     }
 }
 
-/// Square of the pace at which a flattened thread of radius `r` swings about
-/// round, and the rate at which viscosity wears that down.
-fn restore(l: &Liquid, r: f32) -> (f32, f32) {
-    (6.0 * l.tension / (l.density * r.powi(3)), 4.0 * l.viscosity / (l.density * r * r))
+/// Square of the pace at which a thread of radius `r` with so many `lobes`
+/// swings about round, and the rate at which viscosity wears that down
+/// (Rayleigh 1879).
+fn restore(l: &Liquid, r: f32, lobes: f32) -> (f32, f32) {
+    let m = lobes;
+    (m * (m * m - 1.0) * l.tension / (l.density * r.powi(3)), 2.0 * m * (m - 1.0) * l.viscosity / (l.density * r * r))
+}
+
+/// Where something that swings is after `dt`, and how fast: exactly, because
+/// a thin thread swings about in three steps, and any shortcut would take it
+/// for one of honey. `pull` is the square of its pace, `drag` what it loses.
+fn swing((a, v): (f32, f32), pull: f32, drag: f32, dt: f32) -> (f32, f32) {
+    let half = 0.5 * drag;
+    let s2 = half * half - pull;
+    let w = s2.abs().sqrt().max(1e-6);
+    let (c, s) = if s2 < 0.0 {
+        let fade = (-half * dt).exp();
+        (fade * (w * dt).cos(), fade * (w * dt).sin() / w)
+    } else {
+        // It creeps back without overshooting.
+        let (slow, fast) = (((w - half) * dt).exp(), ((-w - half) * dt).exp());
+        (0.5 * (slow + fast), 0.5 * (slow - fast) / w)
+    };
+    (a * c + (v + half * a) * s, v * c - (pull * a + half * v) * s)
 }
