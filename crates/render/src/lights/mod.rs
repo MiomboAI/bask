@@ -2,6 +2,7 @@
 
 mod lamp;
 mod luminous;
+mod setting;
 mod tree;
 
 use crate::env::EnvMap;

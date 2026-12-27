@@ -1,5 +1,6 @@
 //! Single lights: points on them, and how densely those are chosen.
 
+use super::setting;
 use super::tree::{narrowness, Glow};
 use em_base::simd::columns8;
 use em_base::{Fx8, V3x8, LANES, V3};
@@ -23,7 +24,7 @@ pub struct Aims {
 /// with `x` and `y` from -1 to 1 or on the unit disc, and its radiance falls
 /// off as `middle - edge (x^2 + y^2)`. Of a round light only the cone matters
 /// that it fills, from here for a ball at `c`, from everywhere for the sun in
-/// the direction `c`.
+/// the direction `c`. That is `flat` if it stands low.
 #[repr(align(32))]
 pub struct Target([[f32; 8]; 3]);
 
@@ -38,8 +39,8 @@ impl Target {
                 [l.emit.x, l.emit.y, l.emit.z, disc, 0.0, 0.0, 0.0, 0.0],
             ])
         };
-        let round = |c: V3, r2: f32, near: f32| {
-            Target([[c.x, c.y, c.z, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0; 8], [l.emit.x, l.emit.y, l.emit.z, 1.0, r2, near, 0.0, 0.0]])
+        let round = |c: V3, r2: f32, near: f32, flat: f32| {
+            Target([[c.x, c.y, c.z, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0; 8], [l.emit.x, l.emit.y, l.emit.z, 1.0, r2, near, flat, 0.0]])
         };
         match l.shape {
             LightShape::Rect { c, u, v } => flat(c, u, v, u.cross(v).norm(), 4.0 * u.cross(v).len(), 0.0),
@@ -47,8 +48,8 @@ impl Target {
                 let (a, b) = n.basis();
                 flat(c, a * r, b * r, n, PI * r * r, 1.0)
             }
-            LightShape::Sphere { c, r } => round(c, r * r, 1.0),
-            LightShape::Sun { dir, angle } => round(dir, angle.sin().powi(2), 0.0),
+            LightShape::Sphere { c, r } => round(c, r * r, 1.0, 1.0),
+            LightShape::Sun { dir, angle } => round(dir, angle.sin().powi(2), 0.0, flatness(dir)),
         }
     }
 }
@@ -91,7 +92,7 @@ pub fn glow(l: &Light) -> Glow {
 pub fn aim(at: [&Target; LANES], p: V3x8, (u, v): (Fx8, Fx8)) -> Aims {
     let row = |k: usize| columns8(at.map(|t| &t.0[k]));
     let [cx, cy, cz, area, nx, ny, nz, narrow] = row(0);
-    let [ex, ey, ez, curved, r2, near, ..] = row(2);
+    let [ex, ey, ez, curved, r2, near, flat, _] = row(2);
     let (c, emit) = (V3x8::new(cx, cy, cz), V3x8::new(ex, ey, ez));
     let zero = Fx8::zero();
     let round = r2.gt(zero);
@@ -124,14 +125,18 @@ pub fn aim(at: [&Target; LANES], p: V3x8, (u, v): (Fx8, Fx8)) -> Aims {
         let off = off2.sqrt();
         let axis = to / far;
         let (a, b) = axis.basis();
-        let d = (a * (off * cos) + b * (off * sin) + axis * down.inv()).norm();
+        let mut d = (a * (off * cos) + b * (off * sin) + axis * down.inv()).norm();
+        if flat.lt(Fx8::one()).any() {
+            let up = upright(axis);
+            d = (d - up * ((d - axis).dot(up) * flat.inv())).norm();
+        }
         let ball = near.gt(zero);
         let dist = far * down.inv() - (r2 - far2 * off2).max(zero).sqrt();
         let outside = !ball | far2.gt(r2 * 1.0001);
         out.d = V3x8::select(round, d, out.d);
         out.dist = round.select(ball.select(dist, Fx8::splat(f32::INFINITY)), out.dist);
         out.radiance = V3x8::select(round, emit, out.radiance);
-        out.pdf = round.select(outside.select((gap * TAU).recip(), zero), out.pdf);
+        out.pdf = round.select(outside.select((gap * flat * TAU).recip(), zero), out.pdf);
     }
     out
 }
@@ -164,8 +169,26 @@ pub fn met(l: &Light, p: V3, d: V3, t: f32) -> (V3, f32) {
 pub fn sunny(l: &Light, d: V3x8) -> (V3x8, Fx8) {
     let LightShape::Sun { dir, angle } = l.shape else { return (V3x8::zero(), Fx8::zero()) };
     let gap = cone_gap(Fx8::splat(angle.sin().powi(2)));
-    let seen = d.dot(V3x8::splat(dir)).ge(gap.inv());
-    (V3x8::select(seen, V3x8::splat(l.emit), V3x8::zero()), seen.select((gap * TAU).recip(), Fx8::zero()))
+    let off = d - V3x8::splat(dir);
+    let mut far2 = off.len2();
+    if dir.y < setting::LOW {
+        let rise = off.dot(upright(V3x8::splat(dir)));
+        far2 += setting::unbent(rise, d.y, dir.y).sq() - rise.sq();
+    }
+    let seen = far2.le(gap * 2.0);
+    let pdf = (gap * (flatness(dir) * TAU)).recip();
+    (V3x8::select(seen, V3x8::splat(l.emit), V3x8::zero()), seen.select(pdf, Fx8::zero()))
+}
+
+/// How high the sun in the direction `dir` looks against its width.
+fn flatness(dir: V3) -> f32 {
+    if dir.y < setting::LOW { setting::flatness(Fx8::splat(dir.y)).lane(0) } else { 1.0 }
+}
+
+/// The direction in which height grows, at right angles to `d`.
+#[inline(always)]
+fn upright(d: V3x8) -> V3x8 {
+    (V3x8::splat(V3::Y) - d * d.y).norm()
 }
 
 /// One minus the cosine of an angle, given the square of its sine. The solid
@@ -174,4 +197,42 @@ pub fn sunny(l: &Light, d: V3x8) -> (V3x8, Fx8) {
 #[inline(always)]
 fn cone_gap(sin2: Fx8) -> Fx8 {
     sin2 / (sin2.inv().max(Fx8::zero()).sqrt() + 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::v3;
+
+    /// Rays aimed at a low sun meet it all over, and it fills as much of the sky as
+    /// their density says.
+    #[test]
+    fn low_suns_are_hit_where_they_are_seen() {
+        let (dir, angle) = (v3(0.3, 0.012, -1.0).norm(), 0.004_65f32);
+        let sun = Light::new(LightShape::Sun { dir, angle }, V3::ONE);
+        let target = Target::new(&sun);
+        let line = |f: fn(f32) -> f32| Fx8::from_array(std::array::from_fn(|l| f(l as f32)));
+        let (mut seen, mut pdf) = (0.0, 0.0);
+        for i in 0..200 {
+            let u = (line(|l| l * 0.125) + i as f32 * 0.618_034).fract();
+            let v = (line(|l| l * 0.381_966) + i as f32 * 0.754_878).fract();
+            let aims = aim([&target; LANES], V3x8::zero(), (u, v));
+            let (light, density) = sunny(&sun, aims.d);
+            seen += light.x.sum() / (200 * LANES) as f32;
+            pdf = aims.pdf.lane(0);
+            assert!((aims.pdf / density.max(aims.pdf * 0.5) - 1.0).abs().sum() < 8.0);
+        }
+        assert!(seen > 0.97, "{seen}");
+        // Count what is seen of it on a grid.
+        let up = (V3::Y - dir * dir.y).norm();
+        let side = dir.cross(up);
+        let step = angle / 100.0;
+        let mut area = 0.0;
+        for (i, j) in (-120..120).flat_map(|j| (-120..120).step_by(LANES).map(move |i| (i, j))) {
+            let x = line(|l| l) + i as f32;
+            let d = (V3x8::splat(dir + up * (j as f32 * step)) + V3x8::splat(side) * (x * step)).norm();
+            area += sunny(&sun, d).0.x.sum() * step * step;
+        }
+        assert!((area * pdf - 1.0).abs() < 0.03, "{}", area * pdf);
+    }
 }
