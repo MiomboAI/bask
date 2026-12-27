@@ -45,14 +45,21 @@ fn hairs(along: Fx8, across: Fx8, own: f32, width: Fx8) -> Fx8 {
 }
 
 pub struct Ice {
-    pub much: f32,
-    pub to_sun: V3,
+    much: f32,
+    to_sun: V3,
+    /// Light of the sun up there, and of the sky.
+    sun: V3,
+    dome: V3,
 }
 
 impl Ice {
+    pub fn new(much: f32, to_sun: V3, air: &Air) -> Ice {
+        Ice { much, to_sun, sun: air.beam(HIGH), dome: air.dome }
+    }
+
     /// Its light, the share of what is behind that gets through, and how far
     /// away it is.
-    pub fn look(&self, d: V3x8, step: f32, air: &Air) -> (V3x8, Fx8, Fx8) {
+    pub fn look(&self, d: V3x8, step: f32) -> (V3x8, Fx8, Fx8) {
         let middle = reach(d.y, HIGH - 0.4 * FALL);
         let width = middle * step / d.y.max(splat(0.03));
         let mut sum = Fx8::zero();
@@ -82,7 +89,7 @@ impl Ice {
         // The bulk of what crystals bend, what their edges throw close around
         // the sun, and what goes everywhere.
         let f = phase(splat(0.66), c) * 0.4 + phase(splat(0.96), c) * 0.15 + phase(Fx8::zero(), c) * 0.9;
-        let light = V3x8::splat(air.beam(HIGH)) * f + V3x8::splat(air.dome * (0.35 / PI));
+        let light = V3x8::splat(self.sun) * f + V3x8::splat(self.dome * (0.35 / PI));
         (light, (tau * -1.0).exp(), middle)
     }
 }

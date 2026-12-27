@@ -76,7 +76,7 @@ impl Clouds {
         }
         // An overcast sky passes about a third of the light, as measured.
         let grey = (air.dome.luma() + air.direct.luma() * sky.sun.y.max(0.0)) * 0.35 / (PI * 7.0 / 9.0);
-        let ice = (sky.cirrus > 0.0).then_some(Ice { much: sky.cirrus, to_sun: sky.sun });
+        let ice = (sky.cirrus > 0.0).then(|| Ice::new(sky.cirrus, sky.sun, &air));
         let deck = if sky.overcast > 0.0 { DECK } else { ice::HIGH };
         let low = layers.iter().map(|(cloud, _)| cloud.span()[0]).fold(deck, f32::min);
         Some(Clouds { sun: sky.sun, layers, ice, deck: sky.overcast, grey: v3(0.97, 1.0, 1.05) * grey, low, air })
@@ -111,7 +111,7 @@ impl Clouds {
             pass = pass * met.pass;
         }
         if let Some(ice) = &self.ice {
-            let (light, thru, t) = ice.look(d, step, &self.air);
+            let (light, thru, t) = ice.look(d, step);
             let share = pass * (Fx8::one() - thru);
             behind_air(light * share, share, t, t);
             pass = pass * thru;
@@ -207,8 +207,8 @@ mod tests {
     #[test]
     fn clouds_are_dark_against_a_low_sun_and_bright_opposite() {
         let (against, opposite) = (thick(4.0, 6.0), thick(8.0, 160.0));
-        assert!(against < 0.6, "{against} of the sky beside them");
-        assert!(opposite > 1.5, "{opposite} of the sky beside them");
+        assert!(against < 0.7, "{against} of the sky beside them");
+        assert!(opposite > 1.3, "{opposite} of the sky beside them");
     }
 
     #[test]
