@@ -19,6 +19,8 @@ const CLEAR: (f32, f32) = (0.015, 0.25);
 /// How far bubbles and rags stand out from the smooth body at most, in units of
 /// the distance between heaps.
 const OUT: f32 = 0.42;
+/// How far rags hang below the level that heaps stand on, in the same units.
+const HANG: f32 = 0.06;
 /// Exponent of the mean that joins neighbouring heaps, as a power of two.
 const JOIN: usize = 3;
 /// Layers of rags: each is twice as fine as the one before.
@@ -159,7 +161,7 @@ impl Heaps {
 
 impl Droplets for Heaps {
     fn span(&self) -> [f32; 2] {
-        [self.base, self.base + self.size * (1.25 * LARGE * self.tall * 1.35 + OUT)]
+        [self.base - HANG * self.size, self.base + self.size * (1.25 * LARGE * self.tall * 1.35 + OUT)]
     }
 
     fn size(&self) -> f32 {
@@ -193,7 +195,7 @@ impl Droplets for Heaps {
         }
         // The level where droplets form is even, but not cut with a knife: rags
         // hang from it, and in places it is hazy.
-        let floor = (q.y + swirl.0 * 0.02 + (out - depth) * 0.22) * hard.mix(splat(14.0), splat(45.0));
+        let floor = (q.y + swirl.0 * 0.02 + growth.0 * 0.03 + (out - depth) * 0.22) * hard.mix(splat(14.0), splat(45.0));
         let rise = out / hard.mix(splat(0.15), splat(0.018));
         let share = rise.min(floor).saturate();
         // Rising air gives off more and more of its water.
@@ -232,5 +234,20 @@ mod tests {
         };
         let (under, over) = (share(-0.12), share(0.12));
         assert!(over > 200 && under * 20 < over, "{under} below and {over} above");
+    }
+
+    /// What hangs from that level is not cut off below: hardly anything reaches as
+    /// far down as they are looked for.
+    #[test]
+    fn nothing_cuts_their_lower_side() {
+        let h = Heaps::new(1.1, 1.2, 1.0, 0.5, V3::Y, 30.0);
+        let share = |y: f32| {
+            let look = Detail { bubbles: 5, rags: true };
+            let at = |k: usize| V3x8::from_lanes(|l| v3((k % 60) as f32 * 0.7 - 21.0 + 0.09 * l as f32, y, (k / 60) as f32 * 0.7 - 21.0));
+            (0..3600).map(|k| h.droplets(at(k), Fx8::zero(), look).0.gt(Fx8::zero()).select(Fx8::one(), Fx8::zero()).sum()).sum::<f32>() / 28800.0
+        };
+        let [low, _] = h.span();
+        let (cut, level) = (share(low + 1e-4), share(h.base + 0.1 * h.size));
+        assert!(cut < 0.02 * level, "{cut} of the sky is cut, {level} covered just above");
     }
 }

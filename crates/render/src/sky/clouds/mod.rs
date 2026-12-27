@@ -250,9 +250,10 @@ mod tests {
         let sky = Sky { sun: turned(10.0, 0.0), moon: true, torn: 0.5, ..Sky::default() };
         let air = Arc::new(Air::new(sky.sun, V3::ONE, sky.haze, sky.ground));
         let clouds = Clouds::new(&sky, air.clone()).expect("clouds");
-        // What shows from so many degrees off: how much gets through, its light
-        // compared with that of the clear sky, and its share of blue over red.
-        let ring = |off: f32| -> Vec<(f32, f32, f32)> {
+        // What shows from so many degrees off: how much gets through, its light,
+        // that of the clear sky there, and its share of blue over red.
+        type Seen = (f32, f32, f32, f32);
+        let ring = |off: f32| -> Vec<Seen> {
             let (a, b) = sky.sun.basis();
             let on = |k: usize| {
                 let ((s, c), (t, u)) = (off.to_radians().sin_cos(), (k as f32 / 64.0 * 2.0 * PI).sin_cos());
@@ -260,23 +261,25 @@ mod tests {
             };
             let look = |k: usize| {
                 let (light, pass) = clouds.look(V3x8::splat(on(k)), 0.0004);
-                let (light, pass, clear) = (light.lane(0), pass.lane(0), air.sky(on(k)));
-                (pass, (light + clear * pass).luma() / clear.luma(), light.z / light.x.max(1e-9))
+                let (light, pass) = (light.lane(0), pass.lane(0));
+                let clear = air.sky(on(k));
+                (pass, (light + clear * pass).luma(), clear.luma(), light.z / light.x.max(1e-9))
             };
             (0..64).map(look).collect()
         };
         let all: Vec<_> = (6..12).flat_map(|k| ring(k as f32)).collect();
-        let mean = |of: &[&(f32, f32, f32)], what: fn(&(f32, f32, f32)) -> f32| of.iter().map(|s| what(s)).sum::<f32>() / of.len() as f32;
+        let mean = |of: &[&Seen], what: fn(&Seen) -> f32| of.iter().map(|s| what(s)).sum::<f32>() / of.len() as f32;
         let some = |from: f32, to: f32| all.iter().filter(|s| (from..to).contains(&s.0)).collect::<Vec<_>>();
         let (veils, thick) = (some(0.3, 0.7), some(0.0, 0.02));
         assert!(veils.len() > 20 && thick.len() > 20, "{} veils, {} thick ones", veils.len(), thick.len());
-        let (bright, dark) = (mean(&veils, |s| s.1), mean(&thick, |s| s.1));
+        let (bright, dark) = (mean(&veils, |s| s.1 / s.2), mean(&thick, |s| s.1 / s.2));
         assert!(bright > 1.2 && bright > 1.3 * dark, "veils {bright}, thick ones {dark} of the sky");
         let (near, far) = (ring(0.6), ring(5.0));
-        let of = |ring: &[(f32, f32, f32)], what| mean(&ring.iter().filter(|s| (0.1..0.8).contains(&s.0)).collect::<Vec<_>>(), what);
+        let bright = mean(&veils, |s| s.1);
+        let of = |ring: &[Seen], what| mean(&ring.iter().filter(|s| (0.1..0.8).contains(&s.0)).collect::<Vec<_>>(), what);
         let (lining, veil) = (of(&near, |s| s.1), of(&far, |s| s.1));
         assert!(lining > 3.0 * bright && lining > 2.0 * veil, "lining {lining}, veils {veil} and {bright}");
-        let (inner, outer) = (of(&near, |s| s.2), of(&far, |s| s.2));
+        let (inner, outer) = (of(&near, |s| s.3), of(&far, |s| s.3));
         assert!(inner > 1.3 * outer, "blue {inner} by the moon, {outer} around that");
     }
 }
