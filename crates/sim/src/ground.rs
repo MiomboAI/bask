@@ -51,8 +51,6 @@ pub struct Link {
 /// Relief narrower than about this is not felt by a deep layer: root mean
 /// square distance, in cm, over which the ground is averaged for it.
 const BROAD: f32 = 0.35;
-/// How steep liquid stands on something porous, relative to other ground.
-const WETS: f32 = 0.35;
 
 impl Ground {
     /// Ground over `parts` within `room`, bridging gaps a ball of radius
@@ -177,10 +175,9 @@ impl Ground {
         now.into_iter().map(|(n, c)| (n.norm(), c)).collect()
     }
 
-    /// How steep the edge of a liquid stands on a vertex, next to one on tight
-    /// ground: what is porous draws it out thin.
-    pub fn sucks(&self, vertex: usize) -> f32 {
-        if self.soaks.get(vertex).is_some_and(|s| *s > 0.0) { WETS } else { 1.0 }
+    /// Whether a vertex lies on something that drinks.
+    pub fn porous(&self, vertex: usize) -> bool {
+        self.soaks.get(vertex).is_some_and(|s| *s > 0.0)
     }
 
     pub fn len(&self) -> usize {

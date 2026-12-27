@@ -154,7 +154,7 @@ const STOUT: f32 = 2.5;
 
 impl Film {
     pub fn new(ground: Arc<Ground>, liquid: Liquid) -> Film {
-        let grip = (0..ground.len()).map(|i| liquid.grip * ground.sucks(i) * unevenness(ground.p[i])).collect();
+        let grip = (0..ground.len()).map(|i| liquid.grip * unevenness(ground.p[i], ground.porous(i))).collect();
         let rank = vec![DRY; ground.len()];
         Film { ground, liquid, reached: vec![], rank, grip, volume: vec![], bend: vec![], space: vec![], push: vec![], load: vec![], net: Net::default() }
     }
@@ -543,10 +543,12 @@ fn runs(depth: f32, along: f32, across: f32) -> f32 {
 
 /// How much more or less than usual a spot of ground resists being wetted:
 /// it varies over the width of a drip, or a front would come down as evenly as
-/// a curtain.
-fn unevenness(p: V3) -> f32 {
+/// a curtain. Crumb and its pores hold a front here and let it slip through
+/// there, so that it runs down in fingers.
+fn unevenness(p: V3, porous: bool) -> f32 {
     let at = |scale: f32, shift: f32| noise::gradient::<false>(V3x8::splat(p * scale + V3::splat(shift))).0.lane(0);
-    (1.9 * at(0.42, 3.7) + 0.9 * at(1.3, 9.2)).exp().clamp(0.25, 4.0)
+    let more = if porous { 0.26 + at(0.42, 3.7) + 2.8 * at(0.77, 9.2) } else { 1.9 * at(0.42, 3.7) + 0.9 * at(1.3, 9.2) };
+    more.exp().clamp(0.25, 5.0)
 }
 
 #[cfg(test)]

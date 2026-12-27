@@ -517,10 +517,11 @@ mat honey : water
   ior = 1.494
   absorb = rgb(.09,.34,1.6)
   visc = 5
+// The thick kind for pancakes: it folds where it lands and runs in fingers.
 mat syrup : water
   ior = 1.458
   absorb = rgb(.22,.95,4.4)
-  visc = .3
+  visc = 1.5
 mat oil : water
   ior = 1.469
   absorb = rgb(.05,.05,.62)

@@ -7,7 +7,7 @@
 // lines of darker fat, one inside the other, and from there turns gold and then
 // pale. The sides are a fine sponge, full of small holes along the middle, with
 // a few bubbles torn open, and hang over a crease.
-mat batter kind=0 high=1.6 brown=1 color=rgb(.79,.63,.335) crust=rgb(.50,.215,.062)
+mat batter kind=0 high=1.6 brown=1 done=.5 color=rgb(.79,.63,.335)
   q = p+kind*37
   d = len(p.x,p.z)
   // How far in from where the face bends down to the side.
@@ -37,38 +37,39 @@ mat batter kind=0 high=1.6 brown=1 color=rgb(.79,.63,.335) crust=rgb(.50,.215,.0
   open = max(torn,.85*hole,.6*pore)*side
   fold = smooth(.2,0,abs(p.y-.42-.16*sfbm(q*.35+3,2)))*smooth(-.2,.35,sfbm(q*.3+5,2))
   pale = color*(1+.12*sfbm(q*1.2,4)+.09*sfbm(q*8,3))*mix((1,1,1.08),(1,.95,.80),smooth(.2,1.2,p.y))
-  face = crust*(1+.6*tone)*(1+.7*lace)
+  face = mix(rgb(.57,.275,.09),rgb(.43,.165,.042),done)*(1+.6*tone)*(1+.7*lace)
   color = mix(mix(pale,rgb(.68,.36,.075),.85*gold*gold),face,skin)
   color = mix(color,rgb(.20,.045,.008),min(.9*seam,.9)*brown)*mix((1,1,1),(.60,.44,.26),max(open,.35*fold*side))
   rough = mix(.9,.72,skin)
   spec = .25
   sss = .8*(1-skin)
   radius = (.06,.045,.03)
-  displace = .34*sfbm(q*(.2,.12,.2),2)*(1-.8*abs(n.y))+.04*sfbm(q*(.9,1.3,.9),3)-.13*fold*side-.26*torn*side-.10*hole*side
+  displace = .62*sfbm(q*(.2,.12,.2),2)*(1-.8*abs(n.y))+.04*sfbm(q*(.9,1.3,.9),3)-.13*fold*side-.26*torn*side-.10*hole*side
   bump = (.022*sfbm(q*7,4)-.045*pore)*side+(.009*sfbm(q*(6,1,6),4)-.012*smooth(.09,.03,cells(q*(1.7,.1,1.7))))*skin
   soaks = .1
 
-// No two spread alike in the pan, and none stays quite flat.
-def pancake k=floor(0..6) : batter
-  lathe 0,0 4.9,0 5.75,.2 6.05,.55 6.08,1.02 5.7,1.42 5,1.59 0,1.6 smooth kind k scale .91..1.05,.85..1.15,.91..1.05 warp (p.x,p.y+smooth(2.5,6,len(p.x,p.z))*(.1*sin(2*atan(p.z,p.x)+k*2.4)+.09*sin(3*atan(p.z,p.x)+k*4.1)+.07*sin(5*atan(p.z,p.x)+k*1.7)),p.z)
+// No two spread alike in the pan: each has lobes where it ran out, a thick side
+// and a thin one, and a rim that sags over what it lies on.
+def pancake k=floor(0..6) done=0..1 : batter
+  lathe 0,0 4.9,0 5.75,.2 6.05,.55 6.08,1.02 5.7,1.42 5,1.59 0,1.6 smooth kind k done done scale .85..1.06,.74..1.2,.85..1.06 warp (p.x,p.y*(1+.14*sin(atan(p.z,p.x)+k*1.9)*smooth(0,5,len(p.x,p.z)))+smooth(2.5,6,len(p.x,p.z))*(.16*sin(2*atan(p.z,p.x)+k*2.4)+.12*sin(3*atan(p.z,p.x)+k*4.1)+.07*sin(5*atan(p.z,p.x)+k*1.7)),p.z)
 
 // ---- Dairy.
 
 mat buttery color=rgb(.85,.69,.33)
   foot = smooth(.2,.03,p.y+.08*sfbm(p*1.5,2))
   color = color*(1+.04*sfbm(p*.8,3)+.03*sfbm(p*6,3))*mix((1,1,1),(1,.9,.6),.75*foot)
-  rough = mix(.42+.12*sfbm(p*1.7,3),.1,foot)
+  rough = mix(.36+.12*sfbm(p*1.7,3),.1,foot)
   sss = .9
   radius = (.045,.035,.02)
   bump = (.010*sfbm(p*(.7,9,.7),3)+.012*sfbm(p*(1.1,5,1.1),3))*(1-foot)
 
-// A pat cut from the block, its edges just rounded, that sags at the foot and
-// leans a little, in what has melted; the puddle reaches into what it lies on,
-// so that it follows every dip.
+// A pat cut from the block. The more of it has melted, the rounder its edges,
+// the lower its corners and the wider it sags at the foot, in a puddle that
+// reaches into what it lies on, so that it follows every dip.
 def butter kinds=4 melt=.5 : buttery
   k = rnd()*50
-  r = .05+.12*melt
-  solid 4,1.6,3.9 -smin(-boxed(p-(0,.56+.05*p.x-.04*p.z,0),(3.1,1.1,2.8)-2*r)+r-.05*sfbm(p*.8+k,3)-melt*(.5*smooth(.4,0,p.y)+.35*smooth(.12,0,p.y)),p.y,.04) res .035
+  r = .04+.32*melt
+  solid 4.2,1.7,4 -smin(-boxed(p-(0,.56+.05*p.x-.04*p.z-.09*melt*(p.x*p.x+p.z*p.z),0),(3.1,1.2,2.8)-2*r)+r-(.04+.05*melt)*sfbm(p*.8+k,3)-melt*(.6*smooth(.6,0,p.y)+.35*smooth(.12,0,p.y)),p.y,.04) res .035
   if melt>0
     solid 7,.5,6.4 p.y-.30*smooth(-.4,.5,1.5*melt-.6*sfbm(p*(.45,0,.45)+k,3)-boxed(p,(2.9,3,2.7))) oil color rgb(.95,.74,.22) depth .3 res .07 at 0,-.2,0
 
