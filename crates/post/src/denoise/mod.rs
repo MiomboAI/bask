@@ -23,6 +23,7 @@ mod nlm;
 mod outlier;
 mod plane;
 mod plate;
+mod regions;
 mod signal;
 mod tile;
 

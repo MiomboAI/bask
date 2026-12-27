@@ -35,7 +35,9 @@ pub struct Lit {
     pub met: [Plane; 3],
     /// The same divided by the reflectance that is there, for every pixel: how
     /// much falls on a surface is told by its surroundings where it has to be.
+    /// And how bright that is.
     pub even: Signal,
+    pub bright: Plane,
 }
 
 pub struct Plate {
@@ -78,7 +80,7 @@ impl Plate {
             let (light, met) = (colour(w, h, |i| lit[k][i]), colour(w, h, |i| f.lit[k].met[i]));
             let there = chance::known(&guides[k].c, &Plane::from_fn(w, h, |i| g.var[k][i]));
             let even = chance::even(&light, &met, &paths, &there);
-            Lit { light, met, even }
+            Lit { light, met, bright: even.grey(), even }
         });
         Plate {
             w,

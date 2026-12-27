@@ -6,6 +6,7 @@
 use super::motion::{Seen, LOST};
 use super::plane::Plane;
 use super::plate::{Guide, Plate, DARK, GUIDES};
+use super::regions::Regions;
 use super::signal::Signal;
 use super::tile::{assemble, Patches, Rimmed, Sum, Tile, Total, BROAD};
 use em_base::Fx8;
@@ -36,15 +37,27 @@ pub struct Merged {
 pub fn merge(window: &[Plate], mid: usize) -> Merged {
     let here = &window[mid];
     let seen = Seen::new(here);
-    let others: Vec<(&Plate, Vec<u32>)> = window.iter().enumerate().filter(|(i, _)| *i != mid).map(|(_, o)| (o, seen.follow(o))).collect();
+    let other = |there| {
+        let way = seen.follow(there);
+        Other { regions: Regions::new(here, there, &way), there, way }
+    };
+    let others: Vec<Other> = window.iter().enumerate().filter(|(i, _)| *i != mid).map(|(_, there)| other(there)).collect();
     let mut all = assemble(here.w, here.h, |tile| {
         let mut sums = Sums::new(here, &tile);
-        others.iter().for_each(|(there, way)| sums.add(here, there, way, &tile));
+        others.iter().for_each(|o| sums.add(here, o, &tile));
         once(sums.air).chain(sums.lit).chain(sums.guides).map(Sum::mean).collect()
     });
     let guides = all.split_off(1 + here.lit.len()).into_iter().map(|t| t.mean).collect();
     let lit = all.split_off(1);
     Merged { air: all.remove(0), lit, guides }
+}
+
+/// Another frame, the pixels of it that show what this one does, and how alike
+/// the light is by regions.
+struct Other<'a> {
+    there: &'a Plate,
+    way: Vec<u32>,
+    regions: Regions,
 }
 
 /// Sums over the frames for one tile.
@@ -74,7 +87,7 @@ impl Sums {
     }
 
     /// Add what another frame shows of the surfaces of a tile.
-    fn add(&mut self, here: &Plate, there: &Plate, way: &[u32], tile: &Tile) {
+    fn add(&mut self, here: &Plate, Other { there, way, regions }: &Other, tile: &Tile) {
         let found = Found::new(&here.air.var, way, tile);
         // The guide that differs most decides, for all kinds of light.
         let mut far = vec![Fx8::zero(); tile.cells().count()];
@@ -100,14 +113,14 @@ impl Sums {
         }
         let (paths, places) = (found.bring(&there.paths, tile), found.inner(tile));
         let rare = rare(&here.paths, &paths, &found, tile);
-        for ((l, o), sum) in here.lit.iter().zip(&there.lit).zip(&mut self.lit) {
+        for (kind, ((l, o), sum)) in here.lit.iter().zip(&there.lit).zip(&mut self.lit).enumerate() {
             let m = Moved::new(&o.even, &found, tile);
             if dark(&l.even, &m, tile) {
                 continue;
             }
             let apart = apart(&l.even, &m, &found, tile, Some(&rare), |_| Fx8::zero());
             for (((x, y, at), far), places) in tile.cells().zip(&far).zip(&places) {
-                let k = (-(*far + apart(x, y, at))).exp() * paths.inner(at);
+                let k = (-(*far + apart(x, y, at) + regions.far(kind, x, y))).exp() * paths.inner(at);
                 sum.add(at, k, o.light.iter().chain(&o.met).map(|c| c.fetch(places)), Fx8::zero());
             }
         }
@@ -347,6 +360,27 @@ mod tests {
         assert!(same > 0.9 * 1.25, "{same} samples of 1.25");
         let other = counted((0..5).map(|k| few(k, if k == 2 { 1.0 } else { 9.0 })).collect());
         assert_eq!(other, 0.25);
+    }
+
+    /// A shadow that falls on the board for one frame stays in that frame, even
+    /// if a sample is off by more than the shadow takes away.
+    #[test]
+    fn a_shadow_that_passes_leaves_no_trace() {
+        let noisy = |seed: usize| {
+            let light = if seed == 2 { 0.4 } else { 1.0 };
+            let mut f = board(seed, 3.0 * seed as f32, 1.0);
+            for i in 0..W * H {
+                let luck = -hash::Rng::new((seed * W * H + i) as u32).f().max(1e-6).ln();
+                f.lit[0].light.mean[i] = V3::splat(light * luck);
+                f.lit[0].light.count[i] = ((i % W + i / W + seed) % 2) as u32;
+            }
+            f
+        };
+        let window: Vec<Plate> = (0..5).map(|k| Plate::new(&noisy(k))).collect();
+        let all = &merge(&window, 2).lit[0];
+        let inner = (0..W * H).filter(|i| (12..W - 12).contains(&(i % W)));
+        let (light, n) = inner.fold((0.0, 0.0), |(l, n), i| (l + all.mean.pixel(i).x * all.weight.pixel(i), n + all.weight.pixel(i)));
+        assert!((light / n - 0.4).abs() < 0.06, "{} instead of 0.4", light / n);
     }
 
     /// Light that changes by less than the noise of a pixel must not lag.
