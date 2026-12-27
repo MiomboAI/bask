@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 /// Parameter by which a plant learns how much of its foot the vessel hides:
 /// it has no leaves there and grows long enough. Only plants take it.
-const CUT: &str = "cut";
+pub(crate) const CUT: &str = "cut";
 
 /// Share of its length that each thing shows at least.
 const SHOWN: f32 = 0.42;

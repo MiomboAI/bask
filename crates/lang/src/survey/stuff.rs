@@ -46,6 +46,25 @@ pub(super) fn stuff(scene: &Scene, hits: &[(Hit, V3)]) -> String {
     }
 }
 
+/// The materials in a scene, those with the largest surface first.
+pub(crate) fn matters(scene: &Scene) -> Vec<String> {
+    let mut all: Vec<(&str, f32)> = vec![];
+    for item in &scene.items {
+        let mesh = &item.shape.mesh;
+        let size = item.xf[0].mean_scale().powi(2);
+        for t in 0..mesh.tri.len() {
+            let name = named(&item.materials[(mesh.slot_of(t) as usize).min(item.materials.len() - 1)]);
+            let area = mesh.face_normal(t, 0.0).len() * size;
+            match all.iter_mut().find(|m| m.0 == name) {
+                Some(m) => m.1 += area,
+                None => all.push((name, area)),
+            }
+        }
+    }
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    all.into_iter().map(|m| m.0.to_string()).collect()
+}
+
 /// Some materials are of use only within the library, and say so.
 fn named(m: &Material) -> &str {
     m.name.trim_start_matches('_')

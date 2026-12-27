@@ -2,6 +2,8 @@
 // object; bump and displace are heights in cm. Colours of real things are
 // measured, given as linear rgb().
 
+// Dull and plain, pale grey-brown unless it has a colour. What says nothing
+// about its material is made of this.
 mat matte color=#b9b2a6
   rough = .75
 
@@ -21,6 +23,8 @@ mat matte color=#b9b2a6
 // is the chance of a knot on 70 cm of a board, and the grain flows around it.
 // Colours are those of oiled wood under a satin varnish.
 
+// Brown wood of no particular tree. `board` is how wide the boards are that it
+// is glued from, `knot` how many knots it has, `gloss` how dull it is, 0 to 1.
 mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.32 ring=.5 late=.35 pore=.5 long=.45 fine=26 fill=.42 dull=0 rows=.4 streak=.3 knot=.12 ribbon=0 vary=.25 board=10 seam=.02
   stock = .65,3,18
   // Boards of unequal width: each joint a little off its place.
@@ -70,21 +74,31 @@ mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.32 ring=.5 late=.35 pore=.5 long
   haze = .2
   bump = .0011*fibre-.0045*pores-.0008*dark-.008*joint
 
+// Light brown with open pores: tables, floors, barrels.
 mat oak : wood color=rgb(.40,.245,.118) grow=.24 ring=.35 late=.6 pore=.75 long=1.1 fill=.5 rows=1.1 streak=.3 dull=.2 knot=.05 vary=.3 board=11
+// Pale and straight, coarser than birch: handles, chairs.
 mat ash : oak color=rgb(.47,.335,.20) grow=.36 ring=.5 streak=.2 dull=.1 knot=.02
-// Walnut turns from grey to orange along one board, is full of pores and mostly
-// oiled.
+// Brown and oiled: good furniture. It turns from grey to orange along one
+// board and is full of pores.
 mat walnut : wood color=rgb(.215,.108,.050) gloss=.46 grow=.25 ring=.5 late=.5 pore=.95 long=.8 fill=.8 rows=.3 streak=1.2 dull=.55 knot=.08 vary=.35 board=9
   spec = .28
   haze = .03
+// Yellow, with strong rings and many knots: shelves, boxes.
 mat pine : wood color=rgb(.56,.345,.155) grow=.38 ring=.8 late=.4 pore=0 streak=.15 knot=.5 vary=.2
+// Very pale and even: spoons, plywood.
 mat birch : wood color=rgb(.57,.40,.235) ring=.16 late=.25 pore=.12 rows=.1 knot=.03 vary=.12
+// Pale, hard and even: chopping boards, violins.
 mat maple : wood color=rgb(.52,.355,.205) grow=.36 ring=.18 late=.2 pore=.12 rows=.1 streak=.2 knot=.02 vary=.16
+// Reddish brown and fine: old furniture.
 mat cherry : wood color=rgb(.27,.125,.055) ring=.3 late=.25 pore=.3 rows=.2 knot=.06
+// Dark red-brown, with bands that shimmer.
 mat mahogany : wood color=rgb(.160,.068,.033) grow=.5 ring=.2 late=.3 pore=.8 long=.9 fill=.7 rows=.1 streak=.35 knot=0 ribbon=1
+// Golden brown and streaked: decks, garden chairs.
 mat teak : wood color=rgb(.25,.135,.062) grow=.4 late=.4 pore=.7 long=1 fill=.5 rows=.6 streak=.6 dull=.2 knot=.03
+// Nearly black and very smooth: piano keys, chess men.
 mat ebony : wood color=rgb(.022,.018,.016) ring=.25 grow=.18 pore=.5 long=.5 fill=.6 streak=.35 vary=.15 dull=.3 knot=0 gloss=.26
   stock = 1.1,3.8,30
+// Yellowish strips, glued side by side.
 mat bamboo : wood color=rgb(.50,.30,.12) grow=2 ring=.12 pore=.5 rows=0 streak=.2 knot=0 board=2
   stock = .7,4,30
 
@@ -115,10 +129,12 @@ mat driftwood : wood color=rgb(.29,.255,.215) gloss=.86 ring=.35 pore=.3 streak=
   haze = 0
   bump = bump*3+.03*dark-.09*split
 
+// Thin layers of birch, that show as stripes where it is cut.
 mat plywood : birch
   ply = step(.5,fract(p.y*3))
   color = mix(color,color*(.66+.4*ply)*(1+.3*fibre),1-abs(n.y))
 
+// Pressed cork, brown and full of pores.
 mat cork color=rgb(.40,.235,.12)
   stock = .2,.5,2
   c = p*3.2+.35*sfbm(p*4,2)
@@ -129,6 +145,7 @@ mat cork color=rgb(.40,.235,.12)
 
 // ---- Stone and earth. o keeps two stones of one kind from being the same.
 
+// Plain rough stone, grey-brown.
 mat stone color=rgb(.30,.27,.225)
   stock = 2.6,3.8,25
   o = id*50
@@ -163,6 +180,7 @@ mat marble color=rgb(.80,.77,.725) vein=rgb(.20,.19,.19) gloss=.13
   rough = gloss+.02*cloud+.05*k
   haze = .12
 
+// Beige stone in layers, with holes in them: floors, walls.
 mat travertine : marble color=rgb(.62,.50,.36) vein=rgb(.36,.25,.155) gloss=.4
   band = sfbm(p*(.05,.9,.05)+id*50,5)
   hole = spots(p*(.7,2.4,.7),3)*smooth(0,.35,band)
@@ -195,6 +213,7 @@ mat slate color=rgb(.062,.068,.077)
   rough = .52+.10*silk+.05*lay
   bump = .026*plate+.05*sfbm(p*(.3,.6,.3)+o,3)+.006*silk+.003*sfbm(p*9,3)
 
+// Yellow-brown and grainy, in soft layers.
 mat sandstone color=rgb(.45,.33,.205)
   stock = 2.2,3,15
   band = sfbm((p.y*1.1+.5*sfbm(p*.12,3),id*50,p.z*.02),5)
@@ -203,8 +222,10 @@ mat sandstone color=rgb(.45,.33,.205)
   rough = .92
   bump = .03*band+.008*grain+.05*sfbm(p*.7,4)-.03*smooth(.1,.6,spots(p*2,3))
 
+// Pale stone with hardly a pattern: old houses.
 mat limestone : sandstone color=rgb(.56,.50,.40)
 
+// Grey, with clouds, small holes and fine cracks.
 mat concrete color=rgb(.33,.30,.26)
   stock = 2.3,3.5,18
   o = id*50
@@ -215,6 +236,7 @@ mat concrete color=rgb(.33,.30,.26)
   rough = .78-.12*cloud
   bump = .012*sfbm(p*2.5,4)-.30*pit+.03*sfbm(p*.35,3)-.03*crazed
 
+// Off-white, smoothed by hand: walls.
 mat plaster color=rgb(.76,.72,.63)
   stock = 1.2,2,8
   sweep = sfbm(p*(.22,.35,.22)+id*50,4)
@@ -222,6 +244,7 @@ mat plaster color=rgb(.76,.72,.63)
   rough = .84
   bump = .05*sweep+.01*sfbm(p*2.2,4)-.03*smooth(.1,.5,spots(p*.8,4))
 
+// White and powdery.
 mat chalk : plaster color=rgb(.79,.77,.72)
   bump = bump+.012*sfbm(p*8,3)
 
@@ -243,6 +266,7 @@ mat brick color=rgb(.31,.115,.075) mortar=rgb(.30,.27,.225)
   rough = .9
   bump = .55*body+.03*grit+.05*sfbm(p*1.7,3)-.10*body*smooth(.05,.5,spots(p*1.3,4))
 
+// Red-brown fired clay without a glaze: flowerpots, tiles.
 mat terracotta color=rgb(.50,.215,.115)
   stock = 1.9,3.2,40
   fire = sfbm(p*.16+id*50,4)
@@ -250,6 +274,7 @@ mat terracotta color=rgb(.50,.215,.115)
   rough = .84+.08*fire
   bump = .012*sfbm(p*(.5,3,.5),4)+.004*sfbm(p*14,3)-.015*smooth(.1,.5,spots(p*2.4,3))
 
+// Dark brown clay, not fired.
 mat clay : terracotta color=rgb(.27,.17,.115)
 
 // Marble chips set in cement, ground flat and polished.
@@ -269,6 +294,7 @@ mat terrazzo color=rgb(.62,.58,.51) gloss=.2
   haze = .1
   bump = .001*(a+b)
 
+// The black top of a road, with pale stones where it is worn.
 mat asphalt color=rgb(.05,.047,.043)
   stock = 2.3,1.5,3
   c = p*1.5+.2*sfbm(p*3,3)
@@ -280,6 +306,7 @@ mat asphalt color=rgb(.05,.047,.043)
   rough = .84-.12*top
   bump = .13*top+.05*smooth(.05,.35,crack(p*4))+.012*sfbm(p*10,3)
 
+// Small stones lying close, of many greys.
 mat gravel color=rgb(.27,.245,.21)
   stock = 2.6,2,6
   c = p*.62+.12*sfbm(p*1.3,2)
@@ -290,10 +317,12 @@ mat gravel color=rgb(.27,.245,.21)
   displace = .55*smooth(0,.55,k)*(.6+.6*one)
   bump = .02*sfbm(p*5,4)
 
+// Paving of round stones, wide as a hand.
 mat cobble : gravel color=rgb(.20,.185,.165) coarse=4.5
   rough = .7
   bump = .05*sfbm(p*1.6,5)
 
+// Dry yellow sand, smooth: add `rippled` or `dunes`.
 mat sand color=rgb(.47,.345,.205)
   stock = 1.6,.3,1
   grain = cells(p*22)
@@ -313,6 +342,8 @@ mat snow color=rgb(.86,.88,.90)
 // ---- Glazed and fired. A glaze runs: thin and brown over edges, pooled
 // between them, with iron specks burnt through from the clay.
 
+// Pottery thrown by hand, with a glaze that is beige unless it has a colour.
+// `speck` is how many brown specks it has.
 mat stoneware color=rgb(.62,.555,.44) speck=1 gloss=.13 hand=1
   stock = 2.3,4.6,150
   thrown = sfbm((p.y*1.2,id*50,len(p.x,p.z)*.25),3)
@@ -330,11 +361,13 @@ mat stoneware color=rgb(.62,.555,.44) speck=1 gloss=.13 hand=1
 mat porcelain : stoneware color=rgb(.75,.75,.725) speck=0 gloss=.05 hand=.15
   stock = 2.4,5.2,260
 
+// Red-brown pottery under a clear glaze.
 mat earthenware : terracotta color=rgb(.40,.15,.07)
   coat = .9
   coatrough = .1+.1*sfbm(p*.6,4)
   haze = .15
 
+// Grey-green glaze with fine cracks.
 mat celadon : stoneware color=rgb(.335,.44,.35) speck=0 gloss=.07
   craze = smooth(.018,.0,crack(p*1.1+.1*sfbm(p*2,3)))
   color = color*(1-(.32,.16,.22)*smooth(.6,-2,curve+1.2*pool))*(1-.22*craze)
@@ -348,12 +381,14 @@ mat raku : stoneware color=rgb(.60,.56,.48) speck=0 gloss=.16
   color = color*(1-.75*smoke)*(1-.93*big)*(1-.7*fine*smooth(-.1,.4,sfbm(p*.4+3,3)))
   bump = bump-.006*big
 
+// White and glossy over iron, chipped to black at the edges: pots, signs.
 mat enamel : porcelain color=rgb(.78,.79,.76)
   chip = smooth(.62,.7,.32*smooth(1,5,curve)+.75*sfbm(p*.9+id*50,5)+.02)
   color = mix(color,rgb(.03,.03,.035),chip)
   coat = 1-chip
   bump = bump-.05*chip
 
+// Glazed tiles, `square` cm wide, with `grout` in between: kitchens, bathrooms.
 mat tile color=rgb(.72,.75,.73) square=10 grout=rgb(.33,.31,.28) gloss=.07
   stock = 2.2,4.5,50
   c = uv/square
@@ -374,6 +409,8 @@ mat tile color=rgb(.72,.75,.73) square=10 grout=rgb(.33,.31,.28) gloss=.07
 // of the colour, less where hands and cloths rub the edges. It hardly changes
 // the gloss: in the sun a spot half again as rough shines five times as bright.
 
+// Any metal: `color` is what it is tinted, `gloss` 0 a mirror and .5 dull,
+// `tarnish` 1 long not cleaned.
 mat metal color=rgb(.669,.639,.598) rim=rgb(.79,.82,.87) gloss=.19 skirt=.3 tarnish=0 dim=.5
   stock = 7.8,5.1,600
   hand = sfbm(p*.5+id*50,4)
@@ -385,39 +422,55 @@ mat metal color=rgb(.669,.639,.598) rim=rgb(.79,.82,.87) gloss=.19 skirt=.3 tarn
   haze = skirt
   bump = .004*sfbm(p*.35+id*30,3)
 
+// Grey, neither dull nor a mirror; `brushed` and `polished` are other finishes.
 mat steel : metal
+// A bluish mirror: taps, old cars.
 mat chrome : metal color=rgb(.62,.63,.635) rim=rgb(.73,.76,.82) gloss=.035 skirt=.07
   rough = gloss+.012*(1+hand)
+// Nearly white, tarnished here and there; `tarnish 0` is freshly cleaned.
 mat silver : metal color=rgb(.962,.949,.919) rim=rgb(.98,.99,1) gloss=.12 tarnish=.7 dim=(.12,.2,.32)
   stock = 10.5,2.7,500
+// Yellow; it never tarnishes.
 mat gold : metal color=rgb(1,.77,.34) rim=rgb(.97,1,.98) gloss=.13
   stock = 19.3,2,300
+// Yellow, brown where nobody rubs it; `tarnish 0` is freshly cleaned.
 mat brass : metal color=rgb(.89,.72,.37) rim=rgb(.95,.98,1) gloss=.17 skirt=.45 tarnish=1 dim=(.30,.38,.42)
   stock = 8.5,3.5,700
+// Reddish, brown where nobody rubs it; `patina` turns it green.
 mat copper : metal color=rgb(.91,.55,.41) rim=rgb(.98,.95,.95) gloss=.17 skirt=.4 tarnish=1 dim=(.28,.50,.58)
   stock = 8.9,3.7,300
+// Dark brown metal with bright edges: statues, bells.
 mat bronze : metal color=rgb(.74,.50,.31) rim=rgb(.97,.99,.98) gloss=.28 skirt=.4 tarnish=1.2 dim=(.55,.64,.70)
   stock = 8.8,3.5,900
 // Black with scale from the forge.
 mat iron : metal color=rgb(.44,.425,.41) rim=rgb(.77,.77,.80) gloss=.38 skirt=.2 tarnish=1.2 dim=.55
   stock = 7.5,4.8,150
   bump = .02*sfbm(p*.8,5)
+// Pale grey with a soft shine: tins, laptops.
 mat aluminium : metal color=rgb(.912,.914,.92) rim=rgb(.89,.92,.95) gloss=.3 skirt=.35
   stock = 2.7,5.1,500
+// The same as `aluminium`.
 mat aluminum : aluminium
+// Like silver with a touch of yellow: fittings, coins.
 mat nickel : metal color=rgb(.70,.64,.56) rim=rgb(.81,.83,.87) gloss=.16 skirt=.1
+// Dull and grey: old mugs and plates.
 mat pewter : metal color=rgb(.55,.54,.52) rim=rgb(.8,.82,.85) gloss=.36
   stock = 7.3,2.6,120
+// Pale grey with a dull shine: cans, toys.
 mat tin : metal color=rgb(.72,.70,.66) rim=rgb(.8,.82,.85) gloss=.3
   stock = 7.3,2.7,90
+// Dull grey-brown; `heated` turns it blue and gold.
 mat titanium : metal color=rgb(.58,.555,.52) rim=rgb(.78,.81,.85) gloss=.32
   stock = 4.5,5,800
+// Dark, dull and soft.
 mat lead : metal color=rgb(.40,.40,.42) rim=rgb(.77,.78,.81) gloss=.5
   stock = 11.3,1.2,8
+// Grey crystals as large as fingernails: buckets, roofs.
 mat zinc : metal color=rgb(.76,.775,.79) rim=rgb(.8,.85,.9) gloss=.3
   one = cellid(p*.8+.16*sfbm(p*2.5,3)+id*50)
   color = color*(.70+.4*one)
   rough = rough+.2*(one-.4)
+// A looking glass.
 mat mirror : metal color=rgb(.90,.915,.90) rim=1 gloss=0 skirt=0
   rough = 0
   bump = .0008*sfbm(p*.05,2)
@@ -426,6 +479,7 @@ mat foil : aluminium gloss=.12
   w = p*.5+.25*sfbm(p*.6,3)+id*50
   bump = .30*crack(w)+.12*crack(w*2.3)+.03*crack(w*6)
 
+// Black and rough: pans, stoves.
 mat castiron color=rgb(.030,.028,.027)
   stock = 7.2,4.5,80
   seasoned = sfbm(p*.4+id*50,5)
@@ -434,6 +488,7 @@ mat castiron color=rgb(.030,.028,.027)
   haze = .3
   bump = .035*sfbm(p*3.2,4)-.02*smooth(.1,.6,spots(p*3,3))
 
+// Iron that has rusted all over. `rusty` rusts another metal in patches.
 mat rust color=rgb(.175,.058,.018)
   stock = 7,4,60
   m = sfbm(p*.24+id*50,8,.64)
@@ -447,6 +502,8 @@ mat rust color=rgb(.175,.058,.018)
 // glass of 6 cm, since three numbers cannot follow a spectrum at all depths.
 // No glass is quite flat.
 
+// Clear, faintly green where it is thick. For vessels and solid things; a pane
+// is `window`.
 mat glass
   stock = 2.5,5.3,450
   color = #fff
@@ -458,23 +515,29 @@ mat glass
   rank = 2
   bump = .0012*sfbm(p*.45+id*50,2)
 
+// Green glass, as wine is sold in.
 mat bottle : glass
   tint = rgb(.17,.29,.04)
   depth = .5
   bump = .005*sfbm(p*.5+id*50,3)
+// Brown glass, as beer is sold in.
 mat amber : bottle
   tint = rgb(.75,.28,.02)
+// Deep blue glass.
 mat cobalt : bottle
   tint = rgb(.02,.07,.62)
+// Clearer than glass, and more brilliant: wine glasses, prisms.
 mat crystal : glass
   stock = 3.1,4,900
   ior = 1.56
   tint = rgb(.985,.985,.985)
   bump = .0005*sfbm(p*.3+id*50,2)
+// A thin pane of glass.
 mat window : glass
   color = rgb(.975,.99,.98)
   thin = 1
   bump = .012*sfbm(p*.11+id*50,2)
+// Clear ice, a little uneven.
 mat ice : glass
   stock = .92,3.6,30
   ior = 1.31
@@ -487,6 +550,7 @@ mat bubble : glass
   tint = #fff
   film = 330-p.y*26+190*sfbm(p*(.22,.5,.22)+(0,t*.12,id*50),4)
 
+// Clear water, to fill a glass or to lie as drops.
 mat water
   stock = 1,1.5,1
   color = #fff
@@ -508,41 +572,53 @@ mat air : water
   ior = 1
   rank = 9
 
+// Black coffee with small bubbles.
 mat coffee : water
   absorb = rgb(2.6,5.4,12)
   foam = 3
+// Black tea: clear, red-brown.
 mat tea : water
   absorb = rgb(.105,.32,1.4)
+// Red wine.
 mat wine : water
   ior = 1.342
   absorb = rgb(.6,3.8,4.4)
   foam = 1.2
+// White wine: pale yellow.
 mat whitewine : wine
   absorb = rgb(.055,.08,.24)
+// Rosé wine: pale red.
 mat rose : wine
   absorb = rgb(.05,.34,.27)
+// Golden beer that sparkles.
 mat beer : soda
   ior = 1.345
   absorb = rgb(.06,.165,.55)
+// Clear and golden brown.
 mat whisky : water
   ior = 1.357
   absorb = rgb(.08,.34,1.3)
+// Dark brown, and sparkles.
 mat cola : soda
   ior = 1.349
   absorb = rgb(1.3,2.9,5.6)
+// Clear and golden, so thick that it runs slowly.
 mat honey : water
   ior = 1.494
   absorb = rgb(.09,.34,1.6)
   visc = 5
-// The thick kind for pancakes: it folds where it lands and runs in fingers.
+// Maple syrup, the thick kind for pancakes: it folds where it lands and runs in
+// fingers.
 mat syrup : water
   ior = 1.458
   absorb = rgb(.22,.95,4.4)
   visc = 2
+// Cooking oil: clear and yellow.
 mat oil : water
   ior = 1.469
   absorb = rgb(.05,.05,.62)
   visc = .07
+// Nearly black, with a touch of blue.
 mat ink : water
   absorb = rgb(95,85,45)
 
@@ -574,16 +650,20 @@ mat soaked stain=rgb(.65,.49,.13)
   ior = 1
   rough = 0
   color = mix((1,1,1),stain,smooth(.04,.5,uv.x+.3*smooth(0,.12,uv.x)*sfbm(p*4.5,4)))
+// Orange juice.
 mat juice : milk color=rgb(.84,.40,.035)
   radius = (.3,.15,.03)
+// Thicker than milk, and a touch more yellow.
 mat cream : milk color=rgb(.90,.84,.66)
   visc = .04
+// Melted chocolate, dark and glossy. The firm one is `cocoa`.
 mat chocolate color=rgb(.095,.034,.015) : milk
   ior = 1.46
   rough = .09
   sss = .25
   radius = (.03,.014,.008)
   visc = 3
+// Golden brown sauce, thick and glossy.
 mat caramel : milk color=rgb(.50,.20,.035)
   ior = 1.49
   rough = .07
@@ -598,6 +678,7 @@ mat wet_paint color=rgb(.38,.46,.48) : milk
   sss = .3
   radius = (.02,.012,.008)
   visc = 1.5
+// What pancakes are baked from.
 mat wet_batter : milk color=rgb(.80,.66,.40)
   rough = .14
   sss = .5
@@ -608,6 +689,8 @@ mat wet_batter : milk color=rgb(.80,.66,.40)
 // own shade. twill steps the crossings sideways, as in denim; weft tints the
 // threads across.
 
+// Any woven cloth. `count` is how many threads it has to the cm, `slub` how
+// uneven they are, `fuzz` how hairy it is; `twill 1` weaves it as jeans are.
 mat cloth color=rgb(.42,.37,.28) weft=1 count=13 twill=0 slub=.35 fuzz=.3 fabric=(160,.08)
   stock = .4,.1,1
   q = uv*count
@@ -624,23 +707,32 @@ mat cloth color=rgb(.42,.37,.28) weft=1 count=13 twill=0 slub=.35 fuzz=.3 fabric
   sheen = fuzz
   bump = (.26*h+.14*slub*yarn)/count+.02*sfbm(p*.4+id*50,3)
 
+// Natural cloth with uneven threads: tablecloths, napkins.
 mat linen : cloth color=rgb(.55,.48,.36) count=12 slub=.7 fabric=(190,.12)
+// Fine, plain cloth: shirts, sheets.
 mat cotton : cloth color=rgb(.72,.70,.64) count=26 slub=.2 fabric=(130,.05)
+// Heavy and stiff: bags, sails.
 mat canvas : cloth color=rgb(.52,.44,.31) count=9 slub=.35 fabric=(340,.6)
+// Coarse brown sacking.
 mat burlap : cloth color=rgb(.32,.22,.115) count=4.2 slub=.9 fuzz=.5 fabric=(300,.45)
+// What jeans are made of, pale where it rubs.
 mat denim : cloth color=rgb(.050,.075,.135) weft=(7,4.8,2.8) count=21 twill=1 slub=.9 fabric=(400,.35)
   color = color*(1+(.28,.25,.2)*sfbm(p*.12+id*50,5)+(.8,.7,.5)*smooth(1,6,curve))
+// Rough brown wool with flecks of colour: jackets.
 mat tweed : cloth color=rgb(.17,.135,.09) weft=(1.9,1.8,1.7) count=6 twill=1 slub=.8 fuzz=.8 fabric=(330,.2)
   color = color+rgb(.20,.09,.03)*smooth(.2,.6,spots(p*2.6+id*50,2))
+// Thick and hairy: blankets, coats.
 mat wool : cloth color=rgb(.40,.35,.28) count=7 slub=.4 fuzz=.9 fabric=(260,.12)
   hair = ridge(p*6+1.2*sfbm(p*3,2),3)
   color = color*(.75+.35*hair)
   bump = bump*.6+.03*hair
+// Thin and shining; it falls in soft folds.
 mat silk : cloth color=rgb(.55,.49,.40) count=55 slub=.3 fuzz=.1 fabric=(60,.015)
   rough = .34
   spec = 1
   aniso = .5
   bump = bump+.03*sfbm(p*.25,3)
+// Knitted wool, stitch by stitch: jumpers, scarves.
 mat knit color=rgb(.44,.39,.31) count=2.6 fabric=(300,.05)
   stock = .3,.1,1
   q = uv*count*(1,1.45)
@@ -692,6 +784,8 @@ mat carpet color=rgb(.25,.19,.13)
   spec = 0
   sheen = .8
   bump = .16*(1-d^2)+.018*yarn
+// Brown, creased, and paler where it rubs. `nub` is how coarse its grain is, in
+// cm.
 mat leather color=rgb(.155,.075,.040) nub=.15
   stock = .9,.3,2
   fabric = 700,1.2
@@ -702,6 +796,7 @@ mat leather color=rgb(.155,.075,.040) nub=.15
   rough = .38-.08*use+.08*smooth(.3,0,k)
   haze = .2
   bump = nub*.07*smooth(0,.4,k)-.02*crease+.02*use
+// Leather with a nap: soft and dull.
 mat suede color=rgb(.165,.10,.055)
   stock = .8,.2,1.5
   nap = sfbm(p*.55+id*50,6)
@@ -713,15 +808,18 @@ mat suede color=rgb(.165,.10,.055)
 
 // ---- Paper, paint, plastic and the like.
 
+// White paper.
 mat paper color=rgb(.80,.79,.75)
   stock = .7,1.2,3
   pulp = sfbm(p*(5,5,5)+1.2*sfbm(p*3,2),4)
   color = color*(1+.035*pulp+.02*sfbm(p*.3,3))
   rough = .82
   bump = .0014*pulp+.03*sfbm(p*.12+id*50,3)
+// Old paper, yellow-brown and blotched.
 mat parchment : paper color=rgb(.70,.56,.36)
   color = color*(1+.12*sfbm(p*.2+id*50,6)*(.6,1,1.5))
   through = .3
+// Smooth brown board.
 mat card color=rgb(.36,.235,.135)
   stock = .7,1.8,5
   pulp = sfbm(p*(2.5,7,7)+id*50,4)
@@ -730,12 +828,15 @@ mat card color=rgb(.36,.235,.135)
   color = color*(.93+.16*pulp+.14*hair)*(1-.28*fleck)
   rough = .86
   bump = .003*pulp+.02*sfbm(p*.15,3)
+// Corrugated board, its waves showing faintly.
 mat cardboard : card
   bump = bump+.008*sin(uv.x*9)
+// Dull plastic, grey-beige unless it has a colour.
 mat plastic color=rgb(.55,.53,.49)
   stock = 1.1,1.7,12
   rough = .40+.05*sfbm(p*.8+id*50,3)
   bump = .0016*sfbm(p*16,3)+.006*sfbm(p*.3,2)
+// Plastic that shines.
 mat glossy : plastic
   rough = .11+.04*sfbm(p*.6+id*50,3)
   haze = .15
@@ -746,6 +847,7 @@ mat resin : glossy color=rgb(.76,.70,.57)
   sss = .5
   radius = (.10,.08,.05)
   bump = .0005*sfbm(p*1.3+id*20,2)
+// White packing foam, beads pressed together.
 mat foam color=rgb(.80,.80,.79)
   stock = .03,.3,1
   c = p*2.2
@@ -754,23 +856,27 @@ mat foam color=rgb(.80,.80,.79)
   rough = .7
   sheen = .2
   bump = .03*smooth(0,.4,k)
+// Black and dull: tyres, seals.
 mat rubber color=rgb(.026,.026,.027)
   stock = 1.2,.06,2
   color = color*(1+.25*sfbm(p*.6+id*50,5))+rgb(.012,.011,.010)*smooth(-.3,.8,sfbm(p*.2+9,6))
   rough = .66+.08*sfbm(p*.8,3)
   bump = .003*sfbm(p*7,3)
+// Candle wax, into which light goes a little way.
 mat wax color=rgb(.85,.80,.68)
   stock = .9,1,3
   rough = .34+.10*sfbm(p*.7+id*50,4)
   sss = .8
   radius = (.32,.22,.13)
   bump = .03*sfbm(p*.5,3)
+// A smooth bar of soap.
 mat soap color=rgb(.74,.73,.62)
   stock = 1,.8,3
   rough = .28+.14*sfbm(p*.7+id*50,4)
   sss = .6
   radius = (.18,.14,.10)
   bump = .04*sfbm(p*.35,3)
+// Green stone with clouds, polished; light goes into it.
 mat jade color=rgb(.17,.34,.185)
   stock = 3.3,5,80
   cloud = sfbm(p*.4+.5*sfbm(p*.4,3)+id*50,5)
@@ -779,12 +885,16 @@ mat jade color=rgb(.17,.34,.185)
   haze = .12
   sss = .6
   radius = (.12,.2,.12)
+// Paint put on with a roller, smooth and not quite dull. `painted` is wood
+// under chipped paint.
 mat paint color=rgb(.38,.46,.48)
   stock = .7,2.6,14
   roll = sfbm(p*2.4,4)
   color = color*(1+.03*roll+.04*sfbm(p*.08+id*50,3))
   rough = .42+.05*sfbm(p*.5,3)
   bump = .009*roll
+// Many coats, polished like a mirror, dark red unless it has a colour: boxes,
+// pianos.
 mat lacquer color=rgb(.19,.012,.009)
   stock = .8,2.6,16
   color = color*(1+.12*sfbm(p*.3+id*50,3))
@@ -793,6 +903,7 @@ mat lacquer color=rgb(.19,.012,.009)
   coatrough = .03+.03*sfbm(p*.4+9,4)
   haze = .08
   bump = .006*sfbm(p*.5,3)
+// Metal paint under a clear coat, dark blue unless it has a colour.
 mat carpaint color=rgb(.035,.075,.19)
   stock = 7.8,5.1,60
   metal = .75
@@ -801,6 +912,7 @@ mat carpaint color=rgb(.035,.075,.19)
   coat = 1
   coatrough = .025
   bump = .0012*sfbm(p*2.5,3)
+// Paper for a wall, with stripes of `print`.
 mat wallpaper color=rgb(.56,.54,.44) print=rgb(.37,.39,.29)
   stock = .7,1.2,3
   s = abs(fract(uv.x/7)-.5)*7+.03*sfbm(p*4,3)
@@ -847,6 +959,7 @@ mod used k=1 : everyday
   coatrough = coatrough*(1+.45*flat*lane)+flat*(.10*hair+.10*ring)
   bump = bump-.0006*flat*hair-.004*rim
 
+// Without the traces of use that everything else gets.
 mod clean
 
 // Water fills the relief and, in anything porous, darkens and deepens the
@@ -923,11 +1036,14 @@ mod stained k=.5 stain=rgb(.215,.115,.05)
   rough = rough+.1*m
   coatrough = coatrough+.15*m
 
+// Etched: dull where it was a mirror; through glass one sees light and no
+// shapes.
 mod frosted k=.5
   rough = max(rough,.27+.25*k)+.03*sfbm(p*2,3)
   coatrough = max(coatrough,.3+.3*k)
   bump = bump+.0015*sfbm(p*14,3)
 
+// Smoother, so that it mirrors more.
 mod polished
   rough = rough*.25
   haze = haze*.2
@@ -943,6 +1059,7 @@ mod brushed k=.7
   color = color*(1+.11*s)
   bump = bump+.0005*s
 
+// Runs cracks through the surface, more and wider ones the higher the number.
 mod cracked k=.5
   w = p+.22*sfbm(p*1.1,4)
   wide = (.02+.05*k)*(1+.9*sfbm(p*.4+id*20,3))
@@ -954,6 +1071,7 @@ mod cracked k=.5
   coat = coat*(1-l)
   bump = bump-.10*l-.015*fine-.02*k*smooth(.14,0,gap)
 
+// A film of grease that shines in patches.
 mod oily k=.5
   w = sfbm(p*.16+id*20,5)
   m = smooth(0,1,.5+.8*w+1.2*(k-.5))

@@ -11,33 +11,36 @@ mat _breadcrumb color=rgb(.50,.27,.095)
   rough = .85
   bump = .010*sfbm(q,3)
 
-// Flakes of crust and torn bits: flat, with corners, each lying on its widest
-// side.
+// A crumb of bread, large or small: a flake of crust or a torn bit, flat, with
+// corners, lying on its widest side.
 def breadcrumb r=.035+.16*pow(rnd(),2.4) : _breadcrumb
   k = rnd()*50
   thick = .35...75
   ball r seg 12 warp (0,r*thick*.8,0)+(p-(0,r,0))*(1+1.1*sfbm((p-(0,r,0))/r*.9+k,2)-.35*abs(snoise((p-(0,r,0))/r*.6+k+7)))*(1.25,thick,.8)
 
+// A grain of salt.
 def saltgrain s=.03...065 : matte color rgb(.80,.79,.76) rough .3
   box s*(.7..1.2),s*(.6..1),s*(.7..1.2) round 0 turn 0..90
 
-// A drop sits on polished stone or varnish as a flat cap with a steep rim, not
-// quite round. It wets what it lies on: its foot is a little way in there.
+// A drop of water. On polished stone or varnish it sits as a flat cap with a
+// steep rim, not quite round. It wets what it lies on: its foot is a little way
+// in there.
 def waterdrop r=.10+.36*pow(rnd(),1.5) : water
   k = rnd()*50
   h = r*(.62-.45*r)
   lathe 0,-.012 r*.97,-.012 r,h*.12 r*.95,h*.42 r*.8,h*.72 r*.55,h*.9 r*.28,h*.98 0,h smooth seg 28 warp (p.x*(1+.30*sfbm((p.z/r*.8,k,0),2)),p.y,p.z*(1+.30*sfbm((p.x/r*.8,k,5),2)))
 
-// Fibres from clothes, and the flakes that dust is made of.
+// A bit of lint: fibres from clothes, and the flakes that dust is made of.
 def lint long=.3..1.3 : matte color hsv(rnd(.05,.65),rnd(0,.35),rnd(.35,.75)) sheen .5
   a = -.4..0.4
   b = -.4..0.4
   tube -long*.5,.012,0 -long*.2,.05,long*a long*.15,.03,long*(a+b)*.7 long*.42,.015,long*b radius .003...0055 seg 3
 
+// A fleck of dust.
 def dustfleck s=.008...022 : matte color rgb(.50,.47,.43) sheen .4
   ball s seg 5 scale .7..1.6,.6,.7..1.6
 
-// Out of doors.
+// A crumb of earth, for out of doors.
 def soilcrumb r=.04+.22*pow(rnd(),2.6) : _breadcrumb color rgb(.10,.066,.040)
   breadcrumb r _breadcrumb color rgb(.10,.066,.040)
 
@@ -52,7 +55,7 @@ mat _dryleaf color=rgb(.24,.125,.05)
   spec = .35
   thin = 1
 
-// Dry leaves roll up from their edges.
+// A dry leaf, rolled up from its edges.
 def dryleaf long=2.2..4.2 : _dryleaf
   w = long*(.42...6)
   roll = .5..1.3

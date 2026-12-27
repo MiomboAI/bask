@@ -3,6 +3,7 @@
 // matter most: a camera that looks down on a table sees the lowest metre of
 // the wall behind it.
 
+// A floor of brown boards, `w` cm wide.
 mat floorboards color=#7a5a3c w=13
   stock = .65,3,14
   i = floor(p.x/w)
@@ -12,6 +13,7 @@ mat floorboards color=#7a5a3c w=13
   color = color*(.72+.5*cellid((i*3,j*5,2)))*(1+.25*g)*smooth(0,.25,e)
   rough = .34+.12*g
 
+// A woven rug with diamonds, `color` and `ground` in turn.
 mat rug color=#8c3f33 ground=#c9b48f
   a = abs(p.x)%24-12
   b = abs(p.z)%24-12
@@ -20,6 +22,7 @@ mat rug color=#8c3f33 ground=#c9b48f
   rough = .95
   sheen = .6
 
+// Thin white cloth that lets most of the light through.
 mat sheer
   fabric = 45,.02
   color = rgb(.86,.85,.82)
@@ -28,6 +31,7 @@ mat sheer
   opacity = .72
   thin = 1
 
+// Leaves from afar, with the light coming through.
 mat foliage color=#4d6b2e
   color = color*(.55+.9*cellid(p*.09))*(1+.3*sfbm(p*.02,2))
   rough = .5
@@ -79,27 +83,29 @@ def casement w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
     box w,2.6,4 round .3 at 0,(i+1)*h/rows-1.3,0
   box w+16,3.5,20 round .8 at 0,-3.5,8
 
-// Held at the top by a rail; it moves with the air of the room.
+// A curtain, held at the top by a rail; it moves with the air of the room.
+// `full` is how many times wider the cloth is than the rail.
 def curtain w=120 h=220 full=1.9 : linen
   cloth = hang w,h full full
   tube .9 -w*.5-7,h+1.2,0 w*.5+7,h+1.2,0 steel
   ball 1.7 steel at -w*.5-8,h-.5,0
   ball 1.7 steel at w*.5+8,h-.5,0
 
-// On its pole, and off with the wind.
+// A flag on its pole, off with the wind; `pole` is how high that is.
 def flag w=90 h=60 pole=260 : cotton
   cloth = hang w,h side at 1.3,pole-h-5,0
   cyl 1.3 pole steel
   ball 2.6 brass at 0,pole-1,0
 
-// From afar, cheap and still: gathered on a rail, no two folds alike, some of
-// them running into one another on their way down.
+// A curtain for the background, cheap and still: gathered on a rail, no two
+// folds alike, some of them running into one another on their way down.
 def drapes w=50 h=190 fold=1 kinds=6 : sheer
   k = floor(rnd()*6)*9
   height w,h (sin(p.x*.5+7*sfbm((p.x*.03,p.z*.003,k),2)+1.6*sfbm((p.x*.05,p.z*.012,k+3),2))*(1.5+1.6*fbm((p.x*.06,p.z*.005,k+5),2))+.9*sin(p.x*1.37+2.5*sfbm((p.x*.07,p.z*.008,k+7),2)))*fold*(.75+.35*smooth(-h*.5,h*.4,-p.z)) res 1.2 tilt 90,0 at 0,h/2,0
 
 // --- Seats
 
+// A wooden chair, its front towards +z.
 def chair h=84 : oak
   box 43,3.5,42 round 1.2 at 0,43,0
   for i 4
@@ -127,8 +133,9 @@ def _squab w=70 h=17 d=62 kinds=4
   k = floor(rnd()*4)
   box w,h,d round h*.32 warp (p.x*(1-.03*(1-(2*p.z/d)^2)),h/2+(p.y-h/2)*(1+.42*(1-(2*p.x/w)^2)*(1-(2*p.z/d)^2)-.10*exp(-156*(abs(2*p.x/w)-.93)^2))+1.5*sfbm((p.x*.04,k*7,p.z*.05),3)+.7*ridge((p.x*.09+k,p.y*.05,p.z*.03),2)*smooth(.45,1,abs(2*p.x/w)),p.z+1.0*sfbm((p.x*.05,p.y*.08,k*9),3))
 
-// One cushion for everybody who has room on it: an armchair is a narrow one.
-// The covers are loose: arms and backs bulge and sag, no edge is straight.
+// A sofa, one cushion for everybody who has room on it: `sofa w 95` is an
+// armchair. The covers are loose: arms and backs bulge and sag, no edge is
+// straight.
 def sofa w=190 : upholstery
   n = max(1,floor((w-20)/75))
   seat = (w-44)/n
@@ -149,12 +156,13 @@ def _down size=45 thick=15 drawn=.08 kinds=5
   dent = (cellid((k,3,1))-.5)*.5
   box size,size,thick round .7 warp (p.x*(1-drawn*(1-(p.y/s-1)^2)),s+(p.y-s)*(1-drawn*(1-(p.x/s)^2))-drawn*(12+44*cellid((k,5,2)))*exp(-11*(p.x/s-dent)^2)*smooth(0,1,p.y/s-1),p.z*(.08+1.0*(clamp(1-(p.x/s)^4)*clamp(1-(p.y/s-1)^4))^.55)+1.6*sfbm((p.x*.05,p.y*.05,k*7),3)+.8*sfbm((atan(abs(p.x/s)-1.15,abs(p.y/s-1)-1.15)*4,k*3,1),2)*smooth(1.0,.3,len(abs(p.x/s)-1,abs(p.y/s-1)-1)))
 
-// It leans back and has sunk into what it stands on.
+// A cushion for a sofa: it leans back and has sunk into what it stands on.
 def cushion size=45 : cloth
   _down size tilt -24,-4..4 turn -10..10 at 0,-2.5,0
 
 // --- Cupboards and what stands on them
 
+// A low cupboard with `doors` doors, to stand along a wall.
 def sideboard w=180 h=46 d=40 doors=3 : walnut
   box w,h-11,d round .6 at 0,11,0
   for i 4
@@ -184,11 +192,13 @@ def _volume kinds=24 : _binding
     for i 2
       box w*.94,.2,.05 round 0 paper color=gold at 0,h*(.07+.84*i),d/2
 
+// A row of `n` books, standing.
 def bookrow n=20
   for i n
     if rnd()>.1
       _volume at (i+.5-n/2)*3.5,0,0 tilt 0,-3..3
 
+// A bookcase with `rows` shelves, all full.
 def shelves w=90 h=190 d=28 rows=5 : walnut
   for i 2
     box 2.4,h,d round .2 at (i-.5)*(w-2.4),0,0
@@ -263,7 +273,7 @@ def units w=240 h=90 d=62 n=4 slab=oak : paint color=#41504b
     box w/n-1,h-17,2 round .3 at (i+.5-n/2)*w/n,11.5,d/2-4
     cyl 1.3 2.4 round .3 seg 14 brass tilt 90,0 at (i+.5-n/2)*w/n-(i%2-.5)*(w/n-9),h*.68,d/2-3
 
-// Still warm: its lamp is on.
+// A kitchen oven, still warm: its lamp is on.
 def oven w=60 : steel brushed
   box w-4,10,48 round 0 matte color=#141414
   box w,78,58 round .6 at 0,9,0
@@ -271,7 +281,7 @@ def oven w=60 : steel brushed
   panel w-18,30 nits 110 kelvin 2350 fade .75 at 0,21,29.9
   cyl 1.1 w-10 seg 12 tilt 0,0,90 at (w-10)/2,62,33
 
-// Bottles on a shelf, lit from behind where there is a light.
+// One of many bottles on a shelf, lit from behind where there is a light.
 def flask kinds=9 : glass
   r = rnd(3.3,4.4)
   h = rnd(24,32)
@@ -279,6 +289,7 @@ def flask kinds=9 : glass
   if rnd()>.3
     cyl r+.1 h*.24 seg 18 paper color hsv(rnd(),.3,rnd(.3,.8)) at 0,h*.14,0
 
+// `n` bottles in a row, all different.
 def flasks n=14 w=150
   for i n
     flask at (i+.5-n/2)*w/n+rnd(-1,1),0,rnd(-1.5,1.5)
@@ -295,6 +306,7 @@ def pastrycase w=150 h=44 d=46 : walnut
     ball 3.4..4.8 seg 14 matte color=#a8703a scale 1.25,.72,.9 turn 0..360 at (i+.5-floor(w/9)/2)*9+rnd(-1,1),3,rnd(-9,12)
     ball 2.8..4 seg 14 matte color=hsv(rnd(.05,.1),.7,rnd(.2,.55)) scale 1,.8,1 at (i+.5-floor(w/9)/2)*9+rnd(-1,1),h*.5+.8,rnd(-9,12)
 
+// A small round table on an iron foot; `slab` is what its top is made of.
 def cafetable r=36 slab=marble : castiron
   top = cyl r 2.4 round .6 slab used at 0,72,0
   traces 14 breadcrumb on top
@@ -303,6 +315,7 @@ def cafetable r=36 slab=marble : castiron
   cyl 2.6 70 seg 20 at 0,2,0
   cyl 20 2.4 top 17 seg 32
 
+// A high stool with four legs, as at a bar.
 def stool h=66 : oak
   cyl 17 3 round 1 seg 32 at 0,h-3,0
   for i 4
@@ -335,6 +348,8 @@ def potplant h=95 coarse=1 : terracotta
   lathe 0,0 9,0 12,20 13,21 13,24 11.5,24 11.5,22 0,22 scale k,k,k
   growth h-34*k .8*k bare .15 spread .5 widest .6 forks 3 limbs 14 twigs 3 sprigs 2 each 4 angle 48 lift .5 hang .25 gnarl .35 leaf 13*k slim .5 coarse coarse seed 0..99999 leaves foliage at 0,21*k,0
 
+// A lamp with a foot of china and a shade of cloth, switched on. `shade` is how
+// brightly it glows; 0 is off.
 def tablelamp h=46 shade=350 : celadon
   k = min(1,(h-18)/28)
   lathe 0,0 6,0 7,1.5*k 4.5,4*k 7.6,11*k 7.4,15*k 3,21*k 1.2,23*k 1.2,h-18 0,h-18 smooth
@@ -342,6 +357,8 @@ def tablelamp h=46 shade=350 : celadon
   lathe 15,0 11,21 shell .12 seg 48 lampshade nits=shade mid=8 h=21 at 0,h-21,0
   bulb 2.4 lumens .9*shade kelvin 2650 hidden at 0,h-13.4,0
 
+// A lamp on a tall stand, switched on. `shade` is how brightly it glows; 0 is
+// off.
 def floorlamp h=152 shade=350 : steel color=#2a2826
   cyl 13 2 round .4
   cyl .9 h-20 at 0,2,0
@@ -349,7 +366,7 @@ def floorlamp h=152 shade=350 : steel color=#2a2826
   lathe 21,0 16,25 shell .12 seg 48 lampshade nits=shade mid=13 at 0,h-26,0
   bulb 2.6 lumens 1.5*shade kelvin 2650 hidden at 0,h-13.2,0
 
-// Hung by its cord, the rim of the shade at the origin.
+// A lamp that hangs by its cord, the rim of the shade at the origin.
 def pendant r=17 cord=90 power=640 : enamel color=#23413c
   cyl .35 cord round 0 seg 8 rubber at 0,r*.86,0
   lathe 0,r*.88 2.4,r*.88 r*.5,r*.68 r*.93,r*.22 r,0 shell .3 smooth seg 40

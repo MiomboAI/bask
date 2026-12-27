@@ -17,6 +17,7 @@ use std::collections::HashSet;
 
 pub use light::{Lamp, Lighting, Room, Sun};
 pub(crate) use light::lighting;
+pub(crate) use stuff::{hue, matters};
 
 /// Rays across the picture; enough to tell a tenth from a fifth.
 const COLUMNS: usize = 128;

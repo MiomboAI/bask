@@ -32,8 +32,9 @@ mat _headband
 def _title say="A" high=1 : gold
   text say high depth .012 flat serif
 
-// Bound in cloth, read before: the boards stand out beyond the pages, the
-// upper one no longer closes, a few leaves have slipped.
+// A closed book, lying flat; `say` is printed on it. It has been read before:
+// the boards stand out beyond the pages, the upper one no longer closes, a few
+// leaves have slipped.
 def book w=13 d=20 h=2.2..3.6 cover=bookcloth say=""
   k = floor(rnd()*5)
   box w-.8,h-.54,d-.7 pages at -.05,.27,0 round .01 warp (p.x-.35*(1-4*(p.y/(h-.54)-.5)*(p.y/(h-.54)-.5))+.2,p.y,p.z)
@@ -73,13 +74,13 @@ mat printed w=21 d=29.7 line=.52 : paper color=rgb(.79,.79,.76)
   body = step(abs(x),w*.5-.11*w-.2*w*step(.8,hash((row,9)))*step(0,x))*step(abs(z),d*.5-.09*d)*step(.1,hash((row,1)))
   color = mix(color,rgb(.035,.035,.04),min(tall,1)*word*glyph*body)
 
-// A squared-up pile with a few sheets out of line.
+// A pile of printed sheets, a few of them out of line.
 def papers h=.8..2 w=21 d=29.7 : paper
   box w,h,d pages edge .011 round .01
   for i 5
     box w,.012,d printed w w d d turn -3..3 at -.5..0.5,h+i*.016,-.5..0.5 warp (p.x,p.y+.02*(i+1)*pow(abs(p.x)/w*2,4)+.05*smooth(9,15,p.z)*sfbm((p.x*.1,i,0),2),p.z)
 
-// Bound in black, rounded corners, held shut by a band.
+// A closed notebook bound in black, with rounded corners, held shut by a band.
 def notebook w=13 d=21 h=1.5 cover=leather : pages
   extrude -w*.5+.15,-d*.5+.15 w*.5-.15,-d*.5+.15 w*.5-.15,d*.5-.15 -w*.5+.15,d*.5-.15 height h-.2 corner .8 pages at 0,.1,0
   for i 2
@@ -96,6 +97,7 @@ def _pen_up color=rgb(.010,.014,.032) : lacquer
   box .24,4.3,.07 round .03 steel polished at 0,9.3,.66 tilt 1.5,0
   box .24,.35,.55 round .03 steel polished at 0,13.2,.4
 
+// A fountain pen without its cap, lying there; `color` is that of its barrel.
 def pen color=rgb(.010,.014,.032) : lacquer
   _pen_up color color tilt 90,0
 
@@ -107,9 +109,11 @@ mat sharpened : birch color=rgb(.62,.42,.24)
 def _pencil_up long=9..17 paint=rgb(.62,.36,.02) : lacquer
   solid .84,long,.84 max(abs(p.x),abs(p.x)*.5+abs(p.z)*.866)-.36 cut max(len(p.x,p.z)-.19*p.y-.012,p.y-long+.02) inner sharpened color paint res .025
 
+// A used pencil, lying there; `paint` is its colour outside.
 def pencil paint=rgb(.62,.36,.02) : lacquer
   _pencil_up paint paint tilt 90,0
 
+// Dark plastic with brown flecks, as spectacles are made of.
 mat acetate color=rgb(.030,.013,.007)
   stock = 1.3,1.6,12
   color = mix(color,rgb(.20,.075,.02),smooth(.05,.4,sfbm(p*.9+id*9,4)))
@@ -117,6 +121,7 @@ mat acetate color=rgb(.030,.013,.007)
   coat = .6
   coatrough = .06
 
+// Spectacles with round rims, open, standing on the table.
 def glasses : acetate
   for i 2
     tube (i*2-1)*3.3+2.5*cos(u*6.2832)+.25*(i*2-1)*sin(u*6.2832),2.2+2*sin(u*6.2832)-.18*sin(u*12.566)*0,0 radius .2 flat .8
@@ -138,6 +143,8 @@ mat display lit=1 w=7 d=14.6 a=rgb(.02,.08,.35) b=rgb(.75,.16,.10)
   coatrough = .015
   glow = lit*420*mix(a,b,wash)*(.35+.65*fold)
 
+// A phone lying on its back. `say` is the time on its screen; `lit 0` darkens
+// it.
 def phone lit=1 say="9:41" : aluminium color rgb(.10,.10,.11)
   extrude -3.58,-7.35 3.58,-7.35 3.58,7.35 -3.58,7.35 height .78 corner 1.15 round .16
   extrude -3.46,-7.23 3.46,-7.23 3.46,7.23 -3.46,7.23 height .06 corner 1.05 round .05 lacquer color rgb(.004,.004,.005) at 0,.75,0
@@ -146,6 +153,7 @@ def phone lit=1 say="9:41" : aluminium color rgb(.10,.10,.11)
     text say 1.15 depth .004 flat light color rgb(.9,.9,.9) glow 700 at 0,.816,-3.7
     text "Thursday 14 May" .3 depth .004 flat color rgb(.9,.9,.9) glow 600 at 0,.816,-5.4
 
+// Aluminium as laptops have it: grey and matt.
 mat anodised color=rgb(.46,.465,.475)
   stock = 2.7,5.1,300
   metal = 1
@@ -153,6 +161,7 @@ mat anodised color=rgb(.46,.465,.475)
   haze = .3
   bump = .0004*sfbm(p*60,2)
 
+// A laptop, open by so many degrees. `lit 0` darkens its screen.
 def laptop lit=1 open=108 : anodised clean
   extrude -15.2,-10.6 15.2,-10.6 15.2,10.6 -15.2,10.6 height .95 corner 1 round .12
   box 27.6,.02,10.9 plastic color rgb(.02,.02,.021) at 0,.945,-3.6
@@ -168,6 +177,7 @@ def laptop lit=1 open=108 : anodised clean
 
 // --- Lamps, pictures, boxes
 
+// A desk lamp with a brass arm and a metal shade, switched on; `lit 0` is off.
 def lamp h=40 lit=1 : enamel color rgb(.014,.045,.038)
   lathe 0,0 8.2,0 8.5,.3 8.3,1 6.5,1.5 1.4,1.75 .8,2.2 .62,2.6 round .1 smooth
   tube 0,2,0 0,h*.55,0 .4,h*.82,.6 3.2,h*.965,3 7.6,h*.93,6.4 9,h*.83,7.4 radius .5 brass
@@ -189,6 +199,7 @@ mat landscape w=18 h=24 kind=0
   color = mix(mix(mix(mix(sky,rgb(.82,.72,.56),disk),rgb(.33,.38,.40),far),rgb(.13,.19,.21),mid),rgb(.035,.055,.06),near)
   rough = .8
 
+// A framed print of a landscape, upright; `frame` is what the frame is made of.
 def picture w=24 h=30 frame=ebony : paper
   for i 2
     box w,1.4,1.8 round .12 frame at 0,i*(h-1.4),0
@@ -207,14 +218,16 @@ mat carton w=30 d=22 : card
   bump = bump+.004*flute*(1-tape)+.012*tape
   displace = .15*sfbm(p*.09,2)
 
+// A cardboard box, taped shut, with an address on it.
 def parcel w=30 h=20 d=22 : carton
   box w,h,d round .25 w w d d
   box 9.5,.02,7 round .005 printed w 13 d 11 line .7 turn -4..4 at w*.22,h+.13,-d*.18
 
 // --- Small change and games
 
-// Stars and rays stand a fifth of a millimetre over the field, all inside the
-// turned rim: that is what coins are stacked on.
+// Metal struck with a star and rays, worn by many hands. They stand a fifth of a
+// millimetre over the field, all inside the turned rim: that is what coins are
+// stacked on.
 mat minted r=1.2 color=rgb(.90,.76,.41) : brass
   d = len(p.x,p.z)
   a = atan(p.z,p.x)
@@ -228,9 +241,11 @@ mat minted r=1.2 color=rgb(.90,.76,.41) : brass
   rough = mix(.38,.2,max(raised,rim))
   bump = .02*raised+.02*sin(a*110)*(1-flat)-.004*scratch(p*3+id*20,2)
 
+// A coin with a star on it, lying flat; `color` is that of its metal.
 def coin r=1.2 color=rgb(.90,.76,.41) : minted
   lathe 0,.02 r-.12,.02 r-.09,0 r,0 r,.2 r-.09,.2 r-.12,.18 0,.18 round .012 r r color color
 
+// An old door key, lying there.
 def key : iron worn
   tube .95*sin(u*6.2832)*(1+.18*cos(u*18.85)),.16,-3.3+.95*cos(u*6.2832)*(1+.18*cos(u*18.85)) radius .16
   lathe 0,0 .3,.04 .34,.16 .3,.28 .24,.36 .33,.48 .22,.6 .17,4.9 .2,5 .1,5.12 0,5.14 smooth tilt 90,0 at 0,.16,-2.4
@@ -250,29 +265,36 @@ mat _ivory : resin
   rough = .06+.10*hair+.04*smear+.16*rim*smooth(-.2,.3,sfbm(p*5,2))
   bump = bump-.0007*hair-.004*rim*smooth(.15,.5,sfbm(p*4+id*9,2))
 
+// One of a pair of dice. `drop 2 dice` throws them.
 def dice w=1.6 : _ivory
   s = w*.25
   g = w*.654
   solid w+.1,w+.1,w+.1 boxed(p-(0,w*.5,0),(w*.85,w*.85,w*.85))-w*.075 cut w*.186-min(len(p.x,p.z,p.y-w*.5-g),len(min(len(p.x-s,p.z-s),len(p.x+s,p.z+s)),p.y-w*.5-g*9),len(abs(p.x)-s,min(abs(p.z),abs(abs(p.z)-s)),p.y-w*.5+g),len(min(len(p.y-w*.5-s,p.z-s),len(p.y-w*.5+s,p.z+s)),p.x-g),len(min(len(p.y-w*.5,p.z),len(abs(p.y-w*.5)-s,abs(p.z)-s)),p.x+g),len(min(len(p.x,p.y-w*.5),len(p.x-s,p.y-w*.5-s),len(p.x+s,p.y-w*.5+s)),p.z-g),len(abs(p.x)-s,abs(p.y-w*.5)-s,p.z+g)) inner _spots res .03 turn 0..360
 
+// A piece of a chess set, white; `pawn ebony` is black.
 def pawn kinds=1 h=5 : maple
   lathe 0,0 h*.29,0 h*.3,h*.04 h*.27,h*.09 h*.22,h*.14 h*.24,h*.17 h*.13,h*.26 h*.095,h*.5 h*.12,h*.58 h*.2,h*.61 h*.12,h*.65 h*.155,h*.72 h*.175,h*.83 h*.12,h*.95 0,h smooth
 
+// A piece of a chess set, white; `rook ebony` is black.
 def rook kinds=1 h=5.4 : maple
   solid h*.62,h+.2,h*.62 (len(p.x,p.z)-h*(.12+.17*smooth(.32,.06,p.y/h)+.07*smooth(.62,.74,p.y/h)+.02*smooth(.03,0,abs(p.y/h-.17))),abs(p.y-h*.5)-h*.5) cut max(h*.135-len(p.x,p.z),min(.16-abs(p.x),h*.3),min(.16-abs(p.z),h*.3))*step(h*.88,p.y)-.02 inner maple res .06
 
+// A piece of a chess set, white; `bishop ebony` is black.
 def bishop kinds=1 h=6.6 : maple
   lathe 0,0 h*.23,0 h*.24,h*.04 h*.2,h*.09 h*.17,h*.12 h*.19,h*.15 h*.1,h*.23 h*.07,h*.52 h*.09,h*.57 h*.15,h*.6 h*.09,h*.63 h*.125,h*.7 h*.13,h*.76 h*.07,h*.9 h*.03,h*.93 h*.045,h*.96 h*.03,h*.99 0,h smooth
 
+// A piece of a chess set, white; `queen ebony` is black.
 def queen kinds=1 h=7.6 : maple
   lathe 0,0 h*.22,0 h*.23,h*.04 h*.2,h*.08 h*.16,h*.11 h*.18,h*.14 h*.09,h*.22 h*.065,h*.58 h*.08,h*.64 h*.15,h*.67 h*.08,h*.7 h*.09,h*.78 h*.15,h*.9 h*.12,h*.905 h*.09,h*.93 h*.03,h*.95 h*.04,h*.98 0,h smooth
 
+// A piece of a chess set, white; `king ebony` is black.
 def king kinds=1 h=8.6 : maple
   lathe 0,0 h*.2,0 h*.21,h*.04 h*.18,h*.08 h*.15,h*.1 h*.165,h*.13 h*.085,h*.21 h*.065,h*.56 h*.08,h*.62 h*.14,h*.65 h*.08,h*.68 h*.085,h*.76 h*.13,h*.865 h*.09,h*.89 0,h*.905 smooth
   box h*.034,h*.11,h*.034 round .03 at 0,h*.89,0
   box h*.09,h*.034,h*.034 round .03 at 0,h*.935,0
 
-// Neck, head, jaw and mane flow into each other; ears and eyes are cut last.
+// A piece of a chess set, white; `knight ebony` is black. Neck, head, jaw and
+// mane flow into each other; ears and eyes are cut last.
 def knight kinds=1 h=5.9 : maple
   lathe 0,0 h*.26,0 h*.27,h*.04 h*.24,h*.1 h*.2,h*.14 h*.22,h*.17 h*.17,h*.2 0,h*.21 smooth
   solid 2.2,5,4.4 smin(smin(limb(p*(1.05,1,1),(0,.2,-.15),(0,2.3,-.62),1.02,.8),limb(p*(1.15,1,1),(0,2.3,-.62),(0,3.5,-.05),.8,.6),.25),smin(limb(p*(1.15,1,1),(0,3.45,.05),(0,2.55,1.3),.58,.36),limb(p*(1.3,1,1),(0,2.75,.2),(0,2.65,.4),.5,.45),.12),.12) res .045 at 0,1.05,0
@@ -281,11 +303,13 @@ def knight kinds=1 h=5.9 : maple
     tube 0,3.9,.02,.2 0,4.25,-.02,.15 0,4.62,.02,.05 flat .6 at (i-.5)*.62,1.05,0
     ball .085 at (i-.5)*.86,4.35,.5
 
+// Light and dark squares, `n` to a side and `cell` cm wide.
 mat squares_wood n=8 cell=5 : maple
   odd = fract((floor(p.x/cell)+floor(p.z/cell))*.5)*2*step(abs(p.x),n*cell*.5)*step(abs(p.z),n*cell*.5)
   line = smooth(.06,.02,min(abs(abs(p.x)-n*cell*.5),abs(abs(p.z)-n*cell*.5)))
   color = mix(color,rgb(.10,.045,.022)*(color/rgb(.54,.37,.215)),max(odd,line,step(n*cell*.5,max(abs(p.x),abs(p.z)))))
 
+// A chessboard without its men; `cell` is the width of a square.
 def chessboard cell=5 : squares_wood
   box cell*9.2,2,cell*9.2 round .2 cell cell
 
@@ -299,6 +323,7 @@ def _chess_side men=maple
   queen men at -2.5,0,17.5
   king men at 2.5,0,17.5
 
+// A chessboard with all its men set up.
 def chess : squares_wood
   chessboard
   _chess_side at 0,2,0
@@ -323,7 +348,8 @@ def rangefinder : anodised color rgb(.42,.42,.43)
     lathe 0,2 2.55,2 2.5,2.7 2.35,2.8 2.35,3.5 2.2,3.6 2.05,3.55 1.65,2.9 0,2.9 round .05 lacquer color rgb(.012,.012,.013)
     lathe 0,3 1.62,3 1.62,3.05 1.2,3.25 .6,3.36 0,3.4 smooth crystal tint rgb(.8,.85,1)
 
-// Quarter-sawn, both halves from one board: fine straight lines that mirror.
+// The top of a guitar: quarter-sawn, both halves from one board, with fine
+// straight lines that mirror.
 mat spruce color=rgb(.62,.355,.13)
   stock = .42,5,60
   x = abs(uv.x)
@@ -333,6 +359,7 @@ mat spruce color=rgb(.62,.355,.13)
   coat = 1
   coatrough = .03+.06*smooth(0,.6,sfbm(p*.15+3,4))
 
+// Bone, smooth and cream-coloured.
 mat bone color=rgb(.70,.63,.48)
   stock = 1.9,3.5,40
   color = color*(1+.1*sfbm(p*.8,3))
@@ -340,6 +367,7 @@ mat bone color=rgb(.70,.63,.48)
   sss = .4
   radius = (.08,.06,.04)
 
+// The inlay around the hole of a guitar.
 mat rosette : lacquer
   d = len(p.x,p.y-33.2)
   weave = step(.5,fract(atan(p.y-33.2,p.x)*14+floor(d*9)*.5))
@@ -348,7 +376,8 @@ mat rosette : lacquer
 def _guitar_plate h=.35 open=5 : spruce
   extrude 0,33.2 9,32.6 16,28 19.3,20 17.6,12 13.2,5 12,1 13.2,-5 13.8,-10 11.4,-14.6 5,-16.2 0,-16.3 -5,-16.2 -11.4,-14.6 -13.8,-10 -13.2,-5 -12,1 -13.2,5 -17.6,12 -19.3,20 -16,28 -9,32.6 height h hole open round .08 smooth
 
-// Standing on its tail, strings to the front; 65 cm from nut to saddle.
+// An acoustic guitar, standing on its tail, strings to the front; 65 cm from
+// nut to saddle.
 def guitar top=spruce sides=mahogany : steel
   group tilt 90,0 at 0,33.2,-5
     _guitar_plate .3 0 sides

@@ -19,11 +19,11 @@ use std::rc::Rc;
 
 /// Parameter a definition may take to stand for this many copies in a row,
 /// so that one clump far away can replace a whole patch.
-const CROWD: &str = "crowd";
+pub(crate) const CROWD: &str = "crowd";
 /// Parameter a definition may take to be built from parts this many times
 /// larger, and fewer of them. What does not take it is made coarser from
 /// without.
-const COARSE: &str = "coarse";
+pub(crate) const COARSE: &str = "coarse";
 
 /// Triangles merged into one bed. Larger beds overlap less at their edges and
 /// are faster to trace, but there are several per level to keep in memory.

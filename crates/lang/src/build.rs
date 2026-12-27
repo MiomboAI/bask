@@ -85,6 +85,9 @@ impl Cache {
     }
 }
 
+/// Parameter by which a definition says how many different copies there are.
+pub(crate) const KINDS: &str = "kinds";
+
 /// Word in `Names` for the previous object, whatever it is.
 pub(crate) const LAST: &str = "\u{1}last";
 /// Entry of `Names` for the land that everything stands on.
@@ -490,11 +493,11 @@ impl<'a> Builder<'a> {
     pub(crate) fn call(&mut self, def: &Rc<Def>, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
         let mut bound = self.bind(def, args, at, names)?;
         let place = std::mem::take(&mut bound.place);
-        // Copies with a parameter `kinds` come in that many kinds. Copies of a
-        // kind draw the same random numbers and so share all their shapes.
+        // Copies of a kind draw the same random numbers and so share all their
+        // shapes.
         let own_seed = self.env.seed;
-        if let Some(p) = def.params.iter().find(|p| p.name == "kinds") {
-            let kinds = match (bound.vals.get("kinds"), &p.default) {
+        if let Some(p) = def.params.iter().find(|p| p.name == KINDS) {
+            let kinds = match (bound.vals.get(KINDS), &p.default) {
                 (Some(v), _) => v.num(),
                 (None, Some(e)) => self.env.value(e, at)?.num(),
                 (None, None) => None,

@@ -23,8 +23,13 @@ impl std::fmt::Display for Error {
 
 /// Closest candidate to a misspelt word, if any is close enough to suggest.
 pub fn nearest<'a>(word: &str, among: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    let limit = 1 + word.len() / 4;
-    among.map(|c| (distance(word, c), c)).filter(|(d, _)| *d <= limit).min().map(|(_, c)| c)
+    among.filter_map(|c| Some((closeness(word, c)?, c))).min().map(|(_, c)| c)
+}
+
+/// How many letters make the difference between a word and what may have been
+/// meant; none if it is another word.
+pub(crate) fn closeness(word: &str, meant: &str) -> Option<usize> {
+    Some(distance(word, meant)).filter(|d| *d <= 1 + word.len() / 4)
 }
 
 /// So many words are read at a glance.

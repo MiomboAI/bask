@@ -3,10 +3,11 @@
 use crate::ast::*;
 use crate::build::{Builder, Cache, Library, Names, STAGE};
 use crate::error::Error;
-use crate::eval::Clock;
+use crate::eval::{Clock, COLORS};
 use crate::events::{Event, Story};
 use crate::group::Group;
 use crate::idiom;
+use crate::lexicon::{self, Entry, File};
 use crate::listed::{self, gathered, Listed};
 use crate::look::is_look;
 use crate::names::Named;
@@ -31,7 +32,7 @@ use std::sync::Arc;
 
 /// The standard library, written in the language itself, and what its files
 /// are about. Names that begin with `_` are of use only within it.
-const STD: &[(&str, &str)] = &[
+pub(crate) const STD: &[File] = &[
     (MATERIALS, include_str!("../std/materials.em")),
     ("traces", include_str!("../std/traces.em")),
     ("table", include_str!("../std/objects.em")),
@@ -51,7 +52,7 @@ const STD: &[(&str, &str)] = &[
 ];
 /// Where the materials are that suit anything; those elsewhere belong to one
 /// thing.
-const MATERIALS: &str = "materials";
+pub(crate) const MATERIALS: &str = "materials";
 
 /// Fraction of the frame interval during which the shutter is open.
 const SHUTTER: f32 = 0.5;
@@ -257,8 +258,24 @@ impl Film {
             all.push((subject, things.iter().copied().filter(|n| !n.starts_with('_') && about(&l.defs[*n]) == subject).collect()));
         }
         let common = mats.into_iter().filter(|n| about(&l.mats[*n]) == MATERIALS).collect();
-        all.extend([(MATERIALS, common), ("treatments", mods), ("places", places), ("light", fixtures), ("look", looks)]);
+        let colors = COLORS.iter().map(|c| c.0).collect();
+        all.extend([(MATERIALS, common), ("colours", colors), ("treatments", mods), ("places", places), ("light", fixtures), ("look", looks)]);
         all
+    }
+
+    /// Every meaning of a word of the library, from its definition.
+    pub fn explain(&self, word: &str) -> Vec<Entry> {
+        lexicon::explain(&self.lib, STD, word)
+    }
+
+    /// Words of the library that may have been meant by one that is not in it.
+    pub fn like(&self, word: &str) -> Vec<&str> {
+        lexicon::like(&self.lib, STD, word)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn library(&self) -> &Library {
+        &self.lib
     }
 
     /// All names in the library: objects, materials, treatments, looks, places

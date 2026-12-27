@@ -21,6 +21,7 @@ pub mod group;
 pub mod idiom;
 pub mod lamps;
 pub mod letters;
+pub mod lexicon;
 mod listed;
 pub mod look;
 pub mod material;
@@ -42,7 +43,8 @@ pub mod view;
 pub mod vista;
 
 pub use build::Cache;
-pub use error::Error;
+pub use error::{nearest, Error};
 pub use events::{Event, Rest, What};
 pub use film::{Film, Glimpse, Stage, Survey};
+pub use lexicon::{Entry, Kind, Takes};
 pub use survey::{Lighting, Missed, Sight};

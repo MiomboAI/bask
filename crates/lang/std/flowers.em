@@ -18,6 +18,7 @@ mat petal color=rgb(.80,.79,.75) foot=rgb(.62,.66,.40) deep=.22 veins=.10
   bump = .012*line
   thin = 1
 
+// The stem of a flower.
 mat greenstem color=rgb(.125,.205,.055)
   color = color*(1+.35*sfbm((p.x*3,p.y*.3,p.z*3),3))
   rough = .5
@@ -33,6 +34,7 @@ mat strapleaf color=rgb(.115,.190,.070)
   bump = .008*line
   thin = 1
 
+// Dull leaves with veins to both sides.
 mat stalkleaf : strapleaf color=rgb(.090,.145,.036)
   line = 0
   side = abs(fract(uv.x)-.5)
@@ -42,6 +44,7 @@ mat stalkleaf : strapleaf color=rgb(.090,.145,.036)
   rough = .5
   spec = .25
 
+// The leaves of a rose, dark and firm.
 mat rosegreen : leafage color=rgb(.060,.115,.032) young=0
   rough = .3
 
@@ -53,6 +56,7 @@ mat floret color=rgb(.66,.40,.015)
   rough = .75
   spec = .2
 
+// Fine hairs on a stem.
 mat stemhair color=rgb(.90,.88,.66)
   through = .7
   rough = .6
@@ -71,6 +75,7 @@ def _stem h=20 r=.12 bow=1 cut=0 hairy=0 coarse=1 : greenstem
   else
     tube 0,0,0,r*1.2 bow*a,s+(h-s)*.4,bow*b,r 0,h,0,r straight seg 3
 
+// A daisy with a few leaves: white around yellow.
 def daisy h=22..38 r=2.4 cut=0 crowd=1 coarse=1 kinds=8 : petal
   long = if(cut>0,max(14,cut*(1.7..2.1)),h)
   few = max(8,floor(21/coarse))
@@ -110,6 +115,7 @@ mat poppypetal : petal color=rgb(.62,.058,.0012) foot=rgb(.24,.004,.003) deep=.3
   spec = .12
   sheen = .10
 
+// The dark threads around the heart of a poppy.
 mat poppyheart color=rgb(.028,.020,.034)
   through = .15
   thin = 1
@@ -165,8 +171,9 @@ def _poppyhead h=44 coarse=1 : greenstem
   _poppystem h h r .10 coarse coarse
   lathe 0,0 .12,0 .28,.10*k r*.86,.42*k r,.66*k r*.92,.84*k r*1.12,.88*k r*1.14,.93*k r*.4,k 0,1.02*k at 0,h,0 tilt -14..14 seg 20/coarse poppypod color mix(rgb(.205,.250,.125),rgb(.27,.19,.095),rnd()^3)
 
-// A plant with a few of its stems: beside the flower stand buds, seed heads,
-// smaller flowers and, up to half their height, leaves cut like feathers.
+// A field poppy with a few of its stems: beside the flower stand buds, seed
+// heads, smaller flowers and, up to half their height, leaves cut like
+// feathers.
 def poppy h=42..60 r=3..4.9 cut=0 crowd=1 coarse=1 kinds=16 : poppypetal
   long = if(cut>0,max(14,cut*(1.7..2.1)),h)
   s = r*crowd
@@ -233,9 +240,10 @@ mat tulipleaf : strapleaf color=rgb(.135,.188,.050)
   through = .40
   bump = .016*line-.02*smooth(.10,0,side)
 
-// `stage` runs from the bud, 0, to a flower that has opened in a warm room, 1;
-// then one sees its yellow foot and the stamens. In a vase leaves hide most of
-// the stems, one in three hangs over, and now and then a petal has gone.
+// A tulip with its leaves. `stage` runs from the bud, 0, to a flower that has
+// opened in a warm room, 1; then one sees its yellow foot and the stamens. In a
+// vase leaves hide most of the stems, one in three hangs over, and now and then
+// a petal has gone.
 def tulip h=26..36 r=1.9..3.1 cut=0 crowd=1 coarse=1 stage=pow(rnd(),1.3) kinds=12 : tulipetal
   long = if(cut>0,max(14,cut*(1.35..2.4)),h)
   s = r*crowd
@@ -272,6 +280,7 @@ def _roseleaf long=12 coarse=1 : rosegreen
   for i 4
     leaf long*.38 long*.25 widest .42 tip .7 teeth 12 fold .22 droop 34 wave .05 seg 12/coarse seed 0..99999 at 0,long*if(i<2,.14,.17),long*if(i<2,.32,.56) turn if(i%2<1,-74,74)
 
+// A garden rose with stem and leaves, red unless it has another colour.
 def rose h=34..46 r=3.2..3.9 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.62,.020,.045) foot rgb(.66,.35,.12) deep .10 veins .05
   long = if(cut>0,max(14,cut*(1.7..2.1)),h)
   s = r*crowd
@@ -286,6 +295,7 @@ def rose h=34..46 r=3.2..3.9 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.6
       bloom 5 s*.62 width s*.26 ring 5 widest .3 tip .9 core s*.12 open 80 closed 80 curl 40 seg 6/coarse seed 0..99999 rosegreen
       ball s*.19 seg 18/coarse greenstem scale 1,1.1,1 at 0,-.36*s,0
 
+// A cornflower on its thin stem, blue.
 def cornflower h=34..56 r=1.5..2.2 cut=0 crowd=1 coarse=1 kinds=12 : petal color rgb(.075,.095,.46) foot rgb(.10,.05,.33) deep .3
   long = if(cut>0,max(14,cut*(1.7..2.1)),h)
   s = r*crowd
@@ -298,6 +308,7 @@ def cornflower h=34..56 r=1.5..2.2 cut=0 crowd=1 coarse=1 kinds=12 : petal color
       bloom 9 s*.62 width s*.26 widest .8 foot .3 notch .4 core s*.10 open 44 closed 14 curl 20 cup 40 wave .1 seg 9/coarse seed 0..99999 petal color rgb(.12,.045,.44) foot rgb(.10,.03,.24)
       ball s*.27 seg 18/coarse greenstem scale 1,1.35,1 at 0,-.62*s,0
 
+// A buttercup: small, yellow and shining.
 def buttercup h=22..36 r=1.15 cut=0 crowd=1 coarse=1 kinds=8 : petal color rgb(.80,.52,.008) foot rgb(.70,.50,.02) veins .04 rough .28 spec .5
   long = if(cut>0,max(14,cut*(1.7..2.1)),h)
   s = r*crowd
@@ -319,6 +330,7 @@ mat sunheart far=8 : floret color=rgb(.080,.036,.012)
   color = mix(color,rgb(.62,.30,.012),smooth(.5,.2,c)*smooth(.45,.85,out))*mix(.45,1.15,smooth(.6,.1,c))
   bump = .16*smooth(.6,0,c)
 
+// A sunflower, as tall as a man; its head hangs a little.
 def sunflower h=150..190 r=7..9 cut=0 crowd=1 coarse=1 kinds=6 : petal color rgb(.82,.42,.004) foot rgb(.70,.28,.004) deep .3 veins .14
   long = if(cut>0,max(20,cut*(1.7..2.1)),h)
   s = r*crowd

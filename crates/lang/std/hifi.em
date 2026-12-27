@@ -31,6 +31,8 @@ mat _label color=rgb(.42,.07,.03) : paper
 def _ringtext say="ALL RIGHTS RESERVED" high=.14 r=4.6 : matte
   text say high depth .004 flat warp ((r-p.z)*sin(p.x/r),p.y,-(r-p.z)*cos(p.x/r))
 
+// A long-playing record, lying flat. `say` is the title on its label, `sleeve`
+// the colour of that and `ink` of the letters.
 def record say="Night Songs" sleeve=rgb(.42,.07,.03) ink=rgb(.72,.63,.44) : vinyl
   lathe .36,0 5.1,0 5.6,.03 14.5,.03 14.9,0 15.1,.03 15.1,.15 14.9,.18 14.5,.145 5.6,.145 5.1,.19 .36,.19 .36,0 seg 180
   lathe .36,.192 5,.192 5,.2 .36,.2 seg 96 _label color sleeve
@@ -135,6 +137,8 @@ def _armrest : anodised color rgb(.40,.40,.41)
   box .22,.75,.9 round .09 _black at .64,3.7,0
   tube .64,4.4,0 .5,4.95,0 -.2,5.15,0 -.75,4.95,0 radius .11 _black
 
+// A record player with a record turning under its needle; `turning 0` stops it.
+// `deck` is the colour of its top.
 def turntable say="Night Songs" sleeve=rgb(.42,.07,.03) deck=rgb(.014,.014,.015) turning=1 : walnut
   a = turning*t*200
   for i 2
@@ -178,6 +182,7 @@ def _earcup : plastic color rgb(.026,.022,.019) rough .38
   for i 2
     cyl .42 .7 round .06 steel polished tilt 0,90 at (i-.5)*8.2+.35,2.45,0
 
+// Large headphones, laid down.
 def headphones : _pad
   tube 8.9*cos(u*3.1416),2.45,-7.4-7.6*sin(u*3.1416)^.9 radius 1.55 flat .34
   tube 9.25*cos(u*3.1416),2.45,-7.4-7.95*sin(u*3.1416)^.9 radius .9 flat .12 plastic color rgb(.026,.022,.019)

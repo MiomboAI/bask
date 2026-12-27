@@ -52,7 +52,8 @@ def _strap long=7 tip=1 : strap
 def _baton l=.3 w=.08 : steel polished
   extrude -w*.5,0 w*.5,0 0,-.035 height l tilt 90,0 at 0,0,-l*.5
 
-// The hands go, eight steps a second; `on watch.face` leaves the strap out.
+// A wristwatch lying on its strap. The hands go, eight steps a second; `on
+// watch.face` leaves the strap out.
 def watch hour=10 minute=8 dial=rgb(.012,.028,.085) brand="MERIDIAN" say="AUTOMATIC" date="26" : steel polished
   sec = 36+floor(t*8)/8
   silver = rgb(.72,.72,.70)

@@ -12,17 +12,19 @@
 fixture softlight up=38
   panel 72,86 nits 1000 kelvin 5200 fade .6 hidden at 0,-43,-130
 
-// Cloth stretched over a black box.
+// What a photographer lights things with: cloth stretched over a black box.
 fixture softbox w=70 h=95 up=38 unseen=1 : matte color=#0b0b0c
   panel w,h nits 1000 kelvin 5400 fade .65 at 0,-h/2,-130
   for i 2
     box 2.4,h+4.8,7 round .4 at (i-.5)*(w+2.4),-h/2-2.4,-128
     box w,2.4,7 round .4 at 0,(i-.5)*(h+2.4)-1.2,-128
 
+// A long, narrow softbox: it draws a line of light on whatever is glossy.
 fixture strip w=16 h=130 up=30 unseen=1
   softbox w=w h=h
 
-// A shallow white bowl; the disc in front of its lamp leaves a ring.
+// A shallow white bowl for portraits and food; the disc in front of its lamp
+// leaves a ring.
 fixture dish up=45 unseen=1 : matte color=#0c0c0d
   panel 56,56 round nits 1000 kelvin 5500 at 0,-28,-110
   lathe 0,0 9,0 9,1 0,1 tilt 90,0 at 0,0,-103
@@ -43,25 +45,28 @@ fixture window w=130 h=160 cols=3 rows=3 unseen=1 : paint color=#e8e6e0
 
 // --- Lamps
 
-// A ball of paper over bamboo hoops.
+// A paper lantern: a ball of paper over bamboo hoops.
 fixture lantern r=19 up=28 : bamboo
   bulb r lumens 800 kelvin 2700 at 0,-r,-115
   for i 7
     y = (i-3)*r*.27
     tube sqrt(r*r-y*y)*1.006*sin(u*6.2832),y,sqrt(r*r-y*y)*1.006*cos(u*6.2832)-115 radius .12 seg 6
 
+// The desk lamp of the library, switched on.
 fixture desklamp
   lamp h=46 turn 90 at 0,0,-40
 
-// Two strings of small bulbs, one behind the other.
+// Small bulbs on two strings, one behind the other.
 fixture garland n=14 w=230 sag=30
   fairylights n=n w=w sag=sag rise=16 at 0,16,-130
   fairylights n=n w=w*1.2 sag=sag rise=30 turn 180 at 20,30,-175
 
+// A row of `n` burning candles.
 fixture candles n=5
   for i n
     candle 6..15 r=2.6..3.6 at (i-(n-1)/2)*9+rnd(-1.5,1.5),0,-52+rnd(-8,8)
 
+// A brass chandelier with `n` bulbs like candles, hanging from above.
 fixture chandelier n=7 up=62 : brass
   for i n
     a = i*6.2832/n
@@ -70,7 +75,7 @@ fixture chandelier n=7 up=62 : brass
     bulb 1.5 lumens 300 kelvin 2550 at 34*sin(a),146.6,-70+34*cos(a)
   lathe 0,-9 3,-8 5,-3 2,2 1.5,10 3,14 1,18 1,80 0,80 smooth seg 32 at 0,130,-70
 
-// Glass tubes bent to a frame around an arrow.
+// A neon sign: glass tubes bent to a frame around an arrow.
 fixture neon w=84 h=44 color=#ff4a2a up=16 : matte color=#161616
   for i 2
     panel w,1.7 nits 1000 color=color at 0,(i-.5)*h-.8,-150
@@ -82,14 +87,14 @@ fixture neon w=84 h=44 color=#ff4a2a up=16 : matte color=#161616
 
 // --- What shines by itself in a room
 
-// Pictures that change now and then, and never stand quite still.
+// A television: pictures that change now and then, and never stand quite still.
 fixture tv w=112 h=63 : plastic color=#0a0a0b
   cut = cellid(floor(t*.45))
   panel w,h nits 200+500*cut+90*wobble(1.7) kelvin 5200+5200*cellid(floor(t*.45)+9) fade .3 at 0,4,-190
   box w+3,h+3,4 round .6 at 0,2.5,-192.6
   box 60,2,22 round .5 at 0,-2,-192
 
-// Logs burning in a brick hearth.
+// An open fire: logs burning in a brick hearth.
 fixture fireplace w=84 h=62 : brick
   for i 2
     box 26,h+30,34 round .5 at (i-.5)*(w+26),0,-205
@@ -103,6 +108,7 @@ fixture fireplace w=84 h=62 : brick
 
 // --- In the street
 
+// A street lamp on its post, orange, more than 4 m high.
 fixture streetlamp : iron
   cyl 7 440 top 4 at 0,0,-300
   tube 0,440,-300 0,462,-290 0,466,-262 0,462,-250 radius 2.6

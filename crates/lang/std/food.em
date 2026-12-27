@@ -48,13 +48,15 @@ mat batter kind=0 high=1.6 brown=1 done=.5 color=rgb(.79,.63,.335)
   bump = (.022*sfbm(q*7,4)-.045*pore)*side+(.009*sfbm(q*(6,1,6),4)-.012*smooth(.09,.03,cells(q*(1.7,.1,1.7))))*skin
   soaks = .1
 
-// No two spread alike in the pan: each has lobes where it ran out, a thick side
-// and a thin one, and a rim that sags over what it lies on.
+// One pancake; `stack 5 pancake` piles them up. No two spread alike in the pan:
+// each has lobes where it ran out, a thick side and a thin one, and a rim that
+// sags over what it lies on.
 def pancake k=floor(0..6) done=0..1 : batter
   lathe 0,0 4.9,0 5.75,.2 6.05,.55 6.08,1.02 5.7,1.42 5,1.59 0,1.6 smooth kind k done done scale .85..1.06,.74..1.2,.85..1.06 warp (p.x,p.y*(1+.14*sin(atan(p.z,p.x)+k*1.9)*smooth(0,5,len(p.x,p.z)))+smooth(2.5,6,len(p.x,p.z))*(.16*sin(2*atan(p.z,p.x)+k*2.4)+.12*sin(3*atan(p.z,p.x)+k*4.1)+.07*sin(5*atan(p.z,p.x)+k*1.7)),p.z)
 
 // ---- Dairy.
 
+// Butter: pale and soft, melting where it stands on something warm.
 mat buttery color=rgb(.85,.69,.33)
   foot = smooth(.2,.03,p.y+.08*sfbm(p*1.5,2))
   color = color*(1+.04*sfbm(p*.8,3)+.03*sfbm(p*6,3))*mix((1,1,1),(1,.9,.6),.75*foot)
@@ -63,9 +65,10 @@ mat buttery color=rgb(.85,.69,.33)
   radius = (.045,.035,.02)
   bump = (.010*sfbm(p*(.7,9,.7),3)+.012*sfbm(p*(1.1,5,1.1),3))*(1-foot)
 
-// A pat cut from the block. The more of it has melted, the rounder its edges,
-// the lower its corners and the wider it sags at the foot, in a puddle that
-// reaches into what it lies on, so that it follows every dip.
+// A pat of butter on something warm; `melt` is how far it has melted, 0 to 1.
+// The more, the rounder its edges, the lower its corners and the wider it sags
+// at the foot, in a puddle that reaches into what it lies on, so that it follows
+// every dip.
 def butter kinds=4 melt=.5 : buttery
   k = rnd()*50
   r = .04+.32*melt
@@ -106,6 +109,7 @@ def _blueberry_up kinds=9
     for i 5
       extrude -.10,.13 -.13,.2 -.10,.27 -.02,.29+.09*rnd() .05,.26 .11,.24 .13,.18 .10,.13 height .025 _crown warp (p.x,p.y+1.475+(.05...14)*smooth(.12,.3,p.z)-.75*p.z*p.z,p.z) turn i*72+(-9..9)
 
+// A blueberry with its bloom, each lying another way.
 def blueberry
   _blueberry_up tilt -100..100,-60..60 turn 0..360
 
@@ -172,11 +176,13 @@ def _strawberry_up kinds=6
       _calyx_leaf inner step(8,i) at 0,3.5+.012*i,0 turn i*if(i<8,45,72)+(-14..14)
     tube 0,3.4,0,.15 .06,3.8,.03,.09 .2...4,4.4,.1,.075 .4...8,4.7..5.2,.2,.07 radius 1 sepal
 
+// A ripe strawberry with its leaves, lying on its side.
 def strawberry
   _strawberry_up tilt 75..108,0 turn 0..360 scale .8..1.12
 
 // ---- Citrus.
 
+// The peel of a lemon or an orange, full of pores.
 mat rind color=rgb(.76,.45,.008) kind=0
   c = p*7+kind+.3*sfbm(p*2,2)
   dip = smooth(.42,.10,cells(c))*(.5+.7*cellid(c))
@@ -241,12 +247,15 @@ def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 seeds=2 skin=rgb(.76,.45,.008)
     lathe 0,.5 r*.99,.5 pulp r r parts parts kind k color flesh skin skin
     lathe r*.99,0 0,0 pulp r r parts parts kind k color flesh skin skin
 
+// A lemon. `lemon half` is cut across, `lemon slice` is a round of it.
 def lemon half=off slice=off
   _citrus cut half+2*slice tilt (half+slice<.5)*(82..98)+half*(38..48),0 turn if(half,-40..40,0..360)
 
+// An orange. `orange half` is cut across, `orange slice` is a round of it.
 def orange half=off slice=off
   _citrus r 3.7 long 7.1 parts 10 cut half+2*slice skin rgb(.62,.20,.008) flesh rgb(.86,.21,.006) tilt (half+slice<.5)*(20..98)+half*(38..48),0 turn if(half,-40..40,0..360)
 
+// A lime. `lime half` is cut across, `lime slice` is a round of it.
 def lime half=off slice=off
   _citrus r 2.3 long 5.6 parts 10 seeds 0 cut half+2*slice skin rgb(.09,.16,.012) flesh rgb(.42,.52,.10) tilt (half+slice<.5)*(82..98)+half*(38..48),0 turn if(half,-40..40,0..360)
 
@@ -291,6 +300,7 @@ mat slice : crumb
   brown = smooth(-.4,-.08,boxed(p-(0,p.y,.8),(7.6,20,8.2))-1.2-.5*smooth(1,-4,p.z)+.25*sfbm(p*(.4,.1,.4)+kind,3))
   color = mix(color,rgb(.42,.19,.06),brown)
 
+// An oval loaf with a floured crust, slashed and torn open.
 def bread kinds=3 : crust
   lathe 0,0 7.6,0 9.3,.9 10.2,3 9.6,5.6 6.9,7.9 3,8.8 0,9 smooth kind rnd()*50 scale 1.25,1,.72
 
@@ -301,6 +311,7 @@ def bread_slice kinds=3 thick=1.3 : crust
 
 // ---- Coffee.
 
+// Roasted coffee, dark brown.
 mat roasted color=rgb(.058,.026,.013)
   stock = .7,1.6,7
   crease = smooth(.055,.015,abs(p.z-.05*sin(p.x*6)))*step(.55,n.y)
@@ -312,11 +323,13 @@ mat roasted color=rgb(.058,.026,.013)
   displace = -.11*crease+.018*sfbm(p*4,3)
   bump = .003*sfbm(p*(9,9,14),3)
 
+// A roasted coffee bean. `pile 80 coffee_bean` is a heap of them.
 def coffee_bean kinds=5 : roasted
   solid 1,.42,.74 -smin(.36-.36*len(p.x/.47,(p.y-.36)/.35,p.z/.345),.395-p.y-.5*p.z*p.z-.16*p.x*p.x,.04) res .02 tilt 0..180,0..60 scale .9..1.1
 
 // ---- More fruit.
 
+// The flesh of a raspberry, full of juice.
 mat drupe color=rgb(.31,.006,.016)
   color = color*(1+.25*sfbm(p*2+id*30,2))
   rough = .34+.1*sfbm(p*5+id*9,2)
@@ -331,9 +344,11 @@ def _raspberry_up kinds=4 : drupe
       ball .21..0.25 seg 20 at 0,-.2,0
       tube 0,.2,0 .02..0.07,.27,0 .06..0.18,.26...38,.03 radius .004 seg 5 color rgb(.42,.20,.08)
 
+// A raspberry lying on its side.
 def raspberry
   _raspberry_up tilt 60..125,0 turn 0..360 scale .88..1.08
 
+// The dark skin of a cherry, smooth and wet.
 mat glossy_skin color=rgb(.22,.008,.012) wax=.15
   color = color*(1+.35*sfbm(p*.8+id*50,4))
   rough = .3
@@ -343,6 +358,7 @@ mat glossy_skin color=rgb(.22,.008,.012) wax=.15
   radius = (.15,.03,.03)
   bump = .002*sfbm(p*3,3)
 
+// What a fruit hung from.
 mat stalk color=rgb(.16,.17,.045)
   color = mix(color,rgb(.16,.08,.035),smooth(-.2,.5,sfbm(p*(1.5,.5,1.5)+id*20,3)))
   rough = .6
@@ -352,9 +368,11 @@ def _cherry_fruit kinds=4 long=3.6..5 : glossy_skin
   lathe 0,.03 .4,0 .95,.35 1.18,1.05 1.08,1.65 .7,2 .3,1.95 0,1.72 smooth scale 1,1,.93..1
   tube 0,1.7,0 .05,long*.4,.05 .25,long*.75,.1 .7,long+1.2,.1 .72,long+1.25,.1,.1 radius .055 stalk
 
+// A dark cherry on its stalk.
 def cherry
   _cherry_fruit tilt 60..110,0 turn 0..360 scale .9..1.1
 
+// The skin of an apple: `color` in streaks where the sun was, `pale` elsewhere.
 mat apple_skin kind=0 color=rgb(.36,.022,.016) pale=rgb(.50,.36,.055)
   a = atan(p.z,p.x)
   l = p.y/7
@@ -371,10 +389,13 @@ mat apple_skin kind=0 color=rgb(.36,.022,.016) pale=rgb(.50,.36,.055)
   displace = .13*cos(5*a+kind)*(1-.7*smooth(1,5,p.y))+.16*sfbm(p*.2+kind,2)
   bump = .003*sfbm(p*2.5,3)
 
+// An apple on its stalk. `color` is its cheek, `pale` the side that had no sun:
+// `apple color #7a9a2a` is a green one.
 def apple kinds=4 color=rgb(.36,.022,.016) pale=rgb(.50,.36,.055) : apple_skin
   lathe 0,.9 .5,.55 1.3,0 2.4,.35 3.5,2.1 3.85,3.9 3.45,5.6 2.4,6.7 1.3,6.75 .55,6.2 .2,5.5 0,5.35 smooth kind rnd()*50 color color pale pale scale .94..1.06,.92..1.06,.94..1.06
   tube 0,5.2,0 .08,6.3,0 .3..0.6,7.3,.1 .5..0.9,7.7,.15,.17 radius .11 stalk
 
+// The skin of a pear, yellow-green with brown dots.
 mat pear_skin kind=0 color=rgb(.42,.38,.055)
   dots = smooth(.16,.07,cells(p*2.6+kind))
   russet = smooth(.1,.5,sfbm(p*.5+kind,5)+.9*smooth(7.5,9.6,p.y)+.7*smooth(1,0,p.y)-.1)
@@ -388,10 +409,12 @@ mat pear_skin kind=0 color=rgb(.42,.38,.055)
   displace = .22*sfbm(p*.22+kind,3)
   bump = .006*sfbm(p*3,4)-.01*dots
 
+// A pear, standing.
 def pear kinds=4 : pear_skin
   lathe 0,.35 .6,.1 1.5,0 2.9,1.1 3.45,2.9 3.05,4.7 2,6.3 1.5,7.7 1.25,8.9 .75,9.6 .3,9.6 0,9.45 smooth kind rnd()*50 scale .94..1.06,.92..1.06,.94..1.06 warp (p.x+.012*p.y*p.y,p.y,p.z)
   tube .9,9.3,0 1.05,10.4,0 1.5,11.6,.2,.16 radius .13 stalk
 
+// The skin of a dark grape under its bloom.
 mat grape_skin color=rgb(.10,.012,.028)
   bloom = smooth(-.2,.45,sfbm(p*1.1+id*50,4))
   color = mix(color*(1+.5*sfbm(p*.7+id*9,3)),rgb(.22,.22,.27),.45*bloom)
@@ -401,7 +424,8 @@ mat grape_skin color=rgb(.10,.012,.028)
   sss = .55
   radius = (.35,.12,.1)
 
-// Hidden stalks under two layers of berries.
+// A bunch of `n` dark grapes, lying there: hidden stalks under two layers of
+// berries.
 def grapes kinds=2 n=90 : grape_skin
   solid 12,7,18 (len(p.x/(3.1-.15*p.z),(p.y-3.2)/1.3,p.z/7.4)-1)*1.5 stalk
     cover n*.6 gap -.7
@@ -410,6 +434,7 @@ def grapes kinds=2 n=90 : grape_skin
       ball .86..1.05 seg 40 scale .95..1.03,1.02..1.15,.95..1.03 at 0,-.6..0,0
   tube 0,3.6,-6.6 0,4.6,-8.6 .5,4.9,-10.2 radius .22 stalk
 
+// The skin of a ripe tomato.
 mat tomato_skin kind=0 color=rgb(.47,.020,.007)
   a = atan(p.z,p.x)
   top = smooth(1.9,.4,len(p.x,p.z)+.6*sfbm(p+kind,2))*step(3,p.y)
@@ -422,6 +447,7 @@ mat tomato_skin kind=0 color=rgb(.47,.020,.007)
   radius = (.3,.05,.03)
   displace = .2*cos(5*a+2*sfbm(p*.2+kind,2))*smooth(4,.6,len(p.x,p.z))+.16*sfbm(p*.25+kind,2)
 
+// A tomato with its green star.
 def tomato kinds=4 : tomato_skin
   lathe 0,.25 1.2,0 2.7,.7 3.55,2.5 3.2,4.3 2.1,5.15 .9,4.95 0,4.6 smooth kind rnd()*50 scale .94..1.06,.92..1.06,.94..1.06
   for i 5
@@ -447,6 +473,7 @@ def _basil_leaf kinds=4 long=3.4..5 : leaf
   w = long*.36
   extrude 0,0 w*.55,long*.04 w*.98,long*.24 w,long*.46 w*.76,long*.7 w*.34,long*.9 0,long*1.02 -w*.34,long*.9 -w*.76,long*.7 -w,long*.46 -w*.98,long*.24 -w*.55,long*.04 height .03 smooth long long warp (p.x*.92,p.y+w*.34*sin(min(abs(p.x)/w,1)*2.5)+.075*w*pow(abs(sin(3.1416*(p.z-.9*abs(p.x)+.7*p.x*p.x/long)/long*5.4)),.7)*smooth(.02,.5,abs(p.x)/w)+.8*sin(p.z/long*2.6)-.35*p.z/long,p.z)
 
+// The tip of a basil plant: a few leaves on a stem.
 def basil : leaf
   for i 4
     _basil_leaf long i*.35+(3..4) at 0,.35*i,0 turn i*95+(-15..15)
@@ -473,8 +500,8 @@ def _mint_leaf kinds=6 long=3.6 lift=.3 : _mint
   k = rnd()
   extrude ((sin(u*tau)*(1.10+.35*cos(u*tau))*(1+.16*fract(6.5-6.5*cos(u*tau)))*w),(.5-.5*cos(u*tau))*long) height .02 long long warp (p.x*(.94-.10*k),p.y+(.25+.3*k)*abs(p.x)+lift*long*(sin(p.z/long*2.3)-.34*p.z/long)+.07*sin(p.z*4.5+k*9)*abs(p.x)+.05*sin(p.z*3+p.x*4+k*9),p.z)
 
-// A sprig that lies there: pairs of leaves, each across the last, smaller and
-// closer together towards the tip.
+// A sprig of mint that lies there: pairs of leaves, each across the last,
+// smaller and closer together towards the tip.
 def mint long=6 : _mint color rgb(.12,.15,.05)
   tube 0,.13,0 long*.3,.2,.12 long*.65,.5,-.05 long,1.0,.05 radius .13 seg 6
   for i 3
@@ -487,6 +514,7 @@ def mint long=6 : _mint color rgb(.12,.15,.05)
 
 // ---- Eggs and cheese.
 
+// White of egg; `fried` browns its edge.
 mat eggwhite r=4 yolk=1.7 kind=0 fried=1
   d = len(p.x,p.z)+.5*sfbm(p*.5+kind,3)
   lace = fried*smooth(r-.7,r+.1,d)*smooth(-.35,.25,sfbm(p*1.6+kind,4)+.25)
@@ -498,6 +526,7 @@ mat eggwhite r=4 yolk=1.7 kind=0 fried=1
   radius = (.35,.3,.22)
   displace = fried*(.10*sfbm(p*.9+kind,4)*smooth(1.2,2.4,d)+.05*lace*sfbm(p*3+kind,3)-.10*smooth(.35,.15,cells(p*1.1+kind))*smooth(r-1.8,r-.6,d))
 
+// Yolk of egg: liquid and shiny, or hard with `set 1`.
 mat yolk color=rgb(.80,.30,.008) set=0
   color = mix(color,rgb(.82,.50,.06),set)*(1+.06*sfbm(p*1.5,3))
   rough = mix(.2,.8,set)
@@ -507,11 +536,13 @@ mat yolk color=rgb(.80,.30,.008) set=0
   radius = (.25,.1,.02)
   bump = set*.02*sfbm(p*5,4)
 
+// An egg from the pan, its yolk up.
 def fried_egg kinds=3 : eggwhite
   k = rnd()*50
   lathe 0,0 3.7,0 4,.09 3.8,.22 2.8,.38 1.5,.6 0,.7 smooth kind k warp (p.x*(1+.13*sin(atan(p.z,p.x)*2+k)+.10*sin(atan(p.z,p.x)*3+2*k)),p.y,p.z*(1+.13*sin(atan(p.z,p.x)*2+k)+.10*sin(atan(p.z,p.x)*3+2*k)))
   lathe 1.75,.35 1.68,.85 1.35,1.25 .75,1.5 0,1.58 smooth yolk at .2,0,-.15
 
+// The shell of a brown egg.
 mat eggshell color=rgb(.50,.25,.125)
   stock = 1.1,2.5,20
   color = color*(1+.10*sfbm(p*1.1+id*50,4))*(1+.35*smooth(.12,.04,cells(p*2.2+id*30))*step(.6,rnd()))
@@ -520,6 +551,7 @@ mat eggshell color=rgb(.50,.25,.125)
   radius = (.12,.08,.06)
   bump = .004*sfbm(p*7,3)-.003*smooth(.3,.1,cells(p*9))
 
+// A brown egg lying on its side. `egg half` is a boiled one, cut open.
 def egg half=off : eggshell
   if half
     lathe 0,0 .8,.12 1.65,.95 2.05,2.1 2.15,2.2 smooth eggwhite fried 0 scale 1,1,1.28
@@ -528,6 +560,7 @@ def egg half=off : eggshell
   else
     lathe 0,0 .8,.12 1.75,1 2.18,2.4 1.85,4.1 1.1,5.3 .5,5.72 0,5.82 smooth tilt 84..96,0 turn 0..360 scale .95..1.05
 
+// Firm yellow cheese.
 mat cheese_paste color=rgb(.90,.70,.27)
   color = color*(1+.05*sfbm(p*.35,3))
   rough = .42+.08*sfbm(p*1.3,3)
@@ -535,6 +568,7 @@ mat cheese_paste color=rgb(.90,.70,.27)
   radius = (.16,.12,.05)
   bump = .012*sfbm(p*(.8,4,.8),4)
 
+// A wedge of cheese with holes in it.
 def cheese kinds=3 : cheese_paste
   k = rnd()*50
   solid 13,6,11 max(boxed(p-(0,2.9,0),(11.6,5.5,9))-.15,.42*p.x+.91*abs(p.z)-2.6)+.08*sfbm(p*.35+k,3) cut if(cellid(p*.42+k)>.5,.42*cellid(p*.42+k)-cells(p*.42+k),-.3)*2.2 inner cheese_paste res .07
@@ -592,9 +626,11 @@ mat flaky : pastry
   color = mix(color*1.5,pale,.7*cellid(p*.5+kind))
   displace = 0
   through = .3
+// A flake of what crumbles off a croissant.
 def flake kinds=7 size=.2...75 : flaky kind rnd()*50
   extrude 0,-.4*size .5*size,-.3*size .3*size,.1*size .55*size,.4*size -.1*size,.5*size -.45*size,.2*size -.35*size,-.25*size height .02 warp (p.x,p.y+(.3..1.1)*(p.x*p.x+.3*p.z*p.z)/size,p.z)
 
+// A croissant, with `crumbs` flakes of it lying around.
 def croissant kinds=4 crumbs=14 : pastry
   tube 6*sin(1.267*(2*u-1)),.84*(.8+2*(1-pow(abs(2*u-1),1.9))),4-6*cos(1.267*(2*u-1)),.8+2*(1-pow(abs(2*u-1),1.9)) flat 1.1 kind rnd()*50 warp (p.x,-smin(-p.y,0,.25),p.z) scale .95..1.06
   // Leaves that have come loose on top.
@@ -607,6 +643,7 @@ def croissant kinds=4 crumbs=14 : pastry
     d = if(rnd()<.6,8.7..10.2,1.6..3.6)
     flake at d*sin(a),0,4-d*cos(a) turn 0..360
 
+// A baked cookie: cracked, browner towards its edge.
 mat cookie_dough kind=0 color=rgb(.50,.27,.095)
   stock = .7,.8,3
   q = p+kind
@@ -619,6 +656,7 @@ mat cookie_dough kind=0 color=rgb(.50,.27,.095)
   displace = .10*sfbm(q*.6,3)+.05*sfbm(q*2,3)-.15*smooth(.2,.03,c)*step(.4,n.y)
   bump = .02*sfbm(q*6,4)
 
+// Dark chocolate that is firm; what is poured is called `chocolate`.
 mat cocoa color=rgb(.075,.030,.015)
   stock = 1.3,1.4,5
   color = color*(1+.12*sfbm(p*.8+id*20,3))
@@ -629,6 +667,7 @@ mat cocoa color=rgb(.075,.030,.015)
   radius = (.05,.03,.02)
   bump = .004*sfbm(p*2,3)
 
+// A cookie with pieces of dark chocolate.
 def cookie kinds=4 : cookie_dough
   lathe 0,0 3.4,0 3.9,.18 3.85,.5 3.2,.85 1.8,1.08 0,1.15 smooth kind rnd()*50 warp (p.x*(1+.05*sin(atan(p.z,p.x)*3)),p.y,p.z)
     cover 18 where step(.35,p.y)*step(len(p.x,p.z),3.3)
@@ -641,6 +680,7 @@ mat shortbread : cookie_dough color=rgb(.60,.38,.16)
   color = mix(color,rgb(.40,.19,.055),.6*smooth(2.6,3.3,len(p.x,p.z)))*(1-.4*hole)
   displace = .10*cos(a*22)*(1-abs(n.y))+.05*sfbm(q*.9,3)-.3*hole
 
+// A round shortbread.
 def biscuit kinds=3 : shortbread
   lathe 0,0 3.1,0 3.25,.12 3.25,.55 3.05,.72 0,.75 kind rnd()*50
 
@@ -649,11 +689,13 @@ mat squares : cocoa
   gap = min(abs(fract(p.x/2+.5)-.5),abs(fract(p.z/2+.5)-.5))*2
   displace = -.34*smooth(.3,.04,gap)*step(.4,n.y)
 
+// A bar of dark chocolate, `w` by `d` squares of 2 cm.
 def chocolate w=4 d=6 : squares
   box w*2,.95,d*2 round .12
 
 // ---- Sweet and spice.
 
+// Sugar pressed into lumps, that glitters.
 mat sugar color=rgb(.80,.79,.75)
   stock = 1.6,2,6
   g = hash(floor(p*17))
@@ -665,6 +707,7 @@ mat sugar color=rgb(.80,.79,.75)
   displace = .035*sfbm(p*2.2,2)
   bump = .02*cells(p*17)
 
+// A lump of sugar.
 def sugar_cube kinds=4 : sugar
   box 1.55,1.35,1.55 round .07
 
@@ -677,6 +720,7 @@ mat _crack kind=0 : air
 mat _needle : air
   bump = 0
 
+// An ice cube, clear around a cloudy heart. It floats in a drink.
 def ice_cube size=2.6 kinds=4 : ice
   k = rnd()*50
   m = size*.5
@@ -702,7 +746,8 @@ mat bark color=rgb(.22,.082,.030)
   rough = .75
   bump = .022*fibre
 
-// Quills: a strip rolled in from both sides, dried a little crooked.
+// A stick of cinnamon: a strip of bark rolled in from both sides, dried a
+// little crooked.
 def cinnamon : bark
   k = rnd()*50
   for i 2
@@ -718,14 +763,18 @@ mat almond_skin color=rgb(.20,.072,.024)
   sheen = .1
   bump = .03*l*smooth(1.25,.9,abs(p.z))
 
+// An almond in its brown skin.
 def almond kinds=5 : almond_skin
   solid 1.4,.9,2.8 (len(p.x/.6,(p.y-.42)/.38)-.95*sqrt(max(1+p.z/1.3,0))*pow(max(1-p.z/1.3,.0001),.8))*.38 res .04 scale .88..1.1 turn 0..360 tilt 0..14,0
 
+// A wooden dipper for honey, standing on its ribbed head; `tilt` lays it down
+// or holds it.
 def honey_dipper : birch
   lathe 0,0 .45,.05 .9,.35 1.12,.6 1.12,.72 .55,.85 .55,.98 1.3,1.1 1.3,1.25 .6,1.38 .6,1.5 1.38,1.62 1.38,1.77 .6,1.9 .6,2.02 1.3,2.14 1.3,2.29 .55,2.42 .55,2.54 1.05,2.66 1.05,2.8 .45,3 .42,3.6 .36,8 .4,13 .5,14.6 .3,15.2 0,15.25 round .05 tilt 88,0
 
 // ---- Sushi.
 
+// Cooked rice, as sushi is made of.
 mat rice color=rgb(.74,.71,.63)
   stock = 1.1,1.5,3
   color = color*(1+.06*(id-.5)+.05*sfbm(p*3,2))
@@ -748,6 +797,7 @@ mat salmon color=rgb(.62,.115,.030)
   radius = (.24,.06,.035)
   bump = .02*sfbm((s*3,uv.y*.8,id*9),3)
 
+// Dried seaweed, nearly black.
 mat nori color=rgb(.011,.016,.008)
   stock = .4,1.5,8
   color = color*(1+.5*sfbm(p*2,4))
@@ -755,6 +805,7 @@ mat nori color=rgb(.011,.016,.008)
   spec = .7
   bump = .02*sfbm(p*(3,1.2,3),4)
 
+// The flesh of a cucumber.
 mat cucumber color=rgb(.40,.52,.20)
   stock = 1,1.5,3
   seed = smooth(.35,.2,cells(p*(2.6,1,2.6)+id*9))*smooth(.55,.2,abs(p.z))
@@ -764,7 +815,8 @@ mat cucumber color=rgb(.40,.52,.20)
   sss = .7
   radius = (.12,.14,.06)
 
-// Pressed by hand: grains lie close along the block, a few stand off.
+// Sushi: a slice of `fish` on rice, pressed by hand: grains lie close along the
+// block, a few stand off.
 def nigiri kinds=3 fish=salmon : rice
   k = rnd()*50
   solid 6.4,2.2,3.4 boxed(p-(0,.98,0),(3.9,.9,1.2))-.5+.10*sfbm(p*.8+k,2)
@@ -772,7 +824,7 @@ def nigiri kinds=3 fish=salmon : rice
       ball .115 seg 10 scale .95,.8,2.2..2.8 turn 0..360 tilt -14..14,0 at 0,-.03,0
   band -3.05,.7 -2.8,1.65 -1.6,2.24 0,2.4 1.6,2.24 2.8,1.6 3.1,.62 width 2.7 thick .4 smooth fish warp (p.x+.22*p.z,p.y-.11*p.z*p.z+.10*sfbm((p.x*.6,k,p.z*.6),2),p.z+.10*sfbm((p.x*.7,k+9,0),2))
 
-// Cut face up, the filling in the middle.
+// Sushi: rice around `fish`, rolled in seaweed, cut face up.
 def maki kinds=3 fish=salmon : rice
   cyl 2 2.15 round .1
     cover 160 gap -.35 where step(2.1,p.y)*step(len(p.x,p.z),1.84)*step(.05,boxed(p,(2,9,1.1)))
@@ -781,7 +833,7 @@ def maki kinds=3 fish=salmon : rice
   box .95,2.27,.8 round .14 fish at .42,0,.05 turn 4..16
   box .72,2.24,.85 round .12 cucumber at -.5,0,-.02 turn -12..4
 
-// A pair, square at the back and round at the tip.
+// A pair of chopsticks, square at the back and round at the tip.
 def chopsticks : walnut
   for i 2
     tube 0,.36,-11.4,.36 0,.28,3,.27 0,.2,11.4,.17 at (i-.5)*1.1,0,0 turn (i-.5)*3

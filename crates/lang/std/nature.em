@@ -16,6 +16,8 @@ mat soil color=rgb(.125,.082,.052) damp=.4
   displace = .9*clod+.8*crumb+3*sfbm(g*.02,3)+.25*sfbm(g*.9,3)
   bump = .05*sfbm(p*5,4)
 
+// The ground under grass, green from afar. What grows on it is `ground grass`
+// or `tuft`.
 mat grass : soil color=rgb(.050,.042,.024) damp=.3
   green = smooth(-.25,.35,sfbm(g*.07,4)+.4*sfbm(g*.01+5,3))
   color = mix(color,rgb(.070,.092,.028)*(1+.4*sfbm(p*.4,4)),.6+.35*green)
@@ -30,6 +32,7 @@ mat leaves : soil color=rgb(.085,.052,.028) damp=.3
   color = mix(color,mix(rgb(.036,.050,.013),rgb(.105,.128,.034),smooth(-.1,.5,tip+.5*sfbm(g*.05,3))),green)
   displace = displace+green*(1.6+1.5*sfbm(g*.12,3)+.5*tip)
 
+// Ground covered with moss. `mossy` lets it grow on something else.
 mat moss color=rgb(.055,.072,.018)
   g = (p.x,0,p.z)
   q = g+1.5*sfbm(g*.12,3)
@@ -42,6 +45,7 @@ mat moss color=rgb(.055,.072,.018)
   displace = 5*cushion+.5*tip+4*sfbm(g*.02,3)
   bump = .12*sfbm(p*4,4)
 
+// Pebbles of a beach, lying close.
 mat shingle color=rgb(.24,.215,.185)
   stock = 2.6,4,20
   g = (p.x,0,p.z)
@@ -98,6 +102,7 @@ mat pebble color=rgb(.235,.22,.195) damp=0 who=0 large=1 wet=-1000
   spec = mix(.22,.5,soaked)
   bump = large*(.22*sfbm(q*.8,5)+.5*chip)*(1-.5*soaked)
 
+// The rock of a cliff.
 mat rockface : pebble
   q = p/large+who
   displace = large*(3.6*sfbm(q*.045,4)+1.3*ridge(q*.10+3,2))
@@ -165,6 +170,7 @@ mod dunes high=900 every=9000
   long = .5+.5*sfbm(g*.00006+7,3)
   displace = displace+high*(.35+.9*long)*smin(s/.74,(1-s)/.26,.06)+high*.12*sfbm(g*.0006,3)
 
+// Long hills, up to `high` cm: `ground grass hills`.
 mod hills high=2500
   g = (p.x,0,p.z)
   displace = displace+high*(sfbm(g*.00007,6,.42)+.3*sfbm(g*.00003+3,2))
@@ -388,15 +394,18 @@ mat blade color=rgb(.135,.200,.052) dry=.12
   spec = .4
   thin = 1
 
+// A tuft of grass, `h` cm high. `sow tuft every 6` makes a lawn.
 def tuft crowd=1 coarse=1 h=16 : blade
   s = if(coarse>1,3,5)
   blades 16 h width .52*crowd radius 4.2*crowd lean 13 curl 46 seg s seed 0..99999
   blades 6 h*.55 width .42*crowd radius 4.8*crowd lean 30 curl 80 seg s seed 0..99999
 
+// The stalks of tall dry grass.
 mat haystalk : blade color=rgb(.26,.27,.10) dry=.4
   through = .3
   rough = .5
 
+// What tall dry grass bears at its top.
 mat hayear : blade color=rgb(.36,.31,.17) dry=.5
   through = .5
 
@@ -444,10 +453,12 @@ def _herb h=22..46 crowd=1 coarse=1 kinds=12 : greenstem
         blades 1 h*.15 width .07*coarse radius 0 lean 4 curl 0 seg 1 greenstem
         blades 22/coarse .55 width .30*coarse^.5 radius .5 lean 62 curl 20 seg 2 seed 0..99999 petal color if(kind<.5,rgb(.72,.54,.03),rgb(.74,.74,.68)) foot rgb(.45,.50,.12) at 0,h*.145,0
 
+// The stalks of reeds.
 mat cane : blade color=rgb(.19,.20,.085) dry=.35
   through = .15
   rough = .45
 
+// What reeds bear at their top.
 mat plume : hayear color=rgb(.15,.115,.095)
 
 // Reeds stand in shallow water, some taller than a man, with leaves all along
@@ -470,6 +481,7 @@ def dewdrop r=.025+.11*pow(rnd(),2.5) kinds=6 : water
 // ---- Trees. `growth` marks bark with uv.x around and uv.y along the wood, cm;
 // leaves are marked like blades.
 
+// White bark with black scars, more of them near the ground.
 mat birchbark color=rgb(.52,.47,.40)
   low = smooth(160,0,uv.y+60*sfbm(uv.x*.05,2))
   slit = smooth(.18,.42,sfbm((uv.x*.10,uv.y*1.1,id),4))
@@ -535,6 +547,7 @@ mat beechbark color=rgb(.160,.147,.120) : weathered
   spec = .2
   bump = .07*wrinkle+.10*grain+.4*blotch-.6*scar-.35*fissure-.08*pore+.06*crust+green*(.35+.45*sfbm(uv*.9,5))
 
+// Red-brown plates between dark furrows, orange further up.
 mat pinebark color=rgb(.23,.125,.075)
   q = (uv.x*.16,uv.y*.075,id)
   plate = smooth(.03,.22,crack(q+.25*sfbm(q*2,3)))
@@ -544,6 +557,8 @@ mat pinebark color=rgb(.23,.125,.075)
   rough = .9
   bump = mix(1.2,.25,high)*plate
 
+// The leaves of trees and bushes. `dry` is the share that has turned to `dead`:
+// `tree dry .5` in autumn.
 mat leafage color=rgb(.130,.196,.045) young=.4 dry=0 dead=rgb(.55,.36,.13)
   who = hash(floor(uv.x)+id*91)
   tone = 1+.5*(who-.5)+.35*sfbm(wp*.004,3)
@@ -563,6 +578,7 @@ mat leafage color=rgb(.130,.196,.045) young=.4 dry=0 dead=rgb(.55,.36,.13)
 // Young leaves of what grows in the shade.
 mat greenery : leafage young=.7
 
+// The needles of pines and firs.
 mat needle color=rgb(.052,.080,.034)
   who = hash(floor(uv.x)+id*91)
   color = mix(color,rgb(.18,.22,.07),.45*who*who)*(1+.4*sfbm(wp*.005,3))
@@ -571,7 +587,8 @@ mat needle color=rgb(.052,.080,.034)
   spec = .5
   thin = 1
 
-// `tree birch`, `tree pine 18m`: a different one each time.
+// A broad tree, or `tree birch`, `tree pine 18m`: a different one each time.
+// Without a number it is as high as its kind grows, 9 to 22 m.
 def tree h=0 birch=off pine=off fir=off palm=off coarse=1 crowd=1 kinds=12
   s = floor(0..99999)
   if birch
@@ -621,6 +638,7 @@ def _log long=420..950 coarse=1 kinds=4
   r = long*(.017..0.027)
   growth long r bare 1 limbs 0 stubs 11 gnarl .35 coarse coarse seed 0..99999 oakbark overgrown .5..1 leaves leafage at 0,-.25*r,0 tilt 86.5,0
 
+// The trunk of a palm, in rings.
 mat palmbark color=rgb(.21,.175,.135)
   ring = fract(uv.y*.16+.15*sfbm(uv*.06,2))
   color = color*(.55+.6*ring)*(1+.4*sfbm((uv.x*.5,uv.y*.05,id),4))
@@ -643,6 +661,7 @@ mat fallenleaf color=rgb(.30,.205,.115)
   spec = .4
   thin = 1
 
+// A few fallen leaves, for `sow` or `scatter`.
 def litter crowd=1 coarse=1 length=7 : fallenleaf
   fallen 5 radius 7*crowd deep 1.2 length length*crowd slim .6 coarse coarse seed 0..99999
   fallen 4 radius 7*crowd deep 1 length length*.55*crowd slim .7 coarse coarse seed 0..99999
@@ -675,11 +694,12 @@ mat frond : leafage color=rgb(.095,.135,.050) young=.35 dry=.10 dead=rgb(.23,.14
   rough = .62
   spec = .22
 
-// Old fronds lie down and some are broken.
+// A fern. Old fronds lie down and some are broken.
 def fern crowd=1 h=32..72 kinds=12 : frond
   fronds floor(5..11) length h*1.35 width h*.46*crowd pairs 24/crowd slim .36*crowd lobes 9/crowd lean 40 vary 24 curl 62 droop 12 bare .16 widest .34 seed 0..99999
   fronds floor(1..4) length h*(.7..1.1) width h*.40*crowd pairs 22/crowd slim .36*crowd lobes 9/crowd lean 66 vary 18 curl 70 droop 26 bare .2 widest .34 seed 0..99999 frond dry .5
 
+// A round bush, `h` cm high.
 def bush h=170 crowd=1 coarse=1 kinds=12 : oakbark
   growth h h*.013 bare .02 spread 1.25*crowd widest .3 forks 9 limbs 54 twigs 9 sprigs 6 each 10 angle 62 lift .35 hang .2 gnarl .8 leaf 6 slim .62 coarse coarse seed 0..99999 leaves greenery
 
@@ -817,15 +837,20 @@ mat snowcrystal color=rgb(.95,.96,.97)
   rough = 1
   spec = 0
 
+// One flake, as `snowfall` has them.
 def snowflake wide=min(1.2,.25*pow(rnd(),-.4)) : snowcrystal
   blades 5 wide*.7 width wide*.6 radius wide*.1 lean 75 curl 0 seg 1 seed 0..99999
 
+// Snow falling on all sides of the lens. `thick 2` is twice as much of it.
 def snowfall thick=1
   fall snowflake every 15*pow(thick,-1/3) speed 95
 
+// One drop in the air, as `rainfall` has them.
 def raindrop r=min(.28,.06-.03*ln(rnd())) : water
   ball r
 
+// Rain falling on all sides of the lens. `thick 2` is twice as much; what it
+// falls on is wet with `rained` or `puddles`.
 def rainfall thick=1
   fall raindrop every 20*pow(thick,-1/3) speed 720 flutter 0 spin 0 to 12m
 
@@ -834,6 +859,7 @@ def rainpane w=60 h=40 thick=1 : water
   runnels w h thick thick time t seed 7 turn 180
   sheet w,h window tilt 90,0 at 0,h/2,.01
 
+// Dry leaves sailing down on all sides of the lens.
 def leaffall thick=1
   fall _airborne every 90*pow(thick,-1/3) speed 105 flutter 32 spin .5
 
@@ -849,14 +875,17 @@ mat mote color=rgb(.9,.87,.8)
 def _dustmote long=min(.2,.05*pow(rnd(),-.5)) : mote
   blades 1 long width long*.8 radius 0 lean 0 curl 0 seg 1
 
+// Dust in the air, which a beam of sun shows.
 def motes thick=1
   fall _dustmote every 6*pow(thick,-1/3) speed 1.6 flutter 5 spin .2 to 500
 
+// What glows in a firefly, brightly for a moment every three seconds.
 mat firefly
   color = rgb(.08,.06,.03)
   lit = pow(max(0,sin((t*.35+id)*6.283)),4)
   glow = rgb(.55,1,.10)*30000*lit
   opacity = lit > .001
 
+// Fireflies at night, each glowing for a moment now and then.
 def fireflies thick=1
   fall ball .25 firefly every 210*pow(thick,-1/3) speed -14 flutter 60 spin 0 where 260-p.y to 60m

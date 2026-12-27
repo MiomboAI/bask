@@ -2,12 +2,16 @@
 // `r`: two wheels mesh when their centres lie r1+r2 apart, and turn at speeds
 // of -r2 to r1.
 
+// The red stone that the wheels of a watch turn in.
 mat ruby : crystal
   tint = #b80a2c
 
+// Steel heated until it is blue, for the hands and screws of a watch.
 mat blued : steel polished
   color = #3048b0
 
+// A toothed wheel lying flat: `n` teeth, `r` its radius, `bore` the hole in the
+// middle. `gear turn t*20` turns it.
 def gear n=32 r=4 h=.5 spokes=5 bore=.12 : brass brushed
   m = 2*r/n
   inner = r-1.2*m-max(.09*r,.8*m)
@@ -30,17 +34,21 @@ def hairspring r=2 turns=9 wire=.012 h=.12 wind=0 : blued
   a = tau*(turns-wind/360)
   tube (cos(u*a),0,sin(u*a))*r*(.12+.88*u)+(0,h*.5,0) radius h*.5 flat wire/h
 
+// The head of a slotted screw, as one sees it when it is screwed in.
 def screw r=.3 h=.18 : steel polished
   solid 2*r,h,2*r len(p.x,p.z)-r p.y-h*(1-.12*(len(p.x,p.z)/r)^4) cut min(r*.13-abs(p.x),p.y-h*.45) res r*.07
 
+// A nut with six sides, lying flat.
 def nut r=.8 h=.65 bore=.45 : steel brushed
   extrude (sin(floor(u*5.999)*60deg),cos(floor(u*5.999)*60deg))*r height h round .05 hole bore
 
+// A bolt with its thread, standing head up.
 def bolt r=.45 h=4 : steel
   cyl r*.93 h
   tube cos(u*tau*h/(r*.36))*r*.93,u*(h-.1)+.05,sin(u*tau*h/(r*.36))*r*.93 radius r*.13
   extrude (sin(floor(u*5.999)*60deg),cos(floor(u*5.999)*60deg))*r*1.8 height r*1.2 round .06 at 0,h,0
 
+// A ball bearing, lying flat.
 def bearing r=2.6 h=.9 balls=9 : steel polished
   lathe r*.38,0 r*.55,0 r*.55,h*.2 r*.51,h*.5 r*.55,h*.8 r*.55,h r*.38,h r*.38,0 round .03
   lathe r,0 r*.82,0 r*.82,h*.2 r*.865,h*.5 r*.82,h*.8 r*.82,h r,h r,0 round .03

@@ -18,6 +18,7 @@ pub use fall::{Falling, Flock};
 pub use land::Land;
 pub use sea::{Sea, Swell};
 pub use sow::{Crop, Sown};
+pub(crate) use sow::{COARSE, CROWD};
 pub use stir::stir;
 use thing::Thing;
 pub use wind::Wind;

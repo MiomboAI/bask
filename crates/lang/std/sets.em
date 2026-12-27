@@ -40,8 +40,9 @@ set parlour lux=400 shade=350
   shelves 120 210 turn -90 at 276,0,230
   picture 50 70 turn 180 at -90,110,373
 
-// Where a film is that names no place and no light: by day. All light comes
-// from the big window to the left, so that everything has a lit and a dark side.
+// A living room by day: here a film plays that names no place and no light. All
+// light comes from the big window to the left, so that everything has a lit and
+// a dark side.
 set room lux=800
   stand = table walnut
   // Low, past the corner of the house next door and through the tree before
@@ -55,8 +56,8 @@ set room lux=800
   for i 7
     tree h=420..640 coarse=3 kinds=3 at -960+rnd(-160,160),-120,(i-3)*230
 
-// Where a film is that sets up its own lights: the same room at dusk, dim
-// enough to leave them the work.
+// The same room at dusk: here a film plays that sets up its own lights. It is
+// dim enough to leave them the work.
 set den lux=400
   stand = table oak
   sun dusk back left
@@ -66,6 +67,7 @@ set den lux=400
   fairylights 9 w=130 sag=14 rise=26 turn 24 at 30,52,-262
   fairylights 9 w=120 sag=10 rise=-22 turn -30 at -92,58,-268
 
+// The same as `room`.
 set livingroom
   room
 

@@ -2,6 +2,7 @@
 
 // --- Furniture
 
+// A plain dining table on four legs, with crumbs and fine scratches from use.
 def table w=150 d=90 h=74 : oak
   for i 4
     box 6,h-3.2,6 round .4 at (i%2-.5)*(w-14),0,(floor(i/2)-.5)*(d-14)
@@ -10,7 +11,8 @@ def table w=150 d=90 h=74 : oak
   traces 80 dustfleck on top radius 26
   traces 14 lint on top radius 26
 
-// Boards screwed to three beams; rain runs off between them.
+// A garden table: boards screwed to three beams, so that rain runs off between
+// them.
 def gardentable w=170 d=90 h=74 : planks
   n = floor(d/9.8)
   top = group
@@ -33,8 +35,8 @@ def _screw kinds=3 : steel color=#9a948a rough=.58 worn=1
   for i 2
     box .44,.01,.09 matte color #0b0a09 at 0,.07,0 turn i*90+rnd(0,40)
 
-// Cloth in a frame of wood, for games. The cloth has a nap: fibres stand up from
-// it, which one sees around what lies in the middle.
+// A table for games: cloth in a frame of wood. The cloth has a nap: fibres
+// stand up from it, which one sees around what lies in the middle.
 def cardtable w=100 d=100 h=74 : felt
   top = box w-8,1,d-8 at 0,h-1,0
   for i 4
@@ -50,57 +52,70 @@ def _nap kinds=9
 
 // --- Tableware
 
+// A mug with a handle. `mug with coffee 85%` fills it.
 def mug h=9.6 r=4.1 : stoneware
   lathe 0,.12 r*.5,.12 r*.55,0 r*.72,0 r*.8,.12 r*.94,h*.09 r,h*.28 r*.99,h*.65 r*1.03,h shell .38 smooth
   tube r*1.1,h*.8,0,1.3 r*1.22,h*.825,0,1.1 r+1.7,h*.84,0,1.03 r+2.75,h*.7,0,1.05 r+2.95,h*.53,0,1.02 r+2.35,h*.34,0,.94 r*1.2,h*.245,0,1 r*1.07,h*.21,0,1.2 radius 1 flat .5
 
+// A cup for tea or coffee, wide at the top, with a handle.
 def cup h=6.2 r=4.5 : porcelain
   lathe 0,.3 r*.4,.3 r*.44,0 r*.5,0 r*.54,.45 r*.8,h*.3 r*.95,h*.62 r,h shell .26 smooth
   tube r*.97,h*.78,0 r+1.2,h*.88,0 r+2.2,h*.64,0 r+1.5,h*.36,0 r*.81,h*.31,0 radius .44 flat .5
 
+// A cup for an espresso.
 def espresso_cup : porcelain
   cup 5.4 3.2
 
+// What a cup stands on.
 def saucer r=7.6 : porcelain
   lathe 0,.3 r*.38,.3 r*.42,0 r*.48,0 r*.5,.4 r*.75,.9 r,2 shell .34 smooth
 
+// A dinner plate, `r` its radius.
 def plate r=13.5 : stoneware
   lathe 0,.3 r*.52,.3 r*.55,0 r*.6,0 r*.62,.3 r*.7,.42 r*.77,.85 r*.84,1.35 r,2 shell .42 smooth
 
+// A round bowl for soup, cereal or fruit.
 def bowl r=8 h=6.5 : stoneware
   lathe 0,.35 r*.38,.35 r*.42,0 r*.48,0 r*.52,.6 r*.82,h*.45 r,h shell .42 smooth
 
+// A jug with a lip and a handle, for milk or water.
 def jug h=16 r=5.2 : porcelain
   lathe 0,0 r*.7,0 r*.86,.3 r,h*.25 r*.94,h*.5 r*.66,h*.78 r*.76,h shell .36 smooth warp (p.x*(1-.42*smooth(h*.8,h,p.y)*clamp(-p.x/r)),p.y+.5*smooth(h*.8,h,p.y)*clamp(-p.x/r),p.z*(1-.3*smooth(h*.8,h,p.y)*clamp(-p.x/r)))
   tube r*.79,h*.86,0,1.05 r+1.9,h*.91,0,.85 r+3,h*.66,0,.74 r+1.6,h*.40,0,.76 r*1.07,h*.28,0,1.05 radius .8 flat .62
 
 // --- Glass
 
+// A straight drinking glass with a thick bottom. `tumbler with water 70%` fills
+// it.
 def tumbler h=10.5 r=3.7 : glass
   lathe 0,.12 r*.55,.05 r*.72,0 r*.78,.12 r*.81,.5 r,h r-.23,h r*.81-.33,1.4 r*.7-.33,1.05 0,.95 round .11
 
-// Foot and stem are solid; the bowl on them is an egg cut off at the rim, a
-// wall of even thickness: what is seen through it stays where it is, and all
-// bending of light happens at its sides and in the drop at its bottom.
+// A wine glass; `wineglass with wine 40%` fills it. Foot and stem are solid;
+// the bowl on them is an egg cut off at the rim, a wall of even thickness: what
+// is seen through it stays where it is, and all bending of light happens at its
+// sides and in the drop at its bottom.
 def wineglass h=21.5 r=4.2 : crystal
   lathe 0,.12 r*.8,.02 r*.86,.06 .34+(r*.84-.34)*exp(-20*u*u)+.8*exp((u*u-1)*h*1.29),.1+h*.444*u*u 0,h*.443
   lathe r*sin(2.215*u),h*(.65-cos(2.215*u)*(.395-.197*cos(2.215*u)/sqrt(cos(2.215*u)^2+.12))) shell .09
 
 // --- Cutlery
 
+// A tablespoon lying on its back.
 def spoon : steel polished
   extrude 0,-9.8 1.3,-9.2 2.05,-7.3 1.95,-5.2 1.1,-3.7 .42,-2.8 .36,0 .55,4 .9,8 .75,9.5 0,9.9 -.75,9.5 -.9,8 -.55,4 -.36,0 -.42,-2.8 -1.1,-3.7 -1.95,-5.2 -2.05,-7.3 -1.3,-9.2 height .17 round .07 smooth warp (p.x,p.y+1.1*min(p.x*p.x/4.4+(p.z+6.6)*(p.z+6.6)/10.6,1)+.35*smooth(-4,-1,p.z)-1.2*smooth(-1,9.8,p.z)-.22*p.x*p.x*smooth(-1,3,p.z),p.z)
 
+// A table fork, lying there.
 def fork : steel polished
   extrude .84,-9.8 1.02,-9.8 1.17,-5.6 1.12,-4.4 .75,-3.5 .38,-2.6 .34,0 .5,4 .88,8.3 .8,9.5 .35,9.95 -.35,9.95 -.8,9.5 -.88,8.3 -.5,4 -.34,0 -.38,-2.6 -.75,-3.5 -1.12,-4.4 -1.17,-5.6 -1.02,-9.8 -.84,-9.8 -.77,-5.5 -.62,-5.25 -.47,-5.5 -.4,-9.8 -.22,-9.8 -.15,-5.5 0,-5.25 .15,-5.5 .22,-9.8 .4,-9.8 .47,-5.5 .62,-5.25 .77,-5.5 height .2 round .07 corner .3 warp (p.x,p.y+.09*min(p.z+6.4,0)*min(p.z+6.4,0)+1.35*smooth(-6.4,-1.5,p.z)-1.2*smooth(-1,9.8,p.z)+p.x*p.x*(.10*smooth(-2,-4.5,p.z)-.22*smooth(-1,3,p.z)),p.z)
 
+// A table knife with a handle of steel.
 def knife : steel polished
   extrude -.75,-10.8 -.3,-11 .4,-10.2 .85,-8.4 .9,-1.4 .55,-.6 .5,.2 -.5,.2 -.75,-.8 -.8,-8 height .2 corner .4 warp (p.x,.32+(p.y-.1)*(1.08-.95*smooth(-.4,.95,p.x)*smooth(0,-1.5,p.z)),p.z)
   tube 0,.32,0 0,.36,2,.62 0,.36,7,.72 0,.34,10.4,.7 radius .52 flat .62
 
 // --- Table linen
 
-// A square folded twice, its layers not quite in line.
+// A cloth napkin: a square folded twice, its layers not quite in line.
 def napkin w=17..19 d=17..19 : linen
   k = rnd()*50
   m = w*.5
@@ -127,9 +142,9 @@ mat candlewax h=10 r=3.6 kind=0 color=rgb(.90,.825,.67)
   radius = (.348,.335,.279)
   displace = (.07*sfbm(p*.22+kind,2)+.012*sfbm(p*1.6+kind,3)+.15*run)*(1-pool)
 
-// Soot glows yellow above, the wick shows through the clear foot, and a blue
-// hem burns around that. It stands still, until a breath of air comes by and
-// makes it flicker for a moment.
+// The flame of a candle. Soot glows yellow above, the wick shows through the
+// clear foot, and a blue hem burns around that. It stands still, until a breath
+// of air comes by and makes it flicker for a moment.
 def flame h=3.1 draught=1 :
   gust = draught*smooth(.06,.24,wobble(.5))
   s = 1+.02*draught*wobble(1.3)+.4*gust*wobble(5)
@@ -137,8 +152,9 @@ def flame h=3.1 draught=1 :
   vapor h*.55,h*1.25,h*.4 smooth(1,.62,len(p.x-lean*p.y*p.y/h,p.z)/(h*.31*sqrt(max(p.y/h/s,.0001))*pow(max(1-p.y/h/s,.0001),1.15)))*(.0004+pow(smooth(.18,.66,p.y/h/s),3))*step(p.y,h*s) thick 9 dark 1 nits 22000*(1+.04*draught*wobble(3.4)+.5*gust*wobble(6)) kelvin 1880
   vapor h*.4,h*.4,h*.4 smooth(.06,.02,abs(len(p.x,p.z)-h*.30*sqrt(max(p.y/h,.0001))*pow(max(1-p.y/h,.0001),1.15)))*smooth(0,.05,p.y/h)*smooth(.34,.10,p.y/h) thick 3 dark 1 nits 9 color rgb(.13,.20,1)
 
-// Burnt down a little: a thin uneven rim, low where it ran over, around a clear
-// pool as deep as a finger is wide.
+// A thick candle. It burns by itself and lights what is around it; `lit 0` puts
+// it out. Burnt down a little: a thin uneven rim, low where it ran over, around
+// a clear pool as deep as a finger is wide.
 def candle h=8..12 r=3.2..3.7 lit=1 : candlewax
   k = rnd()*50
   way = rnd()*6.28
@@ -150,6 +166,7 @@ def candle h=8..12 r=3.2..3.7 lit=1 : candlewax
 
 // --- Kitchen
 
+// A round teapot with lid, handle and spout, out of which it pours and steams.
 def teapot h=11 r=7.2 : porcelain
   lathe 0,.3 r*.55,.3 r*.6,0 r*.66,0 r*.7,.4 r*.97,h*.3 r,h*.48 r*.8,h*.8 r*.52,h*.93 r*.5,h*.97 smooth
   lathe r*.55,h*.94 r*.56,h r*.42,h*1.07 r*.16,h*1.12 r*.1,h*1.15 r*.17,h*1.2 r*.12,h*1.25 0,h*1.26 smooth
@@ -215,7 +232,8 @@ mat _capsule color=rgb(.115,.010,.012)
   metal = .55
   bump = .06*fold+.012*sfbm(p*7,3)
 
-// Opened and begun: `full` is how much of it is wine.
+// A bottle of wine, opened and begun: `say` is on its label, `full` is how much
+// is left in it.
 def bottle h=30 r=3.75 say="Beaumont" full=.60 kinds=9 : bottle
   lathe 0,1.6 r*.45,1.2 r*.8,.06 r*.93,.1 r,.7 r,1.2 r,h*.55 r,h*.58 r*.93,h*.655 r*.52,h*.735 r*.385,h*.79 r*.365,h*.95 r*.40,h*.955 r*.40,h*.985 r*.36,h shell .32 smooth
   if full>.7
@@ -241,31 +259,38 @@ mat _drawncork color=rgb(.50,.31,.165)
   rough = .88
   bump = .012*sfbm(p*8,3)-.05*pits
 
-// Drawn; it lies where it rolled to.
+// The cork of a wine bottle, drawn; it lies where it rolled to.
 def cork : _drawncork
   cyl 1.18 4.6 round .12 seg 40 warp (p.x*(1+.05*smooth(3.4,1.2,p.y)),p.y-2.3,p.z*(1+.05*smooth(3.4,1.2,p.y))) tilt 90,0
 
+// A brown bottle, closed with a crown cap. `say` is on its label.
 def beer_bottle say="Pilsner" : amber
   bottle 23 3.05 say amber
   extrude 1.42*(1+.045*cos(u*132))*cos(u*6.2832),1.42*(1+.045*cos(u*132))*sin(u*6.2832) height .55 round .12 tin color rgb(.55,.40,.10) at 0,22.55,0
 
+// A glass milk bottle with a wide neck, empty until something is said to be in
+// it: `milk_bottle with milk 80%`.
 def milk_bottle h=22 r=4.3 : glass
   lathe 0,.5 r*.7,.3 r*.8,0 r*.93,.08 r,.8 r,h*.55 r*.86,h*.68 r*.5,h*.83 r*.47,h*.94 r*.54,h*.955 r*.54,h*.99 r*.5,h shell .35 smooth
 
+// A glass jar with a lid of steel; `lid 0` leaves it open.
 def jar h=13 r=4.6 lid=1 : glass
   lathe 0,.4 r*.75,.25 r*.84,0 r*.95,.1 r,.7 r,h*.74 r*.9,h*.83 r*.8,h*.86 r*.8,h shell .3 smooth
   if lid
     lathe r*.8,h*.885 r*.89,h*.885 r*.89,h*1.02 r*.84,h*1.035 r*.74,h*1.025 0,h*1.025 round .12 steel brushed
 
+// A chopping board with the marks of knives.
 def board w=38 d=25 h=2.1 : maple scratched .4
   box w,h,d round .5
 
+// A frying pan of cast iron with a long handle.
 def pan r=14 : castiron
   lathe 0,.1 r*.76,.1 r*.8,0 r*.84,.2 r*.93,2.2 r,4.4 shell .34 smooth
   tube r*.95,3.6,0,1 r+3,4.6,0,.85 r+12,6.6,0,1.25 r+17,6.7,0,1.3 radius 1 flat .42
   for i 2
     ball .4 steel at r+1.6,4.3,(i-.5)*1.1 scale 1,.6,1
 
+// A cooking pot with two handles and a lid; `lid 0` leaves it open.
 def pot r=10 h=13 lid=1 : enamel color rgb(.04,.09,.085)
   lathe 0,0 r*.93,0 r,.5 r,h shell .35 round .3
   for i 2
@@ -278,9 +303,11 @@ def _whisk_up : steel polished
     tube 2.9*sin(u*6.2832)*(1+.4*cos(u*6.2832)),5.6-5.4*cos(u*6.2832),0 radius .07 turn i*36
   tube 0,10,0 0,12,0,.62 0,21,0,.8 0,23,0,.6 radius .5
 
+// A wire whisk, lying there.
 def whisk : steel polished
   _whisk_up tilt 82,0
 
+// A wooden tray with a rim and two brass handles.
 def tray w=44 d=30 : walnut
   box w,1,d round .25
   for i 2
@@ -293,25 +320,31 @@ mat towel color=#ddd6c6 stripe=rgb(.10,.17,.28) : linen
   s = abs(abs(uv.y)-12.4)
   color = mix(color,color*stripe*1.7,max(smooth(.62,.56,s),smooth(.14,.08,abs(s-1))))
 
+// A striped kitchen towel, folded.
 def tea_towel cloth=towel
   napkin 21..23 32..36 cloth
 
+// A vase with a narrow neck. `bunch 9 tulip in vase` puts flowers into it.
 def vase h=24 r=7 : stoneware
   lathe 0,.2 r*.45,.2 r*.5,0 r*.55,0 r*.62,.4 r,h*.4 r*.8,h*.66 r*.36,h*.86 r*.34,h*.92 r*.5,h shell .4 smooth
 
+// A slim candle in a stick, burning; `lit 0` puts it out.
 def candlestick h=16 lit=1 : brass
   lathe 0,.3 4,.3 4.3,0 4.6,.1 4.5,.5 2.6,1.1 1,1.9 .6,3 .75,h*.35 1.3,h*.45 .7,h*.55 .55,h*.82 .8,h*.9 1.7,h*.94 1.7,h*.97 1.15,h*.98 1.15,h 0,h smooth
   candle 17..20 1.05 lit at 0,h-.6,0
 
+// One round of what a basket is woven from.
 def wicker_hoop r=10 w=.2 y=.27 i=0 : rattan
   tube (r+w*sin(u*150.8+i*3.1416))*cos(u*6.2832),y,(r+w*sin(u*150.8+i*3.1416))*sin(u*6.2832) radius .27
 
+// Honey-brown cane, as baskets and chairs are woven from.
 mat rattan color=rgb(.40,.235,.10)
   stock = .5,2.5,8
   color = color*(1+.3*sfbm((uv.y*.5,uv.x,id*30),4))
   rough = .55
   bump = .01*sfbm((uv.y*.4,uv.x*7,2),3)
 
+// A round basket with a handle across, empty: put things in it.
 def basket r=11 h=12 : rattan
   n = floor(h/.56)
   for i n
