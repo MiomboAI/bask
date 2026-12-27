@@ -12,8 +12,12 @@ use std::collections::HashMap;
 /// Default of a parameter.
 #[derive(Copy, Clone)]
 pub enum D {
-    /// Must be given.
+    /// A number that must be given.
     Req,
+    /// One to three lengths, which must be given.
+    Size,
+    /// Letters, which must be given.
+    Text,
     Num(f32),
     /// A switch, off unless named.
     Off,
@@ -93,7 +97,7 @@ use D::*;
 pub const PRIMS: &[Prim] = &[
     Prim {
         name: "box",
-        params: &[("size", Req), ("round", Num(-1.0))],
+        params: &[("size", Size), ("round", Num(-1.0))],
         points: false,
         make: |a| {
             let s = a.size("size");
@@ -136,7 +140,7 @@ pub const PRIMS: &[Prim] = &[
         // slab. Thin ones laid on a surface look printed.
         name: "text",
         params: &[
-            ("line", Req),
+            ("line", Text),
             ("height", Req),
             ("depth", Num(-1.0)),
             ("round", Num(-1.0)),
@@ -149,7 +153,7 @@ pub const PRIMS: &[Prim] = &[
         ],
         points: false,
         make: |a| {
-            let Some(Val::Text(line)) = a.vals.get("line") else { return Err("text needs its letters in quotes: text \"OPEN\" 12".into()) };
+            let Some(Val::Text(line)) = a.vals.get("line") else { return Err("text takes letters in quotes".into()) };
             let weight = if a.on("bold") { 1.6 } else if a.on("light") { 0.68 } else { 1.0 };
             let face = if a.on("serif") { em_type::Face::serif(weight) } else { em_type::Face::sans(weight) };
             let line = em_type::set(line, &face, a.num("track") as f64 * em_type::CAPS);
@@ -171,7 +175,7 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "sheet",
-        params: &[("size", Req)],
+        params: &[("size", Size)],
         points: false,
         make: |a| {
             let v = a.size("size");
@@ -266,7 +270,7 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "height",
-        params: &[("size", Req), ("field", Field), ("res", Num(0.0))],
+        params: &[("size", Size), ("field", Field), ("res", Num(0.0))],
         points: false,
         make: |a| {
             let s = a.size("size");
@@ -286,7 +290,7 @@ pub const PRIMS: &[Prim] = &[
         // expressions is their intersection. `cut` takes away where it is
         // positive and shows the `inner` material there.
         name: "solid",
-        params: &[("size", Req), ("field", Field), ("cut", Field), ("inner", Mat), ("res", Num(0.0))],
+        params: &[("size", Size), ("field", Field), ("cut", Field), ("inner", Mat), ("res", Num(0.0))],
         points: false,
         make: |a| {
             let s = a.size("size");

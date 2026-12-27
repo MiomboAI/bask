@@ -7,8 +7,10 @@ use crate::cover::{self, Dent};
 use crate::error::{err, Result};
 use crate::group::{Group, Solid};
 use crate::place::{rest, Place, RELATIONS};
+use crate::prims;
 use crate::traces::{self, TRACES};
 use em_base::{hash, v3, Xf, V3};
+use std::mem::take;
 use std::rc::Rc;
 
 pub const ARRANGE: &[&str] = &["row", "ring", "grid", "stack", "scatter", "pile", "bunch", "cover", TRACES];
@@ -48,6 +50,8 @@ impl Builder<'_> {
         let (own, item) = c.args.split_at(self.repeated(c).unwrap_or(c.args.len()));
         let mut own = own.to_vec();
         let Some((Arg { e: Expr::Name(head), .. }, more)) = item.split_first() else { return Many { own, item: None } };
+        // A word that the thing has a setting for is about that, as elsewhere.
+        let own_word = |n: &str| self.asks(head, n) || prims::find(head).is_some_and(|p| p.params.iter().any(|q| q.0 == n));
         let (mut args, mut placed) = (vec![], false);
         let mut more = more.iter().peekable();
         while let Some(a) = more.next() {
@@ -55,7 +59,7 @@ impl Builder<'_> {
             let relation = RELATIONS.contains(&n);
             placed |= relation || n == "at";
             // Behind the place, a radius is that of the whole.
-            if !(relation || n == "at" || words.contains(&n) || placed && n == "radius") {
+            if !(relation || n == "at" || words.contains(&n) && !own_word(n) || placed && n == "radius") {
                 args.push(a.clone());
                 continue;
             }
@@ -99,17 +103,32 @@ impl Builder<'_> {
         names: &Names,
     ) -> Result<(Group, Option<Place>)> {
         let many = self.many(c, &["gap", "spread", "press", "where", SPIRAL], names);
+        // `grid 4x3` counts both ways.
         let mut want: Vec<(String, Want)> =
-            ["count", "radius", "spread"].iter().map(|n| (n.to_string(), Want::Value)).collect();
+            [("count", Want::Value), ("radius", Want::Number), ("spread", Want::Number)].map(|(n, w)| (n.to_string(), w)).into();
         if c.head == "cover" {
             // How deep each copy presses in and how wide a dent it leaves, and
             // where they go.
-            want.push(("press".into(), Want::Value));
+            want.push(("press".into(), Want::Size));
             want.push(("where".into(), Want::Field));
             want.push((SPIRAL.into(), Want::Switch));
         }
-        let got = self.arguments(&c.head, &want, false, &many.own, names)?;
-        let Got { vals, fields, mut place, .. } = got;
+        let mut got = self.arguments(&c.head, &want, false, &many.own, names)?;
+        let own = Got { vals: take(&mut got.vals), fields: take(&mut got.fields), place: take(&mut got.place), ..Got::default() };
+        // `row 3 red cup`: what is said of all of them goes for each.
+        self.dressed(&c.head, &got, |b| b.arranged(many, own, c, at, support, names))
+    }
+
+    fn arranged(
+        &mut self,
+        many: Many,
+        own: Got,
+        c: &Cmd,
+        at: Span,
+        support: Option<&Rc<Solid>>,
+        names: &Names,
+    ) -> Result<(Group, Option<Place>)> {
+        let Got { vals, fields, mut place, .. } = own;
         let count = vals.get("count").and_then(|v| v.nums()).unwrap_or(vec![1.0]);
         let n = count.iter().product::<f32>().clamp(0.0, 200_000.0) as usize;
         let radius = vals.get("radius").and_then(|v| v.num());
@@ -280,7 +299,7 @@ fn bearer<'n>(place: &Place, support: Option<&'n Rc<Solid>>, names: &'n Names) -
 /// Copies that lie on something one by one can no longer be turned or sized as
 /// a whole.
 fn lies(place: &Place, head: &str, at: Span) -> Result<()> {
-    match place.posture() {
+    match place.posture().find(|w| *w != "gap") {
         Some(w) => err(at, format!("{w} stands before the object and is about the whole {head}, which already lies on something; behind the object it changes every copy")),
         None => Ok(()),
     }

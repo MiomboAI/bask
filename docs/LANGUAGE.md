@@ -104,15 +104,16 @@ its material (`stock .5,1,1`: g/cm3 comes first); with `after -3s` it is in ther
 when the shot begins.
 **Pouring** `pour honey on pancakes` (`syrup chocolate caramel cream batter
 paint`, or any material; `visc` in Pa s, and how deep it goes into what it lies
-on is that one's `soaks` in cm) runs from 14 cm above, or `from 5,20,0`
-(`from 3*sin(t),20,0` swings the spout), as fast as suits the size, or `rate 8`
-ml/s, `after 1s`, `for 3s`; `after -2s` starts under way, and with `rate 10 after
--4s` honey runs down the front from the first frame on. It covers what lies there
-and strings down from what is held in the air (`honey_dipper tilt -35,0 at
-0,14,0`). A cup, bowl or glass fills up (`with water 70%` fills it before, `with
-soda 70%` sparkles), with waves and bubbles; `pour milk in mug` clouds the coffee. `pour wine in glass
-from bottle` shows what it comes out of, held over the glass (`kettle`, `jug`, any
-object of yours: out of the part it calls `mouth`, or over its rim).
+on is that one's `soaks` in cm) runs from 14 cm above, or `from 5,20,0` (`from
+3*sin(t),20,0` swings the spout), as fast as suits the size, or `rate 8` ml/s,
+`after 1s`, `for 3s`; `after -2s` starts under way, and with `rate 10 after -4s`
+honey runs down the front from the first frame on. It covers what lies there and
+strings down from what is held in the air (`honey_dipper tilt -35,0 at 0,14,0`).
+A cup, bowl or glass fills up (`with water 70%` fills it before, `with soda 70%`
+sparkles), with waves and bubbles; `pour milk in mug` clouds the coffee. `pour
+wine in glass from bottle` shows what it comes out of, held over the glass
+(`turn 90`: from another side; `kettle`, `jug`, any object of yours: out of the
+part it calls `mouth`, or over its rim).
 **Steam** `steam on mug` and `smoke on candle`: `thick 2`, `tall 30`, `draft
 20,0,0` (cm/s), `after`, `for`, `from` a place over the thing, a colour for smoke.
 **Cloth** `drape linen on table` (`drape silk 60,40`: its size; `rumpled 2`, 0 is
@@ -185,8 +186,9 @@ def vase h=24 r=7 : porcelain           // default material
   lathe 0,0 r*.5,0 r,h*.4 r*.35,h*.85 r*.5,h shell .4 smooth
 ```
 A parameter may be text: `def crate say="FRAGILE"`, used as `crate say "GLASS"`.
-A parameter called `kinds` (`def berry kinds=6`) limits how many different copies
-there are; copies of a kind share their shapes. A setting of the material wins
+A parameter called `kinds` (`def berry kinds=6`) limits how many different
+copies there are; copies of a kind share their shapes. `def book cover=leather :
+cover` makes that parameter the main material. A setting of the material wins
 over a variable of the same name: `ball r ripe ripe`.
 **Shapes** `box w,h,d round r`, `ball r`, `cyl r h top r2 hole r`, `disc r`, `sheet
 w,d`, `lathe r,y ..`, `extrude x,z .. height h hole r`, `tube x,y,z[,r] .. radius r
@@ -215,6 +217,14 @@ dryleaf`. `mod sticky : everyday` is a treatment for what is used in another way
 EXPR(p,t)`, with `nits 9000` a flame.
 
 ## materials
+
+A colour, material or treatment on the line of a thing holds for all of it that
+is made of its main material (behind the colon of its `def`), and for everything
+in a thing or `group` that has none; a part that says something itself keeps it.
+Parameters come first: `book cover red say "ANNALS"`. One that is a material
+takes all of these: `picture frame gold dusty`. A colour on something clear
+tints it through, by `depth` cm of it: `tumbler blue depth 1` is deep blue. What
+would change nothing, or is said twice, is refused.
 
 Patterns are life size; `marble coarse 2` doubles any of them, `oak board 20`,
 `tile square 15` (cm) and `linen count 8` (threads per cm) only that part. Your

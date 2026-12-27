@@ -5,7 +5,6 @@ use crate::ast::Span;
 use crate::build::Builder;
 use crate::error::{err, Result};
 use crate::group::Group;
-use crate::material::MatRef;
 use crate::prims::D;
 use crate::value::Val;
 use em_base::{color, hash, v3, Aabb, Xf, V3};
@@ -30,13 +29,13 @@ pub const LAMPS: &[Lamp] = &[
     // facing +z. `fade` darkens its edge, `focus` narrows its beam.
     Lamp {
         name: "panel",
-        params: &[("size", D::Req), ("nits", D::Num(5000.0)), ("kelvin", D::Num(5600.0)), ("focus", D::Num(0.0)), ("fade", D::Num(0.0)), ("round", D::Off), ("hidden", D::Off)],
+        params: &[("size", D::Size), ("nits", D::Num(5000.0)), ("kelvin", D::Num(5600.0)), ("focus", D::Num(0.0)), ("fade", D::Num(0.0)), ("round", D::Off), ("hidden", D::Off)],
     },
     // A cloud: density is an expression over p and t. With `nits` it glows, and
     // sheds the light it shows.
     Lamp {
         name: "vapor",
-        params: &[("size", D::Req), ("density", D::Field), ("thick", D::Num(0.05)), ("dark", D::Num(0.0)), ("phase", D::Num(0.5)), ("nits", D::Num(0.0)), ("kelvin", D::Num(1900.0))],
+        params: &[("size", D::Size), ("density", D::Field), ("thick", D::Num(0.05)), ("dark", D::Num(0.0)), ("phase", D::Num(0.5)), ("nits", D::Num(0.0)), ("kelvin", D::Num(1900.0))],
     },
 ];
 
@@ -134,7 +133,8 @@ impl Builder<'_> {
         hidden: bool,
         at: Span,
     ) -> Result<Group> {
-        let mat = self.surface(None, &MatRef::default(), at)?;
+        // What it is made of does not show while it shines.
+        let mat = self.material(&self.skin.main(), at)?;
         let mats = [mat];
         let shape = self.shape(hash::combine64(key, 0x6c616d70), &mats, mesh).unwrap_or_else(|_| unreachable!());
         let mut g = self.piece(shape, mats.into());

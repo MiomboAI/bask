@@ -35,7 +35,7 @@ def _title say="A" high=1 : gold
 // A closed book, lying flat; `say` is printed on it. It has been read before:
 // the boards stand out beyond the pages, the upper one no longer closes, a few
 // leaves have slipped.
-def book w=13 d=20 h=2.2..3.6 cover=bookcloth say=""
+def book w=13 d=20 h=2.2..3.6 cover=bookcloth say="" : cover
   k = floor(rnd()*5)
   box w-.8,h-.54,d-.7 pages at -.05,.27,0 round .01 warp (p.x-.35*(1-4*(p.y/(h-.54)-.5)*(p.y/(h-.54)-.5))+.2,p.y,p.z)
   for i 3
@@ -80,38 +80,40 @@ def papers h=.8..2 w=21 d=29.7 : paper
   for i 5
     box w,.012,d printed w w d d turn -3..3 at -.5..0.5,h+i*.016,-.5..0.5 warp (p.x,p.y+.02*(i+1)*pow(abs(p.x)/w*2,4)+.05*smooth(9,15,p.z)*sfbm((p.x*.1,i,0),2),p.z)
 
+mat _oilcloth : leather color=rgb(.016,.015,.015)
+
 // A closed notebook bound in black, with rounded corners, held shut by a band.
-def notebook w=13 d=21 h=1.5 cover=leather : pages
+def notebook w=13 d=21 h=1.5 cover=_oilcloth : cover
   extrude -w*.5+.15,-d*.5+.15 w*.5-.15,-d*.5+.15 w*.5-.15,d*.5-.15 -w*.5+.15,d*.5-.15 height h-.2 corner .8 pages at 0,.1,0
   for i 2
-    extrude -w*.5,-d*.5 w*.5,-d*.5 w*.5,d*.5 -w*.5,d*.5 height .13 corner .9 round .05 cover color rgb(.016,.015,.015) at 0,i*(h-.13),0
-  box .12,h-.02,d-1.9 round .05 cover color rgb(.016,.015,.015) at -w*.5+.03,.01,0
+    extrude -w*.5,-d*.5 w*.5,-d*.5 w*.5,d*.5 -w*.5,d*.5 height .13 corner .9 round .05 cover at 0,i*(h-.13),0
+  box .12,h-.02,d-1.9 round .05 cover at -w*.5+.03,.01,0
   box .55,h+.07,d+.07 round .03 cotton color rgb(.02,.02,.02) at w*.5-1.5,-.035,0
   band 0,0 .7,.02 1.6,.05 2.3,.04 width .5 thick .03 silk color rgb(.25,.02,.02) smooth turn -80 at -1.5,h*.5,d*.5-.4
 
-def _pen_up color=rgb(.010,.014,.032) : lacquer
+def _pen_up : lacquer color rgb(.010,.014,.032)
   lathe 0,0 .045,.03 .06,.25 .15,.35 .33,1.5 .37,1.62 .37,1.75 round .03 steel polished
-  lathe .37,1.75 .47,3.2 .51,5 .52,8.1 color color
+  lathe .37,1.75 .47,3.2 .51,5 .52,8.1
   lathe .52,8.1 .56,8.13 .56,8.42 .52,8.45 round .03 steel polished
-  lathe .52,8.45 .51,12.6 .46,13.5 .24,13.7 .24,14.4 .2,14.5 0,14.5 round .06 color color
+  lathe .52,8.45 .51,12.6 .46,13.5 .24,13.7 .24,14.4 .2,14.5 0,14.5 round .06
   box .24,4.3,.07 round .03 steel polished at 0,9.3,.66 tilt 1.5,0
   box .24,.35,.55 round .03 steel polished at 0,13.2,.4
 
-// A fountain pen without its cap, lying there; `color` is that of its barrel.
-def pen color=rgb(.010,.014,.032) : lacquer
-  _pen_up color color tilt 90,0
+// A fountain pen without its cap, lying there; a colour is that of its barrel.
+def pen : lacquer color rgb(.010,.014,.032)
+  _pen_up tilt 90,0
 
 // Six-sided, sharpened: the cone cuts through paint into wood and lead.
 mat sharpened : birch color=rgb(.62,.42,.24)
   color = mix(rgb(.03,.03,.032),color*(1+.1*sfbm(p*(9,1,9),3)),step(.12,len(p.x,p.z)))
   rough = mix(.35,.7,step(.12,len(p.x,p.z)))
 
-def _pencil_up long=9..17 paint=rgb(.62,.36,.02) : lacquer
-  solid .84,long,.84 max(abs(p.x),abs(p.x)*.5+abs(p.z)*.866)-.36 cut max(len(p.x,p.z)-.19*p.y-.012,p.y-long+.02) inner sharpened color paint res .025
+def _pencil_up long=9..17 : lacquer color rgb(.62,.36,.02)
+  solid .84,long,.84 max(abs(p.x),abs(p.x)*.5+abs(p.z)*.866)-.36 cut max(len(p.x,p.z)-.19*p.y-.012,p.y-long+.02) inner sharpened res .025
 
-// A used pencil, lying there; `paint` is its colour outside.
-def pencil paint=rgb(.62,.36,.02) : lacquer
-  _pencil_up paint paint tilt 90,0
+// A used pencil, lying there; a colour is that of its paint.
+def pencil : lacquer color rgb(.62,.36,.02)
+  _pencil_up tilt 90,0
 
 // Dark plastic with brown flecks, as spectacles are made of.
 mat acetate color=rgb(.030,.013,.007)
@@ -200,7 +202,7 @@ mat landscape w=18 h=24 kind=0
   rough = .8
 
 // A framed print of a landscape, upright; `frame` is what the frame is made of.
-def picture w=24 h=30 frame=ebony : paper
+def picture w=24 h=30 frame=ebony : frame
   for i 2
     box w,1.4,1.8 round .12 frame at 0,i*(h-1.4),0
     box 1.4,h,1.8 round .12 frame at (i-.5)*(w-1.4),0,0
@@ -241,9 +243,9 @@ mat minted r=1.2 color=rgb(.90,.76,.41) : brass
   rough = mix(.38,.2,max(raised,rim))
   bump = .02*raised+.02*sin(a*110)*(1-flat)-.004*scratch(p*3+id*20,2)
 
-// A coin with a star on it, lying flat; `color` is that of its metal.
-def coin r=1.2 color=rgb(.90,.76,.41) : minted
-  lathe 0,.02 r-.12,.02 r-.09,0 r,0 r,.2 r-.09,.2 r-.12,.18 0,.18 round .012 r r color color
+// A coin with a star on it, lying flat; a colour is that of its metal.
+def coin r=1.2 : minted
+  lathe 0,.02 r-.12,.02 r-.09,0 r,0 r,.2 r-.09,.2 r-.12,.18 0,.18 round .012 r r
 
 // An old door key, lying there.
 def key : iron worn
@@ -378,7 +380,7 @@ def _guitar_plate h=.35 open=5 : spruce
 
 // An acoustic guitar, standing on its tail, strings to the front; 65 cm from
 // nut to saddle.
-def guitar top=spruce sides=mahogany : steel
+def guitar top=spruce sides=mahogany : top
   group tilt 90,0 at 0,33.2,-5
     _guitar_plate .3 0 sides
     _guitar_plate 9.5 5.4 sides at 0,.2,0
@@ -391,15 +393,15 @@ def guitar top=spruce sides=mahogany : steel
     extrude -2.8,-14 2.8,-14 2.55,-48.5 -2.55,-48.5 height 2.4 round .8 sides at 0,7.8,0
     extrude -3.05,-5.6 3.05,-5.6 2.6,-48.5 -2.6,-48.5 height .62 round .05 ebony at 0,9.95,0
     for i 18
-      box 5.2+.9*(1-.94387^(i+1)),.12,.2 round .05 at 0,10.53,-48.5+65*(1-.94387^(i+1))
+      box 5.2+.9*(1-.94387^(i+1)),.12,.2 round .05 steel at 0,10.53,-48.5+65*(1-.94387^(i+1))
     for i 6
       side = if(i<3,-1,1)
       row = if(i<3,i,5-i)
       tube (i-2.5)*1.02,11.22,16.4 (i-2.5)*.84,10.76,-48.5 radius .055-.006*i bronze
       tube (i-2.5)*.84,10.76,-48.5 side*2,10-1.1*row,-53.4-4.46*row radius .055-.006*i bronze
       group tilt -14,0 at 0,9.6,-48.5
-        cyl .4 1.7 round .08 at side*2,-1,-5-4.6*row
-        tube side*3.4,-.7,-5-4.6*row side*5,-.7,-5-4.6*row radius .2
+        cyl .4 1.7 round .08 steel at side*2,-1,-5-4.6*row
+        tube side*3.4,-.7,-5-4.6*row side*5,-.7,-5-4.6*row radius .2 steel
         ball .8 bone scale .5,.8,.95 at side*5.4,-1.35,-5-4.6*row
     group tilt -14,0 at 0,9.6,-48.5
       extrude -2.6,.3 2.6,.3 3.6,-3 3.8,-17 1.4,-18 -1.4,-18 -3.8,-17 -3.6,-3 height 1.7 round .12 sides at 0,-1.5,0

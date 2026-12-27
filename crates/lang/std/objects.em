@@ -242,7 +242,7 @@ def bottle h=30 r=3.75 say="Beaumont" full=.60 kinds=9 : bottle
     lathe 0,2 r-.4,1.6 r-.3,2.2 r-.3,h*full 0,h*full _darkwine
   lathe r*.40,h*.795 r*.40,h*.80 r*.382,h*.86 r*.378,h*.925 r*.37,h*.925 _capsule
   group turn -26..26
-    band (r+.02)*cos(2.75*u+.196),(r+.02)*sin(2.75*u+.196) width h*.30 thick .018 label h h*.30 w r*2.75 warp p*(1+.03*smooth(.35,0,abs(atan(p.y,p.x)-.2))*smooth(h*.09,h*.15,p.z)*(1,1,0)) tilt 90,0 at 0,h*.32,0
+    band (r+.02)*cos(2.75*u+.196),(r+.02)*sin(2.75*u+.196) width r*2.75 thick .018 label h h*.30 warp p*(1+.03*smooth(.35,0,abs(atan(p.y,p.x)-.2))*smooth(h*.09,h*.15,p.z)*(1,1,0)) tilt 90,0 at 0,h*.32,0
     _wraptext say r*.27 r+.03 at 0,h*.262,0
     _wraptext "GRAND VIN  -  1998" r*.105 r+.03 at 0,h*.237,0
     _wraptext "MIS EN BOUTEILLE AU DOMAINE" r*.058 r+.03 at 0,h*.212,0
@@ -321,7 +321,7 @@ mat towel color=#ddd6c6 stripe=rgb(.10,.17,.28) : linen
   color = mix(color,color*stripe*1.7,max(smooth(.62,.56,s),smooth(.14,.08,abs(s-1))))
 
 // A striped kitchen towel, folded.
-def tea_towel cloth=towel
+def tea_towel cloth=towel : cloth
   napkin 21..23 32..36 cloth
 
 // A vase with a narrow neck. `bunch 9 tulip in vase` puts flowers into it.

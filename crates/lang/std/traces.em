@@ -40,9 +40,11 @@ def lint long=.3..1.3 : matte color hsv(rnd(.05,.65),rnd(0,.35),rnd(.35,.75)) sh
 def dustfleck s=.008...022 : matte color rgb(.50,.47,.43) sheen .4
   ball s seg 5 scale .7..1.6,.6,.7..1.6
 
+mat _soilcrumb : _breadcrumb color rgb(.10,.066,.040)
+
 // A crumb of earth, for out of doors.
-def soilcrumb r=.04+.22*pow(rnd(),2.6) : _breadcrumb color rgb(.10,.066,.040)
-  breadcrumb r _breadcrumb color rgb(.10,.066,.040)
+def soilcrumb r=.04+.22*pow(rnd(),2.6) : _soilcrumb
+  breadcrumb r _soilcrumb
 
 mat _dryleaf color=rgb(.24,.125,.05)
   side = abs(fract(uv.x)-.5)

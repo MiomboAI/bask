@@ -1,5 +1,6 @@
 //! Liquid poured over things: `pour honey on pancakes`.
 
+use super::asked::Uses;
 use super::held::{Held, FULL};
 use super::pool::Bubbly;
 use super::{keyed, Order, Task};
@@ -45,13 +46,15 @@ pub struct Jug {
     lasts: f32,
     /// What it is poured from, if that is to be seen.
     held: Option<Held>,
+    /// The side it is on over what it lands on, if the liquid does not show.
+    side: V3,
 }
 
 impl Jug {
     /// Which way it is poured, on the level.
     fn toward(&self) -> V3 {
         let way = self.aim.map_or(V3::ZERO, |a| v3(a.x - self.from.x, 0.0, a.z - self.from.z));
-        if way.len() > 0.1 { way.norm() } else { -V3::X }
+        if way.len() > 0.1 { way.norm() } else { self.side }
     }
 
     /// What it is poured from at scene time `t`.
@@ -288,7 +291,8 @@ impl Builder<'_> {
     /// that begins `from` above the middle of the top of what it lands on, or
     /// leaves what stands there: `pour wine in glass from bottle`.
     pub(crate) fn poured(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
-        let asked = self.asked(&c.head, &["from", "rate", "after", "for"], &c.args, at, support, names)?;
+        const USES: Uses = Uses { settings: &["from", "rate", "after", "for"], posture: &["turn"], high: false };
+        let asked = self.asked(&c.head, &USES, &c.args, at, support, names)?;
         // `pour cream` names the liquid; the rest are arguments like any.
         let Some(mat) = &asked.got.mat else { return err(at, "pour takes a liquid, as in: pour honey on pancakes") };
         let mat = self.material(&self.flowing(mat).edited(&asked.got.edits), at)?;
@@ -308,7 +312,9 @@ impl Builder<'_> {
         // What is runny leaves in an arc, from beside a vessel to its middle.
         let into = vessel.as_ref().map(|v| &v.0).filter(|_| liquid.viscosity < RUNNY);
         let aim = into.map(|v| v.foot + V3::Y * (0.5 * v.deep));
-        let beside = into.map_or(V3::ZERO, |v| v3(0.7 * v.reach + 2.0, 0.0, -0.4 * v.reach));
+        // `turn` goes around it with that.
+        let turned = Xf::rotate(V3::Y, -asked.got.place.turn.unwrap_or(0.0).to_radians());
+        let beside = into.map_or(V3::ZERO, |v| turned.vector(v3(0.7 * v.reach + 2.0, 0.0, -0.4 * v.reach)));
         // A dent in the top of a pancake does not make it a vessel.
         let hollow = vessel.as_ref().filter(|(v, filled)| *filled || v.deep > DEEP);
         let place = if hollow.is_some() { asked.over(0.0) } else { asked.crest() };
@@ -317,8 +323,12 @@ impl Builder<'_> {
             None => (None, asked.from(place)?.unwrap_or(place + V3::Y * HIGH + beside)),
         };
         let rate = asked.num("rate")?.unwrap_or(plenty(&asked.bounds(), hollow, &liquid)).max(0.05);
+        if asked.got.place.turn.is_some() && source.is_none() && beside == V3::ZERO {
+            return err(at, "turn says from which side it is poured, and this comes from straight above");
+        }
         let mut jug = Jug {
             held: None,
+            side: turned.vector(-V3::X),
             aim,
             vessel,
             mixture: mixture.map(|m| [m].into()),
@@ -404,5 +414,20 @@ shot 1s").unwrap();
         let named = |name: &str| scene.items.iter().filter(|i| i.materials.iter().any(|m| m.name == name)).count();
         // A body, a thread and what is in the mug; and the box.
         assert_eq!((named("wet_paint"), named("paint")), (3, 1));
+    }
+
+    #[test]
+    fn turn_says_from_which_side_it_is_poured() {
+        // Where the bottle is, half a second after it began.
+        let bottle = |words: &str| {
+            let film = Film::compile(&format!("a = tumbler\npour wine in a from bottle after -.5 {words}\nshot .5s")).unwrap();
+            let scene = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
+            let glass = scene.items.iter().map(|i| i.shape.bounds().transformed(&i.xf[0])).filter(|b| b.hi.y > 15.0);
+            glass.fold(Aabb::EMPTY, |b, o| b.union(&o)).center()
+        };
+        let [usual, back] = ["", "turn 180"].map(bottle);
+        assert!(usual.x.hypot(usual.z) > 4.0 && usual.x * back.x < 0.0, "{usual:?} {back:?}");
+        let told = Film::compile("box 9,2,9\npour honey on box turn 40").unwrap().proofread();
+        assert!(told.len() == 1 && told[0].msg.contains("straight above"), "{told:?}");
     }
 }

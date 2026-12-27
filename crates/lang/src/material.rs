@@ -5,6 +5,7 @@
 //! parent's body first and then edits the results; a `mod` does the same to
 //! any material it is added to.
 
+use crate::args::mentions;
 use crate::ast::{Arg, Def, Expr, Span, StmtKind, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
@@ -14,7 +15,7 @@ use em_base::{hash, v3, V3};
 use em_field::{Graph, Input, Program, Un, N};
 use em_scene::sound::Stock;
 use em_scene::{Material, Medium, Slot};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -49,6 +50,17 @@ const COARSE: &str = "coarse";
 /// Is `n` something any material accepts as an override?
 pub fn is_property(n: &str) -> bool {
     n == COARSE || FIELDS.iter().any(|f| f.0 == n) || REST.contains(&n)
+}
+
+/// What property `n` takes, if that is no value such as `v`.
+pub fn misfit(n: &str, v: &Val) -> Option<&'static str> {
+    let width = FIELDS.iter().find(|f| f.0 == n)?.2;
+    match v {
+        Val::Text(_) | Val::Word(_) => Some(if width == 3 { "a colour" } else { "a number" }),
+        Val::Num(..) if n == "color" => Some("a colour, such as red or #a97"),
+        Val::Vec(_) | Val::Color(_) if width == 1 => Some("a number"),
+        _ => None,
+    }
 }
 
 /// Heights in cm.
@@ -106,9 +118,16 @@ pub struct MatRef {
     pub name: String,
     pub sets: Sets,
     pub mods: Vec<(String, Sets)>,
+    /// The material whose place this one takes, because the author wants it
+    /// so. Settings that only that one knows say nothing about this.
+    pub instead: Option<String>,
 }
 
 impl MatRef {
+    pub fn named(name: &str) -> MatRef {
+        MatRef { name: name.into(), ..MatRef::default() }
+    }
+
     /// This material with further edits on top.
     pub fn edited(mut self, o: &MatRef) -> MatRef {
         self.sets.extend(o.sets.iter().cloned());
@@ -116,16 +135,88 @@ impl MatRef {
         self
     }
 
+    /// Two remarks about one material together, `more` being the later one.
+    /// They cannot both name it: then the answer is what they call it.
+    pub fn over(self, more: MatRef) -> std::result::Result<MatRef, String> {
+        match (self.name.is_empty(), more.name.is_empty()) {
+            (false, false) => Err(format!("{} and {}", self.name, more.name)),
+            (true, false) => Ok(MatRef { name: more.name.clone(), ..self.edited(&more) }),
+            _ => Ok(self.edited(&more)),
+        }
+    }
+
+    /// What becomes of this material by what is `said` of the thing that is
+    /// made of it: another one takes its place, or it is changed.
+    pub fn told(self, said: &MatRef) -> MatRef {
+        if said.name.is_empty() {
+            return self.edited(said);
+        }
+        let first = self.instead.or(Some(self.name)).filter(|n| !n.is_empty() && *n != said.name);
+        MatRef { instead: first, ..said.clone() }
+    }
+
+    /// This remark and a `next` one that is closer to the thing. Another
+    /// material makes an end of what was said of the one before, but not of the
+    /// treatments that were meant for whatever is there.
+    pub fn then(&self, next: &MatRef) -> MatRef {
+        if next.name.is_empty() {
+            return self.clone().edited(next);
+        }
+        let mods = if self.name.is_empty() { &self.mods[..] } else { &[] };
+        MatRef { mods: [mods, &next.mods].concat(), ..next.clone() }
+    }
+
+    /// Does it say nothing at all?
+    pub fn is_empty(&self) -> bool {
+        self.name.is_empty() && self.sets.is_empty() && self.mods.is_empty()
+    }
+
     fn is_clean(&self) -> bool {
         self.mods.iter().any(|m| m.0 == CLEAN)
     }
 
     pub fn key(&self) -> u64 {
-        let sets = |h: u64, s: &Sets| {
-            s.iter().fold(h, |h, (n, v)| hash::combine64(hash::combine64(h, hash::bytes64(n.as_bytes())), v.key()))
-        };
-        let h = sets(hash::bytes64(self.name.as_bytes()), &self.sets);
-        self.mods.iter().fold(h, |h, (n, s)| sets(hash::combine64(h, hash::bytes64(n.as_bytes())), s))
+        let h = with_sets(hash::bytes64(self.name.as_bytes()), &self.sets);
+        self.mods.iter().fold(h, |h, (n, s)| with_sets(hash::combine64(h, hash::bytes64(n.as_bytes())), s))
+    }
+
+    /// A key for every word of it that counts: its name, each treatment, and of
+    /// the settings that share a name the last.
+    fn words(&self) -> impl Iterator<Item = u64> + '_ {
+        let word = |kind: u64, name: &str| hash::combine64(kind, hash::bytes64(name.as_bytes()));
+        let name = (!self.name.is_empty()).then(|| word(1, &self.name));
+        let counts = |i: usize| self.sets[i + 1..].iter().all(|s| s.0 != self.sets[i].0);
+        let sets = (0..self.sets.len()).filter(move |i| counts(*i)).map(|i| with_sets(2, &self.sets[i..=i]));
+        name.into_iter().chain(sets).chain(self.mods.iter().map(move |(n, s)| with_sets(word(3, n), s)))
+    }
+}
+
+/// Mix settings into a key.
+fn with_sets(h: u64, sets: &[(String, Val)]) -> u64 {
+    sets.iter().fold(h, |h, (n, v)| hash::combine64(hash::combine64(h, hash::bytes64(n.as_bytes())), v.key()))
+}
+
+/// What is said by the materials that surfaces have got.
+#[derive(Clone, Default)]
+pub struct Worn {
+    words: HashSet<u64>,
+    /// There may be more surfaces at another time.
+    pub open: bool,
+}
+
+impl Worn {
+    pub fn add(&mut self, m: &MatRef) {
+        self.words.extend(m.words());
+    }
+
+    pub fn join(&mut self, o: &Worn) {
+        self.words.extend(&o.words);
+        self.open |= o.open;
+    }
+
+    /// Is there no surface of which any of `m` is true?
+    pub fn lacks(&self, m: &MatRef) -> bool {
+        !self.open && m.words().any(|w| !self.words.contains(&w))
     }
 }
 
@@ -135,6 +226,16 @@ const EVERYDAY: &str = "everyday";
 /// Declares a material free of such treatments, its own or that of the
 /// materials it is the parent of.
 const CLEAN: &str = "clean";
+
+/// Does the material set `n` without regard to what it was before?
+fn replaces(def: &Def, n: &str) -> bool {
+    let first = def.body.iter().find_map(|s| match &s.kind {
+        StmtKind::Let(_, e) if mentions(e, n) => Some(false),
+        StmtKind::Let(m, _) if m == n => Some(true),
+        _ => None,
+    });
+    first == Some(true)
+}
 
 impl Builder<'_> {
     /// Compile a material reference.
@@ -149,7 +250,7 @@ impl Builder<'_> {
         let voice = std::mem::replace(&mut self.env.voice, Voice::Library);
         let before = self.env.note();
         self.env.asked_sides = false;
-        let built = self.treated(r, at).and_then(|_| self.finish_material(&r.name, key, at));
+        let built = self.on_behalf(&r.name, at, |b| b.treated(r, at).and_then(|_| b.finish_material(&r.name, key, at)));
         let reads = self.env.noted(before);
         self.env.voice = voice;
         self.env.scopes = scopes;
@@ -164,6 +265,7 @@ impl Builder<'_> {
     fn treated(&mut self, r: &MatRef, at: Span) -> Result<()> {
         let left = self.mat_body(&r.name, &r.sets, at, 0)?;
         self.overrides(&r.name, &left, at)?;
+        self.dye();
         let clean = self.scenery || r.is_clean() || self.env.own(CLEAN).is_some();
         // Treatments give every property a value, so unset may also be zero.
         let without = |n: &str| self.env.own(n).is_none_or(|v| v.val.v3() == Some(V3::ZERO));
@@ -177,6 +279,16 @@ impl Builder<'_> {
         Ok(())
     }
 
+    /// A clear body shows no colour on its surface: one that is given to it is
+    /// that of what fills it.
+    fn dye(&mut self) {
+        let known = |n: &str| self.env.own(n).and_then(|v| v.val.v3());
+        let is = |n: &str| known(n).is_some_and(|v| v.x > 0.0);
+        if let Some(color) = known("color").filter(|c| *c != V3::ONE && is("clear") && !is("thin")) {
+            self.env.set("tint", Val::color(color), false);
+        }
+    }
+
     /// Is this treatment what everybody's use does to a thing, or built on it?
     fn is_use(&self, treatment: &str) -> bool {
         let parent = |d: &Rc<Def>| matches!(d.base.first(), Some(Arg { e: Expr::Name(n), .. }) if n == EVERYDAY);
@@ -185,7 +297,7 @@ impl Builder<'_> {
 
     /// Is what is being built to look as if nobody had ever used it?
     pub(crate) fn unused(&self) -> bool {
-        self.scenery || self.skin.main.as_ref().is_some_and(MatRef::is_clean)
+        self.scenery || self.skin.main().is_clean()
     }
 
     /// Run a treatment on the material built so far, after the one it builds
@@ -203,7 +315,9 @@ impl Builder<'_> {
             self.env.set(CLEAN, Val::k(1.0), false);
             return Ok(());
         }
-        // Treatments may read any property, set or not.
+        // What a material calls `n` or `t` for itself is none of their
+        // business: they see its properties, whether set or not.
+        self.env.keep(|n| is_property(n) || n == CLEAN);
         for &(n, slot, width) in FIELDS {
             if self.env.own(n).is_none() {
                 let d = Slot::DEFAULTS[slot as usize];
@@ -242,6 +356,15 @@ impl Builder<'_> {
             }
         }
         Ok(())
+    }
+
+    /// A material without the settings that only the one knows whose place it
+    /// takes.
+    pub(crate) fn fitted(&self, mut m: MatRef) -> MatRef {
+        if let Some(other) = &m.instead {
+            m.sets.retain(|(n, _)| is_property(n) || self.takes(&m.name, n) || !self.takes(other, n));
+        }
+        m
     }
 
     /// The first setting that is no property and that no ancestor of the
@@ -292,7 +415,10 @@ impl Builder<'_> {
             self.env.set(&p.name, v.clone(), false);
             own.push((p.name.clone(), v));
         }
-        let mut left: Sets = sets.iter().filter(|s| !def.params.iter().any(|p| p.name == s.0)).cloned().collect();
+        let left: Sets = sets.iter().filter(|s| !def.params.iter().any(|p| p.name == s.0)).cloned().collect();
+        // A line `color = navy` would undo what the parent makes of a colour
+        // that is asked for, so that one comes after all lines.
+        let (last, mut left): (Sets, Sets) = left.into_iter().partition(|s| replaces(def, &s.0));
         if let Some(first) = def.base.first() {
             let Expr::Name(parent) = &first.e else {
                 return err(first.span, "expected the parent material's name");
@@ -338,6 +464,7 @@ impl Builder<'_> {
             }
             e
         })?;
+        left.extend(last);
         Ok(left)
     }
 
@@ -536,7 +663,9 @@ mod tests {
         let [_, mats, mods, ..] = film.vocabulary();
         let all: String = mats.iter().map(|m| format!("ball 1 {m}\n")).collect();
         assert_eq!(scene(&all).items.len(), mats.len());
-        let all: String = mods.iter().map(|m| format!("ball 1 steel {m} .7\nball 1 glass {m}\nball 1 linen {m} .2\n")).collect();
+        let much = |m: &str, k: &'static str| if film.library().mods[m].params.is_empty() { "" } else { k };
+        let line = |m: &&str| format!("ball 1 steel {m} {}\nball 1 glass {m}\nball 1 linen {m} {}\n", much(m, ".7"), much(m, ".2"));
+        let all: String = mods.iter().map(line).collect();
         assert_eq!(scene(&all).items.len(), mods.len() * 3);
     }
 
@@ -730,5 +859,58 @@ mod tests {
             let p = &s.items[i].materials[0].program;
             assert!([Input::X, Input::Y, Input::Z].into_iter().all(|a| p.reads(a) == (a == along)), "box {i}");
         }
+    }
+
+    /// The colour in the middle of what `line` makes, by the name of the
+    /// material.
+    fn color_of(src: &str, material: &str) -> V3 {
+        let s = scene(src);
+        let m = s.items.iter().flat_map(|i| i.materials.iter()).find(|m| m.name == material).unwrap_or_else(|| panic!("{src}: no {material}"));
+        let c = m.program.eval(1, |_, _| 0.4);
+        // What is at its default is left out.
+        let of = |s: Slot| m.slots.iter().position(|o| *o == s).map_or(Slot::DEFAULTS[s as usize], |i| c[i][0]);
+        v3(of(Slot::ColorR), of(Slot::ColorG), of(Slot::ColorB))
+    }
+
+    #[test]
+    fn a_colour_that_is_asked_for_wins_over_the_lines_of_a_material() {
+        let blue = "mat plain color=#888\n  rough = .5\nmat mine : plain\n  color = #00f\nmat half : plain\n  pale = color*.5\n  color = pale\n";
+        let is = |line: &str, m: &str, c: V3| {
+            let got = color_of(&format!("{blue}ball 3 {line} clean"), m);
+            assert!((got - c).len() < 1e-3, "{line}: {got:?}");
+        };
+        is("mine", "mine", v3(0.0, 0.0, 1.0));
+        is("mine #f00", "mine", v3(1.0, 0.0, 0.0));
+        // What a material makes of a colour it still does.
+        is("half #f00", "half", v3(0.5, 0.0, 0.0));
+    }
+
+    #[test]
+    fn another_material_keeps_its_own_colour() {
+        for thing in ["apple", "pen", "pencil", "coin", "cherry"] {
+            let c = color_of(&format!("{thing} gold clean"), "gold");
+            assert!(c.x > c.y && c.y > c.z && c.y > 0.5, "{thing} gold is {c:?}");
+        }
+    }
+
+    #[test]
+    fn a_colour_given_to_a_clear_body_is_that_of_its_inside() {
+        let inside = |line: &str| {
+            let s = scene(line);
+            s.items[0].materials[0].interior.expect("a clear body").absorb
+        };
+        let (plain, blue) = (inside("ball 3 glass"), inside("ball 3 glass blue"));
+        assert!(blue.x > plain.x + 0.1 && blue.x > 2.0 * blue.z, "{plain:?} {blue:?}");
+    }
+
+    #[test]
+    fn a_treatment_does_not_see_what_a_material_calls_its_own() {
+        // `n` and `t` are the normal and the time to a treatment.
+        let src = |own: &str| format!("mat mine{own} : steel\n  rough = .3\nball 1 mine misted");
+        let bumps = |own: &str| {
+            let s = scene(&src(own));
+            sampled(&s.items[0].materials[0], 64, 1.0, 0.0).1
+        };
+        assert!(bumps(" n=8 t=3") == bumps(""));
     }
 }

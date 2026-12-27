@@ -1,28 +1,69 @@
 //! Sorting an object's arguments. Order is free: a word is recognised by what
-//! it names, a bare value fills the next open parameter.
+//! it names, a bare value fills the next open parameter that takes its kind.
 
-use crate::ast::{Arg, Expr, Span};
+use crate::ast::{Arg, Expr, Span, Unit};
 use crate::build::{Builder, Names};
-use crate::error::{err, unknown, Result};
-use crate::material::{is_property, MatRef};
-use crate::place::{Place, RELATIONS};
+use crate::error::{err, unknown, Error, Result};
+use crate::eval::{named_color, COLORS, MIXED};
+use crate::material::{is_property, misfit, MatRef, Sets};
+use crate::place::{Level, Place, RELATIONS};
 use crate::value::Val;
-use em_base::V3;
+use em_base::v3;
 use std::collections::HashMap;
 
 /// What a parameter accepts.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Want {
+    /// A value of any kind.
     Value,
+    /// A single number.
+    Number,
+    /// Up to three lengths: `box 3,2,1`.
+    Size,
+    /// Letters in quotes.
+    Text,
+    Color,
     /// A value, or a kind of thing: `from 8`, `from bottle`.
     Thing,
-    /// A value seldom given, which has to be named.
+    /// A number seldom given, which has to be named.
     Named,
     /// Turned on by naming it.
     Switch,
+    /// A material, or a colour or a treatment for the one it has.
     Mat,
     /// An expression over `p`.
     Field,
+}
+
+impl Want {
+    /// May a value be meant for it that has no name in front?
+    fn is_open(self) -> bool {
+        matches!(self, Want::Value | Want::Number | Want::Size | Want::Text | Want::Color)
+    }
+
+    /// Is that the kind of value it takes?
+    pub fn suits(self, v: &Val) -> bool {
+        match self {
+            Want::Number | Want::Named => matches!(v, Val::Num(..)),
+            Want::Size => matches!(v, Val::Num(..) | Val::Vec(_)),
+            Want::Text => matches!(v, Val::Text(_)),
+            Want::Color => matches!(v, Val::Color(_)),
+            Want::Value | Want::Thing => true,
+            Want::Switch | Want::Mat | Want::Field => false,
+        }
+    }
+
+    fn what(self) -> &'static str {
+        match self {
+            Want::Number | Want::Named => "a number",
+            Want::Size => "one to three lengths",
+            Want::Text => "text in quotes",
+            Want::Color => "a colour",
+            Want::Mat => "a material, a colour or a treatment",
+            Want::Field => "an expression over p",
+            Want::Value | Want::Thing | Want::Switch => "a value",
+        }
+    }
 }
 
 /// Arguments of one statement, sorted.
@@ -37,10 +78,100 @@ pub struct Got {
     pub fields: HashMap<String, (Expr, Span)>,
     /// Material for the whole object, if named, and edits to it.
     pub mat: Option<MatRef>,
+    /// The material that goes by the same word as the kind that is asked for:
+    /// `ground sand`.
+    pub kind: Option<MatRef>,
     pub edits: MatRef,
-    /// Materials given to named parameters.
+    /// Materials given to named parameters; one without a name is an edit to
+    /// what the parameter has.
     pub parts: HashMap<String, MatRef>,
+    /// Remark by remark what was said for all of these.
+    pub said: Vec<Said>,
     pub place: Place,
+}
+
+/// One remark about a material, as it stands on the line.
+#[derive(Clone)]
+pub struct Said {
+    pub at: Span,
+    pub text: String,
+    pub what: MatRef,
+}
+
+/// Words for how a thing leans and how large it is, and what their numbers
+/// count.
+const MEASURES: &[(&str, Unit)] = &[
+    ("turn", Unit::Angle),
+    ("tilt", Unit::Angle),
+    ("scale", Unit::Percent),
+    ("tall", Unit::Length),
+    ("height", Unit::Length),
+    ("wide", Unit::Length),
+    ("width", Unit::Length),
+    ("length", Unit::Length),
+    ("size", Unit::Length),
+    ("gap", Unit::Length),
+];
+
+/// Arguments as they were written.
+pub(crate) fn written(args: &[Arg]) -> String {
+    args.iter().map(|a| a.e.to_string()).collect::<Vec<_>>().join(" ")
+}
+
+/// The arguments of one line while they are sorted.
+struct Line<'l> {
+    head: &'l str,
+    want: &'l [(String, Want)],
+    /// It takes any number of points.
+    points: bool,
+    args: &'l [Arg],
+    /// The one to be looked at next.
+    i: usize,
+    /// What the line can speak of.
+    names: &'l Names,
+    /// Words that have got their value.
+    said: Vec<&'l str>,
+}
+
+impl<'l> Line<'l> {
+    fn here(&self) -> &'l Arg {
+        &self.args[self.i]
+    }
+
+    fn next(&self) -> Option<&'l Arg> {
+        self.args.get(self.i + 1)
+    }
+
+    /// The word at the cursor, if it is one.
+    fn word(&self) -> Option<&'l str> {
+        match self.args.get(self.i).map(|a| &a.e) {
+            Some(Expr::Name(n)) => Some(n),
+            _ => None,
+        }
+    }
+
+    fn wants(&self, name: &str) -> Option<Want> {
+        self.want.iter().find(|p| p.0 == name).map(|p| p.1)
+    }
+
+    /// Note that `word`, as written at `at`, gets its value. A second one
+    /// would leave the first without effect.
+    fn once(&mut self, word: &'l str, at: Span) -> Result<()> {
+        if self.said.contains(&word) {
+            return err(at, self.twice(word));
+        }
+        self.said.push(word);
+        Ok(())
+    }
+
+    fn twice(&self, word: &str) -> String {
+        format!("{} is given two values for {word}", self.head)
+    }
+
+    /// The remark that ends at the cursor and began at argument `from`.
+    fn remark(&self, from: usize, what: MatRef) -> Said {
+        Said { at: self.args[from].span, text: written(&self.args[from..self.i]), what }
+    }
 }
 
 impl Builder<'_> {
@@ -53,190 +184,403 @@ impl Builder<'_> {
         names: &Names,
     ) -> Result<Got> {
         let mut g = Got::default();
-        let mut i = 0;
-        while i < args.len() {
-            let Arg { e, span } = &args[i];
-            let at = *span;
-            i += 1;
-            let Expr::Name(w) = e else {
-                self.positional(head, want, points, e, at, &mut g)?;
-                continue;
-            };
-            let next = args.get(i);
-            let mut value = |b: &mut Self, what: &str| -> Result<Val> {
-                i += 1;
-                match next {
-                    Some(a) => b.env.value(&a.e, a.span),
-                    None => err(at, format!("{what} needs a value")),
-                }
-            };
-            // The author's own names come first: `cyl r 1` in an object with a
-            // radius `r` is not `cyl` with `r` of 1.
-            let mine = self.env.own(w).is_some();
-            let same = want.iter().find(|p| p.0 == *w);
-            if let Some((name, kind)) = same.or_else(|| want.iter().find(|p| !mine && same_measure(&p.0, w))) {
-                // Variables called like the parameters are handed on, as in
-                // `lantern lumens` or `gear teeth size`.
-                let hands_on = next.is_none_or(|a| match &a.e {
-                    Expr::Name(n) => self.env.get(n).is_none() || n != w && want.iter().any(|p| p.0 == *n),
-                    _ => false,
-                });
-                if mine && hands_on && *kind == Want::Value {
-                    g.vals.insert(name.clone(), self.env.value(e, at)?);
-                    continue;
-                }
-                match kind {
-                    Want::Switch => {
-                        g.vals.insert(name.clone(), Val::k(1.0));
-                        // `ground sand`: a kind that is also a material.
-                        if self.lib.mats.contains_key(w) {
-                            g.mat = self.as_material(e);
-                        }
-                    }
-                    Want::Thing if next.is_some_and(|a| self.kind(&a.e).is_some()) => {
-                        g.things.extend(next.and_then(|a| self.kind(&a.e)).map(|k| (name.clone(), k)));
-                        i += 1;
-                    }
-                    Want::Value | Want::Named | Want::Thing => {
-                        let v = value(self, w)?;
-                        g.vals.insert(name.clone(), v);
-                    }
-                    Want::Field => {
-                        let Some(a) = next else { return err(at, format!("{w} needs an expression")) };
-                        g.fields.insert(name.clone(), (a.e.clone(), a.span));
-                        i += 1;
-                    }
-                    Want::Mat => {
-                        let Some(m) = next.and_then(|a| self.as_material(&a.e)) else {
-                            return err(at, format!("{w} needs a material"));
-                        };
-                        g.parts.insert(name.clone(), m);
-                        i += 1;
-                    }
-                }
-                continue;
+        let mut l = Line { head, want, points, args, i: 0, names, said: vec![] };
+        while l.i < args.len() {
+            // Own names come first: `cyl r 1` in an object with a radius `r`
+            // is not `cyl` with `r` of 1. Then those about the place; what a
+            // thing can be made of has the most.
+            let known = self.parameter(&mut l, &mut g)?
+                || self.posture(&mut l, &mut g)?
+                || self.relation(&mut l, &mut g)?
+                || self.dress(&mut l, &mut g)?
+                || self.positional(&mut l, &mut g)?
+                || self.setting(&mut l, &mut g)?;
+            if !known {
+                return self.stranger(&l);
             }
-            match w.as_str() {
-                "at" => {
-                    let v = value(self, "at")?;
-                    match v.nums() {
-                        Some(n) if (1..=3).contains(&n.len()) => g.place.at = Some(n),
-                        _ => return err(at, "at takes x,z or x,y,z"),
-                    }
-                    continue;
-                }
-                "turn" | "scale" | "tilt" | "tall" | "height" | "wide" | "width" | "length" | "size" | "gap" => {
-                    let v = value(self, w)?;
-                    let Some(v) = v.v3().or(v.nums().filter(|n| n.len() == 2).map(|n| V3::new(n[0], 0.0, n[1]))) else {
-                        return err(at, format!("{w} takes a number"));
-                    };
-                    match w.as_str() {
-                        "turn" => *g.place.turn.get_or_insert(0.0) += v.x,
-                        "scale" => g.place.scale = v,
-                        // One number leans to the right, two are x and z.
-                        "tilt" => g.place.tilt = if v.x == v.z && v.x == v.y { V3::new(0.0, 0.0, -v.x) } else { v },
-                        "tall" | "height" => g.place.tall = Some(v.x),
-                        "wide" | "width" | "length" => g.place.wide = Some(v.x),
-                        "size" => g.place.size = Some(v.x),
-                        _ => g.place.gap = Some(v),
-                    }
-                    continue;
-                }
-                "with" => {
-                    let Some(m) = next.and_then(|a| self.as_material(&a.e)) else {
-                        return err(at, "with takes a liquid, as in: glass with water 70%");
-                    };
-                    i += 1;
-                    let mut level = 0.8;
-                    if let Some(Expr::Num(v, _)) = args.get(i).map(|a| &a.e) {
-                        level = if *v > 1.0 { *v * 0.01 } else { *v };
-                        i += 1;
-                    }
-                    g.place.with = Some((m, level));
-                    continue;
-                }
-                "loose" => {
-                    g.place.free.get_or_insert_with(Default::default);
-                    continue;
-                }
-                "push" | "spin" | "after" | "bounce" => {
-                    let v = value(self, w)?;
-                    let free = g.place.free.get_or_insert_with(Default::default);
-                    match (w.as_str(), v.num(), v.v3()) {
-                        ("after", Some(t), _) => free.after = t,
-                        ("bounce", Some(b), _) => free.bounce = Some(b),
-                        ("push", None, Some(v)) => free.push = v,
-                        ("spin", None, Some(v)) => free.spin = v,
-                        ("after" | "bounce", ..) => return err(at, format!("{w} takes a number")),
-                        _ => return err(at, format!("{w} takes x,y,z")),
-                    }
-                    continue;
-                }
-                _ => {}
-            }
-            if RELATIONS.contains(&w.as_str()) {
-                let target = match next.map(|a| &a.e) {
-                    Some(Expr::Name(n)) if names.contains_key(n) => {
-                        i += 1;
-                        Some(n.clone())
-                    }
-                    Some(Expr::Name(n)) if self.is_object(n) => {
-                        return err(args[i].span, format!("no {n} in this block: it sees what stands on the same thing, nothing outside of it"));
-                    }
-                    Some(Expr::Name(n)) if matches!(w.as_str(), "on" | "in" | "under" | "above" | "beside") => {
-                        return err(args[i].span, self.no_such(n, "object", names.keys()));
-                    }
-                    _ => None,
-                };
-                g.place.relation = Some((w.clone(), target));
-                continue;
-            }
-            if let Some(m) = self.as_material(e) {
-                if g.mat.is_some() {
-                    return err(at, format!("{head} already has a material; {w} is a second one"));
-                }
-                g.mat = Some(m);
-                continue;
-            }
-            if self.lib.mods.contains_key(w) {
-                let mut sets = vec![];
-                if let Some(Expr::Num(v, _)) = next.map(|a| &a.e) {
-                    sets.push((String::new(), Val::k(*v)));
-                    i += 1;
-                }
-                g.edits.mods.push((w.clone(), sets));
-                continue;
-            }
-            // A setting of the material wins over a variable of the same name,
-            // so a definition can hand its parameters on: `melt melt`.
-            let numeric = |e: &Expr| !matches!(e, Expr::Name(n) if self.env.get(n).is_none() && crate::eval::named_color(n).is_none());
-            let followed = next.is_some_and(|a| numeric(&a.e));
-            let main = g.mat.as_ref().or(self.skin.main.as_ref());
-            if followed && main.is_some_and(|m| self.takes(&m.name, w)) {
-                let v = value(self, w)?;
-                g.edits.sets.push((w.clone(), v));
-                continue;
-            }
-            if self.env.get(w).is_some() {
-                self.positional(head, want, points, e, at, &mut g)?;
-                continue;
-            }
-            if let Some(c) = crate::eval::named_color(w) {
-                g.edits.sets.push(("color".into(), Val::color(c)));
-                continue;
-            }
-            // A property of the material, or a setting only it knows about.
-            if is_property(w) || followed {
-                let v = value(self, w)?;
-                g.edits.sets.push((w.clone(), v));
-                continue;
-            }
-            let known = ["at", "turn", "tilt", "scale", "tall", "wide", "size", "with", "loose", "push", "bounce"].into_iter();
-            let known = known.chain(RELATIONS.iter().copied()).chain(self.lib.mats.keys().map(|s| s.as_str()));
-            let known = known.chain(self.lib.mods.keys().map(|s| s.as_str())).chain(crate::eval::COLORS.iter().map(|c| c.0));
-            return err(at, unknown(head, w, want.iter().map(|p| p.0.as_str()), known));
         }
         Ok(g)
+    }
+
+    /// The value behind the word at the cursor.
+    fn value(&mut self, l: &mut Line, word: &str) -> Result<Val> {
+        let Some(a) = l.next() else { return err(l.here().span, format!("{word} needs a value behind it")) };
+        l.i += 2;
+        self.env.value(&a.e, a.span)
+    }
+
+    /// The same for a number that counts in `unit`; one with another unit is
+    /// a slip.
+    fn measure(&mut self, l: &mut Line, word: &str, unit: Unit) -> Result<Val> {
+        let counts = match unit {
+            Unit::Angle => "degrees",
+            Unit::Length => "a length",
+            Unit::Time => "seconds",
+            _ => "a number, 1 being as it is",
+        };
+        match l.next().filter(|a| is_odd(&a.e, unit)) {
+            Some(a) => err(a.span, format!("{word} takes {counts}, not {}", a.e)),
+            None => self.value(l, word),
+        }
+    }
+
+    /// One of the parameters, with what is said about it.
+    fn parameter(&mut self, l: &mut Line, g: &mut Got) -> Result<bool> {
+        let Some(w) = l.word() else { return Ok(false) };
+        let (at, next) = (l.here().span, l.next());
+        let mine = self.env.own(w).is_some();
+        let same = l.want.iter().find(|p| p.0 == *w);
+        // `cyl h h` in an object with a height `h`: the next value is that of
+        // the radius, so this must be meant by name.
+        let twice = || {
+            let next_open = l.want.iter().find(|p| p.1.is_open() && !g.vals.contains_key(&p.0));
+            matches!(next, Some(Arg { e: Expr::Name(n), .. }) if n == w) && next_open.is_some_and(|p| !same_measure(&p.0, w))
+        };
+        let short = || l.want.iter().find(|p| same_measure(&p.0, w)).filter(|_| !mine || twice());
+        let Some(p @ (name, kind)) = same.or_else(short) else { return Ok(false) };
+        let valued = !matches!(kind, Want::Switch | Want::Mat);
+        // What it has been told already may be a setting of its material too,
+        // and `rock wet` without a number asks for the treatment.
+        let told = l.said.contains(&name.as_str()) && self.dressed_in(g, w);
+        let treated = valued && !mine && self.lib.mods.contains_key(w) && !self.is_followed(l);
+        if told || treated {
+            return Ok(false);
+        }
+        // Variables called like the parameters are handed on, as in
+        // `lantern lumens`, `gear teeth size` or `title say 2*high`.
+        let hands_on = next.is_none_or(|a| match &a.e {
+            Expr::Name(n) => self.env.get(n).is_none() || n != w && l.wants(n).is_some(),
+            Expr::Str(_) => false,
+            _ => *kind == Want::Text,
+        });
+        if valued {
+            l.once(name, at)?;
+        }
+        if mine && hands_on && kind.is_open() {
+            let v = self.env.value(&l.here().e, at)?;
+            l.i += 1;
+            return give(g, p, v, at).map(|_| true);
+        }
+        match kind {
+            Want::Switch => {
+                g.vals.insert(name.clone(), Val::k(1.0));
+                if self.lib.mats.contains_key(w) {
+                    g.kind = self.as_material(&l.here().e);
+                }
+                l.i += 1;
+            }
+            Want::Thing if next.is_some_and(|a| self.kind(&a.e).is_some()) => {
+                g.things.extend(next.and_then(|a| self.kind(&a.e)).map(|k| (name.clone(), k)));
+                l.i += 2;
+            }
+            Want::Field => {
+                let Some(a) = next else { return err(at, format!("{w} needs an expression")) };
+                g.fields.insert(name.clone(), (a.e.clone(), a.span));
+                l.i += 2;
+            }
+            Want::Mat => {
+                let from = l.i;
+                l.i += 1;
+                let Some(m) = self.remark(l)? else {
+                    let (at, not) = next.map_or((at, String::new()), |a| (a.span, format!(", not {}", a.e)));
+                    return err(at, format!("{w} takes {}{not}", kind.what()));
+                };
+                g.said.push(l.remark(from, m.clone()));
+                let all = g.parts.entry(name.clone()).or_default();
+                *all = std::mem::take(all).over(m).map_err(|two| Error { span: at, msg: format!("{w} is given two materials, {two}") })?;
+            }
+            // `say HELLO` is an easy slip.
+            Want::Text if !next.is_some_and(|a| self.has_value(&a.e)) => {
+                let (at, letters) = next.map_or((at, "A".into()), |a| (a.span, a.e.to_string()));
+                return err(at, format!("{w} takes text in quotes: {w} \"{letters}\""));
+            }
+            _ => {
+                let v = self.value(l, w)?;
+                give(g, p, v, next.map_or(at, |a| a.span))?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// One remark about a material: its name, a treatment, or a colour.
+    fn remark(&mut self, l: &mut Line) -> Result<Option<MatRef>> {
+        let Some(Arg { e, span }) = l.args.get(l.i) else { return Ok(None) };
+        if let Some(m) = self.as_material(e) {
+            l.i += 1;
+            return Ok(Some(m));
+        }
+        if let Some(t) = self.treatment(l)? {
+            return Ok(Some(MatRef { mods: vec![t], ..MatRef::default() }));
+        }
+        if !self.has_value(e) {
+            return Ok(None);
+        }
+        let c = self.env.value(e, *span)?;
+        Ok(matches!(c, Val::Color(_)).then(|| {
+            l.i += 1;
+            MatRef { sets: vec![("color".into(), c)], ..MatRef::default() }
+        }))
+    }
+
+    /// A treatment, how much of it, and what else is said about it: `stained
+    /// .3 stain #a33`.
+    fn treatment(&mut self, l: &mut Line) -> Result<Option<(String, Sets)>> {
+        let Some(def) = l.word().and_then(|w| self.lib.mods.get(w)).cloned() else { return Ok(None) };
+        let mut sets = vec![];
+        if let Some(Arg { e: e @ Expr::Num(v, _), span }) = l.next() {
+            if def.params.is_empty() {
+                return err(*span, format!("{} is so or not, there is no {e} of it", def.name));
+            }
+            sets.push((String::new(), Val::k(*v)));
+            l.i += 1;
+        }
+        l.i += 1;
+        let further = |n: &str| def.params.iter().skip(1).any(|p| p.name == n);
+        while let Some(n) = l.word().filter(|n| further(n) && l.wants(n).is_none() && self.is_followed(l)) {
+            sets.push((n.into(), self.value(l, n)?));
+        }
+        Ok(Some((def.name.clone(), sets)))
+    }
+
+    /// How it leans, how large it is, what it holds and whether it is let go.
+    fn posture(&mut self, l: &mut Line, g: &mut Got) -> Result<bool> {
+        let Some(w) = l.word() else { return Ok(false) };
+        let (at, p) = (l.here().span, &mut g.place);
+        if let Some((_, unit)) = MEASURES.iter().find(|m| m.0 == w) {
+            if w != "turn" {
+                l.once(w, at)?;
+            }
+            let v = self.measure(l, w, *unit)?.nums().unwrap_or_default();
+            match (w, &v[..]) {
+                ("turn", [a]) => *p.turn.get_or_insert(0.0) += a,
+                // One number leans to the right, two are x and z.
+                ("tilt", [a]) => p.tilt = v3(0.0, 0.0, -a),
+                ("tilt", [x, z] | [x, 0.0, z]) => p.tilt = v3(*x, 0.0, *z),
+                ("tilt", _) => return err(at, "tilt takes degrees to the right, or about x and z: tilt 5, tilt 10,0"),
+                ("scale", [k]) => p.scale = v3(*k, *k, *k),
+                ("scale", [x, y, z]) => p.scale = v3(*x, *y, *z),
+                ("scale", _) => return err(at, "scale takes one number, or one each for x, y and z"),
+                ("gap", [d]) => p.gap = Some(v3(*d, *d, *d)),
+                ("gap", [x, z]) => p.gap = Some(v3(*x, 0.0, *z)),
+                ("gap", [x, y, z]) => p.gap = Some(v3(*x, *y, *z)),
+                ("tall" | "height", [d]) => p.tall = Some(*d),
+                ("wide" | "width" | "length", [d]) => p.wide = Some(*d),
+                ("size", [d]) => p.size = Some(*d),
+                _ => return err(at, format!("{w} takes a single number")),
+            }
+            return Ok(true);
+        }
+        match w {
+            "at" => {
+                l.once(w, at)?;
+                match self.measure(l, w, Unit::Length)?.nums() {
+                    Some(n) if n.len() <= 3 => p.at = Some(n),
+                    _ => return err(at, "at takes x,z or x,y,z"),
+                }
+            }
+            "with" => {
+                l.once(w, at)?;
+                p.with = Some(self.contents(l)?);
+            }
+            "loose" => {
+                p.free.get_or_insert_with(Default::default);
+                l.i += 1;
+            }
+            "push" | "spin" | "after" | "bounce" => {
+                l.once(w, at)?;
+                let v = if w == "after" { self.measure(l, w, Unit::Time)? } else { self.value(l, w)? };
+                let free = p.free.get_or_insert_with(Default::default);
+                match (w, v.num(), v.v3()) {
+                    ("after", Some(t), _) => free.after = t,
+                    ("bounce", Some(b), _) => free.bounce = Some(b),
+                    ("push", None, Some(v)) => free.push = v,
+                    ("spin", None, Some(v)) => free.spin = v,
+                    ("after" | "bounce", ..) => return err(at, format!("{w} takes a number")),
+                    _ => return err(at, format!("{w} takes x,y,z")),
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// `with tea 70%`, `with water 4cm`: the liquid, and how full it is.
+    fn contents(&mut self, l: &mut Line) -> Result<(MatRef, Level)> {
+        let Some(m) = l.next().and_then(|a| self.own_material(&a.e).or_else(|| self.library_material(&a.e))) else {
+            return err(l.here().span, "with takes a liquid, as in: glass with water 70%");
+        };
+        l.i += 2;
+        let Some(a) = l.args.get(l.i).filter(|a| self.is_amount(&a.e, l)) else { return Ok((m, Level::default())) };
+        let v = self.env.value(&a.e, a.span)?;
+        l.i += 1;
+        match (v.num(), v.unit()) {
+            (Some(d), Unit::Length) if d >= 0.0 => Ok((m, Level::Deep(d))),
+            (Some(k), Unit::Percent) if (0.0..=1.0).contains(&k) => Ok((m, Level::Share(k))),
+            // 70 can only be a percentage.
+            (Some(k), Unit::None) if (0.0..=100.0).contains(&k) => Ok((m, Level::Share(if k > 1.0 { k * 0.01 } else { k }))),
+            _ => err(a.span, format!("{} says how full it is, up to 100%: with {0} 70%", m.name)),
+        }
+    }
+
+    /// Can this tell how much there is of what stands before it?
+    fn is_amount(&self, e: &Expr, l: &Line) -> bool {
+        match e {
+            Expr::Name(n) => l.wants(n).is_none() && self.env.get(n).is_some_and(|v| matches!(v.val, Val::Num(..))),
+            Expr::Call(f, _) => !MIXED.contains(&f.as_str()),
+            Expr::Num(..) | Expr::Neg(_) | Expr::Bin(..) | Expr::Range(..) | Expr::Member(..) => true,
+            Expr::Color(_) | Expr::Str(_) | Expr::Tuple(_) => false,
+        }
+    }
+
+    /// `left mug`, `on table`: where it stands as seen from something else.
+    fn relation(&mut self, l: &mut Line, g: &mut Got) -> Result<bool> {
+        let Some(w) = l.word().filter(|w| RELATIONS.contains(w)) else { return Ok(false) };
+        let target = match l.next() {
+            Some(Arg { e: Expr::Name(n), .. }) if l.names.contains_key(n) => Some(n.clone()),
+            Some(Arg { e: Expr::Name(n), span }) if self.is_object(n) => {
+                return err(*span, format!("no {n} in this block: it sees what stands on the same thing, nothing outside of it"));
+            }
+            Some(Arg { e: Expr::Name(n), span }) if matches!(w, "on" | "in" | "under" | "above" | "beside") => {
+                return err(*span, self.no_such(n, "object", l.names.keys()));
+            }
+            None if matches!(w, "on" | "in") => return err(l.here().span, format!("{w} what?")),
+            _ => None,
+        };
+        let at = l.here().span;
+        l.i += 1 + target.is_some() as usize;
+        g.place.relate(w, target).map_err(|msg| Error { span: at, msg })?;
+        Ok(true)
+    }
+
+    /// What the whole of it is made of: a material, treatments, settings that
+    /// the material takes.
+    fn dress(&mut self, l: &mut Line, g: &mut Got) -> Result<bool> {
+        let Some(w) = l.word() else { return Ok(false) };
+        let from = l.i;
+        if let Some(m) = self.as_material(&l.here().e) {
+            if g.mat.is_some() {
+                return err(l.here().span, format!("{} already has a material; {w} is a second one", l.head));
+            }
+            l.i += 1;
+            g.said.push(l.remark(from, m.clone()));
+            g.mat = Some(m);
+            return Ok(true);
+        }
+        if let Some(t) = self.treatment(l)? {
+            g.said.push(l.remark(from, MatRef { mods: vec![t.clone()], ..MatRef::default() }));
+            g.edits.mods.push(t);
+            return Ok(true);
+        }
+        // A setting of the material wins over a variable of the same name, so
+        // a definition can hand its parameters on: `melt melt`.
+        if self.dressed_in(g, w) && self.is_followed(l) { self.setting(l, g) } else { Ok(false) }
+    }
+
+    /// Is `w` a setting that the material of the thing knows, or that whose
+    /// place this one takes?
+    fn dressed_in(&self, g: &Got, w: &str) -> bool {
+        let main = g.mat.as_ref().or(g.kind.as_ref()).cloned().unwrap_or_else(|| self.skin.main());
+        self.takes(&main.name, w) || main.instead.is_some_and(|m| self.takes(&m, w))
+    }
+
+    /// A setting of the material with its value: a property, or one that only
+    /// the material knows about.
+    fn setting(&mut self, l: &mut Line, g: &mut Got) -> Result<bool> {
+        let Some(w) = l.word().filter(|w| is_property(w) || self.is_followed(l)) else { return Ok(false) };
+        let from = l.i;
+        let v = self.value(l, w)?;
+        if let Some(takes) = misfit(w, &v) {
+            return err(l.args[from + 1].span, format!("{w} takes {takes}, not {}", v.what()));
+        }
+        set(l, g, from, w, v)?;
+        Ok(true)
+    }
+
+    /// A value without a name in front of it.
+    fn positional(&mut self, l: &mut Line, g: &mut Got) -> Result<bool> {
+        let Arg { e, span: at } = l.here();
+        if !self.has_value(e) {
+            return Ok(false);
+        }
+        l.i += 1;
+        // Anything that reads `p` can only be a field.
+        if let Some((name, _)) = l.want.iter().find(|p| p.1 == Want::Field && !g.fields.contains_key(&p.0)) {
+            if mentions(e, "p") {
+                g.fields.insert(name.clone(), (e.clone(), *at));
+                return Ok(true);
+            }
+        }
+        if l.points && self.is_curve(e) {
+            g.points.extend(self.curve(e, *at)?);
+            g.traced = true;
+            return Ok(true);
+        }
+        let v = self.env.value(e, *at)?;
+        if let Val::Color(_) = v {
+            // Something with a colour of its own knows better where it goes.
+            if l.wants("color").is_some_and(|w| w.suits(&v)) {
+                l.once("color", *at)?;
+                g.vals.insert("color".into(), v);
+                return Ok(true);
+            }
+            return set(l, g, l.i - 1, "color", v).map(|_| true);
+        }
+        if l.points && matches!(v, Val::Vec(_)) {
+            let Some(point) = v.nums() else { return err(*at, "points must be constants") };
+            g.points.push(point);
+            return Ok(true);
+        }
+        let mut open = l.want.iter().filter(|p| p.1.is_open() && !g.vals.contains_key(&p.0));
+        if let Some((name, _)) = open.clone().find(|p| p.1.suits(&v)) {
+            l.said.push(name);
+            g.vals.insert(name.clone(), v);
+            return Ok(true);
+        }
+        // `cyl 3,10` is `cyl 3 10`.
+        if let Val::Vec(each) = &v {
+            let numbers: Vec<_> = open.by_ref().filter(|p| p.1 == Want::Number).take(each.len()).map(|p| p.0.as_str()).collect();
+            if numbers.len() == each.len() {
+                l.said.extend(&numbers);
+                g.vals.extend(numbers.into_iter().map(String::from).zip(each.iter().map(|x| Val::Num(*x, Unit::None))));
+                return Ok(true);
+            }
+        }
+        // `box 3 2 1` is `box 3,2,1`.
+        if let Some(size) = g.vals.get_mut("size").filter(|_| l.wants("size") == Some(Want::Size)) {
+            let all = [size.parts(), v.parts()].concat();
+            if !v.parts().is_empty() && all.len() <= 3 {
+                *size = Val::Vec(all);
+                return Ok(true);
+            }
+        }
+        let takes: Vec<&str> = l.want.iter().filter(|p| p.1.suits(&v)).map(|p| p.0.as_str()).collect();
+        err(*at, match &takes[..] {
+            [] => format!("{} takes no {}, so not {e}", l.head, if let Val::Text(_) = v { "text" } else { "bare value" }),
+            all => format!("{} has no use for {e} here; its values are {}", l.head, all.join(" ")),
+        })
+    }
+
+    /// Say that the word at the cursor means nothing here, and what would.
+    fn stranger(&self, l: &Line) -> Result<Got> {
+        let Arg { e, span } = l.here();
+        let w = e.to_string();
+        let before = l.i.checked_sub(1).map(|i| &l.args[i].e);
+        if let Some(Expr::Name(r)) = before.filter(|b| matches!(b, Expr::Name(r) if RELATIONS.contains(&r.as_str()))) {
+            return err(*span, format!("{r} of what? {}", self.no_such(&w, "object", l.names.keys())));
+        }
+        let place = MEASURES.iter().map(|m| m.0).chain(["at", "with", "loose", "push", "bounce"]).chain(RELATIONS.iter().copied());
+        let made = self.lib.mats.keys().chain(self.lib.mods.keys()).map(|s| s.as_str()).chain(COLORS.iter().map(|c| c.0));
+        err(*span, unknown(l.head, &w, l.want.iter().map(|p| p.0.as_str()), place.chain(made)))
+    }
+
+    /// Does a value stand behind the word at the cursor?
+    fn is_followed(&self, l: &Line) -> bool {
+        l.next().is_some_and(|a| self.has_value(&a.e))
+    }
+
+    /// Everything but a word that stands for nothing.
+    fn has_value(&self, e: &Expr) -> bool {
+        !matches!(e, Expr::Name(n) if !self.env.knows(n) && named_color(n).is_none())
     }
 
     /// The kind of thing an expression names.
@@ -247,57 +591,55 @@ impl Builder<'_> {
         }
     }
 
-    /// A value without a name in front of it.
-    fn positional(&mut self, head: &str, want: &[(String, Want)], points: bool, e: &Expr, at: Span, g: &mut Got) -> Result<()> {
-        // Anything that reads `p` can only be a field.
-        if let Some((name, _)) = want.iter().find(|p| p.1 == Want::Field && !g.fields.contains_key(&p.0)) {
-            if mentions(e, "p") {
-                g.fields.insert(name.clone(), (e.clone(), at));
-                return Ok(());
-            }
-        }
-        if points && self.is_curve(e) {
-            g.points.extend(self.curve(e, at)?);
-            g.traced = true;
-            return Ok(());
-        }
-        let v = self.env.value(e, at)?;
-        if let Val::Color(_) = v {
-            g.edits.sets.push(("color".into(), v));
-            return Ok(());
-        }
-        if points {
-            if let Val::Vec(_) = &v {
-                match v.nums() {
-                    Some(n) => g.points.push(n),
-                    None => return err(at, "points must be constants"),
-                }
-                return Ok(());
-            }
-        }
-        match want.iter().find(|p| p.1 == Want::Value && !g.vals.contains_key(&p.0)) {
-            Some((name, _)) => {
-                g.vals.insert(name.clone(), v);
-                Ok(())
-            }
-            None => match g.vals.get_mut("size") {
-                // `box 3 2 1` is `box 3,2,1`.
-                Some(size) if want[0].0 == "size" && size.parts().len() + v.parts().len() <= 3 => {
-                    *size = Val::Vec([size.parts(), v.parts()].concat());
-                    Ok(())
-                }
-                _ => err(at, format!("{head} does not take another value here")),
-            },
-        }
-    }
-
     /// The material an expression names, seen from the current definition.
     pub(crate) fn as_material(&self, e: &Expr) -> Option<MatRef> {
+        self.own_material(e).or_else(|| self.library_material(e).map(|m| self.skin.dress(m)))
+    }
+
+    /// A material that goes by this name in the definition.
+    fn own_material(&self, e: &Expr) -> Option<MatRef> {
         let Expr::Name(n) = e else { return None };
-        if let Some(m) = self.skin.parts.get(n) {
-            return Some(m.clone());
-        }
-        self.lib.mats.contains_key(n).then(|| MatRef { name: n.clone(), ..MatRef::default() })
+        self.skin.part(n).cloned()
+    }
+
+    /// The same for all definitions, as it is by itself.
+    pub(crate) fn library_material(&self, e: &Expr) -> Option<MatRef> {
+        let Expr::Name(n) = e else { return None };
+        self.lib.mats.contains_key(n).then(|| MatRef::named(n))
+    }
+}
+
+/// Set property `name` of the material by the words from argument `from` on.
+fn set(l: &Line, g: &mut Got, from: usize, name: &str, v: Val) -> Result<()> {
+    if g.edits.sets.iter().any(|s| s.0 == name) {
+        return err(l.args[from].span, l.twice(name));
+    }
+    let one = MatRef { sets: vec![(name.into(), v)], ..MatRef::default() };
+    g.edits.sets.extend(one.sets.iter().cloned());
+    g.said.push(l.remark(from, one));
+    Ok(())
+}
+
+/// Set a parameter to a value of the kind it takes.
+fn give(g: &mut Got, (name, kind): &(String, Want), v: Val, at: Span) -> Result<()> {
+    let v = match (kind, v.parts()[..].try_into()) {
+        (Want::Color, Ok(c)) => Val::Color(c),
+        _ => v,
+    };
+    if !kind.suits(&v) {
+        return err(at, format!("{name} takes {}, not {}", kind.what(), v.what()));
+    }
+    g.vals.insert(name.clone(), v);
+    Ok(())
+}
+
+/// Is a number in it written with a unit other than this one?
+fn is_odd(e: &Expr, unit: Unit) -> bool {
+    match e {
+        Expr::Num(_, u) => *u != Unit::None && *u != unit,
+        Expr::Tuple(v) => v.iter().any(|e| is_odd(e, unit)),
+        Expr::Range(a, b) => is_odd(a, unit) || is_odd(b, unit),
+        _ => false,
     }
 }
 
@@ -351,5 +693,154 @@ pub fn mentions(e: &Expr, v: &str) -> bool {
         Expr::Neg(a) | Expr::Member(a, _) => mentions(a, v),
         Expr::Bin(_, a, b) | Expr::Range(a, b) => mentions(a, v) || mentions(b, v),
         Expr::Call(_, a) | Expr::Tuple(a) => a.iter().any(|a| mentions(a, v)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Cache, Film};
+    use em_base::Aabb;
+    use em_scene::Item;
+
+    fn faults(src: &str) -> Vec<String> {
+        let faults = Film::compile(src).map_or_else(|e| e, |f| f.proofread());
+        faults.into_iter().map(|e| e.msg).collect()
+    }
+
+    fn built(src: &str) -> Vec<Item> {
+        assert_eq!(faults(src), [""; 0], "{src}");
+        Film::compile(src).unwrap().stage(0, Cache::default()).unwrap().scene(0).unwrap().items
+    }
+
+    /// The box around everything that is made of `mat`.
+    fn extent(all: &[Item], mat: &str) -> Aabb {
+        let corners = all.iter().flat_map(|i| {
+            let m = &i.shape.mesh;
+            let of = move |t: &usize| i.materials[(m.slot_of(*t) as usize).min(i.materials.len() - 1)].name == mat;
+            (0..m.tri.len()).filter(of).flat_map(move |t| m.tri[t].map(|k| i.xf[0].point(m.p[k as usize])))
+        });
+        corners.fold(Aabb::EMPTY, |b, p| b.union(&Aabb::new(p, p)))
+    }
+
+    #[test]
+    fn a_things_own_parameters_come_first() {
+        // All of these mean something else to a thing that has none of the name.
+        let def = "def chest cover=leather size=3 left=1 row=2 worn=0 : oak\n  box size cover\n  box left,row,1+worn at 0,size,0";
+        let all = built(&format!("{def}\nchest cover gold size 5 left 2 row 4 worn 3\nvoid"));
+        let (lid, body) = (extent(&all, "gold"), extent(&all, "oak"));
+        assert!((lid.size().y - 5.0).abs() < 1e-3 && (body.size().y - 4.0).abs() < 1e-3 && (body.size().z - 4.0).abs() < 1e-3, "{lid:?} {body:?}");
+        // Elsewhere on the line these words are what they always are.
+        assert!((extent(&built(&format!("{def}\nball 1\nchest right ball\nvoid")), "leather").lo.x - 1.0) > 0.0);
+        for (words, part) in [("cover #8a2a18", "leather"), ("cover red", "leather"), ("cover dusty", "leather"), ("cover steel", "steel")] {
+            assert!(!extent(&built(&format!("{def}\nchest {words}\nvoid")), part).is_empty(), "{words}");
+        }
+        assert!(faults(&format!("{def}\nchest cover 5"))[0].contains("cover takes a material, a colour or a treatment, not 5"));
+        // Without its number the word is the treatment it is elsewhere.
+        assert_eq!(faults(&format!("{def}\nchest worn at 4,0\nrock 9 wet at 30,0")), [""; 0]);
+    }
+
+    #[test]
+    fn texts_and_numbers_and_colours_find_their_own_parameters() {
+        let def = "def tag h=2 ink=#111111 say=\"A\" : oak\n  box h,1,1\n  if say==\"B\"\n    ball 1 gold\n  if say==\"A\"\n    ball 1 paper\n  ball .5 copper color ink";
+        let say = |words: &str| {
+            let all = built(&format!("{def}\ntag {words}\nvoid"));
+            (extent(&all, "gold").is_empty(), extent(&all, "paper").is_empty(), extent(&all, "oak").size().x.round())
+        };
+        assert_eq!(say(""), (true, false, 2.0));
+        for words in ["say \"B\" 4", "\"B\" 4", "4 \"B\"", "#f00 \"B\" h 4", "ink red say \"B\" h 4"] {
+            assert_eq!(say(words), (false, true, 4.0), "{words}");
+        }
+        for (words, answer) in [
+            ("say B", "say takes text in quotes: say \"B\""),
+            ("say 3", "say takes text in quotes, not a number"),
+            ("h \"B\"", "h takes a number"),
+            ("h red", "h takes a number, not a colour"),
+            ("ink 3", "ink takes a colour"),
+            ("4 5", "tag has no use for 5"),
+            ("\"A\" \"B\"", "its values are say"),
+        ] {
+            let told = faults(&format!("{def}\ntag {words}"));
+            assert!(told.len() == 1 && told[0].contains(answer), "{words}: {told:?}");
+        }
+    }
+
+    #[test]
+    fn a_vessel_is_as_full_as_is_said() {
+        let level = |with: &str| extent(&built(&format!("lvl = .4\ntumbler with {with}\nvoid")), "tea").hi.y;
+        let half = level("tea 50%");
+        for with in ["tea .5", "tea 50", "tea lvl+.1", "tea 1-.5", "tea min(.5,lvl+9)"] {
+            assert!((level(with) - half).abs() < 1e-3, "{with}");
+        }
+        assert!(level("tea lvl") < half && level("tea .3..0.4") < half && level("tea") > half);
+        let deep = level("tea 6cm") - level("tea 4cm");
+        assert!((deep - 2.0).abs() < 0.05, "{deep}");
+        // What follows need not be a level.
+        assert!((level("tea turn 30") - level("tea")).abs() < 1e-3);
+        for (with, answer) in [("tea 150%", "up to 100%"), ("tea 3deg", "with tea 70%"), ("tea -1", "with tea 70%"), ("tea 90cm", "cm deep inside"), ("oakk", "takes a liquid"), ("", "takes a liquid")] {
+            let told = faults(&format!("tumbler with {with}"));
+            assert!(told.len() == 1 && told[0].contains(answer), "{with}: {told:?}");
+        }
+    }
+
+    #[test]
+    fn a_unit_that_does_not_fit_is_a_slip() {
+        for (words, answer) in [
+            ("turn 30cm", "turn takes degrees, not 30cm"),
+            ("tall 20%", "tall takes a length, not 20%"),
+            ("at 3deg,4", "at takes a length"),
+            ("scale 2cm", "scale takes a number"),
+            ("tilt 1,2,3", "tilt takes degrees"),
+            ("wide 1,2", "wide takes a single number"),
+        ] {
+            let told = faults(&format!("mug {words}"));
+            assert!(told.len() == 1 && told[0].contains(answer), "{words}: {told:?}");
+        }
+        assert!(faults("mug turn 30deg tall 12cm scale 90% at 3cm,-20mm").is_empty());
+    }
+
+    #[test]
+    fn a_second_place_adds_to_the_first_or_is_refused() {
+        let at = |line: &str| extent(&built(&format!("t = box 60,20,40 oak\nbox 4 steel on t at 9,0\nball 1 gold {line}\nvoid")), "gold");
+        let [one, other] = ["on t left box", "left box on t"].map(at);
+        assert!((one.lo - other.lo).len() < 1e-3 && one.lo.y > 19.9 && one.hi.x < 7.0, "{one:?} {other:?}");
+        let told = faults("box 4\nmug\nball 1 left box behind mug");
+        assert!(told.len() == 1 && told[0].contains("one place: left box, or behind mug"), "{told:?}");
+    }
+
+    #[test]
+    fn nothing_is_given_two_values_in_silence() {
+        for (words, answer) in [
+            ("red blue", "two values for color"),
+            ("h 4 h 5", "two values for h"),
+            ("5 h 6", "two values for h"),
+            ("tall 5 tall 6", "two values for tall"),
+            ("at 1,2 at 3,4", "two values for at"),
+            ("rough .2 rough .4", "two values for rough"),
+            ("color 3", "color takes a colour, such as red or #a97, not a number"),
+            ("rough red", "rough takes a number, not a colour"),
+            ("on", "on what?"),
+            ("with tea with milk", "two values for with"),
+        ] {
+            let told = faults(&format!("table\n  mug {words}"));
+            assert!(told.len() == 1 && told[0].contains(answer), "{words}: {told:?}");
+        }
+        assert!(faults("mug rough .4 color #a97 5 turn 20 turn 10").is_empty());
+    }
+
+    #[test]
+    fn a_title_reaches_the_back_of_a_book() {
+        let letters = |say: &str| extent(&built(&format!("book cover red {say}\nvoid")), "gold").size().max_comp();
+        let named = letters("say \"ANNALS\"");
+        assert!(named > 2.0 && named == letters("\"ANNALS\""), "{named}");
+        assert!(named > 1.3 * letters("say \"AN\""));
+    }
+
+    #[test]
+    fn a_kind_is_a_material_only_to_what_has_one() {
+        let def = "def yard oak=off gold=off : steel\n  box 9,1,9\n  if oak\n    ball 1 copper\ndef post oak=off\n  if oak\n    box 1 linen\n";
+        let all = built(&format!("{def}yard oak\npost oak at 30,0\nvoid"));
+        let mut names: Vec<&str> = all.iter().flat_map(|i| i.materials.iter().map(|m| m.name.as_str())).collect();
+        names.sort();
+        assert_eq!(names, ["copper", "linen", "oak"]);
     }
 }

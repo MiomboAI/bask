@@ -105,6 +105,12 @@ pub const FUNCTIONS: &[&str] = &[
     "boxed", "limb",
 ];
 
+/// Those that mix a colour.
+pub const MIXED: [&str; 4] = ["rgb", "hsv", "gray", "kelvin"];
+
+/// Values that are there without anybody setting them.
+const CLOCKS: [&str; 4] = ["t", "dur", "pi", "tau"];
+
 /// Named colours an author can use without a hex code (sRGB).
 pub const COLORS: &[(&str, u32)] = &[
     ("white", 0xecebe6), ("black", 0x141414), ("gray", 0x808080), ("grey", 0x808080), ("silver_gray", 0xb8b8b8),
@@ -130,6 +136,12 @@ impl Env {
     pub fn set(&mut self, name: &str, val: Val, timed: bool) {
         self.scopes.last_mut().unwrap_or(&mut self.film).insert(name.into(), Var { val, timed });
     }
+    /// Forget all values set here but those of these names.
+    pub fn keep(&mut self, wanted: impl Fn(&str) -> bool) {
+        if let Some(s) = self.scopes.last_mut() {
+            s.retain(|n, _| wanted(n));
+        }
+    }
     /// A value set by those whose lines are being read.
     pub fn own(&self, name: &str) -> Option<&Var> {
         let film = || self.film.get(name).filter(|_| self.voice == Voice::Film);
@@ -138,6 +150,11 @@ impl Env {
     /// A value that can be seen from here.
     pub fn get(&self, name: &str) -> Option<&Var> {
         self.own(name).or_else(|| self.film.get(name).filter(|_| self.voice == Voice::Author))
+    }
+
+    /// Does the name stand for a value here?
+    pub fn knows(&self, name: &str) -> bool {
+        self.get(name).is_some() || CLOCKS.contains(&name)
     }
 
     /// Begin to note which values of the film are read; returns the notes so
@@ -201,6 +218,7 @@ impl Env {
                     let x = self.eval(x, at)?;
                     match x {
                         Val::Word(w) => return self.unknown(&w, at),
+                        Val::Text(s) => return err(at, format!("\"{s}\" is text, which has no place among numbers")),
                         x => out.extend(x.parts()),
                     }
                 }
@@ -232,6 +250,7 @@ impl Env {
                 for a in args {
                     match self.eval(a, at)? {
                         Val::Word(w) => return self.unknown(&w, at),
+                        Val::Text(s) => return err(at, format!("{f}() takes numbers, not the text \"{s}\"")),
                         x => v.push(x),
                     }
                 }
@@ -254,7 +273,7 @@ impl Env {
         }
         let film = Some(&self.film).filter(|_| self.voice != Voice::Library);
         let names = self.scopes.iter().chain(film).flat_map(|s| s.keys().map(|k| k.as_str()));
-        let known = names.chain(FUNCTIONS.iter().copied()).chain(["t", "p", "n", "uv", "pi", "tau"]);
+        let known = names.chain(FUNCTIONS.iter().copied()).chain(CLOCKS).chain(["p", "n", "uv"]);
         err(at, match nearest(w, known) {
             Some(n) => format!("unknown name '{w}' (did you mean {n}?)"),
             None => format!("unknown name '{w}'"),
@@ -403,8 +422,10 @@ impl Env {
     /// Component-wise operation; scalars spread over vectors and colours.
     fn zip(&mut self, a: Val, b: Val, at: Span, f: impl Fn(&mut Env, S, S) -> S) -> Result<Val> {
         for v in [&a, &b] {
-            if let Val::Word(w) = v {
-                return self.unknown(w, at);
+            match v {
+                Val::Word(w) => return self.unknown(w, at),
+                Val::Text(_) => return err(at, format!("cannot combine {} with {}: text is only compared, as in say==\"A\"", a.what(), b.what())),
+                _ => {}
             }
         }
         if let (Val::Num(x, u), Val::Num(y, w)) = (&a, &b) {
@@ -472,7 +493,10 @@ impl Env {
             let v = plain(e, x, y);
             if not { e.bin(Bin::Sub, S::K(1.0), v) } else { v }
         };
-        self.zip(a, b, at, f)
+        match (&a, &b) {
+            (Val::Text(x), Val::Text(y)) if op == BinOp::Eq => Ok(Val::k(((x == y) != not) as u8 as f32)),
+            _ => self.zip(a, b, at, f),
+        }
     }
 
     fn dot(&mut self, a: &[S], b: &[S]) -> S {
@@ -824,6 +848,18 @@ mod tests {
             ("1>2 || 2<3", 1.0),
         ] {
             assert_eq!(run(&format!("r = {src}")).num(), Some(want), "{src}");
+        }
+    }
+
+    #[test]
+    fn texts_are_compared_and_nothing_else() {
+        for (src, want) in [("\"A\"==\"A\"", 1.0), ("\"A\"==\"B\"", 0.0), ("\"A\"!=\"\"", 1.0), ("!(\"\"!=\"\")", 1.0)] {
+            assert_eq!(run(&format!("r = {src}")).num(), Some(want), "{src}");
+        }
+        let mut e = Env::default();
+        for src in ["\"A\"+1", "\"A\"==1", "\"A\"<\"B\"", "(1,\"A\")", "len(\"A\")", "-\"A\""] {
+            let StmtKind::Let(_, x) = parse(&format!("r = {src}"), 0).unwrap().remove(0).kind else { panic!() };
+            assert!(e.value(&x, Span::default()).is_err(), "{src}");
         }
     }
 

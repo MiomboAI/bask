@@ -1,6 +1,7 @@
 //! Syntax tree.
 
-use em_base::V3;
+use em_base::{color, V3};
+use std::fmt::{Display, Formatter};
 
 /// Where something was written: file index (0 = the user's file) and position.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -22,6 +23,24 @@ pub enum Unit {
     Percent,
     FStop,
     Clock,
+}
+
+impl Unit {
+    /// How one writes `v` of it, given in base units.
+    fn written(self, v: f32) -> String {
+        // Units that are a fraction of the base one leave dust behind.
+        let v = (v as f64 * 1e4).round() / 1e4;
+        match self {
+            Unit::None => format!("{v}"),
+            Unit::Length => format!("{v}cm"),
+            Unit::Angle => format!("{v}deg"),
+            Unit::Time => format!("{v}s"),
+            Unit::Kelvin => format!("{v}K"),
+            Unit::Percent => format!("{}%", (v * 1e4).round() / 1e2),
+            Unit::FStop => format!("f{v}"),
+            Unit::Clock => format!("{}:{:02}", v as u32, (v.fract() * 60.0).round()),
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -59,6 +78,52 @@ pub enum Expr {
     Range(Box<Expr>, Box<Expr>),
     /// `v.x`
     Member(Box<Expr>, String),
+}
+
+impl BinOp {
+    fn sign(self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Mod => "%",
+            BinOp::Pow => "^",
+            BinOp::Lt => "<",
+            BinOp::Gt => ">",
+            BinOp::Le => "<=",
+            BinOp::Ge => ">=",
+            BinOp::Eq => "==",
+            BinOp::Ne => "!=",
+            BinOp::And => "&",
+            BinOp::Or => "|",
+        }
+    }
+}
+
+/// As its author would have written it, to be quoted in what is said about it.
+impl Display for Expr {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let list = |v: &[Expr]| v.iter().map(|e| e.to_string()).collect::<Vec<_>>().join(",");
+        match self {
+            Expr::Num(v, unit) => write!(f, "{}", unit.written(*v)),
+            Expr::Color(c) => {
+                let [r, g, b] = [c.x, c.y, c.z].map(|c| (color::linear_to_srgb(c) * 255.0).round() as u8);
+                if [r, g, b].iter().all(|c| c % 17 == 0) {
+                    return write!(f, "#{:x}{:x}{:x}", r / 17, g / 17, b / 17);
+                }
+                write!(f, "#{r:02x}{g:02x}{b:02x}")
+            }
+            Expr::Name(n) => write!(f, "{n}"),
+            Expr::Str(s) => write!(f, "\"{s}\""),
+            Expr::Neg(a) => write!(f, "-{a}"),
+            Expr::Bin(op, a, b) => write!(f, "{a}{}{b}", op.sign()),
+            Expr::Call(n, a) => write!(f, "{n}({})", list(a)),
+            Expr::Tuple(a) => write!(f, "{}", list(a)),
+            Expr::Range(a, b) => write!(f, "{a}..{b}"),
+            Expr::Member(a, m) => write!(f, "{a}.{m}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -139,5 +204,18 @@ impl Stmt {
             StmtKind::Def(d) | StmtKind::Mat(d) | StmtKind::Mod(d) => &d.name,
             StmtKind::If(..) => "if",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parse::words;
+
+    #[test]
+    fn what_was_written_can_be_quoted() {
+        for w in ["12.5cm", "30deg", "f2.8", "70%", "17:30", "#8a2a18", "#b22", "\"A B\"", "-h*2,3", "2..5", "sin(t,1)", "a.b", "3200K"] {
+            assert_eq!(words(w, Default::default())[0].e.to_string(), w);
+        }
+        assert_eq!(words("85mm", Default::default())[0].e.to_string(), "8.5cm");
     }
 }

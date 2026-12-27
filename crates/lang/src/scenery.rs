@@ -6,7 +6,7 @@
 //! which costs nothing per frame. Only what shades the subject may move.
 
 use crate::ast::{Cmd, Span, Stmt, StmtKind};
-use crate::build::{Builder, Names};
+use crate::build::{Builder, Names, Within};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use em_base::{v3, Aabb, Xf, V3};
@@ -118,11 +118,14 @@ impl Builder<'_> {
         let def = self.lib.sets[&c.head].clone();
         let mut bound = self.bind(&def, &c.args, at, &Names::new())?;
         let place = std::mem::take(&mut bound.place);
+        if let Some(s) = bound.said.first() {
+            return err(s.at, format!("{} is a place, with things of many kinds in it: say '{}' of one of them, as in: table walnut", c.head, s.text));
+        }
         let size = things.size();
         let small = size.x < HANDY.x && size.y < HANDY.y && size.z < HANDY.z;
         let (stand, rest) = named(STAND, &def.body);
         let (shade, rest) = named(SHADE, &rest);
-        let (mut set, _) = self.within(&def, bound, at, |b| {
+        let Within { made: mut set, .. } = self.within(&def, bound, at, |b| {
             let mut names = Names::new();
             b.scenery = true;
             let mut group = b.block(&rest, None, &mut names);
@@ -164,7 +167,7 @@ impl Builder<'_> {
         let bound = self.bind(&def, &s.set.args, s.at, &Names::new())?;
         // The same branch at every instant.
         self.env.seed = 4;
-        let (mut g, _) = self.within(&def, bound, s.at, |b| {
+        let Within { made: mut g, .. } = self.within(&def, bound, s.at, |b| {
             b.scenery = true;
             let g = b.block(&named(SHADE, &def.body).0, None, &mut Names::new());
             b.scenery = false;

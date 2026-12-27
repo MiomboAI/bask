@@ -2,7 +2,7 @@
 
 use em_base::{par, Aabb};
 use em_lang::{Cache, Film};
-use em_scene::{Env, Item, Light, LightShape, Scene};
+use em_scene::{Env, Item, Light, LightShape, Material, Scene};
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::sync::Arc;
@@ -44,6 +44,39 @@ fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
         // into the ground.
         let stands = (-0.2 * size..0.03 * size).contains(&b.lo.y) || !scene.volumes.is_empty() || AIRBORNE.contains(&names[i]);
         (!stands || triangles > 400_000).then(|| format!("{}: from y {} up, {triangles} triangles", names[i], b.lo.y))
+    });
+    let faults: Vec<String> = faults.into_iter().flatten().collect();
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// Land and weather, which stay what they are.
+const LAND: [&str; 12] =
+    ["meadow", "forest", "stones", "bush", "tree", "ground", "fallingwater", "rainfall", "snowfall", "leaffall", "motes", "fireflies"];
+
+#[test]
+fn what_is_said_of_any_object_shows_on_it_or_is_refused() {
+    let library = Film::compile("").unwrap();
+    let [names, ..] = library.vocabulary();
+    let names: Vec<&str> = names.into_iter().filter(|n| !LAND.contains(n)).collect();
+    let faults = par::map(names.len(), |i| {
+        // What its surfaces look like at a few points, whatever they are called.
+        let looks = |words: &str| {
+            let film = Film::compile(&format!("{} {words}\nvoid", names[i])).unwrap();
+            let scene = film.stage(0, Cache::default())?.scene(0)?;
+            let points = |input: em_field::Input, k: usize| (input as usize * 31 + k * 47) as f32 * 0.618 % 1.0 * 12.0 - 4.0;
+            let look = |m: &Arc<Material>| {
+                let inside = m.interior.map_or(Default::default(), |i| i.absorb);
+                (m.slots.iter().map(|s| *s as usize).collect::<Vec<_>>(), m.program.eval(400, points), inside)
+            };
+            Ok::<_, Vec<em_lang::Error>>(scene.items.iter().flat_map(|i| i.materials.iter().map(look)).collect::<Vec<_>>())
+        };
+        let plain = looks("").unwrap();
+        let blind = |words: &&str| match looks(words) {
+            Ok(told) => told == plain,
+            Err(e) => e.len() != 1 || e[0].span.file != 0 || e[0].span.col as usize != names[i].len() + 2 || !e[0].msg.contains("would change nothing"),
+        };
+        let vain: Vec<&str> = ["#d0208a", "copper", "wet", "misted"].into_iter().filter(blind).collect();
+        (!vain.is_empty()).then(|| format!("{}: {vain:?}", names[i]))
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();
     assert!(faults.is_empty(), "{faults:#?}");

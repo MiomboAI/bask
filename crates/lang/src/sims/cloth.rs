@@ -1,5 +1,6 @@
 //! `drape linen on table`: cloth that has come to rest on something.
 
+use super::asked::Uses;
 use super::keyed;
 use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Names};
@@ -39,7 +40,7 @@ impl Builder<'_> {
     /// `drape linen 120,90 on table turn 45 rumpled .8`: a cloth let down on
     /// something, over whatever stands there. Later things stand on it.
     pub(super) fn draped(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
-        let mut asked = self.asked(&c.head, &["cut", "rumpled"], &c.args, at, support, names)?;
+        let mut asked = self.asked(&c.head, &Uses { settings: &["cut", "rumpled"], posture: &["turn"], high: false }, &c.args, at, support, names)?;
         // It falls over all that stands there, and hides both that and what
         // carries it.
         let mut hidden: Vec<Rc<Solid>> = support.cloned().into_iter().collect();

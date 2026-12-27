@@ -114,7 +114,9 @@ impl Builder<'_> {
         let got = self.arguments("sea", &want, false, args, names)?;
         let num = |n: &str, d: f32| got.vals.get(n).and_then(|v| v.num()).unwrap_or(d).max(0.0);
         let (fetch, swell, breeze) = (num("fetch", 300.0), num("swell", 0.5), num("breeze", BREEZE));
-        let mut skin = got.mat.unwrap_or_else(|| MatRef { name: WATER.into(), ..MatRef::default() }).edited(&got.edits);
+        let own = got.mat.unwrap_or_else(|| self.skin.dress(MatRef::named(WATER)));
+        let mut skin = self.skin.wear(Some(own)).edited(&got.edits);
+        self.worn.add(&skin);
         // Nobody has touched it.
         skin.mods.push(("clean".into(), vec![]));
         Ok((Sea { fetch: fetch.max(1e-3), swell, breeze, skin, at }, got.place))

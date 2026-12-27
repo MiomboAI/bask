@@ -110,7 +110,7 @@ def _blueberry_up kinds=9
       extrude -.10,.13 -.13,.2 -.10,.27 -.02,.29+.09*rnd() .05,.26 .11,.24 .13,.18 .10,.13 height .025 _crown warp (p.x,p.y+1.475+(.05...14)*smooth(.12,.3,p.z)-.75*p.z*p.z,p.z) turn i*72+(-9..9)
 
 // A blueberry with its bloom, each lying another way.
-def blueberry
+def blueberry : blueberry_skin
   _blueberry_up tilt -100..100,-60..60 turn 0..360
 
 // Ripe from the tip up: that is deepest. Some have stayed pale at the shoulder,
@@ -177,7 +177,7 @@ def _strawberry_up kinds=6
     tube 0,3.4,0,.15 .06,3.8,.03,.09 .2...4,4.4,.1,.075 .4...8,4.7..5.2,.2,.07 radius 1 sepal
 
 // A ripe strawberry with its leaves, lying on its side.
-def strawberry
+def strawberry : strawberry_flesh
   _strawberry_up tilt 75..108,0 turn 0..360 scale .8..1.12
 
 // ---- Citrus.
@@ -231,33 +231,33 @@ mat _seed color=rgb(.70,.58,.35)
   coatrough = .12
   sss = .4
 
-def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 seeds=2 skin=rgb(.76,.45,.008) flesh=rgb(.87,.69,.065) : rind
+def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 seeds=2 color=rgb(.76,.45,.008) flesh=rgb(.87,.69,.065) : rind
   k = rnd()*50
   m = long*.5
   if cut==0
-    lathe 0,0 r*.13,.02 r*.24,m*.08 r*.6,m*.26 r*.93,m*.65 r,m r*.94,m*1.38 r*.62,m*1.75 r*.25,m*1.9 r*.16,m*2 0,m*1.99 smooth color skin kind k
+    lathe 0,0 r*.13,.02 r*.24,m*.08 r*.6,m*.26 r*.93,m*.65 r,m r*.94,m*1.38 r*.62,m*1.75 r*.25,m*1.9 r*.16,m*2 0,m*1.99 smooth color color kind k
   if cut==1
-    lathe 0,0 r*.13,.02 r*.24,m*.08 r*.6,m*.26 r*.93,m*.65 r,m smooth color skin kind k
-    lathe 0,m r,m r*.94,m-.4 pulp r r parts parts kind k color flesh skin skin
+    lathe 0,0 r*.13,.02 r*.24,m*.08 r*.6,m*.26 r*.93,m*.65 r,m smooth color color kind k
+    lathe 0,m r,m r*.94,m-.4 pulp r r parts parts kind k color flesh skin color
     for i seeds
       group turn i*140+(0..100)
         lathe 0,0 .06,.08 .19,.45 .22,.7 .12,.92 0,.97 smooth _seed tilt 86..94,0 at 0,m-(0...12),r*(.2...36)
   if cut==2
-    lathe r*.99,0 r,.25 r*.99,.5 color skin kind k
-    lathe 0,.5 r*.99,.5 pulp r r parts parts kind k color flesh skin skin
-    lathe r*.99,0 0,0 pulp r r parts parts kind k color flesh skin skin
+    lathe r*.99,0 r,.25 r*.99,.5 color color kind k
+    lathe 0,.5 r*.99,.5 pulp r r parts parts kind k color flesh skin color
+    lathe r*.99,0 0,0 pulp r r parts parts kind k color flesh skin color
 
 // A lemon. `lemon half` is cut across, `lemon slice` is a round of it.
-def lemon half=off slice=off
-  _citrus cut half+2*slice tilt (half+slice<.5)*(82..98)+half*(38..48),0 turn if(half,-40..40,0..360)
+def lemon half=off slice=off color=rgb(.76,.45,.008) : rind
+  _citrus color color cut half+2*slice tilt (half+slice<.5)*(82..98)+half*(38..48),0 turn if(half,-40..40,0..360)
 
 // An orange. `orange half` is cut across, `orange slice` is a round of it.
-def orange half=off slice=off
-  _citrus r 3.7 long 7.1 parts 10 cut half+2*slice skin rgb(.62,.20,.008) flesh rgb(.86,.21,.006) tilt (half+slice<.5)*(20..98)+half*(38..48),0 turn if(half,-40..40,0..360)
+def orange half=off slice=off color=rgb(.62,.20,.008) : rind
+  _citrus r 3.7 long 7.1 parts 10 cut half+2*slice color color flesh rgb(.86,.21,.006) tilt (half+slice<.5)*(20..98)+half*(38..48),0 turn if(half,-40..40,0..360)
 
 // A lime. `lime half` is cut across, `lime slice` is a round of it.
-def lime half=off slice=off
-  _citrus r 2.3 long 5.6 parts 10 seeds 0 cut half+2*slice skin rgb(.09,.16,.012) flesh rgb(.42,.52,.10) tilt (half+slice<.5)*(82..98)+half*(38..48),0 turn if(half,-40..40,0..360)
+def lime half=off slice=off color=rgb(.09,.16,.012) : rind
+  _citrus r 2.3 long 5.6 parts 10 seeds 0 cut half+2*slice color color flesh rgb(.42,.52,.10) tilt (half+slice<.5)*(82..98)+half*(38..48),0 turn if(half,-40..40,0..360)
 
 // ---- Bread.
 
@@ -345,7 +345,7 @@ def _raspberry_up kinds=4 : drupe
       tube 0,.2,0 .02..0.07,.27,0 .06..0.18,.26...38,.03 radius .004 seg 5 color rgb(.42,.20,.08)
 
 // A raspberry lying on its side.
-def raspberry
+def raspberry : drupe
   _raspberry_up tilt 60..125,0 turn 0..360 scale .88..1.08
 
 // The dark skin of a cherry, smooth and wet.
@@ -369,7 +369,7 @@ def _cherry_fruit kinds=4 long=3.6..5 : glossy_skin
   tube 0,1.7,0 .05,long*.4,.05 .25,long*.75,.1 .7,long+1.2,.1 .72,long+1.25,.1,.1 radius .055 stalk
 
 // A dark cherry on its stalk.
-def cherry
+def cherry : glossy_skin
   _cherry_fruit tilt 60..110,0 turn 0..360 scale .9..1.1
 
 // The skin of an apple: `color` in streaks where the sun was, `pale` elsewhere.
@@ -391,8 +391,8 @@ mat apple_skin kind=0 color=rgb(.36,.022,.016) pale=rgb(.50,.36,.055)
 
 // An apple on its stalk. `color` is its cheek, `pale` the side that had no sun:
 // `apple color #7a9a2a` is a green one.
-def apple kinds=4 color=rgb(.36,.022,.016) pale=rgb(.50,.36,.055) : apple_skin
-  lathe 0,.9 .5,.55 1.3,0 2.4,.35 3.5,2.1 3.85,3.9 3.45,5.6 2.4,6.7 1.3,6.75 .55,6.2 .2,5.5 0,5.35 smooth kind rnd()*50 color color pale pale scale .94..1.06,.92..1.06,.94..1.06
+def apple kinds=4 pale=rgb(.50,.36,.055) : apple_skin
+  lathe 0,.9 .5,.55 1.3,0 2.4,.35 3.5,2.1 3.85,3.9 3.45,5.6 2.4,6.7 1.3,6.75 .55,6.2 .2,5.5 0,5.35 smooth kind rnd()*50 pale pale scale .94..1.06,.92..1.06,.94..1.06
   tube 0,5.2,0 .08,6.3,0 .3..0.6,7.3,.1 .5..0.9,7.7,.15,.17 radius .11 stalk
 
 // The skin of a pear, yellow-green with brown dots.

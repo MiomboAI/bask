@@ -31,6 +31,22 @@ struct Room<'a> {
     over: &'a dyn Fn(f32, f32) -> bool,
 }
 
+/// How full something is.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Level {
+    /// Share of the height it could be filled to.
+    Share(f32),
+    /// Depth of the liquid, in cm.
+    Deep(f32),
+}
+
+impl Default for Level {
+    /// As full as a cup that has to be carried.
+    fn default() -> Level {
+        Level::Share(0.8)
+    }
+}
+
 /// Where an object goes, as its statement says it.
 #[derive(Clone)]
 pub struct Place {
@@ -52,8 +68,11 @@ pub struct Place {
     pub gap: Option<V3>,
     /// Relation word and the object it refers to.
     pub relation: Option<(String, Option<String>)>,
+    /// What carries it, where the relation says another thing: `on table left
+    /// plate`.
+    pub upon: Option<String>,
     /// A liquid filling the object, and how full.
-    pub with: Option<(MatRef, f32)>,
+    pub with: Option<(MatRef, Level)>,
     /// Physics takes over from here.
     pub free: Option<Free>,
 }
@@ -73,6 +92,7 @@ impl Default for Place {
             size: None,
             gap: None,
             relation: None,
+            upon: None,
             with: None,
             free: None,
         }
@@ -120,6 +140,26 @@ impl Place {
         if self.tilt == V3::ZERO { 0.0 } else { f32::NEG_INFINITY }
     }
 
+    /// Take in one more word about where it goes. What carries it and what it
+    /// stands beside are two different things to say; anything else would be
+    /// a second place.
+    pub fn relate(&mut self, word: &str, target: Option<String>) -> std::result::Result<(), String> {
+        let carries = |w: &str| matches!(w, "on" | "in");
+        let said = |w: &str, t: &Option<String>| t.as_ref().map_or(w.to_string(), |t| format!("{w} {t}"));
+        match self.relation.take() {
+            None => {}
+            Some((w, Some(base))) if carries(&w) && !carries(word) => self.upon = Some(base),
+            Some(first) if carries(word) && !carries(&first.0) && target.is_some() && self.upon.is_none() => {
+                self.upon = target;
+                self.relation = Some(first);
+                return Ok(());
+            }
+            Some((w, t)) => return Err(format!("it can only stand in one place: {}, or {}", said(&w, &t), said(word, &target))),
+        }
+        self.relation = Some((word.into(), target));
+        Ok(())
+    }
+
     /// Way from the middle of the support to where it goes, seen from above.
     pub fn spot(&self) -> (f32, f32) {
         match self.at.as_deref() {
@@ -129,9 +169,9 @@ impl Place {
         }
     }
 
-    /// The first word it says about size, lean or contents: only what is
-    /// moved as a whole can follow that.
-    pub fn posture(&self) -> Option<&'static str> {
+    /// The words it says about size, lean, contents or distance: only what is
+    /// moved as a whole can follow them.
+    pub fn posture(&self) -> impl Iterator<Item = &'static str> {
         let said = [
             (self.turn.is_some_and(|a| a != 0.0), "turn"),
             (self.tilt != V3::ZERO, "tilt"),
@@ -140,9 +180,10 @@ impl Place {
             (self.wide.is_some(), "wide"),
             (self.size.is_some(), "size"),
             (self.with.is_some(), "with"),
-            (self.free.is_some(), "loose"),
+            (self.free.is_some(), "loose, push or spin"),
+            (self.gap.is_some(), "gap"),
         ];
-        said.into_iter().find(|s| s.0).map(|s| s.1)
+        said.into_iter().filter(|s| s.0).map(|s| s.1)
     }
 
     /// Does the statement say anything about where the object goes?
@@ -211,14 +252,15 @@ impl Builder<'_> {
             }
             None => None,
         };
+        let support = place.upon.as_ref().map(|n| &names[n].solid).or(support).or(ground);
         let base = match (word, other) {
             ("on" | "in", Some(o)) => Some(&o.solid),
-            ("on" | "in" | "", _) => support.or(ground),
+            ("on" | "in" | "", _) => support,
             _ => {
                 let Some(o) = other.or_else(|| names.get(LAST)) else {
                     return err(at, format!("{word} of what?"));
                 };
-                return Ok(self.next_to(obj, word, &o.bounds(), place, support.or(ground), v3(dx, dy.unwrap_or(0.0), dz)));
+                return Ok(self.next_to(obj, word, &o.bounds(), place, support, v3(dx, dy.unwrap_or(0.0), dz)));
             }
         };
         let Some(base) = base.filter(|_| obj.group.vistas.is_empty()) else {

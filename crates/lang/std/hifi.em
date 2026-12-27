@@ -173,7 +173,9 @@ mat _pad : leather color=rgb(.020,.018,.017)
   crease = sfbm((a*7,p.y*1.5,id*30),3)
   bump = .05*crease+.004*sfbm(p*9,3)
 
-def _earcup : plastic color rgb(.026,.022,.019) rough .38
+mat _shell : plastic color=rgb(.026,.022,.019)
+
+def _earcup : _shell rough .38
   tube 2.8*cos(u*6.2832),1,2.8*sin(u*6.2832) radius 1.06 flat .9 _pad
   lathe 0,1.6 3.5,1.6 3.85,1.85 3.95,2.5 3.75,3.1 3.42,3.25 3.36,3.25 3.36,2.9 0,2.9 round .05
   lathe 0,2.9 3.27,2.9 3.27,3.3 3.1,3.62 2.4,3.86 1.5,3.93 0,3.92 smooth anodised color rgb(.040,.038,.036)
@@ -183,12 +185,12 @@ def _earcup : plastic color rgb(.026,.022,.019) rough .38
     cyl .42 .7 round .06 steel polished tilt 0,90 at (i-.5)*8.2+.35,2.45,0
 
 // Large headphones, laid down.
-def headphones : _pad
-  tube 8.9*cos(u*3.1416),2.45,-7.4-7.6*sin(u*3.1416)^.9 radius 1.55 flat .34
-  tube 9.25*cos(u*3.1416),2.45,-7.4-7.95*sin(u*3.1416)^.9 radius .9 flat .12 plastic color rgb(.026,.022,.019)
+def headphones : _shell
+  tube 8.9*cos(u*3.1416),2.45,-7.4-7.6*sin(u*3.1416)^.9 radius 1.55 flat .34 _pad
+  tube 9.25*cos(u*3.1416),2.45,-7.4-7.95*sin(u*3.1416)^.9 radius .9 flat .12
   for i 2
     group at (i-.5)*17.2,0,0
       _earcup turn (i-.5)*24
       box 1.15,1.2,4.6 round .06 steel brushed turn (.5-i)*8 at (i-.5)*.5,1.85,-6.3
-      box 1.5,2.3,2 round .3 plastic color rgb(.026,.022,.019) at (i-.5)*.7,1.3,-8.2
+      box 1.5,2.3,2 round .3 at (i-.5)*.7,1.3,-8.2
   tube -9.6,.9,3.6 -11,.3,5.5 -14,.16,7.5 -15.5,.16,3 -11.5,.18,1.5 -9.8,.42,6.4 -14,.16,11.5 -23,.16,12 -31,.16,15 radius .15 rubber color rgb(.012,.012,.012)

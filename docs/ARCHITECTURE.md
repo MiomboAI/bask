@@ -46,6 +46,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 
 `lexer` -> `parse` (syntax tree) -> `idiom` (many phrasings to one) -> `film` (definitions, shots) -> `build`
 (statements to placed objects) with `args` (sorting words and values),
+`skin` (which parts of a thing a remark about its material reaches),
 `place` (relations to positions), `arrange` (rows, scatterings, heaps),
 `cover` (copies set into a surface), `prims` (shapes), `curve` (points by
 formula), `shape` (fields compiled for shapes, bending, relief, sharing),
@@ -81,6 +82,11 @@ meshes also bring `springs`: a tree's branches and leaves are each held by the
 one they grow on and bend from there, a flower's petals by its heart.
 `vista::stir` bends them once per frame, and only where one would see it: what
 leans one by one, since its stem curves too, and all copies of a tree alike.
+
+A line is answered for as a whole. `args` keeps every remark about a material with
+its place on the line; what the surfaces of the finished thing say (`Worn`) is
+compared with it, and a remark that is true of none of them is refused. What goes
+wrong in a definition of the library is told of the author's line that used it.
 
 `names` holds every object of a block; a word stands for the latest object it
 was used for. Values are looked up from the inside out: the block's own, the

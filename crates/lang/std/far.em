@@ -36,10 +36,10 @@ def _farm kinds=4
   box 60,170,60 _farmwall at long*rnd(-.6,.6),540,0
 
 // A coaster on its way, for the horizon of a `sea`.
-def ship long=7600
+def ship long=7600 : paint color rgb(.02,.028,.045)
   w = long*.15
   h = long*.05
-  solid long*1.04,h*2,w max(abs(p.z)-w*.5*min(1,(long*.51-p.x)/(long*.13)),p.y-h*(1+.7*smooth(.34*long,.40*long,p.x)+.35*step(p.x,-.40*long)),(p.x-long*.46)-.5*p.y,-p.x-long*.5) paint color rgb(.02,.028,.045) res long/160
+  solid long*1.04,h*2,w max(abs(p.z)-w*.5*min(1,(long*.51-p.x)/(long*.13)),p.y-h*(1+.7*smooth(.34*long,.40*long,p.x)+.35*step(p.x,-.40*long)),(p.x-long*.46)-.5*p.y,-p.x-long*.5) res long/160
   box long*.52,h*.45,w*.7 paint color rgb(.20,.09,.05) at long*.05,h,0
   box long*.11,h*2.1,w*.9 paint color rgb(.62,.61,.57) at -long*.36,h,0
   box long*.05,h*.55,w*1.02 paint color rgb(.62,.61,.57) at -long*.335,h*3.1,0

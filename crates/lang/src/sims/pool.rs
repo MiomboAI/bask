@@ -8,6 +8,7 @@ use crate::build::Builder;
 use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use crate::material::{Mat, MatRef};
+use crate::place::Level;
 use crate::value::Val;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::Shape;
@@ -243,7 +244,7 @@ impl Builder<'_> {
             ("scatters2", Val::k(scatters2)),
         ];
         let sets = sets.into_iter().map(|(n, v)| (n.to_string(), v)).collect();
-        self.material(&MatRef { name: "stirred".into(), sets, mods: vec![] }, at).map(Some)
+        self.material(&MatRef { sets, ..MatRef::named("stirred") }, at).map(Some)
     }
 
     /// What bubbles of a liquid are made of. Those too fine to look through are
@@ -251,7 +252,7 @@ impl Builder<'_> {
     pub(super) fn bubbles(&mut self, liquid: &Mat, at: Span) -> Result<Bubbly> {
         let sets = vec![("absorbs".to_string(), Val::color(substance(liquid).0))];
         let kinds = [("air", vec![]), ("bubble", vec![]), ("froth", sets)];
-        let [air, skin, froth] = kinds.map(|(name, sets)| self.material(&MatRef { name: name.into(), sets, mods: vec![] }, at));
+        let [air, skin, froth] = kinds.map(|(name, sets)| self.material(&MatRef { sets, ..MatRef::named(name) }, at));
         Ok([[air?].into(), [skin?].into(), [froth?].into()])
     }
 
@@ -263,20 +264,25 @@ impl Builder<'_> {
         const FULL: f32 = 0.65;
         let light = substance(liquid).0.map(|a| (FULL * (-a * WANDERS).exp()).sqrt());
         let sets = vec![("stain".to_string(), Val::color(light))];
-        self.material(&MatRef { name: "soaked".into(), sets, mods: vec![] }, at)
+        self.material(&MatRef { sets, ..MatRef::named("soaked") }, at)
     }
 
-    /// Pour a liquid into whatever `vessel` is, up to `level` of its depth.
-    pub(crate) fn fill(&mut self, vessel: &mut Group, mat: &MatRef, level: f32, at: Span) -> Result<()> {
-        let mat = self.material(&self.flowing(mat), at)?;
+    /// Pour a liquid into whatever `vessel` is, up to a `level`.
+    pub(crate) fn fill(&mut self, vessel: &mut Group, mat: &MatRef, level: Level, at: Span) -> Result<()> {
+        let flows = self.material(&self.flowing(mat), at)?;
         let solid = Solid::new(vessel.clone());
         let Some(inside) = self.cache.bakes.pools.vessel(&solid, V3::ZERO, true) else {
             return err(at, "nothing here can hold a liquid");
         };
-        let y = inside.deep * level.clamp(0.02, 0.99);
+        let share = match level {
+            Level::Share(k) => k,
+            Level::Deep(d) if d <= inside.deep => d / inside.deep,
+            Level::Deep(d) => return err(at, format!("it is {:.1} cm deep inside, so there is no room for {d} cm of {}", inside.deep, mat.name)),
+        };
+        let y = inside.deep * share.clamp(0.02, 0.99);
         let key = [y, inside.foot.x, inside.foot.z].iter().fold(Arc::as_ptr(&inside) as u64, |k, v| hash::combine64(k, v.to_bits() as u64));
-        let bubble = if mat.fizz > 0.0 { Some(self.bubbles(&mat, at)?) } else { None };
-        let mats = [mat];
+        let bubble = if flows.fizz > 0.0 { Some(self.bubbles(&flows, at)?) } else { None };
+        let mats = [flows];
         let still = inside.clone();
         let shape = self.shape(key, &mats, move || Ok(still.body(y, still.rings(y, 0.8), |_, _| (0.0, 0.0, 0.0)))).or_else(|e| err(at, e))?;
         let id = hash::combine64(self.env.seed, 0x6c6971);

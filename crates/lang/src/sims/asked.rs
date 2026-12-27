@@ -3,7 +3,7 @@
 
 use crate::args::{Got, Want};
 use crate::ast::{Arg, Span};
-use crate::build::{Builder, Names};
+use crate::build::{Builder, Names, LAST};
 use crate::error::{err, Result};
 use crate::group::Solid;
 use em_base::{v3, Aabb, V3};
@@ -12,37 +12,73 @@ use std::rc::Rc;
 /// Word for where something comes from: a height, a place, or what holds it.
 const FROM: &str = "from";
 
+/// What the setting `word` of such a statement takes.
+fn kind(word: &str) -> Want {
+    match word {
+        FROM => Want::Thing,
+        "push" | "spin" | "draft" | "cut" => Want::Value,
+        _ => Want::Number,
+    }
+}
+
+/// What such a statement can use.
+pub(super) struct Uses {
+    pub settings: &'static [&'static str],
+    /// Words about how a thing stands.
+    pub posture: &'static [&'static str],
+    /// It can be done at a height: `at x,y,z`.
+    pub high: bool,
+}
+
 pub(super) struct Asked {
     pub got: Got,
     /// What it is done to.
     pub base: Option<Rc<Solid>>,
     /// Off the middle of that, on the level.
     pub shift: V3,
+    /// How high over it, if its place says so.
+    pub high: Option<f32>,
     at: Span,
 }
 
 impl Builder<'_> {
-    /// `args` are those of the statement `head` at `at`, which knows `words`.
+    /// `args` are those of the statement `head` at `at`, which `uses` some of
+    /// what they can say. The rest is refused.
     pub(super) fn asked(
         &mut self,
         head: &str,
-        words: &[&str],
+        uses: &Uses,
         args: &[Arg],
         at: Span,
         support: Option<&Rc<Solid>>,
         names: &Names,
     ) -> Result<Asked> {
-        let want: Vec<_> = words.iter().map(|n| (n.to_string(), if *n == FROM { Want::Thing } else { Want::Value })).collect();
+        let want: Vec<_> = uses.settings.iter().map(|n| (n.to_string(), kind(n))).collect();
         let mut got = self.arguments(head, &want, false, args, names)?;
+        if let Some(w) = got.place.posture().find(|w| !uses.posture.contains(w)) {
+            return err(at, format!("{head} has no use for {w}; it takes {}", [uses.settings, uses.posture].concat().join(" ")));
+        }
         let base = match &got.place.relation {
-            Some((_, Some(t))) => Some(names[t].solid.clone()),
-            _ if support.is_some() => support.cloned(),
-            _ => self.table_under(V3::ZERO, &mut got.place, names),
+            Some((w, _)) if !matches!(w.as_str(), "on" | "in" | "above") => {
+                return err(at, format!("{head} goes on something or in it, not {w} it"));
+            }
+            Some((w, target)) => match names.get(target.as_deref().unwrap_or(LAST)) {
+                Some(n) => Some(n.solid.clone()),
+                None => return err(at, format!("{w} what?")),
+            },
+            None => match &got.place.upon {
+                Some(t) => Some(names[t].solid.clone()),
+                None if support.is_some() => support.cloned(),
+                None => self.table_under(V3::ZERO, &mut got.place, names),
+            },
         };
         let base = base.map(|b| b.top());
-        let shift = got.place.at.clone().unwrap_or_default();
-        let shift = v3(shift.first().copied().unwrap_or(0.0), 0.0, shift.last().copied().unwrap_or(0.0));
-        Ok(Asked { got, base, shift, at })
+        let high = got.place.at.as_ref().filter(|p| p.len() > 2).map(|p| p[1]).filter(|y| *y != 0.0);
+        if high.is_some() && !uses.high {
+            return err(at, format!("{head} comes down from above: at takes x,z"));
+        }
+        let (x, z) = got.place.spot();
+        Ok(Asked { got, base, shift: v3(x, 0.0, z), high, at })
     }
 }
 
@@ -70,14 +106,15 @@ impl Asked {
         self.got.things.get(FROM).map(|n| n.as_str())
     }
 
-    /// `from 8` is that high over `place`, `from x,y,z` a place over the middle
-    /// of the thing's top.
+    /// `from 8` is that high over `place`, as is the height in `at x,y,z`;
+    /// `from x,y,z` is a place over the middle of the thing's top.
     pub fn from(&self, place: V3) -> Result<Option<V3>> {
         match self.got.vals.get(FROM).map(|v| v.nums()) {
             None => match self.source() {
-                None => Ok(None),
+                None => Ok(self.high.map(|y| place + V3::Y * y)),
                 Some(n) => err(self.at, format!("from takes a height or x,y,z here, not {n}")),
             },
+            Some(_) if self.high.is_some() => err(self.at, "at x,y,z and from both say how high: at takes x,z here"),
             Some(Some(v)) if v.len() == 1 => Ok(Some(place + V3::Y * v[0])),
             Some(Some(v)) if v.len() == 3 => Ok(Some(self.over(0.0) + v3(v[0], v[1], v[2]))),
             _ => err(self.at, "from takes a height or x,y,z"),

@@ -44,3 +44,16 @@ fn a_camera_cannot_stand_in_two_places() {
     let e = told("ball 3\ncamera from 0,20,60 on ball low");
     assert!(e.len() == 1 && e[0].1.contains("leave out 'low'"), "{e:?}");
 }
+
+#[test]
+fn what_goes_wrong_in_the_library_is_told_at_the_line_of_the_author() {
+    let film = Film::compile("table\n  mug\n  gear n 0\n  shelves 0").unwrap();
+    let told: Vec<String> = film.proofread().into_iter().map(|e| e.to_string()).collect();
+    assert!(told.len() == 2 && told[0].starts_with("3:3 gear cannot be made like this: ") && told[1].starts_with("4:3 shelves cannot"), "{told:?}");
+}
+
+#[test]
+fn a_material_is_no_thing() {
+    let e = told("table\n  glass blue");
+    assert!(e.len() == 1 && e[0].1.contains("glass is a material: say first what is made of it, as in: ball 3 glass"), "{e:?}");
+}

@@ -1,7 +1,7 @@
 //! Rigid bodies: `loose` and `push` on any object, `drop`, and the heap that
 //! `pile` finds. The vessels they may fall into are part of their simulation.
 
-use super::asked::Asked;
+use super::asked::{Asked, Uses};
 use super::pool::Basin;
 use super::toss::{self, Goal, Leaving, Toss};
 use super::{keyed, Order, Task};
@@ -277,13 +277,13 @@ impl Builder<'_> {
     /// middle of what they are dropped on, one straight down and several as
     /// they leave a hand.
     pub(crate) fn dropped(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
-        const WORDS: &[&str] = &["from", "over", "radius", "after", "push", "spin", "bounce"];
-        let many = self.many(c, WORDS, names);
-        let words = [&["count"], WORDS].concat();
-        let asked = self.asked(&c.head, &words, &many.own, at, support, names)?;
+        const WORDS: &[&str] = &["count", "from", "over", "radius", "after", "push", "spin", "bounce"];
+        let many = self.many(c, &WORDS[1..], names);
+        let asked = self.asked(&c.head, &Uses { settings: WORDS, posture: &[], high: true }, &many.own, at, support, names)?;
         let n = asked.num("count")?.unwrap_or(1.0).clamp(0.0, 5000.0) as usize;
         let (after, bounce) = (asked.num("after")?.unwrap_or(0.0), asked.num("bounce")?);
-        let parts = (0..n).map(|i| self.copy(&many, c, i, true, at)).collect::<Result<Vec<Group>>>()?;
+        // `drop red ball`: what is said before the thing goes for each.
+        let parts = self.dressed(&c.head, &asked.got, |b| (0..n).map(|i| b.copy(&many, c, i, true, at)).collect::<Result<Vec<Group>>>())?;
         let leave = self.toss(&asked, after, &parts, names)?;
         let mut out = Group::default();
         for (i, (mut g, l)) in parts.into_iter().zip(leave).enumerate() {

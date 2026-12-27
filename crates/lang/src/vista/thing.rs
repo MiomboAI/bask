@@ -3,10 +3,11 @@
 
 use crate::args::{Got, Want};
 use crate::ast::{Cmd, Expr, Span};
-use crate::build::{fuse, Builder, Names, Skin};
+use crate::build::{fuse, Builder, Names};
 use crate::error::{err, Result};
 use crate::eval::Var;
 use crate::group::Group;
+use crate::skin::Skin;
 use em_base::hash;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -43,7 +44,18 @@ impl Builder<'_> {
         let want: Vec<_> = own.iter().map(|(n, w)| (n.to_string(), *w)).collect();
         let got = self.arguments(&c.head, &want, false, &mine, names)?;
         let item = Cmd { head: head.clone(), args: its, body: c.body.clone(), bind: None };
-        Ok((Thing { item, at, scopes: self.env.scopes.clone(), skin: self.skin.clone() }, got))
+        let thing = self.dressed(&c.head, &got, |b| {
+            let thing = Thing { item, at, scopes: b.env.scopes.clone(), skin: b.skin.clone() };
+            if b.skin.says_more() {
+                // Copies are made later, but whether that can come true of
+                // them is to be known now.
+                let timed = b.env.timed;
+                b.specimen(&thing, b.env.seed, &[], 0)?;
+                b.env.timed = timed;
+            }
+            Ok(thing)
+        })?;
+        Ok((thing, got))
     }
 
     /// Does the thing know a setting by this name?

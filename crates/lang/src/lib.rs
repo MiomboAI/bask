@@ -34,6 +34,7 @@ pub mod prims;
 pub mod scenery;
 pub mod shape;
 pub mod sims;
+pub mod skin;
 pub mod sound;
 pub mod stage;
 pub mod survey;

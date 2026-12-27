@@ -7,18 +7,19 @@
 
 use crate::arrange::ARRANGE;
 use crate::sims::{Bakes, ACTS, HANG};
-use crate::args::{Got, Want};
+use crate::args::{Got, Said, Want};
 use crate::ast::*;
 use crate::cover;
 use crate::error::{err, nearest, Error, Result};
-use crate::eval::{Env, Held, Sides, Var, Voice};
+use crate::eval::{named_color, Env, Held, Sides, Var, Voice, MIXED};
 use crate::group::{Group, Piece, Solid};
 use crate::lamps;
-use crate::material::{Mat, MatRef};
+use crate::material::{Mat, MatRef, Worn};
 pub use crate::names::{Named, Names};
 use crate::place::Place;
 use crate::prims::{self, Prim, D};
 use crate::shape::{self, Shapes, MOST};
+use crate::skin::{Skin, PLAIN};
 use crate::sound::{silences, SOUND};
 use crate::value::Val;
 use crate::vista::{Crop, Flock, Swell, VISTA};
@@ -58,8 +59,9 @@ pub struct Cache {
     /// Stems before and after they were bent in a bunch.
     pub bent: HashMap<u64, [Arc<Shape>; 2]>,
     pub mats: HashMap<u64, Held<Mat>>,
-    /// Finished calls of definitions that do not depend on the clock.
-    defs: HashMap<u64, Held<Rc<Group>>>,
+    /// Finished calls of definitions that do not depend on the clock, and what
+    /// their materials say.
+    defs: HashMap<u64, Held<(Rc<Group>, Rc<Worn>)>>,
     /// Finished top-level statements that do not depend on the clock.
     fixed: HashMap<u64, (Rc<Group>, Rc<Names>)>,
     /// Automatically chosen spots, by statement.
@@ -95,35 +97,43 @@ pub(crate) const GROUND: &str = "\u{1}ground";
 /// The same for the largest table, chest or counter of a film.
 pub(crate) const TABLE: &str = "\u{1}table";
 
-/// Materials handed down to the definition being built.
-#[derive(Clone, Default)]
-pub(crate) struct Skin {
-    pub main: Option<MatRef>,
-    pub parts: HashMap<String, MatRef>,
-}
-
 /// Arguments of a definition matched to its parameters.
 pub(crate) struct Bound {
     vals: HashMap<String, Val>,
-    main: MatRef,
-    parts: HashMap<String, MatRef>,
+    /// The materials inside of it.
+    skin: Skin,
+    /// The parameter that what is said of the whole is said of.
+    part: Option<String>,
+    /// Remarks about its materials, which have to come true.
+    pub said: Vec<Said>,
     pub place: Place,
     /// An argument depends on the clock.
     timed: bool,
 }
 
 impl Bound {
-    /// What a call depends on besides the clock.
-    fn key(&self, def: &Def, seed: u64) -> u64 {
+    /// What tells this object from others. `around` is what things without a
+    /// material are made of where it stands.
+    fn id(&self, def: &Def, seed: u64, around: &Skin) -> u64 {
         let mut key = hash::combine64(hash::bytes64(def.name.as_bytes()), seed);
         let mut given: Vec<_> = self.vals.iter().map(|(n, v)| (n, v.key())).collect();
-        given.extend(self.parts.iter().map(|(n, m)| (n, m.key())));
+        given.extend(self.skin.parts().map(|(n, m)| (n, m.key())));
         given.sort();
         for (n, k) in given {
             key = hash::combine64(hash::combine64(key, hash::bytes64(n.as_bytes())), k);
         }
-        hash::combine64(key, self.main.key())
+        // One of the parts is in there already.
+        hash::combine64(key, if self.part.is_some() { around.main().key() } else { self.skin.main().key() })
     }
+}
+
+/// What was made inside a definition.
+pub(crate) struct Within<T> {
+    pub made: T,
+    /// It depends on the clock.
+    pub timed: bool,
+    /// What its surfaces say.
+    pub worn: Worn,
 }
 
 /// A finished object statement.
@@ -142,6 +152,8 @@ pub struct Builder<'a> {
     /// Statements about the picture rather than its contents, for the caller.
     pub deferred: Vec<(Cmd, Span)>,
     pub(crate) skin: Skin,
+    /// What the surfaces say that have been made in the definition at hand.
+    pub(crate) worn: Worn,
     /// Definitions and objects currently being built, one inside the other.
     pub(crate) depth: u32,
     /// Depth of the statements that describe a whole place, the film's or a
@@ -160,9 +172,6 @@ pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "moon", "haze", "wi
 /// move as one.
 pub(crate) const GROUP: &str = "group";
 
-/// Material used when nothing names one.
-const PLAIN: &str = "matte";
-
 /// Setting every primitive takes: where each point goes, over `p`.
 const WARP: &str = "warp";
 
@@ -172,7 +181,7 @@ const FUSE_LIMIT: usize = 400_000;
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
         let (env, skin) = (Env::default(), Skin::default());
-        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, depth: 0, level: 0, scenery: false, standing: vec![] }
+        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, standing: vec![] }
     }
 
     pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s String>) -> String {
@@ -200,6 +209,29 @@ impl<'a> Builder<'a> {
         if let Err(e) = f(self) {
             self.errors.push(e);
         }
+    }
+
+    /// Make something by definitions of the library for a line of the author,
+    /// at `at`, who has never seen those: what goes wrong in them is told of
+    /// that line.
+    pub(crate) fn on_behalf<T>(&mut self, name: &str, at: Span, make: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let first = self.errors.len();
+        let made = make(self);
+        if at.file != OWN {
+            return made;
+        }
+        let told = |e: Error| match e.span.file {
+            OWN => e,
+            _ => Error { span: at, msg: format!("{name} cannot be made like this: {} (at {}:{} in the library)", e.msg, e.span.line, e.span.col) },
+        };
+        // One fault is enough: others follow from it.
+        let inside = self.errors.split_off(first);
+        for e in inside.into_iter().map(told) {
+            if !self.errors.iter().any(|o| o.span == at || *o == e) {
+                self.errors.push(e);
+            }
+        }
+        made.map_err(told)
     }
 
     /// Run a block. Objects land on `support` when given, else on the ground;
@@ -257,7 +289,9 @@ impl<'a> Builder<'a> {
                 return err(s.span, format!("define {} at the top level, not inside a block", d.name));
             }
             StmtKind::For(var, e, body) => {
-                let n = match self.env.value(e, s.span)?.num() {
+                let (n, timed) = self.env.tracked(|env| env.value(e, s.span))?;
+                self.worn.open |= timed;
+                let n = match n.num() {
                     Some(n) if (0.0..=200_000.0).contains(&n) => n as u64,
                     _ => return err(s.span, "for i N: N is a count"),
                 };
@@ -271,7 +305,9 @@ impl<'a> Builder<'a> {
                 }
             }
             StmtKind::If(c, yes, no) => {
-                let v = self.env.value(c, s.span)?.num().unwrap_or(0.0);
+                let (v, timed) = self.env.tracked(|env| env.value(c, s.span))?;
+                self.worn.open |= timed;
+                let Some(v) = v.num() else { return err(s.span, format!("if asks about a number, as in if a>b, not about {}", v.what())) };
                 let g = self.block(if v > 0.0 { yes } else { no }, support, names);
                 out.append(&g, id);
             }
@@ -382,8 +418,9 @@ impl<'a> Builder<'a> {
         }
         let arranged = ARRANGE.contains(&c.head.as_str());
         let (mut own, mut place) = if c.head == GROUP {
-            let place = self.arguments(GROUP, &[], false, &c.args, names)?.place;
-            (self.block(&c.body, None, &mut inner), place)
+            let got = self.arguments(GROUP, &[], false, &c.args, names)?;
+            let all = self.dressed(GROUP, &got, |b| Ok(b.block(&c.body, None, &mut inner)))?;
+            (all, got.place)
         } else if arranged {
             let (mut group, place) = self.arrangement(c, at, support, names)?;
             let Some(place) = place else {
@@ -481,6 +518,7 @@ impl<'a> Builder<'a> {
             let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(ACTS).chain(VISTA).copied()).chain([GROUP, HANG]);
             return err(at, match nearest(head, all) {
                 _ if self.lib.fixtures.contains_key(head) => format!("{head} is set up by a light statement: light {head} left"),
+                _ if self.lib.mats.contains_key(head) => format!("{head} is a material: say first what is made of it, as in: ball 3 {head}"),
                 Some(n) => format!("unknown object '{head}' (did you mean {n}?)"),
                 None => format!("unknown object '{head}'; make it with: def {head}"),
             });
@@ -492,7 +530,7 @@ impl<'a> Builder<'a> {
     /// object's identity and the clock, so clock-free results are reused.
     pub(crate) fn call(&mut self, def: &Rc<Def>, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
         let mut bound = self.bind(def, args, at, names)?;
-        let place = std::mem::take(&mut bound.place);
+        let (place, said) = (std::mem::take(&mut bound.place), std::mem::take(&mut bound.said));
         // Copies of a kind draw the same random numbers and so share all their
         // shapes.
         let own_seed = self.env.seed;
@@ -505,44 +543,66 @@ impl<'a> Builder<'a> {
             let kind = own_seed % (kinds.unwrap_or(1.0).max(1.0) as u64);
             self.env.seed = hash::combine64(hash::bytes64(b"kind"), kind);
         }
-        let made = self.instance(def, bound, at);
+        let made = self.on_behalf(&def.name, at, |b| b.instance(def, bound, at));
         self.env.seed = own_seed;
-        Ok((made?, place))
+        let (made, worn) = made?;
+        self.heeded(&said, &worn, || format!("of {}{}", def.name, taken(&def.params)))?;
+        self.worn.join(&worn);
+        Ok((made, place))
     }
 
-    /// The body of a definition, for settled arguments and the current seed.
-    fn instance(&mut self, def: &Rc<Def>, bound: Bound, at: Span) -> Result<Rc<Group>> {
-        let key = hash::combine64(bound.key(def, self.env.seed), self.scenery as u64);
-        if let Some(g) = self.env.recall(self.cache.defs.get(&key)) {
-            return Ok(g);
+    /// The body of a definition, for settled arguments and the current seed,
+    /// and what its surfaces say.
+    fn instance(&mut self, def: &Rc<Def>, bound: Bound, at: Span) -> Result<(Rc<Group>, Rc<Worn>)> {
+        let id = hash::combine64(bound.id(def, self.env.seed, &self.skin), self.scenery as u64);
+        let key = bound.skin.key().map_or(id, |k| hash::combine64(id, k));
+        if let Some(done) = self.env.recall(self.cache.defs.get(&key)) {
+            return Ok(done);
         }
         let timed_args = bound.timed;
         let before = self.env.note();
         let built = self.within(def, bound, at, |b| Ok(b.block(&def.body, None, &mut Names::new())));
         let reads = self.env.noted(before);
-        let (group, timed) = built?;
+        let Within { made: group, timed, worn } = built?;
         if timed || timed_args {
-            return Ok(Rc::new(group));
+            return Ok((Rc::new(group), Rc::new(worn)));
         }
-        let made = Rc::new(fuse(group, reads.iter().fold(key, |k, r| hash::combine64(k, r.1))));
-        self.cache.defs.insert(key, Held { made: made.clone(), reads });
+        let made = Rc::new(fuse(group, reads.iter().fold(id, |k, r| hash::combine64(k, r.1))));
+        let done = (made, Rc::new(worn));
+        self.cache.defs.insert(key, Held { made: done.clone(), reads });
+        Ok(done)
+    }
+
+    /// Do something under what a line says of several things together: it
+    /// goes for each of them.
+    pub(crate) fn dressed<T>(&mut self, head: &str, got: &Got, make: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if got.said.is_empty() {
+            return make(self);
+        }
+        let told = got.mat.clone().unwrap_or_default().edited(&got.edits);
+        let under = self.skin.under(&told);
+        let (skin, before) = (std::mem::replace(&mut self.skin, under), std::mem::take(&mut self.worn));
+        let made = make(self);
+        self.skin = skin;
+        let worn = std::mem::replace(&mut self.worn, before);
+        self.worn.join(&worn);
+        let made = made?;
+        self.heeded(&got.said, &worn, || format!("of what this {head} holds: all of it says what it is made of"))?;
         Ok(made)
+    }
+
+    /// Nothing is said in vain: a remark about the material that is true of no
+    /// surface of the thing is refused. `what` tells what stays as it is.
+    fn heeded(&self, said: &[Said], worn: &Worn, what: impl Fn() -> String) -> Result<()> {
+        match said.iter().find(|s| self.env.voice != Voice::Library && worn.lacks(&s.what)) {
+            Some(s) => err(s.at, format!("'{}' would change nothing {}", s.text, what())),
+            None => Ok(()),
+        }
     }
 
     /// Match arguments to the parameters of a definition.
     pub(crate) fn bind(&mut self, def: &Def, args: &[Arg], at: Span, names: &Names) -> Result<Bound> {
-        let want: Vec<(String, Want)> = def
-            .params
-            .iter()
-            .map(|p| {
-                let kind = match &p.default {
-                    Some(Expr::Name(n)) if n == "off" => Want::Switch,
-                    Some(e) if self.as_material(e).is_some() => Want::Mat,
-                    _ => Want::Value,
-                };
-                (p.name.clone(), kind)
-            })
-            .collect();
+        let want: Vec<(String, Want)> = def.params.iter().map(|p| (p.name.clone(), self.kind_of(p))).collect();
         let (got, timed) = {
             let before = std::mem::replace(&mut self.env.timed, false);
             let got = self.arguments(&def.name, &want, false, args, names);
@@ -550,37 +610,87 @@ impl<'a> Builder<'a> {
             self.env.timed |= timed;
             (got?, timed)
         };
-        let Got { mut vals, mat, edits, mut parts, place, .. } = got;
+        let Got { mut vals, mat, kind, edits, mut parts, said, place, .. } = got;
+        // `ground sand` is made of sand, where `tree birch` is not made of
+        // planks: it names what it is made of itself.
+        let mat = mat.or(kind.filter(|_| !def.base.is_empty()));
+        let mut told = mat.unwrap_or_default().edited(&edits);
+        // The word behind the colon may be one of its own parameters: that
+        // part is what one means when one speaks of the whole.
+        let part = match def.base.first() {
+            Some(Arg { e: Expr::Name(n), .. }) if want.iter().any(|p| p.0 == *n && p.1 == Want::Mat) => Some(n.clone()),
+            _ => None,
+        };
+        if let Some(m) = part.as_ref().and_then(|n| parts.remove(n)) {
+            told = m.over(told).map_err(|two| Error { span: at, msg: format!("{} is given two materials, {two}", def.name) })?;
+        }
+        let base = self.base(def, part.as_deref(), !told.name.is_empty())?;
+        let mut around = self.skin.around(base.as_ref(), &told);
+        // What is said around it may be a setting of its own, as if it stood
+        // on its line.
+        around.sets.retain(|(n, v)| {
+            let takes = want.iter().any(|(p, k)| p == n && k.suits(v)) && !vals.contains_key(n);
+            if takes {
+                vals.insert(n.clone(), v.clone());
+                self.worn.add(&MatRef { sets: vec![(n.clone(), v.clone())], ..MatRef::default() });
+            }
+            !takes
+        });
+        let mut skin = self.skin.inside(base.as_ref(), &around, &told);
+        if let Some(w) = self.stray(&self.fitted(skin.main())) {
+            let at = said.iter().find(|s| s.what.sets.iter().any(|(n, _)| n == w)).map_or(at, |s| s.at);
+            return err(at, format!("{} does not know '{w}'{}", def.name, taken(&def.params)));
+        }
         for (p, (_, kind)) in def.params.iter().zip(&want) {
             match (kind, &p.default) {
                 (Want::Switch, _) => {
                     vals.entry(p.name.clone()).or_insert(Val::k(0.0));
                 }
-                (Want::Mat, Some(e)) if !parts.contains_key(&p.name) => {
-                    let m = self.as_material(e).expect("checked above");
-                    parts.insert(p.name.clone(), m);
+                (Want::Mat, _) if part.as_ref() == Some(&p.name) => skin.set_part(&p.name, skin.main()),
+                (Want::Mat, Some(e)) => {
+                    let usual = skin.dress(self.library_material(e).expect("known by its default"));
+                    let given = parts.remove(&p.name).unwrap_or_default();
+                    skin.set_part(&p.name, usual.told(&given));
                 }
-                (Want::Value, None) if !vals.contains_key(&p.name) => {
+                (_, None) if !vals.contains_key(&p.name) => {
                     return err(at, format!("{} needs {}", def.name, p.name));
                 }
                 _ => {}
             }
         }
-        let base = match &mat {
-            None if !def.base.is_empty() => {
-                let g = self.arguments(&def.name, &[], false, &def.base, &Names::new())?;
-                g.mat.map(|m| m.edited(&g.edits))
-            }
-            None => self.skin.main.clone(),
-            Some(_) => mat,
-        };
-        let main = base.unwrap_or_else(|| MatRef { name: PLAIN.into(), ..MatRef::default() }).edited(&edits);
-        if let Some(w) = self.stray(&main) {
-            let own: Vec<&str> = def.params.iter().map(|p| p.name.as_str()).collect();
-            let takes = if own.is_empty() { String::new() } else { format!(" (it takes {})", own.join(" ")) };
-            return err(at, format!("{} does not know '{w}'{takes}", def.name));
+        Ok(Bound { vals, skin, part, said, place, timed })
+    }
+
+    /// The material a definition names behind the colon, or by the default of
+    /// the `part` it names there. When it is `replaced` only its name counts.
+    fn base(&mut self, def: &Def, part: Option<&str>, replaced: bool) -> Result<Option<MatRef>> {
+        if def.base.is_empty() {
+            return Ok(None);
         }
-        Ok(Bound { vals, main, parts, place, timed })
+        let usual = part.and_then(|n| def.params.iter().find(|p| p.name == n)?.default.as_ref());
+        let usual = usual.and_then(|e| self.library_material(e));
+        if replaced {
+            let named = usual.or_else(|| def.base.iter().find_map(|a| self.library_material(&a.e)));
+            return Ok(Some(named.unwrap_or_else(|| MatRef::named(PLAIN))));
+        }
+        // Nothing of what is said around it reaches in there.
+        let outer = std::mem::take(&mut self.skin);
+        let got = self.arguments(&def.name, &[], false, &def.base[usual.is_some() as usize..], &Names::new());
+        self.skin = outer;
+        let got = got?;
+        Ok(Some(usual.or(got.mat).unwrap_or_else(|| MatRef::named(PLAIN)).edited(&got.edits)))
+    }
+
+    /// What a parameter of a definition accepts, as its default shows.
+    fn kind_of(&self, p: &Param) -> Want {
+        match &p.default {
+            Some(Expr::Name(n)) if n == "off" => Want::Switch,
+            Some(e) if self.library_material(e).is_some() => Want::Mat,
+            Some(Expr::Str(_)) => Want::Text,
+            Some(e) if is_color(e) => Want::Color,
+            Some(e) if is_number(e) => Want::Number,
+            _ => Want::Value,
+        }
     }
 
     /// Read lines of `def`, which decide what of the film can be seen.
@@ -592,18 +702,17 @@ impl<'a> Builder<'a> {
         out
     }
 
-    /// Run `body` inside a definition, with its parameters in scope. Reports
-    /// whether the result depends on the clock.
+    /// Run `body` inside a definition, with its parameters in scope.
     pub(crate) fn within<T>(
         &mut self,
         def: &Def,
         bound: Bound,
         at: Span,
         body: impl FnOnce(&mut Self) -> Result<T>,
-    ) -> Result<(T, bool)> {
+    ) -> Result<Within<T>> {
         let caller = std::mem::replace(&mut self.env.scopes, vec![HashMap::new()]);
-        let skin = Skin { main: Some(bound.main), parts: bound.parts };
-        let outer = std::mem::replace(&mut self.skin, skin);
+        let outer = std::mem::replace(&mut self.skin, bound.skin);
+        let around = std::mem::take(&mut self.worn);
         let before = std::mem::replace(&mut self.env.timed, false);
         let draws = std::mem::replace(&mut self.env.draws, 1000);
         self.depth += 1;
@@ -615,7 +724,7 @@ impl<'a> Builder<'a> {
             for p in &def.params {
                 let v = match (bound.vals.get(&p.name), &p.default) {
                     (Some(v), _) => Var { val: v.clone(), timed: bound.timed },
-                    (None, Some(e)) if !b.skin.parts.contains_key(&p.name) => {
+                    (None, Some(e)) if b.skin.part(&p.name).is_none() => {
                         let (val, timed) = b.env.tracked(|env| env.value(e, at))?;
                         Var { val, timed }
                     }
@@ -632,7 +741,8 @@ impl<'a> Builder<'a> {
         self.env.timed |= timed;
         self.skin = outer;
         self.env.scopes = caller;
-        Ok((made?, timed))
+        let worn = std::mem::replace(&mut self.worn, around);
+        Ok(Within { made: made?, timed, worn })
     }
 
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
@@ -644,7 +754,8 @@ impl<'a> Builder<'a> {
                 (Some(v), _) => a.vals.insert(n.to_string(), v.clone()),
                 (None, D::Num(d)) => a.vals.insert(n.to_string(), Val::k(*d)),
                 (None, D::Off) => a.vals.insert(n.to_string(), Val::k(0.0)),
-                (None, D::Req) => return err(at, format!("{} needs {n}", p.name)),
+                (None, D::Text) => return err(at, format!("{0} needs its letters in quotes: {0} \"OPEN\" 12", p.name)),
+                (None, D::Req | D::Size) => return err(at, format!("{} needs {n}", p.name)),
                 (None, D::Field | D::Mat) => None,
             };
         }
@@ -677,7 +788,9 @@ impl<'a> Builder<'a> {
         let painted = |b: &mut Self| -> Result<Vec<Mat>> {
             let mut mats = vec![b.surface(got.mat.clone(), &got.edits, at)?];
             for m in inner.clone() {
-                mats.push(b.material(m, at)?);
+                // Without a name it is the outer one, but for what is said.
+                let (own, edits) = if m.name.is_empty() { (got.mat.clone(), got.edits.clone().edited(m)) } else { (Some(m.clone()), MatRef::default()) };
+                mats.push(b.surface(own, &edits, at)?);
             }
             Ok(mats)
         };
@@ -695,8 +808,8 @@ impl<'a> Builder<'a> {
 
     /// The material of a piece: its own, else the object's, with edits.
     pub(crate) fn surface(&mut self, own: Option<MatRef>, edits: &MatRef, at: Span) -> Result<Mat> {
-        let m = own.or_else(|| self.skin.main.clone());
-        let m = m.unwrap_or_else(|| MatRef { name: PLAIN.into(), ..MatRef::default() }).edited(edits);
+        let m = self.fitted(self.skin.wear(own).edited(edits));
+        self.worn.add(&m);
         self.material(&m, at)
     }
 
@@ -705,6 +818,12 @@ impl<'a> Builder<'a> {
         let p = Piece { shape, xf: Xf::ID, mats, id, light: None, no_shadow: false, off_camera: false, slight: false };
         Group { pieces: vec![p], ..Group::default() }
     }
+}
+
+/// What a thing takes, for an author who said something else.
+fn taken(params: &[Param]) -> String {
+    let own: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    if own.is_empty() { String::new() } else { format!(" (it takes {})", own.join(" ")) }
 }
 
 /// Settings that have a default need their name, except the first of all:
@@ -716,10 +835,32 @@ fn wants(params: &'static [(&'static str, D)]) -> impl Iterator<Item = (String, 
             D::Field => Want::Field,
             D::Mat => Want::Mat,
             D::Num(_) if i > 0 => Want::Named,
-            D::Req | D::Num(_) => Want::Value,
+            D::Req | D::Num(_) => Want::Number,
+            D::Size => Want::Size,
+            D::Text => Want::Text,
         };
         (n.to_string(), want)
     })
+}
+
+/// Does a colour stand there, as far as can be told without working it out?
+fn is_color(e: &Expr) -> bool {
+    match e {
+        Expr::Color(_) => true,
+        Expr::Call(f, _) => MIXED.contains(&f.as_str()),
+        Expr::Name(n) => named_color(n).is_some(),
+        _ => false,
+    }
+}
+
+/// The same for a number.
+fn is_number(e: &Expr) -> bool {
+    match e {
+        Expr::Num(..) => true,
+        Expr::Neg(a) => is_number(a),
+        Expr::Range(a, b) => is_number(a) && is_number(b),
+        _ => false,
+    }
 }
 
 /// Merge the opaque pieces of a finished object into one mesh. Fewer, larger
