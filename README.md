@@ -1,17 +1,19 @@
 # Emulsion
 
-Photorealistic films from a few lines of text, made entirely by code.
+**Photorealistic films from a few lines of text. Pure Rust, and the only
+dependency is ffmpeg.**
 
 https://github.com/user-attachments/assets/67470747-a0a2-4f5a-8a80-ca3cb7d5d939
 
-You write down what is in a shot and where the camera stands. Emulsion builds
-the things, moves them by physics, follows the light through the scene, finishes
-the picture like film and makes the sound.
+In a small language of its own, you write down what is in a shot and where the
+camera stands. Emulsion builds the things, moves them by physics, follows the
+light through the scene, finishes the picture like film and makes the sound.
 
-It is Rust with no dependencies, and it needs no GPU. There are no models,
+All of that is Rust written for this project on the standard library alone: no
+other crates, no C, no GPU. ffmpeg packs the finished frames and sound into a
+video file; stills and sound files do not even need that. There are no models,
 textures, photographs or recordings in it, no game engine and no AI image
-generator. The only other program involved is ffmpeg, which packs the finished
-frames and sound into a video file.
+generator.
 
 ## A shot is a few lines
 
