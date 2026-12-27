@@ -26,6 +26,28 @@ fn things_without_a_place_stay_on_their_support() {
 }
 
 #[test]
+fn beside_is_the_side_where_there_is_room() {
+    // Where the last of three stands as seen from the first.
+    let last = |lines: &str| {
+        let b = boxes(lines, 0);
+        b.last().unwrap().center() - b[1].center()
+    };
+    let table = "box 80,2,60\n  a = box 10 at 0,0\n";
+    let [free, taken] = ["", "  box 9 right a\n"].map(|other| last(&format!("{table}{other}  ball 3 beside a")));
+    assert!(free.x > 8.0 && free.z.abs() < 0.1, "{free:?}");
+    assert!(taken.x < -8.0 && taken.z.abs() < 0.1, "{taken:?}");
+    let front = last(&format!("{table}  box 9 right a\n  box 9 left a\n  ball 3 beside a"));
+    assert!(front.z > 8.0 && front.x.abs() < 0.1, "{front:?}");
+    // At the edge of the table there is nothing to stand on to the right.
+    let edge = last("box 80,2,60\n  a = box 10 at 34,0\n  ball 3 beside a");
+    assert!(edge.x < -8.0, "{edge:?}");
+    // It stays on that side while the other thing moves on.
+    let src = "shot 2s\nbox 80,2,60\n  a = box 10 at 0,0\n  b = box 9 at 12+20*t,0\n  ball 3 beside a";
+    let each = [0, 47].map(|frame| boxes(src, frame).last().unwrap().center().x);
+    assert!(each.iter().all(|x| *x < -8.0), "{each:?}");
+}
+
+#[test]
 fn rings_lie_inside_each_other() {
     let hoop = "def hoop r\n  lathe r,0 r+1,0 r+1,.5 r,.5 r,0\n";
     for b in boxes(&format!("{hoop}cyl 30 2\n  hoop 25\n  hoop 15"), 0) {

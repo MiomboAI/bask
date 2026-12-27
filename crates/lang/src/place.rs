@@ -260,7 +260,13 @@ impl Builder<'_> {
                 let Some(o) = other.or_else(|| names.get(LAST)) else {
                     return err(at, format!("{word} of what?"));
                 };
-                return Ok(self.next_to(obj, word, &o.bounds(), place, support, v3(dx, dy.unwrap_or(0.0), dz)));
+                let (o, d) = (o.bounds(), v3(dx, dy.unwrap_or(0.0), dz));
+                let word = if word == "beside" { self.side(obj, &o, place, support, d) } else { word };
+                let p = next_to(obj, word, &o, place, support, d);
+                if let (Some(s), false) = (support, matches!(word, "above" | "under")) {
+                    s.taken.borrow_mut().push(Aabb::new(b.lo + p, b.hi + p));
+                }
+                return Ok(p);
             }
         };
         let Some(base) = base.filter(|_| obj.group.vistas.is_empty()) else {
@@ -286,27 +292,23 @@ impl Builder<'_> {
         Ok(v3(x, y, z))
     }
 
-    fn next_to(&self, obj: &Solid, word: &str, o: &Aabb, place: &Place, support: Option<&Rc<Solid>>, d: V3) -> V3 {
-        let b = obj.bounds;
-        let gap = place.gap.map_or(0.12 * (o.size().x.min(b.size().x)).max(1.0), |g| g.x);
-        let c = o.center();
-        let foot = o.lo.y - b.lo.y;
-        let mut p = v3(c.x - b.center().x, foot, c.z - b.center().z);
-        let aside = b.size() * place.aside;
-        match word {
-            "left" => (p.x, p.z) = (o.lo.x - gap - b.hi.x, p.z + aside.z),
-            "right" | "beside" => (p.x, p.z) = (o.hi.x + gap - b.lo.x, p.z + aside.z),
-            "front" => (p.x, p.z) = (p.x + aside.x, o.hi.z + gap - b.lo.z),
-            "behind" => (p.x, p.z) = (p.x + aside.x, o.lo.z - gap - b.hi.z),
-            "above" => p.y = o.hi.y + place.gap.map_or(0.0, |g| g.y) - b.lo.y,
-            _ => p.y = o.lo.y - place.gap.map_or(0.0, |g| g.y) - b.hi.y,
-        }
-        p += d;
-        if let (Some(s), false) = (support, matches!(word, "above" | "under")) {
-            p.y = rest(obj, s, p.x, p.z, place.floor()) + d.y;
-            s.taken.borrow_mut().push(Aabb::new(b.lo + p, b.hi + p));
-        }
-        p
+    /// The side of `o` that `beside` means: the first where nothing else stands
+    /// and there is something to stand on. Decided once per shot, as any spot.
+    fn side(&mut self, obj: &Solid, o: &Aabb, place: &Place, support: Option<&Rc<Solid>>, d: V3) -> &'static str {
+        const SIDES: [&str; 4] = ["right", "left", "front", "behind"];
+        let (b, m) = (obj.bounds, obj.bounds.center());
+        let clear = |p: V3, taken: &[Aabb]| !taken.iter().any(|t| t.meets(&Aabb::new(b.lo + p, b.hi + p)));
+        let free = |side: &&str| {
+            let p = next_to(obj, side, o, place, support, d);
+            match support {
+                Some(s) => clear(p, &s.taken.borrow()) && s.top_at(m.x + p.x, m.z + p.z).is_some(),
+                None => self.depth > 1 || clear(p, &self.standing),
+            }
+        };
+        let side = self.cache.sides.get(&self.env.seed).copied();
+        let side = side.unwrap_or_else(|| SIDES.into_iter().find(free).unwrap_or(SIDES[0]));
+        self.cache.sides.insert(self.env.seed, side);
+        side
     }
 
     /// A spot for something that the film puts down where it names nothing to
@@ -358,6 +360,30 @@ impl Builder<'_> {
         self.cache.spots.insert(self.env.seed, spot);
         spot
     }
+}
+
+/// Offset for `obj` on the side of `o` that `word` says, and `d` from there. On
+/// a `support` it stands on that.
+fn next_to(obj: &Solid, word: &str, o: &Aabb, place: &Place, support: Option<&Rc<Solid>>, d: V3) -> V3 {
+    let b = obj.bounds;
+    let gap = place.gap.map_or(0.12 * (o.size().x.min(b.size().x)).max(1.0), |g| g.x);
+    let c = o.center();
+    let foot = o.lo.y - b.lo.y;
+    let mut p = v3(c.x - b.center().x, foot, c.z - b.center().z);
+    let aside = b.size() * place.aside;
+    match word {
+        "left" => (p.x, p.z) = (o.lo.x - gap - b.hi.x, p.z + aside.z),
+        "right" => (p.x, p.z) = (o.hi.x + gap - b.lo.x, p.z + aside.z),
+        "front" => (p.x, p.z) = (p.x + aside.x, o.hi.z + gap - b.lo.z),
+        "behind" => (p.x, p.z) = (p.x + aside.x, o.lo.z - gap - b.hi.z),
+        "above" => p.y = o.hi.y + place.gap.map_or(0.0, |g| g.y) - b.lo.y,
+        _ => p.y = o.lo.y - place.gap.map_or(0.0, |g| g.y) - b.hi.y,
+    }
+    p += d;
+    if let (Some(s), false) = (support, matches!(word, "above" | "under")) {
+        p.y = rest(obj, s, p.x, p.z, place.floor()) + d.y;
+    }
+    p
 }
 
 /// Height at which `obj`, moved to `(x, z)`, just touches `base`: a corner of

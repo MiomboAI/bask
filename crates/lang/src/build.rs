@@ -66,6 +66,8 @@ pub struct Cache {
     fixed: HashMap<u64, (Rc<Group>, Rc<Names>)>,
     /// Automatically chosen spots, by statement.
     pub spots: HashMap<u64, (f32, f32)>,
+    /// The side that `beside` was found to mean, by statement.
+    pub sides: HashMap<u64, &'static str>,
     pub bakes: Bakes,
     /// What grows where, by `sow` statement.
     pub crops: HashMap<u64, Rc<Crop>>,
@@ -81,6 +83,7 @@ impl Cache {
         self.shapes.new_shot();
         self.fixed.clear();
         self.spots.clear();
+        self.sides.clear();
         self.crops.clear();
         self.seas.clear();
         self.flocks.clear();
