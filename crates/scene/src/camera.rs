@@ -92,6 +92,17 @@ impl Camera {
     }
 }
 
+/// What pictures are taken on.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Response {
+    /// Negative film and its print: bright things pale gently, and nothing is
+    /// ever quite burnt out.
+    Film,
+    /// The sensor of a digital camera. Red, green and blue are each full at the
+    /// same light: the rim of a bright sky goes from white through yellow.
+    Sensor,
+}
+
 /// How the exposed negative becomes a picture. Exposure is automatic; these
 /// are the photographer's deviations from it and the character of the stock.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,12 +126,18 @@ pub struct Look {
     /// Sensitivity of a black-and-white film to red, green and blue; zero for
     /// colour film.
     pub mono: V3,
-    /// Film grain by daylight, 0 none, 1 a pushed 800-speed stock.
+    /// What the picture is taken on.
+    pub response: Response,
+    /// Film grain or the noise of a sensor by daylight, 0 none, 1 a pushed
+    /// 800-speed stock.
     pub grain: f32,
     /// Veiling glare and highlight bloom.
     pub bloom: f32,
     /// Red glow around burnt highlights from light bouncing in the film base.
     pub halation: f32,
+    /// Lamps seen once more, faint and upside down, by light that came back
+    /// from the sensor and off the lens: 1 as in a small camera.
+    pub ghost: f32,
     /// Darkening of the corners, 1 as the angle of view demands.
     pub vignette: f32,
 }
@@ -139,9 +156,11 @@ impl Default for Look {
             black: v3(0.0004, 0.00035, 0.0003),
             paper: V3::ONE,
             mono: V3::ZERO,
+            response: Response::Film,
             grain: 0.35,
             bloom: 0.3,
             halation: 0.35,
+            ghost: 0.0,
             vignette: 0.6,
         }
     }

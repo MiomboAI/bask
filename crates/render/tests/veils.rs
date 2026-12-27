@@ -100,8 +100,9 @@ fn haze_glows_under_the_sky_whichever_way_it_passes_light_on() {
     }
 }
 
-/// A small lamp far out of focus, all its light added up.
-fn city_light(pane: Option<Arc<Material>>) -> f32 {
+/// A small lamp far out of focus: all its light added up, and how bright its
+/// disc is.
+fn city_light(pane: Option<Arc<Material>>) -> [f32; 2] {
     let (c, r) = (v3(0.0, 0.0, -900.0), 4.0);
     let mut bulb = shapes::sphere(r, 24);
     bulb.transform(&Xf::translate(c));
@@ -118,16 +119,29 @@ fn city_light(pane: Option<Arc<Material>>) -> f32 {
         ..Scene::default()
     };
     let set = Settings { w: 64, h: 36, spp: 256, ..Settings::default() };
-    render(&scene, &mut ShotCache::default(), &set).beauty().iter().map(|p| p.x).sum()
+    let mut light: Vec<f32> = render(&scene, &mut ShotCache::default(), &set).beauty().iter().map(|p| p.x).collect();
+    light.sort_unstable_by(f32::total_cmp);
+    [light.iter().sum(), light[light.len() - 8]]
+}
+
+/// A pane that scatters the share `haze` of what passes it.
+fn pane_with(haze: f32) -> Arc<Material> {
+    material(&[(Slot::Clear, 1.0), (Slot::Rough, 0.0), (Slot::ColorR, 1.0), (Slot::Haze, haze)], |m| m.thin = true)
 }
 
 /// Lamps like that are drawn, not found by paths, and once is enough.
 #[test]
 fn a_blurred_lamp_behind_a_pane_counts_once() {
-    let bare = city_light(None);
-    let clear = material(&[(Slot::Clear, 1.0), (Slot::Rough, 0.0), (Slot::ColorR, 1.0)], |m| m.thin = true);
+    let [bare, _] = city_light(None);
+    let clear = pane_with(0.0);
     let gauze = material(&[&BLACK[..], &[(Slot::Opacity, 0.5)]].concat(), |_| {});
-    let (pane, cloth) = (city_light(Some(clear)) / bare, city_light(Some(gauze)) / bare);
+    let (pane, cloth) = (city_light(Some(clear))[0] / bare, city_light(Some(gauze))[0] / bare);
     assert!((0.89..0.95).contains(&pane), "{pane} through a pane");
     assert!((cloth - 0.5).abs() < 0.03, "{cloth} through cloth with holes");
+}
+
+#[test]
+fn a_smear_on_the_pane_takes_light_from_the_discs_behind_it() {
+    let [clean, smeared] = [0.0, 0.5].map(|haze| city_light(Some(pane_with(haze)))[1]);
+    assert!((0.47..0.60).contains(&(smeared / clean)), "{smeared} instead of {clean}");
 }

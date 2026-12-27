@@ -6,7 +6,7 @@ use crate::ast::{Arg, Cmd, Def, Expr, Span, StmtKind, Unit};
 use crate::build::Builder;
 use crate::error::{err, unknown, Result};
 use em_base::{v3, V3};
-use em_scene::Look;
+use em_scene::{Look, Response};
 
 /// Settings with a value: how one is written, and what the name alone stands
 /// for. Only an effect can go without a value; then it shows clearly.
@@ -20,13 +20,14 @@ const NUMBERS: &[(&str, &str, Option<f32>)] = &[
     ("grain", "1", Some(1.0)),
     ("bloom", "1", Some(1.0)),
     ("halation", "1", Some(1.0)),
+    ("ghost", "1", Some(1.0)),
     ("vignette", "1", Some(1.0)),
 ];
 const COLORS: &[&str] = &["shadows", "lights", "black", "paper"];
 /// Words that lean the look one way, by as much as is said behind them.
 const LEANINGS: &[&str] = &["warm", "cool", "bright", "dark", "moody", "soft", "punchy", "faded"];
 /// Words that are so or not.
-const WHOLE: &[&str] = &["mono", "clean"];
+const WHOLE: &[&str] = &["mono", "clean", "digital"];
 /// No word leans the look further than so many times the usual.
 const FURTHEST: f32 = 4.0;
 /// Looks may be made of looks, so many deep.
@@ -34,6 +35,12 @@ const NESTED: u32 = 8;
 
 /// Light that comes back from the blacks of a print that has faded.
 const FADED: V3 = v3(0.0035, 0.0032, 0.003);
+
+/// How much stronger than they are cameras make colours.
+const VIVID: f32 = 1.15;
+
+/// Ghosts in a lens that is made well, against those of a small camera.
+const GOOD_LENS: f32 = 0.1;
 
 /// Response of an ordinary black-and-white film.
 const PANCHROMATIC: V3 = v3(0.30, 0.52, 0.18);
@@ -54,6 +61,7 @@ fn number(look: &mut Look, name: &str, v: f32) {
         "grain" => look.grain = v,
         "bloom" => look.bloom = v,
         "halation" => look.halation = v,
+        "ghost" => look.ghost = v,
         _ => look.vignette = v,
     }
 }
@@ -95,13 +103,22 @@ fn lean(look: &mut Look, w: &str, k: f32) {
 }
 
 fn whole(look: &mut Look, w: &str) {
-    if w == "mono" {
-        look.mono = PANCHROMATIC;
-    } else {
-        look.grain = 0.0;
-        look.halation = 0.0;
-        look.bloom = 0.1;
-        look.vignette = 0.0;
+    match w {
+        "mono" => look.mono = PANCHROMATIC,
+        "digital" => {
+            look.response = Response::Sensor;
+            (look.black, look.paper) = (V3::ZERO, V3::ONE);
+            look.saturation *= VIVID;
+            look.halation = 0.0;
+            look.ghost = GOOD_LENS;
+            look.vignette *= 0.5;
+        }
+        _ => {
+            look.grain = 0.0;
+            look.halation = 0.0;
+            look.bloom = 0.1;
+            look.vignette = 0.0;
+        }
     }
 }
 
@@ -184,7 +201,8 @@ impl Builder<'_> {
 #[cfg(test)]
 mod tests {
     use crate::{Cache, Film};
-    use em_scene::Look;
+    use em_base::V3;
+    use em_scene::{Look, Response};
 
     /// The look one second into a film.
     fn developed(src: &str) -> Look {
@@ -205,6 +223,17 @@ mod tests {
         let (plain, soft) = (look("vintage"), look("vintage soft"));
         assert!(soft.contrast < plain.contrast && soft.paper == plain.paper);
         assert_eq!(look("vintage contrast 1.2").contrast, 1.2);
+    }
+
+    /// A sensor has no layers of dye that glow red round a lamp, and makes black
+    /// and white of its own accord. Words lean on it as they do on film.
+    #[test]
+    fn a_camera_without_film_is_a_look_too() {
+        let (film, sensor) = (Look::default(), look("digital"));
+        assert!(film.response == Response::Film && sensor.response == Response::Sensor);
+        assert!(sensor.halation == 0.0 && sensor.black == V3::ZERO && sensor.saturation > film.saturation, "{sensor:?}\n{film:?}");
+        assert_eq!(look("digital grain .3").grain, 0.3);
+        assert!(look("digital soft").contrast < sensor.contrast);
     }
 
     /// The look of a film about a ball, with a line at its top, one in the

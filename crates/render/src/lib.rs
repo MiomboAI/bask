@@ -33,6 +33,7 @@ pub mod plan;
 mod pooled;
 pub mod prepare;
 pub mod regain;
+mod rings;
 pub mod rush;
 pub mod scenery;
 pub mod shafts;

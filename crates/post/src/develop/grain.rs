@@ -1,15 +1,19 @@
-//! Film grain.
+//! Film grain, and the noise of a sensor.
 //!
 //! Development leaves clumps of dye a few micrometres across, in each layer
 //! on its own. Seen at video size that is noise with a correlation of about
 //! one pixel. It is a property of the emulsion, so its size follows the film
 //! format and not the pixel grid: a small preview shows less of it.
 //!
-//! The noise is added to the exposure, in stops, before the print. The print
-//! curve then hides it in the whites and in the deepest blacks by itself.
+//! It is added to the exposure, in stops, before the print. The print curve
+//! then hides it in the whites and in the deepest blacks by itself.
+//!
+//! A sensor has no clumps. Its noise is that of light itself, which comes in
+//! grains too: it grows with the root of the light. Photosites count it with
+//! the rest, so those that are full are all alike.
 
-use em_base::{hash, Fx8, Ix8, V3x8, LANES};
-use em_scene::{Camera, Look};
+use em_base::{hash, par, Fx8, Ix8, V3x8, LANES, V3};
+use em_scene::{Camera, Look, Response};
 
 /// Fluctuation in stops that an `amount` of 1 gives a pixel of 1 um, before
 /// the blur (Selwyn: it falls with the side of the pixel). An amount of 0.35
@@ -24,8 +28,8 @@ const REACH: usize = 2;
 const SHARED: f32 = 0.8;
 /// Scene-linear light that a candela per square metre makes on the film where
 /// lamps are the least that lights a scene. Where less has to do, by the moon,
-/// a faster film is in the camera, whose grain is stronger by this power of the
-/// difference.
+/// a faster film is in the camera, or a sensor's readings are amplified: the
+/// grain is stronger by this power of the difference.
 const LAMPS: f32 = 0.3;
 const FASTER: f32 = 0.6;
 /// Such a film is fogged, and the fog has a grain of its own that drowns the
@@ -33,6 +37,9 @@ const FASTER: f32 = 0.6;
 /// every stop less, up to a limit, if the film has twice the grain of others.
 const FOG: f32 = 2.4;
 const DROWNED: f32 = 6.0;
+
+/// Lines that are made noisy in one go.
+const ROWS: usize = 8;
 
 pub struct Grain {
     seed: u32,
@@ -46,7 +53,8 @@ impl Grain {
     /// much light as `scale`.
     pub fn new(cam: &Camera, look: &Look, w: usize, frame: u32, scale: f32) -> Grain {
         let pixel = cam.sensor * 1000.0 / w as f32;
-        let sigma = SCAN.hypot(CLUMP / pixel);
+        let clump = if look.response == Response::Film { CLUMP } else { 0.0 };
+        let sigma = SCAN.hypot(clump / pixel);
         let bell: [f32; REACH + 1] = std::array::from_fn(|i| (-0.5 * (i as f32 / sigma).powi(2)).exp());
         let sum = bell[0] + 2.0 * bell[1..].iter().sum::<f32>();
         let faster = (scale / LAMPS).max(1.0).powf(FASTER);
@@ -109,12 +117,39 @@ impl Grain {
         s
     }
 
-    /// How much stronger the grain is at an exposure than at mid grey: near
-    /// the toe a few large grains carry the image, and there is the fog.
+    /// What the grain of film at mid grey becomes at another exposure: near the
+    /// toe a few large grains carry the image, and there is the fog.
     #[inline(always)]
-    pub fn at(&self, stops: Fx8) -> Fx8 {
-        let fog = ((stops + 4.0) * -std::f32::consts::LN_2).min(Fx8::splat(3.0)).exp() * self.fog;
-        (stops + 1.5).smoothstep(Fx8::zero(), Fx8::splat(-3.5)) * 0.8 + 1.0 + fog.min(Fx8::splat(DROWNED))
+    pub fn at(&self, stops: V3x8, n: V3x8) -> V3x8 {
+        let more = |stops: Fx8| {
+            let fog = ((stops + 4.0) * -std::f32::consts::LN_2).min(Fx8::splat(3.0)).exp() * self.fog;
+            (stops + 1.5).smoothstep(Fx8::zero(), Fx8::splat(-3.5)) * 0.8 + 1.0 + fog.min(Fx8::splat(DROWNED))
+        };
+        V3x8::new(n.x * more(stops.x), n.y * more(stops.y), n.z * more(stops.z))
+    }
+
+    /// Let photosites count light as it comes, some grains more or less. The
+    /// brighter each kind is made afterwards, the `gain`, the fewer it has had.
+    pub fn count(&self, px: &mut [V3], w: usize, gain: V3) {
+        if self.strength <= 0.0 {
+            return;
+        }
+        let groups = w.div_ceil(LANES);
+        // As many as there are at mid grey.
+        let few = V3x8::splat(gain * 0.18);
+        par::chunks_mut(px, w * ROWS, |part, lines| {
+            let noise = self.block(part * ROWS, lines.len() / w, groups);
+            for (j, row) in lines.chunks_exact_mut(w).enumerate() {
+                for (g, out) in row.chunks_mut(LANES).enumerate() {
+                    let c = V3x8::from_lanes(|l| out[l.min(out.len() - 1)]);
+                    let spread = |c: Fx8, few: Fx8| (c * few).max(Fx8::zero()).sqrt() * std::f32::consts::LN_2;
+                    let n = noise[j * groups + g];
+                    let more = V3x8::new(n.x * spread(c.x, few.x), n.y * spread(c.y, few.y), n.z * spread(c.z, few.z));
+                    let c = (c + more).to_lanes();
+                    out.iter_mut().zip(c).for_each(|(o, c)| *o = c.max(V3::ZERO));
+                }
+            }
+        });
     }
 }
 
@@ -155,7 +190,7 @@ mod tests {
     fn little_light_takes_a_faster_film() {
         let grain = |scale: f32, stops: f32| {
             let g = Grain::new(&Camera::default(), &Look::default(), 1280, 0, scale);
-            g.strength * g.at(Fx8::splat(stops)).lane(0)
+            g.strength * g.at(V3x8::splat(V3::splat(stops)), V3x8::splat(V3::ONE)).lane(0).x
         };
         let more = [0.0f32, -3.0, -5.0].map(|s| grain(1.5, s) / grain(1e-4, s));
         assert_eq!(grain(1e-4, -5.0), grain(0.25, -5.0));

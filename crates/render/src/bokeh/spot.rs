@@ -288,7 +288,12 @@ impl Spot {
         };
         let g = of(1);
         // Without errors all colours go the same way.
-        let share = if self.plain { V3x8::gray(g.0) } else { V3x8::new(of(0).0, g.0, of(2).0) };
+        let share = if self.plain {
+            V3x8::gray(g.0)
+        } else {
+            let blur = (self.image.blur.0 * self.image.blur.1).abs().sqrt();
+            V3x8::new(of(0).0, g.0, of(2).0) * lens.rings((g.1, g.2), (hx, hy), blur, soft)
+        };
         Seen { share, x: g.1, y: g.2 }
     }
 

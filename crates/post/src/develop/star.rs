@@ -2,7 +2,7 @@
 //! show when the lens is stopped down, where the blades cut a polygon, and
 //! only around lights far brighter than the rest of the picture.
 
-use em_base::{hash, v3, V3};
+use em_base::{hash, par, v3, V3};
 use em_scene::Camera;
 use std::f32::consts::{PI, TAU};
 
@@ -10,49 +10,75 @@ use std::f32::consts::{PI, TAU};
 /// 0.0114 x wavelength x f-number / x^2 per unit of way on the film, for a
 /// wavelength of 0.55 um and `x` in half-widths of a 36 mm film.
 const EDGE: f32 = 3.5e-7;
-/// Scene-linear light above which a pixel is a lamp, and the faintest spike
-/// worth drawing.
+/// Scene-linear light, summed over all the pixels that a point shows in, above
+/// which that is a lamp, and the faintest spike worth drawing.
 const LAMP: f32 = 24.0;
 const FAINT: f32 = 0.002;
 /// Red is bent further than blue.
 const BEND: V3 = v3(1.18, 1.0, 0.82);
 
-/// Draw stars for the lamps in a picture of `w` by `h`. `light` is what it shows
-/// at a pixel, `around` how bright the neighbourhood is, and `add` takes the
-/// light of the stars.
-pub fn draw([w, h]: [usize; 2], cam: &Camera, light: impl Fn(usize, usize) -> V3, around: impl Fn(usize, usize) -> f32, mut add: impl FnMut(usize, usize, V3)) {
-    // Curved blades hide their edges until about f/8.
-    let straight = (cam.fstop / 8.0).log2().min(1.0);
-    if straight <= 0.0 || cam.blades < 3 {
-        return;
+/// A pixel with a lamp in it, and the light that makes its star.
+pub struct Lamp {
+    x: usize,
+    y: usize,
+    light: V3,
+}
+
+/// The lamps in a picture `w` pixels wide; `around` tells how bright the
+/// neighbourhood is.
+pub fn lamps(px: &[V3], w: usize, cam: &Camera, around: impl Fn(usize, usize) -> f32 + Sync) -> Vec<Lamp> {
+    if straight(cam) <= 0.0 {
+        return vec![];
     }
+    let h = px.len() / w;
+    let rows = par::map(h, |y| {
+        // Together with the pixels beside it, or a lamp that moves from one to
+        // the next would flash.
+        let nine = |x: usize| {
+            let near = |i: usize, n: usize| i.saturating_sub(1)..(i + 2).min(n);
+            near(y, h).flat_map(|y| near(x, w).map(move |x| px[y * w + x].luma())).sum::<f32>()
+        };
+        let of = |(x, l): (usize, &V3)| {
+            if l.luma() < 0.03 * LAMP {
+                return None;
+            }
+            // Lamps are small: whatever fills its surroundings is a window.
+            let all = nine(x);
+            let excess = if all > LAMP { all - LAMP - 36.0 * around(x, y) } else { 0.0 };
+            (excess > 0.0).then(|| Lamp { x, y, light: *l * (excess / all) })
+        };
+        px[y * w..][..w].iter().enumerate().filter_map(of).collect::<Vec<_>>()
+    });
+    rows.into_iter().flatten().collect()
+}
+
+/// How far the blades are from hiding their edges: they are curved, and make a
+/// circle until about f/8.
+fn straight(cam: &Camera) -> f32 {
+    if cam.blades < 3 { 0.0 } else { (cam.fstop / 8.0).log2().clamp(0.0, 1.0) }
+}
+
+/// Draw the stars of `lamps` in a picture `w` pixels wide.
+pub fn draw(px: &mut [V3], w: usize, cam: &Camera, lamps: &[Lamp]) {
+    let size = [w, px.len() / w];
     // An edge throws light to both sides, so an even number of blades has
     // its spikes in common.
     let spikes = if cam.blades % 2 == 0 { cam.blades } else { cam.blades * 2 };
-    let each = EDGE * straight * cam.fstop * (36.0 / cam.sensor) * w as f32 * 0.5;
-    for y in 0..h {
-        for x in 0..w {
-            let l = light(x, y);
-            // Lamps are small: whatever fills its surroundings is a window.
-            let excess = l.luma() - LAMP - 4.0 * around(x, y);
-            if excess <= 0.0 {
-                continue;
-            }
-            let lamp = l * (excess / l.luma());
-            for i in 0..spikes {
-                let (s, c) = (i as f32 / spikes as f32 * TAU + 0.5 * PI / cam.blades as f32 + 0.2).sin_cos();
-                // Blades are never quite alike.
-                let lamp = lamp * (each * (0.6 + 0.8 * hash::unit(hash::combine(i % cam.blades, 0x7374))));
-                let mut r = 0.0;
-                loop {
-                    r += 1.0;
-                    let ray = lamp * BEND * (1.0 / (r * r + 1.0));
-                    if ray.max_comp() < FAINT || r > w as f32 {
-                        break;
-                    }
-                    for (x, y, k) in near(x as f32 + c * r, y as f32 + s * r, [w, h]) {
-                        add(x, y, ray * k);
-                    }
+    let each = EDGE * straight(cam) * cam.fstop * (36.0 / cam.sensor) * w as f32 * 0.5;
+    for lamp in lamps {
+        for i in 0..spikes {
+            let (s, c) = (i as f32 / spikes as f32 * TAU + 0.5 * PI / cam.blades as f32 + 0.2).sin_cos();
+            // Blades are never quite alike.
+            let light = lamp.light * BEND * (each * (0.6 + 0.8 * hash::unit(hash::combine(i % cam.blades, 0x7374))));
+            let mut r = 0.0;
+            loop {
+                r += 1.0;
+                let ray = light * (1.0 / (r * r + 1.0));
+                if ray.max_comp() < FAINT || r > w as f32 {
+                    break;
+                }
+                for (x, y, k) in near(lamp.x as f32 + c * r, lamp.y as f32 + s * r, size) {
+                    px[y * w + x] += ray * k;
                 }
             }
         }
@@ -75,14 +101,31 @@ mod tests {
     fn stars_need_a_small_stop_and_a_lamp() {
         let (w, h) = (200, 120);
         let lit = |fstop: f32, lamp: f32| {
-            let light = |x: usize, y: usize| V3::splat(if (x, y) == (100, 60) { lamp } else { 0.2 });
-            let mut sum = 0.0;
-            draw([w, h], &Camera { fstop, ..Camera::default() }, light, |_, _| 0.2, |_, _, l| sum += l.y);
-            sum
+            let mut px = vec![V3::splat(0.2); w * h];
+            px[60 * w + 100] = V3::splat(lamp);
+            let before: f32 = px.iter().map(|p| p.y).sum();
+            let cam = Camera { fstop, ..Camera::default() };
+            let lamps = lamps(&px, w, &cam, |_, _| 0.2);
+            draw(&mut px, w, &cam, &lamps);
+            px.iter().map(|p| p.y).sum::<f32>() - before
         };
         assert_eq!(lit(2.8, 5000.0), 0.0);
         assert_eq!(lit(16.0, 5.0), 0.0);
         let star = lit(16.0, 5000.0);
         assert!(star > 5.0 && star < 5000.0 * 0.1, "{star}");
+    }
+
+    /// The light of a point is shared by the pixels around it.
+    #[test]
+    fn a_lamp_that_moves_keeps_its_star() {
+        let (w, h) = (200, 120);
+        let lit = |x: f32, y: f32| {
+            let mut px = vec![V3::ZERO; w * h];
+            near(x, y, [w, h]).for_each(|(x, y, k)| px[y * w + x] = V3::splat(60.0 * k));
+            lamps(&px, w, &Camera { fstop: 16.0, ..Camera::default() }, |_, _| 0.0).iter().map(|l| l.light.y).sum::<f32>()
+        };
+        let all: Vec<f32> = (0..25).map(|i| lit(100.0 + 0.2 * (i % 5) as f32, 60.0 + 0.2 * (i / 5) as f32)).collect();
+        let (least, most) = all.iter().fold((f32::MAX, 0.0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+        assert!(least > 30.0 && most < 1.02 * least, "from {least} to {most}");
     }
 }

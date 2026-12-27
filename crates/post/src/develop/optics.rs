@@ -51,6 +51,20 @@ impl Corners {
         Corners { slope: cam.half_width().powi(2), hidden: 1.0 - cam.open_share(1.0), amount: look.vignette }
     }
 
+    /// Corners as bright as the middle.
+    pub fn even() -> Corners {
+        Corners { slope: 0.0, hidden: 0.0, amount: 0.0 }
+    }
+
+    /// The light of a picture as it falls on film or sensor.
+    pub fn darken(&self, px: &mut [V3], w: usize, h: usize) {
+        par::chunks_mut(px, w, |y, row| {
+            let along = |i: usize, n: usize| (i as f32 + 0.5 - n as f32 * 0.5) * 2.0 / w as f32;
+            let v = along(y, h);
+            row.iter_mut().enumerate().for_each(|(x, p)| *p = *p * self.at(Fx8::splat(along(x, w).powi(2) + v * v)).lane(0));
+        });
+    }
+
     /// Light left at squared distance `r2`, in half-widths.
     #[inline(always)]
     pub fn at(&self, r2: Fx8) -> Fx8 {

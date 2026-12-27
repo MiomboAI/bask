@@ -8,7 +8,7 @@
 use crate::develop::tone;
 use em_base::{color, V3};
 use em_render::{Frame, Part};
-use em_scene::Look;
+use em_scene::{Look, Response};
 
 /// What the camera is set to: a scale from cd/m^2 to scene-linear values in
 /// which 0.18 is mid grey, and per-channel gains; and what it is printed on.
@@ -115,18 +115,20 @@ pub fn meter(frames: &[Frame], look: &Look) -> Exposure {
     let mut scales: Vec<f32> = patches.iter().map(|p| automatic(p)).collect();
     scales.sort_by(f32::total_cmp);
     let scale = scales[scales.len() / 2];
-    Exposure { scale, balance, paper: paper(&patches, balance * scale) }
+    Exposure { scale, balance, paper: paper(&patches, scale, balance, look.response) }
 }
 
-/// The paper on which these tones, in the light that `gain` lets through,
-/// come close to the spread and to the range that photographs have.
-fn paper(patches: &[Vec<Patch>], gain: V3) -> Paper {
+/// The paper on which these tones, exposed like this, come close to the spread
+/// and to the range that photographs have.
+fn paper(patches: &[Vec<Patch>], scale: f32, balance: V3, response: Response) -> Paper {
+    let look = Look { response, ..Look::default() };
+    let gain = balance * scale;
     let count = patches.iter().map(Vec::len).sum::<usize>().max(1) as f32;
     let stop = |p: &Patch| ((p.light * gain).luma().max(1e-9) / 0.18).log2().clamp(-5.0, 3.0);
     let middle = patches.iter().flatten().map(stop).sum::<f32>() / count;
     let print = |grade: f32| {
         let paper = Paper { grade, middle, ..Paper::default() };
-        let code = |p: &Patch| tone(p.light * gain, &Look::default(), paper).luma();
+        let code = |p: &Patch| tone(p.light * gain, &look, paper, balance).luma();
         let prints: Vec<Vec<f32>> = patches.iter().map(|f| f.iter().map(code).collect()).collect();
         let ends = ends(&prints);
         (Paper { ends, ..paper }, prints.iter().map(|p| deviation(p)).sum::<f32>() / prints.len() as f32 / (ends[1] - ends[0]))
@@ -424,7 +426,7 @@ mod tests {
         let (hard, soft) = (shot(&flat, &Look::default()), shot(&harsh, &Look::default()));
         assert!(hard.paper.grade > 1.3 && soft.paper.grade < 1.0, "{hard:?} {soft:?}");
         // The two tones move apart about where they were.
-        let print = |light: f32, paper: Paper| tone(V3::splat(light * hard.scale), &Look::default(), paper).y;
+        let print = |light: f32, paper: Paper| tone(V3::splat(light * hard.scale), &Look::default(), paper, V3::ONE).y;
         let [plain, on_it] = [Paper::default(), hard.paper].map(|p| [print(200.0, p), print(300.0, p)]);
         assert!(on_it[0] < plain[0] - 0.01 && on_it[1] > plain[1] + 0.01, "{plain:?} {on_it:?}");
         // Whoever sets the exposure by hand gets what they set.

@@ -1,22 +1,26 @@
 //! From light on the film to a finished picture.
 //!
-//! `optics` and `glare` are what lens and film base do to the light, `burnt`
-//! and `grain` the texture of the emulsion, `print` its response.
+//! `optics` and `glare` are what lens and film base do to the light, `sensor`
+//! is what photosites see of it, `burnt` and `grain` are the texture of either,
+//! `print` is the response.
 
+mod around;
 mod burnt;
 mod glare;
 mod grain;
 mod optics;
 mod print;
+mod sensor;
 mod star;
 
 pub use print::tone;
 
 use crate::expose::Exposure;
 use em_base::{hash, par, Fx8, Ix8, V3x8, LANES, V3};
-use em_scene::{Camera, Look};
+use em_scene::{Camera, Look, Response};
 use grain::Grain;
 use print::Print;
+use sensor::Sensor;
 
 /// Lines developed in one go.
 const ROWS: usize = 8;
@@ -27,21 +31,29 @@ pub fn develop(light: &[V3], w: usize, h: usize, e: &Exposure, cam: &Camera, loo
     let mut px = optics::fringe(light, w, h, cam, e.balance * scale);
     glare::spread(&mut px, w, h, cam, look);
     let (grain, print) = (Grain::new(cam, look, w, frame, scale), Print::new(look, e.paper));
-    let corners = optics::Corners::new(cam, look);
+    let mut corners = optics::Corners::new(cam, look);
+    let film = look.response == Response::Film;
+    if !film {
+        // In a dark corner it takes more light to fill a photosite.
+        corners.darken(&mut px, w, h);
+        corners = optics::Corners::even();
+        Sensor::new(e.balance).expose(&mut px, w, h, &grain);
+    }
     let columns = Fx8::from_array(std::array::from_fn(|l| l as f32 + 0.5));
     let groups = w.div_ceil(LANES);
     par::chunks_mut(&mut px, w * ROWS, |part, lines| {
         let y0 = part * ROWS;
-        let noise = grain.block(y0, lines.len() / w, groups);
+        let clumps = film.then(|| grain.block(y0, lines.len() / w, groups));
         for (j, row) in lines.chunks_exact_mut(w).enumerate() {
             let v = ((y0 + j) as f32 + 0.5 - h as f32 * 0.5) * 2.0 / w as f32;
             for (g, out) in row.chunks_mut(LANES).enumerate() {
                 let u = (columns + (g * LANES) as f32) * (2.0 / w as f32) - 1.0;
                 let c = V3x8::from_lanes(|l| out[l.min(out.len() - 1)]) * corners.at(u * u + v * v);
-                let stops = print.expose(c);
-                let n = noise[j * groups + g];
-                let n = V3x8::new(n.x * grain.at(stops.x), n.y * grain.at(stops.y), n.z * grain.at(stops.z));
-                let c = print.show(stops + n).to_lanes();
+                let mut stops = print.expose(c);
+                if let Some(clumps) = &clumps {
+                    stops += grain.at(stops, clumps[j * groups + g]);
+                }
+                let c = print.show(stops).to_lanes();
                 out.iter_mut().zip(c).for_each(|(o, c)| *o = c);
             }
         }
@@ -126,6 +138,6 @@ mod tests {
         let e = Exposure { scale: 1.0, balance: V3::ONE, paper: Paper::default() };
         let corner = |focal: f32| develop(&light, w, h, &e, &Camera { focal, fstop: 8.0, ..Camera::default() }, &look, 0)[0].y;
         let (wide, long) = (corner(24.0), corner(200.0));
-        assert!(wide < long - 0.1 && (long - tone(V3::splat(0.18), &look, Paper::default()).y).abs() < 0.01, "{wide} {long}");
+        assert!(wide < long - 0.1 && (long - tone(V3::splat(0.18), &look, Paper::default(), V3::ONE).y).abs() < 0.01, "{wide} {long}");
     }
 }

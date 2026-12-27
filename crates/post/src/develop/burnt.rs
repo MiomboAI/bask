@@ -8,14 +8,15 @@
 
 use em_base::{par, v3, V3};
 
-/// Light in which everything is full, mid grey being 0.18: the print is clear
-/// there.
-pub const FULL: f32 = 12.0;
+/// Light in which all grains of a film are full, mid grey being 0.18: the print
+/// is clear there.
+pub const FILM: f32 = 12.0;
 
-/// What the grains of each pixel hold. How much of a pixel is bright follows
-/// from where it stands between its darkest and its brightest neighbour.
-pub fn hold(px: &mut [V3], w: usize, h: usize) {
-    let bright: Vec<bool> = px.chunks(w).map(|row| row.iter().any(|p| p.max_comp() > FULL)).collect();
+/// What the grains of each pixel hold that are full at `full`. How much of a
+/// pixel is bright follows from where it stands between its darkest and its
+/// brightest neighbour.
+pub fn hold(px: &mut [V3], w: usize, h: usize, full: f32) {
+    let bright: Vec<bool> = px.chunks(w).map(|row| row.iter().any(|p| p.max_comp() > full)).collect();
     if !bright.contains(&true) {
         return;
     }
@@ -30,8 +31,9 @@ pub fn hold(px: &mut [V3], w: usize, h: usize) {
         for (x, p) in row.iter_mut().enumerate() {
             let [l, m, r] = [tall[x.saturating_sub(1)], tall[x], tall[(x + 1).min(w - 1)]];
             let most = l[1].max(m[1]).max(r[1]);
-            if most.max_comp() > FULL {
+            if most.max_comp() > full {
                 let least = l[0].min(m[0]).min(r[0]);
+                let held = |mean, dark, bright| held(mean, dark, bright, full);
                 *p = v3(held(p.x, least.x, most.x), held(p.y, least.y, most.y), held(p.z, least.z, most.z));
             }
         }
@@ -40,19 +42,21 @@ pub fn hold(px: &mut [V3], w: usize, h: usize) {
 
 /// The mean of a mixture of `dark` and `bright` once each grain holds no more
 /// than it can, given the mean of the mixture.
-fn held(mean: f32, dark: f32, bright: f32) -> f32 {
-    if bright <= FULL {
+fn held(mean: f32, dark: f32, bright: f32, full: f32) -> f32 {
+    if bright <= full {
         return mean;
     }
-    if dark >= FULL {
-        return FULL;
+    if dark >= full {
+        return full;
     }
-    dark + (mean - dark) * (FULL - dark) / (bright - dark)
+    dark + (mean - dark) * (full - dark) / (bright - dark)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FULL: f32 = 12.0;
 
     /// A lamp with an edge that crosses the pixels at a slant.
     fn slant(w: usize, h: usize, lamp: f32) -> Vec<V3> {
@@ -64,7 +68,7 @@ mod tests {
     fn rims_of_lamps_are_as_smooth_as_other_edges() {
         let (w, h) = (24, 16);
         let (mut lamp, paper) = (slant(w, h, 5000.0), slant(w, h, FULL));
-        hold(&mut lamp, w, h);
+        hold(&mut lamp, w, h, FULL);
         for (i, (a, b)) in lamp.iter().zip(&paper).enumerate() {
             assert!((a.x - b.x).abs() < 0.02 * FULL, "pixel {i}: {} instead of {}", a.x, b.x);
         }
@@ -75,7 +79,7 @@ mod tests {
         let (w, h) = (24, 16);
         let before = slant(w, h, 0.9 * FULL);
         let mut px = before.clone();
-        hold(&mut px, w, h);
+        hold(&mut px, w, h, FULL);
         assert!(px.iter().zip(&before).all(|(a, b)| a.x == b.x));
     }
 }

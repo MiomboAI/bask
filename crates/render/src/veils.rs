@@ -80,8 +80,10 @@ fn let_by(matter: &Matter, machine: &mut Machine, m: &Material, faces: &mut [Fac
     let slots = look_up(matter, machine, m, faces);
     let group = |(g, (f, d)): (usize, (&Faces, &V3x8))| {
         let solid = slots[Slot::Opacity as usize][g];
-        let bsdf = Bsdf::new(&surface(m, &slots, g), f.n, f.at.t, -*d, Fx8::splat(m.ior));
-        let across = if m.thin { bsdf.mirror_shares().1 } else { V3x8::zero() };
+        let face = surface(m, &slots, g);
+        let bsdf = Bsdf::new(&face, f.n, f.at.t, -*d, Fx8::splat(m.ior));
+        // What a smear on the pane scatters does not go straight on.
+        let across = if m.thin { bsdf.mirror_shares().1 * face.haze.inv() } else { V3x8::zero() };
         (V3x8::gray(solid.inv()) + across * solid).to_lanes()
     };
     faces.iter().zip(d).enumerate().flat_map(group).collect()

@@ -4,7 +4,8 @@
 //! Positions on the pupil are in units of its radius, positions on the film
 //! in half-widths of the picture, both x right and y up as the camera sees.
 
-use em_base::{sampler, Fx8, Ix8, LANES};
+use crate::rings;
+use em_base::{sampler, Fx8, Ix8, V3x8, LANES};
 use em_scene::Camera;
 use std::f32::consts::{PI, TAU};
 
@@ -86,6 +87,23 @@ impl Lens<'_> {
         (along * cx - across * cy, along * cy + across * cx, left * k * k)
     }
 
+    /// The share of light that `pupil` has the points `(x, y)` stand for; none
+    /// where it leads to no such point.
+    #[inline(always)]
+    pub fn weight(&self, x: Fx8, y: Fx8, hx: Fx8, hy: Fx8) -> Fx8 {
+        let field = (hx * hx + hy * hy).max(Fx8::splat(1e-12)).sqrt();
+        let (cx, cy) = (hx / field, hy / field);
+        let (along, across) = (x * cx + y * cy, y * cx - x * cy);
+        let (rim, shift) = self.cam.barrel(1.0);
+        let half = |r: f32| (Fx8::splat(r * r) - across * across).max(Fx8::splat(1e-6)).sqrt();
+        let (chord, reach) = (half(1.0), half(rim) - field * shift);
+        let left = ((chord + reach) / (chord * 2.0)).clamp(1e-3, 1.0);
+        let along = (along + chord) / left - chord;
+        let (x, y) = (along * cx - across * cy, along * cy + across * cx);
+        let k = self.edge(x, y);
+        (x * x + y * y).le(k * k).select(left * k * k, Fx8::zero())
+    }
+
     /// Light through pupil point `(x, y)` lands on the film near `(hx, hy)`
     /// this many times `(x, y)` away from its ideal place.
     #[inline(always)]
@@ -114,15 +132,29 @@ impl Lens<'_> {
     /// lies in the open pupil as seen from `(hx, hy)` on the film.
     #[inline(always)]
     pub fn open(&self, x: Fx8, y: Fx8, hx: Fx8, hy: Fx8, soft: Fx8) -> Fx8 {
-        let (rim, shift) = self.cam.barrel(1.0);
-        let (ox, oy) = (x + hx * shift, y + hy * shift);
-        // The nearer of the two edges decides: they nearly coincide in the
-        // middle of the picture.
-        let inside = (self.edge(x, y) - (x * x + y * y).sqrt()).min(Fx8::splat(rim) - (ox * ox + oy * oy).sqrt());
+        let inside = self.inside(x, y, hx, hy);
         // All over the patch the rim curves away from a straight cut. Taken
         // together, the discs of patches of any size are as bright as they
         // should be.
         (inside - soft * soft * 0.1).smoothstep(-soft, soft)
+    }
+
+    /// How far inside the open pupil the point `(x, y)` is. The nearer of its two
+    /// edges decides: they nearly coincide in the middle of the picture.
+    #[inline(always)]
+    fn inside(&self, x: Fx8, y: Fx8, hx: Fx8, hy: Fx8) -> Fx8 {
+        let (rim, shift) = self.cam.barrel(1.0);
+        let (ox, oy) = (x + hx * shift, y + hy * shift);
+        (self.edge(x, y) - (x * x + y * y).sqrt()).min(Fx8::splat(rim) - (ox * ox + oy * oy).sqrt())
+    }
+
+    /// How much brighter than elsewhere the disc of something small is, `blur`
+    /// in radius, where light comes to `(hx, hy)` through the pupil point `(x, y)`
+    /// and those up to `soft` around it: see `rings`.
+    pub fn rings(&self, (x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8), blur: f32, soft: Fx8) -> V3x8 {
+        let per_stop = blur.abs() * 0.5 * self.cam.sensor / self.cam.fstop;
+        let (inside, soft) = (self.inside(x, y, hx, hy).to_array(), soft.to_array());
+        V3x8::from_lanes(|l| rings::at(inside[l].max(0.0), per_stop, soft[l]))
     }
 
     /// Area of the open pupil at `field` half-widths from the middle.
@@ -178,6 +210,30 @@ mod tests {
             }
             let (got, want) = (sum / 32_768.0, cam.open_share(field));
             assert!((got - want).abs() < 0.01, "f/{fstop} at {field}: {got} for {want}");
+        }
+    }
+
+    /// Points of the pupil weigh as much when they are asked as when they were
+    /// drawn, and those that are never drawn nothing.
+    #[test]
+    fn weights_are_known_afterwards() {
+        for (fstop, blades, field) in [(1.8, 0, 0.0), (2.8, 9, 1.0), (4.0, 7, 1.1), (8.0, 5, 1.0)] {
+            let cam = Camera { fstop, blades, ..Camera::default() };
+            let lens = Lens::new(&cam);
+            let (hx, hy) = (Fx8::splat(field * 0.8), Fx8::splat(field * 0.6));
+            let mut open = 0.0;
+            for i in 0..4096 {
+                let (u, v) = variates(i);
+                let (x, y, w) = lens.pupil((u, v), hx, hy);
+                // Just inside the rim, where rounding does not decide.
+                let within = u.lt(Fx8::splat(0.99)) & w.gt(Fx8::splat(0.01));
+                let off = (lens.weight(x * 0.9999, y * 0.9999, hx, hy) - w).abs();
+                assert!((off.lt(Fx8::splat(0.02)) | !within).all(), "f/{fstop}: {off:?}");
+                let (x, y) = sampler::disc(u, v);
+                open += lens.weight(x, y, hx, hy).gt(Fx8::zero()).select(Fx8::one(), Fx8::zero()).sum();
+            }
+            let (got, want) = (open / 32_768.0, lens.area(field) / PI);
+            assert!((got - want).abs() < 0.01, "f/{fstop}: {got} for {want}");
         }
     }
 
