@@ -15,6 +15,14 @@ fn all_mistakes_are_told_at_once_and_only_once() {
 }
 
 #[test]
+fn a_mistake_about_the_wind_is_told_once_though_much_goes_by_it() {
+    for place in ["ground grass\nsun 20\nhaze 80m", "mug"] {
+        let e = told(&format!("{place}\nwind briskly\nshot 2s from 0,100,300 to 0,50,0"));
+        assert!(e.len() == 1 && e[0].1.contains("a speed in m/s"), "{place}: {e:?}");
+    }
+}
+
+#[test]
 fn a_word_far_from_all_others_is_answered_with_those_that_fit() {
     let e = told("sky wispy\nmug\nshot 2s close on mug");
     assert!(e.len() == 1 && e[0].1.contains("it takes clear partly"), "{e:?}");

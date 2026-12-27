@@ -334,7 +334,12 @@ impl Film {
                 b.attempt(|b| b.raise(c, *at, &Aabb::EMPTY));
             }
             b.titles(&m.titles, 0.0, 1.0);
-            all.extend(b.errors.into_iter().filter(|e| !all.contains(e)).collect::<Vec<_>>());
+            // Shots share lines, and clouds, mist and plants all ask for the wind.
+            for e in b.errors {
+                if !all.contains(&e) {
+                    all.push(e);
+                }
+            }
         }
         all.sort_by_key(|e| (e.span.file, e.span.line, e.span.col));
         all
