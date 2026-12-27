@@ -11,7 +11,7 @@
 
 use crate::frame::Settings;
 use crate::matter::{Goal, Sight};
-use crate::media::{hg, hg_later, Scatter, Within};
+use crate::media::{hg, hg_later, Medium, Phase, Scatter, Within};
 use crate::view::View;
 use em_base::{hash, Aabb, Fx8, V3x8, Xf, LANES, V3};
 use em_field::Lattice;
@@ -108,7 +108,7 @@ impl Clouds {
             let depth = c.march::<1>(&s.ray, hash::unit(s.seed)).map_or(0.0, |(_, rho)| rho[0].sum());
             let straight = c.ext.map(|e| (-e * depth).exp());
             s.left = s.left * match s.turned {
-                Some((from, cos)) if from.cloud == k => straight + c.detours(depth, from.across, cos),
+                Some((from, cos)) if from.of == Medium::Cloud(k) => straight + c.detours(depth, from.across, cos),
                 _ => straight,
             };
         }
@@ -178,8 +178,8 @@ impl Cloud {
         let mote = at.map(|k| {
             let gain = gains[k / LANES].lane(k % LANES);
             let p = ray.o + ray.d * t[k / LANES].lane(k % LANES);
-            let within = Some(Within { cloud, across: depth });
-            Scatter { p, weight: gain / gain.luma() * sum, g: self.g, within }
+            let within = Some(Within { of: Medium::Cloud(cloud), across: depth, near: 0.0 });
+            Scatter { p, weight: gain / gain.luma() * sum, phase: Phase::dust(self.g), within }
         });
         let (near, far) = (t[0].lane(0), t[N - 1].lane(LANES - 1));
         Some(Passage { near, far, trans: self.ext.map(|e| (-e * depth).exp()), emit, lamp: self.lamp, mote })

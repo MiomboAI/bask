@@ -138,7 +138,12 @@ pub struct Haze {
     /// Scattering and absorption per centimetre at `base` height.
     pub scatter: V3,
     pub absorb: V3,
+    /// Mean cosine by which dust turns light.
     pub g: f32,
+    /// Droplets of fog bend some light round their edges, by a few degrees only,
+    /// and turn some that goes through them: shares of all that is scattered.
+    pub round: f32,
+    pub through: f32,
     /// Density halves every `half_height` cm above `base`; infinite = the same
     /// at every height.
     pub base: f32,
@@ -147,4 +152,13 @@ pub struct Haze {
     /// from it, and how far the wind has carried them, cm.
     pub wisps: f32,
     pub drift: V3,
+}
+
+impl Haze {
+    /// The same for whom a few degrees make no difference, like anything that is
+    /// lit from all sides: light that goes round a droplet goes straight on.
+    pub fn blunt(&self) -> Haze {
+        let rest = 1.0 - self.round;
+        Haze { scatter: self.scatter * rest, round: 0.0, through: self.through / rest, ..*self }
+    }
 }

@@ -60,11 +60,13 @@ pub struct Sight {
     /// Where it starts in a cloud, and the cosine by which the cloud turns the
     /// light there towards the viewer.
     pub turned: Option<(Within, f32)>,
+    /// What haze does to its light has been counted.
+    pub aired: bool,
 }
 
 impl Sight {
     pub fn new(ray: Ray, s: f32) -> Sight {
-        Sight { ray, s, left: V3::ONE, goal: Goal::Place, lens: false, open: false, seed: 0, turned: None }
+        Sight { ray, s, left: V3::ONE, goal: Goal::Place, lens: false, open: false, seed: 0, turned: None, aired: false }
     }
     /// From `o` to a light in direction `d` at distance `dist`.
     pub fn to_light(o: V3, d: V3, dist: f32, goal: Goal, s: f32, seed: u32) -> Sight {

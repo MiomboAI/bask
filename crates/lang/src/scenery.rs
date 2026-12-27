@@ -136,7 +136,7 @@ impl Builder<'_> {
             b.block(&shade, None, &mut names);
             let shades = if shade.is_empty() { vec![] } else { vec![Shade { set: c.clone(), at, pose: Xf::ID }] };
             let (sets, air): (Vec<_>, Vec<_>) = std::mem::take(&mut b.deferred).into_iter().partition(|(c, _)| b.is_set(&c.head));
-            let (outside, haze) = b.air(&air)?;
+            let (outside, haze) = b.air(&air, false)?;
             let lux = b.env.own("lux").and_then(|v| v.val.num());
             let mut set = Set { name: c.head.clone(), group, stand, shades, outside, haze, lux };
             for (i, (c, at)) in sets.iter().enumerate() {

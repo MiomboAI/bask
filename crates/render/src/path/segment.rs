@@ -85,7 +85,7 @@ impl Tracer<'_> {
             }
         } else {
             let [place, pick, look @ ..] = evenly(combine(p.seed[i], 77 + wave), p.index[i]);
-            if let Some(h) = &self.r.scene.haze {
+            if let Some(h) = self.r.haze(p.part[i] == Part::Air) {
                 let len = if hit.item == Hit::NONE { self.r.haze_ahead(h, o, d) } else { hit.t };
                 let way = Way::new(h, o, d, len);
                 self.haze(p, id, &way, wave, (pick, look), &mut rng);

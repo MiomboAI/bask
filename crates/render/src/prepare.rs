@@ -12,7 +12,7 @@ use crate::gaps::gaps;
 use crate::glow::Glow;
 use crate::lights::{Lights, Luminous};
 use crate::matter::{Goal, Matter, Sight};
-use crate::media;
+use crate::media::{Medium, Phase, Way};
 use crate::openings::Pane;
 use crate::openness::openness;
 use crate::outlook::Outlook;
@@ -71,6 +71,8 @@ impl Outside {
 
 /// Points in the picture that tell where most of it lies.
 const SEEN: usize = 256;
+/// Height of haze that has no end, in cm.
+const ENDLESS: f32 = 1e9;
 
 pub struct Prepared<'a> {
     pub scene: &'a Scene,
@@ -100,6 +102,8 @@ pub struct Prepared<'a> {
     /// and windows there is.
     pub shafts: Option<Shafts>,
     pub airlight: Airlight,
+    /// `Haze::blunt`.
+    blunt: Option<Haze>,
 }
 
 impl<'a> Prepared<'a> {
@@ -128,7 +132,7 @@ impl<'a> Prepared<'a> {
         let Outside { sky, scenery, drift, .. } = outside;
         let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
         let (outlook, bounced, blurred, airlight) = (Outlook::default(), Bounced::default(), Blurred::default(), Airlight::default());
-        let mut r = Prepared { scene, view, matter, gaps, lights, outlook, sky, drift, room, bokeh, rush, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts, airlight };
+        let mut r = Prepared { scene, view, matter, gaps, lights, outlook, sky, drift, room, bokeh, rush, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts, airlight, blunt: scene.haze.map(|h| h.blunt()) };
         r.outlook = Outlook::new(&r, set);
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
@@ -139,11 +143,32 @@ impl<'a> Prepared<'a> {
         r
     }
 
+    /// The haze as the lens sees it, or as something does that is lit by it.
+    pub fn haze(&self, sharp: bool) -> Option<&Haze> {
+        if sharp { self.scene.haze.as_ref() } else { self.blunt.as_ref() }
+    }
+
     /// How far haze goes on along a ray that leaves the scene. Haze that is
     /// the same at every height fills a room and ends with it.
     pub fn haze_ahead(&self, h: &Haze, o: V3, d: V3) -> f32 {
         let room = if h.half_height.is_finite() { None } else { self.room };
         room.map_or(f32::INFINITY, |r| r.span(o, d).1.max(0.0)).min(self.lights.reach(o, d))
+    }
+
+    /// How deep the haze would be, from top to bottom, if it were as dense
+    /// everywhere as at the bottom, or `ENDLESS`. A room lets go of light at all
+    /// sides, where open land goes on, so it holds as little as a layer of a ninth
+    /// of the way across it.
+    pub fn haze_high(&self) -> f32 {
+        let half = self.scene.haze.map_or(0.0, |h| h.half_height);
+        if half.is_finite() {
+            return half / std::f32::consts::LN_2;
+        }
+        let across = |r: Aabb| {
+            let s = r.size();
+            2.0 * s.x * s.y * s.z / (s.x * s.y + s.y * s.z + s.z * s.x).max(1e-6)
+        };
+        self.room.map_or(ENDLESS, |r| 0.11 * across(r))
     }
 
     /// Dim lines of sight to the sun by clouds, and by scenery that is only a
@@ -165,9 +190,23 @@ impl<'a> Prepared<'a> {
         self.matter.dim(machine, sights);
         self.dim_sun(machine, &mut sights.iter_mut().filter(|s| s.goal == Goal::Sun).map(|s| &mut **s).collect::<Vec<_>>());
         for s in sights.iter_mut().filter(|s| !s.is_dark()) {
-            if let Some(h) = &self.scene.haze {
+            // Anything but the lens is lit from all sides.
+            let sharp = s.lens || s.goal == Goal::Place || s.turned.is_some_and(|t| t.0.of == Medium::Haze);
+            if let Some(h) = self.haze(sharp).filter(|_| !s.aired) {
                 let len = if s.ray.tmax.is_finite() { s.ray.tmax } else { self.haze_ahead(h, s.ray.o, s.ray.d) };
-                s.left = s.left * media::through_haze(h, s.ray.o, s.ray.d, len);
+                let way = Way::new(h, s.ray.o, s.ray.d, len);
+                let mut passes = way.passes();
+                if let Some((from, cos)) = s.turned.filter(|t| !matches!(t.0.of, Medium::Cloud(_))) {
+                    let more = way.detours(Phase::rounds, from, cos)
+                        + match s.goal {
+                            // Asked for apart.
+                            Goal::Sun if self.shafts.is_some() => V3::ZERO,
+                            _ if s.ray.tmax.is_finite() => way.detours(Phase::around_lamp, from, cos),
+                            _ => way.detours(Phase::wandered, from, cos),
+                        };
+                    passes += more / way.phase.of(cos);
+                }
+                s.left = s.left * passes;
             }
             self.clouds.dim(s);
         }

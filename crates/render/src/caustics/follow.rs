@@ -78,7 +78,7 @@ pub fn follow(r: &Prepared, beams: Vec<(Beam, f32)>, from: Goal, first: u32) -> 
 fn between(r: &Prepared, b: &Beam, t: f32) -> V3 {
     match b.inside.owner(&r.matter).and_then(|m| m.interior) {
         Some(m) => (m.absorb + m.scatter).map(|e| (-e * t).exp()),
-        None => r.scene.haze.map_or(V3::ONE, |h| media::through_haze(&h, b.o, b.d, t)),
+        None => r.haze(false).map_or(V3::ONE, |h| media::through_haze(h, b.o, b.d, t)),
     }
 }
 

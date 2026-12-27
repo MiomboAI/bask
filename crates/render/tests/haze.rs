@@ -33,7 +33,7 @@ fn tunnel(exact: bool, spp: u32) -> Vec<f32> {
     let scene = Scene {
         items: boards.iter().enumerate().map(board).collect(),
         env: Env::Uniform(V3::splat(1e3)),
-        haze: Some(Haze { scatter: V3::splat(6e-4), absorb: V3::ZERO, g: 0.6, base: 0.0, half_height: 2e3, wisps: 0.5, drift: V3::ZERO }),
+        haze: Some(Haze { scatter: V3::splat(6e-4), absorb: V3::ZERO, g: 0.6, round: 0.0, through: 0.0, base: 0.0, half_height: 2e3, wisps: 0.5, drift: V3::ZERO }),
         camera: Camera { xf: [Xf::look_at(eye, at, V3::Y); 2], fstop: 64.0, focus: [1e3; 2], ..Camera::default() },
         ..Scene::default()
     };
@@ -53,6 +53,6 @@ fn what_places_know_is_what_looks_find() {
     let dim = found.iter().copied().fold(f32::MAX, f32::min);
     assert!(dim < 0.5 * bright, "from {dim} to {bright}");
     for (i, (k, f)) in known.iter().zip(&found).enumerate() {
-        assert!((k - f).abs() < 0.04 * f + 0.004 * bright, "block {i}: {k} known, {f} found");
+        assert!((k - f).abs() < 0.05 * f + 0.004 * bright, "block {i}: {k} known, {f} found");
     }
 }

@@ -41,6 +41,12 @@ const DEEP: f32 = 4_000.0;
 /// Height at which mist that lies on the ground is half as dense, cm.
 const MIST: f32 = 160.0;
 
+/// Share of haze in the open that is droplets of fog, not dust, by the distance
+/// over which it takes half the light: from a view of a kilometre on all of it.
+fn droplets(half: f32) -> f32 {
+    (1.0 - (half / 2e4).ln() / 10f32.ln()).clamp(0.0, 1.0)
+}
+
 /// The word for the clouds in a sky.
 pub(crate) fn clouds(s: &Sky) -> &'static str {
     let own = [s.cumulus, s.broken, s.torn, s.cirrus, s.overcast];
@@ -51,10 +57,11 @@ pub(crate) fn clouds(s: &Sky) -> &'static str {
 
 impl Builder<'_> {
     /// Gather the statements about light and air outdoors; no `Env` if none
-    /// of them speaks of a sky.
-    pub(crate) fn air(&mut self, cmds: &[(Cmd, Span)]) -> Result<(Option<Env>, Option<Haze>)> {
+    /// of them speaks of a sky. Between walls haze is dust and hangs evenly,
+    /// even if the sun shines in.
+    pub(crate) fn air(&mut self, cmds: &[(Cmd, Span)], indoors: bool) -> Result<(Option<Env>, Option<Haze>)> {
         let mut sky = Sky { haze: 1.4, ground: V3::splat(0.18), ..Sky::default() };
-        let (mut outdoors, mut el, mut az, mut fog, mut lies) = (false, None, None, None, false);
+        let (mut outdoors, mut el, mut az, mut fog, mut lies) = (false, None, None, None, None);
         let mut clouds = FINE;
         for (c, _) in cmds.iter().filter(|c| c.0.head != "wind") {
             let head = c.head.as_str();
@@ -84,7 +91,9 @@ impl Builder<'_> {
                     let v = Some(args.numbers(self, word, a.span)?[0]);
                     if word == "up" { el = v } else { az = v }
                 } else if (head, word) == ("haze", "low") {
-                    lies = true;
+                    lies = Some(MIST);
+                } else if (head, word) == ("haze", "high") {
+                    lies = Some(args.numbers(self, word, a.span)?[0].max(1.0));
                 } else if from.add(word) {
                     az = from.az;
                 } else if let Some(h) = HEIGHTS.iter().find(|h| h.0 == word) {
@@ -103,7 +112,7 @@ impl Builder<'_> {
                 } else {
                     let own: Vec<&str> = match head {
                         "sky" => CLOUDS.iter().map(|k| k.0).chain(["hazy", "night"]).collect(),
-                        "haze" => FOG.iter().map(|f| f.0).chain(["low"]).collect(),
+                        "haze" => FOG.iter().map(|f| f.0).chain(["low", "high"]).collect(),
                         _ => HEIGHTS.iter().map(|h| h.0).chain(["up", "around"]).chain(FROM.iter().map(|f| f.0)).collect(),
                     };
                     return err(a.span, unknown(head, word, own, std::iter::empty()));
@@ -115,6 +124,7 @@ impl Builder<'_> {
                 _ => outdoors = true,
             }
         }
+        let open = outdoors && !indoors;
         let wind = self.wind(cmds)?;
         let drift = wind.drift(STIRS) * self.env.clock.t;
         // `haze 80m` reads as the distance at which half the light is lost.
@@ -122,8 +132,10 @@ impl Builder<'_> {
             scatter: V3::splat(0.693 / d),
             absorb: V3::splat(0.02 / d),
             g: 0.6,
+            round: if open { 0.5 * droplets(d) } else { 0.0 },
+            through: if open { 0.5 * droplets(d) } else { 0.0 },
             base: 0.0,
-            half_height: if lies { MIST } else if outdoors { DEEP.min(0.5 * d) } else { f32::INFINITY },
+            half_height: if let Some(h) = lies { h } else if open { DEEP.min(0.5 * d) } else { f32::INFINITY },
             wisps: WISPS,
             drift,
         });

@@ -324,7 +324,7 @@ impl Film {
             let (mut b, mut m) = lay_out(self, i, &mut cache, shot.start);
             let camera = m.camera();
             b.attempt(|b| b.view(&camera, &m.names));
-            b.attempt(|b| b.air(&m.air));
+            b.attempt(|b| b.air(&m.air, m.setting().is_some()));
             b.attempt(|b| b.wind(&m.air));
             for (c, at) in &m.lights {
                 let subject = Subject::new((V3::ZERO, 10.0), None, None);
@@ -364,7 +364,7 @@ impl Film {
         let others = std::mem::replace(&mut b.env.timed, false);
         let view = b.view(&camera, &m.names).map_err(|e| b.errors.push(e));
         let timed = std::mem::replace(&mut b.env.timed, others);
-        let sky = b.air(&m.air).map_err(|e| b.errors.push(e));
+        let sky = b.air(&m.air, m.setting().is_some()).map_err(|e| b.errors.push(e));
         let aspect = self.w as f32 / self.h as f32;
         b.titles(&m.titles, 0.0, aspect);
         checked(&mut b)?;
@@ -661,7 +661,7 @@ impl Stage<'_> {
             }
         }
         let mut scene = Scene { time: b.env.clock.t, look: m.look, ..Scene::default() };
-        match b.air(&m.air) {
+        match b.air(&m.air, self.place.is_some()) {
             Ok((env, haze)) => (scene.env, scene.haze) = (env.unwrap_or_default(), haze),
             Err(e) => b.errors.push(e),
         }

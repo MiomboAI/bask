@@ -30,6 +30,123 @@ pub fn hg_later(g: f32, cos: f32, white: f32, depth: f32, across: f32) -> f32 {
     found * kept * hg(0.85 * g / (1.0 + 0.4 * k * all), cos)
 }
 
+/// How something in the air sends on the light that it meets: by a mean cosine
+/// `g`, but for the shares that go round droplets of fog and through them.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Phase {
+    g: f32,
+    round: f32,
+    through: f32,
+}
+
+/// Droplets a few times as large as the waves of light bend half of it round
+/// their edge, by some degrees only, which makes the glow around a sun in mist,
+/// and send the rest on through themselves. Mean cosines of both.
+const DROPS: [f32; 2] = [0.985, 0.65];
+/// Times that light which only ever goes round droplets is followed: more often
+/// in fog so deep that no sun is seen.
+const ROUNDS: i32 = 7;
+
+impl Phase {
+    pub fn dust(g: f32) -> Phase {
+        Phase { g, round: 0.0, through: 0.0 }
+    }
+
+    pub fn of_haze(h: &Haze) -> Phase {
+        Phase { g: h.g, round: h.round, through: h.through }
+    }
+
+    fn rest(self) -> f32 {
+        1.0 - self.round - self.through
+    }
+
+    /// Density for the cosine between travel directions.
+    pub fn of(self, cos: f32) -> f32 {
+        let part = |share: f32, g: f32| if share > 0.0 { share * hg(g, cos) } else { 0.0 };
+        part(self.rest(), self.g) + part(self.round, DROPS[0]) + part(self.through, DROPS[1])
+    }
+
+    /// A travel direction after `d`.
+    pub fn sample(self, d: V3, u: f32, v: f32) -> V3 {
+        let drops = self.round + self.through;
+        match u {
+            u if u < self.round => hg_sample(DROPS[0], d, u / self.round, v),
+            u if u < drops => hg_sample(DROPS[1], d, (u - self.round) / self.through, v),
+            u => hg_sample(self.g, d, ((u - drops) / self.rest()).min(1.0), v),
+        }
+    }
+
+    /// What `hg_later` tells of a cloud, for a layer of haze: light that comes
+    /// from all around the lamp, `ARRIVES` close to it.
+    pub fn wandered(self, cos: f32, white: f32, depth: f32, Within { across, .. }: Within) -> f32 {
+        let part = |share: f32, g: f32| if share > 0.0 { share * dust_wandered(g, cos, white, depth, across) } else { 0.0 };
+        if self.round > 0.0 {
+            part(self.rest(), self.g) + (self.round + self.through) * drops_wandered(cos, white, depth, across)
+        } else {
+            part(self.rest(), self.g) + part(self.through, DROPS[1])
+        }
+    }
+
+    /// What `wandered` tells of light from outside, for a lamp in the haze itself.
+    /// That shines on what is around it only, and the farther off one is, the more
+    /// of its light comes by detours. Fitted to light followed through haze without
+    /// end and layers of it over black ground, as for the sun: off by a tenth, where
+    /// to leave it out makes the glow around a lamp half as bright at one optical
+    /// depth and a thirtieth at four.
+    pub fn around_lamp(self, cos: f32, white: f32, depth: f32, Within { across, .. }: Within) -> f32 {
+        let part = |share: f32, [more, less, lost, by, g, bends]: [f32; 6]| {
+            let found = more * depth / (1.0 + depth * (less + lost / across.max(1e-6).powf(by)));
+            share * found * kept(white, depth) * hg(g / (1.0 + bends * depth), cos)
+        };
+        let dust = |g: f32| [3.78 * (1.0 - g), 0.119, 2.15, 0.67, 0.777 * g, 0.353];
+        let drops = if self.round > 0.0 { [0.765, 0.317, 2.39, 0.46, 0.66, 0.06] } else { dust(DROPS[1]) };
+        part(self.rest(), dust(self.g)) + part(self.round + self.through, drops)
+    }
+
+    /// Light that has only ever gone round droplets, more than one: it stays so
+    /// close to the straight way that whatever stands there keeps it off too.
+    pub fn rounds(self, cos: f32, white: f32, depth: f32, Within { near, .. }: Within) -> f32 {
+        if self.round <= 0.0 {
+            return 0.0;
+        }
+        let way = depth + near;
+        let (mut sum, mut share) = (0.0, self.round);
+        for n in 2..=ROUNDS {
+            share *= self.round * white * way / n as f32;
+            sum += share * hg(DROPS[0].powi(n), cos);
+        }
+        (-depth).exp() * sum
+    }
+}
+
+/// Mean cosine between the way from a lamp and that on which light arrives that
+/// has wandered about in haze.
+pub const ARRIVES: f32 = 0.75;
+
+/// The same in a layer of haze that is `high` deep from top to bottom. Fitted to
+/// light followed through 660 such layers, which take half of it over 20 m to
+/// a kilometre and thin out by half every two to forty metres, with the sun 4 to
+/// 60 degrees up: off by a twelfth on average.
+fn dust_wandered(g: f32, cos: f32, white: f32, depth: f32, high: f32) -> f32 {
+    let k = (1.0 - g).sqrt();
+    let all = depth + 45.4 * high;
+    let found = 1.78 * white * (1.0 - (-0.0853 * k * all).exp()) / (1.0 + 3.15 * k * depth);
+    found * kept(white, all) * hg(0.877 * g / (1.0 + 0.0615 * k * all), cos)
+}
+
+/// The same for droplets, but for what `Phase::rounds` tells: off by a sixth,
+/// where to leave out all that wanders makes fog three times too dark.
+fn drops_wandered(cos: f32, white: f32, depth: f32, high: f32) -> f32 {
+    let all = depth + 10.4 * high;
+    let found = 1.42 * white * (1.0 - (-0.223 * all).exp()) / (1.0 + 1.08 * depth);
+    found * kept(white, all) * hg(0.705 / (1.0 + 0.053 * all), cos)
+}
+
+/// Share of the light that is left after so many scatterings.
+fn kept(white: f32, all: f32) -> f32 {
+    1.0 / (1.0 + 0.5 * (1.0 - white) * all)
+}
+
 /// Sample a travel direction after scattering.
 pub fn hg_sample(g: f32, d: V3, u: f32, v: f32) -> V3 {
     let cos = if g.abs() < 1e-3 {
@@ -60,16 +177,30 @@ pub struct Scatter {
     pub p: V3,
     /// Throughput multiplier for light scattered towards the viewer at `p`.
     pub weight: V3,
-    pub g: f32,
+    pub phase: Phase,
     pub within: Option<Within>,
 }
 
-/// The cloud that a scattering event is in, and how much of it the segment
-/// passes in all: density times length.
+/// What a scattering event is in.
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub enum Medium {
+    /// A cloud, by its number.
+    Cloud(u32),
+    /// Haze that the lens sees, straight or in a mirror.
+    Haze,
+    /// Haze that something else is lit by.
+    Blunt,
+}
+
+/// The same, and how deep that is: a cloud all along the line of sight on which
+/// the event is seen, as density times length, and haze from top to bottom, as
+/// optical depth.
 #[derive(Copy, Clone)]
 pub struct Within {
-    pub cloud: u32,
+    pub of: Medium,
     pub across: f32,
+    /// Optical depth of haze up to there.
+    pub near: f32,
 }
 
 /// A stretch of haze that light crosses.
@@ -81,7 +212,7 @@ pub struct Way {
     /// What the haze takes per cm, by colour and on the whole.
     takes: V3,
     e: f32,
-    pub g: f32,
+    pub phase: Phase,
     /// Optical depth for unit extinction at the base height, and the logarithm
     /// by which the haze thins out from end to end.
     depth: f32,
@@ -96,7 +227,7 @@ impl Way {
         let len = len.min(4e6);
         let (depth, thins) = haze_along(h, o, d, len);
         let takes = h.scatter + h.absorb;
-        Way { o, d, len, scatter: h.scatter, takes, e: takes.luma().max(1e-12), g: h.g, depth, thins, wisps: h.wisps, drift: h.drift }
+        Way { o, d, len, scatter: h.scatter, takes, e: takes.luma().max(1e-12), phase: Phase::of_haze(h), depth, thins, wisps: h.wisps, drift: h.drift }
     }
 
     /// Share of light that gets through.
@@ -104,15 +235,31 @@ impl Way {
         self.takes.map(|e| (-e * self.depth).exp())
     }
 
+    /// For light scattered on the way as far as `near` in it, in haze that would
+    /// be `high` cm deep if it were even.
+    pub fn within(&self, near: f32, high: f32) -> Within {
+        let of = if self.phase.round > 0.0 { Medium::Haze } else { Medium::Blunt };
+        Within { of, across: self.e * high, near }
+    }
+
+    /// Light that has come this way or near it to a point `within` a line of sight
+    /// and goes on along that at `cos`, for a lamp that would send one if there
+    /// were no haze: by detours of the kind `of`.
+    pub fn detours(&self, of: fn(Phase, f32, f32, f32, Within) -> f32, within: Within, cos: f32) -> V3 {
+        let by = |scatter: f32, takes: f32| of(self.phase, cos, scatter / takes.max(1e-12), takes * self.depth, within);
+        let (s, t) = (self.scatter, self.takes);
+        v3(by(s.x, t.x), by(s.y, t.y), by(s.z, t.z))
+    }
+
     /// Points on the way, one for every `u` in [0, 1), where the haze scatters
-    /// most: how far they are, and the throughput for light that it scatters
-    /// there to the start.
-    pub fn points(&self, u: Fx8) -> (Fx8, V3x8) {
+    /// most: how far they are, the throughput for light that it scatters there to
+    /// the start, and the optical depth up to there.
+    pub fn points(&self, u: Fx8) -> (Fx8, V3x8, Fx8) {
         let total = 1.0 - (-self.e * self.depth).exp();
         let target = -(Fx8::one() - u * total).ln() * (1.0 / self.e);
         let t = crossed(self.thins, target * (1.0 / self.depth.max(1e-20))) * self.len;
         let kept = (V3x8::splat(V3::splat(self.e) - self.takes) * target).exp();
-        (t, kept * V3x8::splat(self.scatter * (total / self.e)) * self.thick(self.at(t)))
+        (t, kept * V3x8::splat(self.scatter * (total / self.e)) * self.thick(self.at(t)), target * self.e)
     }
 
     /// How much more haze there is at some places than on the whole. Only the
@@ -202,7 +349,7 @@ mod tests {
 
     #[test]
     fn haze_scatters_what_it_removes() {
-        let h = Haze { scatter: V3::splat(1e-3), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: 300.0, wisps: 0.0, drift: V3::ZERO };
+        let h = Haze { scatter: V3::splat(1e-3), absorb: V3::ZERO, g: 0.0, round: 0.0, through: 0.0, base: 0.0, half_height: 300.0, wisps: 0.0, drift: V3::ZERO };
         let way = Way::new(&h, v3(0.0, 100.0, 0.0), v3(0.8, 0.6, 0.0), 2000.0);
         let light = way.points(even()).1.x.to_array();
         assert!(light.iter().all(|w| (w + way.passes().x - 1.0).abs() < 1e-3), "{light:?}");
@@ -210,7 +357,7 @@ mod tests {
 
     #[test]
     fn wisps_travel_with_the_wind_and_add_nothing_on_the_whole() {
-        let haze = Haze { scatter: V3::splat(2e-4), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: f32::INFINITY, wisps: 0.0, drift: V3::ZERO };
+        let haze = Haze { scatter: V3::splat(2e-4), absorb: V3::ZERO, g: 0.0, round: 0.0, through: 0.0, base: 0.0, half_height: f32::INFINITY, wisps: 0.0, drift: V3::ZERO };
         let wind = v3(130.0, 0.0, -40.0);
         let (now, later) = (Haze { wisps: 0.5, ..haze }, Haze { wisps: 0.5, drift: wind, ..haze });
         let light = |h: &Haze, o: V3| Way::new(h, o, V3::X, 6000.0).points(even()).1.x.to_array();
@@ -232,7 +379,7 @@ mod tests {
 
     #[test]
     fn haze_is_looked_at_where_it_is() {
-        let h = Haze { scatter: V3::splat(2e-3), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: 50.0, wisps: 0.0, drift: V3::ZERO };
+        let h = Haze { scatter: V3::splat(2e-3), absorb: V3::ZERO, g: 0.0, round: 0.0, through: 0.0, base: 0.0, half_height: 50.0, wisps: 0.0, drift: V3::ZERO };
         for (o, d) in [(v3(0.0, 10.0, 0.0), v3(0.6, 0.8, 0.0)), (v3(0.0, 400.0, 0.0), v3(0.6, -0.8, 0.0)), (v3(0.0, 30.0, 0.0), V3::X)] {
             // Light removed up to the point looked at, against what was asked for.
             let way = Way::new(&h, o, d, 480.0);

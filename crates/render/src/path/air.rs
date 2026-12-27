@@ -10,7 +10,7 @@ use crate::cells::Cell;
 use crate::frame::{Part, Settings, PARTS};
 use crate::lights::Facing;
 use crate::matter::{Goal, Sight};
-use crate::media::{self, Scatter, Way};
+use crate::media::{Medium, Phase, Scatter, Way, Within, ARRIVES};
 use crate::prepare::Prepared;
 use em_base::hash::{combine, Rng};
 use em_base::sampler::evenly;
@@ -63,6 +63,8 @@ pub(super) struct Mote {
 #[derive(Clone)]
 pub(crate) struct Aired {
     pub p: V3,
+    /// Of the line of sight on which it lies.
+    pub within: Within,
     pub s: f32,
     pub cell: Cell,
 }
@@ -82,9 +84,9 @@ pub(crate) fn air_ahead(r: &Prepared, set: &Settings, which: Range<usize>) -> Ve
         let len = if hit.t.is_finite() { hit.t } else { r.haze_ahead(h, p.o[i], p.d[i]) };
         let way = Way::new(h, p.o[i], p.d[i], len);
         let mut rng = Rng::new(combine(p.seed[i], p.index[i]));
-        let (t, _) = way.points(along(&mut rng));
+        let (t, _, near) = way.points(along(&mut rng));
         let (at, t) = (way.at(t).to_lanes(), t.to_array());
-        out.extend((0..LANES).map(|l| Aired { p: at[l], s: p.s[i], cell: place(at[l], t[l], from_fn(|_| rng.f())) }));
+        out.extend((0..LANES).map(|l| Aired { p: at[l], within: way.within(near.lane(l), r.haze_high()), s: p.s[i], cell: place(at[l], t[l], from_fn(|_| rng.f())) }));
     }
     out
 }
@@ -103,7 +105,7 @@ pub(crate) fn lit_air(r: &Prepared, set: &Settings, places: &[Vec<Aired>]) -> Ve
             (p.seed[i], p.index[i], p.s[i]) = (a.cell.key() as u32, k as u32, a.s);
             p.turn(i, a.p, (a.p - eye).norm());
             let [_, _, look @ ..] = evenly(p.seed[i], p.index[i]);
-            let at = Scatter { p: a.p, weight: V3::ONE, g: h.g, within: None };
+            let at = Scatter { p: a.p, weight: V3::ONE, phase: Phase::of_haze(h), within: Some(a.within) };
             motes.push(Mote { ahead: (1.0, true), asks: Asks::Outside, ..p.mote(i as u32, at, look) });
         }
     }
@@ -147,12 +149,12 @@ impl Tracer<'_> {
             return;
         }
         let place = |k: usize| (k as f32 + (pick + k as f32 * 0.618).fract()) / n;
-        let (t, weight) = way.points(Fx8::from_array(from_fn(place)).min(Fx8::splat(1.0 - 1e-6)));
+        let (t, weight, near) = way.points(Fx8::from_array(from_fn(place)).min(Fx8::splat(1.0 - 1e-6)));
         let at = way.at(t);
         // Any of them may look ahead for all: what they see differs.
         let ahead = if asks == Asks::Lamps { n } else { rng.f() * n } as usize;
         for k in 0..n as usize {
-            let at = Scatter { p: at.lane(k), weight: weight.lane(k) / (n * share), g: way.g, within: None };
+            let at = Scatter { p: at.lane(k), weight: weight.lane(k) / (n * share), phase: way.phase, within: Some(way.within(near.lane(k), self.r.haze_high())) };
             let look = look.map(|u: f32| (u + k as f32 * 0.755).fract());
             self.finds.motes.push(Mote { ahead: (1.0 / n, k == ahead), asks, ..p.mote(id, at, look) });
         }
@@ -167,7 +169,7 @@ impl Tracer<'_> {
     /// and ask for it at one of the places where that is not known.
     fn daylight(&mut self, p: &mut Paths, id: u32, way: &Way, rng: &mut Rng) {
         let i = id as usize;
-        let (t, weight) = way.points(along(rng));
+        let (t, weight, near) = way.points(along(rng));
         let (at, gone) = (way.at(t), (p.o[i] - p.from[i]).len());
         let (mut light, mut unknown) = (V3::ZERO, [0.0; LANES]);
         for (l, unknown) in unknown.iter_mut().enumerate() {
@@ -180,7 +182,7 @@ impl Tracer<'_> {
         p.add(i, p.beta[i] * light);
         let often = self.often();
         if let Some((l, share)) = one_of(&unknown, rng.f() / often) {
-            let at = Scatter { p: at.lane(l), weight: weight.lane(l) / (LANES as f32 * share * often), g: way.g, within: None };
+            let at = Scatter { p: at.lane(l), weight: weight.lane(l) / (LANES as f32 * share * often), phase: way.phase, within: Some(way.within(near.lane(l), self.r.haze_high())) };
             let look = from_fn(|_| rng.f());
             self.finds.motes.push(Mote { ahead: (1.0, true), asks: Asks::Outside, ..p.mote(id, at, look) });
         }
@@ -190,23 +192,42 @@ impl Tracer<'_> {
     /// the places where it shines.
     fn sunbeams(&mut self, p: &Paths, id: u32, way: &Way, rng: &mut Rng) {
         let Some(shafts) = &self.r.shafts else { return };
-        let (t, weight) = way.points(along(rng));
+        let (t, weight, near) = way.points(along(rng));
         let at = way.at(t);
         let mut u = || Fx8::from_array(from_fn(|_| rng.f()));
         let (known, lit) = shafts.lit(&self.r.matter.world, at, (u(), u()));
         let counts = (lit | !known).select(weight.luma(), Fx8::zero()).to_array();
         let Some((k, share)) = one_of(&counts, rng.f()) else { return };
-        let at = Scatter { p: at.lane(k), weight: weight.lane(k) / (LANES as f32 * share), g: way.g, within: None };
+        let at = Scatter { p: at.lane(k), weight: weight.lane(k) / (LANES as f32 * share), phase: way.phase, within: Some(way.within(near.lane(k), self.r.haze_high())) };
         let mote = p.mote(id, at, [0.0; 3]);
-        let light = shafts.lux * media::hg(way.g, mote.d.dot(shafts.dir));
+        let light = shafts.lux * way.phase.of(mote.d.dot(shafts.dir));
         let ray = mote.lit(p, (shafts.dir, f32::INFINITY, Goal::Sun), light, rng.u32());
         self.shadows.push(ShadowRay { sight: Sight { open: known.has(k), ..ray.sight }, ..ray });
+    }
+
+    /// Ask for sunlight that has wandered about in the haze before it comes to
+    /// some points there. It comes from all around the sun, so what hides that
+    /// does not keep it off.
+    fn wandered(&mut self, p: &Paths, motes: &[Mote], rng: &mut Rng) {
+        let Some(shafts) = &self.r.shafts else { return };
+        for m in motes {
+            let Some(within) = m.at.within.filter(|w| !matches!(w.of, Medium::Cloud(_))) else { continue };
+            let Some(h) = self.r.haze(within.of == Medium::Haze) else { return };
+            let way = Way::new(h, m.at.p, shafts.dir, self.r.haze_ahead(h, m.at.p, shafts.dir));
+            let light = shafts.lux * way.detours(Phase::wandered, within, m.d.dot(shafts.dir));
+            let d = Phase::dust(ARRIVES).sample(shafts.dir, rng.f(), rng.f());
+            let ray = m.lit(p, (d, f32::INFINITY, Goal::Sky), light, rng.u32());
+            self.shadows.push(ShadowRay { sight: Sight { aired: true, turned: None, ..ray.sight }, ..ray });
+        }
     }
 
     /// Light points in the air directly; all ask for the same.
     pub(super) fn light_air(&mut self, p: &Paths, motes: &[Mote]) {
         let at = |l: usize| &motes[l.min(motes.len() - 1)];
         let mut rng = Rng::new(combine(p.seed[at(0).path as usize], p.index[at(0).path as usize]));
+        if at(0).asks != Asks::Lamps {
+            self.wandered(p, motes, &mut rng);
+        }
         let places = V3x8::from_lanes(|l| at(l).at.p);
         let asks = at(0).asks;
         let around = Facing::matte(V3x8::zero());
@@ -226,7 +247,7 @@ impl Tracer<'_> {
             if known && !shone.has(l) {
                 continue;
             }
-            let passed = media::hg(m.at.g, m.d.dot(d[l]));
+            let passed = m.at.phase.of(m.d.dot(d[l]));
             // Both ways to find the sky share its light.
             let both = if wide.has(l) { pdf[l] + m.ahead.0 * passed } else { pdf[l] };
             let ray = m.lit(p, (d[l], dist[l], look.goal(l)), light[l] * (passed / both), rng.u32());
@@ -235,11 +256,11 @@ impl Tracer<'_> {
         if !motes.iter().any(|m| m.ahead.1) {
             return;
         }
-        let d: [V3; LANES] = from_fn(|l| media::hg_sample(at(l).at.g, at(l).d, rng.f(), rng.f()));
+        let d: [V3; LANES] = from_fn(|l| at(l).at.phase.sample(at(l).d, rng.f(), rng.f()));
         let (sky, pdf) = lit.sky(V3x8::from_lanes(|l| d[l]), Fx8::splat(0.02), motes.len());
         let (sky, pdf) = (sky.to_lanes(), pdf.to_array());
         for (l, m) in motes.iter().enumerate().filter(|(l, m)| m.ahead.1 && sky[*l] != V3::ZERO) {
-            let passed = media::hg(m.at.g, m.d.dot(d[l]));
+            let passed = m.at.phase.of(m.d.dot(d[l]));
             let share = passed / (pdf[l] + m.ahead.0 * passed);
             self.shadows.push(m.lit(p, (d[l], f32::INFINITY, Goal::Sky), sky[l] * share, rng.u32()));
         }

@@ -258,6 +258,20 @@ fn the_sun_gets_through_any_fog() {
     }
     let depth = |fog: &str| scenes(&format!("ground grass\nsun 32\n{fog}\n{VIEW}"), &[0.0])[0].haze.unwrap().half_height;
     assert_eq!(depth("haze 80m"), depth("haze 800m"));
+    // Or as somebody says it does.
+    assert_eq!(depth("haze 80m high 25m"), 2500.0);
+    assert!(depth("haze 80m low") < depth("haze 80m high 25m"));
+}
+
+/// Fog is droplets, which make a glow around the sun. What takes the view of
+/// far mountains is dust, and so is what hangs in a room.
+#[test]
+fn only_fog_is_made_of_droplets() {
+    let round = |place: &str, fog: &str| scenes(&format!("{place}\nsun 20\n{fog}\n{VIEW}"), &[0.0])[0].haze.unwrap().round;
+    assert!(round("ground grass", "haze 80m") > 0.4 && round("ground grass", "haze 20km") == 0.0);
+    let some = round("ground grass", "haze 800m");
+    assert!(some > 0.05 && some < 0.3, "{some}");
+    assert_eq!(round("room", "haze 8m"), 0.0);
 }
 
 /// Mist hangs in wisps, and goes where the wind goes. If nobody speaks of wind
