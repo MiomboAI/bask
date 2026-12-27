@@ -151,6 +151,11 @@ set study lux=700
   box 44,26,34 round .6 walnut at -128,0,-236
   bookrow 7 tilt 0,0,0 at -128,26,-236
   potplant h=120 coarse=2 at 120,0,-250
+  // Beams, and behind the camera more books: polished things mirror them.
+  for i 5
+    box 560,20,20 round .5 walnut at -40,250,-288+i*140
+  shelves 130 236 rows=7 turn 180 at 22,0,318
+  shelves 130 236 rows=7 turn 180 at -250,0,318
   // The way out to the hall.
   panel 84,196 nits 2100 kelvin 5000 turn 180 at -120,6,342
   box 100,208,4 round .4 paint color=#e6e3da at -120,0,345

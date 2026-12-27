@@ -50,4 +50,4 @@ def bearing r=2.6 h=.9 balls=9 : steel polished
 // shines while the other is dark.
 def hand l=4 w=.28 h=.04 : steel polished
   for i 2
-    extrude 0,-l w*(i-.5),-l*.02 0,l*.32 height h*.3 tilt 0,(.5-i)*32
+    extrude 0,-l w*(i-.5),-l*.02 0,l*.32 height h*.3 tilt 0,(.5-i)*44

@@ -5,11 +5,12 @@
 // Flat faces are brushed from lug to lug, flanks and bevels are polished.
 mat watchcase : steel
   flat = smooth(.75,.9,abs(n.y))
-  s = sfbm((uv.x*.12,uv.y*42,id*30),4,.8)
-  aniso = .75*flat
-  rough = mix(.11,.27+.07*s,flat)
-  haze = .12+.2*flat
-  bump = .0002*s*flat
+  s = sfbm((uv.x*.10,uv.y*30,id*30),4,.8)
+  aniso = .8*flat
+  rough = mix(.05,.24+.08*s,flat)
+  haze = .06+.2*flat
+  color = color*(1+.16*s*flat)
+  bump = .0005*s*flat
 
 // A strap `half` as wide as it is at the lugs, growing narrower by `taper`,
 // with a seam at `sew` from each edge that starts at `start`: the thread pulls
@@ -63,9 +64,11 @@ def watch hour=10 minute=8 dial=rgb(.012,.028,.085) brand="MERIDIAN" say="AUTOMA
     // what is cut off their upper edge is the polished bevel.
     solid 5.1,.8,4.1 (smin(len(p.x,p.z)-1.97,-smin(smin(1.595-.13*abs(p.x)-abs(p.z),2.45-abs(p.x),.1),abs(p.z)-1.02,.04),.22),p.y-.66+.3*clamp(abs(p.x)-1.45)^2,.2-p.y-.16*clamp(abs(p.x)-1.45)^2) cut (smin(len(p.x,p.z)-1.97,-smin(1.595-.13*abs(p.x)-abs(p.z),2.45-abs(p.x),.1),.22)+p.y-.66+.3*clamp(abs(p.x)-1.45)^2)*.7+.02 inner steel polished watchcase res .03 turn 90 at 0,-.2,0
     lathe 1.7,.455 1.87,.455 1.87,.485 1.7,.485 matte color rgb(.012,.012,.012)
-    lathe 1.63,.48 1.905,.48 1.92,.495 1.92,.575 1.835,.662 1.63,.662
-    lathe 1.836,.655 1.67,.70 1.66,.64 steel brushed scratched .12
-    lathe 1.672,.70 1.632,.678 1.632,.6 1.672,.6
+    // The bezel: a mirror cut flat around it, which takes in a window here and
+    // a dark wall there, a brushed ring, and a lip that holds the crystal.
+    lathe 1.63,.48 1.935,.48 1.945,.49 1.945,.52 1.937,.53 1.795,.655 1.63,.655
+    lathe 1.796,.650 1.69,.688 1.68,.64 steel brushed scratched .12
+    lathe 1.692,.688 1.655,.672 1.655,.6 1.692,.6
     lathe 1.63,.635 1.60,.60 1.555,.50 1.63,.50 steel color rgb(.16,.16,.165) brushed
     cyl 1.6 .02 anodised color dial brushed at 0,.48,0
     ring 60 radius 1.475 box .010,.003,.085 paint color silver at 0,.5,0
@@ -75,13 +78,21 @@ def watch hour=10 minute=8 dial=rgb(.012,.028,.085) brand="MERIDIAN" say="AUTOMA
     text date .145 depth .002 flat paint color rgb(.02,.02,.02) at 1.21,.54,0
     text brand .09 depth .002 track .28 flat light paint color silver at 0,.5,-.66
     text say .056 depth .002 track .16 flat paint color silver at 0,.5,.62
-    hand .90 .22 at 0,.535,0 turn (hour+minute/60)*30
-    hand 1.36 .17 at 0,.565,0 turn minute*6+sec*.1
+    hand .90 .22 at 0,.55,0 turn (hour+minute/60)*30
+    hand 1.36 .17 at 0,.59,0 turn minute*6+sec*.1
     group turn sec*6
-      box .016,.010,1.95 round .004 at 0,.60,-.50
-      cyl .05 .012 at 0,.60,0
-    lathe 0,.5 .085,.5 .085,.615 .07,.63 0,.63 round .01
-    lathe 1.63,.64 1.63,.765 1.60,.79 1.2,.812 .8,.824 .4,.831 0,.833 window spec .4
+      box .016,.010,1.95 round .004 at 0,.635,-.50
+      cyl .05 .012 at 0,.635,0
+    lathe 0,.5 .085,.5 .085,.65 .07,.665 0,.665 round .01
+    // The crystal: a dome over the dial, its edge ground to a slope that bends
+    // the light. A few motes lie on it, and a fibre.
+    lathe 1.65,.66 1.65,.76 1.62,.785 1.2,.835 .8,.865 .4,.882 0,.888 smooth window
+    lathe 1.648,.62 1.648,.755 1.62,.782 1.555,.79 1.555,.745 1.585,.735 1.61,.71 1.61,.62 1.648,.62 crystal
+    for i 18
+      a = rnd(0,6.28)
+      d = 1.5*sqrt(rnd())
+      ball .0025...007 seg 6 matte color rgb(.32,.31,.29) scale 1.6,.5,1 turn 0..360 at d*cos(a),.888-.041*d*d,d*sin(a)
+    tube 0,0,0 .12,.006,.05 .22,.002,.16 .27,.004,.31 radius .0013 seg 5 cotton color rgb(.4,.38,.35) at -.62,.855,.48
     group at 1.95,.25,0 tilt 0,-90
       cyl .2 .12 matte color rgb(.02,.02,.02)
       extrude (sin(u*tau),cos(u*tau))*(.275+.016*cos(u*tau*28)) height .30 round .035 at 0,.05,0
