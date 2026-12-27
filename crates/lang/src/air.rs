@@ -10,8 +10,6 @@ use crate::vista::Wind;
 use em_base::V3;
 use em_scene::{Env, Haze, Sky};
 
-/// How much faster the clouds move than the air near the ground.
-const ALOFT: f32 = 2.5;
 /// Words for the wind near the ground, m/s.
 const WINDS: &[(&str, f32)] = &[("still", 0.0), ("calm", 0.8), ("light", 2.2), ("fresh", 6.0), ("strong", 11.0)];
 
@@ -117,8 +115,7 @@ impl Builder<'_> {
         }
         [sky.cumulus, sky.broken, sky.cirrus, sky.overcast] = clouds;
         sky.sun = direction(az.unwrap_or(-52.0), el.unwrap_or(38.0));
-        let wind = self.wind(cmds)?;
-        sky.drift = wind.dir * (wind.over_land().max(1.0) * ALOFT * 1e-3 * self.env.clock.t);
+        sky.drift = self.wind(cmds)?.aloft() * (1e-3 * self.env.clock.t);
         Ok((Some(Env::Sky(sky)), haze))
     }
 

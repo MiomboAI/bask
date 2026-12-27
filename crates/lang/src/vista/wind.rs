@@ -40,7 +40,20 @@ const DAMPED: f32 = 0.16;
 const SWINGS: f32 = 1.75;
 const PAST: usize = 14;
 
+/// At the height of clouds, m/s: what blows there on the calmest day, and how
+/// much more for every m/s at the ground. The drag of the ground turns the wind,
+/// so up there it comes from further round the compass, radians.
+const ALOFT: (f32, f32) = (6.0, 1.6);
+const VEER: f32 = 0.6;
+
 impl Wind {
+    /// Velocity of the air that carries the clouds, m/s.
+    pub fn aloft(&self) -> V3 {
+        let (s, c) = VEER.sin_cos();
+        let right = v3(-self.dir.z, 0.0, self.dir.x);
+        (self.dir * c + right * s) * (ALOFT.0 + ALOFT.1 * self.over_land())
+    }
+
     pub fn over_land(&self) -> f32 {
         self.speed.unwrap_or(LIGHT)
     }
@@ -91,6 +104,15 @@ impl Wind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clouds_move_on_a_calm_day_too_and_not_quite_with_the_wind_below() {
+        for speed in [0.0, 3.0, 11.0] {
+            let v = Wind { dir: V3::X, speed: Some(speed) }.aloft();
+            let turn = (v.z / v.x).atan();
+            assert!(v.len() > (1.2 * speed).max(4.0) && (0.2..0.9).contains(&turn), "{v:?}");
+        }
+    }
 
     #[test]
     fn gusts_travel_downwind_and_never_jump() {
