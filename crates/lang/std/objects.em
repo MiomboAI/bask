@@ -108,31 +108,34 @@ def napkin w=17..19 d=17..19 : linen
 
 // --- Candles
 
-// Pale wax dipped in beeswax. The core scatters all colours alike and swallows
-// blue only, so what glows in it keeps its hue: gold where the flame is near,
-// amber further down.
-mat candlewax h=10 r=3.6 kind=0 color=rgb(.78,.52,.22)
+// Ivory wax. Light goes far in it, blue less far than the rest: cream where the
+// flame is near, amber further down. All colours are scattered after the same
+// way (`radius` makes up for what `color` does to it), so what glows inside is
+// even: otherwise every beam would come out in a hue of its own.
+mat candlewax h=10 r=3.6 kind=0 color=rgb(.90,.825,.67)
   stock = .9,1,3
   d = len(p.x,p.z)
   a = atan(p.z,p.x)*r
   pool = step(d,r-.5)*step(h-1.3,p.y)
   c = floor(a/2.1)
   run = step(.72,cellid((c+.5,3,kind)))*smooth(.55,.1,abs(a-(c+.5)*2.1)+.12*sfbm(p*.6+kind,2))*smooth(0,1.5,p.y-h*(.95-.8*cellid((c+.5,7,kind))))
-  color = mix(color*(1+.06*sfbm(p*.3,3)),rgb(.85,.84,.58),smooth(h-1.8,h-1,p.y))*mix((1,1,1),(1,.93,.72),pool)
+  color = color*(1+.03*sfbm(p*.3,3))*mix((1,1,1),(1,.95,.80),pool)
   rough = mix(.42+.1*sfbm(p*.9,3),.02,pool)
   coat = pool
   coatrough = .02
   sss = 1
-  radius = (.171,.169,.116)
+  radius = (.348,.335,.279)
   displace = (.07*sfbm(p*.22+kind,2)+.012*sfbm(p*1.6+kind,3)+.15*run)*(1-pool)
 
 // Soot glows yellow above, the wick shows through the clear foot, and a blue
-// hem burns around that; it leans, stretches and flickers in the draught.
+// hem burns around that. It stands still, until a breath of air comes by and
+// makes it flicker for a moment.
 def flame h=3.1 draught=1 :
-  s = 1+.05*draught*wobble(2.6)
-  lean = .16*draught*wobble(.7)
-  vapor h*.5,h*1.1,h*.4 smooth(1,.62,len(p.x-lean*p.y*p.y/h,p.z)/(h*.31*sqrt(max(p.y/h/s,.0001))*pow(max(1-p.y/h/s,.0001),1.15)))*(.0012+pow(smooth(.18,.52,p.y/h),2))*step(p.y,h*s) thick 9 dark 1 nits 17500*(1+.1*draught*wobble(3.4)) kelvin 1950
-  vapor h*.4,h*.4,h*.4 smooth(.07,.02,abs(len(p.x,p.z)-h*.31*sqrt(max(p.y/h,.0001))*pow(max(1-p.y/h,.0001),1.15)))*smooth(0,.04,p.y/h)*smooth(.34,.14,p.y/h) thick 3 dark 1 nits 260 color rgb(.16,.17,1)
+  gust = draught*smooth(.06,.24,wobble(.5))
+  s = 1+.02*draught*wobble(1.3)+.4*gust*wobble(5)
+  lean = .06*draught*wobble(.8)+.5*gust*wobble(3.1)
+  vapor h*.55,h*1.25,h*.4 smooth(1,.62,len(p.x-lean*p.y*p.y/h,p.z)/(h*.31*sqrt(max(p.y/h/s,.0001))*pow(max(1-p.y/h/s,.0001),1.15)))*(.0004+pow(smooth(.18,.66,p.y/h/s),3))*step(p.y,h*s) thick 9 dark 1 nits 22000*(1+.04*draught*wobble(3.4)+.5*gust*wobble(6)) kelvin 1880
+  vapor h*.4,h*.4,h*.4 smooth(.06,.02,abs(len(p.x,p.z)-h*.30*sqrt(max(p.y/h,.0001))*pow(max(1-p.y/h,.0001),1.15)))*smooth(0,.05,p.y/h)*smooth(.34,.10,p.y/h) thick 3 dark 1 nits 9 color rgb(.13,.20,1)
 
 // Burnt down a little: a thin uneven rim, low where it ran over, around a clear
 // pool as deep as a finger is wide.

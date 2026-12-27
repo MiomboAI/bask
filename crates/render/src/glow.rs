@@ -29,7 +29,7 @@ use std::array::from_fn;
 use std::f32::consts::{FRAC_2_PI, PI};
 
 /// Walks for every pixel's worth of surface.
-const WALKS: f32 = 1.0;
+const WALKS: f32 = 6.0;
 /// Places looked at for every walk that is started.
 const TRIES: f32 = 2.0;
 /// Pixels that a walk has to lead away for its light to be counted here.
