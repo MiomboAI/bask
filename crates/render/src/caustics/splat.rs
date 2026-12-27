@@ -2,11 +2,14 @@
 //! ones that cover a point.
 
 use super::follow::Landing;
-use crate::neighbours::{PEAK, REACH};
+use crate::neighbours::{CHANNELS, PEAK, REACH};
 use crate::patches::Patches;
 use em_base::{Aabb, Fx8, Ix8, Mx8, V3x8, V3};
 use std::array::from_fn;
 use std::f32::consts::PI;
+
+/// Colours have parted if they lie this many deviations of their patch asunder.
+const PARTED: f32 = 0.15;
 
 /// Share of a patch on this side of a line that passes its middle at a
 /// distance of `z` radii.
@@ -39,14 +42,36 @@ pub struct Splat {
 }
 
 impl Splat {
-    /// The footprint of a beam where it landed, blurred by `blur` cm.
-    pub fn new(landing: &Landing, blur: f32) -> Splat {
+    /// The footprints of a beam where it landed, blurred by `blur` cm: one, or one
+    /// for every channel if its colours have parted. Of beams fainter than `faint`
+    /// only some are kept, each standing for others like it; `u` decides.
+    pub fn landed(landing: &Landing, blur: f32, faint: f32, u: f32) -> impl Iterator<Item = Splat> {
+        let whole = Splat::new(landing, blur, V3::ZERO, V3::ZERO);
+        let share = (whole.flux.luma() / faint).min(1.0);
+        let hue = landing.beam.hues.dp[0];
+        let apart = hue.dot(whole.g[0]).hypot(hue.dot(whole.g[1])) > PARTED;
+        let of = move |k: usize| match apart {
+            false => (k == 0).then_some(whole),
+            true => {
+                let ((aside, wide), mut only) = (CHANNELS[k], V3::ZERO);
+                only[k] = 1.0;
+                let s = Splat::new(landing, blur, hue * aside, hue * wide);
+                Some(Splat { flux: s.flux * only, ..s })
+            }
+        };
+        let kept: [Option<Splat>; 3] = if u < share { from_fn(of) } else { [None; 3] };
+        kept.into_iter().flatten().map(move |s| Splat { flux: s.flux / share, ..s })
+    }
+
+    /// The footprint of a beam with its middle `aside` of where it landed, and
+    /// wider by the deviation `wide`.
+    fn new(landing: &Landing, blur: f32, aside: V3, wide: V3) -> Splat {
         let Landing { beam, n, item } = landing;
         let (a, b) = beam.d.basis();
         let across = |v: V3| (v.dot(a), v.dot(b));
         let (mut xx, mut xy, mut yy) = (blur * blur, 0.0, blur * blur);
         let mut half = V3::splat(blur * blur);
-        for v in beam.near.dp {
+        for v in beam.near.dp.into_iter().chain([wide]) {
             let (x, y) = across(v);
             xx += x * x;
             xy += x * y;
@@ -67,7 +92,7 @@ impl Splat {
         let ahead = share(beam.leg / (u.hypot(v) * REACH.sqrt()).max(1e-30));
         Splat {
             item: *item,
-            at: beam.o,
+            at: beam.o + aside,
             g,
             n: *n / thick,
             d: beam.d,
@@ -76,16 +101,6 @@ impl Splat {
             flux: beam.power * (PEAK / (l11 * l22 * ahead)),
             half: half + n.map(f32::abs) * thick,
         }
-    }
-
-    /// Of patches fainter than `faint` only some are kept, each standing for
-    /// others like it; `u` decides.
-    pub fn thinned(mut self, faint: f32, u: f32) -> Option<Splat> {
-        let share = self.flux.luma() / faint;
-        if share < 1.0 {
-            self.flux = self.flux / share;
-        }
-        (u < share).then_some(self)
     }
 
     fn bounds(&self) -> Aabb {
@@ -188,7 +203,7 @@ mod tests {
 
     /// The patch of `beam` on a floor, which is the first thing there is.
     fn on_floor(beam: Beam) -> Splat {
-        Splat::new(&Landing { beam, n: V3::Y, item: 0 }, 1e-3)
+        Splat::new(&Landing { beam, n: V3::Y, item: 0 }, 1e-3, V3::ZERO, V3::ZERO)
     }
 
     /// A lattice of slanted beams lights a floor evenly, at the flux density

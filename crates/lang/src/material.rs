@@ -42,7 +42,7 @@ const FIELDS: &[(&str, Slot, usize)] = &[
 /// `stock` is a density in g/cm^3, the speed of sound in km/s and the number of
 /// swings after which a blow has died down.
 const REST: &[&str] =
-    &["bump", "displace", "ior", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth", "visc", "foam", "fizz", "soaks", "fabric", "stock"];
+    &["bump", "displace", "ior", "abbe", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth", "visc", "foam", "fizz", "soaks", "fabric", "stock"];
 
 /// Setting that enlarges the whole pattern of a material, relief included.
 const COARSE: &str = "coarse";
@@ -512,6 +512,7 @@ impl Builder<'_> {
         let mut m = Material { name: name.into(), ..Material::default() };
         let scalar = |b: &Self, n: &str, d: f32| -> Result<f32> { Ok(constant(b, n)?.map_or(d, |v| v.x)) };
         m.ior = scalar(self, "ior", 1.5)?;
+        m.abbe = scalar(self, "abbe", m.abbe)?.max(1.0);
         m.rim = constant(self, "rimtint")?.unwrap_or(m.rim);
         m.thin = scalar(self, "thin", 0.0)? > 0.0;
         m.rank = scalar(self, "rank", 0.0)?.clamp(0.0, 255.0) as u8;

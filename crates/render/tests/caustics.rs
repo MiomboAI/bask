@@ -7,6 +7,7 @@ use em_base::{v3, Xf, V3};
 use em_geo::{shapes, Mesh};
 use em_render::{render, Settings, ShotCache};
 use em_scene::*;
+use std::array::from_fn;
 use std::sync::Arc;
 
 const SIDE: usize = 96;
@@ -103,4 +104,62 @@ fn a_floor_under_water_is_as_bright_as_it_should_be() {
     let (by_beams, by_chance) = (sum(&beams), sum(&chance));
     assert!((by_beams / by_chance - 1.0).abs() < 0.03, "{by_beams} by beams, {by_chance} by chance");
     assert_alike("water", &beams, &chance);
+}
+
+/// Water bends blue light more than red. So the edge of a shadow on the floor
+/// of a pool has colours, both where the light came in at a slant and where it
+/// is looked at from the side: as far apart as Snell's law has them.
+#[test]
+fn colours_part_under_water() {
+    const DEEP: f32 = 20.0;
+    const ACROSS: f32 = 3.0;
+    let (slope, n) = (1.05f32, 1.333);
+    // How far to the side a ray has gone when it meets the floor, for light
+    // for which water has the index `n`.
+    let aside = |n: f32| DEEP * (slope.sin() / n).asin().tan();
+    let way = |angle: f32, side: f32| v3(side * angle.sin(), angle.cos(), 0.0);
+    // Where the edge is across the picture, by channel, in cm.
+    let edge = |sun: f32, eye: f32| -> [f32; 3] {
+        let floor = material(&[(Slot::Spec, 0.0), (Slot::ColorR, 0.2), (Slot::ColorG, 0.2), (Slot::ColorB, 0.2)], |_| {});
+        let black = material(&[(Slot::Spec, 0.0), (Slot::ColorR, 0.0), (Slot::ColorG, 0.0), (Slot::ColorB, 0.0)], |_| {});
+        let water = material(&[(Slot::Rough, 0.0), (Slot::Clear, 1.0)], |m| {
+            (m.ior, m.interior) = (n, Some(Medium::VACUUM));
+        });
+        let items = vec![
+            item(at(shapes::plane(90.0, 60.0), v3(0.0, -DEEP, 0.0)), floor, 1),
+            item(at(shapes::rounded_box(v3(100.0, DEEP + 1.0, 60.0), 0.01, 1), v3(0.0, -DEEP - 1.0, 0.0)), water, 2),
+            item(at(shapes::plane(90.0, 90.0), v3(45.0, 0.01, 0.0)), black, 3),
+        ];
+        // From where both the light and the view go straight down, or meet the
+        // water at a slant.
+        let on = v3(-if sun > 0.0 { aside(n) } else { 0.0 } - if eye > 0.0 { aside(n) } else { 0.0 }, 0.0, 0.0);
+        let far = 2000.0;
+        let scene = Scene {
+            items,
+            lights: vec![Light::new(LightShape::Sun { dir: way(sun, 1.0), angle: 0.002 }, V3::splat(1e6))],
+            camera: Camera {
+                xf: [Xf::look_at(on + way(eye, -1.0) * far, on, V3::Z); 2],
+                focal: 36.0 * far / ACROSS,
+                fstop: 1e6,
+                focus: [far; 2],
+                ..Camera::default()
+            },
+            ..Scene::default()
+        };
+        let set = Settings { w: SIDE, h: SIDE / 4, spp: 16, bounces: 8, ..Settings::default() };
+        let px = render(&scene, &mut ShotCache::default(), &set).beauty();
+        from_fn(|c| {
+            let level: Vec<f32> = (0..SIDE).map(|x| px.iter().skip(x).step_by(SIDE).map(|p| p.to_array()[c]).sum()).collect();
+            let half = level.iter().fold(0.0f32, |a, b| a.max(*b)) * 0.5;
+            let x = (1..SIDE).find(|&x| (level[x] < half) != (level[x - 1] < half)).expect("an edge");
+            (x as f32 - (level[x] - half) / (level[x] - level[x - 1])) * (ACROSS / SIDE as f32)
+        })
+    };
+    // Indices of water for the light of the three channels.
+    let [red, _, blue] = [1.3316f32, 1.3344, 1.3400].map(aside);
+    for (name, got, want) in [("light", edge(slope, 0.0), red - blue), ("view", edge(0.0, slope), (red - blue) * slope.cos())] {
+        let apart = (got[2] - got[0]).abs();
+        assert!((apart / want - 1.0).abs() < 0.12, "{name} at a slant: {apart} cm between blue and red instead of {want}: {got:?}");
+        assert!((got[1] - got[0]).abs() < 0.45 * apart && (got[1] - got[2]).abs() < apart, "{got:?}");
+    }
 }

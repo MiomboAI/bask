@@ -289,6 +289,14 @@ asked for; paths leave out what is held there
 (`Caustics::owns`). Chance has no part in it: caustics are free of noise and
 move as smoothly as the glass.
 
+Water and glass bend blue light more than red, so that every bright line on
+the floor of a pool has a blue edge and a yellow one. The blue light of a ray
+is one more such neighbour of its red (`Hues`), made where the ray is bent. A
+beam whose colours have parted lands as three patches, one for every channel of
+a picture. The view parts them too: paths know how much farther on they see
+blue light than red, and look the three up apart. Things seen through glass or
+water do not get such edges, only patterns of light.
+
 Lamps seen in drops, glass and mirrors are asked for by paths in place of
 their neighbours (`path/cone`): first order tells how these part where the
 surface bends. On ripples it tells far too much, as they bend to and fro. So

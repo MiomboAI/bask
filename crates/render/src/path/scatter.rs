@@ -337,10 +337,10 @@ impl Tracer<'_> {
     /// Light that arrives through glass or off mirrors, followed beforehand.
     fn focused(&self, p: &mut Paths, k: &Packet) {
         let (pos, nn, foot) = (k.at.to_lanes(), k.outward.to_lanes(), (k.faces.foot * 2.0).to_array());
-        let u = k.between_cells();
+        let (hue, u) = (self.hue(p, &k.idx, k.at, k.outward), k.between_cells());
         let mut found = [None; LANES];
         for l in (k.active & !k.bsdf.is_pure_mirror()).each() {
-            found[l] = self.r.caustics.at(k.faces.item[l], pos[l], nn[l], foot[l], u(l));
+            found[l] = self.r.caustics.seen(k.faces.item[l], pos[l], hue.lane(l), nn[l], foot[l], u(l));
         }
         if found.iter().all(|f| f.is_none()) {
             return;

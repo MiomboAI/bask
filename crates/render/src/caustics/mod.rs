@@ -21,6 +21,7 @@ pub use splat::Found;
 
 use crate::cells::{Cell, Cells};
 use crate::frame::Settings;
+use crate::neighbours::CHANNELS;
 use crate::path::surface::{look_up, surface, Faces};
 use crate::prepare::Prepared;
 use cast::Cast;
@@ -48,6 +49,8 @@ const SOFT: f32 = 0.35;
 /// Blur of the patches of light where they are looked at, in pixels: that of
 /// a cell and of interpolating between cells.
 const BLUR: f32 = 0.45;
+/// Colours seen this many pixels apart are looked up apart.
+const APART: f32 = 0.1;
 /// How much coarser patches may be where the camera does not look.
 const UNSEEN: f32 = 8.0;
 
@@ -105,20 +108,29 @@ impl Caustics {
         let splats: Vec<Splat> = landed
             .iter()
             .flatten()
-            .filter_map(|l| {
-                let b = &l.beam;
-                let faint = r.lights.level(b.o) * DIM;
-                Splat::new(l, 0.1 * blur(b.o)).thinned(faint, hash::unit(b.key))
-            })
+            .flat_map(|l| Splat::landed(l, 0.1 * blur(l.beam.o), r.lights.level(l.beam.o) * DIM, hash::unit(l.beam.key)))
             .collect();
         Caustics { splats: Splats::new(splats), cells: Cells::new(squares.len() * 4), grain, owned, items }
     }
 
     /// Light at `p`, on the surface of `item` with normal `n`, that came
     /// through glass or off a mirror, in the detail that a pixel `size` cm
-    /// wide shows. Interpolated by random numbers `u`.
+    /// wide shows. Interpolated by random numbers `u`. Who looks through water or
+    /// glass sees the blue light of a place that lies `hue` further along the
+    /// surface than that of the red.
     #[inline(always)]
-    pub fn at(&self, item: u32, p: V3, n: V3, size: f32, u: [f32; 3]) -> Option<Found> {
+    pub fn seen(&self, item: u32, p: V3, hue: V3, n: V3, size: f32, u: [f32; 3]) -> Option<Found> {
+        if hue.len2() < (APART * size).powi(2) {
+            return self.at(item, p, n, size, u);
+        }
+        let all = CHANNELS.map(|(aside, _)| self.at(item, p + hue * aside, n, size, u));
+        let flux = V3::new(all[0].map_or(0.0, |f| f.flux.x), all[1].map_or(0.0, |f| f.flux.y), all[2].map_or(0.0, |f| f.flux.z));
+        let d = all.into_iter().flatten().fold(V3::ZERO, |s, f| s + f.d * f.flux.max_comp());
+        (flux.max_comp() > 0.0).then(|| Found { flux, d: d.norm() })
+    }
+
+    #[inline(always)]
+    fn at(&self, item: u32, p: V3, n: V3, size: f32, u: [f32; 3]) -> Option<Found> {
         if self.splats.is_empty() {
             return None;
         }

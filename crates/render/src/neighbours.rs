@@ -5,6 +5,9 @@
 //! across the place they start from and two across the directions. They follow
 //! every mirror and lens exactly to first order (Igehy 1999), so the central
 //! ray knows the shape of the bundle wherever it goes.
+//!
+//! The colours of a ray part in the same way, so blue light is one more such
+//! neighbour of red light (`Hues`), only that it is made where the ray is bent.
 
 use em_base::{Fx8, V3x8, V3};
 use std::f32::consts::PI;
@@ -59,11 +62,20 @@ impl Vector for V3x8 {
 }
 
 #[derive(Copy, Clone)]
-pub struct Neighbours<V> {
+pub struct Neighbours<V, const N: usize = 4> {
     /// Change of the origin and of the direction.
-    pub dp: [V; 4],
-    pub dd: [V; 4],
+    pub dp: [V; N],
+    pub dd: [V; N],
 }
+
+/// How blue light runs beside red, for bodies described for yellow light.
+pub type Hues<V> = Neighbours<V, 1>;
+
+/// Where the light of the three channels of a picture lies between red (0) and
+/// blue (1), against yellow; and how wide each of them is. From the spectrum of
+/// sunlight, the response of the eye and the indices of water; those of glass
+/// lie alike.
+pub const CHANNELS: [(f32, f32); 3] = [(-0.24, 0.15), (0.23, 0.18), (1.18, 0.28)];
 
 /// Shading normal at a point and how it changes along the surface: for a step
 /// `v` by the sum of `slope * v.dot(way)`.
@@ -110,6 +122,9 @@ pub struct Bend<S> {
     d: S,
     n: S,
     gain: S,
+    /// How `d` and `n` change with the index of refraction, per part of itself by
+    /// which the one behind is greater.
+    hue: [S; 2],
 }
 
 impl<S: Scalar> Bend<S> {
@@ -117,14 +132,15 @@ impl<S: Scalar> Bend<S> {
     #[inline(always)]
     pub fn mirror(cos: S) -> Bend<S> {
         let two = S::of(2.0);
-        Bend { d: S::of(1.0), n: -(two * cos), gain: -two }
+        Bend { d: S::of(1.0), n: -(two * cos), gain: -two, hue: [S::of(0.0); 2] }
     }
 
     /// The way into something else, `near` the index of refraction before over
     /// that behind, `deep` the cosine there, less than zero as well.
     #[inline(always)]
     pub fn lens(near: S, cos: S, deep: S) -> Bend<S> {
-        Bend { d: near, n: deep - near * cos, gain: near * near * cos / deep - near }
+        let turn = near * near * (S::of(1.0) - cos * cos) / deep;
+        Bend { d: near, n: deep - near * cos, gain: near * near * cos / deep - near, hue: [-near, turn + near * cos] }
     }
 
     #[inline(always)]
@@ -133,7 +149,18 @@ impl<S: Scalar> Bend<S> {
     }
 }
 
-impl<V: Vector> Neighbours<V> {
+impl<V: Vector> Hues<V> {
+    /// Leave a surface where the index of refraction behind it, over that before,
+    /// is greater for blue light than for red by the part `parts` of itself.
+    #[inline(always)]
+    pub fn part(self, d: V, c: &Curve<V>, bend: &Bend<V::Scalar>, parts: V::Scalar) -> Self {
+        let mut on = self.turn(d, c, bend);
+        on.dd[0] = on.dd[0] + (d * bend.hue[0] + c.n * bend.hue[1]) * parts;
+        on
+    }
+}
+
+impl<V: Vector, const N: usize> Neighbours<V, N> {
     /// Travel `t` along `d` without meeting anything that matters.
     #[inline(always)]
     pub fn pass(&mut self, t: V::Scalar) {
@@ -146,7 +173,7 @@ impl<V: Vector> Neighbours<V> {
     /// normal `ng`, where `per` is -1 over the cosine between the two. Tells
     /// how much further that is for each.
     #[inline(always)]
-    pub fn land(&mut self, d: V, ng: V, per: V::Scalar) -> [V::Scalar; 4] {
+    pub fn land(&mut self, d: V, ng: V, per: V::Scalar) -> [V::Scalar; N] {
         std::array::from_fn(|k| {
             let longer = self.dp[k].dot(ng) * per;
             self.dp[k] = self.dp[k] + d * longer;
@@ -157,7 +184,7 @@ impl<V: Vector> Neighbours<V> {
     /// Leave a surface on which `d` turned into something else.
     #[inline(always)]
     pub fn turn(mut self, d: V, c: &Curve<V>, bend: &Bend<V::Scalar>) -> Self {
-        for k in 0..4 {
+        for k in 0..N {
             let n = c.along(self.dp[k]);
             let turn = self.dd[k].dot(c.n) + d.dot(n);
             self.dd[k] = self.dd[k] * bend.d + n * bend.n + c.n * (bend.gain * turn);

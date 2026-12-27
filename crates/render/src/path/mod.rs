@@ -25,7 +25,7 @@ use crate::frame::{Part, Settings, PARTS};
 use crate::lens::Lens;
 use crate::lights::{Facing, Sees};
 use crate::media::offsets;
-use crate::neighbours::Neighbours;
+use crate::neighbours::{Hues, Neighbours};
 use crate::places::Asked;
 use crate::prepare::Prepared;
 use crate::rush::{Cast, Told};
@@ -131,6 +131,8 @@ struct Paths {
     /// Other rays of the pixel where the path last set out, if they are known.
     neighbours: Neighbours<Vec<V3>>,
     beside: Vec<Beside>,
+    /// And how its colours part, which they do only where neighbours are known.
+    hues: Hues<Vec<V3>>,
     /// Has a next wave.
     goes_on: Vec<bool>,
     // Results, as `Frame` describes them.
@@ -189,6 +191,7 @@ impl Paths {
             chain: vec![Chain::Seen; n],
             neighbours: Neighbours { dp: from_fn(|_| v()), dd: from_fn(|_| v()) },
             beside: vec![Beside::Lens; n],
+            hues: Hues { dp: [v()], dd: [v()] },
             goes_on: vec![false; n],
             light: from_fn(|_| v()),
             body: v(),
@@ -226,6 +229,7 @@ impl Paths {
         twice(&mut self.part, i);
         twice(&mut self.chain, i);
         self.neighbours.dp.iter_mut().chain(&mut self.neighbours.dd).for_each(|v| twice(v, i));
+        self.hues.dp.iter_mut().chain(&mut self.hues.dd).for_each(|v| twice(v, i));
         twice(&mut self.beside, i);
         self.goes_on.push(false);
         let nothing = [&mut self.body, &mut self.gloss, &mut self.normal, &mut self.pos];

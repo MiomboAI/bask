@@ -12,7 +12,7 @@ use super::surface::Faces;
 use super::{Chain, Paths, Shift, Tracer, LANES};
 use crate::bodies::{Crossing, Inside};
 use crate::frame::Settings;
-use crate::neighbours::{Bend, Curve, Neighbours, PEAK, REACH};
+use crate::neighbours::{Bend, Curve, Hues, Neighbours, PEAK, REACH};
 use em_base::{Fx8, Mx8, V3x8, V3};
 use em_scene::Camera;
 use em_shade::Bsdf;
@@ -79,12 +79,25 @@ pub(super) struct Cone {
     /// back and let across.
     known: Mx8,
     after: [Neighbours<V3x8>; 2],
+    hues: [Hues<V3x8>; 2],
 }
 
 /// Lane by lane one or the other.
-fn select(m: Mx8, a: &Neighbours<V3x8>, b: &Neighbours<V3x8>) -> Neighbours<V3x8> {
-    let pick = |a: &[V3x8; 4], b: &[V3x8; 4]| from_fn(|k| V3x8::select(m, a[k], b[k]));
+fn select<const N: usize>(m: Mx8, a: &Neighbours<V3x8, N>, b: &Neighbours<V3x8, N>) -> Neighbours<V3x8, N> {
+    let pick = |a: &[V3x8; N], b: &[V3x8; N]| from_fn(|k| V3x8::select(m, a[k], b[k]));
     Neighbours { dp: pick(&a.dp, &b.dp), dd: pick(&a.dd, &b.dd) }
+}
+
+/// Those of the paths `idx`, or what is kept of them.
+fn kept<const N: usize>(all: &Neighbours<Vec<V3>, N>, idx: &[u32; LANES]) -> Neighbours<V3x8, N> {
+    let of = |v: &[Vec<V3>; N]| from_fn(|k| V3x8::load_at(&v[k], idx));
+    Neighbours { dp: of(&all.dp), dd: of(&all.dd) }
+}
+fn keep<const N: usize>(all: &mut Neighbours<Vec<V3>, N>, idx: &[u32; LANES], lanes: Mx8, on: &Neighbours<V3x8, N>) {
+    for k in 0..N {
+        on.dp[k].store_at(&mut all.dp[k], idx, lanes);
+        on.dd[k].store_at(&mut all.dd[k], idx, lanes);
+    }
 }
 
 impl Cone {
@@ -97,12 +110,9 @@ impl Cone {
     /// The paths `idx` that are set in `lanes` go on, across the surface where
     /// `crossed` is set.
     pub fn store(&self, p: &mut Paths, idx: &[u32; LANES], lanes: Mx8, crossed: Mx8) {
-        let on = select(crossed, &self.after[1], &self.after[0]);
         let lanes = lanes & self.known;
-        for k in 0..4 {
-            on.dp[k].store_at(&mut p.neighbours.dp[k], idx, lanes);
-            on.dd[k].store_at(&mut p.neighbours.dd[k], idx, lanes);
-        }
+        keep(&mut p.neighbours, idx, lanes, &select(crossed, &self.after[1], &self.after[0]));
+        keep(&mut p.hues, idx, lanes, &select(crossed, &self.hues[1], &self.hues[0]));
         lanes.each().for_each(|l| p.beside[idx[l] as usize] = Beside::Known);
     }
 
@@ -181,8 +191,7 @@ impl Tracer<'_> {
     /// Neighbours of the paths `idx` where these have come to the points `at`,
     /// as far as they are known.
     fn neighbours(&self, p: &Paths, idx: &[u32; LANES], at: V3x8) -> Neighbours<V3x8> {
-        let kept = |v: &[Vec<V3>; 4]| from_fn(|k| V3x8::load_at(&v[k], idx));
-        let mut near = Neighbours { dp: kept(&p.neighbours.dp), dd: kept(&p.neighbours.dd) };
+        let mut near = kept(&p.neighbours, idx);
         let fresh = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((p.beside[idx[l] as usize] == Beside::Lens) as u32) << l));
         if fresh.any() {
             let lens = from_lens(&self.r.scene.camera, self.set, V3x8::load_at(&p.d, idx), Fx8::load_at(&p.s, idx));
@@ -190,6 +199,21 @@ impl Tracer<'_> {
         }
         near.pass((at - V3x8::load_at(&p.from, idx)).len());
         near
+    }
+
+    /// How much further along a surface with normal `ng` than its red light the
+    /// blue light of the paths `idx` comes from, which have met it at the points
+    /// `at`.
+    pub(super) fn hue(&self, p: &Paths, idx: &[u32; LANES], at: V3x8, ng: V3x8) -> V3x8 {
+        let hues = self.parted(p, idx, at, ng);
+        V3x8::select(self.known(p, idx), hues.dp[0], V3x8::zero())
+    }
+
+    fn parted(&self, p: &Paths, idx: &[u32; LANES], at: V3x8, ng: V3x8) -> Hues<V3x8> {
+        let (mut hues, d) = (kept(&p.hues, idx), V3x8::load_at(&p.d, idx));
+        hues.pass((at - V3x8::load_at(&p.from, idx)).len());
+        hues.land(d, ng, (-d.dot(ng)).max(Fx8::splat(0.02)).recip());
+        hues
     }
 
     /// Where the lens shows what the paths `idx` come upon in their directions
@@ -235,6 +259,7 @@ impl Tracer<'_> {
         let d = V3x8::load_at(&p.d, idx);
         let mut near = self.neighbours(p, idx, f.at.p);
         near.land(d, f.ng, (-d.dot(f.ng)).max(Fx8::splat(0.02)).recip());
+        let hues = self.parted(p, idx, f.at.p, f.ng);
 
         let (n, one) = (bsdf.normal(), Fx8::one());
         let (ways, slopes) = f.at.turns();
@@ -258,6 +283,7 @@ impl Tracer<'_> {
             least: (APART * again(self.set)).powi(-2),
             known,
             after: bends.map(|b| near.turn(V3x8::load_at(&p.d, idx), &c, &b)),
+            hues: bends.map(|b| hues.part(V3x8::load_at(&p.d, idx), &c, &b, over.parts)),
         };
         cone.density = cone.spread(Fx8::splat(f32::INFINITY)).1;
         cone.lanes = cone.lanes & cone.density.lt(Fx8::splat(CLOSE));

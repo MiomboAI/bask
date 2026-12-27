@@ -87,8 +87,11 @@ pub struct Material {
     pub program: Program,
     /// Which slot each program output drives.
     pub slots: Vec<Slot>,
-    /// Index of refraction of the body.
+    /// Index of refraction of the body for yellow light.
     pub ior: f32,
+    /// How little it parts colours: Abbe's number, what the index exceeds that of
+    /// air by, over the difference between blue and red light.
+    pub abbe: f32,
     /// Metals: reflectance near the rim relative to a plain Schlick curve.
     pub rim: V3,
     /// Zero-thickness sheet: light crosses without refracting (window, bubble, leaf).
@@ -109,6 +112,7 @@ impl Default for Material {
             program: Program::default(),
             slots: vec![],
             ior: 1.5,
+            abbe: Material::ABBE,
             rim: V3::ONE,
             thin: false,
             interior: None,
@@ -119,6 +123,9 @@ impl Default for Material {
 }
 
 impl Material {
+    /// Abbe's number of water, and nearly that of most clear things.
+    pub const ABBE: f32 = 56.0;
+
     pub fn drives(&self, s: Slot) -> bool {
         self.slots.contains(&s)
     }

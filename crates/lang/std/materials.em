@@ -501,6 +501,7 @@ mat rust color=rgb(.175,.058,.018)
 // ---- Clear things. tint is what is left of white light after depth cm,
 // absorb what is lost per cm; for drinks it is fitted to the light through a
 // glass of 6 cm, since three numbers cannot follow a spectrum at all depths.
+// abbe says how little a thing parts colours: 56 for water and most others.
 // No glass is quite flat.
 
 // Clear, faintly green where it is thick. For vessels and solid things; a pane
@@ -511,6 +512,7 @@ mat glass
   clear = 1
   rough = 0
   ior = 1.52
+  abbe = 62
   tint = rgb(.93,.97,.95)
   depth = 8
   rank = 2
@@ -531,6 +533,7 @@ mat cobalt : bottle
 mat crystal : glass
   stock = 3.1,4,900
   ior = 1.56
+  abbe = 47
   tint = rgb(.985,.985,.985)
   bump = .0005*sfbm(p*.3+id*50,2)
 // A thin pane of glass.

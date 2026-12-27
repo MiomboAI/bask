@@ -102,9 +102,10 @@ struct Interface {
     /// Geometric normal, facing the beam.
     ng: V3,
     curve: Curve<V3>,
-    /// Far index of refraction over near, and what the beam is inside of once
-    /// it has crossed.
+    /// Far index of refraction over near, the part of itself by which it is
+    /// greater for blue light, and what the beam is inside of once it has crossed.
     eta: f32,
+    parts: f32,
     far: Inside,
     /// The part that is not cut out.
     solid: f32,
@@ -162,6 +163,7 @@ impl Follower<'_> {
                     ng: f.ng.lane(l),
                     curve: curves[l],
                     eta: over.eta.lane(l),
+                    parts: over.parts.lane(l),
                     far: over.far[l],
                     solid: solid.lane(l),
                     mirror: mirror.has(l),
@@ -211,7 +213,7 @@ impl Follower<'_> {
         if let Some(b) = off(Beam { power: b.power * at.back, ..b }.reflect(&at.curve), 1.0) {
             self.keep(b, full, 2);
         }
-        let through = Beam { power: b.power * at.across, inside: at.far, ..b }.refract(&at.curve, at.eta);
+        let through = Beam { power: b.power * at.across, inside: at.far, ..b }.refract(&at.curve, at.eta, at.parts);
         if let Some(b) = through.and_then(|b| off(b, -1.0)) {
             self.keep(b, full, 3);
         }

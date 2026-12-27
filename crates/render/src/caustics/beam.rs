@@ -5,7 +5,7 @@
 //! light.
 
 use crate::bodies::Inside;
-use crate::neighbours::{Bend, Curve, Neighbours};
+use crate::neighbours::{Bend, Curve, Hues, Neighbours};
 use em_base::V3;
 
 #[derive(Copy, Clone)]
@@ -13,6 +13,8 @@ pub struct Beam {
     pub o: V3,
     pub d: V3,
     pub near: Neighbours<V3>,
+    /// How its colours part.
+    pub hues: Hues<V3>,
     /// Flux carried, lumen.
     pub power: V3,
     /// Shutter time in [0, 1].
@@ -34,7 +36,8 @@ impl Beam {
     /// A beam that sets out from `o`.
     pub fn new(o: V3, d: V3, dp: [V3; 4], dd: [V3; 4], power: V3) -> Beam {
         let inside = Inside::AIR;
-        Beam { o, d, near: Neighbours { dp, dd }, power, s: 0.0, inside, key: 0, tile: 0, bends: 0, leg: 0.0, longer: [0.0; 4] }
+        let hues = Hues { dp: [V3::ZERO], dd: [V3::ZERO] };
+        Beam { o, d, near: Neighbours { dp, dd }, hues, power, s: 0.0, inside, key: 0, tile: 0, bends: 0, leg: 0.0, longer: [0.0; 4] }
     }
 
     /// Travel `t` without meeting anything that matters.
@@ -42,6 +45,7 @@ impl Beam {
         self.o += self.d * t;
         self.leg += t;
         self.near.pass(t);
+        self.hues.pass(t);
     }
 
     /// Travel to a surface point `p` at distance `t`; origins of neighbouring
@@ -50,6 +54,8 @@ impl Beam {
         let cos = self.d.dot(ng);
         let cos = cos.abs().max(0.02).copysign(cos);
         self.near.pass(t);
+        self.hues.pass(t);
+        self.hues.land(self.d, ng, -1.0 / cos);
         let longer = self.near.land(self.d, ng, -1.0 / cos);
         self.longer.iter_mut().zip(longer).for_each(|(l, more)| *l += more);
         self.leg += t;
@@ -57,22 +63,23 @@ impl Beam {
     }
 
     /// Go on as `bend` says.
-    fn turned(self, c: &Curve<V3>, bend: Bend<f32>) -> Beam {
-        let near = self.near.turn(self.d, c, &bend);
-        Beam { d: bend.apply(self.d, c.n).norm(), near, bends: self.bends + 1, leg: 0.0, longer: [0.0; 4], ..self }
+    fn turned(self, c: &Curve<V3>, bend: Bend<f32>, parts: f32) -> Beam {
+        let (near, hues) = (self.near.turn(self.d, c, &bend), self.hues.part(self.d, c, &bend, parts));
+        Beam { d: bend.apply(self.d, c.n).norm(), near, hues, bends: self.bends + 1, leg: 0.0, longer: [0.0; 4], ..self }
     }
 
     /// Continue in the mirror direction about the normal of `c`.
     pub fn reflect(self, c: &Curve<V3>) -> Beam {
-        self.turned(c, Bend::mirror(self.d.dot(c.n)))
+        self.turned(c, Bend::mirror(self.d.dot(c.n)), 0.0)
     }
 
-    /// Continue refracted; `eta` is the far index over the near one. `None`
-    /// beyond the critical angle.
-    pub fn refract(self, c: &Curve<V3>, eta: f32) -> Option<Beam> {
+    /// Continue refracted; `eta` is the far index over the near one, and `parts`
+    /// the part of itself by which it is greater for blue light than for red.
+    /// `None` beyond the critical angle.
+    pub fn refract(self, c: &Curve<V3>, eta: f32, parts: f32) -> Option<Beam> {
         let (near, cos) = (1.0 / eta, self.d.dot(c.n));
         let deep = 1.0 - near * near * (1.0 - cos * cos);
-        (deep > 1e-6).then(|| self.turned(c, Bend::lens(near, cos, -deep.sqrt())))
+        (deep > 1e-6).then(|| self.turned(c, Bend::lens(near, cos, -deep.sqrt()), parts))
     }
 
     /// Distance to the neighbouring beams relative to what blurs them anyway:
@@ -105,7 +112,8 @@ mod tests {
 
     /// Refract into a glass ball, reflect once inside, refract out, and land
     /// on a plane. Returns the landing point.
-    fn through_ball(o: V3, d: V3, mut beam: Option<&mut Beam>) -> V3 {
+    fn through_ball(o: V3, d: V3, index: f32, mut beam: Option<&mut Beam>) -> V3 {
+        const PARTS: f32 = 1.0;
         let r = 2.0;
         let (mut o, mut d) = (o, d);
         for step in 0..3 {
@@ -118,8 +126,8 @@ mod tests {
             let (a, c) = n.basis();
             let sign = if step == 0 { 1.0 } else { -1.0 };
             let curve = Curve { n, ways: [a, c], slopes: [a * (sign / r), c * (sign / r)] };
-            let eta = if step == 0 { 1.5 } else { 1.0 / 1.5 };
-            let bend = |b: &Beam| if step == 1 { b.reflect(&curve) } else { b.refract(&curve, eta).unwrap() };
+            let (eta, parts) = if step == 0 { (index, PARTS) } else { (1.0 / index, -PARTS) };
+            let bend = |b: &Beam| if step == 1 { b.reflect(&curve) } else { b.refract(&curve, eta, parts).unwrap() };
             if let Some(b) = beam.as_deref_mut() {
                 b.arrive(t, p, out);
                 *b = bend(b);
@@ -144,17 +152,19 @@ mod tests {
         let (a, b) = d.basis();
         let h = 1e-2;
         let mut beam = Beam::new(o, d, [a, b, V3::ZERO, V3::ZERO], [V3::ZERO, V3::ZERO, a, b], V3::ONE);
-        through_ball(o, d, Some(&mut beam));
+        through_ball(o, d, 1.5, Some(&mut beam));
         let both = |f: &dyn Fn(f32) -> V3| (f(h) - f(-h)) / (2.0 * h);
         let want = [
-            both(&|h| through_ball(o + a * h, d, None)),
-            both(&|h| through_ball(o + b * h, d, None)),
-            both(&|h| through_ball(o, (d + a * h).norm(), None)),
-            both(&|h| through_ball(o, (d + b * h).norm(), None)),
+            both(&|h| through_ball(o + a * h, d, 1.5, None)),
+            both(&|h| through_ball(o + b * h, d, 1.5, None)),
+            both(&|h| through_ball(o, (d + a * h).norm(), 1.5, None)),
+            both(&|h| through_ball(o, (d + b * h).norm(), 1.5, None)),
+            // And how light lands for which the glass has another index.
+            both(&|h| through_ball(o, d, 1.5 * (1.0 + h), None)),
         ];
-        for k in 0..4 {
-            let e = (beam.near.dp[k] - want[k]).len() / want[k].len();
-            assert!(e < 0.02, "differential {k}: {:?} instead of {:?}", beam.near.dp[k], want[k]);
+        for (k, (got, want)) in beam.near.dp.iter().chain(&beam.hues.dp).zip(want).enumerate() {
+            let e = (*got - want).len() / want.len();
+            assert!(e < 0.02, "differential {k}: {got:?} instead of {want:?}");
         }
     }
 }
