@@ -43,6 +43,9 @@ pub struct Print {
     black: V3x8,
     /// Clear film minus black.
     span: V3x8,
+    /// Code value that is made black, and what makes the other end white.
+    floor: Fx8,
+    stretch: Fx8,
     mono: Option<V3x8>,
 }
 
@@ -58,6 +61,8 @@ impl Print {
             lights: V3x8::splat(even(look.lights)),
             black: V3x8::splat(look.black - (look.paper - look.black) * (DENSEST / (1.0 - DENSEST))),
             span: V3x8::splat((look.paper - look.black) / (1.0 - DENSEST)),
+            floor: Fx8::splat(paper.ends[0]),
+            stretch: Fx8::splat(1.0 / (paper.ends[1] - paper.ends[0])),
             mono: (look.mono.max_comp() > 0.0)
                 .then(|| V3x8::splat(look.mono / (look.mono.x + look.mono.y + look.mono.z))),
         }
@@ -95,7 +100,8 @@ impl Print {
         // Tints cross over around mid grey, which stays put.
         let c = c * V3x8::mix(self.shadows, self.lights, l.sqrt());
         let c = self.black + self.span * c;
-        V3x8::new(encode(c.x), encode(c.y), encode(c.z))
+        let code = |x: Fx8| ((encode(x) - self.floor) * self.stretch).saturate();
+        V3x8::new(code(c.x), code(c.y), code(c.z))
     }
 }
 
@@ -161,7 +167,7 @@ mod tests {
     /// contrast of the picture asks for.
     #[test]
     fn hard_paper_leaves_colours_alone() {
-        let print = |c: V3, grade: f32| tone(c, &Look::default(), Paper { grade, middle: 0.0 });
+        let print = |c: V3, grade: f32| tone(c, &Look::default(), Paper { grade, ..Paper::default() });
         let red = print(v3(0.72, 0.034, 0.004), 1.4);
         assert!(red.x > 0.7 && red.z < 0.12, "{red:?}");
         for c in [v3(0.24, 0.18, 0.12), v3(0.2, 0.09, 0.025)] {

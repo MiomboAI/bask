@@ -2,7 +2,8 @@
 //! photographer does: read the light that falls on the subject, glance at
 //! how bright the picture is, make sure the highlights hold, and leave dim
 //! scenes dim and candle light golden. Then choose the paper: harder for a
-//! scene of little contrast, softer for a harsh one.
+//! scene of little contrast, softer for a harsh one, and exposed until its
+//! darkest corner is black.
 
 use crate::develop::tone;
 use em_base::{color, V3};
@@ -19,16 +20,18 @@ pub struct Exposure {
 }
 
 /// Contrast of the print. Tones move apart by the factor `grade`, except the
-/// one `middle` stops from mid grey, which stays as it is.
+/// one `middle` stops from mid grey, which stays as it is; and what would come
+/// out with the code values `ends`, of 1, comes out black and white.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Paper {
     pub grade: f32,
     pub middle: f32,
+    pub ends: [f32; 2],
 }
 
 impl Default for Paper {
     fn default() -> Paper {
-        Paper { grade: 1.0, middle: 0.0 }
+        Paper { grade: 1.0, middle: 0.0, ends: [0.0, 1.0] }
     }
 }
 
@@ -80,6 +83,10 @@ const SPREAD: f32 = 0.22;
 /// grades there are.
 const ANSWER: f32 = 0.65;
 const GRADES: [f32; 2] = [0.85, 1.6];
+/// Code values, of 1, of the darkest and of the brightest hundredth of a
+/// photograph, and how far black and white are moved for them at most.
+const RANGE: [f32; 2] = [0.03, 0.94];
+const MOVES: f32 = 0.08;
 
 /// What the meter sees in one direction.
 struct Patch {
@@ -112,31 +119,53 @@ pub fn meter(frames: &[Frame], look: &Look) -> Exposure {
 }
 
 /// The paper on which these tones, in the light that `gain` lets through,
-/// come close to the spread that photographs have.
+/// come close to the spread and to the range that photographs have.
 fn paper(patches: &[Vec<Patch>], gain: V3) -> Paper {
     let count = patches.iter().map(Vec::len).sum::<usize>().max(1) as f32;
     let stop = |p: &Patch| ((p.light * gain).luma().max(1e-9) / 0.18).log2().clamp(-5.0, 3.0);
     let middle = patches.iter().flatten().map(stop).sum::<f32>() / count;
-    let spread = |grade: f32| {
-        let paper = Paper { grade, middle };
-        let deviation = |f: &Vec<Patch>| {
-            let codes: Vec<f32> = f.iter().map(|p| tone(p.light * gain, &Look::default(), paper).luma()).collect();
-            let n = codes.len().max(1) as f32;
-            let mean = codes.iter().sum::<f32>() / n;
-            (codes.iter().map(|c| (c - mean).powi(2)).sum::<f32>() / n).sqrt()
-        };
-        patches.iter().map(deviation).sum::<f32>() / patches.len() as f32
+    let print = |grade: f32| {
+        let paper = Paper { grade, middle, ..Paper::default() };
+        let code = |p: &Patch| tone(p.light * gain, &Look::default(), paper).luma();
+        let prints: Vec<Vec<f32>> = patches.iter().map(|f| f.iter().map(code).collect()).collect();
+        let ends = ends(&prints);
+        (Paper { ends, ..paper }, prints.iter().map(|p| deviation(p)).sum::<f32>() / prints.len() as f32 / (ends[1] - ends[0]))
     };
     let (mut lo, mut hi) = (0.5f32, 4.0f32);
     for _ in 0..10 {
         let mid = (lo * hi).sqrt();
-        if spread(mid) < SPREAD {
+        if print(mid).1 < SPREAD {
             lo = mid;
         } else {
             hi = mid;
         }
     }
-    Paper { grade: lo.powf(ANSWER).clamp(GRADES[0], GRADES[1]), middle }
+    print(lo.powf(ANSWER).clamp(GRADES[0], GRADES[1])).0
+}
+
+fn deviation(codes: &[f32]) -> f32 {
+    let n = codes.len().max(1) as f32;
+    let mean = codes.iter().sum::<f32>() / n;
+    (codes.iter().map(|c| (c - mean).powi(2)).sum::<f32>() / n).sqrt()
+}
+
+/// Which code values should be black and white, so that these pictures come
+/// closer to the range of a photograph. What has it already is left alone.
+fn ends(prints: &[Vec<f32>]) -> [f32; 2] {
+    let at = |share: f32| {
+        let of = |p: &Vec<f32>| {
+            let mut p = p.clone();
+            p.sort_by(f32::total_cmp);
+            p.get((p.len() as f32 * share) as usize).copied()
+        };
+        let all: Vec<f32> = prints.iter().filter_map(of).collect();
+        all.iter().sum::<f32>() / all.len().max(1) as f32
+    };
+    let (dark, bright) = (at(0.01), at(0.99));
+    let to = [dark - ANSWER * (dark - RANGE[0]).max(0.0), bright + ANSWER * (RANGE[1] - bright).max(0.0)];
+    let slope = (bright - dark).max(0.1) / (to[1] - to[0]).max(0.1);
+    let black = dark - to[0] * slope;
+    [black.clamp(0.0, MOVES), (black + slope).clamp(1.0 - MOVES, 1.0)]
 }
 
 fn patches(f: &Frame) -> Vec<Patch> {
@@ -400,6 +429,18 @@ mod tests {
         assert!(on_it[0] < plain[0] - 0.01 && on_it[1] > plain[1] + 0.01, "{plain:?} {on_it:?}");
         // Whoever sets the exposure by hand gets what they set.
         assert_eq!(shot(&flat, &Look { ev100: Some(9.0), ..Look::default() }).paper, Paper::default());
+    }
+
+    /// Pictures without black or white get some of it, those with both stay as
+    /// they are, and fog does not turn into night.
+    #[test]
+    fn prints_reach_black_and_white() {
+        let ramp = |lo: f32, hi: f32| vec![(0..1000).map(|i| lo + (hi - lo) * i as f32 / 999.0).collect::<Vec<f32>>()];
+        assert_eq!(ends(&ramp(0.0, 1.0)), [0.0, 1.0]);
+        assert_eq!(ends(&ramp(0.3, 0.6)), [MOVES, 1.0 - MOVES]);
+        let [black, white] = ends(&ramp(0.05, 0.9));
+        let print = |c: f32| (c - black) / (white - black);
+        assert!((0.025..0.045).contains(&print(0.0585)) && (0.91..0.93).contains(&print(0.8915)), "{black} {white}");
     }
 
     #[test]

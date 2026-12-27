@@ -12,6 +12,9 @@ pub(crate) const NUMBERS: &[&str] = &["ev", "ev100", "white", "warmth", "contras
 const COLORS: &[&str] = &["shadows", "lights", "black", "paper"];
 pub(crate) const WORDS: &[&str] = &["warm", "cool", "bright", "dark", "moody", "soft", "punchy", "faded", "mono", "clean"];
 
+/// Light that comes back from the blacks of a print that has faded.
+const FADED: V3 = v3(0.0035, 0.0032, 0.003);
+
 /// Response of an ordinary black-and-white film.
 const PANCHROMATIC: V3 = v3(0.30, 0.52, 0.18);
 
@@ -65,7 +68,7 @@ fn word(look: &mut Look, w: &str) {
         "faded" => {
             look.contrast *= 0.86;
             look.saturation *= 0.8;
-            look.black = look.black * 2.2;
+            look.black += FADED;
         }
         "mono" => look.mono = PANCHROMATIC,
         _ => {
