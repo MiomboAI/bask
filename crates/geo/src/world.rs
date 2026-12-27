@@ -6,7 +6,7 @@ use crate::mesh::Mesh;
 use crate::Spring;
 use em_base::simd::fetch;
 use em_base::{par, Aabb, Fx8, Mx8, Xf, Xf8, LANES, V3, V3x8};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Eight triangles tested together. Unused lanes are degenerate and belong to
 /// triangle `VACANT`.
@@ -32,7 +32,16 @@ type Tri8Motion = [V3x8; 3];
 #[derive(Clone)]
 pub struct Shape {
     pub mesh: Mesh,
-    pub(crate) vertices: Vec<Vertex>,
+    bounds: Aabb,
+    /// Takes longer to make than many a mesh, so it waits for the first world
+    /// that the shape is part of. Much of what is laid out is never traced.
+    index: OnceLock<Index>,
+}
+
+/// What rays need to find their way through a mesh.
+#[derive(Clone)]
+struct Index {
+    vertices: Vec<Vertex>,
     tris: Vec<Tri8>,
     /// Parallel to `tris` when the mesh deforms, otherwise empty.
     moves: Vec<Tri8Motion>,
@@ -106,58 +115,30 @@ fn packet(mesh: &Mesh, id: [u32; 8]) -> (Tri8, Option<Tri8Motion>) {
     (Tri8 { v0, e1, e2, id }, moves)
 }
 
-impl Shape {
-    pub fn new(mesh: Mesh) -> Shape {
-        assert!(mesh.motion.is_empty() || mesh.motion.len() == mesh.p.len(), "one motion vector per vertex");
-        let boxes = batched(mesh.tri.len(), |t| around(&mesh, t));
+impl Index {
+    fn new(mesh: &Mesh) -> Index {
+        let boxes = batched(mesh.tri.len(), |t| around(mesh, t));
         let mut ids = Vec::with_capacity(boxes.len() / 4 + 1);
         let bvh = Bvh8::build(&boxes, 8, |leaf| {
             ids.push(std::array::from_fn(|i| leaf.get(i).copied().unwrap_or(VACANT)));
             ids.len() as u32 - 1
         });
-        Shape::filled(mesh, ids, bvh)
+        Index::filled(mesh, ids, bvh)
     }
 
-    /// The same triangles after their corners have moved: `mesh` may differ
-    /// from this shape's in places, normals and motion, not in what joins
-    /// what. Several times quicker than a new shape, unless neighbours have
-    /// parted and it takes a new one.
-    pub fn moved(&self, mesh: Mesh) -> Shape {
-        assert!(mesh.is_built_like(&self.mesh), "a shape moves, but stays the same shape");
+    /// That of `mesh`, which has the triangles this one was made for, moved.
+    /// None if neighbours have parted so far that it takes a new one.
+    fn refit(&self, mesh: &Mesh) -> Option<Index> {
         let ids: Vec<[u32; 8]> = self.tris.iter().map(|t| t.id).collect();
-        let leaf = |k: usize| ids[k].iter().filter(|&&t| t != VACANT).fold(Aabb::EMPTY, |b, &t| b.union(&around(&mesh, t as usize)));
+        let leaf = |k: usize| ids[k].iter().filter(|&&t| t != VACANT).fold(Aabb::EMPTY, |b, &t| b.union(&around(mesh, t as usize)));
         let boxes = batched(ids.len(), leaf);
         let bvh = self.bvh.refit(|k| boxes[k as usize]);
-        if bvh.cost() > self.bvh.cost() * PARTED {
-            return Shape::new(mesh);
-        }
-        Shape::filled(mesh, ids, bvh)
+        (bvh.cost() <= self.bvh.cost() * PARTED).then(|| Index::filled(mesh, ids, bvh))
     }
 
-    /// The same shape on its way to `end`, where it is when the shutter
-    /// closes. `None` if it stays, or if `end` is another shape.
-    pub fn towards(&self, end: &Mesh) -> Option<Shape> {
-        let m = &self.mesh;
-        if !m.motion.is_empty() || !m.is_built_like(end) || m.p == end.p {
-            return None;
-        }
-        let motion = m.p.iter().zip(&end.p).map(|(a, b)| *b - *a).collect();
-        Some(self.moved(Mesh { motion, ..m.clone() }))
-    }
-
-    fn filled(mesh: Mesh, ids: Vec<[u32; 8]>, bvh: Bvh8) -> Shape {
-        let (tris, moves): (Vec<_>, Vec<_>) = batched(ids.len(), |k| packet(&mesh, ids[k])).into_iter().unzip();
-        Shape { vertices: vertices(&mesh), mesh, tris, moves: moves.into_iter().flatten().collect(), parts: Parts::new(&bvh), bvh }
-    }
-
-    /// The same, but whatever gives way in it does so `k` times as much.
-    pub fn softer(&self, k: f32) -> Shape {
-        let springs = self.mesh.springs.iter().map(|s| Spring { soft: s.soft * k, ..s.clone() }).collect();
-        Shape { mesh: Mesh { springs: Arc::new(springs), ..self.mesh.clone() }, ..self.clone() }
-    }
-
-    pub fn bounds(&self) -> Aabb {
-        self.bvh.bounds
+    fn filled(mesh: &Mesh, ids: Vec<[u32; 8]>, bvh: Bvh8) -> Index {
+        let (tris, moves): (Vec<_>, Vec<_>) = batched(ids.len(), |k| packet(mesh, ids[k])).into_iter().unzip();
+        Index { vertices: vertices(mesh), tris, moves: moves.into_iter().flatten().collect(), parts: Parts::new(&bvh), bvh }
     }
 
     /// Packet `k` against a ray at shutter time `s`: `(hit, t, u, v)`.
@@ -186,14 +167,66 @@ impl Shape {
             & Fx8::zero().lt(det.abs());
         (m, t, u, v)
     }
+}
+
+impl Shape {
+    pub fn new(mesh: Mesh) -> Shape {
+        assert!(mesh.motion.is_empty() || mesh.motion.len() == mesh.p.len(), "one motion vector per vertex");
+        Shape { bounds: mesh.bounds(), mesh, index: OnceLock::new() }
+    }
+
+    #[inline(always)]
+    fn index(&self) -> &Index {
+        self.index.get_or_init(|| Index::new(&self.mesh))
+    }
+
+    /// Corners with their normals and surface coordinates, for a hit.
+    #[inline(always)]
+    pub(crate) fn vertices(&self) -> &[Vertex] {
+        &self.index().vertices
+    }
+
+    /// The same triangles after their corners have moved: `mesh` may differ
+    /// from this shape's in places, normals and motion, not in what joins
+    /// what. Several times quicker than a new shape, unless neighbours have
+    /// parted and it takes a new one.
+    pub fn moved(&self, mesh: Mesh) -> Shape {
+        assert!(mesh.is_built_like(&self.mesh), "a shape moves, but stays the same shape");
+        let index = self.index().refit(&mesh).map_or(OnceLock::new(), OnceLock::from);
+        Shape { index, ..Shape::new(mesh) }
+    }
+
+    /// The same shape on its way to `end`, where it is when the shutter
+    /// closes. `None` if it stays, or if `end` is another shape.
+    pub fn towards(&self, end: &Mesh) -> Option<Shape> {
+        let m = &self.mesh;
+        if !m.motion.is_empty() || !m.is_built_like(end) || m.p == end.p {
+            return None;
+        }
+        let motion = m.p.iter().zip(&end.p).map(|(a, b)| *b - *a).collect();
+        Some(self.moved(Mesh { motion, ..m.clone() }))
+    }
+
+    /// The same, but whatever gives way in it does so `k` times as much.
+    pub fn softer(&self, k: f32) -> Shape {
+        // One index serves both.
+        self.index();
+        let springs = self.mesh.springs.iter().map(|s| Spring { soft: s.soft * k, ..s.clone() }).collect();
+        Shape { mesh: Mesh { springs: Arc::new(springs), ..self.mesh.clone() }, ..self.clone() }
+    }
+
+    pub fn bounds(&self) -> Aabb {
+        self.bounds
+    }
 
     /// Closest hit in object space at shutter time `s`: `(u, v, triangle)`,
     /// with the distance left in `ray.tmax`; and how many steps it took.
     #[inline]
     pub fn hit(&self, ray: &mut Ray, s: f32) -> (Option<(f32, f32, u32)>, u32) {
         let mut best = None;
-        let steps = self.bvh.walk(ray, |k| fetch(&self.tris[k as usize]), |k, r| {
-            let (m, t, u, v) = self.test(k, r, s);
+        let index = self.index();
+        let steps = index.bvh.walk(ray, |k| fetch(&index.tris[k as usize]), |k, r| {
+            let (m, t, u, v) = index.test(k, r, s);
             let mut bits = m.bits();
             if bits != 0 {
                 let t = t.to_array();
@@ -202,7 +235,7 @@ impl Shape {
                     bits &= bits - 1;
                     if t[i] < r.tmax {
                         r.tmax = t[i];
-                        best = Some((u.lane(i), v.lane(i), self.tris[k as usize].id[i]));
+                        best = Some((u.lane(i), v.lane(i), index.tris[k as usize].id[i]));
                     }
                 }
             }
@@ -214,23 +247,24 @@ impl Shape {
     /// is nearer than all before it. Tells how many steps it took.
     #[inline]
     fn hit_together(&self, rays: &mut Rays, waist: f32, s: &[f32; LANES], mut found: impl FnMut(usize, f32, f32, u32)) -> u32 {
+        let index = self.index();
         let mut each = rays.each();
         let mut one = |l: usize, k: u32, r: &mut Ray| {
-            let (m, t, u, v) = self.test(k, r, s[l]);
+            let (m, t, u, v) = index.test(k, r, s[l]);
             for i in m.each() {
                 let at = t.lane(i);
                 if at < r.tmax {
                     r.tmax = at;
-                    found(l, u.lane(i), v.lane(i), self.tris[k as usize].id[i]);
+                    found(l, u.lane(i), v.lane(i), index.tris[k as usize].id[i]);
                 }
             }
         };
-        let together = self.bvh.walk_together(rays, waist, |k| fetch(&self.tris[k as usize]), |k, lanes, rays| {
+        let together = index.bvh.walk_together(rays, waist, |k| fetch(&index.tris[k as usize]), |k, lanes, rays| {
             lanes.each().for_each(|l| one(l, k, &mut each[l]));
             rays.tmax = Fx8::from_array(each.map(|r| r.tmax));
         });
         together.unwrap_or_else(|| {
-            let steps = rays.lanes().each().map(|l| self.bvh.walk(&mut each[l], |k| fetch(&self.tris[k as usize]), |k, r| one(l, k, r))).sum();
+            let steps = rays.lanes().each().map(|l| index.bvh.walk(&mut each[l], |k| fetch(&index.tris[k as usize]), |k, r| one(l, k, r))).sum();
             rays.tmax = Fx8::from_array(each.map(|r| r.tmax));
             steps
         })
@@ -238,7 +272,8 @@ impl Shape {
 
     #[inline]
     pub fn blocked(&self, ray: &Ray, s: f32) -> bool {
-        self.bvh.any(ray, |k| fetch(&self.tris[k as usize]), |k| self.test(k, ray, s).0.any())
+        let index = self.index();
+        index.bvh.any(ray, |k| fetch(&index.tris[k as usize]), |k| index.test(k, ray, s).0.any())
     }
 }
 
@@ -330,11 +365,11 @@ impl Placed {
     /// The boxes around it when the shutter opens and when it closes. In
     /// between it is in the box between them.
     fn way(&self) -> [Aabb; 2] {
-        let open = self.shape.parts.around(&self.xf[0]);
+        let open = self.shape.index().parts.around(&self.xf[0]);
         if self.motion == Motion::Still {
             return [open; 2];
         }
-        let ends = [open, self.shape.parts.around(&self.xf[1])];
+        let ends = [open, self.shape.index().parts.around(&self.xf[1])];
         if self.motion == Motion::Turns {
             return ends;
         }
@@ -670,7 +705,7 @@ mod tests {
             all
         };
         let (old, now) = (Shape::new(strewn()), strewn());
-        let (moved, new) = (old.moved(now.clone()).bvh.cost(), Shape::new(now).bvh.cost());
+        let (moved, new) = (old.moved(now.clone()).index().bvh.cost(), Shape::new(now).index().bvh.cost());
         assert!(moved < new * PARTED, "{moved}, new {new}");
     }
 

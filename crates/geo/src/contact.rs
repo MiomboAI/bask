@@ -162,7 +162,7 @@ fn corners(items: [&Placed; LANES], hits: [&Hit; LANES], s: Fx8) -> [Corner; 3] 
     let tri: [[u32; 3]; LANES] = from_fn(|l| items[l].shape.mesh.tri[hits[l].tri as usize]);
     let deforms = items.iter().any(|i| !i.shape.mesh.motion.is_empty());
     [0, 1, 2].map(|k| {
-        let [x, y, z, u, nx, ny, nz, v] = columns8(from_fn(|l| &items[l].shape.vertices[tri[l][k] as usize]));
+        let [x, y, z, u, nx, ny, nz, v] = columns8(from_fn(|l| &items[l].shape.vertices()[tri[l][k] as usize]));
         let mut p = V3x8::new(x, y, z);
         if deforms {
             let travel = |l: usize| items[l].shape.mesh.motion.get(tri[l][k] as usize).copied();
