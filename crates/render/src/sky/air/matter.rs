@@ -51,8 +51,11 @@ const LAYER: [f32; 2] = [25.0, 15.0];
 /// Part of what aerosol takes from the light that it scatters.
 const WHITE: f32 = 0.93;
 /// Cornette-Shanks lobes: the bulk of the aerosol, and the few large grains that
-/// make the glow close to the sun.
-const LOBES: [(f32, f32); 2] = [(0.88, 0.72), (0.12, 0.94)];
+/// make the glow close to the sun. Fitted to Mie's theory for what photometers
+/// find over most land: volumes spread around radii of .16 and 2.7 micrometres,
+/// the small ones with two thirds of the optical depth. Within 5 percent of it up
+/// to two degrees from the sun, and 20 almost everywhere else.
+const LOBES: [(f32, f32); 2] = [(0.868, 0.589), (0.132, 0.960)];
 
 pub fn phase_molecules(c: f32) -> f32 {
     3.0 / (16.0 * PI) * (1.0 + c * c)
