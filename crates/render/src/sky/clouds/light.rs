@@ -1,4 +1,4 @@
-//! How light gets through a heap of droplets.
+//! How light gets through a cloud of droplets.
 //!
 //! Droplets throw light on nearly straight ahead, so it takes many of them to
 //! turn it round. What the sun sends in goes on as a beam that widens on its way
@@ -9,12 +9,18 @@
 //! six sides.
 
 use super::super::air::Air;
-use super::heaps::{Detail, Heaps};
+use super::march::{Detail, Droplets};
 use em_base::{v3, Fx8, V3x8, V3};
 use std::f32::consts::PI;
 
 /// Mean cosine by which droplets turn light.
 const AHEAD: f32 = 0.85;
+/// Half of that light only bends round them, and by so many radians, if they
+/// are 4.5 micrometres wide from the middle: this is the bright lining of clouds
+/// next to the moon. Long waves bend further, as the three primaries do here:
+/// so the lining is bluish close to the moon and brownish around that.
+const BENT: f32 = 0.028;
+const WAVES: V3 = v3(1.11, 1.0, 0.85);
 /// Extinction where droplets are densest, per kilometre.
 pub const DENSE: f32 = 42.0;
 /// Places looked at on the way out of a cloud, each stretch twice as long as
@@ -23,6 +29,10 @@ const PLACES: usize = 5;
 const FIRST: f32 = 0.028;
 /// Depth below the surface at which light has forgotten where it came from.
 const SKIN: f32 = 0.7;
+/// Cosine of the angle to the sun within which an eye looks nearly along the way
+/// that the light comes, and by how much more it is where both are the same.
+pub const BESIDE: f32 = 0.9962;
+const SAME: f32 = 0.0034;
 /// How much sooner light is used up because a cloud has flanks.
 const LEAK: f32 = 0.35;
 /// Sunlight that thick cloud turns round on its lit side: with this it sends
@@ -74,45 +84,56 @@ impl Lamps {
     }
 }
 
-impl Heaps {
-    /// How much cloud there is from `p` along `d`, as light that is turned
-    /// about feels it.
-    fn ahead(&self, p: V3x8, d: V3, width: Fx8, bubbles: u32) -> Fx8 {
-        let (mut from, mut tau) = (0.0, Fx8::zero());
-        for k in 0..PLACES {
-            let long = FIRST * 2f32.powi(k as i32);
-            let q = p.madd(V3x8::splat(d), splat((0.5 * long + from) * self.size));
-            // What is further away counts as a whole.
-            let look = Detail { bubbles: bubbles.saturating_sub(k as u32 / 2), rags: false };
-            let wide = width.max(splat(0.3 * long * self.size));
-            tau += self.droplets(q, wide, look).0 * (long * self.size * DENSE);
-            from += long;
-        }
-        tau * (1.0 - AHEAD)
+/// How much cloud there is from `p` along `d`, as light that is turned
+/// about feels it.
+fn ahead(cloud: &dyn Droplets, p: V3x8, d: V3, width: Fx8, bubbles: u32) -> Fx8 {
+    let size = cloud.size();
+    let (mut from, mut tau) = (0.0, Fx8::zero());
+    for k in 0..PLACES {
+        let long = FIRST * 2f32.powi(k as i32);
+        let q = p.madd(V3x8::splat(d), splat((0.5 * long + from) * size));
+        // What is further away counts as a whole.
+        let look = Detail { bubbles: bubbles.saturating_sub(k as u32 / 2), rags: false };
+        let wide = width.max(splat(0.3 * long * size));
+        tau += cloud.droplets(q, wide, look).0 * (long * size * DENSE);
+        from += long;
     }
+    tau * (1.0 - AHEAD)
+}
 
-    /// Light that a place in a cloud sends on to an eye, if the way there makes
-    /// an angle of cosine `c` with that to the sun.
-    pub fn glow(&self, p: V3x8, width: Fx8, c: Fx8, lamps: &Lamps) -> V3x8 {
-        let mut k = 0;
-        let depth = lamps.sides.map(|(d, _)| {
-            k += 1;
-            self.ahead(p, d, width, if k == 1 { 4 } else { 1 })
-        });
-        // Nothing is lost inside, so what has been turned about is a mean of what
-        // comes in on all sides, and the nearest count most.
-        let near = depth.map(|a| (a + SKIN).sq().recip());
-        let all = near.iter().fold(Fx8::zero(), |s, n| s + *n).recip();
-        // The beam, and what has been turned round, which falls off evenly from
-        // the lit side of a cloud to the other.
-        let (to, behind) = (depth[0], depth[1]);
-        let beam = phase((to * -1.0).exp() * AHEAD, c) / (to * (to * LEAK + 0.75) + 1.0);
-        let through = to + behind;
-        let back = (behind + SKIN) / (through + 2.0 * SKIN) * through / ((through + 0.25) * (to * LEAK + 1.0).sq()) * (TURNED / PI);
-        let mut out = V3x8::splat(lamps.sun) * (beam + back);
-        for (near, (_, light)) in near.iter().zip(&lamps.sides) {
-            out += V3x8::splat(*light) * (*near * all * (1.0 / PI));
-        }
-        out
+/// Light that a place in a cloud sends on to an eye, if the way there makes
+/// an angle of cosine `c` with that to the sun, and there is as much cloud
+/// `beyond` on it as light would have to go through unturned.
+pub fn glow(cloud: &dyn Droplets, p: V3x8, width: Fx8, c: Fx8, beyond: Fx8, lamps: &Lamps) -> V3x8 {
+    let mut k = 0;
+    let mut depth = lamps.sides.map(|(d, _)| {
+        k += 1;
+        ahead(cloud, p, d, width, if k == 1 { 4 } else { 1 })
+    });
+    // The way of the eye is known much better than that of the light.
+    let same = ((c - BESIDE) * (1.0 / SAME)).saturate();
+    depth[0] += (beyond * (1.0 - AHEAD) - depth[0]) * same;
+    // Nothing is lost inside, so what has been turned about is a mean of what
+    // comes in on all sides, and the nearest count most.
+    let near = depth.map(|a| (a + SKIN).sq().recip());
+    let all = near.iter().fold(Fx8::zero(), |s, n| s + *n).recip();
+    // The beam, and what has been turned round, which falls off evenly from
+    // the lit side of a cloud to the other.
+    let (to, behind) = (depth[0], depth[1]);
+    // Of the beam a part has only been bent, again and again; the rest has the
+    // spread that leaves the mean cosine of both as it must be.
+    let met = to * (1.0 / (1.0 - AHEAD));
+    let (bent, times) = ((met * -0.5).exp() * 0.5, met * 0.5 + 1.0);
+    let lining = |wave: f32| phase((times * (-BENT * wave)).exp(), c) * bent;
+    let turned = (to * -1.0).exp() * AHEAD - bent * (times * -BENT).exp();
+    let wide = Fx8::one() - bent;
+    let beam = V3x8::new(lining(WAVES.x), lining(WAVES.y), lining(WAVES.z)) + V3x8::gray(phase(turned / wide, c) * wide);
+    let beam = beam * (to * (to * LEAK + 0.75) + 1.0).recip();
+    let through = to + behind;
+    let back = (behind + SKIN) / (through + 2.0 * SKIN) * through / ((through + 0.25) * (to * LEAK + 1.0).sq()) * (TURNED / PI);
+    let mut out = V3x8::splat(lamps.sun) * (beam + V3x8::gray(back));
+    for (near, (_, light)) in near.iter().zip(&lamps.sides) {
+        out += V3x8::splat(*light) * (*near * all * (1.0 / PI));
     }
+    out
 }

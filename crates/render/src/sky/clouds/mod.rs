@@ -1,10 +1,11 @@
-//! Clouds: heaps with flat bases, streaks of ice high above them, and the
-//! even grey deck of a dull day. Lengths are in kilometres.
+//! Clouds: heaps with flat bases, a sheet torn into veils, streaks of ice high
+//! above them, and the even grey deck of a dull day. Lengths are in kilometres.
 
 mod heaps;
 mod ice;
 mod light;
 mod march;
+mod sheet;
 
 use super::air::Air;
 use super::canvas::{Layer, Paint, Tile};
@@ -14,23 +15,30 @@ use em_scene::Sky;
 use heaps::Heaps;
 use ice::Ice;
 use light::Lamps;
+use march::{march, sunlit, Droplets};
+use sheet::Sheet;
 use std::f32::consts::PI;
 use std::sync::Arc;
 
 const EARTH: f32 = 6360.0;
 /// Beyond this distance the air hides everything.
 const FAR: f32 = 140.0;
-/// Height at which rising air begins to form heaps.
-pub const BASE: f32 = 1.1;
+/// Height at which rising air begins to form heaps, and that of the deck of a
+/// dull day.
+const BASE: f32 = 1.1;
+const DECK: f32 = 1.0;
 
 pub struct Clouds {
     air: Arc<Air>,
     sun: V3,
-    heaps: Vec<(Heaps, Lamps)>,
+    /// Layers of droplets, the lowest first.
+    layers: Vec<(Box<dyn Droplets>, Lamps)>,
     ice: Option<Ice>,
     deck: f32,
     /// Luminance of the deck at the zenith.
     pub grey: V3,
+    /// Height of the lowest of them all.
+    pub low: f32,
 }
 
 /// Distance along a ray from the ground until it is `h` above the round earth.
@@ -48,30 +56,32 @@ fn at(d: V3x8, t: Fx8) -> V3x8 {
 impl Clouds {
     /// Painter for the clouds of `sky`, or none on a clear day.
     pub fn new(sky: &Sky, air: Arc<Air>) -> Option<Clouds> {
-        if sky.overcast.max(sky.cumulus).max(sky.broken).max(sky.cirrus) <= 0.0 {
+        if sky.overcast.max(sky.cumulus).max(sky.broken).max(sky.torn).max(sky.cirrus) <= 0.0 {
             return None;
         }
         let ground = sky.ground * (air.dome + air.direct * sky.sun.y.max(0.0)) * (1.0 / PI);
-        let sheet = |base: f32, size: f32, tall: f32, cover: f32| {
-            let h = Heaps::new(base, size, tall, cover, sky.sun, FAR);
-            let lamps = Lamps::new(&air, sky.sun, base + 0.2 * size, ground);
-            (h, lamps)
-        };
-        let mut heaps = vec![];
+        let mut layers: Vec<(Box<dyn Droplets>, Lamps)> = vec![];
+        let mut add = |cloud: Box<dyn Droplets>, high: f32| layers.push((cloud, Lamps::new(&air, sky.sun, high, ground)));
+        let heaps = |base: f32, size: f32, tall: f32, cover: f32| Box::new(Heaps::new(base, size, tall, cover, sky.sun, FAR));
         if sky.cumulus > 0.0 {
-            heaps.push(sheet(BASE, 1.7, 0.75, sky.cumulus));
+            add(heaps(BASE, 1.7, 0.75, sky.cumulus), 1.44);
         }
         if sky.broken > 0.0 {
-            heaps.push(sheet(2.3, 1.2, 0.35, sky.broken));
+            add(heaps(2.3, 1.2, 0.35, sky.broken), 2.54);
+        }
+        if sky.torn > 0.0 {
+            add(Box::new(Sheet::new(sky.torn, sky.sun)), sheet::MIDDLE);
         }
         // An overcast sky passes about a third of the light, as measured.
         let grey = (air.dome.luma() + air.direct.luma() * sky.sun.y.max(0.0)) * 0.35 / (PI * 7.0 / 9.0);
         let ice = (sky.cirrus > 0.0).then_some(Ice { much: sky.cirrus, to_sun: sky.sun });
-        Some(Clouds { sun: sky.sun, heaps, ice, deck: sky.overcast, grey: v3(0.97, 1.0, 1.05) * grey, air })
+        let deck = if sky.overcast > 0.0 { DECK } else { ice::HIGH };
+        let low = layers.iter().map(|(cloud, _)| cloud.span()[0]).fold(deck, f32::min);
+        Some(Clouds { sun: sky.sun, layers, ice, deck: sky.overcast, grey: v3(0.97, 1.0, 1.05) * grey, low, air })
     }
 
     fn deck(&self, d: V3x8, step: f32) -> V3x8 {
-        let t = reach(d.y, 1.0);
+        let t = reach(d.y, DECK);
         let p = d * t;
         let width = t * step / d.y.max(Fx8::splat(0.02));
         let n = noise::fbm::<false>(V3x8::new(p.x * 0.4, Fx8::splat(2.2), p.z * 0.55), width * 0.5, 5, 0.55).v;
@@ -93,9 +103,9 @@ impl Clouds {
                 gain * s[i] + thru * l[i]
             });
         };
-        for (h, lamps) in &self.heaps {
-            let met = h.march(d, step, lamps);
-            behind_air(met.light * pass, pass * met.pass.inv(), met.far, h.sunlit(met.far, d.dot(V3x8::splat(self.sun))));
+        for (cloud, lamps) in &self.layers {
+            let met = march(&**cloud, d, step, lamps);
+            behind_air(met.light * pass, pass * met.pass.inv(), met.far, sunlit(cloud.size(), met.far, d.dot(V3x8::splat(self.sun))));
             pass = pass * met.pass;
         }
         if let Some(ice) = &self.ice {
@@ -129,14 +139,15 @@ mod tests {
     use super::*;
     use em_base::v3;
 
+    fn turned(up: f32, off: f32) -> V3 {
+        let (e, a) = (up.to_radians(), off.to_radians());
+        v3(e.cos() * a.sin(), e.sin(), -e.cos() * a.cos())
+    }
+
     /// Light and share of passed light of a cloudy sky with the sun `up`
     /// degrees high, `off` degrees beside it and `high` above the horizon;
     /// and the light of the clear sky there.
     fn seen(up: f32, off: f32, high: f32) -> (f32, f32, f32) {
-        let turned = |up: f32, off: f32| {
-            let (e, a) = (up.to_radians(), off.to_radians());
-            v3(e.cos() * a.sin(), e.sin(), -e.cos() * a.cos())
-        };
         let sky = Sky { sun: turned(up, 0.0), cumulus: 0.5, ..Sky::default() };
         let air = Arc::new(Air::new(sky.sun, V3::ONE, sky.haze, sky.ground));
         let d = turned(high, off);
@@ -168,5 +179,42 @@ mod tests {
             let (_, pass, _) = seen(up, 0.0, up);
             assert!(pass > 0.95, "only {pass} of the sun {up} degrees up gets through");
         }
+    }
+
+    /// Around the moon veils shine and what is thick is darker. Next to it veils
+    /// are brighter by far, and bluish, with a brownish ring about that.
+    #[test]
+    fn a_torn_sheet_is_lit_from_behind() {
+        let sky = Sky { sun: turned(10.0, 0.0), moon: true, torn: 0.5, ..Sky::default() };
+        let air = Arc::new(Air::new(sky.sun, V3::ONE, sky.haze, sky.ground));
+        let clouds = Clouds::new(&sky, air.clone()).expect("clouds");
+        // What shows from so many degrees off: how much gets through, its light
+        // compared with that of the clear sky, and its share of blue over red.
+        let ring = |off: f32| -> Vec<(f32, f32, f32)> {
+            let (a, b) = sky.sun.basis();
+            let on = |k: usize| {
+                let ((s, c), (t, u)) = (off.to_radians().sin_cos(), (k as f32 / 64.0 * 2.0 * PI).sin_cos());
+                sky.sun * c + (a * t + b * u) * s
+            };
+            let look = |k: usize| {
+                let (light, pass) = clouds.look(V3x8::splat(on(k)), 0.0004);
+                let (light, pass, clear) = (light.lane(0), pass.lane(0), air.sky(on(k)));
+                (pass, (light + clear * pass).luma() / clear.luma(), light.z / light.x.max(1e-9))
+            };
+            (0..64).map(look).collect()
+        };
+        let all: Vec<_> = (6..12).flat_map(|k| ring(k as f32)).collect();
+        let mean = |of: &[&(f32, f32, f32)], what: fn(&(f32, f32, f32)) -> f32| of.iter().map(|s| what(s)).sum::<f32>() / of.len() as f32;
+        let some = |from: f32, to: f32| all.iter().filter(|s| (from..to).contains(&s.0)).collect::<Vec<_>>();
+        let (veils, thick) = (some(0.3, 0.7), some(0.0, 0.02));
+        assert!(veils.len() > 20 && thick.len() > 20, "{} veils, {} thick ones", veils.len(), thick.len());
+        let (bright, dark) = (mean(&veils, |s| s.1), mean(&thick, |s| s.1));
+        assert!(bright > 1.2 && bright > 1.3 * dark, "veils {bright}, thick ones {dark} of the sky");
+        let (near, far) = (ring(0.6), ring(5.0));
+        let of = |ring: &[(f32, f32, f32)], what| mean(&ring.iter().filter(|s| (0.1..0.8).contains(&s.0)).collect::<Vec<_>>(), what);
+        let (lining, veil) = (of(&near, |s| s.1), of(&far, |s| s.1));
+        assert!(lining > 3.0 * bright && lining > 2.0 * veil, "lining {lining}, veils {veil} and {bright}");
+        let (inner, outer) = (of(&near, |s| s.2), of(&far, |s| s.2));
+        assert!(inner > 1.3 * outer, "blue {inner} by the moon, {outer} around that");
     }
 }

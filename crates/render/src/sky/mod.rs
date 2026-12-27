@@ -8,6 +8,7 @@ mod stars;
 use air::Air;
 use canvas::{Canvas, Layer};
 use clouds::Clouds;
+use crate::env::SUN_ANGLE;
 use em_base::{v3, V3};
 use em_scene::Sky;
 use stars::Stars;
@@ -16,12 +17,17 @@ use std::sync::Arc;
 /// Moonlight relative to sunlight: a quarter of a lux at full moon, tinted
 /// towards blue the way film shows it.
 const MOON: V3 = v3(1.55e-6, 1.95e-6, 2.6e-6);
+/// Detail in which clouds pass before the disc, radians: a dozen cells from its
+/// middle to its rim.
+const DISC: f32 = SUN_ANGLE / 12.0;
 
 /// A solved sky. Everything in it depends on the weather and the place of
 /// the sun only, so one dome serves all frames of a shot.
 pub struct Dome {
     air: Arc<Air>,
     clouds: Option<Canvas>,
+    /// Height of the lowest of them, km: the wind carries them all as one.
+    low: f32,
     stars: Option<Canvas>,
     /// Share of the light taken by an overcast deck, and what lies below the
     /// horizon under it.
@@ -37,8 +43,9 @@ impl Dome {
         let clouds = Clouds::new(sky, air.clone());
         Dome {
             dull: clouds.as_ref().map_or(V3::ZERO, |c| c.grey * 0.33),
+            low: clouds.as_ref().map_or(1.0, |c| c.low),
             clouds: clouds.map(Canvas::new),
-            stars: dark.then(|| Canvas::new(Stars::new(sky.moon.then_some(sky.sun)))),
+            stars: dark.then(|| Canvas::new(Stars::new())),
             deck: sky.overcast,
             air,
         }
@@ -47,7 +54,7 @@ impl Dome {
     /// Radiance from direction `d` resolved to about `width` radians, without
     /// the disc of the sun. The wind has moved the clouds by `drift` km.
     pub fn radiance(&self, d: V3, width: f32, drift: V3) -> V3 {
-        let cloud = self.clouds.as_ref().map_or(Layer::CLEAR, |c| c.at(carry(d, drift), width));
+        let cloud = self.clouds.as_ref().map_or(Layer::CLEAR, |c| c.at(self.carry(d, drift), width));
         let mut back = self.air.sky(d);
         if let Some(s) = &self.stars {
             back += s.at(d, width).light;
@@ -56,6 +63,12 @@ impl Dome {
             return back.mix(self.dull, self.deck);
         }
         cloud.light + back * cloud.pass
+    }
+
+    /// Share of the light of the sun or the moon that the clouds let through on
+    /// its way along `d`, a direction to some place on the disc.
+    pub fn unclouded(&self, d: V3, drift: V3) -> f32 {
+        self.clouds.as_ref().map_or(1.0, |c| c.at(self.carry(d, drift), DISC).pass / (1.0 - self.deck).max(1e-6))
     }
 
     /// Light added and light let through by the air in front of something
@@ -69,12 +82,54 @@ impl Dome {
     pub fn direct(&self) -> V3 {
         self.air.direct * (1.0 - self.deck).max(0.0)
     }
+
+    /// Where the piece of cloud now seen along `d` was before the wind moved it.
+    fn carry(&self, d: V3, drift: V3) -> V3 {
+        if d.y <= 1e-3 || drift == V3::ZERO {
+            return d;
+        }
+        (d * (self.low / d.y) - drift).norm()
+    }
 }
 
-/// Where the piece of cloud now seen along `d` was before the wind moved it.
-fn carry(d: V3, drift: V3) -> V3 {
-    if d.y <= 1e-3 || drift == V3::ZERO {
-        return d;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dome(sky: Sky) -> Dome {
+        Dome::new(&Sky { sun: v3(0.0, 0.2, -1.0).norm(), moon: true, ..sky })
     }
-    (d * (clouds::BASE / d.y) - drift).norm()
+
+    /// Share of the light of the disc that gets through.
+    fn share(d: &Dome, drift: V3) -> f32 {
+        let sun = v3(0.0, 0.2, -1.0).norm();
+        let (a, b) = sun.basis();
+        let on = |k: usize| {
+            let (r, (s, c)) = (((k as f32 + 0.5) / 64.0).sqrt() * SUN_ANGLE, (k as f32 * 2.4).sin_cos());
+            d.unclouded((sun + (a * c + b * s) * r).norm(), drift)
+        };
+        (0..64).map(on).sum::<f32>() / 64.0
+    }
+
+    /// The veil before the moon takes from its light, on the ground as well as in
+    /// the picture, and passes on with the wind.
+    #[test]
+    fn clouds_dim_the_disc() {
+        let (clear, torn) = (dome(Sky::default()), dome(Sky { torn: 0.5, ..Sky::default() }));
+        assert_eq!(share(&clear, V3::ZERO), 1.0);
+        let (now, later) = (share(&torn, V3::ZERO), share(&torn, v3(1.0, 0.0, 1.0)));
+        assert!((0.1..0.9).contains(&now) && (now - later).abs() > 0.05, "{now} {later}");
+    }
+
+    /// The same wind takes ice at nine kilometres past the eye more slowly than
+    /// heaps at one.
+    #[test]
+    fn high_clouds_seem_slow() {
+        let moved = |sky: Sky| {
+            let d = v3(0.3, 0.5, -0.8).norm();
+            (dome(sky).carry(d, v3(0.1, 0.0, 0.0)) - d).len()
+        };
+        let (heaps, ice) = (moved(Sky { cumulus: 0.5, ..Sky::default() }), moved(Sky { cirrus: 0.8, ..Sky::default() }));
+        assert!(heaps > 6.0 * ice && ice > 0.0, "{heaps} {ice}");
+    }
 }

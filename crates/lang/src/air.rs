@@ -15,18 +15,19 @@ const WINDS: &[(&str, f32)] = &[("still", 0.0), ("calm", 0.8), ("light", 2.2), (
 
 /// Words that set where the light stands: (word, elevation in degrees).
 const HEIGHTS: &[(&str, f32)] = &[("low", 9.0), ("high", 62.0), ("golden", 6.0), ("sunset", 2.5), ("dusk", -4.0)];
-/// Words that choose the clouds: (word, cumulus, broken, cirrus, overcast).
-const CLOUDS: &[(&str, [f32; 4])] = &[
-    ("clear", [0.0, 0.0, 0.0, 0.0]),
-    ("partly", [0.4, 0.0, 0.35, 0.0]),
-    ("cumulus", [0.55, 0.0, 0.0, 0.0]),
-    ("broken", [0.0, 0.7, 0.2, 0.0]),
-    ("cirrus", [0.0, 0.0, 0.8, 0.0]),
-    ("overcast", [0.0, 0.0, 0.0, 1.0]),
-    ("cloudy", [0.0, 0.0, 0.0, 1.0]),
+/// Words that choose the clouds: (word, cumulus, broken, torn, cirrus, overcast).
+const CLOUDS: &[(&str, [f32; 5])] = &[
+    ("clear", [0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("partly", [0.4, 0.0, 0.0, 0.35, 0.0]),
+    ("cumulus", [0.55, 0.0, 0.0, 0.0, 0.0]),
+    ("broken", [0.0, 0.7, 0.0, 0.2, 0.0]),
+    ("torn", [0.0, 0.0, 0.08, 0.0, 0.0]),
+    ("cirrus", [0.0, 0.0, 0.0, 0.8, 0.0]),
+    ("overcast", [0.0, 0.0, 0.0, 0.0, 1.0]),
+    ("cloudy", [0.0, 0.0, 0.0, 0.0, 1.0]),
 ];
 /// Unless told otherwise the sky is that of an ordinary fine day.
-const FINE: [f32; 4] = [0.2, 0.0, 0.4, 0.0];
+const FINE: [f32; 5] = [0.2, 0.0, 0.0, 0.4, 0.0];
 /// By which share of its density haze usually differs from place to place.
 const WISPS: f32 = 0.5;
 /// Air carries it along like something that sinks this fast, cm/s: with the
@@ -42,8 +43,8 @@ const MIST: f32 = 160.0;
 
 /// The word for the clouds in a sky.
 pub(crate) fn clouds(s: &Sky) -> &'static str {
-    let own = [s.cumulus, s.broken, s.cirrus, s.overcast];
-    let off = |k: &[f32; 4]| k.iter().zip(own).map(|(a, b)| (a - b).powi(2)).sum::<f32>();
+    let own = [s.cumulus, s.broken, s.torn, s.cirrus, s.overcast];
+    let off = |k: &[f32; 5]| k.iter().zip(own).map(|(a, b)| (a - b).powi(2)).sum::<f32>();
     let all = CLOUDS.iter().copied().chain([("fair", FINE)]);
     all.min_by(|a, b| off(&a.1).total_cmp(&off(&b.1))).expect("there are words for it").0
 }
@@ -129,7 +130,7 @@ impl Builder<'_> {
         if !outdoors {
             return Ok((None, haze));
         }
-        [sky.cumulus, sky.broken, sky.cirrus, sky.overcast] = clouds;
+        [sky.cumulus, sky.broken, sky.torn, sky.cirrus, sky.overcast] = clouds;
         sky.sun = direction(az.unwrap_or(-52.0), el.unwrap_or(38.0));
         sky.drift = wind.aloft() * (1e-3 * self.env.clock.t);
         Ok((Some(Env::Sky(sky)), haze))

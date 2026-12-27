@@ -57,10 +57,12 @@ pub struct Sky {
     pub haze: f32,
     /// Share of the light taken over by an even grey deck of cloud.
     pub overcast: f32,
-    /// Share of the sky covered by heaped fair-weather clouds and by a
-    /// broken sheet of lumpy cloud; strength of thin ice cloud far above.
+    /// Share of the sky covered by heaped fair-weather clouds, by a broken
+    /// sheet of lumpy cloud and by the veils of a torn one; strength of thin ice
+    /// cloud far above.
     pub cumulus: f32,
     pub broken: f32,
+    pub torn: f32,
     pub cirrus: f32,
     /// Albedo of the land around.
     pub ground: V3,
@@ -77,6 +79,7 @@ impl Default for Sky {
             overcast: 0.0,
             cumulus: 0.0,
             broken: 0.0,
+            torn: 0.0,
             cirrus: 0.0,
             ground: V3::splat(0.2),
             drift: V3::ZERO,

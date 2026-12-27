@@ -7,6 +7,7 @@
 //! edge is as rough at one scale as at any other, down to the finest that a
 //! picture shows (Lovejoy 1982), and this is what tells a cloud from a cut-out.
 
+use super::march::{Detail, Droplets};
 use em_base::hash::Rng;
 use em_base::simd::columns4;
 use em_base::{hash, par, v3, Fx8, Ix8, V3x8, V3};
@@ -28,6 +29,8 @@ const LAYOUT: u32 = 6;
 
 /// Largest radius of a heap in units of the distance between them.
 const LARGE: f32 = 0.6;
+/// Length of a step in a heap, in the same units.
+const FINE: f32 = 0.007;
 
 fn splat(v: f32) -> Fx8 {
     Fx8::splat(v)
@@ -42,21 +45,14 @@ struct Heap([f32; 4]);
 /// A sheet of heaped clouds. Lengths are in kilometres.
 pub struct Heaps {
     /// Height of the level they grow from.
-    pub base: f32,
+    base: f32,
     /// Distance between neighbours.
-    pub size: f32,
+    size: f32,
     /// Height of a heap relative to its radius.
     tall: f32,
     /// One for every cell of a square lattice around the eye, `side` cells wide.
     all: Vec<Heap>,
     side: usize,
-}
-
-/// How closely one looks: with bubbles of so many sizes, and with rags or not.
-#[derive(Copy, Clone)]
-pub struct Detail {
-    pub bubbles: u32,
-    pub rags: bool,
 }
 
 impl Heaps {
@@ -90,11 +86,6 @@ impl Heaps {
         Heaps { base, size, tall, all: par::map(side, row).concat(), side }
     }
 
-    /// Height above which there is none of them.
-    pub fn top(&self) -> f32 {
-        self.base + self.size * (1.25 * LARGE * self.tall * 1.35 + OUT)
-    }
-
     /// How deep `p` lies below the smooth outline of the heaps, in units of
     /// `size`; negative outside.
     fn depth(&self, p: V3x8) -> Fx8 {
@@ -123,38 +114,6 @@ impl Heaps {
             sum = sum.sqrt();
         }
         sum - 1.0
-    }
-
-    /// Droplets at `p` as a share of the most there can be, and how deep that is
-    /// in the cloud, negative outside. `width` is as far as one sample reaches.
-    pub fn droplets(&self, p: V3x8, width: Fx8, look: Detail) -> (Fx8, Fx8) {
-        let depth = self.depth(p);
-        if !depth.gt(splat(-OUT)).any() {
-            return (Fx8::zero(), depth);
-        }
-        let scale = 1.0 / self.size;
-        let q = V3x8::new(p.x, p.y - self.base, p.z) * scale;
-        let width = width * scale;
-        let high = q.y * (1.0 / self.tall);
-        // Tops grow, flanks and whole heaps that are past it dissolve.
-        let swirl = noise::gradient::<true>(q * 3.1 + V3x8::splat(v3(-2.3, 5.9, 0.7)));
-        let growth = noise::gradient::<true>(q * 1.1 + V3x8::splat(v3(1.7, 8.1, -4.4)));
-        let hard = (growth.0 * 1.5 + swirl.0 * 1.3 + high * 0.7 + 0.55).saturate();
-        let mut out = depth;
-        if look.bubbles > 0 {
-            // Eddies pull the bubbles about.
-            out += self.bubbles(q + growth.1 * 0.04 + swirl.1 * 0.025, width, look.bubbles) * hard.mix(splat(0.75), splat(1.15));
-        }
-        if look.rags {
-            out += self.rags(q, width, hard);
-        }
-        // The level where droplets form is even, but not cut with a knife: rags
-        // hang from it, and in places it is hazy.
-        let floor = (q.y + swirl.0 * 0.02 + (out - depth) * 0.22) * hard.mix(splat(14.0), splat(45.0));
-        let rise = out / hard.mix(splat(0.15), splat(0.018));
-        let share = rise.min(floor).saturate();
-        // Rising air gives off more and more of its water.
-        (share * (share * 0.75 + 0.25) * (high * 1.6 + 0.4).min(Fx8::one()), out)
     }
 
     /// What is too small to be told from its neighbours: rags where a cloud
@@ -195,6 +154,50 @@ impl Heaps {
             amp *= 0.6;
         }
         sum
+    }
+}
+
+impl Droplets for Heaps {
+    fn span(&self) -> [f32; 2] {
+        [self.base, self.base + self.size * (1.25 * LARGE * self.tall * 1.35 + OUT)]
+    }
+
+    fn size(&self) -> f32 {
+        self.size
+    }
+
+    fn fine(&self, _: Fx8) -> Fx8 {
+        splat(FINE * self.size)
+    }
+
+    fn droplets(&self, p: V3x8, width: Fx8, look: Detail) -> (Fx8, Fx8) {
+        let depth = self.depth(p);
+        if !depth.gt(splat(-OUT)).any() {
+            return (Fx8::zero(), depth);
+        }
+        let scale = 1.0 / self.size;
+        let q = V3x8::new(p.x, p.y - self.base, p.z) * scale;
+        let width = width * scale;
+        let high = q.y * (1.0 / self.tall);
+        // Tops grow, flanks and whole heaps that are past it dissolve.
+        let swirl = noise::gradient::<true>(q * 3.1 + V3x8::splat(v3(-2.3, 5.9, 0.7)));
+        let growth = noise::gradient::<true>(q * 1.1 + V3x8::splat(v3(1.7, 8.1, -4.4)));
+        let hard = (growth.0 * 1.5 + swirl.0 * 1.3 + high * 0.7 + 0.55).saturate();
+        let mut out = depth;
+        if look.bubbles > 0 {
+            // Eddies pull the bubbles about.
+            out += self.bubbles(q + growth.1 * 0.04 + swirl.1 * 0.025, width, look.bubbles) * hard.mix(splat(0.75), splat(1.15));
+        }
+        if look.rags {
+            out += self.rags(q, width, hard);
+        }
+        // The level where droplets form is even, but not cut with a knife: rags
+        // hang from it, and in places it is hazy.
+        let floor = (q.y + swirl.0 * 0.02 + (out - depth) * 0.22) * hard.mix(splat(14.0), splat(45.0));
+        let rise = out / hard.mix(splat(0.15), splat(0.018));
+        let share = rise.min(floor).saturate();
+        // Rising air gives off more and more of its water.
+        (share * (share * 0.75 + 0.25) * (high * 1.6 + 0.4).min(Fx8::one()), out)
     }
 }
 

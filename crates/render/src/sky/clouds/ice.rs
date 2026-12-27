@@ -11,7 +11,7 @@ use em_field::noise;
 use std::f32::consts::PI;
 
 /// Height of the heads and how far their crystals fall, km.
-const HIGH: f32 = 8.8;
+pub const HIGH: f32 = 8.8;
 const FALL: f32 = 1.1;
 /// How far they lag behind in the end, km.
 const LAG: f32 = 9.0;

@@ -15,12 +15,9 @@ const MAGNITUDE_0: f32 = 2.54e-6;
 /// Luminance of the moonless sky itself, cd/m^2.
 const AIRGLOW: V3 = v3(3.6e-4, 3.8e-4, 4.4e-4);
 /// Magnitudes that starlight loses on its way through as much air as lies
-/// straight above, and to the glare of a full moon.
+/// straight above. The moon takes nothing from them: beside it they are lost in
+/// the light of the sky, as far as the exposure of a picture has it.
 const AIR: f32 = 0.25;
-const GLARE: f32 = 3.0;
-/// Around the moon nothing shows up to the first of these angles; from the
-/// second on its glare is even.
-const AROUND: [f32; 2] = [0.2, 0.6];
 /// Pole of the galactic plane as it stands over the scene.
 const POLE: V3 = v3(0.72, 0.35, 0.6);
 
@@ -37,8 +34,7 @@ fn slant(y: f32) -> f32 {
 }
 
 impl Stars {
-    /// Those that show beside the `moon`, if there is one.
-    pub fn new(moon: Option<V3>) -> Stars {
+    pub fn new() -> Stars {
         let mut r = Rng::new(0x57a2);
         let star = |_| {
             let (y, a) = (r.range(-1.0, 1.0), r.range(0.0, std::f32::consts::TAU));
@@ -48,11 +44,10 @@ impl Stars {
             (v3(h * a.cos(), y, h * a.sin()), magnitude, kelvin)
         };
         let seen = |(d, magnitude, kelvin): (V3, f32, f32)| {
-            let clear = moon.map_or(1.0, |m| ((d.dot(m).clamp(-1.0, 1.0).acos() - AROUND[0]) / (AROUND[1] - AROUND[0])).clamp(0.0, 1.0));
-            let dim = magnitude + if moon.is_some() { GLARE } else { 0.0 } + if d.y > 0.0 { AIR * slant(d.y) } else { f32::INFINITY };
+            let dim = magnitude + if d.y > 0.0 { AIR * slant(d.y) } else { f32::INFINITY };
             let (u, v) = dir_to_uv(d);
             let c = color::blackbody(kelvin);
-            (clear > 0.0 && dim < LAST + AIR).then(|| (u, v, c / c.luma() * (clear * MAGNITUDE_0 * 10f32.powf(-0.4 * dim))))
+            (dim < LAST + AIR).then(|| (u, v, c / c.luma() * (MAGNITUDE_0 * 10f32.powf(-0.4 * dim))))
         };
         Stars { list: (0..COUNT).map(star).filter_map(seen).collect() }
     }

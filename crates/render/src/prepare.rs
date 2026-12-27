@@ -81,8 +81,10 @@ pub struct Prepared<'a> {
     pub lights: Lights,
     /// Which of them can be seen from where.
     pub outlook: Outlook,
-    /// The sky, when the scene stands under one.
+    /// The sky, when the scene stands under one, and how far the wind has
+    /// carried its clouds, km.
     pub sky: Option<Arc<Dome>>,
+    drift: V3,
     /// All that is built, scenery too, where light comes in from outside.
     room: Option<Aabb>,
     pub bokeh: Bokeh,
@@ -123,10 +125,10 @@ impl<'a> Prepared<'a> {
         let lamps = [&scene.lights[..], &clouds.lamps].concat();
         let luminous = Luminous::new(&scene.items, &matter, |i| bokeh.has_speck(i), lot);
         let lights = Lights::new(&lamps, luminous, &outside, &gaps, sunshine, |env, openings| openness(&matter, env, openings, &view));
-        let Outside { sky, scenery, .. } = outside;
+        let Outside { sky, scenery, drift, .. } = outside;
         let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
         let (outlook, bounced, blurred, airlight) = (Outlook::default(), Bounced::default(), Blurred::default(), Airlight::default());
-        let mut r = Prepared { scene, view, matter, gaps, lights, outlook, sky, room, bokeh, rush, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts, airlight };
+        let mut r = Prepared { scene, view, matter, gaps, lights, outlook, sky, drift, room, bokeh, rush, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts, airlight };
         r.outlook = Outlook::new(&r, set);
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
@@ -144,8 +146,14 @@ impl<'a> Prepared<'a> {
         room.map_or(f32::INFINITY, |r| r.span(o, d).1.max(0.0)).min(self.lights.reach(o, d))
     }
 
-    /// Dim lines of sight to the sun by scenery that is only a picture.
+    /// Dim lines of sight to the sun by clouds, and by scenery that is only a
+    /// picture.
     pub fn dim_sun(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
+        if let Some(sky) = &self.sky {
+            for s in sights.iter_mut() {
+                s.left = s.left * sky.unclouded(s.ray.d, self.drift);
+            }
+        }
         if let Some(s) = &self.scenery {
             s.dim(machine, sights);
         }
