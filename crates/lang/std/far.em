@@ -12,17 +12,18 @@ mat _boughs color=rgb(.034,.050,.022) reach=0 slope=.3 tip=2000
   spec = .1
 
 // A conifer: whorls of hanging boughs, a metre apart, around a pointed stem.
-def _spire high=1100..2300 kinds=6
+def _spire high=1100..2300 kinds=8
   k = 0..99
-  slim = rnd(.23,.36)
+  slim = rnd(.17,.35)
   apart = rnd(70,110)
-  solid high*.45,high,high*.45 len(p.x,p.z)-slim*max(high-p.y,1)^.9*(.62+.42*fract((p.y+.7*len(p.x,p.z))/apart+.7*sfbm(p*(.004,.002,.004)+k,2))+.75*sfbm(p*(.016,.026,.016)+k,3))-6 _boughs slope slim tip high res 25
+  solid high*.45,high,high*.45 len(p.x,p.z)-slim*max(high-p.y,1)^.9*(.62+.42*fract((p.y+.7*len(p.x,p.z))/apart+.7*sfbm(p*(.004,.002,.004)+k,2))+.75*sfbm(p*(.016,.026,.016)+k,3))-6 _boughs color mix(rgb(.027,.046,.025),rgb(.048,.057,.019),rnd()) slope slim tip high res 25
 
-// A tree with a round crown, close to the ground as at the edge of a field.
-def _crown high=600..1400 kinds=6
+// A tree with a round crown, close to the ground as at the edge of a field. Of
+// some the leaves are `turning`.
+def _crown high=600..1400 turning=0 kinds=8
   k = 0..99
-  wide = high*rnd(.34,.46)
-  solid wide*3,high*1.15,wide*3 len(p.x,(p.y-high*.4)*1.67*wide/high,p.z)-wide*(1-.62*cells(p/(wide*.62)+k)^2-.3*cells(p/(wide*.22)+k)^2+.12*sfbm(p/(wide*.1)+k,2)) _boughs color rgb(.045,.064,.018) reach wide*.95 res high/45
+  wide = high*rnd(.27,.46)
+  solid wide*3,high*1.15,wide*3 len(p.x,(p.y-high*.4)*1.67*wide/high,p.z)-wide*(1-.62*cells(p/(wide*.62)+k)^2-.3*cells(p/(wide*.22)+k)^2+.12*sfbm(p/(wide*.1)+k,2)) _boughs color mix(rgb(.045,.066,.018),rgb(.21,.135,.018),turning*rnd()^3) reach wide*.95 res high/45
 
 mat _farmwall color=rgb(.62,.58,.50) roof=rgb(.16,.075,.05)
   pane = step(abs(fract(p.x/260)-.5),.17)*step(abs(p.y-150),62)

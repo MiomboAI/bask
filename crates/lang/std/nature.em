@@ -82,8 +82,9 @@ mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slo
   ior = 1.333
 
 // Weathered stone, its pattern as large as on a boulder of 40 cm or `large`
-// times that. Lichen grows on top, moss where it is damp.
-mat pebble color=rgb(.235,.22,.195) damp=0 who=0 large=1
+// times that. Lichen grows on top, moss where it is damp. Up to the height
+// `wet`, measured from the ground of the scene, waves keep it dark and shining.
+mat pebble color=rgb(.235,.22,.195) damp=0 who=0 large=1 wet=-1000
   q = p/large+who+id*170
   tone = sfbm(q*.03+7,5)
   chip = ridge(q*.10+3,5)
@@ -91,27 +92,28 @@ mat pebble color=rgb(.235,.22,.195) damp=0 who=0 large=1
   pale = smooth(.10,.36,sfbm(q*.13+5,5)+.22*n.y-.10-.25*damp)
   color = mix(color,rgb(.36,.37,.27),.75*pale)*(1-.45*min(1,damp))
   green = smooth(.45,.75,.8*n.y+.7*sfbm(q*.06+9,4)+damp-.45)*min(1,2*damp)
-  color = mix(color,rgb(.075,.095,.025)*(1+.5*sfbm(q*1.5,3)),green)
-  rough = .92
-  spec = .22
-  bump = large*(.22*sfbm(q*.8,5)+.5*chip)
+  soaked = smooth(1.6,-.4,wp.y-wet+1.4*sfbm(wp*.12,3))
+  color = mix(color,rgb(.075,.095,.025)*(1+.5*sfbm(q*1.5,3)),green)*(1-.62*soaked)
+  rough = mix(.92,.22,soaked)
+  spec = mix(.22,.5,soaked)
+  bump = large*(.22*sfbm(q*.8,5)+.5*chip)*(1-.5*soaked)
 
 mat rockface : pebble
   q = p/large+who
   displace = large*(3.6*sfbm(q*.045,4)+1.3*ridge(q*.10+3,2))
 
 // `rock 30`: about twice that wide, a different one each time.
-def rock r=20 flat=.7 worn=.45 sunk=.2 mossy=0 coarse=1
+def rock r=20 flat=.7 worn=.45 sunk=.2 mossy=0 wet=-1000 coarse=1
   s = floor(0..9999)
   if coarse<2
-    boulder r flat flat*rnd(.8,1.2) deep rnd(.65,.95) worn worn sunk sunk seed s rockface who s damp mossy large r/40
+    boulder r flat flat*rnd(.8,1.2) deep rnd(.65,.95) worn worn sunk sunk seed s rockface who s damp mossy large r/40 wet wet
   else
-    boulder r flat flat*rnd(.8,1.2) deep rnd(.65,.95) worn worn sunk sunk seg max(2,20/coarse) seed s pebble who s damp mossy large r/40
+    boulder r flat flat*rnd(.8,1.2) deep rnd(.65,.95) worn worn sunk sunk seg max(2,20/coarse) seed s pebble who s damp mossy large r/40 wet wet
 
 // A handful of small stones, for `sow`.
-def stones r=2 spread=7 crowd=1 coarse=1
+def stones r=2 spread=7 wet=-1000 crowd=1 coarse=1
   for i 5
-    boulder r*crowd*rnd(.35,1.15) flat rnd(.45,.8) deep rnd(.6,.95) worn rnd(.6,.95) sunk .3 seg max(2,6/coarse) seed 0..9999 pebble who i*31 large r/12 color rgb(.25,.225,.19)*rnd(.55,1.5) at rnd(-1,1)*spread*crowd,rnd(-1,1)*spread*crowd
+    boulder r*crowd*rnd(.35,1.15) flat rnd(.45,.8) deep rnd(.6,.95) worn rnd(.6,.95) sunk .3 seg max(3,12/coarse) seed 0..9999 pebble who i*31 large r/12 wet wet color rgb(.25,.225,.19)*rnd(.55,1.5) at rnd(-1,1)*spread*crowd,rnd(-1,1)*spread*crowd
 
 // Sand blown into ripples, with calm places between them.
 mod rippled every=9
@@ -449,23 +451,17 @@ mat cane : blade color=rgb(.19,.20,.085) dry=.35
 mat plume : hayear color=rgb(.15,.115,.095)
 
 // Reeds stand in shallow water, some taller than a man, with leaves all along
-// and a brown plume. Few lean far out. Among them are dry canes of last year,
-// half of those snapped.
+// and a brown plume. Few lean far out. Among them are dry canes of last year.
 def reed h=70..230 crowd=1 coarse=1 kinds=16 : cane
-  old = rnd()<.35
+  old = rnd()<.3
   bend = h*(.03+.42*rnd()^3)
-  if old&rnd()<.5
-    k = .3..0.65
-    down = h*(1-k)*(.4..0.9)
-    tube 0,-h*.05,0,.36*crowd bend*.2*k,h*k*.6,0,.33*crowd bend*k*k,h*k,0,.30*crowd bend*k*k+down*.3,h*k*.96,-down*.1,.26*crowd bend*k*k+down*.9,h*k*(.25..0.7),-down*.3,.12*crowd straight seg max(3,5/coarse) cane dry 1
-  else
-    tube 0,-h*.05,0,.36*crowd bend*.12,h*.4,0,.32*crowd bend*.45,h*.75,0,.24*crowd bend,h,0,.12*crowd seg max(3,5/coarse) cane dry if(old,1,.35)
-    for i if(old,2,7)
-      t = .2+i*.11
-      blades 1 h*(.15..0.27) width (1.4..2.6)*crowd radius .1 lean 22 curl 85 seg max(3,6/coarse) seed 0..99999 at bend*t*t,h*t,0 turn -70..70 blade
-    if rnd()<.75
-      for i floor(9/coarse)
-        blades 9 h*.075*(1-i*coarse*.07) width .3*coarse radius .1 lean 26 curl 75 seg 3 at bend+i*coarse*.35,h-3+i*coarse*1.7,0 seed 0..99999 plume
+  tube 0,-h*.05,0,.36*crowd bend*.12,h*.4,0,.32*crowd bend*.45,h*.75,0,.24*crowd bend,h,0,.12*crowd seg max(3,7/coarse) cane dry if(old,1,.35)
+  for i if(old,2,8)
+    t = .12+i*.105
+    blades 1 h*(.17..0.30) width (1.5..2.8)*crowd radius .1 lean 18 curl 78 seg max(3,8/coarse) seed 0..99999 at bend*t*t,h*t,0 turn -70..70 blade dry if(old,1,.1)
+  if rnd()<.75
+    for i floor(12/coarse)
+      blades 10 h*.095*(1-i*coarse*.06) width .3*coarse radius .1 lean 20 curl 80 seg 3 at bend+i*coarse*.35,h-3+i*coarse*1.5,0 seed 0..99999 plume
 
 // Water on leaves in the morning: many tiny drops, few large ones.
 def dewdrop r=.025+.11*pow(rnd(),2.5) kinds=6 : water
@@ -739,15 +735,19 @@ def forest birch=off pine=off fir=off
 def ground high=16 woods=off sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off brook=off waterfall=off cliffs=off beach=off bare=off rolling=1 : soil
   if lake
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) basin
-    sea fetch .6 swell 0 breeze .7 at 0,-25,0
+    sea fetch .6 swell .012 breeze .7 at 0,-25,0
     // Along the water stones lie in drifts, and reeds stand in dense clumps.
-    sow stones r 2.4 every 13 sway 0 to 120m where smooth(-1,-12,p.y+16*sfbm((p.x,0,p.z)*.012,3))*smooth(-60,-35,p.y)
-    sow rock 9 every 42 vary .75 sway 0 to 150m where smooth(0,-14,p.y+22*sfbm((p.x+900,0,p.z)*.009,3))*smooth(-60,-40,p.y)
-    sow rock 27 every 210 vary .7 sway 0 to 250m where smooth(-4,-16,p.y+14*sfbm((p.x-900,0,p.z)*.004,3))*smooth(-60,-40,p.y)
+    sow stones r 2.4 wet -22.5 every 13 sway 0 to 120m where smooth(-1,-12,p.y+16*sfbm((p.x,0,p.z)*.012,3))*smooth(-60,-35,p.y)
+    sow rock 9 wet -22.5 every 42 vary .75 sway 0 to 150m where smooth(0,-14,p.y+22*sfbm((p.x+900,0,p.z)*.009,3))*smooth(-60,-40,p.y)
+    sow rock 27 wet -22.5 every 210 vary .7 sway 0 to 250m where smooth(-4,-16,p.y+14*sfbm((p.x-900,0,p.z)*.004,3))*smooth(-60,-40,p.y)
     sow _bough driftwood every 260 sway 0 to 200m where .8*smooth(-24,-20,p.y)*smooth(-6,-13,p.y)
     sow reed every 9 to 200m where smooth(-62,-50,p.y)*smooth(-23,-27,p.y)*smooth(.10,.20,sfbm((p.x+2000,0,p.z)*.0022,4))
-    // Bushes line the far shores, where it is wet.
-    sow _crown high 150..450 every 380 vary .5 sway 0 to 7000m where smooth(9000,15000,len(p.x,p.z))*smooth(-22,-8,p.y)*smooth(110,40,p.y+70*sfbm((p.x,0,p.z)*.0009,3))
+    // Willows and birches line the far shores, where it is wet. Behind them
+    // stand firs of all ages, the old ones in groups.
+    sow _crown high 150..450 turning .5 every 380 vary .5 sway 0 to 7000m where smooth(9000,15000,len(p.x,p.z))*smooth(-22,-8,p.y)*smooth(110,40,p.y+70*sfbm((p.x,0,p.z)*.0009,3))
+    sow _crown high 500..1500 turning 1 every 760 vary .5 sway 0 to 7000m where smooth(9000,15000,len(p.x,p.z))*smooth(-12,10,p.y)*smooth(900,200,p.y)*smooth(-.02,.10,sfbm((p.x,0,p.z)*.00018+9,3))
+    sow _spire high 1900..3200 every 900 vary .3 sway 0 to 7000m where smooth(-8,30,p.y+45*sfbm((p.x,0,p.z)*.0007,4))*smooth(9000,15000,len(p.x,p.z))*smooth(-.04,.14,sfbm((p.x,0,p.z)*.00022+5,3))*smooth(-.25,0,sfbm((p.x,0,p.z)*.00008+2,3))*smooth(52000,40000,p.y+9000*sfbm((p.x,0,p.z)*.0003,3))
+    sow _spire high 500..2000 every 470 vary .5 sway 0 to 7000m where smooth(-8,30,p.y+45*sfbm((p.x,0,p.z)*.0007,4))*smooth(9000,15000,len(p.x,p.z))*smooth(-.20,.02,sfbm((p.x,0,p.z)*.00022+5,3))*smooth(-.25,0,sfbm((p.x,0,p.z)*.00008+2,3))*smooth(52000,40000,p.y+9000*sfbm((p.x,0,p.z)*.0003,3))
   else if beach
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) rippled beach
     sea breeze 4 at 0,-60,0
@@ -757,15 +757,15 @@ def ground high=16 woods=off sand=off snow=off grass=off leaves=off moss=off gra
   else if brook
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) gully
     sea seawater color rgb(.013,.012,.006) flowing fetch .05 swell 0 breeze 1 at 0,-20,0
-    sow rock 30 mossy .6 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
-    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
+    sow rock 30 mossy .6 wet -17 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
+    sow stones r 3 wet -17 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
   else if waterfall
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) gully ledge
     sea seawater color rgb(.013,.012,.006) flowing churned fetch .05 swell 0 breeze 1 at 0,-20,0
     _cascade at 0,0,0 turn -30
     sow rock 45 mossy .8 every 120 vary .7 sway 0 to 60m where .8*smooth(-30,40,p.y)*smooth(420,300,p.y)
-    sow rock 30 mossy .7 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
-    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
+    sow rock 30 mossy .7 wet -17 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
+    sow stones r 3 wet -17 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
   else if sand
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) rippled
   else if snow
@@ -777,10 +777,10 @@ def ground high=16 woods=off sand=off snow=off grass=off leaves=off moss=off gra
     // behind it.
     sow _crown high 1000..2000 every 1000 to 460m vary .4 sway 0 where smooth(24000,27000,len((p.x,0,p.z))+6000*sfbm((p.x,0,p.z)*.00006,2))
     sow _crown every 650 to 520m vary .6 sway 0 where smooth(23600,25600,len((p.x,0,p.z))+6000*sfbm((p.x,0,p.z)*.00006,2))
-  if sand+bare<1
+  if sand+bare+lake<1
     // Firs on all higher ground, as far as they can be told apart.
-    sow _spire every 420 vary .5 sway 0 to 7000m where if(lake,smooth(-8,30,p.y+45*sfbm((p.x,0,p.z)*.0007,4))*smooth(9000,15000,len(p.x,p.z)),smooth(1500,2500,p.y))*smooth(-.25,0,sfbm((p.x,0,p.z)*.00008+2,3))*smooth(52000,40000,p.y+9000*sfbm((p.x,0,p.z)*.0003,3))
-    if lake+beach+cliffs+woods<1
+    sow _spire every 420 vary .5 sway 0 to 7000m where smooth(1500,2500,p.y)*smooth(-.25,0,sfbm((p.x,0,p.z)*.00008+2,3))*smooth(52000,40000,p.y+9000*sfbm((p.x,0,p.z)*.0003,3))
+    if beach+cliffs+woods<1
       // Hedges and small woods between the fields, of firs where it is winter,
       // here and there a farm.
       if snow
