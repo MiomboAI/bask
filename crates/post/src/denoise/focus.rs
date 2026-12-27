@@ -35,21 +35,19 @@ pub fn soften(px: Vec<V3>, nearby: &Plane) -> Vec<V3> {
     (0..w * h).map(|i| plane::pixel(&to, i)).collect()
 }
 
-/// The smallest `blur` disc of anything that a mean might reach from a pixel.
+/// The smallest `blur` disc of anything that a mean might reach from a pixel. If
+/// one is missed that belongs to a lamp, its light lies around it as a ring.
 pub fn nearby(blur: &Plane) -> Plane {
-    // Twice a cross is almost a circle.
-    least(&least(blur))
+    least(&least(blur, (1, 0)), (0, 1))
 }
 
-/// The smallest value on a cross around every pixel, half as wide as a mean may
-/// be.
-fn least(p: &Plane) -> Plane {
-    const HALF: isize = MOST / 2;
+/// The smallest value along a line of pixels, as long as a mean may be wide.
+fn least(p: &Plane, (dx, dy): (isize, isize)) -> Plane {
     let mut out = Plane::new(p.w, p.h);
     out.fill_rows(|y, row| {
         for (v, o) in row.chunks_mut(8).enumerate() {
             let (x, y) = (8 * v as isize, y as isize);
-            let least = (-HALF..=HALF).fold(p.load(x, y), |least, d| least.min(p.load(x + d, y)).min(p.load(x, y + d)));
+            let least = (1 - MOST..MOST).fold(p.load(x, y), |least, d| least.min(p.load(x + d * dx, y + d * dy)));
             o.copy_from_slice(&least.to_array()[..o.len()]);
         }
     });
@@ -100,5 +98,15 @@ mod tests {
         let far: Vec<usize> = (0..w * h).filter(|i| (60..w - 8).contains(&(i % w))).collect();
         let off = |px: &[V3]| (far.iter().map(|i| (px[*i].x - ramp(*i)).powi(2)).sum::<f32>() / far.len() as f32).sqrt();
         assert!(off(&out) < 0.25 * off(&noisy), "{} of {}", off(&out), off(&noisy));
+    }
+
+    /// Around a lamp in focus the night far behind it stays dark on all sides.
+    #[test]
+    fn sharp_lamps_have_no_ring() {
+        let (w, h, lamp) = (64, 48, 24 * 64 + 31);
+        let blur = Plane::from_fn(w, h, |i| if i == lamp { 0.0 } else { 30.0 });
+        let light: Vec<V3> = (0..w * h).map(|i| V3::splat(if i == lamp { 1e4 } else { 1e-3 })).collect();
+        let out = soften(light.clone(), &nearby(&blur));
+        assert!(out.iter().zip(&light).all(|(o, l)| (o.x / l.x - 1.0).abs() < 1e-3));
     }
 }
