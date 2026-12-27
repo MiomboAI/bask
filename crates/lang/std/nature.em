@@ -173,7 +173,15 @@ mod mountains high=150000 wide=380000 open=70000
   g = (p.x,0,p.z)
   q = g/wide+(2.36,0,1.86)
   rise = smooth(open*.5,open+wide*.6,len(g)*(1+.25*sfbm(g/open,3)))
-  displace = displace+high*rise*eroded(q)
+  worn = high*rise*eroded(q)
+  // Thick beds of rock share one tilt. High up the hard ones break off in
+  // cliffs, with ledges between them, and water has cut gullies into all.
+  crag = smooth(.17,.30,worn/high)
+  tilt = .33*p.x-.12*p.z+1800*sfbm(g*.0002,4)
+  b = (worn+tilt)/5200
+  bed = b+.35*sin(b*2.1)
+  ledge = (smooth(.2,.75,fract(bed))-fract(bed))*(.35+.65*cellid((floor(bed)+.5,.5,.5)))
+  displace = displace+worn+crag*(5200*ledge+2600*(ridge(g*.0004,4)-.5))
   tall = p.y/high+.04*sfbm(g*.00012,5)
   steep = 1-up
   // How far a place lies below what is around it, tens of metres, and how far
@@ -186,20 +194,22 @@ mod mountains high=150000 wide=380000 open=70000
   green = 1-step(.25,color.x)*step(color.z,.6*color.x)
   woods = green*smooth(.34,.27,tall+.06*sfbm(g*.0004,4))*smooth(.42,.34,steep)
   turf = green*smooth(.52,.40,tall)*smooth(.30,.22,steep+.10*sfbm(g*.0006,4))
-  // Thick beds of rock share one tilt. Water darkens the gullies.
-  bed = p.y+.33*p.x-.12*p.z+1200*sfbm(g*.0002,4)
-  layer = sfbm((p.x*.00005,bed*.0003,p.z*.00005),4)
-  grain = sfbm(p*(.0011,.0016,.0011),6)
-  rock = rgb(.140,.133,.125)*(1+.5*layer+.45*grain)*(1-.6*smooth(-.1,.5,crease))
-  scree = rgb(.19,.178,.160)*(1+.25*sfbm(g*.0005,4)+.3*sfbm(g*.012,3))
+  // Joints cut the beds into blocks, water leaves dark streaks down the walls.
+  lay = (p.y+tilt)/5200
+  strata = sfbm((p.x*.00005,lay*3.5,p.z*.00005),5)
+  stain = sfbm((p.x*.0016,p.y*.0002,p.z*.0016),4)
+  grain = sfbm(p*.0022,5)
+  joint = smooth(0,.10,crack((p.x*.0008,lay*2.2,p.z*.0008)+.35*sfbm(p*.0005,3)))
+  rock = rgb(.150,.139,.126)*(1+.6*strata+.4*stain+.3*grain)*(.62+.38*joint)*(1-.6*smooth(-.1,.5,crease))
+  scree = rgb(.21,.197,.177)*(1+.25*sfbm(g*.0005,4)+.3*sfbm(g*.012,3))
   stone = mix(scree,rock,smooth(.20,.30,steep))
   stone = mix(stone,rgb(.062,.064,.028)*(1+.5*sfbm(g*.0008,5)),turf)
   color = mix(color,mix(stone,rgb(.018,.027,.014)*(1+.6*sfbm(g*.0011,4)),woods),smooth(.012,.03,p.y/high))
   // It lies where it does not slide, longest where the wind drops it.
   lies = tall+white+.022*hollow+.05*sfbm(g*.0012,6)
-  snow = smooth(.465,.48,lies)*smooth(.43,.40,steep-.03*hollow+.06*layer+.05*sfbm(p*.0016,4))
+  snow = smooth(.465,.48,lies)*smooth(.43,.40,steep-.03*hollow+.06*strata+.05*sfbm(p*.0016,4))
   color = mix(color,rgb(.86,.88,.90),snow)
-  bump = mix(bump,260*grain,smooth(.20,.34,steep)*smooth(.03,.08,p.y/high)*(1-snow))
+  bump = mix(bump,420*strata+330*joint+170*grain,smooth(.18,.32,steep)*smooth(.03,.08,p.y/high)*(1-snow))
   rough = .95
   spec = .1
 
