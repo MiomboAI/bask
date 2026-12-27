@@ -25,11 +25,18 @@ pub struct Args {
     pub files: Vec<String>,
 }
 
-/// Run the command that a line asks for.
+/// Run the command that a line asks for, or tell what there is.
 pub fn run(commands: &[Command], mut line: impl Iterator<Item = String>) -> Result<(), String> {
-    let name = line.next().unwrap_or_default();
+    let all = || commands.iter().map(help).collect::<Vec<_>>().join("\n");
+    let name = match line.next() {
+        Some(name) if !["help", "--help", "-h"].contains(&name.as_str()) => name,
+        _ => {
+            say!("{}", all());
+            return Ok(());
+        }
+    };
     let known = commands.iter().find(|c| c.name == name);
-    let command = known.ok_or_else(|| commands.iter().map(help).collect::<Vec<_>>().join("\n"))?;
+    let command = known.ok_or_else(|| format!("there is no command {name}:\n{}", all()))?;
     (command.run)(&Args::read(command, line)?)
 }
 
@@ -124,7 +131,8 @@ mod tests {
         let many = parse("a b --colour red --coats some").unwrap().number("coats", 1);
         assert_eq!(many, Err("--coats takes a whole number, not some".into()));
         let line = |s: &str| run(&[PAINT], s.split_whitespace().map(String::from));
-        assert_eq!(line("a.png").unwrap_err(), format!("{all}\n    paint a wall and doors"));
+        assert_eq!(line("a.png").unwrap_err(), format!("there is no command a.png:\n{all}\n    paint a wall and doors"));
+        assert_eq!((line(""), line("--help")), (Ok(()), Ok(())));
         assert_eq!(line("paint --colour red a b"), Ok(()));
     }
 }

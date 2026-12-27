@@ -11,6 +11,7 @@ macro_rules! say {
 
 mod args;
 mod blind;
+mod brief;
 mod json;
 mod tokens;
 
@@ -38,6 +39,13 @@ const COMMANDS: &[Command] = &[
         run: blind::score,
     },
     Command {
+        name: "brief",
+        options: &[],
+        files: &["BRIEF.md", "FILM.em"],
+        does: "whether a film does what its brief asks for, line by line",
+        run: brief::brief,
+    },
+    Command {
         name: "tokens",
         options: &[Opt { name: "vocabulary", value: "FILE", needed: true }],
         files: &["FILM.em..."],
@@ -47,8 +55,24 @@ const COMMANDS: &[Command] = &[
 ];
 
 fn main() {
+    let threads = std::env::var("EM_THREADS").ok().and_then(|v| v.parse().ok());
+    em_base::par::set_threads(threads.unwrap_or(0));
     if let Err(e) = args::run(COMMANDS, std::env::args().skip(1)) {
         eprintln!("{e}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::json::Json;
+
+    #[test]
+    fn every_result_has_a_date_a_commit_and_an_eval() {
+        for line in include_str!("../../../evals/results.jsonl").lines() {
+            let result = Json::read(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            let has = |k: &&str| result.get(k).and_then(Json::text).is_some_and(|t| !t.is_empty());
+            assert!(["date", "commit", "eval"].iter().all(|k| has(k)), "{line}");
+        }
     }
 }
