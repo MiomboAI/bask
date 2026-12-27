@@ -16,38 +16,39 @@ shot 3s 35mm on table wide high left orbit 20
   sun 18:10                   // only in this shot
 ```
 
-**Units** cm unless marked (`mm m km`); `deg s K % f2.8 17:30 #a33` as expected.
-y is up, x to the right, z towards the camera. `t` is seconds from the start of
+**Units** cm unless marked (`mm m km`). y is up, x to the right, z towards the
+camera. A film is as long as its shots together; `t` is seconds from the start of
 the shot.
 **Things** `name [value..] [material] [colour] [key value..] [where]`, in any
-order. `cup = mug blue` names one. Any material fits any thing (`mug glass`), with
-settings (`oak color #a97 rough .3`) and treatments (`steel worn dusty .4`,
-`clean`). `em words` lists all of them.
-**Where** `on in under above left right front behind beside X`, `gap 2`; `at
-x,z` from the support's centre, `at x,y,z` with y above its top; `turn 30`
+order. `cup = mug blue` names one. A colour is a word or `#a33`. Any material
+fits any thing (`mug glass`), with settings (`oak color #a97 rough .3`) and
+treatments (`steel worn dusty .4`). `em words` lists all there are, `em words mug
+oak` tells what these are and take.
+**Where** `on in under above left right front behind beside X`, `gap 2`; `at x,z`
+from the middle of what it stands on, `at x,y,z` with y above that; `turn 30`
 (clockwise from above) `tilt 5 scale 1.2 tall 20`. The rest find a free spot.
 **Many** `row 5`, `grid 4x3`, `ring 8 radius 20`, `stack 4`, `scatter 30`, `pile
-12`, before a thing or a block; `bunch 9 tulip` in a vase. What is indented lies
-on it: `stack 4 pancake` carries what comes below.
+12`, before a thing or a block; `bunch 9 tulip` in a vase.
 **Life** `drop 12 berry over 2 from 20` falls into place, `pour honey on
-pancakes`, `pour coffee in mug after 1 for 3`, `steam on mug`, `smoke on
-candle`, `drape linen on table`. Any value may use `t`, `ease(1,3)` (0 to 1
-between those times), `key(0,0, 2,30)` (time,value pairs), `osc(hz)`; `2..5` is a
-random value.
+pancakes`, `pour coffee in mug after 1 for 3`, `steam on mug`, `smoke on candle`,
+`drape linen on table`. Any value may use `t`, `ease(1,3)` (0 to 1 between those
+times), `key(0,0, 2,30)` (time,value pairs); `2..5` is a random value.
 **Place** one word, furnished and lit: `room` (by the window; the default),
 `den` (at dusk), `livingroom kitchen study bathroom attic cafe workshop garden`,
 `bar street` at night, `studio`, `void`. Small things stand on its table unless
 you bring one. Outdoors: `ground grass|sand|snow|leaves..` to the horizon, with
-`hills dunes mountains lake`, `sea`, `meadow`, `forest birch`; `sow poppy every
-20`, `tree oak 12m`; `wind 3 left`, `snowfall rainfall`.
+`hills dunes mountains lake`, `sea`, `meadow`, `forest birch`, `tree pine 12m`;
+`wind 3 left`, `snowfall rainfall`.
 **Light** `sun 17:30`, `sun golden|sunset|low|high back left`, `moon low`, `sky
 clear|partly|cirrus|overcast|night`, `haze 80m`; `light window left`, `light left
-high soft warm -1` (side, height, size, colour, stops), `light candle right`.
+high soft warm -1` (side, height, size, colour, stops). A `candle` burns by
+itself.
 **Camera** on the `shot` line: lens, stop; `on X`; `macro close medium wide` or
 `fill 70%` of the height; `top high low` or `up 25`; `left right back` or `around
 40`; moves `push pull orbit truck rise pan tip zoom`, each with an amount (`push
 20%`, `truck left 30cm`, `orbit 40`) spread over the shot; `focus X`, `rack A B
-1..2.5`, `handheld`. Exact: `from x,y,z to x,y,z on X`.
+1..2.5`, `handheld`. Exact: `from x,y,z to x,y,z on X`, y from the top of the
+place's table; from the floor outdoors or if you bring a table (74 high).
 **Look** on a shot or for the film: `look kodak|fuji|cinestill|noir`, `moody
 bright faded warm cool`, `ev -.5`, `grain`. `fade in 1s`, `fade out 1s`.
 **Titles** `title "MORNING" "a film about coffee"`, `low top left`, `serif`, `1..3s`.
@@ -55,8 +56,8 @@ bright faded warm cool`, `ev -.5`, `grain`. `fade in 1s`, `fade out 1s`.
 strings calm tempo 72` cuts on the beat, `sound rain 40%` adds, `sound none`.
 
 `em check film.em` tells in words what each shot shows, hides or cuts through, in
-a fraction of a second. `em look film.em` makes a picture of every shot (`--at
-1.5,4`: of these seconds). `em render film.em` makes the film.
+a moment. `em look film.em` makes a picture of every shot (`--at 1.5,4`: of these
+seconds), `em render film.em` the film. `em help look` lists the options.
 
 More, when it is needed: `em card nature`, `physics`, `scene`, `picture`,
 `sound`, `modelling`, `materials`.
@@ -124,11 +125,12 @@ its left.
 ## scene
 
 **Copies** `row 5 gap 3 cup turn 40` turns every cup, `row 5 turn 40 cup` the
-row. `cover 90 seed` sets copies into the surface of what it is indented under
-(`press .05` deep, `spiral` as plants grow, `where EXPR(p)`). `group turn t*20`
-moves the things in its block, placed by coordinates, as one. `for i 10`, `if
-a>b`, `else`. `.9..1.1,1,.9..1.1` is random by axis. Chance is the same in every
-shot: `bunch 9 tulip in vase` gives one bouquet.
+row, and a `stack` carries what is indented under it. `cover 90 seed` sets copies
+into the surface of what it is indented under (`press .05` deep, `spiral` as
+plants grow, `where EXPR(p)`). `group turn t*20` moves the things in its block,
+placed by coordinates, as one. `for i 10`, `if a>b`, `else`. `.9..1.1,1,.9..1.1`
+is random by axis. Chance is the same in every shot: `bunch 9 tulip in vase`
+gives one bouquet.
 **Light** `sun up 35 around -110`, `sky broken|cumulus|hazy`, `haze 80m low`
 (near the ground), `light at x,y,z on mug`. Fixtures have a shape to be mirrored:
 `light window|softbox|strip|dish|lantern|desklamp|candles|garland|chandelier|neon|
@@ -144,7 +146,7 @@ subject at the origin, facing it, at its natural distance; with `up=30` it hangs
 that high above the subject, with `unseen=1` the camera sees it only behind the
 subject, and mirrors always.
 **Values** set at the top (`w = 12`) reach your own things and materials too; a
-shot may set its own.
+shot may set its own. `osc(hz)` swings between -1 and 1.
 
 ## picture
 

@@ -60,8 +60,14 @@ It is divided object by object; a `def` is one object, a `set` within a set is
 not. The lights a film sets up (`stage`) stay real; hidden copies in the backdrop
 light the rest of the place. Only what a set has in the way of its light (`shade`)
 is built for every instant, unseen by the camera, so that light can move.
-`survey` describes a shot in words, with what happens in it (`events`),
-`proofread` collects every mistake of a film.
+`survey` tells of a shot what the camera sees of each thing and what that is made
+of, and what lights it; `events` tells what happens in it, from what the
+simulations did (`sims/acts`) and from what is elsewhere later. Both go by the
+names of `listed`, which tells many copies of one thing as one. `proofread`
+collects every mistake of a film. `lexicon` explains a word of the library from
+its definition, the comment above that, which every word has, and the thing
+itself as built. `em` turns all this into lines (`report`, `words`); its commands
+and options stand in one table (`commands`) that parsing, help and refusals read.
 
 `vista` holds land, water and what is sown until the camera is known, and then
 builds them for it: levels of detail by what its `Viewpoint` shows at a distance

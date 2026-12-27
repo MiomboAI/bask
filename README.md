@@ -24,6 +24,7 @@ language. The renderer is written in Rust, but you never need to touch the Rust 
    git clone https://github.com/derekblair/emulsion && cd emulsion && cargo build --release
 2. Learn the language, one page: target/release/em card
    Every thing, material, place and light it knows: target/release/em words
+   What some of them are and take: target/release/em words mug oak kitchen
    Films to start from: scenes/*.em
 3. Write film.em. Say little: whatever you leave out gets a sensible default.
 4. Read what each shot shows, in words: target/release/em check film.em
@@ -102,6 +103,8 @@ The program is `target/release/em`:
 | `em check film.em` | what each shot shows, in words |
 | `em card` | the language on one page |
 | `em words` | every thing, material, place and light there is |
+| `em words mug oak` | what these are and take |
+| `em help look` | what a command can be told, with an example |
 
 ![A forest in fog, pancakes with syrup, tulips, a glass of sparkling water, dice, and a turntable](docs/stills.jpg)
 
