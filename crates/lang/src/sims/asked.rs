@@ -1,11 +1,13 @@
 //! What the statements that set something going have in common: settings by
 //! name, the thing they are about, and a place over it.
 
+use super::bodies::Free;
 use crate::args::{Got, Want};
 use crate::ast::{Arg, Span};
 use crate::build::{Builder, Names, LAST};
 use crate::error::{err, Result};
 use crate::group::Solid;
+use crate::place::Place;
 use em_base::{v3, Aabb, V3};
 use std::rc::Rc;
 
@@ -26,8 +28,15 @@ pub(super) struct Uses {
     pub settings: &'static [&'static str],
     /// Words about how a thing stands.
     pub posture: &'static [&'static str],
+    /// It can go next to something.
+    pub beside: bool,
     /// It can be done at a height: `at x,y,z`.
     pub high: bool,
+}
+
+/// Does the word say that it goes next to something, and not on it?
+fn is_aside(relation: &str) -> bool {
+    !matches!(relation, "on" | "in" | "above")
 }
 
 pub(super) struct Asked {
@@ -38,6 +47,8 @@ pub(super) struct Asked {
     pub shift: V3,
     /// How high over it, if its place says so.
     pub high: Option<f32>,
+    /// The floor there, if it is done to nothing.
+    floor: f32,
     at: Span,
 }
 
@@ -59,14 +70,14 @@ impl Builder<'_> {
             return err(at, format!("{head} has no use for {w}; it takes {}", [uses.settings, uses.posture].concat().join(" ")));
         }
         let base = match &got.place.relation {
-            Some((w, _)) if !matches!(w.as_str(), "on" | "in" | "above") => {
+            Some((w, _)) if w == "under" || !uses.beside && is_aside(w) => {
                 return err(at, format!("{head} goes on something or in it, not {w} it"));
             }
-            Some((w, target)) => match names.get(target.as_deref().unwrap_or(LAST)) {
+            Some((w, target)) if !is_aside(w) => match names.get(target.as_deref().unwrap_or(LAST)) {
                 Some(n) => Some(n.solid.clone()),
                 None => return err(at, format!("{w} what?")),
             },
-            None => match &got.place.upon {
+            _ => match &got.place.upon {
                 Some(t) => Some(names[t].solid.clone()),
                 None if support.is_some() => support.cloned(),
                 None => self.table_under(V3::ZERO, &mut got.place, names),
@@ -78,11 +89,26 @@ impl Builder<'_> {
             return err(at, format!("{head} comes down from above: at takes x,z"));
         }
         let (x, z) = got.place.spot();
-        Ok(Asked { got, base, shift: v3(x, 0.0, z), high, at })
+        Ok(Asked { got, base, shift: v3(x, 0.0, z), high, floor: 0.0, at })
     }
 }
 
 impl Asked {
+    /// Where it goes as seen from `base`: on that, or next to something there.
+    pub fn place(&self) -> Place {
+        let said = &self.got.place;
+        let relation = said.relation.clone().filter(|r| is_aside(&r.0));
+        Place { relation, at: said.at.clone(), gap: said.gap, free: Some(Free::default()), ..Place::default() }
+    }
+
+    /// Have it done where `obj`, which stands around the origin, is when it is
+    /// moved by `by`.
+    pub fn move_to(&mut self, obj: &Aabb, by: V3) {
+        let middle = self.base.as_ref().map_or(V3::ZERO, |b| b.middle());
+        self.shift = v3(by.x - middle.x, 0.0, by.z - middle.z);
+        self.floor = if self.base.is_some() { 0.0 } else { by.y + obj.lo.y };
+    }
+
     pub fn num(&self, name: &str) -> Result<Option<f32>> {
         match self.got.vals.get(name) {
             None => Ok(None),
@@ -97,8 +123,20 @@ impl Asked {
         }
     }
 
+    /// How far one can go from there without falling off, whichever way.
+    pub fn room(&self) -> f32 {
+        let Some(base) = &self.base else { return f32::INFINITY };
+        let half = base.bounds.size() * 0.5;
+        (half.x - self.shift.x.abs()).min(half.z - self.shift.z.abs()).max(0.0)
+    }
+
     pub fn bounds(&self) -> Aabb {
         self.base.as_ref().map_or(Aabb::new(V3::ZERO, V3::ZERO), |b| b.bounds)
+    }
+
+    /// Is the place said that it comes from, `from x,y,z`?
+    pub fn is_from_a_place(&self) -> bool {
+        self.got.vals.get(FROM).and_then(|v| v.nums()).is_some_and(|v| v.len() == 3)
     }
 
     /// `from bottle`: the kind of thing it comes out of.
@@ -146,6 +184,6 @@ impl Asked {
     /// mug is that of the vessel, whatever sticks out of it.
     pub fn over(&self, up: f32) -> V3 {
         let middle = self.base.as_ref().map_or(V3::ZERO, |b| b.middle());
-        v3(middle.x, self.bounds().hi.y + up, middle.z) + self.shift
+        v3(middle.x, self.bounds().hi.y + self.floor + up, middle.z) + self.shift
     }
 }

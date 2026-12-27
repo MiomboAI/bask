@@ -5,15 +5,17 @@ use super::asked::{Asked, Uses};
 use super::pool::Basin;
 use super::toss::{self, Goal, Leaving, Toss};
 use super::{keyed, Order, Task};
-use crate::ast::{Cmd, Span};
+use crate::arrange::Many;
+use crate::ast::{Arg, Cmd, Expr, Span};
 use crate::build::{Builder, Named, Names};
-use crate::error::Result;
+use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, Shape};
 use em_scene::sound::Stock;
 use em_sim::form::Form;
 use em_sim::rigid::{Rigid, Start, Touch};
+use em_sim::vessel::Vessel;
 use em_sim::world::World;
 use em_sim::{Bake, Obstacle, GRAVITY, RATE};
 use std::cell::RefCell;
@@ -57,6 +59,8 @@ impl Free {
 #[derive(Default)]
 pub struct Bodies {
     forms: HashMap<u64, Arc<Form>>,
+    /// How far they get from where they fall, and how they lie in the end.
+    rests: HashMap<u64, (f32, Xf)>,
     worlds: HashMap<u64, Rc<RefCell<Bake<World>>>>,
 }
 
@@ -72,6 +76,36 @@ impl Bodies {
         });
         let form = self.forms.entry(key).or_insert_with(|| Arc::new(Form::new(&firm(pieces))));
         (key, form.clone())
+    }
+
+    /// How `body`, moved by `xf`, begins if it is let go in `wait` seconds; its
+    /// pieces in its own frame, and what tells it from others.
+    fn start(&mut self, body: &Loose, xf: &Xf, wait: f32) -> (u64, Vec<Piece>, Start) {
+        let (frame, pieces) = framed(&body.pieces);
+        let (form_key, form) = self.form(&pieces);
+        let at = *xf * frame;
+        let (speed, spin) = (xf.vector(body.free.push), xf.vector(body.free.spin) * std::f32::consts::TAU);
+        let stock = mixed(&pieces);
+        let (touch, mass) = (body.free.touch(stock), form.volume * stock.density);
+        let values = [speed.x, speed.y, speed.z, spin.x, spin.y, spin.z, wait, touch.friction, touch.bounce, mass];
+        let key = values.iter().fold(keyed(form_key, &at), |k, v| hash::combine64(k, v.to_bits() as u64));
+        (key, pieces, Start { form, mass, at, speed, spin, wait, hidden: body.hidden, touch })
+    }
+
+    /// How far `body` gets on level ground from where it falls until it lies
+    /// still, and how it is turned by then.
+    fn rest(&mut self, body: &Loose) -> (f32, Xf) {
+        const WATCHED: f32 = 6.0;
+        let (key, _, start) = self.start(body, &Xf::ID, 0.0);
+        *self.rests.entry(key).or_insert_with(|| {
+            let (at, from) = (start.at, start.at.point(start.form.center));
+            let room = reach(from, &start.form, start.touch, start.speed, WATCHED);
+            let mut alone = Rigid::new(&[ground()], vec![start], room);
+            alone.settle(WATCHED);
+            let end = em_sim::Process::state(&alone)[0];
+            let turned = alone.pose(0, end) * at.inverse();
+            ((end.0.x - from.x).hypot(end.0.z - from.z), Xf { o: V3::ZERO, ..turned })
+        })
     }
 }
 
@@ -158,21 +192,11 @@ impl Cast {
         let mut key = begin.to_bits() as u64;
         let mut room = Aabb::EMPTY;
         for (o, b) in loose() {
-            let (frame, mut pieces) = framed(&b.pieces);
-            let (form_key, form) = bakes.form(&pieces);
+            let (own, mut pieces, start) = bakes.start(b, &o.xf, b.free.after - begin);
             pieces.iter_mut().for_each(|p| p.id = hash::combine64(o.id, p.id));
-            let at = o.xf * frame;
-            let speed = o.xf.vector(b.free.push);
-            let spin = o.xf.vector(b.free.spin) * std::f32::consts::TAU;
-            let wait = b.free.after - begin;
-            let stock = mixed(&pieces);
-            let (touch, mass) = (b.free.touch(stock), form.volume * stock.density);
-            key = keyed(hash::combine64(key, form_key), &at);
-            for v in [speed.x, speed.y, speed.z, spin.x, spin.y, spin.z, wait, touch.friction, touch.bounce, mass] {
-                key = hash::combine64(key, v.to_bits() as u64);
-            }
-            room = room.union(&reach(at.point(form.center), &form, touch, speed, end - begin));
-            starts.push(Start { form, mass, at, speed, spin, wait, hidden: b.hidden, touch });
+            key = hash::combine64(key, own);
+            room = room.union(&reach(start.at.point(start.form.center), &start.form, start.touch, start.speed, end - begin));
+            starts.push(start);
             actors.push(Actor { tag: o.tag, from: if b.hidden { b.free.after } else { f32::NEG_INFINITY }, pieces });
         }
         for b in orders.iter().filter_map(Basin::still) {
@@ -264,9 +288,8 @@ fn reach(p: V3, form: &Form, touch: Touch, speed: V3, end: f32) -> Aabb {
 impl Builder<'_> {
     /// Hand a finished object over to physics.
     pub(crate) fn let_go(&self, g: Group, free: Free, hidden: bool) -> Group {
-        let Group { mut pieces, mut sims, .. } = g;
-        // What it holds goes along as if it were frozen.
-        pieces.extend(sims.iter().filter_map(Order::still));
+        let pieces = solid(&g);
+        let mut sims = g.sims;
         sims.retain(|o| o.fill().is_none());
         let id = self.env.seed;
         sims.push(Order { tag: id, id, xf: Xf::ID, task: Task::Body(Rc::new(Loose { pieces, free, hidden })) });
@@ -274,38 +297,78 @@ impl Builder<'_> {
     }
 
     /// `drop 12 blueberry on bowl from 20`: things let go by hand over the
-    /// middle of what they are dropped on, one straight down and several as
-    /// they leave a hand.
+    /// place where they would be put, one straight down and several as they
+    /// leave a hand.
     pub(crate) fn dropped(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
         const WORDS: &[&str] = &["count", "from", "over", "radius", "after", "push", "spin", "bounce"];
-        let many = self.many(c, &WORDS[1..], names);
-        let asked = self.asked(&c.head, &Uses { settings: WORDS, posture: &[], high: true }, &many.own, at, support, names)?;
+        let many = self.many(c, &[&WORDS[1..], &["gap"]].concat(), names);
+        let mut asked = self.asked(&c.head, &Uses { settings: WORDS, posture: &["gap"], beside: true, high: true }, &many.own, at, support, names)?;
+        single(&asked, &many)?;
         let n = asked.num("count")?.unwrap_or(1.0).clamp(0.0, 5000.0) as usize;
         let (after, bounce) = (asked.num("after")?.unwrap_or(0.0), asked.num("bounce")?);
         // `drop red ball`: what is said before the thing goes for each.
         let parts = self.dressed(&c.head, &asked.got, |b| (0..n).map(|i| b.copy(&many, c, i, true, at)).collect::<Result<Vec<Group>>>())?;
-        let leave = self.toss(&asked, after, &parts, names)?;
+        if parts.iter().any(|g| g.pieces.is_empty() && solid(g).is_empty()) {
+            return match &many.item {
+                None if !self.errors.is_empty() => Ok(Group::default()),
+                item => err(at, format!("there is nothing of {} that could fall", item.as_ref().map_or("this", |i| &i.head))),
+            };
+        }
+        self.aim(&mut asked, &parts, names, at)?;
+        let free = Free { push: asked.vector("push")?, spin: asked.vector("spin")?, after, bounce };
+        let leave = self.toss(&asked, free, &parts, names)?;
         let mut out = Group::default();
         for (i, (mut g, l)) in parts.into_iter().zip(leave).enumerate() {
             g.transform(&(l.pose * Xf::translate(-g.bounds().center())));
-            out.repeat(&self.let_go(g, Free { push: l.speed, spin: l.spin, after: l.after, bounce }, true), i);
+            out.repeat(&self.let_go(g, Free { push: l.speed, spin: l.spin, after: l.after, ..free }, true), i);
         }
         Ok(Group { set: true, ..out })
     }
 
-    /// How each of `parts` leaves the hand. What the author says goes for all
-    /// of them; the rest is what one would do with such things there.
-    fn toss(&mut self, asked: &Asked, after: f32, parts: &[Group], names: &Names) -> Result<Vec<Leaving>> {
-        let (radius, over, push, spin) = (asked.num("radius")?, asked.num("over")?, asked.vector("push")?, asked.vector("spin")?);
-        let mouth = asked.base.as_ref().and_then(|b| self.cache.bakes.pools.vessel(b, asked.over(0.0), false));
+    /// Find the place that `parts` are let go for: where the statement says, in
+    /// the middle of a vessel, or else where there is room for them.
+    fn aim(&mut self, asked: &mut Asked, parts: &[Group], names: &Names, at: Span) -> Result<()> {
+        let mut place = asked.place();
+        if parts.is_empty() || place.is_open() && (asked.is_from_a_place() || self.mouth(asked, parts).is_some()) {
+            return Ok(());
+        }
+        let heap = laid_out(parts, asked.num("radius")?);
+        place.put_down(&heap, 0);
+        let heap = Solid::new(heap);
+        let spot = self.settle(&heap, &place, asked.base.as_ref(), names, at)?;
+        if self.depth == 1 {
+            self.standing.push(Aabb::new(heap.bounds.lo + spot, heap.bounds.hi + spot));
+        }
+        asked.move_to(&heap.bounds, spot);
+        Ok(())
+    }
+
+    /// What has a rim around the place where things are let go.
+    fn vessel(&mut self, asked: &Asked) -> Option<Arc<Vessel>> {
+        asked.base.as_ref().and_then(|b| self.cache.bakes.pools.vessel(b, asked.over(0.0), false))
+    }
+
+    /// Radius of the vessel that `parts` are let go over, if they are.
+    fn mouth(&mut self, asked: &Asked, parts: &[Group]) -> Option<f32> {
         // What is held in by less than half of a thing is no vessel for it.
         let tall = parts.iter().map(|g| g.bounds().size().max_comp()).fold(0.0, f32::max);
-        let mouth = mouth.filter(|v| v.deep > 0.5 * tall).map(|v| v.reach);
+        self.vessel(asked).filter(|v| v.deep > 0.5 * tall).map(|v| v.reach)
+    }
+
+    /// How each of `parts` leaves the hand. What the author says goes for all
+    /// of them; the rest is what one would do with such things there.
+    fn toss(&mut self, asked: &Asked, free: Free, parts: &[Group], names: &Names) -> Result<Vec<Leaving>> {
+        let (radius, over) = (asked.num("radius")?, asked.num("over")?);
+        let Free { push, spin, after, .. } = free;
+        let mouth = self.mouth(asked, parts);
         // As high over a vessel as that is wide, or half of it would go beside.
         let high = mouth.map_or(HIGH, |r| (2.0 * r).min(HIGH));
         if parts.len() < 2 {
             let from = asked.from(asked.over(0.0))?.unwrap_or(asked.over(high));
-            return Ok(parts.iter().map(|_| Leaving { after, pose: Xf::translate(from), speed: push, spin }).collect());
+            // Who throws it, or drops it where a rim holds it, does not mind.
+            let stays = self.vessel(asked).is_none() && push == V3::ZERO && spin == V3::ZERO && !asked.is_from_a_place();
+            let held = |g| if stays { self.held(g, free, from.y - asked.over(0.0).y) } else { Xf::ID };
+            return Ok(parts.iter().map(held).map(|h| Leaving { after, pose: Xf::translate(from) * h, speed: push, spin }).collect());
         }
         let forms: Vec<Arc<Form>> = parts.iter().map(|g| self.cache.bakes.bodies.form(&framed(&g.pieces).1).1).collect();
         let sizes: Vec<f32> = forms.iter().map(|f| 2.0 * f.radius).collect();
@@ -313,8 +376,7 @@ impl Builder<'_> {
         let round = forms.iter().map(|f| f.roundness()).sum::<f32>() / forms.len() as f32;
         let hands = toss::handfuls(parts.len(), forms.iter().map(|f| f.volume).sum(), over);
         let wide = radius.unwrap_or(toss::opening(largest, parts.len().div_ceil(hands)));
-        let room = asked.base.as_ref().map_or(f32::INFINITY, |b| 0.5 * b.bounds.size().x.min(b.bounds.size().z));
-        let goal = Goal { at: asked.over(0.0), mouth, room };
+        let goal = Goal { at: asked.over(0.0), mouth, room: asked.room() };
         let from = asked.from(goal.at)?.unwrap_or(goal.at + V3::Y * high);
         let fall = (2.0 * (from.y - goal.at.y).max(0.1) / GRAVITY).sqrt();
         let (fast, run) = goal.speed(largest, round, fall);
@@ -332,6 +394,29 @@ impl Builder<'_> {
         };
         let toss = Toss { lip, wide, speed, spin, after, over };
         Ok(toss.leave(&sizes, hands, || self.env.draw()))
+    }
+
+    /// How to turn `g` before it is let go so `high` over where it is to stay.
+    /// An apple dropped upright tips over and rolls on for a hand's breadth or
+    /// two; as it lies then, it can be dropped and hardly moves.
+    fn held(&mut self, g: &Group, free: Free, high: f32) -> Xf {
+        const TRIES: usize = 3;
+        let (middle, size) = (g.bounds().center(), g.bounds().size());
+        let near = (0.25 * size.x.max(size.z)).max(2.0);
+        let (mut turned, mut best) = (Xf::ID, (f32::INFINITY, Xf::ID));
+        for _ in 0..TRIES {
+            let mut there = g.clone();
+            there.transform(&(Xf::translate(V3::Y * high) * turned * Xf::translate(-middle)));
+            let (far, rests) = self.cache.bakes.bodies.rest(&Loose { pieces: solid(&there), free, hidden: false });
+            if far < best.0 {
+                best = (far, turned);
+            }
+            if far < near {
+                break;
+            }
+            turned = rests * turned;
+        }
+        best.1
     }
 
     /// Let `parts` fall into a heap on `base`, `spot` away from its middle and
@@ -393,6 +478,45 @@ impl Builder<'_> {
     }
 }
 
+/// The pieces of `g`, with what it holds as if that were frozen.
+fn solid(g: &Group) -> Vec<Piece> {
+    g.pieces.iter().cloned().chain(g.sims.iter().filter_map(Order::still)).collect()
+}
+
+/// Refuse what can only be said of several things where one is dropped.
+fn single(asked: &Asked, many: &Many) -> Result<()> {
+    let said = |w: &str| asked.got.vals.contains_key(w);
+    match many.own.iter().find(|a| matches!(&a.e, Expr::Name(w) if ["over", "radius"].contains(&w.as_str()) && said(w))) {
+        Some(Arg { e, span }) if !said("count") => {
+            let thing = many.item.as_ref().map_or("things", |i| &i.head);
+            err(*span, format!("{e} spreads out several things, and this drops one: leave it out, or say how many, as in: drop 5 {thing}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `parts` about as they will lie on level ground around the origin: side by
+/// side, or all over the `radius` that they are dropped in.
+fn laid_out(parts: &[Group], radius: Option<f32>) -> Group {
+    // So many show how much room any number of them needs.
+    const FEW: usize = 16;
+    let some = &parts[..parts.len().min(FEW)];
+    let largest = some.iter().map(|g| g.bounds().size()).map(|s| s.x.max(s.z)).fold(0.0, f32::max);
+    let wide = match parts.len() {
+        0 | 1 => 0.0,
+        n => radius.unwrap_or(0.5 * largest * (n as f32 - 1.0).sqrt()),
+    };
+    let mut all = Group::default();
+    for (i, g) in some.iter().enumerate() {
+        let (foot, c) = (g.bounds().lo.y, g.bounds().center());
+        let (r, a) = (wide * ((i as f32 + 0.5) / some.len() as f32).sqrt(), i as f32 * 2.399_963);
+        let mut g = g.clone();
+        g.transform(&Xf::translate(v3(r * a.cos() - c.x, -foot, r * a.sin() - c.z)));
+        all.append(&g, i as u64);
+    }
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{Cache, Film};
@@ -400,8 +524,12 @@ mod tests {
 
     /// Where things are that carry the material `plastic`, at a frame.
     fn plastic(stage: &mut crate::Stage, frame: usize) -> Vec<V3> {
+        made_of("plastic", stage, frame)
+    }
+
+    fn made_of(material: &str, stage: &mut crate::Stage, frame: usize) -> Vec<V3> {
         let s = stage.scene(frame).unwrap();
-        let ours = s.items.iter().filter(|i| i.materials[0].name == "plastic");
+        let ours = s.items.iter().filter(|i| i.materials[0].name == material);
         ours.map(|i| i.shape.bounds().transformed(&i.xf[0]).center()).collect()
     }
 
@@ -448,5 +576,98 @@ mod tests {
         };
         let (firm, limp) = (rests("steel"), rests("limp"));
         assert!((limp - 0.7).abs() < 0.05 && (firm - 1.3).abs() < 0.05, "{limp} and {firm}");
+    }
+
+    /// Where a small box comes to rest that is let go by `line` near a large
+    /// one in the middle of the table, from the top of the table.
+    fn rest(line: &str) -> V3 {
+        let film = Film::compile(&format!("table\n  b = box 8 steel at 0,0\n  drop box 2 plastic {line}")).unwrap();
+        assert_eq!(film.proofread(), [], "{line}");
+        plastic(&mut film.stage(0, Cache::default()).unwrap(), 72)[0] - V3::new(0.0, 74.0, 0.0)
+    }
+
+    #[test]
+    fn a_dropped_thing_comes_to_rest_where_the_line_says() {
+        let [left, right] = ["left b from 9", "right of b"].map(rest);
+        assert!(left.x < -4.5 && left.z.abs() < 4.0 && left.y < 2.0, "{left:?}");
+        assert!(right.x > 4.5 && right.z.abs() < 4.0 && right.y < 2.0, "{right:?}");
+        let [behind, front] = ["behind b from 9", "in front of b from 9"].map(rest);
+        assert!(behind.z < -4.5 && behind.x.abs() < 4.0 && behind.y < 2.0, "{behind:?}");
+        assert!(front.z > 4.5 && front.x.abs() < 4.0 && front.y < 2.0, "{front:?}");
+        let [on, at] = ["on b from 5", "at 12,9 from 5"].map(rest);
+        assert!(on.x.abs().max(on.z.abs()) < 4.0 && on.y > 8.5, "{on:?}");
+        assert!((at - V3::new(12.0, at.y, 9.0)).len() < 1.5 && at.y < 2.0, "{at:?}");
+        // Beside it, and where nothing is said, wherever there is room.
+        for p in ["beside b from 9", "from 9"].map(rest) {
+            assert!(p.x.abs().max(p.z.abs()) > 4.5 && p.y < 2.0, "{p:?}");
+        }
+        let [first, second] = ["from 9", "from 9\n  drop box 2 steel from 9"].map(rest);
+        assert!((first - second).len() < 0.1, "{first:?} and {second:?}");
+    }
+
+    #[test]
+    fn what_rolls_easily_stays_where_it_is_dropped_too() {
+        let lies = |thing: &str, skin: &str, other: &str| {
+            let film = Film::compile(&format!("table\n  plate at 0,0\n{other}  drop {thing} beside plate from 20")).unwrap();
+            made_of(skin, &mut film.stage(0, Cache::default()).unwrap(), 95)[0]
+        };
+        // Let go upright, these get 8 to 30 cm away.
+        for (thing, skin) in [("apple #b22", "apple_skin"), ("tomato", "tomato_skin"), ("pear", "pear_skin")] {
+            let p = lies(thing, skin, "");
+            assert!(p.x > 14.0 && p.x < 24.0 && p.z.abs() < 4.0, "{thing} lies at {p:?}");
+        }
+        // Not on what stands there.
+        let p = lies("apple", "apple_skin", "  mug right plate\n");
+        assert!(p.x < -14.0 && p.y < 79.0, "{p:?}");
+    }
+
+    #[test]
+    fn a_handful_goes_beside_things_and_into_the_middle_of_vessels() {
+        let ends = |src: &str| plastic(&mut Film::compile(src).unwrap().stage(0, Cache::default()).unwrap(), 95);
+        let beside = ends("table\n  plate at 0,0\n  drop 5 box 1.6 plastic beside plate from 12");
+        assert!(beside.iter().filter(|p| p.x > 13.0).count() >= 4, "{beside:?}");
+        // What is in there already is no reason to go to the side.
+        let into = ends("table\n  bowl\n    ball 2 steel\n  drop 5 ball .7 plastic on bowl from 12");
+        assert!(into.iter().all(|p| p.x.hypot(p.z) < 7.0 && p.y < 81.0), "{into:?}");
+    }
+
+    #[test]
+    fn what_is_dropped_in_one_shot_moves_nothing_in_the_others() {
+        let src = "table\n  mug\n  plate\n  book\n%shot 1s\nshot 1s\n  drop apple from 20\nshot 1s";
+        let stands = |src: &str, shot: usize| -> Vec<(String, V3)> {
+            let film = Film::compile(src).unwrap();
+            let s = film.stage(shot, Cache::default()).unwrap().scene(0).unwrap();
+            let kept = s.items.iter().filter(|i| !["apple_skin", "stalk"].contains(&i.materials[0].name.as_str()));
+            kept.map(|i| (i.materials[0].name.clone(), i.xf[0].point(V3::ZERO))).collect()
+        };
+        let alone = stands(&src.replace('%', ""), 0);
+        assert!(alone.len() > 3);
+        for shot in [1, 2] {
+            assert_eq!(stands(&src.replace('%', ""), shot), alone, "shot {shot}");
+        }
+        // Said for all shots it takes a place that is left, as anything new.
+        assert_eq!(stands(&src.replace('%', "  drop apple from 20\n"), 0), alone);
+    }
+
+    #[test]
+    fn what_a_drop_cannot_use_is_refused_and_what_is_said_before_the_thing_holds() {
+        let told = |line: &str| {
+            let faults = Film::compile(&format!("table\n  m = mug\n  {line}")).map_or_else(|e| e, |f| f.proofread());
+            faults.first().map(|e| e.to_string()).unwrap_or_default()
+        };
+        assert!(told("drop turn 40 apple").contains("3:3 drop has no use for turn; it takes count from"), "{}", told("drop turn 40 apple"));
+        assert!(told("drop apple under m").contains("not under it"));
+        assert!(told("drop apple beside m from 20 over 1").contains("3:31 over spreads out several things, and this drops one"));
+        assert!(told("drop apple radius 3").contains("as in: drop 5 apple"));
+        assert!(told("drop apple at 3,90,0 from 20").contains("both say how high"));
+        assert!(told("drop 3 steam").contains("nothing of steam that could fall"));
+        assert!(told("drape cloth behind m").contains("not behind it"), "{}", told("drape cloth behind m"));
+        assert!(told("steam gold on m").contains("takes a colour"), "{}", told("steam gold on m"));
+        assert_eq!(told("drop plastic ball 1 from 9"), "");
+        let film = Film::compile("table\n  drop 3 plastic ball 1 from 9").unwrap();
+        assert_eq!(plastic(&mut film.stage(0, Cache::default()).unwrap(), 72).len(), 3);
+        // A radius that the thing knows itself is its own.
+        let film = Film::compile("table\n  drop ball plastic radius 2 from 9").unwrap();
+        assert!((plastic(&mut film.stage(0, Cache::default()).unwrap(), 72)[0].y - 76.0).abs() < 0.1);
     }
 }

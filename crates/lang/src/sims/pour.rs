@@ -291,7 +291,7 @@ impl Builder<'_> {
     /// that begins `from` above the middle of the top of what it lands on, or
     /// leaves what stands there: `pour wine in glass from bottle`.
     pub(crate) fn poured(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
-        const USES: Uses = Uses { settings: &["from", "rate", "after", "for"], posture: &["turn"], high: false };
+        const USES: Uses = Uses { settings: &["from", "rate", "after", "for"], posture: &["turn"], beside: false, high: false };
         let asked = self.asked(&c.head, &USES, &c.args, at, support, names)?;
         // `pour cream` names the liquid; the rest are arguments like any.
         let Some(mat) = &asked.got.mat else { return err(at, "pour takes a liquid, as in: pour honey on pancakes") };

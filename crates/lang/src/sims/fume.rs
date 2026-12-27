@@ -150,7 +150,7 @@ impl Rising {
 impl Builder<'_> {
     /// `steam on mug thick 2`, `smoke on candle after 1`.
     pub(super) fn fuming(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
-        const USES: Uses = Uses { settings: &["thick", "tall", "draft", "after", "for", "from"], posture: &[], high: true };
+        const USES: Uses = Uses { settings: &["thick", "tall", "draft", "after", "for", "from"], posture: &[], beside: false, high: true };
         let asked = self.asked(&c.head, &USES, &c.args, at, support, names)?;
         let is_tint = |s: &&Said| s.what.name.is_empty() && s.what.mods.is_empty() && s.what.sets.iter().all(|s| s.0 == "color");
         if let Some(s) = asked.got.said.iter().find(|s| !is_tint(s)) {

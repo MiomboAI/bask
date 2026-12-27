@@ -95,13 +95,15 @@ every 40 speed 90` does so with anything: cm between neighbours and cm/s, option
 
 ## physics
 
-**Loose** `loose` frees a thing until something hits it, `push 90,0,0` (cm/s) and
-`spin` set it going. `drop 12 berry on bowl from 20` throws a handful as one
+**Loose** `loose` frees a thing until something hits it, `push 90,0,0` (cm/s)
+and `spin` set it going. `drop 12 berry on bowl from 20` throws a handful as one
 sitting there would, `over 2s` several; one thing alone falls straight down, and
-`from -20,15,5` is where the hand is. Optional `after 1s`, `bounce .6` (else as
-its material does). A `pile` has come to rest. What falls into a drink splashes, and floats or sinks by the weight of
-its material (`stock .5,1,1`: g/cm3 comes first); with `after -3s` it is in there
-when the shot begins.
+`from -20,15,5` is where the hand is. What falls comes to rest where one would
+put it: `drop apple beside plate`, `left`, `behind`, `at 12,5`, or on a free
+spot, and moves nothing in other shots. Optional `after 1s`, `bounce .6` (else as
+its material does). A `pile` has come to rest. What falls into a drink splashes,
+and floats or sinks by the weight of its material (`stock .5,1,1`: g/cm3 comes
+first); with `after -3s` it is in there when the shot begins.
 **Pouring** `pour honey on pancakes` (`syrup chocolate caramel cream batter
 paint`, or any material; `visc` in Pa s, and how deep it goes into what it lies
 on is that one's `soaks` in cm) runs from 14 cm above, or `from 5,20,0` (`from
