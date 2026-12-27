@@ -5,6 +5,10 @@
 //! around a lamp and the grey veil in front of a bright window. Film adds a
 //! red rim around burnt highlights, from light that went through the
 //! emulsion and came back off the base.
+//!
+//! What lands beside the picture is gone, and nobody knows what would come in
+//! from there: as much as the picture has on average, so that only what differs
+//! from that has to be followed.
 
 use super::{burnt, star};
 use em_base::{par, v3, V3};
@@ -21,6 +25,9 @@ const EMULSION: f32 = 0.010;
 /// a wide skirt.
 const HALO: V3 = v3(0.050, 0.013, 0.001);
 const HALO_SIZE: [(f32, f32); 2] = [(0.055, 0.65), (0.16, 0.35)];
+/// Texels that every level of the pyramid has around the picture: as far as the
+/// growing of a level looks.
+const RIM: usize = 2;
 
 /// Spread the light of a picture as lens and film would. What the grains take
 /// up where it falls is limited; what is scattered on the way there is not.
@@ -34,26 +41,34 @@ pub fn spread(px: &mut Vec<V3>, w: usize, h: usize, cam: &Camera, look: &Look) {
         *px = soften(px, w, h, step * 0.5);
         blur -= step;
     }
-    let Some(sum) = scattered else { return };
+    let Some(Scattered { veil, glow }) = scattered else { return };
     let kept = 1.0 - look.bloom * SCATTER;
     par::chunks_mut(px, w, |y, row| {
-        let line = sum.line(y, h);
-        row.iter_mut().enumerate().for_each(|(x, p)| *p = *p * kept + sample(&line, x, w));
+        let line = glow.line(y as isize);
+        // The glow of what is darker than the average is less than nothing.
+        row.iter_mut().enumerate().for_each(|(x, p)| *p = (*p * kept + veil + between(&line, x as isize)).max(V3::ZERO));
     });
 }
 
-/// The light that ends up elsewhere, at half the size of the picture.
-fn scattered(px: &[V3], w: usize, h: usize, cam: &Camera, look: &Look) -> Option<Level> {
+/// The light that ends up elsewhere: what is everywhere the same, and the rest
+/// at half the size of the picture.
+struct Scattered {
+    veil: V3,
+    glow: Level,
+}
+
+fn scattered(px: &[V3], w: usize, h: usize, cam: &Camera, look: &Look) -> Option<Scattered> {
     let lost = look.bloom * SCATTER;
     if lost <= 0.0 && look.halation <= 0.0 || w.min(h) < 8 {
         return None;
     }
-    let mut levels = vec![half(px, w, h)];
+    let mean = px.iter().copied().fold(V3::ZERO, |s, p| s + p) / px.len() as f32;
+    let mut levels = vec![half(px, [w, h], 0, mean)];
     while let Some(l) = levels.last().filter(|l| l.w.min(l.h) > 5) {
-        levels.push(half(&l.px, l.w, l.h));
+        levels.push(half(&l.px, [l.w, l.h], RIM, V3::ZERO));
     }
     let n = levels.len();
-    // What would fall outside the coarsest level is the veil over everything.
+    // What would go further than the coarsest level reaches stays there.
     let mut weight: Vec<V3> = (0..n).map(|i| V3::splat(FALLOFF.powi(i as i32) * (1.0 - FALLOFF) * lost)).collect();
     weight[n - 1] = weight[n - 1] / (1.0 - FALLOFF);
     for (size, share) in HALO_SIZE {
@@ -63,39 +78,52 @@ fn scattered(px: &[V3], w: usize, h: usize, cam: &Camera, look: &Look) -> Option
         weight[i] += HALO * (look.halation * share * (1.0 - f));
         weight[(i + 1).min(n - 1)] += HALO * (look.halation * share * f);
     }
-    let mut sum = Level { px: vec![V3::ZERO], w: 1, h: 1 };
+    let mut sum: Option<Level> = None;
     for (l, k) in levels.iter().zip(&weight).rev() {
-        let mut px = sum.grown(l.w, l.h);
+        let mut px = sum.map_or_else(|| vec![V3::ZERO; l.px.len()], |s| s.grown(l.w, l.h));
         px.iter_mut().zip(&l.px).for_each(|(s, p)| *s += *p * *k);
         // So that growing it further does not show squares.
-        sum = Level { px: soften(&px, l.w, l.h, 0.25), w: l.w, h: l.h };
+        sum = Some(Level { px: soften(&px, l.w + 2 * RIM, l.h + 2 * RIM, 0.25), w: l.w, h: l.h });
     }
-    if let (Some(l), Some(wide)) = (levels.first(), levels.get(4)) {
-        let around = |x: usize, y: usize| wide.px[(y * wide.h / l.h) * wide.w + x * wide.w / l.w].luma();
-        star::draw(&mut sum.px, &l.px, l.w, l.h, cam, around);
+    let mut glow = sum?;
+    if let Some(wide) = levels.get(4) {
+        let l = &levels[0];
+        let around = |x: usize, y: usize| (wide.px[wide.at(x >> 4, y >> 4)] + mean).luma();
+        star::draw([l.w, l.h], cam, |x, y| l.px[l.at(x, y)] + mean, around, |x, y, light| {
+            let at = glow.at(x, y);
+            glow.px[at] += light;
+        });
     }
-    Some(sum)
+    let veil = mean * weight.iter().copied().fold(V3::ZERO, |s, k| s + k);
+    Some(Scattered { veil, glow })
 }
 
-/// One step of the pyramid.
+/// One step of the pyramid: a picture of `w` by `h` texels in a `RIM`.
 struct Level {
     px: Vec<V3>,
     w: usize,
     h: usize,
 }
 
-/// Half the size through a 4x4 binomial filter, wide enough that a small
-/// lamp does not flicker as it moves.
-fn half(px: &[V3], w: usize, h: usize) -> Level {
+/// Half the size of a picture in a rim, through a 4x4 binomial filter: wide
+/// enough that a small lamp does not flicker as it moves. Counted from `zero`,
+/// which is also what lies outside.
+fn half(px: &[V3], [w, h]: [usize; 2], rim: usize, zero: V3) -> Level {
     let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
-    let mut out = vec![V3::ZERO; nw * nh];
-    par::chunks_mut(&mut out, nw, |y, row| {
-        let line = |j: usize| &px[(2 * y + j).saturating_sub(1).min(h - 1) * w..][..w];
-        let (a, b, c, d) = (line(0), line(1), line(2), line(3));
-        let tall: Vec<V3> = (0..w).map(|x| a[x] + d[x] + (b[x] + c[x]) * 3.0).collect();
+    let (across, down) = (w + 2 * rim, h + 2 * rim);
+    // The first of the four texels under one of the new ones.
+    let first = |i: usize| (i as isize - RIM as isize) * 2 - 1 + rim as isize;
+    const TAPS: [f32; 4] = [0.125, 0.375, 0.375, 0.125];
+    let mut out = vec![V3::ZERO; (nw + 2 * RIM) * (nh + 2 * RIM)];
+    par::chunks_mut(&mut out, nw + 2 * RIM, |y, row| {
+        let mut tall = vec![V3::ZERO; across];
+        for (j, k) in TAPS.iter().enumerate() {
+            let Some(line) = usize::try_from(first(y) + j as isize).ok().filter(|y| *y < down) else { continue };
+            tall.iter_mut().zip(&px[line * across..]).for_each(|(t, p)| *t += (*p - zero) * *k);
+        }
         for (x, o) in row.iter_mut().enumerate() {
-            let at = |i: usize| tall[(2 * x + i).saturating_sub(1).min(w - 1)];
-            *o = (at(0) + at(3) + (at(1) + at(2)) * 3.0) * (1.0 / 64.0);
+            let at = |i: usize| usize::try_from(first(x) + i as isize).ok().and_then(|x| tall.get(x)).copied().unwrap_or(V3::ZERO);
+            *o = (at(0) + at(3)) * TAPS[0] + (at(1) + at(2)) * TAPS[1];
         }
     });
     Level { px: out, w: nw, h: nh }
@@ -117,32 +145,44 @@ fn soften(px: &[V3], w: usize, h: usize, side: f32) -> Vec<V3> {
     out
 }
 
-/// Position of pixel `i` of `n` between the samples of a line of length `m`.
+/// The texels of a level in which pixel `i` of the next larger one lies, and
+/// beside which: three parts of the one and one of the other. Grown like this
+/// again and again, a dot becomes a smooth hill.
 #[inline(always)]
-fn between(i: usize, n: usize, m: usize) -> (usize, usize, f32) {
-    let f = ((i as f32 + 0.5) * m as f32 / n as f32 - 0.5).max(0.0);
-    (f as usize, (f as usize + 1).min(m - 1), f.fract())
+fn parents(i: isize) -> (usize, usize) {
+    let at = |i: isize| (i + RIM as isize) as usize;
+    let within = i >> 1;
+    (at(within), at(within + if i & 1 == 1 { 1 } else { -1 }))
 }
 
 #[inline(always)]
-fn sample(line: &[V3], x: usize, w: usize) -> V3 {
-    let (a, b, t) = between(x, w, line.len());
-    line[a].mix(line[b], t)
+fn between(line: &[V3], x: isize) -> V3 {
+    let (a, b) = parents(x);
+    line[a] * 0.75 + line[b] * 0.25
 }
 
 impl Level {
-    /// Row `y` of a picture `h` high, interpolated from this level.
-    fn line(&self, y: usize, h: usize) -> Vec<V3> {
-        let (a, b, t) = between(y, h, self.h);
-        let (a, b) = (&self.px[a * self.w..][..self.w], &self.px[b * self.w..][..self.w]);
-        a.iter().zip(b).map(|(a, b)| a.mix(*b, t)).collect()
+    /// Where a texel of the picture is stored.
+    #[inline(always)]
+    fn at(&self, x: usize, y: usize) -> usize {
+        (y + RIM) * (self.w + 2 * RIM) + x + RIM
     }
 
+    /// What row `y` of the next larger level has between the texels of this one.
+    fn line(&self, y: isize) -> Vec<V3> {
+        let across = self.w + 2 * RIM;
+        let (a, b) = parents(y);
+        let (a, b) = (&self.px[a * across..][..across], &self.px[b * across..][..across]);
+        a.iter().zip(b).map(|(a, b)| *a * 0.75 + *b * 0.25).collect()
+    }
+
+    /// Twice the size, a texel less where `w` and `h` say so.
     fn grown(&self, w: usize, h: usize) -> Vec<V3> {
-        let mut out = vec![V3::ZERO; w * h];
-        par::chunks_mut(&mut out, w, |y, row| {
-            let line = self.line(y, h);
-            row.iter_mut().enumerate().for_each(|(x, o)| *o = sample(&line, x, w));
+        let across = w + 2 * RIM;
+        let mut out = vec![V3::ZERO; across * (h + 2 * RIM)];
+        par::chunks_mut(&mut out, across, |y, row| {
+            let line = self.line(y as isize - RIM as isize);
+            row.iter_mut().enumerate().for_each(|(x, o)| *o = between(&line, x as isize - RIM as isize));
         });
         out
     }
@@ -176,6 +216,28 @@ mod tests {
         spread(&mut px, w, h, &Camera::default(), &Look { halation: 0.0, bloom: 1.0, ..Look::default() });
         let after: f32 = px.iter().map(|p| p.x).sum();
         assert!((after / before - 1.0).abs() < 0.001, "{before} -> {after}");
+    }
+
+    /// The glow of a lamp is round, also where it is near the edge of the
+    /// picture, and wherever it stands between the texels of the pyramid.
+    #[test]
+    fn a_glow_is_round() {
+        let (w, h) = (480usize, 270usize);
+        for (x, y) in [(298, 28), (240, 135), (171, 90)] {
+            let mut px = vec![V3::ZERO; w * h];
+            px[y * w + x] = V3::splat(1e5);
+            spread(&mut px, w, h, &Camera { sensor: 6000.0, ..Camera::default() }, &Look { halation: 0.0, bloom: 1.0, ..Look::default() });
+            for r in [16.0, 32.0, 64.0, 100.0] {
+                // On half a circle that stays in the picture.
+                let on: Vec<f32> = (0..=12)
+                    .map(|k| (k as f32 / 12.0 * std::f32::consts::PI).sin_cos())
+                    .map(|(s, c)| px[(y as f32 + s * r) as usize * w + (x as f32 + c * r) as usize].y)
+                    .collect();
+                let (least, most) = on.iter().fold((f32::MAX, 0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+                println!("lamp at {x},{y}, {r} away: {least} to {most}, {}", most / least);
+                assert!(most / least < 1.35, "{r} pixels from a lamp at {x},{y}: {least} to {most}");
+            }
+        }
     }
 
     #[test]
