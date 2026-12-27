@@ -1,7 +1,9 @@
 //! Rigid bodies: `loose` and `push` on any object, `drop`, and the heap that
 //! `pile` finds. The vessels they may fall into are part of their simulation.
 
+use super::asked::Asked;
 use super::pool::Basin;
+use super::toss::{self, Goal, Leaving, Toss};
 use super::{keyed, Order, Task};
 use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Named, Names};
@@ -18,6 +20,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// Height in cm from which things are let go if nothing is said about it.
+const HIGH: f32 = 20.0;
 
 /// A body free to move.
 pub struct Loose {
@@ -42,8 +47,8 @@ pub struct Free {
 impl Free {
     /// Hard things slide easily, and what rings gives back what it is dealt.
     fn touch(&self, stock: Stock) -> Touch {
-        let friction = 0.2 + 0.3 / (1.0 + stock.speed);
-        let bounce = 0.2 + 0.3 * stock.ring / (stock.ring + 25.0);
+        let friction = 0.25 + 0.3 / (1.0 + stock.speed);
+        let bounce = 0.12 + 0.55 * stock.ring / (stock.ring + 8.0);
         Touch { friction, bounce: self.bounce.unwrap_or(bounce), ..Touch::default() }
     }
 }
@@ -159,7 +164,7 @@ impl Cast {
             for v in [speed.x, speed.y, speed.z, spin.x, spin.y, spin.z, wait, touch.friction, touch.bounce, mass] {
                 key = hash::combine64(key, v.to_bits() as u64);
             }
-            room = room.union(&reach(at.point(form.center), form.radius, speed, end - begin));
+            room = room.union(&reach(at.point(form.center), &form, touch, speed, end - begin));
             starts.push(Start { form, mass, at, speed, spin, wait, hidden: b.hidden, touch });
             actors.push(Actor { tag: o.tag, from: if b.hidden { b.free.after } else { f32::NEG_INFINITY }, pieces });
         }
@@ -235,15 +240,18 @@ impl Cast {
     }
 }
 
-/// Where a body may get to: it falls to the ground, and slides or rolls on
-/// for a while.
-fn reach(p: V3, r: f32, speed: V3, end: f32) -> Aabb {
-    let fall = (2.0 * (p.y + speed.y.max(0.0).powi(2) / (2.0 * GRAVITY)).max(0.0) / GRAVITY).sqrt();
-    let v = speed.x.hypot(speed.z);
-    let away = v * fall + (v * end).min(v * v / 30.0) + 0.5 * p.y.max(0.0).min(60.0) + 8.0 * r;
+/// Where a body may get to: it falls to the ground, bounces to any side, and
+/// slides or rolls on for a while.
+fn reach(p: V3, form: &Form, touch: Touch, speed: V3, end: f32) -> Aabb {
     let up = speed.y.max(0.0).powi(2) / (2.0 * GRAVITY);
-    let (lo, hi) = (v3(p.x - away, (-2.0 * r).min(p.y - r), p.z - away), v3(p.x + away, p.y + up + 2.0 * r, p.z + away));
-    Aabb::new(lo, hi)
+    let fall = (2.0 * (p.y + up).max(0.0) / GRAVITY).sqrt();
+    let (level, round) = (v3(speed.x, 0.0, speed.z), form.roundness());
+    let (v, drag) = (level.len(), touch.friction + (touch.roll - touch.friction) * round);
+    let on = v * fall + (v * end).min(1.5 * v * v / (2.0 * GRAVITY * drag));
+    let there = p + level * (on / v.max(1e-3));
+    let side = 0.5 * p.y.clamp(0.0, 60.0) + 8.0 * form.radius;
+    let (lo, hi) = (p.min(there) - V3::splat(side), p.max(there) + V3::splat(side));
+    Aabb::new(v3(lo.x, (-2.0 * form.radius).min(p.y - form.radius), lo.z), v3(hi.x, p.y + up + 2.0 * form.radius, hi.z))
 }
 
 impl Builder<'_> {
@@ -258,44 +266,65 @@ impl Builder<'_> {
         Group { pieces: vec![], sims, ..g }
     }
 
-    /// `drop 12 blueberry on bowl from 20`: things that fall one after the
-    /// other from a height above the middle of what they are dropped on.
+    /// `drop 12 blueberry on bowl from 20`: things let go by hand over the
+    /// middle of what they are dropped on, one straight down and several as
+    /// they leave a hand.
     pub(crate) fn dropped(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
         const WORDS: &[&str] = &["from", "over", "radius", "after", "push", "spin", "bounce"];
         let many = self.many(c, WORDS, names);
         let words = [&["count"], WORDS].concat();
         let asked = self.asked(&c.head, &words, &many.own, at, support, names)?;
-        let source = asked.from(asked.over(0.0))?.unwrap_or(asked.over(20.0));
         let n = asked.num("count")?.unwrap_or(1.0).clamp(0.0, 5000.0) as usize;
-        let (radius, over) = (asked.num("radius")?, asked.num("over")?);
-        let free = Free {
-            push: asked.vector("push")?,
-            spin: asked.vector("spin")?,
-            after: asked.num("after")?.unwrap_or(0.0),
-            bounce: asked.num("bounce")?,
-        };
+        let (after, bounce) = (asked.num("after")?.unwrap_or(0.0), asked.num("bounce")?);
+        let parts = (0..n).map(|i| self.copy(&many, c, i, true, at)).collect::<Result<Vec<Group>>>()?;
+        let leave = self.toss(&asked, after, &parts, names)?;
         let mut out = Group::default();
-        let mut clock = free.after;
-        for i in 0..n {
-            let mut g = self.copy(&many, c, i, true, at)?;
-            let size = g.bounds().size();
-            let wide = radius.unwrap_or(if n > 1 { size.max_comp() * 0.8 } else { 0.0 });
-            // Everyone tumbles a little; nobody lets go of things squarely.
-            let mut draw = || self.env.draw();
-            let (d, a) = (wide * draw().sqrt(), draw() * std::f32::consts::TAU);
-            let axis = v3(draw() - 0.5, draw() - 0.5, draw() - 0.5).norm();
-            let (turn, wobble) = (draw() * std::f32::consts::TAU, draw());
-            let to = Xf::translate(source + v3(d * a.cos(), 0.0, d * a.sin()));
-            let own = if n > 1 { Xf::rotate(axis, turn) } else { Xf::ID };
-            g.transform(&(to * own * Xf::translate(-g.bounds().center())));
-            let spin = free.spin + if n > 1 { axis * (wobble * 1.5) } else { V3::ZERO };
-            let g = self.let_go(g, Free { after: clock, spin, ..free }, true);
-            out.repeat(&g, i);
-            // The next one comes when this one is out of its way.
-            let clear = (2.0 * size.max_comp() / GRAVITY).sqrt() * 0.7;
-            clock += over.map_or(clear, |o| o / n as f32) * (0.5 + self.env.draw());
+        for (i, (mut g, l)) in parts.into_iter().zip(leave).enumerate() {
+            g.transform(&(l.pose * Xf::translate(-g.bounds().center())));
+            out.repeat(&self.let_go(g, Free { push: l.speed, spin: l.spin, after: l.after, bounce }, true), i);
         }
         Ok(Group { set: true, ..out })
+    }
+
+    /// How each of `parts` leaves the hand. What the author says goes for all
+    /// of them; the rest is what one would do with such things there.
+    fn toss(&mut self, asked: &Asked, after: f32, parts: &[Group], names: &Names) -> Result<Vec<Leaving>> {
+        let (radius, over, push, spin) = (asked.num("radius")?, asked.num("over")?, asked.vector("push")?, asked.vector("spin")?);
+        let mouth = asked.base.as_ref().and_then(|b| self.cache.bakes.pools.vessel(b, asked.over(0.0), false));
+        // What is held in by less than half of a thing is no vessel for it.
+        let tall = parts.iter().map(|g| g.bounds().size().max_comp()).fold(0.0, f32::max);
+        let mouth = mouth.filter(|v| v.deep > 0.5 * tall).map(|v| v.reach);
+        // As high over a vessel as that is wide, or half of it would go beside.
+        let high = mouth.map_or(HIGH, |r| (2.0 * r).min(HIGH));
+        if parts.len() < 2 {
+            let from = asked.from(asked.over(0.0))?.unwrap_or(asked.over(high));
+            return Ok(parts.iter().map(|_| Leaving { after, pose: Xf::translate(from), speed: push, spin }).collect());
+        }
+        let forms: Vec<Arc<Form>> = parts.iter().map(|g| self.cache.bakes.bodies.form(&framed(&g.pieces).1).1).collect();
+        let sizes: Vec<f32> = forms.iter().map(|f| 2.0 * f.radius).collect();
+        let largest = sizes.iter().copied().fold(0.0, f32::max);
+        let round = forms.iter().map(|f| f.roundness()).sum::<f32>() / forms.len() as f32;
+        let hands = toss::handfuls(parts.len(), forms.iter().map(|f| f.volume).sum(), over);
+        let wide = radius.unwrap_or(toss::opening(largest, parts.len().div_ceil(hands)));
+        let room = asked.base.as_ref().map_or(f32::INFINITY, |b| 0.5 * b.bounds.size().x.min(b.bounds.size().z));
+        let goal = Goal { at: asked.over(0.0), mouth, room };
+        let from = asked.from(goal.at)?.unwrap_or(goal.at + V3::Y * high);
+        let fall = (2.0 * (from.y - goal.at.y).max(0.1) / GRAVITY).sqrt();
+        let (fast, run) = goal.speed(largest, round, fall);
+        let aside = v3(goal.at.x - from.x, 0.0, goal.at.z - from.z);
+        let (lip, speed) = if push != V3::ZERO {
+            (from, push)
+        } else if aside.len() > 0.1 {
+            // From a place of the author's own towards the goal.
+            (from, aside / fall.max(0.1) * (aside.len() - run).max(0.3 * aside.len()) / aside.len())
+        } else {
+            let beside = names.values().filter(|n| !n.timed && !n.blends && asked.base.as_ref().is_none_or(|b| !Rc::ptr_eq(&n.solid, b)));
+            let about: Vec<Aabb> = beside.map(|n| n.bounds()).filter(|b| b.lo.y < from.y && b.hi.y > goal.at.y + 0.5).collect();
+            let (lip, way) = goal.lip(from.y - goal.at.y, fast, run, wide, &about);
+            (lip, way * fast)
+        };
+        let toss = Toss { lip, wide, speed, spin, after, over };
+        Ok(toss.leave(&sizes, hands, || self.env.draw()))
     }
 
     /// Let `parts` fall into a heap on `base`, `spot` away from its middle and
@@ -378,7 +407,8 @@ mod tests {
         assert_eq!(plastic(&mut b, 5), plastic(&mut a, 5));
         assert_eq!(plastic(&mut b, 60), end);
         assert_eq!(end.len(), 9);
-        assert!(plastic(&mut a, 0).len() == 1);
+        // A hand opens in its own time: at first few of them are out of it.
+        assert!(plastic(&mut a, 1).len() < 5);
         assert!(end.iter().all(|p| p.x.hypot(p.z) < 6.0 && p.y > 74.5 && p.y < 79.0), "{end:?}");
     }
 
@@ -405,7 +435,7 @@ mod tests {
         // 1.3 cm over the table, or 0.7 if they give way.
         let toy = "def toy : plastic\n  ball 1 at 0,.5,0\n  for i 3\n    tube 0,1,0 1.4*cos(i*2.1),0,1.4*sin(i*2.1) radius .1";
         let rests = |legs: &str| {
-            let src = format!("mat limp\n  stock = .8,.1,1\n{toy} {legs}\ntable\n  drop toy from 1");
+            let src = format!("mat limp\n  stock = .8,.1,1\n{toy} {legs}\ntable\n  drop toy from 1 bounce .1");
             let film = Film::compile(&src).unwrap();
             plastic(&mut film.stage(0, Cache::default()).unwrap(), 60)[0].y - 74.0
         };

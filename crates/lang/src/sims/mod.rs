@@ -12,6 +12,7 @@ mod heard;
 mod held;
 mod pool;
 mod pour;
+mod toss;
 
 use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Names};
