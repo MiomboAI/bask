@@ -1,4 +1,9 @@
-<h1><img src="docs/logo.jpg" alt="Emulsion"></h1>
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo.svg" alt="Emulsion" height="60">
+  </picture>
+</h1>
 
 **Photorealistic films from a few lines of text. Pure Rust, and the only
 dependency is ffmpeg.**
@@ -52,7 +57,7 @@ All of that is Rust written for this project on the standard library alone: no
 other crates, no C, no GPU. ffmpeg packs the finished frames and sound into a
 video file; stills and sound files do not even need that. There are no models,
 textures, photographs or recordings in it, no game engine and no AI image
-generator. The logo is rendered too: [`scenes/logo.em`](scenes/logo.em).
+generator.
 
 ## A shot is a few lines
 
