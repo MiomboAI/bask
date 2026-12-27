@@ -190,28 +190,31 @@ mat rind color=rgb(.76,.45,.008) kind=0
 // A cut face seen along the fruit's axis: slim sacs of juice that hang from the
 // pith towards the core, clear enough to glow; thin walls, pith and the edge of
 // the rind.
-mat pulp r=2.7 parts=9 kind=0 color=rgb(.87,.74,.13) skin=rgb(.76,.45,.008)
+mat pulp r=2.7 parts=9 kind=0 color=rgb(.87,.69,.065) skin=rgb(.76,.45,.008)
   d = len(p.x,p.z)
-  a = atan(p.z,p.x)/6.2832*parts+.25*sfbm(p*.7+kind,2)
+  a = atan(p.z,p.x)/6.2832*parts+.3*sfbm((p.x*.35,kind,p.z*.35),2)
   i = floor(a)
   f = fract(a)
   wall = (.5-abs(f-.5))*6.2832*d/parts
-  pith = r*(.875+.03*sfbm(p*1.3+kind,3))-d
-  in = min(min(wall-.020,pith),d-r*(.075+.03*sfbm(p*4+kind,2)))-.1*smooth(.35,0,wall)*smooth(.35,0,pith)
-  flesh = smooth(0,.03,in)
-  q = (d*1.15+3*cellid((floor(f*6),i,kind))+.2*sfbm(p*1.5,2),f*6+.25*sfbm(p*1.1+kind,2),i*7+kind)
-  sac = smooth(0,.34,crack(q))
-  white = mix(rgb(.84,.76,.54),color,.10)
-  color = mix(mix(white,skin,smooth(.09,.03,r-d)*step(.5,n.y)),mix(white,color,.82+.18*sac)*(.85+.3*cellid(q)),flesh)
+  pith = r*(.885+.03*sfbm(p*1.3+kind,3))-d
+  in = min(min(wall-.006-.012*cellid((i,kind,3)),pith),d-r*(.05+.05*sfbm(p*4+kind,2)))-.05*smooth(.22,0,wall)*smooth(.22,0,pith)
+  flesh = smooth(0,.022,in)
+  // Sacs of juice, drawn out from the rind to the middle, no two rows alike.
+  q = (d*1.3+3*cellid((floor(f*5),i,kind))+.25*sfbm(p*1.5,2),f*5+.35*sfbm(p*1.1+kind,2),i*7+kind)
+  sac = smooth(0,.30,crack(q))
+  deep = cellid(q)
+  white = mix(rgb(.86,.80,.60),color,.10)
+  zest = smooth(.17,.10,r-d+.03*sfbm(p*5,2))
+  color = mix(mix(white,skin*(1-.25*smooth(.3,.1,cells(p*8))),zest),color*(1.12-.22*sac)*(.55+.55*deep),flesh)
   // Under a film of juice flesh has no gloss of its own: both bend light alike.
   spec = mix(.3,0,flesh)
   rough = mix(.6,.2,flesh)
-  coat = .5*flesh
-  coatrough = .04
-  sss = mix(.6,1,flesh)
-  radius = (.42,.34,.12)
-  displace = .06*flesh*sac-.03*flesh+.02*sfbm(p*2,3)*(1-flesh)
-  bump = .035*flesh*sac
+  coat = flesh+.25*(1-flesh)
+  coatrough = mix(.25,.03,flesh)
+  sss = mix(.6*(1-.8*zest),.8,flesh)
+  radius = (.42,.34,.09)
+  displace = .05*flesh*sac*(.5+deep)-.05*flesh+.03*sfbm(p*1.1+kind,3)+.012*sfbm(p*5,2)*(1-flesh)
+  bump = flesh*(.035*sac+.025*deep*sac+.012*sfbm(p*9,2))
 
 mat _seed color=rgb(.70,.58,.35)
   color = color*(1+.2*sfbm(p*2+id*9,3))
@@ -220,7 +223,7 @@ mat _seed color=rgb(.70,.58,.35)
   coatrough = .12
   sss = .4
 
-def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 seeds=2 skin=rgb(.76,.45,.008) flesh=rgb(.87,.74,.13) : rind
+def _citrus kinds=4 r=2.75 long=7.4 parts=9 cut=0 seeds=2 skin=rgb(.76,.45,.008) flesh=rgb(.87,.69,.065) : rind
   k = rnd()*50
   m = long*.5
   if cut==0
@@ -447,38 +450,38 @@ def basil : leaf
     _basil_leaf long i*.35+(3..4) at 0,.35*i,0 turn i*95+(-15..15)
   tube 0,0,0 .1,.8,0 0,1.7,.05 radius .11 color rgb(.16,.27,.06)
 
-mat _mint color=rgb(.075,.165,.028) long=4
-  s = (p.z-1.0*abs(p.x)+.5*p.x*p.x/long*2)/long*7.5+.3*sfbm(p*.9+id*30,2)
-  side = smooth(.16,.03,abs(fract(s)-.5))*smooth(.02,.2,abs(p.x))
-  net = smooth(.12,.02,crack(p*7))
-  vein = max(smooth(.05,.012,abs(p.x)),.7*side)
-  color = mix(color*(.85+.3*sfbm(p*1.1+id*30,3)),rgb(.15,.25,.075),.45*vein)*(1-.07*net)
-  rough = .46+.06*sfbm(p*3,3)
+mat _mint color=rgb(.085,.20,.030) long=4
+  t = p.z/long
+  s = (t-.55*abs(p.x)/long+.9*(p.x/long)^2)*8+.25*sfbm(p*.9+id*30,2)
+  side = smooth(.13,.02,abs(fract(s)-.5))*smooth(.02,.12,abs(p.x))
+  net = smooth(.3,.02,crack(p*5.5))
+  vein = max(smooth(.045,.012,abs(p.x)),.8*side)
+  puff = pow(abs(sin(3.1416*(s-.5))),.6)*smooth(.02,.3,abs(p.x))*(1-.6*net)
+  color = mix(color*(.8+.35*sfbm(p*1.1+id*30,3)+.25*puff),rgb(.19,.30,.09),.6*vein)*(1-.12*net)
+  rough = .42+.06*sfbm(p*3,3)
   coat = .22
-  coatrough = .36
-  through = .35
+  coatrough = .34
+  through = .35*(1-.5*vein)
   sheen = .12
-  bump = .012*long*smooth(.02,.4,abs(p.x))*pow(abs(sin(3.1416*(s-.5))),.7)-.03*vein-.006*net+.015*sfbm(p*2.4,3)
+  bump = .075*puff-.05*vein-.012*net+.02*sfbm(p*2.4,3)
 
 // An egg with teeth, folded along the midrib, its tip bent down.
-def _mint_leaf kinds=5 long=3.6 lift=.3 : _mint
-  w = long*.27
+def _mint_leaf kinds=6 long=3.6 lift=.3 : _mint
+  w = long*.31
   k = rnd()
-  extrude ((sin(u*tau)*(1.10+.35*cos(u*tau))*(1+.09*fract(4.5-4.5*cos(u*tau)))*w),(.5-.5*cos(u*tau))*long) height .022 long long warp (p.x*(.94-.10*k),p.y+(.30+.25*k)*abs(p.x)+lift*long*(sin(p.z/long*2.3)-.34*p.z/long)+.05*sin(p.z*3+p.x*4+k*9),p.z)
+  extrude ((sin(u*tau)*(1.10+.35*cos(u*tau))*(1+.16*fract(6.5-6.5*cos(u*tau)))*w),(.5-.5*cos(u*tau))*long) height .02 long long warp (p.x*(.94-.10*k),p.y+(.25+.3*k)*abs(p.x)+lift*long*(sin(p.z/long*2.3)-.34*p.z/long)+.07*sin(p.z*4.5+k*9)*abs(p.x)+.05*sin(p.z*3+p.x*4+k*9),p.z)
 
-// A sprig that lies there: leaves in pairs, every other one flat on the table.
-def mint long=6 : _mint color rgb(.10,.13,.045)
-  tube 0,.13,0 long*.3,.16,.12 long*.65,.35,-.05 long,.75,.05 radius .12 seg 4
-  for i 4
+// A sprig that lies there: pairs of leaves, each across the last, smaller and
+// closer together towards the tip.
+def mint long=6 : _mint color rgb(.12,.15,.05)
+  tube 0,.13,0 long*.3,.2,.12 long*.65,.5,-.05 long,1.0,.05 radius .13 seg 6
+  for i 3
     for j 2
-      group at i*long*.28,.14+.06*i*i,0 turn 90+(j*2-1)*(62..80)
-        tube 0,0,0 0,.05,.35 radius .06
-        if i%2==0
-          _mint_leaf long (4.1-i*.55)*(.9..1.1) lift .12..0.3 at 0,.03,.3 tilt -4,0,(j*2-1)*(6..14)
-        else
-          _mint_leaf long (3.8-i*.55)*(.9..1.1) lift .3..0.5 at 0,.03,.3 tilt -(20..46),0
-  for i 6
-    _mint_leaf long (.9..1.7) lift .2..0.5 at long,.74,.05 tilt -(28..74),0 turn i*62+(-14..14)
+      group at long*(.34+i*.24),.24+.12*i*i,0 turn 90+(j*2-1)*(58..80)+i%2*24 tilt -(4+i*16..12+i*20),0,(j*2-1)*(4..12)
+        tube 0,0,0 0,.05,.35 radius .05
+        _mint_leaf long (3.5-i*.55)*(.92..1.08) lift .10..0.34 at 0,.03,.28
+  for i 7
+    _mint_leaf long (2.3-i*.22)*(.9..1.1) lift .2..0.5 at long,.98,.05 tilt -(24+i*8),0 turn i*137+(-14..14)
 
 // ---- Eggs and cheese.
 
