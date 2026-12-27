@@ -11,6 +11,12 @@ exec 8>/tmp/emulsion-land.lock
 flock 8
 git rebase main || { echo "resolve the conflicts, git rebase --continue, then land again"; exit 1; }
 cd "$here"
+# Main is public: folders of this machine and addresses stay out of it.
+private='(/root|/home/[a-z]+|/mnt|/Users)/|[[:alnum:]._-]+@[[:alnum:]-]+[.][a-z]'
+if { git diff main...HEAD | grep '^+'; git log main..HEAD --format=%B | grep -v '^Co-Authored-By:'; } | grep -nE "$private"; then
+  echo "private, so not landed: take it out of the files and messages above"
+  exit 1
+fi
 nice cargo build --release --quiet -p em-cli & build=$!
 nice tools/test || { echo "not landed"; exit 1; }
 wait $build || { echo "no release build: not landed"; exit 1; }
@@ -18,7 +24,7 @@ printf '%s\n' scenes/*.em | nice xargs -P 4 -I{} sh -c 'tools/em check {} > /dev
   { echo "not landed"; exit 1; }
 git -C "$main" merge --ff-only "$branch"
 echo "landed $branch on main at $(git rev-parse --short HEAD)"
-# GitHub has what main has. It is public: nothing private may be in a commit.
+# GitHub has what main has.
 if git -C "$main" remote get-url origin > /dev/null 2>&1; then
   git -C "$main" push --quiet origin main || { echo "landed, but not on GitHub: git push origin main"; exit 1; }
 fi
