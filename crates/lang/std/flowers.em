@@ -57,8 +57,8 @@ mat floret color=rgb(.66,.40,.015)
   spec = .2
 
 // Fine hairs on a stem.
-mat stemhair color=rgb(.90,.88,.66)
-  through = .7
+mat stemhair color=rgb(.70,.68,.46)
+  through = .6
   rough = .6
   spec = .2
   thin = 1
@@ -100,16 +100,16 @@ mat poppypod color=rgb(.205,.250,.125)
 // Petals of crumpled silk, thin enough for the sun to shine through. They keep
 // the creases of the bud: fine ones run out from the foot like a fan, others
 // break across. A few are already faded. Most have a black blotch at the foot.
-mat poppypetal : petal color=rgb(.62,.058,.0012) foot=rgb(.24,.004,.003) deep=.30 veins=.13
+mat poppypetal : petal color=rgb(.54,.024,.0012) foot=rgb(.20,.004,.003) deep=.30 veins=.13
   one = hash(id*37+4)
   side = 2*abs(fract(uv.x)-.5)
   fan = ridge((uv.x*7,uv.y*.8,id),4)
   across = ridge((uv.x*4,uv.y*4.5,id+3),3)
-  fresh = mix(color,rgb(.64,.12,.03),.6*one^4)
+  fresh = mix(color,rgb(.56,.075,.012),.6*one^4)
   color = mix(foot,fresh*(1+.35*line+.22*(who-.5))*(.70+.42*fan+.18*across),smooth(0,deep,uv.y+.07*line))
-  blotch = step(.3,hash(id*53+1))*smooth(.27,.18,uv.y+.09*side^2+.05*line)
-  color = mix(color,rgb(.014,.008,.012),.95*blotch)
-  through = .60-.35*blotch
+  blotch = smooth(.35,.75,hash(id*53+1))*smooth(.23,.12,uv.y+.10*side^2+.07*line)
+  color = mix(color,rgb(.020,.008,.012),.88*blotch)
+  through = .56-.25*blotch
   bump = .020*line+.055*fan+.045*across
   rough = .5
   spec = .12
@@ -132,7 +132,7 @@ def _poppystem h=50 r=.12 bow=h*.055 coarse=1 : greenstem color rgb(.205,.275,.0
   if coarse<3
     tube 0,-.3,0,r*1.3 w*a,h*.24,w*b,r*1.15 w*1.5*c,h*.48,w*1.5*d,r w*1.2*b,h*.72,w*1.2*a,r*.9 w*.5*d,h*.91,w*.5*c,r*.8 0,h,0,r*.85 seg 8/coarse
     if coarse<2
-      bristles 0,h*.02,0,r w*a,h*.24,w*b,r*1.15 w*1.5*c,h*.48,w*1.5*d,r w*1.2*b,h*.72,w*1.2*a,r*.9 w*.5*d,h*.91,w*.5*c,r*.8 0,h,0,r*.8 count h*30 long .42 width .034 seed 0..99999 stemhair
+      bristles 0,h*.02,0,r w*a,h*.24,w*b,r*1.15 w*1.5*c,h*.48,w*1.5*d,r w*1.2*b,h*.72,w*1.2*a,r*.9 w*.5*d,h*.91,w*.5*c,r*.8 0,h,0,r*.8 count h*34 long .40 width .024 seed 0..99999 stemhair
   else
     tube 0,0,0,r*1.2 w*1.5*c,h*.48,w*1.5*d,r 0,h,0,r straight seg 3
 
@@ -159,9 +159,9 @@ def _poppybud h=40 coarse=1 : greenstem color rgb(.205,.275,.090)
   group at c*1.25,h-1.3-r*1.65,0
     ball r seg 20/coarse scale 1,1.7,1 greenstem color rgb(.175,.235,.095)
     if coarse<2
-      bristles 0,-1.6*r,0,.3*r 0,-.9*r,0,.85*r 0,0,0,r 0,.9*r,0,.85*r 0,1.6*r,0,.3*r count 320 long .36 width .034 seed 0..99999 stemhair
+      bristles 0,-1.6*r,0,.3*r 0,-.9*r,0,.85*r 0,0,0,r 0,.9*r,0,.85*r 0,1.6*r,0,.3*r count 380 long .34 width .024 seed 0..99999 stemhair
   if coarse<2
-    bristles 0,h*.05,0,.12 w*a,h*.35,w*b,.11 -w*b,h*.68,w*a,.095 0,h*.93,0,.085 c*.35,h,0,.08 c,h-.2,0,.075 c*1.25,h-1.3,0,.08 count h*30 long .42 width .034 seed 0..99999 stemhair
+    bristles 0,h*.05,0,.12 w*a,h*.35,w*b,.11 -w*b,h*.68,w*a,.095 0,h*.93,0,.085 c*.35,h,0,.08 c,h-.2,0,.075 c*1.25,h-1.3,0,.08 count h*34 long .40 width .024 seed 0..99999 stemhair
 
 // What is left when the petals have fallen: a barrel with a flat lid, on the
 // tallest stems.
