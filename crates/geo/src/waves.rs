@@ -23,9 +23,17 @@ const LAGS: [f32; 6] = [0.0, 0.35, 0.8, 1.5, 2.6, 4.2];
 /// so many waves folds over at some crests.
 const CHOP: f32 = 0.85;
 /// Wind that ruffles all of the water, m/s, and the one from which on it does so
-/// everywhere alike. Less leaves calm lanes between the patches it strikes.
+/// nearly alike everywhere. Less leaves calm lanes between the patches it
+/// strikes.
 const RUFFLES: f32 = 2.0;
-const EVENLY: f32 = 5.0;
+const EVENLY: f32 = 4.0;
+/// Winds, m/s, below which there are no ripples and from which on they are as
+/// steep as longer waves: friction has to overcome the skin that the water of
+/// every coast carries, and that breaks up at 7 m/s (after Elfouhaily et al.
+/// 1997, and Cox and Munk for the skin). And lengths, metres, up to which waves
+/// count as ripples and from which on they do not.
+const RIPPLING: [f32; 2] = [2.3, 7.0];
+const RIPPLES: [f32; 2] = [0.12, 0.6];
 /// Wind of the days before, m/s, whose waves still run.
 const BEFORE: f32 = 10.0;
 /// Seconds in which foam fades to a third.
@@ -78,6 +86,10 @@ pub struct Waves {
     gusts: Vec<Wave>,
     patchy: f32,
     calm: f32,
+    /// Mean square slope that an octave of short waves adds, were ripples as
+    /// steep as the others, and how steep they are compared with that.
+    octave: f32,
+    ripples: f32,
     /// How rare a crest must be to break, in standard deviations.
     rare: f32,
 }
@@ -117,8 +129,8 @@ fn deviations(p: f32) -> f32 {
 /// Raise the short waves until all slopes together have the mean square
 /// `slope`. The spectrum fits heights, which the long waves make up; measured
 /// slopes (Cox and Munk 1954) are up to three times what its tail contains.
-/// Every octave gets its share: were it more for the shortest, the water would
-/// look like cloth.
+/// Every octave gets the same share: were it more for the shortest, the water
+/// would look like cloth.
 fn steepen(waves: &mut [Wave], peak: f32, slope: f32) {
     let raised = |w: &Wave, k: f32| w.a * (1.0 + (k - 1.0) * ((w.w / (1.5 * peak)).ln()).clamp(0.0, 1.0));
     let sum = |k: f32| waves.iter().map(|w| (raised(w, k) * TAU / w.length).powi(2) * 0.5).sum::<f32>();
@@ -128,6 +140,13 @@ fn steepen(waves: &mut [Wave], peak: f32, slope: f32) {
         *if sum(k) < slope { &mut lo } else { &mut hi } = k;
     }
     waves.iter_mut().for_each(|w| w.a = raised(w, lo));
+}
+
+/// How much of its height a wave of some length, metres, has when ripples are
+/// only so steep.
+fn lowered(length: f32, ripples: f32) -> f32 {
+    let short = ((RIPPLES[1] / length).ln() / (RIPPLES[1] / RIPPLES[0]).ln()).clamp(0.0, 1.0);
+    1.0 + (ripples - 1.0) * short
 }
 
 impl Waves {
@@ -176,6 +195,12 @@ impl Waves {
         let now = 4.0 * waves.iter().map(|w| w.a * w.a * 0.5).sum::<f32>().sqrt();
         waves.iter_mut().for_each(|w| w.a *= tall / now * 100.0);
         steepen(&mut waves, peak, 0.85 * (0.003 + 0.005_12 * u) * calm * calm);
+        let near = waves.iter().filter(|w| w.length > 6.0 && w.length < 96.0);
+        let octave = near.map(|w| (w.a * TAU / w.length).powi(2) * 0.5).sum::<f32>() / 4.0;
+        // Glints on long waves are strokes along their crests. As many ripples
+        // as in a fresh wind would break them up into dots.
+        let ripples = ((u - RIPPLING[0]) / (RIPPLING[1] - RIPPLING[0])).clamp(0.0, 1.0);
+        waves.iter_mut().for_each(|w| w.a *= lowered(w.length * 0.01, ripples));
         if at.swell > 0.0 {
             const N: usize = 24;
             let side = turn + 0.7;
@@ -201,7 +226,7 @@ impl Waves {
             })
             .collect();
         let even = (u / EVENLY).min(1.0);
-        Waves { waves, gusts, patchy: 2.6 - 1.6 * even, calm: 0.05 + 0.2 * even, rare: deviations(whitecaps(u)) }
+        Waves { waves, gusts, patchy: 2.6 - 2.1 * even, calm: 0.05 + 0.4 * even, octave, ripples, rare: deviations(whitecaps(u)) }
     }
 
     /// The surface at rest positions `x`, `spacing` apart, at time `t`, and
@@ -310,10 +335,10 @@ impl Waves {
         (d, n, later - d, foam, gust)
     }
 
-    /// Mean square slope that an octave of the waves below a metre adds.
-    pub fn slope_per_octave(&self) -> f32 {
-        let near = self.waves.iter().filter(|w| w.length > 6.0 && w.length < 96.0);
-        near.map(|w| (w.a * TAU / w.length).powi(2) * 0.5).sum::<f32>() / 4.0
+    /// Mean square slope that an octave of the waves below a metre adds, and
+    /// how steep ripples are compared with it.
+    pub fn slope_per_octave(&self) -> (f32, f32) {
+        (self.octave, self.ripples)
     }
 
     /// Standard deviation of the height, cm.
@@ -362,6 +387,21 @@ mod tests {
         assert!(airs > 0.12 && breeze < 0.05, "{airs} {breeze} of the water lie calm");
     }
 
+    /// Slopes of the shortest waves and of those about a metre, an octave each.
+    #[test]
+    fn ripples_come_with_the_wind() {
+        let share = |wind: f32| {
+            let w = sea(wind);
+            let of = |from: f32| {
+                let octave = w.waves.iter().filter(|w| w.length > from && w.length < 2.0 * from);
+                octave.map(|w| (w.a * TAU / w.length).powi(2)).sum::<f32>()
+            };
+            (of(5.5) / of(80.0)).sqrt()
+        };
+        let [air, breeze, fresh] = [2.5, 4.0, 8.0].map(share);
+        assert!(air < 0.2 && breeze > 1.5 * air && breeze < 0.6 && fresh > 0.7, "{air} {breeze} {fresh}");
+    }
+
     #[test]
     fn old_waves_are_as_long_as_the_water_lets_them_grow() {
         // The longest of them, metres, on a lake and on the sea.
@@ -388,7 +428,7 @@ mod tests {
         // What the geometry shows down to 60 cm and some five octaves of
         // shorter waves add up to the measured slopes.
         let shown = mean(&|i| 1.0 / s.n[i].y.powi(2) - 1.0);
-        let all = shown + 5.0 * w.slope_per_octave();
+        let all = shown + 5.0 * w.slope_per_octave().0;
         assert!((all / (0.003 + 0.00512 * 8.0) - 1.0).abs() < 0.35, "{shown} {all}");
     }
 

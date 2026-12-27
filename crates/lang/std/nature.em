@@ -60,9 +60,10 @@ mat shingle color=rgb(.24,.215,.185)
 
 // Open water as `sea` makes it: uv.x is foam, uv.y how ruffled it is. Where the
 // net of particles is too wide for waves of some length, they are added here,
-// octave by octave (slope: mean square of each) and running with the wind.
-// The colour is what the depths send back.
-mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slope=.003
+// octave by octave (slope: mean square of each) and running with the wind. The
+// finest are only `ripples` times as steep. The colour is what the depths send
+// back.
+mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slope=.003 ripples=1
   g = (p.x,0,p.z)
   far = len(wp-eye)
   gap = edge*far
@@ -72,10 +73,9 @@ mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slo
   b = a+9*sfbm(g*.02,2)
   steep = (slope/1.65)^.5*uv.y
   long = smooth(30,60,gap)/.0055
-  mid = smooth(7,15,gap)/.022
-  short = smooth(2,4,gap)/.088
-  // The finest come with a breeze.
-  fine = smooth(.001,.004,slope)
+  mid = (.6+.4*ripples)*smooth(7,15,gap)/.022
+  short = ripples*smooth(2,4,gap)/.088
+  fine = ripples*ripples
   ripple = fine/.35
   bump = steep*(long*waves((a*.0055,2.3*t,c*.0055),2)+mid*waves((b*.022,4.6*t,c*.022+3),2)+short*waves((b*.088,9.3*t,c*.088+7),2)+ripple*waves((b*.35,18.5*t,c*.35+1),2))
   lace = smooth(.55,.98,.6*ridge(g*.018+(0,t*.05,0),6)+.4*ridge(g*.07+(7,t*.08,3),4))

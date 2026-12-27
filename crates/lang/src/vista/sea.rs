@@ -138,11 +138,13 @@ impl Builder<'_> {
         // What the material must know to go on where the net ends.
         let mut skin = s.skin.clone();
         let eye = view.middle();
+        let (slope, ripples) = waves.slope_per_octave();
         let told = [
             ("eye", Val::vec3(eye)),
             ("wind", Val::vec3(weather.dir)),
             ("edge", Val::k(grain(&net.p, &spacing, v.at, view))),
-            ("slope", Val::k(waves.slope_per_octave())),
+            ("slope", Val::k(slope)),
+            ("ripples", Val::k(ripples)),
         ];
         skin.sets.extend(told.into_iter().filter(|t| self.takes(&s.skin.name, t.0)).map(|(n, v)| (n.to_string(), v)));
         let mat = self.material(&skin, s.at)?;
