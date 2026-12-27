@@ -24,6 +24,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-sound` | cues -> stereo: voices by physical model, score, rooms, loudness | pictures |
 | `em-lang` | source -> `Film` -> `Stage` -> `Scene`; standard library in `std/*.em` | the renderer |
 | `em-cli` | the `em` command | |
+| `em-evals` | the `evals` command, no part of the product: blind tests, briefs, lengths of films ([`evals`](../evals/README.md)) | the renderer |
 
 `em-lang` and `em-render` meet only in `em-scene`. Keep it that way.
 
@@ -59,8 +60,8 @@ It is divided object by object; a `def` is one object, a `set` within a set is
 not. The lights a film sets up (`stage`) stay real; hidden copies in the backdrop
 light the rest of the place. Only what a set has in the way of its light (`shade`)
 is built for every instant, unseen by the camera, so that light can move.
-`survey` describes a shot in words, `proofread` collects every mistake of a
-film.
+`survey` describes a shot in words, with what happens in it (`events`),
+`proofread` collects every mistake of a film.
 
 `vista` holds land, water and what is sown until the camera is known, and then
 builds them for it: levels of detail by what its `Viewpoint` shows at a distance

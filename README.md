@@ -128,6 +128,17 @@ included.
 What gives it away most: edges that are out of focus look grainy, wood lacks its
 fine pores, and liquids and steam still behave too simply.
 
+## Evals
+
+What decides whether it gets better, for anybody to run: [`evals`](evals/README.md).
+
+| Question | Latest result |
+|---|---|
+| Can a judge tell its pictures from photographs? | nearly always: six AI judges named 88 of 90 renders and 90 of 90 photographs right at a glance |
+| Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief |
+| How far are its pictures from the exact ones? | 34.3 dB on average over ten small test scenes, last measured in full on 26 December 2026 |
+| How long is a film? | the 27 in [`scenes`](scenes) have 133 tokens on average |
+
 ## Find your way
 
 - [`docs/LANGUAGE.md`](docs/LANGUAGE.md): the language
