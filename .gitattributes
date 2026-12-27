@@ -1,1 +1,3 @@
 bench/ledger.jsonl merge=union
+# Films in the language of this repository, which GitHub takes for EmberScript.
+*.em linguist-detectable=false linguist-language=Text
