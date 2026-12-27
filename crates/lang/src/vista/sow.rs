@@ -14,6 +14,7 @@ use crate::group::{Group, Piece};
 use crate::place::Place;
 use em_base::{hash, par, v3, Aabb, Xf, V3};
 use em_field::Program;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Parameter a definition may take to stand for this many copies in a row,
@@ -442,6 +443,17 @@ struct Square {
     half: usize,
 }
 
+/// Give those another number that share one with a spot before them: it is made
+/// of where they are and what they are, and of so many some come out the same.
+fn number(spots: &mut [Spot]) {
+    let mut taken = HashSet::with_capacity(spots.len());
+    for s in spots {
+        while !taken.insert(s.id) {
+            s.id = hash::combine64(s.id, 1);
+        }
+    }
+}
+
 /// What has become of some squares.
 #[derive(Default)]
 struct Planted {
@@ -465,6 +477,7 @@ impl Plan<'_> {
                 land.extend(d.left);
             }
         }
+        number(&mut spots);
         Some(spots)
     }
 

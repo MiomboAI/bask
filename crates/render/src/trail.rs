@@ -27,10 +27,13 @@ pub struct Trail {
     looks: f32,
     /// How far its middle is from the lens, cm.
     away: f32,
+    /// Radius of its blur disc, pixels.
+    pub blur: f32,
 }
 
 impl Trail {
-    /// Nothing for what stays where it is or is hardly smeared.
+    /// Nothing for what stays where it is or is hardly smeared, as far as it is
+    /// in the picture: a thing beside the lens gets far with every move of that.
     pub fn new(item: &Item, cam: &Camera, w: usize, h: usize) -> Option<Trail> {
         if item.off_camera || item.xf[0] == item.xf[1] || item.shape.bounds().is_empty() || cam.panorama {
             return None;
@@ -40,19 +43,22 @@ impl Trail {
         let corners: [_; 8] = std::array::from_fn(|k| b.lo + (b.hi - b.lo) * em_base::v3((k & 1) as f32, (k >> 1 & 1) as f32, (k >> 2) as f32));
         let at = |k: usize, p| Image::of(cam, item.xf[k].point(p), k as f32);
         let mids = [at(0, b.center())?, at(1, b.center())?];
+        let high = h as f32 / w as f32;
+        let held = |i: &Image| (i.x.clamp(-1.0, 1.0), i.y.clamp(-high, high));
         let (mut reach, mut way) = (0.0f32, 0.0f32);
         for c in corners {
             let ends = [at(0, c)?, at(1, c)?];
-            way = way.max(ends[0].way(&ends[1]));
+            let [a, b] = ends.each_ref().map(held);
+            way = way.max((a.0 - b.0).hypot(a.1 - b.1));
             reach = ends.iter().zip(&mids).fold(reach, |r, (c, mid)| r.max(c.way(mid)));
         }
         if way * half < SHORT {
             return None;
         }
-        let blur = mids.iter().map(|m| m.blur.0.abs().max(m.blur.1.abs())).fold(0.0, f32::max);
+        let blur = half * mids.iter().map(|m| m.blur.0.abs().max(m.blur.1.abs())).fold(0.0, f32::max);
         let away = 0.5 * (mids[0].away() + mids[1].away());
         let ends = mids.map(|m| (half + m.x * half, 0.5 * h as f32 - m.y * half));
-        Some(Trail { ends, reach: (reach + blur) * half + 1.0, looks: (way * half).min(SMOOTH), away })
+        Some(Trail { ends, reach: reach * half + blur + 1.0, looks: (way * half).min(SMOOTH), away, blur })
     }
 
     /// Left and upper border of all that it covers, and right and lower, if its
@@ -173,7 +179,7 @@ mod tests {
     fn spans_are_what_is_near() {
         let ends = [(3.0, 4.0), (40.0, 25.0), (3.0, 25.0), (40.0, 4.0), (3.0, 4.0)];
         for (a, b) in ends.iter().zip(&ends[1..]).chain([(&ends[0], &ends[0]), (&ends[0], &ends[3]), (&ends[0], &ends[2])]) {
-            let t = Trail { ends: [*a, *b], reach: 6.0, looks: 1.0, away: 1.0 };
+            let t = Trail { ends: [*a, *b], reach: 6.0, looks: 1.0, away: 1.0, blur: 0.0 };
             let near = |x: f32, y: f32| {
                 let (px, py, dx, dy) = (x - a.0, y - a.1, b.0 - a.0, b.1 - a.1);
                 let along = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);

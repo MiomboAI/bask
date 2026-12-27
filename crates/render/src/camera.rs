@@ -129,6 +129,13 @@ impl Projection {
         let (w, h) = self.half;
         (q.z.le(Fx8::splat(-1e-3)), x * k * w + w, y * k * -w + h)
     }
+
+    /// The places in the picture that are nearest to eight others.
+    #[inline(always)]
+    pub fn held(&self, x: Fx8, y: Fx8) -> (Fx8, Fx8) {
+        let within = |v: Fx8, half: f32| v.max(Fx8::zero()).min(Fx8::splat(2.0 * half));
+        (within(x, self.half.0), within(y, self.half.1))
+    }
 }
 
 #[cfg(test)]

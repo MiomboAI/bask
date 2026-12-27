@@ -72,6 +72,18 @@ fn things_of_ones_own_fill_a_field() {
     assert!(told[0].msg.contains("too many of daisy"), "{told:?}");
 }
 
+/// The two instants of the shutter pair things up by their numbers, and so do
+/// the frames of a film: of two that share one, one leaps to where the other
+/// is.
+#[test]
+fn no_two_things_share_a_number() {
+    let s = &scenes("land\nsow litter every 7 sway 0 where snoise(p*.02)*2 to 30m\nshot 1s 35mm from 0,50,900 to 0,0,0\n", &[0.0])[0];
+    let mut ids: Vec<u64> = s.items.iter().map(|i| i.id).collect();
+    ids.sort();
+    ids.dedup();
+    assert!(s.items.len() > 5000 && ids.len() == s.items.len(), "{} things have {} numbers", s.items.len(), ids.len());
+}
+
 #[test]
 fn nothing_grows_through_things() {
     let src = format!("def stalk h=12\n  cyl .2 h\nland\nsow stalk every 5 to 6m sway 0\nbox 60,20,60\n{VIEW}");

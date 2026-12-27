@@ -128,7 +128,7 @@ impl Rush {
         let trails = par::map(scene.items.len(), |i| {
             let item = &scene.items[i];
             let trail = if bokeh.draws(i as u32) || bokeh.has_speck(i) { None } else { Trail::new(item, cam, w, h) };
-            trail.map(|t| (sweep(item, &ends) >= FAST, t))
+            trail.map(|t| (rushes(item, &t, &ends), t))
         });
         let items: Vec<bool> = trails.iter().map(|t| t.as_ref().is_some_and(|t| t.0)).collect();
         let (fast, slow): (Vec<_>, Vec<_>) = trails.into_iter().flatten().partition(|t| t.0);
@@ -172,9 +172,16 @@ impl Rush {
     }
 }
 
-/// How far the outline of a thing gets while the shutter is open, pixels. That
-/// of a record stays where it is, however fast it turns. Nothing for what comes
-/// from behind the lens.
+/// Does a thing rush by on this `trail`? What the lens smears more than its way
+/// does is soft from frame to frame, too, and may cover all of the picture: no
+/// number of looks would do.
+fn rushes(item: &Item, trail: &Trail, ends: &[Projection; 2]) -> bool {
+    sweep(item, ends) >= trail.blur.max(FAST)
+}
+
+/// How far the outline of a thing gets in the picture while the shutter is
+/// open, pixels. That of a record stays where it is, however fast it turns.
+/// Nothing for what comes from behind the lens.
 fn sweep(item: &Item, ends: &[Projection; 2]) -> f32 {
     let mesh = &item.shape.mesh;
     let step = mesh.p.len().div_ceil(CORNERS).max(1);
@@ -192,6 +199,7 @@ fn sweep(item: &Item, ends: &[Projection; 2]) -> f32 {
             if !seen.all() {
                 return None;
             }
+            let (x, y) = ends[k].held(x, y);
             for (far, (s, c)) in far.iter_mut().zip(&ways) {
                 *far = (x * *c + y * *s).to_array().into_iter().fold(*far, f32::max);
             }
@@ -259,6 +267,34 @@ mod tests {
         let cm = ends[0].of(V3::X).unwrap().0 - ends[0].of(V3::ZERO).unwrap().0;
         let thrown = sweep(&disc([Xf::ID, Xf::translate(v3(6.0, 0.0, 0.0))]), &ends);
         assert!((thrown - 6.0 * cm).abs() < 0.05 * thrown, "it gets {thrown} pixels far, {} would be right", 6.0 * cm);
+    }
+
+    /// What stands right beside the lens gets thousands of pixels far when that
+    /// moves by a hair, all of them outside of the picture.
+    #[test]
+    fn what_stands_beside_the_lens_stays_in_the_picture() {
+        let moving = |by: f32| Camera { xf: [0.0, by].map(|z| Xf::translate(v3(0.0, 0.0, -z)) * camera().xf[0]), ..camera() };
+        let beside = disc([Xf::translate(v3(14.0, 0.0, 98.0)); 2]);
+        let far = |by: f32| sweep(&beside, &[0.0, 1.0].map(|s| Projection::at(&moving(by), s, W, H)));
+        assert_eq!(far(0.2), 0.0);
+        // What comes into the picture from there does rush.
+        let thrown = sweep(&disc([Xf::translate(v3(60.0, 0.0, 0.0)), Xf::translate(v3(20.0, 0.0, 0.0))]), &[0.0, 1.0].map(|s| Projection::at(&camera(), s, W, H)));
+        assert!(thrown > FAST, "it gets {thrown} pixels far");
+    }
+
+    /// A blade of grass at the lens is a veil over the whole picture, however
+    /// it moves. The same in focus rushes by.
+    #[test]
+    fn what_the_lens_smears_more_than_its_way_stays_in_the_picture() {
+        let open = Camera { fstop: 2.0, ..camera() };
+        let flies = |z: f32, by: f32| {
+            let item = disc([0.0, by].map(|x| Xf::translate(v3(x, 0.0, z)) * Xf::scale(V3::splat(0.1))));
+            let trail = Trail::new(&item, &open, W, H).expect("it moves");
+            (rushes(&item, &trail, &[0.0, 1.0].map(|s| Projection::at(&open, s, W, H))), trail.blur)
+        };
+        let ((near, veil), (far, sharp)) = (flies(88.0, 0.3), flies(0.0, 8.0));
+        assert!(!near && veil > 35.0, "a veil {veil} pixels wide");
+        assert!(far && sharp < 1.0, "blurred by {sharp} pixels");
     }
 
     /// Every pixel is taken once at most, and none is left out that a thing
