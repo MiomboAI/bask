@@ -272,8 +272,9 @@ of its light: a pixel sees a dozen such places, so they may be lit by few paths
 each, all in all as many as the sharp parts of the picture get, and settle the
 rest among themselves (`pooled`). What one of them alone has got is spread over
 those around it, as far as nobody sees it, and in the end every region has as
-much light as its paths have found, or twice what its places know of: luck is
-rare, but it is light. `clouds`
+much light as its paths have found: luck is rare, but it is light. Of a single
+path it gets no more than would go unnoticed, or a dark wall would flash up in
+one frame of ten. `clouds`
 reads the density of smoke and steam from a net. None of them knows the seed, so
 what is left of their errors stands still instead of flickering.
 

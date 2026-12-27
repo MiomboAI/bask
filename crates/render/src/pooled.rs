@@ -11,8 +11,9 @@
 //! Shadows and pools of light keep their edges. But luck is part of the light:
 //! what only one path in a thousand finds is real, and all of them would find
 //! too little without it. So in the end every region gets as much light as its
-//! paths have found, or twice as much as its places know of: more would be the
-//! luck of a few laid on all.
+//! paths have found. But of what a single path has brought it gets only so much
+//! as does not show, and so does the whole picture of what is left of that: a
+//! wall would flash up in the one frame that such a path has come to.
 
 use crate::cells::Cells;
 use crate::places::{Asked, Received};
@@ -40,7 +41,10 @@ const REGION: i32 = 4;
 /// from everywhere.
 const SURE: f32 = 256.0;
 /// How many times as bright a place may become by what it is owed.
-const OWED: f32 = 2.0;
+const OWED: f32 = 1.5;
+/// The most that a single path may add to the light of its region, and to that
+/// of the whole picture.
+const FLASH: [f32; 2] = [0.05, 0.01];
 
 /// What is known of the light that body and interface of a place send on, and
 /// the variance of it.
@@ -61,13 +65,13 @@ pub fn pooled(places: &[&[Asked]], lit: &[Received]) -> Vec<[V3; 2]> {
         let others = places[i][0].cell.neighbours(step).filter_map(|(c, share)| Some((number.peek(c)?[0] as usize, share)));
         std::iter::once((i, 1.0)).chain(others).collect()
     };
-    let mut known = par::map(places.len(), |i| calm(lit, &around(i, 1)));
-    let luck = par::map(places.len(), |i| luck(&known, &around(i, 1)));
-    known = par::map(places.len(), |i| Known { light: shared(&luck, &around(i, 1)), ..known[i] });
+    let calm = par::map(places.len(), |i| calm(lit, &around(i, 1)));
+    let luck = par::map(places.len(), |i| luck(&calm, &around(i, 1)));
+    let mut known = par::map(places.len(), |i| Known { light: shared(&luck, &around(i, 1)), ..calm[i] });
     for round in 0..ROUNDS {
         known = par::map(places.len(), |i| mean(&known, lit, &around(i, 1 << round)));
     }
-    let (regions, all) = accounts(&known, lit, places);
+    let (regions, all) = accounts(&known, &calm, lit, places);
     par::map(places.len(), |i| {
         let near = places[i][0].cell.between(REGION).filter_map(|(c, share)| Some((regions.get(&c.key())?, share)));
         let owed = near.fold(Account::default(), |sum, (a, share)| sum.and(a, share)).owed(&all);
@@ -98,14 +102,34 @@ impl Account {
     }
 }
 
-/// The accounts of all regions by the keys of their cells, and of them all.
-fn accounts(known: &[Known], lit: &[Received], places: &[&[Asked]]) -> (HashMap<u64, Account>, Account) {
+/// The accounts of all regions by the keys of their cells, and of them all, when
+/// places were `lit`, had this left once they were `calm`, and end up with what
+/// is `known`.
+fn accounts(known: &[Known], calm: &[Known], lit: &[Received], places: &[&[Asked]]) -> (HashMap<u64, Account>, Account) {
+    let key = |i: usize| places[i][0].cell.wider(REGION).key();
     let (mut regions, mut all) = (HashMap::<u64, Account>::new(), Account::default());
-    for ((k, l), a) in known.iter().zip(lit).zip(places) {
-        let own = Account { paths: 1.0, found: l.light, known: k.light };
-        let region = regions.entry(a[0].cell.wider(REGION).key()).or_default();
-        *region = region.and(&own, l.paths);
-        all = all.and(&own, l.paths);
+    for i in 0..places.len() {
+        let own = Account { paths: 1.0, found: calm[i].light, known: known[i].light };
+        let region = regions.entry(key(i)).or_default();
+        *region = region.and(&own, lit[i].paths);
+        all = all.and(&own, lit[i].paths);
+    }
+    // What was taken from the brightest paths goes back to their regions first.
+    let dimmed = |light: V3, most: f32| light * (most / light.luma().max(1e-20)).min(1.0);
+    let mut left = [V3::ZERO; 2];
+    for i in 0..places.len() {
+        let region = regions.get_mut(&key(i)).expect("every place has added to one");
+        for k in 0..2 {
+            let taken = (lit[i].light[k] - calm[i].light[k]) * lit[i].paths;
+            let back = dimmed(taken, region.known[k].luma() * FLASH[0]);
+            region.found[k] += back;
+            all.found[k] += back;
+            left[k] += dimmed(taken - back, all.known[k].luma() * FLASH[1]);
+        }
+    }
+    let more: [V3; 2] = from_fn(|k| V3::ONE + left[k] / all.found[k].max(V3::splat(1e-12)));
+    for a in regions.values_mut().chain([&mut all]) {
+        a.found = from_fn(|k| a.found[k] * more[k]);
     }
     (regions, all)
 }
@@ -241,7 +265,7 @@ mod tests {
         assert!(column(N / 2 - 1) < 1.2 && column(N / 2) > 3.6, "an edge from {} to {}", column(N / 2 - 1), column(N / 2));
     }
 
-    /// Where no path is lucky nothing is owed, however much is elsewhere.
+    /// Where no path is lucky next to nothing is owed, however much is elsewhere.
     #[test]
     fn regions_keep_their_own_light() {
         let (places, _) = floor();
@@ -256,7 +280,22 @@ mod tests {
         let known = pooled(&places, &lit);
         let sum = |light: &dyn Fn(usize) -> f32| (0..N * N).filter(|i| i % N >= N * 3 / 4).map(light).sum::<f32>();
         let kept = sum(&|i| known[i][0].x) / sum(&|i| lit[i].light[0].x);
-        assert!((kept - 1.0).abs() < 0.05, "the calm side has {kept} times its light");
+        assert!((kept - 1.0).abs() < 0.08, "the calm side has {kept} times its light");
+    }
+
+    /// A floor in the shade is as bright as ever when one path finds the sun.
+    #[test]
+    fn nothing_flashes_up() {
+        let (places, _) = floor();
+        let places: Vec<&[Asked]> = places.iter().map(|a| &a[..]).collect();
+        let even = |sun: f32| -> f32 {
+            let mut lit = vec![Received { light: [V3::ONE; 2], paths: 8.0, peak: [V3::splat(0.2); 2], var: [0.3; 2], body: 1.0 }; N * N];
+            let one = &mut lit[N * N / 2 + N / 2];
+            (one.light, one.peak, one.var) = ([V3::splat(1.0 + sun); 2], [V3::splat(0.2 + sun); 2], [0.3 + sun * sun * 7.0; 2]);
+            pooled(&places, &lit).iter().map(|k| k[0].x).fold(0.0, f32::max)
+        };
+        let [calm, bright] = [0.0, 1e4].map(even);
+        assert!((calm - 1.0).abs() < 0.01 && bright > 1.02 && bright < 1.1, "{calm} becomes {bright}");
     }
 
     /// One path in a hundred brings all the light there is. The few places that
