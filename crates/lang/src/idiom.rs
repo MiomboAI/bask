@@ -10,6 +10,7 @@ use crate::build::{Library, STAGE};
 use crate::look;
 use crate::parse::words;
 use crate::place::RELATIONS;
+use crate::prims;
 use std::collections::HashSet;
 
 /// A phrase and its canonical form, which may be empty. A trailing `!` means:
@@ -195,8 +196,10 @@ const MUSIC: Phrases = &[
     ("with", ""),
 ];
 
+/// On a shot these are understood as well.
 const LOOK: Phrases = &[
     ("monochrome", "mono"),
+    ("black and white", "mono"),
     ("bw", "mono"),
     ("desaturated", "faded"),
     ("muted", "faded"),
@@ -204,25 +207,38 @@ const LOOK: Phrases = &[
     ("contrasty", "punchy"),
     ("golden", "warm"),
     ("dreamy", "soft"),
+    ("exposure", "ev"),
 ];
+
+/// Head of the lines about the film as such.
+const LOOK_LINE: &str = "look";
 
 const FADE: Phrases = &[("to black", "out"), ("from black", "in"), ("to", "out"), ("from", "in"), ("black", "")];
 
 /// Rewrite a whole file.
 pub fn canonical(stmts: Vec<Stmt>, lib: &Library) -> Vec<Stmt> {
-    let own = stmts.iter().filter_map(|s| if let StmtKind::Def(d) = &s.kind { Some(&d.name) } else { None });
-    let r = Rewriter { lib, kinds: lib.defs.keys().chain(own).cloned().collect() };
+    let own = || stmts.iter().filter_map(|s| if let StmtKind::Def(d) = &s.kind { Some(d) } else { None });
+    let kinds = lib.defs.keys().chain(own().map(|d| &d.name)).cloned().collect();
+    let read = stmts.iter().flat_map(consults).collect();
+    let mut r = Rewriter { kinds, stocks: lib.looks.keys().cloned().collect(), read };
+    // A look may be made of others that stand further down.
+    while let Some(d) = own().find(|d| !r.stocks.contains(&d.name) && r.is_stock(d)) {
+        r.stocks.insert(d.name.clone());
+    }
     let mut known = HashSet::new();
     r.list(stmts, &mut known, true)
 }
 
-struct Rewriter<'a> {
-    lib: &'a Library,
+struct Rewriter {
     /// Everything that can be made by name.
     kinds: HashSet<String>,
+    /// Looks by name, the film's own among them.
+    stocks: HashSet<String>,
+    /// Names whose value is asked for anywhere in the file.
+    read: HashSet<String>,
 }
 
-impl Rewriter<'_> {
+impl Rewriter {
     /// Statements of one block. `known` holds the names visible in it.
     fn list(&self, stmts: Vec<Stmt>, known: &mut HashSet<String>, top: bool) -> Vec<Stmt> {
         let out = self.each(stmts, known, top);
@@ -234,7 +250,7 @@ impl Rewriter<'_> {
     /// other.
     fn each(&self, stmts: Vec<Stmt>, known: &HashSet<String>, top: bool) -> Vec<Stmt> {
         let is_shot = |s: &Stmt| matches!(&s.kind, StmtKind::Cmd(c) if c.head == "shot" && top);
-        let around: Vec<HashSet<String>> = stmts.iter().map(|s| if is_shot(s) { HashSet::new() } else { defines(s) }).collect();
+        let around: Vec<HashSet<String>> = stmts.iter().map(|s| if is_shot(s) { HashSet::new() } else { self.brings(s) }).collect();
         let mut out = vec![];
         for (i, s) in stmts.into_iter().enumerate() {
             let others = around.iter().enumerate().filter(|(k, _)| *k != i).flat_map(|(_, names)| names.iter().cloned());
@@ -244,17 +260,76 @@ impl Rewriter<'_> {
         out
     }
 
-    fn statement(&self, s: Stmt, known: &HashSet<String>, top: bool, out: &mut Vec<Stmt>) {
+    /// Is this definition nothing but remarks about the film?
+    fn is_stock(&self, d: &Def) -> bool {
+        let said = |s: &Stmt| matches!(&s.kind, StmtKind::Cmd(c) if c.head == LOOK_LINE || self.remarks(c, s.span, &HashSet::new()).is_some());
+        d.role == Role::Object && !d.body.is_empty() && d.body.iter().all(said)
+    }
+
+    /// Names a statement brings into being, those of its block included.
+    fn brings(&self, s: &Stmt) -> HashSet<String> {
+        let block = |b: &[Stmt]| b.iter().flat_map(|s| self.brings(s)).collect::<HashSet<_>>();
+        match &s.kind {
+            StmtKind::Cmd(c) => {
+                let thing = self.remarks(c, s.span, &HashSet::new()).is_none().then(|| c.head.clone());
+                block(&c.body).into_iter().chain(thing).chain(c.bind.clone()).collect()
+            }
+            StmtKind::Let(n, _) if self.is_setting(n) => HashSet::new(),
+            StmtKind::Let(n, _) => HashSet::from([n.clone()]),
+            StmtKind::For(_, _, b) => block(b),
+            StmtKind::If(_, a, b) => block(a).into_iter().chain(block(b)).collect(),
+            _ => HashSet::new(),
+        }
+    }
+
+    /// Is it the film that is told by `ev = 1`? Where another line asks what
+    /// `ev` is, it is a value of the author's.
+    fn is_setting(&self, name: &str) -> bool {
+        look::is_number(name) && !self.read.contains(name)
+    }
+
+    /// What a line says about the film without `look` in front of it: `ev 1`,
+    /// `moody grain .5`, `kodak`.
+    fn remarks(&self, c: &Cmd, at: Span, known: &HashSet<String>) -> Option<Vec<Arg>> {
+        let thing = self.kinds.contains(&c.head) && !self.stocks.contains(&c.head);
+        if thing || c.bind.is_some() {
+            return None;
+        }
+        let head = Arg { e: Expr::Name(c.head.clone()), span: at };
+        let line = self.phrases(LOOK_LINE, [head].into_iter().chain(c.args.iter().cloned()).collect(), known);
+        // `bloom 8 4` makes a flower, `bloom .5` is a remark from end to end.
+        let mut rest = line.clone();
+        self.developing(&mut rest, known);
+        let shape = prims::find(&c.head).is_some() && !rest.is_empty();
+        (self.remark(&line, known) > 0 && !shape).then_some(line)
+    }
+
+    fn remark(&self, args: &[Arg], known: &HashSet<String>) -> usize {
+        look::remark(args, |w| self.stocks.contains(w), |w| known.contains(w))
+    }
+
+    fn statement(&self, mut s: Stmt, known: &HashSet<String>, top: bool, out: &mut Vec<Stmt>) {
         let span = s.span;
+        s.kind = match s.kind {
+            StmtKind::Cmd(c) => match self.remarks(&c, span, known) {
+                Some(args) => StmtKind::Cmd(Cmd { head: LOOK_LINE.into(), args, ..c }),
+                None => StmtKind::Cmd(c),
+            },
+            StmtKind::Let(n, e) if self.is_setting(&n) => {
+                let args = [Expr::Name(n), e].map(|e| Arg { e, span }).into();
+                StmtKind::Cmd(Cmd { head: LOOK_LINE.into(), args, body: vec![], bind: None })
+            }
+            kind => kind,
+        };
         let kind = match s.kind {
             StmtKind::Cmd(c) if c.head == "shot" && top => StmtKind::Cmd(self.shot(c, span, known)),
             StmtKind::Cmd(mut c) => {
                 c.args = self.phrases(&c.head, std::mem::take(&mut c.args), known);
                 c.bind = c.bind.or_else(|| christened(&mut c.args));
                 if c.head == "camera" {
-                    let args = self.developing(&mut c.args);
+                    let args = self.developing(&mut c.args, known);
                     if !args.is_empty() {
-                        let look = Cmd { head: "look".into(), args, body: vec![], bind: None };
+                        let look = Cmd { head: LOOK_LINE.into(), args, body: vec![], bind: None };
                         out.push(Stmt { kind: StmtKind::Cmd(look), span });
                     }
                 }
@@ -323,16 +398,13 @@ impl Rewriter<'_> {
 
     /// Take out of a camera line what is said about the film: `ev -1`,
     /// `grain .5`, `moody`, `kodak`.
-    fn developing(&self, args: &mut Vec<Arg>) -> Vec<Arg> {
+    fn developing(&self, args: &mut Vec<Arg>, known: &HashSet<String>) -> Vec<Arg> {
         let mut film = vec![];
         let mut i = 0;
         while i < args.len() {
-            let n = match &args[i].e {
-                Expr::Name(n) if look::NUMBERS.contains(&n.as_str()) => 2,
-                Expr::Name(n) if look::WORDS.contains(&n.as_str()) || self.lib.looks.contains_key(n) => 1,
-                _ => 0,
-            };
-            film.extend(args.drain(i..(i + n).min(args.len())));
+            let named = matches!(&args[i].e, Expr::Name(n) if known.contains(n));
+            let n = if named { 0 } else { self.remark(&args[i..], known) };
+            film.extend(args.drain(i..i + n));
             i += (n == 0) as usize;
         }
         film
@@ -345,18 +417,19 @@ impl Rewriter<'_> {
             "sun" => SUN,
             "sound" => SOUND,
             "music" => MUSIC,
-            "look" => LOOK,
+            LOOK_LINE => LOOK,
             "fade" => FADE,
             _ if STAGE.contains(&head) => &[],
             _ => OBJECT,
         };
+        let more = if head == "camera" { LOOK } else { &[] };
         let object = std::ptr::eq(table, OBJECT);
-        let args: Vec<Arg> = if object { args } else { args.into_iter().flat_map(unhyphen).collect() };
+        let args: Vec<Arg> = if object { args } else { args.into_iter().flat_map(|a| unhyphen(a, known)).collect() };
         let mut out: Vec<Arg> = vec![];
         let mut i = 0;
         while i < args.len() {
             // The longest phrase starting here, unless it is somebody's name.
-            let hit = table.iter().chain(ANY).filter(|(p, _)| matches(p, &args[i..])).max_by_key(|(p, _)| p.len());
+            let hit = table.iter().chain(more).chain(ANY).filter(|(p, _)| matches(p, &args[i..])).max_by_key(|(p, _)| p.len());
             let named = matches!(&args[i].e, Expr::Name(n) if known.contains(n));
             match hit {
                 Some((p, to)) if !named => {
@@ -393,7 +466,7 @@ impl Rewriter<'_> {
     /// on already exists, and every value it reads; and make supports that are
     /// only mentioned: `mug on table` brings a table.
     fn arrange(&self, stmts: Vec<Stmt>, known: &mut HashSet<String>) -> Vec<Stmt> {
-        let all = stmts.iter().map(defines).collect();
+        let all = stmts.iter().map(|s| self.brings(s)).collect();
         let left = stmts.into_iter().map(Some).collect();
         let mut order = Order { all, left, here: HashSet::new(), out: vec![] };
         for i in 0..order.left.len() {
@@ -449,13 +522,18 @@ fn christened(args: &mut Vec<Arg>) -> Option<String> {
     }
 }
 
-/// `close-up` is read as a subtraction; outside of objects it is two words.
-fn unhyphen(a: Arg) -> Vec<Arg> {
-    match &a.e {
-        Expr::Bin(BinOp::Sub, x, y) => match (&**x, &**y) {
-            (Expr::Name(_), Expr::Name(_)) => vec![Arg { e: (**x).clone(), span: a.span }, Arg { e: (**y).clone(), span: a.span }],
-            _ => vec![a],
-        },
+/// `close-up` is read as a subtraction, and so is `ev-1`; outside of objects
+/// it is two words, or a word and its number, unless the first stands for one.
+fn unhyphen(a: Arg, known: &HashSet<String>) -> Vec<Arg> {
+    let Expr::Bin(op @ (BinOp::Sub | BinOp::Add), x, y) = &a.e else { return vec![a] };
+    let second = match (op, &**y) {
+        (BinOp::Sub, Expr::Name(_)) => (**y).clone(),
+        (BinOp::Sub, Expr::Num(v, unit)) => Expr::Num(-v, *unit),
+        (_, Expr::Num(..)) => (**y).clone(),
+        _ => return vec![a],
+    };
+    match &**x {
+        Expr::Name(n) if !known.contains(n) => vec![Arg { e: (**x).clone(), span: a.span }, Arg { e: second, span: a.span }],
         _ => vec![a],
     }
 }
@@ -469,19 +547,14 @@ fn matches(phrase: &str, args: &[Arg]) -> bool {
     })
 }
 
-/// Names a statement brings into being, those of its block included.
-fn defines(s: &Stmt) -> HashSet<String> {
+/// Names that a statement asks the value of, a definition those in its body.
+fn consults(s: &Stmt) -> Vec<String> {
     match &s.kind {
-        StmtKind::Cmd(c) => {
-            let mut names: HashSet<String> = c.body.iter().flat_map(defines).collect();
-            names.insert(c.head.clone());
-            names.extend(c.bind.clone());
-            names
+        StmtKind::Def(d) | StmtKind::Mat(d) | StmtKind::Mod(d) => {
+            let given = d.params.iter().filter_map(|p| p.default.as_ref()).chain(d.base.iter().map(|a| &a.e));
+            given.flat_map(names).chain(d.body.iter().flat_map(consults)).collect()
         }
-        StmtKind::Let(n, _) => HashSet::from([n.clone()]),
-        StmtKind::For(_, _, b) => b.iter().flat_map(defines).collect(),
-        StmtKind::If(_, a, b) => a.iter().chain(b).flat_map(defines).collect(),
-        _ => HashSet::new(),
+        _ => reads(s),
     }
 }
 

@@ -2,15 +2,35 @@
 //! are definitions made of `look` lines, most of them in std/looks.em.
 
 use crate::args::Cursor;
-use crate::ast::{Cmd, Def, Expr, Span, StmtKind};
+use crate::ast::{Arg, Cmd, Def, Expr, Span, StmtKind, Unit};
 use crate::build::Builder;
 use crate::error::{err, unknown, Result};
 use em_base::{v3, V3};
 use em_scene::Look;
 
-pub(crate) const NUMBERS: &[&str] = &["ev", "ev100", "white", "warmth", "contrast", "saturation", "grain", "bloom", "halation", "vignette"];
+/// Settings with a value: how one is written, and what the name alone stands
+/// for. Only an effect can go without a value; then it shows clearly.
+const NUMBERS: &[(&str, &str, Option<f32>)] = &[
+    ("ev", "-.5", None),
+    ("ev100", "12", None),
+    ("white", "5600K", None),
+    ("warmth", ".3", None),
+    ("contrast", "1.2", None),
+    ("saturation", ".8", None),
+    ("grain", "1", Some(1.0)),
+    ("bloom", "1", Some(1.0)),
+    ("halation", "1", Some(1.0)),
+    ("vignette", "1", Some(1.0)),
+];
 const COLORS: &[&str] = &["shadows", "lights", "black", "paper"];
-pub(crate) const WORDS: &[&str] = &["warm", "cool", "bright", "dark", "moody", "soft", "punchy", "faded", "mono", "clean"];
+/// Words that lean the look one way, by as much as is said behind them.
+const LEANINGS: &[&str] = &["warm", "cool", "bright", "dark", "moody", "soft", "punchy", "faded"];
+/// Words that are so or not.
+const WHOLE: &[&str] = &["mono", "clean"];
+/// No word leans the look further than so many times the usual.
+const FURTHEST: f32 = 4.0;
+/// Looks may be made of looks, so many deep.
+const NESTED: u32 = 8;
 
 /// Light that comes back from the blacks of a print that has faded.
 const FADED: V3 = v3(0.0035, 0.0032, 0.003);
@@ -47,37 +67,71 @@ fn color(look: &mut Look, name: &str, c: V3) {
     }
 }
 
-/// Words lean the look one way, so they combine with a stock.
-fn word(look: &mut Look, w: &str) {
+/// Words lean the look one way, so they combine with a stock: `k` times as far
+/// as usual, or the other way.
+fn lean(look: &mut Look, w: &str, k: f32) {
     match w {
-        "warm" => look.warmth += 0.8,
-        "cool" => look.warmth -= 0.8,
-        "bright" => look.ev += 0.6,
+        "warm" => look.warmth += 0.8 * k,
+        "cool" => look.warmth -= 0.8 * k,
+        "bright" => look.ev += 0.6 * k,
         "dark" | "moody" => {
-            look.ev -= 0.7;
-            look.contrast *= 1.1;
+            look.ev -= 0.7 * k;
+            look.contrast *= 1.1f32.powf(k);
         }
         "soft" => {
-            look.contrast *= 0.88;
-            look.bloom += 0.4;
+            look.contrast *= 0.88f32.powf(k);
+            look.bloom += 0.4 * k;
         }
         "punchy" => {
-            look.contrast *= 1.15;
-            look.saturation *= 1.12;
+            look.contrast *= 1.15f32.powf(k);
+            look.saturation *= 1.12f32.powf(k);
         }
-        "faded" => {
-            look.contrast *= 0.86;
-            look.saturation *= 0.8;
-            look.black += FADED;
-        }
-        "mono" => look.mono = PANCHROMATIC,
         _ => {
-            look.grain = 0.0;
-            look.halation = 0.0;
-            look.bloom = 0.1;
-            look.vignette = 0.0;
+            look.contrast *= 0.86f32.powf(k);
+            look.saturation *= 0.8f32.powf(k);
+            look.black += FADED * k;
         }
     }
+}
+
+fn whole(look: &mut Look, w: &str) {
+    if w == "mono" {
+        look.mono = PANCHROMATIC;
+    } else {
+        look.grain = 0.0;
+        look.halation = 0.0;
+        look.bloom = 0.1;
+        look.vignette = 0.0;
+    }
+}
+
+/// Is this what a setting is set to, rather than the next word or a lens? Of
+/// names, `value` tells which stand for one.
+fn sets(e: &Expr, value: impl Fn(&str) -> bool) -> bool {
+    match e {
+        Expr::Name(n) => value(n),
+        Expr::Num(_, unit) => matches!(unit, Unit::None | Unit::Percent | Unit::Kelvin),
+        Expr::Color(_) | Expr::Str(_) | Expr::Tuple(_) => false,
+        _ => true,
+    }
+}
+
+/// How many of `args`, from the first on, are one remark about the film: `ev
+/// 1`, `moody`, `warm .5`, a stock. Such remarks may stand on a shot, behind
+/// `look`, or by themselves; 0 if it is about something else.
+pub(crate) fn remark(args: &[Arg], stock: impl Fn(&str) -> bool, value: impl Fn(&str) -> bool) -> usize {
+    let Some(Expr::Name(w)) = args.first().map(|a| &a.e) else { return 0 };
+    let amount = args.get(1).is_some_and(|a| sets(&a.e, value)) as usize;
+    match w.as_str() {
+        w if is_number(w) || LEANINGS.contains(&w) => 1 + amount,
+        w if WHOLE.contains(&w) || stock(w) => 1,
+        _ => 0,
+    }
+}
+
+/// Is it a setting that is set to a number?
+pub(crate) fn is_number(w: &str) -> bool {
+    NUMBERS.iter().any(|n| n.0 == w)
 }
 
 impl Builder<'_> {
@@ -85,26 +139,37 @@ impl Builder<'_> {
         let mut args = Cursor::new(&c.args);
         while let Some(a) = args.next() {
             let Expr::Name(w) = &a.e else {
-                return err(a.span, "look takes words, or a setting and its value");
+                return err(a.span, "look takes words, or a setting and its value: look moody ev -.5");
             };
             let w = w.as_str();
-            if NUMBERS.contains(&w) {
-                number(look, w, args.numbers(self, w, a.span)?[0]);
+            let given = args.peek().is_some_and(|e| sets(e, |n| self.env.get(n).is_some()));
+            if let Some((_, example, alone)) = NUMBERS.iter().find(|n| n.0 == w) {
+                let v = if given { args.value(self, w, a.span)?.num() } else { *alone };
+                let Some(v) = v else { return err(a.span, format!("{w} needs a number: {w} {example}")) };
+                number(look, w, v);
+            } else if LEANINGS.contains(&w) {
+                let k = if given { args.value(self, w, a.span)?.num() } else { Some(1.0) };
+                let Some(k) = k.filter(|k| k.abs() <= FURTHEST) else {
+                    return err(a.span, format!("{w} takes how much of it, 1 being as usual: {w} .5"));
+                };
+                lean(look, w, k);
             } else if COLORS.contains(&w) {
                 color(look, w, self.triple(&mut args, w, a.span)?);
             } else if w == "mono" && matches!(args.peek(), Some(Expr::Tuple(_))) {
                 look.mono = self.triple(&mut args, w, a.span)?;
-            } else if WORDS.contains(&w) {
-                word(look, w);
+            } else if WHOLE.contains(&w) {
+                whole(look, w);
             } else if let Some(d) = self.lib.looks.get(w) {
-                for s in &d.body {
-                    if let StmtKind::Cmd(c) = &s.kind {
-                        self.look(c, look)?;
-                    }
+                if self.depth > NESTED {
+                    return err(a.span, format!("the look {w} is made of itself"));
                 }
+                self.depth += 1;
+                let made = d.body.iter().try_for_each(|s| if let StmtKind::Cmd(c) = &s.kind { self.look(c, look) } else { Ok(()) });
+                self.depth -= 1;
+                made?;
             } else {
-                let all = [NUMBERS, COLORS, WORDS].concat();
-                return err(a.span, unknown("look", w, self.lib.looks.keys().map(|s| s.as_str()), all.into_iter()));
+                let all = [COLORS, LEANINGS, WHOLE].concat().into_iter().chain(NUMBERS.iter().map(|n| n.0));
+                return err(a.span, unknown("look", w, self.lib.looks.keys().map(|s| s.as_str()), all));
             }
         }
         Ok(())
@@ -140,6 +205,61 @@ mod tests {
         let (plain, soft) = (look("vintage"), look("vintage soft"));
         assert!(soft.contrast < plain.contrast && soft.paper == plain.paper);
         assert_eq!(look("vintage contrast 1.2").contrast, 1.2);
+    }
+
+    /// The look of a film about a ball, with a line at its top, one in the
+    /// block of its shot, and words on that shot.
+    fn told([top, block, shot]: [&str; 3]) -> Look {
+        developed(&format!("{top}\nball 1\nvoid\nshot 2s {shot}\n  {block}\n"))
+    }
+
+    #[test]
+    fn what_is_said_about_the_film_needs_no_verb() {
+        let lines = [
+            "ev 1", "ev +1", "ev -.5", "ev100 12", "white 5000K", "moody", "warm .5", "warm +1 ev 1", "cool", "kodak", "noir ev .3 grain .2",
+            "grain", "halation", "bloom", "bloom .5 soft", "contrast 1.2", "mono", "clean", "black and white", "bw", "exposure 1", "golden",
+        ];
+        for words in lines {
+            let asked = look(words);
+            for (k, place) in [[words, "", ""], ["", words, ""], ["", "", words]].into_iter().enumerate() {
+                assert_eq!(told(place), asked, "{words}, place {k}");
+            }
+            assert_ne!(asked, Look::default(), "{words}");
+        }
+        // Said in several places, all of it counts.
+        assert_eq!(told(["moody", "ev 1", "warm"]), look("moody ev 1 warm"));
+        assert_eq!(told(["ev = 1", "", ""]), look("ev 1"));
+        assert_eq!(told(["def dream\n  moody\n  ev .3\ndream", "", ""]), look("moody ev .3"));
+        assert_eq!(told(["ev 1\nw = 2\nball w", "", "ev 0"]), look("ev 0"));
+    }
+
+    #[test]
+    fn a_name_of_the_authors_own_is_no_remark() {
+        // A value that somebody asks for, a thing, and a shape.
+        for top in ["ev = 1\nball ev", "def moody\n  ball 1\nmoody", "bloom 8 4 width 2", "warm = ball 1\nbox 1 left warm"] {
+            assert_eq!(told([top, "", ""]), look(""), "{top}");
+        }
+    }
+
+    #[test]
+    fn a_leaning_goes_as_far_as_is_said() {
+        let warmth = |words: &str| look(words).warmth;
+        assert!((warmth("warm 2") - 2.0 * warmth("warm")).abs() < 1e-5 && warmth("warm .5") > 0.0);
+        assert_eq!((look("moody 1"), look("moody 0"), warmth("warm -1")), (look("moody"), look(""), warmth("cool")));
+        assert!(look("faded 2").contrast < look("faded").contrast);
+        for (words, answer) in [
+            ("warm 9", "warm .5"),
+            ("ev", "ev -.5"),
+            ("contrast", "contrast 1.2"),
+            ("moody 3cm", "look takes words"),
+            ("kodk", "kodak"),
+            ("3", "look moody ev -.5"),
+        ] {
+            let e = Film::compile(&format!("ball 1\nlook {words}")).unwrap().stage(0, Cache::default()).map(|_| ()).expect_err(words);
+            assert!(e[0].span.line == 2 && e[0].msg.contains(answer), "{words}: {e:?}");
+        }
+        let around = Film::compile("def a\n  look b\ndef b\n  look a\nlook a\nball 1").unwrap();
+        assert!(around.stage(0, Cache::default()).is_err());
     }
 
     #[test]
