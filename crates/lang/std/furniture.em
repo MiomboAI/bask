@@ -385,3 +385,20 @@ def fairylights n=12 w=150 sag=12 rise=0 : rubber
     k = (i+rnd(.1,.9))/n
     b = rnd()^4
     bulb .5+1.7*b lumens .05+5*b kelvin 1850..2500 at (k-.5)*w,rise*k+sag*(1-4*k*(1-k))+rnd(0,4),rnd(-3,3)
+
+// Little lamps on a wire that hangs over twigs as it comes, `w` cm of it and
+// half as deep. Some of those that are `mixed` are blue or teal.
+def treelights n=24 w=170 mixed=off
+  s = 0..999
+  up = -.8..0.8
+  for i n
+    x = (i/n-.5)*w
+    who = rnd()
+    k = .8..1.15
+    row 1 at x+7*snoise(i*.5,s),x*up+18*snoise(i*.21,s+20)+5*snoise(i*.9,s+40),.2*w*snoise(i*.17,s+60)
+      if who>.42*mixed
+        bulb .3 lumens .13*k*k color=rgb(1,.39,.093)
+      else if who>.16
+        bulb .3 lumens .014*k*k color=rgb(.02,.19,.75)
+      else
+        bulb .3 lumens .014*k*k color=rgb(.01,.5,.55)

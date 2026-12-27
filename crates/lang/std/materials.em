@@ -551,14 +551,15 @@ mat bubble : glass
   tint = #fff
   film = 330-p.y*26+190*sfbm(p*(.22,.5,.22)+(0,t*.12,id*50),4)
 
-// Clear water, to fill a glass or to lie as drops.
+// Clear water, to fill a glass or to lie as drops. It swallows red: hardly any
+// in a glass, half of it on the way to the floor of a pool and back.
 mat water
   stock = 1,1.5,1
   color = #fff
   clear = 1
   rough = 0
   ior = 1.333
-  tint = rgb(.985,.995,1)
+  tint = rgb(.862,.966,.994)
   depth = 60
   visc = .001
 

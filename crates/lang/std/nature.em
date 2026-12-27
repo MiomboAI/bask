@@ -904,6 +904,18 @@ def _dustmote long=min(.2,.05*pow(rnd(),-.5)) : mote
 def motes thick=1
   fall _dustmote every 6*pow(thick,-1/3) speed 1.6 flutter 5 spin .2 to 500
 
+// The painted floor and walls of a pool.
+mat lining : paint color=rgb(.6,.8,.86)
+
+// A swimming pool, full up to where it stands. The sun draws nets on its floor
+// through waves as swimmers leave them; `stir 2` has them twice as high.
+def pool long=900 wide=800 deep=150 stir=1 : lining
+  box long+60,4,wide+60 at 0,-deep-4,0
+  for i 2
+    box 30,deep+12,wide+60 at (i-.5)*(long+30),-deep,0
+    box long,deep+12,30 at 0,-deep,(i-.5)*(wide+30)
+  height long,wide stir*(2.3*waves((p.x*.027,5.1*t,p.z*.027),1)+1.7*waves((p.z*.031+7,5.5*t,p.x*.031),1)+.2*waves((p.x*.08,8.8*t,p.z*.08+3),1)+.03*waves((p.z*.25,15.6*t,p.x*.25+3),1)) water res 2
+
 // What glows in a firefly, brightly for a moment every three seconds.
 mat firefly
   color = rgb(.08,.06,.03)

@@ -80,7 +80,8 @@ close the view, a belt of `woods` closes it nearer by (`woods 60m`: so far off),
 `land EXPR(p) [material]` is the bare surface, with `eroded(p/40000)` for worn
 heights. `sea` is open water with waves for the wind (`sea fetch 5 swell 0`: 5 km
 of water upwind, no old waves), at height 0 (`at 0,-300,0`: lower); land stands
-out of it, whose origin is at 0. `ship` is a coaster for its horizon.
+out of it, whose origin is at 0. `ship` is a coaster for its horizon. `pool 900
+800` is a swimming pool with sunlight on its floor, `stir 2` with higher waves.
 **Plants** `meadow` is grass with flowers (`meadow poppy`: a red field), `forest`
 (`birch|pine|fir`) a wood of all ages with ferns, bushes and what fell. By themselves: `tree birch|pine|fir|palm 12m`, `bush
 fern tuft tallgrass reed litter`, `rock 30 mossy .5` (radius) and `stones`; flowers `daisy poppy
@@ -209,7 +210,7 @@ where that leans, `uneven .2`), `text "OPEN" 12
 depth 2 [serif bold light]` (letters 12 high; `flat` lies down, thin it looks
 printed; `engraved` is a slab with sunk letters). Points may be a formula in `u`,
 0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2` is a spring.
-**Formulas** `height w,d EXPR(p)`; `solid w,h,d EXPR(p)` is matter where negative
+**Formulas** `height w,d EXPR(p,t)`; `solid w,h,d EXPR(p,t)` is matter where negative
 (several expressions meet in sharp edges; `cut EXPR inner MAT` takes away where
 positive and shows MAT there); `boxed(p,(w,h,d))` and `limb(p,(from),(to),r1,r2)`
 are such distances, and `smin(a,b,.2)` lets two flow together: figures, handles,

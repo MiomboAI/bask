@@ -26,7 +26,7 @@ fn what_it_mentions_in_passing_works_too() {
         "box 9 oak color #a97 rough .3", "tree birch 12m", "bush", "fern", "tuft h 18 beads", "flower", "litter", "poppy", "tulip yellow", "sunflower", "vase\n    bunch 5 rose", "bunch 3 spoon in mug", "rock 30 mossy .5", "stones", "tumbler glass tint #3a7", "box 9 steel worn dusty .4", "box 9 stone wet",
         "tumbler with water 70%", "tumbler with soda 70%", "box 9,3,4 round .5", "cyl 3 5 top 2 hole 1", "disc 4 hole 1", "sheet 20,20",
         "extrude 0,0 4,0 4,3 height 2", "tube 0,0,0 3,4,0,.5 5,5,5 radius .2 flat 1", "band 0,0 3,2 6,0 width 4 thick .2", "bead .4,.3,.2 water", "bead .4,.3,.2 slope 60 tail .5 uneven .2 water at 0,12,0 tilt 0,0,60",
-        "tube cos(u*50),u*9,sin(u*50) radius .2", "height 20,20 noise(p)", "solid 9,9,9 len(p)-4 cut p.x-1 inner oak",
+        "tube cos(u*50),u*9,sin(u*50) radius .2", "height 20,20 noise(p)", "height 20,20 noise(p+t)", "solid 9,9,9 len(p)-4 cut p.x-1 inner oak", "solid 9,9,9 len(p)-4-t",
         "box 9 warp (p.x,p.y+.1*p.x,p.z)", "bulb 3 lumens 400 kelvin 2700", "panel 5,5 nits 4000", "vapor 5,9,5 noise(p+t)", "vapor 5,9,5 noise(p+t) nits 9000",
         "ball 3 at 0,ease(1,3)*4,0", "ball key(0,1, 1,2, 2,1)", "ball 2 at osc(1),0", "ball 2..5", "ball 4 scale .9..1.1,1,.9..1.1",
         "mug with coffee\n    steam on mug", "drop 12 blueberry over 2 from 20", "pour coffee in mug after 1 for 3", "vase\n    bunch 9 tulip",
@@ -36,7 +36,7 @@ fn what_it_mentions_in_passing_works_too() {
     let around = [
         "sun 17:30", "sun golden", "sun low back left", "sun up 35 around -110", "moon low", "sky night\nmoon -20", "sky broken hazy", "haze 80m", "haze 80m high 25m",
         "light window left", "light left high soft warm -1", "light at -40,120,60 on it", "room", "den", "void",
-        "ground grass", "ground grass lush high 40", "ground grass dewy", "ground grass woods 60m", "ground sand dunes", "ground grass hills\nwind fresh left", "ground soil mountains", "ground grass lake", "ground leaves brook", "ground sand beach", "ground grass cliffs", "ground asphalt puddles .5 rained", "sea rained", "meadow", "forest birch", "haze 80m low",
+        "ground grass", "ground grass lush high 40", "ground grass dewy", "ground grass woods 60m", "ground sand dunes", "ground grass hills\nwind fresh left", "ground soil mountains", "ground grass lake", "ground leaves brook", "ground sand beach", "ground grass cliffs", "ground asphalt puddles .5 rained", "sea rained", "pool 900 800 stir 2", "meadow", "forest birch", "haze 80m low",
         "snowfall thick 2\nwind 4", "rainfall", "leaffall", "rainpane 60 40 thick 1.5", "rainpane 60 40 runs 0 wind 30 greasy 1 drawn .5", "motes", "fireflies", "fall ball 1 gold every 40 speed 300 flutter 5 spin 1 to 9m where p.y-20",
         "land 9000*eroded(p/40000) stone\nsow rock 12 every 90 vary .6 to 30m", "sea fetch 5 swell 0", "land 9*noise(p*.01) snow\nsow tuft every 6 where p.x>0 to 50m sway 0\nwind 5",
         "title \"MORNING\" \"a film about coffee\" low left size 8% serif 1..3s fade .5 on black",
