@@ -166,7 +166,7 @@ impl Tracer<'_> {
         // Cut-outs: the ray carries on as if nothing were there.
         if m.drives(Slot::Opacity) {
             let solid = q.get2(base + dim::CUT).0.lt(slot(Slot::Opacity));
-            p.pass_by(&idx, active & !solid, f);
+            p.pass_through(&idx, active & !solid, f);
             active = active & solid;
             if !active.any() {
                 return;

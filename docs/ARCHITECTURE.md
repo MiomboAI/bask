@@ -308,6 +308,15 @@ tree, so no ray meets them but those inside of a drop, and a few paths aimed at
 each find what it sends to the lens. All this is laid over the filtered picture
 (`Frame::overlay`).
 
+What flies or tumbles so fast that its outline is smeared over four pixels or
+more while the shutter is open is no part of the picture either (`rush`): a pixel
+of a smear would show the thing or what lies behind it as luck will have it, and
+no other frame shows the same. The camera looks through it, though it throws its
+shadow and stands in mirrors as ever, and it is taken by itself
+(`Frame::rush`): in the part of the picture that it sweeps over (`trail`), as it
+would look before nothing at all, with up to 16 looks and 8 paths per pixel. A
+record on its turntable stays in the picture, since its outline gets nowhere.
+
 ## Finish (`em-post`)
 
 `denoise` works on a `Plate` per frame and a window of four frames either side
@@ -315,8 +324,11 @@ each find what it sends to the lens. All this is laid over the filtered picture
 fireflies down, `merge` along the motion of items and camera as far as light has
 not changed on the way, light freed of the `chance` of which surfaces the samples
 of a pixel have met and divided by reflectance, `fit` by local linear regression
-on the guides. A frame stays a function of its number: it gets the same window
-wherever a rendering starts.
+on the guides. What rushes by is cleaned by itself (`denoise/rush`): along its way
+nothing in a smear is finer than the way is long, so means over a part of the way
+take the place of pixels, but for places where something else is in front. A frame
+stays a function of its number: it gets the same window wherever a rendering
+starts.
 
 `expose` meters three small frames of a shot, once: the light on whatever is
 in focus, the brightness of the picture, the highlights. Its colour is set to

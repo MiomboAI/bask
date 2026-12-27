@@ -16,6 +16,7 @@ use crate::media;
 use crate::openings::Pane;
 use crate::openness::openness;
 use crate::outlook::Outlook;
+use crate::rush::Rush;
 use crate::scenery::{self, Scenery};
 use crate::shafts::Shafts;
 use crate::sky::Dome;
@@ -85,6 +86,7 @@ pub struct Prepared<'a> {
     /// All that is built, scenery too, where light comes in from outside.
     room: Option<Aabb>,
     pub bokeh: Bokeh,
+    pub rush: Rush,
     scenery: Option<Arc<Scenery>>,
     pub clouds: Clouds,
     pub caustics: Caustics,
@@ -102,11 +104,12 @@ impl<'a> Prepared<'a> {
     pub fn new(scene: &'a Scene, cache: &mut ShotCache, set: &Settings) -> Prepared<'a> {
         let outside = cache.environment(&scene.env);
         let bokeh = Bokeh::new(scene, outside.sunlight(), set.w);
+        let rush = Rush::new(scene, &bokeh, set);
         let matter = Matter::new(scene.items.iter(), scene.time, |i| bokeh.has_speck(i));
         let around = outside.scenery.as_ref().map_or(vec![], |s| s.worlds());
         let open = outside.sky.is_some() || outside.scenery.is_some();
         let room = open.then(|| around.iter().fold(matter.world.bounds(), |b, w| b.union(&w.bounds())));
-        let view = View::new(scene, &bokeh, set);
+        let view = View::new(scene, &bokeh, &rush, set);
         let lot = if set.exact { set.seed } else { 0 };
         let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|sun| Shafts::new(sun, &scene.camera, &matter.world, lot));
         let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
@@ -123,7 +126,7 @@ impl<'a> Prepared<'a> {
         let Outside { sky, scenery, .. } = outside;
         let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
         let (outlook, bounced, blurred, airlight) = (Outlook::default(), Bounced::default(), Blurred::default(), Airlight::default());
-        let mut r = Prepared { scene, view, matter, gaps, lights, outlook, sky, room, bokeh, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts, airlight };
+        let mut r = Prepared { scene, view, matter, gaps, lights, outlook, sky, room, bokeh, rush, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts, airlight };
         r.outlook = Outlook::new(&r, set);
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);

@@ -90,8 +90,8 @@ pub fn stretch(distortion: f32, r2: Fx8) -> Fx8 {
     (0..4).fold(Fx8::one(), |k, _| (r2 * k * k * distortion + 1.0).recip())
 }
 
-/// Where points of the world land in the picture, at mid-shutter and seen
-/// from the centre of the lens.
+/// Where points of the world land in the picture, seen from the centre of the
+/// lens.
 pub struct Projection {
     view: Xf8,
     /// Half the picture, in pixels; the lens sees one half width at slope 1.
@@ -101,8 +101,14 @@ pub struct Projection {
 }
 
 impl Projection {
+    /// At mid-shutter.
     pub fn new(cam: &Camera, w: usize, h: usize) -> Projection {
-        let view = cam.xf[0].lerp(&cam.xf[1], 0.5).inverse();
+        Projection::at(cam, 0.5, w, h)
+    }
+
+    /// At the shutter time `s`.
+    pub fn at(cam: &Camera, s: f32, w: usize, h: usize) -> Projection {
+        let view = cam.xf[0].lerp(&cam.xf[1], s).inverse();
         Projection { view: Xf8::load([&view; 8]), half: (w as f32 * 0.5, h as f32 * 0.5), slope: cam.half_width(), distortion: cam.distortion }
     }
 

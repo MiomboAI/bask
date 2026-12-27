@@ -5,6 +5,7 @@
 use super::chance;
 use super::outlier::{self, Calm};
 use super::plane::{colour, Plane};
+use super::rush;
 use super::signal::Signal;
 use em_base::{Xf, V3};
 use em_render::{Frame, Overlay, Part};
@@ -97,7 +98,7 @@ impl Plate {
             pos: f.pos.clone(),
             items: f.items.clone(),
             blur: Plane::from_fn(w, h, |i| g.blur[i]),
-            overlay: f.overlay.clone(),
+            overlay: rush::lay(f),
         }
     }
 }

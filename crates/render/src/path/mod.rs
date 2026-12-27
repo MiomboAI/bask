@@ -27,6 +27,7 @@ use crate::media::offsets;
 use crate::neighbours::Neighbours;
 use crate::places::Asked;
 use crate::prepare::Prepared;
+use crate::rush::{Cast, Told};
 use em_base::hash::combine;
 use em_base::sampler::Sampler8;
 use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
@@ -44,6 +45,8 @@ use surface::Faces;
 
 /// Paths traced side by side.
 const BATCH: usize = 4096;
+/// What a path meets that shows nothing.
+const GONE: Hit = Hit { item: NOWHERE - 2, ..Hit::MISS };
 /// Most hits shaded by one run of a material program.
 pub(crate) const GROUP: usize = CHUNK * LANES;
 const NOWHERE: u32 = u32::MAX;
@@ -138,6 +141,8 @@ struct Paths {
     disc: Vec<f32>,
     pos: Vec<V3>,
     item: Vec<u32>,
+    /// Where things that rush by are taken, what these paths tell of them.
+    told: Vec<Told>,
 }
 
 impl Paths {
@@ -184,6 +189,7 @@ impl Paths {
             disc: vec![f32::INFINITY; n],
             pos: v(),
             item: vec![NOWHERE; n],
+            told: vec![],
         }
     }
 
@@ -257,11 +263,22 @@ impl Paths {
         d.store_at(&mut self.d, idx, lanes);
     }
 
-    /// Carry on behind surfaces as if they were not there.
+    /// Carry on behind surfaces that do not turn the path.
     fn pass_by(&mut self, idx: &[u32; LANES], lanes: Mx8, f: &Faces) {
         (f.at.p - f.ng * offsets(f.at.p)).store_at(&mut self.o, idx, lanes);
         f.foot.store_at(&mut self.foot, idx, lanes);
         lanes.each().for_each(|l| self.goes_on[idx[l] as usize] = true);
+    }
+
+    /// The same as if there were none: where a leaf is cut out, a pixel shows
+    /// what lies behind it.
+    fn pass_through(&mut self, idx: &[u32; LANES], lanes: Mx8, f: &Faces) {
+        self.pass_by(idx, lanes, f);
+        for (i, item) in lanes.each().map(|l| (idx[l] as usize, f.item[l])) {
+            if self.item[i] == item && self.beside[i] == Beside::Lens {
+                self.item[i] = NOWHERE;
+            }
+        }
     }
 
     /// Surfaces of the kind `f` ask for light for the paths `idx` that are set
@@ -335,9 +352,9 @@ mod work {
 
 /// Send paths into the rectangle `[x, y, w, h]`. `range` tells how many
 /// samples a pixel already has and how many it shall have.
-pub fn render_tile(r: &Prepared, set: &Settings, errand: Errand, [x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32)) -> Record {
-    let mut tracer = Tracer::new(r, set, errand);
-    let mut out = Record::new(w, h, errand == Errand::Picture);
+pub fn render_tile(r: &Prepared, set: &Settings, (errand, cast): (Errand, Cast), [x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32)) -> Record {
+    let mut tracer = Tracer { cast, ..Tracer::new(r, set, errand) };
+    let mut out = Record::new(w, h, errand == Errand::Picture, cast);
     let mut spans = vec![];
     let mut room = BATCH as u32;
     for pixel in 0..(w * h) as u32 {
@@ -417,6 +434,8 @@ struct Tracer<'a> {
     r: &'a Prepared<'a>,
     set: &'a Settings,
     errand: Errand,
+    /// What paths from the lens are to show.
+    cast: Cast,
     soften: f32,
     machine: Machine,
     /// What scouts have found.
@@ -434,6 +453,7 @@ impl<'a> Tracer<'a> {
             r,
             set,
             errand,
+            cast: Cast::Rest,
             soften: soften(set),
             machine: Machine::default(),
             asked: vec![],
@@ -454,9 +474,25 @@ impl<'a> Tracer<'a> {
     fn batch(&mut self, spans: &[Span]) -> Paths {
         let mut p = Paths::new(spans.iter().map(|s| s.count as usize).sum());
         self.start(&mut p, spans);
-        let first = self.look(&p);
+        let mut first = self.look(&p);
+        if self.cast == Cast::Rush {
+            self.leave(&mut p, spans, &mut first);
+        }
         self.follow(&mut p, first);
+        for i in 0..p.told.len() {
+            if p.item[i] != NOWHERE {
+                p.told[i] = self.r.rush.told(&self.r.scene.items[p.item[i] as usize], p.pos[i]);
+            }
+        }
         p
+    }
+
+    /// Paths that meet `first` anything but what rushes by are over before they
+    /// have begun.
+    fn leave(&self, p: &mut Paths, spans: &[Span], first: &mut [Hit]) {
+        let pixels = spans.iter().flat_map(|s| std::iter::repeat_n((s.x, s.y), s.count as usize));
+        p.told = first.iter().zip(pixels).map(|(h, (x, y))| Told::other(h.t, self.r.rush.away(x, y))).collect();
+        first.iter_mut().filter(|h| !self.r.rush.has(h.item)).for_each(|h| *h = GONE);
     }
 
     /// What paths meet that set out from the lens. Those next to each other
@@ -466,7 +502,7 @@ impl<'a> Tracer<'a> {
         let eight = |k: usize| {
             let idx: [u32; LANES] = from_fn(|l| (k + l).min(n - 1) as u32);
             let rays = Rays { o: V3x8::load_at(&p.o, &idx), d: V3x8::load_at(&p.d, &idx), tmin: Fx8::zero(), tmax: Fx8::splat(f32::INFINITY) };
-            self.r.view.look_together(&self.r.matter.world, rays.only(Mx8::first(n - k)), Fx8::load_at(&p.s, &idx))
+            self.r.view.look_together(self.cast, &self.r.matter.world, rays.only(Mx8::first(n - k)), Fx8::load_at(&p.s, &idx))
         };
         let mut hits: Vec<Hit> = (0..n).step_by(LANES).flat_map(eight).collect();
         hits.truncate(n);
@@ -481,7 +517,7 @@ impl<'a> Tracer<'a> {
 
     /// The same, if it is known what they meet first.
     fn follow(&mut self, p: &mut Paths, first: Vec<Hit>) {
-        let mut live: Vec<u32> = (0..first.len() as u32).collect();
+        let mut live: Vec<u32> = (0..first.len() as u32).filter(|i| first[*i as usize].item != GONE.item).collect();
         let mut hits = first;
         // Cut-outs, nested boundaries and clear bodies cost a wave but not a
         // bounce.
@@ -508,6 +544,9 @@ impl<'a> Tracer<'a> {
             for &i in &live {
                 hits[i as usize] = self.meet(p, i as usize);
             }
+            if self.cast == Cast::Rush {
+                live.retain(|&i| p.item[i as usize] != NOWHERE || self.r.rush.has(hits[i as usize].item));
+            }
         }
         p.gather();
     }
@@ -516,7 +555,7 @@ impl<'a> Tracer<'a> {
     fn meet(&self, p: &Paths, i: usize) -> Hit {
         let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
         if p.beside[i] == Beside::Lens {
-            self.r.view.look(&self.r.matter.world, ray, p.s[i])
+            self.r.view.look(self.cast, &self.r.matter.world, ray, p.s[i])
         } else {
             self.r.matter.next(ray, p.s[i], &p.inside[i])
         }

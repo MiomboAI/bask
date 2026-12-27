@@ -9,7 +9,7 @@
 use crate::bokeh::Image;
 use crate::plan::SIDE;
 use em_base::par;
-use em_scene::{Camera, Item, Scene};
+use em_scene::{Camera, Item};
 
 /// Looks that make a streak smooth. A shorter one needs one for every pixel of
 /// its length.
@@ -17,20 +17,22 @@ const SMOOTH: f32 = 16.0;
 /// Shortest streak that counts, pixels.
 const SHORT: f32 = 2.0;
 /// Most looks for all streaks together, by pixel of the picture.
-const MOST: f32 = 1.0;
+const MOST: f32 = 2.0;
 
 /// The way of one thing over the picture, in pixels: a line, and how far from
 /// it the thing and its blur reach.
-struct Trail {
+pub struct Trail {
     ends: [(f32, f32); 2],
     reach: f32,
     looks: f32,
+    /// How far its middle is from the lens, cm.
+    away: f32,
 }
 
 impl Trail {
     /// Nothing for what stays where it is or is hardly smeared.
-    fn new(item: &Item, cam: &Camera, w: usize, h: usize) -> Option<Trail> {
-        if item.off_camera || item.xf[0] == item.xf[1] || item.shape.bounds().is_empty() {
+    pub fn new(item: &Item, cam: &Camera, w: usize, h: usize) -> Option<Trail> {
+        if item.off_camera || item.xf[0] == item.xf[1] || item.shape.bounds().is_empty() || cam.panorama {
             return None;
         }
         let half = 0.5 * w as f32;
@@ -48,8 +50,17 @@ impl Trail {
             return None;
         }
         let blur = mids.iter().map(|m| m.blur.0.abs().max(m.blur.1.abs())).fold(0.0, f32::max);
+        let away = 0.5 * (mids[0].away() + mids[1].away());
         let ends = mids.map(|m| (half + m.x * half, 0.5 * h as f32 - m.y * half));
-        Some(Trail { ends, reach: (reach + blur) * half + 1.0, looks: (way * half).min(SMOOTH) })
+        Some(Trail { ends, reach: (reach + blur) * half + 1.0, looks: (way * half).min(SMOOTH), away })
+    }
+
+    /// Left and upper border of all that it covers, and right and lower, if its
+    /// ends spill over by a share of the way.
+    pub fn around(&self, spill: f32) -> [f32; 4] {
+        let ([a, b], r) = (self.ends, self.reach);
+        let (dx, dy) = (spill * (a.0 - b.0).abs(), spill * (a.1 - b.1).abs());
+        [a.0.min(b.0) - r - dx, a.1.min(b.1) - r - dy, a.0.max(b.0) + r + dx, a.1.max(b.1) + r + dy]
     }
 
     /// What it covers of the line at height `y`: a round end, the other, and
@@ -79,38 +90,48 @@ impl Trail {
     }
 }
 
-/// The least number of samples that pixels need, by squares `SIDE` pixels wide.
+/// The least number of samples that pixels need, and how far from the lens the
+/// nearest thing is that comes by, by squares `SIDE` pixels wide.
+#[derive(Default)]
 pub struct Streaks {
     w: usize,
-    looks: Vec<u32>,
+    squares: Vec<(u32, f32)>,
 }
 
 impl Streaks {
-    /// For a picture of `w` by `h` pixels, if anything flies through it.
-    pub fn new(scene: &Scene, w: usize, h: usize) -> Option<Streaks> {
-        let trails = par::map(scene.items.len(), |i| Trail::new(&scene.items[i], &scene.camera, w, h));
-        let trails: Vec<Trail> = trails.into_iter().flatten().collect();
-        if trails.is_empty() || scene.camera.panorama {
-            return None;
+    /// For a picture of `w` by `h` pixels, through which things fly on these
+    /// `trails`.
+    pub fn new(trails: &[Trail], w: usize, h: usize) -> Streaks {
+        if trails.is_empty() {
+            return Streaks::default();
         }
         let (cols, rows) = (w.div_ceil(SIDE), h.div_ceil(SIDE));
-        let mut looks = vec![0.0f32; cols * rows];
-        par::chunks_mut(&mut looks, cols, |y, row| {
-            for t in &trails {
+        let mut squares = vec![(0.0f32, f32::INFINITY); cols * rows];
+        par::chunks_mut(&mut squares, cols, |y, row| {
+            for t in trails {
                 let Some((from, to)) = t.across((y as f32 + 0.5) * SIDE as f32) else { continue };
                 // The first square with its middle beyond `x`.
                 let first = |x: f32| (x / SIDE as f32 - 0.5).ceil().clamp(0.0, cols as f32) as usize;
-                row[first(from)..first(to)].iter_mut().for_each(|l| *l = l.max(t.looks));
+                row[first(from)..first(to)].iter_mut().for_each(|s| *s = (s.0.max(t.looks), s.1.min(t.away)));
             }
         });
         // A storm of leaves must not cost more than the picture behind it.
-        let share = (MOST * looks.len() as f32 / looks.iter().sum::<f32>().max(1.0)).min(1.0);
-        Some(Streaks { w: cols, looks: looks.iter().map(|n| (n * share).ceil() as u32).collect() })
+        let share = (MOST * squares.len() as f32 / squares.iter().map(|s| s.0).sum::<f32>().max(1.0)).min(1.0);
+        Streaks { w: cols, squares: squares.iter().map(|s| ((s.0 * share).ceil() as u32, s.1)).collect() }
     }
 
     /// Least number of samples that a pixel needs.
     pub fn samples(&self, x: usize, y: usize) -> u32 {
-        self.looks[y / SIDE * self.w + x / SIDE]
+        self.at(x, y).map_or(0, |s| s.0)
+    }
+
+    /// Distance from the lens of the nearest thing that comes by there.
+    pub fn away(&self, x: usize, y: usize) -> f32 {
+        self.at(x, y).map_or(f32::INFINITY, |s| s.1)
+    }
+
+    fn at(&self, x: usize, y: usize) -> Option<&(u32, f32)> {
+        self.squares.get(y / SIDE * self.w + x / SIDE)
     }
 }
 
@@ -124,19 +145,19 @@ mod tests {
     const W: usize = 160;
     const H: usize = 90;
 
-    /// Balls of 1 cm, 100 cm away, that move from one place to another.
-    fn balls(ways: &[[V3; 2]]) -> Scene {
+    /// Trails of balls of 1 cm, 100 cm away, that move from one place to another.
+    fn balls(ways: &[[V3; 2]]) -> Vec<Trail> {
         let shape = Arc::new(Shape::new(shapes::sphere(1.0, 12)));
-        let item = |k: usize| Item { shape: shape.clone(), xf: ways[k].map(Xf::translate), materials: vec![], id: k as u64, light: None, no_shadow: false, off_camera: false };
+        let item = |way: &[V3; 2]| Item { shape: shape.clone(), xf: way.map(Xf::translate), materials: vec![], id: 0, light: None, no_shadow: false, off_camera: false };
         let camera = Camera { xf: [Xf::look_at(v3(0.0, 0.0, 100.0), V3::ZERO, V3::Y); 2], focus: [100.0; 2], ..Camera::default() };
-        Scene { items: (0..ways.len()).map(item).collect(), camera, ..Scene::default() }
+        ways.iter().filter_map(|w| Trail::new(&item(w), &camera, W, H)).collect()
     }
 
     #[test]
     fn what_flies_is_looked_at_all_along_its_way() {
-        assert!(Streaks::new(&balls(&[[V3::ZERO; 2]]), W, H).is_none(), "a thing at rest");
+        assert!(balls(&[[V3::ZERO; 2]]).is_empty(), "a thing at rest");
         let far = 10.0;
-        let s = Streaks::new(&balls(&[[v3(-far, 0.0, 0.0), v3(far, 0.0, 0.0)]]), W, H).unwrap();
+        let s = Streaks::new(&balls(&[[v3(-far, 0.0, 0.0), v3(far, 0.0, 0.0)]]), W, H);
         let cam = Camera::default();
         let pixels = |cm: f32| cm / (100.0 * cam.half_width()) * 0.5 * W as f32;
         let at = |x: f32, y: f32| s.samples((80.0 + pixels(x)) as usize, (45.0 - pixels(y)) as usize);
@@ -144,6 +165,7 @@ mod tests {
             assert_eq!(at(x, 0.0), SMOOTH as u32, "{x} cm");
         }
         assert_eq!([at(far + 5.0, 0.0), at(0.0, 5.0)], [0; 2], "beside its way");
+        assert!((s.away(80, 45) - 100.0).abs() < 1.0 && s.away(80, 5) == f32::INFINITY, "{} cm away", s.away(80, 45));
     }
 
     /// A trail covers just what is nearer to its middle line than it reaches.
@@ -151,7 +173,7 @@ mod tests {
     fn spans_are_what_is_near() {
         let ends = [(3.0, 4.0), (40.0, 25.0), (3.0, 25.0), (40.0, 4.0), (3.0, 4.0)];
         for (a, b) in ends.iter().zip(&ends[1..]).chain([(&ends[0], &ends[0]), (&ends[0], &ends[3]), (&ends[0], &ends[2])]) {
-            let t = Trail { ends: [*a, *b], reach: 6.0, looks: 1.0 };
+            let t = Trail { ends: [*a, *b], reach: 6.0, looks: 1.0, away: 1.0 };
             let near = |x: f32, y: f32| {
                 let (px, py, dx, dy) = (x - a.0, y - a.1, b.0 - a.0, b.1 - a.1);
                 let along = ((px * dx + py * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
@@ -170,8 +192,8 @@ mod tests {
     fn a_storm_costs_little_more_than_a_leaf() {
         let place = |k: usize| v3((k % 40) as f32 - 20.0, (k / 40) as f32 - 11.0, 0.0);
         let ways: Vec<_> = (0..900).map(|k| [place(k), place(k) + v3(9.0, 0.0, 0.0)]).collect();
-        let s = Streaks::new(&balls(&ways), W, H).unwrap();
-        let all: u32 = s.looks.iter().sum();
-        assert!(all > 0 && all <= 2 * s.looks.len() as u32, "{all} looks at {} squares", s.looks.len());
+        let s = Streaks::new(&balls(&ways), W, H);
+        let all: u32 = s.squares.iter().map(|s| s.0).sum();
+        assert!(all > 0 && all <= (MOST as u32 + 1) * s.squares.len() as u32, "{all} looks at {} squares", s.squares.len());
     }
 }

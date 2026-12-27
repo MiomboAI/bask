@@ -1,5 +1,6 @@
 //! Renderer settings and output buffers.
 
+use crate::rush::Cut;
 use em_base::hash::combine;
 use em_base::{par, Xf, V3};
 use em_scene::Camera;
@@ -244,12 +245,15 @@ pub struct Frame {
     /// Identity and mid-shutter transform of every item, for motion.
     pub items: Vec<(u64, Xf)>,
     pub camera: Camera,
+    /// Things that rush by. They are not in the picture itself, and lie over
+    /// it.
+    pub rush: Vec<Cut>,
     /// To be laid over the light once it is filtered.
     pub overlay: Vec<Overlay>,
 }
 
-/// What is drawn on top of a pixel, free of noise: blur discs of lamps and of
-/// other small things (`Bokeh`).
+/// What lies over a pixel: blur discs of lamps and of other small things
+/// (`Bokeh`), and what rushes by (`Rush`).
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub struct Overlay {
     pub light: V3,
@@ -264,6 +268,12 @@ impl Overlay {
     #[inline(always)]
     pub fn over(&self, below: V3) -> V3 {
         below * self.left + self.light
+    }
+
+    /// Both, one on top of the `other`.
+    #[inline(always)]
+    pub fn on(&self, other: &Overlay) -> Overlay {
+        Overlay { light: self.over(other.light), left: self.left * other.left }
     }
 }
 
@@ -283,6 +293,7 @@ impl Frame {
             pos: vec![V3::ZERO; n],
             items: vec![],
             camera: Camera::default(),
+            rush: vec![],
             overlay: vec![Overlay::NOTHING; n],
         }
     }
@@ -301,7 +312,8 @@ impl Frame {
 
     /// Radiance of a pixel as rendered, before any filtering.
     pub fn radiance(&self, i: usize) -> V3 {
-        self.overlay[i].over(Part::ALL.into_iter().fold(V3::ZERO, |s, part| s + self.light(part, i)))
+        let over = self.rush.iter().fold(self.overlay[i], |o, c| o.on(&c.raw(i % self.w, i / self.w)));
+        over.over(Part::ALL.into_iter().fold(V3::ZERO, |s, part| s + self.light(part, i)))
     }
 
     /// Luminance of a pixel as most are, be there a lamp in the picture or not:

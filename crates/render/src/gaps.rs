@@ -384,6 +384,7 @@ mod tests {
     use super::*;
     use crate::bokeh::Bokeh;
     use crate::frame::Settings;
+    use crate::rush::Rush;
     use em_base::{v3, Xf};
     use em_geo::{shapes, Shape};
     use em_scene::{Camera, Item, Material, Scene};
@@ -408,7 +409,7 @@ mod tests {
         let camera = Camera { xf: [Xf::look_at(eye, at, V3::Y); 2], ..Camera::default() };
         let (scene, set) = (Scene { items: walls.to_vec(), camera, ..Scene::default() }, Settings::default());
         let matter = Matter::new(scene.items.iter(), 0.0, |_| false);
-        let found = gaps(&matter, &View::new(&scene, &Bokeh::new(&scene, None, set.w), &set));
+        let found = gaps(&matter, &View::new(&scene, &Bokeh::new(&scene, None, set.w), &Rush::default(), &set));
         let ends = |p: &Pane| {
             let r = p.u.map(f32::abs) + p.v.map(f32::abs);
             (p.c - r, p.c + r)

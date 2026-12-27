@@ -69,6 +69,11 @@ impl Image {
         Some(Image { x, y, ideal, blur, larger, scale, square, eye, s, depth, focus })
     }
 
+    /// How far the point is from the lens, cm.
+    pub fn away(&self) -> f32 {
+        self.depth * (1.0 + (self.ideal.0.powi(2) + self.ideal.1.powi(2)) / (self.depth * self.scale).powi(2)).sqrt()
+    }
+
     /// How far it is on the film from this point to another.
     pub fn way(&self, to: &Image) -> f32 {
         (self.x - to.x).hypot(self.y - to.y)

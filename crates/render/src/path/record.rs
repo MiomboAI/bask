@@ -1,7 +1,8 @@
 //! From finished paths to pixels: means, variances and guides.
 
-use super::Paths;
+use super::{Paths, NOWHERE};
 use crate::frame::{Frame, Guides, Light, Lit, Part, Seen};
+use crate::rush::{Cast, Told};
 use em_base::V3;
 use std::array::from_fn;
 
@@ -100,6 +101,8 @@ pub struct Record {
     pos: Vec<V3>,
     work: Vec<f32>,
     glance: Vec<f32>,
+    /// Where things that rush by are taken, what samples tell of them.
+    told: Vec<Told>,
 }
 
 /// What the samples of some pixels say about them so far.
@@ -122,8 +125,8 @@ pub struct Probe {
 }
 
 impl Record {
-    /// For paths that bring light from the surfaces if `lit`.
-    pub fn new(w: usize, h: usize, lit: bool) -> Record {
+    /// For paths that show `cast`, and bring light from the surfaces if `lit`.
+    pub fn new(w: usize, h: usize, lit: bool, cast: Cast) -> Record {
         let n = w * h;
         Record {
             w,
@@ -140,6 +143,7 @@ impl Record {
             pos: vec![V3::ZERO; n],
             work: vec![0.0; n],
             glance: vec![0.0; n],
+            told: vec![Told::default(); if cast == Cast::Rush { n } else { 0 }],
         }
     }
 
@@ -153,6 +157,12 @@ impl Record {
             self.shine.add(px, p.light[Part::Shine as usize][i], p.weight[i]);
             if self.lit {
                 self.add_lit(p, i, px);
+            }
+            if let (Some(told), Some(more)) = (self.told.get_mut(px), p.told.get(i)) {
+                told.add(more, p.weight[i]);
+                if p.item[i] == NOWHERE {
+                    continue;
+                }
             }
             let g = &mut self.guides;
             let depth = p.depth[i].max(1e-3).log2();
@@ -198,6 +208,7 @@ impl Record {
         sum(&mut g.depth, &m.depth);
         g.var.iter_mut().zip(&m.var).for_each(|(s, m)| sum(s, m));
         self.blur.iter_mut().zip(&more.blur).for_each(|(b, m)| *b = b.min(*m));
+        self.told.iter_mut().zip(&more.told).for_each(|(s, m)| s.add(m, 1.0));
     }
 
     /// What the samples say so far, by squares of `side` pixels, if all of them
@@ -242,8 +253,9 @@ impl Record {
         }
     }
 
-    pub fn finish(self) -> Frame {
-        let Record { w, h, air, shine, from, met, guides, blur, item, pos, .. } = self;
+    /// The picture, and the means of what was told of things that rush by.
+    pub fn finish(self) -> (Frame, Vec<Told>) {
+        let Record { w, h, air, shine, from, met, guides, blur, item, pos, told, .. } = self;
         let mut g = Guides { blur, ..guides };
         let mut met = met.into_iter();
         let lit = from.map(|from| {
@@ -251,7 +263,8 @@ impl Record {
             met.iter_mut().zip(&from.weight).for_each(|(m, w)| *m *= share(*w));
             Lit { light: from.finish(), met }
         });
-        for (px, (n, weight)) in air.light.count.iter().zip(&air.weight).enumerate() {
+        let told = told.iter().zip(&air.weight).map(|(t, w)| t.scaled(share(*w))).collect();
+        for (px, (n, weight)) in air.light.count.iter().zip(&air.weight).enumerate().filter(|(_, (n, _))| **n > 0) {
             let n = *n as f32;
             let (share, k2) = (1.0 / weight, (n / weight).powi(2));
             g.body[px] *= share;
@@ -265,7 +278,7 @@ impl Record {
                 v[px] = spread(v[px], m, n);
             }
         }
-        Frame { w, h, air: air.told(), shine: shine.told(), lit, guides: g, item, pos, ..Frame::default() }
+        (Frame { w, h, air: air.told(), shine: shine.told(), lit, guides: g, item, pos, ..Frame::default() }, told)
     }
 }
 

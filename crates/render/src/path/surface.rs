@@ -100,7 +100,7 @@ impl Tracer<'_> {
             let past = here & !over.real;
             if past.any() {
                 over.store(&mut p.inside, &idx, past);
-                p.pass_by(&idx, past, &f);
+                p.pass_through(&idx, past, &f);
             }
             arrivals.push(Arrival { idx, active: here & over.real, over });
             faces.push(f);

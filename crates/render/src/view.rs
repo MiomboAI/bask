@@ -2,6 +2,7 @@
 
 use crate::bokeh::Bokeh;
 use crate::camera::Projection;
+use crate::rush::{Cast, Rush};
 use crate::frame::Settings;
 use crate::matter::Matter;
 use crate::media::offset;
@@ -16,29 +17,31 @@ pub struct View<'a> {
     projection: Projection,
     w: usize,
     h: usize,
-    /// Items that the camera looks through: those off camera, and lamps that
-    /// are drawn separately.
-    through: Vec<bool>,
+    /// Items that the camera looks through, by what it takes a picture of:
+    /// those off camera, lamps that are drawn separately, and things that rush
+    /// by where everything else is taken.
+    through: [Vec<bool>; 2],
 }
 
 impl View<'_> {
-    pub fn new<'a>(scene: &'a Scene, bokeh: &Bokeh, set: &Settings) -> View<'a> {
+    pub fn new<'a>(scene: &'a Scene, bokeh: &Bokeh, rush: &Rush, set: &Settings) -> View<'a> {
         let camera = &scene.camera;
-        let through = scene.items.iter().enumerate().map(|(i, item)| item.off_camera || bokeh.draws(i as u32)).collect();
+        let gone = |i: usize| scene.items[i].off_camera || bokeh.draws(i as u32);
+        let through = Cast::ALL.map(|cast| (0..scene.items.len()).map(|i| gone(i) || cast == Cast::Rest && rush.has(i as u32)).collect());
         View { camera, projection: Projection::new(camera, set.w, set.h), w: set.w, h: set.h, through }
     }
 
     /// What the camera shows along a ray.
-    pub fn look(&self, world: &World, ray: Ray, s: f32) -> Hit {
-        self.past(world, ray, s).1
+    pub fn look(&self, cast: Cast, world: &World, ray: Ray, s: f32) -> Hit {
+        self.past(cast, world, ray, s).1
     }
 
     /// The same for rays that run side by side, at their shutter times `s`.
-    pub fn look_together(&self, world: &World, rays: Rays, s: Fx8) -> [Hit; LANES] {
+    pub fn look_together(&self, cast: Cast, world: &World, rays: Rays, s: Fx8) -> [Hit; LANES] {
         let mut hits = world.hit_together(rays, s);
         for (l, h) in hits.iter_mut().enumerate() {
-            if h.item != Hit::NONE && self.through[h.item as usize] {
-                *h = self.look(world, rays.each()[l], s.lane(l));
+            if h.item != Hit::NONE && self.through[cast as usize][h.item as usize] {
+                *h = self.look(cast, world, rays.each()[l], s.lane(l));
             }
         }
         hits
@@ -46,10 +49,10 @@ impl View<'_> {
 
     /// The same, and how far from the lens the last thing is that the camera
     /// looks through on the way there, however many there are.
-    fn past(&self, world: &World, mut ray: Ray, s: f32) -> (f32, Hit) {
+    fn past(&self, cast: Cast, world: &World, mut ray: Ray, s: f32) -> (f32, Hit) {
         loop {
             let hit = world.hit(ray, s);
-            if hit.item == Hit::NONE || !self.through[hit.item as usize] {
+            if hit.item == Hit::NONE || !self.through[cast as usize][hit.item as usize] {
                 return (ray.tmin, hit);
             }
             // The next number there is: a larger step would skip what lies
@@ -64,7 +67,7 @@ impl View<'_> {
         let mut rng = Rng::new(0x5ee);
         let look = |_| {
             let (o, d) = self.ray(rng.f(), rng.f());
-            let h = self.look(&matter.world, Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+            let h = self.look(Cast::Rest, &matter.world, Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
             let at = (h.item != Hit::NONE).then(|| matter.world.contact([&h; 8], Fx8::zero()))?;
             let (p, n) = (at.p.lane(0), at.ng.lane(0));
             let n = if n.dot(d) < 0.0 { n } else { -n };
@@ -81,7 +84,7 @@ impl View<'_> {
         let place = |k: usize| {
             let at = |k: usize| (k as f32 + 0.5) / SIDE as f32;
             let (o, d) = self.ray(at(k % SIDE), at(k / SIDE));
-            let (near, far) = self.past(&matter.world, Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+            let (near, far) = self.past(Cast::Rest, &matter.world, Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
             let near = near + offset(o + d * near);
             // The middle one stays at the lens.
             let share = (k * 2 % (SIDE * SIDE)) as f32 / (SIDE * SIDE) as f32;

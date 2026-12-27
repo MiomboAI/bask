@@ -11,6 +11,9 @@
 //! end noise goes that is finer than anything can
 //! be which is out of `focus`.
 //!
+//! What rushes by has been taken by itself, and no other frame shows the same.
+//! It is cleaned along its way (`rush`) and laid over the rest.
+//!
 //! If there is less than one path for each pixel, only some have light from the
 //! surfaces. It counts by its samples in every step and stays at the pixel where
 //! it was found: those of several frames fill the picture, and light that was
@@ -26,13 +29,16 @@ mod outlier;
 mod plane;
 mod plate;
 mod regions;
+mod rush;
 mod signal;
 mod tile;
 
 use em_base::V3;
 use em_render::{Frame, Part};
 use fit::Kind;
+use plane::Plane;
 use plate::{under, Guide};
+use signal::Signal;
 use std::iter::once;
 
 pub use plate::Plate;
@@ -49,8 +55,17 @@ pub fn still(f: &Frame) -> Vec<V3> {
 pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
     let here = &window[mid];
     assert!(window.iter().all(|p| (p.w, p.h) == (here.w, here.h)), "frames of one film are of one size");
-    let merge::Merged { air, shine, lit, guides } = merge::merge(window, mid);
-    let guides: Vec<_> = guides.iter().map(|g| nlm::filter(g, 0.8, 2)).collect();
+    let merged = merge::merge(window, mid);
+    let guides: Vec<_> = merged.guides.iter().map(|g| nlm::filter(g, 0.8, 2)).collect();
+    let clean = light(merged, &guides, &here.blur);
+    here.overlay.iter().zip(clean).map(|(o, c)| o.over(c)).collect()
+}
+
+/// Clean radiance from what the samples of a picture have found together, if
+/// the `guides` are clean, and the radius of the smallest blur disc in every
+/// pixel.
+fn light(merged: merge::Merged, guides: &[Signal], blur: &Plane) -> Vec<V3> {
+    let merge::Merged { air, shine, lit, .. } = merged;
     let [body, gloss, normal, depth] = [Guide::Body, Guide::Gloss, Guide::Normal, Guide::Depth].map(|g| &guides[g as usize]);
     // How bright a reflectance is tells a fit as much as its colour does.
     let bright = [body.grey(), gloss.grey()];
@@ -61,12 +76,11 @@ pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
         Kind::new(part, chance::even(light, met, &all.weight, &there.c), &all.weight)
     });
     let light: Vec<Kind> = once(Kind::new(Part::Air, air.mean, &air.weight)).chain(lit).collect();
-    let blur = focus::nearby(&here.blur);
+    let blur = focus::nearby(blur);
     let clean = fit::fit(&light, &told, &blur);
     let sum = |i: usize| {
         let (body, gloss) = (body.pixel(i), gloss.pixel(i));
         light.iter().zip(&clean).fold(shine.mean.pixel(i), |s, (k, c)| s + plane::pixel(c, i) * under(k.part, body, gloss))
     };
-    let clean = focus::soften(plane::all(here.w, here.h, sum), &blur);
-    here.overlay.iter().zip(clean).map(|(o, c)| o.over(c)).collect()
+    focus::soften(plane::all(blur.w, blur.h, sum), &blur)
 }
