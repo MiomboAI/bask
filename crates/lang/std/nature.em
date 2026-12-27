@@ -427,7 +427,7 @@ def tallgrass h=36..78 crowd=1 coarse=1 kinds=16 : haystalk
       for i floor(15/coarse)
         blades 5 1.1 width .22*coarse radius .05 lean 15 curl 6 seg 2 at i*i*coarse*.010,i*coarse*.62,0 seed 0..99999 hayear
 
-// What else fills a field: leafy stems, some with a head of tiny flowers.
+// What else fills a field: leafy stems, some with heads of tiny flowers.
 def _herb h=22..46 crowd=1 coarse=1 kinds=12 : greenstem
   bend = -4..4
   tube 0,-.3,0,.16*crowd bend*.3,h*.5,bend*.2,.13*crowd bend,h,-bend*.3,.07*crowd seg max(3,6/coarse)
@@ -435,11 +435,12 @@ def _herb h=22..46 crowd=1 coarse=1 kinds=12 : greenstem
   for i 9
     t = .06+.10*i
     leaf h*(.29-.021*i)*(.7..1.25) h*(.100-.007*i)*(.7..1.2) widest .42 lobes if(lobed,4,0) depth .6 teeth if(lobed,0,9) fold .3 droop 20..85 wave .15 seg max(3,18/coarse) seed 0..99999 at bend*.6*t,h*t,bend*.4*t*(1-t) turn i*137+(-25..25) tilt -(5..58) stalkleaf color rgb(.095,.150,.040)*(.6..1.3)
+  kind = rnd()
   if rnd()<.45
     for i 5
       group at bend,h,-bend*.3 turn i*72+(-20..20) tilt 12..40
-        blades 1 h*.15 width .05*coarse radius 0 lean 4 curl 16 seg 2 greenstem
-        ball .32..0.5 seg max(4,10/coarse) scale 1,.6,1 floret color if(rnd()<.5,rgb(.70,.52,.03),rgb(.72,.72,.66)) at 0,h*.15,0
+        blades 1 h*.15 width .07*coarse radius 0 lean 4 curl 0 seg 1 greenstem
+        blades 22/coarse .55 width .30*coarse^.5 radius .5 lean 62 curl 20 seg 2 seed 0..99999 petal color if(kind<.5,rgb(.72,.54,.03),rgb(.74,.74,.68)) foot rgb(.45,.50,.12) at 0,h*.145,0
 
 mat cane : blade color=rgb(.19,.20,.085) dry=.35
   through = .15
@@ -482,9 +483,17 @@ mat birchbark color=rgb(.52,.47,.40)
   rough = .55+.4*dark
   bump = .12*scar+.03*slit
 
+// How much lichen a trunk bears: many have none, and the others have it on the
+// side the weather comes from. `n` turns with the tree, so that is any side.
+mat weathered
+  bears = smooth(.35,.95,hash(id*71+3))
+  side = angle(n)-6.283*hash(id*29+1)
+  lichen = bears*smooth(-.25,.65,cos(side)+.45*sfbm((uv.x*.03,uv.y*.012,id+9),3))
+
 // Ridges a finger wide and a hand long between deep furrows, split across
-// here and there, with crusts of lichen and moss towards the foot.
-mat oakbark color=rgb(.165,.135,.105)
+// here and there, with crusts of lichen and moss towards the foot, and all along
+// the back of what lies `overgrown`.
+mat oakbark color=rgb(.165,.135,.105) overgrown=0 : weathered
   w = (uv.x+2.2*sfbm((uv.x*.09,uv.y*.03,id),3),uv.y,0)
   q = (w.x*.31,w.y*.047,id)+.26*sfbm((uv.x*.42,uv.y*.15,id+3),4)
   ridged = smooth(.02,.27,crack(q))
@@ -493,10 +502,10 @@ mat oakbark color=rgb(.165,.135,.105)
   grain = sfbm((uv.x*2.6,uv.y*.5,id),5)
   color = color*(.75+.6*cellid(q)+.5*grain)*(.7+.5*high)
   color = mix(rgb(.018,.014,.010),color,smooth(.10,.75,high+.16*grain))
-  disc = cells((uv.x*.10,uv.y*.09,id+7)+.13*sfbm(uv*.5,4))
-  crust = smooth(.30,.26,disc+.35*sfbm(uv*.03+7,3))*smooth(.35,.6,high)
-  color = mix(color,rgb(.27,.30,.235)*(1+.5*sfbm(uv*2.2,3)),.8*crust)
-  damp = .8*smooth(120,0,uv.y-60+70*sfbm(uv*.03,3))+.45*smooth(.1,.7,sfbm(wp*.012,3)+.4*n.x)
+  disc = cells((uv.x*.17,uv.y*.15,id+7)+.16*sfbm(uv*.6,4))
+  crust = smooth(.30,.26,disc+.45*sfbm(uv*.03+7,3)+.30*(1-lichen))*smooth(.35,.6,high)*step(.02,lichen)
+  color = mix(color,rgb(.23,.25,.19)*(1+.5*sfbm(uv*2.2,3)),.7*crust)
+  damp = .8*smooth(120,0,uv.y-60+70*sfbm(uv*.03,3))+.45*smooth(.1,.7,sfbm(wp*.012,3)+.4*cos(side+2))+1.3*overgrown*smooth(-.3,.6,up+.5*sfbm(uv*.06,4))
   green = smooth(.5,.8,damp+.5*sfbm(uv*.25,4)-.1)
   color = mix(color,mix(rgb(.040,.054,.012),rgb(.125,.150,.034),smooth(-.2,.5,sfbm(uv*1.7,3))),green)
   rough = .95
@@ -505,7 +514,7 @@ mat oakbark color=rgb(.165,.135,.105)
 
 // Beech, hornbeam, maple: grey and smooth with fine level wrinkles, the scars of
 // lost branches, pale crusts, and green where the rain runs down.
-mat beechbark color=rgb(.160,.147,.120)
+mat beechbark color=rgb(.160,.147,.120) : weathered
   q = (uv.x*.035,uv.y*.02,id)
   blotch = sfbm(q,5)
   // Rain runs down in streaks; level wrinkles gather around scars.
@@ -517,10 +526,13 @@ mat beechbark color=rgb(.160,.147,.120)
   scar = smooth(.16,.05,cells((uv.x*.018+.2*blotch,uv.y*.013,id+5)))
   color = color*(1+.55*blotch+.22*wrinkle+.35*grain+.55*streak)*(1-.6*scar)*(1-.65*fissure)*(1-.30*pore)
   // Crusts of lichen, each with an edge of its own.
-  disc = cells((uv.x*.085,uv.y*.075,id+7)+.16*sfbm(uv*.45,5))
-  crust = smooth(.36,.33,disc+.55*sfbm(q*1.3+7,3)+.06*grain)
-  color = mix(color,mix(rgb(.25,.265,.21),rgb(.34,.34,.28),cellid((uv.x*.085,uv.y*.075,id+7)))*(1+.55*grain)*(.8+.6*smooth(.22,.34,disc)),.75*crust)
-  damp = .9*smooth(150,0,uv.y-40+90*sfbm(uv*.02,3))+.55*smooth(-.1,.7,sfbm(wp*.008,3)+.55*n.x)
+  // Some are as large as a hand, most as a coin.
+  large = step(.72,cellid((uv.x*.03,uv.y*.02,id+13)))
+  at = mix((uv.x*.21,uv.y*.19,id+7),(uv.x*.09,uv.y*.08,id+7),large)
+  disc = cells(at+.17*sfbm(uv*.55,5))
+  crust = smooth(.36,.32,disc+.55*sfbm(q*1.3+7,3)+.06*grain+.34*(1-lichen))*step(.02,lichen)
+  color = mix(color,mix(rgb(.19,.205,.155),rgb(.29,.29,.235),cellid(at))*(1+.55*grain)*(.8+.6*smooth(.20,.34,disc)),.7*crust)
+  damp = .9*smooth(150,0,uv.y-40+90*sfbm(uv*.02,3))+.55*smooth(-.1,.7,sfbm(wp*.008,3)+.55*cos(side+2))
   green = smooth(.42,.85,damp+.55*sfbm(uv*.12,6)-.05)
   color = mix(color,mix(rgb(.030,.042,.012),rgb(.110,.130,.036),smooth(-.2,.5,sfbm(uv*1.7,4))),green)
   rough = .9
@@ -586,23 +598,32 @@ def tree h=0 birch=off pine=off fir=off palm=off coarse=1 crowd=1 kinds=12
 
 // A tree that grew among others: a long bare trunk with the stubs of branches
 // that died in the shade, a small crown up in the light, and leaves heaped
-// against its foot. `age` runs from a sapling, 0, to an old one, 1; two kinds,
-// and one in ten forks.
+// against its foot. `age` runs from a sapling, 0, to an old one, 1; oak, beech
+// and here and there a birch, and one in ten forks.
 def _woodtree age=0..1 coarse=1 kinds=12
   s = floor(0..99999)
   high = (330+1950*age^.8)*(.85..1.12)
   thick = high*(.0065+.0060*age)*(.8..1.25)
   many = .35+.65*age
-  if rnd()<.55
-    growth high thick bare .38..0.6 spread .46 widest .5 forks if(rnd()<.1,2,1) stubs 6+12*age roots if(age>.3,5,0) limbs 30*many twigs 13*many sprigs 7*many each 15 angle 58 lift .5 hang .15 gnarl .5 leaf 12.5 slim .62 coarse coarse seed s oakbark leaves leafage at 0,-thick*.6,0
+  kind = rnd()
+  if kind<.12&age>.2
+    growth high*.95 thick*.8 bare .35..0.55 spread .36 widest .35 forks if(rnd()<.2,2,1) stubs 5 roots 4 limbs 30*many twigs 12*many sprigs 7*many each 17 angle 48 lift .25 hang .85 gnarl .42 leaf 6.5 slim .8 coarse coarse seed s birchbark leaves leafage at 0,-thick*.5,0
+  else if kind<.62
+    growth high thick bare .38..0.6 spread .46 widest .5 forks if(rnd()<.1,2,1) stubs 6+12*age roots if(age>.3,5,0) limbs 30*many twigs 13*many sprigs 7*many each 15 angle 58 lift .5 hang .15 gnarl .5 leaf 10.5 slim .56 coarse coarse seed s oakbark leaves leafage at 0,-thick*.6,0
   else
-    growth high thick*.85 bare .30..0.55 spread .52 widest .5 forks if(rnd()<.1,2,1) stubs 3+7*age roots if(age>.3,5,0) limbs 32*many twigs 14*many sprigs 7*many each 15 angle 54 lift .5 hang .1 gnarl .4 leaf 9.5 slim .60 coarse coarse seed s beechbark leaves greenery at 0,-thick*.6,0
+    growth high thick*.85 bare .30..0.55 spread .52 widest .5 forks if(rnd()<.1,2,1) stubs 3+7*age roots if(age>.3,5,0) limbs 32*many twigs 14*many sprigs 7*many each 15 angle 54 lift .5 hang .1 gnarl .4 leaf 8 slim .58 coarse coarse seed s beechbark leaves greenery at 0,-thick*.6,0
   if coarse<2&age>.3
     fallen 90 radius thick*4.2 deep thick*.35 length 7 slim .6 seed s fallenleaf
 
 // A dead trunk whose top has broken off.
 def _snag h=250..900 coarse=1 kinds=6
   growth h h*.012+5 bare 1 limbs 0 stubs 16 roots 5 gnarl .5 coarse coarse seed 0..99999 oakbark leaves leafage at 0,-4,0
+
+// A trunk that fell years ago and has come to lie on what broke under it, its
+// foot let into the ground, moss all along its back.
+def _log long=420..950 coarse=1 kinds=4
+  r = long*(.017..0.027)
+  growth long r bare 1 limbs 0 stubs 11 gnarl .35 coarse coarse seed 0..99999 oakbark overgrown .5..1 leaves leafage at 0,-.25*r,0 tilt 86.5,0
 
 mat palmbark color=rgb(.21,.175,.135)
   ring = fract(uv.y*.16+.15*sfbm(uv*.06,2))
@@ -700,9 +721,12 @@ def forest birch=off pine=off fir=off
     sow _woodtree age .3..0.65 every 560 vary .15 where .55+1.5*sfbm((p.x+900,0,p.z)*.0009,2)
     sow _woodtree age 0..0.22 every 380 vary .3 where .35+1.8*sfbm((p.x,0,p.z+700)*.0012,2)
     sow _snag every 1900 vary .1
-  sow _twig every 45 vary .5 sway 0 to 30m
-  sow _bough every 700 sway 0 to 60m
-  sow rock 26 mossy .9 every 850 vary .6 sway 0 to 60m
+    // Now and then one comes down.
+    leaffall thick .012
+  sow _twig every 38 vary .5 sway 0 to 30m
+  sow _bough every 520 sway 0 to 60m
+  sow _log every 1500 vary .3 sway 0 to 60m
+  sow rock 30 flat .55 worn .85 sunk .35 mossy .9 every 850 vary .6 sway 0 to 60m
   sow _seedling every 75 to 25m where sfbm((p.x+200,0,p.z)*.004)*3+.2
   sow bush every 900 where sfbm((p.x,0,p.z)*.0012)*3
   sow fern every 95 where sfbm((p.x,0,p.z)*.0018)*3-.1
@@ -779,7 +803,9 @@ def ground high=16 woods=off sand=off snow=off grass=off leaves=off moss=off gra
       // None stay where the water runs over the rock.
       sow litter every 7 sway 0 where smooth(110,170,abs(p.x*.86-p.z*.5-250))+smooth(-430,-400,p.x*.5+p.z*.86)
     else
-      sow litter every 7 sway 0 where 1.05-1.3*smooth(.04,.24,sfbm((p.x,0,p.z)*.0045+(11,0,4),4))
+      // The wind drives them together: here they lie deep, there one sees what
+      // is left of older ones.
+      sow litter every 7 sway 0 where (1.05-1.3*smooth(.04,.24,sfbm((p.x,0,p.z)*.0045+(11,0,4),4)))*(.35+.8*smooth(-.22,.12,sfbm((p.x,0,p.z)*.013+(3,0,7),3)))
   else if gravel+shingle
     sow stones every 14 sway 0
     sow stones r 6 every 60 sway 0

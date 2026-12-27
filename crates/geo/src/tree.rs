@@ -137,7 +137,7 @@ impl Girth {
         let foot = match self.roots {
             Some((n, first)) => {
                 let ridge = (0.5 + 0.5 * (n * (a - first) + 0.7 * (2.0 * a + first).sin()).cos()).powf(1.6);
-                (-up / 0.85).exp() * (0.16 + 0.85 * ridge) + 0.07 * ridge * (-up / 6.0).exp()
+                (-up / 1.25).exp() * (0.20 + 0.95 * ridge) + 0.10 * ridge * (-up / 5.0).exp()
             }
             None => 0.5 * (-up.max(0.0) / 1.1).exp(),
         };
