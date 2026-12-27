@@ -3,17 +3,20 @@
 // Many are tiny and few are large, as with everything that breaks or splashes.
 // Hundreds may lie on one table, so each is made of few triangles.
 
-mat _breadcrumb color=rgb(.62,.42,.21)
+mat _breadcrumb color=rgb(.50,.27,.095)
   stock = .3,.3,1
   q = p*20+id*50
-  crust = smooth(-.05,.3,sfbm(p*2.2+id*50,2)+.7*(id-.6))
-  color = mix(color,rgb(.27,.115,.04),crust)*(1+.5*sfbm(q,3))
+  crust = smooth(-.05,.3,sfbm(p*2.2+id*50,2)+.9*(id-.5))
+  color = mix(color,rgb(.23,.085,.022),crust)*(1+.7*sfbm(q,3))
   rough = .85
   bump = .010*sfbm(q,3)
 
-def breadcrumb r=.045+.24*pow(rnd(),2.2) : _breadcrumb
+// Flakes of crust and torn bits: flat, with corners, each lying on its widest
+// side.
+def breadcrumb r=.035+.16*pow(rnd(),2.4) : _breadcrumb
   k = rnd()*50
-  ball r seg 12 warp (0,r*.72,0)+(p-(0,r,0))*(1+.9*sfbm((p-(0,r,0))/r*.75+k,2))*(1.1,.8,.8)
+  thick = .35...75
+  ball r seg 12 warp (0,r*thick*.8,0)+(p-(0,r,0))*(1+1.1*sfbm((p-(0,r,0))/r*.9+k,2)-.35*abs(snoise((p-(0,r,0))/r*.6+k+7)))*(1.25,thick,.8)
 
 def saltgrain s=.03...065 : matte color rgb(.80,.79,.76) rough .3
   box s*(.7..1.2),s*(.6..1),s*(.7..1.2) round 0 turn 0..90
