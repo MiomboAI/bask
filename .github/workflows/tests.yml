@@ -1,0 +1,37 @@
+# Everything that has to hold before a change lands (see tools/land), on a
+# machine that has never seen the project.
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust and ffmpeg
+        run: |
+          rustup update stable --no-self-update
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Tests
+        run: tools/test
+      - name: Release build
+        run: cargo build --release
+      - name: Every film compiles
+        run: |
+          for film in scenes/*.em bench/scenes/*.em; do
+            target/release/em check "$film" > /dev/null || { echo "$film does not compile"; exit 1; }
+          done
+      - name: A small film with sound
+        run: |
+          target/release/em render scenes/coffee.em --size 320 --frames 0..12 -o film.mp4
+          ffprobe -v error -show_entries stream=codec_type,nb_frames -of csv=p=0 film.mp4

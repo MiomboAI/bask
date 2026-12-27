@@ -1,7 +1,13 @@
-# Emulsion
+<h1><img src="docs/logo.jpg" alt="Emulsion"></h1>
 
 **Photorealistic films from a few lines of text. Pure Rust, and the only
 dependency is ffmpeg.**
+
+[![Tests](https://github.com/derekblair/emulsion/actions/workflows/tests.yml/badge.svg)](https://github.com/derekblair/emulsion/actions/workflows/tests.yml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-1c9bd1)](LICENSE)
+[![Rust, no other crates](https://img.shields.io/badge/Rust-no_other_crates-d6277e?logo=rust)](Cargo.lock)
+[![Needs only ffmpeg](https://img.shields.io/badge/needs-only_ffmpeg-f2b705?logo=ffmpeg)](crates/cli/src/encode.rs)
+![No GPU](https://img.shields.io/badge/GPU-none-1b1714)
 
 Paste this to your coding agent:
 
@@ -46,7 +52,7 @@ All of that is Rust written for this project on the standard library alone: no
 other crates, no C, no GPU. ffmpeg packs the finished frames and sound into a
 video file; stills and sound files do not even need that. There are no models,
 textures, photographs or recordings in it, no game engine and no AI image
-generator.
+generator. The logo is rendered too: [`scenes/logo.em`](scenes/logo.em).
 
 ## A shot is a few lines
 
@@ -120,3 +126,7 @@ the noise filter, and liquids and steam still behave too simply.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): how the parts fit together, and how to work on them
 - [`scenes`](scenes): short films to start from
 - [`crates`](crates): the renderer, the simulations, the sound and the language
+
+## Licence
+
+[MIT](LICENSE)
