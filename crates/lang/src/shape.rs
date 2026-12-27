@@ -75,6 +75,14 @@ impl Shapes {
 }
 
 impl Builder<'_> {
+    /// What `make` reads from the clock is what it shows now.
+    pub(crate) fn at_once<T>(&mut self, make: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.env.momentary, true);
+        let made = make(self);
+        self.env.momentary = outer;
+        made
+    }
+
     /// Compile an expression over `p`; a list gives one output per component.
     pub(crate) fn field(&mut self, e: &Expr, at: Span, want: RangeInclusive<usize>) -> Result<Program> {
         self.in_graph(e, at, want, |_, v| v)

@@ -84,6 +84,9 @@ pub struct Env {
     pub clock: Clock,
     /// Present while compiling a field; expressions then build graph nodes.
     pub graph: Option<Graph>,
+    /// Whether it is for something made as it is now, a shape, and not for
+    /// something that goes on, like a material.
+    pub momentary: bool,
     /// Set whenever something evaluated depended on the clock.
     pub timed: bool,
     /// Identity of the object being built; drives all randomness.
@@ -313,7 +316,7 @@ impl Env {
                 "facing" => return Some(Val::Num(S::N(g.input(Facing)), Unit::None)),
                 "up" => return Some(Val::Num(S::N(g.input(Up)), Unit::None)),
                 "curve" => return Some(Val::Num(times(g, Curve, coarse), Unit::None)),
-                "t" => return Some(Val::Num(S::N(g.input(Time)), Unit::Time)),
+                "t" if !self.momentary => return Some(Val::Num(S::N(g.input(Time)), Unit::Time)),
                 _ => {}
             }
         }
@@ -802,7 +805,7 @@ impl Env {
     }
 
     fn now(&mut self) -> S {
-        if let Some(g) = &mut self.graph {
+        if let Some(g) = self.graph.as_mut().filter(|_| !self.momentary) {
             return S::N(g.input(Input::Time));
         }
         self.timed = true;

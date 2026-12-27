@@ -780,9 +780,9 @@ impl<'a> Builder<'a> {
         let mut bend = None;
         for (n, (e, span)) in &got.fields {
             if n == WARP {
-                bend = Some(self.bend(e, *span)?);
+                bend = Some(self.at_once(|b| b.bend(e, *span))?);
             } else {
-                a.fields.insert(n.clone(), self.field(e, *span, 1..=MOST)?);
+                a.fields.insert(n.clone(), self.at_once(|b| b.field(e, *span, 1..=MOST))?);
             }
         }
         let mut key = hash::bytes64(p.name.as_bytes());

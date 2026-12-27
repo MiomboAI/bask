@@ -5,7 +5,6 @@ use crate::args::mentions;
 use crate::ast::{Expr, Span};
 use crate::build::Builder;
 use crate::error::Result;
-use crate::value::{Val, S};
 use em_field::Input;
 
 /// Points looked at along the curve.
@@ -24,15 +23,8 @@ impl Builder<'_> {
 
     /// Points along a curve, close together where it bends.
     pub(crate) fn curve(&mut self, e: &Expr, at: Span) -> Result<Vec<Vec<f32>>> {
-        self.env.push();
-        // Shapes are made for one moment.
-        if mentions(e, "t") && self.env.get("t").is_none() {
-            let now = Val::Num(S::K(self.env.clock.t), crate::ast::Unit::Time);
-            self.env.set("t", now, true);
-        }
-        let p = self.field(e, at, 2..=4);
-        self.env.pop();
-        let v = p?.eval(FINE + 1, |i, k| if i == Input::U { k as f32 / FINE as f32 } else { 0.0 });
+        let p = self.at_once(|b| b.field(e, at, 2..=4))?;
+        let v = p.eval(FINE + 1, |i, k| if i == Input::U { k as f32 / FINE as f32 } else { 0.0 });
         Ok(thin((0..=FINE).map(|k| v.iter().map(|c| c[k]).collect()).collect()))
     }
 }

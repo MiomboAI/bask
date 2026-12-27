@@ -53,3 +53,16 @@ fn shapes_that_follow_the_clock_blur_and_are_not_hoarded() {
     assert!(left <= 1, "{left} of the shapes it had are still there");
     assert!(held.iter().skip(1).step_by(2).all(|s| s.ptr_eq(&held[1])), "what stays the same is built once");
 }
+
+/// A surface that is given by a formula is made anew for every instant.
+#[test]
+fn formulas_for_shapes_follow_the_clock() {
+    let film = Film::compile("height 10,10 .4*t*p.x res 1\nvoid\nshot 2s from 0,5,60").unwrap();
+    let mut stage = film.stage(0, Cache::default()).unwrap();
+    for f in [0, 24, 36] {
+        let mesh = stage.scene(f).unwrap().items[0].shape.mesh.clone();
+        let (high, rise) = mesh.p.iter().zip(&mesh.motion).fold((0.0f32, 0.0f32), |(h, r), (p, m)| (h.max(p.y), r.max(m.y)));
+        assert!((high - 2.0 * f as f32 / 24.0).abs() < 1e-3, "{high} cm in frame {f}");
+        assert!((rise - 2.0 / 48.0).abs() < 1e-3, "it rises by {rise} cm while the shutter is open");
+    }
+}
