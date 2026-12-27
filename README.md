@@ -38,14 +38,17 @@ work, but have not been tried.
 git clone https://github.com/derekblair/emulsion
 cd emulsion
 cargo build --release
-target/release/em render scenes/coffee.em -o coffee.mp4
+target/release/em look scenes/coffee.em -o coffee.png
+target/release/em render scenes/coffee.em --size 640 -o coffee.mp4
 ```
+
+On 8 cores the picture takes a few seconds and the small film about a minute.
 
 The program is `target/release/em`:
 
 | Command | What it does |
 |---|---|
-| `em render film.em -o film.mp4` | the film, with sound; `--size 1920` for full HD |
+| `em render film.em -o film.mp4` | the film in full HD, with sound; `--size 640` for a quick try |
 | `em look film.em -o sheet.png` | one picture of every shot |
 | `em check film.em` | what each shot shows, in words |
 | `em card` | the language on one page |
