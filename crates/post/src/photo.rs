@@ -5,41 +5,66 @@
 //! snow, candles, streets at night. By these rules 34 of the 48 show no
 //! difference at all and none more than three.
 
+use std::collections::HashSet;
+
 /// Width at which fine detail was measured; other sizes only tell tone and
 /// colour.
 const WIDTH: std::ops::Range<usize> = 1150..1410;
 
-/// A property of the picture, the range photographs keep to, and what to call
-/// it when it is less or more than that.
-struct Trait {
-    value: f32,
-    range: [f32; 2],
-    words: [&'static str; 2],
+/// Something about a picture that photographs rarely have.
+#[derive(Clone, Debug)]
+pub struct Remark {
+    /// `67 % of the picture is almost black`
+    pub seen: String,
+    /// How it is in photographs, when it is right all the same, and what helps
+    /// where it is not.
+    pub advice: String,
 }
 
-/// What sets the 8-bit picture `px` of `w` by `h` apart from photographs,
-/// the most striking first.
-pub fn unlike(px: &[u8], w: usize, h: usize) -> Vec<String> {
+impl std::fmt::Display for Remark {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}; {}", self.seen, self.advice)
+    }
+}
+
+/// A property of the picture and the range photographs keep to.
+struct Trait {
+    value: f32,
+    unit: &'static str,
+    range: [f32; 2],
+    /// What to say if it is less than that, and if it is more: what is seen,
+    /// with `#` for the value, and when it is fine or what to change.
+    less: Option<[&'static str; 2]>,
+    more: Option<[&'static str; 2]>,
+}
+
+/// What sets the 8-bit picture `px` of `w` by `h` apart from photographs, the
+/// most striking first. The same counsel is given once, for what calls for it
+/// most.
+pub fn unlike(px: &[u8], w: usize, h: usize) -> Vec<Remark> {
     let luma: Vec<f32> = px.chunks_exact(3).map(|c| 0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32).collect();
     let mut all = tones(px, &luma);
     if WIDTH.contains(&w) {
         all.extend(details(&luma, w, h));
     }
-    let mut told: Vec<(f32, String)> = all.iter().filter_map(remark).collect();
+    let mut told: Vec<(f32, &str, Remark)> = all.iter().filter_map(remark).collect();
     told.sort_by(|a, b| b.0.total_cmp(&a.0));
-    told.into_iter().map(|t| t.1).collect()
+    let mut given = HashSet::new();
+    told.into_iter().filter(|t| given.insert(t.1)).map(|t| t.2).collect()
 }
 
-/// How far outside the range, in widths of it, and the words for that.
-fn remark(t: &Trait) -> Option<(f32, String)> {
+/// How far outside the range, in widths of it, the counsel for that and the
+/// whole of it in words.
+fn remark(t: &Trait) -> Option<(f32, &'static str, Remark)> {
     let [lo, hi] = t.range;
-    let (off, words) = match t.value {
-        v if v < lo => (lo - v, t.words[0]),
-        v if v > hi => (v - hi, t.words[1]),
-        _ => return None,
-    };
-    let n = |v: f32| format!("{v:.*}", if hi < 1.0 { 2 } else { (v < 10.0 && v.fract() != 0.0) as usize });
-    (!words.is_empty()).then(|| (off / (hi - lo), format!("{words}: {}, photographs {} to {}", n(t.value), n(lo), n(hi))))
+    let (limit, words) = if t.value < lo { (lo, t.less) } else { (hi, t.more) };
+    let n = |v: f32| format!("{v:.*}", (v < 10.0 && v.fract() != 0.0) as usize);
+    // A hair's breadth would be told with the same number twice.
+    let within = (lo..=hi).contains(&t.value) || n(t.value) == n(limit);
+    let [seen, fine] = words.filter(|_| !within)?;
+    let seen = seen.replace('#', &(n(t.value) + t.unit));
+    let advice = format!("in nearly all of 48 photographs it was {} to {}{}. {fine}", n(lo), n(hi), t.unit);
+    Some(((t.value - limit).abs() / (hi - lo), fine, Remark { seen, advice }))
 }
 
 fn tones(px: &[u8], luma: &[f32]) -> Vec<Trait> {
@@ -63,13 +88,55 @@ fn tones(px: &[u8], luma: &[f32]) -> Vec<Trait> {
     };
     let colour = px.chunks_exact(3).map(colour).sum::<f32>() / n;
     vec![
-        Trait { value: mean, range: [40.0, 160.0], words: ["dark, mean of 255", "bright, mean of 255"] },
-        Trait { value: spread, range: [38.0, 76.0], words: ["flat, contrast", ""] },
-        Trait { value: quantile(0.001), range: [0.0, 26.0], words: ["", "nothing is black, darkest of 255"] },
-        Trait { value: quantile(0.999), range: [206.0, 255.0], words: ["nothing is bright, brightest of 255", ""] },
-        Trait { value: share(&bins[..65]), range: [0.0, 48.0], words: ["", "mostly black, % below 16"] },
-        Trait { value: share(&bins[960..]), range: [0.0, 9.0], words: ["", "burnt out, % above 240"] },
-        Trait { value: colour, range: [5.0, 48.0], words: ["pale, colour", "gaudy, colour"] },
+        Trait {
+            value: mean,
+            unit: " of 255",
+            range: [40.0, 160.0],
+            less: Some(["the picture is dark, # on average", "Fine for a night scene; otherwise raise ev."]),
+            more: Some(["the picture is bright, # on average", "Fine for snow or a white studio; otherwise lower ev."]),
+        },
+        Trait {
+            value: spread,
+            unit: " of 255",
+            range: [38.0, 76.0],
+            less: Some(["the picture is flat, brightness varies by #", "Fine in fog; otherwise light it from one side or raise the contrast."]),
+            more: None,
+        },
+        Trait {
+            value: quantile(0.001),
+            unit: " of 255",
+            range: [0.0, 26.0],
+            less: None,
+            more: Some(["nothing is black, the darkest is #", "Fine in fog or for an old print; otherwise raise the contrast."]),
+        },
+        Trait {
+            value: quantile(0.999),
+            unit: " of 255",
+            range: [206.0, 255.0],
+            less: Some(["nothing is bright, the brightest is #", "Fine for dusk and night; otherwise raise ev or show a light."]),
+            more: None,
+        },
+        Trait {
+            value: share(&bins[..65]),
+            unit: " %",
+            range: [0.0, 48.0],
+            less: None,
+            more: Some(["# of the picture is almost black", "Fine for a night scene; otherwise raise ev."]),
+        },
+        Trait {
+            value: share(&bins[960..]),
+            unit: " %",
+            range: [0.0, 9.0],
+            less: None,
+            more: Some(["# of the picture is burnt out", "Fine for snow or a window by day; otherwise lower ev."]),
+        },
+        Trait {
+            value: colour,
+            unit: " of 255",
+            range: [5.0, 48.0],
+            less: Some(["the colours are pale, # away from grey", "Fine for snow, fog, black and white; otherwise show something coloured."]),
+            more: Some(["the colours are loud, # away from grey", "Fine for flowers or coloured lamps; otherwise choose duller ones."]),
+        },
     ]
 }
 
@@ -79,16 +146,42 @@ fn details(luma: &[f32], w: usize, h: usize) -> Vec<Trait> {
         let (up, here, down) = (row(y - 1), row(y), row(y + 1));
         (1..w - 1).map(|x| (4.0 * here[x] - here[x - 1] - here[x + 1] - up[x] - down[x]).abs()).sum::<f32>()
     };
+    // Four times what a pixel differs from the mean of its neighbours.
     let fine = (1..h - 1).map(bend).sum::<f32>() / ((w - 2) * (h - 2)) as f32;
     let mut out = vec![
-        Trait { value: fine, range: [1.7, 28.0], words: ["empty, fine detail", "restless, fine detail"] },
-        Trait { value: slope(luma, w, h), range: [0.0, 0.58], words: ["", "large shapes without fine detail, slope"] },
+        Trait {
+            value: fine / 4.0,
+            unit: " of 255",
+            range: [0.425, 7.0],
+            less: Some(["there is hardly any fine detail, neighbouring pixels differ by #", "Fine for smooth things before a blur; otherwise go closer or choose a material with a grain."]),
+            more: Some(["the picture is restless, neighbouring pixels differ by #", "Fine for leaves or gravel; otherwise a lower f calms what is behind."]),
+        },
+        Trait {
+            value: slope(luma, w, h).exp2(),
+            unit: "",
+            range: [1.0, 1.495],
+            less: None,
+            more: Some(["large shapes have little detail on them, that of twice the size is # times as strong", "Fine for smooth things before a blur; otherwise go closer or choose a material with a grain."]),
+        },
     ];
     let edges = edges(luma, w, h);
     if edges.len() >= 30 {
-        let at = |q: f32| edges[((edges.len() - 1) as f32 * q) as usize];
-        out.push(Trait { value: at(0.5), range: [0.25, 0.37], words: ["soft all over, edges", "hard all over, edges"] });
-        out.push(Trait { value: at(0.99), range: [0.46, 0.78], words: ["nothing is sharp, hardest edges", "harder than a lens draws, hardest edges"] });
+        // An edge of which one pixel takes a quarter is four pixels wide.
+        let wide = |q: f32| 1.0 / edges[((edges.len() - 1) as f32 * q) as usize];
+        out.push(Trait {
+            value: wide(0.5),
+            unit: " px",
+            range: [2.7, 4.0],
+            less: Some(["edges are hard all over, # wide", "Fine for lettering; otherwise a lower f draws softer."]),
+            more: Some(["edges are soft all over, # wide", "Fine if most is meant to be blurred; otherwise raise f or focus on what matters."]),
+        });
+        out.push(Trait {
+            value: wide(0.99),
+            unit: " px",
+            range: [1.28, 2.17],
+            less: Some(["some edges are harder than a lens draws, # wide", "Fine for lettering; otherwise a lower f draws softer."]),
+            more: Some(["nothing is sharp, the hardest edges are # wide", "Fine in fog; otherwise raise f or focus on what matters."]),
+        });
     }
     out
 }
@@ -155,15 +248,28 @@ mod tests {
     fn grey_walls_are_flat_and_pale_and_have_no_black() {
         let told = unlike(&picture(64, 64, |x, _| 100.0 + x as f32), 64, 64);
         for what in ["flat", "nothing is black", "nothing is bright", "pale"] {
-            assert!(told.iter().any(|t| t.contains(what)), "{what}: {told:?}");
+            assert!(told.iter().any(|t| t.seen.contains(what)), "{what}: {told:?}");
         }
         assert_eq!(told.len(), 4, "{told:?}");
     }
 
     #[test]
+    fn a_night_is_told_to_be_fine() {
+        let night = |lit: usize| unlike(&picture(100, 100, move |x, y| if x < lit { if y % 2 == 0 { 220.0 } else { 90.0 } } else { 2.0 }), 100, 100);
+        let told: Vec<String> = night(33).iter().map(|r| r.to_string()).collect();
+        let dark = "67 % of the picture is almost black; in nearly all of 48 photographs it was 0 to 48 %. Fine for a night scene; otherwise raise ev.";
+        assert!(told.iter().any(|t| t == dark), "{told:?}");
+        assert!(!night(60).iter().any(|r| r.seen.contains("black")));
+        // It is dark on average as well, but that calls for nothing else.
+        let told: Vec<String> = night(10).iter().map(|r| r.to_string()).collect();
+        assert_eq!(told.iter().filter(|t| t.contains("raise ev")).count(), 1, "{told:?}");
+        assert!(told[0].starts_with("90 % of the picture is almost black"), "{told:?}");
+    }
+
+    #[test]
     fn steps_are_harder_than_lenses_draw() {
         let told = unlike(&picture(1280, 720, |x, y| if (x / 40 + y / 40) % 2 == 0 { 10.0 } else { 230.0 }), 1280, 720);
-        assert!(told.iter().any(|t| t.starts_with("hard all over")), "{told:?}");
+        assert!(told.iter().any(|t| t.seen.starts_with("edges are hard all over, 1 px wide")), "{told:?}");
     }
 
     #[test]

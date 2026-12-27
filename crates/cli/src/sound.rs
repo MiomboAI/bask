@@ -2,6 +2,7 @@
 
 use crate::args::Args;
 use crate::encode::Format;
+use crate::phrase::short;
 use crate::source::Source;
 use em_lang::Cache;
 use em_scene::sound::Voice;
@@ -54,9 +55,11 @@ pub fn hear(args: &Args) -> Result<(), String> {
         say!("{:.2}{until} s: {}{beat}", c.from, format!("{:?}", c.voice).to_lowercase());
     }
     let sound = mix(&track);
-    say!("{:.1} s, {:.1} LUFS", track.seconds, em_sound::master::loudness(&sound));
     let out = args.get("o").expect("has a default");
-    std::fs::write(out, wav(&sound)).map_err(|e| format!("{out}: {e}"))
+    std::fs::write(out, wav(&sound)).map_err(|e| format!("{out}: {e}"))?;
+    let shots: Vec<String> = (0..film.shots.len()).map(|s| format!("shot {} from {} s", s + 1, short(film.before(s)))).collect();
+    say!("{out} {} s, {:.1} LUFS: {}", short(track.seconds), em_sound::master::loudness(&sound), shots.join(", "));
+    Ok(())
 }
 
 /// 24-bit PCM.
