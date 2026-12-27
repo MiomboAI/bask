@@ -46,15 +46,17 @@ mat _leaves : matte color=rgb(.01,.014,.006)
   opacity = mix(.86,1,smooth(.40,.30,min(a,b)-.22*sfbm(p*.006,2)))
 
 // Lit from within, brightest where the bulb is, darker where the cloth is
-// folded over the wire. The glow is all that comes through; what the bulb adds
-// goes out above and below. Cloth that lets half of the light through cannot
-// throw much of it back.
+// folded over the wire. Cloth lets most light straight through, so that the
+// bulb is a warm spot in the middle from wherever one looks, and the sides stay
+// dim. The glow is all that comes through; what the bulb adds goes out above
+// and below. Cloth that lets half of the light through cannot throw much of it
+// back.
 mat lampshade nits=350 mid=11 h=25
   stock = .3,1,2
   color = #a8977a
   rough = .9
   hem = smooth(.75,.6,min(p.y,h-p.y))
-  glow = kelvin(2600)*nits*(.32+.78*exp(-((p.y-mid)/9)*((p.y-mid)/9)))*(1-.45*hem)
+  glow = kelvin(2600)*nits*(.35+1.45*exp(-((p.y-mid)/6.5)*((p.y-mid)/6.5)))*(.35+.65*facing*facing)*(1-.45*hem)
 
 // --- Walls and windows
 

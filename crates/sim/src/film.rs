@@ -591,6 +591,27 @@ mod tests {
     }
 
     #[test]
+    fn syrup_comes_down_crumb_in_tongues() {
+        // As much of it all along the upper edge of a wall of cake.
+        let wall = shapes::rounded_box(v3(10.0, 7.0, 2.0), 0.3, 3);
+        let room = Aabb::new(v3(-6.0, -0.5, -2.0), v3(6.0, 8.5, 2.0));
+        let ground = Ground::new(&[(&wall, Xf::ID)], room, 0.12, 0.25, 0.6, |_| 0.6).soaking(&[(&wall, Xf::ID, 0.1)]);
+        let g = Arc::new(ground);
+        let mut film = Film::new(g.clone(), Liquid::kitchen(1.5));
+        for _ in 0..100 {
+            (0..20).for_each(|k| film.land(v3(0.5 * k as f32 - 4.75, 8.3, 0.7), 0.3, 8.0 / 60.0 / 20.0));
+            film.flow(1.0 / 60.0);
+        }
+        // How far down it has come, every quarter of a centimetre.
+        let wet = film.reached.iter().filter(|&&i| film.depth(i) > 0.02).map(|&i| g.p[i as usize]).filter(|p| p.z > 0.9);
+        let down = |x: f32| wet.clone().filter(|p| (p.x - x).abs() < 0.15).map(|p| 7.0 - p.y).fold(0.0, f32::max);
+        let all: Vec<f32> = (-18..=18).map(|k| down(0.25 * k as f32)).collect();
+        let far = all.iter().copied().fold(0.0, f32::max);
+        let tongues = all.windows(2).filter(|w| w[0] < 0.6 * far && w[1] >= 0.6 * far).count();
+        assert!(tongues > 2, "{tongues} tongues: {all:.1?}");
+    }
+
+    #[test]
     fn a_puddle_comes_to_rest_at_the_height_its_edge_can_hold() {
         let liquid = Liquid { density: 1.3, grip: 0.7, ..Liquid::kitchen(0.3) };
         let mut film = Film::new(slab(), liquid);

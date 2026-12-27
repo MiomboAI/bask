@@ -43,8 +43,8 @@ const EDDY: f32 = 1.0;
 const TEARS: f32 = 0.07;
 /// How much of what the eddies push with is felt at the surface, over spots of
 /// what radius, in cm.
-const BOILS: f32 = 1.2;
-const SPOT: f32 = 0.8;
+const BOILS: f32 = 1.8;
+const SPOT: f32 = 1.2;
 /// How far around it a thread's liquid comes up again, in cm for every cm/s
 /// that it dives with.
 const WELLS: f32 = 0.02;
@@ -264,7 +264,7 @@ impl Pool {
             let seed = 50.0 + 3.0 * k as f32;
             let wide = 0.5 * self.vessel.reach;
             let (x, z) = (waver(t * 0.9, seed) * wide, waver(t * 0.9, seed + 1.0) * wide);
-            self.waves.press(j.at.x + x, j.at.z + z, SPOT, boil * waver(t * 3.5, seed + 2.0), dt);
+            self.waves.press(j.at.x + x, j.at.z + z, SPOT, boil * waver(t * 4.5, seed + 2.0), dt);
         }
     }
 }
