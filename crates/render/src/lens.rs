@@ -4,7 +4,7 @@
 //! Positions on the pupil are in units of its radius, positions on the film
 //! in half-widths of the picture, both x right and y up as the camera sees.
 
-use crate::rings;
+use crate::{dust, ridges, rings};
 use em_base::{sampler, Fx8, Ix8, V3x8, LANES};
 use em_scene::Camera;
 use std::f32::consts::{PI, TAU};
@@ -22,6 +22,10 @@ const CURVATURE: f32 = 0.0045;
 /// in front of it. Only drawn lamps show this. Letting every ray stand for
 /// one colour tripled the colour noise, for fringes of half a pixel.
 const AXIAL: [f32; 3] = [-0.0016, 0.0, -0.0020];
+
+/// How far from the middle of the glass that was pressed in a mould light for the
+/// side of the picture passes, in radii of the pupil at f/2.
+const MOULDED: f32 = 0.15;
 
 /// A lens at its current stop.
 pub struct Lens<'a> {
@@ -148,13 +152,18 @@ impl Lens<'_> {
         (self.edge(x, y) - (x * x + y * y).sqrt()).min(Fx8::splat(rim) - (ox * ox + oy * oy).sqrt())
     }
 
-    /// How much brighter than elsewhere the disc of something small is, `blur`
+    /// How much brighter than on the whole the disc of something small is, `blur`
     /// in radius, where light comes to `(hx, hy)` through the pupil point `(x, y)`
-    /// and those up to `soft` around it: see `rings`.
-    pub fn rings(&self, (x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8), blur: f32, soft: Fx8) -> V3x8 {
+    /// and those up to `soft` around it: by `rings`, `ridges` and `dust`.
+    pub fn marks(&self, (x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8), blur: f32, soft: Fx8) -> V3x8 {
         let per_stop = blur.abs() * 0.5 * self.cam.sensor / self.cam.fstop;
-        let (inside, soft) = (self.inside(x, y, hx, hy).to_array(), soft.to_array());
-        V3x8::from_lanes(|l| rings::at(inside[l].max(0.0), per_stop, soft[l]))
+        // The glasses stay the same when the iris closes.
+        let stop = 2.0 / self.cam.fstop;
+        let number = rings::number(per_stop) / (stop * stop);
+        let (gx, gy) = (x * stop + hx * MOULDED, y * stop + hy * MOULDED);
+        let (inside, wide, far) = (self.inside(x, y, hx, hy).to_array(), soft.to_array(), (gx * gx + gy * gy).sqrt().to_array());
+        let bright = V3x8::from_lanes(|l| rings::at(inside[l].max(0.0), per_stop, wide[l]) * ridges::at(far[l], number, wide[l] * stop));
+        bright * dust::passes((x * stop, y * stop), (hx, hy), number, soft * stop)
     }
 
     /// Area of the open pupil at `field` half-widths from the middle.

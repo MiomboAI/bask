@@ -8,17 +8,19 @@ use crate::lens::Lens;
 use crate::matter::{Goal, Sight};
 use crate::prepare::Prepared;
 use em_base::hash::{self, Rng};
-use em_base::{v3, Fx8, Ix8, V3x8, Xf, LANES, V3};
+use em_base::{v3, Fx8, V3x8, Xf, LANES, V3};
 use em_field::Machine;
 use em_scene::{Camera, Light, LightShape, Scene};
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 use std::ops::Range;
 
 /// Smallest blur radius worth drawing, half-widths of the picture.
 const BLURRED: f32 = 0.004;
 /// Different points of a lamp that instants ask for, and how many each.
 const TURNS: usize = 4;
-const POINTS: usize = 4;
+const POINTS: usize = 8;
+/// More than a picture has.
+const MOST_COLUMNS: usize = 1 << 14;
 /// Radius of the disc that a pixel is as good as.
 const GRAIN: f32 = 0.6;
 /// The sun stands as good as infinitely far away, cm.
@@ -93,6 +95,10 @@ pub(super) struct Spot {
     pub cover: f32,
     /// Number of the instant, and where in a pixel it is looked at.
     pub instant: u32,
+    /// Another one for every frame.
+    pub seed: u32,
+    /// Which rows show it, counted by `OF_ROW`, if not all.
+    pub turn: Option<usize>,
     pub at: (f32, f32),
     /// Drawn as by a lens without errors.
     pub plain: bool,
@@ -123,7 +129,7 @@ fn face(shape: &LightShape, eye: V3) -> Option<([V3; 3], f32)> {
 impl Spot {
     fn new(image: Image, face: [V3; 3], area: f32) -> Spot {
         let area = area * image.square;
-        Spot { image, face, goal: Goal::Place, area, light: V3::ZERO, cover: 0.0, instant: 0, at: (0.5, 0.5), plain: false, open: false }
+        Spot { image, face, goal: Goal::Place, area, light: V3::ZERO, cover: 0.0, instant: 0, seed: 0, turn: None, at: (0.5, 0.5), plain: false, open: false }
     }
 
     /// Item number `item` at shutter time `s`, if it is a lamp with a body.
@@ -234,6 +240,9 @@ impl Spot {
 
     /// Lay it over one row of a picture that is `h` rows high.
     pub fn draw(&self, r: &Prepared, lens: &Lens, row: usize, line: &mut [Overlay], h: usize, m: &mut Machine) {
+        if self.turn.is_some_and(|turn| row % super::OF_ROW != turn) {
+            return;
+        }
         let w = line.len();
         let pixel = 2.0 / w as f32;
         let hy = h as f32 / w as f32 - (row as f32 + self.at.1) * pixel;
@@ -249,8 +258,7 @@ impl Spot {
             if !c.share.max_comp().gt(Fx8::zero()).any() {
                 continue;
             }
-            let seed = Ix8::from_array(std::array::from_fn(|l| (row * w + x + l) as i32));
-            let seen = if self.open { c.share } else { c.share * self.unblocked(r, &c, seed, n, m) };
+            let seen = if self.open { c.share } else { c.share * self.unblocked(r, &c, (row, x), n, m) };
             let (light, hides) = ((seen * V3x8::splat(self.light)).to_lanes(), seen.to_lanes());
             for (l, o) in line[x..x + n].iter_mut().enumerate() {
                 o.light += light[l];
@@ -292,7 +300,7 @@ impl Spot {
             V3x8::gray(g.0)
         } else {
             let blur = (self.image.blur.0 * self.image.blur.1).abs().sqrt();
-            V3x8::new(of(0).0, g.0, of(2).0) * lens.rings((g.1, g.2), (hx, hy), blur, soft)
+            V3x8::new(of(0).0, g.0, of(2).0) * lens.marks((g.1, g.2), (hx, hy), blur, soft)
         };
         Seen { share, x: g.1, y: g.2 }
     }
@@ -307,24 +315,27 @@ impl Spot {
         (o, self.face[0] + end - o)
     }
 
-    /// What reaches the pupil points of `c` of the thing's light.
-    fn unblocked(&self, r: &Prepared, c: &Seen, seed: Ix8, n: usize, m: &mut Machine) -> V3x8 {
+    /// What reaches the pupil points of `c` of the thing's light, for pixels of
+    /// that `row` from that `column` on.
+    fn unblocked(&self, r: &Prepared, c: &Seen, (row, column): (usize, usize), n: usize, m: &mut Machine) -> V3x8 {
         let (rx, ry) = r.scene.camera.pupil_axes();
-        let (x, y, seed) = (c.x.to_array(), c.y.to_array(), seed.to_array());
+        let (x, y) = (c.x.to_array(), c.y.to_array());
         let lit = c.share.max_comp().to_array();
         // To a speck every line is the same.
         let points = if self.face[1] == V3::ZERO { 1 } else { POINTS };
         let mut sights = Vec::with_capacity(LANES * points);
         for l in (0..n).filter(|&l| lit[l] > 0.0) {
-            let mut rng = Rng::new(hash::combine(seed[l] as u32, self.instant));
+            let pixel = hash::combine(self.seed, (row * MOST_COLUMNS + column + l) as u32);
+            let mut rng = Rng::new(hash::combine(pixel, self.instant));
             let start = self.image.eye.point(v3(x[l] * rx, y[l] * ry, 0.0));
-            // The same points everywhere, evenly spread over the lamp: where
-            // an edge crosses it, its light fades in steps too small to see,
-            // while points drawn by lot would leave a ragged line. Even the
-            // last hundredth of a lamp is brighter than what surrounds it.
+            // Points evenly spread over the lamp, in every pixel turned by another
+            // angle: where an edge crosses it, its light fades with a little
+            // grain, while points drawn by lot would leave a ragged line. Even
+            // the last hundredth of a lamp is brighter than what surrounds it.
+            let turned = hash::unit(pixel);
             for i in (0..points).map(|i| i * TURNS + self.instant as usize % TURNS) {
                 let far = ((i as f32 + 0.5) / (POINTS * TURNS) as f32).sqrt();
-                let (sin, cos) = (i as f32 * GOLDEN).sin_cos();
+                let (sin, cos) = (i as f32 * GOLDEN + turned * TAU).sin_cos();
                 let (o, to) = self.line(start, (self.face[1] * cos + self.face[2] * sin) * far);
                 let sight = Sight::to_light(o, to.norm(), to.len(), self.goal, self.image.s, rng.u32());
                 sights.push((l, Sight { lens: true, ..sight }));
@@ -350,6 +361,7 @@ mod tests {
     use crate::bokeh::{instant, Bokeh, INSTANTS};
     use crate::camera;
     use em_base::sampler::Sampler8;
+    use em_base::Ix8;
     use em_scene::{Item, Material};
     use std::sync::Arc;
 

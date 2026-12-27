@@ -29,9 +29,11 @@ pub use sun::SunSeen;
 /// Largest image of a thing, relative to its blur disc, that is drawn here;
 /// anything larger is found by paths often enough.
 const SMALL: f32 = 0.75;
-/// Instants during the exposure at which a lamp is looked at, each with its
-/// own rays per pixel.
-const INSTANTS: usize = 4;
+/// Instants during the exposure at which a lamp is looked at, and how many of
+/// them each row of the picture shows, each with its own rays per pixel. A twig
+/// that moves in front of a lamp cuts its disc in so many steps.
+const INSTANTS: usize = 16;
+const OF_ROW: usize = 4;
 /// Rows of the picture that are drawn together.
 const BAND: usize = 8;
 
@@ -93,7 +95,7 @@ impl Bokeh {
     pub fn draw(&self, r: &Prepared, set: &Settings, f: &mut Frame) {
         let (w, h, cam) = (set.w, set.h, &r.scene.camera);
         let lens = Lens::new(cam);
-        let mut spots: Vec<Spot> = self.shining(r).into_iter().map(|s| s.eased(&lens, 2.0 / w as f32)).collect();
+        let mut spots: Vec<Spot> = self.shining(r, set.seed).into_iter().map(|s| s.eased(&lens, 2.0 / w as f32)).collect();
         if !self.specks.is_empty() {
             spots.extend(speck::spots(r, set, &self.specks, f.usual()));
         }
@@ -113,22 +115,24 @@ impl Bokeh {
     }
 
     /// The lamps and the sun, some times each.
-    fn shining(&self, r: &Prepared) -> Vec<Spot> {
+    fn shining(&self, r: &Prepared, seed: u32) -> Vec<Spot> {
         let mut spots = vec![];
         for (k, sun) in (0..INSTANTS).flat_map(|k| self.sun.iter().map(move |s| (k, s))) {
             let Some(mut spot) = Spot::of_sun(&r.scene.camera, sun, instant(k).0) else { continue };
             let (eye, d, _) = spot.sight();
             let haze = r.scene.haze.map_or(V3::ONE, |h| media::through_haze(&h, eye, d, r.haze_ahead(&h, eye, d)));
-            spot.light = sun.emit * haze / INSTANTS as f32;
-            (spot.instant, spot.at) = (k as u32, instant(k).1);
+            spot.light = sun.emit * haze / OF_ROW as f32;
+            spot.seed = seed;
+            (spot.instant, spot.at, spot.turn) = (k as u32, instant(k).1, Some(turn(k)));
             spots.push(spot);
         }
         for &i in &self.lamps {
             for k in 0..INSTANTS {
                 let Some(mut spot) = Spot::of_lamp(r.scene, i, instant(k).0) else { continue };
                 let (eye, d, dist) = spot.sight();
-                spot.light = r.lights.radiance(r.scene.items[i].light.expect("a lamp"), eye, d, dist) * passes(r, eye, d, dist) / INSTANTS as f32;
-                (spot.instant, spot.at) = (k as u32, instant(k).1);
+                spot.light = r.lights.radiance(r.scene.items[i].light.expect("a lamp"), eye, d, dist) * passes(r, eye, d, dist) / OF_ROW as f32;
+                spot.seed = seed;
+                (spot.instant, spot.at, spot.turn) = (k as u32, instant(k).1, Some(turn(k)));
                 if spot.light.luma() > 0.0 {
                     spots.push(spot);
                 }
@@ -143,6 +147,12 @@ impl Bokeh {
 fn instant(k: usize) -> (f32, (f32, f32)) {
     let s = (k as f32 + 0.5) / INSTANTS as f32;
     (s, (s, [0.375, 0.875, 0.125, 0.625][k % 4]))
+}
+
+/// The rows that show instant `k`, counted by `OF_ROW`. Those of one row are
+/// spread evenly over the exposure and over the pixel.
+fn turn(k: usize) -> usize {
+    (k + k / OF_ROW) % OF_ROW
 }
 
 /// Share of the light that air and haze let through to `eye` over `dist` cm.

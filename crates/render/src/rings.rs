@@ -28,12 +28,23 @@ const UNROUND: f32 = 0.07;
 /// narrower, in the units of Fresnel's integrals. A disc is to have all its light.
 const BEYOND: f32 = 0.195;
 
+/// The wavelength that `number` is for.
+pub const fn band_mean() -> f32 {
+    MIDDLE
+}
+
+/// Fresnel's number for the middle of a disc `per_stop` millimetres over the
+/// stop in radius.
+pub fn number(per_stop: f32) -> f32 {
+    per_stop / (2.0 * MIDDLE)
+}
+
 /// How bright it is `inside` a disc that far from its edge, in units of its
 /// radius. That is `per_stop` millimetres over the stop. If the thing itself is
 /// not so small, its rings fade: `soft` is the radius of its image, in the same
 /// units.
 pub fn at(inside: f32, per_stop: f32, soft: f32) -> V3 {
-    let number = per_stop / (2.0 * MIDDLE);
+    let number = number(per_stop);
     let unit = (2.0 * number).sqrt();
     let bright = if number < ROUND.1 {
         ROUNDS.at(1.0 - inside, number)
@@ -139,7 +150,7 @@ impl Rounds {
 static ROUNDS: LazyLock<Rounds> = LazyLock::new(Rounds::new);
 
 /// Mean over the waves of each band.
-fn over_bands(of: impl Fn(f32) -> f32) -> V3 {
+pub fn over_bands(of: impl Fn(f32) -> f32) -> V3 {
     let [r, g, b] = BANDS.map(|[short, long]| {
         let wave = |k: usize| short + (long - short) * (k as f32 + 0.5) / WAVES as f32;
         (0..WAVES).map(|k| of(wave(k))).sum::<f32>() / WAVES as f32

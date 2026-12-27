@@ -365,7 +365,7 @@ only where finds are rare, and by itself it cannot know. So the first round
 measures (`Limits::settle`): where its paths agree about a disc, or many of them
 come upon what a smear scatters, that light stays in the sums, and `plan` goes by
 the noise that it has there. `rings` is what the edge of the iris does to a small
-disc.
+disc, `ridges` what the mould has left in a lens, `dust` what lies on its glasses.
 
 What flies or tumbles so fast that its outline is smeared over four pixels or
 more while the shutter is open is no part of the picture either (`rush`): a pixel
