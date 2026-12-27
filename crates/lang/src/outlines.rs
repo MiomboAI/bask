@@ -2,8 +2,9 @@
 //! good picture things stand clearly apart, or clearly one before the other;
 //! where their edges merely touch, depth is lost and the eye sticks to the spot.
 
+use crate::listed::{shown, Listed};
 use crate::names::{Named, Names};
-use crate::survey::{crosses, direction, numbered, spread};
+use crate::survey::{crosses, direction, spread};
 use em_base::Aabb;
 use em_scene::Camera;
 use std::collections::HashMap;
@@ -26,21 +27,21 @@ pub fn touching(names: &Names, cam: &Camera, aspect: f32) -> Vec<(String, String
     let (eye, ahead) = (cam.xf[0].o, -cam.xf[0].z);
     let sharp = |n: &Named| spread(cam, ahead.dot(n.bounds().center() - eye)) < SOFT;
     let single = |n: &Named| !n.blends && kinds[&*n.name] <= FEW;
-    let things: Vec<_> = numbered(names).into_iter().filter(|(_, n)| single(n) && sharp(n)).collect();
+    let things: Vec<Listed> = shown(names).into_iter().filter(|l| single(&l.it) && sharp(&l.it)).collect();
     let mut edges: Vec<Option<Vec<(i32, i32)>>> = vec![None; things.len()];
     let mut out = vec![];
     for i in 0..things.len() {
         for j in i + 1..things.len() {
-            if !beside(&things[i].1.bounds(), &things[j].1.bounds()) {
+            if !beside(&things[i].it.bounds(), &things[j].it.bounds()) {
                 continue;
             }
             for k in [i, j] {
-                edges[k].get_or_insert_with(|| edge(things[k].1, cam, aspect));
+                edges[k].get_or_insert_with(|| edge(&things[k].it, cam, aspect));
             }
             let (Some(a), Some(b)) = (&edges[i], &edges[j]) else { continue };
             let near = |p: &&(i32, i32)| b.iter().any(|q| (p.0 - q.0).abs() <= 1 && (p.1 - q.1).abs() <= 1);
             if a.iter().filter(near).count() > CROSSING {
-                out.push((things[i].0.clone(), things[j].0.clone()));
+                out.push((things[i].name.clone(), things[j].name.clone()));
             }
         }
     }

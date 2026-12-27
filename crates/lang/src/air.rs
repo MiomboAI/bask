@@ -27,6 +27,14 @@ const CLOUDS: &[(&str, [f32; 4])] = &[
 ];
 /// Unless told otherwise the sky is that of an ordinary fine day.
 const FINE: [f32; 4] = [0.2, 0.0, 0.4, 0.0];
+
+/// The word for the clouds in a sky.
+pub(crate) fn clouds(s: &Sky) -> &'static str {
+    let own = [s.cumulus, s.broken, s.cirrus, s.overcast];
+    let off = |k: &[f32; 4]| k.iter().zip(own).map(|(a, b)| (a - b).powi(2)).sum::<f32>();
+    let all = CLOUDS.iter().copied().chain([("fair", FINE)]);
+    all.min_by(|a, b| off(&a.1).total_cmp(&off(&b.1))).expect("there are words for it").0
+}
 /// Distance over which `haze` takes half the light, cm.
 const FOG: &[(&str, f32)] = &[("thin", 20_000.0), ("thick", 2_500.0)];
 

@@ -4,17 +4,19 @@ use crate::ast::*;
 use crate::build::{Builder, Cache, Library, Names, STAGE};
 use crate::error::Error;
 use crate::eval::Clock;
-use crate::events::{self, Event};
+use crate::events::{Event, Story};
 use crate::group::Group;
 use crate::idiom;
+use crate::listed::{self, gathered, Listed};
 use crate::look::is_look;
+use crate::names::Named;
 use crate::outlines;
 use crate::parse::parse;
 use crate::scenery::{self, Surroundings, Vantage};
 use crate::sims::{Act, Air, Physics, MOUTH};
 use crate::sound;
-use crate::stage::{Fit, Subject};
-use crate::survey::{self, Sight};
+use crate::stage::{side, Fit, Subject};
+use crate::survey::{self, Lamp, Lighting, Missed, Picture, Sight};
 use crate::title;
 use crate::traces;
 use crate::view::{Rig, Site};
@@ -22,7 +24,9 @@ use crate::vista::{stir, Conditions, Viewpoint, Wind, Wish};
 use em_base::{hash, v3, Aabb, V3};
 use em_geo::Shape;
 use em_scene::{Cue, Env, Item, Look, Scene, Title};
-use std::collections::HashMap;
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// The standard library, written in the language itself, and what its files
@@ -272,6 +276,12 @@ impl Film {
         (self.shots[shot].dur * self.fps).round().max(1.0) as usize
     }
 
+    /// Seconds of the film gone by when a shot begins; of all shots, how long
+    /// it is.
+    pub fn before(&self, shot: usize) -> f32 {
+        self.shots[..shot].iter().map(|s| s.dur).sum()
+    }
+
     /// Seconds in which the film as a whole opens and closes.
     pub fn fades(&self) -> [f32; 2] {
         [self.shots[0].fade[0], self.shots[self.shots.len() - 1].fade[1]]
@@ -320,7 +330,7 @@ impl Film {
         let physics = rehearse(self, shot, &mut cache)?;
         let Shot { start, dur, .. } = self.shots[shot];
         let (mut b, mut m) = lay_out(self, shot, &mut cache, start);
-        let acts = physics.acts(&m.names, start + dur);
+        let script = m.names.clone();
         physics.perform(start, None, &mut m.all, &mut m.names);
         let mut things = m.things();
         let place = m.setting();
@@ -368,8 +378,9 @@ impl Film {
         let heard = m.all.sounds.iter().chain(place.iter().flat_map(|p| &p.near.sounds));
         let written = heard.map(|c| rig.hear(c)).collect();
         let titled = !m.titles.is_empty();
+        let (acts, shared) = (OnceCell::new(), m.shared);
         let (first, silent) = (m.names, m.silent);
-        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, breeze, physics, acts, place, subject, fits, first, titled })
+        Ok(Stage { film: self, shot, written, air, silent, cache, rig, camera, viewpoint, breeze, physics, acts, place, subject, fits, script, shared, first, titled })
     }
 }
 
@@ -378,6 +389,9 @@ impl Film {
 struct Moment {
     all: Group,
     names: Names,
+    /// How many of the names are those of the film as a whole; the others
+    /// belong to the shot.
+    shared: usize,
     camera: Option<Cmd>,
     lights: Vec<(Cmd, Span)>,
     air: Vec<(Cmd, Span)>,
@@ -427,7 +441,9 @@ pub struct Survey {
     /// The same at the end of the shot.
     pub later: Vec<Sight>,
     /// What does not get into the picture at any time.
-    pub missed: Vec<String>,
+    pub missed: Vec<Missed>,
+    pub lighting: Lighting,
+    pub events: Vec<Event>,
     /// Objects that cut through each other.
     pub collisions: Vec<(String, String)>,
     /// Objects whose outlines run along each other in the picture.
@@ -438,6 +454,23 @@ pub struct Survey {
     /// the camera from stepping back.
     pub cramped: Option<f32>,
     pub scene: Scene,
+}
+
+impl Survey {
+    /// How that to which something happens looks at the end of the shot.
+    pub fn seen(&self, e: &Event) -> Option<&Sight> {
+        self.later.iter().find(|s| s.name == e.name)
+    }
+}
+
+/// One moment for whoever describes it instead of filming it: the camera is in
+/// its place, and what has been dropped is where it is just then.
+struct Still {
+    scene: Scene,
+    names: Names,
+    /// What there is to be looked at, every object by itself. Of what is yet to
+    /// be dropped there is only the name.
+    things: Vec<Listed>,
 }
 
 /// One moment of a shot.
@@ -471,13 +504,17 @@ pub struct Stage<'a> {
     /// The wind, out of doors.
     breeze: Option<Wind>,
     physics: Physics,
-    /// What falls and what is poured.
-    acts: Vec<Act>,
+    /// What the simulations do, once somebody has asked for it.
+    acts: OnceCell<Vec<Act>>,
     /// The set around the subject; none out of doors.
     place: Option<Surroundings>,
     /// What the lights are set up around, and how each of them was fitted.
     subject: Subject,
     fits: Vec<Fit>,
+    /// Every object as it was written, before physics takes over, and how many
+    /// of them come before those that the shot itself makes.
+    script: Names,
+    shared: usize,
     /// Every object as it is at the start of the shot.
     first: Names,
     titled: bool,
@@ -496,6 +533,7 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
     let mut m = Moment::default();
     b.env.seed = 1;
     m.all = b.block(&film.shots[shot].common, None, &mut m.names);
+    m.shared = m.names.values().count();
     // The same words make the same things in every shot.
     b.env.seed = 2;
     let own = b.block(&film.shots[shot].body, None, &mut m.names);
@@ -589,7 +627,7 @@ impl Stage<'_> {
         let rig = rehung(&mut b, &self.rig, &self.camera, &self.first).map_err(|e| vec![e])?;
         for (i, (c, at)) in m.lights.iter().enumerate() {
             b.env.seed = lamp_seed(i);
-            match b.light(c, *at, &self.subject, self.fits.get(i).copied(), None, &m.names) {
+            match b.light(c, *at, &self.subject, self.fits.get(i).cloned(), None, &m.names) {
                 Ok((g, _)) => m.all.append(&g, 0x6c69 + i as u64),
                 Err(e) => b.errors.push(e),
             }
@@ -641,55 +679,108 @@ impl Stage<'_> {
         all
     }
 
-    /// What the camera sees at the start and at the end of the shot.
+    /// What the camera sees at the start and at the end of the shot, what
+    /// lights it and what happens in it.
     pub fn survey(&mut self) -> Fallible<Survey> {
-        let aspect = self.film.w as f32 / self.film.h as f32;
-        let dur = self.film.shots[self.shot].dur;
-        let mut at = |t: f32| -> Fallible<(Survey, Names)> {
-            let Instant { mut scene, names, rig } = self.instant(t, None)?;
-            scene.camera = rig.camera(t, &rig, t, [rig.drift(&names, &self.first); 2]);
-            let buried_in = survey::buries(&names, scene.camera.xf[0].o);
-            let sights = survey::sights(&scene, &survey::listed(&names), aspect);
-            let things = names.values().any(|n| !n.solid.group.pieces.is_empty());
-            let collisions = survey::collisions(&names);
-            let touching = outlines::touching(&names, &scene.camera, aspect);
-            let cramped = rig.cramped();
-            Ok((Survey { sights, things, later: vec![], missed: vec![], collisions, touching, buried_in, cramped, scene }, names))
-        };
-        let (start, names) = at(0.0)?;
-        let [halfway, later] = [at(0.5 * dur)?.0.sights, at(dur)?.0.sights];
-        let seen: Vec<&Sight> = start.sights.iter().chain(&halfway).chain(&later).collect();
-        Ok(Survey { missed: survey::missed(&names, &seen), later, ..start })
+        let stills = self.stills()?;
+        let views = stills.each_ref().map(|s| Picture::new(&s.scene, self.aspect()));
+        let all = stills.each_ref().map(|s| gathered(&s.things));
+        let [sights, halfway, later] = [0, 1, 2].map(|i| views[i].sights(&all[i]));
+        let seen: Vec<&Sight> = sights.iter().chain(&halfway).chain(&later).collect();
+        let own = self.own();
+        let missed = survey::missed(&all[0], &seen, &own);
+        let events = self.told(&stills, &own);
+
+        let (first, camera) = (&stills[0].names, &stills[0].scene.camera);
+        let set_up = self.fits.iter().map(|f| Lamp { name: f.fixture.name.clone(), from: Some(side(f.from)) });
+        let lamps = set_up.chain(survey::shining(first).map(|name| Lamp { name, from: None })).collect();
+        let about = survey::points(first, &self.rig.speaks_of(first));
+        let things = first.values().any(|n| !n.solid.group.pieces.is_empty());
+
+        Ok(Survey {
+            things,
+            lighting: survey::lighting(&views[0], self.place.as_ref(), &about, lamps),
+            collisions: survey::collisions(first),
+            touching: outlines::touching(first, camera, self.aspect()),
+            buried_in: survey::buries(first, camera.xf[0].o),
+            cramped: self.rig.cramped(),
+            sights,
+            later,
+            missed,
+            events,
+            scene: stills.into_iter().next().expect("there are three").scene,
+        })
     }
 
-    /// What falls, is poured or moves.
+    /// What falls, is poured, rises or moves.
     pub fn events(&mut self) -> Fallible<Vec<Event>> {
-        let Shot { start, dur, .. } = self.film.shots[self.shot];
-        let mut at = |t: f32| self.instant(t, None).map(|now| survey::listed(&now.names));
-        let [first, half, last] = [at(0.0)?, at(0.5 * dur)?, at(dur)?];
-        let begun = self.acts.iter().filter(|a| a.from < start + dur && a.until > start);
-        let mut all: Vec<Event> = begun.map(|a| events::done(a, start, &half)).collect();
-        all.extend(events::moves(&first, [&half, &last], dur));
-        Ok(all)
+        let stills = self.stills()?;
+        Ok(self.told(&stills, &self.own()))
     }
 
     /// What the camera sees `t` seconds into the shot.
     pub fn glimpse(&mut self, t: f32) -> Fallible<Glimpse> {
-        let Instant { mut scene, names, rig } = self.instant(t, None)?;
-        scene.camera = rig.camera(t, &rig, t, [rig.drift(&names, &self.first); 2]);
-        let now = self.film.shots[self.shot].start + t;
-        let mut things = survey::listed(&names);
-        things.extend(self.acts.iter().filter_map(|a| self.physics.dropped(a, now)));
+        let Still { scene, things, .. } = self.still(t)?;
         let sky = match &scene.env {
             Env::Backdrop(b) => &b.scene.env,
             env => env,
         };
         Ok(Glimpse {
-            sights: survey::sights(&scene, &things, self.film.w as f32 / self.film.h as f32),
+            sights: Picture::new(&scene, self.aspect()).sights(&gathered(&things)),
             eye: scene.camera.xf[0].o,
             outdoors: matches!(scene.env, Env::Sky(_)),
             daylight: matches!(sky, Env::Sky(s) if !s.moon && s.sun.y > 0.0),
         })
+    }
+
+    fn aspect(&self) -> f32 {
+        self.film.w as f32 / self.film.h as f32
+    }
+
+    /// The start of the shot, its middle and its end.
+    fn stills(&mut self) -> Fallible<[Still; 3]> {
+        let dur = self.film.shots[self.shot].dur;
+        Ok([self.still(0.0)?, self.still(0.5 * dur)?, self.still(dur)?])
+    }
+
+    fn still(&mut self, t: f32) -> Fallible<Still> {
+        let Instant { mut scene, names, rig } = self.instant(t, None)?;
+        scene.camera = rig.camera(t, &rig, t, [rig.drift(&names, &self.first); 2]);
+        let now = self.film.shots[self.shot].start + t;
+        let there = |l: Listed| match self.acts().iter().find(|a| a.falls() && a.thing.name == l.name) {
+            // Its name stands for the place where it lands.
+            Some(a) if l.it.solid.group.set => {
+                let solid = self.physics.fallen(a, now);
+                Some(Listed { it: Named { whole: solid.clone(), solid, ..l.it }, ..l })
+            }
+            // Nor is a group without a name scenery if it falls.
+            Some(_) => Some(l),
+            None => l.shows().then_some(l),
+        };
+        let things = listed::numbered(&names).into_iter().filter_map(there).collect();
+        Ok(Still { scene, names, things })
+    }
+
+    /// What the simulations do. They are played out to the end for that, so it
+    /// is not worked out before somebody asks.
+    fn acts(&self) -> &[Act] {
+        let Shot { start, dur, .. } = self.film.shots[self.shot];
+        self.acts.get_or_init(|| self.physics.acts(&listed::numbered(&self.script), start + dur))
+    }
+
+    /// The names of what the shot itself makes or its camera speaks of. The
+    /// only shot of a film speaks of everything there is.
+    fn own(&self) -> HashSet<String> {
+        let alone = self.film.shots.iter().filter(|s| !s.card).count() < 2;
+        let shared = if alone { 0 } else { self.shared };
+        let spoken = self.rig.speaks_of(&self.first);
+        let is_own = |(i, l): &(usize, Listed)| *i >= shared || spoken.iter().any(|n| Rc::ptr_eq(&n.solid, &l.it.solid));
+        listed::numbered(&self.first).into_iter().enumerate().filter(is_own).map(|(_, l)| l.name).collect()
+    }
+
+    fn told(&self, stills: &[Still; 3], own: &HashSet<String>) -> Vec<Event> {
+        let Shot { start, dur, .. } = self.film.shots[self.shot];
+        Story { acts: self.acts(), things: stills.each_ref().map(|s| &s.things[..]), own, start, dur }.events()
     }
 
     /// What the titles say.

@@ -51,9 +51,9 @@ impl Seen {
         for e in stage.events()? {
             let (from, until) = (e.from.max(0.0), e.until.min(dur));
             let (when, what) = match &e.what {
-                What::Falls { lands } => ((lands - BEFORE).clamp(from, dur), Some(&e.name)),
+                What::Falls { lands, .. } => ((lands - BEFORE).clamp(from, dur), Some(&e.name)),
                 What::Pours { onto } => (0.5 * (from + until), onto.as_ref()),
-                What::Moves => (0.5 * dur, Some(&e.name)),
+                _ => (0.5 * dur, Some(&e.name)),
             };
             let look = stage.glimpse(when)?;
             let seen = look.sights.into_iter().find(|s| Some(&s.name) == what);

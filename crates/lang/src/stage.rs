@@ -48,6 +48,21 @@ impl Bearing {
     }
 }
 
+/// The words for the side that `d` points to, the nearest there are.
+pub(crate) fn side(d: V3) -> &'static str {
+    const SIDES: [&str; 8] = ["front", "front right", "right", "back right", "back", "back left", "left", "front left"];
+    let az = d.x.atan2(d.z).to_degrees();
+    let off = |words: &&str| {
+        let mut b = Bearing { az: None };
+        words.split(' ').for_each(|w| {
+            b.add(w);
+        });
+        let turn = (b.az.unwrap_or(0.0) - az).rem_euclid(360.0);
+        turn.min(360.0 - turn)
+    };
+    SIDES.into_iter().min_by(|a, b| off(a).total_cmp(&off(b))).expect("there are sides")
+}
+
 pub(crate) fn direction(az: f32, el: f32) -> V3 {
     let (a, e) = (az.to_radians(), el.to_radians());
     v3(a.sin() * e.cos(), e.sin(), a.cos() * e.cos())
@@ -89,11 +104,15 @@ fn daylight(el: f32) -> f32 {
 
 /// How a light was adjusted to its shot when the shot began: it stays where
 /// it is put, and a flame flickers.
-#[derive(Copy, Clone)]
+#[derive(Clone)]
 pub(crate) struct Fit {
+    /// What was set up.
+    pub fixture: Rc<Def>,
     /// Size and distance, against what the words ask for.
     room: f32,
     gain: f32,
+    /// Where it stands, as seen from the subject.
+    pub from: V3,
 }
 
 /// A `light` statement in terms of its fixture.
@@ -229,7 +248,7 @@ impl Builder<'_> {
             let room = walls.and_then(|w| w.cast(base, dir)).map_or(1.0, |t| (0.85 * t / far).clamp(0.3, 1.0));
             let mut trial = g.clone();
             trial.transform(&pose(room));
-            Fit { room, gain: subject.lux / lit(&trial, o.aim).max(1e-9) }
+            Fit { room, gain: subject.lux / lit(&trial, o.aim).max(1e-9), from: dir, fixture: def.clone() }
         });
         g.transform(&pose(fit.room));
         let gain = fit.gain * 2f32.powf(o.stops);

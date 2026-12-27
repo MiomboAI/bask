@@ -42,6 +42,7 @@ const HAIR: f32 = 0.005;
 
 /// A set as built, before it is divided.
 pub(crate) struct Set {
+    name: String,
     group: Group,
     /// Furniture under the film's own things, its top at y = 0.
     stand: Group,
@@ -85,6 +86,10 @@ impl Set {
 
 /// A set divided for one shot.
 pub(crate) struct Surroundings {
+    pub name: String,
+    /// Whether it has lamps of its own.
+    pub lamps: bool,
+    pub walls: Rc<Solid>,
     /// Parts that stay real.
     pub near: Group,
     pub shades: Vec<Shade>,
@@ -130,7 +135,7 @@ impl Builder<'_> {
             let (sets, air): (Vec<_>, Vec<_>) = std::mem::take(&mut b.deferred).into_iter().partition(|(c, _)| b.is_set(&c.head));
             let (outside, haze) = b.air(&air)?;
             let lux = b.env.own("lux").and_then(|v| v.val.num());
-            let mut set = Set { group, stand, shades, outside, haze, lux };
+            let mut set = Set { name: c.head.clone(), group, stand, shades, outside, haze, lux };
             for (i, (c, at)) in sets.iter().enumerate() {
                 let base = b.raise(c, *at, things)?;
                 set.group.append(&base.group, 0x7365_74 + i as u64);
@@ -191,9 +196,10 @@ impl Vantage {
     /// Divide a set. `sky` is the film's own idea of what is outside, `lamps`
     /// are the lights it has set up.
     pub fn divide(&self, set: Set, sky: Option<Env>, lamps: &Group) -> Surroundings {
+        let (walls, lamps_on) = (set.walls(), !set.group.shining().is_empty());
         // Nothing at all outside is an even, dim, warm glow.
         let env = sky.or(set.outside).unwrap_or(Env::Uniform(v3(1.12, 0.98, 0.82) * 22.0));
-        let (haze, shades) = (set.haze, set.shades);
+        let (name, haze, shades) = (set.name, set.haze, set.shades);
         // Under a roof, light goes from wall to wall and out at the window. A
         // picture of some of the walls keeps sending what would have been
         // lost, so either all of them are real or none.
@@ -209,7 +215,7 @@ impl Vantage {
         near.append(&set.stand, 0x73_7461_6e64);
         if far.pieces.is_empty() {
             near.append(&far, 0);
-            return Surroundings { near, shades, env, haze };
+            return Surroundings { name, lamps: lamps_on, walls, near, shades, env, haze };
         }
         // What stays real is not in the picture, and yet it shades and lights
         // the rest: without the roof, a far wall would stand in the sun. The
@@ -225,7 +231,7 @@ impl Vantage {
         far.append(&unseen, 0x6e65_6172);
         let scene = far.into_scene(Scene { env, ..Scene::default() });
         let env = Env::Backdrop(Arc::new(Backdrop { scene, center: self.center, width: DETAIL }));
-        Surroundings { near, shades, env, haze }
+        Surroundings { name, lamps: lamps_on, walls, near, shades, env, haze }
     }
 
     /// Small enough in angle, and blurred enough, for a panorama.

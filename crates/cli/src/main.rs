@@ -17,6 +17,8 @@ mod effort;
 mod encode;
 mod film;
 mod light;
+mod phrase;
+mod report;
 mod sheet;
 mod sound;
 mod take;

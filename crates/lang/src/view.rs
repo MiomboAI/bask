@@ -785,6 +785,15 @@ impl Rig {
         Pose { eye: m.o, dir: -m.z, focal, fstop: self.hold.fstop, focus }
     }
 
+    /// The objects that the camera statement speaks of.
+    pub fn speaks_of<'n>(&self, names: &'n Names) -> Vec<&'n Named> {
+        let focused = self.view.focus.iter().filter_map(|f| match f {
+            Focus::On(n) => Some(n),
+            Focus::At(_) => None,
+        });
+        self.view.subject.iter().chain(focused).filter_map(|n| names.get(n)).collect()
+    }
+
     /// Where lights and sets should gather: the aim point and a length scale.
     pub fn interest(&self, names: &Names) -> (V3, f32) {
         let r = self.view.subject.iter().map(|s| names[s].bounds().size().len() * 0.5).fold(0.0, f32::max);

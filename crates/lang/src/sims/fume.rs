@@ -24,6 +24,13 @@ pub struct Fume {
     look: Look,
 }
 
+impl Fume {
+    /// Scene time at which it begins and at which it ends.
+    pub fn times(&self) -> (f32, f32) {
+        (self.source.from, self.source.until)
+    }
+}
+
 /// Per cm where it is as dense as at the source.
 #[derive(Copy, Clone)]
 struct Look {

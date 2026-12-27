@@ -137,6 +137,13 @@ pub(super) struct Actor {
     pub pieces: Vec<Piece>,
 }
 
+impl Actor {
+    /// Is it part of the scene from the beginning, or is it let fall?
+    pub fn is_there(&self) -> bool {
+        self.from == f32::NEG_INFINITY
+    }
+}
+
 impl Cast {
     /// `stocks` says what each of the `obstacles` is made of. Something is
     /// poured into each of the `basins`; those a body may fall into are found

@@ -113,7 +113,7 @@ impl When {
             When::Start => vec![thing.among(&seen.looks[0])],
             When::End => vec![thing.among(&seen.looks[2])],
             When::Falling => happens(&|w, _| matches!(w, What::Falls { .. })),
-            When::Moving => happens(&|w, _| *w == What::Moves),
+            When::Moving => happens(&|w, _| !matches!(w, What::Pours { .. } | What::Rises)),
             When::Poured { into: None } => happens(&|w, _| matches!(w, What::Pours { .. })),
             When::Poured { into: Some(t) } => {
                 happens(&|w, s| matches!((w, s), (What::Pours { .. }, Some(s)) if t.fits(&s.kind, &s.name)))

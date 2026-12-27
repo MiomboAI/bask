@@ -2,8 +2,8 @@
 
 use crate::args::Args;
 use crate::bench::go_near;
-use crate::check::complaints;
 use crate::film::expose;
+use crate::report::complaints;
 use crate::source::Source;
 use em_lang::{Cache, Film};
 use em_post::{develop, photo, still, titles, to_bytes};

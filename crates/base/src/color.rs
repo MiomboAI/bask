@@ -24,6 +24,20 @@ pub fn hex(rgb: u32) -> V3 {
     v3(c(16), c(8), c(0))
 }
 
+/// Lightness, then green to red and blue to yellow (Oklab). Steps of the same
+/// length look equally large.
+pub fn lab(c: V3) -> V3 {
+    let cone = |r: f32, g: f32, b: f32| (r * c.x + g * c.y + b * c.z).max(0.0).cbrt();
+    let l = cone(0.412_221_46, 0.536_332_55, 0.051_445_995);
+    let m = cone(0.211_903_5, 0.680_699_5, 0.107_396_96);
+    let s = cone(0.088_302_46, 0.281_718_85, 0.629_978_7);
+    v3(
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_8 * m - 0.808_675_77 * s,
+    )
+}
+
 /// CIE xy chromaticity at unit luminance to linear Rec.709.
 pub fn xy_to_rgb(x: f32, y: f32) -> V3 {
     let (xx, zz) = (x / y, (1.0 - x - y) / y);
@@ -66,6 +80,15 @@ mod tests {
         assert!(w.x > 1.5 * w.y && w.z < 0.5 * w.y, "{w:?}");
         assert!((d.x - d.z).abs() < 0.15, "{d:?}");
         assert!(c.z > c.x, "{c:?}");
+    }
+
+    #[test]
+    fn white_has_no_hue_and_grey_is_half_as_light() {
+        assert!((lab(V3::ONE) - v3(1.0, 0.0, 0.0)).len() < 1e-3, "{:?}", lab(V3::ONE));
+        let grey = lab(hex(0x636363));
+        assert!((grey.x - 0.5).abs() < 0.01 && grey.y.abs().max(grey.z.abs()) < 1e-3, "{grey:?}");
+        // Red leans to red, blue away from yellow.
+        assert!(lab(v3(1.0, 0.0, 0.0)).y > 0.2 && lab(v3(0.0, 0.0, 1.0)).z < -0.3);
     }
 
     #[test]

@@ -21,6 +21,7 @@ pub mod group;
 pub mod idiom;
 pub mod lamps;
 pub mod letters;
+mod listed;
 pub mod look;
 pub mod material;
 pub mod motion;
@@ -42,6 +43,6 @@ pub mod vista;
 
 pub use build::Cache;
 pub use error::Error;
-pub use events::{Event, What};
+pub use events::{Event, Rest, What};
 pub use film::{Film, Glimpse, Stage, Survey};
-pub use survey::Sight;
+pub use survey::{Lighting, Missed, Sight};

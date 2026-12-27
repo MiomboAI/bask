@@ -374,6 +374,12 @@ impl Solid {
         self.hit(o, d).map(|h| h.t)
     }
 
+    /// The piece that a ray meets first, and how far away.
+    pub fn met(&self, o: V3, d: V3) -> Option<(f32, &Piece)> {
+        let h = self.hit(o, d)?;
+        self.group.solids().nth(h.item as usize).map(|(p, _)| (h.t, p))
+    }
+
     /// First surface point along `d` from `o`, and the normal there.
     pub fn touch(&self, o: V3, d: V3) -> Option<(V3, V3)> {
         self.hit(o, d).and_then(|h| {

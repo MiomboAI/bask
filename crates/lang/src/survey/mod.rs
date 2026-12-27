@@ -1,20 +1,29 @@
 //! What the camera sees, in words: where each named object sits in the
-//! picture, how large it is, how much of it is hidden and how sharp. Most
-//! mistakes of layout and framing show here, without rendering a picture.
+//! picture, how large it is, what it is made of, how much of it is hidden and
+//! how sharp. Most mistakes of layout and framing show here, without rendering
+//! a picture. What lights the shot has a module of its own.
 
-use crate::build::{Named, Names, GROUP};
-use crate::group::{Group, Solid};
+mod light;
+mod stuff;
+
+use crate::group::Solid;
+use crate::listed::{gathered, shown, Listed};
+use crate::names::{Named, Names};
 use em_base::hash::Rng;
 use em_base::{v3, Aabb, V3};
-use em_geo::{Placed, Ray, World};
-use em_scene::{Camera, Scene};
-use std::collections::HashMap;
-use std::rc::Rc;
+use em_geo::{Hit, Placed, Ray, World};
+use em_scene::{Camera, Item, Material, Scene, Slot};
+use std::collections::HashSet;
+
+pub use light::{Lamp, Lighting, Room, Sun};
+pub(crate) use light::lighting;
 
 /// Rays across the picture; enough to tell a tenth from a fifth.
 const COLUMNS: usize = 128;
-/// Up to this many objects of one name are reported one by one.
-const APART: usize = 3;
+/// Glass and clear liquids do not hide what is behind them, if at least this
+/// much light comes through a centimetre; but not through any number of walls.
+const CLEAR: f32 = 0.2;
+const WALLS: usize = 32;
 /// Pairs of objects looked at closely.
 const MOST_TESTS: usize = 400;
 
@@ -26,6 +35,8 @@ pub struct Sight {
     /// for `fruit = row 3 apple`.
     pub kind: String,
     pub count: usize,
+    /// Colour and material of what shows most of it: `brown walnut`.
+    pub stuff: String,
     /// The middle of it in the world, and its width, height and depth, cm.
     pub at: V3,
     pub size: V3,
@@ -67,91 +78,145 @@ impl Sight {
     }
 }
 
-/// What the report has a line for: an object, or all copies of one.
-pub(crate) struct Listed {
-    pub name: String,
-    pub kind: Rc<str>,
-    pub count: usize,
-    pub solid: Rc<Solid>,
+/// A picture as a coarse grid of rays, with what each of them meets on its way
+/// up to the first thing that one cannot look through.
+pub(crate) struct Picture<'a> {
+    pub scene: &'a Scene,
+    world: World,
+    w: usize,
+    h: usize,
+    rays: Vec<V3>,
+    met: Vec<Vec<Hit>>,
 }
 
-/// Those of the `things` that are in the picture of `scene`, largest first.
-pub(crate) fn sights(scene: &Scene, things: &[Listed], aspect: f32) -> Vec<Sight> {
-    let world = World::new(scene.items.iter().map(|i| Placed::new(i.shape.clone(), i.xf[0], i.xf[0])).collect());
-    let cam = &scene.camera;
-    let (w, h) = (COLUMNS, (COLUMNS as f32 / aspect) as usize);
-    let rays: Vec<V3> = (0..w * h).map(|k| direction(cam, (k % w) as f32 + 0.5, (k / w) as f32 + 0.5, w, h)).collect();
-    let eye = cam.xf[0].o;
-    let first: Vec<f32> = rays
-        .iter()
-        .map(|d| {
-            // Lights standing in the picture do not hide anything.
-            let mut from = 0.0;
+impl Picture<'_> {
+    pub fn new(scene: &Scene, aspect: f32) -> Picture<'_> {
+        let world = World::new(scene.items.iter().map(|i| Placed::new(i.shape.clone(), i.xf[0], i.xf[0])).collect());
+        let cam = &scene.camera;
+        let (w, h) = (COLUMNS, (COLUMNS as f32 / aspect) as usize);
+        let rays: Vec<V3> = (0..w * h).map(|k| direction(cam, (k % w) as f32 + 0.5, (k / w) as f32 + 0.5, w, h)).collect();
+        let way = |d: &V3| {
+            let (mut from, mut met) = (0.0, vec![]);
             loop {
-                let hit = world.hit(Ray { o: eye, d: *d, tmin: from, tmax: f32::INFINITY }, 0.0);
-                match scene.items.get(hit.item as usize) {
-                    Some(i) if i.off_camera => from = hit.t + 1e-3,
-                    _ => return hit.t,
-                }
-            }
-        })
-        .collect();
-    let mut out: Vec<Sight> = things
-        .iter()
-        .filter_map(|Listed { name, kind, count, solid }| {
-            let (mut seen, mut all) = (0, 0);
-            let (mut left, mut right, mut top, mut bottom) = (w, 0, h, 0);
-            let mut blur = f32::INFINITY;
-            for (k, d) in rays.iter().enumerate() {
-                if !crosses(&solid.bounds, eye, *d) {
+                let hit = world.hit(Ray { o: cam.xf[0].o, d: *d, tmin: from, tmax: f32::INFINITY }, 0.0);
+                from = hit.t + 1e-3;
+                let item = scene.items.get(hit.item as usize);
+                // Lights standing in the picture do not hide anything.
+                if item.is_some_and(|i| i.off_camera) {
                     continue;
                 }
-                let Some(t) = solid.cast(eye, *d) else { continue };
-                all += 1;
-                (left, right) = (left.min(k % w), right.max(k % w + 1));
-                (top, bottom) = (top.min(k / w), bottom.max(k / w + 1));
-                if t < first[k] * 1.0005 + 1e-3 {
-                    seen += 1;
-                    blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(*d)));
+                met.push(hit);
+                if met.len() == WALLS || !item.is_some_and(|i| is_clear(material(i, &hit))) {
+                    return met;
                 }
             }
-            if all == 0 {
-                return None;
+        };
+        let met = rays.iter().map(way).collect();
+        Picture { scene, world, w, h, rays, met }
+    }
+
+    /// What a ray through the scene meets first: how far away and what of.
+    pub fn met(&self, o: V3, d: V3) -> Option<(f32, &Material)> {
+        let hit = self.world.hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+        let item = self.scene.items.get(hit.item as usize)?;
+        Some((hit.t, material(item, &hit)))
+    }
+
+    /// Those of the `things` that are within the frame, largest first.
+    pub fn sights(&self, things: &[Listed]) -> Vec<Sight> {
+        let mut out: Vec<Sight> = things.iter().filter_map(|l| self.sight(l)).collect();
+        out.sort_by(|a, b| b.area.total_cmp(&a.area).then(a.name.cmp(&b.name)));
+        out
+    }
+
+    fn sight(&self, l: &Listed) -> Option<Sight> {
+        let (w, h, cam, solid) = (self.w, self.h, &self.scene.camera, &l.it.solid);
+        let eye = cam.xf[0].o;
+        let mut all = 0;
+        let (mut left, mut right, mut top, mut bottom) = (w, 0, h, 0);
+        let mut blur = f32::INFINITY;
+        let mut seen = vec![];
+        for (k, d) in self.rays.iter().enumerate() {
+            if !crosses(&solid.bounds, eye, *d) {
+                continue;
             }
-            Some(Sight {
-                name: name.clone(),
-                kind: kind.to_string(),
-                count: *count,
-                at: solid.bounds.center(),
-                size: solid.bounds.size(),
-                area: all as f32 / (w * h) as f32,
-                hidden: 1.0 - seen as f32 / all as f32,
-                left: left as f32 / w as f32,
-                right: right as f32 / w as f32,
-                top: top as f32 / h as f32,
-                bottom: bottom as f32 / h as f32,
-                blur: if seen > 0 { blur * 1000.0 } else { 0.0 },
-            })
+            let Some(t) = solid.cast(eye, *d) else { continue };
+            all += 1;
+            (left, right) = (left.min(k % w), right.max(k % w + 1));
+            (top, bottom) = (top.min(k / w), bottom.max(k / w + 1));
+            if let Some(hit) = self.met[k].iter().find(|h| t < h.t * 1.0005 + 1e-3) {
+                blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(*d)));
+                seen.push((*hit, *d));
+            }
+        }
+        (all > 0).then(|| Sight {
+            name: l.name.clone(),
+            kind: l.it.kind.to_string(),
+            count: l.it.count(),
+            stuff: stuff::stuff(self.scene, &seen),
+            at: solid.bounds.center(),
+            size: solid.bounds.size(),
+            area: all as f32 / (w * h) as f32,
+            hidden: 1.0 - seen.len() as f32 / all as f32,
+            left: left as f32 / w as f32,
+            right: right as f32 / w as f32,
+            top: top as f32 / h as f32,
+            bottom: bottom as f32 / h as f32,
+            blur: if seen.is_empty() { 0.0 } else { blur * 1000.0 },
         })
-        .collect();
-    out.sort_by(|a, b| b.area.total_cmp(&a.area).then(a.name.cmp(&b.name)));
-    out
+    }
 }
 
-/// Objects of which none of the `seen` shows anything: they are outside of the
-/// picture or behind something. What carries or holds a thing that shows is
-/// not missed.
-pub fn missed(names: &Names, seen: &[&Sight]) -> Vec<String> {
-    let shows = |l: &Listed| seen.iter().any(|s| s.name == l.name && s.shows());
-    let (shown, lost): (Vec<_>, Vec<_>) = listed(names).into_iter().partition(shows);
+fn material<'a>(item: &'a Item, hit: &Hit) -> &'a Material {
+    let slot = item.shape.mesh.slot_of(hit.tri as usize) as usize;
+    &item.materials[slot.min(item.materials.len() - 1)]
+}
+
+/// Can one see through it?
+fn is_clear(m: &Material) -> bool {
+    m.drives(Slot::Clear) && m.interior.is_none_or(|i| (-i.absorb.x.min(i.absorb.y).min(i.absorb.z)).exp() > CLEAR)
+}
+
+/// An object that never shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Missed {
+    pub name: String,
+    /// It is within the frame, but behind other things.
+    pub hidden: bool,
+    /// The shot itself speaks of it.
+    pub own: bool,
+}
+
+/// Those of the `things` of which none of the `seen` shows anything. What
+/// carries or holds a thing that shows is not missed. `own` are the names of
+/// what the shot itself speaks of.
+pub(crate) fn missed(things: &[Listed], seen: &[&Sight], own: &HashSet<String>) -> Vec<Missed> {
+    let any = |l: &Listed, f: fn(&Sight) -> bool| seen.iter().any(|s| s.name == l.name && f(s));
+    let (shown, lost): (Vec<&Listed>, Vec<&Listed>) = things.iter().partition(|l| any(l, Sight::shows));
     let below = |b: &Aabb, c: V3| (b.lo.x..=b.hi.x).contains(&c.x) && (b.lo.z..=b.hi.z).contains(&c.z);
-    let carries = |b: &Aabb| shown.iter().any(|l| below(b, l.solid.bounds.center()));
-    lost.into_iter().filter(|l| !carries(&l.solid.bounds)).map(|l| l.name).collect()
+    let carries = |b: &Aabb| shown.iter().any(|l| below(b, l.it.solid.bounds.center()));
+    let lost = lost.into_iter().filter(|l| !l.is_absent() && !carries(&l.it.solid.bounds));
+    lost.map(|l| Missed { name: l.name.clone(), hidden: any(l, |_| true), own: l.all.iter().any(|n| own.contains(n)) }).collect()
+}
+
+/// What shines among the objects.
+pub(crate) fn shining(names: &Names) -> impl Iterator<Item = String> {
+    gathered(&shown(names)).into_iter().filter(|l| !l.it.solid.group.shining().is_empty()).map(|l| l.name)
+}
+
+/// Points of what the shot is about: the objects it speaks of, or all there
+/// are.
+pub(crate) fn points(names: &Names, spoken: &[&Named]) -> Vec<V3> {
+    if !spoken.is_empty() {
+        return spoken.iter().flat_map(|n| n.whole.outline()).copied().collect();
+    }
+    let faces = |b: Aabb| [V3::Y, V3::X, -V3::X, V3::Z, -V3::Z].map(|d| b.center() + d * (b.size() * 0.5));
+    shown(names).iter().flat_map(|l| faces(l.it.bounds())).collect()
 }
 
 /// Pairs of objects that occupy the same space.
 pub fn collisions(names: &Names) -> Vec<(String, String)> {
-    let mut all: Vec<_> = numbered(names).into_iter().filter(|(_, n)| !n.blends).map(|(label, n)| (label, &n.solid)).collect();
+    let mut all: Vec<_> = shown(names).into_iter().filter(|l| !l.it.blends).map(|l| (l.name, l.it.solid)).collect();
     all.sort_by(|a, b| a.1.bounds.lo.x.total_cmp(&b.1.bounds.lo.x));
     let mut out = vec![];
     let mut tests = 0;
@@ -212,48 +277,6 @@ fn within(s: &Solid, p: V3) -> bool {
     left(d) > 0 && left(-d) > 0
 }
 
-/// Tells things of one name apart: `box`, `box 2`.
-#[derive(Default)]
-pub(crate) struct Labels(HashMap<String, usize>);
-
-impl Labels {
-    pub fn next(&mut self, name: &str) -> String {
-        let k = self.0.entry(name.into()).or_default();
-        *k += 1;
-        if *k == 1 { name.into() } else { format!("{name} {k}") }
-    }
-}
-
-/// Every object that is there to be looked at, under a name of its own.
-/// Scenery is left out, and so are groups without a name.
-pub(crate) fn numbered(names: &Names) -> Vec<(String, &Named)> {
-    let shown = |n: &&Named| !n.solid.group.set && !n.solid.bounds.is_empty() && *n.name != *GROUP;
-    let mut labels = Labels::default();
-    names.values().filter(shown).map(|n| (labels.next(&n.name), n)).collect()
-}
-
-/// The same, with the many copies of one thing taken together: `box x19`.
-pub(crate) fn listed(names: &Names) -> Vec<Listed> {
-    let mut kinds: Vec<Vec<(String, &Named)>> = vec![];
-    for (label, n) in numbered(names) {
-        match kinds.iter_mut().find(|k| k[0].1.name == n.name) {
-            Some(k) => k.push((label, n)),
-            None => kinds.push(vec![(label, n)]),
-        }
-    }
-    let one = |(name, n): (String, &Named)| Listed { name, kind: n.kind.clone(), count: n.count(), solid: n.solid.clone() };
-    let together = |all: Vec<(String, &Named)>| {
-        if all.len() <= APART {
-            return all.into_iter().map(one).collect();
-        }
-        let mut g = Group::default();
-        all.iter().for_each(|(_, n)| g.append(&n.solid.group, 0));
-        let (name, kind) = (format!("{} x{}", all[0].0, all.len()), all[0].1.kind.clone());
-        vec![Listed { name, kind, count: all.iter().map(|n| n.1.count()).sum(), solid: Solid::new(g) }]
-    };
-    kinds.into_iter().flat_map(together).collect()
-}
-
 /// How far a point at this depth is spread, as a share of the picture's width.
 pub(crate) fn spread(cam: &Camera, depth: f32) -> f32 {
     cam.pupil() * (1.0 / depth - 1.0 / cam.focus[0]).abs() / cam.half_width()
@@ -305,11 +328,40 @@ mod tests {
     }
 
     #[test]
+    fn glass_hides_nothing() {
+        let hidden = |front: &str| {
+            let s = survey(&format!("a = box 4 at 0,-20\nb = box 14,14,.4 {front}\nshot 2s 85mm level front on a"));
+            s.sights.iter().find(|s| s.name == "a").unwrap().hidden
+        };
+        assert_eq!([hidden("window"), hidden("glass"), hidden("oak")], [0.0, 0.0, 1.0]);
+        let s = survey("t = tumbler with water 70%\n  drop 3 ice_cube after -3\nshot 2s on t");
+        let ice = s.sights.iter().find(|s| s.kind == "ice_cube").unwrap();
+        assert!(ice.hidden < 0.5 && ice.count == 3, "{ice:?}");
+    }
+
+    fn names(s: &crate::film::Survey) -> Vec<&str> {
+        s.missed.iter().map(|m| m.name.as_str()).collect()
+    }
+
+    #[test]
     fn what_never_gets_into_the_picture_is_missed() {
         let s = survey("a = box 10 at 0,0\nb = box 4 at 0,-20\nc = box 4 at 90,0\nd = ball 3 at -60+t*30,20\nshot 4s\n  camera 85mm still level front on a fill 40%");
-        assert_eq!(s.missed, ["b", "c"]);
+        assert_eq!(names(&s), ["b", "c"]);
+        assert_eq!(s.missed.iter().map(|m| m.hidden).collect::<Vec<_>>(), [true, false]);
         let s = survey("table oak\n  bowl\n    a = ball 3\n  b = ball 3 at 30,0\ncamera close on a");
-        assert_eq!(s.missed, ["b"]);
+        assert_eq!(names(&s), ["b"]);
+    }
+
+    #[test]
+    fn a_shot_among_others_is_asked_only_for_what_it_speaks_of() {
+        let src = "a = box 10\nb = box 4 at 90,0\nshot 2s 85mm close on a focus b\n  c = box 4 at -90,0\nshot 2s 35mm on b";
+        let s = survey(src);
+        let own = |s: &crate::film::Survey| s.missed.iter().map(|m| (m.name.clone(), m.own)).collect::<Vec<_>>();
+        assert_eq!(own(&s), [("b".to_string(), true), ("c".to_string(), true)]);
+        let s = survey(&src.replace(" focus b", ""));
+        assert_eq!(own(&s), [("b".to_string(), false), ("c".to_string(), true)]);
+        // The only shot of a film speaks of everything in it.
+        assert_eq!(own(&survey("a = box 10\nb = box 4 at 90,0\nshot 2s 85mm close on a")), [("b".to_string(), true)]);
     }
 
     #[test]
