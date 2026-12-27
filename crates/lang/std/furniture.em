@@ -321,7 +321,8 @@ def potplant h=95 coarse=1 : terracotta
   growth h-34*k .8*k bare .15 spread .5 widest .6 forks 3 limbs 14 twigs 3 sprigs 2 each 4 angle 48 lift .5 hang .25 gnarl .35 leaf 13*k slim .5 coarse coarse seed 0..99999 leaves foliage at 0,21*k,0
 
 def tablelamp h=46 shade=350 : celadon
-  lathe 0,0 6,0 7,1.5 4.5,4 7.6,11 7.4,15 3,21 1.2,23 1.2,h-18 0,h-18 smooth
+  k = min(1,(h-18)/28)
+  lathe 0,0 6,0 7,1.5*k 4.5,4*k 7.6,11*k 7.4,15*k 3,21*k 1.2,23*k 1.2,h-18 0,h-18 smooth
   cyl 1.7 3 round .3 rubber at 0,h-19,0
   lathe 15,0 11,21 shell .12 seg 48 lampshade nits=shade mid=8 h=21 at 0,h-21,0
   bulb 2.4 lumens .9*shade kelvin 2650 hidden at 0,h-13.4,0

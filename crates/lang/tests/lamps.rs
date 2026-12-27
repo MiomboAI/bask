@@ -1,0 +1,52 @@
+//! The light of a lamp gets out of it.
+
+use em_base::{hash::Rng, v3};
+use em_geo::{Placed, Ray, World};
+use em_lang::{Cache, Film};
+use em_scene::{LightShape, Scene};
+use std::f32::consts::TAU;
+
+/// Share of the light of every bulb that begins inside of a solid: rays from
+/// there leave the first surface they meet.
+fn buried(s: &Scene) -> Vec<f32> {
+    const RAYS: usize = 256;
+    let world = World::new(s.items.iter().map(|i| Placed::new(i.shape.clone(), i.xf[0], i.xf[0])).collect());
+    let mut rng = Rng::new(7);
+    let mut shares = vec![];
+    for (k, l) in s.lights.iter().enumerate() {
+        let LightShape::Sphere { c, r } = l.shape else { continue };
+        let inside = (0..RAYS).filter(|_| {
+            let mut any = || {
+                let (z, a) = (1.0 - 2.0 * rng.f(), TAU * rng.f());
+                let q = (1.0f32 - z * z).max(0.0).sqrt();
+                v3(q * a.cos(), q * a.sin(), z)
+            };
+            let n = any();
+            let d = (n + any() * 0.999).norm();
+            let mut from = r * 0.002;
+            loop {
+                let h = world.hit(Ray { o: c + n * r, d, tmin: from, tmax: f32::INFINITY }, 0.0);
+                match s.items.get(h.item as usize) {
+                    Some(i) if i.light == Some(k as u32) => from = h.t + 1e-4,
+                    Some(i) => {
+                        let [a, b, c] = i.shape.mesh.corners(h.tri as usize, 0.0).map(|p| i.xf[0].point(p));
+                        return (b - a).cross(c - a).dot(d) > 0.0;
+                    }
+                    None => return false,
+                }
+            }
+        });
+        shares.push(inside.count() as f32 / RAYS as f32);
+    }
+    shares
+}
+
+/// In every height that the places of the library ask for.
+#[test]
+fn bulbs_are_not_buried_in_their_lamps() {
+    for lamp in ["tablelamp", "tablelamp h=36", "tablelamp h=32", "floorlamp", "lamp", "pendant"] {
+        let scene = Film::compile(&format!("{lamp}\nvoid")).unwrap().stage(0, Cache::default()).unwrap().scene(0).unwrap();
+        let shares = buried(&scene);
+        assert!(!shares.is_empty() && shares.iter().all(|s| *s < 0.1), "{lamp}: {shares:?} of the light begins inside of something");
+    }
+}

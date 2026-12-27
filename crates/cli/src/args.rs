@@ -1,6 +1,7 @@
 //! Command line: `em COMMAND FILE --key value`. What is not understood is an
 //! error, never passed over.
 
+use em_render::Settings;
 use std::collections::HashMap;
 
 #[derive(Debug)]
@@ -17,7 +18,7 @@ const OPTIONS: &[(&str, &str, fn(&str) -> bool)] = &[
     ("o", "a file", |_| true),
     ("only", "names, as mug,honey", |_| true),
     ("shot", "a number", |v| number(v).is_some()),
-    ("spp", "a number", |v| number(v).is_some()),
+    ("spp", ".25, .5, .75 or a whole number", |v| number(v).is_some_and(Settings::can_have)),
     ("passes", "a number", |v| number(v).is_some()),
     ("zoom", "how much larger, or that and a place, as 5,-.6,.5", |v| v.split(',').all(|v| number(v).is_some())),
     ("threads", "a number", |v| number(v).is_some()),
@@ -120,7 +121,8 @@ mod tests {
         for (line, about) in [
             ("render a.em --samples 4", "no option --samples"),
             ("render a.em --frames 4,8", "0..24"),
-            ("render a.em --spp", "--spp takes a number"),
+            ("render a.em --spp", "--spp takes .25, .5, .75 or a whole number"),
+            ("render a.em --spp 1.5", "--spp takes .25, .5, .75 or a whole number"),
             ("render a.em --size big", "1280x720"),
             ("render a.em b.em", "one file"),
         ] {

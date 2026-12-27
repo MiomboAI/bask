@@ -71,6 +71,8 @@ pub(crate) fn picture(ready: &Prepared, set: &Settings) -> Frame {
 
 /// Trace the paths of a picture, in two rounds unless it has to be exact.
 fn trace(r: &Prepared, set: &Settings) -> Frame {
+    let whole = set.w % set.side == 0 && set.h % set.side == 0;
+    assert!(whole && !(set.exact && set.side > 1), "squares have to fill the picture, and exact ones have none");
     const TILE: usize = 16;
     let rects: Vec<[usize; 4]> = (0..set.h)
         .step_by(TILE)

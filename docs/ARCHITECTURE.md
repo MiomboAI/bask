@@ -147,15 +147,27 @@ light itself.
 What an eye sees of noise goes by the paths there are to a piece of the
 picture, not by how many pixels it is cut into. With less than one path per
 pixel, squares of four share them (`Settings::side`). Every pixel is still
-looked at twice, so that edges and textures are those of the whole picture.
-What surfaces send is a picture of half the size until it is clean
-(`denoise/lit`). Then the guides tell how it goes on between the squares: a
-pixel takes the light of those that look like it (`denoise/enlarge`).
+looked at twice, so that edges and textures are those of the whole picture. The
+light of a path stays at the pixel that it went through; the others have no
+sample, and nobody makes one up for them. So the frames of the window are laid
+over each other first: they take turns, and what one has not seen another has.
+Every step after that counts light by its samples. To share it out among the
+four, or to clean a picture of half the size and enlarge it, costs the finest
+shadows for good.
 
 One window of the filter cannot tell blotches wider than itself from light. The
 fit is therefore repeated on the picture at half and at a quarter of its size,
 and each smaller answer corrects the next larger one, but by no more than the
 noise explains: what is off by more is an edge that the small picture misses.
+Out of focus the finer answer has less to say, the wider the blur: nothing there
+can be finer than its disc, and what still is, is noise (`denoise/focus`).
+
+Frames are compared patch by patch, but at half a path per pixel a patch is too
+noisy to show that half of its light has gone. A shadow that passes would be
+washed out by the frames before and after. So whole regions are compared as well
+(`denoise/regions`): hundreds of samples can tell. What is far out of focus is
+given more leave, as its places are wrong together. Pixels on the outline of a
+thing go with it and not with what moves behind (`denoise/motion`).
 
 `lights` answers three questions: where to look for light, how likely that
 was, and what comes from there. Lamps, sun, sky and windows are leaves of one
@@ -200,10 +212,10 @@ has to be the same picture. Pixels that may show the sun get enough samples for
 some dozens to meet it (`bokeh/sun`), because how much of it leaves let through
 decides about the glare over half of the picture; far out of focus it is drawn
 like any lamp. How many a shot gets is found by trial (`effort` in `em-cli`):
-one of its frames is taken twice with half a million paths, the fewest that a
-picture gets whatever its size, and cleaned with the help of every other frame
-around it, once the even and once the odd ones. What is not the same in both
-would crawl from frame to frame. Narrow lobes that a path meets after a wide one
+one of its frames is taken twice with the fewest paths that a picture gets, half
+a million or half a one per pixel, and cleaned with the help of every other
+frame around it, once the even and once the odd ones. What is not the same in
+both would crawl from frame to frame. Narrow lobes that a path meets after a wide one
 are blurred a little, less the more samples there are, and at no loss of light:
 lamps seen by way of glossy things are then found by asking them instead of by
 accident. `Settings::exact` leaves both out, for references; `ShotCache::exact`
@@ -235,7 +247,8 @@ neighbours run (ray differentials), so it knows the size of its patch where it
 lands. A patch lights what lies between the place where its beam was last bent
 and the surface it ends on, not what is behind either. Rough surfaces read the
 sum of the patches from `cells`, a table of values over space at the size of a
-pixel, each worked out when first asked for; paths leave out what is held there
+pixel (or of a square, if pixels share their paths), each worked out when first
+asked for; paths leave out what is held there
 (`Caustics::owns`). Chance has no part in it: caustics are free of noise and
 move as smoothly as the glass.
 
@@ -259,7 +272,8 @@ of its light: a pixel sees a dozen such places, so they may be lit by few paths
 each, all in all as many as the sharp parts of the picture get, and settle the
 rest among themselves (`pooled`). What one of them alone has got is spread over
 those around it, as far as nobody sees it, and in the end every region has as
-much light as its paths have found: luck is rare, but it is light. `clouds`
+much light as its paths have found, or twice what its places know of: luck is
+rare, but it is light. `clouds`
 reads the density of smoke and steam from a net. None of them knows the seed, so
 what is left of their errors stands still instead of flickering.
 
@@ -287,11 +301,11 @@ each find what it sends to the lens. All this is laid over the filtered picture
 
 `denoise` works on a `Plate` per frame and a window of four frames either side
 (`cli/window.rs` traces ahead, cut at the ends of a shot; `still` does without):
-fireflies down, light freed of the `chance` of which surfaces the samples of a
-pixel have met and divided by reflectance, `merge` along the motion of items
-and camera as far as light has not changed on the way, `fit` by local linear
-regression on the guides. A frame stays a
-function of its number: it gets the same window wherever a rendering starts.
+fireflies down, `merge` along the motion of items and camera as far as light has
+not changed on the way, light freed of the `chance` of which surfaces the samples
+of a pixel have met and divided by reflectance, `fit` by local linear regression
+on the guides. A frame stays a function of its number: it gets the same window
+wherever a rendering starts.
 
 `expose` meters three small frames of a shot, once: the light on whatever is
 in focus, the brightness of the picture, the highlights. Its colour is set to

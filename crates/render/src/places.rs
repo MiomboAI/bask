@@ -45,7 +45,7 @@ pub struct Received {
 /// What `count` scouts sent out by `load` have asked for, place by place.
 pub fn scouted(count: usize, load: impl Fn(Range<usize>) -> Vec<Asked> + Sync) -> Vec<Asked> {
     let mut asked = par::map(count.div_ceil(LOAD), |k| load(k * LOAD..count.min((k + 1) * LOAD))).concat();
-    asked.sort_by_key(|a| a.cell.key());
+    asked.sort_by_cached_key(|a| a.cell.key());
     asked
 }
 

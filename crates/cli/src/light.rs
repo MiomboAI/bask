@@ -27,7 +27,11 @@ pub fn light(args: &Args) -> Result<(), String> {
     let mut scene = film.stage(0, Cache::default()).map_err(fail)?.scene(0).map_err(fail)?;
     let camera = Camera { xf: [Xf::translate(SPOT); 2], panorama: true, flaws: 0.0, ..Camera::default() };
     scene.camera = camera.clone();
-    let set = Settings { w: W, h: H, spp: args.num("spp").unwrap_or(16.0) as u32, exact: true, ..Settings::default() };
+    let spp = args.num("spp").unwrap_or(16.0);
+    if spp < 1.0 {
+        return Err("em light takes whole paths per pixel".into());
+    }
+    let set = Settings { w: W, h: H, spp: spp as u32, exact: true, ..Settings::default() };
     let px = still(&trace(&scene, &mut ShotCache::new(Some(still), 0), &set));
 
     let on = |n: V3| {

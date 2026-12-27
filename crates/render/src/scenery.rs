@@ -113,5 +113,7 @@ mod tests {
         assert_eq!(effort(512, hd), (512, 10));
         assert_eq!(effort(512, hd * 10), (1024, 25));
         assert_eq!(effort(512, hd * 240), (1024, 64));
+        // Five seconds of a film with the fewest paths, as `em render` counts.
+        assert_eq!(effort(512, 960 * 540 * 8 * 120), (1024, 18));
     }
 }

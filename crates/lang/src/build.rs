@@ -707,10 +707,12 @@ fn wants(params: &'static [(&'static str, D)]) -> impl Iterator<Item = (String, 
 
 /// Merge the opaque pieces of a finished object into one mesh. Fewer, larger
 /// objects trace faster, and copies of the object then share everything. What
-/// use has left on it stays apart: it can still be wiped away.
+/// use has left on it stays apart: it can still be wiped away. So does what
+/// glows, brighter here than there: that goes by where it is in its own space.
 pub(crate) fn fuse(g: Group, key: u64) -> Group {
     let solid = |p: &Piece| {
-        p.light.is_none() && !p.no_shadow && !p.off_camera && !p.slight && p.mats.iter().all(|m| !m.mat.drives(Slot::Clear))
+        let plain = |m: &Mat| !m.mat.drives(Slot::Clear) && !m.mat.emits();
+        p.light.is_none() && !p.no_shadow && !p.off_camera && !p.slight && p.mats.iter().all(plain)
     };
     let (mut melt, keep): (Vec<Piece>, Vec<Piece>) = g.pieces.into_iter().partition(solid);
     let tris: usize = melt.iter().map(|p| p.shape.mesh.tri.len()).sum();

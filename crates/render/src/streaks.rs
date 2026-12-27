@@ -79,7 +79,7 @@ impl Trail {
     }
 }
 
-/// The least number of samples that pixels need, by the squares of `plan`.
+/// The least number of samples that pixels need, by squares `SIDE` pixels wide.
 pub struct Streaks {
     w: usize,
     looks: Vec<u32>,

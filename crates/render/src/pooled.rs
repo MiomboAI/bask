@@ -11,7 +11,8 @@
 //! Shadows and pools of light keep their edges. But luck is part of the light:
 //! what only one path in a thousand finds is real, and all of them would find
 //! too little without it. So in the end every region gets as much light as its
-//! paths have found.
+//! paths have found, or twice as much as its places know of: more would be the
+//! luck of a few laid on all.
 
 use crate::cells::Cells;
 use crate::places::{Asked, Received};
@@ -38,6 +39,8 @@ const REGION: i32 = 4;
 /// Paths of a region that know as much about what was lost there as is known
 /// from everywhere.
 const SURE: f32 = 256.0;
+/// How many times as bright a place may become by what it is owed.
+const OWED: f32 = 2.0;
 
 /// What is known of the light that body and interface of a place send on, and
 /// the variance of it.
@@ -91,7 +94,7 @@ impl Account {
     fn owed(&self, all: &Account) -> [V3; 2] {
         let ratio = |a: &Account, k: usize| (a.found[k] + V3::splat(1e-12)) / (a.known[k] + V3::splat(1e-12));
         let sure = self.paths / (self.paths + SURE);
-        from_fn(|k| ratio(self, k) * sure + ratio(all, k) * (1.0 - sure))
+        from_fn(|k| (ratio(self, k) * sure + ratio(all, k) * (1.0 - sure)).min(V3::splat(OWED)))
     }
 }
 
@@ -236,5 +239,40 @@ mod tests {
         // The last places on the darker side and the first on the brighter one.
         let column = |x: usize| (4..N).map(|y| known[y * N + x][0].x).sum::<f32>() / (N - 4) as f32;
         assert!(column(N / 2 - 1) < 1.2 && column(N / 2) > 3.6, "an edge from {} to {}", column(N / 2 - 1), column(N / 2));
+    }
+
+    /// Where no path is lucky nothing is owed, however much is elsewhere.
+    #[test]
+    fn regions_keep_their_own_light() {
+        let (places, _) = floor();
+        let places: Vec<&[Asked]> = places.iter().map(|a| &a[..]).collect();
+        let mut r = Rng::new(7);
+        let lit: Vec<Received> = (0..N * N)
+            .map(|i| match i % N < N / 2 {
+                true => found(1.0, &mut r),
+                false => Received { light: [V3::splat(0.6 + 0.8 * r.f()); 2], paths: 8.0, peak: [V3::splat(0.2); 2], var: [0.3; 2], body: 1.0 },
+            })
+            .collect();
+        let known = pooled(&places, &lit);
+        let sum = |light: &dyn Fn(usize) -> f32| (0..N * N).filter(|i| i % N >= N * 3 / 4).map(light).sum::<f32>();
+        let kept = sum(&|i| known[i][0].x) / sum(&|i| lit[i].light[0].x);
+        assert!((kept - 1.0).abs() < 0.05, "the calm side has {kept} times its light");
+    }
+
+    /// One path in a hundred brings all the light there is. The few places that
+    /// still know of some must not get all of it.
+    #[test]
+    fn the_luck_of_a_few_is_no_light_for_all() {
+        let (places, _) = floor();
+        let places: Vec<&[Asked]> = places.iter().map(|a| &a[..]).collect();
+        let mut r = Rng::new(5);
+        let lit: Vec<Received> = (0..N * N)
+            .map(|_| {
+                let light = if r.f() < 0.01 { 100.0 } else { 0.02 };
+                Received { light: [V3::splat(light); 2], paths: 8.0, peak: [V3::splat(light * 0.9); 2], var: [light * light * 6.0; 2], body: 1.0 }
+            })
+            .collect();
+        let bright = pooled(&places, &lit).iter().map(|k| k[0].x).fold(0.0, f32::max);
+        assert!(bright < 3.0, "a place with {bright} times the light there is");
     }
 }

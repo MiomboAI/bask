@@ -46,6 +46,7 @@ pub fn still(f: &Frame) -> Vec<V3> {
 /// Clean radiance of frame `mid` of a window of consecutive frames.
 pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
     let here = &window[mid];
+    assert!(window.iter().all(|p| (p.w, p.h) == (here.w, here.h)), "frames of one film are of one size");
     let merge::Merged { air, lit, guides } = merge::merge(window, mid);
     let guides: Vec<_> = guides.iter().map(|g| nlm::filter(g, 0.8, 2)).collect();
     let [body, gloss, normal, depth] = [Guide::Body, Guide::Gloss, Guide::Normal, Guide::Depth].map(|g| &guides[g as usize]);

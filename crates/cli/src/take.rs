@@ -30,8 +30,10 @@ pub struct Take<'a> {
     spp: Option<f32>,
 }
 
-/// Paths that a shot is expected to need, for one of the fewest.
-const USUAL: f32 = 2.0;
+/// Paths by which the surroundings of a shot are measured out, for one of the
+/// fewest that it gets. Most shots need no more than those, but what lies behind
+/// and shows in everything that shines is worth more care.
+const CARE: f32 = 8.0;
 
 /// What lies over the picture of a frame.
 struct Slate {
@@ -58,7 +60,7 @@ impl<'a> Take<'a> {
         let hidden = |f: usize| slates[f - frames.start].letters.iter().any(Title::covers);
         let shown: Vec<usize> = frames.clone().filter(|f| !hidden(*f)).collect();
         let traced: Vec<usize> = (0..all).filter(|f| shown.iter().any(|s| s.abs_diff(*f) <= REACH)).collect();
-        let expected = spp.unwrap_or_else(|| USUAL * effort::fewest(w, h));
+        let expected = spp.unwrap_or_else(|| CARE * effort::fewest(w, h));
         let mut cache = ShotCache::new(Some(still), ((w * h * all) as f32 * expected) as u64);
         let mut prepare = || {
             let (exposure, page) = expose(stage, all, w as f32 / h as f32, &mut cache)?;

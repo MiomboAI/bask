@@ -4,8 +4,9 @@
 //! from the lights instead: a lattice of beams goes from every light through
 //! a window in front of every clear body, bends with it, and leaves patches
 //! of light where it lands. What they add up to is kept in cells about the
-//! size of a pixel, where rough path vertices find it; the path tracer leaves
-//! out what is held there already (`owns`).
+//! size of a pixel, or of a square of pixels that share their paths, where rough
+//! path vertices find it; the path tracer leaves out what is held there already
+//! (`owns`).
 //!
 //! The lattice is tied to the body and the light, not to chance, so the
 //! pattern is free of noise and moves as smoothly as they do.
@@ -33,7 +34,7 @@ use std::array::from_fn;
 
 /// Widest patch of a light, in radians from its middle as seen from the glass.
 const WIDEST: f32 = 0.15;
-/// Most beams to send, per pixel of the picture.
+/// Most beams to send, per pixel of the picture or square of pixels.
 const BEAMS: f32 = 0.25;
 /// How much closer they lie, along both axes, in a reference.
 const EXACT: f32 = 3.0;

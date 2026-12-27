@@ -23,7 +23,8 @@ use em_base::V3;
 pub const LEAST: f32 = 4.0;
 /// Edge of a place relative to that radius: a pixel sees a dozen of them.
 const EDGE: f32 = 0.5;
-/// Paths of the picture for each scout.
+/// Paths of the picture for each scout, up to one scout for each pixel. Beyond
+/// that they would find no other places, so each stands for more paths.
 const PATHS: usize = 4;
 /// Paths that light a place for each scout that came there, and the most: what
 /// is out of focus gets as many of them as what is sharp.
@@ -47,9 +48,12 @@ impl Blurred {
         if set.exact || r.scene.camera.panorama {
             return Blurred::default();
         }
-        let asked = scouted(set.paths() / PATHS, |which| path::scout(r, set, Store::Blurred, which));
+        let wanted = set.paths() / PATHS;
+        let scouts = wanted.min(set.w * set.h);
+        let each = EACH * wanted.div_ceil(scouts.max(1));
+        let asked = scouted(scouts, |which| path::scout(r, set, Store::Blurred, which));
         let places: Vec<&[Asked]> = asked.chunk_by(|a, b| a.cell == b.cell).collect();
-        let lit = light(r, set, Errand::Place(Store::Blurred), &places, |a| (a.len() * EACH).min(MOST));
+        let lit = light(r, set, Errand::Place(Store::Blurred), &places, |a| (a.len() * each).min(MOST));
         let cells = Cells::new(places.len() * 4);
         for (a, [b, g]) in places.iter().zip(pooled(&places, &lit)) {
             cells.get(a[0].cell, |_| [b.x, b.y, b.z, g.x, g.y, g.z]);

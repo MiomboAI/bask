@@ -72,7 +72,9 @@ pub(crate) fn received(r: &Prepared, set: &Settings, errand: Errand, places: &[(
         let mean = |v: &[V3]| v[range.clone()].iter().fold(V3::ZERO, |s, v| s + *v) / paths;
         let albedo = [mean(&p.body), mean(&p.gloss)].map(|a| a.max(V3::splat(1e-3)));
         let light = [Part::Body, Part::Gloss].map(|k| &p.light[k as usize][range.clone()]);
-        let light: [Vec<V3>; 2] = from_fn(|k| light[k].iter().map(|l| *l / albedo[k]).collect());
+        // A path that has lost its way takes no other with it.
+        let sound = |l: &V3| if l.is_finite() { *l } else { V3::ZERO };
+        let light: [Vec<V3>; 2] = from_fn(|k| light[k].iter().map(|l| sound(l) / albedo[k]).collect());
         let all = from_fn(|k| light[k].iter().fold(V3::ZERO, |s, l| s + *l) / paths);
         Received {
             light: all,

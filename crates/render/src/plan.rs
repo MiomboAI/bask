@@ -27,7 +27,8 @@ pub const SIDE: usize = 2;
 const REACH: usize = 2;
 /// Most samples that a pixel gets, as a multiple of the average.
 const MOST: u32 = 16;
-/// Fewest: one alone does not tell how far off it may be.
+/// Fewest: one alone does not tell how far off it may be. No pixel has to give
+/// up paths for these.
 pub const LEAST: u32 = 2;
 /// Largest variance relative to the brightness squared that counts. Beyond it
 /// are rare bright samples, which more of them would hardly even out.
@@ -107,18 +108,21 @@ impl Plan {
             let all = ((told + seen[i]) * BARE / glance[i]).sqrt();
             [bin(paths), bin(all.max(paths))]
         });
-        let mut sums = [0.0f64; BINS];
+        // Work by bin: what only paths do, and what all samples do.
+        let mut sums = [[0.0f64; 2]; BINS];
         for (k, p) in bins.iter().zip(probes) {
-            sums[k[0] as usize] += (p.work - p.glance) as f64;
-            sums[k[1] as usize] += p.glance as f64;
+            sums[k[0] as usize][0] += (p.work - p.glance) as f64;
+            sums[k[1] as usize][1] += p.glance as f64;
         }
+        let free = LEAST * ((side / SIDE) as u32).pow(2);
+        let cost = |n: u32, [light, glance]: &[f64; 2]| n as f64 * light + n.max(free) as f64 * glance;
         // Find the scale at which the wishes add up to what there is.
-        let budget = sums.iter().sum::<f64>() * spp as f64;
+        let budget: f64 = sums.iter().map(|s| cost(spp, s)).sum();
         let range = [first, MOST * spp];
         let (mut lo, mut hi) = (1e-6f32, 1e6f32);
         for _ in 0..32 {
             let mid = (lo * hi).sqrt();
-            let used: f64 = grant(mid, range).iter().zip(&sums).map(|(n, w)| *n as f64 * w).sum();
+            let used: f64 = grant(mid, range).iter().zip(&sums).map(|(n, s)| cost(*n, s)).sum();
             if used <= budget {
                 lo = mid;
             } else {
@@ -198,6 +202,26 @@ mod tests {
         for x in [10, 100] {
             assert!(p.paths(x, 10) == 1 && p.samples(x, 10) >= 48, "{} of {}", p.paths(x, 10), p.samples(x, 10));
         }
+    }
+
+    /// Where every pixel wants looks more than light, those that it gets anyway
+    /// cost no paths. And each reads what its own square has been given.
+    #[test]
+    fn looks_that_are_free_cost_no_paths() {
+        let (w, h, side) = (32, 16, 2 * SIDE);
+        let leaves = Probe { lit: 0.5, seen: 4.0, work: 3.0, ..PROBE };
+        let even = Plan::new([w, side], 1, 2, &vec![leaves; w * h]);
+        assert!(even.counts.iter().all(|c| c[0] == 2), "{:?} for the paths asked", even.counts[0]);
+        let noisy = |i: usize| Probe { lit: if i % w < 8 { 4.0 } else { 0.05 }, ..PROBE };
+        let p = Plan::new([w, side], 1, 2, &(0..w * h).map(noisy).collect::<Vec<_>>());
+        for (x, y) in [(0, 0), (3, 1), (12, 7), (31, 15)] {
+            let own = p.counts[y * w + x];
+            for (dx, dy) in [(0, 0), (side - 1, 0), (0, side - 1), (side - 1, side - 1)] {
+                let (x, y) = (x * side + dx, y * side + dy);
+                assert_eq!([p.paths(x, y), p.samples(x, y)], own, "at {x}, {y}");
+            }
+        }
+        assert!(p.paths(4, 20) > p.paths(100, 20));
     }
 
     /// Pixels that have met a glint get as many as those that have not.
