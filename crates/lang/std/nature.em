@@ -916,14 +916,36 @@ def motes thick=1
 // The painted floor and walls of a pool.
 mat lining : paint color=rgb(.6,.8,.86)
 
+// What the wind leaves on water: a leaf now and then, needles, husks, dust.
+def _flotsam kinds=32 : matte
+  what = rnd()
+  if what<.07
+    leaf 1.8..3.6 .8..1.5 widest .4 tip .6 fold .12 droop 8 wave .05 seg 8 seed 0..99999 at 0,.05,0 mix(rgb(.40,.26,.05),rgb(.16,.07,.025),rnd())
+  else if what<.32
+    tube 0,0,0 1..2.4,0,.2..0.8 3..6.5,0,-.6..0.6 radius .06..0.12 seg 5 mix(rgb(.50,.32,.15),rgb(.17,.08,.035),rnd()) at 0,.05,0
+  else if what<.55
+    tube 0,0,0 .2..0.5,0,-.05..0.05 .4..1,0,.1 radius .09..0.19 seg 6 mix(rgb(.32,.20,.10),rgb(.10,.06,.03),rnd()) at 0,-.04,0
+  else
+    ball .06..0.13 rgb(.55,.53,.46) at 0,-.04,0
+
 // A swimming pool, full up to where it stands. The sun draws nets on its floor
-// through waves as swimmers leave them; `stir 2` has them twice as high.
-def pool long=900 wide=800 deep=150 stir=1 : lining
+// through waves as swimmers leave them; `stir 2` has them twice as high. A few
+// leaves, needles and husks have blown in, unless it is `swept`.
+def pool long=900 wide=800 deep=150 stir=1 swept=off : lining
   box long+60,4,wide+60 at 0,-deep-4,0
   for i 2
     box 30,deep+12,wide+60 at (i-.5)*(long+30),-deep,0
     box long,deep+12,30 at 0,-deep,(i-.5)*(wide+30)
-  height long,wide stir*(2.3*waves((p.x*.027,5.1*t,p.z*.027),1)+1.7*waves((p.z*.031+7,5.5*t,p.x*.031),1)+.2*waves((p.x*.08,8.8*t,p.z*.08+3),1)+.03*waves((p.z*.25,15.6*t,p.x*.25+3),1)) water res 2
+  // The ripples are as fine as this mesh can follow.
+  height long,wide stir*(2.3*waves((p.x*.027,5.1*t,p.z*.027),1)+1.7*waves((p.z*.031+7,5.5*t,p.x*.031),1)+.2*waves((p.x*.08,8.8*t,p.z*.08+3),1)) water res 2
+  for i if(swept,0,floor(long*wide/2000))
+    x = (rnd()-.5)*long
+    z = (rnd()-.5)*wide
+    lies = .5+1.6*sfbm((x*.011,3,z*.011),2)>rnd()
+    x = x+2*snoise((t*.8,i*7.3,0))
+    z = z+2*snoise((t*.8,i*7.3,9))
+    if lies
+      _flotsam at x,stir*(2.3*waves((x*.027,5.1*t,z*.027),1)+1.7*waves((z*.031+7,5.5*t,x*.031),1)+.2*waves((x*.08,8.8*t,z*.08+3),1)),z turn 0..360
 
 // What glows in a firefly, brightly for a moment every three seconds.
 mat firefly

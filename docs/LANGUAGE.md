@@ -81,7 +81,8 @@ close the view, a belt of `woods` closes it nearer by (`woods 60m`: so far off),
 heights. `sea` is open water with waves for the wind (`sea fetch 5 swell 0`: 5 km
 of water upwind, no old waves), at height 0 (`at 0,-300,0`: lower); land stands
 out of it, whose origin is at 0. `ship` is a coaster for its horizon. `pool 900
-800` is a swimming pool with sunlight on its floor, `stir 2` with higher waves.
+800` is a swimming pool with sunlight on its floor, `stir 2` with higher waves,
+`swept` without the needles that blew in.
 **Plants** `meadow` is grass with flowers (`meadow poppy`: a red field), `forest`
 (`birch|pine|fir`) a wood of all ages with ferns, bushes and what fell. By themselves: `tree birch|pine|fir|palm 12m`, `bush
 fern tuft tallgrass reed litter` (`tree bare`, `bush bare` in winter), `trunk` (a
