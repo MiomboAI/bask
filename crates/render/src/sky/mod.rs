@@ -16,8 +16,6 @@ use std::sync::Arc;
 /// Moonlight relative to sunlight: a quarter of a lux at full moon, tinted
 /// towards blue the way film shows it.
 const MOON: V3 = v3(1.55e-6, 1.95e-6, 2.6e-6);
-/// Height of the cloud sheet that sets how fast the sky seems to drift, km.
-const DRIFT_BASE: f32 = 1.5;
 
 /// A solved sky. Everything in it depends on the weather and the place of
 /// the sun only, so one dome serves all frames of a shot.
@@ -78,5 +76,5 @@ fn carry(d: V3, drift: V3) -> V3 {
     if d.y <= 1e-3 || drift == V3::ZERO {
         return d;
     }
-    (d * (DRIFT_BASE / d.y) - drift).norm()
+    (d * (clouds::BASE / d.y) - drift).norm()
 }

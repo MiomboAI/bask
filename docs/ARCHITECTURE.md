@@ -288,6 +288,15 @@ one frame of ten. `clouds`
 reads the density of smoke and steam from a net. None of them knows the seed, so
 what is left of their errors stands still instead of flickering.
 
+The sky is solved once per shot. `sky/air` follows sunlight through the air into
+tables, but keeps what aerosol throws forward apart and turns it to every ray by
+itself: close around the sun it changes faster than a table can hold. `sky/canvas`
+paints what is slow to find out in tiles, each as fine as the lens asks for, when
+somebody looks there: the stars, and the `clouds`. Those are bodies of droplets.
+`heaps` says where these are, `light` how much of the light of sun and sky gets to
+a place among them, `march` what an eye sees of all that, and `ice` draws the
+streaks high above. The wind carries the picture along.
+
 `Matter` is what rays meet: geometry with its materials, of the scene or of
 its scenery. `Matter::dim` answers shadow rays with a share of light: panes,
 cut-outs and sheer cloth (`veils`) take some of it and turn nothing; anything

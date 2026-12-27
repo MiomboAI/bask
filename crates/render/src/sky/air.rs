@@ -5,6 +5,10 @@
 //! light the sky sends along it, and what the air in front of a distant
 //! object adds and takes away. Both come from the same march, so a mountain
 //! fades into exactly the sky behind it.
+//!
+//! Aerosol throws most of its light close around the sun, far closer than the
+//! tables can tell apart. So what it scatters is kept by itself, and which way
+//! it goes is worked out for every ray: the glow around the sun is round.
 
 use em_base::{par, v3, V3};
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -51,11 +55,41 @@ pub struct Air {
     pub direct: V3,
     /// Horizontal illuminance of the sky dome, lux.
     pub dome: V3,
-    sky: Vec<V3>,
+    sky: Vec<Gathered>,
     /// Light gathered and light let through, up to each slice.
-    gain: Vec<V3>,
+    gain: Vec<Gathered>,
     pass: Vec<V3>,
     trans: Table,
+}
+
+/// Share of what does not come from aerosol that the sun sends straight, rather
+/// than by way of other air.
+const DIRECT: f32 = 0.5;
+
+/// Light gathered on the way through air: what comes to the eye, but for that
+/// of the sun that aerosol has scattered once; and how much of that there is,
+/// whichever way it goes.
+#[derive(Copy, Clone)]
+struct Gathered {
+    even: V3,
+    motes: V3,
+}
+
+impl Gathered {
+    const NONE: Gathered = Gathered { even: V3::ZERO, motes: V3::ZERO };
+
+    fn mix(self, o: Gathered, t: f32) -> Gathered {
+        Gathered { even: self.even.mix(o.even, t), motes: self.motes.mix(o.motes, t) }
+    }
+
+    fn add(self, o: Gathered, k: f32) -> Gathered {
+        Gathered { even: self.even + o.even * k, motes: self.motes + o.motes * k }
+    }
+
+    /// As seen at the cosine `c` to the sun.
+    fn seen(self, c: f32) -> V3 {
+        self.even + self.motes * phase_aerosol(c)
+    }
 }
 
 /// Local optical properties: scattering by molecules, by aerosol, extinction.
@@ -185,7 +219,7 @@ impl Air {
         // The model keeps too much light in deep twilight: 13 lx where 3.4
         // are measured with the sun 6 degrees down.
         let dim = 10f32.powf(0.1 * sun.y.asin().to_degrees().min(0.0));
-        out.sky.iter_mut().chain(&mut out.gain).for_each(|c| *c = *c * power * dim);
+        out.sky.iter_mut().chain(&mut out.gain).for_each(|g| *g = Gathered { even: g.even * power * dim, motes: g.motes * power * dim });
         let n = 512;
         out.dome = (0..n)
             .map(|k| spiral(k, 2 * n))
@@ -209,26 +243,37 @@ impl Air {
 
     /// Radiance of the clear sky in direction `d`, without the sun's disc.
     pub fn sky(&self, d: V3) -> V3 {
-        self.cells(d).iter().fold(V3::ZERO, |s, &(c, w)| s + self.sky[c] * w)
+        self.cells(d).iter().fold(Gathered::NONE, |s, &(c, w)| s.add(self.sky[c], w)).seen(d.dot(self.sun))
     }
 
     /// What the air between the eye and a point `km` away along `d` adds, and
     /// the share of the light from there that it lets through.
     pub fn between(&self, d: V3, km: f32) -> (V3, V3) {
+        let (gain, pass) = self.gathered(d, km);
+        (gain.seen(d.dot(self.sun)), pass)
+    }
+
+    /// The same where only the first `lit` km lie in the sun and the rest in
+    /// the shadow of what stands there.
+    pub fn shaded(&self, d: V3, km: f32, lit: f32) -> (V3, V3) {
+        let ((all, pass), (near, _)) = (self.gathered(d, km), self.gathered(d, lit));
+        let gain = Gathered { even: all.even.mix(near.even, DIRECT), motes: near.motes };
+        (gain.seen(d.dot(self.sun)), pass)
+    }
+
+    fn gathered(&self, d: V3, km: f32) -> (Gathered, V3) {
         let s = (km / REACH).clamp(0.0, 1.0).sqrt() * SLICES as f32;
         let k = (s as usize).min(SLICES - 1);
         // Little air adds light in proportion to its length.
         let f = if k == 0 { s * s } else { s - k as f32 };
-        let mut sum = (V3::ZERO, V3::ZERO);
+        let (mut gain, mut pass) = (Gathered::NONE, V3::ZERO);
         for (c, w) in self.cells(d) {
-            let at = |v: &[V3], start: V3| {
-                let a = if k == 0 { start } else { v[c * SLICES + k - 1] };
-                a.mix(v[c * SLICES + k], f) * w
-            };
-            sum.0 += at(&self.gain, V3::ZERO);
-            sum.1 += at(&self.pass, V3::ONE);
+            let i = c * SLICES + k;
+            let before = if k == 0 { (Gathered::NONE, V3::ONE) } else { (self.gain[i - 1], self.pass[i - 1]) };
+            gain = gain.add(before.0.mix(self.gain[i], f), w);
+            pass += before.1.mix(self.pass[i], f) * w;
         }
-        sum
+        (gain, pass)
     }
 
     /// Sunlight arriving at height `km` above the ground, lux.
@@ -244,8 +289,8 @@ fn elevation(t: f32) -> f32 {
 }
 
 struct Ray {
-    sky: V3,
-    gain: [V3; SLICES],
+    sky: Gathered,
+    gain: [Gathered; SLICES],
     pass: [V3; SLICES],
 }
 
@@ -256,20 +301,21 @@ fn march(air: &Medium, trans: &Table, multi: &Table, sun_y: f32, az: f32, el: f3
     let (len, hit) = exit(eye, mu);
     let sun_h = (1.0 - sun_y * sun_y).max(0.0).sqrt();
     let c = mu as f32 * sun_y + el.cos() * sun_h * az.cos();
-    let (pr, pa) = (phase_rayleigh(c), phase_aerosol(c));
-    let mut out = Ray { sky: V3::ZERO, gain: [V3::ZERO; SLICES], pass: [V3::ONE; SLICES] };
-    let (mut sum, mut t) = (V3::ZERO, V3::ONE);
-    let step = |sum: &mut V3, t: &mut V3, from: f64, to: f64| {
+    let pr = phase_rayleigh(c);
+    let mut out = Ray { sky: Gathered::NONE, gain: [Gathered::NONE; SLICES], pass: [V3::ONE; SLICES] };
+    let (mut sum, mut t) = (Gathered::NONE, V3::ONE);
+    let step = |sum: &mut Gathered, t: &mut V3, from: f64, to: f64| {
         let mid = 0.5 * (from + to);
         let r = (eye * eye + mid * mid + 2.0 * eye * mu * mid).sqrt();
         let alt = (r - GROUND) as f32;
         // Cosine of the sun's zenith angle at that point.
         let mu_s = ((eye + mid * mu) * sun_y as f64 + mid * (el as f64).cos() * (sun_h * az.cos()) as f64) / r;
         let m = air.at(alt.max(0.0));
-        let src = (m.rayleigh * pr + m.aerosol * pa) * trans.get(alt, mu_s as f32)
-            + (m.rayleigh + m.aerosol) * multi.get(alt, mu_s as f32);
+        let sun = trans.get(alt, mu_s as f32);
+        let even = m.rayleigh * pr * sun + (m.rayleigh + m.aerosol) * multi.get(alt, mu_s as f32);
         let keep = m.extinct.map(|e| (-e * (to - from) as f32).exp());
-        *sum += *t * src * (V3::ONE - keep) / m.extinct;
+        let seen = *t * GLOW * (V3::ONE - keep) / m.extinct;
+        *sum = Gathered { even: sum.even + even * seen, motes: sum.motes + m.aerosol * sun * seen };
         *t = *t * keep;
     };
     // Finer steps close to the eye, where the air is dense.
@@ -281,7 +327,7 @@ fn march(air: &Medium, trans: &Table, multi: &Table, sun_y: f32, az: f32, el: f3
             step(&mut sum, &mut t, a, b);
         }
         if (i + 1) % KEEP == 0 {
-            (out.gain[i / KEEP], out.pass[i / KEEP]) = (sum * GLOW, t);
+            (out.gain[i / KEEP], out.pass[i / KEEP]) = (sum, t);
         }
     }
     for i in 0..STEPS {
@@ -292,9 +338,9 @@ fn march(air: &Medium, trans: &Table, multi: &Table, sun_y: f32, az: f32, el: f3
     }
     if hit {
         let lit = trans.get(0.0, sun_y) * (sun_y.max(0.0) / PI) + multi.get(0.0, sun_y);
-        sum += t * air.ground * lit;
+        sum.even += t * GLOW * air.ground * lit;
     }
-    out.sky = sum * GLOW;
+    out.sky = sum;
     out
 }
 
@@ -369,6 +415,30 @@ mod tests {
         assert!(pass.luma() < 0.05);
         let (gain, pass) = a.between(d, 0.01);
         assert!(gain.luma() < 0.01 * a.sky(d).luma() && pass.luma() > 0.99);
+    }
+
+    #[test]
+    fn the_glow_around_the_sun_is_round() {
+        // Wherever it stands between the directions of the tables.
+        for turn in [0.0, 0.7, 1.4, 2.1f32] {
+            let (e, a) = (35f32.to_radians(), turn.to_radians());
+            let sun = v3(e.cos() * a.cos(), e.sin(), e.cos() * a.sin());
+            let air = Air::new(sun, V3::ONE, 1.5, V3::splat(0.3));
+            let side = v3(-a.sin(), 0.0, a.cos());
+            let up = side.cross(sun);
+            for off in [1.0, 2.5, 5.0f32] {
+                // The mean of opposite places leaves out that the sky is
+                // brighter further down.
+                let pair = |k: usize| {
+                    let (s, c) = (k as f32 / 4.0 * PI).sin_cos();
+                    let to = (side * c + up * s) * off.to_radians().tan();
+                    air.sky((sun + to).norm()).luma() + air.sky((sun - to).norm()).luma()
+                };
+                let around: Vec<f32> = (0..4).map(pair).collect();
+                let (least, most) = around.iter().fold((f32::MAX, 0.0f32), |(l, m), &v| (l.min(v), m.max(v)));
+                assert!(most < 1.05 * least, "{least} to {most} at {off} degrees");
+            }
+        }
     }
 
     #[test]
