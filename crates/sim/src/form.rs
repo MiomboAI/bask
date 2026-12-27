@@ -15,8 +15,9 @@ pub struct Form {
     /// Inertia and its inverse for a body of unit mass.
     pub inertia: Xf,
     pub inverse: Xf,
-    /// Distance from the centre to the farthest point.
+    /// Distance from the centre to the farthest point, and its smallest side.
     pub radius: f32,
+    pub thin: f32,
     /// Typical distance between neighbouring `points`.
     pub spacing: f32,
     pub points: Vec<V3>,
@@ -48,7 +49,8 @@ impl Form {
         let grains = within(&skin, Aabb::new(b.lo - center, b.hi - center), grain);
         // What is thinner than its grains is known by its surface alone.
         let grains = if grains.len() as f32 > 0.5 * GRAINS { grains } else { Vec::clone(&points) };
-        Form { center, volume, inertia, inverse: inertia.inverse(), radius, spacing, points, skin, grains, grain }
+        let thin = s.x.min(s.y).min(s.z);
+        Form { center, volume, inertia, inverse: inertia.inverse(), radius, thin, spacing, points, skin, grains, grain }
     }
 
     /// Radius of the circle it rolls on where it touches something with the

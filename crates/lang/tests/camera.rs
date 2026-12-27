@@ -112,11 +112,17 @@ fn a_part_that_does_not_exist_is_reported_with_those_that_do() {
 
 #[test]
 fn what_falls_is_looked_at_where_it_lands() {
-    let c = &seen("table\n  d = drop 5 dice from 16\nshot 4s 100mm still from 0,90,60 on d", &[0.0])[0];
-    // From the eye along the view down to the table top.
+    let src = "table\n  d = drop 5 dice from 16\nshot 4s 100mm still from 0,90,60 on d";
+    let film = Film::compile(src).unwrap();
+    let mut stage = film.stage(0, Cache::default()).unwrap();
+    let end = stage.scene_between(3.9, 3.9).unwrap();
+    let dice = end.items.iter().filter(|i| i.materials[0].name == "_ivory").map(|i| i.shape.bounds().transformed(&i.xf[0]));
+    let all = dice.reduce(|a, b| a.union(&b)).expect("dice lie there").center();
+    // From the eye along the view down to where they lie.
+    let c = &seen(src, &[0.0])[0];
     let (eye, ahead) = (c.xf[0].o, -c.xf[0].z);
-    let at = eye + ahead * ((74.0 - eye.y) / ahead.y);
-    assert!(at.x.hypot(at.z) < 9.0, "{at:?}");
+    let at = eye + ahead * ((all.y - eye.y) / ahead.y);
+    assert!((at - all).len() < 2.0, "looks at {at:?}, they lie around {all:?}");
 }
 
 /// How far to the right of the middle a point is seen, in half widths.

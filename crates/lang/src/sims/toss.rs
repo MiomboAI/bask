@@ -139,7 +139,9 @@ impl Toss {
         let (u, w) = along.basis();
         // Time in which it falls through its own size.
         let pace = (size / GRAVITY).sqrt();
-        *clock += pace * (0.3 + 0.9 * draw());
+        let wait = pace * (0.3 + 0.9 * draw());
+        // The first goes when it is said to.
+        *clock += if gone.is_empty() { 0.0 } else { wait };
         let place = loop {
             let spot = (0..6).find_map(|_| {
                 let (d, a) = (self.wide * draw().sqrt(), draw() * TAU);

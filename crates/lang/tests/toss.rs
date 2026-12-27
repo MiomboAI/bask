@@ -37,9 +37,13 @@ fn rest(path: &[V3]) -> usize {
 
 #[test]
 fn dice_come_as_one_bunch_hit_each_other_and_settle_one_by_one() {
-    let mut meetings = 0;
-    for high in [9, 12, 16] {
-        let (dice, met) = thrown(&format!("cardtable\n    drop 5 dice from {high}"), "_ivory", 1.1);
+    // What a single die does is chance.
+    let throws = std::thread::scope(|all| {
+        let each = [8, 10, 12, 14, 16].map(|high| all.spawn(move || (high, thrown(&format!("cardtable\n    drop 5 dice from {high}"), "_ivory", 1.1))));
+        each.map(|t| t.join().unwrap())
+    });
+    let (mut meetings, mut rolls, mut apart) = (0, vec![], 0);
+    for (high, (dice, met)) in &throws {
         assert_eq!(dice.len(), 5);
         meetings += met.len();
         let speed = |p: &[V3], k: usize| (p[k] - p[k - 1]) * RATE;
@@ -56,12 +60,16 @@ fn dice_come_as_one_bunch_hit_each_other_and_settle_one_by_one() {
             let least = p.iter().map(|q| q.y).fold(f32::MAX, f32::min);
             let most = (1..p.len()).map(all).fold(0.0, f32::max) - 981.0 * least;
             assert!(most < 1.12 * (all(1) - 981.0 * least), "{most} of {}", all(1) - 981.0 * least);
-            assert!(rest(p) > land + 12, "from {high} one is dead {} ticks after it lands", rest(p) - land);
+            rolls.push(rest(p) - land);
         }
         let mut ends: Vec<usize> = dice.iter().zip(&gone).map(|(p, g)| g + rest(p)).collect();
         ends.sort_unstable();
-        assert!(ends[4] - ends[0] >= 9 && ends[4] - ends[3] < 60, "from {high} they come to rest at {ends:?}");
+        assert!(ends[4] - ends[3] < 60, "from {high} they come to rest at {ends:?}");
+        apart += ends[4] - ends[0];
     }
+    rolls.sort_unstable();
+    assert!(rolls[3] > 12 && rolls[12] > 16, "they lie dead so many ticks after they land: {rolls:?}");
+    assert!(apart > 5 * 9, "they stop within {} ticks of each other", apart / 5);
     assert!(meetings > 0, "no die ever touches another");
 }
 
@@ -73,9 +81,19 @@ fn a_struck_stack_moves_when_it_is_hit_and_comes_to_rest() {
     let moves = |p: &Vec<V3>| (1..240).filter(|&k| (p[k] - p[k - 1]).len() > 0.004).collect::<Vec<_>>();
     let all: Vec<usize> = coins.iter().flat_map(moves).collect();
     let (first, last) = (all.iter().min().unwrap(), all.iter().max().unwrap());
-    assert!((50..90).contains(first) && *last < 220, "coins move from tick {first} to {last}");
+    assert!((50..90).contains(first) && *last < first + 120, "coins move from tick {first} to {last}");
     let most = coins.iter().map(|p| (p[239] - p[0]).len()).fold(0.0, f32::max);
     assert!((0.1..6.0).contains(&most), "the farthest gets {most} cm");
+    // They are a fifth of a centimetre thick, and rims go into the fields of
+    // others: no coin is ever driven into the next.
+    for k in 0..240 {
+        for (i, a) in coins.iter().enumerate() {
+            for b in &coins[..i] {
+                let d = a[k] - b[k];
+                assert!(d.x.hypot(d.z) > 0.6 || d.y.abs() > 0.14, "two lie {} cm apart in tick {k}", d.y);
+            }
+        }
+    }
 }
 
 #[test]

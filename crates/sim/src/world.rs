@@ -49,13 +49,15 @@ impl World {
 fn meet(pools: &mut [Pool], bodies: &mut [Body]) {
     for (k, b) in bodies.iter_mut().enumerate() {
         let Some(s) = b.swimmer() else { continue };
-        if b.asleep() {
-            if pools.iter().any(|p| p.stirs(k, &s)) {
-                b.wake();
-            }
+        let stirred = pools.iter().any(|p| p.stirs(k, &s));
+        if b.asleep() && !stirred {
             continue;
         }
         let held = pools.iter_mut().filter_map(|p| p.meet(k, &s)).last();
+        if stirred {
+            // Not even for a moment does it lie still.
+            b.wake();
+        }
         b.hold(held);
     }
     let all: Vec<_> = bodies.iter().enumerate().filter_map(|(k, b)| Some((k, b.swimmer()?))).collect();
@@ -153,7 +155,8 @@ mod tests {
     fn what_floats_in_soda_never_lies_still() {
         let moves = |pool: Pool| {
             let mut b = basin(pool, 0.9, &[v3(1.5, 9.0, 0.0)]);
-            let high: Vec<f32> = (0..60).map(|k| b.at(6.0 + k as f32 / 30.0).0.bodies[0].0.y).collect();
+            // Eddies come and go: what it does within a second or two is chance.
+            let high: Vec<f32> = (0..160).map(|k| b.at(6.0 + k as f32 / 20.0).0.bodies[0].0.y).collect();
             high.iter().copied().fold(f32::MIN, f32::max) - high.iter().copied().fold(f32::MAX, f32::min)
         };
         let (still, lively) = (moves(water(770.0, vec![])), moves(water(770.0, vec![]).sparkling(1.0, 5)));

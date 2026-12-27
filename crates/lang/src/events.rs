@@ -91,7 +91,8 @@ mod tests {
             let (falls, lies) = (stage.glimpse(lands - 0.02).unwrap(), stage.glimpse(3.0).unwrap());
             let (falls, lies) = (of(&falls, "fruit"), of(&lies, "fruit"));
             assert_eq!((falls.count, lies.count), (1, 3));
-            assert!((77.0..81.0).contains(&falls.at.y) && (lies.at.y - 76.0).abs() < 0.2, "{falls:?} {lies:?}");
+            // At 2 m/s it is 4 cm up, or 7 if it lands just after a tick.
+            assert!((77.0..83.5).contains(&falls.at.y) && (lies.at.y - 76.0).abs() < 0.2, "{falls:?} {lies:?}");
         });
     }
 
