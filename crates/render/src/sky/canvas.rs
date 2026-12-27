@@ -69,12 +69,13 @@ impl Canvas {
         Canvas { painter: Box::new(painter), levels: (0..LEVELS).map(tiles).collect() }
     }
 
-    /// The layer in direction `d`, resolved to about `width` radians.
+    /// The layer in direction `d`, resolved to `width` radians: no cell is wider
+    /// than that, or the edges of clouds would be strings of beads.
     pub fn at(&self, d: V3, width: f32) -> Layer {
         if d.y <= 0.0 {
             return Layer::CLEAR;
         }
-        let level = (TAU / ROUND as f32 / width.max(1e-6)).log2().round().clamp(0.0, LEVELS as f32 - 1.0) as usize;
+        let level = (TAU / ROUND as f32 / width.max(1e-6)).log2().ceil().clamp(0.0, LEVELS as f32 - 1.0) as usize;
         let round = ROUND << level;
         let (u, v) = dir_to_uv(d);
         let (x, y) = (u * round as f32, v * 0.5 * round as f32);
@@ -117,5 +118,29 @@ mod tests {
             assert!((got.light - d).len() < width.min(0.0123) && got.pass == 0.5, "{d:?} {got:?}");
         }
         assert_eq!(c.at(-V3::Y, 0.01), Layer::CLEAR);
+    }
+
+    /// Light on one side of a line, none on the other.
+    struct Edge;
+    impl Paint for Edge {
+        fn paint(&self, tile: &Tile) -> Vec<Layer> {
+            tile.directions().into_iter().map(|d| Layer { light: V3::splat(if d.x > 0.1 { 1.0 } else { 0.0 }), pass: 0.0 }).collect()
+        }
+    }
+
+    /// However wide one looks, an edge takes no more than that.
+    #[test]
+    fn edges_are_as_sharp_as_the_look() {
+        let c = Canvas::new(Edge);
+        for k in 0..40 {
+            let width = 0.02 * 0.9f32.powi(k);
+            let blurred = (0..4000).filter(|i| {
+                let x = 0.1 + (*i as f32 / 2000.0 - 1.0) * 0.05;
+                let light = c.at(em_base::v3(x, 0.05, -(1.0 - x * x - 0.0025f32).sqrt()), width).light.x;
+                light > 0.0 && light < 1.0
+            });
+            let wide = blurred.count() as f32 * 0.05 / 2000.0;
+            assert!(wide < 1.05 * width, "{wide} for {width}");
+        }
     }
 }
