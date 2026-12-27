@@ -109,23 +109,23 @@ def _blueberry_up kinds=9
 def blueberry
   _blueberry_up tilt -100..100,-60..60 turn 0..360
 
-// Ripe from the tip up: that is deepest, the shoulder paler, and a ring under
-// the leaves, where no sun came, stays white. Between the seeds the flesh
+// Ripe from the tip up: that is deepest. Some have stayed pale at the shoulder,
+// and white under the leaves, where no sun came. Between the seeds the flesh
 // swells into cushions, each with a glint of its own.
-mat strawberry_flesh kind=0
+mat strawberry_flesh kind=0 pale=0
   q = p+kind
-  up = p.y/3.6+.12*sfbm(q*(.9,.35,.9),3)
+  up = p.y/3.6+.10*sfbm(q*(.9,.35,.9),3)
   blush = smooth(-.4,.5,sfbm(q*(.45,.3,.45)+7,2))
-  ripe = mix(rgb(.24,.004,.004),rgb(.45,.013,.009),smooth(.05,.8,up+.25*blush))
-  ripe = mix(ripe,rgb(.57,.07,.026),smooth(.74,1,up)*(.3+.5*blush))
-  color = mix(ripe,rgb(.72,.46,.27),smooth(.95,1.06,up+.05*sfbm(q*(4,.4,4),2)))*(1+.10*sfbm(q*2.1,3))
-  rough = .30
+  ripe = mix(rgb(.175,.0025,.0035),rgb(.34,.0075,.0065),smooth(.05,.85,up+.25*blush))
+  ripe = mix(ripe,rgb(.52,.055,.02),smooth(.60,.98,up)*(.12+.8*pale)*(.4+.6*blush))
+  color = mix(ripe,rgb(.66,.42,.24),smooth(.96,1.07,up+.05*sfbm(q*(4,.4,4),2))*(.3+.7*pale))*(1+.10*sfbm(q*2.1,3))
+  rough = .28
   coat = 1
-  coatrough = .045+.08*smooth(-.2,.5,sfbm(q*1.3,3))
-  sss = .8
-  radius = (.13,.025,.018)
+  coatrough = .025+.05*smooth(-.1,.5,sfbm(q*1.3,3))
+  sss = .7
+  radius = (.11,.02,.015)
   displace = .22*sfbm(q*(.42,.3,.42),2)+.035*sfbm(q*1.5,2)
-  bump = .004*sfbm(q*5,3)
+  bump = .003*sfbm(q*5,3)
 
 // Straw-coloured on the sunny side, green and red-brown elsewhere.
 mat pip color=rgb(.62,.40,.10)
@@ -136,39 +136,41 @@ mat pip color=rgb(.62,.40,.10)
   coat = .5
 
 // Limp and light: it bends aside for whatever is heavier.
-mat sepal color=rgb(.16,.29,.055)
+mat sepal color=rgb(.085,.195,.034)
   stock = .8,.1,1
   vein = smooth(.045,.012,abs(p.x))
   side = smooth(.035,.01,abs(fract(p.z*2.6-1.6*abs(p.x))-.5)*.4)*smooth(.02,.1,abs(p.x))
   below = step(n.y,0)
   dry = smooth(.75,1.25,p.z/1.6+.6*sfbm(p*1.2+id*30,3))*step(.6,rnd())
-  color = mix(mix(color,rgb(.30,.38,.17),.6*below)*(1+.4*sfbm(p*2.2+id*20,3))*(1+.55*vein+.3*side),rgb(.26,.15,.06),.8*dry)
-  rough = .55
-  sheen = .25
+  color = mix(mix(color,rgb(.21,.30,.12),.6*below)*(1+.4*sfbm(p*2.2+id*20,3))*(1+.45*vein+.25*side),rgb(.26,.15,.06),.8*dry)
+  rough = .42
+  sheen = .2
   through = .3
   bump = .012*vein+.008*side+.006*sfbm(p*9,3)
 
 def _leaflet long=1.5 wide=.3 curl=.5 : sepal
   extrude 0,0 wide*.8,long*.22 wide,long*.5 wide*.5,long*.8 0,long -wide*.5,long*.8 -wide,long*.5 -wide*.8,long*.22 height .035 smooth warp (p.x,p.y+curl*p.z*p.z/long+.6*p.x*p.x-.1*p.z,p.z)
 
-// Lance-shaped, folded along the middle, with a tooth here and there; the end
-// rolls up or hangs over the shoulder of the berry.
-def _calyx_leaf kinds=9 : sepal
-  l = 1.1..2.1
-  w = l*(.2...28)
-  roll = -.14...6
+// Lance-shaped, folded along the middle, with a tooth here and there. The outer
+// ones lie over the shoulder of the berry and past it, the inner ones stand up
+// and curl back.
+def _calyx_leaf kinds=12 inner=0 : sepal
+  l = mix(1.75..2.6,1.2..1.8,inner)
+  w = l*(.17...23)
+  roll = mix(-.12...3,.3...9,inner)
   extrude 0,0 w*.7,l*.14 w,l*.36 w*1.12,l*.44 w*.86,l*.47 w*.62,l*.7 w*.2,l*.9 0,l -w*.25,l*.88 -w*.7,l*.66 -w*.92,l*.52 -w*1.1,l*.4 -w*.94,l*.32 -w*.66,l*.12 height .028 smooth warp (p.x+.25*(-1..1)*p.z*p.z/l,p.y+(.1...5)*abs(p.x)+roll*p.z*p.z*p.z/(l*l),p.z-.45*max(roll,0)*p.z*p.z*p.z*p.z/(l*l*l))
 
-// A cone, a wedge or a heart, by kind; the seeds crowd at the tip.
+// A cone, a wedge or a heart, by kind; the seeds crowd at the tip, each at the
+// bottom of a pit that meets the next.
 def _strawberry_up kinds=6
   s = .84..1.1
   k = rnd()*50
   group scale .98..1.2,.88..1.25,.84..1
-    lathe 0,0 .42,.06 .98*s,.7 1.46*s,1.75 1.68,2.7 1.45,3.35 .8,3.62 .3,3.5 0,3.45 smooth strawberry_flesh kind k
-      cover 190 spiral press .06 where step(p.y,3.4)*(1+1.5*smooth(2.2,.2,p.y)) ball .06 pip seg 8 scale .72,.42,1.15
-    for i 12
-      _calyx_leaf at 0,3.5+.012*i,0 turn i*31+(-12..12)
-    tube 0,3.4,0 .08,4,.05 .25...5,4.5,.1 radius .07 sepal
+    lathe 0,0 .42,.06 .98*s,.7 1.46*s,1.75 1.68,2.7 1.45,3.35 .8,3.62 .3,3.5 0,3.45 smooth strawberry_flesh kind k pale smooth(.55,.95,rnd())
+      cover 210 spiral press .08,.2 where step(p.y,3.4)*(1+1.2*smooth(2.2,.2,p.y)) ball .062 pip seg 8 scale .78,.6,1.3
+    for i 13
+      _calyx_leaf inner step(8,i) at 0,3.5+.012*i,0 turn i*if(i<8,45,72)+(-14..14)
+    tube 0,3.4,0,.15 .06,3.8,.03,.09 .2...4,4.4,.1,.075 .4...8,4.7..5.2,.2,.07 radius 1 sepal
 
 def strawberry
   _strawberry_up tilt 75..108,0 turn 0..360 scale .8..1.12

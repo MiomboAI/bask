@@ -102,7 +102,8 @@ impl Builder<'_> {
         let mut want: Vec<(String, Want)> =
             ["count", "radius", "spread"].iter().map(|n| (n.to_string(), Want::Value)).collect();
         if c.head == "cover" {
-            // How deep each copy presses in, and where they go.
+            // How deep each copy presses in and how wide a dent it leaves, and
+            // where they go.
             want.push(("press".into(), Want::Value));
             want.push(("where".into(), Want::Field));
             want.push((SPIRAL.into(), Want::Switch));
@@ -201,11 +202,13 @@ impl Builder<'_> {
                     Some(_) => cover::spiral(base, n, keep, &mut rnd),
                     None => cover::strewn(base, &reach, keep, &mut rnd),
                 };
-                let depth = vals.get("press").and_then(|v| v.num()).unwrap_or(0.0);
+                let press = vals.get("press").and_then(|v| v.nums()).unwrap_or_default();
+                let depth = press.first().copied().unwrap_or(0.0);
                 for (i, (mut g, m)) in parts.into_iter().zip(spots).enumerate() {
                     let Some(m) = m else { continue };
                     if depth > 0.0 {
-                        base.dents.borrow_mut().push(Dent { p: m.o, radius: reach[i] * 2.4, depth });
+                        let radius = press.get(1).copied().unwrap_or(2.4 * reach[i]);
+                        base.dents.borrow_mut().push(Dent { p: m.o, radius, depth });
                     }
                     g.transform(&(m * Xf::translate(v3(0.0, -depth, 0.0))));
                     out.repeat(&g, i);
