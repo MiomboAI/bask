@@ -149,11 +149,17 @@ fn digits(c: &[char], i: &mut usize) -> f32 {
 }
 
 fn number(c: &[char], i: &mut usize, span: Span) -> Result<Tok> {
+    let s = *i;
     let v = digits(c, i);
     let is_digit = |k: usize| c.get(k).is_some_and(|d| d.is_ascii_digit());
     if c.get(*i) == Some(&':') && is_digit(*i + 1) {
         *i += 1;
         return Ok(Tok::Num(v + digits(c, i) / 60.0, Unit::Clock));
+    }
+    // `.009..021` lacks a point: it would go up to 21.
+    if c[s] == '0' && is_digit(s + 1) {
+        let said: String = c[s..*i].iter().collect();
+        return err(span, format!("{said} begins with 0: .{said} or {}? A range between fractions has three points: .1...2", said.trim_start_matches('0')));
     }
     let mut dims = vec![v];
     while c.get(*i) == Some(&'x') && (is_digit(*i + 1) || (c.get(*i + 1) == Some(&'.') && is_digit(*i + 2))) {
@@ -194,6 +200,16 @@ mod tests {
         assert_eq!(toks("1..2.5"), [Tok::Num(1.0, Unit::None), Tok::Op(".."), Tok::Num(2.5, Unit::None)]);
         assert_eq!(toks("p.x*.5")[3..], [Tok::Op("*"), Tok::Num(0.5, Unit::None)]);
         assert_eq!(toks("50% // note"), [Tok::Num(0.5, Unit::Percent)]);
+        assert_eq!(toks("0.5 0 10 07:30"), [Tok::Num(0.5, Unit::None), Tok::Num(0.0, Unit::None), Tok::Num(10.0, Unit::None), Tok::Num(7.5, Unit::Clock)]);
         assert_eq!(toks("1.5e3 2e-1s"), [Tok::Num(1500.0, Unit::None), Tok::Num(0.2, Unit::Time)]);
+    }
+
+    /// A point that has been forgotten makes a number a thousand times larger:
+    /// what begins with 0 is asked about.
+    #[test]
+    fn a_forgotten_point_is_asked_about() {
+        assert_eq!(toks(".009...021"), [Tok::Num(0.009, Unit::None), Tok::Op(".."), Tok::Num(0.021, Unit::None)]);
+        let e = lex("ball .009..021", 0).err().expect("no such number");
+        assert!(e.msg.contains(".021 or 21?") && e.span.col == 12, "{e:?}");
     }
 }

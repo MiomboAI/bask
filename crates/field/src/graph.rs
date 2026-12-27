@@ -113,8 +113,8 @@ pub enum Tex {
     /// Outputs: near, gap, id, share of variance lost, gradient of near (3)
     /// and of gap (3).
     Cells,
-    /// Random number per integer cell. Outputs: value, lost variance.
-    PerCell,
+    /// A number drawn by lot for each value. Outputs: it, lost variance.
+    Lot,
     /// Fractional and whole part of x. Outputs: fraction, its lost variance,
     /// whole, slope of the fraction, slope of the whole.
     Saw,
@@ -139,7 +139,7 @@ impl Tex {
     /// Variance filtered out of output `i`: another output and a factor.
     fn lost(self, i: u8) -> Option<(u8, f32)> {
         match (self, i) {
-            (Tex::Layers { .. } | Tex::PerCell | Tex::Saw, 0) => Some((1, 1.0)),
+            (Tex::Layers { .. } | Tex::Lot | Tex::Saw, 0) => Some((1, 1.0)),
             (Tex::Cells, 0..=2) => Some((3, noise::CELLS_VARIANCE[i as usize])),
             _ => None,
         }

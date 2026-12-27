@@ -29,6 +29,9 @@ pub enum Want {
     Named,
     /// Turned on by naming it.
     Switch,
+    /// The same, to as much as the number behind it says, if there is one:
+    /// `woods`, `woods 60m`.
+    Amount,
     /// A material, or a colour or a treatment for the one it has.
     Mat,
     /// An expression over `p`.
@@ -44,7 +47,7 @@ impl Want {
     /// Is that the kind of value it takes?
     pub fn suits(self, v: &Val) -> bool {
         match self {
-            Want::Number | Want::Named => matches!(v, Val::Num(..)),
+            Want::Number | Want::Named | Want::Amount => matches!(v, Val::Num(..)),
             Want::Size => matches!(v, Val::Num(..) | Val::Vec(_)),
             Want::Text => matches!(v, Val::Text(_)),
             Want::Color => matches!(v, Val::Color(_)),
@@ -55,7 +58,7 @@ impl Want {
 
     fn what(self) -> &'static str {
         match self {
-            Want::Number | Want::Named => "a number",
+            Want::Number | Want::Named | Want::Amount => "a number",
             Want::Size => "one to three lengths",
             Want::Text => "text in quotes",
             Want::Color => "a colour",
@@ -70,6 +73,8 @@ impl Want {
 #[derive(Default)]
 pub struct Got {
     pub vals: HashMap<String, Val>,
+    /// Parameters that were turned on without a word about how much.
+    pub plainly: Vec<String>,
     /// Kinds of things given to named parameters.
     pub things: HashMap<String, String>,
     pub points: Vec<Vec<f32>>,
@@ -267,6 +272,10 @@ impl Builder<'_> {
                 if self.lib.mats.contains_key(w) {
                     g.kind = self.as_material(&l.here().e);
                 }
+                l.i += 1;
+            }
+            Want::Amount if !next.is_some_and(|a| self.is_amount(&a.e, l)) => {
+                g.plainly.push(name.clone());
                 l.i += 1;
             }
             Want::Thing if next.is_some_and(|a| self.kind(&a.e).is_some()) => {
@@ -676,6 +685,13 @@ impl<'c> Cursor<'c> {
     /// The next argument as numbers.
     pub fn numbers(&mut self, b: &mut Builder, what: &str, at: Span) -> Result<Vec<f32>> {
         self.value(b, what, at)?.nums().map_or(err(at, format!("{what} needs a number")), Ok)
+    }
+
+    pub fn number(&mut self, b: &mut Builder, what: &str, at: Span) -> Result<f32> {
+        match self.numbers(b, what, at)?[..] {
+            [n] => Ok(n),
+            _ => err(at, format!("{what} takes one number")),
+        }
     }
 }
 

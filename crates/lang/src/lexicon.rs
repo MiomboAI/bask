@@ -2,7 +2,7 @@
 //! word's definition and the comment above that, and for a thing also from the
 //! thing itself, built as it is when nothing more is said about it.
 
-use crate::ast::{Arg, Def, Expr, Span};
+use crate::ast::{Arg, Def, Expr, Span, OFF};
 use crate::build::{Cache, Library, KINDS};
 use crate::bunch::CUT;
 use crate::error::closeness;
@@ -26,8 +26,6 @@ const LIKE: usize = 6;
 /// Parameters by which a definition talks to the program: they are not for an
 /// author to set.
 const INNER: [&str; 4] = [KINDS, CUT, COARSE, CROWD];
-/// The default of a switch.
-const OFF: &str = "off";
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -189,6 +187,7 @@ fn judged(lib: &Library, default: &Expr) -> (Takes, String) {
     let plain = |v: &Val| v.nums().map_or(String::new(), |n| n.iter().map(f32::to_string).collect::<Vec<_>>().join(","));
     match default {
         Expr::Name(n) if n == OFF => return (Takes::Word, String::new()),
+        e if e.usual().is_some() => return (Takes::Number, format!("{OFF}|{}", e.usual().map_or(String::new(), |e| judged(lib, e).1))),
         Expr::Name(n) if lib.mats.contains_key(n) => return (Takes::Material, n.clone()),
         Expr::Range(a, b) => {
             let ends = [a, b].map(|e| value(e, 0).map_or(String::new(), |v| plain(&v)));
@@ -265,6 +264,7 @@ mod tests {
         assert_eq!(of("book", "h"), is(Takes::Number, "2.2..3.6"));
         assert_eq!(of("book", "cover"), is(Takes::Material, "bookcloth"));
         assert_eq!(of("tree", "birch"), is(Takes::Word, ""));
+        assert_eq!(of("ground", "woods"), is(Takes::Number, "off|24000"));
         assert_eq!(of("tulip", "stage"), is(Takes::Number, "by chance"));
         assert_eq!(of("tulip", KINDS), None);
         // From the parent, which was given another value.

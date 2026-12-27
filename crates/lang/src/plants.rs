@@ -2,13 +2,28 @@
 //! which a definition draws at random: `seed 0..99999`.
 
 use crate::prims::D::*;
-use crate::prims::Prim;
+use crate::prims::{Args, Prim};
 use em_geo::bloom::Bloom;
+use em_geo::dew::Dew;
 use em_geo::plants::{Bristles, Clump, Fallen, Fronds, Leaf};
 use em_geo::profile::spline3;
 use em_geo::rocks::Rock;
-use em_geo::runnels::Runnels;
-use em_geo::tree::{Foliage, Tree};
+use em_geo::runnels::{Runnels, BIG};
+use em_geo::tree::{Foliage, Tree, WHOLE};
+
+fn clump(a: &Args) -> Clump {
+    Clump {
+        count: a.count("count", 100_000),
+        radius: a.num("radius"),
+        height: a.num("height"),
+        width: a.num("width"),
+        lean: a.num("lean"),
+        curl: a.num("curl"),
+        fold: a.num("fold"),
+        seg: a.num("seg").clamp(1.0, 64.0) as usize,
+        seed: a.num("seed") as u32,
+    }
+}
 
 pub const PLANTS: &[Prim] = &[
     Prim {
@@ -26,18 +41,34 @@ pub const PLANTS: &[Prim] = &[
         ],
         points: false,
         make: |a| {
-            let c = Clump {
-                count: a.count("count", 100_000),
-                radius: a.num("radius"),
-                height: a.num("height"),
-                width: a.num("width"),
-                lean: a.num("lean"),
-                curl: a.num("curl"),
-                fold: a.num("fold"),
-                seg: a.num("seg").clamp(1.0, 64.0) as usize,
-                seed: a.num("seed") as u32,
-            };
-            Ok(c.mesh())
+            Ok(clump(a).mesh())
+        },
+    },
+    Prim {
+        // Dew on `blades` with the same settings and the same seed: beads of
+        // radius `size` along the edges, `every` so many cm where it is dry and
+        // side by side where it is wet, `fine` ones for every cm² of a face
+        // that is covered, and `drops` large ones on every blade, on average.
+        name: "dew",
+        params: &[
+            ("count", Req),
+            ("height", Req),
+            ("width", Num(0.4)),
+            ("radius", Num(2.0)),
+            ("lean", Num(14.0)),
+            ("curl", Num(45.0)),
+            ("fold", Num(0.0)),
+            ("seg", Num(5.0)),
+            ("seed", Num(0.0)),
+            ("size", Num(0.018)),
+            ("every", Num(0.12)),
+            ("fine", Num(220.0)),
+            ("drops", Num(0.4)),
+        ],
+        points: false,
+        make: |a| {
+            let d = Dew { on: clump(a), size: a.num("size").max(1e-3), every: a.num("every").max(0.01), fine: a.num("fine"), drops: a.num("drops") };
+            Ok(d.mesh())
         },
     },
     Prim {
@@ -230,6 +261,8 @@ pub const PLANTS: &[Prim] = &[
             ("widest", Num(0.45)),
             ("forks", Num(1.0)),
             ("stubs", Num(0.0)),
+            ("whole", Num(WHOLE)),
+            ("stout", Num(1.0)),
             ("roots", Num(0.0)),
             ("limbs", Num(30.0)),
             ("twigs", Num(12.0)),
@@ -254,6 +287,8 @@ pub const PLANTS: &[Prim] = &[
                 widest: a.num("widest"),
                 forks: a.count("forks", 12),
                 stubs: a.count("stubs", 200),
+                whole: a.num("whole"),
+                stout: a.num("stout"),
                 roots: a.count("roots", 40),
                 limbs: a.count("limbs", 400),
                 twigs: a.count("twigs", 100),
@@ -305,13 +340,19 @@ pub const PLANTS: &[Prim] = &[
     },
     Prim {
         name: "runnels",
-        params: &[("across", Req), ("up", Req), ("thick", Num(1.0)), ("time", Num(0.0)), ("seed", Num(0.0))],
+        params: &[("across", Req), ("up", Req), ("thick", Num(1.0)), ("big", Num(BIG)), ("runs", Num(1.0)), ("wind", Num(0.0)), ("greasy", Num(0.0)), ("drawn", Num(0.0)), ("detail", Num(1.0)), ("time", Num(0.0)), ("seed", Num(0.0))],
         points: false,
         make: |a| {
             let r = Runnels {
                 wide: a.num("across").clamp(1.0, 400.0),
                 high: a.num("up").clamp(1.0, 400.0),
                 thick: a.num("thick").clamp(0.0, 4.0),
+                big: a.num("big").clamp(0.03, 0.4),
+                runs: a.num("runs").clamp(0.0, 4.0),
+                wind: a.num("wind").clamp(-60.0, 60.0),
+                greasy: a.num("greasy").clamp(0.0, 1.0),
+                drawn: a.num("drawn").clamp(0.0, 1.0),
+                detail: a.num("detail").clamp(0.1, 20.0),
                 time: a.num("time"),
                 seed: a.num("seed") as u32,
             };

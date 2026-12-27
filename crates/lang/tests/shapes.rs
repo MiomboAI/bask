@@ -33,6 +33,38 @@ fn a_cut_shows_the_inner_material() {
     }
 }
 
+/// Water on the level is as round as its foot. On a slope it hangs downhill, and
+/// where that is too steep for so much of it, it is told.
+#[test]
+fn water_lies_as_it_would() {
+    let bead = |words: &str| items(&format!("bead .4,.4,.17 {words} water"))[0].shape.mesh.clone();
+    let middle = |m: &Mesh| {
+        let top = m.p.iter().copied().reduce(|a, b| if b.y > a.y { b } else { a }).unwrap();
+        assert!(volume(m) > 0.0);
+        top.x
+    };
+    let (level, slope) = (bead(""), bead("slope 60"));
+    assert!(middle(&level).abs() < 0.02 && middle(&slope) > 0.02, "{} {}", middle(&level), middle(&slope));
+    assert!((volume(&slope) / volume(&level) - 1.0).abs() < 0.12, "{} {}", volume(&slope), volume(&level));
+    let film = Film::compile("bead 2,2,1.4 slope 90 water\nvoid").unwrap();
+    let e = film.stage(0, Cache::default()).and_then(|mut s| s.scene(0)).err().expect("it runs down");
+    assert!(e[0].msg.contains("does not hold"), "{e:?}");
+}
+
+/// No two windows are alike, but the same one stays as it is.
+#[test]
+fn every_pane_has_its_own_rain() {
+    let drops = |src: &str| items(src).iter().map(|i| i.shape.mesh.p.clone()).filter(|p| p.len() > 1000).collect::<Vec<_>>();
+    let two = drops("rainpane 20 20 at -15,0\nrainpane 20 20 at 15,0");
+    assert!(two.len() == 2 && two[0] != two[1]);
+    assert_eq!(two, drops("rainpane 20 20 at -15,0\nrainpane 20 20 at 15,0"));
+    // A drizzle has left small ones only, and a camera close by gets finer ones.
+    let count = |words: &str| drops(&format!("rainpane 20 20 seed 3 runs 0 {words}")).iter().map(Vec::len).sum::<usize>();
+    assert!(count("detail 3") > count("") * 5 / 4, "{} {}", count("detail 3"), count(""));
+    let deep = |words: &str| drops(&format!("rainpane 20 20 seed 3 runs 0 {words}"))[0].iter().map(|p| p.z.abs()).fold(0.0, f32::max);
+    assert!(deep("big .1") < 0.6 * deep("") && deep("greasy 1") > 1.3 * deep(""), "{} {} {}", deep("big .1"), deep(""), deep("greasy 1"));
+}
+
 /// Is every edge shared by two triangles that run along it in opposite ways?
 fn closed(m: &Mesh) -> bool {
     let key = |i: u32| m.p[i as usize].map(|v| (v * 1e3).round()).map(|v| if v == 0.0 { 0.0 } else { v });

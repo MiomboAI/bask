@@ -1,7 +1,7 @@
 //! Whole programs: definitions, shots, and the scene at any instant.
 
 use crate::ast::*;
-use crate::build::{Builder, Cache, Library, Names, STAGE};
+use crate::build::{is_taken, Builder, Cache, Library, Names, STAGE};
 use crate::error::Error;
 use crate::eval::{Clock, COLORS};
 use crate::events::{Event, Story};
@@ -166,6 +166,10 @@ impl Film {
         let mut waiting = vec![];
         for s in idiom::canonical(parse(src, 0)?, &f.lib) {
             let c = match &s.kind {
+                StmtKind::Def(d) if d.role == Role::Object && !is_look(d) && is_taken(&d.name) => {
+                    errors.push(Error { span: d.span, msg: format!("{} is a word of the language itself: give your own thing another name", d.name) });
+                    continue;
+                }
                 _ if f.define(&s) => continue,
                 StmtKind::Cmd(c) => c,
                 _ => {

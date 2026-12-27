@@ -171,6 +171,16 @@ pub struct Builder<'a> {
 /// Heads that describe the picture: collected, then handled by `film`.
 pub const STAGE: &[&str] = &["camera", "look", "sky", "sun", "moon", "haze", "wind", "light", "title"];
 
+/// Heads that describe the film itself.
+const REEL: &[&str] = &["film", "shot", "fade"];
+
+/// Is this a word of the language itself, which nobody can give a meaning of
+/// their own? A statement that begins with it would not find that.
+pub(crate) fn is_taken(head: &str) -> bool {
+    let commands = [REEL, STAGE, SOUND, ARRANGE, ACTS, VISTA, &[GROUP, HANG]];
+    commands.iter().any(|c| c.contains(&head)) || prims::find(head).is_some() || lamps::find(head).is_some()
+}
+
 /// Heads a block whose objects are placed by their own coordinates and then
 /// move as one.
 pub(crate) const GROUP: &str = "group";
@@ -613,7 +623,7 @@ impl<'a> Builder<'a> {
             self.env.timed |= timed;
             (got?, timed)
         };
-        let Got { mut vals, mat, kind, edits, mut parts, said, place, .. } = got;
+        let Got { mut vals, plainly, mat, kind, edits, mut parts, said, place, .. } = got;
         // `ground sand` is made of sand, where `tree birch` is not made of
         // planks: it names what it is made of itself.
         let mat = mat.or(kind.filter(|_| !def.base.is_empty()));
@@ -648,6 +658,10 @@ impl<'a> Builder<'a> {
             match (kind, &p.default) {
                 (Want::Switch, _) => {
                     vals.entry(p.name.clone()).or_insert(Val::k(0.0));
+                }
+                (Want::Amount, usual) if !vals.contains_key(&p.name) => {
+                    let on = usual.as_ref().and_then(Expr::usual).filter(|_| plainly.contains(&p.name));
+                    vals.insert(p.name.clone(), on.map_or(Ok(Val::k(0.0)), |e| self.env.value(e, at))?);
                 }
                 (Want::Mat, _) if part.as_ref() == Some(&p.name) => skin.set_part(&p.name, skin.main()),
                 (Want::Mat, Some(e)) => {
@@ -687,7 +701,8 @@ impl<'a> Builder<'a> {
     /// What a parameter of a definition accepts, as its default shows.
     fn kind_of(&self, p: &Param) -> Want {
         match &p.default {
-            Some(Expr::Name(n)) if n == "off" => Want::Switch,
+            Some(Expr::Name(n)) if n == OFF => Want::Switch,
+            Some(e) if e.usual().is_some() => Want::Amount,
             Some(e) if self.library_material(e).is_some() => Want::Mat,
             Some(Expr::Str(_)) => Want::Text,
             Some(e) if is_color(e) => Want::Color,

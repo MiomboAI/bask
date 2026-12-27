@@ -46,10 +46,11 @@ burns by itself.
 **Camera** on the `shot` line: lens, stop; `on X`; `macro close medium wide` or
 `fill 70%` of the height; `top high low` or `up 25`; `left right back` or `around
 40`; moves `push pull orbit truck rise pan tip zoom`, each with an amount (`push
-20%`, `truck left 30cm`, `orbit 40`) spread over the shot; `focus X`, `rack A B
-1..2.5`, `handheld`. Exact: `from x,y,z to x,y,z on X`, y from the top of the
-place's table; from the floor outdoors or if you bring a table (74 high).
-**Look** on a shot or for the film: `look kodak|fuji|cinestill|noir`, `moody
+20%`, `truck left 30cm`, `orbit 40`) spread over the shot; `focus X` (a thing, a
+point or cm), `rack A B 1..2.5`, `roll 5`, `handheld`. Exact: `from x,y,z to x,y,z on X`, y
+from the top of the place's table; from the floor outdoors or if you bring a
+table (74 high).
+**Look** on a shot or for the film: `look kodak|fuji|cinestill|noir|digital`, `moody
 bright faded warm cool`, `ev -.5`, `grain`. `fade in 1s`, `fade out 1s`.
 **Titles** `title "MORNING" "a film about coffee"`, `low top left`, `serif`, `1..3s`.
 **Sound** What moves, pours and stands around is heard by itself. `music piano
@@ -73,8 +74,9 @@ beach` and `ground grass cliffs` have water ahead of the origin, `ground leaves
 brook` a stream that passes on the right, and with `waterfall` it comes over a
 ledge ahead, 3 m high. `ground asphalt puddles .5` is wet, and `rained` leaves
 rings of rain on it, as on a `sea rained`. Hedges, a farm and firs on the heights
-close the view, a belt of `woods` closes it nearer by, `bare` ground is empty,
-`high 40` lets the grass grow.
+close the view, a belt of `woods` closes it nearer by (`woods 60m`: so far off),
+`bare` ground is empty. Grass is as tall as `high 40`, `lush` if full of sap, and
+`dewy` in the morning.
 `land EXPR(p) [material]` is the bare surface, with `eroded(p/40000)` for worn
 heights. `sea` is open water with waves for the wind (`sea fetch 5 swell 0`: 5 km
 of water upwind, no old waves), at height 0 (`at 0,-300,0`: lower); land stands
@@ -83,7 +85,7 @@ out of it, whose origin is at 0. `ship` is a coaster for its horizon.
 (`birch|pine|fir`) a wood of all ages with ferns, bushes and what fell. By themselves: `tree birch|pine|fir|palm 12m`, `bush
 fern tuft tallgrass reed litter`, `rock 30 mossy .5` (radius) and `stones`; flowers `daisy poppy
 tulip rose cornflower buttercup sunflower` in any colour, with a `head` to look
-at (`close on f.head`); `cover 1600 dewdrop` under a `tuft h 18` for dew.
+at (`close on f.head`); `tuft h 18 beads` has dew along its blades.
 `sow tuft every 6 where EXPR(p) to 50m` covers land with copies of anything
 (`vary .6` for old and young, `sway 0` out of the wind), fine near the lens and
 coarse far away.
@@ -91,7 +93,9 @@ coarse far away.
 fill the air around the camera (`thick 2`: twice as many); `fall ball .4 gold
 every 40 speed 90` does so with anything: cm between neighbours and cm/s, optional
 `flutter 8` (cm to the sides), `spin .5`, `to 20m`, `where EXPR(p)`. `rainpane 60
-40` is a window to look out through, with rain running down its far side.
+40` is a window to look out through, with rain running down its far side (`runs
+0`: only clinging to it, `wind 30` slanting, `greasy 1` in steep drops, `drawn .5`
+out by the wind of a train).
 
 ## physics
 
@@ -134,9 +138,10 @@ plants grow, `where EXPR(p)`). `group turn t*20` moves the things in its block,
 placed by coordinates, as one. `for i 10`, `if a>b`, `else`. `.9..1.1,1,.9..1.1`
 is random by axis. Chance is the same in every shot: `bunch 9 tulip in vase`
 gives one bouquet.
-**Light** `sun up 35 around -110`, `sky broken|cumulus|hazy`, `sky torn .5` (half
-as hazy as a clear day), `haze 80m low` (near the ground), `light at x,y,z on
-mug`. Fixtures have a shape to be mirrored:
+**Light** `sun up 35 around -110`, `moon -20` (none, under a `sky night`), `sky
+broken|cumulus|hazy`, `sky torn .5` (half as hazy as a clear day), `haze 80m low`
+(near the ground), `haze 80m high 25m` (half as thick every 25 m further up),
+`light at x,y,z on mug`. Fixtures have a shape to be mirrored:
 `light window|softbox|strip|dish|lantern|desklamp|candles|garland|chandelier|neon|
 tv|fireplace|streetlamp|headlights left`. Lights stay where the shot begins and
 light the place as well.
@@ -161,9 +166,10 @@ What is not said is judged by what stands there: height, side, lens and stop, an
 how far off the middle the subject goes. A side in words gives way a little where
 outlines touch; `around 0 shift 0` is square and centred. `turn 0` lays something
 straight that says no place.
-**Look** stocks `kodak fuji cinestill noir vintage documentary`, leanings `moody
+**Look** stocks `kodak fuji cinestill noir vintage documentary`, or `digital` for a
+sensor in place of film: crisp, white where it is full, with noise for grain. Leanings `moody
 bright soft punchy faded warm cool mono clean`, and `contrast saturation grain
-bloom halation vignette` with a value (1 is plenty).
+bloom halation ghost vignette` with a value (1 is plenty).
 **Titles** further lines are smaller; `low top left right`, `small large huge` or
 `size 8%` (capitals, of the height), `serif light bold`, a colour, `1..3s`, `fade
 .5`, `on black`. Without a place or a colour they go where the picture is calm,
@@ -188,14 +194,18 @@ puddle) is let into whatever carries it:
 def vase h=24 r=7 : porcelain           // default material
   lathe 0,0 r*.5,0 r,h*.4 r*.35,h*.85 r*.5,h shell .4 smooth
 ```
-A parameter may be text: `def crate say="FRAGILE"`, used as `crate say "GLASS"`.
+A parameter may be text: `def crate say="FRAGILE"`, used as `crate say "GLASS"`;
+or off until it is named: `def crate open=off dusty=off|.5` for `crate open`, `crate
+dusty` (.5) and `crate dusty .2`.
 A parameter called `kinds` (`def berry kinds=6`) limits how many different
 copies there are; copies of a kind share their shapes. `def book cover=leather :
 cover` makes that parameter the main material. A setting of the material wins
 over a variable of the same name: `ball r ripe ripe`.
 **Shapes** `box w,h,d round r`, `ball r`, `cyl r h top r2 hole r`, `disc r`, `sheet
 w,d`, `lathe r,y ..`, `extrude x,z .. height h hole r`, `tube x,y,z[,r] .. radius r
-flat 1`, `band x,y .. width w thick t` (a strip: pages, straps), `text "OPEN" 12
+flat 1`, `band x,y .. width w thick t` (a strip: pages, straps), `bead
+.4,.3,.2` (water on what it lies on: length, width, height; `slope 60 tail .5`
+where that leans, `uneven .2`), `text "OPEN" 12
 depth 2 [serif bold light]` (letters 12 high; `flat` lies down, thin it looks
 printed; `engraved` is a slab with sunk letters). Points may be a formula in `u`,
 0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2` is a spring.
@@ -247,7 +257,10 @@ film clear through sss opacity glow bump displace ior thin tint depth radius
 rank` (`haze`: share of a wide skirt around the highlight; `film`: nm;
 `displace`, from `p`, `uv` and `n` only, is real geometry).
 **Functions** `noise fbm ridge` (p, octaves, gain; 0 to 1, `snoise sfbm` sway
-about 0), `waves` (water that runs along x, y is its clock), `spots scratch cells crack cellid hash smooth step mix clamp min max
+about 0), `waves` (water that runs along x, y is its clock), `spots scratch`, `cells` (how far
+to the nearest of points strewn one to a unit), `crack` (to the border between
+two), `cellid` (a number from 0 to 1 for the nearest), `hash` (another for each
+value: of `floor(x)` one per unit), `smooth step mix clamp min max
 smin abs sin cos len dot norm angle fract floor pow if`, operators `+ - * / % ^ <
 >= == & |`. Patterns too fine for a pixel turn into their mean and into
 roughness.

@@ -1,7 +1,7 @@
 // Morning sun in the mist between old trees.
 forest
 sun 24 back
-haze 35m
+haze 40m high 5m
 wind 2 left
 sound birds
 sound wind -10

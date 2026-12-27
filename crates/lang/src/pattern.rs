@@ -195,7 +195,7 @@ impl Env {
             "cells" => self.texture(Tex::Cells, 0, p),
             "cellid" => self.texture(Tex::Cells, 2, p),
             "crack" => self.texture(Tex::Cells, 1, p),
-            _ => self.texture(Tex::PerCell, 0, p),
+            _ => self.texture(Tex::Lot, 0, p),
         })
     }
 

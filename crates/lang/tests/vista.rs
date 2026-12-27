@@ -274,6 +274,19 @@ fn only_fog_is_made_of_droplets() {
     assert_eq!(round("room", "haze 8m"), 0.0);
 }
 
+/// `woods 60m` begin there, and `woods` alone where they always have.
+#[test]
+fn woods_stand_as_far_off_as_told() {
+    let nearest = |words: &str| {
+        let s = &scenes(&format!("ground grass {words}\nshot 2s 35mm from 0,160,400 to 0,160,-3000\n"), &[0.0])[0];
+        // Nothing else reaches as high as that.
+        let points = s.items.iter().flat_map(|i| i.shape.mesh.p.iter().map(|p| i.xf[0].point(*p)));
+        points.filter(|p| p.y > 400.0).map(|p| p.x.hypot(p.z)).fold(f32::INFINITY, f32::min)
+    };
+    let (near, far) = (nearest("woods 60m"), nearest("woods"));
+    assert!((3000.0..8000.0).contains(&near) && (12_000.0..32_000.0).contains(&far), "{near} {far}");
+}
+
 /// Mist hangs in wisps, and goes where the wind goes. If nobody speaks of wind
 /// the air stirs all the same.
 #[test]

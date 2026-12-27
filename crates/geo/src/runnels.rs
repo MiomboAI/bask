@@ -4,20 +4,29 @@
 //! has the same corners at all times, close to where they were, so it blurs
 //! like anything that moves and is quick to trace again.
 
+use crate::drops::{self, drop, Drop};
 use crate::Mesh;
 use em_base::hash::{combine, mix32, unit, Rng};
 use em_base::{v3, V3};
 use std::collections::HashMap;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 /// Drops that settle per cm² for `thick` 1, as far as there is room.
 const DROPS: f32 = 8.0;
-/// Radius of the smallest and the largest drop that clings to glass, cm.
-const SIZES: (f32, f32) = (0.02, 0.26);
+/// Radius of the largest drop that clings to glass in an ordinary rain, cm, and
+/// of the smallest: a drizzle leaves finer ones, down to a share of its largest.
+pub const BIG: f32 = 0.26;
+const SMALL: f32 = 0.02;
+const FINEST: f32 = 0.2;
+/// Size of the patches, in cm, on which gusts have left more or less rain, and
+/// how much of it the poorest has. The finer the rain, the more evenly it falls:
+/// so much for the finest, and so much less per cm of its largest drop.
+const PATCH: f32 = 6.0;
+const POOR: f32 = 0.15;
+const EVEN: (f32, f32) = (0.75, 3.0);
 /// Small drops outnumber large ones by this power of the radius.
 const POWER: f32 = 2.3;
-/// Height of a drop over its radius: water meets glass that is not quite
-/// clean at about fifty degrees.
+/// Height of one that runs over its radius.
 const STEEP: f32 = 0.47;
 /// Tracks per cm of width on which now and then a drop runs down, and seconds
 /// between two of them there, more or less.
@@ -32,16 +41,47 @@ const STOPS: u32 = 7;
 const LEFT: u32 = 70;
 /// Most drops that are made; the smallest on a large pane, which is seen from
 /// further away, are left out.
-const MOST: f32 = 10_000.0;
-/// Rings and corners of a drop up to this radius, relative to the side of a
-/// square as large as the pane.
-const DETAIL: [(f32, (usize, usize)); 3] = [(0.0013, (1, 8)), (0.0026, (2, 10)), (f32::INFINITY, (3, 16))];
+const MOST: f32 = 15_000.0;
+/// Up to which radius, relative to the side of a square as large as the pane,
+/// a drop is made from which net, and every how many-th of its corners and
+/// rings: as fine as can be seen where the pane fills the picture. The smallest
+/// are not as wide as a pixel there.
+const DETAIL: [(f32, Fine); 6] = [
+    (0.0008, Fine { net: 0, corners: 2, rings: 6 }),
+    (0.0022, Fine { net: 0, corners: 1, rings: 6 }),
+    (0.0045, Fine { net: 0, corners: 1, rings: 3 }),
+    (0.0065, Fine { net: 1, corners: 1, rings: 3 }),
+    (0.022, Fine { net: 2, corners: 1, rings: 2 }),
+    (f32::INFINITY, Fine { net: 2, corners: 1, rings: 1 }),
+];
+
+#[derive(Copy, Clone)]
+struct Fine {
+    net: usize,
+    corners: usize,
+    rings: usize,
+}
 
 /// The drops on a pane, seen from the front, its foot in the origin.
 pub struct Runnels {
     pub wide: f32,
     pub high: f32,
     pub thick: f32,
+    /// Radius of the largest that clings to it.
+    pub big: f32,
+    /// How often drops run down it, relative to an ordinary rain.
+    pub runs: f32,
+    /// By how much wind makes them lean, in degrees: to the right above.
+    pub wind: f32,
+    /// Glass that has not been cleaned for long, or is waxed: from 0 to 1. Water
+    /// stands on it in steep drops.
+    pub greasy: f32,
+    /// How far the wind has drawn them out, from 0 to 1: some of them to more
+    /// than twice their width, blunt at one end and narrow at the other.
+    pub drawn: f32,
+    /// How much finer they are made than for a picture that shows all of it: 2
+    /// for one that shows half its width.
+    pub detail: f32,
     pub time: f32,
     pub seed: u32,
 }
@@ -80,6 +120,18 @@ fn wander(key: u32, x: f32) -> f32 {
     let i = x.floor();
     let at = |k: f32| unit(combine(key, (i + k) as i32 as u32)) * 2.0 - 1.0;
     at(0.0) + (at(1.0) - at(0.0)) * smooth(0.0, 1.0, x - i)
+}
+
+/// Share of the rain that has met the pane at `p`, from `poor` to 1.
+fn wetted(key: u32, p: V3, poor: f32) -> f32 {
+    let cloud = |key: u32, x: f32, y: f32| {
+        let (row, j) = (y.floor(), y - y.floor());
+        let at = |k: f32| wander(combine(key, (row + k) as i32 as u32), x);
+        at(0.0) + (at(1.0) - at(0.0)) * smooth(0.0, 1.0, j)
+    };
+    let [x, y] = [p.x, p.y].map(|v| v / PATCH);
+    let much = cloud(key, x, y) + 0.6 * cloud(key ^ 1, x * 2.7, y * 2.7);
+    poor + (1.0 - poor) * smooth(-0.7, 0.7, much)
 }
 
 impl Track {
@@ -127,7 +179,7 @@ impl Run<'_> {
 
 impl Runnels {
     fn tracks(&self) -> Vec<Track> {
-        let n = ((self.wide * TRACKS * self.thick).ceil() as usize).max(1);
+        let n = (self.wide * TRACKS * self.thick * self.runs).ceil() as usize;
         let track = |k: usize| {
             let key = combine(self.seed ^ 0x2a11, k as u32);
             let u = |i: u32| unit(combine(key, i));
@@ -144,18 +196,20 @@ impl Runnels {
         (0..n).map(track).collect()
     }
 
-    fn detail(&self, r: f32) -> (usize, usize) {
-        let r = r / (self.wide * self.high).sqrt();
+    fn detail(&self, r: f32) -> Fine {
+        let r = r * self.detail / (self.wide * self.high).sqrt();
         DETAIL.iter().find(|d| r < d.0).expect("the last holds for all").1
     }
 
     pub fn mesh(&self) -> Mesh {
         let mut m = Mesh::default();
         let tracks = self.tracks();
-        for (p, r, key) in self.settled() {
+        let settled = self.settled();
+        drops::prepare(std::array::from_fn(|n| settled.iter().any(|(_, r, _)| self.detail(*r).net == n)), self.greasy);
+        for (p, r, key) in settled {
             let near = tracks.iter().filter(|t| (p.x - t.x).abs() < 2.5);
             let size = near.map(|t| self.spared(t, p, r, key)).fold(1.0, f32::min);
-            bead(&mut m, p, r, size, key, self.detail(r));
+            self.bead(&mut m, Place { at: p, lean: self.lean(r, key) }, r, size, key);
         }
         for t in &tracks {
             self.trail(&mut m, t);
@@ -188,26 +242,46 @@ impl Runnels {
     /// each keeps some room to itself, from which it has drawn the water.
     fn settled(&self) -> Vec<(V3, f32, u32)> {
         let n = self.wide * self.high * DROPS * self.thick;
-        let (lo, hi) = (SIZES.0.powf(1.0 - POWER), SIZES.1.powf(1.0 - POWER));
+        let small = SMALL.min(self.big * FINEST);
+        let (lo, hi) = (small.powf(1.0 - POWER), self.big.powf(1.0 - POWER));
         let radius = |i: usize| (hi + (lo - hi) * (i as f32 + 0.5) / n).powf(1.0 / (1.0 - POWER));
-        let cell = SIZES.1 * 2.4;
-        let mut near: HashMap<(i32, i32), Vec<(V3, f32)>> = HashMap::new();
+        let cell = self.big * 2.5 * Pull::longest(self.drawn);
+        let poor = (EVEN.0 - EVEN.1 * self.big).max(POOR);
+        let mut near: HashMap<(i32, i32), Vec<Ground>> = HashMap::new();
         let mut rng = Rng::new(self.seed ^ 0xd209);
         let mut out = vec![];
         for i in 0..n.min(MOST) as usize {
-            let r = radius(i);
+            let (r, key) = (radius(i), combine(self.seed, i as u32));
+            let mut own = self.ground(r, key);
             for _ in 0..8 {
                 let p = v3((rng.f() - 0.5) * self.wide, rng.f() * self.high, 0.0);
+                if rng.f() > wetted(self.seed ^ 0x9a7c, p, poor) {
+                    continue;
+                }
                 let c = ((p.x / cell).floor() as i32, (p.y / cell).floor() as i32);
                 let around = (0..9).filter_map(|k| near.get(&(c.0 + k % 3 - 1, c.1 + k / 3 - 1))).flatten();
-                if around.clone().all(|(q, s)| (*q - p).len() > (r + s) * 1.22) {
-                    near.entry(c).or_default().push((p, r));
-                    out.push((p, r, combine(self.seed, i as u32)));
+                own.at = p;
+                // What touches flows together.
+                if around.clone().all(|other| own.gap(other) > (own.r + other.r) * 1.22) {
+                    near.entry(c).or_default().push(own);
+                    out.push((p, r, key));
                     break;
                 }
             }
         }
         out
+    }
+
+    /// No two give way to the wind alike, large ones more than others.
+    fn lean(&self, r: f32, key: u32) -> f32 {
+        self.wind * (0.4 + unit(combine(key, 5)) + 2.0 * r)
+    }
+
+    /// What a drop covers, wherever it is.
+    fn ground(&self, r: f32, key: u32) -> Ground {
+        let (half, wide) = Pull::new(self.drawn, r, key).reach();
+        let (sin, cos) = self.lean(r, key).to_radians().sin_cos();
+        Ground { at: V3::ZERO, along: v3(sin, cos, 0.0) * (half * r), r: wide * r }
     }
 
     /// The small drops left on a track by the last that ran down.
@@ -217,7 +291,7 @@ impl Runnels {
             let key = combine(t.key ^ 0x7a11, k);
             let u = |i: u32| unit(combine(key, i));
             let y = t.top * (1.0 - (k as f32 + u(0)) / LEFT as f32);
-            let share = 0.14 + 0.3 * u(1) * u(1);
+            let share = 0.08 + 0.42 * u(1).powi(3);
             let life = t.period * 0.45 * u(3);
             let left_by = |run: &Run| {
                 let age = self.time - run.passes(y - run.r * 4.0);
@@ -225,15 +299,51 @@ impl Runnels {
             };
             // The next one takes along what the one before has left.
             let r = left_by(&now).max(left_by(&before) * smooth(0.0, 0.03, now.passes(y) - self.time));
-            let p = v3(t.x(y) + RUNS.0 * 0.35 * (u(2) - 0.5), y, 0.0);
-            bead(m, p, RUNS.1 * share, r / RUNS.1, key, self.detail(RUNS.1 * share));
+            let p = v3(t.x(y) + RUNS.0 * (u(2) - 0.5), y, 0.0);
+            self.bead(m, Place { at: p, lean: 0.0 }, RUNS.1 * share, r / RUNS.1, key);
         }
     }
 
-    /// The running drop itself: a round front and a tail that follows its way.
+    /// One drop of radius `r`, grown to a share `size` of it.
+    fn bead(&self, m: &mut Mesh, Place { at, lean }: Place, r: f32, size: f32, key: u32) {
+        let fine = self.detail(r);
+        let (shape, tall) = drop(r, key, self.greasy);
+        let net = shape.net(fine.net);
+        let scale = r / shape.r * size.max(1e-3);
+        let (seg, rings) = ((net.seg / fine.corners) as u32, (net.rings / fine.rings) as u32);
+        let (sin, cos) = lean.to_radians().sin_cos();
+        let turn = |p: V3| v3(p.x * cos + p.y * sin, p.y * cos - p.x * sin, p.z);
+        let pull = Pull::new(self.drawn, r, key);
+        let mut put = |i: usize| {
+            let (p, n) = pull.on(Drop::upright(net.p[i]) / shape.r, Drop::upright(net.n[i]));
+            let (p, n) = (turn(p) * shape.r, turn(n));
+            m.push(at + v3(p.x, p.y, p.z * tall) * scale, v3(n.x, n.y, n.z / tall).norm(), [0.0; 2])
+        };
+        let base = put(0);
+        for i in 1..=rings as usize {
+            for j in 0..seg as usize {
+                put(1 + (i * fine.rings - 1) * net.seg + j * fine.corners);
+            }
+        }
+        let ring = |i: u32, j: u32| base + 1 + (i - 1) * seg + j % seg;
+        for j in 0..seg {
+            m.tri.push([base, ring(1, j + 1), ring(1, j)]);
+            (1..rings).for_each(|i| m.quad(ring(i, j), ring(i, j + 1), ring(i + 1, j + 1), ring(i + 1, j)));
+        }
+        let back = m.push(v3(at.x, at.y, 0.0), -V3::Z, [0.0; 2]);
+        for j in 0..seg {
+            let p = m.p[ring(rings, j) as usize];
+            m.push(v3(p.x, p.y, 0.0), -V3::Z, [0.0; 2]);
+        }
+        (0..seg).for_each(|j| m.tri.push([back, back + 1 + j, back + 1 + (j + 1) % seg]));
+    }
+
+    /// The running drop itself: a blunt head, and a thin wet tail that wavers
+    /// and follows its way.
     fn body(&self, m: &mut Mesh, run: &Run) {
-        const LONG: usize = 18;
-        const ACROSS: usize = 9;
+        const LONG: usize = 30;
+        const ACROSS: usize = 11;
+        const TAIL: f32 = 0.2;
         let (age, period) = (self.time - run.began, run.on.period);
         // There is nothing of it for a moment before and after another takes
         // over: the corners go from the end of one to the start of the next.
@@ -242,16 +352,18 @@ impl Runnels {
         let front = run.front(self.time);
         // The faster, the longer.
         let speed = (front - run.front(self.time + 0.05)) / 0.05;
-        let long = r * (2.3 + 5.0 * speed / (speed + 6.0));
+        let long = r * (3.0 + 8.0 * speed / (speed + 5.0));
         let base = m.p.len() as u32;
         for i in 0..=LONG {
             let u = i as f32 / LONG as f32;
             // Rings lie closer together towards the front.
-            let back = long * (u * PI * 0.5).cos().max(0.0).powf(1.2);
+            let back = long * (u * PI * 0.5).cos().max(0.0).powf(1.8);
             let y = front + back;
             let round = (1.0 - ((r - back).max(0.0) / r).powi(2)).max(0.0).sqrt();
-            let taper = smooth(0.0, 1.0, (long - back) / (long - r)).powf(0.7);
-            let w = r * round * taper;
+            let behind = (back / r - 1.0).max(0.0);
+            let tail = TAIL * (1.0 + 0.5 * smooth(0.0, 1.0, behind) * wander(run.key ^ 7, y / (0.7 * run.r)));
+            let ends = smooth(0.0, 0.25, 1.0 - back / long).sqrt();
+            let w = r * round * (tail + (1.0 - tail) * (-0.7 * behind * behind).exp()) * ends;
             for j in 0..ACROSS {
                 let a = PI * j as f32 / (ACROSS - 1) as f32;
                 m.push(v3(run.on.x(y) - w * a.cos(), y, 1.15 * STEEP * w * a.sin().max(0.0)), V3::ZERO, [0.0; 2]);
@@ -277,55 +389,117 @@ impl Runnels {
     }
 }
 
-/// One drop of radius `r` around `at`, grown to a share `size` of it, made of
-/// so many `rings` of so many corners. Large ones hang down, and many have run
-/// into another.
-fn bead(m: &mut Mesh, at: V3, r: f32, size: f32, key: u32, (rings, seg): (usize, usize)) {
-    let mut rng = Rng::new(key);
-    let odd = 0.03 + 0.3 * r;
-    let waves: [(f32, f32); 2] = std::array::from_fn(|_| (odd * rng.gauss(), rng.f() * TAU));
-    let sag = 1.2 * r;
-    let joined = (r > 0.06 && rng.f() < 0.4).then(|| (PI * (0.5 + 0.22 * rng.gauss()), rng.range(0.5, 0.95), rng.range(0.5, 0.8)));
-    let outline = |a: f32| {
-        let bumps: f32 = waves.iter().enumerate().map(|(k, (w, p))| w * ((k + 2) as f32 * a + p).cos()).sum();
-        let one = 1.0 + bumps + sag * a.sin().abs();
-        let Some((way, far, wide)) = joined else { return one };
-        // As far as the edge of the other one, in the same direction.
-        let (sin, cos) = (a - way).sin_cos();
-        let other = far * cos + (wide * wide - far * far * sin * sin).max(0.0).sqrt();
-        (one.powi(8) + other.max(0.0).powi(8)).powf(0.125)
-    };
-    let size = size.max(1e-3);
-    let base = m.p.len() as u32;
-    // The highest point lies low, where the weight pulls it.
-    let top = v3(at.x, at.y - 0.45 * sag * r * size, STEEP * r * size);
-    m.push(top, V3::ZERO, [0.0; 2]);
-    for i in 1..=rings {
-        let u = i as f32 / rings as f32;
-        let (far, high) = ((u * PI * 0.5).sin(), (u * PI * 0.5).cos().max(0.0));
-        for j in 0..seg {
-            let a = TAU * j as f32 / seg as f32;
-            let w = r * size * outline(a) * far;
-            let x = at.x + w * a.cos();
-            let y = at.y + w * a.sin() - 0.45 * sag * r * size * (1.0 - far);
-            m.push(v3(x, y, STEEP * r * size * high), V3::ZERO, [0.0; 2]);
+/// Where a drop is on the pane, and by how many degrees it leans.
+struct Place {
+    at: V3,
+    lean: f32,
+}
+
+/// The glass that a drop covers: all within `r` of the line from `at - along` to
+/// `at + along`.
+#[derive(Copy, Clone)]
+struct Ground {
+    at: V3,
+    along: V3,
+    r: f32,
+}
+
+impl Ground {
+    /// Distance between the middle lines of two.
+    fn gap(&self, other: &Ground) -> f32 {
+        let d = other.at - self.at;
+        let cross = |a: V3, b: V3| a.x * b.y - a.y * b.x;
+        let turn = cross(self.along, other.along);
+        if cross(d, other.along).abs() < turn.abs() && cross(d, self.along).abs() < turn.abs() {
+            return 0.0;
+        }
+        // From the end `d + end` of the one to the line of the other.
+        let off = |d: V3, end: V3, line: V3| {
+            let p = d + end;
+            let t = p.dot(line) / line.dot(line).max(1e-12);
+            (p - line * t.clamp(-1.0, 1.0)).len()
+        };
+        let ends = [off(d, other.along, self.along), off(d, -other.along, self.along), off(-d, self.along, other.along), off(-d, -self.along, other.along)];
+        ends.into_iter().fold(f32::INFINITY, f32::min)
+    }
+}
+
+/// What the wind makes of a drop: `long` times as long, as much narrower and lower
+/// that it holds the same water, by `narrow` narrower at its upper end than in the
+/// middle, pinched there by `waist` as where two have met, and `bent` to a side;
+/// all relative to its radius. Its rim holds on to the glass here and there:
+/// `lobes` are the coefficients of two, three and four of them.
+#[derive(Copy, Clone)]
+struct Pull {
+    long: f32,
+    narrow: f32,
+    waist: f32,
+    bent: f32,
+    lobes: [(f32, f32); 3],
+}
+
+/// How far the rim of the largest drops strays, relative to their radius, by the
+/// number of lobes; that of the smallest is drawn round by its own tension.
+const LOBES: [f32; 3] = [0.07, 0.03, 0.012];
+
+impl Pull {
+    fn new(drawn: f32, r: f32, key: u32) -> Pull {
+        let u = |i: u32| unit(combine(key, 40 + i));
+        let long = 1.0 + (Pull::longest(drawn) - 1.0) * u(0) * u(0);
+        // A long one is held at its ends already.
+        let much = (r / BIG).min(1.0).sqrt() / long;
+        let lobe = |k: usize| {
+            let (sin, cos) = (2.0 * PI * u(10 + k as u32)).sin_cos();
+            let a = much * LOBES[k] * (0.4 + 1.2 * u(20 + k as u32));
+            (a * cos, a * sin)
+        };
+        Pull {
+            lobes: std::array::from_fn(lobe),
+            long,
+            narrow: drawn * (0.75 * u(1) - 0.25),
+            waist: drawn * (long - 1.3).clamp(0.0, 0.4) * (1.6 * u(2) - 0.6).max(0.0),
+            bent: drawn * (long - 1.0).min(1.0) * (u(3) - 0.5),
         }
     }
-    let first = m.tri.len();
-    let ring = |i: u32, j: u32| base + 1 + (i - 1) * seg as u32 + j % seg as u32;
-    for j in 0..seg as u32 {
-        m.tri.push([base, ring(1, j), ring(1, j + 1)]);
-        for i in 1..rings as u32 {
-            m.quad(ring(i, j), ring(i + 1, j), ring(i + 1, j + 1), ring(i, j + 1));
+
+    fn longest(drawn: f32) -> f32 {
+        1.0 + 1.7 * drawn
+    }
+
+    /// Half the length of its middle line, and how far it reaches beside that.
+    fn reach(self) -> (f32, f32) {
+        let wide = self.long.sqrt().recip() * (1.0 + 0.5 * self.narrow.abs()) + 0.5 * self.bent.abs();
+        ((self.long - wide).max(0.0), wide)
+    }
+
+    /// Where the place `p` of a drop of radius 1 comes to, and its normal `n`.
+    fn on(self, p: V3, n: V3) -> (V3, V3) {
+        let (p, n) = self.pinned(p, n);
+        let slim = self.long.sqrt().recip();
+        let wide = slim * (1.0 - self.narrow * p.y + self.waist * (2.0 * p.y * p.y - 0.5));
+        let along = p.x * slim * (4.0 * self.waist * p.y - self.narrow) + 2.0 * self.bent * p.y;
+        let n = v3(n.x / wide, (n.y - along / wide * n.x) / self.long, n.z / slim);
+        (v3(p.x * wide + self.bent * p.y * p.y, p.y * self.long, p.z * slim), n.norm())
+    }
+
+    /// The same with an uneven rim. The lobes are the real parts of a (x + iy)^k,
+    /// even in the middle.
+    fn pinned(self, p: V3, n: V3) -> (V3, V3) {
+        let (mut much, mut dx, mut dy) = (1.0, 0.0, 0.0);
+        let mut z = (p.x, p.y);
+        for (k, (a, b)) in self.lobes.into_iter().enumerate() {
+            let of = (k + 2) as f32;
+            // The power before is the slope, but for the factor.
+            dx += of * (a * z.0 - b * z.1);
+            dy -= of * (a * z.1 + b * z.0);
+            z = (z.0 * p.x - z.1 * p.y, z.0 * p.y + z.1 * p.x);
+            much += a * z.0 - b * z.1;
         }
+        // It moves p to p much: its slopes are much I + p (dx, dy).
+        let push = (n.x * p.x + n.y * p.y) / (much + p.x * dx + p.y * dy);
+        let n = v3((n.x - push * dx) / much, (n.y - push * dy) / much, n.z);
+        (v3(p.x * much, p.y * much, p.z), n.norm())
     }
-    shade(m, base, first);
-    let back = m.push(v3(at.x, at.y, 0.0), -V3::Z, [0.0; 2]);
-    for j in 0..seg as u32 {
-        let p = m.p[ring(rings as u32, j) as usize];
-        m.push(v3(p.x, p.y, 0.0), -V3::Z, [0.0; 2]);
-    }
-    (0..seg as u32).for_each(|j| m.tri.push([back, back + 1 + (j + 1) % seg as u32, back + 1 + j]));
 }
 
 /// Normals of the vertices from `base` on, from the triangles since `first`.
@@ -344,7 +518,7 @@ mod tests {
     use super::*;
 
     fn pane(time: f32) -> Runnels {
-        Runnels { wide: 3.0, high: 9.0, thick: 1.0, time, seed: 3 }
+        Runnels { wide: 3.0, high: 9.0, thick: 1.0, big: BIG, runs: 1.0, wind: 0.0, greasy: 0.0, drawn: 0.0, detail: 1.0, time, seed: 3 }
     }
 
     /// The corners stay the same, so that a difference of two instants is a
@@ -371,6 +545,84 @@ mod tests {
             was = now;
         }
         assert!(moved > 0.1, "{moved}");
+    }
+
+    /// A drop that wind has drawn out holds as much water, and its normals still
+    /// stand on its surface.
+    #[test]
+    fn wind_draws_them_out() {
+        let calm = Runnels { runs: 0.0, ..pane(0.0) };
+        let blown = Runnels { drawn: 1.0, ..calm };
+        let (a, b) = (calm.mesh(), blown.mesh());
+        let water = |m: &Mesh| m.measure(&em_base::Xf::ID).0;
+        assert!((water(&b) / water(&a) - 1.0).abs() < 0.06, "{} {}", water(&a), water(&b));
+        let off = |m: &Mesh| {
+            let some = (0..m.tri.len()).filter(|t| m.tri[*t].iter().all(|i| m.n[*i as usize].z > 0.3));
+            let off: Vec<f32> = some.map(|t| {
+                let n = m.tri[t].iter().map(|i| m.n[*i as usize]).fold(V3::ZERO, |a, b| a + b).norm();
+                1.0 - n.dot(m.face_normal(t, 0.0).norm())
+            }).collect();
+            off.iter().sum::<f32>() / off.len() as f32
+        };
+        assert!(off(&b) < off(&a) + 0.02, "{} {}", off(&a), off(&b));
+        let long = |k: u32| Pull::new(1.0, BIG, k).long;
+        assert!((0..400).any(|k| long(k) > 2.4) && (0..400).filter(|k| long(*k) < 1.6).count() > 200);
+    }
+
+    /// However far they are drawn out, no two lie in each other.
+    #[test]
+    fn drawn_ones_keep_apart() {
+        let blown = Runnels { wind: 25.0, drawn: 1.0, runs: 0.0, thick: 2.0, ..pane(0.0) };
+        let on: Vec<Ground> = blown.settled().into_iter().map(|(p, r, key)| Ground { at: p, ..blown.ground(r, key) }).collect();
+        // Looked at in many places along both lines.
+        let along = |g: &Ground, k: i32| g.at + g.along * (k as f32 / 6.0);
+        let far = |a: &Ground, b: &Ground| (0..169).map(|k| (along(a, k % 13 - 6) - along(b, k / 13 - 6)).len()).fold(f32::INFINITY, f32::min);
+        let large: Vec<&Ground> = on.iter().filter(|g| g.r > 0.06).collect();
+        assert!(large.len() > 60, "{}", large.len());
+        for (i, a) in large.iter().enumerate() {
+            for b in &large[..i] {
+                assert!(far(a, b) > 1.1 * (a.r + b.r), "{:?} {:?}", a.at, b.at);
+                assert!((far(a, b) - a.gap(b)).abs() < 0.12 * (a.along.len() + b.along.len()) + 1e-4);
+            }
+        }
+    }
+
+    /// The rim of a large one strays, that of a small one hardly; normals turn
+    /// with the surface.
+    #[test]
+    fn rims_hold_on_to_the_glass() {
+        let rim = |r: f32, k: u32| {
+            let pull = Pull::new(0.0, r, k);
+            let far = |i: u32| {
+                let (sin, cos) = (i as f32 * PI / 12.0).sin_cos();
+                pull.on(v3(cos, sin, 0.0), v3(cos, sin, 1.0).norm()).0.len()
+            };
+            (0..24).map(|i| (far(i) - 1.0).abs()).sum::<f32>() / 24.0
+        };
+        let mean = |r: f32| (0..200).map(|k| rim(r, k)).sum::<f32>() / 200.0;
+        assert!((0.03..0.09).contains(&mean(BIG)) && mean(0.02) < 0.4 * mean(BIG), "{} {}", mean(BIG), mean(0.02));
+        for k in 0..50 {
+            let pull = Pull::new(1.0, BIG, k);
+            // On a dome z = 1 - x² - y², whose normal is known.
+            let on = |x: f32, y: f32| pull.on(v3(x, y, 1.0 - x * x - y * y), v3(2.0 * x, 2.0 * y, 1.0).norm());
+            let e = 1e-2;
+            let (_, n) = on(0.5, 0.3);
+            for d in [on(0.5 + e, 0.3).0 - on(0.5 - e, 0.3).0, on(0.5, 0.3 + e).0 - on(0.5, 0.3 - e).0] {
+                assert!(d.norm().dot(n).abs() < 5e-3, "{k}: {}", d.norm().dot(n));
+            }
+        }
+    }
+
+    /// Where none run, all that have settled stay.
+    #[test]
+    fn a_calm_pane_is_still_and_full() {
+        let calm = |time| Runnels { runs: 0.0, ..pane(time) };
+        let (a, b) = (calm(1.0).mesh(), calm(9.0).mesh());
+        assert!(a.p.iter().zip(&b.p).all(|(p, q)| (*p - *q).len() < 1e-6));
+        let water = |m: &Mesh| m.measure(&em_base::Xf::ID).0;
+        let settled = calm(1.0).settled().len();
+        assert!(settled > 150, "{settled} drops");
+        assert!(water(&a) > water(&pane(1.0).mesh()) * 0.8);
     }
 
     #[test]

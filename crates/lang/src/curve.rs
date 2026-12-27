@@ -12,6 +12,10 @@ use em_field::Input;
 const FINE: usize = 4096;
 /// The turn, in radians, that one straight piece may hide.
 const BEND: f32 = 0.1;
+/// How far a straight piece may lie off the curve, as a share of how far the
+/// whole of it reaches. What stands on a curve is put where the formula says,
+/// so that a coarser one lets dew float above its blade of grass.
+const OFF: f32 = 1.2e-4;
 
 impl Builder<'_> {
     pub(crate) fn is_curve(&self, e: &Expr) -> bool {
@@ -39,27 +43,44 @@ fn thin(mut all: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
     if all.len() < 3 {
         return all;
     }
-    let step = |i: usize| -> Vec<f32> {
-        let d: Vec<f32> = all[i + 1].iter().zip(&all[i]).map(|(b, a)| b - a).collect();
-        let l = d.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-12);
-        d.iter().map(|x| x / l).collect()
+    let reach = |c: usize| {
+        let (lo, hi) = all.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[c]), hi.max(p[c])));
+        hi - lo
+    };
+    let off = OFF * (0..all[0].len()).map(|c| reach(c).powi(2)).sum::<f32>().sqrt();
+    // From one point towards another: the way, and how far it is.
+    let way = |a: usize, b: usize| -> (Vec<f32>, f32) {
+        let d: Vec<f32> = all[b].iter().zip(&all[a]).map(|(b, a)| b - a).collect();
+        let l = dot(&d, &d).sqrt().max(1e-12);
+        (d.iter().map(|x| x / l).collect(), l)
+    };
+    // Whether the straight piece from `a` to `b` can stand for the curve.
+    let close = |a: usize, b: usize| {
+        let along = way(a, b).0;
+        (1..4).map(|k| way(a, a + (b - a) * k / 4)).all(|(w, l)| {
+            let ahead = dot(&w, &along);
+            l * (1.0 - ahead * ahead).max(0.0).sqrt() <= off || ahead > 1.0 - 1e-7
+        })
     };
     let last = all.len() - 1;
-    let mut out = vec![all[0].clone()];
-    let mut way = step(0);
+    let (mut out, mut from) = (vec![all[0].clone()], 0);
     for i in 1..last {
-        let next = step(i);
-        if way.iter().zip(&next).map(|(a, b)| a * b).sum::<f32>() < BEND.cos() {
+        if dot(&way(from, from + 1).0, &way(i, i + 1).0) < BEND.cos() || !close(from, i + 1) {
             out.push(all[i].clone());
-            way = next;
+            from = i;
         }
     }
     out.push(all[last].clone());
     out
 }
 
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{thin, FINE};
     use crate::{Cache, Film};
 
     fn size(src: &str) -> ([f32; 3], usize) {
@@ -76,6 +97,20 @@ mod tests {
         assert!((5_000..60_000).contains(&n), "{n} triangles");
         // A straight piece needs no points in between.
         assert_eq!(size("tube 0,u*9,0 radius .2").1, size("tube 0,0,0 0,9,0 radius .2").1);
+    }
+
+    #[test]
+    fn straight_pieces_stay_on_the_curve() {
+        // A blade of grass that bends by a quarter of a right angle.
+        let blade: Vec<Vec<f32>> = (0..=FINE).map(|k| 12.0 * k as f32 / FINE as f32).map(|x| vec![x, -0.02 * x * x]).collect();
+        let few = thin(blade.clone());
+        let off = |p: &Vec<f32>| {
+            let w = few.windows(2).find(|w| p[0] <= w[1][0]).unwrap();
+            (w[0][1] + (p[0] - w[0][0]) / (w[1][0] - w[0][0]) * (w[1][1] - w[0][1]) - p[1]).abs()
+        };
+        let worst = blade.iter().map(off).fold(0.0, f32::max);
+        assert!(worst < 2e-3, "{worst} cm off with {} points", few.len());
+        assert!(few.len() < 60, "{} points", few.len());
     }
 
     #[test]

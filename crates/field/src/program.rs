@@ -36,7 +36,7 @@ impl Op {
                 (least + each * octaves as f32) * if outs > 3 { slopes } else { 1.0 }
             }
             Op::Tex(Tex::Cells, _) => 400.0,
-            Op::Tex(Tex::PerCell | Tex::Saw, _) => 40.0,
+            Op::Tex(Tex::Lot | Tex::Saw, _) => 40.0,
         }
     }
 }
@@ -276,8 +276,8 @@ fn tex(t: Tex, outs: usize, i: &Inst, r: &[Reg], n: usize) {
                 put3(4, c.g_near);
                 put3(7, c.g_gap);
             }
-            Tex::PerCell => {
-                let (v, lost) = noise::per_cell(p, w);
+            Tex::Lot => {
+                let (v, lost) = noise::lot(p, w);
                 put(0, v);
                 put(1, lost);
             }

@@ -30,17 +30,52 @@ pub(crate) fn mark(r: f32, across: f32, along: f32) -> [f32; 2] {
     [(r * 256.0).floor() + 0.02 + 0.96 * across, along]
 }
 
+/// How one blade of a clump grows.
+pub struct Course {
+    /// The random number that it carries.
+    pub mark: f32,
+    pub len: f32,
+    /// Places from its foot to its tip.
+    pub at: Vec<Station>,
+}
+
+/// A place on the middle of a blade.
+#[derive(Copy, Clone)]
+pub struct Station {
+    pub p: V3,
+    /// Towards the tip, to one edge, and out of its upper side.
+    pub along: V3,
+    pub across: V3,
+    pub face: V3,
+    /// Half its width.
+    pub w: f32,
+}
+
 impl Clump {
+    /// With so many pieces a blade is meant to be seen from close by.
+    const CLOSE: usize = 16;
+
     pub fn mesh(&self) -> Mesh {
         let mut m = Mesh::default();
-        let mut r = Rng::new(self.seed);
-        for _ in 0..self.count {
-            self.blade(&mut m, &mut r);
-        }
+        self.courses().iter().for_each(|c| self.blade(&mut m, c));
         m
     }
 
-    fn blade(&self, m: &mut Mesh, r: &mut Rng) {
+    /// Ways across a blade, from one edge to the other, -1 to 1.
+    fn ways(&self) -> &'static [f32] {
+        match (self.fold > 0.0, self.seg >= Clump::CLOSE) {
+            (true, true) => &[-1.0, -0.66, -0.33, -0.08, 0.08, 0.33, 0.66, 1.0],
+            (true, false) => &[-1.0, 0.0, 1.0],
+            _ => &[-1.0, 1.0],
+        }
+    }
+
+    pub fn courses(&self) -> Vec<Course> {
+        let mut r = Rng::new(self.seed);
+        (0..self.count).map(|_| self.course(&mut r)).collect()
+    }
+
+    fn course(&self, r: &mut Rng) -> Course {
         let (d, a) = (self.radius * r.f().sqrt(), r.range(0.0, TAU));
         let foot = v3(d * a.cos(), 0.0, d * a.sin());
         // Blades at the edge of the clump lean outwards, others anywhere.
@@ -53,11 +88,9 @@ impl Clump {
         let curl = (self.curl * r.range(0.1, 1.9)).to_radians();
         // Blades twist a little as they grow.
         let (twist, turn) = (r.gauss() * 0.7, r.gauss() * 0.35);
-        let mark_of = r.f();
-        let ribs = if self.fold > 0.0 { 3 } else { 2 };
-        let base = m.p.len() as u32;
+        let mark = r.f();
         let mut p = foot;
-        for k in 0..=self.seg {
+        let station = |k: usize| {
             let s = k as f32 / self.seg as f32;
             let bend = (lean + curl * s.powf(1.6)).min(2.8);
             let along = dir * bend.sin() + V3::Y * bend.cos();
@@ -69,16 +102,23 @@ impl Clump {
             let up = V3::Y * bend.sin() - dir * bend.cos();
             let (sn, cs) = (turn + twist * s).sin_cos();
             let across = side * cs + up * sn;
-            let face = across.cross(along);
             // Narrow at the foot, widest at a third, drawn out to a point.
             let w = width * 0.5 * (0.55 + 1.5 * s).min(1.0) * (1.0 - s.powf(2.4)).max(0.0) + 1e-3 * width;
-            for i in 0..ribs {
-                let x = i as f32 / (ribs - 1) as f32;
-                let tilt = (x - 0.5) * 2.0 * self.fold;
-                let dip = if ribs == 3 && i == 1 { self.fold * w } else { 0.0 };
-                m.p.push(p + across * ((x * 2.0 - 1.0) * w) - face * dip);
-                m.n.push((face + across * -tilt).norm());
-                m.uv.push(mark(mark_of, x, s));
+            Station { p, along, across, face: across.cross(along), w }
+        };
+        Course { mark, len, at: (0..=self.seg).map(station).collect() }
+    }
+
+    fn blade(&self, m: &mut Mesh, c: &Course) {
+        let (base, ways) = (m.p.len() as u32, self.ways());
+        let ribs = ways.len() as u32;
+        for (k, at) in c.at.iter().enumerate() {
+            for x in ways {
+                m.p.push(at.place(*x, self.fold));
+                // Close by the fold is a crease, and its two halves are flat.
+                let half = if ways.len() > 3 { (x / 0.08).clamp(-1.0, 1.0) * (0.8 + 0.2 * x.abs()) } else { *x };
+                m.n.push((at.face + at.across * -(half * self.fold)).norm());
+                m.uv.push(mark(c.mark, 0.5 + 0.5 * x, k as f32 / self.seg as f32));
             }
             if k > 0 {
                 let (a, b) = (base + (k as u32 - 1) * ribs, base + k as u32 * ribs);
@@ -88,6 +128,35 @@ impl Clump {
                 }
             }
         }
+    }
+}
+
+impl Station {
+    /// The place `x` of the way from the middle to an edge, on a blade with
+    /// such a fold.
+    pub fn place(&self, x: f32, fold: f32) -> V3 {
+        self.p + self.across * (x * self.w) - self.face * (fold * self.w * (1.0 - x.abs()))
+    }
+
+    /// Between this one and the next.
+    pub fn towards(&self, b: &Station, t: f32) -> Station {
+        let mix = |a: V3, b: V3| a * (1.0 - t) + b * t;
+        Station {
+            p: mix(self.p, b.p),
+            along: mix(self.along, b.along).norm(),
+            across: mix(self.across, b.across).norm(),
+            face: mix(self.face, b.face).norm(),
+            w: self.w + (b.w - self.w) * t,
+        }
+    }
+}
+
+impl Course {
+    /// The place a share `s` of the way up.
+    pub fn at(&self, s: f32) -> Station {
+        let k = s.clamp(0.0, 1.0) * (self.at.len() - 1) as f32;
+        let i = (k as usize).min(self.at.len() - 2);
+        self.at[i].towards(&self.at[i + 1], k - i as f32)
     }
 }
 

@@ -64,7 +64,9 @@ impl Angle {
 #[derive(Clone)]
 enum Focus {
     On(String),
-    At(f32),
+    At(V3),
+    /// So many cm from the lens.
+    Far(f32),
 }
 
 #[derive(Clone)]
@@ -217,11 +219,11 @@ impl Builder<'_> {
             }
             "from" => v.from = Some(point(&args.numbers(self, w, at)?)),
             "to" => v.way = Some(point(&args.numbers(self, w, at)?)),
-            "up" => v.up = Angle::exactly(args.numbers(self, w, at)?[0]),
-            "around" => v.around = Angle::exactly(args.numbers(self, w, at)?[0]),
-            "roll" => v.roll = args.numbers(self, w, at)?[0],
+            "up" => v.up = Angle::exactly(args.number(self, w, at)?),
+            "around" => v.around = Angle::exactly(args.number(self, w, at)?),
+            "roll" => v.roll = args.number(self, w, at)?,
             "fill" => {
-                let n = args.numbers(self, w, at)?[0];
+                let n = args.number(self, w, at)?;
                 v.fill = if n > 4.0 { n * 0.01 } else { n };
             }
             "shift" => {
@@ -240,7 +242,11 @@ impl Builder<'_> {
                             Focus::On(n)
                         }
                         Some(n) => return err(at, self.no_such(&n, "object", names.keys())),
-                        _ => Focus::At(args.numbers(self, w, at)?[0]),
+                        _ => match args.numbers(self, w, at)?[..] {
+                            [far] => Focus::Far(far),
+                            [x, y, z] => Focus::At(v3(x, y, z)),
+                            _ => return err(at, format!("{w} takes a thing, a point x,y,z or a distance in cm")),
+                        },
                     });
                 }
                 let d = self.env.clock.dur;
@@ -544,7 +550,8 @@ impl Rig {
             let fwd = (aim - eye).norm();
             let to = (aim - eye).len();
             let depth = |f: &Focus| match f {
-                Focus::At(d) => *d - to,
+                Focus::Far(d) => *d - to,
+                Focus::At(p) => (*p - eye).dot(fwd) - to,
                 Focus::On(n) => {
                     let c = names[n].bounds().center();
                     let d = names[n].solid.cast(eye, (c - eye).norm()).unwrap_or((c - eye).len());
@@ -789,7 +796,7 @@ impl Rig {
     pub fn speaks_of<'n>(&self, names: &'n Names) -> Vec<&'n Named> {
         let focused = self.view.focus.iter().filter_map(|f| match f {
             Focus::On(n) => Some(n),
-            Focus::At(_) => None,
+            Focus::At(_) | Focus::Far(_) => None,
         });
         self.view.subject.iter().chain(focused).filter_map(|n| names.get(n)).collect()
     }

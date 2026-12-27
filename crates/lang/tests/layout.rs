@@ -80,6 +80,19 @@ fn parameters_are_handed_on_by_name() {
     assert_eq!([own("r h"), own("h 7"), own("h h"), own("h"), own("r 2")].map(f32::round), [9.0, 7.0, 9.0, 9.0, 2.0]);
 }
 
+/// What is off until it is named may come with a number of its own. That is not
+/// taken for the first thing that a number could be meant for.
+#[test]
+fn a_word_that_is_off_can_be_turned_on_by_so_much() {
+    let high = |words: &str| {
+        let all = boxes(&format!("def post h=3 cap=off|2 bare=off\n  box 1,h,1\n  if cap\n    ball cap at 0,h,0\npost {words}"), 0);
+        all.iter().map(|b| b.hi.y).fold(0.0, f32::max)
+    };
+    for (words, want) in [("", 3.0), ("cap", 7.0), ("cap 1", 5.0), ("5 cap", 9.0), ("cap 1 5", 7.0), ("cap bare", 7.0), ("bare 5", 5.0)] {
+        assert!((high(words) - want).abs() < 0.02, "post {words}: {} for {want}", high(words));
+    }
+}
+
 #[test]
 fn a_grid_takes_a_gap_each_way() {
     let b = boxes("grid 3x2 gap 10,20 box 4", 0);
@@ -126,6 +139,21 @@ fn a_free_camera_focuses_on_the_point_it_is_given() {
     let film = Film::compile("sheet 6000,6000\nshot 1s still from 0,100,300 to 0,100,-600").unwrap();
     let cam = film.stage(0, Cache::default()).unwrap().scene(0).unwrap().camera;
     assert!((cam.focus[0] - 900.0).abs() < 1.0, "{:?}", cam.focus);
+}
+
+/// A point read as a distance once focused the lens on its own glass.
+#[test]
+fn focus_takes_a_thing_a_point_or_a_distance() {
+    let far = |focus: &str| {
+        let film = Film::compile(&format!("sheet 6000,6000\npost = box 4,200,4 at 0,-202\nshot 1s still from 0,100,300 to 0,100,-600 {focus}")).unwrap();
+        film.stage(0, Cache::default()).unwrap().scene(0).unwrap().camera.focus
+    };
+    for (focus, cm) in [("focus 30,80,100", 200.0), ("focus 250", 250.0), ("focus post", 500.0)] {
+        assert!((far(focus)[0] - cm).abs() < 1.0, "{focus}: {:?}", far(focus));
+    }
+    let pulled = Film::compile("sheet 6000,6000\nshot 3s still from 0,100,300 to 0,100,-600 rack 0,100,0 800 1..2").unwrap();
+    let at = |frame| pulled.stage(0, Cache::default()).unwrap().scene(frame).unwrap().camera.focus[0];
+    assert!((at(0) - 300.0).abs() < 1.0 && (at(70) - 800.0).abs() < 1.0, "{} {}", at(0), at(70));
 }
 
 #[test]

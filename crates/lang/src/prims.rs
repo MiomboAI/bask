@@ -6,6 +6,7 @@ use crate::value::Val;
 use em_base::{v3, Aabb, Xf, V3};
 use em_field::{at_point, Program};
 use em_geo::profile::{fillet, shell, spline, spline3, P2};
+use em_geo::beads::{self, Bead};
 use em_geo::{nets, shapes, Mesh};
 use std::collections::HashMap;
 
@@ -165,6 +166,33 @@ pub const PRIMS: &[Prim] = &[
             let round = or("round", edge);
             let make = if sunk { letters::engraved } else { letters::raised };
             Ok(letters::posed(make(&line, height, depth, round), a.on("flat")))
+        },
+    },
+    Prim {
+        // Water that sits on something: length and width of its foot, and how
+        // high it would stand if it weighed nothing. Where that leans, it goes
+        // down along x, and with a `tail` its foot narrows uphill, .5 to a
+        // point. The line of its foot may be `uneven`, each `seed` in its own
+        // way.
+        name: "bead",
+        params: &[("size", Size), ("slope", Num(0.0)), ("tail", Num(0.0)), ("uneven", Num(0.0)), ("seed", Num(0.0)), ("seg", Num(0.0))],
+        points: false,
+        make: |a| {
+            let s = a.size("size");
+            let least = s.x.min(s.y).min(s.z);
+            if least <= 0.0 {
+                return Err("bead needs a foot and a height: bead .4,.3,.2".into());
+            }
+            let seg = if a.on("seg") { a.count("seg", 384) } else { 48 };
+            let shape = Bead {
+                foot: [s.x, s.y],
+                high: s.z,
+                slope: a.num("slope"),
+                deep: 0.05 * least,
+                tail: a.num("tail").clamp(0.0, 1.0),
+                line: beads::ragged(a.num("uneven").clamp(0.0, 0.5), a.num("seed") as u32),
+            };
+            beads::bead(&shape, seg).ok_or_else(|| "so much water does not hold there: a lower bead, or a larger foot".into())
         },
     },
     Prim {

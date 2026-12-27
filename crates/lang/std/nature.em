@@ -379,26 +379,41 @@ def _cascade
 // number in the whole part of uv.x, and uv.y runs from foot to tip.
 
 // Leaves pass on as much light as they reflect: `color` is both together.
-mat blade color=rgb(.135,.200,.052) dry=.12
+mat blade color=rgb(.135,.200,.052) young=rgb(.30,.36,.060) dry=.12
   who = hash(floor(uv.x)+id*91)
   old = smooth(1-dry-.05,1-dry+.05,who+.25*sfbm(wp*.004,3))
   tone = 1+.5*(hash(floor(uv.x)*1.7+3)-.5)+.3*sfbm(wp*.01,4)
-  young = mix(color,rgb(.30,.36,.060),smooth(.2,1,uv.y)*.5+.25*sfbm(wp*.006+5,3))
+  tip = mix(color,young,smooth(.2,1,uv.y)*.5+.25*sfbm(wp*.006+5,3))
   // Veins run from foot to tip on both sides of a rib.
   veins = sfbm((fract(uv.x)*11,uv.y*1.5,floor(uv.x)),2)
   rib = smooth(.10,.03,abs(fract(uv.x)-.5))
-  color = mix(young,rgb(.62,.47,.28),old)*tone*(1+.45*veins+.3*rib)
+  color = mix(tip,rgb(.62,.47,.28),old)*tone*(1+.45*veins+.3*rib)
   through = mix(.52,.35,old)-.2*rib
   bump = .004*veins
   rough = .42+.2*old
   spec = .4
   thin = 1
 
-// A tuft of grass, `h` cm high. `sow tuft every 6` makes a lawn.
-def tuft crowd=1 coarse=1 h=16 : blade
+// Grass after rain or in the dew of the morning, full of sap: `tuft lush`,
+// `ground grass lush`.
+mat lush : blade color=rgb(.064,.150,.034) young=rgb(.145,.265,.055) dry=.04
+
+// Grass that a clear night has covered with dew: `tuft dewy`, `ground grass
+// dewy`. Its fur of drops makes it grey, and bright against the light.
+mat dewy fur=.4 : lush
+  color = mix(color,rgb(.56,.57,.50),fur)
+  through = .72
+
+// A tuft of grass, `h` cm high. `sow tuft every 6` makes a lawn. With `beads`
+// drops of dew stand along its blades.
+def tuft crowd=1 coarse=1 h=16 beads=off : blade
   s = if(coarse>1,3,5)
-  blades 16 h width .52*crowd radius 4.2*crowd lean 13 curl 46 seg s seed 0..99999
-  blades 6 h*.55 width .42*crowd radius 4.8*crowd lean 30 curl 80 seg s seed 0..99999
+  a = 0..99999
+  b = 0..99999
+  blades 16 h width .52*crowd radius 4.2*crowd lean 13 curl 46 seg s seed a
+  blades 6 h*.55 width .42*crowd radius 4.8*crowd lean 30 curl 80 seg s seed b
+  if beads*(coarse<=1)
+    dew 16 h width .52*crowd radius 4.2*crowd lean 13 curl 46 seg s seed a size .016 every .16 fine 0 drops .5 water
 
 // The stalks of tall dry grass.
 mat haystalk : blade color=rgb(.26,.27,.10) dry=.4
@@ -564,7 +579,7 @@ mat leafage color=rgb(.130,.196,.045) young=.4 dry=0 dead=rgb(.55,.36,.13)
   tone = 1+.5*(who-.5)+.35*sfbm(wp*.004,3)
   fresh = young*smooth(.3,1,hash(floor(uv.x)*1.7+3)+.5*sfbm(wp*.006+5,3))
   color = mix(color,rgb(.330,.390,.060),fresh)*tone
-  color = mix(color,dead,smooth(1-dry-.03,1-dry+.03,who))
+  color = mix(color,dead,smooth(1-dry-.03,1-dry+.03,who)*(dry>0))
   // Veins branch off the midrib.
   side = abs(fract(uv.x)-.5)
   vein = max(smooth(.05,.01,side),.6*smooth(.16,.03,abs(fract(uv.y*8-side*5)-.5)))
@@ -749,10 +764,11 @@ def forest birch=off pine=off fir=off
   sow tuft every 11 where sfbm((p.x+500,0,p.z)*.003)*3-.5
 
 // `ground grass`: the land to the horizon and what covers it. Any material
-// will do. Hedges and a farm close the view, a belt of `woods` closes it
-// nearer by, and on `bare` ground nothing does. Grass is `high` as on a lawn left
-// alone for a while.
-def ground high=16 woods=off sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off brook=off waterfall=off cliffs=off beach=off bare=off rolling=1 : soil
+// will do. Hedges and a farm close the view, a belt of `woods` closes it nearer
+// by (`woods 60m`: so far off), and on `bare` ground nothing does. Grass is
+// `high` as on a lawn left alone for a while, and `lush` where it gets enough
+// water.
+def ground high=16 lush=off dewy=off woods=off|240m sand=off snow=off grass=off leaves=off moss=off gravel=off shingle=off lake=off brook=off waterfall=off cliffs=off beach=off bare=off rolling=1 : soil
   if lake
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) basin
     sea fetch .6 swell .012 breeze .7 at 0,-25,0
@@ -795,12 +811,12 @@ def ground high=16 woods=off sand=off snow=off grass=off leaves=off moss=off gra
   if woods
     // A belt of trees, closed down to the ground, hides that there is no more
     // behind it.
-    sow _crown high 1000..2000 every 1000 to 460m vary .4 sway 0 where smooth(24000,27000,len((p.x,0,p.z))+6000*sfbm((p.x,0,p.z)*.00006,2))
-    sow _crown every 650 to 520m vary .6 sway 0 where smooth(23600,25600,len((p.x,0,p.z))+6000*sfbm((p.x,0,p.z)*.00006,2))
-  if sand+bare+lake<1
+    sow _crown high 1000..2000 every 1000 to woods+22000 vary .4 sway 0 where smooth(1,1.125,len(p.x,p.z)/woods+.25*sfbm((p.x,0,p.z)*1.44/woods,2))
+    sow _crown every 650 to woods+28000 vary .6 sway 0 where smooth(.983,1.067,len(p.x,p.z)/woods+.25*sfbm((p.x,0,p.z)*1.44/woods,2))
+  if sand+bare+lake+(woods>0&woods<=200m)<1
     // Firs on all higher ground, as far as they can be told apart.
     sow _spire every 420 vary .5 sway 0 to 7000m where smooth(1500,2500,p.y)*smooth(-.25,0,sfbm((p.x,0,p.z)*.00008+2,3))*smooth(52000,40000,p.y+9000*sfbm((p.x,0,p.z)*.0003,3))
-    if beach+cliffs+woods<1
+    if beach+cliffs+(woods>0)<1
       // Hedges and small woods between the fields, of firs where it is winter,
       // here and there a farm.
       if snow
@@ -816,6 +832,10 @@ def ground high=16 woods=off sand=off snow=off grass=off leaves=off moss=off gra
       sow tuft every 5.5 where p.y/5+2.4+2*sfbm((p.x,0,p.z)*.012,4)
     else if cliffs
       sow tuft every 5.5 where smooth(-260,-120,p.y)
+    else if dewy
+      sow tuft dewy h high beads every 5.5*(high/16)^.75
+    else if lush
+      sow tuft lush h high every 5.5*(high/16)^.75
     else
       sow tuft h high every 5.5*(high/16)^.75
   else if leaves
@@ -854,9 +874,14 @@ def raindrop r=min(.28,.06-.03*ln(rnd())) : water
 def rainfall thick=1
   fall raindrop every 20*pow(thick,-1/3) speed 720 flutter 0 spin 0 to 12m
 
-// A window with the rain on its far side, to look out through.
-def rainpane w=60 h=40 thick=1 : water
-  runnels w h thick thick time t seed 7 turn 180
+// A window with the rain on its far side, to look out through. `runs` drops run
+// down it, relative to an ordinary rain, and `wind` makes them lean. A drizzle
+// has left nothing larger than `big`, the radius in cm. On glass that is `greasy`
+// or waxed, up to 1, they stand up steeply; on a train or in a gale they are
+// `drawn` out, up to 1. No two panes are alike. A camera that shows half of its
+// width needs `detail 2`.
+def rainpane w=60 h=40 thick=1 runs=1 wind=0 big=.26 greasy=0 drawn=0 detail=1 seed=0..9999 : water
+  runnels w h thick thick big big runs runs wind wind greasy greasy drawn drawn detail detail time t seed seed turn 180
   sheet w,h window tilt 90,0 at 0,h/2,.01
 
 // Dry leaves sailing down on all sides of the lens.

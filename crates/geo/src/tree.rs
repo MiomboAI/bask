@@ -27,6 +27,9 @@ pub struct Tree {
     pub forks: usize,
     /// Dead branches on the trunk below the crown, most of them broken off.
     pub stubs: usize,
+    /// Share of them that still have their twigs, and how stout the others are.
+    pub whole: f32,
+    pub stout: f32,
     /// Roots that come to light around the foot.
     pub roots: usize,
     /// Limbs of the whole tree, twigs of a long limb, sprigs of a long twig,
@@ -159,7 +162,7 @@ struct Growth<'a> {
 /// Radius relative to its beginning at which wood has broken off, and share of
 /// the dead branches that are still whole.
 const BROKEN: f32 = 0.72;
-const WHOLE: f32 = 0.3;
+pub const WHOLE: f32 = 0.3;
 /// How much the wind moves wood without leaves, relative to wood with them.
 const DEAD: f32 = 0.15;
 
@@ -284,9 +287,10 @@ impl Growth<'_> {
             let a = self.r.range(58.0, 104.0).to_radians();
             let dir = d * a.cos() + around(d, self.turn) * a.sin();
             // Some still have their twigs.
-            let whole = self.r.f() < WHOLE;
-            let long = if whole { self.r.range(45.0, 190.0) } else { self.r.range(4.0, 34.0) };
-            let thick = (0.011 * long + self.r.range(0.4, 1.4)).min(0.4 * r);
+            let whole = self.r.f() < self.t.whole;
+            let long = if whole { self.r.range(45.0, 190.0) } else { self.t.stout * self.r.range(4.0, 34.0) };
+            let thick = 0.011 * long + if whole { 1.0 } else { self.t.stout } * self.r.range(0.4, 1.4);
+            let thick = thick.min(0.4 * r);
             let (tip, end) = if whole { (0.2, End::Open) } else { (BROKEN, End::Broken) };
             let stub = Shoot { on: Some(on), p, dir, len: r + long, r: thick, tip, order: 1, bare: 1.0, hidden: r, many: 1.0, end, dead: true, root: false };
             let me = self.springs.len() as u32;
@@ -598,6 +602,7 @@ impl Growth<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_base::Xf;
 
     fn oak(coarse: f32) -> Tree {
         Tree {
@@ -608,6 +613,8 @@ mod tests {
             widest: 0.5,
             forks: 4,
             stubs: 0,
+            whole: WHOLE,
+            stout: 1.0,
             roots: 0,
             limbs: 30,
             twigs: 13,
@@ -643,6 +650,18 @@ mod tests {
         // Its leaves would cover much of the ground below the crown.
         let shade = std::f32::consts::PI * 660.0f32.powi(2);
         assert!(green(&m) / shade > 0.6 && green(&m) / shade < 5.0, "{}", green(&m) / shade);
+    }
+
+    /// Of the branches that died in the shade some are whole, the others broken
+    /// off, more or less stoutly.
+    #[test]
+    fn dead_branches_are_broken_or_whole() {
+        let pole = |whole: f32, stout: f32| Tree { bare: 1.0, limbs: 0, stubs: 60, whole, stout, ..oak(1.0) };
+        // More bark than on the trunk alone.
+        let area = |m: &Mesh| m.measure(&Xf::ID).1;
+        let trunk = area(&Tree { stubs: 0, ..pole(0.0, 1.0) }.mesh());
+        let [broken, stout, whole] = [(0.0, 1.0), (0.0, 2.0), (1.0, 1.0)].map(|(w, s)| area(&pole(w, s).mesh()) - trunk);
+        assert!(broken > 0.0 && stout > 2.0 * broken && whole > 3.0 * broken, "{trunk}: {broken} {stout} {whole}");
     }
 
     #[test]

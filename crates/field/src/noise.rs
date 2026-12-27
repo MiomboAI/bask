@@ -268,13 +268,19 @@ fn mean_of(one: f32, octaves: u32, gain: f32) -> f32 {
     (0..octaves).map(|k| one * gain.powi(k as i32)).sum()
 }
 
-/// A random number in [0, 1) for each cell of the integer lattice, and the
-/// variance filtered out of it.
+/// A number in [0, 1) drawn by lot for each value of `p`, and the variance
+/// filtered out of it. What is less than a 4096th apart counts as one value.
 #[inline(always)]
-pub fn per_cell(p: V3x8, width: Fx8) -> (Fx8, Fx8) {
-    let ([ix, iy, iz], _) = cell(p);
+pub fn lot(p: V3x8, width: Fx8) -> (Fx8, Fx8) {
+    let ([ix, iy, iz], f) = cell(p);
+    let place = |i: Ix8, f: Fx8| {
+        let parts = (f * 4096.0 + 0.5).floor().to_int();
+        // What is left of a whole number leads far away from it.
+        i + parts.shr::<12>() + (parts & Ix8::splat(4095)) * Ix8::splat(0x0de5_c4e5)
+    };
     let k = keep(width, 1.0);
-    ((unit(lattice_hash(ix, iy, iz)) - 0.5) * k + 0.5, (k * k).inv() * (1.0 / 12.0))
+    let h = lattice_hash(place(ix, f.x), place(iy, f.y), place(iz, f.z));
+    ((unit(h) - 0.5) * k + 0.5, (k * k).inv() * (1.0 / 12.0))
 }
 
 /// Position on a scale of unit cells.
@@ -380,6 +386,21 @@ mod tests {
             Fx8::from_array(std::array::from_fn(|i| (((k * 8 + i as i32) as f64 * s).fract() * 61.0 - 30.0) as f32))
         };
         V3x8::new(f(0.754_877_666_246_69), f(0.569_840_290_998_05), f(0.362_156_878_126_3))
+    }
+
+    /// Fractions draw a number of their own, wherever they lie.
+    #[test]
+    fn each_value_has_its_lot() {
+        let lot = |x: f32| lot(V3x8::splat(em_base::v3(x, 3.0, 0.0)), Fx8::zero()).0.lane(0);
+        let mut seen: Vec<f32> = (0..3000).map(|i| lot(i as f32 / 1000.0)).collect();
+        let mean = seen.iter().sum::<f32>() / seen.len() as f32;
+        assert!((mean - 0.5).abs() < 0.02, "{mean}");
+        seen.sort_by(f32::total_cmp);
+        seen.dedup();
+        assert!(seen.len() > 2990, "{} different ones", seen.len());
+        // The same whether a whole number was reached from below or exactly.
+        assert_eq!(lot(2.0), lot(2.0 - 1e-5));
+        assert_eq!(lot(-1.0), lot(-1.0 - 1e-5));
     }
 
     /// Mean, variance, and mean square slope along one of `axes`.

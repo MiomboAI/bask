@@ -80,6 +80,17 @@ pub enum Expr {
     Member(Box<Expr>, String),
 }
 
+impl Expr {
+    /// How much a parameter is whose default this is, `off|240m`, if it is turned
+    /// on and nobody says how much.
+    pub fn usual(&self) -> Option<&Expr> {
+        match self {
+            Expr::Bin(BinOp::Or, a, b) if matches!(&**a, Expr::Name(n) if n == OFF) => Some(b),
+            _ => None,
+        }
+    }
+}
+
 impl BinOp {
     fn sign(self) -> &'static str {
         match self {
@@ -131,6 +142,9 @@ pub struct Arg {
     pub e: Expr,
     pub span: Span,
 }
+
+/// The default of a parameter that is turned on by its name.
+pub const OFF: &str = "off";
 
 #[derive(Clone, Debug)]
 pub struct Param {

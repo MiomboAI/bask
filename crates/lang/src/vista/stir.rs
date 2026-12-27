@@ -172,6 +172,8 @@ mod tests {
             widest: 0.5,
             forks: 1,
             stubs: 4,
+            whole: em_geo::tree::WHOLE,
+            stout: 1.0,
             roots: 4,
             limbs: 20,
             twigs: 8,

@@ -334,7 +334,8 @@ mat sand color=rgb(.47,.345,.205)
 mat snow color=rgb(.86,.88,.90)
   stock = .3,.3,1
   c = p*13
-  tilt = dot((hash(c),hash(c+31),hash(c+67))-.5,fract(c)-.5)
+  i = floor(c)
+  tilt = dot((hash(i),hash(i+31),hash(i+67))-.5,fract(c)-.5)
   rough = .34
   sheen = .3
   bump = .06*tilt+.12*sfbm(p*.35,5)+.02*sfbm(p*6,3)
@@ -1079,8 +1080,10 @@ mod oily k=.5
   coatrough = mix(coatrough,.15*(1+.5*sfbm(p*(.3,1,.3),4)),m)
   coat = max(coat,.7*m)
 
-// Whole prints where a hand has been, ridges half a millimetre apart. Grease
-// scatters light every way, so it shows as a veil and hardly as a blur.
+// Whole prints where a hand has been. Their ridges, half a millimetre apart,
+// run around a core and down one side of it; a finger that slid or hardly
+// touched has left some of them, or none. Grease scatters light every way, so it
+// shows as a veil and hardly as a blur.
 mod fingerprints k=.5
   row = floor(uv.y/2.1+id*13)
   c = (uv.x/2.3+9*hash((row,id*97)),uv.y/2.1+id*13)
@@ -1090,9 +1093,13 @@ mod fingerprints k=.5
   a = at.x*cos(turn)+at.y*sin(turn)
   b = (at.y*cos(turn)-at.x*sin(turn))*.72
   touched = clamp(k+1.4*sfbm((i.x*.3,i.y*.3,id*50),2)-.1)
-  print = smooth(1,.75,len(a,b)/(.5+.22*hash((i,17)))+.25*sfbm(p*1.6,3))*step(hash((i,11)),touched)
-  ridges = smooth(.15,.35,abs(fract(len(a,b+.3)*21+1.2*sfbm((a*1.3,b*1.3,turn),2))-.5))
-  grease = print*(.3+.7*ridges)*(.55+.45*hash((i,13)))
+  print = smooth(1.05,.6,len(a,b)/(.5+.22*hash((i,17)))+.45*sfbm((a*1.9,b*1.9,turn+7),4))*step(hash((i,11)),touched)
+  leg = min(b+.12,0)
+  side = a+(1.1*leg+.3)*leg*(1-2*step(.5,hash((i,19))))
+  round = len(side,1.2*max(b+.12,0)+.08*leg)
+  ridges = smooth(.12,.38,abs(fract(round*20+2.2*sfbm((a*2.1,b*2.1,turn),3)+.5*sfbm((a*8,b*8,turn),2))-.5))
+  slid = smooth(-.12,.28,sfbm((a*1.7+3,b*1.7,turn+3),4)+.5*(hash((i,23))-.5))
+  grease = print*mix(.3+.7*ridges,.45,slid)*(.55+.45*hash((i,13)))
   color = color*(1-.10*grease*(1-metal))
   haze = haze+.4*grease
   rough = rough+.08*grease
