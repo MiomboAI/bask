@@ -13,8 +13,11 @@ mat vinyl r=15.1 color=rgb(.0075,.0075,.0082)
   q = p*2.6+id*40
   dust = smooth(.03+.10*hash(floor(d*9)),.02,cells(q))*step(.988,cellid(q))*step(.7,n.y)
   color = mix(color,rgb(.30,.28,.25),dust)
-  rough = mix(mix(.07,.40+.05*loud,groove),.9,dust)
-  spec = 1-groove*clamp(.3-.55*loud)
+  // The land between the grooves mirrors the room, their flanks draw it out
+  // towards the spindle: the louder they are cut, the more of it.
+  rough = mix(.045+.02*groove,.9,dust)
+  haze = groove*clamp(.42+.35*loud,.1,.8)
+  spec = 1-groove*clamp(.15-.4*loud,0,.4)
   aniso = groove
 
 mat _label color=rgb(.42,.07,.03) : paper
@@ -80,7 +83,7 @@ def _headshell : aluminium brushed
     cyl .5 .08 rubber tilt 90,0 at 0,0,-.04
     box 1.74,.26,5.05 round .035 at 0,-.10,2.55
     box 1.74,.34,.3 round .035 at 0,-.36,.19
-    text "STEREO" .20 depth .003 flat bold paint color rgb(.03,.03,.03) turn 90 at 0,.16,2.2
+    text "STEREO" .36 depth .003 flat bold paint color rgb(.03,.03,.03) turn -90 at .1,.16,1.9
     for i 2
       extrude .15*sin(u*tau),.15*cos(u*tau)+if(cos(u*tau)>0,.46,-.46) height .004 matte color rgb(.006,.006,.006) at (i-.5)*1.24,.16,3.75
       screw .21 .11 turn i*50+20 at (i-.5)*1.24,.16,3.85
@@ -91,6 +94,9 @@ def _headshell : aluminium brushed
     box 1.30,.62,1.25 round .12 plastic color rgb(.42,.018,.012) tilt 7,0 at 0,-1.42,4.35
     tube 0,-1.40,4.2 0,-1.84,5.0 radius .028 aluminium
     lathe 0,0 .02,.05 .035,.12 0,.12 steel at 0,-1.90,5.0
+    // Fluff that the needle has swept up.
+    for i 3
+      tube 0,0,0 .05,.04,.03 .12,.03,.10 .14,.09,.17 radius .0035 seg 4 cotton turn 0..360 tilt -30..30 at 0,-1.86,5.0
     for i 4
       tube (i-1.5)*.16,-.02-.16*(i%2),.1 (i-1.5)*.30,-.30-.16*(i%2),.9 (i-1.5)*.34,-.42-.2*(i%2),1.8 (i-1.5)*.26,-.52-.24*(i%2),2.75 radius .035 plastic color if(i<1,rgb(.5,.03,.02),if(i<2,rgb(.03,.22,.07),if(i<3,rgb(.7,.7,.68),rgb(.03,.09,.35))))
 
@@ -141,11 +147,11 @@ def turntable say="Night Songs" sleeve=rgb(.42,.07,.03) deck=rgb(.014,.014,.015)
   group at -4.6,9.75,.8
     lathe 0,.15 14.4,.15 14.6,0 15.1,.1 15.25,.35 15.25,1.7 15.1,2 14.75,2.15 0,2.15 seg 180 round .06 aluminium brushed
     cyl 14.7 .3 round .08 _rubbermat at 0,2.15,0
-    platter = record say sleeve sleeve turn a at 0,2.45,0
+    platter = record say sleeve sleeve tilt .14,0 turn a at 0,2.45,0
     lathe 0,0 .355,0 .355,1.0 .3,1.18 .12,1.27 0,1.28 smooth steel polished at 0,2.5,0
   group at 13.2,9.75,-11.2
     _armbase
-    group tilt .05*sin(a*1deg),0 turn 31 at 0,4.5,0
+    group tilt .08*sin(a*1deg+.6),0 turn 31 at 0,4.5,0
       _tonearm
       head = _headshell turn 21 at 1.752,-1.9,18.77
   _armrest at 15.6,9.75,-2.2
