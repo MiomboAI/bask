@@ -108,7 +108,10 @@ struct Spot {
 pub struct Crop {
     beds: Vec<Rc<Group>>,
     spots: Vec<Spot>,
+    /// How much they lean with the wind, relative to what is usual, and how
+    /// tall they are.
     sway: f32,
+    tall: f32,
 }
 
 /// How one level of detail is laid out.
@@ -310,7 +313,7 @@ impl Builder<'_> {
         for spot in &crop.spots {
             let mut xf = spot.xf;
             if crop.sway > 0.0 {
-                let w = now.wind.lean(xf.o, t, spot.id) * crop.sway;
+                let w = now.wind.lean(xf.o, t, crop.tall, spot.id) * crop.sway;
                 xf.y = v3(w.x, 1.0 - 0.4 * w.len2(), w.z) * xf.y.len();
             }
             for p in &crop.beds[spot.bed].pieces {
@@ -360,10 +363,10 @@ impl Builder<'_> {
         }
 
         let upright = tall > 100.0;
-        // What has springs bends, everything else leans as a whole.
+        // What is tall and has springs bends, everything else leans as a whole.
         let bends = first.gives();
         let sway = match s.sway {
-            _ if bends => 0.0,
+            _ if bends && upright => 0.0,
             Some(k) => k,
             None => if upright { (100.0f32 / tall).powi(2) } else { 1.0 },
         };
@@ -407,7 +410,7 @@ impl Builder<'_> {
         if let (true, Some(k)) = (bends, s.sway) {
             beds.iter_mut().for_each(|b| *b = Rc::new(b.softer(k)));
         }
-        Ok(Crop { beds, spots, sway })
+        Ok(Crop { beds, spots, sway, tall })
     }
 }
 

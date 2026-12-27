@@ -69,10 +69,11 @@ take `coarse` or `crowd` and draw themselves with less; everything else is made
 coarser from without (`em-geo::coarser`), its smallest parts by lot over a whole
 bed, so that far fields keep their colours.
 
-Grass leans in the wind as a whole. What grows like a tree brings `springs`
-with its mesh: every branch and leaf is held by the one it grows on and bends
-from there. `vista::stir` lets all copies of a mesh bend alike, once per frame
-and only where one would see it.
+Low plants lean in the wind as a whole, every stem at a pitch of its own. Some
+meshes also bring `springs`: a tree's branches and leaves are each held by the
+one they grow on and bend from there, a flower's petals by its heart.
+`vista::stir` bends them once per frame, and only where one would see it: what
+leans one by one, since its stem curves too, and all copies of a tree alike.
 
 `names` holds every object of a block; a word stands for the latest object it
 was used for. Values are looked up from the inside out: the block's own, the

@@ -2,7 +2,6 @@
 //! travel with the wind, so a meadow shows them as waves.
 
 use em_base::{hash, v3, V3};
-use std::f32::consts::TAU;
 
 /// Wind near the ground.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -33,12 +32,10 @@ fn swell(x: f32, z: f32, seed: u32) -> f32 {
 }
 
 /// Over land when nothing is said, m/s: outdoors nothing is ever quite still.
-const LIGHT: f32 = 2.2;
-/// What a stem remembers of the wind: share of the critical damping, swings
-/// until it has forgotten, and moments looked at in that time.
-const DAMPED: f32 = 0.16;
-const SWINGS: f32 = 1.75;
-const PAST: usize = 14;
+pub(super) const LIGHT: f32 = 2.2;
+/// Gusts and the smaller ones they carry: metres along the wind and across it,
+/// and their share.
+const GUSTS: [(f32, f32, f32); 2] = [(7.0, 5.0, 0.7), (2.1, 1.6, 0.3)];
 
 /// At the height of clouds, m/s: what blows there on the calmest day, and how
 /// much more for every m/s at the ground. The drag of the ground turns the wind,
@@ -58,18 +55,29 @@ impl Wind {
         self.speed.unwrap_or(LIGHT)
     }
 
-    /// How fast it blows at `p` at time `t`, in m/s.
+    /// How fast gusts travel over the ground, m/s: they come from higher up,
+    /// where it blows harder.
+    fn travels(&self) -> f32 {
+        1.0 + 1.2 * self.over_land()
+    }
+
+    /// How fast it blows at `p` at time `t`, in m/s. It nearly calms down
+    /// between gusts.
     pub fn gust(&self, p: V3, t: f32) -> f32 {
         let speed = self.over_land();
         if speed <= 0.0 {
             return 0.0;
         }
-        // Gusts outrun the mean wind; metres.
-        let q = (p * 0.01) - self.dir * (speed * 1.4 * t);
+        let q = (p * 0.01) - self.dir * (self.travels() * t);
         let side = v3(-self.dir.z, 0.0, self.dir.x);
         let (a, b) = (q.dot(self.dir), q.dot(side));
-        let gust = 0.55 * swell(a / 4.5, b / 9.0, 1) + 0.45 * swell(a / 1.3 + 7.3, b / 1.9, 2);
-        speed * (0.35 + 0.95 * (gust * 1.9 - 0.45).clamp(0.0, 1.4))
+        let gust: f32 = (0..).zip(GUSTS).map(|(k, (long, wide, share))| share * swell(a / long + 7.3 * k as f32, b / wide, k + 1)).sum();
+        speed * (0.25 + (2.5 * gust - 0.5).clamp(0.0, 1.6))
+    }
+
+    /// How much harder it blows `high` cm above the ground than near it.
+    pub fn stronger_at(high: f32) -> f32 {
+        (high / 200.0).max(1.0).powf(0.3)
     }
 
     /// Velocity, cm/s, with which air near the ground carries along what sinks
@@ -77,27 +85,6 @@ impl Wind {
     pub fn drift(&self, speed: f32) -> V3 {
         // A breath of air at least, where nothing is said.
         self.dir * self.speed.map_or(0.25 * speed.abs(), |v| 50.0 * v)
-    }
-
-    /// How far something soft at `p` leans at time `t`, as the tangent of the
-    /// angle in x and z. Each stem is a spring with a pitch of its own: gusts
-    /// push it over, it swings back and past, and comes to rest.
-    pub fn lean(&self, p: V3, t: f32, id: u64) -> V3 {
-        let own = |k: u32| hash::unit(hash::combine(id as u32 ^ (id >> 32) as u32, k));
-        let pitch = TAU * (0.8 + 1.5 * own(0));
-        let step = SWINGS * TAU / pitch / PAST as f32;
-        let (mut push, mut all) = (0.0, 0.0);
-        for k in 0..PAST {
-            let ago = (k as f32 + 0.5) * step;
-            let still = (-DAMPED * pitch * ago).exp() * (pitch * ago).sin();
-            push += still * self.gust(p, t - ago);
-            all += still;
-        }
-        let side = v3(-self.dir.z, 0.0, self.dir.x);
-        let along = 0.10 * (0.7 + 0.6 * own(1)) * (push / all).max(-0.5 * LIGHT);
-        // Eddies behind its neighbours push it to the sides.
-        let across = 0.03 * self.gust(p + side * 340.0, t) * (pitch * 0.83 * t + TAU * own(2)).sin();
-        self.dir * (along / (1.0 + along.abs())) + side * across
     }
 }
 
@@ -115,18 +102,19 @@ mod tests {
     }
 
     #[test]
-    fn gusts_travel_downwind_and_never_jump() {
+    fn gusts_travel_downwind_with_calms_between_them() {
         let w = Wind { dir: V3::X, speed: Some(5.0) };
-        let mean = |x: f32, t: f32| (0..40).map(|k| w.lean(v3(x, 0.0, k as f32 * 7.0), t, 0).x).sum::<f32>() / 40.0;
+        let mean = |x: f32, t: f32| (0..40).map(|k| w.gust(v3(x, 0.0, k as f32 * 7.0), t)).sum::<f32>() / 40.0;
         // The pattern of now is found a second later seven metres on.
         let here: Vec<f32> = (0..60).map(|k| mean(k as f32 * 50.0, 2.0)).collect();
         let moved: Vec<f32> = (0..60).map(|k| mean(k as f32 * 50.0 + 700.0, 3.0)).collect();
-        let same: f32 = here.iter().zip(&moved).map(|(a, b)| (a - b).abs()).sum::<f32>() / 60.0;
-        let spread = here.iter().fold(0.0f32, |m, v| m.max(*v)) - here.iter().fold(9.0f32, |m, v| m.min(*v));
-        assert!(same < 0.35 * spread, "{same} {spread}");
-        for k in 0..400 {
-            let (a, b) = (w.lean(V3::ZERO, k as f32 * 0.02, 5), w.lean(V3::ZERO, k as f32 * 0.02 + 0.02, 5));
-            assert!((a - b).len() < 0.1);
-        }
+        assert!(here.iter().zip(&moved).all(|(a, b)| (a - b).abs() < 0.02), "{here:?} {moved:?}");
+        // In one place it blows now half as hard as usual and now half as hard
+        // again, but on the whole as hard as the film says.
+        let there: Vec<f32> = (0..4000).map(|k| w.gust(V3::ZERO, k as f32 * 0.05)).collect();
+        let share = |hit: fn(f32) -> bool| there.iter().filter(|v| hit(**v)).count() as f32 / there.len() as f32;
+        let (calm, strong) = (share(|v| v < 2.5), share(|v| v > 7.5));
+        let usual = there.iter().sum::<f32>() / there.len() as f32;
+        assert!(calm > 0.08 && strong > 0.08 && (usual / 5.0 - 1.0).abs() < 0.15, "{calm} {strong} {usual}");
     }
 }

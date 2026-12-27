@@ -98,6 +98,22 @@ impl Mesh {
         }
         out
     }
+
+    /// Stems that lean do not tip over like poles: they stand upright at the
+    /// foot and lean the more the higher up. `lean` tells for the beginning and
+    /// the end of the exposure how far each cm of height is off to the side;
+    /// the top is where that puts it, all below it stays behind, like a rod
+    /// that is pushed at its end.
+    pub fn curve(&mut self, lean: [V3; 2]) {
+        let top = self.p.iter().fold(1e-3f32, |h, p| h.max(p.y));
+        self.motion.resize(self.p.len(), V3::ZERO);
+        for (p, m) in self.p.iter_mut().zip(&mut self.motion) {
+            let s = (p.y / top).max(0.0);
+            let behind = -p.y.max(0.0) * (1.0 - s * (3.0 - s) * 0.5);
+            *p += lean[0] * behind;
+            *m += (lean[1] - lean[0]) * behind;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -140,6 +156,21 @@ mod tests {
         // What stands on its end turns as far as the end does.
         near(bent.p[3], bent.p[2]);
         near(bent.p[5], bent.p[2] + v3(a.cos(), a.sin(), 0.0) * 5.0);
+    }
+
+    #[test]
+    fn stems_lean_the_more_the_higher_up() {
+        let mut m = Mesh::default();
+        for y in [-1.0, 0.0, 10.0, 25.0, 50.0] {
+            m.push(v3(0.0, y, 0.0), V3::Z, [0.0; 2]);
+        }
+        m.curve([V3::X * 0.2, V3::ZERO]);
+        // Added to a lean of .2 it leaves foot and top where they are.
+        let x: Vec<f32> = m.p.iter().map(|p| p.x + 0.2 * p.y.max(0.0)).collect();
+        assert!(x[0] == 0.0 && x[1] == 0.0 && (x[4] - 10.0).abs() < 1e-4, "{x:?}");
+        assert!(x[2] < 0.08 * 10.0 && (x[3] - 10.0 * 0.3125).abs() < 1e-4, "{x:?}");
+        // As the shutter closes it stands straight.
+        assert!(m.p.iter().zip(&m.motion).all(|(p, m)| (*p + *m).x.abs() < 1e-5));
     }
 
     #[test]

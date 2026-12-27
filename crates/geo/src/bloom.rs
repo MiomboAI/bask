@@ -2,10 +2,11 @@
 //! of a daisy to the nested bowls of a rose.
 
 use crate::plants::mark;
-use crate::Mesh;
+use crate::{Mesh, Spring};
 use em_base::hash::Rng;
 use em_base::{v3, V3};
 use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
 
 /// Petals stand on the origin, which is the top of the stem.
 pub struct Bloom {
@@ -59,6 +60,8 @@ pub struct Bloom {
 
 /// Petals side by side in a spiral are this far apart, radians.
 const GOLDEN: f32 = 2.399_963;
+/// How much a petal gives way to the wind, relative to a leaf on its stalk.
+const SOFT: f32 = 0.3;
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -90,6 +93,9 @@ impl Bloom {
         let mut r = Rng::new(self.seed);
         let first = r.range(0.0, TAU);
         let rings = if self.ring > 0 { self.count.div_ceil(self.ring) } else { self.count };
+        // The middle lines of all petals, and where each ends among the
+        // triangles.
+        let mut petals = vec![];
         for k in 0..self.count {
             let (level, around) = match self.ring {
                 0 => (k, k as f32 * GOLDEN),
@@ -99,9 +105,11 @@ impl Bloom {
             let q = if rings > 1 { level as f32 / (rings - 1) as f32 } else { 1.0 };
             let gap = TAU / self.count.min(if self.ring > 0 { self.ring } else { 12 }) as f32;
             let around = first + around + 0.09 * gap * r.gauss();
-            self.petal(&mut m, &mut r, around, q);
+            let spine = self.petal(&mut m, &mut r, around, q);
+            petals.push((spine, m.tri.len()));
         }
         m.smooth(1.3);
+        m.springs = Arc::new(springs(&m, &petals));
         m
     }
 
@@ -117,7 +125,8 @@ impl Bloom {
         }
     }
 
-    fn petal(&self, m: &mut Mesh, r: &mut Rng, around: f32, q: f32) {
+    /// Tells where the petal begins and ends.
+    fn petal(&self, m: &mut Mesh, r: &mut Rng, around: f32, q: f32) -> [V3; 2] {
         let out = v3(around.cos(), 0.0, around.sin());
         let side = v3(-out.z, 0.0, out.x);
         let size = lerp(self.inner, 1.0, q);
@@ -144,6 +153,7 @@ impl Bloom {
         let base = m.p.len() as u32;
         // Inner petals stand a little higher and closer to the middle.
         let mut c = out * (self.core * lerp(0.82, 1.0, q)) - V3::Y * (0.015 * len * q);
+        let foot = c;
         let mut before = 0.0;
         for k in 0..=self.seg {
             // Closer steps where the end rounds off, and a round foot.
@@ -193,7 +203,21 @@ impl Bloom {
                 }
             }
         }
+        [foot, c]
     }
+}
+
+/// Every petal trembles by itself on the heart, which holds it.
+fn springs(m: &Mesh, petals: &[([V3; 2], usize)]) -> Vec<Spring> {
+    let mut first = 0;
+    let spring = |&([at, tip], last): &([V3; 2], usize)| {
+        let corners = m.tri[first..last].iter().flatten();
+        let (lo, hi) = corners.fold((u32::MAX, 0), |(lo, hi), &i| (lo.min(i), hi.max(i + 1)));
+        first = last;
+        let way = tip - at;
+        Spring { on: None, at, dir: way.norm(), len: way.len(), soft: SOFT, corners: lo..hi }
+    };
+    petals.iter().map(spring).collect()
 }
 
 #[cfg(test)]
@@ -242,6 +266,20 @@ mod tests {
         // than the longest is long.
         let b = m.bounds();
         assert!(b.size().x > 5.0 && b.size().x < 9.5 && b.hi.y < 4.4, "{b:?}");
+    }
+
+    #[test]
+    fn every_petal_is_held_at_the_heart() {
+        let m = ROSE.mesh();
+        assert_eq!(m.springs.len(), ROSE.count);
+        // One by one they have all the corners there are.
+        assert!(m.springs.windows(2).all(|w| w[0].corners.end == w[1].corners.start));
+        assert_eq!((m.springs[0].corners.start, m.springs[23].corners.end as usize), (0, m.p.len()));
+        for s in m.springs.iter() {
+            let away = |i: u32| (m.p[i as usize] - s.at).len();
+            let (near, far) = s.corners.clone().map(away).fold((9.0f32, 0.0f32), |(n, f), d| (n.min(d), f.max(d)));
+            assert!(near < 1e-3 && far < 1.7 * s.len, "{near} {far} {s:?}");
+        }
     }
 
     #[test]
