@@ -136,7 +136,12 @@ pub struct Haze {
     pub scatter: V3,
     pub absorb: V3,
     pub g: f32,
-    /// Density halves every `half_height` cm above `base`; infinite = uniform.
+    /// Density halves every `half_height` cm above `base`; infinite = the same
+    /// at every height.
     pub base: f32,
     pub half_height: f32,
+    /// It hangs in wisps: by which share of the density they usually differ
+    /// from it, and how far the wind has carried them, cm.
+    pub wisps: f32,
+    pub drift: V3,
 }

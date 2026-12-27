@@ -260,6 +260,22 @@ fn the_sun_gets_through_any_fog() {
     assert_eq!(depth("haze 80m"), depth("haze 800m"));
 }
 
+/// Mist hangs in wisps, and goes where the wind goes. If nobody speaks of wind
+/// the air stirs all the same.
+#[test]
+fn wind_carries_the_mist_along() {
+    let pace = |wind: &str| {
+        let s = scenes(&format!("ball 9\nsun 20\nhaze 35m\n{wind}\n{VIEW}"), &[0.0, 2.0]);
+        let [now, later] = [&s[0], &s[1]].map(|s| s.haze.unwrap());
+        assert!(now.wisps > 0.0 && now.scatter == later.scatter);
+        (later.drift - now.drift) / 2.0
+    };
+    let (windy, still) = (pace("wind 2 left"), pace(""));
+    // Slower than it blows higher up, and to the other side.
+    assert!((60.0..200.0).contains(&windy.len()) && windy.x > 0.8 * windy.len(), "{windy:?}");
+    assert!((3.0..40.0).contains(&still.len()), "{still:?}");
+}
+
 #[test]
 fn rain_falls_the_way_the_wind_drives_it() {
     let s = &scenes("sky overcast\nwind 4 left\nrainfall\nshot 4s 35mm from 0,160,400 to 0,130,0\n", &[1.0])[0];

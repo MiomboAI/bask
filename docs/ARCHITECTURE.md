@@ -244,7 +244,10 @@ the way from the lens two things are looked after apart, each read at eight
 places on every line of sight without a ray. `shafts` are pictures of the scene
 as the sun sees it, near the lens and wider; their texels are anchored in the
 world, so what is wrong with a sunbeam does not flicker. `airlight` knows how
-much light sky and windows send into the haze, by place.
+much light sky and windows send into the haze, by place. Haze hangs in wisps that
+the wind carries along (`media::Way`). They change how much light it scatters
+here and there, but not how much of it gets through: over a long way that evens
+out.
 
 Under trees and in meadows most of the time goes into waiting for memory. So
 whatever a ray puts aside for later is asked for at once (`simd::fetch`). Leaves

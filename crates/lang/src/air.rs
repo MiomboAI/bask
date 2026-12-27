@@ -27,6 +27,18 @@ const CLOUDS: &[(&str, [f32; 4])] = &[
 ];
 /// Unless told otherwise the sky is that of an ordinary fine day.
 const FINE: [f32; 4] = [0.2, 0.0, 0.4, 0.0];
+/// By which share of its density haze usually differs from place to place.
+const WISPS: f32 = 0.5;
+/// Air carries it along like something that sinks this fast, cm/s: with the
+/// wind, and where none is spoken of by a breath.
+const STIRS: f32 = 40.0;
+/// Distance over which `haze` takes half the light, cm.
+const FOG: &[(&str, f32)] = &[("thin", 20_000.0), ("thick", 2_500.0)];
+/// Height in which haze under the open sky halves. Fog that one cannot see far
+/// in is no deeper than that, or no sun would get through to the ground.
+const DEEP: f32 = 4_000.0;
+/// Height at which mist that lies on the ground is half as dense, cm.
+const MIST: f32 = 160.0;
 
 /// The word for the clouds in a sky.
 pub(crate) fn clouds(s: &Sky) -> &'static str {
@@ -35,14 +47,6 @@ pub(crate) fn clouds(s: &Sky) -> &'static str {
     let all = CLOUDS.iter().copied().chain([("fair", FINE)]);
     all.min_by(|a, b| off(&a.1).total_cmp(&off(&b.1))).expect("there are words for it").0
 }
-/// Distance over which `haze` takes half the light, cm.
-const FOG: &[(&str, f32)] = &[("thin", 20_000.0), ("thick", 2_500.0)];
-
-/// Height in which haze under the open sky halves. Fog that one cannot see far
-/// in is no deeper than that, or no sun would get through to the ground.
-const DEEP: f32 = 4_000.0;
-/// Height at which mist that lies on the ground is half as dense, cm.
-const MIST: f32 = 160.0;
 
 impl Builder<'_> {
     /// Gather the statements about light and air outdoors; no `Env` if none
@@ -110,6 +114,8 @@ impl Builder<'_> {
                 _ => outdoors = true,
             }
         }
+        let wind = self.wind(cmds)?;
+        let drift = wind.drift(STIRS) * self.env.clock.t;
         // `haze 80m` reads as the distance at which half the light is lost.
         let haze = fog.map(|d| Haze {
             scatter: V3::splat(0.693 / d),
@@ -117,13 +123,15 @@ impl Builder<'_> {
             g: 0.6,
             base: 0.0,
             half_height: if lies { MIST } else if outdoors { DEEP.min(0.5 * d) } else { f32::INFINITY },
+            wisps: WISPS,
+            drift,
         });
         if !outdoors {
             return Ok((None, haze));
         }
         [sky.cumulus, sky.broken, sky.cirrus, sky.overcast] = clouds;
         sky.sun = direction(az.unwrap_or(-52.0), el.unwrap_or(38.0));
-        sky.drift = self.wind(cmds)?.aloft() * (1e-3 * self.env.clock.t);
+        sky.drift = wind.aloft() * (1e-3 * self.env.clock.t);
         Ok((Some(Env::Sky(sky)), haze))
     }
 

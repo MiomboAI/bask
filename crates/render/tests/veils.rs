@@ -59,7 +59,7 @@ fn veils_let_their_share_of_light_by() {
 
 #[test]
 fn haze_dims_lamps() {
-    let smoke = Haze { scatter: V3::ZERO, absorb: V3::splat(0.02), g: 0.0, base: 0.0, half_height: f32::INFINITY };
+    let smoke = Haze { scatter: V3::ZERO, absorb: V3::splat(0.02), g: 0.0, base: 0.0, half_height: f32::INFINITY, wisps: 0.0, drift: V3::ZERO };
     let left = floor(&[], 0, Some(smoke)) / floor(&[], 0, None);
     // Fifty centimetres to the eye, and from thirty to the far corner's lamp.
     let (most, least) = ((-0.02f32 * 80.0).exp(), (-0.02f32 * 96.0).exp());
@@ -86,7 +86,7 @@ fn haze_glows_under_the_sky_whichever_way_it_passes_light_on() {
             items: vec![Item { no_shadow: true, ..item(wall, material(&BLACK, |_| {}), 1) }],
             env: Env::Uniform(V3::ONE),
             camera: Camera { xf: [level; 2], focal: 500.0, focus: [200.0; 2], ..Camera::default() },
-            haze: Some(Haze { scatter: V3::splat(1e-5), absorb: V3::ZERO, g, base: 0.0, half_height: 50.0 }),
+            haze: Some(Haze { scatter: V3::splat(1e-5), absorb: V3::ZERO, g, base: 0.0, half_height: 50.0, wisps: 0.0, drift: V3::ZERO }),
             ..Scene::default()
         };
         let set = Settings { w: 32, h: 18, spp: 512, ..Settings::default() };

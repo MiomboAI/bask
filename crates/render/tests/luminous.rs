@@ -81,7 +81,7 @@ fn what_glows_shines_like_a_lamp() {
     let grey = [(Slot::ColorR, 0.5), (Slot::ColorG, 0.5), (Slot::ColorB, 0.5)];
     let matte = material(&[&grey[..], &[(Slot::Spec, 0.0), (Slot::Rough, 1.0)]].concat(), |_| {});
     let satin = material(&[&grey[..], &[(Slot::Metal, 1.0), (Slot::Rough, 0.25)]].concat(), |_| {});
-    let mist = Haze { scatter: V3::splat(2e-3), absorb: V3::ZERO, g: 0.3, base: 0.0, half_height: 2e3 };
+    let mist = Haze { scatter: V3::splat(2e-3), absorb: V3::ZERO, g: 0.3, base: 0.0, half_height: 2e3, wisps: 0.0, drift: V3::ZERO };
     for (name, bright, m, haze) in [
         ("ball, matte", Bright::Ball, &matte, None),
         ("ball, satin", Bright::Ball, &satin, None),

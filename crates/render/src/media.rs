@@ -1,6 +1,7 @@
 //! Light in the air: phase functions and haze.
 
-use em_base::{Fx8, V3x8, V3};
+use em_base::{v3, Fx8, V3x8, V3};
+use em_field::noise::fbm;
 use em_scene::Haze;
 use std::f32::consts::{PI, TAU};
 
@@ -43,6 +44,17 @@ pub fn hg_sample(g: f32, d: V3, u: f32, v: f32) -> V3 {
     (a * (r * c) + b * (r * s) + d * cos).norm()
 }
 
+/// Wisps are this long, as a share of the way that light gets in the haze on
+/// average, and so many times as long as high. In fog they are as large as a
+/// bush, in the haze of a summer's day as a hill.
+const WISP: f32 = 0.09;
+const FLAT: f32 = 2.5;
+/// Finer wisps in them: layers, each so many times as strong as the last, and
+/// the standard deviation of all of them.
+const LAYERS: u32 = 3;
+const FINER: f32 = 0.6;
+const SPREAD: f32 = 0.29;
+
 /// One scattering event picked along a ray segment.
 pub struct Scatter {
     pub p: V3,
@@ -74,6 +86,8 @@ pub struct Way {
     /// by which the haze thins out from end to end.
     depth: f32,
     thins: f32,
+    wisps: f32,
+    drift: V3,
 }
 
 impl Way {
@@ -82,7 +96,7 @@ impl Way {
         let len = len.min(4e6);
         let (depth, thins) = haze_along(h, o, d, len);
         let takes = h.scatter + h.absorb;
-        Way { o, d, len, scatter: h.scatter, takes, e: takes.luma().max(1e-12), g: h.g, depth, thins }
+        Way { o, d, len, scatter: h.scatter, takes, e: takes.luma().max(1e-12), g: h.g, depth, thins, wisps: h.wisps, drift: h.drift }
     }
 
     /// Share of light that gets through.
@@ -98,7 +112,20 @@ impl Way {
         let target = -(Fx8::one() - u * total).ln() * (1.0 / self.e);
         let t = crossed(self.thins, target * (1.0 / self.depth.max(1e-20))) * self.len;
         let kept = (V3x8::splat(V3::splat(self.e) - self.takes) * target).exp();
-        (t, kept * V3x8::splat(self.scatter * (total / self.e)))
+        (t, kept * V3x8::splat(self.scatter * (total / self.e)) * self.thick(self.at(t)))
+    }
+
+    /// How much more haze there is at some places than on the whole. Only the
+    /// light that it scatters tells: over a long way it takes as much as if it
+    /// were even.
+    fn thick(&self, p: V3x8) -> Fx8 {
+        if self.wisps == 0.0 {
+            return Fx8::one();
+        }
+        let fine = self.e / WISP;
+        let q = (p - V3x8::splat(self.drift)) * V3x8::splat(v3(fine, fine * FLAT, fine));
+        let more = fbm::<false>(q, Fx8::zero(), LAYERS, FINER).v * (self.wisps / SPREAD);
+        (more + 1.0).max(Fx8::splat(0.1))
     }
 
     pub fn at(&self, t: Fx8) -> V3x8 {
@@ -175,15 +202,37 @@ mod tests {
 
     #[test]
     fn haze_scatters_what_it_removes() {
-        let h = Haze { scatter: V3::splat(1e-3), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: 300.0 };
+        let h = Haze { scatter: V3::splat(1e-3), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: 300.0, wisps: 0.0, drift: V3::ZERO };
         let way = Way::new(&h, v3(0.0, 100.0, 0.0), v3(0.8, 0.6, 0.0), 2000.0);
         let light = way.points(even()).1.x.to_array();
         assert!(light.iter().all(|w| (w + way.passes().x - 1.0).abs() < 1e-3), "{light:?}");
     }
 
     #[test]
+    fn wisps_travel_with_the_wind_and_add_nothing_on_the_whole() {
+        let haze = Haze { scatter: V3::splat(2e-4), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: f32::INFINITY, wisps: 0.0, drift: V3::ZERO };
+        let wind = v3(130.0, 0.0, -40.0);
+        let (now, later) = (Haze { wisps: 0.5, ..haze }, Haze { wisps: 0.5, drift: wind, ..haze });
+        let light = |h: &Haze, o: V3| Way::new(h, o, V3::X, 6000.0).points(even()).1.x.to_array();
+        let mut r = Rng::new(7);
+        let (mut mean, mut square, n) = (0.0, 0.0, 4000);
+        for _ in 0..n {
+            let o = v3(r.f() * 1e5, r.f() * 1e3, r.f() * 1e5);
+            let (a, b, c) = (light(&haze, o), light(&now, o), light(&later, o + wind));
+            for l in 0..8 {
+                let k = b[l] / a[l];
+                mean += k / (8 * n) as f32;
+                square += k * k / (8 * n) as f32;
+                assert!((k - c[l] / a[l]).abs() < 0.02, "{k} at first, {} further on", c[l] / a[l]);
+            }
+        }
+        let differ = (square - mean * mean).sqrt();
+        assert!((mean - 1.0).abs() < 0.03 && (differ - 0.5).abs() < 0.08, "{mean} on the whole, {differ} apart");
+    }
+
+    #[test]
     fn haze_is_looked_at_where_it_is() {
-        let h = Haze { scatter: V3::splat(2e-3), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: 50.0 };
+        let h = Haze { scatter: V3::splat(2e-3), absorb: V3::ZERO, g: 0.0, base: 0.0, half_height: 50.0, wisps: 0.0, drift: V3::ZERO };
         for (o, d) in [(v3(0.0, 10.0, 0.0), v3(0.6, 0.8, 0.0)), (v3(0.0, 400.0, 0.0), v3(0.6, -0.8, 0.0)), (v3(0.0, 30.0, 0.0), V3::X)] {
             // Light removed up to the point looked at, against what was asked for.
             let way = Way::new(&h, o, d, 480.0);

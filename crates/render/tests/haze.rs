@@ -13,7 +13,8 @@ const SIDE: usize = 64;
 const BLOCK: usize = 16;
 
 /// Under an even sky, on the left open land and on the right a tunnel, all
-/// black: what is bright is the haze. Means over blocks of the picture.
+/// black: what is bright is the haze, which hangs in wisps. Means over blocks
+/// of the picture.
 fn tunnel(exact: bool, spp: u32) -> Vec<f32> {
     let black = material(&[(Slot::Spec, 0.0), (Slot::ColorR, 0.0), (Slot::ColorG, 0.0), (Slot::ColorB, 0.0)], |_| {});
     let boards = [
@@ -32,7 +33,7 @@ fn tunnel(exact: bool, spp: u32) -> Vec<f32> {
     let scene = Scene {
         items: boards.iter().enumerate().map(board).collect(),
         env: Env::Uniform(V3::splat(1e3)),
-        haze: Some(Haze { scatter: V3::splat(6e-4), absorb: V3::ZERO, g: 0.6, base: 0.0, half_height: 2e3 }),
+        haze: Some(Haze { scatter: V3::splat(6e-4), absorb: V3::ZERO, g: 0.6, base: 0.0, half_height: 2e3, wisps: 0.5, drift: V3::ZERO }),
         camera: Camera { xf: [Xf::look_at(eye, at, V3::Y); 2], fstop: 64.0, focus: [1e3; 2], ..Camera::default() },
         ..Scene::default()
     };
