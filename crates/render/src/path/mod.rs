@@ -16,6 +16,7 @@ mod segment;
 mod settle;
 mod shadow;
 mod shine;
+mod spark;
 pub(crate) mod surface;
 
 use crate::bodies::Inside;
@@ -28,6 +29,7 @@ use crate::neighbours::Neighbours;
 use crate::places::Asked;
 use crate::prepare::Prepared;
 use crate::rush::{Cast, Told};
+use crate::sparks::Limits;
 use em_base::hash::combine;
 use em_base::sampler::Sampler8;
 use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
@@ -36,7 +38,9 @@ use em_geo::{Hit, Ray, Rays};
 pub(crate) use aim::{sent, Aim};
 pub(crate) use air::{air_ahead, lit_air, Aired};
 use cone::{Beside, SURE};
-pub use record::{Probe, Record};
+pub use record::{Common, Probe, Record};
+pub(crate) use spark::{look_again, seed, Again, ONE, PUPIL};
+pub use spark::{Shift, Spark};
 use segment::Finds;
 pub(crate) use settle::{received, scout};
 use shadow::ShadowRay;
@@ -141,6 +145,11 @@ struct Paths {
     disc: Vec<f32>,
     pos: Vec<V3>,
     item: Vec<u32>,
+    /// Luminance from which on what a path sees by itself is a `Spark`, for a
+    /// weight of one. That of the brightest it has seen, and how it moves.
+    limit: Vec<f32>,
+    glint: Vec<f32>,
+    shift: Vec<Shift>,
     /// Where things that rush by are taken, what these paths tell of them.
     told: Vec<Told>,
 }
@@ -189,6 +198,9 @@ impl Paths {
             disc: vec![f32::INFINITY; n],
             pos: v(),
             item: vec![NOWHERE; n],
+            limit: vec![f32::INFINITY; n],
+            glint: f(),
+            shift: vec![Shift::default(); n],
             told: vec![],
         }
     }
@@ -218,7 +230,10 @@ impl Paths {
         self.goes_on.push(false);
         let nothing = [&mut self.body, &mut self.gloss, &mut self.normal, &mut self.pos];
         self.light.iter_mut().chain(nothing).for_each(|v| v.push(V3::ZERO));
-        [&mut self.weight, &mut self.work, &mut self.depth].into_iter().for_each(|v| v.push(0.0));
+        twice(&mut self.limit, i);
+        self.shift.push(Shift::default());
+        [&mut self.work, &mut self.depth, &mut self.glint].into_iter().for_each(|v| v.push(0.0));
+        twice(&mut self.weight, i);
         [&mut self.glance, &mut self.disc].into_iter().for_each(|v| v.push(f32::INFINITY));
         self.item.push(self.item[i]);
         k
@@ -233,6 +248,9 @@ impl Paths {
             for v in self.light.iter_mut().chain([&mut self.body, &mut self.gloss]) {
                 let more = v[k];
                 v[i] += more;
+            }
+            if self.glint[k] > self.glint[i] {
+                (self.glint[i], self.shift[i]) = (self.glint[k], self.shift[k]);
             }
             self.glance[i] = self.glance_work(i) + self.glance_work(k);
             self.disc[i] = self.sharpest(i).min(self.sharpest(k));
@@ -350,10 +368,20 @@ mod work {
     pub const BELOW: f32 = 392.0;
 }
 
+/// What the paths of a tile are sent out for, what they are to show, and from
+/// where on what they see is a spark.
+#[derive(Copy, Clone)]
+pub struct Order<'a> {
+    pub errand: Errand,
+    pub cast: Cast,
+    pub limits: Option<&'a Limits>,
+}
+
 /// Send paths into the rectangle `[x, y, w, h]`. `range` tells how many
 /// samples a pixel already has and how many it shall have.
-pub fn render_tile(r: &Prepared, set: &Settings, (errand, cast): (Errand, Cast), [x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32)) -> Record {
-    let mut tracer = Tracer { cast, ..Tracer::new(r, set, errand) };
+pub fn render_tile(r: &Prepared, set: &Settings, order: Order, [x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32)) -> Record {
+    let Order { errand, cast, limits } = order;
+    let mut tracer = Tracer { cast, limits, ..Tracer::new(r, set, errand) };
     let mut out = Record::new(w, h, errand == Errand::Picture, cast);
     let mut spans = vec![];
     let mut room = BATCH as u32;
@@ -365,14 +393,14 @@ pub fn render_tile(r: &Prepared, set: &Settings, (errand, cast): (Errand, Cast),
             spans.push(Span { pixel, x, y, first, count });
             (first, room) = (first + count, room - count);
             if room == 0 {
-                out.add(&tracer.batch(&spans));
+                out.add(&tracer.batch(&spans), set.w);
                 spans.clear();
                 room = BATCH as u32;
             }
         }
     }
     if !spans.is_empty() {
-        out.add(&tracer.batch(&spans));
+        out.add(&tracer.batch(&spans), set.w);
     }
     out
 }
@@ -436,6 +464,7 @@ struct Tracer<'a> {
     errand: Errand,
     /// What paths from the lens are to show.
     cast: Cast,
+    limits: Option<&'a Limits>,
     soften: f32,
     machine: Machine,
     /// What scouts have found.
@@ -454,6 +483,7 @@ impl<'a> Tracer<'a> {
             set,
             errand,
             cast: Cast::Rest,
+            limits: None,
             soften: soften(set),
             machine: Machine::default(),
             asked: vec![],
@@ -567,9 +597,11 @@ impl<'a> Tracer<'a> {
         let cam = &self.r.scene.camera;
         let mut place = Vec::with_capacity(p.o.len());
         for s in spans {
-            let seed = combine(combine(s.x as u32 | (s.y as u32) << 16, set.seed), 0x51_ab);
+            let seed = seed(set, s.x, s.y);
+            let limit = self.limits.map_or(f32::INFINITY, |l| l.of(s.x, s.y));
             for index in s.first..s.first + s.count {
                 let i = place.len();
+                p.limit[i] = limit;
                 (p.pixel[i], p.index[i], p.seed[i]) = (s.pixel, index, seed);
                 place.push((s.x as f32, s.y as f32));
             }

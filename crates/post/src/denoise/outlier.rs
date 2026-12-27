@@ -38,7 +38,7 @@ impl<'a> Sheet<'a> {
     fn around(&self) -> Plane {
         let sure = |(l, b): (&&Light, &Plane), i: usize| {
             let [x, y] = over(l, b.pixel(i), i);
-            (l.mean[i] - l.peak[0][i] * x - l.peak[1][i] * y).luma().max(0.0)
+            (l.mean[i] - l.peak[0][i] * x - l.peak[1][i] * y).strength().max(0.0)
         };
         let count = |i: usize| self.light[0].count[i] as f32;
         let sum = Plane::from_fn(self.w, self.h, |i| count(i) * self.light.iter().zip(&self.believed).map(|s| sure(s, i)).sum::<f32>());
@@ -64,9 +64,9 @@ impl<'a> Sheet<'a> {
 /// is brought by its others: the sun between leaves shines on some of the many
 /// samples of very few pixels.
 fn over(l: &Light, most: f32, i: usize) -> [f32; 2] {
-    let others = (l.mean[i] - l.peak[0][i] - l.peak[1][i]).luma();
+    let others = (l.mean[i] - l.peak[0][i] - l.peak[1][i]).strength();
     let most = (most / l.count[i].max(1) as f32).max(others);
-    l.peak.each_ref().map(|p| (1.0 - most / p[i].luma().max(1e-30)).max(0.0))
+    l.peak.each_ref().map(|p| (1.0 - most / p[i].strength().max(1e-30)).max(0.0))
 }
 
 /// The light of a frame without its outliers.
@@ -101,7 +101,7 @@ pub fn calm(f: &Frame) -> Calm {
 fn believed(w: usize, h: usize, l: &Light) -> Plane {
     let each = l.count.iter().sum::<u32>() as f32 / (w * h) as f32;
     let reach = (2..FAR).find(|r| ((2 * r + 1) * (2 * r + 1)) as f32 * each >= ENOUGH).unwrap_or(FAR);
-    let peaks = [0, 1].map(|s| Plane::from_fn(w, h, |i| l.peak[s][i].luma() * l.count[i] as f32));
+    let peaks = [0, 1].map(|s| Plane::from_fn(w, h, |i| l.peak[s][i].strength() * l.count[i] as f32));
     let mut most = Plane::new(w, h);
     most.fill_rows(|y, row| {
         for (x, to) in (0isize..).step_by(8).zip(row.chunks_mut(8)) {

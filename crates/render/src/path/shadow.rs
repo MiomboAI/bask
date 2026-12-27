@@ -1,7 +1,7 @@
 //! Shadow rays: requested while shading, traced together afterwards.
 
-use super::{work, Paths, Tracer};
-use crate::frame::PARTS;
+use super::{work, Paths, Shift, Tracer};
+use crate::frame::{Part, PARTS};
 use crate::matter::Sight;
 use em_base::V3;
 
@@ -11,6 +11,8 @@ pub(super) struct ShadowRay {
     pub path: u32,
     /// Light by `Part`: a first rough surface feeds two of them at once.
     pub light: [V3; PARTS],
+    /// How the lens moves where it is seen, if that is known and it is bright.
+    pub shift: Option<Shift>,
 }
 
 impl Tracer<'_> {
@@ -24,6 +26,9 @@ impl Tracer<'_> {
         for j in jobs.iter().filter(|j| !j.sight.is_dark()) {
             for (sum, light) in p.light.iter_mut().zip(j.light) {
                 sum[j.path as usize] += light * j.sight.left;
+            }
+            if let Some(shift) = j.shift {
+                p.note(j.path as usize, (j.light[Part::Air as usize] + j.light[Part::Shine as usize]) * j.sight.left, shift);
             }
         }
         self.shadows = jobs;

@@ -9,7 +9,7 @@
 //! whose edges should stay sharp, to paths that end there.
 
 use super::surface::Faces;
-use super::{Chain, Paths, Tracer, LANES};
+use super::{Chain, Paths, Shift, Tracer, LANES};
 use crate::bodies::{Crossing, Inside};
 use crate::frame::Settings;
 use crate::neighbours::{Bend, Curve, Neighbours, PEAK, REACH};
@@ -124,6 +124,13 @@ impl Cone {
         ([yy * per + least, -(xy * per), xx * per + least], both.sqrt() * PEAK)
     }
 
+    /// Where the lens shows what lies `dist` away on that side in direction `d`.
+    pub fn shift(&self, d: V3x8, dist: Fx8, set: &Settings) -> [Shift; LANES] {
+        let near = dist.recip();
+        let [back, across] = &self.after;
+        shifts(self.across, set, d, |k| V3x8::select(self.back, back.dd[k] + back.dp[k] * near, across.dd[k] + across.dp[k] * near))
+    }
+
     /// How many neighbours per steradian see what lies `dist` away in
     /// direction `d`, times what the surface sends on of it.
     pub fn eval(&self, d: V3x8, dist: Fx8) -> V3x8 {
@@ -133,6 +140,22 @@ impl Cone {
         let there = cos.gt(Fx8::zero()) & e.lt(Fx8::splat(REACH));
         self.share * there.select((Fx8::one() - e / REACH).sq() * density * cos, Fx8::zero())
     }
+}
+
+/// Where the lens shows what lies in the directions `d`, if paths have come by
+/// at right angles to `a` and `b`, and their neighbours go to the side by these
+/// angles. Steps on the film make up for what a path has missed, and for steps
+/// across the pupil.
+fn shifts((a, b): (V3x8, V3x8), set: &Settings, d: V3x8, side: impl Fn(usize) -> V3x8) -> [Shift; LANES] {
+    let along = |v: V3x8| (v.dot(a), v.dot(b));
+    let [f0, f1, p0, p1] = from_fn(|k| along(side(k)));
+    let det = f0.0 * f1.1 - f1.0 * f0.1;
+    let step = |to: (Fx8, Fx8), unit: f32| {
+        let per = det.recip() * (unit * FILM / set.w as f32);
+        [(f1.1 * to.0 - f1.0 * to.1) * per, (f0.0 * to.1 - f0.1 * to.0) * per].map(|v| v.to_array())
+    };
+    let (off, x, y) = (step(along(d), again(set)), step(p0, -1.0 / PUPIL), step(p1, -1.0 / PUPIL));
+    from_fn(|l| Shift { off: [off[0][l], off[1][l]], by: [x[0][l], x[1][l], y[0][l], y[1][l]] })
 }
 
 /// The neighbours of rays from the camera, which start on the pupil in
@@ -167,6 +190,13 @@ impl Tracer<'_> {
         }
         near.pass((at - V3x8::load_at(&p.from, idx)).len());
         near
+    }
+
+    /// Where the lens shows what the paths `idx` come upon in their directions
+    /// `d`; `near` is one over how far that is from where they last set out.
+    pub(super) fn shift(&self, p: &Paths, idx: &[u32; LANES], d: V3x8, near: Fx8) -> [Shift; LANES] {
+        let n = self.neighbours(p, idx, V3x8::load_at(&p.from, idx));
+        shifts(d.basis(), self.set, d, |k| n.dd[k] + n.dp[k] * near)
     }
 
     /// Sides of the area that a pixel sees of the surfaces `f`, as steps along

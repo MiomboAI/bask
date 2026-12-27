@@ -256,6 +256,15 @@ the wind carries along (`media::Way`). They change how much light it scatters
 here and there, but not how much of it gets through: over a long way that evens
 out.
 
+A path is scattered in haze once. What light does beyond that is told by formulas
+(`Phase::wandered`, and `Phase::around_lamp` for one that stands in the haze
+itself), fitted to light that was followed all the way through several hundred
+layers: without it a fog is three times too dark. In a view of a
+kilometre or less, haze is made of droplets, which bend half of the light round
+their edge by a few degrees (`Phase::rounds`): the glow of a sun in mist. Only the
+lens can see that. For all else such light has gone straight on (`Haze::blunt`),
+or every surface would have to look for a sun of twenty degrees.
+
 Under trees and in meadows most of the time goes into waiting for memory. So
 whatever a ray puts aside for later is asked for at once (`simd::fetch`). Leaves
 in the wind move, but hardly turn while the shutter is open: for them the way
@@ -338,6 +347,26 @@ tree, so no ray meets them but those inside of a drop, and a few paths aimed at
 each find what it sends to the lens. All this is laid over the filtered picture
 (`Frame::overlay`).
 
+Every small bright thing has one owner, and the others leave it out. What is seen
+straight is drawn by `bokeh`. Sun and moon in a sharp surface are `shine`, lamps in
+one that bends are asked for by `cone`. What lamps throw through glass and off
+mirrors is `caustics`, through a translucent body `glow`, onto a rough one `spots`.
+The rest is found by chance.
+
+Such are lamps that show in drops, glass or mirrors out of focus: blurred to discs
+as well, and any one point of the lens leads to them from one pixel of their disc
+only. So a path that comes upon one (`path/spark`) notes how its place in the
+picture moves with that point (`Shift`), and `sparks` looks for it again by way of
+points all over the lens and shares the light among all that found it: on average
+that changes nothing, and a disc is as even after 16 paths as after a thousand.
+Finds that do not say where else they show, a lamp behind a smear or in mist,
+settle with the pixels around that show the same surface (`strays`). Either helps
+only where finds are rare, and by itself it cannot know. So the first round
+measures (`Limits::settle`): where its paths agree about a disc, or many of them
+come upon what a smear scatters, that light stays in the sums, and `plan` goes by
+the noise that it has there. `rings` is what the edge of the iris does to a small
+disc.
+
 What flies or tumbles so fast that its outline is smeared over four pixels or
 more while the shutter is open is no part of the picture either (`rush`): a pixel
 of a smear would show the thing or what lies behind it as luck will have it, and
@@ -370,7 +399,12 @@ corners), `glare` (scatter in the lens, halation in the film base) with `star`
 so that the rim of a lamp is an edge like any other), `grain` in stops of exposure
 (by moonlight that of a faster, fogged film), `print` (one measured curve for
 negative and print, crosstalk, tints that burnt-out light has lost, and black and
-white where a photograph has them). `title`
+white where a photograph has them). Light that comes in from beside the picture
+is taken to go on as its edge is (`around`). With `look digital` there is a
+`sensor` in place of film: photosites whose colours overlap, balanced before these
+are told apart by what a maker has measured for daylight and for lamps, full at
+three and a half stops above grey, with the noise of counted light; it throws a
+faint ghost of every lamp across the middle; and `print` has a camera's curve. `title`
 lays lettering over the developed picture with exact coverage; `page` finds the
 calm part of a shot's metered pictures for what nobody has put anywhere. It comes from
 `Stage::titles`, not with the scene, so that frames under a black card are

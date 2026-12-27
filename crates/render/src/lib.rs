@@ -38,6 +38,8 @@ pub mod rush;
 pub mod scenery;
 pub mod shafts;
 pub mod sky;
+pub mod sparks;
+mod strays;
 pub mod spots;
 pub mod sunshine;
 pub mod table;
@@ -53,9 +55,10 @@ pub use rush::{Cut, Told};
 
 use em_base::par;
 use em_scene::Scene;
-use path::{Errand, Record};
+use path::{Errand, Order, Record};
 use plan::{Plan, SIDE};
 use rush::Cast;
+use sparks::Limits;
 
 /// Render one frame. `cache` carries work that stays valid between frames of
 /// a shot (the sky, light tables); pass the same one for the whole shot.
@@ -87,10 +90,15 @@ fn trace(r: &Prepared, set: &Settings) -> Frame {
     let whole = set.w % set.side == 0 && set.h % set.side == 0;
     assert!(whole && !(set.exact && set.side > 1), "squares have to fill the picture, and exact ones have none");
     let rects = tiled(set.w, set.h);
-    let [picture, glance] = [Errand::Picture, Errand::Glance].map(|e| (e, Cast::Rest));
+    let mut limits = Limits::new(r, set, &rects);
     let first = if set.exact { set.spp } else { plan::first_round(set.spp) };
-    let mut tiles = par::map(rects.len(), |i| path::render_tile(r, set, picture, rects[i], |x, y| (0, set.share(first, x, y))));
+    let order = Order { errand: Errand::Picture, cast: Cast::Rest, limits: limits.as_ref() };
+    let mut tiles = par::map(rects.len(), |i| path::render_tile(r, set, order, rects[i], |x, y| (0, set.share(first, x, y))));
+    if let Some(l) = &mut limits {
+        l.settle(&rects, &mut tiles);
+    }
     if !set.exact {
+        let [picture, glance] = [Errand::Picture, Errand::Glance].map(|errand| Order { errand, cast: Cast::Rest, limits: limits.as_ref() });
         let side = SIDE * set.squares().side;
         let probes = par::map(rects.len(), |i| tiles[i].probes(side));
         let judged: Vec<[usize; 4]> = rects.iter().map(|r| r.map(|v| v.div_ceil(side))).collect();
@@ -106,8 +114,16 @@ fn trace(r: &Prepared, set: &Settings) -> Frame {
             t
         });
     }
+    let found: Vec<_> = tiles.iter_mut().map(|t| std::mem::take(&mut t.sparks)).collect();
+    let strays: Vec<_> = tiles.iter().map(|t| t.strays()).collect();
     let tiles = par::map_into(tiles, |_, t| t.finish().0);
-    Frame::of_tiles(set.squares(), &rects, &tiles)
+    let mut f = Frame::of_tiles(set.squares(), &rects, &tiles);
+    if let Some(l) = &limits {
+        let mut strays = frame::paste(set.w, set.h, &rects, |i| &strays[i]);
+        sparks::share(r, set, l, &rects, &found, &mut strays, &mut f);
+        strays::spread(&strays, &mut f);
+    }
+    f
 }
 
 /// Trace what rushes by in a part of the picture.
@@ -118,8 +134,9 @@ fn cut(r: &Prepared, set: &Settings, [x0, y0, w, h]: [usize; 4]) -> Cut {
     let tiles = par::map(rects.len(), |i| {
         let [x, y, w, h] = rects[i];
         let there = [x0 + x, y0 + y, w, h];
-        let mut t: Record = path::render_tile(r, set, (Errand::Picture, Cast::Rush), there, |x, y| (0, lit(x, y)));
-        t.extend(&path::render_tile(r, set, (Errand::Glance, Cast::Rush), there, |x, y| (lit(x, y), looks(x, y))));
+        let of = |errand: Errand| Order { errand, cast: Cast::Rush, limits: None };
+        let mut t: Record = path::render_tile(r, set, of(Errand::Picture), there, |x, y| (0, lit(x, y)));
+        t.extend(&path::render_tile(r, set, of(Errand::Glance), there, |x, y| (lit(x, y), looks(x, y))));
         t.finish()
     });
     let (frames, told): (Vec<_>, Vec<_>) = tiles.into_iter().unzip();

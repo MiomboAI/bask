@@ -10,6 +10,7 @@
 //! sample does not stand for a point but for an area, and sees how far the
 //! normal changes across it.
 
+use super::cone::Beside;
 use super::scatter::{Arrival, Packet};
 use super::shadow::ShadowRay;
 use super::surface::{look_up, surface, Faces, Slots};
@@ -84,12 +85,17 @@ impl Tracer<'_> {
         let light = (k.beta * image * looks.radiance / (looks.pdf * sure).max(Fx8::splat(1e-30))).to_lanes();
         let o = k.at + k.outward * offsets(k.at).copysign(looks.d.dot(k.outward));
         let (o, d, dist) = (o.to_lanes(), looks.d.to_lanes(), looks.dist.to_array());
+        // In a smooth surface it stands still where that does.
+        let bright = |l: usize| p.beside[k.idx[l] as usize] != Beside::Unknown && p.is_bright(k.idx[l] as usize, light[l]);
+        let way = (k.at - V3x8::load_at(&p.from, &k.idx)).len();
+        let shift = asks.each().any(bright).then(|| self.shift(p, &k.idx, V3x8::load_at(&p.d, &k.idx), way.recip()));
         for l in asks.each() {
             let i = k.idx[l] as usize;
             let sight = Sight::to_light(o[l], d[l], dist[l], looks.goal(l), p.s[i], combine(p.seed[i], p.index[i]));
             let mut parts = [V3::ZERO; PARTS];
             parts[Part::Shine as usize] = light[l];
-            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: parts });
+            let shift = shift.filter(|_| bright(l)).map(|s| s[l]);
+            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: parts, shift });
         }
     }
 }

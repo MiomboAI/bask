@@ -3,7 +3,8 @@
 
 use super::scatter::Packet;
 use super::shadow::ShadowRay;
-use super::{dim, Paths, Tracer, WORTH};
+use super::{dim, Paths, Tracer, LANES, WORTH};
+use crate::frame::Part;
 use crate::lights::{Lit, Looks};
 use crate::matter::Sight;
 use crate::media::offsets;
@@ -160,10 +161,19 @@ impl Tracer<'_> {
         let (body, gloss) = ((kept.body * light).max(-most).min(most).to_lanes(), (kept.gloss * light).to_lanes());
         let o = k.at + k.outward * offsets(k.at).copysign(looks.d.dot(k.outward));
         let (o, d, dist) = (o.to_lanes(), looks.d.to_lanes(), looks.dist.to_array());
+        // What is asked for in a mirror may be a spark in it.
+        let mut shift = [None; LANES];
+        if let Some(cone) = &k.cone {
+            let sparks = |l: usize| p.part[k.idx[l] as usize] == Part::Air && p.is_bright(k.idx[l] as usize, gloss[l]);
+            if (cone.lanes & lanes).each().any(sparks) {
+                let all = cone.shift(looks.d, looks.dist, self.set);
+                (cone.lanes & lanes).each().filter(|l| sparks(*l)).for_each(|l| shift[l] = Some(all[l]));
+            }
+        }
         for l in lanes.each() {
             let i = k.idx[l] as usize;
             let sight = Sight::to_light(o[l], d[l], dist[l], looks.goal(l), p.s[i], combine(p.seed[i], p.index[i]));
-            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: k.parts(p, l, body[l], gloss[l]) });
+            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: k.parts(p, l, body[l], gloss[l]), shift: shift[l] });
         }
     }
 

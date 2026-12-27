@@ -1,8 +1,9 @@
 //! From finished paths to pixels: means, variances and guides.
 
-use super::{Paths, NOWHERE};
+use super::{Paths, Spark, NOWHERE};
 use crate::frame::{Frame, Guides, Light, Lit, Part, Seen};
 use crate::rush::{Cast, Told};
+use crate::strays::{self, Stray};
 use em_base::V3;
 use std::array::from_fn;
 
@@ -26,11 +27,23 @@ impl Sums {
     fn add(&mut self, px: usize, light: V3, weight: f32) {
         self.light.count[px] += 1;
         self.weight[px] += weight;
+        self.top_up(px, light);
+    }
+
+    /// Add light to a sample that is there already but had none.
+    fn top_up(&mut self, px: usize, light: V3) {
         if light.is_finite() {
             self.light.mean[px] += light;
             self.squares[px] += light.len2();
-            keep_brightest(&mut self.light.peak, px, light);
+            self.light.keep_brightest(px, light);
         }
+    }
+
+    /// The same for some samples of a pixel.
+    fn top_up_by(&mut self, px: usize, more: &Stray) {
+        self.light.mean[px] += more.light;
+        self.squares[px] += more.squares;
+        self.light.keep_brightest(px, more.brightest());
     }
 
     fn extend(&mut self, more: &Sums) {
@@ -38,7 +51,7 @@ impl Sums {
         for i in 0..l.count.len() {
             l.count[i] += m.count[i];
             l.mean[i] += m.mean[i];
-            m.peak.iter().for_each(|p| keep_brightest(&mut l.peak, i, p[i]));
+            m.peak.iter().for_each(|p| l.keep_brightest(i, p[i]));
         }
         sum(&mut self.weight, &more.weight);
         sum(&mut self.squares, &more.squares);
@@ -80,6 +93,14 @@ fn spread(squares: f32, mean2: f32, n: f32) -> f32 {
     (squares / n - mean2).max(0.0) / (n - 1.0).max(1.0)
 }
 
+/// Which of the light that is found apart is no rarity in a pixel. It is light
+/// like any other there.
+#[derive(Clone, Copy, Default)]
+pub struct Common {
+    pub sparks: bool,
+    pub strays: bool,
+}
+
 /// Running sums over the samples of a tile.
 pub struct Record {
     w: usize,
@@ -103,6 +124,11 @@ pub struct Record {
     glance: Vec<f32>,
     /// Where things that rush by are taken, what samples tell of them.
     told: Vec<Told>,
+    /// Light that has been found but is not in the sums: what can be shared out
+    /// over a disc, and by pixels what cannot.
+    pub sparks: Vec<Spark>,
+    strays: Vec<Stray>,
+    common: Vec<Common>,
 }
 
 /// What the samples of some pixels say about them so far.
@@ -144,17 +170,25 @@ impl Record {
             work: vec![0.0; n],
             glance: vec![0.0; n],
             told: vec![Told::default(); if cast == Cast::Rush { n } else { 0 }],
+            sparks: vec![],
+            strays: vec![Stray::default(); n],
+            common: vec![Common::default(); n],
         }
     }
 
-    /// Add a batch of finished paths.
-    pub(super) fn add(&mut self, p: &Paths) {
+    /// Add a batch of finished paths of a picture `across` pixels wide.
+    pub(super) fn add(&mut self, p: &Paths, across: usize) {
         for i in 0..p.own {
             let px = p.pixel[i] as usize;
             self.work[px] += p.work[i];
             self.glance[px] += p.glance_work(i);
-            self.air.add(px, p.light[Part::Air as usize][i], p.weight[i]);
-            self.shine.add(px, p.light[Part::Shine as usize][i], p.weight[i]);
+            let spark = p.spark(i, across);
+            let stray = if spark.is_some() { None } else { p.stray(i) };
+            let left = |part: Part| if spark.is_some() || stray.is_some() { V3::ZERO } else { p.light[part as usize][i] };
+            self.air.add(px, left(Part::Air), p.weight[i]);
+            self.shine.add(px, left(Part::Shine), p.weight[i]);
+            self.sparks.extend(spark);
+            stray.into_iter().for_each(|light| self.strays[px].add(light));
             if self.lit {
                 self.add_lit(p, i, px);
             }
@@ -209,6 +243,59 @@ impl Record {
         g.var.iter_mut().zip(&m.var).for_each(|(s, m)| sum(s, m));
         self.blur.iter_mut().zip(&more.blur).for_each(|(b, m)| *b = b.min(*m));
         self.told.iter_mut().zip(&more.told).for_each(|(s, m)| s.add(m, 1.0));
+        self.file(&more.sparks, &more.strays);
+    }
+
+    /// From now on, and for what has been found before, `common` tells what is no
+    /// rarity in a pixel.
+    pub fn settle(&mut self, common: impl Fn(usize) -> Common) {
+        self.common = (0..self.common.len()).map(common).collect();
+        let strays = vec![Stray::default(); self.strays.len()];
+        let (sparks, strays) = (std::mem::take(&mut self.sparks), std::mem::replace(&mut self.strays, strays));
+        self.file(&sparks, &strays);
+    }
+
+    /// Keep light that was found apart as such, or where it is no rarity add it to
+    /// the samples that found it.
+    fn file(&mut self, sparks: &[Spark], strays: &[Stray]) {
+        for s in sparks {
+            let px = s.pixel as usize;
+            if self.common[px].sparks {
+                self.air.top_up(px, s.light[0] * s.weight);
+                self.shine.top_up(px, s.light[1] * s.weight);
+            } else {
+                self.sparks.push(*s);
+            }
+        }
+        for (px, s) in strays.iter().enumerate().filter(|(_, s)| s.count > 0.0) {
+            if self.common[px].strays { self.air.top_up_by(px, s) } else { self.strays[px].join(s) }
+        }
+    }
+
+    /// What strays add to the means of the pixels.
+    pub fn strays(&self) -> Vec<Stray> {
+        self.strays.iter().zip(&self.air.weight).map(|(s, w)| s.scaled(share(*w))).collect()
+    }
+
+    /// How many samples of a pixel have found some.
+    pub fn stray_count(&self, px: usize) -> f32 {
+        self.strays[px].count
+    }
+
+    /// How many samples a pixel has.
+    pub fn count(&self, px: usize) -> u32 {
+        self.air.light.count[px]
+    }
+
+    /// What is not in the sums, by pixels: all of the light, but of its noise what
+    /// will be left when the pixels share it.
+    fn apart(&self) -> Vec<Stray> {
+        let mut all: Vec<Stray> = self.strays.iter().map(|s| Stray { squares: s.squares / strays::ENOUGH, ..*s }).collect();
+        for s in &self.sparks {
+            let light = s.brings();
+            all[s.pixel as usize].join(&Stray { light, squares: light.len2() / s.over, count: 1.0 });
+        }
+        all
     }
 
     /// What the samples say so far, by squares of `side` pixels, if all of them
@@ -216,11 +303,12 @@ impl Record {
     pub fn probes(&self, side: usize) -> Vec<Probe> {
         let (across, down) = (self.w.div_ceil(side), self.h.div_ceil(side));
         let near = |k: usize, n: usize| k * side..((k + 1) * side).min(n);
-        let probe = |i: usize| self.probe(near(i / across, self.h).flat_map(move |y| near(i % across, self.w).map(move |x| y * self.w + x)));
+        let apart = self.apart();
+        let probe = |i: usize| self.probe(&apart, near(i / across, self.h).flat_map(move |y| near(i % across, self.w).map(move |x| y * self.w + x)));
         (0..across * down).map(probe).collect()
     }
 
-    fn probe(&self, pixels: impl Iterator<Item = usize> + Clone) -> Probe {
+    fn probe(&self, apart: &[Stray], pixels: impl Iterator<Item = usize> + Clone) -> Probe {
         fn all<T: Copy + std::iter::Sum>(at: &(impl Iterator<Item = usize> + Clone), v: &[T]) -> T {
             at.clone().map(|i| v[i]).sum()
         }
@@ -241,9 +329,11 @@ impl Record {
         let [air, shine] = [&self.air, &self.shine].map(|s| colour(&pixels, &s.light.mean));
         let from = self.from.each_ref().map(|s| colour(&pixels, &s.light.mean));
         let met = self.met.each_ref().map(|m| colour(&pixels, m));
+        let mut found = Stray::default();
+        pixels.clone().for_each(|px| found.join(&apart[px]));
         Probe {
-            light: ((air + shine + from[0] + from[1]) * per).luma(),
-            seen: along(all(&pixels, &self.air.squares), air, air).max(0.0),
+            light: ((air + shine + from[0] + from[1] + found.light) * per).luma(),
+            seen: along(all(&pixels, &self.air.squares), air, air).max(0.0) + found.squares * square,
             shine: along(all(&pixels, &self.shine.squares), shine, shine).max(0.0),
             lit: (0..LIT).map(|k| along(all(&pixels, &self.from[k].squares), from[k], from[k]).max(0.0)).sum(),
             met: from_fn(|k| along(all(&pixels, &self.guides.var[k]), met[k], met[k]).max(0.0)),
@@ -279,14 +369,5 @@ impl Record {
             }
         }
         (Frame { w, h, air: air.told(), shine: shine.told(), lit, guides: g, item, pos, ..Frame::default() }, told)
-    }
-}
-
-/// `peak` holds the two brightest samples of every pixel.
-fn keep_brightest(peak: &mut [Vec<V3>; 2], px: usize, mut c: V3) {
-    for p in peak {
-        if c.luma() > p[px].luma() {
-            std::mem::swap(&mut c, &mut p[px]);
-        }
     }
 }

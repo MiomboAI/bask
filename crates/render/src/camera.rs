@@ -30,25 +30,64 @@ fn tent(u: Fx8) -> Fx8 {
     a.lt(Fx8::one()).select(lo, hi)
 }
 
+/// Places on the film, in half-widths of the picture with y up, and on the
+/// pupil, in radii of that, between which eight rays run.
+#[derive(Copy, Clone)]
+pub struct Ends {
+    pub film: (Fx8, Fx8),
+    pub pupil: (Fx8, Fx8),
+}
+
 /// Rays that belong to the pixels `(px, py)` of a `w` by `h` picture.
 pub fn rays(cam: &Camera, lens: &Lens, w: usize, h: usize, (px, py): (Fx8, Fx8), q: &Sampler8) -> Rays {
-    let (jx, jy) = q.get2(0);
-    let s = q.get1(2);
     if cam.panorama {
-        return all_around(cam, (px + tent(jx) + 0.5) / w as f32, (py + tent(jy) + 0.5) / h as f32, s);
+        let (jx, jy) = q.get2(0);
+        return all_around(cam, (px + tent(jx) + 0.5) / w as f32, (py + tent(jy) + 0.5) / h as f32, q.get1(2));
     }
-    // Film position in half-widths, y up.
+    let (ends, weight) = ends(lens, w, h, (px, py), q);
+    between(cam, lens, &ends, q.get1(2), weight)
+}
+
+/// Where these rays begin and end, and what light found along them counts.
+pub fn ends(lens: &Lens, w: usize, h: usize, (px, py): (Fx8, Fx8), q: &Sampler8) -> (Ends, Fx8) {
+    let (jx, jy) = q.get2(0);
     let k = 2.0 / w as f32;
     let hx = (px + tent(jx) + 0.5) * k - 1.0;
     let hy = (py + tent(jy) + 0.5) * -k + h as f32 / w as f32;
     let (lx, ly, weight) = lens.pupil(q.get2(1), hx, hy);
-    // Aim where the lens would have to send light for it to land here.
+    (Ends { film: (hx, hy), pupil: (lx, ly) }, weight)
+}
+
+/// Where the lens has to send light through the pupil for it to land on the
+/// film as `ends` says: a place in the plane that is in focus, in half-widths
+/// of the picture there.
+pub fn aim(cam: &Camera, lens: &Lens, ends: &Ends) -> (Fx8, Fx8) {
+    let ((hx, hy), (lx, ly)) = (ends.film, ends.pupil);
     let e = lens.error(lx, ly, hx, hy);
-    let (mut x, mut y) = (hx - lx * e, hy - ly * e);
-    if cam.distortion != 0.0 {
-        let f = (x * x + y * y) * cam.distortion + 1.0;
-        (x, y) = (x * f, y * f);
+    let (x, y) = (hx - lx * e, hy - ly * e);
+    if cam.distortion == 0.0 {
+        return (x, y);
     }
+    let f = (x * x + y * y) * cam.distortion + 1.0;
+    (x * f, y * f)
+}
+
+/// Where on the film light lands that the lens sends to `at`, as `aim` has it,
+/// through these points of the `pupil`.
+pub fn landing(cam: &Camera, lens: &Lens, at: (Fx8, Fx8), pupil: (Fx8, Fx8)) -> Ends {
+    let k = stretch(cam.distortion, at.0 * at.0 + at.1 * at.1);
+    let (x, y) = (at.0 * k, at.1 * k);
+    let film = (0..3).fold((x, y), |(hx, hy), _| {
+        let e = lens.error(pupil.0, pupil.1, hx, hy);
+        (x + pupil.0 * e, y + pupil.1 * e)
+    });
+    Ends { film, pupil }
+}
+
+/// The rays between these places at the shutter times `s`.
+pub fn between(cam: &Camera, lens: &Lens, ends: &Ends, s: Fx8, weight: Fx8) -> Rays {
+    let (x, y) = aim(cam, lens, ends);
+    let (lx, ly) = ends.pupil;
     let focus = s.mix(Fx8::splat(cam.focus[0]), Fx8::splat(cam.focus[1]));
     let reach = focus * cam.half_width();
     let (rx, ry) = cam.pupil_axes();
@@ -145,6 +184,22 @@ mod tests {
 
     fn sampler(first: i32) -> Sampler8 {
         Sampler8 { seed: Ix8::splat(77), index: Ix8::from_array(std::array::from_fn(|i| first + i as i32)) }
+    }
+
+    /// Light lands where it was aimed from.
+    #[test]
+    fn landing_undoes_aiming() {
+        let cam = Camera { distortion: -0.05, fstop: 1.8, ..Camera::default() };
+        let lens = Lens::new(&cam);
+        for (x, y) in [(10.0, 20.0), (500.0, 300.0), (959.0, 539.0)] {
+            let (ends, _) = ends(&lens, 960, 540, (Fx8::splat(x), Fx8::splat(y)), &sampler(5));
+            let back = landing(&cam, &lens, aim(&cam, &lens, &ends), ends.pupil);
+            for l in 0..8 {
+                let off = (back.film.0.lane(l) - ends.film.0.lane(l)).hypot(back.film.1.lane(l) - ends.film.1.lane(l));
+                // A pixel is 2 / 960 wide.
+                assert!(off < 5e-5, "({x},{y}): {off}");
+            }
+        }
     }
 
     /// Rays of a pixel meet where the pixel's image lies in the plane of

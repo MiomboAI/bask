@@ -138,6 +138,12 @@ impl V3 {
     pub fn luma(self) -> f32 {
         0.2126 * self.x + 0.7152 * self.y + 0.0722 * self.z
     }
+    /// How much light stands out as: pure blue has next to no luminance and yet
+    /// is plain to see.
+    #[inline(always)]
+    pub fn strength(self) -> f32 {
+        self.luma().max((self.x + self.y + self.z) * (1.0 / 3.0))
+    }
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
     }

@@ -158,6 +158,15 @@ impl Light {
         Light { count: vec![0; n], mean: v(), peak: [v(), v()] }
     }
 
+    /// Let `peak` hold the two brightest samples of a pixel, this one too.
+    pub(crate) fn keep_brightest(&mut self, px: usize, mut c: V3) {
+        for p in &mut self.peak {
+            if c.strength() > p[px].strength() {
+                std::mem::swap(&mut c, &mut p[px]);
+            }
+        }
+    }
+
     /// Mean radiance of all samples of some pixels.
     fn of(&self, pixels: impl Iterator<Item = usize>) -> V3 {
         let add = |(s, n): (V3, u32), i: usize| (s + self.mean[i] * self.count[i] as f32, n + self.count[i]);
@@ -176,8 +185,30 @@ pub struct Seen {
 }
 
 impl Seen {
-    fn new(n: usize) -> Seen {
+    pub(crate) fn new(n: usize) -> Seen {
         Seen { light: Light::new(n), var: vec![0.0; n] }
+    }
+
+    /// One of the samples of a pixel turns out to have brought this much more to
+    /// its mean.
+    pub(crate) fn add(&mut self, px: usize, light: V3) {
+        self.light.mean[px] += light;
+        self.light.keep_brightest(px, light);
+        self.var[px] += light.len2();
+    }
+
+    /// The same for a share of what some samples have found around it; `squares`
+    /// adds up theirs.
+    pub(crate) fn add_spread(&mut self, px: usize, light: V3, squares: f32) {
+        self.light.mean[px] += light;
+        self.var[px] += squares;
+    }
+
+    /// The same for all that have been added to the pixel `k` of `more`.
+    pub(crate) fn add_all(&mut self, px: usize, more: &Seen, k: usize) {
+        self.light.mean[px] += more.light.mean[k];
+        more.light.peak.iter().for_each(|p| self.light.keep_brightest(px, p[k]));
+        self.var[px] += more.var[k];
     }
 }
 

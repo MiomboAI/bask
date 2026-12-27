@@ -185,9 +185,9 @@ impl Tracer<'_> {
         let wide = Fx8::load_at(&p.spread, &idx) + Fx8::load_at(&p.fan, &idx);
         let (beta, pdf) = (V3x8::load_at(&p.beta, &idx), Fx8::load_at(&p.pdf, &idx));
         let counts = |(light, chance): (V3x8, Fx8)| (beta * light * mis(pdf, chance)).to_lanes();
-        for (&i, light) in gone.iter().zip(counts(lit.sky(d, wide * 2.0, gone.len()))) {
-            p.add(i as usize, light);
-        }
+        let sky = counts(lit.sky(d, wide * 2.0, gone.len()));
+        gone.iter().zip(sky).for_each(|(i, light)| p.add(*i as usize, light));
+        self.note_all(p, &idx, &sky[..gone.len()], Fx8::zero());
         let Some(lamp) = self.r.lights.sun() else { return };
         let (light, [pdf, matte]) = lit.sun(lamp, d);
         if !light.max_comp().gt(Fx8::zero()).any() {
@@ -197,17 +197,20 @@ impl Tracer<'_> {
         let drawn = self.set.sun_aside || self.r.bokeh.draws_sun();
         let aside = |i: usize| drawn && p.beside[i] == Beside::Lens;
         let mut shining = vec![];
-        for (&i, light) in gone.iter().zip(counts((light * left, pdf))) {
+        for (l, (&i, light)) in gone.iter().zip(counts((light * left, pdf))).enumerate() {
             let i = i as usize;
             if light != V3::ZERO && !self.is_known(p.chain[i], lamp) && !aside(i) {
                 let ray = Ray { o: p.o[i], d: p.d[i], tmin: 0.0, tmax: f32::INFINITY };
-                shining.push((i, light, Sight::new(ray, p.s[i])));
+                shining.push((l, light, Sight::new(ray, p.s[i])));
             }
         }
         self.r.dim_sun(&mut self.machine, &mut shining.iter_mut().map(|s| &mut s.2).collect::<Vec<_>>());
-        for (i, light, sight) in shining {
-            p.add(i, light * sight.left);
+        let mut sun = [V3::ZERO; LANES];
+        for (l, light, sight) in shining {
+            sun[l] = light * sight.left;
+            p.add(gone[l] as usize, sun[l]);
         }
+        self.note_all(p, &idx, &sun[..gone.len()], Fx8::zero());
     }
 
     /// Light of lamps that paths have come upon.
@@ -224,10 +227,15 @@ impl Tracer<'_> {
         let [pdf, matte] = [0, 1].map(|k| Fx8::from_array(found.map(|f| f.1[k])));
         let left = self.r.spots.left(which, from, V3x8::load_at(&p.d, &idx), matte, Fx8::load_at(&p.found, &idx));
         let share = (mis(Fx8::load_at(&p.pdf, &idx), pdf) * left).to_array();
+        let mut seen = [V3::ZERO; LANES];
         for (l, g) in lamps.iter().enumerate() {
-            let light = if g.cloud { g.light } else { g.light * found[l].0 };
-            p.add(g.path as usize, light * share[l]);
+            let light = if g.cloud { g.light } else { g.light * found[l].0 } * share[l];
+            p.add(g.path as usize, light);
+            // Clouds glow all over and hardly anywhere more than elsewhere.
+            seen[l] = if g.cloud { V3::ZERO } else { light };
         }
+        let near = Fx8::from_array(from_fn(|l| at(l).way.max(1e-6))).recip();
+        self.note_all(p, &idx, &seen[..lamps.len()], near);
     }
 }
 

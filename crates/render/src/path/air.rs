@@ -275,7 +275,7 @@ impl Mote {
         parts[self.part as usize] = self.beta * self.at.weight * light;
         let turned = self.at.within.map(|w| (w, self.d.dot(d)));
         let sight = Sight { turned, ..Sight::to_light(self.at.p, d, dist, goal, p.s[self.path as usize], seed) };
-        ShadowRay { sight, path: self.path, light: parts }
+        ShadowRay { sight, path: self.path, light: parts, shift: None }
     }
 }
 
