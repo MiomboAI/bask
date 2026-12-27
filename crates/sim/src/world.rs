@@ -58,7 +58,8 @@ fn meet(pools: &mut [Pool], bodies: &mut [Body]) {
         let held = pools.iter_mut().filter_map(|p| p.meet(k, &s)).last();
         b.hold(held);
     }
-    pools.iter_mut().for_each(Pool::step);
+    let all: Vec<_> = bodies.iter().enumerate().filter_map(|(k, b)| Some((k, b.swimmer()?))).collect();
+    pools.iter_mut().for_each(|p| p.step(&all));
 }
 
 impl Process for World {
@@ -95,12 +96,15 @@ mod tests {
     use em_geo::{shapes, Shape};
     use std::sync::Arc;
 
-    /// A basin with a radius of 7 cm, its floor on the ground, and balls of
-    /// radius 1 with some density in or over it.
-    fn basin(volume: f32, spouts: Vec<Spout>, density: f32, balls: &[V3]) -> Bake<World> {
+    /// Water in a basin with a radius of 7 cm, its floor on the ground.
+    fn water(volume: f32, spouts: Vec<Spout>) -> Pool {
         let cast = |o: V3, d: V3| if d.y < 0.0 { Some(o.y) } else { (o.y < 9.0).then(|| 7.0 - o.x.hypot(o.z)) };
         let vessel = Vessel::find(v3(0.0, 10.0, 0.0), cast).unwrap();
-        let pool = Pool::new(Arc::new(vessel), Liquid::kitchen(0.001), volume, spouts, false);
+        Pool::new(Arc::new(vessel), Liquid::kitchen(0.001), volume, spouts, false)
+    }
+
+    /// Balls of radius 1 with some density in or over it.
+    fn basin(pool: Pool, density: f32, balls: &[V3]) -> Bake<World> {
         let form = Arc::new(Form::new(&shapes::sphere(1.0, 48)));
         let start = |p: &V3| Start {
             mass: form.volume * density,
@@ -124,7 +128,7 @@ mod tests {
     #[test]
     fn wood_floats_as_deep_as_it_weighs_and_steel_sinks() {
         for density in [0.3, 0.65, 0.9, 7.8] {
-            let mut b = basin(770.0, vec![], density, &[v3(1.5, 14.0, 0.0)]);
+            let mut b = basin(water(770.0, vec![]), density, &[v3(1.5, 14.0, 0.0)]);
             let start = b.at(0.0).0.pools[0].level;
             // It goes in at about 150 cm/s and throws something up.
             assert!((6..20).any(|k| !b.at(k as f32 / 60.0).0.pools[0].spray.crowns.is_empty()));
@@ -146,9 +150,20 @@ mod tests {
     }
 
     #[test]
+    fn what_floats_in_soda_never_lies_still() {
+        let moves = |pool: Pool| {
+            let mut b = basin(pool, 0.9, &[v3(1.5, 9.0, 0.0)]);
+            let high: Vec<f32> = (0..60).map(|k| b.at(6.0 + k as f32 / 30.0).0.bodies[0].0.y).collect();
+            high.iter().copied().fold(f32::MIN, f32::max) - high.iter().copied().fold(f32::MAX, f32::min)
+        };
+        let (still, lively) = (moves(water(770.0, vec![])), moves(water(770.0, vec![]).sparkling(1.0, 5)));
+        assert!(still < 0.005 && (0.02..0.4).contains(&lively), "{still} cm in water, {lively} in soda");
+    }
+
+    #[test]
     fn what_lies_on_the_floor_is_lifted_when_water_comes() {
         let spout = Spout { path: vec![v3(4.0, 14.0, 0.0)], rate: 150.0, from: 1.5, until: 6.0, ..Spout::default() };
-        let mut b = basin(0.0, vec![spout], 0.8, &[v3(-2.0, 1.2, 0.0), v3(-3.0, 1.2, 3.0), v3(1.0, 1.2, 2.0)]);
+        let mut b = basin(water(0.0, vec![spout]), 0.8, &[v3(-2.0, 1.2, 0.0), v3(-3.0, 1.2, 3.0), v3(1.0, 1.2, 2.0)]);
         assert!(b.at(1.4).0.bodies.iter().all(|b| (b.0.y - 1.0).abs() < 0.02));
         let (end, ..) = b.at(9.0);
         let level = end.pools[0].level;

@@ -1,7 +1,6 @@
 //! Liquid in vessels: `mug with coffee 85%`, at rest until something is
 //! poured or falls in.
 
-use super::fizz::Fizz;
 use super::pour::{liquid, Jug};
 use super::{Order, Task};
 use crate::ast::Span;
@@ -28,12 +27,22 @@ pub struct Fill {
     liquid: Liquid,
     /// What it looks like until it is disturbed.
     pub body: [Piece; 1],
+    /// What its bubbles are made of, if it sparkles.
+    bubble: Option<Bubbly>,
 }
+
+/// The air, the skin and the froth that bubbles of a liquid are made of.
+pub type Bubbly = [Arc<[Mat]>; 3];
 
 impl Fill {
     /// Height of the liquid over the floor.
     pub fn level(&self) -> f32 {
         self.vessel.level(self.volume)
+    }
+
+    /// Whether it stays as it is unless something disturbs it.
+    pub fn quiet(&self) -> bool {
+        self.bubble.is_none()
     }
 }
 
@@ -72,9 +81,8 @@ pub(super) struct Basin {
     liquid: Liquid,
     /// Tag, id and material of what was there first, or of the first pour.
     body: (u64, u64, Arc<[Mat]>),
-    /// The air, the skin and the froth that bubbles are made of, if anything
-    /// makes some.
-    bubble: Option<[Arc<[Mat]>; 3]>,
+    /// What bubbles are made of, if anything makes some.
+    bubble: Option<Bubbly>,
     /// Whether two different liquids meet.
     mixes: bool,
     /// The fill this replaces.
@@ -100,7 +108,7 @@ impl Basin {
             volume: f.volume * xf.det().abs(),
             liquid: f.liquid,
             body: (o.tag, o.id, f.body[0].mats.clone()),
-            bubble: None,
+            bubble: f.bubble.clone(),
             mixes: false,
             over: Some(o.id),
             pours: vec![],
@@ -142,9 +150,17 @@ impl Basin {
         Aabb::new(v.foot - side, v.foot + side + V3::Y * v.deep)
     }
 
-    /// When something begins to happen here, in scene time.
+    /// How much it sparkles: 1 is water that was just opened.
+    pub fn sparkles(&self) -> f32 {
+        self.body.2[0].fizz
+    }
+
+    /// When something begins to happen here, in scene time. Bubbles that rise by
+    /// themselves have long been doing so when the scene begins.
     pub fn begins(&self) -> f32 {
-        self.pours.iter().map(|p| p.jug.after).fold(0.0, f32::min)
+        const LONG: f32 = -2.5;
+        let first = if self.sparkles() > 0.0 { LONG } else { 0.0 };
+        self.pours.iter().map(|p| p.jug.after).fold(first, f32::min)
     }
 
     /// The simulation from `begin` to `end`, and a key that stands for it.
@@ -156,7 +172,10 @@ impl Basin {
         self.liquid.numbers().into_iter().chain([v.foot.x, v.foot.y, v.foot.z, v.deep]).for_each(&mut mix);
         (0..16).for_each(|i| mix(v.wall(v.deep * (0.06 * i as f32), i as f32)));
         spouts.iter().for_each(|s| s.numbers().for_each(&mut mix));
-        (key, Pool::new(Arc::new(v.clone()), self.liquid, self.volume, spouts, self.mixes))
+        let much = self.sparkles();
+        mix(much);
+        let pool = Pool::new(Arc::new(v.clone()), self.liquid, self.volume, spouts, self.mixes);
+        (key, if much > 0.0 { pool.sparkling(much, self.body.1 as u32) } else { pool })
     }
 
     /// Whether nothing shows through its liquid.
@@ -227,10 +246,13 @@ impl Builder<'_> {
         self.material(&MatRef { name: "stirred".into(), sets, mods: vec![] }, at).map(Some)
     }
 
-    /// What bubbles of a liquid too fine to look through are together.
-    pub(super) fn froth(&mut self, liquid: &Mat, at: Span) -> Result<Mat> {
+    /// What bubbles of a liquid are made of. Those too fine to look through are
+    /// froth, all together.
+    pub(super) fn bubbles(&mut self, liquid: &Mat, at: Span) -> Result<Bubbly> {
         let sets = vec![("absorbs".to_string(), Val::color(substance(liquid).0))];
-        self.material(&MatRef { name: "froth".into(), sets, mods: vec![] }, at)
+        let kinds = [("air", vec![]), ("bubble", vec![]), ("froth", sets)];
+        let [air, skin, froth] = kinds.map(|(name, sets)| self.material(&MatRef { name: name.into(), sets, mods: vec![] }, at));
+        Ok([[air?].into(), [skin?].into(), [froth?].into()])
     }
 
     /// What a liquid does to something porous that has drunk it: what light
@@ -253,22 +275,17 @@ impl Builder<'_> {
         };
         let y = inside.deep * level.clamp(0.02, 0.99);
         let key = [y, inside.foot.x, inside.foot.z].iter().fold(Arc::as_ptr(&inside) as u64, |k, v| hash::combine64(k, v.to_bits() as u64));
+        let bubble = if mat.fizz > 0.0 { Some(self.bubbles(&mat, at)?) } else { None };
         let mats = [mat];
         let still = inside.clone();
-        let much = mats[0].fizz;
         let shape = self.shape(key, &mats, move || Ok(still.body(y, still.rings(y, 0.8), |_, _| (0.0, 0.0, 0.0)))).or_else(|e| err(at, e))?;
         let id = hash::combine64(self.env.seed, 0x6c6971);
-        if much > 0.0 {
-            let air = self.material(&MatRef { name: "air".into(), ..MatRef::default() }, at)?;
-            let fizz = Fizz { vessel: inside.clone(), level: y, much, mats: [air].into() };
-            let id = hash::combine64(id, 1);
-            vessel.sims.push(Order { tag: id, id, xf: Xf::ID, task: Task::Fizz(Rc::new(fizz)) });
-        }
         let fill = Fill {
             volume: inside.volume(y),
             liquid: liquid(&mats[0]),
             vessel: inside,
             body: [Piece { id, ..self.piece(shape, mats.into()).pieces.remove(0) }],
+            bubble,
         };
         vessel.sims.push(Order { tag: id, id, xf: Xf::ID, task: Task::Still(Rc::new(fill)) });
         Ok(())

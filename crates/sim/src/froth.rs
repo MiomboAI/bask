@@ -1,10 +1,10 @@
 //! Air dragged under by a falling thread: bubbles that go down with it, are
 //! tossed about, rise, gather into rafts at the surface and burst.
 
+use crate::banks::Banks;
 use crate::bubbles::Bubble;
 use crate::eddies::eddies;
 use crate::liquid::Liquid;
-use crate::vessel::Vessel;
 use crate::GRAVITY;
 use em_base::hash::Rng;
 use em_base::{v3, V3};
@@ -75,9 +75,23 @@ impl Froth {
         Froth { all: vec![], rng: Rng::new(0x62756262), next: 0, due: 0.0, size: SIZE, age: 0.0, liquid }
     }
 
-    /// Go on for `dt` in liquid standing `level` high in `vessel`.
-    pub fn advance(&mut self, dt: f32, vessel: &Vessel, level: f32, jets: &[Plunge]) {
+    /// Take in a bubble that has come up by itself.
+    pub fn add(&mut self, b: Bubble) {
+        let left = self.lasts(b.r);
+        self.all.push(Tossed { b: Bubble { id: self.next, ..b }, left });
+        self.next += 1;
+    }
+
+    /// How long one of radius `r` lasts at the surface: many burst at once, a
+    /// few stay on. Wide skins tear sooner than narrow ones.
+    fn lasts(&mut self, r: f32) -> f32 {
+        -self.liquid.foam * (SIZE / r).sqrt() * self.rng.f().max(1e-4).ln()
+    }
+
+    /// Go on for `dt` in liquid standing `level` high between `banks`.
+    pub fn advance(&mut self, dt: f32, banks: &Banks, level: f32, jets: &[Plunge]) {
         jets.iter().for_each(|j| self.entrain(dt, j));
+        let vessel = banks.vessel;
         let (top, foot) = (vessel.foot.y + level, vessel.foot);
         let churn = jets.iter().map(|j| j.rate * j.speed).sum::<f32>() / vessel.volume(level).max(5.0);
         let nu = self.liquid.viscosity / self.liquid.density;
@@ -103,22 +117,19 @@ impl Froth {
             b.p += (u + V3::Y * rise) * dt;
             *left > 0.0
         });
-        self.gather(dt, vessel, top);
-        // Inside the vessel, under the surface.
+        self.gather(dt, banks, top);
+        // Inside the vessel, beside what lies in it, under the surface.
         for Tossed { b, .. } in &mut self.all {
             b.p.y = b.p.y.max(foot.y + b.r + 0.02).min(top - 1.05 * b.r);
-            let (d, way) = vessel.shore(b.p.y - foot.y, b.p.x, b.p.z);
-            let over = b.r + 0.02 - d;
-            if over > 0.0 {
-                b.p += v3(way.0, 0.0, way.1) * over;
-            }
+            let (d, way) = banks.shore(b.p);
+            b.p += way * (b.r + 0.02 - d).max(0.0);
         }
     }
 
     /// A bubble afloat lies in a dent of the surface. Others slide into that,
-    /// and all of them up the edge along the wall; where they touch they stick
-    /// side by side.
-    fn gather(&mut self, dt: f32, vessel: &Vessel, top: f32) {
+    /// and all of them up the edge along the wall and around what floats; where
+    /// they touch they stick side by side.
+    fn gather(&mut self, dt: f32, banks: &Banks, top: f32) {
         let cell = |p: V3| ((p.x / FEEL).floor() as i32, (p.z / FEEL).floor() as i32);
         let all = self.all.iter().map(|t| t.b).enumerate();
         let mut up: Vec<((i32, i32), usize)> = all.filter(|(_, b)| afloat(b, top)).map(|(i, b)| (cell(b.p), i)).collect();
@@ -148,8 +159,8 @@ impl Froth {
         }
         for &(_, i) in &up {
             let b = &mut self.all[i].b;
-            let (d, way) = vessel.shore(b.p.y - vessel.foot.y, b.p.x, b.p.z);
-            let by = pull[i] - v3(way.0, 0.0, way.1) * (CLIMB * (-(d - b.r).max(0.0) / (0.5 * FEEL)).exp());
+            let (d, way) = banks.shore(b.p);
+            let by = pull[i] - way * (CLIMB * (-(d - b.r).max(0.0) / (0.5 * FEEL)).exp());
             b.p += by * (dt * (MOST / by.len().max(1e-6)).min(1.0));
         }
         // The larger of two gives way less.
@@ -181,8 +192,7 @@ impl Froth {
             self.due -= volume;
             let (a, q) = (TAU * self.rng.f(), j.r * (0.8 + 0.5 * self.rng.f()));
             let p = j.at + v3(q * a.cos(), -self.rng.f() * 0.4 - r, q * a.sin());
-            // Wide skins tear sooner than narrow ones.
-            let left = -self.liquid.foam * (SIZE / r).sqrt() * self.rng.f().max(1e-4).ln();
+            let left = self.lasts(r);
             self.all.push(Tossed { b: Bubble { id: self.next, p, r }, left });
             self.next += 1;
             self.size = (SIZE * (DIFFER * self.rng.gauss()).exp()).clamp(SIZES.0, SIZES.1);
@@ -214,15 +224,17 @@ fn flow(j: &Plunge, p: V3, top: f32, floor: f32, wide: f32) -> V3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vessel::Vessel;
 
     #[test]
     fn a_jet_of_water_drags_air_down_and_it_all_comes_back() {
         let c = |o: V3, d: V3| if d.y < 0.0 { Some(o.y) } else { (o.y < 8.0).then(|| 3.5 - o.x.hypot(o.z)) };
         let glass = Vessel::find(v3(0.0, 9.0, 0.0), c).unwrap();
+        let banks = Banks { vessel: &glass, bodies: &[] };
         let run = |visc: f32| {
             let mut b = Froth::new(Liquid::kitchen(0.1 * visc));
             let j = Plunge { at: v3(0.5, 6.0, 0.0), r: 0.25, speed: 150.0, rate: 30.0 };
-            (0..240).for_each(|_| b.advance(1.0 / 120.0, &glass, 6.0, &[j]));
+            (0..240).for_each(|_| b.advance(1.0 / 120.0, &banks, 6.0, &[j]));
             b
         };
         let mut b = run(0.01);
@@ -235,7 +247,7 @@ mod tests {
         assert!(b.all.windows(2).all(|w| w[0].b.id < w[1].b.id));
         assert!(b.bubbles().iter().any(|b| b.p.y < 2.5), "none reaches the depth");
         assert!(b.bubbles().iter().all(|b| b.p.y > 0.0 && b.p.y < 6.0 && b.p.x.hypot(b.p.z) < 3.51));
-        (0..1200).for_each(|_| b.advance(1.0 / 120.0, &glass, 6.0, &[]));
+        (0..1200).for_each(|_| b.advance(1.0 / 120.0, &banks, 6.0, &[]));
         assert!(b.all.is_empty(), "{} left", b.all.len());
         assert!(run(50.0).all.len() < 10);
     }

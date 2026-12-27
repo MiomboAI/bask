@@ -481,9 +481,10 @@ mat water
   depth = 60
   visc = .001
 
-// Water that sparkles: `fizz` says how much.
+// Water that sparkles: `fizz` says how much. For a while bubbles stay afloat.
 mat soda : water
   fizz = 1
+  foam = .9
 
 // Bubbles in a liquid: nothing, with priority.
 mat air : water

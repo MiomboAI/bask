@@ -5,7 +5,6 @@
 mod asked;
 mod bodies;
 mod cloth;
-mod fizz;
 mod fume;
 mod hang;
 mod heard;
@@ -19,7 +18,6 @@ use crate::error::{self, Error};
 use crate::group::{Group, Piece, Solid};
 use bodies::{Bodies, Cast};
 use cloth::Cloths;
-use fizz::Fizz;
 use fume::{Fume, Fumes, Rising};
 use hang::{Hanging, Hangings, Hung};
 use em_base::{hash, Aabb, Xf, V3};
@@ -56,8 +54,6 @@ pub enum Task {
     Pour(Rc<Jug>),
     /// Liquid at rest in a vessel, unless something disturbs it.
     Still(Rc<Fill>),
-    /// Bubbles that rise in one.
-    Fizz(Rc<Fizz>),
     Fume(Rc<Fume>),
     Hung(Rc<Hung>),
 }
@@ -135,7 +131,7 @@ impl Physics {
         bakes: &mut Bakes,
         mut layout: impl FnMut(f32) -> Result<Group, Vec<Error>>,
     ) -> Result<Physics, Vec<Error>> {
-        if first.sims.iter().all(|o| matches!(o.task, Task::Still(_) | Task::Fizz(_))) {
+        if first.sims.iter().all(|o| matches!(&o.task, Task::Still(f) if f.quiet())) {
             return Ok(Physics::default());
         }
         let (mut paths, mut spouts): (HashMap<u64, Vec<Xf>>, HashMap<u64, Vec<V3>>) = Default::default();
@@ -166,7 +162,8 @@ impl Physics {
                 Obstacle { shape: p.shape.clone(), path, soaks: p.mats[0].soaks }
             })
             .collect();
-        let (mut spread, mut basins): (Vec<_>, Vec<Basin>) = Default::default();
+        let mut basins: Vec<Basin> = first.sims.iter().filter_map(Basin::still).filter(|b| b.sparkles() > 0.0).collect();
+        let mut spread = vec![];
         let mut flows = vec![];
         for o in &first.sims {
             let Task::Pour(j) = &o.task else { continue };
@@ -226,10 +223,6 @@ impl Physics {
             made.extend(self.pours.iter().flat_map(|p| p.at(t, open).into_iter().map(|m| (p.tag, m))));
             made.extend(self.cast.iter().flat_map(|c| c.liquids(t, open)));
             made.extend(self.hangings.iter().map(|h| (h.tag, h.at(t, open))));
-            made.extend(orders.iter().filter_map(|o| match &o.task {
-                Task::Fizz(f) => Some((o.tag, f.at(o, t, open))),
-                _ => None,
-            }));
             all.volumes.extend(self.fumes.iter().filter_map(|f| f.at(t, open)));
         }
         let played = |s: &Solid| {

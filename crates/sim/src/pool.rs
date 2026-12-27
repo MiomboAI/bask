@@ -2,14 +2,16 @@
 //!
 //! In something as small as a cup the level is the same everywhere within a
 //! frame or two; what is left to see are waves on it, driven by the thread
-//! that plunges in, by the eddies it leaves below, and by bodies that fall in
-//! or float. The same eddies tear short ripples apart, so that rings run out a
-//! few centimetres from where it pours and what sways across the cup are waves
-//! as long as that is wide.
+//! that plunges in, by the eddies it leaves below, by bodies that fall in or
+//! float, and by bubbles that come up. The same eddies tear short ripples apart,
+//! so that rings run out a few centimetres from where it pours and what sways
+//! across the cup are waves as long as that is wide.
 
 use crate::bake::RATE;
+use crate::banks::Banks;
 use crate::bubbles::{self, Bubble};
 use crate::crown::{self, Blow};
+use crate::fizz::Fizz;
 use crate::form::Form;
 use crate::froth::{afloat, Froth, Plunge};
 use crate::liquid::Liquid;
@@ -56,6 +58,8 @@ pub struct Pool {
     /// Level the shore was last drawn for.
     shored: f32,
     froth: Froth,
+    /// What it lets go of by itself, if it sparkles.
+    fizz: Option<Fizz>,
     /// What is poured in, if it is something else, and how much there is.
     other: Option<(Swirl, f32)>,
     /// Bodies in it, by number, and what they threw up when they fell in.
@@ -95,6 +99,7 @@ impl Pool {
             waves: Waves::new(liquid, (vessel.foot.x, vessel.foot.z), POINTS, h),
             streams: spouts.into_iter().map(|s| Stream::new(liquid, s)).collect(),
             froth: Froth::new(liquid),
+            fizz: None,
             shored: f32::NEG_INFINITY,
             guests: BTreeMap::new(),
             spray: Spray::default(),
@@ -106,6 +111,11 @@ impl Pool {
             liquid,
             volume,
         }
+    }
+
+    /// The same of a drink that sparkles so `much`.
+    pub fn sparkling(self, much: f32, seed: u32) -> Pool {
+        Pool { fizz: Some(Fizz::new(&self.vessel, much, seed)), ..self }
     }
 
     pub fn level(&self) -> f32 {
@@ -123,10 +133,10 @@ impl Pool {
     }
 
     /// Whether the liquid has come to body number `k`, or moved around it,
-    /// since they last met.
+    /// since they last met. One that sparkles is never still.
     pub fn stirs(&self, k: usize, b: &Swimmer) -> bool {
         let top = self.vessel.foot.y + self.level() + self.waves.sample(b.x.x, b.x.z).0;
-        self.holds(b) && self.guests.get(&k).is_none_or(|g| (g.top - top).abs() > STIRS)
+        self.holds(b) && (self.fizz.is_some() || self.guests.get(&k).is_none_or(|g| (g.top - top).abs() > STIRS))
     }
 
     /// Let body number `k` and the liquid act on each other for one step, if
@@ -140,7 +150,8 @@ impl Pool {
         let top = foot + level;
         let guest = self.guests.entry(k).or_default();
         let dry = guest.sunk == 0.0;
-        let hold = guest.meet(b, &mut self.waves, &self.liquid, top, DT);
+        let mut hold = guest.meet(b, &mut self.waves, &self.liquid, top, DT);
+        hold.flow += self.fizz.as_ref().map_or(V3::ZERO, |f| f.current(&[b.x])[0]);
         if dry && guest.sunk > 0.0 && self.time > 0.0 {
             let room = |up: f32, way| self.vessel.room((level + up).max(0.0), (b.x.x, b.x.z), way);
             let blow = Blow { at: v3(b.x.x, top, b.x.z), r: b.round(), v: b.v };
@@ -155,8 +166,8 @@ impl Pool {
         &self.blows
     }
 
-    /// Go on for `DT`.
-    pub fn step(&mut self) {
+    /// Go on for `DT`, with these bodies in the liquid or elsewhere.
+    pub fn step(&mut self, bodies: &[(usize, Swimmer)]) {
         let level = self.level();
         if (level - self.shored).abs() > 0.02 * self.vessel.deep {
             self.waves.shore(|x, z| self.vessel.shore(level, x, z));
@@ -187,7 +198,17 @@ impl Pool {
         jets.iter().for_each(|j| self.stir(j, DT / FALLS as f32));
         self.rain(top);
         self.waves.step(DT, level.max(0.05), TEARS * self.eddies * EDDY);
-        self.froth.advance(DT, &self.vessel, level, &jets);
+        let inside: Vec<_> = bodies.iter().filter(|b| self.guests.contains_key(&b.0)).copied().collect();
+        let banks = Banks { vessel: &self.vessel, bodies: &inside };
+        if let Some(fizz) = &mut self.fizz {
+            let waves = &self.waves;
+            for b in fizz.advance(DT, &banks, |p| top + waves.sample(p.x, p.z).0) {
+                // It lifts the surface before it breaks through.
+                self.waves.add(b.p.x, b.p.z, 2.0 * b.r, 4.0 / 3.0 * PI * b.r.powi(3));
+                self.froth.add(b);
+            }
+        }
+        self.froth.advance(DT, &banks, level, &jets);
         self.jets = jets;
         self.time += DT;
     }
@@ -254,7 +275,7 @@ impl Pool {
             level: self.level(),
             swell: self.waves.height.clone(),
             strands: self.streams.iter().map(|s| s.thread.strand()).collect(),
-            bubbles: self.froth.bubbles(),
+            bubbles: self.froth.bubbles().into_iter().chain(self.fizz.iter().flat_map(Fizz::bubbles)).collect(),
             share: self.other.iter().flat_map(|o| o.0.share.iter().map(|c| (c * 65535.0) as u16)).collect(),
             spray: self.spray.state(),
         }

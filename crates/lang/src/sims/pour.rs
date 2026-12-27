@@ -1,6 +1,7 @@
 //! Liquid poured over things: `pour honey on pancakes`.
 
 use super::held::{Held, FULL};
+use super::pool::Bubbly;
 use super::{keyed, Order, Task};
 use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Names};
@@ -24,9 +25,8 @@ use std::sync::Arc;
 /// What a pouring statement asks for, in the coordinates of its group.
 pub struct Jug {
     pub mats: Arc<[Mat]>,
-    /// What bubbles in it are made of, the skin of those that float on it, and
-    /// the froth that the finest of them are.
-    pub bubble: [Arc<[Mat]>; 3],
+    /// What bubbles in it are made of.
+    pub bubble: Bubbly,
     /// What it does to a thing that soaks it up.
     stain: Arc<[Mat]>,
     pub liquid: Liquid,
@@ -293,8 +293,7 @@ impl Builder<'_> {
             Some((_, f)) => self.mixture(&f.body[0].mats[0], &mat, at)?,
             None => None,
         };
-        let [air, skin] = ["air", "bubble"].map(|m| MatRef { name: m.into(), ..MatRef::default() });
-        let (stain, froth) = (self.stain(&mat, at)?, self.froth(&mat, at)?);
+        let (stain, bubble) = (self.stain(&mat, at)?, self.bubbles(&mat, at)?);
         let vessel = match (fill, solid) {
             (Some((xf, f)), _) => Some((f.vessel.placed(&xf), true)),
             (None, Some(s)) => self.cache.bakes.pools.vessel(s, s.middle(), false).map(|v| ((*v).clone(), false)),
@@ -318,7 +317,7 @@ impl Builder<'_> {
             aim,
             vessel,
             mixture: mixture.map(|m| [m].into()),
-            bubble: [[self.material(&air, at)?].into(), [self.material(&skin, at)?].into(), [froth].into()],
+            bubble,
             stain: [stain].into(),
             liquid,
             mats: [mat].into(),
