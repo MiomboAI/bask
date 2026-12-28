@@ -238,8 +238,7 @@ impl ShotCache {
                 let still = Sky { drift: V3::ZERO, ..s.clone() };
                 if self.sky.as_ref().is_none_or(|(k, ..)| *k != still) {
                     let dome = Dome::new(&still);
-                    let map = EnvMap::paint(512, 256, |d| dome.radiance(d, 0.012, V3::ZERO));
-                    self.sky = Some((still, Arc::new(map), Arc::new(dome)));
+                    self.sky = Some((still, Arc::new(dome.map()), Arc::new(dome)));
                 }
                 let (_, map, dome) = self.sky.as_ref().unwrap();
                 let direct = dome.direct();

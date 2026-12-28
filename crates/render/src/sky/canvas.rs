@@ -3,7 +3,7 @@
 //! does not matter which thread happens to ask for it first.
 
 use crate::env::{dir_to_uv, uv_to_dir};
-use em_base::V3;
+use em_base::{par, V3};
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
@@ -25,6 +25,11 @@ pub const SIDE: usize = 64;
 /// has twice as many; the finest resolves a pixel of a long lens.
 const ROUND: usize = 512;
 const LEVELS: usize = 8;
+
+/// The coarsest level with no cell wider than `width` radians.
+fn level(width: f32) -> usize {
+    (TAU / ROUND as f32 / width.max(1e-6)).log2().ceil().clamp(0.0, LEVELS as f32 - 1.0) as usize
+}
 
 /// What a painter is asked for.
 pub struct Tile {
@@ -69,20 +74,34 @@ impl Canvas {
         Canvas { painter: Box::new(painter), levels: (0..LEVELS).map(tiles).collect() }
     }
 
+    /// Tile `i` of a level, painted now if nobody has looked there before.
+    fn tile(&self, level: usize, i: usize) -> &[Layer] {
+        let (round, across) = (ROUND << level, (ROUND << level) / SIDE);
+        self.levels[level][i].get_or_init(|| self.painter.paint(&Tile { round, col: i % across * SIDE, row: i / across * SIDE }))
+    }
+
+    /// Paint all that a look of `width` radians can show, whatever its direction.
+    /// Who wants a tile that another thread is painting has to wait for it: threads
+    /// that go over the sky side by side would paint one tile after the other.
+    pub fn complete(&self, width: f32) {
+        let level = level(width);
+        par::for_each(self.levels[level].len(), |i| {
+            self.tile(level, i);
+        });
+    }
+
     /// The layer in direction `d`, resolved to `width` radians: no cell is wider
     /// than that, or the edges of clouds would be strings of beads.
     pub fn at(&self, d: V3, width: f32) -> Layer {
         if d.y <= 0.0 {
             return Layer::CLEAR;
         }
-        let level = (TAU / ROUND as f32 / width.max(1e-6)).log2().ceil().clamp(0.0, LEVELS as f32 - 1.0) as usize;
+        let level = level(width);
         let round = ROUND << level;
         let (u, v) = dir_to_uv(d);
         let (x, y) = (u * round as f32, v * 0.5 * round as f32);
         let (cx, cy) = ((x as usize).min(round - 1), (y as usize).min(round / 4 - 1));
-        let (tx, ty) = (cx / SIDE, cy / SIDE);
-        let tile = self.levels[level][ty * (round / SIDE) + tx]
-            .get_or_init(|| self.painter.paint(&Tile { round, col: tx * SIDE, row: ty * SIDE }));
+        let tile = self.tile(level, cy / SIDE * (round / SIDE) + cx / SIDE);
         let (fx, fy) = (x - cx as f32, y - cy as f32);
         let k = (cy % SIDE) * (SIDE + 1) + cx % SIDE;
         let (a, b, c, d) = (tile[k], tile[k + 1], tile[k + SIDE + 1], tile[k + SIDE + 2]);
@@ -118,6 +137,33 @@ mod tests {
             assert!((got.light - d).len() < width.min(0.0123) && got.pass == 0.5, "{d:?} {got:?}");
         }
         assert_eq!(c.at(-V3::Y, 0.01), Layer::CLEAR);
+    }
+
+    /// Counts the tiles it paints.
+    struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Paint for Counting {
+        fn paint(&self, tile: &Tile) -> Vec<Layer> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            vec![Layer::CLEAR; tile.directions().len()]
+        }
+    }
+
+    /// Once all of it is painted for looks of some width, such looks add nothing;
+    /// and one just as wide as the coarsest cells is content with these.
+    #[test]
+    fn a_complete_picture_needs_no_more_paint() {
+        let painted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c = Canvas::new(Counting(painted.clone()));
+        let count = || painted.load(std::sync::atomic::Ordering::Relaxed);
+        for (width, tiles) in [(TAU / ROUND as f32, 16), (0.01, 16 + 64)] {
+            c.complete(width);
+            assert_eq!(count(), tiles);
+            let mut r = Rng::new(5);
+            (0..2000).for_each(|_| {
+                c.at(em_base::v3(r.range(-1.0, 1.0), r.range(0.0, 1.0), r.range(-1.0, 1.0)).norm(), width);
+            });
+            assert_eq!(count(), tiles);
+        }
     }
 
     /// Light on one side of a line, none on the other.

@@ -8,10 +8,11 @@ mod stars;
 use air::Air;
 use canvas::{Canvas, Layer};
 use clouds::Clouds;
-use crate::env::SUN_ANGLE;
+use crate::env::{EnvMap, SUN_ANGLE};
 use em_base::{v3, V3};
 use em_scene::Sky;
 use stars::Stars;
+use std::f32::consts::TAU;
 use std::sync::Arc;
 
 /// Moonlight relative to sunlight: a quarter of a lux at full moon, tinted
@@ -20,6 +21,9 @@ const MOON: V3 = v3(1.55e-6, 1.95e-6, 2.6e-6);
 /// Detail in which clouds pass before the disc, radians: a dozen cells from its
 /// middle to its rim.
 const DISC: f32 = SUN_ANGLE / 12.0;
+
+/// Texels of the map of a sky once around the horizon.
+const AROUND: usize = 512;
 
 /// A solved sky. Everything in it depends on the weather and the place of
 /// the sun only, so one dome serves all frames of a shot.
@@ -49,6 +53,13 @@ impl Dome {
             deck: sky.overcast,
             air,
         }
+    }
+
+    /// All of it as a map, which lights things and which rough ones mirror.
+    pub fn map(&self) -> EnvMap {
+        let texel = TAU / AROUND as f32;
+        [&self.clouds, &self.stars].into_iter().flatten().for_each(|c| c.complete(texel));
+        EnvMap::paint(AROUND, AROUND / 2, |d| self.radiance(d, texel, V3::ZERO))
     }
 
     /// Radiance from direction `d` resolved to about `width` radians, without
