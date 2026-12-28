@@ -135,7 +135,7 @@ shots, a move of the camera, and lettering.
 1. Take an agent that has never worked with Emulsion: a fresh session without
    memory, on a machine without a copy of this repository.
 2. Give it the text at the top of the project's [README](../README.md), from "Make
-   a short photorealistic film with Emulsion" on, with the brief in place of "say
+   a short, realistic film with Emulsion" on, with the brief in place of "say
    here what you want to see". Nothing else, and no help on the way.
 3. When it says that it is done, note:
    - **minutes** from the first word to the finished film, building included,

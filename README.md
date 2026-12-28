@@ -5,8 +5,8 @@
   </picture>
 </h1>
 
-**Photorealistic films with sound and music, from a few lines of text. Picture and
-sound are both made in pure Rust, and the only dependency is ffmpeg.**
+**Short films with sound and music, from a few lines of text. Picture and sound are
+both made in pure Rust, and the only dependency is ffmpeg.**
 
 [![Tests](https://raw.githubusercontent.com/derekblair/emulsion/badges/tests.svg)](tools/test)
 [![MIT licence](docs/badges/licence.svg)](LICENSE)
@@ -14,10 +14,14 @@ sound are both made in pure Rust, and the only dependency is ffmpeg.**
 [![Needs only ffmpeg](docs/badges/ffmpeg.svg)](crates/cli/src/encode.rs)
 ![No GPU](docs/badges/gpu.svg)
 
+They are made to pass for photographs, and [do not yet](#where-it-stands): shown one
+beside a photograph, AI judges name it in 25 of 30 pairs. AI agents wrote all of it,
+the renderer, the language and the films.
+
 Paste this to your coding agent:
 
 ```text
-Make a short photorealistic film with Emulsion. A film is a small text file in its own
+Make a short, realistic film with Emulsion. A film is a small text file in its own
 language. The renderer is written in Rust, but you never need to touch the Rust code.
 
 1. Get it, a single program called em. Films need ffmpeg as well.
@@ -43,7 +47,9 @@ https://github.com/user-attachments/assets/3c885cbc-9dd4-4d72-812a-9b8e8337ff08
 33 seconds from [`scenes/lastlight.em`](scenes/lastlight.em), 573 tokens: a pool, the
 sea, a wood, the evening and the lamps in a yard. The piano, the strings, the birds
 and the crickets are computed like the picture:
-[no recording is in it](#the-sound-is-rust-too). There is also
+[no recording is in it](#the-sound-is-rust-too). Words such as `forest` and `pool`
+stand for a lot more text, 5,600 lines in a [library](crates/lang/std) that all films
+share; `pool` and the lamps went into it for this one. There is also
 [the film in full HD](https://github.com/derekblair/emulsion/releases/download/films/last-light-1080p.mp4),
 125 MB.
 
@@ -172,9 +178,11 @@ included.
 
 | | Now |
 |---|---|
-| **Speed** | 21 to 70 processor seconds per full HD frame for the six shots of the film on top, and 8.4 processor hours for all 792 frames, measured on 28 December 2026 on one 8-core server processor. It has 16 threads to share that among. The stills above took longer: each got 57 times as many light paths as a film's frame gets at the least |
+| **Speed** | 21 to 70 processor seconds per full HD frame for the six shots of the film on top, and 8.5 processor hours for all 792 frames, measured on 28 December 2026 on one 8-core server processor. It has 16 threads to share that among. The stills above took longer: each got 57 times as many light paths as a film's frame gets at the least |
 | **Realism** | not there yet. AI judges see a still beside a photograph of the same kind of thing and say which was rendered. The latest six named the lamps in 3 of 6 pairs at a glance and in 4 of 6 after a closer look, the pool and the sunset in 5 of 6, and two other pictures of the sea every time. Six pairs do not tell a picture that is named half the time from one that is named four times in five |
+| **Memory** | 9 to 16 GB for full HD frames of that film, several of which are worked on at once. A small picture of one of its shots takes up to 3 GB |
 | **Length of a film** | 60 tokens for the watch, 573 for the film on top |
+| **What is missing** | people, animals and vehicles. It cannot read models made elsewhere, and it is far from real time |
 
 What gives it away most, say the judges: things are too clean and too much alike.
 Nothing lies on the floor of the pool, waves come in even rows, and trees share
