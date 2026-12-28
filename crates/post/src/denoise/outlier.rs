@@ -14,6 +14,8 @@ const RANK: usize = 5;
 /// around it they are looked for, up to so many pixels away.
 const ENOUGH: f32 = 75.0;
 const FAR: isize = 6;
+/// From so far on it will do to look by blocks of 2x2 pixels.
+const COARSE: isize = 5;
 /// A sample may stand out this much from the one that is believed ...
 const GAIN: f32 = 5.0;
 /// ... or from the mean brightness around it.
@@ -25,7 +27,21 @@ struct Sheet<'a> {
     h: usize,
     light: Vec<&'a Light>,
     /// How bright samples may be by the brightest ones around them.
-    believed: Vec<Plane>,
+    believed: Vec<Believed>,
+}
+
+/// One value for every pixel, or for every block of 2x2.
+struct Believed {
+    most: Plane,
+    /// Width of the picture, and by how much a place in it is halved.
+    w: usize,
+    by: u32,
+}
+
+impl Believed {
+    fn at(&self, i: usize) -> f32 {
+        self.most.pixel((i / self.w >> self.by) * self.most.w + (i % self.w >> self.by))
+    }
 }
 
 impl<'a> Sheet<'a> {
@@ -37,12 +53,15 @@ impl<'a> Sheet<'a> {
     /// Mean brightness of the samples around every pixel, as far as it is
     /// certain. There may be none in most pixels.
     fn around(&self) -> Plane {
-        let sure = |(l, b): (&&Light, &Plane), i: usize| {
-            let [x, y] = over(l, b.pixel(i), i);
+        let sure = |(l, b): (&&Light, &Believed), i: usize| {
+            let [x, y] = over(l, b.at(i), i);
             (l.mean[i] - l.peak[0][i] * x - l.peak[1][i] * y).strength().max(0.0)
         };
         let [sum, count] = each(self.w, self.h, |i| {
             let n = self.light[0].count[i] as f32;
+            if n == 0.0 {
+                return [0.0; 2];
+            }
             [n * self.light.iter().zip(&self.believed).map(|s| sure(s, i)).sum::<f32>(), n]
         });
         sum.blur(3).with(&count.blur(3), |s, n| s / n.max(1e-6))
@@ -51,12 +70,16 @@ impl<'a> Sheet<'a> {
     /// By how much the two brightest samples of a pixel are above what is
     /// believed, if it is so bright `around`.
     fn excess(&self, k: usize, around: impl Fn(usize) -> f32, i: usize) -> [f32; 2] {
-        over(self.light[k], self.believed[k].pixel(i).max(LEVEL * around(i)), i)
+        over(self.light[k], self.believed[k].at(i).max(LEVEL * around(i)), i)
     }
 
     fn calm(&self, k: usize, around: impl Fn(usize) -> f32 + Sync) -> Vec<V3> {
         let l = self.light[k];
         all(self.w, self.h, |i| {
+            // Most pixels have no samples if there is less than one for each.
+            if l.count[i] == 0 {
+                return l.mean[i];
+            }
             let [x, y] = self.excess(k, &around, i);
             (l.mean[i] - l.peak[0][i] * x - l.peak[1][i] * y).max(V3::ZERO)
         })
@@ -115,14 +138,31 @@ pub fn calm(f: &Frame) -> Calm {
 }
 
 /// How bright a sample may be, by the brightest ones around it.
-fn believed(w: usize, h: usize, l: &Light) -> Plane {
+fn believed(w: usize, h: usize, l: &Light) -> Believed {
     let usual = l.count.iter().sum::<u32>() as f32 / (w * h) as f32;
     let reach = (2..FAR).find(|r| ((2 * r + 1) * (2 * r + 1)) as f32 * usual >= ENOUGH).unwrap_or(FAR);
-    let peaks = each(w, h, |i| l.peak.each_ref().map(|p| p[i].strength() * l.count[i] as f32));
+    let of = |i: usize| l.peak.each_ref().map(|p| p[i].strength() * l.count[i] as f32);
+    if reach < COARSE {
+        return Believed { most: sixth(&each(w, h, of), reach), w, by: 0 };
+    }
+    let (bw, bh) = (w.div_ceil(2), h.div_ceil(2));
+    let two = each(bw, bh, |b| {
+        let (x, y) = (b % bw * 2, b / bw * 2);
+        let pixels = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| (x + dx, y + dy));
+        let some = pixels.into_iter().filter(|(x, y)| *x < w && *y < h).map(|(x, y)| y * w + x).filter(|i| l.count[*i] > 0);
+        some.flat_map(of).fold([0.0f32; 2], |[a, b], v| [a.max(v), b.max(a.min(v))])
+    });
+    Believed { most: sixth(&two, reach / 2), w, by: 1 }
+}
+
+/// `GAIN` times the brightest but `RANK` of the `peaks` as far as `reach` around
+/// every place.
+fn sixth(peaks: &[Plane; 2], reach: isize) -> Plane {
+    let (w, h) = (peaks[0].w, peaks[0].h);
     // First along the rows, then across them.
     let rows: [Plane; RANK + 1] = eights(w, h, |x, y| {
         let mut top = [Fx8::zero(); RANK + 1];
-        for p in &peaks {
+        for p in peaks {
             for dx in -reach..=reach {
                 let mut v = p.load(x + dx, y);
                 for t in &mut top {

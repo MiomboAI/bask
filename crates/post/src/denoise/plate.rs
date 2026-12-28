@@ -36,11 +36,14 @@ pub struct Lit<P = Kept> {
     pub met: [P; 3],
     /// Mean square of how far the light of single ones is from that.
     pub apart: P,
-    /// The same divided by the reflectance that is there, for every pixel: how
-    /// much falls on a surface is told by its surroundings where it has to be.
-    /// And how bright that is.
-    pub even: Signal<P>,
-    pub bright: P,
+}
+
+/// The same divided by the reflectance that is there, for every pixel: how much
+/// falls on a surface is told by its surroundings where it has to be. And how
+/// bright that is.
+pub struct Even {
+    pub light: Signal<Kept>,
+    pub bright: Kept,
 }
 
 /// Of the planes as they are made, or of those that wait in a window.
@@ -56,6 +59,9 @@ pub struct Plate<P = Kept> {
     /// every pixel have brought it.
     pub(super) lit: [Lit<P>; Part::LIT.len()],
     pub(super) paths: P,
+    /// In the same order, to be compared with other frames. A picture by itself
+    /// has none.
+    pub(super) even: Vec<Even>,
     /// Indexed by `Guide`.
     pub(super) guides: [Signal<P>; GUIDES.len()],
     /// First surfaces, as in `Frame`.
@@ -73,7 +79,13 @@ impl Plate {
         let p = Plate::laid(f);
         let keep = |s: Signal| s.keep(Form::Amount);
         let amount = |p: Plane| Kept::new(p, Form::Amount);
-        let lit = p.lit.map(|l| Lit { light: l.light.map(amount), met: l.met.map(amount), apart: amount(l.apart), even: keep(l.even), bright: amount(l.bright) });
+        // The first two guides are the reflectances.
+        let even = par::map(p.lit.len(), |k| {
+            let there = chance::known(&p.guides[k].c, &Plane::from_fn(p.w, p.h, |i| f.guides.var[k][i]));
+            let light = chance::even(&p.lit[k].light, &p.lit[k].met, &p.lit[k].apart, &p.paths, &there);
+            Even { bright: amount(light.grey()), light: keep(light) }
+        });
+        let lit = p.lit.map(|l| Lit { light: l.light.map(amount), met: l.met.map(amount), apart: amount(l.apart) });
         let [body, gloss, normal, depth] = p.guides;
         Plate {
             w: p.w,
@@ -83,6 +95,7 @@ impl Plate {
             shine: keep(p.shine),
             lit,
             paths: amount(p.paths),
+            even,
             guides: [keep(body), keep(gloss), normal.keep(Form::Part), keep(depth)],
             item: p.item,
             pos: p.pos,
@@ -107,21 +120,13 @@ impl Plate<Plane> {
         };
         let (Calm { air, var, lit, apart }, guides) = par::join(|| outlier::calm(f), || par::array(guide));
         let [paths, blur] = each(w, h, |i| [f.lit[0].light.count[i] as f32, g.blur[i]]);
-        // The first two guides are the reflectances.
-        let lit = |k: usize| {
-            let (light, met) = (colour(w, h, |i| lit[k][i]), colour(w, h, |i| f.lit[k].met[i]));
-            let there = chance::known(&guides[k].c, &Plane::from_fn(w, h, |i| g.var[k][i]));
-            let apart = apart[k].with(&paths, |s, n| s / n.max(1.0));
-            let even = chance::even(&light, &met, &apart, &paths, &there);
-            Lit { light, met, apart, bright: even.grey(), even }
-        };
+        let lit = |k: usize| Lit { light: colour(w, h, |i| lit[k][i]), met: colour(w, h, |i| f.lit[k].met[i]), apart: apart[k].with(&paths, |s, n| s / n.max(1.0)) };
         let seen = |k: usize| match k {
             0 => Signal::colour(w, h, |i| air[i], |i| var[i]),
             _ => Signal::colour(w, h, |i| f.shine.light.mean[i], |i| f.shine.var[i]),
         };
         let (lit, [air, shine]) = par::join(|| par::array(lit), || par::array(seen));
-        let all = Plate { w, h, camera: f.camera.clone(), air, shine, lit, paths, guides, item: f.item.clone(), pos: f.pos.clone(), items: f.items.clone(), blur, overlay: rush::lay(f) };
-        all
+        Plate { w, h, camera: f.camera.clone(), air, shine, lit, paths, even: vec![], guides, item: f.item.clone(), pos: f.pos.clone(), items: f.items.clone(), blur, overlay: rush::lay(f) }
     }
 }
 

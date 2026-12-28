@@ -43,7 +43,7 @@ impl Regions {
             let soft = here.blur.load(x, y).gt(Fx8::splat(blurred::LEAST)).select(there_is, Fx8::zero());
             let mut out = [Fx8::zero(); ALL];
             out[..4].copy_from_slice(&[there_is, any(here.paths.load(x, y)), any(there.paths.fetch(&places)), soft]);
-            for ((l, o), out) in here.lit.iter().zip(&there.lit).zip(out[4..].chunks_mut(3)) {
+            for ((l, o), out) in here.even.iter().zip(&there.even).zip(out[4..].chunks_mut(3)) {
                 let (a, b) = (l.bright.load(x, y) * there_is, o.bright.fetch(&places) * there_is);
                 out.copy_from_slice(&[a - b, (a - b).sq(), a + b]);
             }

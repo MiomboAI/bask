@@ -166,6 +166,12 @@ impl Plane {
         self.with(self, |v, _| f(v))
     }
 
+    /// Mean over all pixels.
+    pub fn mean(&self) -> f32 {
+        let rows = (0..self.h as isize).map(|y| (0..self.w as isize).map(|x| self.at(x, y)).sum::<f32>() / self.w as f32);
+        rows.sum::<f32>() / self.h as f32
+    }
+
     /// The picture at half the size: means over squares of four pixels.
     pub fn half(&self) -> Plane {
         let (w, h) = (self.w.div_ceil(2), self.h.div_ceil(2));

@@ -145,12 +145,12 @@ impl Sums {
         }
         let paths = found.bring(&there.paths);
         let rare = rare(&here.paths, &paths, &found, tile);
-        for (kind, ((l, o), sum)) in here.lit.iter().zip(&there.lit).zip(&mut self.lit).enumerate() {
-            let m = Moved::new(&o.even, &found);
-            if dark(&l.even, &m, tile) {
+        for (kind, ((o, [l, e]), sum)) in there.lit.iter().zip(here.even.iter().zip(&there.even).map(|(l, e)| [l, e])).zip(&mut self.lit).enumerate() {
+            let m = Moved::new(&e.light, &found);
+            if dark(&l.light, &m, tile) {
                 continue;
             }
-            let apart = apart(&l.even, &m, &found, tile, Some(&rare), |_| Fx8::zero());
+            let apart = apart(&l.light, &m, &found, tile, Some(&rare), |_| Fx8::zero());
             let region = regions.far(kind, tile);
             let mut counts = Inner::new();
             tile.cells(|_, _, at| {

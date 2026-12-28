@@ -41,8 +41,11 @@ const CHANGE: [f32; 2] = [0.3, 1.8];
 /// How far around a pixel counts as near it.
 const NEAR: isize = 2;
 
-/// Distance between centres.
+/// Distance between centres, and the same for a quick look, in which fewer
+/// pixels than these have light of their own.
 const STRIDE: usize = 3;
+const WIDER: usize = 5;
+const SPARSE: f32 = 0.4;
 /// Rows of a window above and below its centre.
 const RADIUS: usize = 6;
 const ROWS: usize = 2 * RADIUS + 1;
@@ -140,7 +143,9 @@ fn pyramid(light: &[Kind], guides: &[&Plane], blur: &Plane, deeper: usize, whole
 fn level(light: &[Kind], guides: &[&Plane], whole: bool) -> Vec<Answer> {
     let (w, h) = (guides[0].w, guides[0].h);
     let tx = w.div_ceil(TILE);
-    let tiles = par::map(tx * h.div_ceil(TILE), |t| tile(light, guides, t % tx * TILE, t / tx * TILE, whole));
+    let some = light.iter().map(|k| k.count.mean()).fold(1.0, f32::min);
+    let stride = if some < SPARSE { WIDER } else { STRIDE };
+    let tiles = par::map(tx * h.div_ceil(TILE), |t| tile(light, guides, [t % tx * TILE, t / tx * TILE], stride, whole));
     // Tiles overlap by their rims; they are added in fixed order, so that the
     // sum does not depend on the threads.
     let mut all: Vec<Plane> = (0..4 * light.len()).map(|_| Plane::new(w, h)).collect();
@@ -176,12 +181,12 @@ struct Tile<'a> {
     sums: Vec<Vec<f32>>,
 }
 
-/// Weighted sums of what the fits of a tile say.
-fn tile(light: &[Kind], guides: &[&Plane], x: usize, y: usize, whole: bool) -> Vec<Vec<f32>> {
+/// Weighted sums of what the fits of a tile say, whose centres are `stride` apart.
+fn tile(light: &[Kind], guides: &[&Plane], [x, y]: [usize; 2], stride: usize, whole: bool) -> Vec<Vec<f32>> {
     let (w, h) = (guides[0].w, guides[0].h);
     let mut t = Tile { light, x, y, sums: vec![vec![0.0; SIDE * SIDE]; light.len() * 4] };
     // Centres sit on one grid for the whole picture.
-    let centres = |from: usize, size: usize| (from.div_ceil(STRIDE) * STRIDE..(from + TILE).min(size)).step_by(STRIDE);
+    let centres = |from: usize, size: usize| (from.div_ceil(stride) * stride..(from + TILE).min(size)).step_by(stride);
     for cy in centres(y, h) {
         for cx in centres(x, w) {
             let mut around = Around::new(guides, cx, cy);
