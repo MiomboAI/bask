@@ -6,7 +6,7 @@ use crate::path::surface::{look_up, surface, Faces};
 use crate::path::GROUP;
 use em_base::{Fx8, V3x8, LANES, V3};
 use em_field::Machine;
-use em_geo::{Hit, Placed, Ray, World};
+use em_geo::{Hit, Lines, Placed, Ray, World};
 use em_scene::{Material, Slot};
 use em_shade::Bsdf;
 use std::array::from_fn;
@@ -28,6 +28,11 @@ impl Veils {
 
     pub fn has(&self, item: u32) -> bool {
         self.items.binary_search(&item).is_ok()
+    }
+
+    /// May any of them be in the way of some of these lines?
+    pub fn between(&self, all: &Lines) -> bool {
+        self.world.between(all, 0, |_| true).is_none()
     }
 
     /// Dim lines of sight through `m` by the veils they cross.

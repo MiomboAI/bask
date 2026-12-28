@@ -5,12 +5,14 @@
 //! snowflakes in front of a lantern, stay speckled at any affordable number of
 //! samples. But their image is known. Every point of the film sees the thing
 //! through one small patch of the pupil; here that patch is computed, checked
-//! against the outline of the pupil and tested for things in the way (`spot`).
+//! against the outline of the pupil (`spot`) and tested for things in the way
+//! (`disc`).
 //! Lamps are as bright as they say; what other things send to the lens is
 //! found by a few paths aimed at each of them (`speck`). Paths of the picture
 //! ignore all these, so nothing is counted twice. The sun is such a lamp too;
 //! where it is almost in focus it gets more samples instead (`sun`).
 
+mod disc;
 mod speck;
 mod spot;
 mod sun;
@@ -21,6 +23,7 @@ use crate::media;
 use crate::prepare::Prepared;
 use em_base::{par, V3};
 use em_field::Machine;
+use disc::Disc;
 use em_scene::{Light, Scene};
 use spot::Spot;
 pub(crate) use spot::Image;
@@ -109,13 +112,12 @@ impl Bokeh {
         f.overlay.resize(w * h, Overlay::NOTHING);
         // What a row shows of a thing that stands still is drawn together.
         let together: Vec<&[Spot]> = spots.chunk_by(|a, b| a.when.turn.is_some() && b.when.turn == a.when.turn && b.when.rank == a.when.rank + 1).collect();
-        let rows = |all: &[Spot]| all.iter().map(|s| s.rows(w, h, &lens)).reduce(|a, b| a.start.min(b.start)..a.end.max(b.end)).unwrap_or(0..0);
-        let rows: Vec<_> = together.iter().map(|all| rows(all)).collect();
+        let discs: Vec<Disc> = par::map(together.len(), |i| Disc::new(together[i], r, &lens, (w, h)));
         par::chunks_mut(&mut f.overlay, w * BAND, |band, lines| {
             let mut machine = Machine::default();
-            for (all, _) in together.iter().zip(&rows).filter(|(_, r)| r.start < (band + 1) * BAND && r.end > band * BAND) {
+            for disc in discs.iter().filter(|d| d.rows.start < (band + 1) * BAND && d.rows.end > band * BAND) {
                 for (k, line) in lines.chunks_mut(w).enumerate() {
-                    Spot::draw(all, r, &lens, band * BAND + k, line, h, &mut machine);
+                    disc.draw(r, band * BAND + k, line, h, &mut machine);
                 }
             }
         });

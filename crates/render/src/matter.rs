@@ -6,7 +6,7 @@ use crate::veils::Veils;
 use em_base::hash::{mix32, unit};
 use em_base::V3;
 use em_field::Machine;
-use em_geo::{Hit, Placed, Ray, World};
+use em_geo::{Hit, Lines, Packet, Placed, Ray, World};
 use em_scene::{Item, Material};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -74,6 +74,26 @@ impl Sight {
     }
     pub fn is_dark(&self) -> bool {
         self.left.max_comp() <= 0.0
+    }
+}
+
+/// Packets of triangles that are asked one by one whether they are in the way of a
+/// sight. If there are more it is quicker to look for them on its way.
+const FEW: usize = 24;
+
+/// What may be in the way of sights that keep together.
+pub struct Between {
+    /// All that is solid, if that is little.
+    solid: Option<Vec<Packet>>,
+    veiled: bool,
+}
+
+impl Between {
+    /// Nobody knows what.
+    const ANYTHING: Between = Between { solid: None, veiled: true };
+
+    pub fn is_nothing(&self) -> bool {
+        !self.veiled && self.solid.as_ref().is_some_and(Vec::is_empty)
     }
 }
 
@@ -162,13 +182,31 @@ impl Matter {
         inside.items().filter(|&i| self.world.items[i as usize].apart).fold(self.world.hit(ray, s), nearer)
     }
 
+    /// What may be in the way of sights from the lens to `goal` that keep to these
+    /// lines.
+    pub fn between(&self, all: &Lines, goal: Goal) -> Between {
+        let solid = self.world.between(all, FEW, |i| self.hides(i, goal) && !self.unseen[i as usize]);
+        Between { solid, veiled: self.veils.between(all) }
+    }
+
     /// Dim lines of sight by everything that stands in their way.
     pub fn dim(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
+        self.dim_by(&Between::ANYTHING, machine, sights);
+    }
+
+    /// The same if that is among what is known to be `there`.
+    pub fn dim_by(&self, there: &Between, machine: &mut Machine, sights: &mut [&mut Sight]) {
         for s in sights.iter_mut().filter(|s| !s.is_dark() && !s.open) {
-            if self.world.meets(s.ray, s.s, |i| self.hides(i, s.goal) && !(s.lens && self.unseen[i as usize])) {
+            let met = match &there.solid {
+                Some(few) => self.world.meets_one_of(few, s.ray, s.s),
+                None => self.world.meets(s.ray, s.s, |i| self.hides(i, s.goal) && !(s.lens && self.unseen[i as usize])),
+            };
+            if met {
                 s.left = V3::ZERO;
             }
         }
-        self.veils.dim(self, machine, sights);
+        if there.veiled {
+            self.veils.dim(self, machine, sights);
+        }
     }
 }

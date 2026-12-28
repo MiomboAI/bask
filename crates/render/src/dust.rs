@@ -7,7 +7,7 @@
 //! so no two discs show the same.
 
 use em_base::hash::Rng;
-use em_base::Fx8;
+use em_base::{Fx8, LANES};
 use std::sync::LazyLock;
 
 /// Lengths are in radii of the pupil at f/2.
@@ -46,27 +46,66 @@ static SPECKS_ON: LazyLock<Vec<Speck>> = LazyLock::new(|| {
         .collect()
 });
 
-/// Share of the light that dust lets through on the way by the pupil points `(x,
-/// y)` to `(hx, hy)` on the film. `number` is Fresnel's for the disc at f/2
-/// (`rings`): light is bent around a speck too, so in small discs there is no
-/// trace of it. Nor is there if the lamp is not so small: `soft` is the radius of
-/// its image.
-pub fn passes((x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8), number: f32, soft: Fx8) -> Fx8 {
-    let faint = |s: &Speck| 3.0 * number * s.radius * s.radius * s.dark < 0.02;
-    let mut left = Fx8::one();
-    if 3.0 * number * SIZES.1 * SIZES.1 < 0.02 {
-        return left;
+/// Shadows of specks in one disc, by eights.
+pub struct Dust(Vec<Shadows>);
+
+struct Shadows {
+    at: [Fx8; 2],
+    shift: Fx8,
+    /// Mean square of its radius along one axis, how far out it can be told from
+    /// nothing, and the light that it takes in its middle.
+    wide: [f32; LANES],
+    far: Fx8,
+    deep: [f32; LANES],
+}
+
+/// A shadow ends so many times its mean radius from its middle: beyond, it changes
+/// nothing that a number of 32 bits could tell.
+const ENDS: f32 = 6.0;
+
+impl Dust {
+    /// `number` is Fresnel's for the disc at f/2 (`rings`): light is bent around a speck
+    /// too, so in small discs there is no trace of it. Nor is there if the lamp is not
+    /// so small: `soft` is the radius of its image.
+    pub fn new(number: f32, soft: f32) -> Dust {
+        if 3.0 * number * SIZES.1 * SIZES.1 < 0.02 {
+            return Dust(vec![]);
+        }
+        let shows: Vec<&Speck> = SPECKS_ON.iter().filter(|s| 3.0 * number * s.radius * s.radius * s.dark >= 0.02).collect();
+        let eight = |some: &[&Speck]| {
+            let of = |f: &dyn Fn(&Speck) -> f32, none: f32| std::array::from_fn(|l| some.get(l).map_or(none, |s| f(s)));
+            let own = |s: &Speck| 0.5 * s.radius * s.radius * (1.0 + 0.3 / (number * s.radius * s.radius));
+            let whole = |s: &Speck| own(s) + soft * soft * 0.25;
+            Shadows {
+                at: [Fx8::from_array(of(&|s| s.at.0, 0.0)), Fx8::from_array(of(&|s| s.at.1, 0.0))],
+                shift: Fx8::from_array(of(&|s| s.shift, 0.0)),
+                wide: of(&whole, 1.0),
+                far: Fx8::from_array(of(&|s| ENDS * whole(s).sqrt(), -1.0)),
+                deep: of(&|s| s.dark * (3.0 * number * s.radius * s.radius).min(1.0) * own(s) / whole(s), 0.0),
+            }
+        };
+        Dust(shows.chunks(LANES).map(eight).collect())
     }
-    for s in SPECKS_ON.iter().filter(|s| !faint(s)) {
-        let (dx, dy) = (x + hx * s.shift - s.at.0, y + hy * s.shift - s.at.1);
-        let own = s.radius * s.radius;
-        let bent = number * own;
-        let wide = 0.5 * own * (1.0 + 0.3 / bent);
-        let whole = Fx8::splat(wide) + soft * soft * 0.25;
-        let deep = Fx8::splat(s.dark * (3.0 * bent).min(1.0) * wide) / whole;
-        left *= Fx8::one() - deep * (-(dx * dx + dy * dy) / (whole * 2.0)).exp();
+
+    /// Share of the light that dust lets through on the way by the pupil points `(x,
+    /// y)` to `(hx, hy)` on the film.
+    pub fn passes(&self, (x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8)) -> Fx8 {
+        let mut left = Fx8::one();
+        // The points lie side by side: what is far from their middle is far from all.
+        let middle = |v: Fx8| ((v.least() + v.most()) * 0.5, (v.most() - v.least()) * 0.5);
+        let ([(px, wide), (py, high)], [(fx, more), (fy, up)]) = ([x, y].map(middle), [hx, hy].map(middle));
+        let around = wide.hypot(high) + more.hypot(up);
+        for s in &self.0 {
+            let (dx, dy) = (s.shift * fx + px - s.at[0], s.shift * fy + py - s.at[1]);
+            let near = (dx * dx + dy * dy).sqrt().lt(s.far + around);
+            for l in near.each() {
+                let shift = s.shift.lane(l);
+                let (dx, dy) = (x + hx * shift - s.at[0].lane(l), y + hy * shift - s.at[1].lane(l));
+                left *= Fx8::one() - (-(dx * dx + dy * dy) * (0.5 / s.wide[l])).exp() * s.deep[l];
+            }
+        }
+        left
     }
-    left
 }
 
 #[cfg(test)]
@@ -79,7 +118,8 @@ mod tests {
         let at = |i: i32| (i as f32 + 0.5) / N as f32 * 2.0 - 1.0;
         let all = (0..N * N).map(|i| (at(i % N), at(i / N))).filter(|(x, y)| x * x + y * y < 1.0);
         let s = Fx8::splat;
-        all.map(|(x, y)| passes((s(x), s(y)), (s(field), s(0.0)), number, s(soft)).lane(0)).collect()
+        let dust = Dust::new(number, soft);
+        all.map(|(x, y)| dust.passes((s(x), s(y)), (s(field), s(0.0))).lane(0)).collect()
     }
 
     fn mean(v: &[f32]) -> f32 {

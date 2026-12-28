@@ -4,7 +4,10 @@
 //! Positions on the pupil are in units of its radius, positions on the film
 //! in half-widths of the picture, both x right and y up as the camera sees.
 
-use crate::{dust, polish, ridges, rings};
+use crate::dust::Dust;
+use crate::polish::Polish;
+use crate::ridges::Ridges;
+use crate::rings::{self, Rings};
 use em_base::{sampler, Fx8, Ix8, V3x8, LANES};
 use em_scene::Camera;
 use std::f32::consts::{PI, TAU};
@@ -66,8 +69,8 @@ pub struct Lens<'a> {
     iris: f32,
 }
 
-impl Lens<'_> {
-    pub fn new(cam: &Camera) -> Lens<'_> {
+impl<'a> Lens<'a> {
+    pub fn new(cam: &'a Camera) -> Lens<'a> {
         let (n, k) = (cam.fstop, cam.flaws);
         let (open, spherical, zonal) = make(cam.focal);
         let open = (open / n).min(WIDER);
@@ -89,7 +92,7 @@ impl Lens<'_> {
     }
 
     /// The same lens with only this share of its errors.
-    pub fn with_errors(&self, share: f32) -> Lens<'_> {
+    pub fn with_errors(&self, share: f32) -> Lens<'a> {
         Lens { spherical: share * self.spherical, zonal: share * self.zonal, curvature: share * self.curvature, axial: self.axial.map(|a| share * a), ..*self }
     }
 
@@ -196,43 +199,25 @@ impl Lens<'_> {
         (x, y, (kx * ky + (y * y * kx + x * x * ky) * inside * self.growth(r2) * 2.0).abs())
     }
 
-    /// Share of a small patch at pupil point `(x, y)`, `soft` in radius, that
-    /// lies in the open pupil as seen from `(hx, hy)` on the film.
+    /// How far inside the open pupil the point `(x, y)` is, as seen from `(hx, hy)` on
+    /// the film. The nearer of its two edges decides: they nearly coincide in the
+    /// middle of the picture.
     #[inline(always)]
-    pub fn open(&self, x: Fx8, y: Fx8, hx: Fx8, hy: Fx8, soft: Fx8) -> Fx8 {
-        let inside = self.inside(x, y, hx, hy);
-        // All over the patch the rim curves away from a straight cut. Taken
-        // together, the discs of patches of any size are as bright as they
-        // should be.
-        (inside - soft * soft * 0.1).smoothstep(-soft, soft)
-    }
-
-    /// How far inside the open pupil the point `(x, y)` is. The nearer of its two
-    /// edges decides: they nearly coincide in the middle of the picture.
-    #[inline(always)]
-    fn inside(&self, x: Fx8, y: Fx8, hx: Fx8, hy: Fx8) -> Fx8 {
+    pub fn inside(&self, x: Fx8, y: Fx8, hx: Fx8, hy: Fx8) -> Fx8 {
         let (rim, shift) = self.cam.barrel(1.0);
         let (ox, oy) = (x + hx * shift, y + hy * shift);
         (self.edge(x, y) - (x * x + y * y).sqrt()).min(Fx8::splat(rim) - (ox * ox + oy * oy).sqrt())
     }
 
-    /// How much brighter than on the whole the disc of something small is, `blur`
-    /// in radius, where light comes to `(hx, hy)` through the pupil point `(x, y)`
-    /// and those up to `soft` around it: by `rings`, `ridges`, `polish` and `dust`.
-    pub fn marks(&self, (x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8), blur: f32, soft: Fx8) -> V3x8 {
+    /// The marks that it leaves in the disc of something small, `blur` in radius, whose
+    /// own image is `soft` in radius, as a share of that of the disc.
+    pub fn marks(&self, blur: f32, soft: f32) -> Marks {
         let per_stop = blur.abs() * 0.5 * self.cam.sensor / self.cam.fstop;
         // The glasses stay the same when the iris closes.
         let stop = 2.0 / self.cam.fstop;
         let number = rings::number(per_stop) / (stop * stop);
-        let (gx, gy) = (x * stop + hx * MOULDED, y * stop + hy * MOULDED);
-        let (px, py) = (x * stop, y * stop);
-        let (uneven, moved) = polish::at((px, py), (hx, hy), number, soft.lane(0) * stop);
-        let far = ((gx * gx + gy * gy).sqrt() + moved).abs();
-        let (inside, wide, far) = (self.inside(x, y, hx, hy).to_array(), soft.to_array(), far.to_array());
-        let glass = V3x8::from_lanes(|l| ridges::at(far[l], number, wide[l] * stop)) * uneven * dust::passes((px, py), (hx, hy), number, soft * stop);
-        // A perfect lens has none of that, but the iris is there even so.
-        let glass = V3x8::one() + (glass - V3x8::one()) * self.cam.flaws;
-        V3x8::from_lanes(|l| rings::at(inside[l].max(0.0), per_stop, wide[l])) * glass.max(V3x8::zero())
+        let wide = soft * stop;
+        Marks { stop, rings: Rings::new(per_stop, soft), ridges: Ridges::new(number, wide), polish: Polish::new(number, wide), dust: Dust::new(number, wide) }
     }
 
     /// Area of the open pupil at `field` half-widths from the middle.
@@ -265,6 +250,41 @@ impl Lens<'_> {
     #[inline(always)]
     fn growth(&self, r2: Fx8) -> Fx8 {
         -(r2 * r2) * (3.0 * self.zonal) + self.spherical
+    }
+}
+
+/// Share of a small patch of the pupil, `soft` in radius and so far `inside`, that is
+/// open.
+#[inline(always)]
+pub fn open(inside: Fx8, soft: Fx8) -> Fx8 {
+    // All over the patch the rim curves away from a straight cut. Taken together,
+    // the discs of patches of any size are as bright as they should be.
+    (inside - soft * soft * 0.1).smoothstep(-soft, soft)
+}
+
+/// What a lens leaves in one disc: rings from its iris and from the mould of a
+/// glass, marks of polishing, and dust.
+pub struct Marks {
+    /// Radius of the pupil, by that at f/2.
+    stop: f32,
+    rings: Rings,
+    ridges: Ridges,
+    polish: Polish,
+    dust: Dust,
+}
+
+impl Marks {
+    /// How much brighter than on the whole it is where light comes to `(hx, hy)`
+    /// through the pupil point `(x, y)` of `lens`, so far `inside`.
+    pub fn at(&self, lens: &Lens, (x, y): (Fx8, Fx8), inside: Fx8, (hx, hy): (Fx8, Fx8)) -> V3x8 {
+        let (px, py) = (x * self.stop, y * self.stop);
+        let (gx, gy) = (px + hx * MOULDED, py + hy * MOULDED);
+        let (uneven, moved) = self.polish.at((px, py), (hx, hy));
+        let far = ((gx * gx + gy * gy).sqrt() + moved).abs();
+        let glass = self.ridges.at(far) * uneven * self.dust.passes((px, py), (hx, hy));
+        // A perfect lens has none of that, but the iris is there even so.
+        let glass = V3x8::one() + (glass - V3x8::one()) * lens.cam.flaws;
+        self.rings.at(inside.max(Fx8::zero())) * glass.max(V3x8::zero())
     }
 }
 

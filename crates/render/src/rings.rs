@@ -10,7 +10,7 @@
 //! that from its own middle. That is the radius of the disc over twice the
 //! wavelength and the stop.
 
-use em_base::{v3, V3};
+use em_base::{v3, Fx8, V3x8, V3};
 use std::array::from_fn;
 use std::f32::consts::PI;
 use std::sync::LazyLock;
@@ -39,23 +39,39 @@ pub fn number(per_stop: f32) -> f32 {
     per_stop / (2.0 * MIDDLE)
 }
 
-/// How bright it is `inside` a disc that far from its edge, in units of its
-/// radius. That is `per_stop` millimetres over the stop. If the thing itself is
-/// not so small, its rings fade: `soft` is the radius of its image, in the same
-/// units.
-pub fn at(inside: f32, per_stop: f32, soft: f32) -> V3 {
-    let number = number(per_stop);
-    let unit = (2.0 * number).sqrt();
-    let bright = if number < ROUND.1 {
-        ROUNDS.at(1.0 - inside, number)
-    } else {
-        EDGE.at(inside * per_stop.sqrt()) / (1.0 - 2.0 * BEYOND / unit)
-    };
-    if soft <= 0.0 {
-        return bright;
+/// Those of one disc.
+pub struct Rings {
+    per_stop: f32,
+    soft: f32,
+}
+
+/// Less than this of them is nothing.
+const FAINT: f32 = 1e-6;
+
+impl Rings {
+    /// Its radius is `per_stop` millimetres over the stop. If the thing itself is not
+    /// so small, its rings fade: `soft` is the radius of its image, in units of that of
+    /// the disc.
+    pub fn new(per_stop: f32, soft: f32) -> Rings {
+        Rings { per_stop, soft }
     }
-    let own = PI * (inside * unit + 1.0) * soft * unit;
-    V3::ONE + (bright - V3::ONE) * (-0.125 * own * own).exp()
+
+    /// How bright it is so far `inside` the disc from its edge, in units of its radius.
+    pub fn at(&self, inside: Fx8) -> V3x8 {
+        let number = number(self.per_stop);
+        let unit = (2.0 * number).sqrt();
+        let own = (inside * unit + 1.0) * (PI * self.soft * unit);
+        let left = (own * own * -0.125).exp();
+        if !left.gt(Fx8::splat(FAINT)).any() {
+            return V3x8::one();
+        }
+        let inside = inside.to_array();
+        let bright = V3x8::from_lanes(|l| match number < ROUND.1 {
+            true => ROUNDS.at(1.0 - inside[l], number),
+            false => EDGE.at(inside[l] * self.per_stop.sqrt()) / (1.0 - 2.0 * BEYOND / unit),
+        });
+        V3x8::one() + (bright - V3x8::one()) * left
+    }
 }
 
 /// Large discs: beside every place on the rim, it looks like beside the edge of
@@ -195,6 +211,10 @@ fn bessel(x: f32) -> f32 {
 mod tests {
     use super::*;
 
+    fn at(inside: f32, per_stop: f32) -> V3 {
+        Rings::new(per_stop, 0.0).at(Fx8::splat(inside)).lane(0)
+    }
+
     /// Beside the edge of a shadow it is a quarter as bright as far away from
     /// it, then a third brighter, and then all colours are as bright as they
     /// should be.
@@ -230,13 +250,13 @@ mod tests {
             let (mut sum, mut area) = (V3::ZERO, 0.0);
             for i in 0..400 {
                 let r = (i as f32 + 0.5) / 400.0;
-                sum += at(1.0 - r, per_stop, 0.0) * r;
+                sum += at(1.0 - r, per_stop) * r;
                 area += r;
             }
             let mean = sum / area;
             assert!((mean - V3::ONE).len() < 0.06, "{number}: {mean:?}");
         }
-        let near = |number: f32, inside: f32| at(inside, number * 2.0 * MIDDLE, 0.0);
+        let near = |number: f32, inside: f32| at(inside, number * 2.0 * MIDDLE);
         for inside in [0.05, 0.2, 0.3, 0.5] {
             let (small, large) = (near(9.99, inside), near(10.01, inside));
             assert!((small - large).len() < 0.25, "{inside}: {small:?} and {large:?}");

@@ -5,12 +5,14 @@
 
 mod build;
 mod bundle;
+mod lines;
 mod moving;
 
 use em_base::simd::{fetch, Stack};
 use em_base::{Aabb, Fx8, V3, V3x8};
 
 pub use bundle::Rays;
+pub use lines::Lines;
 pub use moving::Moving;
 
 /// Children of a node.

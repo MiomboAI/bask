@@ -373,8 +373,11 @@ pixel or the way it comes during the exposure. Such specks stand apart from the
 tree, so no ray meets them but those inside of a drop, and a few paths aimed at
 each find what it sends to the lens. All this is laid over the filtered picture
 (`Frame::overlay`). A disc is drawn at sixteen instants, four in every row of the
-picture, or at one per pixel of its way if that is more, and in all rows. 32 lines a
-pixel ask what stands before the lamp, 160 more along edges, and again more where only
+picture, or at one per pixel of its way if that is more, and in all rows; inside a disc
+that stands still one look does for all four. What the lens leaves in a disc (`Marks`:
+rings, polish, dust) is worked out once for all of it, and so is whether anything at all
+can stand before the lamp (`World::between`: whatever meets the hull of all lines from
+the pupil to it). If something does, 32 lines a pixel ask what, 160 more along edges, and again more where only
 a sliver of it shows. Those go to points of the lamp that all pixels share, or a disc
 behind twigs would be torn: each pixel would find another part of the same sliver.
 

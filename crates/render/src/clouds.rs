@@ -91,6 +91,10 @@ impl Clouds {
         Clouds { all: volumes.iter().map(cloud).collect(), lamps }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
     /// Follow a ray through each cloud. `seen` rays come from the lens; the
     /// numbers `u` place the steps and pick the mote.
     pub fn cross(&self, ray: &Ray, seen: bool, u: [f32; 2], mut met: impl FnMut(Passage)) {

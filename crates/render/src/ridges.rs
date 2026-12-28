@@ -9,7 +9,7 @@
 
 use crate::rings::{band_mean, over_bands};
 use em_base::hash::Rng;
-use em_base::V3;
+use em_base::{Fx8, V3x8, V3};
 use std::array::from_fn;
 use std::f32::consts::{PI, TAU};
 use std::sync::LazyLock;
@@ -68,31 +68,50 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
     Table((0..=((NUMBERS.1 / NUMBERS.0).log2() * ROWS) as usize + 1).map(row).collect())
 });
 
-/// How bright it is where the light has come by `far` from the middle of that
-/// glass, both in radii of the pupil at f/2 and with Fresnel's `number` for it. The
-/// lamp has an image of the radius `soft`, which blurs the rings, the finest first.
-pub fn at(far: f32, number: f32, soft: f32) -> V3 {
-    let left: [f32; GROUPS] = from_fn(|g| (-0.5 * (PI * fine((g as f32 + 0.5) / GROUPS as f32) * soft).powi(2)).exp());
-    if number < NUMBERS.0 || left[0] < 0.02 {
-        return V3::ONE;
+/// The rings of one disc: how bright it is from the middle of that glass outwards,
+/// or nothing if there are none.
+pub struct Ridges(Vec<V3>);
+
+impl Ridges {
+    /// Those with Fresnel's `number`, at f/2. The lamp has an image of the radius
+    /// `soft`, in radii of the pupil there, which blurs the rings, the finest first.
+    pub fn new(number: f32, soft: f32) -> Ridges {
+        let left: [f32; GROUPS] = from_fn(|g| (-0.5 * (PI * fine((g as f32 + 0.5) / GROUPS as f32) * soft).powi(2)).exp());
+        if number < NUMBERS.0 || left[0] < 0.02 {
+            return Ridges(vec![]);
+        }
+        let y = (number.min(NUMBERS.1) / NUMBERS.0).log2() * ROWS;
+        let (rows, on) = (&TABLE.0[y as usize..], y.fract());
+        let of = |i: usize| (0..GROUPS).fold(V3::ONE, |sum, g| sum + rows[0][i][g] * (left[g] * (1.0 - on)) + rows[1][i][g] * (left[g] * on));
+        Ridges((0..=ACROSS).map(|i| of(i).max(V3::ZERO)).collect())
     }
-    let (y, x) = ((number.min(NUMBERS.1) / NUMBERS.0).log2() * ROWS, (far / FAR).min(0.9999) * ACROSS as f32);
-    let (j, i) = (y as usize, x as usize);
-    let sum = |groups: &Groups| groups.iter().zip(left).fold(V3::ZERO, |sum, (g, left)| sum + *g * left);
-    let line = |j: usize| sum(&TABLE.0[j][i]) * (1.0 - x.fract()) + sum(&TABLE.0[j][i + 1]) * x.fract();
-    (V3::ONE + line(j) * (1.0 - y.fract()) + line(j + 1) * y.fract()).max(V3::ZERO)
+
+    /// Where the light has come by `far` from the middle, in the same radii.
+    pub fn at(&self, far: Fx8) -> V3x8 {
+        if self.0.is_empty() {
+            return V3x8::one();
+        }
+        let x = ((far * (1.0 / FAR)).min(Fx8::splat(0.9999)) * ACROSS as f32).to_array();
+        V3x8::from_lanes(|l| {
+            let (i, on) = (x[l] as usize, x[l].fract());
+            self.0[i] * (1.0 - on) + self.0[i + 1] * on
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn large_discs_have_faint_rings_and_all_their_light() {
         for number in [8.0f32, 40.0, 150.0, 300.0, 1000.0, 5000.0] {
             let of = |soft: f32| {
+                let rings = Ridges::new(number, soft);
                 let (mut sum, mut squares, mut area) = (0.0, 0.0, 0.0);
                 for i in 0..2000 {
                     let far = (i as f32 + 0.5) / 2000.0;
-                    let off = super::at(far, number, soft).y - 1.0;
+                    let off = rings.at(Fx8::splat(far)).lane(0).y - 1.0;
                     sum += off * far;
                     squares += off * off * far;
                     area += far;

@@ -68,30 +68,36 @@ fn pattern(x: f32, y: f32) -> Fx8 {
     line(j) * (1.0 - t) + line(j + 1) * t
 }
 
-/// How much brighter than on the whole a disc is where light comes by the pupil
-/// points `(x, y)` to `(hx, hy)` on the film, and how far the rings are moved there.
-/// `number` is Fresnel's for the disc at f/2 (`rings`): light is bent around what is
-/// small, which leaves no trace in a small disc. Nor is there any of what is finer
-/// than `soft`, the radius of the image of the lamp.
-pub fn at((x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8), number: f32, soft: f32) -> (Fx8, Fx8) {
-    let deep: [f32; 8] = from_fn(|k| {
-        let size = FINEST * (1 << k) as f32;
-        if k < SIZES { (3.0 * number * size * size).min(1.0) * (-0.5 * (0.25 * std::f32::consts::PI * soft / size).powi(2)).exp() } else { 0.0 }
-    });
-    if deep.iter().all(|d| *d < 0.05) {
-        return (Fx8::one(), Fx8::zero());
+/// What one disc shows of that: how much of each size, if there is any.
+pub struct Polish(Option<Fx8>);
+
+impl Polish {
+    /// `number` is Fresnel's for the disc at f/2 (`rings`): light is bent around what is
+    /// small, which leaves no trace in a small disc. Nor is there any of what is finer
+    /// than `soft`, the radius of the image of the lamp.
+    pub fn new(number: f32, soft: f32) -> Polish {
+        let deep: [f32; 8] = from_fn(|k| {
+            let size = FINEST * (1 << k) as f32;
+            if k < SIZES { (3.0 * number * size * size).min(1.0) * (-0.5 * (0.25 * std::f32::consts::PI * soft / size).powi(2)).exp() } else { 0.0 }
+        });
+        Polish(deep.iter().any(|d| *d >= 0.05).then(|| Fx8::from_array(deep)))
     }
-    let deep = Fx8::from_array(deep);
-    let ([x, y], [hx, hy]) = ([x, y].map(|v| v.to_array()), [hx, hy].map(|v| v.to_array()));
-    let mut moved = [0.0; 8];
-    let bright = from_fn(|l| {
-        let [a, b] = GLASSES.map(|(shift, right, up)| pattern(x[l] + hx[l] * shift + right, y[l] + hy[l] * shift + up));
-        // Rings are where the light is as wide as on the first glass.
-        let own = a.to_array();
-        moved[l] = MOVED.iter().map(|&(k, far)| far * own[k]).sum();
-        1.0 + DEEP * ((a + b) * deep).sum()
-    });
-    (Fx8::from_array(bright), Fx8::from_array(moved))
+
+    /// How much brighter than on the whole it is where light comes by the pupil points
+    /// `(x, y)` to `(hx, hy)` on the film, and how far the rings are moved there.
+    pub fn at(&self, (x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8)) -> (Fx8, Fx8) {
+        let Some(deep) = self.0 else { return (Fx8::one(), Fx8::zero()) };
+        let ([x, y], [hx, hy]) = ([x, y].map(|v| v.to_array()), [hx, hy].map(|v| v.to_array()));
+        let mut moved = [0.0; 8];
+        let bright = from_fn(|l| {
+            let [a, b] = GLASSES.map(|(shift, right, up)| pattern(x[l] + hx[l] * shift + right, y[l] + hy[l] * shift + up));
+            // Rings are where the light is as wide as on the first glass.
+            let own = a.to_array();
+            moved[l] = MOVED.iter().map(|&(k, far)| far * own[k]).sum();
+            1.0 + DEEP * ((a + b) * deep).sum()
+        });
+        (Fx8::from_array(bright), Fx8::from_array(moved))
+    }
 }
 
 #[cfg(test)]
@@ -104,7 +110,7 @@ mod tests {
         let at = |i: i32| (i as f32 + 0.5) / N as f32 * 2.0 - 1.0;
         let all: Vec<f32> = (0..N * N).map(|i| (at(i % N), at(i / N))).filter(|(x, y)| x * x + y * y < 1.0).map(|(x, y)| {
             let s = Fx8::splat;
-            super::at((s(x), s(y)), (s(field), s(0.0)), number, soft).0.lane(0)
+            Polish::new(number, soft).at((s(x), s(y)), (s(field), s(0.0))).0.lane(0)
         }).collect();
         let mean = all.iter().sum::<f32>() / all.len() as f32;
         (mean, (all.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / all.len() as f32).sqrt())

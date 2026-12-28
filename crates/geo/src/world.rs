@@ -1,6 +1,6 @@
 //! Shapes, their placement, and scene-level ray queries.
 
-use crate::bvh::{Bvh8, Moving, Ray, Rays};
+use crate::bvh::{Bvh8, Lines, Moving, Ray, Rays};
 use crate::contact::{vertices, Vertex};
 use crate::mesh::Mesh;
 use crate::Spring;
@@ -346,6 +346,15 @@ impl Placed {
             Motion::Turns => self.at(s).inverse(),
         }
     }
+    /// Lines of the world in its own space, for as long as the shutter is open.
+    /// Nobody knows them if it turns.
+    fn own(&self, all: &Lines) -> Option<Lines> {
+        match self.motion {
+            Motion::Still => Some(all.through(&self.inv[..1])),
+            Motion::Sways => Some(all.through(&self.inv)),
+            Motion::Turns => None,
+        }
+    }
     /// World-to-object at eight shutter times.
     #[inline(always)]
     fn inv_together(&self, s: Fx8, times: &[f32; LANES]) -> Xf8 {
@@ -413,6 +422,13 @@ pub struct World {
     still: Bvh8,
     /// and over what goes away.
     moving: Moving,
+}
+
+/// Eight triangles of an item that lie side by side.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Packet {
+    item: u32,
+    number: u32,
 }
 
 /// Times its own size that the box around all of the way of a thing may have
@@ -528,6 +544,36 @@ impl World {
             counts(i) && it.shape.blocked(&to_local(&ray, &it.inv_at(s)), s)
         };
         self.still.any(&ray, self.soon(), test) || self.moving.any(&ray, s, self.soon(), test)
+    }
+
+    /// The triangles of items that count which are in the way of some of these lines
+    /// while the shutter is open, and perhaps some more; nothing if it takes more
+    /// than `most` packets to hold them.
+    pub fn between(&self, all: &Lines, most: usize, counts: impl Fn(u32) -> bool) -> Option<Vec<Packet>> {
+        let mut found = vec![];
+        let mut look = |item: u32| {
+            if !counts(item) {
+                return false;
+            }
+            let it = &self.items[item as usize];
+            let Some(all) = it.own(all) else { return true };
+            it.shape.index().bvh.between(&all, |number| {
+                found.push(Packet { item, number });
+                found.len() > most
+            })
+        };
+        let many = self.still.between(all, &mut look) || self.moving.between(all, &mut look);
+        (!many).then_some(found)
+    }
+
+    /// Is any of these triangles between `tmin` and `tmax`?
+    #[inline]
+    pub fn meets_one_of(&self, packets: &[Packet], ray: Ray, s: f32) -> bool {
+        packets.chunk_by(|a, b| a.item == b.item).any(|same| {
+            let it = &self.items[same[0].item as usize];
+            let (local, index) = (to_local(&ray, &it.inv_at(s)), it.shape.index());
+            same.iter().any(|p| index.test(p.number, &local, s).0.any())
+        })
     }
 }
 
@@ -745,6 +791,54 @@ mod tests {
 
     /// A box holds its shape however it is turned and wherever it goes while
     /// the shutter is open, and with less room to spare than a turned box has.
+    /// Things that stand, sway, turn, fall and change their shape: whatever is in
+    /// the way of a line from one box to another is among what comes between them.
+    #[test]
+    fn nothing_between_two_boxes_is_missed() {
+        let mut rng = Rng::new(3);
+        let ball = shapes::sphere(1.0, 16);
+        let grown = Mesh { p: ball.p.iter().map(|p| *p * 1.3 + v3(0.2, 0.0, 0.1)).collect(), ..ball.clone() };
+        let still = Arc::new(Shape::new(ball));
+        let grows = Arc::new(still.towards(&grown).expect("it changes"));
+        let items = (0..160).map(|i| {
+            let turn = |rng: &mut Rng| Xf::rotate(v3(rng.f(), 1.0, rng.f()).norm(), rng.f() * 6.0);
+            let at = Xf::translate(v3(rng.f() * 80.0 - 40.0, rng.f() * 40.0 - 20.0, -20.0 - 60.0 * rng.f()));
+            let here = at * turn(&mut rng) * Xf::scale(v3(0.4 + rng.f(), 0.1 + 2.0 * rng.f(), 0.4 + rng.f()));
+            let there = match i % 8 {
+                0 => Xf::translate(v3(0.0, -6.0, 0.0)) * here,
+                1 => Xf { y: v3(0.02, 1.0, 0.01), ..Xf::ID } * here,
+                2 if i < 24 => here * turn(&mut rng),
+                _ => here,
+            };
+            Placed::new(if i % 8 == 3 { grows.clone() } else { still.clone() }, here, there)
+        });
+        let world = World::new(items.collect());
+        let counts = |i: u32| i % 5 != 0;
+        let (mut clear, mut few, mut many, mut dark) = (0, 0, 0, 0);
+        for _ in 0..3000 {
+            let mut around = |z: f32, size: f32| {
+                let c = v3(rng.f() * 40.0 - 20.0, rng.f() * 20.0 - 10.0, z);
+                let half = v3(rng.f(), rng.f(), rng.f()) * size;
+                Aabb::new(c - half, c + half)
+            };
+            let (from, to) = (around(0.0, 0.8), around(-100.0, 0.5));
+            let Some(found) = world.between(&Lines::new(from, to), 24, counts) else {
+                many += 1;
+                continue;
+            };
+            (clear, few) = (clear + found.is_empty() as usize, few + !found.is_empty() as usize);
+            for _ in 0..24 {
+                let mut within = |b: &Aabb| b.lo + b.size() * v3(rng.f(), rng.f(), rng.f());
+                let (a, b) = (within(&from), within(&to));
+                let (ray, s) = (Ray { o: a, d: (b - a).norm(), tmin: 0.0, tmax: (b - a).len() }, rng.f());
+                let met = world.meets(ray, s, counts);
+                assert_eq!(met, world.meets_one_of(&found, ray, s), "{} packets", found.len());
+                dark += met as usize;
+            }
+        }
+        assert!(clear > 300 && few > 300 && many < 1500 && dark > 3000, "{clear} clear, {few} with few, {many} with many, {dark} dark");
+    }
+
     #[test]
     fn boxes_fit_turned_shapes() {
         let ball = Arc::new(Shape::new(shapes::sphere(10.0, 32)));

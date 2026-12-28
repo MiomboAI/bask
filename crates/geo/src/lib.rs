@@ -24,9 +24,9 @@ pub mod tree;
 pub mod waves;
 pub mod world;
 
-pub use bvh::{Bvh8, Ray, Rays};
+pub use bvh::{Bvh8, Lines, Ray, Rays};
 pub use contact::Contact;
 pub use mesh::Mesh;
 pub use relief::Sites;
 pub use springs::Spring;
-pub use world::{Hit, Placed, Shape, World};
+pub use world::{Hit, Packet, Placed, Shape, World};

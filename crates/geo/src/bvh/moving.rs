@@ -4,7 +4,7 @@
 //! and a ray that meets one would meet them all. Here every box goes along
 //! with what is in it, and a ray meets it where it is at the time of the ray.
 
-use super::{Bvh8, Node, Ray, LEAF, WIDE};
+use super::{Bvh8, Lines, Node, Ray, LEAF, WIDE};
 use em_base::{Aabb, Fx8};
 
 #[derive(Clone, Default)]
@@ -57,5 +57,15 @@ impl Moving {
     #[inline(always)]
     pub fn any(&self, ray: &Ray, s: f32, soon: impl Fn(u32), leaf: impl FnMut(u32) -> bool) -> bool {
         self.open.search(ray, self.planes(s), soon, leaf)
+    }
+
+    /// As `Bvh8::between`, at any time while the shutter is open.
+    #[inline(always)]
+    pub fn between(&self, all: &Lines, leaf: impl FnMut(u32) -> bool) -> bool {
+        let plane = |n: usize, k: usize| {
+            let (open, close) = (Fx8::load(&self.open.nodes[n].b[k]), Fx8::load(&self.close[n].b[k]));
+            if k % 2 == 0 { open.min(close) } else { open.max(close) }
+        };
+        self.open.touch(all, plane, leaf)
     }
 }

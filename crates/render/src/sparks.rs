@@ -351,7 +351,9 @@ impl Sharing<'_> {
         let could: f32 = seen.iter().map(|s| s.3 .1).sum();
         for (v, light, shift, (part, _)) in seen.into_iter().filter(|s| s.3 .0 > 0.0) {
             let (x, y) = (v.film.0 + shift.off[0], v.film.1 + shift.off[1]);
-            let light = light * self.lens.marks(splat(v.pupil), splat(v.film), spark.shift.blur(), Fx8::zero()).lane(0);
+            let ((px, py), (hx, hy)) = (splat(v.pupil), splat(v.film));
+            let marks = self.lens.marks(spark.shift.blur(), 0.0);
+            let light = light * marks.at(&self.lens, (px, py), self.lens.inside(px, py, hx, hy), (hx, hy)).lane(0);
             let whole = self.whole((x, y));
             for (px, share) in self.pixels((x, y)) {
                 sums.add([px % self.set.w, px / self.set.w], light * (part * share / (whole * could)));
