@@ -91,7 +91,11 @@ jobs:
           path: files
           pattern: em-*
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "Emulsion ${GITHUB_REF_NAME#v}" --notes-from-tag
+      # The release may be there already, with what could be built elsewhere.
+      - run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Emulsion ${GITHUB_REF_NAME#v}" --notes-from-tag
+          gh release upload "$GITHUB_REF_NAME" files/* --clobber
   install:
     needs: publish
     strategy:

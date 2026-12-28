@@ -8,7 +8,7 @@ description: Make photorealistic pictures and short films with sound from a smal
 - Linux, macOS: `curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh`
 - Windows: `irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex`
 
-Films need ffmpeg; pictures do not.
+Where there is no ready-built program for the system yet, the same line builds it, which takes Rust and a few minutes. Films need ffmpeg; pictures do not.
 
 1. `em card` is the language on one page. `em words` lists every thing, material, place and light, `em words mug oak` says what these take, `em example` lists finished films and `em example sunset` prints one.
 2. Write film.em. Say little: whatever is left out gets a sensible default.
