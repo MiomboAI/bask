@@ -220,11 +220,14 @@ pub struct Lit {
     pub light: Light,
     /// Mean reflectance that these samples have met.
     pub met: Vec<V3>,
+    /// Variance of the mean light, summed over channels, by how far the samples
+    /// of a pixel go apart. One alone does not tell.
+    pub var: Vec<f32>,
 }
 
 impl Lit {
     pub(crate) fn new(n: usize) -> Lit {
-        Lit { light: Light::new(n), met: vec![V3::ZERO; n] }
+        Lit { light: Light::new(n), met: vec![V3::ZERO; n], var: vec![0.0; n] }
     }
 }
 

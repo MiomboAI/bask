@@ -61,6 +61,18 @@ impl<'a> Sheet<'a> {
             (l.mean[i] - l.peak[0][i] * x - l.peak[1][i] * y).max(V3::ZERO)
         })
     }
+
+    /// Squares of how far the samples of a pixel are from their mean, added up,
+    /// now that this has become `calm`. `var` is what the variance of the mean
+    /// has been. The excess goes out of the squares as well.
+    fn apart(&self, k: usize, around: impl Fn(usize) -> f32, var: &[f32], calm: &[V3], i: usize) -> f32 {
+        let (l, n) = (self.light[k], self.light[k].count[i] as f32);
+        if n < 1.5 {
+            return 0.0;
+        }
+        let wild: f32 = self.excess(k, around, i).iter().zip(&l.peak).map(|(x, p)| p[i].len2() * (1.0 - (1.0 - x).powi(2))).sum();
+        n * (var[i] * (n - 1.0) + l.mean[i].len2() - wild * n - calm[i].len2()).max(0.0)
+    }
 }
 
 /// By how much single samples of a pixel are above what is believed there, or
@@ -77,8 +89,10 @@ pub struct Calm {
     /// `Air` light, and the variance of its mean.
     pub air: Vec<V3>,
     pub var: Vec<f32>,
-    /// That from surfaces, in the order of `Part::LIT`.
+    /// That from surfaces, in the order of `Part::LIT`, and squares of how far
+    /// the samples of a pixel are from their mean, added up.
     pub lit: [Vec<V3>; Part::LIT.len()],
+    pub apart: [Plane; Part::LIT.len()],
 }
 
 pub fn calm(f: &Frame) -> Calm {
@@ -90,17 +104,14 @@ pub fn calm(f: &Frame) -> Calm {
     // Either kind of light makes the other's sparks more likely to be true.
     let ((air, seen), (from, thrown)) = par::join(|| of(vec![&f.air.light]), || of(f.lit.iter().map(|l| &l.light).collect()));
     let around = |i: usize| seen.pixel(i) + thrown.pixel(i);
-    let lit = par::array(|k| from.calm(k, around));
+    let lit: [Vec<V3>; Part::LIT.len()] = par::array(|k| from.calm(k, around));
+    let apart = par::array(|k| Plane::from_fn(f.w, f.h, |i| from.apart(k, around, &f.lit[k].var, &lit[k], i)));
     let mean = air.calm(0, around);
-    let var = |i: usize| {
-        let (l, n) = (air.light[0], air.light[0].count[i].max(1) as f32);
-        // The excess is taken out of the sum of the squares as well.
-        let wild: f32 = air.excess(0, around, i).iter().zip(&l.peak).map(|(x, p)| p[i].len2() * (1.0 - (1.0 - x).powi(2)) * n).sum();
-        let squares = f.air.var[i] * (n - 1.0) + l.mean[i].len2() - wild;
-        ((squares - mean[i].len2()) / (n - 1.0).max(1.0)).max(0.0)
-    };
-    let var = all(f.w, f.h, var);
-    Calm { air: mean, var, lit }
+    let var = all(f.w, f.h, |i| {
+        let n = f.air.light.count[i] as f32;
+        air.apart(0, around, &f.air.var, &mean, i) / (n * (n - 1.0)).max(1.0)
+    });
+    Calm { air: mean, var, lit, apart }
 }
 
 /// How bright a sample may be, by the brightest ones around it.

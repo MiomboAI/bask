@@ -310,7 +310,7 @@ impl Records {
         let all: Vec<Job> = sums.chain(shown.in_rows([w, h], tile)).collect();
         par::map_into(all, |_, put| put());
         let seen = |(light, var, _): (Light, Vec<f32>, Vec<V3>)| Seen { light, var };
-        let lit = from.map(|s| s.told()).map(|(light, _, met)| Lit { light, met });
+        let lit = from.map(|s| s.told()).map(|(light, var, met)| Lit { light, met, var });
         let Shown { body, gloss, normal, depth, bodies, glosses, normals, depths, blur, item, pos, told, strays, .. } = shown;
         let guides = Guides { body, gloss, normal, depth, var: [bodies, glosses, normals, depths], blur };
         let frame = Frame { w, h, squares, air: seen(air.told()), shine: seen(shine.told()), lit, guides, item, pos, ..Frame::default() };

@@ -59,6 +59,12 @@ impl Tile {
 /// One value per pixel of a tile and its rim.
 pub struct Rimmed(Vec<f32>);
 
+/// Where a place of a tile without its rim is in one that has it.
+#[inline(always)]
+fn inside(at: usize) -> usize {
+    (at / W + RIM) * RIM_W + 8 + at % W
+}
+
 impl Rimmed {
     pub fn new() -> Rimmed {
         Rimmed(vec![0.0; RIM_W * RIM_H])
@@ -79,7 +85,11 @@ impl Rimmed {
     /// The value at place `at` of an `Inner`.
     #[inline(always)]
     pub fn inner(&self, at: usize) -> Fx8 {
-        self.get((at / W + RIM) * RIM_W + 8 + at % W)
+        self.get(inside(at))
+    }
+    #[inline(always)]
+    pub fn put_inner(&mut self, at: usize, v: Fx8) {
+        self.put(inside(at), v);
     }
     /// Mean over the patch of `N` x `N` pixels around every pixel of the tile:
     /// first along the rows, then across them.

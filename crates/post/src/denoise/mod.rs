@@ -34,7 +34,7 @@ mod rush;
 mod signal;
 mod tile;
 
-use em_base::V3;
+use em_base::{Fx8, V3};
 use em_render::{Frame, Overlay, Part};
 use fit::Kind;
 use plane::Plane;
@@ -91,7 +91,9 @@ fn light(merged: merge::Merged, guides: &[Signal], blur: &Plane) -> Vec<V3> {
     // Now the samples of all frames tell what luck has to do with their light.
     let lit = Part::LIT.into_iter().zip(lit).zip([body, gloss]).map(|((part, all), there)| {
         let (light, met) = all.mean.c.split_at(3);
-        Kind::new(part, chance::even(light, met, &all.weight, &there.c), &all.weight)
+        let (square, met) = met.split_last().expect("seven channels");
+        let [apart] = plane::eights(all.weight.w, all.weight.h, |x, y| [light.iter().fold(square.load(x, y), |s, c| s - c.load(x, y).sq()).max(Fx8::zero())]);
+        Kind::new(part, chance::even(light, met, &apart, &all.weight, &there.c), &all.weight)
     });
     let light: Vec<Kind> = once(Kind::new(Part::Air, air.mean, &air.weight)).chain(lit).collect();
     let blur = focus::nearby(blur);

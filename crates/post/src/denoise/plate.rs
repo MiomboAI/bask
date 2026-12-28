@@ -34,6 +34,8 @@ pub struct Lit<P = Kept> {
     /// What paths have brought, and the reflectance they met.
     pub light: [P; 3],
     pub met: [P; 3],
+    /// Mean square of how far the light of single ones is from that.
+    pub apart: P,
     /// The same divided by the reflectance that is there, for every pixel: how
     /// much falls on a surface is told by its surroundings where it has to be.
     /// And how bright that is.
@@ -71,7 +73,7 @@ impl Plate {
         let p = Plate::laid(f);
         let keep = |s: Signal| s.keep(Form::Amount);
         let amount = |p: Plane| Kept::new(p, Form::Amount);
-        let lit = p.lit.map(|l| Lit { light: l.light.map(amount), met: l.met.map(amount), even: keep(l.even), bright: amount(l.bright) });
+        let lit = p.lit.map(|l| Lit { light: l.light.map(amount), met: l.met.map(amount), apart: amount(l.apart), even: keep(l.even), bright: amount(l.bright) });
         let [body, gloss, normal, depth] = p.guides;
         Plate {
             w: p.w,
@@ -103,14 +105,15 @@ impl Plate<Plane> {
                 Guide::Depth => Signal::scalar(w, h, |i| g.depth[i] * DEPTH, |i| var[i] * DEPTH * DEPTH),
             }
         };
-        let (Calm { air, var, lit }, guides) = par::join(|| outlier::calm(f), || par::array(guide));
+        let (Calm { air, var, lit, apart }, guides) = par::join(|| outlier::calm(f), || par::array(guide));
         let [paths, blur] = each(w, h, |i| [f.lit[0].light.count[i] as f32, g.blur[i]]);
         // The first two guides are the reflectances.
         let lit = |k: usize| {
             let (light, met) = (colour(w, h, |i| lit[k][i]), colour(w, h, |i| f.lit[k].met[i]));
             let there = chance::known(&guides[k].c, &Plane::from_fn(w, h, |i| g.var[k][i]));
-            let even = chance::even(&light, &met, &paths, &there);
-            Lit { light, met, bright: even.grey(), even }
+            let apart = apart[k].with(&paths, |s, n| s / n.max(1.0));
+            let even = chance::even(&light, &met, &apart, &paths, &there);
+            Lit { light, met, apart, bright: even.grey(), even }
         };
         let seen = |k: usize| match k {
             0 => Signal::colour(w, h, |i| air[i], |i| var[i]),

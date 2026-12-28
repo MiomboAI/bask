@@ -163,7 +163,11 @@ The filter has to make do with one path per pixel or less, of which nobody can
 say how far off it is. So it always asks the pixels around: a sample is a spark
 if it is far brighter than the sixth brightest of some 75 samples near it
 (`outlier`), and light may be as far off as that of the pixels around is from
-what their reflectance explains (`chance`). `regain` gives every surface back
+what their reflectance explains (`chance`). Highlights and shades a few pixels
+wide would pass for noise that way, however many paths there are. So it is also
+asked how far the samples of single pixels go apart, and the lower answer counts.
+Only a pixel that stands out alone is not taken at the word of its few samples:
+they may all have met the same small lamp. `regain` gives every surface back
 what it lost with its sparks, which in a picture of few paths are the indirect
 light itself.
 

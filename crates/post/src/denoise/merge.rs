@@ -5,7 +5,7 @@
 
 use super::kept::Kept;
 use super::motion::{Seen, LOST};
-use super::plane::{Places, Plane, Shape};
+use super::plane::{self, Places, Plane, Shape};
 use super::plate::{Guide, Lit, Plate, DARK, GUIDES};
 use super::regions::Regions;
 use super::signal::Signal;
@@ -25,14 +25,17 @@ const FLEETING: f32 = 8.0;
 /// Difference to a pixel that is not there.
 const NEVER: f32 = 1e9;
 
+/// Channels of light from surfaces, as `Merged` has them.
+const LIT: usize = 7;
+
 /// What all frames of a window say about one of them.
 pub struct Merged {
     /// Light that is seen directly, and the sun in smooth surfaces.
     pub air: Total,
     pub shine: Total,
     /// In the order of `Part::LIT`: light from surfaces and the reflectance it
-    /// has met, three channels each, by the paths that brought it. No paths of
-    /// any frame may have come to a pixel.
+    /// has met, three channels each, and the mean square of what single paths
+    /// have brought. No paths of any frame may have come to a pixel.
     pub lit: Vec<Total>,
     /// Indexed by `Guide`.
     pub guides: Vec<Signal>,
@@ -42,11 +45,19 @@ pub struct Merged {
 pub fn alone(p: Plate<Plane>) -> Merged {
     let once = |mean: Signal| Total { weight: Plane::from_fn(p.w, p.h, |_| 1.0), mean };
     let lit = |l: Lit<Plane>| {
-        // Light counts by its paths, so that nothing tells how far it is off.
-        let mean = Signal { c: l.light.into_iter().chain(l.met).collect(), var: Plane::default() };
+        // Light counts by its paths.
+        let [square] = plane::eights(p.w, p.h, |x, y| [square(l.light.each_ref().map(|c| c.load(x, y)), l.apart.load(x, y))]);
+        let mean = Signal { c: l.light.into_iter().chain(l.met).chain([square]).collect(), var: Plane::default() };
         Total { mean, weight: p.paths.clone() }
     };
     Merged { air: once(p.air), shine: once(p.shine), lit: p.lit.into_iter().map(lit).collect(), guides: p.guides.into() }
+}
+
+/// Mean square of what single paths have brought, by the mean of it and how far
+/// they are from there.
+#[inline(always)]
+fn square(light: [Fx8; 3], apart: Fx8) -> Fx8 {
+    light.iter().fold(apart, |s, c| c.mul_add(*c, s))
 }
 
 pub fn merge(window: &[Plate], mid: usize) -> Merged {
@@ -58,7 +69,7 @@ pub fn merge(window: &[Plate], mid: usize) -> Merged {
         Other { regions: Regions::new(here, there, &way), there, way }
     });
     // In the order in which the sums of a tile come.
-    let channels: Vec<usize> = [3, 3].into_iter().chain(here.lit.iter().map(|_| 6)).chain(here.guides.iter().map(|s| s.c.len())).collect();
+    let channels: Vec<usize> = [3, 3].into_iter().chain(here.lit.iter().map(|_| LIT)).chain(here.guides.iter().map(|s| s.c.len())).collect();
     let mut all = assemble(here.w, here.h, &channels, |tile| {
         let mut sums = Sums::new(here, &tile);
         others.iter().for_each(|o| sums.add(here, o, &tile));
@@ -94,9 +105,13 @@ impl Sums {
             tile.cells(|x, y, at| sum.add(at, Fx8::one(), s.c.iter().map(|c| c.load(x, y)), s.var.load(x, y)));
             sum
         };
-        let mut lit: Vec<Sum> = here.lit.iter().map(|_| Sum::new(6)).collect();
+        let mut lit: Vec<Sum> = here.lit.iter().map(|_| Sum::new(LIT)).collect();
         for (l, sum) in here.lit.iter().zip(&mut lit) {
-            tile.cells(|x, y, at| sum.add(at, here.paths.load(x, y), l.light.iter().chain(&l.met).map(|c| c.load(x, y)), Fx8::zero()));
+            tile.cells(|x, y, at| {
+                let [light, met] = [&l.light, &l.met].map(|c| c.each_ref().map(|c| c.load(x, y)));
+                let square = square(light, l.apart.load(x, y));
+                sum.add(at, here.paths.load(x, y), light.into_iter().chain(met).chain([square]), Fx8::zero());
+            });
         }
         Sums { seen: [&here.air, &here.shine].map(whole), lit, guides: here.guides.iter().map(whole).collect() }
     }
@@ -142,7 +157,9 @@ impl Sums {
                 let region = region.as_ref().map_or(Fx8::zero(), |r| r.at(at));
                 counts.put(at, (-(far.at(at) + apart.at(at) + region)).exp() * paths.inner(at));
             });
-            let brought: Vec<Rimmed> = o.light.iter().chain(&o.met).map(|c| found.bring(c)).collect();
+            let mut brought: Vec<Rimmed> = o.light.iter().chain(&o.met).chain([&o.apart]).map(|c| found.bring(c)).collect();
+            let (apart, light) = brought.split_last_mut().expect("as many as are brought");
+            tile.cells(|_, _, at| apart.put_inner(at, square(from_fn(|c| light[c].inner(at)), apart.inner(at))));
             sum.add_all(tile, &counts, brought.iter(), None);
         }
     }
