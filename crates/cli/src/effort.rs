@@ -5,16 +5,21 @@
 //! frames in the middle of the shot are taken with few paths, and the one in
 //! their midst is cleaned twice, each time with the help of half of the
 //! others: whatever is not the same in both would crawl from frame to frame.
+//! If so few are enough, these are the frames of the film itself, and need not be
+//! taken again.
 //!
 //! What an eye sees of noise depends on how many paths there are to a piece of
 //! the picture, not on how many pixels it is cut into. So a large picture may
 //! have less than one per pixel.
 
+use em_base::hash::combine;
 use em_base::V3;
 use em_lang::{Error, Stage};
 use em_post::denoise::REACH;
 use em_post::{denoise, develop, Exposure, Plate};
 use em_render::{render as trace, Settings, ShotCache};
+use em_scene::Look;
+use std::collections::BTreeMap;
 
 /// Paths of the trial, for the whole picture: one per pixel if it is 960 by
 /// 540. That is enough for many shots, and edges and textures want no less.
@@ -36,30 +41,46 @@ const TOIL: f32 = 2.5;
 const PLAIN: f32 = 4.0;
 const MASK: f32 = 0.7;
 
-/// Paths per pixel for a shot of so many `frames`.
-pub fn needed(stage: &mut Stage, frames: usize, size: (usize, usize), exposure: &Exposure, cache: &mut ShotCache) -> Result<f32, Vec<Error>> {
+/// Frames of a film, by their number, that wait to be cleaned and developed.
+pub type Taken = BTreeMap<usize, (Plate, Look)>;
+
+/// How frame `f` of a film is taken.
+pub fn settings(f: usize, (w, h): (usize, usize), spp: f32) -> Settings {
+    Settings { w, h, seed: f as u32 + 1, ..Settings::default() }.with_paths(spp)
+}
+
+/// Paths per pixel for a shot of so many `frames`, and those of them that have been
+/// taken with as many to find that out.
+pub fn needed(stage: &mut Stage, frames: usize, size: (usize, usize), exposure: &Exposure, cache: &mut ShotCache) -> Result<(f32, Taken), Vec<Error>> {
     let few = fewest(size.0, size.1);
-    Ok(grant(few, left(stage, frames, size, few, exposure, cache)?))
+    let (left, taken) = left(stage, frames, size, few, exposure, cache)?;
+    let spp = grant(few, left);
+    Ok((spp, if spp == few { taken } else { Taken::default() }))
 }
 
 /// How much still differs when the middle of a shot is taken twice with `few`
-/// paths per pixel.
-fn left(stage: &mut Stage, frames: usize, (w, h): (usize, usize), few: f32, exposure: &Exposure, cache: &mut ShotCache) -> Result<f32, Vec<Error>> {
+/// paths per pixel, and all the frames of that.
+fn left(stage: &mut Stage, frames: usize, (w, h): (usize, usize), few: f32, exposure: &Exposure, cache: &mut ShotCache) -> Result<(f32, Taken), Vec<Error>> {
     let mid = frames / 2;
-    let look = stage.scene(mid)?.look;
-    let mut half = |odd: usize| -> Result<Vec<V3>, Vec<Error>> {
+    let mut half = |odd: usize| -> Result<(Vec<V3>, Taken), Vec<Error>> {
         let near = (mid.saturating_sub(REACH)..frames.min(mid + REACH + 1)).filter(|f| *f == mid || f.abs_diff(mid) % 2 == odd);
         let near: Vec<usize> = near.collect();
-        let mut plates = vec![];
+        let (mut plates, mut looks) = (vec![], vec![]);
         for f in &near {
-            let set = Settings { w, h, seed: (2 * f + odd) as u32, ..Settings::default() }.with_paths(few);
-            plates.push(Plate::new(&trace(&stage.scene(*f)?, cache, &set)));
+            let set = settings(*f, (w, h), few);
+            // The one in the middle is there twice, and the film's is that of the first half.
+            let seed = if *f == mid && odd == 1 { combine(set.seed, 1) } else { set.seed };
+            let scene = stage.scene(*f)?;
+            plates.push(Plate::new(&trace(&scene, cache, &Settings { seed, ..set })));
+            looks.push(scene.look);
         }
         let at = near.iter().position(|f| *f == mid).expect("is among them");
-        Ok(develop(&denoise(&plates, at), w, h, exposure, &plates[at].camera, &look, mid as u32))
+        let seen = develop(&denoise(&plates, at), w, h, exposure, &plates[at].camera, &looks[at], mid as u32);
+        Ok((seen, near.into_iter().zip(plates.into_iter().zip(looks)).collect()))
     };
-    let (a, b) = (half(0)?, half(1)?);
-    Ok(unlike(&a, &b, w, SQUARES))
+    let ((a, first), (b, mut taken)) = (half(0)?, half(1)?);
+    taken.extend(first);
+    Ok((unlike(&a, &b, w, SQUARES), taken))
 }
 
 /// Paths per pixel that make `FEW` of a picture.
@@ -156,7 +177,7 @@ mod tests {
             let seen = trace(&scene, &mut cache, &Settings { w: 96, h: 54, spp: 4, ..Settings::default() });
             let exposure = meter(&[seen], &scene.look);
             // Of a shot of one frame, which nothing helps to clean.
-            left(&mut stage, 1, (96, 54), 0.5, &exposure, &mut cache).unwrap()
+            left(&mut stage, 1, (96, 54), 0.5, &exposure, &mut cache).unwrap().0
         };
         let (ball, room) = (left("ball 3\ntable\nsky broken\ncamera on ball"), left(include_str!("../../../bench/scenes/room.em")));
         assert!(ball > 0.05 && ball < 0.5 * room, "ball {ball}, room {room}");

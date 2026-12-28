@@ -6,7 +6,7 @@
 //! no thread waiting.
 
 use crate::clock::Clock;
-use crate::effort;
+use crate::effort::{self, Taken};
 use crate::metering::Metered;
 use crate::source::Source;
 use crate::window::Window;
@@ -14,7 +14,7 @@ use em_base::V3;
 use em_lang::{Cache, Stage};
 use em_post::denoise::REACH;
 use em_post::{denoise, develop, fade, still, titles, Exposure, Plate};
-use em_render::{render as trace, Frame, Settings, ShotCache};
+use em_render::{render as trace, Frame, ShotCache};
 use em_scene::{Look, Title};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -34,6 +34,9 @@ pub struct Take<'a> {
 /// fewest that it gets. Most shots need no more than those, but what lies behind
 /// and shows in everything that shines is worth more care.
 const CARE: f32 = 8.0;
+/// Pixels of a picture up to which the frames of the trial may wait in memory for as
+/// long as it takes the film to come to them. Larger ones have to be among the next.
+const SMALL: usize = 600_000;
 
 /// What lies over the picture of a frame.
 struct Slate {
@@ -59,36 +62,38 @@ impl<'a> Take<'a> {
         // cleaned with the help of the frames around it.
         let hidden = |f: usize| slates[f - frames.start].letters.iter().any(Title::covers);
         let shown: Vec<usize> = frames.clone().filter(|f| !hidden(*f)).collect();
-        let traced: Vec<usize> = (0..all).filter(|f| shown.iter().any(|s| s.abs_diff(*f) <= REACH)).collect();
+        let mut traced: Vec<usize> = (0..all).filter(|f| shown.iter().any(|s| s.abs_diff(*f) <= REACH)).collect();
         let expected = spp.unwrap_or_else(|| CARE * effort::fewest(w, h));
         let mut cache = ShotCache::new(Some(still), ((w * h * all) as f32 * expected) as u64);
         let mut prepare = || {
             let metered = Metered::new(stage, all, w as f32 / h as f32, &mut cache)?;
             let tell = |n: &f32| eprintln!("shot {}: {n} paths per pixel", self.shot + 1);
-            let needed = || effort::needed(stage, all, (w, h), &metered.exposure, &mut cache).inspect(tell);
-            Ok((spp.map_or_else(needed, Ok)?, metered))
+            let needed = || effort::needed(stage, all, (w, h), &metered.exposure, &mut cache).inspect(|(n, _)| tell(n));
+            Ok((spp.map_or_else(needed, |n| Ok((n, Taken::new())))?, metered))
         };
         let prepared = clock.time("prepare", || (!shown.is_empty()).then(&mut prepare).transpose());
-        let (spp, metered) = prepared.map_err(|e| source.report(e))?.unzip();
+        let (tried, metered) = prepared.map_err(|e| source.report(e))?.unzip();
         if let Some(m) = &metered {
             m.settle(slates.iter_mut().flat_map(|s| &mut s.letters));
         }
         let exposure = metered.map(|m| m.exposure);
-        let spp = spp.unwrap_or(1.0);
+        let (spp, mut taken) = tried.unwrap_or((1.0, Taken::new()));
+        let soon = taken.keys().next() <= traced.first().map(|f| f + REACH).as_ref();
+        taken.retain(|f, _| traced.contains(f) && (soon || w * h <= SMALL));
+        traced.retain(|f| !taken.contains_key(f));
         thread::scope(|s| {
             let (build, built) = sync_channel(1);
             let (expose, exposed) = sync_channel(0);
             s.spawn(move || {
                 for (f, scene) in built {
-                    let set = Settings { w, h, seed: f as u32 + 1, ..Settings::default() }.with_paths(spp);
-                    let raw = clock.time("trace", || trace(&scene, &mut cache, &set));
+                    let raw = clock.time("trace", || trace(&scene, &mut cache, &effort::settings(f, (w, h), spp)));
                     if expose.send((raw, scene.look)).is_err() {
                         break;
                     }
                 }
             });
             let lab = s.spawn(move || {
-                let mut lab = Lab { clock, exposure, exposed, window: Window::new(all), looks: HashMap::new() };
+                let mut lab = Lab { clock, exposure, taken, exposed, window: Window::new(all), looks: HashMap::new() };
                 for (f, slate) in frames.zip(slates) {
                     let mut px = match shown.contains(&f) {
                         true => lab.picture(f, w, h),
@@ -120,6 +125,8 @@ struct Lab<'c> {
     clock: &'c Clock,
     /// None when nothing is to be seen.
     exposure: Option<Exposure>,
+    /// Frames that were there before the film began. All others come in order.
+    taken: Taken,
     exposed: Receiver<(Frame, Look)>,
     window: Window<Plate>,
     /// Looks of the frames in the window that are still to be developed.
@@ -129,16 +136,49 @@ struct Lab<'c> {
 impl Lab<'_> {
     /// What the camera saw in frame `f`, or nothing if it has stopped before.
     fn picture(&mut self, f: usize, w: usize, h: usize) -> Option<Vec<V3>> {
-        let Lab { clock, exposure, exposed, window, looks } = self;
+        let Lab { clock, exposure, taken, exposed, window, looks } = self;
         let next = |f| -> Result<Plate, RecvError> {
-            let (raw, look) = exposed.recv()?;
+            let ready = |(raw, look): (Frame, Look)| (clock.time("denoise", || Plate::new(&raw)), look);
+            let (plate, look) = taken.remove(&f).map_or_else(|| exposed.recv().map(ready), Ok)?;
             looks.insert(f, look);
-            Ok(clock.time("denoise", || Plate::new(&raw)))
+            Ok(plate)
         };
         let (plates, mid) = window.around(f, next).ok()?;
         let look = looks.remove(&f).expect("came with its frame");
         let px = clock.time("denoise", || denoise(plates, mid));
         let exposure = (*exposure)?;
         Some(clock.time("develop", || develop(&px, w, h, &exposure, &plates[mid].camera, &look, f as u32)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A film is the same whether its frames were taken for it or to find out how many
+    /// paths it needs, and the latter are not taken again.
+    #[test]
+    fn frames_of_the_trial_are_those_of_the_film() {
+        let source = Source::of("ball 5 red\nbox 60 1 60 at 0,-1,0\nlight left\nvoid\nshot .5s orbit 20");
+        let size = (64, 36);
+        let film = |frames: Range<usize>, spp: Option<f32>| {
+            let (mut take, mut seen) = (Take::new(&source, 0, Cache::default(), size, spp).unwrap(), vec![]);
+            let shoot = |_, px: &[V3]| {
+                seen.push(px.to_vec());
+                Ok(())
+            };
+            take.film(frames, &Clock::default(), shoot).unwrap();
+            seen
+        };
+        let few = effort::fewest(size.0, size.1);
+        let whole = film(0..12, Some(few));
+        assert!(whole.len() == 12 && whole[2] != whole[9]);
+        assert!(whole == film(0..12, None));
+        assert!(whole[5..7] == film(5..7, None)[..]);
+
+        let (mut stage, mut cache) = (source.film.stage(0, Cache::default()).unwrap(), ShotCache::default());
+        let metered = Metered::new(&mut stage, 12, 16.0 / 9.0, &mut cache).unwrap();
+        let (spp, taken) = effort::needed(&mut stage, 12, size, &metered.exposure, &mut cache).unwrap();
+        assert!(spp == few && taken.keys().copied().eq(2..11), "{spp} {:?}", taken.keys());
     }
 }

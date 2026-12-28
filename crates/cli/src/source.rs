@@ -17,6 +17,11 @@ impl Source {
         Ok(Source { file: args.file().into(), film })
     }
 
+    #[cfg(test)]
+    pub fn of(text: &str) -> Source {
+        Source { file: "film.em".into(), film: Film::compile(text).unwrap_or_else(|e| panic!("{}", list("film.em", &e))) }
+    }
+
     /// The shots asked for: one, or all.
     pub fn shots(&self, args: &Args) -> Result<Vec<usize>, String> {
         let all = self.film.shots.len();
