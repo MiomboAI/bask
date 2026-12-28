@@ -5,7 +5,7 @@ use em_base::{Image, V3};
 use std::fmt;
 use std::sync::Arc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum LightShape {
     /// Centre and half-extent vectors; emits towards `u x v`.
     Rect { c: V3, u: V3, v: V3 },
@@ -16,7 +16,7 @@ pub enum LightShape {
     Sun { dir: V3, angle: f32 },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Light {
     pub shape: LightShape,
     /// Radiance in cd/m^2.
@@ -123,6 +123,20 @@ impl fmt::Debug for Backdrop {
         let s = &self.scene;
         let items: Vec<_> = s.items.iter().map(|i| (i.id, i.xf[0], i.shape.bounds(), &i.materials)).collect();
         f.debug_tuple("Backdrop").field(&(self.center, self.width, &s.env, &s.lights, items)).finish()
+    }
+}
+
+impl Env {
+    /// Whether it is told in the same words; pictures and scenery have to be
+    /// the same ones.
+    pub fn same(&self, other: &Env) -> bool {
+        match (self, other) {
+            (Env::Uniform(a), Env::Uniform(b)) => a == b,
+            (Env::Sky(a), Env::Sky(b)) => a == b,
+            (Env::Map(a), Env::Map(b)) => Arc::ptr_eq(a, b),
+            (Env::Backdrop(a), Env::Backdrop(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 }
 

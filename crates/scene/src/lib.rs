@@ -20,6 +20,7 @@ pub use sound::Cue;
 pub use title::{Free, Title};
 
 use em_base::Xf;
+use em_field::Input;
 use em_geo::Shape;
 use std::sync::Arc;
 
@@ -60,5 +61,69 @@ impl Scene {
     /// Its lights, and after them a lamp for every flame.
     pub fn lamps(&self) -> Vec<Light> {
         self.lights.iter().cloned().chain(self.volumes.iter().filter_map(|v| v.glow(self.time))).collect()
+    }
+
+    /// Whether a picture of the scene as it is `later` would be the same one:
+    /// nothing has moved or changed, but for a camera that trembles a little.
+    pub fn rests(&self, later: &Scene) -> bool {
+        let quiet = |s: &Scene| s.volumes.is_empty() && !s.items.iter().any(Item::changes);
+        let alike = |(a, b): (&Item, &Item)| a.same(b);
+        quiet(self)
+            && quiet(later)
+            && self.items.len() == later.items.len()
+            && self.items.iter().zip(&later.items).all(alike)
+            && self.lights == later.lights
+            && self.env.same(&later.env)
+            && self.camera.all_but(&later.camera)
+            && (self.haze, &self.look) == (later.haze, &later.look)
+    }
+}
+
+impl Item {
+    /// Whether its material is one that is told the time.
+    fn changes(&self) -> bool {
+        self.materials.iter().any(|m| m.program.reads(Input::Time))
+    }
+
+    fn same(&self, other: &Item) -> bool {
+        let made = |a: &[Arc<Material>], b: &[Arc<Material>]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Arc::ptr_eq(a, b));
+        let told = |i: &Item| (i.id, i.xf, i.light, i.no_shadow, i.off_camera);
+        Arc::ptr_eq(&self.shape, &other.shape) && told(self) == told(other) && made(&self.materials, &other.materials)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::V3;
+    use em_field::Graph;
+
+    fn thing() -> Item {
+        let made = Arc::new(Material::default());
+        Item { shape: Arc::new(Shape::new(em_geo::Mesh::default())), xf: [Xf::ID; 2], materials: vec![made], id: 1, light: None, no_shadow: false, off_camera: false }
+    }
+
+    #[test]
+    fn a_scene_rests_until_something_in_it_changes() {
+        let first = Scene { items: vec![thing()], lights: vec![], ..Scene::default() };
+        let mut later = Scene { time: 2.0, ..first.clone() };
+        assert!(first.rests(&later), "only the time has passed");
+        later.items[0].xf[1] = Xf::translate(V3::X);
+        assert!(!first.rests(&later), "a thing moves");
+        let mut later = first.clone();
+        later.camera.xf = first.camera.xf.map(|x| Xf::translate(V3::X * 0.2) * x);
+        assert!(first.rests(&later), "the camera only trembles, two millimetres in a metre");
+        later.camera.xf = first.camera.xf.map(|x| Xf::translate(V3::X * 5.0) * x);
+        assert!(!first.rests(&later), "the camera moves");
+        let mut later = first.clone();
+        later.env = Env::Uniform(V3::ONE);
+        assert!(!first.rests(&later), "it gets light");
+        // A material that is told the time may look different at any moment.
+        let mut g = Graph::default();
+        let t = g.input(Input::Time);
+        let glows = Material { program: g.compile(&[t]), ..Material::default() };
+        let mut first = first;
+        first.items[0].materials = vec![Arc::new(glows)];
+        assert!(!first.rests(&first.clone()));
     }
 }

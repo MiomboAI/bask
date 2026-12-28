@@ -1,5 +1,5 @@
 //! The exposure of a shot, and where on it there is room for titles. Both are
-//! told by three small pictures along its length.
+//! told by three small pictures along its length, or by one if nothing moves.
 
 use em_lang::{Error, Stage};
 use em_post::{meter, Exposure, Page};
@@ -18,7 +18,7 @@ const MOMENTS: [f32; 3] = [0.1, 0.5, 0.9];
 
 pub struct Metered {
     pub exposure: Exposure,
-    seen: [Frame; MOMENTS.len()],
+    seen: Vec<Frame>,
     look: Look,
     page: OnceCell<Page>,
 }
@@ -28,10 +28,11 @@ impl Metered {
     pub fn new(stage: &mut Stage, frames: usize, aspect: f32, cache: &mut ShotCache) -> Result<Metered, Vec<Error>> {
         let set = Settings { w: WIDE, h: (WIDE as f32 / aspect) as usize & !1, seed: 7, ..Settings::default() }.with_paths(PATHS);
         let mut at = |k: f32| stage.scene((frames as f32 * k) as usize);
-        let [a, b, c] = MOMENTS;
-        let scenes = [at(a)?, at(b)?, at(c)?];
-        let seen = scenes.each_ref().map(|s| trace(s, cache, &set));
-        let look = scenes[1].look.clone();
+        let scenes = MOMENTS.map(&mut at).into_iter().collect::<Result<Vec<_>, _>>()?;
+        // Where nothing moves one picture tells it all.
+        let still = scenes.iter().all(|s| scenes[0].rests(s));
+        let seen: Vec<Frame> = scenes.iter().take(if still { 1 } else { MOMENTS.len() }).map(|s| trace(s, cache, &set)).collect();
+        let look = scenes[MOMENTS.len() / 2].look.clone();
         Ok(Metered { exposure: meter(&seen, &look), seen, look, page: OnceCell::new() })
     }
 

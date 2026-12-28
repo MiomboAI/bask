@@ -863,6 +863,21 @@ mod tests {
     }
 
     #[test]
+    fn a_shot_rests_while_nothing_moves() {
+        let rests = |src: &str| {
+            let f = Film::compile(src).unwrap();
+            let mut stage = f.stage(0, Cache::default()).unwrap();
+            let [a, b] = [2, 20].map(|n| stage.scene(n).unwrap());
+            a.rests(&b)
+        };
+        assert!(rests("studio\nball 3\nshot 1s 50mm f8 from 0,20,60 on 0,3,0"));
+        assert!(rests("ball 3\nshot 1s 50mm on ball"));
+        assert!(rests("room\nball 3\nshot 1s 50mm on ball"));
+        assert!(!rests("ball 3 at 5*t\nshot 1s 50mm on 0,3,0"));
+        assert!(!rests("ball 3\nshot 1s 50mm on ball push in"));
+    }
+
+    #[test]
     fn the_camera_is_set_for_the_light_outdoors() {
         let white = |air: &str| {
             let f = Film::compile(&format!("ball 3\nshot 1s 50mm on ball\n  {air}")).unwrap();

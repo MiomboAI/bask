@@ -2,7 +2,7 @@
 
 use em_base::{v3, Xf, V3};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Camera {
     /// Camera-to-world at shutter open and close; looks down -z, y up.
     pub xf: [Xf; 2],
@@ -65,6 +65,18 @@ impl Camera {
     /// Half-width of the picture at unit distance.
     pub fn half_width(&self) -> f32 {
         self.sensor * 0.5 / self.focal
+    }
+    /// Whether it shows what the `other` does, but for the trembling of a
+    /// camera on a tripod: things shift by less than a fortieth of the picture.
+    pub fn all_but(&self, other: &Camera) -> bool {
+        let ([a, _], [b, _]) = (self.xf, other.xf);
+        let turned = (a.x - b.x).len() + (a.z - b.z).len();
+        let moved = (a.o - b.o).len() / self.focus[0].min(other.focus[0]);
+        let near = |a: f32, b: f32| (a - b).abs() <= 0.01 * a.abs();
+        turned + moved < 0.05 * self.half_width()
+            && near(self.focal, other.focal)
+            && near(self.focus[0], other.focus[0])
+            && Camera { xf: other.xf, focal: other.focal, focus: other.focus, ..self.clone() } == *other
     }
     /// The rim of the barrel, which cuts the pupil at `field` half-widths
     /// from the middle of the picture: its radius and how far its centre lies
