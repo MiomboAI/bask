@@ -33,6 +33,7 @@ mod places;
 pub mod plan;
 mod pooled;
 pub mod prepare;
+mod polish;
 pub mod regain;
 mod ridges;
 mod rings;

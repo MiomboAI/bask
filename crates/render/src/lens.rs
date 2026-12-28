@@ -4,24 +4,42 @@
 //! Positions on the pupil are in units of its radius, positions on the film
 //! in half-widths of the picture, both x right and y up as the camera sees.
 
-use crate::{dust, ridges, rings};
+use crate::{dust, polish, ridges, rings};
 use em_base::{sampler, Fx8, Ix8, V3x8, LANES};
 use em_scene::Camera;
 use std::f32::consts::{PI, TAU};
 
-/// Errors of an ordinary fast prime as displacement on the film, at f/1 with
-/// light through the rim of the pupil. Each shrinks with the stop in its own
-/// way, which is why lenses get better when stopped down.
+/// What lenses usually are like, by their focal length in mm: the widest stop that
+/// they are made for, and how far light through the rim of the pupil is thrown off
+/// there, half-widths of the film.
 ///
-/// Rays through the rim meet in front of the others (spherical aberration):
-/// blur discs behind the focus get soft rims, discs before it bright ones.
-const SPHERICAL: f32 = 0.0096;
+/// Rays through the outer parts of a lens meet in front of the others (spherical
+/// aberration, the first number): blur discs behind the focus get soft rims, discs
+/// before it bright ones. Its maker makes up for that at the very rim, where the
+/// error then turns round (the second number). The more so, the sharper it is in
+/// focus, and the more the discs behind it look drawn with a pencil, as with an
+/// ordinary 50 mm; portrait lenses are left soft for their backgrounds.
+const MAKES: [(f32, f32, f32, f32); 6] = [
+    (24.0, 2.0, 0.0016, 0.0014),
+    (35.0, 1.8, 0.0020, 0.0024),
+    (50.0, 1.4, 0.0038, 0.0046),
+    (85.0, 1.4, 0.0035, 0.0012),
+    (105.0, 2.0, 0.0009, 0.0004),
+    (135.0, 2.0, 0.0014, 0.0005),
+];
+/// Nobody opens one much further than it goes.
+const WIDER: f32 = 1.2;
+
+/// The other errors of an ordinary one as displacement on the film, at f/1 with
+/// light through the rim of the pupil. Each shrinks with the stop in its own way,
+/// which is why lenses get better when stopped down.
+///
 /// Focus runs away from the film towards the sides.
 const CURVATURE: f32 = 0.0045;
 /// Red and blue meet behind green: green rims behind the focus, magenta ones
 /// in front of it. Only drawn lamps show this. Letting every ray stand for
 /// one colour tripled the colour noise, for fringes of half a pixel.
-const AXIAL: [f32; 3] = [-0.0016, 0.0, -0.0020];
+const AXIAL: [f32; 3] = [-0.0008, 0.0, -0.0010];
 
 /// So much of a small disc's radius may its errors take away on the way from its
 /// middle to its rim: with all of it light from two places of the pupil would
@@ -39,6 +57,7 @@ pub struct Lens<'a> {
     sector: f32,
     round: f32,
     spherical: f32,
+    zonal: f32,
     curvature: f32,
     axial: [f32; 3],
     /// Area of the iris as a share of the full disc.
@@ -48,12 +67,15 @@ pub struct Lens<'a> {
 impl Lens<'_> {
     pub fn new(cam: &Camera) -> Lens<'_> {
         let (n, k) = (cam.fstop, cam.flaws);
+        let (open, spherical, zonal) = make(cam.focal);
+        let open = (open / n).min(WIDER);
         let mut lens = Lens {
             cam,
             sector: TAU / cam.blades.max(3) as f32,
             // Curved blades hold a circle for a stop or two below wide open.
             round: if cam.blades < 3 { 1.0 } else { (1.0 - (n / 2.8).log2() / 2.7).clamp(0.0, 1.0) },
-            spherical: k * SPHERICAL / (n * n * n),
+            spherical: k * spherical * open.powi(3),
+            zonal: k * zonal * open.powi(7),
             curvature: k * CURVATURE / n,
             axial: AXIAL.map(|a| k * a / n),
             iris: 1.0,
@@ -66,7 +88,7 @@ impl Lens<'_> {
 
     /// The same lens with only this share of its errors.
     pub fn with_errors(&self, share: f32) -> Lens<'_> {
-        Lens { spherical: share * self.spherical, curvature: share * self.curvature, axial: self.axial.map(|a| share * a), ..*self }
+        Lens { spherical: share * self.spherical, zonal: share * self.zonal, curvature: share * self.curvature, axial: self.axial.map(|a| share * a), ..*self }
     }
 
     /// The share of its errors that can be seen in the disc of something small,
@@ -74,12 +96,15 @@ impl Lens<'_> {
     /// the focus than its errors are large, several places of the pupil throw light
     /// on one place of the disc, and `trace_back` finds but one of them.
     pub fn shown(&self, blur: f32, h2: f32) -> f32 {
-        let most = if blur > 0.0 {
-            self.spherical * (2.0 / 3.0) - self.axial[2]
-        } else {
-            self.spherical * (7.0 / 3.0) + self.curvature * h2
-        };
-        if most > 0.0 { (ROOM * blur.abs() / most).min(1.0) } else { 1.0 }
+        // How much closer together than without errors they are on the film.
+        let closer = (0..=8).map(|i| i as f32 / 8.0).map(|r2| {
+            let wider = self.spherical * (3.0 * r2 - 2.0 / 3.0) - self.zonal * (7.0 * r2.powi(3) - 0.4);
+            if blur > 0.0 { -wider } else { wider }
+        });
+        let most = closer.fold(0.0, f32::max) + if blur > 0.0 { -self.axial[2] } else { self.curvature * h2 };
+        // Of `room` or all, whichever is less, but never with a jolt.
+        let room = ROOM * blur.abs() / most.max(1e-9);
+        if room > 100.0 { 1.0 } else { room / (1.0 + room.powi(4)).powf(0.25) }
     }
 
     /// Distance from the centre to the edge of the iris in the direction of
@@ -144,25 +169,28 @@ impl Lens<'_> {
     /// Needs a lens with no more errors than are `shown` in such a disc.
     #[inline(always)]
     pub fn trace_back(&self, c: usize, (qx, qy): (Fx8, Fx8), (bx, by): (f32, f32), h2: Fx8) -> (Fx8, Fx8, Fx8) {
-        let at = |r2: Fx8| self.defocus(r2, h2) + self.axial[c];
+        // No light comes from beyond the rim: a patch that lies across it sees what
+        // the rim shows.
+        let one = Fx8::one();
+        let at = |r2: Fx8| self.defocus(r2.min(one), h2) + self.axial[c];
         let from = |k: Fx8| (qx / (k + bx), qy / (k + by));
         let (x, y) = (qx * (1.0 / bx), qy * (1.0 / by));
         // How far out it is, squared, by Newton's method.
         let mut r2 = (x * x + y * y).min(Fx8::splat(1.5));
-        for _ in 0..3 {
+        for _ in 0..4 {
             let k = at(r2);
             let (x, y) = from(k);
             let (x2, y2) = (x * x, y * y);
-            let slope = (x2 / (k + bx) + y2 / (k + by)) * (2.0 * self.spherical) + 1.0;
+            let growth = r2.lt(one).select(self.growth(r2), Fx8::zero());
+            let slope = (x2 / (k + bx) + y2 / (k + by)) * growth * 2.0 + 1.0;
             r2 = (r2 + (x2 + y2 - r2) / slope.max(Fx8::splat(0.1))).clamp(0.0, 1.5);
         }
         let (x, y) = from(at(r2));
-        // No light comes from beyond the rim: a patch that lies across it sees what
-        // the rim shows.
-        let k = at(r2.min(Fx8::one()));
+        let r2 = r2.min(one);
+        let k = at(r2);
         let (kx, ky) = (k + bx, k + by);
         let inside = (x * x + y * y).max(Fx8::one()).recip();
-        (x, y, (kx * ky + (y * y * kx + x * x * ky) * inside * (2.0 * self.spherical)).abs())
+        (x, y, (kx * ky + (y * y * kx + x * x * ky) * inside * self.growth(r2) * 2.0).abs())
     }
 
     /// Share of a small patch at pupil point `(x, y)`, `soft` in radius, that
@@ -187,16 +215,21 @@ impl Lens<'_> {
 
     /// How much brighter than on the whole the disc of something small is, `blur`
     /// in radius, where light comes to `(hx, hy)` through the pupil point `(x, y)`
-    /// and those up to `soft` around it: by `rings`, `ridges` and `dust`.
+    /// and those up to `soft` around it: by `rings`, `ridges`, `polish` and `dust`.
     pub fn marks(&self, (x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8), blur: f32, soft: Fx8) -> V3x8 {
         let per_stop = blur.abs() * 0.5 * self.cam.sensor / self.cam.fstop;
         // The glasses stay the same when the iris closes.
         let stop = 2.0 / self.cam.fstop;
         let number = rings::number(per_stop) / (stop * stop);
         let (gx, gy) = (x * stop + hx * MOULDED, y * stop + hy * MOULDED);
-        let (inside, wide, far) = (self.inside(x, y, hx, hy).to_array(), soft.to_array(), (gx * gx + gy * gy).sqrt().to_array());
-        let bright = V3x8::from_lanes(|l| rings::at(inside[l].max(0.0), per_stop, wide[l]) * ridges::at(far[l], number, wide[l] * stop));
-        bright * dust::passes((x * stop, y * stop), (hx, hy), number, soft * stop)
+        let (px, py) = (x * stop, y * stop);
+        let (uneven, moved) = polish::at((px, py), (hx, hy), number, soft.lane(0) * stop);
+        let far = ((gx * gx + gy * gy).sqrt() + moved).abs();
+        let (inside, wide, far) = (self.inside(x, y, hx, hy).to_array(), soft.to_array(), far.to_array());
+        let glass = V3x8::from_lanes(|l| ridges::at(far[l], number, wide[l] * stop)) * uneven * dust::passes((px, py), (hx, hy), number, soft * stop);
+        // A perfect lens has none of that, but the iris is there even so.
+        let glass = V3x8::one() + (glass - V3x8::one()) * self.cam.flaws;
+        V3x8::from_lanes(|l| rings::at(inside[l].max(0.0), per_stop, wide[l])) * glass.max(V3x8::zero())
     }
 
     /// Area of the open pupil at `field` half-widths from the middle.
@@ -206,22 +239,39 @@ impl Lens<'_> {
 
     /// Largest blur radius the lens adds by itself.
     pub fn worst(&self) -> f32 {
-        self.spherical + self.curvature * 1.4 + self.axial[2].abs()
+        self.spherical + 0.6 * self.zonal + self.curvature * 1.4 + self.axial[2].abs()
     }
 
     /// What the errors do to light that is nearly in focus, `h2` as below: how
     /// much they add to its blur radius, and the radius of the disc that they
     /// make of a point even so.
     pub fn near_focus(&self, h2: f32) -> (f32, f32) {
-        (h2 * self.curvature, 0.24 * self.spherical)
+        let (s, z) = (self.spherical, self.zonal);
+        // From the mean of its square over the pupil.
+        (h2 * self.curvature, (s * s / 18.0 + z * z * 0.09 - s * z * (2.0 / 15.0)).max(0.0).sqrt())
     }
 
     /// Blur radius the lens adds for light at squared pupil radius `r2` and
     /// squared distance `h2` from the middle, best focus taken out.
     #[inline(always)]
     fn defocus(&self, r2: Fx8, h2: Fx8) -> Fx8 {
-        (r2 - 2.0 / 3.0) * self.spherical + h2 * self.curvature
+        (r2 - 2.0 / 3.0) * self.spherical - (r2 * r2 * r2 - 0.4) * self.zonal + h2 * self.curvature
     }
+
+    /// How fast that grows with `r2`.
+    #[inline(always)]
+    fn growth(&self, r2: Fx8) -> Fx8 {
+        -(r2 * r2) * (3.0 * self.zonal) + self.spherical
+    }
+}
+
+/// What `MAKES` has for a focal length.
+fn make(focal: f32) -> (f32, f32, f32) {
+    let next = MAKES.iter().position(|m| m.0 >= focal).unwrap_or(MAKES.len() - 1).max(1);
+    let (a, b) = (MAKES[next - 1], MAKES[next]);
+    let t = ((focal / a.0).ln() / (b.0 / a.0).ln()).clamp(0.0, 1.0);
+    let mix = |a: f32, b: f32| a + (b - a) * t;
+    (mix(a.1, b.1), mix(a.2, b.2), mix(a.3, b.3))
 }
 
 #[cfg(test)]

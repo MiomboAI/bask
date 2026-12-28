@@ -211,7 +211,7 @@ impl Finder<'_> {
             };
             let left = air * clear.unwrap_or(V3::ONE);
             (spot.light, spot.cover) = (light * left, left.luma());
-            (spot.instant, spot.open) = (combine(speck.seed, k), clear.is_some());
+            (spot.seed, spot.open) = (combine(speck.seed, k), clear.is_some());
             if spot.cover > 0.0 {
                 out.push(spot);
             }

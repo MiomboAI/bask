@@ -1,30 +1,34 @@
 //! The image of a small thing at one instant: which places on the film see it
 //! through which part of the pupil.
 
-use super::SMALL;
+use super::{When, SMALL};
 use crate::camera::stretch;
 use crate::frame::Overlay;
 use crate::lens::Lens;
 use crate::matter::{Goal, Sight};
 use crate::prepare::Prepared;
-use em_base::hash::{self, Rng};
+use em_base::hash::combine;
+use em_base::sampler::evenly;
 use em_base::{v3, Fx8, V3x8, Xf, LANES, V3};
 use em_field::Machine;
 use em_scene::{Camera, Light, LightShape, Scene};
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
 
-/// Different points of a lamp that instants ask for, and how many each.
-const TURNS: usize = 4;
-const POINTS: usize = 8;
+/// Rays that tell for a pixel what stands in front of a lamp, over all instants,
+/// and how many more where they do not agree, along the edge of a leaf. Of
+/// every instant there are at least so many.
+const RAYS: usize = 32;
+const MORE: usize = 160;
+const FEWEST: usize = 2;
+/// Shares of light that differ by less are the same.
+const ALIKE: f32 = 0.02;
 /// More than a picture has.
 const MOST_COLUMNS: usize = 1 << 14;
 /// Radius of the disc that a pixel is as good as.
 const GRAIN: f32 = 0.6;
 /// The sun stands as good as infinitely far away, cm.
 const AWAY: f32 = 1e7;
-/// Points one after the other this far around a circle never line up.
-const GOLDEN: f32 = 2.399_963_2;
 
 /// How a point of the world shows on the film at one instant.
 pub(crate) struct Image {
@@ -41,6 +45,8 @@ pub(crate) struct Image {
     pub scale: f32,
     square: f32,
     eye: Xf,
+    /// Half-axes of the pupil, cm.
+    pupil: (f32, f32),
     s: f32,
     /// Distances to the point and to what is in focus.
     depth: f32,
@@ -66,7 +72,7 @@ impl Image {
         let k = stretch(cam.distortion, Fx8::splat(ideal.0.powi(2) + ideal.1.powi(2))).lane(0);
         let (x, y) = (ideal.0 * k, ideal.1 * k);
         let larger = 1.0 / (3.0 * cam.distortion.min(0.0) * (x * x + y * y) + 1.0).max(0.1);
-        Some(Image { x, y, ideal, blur, larger, scale, square, eye, s, depth, focus })
+        Some(Image { x, y, ideal, blur, larger, scale, square, eye, pupil: (rx, ry), s, depth, focus })
     }
 
     /// How far the point is from the lens, cm.
@@ -91,13 +97,9 @@ pub(super) struct Spot {
     /// that it keeps out.
     pub light: V3,
     pub cover: f32,
-    /// Number of the instant, and where in a pixel it is looked at.
-    pub instant: u32,
+    pub when: When,
     /// Another one for every frame.
     pub seed: u32,
-    /// Which rows show it, counted by `OF_ROW`, if not all.
-    pub turn: Option<usize>,
-    pub at: (f32, f32),
     /// The share of the lens's errors that its disc shows, and whether that is no
     /// larger than what makes it.
     flaws: f32,
@@ -129,7 +131,7 @@ fn face(shape: &LightShape, eye: V3) -> Option<([V3; 3], f32)> {
 impl Spot {
     fn new(image: Image, face: [V3; 3], area: f32) -> Spot {
         let area = area * image.square;
-        Spot { image, face, goal: Goal::Place, area, light: V3::ZERO, cover: 0.0, instant: 0, seed: 0, turn: None, at: (0.5, 0.5), flaws: 1.0, in_focus: false, open: false }
+        Spot { image, face, goal: Goal::Place, area, light: V3::ZERO, cover: 0.0, when: When::ONCE, seed: 0, flaws: 1.0, in_focus: false, open: false }
     }
 
     /// Item number `item` at shutter time `s`, if it is a lamp with a body.
@@ -215,6 +217,11 @@ impl Spot {
         self.least_blur() * (0.06 + self.soft(pixel)).min(0.8)
     }
 
+    /// How far on the film its disc and the rim of that get on until `other`.
+    pub fn way(&self, other: &Spot) -> f32 {
+        self.image.way(&other.image) + (self.reach() - other.reach()).abs()
+    }
+
     /// Radius of the disc on the film.
     pub fn reach(&self) -> f32 {
         self.image.blur.0.abs().max(self.image.blur.1.abs())
@@ -246,26 +253,27 @@ impl Spot {
 
     /// Lay it over one row of a picture that is `h` rows high.
     pub fn draw(&self, r: &Prepared, lens: &Lens, row: usize, line: &mut [Overlay], h: usize, m: &mut Machine) {
-        if self.turn.is_some_and(|turn| row % super::OF_ROW != turn) {
+        let (turn, at) = (self.when.turn, self.when.at);
+        if turn.is_some_and(|turn| row % super::OF_ROW != turn) {
             return;
         }
         let lens = &lens.with_errors(self.flaws);
         let w = line.len();
         let pixel = 2.0 / w as f32;
-        let hy = h as f32 / w as f32 - (row as f32 + self.at.1) * pixel;
+        let hy = h as f32 / w as f32 - (row as f32 + at.1) * pixel;
         let far = self.bounds(lens, pixel);
         if (hy - self.image.y).abs() > far {
             return;
         }
-        let at = |x: f32| (((x + 1.0) / pixel).max(0.0) as usize).min(w);
-        for x in (at(self.image.x - far)..at(self.image.x + far + pixel)).step_by(LANES) {
+        let column = |x: f32| (((x + 1.0) / pixel).max(0.0) as usize).min(w);
+        for x in (column(self.image.x - far)..column(self.image.x + far + pixel)).step_by(LANES) {
             let n = LANES.min(w - x);
-            let steps = Fx8::from_array(std::array::from_fn(|l| (x + l) as f32 + self.at.0));
+            let steps = Fx8::from_array(std::array::from_fn(|l| (x + l) as f32 + at.0));
             let c = self.shine(lens, &r.scene.camera, steps * pixel - 1.0, Fx8::splat(hy), pixel);
             if !c.share.max_comp().gt(Fx8::zero()).any() {
                 continue;
             }
-            let seen = if self.open { c.share } else { c.share * self.unblocked(r, &c, (row, x), n, m) };
+            let seen = if self.open { c.share } else { c.share * self.unblocked(r, &c, (row, x), n, pixel, m) };
             let (light, hides) = ((seen * V3x8::splat(self.light)).to_lanes(), seen.to_lanes());
             for (l, o) in line[x..x + n].iter_mut().enumerate() {
                 o.light += light[l];
@@ -314,48 +322,84 @@ impl Spot {
 
     /// What reaches the pupil points of `c` of the thing's light, for pixels of
     /// that `row` from that `column` on.
-    fn unblocked(&self, r: &Prepared, c: &Seen, (row, column): (usize, usize), n: usize, m: &mut Machine) -> V3x8 {
-        let (rx, ry) = r.scene.camera.pupil_axes();
-        let (x, y) = (c.x.to_array(), c.y.to_array());
+    fn unblocked(&self, r: &Prepared, c: &Seen, (row, column): (usize, usize), n: usize, pixel: f32, m: &mut Machine) -> V3x8 {
         let lit = c.share.max_comp().to_array();
+        let all: Vec<usize> = (0..n).filter(|&l| lit[l] > 0.0).collect();
+        let first = (row * MOST_COLUMNS + column) as u32;
+        let mut out = [V3::ZERO; LANES];
         // To a speck every line is the same.
-        let points = if self.face[1] == V3::ZERO { 1 } else { POINTS };
-        let mut sights = Vec::with_capacity(LANES * points);
-        for l in (0..n).filter(|&l| lit[l] > 0.0) {
-            let pixel = hash::combine(self.seed, (row * MOST_COLUMNS + column + l) as u32);
-            let mut rng = Rng::new(hash::combine(pixel, self.instant));
-            let start = self.image.eye.point(v3(x[l] * rx, y[l] * ry, 0.0));
-            // Points evenly spread over the lamp, in every pixel turned by another
-            // angle: where an edge crosses it, its light fades with a little
-            // grain, while points drawn by lot would leave a ragged line. Even
-            // the last hundredth of a lamp is brighter than what surrounds it.
-            let turned = hash::unit(pixel);
-            for i in (0..points).map(|i| i * TURNS + self.instant as usize % TURNS) {
-                let far = ((i as f32 + 0.5) / (POINTS * TURNS) as f32).sqrt();
-                let (sin, cos) = (i as f32 * GOLDEN + turned * TAU).sin_cos();
-                let (o, to) = self.line(start, (self.face[1] * cos + self.face[2] * sin) * far);
-                let sight = Sight::to_light(o, to.norm(), to.len(), self.goal, self.image.s, rng.u32());
-                sights.push((l, Sight { lens: true, ..sight }));
+        if self.face[1] == V3::ZERO {
+            let sights = all.iter().map(|&l| self.sight_to(c, l, combine(self.seed, first + l as u32), None, pixel)).collect();
+            all.iter().zip(self.left(r, sights, m)).for_each(|(&l, left)| out[l] = left);
+            return V3x8::from_lanes(|l| out[l]);
+        }
+        // Those of one pixel are spread evenly over the exposure, the pixel and the
+        // lamp, whatever the instants that they belong to.
+        let (When { rank, of, .. }, mut from) = (self.when, 0);
+        let mut ask = |of_all: usize, some: &[usize]| {
+            let each = (of_all / of).max(FEWEST);
+            let numbers = from + rank * each..from + (rank + 1) * each;
+            from += of * each;
+            let sights = some.iter().flat_map(|&l| {
+                let pixel_seed = combine(self.seed, first + l as u32);
+                numbers.clone().map(move |i| self.sight_to(c, l, pixel_seed, Some(i as u32), pixel))
+            });
+            (each, self.left(r, sights.collect(), m))
+        };
+        let (each, told) = ask(RAYS, &all);
+        let mut seen = [None::<(f32, f32)>; LANES];
+        for (&l, told) in all.iter().zip(told.chunks(each)) {
+            out[l] = told.iter().fold(V3::ZERO, |a, v| a + *v) / each as f32;
+            seen[l] = told.iter().map(|v| (v.y, v.y)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        }
+        // An edge that a few lines have missed is found by those next to them.
+        let torn: Vec<usize> = all.iter().copied().filter(|&l| {
+            let near = seen[l.saturating_sub(1)..(l + 2).min(LANES)].iter().flatten();
+            near.copied().reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).is_some_and(|(least, most)| most - least > ALIKE)
+        }).collect();
+        if !torn.is_empty() {
+            let (more, told) = ask(MORE, &torn);
+            for (&l, told) in torn.iter().zip(told.chunks(more)) {
+                out[l] = told.iter().fold(out[l] * each as f32, |a, v| a + *v) / (each + more) as f32;
             }
         }
-        let mut all: Vec<&mut Sight> = sights.iter_mut().map(|s| &mut s.1).collect();
+        V3x8::from_lanes(|l| out[l])
+    }
+
+    /// Number `i` of the lines by which the pixel in lane `l` of `c` sees the
+    /// thing, all around the place and the instant that this looks at, or the one in
+    /// their middle.
+    fn sight_to(&self, c: &Seen, l: usize, seed: u32, i: Option<u32>, pixel: f32) -> Sight {
+        let (rx, ry) = self.image.pupil;
+        let [s, px, py, far, turn] = i.map_or([0.5, 0.5, 0.5, 0.0, 0.0], |i| evenly(seed, i));
+        // A disc that stands still is cut all along the exposure by what moves, in
+        // every row alike.
+        let (of, side) = (self.when.of as f32, pixel / (self.when.of as f32).sqrt());
+        let s = if self.when.turn.is_some() { s } else { self.image.s + (s - 0.5) / of };
+        let x = c.x.to_array()[l] + (px - 0.5) * side / self.image.blur.0;
+        let y = c.y.to_array()[l] + (py - 0.5) * side / self.image.blur.1;
+        let (sin, cos) = (turn * TAU).sin_cos();
+        let (o, to) = self.line(self.image.eye.point(v3(x * rx, y * ry, 0.0)), (self.face[1] * cos + self.face[2] * sin) * far.sqrt());
+        let sight = Sight::to_light(o, to.norm(), to.len(), self.goal, s, combine(seed, i.unwrap_or(0)));
+        Sight { lens: true, ..sight }
+    }
+
+    /// What gets through along each.
+    fn left(&self, r: &Prepared, mut sights: Vec<Sight>, m: &mut Machine) -> Vec<V3> {
+        let mut all: Vec<&mut Sight> = sights.iter_mut().collect();
         r.matter.dim(m, &mut all);
         if self.goal == Goal::Sun {
             r.dim_sun(m, &mut all);
         }
-        let mut out = [V3::ZERO; LANES];
-        for (l, mut sight) in sights {
-            r.clouds.dim(&mut sight);
-            out[l] += sight.left / points as f32;
-        }
-        V3x8::from_lanes(|l| out[l])
+        sights.iter_mut().for_each(|s| r.clouds.dim(s));
+        sights.into_iter().map(|s| s.left).collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bokeh::{instant, Bokeh, INSTANTS};
+    use crate::bokeh::{instants, Bokeh};
     use crate::camera;
     use em_base::sampler::Sampler8;
     use em_base::Ix8;
@@ -467,12 +511,12 @@ mod tests {
             for (i, j) in (-far..=far).flat_map(|j| (-far..=far).map(move |i| (i, j))) {
                 let (px, py) = ((mx as i32 + i) as f32, (my as i32 + j) as f32);
                 let d2 = (px + 0.5 - mx).powi(2) + (py + 0.5 - my).powi(2);
-                let at = |k: usize| {
-                    let (x, y) = instant(k).1;
+                let at = |(x, y): (f32, f32)| {
                     let (x, y) = (Fx8::splat((px + x) * pixel - 1.0), Fx8::splat((h as f32 * 0.5 - py - y) * pixel));
                     spot.shine(&drawn, &sc.camera, x, y, pixel).share.lane(0).y
                 };
-                let a = (0..INSTANTS).map(at).sum::<f32>() / INSTANTS as f32;
+                let whens = instants(0.0);
+                let a = whens.iter().map(|w| at(w.at)).sum::<f32>() / whens.len() as f32;
                 let b = found(&sc, w, h, px, py);
                 (got.0, got.1, want.0, want.1) = (got.0 + a, got.1 + a * d2, want.0 + b, want.1 + b * d2);
             }
@@ -495,7 +539,7 @@ mod tests {
             let lens = lens.with_errors(spot.flaws);
             let at = |k: f32| spot.shine(&lens, &sc.camera, Fx8::splat(spot.image.x + k * spot.reach()), Fx8::splat(spot.image.y), pixel).share.lane(0);
             // Means over the middle and over a ring: what is between the marks of the glass.
-            let mean = |from: f32, to: f32| (0..24).map(|i| at(from + (to - from) * (i as f32 + 0.5) / 24.0)).fold(V3::ZERO, |a, b| a + b) / 24.0;
+            let mean = |from: f32, to: f32| (0..96).map(|i| at(from + (to - from) * (i as f32 + 0.5) / 96.0)).fold(V3::ZERO, |a, b| a + b) / 96.0;
             let (middle, ring, rim) = (mean(-0.3, 0.3), mean(0.6, 0.85), mean(0.9, 1.1));
             [middle.y / ring.y, rim.x / rim.y, rim.z / rim.y]
         };

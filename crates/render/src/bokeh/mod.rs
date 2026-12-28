@@ -30,10 +30,14 @@ pub use sun::SunSeen;
 /// anything larger is found by paths often enough.
 const SMALL: f32 = 0.75;
 /// Instants during the exposure at which a lamp is looked at, and how many of
-/// them each row of the picture shows, each with its own rays per pixel. A twig
-/// that moves in front of a lamp cuts its disc in so many steps.
+/// them each row of the picture shows, all in turns.
 const INSTANTS: usize = 16;
 const OF_ROW: usize = 4;
+/// Every row shows all of them if the disc gets further than this meanwhile,
+/// pixels, or rows next to each other would show it in different places. For
+/// every pixel that it gets on there is one, up to the most.
+const STILL: f32 = 2.0;
+const MOST: f32 = 96.0;
 /// Rows of the picture that are drawn together.
 const BAND: usize = 8;
 
@@ -95,7 +99,7 @@ impl Bokeh {
     pub fn draw(&self, r: &Prepared, set: &Settings, f: &mut Frame) {
         let (w, h, cam) = (set.w, set.h, &r.scene.camera);
         let lens = Lens::new(cam);
-        let mut spots: Vec<Spot> = self.shining(r, set.seed).into_iter().map(|s| s.eased(&lens, 2.0 / w as f32)).collect();
+        let mut spots: Vec<Spot> = self.shining(r, set).into_iter().map(|s| s.eased(&lens, 2.0 / w as f32)).collect();
         if !self.specks.is_empty() {
             spots.extend(speck::spots(r, set, &self.specks, f.usual()));
         }
@@ -115,44 +119,76 @@ impl Bokeh {
     }
 
     /// The lamps and the sun, some times each.
-    fn shining(&self, r: &Prepared, seed: u32) -> Vec<Spot> {
+    fn shining(&self, r: &Prepared, set: &Settings) -> Vec<Spot> {
         let mut spots = vec![];
-        for (k, sun) in (0..INSTANTS).flat_map(|k| self.sun.iter().map(move |s| (k, s))) {
-            let Some(mut spot) = Spot::of_sun(&r.scene.camera, sun, instant(k).0) else { continue };
-            let (eye, d, _) = spot.sight();
-            let haze = r.scene.haze.map_or(V3::ONE, |h| media::through_haze(&h, eye, d, r.haze_ahead(&h, eye, d)));
-            spot.light = sun.emit * haze / OF_ROW as f32;
-            spot.seed = seed;
-            (spot.instant, spot.at, spot.turn) = (k as u32, instant(k).1, Some(turn(k)));
-            spots.push(spot);
-        }
-        for &i in &self.lamps {
-            for k in 0..INSTANTS {
-                let Some(mut spot) = Spot::of_lamp(r.scene, i, instant(k).0) else { continue };
-                let (eye, d, dist) = spot.sight();
-                spot.light = r.lights.radiance(r.scene.items[i].light.expect("a lamp"), eye, d, dist) * passes(r, eye, d, dist) / OF_ROW as f32;
-                spot.seed = seed;
-                (spot.instant, spot.at, spot.turn) = (k as u32, instant(k).1, Some(turn(k)));
+        let mut add = |at: &dyn Fn(f32) -> Option<Spot>, light: &dyn Fn(&Spot) -> V3| {
+            let far = at(0.0).zip(at(1.0)).map_or(0.0, |(a, b)| a.way(&b) * 0.5 * set.w as f32);
+            for when in instants(far) {
+                let Some(mut spot) = at(when.s) else { continue };
+                (spot.light, spot.seed) = (light(&spot) / when.of as f32, set.seed);
+                spot.when = when;
                 if spot.light.luma() > 0.0 {
                     spots.push(spot);
                 }
             }
+        };
+        if let Some(sun) = &self.sun {
+            add(&|s| Spot::of_sun(&r.scene.camera, sun, s), &|spot| {
+                let (eye, d, _) = spot.sight();
+                sun.emit * r.scene.haze.map_or(V3::ONE, |h| media::through_haze(&h, eye, d, r.haze_ahead(&h, eye, d)))
+            });
+        }
+        for &i in &self.lamps {
+            let lamp = r.scene.items[i].light.expect("a lamp");
+            add(&|s| Spot::of_lamp(r.scene, i, s), &|spot| {
+                let (eye, d, dist) = spot.sight();
+                r.lights.radiance(lamp, eye, d, dist) * passes(r, eye, d, dist)
+            });
         }
         spots
     }
 }
 
-/// When number `k` of them is, as a part of the exposure, and the place in every
-/// pixel that it looks through.
-fn instant(k: usize) -> (f32, (f32, f32)) {
-    let s = (k as f32 + 0.5) / INSTANTS as f32;
-    (s, (s, [0.375, 0.875, 0.125, 0.625][k % 4]))
+/// One of the instants at which a lamp is drawn.
+#[derive(Copy, Clone)]
+struct When {
+    /// Shutter time in [0, 1], and the place in every pixel that it looks through.
+    s: f32,
+    at: (f32, f32),
+    /// Number `rank` of those that a row shows, `of` them in all.
+    rank: usize,
+    of: usize,
+    /// Which rows show it, counted by `OF_ROW`, if not all.
+    turn: Option<usize>,
 }
 
-/// The rows that show instant `k`, counted by `OF_ROW`. Those of one row are
+impl When {
+    /// The middle of the exposure, in all rows.
+    const ONCE: When = When { s: 0.5, at: (0.5, 0.5), rank: 0, of: 1, turn: None };
+}
+
+/// Those for a disc that gets so many pixels `far`. All that one row shows are
 /// spread evenly over the exposure and over the pixel.
-fn turn(k: usize) -> usize {
-    (k + k / OF_ROW) % OF_ROW
+fn instants(far: f32) -> Vec<When> {
+    if far <= STILL {
+        let one = |k: usize| {
+            let (turn, rank) = (k % OF_ROW, k / OF_ROW);
+            // Each row has one from every fourth of the exposure and of the pixel. On
+            // the whole none is earlier or further left than another: a row that looks
+            // late in one fourth looks early in the next, or edges would have a comb.
+            let there = |fourth: usize| {
+                let late = if fourth == 1 || fourth == 2 { OF_ROW - 1 - turn } else { turn };
+                (fourth as f32 + (late as f32 + 0.5) / OF_ROW as f32) / 4.0
+            };
+            let (s, x) = (there(rank), there([1, 3, 0, 2][rank]));
+            When { s, at: (x, [0.375, 0.875, 0.125, 0.625][(turn + rank) % 4]), rank, of: OF_ROW, turn: Some(turn) }
+        };
+        return (0..INSTANTS).map(one).collect();
+    }
+    let of = far.ceil().clamp(INSTANTS as f32, MOST) as usize;
+    // Points of a grid that is turned so that none are in line.
+    let one = |k: usize| When { s: (k as f32 + 0.5) / of as f32, at: ((k as f32 * 0.754_877_7).fract(), (k as f32 * 0.569_840_3).fract()), rank: k, of, turn: None };
+    (0..of).map(one).collect()
 }
 
 /// Share of the light that air and haze let through to `eye` over `dist` cm.

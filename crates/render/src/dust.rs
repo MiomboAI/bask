@@ -22,7 +22,7 @@ struct Speck {
 }
 
 /// So many specks lie as far out as light for a corner passes at f/1.4.
-const SPECKS: usize = 90;
+const SPECKS: usize = 240;
 const FAR: f32 = 2.5;
 /// The outer glasses of a lens before and behind the iris, and two inner ones,
 /// which gather less.
@@ -38,7 +38,8 @@ static SPECKS_ON: LazyLock<Vec<Speck>> = LazyLock::new(|| {
             Speck {
                 at: (far * turn.cos(), far * turn.sin()),
                 radius: (SIZES.0 * (1.0 - r.f()).powf(-0.6)).min(SIZES.1),
-                dark: r.range(0.35, 0.95),
+                // Most are thin and let nearly all of it through.
+                dark: 0.05 + 0.85 * r.f().powi(3),
                 shift: GLASSES[(r.f() * GLASSES.len() as f32) as usize],
             }
         })
@@ -90,7 +91,7 @@ mod tests {
         let all = |number: f32, soft: f32| (-2..=2).flat_map(|k| disc(k as f32 * 0.4, number, soft)).collect::<Vec<_>>();
         let (large, small) = (all(400.0, 0.0), all(3.0, 0.0));
         let least = |v: &[f32]| v.iter().copied().fold(1.0, f32::min);
-        assert!(least(&large) < 0.8 && mean(&large) > 0.98, "{} {}", least(&large), mean(&large));
+        assert!(least(&large) < 0.85 && mean(&large) > 0.98, "{} {}", least(&large), mean(&large));
         assert_eq!(least(&small), 1.0);
         assert!(least(&all(400.0, 0.4)) > 0.97, "a wide lamp");
     }

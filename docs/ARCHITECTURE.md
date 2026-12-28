@@ -363,7 +363,8 @@ camera sees: rays from it pass what is off camera, and whoever wants to know
 what matters to the picture asks it for points there.
 
 `camera` aims rays through `lens`: a pupil cut by iris and barrel, spherical
-aberration, field curvature. Lamps that are small against their blur or a
+aberration as usual for the focal length (`MAKES`: an ordinary 50 mm has soft discs in
+front of the focus and pencilled ones behind it), field curvature. Lamps that are small against their blur or a
 pixel are not left to chance: `bokeh` works out through which patch of the pupil
 each pixel sees them and draws their discs without noise; paths walk through
 these lamps until they have met a surface. Raindrops, flakes, dust and fireflies are drawn the
@@ -371,7 +372,9 @@ same way, as is anything that throws no shadow and is small against its blur, a
 pixel or the way it comes during the exposure. Such specks stand apart from the
 tree, so no ray meets them but those inside of a drop, and a few paths aimed at
 each find what it sends to the lens. All this is laid over the filtered picture
-(`Frame::overlay`).
+(`Frame::overlay`). A disc is drawn at sixteen instants, four in every row of the
+picture, or at one per pixel of its way if that is more, and in all rows. 32 lines a
+pixel ask what stands before the lamp, and 160 more along edges.
 
 Every small bright thing has one owner, and the others leave it out. What is seen
 straight is drawn by `bokeh`. Sun and moon in a sharp surface are `shine`, lamps in
@@ -391,7 +394,8 @@ only where finds are rare, and by itself it cannot know. So the first round
 measures (`Limits::settle`): where its paths agree about a disc, or many of them
 come upon what a smear scatters, that light stays in the sums, and `plan` goes by
 the noise that it has there. `rings` is what the edge of the iris does to a small
-disc, `ridges` what the mould has left in a lens, `dust` what lies on its glasses.
+disc, `ridges` what the mould has left in a lens, `polish` how uneven its surface is,
+`dust` what lies on its glasses.
 
 What flies or tumbles so fast that its outline is smeared over four pixels or
 more while the shutter is open is no part of the picture either (`rush`): a pixel
