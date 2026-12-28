@@ -64,11 +64,12 @@ const YIELD: f32 = 1.2;
 const HEAVEN: f32 = 1.0;
 const SKYLINE: [f32; 2] = [0.05, 0.35];
 /// Who takes a picture of lamps far out of focus exposes for their discs: what
-/// the brightest tenth of them stays under, and the shares of the picture from
-/// which on they have a say and all of the say. None is left to them where so
-/// much of the picture is in focus and shows something: it is a picture of that.
-const DISCS: f32 = 0.9;
-const BOKEH: [f32; 2] = [0.02, 0.08];
+/// the brightest tenth of them stays under, just short of white, and the shares
+/// of the picture from which on they have a say and all of the say. None is left
+/// to them where so much of the picture is in focus and shows something: it is a
+/// picture of that.
+const DISCS: f32 = 1.8;
+const BOKEH: [f32; 2] = [0.01, 0.05];
 const SUBJECT: [f32; 2] = [0.03, 0.12];
 const SHOWN: f32 = 0.02;
 /// Blur discs up to this share of the picture's width pass for focus there.
@@ -438,7 +439,7 @@ mod tests {
         far.camera.fstop = 1.4;
         let far = lamps(far);
         let disc = print(&far);
-        assert!((0.5..=0.95).contains(&disc), "{disc}");
+        assert!((1.0..=1.85).contains(&disc), "{disc}");
         let near = lamps(wall(0.3, V3::splat(3.0)));
         assert!(print(&near) > 3.0, "{}", print(&near));
     }
