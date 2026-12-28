@@ -12,6 +12,9 @@ const LIT: usize = 8;
 /// Depth of cloud through which nothing shows but, twice as deep, the glow
 /// next to the sun.
 const DEEP: f32 = 4.6;
+/// Steps through a layer at least, straight or slanting: with few of them the
+/// last one, which ends beyond it, would count for too much.
+const THROUGH: f32 = 10.0;
 /// Length of a step beside the cloud, in units of `size`.
 const WIDE: f32 = 0.4;
 /// Share of the depth, as a function has it, that surely lies before a cloud.
@@ -67,6 +70,7 @@ pub fn march(cloud: &dyn Droplets, d: V3x8, step: f32, lamps: &Lamps) -> Met {
     let c = d.dot(V3x8::splat(lamps.to_sun()));
     let enough = c.gt(splat(BESIDE)).select(splat(2.0 * DEEP), splat(DEEP));
     let grain = noise_of(d);
+    let longest = (hi - lo) * (1.0 / THROUGH);
     let mut t = lo + grain * (0.01 * size);
     let mut met = Fx8::zero();
     // Distances, and how much cloud lies before each.
@@ -76,7 +80,7 @@ pub fn march(cloud: &dyn Droplets, d: V3x8, step: f32, lamps: &Lamps) -> Met {
         if !live.any() {
             break;
         }
-        let fine = (t * step).max(finest) * ((grain + k as f32 * 0.618).fract() * 0.6 + 0.7);
+        let fine = (t * step).min(longest).max(finest) * ((grain + k as f32 * 0.618).fract() * 0.6 + 0.7);
         let (rho, depth) = cloud.droplets(at(d, t + fine * 0.5), t * step, Detail { bubbles: 5, rags: true });
         // As far as there surely is nothing.
         let free = (depth * (-NEAR * size)).min(splat(WIDE * size));
