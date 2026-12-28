@@ -31,7 +31,7 @@ language. The renderer is written in Rust, but you never need to touch the Rust 
 5. Make a picture of every shot: target/release/em look film.em -o look.png
    Open it, be critical, change film.em and look again until it is right.
 6. Make a quick version with sound: target/release/em render film.em --size 640 -o film.mp4
-   Without --size it is full HD, at 4 to 11 seconds per frame on 8 cores.
+   Without --size it is full HD, which takes several seconds per frame on 8 cores.
 
 The film: (say here what you want to see)
 ```
@@ -102,7 +102,8 @@ target/release/em look scenes/coffee.em -o coffee.png
 target/release/em render scenes/coffee.em --size 640 -o coffee.mp4
 ```
 
-On 8 cores the picture takes a few seconds and the small film about a minute.
+The picture costs about 110 processor seconds and the small film about 300. With
+two threads on each of 8 cores that is some 10 and 30 seconds.
 
 The program is `target/release/em`:
 
@@ -126,14 +127,15 @@ https://github.com/user-attachments/assets/1603fa05-cc55-4839-b46d-f3d95d11aaa2
 ## Where it stands
 
 Emulsion is hill-climbed by AI agents on picture error, speed and token count,
-with blind AI critics pointing out what still looks rendered.
+with AI critics who see its pictures among photographs and say what still looks
+rendered.
 [`bench/ledger.jsonl`](bench/ledger.jsonl) records what was tried, failures
 included.
 
 | | Now |
 |---|---|
-| **Speed** | 4 to 11 seconds per full HD frame, depending on the scene, on one 8-core server processor |
-| **Realism** | close for the plainest subjects, not there yet for the rest. AI judges see a still beside a photograph of the same kind of thing and say which was rendered, where 3 of 6 is guessing. The latest six named the lamps 3 times, the pool and the sunset 5 times, and two other pictures of the sea every time |
+| **Speed** | 4 to 11 seconds per full HD frame for the shots of *One day*, measured on 26 December 2026 on one 8-core server processor. The stills above took longer: each got 57 times as many light paths as a film's frame gets at the least |
+| **Realism** | not there yet. AI judges see a still beside a photograph of the same kind of thing and say which was rendered. The latest six named the lamps in 3 of 6 pairs at a glance and in 4 of 6 after a closer look, the pool and the sunset in 5 of 6, and two other pictures of the sea every time. Six pairs do not tell a picture that is named half the time from one that is named four times in five |
 | **Length of a film** | 60 tokens for the watch, 930 for the 75 seconds |
 
 What gives it away most, say the judges: things are too clean and too much alike.
@@ -146,7 +148,7 @@ What decides whether it gets better, for anybody to run: [`evals`](evals/README.
 
 | Question | Latest result |
 |---|---|
-| Can a judge tell its pictures from photographs? | mostly: with a photograph of the same kind beside each, six AI judges named 25 of 30 renders at a glance, where 15 is guessing. One round earlier it was 35 of 36 |
+| Can a judge tell its pictures from photographs? | mostly: five renders met six photographs of the same kind each, and AI judges named the render in 25 of these 30 pairs at a glance, where 15 is guessing. Beside photographs that show more than the subject, such as boats, people or a shore, it was 17 of 17, beside plain ones 8 of 13. Four of the five had been in the round before, and went from 23 to 20 of 24 |
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief |
 | How far are its pictures from the exact ones? | 34.3 dB on average over ten small test scenes, last measured in full on 26 December 2026 |
 | How long is a film? | the 37 in [`scenes`](scenes) have 146 tokens on average |

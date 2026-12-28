@@ -23,8 +23,9 @@ Renders and photographs lie side by side under neutral names, and a judge says o
 each how likely it is to be rendered. Any model that can see pictures may judge,
 and so may people.
 
-1. Take the renders from a finished film, not from `em look`, which spends less on
-   a picture: `ffmpeg -ss 12.5 -i film.mp4 -frames:v 1 render01.png`. Take them
+1. Take the renders from a finished film, not from `em look`, which spends more on
+   a picture, 24 paths on every pixel, where a film begins at half a path:
+   `ffmpeg -ss 12.5 -i film.mp4 -frames:v 1 render01.png`. Take them
    from as many different scenes as there are, and all that you took, not the best
    ones.
 2. Find photographs of the same kind of subjects in the same kind of light, as
@@ -81,8 +82,10 @@ scene: a new set of pictures says more than another judge.
 The tests of 26 and 27 December 2026 were mixed by an earlier script. It left the
 photographs a header that the renders did not have, and their files were longer
 on the whole. The judges gave reasons that can be seen in the pictures, but that
-the files helped cannot be ruled out. That is why all files are alike now. The
-second test also counted an answer of exactly 50 as half right; `evals score`
+the files helped cannot be ruled out. That is why all files are alike now. And
+their sessions held a note that says what this project aims at, though not which
+picture was which: the same goes for the pairs below. From now on they start
+without it. The second test also counted an answer of exactly 50 as half right; `evals score`
 counts it as one for a photograph.
 
 ### In pairs
@@ -90,11 +93,33 @@ counts it as one for a photograph.
 Since 27 December 2026 we ask a harder question: here are two pictures of the same
 kind of thing, which one was rendered? Among the pairs are some with two
 photographs. A judge first sees both pictures whole, then four parts of each at
-three times the size, and says each time how sure it is, from 50 to 100. Every
-new version of a picture meets the same photographs again. What counts is how
-often the render is named: half of the pairs is guessing. In
+three times the size, and says each time how sure it is, from 50 to 100. What
+counts is how often the render is named: half of the pairs is guessing. In
 [`results.jsonl`](results.jsonl) these rounds are called `pairs`. There is no
 command for them yet.
+
+What the first two rounds taught us about the test itself:
+
+- **Like with like.** Of two photographs, one of bare water and one with a boat or
+  a shore, judges took the bare one for the render 24 times out of 24. Renders of
+  bare water fare the same: 17 of 17 were named beside photographs that show more
+  than the subject, 8 of 13 beside plain ones. So a render meets photographs of
+  its own class, and classes are counted apart. For these two rounds the
+  photographs were sorted afterwards, by a reviewer who knew the answers; from now
+  on by somebody who has not seen the renders.
+- **Many pairs.** 3 of 6 fits any share between 15 and 85 per cent. More judges on
+  the same pair add little: they agreed in 17 of 17 cases.
+- **One change at a time.** A new version meets the same photographs as the old
+  one, in the same round. In the second round three pictures had one of their six
+  photographs changed, and several things about each picture were new.
+
+When may we say that judges cannot tell? For one class at a time, such as lamps
+far out of focus at night: 96 different renders, none of them chosen, beside 96
+photographs that no version has met before, one judge to a pair. If 42 to 54 of
+the renders are named, the share that would be named in the long run lies between
+35 and 65 per cent, with a certainty of 90 per cent. A class whose renders are
+named 6 times in 10 passes that in one of four attempts, one with 7 in 10 almost
+never.
 
 ## 2. Cold start
 
