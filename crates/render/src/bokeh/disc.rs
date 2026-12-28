@@ -87,12 +87,12 @@ impl<'a> Disc<'a> {
         all.fold(w..0, |c, x| c.start.min(column(x.start))..c.end.max(column(x.end + pixel)))
     }
 
-    /// What eight pixels of a row from column `x` on see of it at its instants, and all
-    /// together.
-    pub fn look(&self, cam: &Camera, (row, x): (usize, usize), (w, h): (usize, usize), seen: &mut Vec<Seen>) -> V3x8 {
+    /// What eight pixels of a row from column `x` on, so many `apart`, see of it at its
+    /// instants, and all together.
+    pub fn look(&self, cam: &Camera, (row, x): (usize, usize), apart: usize, (w, h): (usize, usize), seen: &mut Vec<Seen>) -> V3x8 {
         let pixel = 2.0 / w as f32;
         let look = |s: &Spot| {
-            let steps = Fx8::from_array(std::array::from_fn(|l| (x + l) as f32 + s.when.at.0));
+            let steps = Fx8::from_array(std::array::from_fn(|l| (x + l * apart) as f32 + s.when.at.0));
             s.shine(&self.glass, cam, steps * pixel - 1.0, Fx8::splat(up(s, row, (w, h))), pixel)
         };
         seen.clear();
@@ -111,7 +111,7 @@ impl<'a> Disc<'a> {
         let w = line.len();
         let mut seen: Vec<Seen> = Vec::with_capacity(self.all.len());
         for x in self.columns(row, (w, h)).step_by(LANES) {
-            if !self.look(cam, (row, x), (w, h), &mut seen).max_comp().gt(Fx8::zero()).any() {
+            if !self.look(cam, (row, x), 1, (w, h), &mut seen).max_comp().gt(Fx8::zero()).any() {
                 continue;
             }
             let left = hidden.map_or(V3x8::one(), |h| h.left(row, x));

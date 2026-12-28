@@ -108,6 +108,55 @@ fn a_lamp_behind_an_edge_has_no_dots() {
     assert!(shows[0].0 < 0.01 && (0.09..0.16).contains(&shows[2].0) && shows[4].0 < 0.6, "{shows:?}");
 }
 
+/// Each place of the disc shows as much of the lamp as a line from there past the edge
+/// leaves of its face, whether the board is close to the lamp and that changes slowly or
+/// far from it and the edge is sharp.
+#[test]
+fn an_edge_takes_away_what_it_covers_of_a_lamp() {
+    let whole = disc(0.0, None);
+    // The disc of a point 100 cm away where 400 are in focus, and the lens behind it.
+    let (radius, wide, lamp, focus) = (37.16, 8.5 / 1.4 / 2.0, 100.0, 400.0);
+    for far in [99.0, 97.0, 94.0, 90.0, 60.0] {
+        let cut = disc(0.0, Some((far, [0.0; 2])));
+        let share = |x: usize| {
+            let (start, at) = (-(x as f32 + 0.5 - 48.0) / radius * wide, far / lamp);
+            // Lines that end beside the middle of the lamp meet the others in focus.
+            let beside = at + (1.0 - at) * focus / (focus - lamp);
+            let c = (-start * (1.0 - at) / beside / 0.05).clamp(-1.0, 1.0);
+            0.5 + (c * (1.0 - c * c).sqrt() + c.asin()) / std::f32::consts::PI
+        };
+        let wrong = |x: usize| {
+            // A sliver of it counts as nothing.
+            let shows = ((share(x) - 0.03) / 0.97).max(0.0);
+            (40..56).map(move |y| (y, x)).map(|(y, x)| (cut[y * SIDE + x] / whole[y * SIDE + x] - shows).abs()).fold(0.0, f32::max)
+        };
+        let all: Vec<f32> = (16..80).map(wrong).collect();
+        let (mean, most) = (all.iter().sum::<f32>() / all.len() as f32, all.iter().fold(0.0f32, |a, b| a.max(*b)));
+        assert!(mean < 0.01 && most < 0.04, "{far}: {mean} {most}");
+    }
+}
+
+/// A lamp whose front one sees only as the shutter opens is drawn in some rows alone,
+/// whatever stands before it.
+#[test]
+fn a_lamp_seen_for_a_moment_behind_an_edge_is_drawn() {
+    let glow = |far: f32| {
+        // The camera goes past the plane of a pane that shines to one side.
+        let at = v3(0.0, 0.0, -100.0);
+        let shape = LightShape::Rect { c: at, u: v3(0.0, 0.0, 0.1), v: v3(0.0, 0.1, 0.0) };
+        let pane = Item { light: Some(0), xf: [Xf::translate(at); 2], ..item(shapes::rounded_box(v3(0.002, 0.2, 0.2), 0.0, 0), Default::default(), 1) };
+        let black = material(&[(Slot::ColorR, 0.0), (Slot::ColorG, 0.0), (Slot::ColorB, 0.0), (Slot::Spec, 0.0)], |_| {});
+        let board = Item { xf: [Xf::translate(v3(20.0, -20.0, -far)); 2], ..item(shapes::rounded_box(v3(40.0, 40.0, 0.01), 0.0, 0), black, 2) };
+        let from = |x: f32| Xf::look_at(v3(x, 0.0, 0.0), at, V3::Y);
+        let camera = Camera { focal: 85.0, sensor: 5.0, fstop: 1.4, focus: [400.0; 2], blades: 0, flaws: 0.0, xf: [from(-1.0), from(15.0)], ..Camera::default() };
+        let scene = Scene { items: vec![pane, board], lights: vec![Light::new(shape, V3::splat(1e6))], camera, ..Scene::default() };
+        let set = Settings { w: SIDE, h: SIDE, spp: 1, bounces: 2, ..Settings::default() };
+        render(&scene, &mut ShotCache::default(), &set).beauty().iter().map(|p| p.y).sum::<f32>()
+    };
+    let all: Vec<f32> = (30..100).step_by(3).map(|far| glow(far as f32)).collect();
+    assert!(all.iter().all(|v| *v > 0.0), "{all:?}");
+}
+
 /// A lens that bends straight lines never shows what is far aside. Lamps there are
 /// neither drawn nor cost anything: one of them had a disc 200 pictures wide.
 #[test]

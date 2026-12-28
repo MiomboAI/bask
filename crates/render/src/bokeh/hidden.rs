@@ -4,13 +4,14 @@
 //! two hundred for a pixel say how much shows, but not so well that the next pixel
 //! would come to the same, and the disc of a lamp behind needles was grainy. Yet what
 //! two places next to each other see of it is almost the same, unless the edge of
-//! something close to the lens runs between them. So all pixels are asked first, and
-//! then each takes the mean of those around that found as much as it did, as far as
-//! two hundred lines can tell.
+//! something close to where the lens is focused runs between them. So where nothing
+//! stands there a few pixels are asked, and all in between get what lies between
+//! theirs. Then each takes the mean of those around that found as much as it did, as
+//! far as two hundred lines can tell.
 
 use super::disc::Disc;
 use super::spot::{Seen, Spot};
-use super::When;
+use super::{When, OF_ROW};
 use crate::matter::{Between, Goal};
 use crate::prepare::Prepared;
 use em_base::hash::combine;
@@ -39,6 +40,13 @@ const MOST_COLUMNS: usize = 1 << 14;
 /// much they may differ, in terms of what so many lines anywhere would be wrong by.
 const AROUND: isize = 3;
 const WRONG: f32 = 1.2;
+/// Side of the parts of a picture that are asked alike, pixels, and how far apart those
+/// may be that are asked themselves, if every edge blurs over twice that to either side.
+/// Where they are few they get more lines, and where only little of a lamp shows there
+/// are not so few.
+const BLOCK: usize = 16;
+const APART: [usize; 4] = [16, 8, CAREFUL, 2];
+const CAREFUL: usize = 4;
 /// Where nobody has asked.
 const UNASKED: V3 = V3::splat(-1.0);
 
@@ -56,13 +64,11 @@ impl Hidden {
         let is_open = |discs: &[Disc]| discs.iter().all(|d| d.open);
         let rows = |discs: &[Disc]| discs.iter().map(|d| d.rows.clone()).reduce(|a, b| a.start.min(b.start)..a.end.max(b.end)).unwrap_or(0..0);
         let of: Vec<Range<usize>> = lamps.iter().map(|d| if is_open(d) { 0..0 } else { rows(d) }).collect();
+        let blocks = |rows: &Range<usize>| rows.start / BLOCK..rows.end.div_ceil(BLOCK);
+        let each: Vec<(usize, usize)> = of.iter().enumerate().flat_map(|(i, rows)| blocks(rows).map(move |k| (i, k * BLOCK))).collect();
+        let mut asked = par::map(each.len(), |k| ask(lamps[each[k].0], r, each[k].1, size)).into_iter();
+        let asked: Vec<Hidden> = of.iter().map(|rows| Hidden { first: blocks(rows).start * BLOCK, rows: asked.by_ref().take(blocks(rows).len()).flatten().collect() }).collect();
         let each: Vec<(usize, usize)> = of.iter().enumerate().flat_map(|(i, rows)| rows.clone().map(move |row| (i, row))).collect();
-        let mut asked = par::map(each.len(), |k| {
-            let (i, row) = each[k];
-            lamps[i].iter().find(|d| d.has(row)).map_or((0, vec![]), |d| ask(d, r, row, size))
-        })
-        .into_iter();
-        let asked: Vec<Hidden> = of.iter().map(|rows| Hidden { first: rows.start, rows: asked.by_ref().take(rows.len()).collect() }).collect();
         let mut evened = par::map(each.len(), |k| {
             let (i, row) = each[k];
             asked[i].evened(row)
@@ -103,22 +109,107 @@ impl Hidden {
     }
 }
 
-/// What the pixels of one row get, from which column on.
-fn ask(disc: &Disc, r: &Prepared, row: usize, size: (usize, usize)) -> (usize, Vec<V3>) {
-    let (columns, mut machine, mut seen) = (disc.columns(row, size), Machine::default(), vec![]);
-    let mut line = Vec::with_capacity(columns.len() + LANES);
-    for x in columns.clone().step_by(LANES) {
-        let lit = disc.look(&r.scene.camera, (row, x), size, &mut seen).max_comp().gt(Fx8::zero());
-        let inside = Fx8::from_array(std::array::from_fn(|l| l as f32)).lt(Fx8::splat((size.0 - x) as f32));
-        line.extend(unblocked(disc.all, r, &seen, (row, x), lit & inside, 2.0 / size.0 as f32, &mut machine));
+/// What the pixels of some rows from `first` on get, from which column on.
+fn ask(discs: &[Disc], r: &Prepared, first: usize, size: (usize, usize)) -> Vec<(usize, Vec<V3>)> {
+    let of = |row: usize| discs.iter().find(|d| d.turn().is_none_or(|turn| row % OF_ROW == turn));
+    let rows = first..(first + BLOCK).min(size.1);
+    let some = rows.clone().filter_map(|row| Some(of(row)?.columns(row, size))).filter(|c| !c.is_empty());
+    let Some(columns) = some.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end)) else {
+        return rows.map(|_| (0, vec![])).collect();
+    };
+    let columns = columns.start / BLOCK * BLOCK..columns.end.next_multiple_of(BLOCK);
+    let (pixel, mut machine, mut seen) = (2.0 / size.0 as f32, Machine::default(), vec![]);
+    let mut out: Vec<(usize, Vec<V3>)> = rows.clone().map(|_| (columns.start, Vec::with_capacity(columns.len()))).collect();
+    for x in columns.step_by(BLOCK) {
+        let apart = of(first).map_or(1, |d| apart(d, r, (first, x), size, &mut seen));
+        // A lamp that only some of the rows show has none.
+        let mut corners = |apart: usize| {
+            let (many, mut all) = (BLOCK / apart + 1, vec![]);
+            for row in (0..many).map(|k| first + k * apart) {
+                let disc = of(row)?;
+                for k in (0..many).step_by(LANES) {
+                    let (x, n) = (x + k * apart, (many - k).min(LANES));
+                    disc.look(&r.scene.camera, (row, x), apart, size, &mut seen);
+                    all.extend_from_slice(&unblocked(disc.all, r, &seen, (row, x, apart), Mx8::first(n), pixel, &mut machine)[..n]);
+                }
+            }
+            Some(Corners { apart, all })
+        };
+        let mut squares = if apart > 1 { corners(apart) } else { None };
+        if apart > CAREFUL && squares.as_ref().is_some_and(Corners::have_the_last_of_it) {
+            squares = corners(CAREFUL);
+        }
+        if let Some(squares) = squares {
+            for (dy, (_, line)) in out.iter_mut().enumerate() {
+                line.extend((0..BLOCK).map(|dx| squares.at(dx, dy)));
+            }
+            continue;
+        }
+        for (row, (_, line)) in rows.clone().zip(&mut out) {
+            for x in [x, x + LANES] {
+                let Some(disc) = of(row) else { line.extend([UNASKED; LANES]); continue };
+                let lit = disc.look(&r.scene.camera, (row, x), 1, size, &mut seen).max_comp().gt(Fx8::zero());
+                let inside = Fx8::from_array(std::array::from_fn(|l| l as f32)).lt(Fx8::splat(size.0.saturating_sub(x) as f32));
+                line.extend(unblocked(disc.all, r, &seen, (row, x, 1), lit & inside, pixel, &mut machine));
+            }
+        }
     }
-    (columns.start, line)
+    out
+}
+
+/// What the corners of squares get that are so many pixels `apart`, over a whole block
+/// and those along its far sides too.
+struct Corners {
+    apart: usize,
+    all: Vec<V3>,
+}
+
+impl Corners {
+    /// What a pixel in between gets.
+    fn at(&self, dx: usize, dy: usize) -> V3 {
+        let many = BLOCK / self.apart + 1;
+        let over = |d: usize| (d % self.apart) as f32 / self.apart as f32;
+        let along = |row: usize| {
+            let k = row * many + dx / self.apart;
+            self.all[k].mix(self.all[k + 1], over(dx))
+        };
+        along(dy / self.apart).mix(along(dy / self.apart + 1), over(dy))
+    }
+
+    /// Does a lamp go out of sight here? If it is a bright one that shows.
+    fn have_the_last_of_it(&self) -> bool {
+        self.all.iter().any(|v| v.y < LITTLE) && self.all.iter().any(|v| v.y > 0.0)
+    }
+}
+
+/// How many pixels of a block apart it is enough to ask: what hides a lamp near to it
+/// takes away from its light slowly from pixel to pixel, but edges that are almost in
+/// focus are sharp.
+fn apart(disc: &Disc, r: &Prepared, (row, column): (usize, usize), size: (usize, usize), seen: &mut Vec<Seen>) -> usize {
+    let (one, pixel) = (&disc.all[0], 2.0 / size.0 as f32);
+    if one.goal == Goal::Sun || one.is_point() {
+        return 1;
+    }
+    let mut points = vec![[[f32::INFINITY, f32::NEG_INFINITY]; 2]; disc.all.len()];
+    for row in [row, row + BLOCK] {
+        disc.look(&r.scene.camera, (row, column), BLOCK, size, seen);
+        for (all, (s, c)) in points.iter_mut().zip(disc.all.iter().zip(seen.iter())) {
+            let some = s.points(c, Mx8::first(2), pixel);
+            all.iter_mut().zip(some).for_each(|(a, b)| *a = [a[0].min(b[0]), a[1].max(b[1])]);
+        }
+    }
+    let is_smooth = |&apart: &usize| {
+        let sharp = |(s, points): (&Spot, &[[f32; 2]; 2])| s.sharp(2.0 * apart as f32, pixel).map(|way| way.map(|at| s.section(*points, at)));
+        let there = disc.all.iter().zip(&points).filter_map(sharp).reduce(|a, b| [a[0].union(&b[0]), a[1].union(&b[1])]);
+        there.is_none_or(|[from, to]| r.matter.between(&Lines::new(from, to), one.goal).is_nothing())
+    };
+    APART.into_iter().find(is_smooth).unwrap_or(1)
 }
 
 /// All lines to a thing at the instants `all` from pupil points that are, at number
 /// `i` of them, in the ranges `points(i)` along both axes.
 pub(super) fn lines(all: &[Spot], points: impl Fn(usize) -> [[f32; 2]; 2]) -> Lines {
-    let ends = all.iter().enumerate().map(|(i, s)| s.ends(points(i)));
+    let ends = all.iter().enumerate().map(|(i, s)| (s.section(points(i), 0.0), s.section(points(i), 1.0)));
     let (from, to) = ends.reduce(|a, b| (a.0.union(&b.0), a.1.union(&b.1))).expect("an instant");
     Lines::new(from, to)
 }
@@ -130,10 +221,10 @@ pub(super) fn is_free(s: &Spot, r: &Prepared, there: &Between) -> bool {
 
 /// The share of the thing's light that reaches the pupil points which it was `seen`
 /// through at the instants `all`, for the pixels `lit` of eight in that `row` from that
-/// `column` on.
+/// `column` on, so many `apart`.
 /// Instants that a row shows together ask together: each for itself would often miss
 /// what shows of a lamp behind a leaf.
-fn unblocked(all: &[Spot], r: &Prepared, seen: &[Seen], (row, column): (usize, usize), lit: Mx8, pixel: f32, m: &mut Machine) -> [V3; LANES] {
+fn unblocked(all: &[Spot], r: &Prepared, seen: &[Seen], (row, column, apart): (usize, usize, usize), lit: Mx8, pixel: f32, m: &mut Machine) -> [V3; LANES] {
     let (one, mut out) = (&all[0], [UNASKED; LANES]);
     let lanes: Vec<usize> = lit.each().collect();
     if lanes.is_empty() {
@@ -144,10 +235,10 @@ fn unblocked(all: &[Spot], r: &Prepared, seen: &[Seen], (row, column): (usize, u
         lanes.iter().for_each(|&l| out[l] = V3::ONE);
         return out;
     }
-    let first = (row * MOST_COLUMNS + column) as u32;
+    let number = |l: usize| (row * MOST_COLUMNS + column + l * apart) as u32;
     // To a speck every line is the same.
     if one.is_point() {
-        let sights = lanes.iter().map(|&l| one.sight_to(&seen[0], l, combine(one.seed, first + l as u32), None, pixel)).collect();
+        let sights = lanes.iter().map(|&l| one.sight_to(&seen[0], l, combine(one.seed, number(l)), None, pixel)).collect();
         lanes.iter().zip(one.left(r, &there, sights, m)).for_each(|(&l, left)| out[l] = left);
         return out;
     }
@@ -160,7 +251,7 @@ fn unblocked(all: &[Spot], r: &Prepared, seen: &[Seen], (row, column): (usize, u
         let numbers = from + rank * each..from + (rank + 1) * each;
         from += others * each;
         let sights = some.iter().flat_map(|&l| {
-            let pixel_seed = combine(one.seed, first + l as u32);
+            let pixel_seed = combine(one.seed, number(l));
             numbers.clone().map(move |i| all[i % all.len()].sight_to(&seen[i % all.len()], l, pixel_seed, Some(i as u32), pixel))
         });
         (each, one.left(r, &there, sights.collect(), m))
@@ -177,7 +268,8 @@ fn unblocked(all: &[Spot], r: &Prepared, seen: &[Seen], (row, column): (usize, u
     // it. How much shows is told by lines to points that all pixels share. What
     // little shows of a lamp is still bright, and takes more of them.
     let (mut torn, mut asked) = (lanes, 0);
-    for many in [MORE, MOST] {
+    let finer = (apart / CAREFUL).max(1);
+    for many in [MORE * finer, MOST * finer] {
         let (more, told) = ask(many, &torn);
         for (&l, told) in torn.iter().zip(told.chunks(more)) {
             out[l] = told.iter().fold(out[l] * asked as f32, |a, v| a + *v) / (asked + more) as f32;
@@ -195,6 +287,18 @@ fn unblocked(all: &[Spot], r: &Prepared, seen: &[Seen], (row, column): (usize, u
 mod tests {
     use super::*;
     use em_base::hash::Rng;
+
+    /// Pixels between those that are asked get what lies between theirs.
+    #[test]
+    fn what_changes_evenly_is_found_between_corners() {
+        let truth = |x: usize, y: usize| V3::new(0.01 * x as f32, 0.02 * y as f32, 0.1 + 0.001 * (x + y) as f32);
+        for apart in APART {
+            let corner = |k: usize| truth(k % (BLOCK / apart + 1) * apart, k / (BLOCK / apart + 1) * apart);
+            let squares = Corners { apart, all: (0..(BLOCK / apart + 1).pow(2)).map(corner).collect() };
+            let wrong = (0..BLOCK * BLOCK).map(|k| (squares.at(k % BLOCK, k / BLOCK) - truth(k % BLOCK, k / BLOCK)).len());
+            assert!(wrong.fold(0.0, f32::max) < 1e-5, "{apart}");
+        }
+    }
 
     /// Pixels that found about the same come to agree, and an edge stays as sharp as it was.
     #[test]

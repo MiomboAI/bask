@@ -242,7 +242,8 @@ like any lamp. How many a shot gets is found by trial (`effort` in `em-cli`):
 one of its frames is taken twice with the fewest paths that a picture gets, half
 a million or half a one per pixel, and cleaned with the help of every other
 frame around it, once the even and once the odd ones. What is not the same in
-both would crawl from frame to frame. Narrow lobes that a path meets after a wide one
+both would crawl from frame to frame. If so few paths turn out to be enough, those
+frames are the film's own. Narrow lobes that a path meets after a wide one
 are blurred a little, less the more samples there are, and at no loss of light:
 lamps seen by way of glossy things are then found by asking them instead of by
 accident. `Settings::exact` leaves both out, for references; `ShotCache::exact`
@@ -386,7 +387,10 @@ can stand before the lamp (`World::between`: whatever meets the hull of all line
 the pupil to it). If something does, 32 lines a pixel ask what, 160 more along edges, and again more where only
 a sliver of it shows. Those go to points of the lamp that all pixels share, or a disc
 behind twigs would be torn: each pixel would find another part of the same sliver.
-Then every pixel takes the mean of those around it that found as much (`bokeh/hidden`).
+An edge is sharp in a disc only if it is almost in focus. Where nothing stands in that
+stretch of the lines, only every 4th to 16th pixel asks, and those between get what lies
+between theirs. Then every pixel takes the mean of those around it that found as much
+(`bokeh/hidden`).
 
 Every small bright thing has one owner, and the others leave it out. What is seen
 straight is drawn by `bokeh`. Sun and moon in a sharp surface are `shine`, lamps in

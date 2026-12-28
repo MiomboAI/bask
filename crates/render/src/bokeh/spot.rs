@@ -355,15 +355,30 @@ impl Spot {
         if self.in_focus { 0.0 } else { self.image.focus / (self.image.focus - self.image.depth) }
     }
 
-    /// Where lines to it from pupil points in these ranges along both axes begin and end.
-    pub fn ends(&self, points: [[f32; 2]; 2]) -> (Aabb, Aabb) {
+    /// Where lines to it from pupil points in these ranges along both axes are when they
+    /// have come that far, from 0 at the lens to 1 at the thing.
+    pub fn section(&self, points: [[f32; 2]; 2], at: f32) -> Aabb {
         let ((rx, ry), eye) = (self.image.pupil, &self.image.eye);
         let [(x, wide), (y, high)] = points.map(|[a, b]| ((a + b) * 0.5, (b - a) * 0.5));
         let [c, u, v] = self.face;
         let end = v3(u.x.hypot(v.x), u.y.hypot(v.y), u.z.hypot(v.z));
-        let mid = eye.point(v3(x * rx, y * ry, 0.0));
-        let half = eye.x.map(f32::abs) * (wide * rx) + eye.y.map(f32::abs) * (high * ry) + end * self.slip().abs();
-        (Aabb::new(mid - half, mid + half), Aabb::new(c - end, c + end))
+        let mid = eye.point(v3(x * rx, y * ry, 0.0)).mix(c, at);
+        let start = eye.x.map(f32::abs) * (wide * rx) + eye.y.map(f32::abs) * (high * ry);
+        let half = start * (1.0 - at) + end * (self.slip() * (1.0 - at) + at).abs();
+        Aabb::new(mid - half, mid + half)
+    }
+
+    /// From where to where on that way the edges of what stands there blur over less than
+    /// `wide` pixels to either side: around what is in focus.
+    pub fn sharp(&self, wide: f32, pixel: f32) -> Option<[f32; 2]> {
+        // An edge is seen beside the middle of the thing as another pixel sees it in the
+        // middle. How far that one is away grows from the lens to the thing, from below
+        // nothing if it is behind the place in focus.
+        let (blur, slip) = (self.image.blur, self.slip());
+        let step = pixel * (self.image.pupil.0 / blur.0).abs().max((self.image.pupil.1 / blur.1).abs());
+        let away = wide * step / self.face[1].len().min(self.face[2].len()).max(1e-9);
+        let at = |away: f32| (away - slip) / (away - slip + 1.0);
+        (slip < away).then(|| [if slip < -away { at(-away) } else { 0.0 }, at(away)])
     }
 
     /// Is every line to it the same?
