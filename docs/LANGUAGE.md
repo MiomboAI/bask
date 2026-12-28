@@ -12,7 +12,7 @@ table walnut                  // outside a shot: in every shot
     scatter 9 blueberry       // on the plate
 light window left
 shot 4s 85mm f2 on mug close low push 10%
-shot 3s 35mm on table wide high left orbit 20
+shot 3s 35mm on plate wide high left orbit 20
   sun 18:10                   // only in this shot
 ```
 
@@ -34,7 +34,7 @@ pancakes`, `pour coffee in mug after 1 for 3`, `steam on mug`, `smoke on candle`
 `drape linen on table`. Any value may use `t`, `ease(1,3)` (0 to 1 between those
 times), `key(0,0, 2,30)` (time,value pairs); `2..5` is a random value.
 **Place** one word, furnished and lit: `room` (by the window; the default),
-`den` (at dusk), `livingroom kitchen study bathroom attic cafe workshop garden`,
+`den` (at dusk; the default with a `light` of your own), `livingroom kitchen study bathroom attic cafe workshop garden`,
 `bar street` at night, `studio`, `void`. Small things stand on its table unless
 you bring one. Outdoors: `ground grass|sand|snow|leaves..` to the horizon, with
 `hills dunes mountains lake`, `sea`, `meadow`, `forest birch`, `tree pine 12m`;
@@ -56,9 +56,11 @@ bright faded warm cool`, `ev -.5`, `grain`. `fade in 1s`, `fade out 1s`.
 **Sound** What moves, pours and stands around is heard by itself. `music piano
 strings calm tempo 72` cuts on the beat, `sound rain 40%` adds, `sound none`.
 
-`em check film.em` tells in words what each shot shows, hides or cuts through, in
-a moment. `em look film.em` makes a picture of every shot (`--at 1.5,4`: of these
-seconds), `em render film.em` the film. `em help look` lists the options.
+`em check film.em` tells in words what each shot shows, in a moment. A line with
+`!` is a mistake, such as things that hang in the air, hide or cut through each
+other; the last line is `ok` when there is none. `em look film.em` makes a picture
+of every shot (`--at 1.5,4`: of these seconds), `em render film.em` the film. `em
+help look` lists the options.
 
 More, when it is needed: `em card nature`, `physics`, `scene`, `picture`,
 `sound`, `modelling`, `materials`.
@@ -213,8 +215,8 @@ depth 2 [serif bold light]` (letters 12 high; `flat` lies down, thin it looks
 printed; `engraved` is a slab with sunk letters). Points may be a formula in `u`,
 0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2` is a spring.
 **Formulas** `height w,d EXPR(p,t)`; `solid w,h,d EXPR(p,t)` is matter where negative
-(several expressions meet in sharp edges; `cut EXPR inner MAT` takes away where
-positive and shows MAT there); `boxed(p,(w,h,d))` and `limb(p,(from),(to),r1,r2)`
+(`solid w,h,d A B` where both are, with sharp edges; `cut C D inner MAT` takes away
+where either is positive and shows MAT there; seven at most); `boxed(p,(w,h,d))` and `limb(p,(from),(to),r1,r2)`
 are such distances, and `smin(a,b,.2)` lets two flow together: figures, handles,
 horns. `warp (X,Y,Z)`, in terms of `p`, bends any shape. Angles in formulas are
 radians, or `cos(30deg)`.

@@ -26,7 +26,7 @@ fn what_it_mentions_in_passing_works_too() {
         "box 9 oak color #a97 rough .3", "tree birch 12m", "tree bare", "tree fir bare", "bush bare", "trunk", "bush", "fern", "tuft h 18 beads", "flower", "litter", "poppy", "tulip yellow", "sunflower", "vase\n    bunch 5 rose", "bunch 3 spoon in mug", "rock 30 mossy .5", "stones", "tumbler glass tint #3a7", "box 9 steel worn dusty .4", "box 9 stone wet",
         "tumbler with water 70%", "tumbler with soda 70%", "box 9,3,4 round .5", "cyl 3 5 top 2 hole 1", "disc 4 hole 1", "sheet 20,20",
         "extrude 0,0 4,0 4,3 height 2", "tube 0,0,0 3,4,0,.5 5,5,5 radius .2 flat 1", "band 0,0 3,2 6,0 width 4 thick .2", "bead .4,.3,.2 water", "bead .4,.3,.2 slope 60 tail .5 uneven .2 water at 0,12,0 tilt 0,0,60",
-        "tube cos(u*50),u*9,sin(u*50) radius .2", "height 20,20 noise(p)", "height 20,20 noise(p+t)", "solid 9,9,9 len(p)-4 cut p.x-1 inner oak", "solid 9,9,9 len(p)-4-t",
+        "tube cos(u*50),u*9,sin(u*50) radius .2", "height 20,20 noise(p)", "height 20,20 noise(p+t)", "solid 9,9,9 len(p)-4 cut p.x-1 inner oak", "solid 9,9,9 len(p.x,p.z)-4 p.y-3 cut p.x-1 p.z inner oak", "solid 9,9,9 len(p)-4-t",
         "box 9 warp (p.x,p.y+.1*p.x,p.z)", "bulb 3 lumens 400 kelvin 2700", "panel 5,5 nits 4000", "vapor 5,9,5 noise(p+t)", "vapor 5,9,5 noise(p+t) nits 9000",
         "ball 3 at 0,ease(1,3)*4,0", "ball key(0,1, 1,2, 2,1)", "ball 2 at osc(1),0", "ball 2..5", "ball 4 scale .9..1.1,1,.9..1.1",
         "mug with coffee\n    steam on mug", "drop 12 blueberry over 2 from 20", "pour coffee in mug after 1 for 3", "vase\n    bunch 9 tulip",

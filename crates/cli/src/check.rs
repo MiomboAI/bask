@@ -1,12 +1,14 @@
 //! `em check`: what each shot shows, as text, so that most mistakes are found
 //! without looking at a picture. Written to be read by a language model:
-//! short, one line per fact, complaints marked with `!`.
+//! short, one line per fact, complaints marked with `!`, and in the last line
+//! how many of these there are, or `ok`.
 
 use crate::args::Args;
 use crate::phrase::{few, short};
-use crate::report::{complaints, event, light, sight};
+use crate::report::{complaints, event, hint, light, sight};
 use crate::source::Source;
 use em_lang::{Cache, Film, Sight, What};
+use em_scene::Scene;
 use std::collections::HashSet;
 
 /// Objects told per shot, and things that happen; the rest is counted.
@@ -30,8 +32,7 @@ pub fn check(args: &Args) -> Result<(), String> {
             continue;
         }
         let v = stage.survey().map_err(|e| source.report(e))?;
-        let c = &v.scene.camera;
-        say!("{when}: {:.0}mm f{} focus {:.0} cm", c.focal, (c.fstop * 10.0).round() / 10.0, c.focus[0]);
+        say!("{when}: {}", taken(&v.scene));
         say!("  light: {}", light(&v.lighting));
         // What is dropped is told with its fall.
         let dropped = |o: &Sight| v.events.iter().any(|e| e.name == o.name && matches!(e.what, What::Falls { dropped: true, .. }));
@@ -43,6 +44,9 @@ pub fn check(args: &Args) -> Result<(), String> {
             if all.len() > LINES {
                 say!("  and {} {rest}", all.len() - LINES);
             }
+        }
+        if let Some(h) = hint(&v) {
+            say!("  {h}");
         }
         // What stays wrong from shot to shot is told once.
         for c in complaints(&v).into_iter().filter(|c| said.insert(c.clone())) {
@@ -56,9 +60,31 @@ pub fn check(args: &Args) -> Result<(), String> {
         cache = std::mem::take(&mut stage.cache);
     }
     if let Some(names) = never.filter(|n| !n.is_empty() && shots.len() == film.shots.len()) {
+        said.insert(String::new());
         say!("! in none of the shots: {}", few(&names));
     }
-    Ok(())
+    say!("{}", verdict(said.len()));
+    // What is wrong has been said.
+    if said.is_empty() { Ok(()) } else { Err(String::new()) }
+}
+
+fn verdict(problems: usize) -> String {
+    match problems {
+        0 => "ok".into(),
+        1 => "1 problem".into(),
+        n => format!("{n} problems"),
+    }
+}
+
+/// `50mm f2.8 focus 120 cm, ev -1`
+fn taken(s: &Scene) -> String {
+    let c = &s.camera;
+    let film = match s.look.ev100 {
+        Some(v) => format!(", ev100 {}", short(v)),
+        None if s.look.ev != 0.0 => format!(", ev {}", short(s.look.ev)),
+        None => String::new(),
+    };
+    format!("{:.0}mm f{} focus {:.0} cm{film}", c.focal, (c.fstop * 10.0).round() / 10.0, c.focus[0])
 }
 
 /// `film 7 s, 2 shots, 1920x1080, 24 fps`

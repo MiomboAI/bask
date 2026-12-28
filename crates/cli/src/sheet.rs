@@ -114,9 +114,10 @@ pub fn look(args: &Args) -> Result<(), String> {
             let px = if args.on("raw") { raw.beauty() } else { still(&raw) };
             let mut px = develop(&px, w, h, &metered.exposure, &raw.camera, &scene.look, f as u32);
             for r in photo::unlike(&to_bytes(&px, f as u32), w, h).iter().take(REMARKS).filter(|_| filmed) {
-                // What to make of it is told once.
+                // What to make of it is told once. Only what is a mistake for
+                // certain is marked as one.
                 let new = advised.insert(r.advice.clone());
-                eprintln!("! {moment}: {}", if new { r.to_string() } else { r.seen.clone() });
+                eprintln!("{} {moment}: {}", if r.grave { "!" } else { " " }, if new { r.to_string() } else { r.seen.clone() });
             }
             let mut letters = stage.titles(f).map_err(|e| source.report(e))?;
             metered.settle(letters.iter_mut());

@@ -27,7 +27,7 @@ language. The renderer is written in Rust, but you never need to touch the Rust 
    What some of them are and take: target/release/em words mug oak kitchen
    Films to start from: scenes/*.em
 3. Write film.em. Say little: whatever you leave out gets a sensible default.
-4. Read what each shot shows, in words: target/release/em check film.em
+4. Read what each shot shows, in words, until the last line says ok: target/release/em check film.em
 5. Make a picture of every shot: target/release/em look film.em -o look.png
    Open it, be critical, change film.em and look again until it is right.
 6. Make a quick version with sound: target/release/em render film.em --size 640 -o film.mp4

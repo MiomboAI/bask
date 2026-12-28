@@ -5,7 +5,7 @@ use crate::args::Cursor;
 use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::{Builder, Named, Names, TABLE};
 use crate::compose::{self, Mass};
-use crate::error::{err, unknown, Result};
+use crate::error::{err, unknown, Error, Result};
 use crate::motion::{pushed, travel, unrest};
 use crate::outlines;
 use crate::value::{Val, S};
@@ -148,10 +148,11 @@ impl Builder<'_> {
             let Expr::Name(w) = e else {
                 let x = self.env.value(e, at)?;
                 match (x.unit(), x.num()) {
-                    (Unit::Length, Some(mm)) => v.focal = Some(mm * 10.0),
-                    (Unit::FStop, Some(f)) => v.fstop = Some(f),
-                    _ => return err(at, "camera takes a lens like 50mm and a stop like f2.8 here"),
+                    (Unit::Length, Some(cm)) => LENS.take(&mut v.focal, cm * 10.0),
+                    (Unit::FStop, Some(f)) => STOP.take(&mut v.fstop, f),
+                    _ => Err("camera takes a lens like 50mm and a stop like f2.8 here".into()),
                 }
+                .map_err(|msg| Error { span: at, msg })?;
                 continue;
             };
             if [FRAMING, HEIGHT, SIDE].iter().any(|t| table(t, w).is_some()) || ["up", "around", "fill"].contains(&w.as_str()) {
@@ -195,6 +196,9 @@ impl Builder<'_> {
         if long && TURNS.contains(&way) {
             return err(at, format!("{way} takes an angle in degrees"));
         }
+        if TURNS.contains(&way) && by.abs() > MOST_TURNED {
+            return err(at, format!("{way} {by}: that is {:.0} times around in one shot; {MOST_TURNED} degrees are the most", (by / 360.0).abs()));
+        }
         // `push 20` and `push 20%` mean the same.
         let bare = !long && !TURNS.contains(&way) && by.abs() > 1.0;
         Ok(Move { way, by: sign * if bare { by * 0.01 } else { by }, long })
@@ -225,6 +229,9 @@ impl Builder<'_> {
             "fill" => {
                 let n = args.number(self, w, at)?;
                 v.fill = if n > 4.0 { n * 0.01 } else { n };
+                if !(0.0..=MOST_FILLED).contains(&v.fill) || v.fill == 0.0 {
+                    return err(at, format!("fill {:.0}%: 100% is as high or wide as the picture, {:.0}% the most; for a part of it say on a.b or from x,y,z", v.fill * 100.0, MOST_FILLED * 100.0));
+                }
             }
             "shift" => {
                 let n = args.numbers(self, w, at)?;
@@ -266,6 +273,38 @@ impl Builder<'_> {
         Ok(())
     }
 }
+
+/// What a shot has one of: how it is called and written, and between which
+/// values there are any.
+struct One {
+    name: &'static str,
+    two: &'static str,
+    told: fn(f32) -> String,
+    least: f32,
+    most: f32,
+}
+const LENS: One = One { name: "lens", two: "two lenses", told: |v| format!("{}mm", (v * 100.0).round() / 100.0), least: 3.0, most: 3000.0 };
+const STOP: One = One { name: "stop", two: "two stops", told: |v| format!("f{v}"), least: 0.7, most: 128.0 };
+
+impl One {
+    fn take(&self, is: &mut Option<f32>, v: f32) -> std::result::Result<(), String> {
+        let told = self.told;
+        if let Some(other) = is {
+            return Err(format!("{} for one shot: {} and {}", self.two, told(*other), told(v)));
+        }
+        if !(self.least * 0.999..=self.most * 1.001).contains(&v) {
+            return Err(format!("there is no {} like {}: they go from {} to {}", self.name, told(v), told(self.least), told(self.most)));
+        }
+        *is = Some(v);
+        Ok(())
+    }
+}
+
+/// The most a camera turns in one shot, degrees.
+const MOST_TURNED: f32 = 1080.0;
+/// The largest share of the picture that a subject is asked to fill. Closer up
+/// the lens would be inside of it.
+const MOST_FILLED: f32 = 2.5;
 
 /// The object or the part of one an argument speaks of: `mug`, `mug.handle`.
 pub(crate) fn spoken(e: &Expr) -> Option<String> {

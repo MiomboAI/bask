@@ -2,9 +2,10 @@
 //! and colour, and the view all around it. The tool for building sets.
 
 use crate::args::Args;
+use crate::phrase::short;
 use crate::source::list;
 use em_base::{color, img, v3, Xf, V3};
-use em_lang::{Cache, Film, Kind};
+use em_lang::{Cache, Film, Kind, Sight};
 use em_post::expose::Paper;
 use em_post::{develop, still, to_bytes, Exposure};
 use em_render::env::{texel_angle, texel_dir};
@@ -36,8 +37,10 @@ fn text(args: &Args) -> Result<String, String> {
 pub fn light(args: &Args) -> Result<(), String> {
     let fail = |e: Vec<em_lang::Error>| list(args.file(), &e);
     let film = Film::compile(&text(args)?).map_err(fail)?;
-    let mut scene = film.stage(0, Cache::default()).map_err(fail)?.scene(0).map_err(fail)?;
-    let camera = Camera { xf: [Xf::translate(SPOT); 2], panorama: true, flaws: 0.0, ..Camera::default() };
+    let mut stage = film.stage(0, Cache::default()).map_err(fail)?;
+    let spot = clear(&stage.survey().map_err(fail)?.sights);
+    let mut scene = stage.scene(0).map_err(fail)?;
+    let camera = Camera { xf: [Xf::translate(spot); 2], panorama: true, flaws: 0.0, ..Camera::default() };
     scene.camera = camera.clone();
     let spp = args.num("spp").expect("has a default");
     let set = Settings { w: W, h: H, spp: spp as u32, exact: true, ..Settings::default() };
@@ -49,7 +52,9 @@ pub fn light(args: &Args) -> Result<(), String> {
     };
     let sides = [("left", -V3::X), ("right", V3::X), ("front", V3::Z), ("back", -V3::Z), ("top", V3::Y)];
     let told: Vec<String> = sides.map(|(name, n)| (name, on(n))).map(|(n, e)| format!("{n} {}", tell(e))).into();
-    say!("lux on a side: {}", told.join(", "));
+    // Only somewhere else is worth a word.
+    let place = if spot == SPOT { String::new() } else { format!(" {} cm up", short(spot.y)) };
+    say!("lux on a side{place}: {}", told.join(", "));
     // Around the front of an upright cylinder, as the eye judges a cup.
     let around = (-6..=6).map(|i| (i as f32 / 24.0 * TAU).sin_cos()).map(|(s, c)| (s, c, on(v3(s, 0.0, c)).luma()));
     let around: Vec<_> = around.collect();
@@ -65,6 +70,16 @@ pub fn light(args: &Args) -> Result<(), String> {
         img::write_png(&mut file, W, H, &rgb).map_err(|e| format!("{out}: {e}"))?;
     }
     Ok(())
+}
+
+/// The spot, or as far above whatever of the film stands there.
+fn clear(things: &[Sight]) -> V3 {
+    let over = |s: &&Sight| {
+        let (lo, hi) = (s.at - s.size * 0.5, s.at + s.size * 0.5);
+        lo.x < SPOT.x && SPOT.x < hi.x && lo.z < SPOT.z && SPOT.z < hi.z && lo.y < SPOT.y
+    };
+    let top = things.iter().filter(over).map(|s| s.at.y + s.size.y * 0.5).fold(0.0, f32::max);
+    v3(SPOT.x, SPOT.y + top, SPOT.z)
 }
 
 /// Lux and the nearest colour temperature.

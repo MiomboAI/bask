@@ -16,4 +16,4 @@ table walnut
   coffee_bean at -9.5,11
 light left high soft
 light back right -1 warm
-shot 4s 85mm f4 on d close up 20 push 8%
+shot 4s 70mm f5.6 on dish up 24 fill 62% push 8%

@@ -90,6 +90,8 @@ pub(crate) struct Surroundings {
     /// Whether it has lamps of its own.
     pub lamps: bool,
     pub walls: Rc<Solid>,
+    /// The furniture under the film's own things, if they are on any.
+    pub stand: Rc<Solid>,
     /// Parts that stay real.
     pub near: Group,
     pub shades: Vec<Shade>,
@@ -203,6 +205,7 @@ impl Vantage {
         // Nothing at all outside is an even, dim, warm glow.
         let env = sky.or(set.outside).unwrap_or(Env::Uniform(v3(1.12, 0.98, 0.82) * 22.0));
         let (name, haze, shades) = (set.name, set.haze, set.shades);
+        let stand = Solid::new(set.stand.clone());
         // Under a roof, light goes from wall to wall and out at the window. A
         // picture of some of the walls keeps sending what would have been
         // lost, so either all of them are real or none.
@@ -218,7 +221,7 @@ impl Vantage {
         near.append(&set.stand, 0x73_7461_6e64);
         if far.pieces.is_empty() {
             near.append(&far, 0);
-            return Surroundings { name, lamps: lamps_on, walls, near, shades, env, haze };
+            return Surroundings { name, lamps: lamps_on, walls, stand, near, shades, env, haze };
         }
         // What stays real is not in the picture, and yet it shades and lights
         // the rest: without the roof, a far wall would stand in the sun. The
@@ -234,7 +237,7 @@ impl Vantage {
         far.append(&unseen, 0x6e65_6172);
         let scene = far.into_scene(Scene { env, ..Scene::default() });
         let env = Env::Backdrop(Arc::new(Backdrop { scene, center: self.center, width: DETAIL }));
-        Surroundings { name, lamps: lamps_on, walls, near, shades, env, haze }
+        Surroundings { name, lamps: lamps_on, walls, stand, near, shades, env, haze }
     }
 
     /// Small enough in angle, and blurred enough, for a panorama.

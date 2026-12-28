@@ -24,7 +24,7 @@ if git diff --name-only main...HEAD | grep -qvE '^(README[.]md|LICENSE|docs/.*[.
   passed=$(nice tools/test) || { echo "$passed"; echo "not landed"; exit 1; }
   echo "$passed"
   wait $build || { echo "no release build: not landed"; exit 1; }
-  printf '%s\n' scenes/*.em | nice xargs -P 4 -I{} sh -c 'tools/em check {} > /dev/null || { echo "{} no longer compiles"; exit 1; }' ||
+  printf '%s\n' scenes/*.em | nice xargs -P 4 -I{} sh -c 'said=$(tools/em check {} 2>&1) || { echo "{} is not faultless:"; echo "$said" | grep -v "^ "; exit 1; }' ||
     { echo "not landed"; exit 1; }
 fi
 git -C "$main" merge --ff-only "$branch"

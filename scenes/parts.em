@@ -10,6 +10,6 @@ table slate
   bearing at 9,-1
   hand at -.5,7.4 turn 90
   screw .5 .3 blued at 5,6
-shot 4s 85mm f8 on gear spring bolt high fill 120% push
+shot 4s 85mm f8 on gear spring bolt high fill 85% push
 light left high soft
 light right low warm -1.5

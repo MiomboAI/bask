@@ -368,3 +368,22 @@ fn what_lies_is_stood_up_in_a_bunch() {
         assert!(high > 14.0 && wide(high - 2.5, high + 1.0) > 2.0 && wide(0.0, 1.5) < 1.6, "{high}");
     }
 }
+
+/// A ring drawn around its own middle hangs from nothing: tilted, it lies on
+/// what is under it wherever it goes.
+#[test]
+fn a_tilted_ring_lies_on_the_ground() {
+    for (around, ground) in [("void", 0.0), ("studio", 0.0), ("table\n", 74.0)] {
+        let inside = if ground > 0.0 { "  " } else { "" };
+        let f = Film::compile(&format!("{around}\n{inside}r = tube 14*cos(u*2*pi),0,14*sin(u*2*pi) radius 4.5 steel tilt 28\nshot 1s")).unwrap();
+        let mut stage = f.stage(0, Cache::default()).unwrap();
+        let v = stage.survey().unwrap();
+        let r = v.sights.iter().find(|s| s.name == "r").unwrap();
+        let scene = &v.scene;
+        // The ring is the only thing of steel.
+        let ring = scene.items.iter().find(|i| i.materials.iter().any(|m| m.name == "steel")).unwrap();
+        let low = ring.shape.mesh.p.iter().map(|p| ring.xf[0].point(*p).y).fold(f32::INFINITY, f32::min);
+        assert!((low - ground).abs() < 0.1, "{around}: {low} {r:?}");
+        assert!(v.adrift.is_empty(), "{around}: {:?}", v.adrift);
+    }
+}

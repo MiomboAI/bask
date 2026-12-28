@@ -4,7 +4,7 @@
 
 use crate::phrase::{few, short, size, whole};
 use em_base::V3;
-use em_lang::{Event, Lighting, Missed, Rest, Sight, Survey, What};
+use em_lang::{Adrift, Clash, Event, Lighting, Missed, Off, Rest, Sight, Survey, What};
 
 /// `softlight left, candle; kitchen: window left, clear sky, sun 20 up left`
 pub fn light(l: &Lighting) -> String {
@@ -119,21 +119,49 @@ fn named(on: &Option<String>) -> &str {
     on.as_deref().unwrap_or("the ground")
 }
 
+/// `outlines touch: mug + jug; move one or the camera`: no mistake, but it
+/// makes a picture look flat.
+pub fn hint(v: &Survey) -> Option<String> {
+    let touching: Vec<_> = v.touching.iter().map(|(a, b)| format!("{a} + {b}")).collect();
+    (!touching.is_empty()).then(|| format!("outlines touch: {}; move one or the camera", few(&touching)))
+}
+
+/// `ball is 25 cm above the floor`, `box is 20 of 40 cm deep in the floor`,
+/// and what puts it right.
+fn footing(a: &Adrift) -> String {
+    let cure = |drawn: &str| if a.drawn { drawn.to_string() } else { "without a height it stands there".into() };
+    match &a.off {
+        Off::Above(None) => format!("{} hangs in the air, there is nothing under it", a.name),
+        Off::Above(Some((by, on))) => format!("{} hangs {} cm above {on}: {}", a.name, short(tenth(*by)), cure("it is drawn that high above its own y 0")),
+        Off::In(by, tall, on) => {
+            format!("{} is {} of {} cm deep in {on}: {}", a.name, short(tenth(*by)), short(tenth(*tall)), cure("it is drawn below its own y 0"))
+        }
+    }
+}
+
+/// To a tenth of a centimetre, and what is small to a hundredth.
+fn tenth(v: f32) -> f32 {
+    if v < 1.0 { v } else { (v * 10.0).round() / 10.0 }
+}
+
 /// What is probably not meant.
 pub fn complaints(v: &Survey) -> Vec<String> {
-    let cuts = match &v.collisions[..] {
+    let footing: Vec<String> = v.adrift.iter().map(footing).collect();
+    // What is in the floor has been told.
+    let told = |c: &&Clash| v.adrift.iter().any(|a| matches!(&a.off, Off::In(_, _, on) if [&c.a, &c.b].contains(&&a.name) && [&c.a, &c.b].contains(&on)));
+    let cuts = match &v.collisions.iter().filter(|c| !told(c)).collect::<Vec<_>>()[..] {
         [] => None,
-        [(a, b)] => Some(format!("{a} and {b} cut through each other")),
+        [c] => Some(format!("{} and {} cut through each other, {} cm along {}", c.a, c.b, short(tenth(c.deep)), c.along)),
         all => {
-            let pairs: Vec<_> = all.iter().map(|(a, b)| format!("{a} + {b}")).collect();
+            let pairs: Vec<_> = all.iter().map(|c| format!("{} + {}", c.a, c.b)).collect();
             Some(format!("cut through each other: {}", few(&pairs)))
         }
     };
-    let touching: Vec<_> = v.touching.iter().map(|(a, b)| format!("{a} + {b}")).collect();
-    let touching = (!touching.is_empty()).then(|| format!("outlines touch in the picture: {}; move one or the camera", few(&touching)));
-    let cramped = v.cramped.map(|f| format!("no room to step back so far: a {f:.0}mm lens would show as much"));
+    // An empty room is shown as far as it goes.
+    let cramped = v.cramped.filter(|_| v.things).map(|f| format!("no room to step back so far: a {f:.0}mm lens would show as much"));
     let under = v.buried_in.iter().map(|o| format!("the camera is in or under {o}"));
-    let blurred = !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > 3.0);
+    // Lamps far out of focus are a picture in themselves.
+    let blurred = !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > 3.0) && v.lighting.lamps.iter().all(|l| l.from.is_some());
     let unseen = v.things && !v.sights.iter().chain(&v.later).any(Sight::shows);
     // What never shows at all is told among what is missing.
     let gone = |e: &Event| !v.seen(e).is_some_and(Sight::shows) && v.missed.iter().all(|m| m.name != e.name);
@@ -142,22 +170,41 @@ pub fn complaints(v: &Survey) -> Vec<String> {
         _ => None,
     });
     let picture = match (unseen, blurred) {
-        (true, _) => Some("nothing you made is in the picture"),
-        (_, true) => Some("nothing you made is in focus"),
+        (true, _) => Some("nothing you made is in the picture".into()),
+        (_, true) => Some(focus(v)),
         _ => None,
     };
-    let missed = if unseen { None } else { missing(&v.missed) };
-    cuts.into_iter().chain(touching).chain(cramped).chain(under).chain(missed).chain(lost).chain(picture.map(String::from)).collect()
+    // From within a thing that is all one sees.
+    let missed: Vec<Missed> = v.missed.iter().filter(|m| m.by.as_ref().is_none_or(|by| !v.buried_in.contains(by))).cloned().collect();
+    let missed = if unseen { vec![] } else { missing(&missed) };
+    footing.into_iter().chain(cuts).chain(cramped).chain(under).chain(missed).chain(lost).chain(picture).chain(exposed(v)).collect()
 }
 
-/// `not in the picture: fork, napkin; behind other things: pea`, of what the
+/// `nothing you made is in focus: that is at 30 cm, mug at 153 cm`
+fn focus(v: &Survey) -> String {
+    let (c, first) = (&v.scene.camera, &v.sights[0]);
+    let away = -(first.at - c.xf[0].o).dot(c.xf[0].z);
+    format!("nothing you made is in focus: that is at {:.0} cm, {} at {away:.0} cm", c.focus[0], first.name)
+}
+
+/// The meter sets every picture to be as bright as it should be; so far from
+/// that there is little left to see.
+const STOPS: f32 = 3.0;
+
+fn exposed(v: &Survey) -> Option<String> {
+    let ev = v.scene.look.ev;
+    let what = if ev < 0.0 { "dark" } else { "bright" };
+    (ev.abs() >= STOPS).then(|| format!("ev {}: the picture is {} times as {what} as the light asks for", short(ev), whole(2f32.powf(ev.abs()))))
+}
+
+/// `not in the picture: fork, napkin` and `hidden: pea behind mug`, of what the
 /// shot itself speaks of.
-fn missing(all: &[Missed]) -> Option<String> {
-    let named = |hidden: bool| all.iter().filter(|m| m.own && m.hidden == hidden).map(|m| m.name.clone()).collect::<Vec<_>>();
-    let told = |what: &str, names: &[String]| (!names.is_empty()).then(|| format!("{what}: {}", few(names)));
-    let both = [told("not in the picture", &named(false)), told("hidden behind other things", &named(true))];
-    let both: Vec<String> = both.into_iter().flatten().collect();
-    (!both.is_empty()).then(|| both.join("; "))
+fn missing(all: &[Missed]) -> Vec<String> {
+    let own = || all.iter().filter(|m| m.own);
+    let out: Vec<String> = own().filter(|m| !m.hidden).map(|m| m.name.clone()).collect();
+    let behind = |m: &Missed| format!("{} behind {}", m.name, m.by.as_deref().unwrap_or("something"));
+    let hidden: Vec<String> = own().filter(|m| m.hidden).map(behind).collect();
+    [("not in the picture", out), ("hidden", hidden)].into_iter().filter(|l| !l.1.is_empty()).map(|(what, names)| format!("{what}: {}", few(&names))).collect()
 }
 
 #[cfg(test)]
@@ -198,11 +245,65 @@ mod tests {
         assert_eq!(moves, ["ball moves from -30,0,20 to 10,0,20", "c turns", "honey pours onto a 1-3 s"]);
     }
 
+    /// One slip in an otherwise faultless film, and what is said about it.
+    #[test]
+    fn slips_are_found_and_nothing_else_is() {
+        const SHOT: &str = "shot 1s 50mm on a";
+        let film = |b: &str, shot: &str| format!("studio\na = box 40 red at 0,0\n{b}\n{shot}");
+        let ball = "b = ball 20 blue at 60,0";
+        let slips = [
+            (film("b = ball 20 blue at 60,25,0", SHOT), "b hangs 25 cm above the floor: without a height it stands there"),
+            (film("b = box 30 blue at 60,-15,0", SHOT), "b is 15 of 30 cm deep in the floor: without a height it stands there"),
+            (film("b = tube 60,9,-20 60,9,20 radius 9\nc = tube -60,0,-20 -60,0,20 radius 9", SHOT), "c is 9 of 18 cm deep in the floor: it is drawn below its own y 0"),
+            (film("b = ball 20 blue at 400,0", SHOT), "not in the picture: b"),
+            (film("b = ball 8 blue at 0,-40", "shot 1s 50mm level front on a"), "hidden: b behind a"),
+            (film("b = ball 20 blue at 25,0", SHOT), "a and b cut through each other, 14"),
+            (film(ball, "shot 1s 50mm on a ev -5"), "ev -5: the picture is 32 times as dark as the light asks for"),
+            (film(ball, "shot 1s 50mm on a ev 5"), "ev 5: the picture is 32 times as bright as the light asks for"),
+            (film(ball, "shot 1s 50mm from 0,20,0 on b"), "the camera is in or under a"),
+            (film(ball, "shot 1s 85mm f1.4 on a focus 30"), "nothing you made is in focus: that is at 29 cm, a at "),
+            (film(ball, "shot 1s 50mm from 0,90,300 to 0,90,900"), "nothing you made is in the picture"),
+            ("table\nmug at 0,90,0\nshot 1s 35mm on table".into(), "mug hangs 16 cm above table: without a height it stands there"),
+            ("sheet 900,900\na = box 40 at 0,0\nb = box 40 red at 60,-20,0\nsun 40 left\nshot 1s on a".into(), "b is 20 of 40 cm deep in sheet: without a height it stands there"),
+        ];
+        for (src, said) in slips {
+            let all = complaints(&survey(&src));
+            assert!(all.len() == 1 && all[0].starts_with(said), "{src}\n{all:?}\nand not {said}");
+        }
+        let faultless = [
+            film(ball, SHOT),
+            film("ring 6 radius 60 ball 6", SHOT),
+            film("ball 5 at 0,40,0", SHOT),
+            film("cyl 1 60 at 40,0\nbox 30,2,20 at 48,60,0", SHOT),
+            film("tube 40,1,0 40,60,0 60,60,0 radius 1\nball 4 at 60,51,0", SHOT),
+            film("r = tube 14*cos(u*2*pi),0,14*sin(u*2*pi) radius 4.5 steel at 60,0 tilt 28", SHOT),
+            film("for i 30\n  ball 1 at -60+4*i,20+3*i,-30", SHOT),
+            "void\nball 5 at 0,20,0\nball 5 at 30,-9,0\nshot 1s".into(),
+            film("b = box 60,3,60 oak at 70,40,0\nc = cyl 2 40 steel at 70,0,0", "shot 1s 35mm on a b"),
+            film("bulb 3 lumens 400 at 0,190,90\nbulb 3 lumens 400 at 60,30,0", SHOT),
+            "table\n  mug with coffee\n    spoon in mug\n  plate\n    pile 5 apple\n  candle\nshot 1s".into(),
+            "wall = box 300,240,10 at 0,-3,-60\nbox 60,40,3 oak at 0,120,-53.4\nsheet 900,900 at 0,0,0\nsun 40 left\nshot 1s 28mm on wall".into(),
+        ];
+        for src in faultless {
+            assert_eq!(complaints(&survey(&src)), [""; 0], "{src}");
+        }
+    }
+
+    #[test]
+    fn the_films_on_the_card_are_faultless() {
+        for e in include_str!("../../../docs/LANGUAGE.md").split("```").skip(1).step_by(2) {
+            let film = Film::compile(e).unwrap();
+            for s in 0..film.shots.len() {
+                assert_eq!(complaints(&film.stage(s, Cache::default()).unwrap().survey().unwrap()), [""; 0], "shot {} of\n{e}", s + 1);
+            }
+        }
+    }
+
     #[test]
     fn what_is_named_and_not_seen_is_complained_about() {
         let told = |src: &str| complaints(&survey(src));
         let all = told("a = box 10\nb = box 4 at 90,0\nc = box 4 at 0,-20\nshot 2s 85mm level front close on a");
-        assert_eq!(all, ["not in the picture: b; hidden behind other things: c"]);
+        assert_eq!(all, ["not in the picture: b", "hidden: c behind a"]);
         // What is never in the picture need not be told twice.
         assert_eq!(told("a = box 5 at 0,0\ndrop ball 2 from 90,20,0\nshot 2s 50mm close on a"), ["not in the picture: drop of ball"]);
         let all = told("a = box 20,8,20\nball 2 loose push 90,0,0 at 4,0 on a\nshot 3s 85mm close on a");

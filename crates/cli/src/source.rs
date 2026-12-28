@@ -11,6 +11,9 @@ pub struct Source {
 impl Source {
     pub fn open(args: &Args) -> Result<Source, String> {
         let film = Film::compile(&args.source()?).map_err(|e| list(args.file(), &e))?;
+        if film.is_blank() {
+            return Err(format!("{}: there is nothing in it to be filmed; say what there is and for how long, as in 'mug' and, on a line of its own, 'shot 4s'", args.file()));
+        }
         Ok(Source { file: args.file().into(), film })
     }
 

@@ -31,7 +31,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// The file that a film is written in; others are those of the library.
-const OWN: u16 = 0;
+pub(crate) const OWN: u16 = 0;
 
 /// Definitions available to a film: the standard library plus its own.
 #[derive(Default)]
@@ -459,7 +459,9 @@ impl<'a> Builder<'a> {
         }
         // Size first: what stands on the object keeps its own size.
         let bounds = own.bounds();
-        place.hangs = bounds.center().y < 0.0;
+        // Its body is below the point that holds it. What is only drawn around
+        // that point stands like anything else.
+        place.hangs = bounds.center().y < -0.2 * bounds.size().y;
         if self.env.voice == Voice::Film && self.lib.defs.get(&c.head).is_some_and(|d| d.span.file != OWN) {
             place.put_down(&own, self.env.seed as u32);
         }
@@ -766,7 +768,7 @@ impl<'a> Builder<'a> {
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
         let want: Vec<_> = wants(p.params).chain([(WARP.to_string(), Want::Field)]).collect();
         let got = self.arguments(p.name, &want, p.points, args, names)?;
-        let mut a = prims::Args { points: got.points, traced: got.traced, ..Default::default() };
+        let mut a = prims::Args { points: got.points, traced: got.traced, asked: self.env.voice != Voice::Library, ..Default::default() };
         for (n, d) in p.params {
             match (got.vals.get(*n), d) {
                 (Some(v), _) => a.vals.insert(n.to_string(), v.clone()),
@@ -774,7 +776,7 @@ impl<'a> Builder<'a> {
                 (None, D::Off) => a.vals.insert(n.to_string(), Val::k(0.0)),
                 (None, D::Text) => return err(at, format!("{0} needs its letters in quotes: {0} \"OPEN\" 12", p.name)),
                 (None, D::Req | D::Size) => return err(at, format!("{} needs {n}", p.name)),
-                (None, D::Field | D::Mat) => None,
+                (None, D::Field | D::Fields | D::Mat) => None,
             };
         }
         let mut bend = None;
@@ -795,7 +797,7 @@ impl<'a> Builder<'a> {
         }
         key = bend.as_ref().map_or(key, |f| hash::combine64(key, f.key()));
         let make = || {
-            let mut m = (p.make)(&a)?;
+            let mut m = a.make(p)?;
             if let Some(b) = &bend {
                 shape::warp(&mut m, b);
             }
@@ -851,6 +853,7 @@ fn wants(params: &'static [(&'static str, D)]) -> impl Iterator<Item = (String, 
         let want = match d {
             D::Off => Want::Switch,
             D::Field => Want::Field,
+            D::Fields => Want::Fields,
             D::Mat => Want::Mat,
             D::Num(_) if i > 0 => Want::Named,
             D::Req | D::Num(_) => Want::Number,

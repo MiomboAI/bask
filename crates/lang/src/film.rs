@@ -1,11 +1,11 @@
 //! Whole programs: definitions, shots, and the scene at any instant.
 
 use crate::ast::*;
-use crate::build::{is_taken, Builder, Cache, Library, Names, STAGE};
+use crate::build::{is_taken, Builder, Cache, Library, Names, OWN, STAGE};
 use crate::error::Error;
 use crate::eval::{Clock, COLORS};
 use crate::events::{Event, Story};
-use crate::group::Group;
+use crate::group::{Group, Solid};
 use crate::idiom;
 use crate::lexicon::{self, Entry, File};
 use crate::listed::{self, gathered, Listed};
@@ -17,7 +17,7 @@ use crate::scenery::{self, Surroundings, Vantage};
 use crate::sims::{Act, Air, Physics, MOUTH};
 use crate::sound;
 use crate::stage::{side, Fit, Subject};
-use crate::survey::{self, Lamp, Lighting, Missed, Picture, Sight};
+use crate::survey::{self, Adrift, Clash, Ground, Lamp, Lighting, Missed, Picture, Sight};
 use crate::title;
 use crate::traces;
 use crate::view::{Rig, Site};
@@ -54,6 +54,8 @@ pub(crate) const STD: &[File] = &[
 /// thing.
 pub(crate) const MATERIALS: &str = "materials";
 
+/// Seconds that a shot may take: a frame at the least.
+const SHOT: std::ops::RangeInclusive<f32> = 0.04..=3600.0;
 /// Fraction of the frame interval during which the shutter is open.
 const SHUTTER: f32 = 0.5;
 /// White balance outdoors, kelvin. A photographer leaves the camera on
@@ -198,6 +200,7 @@ impl Film {
                     for a in &c.args {
                         match &a.e {
                             Expr::Num(d, _) if from => shot.start = *d,
+                            Expr::Num(d, _) if !SHOT.contains(d) => errors.push(Error { span: a.span, msg: format!("a shot takes from {} to {} seconds, not {d}", SHOT.start(), SHOT.end()) }),
                             Expr::Num(d, _) => shot.dur = *d,
                             Expr::Name(n) if n == "from" => from = true,
                             _ => errors.push(Error { span: a.span, msg: "shot takes a length: shot 4s, or shot 4s from 10s".into() }),
@@ -291,6 +294,11 @@ impl Film {
             names.sort();
             names
         })
+    }
+
+    /// Is there nothing in it, neither things nor a place nor letters?
+    pub fn is_blank(&self) -> bool {
+        self.shots.iter().all(|s| !s.card && s.common.is_empty() && s.body.is_empty())
     }
 
     pub fn frames(&self, shot: usize) -> usize {
@@ -421,6 +429,8 @@ struct Moment {
     camera: Option<Cmd>,
     lights: Vec<(Cmd, Span)>,
     air: Vec<(Cmd, Span)>,
+    /// It has a sky over it, not a roof, unless it names a place.
+    outdoors: bool,
     /// The set it plays in.
     place: Option<(Cmd, Span)>,
     look: Look,
@@ -437,12 +447,8 @@ impl Moment {
 
     /// The place asked for, or the one that suits what there is.
     fn setting(&self) -> Option<(Cmd, Span)> {
-        let usual = || scenery::usual(self.outdoors(), !self.lights.is_empty(), &self.things());
+        let usual = || scenery::usual(self.outdoors, !self.lights.is_empty(), &self.things());
         self.place.clone().or_else(|| usual().map(|c| (c, Span::default())))
-    }
-
-    fn outdoors(&self) -> bool {
-        self.air.iter().any(|a| matches!(a.0.head.as_str(), "sun" | "moon" | "sky"))
     }
 
     /// The camera statement; without one everything is shown.
@@ -471,7 +477,9 @@ pub struct Survey {
     pub lighting: Lighting,
     pub events: Vec<Event>,
     /// Objects that cut through each other.
-    pub collisions: Vec<(String, String)>,
+    pub collisions: Vec<Clash>,
+    /// Objects in the picture that hang in the air or are in the floor.
+    pub adrift: Vec<Adrift>,
     /// Objects whose outlines run along each other in the picture.
     pub touching: Vec<(String, String)>,
     /// Objects the camera is in or under when the shot begins.
@@ -551,6 +559,10 @@ fn lamp_seed(i: usize) -> u64 {
     hash::combine64(3, i as u64)
 }
 
+fn is_sky(c: &Cmd) -> bool {
+    matches!(c.head.as_str(), "sun" | "moon" | "sky")
+}
+
 /// Run all statements of a shot at scene time `t`.
 fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Builder<'c>, Moment) {
     cache.shapes.new_instant(t);
@@ -560,11 +572,15 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
     b.env.seed = 1;
     m.all = b.block(&film.shots[shot].common, None, &mut m.names);
     m.shared = m.names.values().count();
+    let common = b.deferred.len();
     // The same words make the same things in every shot.
     b.env.seed = 2;
     let own = b.block(&film.shots[shot].body, None, &mut m.names);
     m.all.append(&own, 0);
-    for (c, at) in std::mem::take(&mut b.deferred) {
+    for (i, (c, at)) in std::mem::take(&mut b.deferred).into_iter().enumerate() {
+        // Things that all shots share stay where they are when one of these
+        // has the sun lower: it shines in at the window.
+        m.outdoors |= is_sky(&c) && (i < common || m.shared == 0);
         match c.head.as_str() {
             "camera" => m.camera = Some(c),
             "light" => m.lights.push((c, at)),
@@ -580,11 +596,12 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
             _ => {}
         }
     }
-    if m.all.ground(0.0, 0.0).is_some() && !m.outdoors() {
+    if m.all.ground(0.0, 0.0).is_some() && !m.air.iter().any(|a| is_sky(&a.0)) {
         // Land lies under some sky.
         let sky = Cmd { head: "sky".into(), args: vec![], body: vec![], bind: None };
         m.air.push((sky, Span::default()));
     }
+    m.outdoors |= m.all.ground(0.0, 0.0).is_some();
     m.names.name_parts();
     (b, m)
 }
@@ -714,19 +731,21 @@ impl Stage<'_> {
         let [sights, halfway, later] = [0, 1, 2].map(|i| views[i].sights(&all[i]));
         let seen: Vec<&Sight> = sights.iter().chain(&halfway).chain(&later).collect();
         let own = self.own();
-        let missed = survey::missed(&all[0], &seen, &own);
+        let missed = survey::missed(&all[0], &seen, &own, &views[0]);
         let events = self.told(&stills, &own);
 
         let (first, camera) = (&stills[0].names, &stills[0].scene.camera);
         let set_up = self.fits.iter().map(|f| Lamp { name: f.fixture.name.clone(), from: Some(side(f.from)) });
         let lamps = set_up.chain(survey::shining(first).map(|name| Lamp { name, from: None })).collect();
         let about = survey::points(first, &self.rig.speaks_of(first));
-        let things = first.values().any(|n| !n.solid.group.pieces.is_empty());
+        let things = first.values().any(|n| !n.solid.group.pieces.is_empty() && n.solid.group.vistas.is_empty());
+        let adrift = self.adrift(&stills[0], &seen);
 
         Ok(Survey {
             things,
             lighting: survey::lighting(&views[0], self.place.as_ref(), &about, lamps),
             collisions: survey::collisions(first),
+            adrift,
             touching: outlines::touching(first, camera, self.aspect()),
             buried_in: survey::buries(first, camera.xf[0].o),
             cramped: self.rig.cramped(),
@@ -736,6 +755,30 @@ impl Stage<'_> {
             events,
             scene: stills.into_iter().next().expect("there are three").scene,
         })
+    }
+
+    /// What of all that is `seen` does not stand anywhere. What falls is on its
+    /// way.
+    fn adrift(&self, now: &Still, seen: &[&Sight]) -> Vec<Adrift> {
+        let place = self.place.as_ref();
+        let floor = place.map(|p| {
+            let mut all = p.near.clone();
+            all.append(&p.walls.group, 0);
+            Solid::new(all)
+        });
+        let stand = place.map(|p| Ground { name: "the table", solid: &p.stand, soft: false });
+        let floor = floor.as_deref().map(|solid| Ground { name: "the floor", solid, soft: false });
+        let land = now.names.values().filter(|n| !n.solid.group.vistas.is_empty()).map(|n| Ground { name: &n.name, solid: &n.solid, soft: true });
+        let grounds: Vec<Ground> = stand.into_iter().chain(floor).filter(|g| !g.solid.group.is_empty()).chain(land).collect();
+        let asked = |kind: &str| self.film.lib.defs.get(kind).is_none_or(|d| d.span.file == OWN);
+        let shows = |l: &Listed| seen.iter().any(|s| s.shows() && (s.name == l.name || s.name.starts_with(&format!("{} x", l.it.name))));
+        let falls = |l: &Listed| self.acts().iter().any(|a| a.thing.name == l.name);
+        // What is draped or poured lies as it fell.
+        let lies = |l: &Listed| self.film.lib.mats.contains_key(&*l.it.kind) && !self.film.lib.defs.contains_key(&*l.it.kind);
+        let kept: HashSet<&str> = now.things.iter().filter(|l| shows(l) && !falls(l) && !lies(l)).map(|l| l.name.as_str()).collect();
+        let mut all = survey::adrift(&now.things, &grounds, asked);
+        all.retain(|a| kept.contains(a.name.as_str()));
+        all
     }
 
     /// What falls, is poured, rises or moves.
@@ -878,9 +921,23 @@ mod tests {
     }
 
     #[test]
+    fn what_shots_share_stays_in_its_room_when_one_has_another_sun() {
+        let of = |src: &str| {
+            let f = Film::compile(src).unwrap();
+            (0..f.shots.len()).map(|s| f.stage(s, Cache::default()).unwrap().place.map(|p| p.name)).collect::<Vec<_>>()
+        };
+        let room = Some("room".to_string());
+        assert_eq!(of("mug\nshot 1s\nshot 1s\n  sun 18:10"), [room.clone(), room.clone()]);
+        // A sky over the film, or over a shot with things of its own.
+        assert_eq!(of("mug\nsun 18:10\nshot 1s"), [None]);
+        assert_eq!(of("shot 1s\n  mug\nshot 1s\n  sun 18:10\n  mug"), [room, None]);
+        assert_eq!(of("mug\nshot 1s\n  sun 18:10\n  ground grass"), [None]);
+    }
+
+    #[test]
     fn the_camera_is_set_for_the_light_outdoors() {
         let white = |air: &str| {
-            let f = Film::compile(&format!("ball 3\nshot 1s 50mm on ball\n  {air}")).unwrap();
+            let f = Film::compile(&format!("ball 3\n{air}\nshot 1s 50mm on ball")).unwrap();
             f.stage(0, Cache::default()).unwrap().scene(0).unwrap().look.white
         };
         assert_eq!([white("sun 20"), white("moon 20"), white("light soft")], [DAYLIGHT, MOONLIGHT, 0.0]);

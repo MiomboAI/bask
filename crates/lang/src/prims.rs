@@ -24,6 +24,8 @@ pub enum D {
     Off,
     /// An expression over `p`, compiled rather than evaluated.
     Field,
+    /// One or more of them.
+    Fields,
     /// A second material, for mesh slot 1.
     Mat,
 }
@@ -43,6 +45,9 @@ pub struct Args {
     pub points: Vec<Vec<f32>>,
     /// The points lie close together and need no smoothing.
     pub traced: bool,
+    /// The film itself asks for it and is told what cannot be. What the
+    /// library is made of gives way instead: a cup of any size is a cup.
+    pub asked: bool,
     pub fields: HashMap<String, Program>,
 }
 
@@ -80,12 +85,33 @@ impl Args {
             .collect()
     }
     /// Segments for a round thing of radius `r`: fine enough for close-ups.
-    fn segments(&self, r: f32) -> usize {
-        match self.num("seg") as usize {
-            0 => (64.0 + 24.0 * r.max(0.0).sqrt()).min(256.0) as usize,
-            n => n.clamp(3, 1024),
+    fn segments(&self, r: f32) -> Result<usize, String> {
+        match self.num("seg") {
+            0.0 => Ok((64.0 + 24.0 * r.max(0.0).sqrt()).min(256.0) as usize),
+            n if self.asked && !(3.0..=1024.0).contains(&n) => Err(format!("seg {n}: what is round has 3 to 1024 sides")),
+            n => Ok((n as usize).clamp(3, 1024)),
         }
     }
+    /// Lengths that are there have to be more than nothing, or nothing for the
+    /// moment, as while something grows.
+    fn lengths(&self, params: &[(&str, D)]) -> Result<(), String> {
+        let all = params.iter().filter(|p| matches!(p.1, D::Req | D::Size));
+        let bad = |n: &str| self.vals.get(n).and_then(|v| v.nums()).unwrap_or_default().into_iter().find(|v| *v < -1e-3 || v.is_nan());
+        match all.filter_map(|p| Some((p.0, bad(p.0)?))).next() {
+            Some((n, v)) if self.asked => Err(format!("{n} is {}: a length is more than 0", short(v))),
+            _ => Ok(()),
+        }
+    }
+    /// Make it, unless it cannot be.
+    pub fn make(&self, p: &Prim) -> Result<Mesh, String> {
+        self.lengths(p.params)?;
+        (p.make)(self)
+    }
+}
+
+/// A number as one would write it down.
+fn short(v: f32) -> f32 {
+    (v * 100.0).round() / 100.0
 }
 
 fn lift(mut m: Mesh, y: f32) -> Mesh {
@@ -107,6 +133,10 @@ pub const PRIMS: &[Prim] = &[
                 r if r < 0.0 => (s.x.min(s.y).min(s.z) * 0.04).min(0.3),
                 r => r,
             };
+            let most = 0.5 * s.x.min(s.y).min(s.z);
+            if a.asked && r > most * 1.001 + 1e-3 {
+                return Err(format!("round {} is more than half of its smallest side, {}", short(r), short(most)));
+            }
             Ok(shapes::rounded_box(s, r, 4))
         },
     },
@@ -116,7 +146,7 @@ pub const PRIMS: &[Prim] = &[
         points: false,
         make: |a| {
             let r = a.num("radius");
-            Ok(lift(shapes::sphere(r, a.segments(r)), r))
+            Ok(lift(shapes::sphere(r, a.segments(r)?), r))
         },
     },
     Prim {
@@ -127,13 +157,17 @@ pub const PRIMS: &[Prim] = &[
             let (r, h) = (a.num("radius"), a.num("height"));
             let top = if a.num("top") < 0.0 { r } else { a.num("top") };
             let edge = if a.num("round") < 0.0 { (r.min(h) * 0.04).min(0.2) } else { a.num("round") };
+            let hole = a.num("hole");
+            if a.asked && hole > 0.0 && hole >= r.min(top) {
+                return Err(format!("hole {} is as wide as the cylinder or wider: its radius is {}", short(hole), short(r.min(top))));
+            }
             // With a hole the outline starts and ends halfway up its wall.
-            let i = a.num("hole").min(r.min(top) * 0.99);
+            let i = hole.min(r.min(top) * 0.99);
             let p = match i > 0.0 {
                 true => vec![(i, h * 0.5), (i, 0.0), (r, 0.0), (top, h), (i, h), (i, h * 0.5)],
                 false => vec![(0.0, 0.0), (r, 0.0), (top, h), (0.0, h)],
             };
-            Ok(shapes::lathe(&fillet(&p, edge, false), a.segments(r)))
+            Ok(shapes::lathe(&fillet(&p, edge, false), a.segments(r)?))
         },
     },
     Prim {
@@ -199,7 +233,7 @@ pub const PRIMS: &[Prim] = &[
         name: "disc",
         params: &[("radius", Req), ("hole", Num(0.0)), ("seg", Num(0.0))],
         points: false,
-        make: |a| Ok(shapes::lathe(&[(a.num("radius"), 0.0), (a.num("hole"), 0.0)], a.segments(a.num("radius")))),
+        make: |a| Ok(shapes::lathe(&[(a.num("radius"), 0.0), (a.num("hole"), 0.0)], a.segments(a.num("radius"))?)),
     },
     Prim {
         name: "sheet",
@@ -234,7 +268,7 @@ pub const PRIMS: &[Prim] = &[
                 p = fillet(&p, a.num("round"), false);
             }
             let r = p.iter().fold(0.0f32, |m, q| m.max(q.0));
-            Ok(shapes::lathe(&p, a.segments(r)))
+            Ok(shapes::lathe(&p, a.segments(r)?))
         },
     },
     Prim {
@@ -257,8 +291,9 @@ pub const PRIMS: &[Prim] = &[
             }
             let p = fillet(&p, a.num("corner"), true);
             let r = a.num("hole");
-            let turn = std::f32::consts::TAU / a.segments(r) as f32;
-            let round = (0..a.segments(r)).map(|i| turn * i as f32).map(|a| (r * a.sin(), r * a.cos()));
+            let sides = a.segments(r)?;
+            let turn = std::f32::consts::TAU / sides as f32;
+            let round = (0..sides).map(|i| turn * i as f32).map(|a| (r * a.sin(), r * a.cos()));
             let hole = (r > 0.0).then(|| round.collect());
             Ok(shapes::extrude(&p, hole.as_slice(), a.num("height"), a.num("round")))
         },
@@ -318,12 +353,16 @@ pub const PRIMS: &[Prim] = &[
         // expressions is their intersection. `cut` takes away where it is
         // positive and shows the `inner` material there.
         name: "solid",
-        params: &[("size", Size), ("field", Field), ("cut", Field), ("inner", Mat), ("res", Num(0.0))],
+        params: &[("size", Size), ("field", Fields), ("cut", Fields), ("inner", Mat), ("res", Num(0.0))],
         points: false,
         make: |a| {
             let s = a.size("size");
             let body = a.fields.get("field").ok_or("solid needs an expression over p that is negative inside")?;
             let cut = a.fields.get("cut");
+            let all = body.outputs() + cut.map_or(0, |c| c.outputs());
+            if all >= nets::PARTS {
+                return Err(format!("solid takes {} expressions, not {all}: max(a,b) is where both are, min(a,b) where one of them is", nets::PARTS - 1));
+            }
             let res = if a.num("res") > 0.0 { a.num("res") } else { s.x.max(s.y).max(s.z) / 140.0 };
             let half = v3(s.x * 0.5, 0.0, s.z * 0.5);
             let b = Aabb::new(-half, half + v3(0.0, s.y, 0.0));

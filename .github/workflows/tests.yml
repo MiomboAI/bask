@@ -26,10 +26,13 @@ jobs:
         run: tools/test
       - name: Release build
         run: cargo build --release
-      - name: Every film compiles
+      - name: Every film is faultless, and what is measured compiles
         run: |
-          for film in scenes/*.em bench/scenes/*.em; do
-            target/release/em check "$film" > /dev/null || { echo "$film does not compile"; exit 1; }
+          for film in scenes/*.em; do
+            target/release/em check "$film" > said.txt || { echo "$film"; grep -v '^ ' said.txt; exit 1; }
+          done
+          for film in bench/scenes/*.em; do
+            target/release/em check "$film" | grep -q '^film ' || { echo "$film does not compile"; exit 1; }
           done
       - name: A small film with sound
         run: |

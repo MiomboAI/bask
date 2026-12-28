@@ -3,8 +3,8 @@
 use em_lang::Film;
 
 fn told(src: &str) -> Vec<(u32, String)> {
-    let film = Film::compile(src).unwrap_or_else(|e| panic!("{e:?}"));
-    film.proofread().into_iter().map(|e| (e.span.line, e.msg)).collect()
+    let all = Film::compile(src).map_or_else(|e| e, |film| film.proofread());
+    all.into_iter().map(|e| (e.span.line, e.msg)).collect()
 }
 
 #[test]
@@ -78,4 +78,35 @@ fn nobody_can_name_a_thing_like_a_word_of_the_language() {
     }
     // A look, a place and a word of the library may be called anything.
     assert!(Film::compile("def saucer\n  cyl 7 1\nsaucer").is_ok());
+}
+
+/// Numbers that nothing real has are slips, and are told where they stand.
+#[test]
+fn what_cannot_be_is_refused() {
+    let shot = |line: &str| (format!("mug\n{line}"), 2);
+    let thing = |line: &str| (format!("{line}\nshot 1s"), 1);
+    let all = [
+        (shot("shot -3s"), "a shot takes from 0.04 to 3600 seconds, not -3"),
+        (shot("shot 0s"), "a shot takes from 0.04 to 3600 seconds, not 0"),
+        (shot("sun 25:99"), "25:99 is no time of day"),
+        (shot("shot 1s 50mm 85mm"), "two lenses for one shot: 50mm and 85mm"),
+        (shot("shot 1s f2 f4"), "two stops for one shot: f2 and f4"),
+        (shot("shot 1s f0.1"), "there is no stop like f0.1: they go from f0.7 to f128"),
+        (shot("shot 1s 1mm"), "there is no lens like 1mm: they go from 3mm to 3000mm"),
+        (shot("shot 1s orbit 9999"), "orbit 9999: that is 28 times around in one shot; 1080 degrees are the most"),
+        (shot("shot 1s on mug fill 300%"), "fill 300%: 100% is as high or wide as the picture, 250% the most; for a part of it say on a.b or from x,y,z"),
+        (thing("cyl 20 40 hole 30"), "hole 30 is as wide as the cylinder or wider: its radius is 20"),
+        (thing("box 40 round 50"), "round 50 is more than half of its smallest side, 20"),
+        (thing("ball 20 seg 1"), "seg 1: what is round has 3 to 1024 sides"),
+        (thing("cyl 3 -5"), "height is -5: a length is more than 0"),
+        (thing("solid 9,9,9 len(p)-4 p.x-1 p.x-2 p.x-3 p.y-1 p.y-2 cut p.z-1 p.z-2"), "solid takes 7 expressions, not 8: max(a,b) is where both are, min(a,b) where one of them is"),
+        (thing("height 9,9 noise(p) noise(p*2)"), "height takes one expression over p, and noise(p*2) is a second one"),
+    ];
+    for ((src, line), said) in all {
+        assert_eq!(told(&src), [(line, said.to_string())], "{src}");
+    }
+    // The library bends to any size, and what grows begins with nothing.
+    for src in ["mug tall 1\nshot 1s", "ball t*2\nshot 1s", "sun 24:00\nball 3\nshot 1s", "box 4 round 2\nshot 1s 300mm f1.0 orbit -720 fill 250%"] {
+        assert!(told(src).is_empty(), "{src} {:?}", told(src));
+    }
 }

@@ -159,3 +159,17 @@ fn grain_runs_along_a_part_however_it_stands_in_the_object() {
     assert_eq!(changes(&i[0].materials[0]), [true, false, false]);
     assert_eq!(changes(&i[0].materials[1]), [false, true, false]);
 }
+
+/// `solid 4,4,4 A B cut C D` is what lies within A and within B, less what lies
+/// within both C and D.
+#[test]
+fn a_solid_heeds_all_its_expressions() {
+    let of = |words: &str| {
+        let m = items(&format!("solid 4,4,4 {words}"))[0].shape.mesh.clone();
+        (m.bounds().size(), m.tri.len())
+    };
+    let (size, n) = of("len(p.x,p.z)-1.5 p.y-2");
+    assert!((size.y - 2.0).abs() < 0.02 && (size.x - 3.0).abs() < 0.02, "{size:?}");
+    assert_eq!((size, n), of("(len(p.x,p.z)-1.5,p.y-2)"));
+    assert_eq!(of("len(p)-1.5 cut p.x-.5 p.z res .1"), of("len(p)-1.5 cut (p.x-.5,p.z) res .1"));
+}

@@ -36,6 +36,8 @@ pub enum Want {
     Mat,
     /// An expression over `p`.
     Field,
+    /// One or more of them: `solid 9,9,9 A B cut C D`.
+    Fields,
 }
 
 impl Want {
@@ -52,7 +54,7 @@ impl Want {
             Want::Text => matches!(v, Val::Text(_)),
             Want::Color => matches!(v, Val::Color(_)),
             Want::Value | Want::Thing => true,
-            Want::Switch | Want::Mat | Want::Field => false,
+            Want::Switch | Want::Mat | Want::Field | Want::Fields => false,
         }
     }
 
@@ -63,7 +65,7 @@ impl Want {
             Want::Text => "text in quotes",
             Want::Color => "a colour",
             Want::Mat => "a material, a colour or a treatment",
-            Want::Field => "an expression over p",
+            Want::Field | Want::Fields => "an expression over p",
             Want::Value | Want::Thing | Want::Switch => "a value",
         }
     }
@@ -136,6 +138,8 @@ struct Line<'l> {
     names: &'l Names,
     /// Words that have got their value.
     said: Vec<&'l str>,
+    /// The parameter that was named last, if it takes several expressions.
+    field: Option<&'l str>,
 }
 
 impl<'l> Line<'l> {
@@ -189,7 +193,7 @@ impl Builder<'_> {
         names: &Names,
     ) -> Result<Got> {
         let mut g = Got::default();
-        let mut l = Line { head, want, points, args, i: 0, names, said: vec![] };
+        let mut l = Line { head, want, points, args, i: 0, names, said: vec![], field: None };
         while l.i < args.len() {
             // Own names come first: `cyl r 1` in an object with a radius `r`
             // is not `cyl` with `r` of 1. Then those about the place; what a
@@ -282,9 +286,10 @@ impl Builder<'_> {
                 g.things.extend(next.and_then(|a| self.kind(&a.e)).map(|k| (name.clone(), k)));
                 l.i += 2;
             }
-            Want::Field => {
+            Want::Field | Want::Fields => {
                 let Some(a) = next else { return err(at, format!("{w} needs an expression")) };
                 g.fields.insert(name.clone(), (a.e.clone(), a.span));
+                l.field = Some(name.as_str()).filter(|_| *kind == Want::Fields);
                 l.i += 2;
             }
             Want::Mat => {
@@ -512,12 +517,16 @@ impl Builder<'_> {
             return Ok(false);
         }
         l.i += 1;
-        // Anything that reads `p` can only be a field.
-        if let Some((name, _)) = l.want.iter().find(|p| p.1 == Want::Field && !g.fields.contains_key(&p.0)) {
-            if mentions(e, "p") {
-                g.fields.insert(name.clone(), (e.clone(), *at));
-                return Ok(true);
+        // Anything that reads `p` can only be a field: one more of those behind
+        // `cut`, or else of the first.
+        let field = l.want.iter().find(|p| l.field.map_or(matches!(p.1, Want::Field | Want::Fields), |f| p.0 == f));
+        if let Some((name, kind)) = field.filter(|_| mentions(e, "p")) {
+            match g.fields.get_mut(name) {
+                None => drop(g.fields.insert(name.clone(), (e.clone(), *at))),
+                Some((all, _)) if *kind == Want::Fields => *all = both(all, e),
+                Some(_) => return err(*at, format!("{} takes one expression over p, and {e} is a second one", l.head)),
             }
+            return Ok(true);
         }
         if l.points && self.is_curve(e) {
             g.points.extend(self.curve(e, *at)?);
@@ -627,6 +636,12 @@ fn set(l: &Line, g: &mut Got, from: usize, name: &str, v: Val) -> Result<()> {
     g.edits.sets.extend(one.sets.iter().cloned());
     g.said.push(l.remark(from, one));
     Ok(())
+}
+
+/// Expressions side by side, as if they had been written `(a, b)`.
+fn both(all: &Expr, one: &Expr) -> Expr {
+    let each = |e: &Expr| if let Expr::Tuple(v) = e { v.clone() } else { vec![e.clone()] };
+    Expr::Tuple([each(all), each(one)].concat())
 }
 
 /// Set a parameter to a value of the kind it takes.

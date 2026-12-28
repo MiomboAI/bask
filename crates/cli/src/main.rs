@@ -35,7 +35,10 @@ use args::Args;
 fn main() {
     let done = Args::parse(std::env::args().skip(1)).and_then(run);
     if let Err(e) = done {
-        eprintln!("{e}");
+        // Without a message what is wrong has been said already.
+        if !e.is_empty() {
+            eprintln!("{e}");
+        }
         std::process::exit(1);
     }
 }

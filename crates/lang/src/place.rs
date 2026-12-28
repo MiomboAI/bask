@@ -386,10 +386,17 @@ fn next_to(obj: &Solid, word: &str, o: &Aabb, place: &Place, support: Option<&Rc
     p
 }
 
-/// Height at which `obj`, moved to `(x, z)`, just touches `base`: a corner of
-/// one meets the other, or two faces meet somewhere between their corners.
-/// Its parts below `floor` do not count.
+/// Height at which `obj`, moved to `(x, z)`, stands on `base`. Its parts below
+/// `floor` do not count.
 pub fn rest(obj: &Solid, base: &Solid, x: f32, z: f32, floor: f32) -> f32 {
+    let beside = || base.top_at(x, z).unwrap_or(base.bounds.hi.y) - obj.bounds.lo.y.max(floor);
+    contact(obj, base, x, z, floor).unwrap_or_else(beside) + AIR
+}
+
+/// Height at which the two just touch: a corner of one meets the other, or two
+/// faces meet somewhere between their corners. None if they are not over each
+/// other anywhere.
+pub fn contact(obj: &Solid, base: &Solid, x: f32, z: f32, floor: f32) -> Option<f32> {
     const N: usize = 5;
     let b = obj.bounds;
     let bottom_at = |x: f32, z: f32| obj.bottom_at(x, z).map(|y| y.max(floor));
@@ -402,8 +409,7 @@ pub fn rest(obj: &Solid, base: &Solid, x: f32, z: f32, floor: f32) -> f32 {
         Some(base.top_at(px + x, pz + z)? - bottom_at(px, pz)?)
     });
     let lift = feet.chain(peaks).chain(faces).fold(f32::NEG_INFINITY, f32::max);
-    let lift = if lift.is_finite() { lift } else { base.top_at(x, z).unwrap_or(base.bounds.hi.y) - b.lo.y.max(floor) };
-    lift + AIR
+    lift.is_finite().then_some(lift)
 }
 
 /// Things that touch have a little air between them, in cm, as real ones do.

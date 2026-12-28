@@ -154,7 +154,11 @@ fn number(c: &[char], i: &mut usize, span: Span) -> Result<Tok> {
     let is_digit = |k: usize| c.get(k).is_some_and(|d| d.is_ascii_digit());
     if c.get(*i) == Some(&':') && is_digit(*i + 1) {
         *i += 1;
-        return Ok(Tok::Num(v + digits(c, i) / 60.0, Unit::Clock));
+        let minutes = digits(c, i);
+        if v > 24.0 || minutes >= 60.0 {
+            return err(span, format!("{} is no time of day", c[s..*i].iter().collect::<String>()));
+        }
+        return Ok(Tok::Num(v + minutes / 60.0, Unit::Clock));
     }
     // `.009..021` lacks a point: it would go up to 21.
     if c[s] == '0' && is_digit(s + 1) {

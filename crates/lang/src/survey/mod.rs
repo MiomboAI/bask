@@ -3,6 +3,7 @@
 //! how sharp. Most mistakes of layout and framing show here, without rendering
 //! a picture. What lights the shot has a module of its own.
 
+mod footing;
 mod light;
 mod stuff;
 
@@ -13,9 +14,11 @@ use em_base::hash::Rng;
 use em_base::{v3, Aabb, V3};
 use em_geo::{Hit, Placed, Ray, World};
 use em_scene::{Camera, Item, Material, Scene, Slot};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+pub use footing::{Adrift, Off};
 pub use light::{Lamp, Lighting, Room, Sun};
+pub(crate) use footing::{adrift, Ground};
 pub(crate) use light::lighting;
 pub(crate) use stuff::{hue, matters};
 
@@ -130,6 +133,20 @@ impl Picture<'_> {
         out
     }
 
+    /// The one of the `things` that most of the looks at `l` end on.
+    fn hiding(&self, l: &Listed, things: &[Listed]) -> Option<String> {
+        let eye = self.scene.camera.xf[0].o;
+        let meets = |o: &Listed, d: V3| if crosses(&o.it.solid.bounds, eye, d) { o.it.solid.cast(eye, d) } else { None };
+        let ends = self.rays.iter().zip(&self.met).filter(|(d, _)| meets(l, **d).is_some()).filter_map(|(d, m)| Some((*d, m.last()?.t)));
+        let mut votes: HashMap<&str, usize> = HashMap::new();
+        // Some of the looks tell as much as all of them.
+        for (d, t) in ends.step_by(3).take(60) {
+            let first = things.iter().filter(|o| o.name != l.name).find(|o| meets(o, d).is_some_and(|s| (s - t).abs() < 1e-3 * t + 1e-2));
+            first.map(|o| *votes.entry(&o.name).or_default() += 1);
+        }
+        votes.into_iter().max_by_key(|v| (v.1, std::cmp::Reverse(v.0))).map(|v| v.0.to_string())
+    }
+
     fn sight(&self, l: &Listed) -> Option<Sight> {
         let (w, h, cam, solid) = (self.w, self.h, &self.scene.camera, &l.it.solid);
         let eye = cam.xf[0].o;
@@ -178,26 +195,44 @@ fn is_clear(m: &Material) -> bool {
     m.drives(Slot::Clear) && m.interior.is_none_or(|i| (-i.absorb.x.min(i.absorb.y).min(i.absorb.z)).exp() > CLEAR)
 }
 
+/// Two objects in the same place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clash {
+    pub a: String,
+    pub b: String,
+    /// How far one would have to move to come free, cm, and along which axis.
+    pub deep: f32,
+    pub along: &'static str,
+}
+
 /// An object that never shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Missed {
     pub name: String,
     /// It is within the frame, but behind other things.
     pub hidden: bool,
+    /// What hides most of it when the shot begins, if that has a name.
+    pub by: Option<String>,
     /// The shot itself speaks of it.
     pub own: bool,
 }
 
 /// Those of the `things` of which none of the `seen` shows anything. What
-/// carries or holds a thing that shows is not missed. `own` are the names of
+/// carries or holds a thing that shows is not missed, nor is a lamp whose
+/// light does. `own` are the names of
 /// what the shot itself speaks of.
-pub(crate) fn missed(things: &[Listed], seen: &[&Sight], own: &HashSet<String>) -> Vec<Missed> {
+pub(crate) fn missed(things: &[Listed], seen: &[&Sight], own: &HashSet<String>, view: &Picture) -> Vec<Missed> {
     let any = |l: &Listed, f: fn(&Sight) -> bool| seen.iter().any(|s| s.name == l.name && f(s));
     let (shown, lost): (Vec<&Listed>, Vec<&Listed>) = things.iter().partition(|l| any(l, Sight::shows));
     let below = |b: &Aabb, c: V3| (b.lo.x..=b.hi.x).contains(&c.x) && (b.lo.z..=b.hi.z).contains(&c.z);
     let carries = |b: &Aabb| shown.iter().any(|l| below(b, l.it.solid.bounds.center()));
-    let lost = lost.into_iter().filter(|l| !l.is_absent() && !carries(&l.it.solid.bounds));
-    lost.map(|l| Missed { name: l.name.clone(), hidden: any(l, |_| true), own: l.all.iter().any(|n| own.contains(n)) }).collect()
+    let lost = lost.into_iter().filter(|l| !l.is_absent() && !carries(&l.it.solid.bounds) && l.it.solid.group.shining().is_empty());
+    let told = |l: &Listed| {
+        let hidden = any(l, |_| true);
+        let by = if hidden { view.hiding(l, things) } else { None };
+        Missed { name: l.name.clone(), hidden, by, own: l.all.iter().any(|n| own.contains(n)) }
+    };
+    lost.map(told).collect()
 }
 
 /// What shines among the objects.
@@ -216,7 +251,7 @@ pub(crate) fn points(names: &Names, spoken: &[&Named]) -> Vec<V3> {
 }
 
 /// Pairs of objects that occupy the same space.
-pub fn collisions(names: &Names) -> Vec<(String, String)> {
+pub fn collisions(names: &Names) -> Vec<Clash> {
     let mut all: Vec<_> = shown(names).into_iter().filter(|l| !l.it.blends).map(|l| (l.name, l.it.solid)).collect();
     all.sort_by(|a, b| a.1.bounds.lo.x.total_cmp(&b.1.bounds.lo.x));
     let mut out = vec![];
@@ -234,14 +269,14 @@ pub fn collisions(names: &Names) -> Vec<(String, String)> {
             // What lies below a thing's own ground is let into its support.
             let ground = x.origin.y.max(y.origin.y);
             let mut rng = Rng::new(7);
-            let hits = (0..400)
-                .filter(|_| {
-                    let p = both.lo + v3(rng.f() * size.x, rng.f() * size.y, rng.f() * size.z);
-                    p.y > ground && within(x, p) && within(y, p)
-                })
-                .count();
-            if hits > 4 {
-                out.push((a.clone(), b.clone()));
+            let any = (0..400).map(|_| both.lo + v3(rng.f() * size.x, rng.f() * size.y, rng.f() * size.z));
+            let hits: Vec<V3> = any.filter(|p| p.y > ground && within(x, *p) && within(y, *p)).collect();
+            if hits.len() > 4 {
+                let mut shared = Aabb::EMPTY;
+                hits.iter().for_each(|p| shared.grow(*p));
+                let s = shared.size();
+                let (deep, along) = [(s.x, "x"), (s.y, "y"), (s.z, "z")].into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).expect("three axes");
+                out.push(Clash { a: a.clone(), b: b.clone(), deep, along });
             }
         }
     }
@@ -325,7 +360,9 @@ mod tests {
         let s = survey("a = box 10 at 0,0\nb = box 4 at 0,-20\nc = ball 4 at 6,0\nshot 2s\n  camera 85mm still level front on a fill 40%");
         let get = |n: &str| s.sights.iter().find(|s| s.name == n).unwrap().hidden;
         assert!(get("b") > 0.9 && get("a") < 0.6);
-        assert_eq!(s.collisions, [("a".to_string(), "c".to_string())]);
+        let [c] = &s.collisions[..] else { panic!("{:?}", s.collisions) };
+        assert_eq!((c.a.as_str(), c.b.as_str(), c.along), ("a", "c", "x"));
+        assert!((1.5..3.5).contains(&c.deep), "{c:?}");
     }
 
     #[test]
@@ -376,7 +413,8 @@ mod tests {
         // Two thin gears of one name whose teeth cut through each other, and
         // a third beside them that merely touches.
         let s = survey("def wheel\n  gear 12 2 .1\nwheel at 0,0\nwheel at 3.2,0\nwheel at 0,5\ncamera top on wheel far");
-        assert_eq!(s.collisions, [("wheel".to_string(), "wheel 2".to_string())]);
+        let pairs: Vec<_> = s.collisions.iter().map(|c| (c.a.as_str(), c.b.as_str())).collect();
+        assert_eq!(pairs, [("wheel", "wheel 2")]);
         let s = survey("for i 6\n  box 4 at i*9,0\ncamera from 20,40,60 on 20,0,0");
         assert_eq!((s.sights.len(), s.sights[0].name.as_str()), (1, "box x6"));
         assert!(s.collisions.is_empty() && s.sights[0].size.x > 45.0);

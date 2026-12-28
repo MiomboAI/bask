@@ -48,4 +48,4 @@ pub use error::{nearest, Error};
 pub use events::{Event, Rest, What};
 pub use film::{Film, Glimpse, Stage, Survey};
 pub use lexicon::{Entry, Kind, Takes};
-pub use survey::{Lighting, Missed, Sight};
+pub use survey::{Adrift, Clash, Lighting, Missed, Off, Sight};

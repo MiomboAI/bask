@@ -19,6 +19,8 @@ pub struct Remark {
     /// How it is in photographs, when it is right all the same, and what helps
     /// where it is not.
     pub advice: String,
+    /// There is hardly anything to be seen: that is right for no picture.
+    pub grave: bool,
 }
 
 impl std::fmt::Display for Remark {
@@ -38,6 +40,10 @@ struct Trait {
     more: Option<[&'static str; 2]>,
 }
 
+/// Mean brightness of a picture in which there is nothing left to be seen,
+/// all black or all white, of 255.
+const NOTHING: [f32; 2] = [5.0, 245.0];
+
 /// What sets the 8-bit picture `px` of `w` by `h` apart from photographs, the
 /// most striking first. The same counsel is given once, for what calls for it
 /// most.
@@ -48,6 +54,12 @@ pub fn unlike(px: &[u8], w: usize, h: usize) -> Vec<Remark> {
         all.extend(details(&luma, w, h));
     }
     let mut told: Vec<(f32, &str, Remark)> = all.iter().filter_map(remark).collect();
+    let mean = luma.iter().sum::<f32>() / luma.len().max(1) as f32;
+    if !(NOTHING[0]..=NOTHING[1]).contains(&mean) {
+        let (seen, more) = if mean < NOTHING[0] { ("nearly black", "raise") } else { ("nearly white", "lower") };
+        let advice = format!("{mean:.0} of 255 on average: {more} ev, or leave it to the meter");
+        told.push((f32::INFINITY, "", Remark { seen: format!("the picture is {seen}"), advice, grave: true }));
+    }
     told.sort_by(|a, b| b.0.total_cmp(&a.0));
     let mut given = HashSet::new();
     told.into_iter().filter(|t| given.insert(t.1)).map(|t| t.2).collect()
@@ -64,7 +76,7 @@ fn remark(t: &Trait) -> Option<(f32, &'static str, Remark)> {
     let [seen, fine] = words.filter(|_| !within)?;
     let seen = seen.replace('#', &(n(t.value) + t.unit));
     let advice = format!("in nearly all of 48 photographs it was {} to {}{}. {fine}", n(lo), n(hi), t.unit);
-    Some(((t.value - limit).abs() / (hi - lo), fine, Remark { seen, advice }))
+    Some(((t.value - limit).abs() / (hi - lo), fine, Remark { seen, advice, grave: false }))
 }
 
 fn tones(px: &[u8], luma: &[f32]) -> Vec<Trait> {
