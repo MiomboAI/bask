@@ -130,7 +130,8 @@ impl Tracer<'_> {
         }
         if let Some(l) = self.r.scene.items[hit.item as usize].light {
             self.shows(p, i, hit.t, hit.t);
-            if !self.is_known(p.chain[i], l) {
+            let drawn = p.beside[i] == Beside::Lens && self.r.bokeh.darkens(hit.item);
+            if !drawn && !self.is_known(p.chain[i], l) {
                 let way = (o + d * hit.t - p.from[i]).len();
                 self.finds.lamps.push(Glint { path: id, lamp: l, way, light: p.beta[i], cloud: false });
             }

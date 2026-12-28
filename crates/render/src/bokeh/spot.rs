@@ -2,6 +2,7 @@
 //! through which part of the pupil.
 
 use super::hidden::{MORE, RAYS};
+use super::parts::Part;
 use super::{When, SMALL};
 use crate::camera::stretch;
 use crate::lens::{open, Lens, Marks};
@@ -94,8 +95,9 @@ pub(super) struct Spot {
     /// Centre and half-axes of the face that the thing turns to the lens.
     face: [V3; 3],
     pub goal: Goal,
-    /// Area of its image, were it sharp.
+    /// Area of its image, were it sharp, and the radius of a disc like that.
     area: f32,
+    own: f32,
     /// What it sends to the lens, and the share of the light from behind it
     /// that it keeps out.
     pub light: V3,
@@ -151,19 +153,39 @@ pub(super) struct Seen {
 impl Spot {
     fn new(image: Image, face: [V3; 3], area: f32) -> Spot {
         let area = area * image.square;
-        Spot { image, face, goal: Goal::Place, area, light: V3::ZERO, cover: 0.0, when: When::ONCE, seed: 0, flaws: 1.0, in_focus: false, open: false }
+        Spot { image, face, goal: Goal::Place, area, own: (area / PI).sqrt(), light: V3::ZERO, cover: 0.0, when: When::ONCE, seed: 0, flaws: 1.0, in_focus: false, open: false }
     }
 
     /// Item number `item` at shutter time `s`, if it is a lamp with a body.
     pub fn of_lamp(scene: &Scene, item: usize, s: f32) -> Option<Spot> {
+        Spot::of_part(scene, item, &Part::WHOLE, s)
+    }
+
+    /// The same for a part of it, whose disc is so soft that it goes on evenly in those
+    /// of the parts around it.
+    pub fn of_part(scene: &Scene, item: usize, part: &Part, s: f32) -> Option<Spot> {
         let (cam, it) = (&scene.camera, &scene.items[item]);
         // Lights are given where they stand when the shutter opens.
         let moved = it.xf[0].lerp(&it.xf[1], s) * it.xf[0].inverse();
         let eye = moved.inverse().point(cam.xf[0].lerp(&cam.xf[1], s).o);
         let lamp = it.light?;
-        let ([c, u, v], area) = face(&scene.lights[lamp as usize].shape, eye)?;
+        let shape = &scene.lights[lamp as usize].shape;
+        let ([c, u, v], area) = face(shape, eye)?;
+        let (c, u, v) = (c + u * part.at.0 + v * part.at.1, u * part.size.0, v * part.size.1);
         let face = [moved.point(c), moved.vector(u), moved.vector(v)];
-        Some(Spot { goal: Goal::Lamp(lamp), ..Spot::new(Image::of(cam, face[0], s)?, face, area) })
+        let whole = Spot { goal: Goal::Lamp(lamp), ..Spot::new(Image::of(cam, face[0], s)?, face, area * part.size.0 * part.size.1) };
+        if part.size == Part::WHOLE.size {
+            return Some(whole);
+        }
+        let side = if matches!(shape, LightShape::Rect { .. }) { 2.0 * whole.half().0.max(whole.half().1) * whole.least_blur() } else { whole.area.sqrt() };
+        Some(Spot { own: Part::EVEN * side, ..whole })
+    }
+
+    /// The half-axes of its image, in radii of its blur.
+    pub fn half(&self) -> (f32, f32) {
+        let (_, d, _) = self.sight();
+        let long = |a: V3| (a - d * a.dot(d)).len() * self.image.square.sqrt() / self.least_blur();
+        (long(self.face[1]), long(self.face[2]))
     }
 
     /// The sun as `cam` sees it at shutter time `s`.
@@ -213,7 +235,7 @@ impl Spot {
 
     /// Radius of the sharp image, as pixels see it.
     fn radius(&self, pixel: f32) -> f32 {
-        (self.area / PI).sqrt().hypot(GRAIN * pixel)
+        self.own.hypot(GRAIN * pixel)
     }
 
     /// Is the image so small against its blur or a pixel that most paths would
@@ -425,11 +447,15 @@ mod tests {
 
     /// A camera at the origin focused at 100 cm and one lamp at `c`.
     fn scene(c: V3, r: f32, fstop: f32) -> Scene {
+        scene_with(LightShape::Sphere { c, r }, fstop)
+    }
+
+    fn scene_with(shape: LightShape, fstop: f32) -> Scene {
         let camera = Camera { xf: [Xf::ID; 2], fstop, focal: 85.0, ..Camera::default() };
-        let light = Light::new(LightShape::Sphere { c, r }, V3::ONE);
+        let light = Light::new(shape, V3::ONE);
         let item = Item {
-            shape: Arc::new(em_geo::Shape::new(em_geo::shapes::sphere(r, 8))),
-            xf: [Xf::translate(c); 2],
+            shape: Arc::new(em_geo::Shape::new(em_geo::shapes::sphere(1.0, 8))),
+            xf: [Xf::ID; 2],
             materials: vec![Arc::new(Material::default())],
             id: 1,
             light: Some(0),
@@ -441,7 +467,15 @@ mod tests {
 
     /// Share of a pixel's camera rays that end on the lamp.
     fn found(sc: &Scene, w: usize, h: usize, x: f32, y: f32) -> f32 {
-        let LightShape::Sphere { c, r } = sc.lights[0].shape else { unreachable!() };
+        let meets = |o: V3, d: V3| match sc.lights[0].shape {
+            LightShape::Sphere { c, r } => (c - o - d * (c - o).dot(d)).len2() < r * r,
+            LightShape::Rect { c, u, v } => {
+                let n = u.cross(v);
+                let p = o + d * ((c - o).dot(n) / d.dot(n)) - c;
+                p.dot(u).abs() < u.len2() && p.dot(v).abs() < v.len2()
+            }
+            _ => unreachable!(),
+        };
         let lens = Lens::new(&sc.camera);
         let (mut hit, mut all) = (0.0, 0.0);
         for i in 0..20_000 {
@@ -451,7 +485,7 @@ mod tests {
             for l in 0..LANES {
                 let (o, d, t) = (ray.o.lane(l), ray.d.lane(l), ray.weight.to_array()[l]);
                 all += t;
-                if (c - o - d * (c - o).dot(d)).len2() < r * r {
+                if meets(o, d) {
                     hit += t;
                 }
             }
@@ -480,6 +514,45 @@ mod tests {
                 let want = found(&sc, w, h, px - 0.5, py - 0.5);
                 let got = spot.shine(&glass, &sc.camera, Fx8::splat(x), Fx8::splat(y), 2.0 / w as f32).share.lane(0).y;
                 assert!((got / want - 1.0).abs() < 0.1, "{c:?} at {k}: {got} for {want}");
+            }
+        }
+    }
+
+    /// What is as large as its blur is as bright and as wide in parts as paths find it,
+    /// though a little blunt where it comes to a point, and nowhere do the parts show.
+    #[test]
+    fn large_lamps_are_as_bright_in_parts_as_found_ones() {
+        let (w, h) = (960, 540);
+        let pixel = 2.0 / w as f32;
+        // Half a window, one that is seen at an angle, a ball and a larger one.
+        let window = |u: V3, v: V3| LightShape::Rect { c: v3(-30.0, 20.0, -400.0), u, v };
+        for shape in [
+            window(v3(2.5, 0.0, 0.0), v3(0.0, 9.0, 0.0)),
+            window(v3(4.0, 0.0, -11.0), v3(0.0, 13.0, 0.0)),
+            LightShape::Sphere { c: v3(8.0, 3.0, -400.0), r: 7.0 },
+            LightShape::Sphere { c: v3(8.0, 3.0, -400.0), r: 17.0 },
+        ] {
+            let sc = scene_with(shape.clone(), 1.8);
+            let bokeh = Bokeh::new(&sc, None, w);
+            assert!(bokeh.darkens(0) && !bokeh.draws(0) && bokeh.lamps[0].1.len() > 1, "{shape:?} should be in parts");
+            let lens = Lens::new(&sc.camera);
+            let whole = Spot::of_lamp(&sc, 0, 0.5).unwrap();
+            let all: Vec<Spot> = bokeh.lamps[0].1.iter().map(|p| Spot::of_part(&sc, 0, p, 0.5).unwrap().eased(&lens, pixel)).collect();
+            let glass: Vec<Glass> = all.iter().map(|s| s.glass(&lens, pixel)).collect();
+            let at = |x: f32, y: f32| all.iter().zip(&glass).map(|(s, g)| s.shine(g, &sc.camera, Fx8::splat(x), Fx8::splat(y), pixel).share.lane(0).y).sum::<f32>();
+            let (wide, high) = whole.half();
+            let place = |k: f32, turn: f32| (whole.image.x + (wide + 1.0) * whole.reach() * k * turn.cos(), whole.image.y + (high + 1.0) * whole.reach() * k * turn.sin());
+            let most = at(whole.image.x, whole.image.y);
+            for (k, turn) in [(0.0, 0.0), (0.3, 1.0), (0.5, 0.0), (0.5, 1.6), (0.7, 2.5), (0.7, 3.1), (0.9, 4.7)] {
+                let (x, y) = place(k, turn);
+                let want = found(&sc, w, h, (x + 1.0) / pixel - 0.5, h as f32 * 0.5 - y / pixel - 0.5);
+                let got = at(x, y);
+                assert!((got - want).abs() < 0.06 * most, "{shape:?} at {k} {turn}: {got} for {want}, {most} in the middle");
+            }
+            if wide.min(high) > 1.8 {
+                let even: Vec<f32> = (0..200).map(|i| place(0.25 * (i as f32 / 200.0).sqrt(), i as f32 * 2.4)).map(|(x, y)| at(x, y)).collect();
+                let (low, high) = (even.iter().fold(9.0f32, |a, b| a.min(*b)), even.iter().fold(0.0f32, |a, b| a.max(*b)));
+                assert!(high / low < 1.02 && (high - 1.0).abs() < 0.03, "{shape:?}: {low} to {high}");
             }
         }
     }

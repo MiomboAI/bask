@@ -61,6 +61,33 @@ fn what_stands_before_a_lamp_cuts_its_disc_cleanly() {
     }
 }
 
+/// A lit window as large as its blur looks the same whether it is a lamp or something
+/// that glows and has to be found. It is there once, and the wall behind it is not.
+#[test]
+fn a_blurred_window_is_the_picture_of_a_window() {
+    let glow = |e: f32| material(&[(Slot::ColorR, 0.0), (Slot::ColorG, 0.0), (Slot::ColorB, 0.0), (Slot::Spec, 0.0), (Slot::EmitR, e), (Slot::EmitG, e), (Slot::EmitB, e)], |_| {});
+    let (wide, high, far) = (10.0, 17.0, 400.0);
+    let picture = |lamp: bool, spp: u32| {
+        let xf = |foot: f32, z: f32| [Xf::translate(v3(4.0, foot, z)); 2];
+        let pane = Item { light: lamp.then_some(0), xf: xf(-high, -far), ..item(shapes::rounded_box(v3(2.0 * wide, 2.0 * high, 0.01), 0.0, 0), glow(if lamp { 0.0 } else { 2.0 }), 1) };
+        let wall = Item { xf: xf(-450.0, -far - 9.0), ..item(shapes::rounded_box(v3(900.0, 900.0, 0.01), 0.0, 0), glow(0.5), 2) };
+        let shape = LightShape::Rect { c: v3(4.0, 0.0, 0.01 - far), u: v3(wide, 0.0, 0.0), v: v3(0.0, high, 0.0) };
+        let lights = if lamp { vec![Light::new(shape, V3::splat(2.0))] } else { vec![] };
+        let camera = Camera { focal: 85.0, sensor: 36.0, fstop: 1.4, focus: [100.0; 2], flaws: 0.0, xf: [Xf::ID; 2], ..Camera::default() };
+        let scene = Scene { items: vec![pane, wall], lights, camera, ..Scene::default() };
+        render(&scene, &mut ShotCache::default(), &Settings { w: SIDE, h: SIDE, spp, bounces: 2, ..Settings::default() })
+    };
+    let block = |f: &em_render::Frame, i: usize| {
+        let light = f.beauty();
+        (0..64).map(|k| light[(i / 12 * 8 + k / 8) * SIDE + i % 12 * 8 + k % 8].y).sum::<f32>() / 64.0
+    };
+    let (drawn, found) = (picture(true, 32), picture(false, 256));
+    for i in 0..144 {
+        let (a, b) = (block(&drawn, i), block(&found, i));
+        assert!((a - b).abs() < 0.03, "block {i}: {a} for {b}");
+    }
+}
+
 /// Right behind a leaf every pixel sees a little of the lamp, and as much as the
 /// pixel next to it, or none of it sees any: a hundredth of a lamp is not worth
 /// the dots that it would make.

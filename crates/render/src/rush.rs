@@ -148,7 +148,7 @@ impl Rush {
         let ends = [0.0, 1.0].map(|s| Projection::at(cam, s, w, h));
         let trails = par::map(scene.items.len(), |i| {
             let item = &scene.items[i];
-            let trail = if bokeh.draws(i as u32) || bokeh.has_speck(i) { None } else { Trail::new(item, cam, w, h) };
+            let trail = if bokeh.has(i) { None } else { Trail::new(item, cam, w, h) };
             trail.map(|t| (rushes(item, &t, &ends), t))
         });
         let items: Vec<bool> = trails.iter().map(|t| t.as_ref().is_some_and(|t| t.0)).collect();
