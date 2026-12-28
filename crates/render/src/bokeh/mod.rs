@@ -5,14 +5,15 @@
 //! snowflakes in front of a lantern, stay speckled at any affordable number of
 //! samples. But their image is known. Every point of the film sees the thing
 //! through one small patch of the pupil; here that patch is computed, checked
-//! against the outline of the pupil (`spot`) and tested for things in the way
-//! (`disc`).
+//! against the outline of the pupil (`spot`), looked at for a whole row (`disc`) and
+//! tested for things in the way (`hidden`).
 //! Lamps are as bright as they say; what other things send to the lens is
 //! found by a few paths aimed at each of them (`speck`). Paths of the picture
 //! ignore all these, so nothing is counted twice. The sun is such a lamp too;
 //! where it is almost in focus it gets more samples instead (`sun`).
 
 mod disc;
+mod hidden;
 mod speck;
 mod spot;
 mod sun;
@@ -22,9 +23,9 @@ use crate::lens::Lens;
 use crate::media;
 use crate::prepare::Prepared;
 use em_base::{par, V3};
-use em_field::Machine;
 use disc::Disc;
 use em_scene::{Light, Scene};
+use hidden::Hidden;
 use spot::Spot;
 pub(crate) use spot::Image;
 pub use sun::SunSeen;
@@ -113,11 +114,15 @@ impl Bokeh {
         // What a row shows of a thing that stands still is drawn together.
         let together: Vec<&[Spot]> = spots.chunk_by(|a, b| a.when.turn.is_some() && b.when.turn == a.when.turn && b.when.rank == a.when.rank + 1).collect();
         let discs: Vec<Disc> = par::map(together.len(), |i| Disc::new(together[i], r, &lens, (w, h)));
+        let lamps: Vec<&[Disc]> = discs.chunk_by(|a, b| a.turn().is_some_and(|turn| b.turn() == Some(turn + 1))).collect();
+        let hidden = Hidden::all(&lamps, r, (w, h));
         par::chunks_mut(&mut f.overlay, w * BAND, |band, lines| {
-            let mut machine = Machine::default();
-            for disc in discs.iter().filter(|d| d.rows.start < (band + 1) * BAND && d.rows.end > band * BAND) {
-                for (k, line) in lines.chunks_mut(w).enumerate() {
-                    disc.draw(r, band * BAND + k, line, h, &mut machine);
+            let here = |d: &&Disc| d.rows.start < (band + 1) * BAND && d.rows.end > band * BAND;
+            for (discs, hidden) in lamps.iter().zip(&hidden) {
+                for disc in discs.iter().filter(here) {
+                    for (k, line) in lines.chunks_mut(w).enumerate() {
+                        disc.draw(cam, band * BAND + k, line, h, hidden.as_ref());
+                    }
                 }
             }
         });

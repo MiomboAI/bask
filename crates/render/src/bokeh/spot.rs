@@ -1,7 +1,7 @@
 //! The image of a small thing at one instant: which places on the film see it
 //! through which part of the pupil.
 
-use super::disc::{MORE, RAYS};
+use super::hidden::{MORE, RAYS};
 use super::{When, SMALL};
 use crate::camera::stretch;
 use crate::lens::{open, Lens, Marks};
@@ -354,13 +354,14 @@ impl Spot {
     /// The first go anywhere, so that together they miss little. Of a lamp among
     /// twigs all pixels see the same small part: would each go on looking at points
     /// of its own, some found more of it than others, and the disc were torn. So all
-    /// look at the same ones. Only of a large lamp those would show one by one.
+    /// look at the same ones. Only of a large lamp those would show one by one: there
+    /// each pixel has all of them moved by as much as it takes.
     fn spread(&self, seed: u32, i: u32, pixel: f32) -> [f32; 5] {
         let [s, px, py, far, turn] = evenly(seed, i);
         if i < RAYS as u32 {
             return [s, px, py, far, turn];
         }
-        let [.., within, around] = evenly(POINTS, i);
+        let ([.., within, around], [.., far, turn]) = (evenly(POINTS, i), evenly(seed, 0));
         let apart = 2.0 * (self.area / MORE as f32).sqrt() / pixel;
         let loose = ((apart - CLOSE[0]) / (CLOSE[1] - CLOSE[0])).clamp(0.0, 1.0);
         let mix = |fixed: f32, own: f32| (fixed + loose * own).fract();
@@ -505,6 +506,28 @@ mod tests {
             let want = found(&ball, w, h, px - 0.5, py - 0.5);
             let got = spot.shine(&glass, &sc.camera, Fx8::splat(x), Fx8::splat(y), 2.0 / w as f32).share.lane(0).y;
             assert!((got / want - 1.0).abs() < 0.1, "at {k}: {got} for {want}");
+        }
+    }
+
+    /// However large a lamp is, the lines of a pixel are spread evenly over it: when an
+    /// edge hides some part of it, they are three times as good as lines anywhere.
+    #[test]
+    fn lines_are_spread_evenly_over_a_lamp() {
+        let (pixel, lines) = (2.0 / 960.0, RAYS + MORE);
+        for k in 0..24 {
+            let r = 0.05 * 1.2f32.powi(k);
+            let spot = Spot::of_lamp(&scene(v3(1.0, 1.0, -160.0), r, 2.0), 0, 0.5).unwrap();
+            let mut wrong = 0.0;
+            for seed in 0..100 {
+                let all: Vec<_> = (0..lines as u32).map(|i| spot.spread(seed, i, pixel)).map(|p| ((p[4] * TAU).cos() * p[3].sqrt(), (p[4] * TAU).sin() * p[3].sqrt())).collect();
+                for turn in 0..8 {
+                    let (sin, cos) = (turn as f32 * 0.7).sin_cos();
+                    let share = all.iter().filter(|(x, y)| x * cos + y * sin < 0.3).count() as f32 / lines as f32;
+                    // A circle's part left of a line .3 radii from its middle.
+                    wrong += (share - 0.688).powi(2) / 800.0;
+                }
+            }
+            assert!(wrong.sqrt() < 0.016, "{r}: {}", wrong.sqrt());
         }
     }
 

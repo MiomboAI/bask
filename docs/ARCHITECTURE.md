@@ -382,6 +382,7 @@ can stand before the lamp (`World::between`: whatever meets the hull of all line
 the pupil to it). If something does, 32 lines a pixel ask what, 160 more along edges, and again more where only
 a sliver of it shows. Those go to points of the lamp that all pixels share, or a disc
 behind twigs would be torn: each pixel would find another part of the same sliver.
+Then every pixel takes the mean of those around it that found as much (`bokeh/hidden`).
 
 Every small bright thing has one owner, and the others leave it out. What is seen
 straight is drawn by `bokeh`. Sun and moon in a sharp surface are `shine`, lamps in
