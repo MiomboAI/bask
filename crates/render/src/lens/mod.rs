@@ -4,13 +4,18 @@
 //! Positions on the pupil are in units of its radius, positions on the film
 //! in half-widths of the picture, both x right and y up as the camera sees.
 
-use crate::dust::Dust;
-use crate::polish::Polish;
-use crate::ridges::Ridges;
-use crate::rings::{self, Rings};
-use em_base::{sampler, Fx8, Ix8, V3x8, LANES};
+mod dust;
+mod marks;
+mod polish;
+mod ridges;
+mod rings;
+
+use em_base::{sampler, Fx8, Ix8, LANES};
 use em_scene::Camera;
+pub use marks::Marks;
+use marks::Surface;
 use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
 
 /// What lenses usually are like, by their focal length in mm: the widest stop that
 /// they are made for, and how far light through the rim of the pupil is thrown off
@@ -41,23 +46,21 @@ const WIDER: f32 = 1.2;
 const CURVATURE: f32 = 0.0045;
 /// It does so up to the corners of a picture: outside of that nobody has looked.
 const CORNER: f32 = 2.0;
-/// Red and blue meet behind green: green rims behind the focus, magenta ones
-/// in front of it. Only drawn lamps show this. Letting every ray stand for
+/// Red and blue meet behind green, by so much: green rims behind the focus, magenta
+/// ones in front of it. Only drawn lamps show this. Letting every ray stand for
 /// one colour tripled the colour noise, for fringes of half a pixel.
-const AXIAL: [f32; 3] = [-0.0008, 0.0, -0.0010];
+const AXIAL: [f32; 2] = [-0.0008, -0.0010];
 
 /// So much of a small disc's radius may its errors take away on the way from its
 /// middle to its rim: with all of it light from two places of the pupil would
 /// meet in one.
 const ROOM: f32 = 0.6;
 
-/// How far from the middle of the glass that was pressed in a mould light for the
-/// side of the picture passes, in radii of the pupil at f/2.
-const MOULDED: f32 = 0.15;
-
 /// A lens at its current stop.
+#[derive(Clone)]
 pub struct Lens<'a> {
     cam: &'a Camera,
+    surface: Arc<Surface>,
     /// Angle between iris blades and how round the opening still is.
     sector: f32,
     round: f32,
@@ -71,18 +74,19 @@ pub struct Lens<'a> {
 
 impl<'a> Lens<'a> {
     pub fn new(cam: &'a Camera) -> Lens<'a> {
-        let (n, k) = (cam.fstop, cam.flaws);
+        let (n, k, own) = (cam.fstop, cam.flaws, &cam.make);
         let (open, spherical, zonal) = make(cam.focal);
-        let open = (open / n).min(WIDER);
+        let open = (own.widest.unwrap_or(open) / n).min(WIDER);
         let mut lens = Lens {
             cam,
+            surface: Surface::of(own),
             sector: TAU / cam.blades.max(3) as f32,
             // Curved blades hold a circle for a stop or two below wide open.
-            round: if cam.blades < 3 { 1.0 } else { (1.0 - (n / 2.8).log2() / 2.7).clamp(0.0, 1.0) },
-            spherical: k * spherical * open.powi(3),
-            zonal: k * zonal * open.powi(7),
+            round: if cam.blades < 3 { 1.0 } else { (1.0 - (n / own.iris.from).log2() / own.iris.over).clamp(own.iris.least, 1.0) },
+            spherical: k * own.spherical * spherical * open.powi(3),
+            zonal: k * own.zonal * zonal * open.powi(7),
             curvature: k * CURVATURE / n,
-            axial: AXIAL.map(|a| k * a / n),
+            axial: [k * own.axial[0] * AXIAL[0] / n, 0.0, k * own.axial[1] * AXIAL[1] / n],
             iris: 1.0,
         };
         let angles = Ix8::from_array(std::array::from_fn(|i| i as i32)).to_float() * (lens.sector / LANES as f32);
@@ -93,7 +97,7 @@ impl<'a> Lens<'a> {
 
     /// The same lens with only this share of its errors.
     pub fn with_errors(&self, share: f32) -> Lens<'a> {
-        Lens { spherical: share * self.spherical, zonal: share * self.zonal, curvature: share * self.curvature, axial: self.axial.map(|a| share * a), ..*self }
+        Lens { spherical: share * self.spherical, zonal: share * self.zonal, curvature: share * self.curvature, axial: self.axial.map(|a| share * a), ..self.clone() }
     }
 
     /// The share of its errors that can be seen in the disc of something small,
@@ -107,7 +111,7 @@ impl<'a> Lens<'a> {
             let wider = self.spherical * (3.0 * r2 - 2.0 / 3.0) - self.zonal * (7.0 * r2.powi(3) - 0.4);
             if blur > 0.0 { -wider } else { wider }
         });
-        let most = closer.fold(0.0, f32::max) + if blur > 0.0 { -self.axial[2] } else { self.curvature * h2 };
+        let most = closer.fold(0.0, f32::max) + if blur > 0.0 { -self.axial[0].min(self.axial[2]) } else { self.curvature * h2 };
         // Of `room` or all, whichever is less, but never with a jolt.
         let room = ROOM * blur.abs() / most.max(1e-9);
         if room > 100.0 { 1.0 } else { room / (1.0 + room.powi(4)).powf(0.25) }
@@ -120,7 +124,7 @@ impl<'a> Lens<'a> {
         if self.round >= 1.0 {
             return Fx8::one();
         }
-        let a = y.atan2(x) / self.sector + 0.2;
+        let a = y.atan2(x) / self.sector + self.cam.make.iris.turn;
         let straight = Fx8::splat((self.sector * 0.5).cos()) / ((a - a.round()) * self.sector).cos();
         Fx8::splat(self.round).mix(straight, Fx8::one())
     }
@@ -209,17 +213,6 @@ impl<'a> Lens<'a> {
         (self.edge(x, y) - (x * x + y * y).sqrt()).min(Fx8::splat(rim) - (ox * ox + oy * oy).sqrt())
     }
 
-    /// The marks that it leaves in the disc of something small, `blur` in radius, whose
-    /// own image is `soft` in radius, as a share of that of the disc.
-    pub fn marks(&self, blur: f32, soft: f32) -> Marks {
-        let per_stop = blur.abs() * 0.5 * self.cam.sensor / self.cam.fstop;
-        // The glasses stay the same when the iris closes.
-        let stop = 2.0 / self.cam.fstop;
-        let number = rings::number(per_stop) / (stop * stop);
-        let wide = soft * stop;
-        Marks { stop, rings: Rings::new(per_stop, soft), ridges: Ridges::new(number, wide), polish: Polish::new(number, wide), dust: Dust::new(number, wide) }
-    }
-
     /// Area of the open pupil at `field` half-widths from the middle.
     pub fn area(&self, field: f32) -> f32 {
         PI * self.iris * self.cam.open_share(field)
@@ -227,7 +220,7 @@ impl<'a> Lens<'a> {
 
     /// Largest blur radius the lens adds by itself.
     pub fn worst(&self) -> f32 {
-        self.spherical + 0.6 * self.zonal + self.curvature * 1.4 + self.axial[2].abs()
+        self.spherical + 0.6 * self.zonal + self.curvature * 1.4 + self.axial[0].abs().max(self.axial[2].abs())
     }
 
     /// What the errors do to light that is nearly in focus, `h2` as below: how
@@ -260,32 +253,6 @@ pub fn open(inside: Fx8, soft: Fx8) -> Fx8 {
     // All over the patch the rim curves away from a straight cut. Taken together,
     // the discs of patches of any size are as bright as they should be.
     (inside - soft * soft * 0.1).smoothstep(-soft, soft)
-}
-
-/// What a lens leaves in one disc: rings from its iris and from the mould of a
-/// glass, marks of polishing, and dust.
-pub struct Marks {
-    /// Radius of the pupil, by that at f/2.
-    stop: f32,
-    rings: Rings,
-    ridges: Ridges,
-    polish: Polish,
-    dust: Dust,
-}
-
-impl Marks {
-    /// How much brighter than on the whole it is where light comes to `(hx, hy)`
-    /// through the pupil point `(x, y)` of `lens`, so far `inside`.
-    pub fn at(&self, lens: &Lens, (x, y): (Fx8, Fx8), inside: Fx8, (hx, hy): (Fx8, Fx8)) -> V3x8 {
-        let (px, py) = (x * self.stop, y * self.stop);
-        let (gx, gy) = (px + hx * MOULDED, py + hy * MOULDED);
-        let (uneven, moved) = self.polish.at((px, py), (hx, hy));
-        let far = ((gx * gx + gy * gy).sqrt() + moved).abs();
-        let glass = self.ridges.at(far) * uneven * self.dust.passes((px, py), (hx, hy));
-        // A perfect lens has none of that, but the iris is there even so.
-        let glass = V3x8::one() + (glass - V3x8::one()) * lens.cam.flaws;
-        self.rings.at(inside.max(Fx8::zero())) * glass.max(V3x8::zero())
-    }
 }
 
 /// What `MAKES` has for a focal length.

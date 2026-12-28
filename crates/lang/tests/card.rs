@@ -45,7 +45,7 @@ fn what_it_mentions_in_passing_works_too() {
     ];
     let shots = [
         "85mm f2 on it close low push 10%", "macro on it", "fill 70% up 25 around 40 on it", "on it truck left 30cm orbit 40",
-        "on it focus it shift .2,0 handheld", "on it rack it mug 1..1.5 anamorphic", "from 0,90,80 on it follow",
+        "on it focus it shift .2,0 handheld", "on it rack it mug 1..1.5 anamorphic", "50mm f2 lens 7 on it", "from 0,90,80 on it follow",
         "from 0,90,80 to 20,90,80 on it", "on it side back kodak ev -1 fade out 1s", "on it zoom 85mm still",
         "on it.ear", "on it wide high left orbit 20", "on it top", "on it cinestill warm", "on it digital", "on it tip 5 rise 10cm",
     ];

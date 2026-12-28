@@ -1,5 +1,6 @@
 //! The physical camera and the photographic look.
 
+use crate::Make;
 use em_base::{v3, Xf, V3};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,9 +18,9 @@ pub struct Camera {
     /// How far the rim of the barrel moves across the open pupil from the
     /// middle of the picture to its side edge, in pupil radii.
     pub cat_eye: f32,
-    /// Size of the lens errors relative to an ordinary fast prime; 0 is a
-    /// perfect lens.
+    /// Size of the lens errors relative to what its `make` has; 0 is a perfect lens.
     pub flaws: f32,
+    pub make: Make,
     /// How much taller than wide an anamorphic lens makes its blur.
     pub squeeze: f32,
     /// Radial distortion coefficient (negative = barrel).
@@ -44,6 +45,7 @@ impl Default for Camera {
             blades: 9,
             cat_eye: 0.32,
             flaws: 1.0,
+            make: Make::default(),
             squeeze: 1.0,
             distortion: 0.0,
             panorama: false,
@@ -52,6 +54,12 @@ impl Default for Camera {
 }
 
 impl Camera {
+    /// The same with lens number `n` of all there are (`Make::number`).
+    pub fn with_lens(self, n: u32) -> Camera {
+        let (make, iris) = Make::number(n);
+        let (blades, cat_eye) = iris.unwrap_or((self.blades, self.cat_eye));
+        Camera { make, blades, cat_eye, ..self }
+    }
     /// Radius of the entrance pupil in cm.
     pub fn pupil(&self) -> f32 {
         self.focal / self.fstop * 0.05

@@ -98,7 +98,6 @@ const CAMERA: Phrases = &[
     ("steady", "still"),
     ("tripod", "still"),
     ("shaky", "handheld"),
-    ("lens", ""),
     ("focus on", "focus"),
     ("rack focus from", "rack"),
     ("rack focus", "rack"),

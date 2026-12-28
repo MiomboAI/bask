@@ -26,7 +26,7 @@ use crate::rush::Cast;
 use crate::strays::{self, Stray};
 use em_base::hash::combine;
 use em_base::sampler::{disc, Sampler8};
-use em_base::{par, Fx8, Ix8, LANES, V3};
+use em_base::{par, Fx8, Ix8, V3x8, LANES, V3};
 use std::array::from_fn;
 use std::collections::BTreeMap;
 use std::f32::consts::PI;
@@ -353,7 +353,9 @@ impl Sharing<'_> {
             let (x, y) = (v.film.0 + shift.off[0], v.film.1 + shift.off[1]);
             let ((px, py), (hx, hy)) = (splat(v.pupil), splat(v.film));
             let marks = self.lens.marks(spark.shift.blur(), 0.0);
-            let light = light * marks.at(&self.lens, (px, py), self.lens.inside(px, py, hx, hy), (hx, hy)).lane(0);
+            let inside = self.lens.inside(px, py, hx, hy);
+            let bent = marks.bent(V3x8::new(inside, inside, inside), V3x8::one());
+            let light = light * (bent * marks.at(self.lens, (px, py), (hx, hy))).lane(0);
             let whole = self.whole((x, y));
             for (px, share) in self.pixels((x, y)) {
                 sums.add([px % self.set.w, px / self.set.w], light * (part * share / (whole * could)));

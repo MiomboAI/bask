@@ -37,6 +37,8 @@ pub struct View {
     shake: f32,
     /// How much taller than wide the lens draws its blur.
     squeeze: f32,
+    /// Its number, if it is not an ordinary one.
+    lens: u32,
     follow: bool,
     focus: Vec<Focus>,
     /// Interval of a focus pull, seconds.
@@ -111,7 +113,9 @@ const WAYS: &[(&str, &str, f32)] = &[
     ("zoom", "out", -1.0),
 ];
 const OTHER: &[&str] =
-    &["on", "from", "to", "up", "around", "roll", "fill", "shift", "handheld", "still", "anamorphic", "follow", "focus", "rack"];
+    &["on", "from", "to", "up", "around", "roll", "fill", "shift", "handheld", "still", "anamorphic", "lens", "follow", "focus", "rack"];
+/// Lenses that differ from the ordinary one are numbered up to this.
+const LENSES: f32 = 99.0;
 
 fn table(t: &[(&'static str, f32)], w: &str) -> Option<(&'static str, f32)> {
     t.iter().copied().find(|e| e.0 == w)
@@ -135,6 +139,7 @@ impl Builder<'_> {
             // A camera on a tripod that is not quite still.
             shake: 0.3,
             squeeze: 1.0,
+            lens: 0,
             follow: false,
             focus: vec![],
             pull: (0.0, 0.0),
@@ -174,6 +179,9 @@ impl Builder<'_> {
             } else {
                 self.view_setting(w, at, &mut args, names, &mut v)?;
             }
+        }
+        if let (10.., None, Some(Arg { span, .. })) = (v.lens, v.focal, c.args.iter().find(|a| matches!(&a.e, Expr::Name(w) if w == "lens"))) {
+            return err(*span, format!("lens {0}: is that its length? Say {0}mm, or lens {0} 50mm for the make with this number", v.lens));
         }
         match (stance, v.from) {
             (Some((w, at)), Some(_)) => return err(at, format!("from x,y,z says where the camera stands; leave out '{w}'")),
@@ -240,6 +248,16 @@ impl Builder<'_> {
             "handheld" => v.shake = 1.0,
             "still" => v.shake = 0.0,
             "anamorphic" => v.squeeze = 1.8,
+            // `85mm lens` and `lens 85mm` say how long it is, `lens 7` which one.
+            "lens" => {
+                if let Some(Expr::Num(n, Unit::None)) = args.peek() {
+                    if n.fract() != 0.0 || !(1.0..=LENSES).contains(n) {
+                        return err(at, format!("lens {n}: its length is written 50mm, and lens 1 to {LENSES} are of different makes"));
+                    }
+                    v.lens = *n as u32;
+                    args.next();
+                }
+            }
             "follow" => v.follow = true,
             "focus" | "rack" => {
                 for _ in 0..if w == "rack" { 2 } else { 1 } {
@@ -828,6 +846,7 @@ impl Rig {
             distortion: -0.012 * (35.0 / a.1).powi(2),
             ..Camera::default()
         }
+        .with_lens(self.view.lens)
     }
 
     /// Where the camera is at time `t`, and what it is set to.

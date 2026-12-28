@@ -56,6 +56,22 @@ fn moves_take_lengths_and_directions() {
     assert!((c[0].focal - 50.0).abs() < 1.0 && (c[1].focal - 85.0).abs() < 1.5, "{} {}", c[0].focal, c[1].focal);
 }
 
+#[test]
+fn a_lens_has_a_length_or_a_number() {
+    let camera = |words: &str| seen(&format!("ball 5\nshot {words} on ball"), &[0.0]).remove(0);
+    let plain = camera("50mm");
+    for same in ["50mm lens", "lens 50mm"] {
+        assert_eq!((camera(same).focal, camera(same).make), (plain.focal, plain.make), "{same}");
+    }
+    let [seven, eight] = [camera("50mm lens 7"), camera("lens 8 50mm")];
+    assert!(seven.focal == plain.focal && eight.focal == plain.focal);
+    assert!(seven.make != plain.make && seven.make != eight.make);
+    for (wrong, hint) in [("lens 85", "85mm"), ("lens 200 50mm", "1 to 99"), ("lens 1.5 50mm", "1 to 99"), ("lens 0 50mm", "1 to 99")] {
+        let e = format!("{:?}", Film::compile(&format!("ball 5\nshot {wrong} on ball")).and_then(|f| f.stage(0, Cache::default()).map(|_| ())).unwrap_err());
+        assert!(e.contains(hint), "{wrong}: {e}");
+    }
+}
+
 /// Share of the picture's height that a ball of radius 5 at the origin takes.
 fn share(c: &Camera, aspect: f32) -> f32 {
     let half = (5.0 / c.xf[0].o.len()).asin().tan();

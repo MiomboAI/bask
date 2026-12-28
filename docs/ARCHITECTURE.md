@@ -364,7 +364,9 @@ what matters to the picture asks it for points there.
 
 `camera` aims rays through `lens`: a pupil cut by iris and barrel, spherical
 aberration as usual for the focal length (`MAKES`: an ordinary 50 mm has soft discs in
-front of the focus and pencilled ones behind it), field curvature. Lamps that are small against their blur or a
+front of the focus and pencilled ones behind it), field curvature. `Make` says how a
+lens differs from the ordinary one; `lens 7` draws one of 99 from the spread found in
+photographs of lamps. Lamps that are small against their blur or a
 pixel are not left to chance: `bokeh` works out through which patch of the pupil
 each pixel sees them and draws their discs without noise; paths walk through
 these lamps until they have met a surface. Raindrops, flakes, dust and fireflies are drawn the
@@ -398,9 +400,10 @@ settle with the pixels around that show the same surface (`strays`). Either help
 only where finds are rare, and by itself it cannot know. So the first round
 measures (`Limits::settle`): where its paths agree about a disc, or many of them
 come upon what a smear scatters, that light stays in the sums, and `plan` goes by
-the noise that it has there. `rings` is what the edge of the iris does to a small
-disc, `ridges` what the mould has left in a lens, `polish` how uneven its surface is,
-`dust` what lies on its glasses.
+the noise that it has there. In `lens`, `rings` is how light bends around the edge of the
+iris (Fresnel's integrals, blurred by the lamp's own image), `ridges` what the mould has
+left in a glass, `polish` how uneven its surface is, and `dust` what lies on it: rings if
+that is small, spots if not.
 
 What flies or tumbles so fast that its outline is smeared over four pixels or
 more while the shutter is open is no part of the picture either (`rush`): a pixel

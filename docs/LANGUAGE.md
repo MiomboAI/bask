@@ -167,6 +167,8 @@ shot may set its own. `osc(hz)` swings between -1 and 1.
 `film 1920x1080 24fps` is the default. **Camera** also `on watch.face` for a
 part named inside a `def`, `far`, `sink`, `shift .2,0`, `still`, `follow`,
 `anamorphic`; `eye level`, `front`, `side`; a `camera` line in the shot's block.
+`lens 7` puts on another lens: 1 to 99 differ in what lamps out of focus show of
+them, such as rings, corners, dust and coloured rims.
 What is not said is judged by what stands there: height, side, lens and stop, and
 how far off the middle the subject goes. A side in words gives way a little where
 outlines touch; `around 0 shift 0` is square and centred. `turn 0` lays something

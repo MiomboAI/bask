@@ -260,7 +260,7 @@ impl Spot {
 
     /// How far from its place there may be light.
     fn bounds(&self, lens: &Lens, pixel: f32) -> f32 {
-        (self.reach() + lens.worst()) * (1.0 + self.soft(pixel)) * self.image.larger
+        (self.reach() + lens.worst()) * (1.0 + self.soft(pixel) + lens.beyond(self.least_blur())) * self.image.larger
     }
 
     /// Rows of a `w` by `h` picture that may show it.
@@ -309,11 +309,12 @@ impl Spot {
         let whole = Fx8::from_array(h2.to_array().map(|h| 1.0 / lens.area(h.sqrt())));
         let of = |c: usize| {
             let (x, y, spread) = lens.trace_back(c, q, self.image.blur, h2);
-            let inside = lens.inside(x, y, hx, hy);
-            (open(inside, soft) * self.area / spread.max(Fx8::splat(1e-12)) * whole, inside, (x, y))
+            (Fx8::splat(self.area) / spread.max(Fx8::splat(1e-12)) * whole, lens.inside(x, y, hx, hy), (x, y))
         };
         let (r, g, b) = (of(0), of(1), of(2));
-        let share = V3x8::new(r.0, g.0, b.0) * glass.marks.at(lens, g.2, g.1, (hx, hy));
+        let inside = V3x8::new(r.1, g.1, b.1);
+        let open = V3x8::new(open(r.1, soft), open(g.1, soft), open(b.1, soft));
+        let share = glass.marks.bent(inside, open) * V3x8::new(r.0, g.0, b.0) * glass.marks.at(lens, g.2, (hx, hy));
         Seen { share, x: g.2 .0, y: g.2 .1, inside: g.1.min(r.1).min(b.1) }
     }
 

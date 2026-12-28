@@ -9,27 +9,30 @@ use em_scene::{Camera, Look};
 const RED: f32 = 0.0004;
 const BLUE: f32 = -0.0005;
 
-/// The light on the film times `gain`, red and blue enlarged as the lens does.
+/// The light on the film times `gain`, red and blue enlarged and moved aside as the
+/// lens does.
 pub fn fringe(light: &[V3], w: usize, h: usize, cam: &Camera, gain: V3) -> Vec<V3> {
     let mut out = vec![V3::ZERO; light.len()];
-    // Where a pixel's colour came from, as the pixels to mix: `c` is the
-    // middle of the picture, `n` its size and `e` the enlargement.
-    let from = |i: usize, n: usize, e: f32| {
+    // Where a pixel's colour came from, as the pixels to mix: `c` is the middle of the
+    // picture, `n` its size, `e` the enlargement and `off` the way aside.
+    let from = |i: usize, n: usize, e: f32, off: f32| {
         let c = n as f32 * 0.5;
-        let x = (i as f32 - (i as f32 + 0.5 - c) * e * cam.flaws).clamp(0.0, n as f32 - 1.0);
+        let x = (i as f32 - ((i as f32 + 0.5 - c) * e + off * w as f32 * 0.5) * cam.flaws).clamp(0.0, n as f32 - 1.0);
         (x as usize, (x as usize + 1).min(n - 1), x.fract())
     };
+    let make = &cam.make;
+    let parts = [(RED * make.lateral[0], make.aside[0]), (BLUE * make.lateral[1], make.aside[1])];
     par::chunks_mut(&mut out, w, |y, row| {
         let line = |k: usize| &light[k * w..][..w];
-        let rows = [RED, BLUE].map(|e| from(y, h, e)).map(|(a, b, t)| (line(a), line(b), t));
+        let rows = parts.map(|(e, [_, up])| from(y, h, e, -up)).map(|(a, b, t)| (line(a), line(b), t));
         let green = line(y);
         for (x, o) in row.iter_mut().enumerate() {
-            let at = |k: usize, e: f32, c: fn(V3) -> f32| {
-                let ((a, b, t), (i, j, s)) = (rows[k], from(x, w, e));
+            let at = |k: usize, c: fn(V3) -> f32| {
+                let ((a, b, t), (i, j, s)) = (rows[k], from(x, w, parts[k].0, parts[k].1[0]));
                 let mix = |r: &[V3]| c(r[i]) + (c(r[j]) - c(r[i])) * s;
                 mix(a) + (mix(b) - mix(a)) * t
             };
-            *o = v3(at(0, RED, |p| p.x), green[x].y, at(1, BLUE, |p| p.z)) * gain;
+            *o = v3(at(0, |p| p.x), green[x].y, at(1, |p| p.z)) * gain;
         }
     });
     out
