@@ -37,7 +37,8 @@ jobs:
             runner: macos-15-intel
             target: x86_64-apple-darwin
             flags: -C target-cpu=x86-64-v3
-            ffmpeg: brew install --quiet ffmpeg
+            # There Homebrew builds ffmpeg from its source, which takes hours.
+            ffmpeg: ''
           - file: em-windows-x86_64.exe
             runner: windows-latest
             target: x86_64-pc-windows-msvc
@@ -51,6 +52,7 @@ jobs:
       RUSTFLAGS: ${{ matrix.flags }}
       CARGO_PROFILE_RELEASE_STRIP: symbols
       CARGO_PROFILE_RELEASE_DEBUG: 0
+      EM_COMMIT: ${{ github.sha }}
       MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
       - uses: actions/checkout@v7
@@ -64,14 +66,15 @@ jobs:
           ls -l out
       - name: Pictures, on a system without ffmpeg
         run: tools/try "out/$FILE"
-      - name: And films
-        run: |
-          ${{ matrix.ffmpeg }}
-          tools/try "out/$FILE" film
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.file }}
           path: out
+      - name: And films
+        if: matrix.ffmpeg
+        run: |
+          ${{ matrix.ffmpeg }}
+          tools/try "out/$FILE" film
       - uses: actions/upload-artifact@v7
         with:
           name: tried-${{ matrix.file }}
@@ -114,13 +117,14 @@ jobs:
         run: |
           curl -fsSL "$FROM/install.sh" | sh
           export PATH="$HOME/.local/bin:$PATH"
-          em --version | grep -F "em ${EM_VERSION#v},"
+          em --version | grep -F "em ${EM_VERSION#v} of commit ${GITHUB_SHA::7},"
           em example sunset > film.em && em check film.em && em look film.em --size 320 --spp 1
       - if: runner.os == 'Windows'
         shell: powershell
         run: |
           irm "$env:FROM/install.ps1" | iex
           em --version
+          if (-not ((em --version) -match $env:GITHUB_SHA.Substring(0, 7))) { exit 1 }
           em example sunset | Out-File -Encoding utf8 film.em
           em check film.em
           if ($LASTEXITCODE -ne 0) { exit 1 }

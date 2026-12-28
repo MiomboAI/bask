@@ -61,7 +61,9 @@ fn main() {
 fn all() -> Result<(), String> {
     let mut words = std::env::args().skip(1).peekable();
     if words.peek().is_some_and(|w| ["--version", "-V", "version"].contains(&w.as_str())) {
-        say!("em {}, built for {}", env!("CARGO_PKG_VERSION"), BUILT_FOR.0);
+        // Ready-built ones say what they were made of.
+        let commit = option_env!("EM_COMMIT").and_then(|c| c.get(..7)).map_or(String::new(), |c| format!(" of commit {c}"));
+        say!("em {}{commit}, built for {}", env!("CARGO_PKG_VERSION"), BUILT_FOR.0);
         return Ok(());
     }
     Args::parse(words).and_then(run)

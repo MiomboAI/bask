@@ -6,9 +6,13 @@ set -eu
 em=$PWD/$1
 mkdir -p tried && cd tried
 stop() { echo "$*"; exit 1; }
-"$em" --version | grep -E '^em [0-9.]+, built for ' || stop "does not say what it is"
+"$em" --version | grep -E '^em [0-9.]+( of commit [0-9a-f]{7})?, built for ' || stop "does not say what it is"
 "$em" card | grep -q 'em words' || stop "no card"
 "$em" words mug oak > said.txt || stop "no words"
+# The films it brings along are those of this checkout.
+for film in ../scenes/*.em; do
+  "$em" example "$(basename "$film" .em)" | cmp - "$film" || stop "$film is another film in it"
+done
 
 if [ "${2:-}" = film ]; then
   "$em" example coffee > film.em
