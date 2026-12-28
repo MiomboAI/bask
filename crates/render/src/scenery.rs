@@ -21,13 +21,17 @@ use em_geo::World;
 use em_scene::{Backdrop, Camera, Scene};
 use std::sync::Arc;
 
-/// Share of a shot's paths that the picture may take: every frame profits. A
-/// path between furniture costs about four of those that end in the picture.
+/// Share of a shot's paths that the picture may take: every frame profits.
 const SHARE: f64 = 0.02;
 /// Paths per texel, fewest and most. The picture is filtered, and mostly seen
 /// out of focus.
 const FEWEST: f64 = 8.0;
 const MOST: f64 = 64.0;
+/// How few there may be if it would otherwise take longer than all else: for a
+/// quick look at a scene.
+const HASTY: f64 = 2.0;
+/// Paths that end in the picture for the price of one between furniture.
+const PRICE: f64 = 4.0;
 /// Texels around the horizon beyond which nothing is gained.
 const WIDEST: usize = 1024;
 
@@ -59,10 +63,11 @@ impl Scenery {
 /// Width of the picture and paths per texel, for a picture of at least `width`
 /// and a shot of `paths` paths.
 fn effort(width: usize, paths: u64) -> (usize, u32) {
-    let each = |w: usize| paths as f64 * SHARE / (w * w / 2) as f64;
-    let finer = 2 * width <= WIDEST && each(2 * width) >= 2.0 * FEWEST;
+    let all = |w: usize| paths as f64 / (w * w / 2) as f64;
+    let finer = 2 * width <= WIDEST && SHARE * all(2 * width) >= 2.0 * FEWEST;
     let w = if finer { 2 * width } else { width };
-    (w, each(w).clamp(FEWEST, MOST) as u32)
+    let fewest = (all(w) / PRICE).clamp(HASTY, FEWEST);
+    (w, (SHARE * all(w)).clamp(fewest, MOST) as u32)
 }
 
 /// Take the picture.
@@ -115,5 +120,12 @@ mod tests {
         assert_eq!(effort(512, hd * 240), (1024, 64));
         // Five seconds of a film with the fewest paths, as `em render` counts.
         assert_eq!(effort(512, 960 * 540 * 8 * 120), (1024, 18));
+    }
+
+    #[test]
+    fn a_quick_look_does_not_wait_for_its_surroundings() {
+        assert_eq!(effort(512, 960 * 540), (512, 2));
+        assert_eq!(effort(512, 960 * 540 * 4), (512, 3));
+        assert_eq!(effort(512, 960 * 540 * 24), (512, 8));
     }
 }

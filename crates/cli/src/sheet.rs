@@ -2,7 +2,7 @@
 
 use crate::args::Args;
 use crate::bench::go_near;
-use crate::film::expose;
+use crate::metering::Metered;
 use crate::phrase::short;
 use crate::report::complaints;
 use crate::source::Source;
@@ -103,7 +103,7 @@ pub fn look(args: &Args) -> Result<(), String> {
             eprintln!("! shot {}: {c}", s + 1);
         }
         let mut shot_cache = ShotCache::new(Some(still), ((w * h * moments.len()) as f32 * spp) as u64);
-        let (exposure, behind) = expose(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
+        let metered = Metered::new(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
         for t in moments {
             let f = ((t * film.fps) as usize).min(frames - 1);
             let moment = format!("shot {} at {} s", s + 1, short(from + f as f32 / film.fps));
@@ -112,14 +112,14 @@ pub fn look(args: &Args) -> Result<(), String> {
             let set = Settings { w, h, seed: f as u32 + 1, ..Settings::default() }.with_paths(spp);
             let raw = trace(&scene, &mut shot_cache, &set);
             let px = if args.on("raw") { raw.beauty() } else { still(&raw) };
-            let mut px = develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32);
+            let mut px = develop(&px, w, h, &metered.exposure, &raw.camera, &scene.look, f as u32);
             for r in photo::unlike(&to_bytes(&px, f as u32), w, h).iter().take(REMARKS).filter(|_| filmed) {
                 // What to make of it is told once.
                 let new = advised.insert(r.advice.clone());
                 eprintln!("! {moment}: {}", if new { r.to_string() } else { r.seen.clone() });
             }
             let mut letters = stage.titles(f).map_err(|e| source.report(e))?;
-            letters.iter_mut().for_each(|t| behind.settle(t));
+            metered.settle(letters.iter_mut());
             titles(&mut px, w, h, &letters);
             sheet.add(&to_bytes(&px, f as u32), moment);
         }

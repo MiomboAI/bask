@@ -7,23 +7,9 @@ use crate::encode::{Encoder, Format};
 use crate::sound;
 use crate::source::Source;
 use crate::take::Take;
-use em_lang::{Cache, Error, Stage};
-use em_post::{meter, Exposure, Page};
-use em_render::{render as trace, Settings, ShotCache};
+use em_lang::Cache;
 use em_sound::Track;
 use std::time::Instant;
-
-/// Exposure for a whole shot, metered on small renders along its length, and
-/// where on them there is room for titles.
-pub fn expose(stage: &mut Stage, frames: usize, aspect: f32, cache: &mut ShotCache) -> Result<(Exposure, Page), Vec<Error>> {
-    let set = Settings { w: 192, h: (192.0 / aspect) as usize & !1, spp: 16, seed: 7, ..Settings::default() };
-    let mut at = |k: f32| stage.scene((frames as f32 * k) as usize);
-    let scenes = [at(0.1)?, at(0.5)?, at(0.9)?];
-    let seen = scenes.each_ref().map(|s| trace(s, cache, &set));
-    let look = &scenes[1].look;
-    let exposure = meter(&seen, look);
-    Ok((exposure, Page::new(&seen, &exposure, look)))
-}
 
 pub fn render(args: &Args) -> Result<(), String> {
     let source = Source::open(args)?;

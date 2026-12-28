@@ -19,7 +19,7 @@
 
 use crate::args::Args;
 use crate::clock::Clock;
-use crate::film::expose;
+use crate::metering::Metered;
 use crate::source::list;
 use crate::truth::References;
 use crate::window::Window;
@@ -63,7 +63,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
         let times = part.first().map_or(1.0, |t| t * t);
         let paths = (n * W * H) as f32 * times * spp;
         let mut shot_cache = ShotCache::new(Some(still), paths as u64);
-        let (e, _) = expose(&mut stage, n, W as f32 / H as f32, &mut shot_cache).map_err(|e| list(&name, &e))?;
+        let e = Metered::new(&mut stage, n, W as f32 / H as f32, &mut shot_cache).map_err(|e| list(&name, &e))?.exposure;
         let clock = Clock::default();
         let mut window = if args.on("alone") { Window::alone(n) } else { Window::new(n) };
         let (mut raw, mut scenes, mut judged) = (HashMap::new(), HashMap::new(), vec![]);

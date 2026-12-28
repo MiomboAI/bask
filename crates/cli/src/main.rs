@@ -19,6 +19,7 @@ mod encode;
 mod film;
 mod help;
 mod light;
+mod metering;
 mod phrase;
 mod report;
 mod sheet;

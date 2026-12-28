@@ -7,7 +7,7 @@
 
 use crate::clock::Clock;
 use crate::effort;
-use crate::film::expose;
+use crate::metering::Metered;
 use crate::source::Source;
 use crate::window::Window;
 use em_base::V3;
@@ -63,17 +63,17 @@ impl<'a> Take<'a> {
         let expected = spp.unwrap_or_else(|| CARE * effort::fewest(w, h));
         let mut cache = ShotCache::new(Some(still), ((w * h * all) as f32 * expected) as u64);
         let mut prepare = || {
-            let (exposure, page) = expose(stage, all, w as f32 / h as f32, &mut cache)?;
+            let metered = Metered::new(stage, all, w as f32 / h as f32, &mut cache)?;
             let tell = |n: &f32| eprintln!("shot {}: {n} paths per pixel", self.shot + 1);
-            let needed = || effort::needed(stage, all, (w, h), &exposure, &mut cache).inspect(tell);
-            Ok((spp.map_or_else(needed, Ok)?, (exposure, page)))
+            let needed = || effort::needed(stage, all, (w, h), &metered.exposure, &mut cache).inspect(tell);
+            Ok((spp.map_or_else(needed, Ok)?, metered))
         };
         let prepared = clock.time("prepare", || (!shown.is_empty()).then(&mut prepare).transpose());
-        let (spp, light) = prepared.map_err(|e| source.report(e))?.unzip();
-        let (exposure, page) = light.unzip();
-        if let Some(p) = page {
-            slates.iter_mut().flat_map(|s| &mut s.letters).for_each(|t| p.settle(t));
+        let (spp, metered) = prepared.map_err(|e| source.report(e))?.unzip();
+        if let Some(m) = &metered {
+            m.settle(slates.iter_mut().flat_map(|s| &mut s.letters));
         }
+        let exposure = metered.map(|m| m.exposure);
         let spp = spp.unwrap_or(1.0);
         thread::scope(|s| {
             let (build, built) = sync_channel(1);
