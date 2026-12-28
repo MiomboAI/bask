@@ -153,6 +153,10 @@ impl PartialEq for Join {
 }
 impl Eq for Join {}
 
+fn those_left(tri: &[(usize, Tri)], gone: &[bool]) -> Vec<(usize, Tri)> {
+    tri.iter().zip(gone).filter(|(_, gone)| !**gone).map(|(t, _)| *t).collect()
+}
+
 /// One connected part. Its corners are places; which vertices of the mesh meet
 /// there is only asked in the end.
 #[derive(Clone)]
@@ -195,21 +199,23 @@ impl Part<'_> {
         (b - a).cross(c - a)
     }
 
-    fn area(&self) -> f32 {
-        self.tri.iter().map(|t| 0.5 * self.normal(t.1).len()).sum()
+    fn area(&self, tri: &[(usize, Tri)]) -> f32 {
+        tri.iter().map(|t| 0.5 * self.normal(t.1).len()).sum()
     }
 
-    /// Join corners until no more than `want` triangles are left, or as many
-    /// as it takes to keep it from collapsing.
-    fn fewer(self, mut want: usize) -> Self {
-        while self.tri.len() > want {
-            let mut less = self.clone();
-            less.join(want);
-            if less.area() > KEPT * self.area() {
-                return less;
+    /// Join corners until no more than `want` triangles are left, or two, four
+    /// or more times as many if it would collapse with fewer.
+    fn fewer(mut self, want: usize) -> Self {
+        let mut marks: Vec<usize> = std::iter::successors(Some(want.max(1)), |w| Some(2 * w)).take_while(|w| *w < self.tri.len()).collect();
+        marks.reverse();
+        let least = KEPT * self.area(&self.tri);
+        let mut best = None;
+        self.join(&marks, |left| {
+            if self.area(&left) > least {
+                best = Some(left);
             }
-            want *= 2;
-        }
+        });
+        self.tri = best.unwrap_or(self.tri);
         self
     }
 
@@ -218,24 +224,28 @@ impl Part<'_> {
     fn covering(mut self, area: f32) -> Self {
         // What is bent does not grow quite as told.
         for _ in 0..3 {
-            self.grow(area / self.area().max(1e-20), 2.0 * area.sqrt());
+            self.grow(area / self.area(&self.tri).max(1e-20), 2.0 * area.sqrt());
         }
         self
     }
 
     /// What it takes away from the surface to move corner `a` to `b`.
-    fn cost(&self, loss: &[Loss], faces: &[Vec<u32>], a: u32, b: u32) -> f64 {
+    fn cost(&self, tri: &[(usize, Tri)], loss: &[Loss], faces: &[Vec<u32>], a: u32, b: u32) -> f64 {
         let mut all = loss[a as usize];
         all.add(&loss[b as usize]);
         let long = (self.p[a as usize] - self.p[b as usize]).len2() as f64;
-        let turns_over = faces[a as usize].iter().map(|&t| self.tri[t as usize].1).filter(|c| !c.contains(&b)).any(|c| {
+        let turns_over = faces[a as usize].iter().map(|&t| tri[t as usize].1).filter(|c| !c.contains(&b)).any(|c| {
             let (old, new) = (self.normal(c), self.normal(c.map(|v| if v == a { b } else { v })));
             old.dot(new) <= 0.1 * old.len() * new.len()
         });
         all.at(self.p[b as usize]).max(0.0) + long * long * if turns_over { 1.0 } else { SHORT }
     }
 
-    fn join(&mut self, want: usize) {
+    /// Join corners, the cheapest first, and tell what is `left` as soon as
+    /// there are no more triangles than each of the `marks`, falling numbers.
+    fn join(&self, marks: &[usize], mut left_at: impl FnMut(Vec<(usize, Tri)>)) {
+        let Some(&want) = marks.last() else { return };
+        let mut tri = self.tri.clone();
         let mut loss = vec![Loss::default(); self.p.len()];
         let mut faces: Vec<Vec<u32>> = vec![vec![]; self.p.len()];
         let mut sides = vec![];
@@ -263,11 +273,12 @@ impl Part<'_> {
         }
         for same in sides.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
             let (a, b, _) = same[0];
-            heap.extend([(a, b), (b, a)].map(|(a, b)| Join { cost: self.cost(&loss, &faces, a, b), from: a, to: b, noted: [0; 2] }));
+            heap.extend([(a, b), (b, a)].map(|(a, b)| Join { cost: self.cost(&tri, &loss, &faces, a, b), from: a, to: b, noted: [0; 2] }));
         }
         let mut now = vec![0u32; self.p.len()];
-        let mut gone = vec![false; self.tri.len()];
-        let mut left = self.tri.len();
+        let mut gone = vec![false; tri.len()];
+        let mut left = tri.len();
+        let mut marks = marks.iter().copied().peekable();
         while left > want {
             let Some(j) = heap.pop() else { break };
             let (a, b) = (j.from as usize, j.to as usize);
@@ -275,7 +286,7 @@ impl Part<'_> {
                 continue;
             }
             for t in std::mem::take(&mut faces[a]) {
-                let c = &mut self.tri[t as usize].1;
+                let c = &mut tri[t as usize].1;
                 if c.contains(&j.to) {
                     gone[t as usize] = true;
                     left -= 1;
@@ -289,7 +300,7 @@ impl Part<'_> {
             (now[a], now[b]) = (u32::MAX, now[b] + 1);
             let mut around: Vec<u32> = vec![];
             for &t in &faces[b] {
-                around.extend(self.tri[t as usize].1.iter().filter(|&&v| v != j.to && !gone[t as usize]));
+                around.extend(tri[t as usize].1.iter().filter(|&&v| v != j.to && !gone[t as usize]));
             }
             around.sort_unstable();
             around.dedup();
@@ -297,14 +308,23 @@ impl Part<'_> {
                 faces[v as usize].retain(|&t| !gone[t as usize]);
             }
             faces[b].retain(|&t| !gone[t as usize]);
+            let mut at_a_mark = false;
+            while marks.next_if(|m| left <= *m).is_some() {
+                at_a_mark = true;
+            }
+            if at_a_mark {
+                left_at(those_left(&tri, &gone));
+            }
             for v in around {
                 for (a, b) in [(j.to, v), (v, j.to)] {
-                    heap.push(Join { cost: self.cost(&loss, &faces, a, b), from: a, to: b, noted: [now[a as usize], now[b as usize]] });
+                    heap.push(Join { cost: self.cost(&tri, &loss, &faces, a, b), from: a, to: b, noted: [now[a as usize], now[b as usize]] });
                 }
             }
         }
-        let mut k = 0;
-        self.tri.retain(|_| { k += 1; !gone[k - 1] });
+        // Nothing more could be joined.
+        if marks.peek().is_some() {
+            left_at(those_left(&tri, &gone));
+        }
     }
 
     /// Cover `by` times the area: by width first, and by length as well once it
