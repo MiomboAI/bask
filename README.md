@@ -20,18 +20,19 @@ Paste this to your coding agent:
 Make a short photorealistic film with Emulsion. A film is a small text file in its own
 language. The renderer is written in Rust, but you never need to touch the Rust code.
 
-1. Get it. It needs Rust, ffmpeg and an x86-64 processor with AVX2:
-   git clone https://github.com/derekblair/emulsion && cd emulsion && cargo build --release
-2. Learn the language, one page: target/release/em card
-   Every thing, material, place and light it knows: target/release/em words
-   What some of them are and take: target/release/em words mug oak kitchen
-   Films to start from: scenes/*.em
+1. Get it, a single program called em. Films need ffmpeg as well.
+   Linux, macOS: curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh
+   Windows: irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex
+2. Learn the language, one page: em card
+   Every thing, material, place and light it knows: em words
+   What some of them are and take: em words mug oak kitchen
+   Finished films to start from: em example
 3. Write film.em. Say little: whatever you leave out gets a sensible default.
-4. Read what each shot shows, in words, until the last line says ok: target/release/em check film.em
-5. Make a quick picture of every shot: target/release/em look film.em --size 640 --spp 1 -o look.png
+4. Read what each shot shows, in words, until the last line says ok: em check film.em
+5. Make a quick picture of every shot: em look film.em --size 640 --spp 1 -o look.png
    Open it, be critical, change film.em and look again until it is right.
    Without the two numbers it is larger and cleaner, and takes several times as long.
-6. Make a quick version with sound: target/release/em render film.em --size 640 -o film.mp4
+6. Make a quick version with sound: em render film.em --size 640 -o film.mp4
    Without --size it is full HD, which takes several seconds per frame on 8 cores.
 
 The film: (say here what you want to see)
@@ -42,7 +43,9 @@ https://github.com/user-attachments/assets/9b635fa3-4bb8-4271-b735-8b1d9ea595fe
 33 seconds from [`scenes/lastlight.em`](scenes/lastlight.em), 574 tokens: a pool, the
 sea, a wood, the evening and the lamps in a yard. The piano, the strings, the birds
 and the crickets are computed like the picture:
-[no recording is in it](#the-sound-is-rust-too).
+[no recording is in it](#the-sound-is-rust-too). There is also
+[the film in full HD](https://github.com/derekblair/emulsion/releases/download/v0.1.0/last-light-1080p.mp4),
+133 MB.
 
 Nine of the short films in [`scenes`](scenes), one still each, and how long the
 whole text of the film is:
@@ -116,23 +119,29 @@ Every sound is computed from what makes it, by some 2,500 lines in
 
 ## Try it
 
-You need a recent Rust, ffmpeg, and an x86-64 processor with AVX2. Others should
-work, but have not been tried.
+One line puts `em`, a single program, into `~/.local/bin`:
 
 ```
-git clone https://github.com/derekblair/emulsion
-cd emulsion
-cargo build --release
-target/release/em look scenes/coffee.em --size 640 --spp 1 -o quick.png
-target/release/em look scenes/coffee.em -o coffee.png
-target/release/em render scenes/coffee.em --size 640 -o coffee.mp4
+curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh
+```
+
+On Windows it is `irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex`
+in PowerShell. For Linux on x86-64 there is a ready-built program. Elsewhere the same
+line builds it for now, which takes [Rust](https://rustup.rs) and a few minutes; macOS,
+Windows and ARM processors should work, but have not been tried. Films need ffmpeg.
+
+```
+em example coffee > coffee.em
+em look coffee.em --size 640 --spp 1 -o quick.png
+em look coffee.em -o coffee.png
+em render coffee.em --size 640 -o coffee.mp4
 ```
 
 The quick picture costs about 15 processor seconds, the good one about 100, and the
 small film about 280. With two threads on each of 8 cores the good picture takes some
 10 seconds and the film some 30.
 
-The program is `target/release/em`:
+What `em` can do:
 
 | Command | What it does |
 |---|---|
@@ -141,6 +150,7 @@ The program is `target/release/em`:
 | `em check film.em` | what each shot shows, in words |
 | `em hear film.em -o film.wav` | the sound alone, and what is heard when |
 | `em card` | the language on one page |
+| `em example sunset` | a finished film to start from; without a name, which there are |
 | `em words` | every thing, material, place and light there is |
 | `em words mug oak` | what these are and take |
 | `em help look` | what a command can be told, with an example |
