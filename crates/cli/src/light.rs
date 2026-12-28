@@ -7,7 +7,7 @@ use crate::source::list;
 use em_base::{color, img, v3, Xf, V3};
 use em_lang::{Cache, Film, Kind, Sight};
 use em_post::expose::Paper;
-use em_post::{develop, still, to_bytes, Exposure};
+use em_post::{develop, last, still, to_bytes, Exposure};
 use em_render::env::{texel_angle, texel_dir};
 use em_render::{render as trace, Settings, ShotCache};
 use em_scene::{Camera, Look};
@@ -44,7 +44,7 @@ pub fn light(args: &Args) -> Result<(), String> {
     scene.camera = camera.clone();
     let spp = args.num("spp").expect("has a default");
     let set = Settings { w: W, h: H, spp: spp as u32, exact: true, ..Settings::default() };
-    let px = still(&trace(&scene, &mut ShotCache::new(Some(still), 0), &set));
+    let px = last(trace(&scene, &mut ShotCache::new(Some(still), 0), &set));
 
     let on = |n: V3| {
         let part = |i: usize| px[i] * (texel_dir(i % W, i / W, W, H).dot(n).max(0.0) * texel_angle(i / W, W, H));

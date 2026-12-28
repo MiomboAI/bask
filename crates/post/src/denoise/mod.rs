@@ -22,6 +22,7 @@
 mod chance;
 mod fit;
 mod focus;
+mod kept;
 mod merge;
 mod motion;
 mod nlm;
@@ -34,7 +35,7 @@ mod signal;
 mod tile;
 
 use em_base::V3;
-use em_render::{Frame, Part};
+use em_render::{Frame, Overlay, Part};
 use fit::Kind;
 use plane::Plane;
 use plate::{under, Guide};
@@ -48,17 +49,34 @@ pub const REACH: usize = 4;
 
 /// Clean radiance of a frame by itself.
 pub fn still(f: &Frame) -> Vec<V3> {
-    denoise(&[Plate::new(f)], 0)
+    alone(Plate::laid(f))
+}
+
+/// The same, where nobody needs the frame any more.
+pub fn last(f: Frame) -> Vec<V3> {
+    let plate = Plate::laid(&f);
+    drop(f);
+    alone(plate)
+}
+
+fn alone(mut p: Plate<Plane>) -> Vec<V3> {
+    let (blur, overlay) = (std::mem::take(&mut p.blur), std::mem::take(&mut p.overlay));
+    clean(merge::alone(p), &blur, &overlay)
 }
 
 /// Clean radiance of frame `mid` of a window of consecutive frames.
 pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
     let here = &window[mid];
     assert!(window.iter().all(|p| (p.w, p.h) == (here.w, here.h)), "frames of one film are of one size");
-    let merged = merge::merge(window, mid);
-    let guides: Vec<_> = merged.guides.iter().map(|g| nlm::filter(g, 0.8, 2)).collect();
-    let clean = light(merged, &guides, &here.blur);
-    if here.overlay.is_empty() { clean } else { here.overlay.iter().zip(clean).map(|(o, c)| o.over(c)).collect() }
+    clean(merge::merge(window, mid), &here.blur.plane(), &here.overlay)
+}
+
+/// Clean radiance from all that is known of a frame, with what rushes by laid
+/// over it.
+fn clean(merged: merge::Merged, blur: &Plane, over: &[Overlay]) -> Vec<V3> {
+    let guides = nlm::filter(&merged.guides, 0.8, 2);
+    let clean = light(merged, &guides, blur);
+    if over.is_empty() { clean } else { over.iter().zip(clean).map(|(o, c)| o.over(c)).collect() }
 }
 
 /// Clean radiance from what the samples of a picture have found together, if

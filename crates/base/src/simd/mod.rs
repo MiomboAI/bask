@@ -115,12 +115,6 @@ impl Fx8 {
         let a = self.to_array();
         lanes.each().for_each(|l| s[i[l] as usize] = a[l]);
     }
-    /// Sum of all lanes, in a fixed order so results do not depend on the backend.
-    #[inline(always)]
-    pub fn sum(self) -> f32 {
-        let a = self.to_array();
-        ((a[0] + a[4]) + (a[1] + a[5])) + ((a[2] + a[6]) + (a[3] + a[7]))
-    }
     #[inline(always)]
     pub fn is_finite(self) -> Mx8 {
         self.abs().lt(Fx8::splat(f32::INFINITY))

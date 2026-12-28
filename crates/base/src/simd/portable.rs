@@ -159,6 +159,17 @@ impl Fx8 {
     pub fn most(self) -> f32 {
         self.0.into_iter().fold(f32::NEG_INFINITY, f32::max)
     }
+    /// Sum of all lanes, in a fixed order so results do not depend on the backend.
+    #[inline(always)]
+    pub fn sum(self) -> f32 {
+        let a = self.0;
+        ((a[0] + a[4]) + (a[1] + a[5])) + ((a[2] + a[6]) + (a[3] + a[7]))
+    }
+    /// The sums of four at once.
+    #[inline(always)]
+    pub fn sums(v: [Fx8; 4]) -> [f32; 4] {
+        v.map(Fx8::sum)
+    }
     #[inline(always)]
     pub fn sqrt(self) -> Self {
         Fx8(self.0.map(f32::sqrt))
@@ -224,6 +235,18 @@ impl Ix8 {
     pub fn store(self, s: &mut [u32]) {
         for i in 0..8 {
             s[i] = self.0[i] as u32;
+        }
+    }
+    /// Eight numbers of 16 bits without a sign.
+    #[inline(always)]
+    pub fn load16(s: &[u16]) -> Self {
+        Ix8(from_fn(|i| s[i] as i32))
+    }
+    /// The lower 16 bits of every lane.
+    #[inline(always)]
+    pub fn store16(self, s: &mut [u16]) {
+        for i in 0..8 {
+            s[i] = self.0[i] as u16;
         }
     }
     #[inline(always)]

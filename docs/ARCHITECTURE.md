@@ -40,7 +40,9 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 - Items keep their `id` from frame to frame; motion is the pair of transforms
   at shutter open and close. A mesh that changes shape also has
   `Mesh::motion`: how far each vertex travels while the shutter is open.
-- No external crates, no `unsafe` outside `em-base::simd`, no global state.
+- No external crates, no `unsafe` outside `em-base::simd`, no global state but the
+  number of threads and buffers that wait to be used again (`em_base::spare`):
+  no result can depend on either.
 
 ## Language pipeline (`em-lang`)
 
@@ -407,7 +409,9 @@ on the guides. What rushes by is cleaned by itself (`denoise/rush`): along its w
 nothing in a smear is finer than the way is long, so means over a part of the way
 take the place of pixels, but for places where something else is in front. A frame
 stays a function of its number: it gets the same window wherever a rendering
-starts.
+starts. Nine frames with more than forty numbers for every pixel wait in a window,
+in 16 bits each (`denoise/kept`), which changes nothing that can be measured; a
+picture by itself is not packed, and has nothing to be merged with.
 
 `expose` meters three small frames of a shot, once, or only one if nothing
 moves; a look at such a shot meters its own picture. What counts is the light on

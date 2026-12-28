@@ -3,13 +3,14 @@
 //! counts as far as it still looks the same, by guides and by light, allowing
 //! for the noise in both.
 
+use super::kept::Kept;
 use super::motion::{Seen, LOST};
-use super::plane::Plane;
-use super::plate::{Guide, Plate, DARK, GUIDES};
+use super::plane::{Places, Plane, Shape};
+use super::plate::{Guide, Lit, Plate, DARK, GUIDES};
 use super::regions::Regions;
 use super::signal::Signal;
-use super::tile::{assemble, Patches, Rimmed, Sum, Tile, Total, BROAD};
-use em_base::Fx8;
+use super::tile::{assemble, Inner, Rimmed, Sum, Tile, Total, BROAD};
+use em_base::{par, Fx8};
 use std::array::from_fn;
 
 /// Squared difference between guides that never counts.
@@ -37,15 +38,28 @@ pub struct Merged {
     pub guides: Vec<Signal>,
 }
 
+/// What a frame says by itself.
+pub fn alone(p: Plate<Plane>) -> Merged {
+    let once = |mean: Signal| Total { weight: Plane::from_fn(p.w, p.h, |_| 1.0), mean };
+    let lit = |l: Lit<Plane>| {
+        // Light counts by its paths, so that nothing tells how far it is off.
+        let mean = Signal { c: l.light.into_iter().chain(l.met).collect(), var: Plane::default() };
+        Total { mean, weight: p.paths.clone() }
+    };
+    Merged { air: once(p.air), shine: once(p.shine), lit: p.lit.into_iter().map(lit).collect(), guides: p.guides.into() }
+}
+
 pub fn merge(window: &[Plate], mid: usize) -> Merged {
     let here = &window[mid];
     let seen = Seen::new(here);
-    let other = |there| {
-        let way = seen.follow(there);
+    let around: Vec<&Plate> = window.iter().enumerate().filter(|(i, _)| *i != mid).map(|(_, there)| there).collect();
+    let others = par::map(around.len(), |i| {
+        let (there, way) = (around[i], seen.follow(around[i]));
         Other { regions: Regions::new(here, there, &way), there, way }
-    };
-    let others: Vec<Other> = window.iter().enumerate().filter(|(i, _)| *i != mid).map(|(_, there)| other(there)).collect();
-    let mut all = assemble(here.w, here.h, |tile| {
+    });
+    // In the order in which the sums of a tile come.
+    let channels: Vec<usize> = [3, 3].into_iter().chain(here.lit.iter().map(|_| 6)).chain(here.guides.iter().map(|s| s.c.len())).collect();
+    let mut all = assemble(here.w, here.h, &channels, |tile| {
         let mut sums = Sums::new(here, &tile);
         others.iter().for_each(|o| sums.add(here, o, &tile));
         sums.seen.into_iter().chain(sums.lit).chain(sums.guides).map(Sum::mean).collect()
@@ -75,71 +89,74 @@ struct Sums {
 impl Sums {
     /// Those of the frame `here` itself.
     fn new(here: &Plate, tile: &Tile) -> Sums {
-        let whole = |s: &Signal| {
+        let whole = |s: &Signal<Kept>| {
             let mut sum = Sum::new(s.c.len());
-            for (x, y, at) in tile.cells() {
-                sum.add(at, Fx8::one(), s.c.iter().map(|c| c.load(x, y)), s.var.load(x, y));
-            }
+            tile.cells(|x, y, at| sum.add(at, Fx8::one(), s.c.iter().map(|c| c.load(x, y)), s.var.load(x, y)));
             sum
         };
         let mut lit: Vec<Sum> = here.lit.iter().map(|_| Sum::new(6)).collect();
         for (l, sum) in here.lit.iter().zip(&mut lit) {
-            for (x, y, at) in tile.cells() {
-                sum.add(at, here.paths.load(x, y), l.light.iter().chain(&l.met).map(|c| c.load(x, y)), Fx8::zero());
-            }
+            tile.cells(|x, y, at| sum.add(at, here.paths.load(x, y), l.light.iter().chain(&l.met).map(|c| c.load(x, y)), Fx8::zero()));
         }
         Sums { seen: [&here.air, &here.shine].map(whole), lit, guides: here.guides.iter().map(whole).collect() }
     }
 
     /// Add what another frame shows of the surfaces of a tile.
     fn add(&mut self, here: &Plate, Other { there, way, regions }: &Other, tile: &Tile) {
-        let found = Found::new(&here.air.var, way, tile);
+        let found = Found::new(&here.paths, way, tile);
         // The guide that differs most decides, for all kinds of light.
-        let mut far = vec![Fx8::zero(); tile.cells().count()];
-        let moved = there.guides.each_ref().map(|s| Moved::new(s, &found, tile));
+        let mut far = Inner::new();
+        let moved = there.guides.each_ref().map(|s| Moved::new(s, &found));
         for ((k, s), m) in GUIDES.iter().zip(&here.guides).zip(&moved) {
             let apart = apart(s, m, &found, tile, None, |value| slack(*k, value));
-            for ((x, y, at), far) in tile.cells().zip(&mut far) {
-                *far = far.max(apart(x, y, at));
-            }
+            tile.cells(|_, _, at| far.put(at, far.at(at).max(apart.at(at))));
         }
+        let mut alike = Inner::new();
+        tile.cells(|_, _, at| alike.put(at, (-far.at(at)).exp()));
         for (m, sum) in moved.iter().zip(&mut self.guides) {
-            for ((_, _, at), far) in tile.cells().zip(&far) {
-                m.add_to(sum, at, (-*far).exp());
-            }
+            sum.add_all(tile, &alike, m.c.iter(), Some(&m.var));
         }
         let seen = [(&here.air, &there.air, 1.0), (&here.shine, &there.shine, FLEETING)];
         for ((s, o, counts), sum) in seen.into_iter().zip(&mut self.seen) {
-            let m = Moved::new(o, &found, tile);
+            let m = Moved::new(o, &found);
             // Much of a picture has no light of some kind, in no frame.
             if dark(s, &m, tile) {
                 continue;
             }
             let apart = apart(s, &m, &found, tile, None, |_| Fx8::zero());
-            for ((x, y, at), far) in tile.cells().zip(&far) {
-                m.add_to(sum, at, (-(*far + apart(x, y, at) * counts)).exp());
-            }
+            let mut alike = Inner::new();
+            tile.cells(|_, _, at| alike.put(at, (-(far.at(at) + apart.at(at) * counts)).exp()));
+            sum.add_all(tile, &alike, m.c.iter(), Some(&m.var));
         }
-        let (paths, places) = (found.bring(&there.paths, tile), found.inner(tile));
+        let paths = found.bring(&there.paths);
         let rare = rare(&here.paths, &paths, &found, tile);
         for (kind, ((l, o), sum)) in here.lit.iter().zip(&there.lit).zip(&mut self.lit).enumerate() {
-            let m = Moved::new(&o.even, &found, tile);
+            let m = Moved::new(&o.even, &found);
             if dark(&l.even, &m, tile) {
                 continue;
             }
             let apart = apart(&l.even, &m, &found, tile, Some(&rare), |_| Fx8::zero());
-            for (((x, y, at), far), places) in tile.cells().zip(&far).zip(&places) {
-                let k = (-(*far + apart(x, y, at) + regions.far(kind, x, y))).exp() * paths.inner(at);
-                sum.add(at, k, o.light.iter().chain(&o.met).map(|c| c.fetch(places)), Fx8::zero());
-            }
+            let region = regions.far(kind, tile);
+            let mut counts = Inner::new();
+            tile.cells(|_, _, at| {
+                let region = region.as_ref().map_or(Fx8::zero(), |r| r.at(at));
+                counts.put(at, (-(far.at(at) + apart.at(at) + region)).exp() * paths.inner(at));
+            });
+            let brought: Vec<Rimmed> = o.light.iter().chain(&o.met).map(|c| found.bring(c)).collect();
+            sum.add_all(tile, &counts, brought.iter(), None);
         }
     }
 }
 
 /// Is there no light in a tile and its rim, here or there?
-fn dark(s: &Signal, m: &Moved, tile: &Tile) -> bool {
-    let lit = |v: Fx8| v.gt(Fx8::zero()).any();
-    tile.rimmed::<BROAD>().all(|(x, y, at)| !s.c.iter().zip(&m.c).any(|(a, b)| lit(a.load(x, y)) || lit(b.get(at))))
+fn dark(s: &Signal<Kept>, m: &Moved, tile: &Tile) -> bool {
+    let mut most = Fx8::zero();
+    tile.rimmed::<BROAD>(|x, y, at| {
+        for (a, b) in s.c.iter().zip(&m.c) {
+            most = most.max(a.load(x, y)).max(b.get(at));
+        }
+    });
+    !most.gt(Fx8::zero()).any()
 }
 
 /// How far what a frame shows is from what another does, at a place of a sum:
@@ -153,11 +170,11 @@ fn dark(s: &Signal, m: &Moved, tile: &Tile) -> bool {
 /// is not in them any more. But pixels without samples only repeat what others
 /// have said, so the mean is as much less certain as these are `rare`.
 #[inline(always)]
-fn apart<'a>(s: &'a Signal, m: &Moved, found: &Found, tile: &Tile, rare: Option<&'a Rare>, slack: impl Fn(&[Fx8]) -> Fx8 + 'a) -> impl Fn(isize, isize, usize) -> Fx8 + 'a {
-    let value = move |x: isize, y: isize| -> [Fx8; 3] { from_fn(|k| s.c.get(k).map_or(Fx8::zero(), |c| c.load(x, y))) };
+fn apart(s: &Signal<Kept>, m: &Moved, found: &Found, tile: &Tile, rare: Option<&Rare>, slack: impl Fn(&[Fx8]) -> Fx8) -> Inner {
+    let value = |x: isize, y: isize| -> [Fx8; 3] { from_fn(|k| s.c.get(k).map_or(Fx8::zero(), |c| c.load(x, y))) };
     let mut diff: Vec<Rimmed> = s.c.iter().map(|_| Rimmed::new()).collect();
     let (mut square, mut near) = (Rimmed::new(), Rimmed::new());
-    for (x, y, at) in tile.rimmed::<BROAD>() {
+    tile.rimmed::<BROAD>(|x, y, at| {
         let value = value(x, y);
         let lost = found.lost.get(at);
         // Zero for pixels that are not there.
@@ -171,29 +188,31 @@ fn apart<'a>(s: &'a Signal, m: &Moved, found: &Found, tile: &Tile, rare: Option<
         square.put(at, d2);
         let var = s.var.load(x, y) + m.var.get(at);
         near.put(at, (d2 - var) / (var * (ALIKE * ALIKE) + slack(&value) + 1e-12) + lost);
-    }
+    });
     let near = near.patches::<3>(tile);
     let (diff, square) = (diff.iter().map(|d| d.patches::<BROAD>(tile)).collect::<Vec<_>>(), square.patches::<BROAD>(tile));
-    move |x, y, at| {
+    let mut out = Inner::new();
+    tile.cells(|x, y, at| {
         let d2 = diff.iter().map(|d| d.at(at)).fold(Fx8::zero(), |s, d| d.mul_add(d, s));
         let luck = rare.map_or(Fx8::one(), |[here, there]| (here.at(at) * there.at(at)).max(Fx8::splat(1e-3)).recip());
         let var = (square.at(at) - d2).max(Fx8::zero()) * luck * (1.0 / (BROAD * BROAD - 1) as f32);
         let broad = (d2 - var) / (var * (STEADY * STEADY) + slack(&value(x, y)) + 1e-12);
-        near.at(at).max(Fx8::zero()) + broad.max(Fx8::zero())
-    }
+        out.put(at, near.at(at).max(Fx8::zero()) + broad.max(Fx8::zero()));
+    });
+    out
 }
 
 /// Shares of the pixels of broad patches that have paths, here and there.
-type Rare = [Patches; 2];
+type Rare = [Inner; 2];
 
-fn rare(here: &Plane, there: &Rimmed, found: &Found, tile: &Tile) -> Rare {
+fn rare(here: &Kept, there: &Rimmed, found: &Found, tile: &Tile) -> Rare {
     let (mut a, mut b) = (Rimmed::new(), Rimmed::new());
     let any = |n: Fx8| n.min(Fx8::one());
-    for (x, y, at) in tile.rimmed::<BROAD>() {
+    tile.rimmed::<BROAD>(|x, y, at| {
         a.put(at, any(here.load(x, y)));
         // Pixels that are not there differ by nothing and change nothing.
         b.put(at, any(there.get(at) + found.lost.get(at)));
-    }
+    });
     [a.patches::<BROAD>(tile), b.patches::<BROAD>(tile)]
 }
 
@@ -208,34 +227,37 @@ fn slack(k: Guide, value: &[Fx8]) -> Fx8 {
 
 /// Where the pixels of a tile and its rim are stored in another frame.
 struct Found {
-    places: Vec<[u32; 8]>,
+    /// Rows or parts of them that are stored one after another: places in a
+    /// `Rimmed` and there, and how many. Then all the others, by eight.
+    runs: Vec<(usize, usize, usize)>,
+    others: Vec<(usize, Places)>,
     /// Zero for a pixel that is there.
     lost: Rimmed,
 }
 
 impl Found {
-    fn new(like: &Plane, way: &[u32], tile: &Tile) -> Found {
-        let mut out = Found { places: vec![], lost: Rimmed::new() };
-        for (x, y, at) in tile.rimmed::<BROAD>() {
+    fn new(like: &Shape, way: &[u32], tile: &Tile) -> Found {
+        let mut out = Found { runs: vec![], others: vec![], lost: Rimmed::new() };
+        tile.rimmed::<BROAD>(|x, y, at| {
             let row = y.clamp(0, like.h as isize - 1) as usize * like.w;
             let to: [u32; 8] = from_fn(|l| way[row + (x + l as isize).clamp(0, like.w as isize - 1) as usize]);
             out.lost.put(at, Fx8::from_array(to.map(|q| if q == LOST { NEVER } else { 0.0 })));
-            out.places.push(to.map(|q| like.place(if q == LOST { 0 } else { q })));
-        }
+            match (like.places(to.map(|q| if q == LOST { 0 } else { q })), out.runs.last_mut()) {
+                (Places::Run(first), Some((a, b, long))) if (*a + *long, *b + *long) == (at, first) => *long += 8,
+                (Places::Run(first), _) => out.runs.push((at, first, 8)),
+                (each, _) => out.others.push((at, each)),
+            }
+        });
         out
     }
 
-    /// Those of the tile without its rim.
-    fn inner(&self, tile: &Tile) -> Vec<[u32; 8]> {
-        tile.within::<BROAD>().map(|i| self.places[i]).collect()
-    }
-
     /// What a plane of the other frame has there.
-    fn bring(&self, p: &Plane, tile: &Tile) -> Rimmed {
+    fn bring(&self, p: &Kept) -> Rimmed {
         let mut out = Rimmed::new();
-        for ((_, _, at), places) in tile.rimmed::<BROAD>().zip(&self.places) {
-            out.put(at, p.fetch(places));
+        for (at, first, long) in &self.runs {
+            p.run(*first, out.row(*at, *long));
         }
+        self.others.iter().for_each(|(at, places)| out.put(*at, p.fetch(places)));
         out
     }
 }
@@ -247,13 +269,8 @@ struct Moved {
 }
 
 impl Moved {
-    fn new(s: &Signal, found: &Found, tile: &Tile) -> Moved {
-        Moved { c: s.c.iter().map(|c| found.bring(c, tile)).collect(), var: found.bring(&s.var, tile) }
-    }
-
-    #[inline(always)]
-    fn add_to(&self, sum: &mut Sum, at: usize, k: Fx8) {
-        sum.add(at, k, self.c.iter().map(|c| c.inner(at)), self.var.inner(at));
+    fn new(s: &Signal<Kept>, found: &Found) -> Moved {
+        Moved { c: s.c.iter().map(|c| found.bring(c)).collect(), var: found.bring(&s.var) }
     }
 }
 

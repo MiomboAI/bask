@@ -11,7 +11,7 @@
 //! a pixel it covers.
 
 use super::focus;
-use super::merge::merge;
+use super::merge::alone;
 use super::plane::{self, Plane};
 use super::plate::Plate;
 use super::signal::Signal;
@@ -47,10 +47,10 @@ fn clean(cut: &Cut) -> Vec<Overlay> {
     let f = &cut.frame;
     let ways = Ways::new(cut);
     let smooth = |s: &Signal| Signal { c: s.c.iter().map(|c| ways.mean(c)).collect(), var: s.var.clone() };
-    let plate = Plate::new(f);
+    let plate = Plate::laid(f);
     let guides: Vec<Signal> = plate.guides.iter().map(smooth).collect();
     let blur = plate.blur.clone();
-    let light = super::light(merge(&[plate], 0), &guides, &blur);
+    let light = super::light(alone(plate), &guides, &blur);
     let light = plane::colour(f.w, f.h, |i| light[i]).map(|c| ways.mean(&c));
     let met = ways.mean(&ways.mean(&Plane::from_fn(f.w, f.h, |i| cut.told[i].met)));
     let met = focus::soften(plane::all(f.w, f.h, |i| V3::splat(met.pixel(i))), &focus::nearby(&blur));
@@ -95,10 +95,7 @@ impl Ways {
 
     /// Mean along the way around every pixel.
     fn mean(&self, p: &Plane) -> Plane {
-        let mut out = Plane::new(self.w, self.h);
-        out.fill_rows(|y, row| row.iter_mut().enumerate().for_each(|(x, o)| *o = self.at(p, x, y)));
-        out.pad();
-        out
+        Plane::from_fn(self.w, self.h, |i| self.at(p, i % self.w, i / self.w))
     }
 
     fn at(&self, p: &Plane, x: usize, y: usize) -> f32 {

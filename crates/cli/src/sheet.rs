@@ -7,7 +7,7 @@ use crate::phrase::short;
 use crate::report::complaints;
 use crate::source::Source;
 use em_lang::{Cache, Film};
-use em_post::{develop, meter, photo, still, titles, to_bytes};
+use em_post::{develop, last, meter, photo, still, titles, to_bytes};
 use em_render::{render as trace, Settings, ShotCache};
 use std::collections::HashSet;
 
@@ -123,8 +123,9 @@ pub fn look(args: &Args) -> Result<(), String> {
             let set = Settings { w, h, seed: f as u32 + 1, ..Settings::default() }.with_paths(spp);
             let raw = trace(&scene, &mut shot_cache, &set);
             let exposure = metered.unwrap_or_else(|| meter(std::slice::from_ref(&raw), &scene.look));
-            let px = if args.on("raw") { raw.beauty() } else { still(&raw) };
-            let mut px = develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32);
+            let camera = raw.camera.clone();
+            let px = if args.on("raw") { raw.beauty() } else { last(raw) };
+            let mut px = develop(&px, w, h, &exposure, &camera, &scene.look, f as u32);
             for r in photo::unlike(&to_bytes(&px, f as u32), w, h).iter().take(REMARKS).filter(|_| filmed) {
                 // What to make of it is told once. Only what is a mistake for
                 // certain is marked as one.

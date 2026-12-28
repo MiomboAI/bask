@@ -13,6 +13,7 @@ pub mod img;
 pub mod par;
 pub mod sampler;
 pub mod simd;
+pub mod spare;
 pub mod vec;
 
 pub use img::Image;

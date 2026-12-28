@@ -2,9 +2,10 @@
 //! them. Spread by a filter they turn into blotches, so they are first
 //! brought down to what their surroundings support.
 
-use super::plane::{all, Plane};
-use em_base::{Fx8, V3};
+use super::plane::{all, each, eights, Plane};
+use em_base::{par, Fx8, V3};
 use em_render::{Frame, Light, Part};
+use std::array::from_fn;
 
 /// How many of the brightest samples around a pixel may be a coincidence; the
 /// next one is believed.
@@ -29,7 +30,7 @@ struct Sheet<'a> {
 
 impl<'a> Sheet<'a> {
     fn new(w: usize, h: usize, light: Vec<&'a Light>) -> Sheet<'a> {
-        let believed = light.iter().map(|l| believed(w, h, l)).collect();
+        let believed = par::map(light.len(), |k| believed(w, h, light[k]));
         Sheet { w, h, light, believed }
     }
 
@@ -40,9 +41,11 @@ impl<'a> Sheet<'a> {
             let [x, y] = over(l, b.pixel(i), i);
             (l.mean[i] - l.peak[0][i] * x - l.peak[1][i] * y).strength().max(0.0)
         };
-        let count = |i: usize| self.light[0].count[i] as f32;
-        let sum = Plane::from_fn(self.w, self.h, |i| count(i) * self.light.iter().zip(&self.believed).map(|s| sure(s, i)).sum::<f32>());
-        sum.blur(3).with(&Plane::from_fn(self.w, self.h, count).blur(3), |s, n| s / n.max(1e-6))
+        let [sum, count] = each(self.w, self.h, |i| {
+            let n = self.light[0].count[i] as f32;
+            [n * self.light.iter().zip(&self.believed).map(|s| sure(s, i)).sum::<f32>(), n]
+        });
+        sum.blur(3).with(&count.blur(3), |s, n| s / n.max(1e-6))
     }
 
     /// By how much the two brightest samples of a pixel are above what is
@@ -79,12 +82,15 @@ pub struct Calm {
 }
 
 pub fn calm(f: &Frame) -> Calm {
-    let air = Sheet::new(f.w, f.h, vec![&f.air.light]);
-    let from = Sheet::new(f.w, f.h, f.lit.iter().map(|l| &l.light).collect());
+    let of = |light: Vec<_>| {
+        let sheet = Sheet::new(f.w, f.h, light);
+        let around = sheet.around();
+        (sheet, around)
+    };
     // Either kind of light makes the other's sparks more likely to be true.
-    let (seen, thrown) = (air.around(), from.around());
+    let ((air, seen), (from, thrown)) = par::join(|| of(vec![&f.air.light]), || of(f.lit.iter().map(|l| &l.light).collect()));
     let around = |i: usize| seen.pixel(i) + thrown.pixel(i);
-    let lit = std::array::from_fn(|k| from.calm(k, around));
+    let lit = par::array(|k| from.calm(k, around));
     let mean = air.calm(0, around);
     let var = |i: usize| {
         let (l, n) = (air.light[0], air.light[0].count[i].max(1) as f32);
@@ -99,33 +105,34 @@ pub fn calm(f: &Frame) -> Calm {
 
 /// How bright a sample may be, by the brightest ones around it.
 fn believed(w: usize, h: usize, l: &Light) -> Plane {
-    let each = l.count.iter().sum::<u32>() as f32 / (w * h) as f32;
-    let reach = (2..FAR).find(|r| ((2 * r + 1) * (2 * r + 1)) as f32 * each >= ENOUGH).unwrap_or(FAR);
-    let peaks = [0, 1].map(|s| Plane::from_fn(w, h, |i| l.peak[s][i].strength() * l.count[i] as f32));
-    let mut most = Plane::new(w, h);
-    most.fill_rows(|y, row| {
-        for (x, to) in (0isize..).step_by(8).zip(row.chunks_mut(8)) {
-            let known = ranked(&peaks, reach, x, y as isize) * GAIN;
-            to.copy_from_slice(&known.to_array()[..to.len()]);
-        }
-    });
-    most
-}
-
-/// The first of the brightest samples around eight pixels to be believed.
-fn ranked(peaks: &[Plane; 2], reach: isize, x: isize, y: isize) -> Fx8 {
-    let mut top = [Fx8::zero(); RANK + 1];
-    for p in peaks {
-        for dy in -reach..=reach {
+    let usual = l.count.iter().sum::<u32>() as f32 / (w * h) as f32;
+    let reach = (2..FAR).find(|r| ((2 * r + 1) * (2 * r + 1)) as f32 * usual >= ENOUGH).unwrap_or(FAR);
+    let peaks = each(w, h, |i| l.peak.each_ref().map(|p| p[i].strength() * l.count[i] as f32));
+    // First along the rows, then across them.
+    let rows: [Plane; RANK + 1] = eights(w, h, |x, y| {
+        let mut top = [Fx8::zero(); RANK + 1];
+        for p in &peaks {
             for dx in -reach..=reach {
-                let mut v = p.load(x + dx, y + dy);
+                let mut v = p.load(x + dx, y);
                 for t in &mut top {
                     (*t, v) = (t.max(v), t.min(v));
                 }
             }
         }
-    }
-    top[RANK]
+        top
+    });
+    let [most] = eights(w, h, |x, y| {
+        let row = |dy: isize| rows.each_ref().map(|p| p.load(x, y + dy));
+        [(1 - reach..=reach).fold(row(-reach), |top, dy| brightest(&top, &row(dy)))[RANK] * GAIN]
+    });
+    most
+}
+
+/// The first of two lists together, each in falling order: a value is the k-th of
+/// all if i of the one are no less, and k - i of the other.
+#[inline(always)]
+fn brightest<const N: usize>(a: &[Fx8; N], b: &[Fx8; N]) -> [Fx8; N] {
+    from_fn(|k| (0..k).fold(a[k].max(b[k]), |most, i| most.max(a[i].min(b[k - 1 - i]))))
 }
 
 #[cfg(test)]

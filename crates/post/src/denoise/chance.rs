@@ -8,10 +8,10 @@
 //! The pixels around also tell how far off the light of one may be: as far as
 //! theirs is from the line. By itself it would have too few samples to know.
 
-use super::plane::Plane;
+use super::plane::{eights, Plane};
 use super::plate::DARK;
 use super::signal::Signal;
-use em_base::{par, Fx8};
+use em_base::Fx8;
 use std::array::from_fn;
 
 /// How far around a pixel the line is fitted, and over how many pixels.
@@ -33,7 +33,7 @@ const OWN: f32 = 0.5;
 /// without any shows what those around it lead to expect, and is as unsure as
 /// a single sample would be.
 pub fn even(light: &[Plane], met: &[Plane], count: &Plane, there: &[Plane]) -> Signal {
-    let [r, g, b, var] = fill(count.w, count.h, |x, y| {
+    let [r, g, b, var] = eights(count.w, count.h, |x, y| {
         let mut out = [Fx8::zero(); 4];
         let n = count.load(x, y);
         for c in 0..3 {
@@ -55,7 +55,7 @@ pub fn even(light: &[Plane], met: &[Plane], count: &Plane, there: &[Plane]) -> S
 /// by more than their noise, whose variance is `doubt`, is a pattern, and stays:
 /// even a small part of what lies across an edge would bring its light along.
 pub fn known(there: &[Plane], doubt: &Plane) -> [Plane; 3] {
-    fill(doubt.w, doubt.h, |x, y| {
+    eights(doubt.w, doubt.h, |x, y| {
         let (mut sum, mut squares, mut luck) = ([Fx8::zero(); 3], Fx8::zero(), Fx8::zero());
         for (x, y) in around(x, y) {
             for (s, p) in sum.iter_mut().zip(there) {
@@ -123,26 +123,6 @@ impl Line {
 #[inline(always)]
 fn around(x: isize, y: isize) -> impl Iterator<Item = (isize, isize)> {
     (-NEAR..=NEAR).flat_map(move |dy| (-NEAR..=NEAR).map(move |dx| (x + dx, y + dy)))
-}
-
-/// Several planes computed together, eight pixels at a time.
-fn fill<const N: usize>(w: usize, h: usize, f: impl Fn(isize, isize) -> [Fx8; N] + Sync) -> [Plane; N] {
-    let len = w.next_multiple_of(8);
-    let rows = par::map(h, |y| {
-        let mut row = vec![0.0; N * len];
-        for x in (0..w).step_by(8) {
-            for (k, v) in f(x as isize, y as isize).into_iter().enumerate() {
-                v.store(&mut row[k * len + x..][..8]);
-            }
-        }
-        row
-    });
-    from_fn(|k| {
-        let mut p = Plane::new(w, h);
-        p.fill_rows(|y, row| row.copy_from_slice(&rows[y][k * len..][..w]));
-        p.pad();
-        p
-    })
 }
 
 #[cfg(test)]

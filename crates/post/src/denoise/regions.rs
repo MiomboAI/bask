@@ -8,6 +8,7 @@
 use super::motion::LOST;
 use super::plane::Plane;
 use super::plate::Plate;
+use super::tile::{Inner, Tile};
 use em_base::{par, Fx8};
 use em_render::{blurred, Part};
 use std::array::from_fn;
@@ -36,7 +37,7 @@ impl Regions {
         let sums = blocks(here.w, here.h, |x, y| {
             let to: [u32; 8] = from_fn(|l| if x + l < here.w { way[y * here.w + x + l] } else { LOST });
             let there_is = Fx8::from_array(to.map(|q| if q == LOST { 0.0 } else { 1.0 }));
-            let places = to.map(|q| there.paths.place(if q == LOST { 0 } else { q }));
+            let places = there.paths.places(to.map(|q| if q == LOST { 0 } else { q }));
             let (x, y) = (x as isize, y as isize);
             let any = |n: Fx8| n.min(Fx8::one()) * there_is;
             let soft = here.blur.load(x, y).gt(Fx8::splat(blurred::LEAST)).select(there_is, Fx8::zero());
@@ -67,10 +68,24 @@ impl Regions {
         }))
     }
 
+    /// The same for the pixels of a tile and light of kind `k`, or nothing if it
+    /// is not far anywhere, as is usual.
+    pub fn far(&self, k: usize, tile: &Tile) -> Option<Inner> {
+        // Those of its blocks, and of the ones beside them.
+        let [[x0, y0], [x1, y1]] = tile.corners().map(|c| c.map(|v| (v / BLOCK) as isize));
+        let any = |y: isize| (x0 - 1..=x1).step_by(8).any(|x| self.0[k].load(x, y).gt(Fx8::zero()).any());
+        if !(y0 - 1..=y1 + 1).any(any) {
+            return None;
+        }
+        let mut out = Inner::new();
+        tile.cells(|x, y, at| out.put(at, self.eight(k, x, y)));
+        Some(out)
+    }
+
     /// The same for the eight pixels from `(x, y)` on, a whole number of blocks
-    /// from the border, for light of kind `k`.
+    /// from the border.
     #[inline(always)]
-    pub fn far(&self, k: usize, x: isize, y: isize) -> Fx8 {
+    fn eight(&self, k: usize, x: isize, y: isize) -> Fx8 {
         // Between the middles of four blocks.
         let at = |v: usize| (v as f32 + 0.5) / BLOCK as f32 + 0.5;
         let (block, row) = (x / BLOCK as isize - 1, at(y as usize));
@@ -139,7 +154,7 @@ mod tests {
     fn kept(here: &Plate, there: &Plate) -> f32 {
         let r = Regions::new(here, there, &(0..(W * H) as u32).collect::<Vec<_>>());
         let rows = (0..H).flat_map(|y| (0..W).step_by(8).map(move |x| (x as isize, y as isize)));
-        rows.map(|(x, y)| (-r.far(0, x, y)).exp().sum()).sum::<f32>() / (W * H) as f32
+        rows.map(|(x, y)| (-r.eight(0, x, y)).exp().sum()).sum::<f32>() / (W * H) as f32
     }
 
     /// With one sample for four pixels, each off by as much as there is.

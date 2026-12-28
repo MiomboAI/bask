@@ -256,6 +256,26 @@ impl Fx8 {
             _mm_cvtss_f32(_mm_max_ss(v, _mm_movehdup_ps(v)))
         }
     }
+    /// Sum of all lanes, in a fixed order so results do not depend on the backend.
+    #[inline(always)]
+    pub fn sum(self) -> f32 {
+        unsafe {
+            let v = _mm_add_ps(_mm256_castps256_ps128(self.0), _mm256_extractf128_ps::<1>(self.0));
+            let v = _mm_add_ps(v, _mm_movehdup_ps(v));
+            _mm_cvtss_f32(_mm_add_ss(v, _mm_movehl_ps(v, v)))
+        }
+    }
+    /// The sums of four at once.
+    #[inline(always)]
+    pub fn sums(v: [Fx8; 4]) -> [f32; 4] {
+        unsafe {
+            let [a, b, c, d] = v.map(|v| _mm_add_ps(_mm256_castps256_ps128(v.0), _mm256_extractf128_ps::<1>(v.0)));
+            let all = _mm_hadd_ps(_mm_hadd_ps(a, b), _mm_hadd_ps(c, d));
+            let mut out = [0.0; 4];
+            _mm_storeu_ps(out.as_mut_ptr(), all);
+            out
+        }
+    }
     #[inline(always)]
     pub fn sqrt(self) -> Self {
         unsafe { Fx8(_mm256_sqrt_ps(self.0)) }
@@ -327,6 +347,22 @@ impl Ix8 {
     pub fn store(self, s: &mut [u32]) {
         assert!(s.len() >= 8);
         unsafe { _mm256_storeu_si256(s.as_mut_ptr() as *mut __m256i, self.0) }
+    }
+    /// Eight numbers of 16 bits without a sign.
+    #[inline(always)]
+    pub fn load16(s: &[u16]) -> Self {
+        assert!(s.len() >= 8);
+        unsafe { Ix8(_mm256_cvtepu16_epi32(_mm_loadu_si128(s.as_ptr() as *const __m128i))) }
+    }
+    /// The lower 16 bits of every lane.
+    #[inline(always)]
+    pub fn store16(self, s: &mut [u16]) {
+        assert!(s.len() >= 8);
+        unsafe {
+            let low = _mm256_and_si256(self.0, _mm256_set1_epi32(0xffff));
+            let pairs = _mm256_permute4x64_epi64::<0b1000>(_mm256_packus_epi32(low, low));
+            _mm_storeu_si128(s.as_mut_ptr() as *mut __m128i, _mm256_castsi256_si128(pairs));
+        }
     }
     #[inline(always)]
     pub fn gather(s: &[u32], i: Ix8) -> Self {

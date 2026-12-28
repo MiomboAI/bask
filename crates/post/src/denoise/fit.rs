@@ -8,7 +8,7 @@
 //! A plain mean flattens gradients and loses what the guides explain; a
 //! linear fit keeps both.
 
-use super::plane::Plane;
+use super::plane::{self, Plane};
 use super::signal::Signal;
 use em_base::{par, Fx8};
 use em_render::Part;
@@ -45,10 +45,12 @@ const NEAR: isize = 2;
 const STRIDE: usize = 3;
 /// Rows of a window above and below its centre.
 const RADIUS: usize = 6;
+const ROWS: usize = 2 * RADIUS + 1;
 /// Its columns: whole vectors, so slightly off centre.
 const LEFT: usize = 8;
 const VECS: usize = 2;
-const CELLS: usize = (2 * RADIUS + 1) * VECS;
+const WIDE: usize = 8 * VECS;
+const CELLS: usize = ROWS * VECS;
 /// One value for every pixel of a window.
 type Cells = [Fx8; CELLS];
 
@@ -59,7 +61,9 @@ const SIDE: usize = TILE + 2 * RIM;
 
 /// Regressors: one, two for position, then the guides.
 const MOST: usize = 9;
-type Slopes = [[f32; 3]; MOST];
+/// The same and three channels of light.
+const ALL: usize = MOST + 3;
+type Slopes = [[Fx8; 3]; MOST];
 
 /// A kind of light, divided by its reflectance.
 pub struct Kind {
@@ -96,8 +100,7 @@ impl Kind {
 /// no pixel is darker, or brighter, than all that was seen around it.
 pub fn fit(light: &[Kind], guides: &[&Plane], blur: &Plane) -> Vec<Vec<Plane>> {
     let clean = pyramid(light, guides, blur, DEEPER, true);
-    let bound = |(a, k): (Answer, &Kind)| a.c.iter().zip(&k.light.c).map(|(c, seen)| c.within(seen, NEAR)).collect();
-    clean.into_iter().zip(light).map(bound).collect()
+    par::map(light.len(), |k| clean[k].c.iter().zip(&light[k].light.c).map(|(c, seen)| c.within(seen, NEAR)).collect())
 }
 
 /// What the fits say of one kind of light: three channels, and the weight of
@@ -109,20 +112,27 @@ struct Answer {
 
 /// Fits at one size, put right by those at `deeper` smaller ones.
 fn pyramid(light: &[Kind], guides: &[&Plane], blur: &Plane, deeper: usize, whole: bool) -> Vec<Answer> {
-    let mut fine = level(light, guides, whole);
-    if deeper > 0 {
-        let light: Vec<Kind> = light.iter().map(Kind::half).collect();
-        let guides: Vec<Plane> = guides.iter().map(|g| g.half()).collect();
+    if deeper == 0 {
+        return level(light, guides, whole);
+    }
+    // What a smaller picture says, and how much of it may be taken over. It does
+    // not wait for the larger one.
+    let smaller = || {
+        let light = par::map(light.len(), |k| light[k].half());
+        let guides = par::map(guides.len(), |k| guides[k].half());
         // In its own pixels, which are twice as wide.
         let blur = blur.half().map(|b| 0.5 * b);
         let free = blur.map(|b| CHANGE[0] + (CHANGE[1] - CHANGE[0]) * (b - 0.5).clamp(0.0, 1.0));
         let coarse = pyramid(&light, &guides.iter().collect::<Vec<_>>(), &blur, deeper - 1, false);
-        for ((fine, coarse), Kind { light, .. }) in fine.iter_mut().zip(&coarse).zip(&light) {
-            let noise = light.var.with(&coarse.weight, |v, w| (v * (1.0 / 3.0)).sqrt() * (w * (1.0 / ENOUGH)).min(1.0));
-            let most = noise.with(&free, |n, f| n * f);
-            fine.c.iter_mut().zip(&coarse.c).for_each(|(f, c)| f.settle(c, &most));
-        }
-    }
+        let most = par::map(light.len(), |k| {
+            let noise = light[k].light.var.with(&coarse[k].weight, |v, w| (v * (1.0 / 3.0)).sqrt() * (w * (1.0 / ENOUGH)).min(1.0));
+            noise.with(&free, |n, f| n * f)
+        });
+        (coarse, most)
+    };
+    let (mut fine, (coarse, most)) = par::join(|| level(light, guides, whole), smaller);
+    let all = fine.iter_mut().zip(&coarse).zip(&most).flat_map(|((f, c), most)| f.c.iter_mut().zip(&c.c).map(move |(f, c)| (f, c, most)));
+    par::map_into(all.collect(), |_, (fine, coarse, most): (&mut Plane, &Plane, &Plane)| fine.settle(coarse, most));
     fine
 }
 
@@ -133,34 +143,32 @@ fn level(light: &[Kind], guides: &[&Plane], whole: bool) -> Vec<Answer> {
     let tiles = par::map(tx * h.div_ceil(TILE), |t| tile(light, guides, t % tx * TILE, t / tx * TILE, whole));
     // Tiles overlap by their rims; they are added in fixed order, so that the
     // sum does not depend on the threads.
-    let total = |k: usize, y: usize, row: &mut [f32]| {
+    let mut all: Vec<Plane> = (0..4 * light.len()).map(|_| Plane::new(w, h)).collect();
+    plane::rows(&mut all, |y, rows| {
         for (t, tile) in tiles.iter().enumerate() {
             let (x0, y0) = (t % tx * TILE, t / tx * TILE);
             if y + RIM < y0 || y >= y0 + TILE + RIM {
                 continue;
             }
             let (a, b) = (x0.saturating_sub(RIM), (x0 + TILE + RIM).min(w));
-            let src = &tile[k][(y + RIM - y0) * SIDE + a + RIM - x0..];
-            row[a..b].iter_mut().zip(src).for_each(|(d, s)| *d += s);
+            for (row, sums) in rows.iter_mut().zip(tile) {
+                let from = &sums[(y + RIM - y0) * SIDE + a + RIM - x0..];
+                row[a..b].iter_mut().zip(from).for_each(|(d, s)| *d += s);
+            }
         }
-    };
-    let summed = |k: usize| {
-        let mut p = Plane::new(w, h);
-        p.fill_rows(|y, row| total(k, y, row));
-        p.pad();
-        p
-    };
-    let answer = |k: usize| {
-        let weight = summed(4 * k + 3);
-        Answer { c: (0..3).map(|c| summed(4 * k + c).with(&weight, |v, w| v / w.max(1e-6))).collect(), weight }
-    };
-    (0..light.len()).map(answer).collect()
+        for kind in rows.chunks_mut(4) {
+            let (weight, light) = kind.split_last_mut().expect("three channels and the weight");
+            light.iter_mut().for_each(|c| c.iter_mut().zip(&**weight).for_each(|(v, w)| *v /= w.max(1e-6)));
+        }
+    });
+    let mut all = all.into_iter();
+    let mut answer = |_| Answer { c: all.by_ref().take(3).collect(), weight: all.next().expect("one for each kind") };
+    (0..light.len()).map(&mut answer).collect()
 }
 
 /// What the fits around some centres say, summed over a tile and its rim.
 struct Tile<'a> {
     light: &'a [Kind],
-    guides: &'a [&'a Plane],
     /// Corner in the picture.
     x: usize,
     y: usize,
@@ -171,13 +179,13 @@ struct Tile<'a> {
 /// Weighted sums of what the fits of a tile say.
 fn tile(light: &[Kind], guides: &[&Plane], x: usize, y: usize, whole: bool) -> Vec<Vec<f32>> {
     let (w, h) = (guides[0].w, guides[0].h);
-    let mut t = Tile { light, guides, x, y, sums: vec![vec![0.0; SIDE * SIDE]; light.len() * 4] };
+    let mut t = Tile { light, x, y, sums: vec![vec![0.0; SIDE * SIDE]; light.len() * 4] };
     // Centres sit on one grid for the whole picture.
     let centres = |from: usize, size: usize| (from.div_ceil(STRIDE) * STRIDE..(from + TILE).min(size)).step_by(STRIDE);
     for cy in centres(y, h) {
         for cx in centres(x, w) {
-            let around = Around::new(guides, cx, cy);
-            (0..light.len()).for_each(|k| t.speak(k, &around));
+            let mut around = Around::new(guides, cx, cy);
+            (0..light.len()).for_each(|k| t.speak(k, &mut around));
         }
     }
     if !whole {
@@ -189,8 +197,8 @@ fn tile(light: &[Kind], guides: &[&Plane], x: usize, y: usize, whole: bool) -> V
             let at = (cy + RIM - y) * SIDE + cx + RIM - x;
             let missed: Vec<usize> = (0..light.len()).filter(|k| t.sums[4 * k + 3][at] < ENOUGH).collect();
             if !missed.is_empty() {
-                let around = Around::new(guides, cx, cy);
-                missed.into_iter().for_each(|k| t.speak(k, &around));
+                let mut around = Around::new(guides, cx, cy);
+                missed.into_iter().for_each(|k| t.speak(k, &mut around));
             }
         }
     }
@@ -199,43 +207,53 @@ fn tile(light: &[Kind], guides: &[&Plane], x: usize, y: usize, whole: bool) -> V
 
 impl Tile<'_> {
     /// Fit light `k` around a centre and add what the fit says of the window.
-    fn speak(&mut self, k: usize, a: &Around) {
+    fn speak(&mut self, k: usize, a: &mut Around) {
         let Kind { part, light: s, count } = &self.light[k];
-        let light = [0, 1, 2].map(|c| window(&s.c[c], a.cx, a.cy));
+        for (c, light) in s.c.iter().zip(&mut a.x[MOST..]) {
+            *light = window(c, a.cx, a.cy);
+        }
         // Much of a picture has no light of some kind: nothing to fit there.
-        let dark = light.iter().flatten().all(|v| !v.gt(Fx8::zero()).any());
-        let weight = if dark { a.inside } else { alike(s, tolerance(*part), &a.inside, a.cx, a.cy) };
-        let x = &a.x[..3 + self.guides.len()];
-        let slopes = if dark {
-            Slopes::default()
-        } else {
+        let lit = a.x[MOST..].iter().flatten().fold(Fx8::zero(), |most, v| most.max(*v)).gt(Fx8::zero()).any();
+        let (mut weight, mut slopes) = (a.inside, [[Fx8::zero(); 3]; MOST]);
+        if lit {
+            weight = alike(s, tolerance(*part), &a.inside, a.cx, a.cy);
             let count = window(count, a.cx, a.cy);
-            solve(x, &from_fn(|i| weight[i] * count[i]), &light, s.var.at(a.cx, a.cy))
-        };
+            slopes = solve(&a.x, &from_fn(|i| weight[i] * count[i]), s.var.at(a.cx, a.cy));
+        }
         // The centre within the sums, which have a rim.
-        let (cx, cy) = (a.cx - self.x as isize + RIM as isize, a.cy - self.y as isize + RIM as isize);
-        for (i, (px, py)) in cells().enumerate() {
-            let at = (cy + py) as usize * SIDE + (cx + px) as usize;
-            let mut put = |c: usize, v: Fx8| {
-                let d = &mut self.sums[k * 4 + c][at..at + 8];
-                v.mul_add(weight[i], Fx8::load(d)).store(d);
-            };
-            for c in 0..if dark { 0 } else { 3 } {
-                let said = x.iter().zip(&slopes).fold(Fx8::zero(), |v, (x, s)| x[i].mul_add(Fx8::splat(s[c]), v));
-                // Beside something very bright a straight line may lead below
-                // no light at all, and would take away from what others say.
-                put(c, said.max(Fx8::zero()));
+        let (cx, cy) = (a.cx as usize + RIM - self.x, a.cy as usize + RIM - self.y);
+        let mut sums = self.sums[4 * k..].iter_mut();
+        let [r, g, b, all] = from_fn(|_| sums.next().expect("four for each kind"));
+        for y in 0..ROWS {
+            let at = (cy + y - RADIUS) * SIDE + cx - LEFT;
+            let [r, g, b, all] = [&mut *r, &mut *g, &mut *b, &mut *all].map(|s| s[at..].first_chunk_mut::<WIDE>().expect("a rim as wide as a window"));
+            for v in 0..VECS {
+                let (i, w) = (y * VECS + v, weight[y * VECS + v]);
+                let add = |d: &mut [f32; WIDE], v: Fx8, x: usize| v.mul_add(w, Fx8::load(&d[x..])).store(&mut d[x..]);
+                add(all, Fx8::one(), 8 * v);
+                if lit {
+                    let mut said = [Fx8::zero(); 3];
+                    for (x, slope) in a.x.iter().zip(&slopes) {
+                        said = from_fn(|c| x[i].mul_add(slope[c], said[c]));
+                    }
+                    // Beside something very bright a straight line may lead below
+                    // no light at all, and would take away from what others say.
+                    let said = said.map(|s| s.max(Fx8::zero()));
+                    add(r, said[0], 8 * v);
+                    add(g, said[1], 8 * v);
+                    add(b, said[2], 8 * v);
+                }
             }
-            put(3, Fx8::one());
         }
     }
 }
 
-/// The window around a centre: regressors, and which pixels exist.
+/// The window around a centre: regressors with the light that they are to
+/// explain, and which pixels exist.
 struct Around {
     cx: isize,
     cy: isize,
-    x: [Cells; MOST],
+    x: [Cells; ALL],
     inside: Cells,
 }
 
@@ -243,17 +261,19 @@ impl Around {
     fn new(guides: &[&Plane], cx: usize, cy: usize) -> Around {
         let (w, h) = (guides[0].w, guides[0].h);
         let (cx, cy) = (cx as isize, cy as isize);
-        let mut a = Around { cx, cy, x: [[Fx8::one(); CELLS]; MOST], inside: [Fx8::zero(); CELLS] };
+        let mut a = Around { cx, cy, x: [[Fx8::zero(); CELLS]; ALL], inside: [Fx8::zero(); CELLS] };
         let steps = Fx8::from_array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
-        for (i, (px, py)) in cells().enumerate() {
-            a.x[1][i] = (steps + px as f32) * (1.0 / RADIUS as f32);
+        for i in 0..CELLS {
+            let (px, py) = ((i % VECS * 8) as f32 - LEFT as f32, (i / VECS) as isize - RADIUS as isize);
+            a.x[0][i] = Fx8::one();
+            a.x[1][i] = (steps + px) * (1.0 / RADIUS as f32);
             a.x[2][i] = Fx8::splat(py as f32 / RADIUS as f32);
             if (0..h as isize).contains(&(cy + py)) {
-                let xs = steps + (cx + px) as f32;
+                let xs = steps + (cx as f32 + px);
                 a.inside[i] = (xs.ge(Fx8::zero()) & xs.lt(Fx8::splat(w as f32))).select(Fx8::one(), Fx8::zero());
             }
         }
-        for (g, x) in guides.iter().zip(&mut a.x[3..]) {
+        for (g, x) in guides.iter().zip(&mut a.x[3..MOST]) {
             let mid = Fx8::splat(g.at(cx, cy));
             *x = window(g, cx, cy).map(|v| v - mid);
         }
@@ -261,95 +281,101 @@ impl Around {
     }
 }
 
-/// Corners of the vectors of a window, relative to its centre.
-#[inline(always)]
-fn cells() -> impl Iterator<Item = (isize, isize)> {
-    (0..CELLS).map(|i| ((i % VECS * 8) as isize - LEFT as isize, (i / VECS) as isize - RADIUS as isize))
-}
-
 #[inline(always)]
 fn window(p: &Plane, cx: isize, cy: isize) -> Cells {
     let mut out = [Fx8::zero(); CELLS];
-    out.iter_mut().zip(cells()).for_each(|(o, (x, y))| *o = p.load(cx + x, cy + y));
+    for y in 0..ROWS {
+        let row: &[f32; WIDE] = p.row(cx - LEFT as isize, cy + y as isize - RADIUS as isize);
+        (0..VECS).for_each(|v| out[y * VECS + v] = Fx8::load(&row[8 * v..]));
+    }
     out
 }
 
 /// How much every pixel of a window looks like its centre, by patches of 3x3.
 #[inline(always)]
 fn alike(s: &Signal, tolerance: f32, inside: &Cells, cx: isize, cy: isize) -> Cells {
-    const PATCH: [(isize, isize); 9] = [(-1, -1), (0, -1), (1, -1), (-1, 0), (0, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
-    let vp = Fx8::splat(s.var.at(cx, cy));
-    let mut mid = [[Fx8::zero(); 9]; 3];
-    for (c, mid) in s.c.iter().zip(&mut mid) {
-        *mid = PATCH.map(|(x, y)| Fx8::splat(c.at(cx + x, cy + y)));
-    }
-    let mut out = *inside;
-    for (o, (px, py)) in out.iter_mut().zip(cells()) {
-        let mut d2 = Fx8::zero();
-        for (c, mid) in s.c.iter().zip(&mid) {
-            for (m, (x, y)) in mid.iter().zip(PATCH) {
-                let d = c.load(cx + px + x, cy + py + y) - *m;
-                d2 = d.mul_add(d, d2);
+    let (left, top) = (cx - LEFT as isize, cy - RADIUS as isize);
+    let mut d2 = [Fx8::zero(); CELLS];
+    for c in &s.c {
+        let mid: [[Fx8; 3]; 3] = from_fn(|j| c.row::<3>(cx - 1, cy + j as isize - 1).map(Fx8::splat));
+        for y in 0..ROWS {
+            let rows: [&[f32; WIDE + 8]; 3] = from_fn(|j| c.row(left - 1, top + (y + j) as isize - 1));
+            for v in 0..VECS {
+                // Several sums at a time keep the adders busy.
+                let [a, b, c] = from_fn(|j| {
+                    (0..3).fold(Fx8::zero(), |sum, i| {
+                        let d = Fx8::load(&rows[j][8 * v + i..]) - mid[j][i];
+                        d.mul_add(d, sum)
+                    })
+                });
+                d2[y * VECS + v] += a + b + c;
             }
         }
-        let vq = s.var.load(cx + px, cy + py);
-        let far = (d2 * (1.0 / 9.0) - (vp + vp.min(vq))) / ((vp + vq) * (tolerance * tolerance) + 1e-12);
-        *o = *o * (-far.max(Fx8::zero())).exp();
     }
-    out
+    let vp = Fx8::splat(s.var.at(cx, cy));
+    let var = window(&s.var, cx, cy);
+    from_fn(|i| {
+        let far = (d2[i] * (1.0 / 9.0) - (vp + vp.min(var[i]))) / ((vp + var[i]) * (tolerance * tolerance) + 1e-12);
+        inside[i] * (-far.max(Fx8::zero())).exp()
+    })
 }
 
-/// Weighted least squares for the three channels of light of variance `var`.
-fn solve(x: &[Cells], weight: &Cells, light: &[Cells; 3], var: f32) -> Slopes {
-    let n = x.len();
-    let mut a = [[0.0f64; MOST]; MOST];
-    let mut b = [[0.0f64; 3]; MOST];
-    let mut wx = [Fx8::zero(); CELLS];
-    for i in 0..n {
-        for ((wx, x), w) in wx.iter_mut().zip(&x[i]).zip(weight) {
-            *wx = *x * *w;
+/// Weighted least squares for the three channels of light of variance `var`,
+/// which come after the regressors.
+fn solve(x: &[Cells; ALL], weight: &Cells, var: f32) -> Slopes {
+    // Rows of the equations with their right sides. They are symmetric, and
+    // what lies left of the diagonal is not needed.
+    let mut a = [[0.0f64; ALL]; MOST];
+    for (i, row) in a.iter_mut().enumerate() {
+        let wx: Cells = from_fn(|c| x[i][c] * weight[c]);
+        match i / 4 {
+            0 => products::<12>(&wx, x, row),
+            1 => products::<8>(&wx, x, row),
+            _ => products::<4>(&wx, x, row),
         }
-        // Several products at a time keep the adders busy.
-        for (j, x) in x[..=i].chunks(4).enumerate() {
-            let mut s = [Fx8::zero(); 4];
-            for (c, wx) in wx.iter().enumerate() {
-                for (s, x) in s.iter_mut().zip(x) {
-                    *s = wx.mul_add(x[c], *s);
-                }
-            }
-            for (a, s) in a[i][4 * j..].iter_mut().zip(&s[..x.len()]) {
-                *a = s.sum() as f64;
-            }
-        }
-        let mut s = [Fx8::zero(); 3];
-        for (c, wx) in wx.iter().enumerate() {
-            for (s, l) in s.iter_mut().zip(light) {
-                *s = wx.mul_add(l[c], *s);
-            }
-        }
-        b[i] = s.map(|s| s.sum() as f64);
     }
-    let square = b[0].map(|b| (b / a[0][0]).powi(2)).iter().sum::<f64>();
+    let square = a[0][MOST..].iter().map(|b| (b / a[0][0]).powi(2)).sum::<f64>();
     let damp = DAMP * var as f64 / (square + 1e-12) + FIRM * a[0][0];
     for (i, row) in a.iter_mut().enumerate().skip(1) {
         row[i] += damp;
     }
-    // Cholesky; the diagonal holds reciprocals.
-    for i in 0..n {
-        for j in 0..=i {
-            let s = (0..j).fold(a[i][j], |s, k| s - a[i][k] * a[j][k]);
-            a[i][j] = if i == j { 1.0 / s.max(1e-12).sqrt() } else { s * a[j][j] };
+    // Elimination, by whole rows; `one` divided by the diagonal is kept.
+    let mut one = [0.0; MOST];
+    for i in 0..MOST {
+        let (done, rest) = a.split_at_mut(i + 1);
+        let row = &done[i];
+        one[i] = 1.0 / row[i].max(1e-12);
+        for (j, below) in rest.iter_mut().enumerate() {
+            let k = row[i + 1 + j] * one[i];
+            below.iter_mut().zip(row).for_each(|(b, r)| *b -= k * r);
         }
     }
-    for c in 0..3 {
-        for i in 0..n {
-            b[i][c] = (0..i).fold(b[i][c], |s, k| s - a[i][k] * b[k][c]) * a[i][i];
-        }
-        for i in (0..n).rev() {
-            b[i][c] = (i + 1..n).fold(b[i][c], |s, k| s - a[k][i] * b[k][c]) * a[i][i];
+    // Then back from the last, which leaves its answer on the right.
+    for i in (0..MOST).rev() {
+        let (above, row) = a.split_at_mut(i);
+        let right: &mut [f64; 3] = row[0].last_chunk_mut().expect("three channels");
+        right.iter_mut().for_each(|b| *b *= one[i]);
+        for above in above {
+            let k = above[i];
+            above[MOST..].iter_mut().zip(&*right).for_each(|(b, r)| *b -= k * r);
         }
     }
-    b.map(|b| b.map(|v| v as f32))
+    a.map(|row| from_fn(|c| Fx8::splat(row[MOST + c] as f32)))
+}
+
+/// Products of a column with the last `N` of all, added up.
+#[inline(always)]
+fn products<const N: usize>(wx: &Cells, x: &[Cells; ALL], to: &mut [f64; ALL]) {
+    let with: &[Cells; N] = x.last_chunk().expect("no more than all");
+    let mut s = [Fx8::zero(); N];
+    for c in 0..CELLS {
+        for k in 0..N {
+            s[k] = wx[c].mul_add(with[k][c], s[k]);
+        }
+    }
+    for (to, s) in to[ALL - N..].chunks_exact_mut(4).zip(s.chunks_exact(4)) {
+        to.iter_mut().zip(Fx8::sums([s[0], s[1], s[2], s[3]])).for_each(|(to, s)| *to = s as f64);
+    }
 }
 
 #[cfg(test)]

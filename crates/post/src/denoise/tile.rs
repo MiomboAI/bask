@@ -2,9 +2,9 @@
 //! before going on to the next: the difference of two patches is then a sum
 //! over differences of pixels that are computed only once.
 
-use super::plane::Plane;
+use super::plane::{Mosaic, Plane};
 use super::signal::Signal;
-use em_base::{par, Fx8};
+use em_base::Fx8;
 
 const W: usize = 64;
 const H: usize = 32;
@@ -27,21 +27,32 @@ pub struct Tile {
 }
 
 impl Tile {
-    /// Eight pixels at a time: where they are in the picture and in a sum.
-    pub fn cells(&self) -> impl Iterator<Item = (isize, isize, usize)> + '_ {
-        (0..self.rows).flat_map(move |j| (0..self.vecs).map(move |v| ((self.x + 8 * v) as isize, (self.y + j) as isize, j * W + 8 * v)))
+    /// Its first pixel, and the one behind its last.
+    pub fn corners(&self) -> [[usize; 2]; 2] {
+        [[self.x, self.y], [self.x + 8 * self.vecs, self.y + self.rows]]
     }
 
-    /// Which of `rimmed` these are.
-    pub fn within<const N: usize>(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.rows).flat_map(move |j| (0..self.vecs).map(move |v| (j + N / 2) * (self.vecs + 2) + v + 1))
+    /// Eight pixels at a time: where they are in the picture and in what is kept
+    /// for the tile.
+    #[inline(always)]
+    pub fn cells(&self, mut f: impl FnMut(isize, isize, usize)) {
+        for j in 0..self.rows {
+            for v in 0..self.vecs {
+                f((self.x + 8 * v) as isize, (self.y + j) as isize, j * W + 8 * v);
+            }
+        }
     }
 
     /// The same for the tile with the rim that patches of `N` x `N` pixels
     /// need, and the place in a `Rimmed`.
-    pub fn rimmed<const N: usize>(&self) -> impl Iterator<Item = (isize, isize, usize)> + '_ {
+    #[inline(always)]
+    pub fn rimmed<const N: usize>(&self, mut f: impl FnMut(isize, isize, usize)) {
         let (x, y, first) = (self.x as isize - 8, self.y as isize - (N / 2) as isize, RIM - N / 2);
-        (0..self.rows + N - 1).flat_map(move |j| (0..self.vecs + 2).map(move |v| (x + 8 * v as isize, y + j as isize, (first + j) * RIM_W + 8 * v)))
+        for j in 0..self.rows + N - 1 {
+            for v in 0..self.vecs + 2 {
+                f(x + 8 * v as isize, y + j as isize, (first + j) * RIM_W + 8 * v);
+            }
+        }
     }
 }
 
@@ -60,15 +71,20 @@ impl Rimmed {
     pub fn get(&self, at: usize) -> Fx8 {
         Fx8::load(&self.0[at..at + 8])
     }
-    /// The value at place `at` of a sum.
+    /// Some of a row, from a place on.
+    #[inline(always)]
+    pub fn row(&mut self, at: usize, long: usize) -> &mut [f32] {
+        &mut self.0[at..at + long]
+    }
+    /// The value at place `at` of an `Inner`.
     #[inline(always)]
     pub fn inner(&self, at: usize) -> Fx8 {
         self.get((at / W + RIM) * RIM_W + 8 + at % W)
     }
-    /// Mean over the patch of `N` x `N` pixels around every place of a sum:
+    /// Mean over the patch of `N` x `N` pixels around every pixel of the tile:
     /// first along the rows, then across them.
     #[inline(always)]
-    pub fn patches<const N: usize>(&self, tile: &Tile) -> Patches {
+    pub fn patches<const N: usize>(&self, tile: &Tile) -> Inner {
         let mut rows = [0.0; W * RIM_H];
         for j in 0..tile.rows + N - 1 {
             for v in 0..tile.vecs {
@@ -77,20 +93,27 @@ impl Rimmed {
                 sum.store(&mut rows[j * W + 8 * v..][..8]);
             }
         }
-        let mut out = Patches([0.0; W * H]);
-        for (_, _, at) in tile.cells() {
+        let mut out = Inner::new();
+        tile.cells(|_, _, at| {
             let row = |k: usize| Fx8::load(&rows[at + k * W..][..8]);
             let sum = (1..N).fold(row(0), |s, k| s + row(k));
-            (sum * (1.0 / (N * N) as f32)).store(&mut out.0[at..at + 8]);
-        }
+            out.put(at, sum * (1.0 / (N * N) as f32));
+        });
         out
     }
 }
 
-/// Means of patches around the pixels of a tile.
-pub struct Patches([f32; W * H]);
+/// One value per pixel of a tile without its rim.
+pub struct Inner([f32; W * H]);
 
-impl Patches {
+impl Inner {
+    pub fn new() -> Inner {
+        Inner([0.0; W * H])
+    }
+    #[inline(always)]
+    pub fn put(&mut self, at: usize, v: Fx8) {
+        v.store(&mut self.0[at..at + 8]);
+    }
     #[inline(always)]
     pub fn at(&self, at: usize) -> Fx8 {
         Fx8::load(&self.0[at..at + 8])
@@ -123,6 +146,27 @@ impl Sum {
         (Fx8::load(a) + k).store(a);
     }
 
+    /// Add channels, and their variance if they have one, over the whole tile.
+    pub fn add_all<'a>(&mut self, tile: &Tile, k: &Inner, c: impl Iterator<Item = &'a Rimmed>, var: Option<&Rimmed>) {
+        let (last, channels) = self.v.split_last_mut().unwrap();
+        for (a, c) in channels.iter_mut().zip(c) {
+            tile.cells(|_, _, at| {
+                let a = &mut a[at..at + 8];
+                c.inner(at).mul_add(k.at(at), Fx8::load(a)).store(a);
+            });
+        }
+        if let Some(var) = var {
+            tile.cells(|_, _, at| {
+                let (a, k) = (&mut last[at..at + 8], k.at(at));
+                var.inner(at).mul_add(k * k, Fx8::load(a)).store(a);
+            });
+        }
+        tile.cells(|_, _, at| {
+            let a = &mut self.weight[at..at + 8];
+            (Fx8::load(a) + k.at(at)).store(a);
+        });
+    }
+
     /// Weighted means, and the variance that is left in them. Nothing where
     /// hardly anything was added: it does not look like what is there.
     pub fn mean(mut self) -> Mean {
@@ -148,27 +192,22 @@ pub struct Total {
     pub weight: Plane,
 }
 
-/// Compute means tile by tile; `f` returns the same number of them, of the
-/// same shapes, for every tile.
-pub fn assemble(w: usize, h: usize, f: impl Fn(Tile) -> Vec<Mean> + Sync) -> Vec<Total> {
+/// Compute means tile by tile: `f` returns those of a tile, with as many
+/// `channels` each.
+pub fn assemble(w: usize, h: usize, channels: &[usize], f: impl Fn(Tile) -> Vec<Mean> + Sync) -> Vec<Total> {
     let tx = w.div_ceil(W);
-    let tiles = par::map(tx * h.div_ceil(H), |t| {
-        let (x, y) = (t % tx * W, t / tx * H);
-        f(Tile { x, y, vecs: W.min(w - x).div_ceil(8), rows: H.min(h - y) })
-    });
-    let plane = |k: usize, c: usize| {
-        let mut p = Plane::new(w, h);
-        p.fill_rows(|y, row| {
-            for (i, part) in row.chunks_mut(W).enumerate() {
-                part.copy_from_slice(&tiles[y / H * tx + i][k].0[c][y % H * W..][..part.len()]);
-            }
-        });
-        p.pad();
-        p
+    let all = Mosaic::new(w, h, channels.iter().map(|n| n + 2).sum(), H);
+    let mut all = all
+        .fill(tx * h.div_ceil(H), W, |t| {
+            let (x, y) = (t % tx * W, t / tx * H);
+            let means = f(Tile { x, y, vecs: W.min(w - x).div_ceil(8), rows: H.min(h - y) });
+            ([x, y], means.into_iter().flat_map(|m| m.0).collect())
+        })
+        .into_iter();
+    let mut total = |n: &usize| {
+        let c = all.by_ref().take(*n).collect();
+        let [var, weight] = [(); 2].map(|_| all.next().expect("one of each plane"));
+        Total { mean: Signal { c, var }, weight }
     };
-    let total = |k: usize| {
-        let n = tiles[0][k].0.len() - 2;
-        Total { mean: Signal { c: (0..n).map(|c| plane(k, c)).collect(), var: plane(k, n) }, weight: plane(k, n + 1) }
-    };
-    (0..tiles[0].len()).map(total).collect()
+    channels.iter().map(&mut total).collect()
 }

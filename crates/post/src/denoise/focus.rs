@@ -9,7 +9,6 @@
 
 use super::plane::{self, Plane};
 use em_base::{Fx8, V3};
-use std::array::from_fn;
 
 /// How far a mean reaches, in radii of the disc. It weighs less towards its
 /// end: this much of it cannot be told from the blur that is there already.
@@ -23,16 +22,8 @@ pub fn soften(px: Vec<V3>, nearby: &Plane) -> Vec<V3> {
     let (w, h) = (nearby.w, nearby.h);
     let reach = nearby.map(|b| (b * SHARE).min(MOST as f32));
     let from = plane::colour(w, h, |i| px[i]);
-    let mut to: [Plane; 3] = from_fn(|_| Plane::new(w, h));
-    for (to, from) in to.iter_mut().zip(&from) {
-        to.fill_rows(|y, row| {
-            for (v, o) in row.chunks_mut(8).enumerate() {
-                let (x, y) = (8 * v as isize, y as isize);
-                o.copy_from_slice(&mean(from, reach.load(x, y), x, y).to_array()[..o.len()]);
-            }
-        });
-    }
-    (0..w * h).map(|i| plane::pixel(&to, i)).collect()
+    let to: [Plane; 3] = plane::eights(w, h, |x, y| from.each_ref().map(|p| mean(p, reach.load(x, y), x, y)));
+    plane::all(w, h, |i| plane::pixel(&to, i))
 }
 
 /// The smallest `blur` disc of anything that a mean might reach from a pixel. If
@@ -43,15 +34,7 @@ pub fn nearby(blur: &Plane) -> Plane {
 
 /// The smallest value along a line of pixels, as long as a mean may be wide.
 fn least(p: &Plane, (dx, dy): (isize, isize)) -> Plane {
-    let mut out = Plane::new(p.w, p.h);
-    out.fill_rows(|y, row| {
-        for (v, o) in row.chunks_mut(8).enumerate() {
-            let (x, y) = (8 * v as isize, y as isize);
-            let least = (1 - MOST..MOST).fold(p.load(x, y), |least, d| least.min(p.load(x + d * dx, y + d * dy)));
-            o.copy_from_slice(&least.to_array()[..o.len()]);
-        }
-    });
-    out.pad();
+    let [out] = plane::eights(p.w, p.h, |x, y| [(1 - MOST..MOST).fold(p.load(x, y), |least, d| least.min(p.load(x + d * dx, y + d * dy)))]);
     out
 }
 
