@@ -219,7 +219,8 @@ pub fn tube(path: &[(V3, f32)], flat: f32, seg: usize) -> Mesh {
 }
 
 /// Prism over a closed outline in the xz plane with holes in it, from y = 0
-/// to `h`, all edges rounded by `r`.
+/// to `h`, all edges rounded by `r`, or by less where the outline is too narrow
+/// for that. It is nowhere wider than its outline, and no hole is narrower.
 pub fn extrude(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> Mesh {
     let mut m = Mesh::default();
     if outline.len() < 3 {
@@ -231,11 +232,12 @@ pub fn extrude(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> Mesh {
         if (area(o) > 0.0) == solid { o.iter().rev().copied().collect() } else { o.to_vec() }
     };
     let loops: Vec<Vec<P2>> = [wound(outline, true)].into_iter().chain(holes.iter().map(|o| wound(o, false))).collect();
-    let r = r.clamp(0.0, h * 0.5);
+    let r = room(&loops, r.clamp(0.0, h * 0.5));
     for o in &loops {
         wall(&mut m, o, h, r);
     }
-    let rim: Vec<Vec<P2>> = loops.iter().map(|o| inset(o, r)).collect();
+    let mut rim: Vec<Vec<P2>> = loops.iter().map(|o| within(o, r)).collect();
+    rim.iter_mut().for_each(|o| o.dedup());
     let face = joined(&rim);
     let tris = triangulate(&face);
     for (y, up) in [(0.0, false), (h, true)] {
@@ -249,22 +251,101 @@ pub fn extrude(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> Mesh {
     m
 }
 
-/// The outline moved inwards by `d`, keeping its corners.
-fn inset(o: &[P2], d: f32) -> Vec<P2> {
+/// The outline moved into the solid by `d`. Its sides stay parallel to what
+/// they were; those that are too short for that vanish into the corner between
+/// their neighbours. Point by point as before, and None if nothing is left.
+fn inset(o: &[P2], d: f32) -> Option<Vec<P2>> {
     let n = o.len();
-    let outward = |a: P2, b: P2| {
+    let side = |i: usize| {
+        let (a, b) = (o[i], o[(i + 1) % n]);
         let (x, z) = (b.0 - a.0, b.1 - a.1);
-        let l = x.hypot(z).max(1e-9);
-        (z / l, -x / l)
+        let l = x.hypot(z);
+        (l > 1e-7).then(|| Side { at: (a.0 + z / l * d, a.1 - x / l * d), way: (x / l, z / l) })
     };
-    (0..n)
-        .map(|i| {
-            let (a, p, b) = (o[(i + n - 1) % n], o[i], o[(i + 1) % n]);
-            let (u, v) = (outward(a, p), outward(p, b));
-            let k = d / (1.0 + u.0 * v.0 + u.1 * v.1).max(0.3);
-            (p.0 - (u.0 + v.0) * k, p.1 - (u.1 + v.1) * k)
-        })
-        .collect()
+    let sides: Vec<Option<Side>> = (0..n).map(side).collect();
+    let mut left: Vec<usize> = (0..n).filter(|i| sides[*i].is_some()).collect();
+    let line = |i: usize| sides[i].as_ref().expect("has a length");
+    loop {
+        let k = left.len();
+        if k < 3 {
+            return None;
+        }
+        let long = |j: &usize| {
+            let (before, this, after) = (line(left[(*j + k - 1) % k]), line(left[*j]), line(left[(*j + 1) % k]));
+            let (a, b) = (before.meets(this, d), this.meets(after, d));
+            (b.0 - a.0) * this.way.0 + (b.1 - a.1) * this.way.1 > 0.0
+        };
+        let stay: Vec<usize> = (0..k).filter(long).map(|j| left[j]).collect();
+        if stay.len() == k {
+            break;
+        }
+        left = stay;
+    }
+    let corner = |i: usize| {
+        // The sides next to it that are left.
+        let next = left.partition_point(|&s| s < i);
+        line(left[(next + left.len() - 1) % left.len()]).meets(line(left[next % left.len()]), d)
+    };
+    Some((0..n).map(corner).collect())
+}
+
+/// A side of an outline that has been moved: a point of it and its direction.
+struct Side {
+    at: P2,
+    way: P2,
+}
+
+impl Side {
+    /// The corner between it and the `next` one. One that points into the solid
+    /// goes no farther ahead than twice the `d` that both have moved.
+    fn meets(&self, next: &Side, d: f32) -> P2 {
+        let (a, b) = (self.way, next.way);
+        let turn = a.0 * b.1 - a.1 * b.0;
+        let gap = (next.at.0 - self.at.0, next.at.1 - self.at.1);
+        if turn.abs() < 1e-4 {
+            // As good as one line.
+            return next.at;
+        }
+        let k = (gap.0 * b.1 - gap.1 * b.0) / turn;
+        let p = (self.at.0 + a.0 * k, self.at.1 + a.1 * k);
+        // Where both sides began before they were moved.
+        let from = (next.at.0 - b.1 * d, next.at.1 + b.0 * d);
+        let (x, z) = (p.0 - from.0, p.1 - from.1);
+        let far = x.hypot(z);
+        let limit = if turn > 0.0 { 2.0 * d } else { f32::INFINITY };
+        if far > limit { (from.0 + x * limit / far, from.1 + z * limit / far) } else { p }
+    }
+}
+
+/// How far the outlines of a face can move into the solid, `r` at the most,
+/// before they meet each other or themselves.
+fn room(loops: &[Vec<P2>], r: f32) -> f32 {
+    let fits = |d: f32| {
+        let moved: Option<Vec<Vec<P2>>> = loops.iter().map(|o| inset(o, d)).collect();
+        moved.is_some_and(|all| all.iter().zip(loops).all(|(m, o)| area(m) * area(o) > 0.0) && !crossed(&all))
+    };
+    if r <= 0.0 || fits(r) {
+        return r.max(0.0);
+    }
+    let (mut free, mut full) = (0.0, r);
+    for _ in 0..10 {
+        let d = (free + full) * 0.5;
+        *(if fits(d) { &mut free } else { &mut full }) = d;
+    }
+    free * 0.95
+}
+
+/// Whether any two sides of these outlines cross.
+fn crossed(loops: &[Vec<P2>]) -> bool {
+    let sides: Vec<[P2; 2]> = loops.iter().flat_map(|o| (0..o.len()).map(|i| [o[i], o[(i + 1) % o.len()]])).filter(|[a, b]| a != b).collect();
+    let turn = |a: P2, b: P2, c: P2| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    let cross = |[a, b]: [P2; 2], [c, d]: [P2; 2]| turn(a, b, c) * turn(a, b, d) < 0.0 && turn(c, d, a) * turn(c, d, b) < 0.0;
+    sides.iter().enumerate().any(|(i, s)| sides[i + 1..].iter().any(|t| cross(*s, *t)))
+}
+
+/// The same where there is `room` for it.
+fn within(o: &[P2], d: f32) -> Vec<P2> {
+    if d > 0.0 { inset(o, d).unwrap_or_else(|| o.to_vec()) } else { o.to_vec() }
 }
 
 /// The side of a prism with rounded edges.
@@ -276,7 +357,7 @@ fn wall(m: &mut Mesh, o: &[P2], h: f32, r: f32) {
     let edge: Vec<(f32, Vec<P2>)> = (0..=steps)
         .map(|k| {
             let a = FRAC_PI_2 * k as f32 / steps.max(1) as f32;
-            (r * (1.0 - a.cos()), inset(o, r * (1.0 - a.sin())))
+            (r * (1.0 - a.cos()), within(o, r * (1.0 - a.sin())))
         })
         .collect();
     let mut all = edge.clone();
@@ -400,5 +481,44 @@ mod tests {
         let b = rounded_box(v3(2.0, 3.0, 4.0), 0.3, 4);
         normals_face_out(&b);
         assert!((b.bounds().size() - v3(2.0, 3.0, 4.0)).len() < 1e-4);
+    }
+
+    /// Points of a circle.
+    fn round(r: f32, n: usize) -> Vec<P2> {
+        (0..n).map(|i| turn(i, n)).map(|(s, c)| (r * c, r * s)).collect()
+    }
+
+    #[test]
+    fn a_rounded_edge_takes_off_and_adds_nothing() {
+        let square = [(-10.0, -10.0), (10.0, -10.0), (10.0, 10.0), (-10.0, 10.0)];
+        for o in [square.to_vec(), square.iter().rev().copied().collect()] {
+            let m = extrude(&o, &[round(2.0, 48)], 20.0, 3.0);
+            assert!((m.bounds().size() - v3(20.0, 20.0, 20.0)).len() < 1e-3, "{:?}", m.bounds());
+            // The faces are smaller by the rounding, the hole is wider there.
+            let top = || m.p.iter().filter(|p| p.y > 19.999);
+            assert!(top().all(|p| p.x.abs().max(p.z.abs()) < 7.001), "the rim goes outwards");
+            assert!(m.p.iter().all(|p| p.x.hypot(p.z) > 1.99), "the hole is narrower than asked");
+            assert!(top().all(|p| p.x.hypot(p.z) > 4.98), "its edge is not rounded");
+            normals_face_out(&m);
+        }
+    }
+
+    /// What is rounded by more than it has room for keeps its outline and does
+    /// not turn inside out.
+    #[test]
+    fn a_narrow_shape_is_rounded_by_as_much_as_it_can_bear() {
+        let stroke = [(0.0, 0.0), (10.0, 0.0), (10.0, 1.0), (1.0, 1.0), (1.0, 8.0), (0.0, 8.0)];
+        let star: Vec<P2> = (0..10).map(|i| (turn(i, 10), if i % 2 == 0 { 5.0 } else { 2.0 })).map(|((s, c), r)| (r * c, r * s)).collect();
+        // A corner in many short sides, as a curve has.
+        let mut plate = vec![(0.0, 0.0), (8.0, 0.0), (8.0, 6.0)];
+        plate.extend((0..=12).map(|i| turn(i, 48)).map(|(s, c)| (0.3 - 0.3 * s, 5.7 + 0.3 * c)));
+        for (name, o) in [("stroke", stroke.to_vec()), ("star", star), ("plate", plate), ("disc", round(2.0, 64))] {
+            let sharp = extrude(&o, &[], 4.0, 0.0);
+            let m = extrude(&o, &[], 4.0, 2.0);
+            let (b, s) = (m.bounds().size(), sharp.bounds().size());
+            assert!((b - s).len() < 0.02 * s.len(), "{name}: {b:?} for {s:?}");
+            let share = volume(&m) / volume(&sharp);
+            assert!((0.5..0.995).contains(&share), "{name} keeps {share} of itself");
+        }
     }
 }
