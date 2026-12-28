@@ -6,10 +6,13 @@
 //! small ones are not.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock};
+use std::thread::Scope;
 
 static LIMIT: AtomicUsize = AtomicUsize::new(0);
+/// Hardware threads. To ask the system takes longer than some loops do.
+static THERE: OnceLock<usize> = OnceLock::new();
 
 thread_local! {
     /// How many threads this one may work with, if it is one of several that
@@ -25,7 +28,7 @@ pub fn set_threads(n: usize) {
 /// How many threads a loop that starts here will have.
 pub fn threads() -> usize {
     SHARE.get().unwrap_or_else(|| match LIMIT.load(Relaxed) {
-        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        0 => *THERE.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get())),
         n => n,
     })
 }
@@ -40,6 +43,31 @@ fn sharing<T>(threads: usize, f: impl FnOnce() -> T) -> T {
     }
     let _back = Back(SHARE.replace(Some(threads)));
     f()
+}
+
+/// Those who work on a loop. Starting a thread takes as long as many a short
+/// loop, so whoever joins first starts two others if there is something left to
+/// do: that way all are soon at work on a long loop, and a short one is over
+/// before many have been called.
+struct Crew<'a> {
+    next: &'a AtomicUsize,
+    n: usize,
+    /// Threads that may still be started; less than none if somebody asked in
+    /// vain.
+    spare: AtomicIsize,
+    work: &'a (dyn Fn() + Sync),
+}
+
+impl Crew<'_> {
+    fn join<'s>(&'s self, scope: &'s Scope<'s, '_>) {
+        for _ in 0..2 {
+            let more = self.next.load(Relaxed) < self.n;
+            if more && self.spare.fetch_sub(1, Relaxed) > 0 {
+                scope.spawn(|| self.join(scope));
+            }
+        }
+        (self.work)();
+    }
 }
 
 /// Run `f(state, i)` for every `i < n`. `init` builds one scratch state per thread.
@@ -64,12 +92,8 @@ pub fn for_each_init<S>(n: usize, init: impl Fn() -> S + Sync, f: impl Fn(&mut S
             }
         })
     };
-    std::thread::scope(|sc| {
-        for _ in 1..workers {
-            sc.spawn(work);
-        }
-        work();
-    });
+    let crew = Crew { next: &next, n, spare: AtomicIsize::new(workers as isize - 1), work: &work };
+    std::thread::scope(|scope| crew.join(scope));
 }
 
 pub fn for_each(n: usize, f: impl Fn(usize) + Sync) {
@@ -113,4 +137,43 @@ pub fn join<A: Send, B: Send>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> 
         let ra = a();
         (ra, h.join().expect("worker panicked"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU32;
+
+    /// Every item gets its turn once, in loops long and short, within others or
+    /// not, and no loop has more threads than it may.
+    #[test]
+    fn everything_is_done_once() {
+        for n in [0usize, 1, 2, 7, 100, 5000] {
+            let (done, states) = ((0..n).map(|_| AtomicU32::new(0)).collect::<Vec<_>>(), AtomicUsize::new(0));
+            for_each_init(n, || states.fetch_add(1, Relaxed), |_, i| {
+                for_each(3, |_| {
+                    done[i].fetch_add(1, Relaxed);
+                });
+            });
+            assert!(done.iter().all(|d| d.load(Relaxed) == 3), "{n}");
+            assert!(states.load(Relaxed) <= threads().min(n).max(1), "{n}");
+            assert_eq!(map(n, |i| i * i), (0..n).map(|i| i * i).collect::<Vec<_>>());
+        }
+    }
+
+    /// Who comes late is still needed: all of them meet in a loop that is long
+    /// enough.
+    #[test]
+    fn all_threads_come_to_a_long_loop() {
+        let all = threads();
+        let there = AtomicUsize::new(0);
+        for_each(all, |_| {
+            there.fetch_add(1, Relaxed);
+            let since = std::time::Instant::now();
+            while there.load(Relaxed) < all && since.elapsed().as_secs() < 20 {
+                std::thread::yield_now();
+            }
+        });
+        assert_eq!(there.load(Relaxed), all);
+    }
 }
