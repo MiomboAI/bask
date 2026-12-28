@@ -2,7 +2,7 @@
 
 use crate::rush::Cut;
 use em_base::hash::combine;
-use em_base::{par, Xf, V3};
+use em_base::{Xf, V3};
 use em_scene::Camera;
 use std::array::from_fn;
 
@@ -279,7 +279,8 @@ pub struct Frame {
     /// Things that rush by. They are not in the picture itself, and lie over
     /// it.
     pub rush: Vec<Cut>,
-    /// To be laid over the light once it is filtered.
+    /// To be laid over the light once it is filtered, by pixels; empty if there
+    /// is nothing of that.
     pub overlay: Vec<Overlay>,
 }
 
@@ -325,7 +326,7 @@ impl Frame {
             items: vec![],
             camera: Camera::default(),
             rush: vec![],
-            overlay: vec![Overlay::NOTHING; n],
+            overlay: vec![],
         }
     }
 
@@ -343,7 +344,8 @@ impl Frame {
 
     /// Radiance of a pixel as rendered, before any filtering.
     pub fn radiance(&self, i: usize) -> V3 {
-        let over = self.rush.iter().fold(self.overlay[i], |o, c| o.on(&c.raw(i % self.w, i / self.w)));
+        let near = self.overlay.get(i).copied().unwrap_or(Overlay::NOTHING);
+        let over = self.rush.iter().fold(near, |o, c| o.on(&c.raw(i % self.w, i / self.w)));
         over.over(Part::ALL.into_iter().fold(V3::ZERO, |s, part| s + self.light(part, i)))
     }
 
@@ -364,41 +366,6 @@ impl Frame {
     pub fn place(&self, i: usize) -> V3 {
         self.items.get(self.item[i] as usize).map_or(self.pos[i], |(_, xf)| xf.point(self.pos[i]))
     }
-
-    /// A picture put together from the tiles that fill `rects`, still without
-    /// its items and camera.
-    pub(crate) fn of_tiles(squares: Squares, rects: &[[usize; 4]], tiles: &[Frame]) -> Frame {
-        let size @ [w, h] = squares.size;
-        let light = |of: &(dyn Fn(&Frame) -> &Light + Sync)| {
-            let [mean, a, b] = joined(size, rects, tiles, |t| [&of(t).mean, &of(t).peak[0], &of(t).peak[1]]);
-            let [count] = joined(size, rects, tiles, |t| [&of(t).count]);
-            Light { count, mean, peak: [a, b] }
-        };
-        let [body, gloss, normal, pos] = joined(size, rects, tiles, |t| [&t.guides.body, &t.guides.gloss, &t.guides.normal, &t.pos]);
-        let [depth, blur, a, b, c, d] = joined(size, rects, tiles, |t| {
-            let g = &t.guides;
-            [&g.depth, &g.blur, &g.var[0], &g.var[1], &g.var[2], &g.var[3]]
-        });
-        let [air_var, shine_var] = joined(size, rects, tiles, |t| [&t.air.var, &t.shine.var]);
-        let air = Seen { light: light(&|t| &t.air.light), var: air_var };
-        let shine = Seen { light: light(&|t| &t.shine.light), var: shine_var };
-        let [item] = joined(size, rects, tiles, |t| [&t.item]);
-        let met = joined(size, rects, tiles, |t| t.lit.each_ref().map(|l| &l.met));
-        let mut lit = met.map(|met| Lit { light: Light::default(), met });
-        lit.iter_mut().enumerate().for_each(|(k, l)| l.light = light(&|t| &t.lit[k].light));
-        let guides = Guides { body, gloss, normal, depth, var: [a, b, c, d], blur };
-        let overlay = vec![Overlay::NOTHING; w * h];
-        Frame { w, h, squares, air, shine, lit, guides, item, pos, overlay, ..Frame::default() }
-    }
-}
-
-/// Some buffers of a picture, each put together on a thread of its own.
-fn joined<T, const N: usize>([w, h]: [usize; 2], rects: &[[usize; 4]], tiles: &[Frame], of: impl Fn(&Frame) -> [&Vec<T>; N] + Sync) -> [Vec<T>; N]
-where
-    T: Copy + Default + Send + Sync,
-{
-    let all = par::map(N, |k| paste(w, h, rects, |i| of(&tiles[i])[k]));
-    all.try_into().unwrap_or_else(|_| unreachable!("N were made"))
 }
 
 /// Values of a whole picture, `w` by `h`, from those of the tiles in `rects`.

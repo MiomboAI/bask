@@ -32,4 +32,9 @@ impl Title {
     pub fn covers(&self) -> bool {
         self.black >= 1.0
     }
+
+    /// Has nobody said where it hangs, or in which tone?
+    pub fn is_free(&self) -> bool {
+        self.free.place || self.free.tone
+    }
 }

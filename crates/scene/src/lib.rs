@@ -118,6 +118,12 @@ mod tests {
         let mut later = first.clone();
         later.env = Env::Uniform(V3::ONE);
         assert!(!first.rests(&later), "it gets light");
+        // The wind has clouds to carry, or nothing.
+        let sky = |broken: f32, drift: V3| Env::Sky(Sky { broken, drift, ..Sky::default() });
+        for (broken, rests) in [(0.0, true), (0.5, false)] {
+            let [now, later] = [V3::ZERO, V3::X].map(|drift| Scene { env: sky(broken, drift), ..first.clone() });
+            assert_eq!(now.rests(&later), rests, "{broken} of the sky is clouds");
+        }
         // A material that is told the time may look different at any moment.
         let mut g = Graph::default();
         let t = g.input(Input::Time);

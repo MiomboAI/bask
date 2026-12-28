@@ -58,7 +58,7 @@ pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
     let merged = merge::merge(window, mid);
     let guides: Vec<_> = merged.guides.iter().map(|g| nlm::filter(g, 0.8, 2)).collect();
     let clean = light(merged, &guides, &here.blur);
-    here.overlay.iter().zip(clean).map(|(o, c)| o.over(c)).collect()
+    if here.overlay.is_empty() { clean } else { here.overlay.iter().zip(clean).map(|(o, c)| o.over(c)).collect() }
 }
 
 /// Clean radiance from what the samples of a picture have found together, if

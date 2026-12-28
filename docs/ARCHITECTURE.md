@@ -138,10 +138,11 @@ Rust. Rust gets a new primitive only when the language cannot express it.
 
 ## Renderer (`em-render`)
 
-Wavefront path tracer: 16x16 tiles, all paths of a tile advance together,
+Wavefront path tracer: 32x32 tiles, all paths of a tile advance together,
 one stage at a time (trace, shade per material, sample lights, shadow rays),
-so every stage is 8-wide. Next-event estimation with multiple importance
-sampling. A `Backdrop` is path-traced once per shot into a panorama with the
+so every stage is 8-wide. All tiles add to one set of buffers (`path/record`),
+each to a stretch of its own, and these become the picture where they lie. Next-event
+estimation with multiple importance sampling. A `Backdrop` is path-traced once per shot into a panorama with the
 distance of every texel (`scenery`, `env`), so that it shifts with the viewer,
 as finely as a small share of the shot's paths (`ShotCache::paths`) allows;
 its windows stay area lights, sampled by what is seen through them
@@ -408,8 +409,9 @@ take the place of pixels, but for places where something else is in front. A fra
 stays a function of its number: it gets the same window wherever a rendering
 starts.
 
-`expose` meters three small frames of a shot, once: the light on whatever is
-in focus, the brightness of the picture, the highlights. Its colour is set to
+`expose` meters three small frames of a shot, once, or only one if nothing
+moves; a look at such a shot meters its own picture. What counts is the light on
+whatever is in focus, the brightness of the picture, the highlights. Its colour is set to
 neutral if it is that of sun or window, and only partly so for lamps, shade and
 dusk, which are to look like what they are. `develop` then goes
 the way of the light: `optics` (red and blue images of unequal size, dark

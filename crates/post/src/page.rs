@@ -44,7 +44,7 @@ impl Page {
     /// Hang a title that may hang anywhere where the pictures are calm behind
     /// it, and make it dark if they are pale there and nobody chose a colour.
     pub fn settle(&self, t: &mut Title) {
-        if self.pictures.is_empty() || t.outlines.is_empty() || !(t.free.place || t.free.tone) {
+        if self.pictures.is_empty() || t.outlines.is_empty() || !t.is_free() {
             return;
         }
         let tries = if t.free.place { -TRIES..=TRIES } else { 0..=0 };

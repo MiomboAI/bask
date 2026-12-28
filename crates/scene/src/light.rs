@@ -70,6 +70,14 @@ pub struct Sky {
     pub drift: V3,
 }
 
+impl Sky {
+    /// Nothing in it that has a shape: only the sun, and the blue or an even
+    /// grey.
+    fn is_clear(&self) -> bool {
+        [self.cumulus, self.broken, self.torn, self.cirrus].iter().all(|c| *c <= 0.0)
+    }
+}
+
 impl Default for Sky {
     fn default() -> Self {
         Sky {
@@ -132,7 +140,8 @@ impl Env {
     pub fn same(&self, other: &Env) -> bool {
         match (self, other) {
             (Env::Uniform(a), Env::Uniform(b)) => a == b,
-            (Env::Sky(a), Env::Sky(b)) => a == b,
+            // Without clouds there is nothing for the wind to carry.
+            (Env::Sky(a), Env::Sky(b)) => a == b || a.is_clear() && *a == Sky { drift: a.drift, ..b.clone() },
             (Env::Map(a), Env::Map(b)) => Arc::ptr_eq(a, b),
             (Env::Backdrop(a), Env::Backdrop(b)) => Arc::ptr_eq(a, b),
             _ => false,

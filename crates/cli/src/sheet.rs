@@ -2,12 +2,12 @@
 
 use crate::args::Args;
 use crate::bench::go_near;
-use crate::metering::Metered;
+use crate::metering::{Metered, Moments};
 use crate::phrase::short;
 use crate::report::complaints;
 use crate::source::Source;
 use em_lang::{Cache, Film};
-use em_post::{develop, photo, still, titles, to_bytes};
+use em_post::{develop, meter, photo, still, titles, to_bytes};
 use em_render::{render as trace, Settings, ShotCache};
 use std::collections::HashSet;
 
@@ -103,24 +103,34 @@ pub fn look(args: &Args) -> Result<(), String> {
             eprintln!("! shot {}: {c}", s + 1);
         }
         let mut shot_cache = ShotCache::new(Some(still), ((w * h * moments.len()) as f32 * spp) as u64);
-        let metered = Metered::new(&mut stage, frames, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
-        for t in moments {
-            let f = ((t * film.fps) as usize).min(frames - 1);
+        let moments: Vec<usize> = moments.iter().map(|t| ((t * film.fps) as usize).min(frames - 1)).collect();
+        let mut letters = moments.iter().map(|f| stage.titles(*f)).collect::<Result<Vec<_>, _>>().map_err(|e| source.report(e))?;
+        let to_meter = Moments::new(&mut stage, frames).map_err(|e| source.report(e))?;
+        // Where one picture of a shot tells the meter all, that may be the one
+        // asked for.
+        let alone = moments.len() == 1 && part.is_empty() && to_meter.show_in_any((w * h) as f32 * spp);
+        let metered = if alone && !letters[0].iter().any(|t| t.is_free()) {
+            None
+        } else {
+            let metered = Metered::by(to_meter, &mut stage, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
+            metered.settle(letters.iter_mut().flatten());
+            Some(metered.exposure)
+        };
+        for (f, letters) in moments.into_iter().zip(letters) {
             let moment = format!("shot {} at {} s", s + 1, short(from + f as f32 / film.fps));
             let mut scene = stage.scene(f).map_err(|e| source.report(e))?;
             go_near(&mut scene.camera, &part);
             let set = Settings { w, h, seed: f as u32 + 1, ..Settings::default() }.with_paths(spp);
             let raw = trace(&scene, &mut shot_cache, &set);
+            let exposure = metered.unwrap_or_else(|| meter(std::slice::from_ref(&raw), &scene.look));
             let px = if args.on("raw") { raw.beauty() } else { still(&raw) };
-            let mut px = develop(&px, w, h, &metered.exposure, &raw.camera, &scene.look, f as u32);
+            let mut px = develop(&px, w, h, &exposure, &raw.camera, &scene.look, f as u32);
             for r in photo::unlike(&to_bytes(&px, f as u32), w, h).iter().take(REMARKS).filter(|_| filmed) {
                 // What to make of it is told once. Only what is a mistake for
                 // certain is marked as one.
                 let new = advised.insert(r.advice.clone());
                 eprintln!("{} {moment}: {}", if r.grave { "!" } else { " " }, if new { r.to_string() } else { r.seen.clone() });
             }
-            let mut letters = stage.titles(f).map_err(|e| source.report(e))?;
-            metered.settle(letters.iter_mut());
             titles(&mut px, w, h, &letters);
             sheet.add(&to_bytes(&px, f as u32), moment);
         }

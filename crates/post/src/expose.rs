@@ -7,7 +7,7 @@
 //! the troughs of a calm sea grey.
 
 use crate::develop::tone;
-use em_base::{color, V3};
+use em_base::{color, par, V3};
 use em_render::{Frame, Part};
 use em_scene::{Look, Response};
 
@@ -36,8 +36,9 @@ impl Default for Paper {
     }
 }
 
-/// Pixels to a side of one reading: wide enough to average the noise out.
-const PATCH: usize = 4;
+/// Readings from left to right. As many however large the picture is: what
+/// other patches see is another picture, that would be exposed otherwise.
+const ACROSS: usize = 48;
 /// Say of the light on the subject against that of the picture's brightness.
 /// A meter in the hand would give the light all of it; opening up a little
 /// for dark things and stopping down for pale ones looks more natural.
@@ -181,13 +182,13 @@ fn patches(f: &Frame) -> Vec<Patch> {
     let focus = cam.focus[0];
     // Blur disc at infinity as a share of the picture's width.
     let blur = cam.pupil() / (cam.half_width() * focus);
-    let (nx, ny) = (f.w / PATCH, f.h / PATCH);
-    let mut out = Vec::with_capacity(nx * ny);
-    for i in 0..nx * ny {
+    let nx = ACROSS.min(f.w);
+    let ny = (f.h * nx / f.w).max(1);
+    let patch = |i: usize| {
         let (bx, by) = (i % nx, i / nx);
+        let (across, down) = (bx * f.w / nx..(bx + 1) * f.w / nx, by * f.h / ny..(by + 1) * f.h / ny);
         let (mut body, mut gloss, mut light, mut albedo, mut sharp, mut sky) = (V3::ZERO, V3::ZERO, V3::ZERO, V3::ZERO, 0.0, true);
-        for j in 0..PATCH * PATCH {
-            let p = (by * PATCH + j / PATCH) * f.w + bx * PATCH + j % PATCH;
+        for p in down.clone().flat_map(|y| across.clone().map(move |x| y * f.w + x)) {
             body += f.light(Part::Body, p);
             gloss += f.light(Part::Gloss, p);
             light += f.radiance(p);
@@ -197,9 +198,9 @@ fn patches(f: &Frame) -> Vec<Patch> {
             sharp += 1.0 / (1.0 + ((1.0 - focus / depth) * blur / 0.02).powi(2));
         }
         if !light.is_finite() {
-            continue;
+            return None;
         }
-        let n = (PATCH * PATCH) as f32;
+        let n = (down.len() * across.len()) as f32;
         let (x, y) = ((bx as f32 + 0.5) / nx as f32 - 0.5, (by as f32 + 0.5) / ny as f32 - 0.5);
         // The light on even the blackest paint can be told from the little it
         // sends back; metal and glass have no body to tell it by.
@@ -208,15 +209,15 @@ fn patches(f: &Frame) -> Vec<Patch> {
         // Noise around a lamp may take all light from a patch, or more: what
         // is left tells nothing then.
         let sent = ((body + gloss).luma() / light.luma().max(1e-9)).clamp(0.0, 1.0);
-        out.push(Patch {
+        Some(Patch {
             light: light / n,
             card,
             trust: if light.luma() > 0.0 { solid * sent } else { 0.0 },
             subject: (-(x * x + y * y) * 5.0).exp() * (0.05 + sharp / n),
             sky,
-        });
-    }
-    out
+        })
+    };
+    par::map(nx * ny, patch).into_iter().flatten().collect()
 }
 
 fn automatic(patches: &[Patch]) -> f32 {

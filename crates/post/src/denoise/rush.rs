@@ -26,9 +26,13 @@ const NEAR: isize = 3;
 /// Shares of a pixel below this are none.
 const NONE: f32 = 1e-3;
 
-/// What lies over the pixels of a frame, things that rush by included.
+/// What lies over the pixels of a frame, things that rush by included; empty
+/// if that is nothing.
 pub fn lay(f: &Frame) -> Vec<Overlay> {
     let mut all = f.overlay.clone();
+    if !f.rush.is_empty() {
+        all.resize(f.w * f.h, Overlay::NOTHING);
+    }
     for cut in &f.rush {
         for (row, lines) in clean(cut).chunks(cut.frame.w).enumerate() {
             let line = &mut all[(cut.at[1] + row) * f.w + cut.at[0]..];

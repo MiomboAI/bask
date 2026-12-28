@@ -18,9 +18,9 @@
 //! that miss it.
 
 use crate::camera::{self, Ends};
-use crate::frame::{Frame, Seen, Settings};
+use crate::frame::{self, Frame, Seen, Settings};
 use crate::lens::Lens;
-use crate::path::{self, look_again, render_tile, seed, Again, Common, Errand, Order, Record, Shift, Spark, ONE, PUPIL};
+use crate::path::{self, look_again, render_tile, seed, Again, Common, Errand, Extras, Order, Record, Records, Shift, Spark, ONE, PUPIL};
 use crate::prepare::Prepared;
 use crate::rush::Cast;
 use crate::strays::{self, Stray};
@@ -62,8 +62,10 @@ fn views(often: f32) -> f32 {
 /// Share of these rays that has to find it again. Behind a gap that lets less
 /// through nothing looks like a disc.
 const ALONE: f32 = 0.02;
-/// Side of the blocks that are judged together, in pixels.
+/// Side of the blocks that are judged together, in pixels, and of those whose
+/// light is guessed before.
 const BLOCK: usize = 4;
+const AHEAD: usize = 16;
 /// Rays followed side by side, at least.
 const BATCH: usize = 2048;
 
@@ -85,13 +87,20 @@ impl Limits {
         let ahead = Settings { seed: 0xa4ead, ..set.clone() };
         let order = Order { errand: Errand::Picture, cast: Cast::Rest, limits: None };
         let one = |x: usize, y: usize| (0, u32::from((x | y) % 2 == 0));
-        let side = rects.iter().map(|r| r[2].max(r[3])).max()?;
-        let light = par::map(rects.len(), |i| render_tile(r, &ahead, order, rects[i], one).probes(side)[0].light);
-        let (w, h) = (set.w.div_ceil(side), set.h.div_ceil(side));
+        let light = par::map(rects.len(), |i| {
+            let size = [rects[i][2], rects[i][3]];
+            let mut all = Records::new(size, size[0].max(size[1]), Extras::default());
+            let mut tile = all.tiles().remove(0);
+            render_tile(r, &ahead, order, rects[i], &mut tile, one);
+            tile.probes(AHEAD).iter().map(|p| p.light).collect::<Vec<_>>()
+        });
+        let (w, h) = (set.w.div_ceil(AHEAD), set.h.div_ceil(AHEAD));
+        let blocks: Vec<[usize; 4]> = rects.iter().map(|r| r.map(|v| v.div_ceil(AHEAD))).collect();
+        let light = frame::paste(w, h, &blocks, |i| &light[i]);
         let least = FAINT * light.iter().sum::<f32>() / light.len() as f32;
         let light = near(&light, [w, h], 1);
         let [across, down] = [set.w, set.h].map(|n| n.div_ceil(BLOCK));
-        let of = |i: usize| BRIGHT * light[i / across * BLOCK / side * w + i % across * BLOCK / side].max(least);
+        let of = |i: usize| BRIGHT * light[i / across * BLOCK / AHEAD * w + i % across * BLOCK / AHEAD].max(least);
         Some(Limits { across, of: (0..across * down).map(of).collect() })
     }
 

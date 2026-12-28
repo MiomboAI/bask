@@ -38,7 +38,7 @@ use em_geo::{Hit, Ray, Rays};
 pub(crate) use aim::{sent, Aim};
 pub(crate) use air::{air_ahead, lit_air, Aired};
 use cone::{Beside, SURE};
-pub use record::{Common, Probe, Record};
+pub use record::{Common, Extras, Found, Probe, Record, Records};
 pub(crate) use spark::{look_again, seed, Again, ONE, PUPIL};
 pub use spark::{Shift, Spark};
 use segment::Finds;
@@ -381,12 +381,13 @@ pub struct Order<'a> {
     pub limits: Option<&'a Limits>,
 }
 
-/// Send paths into the rectangle `[x, y, w, h]`. `range` tells how many
-/// samples a pixel already has and how many it shall have.
-pub fn render_tile(r: &Prepared, set: &Settings, order: Order, [x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32)) -> Record {
+/// Send paths into the rectangle `[x, y, w, h]` and add them `to` its record.
+/// `range` tells how many samples a pixel already has and how many it shall
+/// have.
+pub fn render_tile(r: &Prepared, set: &Settings, order: Order, [x0, y0, w, h]: [usize; 4], to: &mut Record, range: impl Fn(usize, usize) -> (u32, u32)) {
     let Order { errand, cast, limits } = order;
     let mut tracer = Tracer { cast, limits, ..Tracer::new(r, set, errand) };
-    let mut out = Record::new(w, h, errand == Errand::Picture, cast);
+    let lit = errand == Errand::Picture;
     let mut spans = vec![];
     let mut room = BATCH as u32;
     for pixel in 0..(w * h) as u32 {
@@ -397,16 +398,15 @@ pub fn render_tile(r: &Prepared, set: &Settings, order: Order, [x0, y0, w, h]: [
             spans.push(Span { pixel, x, y, first, count });
             (first, room) = (first + count, room - count);
             if room == 0 {
-                out.add(&tracer.batch(&spans), set.w);
+                to.add(&tracer.batch(&spans), set.w, lit);
                 spans.clear();
                 room = BATCH as u32;
             }
         }
     }
     if !spans.is_empty() {
-        out.add(&tracer.batch(&spans), set.w);
+        to.add(&tracer.batch(&spans), set.w, lit);
     }
-    out
 }
 
 /// Consecutive samples of one pixel, `first` and the `count` from there on.

@@ -15,7 +15,7 @@ mod speck;
 mod spot;
 mod sun;
 
-use crate::frame::{Frame, Settings};
+use crate::frame::{Frame, Overlay, Settings};
 use crate::lens::Lens;
 use crate::media;
 use crate::prepare::Prepared;
@@ -99,6 +99,10 @@ impl Bokeh {
         if !self.specks.is_empty() {
             spots.extend(speck::spots(r, set, &self.specks, f.usual()));
         }
+        if spots.is_empty() {
+            return;
+        }
+        f.overlay.resize(w * h, Overlay::NOTHING);
         let rows: Vec<_> = spots.iter().map(|s| s.rows(w, h, &lens)).collect();
         par::chunks_mut(&mut f.overlay, w * BAND, |band, lines| {
             let mut machine = Machine::default();
