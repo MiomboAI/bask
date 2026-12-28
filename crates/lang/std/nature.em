@@ -926,7 +926,7 @@ def _flotsam kinds=32 : matte
   else if what<.55
     tube 0,0,0 .2..0.5,0,-.05..0.05 .4..1,0,.1 radius .09..0.19 seg 6 mix(rgb(.32,.20,.10),rgb(.10,.06,.03),rnd()) at 0,-.04,0
   else
-    ball .06..0.13 rgb(.55,.53,.46) at 0,-.04,0
+    ball .06..0.13 seg 8 rgb(.55,.53,.46) at 0,-.04,0
 
 // A swimming pool, full up to where it stands. The sun draws nets on its floor
 // through waves as swimmers leave them; `stir 2` has them twice as high. A few
