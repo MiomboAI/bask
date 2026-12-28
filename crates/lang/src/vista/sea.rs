@@ -126,8 +126,9 @@ impl Builder<'_> {
     fn swell(&mut self, s: &Sea, v: &Vista, soil: &Soil, now: &Conditions) -> Result<Swell> {
         let (view, wind) = (now.view, &now.wind);
         let weather = Weather { wind: wind.speed.unwrap_or(s.breeze), dir: wind.dir, fetch: s.fetch, swell: s.swell };
+        let at = v.at;
         let excess = |e: &Edge| {
-            let mid = e.mid + v.at;
+            let mid = e.mid + at;
             let to_eye = view.nearest(mid);
             let unseen = if view.sees(mid, e.len) { 1.0 } else { 10.0 };
             e.len / (EDGE * view.pixel * to_eye.len().max(1.0) * unseen)

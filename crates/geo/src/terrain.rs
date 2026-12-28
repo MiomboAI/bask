@@ -7,8 +7,6 @@
 
 use crate::Mesh;
 use em_base::{par, V3};
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 
 /// An edge the builder may cut in two.
 pub struct Edge {
@@ -22,83 +20,89 @@ pub struct Edge {
     pub n: V3,
 }
 
-/// Keys are pairs of small integers; a multiplication mixes them well enough.
-#[derive(Default)]
-struct Mix(u64);
-
-impl Hasher for Mix {
-    fn finish(&self) -> u64 {
-        self.0 ^ (self.0 >> 29)
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        bytes.iter().for_each(|&b| self.write_u32(b as u32));
-    }
-    fn write_u32(&mut self, v: u32) {
-        self.0 = (self.0 ^ v as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(23);
-    }
-}
-
-type Map<V> = HashMap<(u32, u32), V, BuildHasherDefault<Mix>>;
-
 const NONE: u32 = u32::MAX;
 
 /// A height found among samples this many times as far apart as those around
 /// it are by now is looked up again.
 const STALE: f32 = 1.9;
+/// Triangles that one thread looks at together: to start one takes as long as
+/// to look at hundreds.
+const LOT: usize = 1 << 14;
 
-fn key(a: u32, b: u32) -> (u32, u32) {
-    (a.min(b), a.max(b))
+/// Triangle `a b c`. Its sides go from each corner to the next, and `a b` is
+/// the one to cut next.
+#[derive(Copy, Clone)]
+struct Tri {
+    c: [u32; 3],
+    /// The triangle beyond each side.
+    by: [u32; 3],
+    /// Vertex in the middle of each side, once it has been looked up.
+    middle: [u32; 3],
+    /// Sides that are about to be cut.
+    marked: [bool; 3],
+    /// Error to expect in it: half of what its parent showed, as on a smooth
+    /// surface. One edge can agree with a rough one by accident.
+    felt: f32,
 }
 
-/// Triangles `[a, b, c]`; the edge `a b` is the one to cut next.
+impl Tri {
+    fn new(c: [u32; 3], felt: f32) -> Tri {
+        Tri { c, by: [NONE; 3], middle: [NONE; 3], marked: [false; 3], felt }
+    }
+
+    /// The side between two of its corners.
+    fn side(&self, a: u32, b: u32) -> usize {
+        (0..3).find(|&k| (self.c[k] == a && self.c[(k + 1) % 3] == b) || (self.c[k] == b && self.c[(k + 1) % 3] == a)).expect("two of its corners")
+    }
+}
+
 struct Builder {
     p: Vec<V3>,
     /// Distance between samples for which the height of each was looked up.
     spacing: Vec<f32>,
-    tri: Vec<[u32; 3]>,
-    /// Error to expect in each triangle: half of what its parent showed, as on
-    /// a smooth surface. One edge can agree with a rough one by accident.
-    felt: Vec<f32>,
-    /// The one or two triangles along each edge.
-    beside: Map<[u32; 2]>,
-    /// Vertex in the middle of an edge, once it has been looked up.
-    middle: Map<u32>,
+    /// The triangles beside the two halves of the edge of which each is the
+    /// middle, on the side that was cut first.
+    halves: Vec<[u32; 2]>,
+    tri: Vec<Tri>,
 }
 
+/// Side `k` of triangle `t`.
+type Side = (u32, usize);
+
 impl Builder {
-    fn attach(&mut self, t: u32) {
-        let [a, b, c] = self.tri[t as usize];
-        for e in [key(a, b), key(b, c), key(c, a)] {
-            let s = self.beside.entry(e).or_insert([NONE; 2]);
-            let k = (s[0] != NONE) as usize;
-            s[k] = t;
-        }
-    }
-
-    fn detach(&mut self, t: u32) {
-        let [a, b, c] = self.tri[t as usize];
-        for e in [key(a, b), key(b, c), key(c, a)] {
-            if let Some(s) = self.beside.get_mut(&e) {
-                *s = if s[0] == t { [s[1], NONE] } else { [s[0], NONE] };
-            }
-        }
-    }
-
     fn len(&self, a: u32, b: u32) -> f32 {
         (self.p[a as usize] - self.p[b as usize]).len()
     }
 
-    /// Look up the surface in the middle of every edge in `edges`.
-    fn measure(&mut self, edges: &[(u32, u32)], height: &Height) {
-        let fresh: Vec<_> = edges.iter().copied().filter(|e| !self.middle.contains_key(e)).collect();
-        let mids: Vec<V3> = fresh.iter().map(|&(a, b)| (self.p[a as usize] + self.p[b as usize]) * 0.5).collect();
-        let len: Vec<f32> = fresh.iter().map(|&(a, b)| self.len(a, b)).collect();
-        for (k, y) in heights(&mids, &len, height).into_iter().enumerate() {
-            // An edge can be listed twice.
-            if !self.middle.contains_key(&fresh[k]) {
-                self.middle.insert(fresh[k], self.p.len() as u32);
-                self.p.push(V3 { y, ..mids[k] });
-                self.spacing.push(len[k]);
+    /// Say something about a side to the triangles on both sides of it.
+    fn tell(&mut self, (t, k): Side, mut what: impl FnMut(&mut Tri, usize)) {
+        let own = &mut self.tri[t as usize];
+        what(own, k);
+        let ([a, b], n) = ([own.c[k], own.c[(k + 1) % 3]], own.by[k]);
+        if n != NONE {
+            let other = &mut self.tri[n as usize];
+            what(other, other.side(a, b));
+        }
+    }
+
+    /// Look up the surface in the middle of every one of these sides.
+    fn measure(&mut self, sides: &[Side], height: &Height) {
+        let fresh: Vec<(Side, V3, f32)> = in_lots(sides, |&(t, k), out| {
+            let tri = &self.tri[t as usize];
+            if tri.middle[k] == NONE {
+                let (a, b) = (tri.c[k], tri.c[(k + 1) % 3]);
+                out.push(((t, k), (self.p[a as usize] + self.p[b as usize]) * 0.5, self.len(a, b)));
+            }
+        });
+        let (mids, len): (Vec<V3>, Vec<f32>) = fresh.iter().map(|f| (f.1, f.2)).unzip();
+        for ((side, mid, len), y) in fresh.into_iter().zip(heights(&mids, &len, height)) {
+            // It can be listed from both sides.
+            if self.tri[side.0 as usize].middle[side.1] == NONE {
+                let i = self.p.len() as u32;
+                self.tell(side, |t, k| t.middle[k] = i);
+                self.p.push(V3 { y, ..mid });
+                self.spacing.push(len);
+                self.halves.push([NONE; 2]);
             }
         }
     }
@@ -107,12 +111,11 @@ impl Builder {
     /// when the mesh was much coarser there: what was then too small to count
     /// would leave them as spikes and pits.
     fn sharpen(&mut self, tris: &[u32], height: &Height) {
-        let mut stale: Vec<(u32, f32)> = vec![];
-        for &t in tris {
-            let c = self.tri[t as usize];
+        let mut stale: Vec<(u32, f32)> = in_lots(tris, |&t, out| {
+            let c = self.tri[t as usize].c;
             let len = self.len(c[0], c[1]);
-            stale.extend(c.iter().filter(|&&i| self.spacing[i as usize] > STALE * len).map(|&i| (i, len)));
-        }
+            out.extend(c.iter().filter(|&&i| self.spacing[i as usize] > STALE * len).map(|&i| (i, len)));
+        });
         // The finest triangle around a corner decides.
         stale.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         stale.dedup_by_key(|s| s.0);
@@ -123,54 +126,119 @@ impl Builder {
         }
     }
 
-    /// Cut triangle `t` at the marked ones of its edges.
-    fn cut(&mut self, t: u32, marked: &Map<()>, out: &mut Vec<u32>) {
-        self.detach(t);
-        let mut todo = vec![(self.tri[t as usize], t, self.felt[t as usize])];
-        while let Some(([a, b, c], slot, felt)) = todo.pop() {
-            if !marked.contains_key(&key(a, b)) {
-                let at = if slot == NONE {
-                    self.tri.push([a, b, c]);
-                    self.felt.push(felt);
-                    self.tri.len() as u32 - 1
-                } else {
-                    self.felt[slot as usize] = felt;
-                    self.tri[slot as usize] = [a, b, c];
-                    slot
-                };
-                self.attach(at);
-                out.push(at);
-                continue;
-            }
-            let m = self.middle[&key(a, b)];
-            todo.push(([c, a, m], slot, 0.5 * felt));
-            todo.push(([b, c, m], NONE, 0.5 * felt));
+    fn add(&mut self, c: [u32; 3], felt: f32) -> u32 {
+        self.tri.push(Tri::new(c, felt));
+        self.tri.len() as u32 - 1
+    }
+
+    /// Side `k` of `t` is what side `was` of `old`, the triangle in whose place
+    /// it is, used to be.
+    fn inherit(&mut self, (t, k): Side, was: usize, (o, old): (u32, &Tri)) {
+        let n = old.by[was];
+        (self.tri[t as usize].by[k], self.tri[t as usize].middle[k]) = (n, old.middle[was]);
+        if n != NONE {
+            let other = &mut self.tri[n as usize];
+            let side = other.by.iter().position(|&b| b == o).expect("they are neighbours");
+            other.by[side] = t;
         }
     }
+
+    /// Side `k` of `t` is one half of an edge with the middle `m`.
+    fn halve(&mut self, (t, k): Side, m: u32) {
+        let c = &self.tri[t as usize].c;
+        let end = if c[k] == m { c[(k + 1) % 3] } else { c[k] };
+        let beyond = &mut self.halves[m as usize];
+        match beyond.iter().find(|n| **n != NONE && self.tri[**n as usize].c.contains(&end)) {
+            Some(&n) => self.join((t, k), n),
+            // The other side has not been cut yet.
+            None => beyond[(beyond[0] != NONE) as usize] = t,
+        }
+    }
+
+    /// `t` and `n` have side `k` of `t` in common.
+    fn join(&mut self, (t, k): Side, n: u32) {
+        let c = &self.tri[t as usize].c;
+        let (a, b) = (c[k], c[(k + 1) % 3]);
+        self.tri[t as usize].by[k] = n;
+        let side = self.tri[n as usize].side(a, b);
+        self.tri[n as usize].by[side] = t;
+    }
+
+    /// Cut triangle `t` at the marked ones of its sides; `out` gets what comes
+    /// out of it.
+    fn cut(&mut self, t: u32, out: &mut Vec<u32>) {
+        let old = self.tri[t as usize];
+        let ([a, b, c], [m, r, q], from) = (old.c, old.middle, (t, &old));
+        debug_assert!(old.marked[0], "it is cut across its longest side first");
+        // The half with `b`, and the triangle in it that is beside the other.
+        let right = if old.marked[1] {
+            let far = self.add([c, m, r], 0.25 * old.felt);
+            let near = self.add([m, b, r], 0.25 * old.felt);
+            self.halve((far, 2), r);
+            self.halve((near, 0), m);
+            self.halve((near, 1), r);
+            self.join((far, 1), near);
+            out.extend([far, near]);
+            far
+        } else {
+            let one = self.add([b, c, m], 0.5 * old.felt);
+            self.inherit((one, 0), 1, from);
+            self.halve((one, 2), m);
+            out.push(one);
+            one
+        };
+        // The half with `a` takes its place.
+        if old.marked[2] {
+            let near = self.add([a, m, q], 0.25 * old.felt);
+            self.tri[t as usize] = Tri::new([m, c, q], 0.25 * old.felt);
+            self.halve((near, 0), m);
+            self.halve((near, 2), q);
+            self.halve((t, 1), q);
+            self.join((t, 2), near);
+            self.join((t, 0), right);
+            out.push(near);
+        } else {
+            self.tri[t as usize] = Tri::new([c, a, m], 0.5 * old.felt);
+            self.inherit((t, 0), 2, from);
+            self.halve((t, 1), m);
+            self.join((t, 2), right);
+        }
+        out.push(t);
+    }
+}
+
+/// All that `f` finds in each of `these`, in order.
+fn in_lots<S: Sync, T: Send>(these: &[S], f: impl Fn(&S, &mut Vec<T>) + Sync) -> Vec<T> {
+    let lot = |l: usize| {
+        let mut out = vec![];
+        these[l * LOT..((l + 1) * LOT).min(these.len())].iter().for_each(|s| f(s, &mut out));
+        out
+    };
+    par::map(these.len().div_ceil(LOT), lot).into_iter().flatten().collect()
 }
 
 impl Builder {
     /// Cut the longest edges of the triangles `tris` where `cut` says so;
     /// returns the triangles that came out of it.
-    fn refine(&mut self, tris: &[u32], height: &Height, cut: &dyn Fn(&Edge) -> bool) -> Vec<u32> {
-        let base = |b: &Builder, t: u32| key(b.tri[t as usize][0], b.tri[t as usize][1]);
+    fn refine(&mut self, tris: &[u32], height: &Height, cut: &(dyn Fn(&Edge) -> bool + Sync)) -> Vec<u32> {
         self.sharpen(tris, height);
-        let edges: Vec<_> = tris.iter().map(|&t| base(self, t)).collect();
-        self.measure(&edges, height);
-        let mut marked = Map::default();
-        let mut stack: Vec<(u32, u32)> = vec![];
-        for (e, &t) in edges.into_iter().zip(tris) {
-            let [p, q, r] = self.tri[t as usize].map(|i| self.p[i as usize]);
-            let mid = self.p[self.middle[&e] as usize];
-            let felt = &mut self.felt[t as usize];
-            let error = (mid.y - 0.5 * (p.y + q.y)).abs().max(*felt);
-            *felt = error;
+        self.measure(&tris.iter().map(|&t| (t, 0)).collect::<Vec<_>>(), height);
+        let judged = in_lots(tris, |&t, out| {
+            let tri = &self.tri[t as usize];
+            let [p, q, r] = tri.c.map(|i| self.p[i as usize]);
+            let mid = self.p[tri.middle[0] as usize];
+            let error = (mid.y - 0.5 * (p.y + q.y)).abs().max(tri.felt);
             let edge = Edge { mid, len: (p - q).len(), error, n: (q - p).cross(r - p).norm() };
             // Cutting does not make a sheer drop any smoother.
             let sheer = (p.x - q.x).hypot(p.z - q.z) < 0.05 * edge.len;
-            if !sheer && !marked.contains_key(&e) && cut(&edge) {
-                marked.insert(e, ());
-                stack.push(e);
+            out.push((error, !sheer && cut(&edge)));
+        });
+        let mut stack: Vec<Side> = vec![];
+        for (&t, (error, cut)) in tris.iter().zip(judged) {
+            self.tri[t as usize].felt = error;
+            if cut && !self.tri[t as usize].marked[0] {
+                self.tell((t, 0), |t, k| t.marked[k] = true);
+                stack.push((t, 0));
             }
         }
         // A triangle can only be cut across its longest edge: cutting another
@@ -178,12 +246,13 @@ impl Builder {
         let mut touched = vec![];
         let mut k = 0;
         while k < stack.len() {
-            for t in self.beside[&stack[k]] {
+            let (t, side) = stack[k];
+            for t in [t, self.tri[t as usize].by[side]] {
                 if t != NONE {
                     touched.push(t);
-                    let e = base(self, t);
-                    if marked.insert(e, ()).is_none() {
-                        stack.push(e);
+                    if !self.tri[t as usize].marked[0] {
+                        self.tell((t, 0), |t, k| t.marked[k] = true);
+                        stack.push((t, 0));
                     }
                 }
             }
@@ -193,7 +262,7 @@ impl Builder {
         touched.sort_unstable();
         touched.dedup();
         let mut fresh = vec![];
-        touched.iter().for_each(|&t| self.cut(t, &marked, &mut fresh));
+        touched.iter().for_each(|&t| self.cut(t, &mut fresh));
         fresh
     }
 }
@@ -202,7 +271,7 @@ impl Builder {
 pub type Height<'a> = dyn Fn(&[V3], &[f32]) -> Vec<f32> + Sync + 'a;
 
 fn heights(p: &[V3], spacing: &[f32], height: &Height) -> Vec<f32> {
-    const BATCH: usize = 512;
+    const BATCH: usize = 2048;
     let found = par::map(p.len().div_ceil(BATCH), |k| {
         let r = k * BATCH..((k + 1) * BATCH).min(p.len());
         height(&p[r.clone()], &spacing[r])
@@ -218,7 +287,7 @@ const FINER: f32 = 1.5;
 /// `excess` tells how many times too coarse an edge is: everything above 1 is
 /// cut, the worst first, so that a surface that would need more than `most`
 /// triangles is equally coarse everywhere.
-pub fn terrain(reach: f32, most: usize, height: &Height, excess: &dyn Fn(&Edge) -> f32) -> Mesh {
+pub fn terrain(reach: f32, most: usize, height: &Height, excess: &(dyn Fn(&Edge) -> f32 + Sync)) -> Mesh {
     // Powers of two keep all coordinates exact.
     let r = reach.log2().ceil().exp2();
     let corners = [(-r, -r), (-r, r), (r, r), (r, -r)].map(|(x, z)| V3::new(x, 0.0, z));
@@ -226,13 +295,10 @@ pub fn terrain(reach: f32, most: usize, height: &Height, excess: &dyn Fn(&Edge) 
     let mut b = Builder {
         p: corners.iter().zip(y).map(|(c, y)| V3::new(c.x, y, c.z)).collect(),
         spacing: vec![2.0 * r; 4],
-        tri: vec![[2, 0, 1], [0, 2, 3]],
-        felt: vec![0.0; 2],
-        beside: Map::default(),
-        middle: Map::default(),
+        halves: vec![[NONE; 2]; 4],
+        tri: vec![Tri::new([2, 0, 1], 0.0), Tri::new([0, 2, 3], 0.0)],
     };
-    b.attach(0);
-    b.attach(1);
+    b.join((0, 0), 1);
     for round in (0..ROUNDS).rev() {
         let limit = FINER.powi(round);
         let mut fresh: Vec<u32> = (0..b.tri.len() as u32).collect();
@@ -249,17 +315,17 @@ pub fn terrain(reach: f32, most: usize, height: &Height, excess: &dyn Fn(&Edge) 
 fn finish(b: Builder) -> Mesh {
     let mut n = vec![V3::ZERO; b.p.len()];
     for t in &b.tri {
-        let [p, q, r] = t.map(|i| b.p[i as usize]);
+        let [p, q, r] = t.c.map(|i| b.p[i as usize]);
         // Steep and flat neighbours count by the angle they fill, which for
         // these near right-angled triangles is close to equal shares.
         let f = (q - p).cross(r - p).norm();
-        t.iter().for_each(|&i| n[i as usize] += f);
+        t.c.iter().for_each(|&i| n[i as usize] += f);
     }
     // Points that were looked up but never used stay behind.
     let mut place = vec![NONE; b.p.len()];
     let mut m = Mesh::default();
     for t in b.tri {
-        m.tri.push(t.map(|i| {
+        m.tri.push(t.c.map(|i| {
             let i = i as usize;
             if place[i] == NONE {
                 place[i] = m.p.len() as u32;
@@ -289,7 +355,8 @@ mod tests {
         );
         assert!(m.tri.len() > 1000 && m.tri.len() < 100_000, "{}", m.tri.len());
         // Every inner edge is shared by exactly two triangles.
-        let mut edges: Map<u32> = Map::default();
+        let key = |a: u32, b: u32| (a.min(b), a.max(b));
+        let mut edges: std::collections::HashMap<(u32, u32), u32> = Default::default();
         for t in &m.tri {
             for k in 0..3 {
                 *edges.entry(key(t[k], t[(k + 1) % 3])).or_default() += 1;

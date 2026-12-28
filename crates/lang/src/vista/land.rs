@@ -88,9 +88,10 @@ impl Builder<'_> {
 
     pub(super) fn raise_land(&mut self, l: &Land, v: &Vista, view: &Viewpoint) -> Piece {
         let key = hash::combine64(hash::combine64(l.key, view.key()), v.at.y.to_bits() as u64);
+        let at = v.at;
         let mesh = || {
             let excess = |e: &Edge| {
-                let mid = e.mid + v.at;
+                let mid = e.mid + at;
                 let to_eye = view.nearest(mid);
                 // The size of a pixel there; out of the picture only shadows
                 // and reflections are left to notice anything.
