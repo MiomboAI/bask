@@ -14,8 +14,6 @@ use em_scene::{Camera, Light, LightShape, Scene};
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
 
-/// Smallest blur radius worth drawing, half-widths of the picture.
-const BLURRED: f32 = 0.004;
 /// Different points of a lamp that instants ask for, and how many each.
 const TURNS: usize = 4;
 const POINTS: usize = 8;
@@ -100,8 +98,10 @@ pub(super) struct Spot {
     /// Which rows show it, counted by `OF_ROW`, if not all.
     pub turn: Option<usize>,
     pub at: (f32, f32),
-    /// Drawn as by a lens without errors.
-    pub plain: bool,
+    /// The share of the lens's errors that its disc shows, and whether that is no
+    /// larger than what makes it.
+    flaws: f32,
+    in_focus: bool,
     /// Nothing stands between it and the lens.
     pub open: bool,
 }
@@ -129,7 +129,7 @@ fn face(shape: &LightShape, eye: V3) -> Option<([V3; 3], f32)> {
 impl Spot {
     fn new(image: Image, face: [V3; 3], area: f32) -> Spot {
         let area = area * image.square;
-        Spot { image, face, goal: Goal::Place, area, light: V3::ZERO, cover: 0.0, instant: 0, seed: 0, turn: None, at: (0.5, 0.5), plain: false, open: false }
+        Spot { image, face, goal: Goal::Place, area, light: V3::ZERO, cover: 0.0, instant: 0, seed: 0, turn: None, at: (0.5, 0.5), flaws: 1.0, in_focus: false, open: false }
     }
 
     /// Item number `item` at shutter time `s`, if it is a lamp with a body.
@@ -158,24 +158,31 @@ impl Spot {
     }
 
     /// As it is drawn in a picture with pixels of this size. It may be in
-    /// focus: a blur that is not large against the thing, a pixel and the
-    /// errors of the lens is replaced by one that is, and that spreads the
-    /// light as far as all of them do together.
+    /// focus: a blur that is not large against the thing, a pixel and those errors
+    /// of the lens that its disc cannot show is replaced by one that is, and that
+    /// spreads the light as far as all of them do together.
     pub fn eased(mut self, lens: &Lens, pixel: f32) -> Spot {
-        self.plain = self.least_blur() < needed(lens);
-        let (own, extra) = (self.radius(pixel), if self.plain { self.errors(lens) } else { (0.0, 0.0) });
+        self.flaws = self.shown(lens);
+        let ((shift, rest), own) = (self.hidden(lens), self.radius(pixel));
+        self.in_focus = own > SMALL * self.least_blur();
         let wide = |b: f32| {
-            let (b, own) = (b + extra.0, own.hypot(extra.1));
+            let (b, own) = (b + shift, own.hypot(rest));
             if own > SMALL * b.abs() { ((b * b + own * own) / (1.0 + SMALL * SMALL)).sqrt().copysign(b) } else { b }
         };
         self.image.blur = (wide(self.image.blur.0), wide(self.image.blur.1));
         self
     }
 
-    /// What those of the lens add to its blur radius, and the radius of what
-    /// they make of a point.
-    fn errors(&self, lens: &Lens) -> (f32, f32) {
-        lens.near_focus(self.image.x.powi(2) + self.image.y.powi(2))
+    fn shown(&self, lens: &Lens) -> f32 {
+        lens.shown(self.least_blur().copysign(self.image.blur.0), self.image.x.powi(2) + self.image.y.powi(2))
+    }
+
+    /// What the errors that it cannot show add to its blur radius, and the radius of
+    /// what they make of a point.
+    fn hidden(&self, lens: &Lens) -> (f32, f32) {
+        let (shift, rest) = lens.near_focus(self.image.x.powi(2) + self.image.y.powi(2));
+        let left = 1.0 - self.shown(lens);
+        (left * shift, left * rest)
     }
 
     fn least_blur(&self) -> f32 {
@@ -192,9 +199,8 @@ impl Spot {
     pub fn is_lost(&self, lens: &Lens, pixel: f32) -> bool {
         let turned = self.image.depth / (self.face[0] - self.image.eye.o).len();
         let size = self.face[1].len().max(self.face[2].len()) * self.image.scale * turned;
-        let blur = self.least_blur();
-        let (shift, rest) = if blur < needed(lens) { self.errors(lens) } else { (0.0, 0.0) };
-        size < SMALL * (blur + shift).hypot(rest).hypot(GRAIN * pixel)
+        let (shift, rest) = self.hidden(lens);
+        size < SMALL * (self.least_blur() + shift).hypot(rest).hypot(GRAIN * pixel)
     }
 
     /// From the middle of the lens to the thing: start, direction, distance.
@@ -243,6 +249,7 @@ impl Spot {
         if self.turn.is_some_and(|turn| row % super::OF_ROW != turn) {
             return;
         }
+        let lens = &lens.with_errors(self.flaws);
         let w = line.len();
         let pixel = 2.0 / w as f32;
         let hy = h as f32 / w as f32 - (row as f32 + self.at.1) * pixel;
@@ -268,11 +275,6 @@ impl Spot {
     }
 }
 
-/// Blur radius against which the errors of a lens are small.
-fn needed(lens: &Lens) -> f32 {
-    BLURRED + 5.0 * lens.worst()
-}
-
 /// How eight points of the film see a thing.
 struct Seen {
     /// Share of the pupil that sees it, per colour.
@@ -295,13 +297,8 @@ impl Spot {
             (lens.open(x, y, hx, hy, soft) * self.area / spread.max(Fx8::splat(1e-12)) * whole, x, y)
         };
         let g = of(1);
-        // Without errors all colours go the same way.
-        let share = if self.plain {
-            V3x8::gray(g.0)
-        } else {
-            let blur = (self.image.blur.0 * self.image.blur.1).abs().sqrt();
-            V3x8::new(of(0).0, g.0, of(2).0) * lens.marks((g.1, g.2), (hx, hy), blur, soft)
-        };
+        let blur = (self.image.blur.0 * self.image.blur.1).abs().sqrt();
+        let share = V3x8::new(of(0).0, g.0, of(2).0) * lens.marks((g.1, g.2), (hx, hy), blur, soft);
         Seen { share, x: g.1, y: g.2 }
     }
 
@@ -310,7 +307,7 @@ impl Spot {
     /// edges there are as sharp before the thing as before anything else. In
     /// focus itself they need not be moved for that.
     fn line(&self, start: V3, end: V3) -> (V3, V3) {
-        let slip = if self.plain { 0.0 } else { self.image.focus / (self.image.focus - self.image.depth) };
+        let slip = if self.in_focus { 0.0 } else { self.image.focus / (self.image.focus - self.image.depth) };
         let o = if end == V3::ZERO { start } else { start + end * slip };
         (o, self.face[0] + end - o)
     }
@@ -462,8 +459,7 @@ mod tests {
             assert!(Bokeh::new(&sc, None, w).draws(0), "{c:?} should be drawn");
             let lens = Lens::new(&sc.camera);
             let spot = Spot::of_lamp(&sc, 0, 0.5).unwrap().eased(&lens, pixel);
-            let plain = Camera { flaws: 0.0, ..sc.camera.clone() };
-            let drawn = if spot.plain { Lens::new(&plain) } else { Lens::new(&sc.camera) };
+            let drawn = lens.with_errors(spot.flaws);
             let (mx, my) = ((spot.image.x + 1.0) / pixel, h as f32 * 0.5 - spot.image.y / pixel);
             let far = (spot.reach() / pixel) as i32 + 6;
             // Sum and mean square distance from the middle, by both ways.
@@ -484,6 +480,39 @@ mod tests {
             assert!((got.0 / want.0 - 1.0).abs() < 0.08, "{c:?}: light {} for {}", got.0, want.0);
             assert!((size / wanted - 1.0).abs() < 0.2, "{c:?}: size {size} for {wanted}");
         }
+    }
+
+    /// Pulling the focus past a lamp changes its disc bit by bit: neither how much
+    /// brighter its middle is than its rim, nor the colour there, ever jumps.
+    #[test]
+    fn a_disc_never_jumps_on_its_way_out_of_focus() {
+        let pixel = 2.0 / 1280.0;
+        let shape = |depth: f32| {
+            let mut sc = scene(v3(0.3, 0.2, -depth), 0.05, 1.4);
+            sc.camera.focus = [200.0; 2];
+            let lens = Lens::new(&sc.camera);
+            let spot = Spot::of_lamp(&sc, 0, 0.5).unwrap().eased(&lens, pixel);
+            let lens = lens.with_errors(spot.flaws);
+            let at = |k: f32| spot.shine(&lens, &sc.camera, Fx8::splat(spot.image.x + k * spot.reach()), Fx8::splat(spot.image.y), pixel).share.lane(0);
+            // Means over the middle and over a ring: what is between the marks of the glass.
+            let mean = |from: f32, to: f32| (0..24).map(|i| at(from + (to - from) * (i as f32 + 0.5) / 24.0)).fold(V3::ZERO, |a, b| a + b) / 24.0;
+            let (middle, ring, rim) = (mean(-0.3, 0.3), mean(0.6, 0.85), mean(0.9, 1.1));
+            [middle.y / ring.y, rim.x / rim.y, rim.z / rim.y]
+        };
+        // Discs of 3 to 30 pixels, every one 2 % larger than the last: no step is
+        // unlike the one before it.
+        for side in [-1.0, 1.0] {
+            let depth = |i: i32| 1.0 / (0.005 - side * 3e-4 * 1.02f32.powi(i));
+            let all: Vec<_> = (0..=118).map(|i| shape(depth(i))).collect();
+            for (i, s) in all.windows(3).enumerate() {
+                for k in 0..3 {
+                    let bend = s[2][k] / s[1][k] - s[1][k] / s[0][k];
+                    assert!(bend.abs() < 0.05, "{} cm: {s:?}", depth(i as i32));
+                }
+            }
+        }
+        // Behind the focus the middle is brighter, in front of it the rim.
+        assert!(shape(420.0)[0] > 1.1 && shape(150.0)[0] < 0.95, "{:?} {:?}", shape(420.0), shape(150.0));
     }
 
     #[test]

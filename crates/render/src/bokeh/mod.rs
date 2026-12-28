@@ -21,7 +21,7 @@ use crate::media;
 use crate::prepare::Prepared;
 use em_base::{par, V3};
 use em_field::Machine;
-use em_scene::{Camera, Light, Scene};
+use em_scene::{Light, Scene};
 use spot::Spot;
 pub(crate) use spot::Image;
 pub use sun::SunSeen;
@@ -99,16 +99,12 @@ impl Bokeh {
         if !self.specks.is_empty() {
             spots.extend(speck::spots(r, set, &self.specks, f.usual()));
         }
-        // Close to the focus the errors of the lens are part of the blur.
-        let plain = Camera { flaws: 0.0, ..cam.clone() };
-        let plain = Lens::new(&plain);
         let rows: Vec<_> = spots.iter().map(|s| s.rows(w, h, &lens)).collect();
         par::chunks_mut(&mut f.overlay, w * BAND, |band, lines| {
             let mut machine = Machine::default();
             for (spot, _) in spots.iter().zip(&rows).filter(|(_, r)| r.start < (band + 1) * BAND && r.end > band * BAND) {
-                let lens = if spot.plain { &plain } else { &lens };
                 for (k, line) in lines.chunks_mut(w).enumerate() {
-                    spot.draw(r, lens, band * BAND + k, line, h, &mut machine);
+                    spot.draw(r, &lens, band * BAND + k, line, h, &mut machine);
                 }
             }
         });

@@ -23,6 +23,11 @@ const CURVATURE: f32 = 0.0045;
 /// one colour tripled the colour noise, for fringes of half a pixel.
 const AXIAL: [f32; 3] = [-0.0016, 0.0, -0.0020];
 
+/// So much of a small disc's radius may its errors take away on the way from its
+/// middle to its rim: with all of it light from two places of the pupil would
+/// meet in one.
+const ROOM: f32 = 0.6;
+
 /// How far from the middle of the glass that was pressed in a mould light for the
 /// side of the picture passes, in radii of the pupil at f/2.
 const MOULDED: f32 = 0.15;
@@ -57,6 +62,24 @@ impl Lens<'_> {
         let (y, x) = angles.sin_cos();
         lens.iris = lens.edge(x, y).sq().sum() / LANES as f32;
         lens
+    }
+
+    /// The same lens with only this share of its errors.
+    pub fn with_errors(&self, share: f32) -> Lens<'_> {
+        Lens { spherical: share * self.spherical, curvature: share * self.curvature, axial: self.axial.map(|a| share * a), ..*self }
+    }
+
+    /// The share of its errors that can be seen in the disc of something small,
+    /// `blur` in radius and negative in front of the focus, `h2` as below. Closer to
+    /// the focus than its errors are large, several places of the pupil throw light
+    /// on one place of the disc, and `trace_back` finds but one of them.
+    pub fn shown(&self, blur: f32, h2: f32) -> f32 {
+        let most = if blur > 0.0 {
+            self.spherical * (2.0 / 3.0) - self.axial[2]
+        } else {
+            self.spherical * (7.0 / 3.0) + self.curvature * h2
+        };
+        if most > 0.0 { (ROOM * blur.abs() / most).min(1.0) } else { 1.0 }
     }
 
     /// Distance from the centre to the edge of the iris in the direction of
@@ -118,18 +141,28 @@ impl Lens<'_> {
     /// Pupil point whose light in colour `c` lands `(qx, qy)` away from the
     /// ideal image, where defocus alone spreads the pupil by `(bx, by)` on the
     /// film; and the film area that a unit of pupil area there spreads over.
-    /// Needs a blur that is large against the errors.
+    /// Needs a lens with no more errors than are `shown` in such a disc.
     #[inline(always)]
     pub fn trace_back(&self, c: usize, (qx, qy): (Fx8, Fx8), (bx, by): (f32, f32), h2: Fx8) -> (Fx8, Fx8, Fx8) {
-        let (mut x, mut y) = (qx * (1.0 / bx), qy * (1.0 / by));
         let at = |r2: Fx8| self.defocus(r2, h2) + self.axial[c];
+        let from = |k: Fx8| (qx / (k + bx), qy / (k + by));
+        let (x, y) = (qx * (1.0 / bx), qy * (1.0 / by));
+        // How far out it is, squared, by Newton's method.
+        let mut r2 = (x * x + y * y).min(Fx8::splat(1.5));
         for _ in 0..3 {
-            let k = at((x * x + y * y).min(Fx8::splat(1.5)));
-            (x, y) = (qx / (k + bx), qy / (k + by));
+            let k = at(r2);
+            let (x, y) = from(k);
+            let (x2, y2) = (x * x, y * y);
+            let slope = (x2 / (k + bx) + y2 / (k + by)) * (2.0 * self.spherical) + 1.0;
+            r2 = (r2 + (x2 + y2 - r2) / slope.max(Fx8::splat(0.1))).clamp(0.0, 1.5);
         }
-        let r2 = x * x + y * y;
-        let k = at(r2);
-        (x, y, ((k + bx) * (k + by + r2 * (2.0 * self.spherical))).abs())
+        let (x, y) = from(at(r2));
+        // No light comes from beyond the rim: a patch that lies across it sees what
+        // the rim shows.
+        let k = at(r2.min(Fx8::one()));
+        let (kx, ky) = (k + bx, k + by);
+        let inside = (x * x + y * y).max(Fx8::one()).recip();
+        (x, y, (kx * ky + (y * y * kx + x * x * ky) * inside * (2.0 * self.spherical)).abs())
     }
 
     /// Share of a small patch at pupil point `(x, y)`, `soft` in radius, that
@@ -250,10 +283,12 @@ mod tests {
     #[test]
     fn light_can_be_traced_back_to_the_pupil() {
         let cam = Camera { fstop: 1.8, squeeze: 1.6, ..Camera::default() };
-        let l = Lens::new(&cam);
+        let whole = Lens::new(&cam);
         let (hx, hy) = (Fx8::splat(0.7), Fx8::splat(-0.3));
         let h2 = hx * hx + hy * hy;
-        for (bx, by) in [(0.05, 0.08), (-0.05, -0.08)] {
+        // Large discs, and small ones that show the errors in part.
+        for (bx, by) in [(0.05, 0.08), (-0.05, -0.08), (0.004, 0.0064), (-0.004, -0.0064), (0.001, 0.0016), (-0.001, -0.0016)] {
+            let l = whole.with_errors(whole.shown(bx, 0.58));
             for i in 0..64 {
                 let (u, v) = variates(i);
                 let (x, y) = sampler::disc(u, v);
@@ -264,11 +299,17 @@ mod tests {
                 for c in 0..3 {
                     let q = land(x, y, c);
                     let (bx2, by2, area) = l.trace_back(c, q, (bx, by), h2);
-                    assert!(((bx2 - x).abs().max((by2 - y).abs())).lt(Fx8::splat(2e-3)).all());
+                    let off = (bx2 - x).abs().max((by2 - y).abs());
+                    assert!(off.lt(Fx8::splat(3e-3)).all(), "{bx}, colour {c}: {off:?}");
                     let d = 1e-2;
-                    let (a, b) = (land(x + d, y, c), land(x, y + d, c));
-                    let want = ((a.0 - q.0) * (b.1 - q.1) - (a.1 - q.1) * (b.0 - q.0)).abs() * (1.0 / (d * d));
-                    assert!((area / want - 1.0).abs().lt(Fx8::splat(0.03)).all());
+                    let across = |dx: f32, dy: f32| {
+                        let (a, b) = (land(x + dx, y + dy, c), land(x - dx, y - dy, c));
+                        (a.0 - b.0, a.1 - b.1)
+                    };
+                    let (a, b) = (across(d, 0.0), across(0.0, d));
+                    let want = (a.0 * b.1 - a.1 * b.0).abs() * (0.25 / (d * d));
+                    let off = (area / want - 1.0).abs();
+                    assert!(off.lt(Fx8::splat(0.03)).all(), "{bx}, colour {c}: {off:?}");
                 }
             }
         }
