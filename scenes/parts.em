@@ -1,3 +1,4 @@
+// Gears, springs and screws, such as clocks are made of.
 film 1280x720
 table slate
   gear at -5,0

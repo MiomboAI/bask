@@ -4,7 +4,8 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// Processor seconds used by this process so far, all threads.
+/// Processor seconds used by this process so far, all threads, where the system
+/// has a file that tells; zero where it has none.
 pub fn cpu() -> f32 {
     let s = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
     let after = s.rsplit(')').next().unwrap_or("");
@@ -46,10 +47,13 @@ impl Clock {
     /// where it can be told.
     pub fn summary(&self, n: usize) -> String {
         let n = n.max(1) as f32;
-        let own = |c: f32| if self.turn.is_some() { format!(" ({:.2} cpu)", c / n) } else { String::new() };
+        let whole = cpu();
+        let own = |c: f32| if self.turn.is_some() && whole > 0.0 { format!(" ({:.2} cpu)", c / n) } else { String::new() };
         let stages = self.stages.lock().unwrap();
         let mut all: Vec<String> = stages.iter().map(|s| format!("{} {:.3} s{}", s.0, s.1 / n, own(s.2))).collect();
-        all.push(format!("{:.2} processor seconds in all", cpu() / n));
+        if whole > 0.0 {
+            all.push(format!("{:.2} processor seconds in all", whole / n));
+        }
         all.join(", ")
     }
 

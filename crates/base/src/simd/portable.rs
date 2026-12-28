@@ -5,6 +5,18 @@ use crate::vec::{Xf, V3};
 use std::array::from_fn;
 use std::ops::*;
 
+/// Whether this processor has all that the program was built for.
+pub fn fits() -> bool {
+    true
+}
+
+/// `a * b + c`, in one step where the processor has one. Where it has not, that
+/// would be a call into a library for every lane.
+#[inline(always)]
+fn fused(a: f32, b: f32, c: f32) -> f32 {
+    if cfg!(any(target_arch = "aarch64", target_feature = "fma")) { a.mul_add(b, c) } else { a * b + c }
+}
+
 #[derive(Copy, Clone)]
 #[repr(C, align(32))]
 pub struct Fx8(pub [f32; 8]);
@@ -13,9 +25,17 @@ pub struct Fx8(pub [f32; 8]);
 #[repr(C, align(32))]
 pub struct Ix8(pub [i32; 8]);
 
+/// Lane mask: every lane is all ones or all zeros, as wide as what it chooses
+/// between.
 #[derive(Copy, Clone)]
 #[repr(C, align(32))]
-pub struct Mx8(pub [bool; 8]);
+pub struct Mx8(pub [u32; 8]);
+
+/// A lane of it.
+#[inline(always)]
+fn mask(b: bool) -> u32 {
+    (b as u32).wrapping_neg()
+}
 
 /// Eight rows of four as columns: lane `l` of column `c` is `rows[l][c]`.
 #[inline(always)]
@@ -81,7 +101,7 @@ impl Not for Mx8 {
     type Output = Mx8;
     #[inline(always)]
     fn not(self) -> Mx8 {
-        Mx8(self.0.map(|b| !b))
+        Mx8(self.0.map(|m| !m))
     }
 }
 
@@ -128,12 +148,12 @@ impl Fx8 {
     /// `self * a + b`
     #[inline(always)]
     pub fn mul_add(self, a: Self, b: Self) -> Self {
-        Fx8(from_fn(|i| self.0[i].mul_add(a.0[i], b.0[i])))
+        Fx8(from_fn(|i| fused(self.0[i], a.0[i], b.0[i])))
     }
     /// `self * a - b`
     #[inline(always)]
     pub fn mul_sub(self, a: Self, b: Self) -> Self {
-        Fx8(from_fn(|i| self.0[i].mul_add(a.0[i], -b.0[i])))
+        Fx8(from_fn(|i| fused(self.0[i], a.0[i], -b.0[i])))
     }
     // min/max follow x86 semantics: the second operand wins on NaN.
     #[inline(always)]
@@ -193,15 +213,15 @@ impl Fx8 {
     }
     #[inline(always)]
     pub fn lt(self, o: Self) -> Mx8 {
-        Mx8(from_fn(|i| self.0[i] < o.0[i]))
+        Mx8(from_fn(|i| mask(self.0[i] < o.0[i])))
     }
     #[inline(always)]
     pub fn le(self, o: Self) -> Mx8 {
-        Mx8(from_fn(|i| self.0[i] <= o.0[i]))
+        Mx8(from_fn(|i| mask(self.0[i] <= o.0[i])))
     }
     #[inline(always)]
     pub fn eq(self, o: Self) -> Mx8 {
-        Mx8(from_fn(|i| self.0[i] == o.0[i]))
+        Mx8(from_fn(|i| mask(self.0[i] == o.0[i])))
     }
     /// Truncate toward zero.
     #[inline(always)]
@@ -265,12 +285,12 @@ impl Ix8 {
     }
     #[inline(always)]
     pub fn eq(self, o: Self) -> Mx8 {
-        Mx8(from_fn(|i| self.0[i] == o.0[i]))
+        Mx8(from_fn(|i| mask(self.0[i] == o.0[i])))
     }
     /// Signed greater-than.
     #[inline(always)]
     pub fn gt(self, o: Self) -> Mx8 {
-        Mx8(from_fn(|i| self.0[i] > o.0[i]))
+        Mx8(from_fn(|i| mask(self.0[i] > o.0[i])))
     }
     /// Signed integer to float.
     #[inline(always)]
@@ -290,38 +310,38 @@ impl Ix8 {
 impl Mx8 {
     #[inline(always)]
     pub fn splat(b: bool) -> Self {
-        Mx8([b; 8])
+        Mx8([mask(b); 8])
     }
     /// Lanes `0..n` set.
     #[inline(always)]
     pub fn first(n: usize) -> Self {
-        Mx8(from_fn(|i| i < n))
+        Mx8(from_fn(|i| mask(i < n)))
     }
     /// One bit per lane, lane 0 in bit 0.
     #[inline(always)]
     pub fn bits(self) -> u32 {
-        (0..8).fold(0, |m, i| m | (self.0[i] as u32) << i)
+        (0..8).fold(0, |m, i| m | self.0[i] & 1 << i)
     }
     /// Inverse of `bits`.
     #[inline(always)]
     pub fn from_bits(b: u32) -> Self {
-        Mx8(from_fn(|i| b >> i & 1 == 1))
+        Mx8(from_fn(|i| mask(b >> i & 1 == 1)))
     }
     #[inline(always)]
     pub fn any(self) -> bool {
-        self.bits() != 0
+        self.0.into_iter().fold(0, |all, m| all | m) != 0
     }
     #[inline(always)]
     pub fn all(self) -> bool {
-        self.bits() == 255
+        self.0.into_iter().fold(!0, |all, m| all & m) != 0
     }
     #[inline(always)]
     pub fn select(self, a: Fx8, b: Fx8) -> Fx8 {
-        Fx8(from_fn(|i| if self.0[i] { a.0[i] } else { b.0[i] }))
+        Fx8(from_fn(|i| f32::from_bits(self.0[i] & a.0[i].to_bits() | !self.0[i] & b.0[i].to_bits())))
     }
     #[inline(always)]
     pub fn select_int(self, a: Ix8, b: Ix8) -> Ix8 {
-        Ix8(from_fn(|i| if self.0[i] { a.0[i] } else { b.0[i] }))
+        Ix8(from_fn(|i| self.0[i] as i32 & a.0[i] | !self.0[i] as i32 & b.0[i]))
     }
 }
 

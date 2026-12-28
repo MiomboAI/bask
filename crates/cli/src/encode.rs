@@ -8,6 +8,8 @@ use std::process::{Child, Command, Stdio};
 /// How a film is stored, chosen by the ending of the file's name.
 pub struct Format {
     pub ending: &'static str,
+    /// What of ffmpeg makes it. Not every build has all.
+    needs: [&'static str; 2],
     /// More than eight bits: no dither, sixteen are handed over.
     deep: bool,
     picture: &'static [&'static str],
@@ -19,6 +21,7 @@ const FORMATS: [Format; 3] = [
     // keeps gradients from breaking into bands.
     Format {
         ending: "mp4",
+        needs: ["libx264", "aac"],
         deep: false,
         picture: &["-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "slow", "-crf", "15", "-tune", "film", "-movflags", "+faststart"],
         sound: &["-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"],
@@ -27,6 +30,7 @@ const FORMATS: [Format; 3] = [
     // again by the player; what is left packs well.
     Format {
         ending: "webm",
+        needs: ["libsvtav1", "libopus"],
         deep: true,
         picture: &["-pix_fmt", "yuv420p10le", "-c:v", "libsvtav1", "-preset", "6", "-crf", "30", "-svtav1-params", "tune=0:film-grain=6:film-grain-denoise=1"],
         sound: &["-c:a", "libopus", "-b:a", "160k"],
@@ -34,6 +38,7 @@ const FORMATS: [Format; 3] = [
     // The master, for cutting and grading.
     Format {
         ending: "mov",
+        needs: ["prores_ks", "pcm_s24le"],
         deep: true,
         picture: &["-pix_fmt", "yuv422p10le", "-c:v", "prores_ks", "-profile:v", "hq", "-vendor", "apl0"],
         sound: &["-c:a", "pcm_s24le"],
@@ -44,6 +49,24 @@ impl Format {
     pub fn of(path: &str) -> Result<&'static Format, String> {
         let ending = path.rsplit_once('.').map_or("", |p| p.1);
         FORMATS.iter().find(|f| f.ending == ending).ok_or_else(|| format!("{path}: films are .mp4, .webm (small) or .mov (master)"))
+    }
+
+    /// Whether ffmpeg is there and can write it: asked before the first picture
+    /// is made, not after.
+    pub fn ready(&self) -> Result<(), String> {
+        let said = Command::new("ffmpeg").args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).output();
+        let said = said.map_err(|_| {
+            let get = if cfg!(windows) { "winget install ffmpeg" } else if cfg!(target_os = "macos") { "brew install ffmpeg" } else { "sudo apt install ffmpeg" };
+            format!("a film needs ffmpeg, which is not here: {get}; em look and em hear do without")
+        })?;
+        let said = String::from_utf8_lossy(&said.stdout);
+        let has = |f: &Format| f.needs.iter().all(|n| said.split_whitespace().any(|w| w == *n));
+        if has(self) {
+            return Ok(());
+        }
+        let others: Vec<_> = FORMATS.iter().filter(|f| has(f)).map(|f| format!(".{}", f.ending)).collect();
+        let rather = if others.is_empty() { "another ffmpeg is needed".into() } else { format!("it can write {}", others.join(" and ")) };
+        Err(format!("this ffmpeg lacks {} for .{}: {rather}", self.needs.join(" or "), self.ending))
     }
 }
 

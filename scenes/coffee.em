@@ -1,3 +1,4 @@
+// A mug of coffee, a plate and a glass of water.
 table walnut
   mug with coffee 85%
   plate behind mug

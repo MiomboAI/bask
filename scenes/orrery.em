@@ -1,3 +1,4 @@
+// An orrery: planets on brass arms that turn around the sun.
 film 1280x720
 def hoop r w=.8 h=.4 : brass brushed
   lathe r,0 r+w,0 r+w,h r,h r,0 round .06

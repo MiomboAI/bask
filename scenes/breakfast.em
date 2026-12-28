@@ -1,3 +1,4 @@
+// Pancakes with butter and berries.
 table walnut
   dish = plate at 0,0
     a = pancake

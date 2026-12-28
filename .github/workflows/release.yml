@@ -1,0 +1,122 @@
+# Ready-built programs for the one-line install. A tag such as v0.1.0 has them
+# built, each tried on its own system, released, and installed from there on
+# machines that have never seen them. Started by hand, it only builds and tries.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # One file that needs nothing of the system it lands on.
+          - file: em-linux-x86_64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            flags: -C target-cpu=x86-64-v3 -C target-feature=+crt-static
+            ffmpeg: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          - file: em-linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            flags: -C target-feature=+crt-static
+            ffmpeg: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          - file: em-macos-arm64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            flags: -C target-cpu=apple-m1
+            ffmpeg: brew install --quiet ffmpeg
+          - file: em-macos-x86_64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            flags: -C target-cpu=x86-64-v3
+            ffmpeg: brew install --quiet ffmpeg
+          - file: em-windows-x86_64.exe
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            flags: -C target-cpu=x86-64-v3 -C target-feature=+crt-static
+            ffmpeg: choco install ffmpeg --yes --no-progress
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      FILE: ${{ matrix.file }}
+      TARGET: ${{ matrix.target }}
+      RUSTFLAGS: ${{ matrix.flags }}
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      CARGO_PROFILE_RELEASE_DEBUG: 0
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          rustup update stable --no-self-update && rustup target add "$TARGET"
+          cargo build --release --locked -p em-cli --target "$TARGET"
+          mkdir out
+          cp "target/$TARGET/release/em${FILE#"${FILE%.exe}"}" "out/$FILE"
+          (cd out && if command -v sha256sum > /dev/null; then sha256sum "$FILE"; else shasum -a 256 "$FILE"; fi > "$FILE.sha256")
+          ls -l out
+      - name: Pictures, on a system without ffmpeg
+        run: tools/try "out/$FILE"
+      - name: And films
+        run: |
+          ${{ matrix.ffmpeg }}
+          tools/try "out/$FILE" film
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.file }}
+          path: out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tried-${{ matrix.file }}
+          path: tried
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          pattern: em-*
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "Emulsion ${GITHUB_REF_NAME#v}" --notes-from-tag
+  install:
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-22.04, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      EM_VERSION: ${{ github.ref_name }}
+      FROM: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}
+    steps:
+      - if: runner.os != 'Windows'
+        run: |
+          curl -fsSL "$FROM/install.sh" | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          em --version | grep -F "em ${EM_VERSION#v},"
+          em example sunset > film.em && em check film.em && em look film.em --size 320 --spp 1
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          irm "$env:FROM/install.ps1" | iex
+          em --version
+          em example sunset | Out-File -Encoding utf8 film.em
+          em check film.em
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          em look film.em --size 320 --spp 1
+          exit $LASTEXITCODE

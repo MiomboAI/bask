@@ -1,0 +1,45 @@
+#!/bin/bash
+# tools/try PROGRAM [film]: does a ready-built em do on this system what it has
+# to? With `film`, ffmpeg is there and films are tried too. What it makes goes
+# to `tried`.
+set -eu
+em=$PWD/$1
+mkdir -p tried && cd tried
+stop() { echo "$*"; exit 1; }
+"$em" --version | grep -E '^em [0-9.]+, built for ' || stop "does not say what it is"
+"$em" card | grep -q 'em words' || stop "no card"
+"$em" words mug oak > said.txt || stop "no words"
+
+if [ "${2:-}" = film ]; then
+  "$em" example coffee > film.em
+  "$em" render film.em --size 320 --frames 0..6 --apart -o film.mp4 || stop "no film"
+  "$em" render film.em --size 160 --draft -o sound.mp4 || stop "no film with sound"
+  said=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 sound.mp4 | tr -d '\r' | sort | tr '\n' ' ')
+  [ "$said" = "audio video " ] || stop "not a film with sound: $said"
+  echo "films too"
+  exit
+fi
+
+for film in coffee sunset goodnight; do
+  "$em" example $film > $film.em
+  "$em" check $film.em > said.txt || { cat said.txt; stop "$film is not faultless here"; }
+  [ "$(tail -n 1 said.txt)" = ok ] || stop "$film: $(tail -n 1 said.txt)"
+done
+for film in coffee sunset; do
+  SECONDS=0
+  "$em" look $film.em --size 640 --spp 4 -o $film.png
+  echo "$film, 640 wide, 4 paths a pixel: $SECONDS s"
+  # The same again, whatever the threads do.
+  "$em" look $film.em --size 640 --spp 4 --threads 2 -o again.png
+  cmp $film.png again.png || stop "$film is another picture the second time"
+done
+# A mistake is told, and so is what is missing.
+printf 'mgu\nshot 1s\n' > wrong.em
+if "$em" check wrong.em > said.txt 2>&1; then stop "a mistake is not told"; fi
+grep -q mug said.txt || { cat said.txt; stop "a mistake is not explained"; }
+if ! command -v ffmpeg > /dev/null; then
+  if "$em" render sunset.em -o film.mp4 2> said.txt; then stop "a film without ffmpeg?"; fi
+  cat said.txt
+  grep -q 'needs ffmpeg' said.txt || stop "it does not say that ffmpeg is missing"
+fi
+echo "all well"

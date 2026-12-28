@@ -123,7 +123,20 @@ impl Args {
         (w & !1, (h.unwrap_or(w * film.1 / film.0) & !1).max(2))
     }
     pub fn source(&self) -> Result<String, String> {
-        std::fs::read_to_string(self.file()).map_err(|e| format!("{}: {e}", self.file()))
+        let bytes = std::fs::read(self.file()).map_err(|e| format!("{}: {e}", self.file()))?;
+        text(&bytes).ok_or_else(|| format!("{}: this is not text", self.file()))
+    }
+}
+
+/// What a file says. PowerShell puts a mark before a text, and writes two bytes
+/// for a letter when it is told no better.
+fn text(bytes: &[u8]) -> Option<String> {
+    let wide = |letter: fn([u8; 2]) -> u16| String::from_utf16(&bytes[2..].chunks_exact(2).map(|b| letter([b[0], b[1]])).collect::<Vec<_>>()).ok();
+    match bytes {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8(rest.into()).ok(),
+        _ => String::from_utf8(bytes.into()).ok(),
     }
 }
 
@@ -152,6 +165,20 @@ mod tests {
         let a = parse("look a.em").unwrap();
         assert_eq!((a.num("spp"), a.get("o"), a.get("size"), a.on("spp")), (Some(24.0), Some("look.png"), None, false));
         assert_eq!(parse("look a.em --spp 2 -o b.png").unwrap().num("spp"), Some(2.0));
+    }
+
+    #[test]
+    fn a_film_may_be_written_on_any_system() {
+        let film = "// Käse\r\nmug\r\n";
+        let marked = [&[0xef, 0xbb, 0xbf], film.as_bytes()].concat();
+        let wide = |mark: [u8; 2], letter: fn(u16) -> [u8; 2]| mark.into_iter().chain(film.encode_utf16().flat_map(letter)).collect::<Vec<u8>>();
+        for bytes in [film.into(), marked, wide([0xff, 0xfe], u16::to_le_bytes), wide([0xfe, 0xff], u16::to_be_bytes)] {
+            assert_eq!(text(&bytes).as_deref(), Some(film));
+        }
+        assert_eq!(text(&[0x89, 0x50, 0x4e, 0x47]), None);
+        // Lines may end as they do on Windows.
+        let film = |end: &str| em_lang::Film::compile(&["table oak", "  mug with coffee 85%", "shot 2s on mug close"].join(end)).unwrap();
+        assert_eq!((film("\r\n").shots.len(), film("\r\n").frames(0)), (film("\n").shots.len(), film("\n").frames(0)));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! answered from it.
 
 use crate::args::{Args, Form, FILE, FRAMES, NAMES, PART, PATHS, SECONDS, SIZE, WHOLE};
-use crate::{bench, card, check, film, help, light, sheet, sound, words};
+use crate::{bench, card, check, example, film, help, light, sheet, sound, words};
 use em_lang::nearest;
 
 #[derive(Debug)]
@@ -70,6 +70,14 @@ pub const COMMANDS: &[Command] = &[
         options: &[],
         example: "em words mug dusty study",
         run: words::words,
+    },
+    Command {
+        name: "example",
+        takes: Takes::Maybe("NAME"),
+        does: "the text of a finished film to start from, or a list of them",
+        options: &[],
+        example: "em example sunset",
+        run: example::example,
     },
     Command {
         name: "check",

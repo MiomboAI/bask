@@ -461,6 +461,11 @@ surf to published measurements.
   fast-forwards `main`. `tools/test` runs all tests side by side. To squash first, `git reset --soft $(git merge-base main
   HEAD)`: `main` itself may have moved on, and a tree committed on top of it
   would undo what others have landed.
+- A release is a tag on `main`: `git tag -a v0.2.0 -m "What is new"` with the
+  version of `Cargo.toml`, and pushed. `.github/workflows/release.yml` builds `em`
+  for five systems, tries each on its own (`tools/try`), publishes them with their
+  checksums, and installs them from there with `install.sh` and `install.ps1`.
+  Processors without AVX2, and arm64, use `em-base/src/simd/portable.rs`.
 - The machine is shared. Run renders and benchmarks through `tools/slot`.
 - Compare processor seconds, not wall time, and interleave A and B.
 - Speed changes must not change the picture: `em bench` error must stay within

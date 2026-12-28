@@ -4,6 +4,20 @@ use crate::vec::{Xf, V3};
 use std::arch::x86_64::*;
 use std::ops::*;
 
+/// Whether this processor, and the system it runs, have all that the program
+/// was built for: x86-64-v3. Asked by hand, since the library takes for granted
+/// what a program is built for. Without it the program would end at the first
+/// step that needs it, and not say why.
+pub fn fits() -> bool {
+    let has = |word: u32, bits: &[u32]| bits.iter().all(|b| word >> b & 1 == 1);
+    // FMA, MOVBE, the system's care for wide registers, AVX and F16C.
+    has(__cpuid(1).ecx, &[12, 22, 27, 28, 29])
+        && unsafe { _xgetbv(0) } & 6 == 6
+        // BMI1, AVX2 and BMI2; LZCNT.
+        && has(__cpuid_count(7, 0).ebx, &[3, 5, 8])
+        && has(__cpuid(0x8000_0001).ecx, &[5])
+}
+
 #[derive(Copy, Clone)]
 #[repr(transparent)]
 pub struct Fx8(pub __m256);

@@ -1,3 +1,4 @@
+// Nigiri, maki and chopsticks on a slate plate.
 table walnut
   dish = box 32,1.4,16 round .15 slate at 0,0 turn -8
     a = nigiri at -8.6,1 turn 24

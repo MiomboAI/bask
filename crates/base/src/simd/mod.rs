@@ -14,6 +14,18 @@ mod portable;
 #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma")))]
 pub use portable::*;
 
+/// What the program has been built for, in words, and whether that is all that
+/// the engine can make use of.
+pub const BUILT_FOR: (&str, bool) = if cfg!(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma")) {
+    ("x86-64 with AVX2", true)
+} else if cfg!(target_arch = "x86_64") {
+    ("x86-64 without AVX2", false)
+} else if cfg!(target_arch = "aarch64") {
+    ("arm64", true)
+} else {
+    ("any processor", false)
+};
+
 mod math;
 mod stack;
 mod vec8;

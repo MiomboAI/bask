@@ -21,6 +21,7 @@ pub fn render(args: &Args) -> Result<(), String> {
     let spp = args.num("spp").or(args.on("draft").then(|| fewest(w, h).min(1.0)));
     let out = args.get("o").expect("has a default");
     let format = Format::of(out)?;
+    format.ready()?;
     let mut enc = None;
     let start = Instant::now();
     let mut done = 0;

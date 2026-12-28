@@ -1,3 +1,5 @@
+# The same bytes on every system: the library and the films are built into the program.
+* text=auto eol=lf
 bench/ledger.jsonl merge=union
 # Films in the language of this repository, which GitHub takes for EmberScript.
 *.em linguist-detectable=false linguist-language=Text

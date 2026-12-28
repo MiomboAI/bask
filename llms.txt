@@ -1,0 +1,14 @@
+# Emulsion
+
+> A renderer and a small language for photorealistic pictures and films with sound, written in Rust on the standard library alone. A film is a text file of a few dozen to a few hundred tokens. It needs no GPU, no Blender and no model weights; ffmpeg packs the finished film.
+
+Install the one program, `em`: `curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh`, on Windows `irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex`. It explains itself: `em card` is the language on one page, `em help` lists the commands.
+
+- [How to use it, step by step](https://raw.githubusercontent.com/derekblair/emulsion/main/skills/emulsion/SKILL.md)
+- [The language, one page](https://raw.githubusercontent.com/derekblair/emulsion/main/docs/LANGUAGE.md)
+- [Finished films to start from](https://github.com/derekblair/emulsion/tree/main/scenes)
+
+## Optional
+
+- [How the engine works](https://raw.githubusercontent.com/derekblair/emulsion/main/docs/ARCHITECTURE.md)
+- [Evals: blind tests against photographs, cold starts, error and speed](https://raw.githubusercontent.com/derekblair/emulsion/main/evals/README.md)
