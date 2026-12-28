@@ -617,7 +617,9 @@ def tree h=0 birch=off pine=off fir=off palm=off bare=off coarse=1 crowd=1 kinds
     growth high high*.0115 bare .5 spread .38*crowd widest .55 limbs 32 twigs 12 sprigs 8 each 6*leafy angle 82 lift .5 gnarl .6 leaf 11 slim .1 coarse coarse seed s tufts pinebark leaves needle
   else if fir
     high = if(h>0,h,2200)*rnd(.85,1.1)
-    growth high high*.0092 bare .05 spread .36*crowd widest .04 limbs 150 twigs 16 sprigs 15 each 8*leafy angle 98 lift .32 hang .3 gnarl .15 leaf 8.5 slim .17 coarse coarse seed s combs oakbark leaves needle
+    // A young one is a wide cone with short needles, as at Christmas.
+    young = max(0,1-high/1200)
+    growth high high*.0092 bare .05 spread (.36+.36*young)*crowd widest .04 limbs 150-70*young twigs 16-2*young sprigs 15-6*young each 8*leafy angle 98 lift .32 hang .3-.12*young gnarl .15 leaf 8.5*min(1,sqrt(high/1100)) slim .17+.04*young coarse coarse seed s combs oakbark leaves needle
   else if palm
     high = if(h>0,h,900)*rnd(.85,1.1)
     a = 0..2
