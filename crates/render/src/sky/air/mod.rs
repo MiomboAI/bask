@@ -197,53 +197,62 @@ fn march(air: &Medium, sunlight: &Sunlight, columns: &Columns, sun_y: f32, az: f
     let sun_h = (1.0 - sun_y * sun_y).max(0.0).sqrt();
     let c = mu as f32 * sun_y + el.cos() * sun_h * az.cos();
     let mut out = Ray { sky: Gathered::NONE, gain: [Gathered::NONE; SLICES], pass: [V3::ONE; SLICES] };
-    // By molecules, by aerosol and again; and what gets through from here.
-    let (mut sum, mut left) = ([Fx8::zero(); 3], Fx8::one());
     let seen = |sum: &[Light; 3]| {
         let [molecules, motes, again] = sum.map(colour);
         Gathered { molecules, motes, again }
     };
-    // Height, and cosines of the zenith angles of the ray and of the sun.
+    // Height, and cosines of the zenith angles of the ray and of the sun. From a hill
+    // or a tower one sees much further below the horizon than from here: where this ray
+    // meets the ground the air goes on along it.
     let place = |s: f64| {
-        let r = (eye * eye + s * s + 2.0 * eye * mu * s).sqrt();
-        let sun = ((eye + s * mu) * sun_y as f64 + s * (el as f64).cos() * (sun_h * az.cos()) as f64) / r;
-        (((r - GROUND) as f32).max(0.0), ((eye * mu + s) / r) as f32, sun as f32)
+        let (from, mu, s) = if hit && s > len { (GROUND, 0.0, s - len) } else { (eye, mu, s) };
+        let r = (from * from + s * s + 2.0 * from * mu * s).sqrt();
+        let sun = ((from + s * mu) * sun_y as f64 + s * (1.0 - mu * mu).max(0.0).sqrt() * (sun_h * az.cos()) as f64) / r;
+        (((r - GROUND) as f32).max(0.0), ((from * mu + s) / r) as f32, sun as f32)
     };
-    let mut step = |sum: &mut [Light; 3], from: f64, to: f64| {
+    // By molecules, by aerosol and again; and what gets through up to there.
+    let step = |(sum, left): &mut ([Light; 3], Light), from: f64, to: f64| {
         let (alt, up, sun) = place(0.5 * (from + to));
         let across = ((1.0 - up * up) * (1.0 - sun * sun)).max(1e-12).sqrt();
         let turn = ((c - up * sun) / across).clamp(-1.0, 1.0).acos();
         let m = air.at(alt);
         let light = sunlight.at(alt, sun) / m.lost;
         let keep = (m.lost * -(to - from) as f32).exp();
-        let met = left * keep.inv();
+        let met = *left * keep.inv();
         sum[0] += m.molecules * light * met;
         sum[1] += m.aerosol * light * met;
         sum[2] += columns.again(alt, up, turn, sun) * met;
-        left = left * keep;
-        left
+        *left = *left * keep;
     };
     // Finer steps close to the eye, where the air is dense.
     let near = len.min(REACH as f64);
     let at = |i: usize| (i as f64 / STEPS as f64).powi(2) * REACH as f64;
-    let mut through = Fx8::one();
+    // Before a thing, and before the sky or the ground.
+    let mut thing = ([Fx8::zero(); 3], Fx8::one());
+    let mut sky = thing;
     for i in 0..STEPS {
         let (a, b) = (at(i).min(near), at(i + 1).min(near));
         if b > a {
-            through = step(&mut sum, a, b);
+            step(&mut sky, a, b);
+        }
+        if hit {
+            step(&mut thing, at(i), at(i + 1));
+        } else {
+            thing = sky;
         }
         if (i + 1) % KEEP == 0 {
-            (out.gain[i / KEEP], out.pass[i / KEEP]) = (seen(&sum), share(through));
+            (out.gain[i / KEEP], out.pass[i / KEEP]) = (seen(&thing.0), share(thing.1));
         }
     }
     for i in 0..STEPS {
         let at = |i: usize| near + (len - near) * (i as f64 / STEPS as f64).powi(2);
         if len > near {
-            through = step(&mut sum, at(i), at(i + 1));
+            step(&mut sky, at(i), at(i + 1));
         }
     }
+    let (mut sum, left) = sky;
     if hit {
-        sum[2] += through * columns.ground(place(len).2);
+        sum[2] += left * columns.ground(place(len).2);
     }
     out.sky = seen(&sum);
     out
@@ -330,6 +339,18 @@ mod tests {
         assert!(pass.luma() < 0.05);
         let (gain, pass) = a.between(d, 0.01);
         assert!(gain.luma() < 0.01 * a.sky(d).luma() && pass.luma() > 0.99);
+    }
+
+    /// From a hill a town lies below the horizon, and there is as much air before it as
+    /// before a tower that stands just as far away and reaches above it.
+    #[test]
+    fn the_air_goes_on_below_the_horizon() {
+        let a = air(20.0, 1.0);
+        for km in [1.0, 5.0, 20.0] {
+            let [(gain, pass), (below, less)] = [0.002, -0.02].map(|y| a.between(v3(-0.6, y, 0.8).norm(), km));
+            assert!((less.luma() / pass.luma() - 1.0).abs() < 0.04, "{km} km: {less:?} not {pass:?}");
+            assert!((below.luma() / gain.luma() - 1.0).abs() < 0.12, "{km} km: {below:?} not {gain:?}");
+        }
     }
 
     #[test]

@@ -343,8 +343,9 @@ keeps apart and turns to every ray by itself: close around the sun it changes
 faster than a table can hold. All light scattered again comes from columns of the
 atmosphere, in which it goes up and down, haze throwing it forward, until nothing
 changes any more (`column`). A test holds all that against random walks of light
-through the same air. `sky/canvas`
-paints what is slow to find out in tiles, each as fine as the lens asks for, when
+through the same air. The tables are those of an eye at two metres; where a ray from
+there meets the ground they go on along it, because from a hill one sees further.
+`sky/canvas` paints what is slow to find out in tiles, each as fine as the lens asks for, when
 somebody looks there: the stars, and the `clouds`, of which only edges and texture
 are looked up at every corner of a tile. Those are layers of droplets: `heaps` and
 the torn `sheet` say where these are, `light` how much of the light of sun and sky
