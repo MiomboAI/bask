@@ -90,6 +90,15 @@ pub struct Sown {
     coarsens: bool,
 }
 
+/// A copy to be made: which one, from parts how many times larger than usual,
+/// and for how many copies in a row it stands.
+#[derive(Copy, Clone)]
+struct Single {
+    kind: u64,
+    coarse: f32,
+    crowd: f32,
+}
+
 /// How much coarser a copy with `count` triangles is made by itself, and how
 /// much the bed it stands in, to be `coarse` times coarser together.
 fn divided(coarse: f32, count: f32) -> (f32, f32) {
@@ -276,21 +285,24 @@ impl Builder<'_> {
         Ok((sown, got.place))
     }
 
-    /// Copy number `kind` of the sown thing, built from parts `coarse` times
-    /// larger than the usual `fine` and standing for `crowd` copies in a row,
-    /// and how much coarser the bed it stands in is still to be made.
-    fn plantlet(&mut self, s: &Sown, seed: u64, (coarse, fine): (f32, f32), crowd: f32, kind: u64) -> Result<(Rc<Group>, f32)> {
-        let told = [(CROWD, s.crowds, crowd), (COARSE, s.coarsens, coarse)];
-        let told: Vec<_> = told.into_iter().filter(|t| t.1).map(|t| (t.0, t.2)).collect();
-        let one = self.specimen(&s.thing, seed, &told, kind)?;
-        // One that stands for many may have larger parts already.
-        let (now, count) = fineness(&one);
-        let rest = coarse * fine / now;
-        if s.coarsens || coarse <= 1.0 || rest <= 1.0 {
-            return Ok((one, 1.0));
+    /// Copies of the sown thing, and how much coarser the beds they stand in
+    /// are still to be made.
+    fn plantlets(&mut self, s: &Sown, seed: u64, fine: f32, these: &[Single]) -> Result<Vec<(Rc<Group>, f32)>> {
+        let mut ones = Vec::with_capacity(these.len());
+        for c in these {
+            let told = [(CROWD, s.crowds, c.crowd), (COARSE, s.coarsens, c.coarse)];
+            let told: Vec<_> = told.into_iter().filter(|t| t.1).map(|t| (t.0, t.2)).collect();
+            let one = self.specimen(&s.thing, seed, &told, c.kind)?;
+            // One that stands for many may have larger parts already.
+            let (now, count) = fineness(&one);
+            let rest = c.coarse * fine / now;
+            let (own, bed) = if s.coarsens || c.coarse <= 1.0 || rest <= 1.0 { (1.0, 1.0) } else { divided(rest, count) };
+            ones.push((one, own, bed));
         }
-        let (own, bed) = divided(rest, count);
-        Ok((Rc::new(one.coarser(own)), bed))
+        // Few are built anew at every level, but most are made coarser there,
+        // which takes far longer.
+        let todo: Vec<(&Group, f32)> = ones.iter().map(|o| (&*o.0, o.1)).collect();
+        Ok(Group::all_coarser(&todo).into_iter().zip(&ones).map(|(g, o)| (Rc::new(g), o.2)).collect())
     }
 
     pub(super) fn raise_sown(
@@ -327,7 +339,7 @@ impl Builder<'_> {
     /// Decide what grows where, seen from `view`.
     fn plant(&mut self, s: &Sown, v: &Vista, soil: &Soil, view: &Viewpoint, names: &Names) -> Result<Crop> {
         let seed = v.id;
-        let first = self.plantlet(s, seed, (1.0, 0.0), 1.0, 0)?.0;
+        let first = self.plantlets(s, seed, 0.0, &[Single { kind: 0, coarse: 1.0, crowd: 1.0 }])?.swap_remove(0).0;
         let b = first.bounds();
         let tall = b.hi.y.max(b.size().x).max(0.05);
         let (fine, count) = fineness(&first);
@@ -343,10 +355,12 @@ impl Builder<'_> {
         let alone = (1..=top).take_while(|&l| tall > SMALL * parts(l)).count() as u32;
         let crowd = |l: u32| if s.crowds { (l.saturating_sub(alone) as f32).exp2() } else { 1.0 };
 
+        let copy = |l: u32, kind: usize| Single { kind: kind as u64, coarse: (l as f32).exp2(), crowd: crowd(l) };
+        let ones = self.plantlets(s, seed, fine, &(0..=top).map(|l| copy(l, 0)).collect::<Vec<_>>())?;
+
         let mut levels: Vec<Level> = vec![];
         let mut kinds = 0;
-        for l in 0..=top {
-            let (one, coarse) = self.plantlet(s, seed, ((l as f32).exp2(), fine), crowd(l), 0)?;
+        for (l, (one, coarse)) in (0..=top).zip(&ones) {
             let tris = fineness(&one).1 / (coarse * coarse);
             let gap = s.every * crowd(l);
             let most = power_below((BED / tris.max(1.0)).sqrt()).min(WIDEST);
@@ -397,12 +411,22 @@ impl Builder<'_> {
         let mut wanted = vec![false; kinds];
         spots.iter().for_each(|s| wanted[s.bed] = true);
         let mut beds = vec![Rc::new(Group::default()); kinds];
-        for (l, lv) in (0..).zip(&levels) {
-            let mixed: Vec<_> = (0..lv.halvings()).flat_map(|h| (0..BEDS).map(move |k| (h, k))).filter(|&(h, k)| wanted[lv.bed(h, k)]).collect();
-            let mut coarse = 1.0;
-            for k in (0..lv.kinds).filter(|k| wanted[lv.first + k] || !mixed.is_empty()) {
-                (beds[lv.first + k], coarse) = self.plantlet(s, seed, ((l as f32).exp2(), fine), crowd(l), k as u64)?;
-            }
+        let mixed = |lv: &Level| {
+            let all = (0..lv.halvings()).flat_map(|h| (0..BEDS).map(move |k| (h, k)));
+            all.filter(|&(h, k)| wanted[lv.bed(h, k)]).collect::<Vec<_>>()
+        };
+        let mixed: Vec<_> = levels.iter().map(mixed).collect();
+        let mut singles = vec![];
+        for ((l, lv), mixed) in levels.iter().enumerate().zip(&mixed) {
+            singles.extend((1..lv.kinds).filter(|k| wanted[lv.first + k] || !mixed.is_empty()).map(|k| (l, k)));
+        }
+        let made = self.plantlets(s, seed, fine, &singles.iter().map(|&(l, k)| copy(l as u32, k)).collect::<Vec<_>>())?;
+        let first = (0..).zip(ones).map(|(l, one)| ((l, 0), one));
+        let mut coarse = vec![1.0; levels.len()];
+        for ((l, k), (one, bed)) in first.chain(singles.into_iter().zip(made)) {
+            (beds[levels[l].first + k], coarse[l]) = (one, bed);
+        }
+        for ((lv, mixed), coarse) in levels.iter().zip(mixed).zip(coarse) {
             for bed in mixed {
                 beds[lv.bed(bed.0, bed.1)] = Rc::new(lv.plant(&beds[lv.first..][..lv.kinds], seed, bed, s.vary, upright, coarse));
             }

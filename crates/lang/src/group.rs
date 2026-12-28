@@ -5,7 +5,7 @@ use crate::cover::{surface_at, Dent};
 use crate::material::Mat;
 use crate::sims::Order;
 use crate::vista::Vista;
-use em_base::{hash, v3, Aabb, Xf, V3};
+use em_base::{hash, par, v3, Aabb, Xf, V3};
 use em_geo::{Hit, Placed, Ray, Shape, World};
 use em_scene::{Cue, Item, Light, LightShape, Scene, Volume};
 use std::cell::{OnceCell, RefCell};
@@ -62,9 +62,19 @@ impl Group {
 
     /// The same made from triangles `k` times as wide, for far away.
     pub fn coarser(&self, k: f32) -> Group {
-        let fewer = |p: &Piece| Piece { shape: Arc::new(Shape::new(p.shape.mesh.coarser(k, p.id))), ..p.clone() };
-        let pieces = if k > 1.0 { self.pieces.iter().map(fewer).collect() } else { self.pieces.clone() };
-        Group { pieces, ..self.clone() }
+        Group::all_coarser(&[(self, k)]).swap_remove(0)
+    }
+
+    /// Several groups, each made that much coarser, all at the same time.
+    pub fn all_coarser(these: &[(&Group, f32)]) -> Vec<Group> {
+        let jobs: Vec<(&Arc<Shape>, f32, u64)> = these.iter().flat_map(|&(g, k)| g.pieces.iter().map(move |p| (&p.shape, k, p.id))).collect();
+        let done = par::map(jobs.len(), |i| {
+            let (shape, k, lot) = jobs[i];
+            if k > 1.0 { Arc::new(Shape::new(shape.mesh.coarser(k, lot))) } else { shape.clone() }
+        });
+        let mut done = done.into_iter();
+        let mut now = |p: &Piece| Piece { shape: done.next().expect("every piece was made"), ..p.clone() };
+        these.iter().map(|(g, _)| Group { pieces: g.pieces.iter().map(&mut now).collect(), ..(*g).clone() }).collect()
     }
 
     /// Is there anything in it that bends in the wind?
