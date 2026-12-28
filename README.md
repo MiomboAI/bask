@@ -37,10 +37,11 @@ language. The renderer is written in Rust, but you never need to touch the Rust 
 The film: (say here what you want to see)
 ```
 
-https://github.com/user-attachments/assets/58795383-6474-43ec-a2f6-76009bb563d0
+https://github.com/user-attachments/assets/9b635fa3-4bb8-4271-b735-8b1d9ea595fe
 
-29 seconds from [`scenes/goodnight.em`](scenes/goodnight.em), 731 tokens. The piano,
-the strings, the sea and the falling dice are computed like the picture:
+33 seconds from [`scenes/lastlight.em`](scenes/lastlight.em), 574 tokens: a pool, the
+sea, a wood, the evening and the lamps in a yard. The piano, the strings, the birds
+and the crickets are computed like the picture:
 [no recording is in it](#the-sound-is-rust-too).
 
 Nine of the short films in [`scenes`](scenes), one still each, and how long the
@@ -79,7 +80,7 @@ that generates pictures, sound or music.
 
 ## A shot is a few lines
 
-The watch in the video is this, 60 tokens in all:
+The watch in [the film further down](#another-film) is this, 60 tokens in all:
 
 ```
 look kodak
@@ -144,12 +145,12 @@ The program is `target/release/em`:
 | `em words mug oak` | what these are and take |
 | `em help look` | what a command can be told, with an example |
 
-## A longer film
+## Another film
 
-*One day*: 75 seconds, 15 shots, 930 tokens. This is an earlier version, whose
-blacks and whites are still a little grey.
+29 seconds from [`scenes/goodnight.em`](scenes/goodnight.em), 731 tokens. The dice
+fall by physics, and what they knock on is what you hear.
 
-https://github.com/user-attachments/assets/1603fa05-cc55-4839-b46d-f3d95d11aaa2
+https://github.com/user-attachments/assets/58795383-6474-43ec-a2f6-76009bb563d0
 
 ## Where it stands
 
@@ -161,9 +162,9 @@ included.
 
 | | Now |
 |---|---|
-| **Speed** | 4 to 11 seconds per full HD frame for the shots of *One day*, measured on 26 December 2026 on one 8-core server processor. The stills above took longer: each got 57 times as many light paths as a film's frame gets at the least |
+| **Speed** | 21 to 70 processor seconds per full HD frame for the six shots of the film on top, and 8.4 processor hours for all 792 frames, measured on 28 December 2026 on one 8-core server processor. It has 16 threads to share that among. The stills above took longer: each got 57 times as many light paths as a film's frame gets at the least |
 | **Realism** | not there yet. AI judges see a still beside a photograph of the same kind of thing and say which was rendered. The latest six named the lamps in 3 of 6 pairs at a glance and in 4 of 6 after a closer look, the pool and the sunset in 5 of 6, and two other pictures of the sea every time. Six pairs do not tell a picture that is named half the time from one that is named four times in five |
-| **Length of a film** | 60 tokens for the watch, 930 for the 75 seconds |
+| **Length of a film** | 60 tokens for the watch, 574 for the film on top |
 
 What gives it away most, say the judges: things are too clean and too much alike.
 Nothing lies on the floor of the pool, waves come in even rows, and trees share
