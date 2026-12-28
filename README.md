@@ -28,8 +28,9 @@ language. The renderer is written in Rust, but you never need to touch the Rust 
    Films to start from: scenes/*.em
 3. Write film.em. Say little: whatever you leave out gets a sensible default.
 4. Read what each shot shows, in words, until the last line says ok: target/release/em check film.em
-5. Make a picture of every shot: target/release/em look film.em -o look.png
+5. Make a quick picture of every shot: target/release/em look film.em --size 640 --spp 1 -o look.png
    Open it, be critical, change film.em and look again until it is right.
+   Without the two numbers it is larger and cleaner, and takes several times as long.
 6. Make a quick version with sound: target/release/em render film.em --size 640 -o film.mp4
    Without --size it is full HD, which takes several seconds per frame on 8 cores.
 
@@ -47,11 +48,11 @@ whole text of the film is:
 
 | ![Sunlight in a swimming pool](docs/stills/pool.jpg) | ![Lamps in trees at night, out of focus](docs/stills/lamps.jpg) | ![The sun going down over the sea](docs/stills/sunset.jpg) |
 |:---:|:---:|:---:|
-| [`pool.em`](scenes/pool.em), 84 tokens | [`lamps.em`](scenes/lamps.em), 201 tokens | [`sunset.em`](scenes/sunset.em), 85 tokens |
+| [`pool.em`](scenes/pool.em), 91 tokens | [`lamps.em`](scenes/lamps.em), 201 tokens | [`sunset.em`](scenes/sunset.em), 82 tokens |
 | ![Pines in winter fog with the sun behind them](docs/stills/pines.jpg) | ![Raindrops on a window, the lights of a street behind it](docs/stills/window.jpg) | ![A little whisky in a tasting glass](docs/stills/whisky.jpg) |
 | [`pines.em`](scenes/pines.em), 131 tokens | [`window.em`](scenes/window.em), 99 tokens | [`whisky.em`](scenes/whisky.em), 70 tokens |
 | ![A red candle in the dark](docs/stills/candle.jpg) | ![A forest in the morning, sunbeams in the mist](docs/stills/forest.jpg) | ![Calm water in the evening sun](docs/stills/calm.jpg) |
-| [`candle.em`](scenes/candle.em), 86 tokens | [`forest.em`](scenes/forest.em), 74 tokens | [`calm.em`](scenes/calm.em), 77 tokens |
+| [`candle.em`](scenes/candle.em), 86 tokens | [`forest.em`](scenes/forest.em), 74 tokens | [`calm.em`](scenes/calm.em), 81 tokens |
 
 ## How it works, in simple terms
 
@@ -121,12 +122,14 @@ work, but have not been tried.
 git clone https://github.com/derekblair/emulsion
 cd emulsion
 cargo build --release
+target/release/em look scenes/coffee.em --size 640 --spp 1 -o quick.png
 target/release/em look scenes/coffee.em -o coffee.png
 target/release/em render scenes/coffee.em --size 640 -o coffee.mp4
 ```
 
-The picture costs about 110 processor seconds and the small film about 300. With
-two threads on each of 8 cores that is some 10 and 30 seconds.
+The quick picture costs about 15 processor seconds, the good one about 100, and the
+small film about 280. With two threads on each of 8 cores the good picture takes some
+10 seconds and the film some 30.
 
 The program is `target/release/em`:
 
