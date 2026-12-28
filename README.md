@@ -38,14 +38,14 @@ language. The renderer is written in Rust, but you never need to touch the Rust 
 The film: (say here what you want to see)
 ```
 
-https://github.com/user-attachments/assets/9b635fa3-4bb8-4271-b735-8b1d9ea595fe
+https://github.com/user-attachments/assets/3c885cbc-9dd4-4d72-812a-9b8e8337ff08
 
-33 seconds from [`scenes/lastlight.em`](scenes/lastlight.em), 574 tokens: a pool, the
+33 seconds from [`scenes/lastlight.em`](scenes/lastlight.em), 573 tokens: a pool, the
 sea, a wood, the evening and the lamps in a yard. The piano, the strings, the birds
 and the crickets are computed like the picture:
 [no recording is in it](#the-sound-is-rust-too). There is also
-[the film in full HD](https://github.com/derekblair/emulsion/releases/download/v0.1.0/last-light-1080p.mp4),
-133 MB.
+[the film in full HD](https://github.com/derekblair/emulsion/releases/download/films/last-light-1080p.mp4),
+125 MB.
 
 Nine of the short films in [`scenes`](scenes), one still each, and how long the
 whole text of the film is:
@@ -174,7 +174,7 @@ included.
 |---|---|
 | **Speed** | 21 to 70 processor seconds per full HD frame for the six shots of the film on top, and 8.4 processor hours for all 792 frames, measured on 28 December 2026 on one 8-core server processor. It has 16 threads to share that among. The stills above took longer: each got 57 times as many light paths as a film's frame gets at the least |
 | **Realism** | not there yet. AI judges see a still beside a photograph of the same kind of thing and say which was rendered. The latest six named the lamps in 3 of 6 pairs at a glance and in 4 of 6 after a closer look, the pool and the sunset in 5 of 6, and two other pictures of the sea every time. Six pairs do not tell a picture that is named half the time from one that is named four times in five |
-| **Length of a film** | 60 tokens for the watch, 574 for the film on top |
+| **Length of a film** | 60 tokens for the watch, 573 for the film on top |
 
 What gives it away most, say the judges: things are too clean and too much alike.
 Nothing lies on the floor of the pool, waves come in even rows, and trees share
