@@ -63,6 +63,16 @@ const YIELD: f32 = 1.2;
 /// on it has a say and all of the say.
 const HEAVEN: f32 = 1.0;
 const SKYLINE: [f32; 2] = [0.05, 0.35];
+/// Who takes a picture of lamps far out of focus exposes for their discs: what
+/// the brightest tenth of them stays under, and the shares of the picture from
+/// which on they have a say and all of the say. None is left to them where so
+/// much of the picture is in focus and shows something: it is a picture of that.
+const DISCS: f32 = 0.9;
+const BOKEH: [f32; 2] = [0.02, 0.08];
+const SUBJECT: [f32; 2] = [0.03, 0.12];
+const SHOWN: f32 = 0.02;
+/// Blur discs up to this share of the picture's width pass for focus there.
+const KEEN: f32 = 0.004;
 /// Albedo from which the light on a surface can be read off it.
 const BLACK: f32 = 0.004;
 /// Daylight in mired, the unit in which steps of colour temperature look
@@ -102,6 +112,11 @@ struct Patch {
     subject: f32,
     /// Nothing but open sky.
     sky: bool,
+    /// The share of it that is in focus.
+    keen: f32,
+    /// The share that discs of lamps cover, and their light there.
+    covered: f32,
+    discs: V3,
 }
 
 /// Meter the frames of a shot (any size, noise tolerated) and apply the
@@ -114,7 +129,7 @@ pub fn meter(frames: &[Frame], look: &Look) -> Exposure {
         return Exposure { scale: 1.0 / (1.2 * 2f32.powf(ev)), balance, paper: Paper::default() };
     }
     // The middle one: a lamp may pass close by in another.
-    let mut scales: Vec<f32> = patches.iter().map(|p| automatic(p)).collect();
+    let mut scales: Vec<f32> = patches.iter().map(|p| automatic(p, balance)).collect();
     scales.sort_by(f32::total_cmp);
     let scale = scales[scales.len() / 2];
     let paper = match look.response {
@@ -187,7 +202,8 @@ fn patches(f: &Frame) -> Vec<Patch> {
     let patch = |i: usize| {
         let (bx, by) = (i % nx, i / nx);
         let (across, down) = (bx * f.w / nx..(bx + 1) * f.w / nx, by * f.h / ny..(by + 1) * f.h / ny);
-        let (mut body, mut gloss, mut light, mut albedo, mut sharp, mut sky) = (V3::ZERO, V3::ZERO, V3::ZERO, V3::ZERO, 0.0, true);
+        let (mut body, mut gloss, mut light, mut albedo, mut discs) = (V3::ZERO, V3::ZERO, V3::ZERO, V3::ZERO, V3::ZERO);
+        let (mut sharp, mut keen, mut covered, mut sky) = (0.0, 0.0, 0.0, true);
         for p in down.clone().flat_map(|y| across.clone().map(move |x| y * f.w + x)) {
             body += f.light(Part::Body, p);
             gloss += f.light(Part::Gloss, p);
@@ -195,7 +211,14 @@ fn patches(f: &Frame) -> Vec<Patch> {
             albedo += f.guides.body[p];
             sky &= f.item[p] == u32::MAX;
             let depth = (f.place(p) - eye).dot(fwd).max(1e-3);
-            sharp += 1.0 / (1.0 + ((1.0 - focus / depth) * blur / 0.02).powi(2));
+            let within = |size: f32| 1.0 / (1.0 + ((1.0 - focus / depth) * blur / size).powi(2));
+            sharp += within(0.02);
+            keen += within(KEEN);
+            // Lamps add to what is behind them, all else hides it.
+            if let Some(lamp) = f.overlay.get(p).filter(|o| o.left == 1.0 && o.light.luma() > 0.0) {
+                discs += lamp.light;
+                covered += 1.0;
+            }
         }
         if !light.is_finite() {
             return None;
@@ -215,12 +238,15 @@ fn patches(f: &Frame) -> Vec<Patch> {
             trust: if light.luma() > 0.0 { solid * sent } else { 0.0 },
             subject: (-(x * x + y * y) * 5.0).exp() * (0.05 + sharp / n),
             sky,
+            keen: keen / n,
+            covered: covered / n,
+            discs: discs / covered.max(1.0),
         })
     };
     par::map(nx * ny, patch).into_iter().flatten().collect()
 }
 
-fn automatic(patches: &[Patch]) -> f32 {
+fn automatic(patches: &[Patch], balance: V3) -> f32 {
     let mut lum: Vec<f32> = patches.iter().map(|p| p.light.luma()).collect();
     lum.sort_by(f32::total_cmp);
     if lum.last().is_none_or(|l| *l <= 0.0) {
@@ -249,7 +275,15 @@ fn automatic(patches: &[Patch]) -> f32 {
     }
     let (say, sky) = heaven(patches);
     ev -= say * ((sky / HEAVEN).log2() + ev).max(0.0);
+    let (say, lamps) = discs(patches, balance, ev.exp2());
+    ev -= say * ((lamps / DISCS).log2() + ev).max(0.0);
     ev.exp2()
+}
+
+/// 0 to 1 between the `ends` of a range.
+fn ease(x: f32, ends: [f32; 2]) -> f32 {
+    let k = ((x - ends[0]) / (ends[1] - ends[0])).clamp(0.0, 1.0);
+    k * k * (3.0 - 2.0 * k)
 }
 
 /// How much say the open sky has, and the light of its brightest tenth.
@@ -257,9 +291,26 @@ fn heaven(patches: &[Patch]) -> (f32, f32) {
     let mut sky: Vec<f32> = patches.iter().filter(|p| p.sky).map(|p| p.light.luma()).collect();
     sky.sort_by(f32::total_cmp);
     let share = sky.len() as f32 / patches.len() as f32;
-    let k = ((share - SKYLINE[0]) / (SKYLINE[1] - SKYLINE[0])).clamp(0.0, 1.0);
     let light = sky.get(sky.len() * 9 / 10).copied().unwrap_or(0.0);
-    (k * k * (3.0 - 2.0 * k), light.max(1e-9))
+    (ease(share, SKYLINE), light.max(1e-9))
+}
+
+/// The same of the discs of lamps in a picture exposed with this `scale`. A
+/// coloured one is burnt as soon as its strongest channel is, so that counts as
+/// much as how bright it looks.
+fn discs(patches: &[Patch], balance: V3, scale: f32) -> (f32, f32) {
+    let bright = |c: V3| 0.5 * (c.luma() + c.max_comp());
+    let mut lamps: Vec<(f32, f32)> = patches.iter().filter(|p| p.covered > 0.0).map(|p| (bright(p.discs * balance), p.covered)).collect();
+    lamps.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let area = lamps.iter().map(|l| l.1).sum::<f32>();
+    let mut before = 0.0;
+    let tenth = lamps.iter().find(|l| {
+        before += l.1;
+        before >= 0.1 * area
+    });
+    let of_all = |sum: f32| sum / patches.len() as f32;
+    let shown = patches.iter().filter(|p| p.light.luma() * scale > SHOWN).map(|p| p.keen).sum::<f32>();
+    (ease(of_all(area), BOKEH) * (1.0 - ease(of_all(shown), SUBJECT)), tenth.map_or(0.0, |l| l.0).max(1e-9))
 }
 
 /// Gains that make part of the light's colour neutral.
@@ -303,6 +354,7 @@ fn mired(c: V3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_render::Overlay;
 
     /// A wall of one albedo under one light, all of it in focus.
     fn wall(albedo: f32, white: V3) -> Frame {
@@ -366,6 +418,29 @@ mod tests {
         let e = meter(std::slice::from_ref(&f), &Look::default());
         let after = e.scale * f.radiance(64 * 20).luma();
         assert!((after / before).log2().abs() < 0.2, "{before} -> {after}");
+    }
+
+    /// Discs of lamps with nothing else to see are not burnt out, whatever is
+    /// dimly there behind them; behind a subject in focus they may be.
+    #[test]
+    fn a_picture_of_lamps_is_exposed_for_them() {
+        let lamps = |mut f: Frame| {
+            f.overlay = vec![Overlay::NOTHING; f.w * f.h];
+            for i in (0..f.w * f.h).filter(|i| i / f.w % 9 < 5 && i % f.w % 12 < 5) {
+                f.overlay[i].light = V3::splat(500.0);
+            }
+            f
+        };
+        let print = |f: &Frame| meter(std::slice::from_ref(f), &Look::default()).scale * 500.0;
+        let mut far = wall(0.3, V3::splat(3.0));
+        // The lens is set to something nearer, and its iris wide open.
+        far.camera.focus = far.camera.focus.map(|d| 0.3 * d);
+        far.camera.fstop = 1.4;
+        let far = lamps(far);
+        let disc = print(&far);
+        assert!((0.5..=0.95).contains(&disc), "{disc}");
+        let near = lamps(wall(0.3, V3::splat(3.0)));
+        assert!(print(&near) > 3.0, "{}", print(&near));
     }
 
     #[test]
