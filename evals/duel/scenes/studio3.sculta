@@ -1,0 +1,5 @@
+floor = box(22, 14, 0.6) | align(x,center,0) | align(y,center,0) | align_z0(-0.6) | color(0.14, 0.15, 0.18)
+wall = box(22, 0.6, 7) | align(x,center,0) | align(y,center,7.3) | align_z0(0) | color(0.14, 0.15, 0.18)
+ring = torus(0.55, 0.18) | rot(28, 0, 15) | align(x,center,-0.92) | align(y,center,0) | align_z0(0) | color(0.72, 0.76, 0.82)
+orb = sphere(0.45, segs=64) | align(x,center,0.35) | align(y,center,-0.15) | align_z0(0) | color(0.62, 0.06, 0.08)
+post = cyl(0.28, 0.85, segs=64) | align(x,center,1.18) | align(y,center,0.25) | align_z0(0) | mat("glass", transmission=1)

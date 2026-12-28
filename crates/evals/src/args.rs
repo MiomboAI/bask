@@ -83,6 +83,10 @@ impl Args {
     }
 
     /// A whole number, or `usual` if it is not given.
+    pub fn maybe(&self, name: &str) -> Option<&str> {
+        self.opts.get(name).map(|v| v.as_str())
+    }
+
     pub fn number(&self, name: &str, usual: usize) -> Result<usize, String> {
         self.opts.get(name).map_or(Ok(usual), |v| v.parse().map_err(|_| format!("--{name} takes a whole number, not {v}")))
     }

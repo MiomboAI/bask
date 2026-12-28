@@ -1,0 +1,13 @@
+#!/bin/sh
+# All that is measured, from the plans to the board, with the programs that
+# `fetch` has built. The pictures, the reports and every number go to
+# target/duel/out, or to the folder `out` where DUEL says. What stands there
+# already for the same scene and the same program is not measured again.
+set -eu
+cd "$(dirname "$0")/../.."
+to=${DUEL:-target/duel}
+plans="evals/duel/plans/studio3.json evals/duel/plans/hall.json evals/duel/plans/yard.json evals/duel/plans/bench.json"
+"$to/evals" plan --out "$to/out" $plans
+"$to/evals" time --out "$to/out" $plans
+"$to/evals" faults --out "$to/out" --vocabulary "$to/cl100k_base.tiktoken" --seed "${SEED:-2026}" $plans
+"$to/evals" board "$to/out"

@@ -1,0 +1,51 @@
+#!/bin/sh
+# Builds the programs that are measured and puts them into target/duel, or where
+# DUEL says: ours from this checkout, theirs from the commits named in `pins`.
+#
+# Theirs are built without a network, in a box that sees nothing of this machine
+# but the system and the compiler. All are built for processors with AVX2: ours
+# is by itself, and theirs is faster with it. For Linux on x86-64; needs Rust,
+# git, curl and bubblewrap.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+to=${DUEL:-$here/../../target/duel}
+mkdir -p "$to/src" "$to/cargo" "$to/programs/weights"
+to=$(cd "$to" && pwd)
+alternatives=
+[ -d /etc/alternatives ] && alternatives="--ro-bind /etc/alternatives /etc/alternatives"
+
+# What `pins` says of a name: where it comes from, and its commit or checksum.
+pin() { sed -n "s/^$1 //p" "$here/pins"; }
+
+# A file from elsewhere, if it is the one that we know.
+file() {
+  set -- $(pin "$1") "$2"
+  [ -s "$3" ] || curl -fsSL -o "$3" "$1"
+  echo "$2  $3" | sha256sum -c --quiet
+}
+
+theirs() {
+  name=$1 src=$to/src/$1
+  set -- $(pin "$name")
+  [ -d "$src" ] || { git init -q "$src" && git -C "$src" remote add origin "$1"; }
+  git -C "$src" fetch -q --depth 1 origin "$2"
+  git -C "$src" checkout -q --detach "$2"
+  (cd "$src" && CARGO_HOME="$to/cargo" cargo fetch -q --locked)
+  bwrap --unshare-all --die-with-parent --new-session \
+    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 $alternatives \
+    --proc /proc --dev /dev --tmpfs /tmp --ro-bind "$(rustc --print sysroot)" /rust --bind "$to/cargo" /cargo --bind "$src" /src --chdir /src \
+    --clearenv --setenv PATH /rust/bin:/usr/bin:/bin --setenv HOME /tmp --setenv CARGO_HOME /cargo --setenv RUSTFLAGS "-C target-cpu=x86-64-v3" \
+    cargo build -q --release --offline --locked --bin "$name"
+  cp "$src/target/release/$name" "$to/programs/"
+}
+
+file weights "$to/programs/weights/rtvsd_col_alb_nrm_i8.tza"
+file vocabulary "$to/cl100k_base.tiktoken"
+theirs sculta
+theirs jolteon
+cd "$here/../.."
+cargo build -q --release --bin em --bin evals
+built=$(cargo metadata --format-version 1 --no-deps | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')/release
+cp "$built/em" "$to/programs/"
+cp "$built/evals" "$to/"
+echo "ready: evals/duel/run"

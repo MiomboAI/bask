@@ -188,6 +188,7 @@ What decides whether it gets better, for anybody to run: [`evals`](evals/README.
 |---|---|
 | Can a judge tell its pictures from photographs? | mostly: five renders met six photographs of the same kind each, and AI judges named the render in 25 of these 30 pairs at a glance, where 15 is guessing. Beside photographs that show more than the subject, such as boats, people or a shore, it was 17 of 17, beside plain ones 8 of 13. Four of the five had been in the round before, and went from 23 to 20 of 24 |
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief |
+| What do others do better? | beside Sculta and Jolteon, which make models and pictures from short texts too, it loses four rows of nine: a first look takes them less than a quarter of our time and a third of our memory. [The board](evals/duel/BOARD.md) has all of them |
 | How far are its pictures from the exact ones? | 39.5 dB on average over ten small test scenes with 16 light paths per pixel, on 28 December 2026 |
 | How long is a film? | the 37 in [`scenes`](scenes) have 146 tokens on average |
 

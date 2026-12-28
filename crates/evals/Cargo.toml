@@ -8,6 +8,9 @@ license.workspace = true
 em-base.workspace = true
 em-lang.workspace = true
 
+[dev-dependencies]
+em-scene.workspace = true
+
 [[bin]]
 name = "evals"
 path = "src/main.rs"

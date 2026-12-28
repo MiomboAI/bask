@@ -12,10 +12,16 @@ macro_rules! say {
 mod args;
 mod blind;
 mod brief;
+mod duel;
 mod json;
 mod tokens;
 
 use args::{Command, Opt};
+
+/// Of the evals beside other programs: where all goes that they leave, and what
+/// runs a program in a sealed box.
+const OUT: Opt = Opt { name: "out", value: "DIR", needed: true };
+const BOX: Opt = Opt { name: "box", value: "FILE", needed: false };
 
 const COMMANDS: &[Command] = &[
     Command {
@@ -52,6 +58,28 @@ const COMMANDS: &[Command] = &[
         does: "how long films are to a language model, as cl100k_base counts",
         run: tokens::tokens,
     },
+    Command {
+        name: "plan",
+        options: &[OUT, BOX],
+        files: &["PLAN.json..."],
+        does: "whether we and Jolteon show the same scene when both write it from one plan",
+        run: duel::plan,
+    },
+    Command {
+        name: "time",
+        options: &[OUT, BOX, Opt { name: "rounds", value: "N", needed: false }],
+        files: &["PLAN.json..."],
+        does: "what both take for a first look and for a final picture of equal error",
+        run: duel::time,
+    },
+    Command {
+        name: "faults",
+        options: &[OUT, BOX, Opt { name: "vocabulary", value: "FILE", needed: true }, Opt { name: "seed", value: "N", needed: false }],
+        files: &["PLAN.json..."],
+        does: "whether the checks of both tell mistakes that were planted in their scenes",
+        run: duel::faults,
+    },
+    Command { name: "board", options: &[], files: &["DIR"], does: "who is ahead in what, by the measurements in DIR, what we lose first", run: duel::board },
 ];
 
 fn main() {

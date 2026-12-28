@@ -1,6 +1,6 @@
 # Evals
 
-How good is Emulsion, and does it get better? Four evals answer that in numbers
+How good is Emulsion, and does it get better? Five evals answer that in numbers
 that anybody can work out again. What they said so far is in
 [`results.jsonl`](results.jsonl).
 
@@ -10,6 +10,7 @@ that anybody can work out again. What they said so far is in
 | [Cold start](#2-cold-start) | Can an agent make a film with it that has never seen it? | `evals brief` |
 | [Error and speed](#3-error-and-speed) | How far are the pictures from the exact ones, and what do they cost? | `em bench` |
 | [Length](#4-length) | How much does one have to write? | `evals tokens` |
+| [Beside others](duel/README.md) | What do Sculta and Jolteon do better, and what do we? | `evals/duel/run` |
 
 The first one decides: the aim is that judges do no better than guessing. The
 others tell what it costs to get there.
@@ -240,5 +241,5 @@ versions of the language, with one another.
 
 [`results.jsonl`](results.jsonl) has one line for every run, the oldest first,
 with at least a `date`, the `commit` of the version that was measured, the `eval`
-(`blind`, `pairs`, `cold start`, `bench` or `tokens`), and its numbers. Add a line for
+(`blind`, `pairs`, `cold start`, `bench`, `tokens` or `duel`), and its numbers. Add a line for
 every run, whatever comes out.

@@ -1,0 +1,5 @@
+plain = box(600, 600, 6) | align(x,center,0) | align(y,center,0) | align_z0(-6) | color(0.3, 0.27, 0.22)
+tall = box(0.8, 0.6, 2.2) | rot(0, 0, -18) | align(x,center,-1.5) | align(y,center,0.6) | align_z0(0) | color(0.6, 0.58, 0.52)
+low = box(1.6, 0.8, 0.6) | rot(0, 0, 12) | align(x,center,0.6) | align(y,center,1.1) | align_z0(0) | color(0.36, 0.13, 0.08)
+step = box(0.7, 0.7, 0.4) | rot(0, 0, -30) | align(x,center,-0.3) | align(y,center,-0.6) | align_z0(0) | color(0.6, 0.58, 0.52)
+ball = sphere(0.4, segs=64) | align(x,center,1.4) | align(y,center,-0.4) | align_z0(0) | color(0.04, 0.16, 0.42)

@@ -1,0 +1,6 @@
+# What the board was measured against: the newest there was on 28 December 2026.
+# A name, where it comes from, and its commit or checksum.
+sculta https://github.com/wrong-nebula/sculta 6b63c235f32a2a57ebeb0b914f04cd6b4e669208
+jolteon https://github.com/wrong-nebula/jolteon 69f0825a118a519257e09b38261cd80d39f4ec34
+weights https://media.githubusercontent.com/media/RenderKit/oidn-weights/8dbb37d77409ddc85afe581898600b2d6e175358/rtvsd_col_alb_nrm_i8.tza a0dc560f45f87058b53ec29e93d1a2ea6a36c150a1402788f332817a80ce0e4e
+vocabulary https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken 223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7

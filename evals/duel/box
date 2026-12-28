@@ -1,0 +1,22 @@
+#!/bin/sh
+# Runs one of the programs, theirs or ours, in a sealed box, and writes down
+# what it took: box WORK PROGRAM ARGUMENT...
+#
+# It has no network, sees nothing of this machine but the system and the
+# programs, may write to the folder WORK only, and runs on four processors. What
+# it took goes to WORK/took: user and system seconds, and the largest size in KB.
+#
+# DUEL says where `fetch` has put the programs, CPUS which processors to take.
+set -eu
+here=$(cd "$(dirname "$0")/../.." && pwd)
+work=$(cd "$1" && pwd)
+programs=$(cd "${DUEL:-$here/target/duel}/programs" && pwd)
+shift
+alternatives=
+[ -d /etc/alternatives ] && alternatives="--ro-bind /etc/alternatives /etc/alternatives"
+exec bwrap --unshare-all --die-with-parent --new-session \
+  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 $alternatives \
+  --proc /proc --dev /dev --tmpfs /tmp --ro-bind "$programs" /programs --bind "$work" /work --chdir /work \
+  --clearenv --setenv PATH /programs:/usr/bin:/bin --setenv HOME /tmp --setenv EM_THREADS 4 --setenv JOLTEON_THREADS 4 \
+  --setenv JOLTEON_OIDN3_WEIGHTS_DIR /programs/weights \
+  taskset -c "${CPUS:-0-3}" /usr/bin/time -q -o /work/took -f "%U %S %M" "$@"

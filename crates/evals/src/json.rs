@@ -41,6 +41,9 @@ impl Json {
     pub fn text(&self) -> Option<&str> {
         if let Json::Text(s) = self { Some(s) } else { None }
     }
+    pub fn list(&self) -> Option<&[Json]> {
+        if let Json::List(l) = self { Some(l) } else { None }
+    }
 }
 
 /// On one line.

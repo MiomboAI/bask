@@ -4,8 +4,9 @@
 mod pieces;
 mod vocabulary;
 
+pub use vocabulary::Vocabulary;
+
 use crate::args::{read, Args};
-use vocabulary::Vocabulary;
 
 pub fn tokens(args: &Args) -> Result<(), String> {
     let file = args.get("vocabulary");

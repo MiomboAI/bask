@@ -6,6 +6,7 @@ use crate::metering::{Metered, Moments};
 use crate::phrase::short;
 use crate::report::complaints;
 use crate::source::Source;
+use em_base::hash;
 use em_lang::{Cache, Film};
 use em_post::{develop, last, meter, photo, still, titles, to_bytes};
 use em_render::{render as trace, Settings, ShotCache};
@@ -88,6 +89,7 @@ pub fn look(args: &Args) -> Result<(), String> {
     let (w, h) = args.size((default, default * film.h / film.w));
     let spp = args.num("spp").expect("has a default");
     let part = args.list("zoom").unwrap_or_default();
+    let exact = args.num("exact");
     let mut sheet = Sheet::new(count, cols, (w, h));
     let mut advised = HashSet::new();
     let mut cache = Cache::default();
@@ -116,15 +118,19 @@ pub fn look(args: &Args) -> Result<(), String> {
             metered.settle(letters.iter_mut().flatten());
             Some(metered.exposure)
         };
+        if exact.is_some() {
+            shot_cache = ShotCache::exact(Some(still));
+        }
         for (f, letters) in moments.into_iter().zip(letters) {
             let moment = format!("shot {} at {} s", s + 1, short(from + f as f32 / film.fps));
             let mut scene = stage.scene(f).map_err(|e| source.report(e))?;
             go_near(&mut scene.camera, &part);
-            let set = Settings { w, h, seed: f as u32 + 1, ..Settings::default() }.with_paths(spp);
+            let seed = exact.map_or(0, |n| hash::combine(n as u32, 0)).wrapping_add(f as u32 + 1);
+            let set = Settings { w, h, seed, exact: exact.is_some(), ..Settings::default() }.with_paths(spp);
             let raw = trace(&scene, &mut shot_cache, &set);
             let exposure = metered.unwrap_or_else(|| meter(std::slice::from_ref(&raw), &scene.look));
             let camera = raw.camera.clone();
-            let px = if args.on("raw") { raw.beauty() } else { last(raw) };
+            let px = if args.on("raw") || exact.is_some() { raw.beauty() } else { last(raw) };
             let mut px = develop(&px, w, h, &exposure, &camera, &scene.look, f as u32);
             for r in photo::unlike(&to_bytes(&px, f as u32), w, h).iter().take(REMARKS).filter(|_| filmed) {
                 // What to make of it is told once. Only what is a mistake for

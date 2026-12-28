@@ -1,0 +1,22 @@
+{
+  "about": "Three things under two soft lights, after Jolteon's own example studio_showcase_pt.jolt",
+  "matter": {
+    "stage": {"is": "matt", "color": [0.14, 0.15, 0.18]},
+    "steel": {"is": "metal", "color": [0.72, 0.76, 0.82], "rough": 0.2},
+    "paint": {"is": "lacquer", "color": [0.62, 0.06, 0.08]},
+    "clear": {"is": "glass"}
+  },
+  "things": [
+    {"name": "floor", "box": [2200, 60, 1400], "at": [0, -60, 0], "of": "stage", "ground": true},
+    {"name": "wall", "box": [2200, 700, 60], "at": [0, 0, -730], "of": "stage", "ground": true},
+    {"name": "ring", "ring": [55, 18], "at": [-92, 0, 0], "tilt": 28, "turn": -15, "of": "steel"},
+    {"name": "orb", "ball": 45, "at": [35, 0, 15], "of": "paint"},
+    {"name": "post", "cylinder": [28, 85], "at": [118, 0, -25], "of": "clear"}
+  ],
+  "lamps": [
+    {"panel": [260, 160], "at": [264, 380, 308], "to": [35, 45, 15], "nits": 3000, "kelvin": 5500},
+    {"panel": [120, 300], "at": [-242, 247, -292], "to": [35, 45, 15], "nits": 1500, "kelvin": 7600}
+  ],
+  "camera": {"from": [260, 300, 690], "to": [8, 34, 0], "lens": 50, "stop": 8},
+  "theirs": {"ev": 2.91}
+}

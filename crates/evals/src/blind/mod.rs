@@ -4,7 +4,7 @@
 
 mod key;
 mod mix;
-mod odds;
+pub mod odds;
 mod score;
 mod verdict;
 
