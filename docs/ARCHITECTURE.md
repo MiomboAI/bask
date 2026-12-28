@@ -375,7 +375,8 @@ each find what it sends to the lens. All this is laid over the filtered picture
 (`Frame::overlay`). A disc is drawn at sixteen instants, four in every row of the
 picture, or at one per pixel of its way if that is more, and in all rows. 32 lines a
 pixel ask what stands before the lamp, 160 more along edges, and again more where only
-a sliver of it shows.
+a sliver of it shows. Those go to points of the lamp that all pixels share, or a disc
+behind twigs would be torn: each pixel would find another part of the same sliver.
 
 Every small bright thing has one owner, and the others leave it out. What is seen
 straight is drawn by `bokeh`. Sun and moon in a sharp surface are `shine`, lamps in
@@ -433,7 +434,8 @@ picture by itself is not packed, and has nothing to be merged with.
 
 `expose` meters three small frames of a shot, once, or only one if nothing
 moves; a look at such a shot meters its own picture. What counts is the light on
-whatever is in focus, the brightness of the picture, the highlights. Its colour is set to
+whatever is in focus, the brightness of the picture, the highlights; and where lamps out of
+focus are what there is to see, their discs, which just reach white. Its colour is set to
 neutral if it is that of sun or window, and only partly so for lamps, shade and
 dusk, which are to look like what they are. `develop` then goes
 the way of the light: `optics` (red and blue images of unequal size, dark
