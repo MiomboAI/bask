@@ -20,6 +20,9 @@ use std::ops::Range;
 /// every instant there are at least so many.
 const RAYS: usize = 32;
 const MORE: usize = 160;
+/// Where less of a lamp than this can be seen, so many again.
+const LITTLE: f32 = 0.12;
+const MOST: usize = 576;
 const FEWEST: usize = 2;
 /// Shares of light that differ by less are the same.
 const ALIKE: f32 = 0.02;
@@ -54,7 +57,8 @@ pub(crate) struct Image {
 }
 
 impl Image {
-    /// Nothing for what is behind the lens or almost touches it.
+    /// Nothing for what is behind the lens or almost touches it, nor for what lies
+    /// so far aside that a lens which draws things in to its middle never shows it.
     pub fn of(cam: &Camera, p: V3, s: f32) -> Option<Image> {
         let eye = cam.xf[0].lerp(&cam.xf[1], s);
         let q = eye.inverse().point(p);
@@ -69,7 +73,11 @@ impl Image {
         let blur = (rx * spread, ry * spread);
         let square = scale * scale * q.len() / depth;
         let ideal = (q.x * scale, q.y * scale);
-        let k = stretch(cam.distortion, Fx8::splat(ideal.0.powi(2) + ideal.1.powi(2))).lane(0);
+        let aside = ideal.0.powi(2) + ideal.1.powi(2);
+        if -cam.distortion * aside > 4.0 / 27.0 {
+            return None;
+        }
+        let k = stretch(cam.distortion, Fx8::splat(aside)).lane(0);
         let (x, y) = (ideal.0 * k, ideal.1 * k);
         let larger = 1.0 / (3.0 * cam.distortion.min(0.0) * (x * x + y * y) + 1.0).max(0.1);
         Some(Image { x, y, ideal, blur, larger, scale, square, eye, pupil: (rx, ry), s, depth, focus })
@@ -251,33 +259,45 @@ impl Spot {
         row(mid - far - pixel)..row(mid + far + pixel)
     }
 
-    /// Lay it over one row of a picture that is `h` rows high.
-    pub fn draw(&self, r: &Prepared, lens: &Lens, row: usize, line: &mut [Overlay], h: usize, m: &mut Machine) {
-        let (turn, at) = (self.when.turn, self.when.at);
-        if turn.is_some_and(|turn| row % super::OF_ROW != turn) {
+    /// Lay one thing over one row of a picture that is `h` rows high: at the
+    /// instants `all` that this row shows of it together.
+    pub fn draw(all: &[Spot], r: &Prepared, lens: &Lens, row: usize, line: &mut [Overlay], h: usize, m: &mut Machine) {
+        let one = &all[0];
+        if one.when.turn.is_some_and(|turn| row % super::OF_ROW != turn) {
             return;
         }
-        let lens = &lens.with_errors(self.flaws);
+        let lens = &lens.with_errors(one.flaws);
         let w = line.len();
         let pixel = 2.0 / w as f32;
-        let hy = h as f32 / w as f32 - (row as f32 + at.1) * pixel;
-        let far = self.bounds(lens, pixel);
-        if (hy - self.image.y).abs() > far {
-            return;
-        }
+        let hy = |s: &Spot| h as f32 / w as f32 - (row as f32 + s.when.at.1) * pixel;
         let column = |x: f32| (((x + 1.0) / pixel).max(0.0) as usize).min(w);
-        for x in (column(self.image.x - far)..column(self.image.x + far + pixel)).step_by(LANES) {
+        let mut columns = w..0;
+        for s in all {
+            let far = s.bounds(lens, pixel);
+            if (hy(s) - s.image.y).abs() <= far {
+                columns = columns.start.min(column(s.image.x - far))..columns.end.max(column(s.image.x + far + pixel));
+            }
+        }
+        let mut seen: Vec<Seen> = Vec::with_capacity(all.len());
+        for x in columns.step_by(LANES) {
             let n = LANES.min(w - x);
-            let steps = Fx8::from_array(std::array::from_fn(|l| (x + l) as f32 + at.0));
-            let c = self.shine(lens, &r.scene.camera, steps * pixel - 1.0, Fx8::splat(hy), pixel);
-            if !c.share.max_comp().gt(Fx8::zero()).any() {
+            seen.clear();
+            seen.extend(all.iter().map(|s| {
+                let steps = Fx8::from_array(std::array::from_fn(|l| (x + l) as f32 + s.when.at.0));
+                s.shine(lens, &r.scene.camera, steps * pixel - 1.0, Fx8::splat(hy(s)), pixel)
+            }));
+            let share = seen.iter().fold(V3x8::zero(), |a, c| a + c.share);
+            if !share.max_comp().gt(Fx8::zero()).any() {
                 continue;
             }
-            let seen = if self.open { c.share } else { c.share * self.unblocked(r, &c, (row, x), n, pixel, m) };
-            let (light, hides) = ((seen * V3x8::splat(self.light)).to_lanes(), seen.to_lanes());
-            for (l, o) in line[x..x + n].iter_mut().enumerate() {
-                o.light += light[l];
-                o.left *= (1.0 - self.cover * hides[l].y).max(0.0);
+            let left = if one.open { V3x8::one() } else { Spot::unblocked(all, r, &seen, (row, x), n, pixel, m) };
+            for (s, c) in all.iter().zip(&seen) {
+                let seen = c.share * left;
+                let (light, hides) = ((seen * V3x8::splat(s.light)).to_lanes(), seen.to_lanes());
+                for (l, o) in line[x..x + n].iter_mut().enumerate() {
+                    o.light += light[l];
+                    o.left *= (1.0 - s.cover * hides[l].y).max(0.0);
+                }
             }
         }
     }
@@ -320,47 +340,56 @@ impl Spot {
         (o, self.face[0] + end - o)
     }
 
-    /// What reaches the pupil points of `c` of the thing's light, for pixels of
-    /// that `row` from that `column` on.
-    fn unblocked(&self, r: &Prepared, c: &Seen, (row, column): (usize, usize), n: usize, pixel: f32, m: &mut Machine) -> V3x8 {
-        let lit = c.share.max_comp().to_array();
-        let all: Vec<usize> = (0..n).filter(|&l| lit[l] > 0.0).collect();
+    /// The share of the thing's light that reaches the pupil points which it was
+    /// `seen` through at the instants `all`, for pixels of that `row` from that
+    /// `column` on. Instants that a row shows together ask together: each for itself
+    /// would often miss what shows of a lamp behind a leaf.
+    fn unblocked(all: &[Spot], r: &Prepared, seen: &[Seen], (row, column): (usize, usize), n: usize, pixel: f32, m: &mut Machine) -> V3x8 {
+        let one = &all[0];
+        let lit = seen.iter().fold(Fx8::zero(), |a, c| a + c.share.max_comp()).to_array();
+        let lanes: Vec<usize> = (0..n).filter(|&l| lit[l] > 0.0).collect();
         let first = (row * MOST_COLUMNS + column) as u32;
         let mut out = [V3::ZERO; LANES];
         // To a speck every line is the same.
-        if self.face[1] == V3::ZERO {
-            let sights = all.iter().map(|&l| self.sight_to(c, l, combine(self.seed, first + l as u32), None, pixel)).collect();
-            all.iter().zip(self.left(r, sights, m)).for_each(|(&l, left)| out[l] = left);
+        if one.face[1] == V3::ZERO {
+            let sights = lanes.iter().map(|&l| one.sight_to(&seen[0], l, combine(one.seed, first + l as u32), None, pixel)).collect();
+            lanes.iter().zip(one.left(r, sights, m)).for_each(|(&l, left)| out[l] = left);
             return V3x8::from_lanes(|l| out[l]);
         }
         // Those of one pixel are spread evenly over the exposure, the pixel and the
         // lamp, whatever the instants that they belong to.
-        let (When { rank, of, .. }, mut from) = (self.when, 0);
+        let (When { rank, of, .. }, mut from) = (one.when, 0);
+        let others = of / all.len();
         let mut ask = |of_all: usize, some: &[usize]| {
-            let each = (of_all / of).max(FEWEST);
+            let each = (of_all / others).max(FEWEST);
             let numbers = from + rank * each..from + (rank + 1) * each;
-            from += of * each;
+            from += others * each;
             let sights = some.iter().flat_map(|&l| {
-                let pixel_seed = combine(self.seed, first + l as u32);
-                numbers.clone().map(move |i| self.sight_to(c, l, pixel_seed, Some(i as u32), pixel))
+                let pixel_seed = combine(one.seed, first + l as u32);
+                numbers.clone().map(move |i| all[i % all.len()].sight_to(&seen[i % all.len()], l, pixel_seed, Some(i as u32), pixel))
             });
-            (each, self.left(r, sights.collect(), m))
+            (each, one.left(r, sights.collect(), m))
         };
-        let (each, told) = ask(RAYS, &all);
-        let mut seen = [None::<(f32, f32)>; LANES];
-        for (&l, told) in all.iter().zip(told.chunks(each)) {
-            out[l] = told.iter().fold(V3::ZERO, |a, v| a + *v) / each as f32;
-            seen[l] = told.iter().map(|v| (v.y, v.y)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        let (mut asked, told) = ask(RAYS, &lanes);
+        for (&l, told) in lanes.iter().zip(told.chunks(asked)) {
+            out[l] = told.iter().fold(V3::ZERO, |a, v| a + *v) / asked as f32;
         }
-        // An edge that a few lines have missed is found by those next to them.
-        let torn: Vec<usize> = all.iter().copied().filter(|&l| {
-            let near = seen[l.saturating_sub(1)..(l + 2).min(LANES)].iter().flatten();
-            near.copied().reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).is_some_and(|(least, most)| most - least > ALIKE)
-        }).collect();
-        if !torn.is_empty() {
-            let (more, told) = ask(MORE, &torn);
+        let of = |f: fn(f32, f32) -> f32| told.iter().map(|v| v.y).reduce(f).unwrap_or(0.0);
+        if of(f32::max) - of(f32::min) <= ALIKE {
+            return V3x8::from_lanes(|l| out[l]);
+        }
+        // An edge that all lines of one pixel have missed is found by those next to
+        // it. What little shows of a lamp is still bright, and takes more to tell.
+        let mut torn = lanes;
+        for many in [MORE, MOST] {
+            let (more, told) = ask(many, &torn);
             for (&l, told) in torn.iter().zip(told.chunks(more)) {
-                out[l] = told.iter().fold(out[l] * each as f32, |a, v| a + *v) / (each + more) as f32;
+                out[l] = told.iter().fold(out[l] * asked as f32, |a, v| a + *v) / (asked + more) as f32;
+            }
+            asked += more;
+            torn.retain(|&l| (1e-4..LITTLE).contains(&out[l].y));
+            if torn.is_empty() {
+                break;
             }
         }
         V3x8::from_lanes(|l| out[l])

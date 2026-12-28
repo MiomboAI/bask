@@ -36,6 +36,8 @@ const WIDER: f32 = 1.2;
 ///
 /// Focus runs away from the film towards the sides.
 const CURVATURE: f32 = 0.0045;
+/// It does so up to the corners of a picture: outside of that nobody has looked.
+const CORNER: f32 = 2.0;
 /// Red and blue meet behind green: green rims behind the focus, magenta ones
 /// in front of it. Only drawn lamps show this. Letting every ray stand for
 /// one colour tripled the colour noise, for fringes of half a pixel.
@@ -96,6 +98,7 @@ impl Lens<'_> {
     /// the focus than its errors are large, several places of the pupil throw light
     /// on one place of the disc, and `trace_back` finds but one of them.
     pub fn shown(&self, blur: f32, h2: f32) -> f32 {
+        let h2 = h2.min(CORNER);
         // How much closer together than without errors they are on the film.
         let closer = (0..=8).map(|i| i as f32 / 8.0).map(|r2| {
             let wider = self.spherical * (3.0 * r2 - 2.0 / 3.0) - self.zonal * (7.0 * r2.powi(3) - 0.4);
@@ -246,7 +249,7 @@ impl Lens<'_> {
     /// much they add to its blur radius, and the radius of the disc that they
     /// make of a point even so.
     pub fn near_focus(&self, h2: f32) -> (f32, f32) {
-        let (s, z) = (self.spherical, self.zonal);
+        let (h2, s, z) = (h2.min(CORNER), self.spherical, self.zonal);
         // From the mean of its square over the pupil.
         (h2 * self.curvature, (s * s / 18.0 + z * z * 0.09 - s * z * (2.0 / 15.0)).max(0.0).sqrt())
     }

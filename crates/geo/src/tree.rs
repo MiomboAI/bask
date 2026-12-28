@@ -50,7 +50,8 @@ pub struct Tree {
     pub leaf: f32,
     pub slim: f32,
     pub foliage: Foliage,
-    /// Built from leaves this many times larger, and fewer of everything.
+    /// Built from leaves this many times larger, and fewer of everything. From a
+    /// half down its leaves have an outline and a curve that can be looked at.
     pub coarse: f32,
     pub seed: u32,
 }
@@ -518,6 +519,9 @@ impl Growth<'_> {
         let n = side.cross(dir).norm();
         let w = len * self.t.slim * 0.5;
         let who = self.r.f();
+        if self.t.coarse <= 0.5 {
+            return self.whole_leaf(p, (dir, side, n), (len, w), who);
+        }
         let base = self.m.p.len() as u32;
         // The sides rise above the midrib, the tip droops.
         let mut corner = |s: f32, x: f32, wide: f32, lift: f32| {
@@ -538,6 +542,46 @@ impl Growth<'_> {
             for (a, b) in along.clone().zip(along.skip(1)) {
                 self.m.tri.push(if x < 0.0 { [base, b, a] } else { [base, a, b] });
                 self.m.slot.push(1);
+            }
+        }
+    }
+
+    /// One to be seen from near: it has a round outline with a tip, hangs in a curve
+    /// that is a little different every time, and its halves are not flat.
+    fn whole_leaf(&mut self, p: V3, (dir, side, n): (V3, V3, V3), (len, w): (f32, f32), who: f32) {
+        const RIB: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+        const SIDE: [(f32, f32); 6] = [(0.05, 0.30), (0.16, 0.65), (0.32, 0.83), (0.52, 0.78), (0.72, 0.54), (0.88, 0.24)];
+        let (droop, twist, fold) = (self.r.range(0.05, 0.45), self.r.range(-0.5, 0.5), self.r.range(0.12, 0.45));
+        let base = self.m.p.len() as u32;
+        // `x` counts half-widths from the midrib, and `s` the length from the stalk.
+        let mut corner = |s: f32, x: f32| {
+            let (sin, cos) = (twist * s).sin_cos();
+            let (across, over) = (side * cos + n * sin, n * cos - side * sin);
+            self.m.p.push(p + dir * (len * (s - 0.3 * droop * droop * s * s)) - n * (droop * len * s * s) + across * (x * w) + over * (fold * w * x.abs() * (1.0 - 0.4 * x.abs())));
+            self.m.n.push((over + dir * (2.0 * droop * s) - across * (fold * x.signum() * (1.0 - 0.8 * x.abs()) * x.abs().min(0.2) * 5.0)).norm());
+            self.m.uv.push(mark(who, x * 0.5 + 0.5, s));
+        };
+        RIB.iter().for_each(|&s| corner(s, 0.0));
+        for x in [-1.0, 1.0] {
+            SIDE.iter().for_each(|&(s, wide)| corner(s, x * wide));
+        }
+        for (x, first) in [(-1.0, base + 5), (1.0, base + 11)] {
+            // From the stalk to the tip, between midrib and outline.
+            let (mut i, mut k) = (0, None::<usize>);
+            while i < RIB.len() - 1 || k.map_or(0, |k| k + 1) < SIDE.len() {
+                let (rib, next) = (base + i as u32, k.map_or(0, |k| k + 1));
+                let edge = k.map(|k| first + k as u32);
+                let outward = next < SIDE.len() && (edge.is_none() || i == RIB.len() - 1 || SIDE[next].0 < RIB[i + 1]);
+                let new = if outward { first + next as u32 } else { rib + 1 };
+                if let Some(edge) = edge {
+                    self.m.tri.push(if x < 0.0 { [rib, new, edge] } else { [rib, edge, new] });
+                    self.m.slot.push(1);
+                }
+                if outward {
+                    k = Some(next);
+                } else {
+                    i += 1;
+                }
             }
         }
     }
@@ -662,6 +706,20 @@ mod tests {
         let trunk = area(&Tree { stubs: 0, ..pole(0.0, 1.0) }.mesh());
         let [broken, stout, whole] = [(0.0, 1.0), (0.0, 2.0), (1.0, 1.0)].map(|(w, s)| area(&pole(w, s).mesh()) - trunk);
         assert!(broken > 0.0 && stout > 2.0 * broken && whole > 3.0 * broken, "{trunk}: {broken} {stout} {whole}");
+    }
+
+    /// Leaves with an outline cover as much as plain ones, face the same way, and
+    /// belong to a tree with the same wood.
+    #[test]
+    fn leaves_to_be_seen_from_near_cover_as_much() {
+        let [plain, whole] = [1.0, 0.5].map(|coarse| Tree { height: 500.0, leaf: 7.0, limbs: 12, ..oak(coarse) }.mesh());
+        let ratio = green(&whole) / green(&plain);
+        assert!((0.85..1.25).contains(&ratio), "{ratio}");
+        let leaves: Vec<usize> = (0..whole.tri.len()).filter(|&t| whole.slot[t] == 1).collect();
+        assert!(leaves.len() > 3 * plain.slot.iter().filter(|s| **s == 1).count());
+        let agree = leaves.iter().filter(|&&t| whole.n[whole.tri[t][1] as usize].dot(whole.face_normal(t, 0.0)) > 0.0).count();
+        assert!(agree as f32 > 0.99 * leaves.len() as f32, "{agree} of {}", leaves.len());
+        assert!((whole.bounds().hi.y / plain.bounds().hi.y - 1.0).abs() < 0.2);
     }
 
     #[test]

@@ -604,13 +604,14 @@ mat needle color=rgb(.052,.080,.034)
 
 // A broad tree, or `tree birch`, `tree pine 18m`: a different one each time.
 // Without a number it is as high as its kind grows, 9 to 22 m. `tree bare` has
-// lost its leaves, `tree pine bare` its needles.
+// lost its leaves, `tree pine bare` its needles. `coarse .5` for one that stands
+// close to the lens: its leaves have a round outline and a curve.
 def tree h=0 birch=off pine=off fir=off palm=off bare=off coarse=1 crowd=1 kinds=12
   s = floor(0..99999)
   leafy = if(bare,0,1)
   if birch
     high = if(h>0,h,1500)*rnd(.88,1.1)
-    growth high high*.0105 bare .28 spread .42*crowd widest .35 limbs 36 twigs 12 sprigs 7 each 17*leafy angle 48 lift .25 hang .85 gnarl .42 leaf 7.5 slim .8 coarse coarse seed s birchbark leaves leafage
+    growth high high*.0105 bare .28 spread .42*crowd widest .35 limbs 36 twigs 12 sprigs 7 each 17*leafy angle 48 lift .25 hang .85 gnarl .42 leaf 7.5*min(1,sqrt(high/1300)) slim .8 coarse coarse seed s birchbark leaves leafage
   else if pine
     high = if(h>0,h,2000)*rnd(.88,1.1)
     growth high high*.0115 bare .5 spread .38*crowd widest .55 limbs 32 twigs 12 sprigs 8 each 6*leafy angle 82 lift .5 gnarl .6 leaf 11 slim .1 coarse coarse seed s tufts pinebark leaves needle
@@ -624,7 +625,7 @@ def tree h=0 birch=off pine=off fir=off palm=off bare=off coarse=1 crowd=1 kinds
     fronds 27/crowd length 400 width 170*crowd pairs 62/coarse slim .075*coarse lean 72 vary 58 curl 62 droop 46 bare .2 widest .4 seed s at high*.22*a,high,0 leafage
   else
     high = if(h>0,h,1500)*rnd(.88,1.1)
-    growth high high*.022 bare rnd(.17,.38) spread .95*crowd widest .5 forks 4 limbs 36 twigs 15 sprigs 8 each 17*leafy angle 60 lift .4 hang .1 gnarl .7 leaf 13 slim .6 coarse coarse seed s oakbark leaves leafage
+    growth high high*.022 bare rnd(.17,.38) spread .95*crowd widest .5 forks 4 limbs 36 twigs 15 sprigs 8 each 17*leafy angle 60 lift .4 hang .1 gnarl .7 leaf 13*min(1,sqrt(high/1300)) slim .6 coarse coarse seed s oakbark leaves leafage
 
 // The trunk of a pine that grew close to others, `d` cm thick: long and bare but
 // for the stubs of dead branches, its small crown far up. `sow trunk every 480`

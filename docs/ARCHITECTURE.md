@@ -374,7 +374,8 @@ tree, so no ray meets them but those inside of a drop, and a few paths aimed at
 each find what it sends to the lens. All this is laid over the filtered picture
 (`Frame::overlay`). A disc is drawn at sixteen instants, four in every row of the
 picture, or at one per pixel of its way if that is more, and in all rows. 32 lines a
-pixel ask what stands before the lamp, and 160 more along edges.
+pixel ask what stands before the lamp, 160 more along edges, and again more where only
+a sliver of it shows.
 
 Every small bright thing has one owner, and the others leave it out. What is seen
 straight is drawn by `bokeh`. Sun and moon in a sharp surface are `shine`, lamps in

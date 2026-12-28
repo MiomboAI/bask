@@ -13,16 +13,17 @@ const SIDE: usize = 96;
 
 /// Light in the rows of a picture with one small lamp whose disc is 74 pixels wide.
 /// During the exposure the camera turns until the lamp is `panned` pixels further
-/// left. Some of it is behind a board, if there is one, which has its edge at the
-/// first or the last number of cm as the shutter opens or closes.
-fn disc(panned: f32, board: Option<[f32; 2]>) -> Vec<f32> {
+/// left. Some of it is behind a board, if there is one, so many cm from the lens,
+/// which has its edge at the first or the last number of cm as the shutter opens or
+/// closes.
+fn disc(panned: f32, board: Option<(f32, [f32; 2])>) -> Vec<f32> {
     let lamp = v3(0.0, 0.0, -100.0);
     let bulb = Item { light: Some(0), xf: [Xf::translate(lamp); 2], ..item(shapes::sphere(0.05, 16), Default::default(), 1) };
     let mut items = vec![bulb];
-    if let Some(edges) = board {
+    if let Some((far, edges)) = board {
         let black = material(&[(Slot::ColorR, 0.0), (Slot::ColorG, 0.0), (Slot::ColorB, 0.0), (Slot::Spec, 0.0)], |_| {});
-        let xf = edges.map(|x| Xf::translate(v3(x + 10.0, -20.0, -60.0)));
-        items.push(Item { xf, ..item(shapes::rounded_box(v3(20.0, 40.0, 0.1), 0.0, 0), black, 2) });
+        let xf = edges.map(|x| Xf::translate(v3(x + 10.0, -20.0, -far)));
+        items.push(Item { xf, ..item(shapes::rounded_box(v3(20.0, 40.0, 0.01), 0.0, 0), black, 2) });
     }
     let mut camera = Camera { focal: 85.0, sensor: 5.0, fstop: 1.4, focus: [400.0; 2], blades: 0, flaws: 0.0, ..Camera::default() };
     let turn = panned * 2.0 / SIDE as f32 * camera.half_width();
@@ -50,7 +51,7 @@ fn what_stands_before_a_lamp_cuts_its_disc_cleanly() {
     let whole = disc(0.0, None);
     // At rest, and moving by 8 pixels of the disc.
     for edges in [[0.1, 0.1], [0.0, 0.26]] {
-        let cut = disc(0.0, Some(edges));
+        let cut = disc(0.0, Some((60.0, edges)));
         let left = |x: usize, y: usize| cut[y * SIDE + x] / whole[y * SIDE + x];
         let (one, fourth) = uneven(36..60, &left, 24..72);
         assert!(one < 0.07 && fourth < 0.015, "{edges:?}: {one} {fourth}");
@@ -58,6 +59,36 @@ fn what_stands_before_a_lamp_cuts_its_disc_cleanly() {
         let (a, b) = (left(26, 48), left(70, 48));
         assert!(a.min(b) < 0.01 && a.max(b) > 0.99, "{edges:?}: {a} {b}");
     }
+}
+
+/// Right behind a leaf every pixel sees a little of the lamp, and as much as the
+/// pixel next to it.
+#[test]
+fn a_lamp_behind_an_edge_has_no_dots() {
+    let whole = disc(0.0, None);
+    let cut = disc(0.0, Some((99.0, [-0.03, -0.03])));
+    let left = |x: usize, y: usize| cut[y * SIDE + x] / whole[y * SIDE + x];
+    for x in [30, 40, 48, 56, 66] {
+        let all: Vec<f32> = (30..66).map(|y| left(x, y)).collect();
+        let mean = all.iter().sum::<f32>() / all.len() as f32;
+        let noise = (all.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / all.len() as f32).sqrt();
+        assert!((0.02..0.6).contains(&mean) && noise < 0.004 + 0.07 * mean, "{x}: {mean} {noise}");
+    }
+}
+
+/// A lens that bends straight lines never shows what is far aside. Lamps there are
+/// neither drawn nor cost anything: one of them had a disc 200 pictures wide.
+#[test]
+fn lamps_far_aside_do_not_show() {
+    let at = |x: f32| {
+        let lamp = v3(x, 20.0, -100.0);
+        let bulb = Item { light: Some(0), xf: [Xf::translate(lamp); 2], ..item(shapes::sphere(0.05, 16), Default::default(), 1) };
+        let camera = Camera { focal: 50.0, sensor: 12.0, fstop: 1.4, focus: [400.0; 2], distortion: -0.012, xf: [Xf::ID, Xf::look_at(V3::ZERO, v3(1e-4, 0.0, -1.0), V3::Y)], ..Camera::default() };
+        let scene = Scene { items: vec![bulb], lights: vec![Light::new(LightShape::Sphere { c: lamp, r: 0.05 }, V3::splat(1000.0))], camera, ..Scene::default() };
+        let set = Settings { w: SIDE, h: SIDE, spp: 1, bounces: 2, ..Settings::default() };
+        render(&scene, &mut ShotCache::default(), &set).beauty().iter().map(|p| p.y).fold(0.0, f32::max)
+    };
+    assert!(at(-20.0) == 0.0 && at(-60.0) == 0.0 && at(-400.0) == 0.0 && at(9.0) == 0.0);
 }
 
 #[test]

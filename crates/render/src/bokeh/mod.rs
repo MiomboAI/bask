@@ -107,12 +107,15 @@ impl Bokeh {
             return;
         }
         f.overlay.resize(w * h, Overlay::NOTHING);
-        let rows: Vec<_> = spots.iter().map(|s| s.rows(w, h, &lens)).collect();
+        // What a row shows of a thing that stands still is drawn together.
+        let together: Vec<&[Spot]> = spots.chunk_by(|a, b| a.when.turn.is_some() && b.when.turn == a.when.turn && b.when.rank == a.when.rank + 1).collect();
+        let rows = |all: &[Spot]| all.iter().map(|s| s.rows(w, h, &lens)).reduce(|a, b| a.start.min(b.start)..a.end.max(b.end)).unwrap_or(0..0);
+        let rows: Vec<_> = together.iter().map(|all| rows(all)).collect();
         par::chunks_mut(&mut f.overlay, w * BAND, |band, lines| {
             let mut machine = Machine::default();
-            for (spot, _) in spots.iter().zip(&rows).filter(|(_, r)| r.start < (band + 1) * BAND && r.end > band * BAND) {
+            for (all, _) in together.iter().zip(&rows).filter(|(_, r)| r.start < (band + 1) * BAND && r.end > band * BAND) {
                 for (k, line) in lines.chunks_mut(w).enumerate() {
-                    spot.draw(r, &lens, band * BAND + k, line, h, &mut machine);
+                    Spot::draw(all, r, &lens, band * BAND + k, line, h, &mut machine);
                 }
             }
         });
@@ -172,7 +175,7 @@ impl When {
 fn instants(far: f32) -> Vec<When> {
     if far <= STILL {
         let one = |k: usize| {
-            let (turn, rank) = (k % OF_ROW, k / OF_ROW);
+            let (turn, rank) = (k / OF_ROW, k % OF_ROW);
             // Each row has one from every fourth of the exposure and of the pixel. On
             // the whole none is earlier or further left than another: a row that looks
             // late in one fourth looks early in the next, or edges would have a comb.

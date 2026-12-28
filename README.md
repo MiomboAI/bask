@@ -52,7 +52,7 @@ whole text of the film is:
 
 | ![Sunlight in a swimming pool](docs/stills/pool.jpg) | ![Lamps in trees at night, out of focus](docs/stills/lamps.jpg) | ![The sun going down over the sea](docs/stills/sunset.jpg) |
 |:---:|:---:|:---:|
-| [`pool.em`](scenes/pool.em), 91 tokens | [`lamps.em`](scenes/lamps.em), 201 tokens | [`sunset.em`](scenes/sunset.em), 82 tokens |
+| [`pool.em`](scenes/pool.em), 91 tokens | [`lamps.em`](scenes/lamps.em), 203 tokens | [`sunset.em`](scenes/sunset.em), 82 tokens |
 | ![Pines in winter fog with the sun behind them](docs/stills/pines.jpg) | ![Raindrops on a window, the lights of a street behind it](docs/stills/window.jpg) | ![A little whisky in a tasting glass](docs/stills/whisky.jpg) |
 | [`pines.em`](scenes/pines.em), 131 tokens | [`window.em`](scenes/window.em), 99 tokens | [`whisky.em`](scenes/whisky.em), 70 tokens |
 | ![A red candle in the dark](docs/stills/candle.jpg) | ![A forest in the morning, sunbeams in the mist](docs/stills/forest.jpg) | ![Calm water in the evening sun](docs/stills/calm.jpg) |
