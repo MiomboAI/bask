@@ -54,6 +54,9 @@ pub struct Sight {
     pub bottom: f32,
     /// Diameter of the blur where it is sharpest, in thousandths of the width.
     pub blur: f32,
+    /// Share of it that is beyond the edges of the picture. What would not fit
+    /// into that at all has none.
+    pub outside: f32,
 }
 
 impl Sight {
@@ -150,6 +153,10 @@ impl Picture<'_> {
     fn sight(&self, l: &Listed) -> Option<Sight> {
         let (w, h, cam, solid) = (self.w, self.h, &self.scene.camera, &l.it.solid);
         let eye = cam.xf[0].o;
+        // A hidden lamp only lights the picture.
+        if solid.group.solids().all(|(p, _)| p.off_camera) {
+            return None;
+        }
         let mut all = 0;
         let (mut left, mut right, mut top, mut bottom) = (w, 0, h, 0);
         let mut blur = f32::INFINITY;
@@ -181,6 +188,7 @@ impl Picture<'_> {
             top: top as f32 / h as f32,
             bottom: bottom as f32 / h as f32,
             blur: if seen.is_empty() { 0.0 } else { blur * 1000.0 },
+            outside: outside(cam, w as f32 / h as f32, solid.outline()),
         })
     }
 }
@@ -323,6 +331,27 @@ pub(crate) fn direction(cam: &Camera, x: f32, y: f32, w: usize, h: usize) -> V3 
     let k = cam.half_width() * 2.0 / w as f32;
     let m = &cam.xf[0];
     (m.x * ((x - w as f32 * 0.5) * k) + m.y * ((h as f32 * 0.5 - y) * k) - m.z).norm()
+}
+
+/// How much of what these points enclose is outside the frame, by its extent
+/// to the side and upwards.
+fn outside(cam: &Camera, aspect: f32, points: &[V3]) -> f32 {
+    let (m, half) = (&cam.xf[0], cam.half_width());
+    let mut all = Aabb::EMPTY;
+    for p in points {
+        let d = *p - m.o;
+        let far = -d.dot(m.z);
+        if far < 1e-3 {
+            return 0.0;
+        }
+        all.grow(v3(d.dot(m.x) / half, d.dot(m.y) / half * aspect, 0.0) / far);
+    }
+    let size = all.size();
+    if points.is_empty() || size.x.max(size.y) > 2.0 {
+        return 0.0;
+    }
+    let within = |lo: f32, hi: f32| ((hi.min(1.0) - lo.max(-1.0)) / (hi - lo).max(1e-6)).clamp(0.0, 1.0);
+    1.0 - within(all.lo.x, all.hi.x) * within(all.lo.y, all.hi.y)
 }
 
 /// Does the way from `o` along `d` lead through a box?

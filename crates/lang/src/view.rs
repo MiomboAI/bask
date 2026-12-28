@@ -690,6 +690,11 @@ impl Rig {
         })
     }
 
+    /// Whether it looks at a point rather than at a thing.
+    pub fn aimed(&self) -> bool {
+        self.view.at.is_some()
+    }
+
     /// The lens, in mm, that would frame the subject as asked from where the
     /// room holds the camera.
     pub fn cramped(&self) -> Option<f32> {

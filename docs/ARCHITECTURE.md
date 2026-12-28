@@ -64,8 +64,11 @@ is built for every instant, unseen by the camera, so that light can move.
 `survey` tells of a shot what the camera sees of each thing and what that is made
 of, and what lights it, and `survey/footing` what hangs in the air or is sunk in
 what it should stand on: how far each thing would have to be lifted to rest on
-what is under it. What the library itself draws in the air is meant so. `events` tells what happens in it, from what the
-simulations did (`sims/acts`) and from what is elsewhere later. Both go by the
+what is under it. What the library itself draws in the air is meant so. How much
+of a thing is beyond the edge of the picture counts as a mistake only where the
+camera looks at a point and most other things are whole. `events` tells what
+happens in it, from what the simulations did (`sims/acts`) and from what is
+elsewhere later. Both go by the
 names of `listed`, which tells many copies of one thing as one. `proofread`
 collects every mistake of a film. `lexicon` explains a word of the library from
 its definition, the comment above that, which every word has, and the thing

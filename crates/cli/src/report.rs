@@ -161,7 +161,8 @@ pub fn complaints(v: &Survey) -> Vec<String> {
     let cramped = v.cramped.filter(|_| v.things).map(|f| format!("no room to step back so far: a {f:.0}mm lens would show as much"));
     let under = v.buried_in.iter().map(|o| format!("the camera is in or under {o}"));
     // Lamps far out of focus are a picture in themselves.
-    let blurred = !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > 3.0) && v.lighting.lamps.iter().all(|l| l.from.is_some());
+    let glows = |o: &Sight| v.lighting.lamps.iter().any(|l| l.name == o.name);
+    let blurred = !v.sights.is_empty() && v.sights.iter().all(|o| o.blur > SOFT && !glows(o));
     let unseen = v.things && !v.sights.iter().chain(&v.later).any(Sight::shows);
     // What never shows at all is told among what is missing.
     let gone = |e: &Event| !v.seen(e).is_some_and(Sight::shows) && v.missed.iter().all(|m| m.name != e.name);
@@ -177,7 +178,26 @@ pub fn complaints(v: &Survey) -> Vec<String> {
     // From within a thing that is all one sees.
     let missed: Vec<Missed> = v.missed.iter().filter(|m| m.by.as_ref().is_none_or(|by| !v.buried_in.contains(by))).cloned().collect();
     let missed = if unseen { vec![] } else { missing(&missed) };
-    footing.into_iter().chain(cuts).chain(cramped).chain(under).chain(missed).chain(lost).chain(picture).chain(exposed(v)).collect()
+    footing.into_iter().chain(cuts).chain(cramped).chain(under).chain(missed).chain(halved(v)).chain(lost).chain(picture).chain(exposed(v)).collect()
+}
+
+/// From a blur of so many thousandths of the picture's width a thing is out of
+/// focus.
+const SOFT: f32 = 3.0;
+/// More than this share of a thing beyond the edge of the picture is more than
+/// one lets it take off.
+const HALVED: f32 = 0.33;
+
+/// `cut off by the edge of the picture: ring (45% of it)`. Where the camera
+/// looks at a point, nobody has seen to it that things are in the frame. Where
+/// most of them run out of it, the shot is a close one and meant so.
+fn halved(v: &Survey) -> Option<String> {
+    let stays = |o: &Sight| v.later.iter().any(|l| l.name == o.name && l.outside > HALVED);
+    let there = v.sights.iter().filter(|o| o.count == 1 && o.shows() && o.blur < SOFT);
+    let (cut, whole): (Vec<&Sight>, Vec<&Sight>) = there.partition(|o| o.outside > HALVED && stays(o));
+    let all: Vec<String> = cut.iter().map(|o| format!("{} ({:.0}% of it)", o.name, 100.0 * o.outside)).collect();
+    let cure = "if that is meant, aim on what the shot is about by its name";
+    (v.aimed && !cut.is_empty() && cut.len() < whole.len()).then(|| format!("cut off by the edge of the picture: {}; {cure}", few(&all)))
 }
 
 /// `nothing you made is in focus: that is at 30 cm, mug at 153 cm`
@@ -262,7 +282,10 @@ mod tests {
             (film(ball, "shot 1s 50mm on a ev 5"), "ev 5: the picture is 32 times as bright as the light asks for"),
             (film(ball, "shot 1s 50mm from 0,20,0 on b"), "the camera is in or under a"),
             (film(ball, "shot 1s 85mm f1.4 on a focus 30"), "nothing you made is in focus: that is at 29 cm, a at "),
+            // A lamp that only lights the picture is not what it shows.
+            (film(&format!("{ball}\npanel 90,90 nits 3000 hidden at 0,60,-90"), "shot 1s 85mm f1.4 on a focus 30"), "nothing you made is in focus: that is at 29 cm, a at "),
             (film(ball, "shot 1s 50mm from 0,90,300 to 0,90,900"), "nothing you made is in the picture"),
+            (film(&format!("{ball}\nc = box 20 green at -60,0"), "shot 1s 50mm from -50,60,300 to -50,20,0"), "cut off by the edge of the picture: b ("),
             ("table\nmug at 0,90,0\nshot 1s 35mm on table".into(), "mug hangs 16 cm above table: without a height it stands there"),
             ("sheet 900,900\na = box 40 at 0,0\nb = box 40 red at 60,-20,0\nsun 40 left\nshot 1s on a".into(), "b is 20 of 40 cm deep in sheet: without a height it stands there"),
         ];
@@ -281,6 +304,10 @@ mod tests {
             "void\nball 5 at 0,20,0\nball 5 at 30,-9,0\nshot 1s".into(),
             film("b = box 60,3,60 oak at 70,40,0\nc = cyl 2 40 steel at 70,0,0", "shot 1s 35mm on a b"),
             film("bulb 3 lumens 400 at 0,190,90\nbulb 3 lumens 400 at 60,30,0", SHOT),
+            film(&format!("{ball}\npanel 90,90 nits 3000 hidden at -90,60,-90"), "shot 1s 50mm from 0,60,300 to 0,20,0"),
+            // What the shot is about is named; or most runs out of the frame.
+            film(&format!("{ball}\nc = box 20 green at -60,0"), "shot 1s 50mm from -50,60,300 on c"),
+            film(&format!("{ball}\nc = box 30 green at -60,0"), "shot 1s 50mm f16 from 0,60,170 to 0,10,0"),
             "table\n  mug with coffee\n    spoon in mug\n  plate\n    pile 5 apple\n  candle\nshot 1s".into(),
             "wall = box 300,240,10 at 0,-3,-60\nbox 60,40,3 oak at 0,120,-53.4\nsheet 900,900 at 0,0,0\nsun 40 left\nshot 1s 28mm on wall".into(),
         ];

@@ -484,6 +484,9 @@ pub struct Survey {
     pub touching: Vec<(String, String)>,
     /// Objects the camera is in or under when the shot begins.
     pub buried_in: Vec<String>,
+    /// The film itself says at which point the camera looks, and not at which
+    /// of its things.
+    pub aimed: bool,
     /// The lens that would show as much as was asked for, if the walls keep
     /// the camera from stepping back.
     pub cramped: Option<f32>,
@@ -749,6 +752,7 @@ impl Stage<'_> {
             touching: outlines::touching(first, camera, self.aspect()),
             buried_in: survey::buries(first, camera.xf[0].o),
             cramped: self.rig.cramped(),
+            aimed: self.rig.aimed(),
             sights,
             later,
             missed,
