@@ -35,8 +35,7 @@ and enlarge whatever parts you like, as often as you like, but not change
 anything else about them. Ask yourself whether light, shadow and reflections
 agree with each other, how things touch and what they stand on, whether stuffs
 look like what they are, whether wear, dirt and disorder are where they would be,
-and how the picture goes out of focus. A photograph may be odd, staged,
-overexposed or noisy. A rendered picture may be plain and convincing.
+and how the picture goes out of focus.
 
 ## Your answer
 
