@@ -2,7 +2,7 @@
 //!
 //! It takes hardly any light, and no picture shows it. But the disc of a small
 //! lamp far out of focus is a picture of the lens itself, as the lamp shines
-//! through it, and every speck is there. Only the largest are dark spots. On its way
+//! through it, and there one or two of them are. Only the largest are dark spots. On its way
 //! to the film light is bent around the others, and those are faint rings with a
 //! bright middle. Few specks lie where the iris is: light for another place on the
 //! film passes another part of the outer glasses, so no two discs show the same.
@@ -26,13 +26,13 @@ pub struct Speck {
 
 /// So many specks lie on an ordinary lens, as far out as light for a corner passes at
 /// f/1.4.
-const SPECKS: f32 = 240.0;
+const SPECKS: f32 = 30.0;
 const FAR: f32 = 2.5;
 /// The outer glasses of a lens before and behind the iris, and two inner ones,
 /// which gather less.
 const GLASSES: [f32; 6] = [0.9, 0.9, 0.9, -0.75, -0.75, 0.3];
 /// The smallest speck, and the largest that nobody has wiped off.
-const SIZES: (f32, f32) = (0.005, 0.045);
+const SIZES: (f32, f32) = (0.005, 0.03);
 
 /// Those on one lens.
 pub fn specks(make: &Make) -> Vec<Speck> {
@@ -44,7 +44,7 @@ pub fn specks(make: &Make) -> Vec<Speck> {
                 at: (far * turn.cos(), far * turn.sin()),
                 radius: (SIZES.0 * (1.0 - r.f()).powf(-0.6)).min(SIZES.1),
                 // Most are thin and let nearly all of it through.
-                dark: 0.05 + 0.85 * r.f().powi(3),
+                dark: 0.03 + 0.4 * r.f().powi(3),
                 shift: GLASSES[(r.f() * GLASSES.len() as f32) as usize],
             }
         })
@@ -167,8 +167,8 @@ mod tests {
         let all = |number: f32, soft: f32| (-2..=2).flat_map(|k| disc(k as f32 * 0.4, number, soft)).collect::<Vec<_>>();
         let (large, small) = (all(400.0, 0.0), all(3.0, 0.0));
         let least = |v: &[f32]| v.iter().copied().fold(1.0, f32::min);
-        assert!(least(&large) < 0.85 && mean(&large) > 0.98, "{} {}", least(&large), mean(&large));
-        assert!(least(&small) > 0.9, "{}", least(&small));
+        assert!(least(&large) < 0.96 && mean(&large) > 0.995, "{} {}", least(&large), mean(&large));
+        assert!(least(&small) > 0.98, "{}", least(&small));
         assert!(least(&all(400.0, 0.4)) > 0.97, "a wide lamp");
     }
 

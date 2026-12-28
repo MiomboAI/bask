@@ -111,7 +111,8 @@ impl<'a> Lens<'a> {
             let wider = self.spherical * (3.0 * r2 - 2.0 / 3.0) - self.zonal * (7.0 * r2.powi(3) - 0.4);
             if blur > 0.0 { -wider } else { wider }
         });
-        let most = closer.fold(0.0, f32::max) + if blur > 0.0 { -self.axial[0].min(self.axial[2]) } else { self.curvature * h2 };
+        let (short, long) = (self.axial.iter().copied().fold(0.0, f32::min), self.axial.iter().copied().fold(0.0, f32::max));
+        let most = closer.fold(0.0, f32::max) + if blur > 0.0 { -short } else { self.curvature * h2 + long };
         // Of `room` or all, whichever is less, but never with a jolt.
         let room = ROOM * blur.abs() / most.max(1e-9);
         if room > 100.0 { 1.0 } else { room / (1.0 + room.powi(4)).powf(0.25) }

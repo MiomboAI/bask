@@ -457,7 +457,7 @@ mod tests {
     use crate::camera;
     use em_base::sampler::Sampler8;
     use em_base::{Ix8, LANES};
-    use em_scene::{Item, Material};
+    use em_scene::{Item, Make, Material};
     use std::sync::Arc;
 
     /// A camera at the origin focused at 100 cm and one lamp at `c`.
@@ -477,6 +477,8 @@ mod tests {
             no_shadow: false,
             off_camera: false,
         };
+        // Rays know nothing of what lies on the glass.
+        let camera = Camera { make: Make { polish: 0.0, dust: 0.0, coma: 0.0, slanted: [0.0; 2], ..Make::default() }, ..camera };
         Scene { items: vec![item], lights: vec![light], camera, ..Scene::default() }
     }
 

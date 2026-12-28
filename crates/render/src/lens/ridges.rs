@@ -1,11 +1,11 @@
 //! Fine rings in large blur discs, like those of a cut onion.
 //!
-//! One glass of a modern lens is pressed in a mould that was turned on a lathe,
-//! and the tool has left ridges a few millionths of a millimetre high. In focus
-//! nobody can tell. On the way to a blurred disc the light has room to gather
-//! behind some ridges and to part behind others. How much it does goes by
-//! Fresnel's number (`rings`), so that a disc shows some ten rings, no matter
-//! which the tool has left most of.
+//! One glass of some lenses is pressed in a mould that was turned on a lathe. The tool
+//! has a round tip and moves on by the same step with every turn, so it leaves groove
+//! after groove with a sharp ridge between them, a few millionths of a millimetre
+//! high. In focus nobody can tell. On the way to a blurred disc the light of a groove
+//! parts a little, and some of it gathers behind the ridges: the disc is even but for
+//! thin lines. How much there is of that goes by Fresnel's number (`rings`).
 
 use super::rings::{band_mean, over_bands};
 use em_base::hash::{combine, Rng};
@@ -14,23 +14,27 @@ use em_scene::Make;
 use std::array::from_fn;
 use std::f32::consts::{PI, TAU};
 
-/// So many kinds of ridges, as many to the radius of the pupil at f/2.
-const KINDS: usize = 28;
-const FINE: (f32, f32) = (3.0, 60.0);
-/// How far a kind of ten to the radius delays the light, in radians. Finer ones
-/// are flatter; wider ones are faults that the maker of the mould can measure, and
-/// has polished away.
-const HIGH: f32 = 0.026;
-const USUAL: f32 = 10.0;
-
-/// Kinds that a lamp blurs about alike go together.
+/// A row of grooves is made of so many waves, each as many times as fine as the first,
+/// of which those go together that a lamp blurs about alike.
+const WAVES: usize = 6;
 const GROUPS: usize = 4;
+const GROUP: [usize; WAVES] = [0, 1, 2, 2, 3, 3];
+const MIDDLE: [f32; GROUPS] = [1.0, 2.0, 3.4, 5.4];
+/// No table shows more of them to the radius.
+const FINEST: f32 = 90.0;
+
+/// Steps of the tool differ by this share, and ridges in height by this factor.
+const DRIFT: f32 = 0.03;
+const HEIGHTS: f32 = 1.5;
+/// How uneven the rings of a lens with `ridges` 1 make a disc with one of these numbers.
+const UNEVEN: f32 = 0.012;
+const LARGE: (f32, f32) = (150.0, 600.0);
 
 /// Rows by Fresnel's number at f/2, so many for every doubling, and how far out
 /// they go, in radii of the pupil there.
 const NUMBERS: (f32, f32) = (6.0, 6000.0);
 const ROWS: f32 = 8.0;
-const ACROSS: usize = 256;
+const ACROSS: usize = 512;
 const FAR: f32 = 2.0;
 
 type Groups = [V3; GROUPS];
@@ -42,39 +46,50 @@ const DOT: f32 = 0.03;
 /// the light.
 pub struct Table {
     rows: Vec<[Groups; ACROSS + 1]>,
+    /// Ridges to the radius.
+    many: f32,
     dot: f32,
-}
-
-/// How many ridges there are to the radius, `at` 0 to 1 of all kinds.
-fn fine(at: f32) -> f32 {
-    FINE.0 * (FINE.1 / FINE.0).powf(at)
 }
 
 impl Table {
     pub fn new(make: &Make) -> Table {
-        let mut r = Rng::new(if make.seed == 0 { 0x6f6e_696f } else { combine(0x6f6e_696f, make.seed) });
-        let kinds: Vec<(f32, f32, f32)> = (0..KINDS)
-            .map(|k| {
-                let many = fine((k as f32 + r.f()) / KINDS as f32);
-                let flat = (USUAL / many).powf(if many > USUAL { 0.8 } else { -2.0 });
-                (many, make.ridges * HIGH * flat * r.gauss(), TAU * r.f())
-            })
-            .collect();
-        // How far each has turned from ring to ring of the table is the same in all rows.
-        let turned: Vec<[f32; KINDS]> = (0..=ACROSS).map(|x| from_fn(|k| (TAU * kinds[k].0 * (x as f32 * FAR / ACROSS as f32) + kinds[k].2).cos())).collect();
-        let row = |j: usize| {
+        if make.ridges == 0.0 {
+            return Table { rows: vec![], many: make.feed, dot: 0.0 };
+        }
+        let mut r = Rng::new(combine(0x6f6e_696f, make.seed));
+        let slow: [(f32, f32, f32); 3] = from_fn(|_| (0.5 + 2.0 * r.f(), TAU * r.f(), r.gauss()));
+        let heights: Vec<f32> = (0..(make.feed * FAR * 1.5) as usize + 4).map(|_| HEIGHTS.powf(r.gauss())).collect();
+        // How far it is from one ridge to the next, and how high they are there.
+        let near = |x: usize| {
+            let far = x as f32 * FAR / ACROSS as f32;
+            let late: f32 = slow.iter().map(|(often, from, much)| much / (3f32.sqrt() * TAU * often) * (TAU * often * far + from).sin()).sum();
+            let step = (make.feed * (far + DRIFT * late) + 0.5).max(0.0);
+            let (last, on) = ((step as usize).min(heights.len() - 2), step.fract());
+            (on, heights[last] * (1.0 - on) + heights[last + 1] * on)
+        };
+        let near: Vec<(f32, f32)> = (0..=ACROSS).map(near).collect();
+        let waves: Vec<f32> = (1..=WAVES).map(|k| k as f32).filter(|k| k * make.feed <= FINEST).collect();
+        let row = |j: usize| -> [Groups; ACROSS + 1] {
             let number = NUMBERS.0 * 2f32.powf(j as f32 / ROWS);
-            // What each kind does to a band of colour at this number.
-            let deep: Vec<V3> = kinds.iter().map(|(many, high, _)| over_bands(|wave| 2.0 * high * (PI * many * many * wave / (number * band_mean())).sin())).collect();
+            // What each wave does to a band of colour at this number.
+            let deep: Vec<V3> = waves.iter().map(|k| over_bands(|wave| (PI * (k * make.feed).powi(2) * wave / (number * band_mean())).sin() / (k * k))).collect();
             from_fn(|x| {
                 let mut all = [V3::ZERO; GROUPS];
-                for (k, deep) in deep.iter().enumerate() {
-                    all[k * GROUPS / KINDS] += *deep * turned[x][k];
+                for ((k, deep), group) in waves.iter().zip(&deep).zip(GROUP) {
+                    all[group] += *deep * ((TAU * k * near[x].0).cos() * near[x].1);
                 }
                 all
             })
         };
-        Table { rows: (0..=((NUMBERS.1 / NUMBERS.0).log2() * ROWS) as usize + 1).map(row).collect(), dot: make.dot }
+        let mut rows: Vec<_> = (0..=((NUMBERS.1 / NUMBERS.0).log2() * ROWS) as usize + 1).map(row).collect();
+        // As uneven as wanted over the pupil at f/2, on average over the numbers of large
+        // discs: by itself a feed may show no trace at one of them.
+        let of = |number: f32| ((number / NUMBERS.0).log2() * ROWS) as usize;
+        let large = rows[of(LARGE.0)..of(LARGE.1)].iter().flat_map(|row| row[..ACROSS / FAR as usize].iter().enumerate());
+        let (squares, area) = large.fold((0.0, 0.0), |(s, a), (x, all)| (s + all.iter().map(|v| v.y).sum::<f32>().powi(2) * x as f32, a + x as f32));
+        let high = make.ridges * UNEVEN / (squares / area).sqrt().max(1e-9);
+        rows.iter_mut().flatten().flatten().for_each(|v| *v = *v * high);
+        Table { rows, many: make.feed, dot: make.dot }
     }
 
     /// How much brighter the dot makes it so `far` from the middle: a bump that light
@@ -99,8 +114,8 @@ impl Ridges {
     /// Those with Fresnel's `number`, at f/2. The lamp has an image of the radius
     /// `soft`, in radii of the pupil there, which blurs the rings, the finest first.
     pub fn new(table: &Table, number: f32, soft: f32) -> Ridges {
-        let left: [f32; GROUPS] = from_fn(|g| (-0.5 * (PI * fine((g as f32 + 0.5) / GROUPS as f32) * soft).powi(2)).exp());
-        if number < NUMBERS.0 || left[0] < 0.02 {
+        let left: [f32; GROUPS] = from_fn(|g| (-0.5 * (PI * table.many * MIDDLE[g] * soft).powi(2)).exp());
+        if table.rows.is_empty() || number < NUMBERS.0 || left[0] < 0.02 {
             return Ridges(vec![]);
         }
         let y = (number.min(NUMBERS.1) / NUMBERS.0).log2() * ROWS;
@@ -130,26 +145,39 @@ impl Ridges {
 mod tests {
     use super::*;
 
+    /// The light of a disc from its middle outwards, less one: its mean, its spread, and
+    /// whether bright lines stand out (above 0) or dark ones.
+    fn disc(make: &Make, number: f32, soft: f32) -> (f32, f32, f32) {
+        let rings = Ridges::new(&Table::new(make), number, soft);
+        let all: Vec<(f32, f32)> = (0..2000).map(|i| (i as f32 + 0.5) / 2000.0).map(|far| (rings.at(Fx8::splat(far)).lane(0).y - 1.0, far)).collect();
+        let mean = |of: &dyn Fn(f32) -> f32| all.iter().map(|(v, w)| of(*v) * w).sum::<f32>() / all.iter().map(|v| v.1).sum::<f32>();
+        let off = mean(&|v| v);
+        let spread = mean(&|v| (v - off).powi(2)).sqrt();
+        (off, spread, mean(&|v| (v - off).powi(3)) / spread.max(1e-9).powi(3))
+    }
+
     #[test]
     fn large_discs_have_faint_rings_and_all_their_light() {
-        for number in [8.0f32, 40.0, 150.0, 300.0, 1000.0, 5000.0] {
-            let of = |soft: f32| {
-                let rings = Ridges::new(&Table::new(&Make::default()), number, soft);
-                let (mut sum, mut squares, mut area) = (0.0, 0.0, 0.0);
-                for i in 0..2000 {
-                    let far = (i as f32 + 0.5) / 2000.0;
-                    let off = rings.at(Fx8::splat(far)).lane(0).y - 1.0;
-                    sum += off * far;
-                    squares += off * off * far;
-                    area += far;
-                }
-                (sum / area, (squares / area).sqrt())
-            };
-            let (off, rings) = of(0.0);
-            // Small discs have the fewest: only wide ridges would show in them.
-            assert!(off.abs() < 0.015 && (0.008..0.13).contains(&rings), "{number}: {off} {rings}");
-            // A wide lamp has none.
-            assert!(of(0.5).1 < 1e-3);
+        for feed in [6.0, 12.0, 25.0, 40.0] {
+            let make = Make { ridges: 1.0, feed, seed: 3, ..Make::default() };
+            for number in [8.0f32, 40.0, 150.0, 300.0, 1000.0, 5000.0] {
+                let (off, rings, _) = disc(&make, number, 0.0);
+                assert!(off.abs() < 0.006 && rings < 0.05, "{feed}, {number}: {off} {rings}");
+            }
+            let large = [150.0, 210.0, 300.0, 420.0, 600.0].map(|n| disc(&make, n, 0.0).1.powi(2)).iter().sum::<f32>() / 5.0;
+            assert!((0.6..1.6).contains(&(large.sqrt() / UNEVEN)), "{feed}: {}", large.sqrt());
+            // A wide lamp has none, and a lens without ridges neither.
+            assert!(disc(&make, 300.0, 0.5).1 < 1e-3 && disc(&Make { ridges: 0.0, ..make }, 300.0, 0.0).1 == 0.0);
+        }
+    }
+
+    /// Light that is not yet far from wide grooves is even, with thin bright lines.
+    #[test]
+    fn ridges_are_lines_and_no_waves() {
+        for seed in 1..6 {
+            let make = Make { ridges: 1.0, feed: 7.0, seed, ..Make::default() };
+            let (_, _, bright) = disc(&make, 600.0, 0.0);
+            assert!(bright > 1.0, "{seed}: {bright}");
         }
     }
 }

@@ -54,9 +54,9 @@ impl Default for Camera {
 }
 
 impl Camera {
-    /// The same with lens number `n` of all there are (`Make::number`).
+    /// The same with lens number `n` of all that are used at its stop (`Make::number`).
     pub fn with_lens(self, n: u32) -> Camera {
-        let (make, iris) = Make::number(n);
+        let (make, iris) = Make::number(n, self.fstop);
         let (blades, cat_eye) = iris.unwrap_or((self.blades, self.cat_eye));
         Camera { make, blades, cat_eye, ..self }
     }

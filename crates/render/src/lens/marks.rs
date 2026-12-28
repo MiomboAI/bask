@@ -9,10 +9,6 @@ use em_base::{Fx8, V3x8};
 use em_scene::Make;
 use std::sync::{Arc, Mutex};
 
-/// How far from the middle of the glass that was pressed in a mould light for the
-/// side of the picture passes, in radii of the pupil at f/2.
-const MOULDED: f32 = 0.15;
-
 /// The glasses of a lens, looked at closely.
 pub struct Surface {
     ridges: Table,
@@ -62,10 +58,15 @@ impl Marks {
     /// `(hx, hy)` through the pupil point `(x, y)` of `lens`.
     pub fn at(&self, lens: &Lens, (x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8)) -> V3x8 {
         let (px, py) = (x * self.stop, y * self.stop);
-        let (gx, gy) = (px + hx * MOULDED, py + hy * MOULDED);
-        let (uneven, moved) = self.polish.at((px, py), (hx, hy));
-        let far = ((gx * gx + gy * gy).sqrt() + moved).abs();
-        let glass = self.ridges.at(far) * uneven * self.dust.passes((px, py), (hx, hy));
+        let make = &lens.cam.make;
+        let (gx, gy) = (px + hx * make.moulded, py + hy * make.moulded);
+        let (uneven, clear) = self.polish.at((px, py), (hx, hy));
+        let rings = (self.ridges.at((gx * gx + gy * gy).sqrt()) - V3x8::one()) * clear + V3x8::one();
+        // Coma gathers more light on the side of a disc that is further out, and glasses
+        // that do not sit quite straight do so on one side of all.
+        let [tx, ty] = make.slanted;
+        let slant = x * (hx * make.coma + tx) + y * (hy * make.coma + ty) + 1.0;
+        let glass = rings * (uneven * slant * self.dust.passes((px, py), (hx, hy)));
         // A perfect lens has none of that, but the iris is there even so.
         (V3x8::one() + (glass - V3x8::one()) * lens.cam.flaws).max(V3x8::zero())
     }
