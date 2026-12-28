@@ -62,18 +62,23 @@ fn what_stands_before_a_lamp_cuts_its_disc_cleanly() {
 }
 
 /// Right behind a leaf every pixel sees a little of the lamp, and as much as the
-/// pixel next to it.
+/// pixel next to it, or none of it sees any: a hundredth of a lamp is not worth
+/// the dots that it would make.
 #[test]
 fn a_lamp_behind_an_edge_has_no_dots() {
     let whole = disc(0.0, None);
     let cut = disc(0.0, Some((99.0, [-0.03, -0.03])));
     let left = |x: usize, y: usize| cut[y * SIDE + x] / whole[y * SIDE + x];
-    for x in [30, 40, 48, 56, 66] {
+    let shows = [30, 40, 48, 56, 66].map(|x| {
         let all: Vec<f32> = (30..66).map(|y| left(x, y)).collect();
         let mean = all.iter().sum::<f32>() / all.len() as f32;
-        let noise = (all.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / all.len() as f32).sqrt();
-        assert!((0.02..0.6).contains(&mean) && noise < 0.004 + 0.07 * mean, "{x}: {mean} {noise}");
-    }
+        (mean, (all.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / all.len() as f32).sqrt())
+    });
+    assert!(shows.iter().all(|(mean, noise)| *noise < 0.004 + 0.07 * mean), "{shows:?}");
+    // From one side of the lens to the other more and more of it does, in the middle
+    // the seventh part of its face that is not behind the edge.
+    assert!(shows.windows(2).all(|w| w[0].0 < w[1].0), "{shows:?}");
+    assert!(shows[0].0 < 0.01 && (0.09..0.16).contains(&shows[2].0) && shows[4].0 < 0.6, "{shows:?}");
 }
 
 /// A lens that bends straight lines never shows what is far aside. Lamps there are

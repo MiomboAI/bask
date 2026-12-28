@@ -15,15 +15,24 @@ use em_scene::{Camera, Light, LightShape, Scene};
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
 
-/// Rays that tell for a pixel what stands in front of a lamp, over all instants,
-/// and how many more where they do not agree, along the edge of a leaf. Of
-/// every instant there are at least so many.
+/// Rays by which eight pixels find out whether something stands before a lamp, over
+/// all instants, and those that tell how much where they do not agree, along the
+/// edge of a leaf. Of every instant there are at least so many.
 const RAYS: usize = 32;
 const MORE: usize = 160;
 /// Where less of a lamp than this can be seen, so many again.
 const LITTLE: f32 = 0.12;
 const MOST: usize = 576;
 const FEWEST: usize = 2;
+/// What is to be seen of a lamp behind twigs in places counts by how much it is
+/// more than this part of it: less would be found by some pixels and not by others.
+const SLIVER: f32 = 0.03;
+/// Pixels between the places on the film where neighbouring points of a lamp show
+/// up to which every line may go to the same points in all pixels, and from which
+/// on they have to be anywhere.
+const CLOSE: [f32; 2] = [1.5, 3.0];
+/// Where the points of all lamps begin.
+const POINTS: u32 = 0x6c61_6d70;
 /// Shares of light that differ by less are the same.
 const ALIKE: f32 = 0.02;
 /// More than a picture has.
@@ -370,17 +379,18 @@ impl Spot {
             });
             (each, one.left(r, sights.collect(), m))
         };
-        let (mut asked, told) = ask(RAYS, &lanes);
-        for (&l, told) in lanes.iter().zip(told.chunks(asked)) {
-            out[l] = told.iter().fold(V3::ZERO, |a, v| a + *v) / asked as f32;
-        }
+        let (each, told) = ask(RAYS, &lanes);
         let of = |f: fn(f32, f32) -> f32| told.iter().map(|v| v.y).reduce(f).unwrap_or(0.0);
         if of(f32::max) - of(f32::min) <= ALIKE {
+            for (&l, told) in lanes.iter().zip(told.chunks(each)) {
+                out[l] = told.iter().fold(V3::ZERO, |a, v| a + *v) / each as f32;
+            }
             return V3x8::from_lanes(|l| out[l]);
         }
         // An edge that all lines of one pixel have missed is found by those next to
-        // it. What little shows of a lamp is still bright, and takes more to tell.
-        let mut torn = lanes;
+        // it. How much shows is told by lines to points that all pixels share. What
+        // little shows of a lamp is still bright, and takes more of them.
+        let (mut torn, mut asked) = (lanes.clone(), 0);
         for many in [MORE, MOST] {
             let (more, told) = ask(many, &torn);
             for (&l, told) in torn.iter().zip(told.chunks(more)) {
@@ -392,7 +402,28 @@ impl Spot {
                 break;
             }
         }
+        for l in lanes {
+            out[l] *= ((1.0 - SLIVER / out[l].y.max(1e-6)) / (1.0 - SLIVER)).max(0.0);
+        }
         V3x8::from_lanes(|l| out[l])
+    }
+
+    /// Where line `i` of a pixel runs: its instant, its place in the pixel, and the
+    /// share of the lamp within its end and the turn around the lamp's middle.
+    /// The first go anywhere, so that together they miss little. Of a lamp among
+    /// twigs all pixels see the same small part: would each go on looking at points
+    /// of its own, some found more of it than others, and the disc were torn. So all
+    /// look at the same ones. Only of a large lamp those would show one by one.
+    fn spread(&self, seed: u32, i: u32, pixel: f32) -> [f32; 5] {
+        let [s, px, py, far, turn] = evenly(seed, i);
+        if i < RAYS as u32 {
+            return [s, px, py, far, turn];
+        }
+        let [.., within, around] = evenly(POINTS, i);
+        let apart = 2.0 * (self.area / MORE as f32).sqrt() / pixel;
+        let loose = ((apart - CLOSE[0]) / (CLOSE[1] - CLOSE[0])).clamp(0.0, 1.0);
+        let mix = |fixed: f32, own: f32| (fixed + loose * own).fract();
+        [s, px, py, mix(within, far), mix(around, turn)]
     }
 
     /// Number `i` of the lines by which the pixel in lane `l` of `c` sees the
@@ -400,7 +431,7 @@ impl Spot {
     /// their middle.
     fn sight_to(&self, c: &Seen, l: usize, seed: u32, i: Option<u32>, pixel: f32) -> Sight {
         let (rx, ry) = self.image.pupil;
-        let [s, px, py, far, turn] = i.map_or([0.5, 0.5, 0.5, 0.0, 0.0], |i| evenly(seed, i));
+        let [s, px, py, far, turn] = i.map_or([0.5, 0.5, 0.5, 0.0, 0.0], |i| self.spread(seed, i, pixel));
         // A disc that stands still is cut all along the exposure by what moves, in
         // every row alike.
         let (of, side) = (self.when.of as f32, pixel / (self.when.of as f32).sqrt());
