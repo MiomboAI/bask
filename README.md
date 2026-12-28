@@ -5,8 +5,8 @@
   </picture>
 </h1>
 
-**Photorealistic films from a few lines of text. Pure Rust, and the only
-dependency is ffmpeg.**
+**Photorealistic films with sound and music, from a few lines of text. Picture and
+sound are both made in pure Rust, and the only dependency is ffmpeg.**
 
 [![Tests](https://raw.githubusercontent.com/derekblair/emulsion/badges/tests.svg)](tools/test)
 [![MIT licence](docs/badges/licence.svg)](LICENSE)
@@ -38,7 +38,9 @@ The film: (say here what you want to see)
 
 https://github.com/user-attachments/assets/58795383-6474-43ec-a2f6-76009bb563d0
 
-29 seconds with sound, from [`scenes/goodnight.em`](scenes/goodnight.em), 731 tokens.
+29 seconds from [`scenes/goodnight.em`](scenes/goodnight.em), 731 tokens. The piano,
+the strings, the sea and the falling dice are computed like the picture:
+[no recording is in it](#the-sound-is-rust-too).
 
 Nine of the short films in [`scenes`](scenes), one still each, and how long the
 whole text of the film is:
@@ -64,14 +66,15 @@ made for that. The program does the rest:
    every pixel. Most of the realism comes from this.
 4. **Clean.** Few rays leave noise, so each frame is cleaned with the help of the
    frames around it.
-5. **Finish.** Exposure, lens and film grain follow measured photographs, and the
-   sound is made from the same description.
+5. **Finish.** Exposure, lens and film grain follow measured photographs.
+6. **Sound.** It computes the noise of whatever moves, the weather, the room and the
+   music from the same description.
 
 All of that is Rust written for this project on the standard library alone: no
 other crates, no C, no GPU. ffmpeg packs the finished frames and sound into a
 video file; stills and sound files do not even need that. There are no models,
-textures, photographs or recordings in it, no game engine and no AI image
-generator.
+textures, photographs, recordings or sound samples in it, no game engine, and no AI
+that generates pictures, sound or music.
 
 ## A shot is a few lines
 
@@ -88,6 +91,26 @@ shot 5s 100mm f11 on watch.face up 48 fill 62% orbit 12
 
 `study` brings the desk, the room and its light. Whatever a film does not say,
 such as exposure, focus, wear and sound, gets a sensible default.
+
+## The sound is Rust too
+
+Every sound is computed from what makes it, by some 2,500 lines in
+[`crates/sound`](crates/sound/src):
+
+- **Things that meet.** The physics knows what hits what, and how hard. Size, walls
+  and material decide which tones ring. [`dominoes.em`](scenes/dominoes.em) makes 93
+  knocks and has not a word about sound in it.
+- **Weather, water and places.** Rain is single drops close by and a wash of them
+  farther off, poured water the bubbles that ring in it, a café people talking
+  without words. The rain was tuned to field recordings, the surf to published
+  measurements.
+- **Music.** `music piano strings calm warm tempo 72` is composed by rule: chords
+  from the mood, a melody grown from one short motif, the cuts of the film on the
+  beat. Piano and strings are computed from how strings vibrate.
+- **Echo and loudness.** The echo follows from the size and the walls of the space,
+  a living room, a hall or a clearing. At the end the loudness is measured and set.
+
+`em hear film.em -o film.wav` writes the sound alone and says what is heard when.
 
 ## Try it
 
@@ -112,6 +135,7 @@ The program is `target/release/em`:
 | `em render film.em -o film.mp4` | the film in full HD, with sound; `--size 640` for a quick try |
 | `em look film.em -o sheet.png` | one picture of every shot |
 | `em check film.em` | what each shot shows, in words |
+| `em hear film.em -o film.wav` | the sound alone, and what is heard when |
 | `em card` | the language on one page |
 | `em words` | every thing, material, place and light there is |
 | `em words mug oak` | what these are and take |

@@ -437,11 +437,22 @@ never rendered. Constants are checked against the statistics of 48 photographs: 
 
 ## Sound (`em-sound`)
 
+All sound is synthesised here, on the standard library alone like the picture:
+there are no recordings, samples or sound libraries. ffmpeg only packs the result
+into the film's file, and `em hear` writes it as WAV without ffmpeg.
+
 `sound` and `music` statements become `Cue`s that belong to groups like lights
-do, so a definition carries its own noise and position. `Track` lays the cues
+do, so a definition carries its own noise and position. What the physics moves or
+pours becomes cues by itself: every impact wakes the tones of both bodies, which
+follow from their size, walls and material (`knock`), and every place has a quiet
+air of its own. `Track` lays the cues
 of all shots on one timeline (a bed shared by two shots runs over the cut),
-`mix` renders every voice, places it in a room and sets the loudness. Voices
-are tuned against field recordings with `examples/texture.rs`.
+`mix` renders every voice, places it in a room (`space`) and sets the loudness
+(`master`). The voices are models of what makes a sound: drops, bubbles and
+breakers in `nature`, vowels in `people`, contact and rebound in `foley`, strings
+and bars in `instrument`. `score` writes the music by rule and lets its beats fall on
+the cuts. The rain was tuned to field recordings with `examples/texture.rs`, the
+surf to published measurements.
 
 ## Working on it
 
