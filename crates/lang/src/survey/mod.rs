@@ -30,6 +30,11 @@ const CLEAR: f32 = 0.2;
 const WALLS: usize = 32;
 /// Pairs of objects looked at closely.
 const MOST_TESTS: usize = 400;
+/// What fills this share of all directions from the camera is the place where
+/// it stands: a wall of a room as high as its distance does.
+const AROUND: f32 = 0.06;
+/// Directions in which one looks for that.
+const LOOKS: usize = 500;
 
 /// One object as it appears.
 #[derive(Clone, Debug)]
@@ -136,6 +141,20 @@ impl Picture<'_> {
         out
     }
 
+    /// Whether the camera stands before a thing so large that it is a part of the
+    /// place, as the wall behind it is.
+    fn surrounds(&self, l: &Listed) -> bool {
+        let (eye, solid) = (self.scene.camera.xf[0].o, &l.it.solid);
+        // Evenly over the sphere, each a golden angle on from the last.
+        let look = |k: usize| {
+            let (up, turn) = (1.0 - (2 * k + 1) as f32 / LOOKS as f32, 2.399_963 * k as f32);
+            let flat = (1.0 - up * up).sqrt();
+            v3(flat * turn.cos(), up, flat * turn.sin())
+        };
+        let meets = (0..LOOKS).map(look).filter(|d| crosses(&solid.bounds, eye, *d) && solid.cast(eye, *d).is_some()).count();
+        meets as f32 >= AROUND * LOOKS as f32
+    }
+
     /// The one of the `things` that most of the looks at `l` end on.
     fn hiding(&self, l: &Listed, things: &[Listed]) -> Option<String> {
         let eye = self.scene.camera.xf[0].o;
@@ -227,14 +246,15 @@ pub struct Missed {
 
 /// Those of the `things` of which none of the `seen` shows anything. What
 /// carries or holds a thing that shows is not missed, nor is a lamp whose
-/// light does. `own` are the names of
-/// what the shot itself speaks of.
+/// light does, nor what is around the camera while something else shows. `own`
+/// are the names of what the shot itself speaks of.
 pub(crate) fn missed(things: &[Listed], seen: &[&Sight], own: &HashSet<String>, view: &Picture) -> Vec<Missed> {
     let any = |l: &Listed, f: fn(&Sight) -> bool| seen.iter().any(|s| s.name == l.name && f(s));
     let (shown, lost): (Vec<&Listed>, Vec<&Listed>) = things.iter().partition(|l| any(l, Sight::shows));
     let below = |b: &Aabb, c: V3| (b.lo.x..=b.hi.x).contains(&c.x) && (b.lo.z..=b.hi.z).contains(&c.z);
     let carries = |b: &Aabb| shown.iter().any(|l| below(b, l.it.solid.bounds.center()));
-    let lost = lost.into_iter().filter(|l| !l.is_absent() && !carries(&l.it.solid.bounds) && l.it.solid.group.shining().is_empty());
+    let place = |l: &Listed| !shown.is_empty() && !any(l, |_| true) && view.surrounds(l);
+    let lost = lost.into_iter().filter(|l| !l.is_absent() && !carries(&l.it.solid.bounds) && l.it.solid.group.shining().is_empty() && !place(l));
     let told = |l: &Listed| {
         let hidden = any(l, |_| true);
         let by = if hidden { view.hiding(l, things) } else { None };
@@ -417,6 +437,17 @@ mod tests {
         assert_eq!(s.missed.iter().map(|m| m.hidden).collect::<Vec<_>>(), [true, false]);
         let s = survey("table oak\n  bowl\n    a = ball 3\n  b = ball 3 at 30,0\ncamera close on a");
         assert_eq!(names(&s), ["b"]);
+    }
+
+    #[test]
+    fn the_room_around_the_camera_is_not_missed() {
+        // Four walls and a ceiling, of which one is to be seen.
+        let walls = "floor = box 400,10,600 at 0,-10,0\nfar = box 400,260,10 at 0,0,-305\nnear = box 400,260,10 at 0,0,305\nleft = box 10,260,600 at -205,0,0\nright = box 10,260,600 at 205,0,0\nroof = box 400,10,600 at 0,260,0\n";
+        let things = "a = box 30 at 0,0,-100\nb = box 30 at 60,0,250\n";
+        let to = |z: i32| survey(&format!("{walls}{things}shot 1s 85mm still from 0,130,200 to 0,15,{z}"));
+        assert_eq!(names(&to(-100)), ["b"]);
+        // If nothing at all is in the picture it is missed like the rest.
+        assert_eq!(names(&survey("a = box 300 at 0,0\nshot 1s 85mm still from 0,150,400 to 0,150,900")), ["a"]);
     }
 
     #[test]
