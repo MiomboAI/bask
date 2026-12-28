@@ -4,7 +4,7 @@
 //! has a stretch of its own, and in the end these are the picture: nothing is
 //! there twice.
 
-use super::{Paths, Spark, NOWHERE};
+use super::{Paths, Spark};
 use crate::frame::{Frame, Guides, Light, Lit, Part, Seen, Squares};
 use crate::rush::Told;
 use crate::strays::{self, Stray};
@@ -324,6 +324,12 @@ impl Record<'_> {
     pub(super) fn add(&mut self, p: &Paths, across: usize, lit: bool) {
         for i in 0..p.own {
             let px = p.pixel[i] as usize;
+            if let Some(told) = p.told.get(i) {
+                self.tell(px, told, p.weight[i]);
+                if told.met == 0.0 {
+                    continue;
+                }
+            }
             if let (Some(work), Some(glance)) = (self.shown.work.get_mut(px), self.shown.glance.get_mut(px)) {
                 *work += p.work[i];
                 *glance += p.glance_work(i);
@@ -339,12 +345,6 @@ impl Record<'_> {
             stray.into_iter().for_each(|light| self.shown.strays[px].add(light));
             if lit {
                 self.add_lit(p, i, px);
-            }
-            if let (Some(told), Some(more)) = (self.shown.told.get_mut(px), p.told.get(i)) {
-                told.add(more, p.weight[i]);
-                if p.item[i] == NOWHERE {
-                    continue;
-                }
             }
             let s = &mut self.shown;
             let depth = p.depth[i].max(1e-3).log2();
@@ -398,6 +398,16 @@ impl Record<'_> {
     /// How many samples of a pixel have found some stray light.
     pub fn stray_count(&self, px: usize) -> f32 {
         self.shown.strays[px].count
+    }
+
+    /// Add what one sample of a pixel tells of things that rush by.
+    pub(super) fn tell(&mut self, px: usize, told: &Told, weight: f32) {
+        self.shown.told[px].add(told, weight);
+    }
+
+    /// What has been told so far of things that rush by, by pixels.
+    pub fn told(&self) -> Vec<Told> {
+        self.shown.told.iter().map(Told::mean).collect()
     }
 
     /// How many samples a pixel has.
@@ -467,7 +477,7 @@ impl Record<'_> {
         let s = &mut self.shown;
         for (px, (n, weight)) in self.air.count.iter().zip(self.air.weight.iter()).enumerate() {
             let (n, k) = (*n as f32, share(*weight));
-            s.told.get_mut(px).into_iter().for_each(|t| *t = t.scaled(k));
+            s.told.get_mut(px).into_iter().for_each(|t| *t = t.mean());
             s.strays.get_mut(px).into_iter().for_each(|t| *t = t.scaled(k));
             if n == 0.0 {
                 continue;

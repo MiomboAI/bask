@@ -7,6 +7,10 @@
 //! themselves (`Cut`), as they would look before nothing at all, with more
 //! samples. The filter knows how smooth they have to be along their way. And
 //! what lies behind them is as well known as if they had never come.
+//!
+//! What they look like and how much of a pixel they cover is told apart: only
+//! samples that have met one say anything of its light, and all of them of the
+//! other. Along an outline many more only see whether anything is there.
 
 use crate::bokeh::Bokeh;
 use crate::camera::Projection;
@@ -21,6 +25,9 @@ use std::f32::consts::TAU;
 /// How far an outline has to get to be one of a thing that rushes by, pixels.
 /// Slower things are the same from frame to frame.
 const FAST: f32 = 4.0;
+/// And how far as a share of its own size: of a large thing that gets no
+/// further, most is the same from frame to frame.
+const FAR: f32 = 0.15;
 /// Directions in which outlines are compared.
 const WAYS: usize = 16;
 /// Most corners of a thing that are asked for its outline.
@@ -28,8 +35,11 @@ const CORNERS: usize = 16384;
 /// How far the ends of a smear may spill over when it is smoothed, as a share
 /// of the way: a `Cut` has room for that.
 const SPILL: f32 = 0.2;
-/// Samples of a pixel that bring light, of all those that look.
+/// Samples of a pixel that bring light, of all those that look, unless the
+/// picture has more paths than that.
 pub const LIT: u32 = 8;
+/// Samples that see whether anything is there, of a pixel at an outline.
+pub const TOUCHES: u32 = 32;
 
 /// What a picture is taken of.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -72,6 +82,8 @@ pub struct Told {
     /// How far what it has met gets while the shutter is open, pixels to the
     /// right and down.
     pub way: [f32; 2],
+    /// How many samples say so.
+    pub looks: f32,
 }
 
 impl Told {
@@ -81,20 +93,28 @@ impl Told {
         Told { hid: (t < away) as u32 as f32, ..Told::default() }
     }
 
-    pub(crate) fn scaled(&self, k: f32) -> Told {
-        Told { met: self.met * k, hid: self.hid * k, way: self.way.map(|v| v * k) }
+    /// The mean, if this is a sum.
+    pub(crate) fn mean(&self) -> Told {
+        let k = if self.looks > 0.0 { 1.0 / self.looks } else { 0.0 };
+        Told { met: self.met * k, hid: self.hid * k, way: self.way.map(|v| v * k), ..*self }
     }
 
     pub(crate) fn add(&mut self, more: &Told, weight: f32) {
         self.met += more.met * weight;
         self.hid += more.hid * weight;
         self.way = from_fn(|k| self.way[k] + more.way[k] * weight);
+        self.looks += weight;
+    }
+
+    /// Do two pixels show the same of them?
+    pub(crate) fn like(&self, other: &Told) -> bool {
+        (self.met, self.hid) == (other.met, other.hid)
     }
 }
 
-/// Things that rush by, in a part of the picture that they sweep over, as they
-/// would look before nothing at all: samples that meet anything else count, but
-/// have brought neither light nor a reflectance.
+/// Things that rush by, in a part of the picture that they sweep over. The
+/// frame shows them as if they covered all of every pixel: samples that have met
+/// anything else are not in it.
 #[derive(Clone)]
 pub struct Cut {
     /// Where its left upper corner is in the picture.
@@ -112,7 +132,8 @@ impl Cut {
             return Overlay::NOTHING;
         }
         let i = y * self.frame.w + x;
-        Overlay { light: self.frame.radiance(i), left: 1.0 - self.told[i].met }
+        let met = self.told[i].met;
+        Overlay { light: self.frame.radiance(i) * met, left: 1.0 - met }
     }
 }
 
@@ -132,7 +153,8 @@ impl Rush {
         });
         let items: Vec<bool> = trails.iter().map(|t| t.as_ref().is_some_and(|t| t.0)).collect();
         let (fast, slow): (Vec<_>, Vec<_>) = trails.into_iter().flatten().partition(|t| t.0);
-        let [fast, slow] = [fast, slow].map(|t| t.into_iter().map(|t| t.1).collect::<Vec<Trail>>());
+        let fast: Vec<Trail> = fast.into_iter().map(|t| t.1.alone()).collect();
+        let slow: Vec<Trail> = slow.into_iter().map(|t| t.1).collect();
         Rush { items, parts: parts(&fast, w, h), streaks: Streaks::new(&fast, w, h), rest: Streaks::new(&slow, w, h), ends: Some(ends) }
     }
 
@@ -168,7 +190,7 @@ impl Rush {
             [Some(a), Some(b)] => [b.0 - a.0, b.1 - a.1],
             _ => [0.0; 2],
         };
-        Told { met: 1.0, hid: 0.0, way }
+        Told { met: 1.0, way, ..Told::default() }
     }
 }
 
@@ -176,7 +198,7 @@ impl Rush {
 /// does is soft from frame to frame, too, and may cover all of the picture: no
 /// number of looks would do.
 fn rushes(item: &Item, trail: &Trail, ends: &[Projection; 2]) -> bool {
-    sweep(item, ends) >= trail.blur.max(FAST)
+    sweep(item, ends) >= trail.blur.max(FAST).max(FAR * trail.reach)
 }
 
 /// How far the outline of a thing gets in the picture while the shutter is
@@ -295,6 +317,19 @@ mod tests {
         let ((near, veil), (far, sharp)) = (flies(88.0, 0.3), flies(0.0, 8.0));
         assert!(!near && veil > 35.0, "a veil {veil} pixels wide");
         assert!(far && sharp < 1.0, "blurred by {sharp} pixels");
+    }
+
+    /// Most of what is large and gets a little way only is the same in the
+    /// frames around.
+    #[test]
+    fn what_is_large_has_to_get_further() {
+        let camera = camera();
+        let flies = |(size, by): (f32, f32)| {
+            let item = disc([0.0, by].map(|x| Xf::translate(v3(x, 0.0, 0.0)) * Xf::scale(V3::splat(size))));
+            let trail = Trail::new(&item, &camera, W, H).expect("it moves");
+            rushes(&item, &trail, &[0.0, 1.0].map(|s| Projection::at(&camera, s, W, H)))
+        };
+        assert_eq!([(1.0, 1.0), (0.1, 1.0), (1.0, 4.0)].map(flies), [false, true, true]);
     }
 
     /// Every pixel is taken once at most, and none is left out that a thing

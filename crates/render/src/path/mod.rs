@@ -18,6 +18,7 @@ mod shadow;
 mod shine;
 mod spark;
 pub(crate) mod surface;
+mod touch;
 
 use crate::bodies::Inside;
 use crate::camera;
@@ -46,6 +47,7 @@ pub(crate) use settle::{received, scout};
 use shadow::ShadowRay;
 use std::array::from_fn;
 use surface::Faces;
+pub use touch::touch_tile;
 
 /// Paths traced side by side.
 const BATCH: usize = 4096;

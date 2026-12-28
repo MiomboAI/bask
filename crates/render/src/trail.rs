@@ -11,8 +11,8 @@ use crate::plan::SIDE;
 use em_base::par;
 use em_scene::{Camera, Item};
 
-/// Looks that make a streak smooth. A shorter one needs one for every pixel of
-/// its length.
+/// Looks that make a streak smooth. A shorter one in a film needs only one for
+/// every pixel of its length: other frames show the same.
 const SMOOTH: f32 = 16.0;
 /// Shortest streak that counts, pixels.
 const SHORT: f32 = 2.0;
@@ -23,7 +23,7 @@ const MOST: f32 = 2.0;
 /// it the thing and its blur reach.
 pub struct Trail {
     ends: [(f32, f32); 2],
-    reach: f32,
+    pub reach: f32,
     looks: f32,
     /// How far its middle is from the lens, cm.
     away: f32,
@@ -59,6 +59,12 @@ impl Trail {
         let away = 0.5 * (mids[0].away() + mids[1].away());
         let ends = mids.map(|m| (half + m.x * half, 0.5 * h as f32 - m.y * half));
         Some(Trail { ends, reach: reach * half + blur + 1.0, looks: (way * half).min(SMOOTH), away, blur })
+    }
+
+    /// That of a thing which no other frame shows like this: it gets all the
+    /// looks that make it smooth, however short its way.
+    pub fn alone(self) -> Trail {
+        Trail { looks: SMOOTH, ..self }
     }
 
     /// Left and upper border of all that it covers, and right and lower, if its

@@ -38,9 +38,9 @@ fn picture(scene: &Scene, spp: u32, exact: bool) -> Frame {
     render(scene, &mut ShotCache::default(), &Settings { w: W, h: H, spp, exact, ..Settings::default() })
 }
 
-/// The mean of several, since what rushes by has a fixed number of samples.
+/// The mean of several.
 fn several(scene: &Scene) -> Vec<V3> {
-    const N: u32 = 12;
+    const N: u32 = 24;
     let one = |seed| render(scene, &mut ShotCache::default(), &Settings { w: W, h: H, spp: 16, seed, ..Settings::default() }).beauty();
     let add = |a: Vec<V3>, b: Vec<V3>| a.iter().zip(&b).map(|(a, b)| *a + *b).collect();
     (0..N).map(one).reduce(add).unwrap().iter().map(|c| *c * (1.0 / N as f32)).collect()
@@ -61,10 +61,36 @@ fn both_together_are_the_whole_picture() {
     let scene = scene(Some(ball()));
     let whole = picture(&scene, 256, true);
     assert!(whole.rush.is_empty() && !picture(&scene, 1, false).rush.is_empty());
+    // What lies behind is darkest while the ball hides it, which two pictures
+    // cannot know: that alone makes 0.008.
     let off = farthest(&several(&scene), &whole.beauty());
-    assert!(off < 0.01, "a part of the picture is off by {off}");
+    assert!(off < 0.012, "a part of the picture is off by {off}");
     let gone = farthest(&picture(&self::scene(None), 64, false).beauty(), &whole.beauty());
     assert!(gone > 0.2, "without the ball it is off by {gone} only");
+}
+
+/// Whoever wants a clean picture gets clean streaks, too: how much of a pixel
+/// the ball covers is as well known as anything else.
+#[test]
+fn more_paths_make_streaks_smoother() {
+    let scene = scene(Some(ball()));
+    let met = |spp: u32| -> Vec<f32> { picture(&scene, spp, false).rush[0].told.iter().map(|t| t.met).collect() };
+    let whole = met(4096);
+    let [rough, fine] = [1, 256].map(|spp| (met(spp).iter().zip(&whole).map(|(a, b)| (a - b).powi(2)).sum::<f32>() / whole.len() as f32).sqrt());
+    assert!(rough < 0.02 && fine < 0.4 * rough, "off by {fine} with many paths, by {rough} with few");
+}
+
+/// Something that gets only a few pixels far has an outline as smooth as one
+/// that flies across.
+#[test]
+fn a_short_streak_gets_as_many_looks_as_a_long_one() {
+    let most = |by: f32| {
+        let flies = Item { xf: [-by, by].map(|x| Xf::translate(v3(x, 1.0, 0.0)) * Xf::scale(V3::splat(0.2))), ..ball() };
+        let cut = &picture(&scene(Some(flies)), 1, false).rush[0];
+        cut.told.iter().map(|t| t.looks.round()).fold(0.0, f32::max)
+    };
+    let [short, long] = [1.2, 5.0].map(most);
+    assert_eq!(short, long);
 }
 
 /// The picture itself shows what lies behind, as if nothing had come by.

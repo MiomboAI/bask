@@ -126,19 +126,32 @@ fn trace(r: &Prepared, set: &Settings) -> Frame {
     f
 }
 
-/// Trace what rushes by in a part of the picture.
+/// Trace what rushes by in a part of the picture. Where an outline is, pixels
+/// differ from those next to them, and get more looks.
 fn cut(r: &Prepared, set: &Settings, [x0, y0, w, h]: [usize; 4]) -> Cut {
     let rects = tiled(w, h);
-    let looks = |x: usize, y: usize| r.rush.samples(Cast::Rush, x, y);
-    let lit = |x: usize, y: usize| looks(x, y).min(rush::LIT);
+    // As many as the picture has, if those are more.
+    let paths = |x: usize, y: usize| set.share(set.spp, x, y);
+    let looks = |x: usize, y: usize| match r.rush.samples(Cast::Rush, x, y) {
+        0 => 0,
+        n => n.max(paths(x, y)),
+    };
+    let lit = |x: usize, y: usize| looks(x, y).min(rush::LIT.max(paths(x, y)));
     let mut all = Records::new([w, h], TILE, Extras { told: true, finds: false });
-    par::map_into(all.tiles(), |i, mut t| {
-        let [x, y, w, h] = rects[i];
-        let there = [x0 + x, y0 + y, w, h];
-        let of = |errand: Errand| Order { errand, cast: Cast::Rush, limits: None };
-        path::render_tile(r, set, of(Errand::Picture), there, &mut t, |x, y| (0, lit(x, y)));
-        path::render_tile(r, set, of(Errand::Glance), there, &mut t, |x, y| (lit(x, y), looks(x, y)));
+    let there = |i: usize| [x0 + rects[i][0], y0 + rects[i][1], rects[i][2], rects[i][3]];
+    let of = |errand: Errand| Order { errand, cast: Cast::Rush, limits: None };
+    let seen = par::map_into(all.tiles(), |i, mut t| {
+        path::render_tile(r, set, of(Errand::Picture), there(i), &mut t, |x, y| (0, lit(x, y)));
+        path::render_tile(r, set, of(Errand::Glance), there(i), &mut t, |x, y| (lit(x, y), looks(x, y)));
+        t.told()
     });
+    let seen = frame::paste(w, h, &rects, |i| &seen[i]);
+    let edge = |x: usize, y: usize| {
+        let near = |v: usize, n: usize| v.saturating_sub(1)..(v + 2).min(n);
+        near(y, h).any(|b| near(x, w).any(|a| !seen[b * w + a].like(&seen[y * w + x])))
+    };
+    let touches = |x: usize, y: usize| if looks(x, y) > 0 && edge(x - x0, y - y0) { rush::TOUCHES } else { 0 };
+    par::map_into(all.tiles(), |i, mut t| path::touch_tile(r, set, there(i), &mut t, |x, y| (looks(x, y), touches(x, y))));
     let (frame, Found { told, .. }) = all.finish(Squares::new(w, h, 1));
     Cut { at: [x0, y0], frame, told }
 }

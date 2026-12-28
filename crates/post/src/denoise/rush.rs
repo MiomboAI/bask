@@ -6,12 +6,14 @@
 //! every pixel. It goes by places where something else is in front, and does not
 //! spread over that.
 //!
-//! The light on such a thing is told from its reflectance as in any picture,
-//! only that this one shows nothing but the thing, and so the darker the less of
-//! a pixel it covers.
+//! What such a thing looks like is cleaned as if it covered all of the picture:
+//! where it is not, its colours go on. So the light on it is told from its
+//! reflectance as in any picture, and knows nothing of outlines. How much of a
+//! pixel it covers comes in at the end.
 
 use super::focus;
 use super::merge::alone;
+use super::nlm;
 use super::plane::{self, Plane};
 use super::plate::Plate;
 use super::signal::Signal;
@@ -44,17 +46,46 @@ pub fn lay(f: &Frame) -> Vec<Overlay> {
 
 /// The pixels of a cut as if endless samples had been taken.
 fn clean(cut: &Cut) -> Vec<Overlay> {
-    let f = &cut.frame;
+    let f = filled(&cut.frame);
     let ways = Ways::new(cut);
-    let smooth = |s: &Signal| Signal { c: s.c.iter().map(|c| ways.mean(c)).collect(), var: s.var.clone() };
-    let plate = Plate::laid(f);
-    let guides: Vec<Signal> = plate.guides.iter().map(smooth).collect();
-    let blur = plate.blur.clone();
-    let light = super::light(alone(plate), &guides, &blur);
-    let light = plane::colour(f.w, f.h, |i| light[i]).map(|c| ways.mean(&c));
     let met = ways.mean(&ways.mean(&Plane::from_fn(f.w, f.h, |i| cut.told[i].met)));
+    // Colours count by how much there is of them.
+    let share = ways.mean(&met);
+    let along = |c: &Plane| ways.mean(&c.with(&met, |c, m| c * m)).with(&share, |s, m| s / m.max(1e-6));
+    let plate = Plate::laid(&f);
+    let blur = plate.blur.clone();
+    let merged = alone(plate);
+    let guides: Vec<Signal> = nlm::filter(&merged.guides, 0.8, 2).into_iter().map(|s| Signal { c: s.c.iter().map(along).collect(), ..s }).collect();
+    let light = super::light(merged, &guides, &blur);
+    let light = plane::colour(f.w, f.h, |i| light[i]).map(|c| along(&c));
     let met = focus::soften(plane::all(f.w, f.h, |i| V3::splat(met.pixel(i))), &focus::nearby(&blur));
-    plane::all(f.w, f.h, |i| Overlay { light: plane::pixel(&light, i).max(V3::ZERO), left: (1.0 - met[i].x).clamp(0.0, 1.0) })
+    plane::all(f.w, f.h, |i| {
+        let met = met[i].x.clamp(0.0, 1.0);
+        Overlay { light: plane::pixel(&light, i).max(V3::ZERO) * met, left: 1.0 - met }
+    })
+}
+
+/// The same with the colours of what is nearby in pixels where no sample has
+/// met anything.
+fn filled(f: &Frame) -> Frame {
+    let mut f = f.clone();
+    let there: Vec<bool> = f.air.light.count.iter().map(|n| *n > 0).collect();
+    let around = |p: Plane| {
+        let near = p.blur(1);
+        let far = near.blur(NEAR).blur(NEAR);
+        near.with(&far, |a, b| a + 1e-3 * b)
+    };
+    let (w, h) = (f.w, f.h);
+    let all = around(Plane::from_fn(w, h, |i| there[i] as u32 as f32));
+    let fill = |c: &mut [V3]| {
+        let sums = plane::colour(w, h, |i| if there[i] { c[i] } else { V3::ZERO }).map(around);
+        c.iter_mut().enumerate().filter(|(i, _)| !there[*i]).for_each(|(i, c)| *c = plane::pixel(&sums, i) / all.pixel(i).max(1e-9));
+    };
+    let g = &mut f.guides;
+    let mut depth: Vec<V3> = g.depth.iter().map(|d| V3::splat(*d)).collect();
+    [&mut g.body, &mut g.gloss, &mut g.normal, &mut depth, &mut f.air.light.mean, &mut f.shine.light.mean].into_iter().for_each(|c| fill(c));
+    g.depth = depth.iter().map(|d| d.x).collect();
+    f
 }
 
 /// Which way things go, for every pixel of a cut.
@@ -87,7 +118,7 @@ impl Ways {
             (way.map(|v| v / long), long * SHARE)
         };
         // Where nobody has looked, it is as it is beside.
-        let looked = Plane::from_fn(w, h, |i| cut.frame.air.light.count[i].min(1) as f32);
+        let looked = Plane::from_fn(w, h, |i| told[i].looks.min(1.0));
         let hid = around(&Plane::from_fn(w, h, |i| told[i].hid)).with(&around(&looked), |a, n| a / n.max(1e-9));
         let open = Plane::from_fn(w, h, |i| 1.0 - if looked.pixel(i) > 0.0 { told[i].hid } else { hid.pixel(i) });
         Ways { w, h, steps: plane::all(w, h, step), open }
@@ -162,15 +193,17 @@ mod tests {
             let hidden = (post..post + 10).contains(&x);
             let on = |t: f32| (12..36).contains(&y) && (0.0..LONG).contains(&(x as f32 + 0.5 - 20.0 - WAY * t)) && !hidden;
             let met: Vec<bool> = (0..LOOKS).map(|_| on(rng.f())).collect();
-            let share = |some: &[bool]| some.iter().filter(|m| **m).count() as f32 / some.len() as f32;
-            let (all, lit) = (share(&met), share(&met[..LOOKS / 2]));
-            told[i] = Told { met: all, hid: hidden as u32 as f32, way: [WAY * all, 0.0] };
-            frame.air.light.count[i] = LOOKS as u32;
-            frame.guides.body[i] = V3::splat(PALE * all);
-            frame.lit[0].light.count[i] = LOOKS as u32 / 2;
-            frame.lit[0].light.mean[i] = V3::splat(PALE * lit);
-            frame.lit[0].light.peak[0][i] = V3::splat(PALE * (lit > 0.0) as u32 as f32);
-            frame.lit[0].met[i] = V3::splat(PALE * lit);
+            let count = |some: &[bool]| some.iter().filter(|m| **m).count() as u32;
+            let (all, lit) = (count(&met), count(&met[..LOOKS / 2]));
+            let share = all as f32 / LOOKS as f32;
+            told[i] = Told { met: share, hid: hidden as u32 as f32, way: [WAY * share, 0.0], looks: LOOKS as f32 };
+            let pale = |n: u32| V3::splat(if n > 0 { PALE } else { 0.0 });
+            frame.air.light.count[i] = all;
+            frame.guides.body[i] = pale(all);
+            frame.lit[0].light.count[i] = lit;
+            frame.lit[0].light.mean[i] = pale(lit);
+            frame.lit[0].light.peak[0][i] = pale(lit);
+            frame.lit[0].met[i] = pale(lit);
         }
         Cut { at: [0, 0], frame, told }
     }

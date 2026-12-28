@@ -398,9 +398,16 @@ more while the shutter is open is no part of the picture either (`rush`): a pixe
 of a smear would show the thing or what lies behind it as luck will have it, and
 no other frame shows the same. The camera looks through it, though it throws its
 shadow and stands in mirrors as ever, and it is taken by itself
-(`Frame::rush`): in the part of the picture that it sweeps over (`trail`), as it
-would look before nothing at all, with up to 16 looks and 8 paths per pixel. A
-record on its turntable stays in the picture, since its outline gets nowhere.
+(`Frame::rush`), in the part of the picture that it sweeps over (`trail`), with up
+to 16 looks and 8 paths per pixel, or as many as the picture has. A record on its
+turntable stays in the picture, since its outline gets nowhere, and so does what
+gets less than a sixth or so of its own size far: most of it is the same in the
+frames around.
+
+What such a thing looks like is known from the samples that have met it. How much
+of a pixel it covers takes more, or its outline comes out as dots, and so pixels
+that differ from their neighbours get 32 samples that only see whether it is there
+(`path/touch`), eight at once.
 
 ## Finish (`em-post`)
 
@@ -409,9 +416,11 @@ record on its turntable stays in the picture, since its outline gets nowhere.
 fireflies down, `merge` along the motion of items and camera as far as light has
 not changed on the way, light freed of the `chance` of which surfaces the samples
 of a pixel have met and divided by reflectance, `fit` by local linear regression
-on the guides. What rushes by is cleaned by itself (`denoise/rush`): along its way
-nothing in a smear is finer than the way is long, so means over a part of the way
-take the place of pixels, but for places where something else is in front. A frame
+on the guides. What rushes by is cleaned by itself (`denoise/rush`), as if it
+covered all of every pixel, so that its light knows nothing of its outline, and
+then laid over the rest as far as it is there. Along its way nothing in a smear is
+finer than the way is long, so means over a part of the way take the place of
+pixels, but for places where something else is in front. A frame
 stays a function of its number: it gets the same window wherever a rendering
 starts. Nine frames with more than forty numbers for every pixel wait in a window,
 in 16 bits each (`denoise/kept`), which changes nothing that can be measured; a
