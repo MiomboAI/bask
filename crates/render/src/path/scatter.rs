@@ -4,7 +4,7 @@
 use super::cone::{Beside, Cone, SURE};
 use super::segment::mis;
 use super::surface::{surface, Faces, Slots};
-use super::{dim, work, Chain, Errand, Paths, Store, Tracer, LANES, WAVE_DIMS};
+use super::{dim, work, Chain, Errand, Pane, Paths, Store, Tracer, LANES, WAVE_DIMS};
 use crate::bodies::Crossing;
 use crate::camera;
 use crate::cells::Cell;
@@ -222,13 +222,20 @@ impl Tracer<'_> {
         let (blur, half) = if shown.any() { self.patch(p, &idx, k.at) } else { (Fx8::zero(), Fx8::zero()) };
         let disc = blur / (half * 2.0).max(Fx8::splat(1e-9));
         self.shine(p, &mut k, shown & disc.lt(Fx8::splat(SOFT)));
+        let disc = disc.to_array();
+        // What it shows instead of itself is blurred by where that seems to be.
+        for (l, i) in (shown & !k.first).each().map(|l| (l, idx[l] as usize)).filter(|(_, i)| p.beside[*i] == Beside::Lens) {
+            p.pane[i] = Pane { d: p.d[i], way: p.depth[i], disc: disc[l] };
+        }
         // First rough surface: record what the denoiser should respect.
         if k.first.any() {
             let (body, gloss) = k.bsdf.albedo();
             (k.beta * body).store_at(&mut p.body, &idx, k.first);
             (k.beta * gloss).store_at(&mut p.gloss, &idx, k.first);
             k.bsdf.normal().store_at(&mut p.normal, &idx, k.first);
-            disc.min(Fx8::load_at(&p.disc, &idx)).store_at(&mut p.disc, &idx, k.first);
+            for (l, i) in k.first.each().map(|l| (l, idx[l] as usize)) {
+                p.disc[i] = p.disc[i].min(if p.beside[i] == Beside::Unknown { self.image(p, i, p.depth[i]) } else { disc[l] });
+            }
             k.first.each().for_each(|l| p.glance[idx[l] as usize] = p.work[idx[l] as usize]);
             if self.errand == Errand::Glance {
                 k.active = k.active & !k.first;

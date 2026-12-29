@@ -4,7 +4,7 @@
 
 use super::air::Mote;
 use super::cone::{Beside, SURE};
-use super::{work, Chain, Errand, Paths, Tracer, LANES, NOWHERE, WORTH};
+use super::{work, Chain, Errand, Pane, Paths, Tracer, LANES, NOWHERE, WORTH};
 use crate::frame::Part;
 use crate::matter::Sight;
 use crate::media::{self, Way};
@@ -47,6 +47,7 @@ impl Tracer<'_> {
         p.steps[i] = hit.steps;
         p.work[i] += work::STEP * hit.steps;
         let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x9e37), 77 + wave));
+        let come = p.depth[i];
 
         if let Some(m) = p.inside[i].owner(&self.r.matter).and_then(|m| m.interior) {
             if m.scatter.max_comp() <= 0.0 {
@@ -97,7 +98,7 @@ impl Tracer<'_> {
                 p.beta[i] = p.beta[i] * pass;
             }
             self.r.clouds.cross(&Ray { o, d, tmin: 0.0, tmax: hit.t }, wave == 0, [place, pick], |c| {
-                self.shows(p, i, c.near, c.far);
+                self.shows(p, i, come + c.near, come + c.far);
                 let light = p.beta[i] * c.emit;
                 match c.lamp {
                     // Nobody could ask for it before the first surface.
@@ -129,7 +130,7 @@ impl Tracer<'_> {
             p.item[i] = hit.item;
         }
         if let Some(l) = self.r.scene.items[hit.item as usize].light {
-            self.shows(p, i, hit.t, hit.t);
+            self.shows(p, i, come + hit.t, come + hit.t);
             let drawn = p.beside[i] == Beside::Lens && self.r.bokeh.darkens(hit.item);
             if !drawn && !self.is_known(p.chain[i], l) {
                 let way = (o + d * hit.t - p.from[i]).len();
@@ -142,14 +143,22 @@ impl Tracer<'_> {
         self.arrived[material].push(id);
     }
 
-    /// Path `i` comes upon something between two distances, before it has met
-    /// a rough surface. How much the lens blurs it is known if nothing has
-    /// turned the path.
+    /// Path `i` comes upon something so far on its way, or somewhere between two
+    /// distances, before it has met a rough surface.
     fn shows(&self, p: &mut Paths, i: usize, near: f32, far: f32) {
         if p.part[i] == Part::Air {
             let straight = p.beside[i] == Beside::Lens;
-            p.disc[i] = p.disc[i].min(if straight { self.r.view.disc(p.d[i], near, far) } else { 0.0 });
+            p.disc[i] = p.disc[i].min(if straight { self.r.view.disc(p.d[i], near, far) } else { self.image(p, i, far) });
         }
+    }
+
+    /// Radius of the smallest blur disc that a thing may have which path `i` has come
+    /// upon by way of a mirror or a clear body. Its image is no nearer than that is, nor
+    /// further away than the thing itself, whichever way they are curved: only
+    /// what gathers light throws one before itself, and close by.
+    pub(super) fn image(&self, p: &Paths, i: usize, way: f32) -> f32 {
+        let Pane { d, way: first, .. } = p.pane[i];
+        self.r.view.disc(d, first.min(way), way)
     }
 
     /// Has the light of a lamp that ends a path been counted beforehand?

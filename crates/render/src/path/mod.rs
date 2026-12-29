@@ -147,6 +147,8 @@ struct Paths {
     /// Radius of the smallest blur disc, in pixels, of what a path has seen on
     /// its way there.
     disc: Vec<f32>,
+    /// What there was first on that way to show other things instead of itself.
+    pane: Vec<Pane>,
     pos: Vec<V3>,
     item: Vec<u32>,
     /// Luminance from which on what a path sees by itself is a `Spark`, for a
@@ -156,6 +158,16 @@ struct Paths {
     shift: Vec<Shift>,
     /// Where things that rush by are taken, what these paths tell of them.
     told: Vec<Told>,
+}
+
+/// A mirror or a clear body that a path from the lens has come upon.
+#[derive(Copy, Clone, Default)]
+struct Pane {
+    /// Where it lies: the direction from the lens, and how far away.
+    d: V3,
+    way: f32,
+    /// Radius of its own blur disc, in pixels.
+    disc: f32,
 }
 
 impl Paths {
@@ -201,6 +213,7 @@ impl Paths {
             normal: v(),
             depth: f(),
             disc: vec![f32::INFINITY; n],
+            pane: vec![Pane::default(); n],
             pos: v(),
             item: vec![NOWHERE; n],
             limit: vec![f32::INFINITY; n],
@@ -238,8 +251,9 @@ impl Paths {
         self.light.iter_mut().chain(nothing).for_each(|v| v.push(V3::ZERO));
         twice(&mut self.limit, i);
         self.shift.push(Shift::default());
-        [&mut self.work, &mut self.depth, &mut self.glint].into_iter().for_each(|v| v.push(0.0));
-        twice(&mut self.weight, i);
+        [&mut self.work, &mut self.glint].into_iter().for_each(|v| v.push(0.0));
+        [&mut self.weight, &mut self.depth].into_iter().for_each(|v| twice(v, i));
+        twice(&mut self.pane, i);
         [&mut self.glance, &mut self.disc].into_iter().for_each(|v| v.push(f32::INFINITY));
         self.item.push(self.item[i]);
         k
@@ -269,10 +283,10 @@ impl Paths {
         self.glance[i].min(self.work[i])
     }
 
-    /// Radius of the smallest blur disc of all that a path has seen: none if it
-    /// came to nothing that has one.
+    /// Radius of the smallest blur disc of all that a path has seen, or that of
+    /// the pane behind which it came to nothing.
     fn sharpest(&self, i: usize) -> f32 {
-        if self.disc[i].is_finite() { self.disc[i] } else { 0.0 }
+        if self.disc[i].is_finite() { self.disc[i] } else { self.pane[i].disc }
     }
 
     /// Set out from `o` in a new direction.

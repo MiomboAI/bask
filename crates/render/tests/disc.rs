@@ -51,3 +51,38 @@ fn blur_discs_are_as_large_as_the_lens_makes_them() {
         assert!((got - want).abs() < 0.05 * want + 0.03, "column {column}: {got}, not {want}");
     }
 }
+
+/// Balls of polished metal, not all of them perfect mirrors, stand far behind what the
+/// lens is focused on, and show the sky, a lamp and a board. Nothing in them is
+/// sharper than they are themselves.
+#[test]
+fn what_shows_in_blurred_metal_is_blurred() {
+    let metal = |rough: f32| material(&[(Slot::ColorR, 0.9), (Slot::ColorG, 0.9), (Slot::ColorB, 0.9), (Slot::Metal, 1.0), (Slot::Rough, rough)], |_| {});
+    let grey = material(&[(Slot::ColorR, 0.5), (Slot::ColorG, 0.5), (Slot::ColorB, 0.5)], |_| {});
+    let glow = material(&[(Slot::EmitR, 9.0), (Slot::EmitG, 9.0), (Slot::EmitB, 9.0)], |_| {});
+    let moved = |mut m: Mesh, to: V3| {
+        m.transform(&Xf::translate(to));
+        m
+    };
+    let ball = |x: f32| moved(shapes::sphere(30.0, 48), v3(x, 0.0, -300.0));
+    let camera = Camera { xf: [Xf::ID; 2], focal: 50.0, sensor: 36.0, fstop: 2.8, focus: [100.0; 2], flaws: 0.0, ..Camera::default() };
+    let lamp = LightShape::Rect { c: v3(60.0, 80.0, 20.0), u: v3(30.0, 0.0, 0.0), v: v3(0.0, -30.0, 0.0) };
+    let board = |x: f32, y: f32| moved(shapes::rounded_box(v3(60.0, 60.0, 0.4), 0.0, 0), v3(x, y, 20.0));
+    let scene = Scene {
+        items: vec![
+            item(ball(-35.0), metal(0.0), 1),
+            item(ball(35.0), metal(0.1), 2),
+            Item { light: Some(0), ..item(board(60.0, 50.0), glow, 3) },
+            item(board(-60.0, 50.0), grey, 4),
+        ],
+        lights: vec![Light::new(lamp, V3::splat(9.0))],
+        env: Env::Uniform(V3::ONE),
+        camera: camera.clone(),
+        ..Scene::default()
+    };
+    let set = Settings { w: SIDE, h: SIDE, spp: 16, ..Settings::default() };
+    let f = render(&scene, &mut ShotCache::default(), &set);
+    let own = camera.pupil() * (1.0f32 / 100.0 - 1.0 / 270.0) / (2.0 * camera.half_pixel(SIDE));
+    let sharp = f.guides.blur.iter().filter(|b| **b < 0.95 * own).count();
+    assert_eq!(sharp, 0, "pixels seem sharper than the {own} of a ball");
+}
