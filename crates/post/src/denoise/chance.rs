@@ -42,10 +42,11 @@ const OWN: f32 = 0.5;
 /// worth half as much as that of the pixels: fewer may all have missed what is
 /// rare.
 const FEW: f32 = 8.0;
-/// A pixel stands out if it is so many times as bright as all but one of those
-/// next to it. That may be luck if it has fewer samples than this, one less
-/// being as good as none, or if it is less than so many times the variance away
-/// from the light around, squared: noise has a long tail.
+/// A pixel stands out if it is so many times as bright, or as dark, as those next to
+/// it: in a sea that mirrors the sky, all of its few samples may have gone into the
+/// water. That may be luck if it has fewer samples than this, one less being as good
+/// as none, or if it is less than so many times the variance away from the light
+/// around, squared: noise has a long tail.
 const ALONE: f32 = 1.5;
 const LUCKY: f32 = 4.0;
 const FAR: f32 = 49.0;
@@ -82,7 +83,7 @@ pub fn even(light: &[Plane], met: &[Plane], apart: &Plane, count: &Plane, there:
         let inside = within(apart, count, x, y) * (shares / lights);
         let luck = (Fx8::splat(LUCKY) - n).clamp(0.0, 1.0);
         let luck = own.lt(inside * (OWN * FAR)).select(Fx8::one(), luck);
-        let doubt = stands_out(light, x, y).select(own * luck, Fx8::zero());
+        let doubt = stands_out(light, count, x, y).select(own * luck, Fx8::zero());
         out[3] = near.min(inside).max(doubt);
         out
     });
@@ -90,17 +91,26 @@ pub fn even(light: &[Plane], met: &[Plane], apart: &Plane, count: &Plane, there:
     Signal { c: vec![r, g, b], var }
 }
 
-/// Which pixels are far brighter than all but one of those next to them?
+/// Which pixels are far brighter than all but one of those next to them, or far
+/// darker than those but for one corner, as two or three may have had the same luck?
+/// In a line there are others like it on both sides, and one corner does not hold
+/// them.
 #[inline(always)]
-fn stands_out(light: &[Plane], x: isize, y: isize) -> Mx8 {
+fn stands_out(light: &[Plane], count: &Plane, x: isize, y: isize) -> Mx8 {
+    const RING: [(isize, isize); 8] = [(-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)];
     let of = |x: isize, y: isize| light.iter().fold(Fx8::zero(), |s, p| s + p.load(x, y));
-    let (mut top, mut next) = (Fx8::zero(), Fx8::zero());
-    for (dx, dy) in (0..9).filter(|k| *k != 4).map(|k| (k % 3 - 1, k / 3 - 1)) {
+    let unknown = Fx8::splat(f32::MAX);
+    let mut most = [Fx8::zero(); 2];
+    let near = RING.map(|(dx, dy)| {
         let v = of(x + dx, y + dy);
-        next = next.max(top.min(v));
-        top = top.max(v);
-    }
-    of(x, y).gt(next * ALONE)
+        most = [most[0].max(v), most[1].max(most[0].min(v))];
+        // One without samples is not dark.
+        count.load(x + dx, y + dy).gt(Fx8::zero()).select(v, unknown)
+    });
+    let but = |corner: usize| (2..7).fold(unknown, |m, k| m.min(near[(corner + k) % 8]));
+    let least = [2, 4, 6].iter().fold(but(0), |m, k| m.max(but(*k)));
+    let own = of(x, y);
+    own.gt(most[1] * ALONE) | (own * ALONE).lt(least)
 }
 
 /// Variance of the light of a single sample, by how far those of the pixels
@@ -339,21 +349,26 @@ mod tests {
         assert!(told(1e9) > 20.0, "pixels alone are told by {} times as much", told(1e9));
     }
 
-    /// All samples of a pixel may have met the same small lamp. A few that agree
-    /// prove nothing, but many do, and so does a line of such pixels.
+    /// All samples of a pixel may have met the same small lamp, or missed the sky
+    /// that a sea mirrors. A few that agree prove nothing, but many do, and so does a
+    /// line of such pixels.
     #[test]
     fn a_pixel_that_stands_out_alone_is_unsure() {
         let at = 10 * W + 20;
-        let unsure = |n: f32, bright: &(dyn Fn(usize) -> bool + Sync)| {
-            let light = colour(W, H, |i| V3::splat(if bright(i) { 90.0 } else { 1.0 }));
-            let white = planes(&vec![V3::ONE; W * H]);
-            let out = even(&light, &white, &count(|_| 1.0), &count(|_| n), &white, None);
-            (out.var.pixel(at) / 3.0).sqrt() / 89.0
-        };
-        let (one, line) = (|i: usize| i == at, |i: usize| i / W == at / W);
-        assert!(unsure(2.0, &one) > 0.2, "{}", unsure(2.0, &one));
-        assert!(unsure(16.0, &one) < 0.01, "{} with many samples", unsure(16.0, &one));
-        assert!(unsure(2.0, &line) < 0.01, "{} in a line", unsure(2.0, &line));
+        for [there, around] in [[90.0, 1.0], [1.0, 90.0]] {
+            let unsure = |n: f32, some: fn(usize) -> bool, such: &(dyn Fn(usize) -> bool + Sync)| {
+                let light = colour(W, H, |i| V3::splat(if !some(i) { 0.0 } else if such(i) { there } else { around }));
+                let white = planes(&vec![V3::ONE; W * H]);
+                let out = even(&light, &white, &count(|_| 1.0), &count(|i| if some(i) { n } else { 0.0 }), &white, None);
+                (out.var.pixel(at) / 3.0).sqrt() / 89.0
+            };
+            let (one, line) = (|i: usize| i == at, |i: usize| i / W == at / W);
+            let told = [unsure(2.0, |_| true, &one), unsure(16.0, |_| true, &one), unsure(2.0, |_| true, &line)];
+            assert!(told[0] > 0.2 && told[1] < 0.01 && told[2] < 0.01, "{there} in {around}: {told:?} alone, with many samples, in a line");
+            // Every other pixel has samples.
+            let few = unsure(2.0, |i| (i % W + i / W) % 2 == 0, &one);
+            assert!(few > 0.2, "{there} in {around}: {few} beside pixels without samples");
+        }
     }
 
     /// One pixel of four has samples. What falls on the others is told by
