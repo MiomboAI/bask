@@ -15,7 +15,7 @@ the processor. No AI video model, no GPU, no Blender: the only dependency is ffm
 [![Needs only ffmpeg](docs/badges/ffmpeg.svg)](crates/cli/src/encode.rs)
 ![No GPU](docs/badges/gpu.svg)
 
-https://github.com/user-attachments/assets/3c885cbc-9dd4-4d72-812a-9b8e8337ff08
+https://github.com/user-attachments/assets/c5100b31-188b-4d32-ae55-23bba5532aa7
 
 These 33 seconds are [48 lines of text](scenes/lastlight.em), 573 tokens. The third of
 the six shots, the wood, is this:
@@ -38,7 +38,7 @@ are computed like the picture: [no recording is in it](#the-sound-is-rust-too).
 To make the film yourself: `em example lastlight > lastlight.em`, then `em render
 lastlight.em --size 640 -o lastlight.mp4`. On 8 cores that takes about a quarter of an
 hour, and [in full HD](https://github.com/derekblair/emulsion/releases/download/films/last-light-1080p.mp4)
-(125 MB) about an hour.
+(130 MB) about an hour.
 
 The pictures are made to pass for photographs, and [do not yet](#where-it-stands): of
 twelve pictures of lamps at night, each shown beside a photograph, an AI judge picked out
@@ -237,7 +237,7 @@ every trunk.
 
 | | Now |
 |---|---|
-| **Speed** | 17 to 55 processor seconds per full HD frame for the six shots of the film on top, and 6.8 processor hours for all 792 frames, measured on 29 December 2026 on 8 cores of an AMD EPYC of the Milan generation, in a virtual server. It has 16 threads to share that among |
+| **Speed** | 18 to 56 processor seconds per full HD frame for the six shots of the film on top, and 6.8 processor hours for all 792 frames, measured on 29 December 2026 on 8 cores of an AMD EPYC of the Milan generation, in a virtual server. It has 16 threads to share that among |
 | **Memory** | 9 to 11 GB for full HD frames of that film, several of which are worked on at once. A small picture of a landscape takes up to 4 GB |
 | **What is missing** | people, animals other than fireflies, and vehicles seen from near. It cannot read models made elsewhere, and it is far from real time |
 
