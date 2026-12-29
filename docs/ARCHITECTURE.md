@@ -488,7 +488,8 @@ is taken to go on as its edge is (`around`). With `look digital` there is a
 are told apart by what a maker has measured for daylight and for lamps, full at
 three and a half stops above grey, with the noise of counted light, which every photosite has
 for itself; it throws a faint ghost of every lamp across the middle; and `print` has a camera's
-curve. `title`
+curve. A `black` of its look is light that lay on it everywhere, as haze and glare do (`veil`),
+and is counted like all other light, so that ground has noise too. `title`
 lays lettering over the developed picture with exact coverage; `page` finds the
 calm part of a shot's metered pictures for what nobody has put anywhere. It comes from
 `Stage::titles`, not with the scene, so that frames under a black card are

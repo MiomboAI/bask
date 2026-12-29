@@ -37,6 +37,9 @@ pub fn develop(light: &[V3], w: usize, h: usize, e: &Exposure, cam: &Camera, loo
         // In a dark corner it takes more light to fill a photosite.
         corners.darken(&mut px, w, h);
         corners = optics::Corners::even();
+        if print.veil != V3::ZERO {
+            par::chunks_mut(&mut px, w, |_, row| row.iter_mut().for_each(|p| *p += print.veil));
+        }
         Sensor::new(e.balance).expose(&mut px, w, h, &grain);
     }
     let columns = Fx8::from_array(std::array::from_fn(|l| l as f32 + 0.5));
@@ -128,6 +131,24 @@ mod tests {
             develop(&[V3::splat(light); 64], 8, 8, &e, &Camera::default(), &Look { ev, ..Look::default() }, 0)[27].y
         };
         assert!((print(0.4, -1.0) - print(0.2, 0.0)).abs() < 1e-5 && print(0.2, 1.0) > print(0.2, 0.0));
+    }
+
+    /// Dark ground that is not black has been seen by the sensor, and that shows: it is as
+    /// noisy as anything so dark.
+    #[test]
+    fn a_lifted_black_has_noise() {
+        let (w, h) = (256, 128);
+        let e = Exposure { scale: 1.0, balance: V3::ONE, paper: Paper::default() };
+        let shown = |light: f32, black: f32| {
+            let look = Look { response: em_scene::Response::Sensor, black: V3::splat(black), paper: V3::ONE, grain: 0.3, bloom: 0.0, vignette: 0.0, ..Look::default() };
+            let px = develop(&vec![V3::splat(light); w * h], w, h, &e, &Camera::default(), &look, 0);
+            let mean = px.iter().map(|p| p.y).sum::<f32>() / px.len() as f32;
+            (mean * 255.0, (px.iter().map(|p| (p.y - mean).powi(2)).sum::<f32>() / px.len() as f32).sqrt() * 255.0)
+        };
+        // 18 of 255, from nothing but the black of the look, and from light.
+        let (lifted, seen) = (shown(0.0, 0.006), shown(0.0146, 0.0));
+        assert!((lifted.0 - 18.0).abs() < 1.0 && (lifted.0 - seen.0).abs() < 1.0, "{lifted:?} {seen:?}");
+        assert!((lifted.1 / seen.1 - 1.0).abs() < 0.1 && lifted.1 > 0.5, "{lifted:?} {seen:?}");
     }
 
     #[test]

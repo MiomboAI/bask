@@ -70,12 +70,23 @@ pub struct Print {
     floor: Fx8,
     stretch: Fx8,
     mono: Option<V3x8>,
+    /// Light that lay on a sensor everywhere, haze or glare: what its black is made of.
+    pub veil: V3,
 }
 
 impl Print {
     pub fn new(look: &Look, paper: Paper) -> Print {
         let even = |c: V3| c / c.luma().max(1e-6);
         let harder = paper.grade - 1.0;
+        // Film without light has a colour of its own. A sensor has none: where its picture is
+        // not black it has seen something, and has counted it with all the noise of light so weak.
+        let (veil, black) = match look.response {
+            Response::Film => (V3::ZERO, look.black),
+            Response::Sensor => {
+                let stops = |x: f32| (seen(x) + paper.middle * harder) / (look.contrast + harder);
+                (look.black.map(|x| if x > 0.0 { 0.18 * stops(x).exp2() } else { 0.0 }), V3::ZERO)
+            }
+        };
         // The negative is clear on the print where it is full. A sensor has its
         // own end, and one that sees nothing says so.
         let (clear, dense) = match look.response {
@@ -95,12 +106,13 @@ impl Print {
             clear: Fx8::splat(clear),
             shadows: V3x8::splat(even(look.shadows)),
             lights: V3x8::splat(even(look.lights)),
-            black: V3x8::splat(look.black - (look.paper - look.black) * (dense / (1.0 - dense))),
-            span: V3x8::splat((look.paper - look.black) / (1.0 - dense)),
+            black: V3x8::splat(black - (look.paper - black) * (dense / (1.0 - dense))),
+            span: V3x8::splat((look.paper - black) / (1.0 - dense)),
             floor: Fx8::splat(paper.ends[0]),
             stretch: Fx8::splat(1.0 / (paper.ends[1] - paper.ends[0])),
             mono: (look.mono.max_comp() > 0.0)
                 .then(|| V3x8::splat(look.mono / (look.mono.x + look.mono.y + look.mono.z))),
+            veil,
         }
     }
 
@@ -183,6 +195,12 @@ fn camera(stops: V3x8) -> V3x8 {
     V3x8::new(shown(stops.x), shown(stops.y), shown(stops.z))
 }
 
+/// The way back through `camera`: stops from mid grey of what is shown as so much light.
+fn seen(x: f32) -> f32 {
+    let code = encode(Fx8::splat(x)).lane(0).max(1e-4);
+    -(((code / RUNS_TO).powf(-1.0 / LEANS) - 1.0) / STARTS).ln() / RISES
+}
+
 /// Linear display light to sRGB code value, limited to what a screen shows.
 #[inline(always)]
 fn encode(x: Fx8) -> Fx8 {
@@ -195,7 +213,7 @@ fn encode(x: Fx8) -> Fx8 {
 /// by `balance` before.
 pub fn tone(c: V3, look: &Look, paper: Paper, balance: V3) -> V3 {
     let p = Print::new(look, paper);
-    let c = if look.response == Response::Sensor { Sensor::new(balance).read(c) } else { c };
+    let c = if look.response == Response::Sensor { Sensor::new(balance).read(c + p.veil) } else { c };
     p.show(p.expose(V3x8::splat(c))).lane(0)
 }
 
@@ -232,6 +250,22 @@ mod tests {
             assert!((got - want * 12.92).abs() < 0.001, "{got} for {want}");
         }
         assert!(tone(V3::splat(0.004), &look, Paper::default()).y > c.y + 0.004);
+    }
+
+    /// On a sensor it is light that lifts the black: as much as the look says, whatever the
+    /// contrast, and on top of what there is.
+    #[test]
+    fn a_sensor_has_seen_what_it_shows() {
+        for (contrast, grade) in [(1.0, 1.0), (1.2, 1.0), (0.85, 1.3)] {
+            let black = v3(0.006, 0.0055, 0.0065);
+            let look = Look { response: Response::Sensor, black, paper: V3::ONE, contrast, saturation: 1.0, ..Look::default() };
+            let paper = Paper { grade, middle: -1.0, ..Paper::default() };
+            let (none, some) = (tone(V3::ZERO, &look, paper), tone(V3::splat(0.004), &look, paper));
+            for (got, want) in none.to_array().into_iter().zip(black.to_array()) {
+                assert!((got - encode(Fx8::splat(want)).lane(0)).abs() < 1.0 / 255.0, "{got} for {want}, {contrast} {grade}");
+            }
+            assert!(some.y > none.y + 0.004, "{none:?} {some:?}");
+        }
     }
 
     /// The moon burns out to white on every stock, however warm its lights are,
