@@ -377,7 +377,10 @@ aberration as usual for the focal length (`MAKES`: an ordinary 50 mm has soft di
 front of the focus and pencilled ones behind it), field curvature. `Make` says how a
 lens differs from the ordinary one; `lens 7` draws one of 99 from the spread found in
 photographs of lamps, three of four as far open as they go: who wants large discs opens a
-lens. Lamps that are small against their blur or a
+lens. Then its barrel cuts the discs at the sides of the picture, at f/8 as at f/2. One lens
+in eight has a glass from a turned mould, whose grooves show as fine faint rings (`ridges`),
+one in six a glass from a polished mould with a few broad ones (`zones`). Some have a hair or a
+scratch on them (`strokes`), and the blades of an iris are not quite alike (`iris`). Lamps that are small against their blur or a
 pixel are not left to chance: `bokeh` works out through which patch of the pupil
 each pixel sees them and draws their discs without noise; paths walk through
 these lamps until they have met a surface. Raindrops, flakes, dust and fireflies are drawn the
@@ -391,9 +394,10 @@ that stands still one look does for all four. A window as large as its blur is n
 and paths find it too seldom for an even picture: it is drawn as up to 128 small lamps
 next to each other (`bokeh/parts`), while the thing itself stays there, dark, and hides
 what is behind it. What the lens leaves in a disc (`Marks`:
-rings, polish, dust) is worked out once for all of it, and so is whether anything at all
+rings, polish, dust, strokes) is worked out once for all of it, and so is whether anything at all
 can stand before the lamp (`World::between`: whatever meets the hull of all lines from
-the pupil to it). If something does, 32 lines a pixel ask what, 160 more along edges, and again more where only
+the pupil to it). That one side of a disc is brighter is the lamp's own (`uneven`), as no two on a
+string look the same way. If something stands before it, 32 lines a pixel ask what, 160 more along edges, and again more where only
 a sliver of it shows. Those go to points of the lamp that all pixels share, or a disc
 behind twigs would be torn: each pixel would find another part of the same sliver.
 An edge is sharp in a disc only if it is almost in focus. Where nothing stands in that
@@ -424,10 +428,10 @@ measures (`Limits::settle`): where its paths agree about a disc, or many of them
 come upon what a smear scatters, that light stays in the sums, and `plan` goes by
 the noise that it has there. In `lens`, `rings` is how light bends around the edge of the
 iris (Fresnel's integrals, blurred by the lamp's own image), `ridges` what a tool has left
-in the mould of a glass (fine bright lines, on one lens in three, clearer in one part of a
-disc than in another), `zones` what is left of them once the mould has been polished (broad
-rings around a dot, on one in four), `polish` how uneven a surface is, and `dust` what lies
-on it: rings if that is small, spots if not. Glass that is uneven keeps no light back but
+in the mould of a glass (fine bright lines all the way round), `zones` what is left of them
+once the mould has been polished (broad rings around a dot, which one in five has in the
+dark), `polish` how uneven a surface is, and `dust` and `strokes` what lies on it or was
+scratched into it: rings if that is small, spots and lines if not. Glass that is uneven keeps no light back but
 bends it, wide waves so little that it is still in place on the film; so the larger a disc,
 the finer the grain that it shows. Coma and a glass that sits askew make a disc
 brighter on one side; what a lens has left of spherical aberration makes it a dome or a
@@ -482,8 +486,9 @@ white where a photograph has them). Light that comes in from beside the picture
 is taken to go on as its edge is (`around`). With `look digital` there is a
 `sensor` in place of film: photosites whose colours overlap, balanced before these
 are told apart by what a maker has measured for daylight and for lamps, full at
-three and a half stops above grey, with the noise of counted light; it throws a
-faint ghost of every lamp across the middle; and `print` has a camera's curve. `title`
+three and a half stops above grey, with the noise of counted light, which every photosite has
+for itself; it throws a faint ghost of every lamp across the middle; and `print` has a camera's
+curve. `title`
 lays lettering over the developed picture with exact coverage; `page` finds the
 calm part of a shot's metered pictures for what nobody has put anywhere. It comes from
 `Stage::titles`, not with the scene, so that frames under a black card are

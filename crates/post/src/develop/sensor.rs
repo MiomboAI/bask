@@ -86,7 +86,7 @@ impl Sensor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use em_scene::{Camera, Look};
+    use em_scene::{Camera, Look, Response};
 
     const DAYLIGHT: V3 = V3::ONE;
     /// What makes the light of a candle white.
@@ -140,7 +140,7 @@ mod tests {
     }
 
     fn noise(grain: f32, w: usize) -> Grain {
-        Grain::new(&Camera::default(), &Look { grain, ..Look::default() }, w, 3, 1e-4)
+        Grain::new(&Camera::default(), &Look { grain, response: Response::Sensor, ..Look::default() }, w, 3, 1e-4)
     }
 
     /// Noise does not change how bright anything is. Relative to the light there
@@ -157,6 +157,35 @@ mod tests {
         };
         let (dark, grey, full) = (of(0.02), of(0.18), of(60.0));
         assert!((dark.0 - 1.0).abs() < 0.02 && (grey.0 - 1.0).abs() < 0.01, "{dark:?} {grey:?}");
-        assert!((2.6..3.4).contains(&(dark.1 / grey.1)) && full.1 < 1e-5, "{dark:?} {grey:?} {full:?}");
+        assert!((2.6..3.7).contains(&(dark.1 / grey.1)) && full.1 < 1e-5, "{dark:?} {grey:?} {full:?}");
+    }
+
+    /// Told apart, the colours have little noise in common, and in patches of six pixels one
+    /// has less where the others have more. Red and blue have more of it than green, and what
+    /// is colour in it is coarser than its brightness. So it is in photographs.
+    #[test]
+    fn every_colour_has_its_own_noise() {
+        let w = 384;
+        for (light, white) in [("day", DAYLIGHT), ("lamps", v3(0.7, 1.1, 2.0))] {
+            let mut px = vec![V3::splat(0.18); w * w];
+            Sensor::new(white).expose(&mut px, w, w, &noise(0.3, 1920));
+            px.iter_mut().for_each(|p| *p -= V3::splat(0.18));
+            // How much two have in common, and what the first is times the second.
+            let beside = |of: &mut dyn Iterator<Item = (f32, f32)>| {
+                let [a, b, ab] = of.fold([0.0; 3], |[a, b, ab], (x, y)| [a + x * x, b + y * y, ab + x * y]);
+                (ab / (a * b).sqrt(), (a / b).sqrt())
+            };
+            for (n, common) in [(1, 0.0..0.4), (6, -0.6..0.0)] {
+                let mean = |i: usize| (0..n * n).fold(V3::ZERO, |s, k| s + px[(i / (w / n) * n + k / n) * w + i % (w / n) * n + k % n]);
+                let all: Vec<V3> = (0..(w / n).pow(2)).map(mean).collect();
+                let kinds = [("red", beside(&mut all.iter().map(|p| (p.x, p.y)))), ("blue", beside(&mut all.iter().map(|p| (p.z, p.y))))];
+                for (name, (alike, more)) in kinds {
+                    assert!(common.contains(&alike) && (1.0..2.2).contains(&more), "{light}, {n}, {name}: {alike} {more}");
+                }
+            }
+            let next = |of: fn(V3) -> f32| beside(&mut px.windows(2).map(|p| (of(p[0]), of(p[1])))).0;
+            let (brightness, colour) = (next(V3::luma), next(|p| p.x - p.y));
+            assert!(brightness < 0.45 && colour > 0.7, "{light}: {brightness} {colour}");
+        }
     }
 }

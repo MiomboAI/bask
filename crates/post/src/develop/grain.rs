@@ -10,7 +10,9 @@
 //!
 //! A sensor has no clumps. Its noise is that of light itself, which comes in
 //! grains too: it grows with the root of the light. Photosites count it with
-//! the rest, so those that are full are all alike.
+//! the rest, so those that are full are all alike. It is as fine as pixels are,
+//! down to calm dark ground: what looks coarser in photographs of lamps at night is
+//! blurred things and the blocks of the file.
 
 use em_base::{hash, par, Fx8, Ix8, V3x8, LANES, V3};
 use em_scene::{Camera, Look, Response};
@@ -22,12 +24,23 @@ const STRENGTH: f32 = 3.1;
 /// Blur of the emulsion, um, and of the pixel grid itself, pixels.
 const CLUMP: f32 = 6.0;
 const SCAN: f32 = 0.42;
-/// Reach of the blur in pixels.
-const REACH: usize = 2;
-/// Share of the noise common to all layers; the rest is colour. Cameras and raw
-/// converters take most of the colour out of a sensor's.
+/// Share of the noise that the layers of film have in common; the rest is colour, and the
+/// blue layer has the coarsest grain.
 const SHARED: f32 = 0.8;
-const SMOOTHED: f32 = 0.95;
+const LAYERS: [f32; 3] = [1.0, 1.0, 1.6];
+/// What the photosites of a sensor have in common, and each kind by itself. They see one
+/// colour each, and there are half as many for red and for blue, so these are noisier.
+/// Telling the colours apart (`sensor`) takes out most of what they had in common.
+const COMMON: f32 = 0.85;
+const PHOTOSITES: [f32; 3] = [2.0, 1.3, 2.1];
+/// Photosites get the colours that they do not see from those around, and raw converters
+/// smooth the colour of noise more than its brightness: so far, in thousandths of a
+/// millimetre. With that alone photographs by lamps have the noise they have: that of
+/// brightness as fine as pixels are, colours three times as strong in patches of four pixels
+/// and hardly stronger in single ones, red and blue 1.4 times as noisy as green.
+const SMOOTHED: f32 = 24.0;
+/// Reading a photosite adds as much noise as that of so much light would have.
+const READ: f32 = 0.006;
 /// Scene-linear light that a candela per square metre makes on the film where
 /// lamps are the least that lights a scene. Where less has to do, by the moon,
 /// a faster film is in the camera, or a sensor's readings are amplified: the
@@ -45,9 +58,11 @@ const ROWS: usize = 8;
 
 pub struct Grain {
     seed: u32,
-    kernel: [f32; REACH + 1],
     strength: f32,
-    shared: f32,
+    /// What all colours have in common and what each has by itself: how much, and the bell
+    /// that blurs it.
+    common: (f32, Vec<f32>),
+    own: ([f32; 3], Vec<f32>),
     fog: f32,
 }
 
@@ -56,16 +71,18 @@ impl Grain {
     /// much light as `scale`.
     pub fn new(cam: &Camera, look: &Look, w: usize, frame: u32, scale: f32) -> Grain {
         let pixel = cam.sensor * 1000.0 / w as f32;
-        let (clump, shared) = if look.response == Response::Film { (CLUMP, SHARED) } else { (0.0, SMOOTHED) };
-        let sigma = SCAN.hypot(clump / pixel);
-        let bell: [f32; REACH + 1] = std::array::from_fn(|i| (-0.5 * (i as f32 / sigma).powi(2)).exp());
-        let sum = bell[0] + 2.0 * bell[1..].iter().sum::<f32>();
+        let bell = |clump: f32| bell(SCAN.hypot(clump / pixel));
+        let rest = (1.0 - SHARED * SHARED).sqrt();
+        let (common, own) = match look.response {
+            Response::Film => ((SHARED, bell(CLUMP)), (LAYERS.map(|k| rest * k), bell(CLUMP))),
+            Response::Sensor => ((COMMON, bell(0.0)), (PHOTOSITES, bell(SMOOTHED))),
+        };
         let faster = (scale / LAMPS).max(1.0).powf(FASTER);
         Grain {
             seed: hash::combine(frame, 0x6772_6169),
-            kernel: bell.map(|b| b / sum),
             strength: look.grain * STRENGTH / pixel * faster,
-            shared,
+            common,
+            own,
             fog: FOG * (faster - 1.0),
         }
     }
@@ -76,20 +93,16 @@ impl Grain {
         if self.strength <= 0.0 {
             return vec![V3x8::zero(); rows * groups];
         }
-        let all: [Vec<Fx8>; 4] = std::array::from_fn(|c| self.layer(c as u32, y0, rows, groups));
-        let own = (1.0 - self.shared * self.shared).sqrt();
-        (0..rows * groups)
-            .map(|i| {
-                let mix = |c: usize, k: f32| (all[0][i] * self.shared + all[c][i] * (own * k)) * self.strength;
-                // The blue layer has the coarsest grain.
-                V3x8::new(mix(1, 1.0), mix(2, 1.0), mix(3, 1.6))
-            })
-            .collect()
+        let common = self.layer(0, &self.common.1, y0, rows, groups);
+        let [r, g, b] = std::array::from_fn(|c| self.layer(c as u32 + 1, &self.own.1, y0, rows, groups));
+        let mix = |all: Fx8, own: Fx8, c: usize| (all * self.common.0 + own * self.own.0[c]) * self.strength;
+        (0..rows * groups).map(|i| V3x8::new(mix(common[i], r[i], 0), mix(common[i], g[i], 1), mix(common[i], b[i], 2))).collect()
     }
 
-    /// Blurred unit noise of one layer.
-    fn layer(&self, c: u32, y0: usize, rows: usize, groups: usize) -> Vec<Fx8> {
-        let lines = rows + 2 * REACH;
+    /// Unit noise of one layer, blurred by a `bell`.
+    fn layer(&self, c: u32, bell: &[f32], y0: usize, rows: usize, groups: usize) -> Vec<Fx8> {
+        let reach = bell.len() - 1;
+        let lines = rows + 2 * reach;
         let mut wide = vec![Fx8::zero(); lines * groups];
         let mut raw = vec![0.0f32; (groups + 2) * LANES];
         let steps = Ix8::from_array(std::array::from_fn(|l| l as i32));
@@ -104,21 +117,12 @@ impl Grain {
             }
             for (g, out) in line.iter_mut().enumerate() {
                 let at = |d: isize| Fx8::load(&raw[((g + 1) * LANES).wrapping_add_signed(d)..]);
-                *out = self.blur(at);
+                *out = blur(bell, at);
             }
         }
         (0..rows * groups)
-            .map(|i| self.blur(|d| wide[(i + REACH * groups).wrapping_add_signed(d * groups as isize)]))
+            .map(|i| blur(bell, |d| wide[(i + reach * groups).wrapping_add_signed(d * groups as isize)]))
             .collect()
-    }
-
-    #[inline(always)]
-    fn blur(&self, at: impl Fn(isize) -> Fx8) -> Fx8 {
-        let mut s = at(0) * self.kernel[0];
-        for d in 1..=REACH as isize {
-            s += (at(d) + at(-d)) * self.kernel[d as usize];
-        }
-        s
     }
 
     /// What the grain of film at mid grey becomes at another exposure: near the
@@ -132,29 +136,48 @@ impl Grain {
         V3x8::new(n.x * more(stops.x), n.y * more(stops.y), n.z * more(stops.z))
     }
 
-    /// Let photosites count light as it comes, some grains more or less. The
-    /// brighter each kind is made afterwards, the `gain`, the fewer it has had.
+    /// Let photosites count light as it comes, some grains more or less, and be read. The
+    /// brighter each kind is made afterwards, the `gain`, the fewer it has had, and what
+    /// reading adds is made brighter with them.
     pub fn count(&self, px: &mut [V3], w: usize, gain: V3) {
         if self.strength <= 0.0 {
             return;
         }
         let groups = w.div_ceil(LANES);
         // As many as there are at mid grey.
-        let few = V3x8::splat(gain * 0.18);
+        let (few, read) = (V3x8::splat(gain * 0.18), V3x8::splat(gain * READ));
         par::chunks_mut(px, w * ROWS, |part, lines| {
             let noise = self.block(part * ROWS, lines.len() / w, groups);
             for (j, row) in lines.chunks_exact_mut(w).enumerate() {
                 for (g, out) in row.chunks_mut(LANES).enumerate() {
                     let c = V3x8::from_lanes(|l| out[l.min(out.len() - 1)]);
-                    let spread = |c: Fx8, few: Fx8| (c * few).max(Fx8::zero()).sqrt() * std::f32::consts::LN_2;
+                    let spread = |c: Fx8, few: Fx8, read: Fx8| ((c.max(Fx8::zero()) + read) * few).sqrt() * std::f32::consts::LN_2;
                     let n = noise[j * groups + g];
-                    let more = V3x8::new(n.x * spread(c.x, few.x), n.y * spread(c.y, few.y), n.z * spread(c.z, few.z));
+                    let more = V3x8::new(n.x * spread(c.x, few.x, read.x), n.y * spread(c.y, few.y, read.y), n.z * spread(c.z, few.z, read.z));
                     let c = (c + more).to_lanes();
                     out.iter_mut().zip(c).for_each(|(o, c)| *o = c.max(V3::ZERO));
                 }
             }
         });
     }
+}
+
+/// One half of a bell of that spread in pixels, from its middle to where it is next to
+/// nothing, or as far as `layer` has points beside the picture.
+fn bell(sigma: f32) -> Vec<f32> {
+    let reach = (2.5 * sigma).round().clamp(2.0, LANES as f32) as usize;
+    let high: Vec<f32> = (0..=reach).map(|i| (-0.5 * (i as f32 / sigma).powi(2)).exp()).collect();
+    let sum = high[0] + 2.0 * high[1..].iter().sum::<f32>();
+    high.iter().map(|b| b / sum).collect()
+}
+
+#[inline(always)]
+fn blur(bell: &[f32], at: impl Fn(isize) -> Fx8) -> Fx8 {
+    let mut s = at(0) * bell[0];
+    for (d, high) in (1..).zip(&bell[1..]) {
+        s += (at(d) + at(-d)) * *high;
+    }
+    s
 }
 
 #[cfg(test)]
@@ -188,17 +211,46 @@ mod tests {
         assert!(full / small > 1.4 && fine / full > 1.1 && fine / full < 1.9, "{small} {full} {fine}");
     }
 
-    /// A sensor's noise is nearly without colour, that of film is not.
+    /// The layers of film have more than half of their grain in common.
     #[test]
-    fn sensors_show_little_colour_noise() {
-        let alike = |response: Response| {
-            let g = Grain::new(&Camera::default(), &Look { grain: 1.0, response, ..Look::default() }, 1920, 7, 1e-4);
-            let v = g.block(0, 64, 64);
-            let sum = |f: &dyn Fn(&V3x8) -> Fx8| v.iter().map(|n| f(n).sum()).sum::<f32>();
-            sum(&|n| n.x * n.y) / (sum(&|n| n.x * n.x) * sum(&|n| n.y * n.y)).sqrt()
+    fn film_has_some_colour_in_its_grain() {
+        let v = grain(1920).block(0, 64, 64);
+        let sum = |f: &dyn Fn(&V3x8) -> Fx8| v.iter().map(|n| f(n).sum()).sum::<f32>();
+        let alike = sum(&|n| n.x * n.y) / (sum(&|n| n.x * n.x) * sum(&|n| n.y * n.y)).sqrt();
+        assert!((0.55..0.72).contains(&alike), "{alike}");
+    }
+
+    /// Four times the light has twice the noise. Where none is there is still that of reading.
+    #[test]
+    fn a_sensors_noise_grows_with_the_root_of_the_light() {
+        let (w, h) = (1920, 64);
+        let look = Look { grain: 0.1, response: Response::Sensor, ..Look::default() };
+        let of = |light: f32| {
+            let mut px = vec![V3::splat(light); w * h];
+            Grain::new(&Camera::default(), &look, w, 3, 1e-4).count(&mut px, w, V3::ONE);
+            (px.iter().map(|p| (p.y - light).powi(2)).sum::<f32>() / px.len() as f32).sqrt()
         };
-        let (film, sensor) = (alike(Response::Film), alike(Response::Sensor));
-        assert!((0.55..0.72).contains(&film) && (0.87..0.94).contains(&sensor), "{film} {sensor}");
+        let [none, dark, grey, bright] = [0.0, 0.045, 0.18, 0.72].map(of);
+        assert!((1.95..2.02).contains(&(bright / grey)) && (1.85..2.0).contains(&(grey / dark)), "{dark} {grey} {bright}");
+        // What would be less than no light is none, so half of it is cut off.
+        assert!((0.09..0.16).contains(&(none / grey)), "{none} {grey}");
+    }
+
+    /// The means over squares of the same size in the picture differ as much, however many
+    /// pixels it has.
+    #[test]
+    fn a_larger_picture_has_the_same_noise() {
+        let look = Look { grain: 0.1, response: Response::Sensor, ..Look::default() };
+        let of = |w: usize, across: usize| {
+            let (h, n) = (w / 10, w / across);
+            let mut px = vec![V3::splat(0.18); w * h];
+            Grain::new(&Camera::default(), &look, w, 3, 1e-4).count(&mut px, w, V3::ONE);
+            let mean = |x: usize, y: usize| (0..n * n).map(|i| px[(y * n + i / n) * w + x * n + i % n].y).sum::<f32>() / (n * n) as f32;
+            let all: Vec<f32> = (0..h / n).flat_map(|y| (0..across).map(move |x| (x, y))).map(|(x, y)| mean(x, y) - 0.18).collect();
+            (all.iter().map(|v| v * v).sum::<f32>() / all.len() as f32).sqrt()
+        };
+        let (small, large) = (of(1280, 320), of(2560, 320));
+        assert!((small / large - 1.0).abs() < 0.08, "{small} {large}");
     }
 
     /// By moonlight there is a faster film in the camera than by day or lamps,
