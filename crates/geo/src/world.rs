@@ -18,6 +18,12 @@ struct Tri8 {
     id: [u32; 8],
 }
 
+impl Tri8 {
+    fn of([v0, e1, e2]: [V3x8; 3], id: [u32; 8]) -> Tri8 {
+        Tri8 { v0, e1, e2, id }
+    }
+}
+
 const VACANT: u32 = u32::MAX;
 
 /// How much longer rays may take through a shape that has moved before it is
@@ -81,10 +87,14 @@ impl Parts {
     }
 }
 
-/// `f` of every number below `n`, many at a time on each thread.
-fn batched<T: Send + Clone>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+/// `f` of every number below `n`, many at a time on each thread. All of it is
+/// written where it stays: memory that nobody has used yet takes longer to
+/// come by than most of what is written there takes to work out.
+fn batched<T: Send + Clone>(n: usize, blank: T, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     const BATCH: usize = 4096;
-    par::map(n.div_ceil(BATCH), |k| (k * BATCH..((k + 1) * BATCH).min(n)).map(&f).collect::<Vec<_>>()).concat()
+    let mut all = vec![blank; n];
+    par::chunks_mut(&mut all, BATCH, |k, part| part.iter_mut().zip(k * BATCH..).for_each(|(to, i)| *to = f(i)));
+    all
 }
 
 /// All of a triangle while the shutter is open.
@@ -97,27 +107,19 @@ fn around(mesh: &Mesh, t: usize) -> Aabb {
     b
 }
 
-/// Triangles `id` of a mesh side by side, and how they move.
-fn packet(mesh: &Mesh, id: [u32; 8]) -> (Tri8, Option<Tri8Motion>) {
-    // First corner and both edges of every triangle at one instant.
-    let at = |s: f32| {
-        let q = id.map(|t| {
-            let [a, b, c] = if t == VACANT { [V3::ZERO; 3] } else { mesh.corners(t as usize, s) };
-            [a, b - a, c - a]
-        });
-        [0, 1, 2].map(|k| V3x8::from_lanes(|i| q[i][k]))
-    };
-    let [v0, e1, e2] = at(0.0);
-    let moves = (!mesh.motion.is_empty()).then(|| {
-        let end = at(1.0);
-        [end[0] - v0, end[1] - e1, end[2] - e2]
+/// Triangles `id` of a mesh side by side at shutter time `s`: the first corner
+/// and both edges of each.
+fn packet(mesh: &Mesh, id: &[u32; 8], s: f32) -> [V3x8; 3] {
+    let q = id.map(|t| {
+        let [a, b, c] = if t == VACANT { [V3::ZERO; 3] } else { mesh.corners(t as usize, s) };
+        [a, b - a, c - a]
     });
-    (Tri8 { v0, e1, e2, id }, moves)
+    [0, 1, 2].map(|k| V3x8::from_lanes(|i| q[i][k]))
 }
 
 impl Index {
     fn new(mesh: &Mesh) -> Index {
-        let boxes = batched(mesh.tri.len(), |t| around(mesh, t));
+        let boxes = batched(mesh.tri.len(), Aabb::EMPTY, |t| around(mesh, t));
         let mut ids = Vec::with_capacity(boxes.len() / 4 + 1);
         let bvh = Bvh8::build(&boxes, 8, |leaf| {
             ids.push(std::array::from_fn(|i| leaf.get(i).copied().unwrap_or(VACANT)));
@@ -131,14 +133,19 @@ impl Index {
     fn refit(&self, mesh: &Mesh) -> Option<Index> {
         let ids: Vec<[u32; 8]> = self.tris.iter().map(|t| t.id).collect();
         let leaf = |k: usize| ids[k].iter().filter(|&&t| t != VACANT).fold(Aabb::EMPTY, |b, &t| b.union(&around(mesh, t as usize)));
-        let boxes = batched(ids.len(), leaf);
+        let boxes = batched(ids.len(), Aabb::EMPTY, leaf);
         let bvh = self.bvh.refit(|k| boxes[k as usize]);
         (bvh.cost() <= self.bvh.cost() * PARTED).then(|| Index::filled(mesh, ids, bvh))
     }
 
     fn filled(mesh: &Mesh, ids: Vec<[u32; 8]>, bvh: Bvh8) -> Index {
-        let (tris, moves): (Vec<_>, Vec<_>) = batched(ids.len(), |k| packet(mesh, ids[k])).into_iter().unzip();
-        Index { vertices: vertices(mesh), tris, moves: moves.into_iter().flatten().collect(), parts: Parts::new(&bvh), bvh }
+        let nowhere = [V3x8::zero(); 3];
+        let tris = batched(ids.len(), Tri8::of(nowhere, [VACANT; 8]), |k| Tri8::of(packet(mesh, &ids[k], 0.0), ids[k]));
+        let moves = batched(if mesh.motion.is_empty() { 0 } else { ids.len() }, nowhere, |k| {
+            let (Tri8 { v0, e1, e2, .. }, end) = (&tris[k], packet(mesh, &ids[k], 1.0));
+            [end[0] - *v0, end[1] - *e1, end[2] - *e2]
+        });
+        Index { vertices: vertices(mesh), tris, moves, parts: Parts::new(&bvh), bvh }
     }
 
     /// Packet `k` against a ray at shutter time `s`: `(hit, t, u, v)`.
@@ -451,7 +458,7 @@ impl World {
         // What has no surface is nowhere, and has no bounds to sort it by.
         let there = |i: &Placed| !i.apart && !i.shape.mesh.tri.is_empty();
         let there: Vec<u32> = (0..items.len() as u32).filter(|&i| there(&items[i as usize])).collect();
-        let ways = batched(there.len(), |k| (there[k], items[there[k] as usize].way()));
+        let ways = batched(there.len(), (0, [Aabb::EMPTY; 2]), |k| (there[k], items[there[k] as usize].way()));
         let (moving, still): (Vec<_>, Vec<_>) = ways.into_iter().partition(|(_, way)| leaves(way));
         let boxes: Vec<Aabb> = still.iter().map(|(_, [open, close])| open.union(close)).collect();
         World { still: Bvh8::build(&boxes, 1, |k| still[k[0] as usize].0), moving: Moving::new(&moving), items }

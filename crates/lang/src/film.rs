@@ -826,10 +826,13 @@ impl Stage<'_> {
         self.place.as_ref().is_some_and(|p| p.roofed)
     }
 
-    /// The start of the shot, its middle and its end.
+    /// The start of the shot, its middle and its end. The middle is laid out
+    /// last: it is what a meter asks for next, and what has just been built is
+    /// still there.
     fn stills(&mut self) -> Fallible<[Still; 3]> {
-        let dur = self.film.shots[self.shot].dur;
-        Ok([self.still(0.0)?, self.still(0.5 * dur)?, self.still(dur)?])
+        let middle = (self.film.frames(self.shot) / 2) as f32 / self.film.fps;
+        let (start, end) = (self.still(0.0)?, self.still(self.film.shots[self.shot].dur)?);
+        Ok([start, self.still(middle)?, end])
     }
 
     fn still(&mut self, t: f32) -> Fallible<Still> {

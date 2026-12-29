@@ -72,10 +72,9 @@ pub struct Surface {
     pub n: Vec<V3>,
     /// Way of each particle until the end of the exposure.
     pub motion: Vec<V3>,
-    /// Share covered by foam, 0 to 1.
-    pub foam: Vec<f32>,
-    /// How ruffled the water is by the wind there, 1 on the average.
-    pub gust: Vec<f32>,
+    /// Share covered by foam, 0 to 1, and how ruffled the water is by the wind
+    /// there, 1 on the average.
+    pub skin: Vec<[f32; 2]>,
 }
 
 pub struct Waves {
@@ -233,39 +232,27 @@ impl Waves {
     /// what moves until `t + dt`.
     pub fn at(&self, x: &[V3], spacing: &[f32], t: f32, dt: f32) -> Surface {
         const BATCH: usize = 1024;
-        let parts = par::map(x.len().div_ceil(BATCH), |k| {
-            let r = k * BATCH..((k + 1) * BATCH).min(x.len());
-            self.batch(&x[r.clone()], &spacing[r], t, dt)
-        });
-        let mut s = Surface { p: vec![], n: vec![], motion: vec![], foam: vec![], gust: vec![] };
-        for p in parts {
-            s.p.extend(p.p);
-            s.n.extend(p.n);
-            s.motion.extend(p.motion);
-            s.foam.extend(p.foam);
-            s.gust.extend(p.gust);
-        }
-        s
-    }
-
-    fn batch(&self, x: &[V3], spacing: &[f32], t: f32, dt: f32) -> Surface {
-        let n = x.len();
-        let mut out = Surface { p: vec![V3::ZERO; n], n: vec![V3::ZERO; n], motion: vec![V3::ZERO; n], foam: vec![0.0; n], gust: vec![0.0; n] };
-        for k in (0..n).step_by(8) {
-            let lane = |l: usize| (k + l).min(n - 1);
-            let px = Fx8::from_array(std::array::from_fn(|l| x[lane(l)].x));
-            let pz = Fx8::from_array(std::array::from_fn(|l| x[lane(l)].z));
-            let gap = Fx8::from_array(std::array::from_fn(|l| spacing[lane(l)]));
-            let (at, normal, way, foam, gust) = self.eight(px, pz, gap, t, dt);
-            let (at, normal, way) = (at.to_lanes(), normal.to_lanes(), way.to_lanes());
-            let (foam, gust) = (foam.to_array(), gust.to_array());
-            for l in 0..8.min(n - k) {
-                let i = k + l;
-                (out.p[i], out.n[i], out.motion[i]) = (x[i] + at[l], normal[l], way[l]);
-                (out.foam[i], out.gust[i]) = (foam[l], gust[l]);
+        let blank = || vec![V3::ZERO; x.len()];
+        let mut all = Surface { p: blank(), n: blank(), motion: blank(), skin: vec![[0.0; 2]; x.len()] };
+        // Everything is written where it stays.
+        let parts = all.p.chunks_mut(BATCH).zip(all.n.chunks_mut(BATCH)).zip(all.motion.chunks_mut(BATCH)).zip(all.skin.chunks_mut(BATCH));
+        par::map_into(parts.collect(), |k, (((p, n), motion), skin)| {
+            let first = k * BATCH;
+            for i in (0..p.len()).step_by(8) {
+                let lane = |l: usize| first + (i + l).min(p.len() - 1);
+                let px = Fx8::from_array(std::array::from_fn(|l| x[lane(l)].x));
+                let pz = Fx8::from_array(std::array::from_fn(|l| x[lane(l)].z));
+                let gap = Fx8::from_array(std::array::from_fn(|l| spacing[lane(l)]));
+                let (at, normal, way, foam, gust) = self.eight(px, pz, gap, t, dt);
+                let (at, normal, way) = (at.to_lanes(), normal.to_lanes(), way.to_lanes());
+                let (foam, gust) = (foam.to_array(), gust.to_array());
+                for (l, i) in (i..p.len().min(i + 8)).enumerate() {
+                    (p[i], n[i], motion[i]) = (x[first + i] + at[l], normal[l], way[l]);
+                    skin[i] = [foam[l], gust[l]];
+                }
             }
-        }
-        out
+        });
+        all
     }
 
     /// Displacement, normal, motion, foam and gust of eight points.
@@ -378,7 +365,8 @@ mod tests {
     fn light_airs_leave_calm_lanes_and_a_breeze_does_not() {
         let share = |wind: f32| {
             let x = patch(60_000.0, 90);
-            let gust = sea(wind).at(&x, &vec![600.0; x.len()], 3.0, 0.02).gust;
+            let skin = sea(wind).at(&x, &vec![600.0; x.len()], 3.0, 0.02).skin;
+            let gust: Vec<f32> = skin.iter().map(|s| s[1]).collect();
             let mean = gust.iter().sum::<f32>() / gust.len() as f32;
             assert!((0.8..1.25).contains(&mean), "{mean} of the wind");
             gust.iter().filter(|g| **g < 0.35).count() as f32 / gust.len() as f32
@@ -451,7 +439,7 @@ mod tests {
         let cover = |wind: f32| {
             let x = patch(20_000.0, 200);
             let s = sea(wind).at(&x, &vec![40.0; x.len()], 9.0, 0.02);
-            s.foam.iter().filter(|f| **f > 0.3).count() as f32 / x.len() as f32
+            s.skin.iter().filter(|s| s[0] > 0.3).count() as f32 / x.len() as f32
         };
         let (calm, fresh, gale) = (cover(3.0), cover(9.0), cover(16.0));
         assert_eq!(calm, 0.0);

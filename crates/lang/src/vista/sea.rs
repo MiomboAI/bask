@@ -173,18 +173,11 @@ impl Builder<'_> {
         };
         let net = &swell.net.mesh;
         let mut water = swell.waves.at(&net.p, &swell.spacing, self.env.clock.t, exposure);
-        for ((foam, surf), p) in water.foam.iter_mut().zip(&swell.surf).zip(&water.p) {
+        for (([foam, _], surf), p) in water.skin.iter_mut().zip(&swell.surf).zip(&water.p) {
             // More of it where a crest comes in.
             *foam = foam.max((surf * (0.8 + p.y / swell.tall)).clamp(0.0, 1.0));
         }
-        let mesh = Mesh {
-            p: water.p,
-            n: water.n,
-            motion: water.motion,
-            uv: water.foam.iter().zip(&water.gust).map(|(&f, &g)| [f, g]).collect(),
-            tri: net.tri.clone(),
-            ..Mesh::default()
-        };
+        let mesh = Mesh { p: water.p, n: water.n, motion: water.motion, uv: water.skin, tri: net.tri.clone(), ..Mesh::default() };
         Ok(Some(Piece {
             shape: Arc::new(swell.net.moved(mesh)),
             xf: Xf::translate(v.at),
