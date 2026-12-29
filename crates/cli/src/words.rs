@@ -24,14 +24,14 @@ pub fn words(args: &Args) -> Result<(), String> {
 /// or else the words that are nearest.
 fn explain(film: &Film, word: &str) -> Vec<String> {
     let word = &*word.to_lowercase();
-    let known: Vec<String> = film.explain(word).iter().flat_map(|e| entry(word, e)).collect();
-    if !known.is_empty() {
-        return known;
-    }
-    let said = card::about(word);
-    if !said.is_empty() {
-        let page = |name: &str| if name.is_empty() { "em card".into() } else { format!("em card {name}") };
-        return said.iter().map(|(name, text)| format!("{word}, from {}: {}", page(name), text.replace('\n', " "))).collect();
+    let entries = film.explain(word);
+    let known = entries.iter().flat_map(|e| entry(word, e));
+    // A colour may be a word of the language as well, as `white 5600K` is.
+    let page = |name: &str| if name.is_empty() { "em card".into() } else { format!("em card {name}") };
+    let said = card::about(word).into_iter().map(|(name, text)| format!("{word}, from {}: {}", page(name), text.replace('\n', " ")));
+    let told: Vec<String> = known.chain(said.filter(|_| entries.iter().all(|e| e.kind == Kind::Color))).collect();
+    if !told.is_empty() {
+        return told;
     }
     let mut near = film.like(word);
     if let Some(w) = nearest(word, card::words()).filter(|w| !near.contains(w)) {
@@ -107,5 +107,21 @@ mod tests {
         assert!(told("Mug")[0].starts_with("mug: thing, "));
         assert_eq!(told(""), [": no such word; em words lists all there are"]);
         assert_eq!(told("qwrtzu"), ["qwrtzu: no such word; em words lists all there are"]);
+        let white = told("white");
+        assert!(white[0].starts_with("white: colour") && white[1].contains("`white 5600K`"), "{white:?}");
+    }
+
+    /// The first page ends with words of the others that can be asked for.
+    #[test]
+    fn words_named_at_the_end_of_the_card_are_told() {
+        let card = include_str!("../../../docs/LANGUAGE.md");
+        let named = card.split("tells of single words from them too:").nth(1).unwrap().split("\n\n").next().unwrap();
+        let film = Film::compile("").unwrap();
+        let words: Vec<&str> = named.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        assert!(words.len() > 30, "{words:?}");
+        for w in words {
+            let all = explain(&film, w);
+            assert!(!all[0].contains("no such word") && all.iter().all(|l| !l.starts_with(&format!("{w}, from em card: "))), "{all:?}");
+        }
     }
 }

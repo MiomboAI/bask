@@ -47,9 +47,10 @@ burns by itself (`candle red`).
 `fill 70%` of the height; `top high low` or `up 25`; `left right back` or `around
 40`; moves `push pull orbit truck rise pan tip zoom`, each with an amount (`push
 20%`, `truck left 30cm`, `orbit 40`) spread over the shot; `focus X` (a thing, a
-point or cm), `rack A B 1..2.5`, `roll 5`, `handheld`. Exact: `from x,y,z to x,y,z on X`, y
-from the top of the place's table; from the floor outdoors or if you bring a
-table (74 high).
+point or cm), `rack A B 1..2.5`, `roll 5`, `handheld`. Exact: `from x,y,z to x,y,z`
+looks from one point at the other; with `on X` it goes from one to the other and
+looks at X. y counts from the top of the place's table; from the floor outdoors or
+if you bring a table (74 high).
 **Look** on a shot or for the film: `look kodak|fuji|cinestill|noir|digital`, `moody
 bright faded warm cool`, `ev -.5`, `grain`. `fade in 1s`, `fade out 1s`.
 **Titles** `title "MORNING" "a film about coffee"`, `low top left`, `serif`, `1..3s`.
@@ -63,7 +64,10 @@ of every shot (`--at 1.5,4`: of these seconds), `em render film.em` the film. `e
 help look` lists the options.
 
 More, when it is needed: `em card nature`, `physics`, `scene`, `picture`,
-`sound`, `modelling`, `materials`.
+`sound`, `modelling`, `materials`. `em words` tells of single words from them too:
+sow fetch swell crowd land brook, contrast saturation white ev100 bloom, birds clock
+splash, rate loose, def cover group follow, box ball cyl tube lathe extrude bulb
+panel lumens kelvin text, rgb rnd smooth noise.
 
 ## nature
 
@@ -86,11 +90,12 @@ out of it, whose origin is at 0. `ship` is a coaster for its horizon. `pool 900
 800` is a swimming pool with sunlight on its floor, `stir 2` with higher waves,
 `swept` without the needles that blew in.
 **Plants** `meadow` is grass with flowers (`meadow poppy`: a red field), `forest`
-(`birch|pine|fir`) a wood of all ages with ferns, bushes and what fell. By themselves: `tree birch|pine|fir|palm 12m`, `bush
-fern tuft tallgrass reed litter` (`tree bare`, `bush bare` in winter), `trunk` (a
-tall pine, bare below), `rock 30 mossy .5` (radius) and `stones`; flowers `daisy poppy
-tulip rose cornflower buttercup sunflower` in any colour, with a `head` to look
-at (`close on f.head`); `tuft h 18 beads` has dew along its blades.
+(`birch|pine|fir`) a wood of all ages with ferns, bushes and what fell. By
+themselves: `tree birch|pine|fir|palm 12m` (`crowd .6`: with a thinner crown),
+`bush fern tuft tallgrass reed litter` (`tree bare`, `bush bare` in winter), `trunk`
+(a tall pine, bare below), `rock 30 mossy .5` (radius) and `stones`; flowers `daisy
+poppy tulip rose cornflower buttercup sunflower` in any colour, with a `head` to
+look at (`close on f.head`); `tuft h 18 beads` has dew along its blades.
 `sow tuft every 6 where EXPR(p) to 50m` covers land with copies of anything
 (`vary .6` for old and young, `sway 0` out of the wind), fine near the lens and
 coarse far away.
@@ -177,7 +182,9 @@ straight that says no place.
 **Look** stocks `kodak fuji cinestill noir vintage documentary`, or `digital` for a
 sensor in place of film: crisp, white where it is full, with noise for grain. Leanings `moody
 bright soft punchy faded warm cool mono clean`, and `contrast saturation grain
-bloom halation ghost vignette` with a value (1 is plenty).
+bloom halation ghost vignette` with a value (1 is plenty). `white 5600K` is the light
+that comes out white (daylight; lamps have 2700K), `ev100 12` the brightness it is
+exposed for: 15 in sunshine, 5 in a room by lamplight. Unsaid, both are measured.
 **Titles** further lines are smaller; `low top left right`, `small large huge` or
 `size 8%` (capitals, of the height), `serif light bold`, a colour, `1..3s`, `fade
 .5`, `on black`. Without a place or a colour they go where the picture is calm,
@@ -264,7 +271,10 @@ mat rust age=.5 : steel worn            // inherits
 film clear through sss opacity glow bump displace ior thin tint depth radius
 rank` (`haze`: share of a wide skirt around the highlight; `film`: nm;
 `displace`, from `p`, `uv` and `n` only, is real geometry).
-**Functions** `noise fbm ridge` (p, octaves, gain; 0 to 1, `snoise sfbm` sway
+**Colours** in formulas are `rgb(.9,.2,.05)`, shares of light and not codes, and
+`hsv(.1,.5,.4)`; `kelvin(2700)` is that of a lamp.
+**Functions** `rnd(2,5)` (what `2..5` is outside formulas, `rnd()` from 0 to 1),
+`noise fbm ridge` (p, octaves, gain; 0 to 1, `snoise sfbm` sway
 about 0), `waves` (water that runs along x, y is its clock), `spots scratch`, `cells` (how far
 to the nearest of points strewn one to a unit), `crack` (to the border between
 two), `cellid` (a number from 0 to 1 for the nearest), `hash` (another for each

@@ -23,7 +23,7 @@ fn what_it_mentions_in_passing_works_too() {
         "group turn t*20\n    box 3 at 5,0", "for i 3\n    ball 1 at i*3,0", "if 2>1\n    ball 1\n  else\n    ball 2",
         "mug loose after 1s", "drop 12 blueberry on table from 20", "ball 2 loose push 90,0,0 bounce .6",
         "pour honey on it", "pour honey on it from 0,20,0 rate 8 after 1s for 3s", "pour paint visc 5 on it after -2s", "text \"OPEN\" 12 depth 2 serif bold flat",
-        "box 9 oak color #a97 rough .3", "tree birch 12m", "tree bare", "tree fir bare", "bush bare", "trunk", "bush", "fern", "tuft h 18 beads", "flower", "litter", "poppy", "tulip yellow", "sunflower", "vase\n    bunch 5 rose", "bunch 3 spoon in mug", "rock 30 mossy .5", "stones", "tumbler glass tint #3a7", "box 9 steel worn dusty .4", "box 9 stone wet",
+        "box 9 oak color #a97 rough .3", "ball rnd(2,5) at rnd()*9,0", "tree birch 12m crowd .6", "tree birch 12m", "tree bare", "tree fir bare", "bush bare", "trunk", "bush", "fern", "tuft h 18 beads", "flower", "litter", "poppy", "tulip yellow", "sunflower", "vase\n    bunch 5 rose", "bunch 3 spoon in mug", "rock 30 mossy .5", "stones", "tumbler glass tint #3a7", "box 9 steel worn dusty .4", "box 9 stone wet",
         "tumbler with water 70%", "tumbler with soda 70%", "box 9,3,4 round .5", "cyl 3 5 top 2 hole 1", "disc 4 hole 1", "sheet 20,20",
         "extrude 0,0 4,0 4,3 height 2", "tube 0,0,0 3,4,0,.5 5,5,5 radius .2 flat 1", "band 0,0 3,2 6,0 width 4 thick .2", "bead .4,.3,.2 water", "bead .4,.3,.2 slope 60 tail .5 uneven .2 water at 0,12,0 tilt 0,0,60",
         "tube cos(u*50),u*9,sin(u*50) radius .2", "height 20,20 noise(p)", "height 20,20 noise(p+t)", "solid 9,9,9 len(p)-4 cut p.x-1 inner oak", "solid 9,9,9 len(p.x,p.z)-4 p.y-3 cut p.x-1 p.z inner oak", "solid 9,9,9 len(p)-4-t",
@@ -40,13 +40,13 @@ fn what_it_mentions_in_passing_works_too() {
         "snowfall thick 2\nwind 4", "rainfall", "leaffall", "rainpane 60 40 thick 1.5", "rainpane 60 40 runs 0 wind 30 greasy 1 drawn .5 smeared", "motes", "fireflies", "fall ball 1 gold every 40 speed 300 flutter 5 spin 1 to 9m where p.y-20",
         "land 9000*eroded(p/40000) stone\nsow rock 12 every 90 vary .6 to 30m", "sea fetch 5 swell 0", "land 9*noise(p*.01) snow\nsow tuft every 6 where p.x>0 to 50m sway 0\nwind 5",
         "title \"MORNING\" \"a film about coffee\" low left size 8% serif 1..3s fade .5 on black",
-        "look moody ev -.5 grain 1", "fade in 1s", "sound rain 40%", "sound clink glass 1.2s 3s", "sound pour 1..3s",
+        "look moody ev -.5 grain 1", "look white 5600K ev100 12", "mat painted : gloss\n  color = rgb(.9,.2,.05)*rnd(.5,1)+hsv(.1,.5,.4)*noise(p)+kelvin(2700)*0", "fade in 1s", "sound rain 40%", "sound clink glass 1.2s 3s", "sound pour 1..3s",
         "sound drip every .8s", "sound none", "sound clock tempo 120 soft left", "light candle right", "sow poppy every 20\nground grass", "wind 3 left", "music piano strings calm tempo 72", "music piano sad tempo 80 \"Dm9 G13 Cmaj9\"",
     ];
     let shots = [
         "85mm f2 on it close low push 10%", "macro on it", "fill 70% up 25 around 40 on it", "on it truck left 30cm orbit 40",
         "on it focus it shift .2,0 handheld", "on it rack it mug 1..1.5 anamorphic", "50mm f2 lens 7 on it", "from 0,90,80 on it follow",
-        "from 0,90,80 to 20,90,80 on it", "on it side back kodak ev -1 fade out 1s", "on it zoom 85mm still",
+        "from 0,90,80 to 20,90,80 on it", "from 0,90,80 to 0,80,0", "on it side back kodak ev -1 fade out 1s", "on it zoom 85mm still",
         "on it.ear", "on it wide high left orbit 20", "on it top", "on it cinestill warm", "on it digital", "on it tip 5 rise 10cm",
     ];
     let film = |thing: &str, around: &str, shot: &str| format!("def toy\n  ball 3\n  ear = ball 1 at 2,5,0\n{around}\nshot 2s {shot}\n  table\n    mug\n    it = toy\n    {}", thing.replace("\n", "\n  "));

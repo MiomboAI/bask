@@ -1,7 +1,6 @@
 // Six close looks from morning to night.
 music piano strings calm warm tempo 72
 look kodak
-fade in 2s
 fade out 3s
 
 // Lamps of houses and yards, most of them faint, a few on masts.
@@ -36,7 +35,7 @@ shot 5s 85mm f4 on t fill 52% up 8 ev .7
   mint at -9,-3 turn 12
 shot 4s 100mm f8 on d close up 16
   cardtable #2c5a3c
-    d = drop 5 dice over .4 from 16
+    d = drop 5 dice over .4 from 14
     stack 6 coin at 5,-5
   light back left soft
 shot 5s 85mm f5.6 on p.head fill 24% up 24 left orbit 10

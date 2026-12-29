@@ -33,6 +33,13 @@ pub fn example(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// For who names an example where a file is wanted.
+pub fn hint(file: &str) -> String {
+    let name = file.strip_suffix(".em").unwrap_or(file);
+    let known = FILMS.iter().any(|f| f.0 == name);
+    if known { format!("; em example {name} > {name}.em writes the example of this name") } else { String::new() }
+}
+
 /// Every name with what its film says of itself.
 fn list() -> String {
     let about = |text: &str| text.lines().next().and_then(|l| l.strip_prefix("// ")).unwrap_or_default().to_string();
@@ -42,6 +49,13 @@ fn list() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_example_asked_for_as_a_file_is_pointed_to() {
+        let missing = |file: &str| Args::parse(["look", file].map(String::from).into_iter()).unwrap().source().unwrap_err();
+        assert!(missing("sunset").ends_with("; em example sunset > sunset.em writes the example of this name"), "{}", missing("sunset"));
+        assert!(missing("no/such/film.em").starts_with("no/such/film.em: ") && !missing("no/such/film.em").contains("em example"));
+    }
 
     #[test]
     fn every_scene_is_an_example() {

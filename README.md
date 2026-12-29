@@ -14,18 +14,32 @@ both made in pure Rust, and the only dependency is ffmpeg.**
 [![Needs only ffmpeg](docs/badges/ffmpeg.svg)](crates/cli/src/encode.rs)
 ![No GPU](docs/badges/gpu.svg)
 
-They are made to pass for photographs, and [do not yet](#where-it-stands): shown twelve
-of our pictures, each beside a photograph, an AI judge named 11. AI agents wrote all of
-it, the renderer, the language and the films.
+https://github.com/user-attachments/assets/3c885cbc-9dd4-4d72-812a-9b8e8337ff08
+
+These 33 seconds are [48 lines of text](scenes/lastlight.em), 573 tokens (cl100k_base;
+o200k_base gives the same): a pool, the sea, a wood, the evening and the lamps in a yard.
+The piano, the strings, the birds and the crickets are computed like the picture:
+[no recording is in it](#the-sound-is-rust-too). Words such as `forest` and `pool`
+stand for a lot more text, 5,600 lines in a [library](crates/lang/std) that all films
+share; `pool` and the lamps went into it for this one. There is also
+[the film in full HD](https://github.com/derekblair/emulsion/releases/download/films/last-light-1080p.mp4),
+125 MB.
+
+The pictures are made to pass for photographs, and [do not yet](#where-it-stands): an AI
+judge, shown each beside a photograph, picked out ours in 11 of 12 pairs. AI agents wrote
+all of it, the renderer, the language and the films.
 
 Paste this to your coding agent:
 
 ```text
 Make a short, realistic film with Emulsion. A film is a small text file in its own
 language. The renderer is written in Rust, but you never need to touch the Rust code.
+It is good at water, sky, woods, lamps, glass, candles and rooms. It has no people,
+animals or vehicles: if the film needs one, tell me instead of building it from shapes.
 
 1. Get it, a single program called em. Films need ffmpeg as well.
    Linux, macOS: curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh
+   If em is not found afterwards, call it as ~/.local/bin/em
    Windows: irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex
 2. Learn the language, one page: em card
    Every thing, material, place and light it knows: em words
@@ -36,22 +50,13 @@ language. The renderer is written in Rust, but you never need to touch the Rust 
 5. Make a quick picture of every shot: em look film.em --size 640 --spp 1 -o look.png
    Open it, be critical, change film.em and look again until it is right.
    Without the two numbers it is larger and cleaner, and takes several times as long.
-6. Make a quick version with sound: em render film.em --size 640 -o film.mp4
+   It can need 3 GB of memory.
+6. Make a small version with sound: em render film.em --size 640 -o film.mp4
+   On 4 cores that takes about a minute for each second of film: run it in the background.
    Without --size it is full HD, which takes several seconds per frame on 8 cores.
 
 The film: (say here what you want to see)
 ```
-
-https://github.com/user-attachments/assets/3c885cbc-9dd4-4d72-812a-9b8e8337ff08
-
-33 seconds from [`scenes/lastlight.em`](scenes/lastlight.em), 573 tokens: a pool, the
-sea, a wood, the evening and the lamps in a yard. The piano, the strings, the birds
-and the crickets are computed like the picture:
-[no recording is in it](#the-sound-is-rust-too). Words such as `forest` and `pool`
-stand for a lot more text, 5,600 lines in a [library](crates/lang/std) that all films
-share; `pool` and the lamps went into it for this one. There is also
-[the film in full HD](https://github.com/derekblair/emulsion/releases/download/films/last-light-1080p.mp4),
-125 MB.
 
 Nine of the short films in [`scenes`](scenes), one still each, and how long the
 whole text of the film is:
@@ -164,7 +169,7 @@ What `em` can do:
 
 ## Another film
 
-29 seconds from [`scenes/goodnight.em`](scenes/goodnight.em), 731 tokens. The dice
+29 seconds from [`scenes/goodnight.em`](scenes/goodnight.em), 725 tokens. The dice
 fall by physics, and what they knock on is what you hear.
 
 https://github.com/user-attachments/assets/58795383-6474-43ec-a2f6-76009bb563d0
@@ -199,7 +204,7 @@ What decides whether it gets better, for anybody to run: [`evals`](evals/README.
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief |
 | What do others do better? | beside Sculta and Jolteon, which make models and pictures from short texts too, it loses four rows of nine: a first look takes them less than a quarter of our time and a third of our memory. [The board](evals/duel/BOARD.md) has all of them |
 | How far are its pictures from the exact ones? | 39.5 dB on average over ten small test scenes with 16 light paths per pixel, on 28 December 2026 |
-| How long is a film? | the 37 in [`scenes`](scenes) have 146 tokens on average |
+| How long is a film? | the 37 in [`scenes`](scenes) have 149 tokens on average |
 
 ## Find your way
 

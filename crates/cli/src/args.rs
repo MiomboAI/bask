@@ -2,6 +2,7 @@
 //! `commands`. What is not understood is an error, never passed over.
 
 use crate::commands::{find, Command};
+use crate::example;
 use em_render::Settings;
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
@@ -123,7 +124,7 @@ impl Args {
         (w & !1, (h.unwrap_or(w * film.1 / film.0) & !1).max(2))
     }
     pub fn source(&self) -> Result<String, String> {
-        let bytes = std::fs::read(self.file()).map_err(|e| format!("{}: {e}", self.file()))?;
+        let bytes = std::fs::read(self.file()).map_err(|e| format!("{}: {e}{}", self.file(), example::hint(self.file())))?;
         text(&bytes).ok_or_else(|| format!("{}: this is not text", self.file()))
     }
 }
