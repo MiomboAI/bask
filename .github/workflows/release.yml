@@ -84,16 +84,22 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      # gh takes the notes from the tag, and for that the tag has to be here.
+      - uses: actions/checkout@v7
+      - run: git fetch --force --depth 1 origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
       - uses: actions/download-artifact@v8
         with:
           path: files
           pattern: em-*
           merge-multiple: true
-      # The release may be there already, with what could be built elsewhere.
+      # The release may be there already, with what could be built elsewhere. A new
+      # one is public only when its files are there.
       - run: |
-          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Emulsion ${GITHUB_REF_NAME#v}" --notes-from-tag
-          gh release upload "$GITHUB_REF_NAME" files/* --clobber
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" files/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "Emulsion ${GITHUB_REF_NAME#v}" --notes-from-tag
+          fi
   install:
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
     needs: publish

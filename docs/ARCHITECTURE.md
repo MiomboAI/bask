@@ -167,9 +167,9 @@ what their reflectance explains (`chance`). Highlights and shades a few pixels
 wide would pass for noise that way, however many paths there are. So it is also
 asked how far the samples of single pixels go apart, and the lower answer counts.
 Only a pixel that stands out alone is not taken at the word of its few samples:
-they may all have met the same small lamp. `regain` gives every surface back
-what it lost with its sparks, which in a picture of few paths are the indirect
-light itself.
+they may all have met the same small lamp, or all have gone into the water that
+mirrors a bright sky. `regain` gives every surface back what it lost with its sparks,
+which in a picture of few paths are the indirect light itself.
 
 What an eye sees of noise goes by the paths there are to a piece of the
 picture, not by how many pixels it is cut into. With less than one path per
@@ -509,13 +509,14 @@ surf to published measurements.
 
 - One worktree per task under `../worktrees/<name>` on its own branch. The
   main checkout stays on `main` and clean. `tools/land` rebases, tests and
-  fast-forwards `main`. `tools/test` runs all tests side by side. To squash first, `git reset --soft $(git merge-base main
-  HEAD)`: `main` itself may have moved on, and a tree committed on top of it
-  would undo what others have landed.
+  fast-forwards `main`. `tools/test` runs all tests side by side. To squash first,
+  `git reset --soft $(git merge-base main HEAD)`: `main` itself may have moved on, and
+  a tree committed on top of it would undo what others have landed.
 - A release is a tag on `main`: `git tag -a v0.2.0 -m "What is new"` with the
   version of `Cargo.toml`, and pushed. `.github/workflows/release.yml` builds `em`
-  for five systems, tries each on its own (`tools/try`), publishes them with their
-  checksums, and installs them from there with `install.sh` and `install.ps1`.
+  for four systems, tries each on its own (`tools/try`), publishes them with their
+  checksums and the message of the tag, and installs them from there with `install.sh`
+  and `install.ps1`.
   Processors without AVX2, and arm64, use `em-base/src/simd/portable.rs`.
 - The machine is shared. Run renders and benchmarks through `tools/slot`.
 - Compare processor seconds, not wall time, and interleave A and B.

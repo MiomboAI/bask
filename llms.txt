@@ -1,11 +1,11 @@
 # Emulsion
 
-> A renderer and a small language for realistic pictures and short films with sound, written in Rust on the standard library alone. A film is a text file of a few dozen to a few hundred tokens. It needs no GPU, no Blender and no model weights; ffmpeg packs the finished film.
+> A renderer and a small language for realistic pictures and short films with sound, written in Rust on the standard library alone. A film is a text file of a few dozen to a few hundred tokens. It needs no GPU, no Blender and no model weights; ffmpeg packs the finished film. It is good at water, sky, woods, lamps, glass, candles and rooms. There are no people, no animals but fireflies, and a car and a ship only to be seen from afar.
 
-Install the one program, `em`: `curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh`, on Windows `irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex`. Where there is no ready-built one yet the same line builds it, if Rust is there. It explains itself: `em card` is the language on one page, `em help` lists the commands.
+Install the one program, `em`: `curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh`, on Windows `irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex`. Where there is no ready-built one yet the same line builds it, if Rust is there. If `em` is not found afterwards, call it as `~/.local/bin/em`. It explains itself: `em card` is the language on one page, `em help` lists the commands.
 
 - [How to use it, step by step](https://raw.githubusercontent.com/derekblair/emulsion/main/skills/emulsion/SKILL.md)
-- [The language, one page](https://raw.githubusercontent.com/derekblair/emulsion/main/docs/LANGUAGE.md)
+- [The language: one page, then more on each topic](https://raw.githubusercontent.com/derekblair/emulsion/main/docs/LANGUAGE.md)
 - [Finished films to start from](https://github.com/derekblair/emulsion/tree/main/scenes)
 
 ## Optional

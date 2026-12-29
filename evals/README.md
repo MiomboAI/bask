@@ -271,5 +271,5 @@ versions of the language, with one another.
 
 [`results.jsonl`](results.jsonl) has one line for every run, the oldest first,
 with at least a `date`, the `commit` of the version that was measured, the `eval`
-(`blind`, `pairs`, `cold start`, `bench`, `tokens` or `duel`), and its numbers. Add a line for
-every run, whatever comes out.
+(`blind`, `pairs`, `rehearsal`, `cold start`, `bench`, `tokens` or `duel`), and its
+numbers. Add a line for every run, whatever comes out.
