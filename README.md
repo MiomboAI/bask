@@ -167,6 +167,8 @@ and no AI that generates pictures, sound or music.
 
 ## A shot is a few lines
 
+![A watch on a desk, from above](docs/stills/watch.jpg)
+
 This watch, from [the film further down](#another-film), is 60 tokens:
 
 ```
