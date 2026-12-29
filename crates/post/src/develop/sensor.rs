@@ -27,9 +27,9 @@ const OVERLAP: [V3; 3] = [v3(0.540, 0.380, 0.080), v3(0.030, 0.730, 0.240), v3(0
 /// a candle and its red wax have the colours of a photograph.
 const LAMP: V3 = v3(1.8401, 0.8276, 0.2343);
 const TRUST: f32 = 0.5;
-/// Light in which a photosite is full, mid grey being 0.18: three and a half
-/// stops above it, where the curve of a camera is all but white.
-pub const FULL: f32 = 2.2;
+/// Light in which a photosite is full, mid grey being 0.18: three stops above it,
+/// where the curve of a camera has just reached white.
+pub const FULL: f32 = 1.45;
 
 fn mixed(m: &[V3; 3], c: V3) -> V3 {
     v3(m[0].dot(c), m[1].dot(c), m[2].dot(c))
@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn colours_are_told_apart() {
         let day = Sensor::new(DAYLIGHT);
-        for c in [v3(1.0, 0.2, 0.05), v3(0.02, 0.4, 0.1), v3(0.1, 0.1, 1.5), V3::splat(2.0)] {
+        for c in [v3(1.0, 0.2, 0.05), v3(0.02, 0.4, 0.1), v3(0.1, 0.1, 1.3), V3::splat(1.4)] {
             assert!((day.read(c) - c).len() < 2e-3, "{c:?} is read as {:?}", day.read(c));
         }
         let white = Sensor::new(CANDLELIGHT).read(V3::splat(0.7));

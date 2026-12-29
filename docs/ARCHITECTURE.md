@@ -486,7 +486,7 @@ white where a photograph has them). Light that comes in from beside the picture
 is taken to go on as its edge is (`around`). With `look digital` there is a
 `sensor` in place of film: photosites whose colours overlap, balanced before these
 are told apart by what a maker has measured for daylight and for lamps, full at
-three and a half stops above grey, with the noise of counted light, which every photosite has
+three stops above grey, with the noise of counted light, which every photosite has
 for itself; it throws a faint ghost of every lamp across the middle; and `print` has a camera's
 curve. A `black` of its look is light that lay on it everywhere, as haze and glare do (`veil`),
 and is counted like all other light, so that ground has noise too. `title`

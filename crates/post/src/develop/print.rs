@@ -8,7 +8,7 @@
 //! colour of a stock lives in its blacks, its clear film and its tints.
 //!
 //! That of a sensor is what cameras make of their own readings: steeper than
-//! film in the lights, and at an end three and a half stops above mid grey.
+//! film in the lights, and at an end three stops above mid grey.
 
 use super::burnt::FILM;
 use super::sensor::{Sensor, FULL};
@@ -43,10 +43,13 @@ const WEAKEST: f32 = 0.5;
 
 /// The curve of a camera as a skewed logistic in stops: the code value it runs
 /// to, its steepness, what it starts from and its skew. Mid grey comes out at
-/// 122 of 255, one stop more at 173, two at 216, and white is reached at 3.6.
-const RUNS_TO: f32 = 1.078;
-const RISES: f32 = 0.82;
-const STARTS: f32 = 1.955;
+/// 122 of 255, one stop more at 172, two at 220, and white is reached at 3.0. That is
+/// what 85 photographs of lamps say, where one blurred lamp lies over another and
+/// their light adds up, and it is where grey stands beside a full photosite by which
+/// the speed of a sensor is told (ISO 12232).
+const RUNS_TO: f32 = 1.18;
+const RISES: f32 = 0.75;
+const STARTS: f32 = 2.332;
 const LEANS: f32 = 0.75;
 
 /// A look, resolved to the numbers the inner loop needs.
@@ -136,9 +139,11 @@ impl Print {
         let c = V3x8::new(stops(light.x), stops(light.y), stops(light.z));
         match self.response {
             Response::Film => c + V3x8::gray(moved),
-            // What has filled up the photosites is white, however soft the rest.
+            // What has filled up the photosites is white, however soft the rest. That begins a
+            // little below mid grey, or on hard paper something bright could end up darker than
+            // what is less bright.
             Response::Sensor => {
-                let left = Fx8::one() - bright.smoothstep(Fx8::zero(), Fx8::splat((FULL / 0.18).log2()));
+                let left = Fx8::one() - bright.smoothstep(Fx8::splat(-0.6), Fx8::splat((FULL / 0.18).log2()));
                 c + (c * (self.contrast - 1.0) + V3x8::gray(moved)) * left
             }
         }
@@ -294,9 +299,9 @@ mod tests {
         let (film, sensor) = (of(Response::Film), of(Response::Sensor));
         assert!((film(V3::ONE, 0.0).y - sensor(V3::ONE, 0.0).y).abs() < 0.04);
         assert!(sensor(V3::ONE, 2.0).y > film(V3::ONE, 2.0).y + 0.03);
-        let (shown, full) = (film(V3::ONE, 3.7).y, sensor(V3::ONE, 3.7).y);
+        let (shown, full) = (film(V3::ONE, 3.1).y, sensor(V3::ONE, 3.1).y);
         assert!(shown < 0.97 && full > 0.999, "{shown} {full}");
-        let warm = sensor(v3(1.2, 1.0, 0.5), 3.7);
+        let warm = sensor(v3(1.2, 1.0, 0.5), 3.1);
         assert!(warm.x > 0.999 && warm.y > 0.999 && warm.z < 0.95, "{warm:?}");
     }
 

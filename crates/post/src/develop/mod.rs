@@ -146,7 +146,7 @@ mod tests {
             (mean * 255.0, (px.iter().map(|p| (p.y - mean).powi(2)).sum::<f32>() / px.len() as f32).sqrt() * 255.0)
         };
         // 18 of 255, from nothing but the black of the look, and from light.
-        let (lifted, seen) = (shown(0.0, 0.006), shown(0.0146, 0.0));
+        let (lifted, seen) = (shown(0.0, 0.006), shown(0.0125, 0.0));
         assert!((lifted.0 - 18.0).abs() < 1.0 && (lifted.0 - seen.0).abs() < 1.0, "{lifted:?} {seen:?}");
         assert!((lifted.1 / seen.1 - 1.0).abs() < 0.1 && lifted.1 > 0.5, "{lifted:?} {seen:?}");
     }
