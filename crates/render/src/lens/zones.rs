@@ -7,9 +7,9 @@
 //!
 //! A wave that is the same all around, highest in the middle and lower the further out
 //! (Bessel's), keeps its form on the way and only grows clearer. Glass with zones is a
-//! sum of such waves. All of them are highest in the middle, or lowest, and further out
-//! they no longer go together: there is a bright dot, in some lenses a dark one, and two
-//! or three rings around it before they are lost.
+//! sum of such waves. If all of them are highest in the middle there is a bright dot, and
+//! two or three rings around it before they are lost, as they no longer go together
+//! further out. If some are lowest there, there are rings and no dot.
 
 use super::rings::{band_mean, bessel, over_bands};
 use em_base::hash::{combine, Rng};
@@ -23,9 +23,9 @@ const WAVES: usize = 10;
 /// factor of the usual one.
 const WIDTHS: f32 = 1.2;
 /// How much more light the dot of a lens with `zones` 1 has in a disc with this one of
-/// Fresnel's numbers, as a power of e: at f/8 such a disc is a twentieth of the picture
-/// wide. Two of fourteen photographs have one that is a fifth to three quarters brighter
-/// than the rest, and around it a ring that is a fifth to two fifths darker.
+/// Fresnel's numbers, if the lamp is a point: at f/8 such a disc is a twentieth of the
+/// picture wide. Lamps of real size leave little of that. In photographs a dot is brighter
+/// than the rest by a seventh to a third.
 const DOT: f32 = 0.7;
 const NUMBER: f32 = 200.0;
 
@@ -45,7 +45,9 @@ impl Zones {
             (often, (1.0 + 0.4 * r.gauss()) / (often * often))
         }));
         let high = make.zones * DOT / zones.lit(0.0, NUMBER, 0.0).y;
-        Some(Zones(zones.0.map(|(often, deep)| (often, deep * high))))
+        // As clear as with a dot, but some are high where others are low.
+        let mut side = || if make.dot || r.f() < 0.5 { high } else { -high };
+        Some(Zones(zones.0.map(|(often, deep)| (often, deep * side()))))
     }
 
     /// How much brighter they make a disc so `far` from the middle, by its `number`. The
@@ -82,6 +84,20 @@ mod tests {
             // A larger disc has less of them, and so has that of a wide lamp.
             assert!(at(0.0, 4.0 * NUMBER, 0.0) < 0.4 * DOT && at(0.0, NUMBER, 0.15) < 0.4 * DOT, "{seed}");
         }
+    }
+
+    /// Without the dot there is as much of the rings.
+    #[test]
+    fn zones_may_have_rings_and_no_dot() {
+        let of = |seed: u32, dot: bool| {
+            let zones = Zones::new(&Make { seed, zones: 1.0, wide: 4.0, dot, ..Make::default() }).expect("it has zones");
+            let at = |far: f32| zones.lit(far, NUMBER, 0.0).y;
+            let ring = (0..100).map(|i| at(0.3 + 0.007 * i as f32).powi(2)).sum::<f32>() / 100.0;
+            (at(0.0).abs(), ring.sqrt())
+        };
+        let mean = |dot: bool| (1..40).map(|seed| of(seed, dot)).fold((0.0, 0.0), |s, v| (s.0 + v.0 / 39.0, s.1 + v.1 / 39.0));
+        let (with, without) = (mean(true), mean(false));
+        assert!(without.0 < 0.5 * with.0 && (0.7..2.5).contains(&(without.1 / with.1)), "{with:?} {without:?}");
     }
 
     /// Light goes aside behind zones half as wide as much as behind others after a quarter

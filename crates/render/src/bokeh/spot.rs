@@ -136,10 +136,12 @@ fn face(shape: &LightShape, eye: V3) -> Option<([V3; 3], f32)> {
     })
 }
 
-/// What a lens does to the light of one thing, worked out once for all of its disc.
+/// What a lens does to the light of one thing, and what is left of the thing's own patches
+/// and sides behind its size, worked out once for all of its disc.
 pub(super) struct Glass<'a> {
     lens: Lens<'a>,
     marks: Marks,
+    lamp: Uneven,
 }
 
 /// How eight points of the film see a thing.
@@ -305,7 +307,7 @@ impl Spot {
     /// The lens as its disc shows it.
     pub fn glass<'a>(&self, lens: &Lens<'a>, pixel: f32) -> Glass<'a> {
         let (bx, by) = self.image.blur;
-        Glass { lens: lens.with_errors(self.flaws), marks: lens.marks((bx * by).abs().sqrt(), self.soft(pixel)) }
+        Glass { lens: lens.with_errors(self.flaws), marks: lens.marks((bx * by).abs().sqrt(), self.soft(pixel)), lamp: self.uneven.behind(self.soft(pixel)) }
     }
 
     /// Where something that hardly moves is on the whole at the instants `all`.
@@ -342,7 +344,7 @@ impl Spot {
         // The light of a wide lamp comes through all of a patch, which is nearer to the middle
         // of the pupil on the whole than the middle of the patch.
         let nearer = (soft * soft + 1.0).recip();
-        let share = glass.marks.bent(inside, open) * V3x8::new(r.0, g.0, b.0) * glass.marks.at(lens, g.2, (hx, hy)) * self.uneven.at(g.2 .0 * nearer, g.2 .1 * nearer);
+        let share = glass.marks.bent(inside, open) * V3x8::new(r.0, g.0, b.0) * glass.marks.at(lens, g.2, (hx, hy)) * glass.lamp.at(g.2 .0 * nearer, g.2 .1 * nearer);
         Seen { share, x: g.2 .0, y: g.2 .1, inside: g.1.min(r.1).min(b.1) }
     }
 

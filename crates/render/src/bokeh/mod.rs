@@ -190,7 +190,7 @@ impl Bokeh {
         for (i, part) in self.lamps.iter().flat_map(|(i, parts)| parts.iter().map(move |part| (*i, part))) {
             let lamp = r.scene.items[i].light.expect("a lamp");
             // All parts of one have the same bright side, as the whole has when it is smaller.
-            add(&|s| Spot::of_part(r.scene, i, part, s), Uneven::of(r.scene.items[i].id, r.scene.camera.flaws), &|spot| {
+            add(&|s| Spot::of_part(r.scene, i, part, s), Uneven::of(r.scene.items[i].id, &r.scene.camera), &|spot| {
                 let (eye, d, dist) = spot.sight();
                 r.lights.radiance(lamp, eye, d, dist) * passes(r, eye, d, dist)
             });

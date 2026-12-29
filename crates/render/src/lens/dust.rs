@@ -27,15 +27,15 @@ pub struct Speck {
 
 /// So many specks lie on an ordinary lens, as far out as light for a corner passes at
 /// f/1.4.
-const SPECKS: f32 = 30.0;
+const SPECKS: f32 = 60.0;
 pub const FAR: f32 = 2.5;
 /// The outer glasses of a lens before and behind the iris, and two inner ones,
 /// which gather less.
 pub const GLASSES: [f32; 6] = [0.9, 0.9, 0.9, -0.75, -0.75, 0.3];
 /// The smallest speck, and the largest that nobody has wiped off: from an ordinary lens,
 /// and from one that somebody has used for years.
-const SIZES: (f32, f32) = (0.005, 0.03);
-const LARGEST: f32 = 0.045;
+const SIZES: (f32, f32) = (0.008, 0.03);
+const LARGEST: f32 = 0.07;
 
 /// Those on one lens.
 pub fn specks(make: &Make) -> Vec<Speck> {

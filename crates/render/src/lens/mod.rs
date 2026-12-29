@@ -17,6 +17,7 @@ use em_base::{sampler, Fx8, Ix8, LANES};
 use em_scene::Camera;
 use iris::Outline;
 pub use marks::Marks;
+pub use rings::bessel;
 use marks::Surface;
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;

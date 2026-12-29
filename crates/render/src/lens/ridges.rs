@@ -181,11 +181,11 @@ mod tests {
     #[test]
     fn small_discs_have_all_their_light_too() {
         for seed in 1..13 {
-            for (zones, ridges) in [(1.1, 0.0), (2.2, 0.0), (-1.3, 0.0), (0.0, 1.5)] {
-                let table = Table::new(&Make { seed, zones, wide: 5.0, ridges, feed: 12.0, ..Make::default() });
+            for (zones, dot, ridges, soft) in [(1.1, true, 0.0, 0.0), (2.2, true, 0.0, 0.0), (7.0, true, 0.0, 0.1), (7.0, false, 0.0, 0.1), (0.0, true, 1.5, 0.0)] {
+                let table = Table::new(&Make { seed, zones, wide: 5.0, dot, ridges, feed: 12.0, ..Make::default() });
                 for number in [60.0, 120.0, 250.0, 600.0] {
                     for stop in [1.0, 0.5, 0.25] {
-                        let rings = Ridges::new(&table, number, 0.0, stop);
+                        let rings = Ridges::new(&table, number, soft, stop);
                         let across = |i: usize| stop * (i as f32 + 0.5) / 2000.0;
                         let (sum, all) = (0..2000).map(across).fold((0.0, 0.0), |(s, a), far| (s + rings.at(Fx8::splat(far)).lane(0).y * far, a + far));
                         let least = (0..500).map(|i| rings.at(Fx8::splat(stop * i as f32 / 500.0)).lane(0).y).fold(f32::MAX, f32::min);
@@ -197,11 +197,12 @@ mod tests {
         }
     }
 
-    /// The clearest rings in photographs of lamps are three hundredths brighter and darker than
-    /// what is between them, but for a dot in the middle and the ring next to it.
+    /// Seven photographs of lamps have clear rings, half of those with four hundredths of the
+    /// light in them and the clearest with a seventh, but for a dot in the middle and the ring
+    /// next to it. Their lamps have an image an eighth as wide as their discs.
     #[test]
     fn no_lens_has_deep_rings() {
-        let mut some = 0;
+        let (mut some, mut wide) = (0, vec![]);
         for n in 1..=99 {
             let make = Make::number(n, 2.8).0;
             if make.ridges == 0.0 && make.zones == 0.0 {
@@ -212,16 +213,21 @@ mod tests {
             // Wide open, and closed by a stop.
             for stop in [0.714, 0.505] {
                 for own in [150.0, 250.0, 400.0, 600.0] {
-                    let rings = Ridges::new(&table, own / (stop * stop), 0.0, stop);
+                    let rings = Ridges::new(&table, own / (stop * stop), 0.12 * stop, stop);
                     let all: Vec<(f32, f32)> = (600..2000).map(|i| (i as f32 + 0.5) / 2000.0).map(|far| (rings.at(Fx8::splat(far * stop)).lane(0).y, far)).collect();
                     let mean = |of: &dyn Fn(f32) -> f32| all.iter().map(|(v, w)| of(*v) * w).sum::<f32>() / all.iter().map(|v| v.1).sum::<f32>();
                     let off = mean(&|v| v);
                     let deep = mean(&|v| (v - off).powi(2)).sqrt() / off;
-                    assert!(deep < if make.zones == 0.0 { 0.045 } else { 0.055 }, "lens {n} at {own}, open to {stop}: {deep}");
+                    assert!(deep < if own < 200.0 { 0.25 } else { 0.15 }, "lens {n} at {own}, open to {stop}: {deep}");
+                    if make.zones > 0.0 && stop > 0.7 && own == 400.0 {
+                        wide.push(deep);
+                    }
                 }
             }
         }
-        assert!((20..42).contains(&some), "{some} of 99 have any");
+        wide.sort_by(f32::total_cmp);
+        assert!((9..23).contains(&some), "{some} of 99 have any");
+        assert!((0.02..0.06).contains(&wide[wide.len() / 2]), "{wide:?}");
     }
 
     /// Light that is not yet far from wide grooves is even, with thin bright lines.

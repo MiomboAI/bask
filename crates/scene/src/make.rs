@@ -19,9 +19,11 @@ pub struct Make {
     pub feed: f32,
     pub moulded: f32,
     /// How clear the zones are that polishing left on it or on another glass, 0 without
-    /// any, and how many there are to the same radius.
+    /// any, how many there are to the same radius, and whether all of them are higher in
+    /// the middle, so that there is a dot as well as rings.
     pub zones: f32,
     pub wide: f32,
+    pub dot: bool,
     /// The grain that polishing left, and how much more there is of what is half as large,
     /// in doublings.
     pub polish: f32,
@@ -41,6 +43,9 @@ pub struct Make {
     /// picture, and on one side of all of them, as a share at the rim.
     pub coma: f32,
     pub slanted: [f32; 2],
+    /// How much more or less than usual the lamps that it is used for differ in what they
+    /// shine to one side and to the other.
+    pub uneven: f32,
     /// Red and blue: how far behind green they meet, how much larger their image is,
     /// and how far it is aside, in half-widths of the picture.
     pub axial: [f32; 2],
@@ -71,6 +76,7 @@ impl Default for Make {
             moulded: 0.15,
             zones: 0.0,
             wide: 6.0,
+            dot: true,
             polish: 1.0,
             fine: 0.0,
             dust: 1.0,
@@ -81,6 +87,7 @@ impl Default for Make {
             bent: 0.0,
             coma: 0.05,
             slanted: [0.02, -0.03],
+            uneven: 1.0,
             axial: [1.0; 2],
             lateral: [1.0; 2],
             aside: [[0.0; 2]; 2],
@@ -89,9 +96,10 @@ impl Default for Make {
 }
 
 /// By how many stops the iris is closed: who wants large discs opens a lens as far as
-/// it goes.
-const CLOSED: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.5];
-const BLADES: [u32; 8] = [5, 6, 7, 7, 7, 8, 9, 9];
+/// it goes. In nine of ten photographs of lamps the discs at the sides are cut by the
+/// barrel, and in one of fifty-eight they have corners.
+const CLOSED: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+const BLADES: [u32; 8] = [6, 7, 7, 7, 8, 9, 9, 11];
 
 impl Make {
     /// What its glasses have on them is told in radii of the pupil at f/2. A lens that does
@@ -111,22 +119,23 @@ impl Make {
         let mut r = Rng::new(combine(0x6c65_6e73, n));
         // Two out of three are within a factor of `wide`.
         let mut about = |usual: f32, wide: f32, most: f32| (usual * wide.powf(r.gauss())).clamp(usual / most, usual * most);
-        let (ridges, polish, dust) = (about(0.9, 1.4, 1.5), about(0.7, 1.9, 3.2), about(1.0, 2.2, 5.0));
+        let (ridges, polish, dust) = (about(0.9, 1.4, 1.5), about(1.8, 2.0, 3.5), about(1.0, 2.2, 5.0));
         let (spherical, zonal) = (about(1.0, 1.6, 3.0), about(1.0, 1.6, 3.0));
-        // Out of eight photographs three have round discs at the sides as well, and the
-        // others such as are cut by a quarter of their radius.
+        // Discs at the sides are cut by a quarter of their radius.
         let (fringe, barrel) = (about(1.7, 1.7, 2.4), about(0.25, 1.6, 2.4));
         let moulded = about(0.3, 1.7, 2.5);
-        let (zones, wide) = (about(1.1, 1.6, 2.0), about(5.2, 1.12, 1.3));
-        // Out of fourteen photographs of lamps ten have no rings in their discs. In two they are
-        // so faint that one has to look for them, traces of the tool that cut the mould of a
-        // glass, and in two there is a dot in the middle: that mould was polished.
+        let (zones, wide) = (about(6.5, 1.8, 3.0), about(4.2, 1.3, 1.6));
+        // Out of 74 photographs of lamps seven have rings in their discs that one sees at once,
+        // broad and uneven, two to four of them to the radius, and in five of the seven there is
+        // a dot in the middle. In three more they are faint. Lamps are not points: what is as
+        // fine as the traces of the tool that cut a mould is lost in their own image, and
+        // hardly a lens shows it.
         let (ridges, zones) = match r.f() {
-            f if f < 0.12 => (ridges, 0.0),
-            // Few of these have a dark dot.
-            f if f < 0.3 => (0.0, if r.f() < 0.8 { zones } else { -0.6 * zones }),
+            f if f < 0.03 => (ridges, 0.0),
+            f if f < 0.16 => (0.0, zones),
             _ => (0.0, 0.0),
         };
+        let dot = Rng::new(combine(0x646f_7421, n)).f() < 0.5;
         // Six to sixteen rings to the radius of a lens that is wide open. Finer ones are lost
         // in all but the largest discs.
         let feed = 8.0 * 2.6f32.powf(r.f());
@@ -146,7 +155,9 @@ impl Make {
         let axial = if r.f() < 0.6 { [side * fringe, side * fringe * (0.4 + 0.6 * r.f())] } else { [0.5 * side * fringe, -0.5 * side * fringe] };
         let larger = 1.0 + 1.8 * r.gauss();
         let aside = [r.gauss(), r.gauss()].map(|v| 3.5e-4 * v);
-        let uneven = 0.012 * Rng::new(combine(0x626c_6164, n)).gauss().abs();
+        let blades = 0.012 * Rng::new(combine(0x626c_6164, n)).gauss().abs();
+        // From one photograph to the next that differs far more than between two lamps in one.
+        let uneven = (0.8 * Rng::new(combine(0x6c61_6d70, n)).gauss()).clamp(-1.6, 1.4).exp();
         // The glass from a mould sits before the iris or behind it.
         let moulded = if Rng::new(combine(0x6d6f_756c, n)).f() < 0.5 { -moulded } else { moulded };
         let make = Make {
@@ -156,11 +167,12 @@ impl Make {
             moulded,
             zones,
             wide,
+            dot,
             polish,
             fine: (0.12 * r.gauss()).clamp(-0.25, 0.25),
             dust,
             widest: Some(widest),
-            iris: Iris { turn: r.f(), from: widest * 1.05, over: 0.4 + 2.8 * r.f(), least, uneven },
+            iris: Iris { turn: r.f(), from: widest * 1.05, over: 0.4 + 2.8 * r.f(), least, uneven: blades },
             spherical,
             zonal,
             // In one photograph out of three the light at four fifths of the radius is
@@ -170,6 +182,7 @@ impl Make {
             // larger part of what makes one side of a disc brighter is the lamp's own.
             coma: 0.08 * r.gauss() - 0.02,
             slanted: [0.05 * r.gauss(), 0.05 * r.gauss()],
+            uneven,
             axial,
             lateral: [larger + 0.4 * r.gauss(), larger + 0.4 * r.gauss()],
             aside: [aside, aside.map(|v| -0.8 * v)],
@@ -184,7 +197,7 @@ mod tests {
     use crate::Camera;
 
     /// A slow lens that is open as far as it goes cuts the discs at the sides of a picture
-    /// like a fast one, and those whose iris is closed by a stop hardly do.
+    /// like a fast one, and those few whose iris is closed by a stop hardly do.
     #[test]
     fn discs_are_cut_by_lenses_that_are_wide_open() {
         for stop in [1.8, 4.0, 11.0] {
@@ -195,7 +208,7 @@ mod tests {
             }
             let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
             assert!(open.iter().all(|s| (0.6..0.95).contains(s)) && (0.8..0.88).contains(&mean(&open)), "f/{stop}: {}", mean(&open));
-            assert!(closed.iter().all(|s| *s > 0.75) && mean(&closed) > 0.96, "f/{stop}: {}", mean(&closed));
+            assert!(closed.iter().all(|s| *s > 0.75) && mean(&closed) > 0.94, "f/{stop}: {}", mean(&closed));
         }
     }
 
@@ -204,12 +217,14 @@ mod tests {
         let all: Vec<_> = (0..=99).map(|n| Make::number(n, 2.8)).collect();
         for (i, (a, iris)) in all.iter().enumerate() {
             assert!(all[..i].iter().all(|b| b.0 != *a));
-            assert!([a.polish, a.dust, a.spherical, a.zonal].iter().all(|v| (0.1..9.0).contains(v)) && a.ridges <= 1.5, "{a:?}");
-            assert!(iris.is_none_or(|(blades, barrel)| (5..=9).contains(&blades) && (0.1..0.8).contains(&barrel)));
+            assert!([a.polish, a.dust, a.spherical, a.zonal, a.uneven].iter().all(|v| (0.1..9.0).contains(v)) && a.ridges <= 1.5, "{a:?}");
+            assert!(iris.is_none_or(|(blades, barrel)| (6..=11).contains(&blades) && (0.1..0.8).contains(&barrel)));
         }
-        // Few have rings, narrow or wide, and most are open as far as they go.
+        // Few have rings, hardly any narrow ones, about half of those a dot, and most are open
+        // as far as they go.
         let some = |of: fn(&Make) -> bool| all.iter().filter(|m| of(&m.0)).count();
-        let (narrow, wide, open) = (some(|m| m.ridges > 0.0), some(|m| m.zones != 0.0), some(|m| m.widest == Some(2.8)));
-        assert!((8..24).contains(&narrow) && (8..24).contains(&wide) && (50..75).contains(&open), "{narrow} {wide} {open}");
+        let (narrow, wide, open) = (some(|m| m.ridges > 0.0), some(|m| m.zones > 0.0), some(|m| m.widest == Some(2.8)));
+        let dots = some(|m| m.zones > 0.0 && m.dot);
+        assert!((1..8).contains(&narrow) && (8..20).contains(&wide) && (3..wide - 2).contains(&dots) && (78..96).contains(&open), "{narrow} {wide} {dots} {open}");
     }
 }
