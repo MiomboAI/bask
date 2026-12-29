@@ -120,6 +120,12 @@ struct Patch {
     discs: V3,
 }
 
+/// Whether the look itself says how a shot is exposed, so that no frame is
+/// needed to meter it.
+pub fn is_told(look: &Look) -> bool {
+    look.ev100.is_some() && look.white > 0.0
+}
+
 /// Meter the frames of a shot (any size, noise tolerated) and apply the
 /// look's corrections.
 pub fn meter(frames: &[Frame], look: &Look) -> Exposure {

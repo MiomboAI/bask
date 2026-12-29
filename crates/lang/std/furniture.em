@@ -398,6 +398,6 @@ def treelights n=24 w=170 mixed=off
     k = .3+.7*rnd()
     row 1 at x+9*snoise(i*.8,s)+rnd(-7,7),x*up+22*snoise(i*.21,s+20)+12*snoise(i*.9,s+40)+rnd(-6,6),.2*w*snoise(i*.17,s+60)+rnd(-9,9)
       if who>.42*mixed
-        bulb .05 lumens .04*k color=rgb(1,.36,.10)
+        bulb .2 lumens .04*k color=rgb(1,.36,.10)
       else
-        bulb .05 lumens .0043*k*k color=rgb(.01,.07+.4*rnd()^1.5,.5)
+        bulb .2 lumens .0043*k*k color=rgb(.01,.07+.4*rnd()^1.5,.5)

@@ -187,7 +187,12 @@ fit is therefore repeated on the picture at half and at a quarter of its size,
 and each smaller answer corrects the next larger one, but by no more than the
 noise explains: what is off by more is an edge that the small picture misses.
 Out of focus the finer answer has less to say, the wider the blur: nothing there
-can be finer than its disc, and what still is, is noise (`denoise/focus`).
+can be finer than its disc, and what still is, is noise (`denoise/focus`). That holds
+for what light is divided by as well: where all around is blurred over six pixels or
+more, colours and gloss are first averaged over a good part of the smallest disc there.
+And it holds for how much brighter a pixel is whose samples happened on more of the wall
+behind a tree than others: that line is drawn through all samples within half a disc, since
+in a small window none may have got past the leaves.
 
 Frames are compared patch by patch, but at half a path per pixel a patch is too
 noisy to show that half of its light has gone. A shadow that passes would be
@@ -390,8 +395,12 @@ a sliver of it shows. Those go to points of the lamp that all pixels share, or a
 behind twigs would be torn: each pixel would find another part of the same sliver.
 An edge is sharp in a disc only if it is almost in focus. Where nothing stands in that
 stretch of the lines, only every 4th to 16th pixel asks, and those between get what lies
-between theirs. Then every pixel takes the mean of those around it that found as much
-(`bokeh/hidden`).
+between theirs. If all lines of such a stretch miss a lamp of which the next one sees
+some, far more of them are asked again. Then every pixel takes the mean of those around it
+that found as much (`bokeh/hidden`). Where a lamp comes close to the focus it is left to
+the paths, and nobody should see where: its disc is as soft at the rim as two discs that
+overlap, that of the lens and that of the lamp, and the errors of the lens average out
+over a wide lamp.
 
 Every small bright thing has one owner, and the others leave it out. What is seen
 straight is drawn by `bokeh`. Sun and moon in a sharp surface are `shine`, lamps in
@@ -412,10 +421,14 @@ measures (`Limits::settle`): where its paths agree about a disc, or many of them
 come upon what a smear scatters, that light stays in the sums, and `plan` goes by
 the noise that it has there. In `lens`, `rings` is how light bends around the edge of the
 iris (Fresnel's integrals, blurred by the lamp's own image), `ridges` what a tool has left
-in the mould of a glass (fine bright lines, on four lenses of ten, clearer in one part of a
-disc than in another), `polish` how uneven its surface is, and `dust` what lies on it: rings
-if that is small, spots if not. Coma and a glass that sits askew make a disc brighter on
-one side.
+in the mould of a glass (fine bright lines, on one lens in three, clearer in one part of a
+disc than in another), `zones` what is left of them once the mould has been polished (broad
+rings around a dot, on one in four), `polish` how uneven a surface is, and `dust` what lies
+on it: rings if that is small, spots if not. Glass that is uneven keeps no light back but
+bends it, wide waves so little that it is still in place on the film; so the larger a disc,
+the finer the grain that it shows. Coma and a glass that sits askew make a disc
+brighter on one side; what a lens has left of spherical aberration makes it a dome or a
+bowl.
 
 What flies or tumbles so fast that its outline is smeared over four pixels or
 more while the shutter is open is no part of the picture either (`rush`): a pixel

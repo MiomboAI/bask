@@ -24,8 +24,10 @@ const CLUMP: f32 = 6.0;
 const SCAN: f32 = 0.42;
 /// Reach of the blur in pixels.
 const REACH: usize = 2;
-/// Share of the noise common to all layers; the rest is colour.
+/// Share of the noise common to all layers; the rest is colour. Cameras and raw
+/// converters take most of the colour out of a sensor's.
 const SHARED: f32 = 0.8;
+const SMOOTHED: f32 = 0.95;
 /// Scene-linear light that a candela per square metre makes on the film where
 /// lamps are the least that lights a scene. Where less has to do, by the moon,
 /// a faster film is in the camera, or a sensor's readings are amplified: the
@@ -45,6 +47,7 @@ pub struct Grain {
     seed: u32,
     kernel: [f32; REACH + 1],
     strength: f32,
+    shared: f32,
     fog: f32,
 }
 
@@ -53,7 +56,7 @@ impl Grain {
     /// much light as `scale`.
     pub fn new(cam: &Camera, look: &Look, w: usize, frame: u32, scale: f32) -> Grain {
         let pixel = cam.sensor * 1000.0 / w as f32;
-        let clump = if look.response == Response::Film { CLUMP } else { 0.0 };
+        let (clump, shared) = if look.response == Response::Film { (CLUMP, SHARED) } else { (0.0, SMOOTHED) };
         let sigma = SCAN.hypot(clump / pixel);
         let bell: [f32; REACH + 1] = std::array::from_fn(|i| (-0.5 * (i as f32 / sigma).powi(2)).exp());
         let sum = bell[0] + 2.0 * bell[1..].iter().sum::<f32>();
@@ -62,6 +65,7 @@ impl Grain {
             seed: hash::combine(frame, 0x6772_6169),
             kernel: bell.map(|b| b / sum),
             strength: look.grain * STRENGTH / pixel * faster,
+            shared,
             fog: FOG * (faster - 1.0),
         }
     }
@@ -73,10 +77,10 @@ impl Grain {
             return vec![V3x8::zero(); rows * groups];
         }
         let all: [Vec<Fx8>; 4] = std::array::from_fn(|c| self.layer(c as u32, y0, rows, groups));
-        let own = (1.0 - SHARED * SHARED).sqrt();
+        let own = (1.0 - self.shared * self.shared).sqrt();
         (0..rows * groups)
             .map(|i| {
-                let mix = |c: usize, k: f32| (all[0][i] * SHARED + all[c][i] * (own * k)) * self.strength;
+                let mix = |c: usize, k: f32| (all[0][i] * self.shared + all[c][i] * (own * k)) * self.strength;
                 // The blue layer has the coarsest grain.
                 V3x8::new(mix(1, 1.0), mix(2, 1.0), mix(3, 1.6))
             })
@@ -182,6 +186,19 @@ mod tests {
         let (small, full, fine) = (rms(960), rms(1920), rms(3840));
         assert!((0.09..0.11).contains(&full), "{full}");
         assert!(full / small > 1.4 && fine / full > 1.1 && fine / full < 1.9, "{small} {full} {fine}");
+    }
+
+    /// A sensor's noise is nearly without colour, that of film is not.
+    #[test]
+    fn sensors_show_little_colour_noise() {
+        let alike = |response: Response| {
+            let g = Grain::new(&Camera::default(), &Look { grain: 1.0, response, ..Look::default() }, 1920, 7, 1e-4);
+            let v = g.block(0, 64, 64);
+            let sum = |f: &dyn Fn(&V3x8) -> Fx8| v.iter().map(|n| f(n).sum()).sum::<f32>();
+            sum(&|n| n.x * n.y) / (sum(&|n| n.x * n.x) * sum(&|n| n.y * n.y)).sqrt()
+        };
+        let (film, sensor) = (alike(Response::Film), alike(Response::Sensor));
+        assert!((0.55..0.72).contains(&film) && (0.87..0.94).contains(&sensor), "{film} {sensor}");
     }
 
     /// By moonlight there is a faster film in the camera than by day or lamps,

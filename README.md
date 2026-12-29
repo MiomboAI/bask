@@ -14,9 +14,9 @@ both made in pure Rust, and the only dependency is ffmpeg.**
 [![Needs only ffmpeg](docs/badges/ffmpeg.svg)](crates/cli/src/encode.rs)
 ![No GPU](docs/badges/gpu.svg)
 
-They are made to pass for photographs, and [do not yet](#where-it-stands): shown one
-beside a photograph, AI judges name it in 25 of 30 pairs. AI agents wrote all of it,
-the renderer, the language and the films.
+They are made to pass for photographs, and [do not yet](#where-it-stands): shown twelve
+of our pictures, each beside a photograph, an AI judge named 11. AI agents wrote all of
+it, the renderer, the language and the films.
 
 Paste this to your coding agent:
 
@@ -58,7 +58,7 @@ whole text of the film is:
 
 | ![Sunlight in a swimming pool](docs/stills/pool.jpg) | ![Lamps in trees at night, out of focus](docs/stills/lamps.jpg) | ![The sun going down over the sea](docs/stills/sunset.jpg) |
 |:---:|:---:|:---:|
-| [`pool.em`](scenes/pool.em), 91 tokens | [`lamps.em`](scenes/lamps.em), 203 tokens | [`sunset.em`](scenes/sunset.em), 82 tokens |
+| [`pool.em`](scenes/pool.em), 91 tokens | [`lamps.em`](scenes/lamps.em), 202 tokens | [`sunset.em`](scenes/sunset.em), 82 tokens |
 | ![Pines in winter fog with the sun behind them](docs/stills/pines.jpg) | ![Raindrops on a window, the lights of a street behind it](docs/stills/window.jpg) | ![A little whisky in a tasting glass](docs/stills/whisky.jpg) |
 | [`pines.em`](scenes/pines.em), 131 tokens | [`window.em`](scenes/window.em), 99 tokens | [`whisky.em`](scenes/whisky.em), 70 tokens |
 | ![A red candle in the dark](docs/stills/candle.jpg) | ![A forest in the morning, sunbeams in the mist](docs/stills/forest.jpg) | ![Calm water in the evening sun](docs/stills/calm.jpg) |
@@ -132,9 +132,10 @@ curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh
 ```
 
 On Windows it is `irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex`
-in PowerShell. For Linux on x86-64 there is a ready-built program. Elsewhere the same
-line builds it for now, which takes [Rust](https://rustup.rs) and a few minutes; macOS,
-Windows and ARM processors should work, but have not been tried. Films need ffmpeg.
+in PowerShell. Both fetch a ready-built program: there is one for Linux on x86-64 and
+on ARM, for Macs with an Apple chip and for Windows. Elsewhere, as on a Mac with an Intel
+chip, the line builds `em`, which takes [Rust](https://rustup.rs) and a few minutes. It has
+been tried on fresh machines of all these kinds. Films need ffmpeg.
 
 ```
 em example coffee > coffee.em
@@ -179,7 +180,7 @@ included.
 | | Now |
 |---|---|
 | **Speed** | 21 to 70 processor seconds per full HD frame for the six shots of the film on top, and 8.5 processor hours for all 792 frames, measured on 28 December 2026 on one 8-core server processor. It has 16 threads to share that among. The stills above took longer: each got 57 times as many light paths as a film's frame gets at the least |
-| **Realism** | not there yet. AI judges see a still beside a photograph of the same kind of thing and say which was rendered. The latest six named the lamps in 3 of 6 pairs at a glance and in 4 of 6 after a closer look, the pool and the sunset in 5 of 6, and two other pictures of the sea every time. Six pairs do not tell a picture that is named half the time from one that is named four times in five |
+| **Realism** | not there yet. AI judges see a still beside a photograph of the same kind of thing and say which was rendered. In the latest round, twelve pictures of strings of lamps at night that nobody chose, the judge named 11 and after a closer look was 72 % sure on average, where 50 % is a guess. The round before it was 12 of 12 and 81 %. In an older round of five subjects judges named the pool and the sunset in 5 of 6 pairs and two other pictures of the sea every time |
 | **Memory** | 9 to 16 GB for full HD frames of that film, several of which are worked on at once. A small picture of one of its shots takes up to 3 GB |
 | **Length of a film** | 60 tokens for the watch, 573 for the film on top |
 | **What is missing** | people, animals and vehicles. It cannot read models made elsewhere, and it is far from real time |
@@ -194,7 +195,7 @@ What decides whether it gets better, for anybody to run: [`evals`](evals/README.
 
 | Question | Latest result |
 |---|---|
-| Can a judge tell its pictures from photographs? | mostly: five renders met six photographs of the same kind each, and AI judges named the render in 25 of these 30 pairs at a glance, where 15 is guessing. Beside photographs that show more than the subject, such as boats, people or a shore, it was 17 of 17, beside plain ones 8 of 13. Four of the five had been in the round before, and went from 23 to 20 of 24 |
+| Can a judge tell its pictures from photographs? | nearly always: strings of lamps at night in 11 of 12 pairs, where 6 is guessing, after four rounds in which it was all 12. How sure the judges were fell from 94 % to 72 over these five rounds. In the last round of several subjects it was 25 of 30 pairs. [The rules](evals/README.md) say what has to happen before we claim that judges cannot tell |
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief |
 | What do others do better? | beside Sculta and Jolteon, which make models and pictures from short texts too, it loses four rows of nine: a first look takes them less than a quarter of our time and a third of our memory. [The board](evals/duel/BOARD.md) has all of them |
 | How far are its pictures from the exact ones? | 39.5 dB on average over ten small test scenes with 16 light paths per pixel, on 28 December 2026 |

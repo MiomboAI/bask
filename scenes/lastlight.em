@@ -1,7 +1,7 @@
 // The last hours of a summer day, from the pool to the lamps in the yard.
 music piano strings calm warm tempo 66
 look digital grain .15
-fade out 2s
+fade out 1s
 
 shot 5s 50mm f8 from 0,260,420 to 6,260,416 on 0,-20,-60
   pool 1700 1500 at 0,0,-300
@@ -33,7 +33,7 @@ shot 6s 105mm f11 from 0,300,0 to 71934,2700,-69466
   sun up 3 around 130
   sky 2
   look white 5300K ev -.9
-shot 7s 85mm f1.4 from 0,196,330 to 4,215,0 rack 430 172 1..4
+shot 7s 85mm f1.4 from 0,196,330 to 4,215,0 rack 430 172 0..3
   sky night
   moon -20
   tree 520 at -60,0,-210 crowd .8 coarse .5
@@ -45,4 +45,4 @@ shot 7s 85mm f1.4 from 0,196,330 to 4,215,0 rack 430 172 1..4
   bulb 12 lumens 500 kelvin 2100 at 420,420,520
   wind .9
   sound crickets
-  look white 3700K ev100 .8
+  look white 5600K ev100 0

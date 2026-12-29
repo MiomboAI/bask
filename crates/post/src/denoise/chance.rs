@@ -12,11 +12,17 @@
 //! and the lower answer is nearer to the truth. That is deceived only where all
 //! samples of a pixel had the same luck: so one that stands out alone has to show
 //! more than its samples' word.
+//!
+//! Far out of focus the samples of twenty-five pixels may all have missed the
+//! bright wall behind a tree, and their line leads nowhere near it. But there all
+//! pixels see about the same things, so that those of hundreds can say how light
+//! goes with reflectance.
 
+use super::focus::Far;
 use super::plane::{eights, Plane};
 use super::plate::DARK;
 use super::signal::Signal;
-use em_base::{Fx8, Mx8};
+use em_base::{par, Fx8, Mx8};
 use std::array::from_fn;
 
 /// How far around a pixel the line is fitted, and over how many pixels.
@@ -48,8 +54,9 @@ const FAR: f32 = 49.0;
 /// `there`: three channels each. `count` says how many samples a pixel has, and
 /// `apart` how far single ones are from their mean, squared. One without any
 /// shows what those around it lead to expect, and is as unsure as a single
-/// sample would be.
-pub fn even(light: &[Plane], met: &[Plane], apart: &Plane, count: &Plane, there: &[Plane]) -> Signal {
+/// sample would be. Some of the picture may be `far` out of focus.
+pub fn even(light: &[Plane], met: &[Plane], apart: &Plane, count: &Plane, there: &[Plane], far: Option<&Far>) -> Signal {
+    let wide = far.map(|f| (f.share(), widely(light, met, count, f)));
     let [r, g, b, var] = eights(count.w, count.h, |x, y| {
         let mut out = [Fx8::zero(); 4];
         let n = count.load(x, y);
@@ -57,16 +64,19 @@ pub fn even(light: &[Plane], met: &[Plane], apart: &Plane, count: &Plane, there:
         // Variance by the pixels around, and as far as this one is off itself.
         let (mut near, mut own) = (Fx8::zero(), Fx8::zero());
         for c in 0..3 {
-            let line = Line::new(&met[c], &light[c], count, x, y);
+            let mut line = Line::new(Sums::around(&met[c], &light[c], count, x, y));
+            if let Some((share, slopes)) = &wide {
+                line.slope = share.load(x, y).mix(line.slope, slopes[c].load(x, y));
+            }
             let (l, m, there) = (light[c].load(x, y), met[c].load(x, y), there[c].load(x, y));
             let share = there.max(Fx8::splat(DARK)).recip();
             let moved = n.gt(Fx8::zero()).select(l - line.slope * (m - there), line.at(there));
             let off = (l - line.at(m)).sq() * n * OWN;
             out[c] = moved.max(Fx8::zero()) * share;
-            near = share.sq().mul_add(line.left.max(off), near);
+            near = share.sq().mul_add(line.left().max(off), near);
             own = share.sq().mul_add(off, own);
             // Noise has the colour of the light, by and large.
-            let light = line.mid[1].sq();
+            let light = line.l.sq();
             (shares, lights) = (share.sq().mul_add(light, shares), lights + light);
         }
         let inside = within(apart, count, x, y) * (shares / lights);
@@ -131,49 +141,91 @@ pub fn known(there: &[Plane], doubt: &Plane) -> [Plane; 3] {
     })
 }
 
-/// How light goes with the reflectance `met` around eight pixels, by their
-/// samples.
+/// Slopes of the lines over reflectance where all is `far` out of focus, by the
+/// samples within the mean that is taken there.
+fn widely(light: &[Plane], met: &[Plane], count: &Plane, far: &Far) -> Vec<Plane> {
+    par::map(light.len(), |c| {
+        let fours = eights(count.w.div_ceil(2), count.h.div_ceil(2), |x, y| {
+            let mut s = Sums::none();
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let of = |p: &Plane| Fx8::from_array(from_fn(|l| p.at(2 * (x + l as isize) + dx, 2 * y + dy)));
+                s.add(of(&met[c]), of(&light[c]), of(count));
+            }
+            s.0
+        });
+        far.sums(&fours, |s| Line::new(Sums(s)).slope)
+    })
+}
+
+/// Over some pixels, each as often as it has samples: that number, reflectance,
+/// light, the products of the two, and how many pixels have any.
+struct Sums([Fx8; 7]);
+
+impl Sums {
+    fn none() -> Sums {
+        Sums([Fx8::zero(); 7])
+    }
+
+    #[inline(always)]
+    fn add(&mut self, met: Fx8, light: Fx8, n: Fx8) {
+        let (a, b) = (n * met, n * light);
+        let more = [n, a, b, a * met, a * light, b * light, n.min(Fx8::one())];
+        self.0.iter_mut().zip(more).for_each(|(s, v)| *s += v);
+    }
+
+    /// Of the square around each of eight pixels.
+    #[inline(always)]
+    fn around(met: &Plane, light: &Plane, count: &Plane, x: isize, y: isize) -> Sums {
+        let mut s = Sums::none();
+        around(x, y).for_each(|(x, y)| s.add(met.load(x, y), light.load(x, y), count.load(x, y)));
+        s
+    }
+}
+
+/// How light goes with the reflectance met by the samples of some pixels.
 struct Line {
     slope: Fx8,
     /// Mean reflectance and light, through which the line goes.
-    mid: [Fx8; 2],
-    /// Variance of the light of a single sample about the line.
-    left: Fx8,
+    u: Fx8,
+    l: Fx8,
+    /// Variance of both and what they share, and what makes the variance of the
+    /// light of a single sample from that of the mean.
+    spread: Fx8,
+    both: Fx8,
+    lights: Fx8,
+    one: Fx8,
 }
 
 impl Line {
     #[inline(always)]
-    fn new(met: &Plane, light: &Plane, count: &Plane, x: isize, y: isize) -> Line {
-        let (mut u, mut l, mut uu, mut ul, mut ll) = (Fx8::zero(), Fx8::zero(), Fx8::zero(), Fx8::zero(), Fx8::zero());
-        // Samples, and pixels that have any.
-        let (mut all, mut pixels) = (Fx8::zero(), Fx8::zero());
-        for (x, y) in around(x, y) {
-            let (a, b, n) = (met.load(x, y), light.load(x, y), count.load(x, y));
-            let (na, nb) = (n * a, n * b);
-            (u, l) = (u + na, l + nb);
-            (uu, ul, ll) = (na.mul_add(a, uu), na.mul_add(b, ul), nb.mul_add(b, ll));
-            (all, pixels) = (all + n, pixels + n.min(Fx8::one()));
-        }
+    fn new(Sums([all, u, l, uu, ul, ll, pixels]): Sums) -> Line {
         let (per, free) = (all.max(Fx8::splat(1e-6)).recip(), (pixels - 2.0).max(Fx8::one()).recip());
         let mean = |v: Fx8| v * per;
         let (u, l) = (mean(u), mean(l));
         let (spread, both, lights) = ((mean(uu) - u * u).max(Fx8::zero()), mean(ul) - u * l, mean(ll) - l * l);
-        // In proportion, and what is off from there.
-        let ratio = l / (u + 1e-6);
+        // In proportion, and what is off from there. Of next to nothing nothing is a
+        // proportion: a cloth without any gloss may have a sheen, which counts as one.
+        let some = u.max(Fx8::splat(DARK));
+        let ratio = l / some;
         let off = both - ratio * spread;
         let rest = (lights - ratio * (both + off)).max(Fx8::zero());
         let (explained, whole) = (off * off, spread * rest);
         let chance = (whole - explained).max(Fx8::zero()) * free * PROOF;
         let sure = (Fx8::one() - chance / (explained + 1e-20)).max(Fx8::zero());
-        let slope = ratio + off * sure / (spread + u * u * SPREAD + 1e-9);
-        let left = (lights - slope * (both + both - slope * spread)).max(Fx8::zero()) * all * free;
-        Line { slope, mid: [u, l], left }
+        let slope = ratio + off * sure / (spread + some * some * SPREAD);
+        Line { slope, u, l, spread, both, lights, one: all * free }
+    }
+
+    /// Variance of the light of a single sample about the line.
+    #[inline(always)]
+    fn left(&self) -> Fx8 {
+        (self.lights - self.slope * (self.both + self.both - self.slope * self.spread)).max(Fx8::zero()) * self.one
     }
 
     /// Light that goes with a reflectance.
     #[inline(always)]
     fn at(&self, met: Fx8) -> Fx8 {
-        self.slope.mul_add(met - self.mid[0], self.mid[1])
+        self.slope.mul_add(met - self.u, self.l)
     }
 }
 
@@ -227,7 +279,7 @@ mod tests {
             noise.push(3.0 * n);
         }
         let there = known(&planes(&there), &Plane::from_fn(W, H, |i| noise[i]));
-        let out = even(&planes(&light), &planes(&met), &count(|i| apart[i]), &count(|_| N as f32), &there);
+        let out = even(&planes(&light), &planes(&met), &count(|i| apart[i]), &count(|_| N as f32), &there, None);
         let mix = |[a, b]: [f32; 2], i: usize| a * share(i) + b * (1.0 - share(i));
         // The filter multiplies light by the reflectance that is there.
         let rms = |v: &dyn Fn(usize) -> f32| {
@@ -261,7 +313,7 @@ mod tests {
         let light: Vec<V3> = (0..W * H).map(|i| V3::splat(lit(i))).collect();
         let surface = vec![V3::splat(albedo); W * H];
         let surface = planes(&surface);
-        let out = even(&planes(&light), &surface, &count(|_| 0.0), &count(|_| 1.0), &surface);
+        let out = even(&planes(&light), &surface, &count(|_| 0.0), &count(|_| 1.0), &surface, None);
         let told = |i: usize| out.var.pixel(i) * albedo * albedo / (3.0 * sigma * sigma);
         let far: Vec<f32> = (16 * W..W * H).map(told).collect();
         let mean = far.iter().sum::<f32>() / far.len() as f32;
@@ -279,7 +331,7 @@ mod tests {
         let light: Vec<V3> = (0..W * H).map(|i| V3::splat(lit(i))).collect();
         let white = planes(&vec![V3::ONE; W * H]);
         let told = |apart: f32| {
-            let out = even(&planes(&light), &white, &count(|_| apart), &count(|_| n), &white);
+            let out = even(&planes(&light), &white, &count(|_| apart), &count(|_| n), &white, None);
             (0..W * H).map(|i| out.var.pixel(i)).sum::<f32>() / (W * H) as f32 * n / (3.0 * sigma * sigma)
         };
         let known = 3.0 * sigma * sigma * (n - 1.0) / n;
@@ -295,7 +347,7 @@ mod tests {
         let unsure = |n: f32, bright: &(dyn Fn(usize) -> bool + Sync)| {
             let light = colour(W, H, |i| V3::splat(if bright(i) { 90.0 } else { 1.0 }));
             let white = planes(&vec![V3::ONE; W * H]);
-            let out = even(&light, &white, &count(|_| 1.0), &count(|_| n), &white);
+            let out = even(&light, &white, &count(|_| 1.0), &count(|_| n), &white, None);
             (out.var.pixel(at) / 3.0).sqrt() / 89.0
         };
         let (one, line) = (|i: usize| i == at, |i: usize| i / W == at / W);
@@ -314,7 +366,7 @@ mod tests {
         let lit = |i: usize| albedo(i) * 100.0 * (1.0 + sigma * Rng::new(i as u32 + 1).gauss() / n.sqrt());
         let of = |f: &(dyn Fn(usize) -> f32 + Sync)| colour(W, H, |i| V3::splat(if some(i) { f(i) } else { 0.0 }));
         let apart = count(|i| if some(i) { 3.0 * (albedo(i) * 100.0 * sigma).powi(2) * (n - 1.0) / n } else { 0.0 });
-        let out = even(&of(&lit), &of(&albedo), &apart, &count(|i| if some(i) { n } else { 0.0 }), &colour(W, H, |i| V3::splat(albedo(i))));
+        let out = even(&of(&lit), &of(&albedo), &apart, &count(|i| if some(i) { n } else { 0.0 }), &colour(W, H, |i| V3::splat(albedo(i))), None);
         let mean = |f: &dyn Fn(usize) -> f32, having: bool| {
             let all: Vec<f32> = (0..W * H).filter(|i| some(*i) == having).map(f).collect();
             all.iter().sum::<f32>() / all.len() as f32
@@ -325,6 +377,56 @@ mod tests {
         let told = |i: usize| out.var.pixel(i) * 1e-4 / 3.0;
         let (own, others) = (mean(&told, true) * n, mean(&told, false));
         assert!((0.6..1.6).contains(&(others / own)), "variance of a sample: {own}, {others} without samples");
+    }
+
+    /// A carpet has no gloss, only a sheen, which counts as gloss. Other things out
+    /// of focus there have a little. One of the few samples has brought light: that
+    /// does not make the pixels beside it blaze.
+    #[test]
+    fn sheen_without_gloss_is_no_lamp() {
+        let some = |i: usize| (i % W + i / W * 2) % 4 == 0;
+        let bright = 12 * W + 20;
+        let light = colour(W, H, |i| V3::splat(if i == bright { 0.06 } else { 0.0 }));
+        let [none, few] = [0.0, 0.007].map(|r| colour(W, H, move |_| V3::splat(r)));
+        let out = even(&light, &none, &count(|_| 0.0), &count(|i| if some(i) { 1.0 } else { 0.0 }), &few, None);
+        let most = (0..W * H).map(|i| out.pixel(i).x * DARK).fold(0.0, f32::max);
+        assert!((0.03..0.07).contains(&most), "a light of .06 has become {most}");
+    }
+
+    /// Every fourth pixel has a sample, and a `share` of these meet the second of two
+    /// surfaces. What `even` makes of their light, if it is known how much of either
+    /// is there: how far off it is, relative to the light that is there, and its mean.
+    fn mixed(met: [f32; 2], lit: [f32; 2], share: f32, far: Option<&Far>) -> [f32; 2] {
+        let some = |i: usize| (i % W + i / W * 2) % 4 == 0;
+        let second = |i: usize| Rng::new(i as u32 + 77).f() < share;
+        let of = |v: [f32; 2]| colour(W, H, move |i| V3::splat(if some(i) { v[second(i) as usize] } else { 0.0 }));
+        let mean = |v: [f32; 2]| v[0] + (v[1] - v[0]) * share;
+        let there = colour(W, H, |_| V3::splat(mean(met)));
+        let out = even(&of(lit), &of(met), &count(|_| 0.0), &count(|i| if some(i) { 1.0 } else { 0.0 }), &there, far);
+        let all: Vec<f32> = (0..W * H).map(|i| out.pixel(i).x * mean(met).max(DARK) / mean(lit)).collect();
+        let n = all.len() as f32;
+        [(all.iter().map(|v| (v - 1.0).powi(2)).sum::<f32>() / n).sqrt(), all.iter().sum::<f32>() / n]
+    }
+
+    /// Between the needles of a tree far out of focus shows a bright wall, which few
+    /// samples meet. Those that have not are no speck in the dark if hundreds of
+    /// others tell how much a wall brings.
+    #[test]
+    fn what_few_have_met_leaves_no_specks_far_out_of_focus() {
+        let far = Far::of(&count(|_| 40.0)).expect("all of it");
+        let [alone, together] = [None, Some(&far)].map(|f| mixed([0.07, 0.4], [3.0, 60.0], 0.06, f)[0]);
+        assert!(alone > 0.25 && together < 0.05, "off by {alone} alone, by {together} together");
+    }
+
+    /// At the edge of a large lamp out of focus most of the lens sees only that, and
+    /// what is behind it is met by few: it keeps its light.
+    #[test]
+    fn what_is_mostly_hidden_keeps_its_light() {
+        let far = Far::of(&count(|_| 40.0)).expect("all of it");
+        for share in [0.1, 0.3, 0.6] {
+            let [_, mean] = mixed([0.0, 0.3], [0.0, 1.0], share, Some(&far));
+            assert!((0.95..1.05).contains(&mean), "{mean} of the light behind a lamp that leaves {share}");
+        }
     }
 
     /// Leaves finer than a pixel, in the sun before a dark wood: every pixel

@@ -56,7 +56,7 @@ fn clean(cut: &Cut) -> Vec<Overlay> {
     let blur = plate.blur.clone();
     let merged = alone(plate);
     let guides: Vec<Signal> = nlm::filter(&merged.guides, 0.8, 2).into_iter().map(|s| Signal { c: s.c.iter().map(along).collect(), ..s }).collect();
-    let light = super::light(merged, &guides, &blur);
+    let light = super::light(merged, &guides, &blur, None);
     let light = plane::colour(f.w, f.h, |i| light[i]).map(|c| along(&c));
     let met = focus::soften(plane::all(f.w, f.h, |i| V3::splat(met.pixel(i))), &focus::nearby(&blur));
     plane::all(f.w, f.h, |i| {

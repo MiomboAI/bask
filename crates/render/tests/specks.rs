@@ -74,7 +74,7 @@ fn specks_are_as_bright_as_paths_find_them() {
         ("before the focus", 0.08, 1024, Case::still(v3(1.0, 1.0, -60.0), 0.35)),
         ("in focus", 0.08, 1024, Case::still(v3(-2.0, 1.0, -100.0), 0.2)),
         ("falling", 0.08, 1024, Case { at: [v3(1.0, 3.0, -160.0), v3(1.5, -3.0, -158.0)], ..Case::still(far, 0.6) }),
-        ("half hidden", 0.08, 1024, Case { around: vec![sheet([-9.0, 0.0], 50.0, 0.0)], ..Case::still(far, 0.6) }),
+        ("half hidden", 0.08, 4096, Case { around: vec![sheet([-9.0, 0.0], 50.0, 0.0)], ..Case::still(far, 0.6) }),
         ("near a corner that a wide lens bends", 0.08, 1024, Case { distortion: -0.12, ..Case::still(v3(8.2, 8.2, -130.0), 0.35) }),
         // It bends the light of a lamp that is not in the picture, which only
         // one path in thirty that meets it can see.

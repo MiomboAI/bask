@@ -82,7 +82,7 @@ impl Plate {
         // The first two guides are the reflectances.
         let even = par::map(p.lit.len(), |k| {
             let there = chance::known(&p.guides[k].c, &Plane::from_fn(p.w, p.h, |i| f.guides.var[k][i]));
-            let light = chance::even(&p.lit[k].light, &p.lit[k].met, &p.lit[k].apart, &p.paths, &there);
+            let light = chance::even(&p.lit[k].light, &p.lit[k].met, &p.lit[k].apart, &p.paths, &there, None);
             Even { bright: amount(light.grey()), light: keep(light) }
         });
         let lit = p.lit.map(|l| Lit { light: l.light.map(amount), met: l.met.map(amount), apart: amount(l.apart) });

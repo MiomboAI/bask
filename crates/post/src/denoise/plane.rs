@@ -188,15 +188,21 @@ impl Plane {
         for ((o, c), m) in off.data.iter_mut().zip(&other.data).zip(&most.data) {
             *o = (c - *o).clamp(-m, *m);
         }
-        rows(std::slice::from_mut(self), |y, row| {
-            // Between the centres of the four nearest squares.
-            let near = |i: usize| (i as isize / 2, i as isize / 2 + if i % 2 == 0 { -1 } else { 1 });
-            let (y0, y1) = near(y);
-            for (x, v) in row[0].iter_mut().enumerate() {
-                let (x0, x1) = near(x);
-                *v += 0.1875 * (off.at(x1, y0) + off.at(x0, y1)) + 0.5625 * off.at(x0, y0) + 0.0625 * off.at(x1, y1);
-            }
-        });
+        rows(std::slice::from_mut(self), |y, row| row[0].iter_mut().enumerate().for_each(|(x, v)| *v += off.between(x, y)));
+    }
+
+    /// The picture at about twice the size, `w` by `h`.
+    pub fn twice(&self, w: usize, h: usize) -> Plane {
+        Plane::from_fn(w, h, |i| self.between(i % w, i / w))
+    }
+
+    /// What it holds at a pixel of a picture of twice the size: between the centres
+    /// of the four that are nearest.
+    #[inline(always)]
+    fn between(&self, x: usize, y: usize) -> f32 {
+        let near = |i: usize| (i as isize / 2, i as isize / 2 + if i % 2 == 0 { -1 } else { 1 });
+        let ((x0, x1), (y0, y1)) = (near(x), near(y));
+        0.1875 * (self.at(x1, y0) + self.at(x0, y1)) + 0.5625 * self.at(x0, y0) + 0.0625 * self.at(x1, y1)
     }
 
     #[inline(always)]

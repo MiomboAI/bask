@@ -65,8 +65,9 @@ impl<'a> Take<'a> {
         let mut traced: Vec<usize> = (0..all).filter(|f| shown.iter().any(|s| s.abs_diff(*f) <= REACH)).collect();
         let expected = spp.unwrap_or_else(|| CARE * effort::fewest(w, h));
         let mut cache = ShotCache::new(Some(still), ((w * h * all) as f32 * expected) as u64);
+        let free = slates.iter().flat_map(|s| &s.letters).any(Title::is_free);
         let mut prepare = || {
-            let metered = Metered::new(stage, all, w as f32 / h as f32, &mut cache)?;
+            let metered = Metered::new(stage, all, w as f32 / h as f32, free, &mut cache)?;
             let tell = |n: &f32| eprintln!("shot {}: {n} paths per pixel", self.shot + 1);
             let needed = || effort::needed(stage, all, (w, h), &metered.exposure, &mut cache).inspect(|(n, _)| tell(n));
             Ok((spp.map_or_else(needed, |n| Ok((n, Taken::new())))?, metered))
@@ -177,7 +178,7 @@ mod tests {
         assert!(whole[5..7] == film(5..7, None)[..]);
 
         let (mut stage, mut cache) = (source.film.stage(0, Cache::default()).unwrap(), ShotCache::default());
-        let metered = Metered::new(&mut stage, 12, 16.0 / 9.0, &mut cache).unwrap();
+        let metered = Metered::new(&mut stage, 12, 16.0 / 9.0, false, &mut cache).unwrap();
         let (spp, taken) = effort::needed(&mut stage, 12, size, &metered.exposure, &mut cache).unwrap();
         assert!(spp == few && taken.keys().copied().eq(2..11), "{spp} {:?}", taken.keys());
     }

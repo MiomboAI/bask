@@ -2,6 +2,7 @@
 //! told by three small pictures along its length, or by one if nothing moves.
 
 use em_lang::{Error, Stage};
+use em_post::expose::is_told;
 use em_post::{meter, Exposure, Page};
 use em_render::{render as trace, Frame, Settings, ShotCache};
 use em_scene::{Look, Scene, Title};
@@ -20,31 +21,37 @@ const ENOUGH: f32 = 20_000.0;
 /// What there is to meter of a shot: one moment tells it all where nothing
 /// moves.
 pub struct Moments {
-    /// Frames, and the scenes of the first of them. Some are heavy, so none is
-    /// made before it is needed, or kept after that.
-    at: Vec<usize>,
-    made: Vec<Scene>,
+    /// Their frames, and the scenes of some of them: always that of the middle
+    /// one. Some are heavy, so no other is made before it is needed, or kept
+    /// after that.
+    at: [usize; 3],
+    made: [Option<Scene>; 3],
+    rests: bool,
 }
 
 impl Moments {
     /// Of a shot of so many `frames`.
     pub fn new(stage: &mut Stage, frames: usize) -> Result<Moments, Vec<Error>> {
-        let mut at = MOMENTS.map(|k| (frames as f32 * k) as usize).to_vec();
-        let mut made: Vec<Scene> = vec![stage.scene(at[0])?];
-        while made[0].rests(&made[made.len() - 1]) {
-            if made.len() == at.len() {
-                at.truncate(1);
-                made.truncate(1);
-                break;
-            }
-            made.push(stage.scene(at[made.len()])?);
+        let at = MOMENTS.map(|k| (frames as f32 * k) as usize);
+        let middle = stage.scene(at[1])?;
+        if is_told(&middle.look) {
+            return Ok(Moments { at, made: [None, Some(middle), None], rests: false });
         }
-        Ok(Moments { at, made })
+        let first = stage.scene(at[0])?;
+        let last = if first.rests(&middle) { Some(stage.scene(at[2])?) } else { None };
+        let rests = last.as_ref().is_some_and(|l| first.rests(l));
+        Ok(Moments { at, made: [Some(first), Some(middle), last], rests })
     }
 
     /// Would any picture of so many `paths` in all tell the meter enough?
     pub fn show_in_any(&self, paths: f32) -> bool {
-        self.at.len() == 1 && paths >= ENOUGH
+        self.rests && paths >= ENOUGH
+    }
+
+    /// The frame in the middle of the shot, and its scene.
+    pub fn middle(self) -> (usize, Scene) {
+        let [_, middle, _] = self.made;
+        (self.at[1], middle.expect("is made before all others"))
     }
 }
 
@@ -56,21 +63,28 @@ pub struct Metered {
 }
 
 impl Metered {
-    /// Meter a shot of so many `frames`.
-    pub fn new(stage: &mut Stage, frames: usize, aspect: f32, cache: &mut ShotCache) -> Result<Metered, Vec<Error>> {
-        Metered::by(Moments::new(stage, frames)?, stage, aspect, cache)
+    /// Meter a shot of so many `frames`. Some of its titles may be `free` to
+    /// hang where there is room.
+    pub fn new(stage: &mut Stage, frames: usize, aspect: f32, free: bool, cache: &mut ShotCache) -> Result<Metered, Vec<Error>> {
+        Metered::by(&mut Moments::new(stage, frames)?, stage, aspect, free, cache)
     }
 
-    /// Meter some moments of the shot on this `stage`.
-    pub fn by(moments: Moments, stage: &mut Stage, aspect: f32, cache: &mut ShotCache) -> Result<Metered, Vec<Error>> {
+    /// Meter some `moments` of the shot on this `stage`. The scene of the middle
+    /// one is still there afterwards.
+    pub fn by(moments: &mut Moments, stage: &mut Stage, aspect: f32, free: bool, cache: &mut ShotCache) -> Result<Metered, Vec<Error>> {
         let set = Settings { w: WIDE, h: (WIDE as f32 / aspect) as usize & !1, seed: 7, ..Settings::default() }.with_paths(PATHS);
-        let (mut seen, mut looks, mut made) = (vec![], vec![], moments.made.into_iter());
-        for f in moments.at {
-            let scene = made.next().map_or_else(|| stage.scene(f), Ok)?;
+        let look = moments.made[1].as_ref().expect("is made before all others").look.clone();
+        let count = match is_told(&look) {
+            true if !free => 0,
+            _ if moments.rests => 1,
+            _ => moments.at.len(),
+        };
+        let mut seen = vec![];
+        for k in 0..count {
+            let scene = moments.made[k].take().map_or_else(|| stage.scene(moments.at[k]), Ok)?;
             seen.push(trace(&scene, cache, &set));
-            looks.push(scene.look);
+            moments.made[k] = (k == 1).then_some(scene);
         }
-        let look = looks.swap_remove(looks.len() / 2);
         Ok(Metered { exposure: meter(&seen, &look), seen, look, page: OnceCell::new() })
     }
 
@@ -78,6 +92,30 @@ impl Metered {
     pub fn settle<'t>(&self, titles: impl Iterator<Item = &'t mut Title>) {
         for t in titles.filter(|t| t.is_free()) {
             self.page.get_or_init(|| Page::new(&self.seen, &self.exposure, &self.look)).settle(t);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::Source;
+    use em_lang::Cache;
+
+    /// Once a shot has been metered the scene of its middle is still there, and is
+    /// the one that the stage would make. Where the film says how to expose and what
+    /// is white there is nothing to look at.
+    #[test]
+    fn the_middle_is_handed_on() {
+        for (look, pictures) in [("", 3), ("look ev100 3 white 5000K", 0)] {
+            let source = Source::of(&format!("ball 5 red\nlight left\nvoid\n{look}\nshot .5s orbit 20"));
+            let mut stage = source.film.stage(0, Cache::default()).unwrap();
+            let mut moments = Moments::new(&mut stage, 12).unwrap();
+            let metered = Metered::by(&mut moments, &mut stage, 16.0 / 9.0, false, &mut ShotCache::default()).unwrap();
+            assert_eq!(metered.seen.len(), pictures, "{look}");
+            let (frame, middle) = moments.middle();
+            let (same, other) = (stage.scene(frame).unwrap(), stage.scene(frame + 1).unwrap());
+            assert!(frame == 6 && middle.rests(&same) && !middle.rests(&other), "{look}");
         }
     }
 }

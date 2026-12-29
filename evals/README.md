@@ -114,25 +114,38 @@ What the first two rounds taught us about the test itself:
   one, in the same round. In the second round three pictures had one of their six
   photographs changed, and several things about each picture were new.
 
-When may we say that judges cannot tell? For one class at a time, such as lamps
-far out of focus at night, and in this order:
+When may we say that judges cannot tell? For one class at a time. The first is
+strings of lamps at night, wholly out of focus: nothing in the picture is in
+focus, and nothing but lights can be recognised. Streets and towns are left out
+since 28 December: there judges knew the renders by the houses. In this order:
 
 1. A small program writes scenes of the class, each from a number. It and the
    renderer are settled before anything is dealt: the key of a round names the
    commit, the checksums of both and which attempt at the class it is.
-2. **The gate.** 24 scenes from new numbers, none left out, each a frame of a film
-   by `em render`, beside 24 photographs that no version has met. Within the
-   class like meets like too, strings of lamps other strings and streets other
-   streets, as sorted by somebody who has not seen the renders. If 18 or more of
-   the renders are named, back to work.
-3. **The test.** The same with 96 renders and 96 photographs, one judge to a pair.
+2. **The range of photographs.** The program measures a small picture of every
+   scene in 14 ways, such as how much of it is lit and burnt out, how large the
+   discs are, how mottled, how soft at the edge. If one of these lies outside what
+   the photographs we have studied show, it draws the scene again from the same
+   number, up to six times. Nobody looks or chooses, and we say how often that
+   was. No photograph of the gate or the test has been measured.
+3. **The gate.** 24 scenes from new numbers, none left out, each a frame of a film
+   by `em render`, beside 24 photographs that no version has met, as sorted into
+   the class by somebody who has not seen the renders. If 18 or more of the
+   renders are named, back to work.
+4. **The test.** The same with 96 renders and 96 photographs, one judge to a pair.
    If 42 to 54 of the renders are named, the share that would be named in the long
    run lies between 35 and 65 per cent, with a certainty of 90 per cent. A class
    gets two such tests at most. One whose renders are named 65 times in 100 would
    pass one attempt in 21 and one of two in 11, one with 7 in 10 almost never; but
    one with 6 in 10 passes every fourth, so with a third the certainty would be
    gone.
-4. Every attempt is published, the failed ones too.
+5. Every attempt is published, the failed ones too.
+
+Every judge also gets three pairs of two photographs, is told that there are some,
+and has to choose all the same. How sure they are of these is what a guess looks
+like. Before the gate we rehearse with photographs that were met before; such
+rounds are called `rehearsal` in the results and prove nothing, but how sure the
+judges are tells a small step from none.
 
 Judges are asked which of the two was rendered and how sure they are, and are told
 nothing about what photographs or renders look like. In the rounds of 27 December

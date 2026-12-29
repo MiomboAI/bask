@@ -29,16 +29,16 @@ pub(super) const MORE: usize = 160;
 const LITTLE: f32 = 0.12;
 const MOST: usize = 576;
 const FEWEST: usize = 2;
-/// What is to be seen of a lamp behind twigs in places counts by how much it is
-/// more than this part of it: less would be found by some pixels and not by others.
-const SLIVER: f32 = 0.03;
+/// Less of a lamp than the first would be found by some pixels and not by others, so
+/// it counts as nothing. From there on more and more of it does, all from the second.
+const SLIVER: [f32; 2] = [0.003, 0.012];
 /// Shares of light that differ by less are the same.
 const ALIKE: f32 = 0.02;
 /// More than a picture has.
 const MOST_COLUMNS: usize = 1 << 14;
 /// How far around it a pixel looks for others that see as much of the lamp, and by how
 /// much they may differ, in terms of what so many lines anywhere would be wrong by.
-const AROUND: isize = 3;
+const AROUND: usize = 3;
 const WRONG: f32 = 1.2;
 /// Side of the parts of a picture that are asked alike, pixels, and how far apart those
 /// may be that are asked themselves, if every edge blurs over twice that to either side.
@@ -67,7 +67,10 @@ impl Hidden {
         let blocks = |rows: &Range<usize>| rows.start / BLOCK..rows.end.div_ceil(BLOCK);
         let each: Vec<(usize, usize)> = of.iter().enumerate().flat_map(|(i, rows)| blocks(rows).map(move |k| (i, k * BLOCK))).collect();
         let mut asked = par::map(each.len(), |k| ask(lamps[each[k].0], r, each[k].1, size)).into_iter();
-        let asked: Vec<Hidden> = of.iter().map(|rows| Hidden { first: blocks(rows).start * BLOCK, rows: asked.by_ref().take(blocks(rows).len()).flatten().collect() }).collect();
+        let mut asked: Vec<Hidden> = of.iter().map(|rows| Hidden { first: blocks(rows).start * BLOCK, rows: asked.by_ref().take(blocks(rows).len()).flatten().collect() }).collect();
+        let doubts: Vec<(usize, (usize, usize))> = par::map(asked.len(), |i| asked[i].doubts()).into_iter().enumerate().flat_map(|(i, all)| all.into_iter().map(move |at| (i, at))).collect();
+        let found = par::map(doubts.len(), |k| block(lamps[doubts[k].0], r, doubts[k].1, size, true, &mut (Machine::default(), vec![])));
+        doubts.iter().zip(found).for_each(|(&(i, at), found)| asked[i].put(at, &found));
         let each: Vec<(usize, usize)> = of.iter().enumerate().flat_map(|(i, rows)| rows.clone().map(move |row| (i, row))).collect();
         let mut evened = par::map(each.len(), |k| {
             let (i, row) = each[k];
@@ -87,23 +90,53 @@ impl Hidden {
         line.get(usize::try_from(x - *from as isize).ok()?).copied()
     }
 
-    /// One row, each pixel with the mean of those around that found as much.
+    /// The blocks that have seen nothing beside one that has: where a lamp shows a little
+    /// everywhere, the few lines of a block may all have missed it, and that would leave a
+    /// hole in its disc.
+    fn doubts(&self) -> Vec<(usize, usize)> {
+        let most = |rows: &[(usize, Vec<V3>)]| -> (usize, Vec<f32>) {
+            let of = |k: usize| rows.iter().flat_map(|(_, line)| &line[k * BLOCK..][..BLOCK]).fold(UNASKED.y, |most, v| most.max(v.y));
+            (rows[0].0, (0..rows[0].1.len() / BLOCK).map(of).collect())
+        };
+        let most: Vec<(usize, Vec<f32>)> = self.rows.chunks(BLOCK).map(most).collect();
+        let of = |j: usize, x: usize| most.get(j).and_then(|(from, all)| all.get(x.checked_sub(*from)? / BLOCK));
+        let shows = |(j, x): (usize, usize)| of(j, x).is_some_and(|most| *most > SLIVER[0]);
+        let beside = |j: usize, x: usize| [(j, x + BLOCK), (j + 1, x), (j, x.wrapping_sub(BLOCK)), (j.wrapping_sub(1), x)].into_iter().any(shows);
+        let blocks = most.iter().enumerate().flat_map(|(j, (from, all))| all.iter().enumerate().map(move |(k, most)| (j, from + k * BLOCK, *most)));
+        blocks.filter(|&(j, x, most)| most == 0.0 && beside(j, x)).map(|(j, x, _)| (self.first + j * BLOCK, x)).collect()
+    }
+
+    fn put(&mut self, (row, x): (usize, usize), found: &[V3]) {
+        for ((from, line), found) in self.rows[row - self.first..].iter_mut().zip(found.chunks(BLOCK)) {
+            line[x - *from..][..BLOCK].copy_from_slice(found);
+        }
+    }
+
+    /// One row, each pixel with the mean of those around that found as much. Who asked
+    /// along few lines and found nothing cannot tell that from very little.
     fn evened(&self, row: usize) -> (usize, Vec<V3>) {
         let (from, line) = &self.rows[row - self.first];
+        let near = (row.max(self.first + AROUND) - AROUND..=row + AROUND).filter_map(|row| self.rows.get(row - self.first));
+        if near.flat_map(|(_, line)| line).all(|v| v.y <= 0.0) {
+            return (*from, line.clone());
+        }
         let even = |(k, own): (usize, &V3)| {
-            if !(1e-4..0.999).contains(&own.y) {
+            let y = own.y;
+            if !(0.0..0.999).contains(&y) {
                 return *own;
             }
-            let y = own.y + SLIVER * (1.0 - own.y);
             let lines = RAYS + MORE + if y < LITTLE { MOST } else { 0 };
             let wrong = WRONG * (y * (1.0 - y) / lines as f32).sqrt();
+            let same = |v: &V3| (v.y - y).abs() <= wrong || (v.y.min(y) == 0.0 && v.y.max(y) <= ALIKE);
             let (mut sum, mut count) = (V3::ZERO, 0.0);
-            for (i, j) in (-AROUND..=AROUND).flat_map(|j| (-AROUND..=AROUND).map(move |i| (i, j))).filter(|(i, j)| i * i + j * j <= AROUND * AROUND + 1) {
-                if let Some(v) = self.at(row as isize + j, (from + k) as isize + i).filter(|v| (v.y - own.y).abs() <= wrong) {
+            let far = AROUND as isize;
+            for (i, j) in (-far..=far).flat_map(|j| (-far..=far).map(move |i| (i, j))).filter(|(i, j)| i * i + j * j <= far * far + 1) {
+                if let Some(v) = self.at(row as isize + j, (from + k) as isize + i).filter(|v| v.y >= 0.0 && same(v)) {
                     (sum, count) = (sum + v, count + 1.0);
                 }
             }
-            sum / count
+            let mean = sum / count;
+            mean * ((mean.y - SLIVER[0]) / (SLIVER[1] - SLIVER[0])).clamp(0.0, 1.0)
         };
         (*from, line.iter().enumerate().map(even).collect())
     }
@@ -118,41 +151,64 @@ fn ask(discs: &[Disc], r: &Prepared, first: usize, size: (usize, usize)) -> Vec<
         return rows.map(|_| (0, vec![])).collect();
     };
     let columns = columns.start / BLOCK * BLOCK..columns.end.next_multiple_of(BLOCK);
-    let (pixel, mut machine, mut seen) = (2.0 / size.0 as f32, Machine::default(), vec![]);
-    let mut out: Vec<(usize, Vec<V3>)> = rows.clone().map(|_| (columns.start, Vec::with_capacity(columns.len()))).collect();
+    let mut out: Vec<(usize, Vec<V3>)> = rows.map(|_| (columns.start, Vec::with_capacity(columns.len()))).collect();
+    let mut work = (Machine::default(), vec![]);
     for x in columns.step_by(BLOCK) {
-        let apart = of(first).map_or(1, |d| apart(d, r, (first, x), size, &mut seen));
-        // A lamp that only some of the rows show has none.
-        let mut corners = |apart: usize| {
-            let (many, mut all) = (BLOCK / apart + 1, vec![]);
-            for row in (0..many).map(|k| first + k * apart) {
-                let disc = of(row)?;
-                for k in (0..many).step_by(LANES) {
-                    let (x, n) = (x + k * apart, (many - k).min(LANES));
-                    disc.look(&r.scene.camera, (row, x), apart, size, &mut seen);
-                    all.extend_from_slice(&unblocked(disc.all, r, &seen, (row, x, apart), Mx8::first(n), pixel, &mut machine)[..n]);
-                }
+        let found = block(discs, r, (first, x), size, false, &mut work);
+        out.iter_mut().zip(found.chunks(BLOCK)).for_each(|((_, line), found)| line.extend_from_slice(found));
+    }
+    out
+}
+
+/// What the pixels of a block get, row by row, whose first is this one. If they have to be
+/// `sure`, a few lines that all say the same are not enough, and a block of which so many
+/// pixels are asked that there is no doubt gets nothing.
+fn block(discs: &[Disc], r: &Prepared, (first, x): (usize, usize), size: (usize, usize), sure: bool, (machine, seen): &mut (Machine, Vec<Seen>)) -> Vec<V3> {
+    let of = |row: usize| discs.iter().find(|d| d.turn().is_none_or(|turn| row % OF_ROW == turn));
+    let (rows, pixel) = (first..(first + BLOCK).min(size.1), 2.0 / size.0 as f32);
+    let apart = of(first).map_or(1, |d| apart(d, r, (first, x), size, seen));
+    if sure && apart <= CAREFUL {
+        return vec![];
+    }
+    // A lamp that only some of the rows show has none.
+    let mut corners = |apart: usize| {
+        let (many, mut all) = (BLOCK / apart + 1, vec![]);
+        let mut line = |k: usize, sure: bool| {
+            let (row, mut out) = (first + k * apart, vec![]);
+            let disc = of(row)?;
+            for k in (0..many).step_by(LANES) {
+                let (x, n) = (x + k * apart, (many - k).min(LANES));
+                disc.look(&r.scene.camera, (row, x), apart, size, seen);
+                out.extend_from_slice(&unblocked(disc.all, r, seen, (row, x, apart), Mx8::first(n), sure, pixel, machine)[..n]);
             }
-            Some(Corners { apart, all })
+            Some(out)
         };
-        let mut squares = if apart > 1 { corners(apart) } else { None };
-        if apart > CAREFUL && squares.as_ref().is_some_and(Corners::have_the_last_of_it) {
-            squares = corners(CAREFUL);
+        for k in 0..many {
+            all.push(line(k, sure)?);
         }
-        if let Some(squares) = squares {
-            for (dy, (_, line)) in out.iter_mut().enumerate() {
-                line.extend((0..BLOCK).map(|dx| squares.at(dx, dy)));
-            }
+        // A row that has seen nothing beside one that has may only have missed it.
+        let blind: Vec<bool> = all.iter().map(|row| row.iter().all(|v| v.y <= 0.0)).collect();
+        for k in (0..many).filter(|&k| !sure && blind[k] && !(blind[k.saturating_sub(1)] && blind[(k + 1).min(many - 1)])) {
+            all[k] = line(k, true)?;
+        }
+        Some(Corners { apart, all: all.concat() })
+    };
+    let mut squares = if apart > 1 { corners(apart) } else { None };
+    if apart > CAREFUL && squares.as_ref().is_some_and(Corners::have_the_last_of_it) {
+        squares = corners(CAREFUL);
+    }
+    if let Some(squares) = squares {
+        return (0..rows.len() * BLOCK).map(|k| squares.at(k % BLOCK, k / BLOCK)).collect();
+    }
+    let mut out = Vec::with_capacity(rows.len() * BLOCK);
+    for (row, x) in rows.flat_map(|row| [(row, x), (row, x + LANES)]) {
+        let Some(disc) = of(row) else {
+            out.extend([UNASKED; LANES]);
             continue;
-        }
-        for (row, (_, line)) in rows.clone().zip(&mut out) {
-            for x in [x, x + LANES] {
-                let Some(disc) = of(row) else { line.extend([UNASKED; LANES]); continue };
-                let lit = disc.look(&r.scene.camera, (row, x), 1, size, &mut seen).max_comp().gt(Fx8::zero());
-                let inside = Fx8::from_array(std::array::from_fn(|l| l as f32)).lt(Fx8::splat(size.0.saturating_sub(x) as f32));
-                line.extend(unblocked(disc.all, r, &seen, (row, x, 1), lit & inside, pixel, &mut machine));
-            }
-        }
+        };
+        let lit = disc.look(&r.scene.camera, (row, x), 1, size, seen).max_comp().gt(Fx8::zero());
+        let inside = Fx8::from_array(std::array::from_fn(|l| l as f32)).lt(Fx8::splat(size.0.saturating_sub(x) as f32));
+        out.extend(unblocked(disc.all, r, seen, (row, x, 1), lit & inside, false, pixel, machine));
     }
     out
 }
@@ -178,7 +234,7 @@ impl Corners {
 
     /// Does a lamp go out of sight here? If it is a bright one that shows.
     fn have_the_last_of_it(&self) -> bool {
-        self.all.iter().any(|v| v.y < LITTLE) && self.all.iter().any(|v| v.y > 0.0)
+        self.all.iter().any(|v| v.y < LITTLE) && self.all.iter().any(|v| v.y > LITTLE / 4.0)
     }
 }
 
@@ -223,8 +279,10 @@ pub(super) fn is_free(s: &Spot, r: &Prepared, there: &Between) -> bool {
 /// through at the instants `all`, for the pixels `lit` of eight in that `row` from that
 /// `column` on, so many `apart`.
 /// Instants that a row shows together ask together: each for itself would often miss
-/// what shows of a lamp behind a leaf.
-fn unblocked(all: &[Spot], r: &Prepared, seen: &[Seen], (row, column, apart): (usize, usize, usize), lit: Mx8, pixel: f32, m: &mut Machine) -> [V3; LANES] {
+/// what shows of a lamp behind a leaf. If they have to be `sure`, a few lines that all
+/// say the same are not enough.
+#[allow(clippy::too_many_arguments)]
+fn unblocked(all: &[Spot], r: &Prepared, seen: &[Seen], (row, column, apart): (usize, usize, usize), lit: Mx8, sure: bool, pixel: f32, m: &mut Machine) -> [V3; LANES] {
     let (one, mut out) = (&all[0], [UNASKED; LANES]);
     let lanes: Vec<usize> = lit.each().collect();
     if lanes.is_empty() {
@@ -258,7 +316,7 @@ fn unblocked(all: &[Spot], r: &Prepared, seen: &[Seen], (row, column, apart): (u
     };
     let (each, told) = ask(RAYS, &lanes);
     let of = |f: fn(f32, f32) -> f32| told.iter().map(|v| v.y).reduce(f).unwrap_or(0.0);
-    if of(f32::max) - of(f32::min) <= ALIKE {
+    if !sure && of(f32::max) - of(f32::min) <= ALIKE {
         for (&l, told) in lanes.iter().zip(told.chunks(each)) {
             out[l] = told.iter().fold(V3::ZERO, |a, v| a + *v) / each as f32;
         }
@@ -275,12 +333,15 @@ fn unblocked(all: &[Spot], r: &Prepared, seen: &[Seen], (row, column, apart): (u
             out[l] = told.iter().fold(out[l] * asked as f32, |a, v| a + *v) / (asked + more) as f32;
         }
         asked += more;
-        torn.retain(|&l| (1e-4..LITTLE).contains(&out[l].y));
+        // Next to one that sees a little, one that has seen nothing may only have missed it.
+        let little = out.map(|v| (1e-4..LITTLE).contains(&v.y));
+        let beside = |l: usize| little[l.saturating_sub(1)] || little[(l + 1).min(LANES - 1)];
+        torn.retain(|&l| little[l] || (out[l].y < 1e-4 && beside(l)));
         if torn.is_empty() {
             break;
         }
     }
-    out.map(|v| if v == UNASKED { v } else { v * ((1.0 - SLIVER / v.y.max(1e-6)) / (1.0 - SLIVER)).max(0.0) })
+    out
 }
 
 #[cfg(test)]

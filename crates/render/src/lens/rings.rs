@@ -287,7 +287,7 @@ fn single(number: f32) -> [f32; 2 * Rounds::ACROSS + 1] {
 }
 
 /// Bessel's function of order 0 (Abramowitz and Stegun, 9.4.1 and 9.4.3).
-fn bessel(x: f32) -> f32 {
+pub fn bessel(x: f32) -> f32 {
     let sum = |t: f32, c: &[f32]| c.iter().rev().fold(0.0, |s, c| s * t + c);
     if x < 3.0 {
         return sum((x / 3.0).powi(2), &[1.0, -2.2499997, 1.2656208, -0.3163866, 0.0444479, -0.0039444, 0.0002100]);

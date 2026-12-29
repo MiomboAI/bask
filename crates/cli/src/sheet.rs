@@ -107,23 +107,27 @@ pub fn look(args: &Args) -> Result<(), String> {
         let mut shot_cache = ShotCache::new(Some(still), ((w * h * moments.len()) as f32 * spp) as u64);
         let moments: Vec<usize> = moments.iter().map(|t| ((t * film.fps) as usize).min(frames - 1)).collect();
         let mut letters = moments.iter().map(|f| stage.titles(*f)).collect::<Result<Vec<_>, _>>().map_err(|e| source.report(e))?;
-        let to_meter = Moments::new(&mut stage, frames).map_err(|e| source.report(e))?;
+        let free = letters.iter().flatten().any(|t| t.is_free());
+        let mut to_meter = Moments::new(&mut stage, frames).map_err(|e| source.report(e))?;
         // Where one picture of a shot tells the meter all, that may be the one
         // asked for.
         let alone = moments.len() == 1 && part.is_empty() && to_meter.show_in_any((w * h) as f32 * spp);
-        let metered = if alone && !letters[0].iter().any(|t| t.is_free()) {
+        let metered = if alone && !free {
             None
         } else {
-            let metered = Metered::by(to_meter, &mut stage, w as f32 / h as f32, &mut shot_cache).map_err(|e| source.report(e))?;
+            let metered = Metered::by(&mut to_meter, &mut stage, w as f32 / h as f32, free, &mut shot_cache).map_err(|e| source.report(e))?;
             metered.settle(letters.iter_mut().flatten());
             Some(metered.exposure)
         };
+        // Mostly the middle of the shot is what is asked for, and that is made.
+        let mut middle = Some(to_meter.middle()).filter(|m| moments.contains(&m.0));
         if exact.is_some() {
             shot_cache = ShotCache::exact(Some(still));
         }
         for (f, letters) in moments.into_iter().zip(letters) {
             let moment = format!("shot {} at {} s", s + 1, short(from + f as f32 / film.fps));
-            let mut scene = stage.scene(f).map_err(|e| source.report(e))?;
+            let made = middle.take_if(|m| m.0 == f).map(|m| m.1);
+            let mut scene = made.map_or_else(|| stage.scene(f), Ok).map_err(|e| source.report(e))?;
             go_near(&mut scene.camera, &part);
             let seed = exact.map_or(0, |n| hash::combine(n as u32, 0)).wrapping_add(f as u32 + 1);
             let set = Settings { w, h, seed, exact: exact.is_some(), ..Settings::default() }.with_paths(spp);

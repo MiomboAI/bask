@@ -143,9 +143,10 @@ plants grow, `where EXPR(p)`). `group turn t*20` moves the things in its block,
 placed by coordinates, as one. `for i 10`, `if a>b`, `else`. `.9..1.1,1,.9..1.1`
 is random by axis. Chance is the same in every shot: `bunch 9 tulip in vase`
 gives one bouquet.
-**Light** `sun up 35 around -110`, `moon -20` (none, under a `sky night`), `sky
-broken|cumulus|hazy`, `sky torn .5` (half as hazy as a clear day), `haze 80m low`
-(near the ground), `haze 80m high 25m` (half as thick every 25 m further up),
+**Light** `sun up 35 around -110`, `moon -20` (none, under a `sky night`: no clouds
+then), `sky broken|cumulus|hazy`, `sky torn .5` (half as hazy as a clear day),
+`haze 80m low` (near the ground), `haze 80m high 25m` (half as thick every 25 m
+further up),
 `light at x,y,z on mug`. Fixtures have a shape to be mirrored:
 `light window|softbox|strip|dish|lantern|desklamp|candles|garland|chandelier|neon|
 tv|fireplace|streetlamp|headlights left`. Lights stay where the shot begins and

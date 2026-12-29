@@ -9,6 +9,7 @@ mod marks;
 mod polish;
 mod ridges;
 mod rings;
+mod zones;
 
 use em_base::{sampler, Fx8, Ix8, LANES};
 use em_scene::Camera;
@@ -83,7 +84,7 @@ impl<'a> Lens<'a> {
             sector: TAU / cam.blades.max(3) as f32,
             // Curved blades hold a circle for a stop or two below wide open.
             round: if cam.blades < 3 { 1.0 } else { (1.0 - (n / own.iris.from).log2() / own.iris.over).clamp(own.iris.least, 1.0) },
-            spherical: k * own.spherical * spherical * open.powi(3),
+            spherical: k * (own.spherical * spherical + own.bent) * open.powi(3),
             zonal: k * own.zonal * zonal * open.powi(7),
             curvature: k * CURVATURE / n,
             axial: [k * own.axial[0] * AXIAL[0] / n, 0.0, k * own.axial[1] * AXIAL[1] / n],
@@ -176,10 +177,11 @@ impl<'a> Lens<'a> {
 
     /// Pupil point whose light in colour `c` lands `(qx, qy)` away from the
     /// ideal image, where defocus alone spreads the pupil by `(bx, by)` on the
-    /// film; and the film area that a unit of pupil area there spreads over.
+    /// film; and the film area that a unit of pupil area spreads over, on the whole
+    /// of a patch `soft` in radius around it.
     /// Needs a lens with no more errors than are `shown` in such a disc.
     #[inline(always)]
-    pub fn trace_back(&self, c: usize, (qx, qy): (Fx8, Fx8), (bx, by): (f32, f32), h2: Fx8) -> (Fx8, Fx8, Fx8) {
+    pub fn trace_back(&self, c: usize, (qx, qy): (Fx8, Fx8), (bx, by): (f32, f32), h2: Fx8, soft: Fx8) -> (Fx8, Fx8, Fx8) {
         // No light comes from beyond the rim: a patch that lies across it sees what
         // the rim shows.
         let one = Fx8::one();
@@ -197,11 +199,14 @@ impl<'a> Lens<'a> {
             r2 = (r2 + (x2 + y2 - r2) / slope.max(Fx8::splat(0.1))).clamp(0.0, 1.5);
         }
         let (x, y) = from(at(r2));
-        let r2 = r2.min(one);
-        let k = at(r2);
+        // How far out the patch is on the whole, squared: the wider it is, the nearer that
+        // comes to what it is for all of the pupil, a half.
+        let (inside, even) = ((x * x + y * y).max(one).recip(), (soft * soft).min(one));
+        let mean = |v: Fx8| even.mix(v * v * inside, Fx8::splat(0.25));
+        let (x2, y2) = (mean(x), mean(y));
+        let k = at(x2 + y2);
         let (kx, ky) = (k + bx, k + by);
-        let inside = (x * x + y * y).max(Fx8::one()).recip();
-        (x, y, (kx * ky + (y * y * kx + x * x * ky) * inside * self.growth(r2) * 2.0).abs())
+        (x, y, (kx * ky + (y2 * kx + x2 * ky) * self.growth(x2 + y2) * 2.0).abs())
     }
 
     /// How far inside the open pupil the point `(x, y)` is, as seen from `(hx, hy)` on
@@ -221,7 +226,7 @@ impl<'a> Lens<'a> {
 
     /// Largest blur radius the lens adds by itself.
     pub fn worst(&self) -> f32 {
-        self.spherical + 0.6 * self.zonal + self.curvature * 1.4 + self.axial[0].abs().max(self.axial[2].abs())
+        self.spherical.abs() + 0.6 * self.zonal + self.curvature * 1.4 + self.axial[0].abs().max(self.axial[2].abs())
     }
 
     /// What the errors do to light that is nearly in focus, `h2` as below: how
@@ -251,9 +256,12 @@ impl<'a> Lens<'a> {
 /// open.
 #[inline(always)]
 pub fn open(inside: Fx8, soft: Fx8) -> Fx8 {
-    // All over the patch the rim curves away from a straight cut. Taken together,
-    // the discs of patches of any size are as bright as they should be.
-    (inside - soft * soft * 0.1).smoothstep(-soft, soft)
+    let t = (inside / soft).clamp(-1.0, 1.0);
+    // The rim curves away from a straight cut, the more the longer that is.
+    let t = t - soft * (t * t).inv() * (1.0 / 6.0);
+    // What a straight cut leaves of a disc is (asin t + t sqrt(1 - t t)) / pi + 1/2.
+    let w = (t * t).inv().max(Fx8::zero()).sqrt();
+    (((w * -0.062_347 + 0.189_643) * w + 0.008_505) * w + 0.5) * t + 0.5
 }
 
 /// What `MAKES` has for a focal length.
@@ -273,6 +281,34 @@ mod tests {
     fn variates(i: u32) -> (Fx8, Fx8) {
         let one = |k: u32| Fx8::from_array(std::array::from_fn(|l| hash::unit(hash::combine(i * 8 + l as u32, k))));
         (one(1), one(2))
+    }
+
+    /// As much is open as two discs have in common: to a hundredth if one is up to half as
+    /// large as the other, and close to that for the largest that are drawn. So a lamp's
+    /// disc is as wide and as bright as if paths had found it.
+    #[test]
+    fn a_patch_is_open_as_far_as_two_discs_overlap() {
+        for (soft, wrong, wider) in [(0.05f32, 0.002, 0.001), (0.25, 0.003, 0.001), (0.5, 0.01, 0.005), (0.75, 0.025, 0.013)] {
+            let common = |d: f32| {
+                if d >= 1.0 + soft || d <= 1.0 - soft {
+                    return if d > 1.0 { 0.0 } else { 1.0 };
+                }
+                let (a, b) = ((d * d + soft * soft - 1.0) / (2.0 * d * soft), (d * d + 1.0 - soft * soft) / (2.0 * d));
+                let kite = (1.0 + soft - d) * (d + soft - 1.0) * (d - soft + 1.0) * (d + soft + 1.0);
+                (soft * soft * a.acos() + b.acos() - 0.5 * kite.max(0.0).sqrt()) / (std::f32::consts::PI * soft * soft)
+            };
+            let (mut most, mut got, mut want) = (0.0f32, [0.0f64; 2], [0.0f64; 2]);
+            for i in 0..4000 {
+                let d = (i as f32 + 0.5) / 4000.0 * 1.8;
+                let (a, b) = (open(Fx8::splat(1.0 - d), Fx8::splat(soft)).lane(0), common(d));
+                most = most.max((a - b).abs());
+                for (sum, v) in [(&mut got, a), (&mut want, b)] {
+                    (sum[0], sum[1]) = (sum[0] + (v * d) as f64, sum[1] + (v * d * d * d) as f64);
+                }
+            }
+            let (light, wide) = (got[0] / want[0] - 1.0, ((got[1] / got[0]) / (want[1] / want[0])).sqrt() - 1.0);
+            assert!(most < wrong && light.abs() < 0.003 && wide.abs() < wider, "{soft}: {most}, light {light}, width {wide}");
+        }
     }
 
     /// The light that gets through agrees with the overlap of iris and barrel.
@@ -339,7 +375,7 @@ mod tests {
                 };
                 for c in 0..3 {
                     let q = land(x, y, c);
-                    let (bx2, by2, area) = l.trace_back(c, q, (bx, by), h2);
+                    let (bx2, by2, area) = l.trace_back(c, q, (bx, by), h2, Fx8::zero());
                     let off = (bx2 - x).abs().max((by2 - y).abs());
                     assert!(off.lt(Fx8::splat(3e-3)).all(), "{bx}, colour {c}: {off:?}");
                     let d = 1e-2;
@@ -352,6 +388,32 @@ mod tests {
                     let off = (area / want - 1.0).abs();
                     assert!(off.lt(Fx8::splat(0.03)).all(), "{bx}, colour {c}: {off:?}");
                 }
+            }
+        }
+    }
+
+    /// Behind the focus the middle of a small lamp's disc is brighter than the rest, in
+    /// front of it darker. A wide lamp is as bright anywhere as small ones all over it
+    /// are on the whole.
+    #[test]
+    fn errors_average_out_over_a_wide_lamp() {
+        let cam = Camera { fstop: 1.8, ..Camera::default() };
+        let (whole, h) = (Lens::new(&cam), Fx8::zero());
+        for (blur, wrong) in [(0.016f32, 0.015), (0.004, 0.065), (-0.004, 0.065), (-0.016, 0.015)] {
+            let l = whole.with_errors(whole.shown(blur, 0.0));
+            let light = |x: Fx8, soft: Fx8, y: Fx8| Fx8::splat(blur * blur) / l.trace_back(1, (x * blur, y * blur), (blur, blur), h, soft).2;
+            for (at, soft) in [(0.0, 0.7), (0.25, 0.7), (0.4, 0.5), (0.1, 0.3)] {
+                let of_a_point = light(Fx8::splat(at), h, h).lane(0);
+                let got = light(Fx8::splat(at), Fx8::splat(soft), h).lane(0);
+                let (mut sum, mut n) = (0.0, 0.0);
+                for i in 0..512 {
+                    let (u, v) = variates(i);
+                    let (x, y) = sampler::disc(u, v);
+                    (sum, n) = (sum + light(x * soft + at, h, y * soft).sum(), n + 8.0);
+                }
+                let want: f32 = sum / n;
+                assert!((got / want - 1.0).abs() < wrong, "{blur} at {at}, {soft}: {got} for {want}");
+                assert!(at > 0.0 || (of_a_point / want - 1.0).abs() > 0.08, "{blur}: {of_a_point} for {want}");
             }
         }
     }

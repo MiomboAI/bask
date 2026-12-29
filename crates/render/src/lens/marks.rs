@@ -38,7 +38,8 @@ impl Surface {
 /// Rings from its iris and from the mould of a glass, marks of polishing, and dust:
 /// all of that in one disc.
 pub struct Marks {
-    /// Radius of the pupil, by that at f/2.
+    /// Radius of the pupil, by that at f/2, or by one that is as much wider than that of
+    /// the lens itself goes (`Make::slow`).
     stop: f32,
     rings: Rings,
     ridges: Ridges,
@@ -89,7 +90,7 @@ impl Lens<'_> {
     pub fn marks(&self, blur: f32, soft: f32) -> Marks {
         let per_stop = self.per_stop(blur);
         // The glasses stay the same when the iris closes.
-        let stop = 2.0 / self.cam.fstop;
+        let stop = 2.0 * self.cam.make.slow() / self.cam.fstop;
         let number = rings::number(per_stop) / (stop * stop);
         let (wide, s) = (soft * stop, &self.surface);
         Marks { stop, rings: Rings::new(per_stop, soft), ridges: Ridges::new(&s.ridges, number, wide), polish: Polish::new(&s.polish, number, wide), dust: Dust::new(&s.dust, number, wide) }

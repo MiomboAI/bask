@@ -37,6 +37,7 @@ mod tile;
 use em_base::{Fx8, V3};
 use em_render::{Frame, Overlay, Part};
 use fit::Kind;
+use focus::Far;
 use plane::Plane;
 use plate::{under, Guide};
 use signal::Signal;
@@ -74,15 +75,20 @@ pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
 /// Clean radiance from all that is known of a frame, with what rushes by laid
 /// over it.
 fn clean(merged: merge::Merged, blur: &Plane, over: &[Overlay]) -> Vec<V3> {
+    let far = Far::of(blur);
     let guides = nlm::filter(&merged.guides, 0.8, 2);
-    let clean = light(merged, &guides, blur);
+    let guides = match &far {
+        Some(f) => f.guides(guides),
+        None => guides,
+    };
+    let clean = light(merged, &guides, blur, far.as_ref());
     if over.is_empty() { clean } else { over.iter().zip(clean).map(|(o, c)| o.over(c)).collect() }
 }
 
 /// Clean radiance from what the samples of a picture have found together, if
 /// the `guides` are clean, and the radius of the smallest blur disc in every
-/// pixel.
-fn light(merged: merge::Merged, guides: &[Signal], blur: &Plane) -> Vec<V3> {
+/// pixel. Some of it may be `far` out of focus.
+fn light(merged: merge::Merged, guides: &[Signal], blur: &Plane, far: Option<&Far>) -> Vec<V3> {
     let merge::Merged { air, shine, lit, .. } = merged;
     let [body, gloss, normal, depth] = [Guide::Body, Guide::Gloss, Guide::Normal, Guide::Depth].map(|g| &guides[g as usize]);
     // How bright a reflectance is tells a fit as much as its colour does.
@@ -93,7 +99,7 @@ fn light(merged: merge::Merged, guides: &[Signal], blur: &Plane) -> Vec<V3> {
         let (light, met) = all.mean.c.split_at(3);
         let (square, met) = met.split_last().expect("seven channels");
         let [apart] = plane::eights(all.weight.w, all.weight.h, |x, y| [light.iter().fold(square.load(x, y), |s, c| s - c.load(x, y).sq()).max(Fx8::zero())]);
-        Kind::new(part, chance::even(light, met, &apart, &all.weight, &there.c), &all.weight)
+        Kind::new(part, chance::even(light, met, &apart, &all.weight, &there.c, far), &all.weight)
     });
     let light: Vec<Kind> = once(Kind::new(Part::Air, air.mean, &air.weight)).chain(lit).collect();
     let blur = focus::nearby(blur);

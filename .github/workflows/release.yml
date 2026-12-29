@@ -33,12 +33,7 @@ jobs:
             target: aarch64-apple-darwin
             flags: -C target-cpu=apple-m1
             ffmpeg: brew install --quiet ffmpeg
-          - file: em-macos-x86_64
-            runner: macos-15-intel
-            target: x86_64-apple-darwin
-            flags: -C target-cpu=x86-64-v3
-            # There Homebrew builds ffmpeg from its source, which takes hours.
-            ffmpeg: ''
+          # Not for Intel Macs: there install.sh builds it from source.
           - file: em-windows-x86_64.exe
             runner: windows-latest
             target: x86_64-pc-windows-msvc
@@ -71,7 +66,6 @@ jobs:
           name: ${{ matrix.file }}
           path: out
       - name: And films
-        if: matrix.ffmpeg
         run: |
           ${{ matrix.ffmpeg }}
           tools/try "out/$FILE" film
@@ -106,7 +100,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, ubuntu-22.04, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+        runner: [ubuntu-latest, ubuntu-22.04, ubuntu-24.04-arm, macos-latest, windows-latest]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:

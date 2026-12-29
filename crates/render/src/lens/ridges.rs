@@ -8,6 +8,7 @@
 //! thin lines. How much there is of that goes by Fresnel's number (`rings`).
 
 use super::rings::{band_mean, over_bands};
+use super::zones::Zones;
 use em_base::hash::{combine, Rng};
 use em_base::{Fx8, V3x8, V3};
 use em_scene::Make;
@@ -27,7 +28,7 @@ const FINEST: f32 = 90.0;
 const DRIFT: f32 = 0.03;
 const HEIGHTS: f32 = 1.5;
 /// How uneven the rings of a lens with `ridges` 1 make a disc with one of these numbers.
-const UNEVEN: f32 = 0.012;
+const UNEVEN: f32 = 0.03;
 const LARGE: (f32, f32) = (150.0, 600.0);
 
 /// Rows by Fresnel's number at f/2, so many for every doubling, and how far out
@@ -49,12 +50,15 @@ pub struct Table {
     /// Ridges to the radius.
     many: f32,
     dot: f32,
+    /// What polishing has made of them on another glass.
+    zones: Option<Zones>,
 }
 
 impl Table {
     pub fn new(make: &Make) -> Table {
+        let zones = Zones::new(make);
         if make.ridges == 0.0 {
-            return Table { rows: vec![], many: make.feed, dot: 0.0 };
+            return Table { rows: vec![], many: make.feed, dot: 0.0, zones };
         }
         let mut r = Rng::new(combine(0x6f6e_696f, make.seed));
         let slow: [(f32, f32, f32); 3] = from_fn(|_| (0.5 + 2.0 * r.f(), TAU * r.f(), r.gauss()));
@@ -89,7 +93,7 @@ impl Table {
         let (squares, area) = large.fold((0.0, 0.0), |(s, a), (x, all)| (s + all.iter().map(|v| v.y).sum::<f32>().powi(2) * x as f32, a + x as f32));
         let high = make.ridges * UNEVEN / (squares / area).sqrt().max(1e-9);
         rows.iter_mut().flatten().flatten().for_each(|v| *v = *v * high);
-        Table { rows, many: make.feed, dot: make.dot }
+        Table { rows, many: make.feed, dot: make.dot, zones }
     }
 
     /// How much brighter the dot makes it so `far` from the middle: a bump that light
@@ -115,14 +119,20 @@ impl Ridges {
     /// `soft`, in radii of the pupil there, which blurs the rings, the finest first.
     pub fn new(table: &Table, number: f32, soft: f32) -> Ridges {
         let left: [f32; GROUPS] = from_fn(|g| (-0.5 * (PI * table.many * MIDDLE[g] * soft).powi(2)).exp());
-        if table.rows.is_empty() || number < NUMBERS.0 || left[0] < 0.02 {
+        let ridges = !table.rows.is_empty() && left[0] >= 0.02;
+        if number < NUMBERS.0 || !ridges && table.zones.is_none() {
             return Ridges(vec![]);
         }
         let y = (number.min(NUMBERS.1) / NUMBERS.0).log2() * ROWS;
-        let (rows, on) = (&table.rows[y as usize..], y.fract());
+        let (rows, on) = (table.rows.get(y as usize..).unwrap_or(&[]), y.fract());
         let of = |i: usize| {
-            let dot = if table.dot != 0.0 { table.lit(i as f32 * FAR / ACROSS as f32, number, soft) } else { V3::ZERO };
-            (0..GROUPS).fold(dot, |sum, g| sum + rows[0][i][g] * (left[g] * (1.0 - on)) + rows[1][i][g] * (left[g] * on))
+            let far = i as f32 * FAR / ACROSS as f32;
+            let zones = table.zones.as_ref().map_or(V3::ZERO, |z| z.lit(far, number, soft));
+            if !ridges {
+                return zones;
+            }
+            let dot = if table.dot != 0.0 { table.lit(far, number, soft) } else { V3::ZERO };
+            (0..GROUPS).fold(zones + dot, |sum, g| sum + rows[0][i][g] * (left[g] * (1.0 - on)) + rows[1][i][g] * (left[g] * on))
         };
         // Deep ones add up like delays do, and never take more light than there is.
         Ridges((0..=ACROSS).map(|i| of(i).map(f32::exp)).collect())
@@ -162,7 +172,7 @@ mod tests {
             let make = Make { ridges: 1.0, feed, seed: 3, ..Make::default() };
             for number in [8.0f32, 40.0, 150.0, 300.0, 1000.0, 5000.0] {
                 let (off, rings, _) = disc(&make, number, 0.0);
-                assert!(off.abs() < 0.006 && rings < 0.05, "{feed}, {number}: {off} {rings}");
+                assert!(off.abs() < 0.015 && rings < 0.12, "{feed}, {number}: {off} {rings}");
             }
             let large = [150.0, 210.0, 300.0, 420.0, 600.0].map(|n| disc(&make, n, 0.0).1.powi(2)).iter().sum::<f32>() / 5.0;
             assert!((0.6..1.6).contains(&(large.sqrt() / UNEVEN)), "{feed}: {}", large.sqrt());

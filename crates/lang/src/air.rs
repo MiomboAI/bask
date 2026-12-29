@@ -28,6 +28,10 @@ const CLOUDS: &[(&str, [f32; 5])] = &[
 ];
 /// Unless told otherwise the sky is that of an ordinary fine day.
 const FINE: [f32; 5] = [0.2, 0.0, 0.0, 0.4, 0.0];
+/// Without a moon that is higher than this, degrees, nothing lights the clouds of a
+/// night. They would cost more than all the rest of a street with its lamps, so there
+/// are none unless they are asked for.
+const DARK: f32 = -4.0;
 /// By which share of its density haze usually differs from place to place.
 const WISPS: f32 = 0.5;
 /// Air carries it along like something that sinks this fast, cm/s: with the
@@ -62,7 +66,7 @@ impl Builder<'_> {
     pub(crate) fn air(&mut self, cmds: &[(Cmd, Span)], indoors: bool) -> Result<(Option<Env>, Option<Haze>)> {
         let mut sky = Sky { haze: 1.4, ground: V3::splat(0.18), ..Sky::default() };
         let (mut outdoors, mut el, mut az, mut fog, mut lies) = (false, None, None, None, None);
-        let mut clouds = FINE;
+        let mut clouds = None;
         for (c, _) in cmds.iter().filter(|c| c.0.head != "wind") {
             let head = c.head.as_str();
             let mut from = Bearing { az: None };
@@ -99,7 +103,7 @@ impl Builder<'_> {
                 } else if let Some(h) = HEIGHTS.iter().find(|h| h.0 == word) {
                     el = Some(h.1);
                 } else if let Some(k) = CLOUDS.iter().find(|k| k.0 == word) {
-                    clouds = k.1;
+                    clouds = Some(k.1);
                     if word == "clear" {
                         sky.haze = 1.0;
                     }
@@ -142,8 +146,9 @@ impl Builder<'_> {
         if !outdoors {
             return Ok((None, haze));
         }
-        [sky.cumulus, sky.broken, sky.torn, sky.cirrus, sky.overcast] = clouds;
-        sky.sun = direction(az.unwrap_or(-52.0), el.unwrap_or(38.0));
+        let el = el.unwrap_or(38.0);
+        [sky.cumulus, sky.broken, sky.torn, sky.cirrus, sky.overcast] = clouds.unwrap_or(if sky.moon && el < DARK { [0.0; 5] } else { FINE });
+        sky.sun = direction(az.unwrap_or(-52.0), el);
         sky.drift = wind.aloft() * (1e-3 * self.env.clock.t);
         Ok((Some(Env::Sky(sky)), haze))
     }

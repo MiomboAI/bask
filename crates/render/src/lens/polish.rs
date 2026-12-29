@@ -1,29 +1,38 @@
 //! What polishing, wiping and age leave on the glasses of a lens.
 //!
-//! No glass is even: its surface waves by a few millionths of a millimetre, and a
-//! film of vapour and the marks of a cloth lie on it. In focus that takes a trace
-//! of contrast. But the disc of a small lamp far out of focus is a picture of the
-//! glass, and there it shows as a faint mottling of all sizes. Nor are the rings of
-//! `ridges` as clear in one part of it as in another.
+//! No glass is even: its surface waves by a few millionths of a millimetre, less the
+//! finer the waves are. In focus that takes a trace of contrast. But the disc of a small
+//! lamp far out of focus is a picture of the glass, and there it shows as a faint, even
+//! grain like that of fine sand.
+//!
+//! Glass keeps no light back. It bends it, and what waves widely bends it so little that
+//! it is still in place when it gets to the film. What waves finely has parted the light
+//! into bright and dark by then. So a disc shows hardly more than waves of one length,
+//! the one at which that is done just once (`parted`), and finer ones as far as the lamp
+//! does not blur them. Nor are the rings of `ridges` as clear in one part of it as in
+//! another.
 
 use em_base::hash::Rng;
 use em_base::Fx8;
 use em_scene::Make;
 use std::array::from_fn;
+use std::f32::consts::PI;
 use std::sync::LazyLock;
 
-/// Sizes of detail, each twice the one before it. The finest is this large, as a
-/// radius in radii of the pupil at f/2.
+/// Lengths of waves, each twice the one before it. The shortest is this long, in radii
+/// of the pupil at f/2.
 const SIZES: usize = 6;
-const FINEST: f32 = 0.01;
+const FINEST: f32 = 0.03;
 /// The pattern repeats after this many of those radii, and has so many points on
 /// the way.
-const SPAN: f32 = 256.0 * FINEST;
+const SPAN: f32 = 2.56;
 const SIDE: usize = 512;
-/// How much brighter or darker detail of each size makes a disc, on one glass of an
-/// ordinary lens. A few places are far more so than others.
-const DEEP: [f32; SIZES] = [0.012, 0.020, 0.024, 0.015, 0.009, 0.006];
-const RARE: f32 = 0.06;
+/// How much brighter or darker waves of a length make a disc once they have parted the
+/// light, on one glass of an ordinary lens, and by what power of their length it is more
+/// for longer ones. Measured in photographs whose discs have no rings.
+const DEEP: f32 = 0.028;
+const LONG: f32 = 0.06;
+const MORE: f32 = 0.9;
 /// How clear rings are on the whole, and how much that differs from place to place.
 const CLEAR: (f32, f32) = (0.6, 0.5);
 /// How far light for the side of the picture passes from that for its middle, on
@@ -31,26 +40,39 @@ const CLEAR: (f32, f32) = (0.6, 0.5);
 /// in an ordinary one.
 const GLASSES: [(f32, f32, f32); 2] = [(0.9, 0.31, 1.27), (-0.75, 1.63, 0.44)];
 
-/// All sizes at every point, each with a mean of zero and a spread of one.
+/// Waves of one length and all directions, on a grid of `side` points that repeats: chance,
+/// blurred a little, less the same blurred more. They are so many points long.
+const POINTS: f32 = 6.0;
+fn waves(side: usize, r: &mut Rng) -> Vec<f32> {
+    let chance: Vec<f32> = (0..side * side).map(|_| r.gauss()).collect();
+    let blurred = |of: &[f32], wide: f32| -> Vec<f32> {
+        let far = (3.0 * wide).ceil() as i32;
+        let bell: Vec<(i32, f32)> = (-far..=far).map(|i| (i, (-0.5 * (i as f32 / wide).powi(2)).exp())).collect();
+        let whole: f32 = bell.iter().map(|b| b.1).sum();
+        let along = |of: &[f32], (dx, dy): (i32, i32)| -> Vec<f32> {
+            let on = |v: usize, by: i32| (v as i32 + by).rem_euclid(side as i32) as usize;
+            (0..side * side).map(|n| bell.iter().map(|(i, b)| b * of[on(n / side, i * dy) * side + on(n % side, i * dx)]).sum::<f32>() / whole).collect()
+        };
+        along(&along(of, (1, 0)), (0, 1))
+    };
+    // Between these two blurs lies the length of 5.7 times the first.
+    let (fine, wide) = (blurred(&chance, POINTS / 5.7), blurred(&chance, 1.6 * POINTS / 5.7));
+    fine.iter().zip(wide).map(|(a, b)| a - b).collect()
+}
+
+/// All lengths at every point, each with a mean of zero and a spread of one.
 static PATTERN: LazyLock<Vec<Fx8>> = LazyLock::new(|| {
     let mut r = Rng::new(0x706f_6c69);
     let sizes: [Vec<f32>; SIZES] = from_fn(|k| {
-        // Two points of the grid to a radius of its detail, and smooth between them.
-        let cells = SIDE / 4 >> k;
-        let grid: Vec<f32> = (0..cells * cells).map(|_| r.gauss()).collect();
-        let step = SIDE / cells;
-        let at = |i: usize, j: usize| grid[(j % cells) * cells + i % cells];
-        let ease = |i: usize| {
-            let t = (i % step) as f32 / step as f32;
-            t * t * (3.0 - 2.0 * t)
-        };
+        let (side, step) = (SIDE >> k, 1 << k);
+        let grid = waves(side, &mut r);
+        let at = |i: usize, j: usize| grid[(j % side) * side + i % side];
         let point = |n: usize| {
-            let (x, y) = (n % SIDE, n / SIDE);
-            let ((i, j), (s, t)) = ((x / step, y / step), (ease(x), ease(y)));
+            let ((i, s), (j, t)) = (split(n % SIDE, step), split(n / SIDE, step));
             let line = |j: usize| at(i, j) * (1.0 - s) + at(i + 1, j) * s;
             line(j) * (1.0 - t) + line(j + 1) * t
         };
-        let mut all: Vec<f32> = (0..SIDE * SIDE).map(|n| point(n)).map(|v| v * (1.0 + RARE * v * v)).collect();
+        let mut all: Vec<f32> = (0..SIDE * SIDE).map(point).collect();
         let mean = all.iter().sum::<f32>() / all.len() as f32;
         let spread = (all.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / all.len() as f32).sqrt();
         all.iter_mut().for_each(|v| *v = (*v - mean) / spread);
@@ -58,6 +80,11 @@ static PATTERN: LazyLock<Vec<Fx8>> = LazyLock::new(|| {
     });
     (0..SIDE * SIDE).map(|n| Fx8::from_array(from_fn(|k| sizes.get(k).map_or(0.0, |s| s[n])))).collect()
 });
+
+/// The cell of a grid with so many points to a `step` that point `n` lies in, and how far on.
+fn split(n: usize, step: usize) -> (usize, f32) {
+    (n / step, (n % step) as f32 / step as f32)
+}
 
 /// All sizes at a place of the pattern.
 #[inline]
@@ -71,6 +98,18 @@ fn pattern(x: f32, y: f32) -> Fx8 {
     line(j) * (1.0 - t) + line(j + 1) * t
 }
 
+fn length(k: usize) -> f32 {
+    FINEST * (1 << k) as f32
+}
+
+/// How far waves of this `length` have parted the light into bright and dark, 1 where
+/// they do so most, for Fresnel's `number`: by itself that goes up and down again and
+/// again with ever finer waves, which is none too clear for all of about one length.
+fn parted(length: f32, number: f32) -> f32 {
+    let on = PI / (length * length * number);
+    on / (1.0 + 2.0 * on * on).sqrt()
+}
+
 /// Which part of the pattern a lens has on its glasses, and how strongly.
 #[derive(Copy, Clone)]
 pub struct Place {
@@ -82,14 +121,13 @@ pub struct Place {
 
 impl Place {
     pub fn new(make: &Make) -> Place {
-        let deep = from_fn(|k| DEEP[k] * make.polish * 2f32.powf(make.fine * ((SIZES / 2) as f32 - k as f32)));
+        let deep = from_fn(|k| DEEP * make.polish * (length(k) / LONG).powf(MORE - make.fine));
         if make.seed == 0 {
             return Place { axes: [(1.0, 0.0), (0.0, 1.0)], from: GLASSES.map(|g| (g.1, g.2)), deep };
         }
         let mut r = Rng::new(em_base::hash::combine(0x706f_6c69, make.seed));
         let (sin, cos) = (std::f32::consts::PI * r.f()).sin_cos();
-        let long = make.brushed.sqrt();
-        Place { axes: [(cos / long, sin / long), (-sin * long, cos * long)], from: from_fn(|_| (SPAN * r.f(), SPAN * r.f())), deep }
+        Place { axes: [(cos, sin), (-sin, cos)], from: from_fn(|_| (SPAN * r.f(), SPAN * r.f())), deep }
     }
 
     #[inline(always)]
@@ -103,15 +141,11 @@ impl Place {
 pub struct Polish(Option<(Place, Fx8)>);
 
 impl Polish {
-    /// `number` is Fresnel's for the disc at f/2 (`rings`): light is bent around what is
-    /// small, which leaves no trace in a small disc. Nor is there any of what is finer
-    /// than `soft`, the radius of the image of the lamp.
+    /// `number` is Fresnel's for the disc at f/2 (`rings`), and `soft` the radius of the
+    /// image of the lamp, which leaves nothing of what is finer.
     pub fn new(place: &Place, number: f32, soft: f32) -> Polish {
-        let deep: [f32; 8] = from_fn(|k| {
-            let size = FINEST * (1 << k) as f32;
-            let left = |own: &f32| own * (10.0 * number * size * size).min(1.0) * (-0.5 * (0.25 * std::f32::consts::PI * soft / size).powi(2)).exp();
-            place.deep.get(k).map_or(0.0, left)
-        });
+        let left = |k: usize| parted(length(k), number) * (-0.5 * (PI * soft / length(k)).powi(2)).exp();
+        let deep: [f32; 8] = from_fn(|k| place.deep.get(k).map_or(0.0, |own| own * left(k)));
         Polish(deep.iter().any(|d| *d >= 3e-4).then(|| (*place, Fx8::from_array(deep))))
     }
 
@@ -136,26 +170,46 @@ impl Polish {
 mod tests {
     use super::*;
 
-    /// The disc of a lamp at `field`: its mean, and how far it goes up and down.
-    fn disc(field: f32, number: f32, soft: f32) -> (f32, f32) {
-        const N: i32 = 80;
-        let at = |i: i32| (i as f32 + 0.5) / N as f32 * 2.0 - 1.0;
-        let all: Vec<f32> = (0..N * N).map(|i| (at(i % N), at(i / N))).filter(|(x, y)| x * x + y * y < 1.0).map(|(x, y)| {
-            let s = Fx8::splat;
-            Polish::new(&Place::new(&Make::default()), number, soft).at((s(x), s(y)), (s(field), s(0.0))).0.lane(0)
-        }).collect();
-        let mean = all.iter().sum::<f32>() / all.len() as f32;
-        (mean, (all.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / all.len() as f32).sqrt())
+    /// The disc of a lamp at `field`: its mean, how far it goes up and down from point to
+    /// point, and how far in means over squares two fifths of its radius wide.
+    fn disc(field: f32, number: f32, soft: f32) -> [f32; 3] {
+        const N: usize = 80;
+        let at = |i: usize| (i as f32 + 0.5) / N as f32 * 2.0 - 1.0;
+        let polish = Polish::new(&Place::new(&Make::default()), number, soft);
+        let of = |x: f32, y: f32| polish.at((Fx8::splat(x), Fx8::splat(y)), (Fx8::splat(field), Fx8::zero())).0.lane(0);
+        let mut squares = [[0.0; 2]; 25];
+        let mut all = vec![];
+        for (i, j) in (0..N * N).map(|n| (n % N, n / N)).filter(|(i, j)| at(*i).hypot(at(*j)) < 1.0) {
+            let v = of(at(i), at(j));
+            let [sum, n] = &mut squares[j / 16 * 5 + i / 16];
+            (*sum, *n) = (*sum + v, *n + 1.0);
+            all.push(v);
+        }
+        let spread = |of: &[f32]| {
+            let mean = of.iter().sum::<f32>() / of.len() as f32;
+            (of.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / of.len() as f32).sqrt()
+        };
+        let wide: Vec<f32> = squares.iter().filter(|s| s[1] > 200.0).map(|s| s[0] / s[1]).collect();
+        [all.iter().sum::<f32>() / all.len() as f32, spread(&all), spread(&wide)]
     }
 
     #[test]
     fn large_discs_are_faintly_mottled_and_as_bright_as_others() {
         for field in [-0.8, -0.3, 0.0, 0.5, 0.9] {
-            let (mean, uneven) = disc(field, 300.0, 0.03);
-            assert!((mean - 1.0).abs() < 0.012 && (0.008..0.045).contains(&uneven), "{field}: {mean} {uneven}");
+            let [mean, uneven, _] = disc(field, 300.0, 0.03);
+            assert!((mean - 1.0).abs() < 0.012 && (0.01..0.045).contains(&uneven), "{field}: {mean} {uneven}");
         }
-        // Neither a small disc nor that of a wide lamp shows much.
-        assert!(disc(0.2, 4.0, 0.0).1 < 0.5 * disc(0.2, 300.0, 0.0).1);
-        assert!(disc(0.2, 300.0, 0.5).1 < 0.7 * disc(0.2, 300.0, 0.0).1);
+        // That of a wide lamp shows less.
+        let [sharp, wide] = [0.0, 0.5].map(|soft| disc(0.2, 300.0, soft)[1]);
+        assert!(wide < 0.7 * sharp, "{wide} of a wide lamp, {sharp} of a small one");
+    }
+
+    /// The larger a disc, the finer is what it shows: wide waves have hardly begun to
+    /// part the light there.
+    #[test]
+    fn the_grain_of_larger_discs_is_finer() {
+        let [small, large] = [100.0, 3000.0].map(|number| disc(0.0, number, 0.0));
+        let left = |k: usize| large[k] / small[k];
+        assert!(left(1) > 0.1 && left(2) < 0.5 * left(1), "{small:?} {large:?}");
     }
 }

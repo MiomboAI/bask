@@ -330,7 +330,7 @@ impl Spot {
         let soft = Fx8::splat(self.soft(pixel));
         let whole = Fx8::from_array(h2.to_array().map(|h| 1.0 / lens.area(h.sqrt())));
         let of = |c: usize| {
-            let (x, y, spread) = lens.trace_back(c, q, self.image.blur, h2);
+            let (x, y, spread) = lens.trace_back(c, q, self.image.blur, h2, soft);
             (Fx8::splat(self.area) / spread.max(Fx8::splat(1e-12)) * whole, lens.inside(x, y, hx, hy), (x, y))
         };
         let (r, g, b) = (of(0), of(1), of(2));
@@ -627,7 +627,8 @@ mod tests {
     fn lamps_almost_in_focus_are_as_large_and_bright_as_found_ones() {
         let (w, h) = (960, 540);
         let pixel = 2.0 / w as f32;
-        for (c, r, fstop) in [(v3(12.0, 4.0, -125.0), 0.12, 2.8), (v3(-9.0, 5.0, -101.0), 0.012, 4.0), (v3(1.0, 1.0, -160.0), 0.3, 5.6)] {
+        // The second is as small as a pixel.
+        for (c, r, fstop, wrong) in [(v3(12.0, 4.0, -125.0), 0.12, 2.8, 0.02), (v3(-9.0, 5.0, -101.0), 0.012, 4.0, 0.2), (v3(1.0, 1.0, -160.0), 0.3, 5.6, 0.02)] {
             let sc = scene(c, r, fstop);
             assert!(Bokeh::new(&sc, None, w).draws(0), "{c:?} should be drawn");
             let lens = Lens::new(&sc.camera);
@@ -651,7 +652,7 @@ mod tests {
             }
             let [size, wanted] = [got, want].map(|s| (s.1 / s.0).sqrt());
             assert!((got.0 / want.0 - 1.0).abs() < 0.08, "{c:?}: light {} for {}", got.0, want.0);
-            assert!((size / wanted - 1.0).abs() < 0.2, "{c:?}: size {size} for {wanted}");
+            assert!((size / wanted - 1.0).abs() < wrong, "{c:?}: size {size} for {wanted}");
         }
     }
 

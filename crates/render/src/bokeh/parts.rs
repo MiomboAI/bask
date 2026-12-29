@@ -25,7 +25,7 @@ impl Part {
     /// How soft the disc of a part is, in sides of it, unless it is all there is. The
     /// edge of such a disc has no share in waves that are one side long, and so there
     /// are no ripples where many discs lie next to each other.
-    pub const EVEN: f32 = 0.715;
+    pub const EVEN: f32 = 0.61;
 
     /// Those of a face with these half-axes on the film, in radii of the blur, if they
     /// are not too many.

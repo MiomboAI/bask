@@ -3,7 +3,7 @@
 use em_base::v3;
 use em_field::{at_point, Input};
 use em_lang::{Cache, Film};
-use em_scene::{Scene, Slot};
+use em_scene::{Env, Scene, Slot};
 
 fn scenes(src: &str, times: &[f32]) -> Vec<Scene> {
     let film = Film::compile(src).unwrap_or_else(|e| panic!("{e:?}"));
@@ -361,4 +361,17 @@ fn mountains_rise_ahead_of_an_open_valley() {
     let high = skyline("ground sand mountains");
     let top = high.iter().copied().fold(0.0, f32::max);
     assert!(top > 8.0 && top < 30.0, "{high:?}");
+}
+
+/// Over a night without a moon they would cost much and show nothing.
+#[test]
+fn a_dark_night_has_clouds_only_if_asked_for() {
+    let cover = |sky: &str| match &scenes(&format!("{sky}\nball 5\n{VIEW}"), &[0.0])[0].env {
+        Env::Sky(s) => s.cumulus + s.broken + s.torn + s.cirrus + s.overcast,
+        _ => panic!("{sky}: no sky"),
+    };
+    assert_eq!(cover("sky night\nmoon -20"), 0.0);
+    for lit in ["sky night", "sky night\nmoon 20", "sky night torn\nmoon -20", "sun up -10"] {
+        assert!(cover(lit) > 0.0, "{lit}");
+    }
 }
