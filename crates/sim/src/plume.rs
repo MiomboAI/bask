@@ -363,4 +363,18 @@ mod tests {
         // Wisps, not fog: much of the air is clear, some is not.
         assert!(high.1 > 5.0 * high.0, "{high:?}");
     }
+
+    /// Steam that goes on from a moment kept on the way is that of one run, bit for bit.
+    #[test]
+    fn moments_in_any_order_are_those_of_one_run() {
+        let (mut jumps, mut straight) = (Bake::brief(8, Plume::new(cup(), &[])), Bake::new(Plume::new(cup(), &[])));
+        let bits = |(a, b, f): (&Vec<Mote>, &Vec<Mote>, f32)| {
+            let of = |m: &Mote| [m.p.x, m.p.y, m.p.z, m.was.x, m.was.y, m.was.z, m.left, m.wide, m.born].map(f32::to_bits);
+            (a.iter().map(of).collect::<Vec<_>>(), b.iter().map(of).collect::<Vec<_>>(), f)
+        };
+        for t in [3.5, 1.5, 4.5, 0.75] {
+            let (a, b) = (bits(jumps.at(t)), bits(straight.at(t)));
+            assert!(!a.0.is_empty() && a == b, "another at {t} s");
+        }
+    }
 }

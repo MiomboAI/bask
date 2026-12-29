@@ -370,6 +370,7 @@ mod tests {
     use super::*;
     use crate::sdf::distance;
     use crate::sheet::Fabric;
+    use crate::Bake;
     use em_base::{v3, Aabb, Xf};
     use em_geo::{shapes, Bvh8};
 
@@ -501,6 +502,24 @@ mod tests {
         move || {
             seed += 1.0;
             (seed * 0.618).fract()
+        }
+    }
+
+    /// Cloth that goes on from a moment kept on the way hangs as after one run, bit for bit.
+    #[test]
+    fn moments_in_any_order_are_those_of_one_run() {
+        let flag = || {
+            let mut s = Sheet::flat(COTTON, [40, 24], 2.0);
+            s.hoist();
+            Cloth::new(s, None, Breeze::new(Arc::new(|_| V3::X * 400.0), 0.3, 50.0))
+        };
+        let (mut jumps, mut straight) = (Bake::brief(8, flag()), Bake::new(flag()));
+        let bits = |(a, b, f): (&Vec<V3>, &Vec<V3>, f32)| {
+            let of = |p: &V3| [p.x, p.y, p.z].map(f32::to_bits);
+            (a.iter().map(of).collect::<Vec<_>>(), b.iter().map(of).collect::<Vec<_>>(), f)
+        };
+        for t in [3.5, 1.5, 4.5, 0.75] {
+            assert!(bits(jumps.at(t)) == bits(straight.at(t)), "another at {t} s");
         }
     }
 
