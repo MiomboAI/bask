@@ -78,7 +78,7 @@ fn clean(merged: merge::Merged, blur: &Plane, over: &[Overlay]) -> Vec<V3> {
     let far = Far::of(blur);
     let guides = nlm::filter(&merged.guides, 0.8, 2);
     let guides = match &far {
-        Some(f) => f.guides(guides),
+        Some(f) => f.guides(&merged.guides, guides),
         None => guides,
     };
     let clean = light(merged, &guides, blur, far.as_ref());

@@ -163,7 +163,7 @@ fn widely(light: &[Plane], met: &[Plane], count: &Plane, far: &Far) -> Vec<Plane
             }
             s.0
         });
-        far.sums(&fours, |s| Line::new(Sums(s)).slope)
+        far.sums(fours, |s| Line::new(Sums(s)).slope)
     })
 }
 
@@ -312,6 +312,18 @@ mod tests {
     fn even_light_stays_even() {
         let [now, _] = error([0.1, 0.4], [200.0, 200.0], N, |_| 0.5);
         assert!(now < 1e-3, "off by {now}");
+    }
+
+    /// A pixel whose samples have found no light on something pale has nothing to give for
+    /// the darker thing that is there, however bright it is around.
+    #[test]
+    fn no_light_is_less_than_none() {
+        let (dark, pale) = (|i: usize| i == 12 * W + 20, |i: usize| (i % W + i / W) % 2 == 0);
+        let met = colour(W, H, |i| V3::splat(if dark(i) { 0.5 } else if pale(i) { 0.9 } else { 0.1 }));
+        let light = colour(W, H, |i| V3::splat(if dark(i) { 0.0 } else if pale(i) { 90.0 } else { 10.0 }));
+        let out = even(&light, &met, &count(|_| 0.0), &count(|_| 4.0), &colour(W, H, |_| V3::splat(0.1)), None);
+        let least = (0..W * H).map(|i| out.pixel(i).x).fold(f32::MAX, f32::min);
+        assert!(least >= 0.0, "{least}");
     }
 
     /// The variance is that of the light, and a pixel with a spark in it knows

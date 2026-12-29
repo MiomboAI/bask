@@ -7,6 +7,10 @@ use std::array::from_fn;
 use std::ops::Deref;
 use std::sync::Mutex;
 
+/// How a picture goes on beyond its edge is told by a line through so many pixels next to it.
+/// Through two of them the margin would be made of the noise that they have.
+const TREND: usize = 12;
+
 /// Widest reach of any filter window, patch included.
 pub const MARGIN: usize = 16;
 
@@ -117,6 +121,42 @@ impl Plane {
         for y in 0..MARGIN {
             self.data.copy_within(MARGIN * s..(MARGIN + 1) * s, y * s);
             self.data.copy_within((MARGIN + h - 1) * s..(MARGIN + h) * s, (MARGIN + h + y) * s);
+        }
+    }
+
+    /// With margins in which the picture goes on as it comes to its edge, so that means
+    /// over what lies on both sides keep a slope.
+    pub fn leaning(mut self) -> Plane {
+        let (w, h, stride) = (self.w, self.h, self.stride);
+        for y in 0..h {
+            let (first, last) = (self.index(0, y as isize), self.index(w as isize - 1, y as isize));
+            self.lean(first, w, 1, true);
+            self.lean(last, w, 1, false);
+        }
+        for x in 0..stride {
+            self.lean(MARGIN * stride + x, h, stride, true);
+            self.lean((MARGIN + h - 1) * stride + x, h, stride, false);
+        }
+        self
+    }
+
+    /// The margin next to the pixel stored at `edge`, one of the ends of `n` that are so many
+    /// places `apart`: the first of them or the last.
+    fn lean(&mut self, edge: usize, n: usize, apart: usize, first: bool) {
+        let n = n.min(TREND);
+        let place = |d: isize| (edge as isize + d * if first { apart as isize } else { -(apart as isize) }) as usize;
+        let middle = 0.5 * (n - 1) as f32;
+        let (mut mean, mut slope, mut squares, mut lo, mut hi) = (0.0, 0.0, 1e-9, f32::MAX, f32::MIN);
+        for d in 0..n {
+            let (v, off) = (self.data[place(d as isize)], d as f32 - middle);
+            (mean, slope, squares) = (mean + v / n as f32, slope + v * off, squares + off * off);
+            (lo, hi) = (lo.min(v), hi.max(v));
+        }
+        let slope = slope / squares;
+        // Nothing changes its sign there: less than no light is none.
+        let (least, most) = (if lo >= 0.0 { 0.0 } else { f32::MIN }, if hi <= 0.0 { 0.0 } else { f32::MAX });
+        for d in 1..=MARGIN as isize {
+            self.data[place(-d)] = (mean - slope * (middle + d as f32)).max(least).min(most);
         }
     }
 
