@@ -1,13 +1,13 @@
 //! Whole programs: definitions, shots, and the scene at any instant.
 
 use crate::ast::*;
-use crate::build::{is_taken, Builder, Cache, Library, Names, OWN, STAGE};
+use crate::build::{is_taken, spoken, Builder, Cache, Library, Names, OWN, STAGE};
 use crate::error::Error;
 use crate::eval::{Clock, COLORS};
 use crate::events::{Event, Story};
 use crate::group::{Group, Solid};
 use crate::idiom;
-use crate::lexicon::{self, Entry, File};
+use crate::lexicon::{self, may_be_off, Entry, File};
 use crate::listed::{self, gathered, Listed};
 use crate::look::is_look;
 use crate::names::Named;
@@ -264,10 +264,19 @@ impl Film {
         for subject in ["table", "food", "desk", "furniture", "flowers", "outdoors", "parts", "traces"] {
             all.push((subject, things.iter().copied().filter(|n| !n.starts_with('_') && about(&l.defs[*n]) == subject).collect()));
         }
-        let common = mats.into_iter().filter(|n| about(&l.mats[*n]) == MATERIALS).collect();
+        // What the land can be is said to `ground`.
+        let land = l.defs["ground"].params.iter().filter(|p| p.default.as_ref().is_some_and(may_be_off)).map(|p| p.name.as_str()).collect();
+        let own = |n: &&str| !n.starts_with('_');
         let colors = COLORS.iter().map(|c| c.0).collect();
-        all.extend([(MATERIALS, common), ("colours", colors), ("treatments", mods), ("places", places), ("light", fixtures), ("look", looks)]);
+        all.extend([("ground", land), (MATERIALS, mats.into_iter().filter(own).collect()), ("colours", colors), ("treatments", mods.into_iter().filter(own).collect())]);
+        all.extend([("places", places), ("light", fixtures), ("look", looks), ("of the language itself", spoken())]);
         all
+    }
+
+    /// Where a word is understood that is only another name for something, and
+    /// as what.
+    pub fn understood(&self, word: &str) -> Vec<(String, String)> {
+        idiom::understood(word)
     }
 
     /// Every meaning of a word of the library, from its definition.
@@ -407,7 +416,7 @@ impl Film {
         let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect, haze.as_ref());
         let place = set.map(|set| Vantage { center, room, reach, views }.divide(set, sky, &lamps));
         let breeze = place.is_none().then(|| b.wind(&m.air).unwrap_or_default());
-        let sea = m.all.vistas.iter().any(|v| matches!(v.wish, Wish::Sea(_)));
+        let sea = m.all.vistas.iter().any(|v| matches!(&v.wish, Wish::Sea(s) if s.is_open()));
         let air = sound::air(breeze.as_ref(), sea);
         let heard = m.all.sounds.iter().chain(place.iter().flat_map(|p| &p.near.sounds));
         let written = heard.map(|c| rig.hear(c)).collect();

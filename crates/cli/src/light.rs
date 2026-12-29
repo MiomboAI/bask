@@ -26,7 +26,7 @@ fn text(args: &Args) -> Result<String, String> {
         // Something may be said about it: `bar lux 40`.
         let meant = library.explain(place.split(' ').next().unwrap_or_default());
         if meant.iter().all(|e| e.kind != Kind::Place) {
-            return Err(format!("{e}; nor is there a place of that name, em words lists them"));
+            return Err(format!("{e}; there is no place of that name either, em words lists them"));
         }
         // A crumb to look at brings the camera indoors, where no wall is taken
         // out of its way.

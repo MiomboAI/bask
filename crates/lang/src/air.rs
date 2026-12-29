@@ -117,7 +117,7 @@ impl Builder<'_> {
                     let own: Vec<&str> = match head {
                         "sky" => CLOUDS.iter().map(|k| k.0).chain(["hazy", "night"]).collect(),
                         "haze" => FOG.iter().map(|f| f.0).chain(["low", "high"]).collect(),
-                        _ => HEIGHTS.iter().map(|h| h.0).chain(["up", "around"]).chain(FROM.iter().map(|f| f.0)).collect(),
+                        _ => HEIGHTS.iter().map(|h| h.0).chain(["dawn", "up", "around"]).chain(FROM.iter().map(|f| f.0)).collect(),
                     };
                     return err(a.span, unknown(head, word, own, std::iter::empty()));
                 }

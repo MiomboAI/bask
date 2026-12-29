@@ -48,6 +48,13 @@ pub struct Sea {
     at: Span,
 }
 
+impl Sea {
+    /// Does one hear it? The waves of a lake or a brook break without a noise.
+    pub fn is_open(&self) -> bool {
+        self.fetch >= 1.0 || self.swell >= 0.02
+    }
+}
+
 /// A sea made ready for one shot.
 pub struct Swell {
     waves: Waves,

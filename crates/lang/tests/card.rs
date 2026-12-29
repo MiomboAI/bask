@@ -30,18 +30,18 @@ fn what_it_mentions_in_passing_works_too() {
         "box 9 warp (p.x,p.y+.1*p.x,p.z)", "bulb 3 lumens 400 kelvin 2700", "panel 5,5 nits 4000", "vapor 5,9,5 noise(p+t)", "vapor 5,9,5 noise(p+t) nits 9000",
         "ball 3 at 0,ease(1,3)*4,0", "ball key(0,1, 1,2, 2,1)", "ball 2 at osc(1),0", "ball 2..5", "ball 4 scale .9..1.1,1,.9..1.1",
         "mug with coffee\n    steam on mug", "drop 12 blueberry over 2 from 20", "pour coffee in mug after 1 for 3", "vase\n    bunch 9 tulip",
-        "traces 20 breadcrumb on table", "traces 5 waterdrop on table at 30,-10 radius 6",
+        "traces 20 breadcrumb on table", "traces 9 blueberry on table", "traces 5 waterdrop on table at 30,-10 radius 6",
         "candle red", "candle\n    smoke on candle", "drape linen on table", "tree oak 12m", "stack 4 pancake\n    butter",
     ];
     let around = [
-        "sun 17:30", "sun golden", "sun low back left", "sun up 35 around -110", "moon low", "sky night\nmoon -20", "sky broken hazy", "haze 80m", "haze 80m high 25m",
+        "sun 17:30", "sun dawn", "sun golden", "sun dusk", "sun 7", "sun low back left", "sun up 35 around -110", "moon low", "sky night\nmoon -20", "sky broken hazy", "haze 80m", "haze 80m high 25m",
         "light window left", "light left high soft warm -1", "light at -40,120,60 on it", "room", "den", "void",
         "ground grass", "ground grass lush high 40", "ground grass dewy", "ground grass woods 60m", "ground sand dunes", "ground grass hills\nwind fresh left", "ground soil mountains", "ground grass lake", "ground leaves brook", "ground sand beach", "ground grass cliffs", "ground asphalt puddles .5 rained", "sea rained", "pool 900 800 stir 2", "pool 900 800 swept", "meadow", "forest birch", "haze 80m low",
         "snowfall thick 2\nwind 4", "rainfall", "leaffall", "rainpane 60 40 thick 1.5", "rainpane 60 40 runs 0 wind 30 greasy 1 drawn .5 smeared", "motes", "fireflies", "fall ball 1 gold every 40 speed 300 flutter 5 spin 1 to 9m where p.y-20",
         "land 9000*eroded(p/40000) stone\nsow rock 12 every 90 vary .6 to 30m", "sea fetch 5 swell 0", "land 9*noise(p*.01) snow\nsow tuft every 6 where p.x>0 to 50m sway 0\nwind 5",
         "title \"MORNING\" \"a film about coffee\" low left size 8% serif 1..3s fade .5 on black",
-        "look moody ev -.5 grain 1", "look white 5600K ev100 12", "mat painted : gloss\n  color = rgb(.9,.2,.05)*rnd(.5,1)+hsv(.1,.5,.4)*noise(p)+kelvin(2700)*0", "fade in 1s", "sound rain 40%", "sound clink glass 1.2s 3s", "sound pour 1..3s",
-        "sound drip every .8s", "sound none", "sound clock tempo 120 soft left", "light candle right", "sow poppy every 20\nground grass", "wind 3 left", "music piano strings calm tempo 72", "music piano sad tempo 80 \"Dm9 G13 Cmaj9\"",
+        "look moody ev -.5 grain 1", "look white 5600K ev100 12", "look contrast 1.2 saturation .8 grain 1 bloom 1 halation 1 ghost 1 vignette 1", "mat tinted : glossy\n  color = rgb(.9,.2,.05)*rnd(.5,1)+hsv(.1,.5,.4)*noise(p)+kelvin(2700)*smooth(2,5,p.x)\nball 2 tinted", "fade in 1s", "sound rain 40%", "sound clink glass 1.2s 3s", "sound pour 1..3s",
+        "sound drip every .8s", "sound none", "sound birds\nsound wind", "sound clock tempo 120 soft left", "light candle right", "sow poppy every 20\nground grass", "wind 3 left", "music piano strings calm tempo 72", "music piano sad tempo 80 \"Dm9 G13 Cmaj9\"",
     ];
     let shots = [
         "85mm f2 on it close low push 10%", "macro on it", "fill 70% up 25 around 40 on it", "on it truck left 30cm orbit 40",

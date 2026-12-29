@@ -177,6 +177,11 @@ fn own(def: &Def) -> impl Iterator<Item = (&str, Option<&Expr>)> {
     def.params.iter().filter(|p| !INNER.contains(&p.name.as_str())).map(|p| (p.name.as_str(), p.default.as_ref()))
 }
 
+/// Is this the default of something that is not there until it is named?
+pub(crate) fn may_be_off(default: &Expr) -> bool {
+    matches!(default, Expr::Name(n) if n == OFF) || default.usual().is_some()
+}
+
 /// What a setting takes, judged by its default, and how to tell that.
 fn judged(lib: &Library, default: &Expr) -> (Takes, String) {
     let value = |e: &Expr, seed: u64| {

@@ -26,6 +26,9 @@ const ANY: Phrases = &[
     ("rotated", "turn"),
 ];
 
+/// Other names for what stands at the head of a line.
+const HEADS: Phrases = &[("fog", "haze"), ("mist", "haze"), ("ocean", "sea")];
+
 const OBJECT: Phrases = &[
     ("to the left of", "left"),
     ("to the right of", "right"),
@@ -214,6 +217,15 @@ const LOOK_LINE: &str = "look";
 
 const FADE: Phrases = &[("to black", "out"), ("from black", "in"), ("to", "out"), ("from", "in"), ("black", "")];
 
+/// Where a word is understood that is only another name for something, and as
+/// what: `dawn` as in `sun dawn`, which is `sun 6:15`.
+pub(crate) fn understood(word: &str) -> Vec<(String, String)> {
+    let after = [("sun", SUN), ("light", LIGHT), ("shot", CAMERA), ("look", LOOK), ("sound", SOUND), ("music", MUSIC)];
+    let said = |table: Phrases| table.iter().find(|p| p.0.trim_end_matches(" !") == word && !p.1.is_empty()).map(|p| p.1);
+    let heads = said(HEADS).map(|to| (word.to_string(), to.to_string()));
+    heads.into_iter().chain(after.iter().filter_map(|(head, table)| Some((format!("{head} {word}"), format!("{head} {}", said(table)?))))).collect()
+}
+
 /// Rewrite a whole file.
 pub fn canonical(stmts: Vec<Stmt>, lib: &Library) -> Vec<Stmt> {
     let own = || stmts.iter().filter_map(|s| if let StmtKind::Def(d) = &s.kind { Some(d) } else { None });
@@ -323,6 +335,9 @@ impl Rewriter {
         let kind = match s.kind {
             StmtKind::Cmd(c) if c.head == "shot" && top => StmtKind::Cmd(self.shot(c, span, known)),
             StmtKind::Cmd(mut c) => {
+                if let Some((_, to)) = HEADS.iter().find(|(name, _)| *name == c.head && !self.kinds.contains(*name)) {
+                    c.head = to.to_string();
+                }
                 c.args = self.phrases(&c.head, std::mem::take(&mut c.args), known);
                 c.bind = c.bind.or_else(|| christened(&mut c.args));
                 if c.head == "camera" {
@@ -621,6 +636,17 @@ mod tests {
         t("camera on cup\nlight from above dim", "camera on cup\nlight top -1.5");
         t("shot 2s 85mm close on cup", "shot 2s\n  camera 85mm close on cup");
         t("shot 2s 85mm close on cup ev -1 moody low", "shot 2s\n  camera 85mm close on cup low\n  look ev -1 moody");
+    }
+
+    /// Under these names people ask for what there is.
+    #[test]
+    fn things_have_other_names_too() {
+        same("ground grass\nsun dawn\nmist 60m low", "ground grass\nsun 6:15\nhaze 60m low");
+        // Not where the film gives the name a meaning.
+        same("def fog\n  ball 3\nfog", "def cloud\n  ball 3\nfog = cloud");
+        assert_eq!(super::understood("fog"), [("fog".to_string(), "haze".to_string())]);
+        assert_eq!(super::understood("dawn"), [("sun dawn".to_string(), "sun 6:15".to_string())]);
+        assert!(super::understood("golden").len() > 1 && super::understood("mug").is_empty());
     }
 
     #[test]

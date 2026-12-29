@@ -72,7 +72,8 @@ def _holedwall w=400 h=260 hw=110 hh=150 x=0 sill=86 d=16 : paint color=#d8d2c6
     box hw,sill,d round 0 at x,0,-d/2
   box hw,h-sill-hh,d round 0 at x,sill+hh,-d/2
 
-// Window frame with glazing bars and a sill, seen from inside.
+// Window frame with a sill, seen from inside. It stands free, without wall or
+// glass. On the sill stands what has a place in its block: `candle at 20,6`.
 def casement w=110 h=150 cols=2 rows=3 : paint color=#d8d2c6
   for i 2
     box 6,h,8 round .5 at (i-.5)*(w-6),0,0

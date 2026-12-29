@@ -206,6 +206,7 @@ mod tests {
         assert_eq!(voices("ball 3"), [Voice::Room]);
         assert_eq!(voices("sun golden\nball 3"), [Voice::Wind]);
         assert_eq!(voices("sea\nsun golden\nball 3"), [Voice::Wind, Voice::Sea]);
+        assert_eq!(voices("ground grass lake\nsun golden\nball 3"), [Voice::Wind], "surf on a lake");
         assert_eq!(voices("sound rain\nball 3"), [Voice::Rain]);
         assert_eq!(voices("sound none\nball 3"), []);
         let breeze = |w: &str| cues(&format!("sun golden\nwind {w}\nball 3"))[0].force;

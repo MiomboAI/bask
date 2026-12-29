@@ -39,7 +39,7 @@ times), `key(0,0, 2,30)` (time,value pairs); `2..5` is a random value.
 you bring one. Outdoors: `ground grass|sand|snow|leaves..` to the horizon, with
 `hills dunes mountains lake`, `sea`, `meadow`, `forest birch`, `tree pine 12m`;
 `wind 3 left`, `snowfall rainfall`.
-**Light** `sun 17:30`, `sun golden|sunset|low|high back left`, `moon low`, `sky
+**Light** `sun 17:30`, `sun dawn|golden|sunset|dusk|high back left`, `moon low`, `sky
 clear|partly|torn|cirrus|overcast|night`, `haze 80m`; `light window left`,
 `light left high soft warm -1` (side, height, size, colour, stops). A `candle`
 burns by itself (`candle red`).
@@ -48,26 +48,27 @@ burns by itself (`candle red`).
 40`; moves `push pull orbit truck rise pan tip zoom`, each with an amount (`push
 20%`, `truck left 30cm`, `orbit 40`) spread over the shot; `focus X` (a thing, a
 point or cm), `rack A B 1..2.5`, `roll 5`, `handheld`. Exact: `from x,y,z to x,y,z`
-looks from one point at the other; with `on X` it goes from one to the other and
-looks at X. y counts from the top of the place's table; from the floor outdoors or
-if you bring a table (74 high).
+looks from one point at the other; with `on X` it goes there and looks at X. y
+counts from the top of the place's table; from the floor outdoors or if you bring a
+table (74 high) or more than 110x50x90.
 **Look** on a shot or for the film: `look kodak|fuji|cinestill|noir|digital`, `moody
 bright faded warm cool`, `ev -.5`, `grain`. `fade in 1s`, `fade out 1s`.
 **Titles** `title "MORNING" "a film about coffee"`, `low top left`, `serif`, `1..3s`.
-**Sound** What moves, pours and stands around is heard by itself. `music piano
-strings calm tempo 72` cuts on the beat, `sound rain 40%` adds, `sound none`.
+**Sound** What falls, splashes or is poured is heard by itself, as are wind, sea or
+room until `sound rain 40%` replaces them; `sound none`; `music piano strings calm
+tempo 72`.
 
-`em check film.em` tells in words what each shot shows, in a moment. A line with
-`!` is a mistake, such as things that hang in the air, hide or cut through each
-other; the last line is `ok` when there is none. `em look film.em` makes a picture
-of every shot (`--at 1.5,4`: of these seconds), `em render film.em` the film. `em
-help look` lists the options.
+`em check film.em` tells in words what each shot shows. A line with `!` is a
+mistake, such as things that hang in the air, hide or cut through each other; the
+last line is `ok` when there is none. `em look film.em` makes a picture of every shot
+(`--at 1.5,4`: of these seconds), `em render film.em` the film. `em help look` lists
+the options.
 
-More, when it is needed: `em card nature`, `physics`, `scene`, `picture`,
-`sound`, `modelling`, `materials`. `em words` tells of single words from them too:
-sow fetch swell crowd land brook, contrast saturation white ev100 bloom, birds clock
-splash, rate loose, def cover group follow, box ball cyl tube lathe extrude bulb
-panel lumens kelvin text, rgb rnd smooth noise.
+More: `em card nature`, `physics`, `scene`, `picture`, `sound`, `modelling`,
+`materials`. `em words` tells of single words from them too: sow fetch swell crowd
+land brook, contrast saturation white ev100 bloom, birds clock splash, rate loose,
+cover group follow, box ball cyl tube lathe extrude bulb panel lumens kelvin text, rgb
+rnd smooth noise.
 
 ## nature
 
@@ -78,11 +79,13 @@ any material). Landforms are treatments: `ground sand dunes`, `ground grass
 hills`, `mountains` (around an open valley); `ground grass lake`, `ground sand
 beach` and `ground grass cliffs` have water ahead of the origin, `ground leaves
 brook` a stream that passes on the right, and with `waterfall` it comes over a
-ledge ahead, 3 m high. `ground asphalt puddles .5` is wet, and `rained` leaves
+ledge 3 m high ahead. `ground asphalt puddles .5` is wet, and `rained` leaves
 rings of rain on it, as on a `sea rained`. Hedges, a farm and firs on the heights
 close the view, a belt of `woods` closes it nearer by (`woods 60m`: so far off),
 `bare` ground is empty. Grass is as tall as `high 40`, `lush` if full of sap, and
-`dewy` in the morning.
+`dewy` in the morning. A shot of nothing but the land looks out to the horizon as
+somebody does who stands there (`low` near the ground, `high` 10 m up, `around 90`
+the other way).
 `land EXPR(p) [material]` is the bare surface, with `eroded(p/40000)` for worn
 heights. `sea` is open water with waves for the wind (`sea fetch 5 swell 0`: 5 km
 of water upwind, no old waves), at height 0 (`at 0,-300,0`: lower); land stands
@@ -91,11 +94,11 @@ out of it, whose origin is at 0. `ship` is a coaster for its horizon. `pool 900
 `swept` without the needles that blew in.
 **Plants** `meadow` is grass with flowers (`meadow poppy`: a red field), `forest`
 (`birch|pine|fir`) a wood of all ages with ferns, bushes and what fell. By
-themselves: `tree birch|pine|fir|palm 12m` (`crowd .6`: with a thinner crown),
-`bush fern tuft tallgrass reed litter` (`tree bare`, `bush bare` in winter), `trunk`
-(a tall pine, bare below), `rock 30 mossy .5` (radius) and `stones`; flowers `daisy
-poppy tulip rose cornflower buttercup sunflower` in any colour, with a `head` to
-look at (`close on f.head`); `tuft h 18 beads` has dew along its blades.
+themselves: `tree birch|pine|fir|palm 12m` (`crowd .6`: with a narrower crown, except
+the palm), `bush fern tuft tallgrass reed litter` (`tree bare`, `bush bare` in winter),
+`trunk` (a tall pine, bare below), `rock 30 mossy .5` (radius) and `stones`; flowers
+`daisy poppy tulip rose cornflower buttercup sunflower` in any colour, with a `head`
+to look at (`close on f.head`); `tuft h 18 beads` has dew along its blades.
 `sow tuft every 6 where EXPR(p) to 50m` covers land with copies of anything
 (`vary .6` for old and young, `sway 0` out of the wind), fine near the lens and
 coarse far away.
@@ -149,9 +152,10 @@ placed by coordinates, as one. `for i 10`, `if a>b`, `else`. `.9..1.1,1,.9..1.1`
 is random by axis. Chance is the same in every shot: `bunch 9 tulip in vase`
 gives one bouquet.
 **Light** `sun up 35 around -110`, `moon -20` (none, under a `sky night`: no clouds
-then), `sky broken|cumulus|hazy`, `sky torn .5` (half as hazy as a clear day),
-`haze 80m low` (near the ground), `haze 80m high 25m` (half as thick every 25 m
-further up),
+then), `sun 7` (7 degrees up), `sky broken|cumulus|hazy`, `sky torn .5` (half as hazy
+as a clear day), `haze 80m` (mist that takes half the light over 80 m: less is
+thicker), `haze 80m low` (near the ground), `haze 80m high 25m` (half as thick every
+25 m further up),
 `light at x,y,z on mug`. Fixtures have a shape to be mirrored:
 `light window|softbox|strip|dish|lantern|desklamp|candles|garland|chandelier|neon|
 tv|fireplace|streetlamp|headlights left`. Lights stay where the shot begins and
@@ -171,8 +175,10 @@ shot may set its own. `osc(hz)` swings between -1 and 1.
 ## picture
 
 `film 1920x1080 24fps` is the default. **Camera** also `on watch.face` for a
-part named inside a `def`, `far`, `sink`, `shift .2,0`, `still`, `follow`,
-`anamorphic`; `eye level`, `front`, `side`; a `camera` line in the shot's block.
+part named inside a `def`, `far`, `sink`, `shift .2,0` (the subject a fifth of the
+picture to the right; the second number is upwards), `still` (without the slight
+unrest), `on X follow` (goes along as X moves), `anamorphic`; `eye level`, `front`,
+`side`; a `camera` line in the shot's block.
 `lens 7` puts on another lens: 1 to 99 differ in what lamps out of focus show of
 them, such as rings, corners, scratches, dust and coloured rims.
 What is not said is judged by what stands there: height, side, lens and stop, and
@@ -181,10 +187,11 @@ outlines touch; `around 0 shift 0` is square and centred. `turn 0` lays somethin
 straight that says no place.
 **Look** stocks `kodak fuji cinestill noir vintage documentary`, or `digital` for a
 sensor in place of film: crisp, white where it is full, with noise for grain. Leanings `moody
-bright soft punchy faded warm cool mono clean`, and `contrast saturation grain
-bloom halation ghost vignette` with a value (1 is plenty). `white 5600K` is the light
-that comes out white (daylight; lamps have 2700K), `ev100 12` the brightness it is
-exposed for: 15 in sunshine, 5 in a room by lamplight. Unsaid, both are measured.
+bright soft punchy faded warm cool mono clean`, `contrast 1.2` and `saturation .8` (1
+is neutral), and `grain bloom halation ghost vignette` with a value (1 is plenty).
+`white 5600K` is the light that comes out white (daylight; lamps have 2700K). `ev100
+12` is the brightness it is exposed for (15 in sunshine, 5 in a room by lamplight).
+Unsaid, both are measured, but outdoors white is 5400K, and 3900K by moonlight.
 **Titles** further lines are smaller; `low top left right`, `small large huge` or
 `size 8%` (capitals, of the height), `serif light bold`, a colour, `1..3s`, `fade
 .5`, `on black`. Without a place or a colour they go where the picture is calm,
@@ -193,11 +200,13 @@ dark on what is pale. Written between shots one lies over the next, or `on black
 
 ## sound
 
-`sound clink glass 1.2s 3s`, `sound pour 1..3s`, `sound drip every .8s`: `rain sea
-wind fire stream birds crickets room cafe city clock steps pour thunder drip
-splash clink page cloth bell`; a number is dB, plus `soft loud near far left right
-muffled`. Written inside a thing or `def` it comes from there. What physics moves
-or pours is heard without a word; `sound none` stops that.
+`sound` plays `rain sea wind fire stream birds crickets room cafe city clock steps
+pour thunder drip splash clink page cloth bell`: `sound clink glass 1.2s 3s`, `sound
+pour 1..3s`, `sound drip every .8s`; a number is dB, plus `soft loud near far left
+right muffled`. Written inside a thing or `def` it comes from there. Wind, the sea or a
+room is heard by itself until a sound of weather or place is named: `sound birds` and
+`sound wind` for both. What knocks together, splashes or is poured is heard without a
+word; `sound none` stops that.
 `music [piano strings guitar bass bells] [calm sad hopeful dark warm playful]`,
 optional `tempo 80` and `"Dm9 G13 Cmaj9"`; its beats settle on the cuts.
 
@@ -239,8 +248,9 @@ def desk w=120 d=60 h=74 : oak
   traces 5 waterdrop on top at 30,-10 radius 6
 ```
 They are seen, but nothing rests on them or makes room for them. Any thing may be
-strewn; made for it are `breadcrumb saltgrain waterdrop lint dustfleck soilcrumb
-dryleaf`. `mod sticky : everyday` is a treatment for what is used in another way.
+strewn (`traces 9 blueberry on top`); made for it are `breadcrumb saltgrain waterdrop
+lint dustfleck soilcrumb dryleaf`. `mod sticky : everyday` is a treatment for what is
+used in another way.
 **Emitters** `bulb r lumens 400 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d
 EXPR(p,t)`, with `nits 9000` a flame.
 
@@ -278,7 +288,7 @@ rank` (`haze`: share of a wide skirt around the highlight; `film`: nm;
 about 0), `waves` (water that runs along x, y is its clock), `spots scratch`, `cells` (how far
 to the nearest of points strewn one to a unit), `crack` (to the border between
 two), `cellid` (a number from 0 to 1 for the nearest), `hash` (another for each
-value: of `floor(x)` one per unit), `smooth step mix clamp min max
-smin abs sin cos len dot norm angle fract floor pow if`, operators `+ - * / % ^ <
->= == & |`. Patterns too fine for a pixel turn into their mean and into
+value: of `floor(x)` one per unit), `smooth(2,5,x)` (0 up to 2, 1 from 5 on), `step
+mix clamp min max smin abs sin cos len dot norm angle fract floor pow if`, operators
+`+ - * / % ^ < >= == & |`. Patterns too fine for a pixel turn into their mean and into
 roughness.

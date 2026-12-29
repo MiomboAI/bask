@@ -181,6 +181,12 @@ pub(crate) fn is_taken(head: &str) -> bool {
     commands.iter().any(|c| c.contains(&head)) || prims::find(head).is_some() || lamps::find(head).is_some()
 }
 
+/// Statements that are no thing of the library: what an author can begin a line with
+/// besides those.
+pub(crate) fn spoken() -> Vec<&'static str> {
+    [ACTS, VISTA, &STAGE[2..], SOUND, ARRANGE, &[GROUP, HANG]].concat()
+}
+
 /// Heads a block whose objects are placed by their own coordinates and then
 /// move as one.
 pub(crate) const GROUP: &str = "group";

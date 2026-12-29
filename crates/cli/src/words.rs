@@ -20,16 +20,18 @@ pub fn words(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-/// What the library knows about a word, or else what the card says about it,
-/// or else the words that are nearest.
+/// What the library knows about a word, or else what the card says about it and
+/// what it is another name for, or else the words that are nearest.
 fn explain(film: &Film, word: &str) -> Vec<String> {
     let word = &*word.to_lowercase();
     let entries = film.explain(word);
     let known = entries.iter().flat_map(|e| entry(word, e));
-    // A colour may be a word of the language as well, as `white 5600K` is.
     let page = |name: &str| if name.is_empty() { "em card".into() } else { format!("em card {name}") };
     let said = card::about(word).into_iter().map(|(name, text)| format!("{word}, from {}: {}", page(name), text.replace('\n', " ")));
-    let told: Vec<String> = known.chain(said.filter(|_| entries.iter().all(|e| e.kind == Kind::Color))).collect();
+    let also = film.understood(word).into_iter().map(|(said, meant)| format!("{word}: `{said}` is understood as `{meant}`"));
+    // A colour may be a word of the language as well, as `white 5600K` is.
+    let more = said.filter(|_| entries.iter().all(|e| e.kind == Kind::Color)).chain(also.filter(|_| entries.is_empty()));
+    let told: Vec<String> = known.chain(more).collect();
     if !told.is_empty() {
         return told;
     }
@@ -109,6 +111,23 @@ mod tests {
         assert_eq!(told("qwrtzu"), ["qwrtzu: no such word; em words lists all there are"]);
         let white = told("white");
         assert!(white[0].starts_with("white: colour") && white[1].contains("`white 5600K`"), "{white:?}");
+        assert!(told("dawn").iter().any(|l| l.contains("`sun dawn`")), "{:?}", told("dawn"));
+        assert_eq!(told("mist"), ["mist: `mist` is understood as `haze`"]);
+    }
+
+    /// What the list names can be asked for, and it names what a film begins its lines
+    /// with. Things come first in it: they are looked up where the list has them from,
+    /// and to build them all takes long.
+    #[test]
+    fn every_word_of_the_list_is_told() {
+        let film = Film::compile("").unwrap();
+        let all = film.words();
+        for w in all.iter().skip_while(|(subject, _)| *subject != "ground").flat_map(|(_, names)| names) {
+            assert!(!explain(&film, w)[0].contains("no such word"), "{w}");
+        }
+        for w in ["sea", "land", "lake", "waterfall", "steam", "moss", "candlewax", "sow", "haze", "drop"] {
+            assert!(all.iter().any(|(_, names)| names.contains(&w)), "{w}");
+        }
     }
 
     /// The first page ends with words of the others that can be asked for.
@@ -122,6 +141,7 @@ mod tests {
         for w in words {
             let all = explain(&film, w);
             assert!(!all[0].contains("no such word") && all.iter().all(|l| !l.starts_with(&format!("{w}, from em card: "))), "{all:?}");
+            assert!(all.iter().any(|l| !l.ends_with(&format!(": `{w}`"))), "{all:?}");
         }
     }
 }

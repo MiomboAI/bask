@@ -324,6 +324,37 @@ const MOST_TURNED: f32 = 1080.0;
 /// the lens would be inside of it.
 const MOST_FILLED: f32 = 2.5;
 
+/// How high the eye of somebody is who stands there, crouches, or has climbed up.
+const STANDING: f32 = 170.0;
+const LOW: f32 = 40.0;
+const HIGH: f32 = 1000.0;
+
+impl View {
+    /// Where nothing is there but the open country, somebody stands on it and looks out
+    /// to the horizon, and not at the ground before their feet: it takes no coordinates
+    /// to show a lake.
+    fn outward(mut self, names: &Names) -> View {
+        let up = self.up.map_or(0.0, |a| a.degrees);
+        if self.from.is_some() || self.at.is_some() || !self.subject.is_empty() || up > 60.0 {
+            return self;
+        }
+        let back = direction(0.0, self.around.map_or(0.0, |a| a.degrees));
+        let mut eye = back * 300.0;
+        let ground = names.values().filter_map(|n| n.solid.group.ground(eye.x, eye.z)).reduce(f32::max);
+        let (over, down) = match up {
+            ..0.0 => (LOW, 0.0),
+            ..30.0 => (STANDING, 0.0),
+            _ => (HIGH, 100.0),
+        };
+        eye.y = ground.unwrap_or(0.0) + over;
+        self.from = Some(eye);
+        self.at = Some(eye - back * 1300.0 - V3::Y * down);
+        self.focal.get_or_insert(35.0);
+        self.fstop.get_or_insert(8.0);
+        self
+    }
+}
+
 /// The object or the part of one an argument speaks of: `mug`, `mug.handle`.
 pub(crate) fn spoken(e: &Expr) -> Option<String> {
     match e {
@@ -489,6 +520,7 @@ impl Target {
 
 impl Rig {
     pub fn new(view: View, aspect: f32, dur: f32, site: &Site) -> Rig {
+        let view = if site.things.is_empty() { view.outward(site.names) } else { view };
         let target = Target::of(&view, site);
         let seed = view.subject.iter().fold(0, |h, name| hash::combine(h, hash::bytes64(name.as_bytes()) as u32));
         let c = target.size.center();
@@ -543,6 +575,7 @@ impl Rig {
     /// framing stays that of the start: a camera that goes around something
     /// keeps its distance.
     pub fn with(&self, view: View, names: &Names, things: Aabb) -> Rig {
+        let view = if things.is_empty() { view.outward(names) } else { view };
         let first = self.hold;
         // Words mean what was made of them when the shot began.
         let now = |a: Option<Angle>| a.filter(|a| a.exact).map(|a| a.degrees);

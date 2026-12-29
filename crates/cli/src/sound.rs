@@ -52,7 +52,7 @@ pub fn hear(args: &Args) -> Result<(), String> {
     for c in cues {
         let until = c.until.map_or(String::new(), |u| format!(" to {u:.1}"));
         let beat = c.every.map_or(String::new(), |e| format!(" every {e:.2} s"));
-        say!("{:.2}{until} s: {}{beat}", c.from, format!("{:?}", c.voice).to_lowercase());
+        say!("{:.2}{until} s: {}{beat}", c.from, told(&c.voice));
     }
     let sound = mix(&track);
     let out = args.get("o").expect("has a default");
@@ -60,6 +60,21 @@ pub fn hear(args: &Args) -> Result<(), String> {
     let shots: Vec<String> = (0..film.shots.len()).map(|s| format!("shot {} from {} s", s + 1, short(film.before(s)))).collect();
     say!("{out} {} s, {:.1} LUFS: {}", short(track.seconds), em_sound::master::loudness(&sound), shots.join(", "));
     Ok(())
+}
+
+/// A sound as a film would ask for it: `clink ceramic`, `music piano calm tempo 66`.
+fn told(voice: &Voice) -> String {
+    let words = match voice {
+        Voice::Music(m) => {
+            let players = m.players.iter().map(|p| format!("{p:?}"));
+            let moods = m.moods.iter().map(|m| format!("{m:?}"));
+            let tempo = m.tempo.map(|t| format!("tempo {}", short(t)));
+            let chords = (!m.chords.is_empty()).then(|| "with chords of its own".into());
+            ["music".into()].into_iter().chain(players).chain(moods).chain(tempo).chain(chords).collect::<Vec<String>>().join(" ")
+        }
+        v => format!("{v:?}").replace(['(', ')'], " "),
+    };
+    words.trim().to_lowercase()
 }
 
 /// 24-bit PCM.
@@ -86,4 +101,20 @@ fn wav(x: &Stereo) -> Vec<u8> {
         }
     }
     b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_lang::Film;
+
+    #[test]
+    fn sounds_are_told_as_a_film_asks_for_them() {
+        let film = Film::compile("music piano strings calm warm tempo 66\nsound clink glass 1s\nsound rain\nshot 2s\n  mug").unwrap();
+        let stage = film.stage(0, Cache::default()).unwrap();
+        let all: Vec<String> = stage.sounds().iter().map(|c| told(&c.voice)).collect();
+        for said in ["music piano strings calm warm tempo 66", "clink glass", "rain"] {
+            assert!(all.iter().any(|t| t == said), "{all:?}");
+        }
+    }
 }

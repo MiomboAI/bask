@@ -5,6 +5,7 @@ use crate::commands::{find, Command};
 use crate::example;
 use em_render::Settings;
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::ops::RangeInclusive;
 
 #[derive(Debug)]
@@ -124,7 +125,10 @@ impl Args {
         (w & !1, (h.unwrap_or(w * film.1 / film.0) & !1).max(2))
     }
     pub fn source(&self) -> Result<String, String> {
-        let bytes = std::fs::read(self.file()).map_err(|e| format!("{}: {e}{}", self.file(), example::hint(self.file())))?;
+        let bytes = std::fs::read(self.file()).map_err(|e| {
+            let hint = if e.kind() == ErrorKind::NotFound { example::hint(self.file()) } else { String::new() };
+            format!("{}: {e}{hint}", self.file())
+        })?;
         text(&bytes).ok_or_else(|| format!("{}: this is not text", self.file()))
     }
 }

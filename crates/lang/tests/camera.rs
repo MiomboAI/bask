@@ -4,9 +4,14 @@ use em_base::V3;
 use em_lang::{Cache, Film};
 use em_scene::Camera;
 
-/// The cameras of the first shot at the given seconds.
+/// The cameras of the first shot at the given seconds, with nothing around it.
 fn seen(src: &str, times: &[f32]) -> Vec<Camera> {
-    let film = Film::compile(&format!("{src}\nvoid")).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+    there(&format!("{src}\nvoid"), times)
+}
+
+/// The same where the film says what is around.
+fn there(src: &str, times: &[f32]) -> Vec<Camera> {
+    let film = Film::compile(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
     let mut stage = film.stage(0, Cache::default()).unwrap_or_else(|e| panic!("{src}: {e:?}"));
     times.iter().map(|t| stage.scene_between(*t, *t).unwrap_or_else(|e| panic!("{src}: {e:?}")).camera).collect()
 }
@@ -29,6 +34,28 @@ fn from_a_to_b_travels_when_it_looks_at_something() {
     // Without a subject the second point is what it looks at.
     let c = &seen(&format!("{BALL}from 0,20,80 to 0,20,0"), &[0.0, 4.0]);
     assert!(near(c[1].xf[0].o, V3::new(0.0, 20.0, 80.0)) && near(-c[1].xf[0].z, -V3::Z), "{:?}", c[1].xf[0]);
+}
+
+/// `sea` and a sun are a picture of the sea, and not of the water at one's feet.
+#[test]
+fn in_open_country_it_looks_out_to_the_horizon() {
+    let look = |words: &str| {
+        let c = there(&format!("sea\nsun sunset\nshot 4s still {words}"), &[0.0]).remove(0);
+        (c.xf[0].o, -c.xf[0].z, c.focal, c.fstop)
+    };
+    let (eye, way, focal, stop) = look("");
+    assert!(near(eye, V3::new(0.0, 170.0, 300.0)) && near(way, -V3::Z) && focal == 35.0 && stop == 8.0, "{eye:?} {way:?} {focal} {stop}");
+    let (eye, way, focal, _) = look("85mm around 90");
+    assert!(near(eye, V3::new(300.0, 170.0, 0.0)) && near(way, -V3::X) && focal == 85.0, "{eye:?} {way:?} {focal}");
+    let [low, high] = ["low", "high"].map(|w| look(w));
+    assert!(low.0.y < 60.0 && low.1.y == 0.0 && high.0.y > 500.0 && (-0.2..0.0).contains(&high.1.y), "{low:?} {high:?}");
+    // Land may lie higher there, 90 cm on this slope, and nobody stands in it.
+    let hill = |words: &str| there(&format!("land p.z*.3 grass\nshot 1s still {words}"), &[0.0]).remove(0).xf[0].o.y;
+    assert!((hill("") - 260.0).abs() < 3.0 && (hill("low") - 130.0).abs() < 3.0, "{} {}", hill(""), hill("low"));
+    // What stands there is looked at as ever, and so is a point.
+    assert!(look("from 0,900,0 to 0,0,-3000").0.y == 900.0);
+    let ball = there("sea\nsun sunset\nball 5 at 0,5,0\nshot 4s still", &[0.0]).remove(0);
+    assert!(ball.xf[0].o.len() < 200.0, "{:?}", ball.xf[0].o);
 }
 
 #[test]
