@@ -69,6 +69,7 @@ pub struct Mote {
     born: f32,
 }
 
+#[derive(Clone)]
 pub struct Plume {
     air: Air,
     source: Source,
@@ -348,7 +349,7 @@ mod tests {
 
     #[test]
     fn steam_rises_in_wisps_and_is_gone_before_the_top() {
-        let mut bake = Bake::brief(8, || Plume::new(cup(), &[]));
+        let mut bake = Bake::brief(8, Plume::new(cup(), &[]));
         let fog = fog::exposed(&mut bake, 1.5, 1.52).unwrap();
         let hi = fog.hi();
         assert!(hi.y > 9.0 && hi.y < 23.0, "up to {}", hi.y);

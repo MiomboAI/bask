@@ -14,6 +14,7 @@ const MARGIN: f32 = 0.45;
 const RUB: f32 = 0.3;
 
 /// Eight by eight points.
+#[derive(Clone)]
 struct Patch {
     /// How it moves on average, and all that its points reach before the next
     /// look, seen from something that moves like that.
@@ -25,6 +26,7 @@ struct Patch {
     bends: f32,
 }
 
+#[derive(Clone)]
 pub struct Layers {
     /// Patches across and down.
     n: [usize; 2],

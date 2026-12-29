@@ -8,6 +8,7 @@ use std::ops::{Add, Mul, Sub};
 pub trait Lanes: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<f32, Output = Self> {}
 impl<T: Copy + Add<Output = T> + Sub<Output = T> + Mul<f32, Output = T>> Lanes for T {}
 
+#[derive(Clone)]
 pub struct Fft {
     n: usize,
     cos: Vec<f32>,

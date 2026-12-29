@@ -68,7 +68,7 @@ impl Air {
         let unrest = UNREST[!self.indoors as usize];
         let [across, down] = sheet.size();
         let waves = across.min(down).min(LONGEST);
-        Breeze::new(Box::new(move |t| wind.dir * (wind.gust(p, begin + t) * 100.0)), unrest, waves)
+        Breeze::new(Arc::new(move |t| wind.dir * (wind.gust(p, begin + t) * 100.0)), unrest, waves)
     }
 }
 
@@ -114,9 +114,8 @@ impl Hanging {
     pub fn at(&self, t: f32, open: f32) -> Piece {
         let bake = self.baked.get_or_init(|| {
             let ground = (!self.near.is_empty()).then(|| ground(&self.near, self.room, self.sheet.h));
-            let (sheet, air, front) = (self.sheet.clone(), self.air, self.front);
-            let middle = self.room.center();
-            RefCell::new(Bake::brief(KEPT, move || Cloth::new(sheet.clone(), ground.clone(), air.around(&sheet, middle, front, -UNDER_WAY))))
+            let air = self.air.around(&self.sheet, self.room.center(), self.front, -UNDER_WAY);
+            RefCell::new(Bake::brief(KEPT, Cloth::new(self.sheet.clone(), ground, air)))
         });
         let mut bake = bake.borrow_mut();
         let mut pose = |t: f32| {

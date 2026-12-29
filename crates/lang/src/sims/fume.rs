@@ -127,11 +127,8 @@ impl Rising {
     /// The cloud from scene time `t` on, while the shutter is open.
     pub fn at(&self, t: f32, open: f32) -> Option<Volume> {
         let bake = self.baked.get_or_init(|| {
-            let (source, near) = (self.source.clone(), self.near.clone());
-            RefCell::new(Bake::brief(KEPT, move || {
-                let parts: Vec<(&Mesh, Xf)> = near.iter().map(|(s, x)| (&s.mesh, *x)).collect();
-                Plume::new(source.clone(), &parts)
-            }))
+            let parts: Vec<(&Mesh, Xf)> = self.near.iter().map(|(s, x)| (&s.mesh, *x)).collect();
+            RefCell::new(Bake::brief(KEPT, Plume::new(self.source.clone(), &parts)))
         });
         let t = t - self.begin;
         let fog = exposed(&mut bake.borrow_mut(), t, t + open)?;

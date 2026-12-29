@@ -81,7 +81,8 @@ impl Camera {
         let turned = (a.x - b.x).len() + (a.z - b.z).len();
         let moved = (a.o - b.o).len() / self.focus[0].min(other.focus[0]);
         let near = |a: f32, b: f32| (a - b).abs() <= 0.01 * a.abs();
-        turned + moved < 0.05 * self.half_width()
+        self == other
+            || turned + moved < 0.05 * self.half_width()
             && near(self.focal, other.focal)
             && near(self.focus[0], other.focus[0])
             && Camera { xf: other.xf, focal: other.focal, focus: other.focus, ..self.clone() } == *other

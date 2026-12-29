@@ -37,6 +37,7 @@ const TURNS: f32 = 2.0;
 /// Slower than this, in cm/s, a cloth has come to rest.
 const CALM: f32 = 0.05;
 
+#[derive(Clone)]
 pub struct Cloth {
     pub sheet: Sheet,
     ground: Option<Arc<Grid>>,
@@ -508,7 +509,7 @@ mod tests {
         let end = |speed: f32| {
             let mut s = Sheet::flat(COTTON, [72, 48], 1.0);
             s.hoist();
-            let mut c = Cloth::new(s, None, Breeze::new(Box::new(move |_| V3::X * speed), 0.3, 50.0));
+            let mut c = Cloth::new(s, None, Breeze::new(Arc::new(move |_| V3::X * speed), 0.3, 50.0));
             (0..120).for_each(|_| c.tick());
             // Where the middle of the free edge is for a second, on average.
             let end = (0..60).map(|_| {

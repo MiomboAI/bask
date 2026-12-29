@@ -5,6 +5,7 @@ use crate::RATE;
 use em_base::{v3, Fx8, V3x8, V3};
 use em_field::noise;
 use std::f32::consts::PI;
+use std::sync::Arc;
 
 /// g/cm^3.
 const DENSITY: f32 = 0.0012;
@@ -15,8 +16,9 @@ const SQUARE: f32 = 1.2;
 const EDDIES: [(f32, f32); 2] = [(75.0, 0.62), (24.0, 0.34)];
 
 /// Mean flow in cm/s at a time.
-pub type Flow = Box<dyn Fn(f32) -> V3 + Send>;
+pub type Flow = Arc<dyn Fn(f32) -> V3 + Send + Sync>;
 
+#[derive(Clone)]
 pub struct Breeze {
     flow: Flow,
     /// Speed of the eddies as a share of that of the flow.
@@ -38,7 +40,7 @@ impl Breeze {
 
     /// Still air, for a cloth that comes to rest: only its wrinkles move any.
     pub fn still() -> Breeze {
-        Breeze::new(Box::new(|_| V3::ZERO), 0.0, 8.0)
+        Breeze::new(Arc::new(|_| V3::ZERO), 0.0, 8.0)
     }
 
     /// Go on by a tick, to `time`.
@@ -92,7 +94,7 @@ mod tests {
 
     #[test]
     fn eddies_come_along_with_the_flow() {
-        let mut b = Breeze::new(Box::new(|_| v3(120.0, 0.0, 0.0)), 0.3, 50.0);
+        let mut b = Breeze::new(Arc::new(|_| v3(120.0, 0.0, 0.0)), 0.3, 50.0);
         let at = |b: &Breeze, x: f32| b.at(V3x8::splat(v3(x, 40.0, 5.0))).lane(0);
         let before = at(&b, 10.0);
         (0..30).for_each(|k| b.tick(k as f32 / RATE));

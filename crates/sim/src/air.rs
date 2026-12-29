@@ -10,6 +10,7 @@ use em_base::fft::Fft;
 use em_base::{v3, Fx8, V3};
 use std::f32::consts::TAU;
 
+#[derive(Clone)]
 pub struct Air {
     /// Points along x, y and z, all powers of two; their distance; the first.
     pub n: [usize; 3],
