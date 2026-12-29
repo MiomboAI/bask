@@ -368,6 +368,10 @@ mod tests {
             // Every other pixel has samples.
             let few = unsure(2.0, |i| (i % W + i / W) % 2 == 0, &one);
             assert!(few > 0.2, "{there} in {around}: {few} beside pixels without samples");
+            // Now and then all paths of three pixels that touch have gone into the water.
+            // Three bright ones may well be a lamp.
+            let three = unsure(2.0, |_| true, &|i: usize| [at, at + 1, at + W].contains(&i));
+            assert_eq!(three > 0.2, there < around, "{there} in {around}: {three} as one of three");
         }
     }
 
