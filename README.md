@@ -212,7 +212,7 @@ Every sound is computed from what makes it, by some 2,500 lines in
 29 seconds from [`scenes/goodnight.em`](scenes/goodnight.em), 725 tokens. The dice
 fall by physics, and what they knock on is what you hear.
 
-https://github.com/user-attachments/assets/58795383-6474-43ec-a2f6-76009bb563d0
+https://github.com/user-attachments/assets/c4b8da5e-a37d-4511-881d-b37c09b4c742
 
 ## Where it stands
 
