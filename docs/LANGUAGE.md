@@ -180,7 +180,7 @@ picture to the right; the second number is upwards), `still` (without the slight
 unrest), `on X follow` (goes along as X moves), `anamorphic`; `eye level`, `front`,
 `side`; a `camera` line in the shot's block.
 `lens 7` puts on another lens: 1 to 99 differ in what lamps out of focus show of
-them, such as rings, corners, scratches, dust and coloured rims.
+them, such as rings, corners, a fine grain, dust and coloured rims.
 What is not said is judged by what stands there: height, side, lens and stop, and
 how far off the middle the subject goes. A side in words gives way a little where
 outlines touch; `around 0 shift 0` is square and centred. `turn 0` lays something
