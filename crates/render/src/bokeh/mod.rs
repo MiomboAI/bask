@@ -30,6 +30,7 @@ use em_scene::{Light, LightShape, Scene};
 use hidden::Hidden;
 use parts::Part;
 use spot::Spot;
+use std::ops::Range;
 use uneven::Uneven;
 pub(crate) use spot::Image;
 pub use sun::SunSeen;
@@ -50,6 +51,9 @@ const STILL: f32 = 2.0;
 const MOST: f32 = 96.0;
 /// Rows of the picture that are drawn together.
 const BAND: usize = 8;
+/// Pixels of discs with something before them that are kept at a time. A lamp that moves
+/// far has a disc of its own for every instant: a hundred of them would fill any memory.
+const AT_ONCE: usize = 1 << 24;
 
 /// The things of a scene that are drawn instead of found.
 #[derive(Default)]
@@ -146,17 +150,21 @@ impl Bokeh {
         let together: Vec<&[Spot]> = spots.chunk_by(|a, b| a.when.turn.is_some() && b.when.turn == a.when.turn && b.when.rank == a.when.rank + 1).collect();
         let discs: Vec<Disc> = par::map(together.len(), |i| Disc::new(together[i], r, &lens, (w, h)));
         let lamps: Vec<&[Disc]> = discs.chunk_by(|a, b| a.turn().is_some_and(|turn| b.turn() == Some(turn + 1))).collect();
-        let hidden = Hidden::all(&lamps, r, (w, h));
-        par::chunks_mut(&mut f.overlay, w * BAND, |band, lines| {
-            let here = |d: &&Disc| d.rows.start < (band + 1) * BAND && d.rows.end > band * BAND;
-            for (discs, hidden) in lamps.iter().zip(&hidden) {
-                for disc in discs.iter().filter(here) {
-                    for (k, line) in lines.chunks_mut(w).enumerate() {
-                        disc.draw(cam, band * BAND + k, line, h, hidden.as_ref());
+        let kept = |discs: &&[Disc]| if discs.iter().all(|d| d.open) { 0 } else { discs[0].rows.len().pow(2) };
+        for some in batches(lamps.iter().map(kept), AT_ONCE) {
+            let lamps = &lamps[some];
+            let hidden = Hidden::all(lamps, r, (w, h));
+            par::chunks_mut(&mut f.overlay, w * BAND, |band, lines| {
+                let here = |d: &&Disc| d.rows.start < (band + 1) * BAND && d.rows.end > band * BAND;
+                for (discs, hidden) in lamps.iter().zip(&hidden) {
+                    for disc in discs.iter().filter(here) {
+                        for (k, line) in lines.chunks_mut(w).enumerate() {
+                            disc.draw(cam, band * BAND + k, line, h, hidden.as_ref());
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
     }
 
     /// The lamps and the sun, some times each.
@@ -189,6 +197,22 @@ impl Bokeh {
         }
         spots
     }
+}
+
+/// Things of such sizes one after the other, as many together as come to no more than
+/// `most`, or a single one that is larger.
+fn batches(sizes: impl Iterator<Item = usize>, most: usize) -> Vec<Range<usize>> {
+    let (mut all, mut sum): (Vec<Range<usize>>, usize) = (vec![], 0);
+    for (i, size) in sizes.enumerate() {
+        match all.last_mut() {
+            Some(last) if sum + size <= most => (last.end, sum) = (i + 1, sum + size),
+            _ => {
+                all.push(i..i + 1);
+                sum = size;
+            }
+        }
+    }
+    all
 }
 
 /// One of the instants at which a lamp is drawn.
@@ -238,4 +262,19 @@ fn passes(r: &Prepared, eye: V3, d: V3, dist: f32) -> V3 {
     let haze = r.scene.haze.map_or(V3::ONE, |h| media::through_haze(&h, eye, d, dist));
     let air = r.sky.as_ref().map_or(V3::ONE, |s| s.between(d, dist).1);
     haze * air
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batches_have_everything_once_and_are_not_too_large() {
+        let sizes = [3, 4, 0, 5, 20, 1, 1, 9, 2];
+        let all = batches(sizes.iter().copied(), 10);
+        assert_eq!(all.iter().cloned().flatten().collect::<Vec<_>>(), (0..sizes.len()).collect::<Vec<_>>());
+        assert!(all.iter().all(|b| b.len() == 1 || sizes[b.clone()].iter().sum::<usize>() <= 10), "{all:?}");
+        assert_eq!(all.len(), 6);
+        assert!(batches([].into_iter(), 10).is_empty());
+    }
 }
