@@ -142,10 +142,13 @@ since 28 December: there judges knew the renders by the houses. In this order:
 5. Every attempt is published, the failed ones too.
 
 Every judge also gets three pairs of two photographs, is told that there are some,
-and has to choose all the same. How sure they are of these is what a guess looks
-like. Before the gate we rehearse with photographs that were met before; such
-rounds are called `rehearsal` in the results and prove nothing, but how sure the
-judges are tells a small step from none.
+and has to choose all the same. That tells what they say where nothing was
+rendered, but not what a guess looks like: in the sixth rehearsal a judge was at a
+glance no surer of our pictures than of those pairs, and named every one of them. Two
+judges of the same twelve pairs can also be eleven points apart. So the names count, and
+how sure the judges are only tells large steps from none. Before the gate we rehearse with
+photographs that were met before; such rounds are called `rehearsal` in the results
+and prove nothing.
 
 Judges are asked which of the two was rendered and how sure they are, and are told
 nothing about what photographs or renders look like. In the rounds of 27 December

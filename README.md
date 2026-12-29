@@ -40,10 +40,10 @@ lastlight.em --size 640 -o lastlight.mp4`. On 8 cores that takes about a quarter
 hour, and [in full HD](https://github.com/derekblair/emulsion/releases/download/films/last-light-1080p.mp4)
 (130 MB) about an hour.
 
-The pictures are made to pass for photographs, and [do not yet](#where-it-stands): of
-twelve pictures of lamps at night, each shown beside a photograph, an AI judge picked out
-11. AI agents wrote the renderer, the language and the texts of the films; no AI runs when
-a film is rendered.
+The pictures are made to pass for photographs, and [do not yet](#where-it-stands): on 29
+December AI judges saw 24 pictures of lamps at night, each beside a photograph, and picked
+out all 24. AI agents wrote the renderer, the language and the texts of the films; no AI
+runs when a film is rendered.
 
 No agent? [Install it and try it by hand](#try-it). Otherwise paste this to your coding
 agent, with your film in the last line:
@@ -218,22 +218,24 @@ https://github.com/user-attachments/assets/c4b8da5e-a37d-4511-881d-b37c09b4c742
 
 **Its pictures do not pass for photographs yet.** To find out, an AI judge gets one of our
 stills beside a photograph of the same kind of thing and says which of the two was
-rendered. In the last five rounds these were lamps at night, twelve pairs each: the judges
-named ours in all twelve in the first four rounds and in 11 in the fifth, where guessing
-gives 6. After a closer look they were 81 % sure in the fourth round and 72 % in the
-fifth; between two photographs it was 58 %. In an older round with five subjects judges
-named lamps in trees in 3 of 6 pairs at a glance and in 4 after a closer look, the pool and
-the sunset in 5 of 6, and two other pictures of the sea every time.
+rendered. In the last six rounds these were lamps at night, 84 pairs in all: the judges
+named ours in 83, where guessing gives 42. They have grown less sure, though: 94 % after a
+closer look in the first of these rounds and 72 % in the fifth. In the sixth, on 29
+December, it was 66 % for the same twelve scenes, drawn by a later version, and 71 % for
+twelve new ones. Between two photographs it was 54 %. In an older round with five subjects
+judges named lamps in trees in 3 of 6 pairs at a glance and in 4 after a closer look, the
+pool and the sunset in 5 of 6, and two other pictures of the sea every time.
 
 The judges are fresh sessions of Claude Opus 5.6, the model that also wrote most of the
-program. The five rounds were rehearsals, with photographs that earlier versions had met.
-Nobody chose the pictures, but in the fifth round a program drew five of the twelve again
-because they lay outside of what photographs show. [The rules](evals/README.md) say what
-has to happen before we claim that judges cannot tell.
+program. The six rounds were rehearsals, with photographs that earlier versions had met.
+Nobody chose the pictures, but a program drew some of them again because they lay outside
+of what photographs show: five of twelve in the fifth round, two of the twelve new ones in
+the sixth. [The rules](evals/README.md) say what has to happen before we claim that judges
+cannot tell.
 
-What gives it away most, say the judges: things are too clean and too much alike. Nothing
-lies on the floor of the pool, waves come in even rows, and the bark looks the same on
-every trunk.
+What gives it away most, say the judges: things are too clean and too much alike. No place
+can be made out behind the lamps, nothing lies on the floor of the pool, waves come in even
+rows, and the bark looks the same on every trunk.
 
 | | Now |
 |---|---|
@@ -253,7 +255,7 @@ yet.
 
 | Question | Latest result |
 |---|---|
-| Can a judge tell its pictures from photographs? | nearly always: lamps at night in 11 of 12 pairs, five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
+| Can a judge tell its pictures from photographs? | nearly always: lamps at night in all 24 pairs on 29 December, five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief |
 | What do others do better? | beside [Sculta](https://github.com/wrong-nebula/sculta), which makes exact solid models from short texts, and [Jolteon](https://github.com/wrong-nebula/jolteon), which lights and renders them, it loses four of nine comparisons. Above all, a first look takes them less than a quarter of our time and less than a third of our memory. [The board](evals/duel/BOARD.md) has all nine |
 | How far are its pictures from its own exact ones, made with very many light paths? | 39.5 dB (PSNR, more is closer) on average over ten small test scenes with 16 light paths per pixel, on 29 December 2026 |
