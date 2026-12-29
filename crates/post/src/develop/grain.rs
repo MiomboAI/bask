@@ -41,6 +41,10 @@ const PHOTOSITES: [f32; 3] = [2.0, 1.3, 2.1];
 const SMOOTHED: f32 = 24.0;
 /// Reading a photosite adds as much noise as that of so much light would have.
 const READ: f32 = 0.006;
+/// What noise would make less than no light is none, and by that alone the dark would become
+/// lighter, blue more than the rest. Of the noise that it has, no light at all is lifted by
+/// about this share, and what is a little brighter by less.
+const LIFTED: f32 = 0.1;
 /// Scene-linear light that a candela per square metre makes on the film where
 /// lamps are the least that lights a scene. Where less has to do, by the moon,
 /// a faster film is in the camera, or a sensor's readings are amplified: the
@@ -63,6 +67,8 @@ pub struct Grain {
     /// that blurs it.
     common: (f32, Vec<f32>),
     own: ([f32; 3], Vec<f32>),
+    /// How far the noise of each colour spreads after that.
+    spread: V3,
     fog: f32,
 }
 
@@ -78,9 +84,14 @@ impl Grain {
             Response::Sensor => ((COMMON, bell(0.0)), (PHOTOSITES, bell(SMOOTHED))),
         };
         let faster = (scale / LAMPS).max(1.0).powf(FASTER);
+        let strength = look.grain * STRENGTH / pixel * faster;
+        // Independent points that a bell blurs, across and down.
+        let left = |bell: &[f32]| bell[0] * bell[0] + 2.0 * bell[1..].iter().map(|b| b * b).sum::<f32>();
+        let spread = |c: usize| strength * (common.0 * left(&common.1)).hypot(own.0[c] * left(&own.1));
         Grain {
             seed: hash::combine(frame, 0x6772_6169),
-            strength: look.grain * STRENGTH / pixel * faster,
+            strength,
+            spread: V3::new(spread(0), spread(1), spread(2)),
             common,
             own,
             fog: FOG * (faster - 1.0),
@@ -151,15 +162,31 @@ impl Grain {
             for (j, row) in lines.chunks_exact_mut(w).enumerate() {
                 for (g, out) in row.chunks_mut(LANES).enumerate() {
                     let c = V3x8::from_lanes(|l| out[l.min(out.len() - 1)]);
-                    let spread = |c: Fx8, few: Fx8, read: Fx8| ((c.max(Fx8::zero()) + read) * few).sqrt() * std::f32::consts::LN_2;
+                    let counted = |c: Fx8, n: Fx8, few: Fx8, read: Fx8, spread: f32| {
+                        let c = c.max(Fx8::zero());
+                        let one = ((c + read) * few).sqrt() * std::f32::consts::LN_2;
+                        (c + n * one).max(Fx8::zero()) * kept(c / (one * spread))
+                    };
                     let n = noise[j * groups + g];
-                    let more = V3x8::new(n.x * spread(c.x, few.x, read.x), n.y * spread(c.y, few.y, read.y), n.z * spread(c.z, few.z, read.z));
-                    let c = (c + more).to_lanes();
-                    out.iter_mut().zip(c).for_each(|(o, c)| *o = c.max(V3::ZERO));
+                    let c = V3x8::new(
+                        counted(c.x, n.x, few.x, read.x, self.spread.x),
+                        counted(c.y, n.y, few.y, read.y, self.spread.y),
+                        counted(c.z, n.z, few.z, read.z, self.spread.z),
+                    );
+                    out.iter_mut().zip(c.to_lanes()).for_each(|(o, c)| *o = c);
                 }
             }
         });
     }
+}
+
+/// What is left of light that lies so many times the spread of its noise above none, so that
+/// on average it is what it was although whatever falls below none is cut off.
+#[inline(always)]
+fn kept(above: Fx8) -> Fx8 {
+    // The mean of a bell that is cut off at zero, as a sum of its middle and what that adds.
+    let mean = above + ((above * -0.358 - 1.208) * above).exp() * 0.3989;
+    (above + LIFTED) / (mean + LIFTED)
 }
 
 /// One half of a bell of that spread in pixels, from its middle to where it is next to
@@ -220,7 +247,7 @@ mod tests {
         assert!((0.55..0.72).contains(&alike), "{alike}");
     }
 
-    /// Four times the light has twice the noise. Where none is there is still that of reading.
+    /// Four times the light has twice the noise. Where none is there is still some of reading.
     #[test]
     fn a_sensors_noise_grows_with_the_root_of_the_light() {
         let (w, h) = (1920, 64);
@@ -232,8 +259,26 @@ mod tests {
         };
         let [none, dark, grey, bright] = [0.0, 0.045, 0.18, 0.72].map(of);
         assert!((1.95..2.02).contains(&(bright / grey)) && (1.85..2.0).contains(&(grey / dark)), "{dark} {grey} {bright}");
-        // What would be less than no light is none, so half of it is cut off.
-        assert!((0.09..0.16).contains(&(none / grey)), "{none} {grey}");
+        assert!((0.02..0.05).contains(&(none / grey)), "{none} {grey}");
+    }
+
+    /// Noise makes the dark no lighter and no bluer, although nothing can be less than no light.
+    #[test]
+    fn noise_leaves_the_dark_as_dark_as_it_was() {
+        let (w, h) = (1920, 128);
+        let look = Look { grain: 0.35, response: Response::Sensor, ..Look::default() };
+        for light in [0.0, 0.0005, 0.002, 0.01] {
+            let mut px = vec![V3::splat(light); w * h];
+            let grain = Grain::new(&Camera::default(), &look, w, 3, 1e-4);
+            grain.count(&mut px, w, V3::new(1.6, 1.0, 1.9));
+            let mean = px.iter().fold(V3::ZERO, |a, &p| a + p) / px.len() as f32;
+            let read = (READ * 0.18).sqrt() * std::f32::consts::LN_2;
+            let spread = V3::new(1.6 * grain.spread.x, grain.spread.y, 1.9 * grain.spread.z) * read;
+            for c in 0..3 {
+                let lifted = (mean[c] - light) / spread[c];
+                assert!((-0.03..0.11).contains(&lifted), "light {light}, colour {c}: lifted by {lifted} of its noise");
+            }
+        }
     }
 
     /// The means over squares of the same size in the picture differ as much, however many
