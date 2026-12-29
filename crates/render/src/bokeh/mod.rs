@@ -18,6 +18,7 @@ mod parts;
 mod speck;
 mod spot;
 mod sun;
+mod uneven;
 
 use crate::frame::{Frame, Overlay, Settings};
 use crate::lens::Lens;
@@ -29,6 +30,7 @@ use em_scene::{Light, LightShape, Scene};
 use hidden::Hidden;
 use parts::Part;
 use spot::Spot;
+use uneven::Uneven;
 pub(crate) use spot::Image;
 pub use sun::SunSeen;
 
@@ -160,26 +162,27 @@ impl Bokeh {
     /// The lamps and the sun, some times each.
     fn shining(&self, r: &Prepared, set: &Settings) -> Vec<Spot> {
         let mut spots = vec![];
-        let mut add = |at: &dyn Fn(f32) -> Option<Spot>, light: &dyn Fn(&Spot) -> V3| {
+        let mut add = |at: &dyn Fn(f32) -> Option<Spot>, uneven: Uneven, light: &dyn Fn(&Spot) -> V3| {
             let far = at(0.0).zip(at(1.0)).map_or(0.0, |(a, b)| a.way(&b) * 0.5 * set.w as f32);
             for when in instants(far) {
                 let Some(mut spot) = at(when.s) else { continue };
                 (spot.light, spot.seed) = (light(&spot) / when.of as f32, set.seed);
-                spot.when = when;
+                (spot.when, spot.uneven) = (when, uneven);
                 if spot.light.luma() > 0.0 {
                     spots.push(spot);
                 }
             }
         };
         if let Some(sun) = &self.sun {
-            add(&|s| Spot::of_sun(&r.scene.camera, sun, s), &|spot| {
+            add(&|s| Spot::of_sun(&r.scene.camera, sun, s), Uneven::default(), &|spot| {
                 let (eye, d, _) = spot.sight();
                 sun.emit * r.scene.haze.map_or(V3::ONE, |h| media::through_haze(&h, eye, d, r.haze_ahead(&h, eye, d)))
             });
         }
         for (i, part) in self.lamps.iter().flat_map(|(i, parts)| parts.iter().map(move |part| (*i, part))) {
             let lamp = r.scene.items[i].light.expect("a lamp");
-            add(&|s| Spot::of_part(r.scene, i, part, s), &|spot| {
+            // All parts of one have the same bright side, as the whole has when it is smaller.
+            add(&|s| Spot::of_part(r.scene, i, part, s), Uneven::of(r.scene.items[i].id, r.scene.camera.flaws), &|spot| {
                 let (eye, d, dist) = spot.sight();
                 r.lights.radiance(lamp, eye, d, dist) * passes(r, eye, d, dist)
             });

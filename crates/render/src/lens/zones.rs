@@ -21,11 +21,13 @@ use std::f32::consts::{PI, TAU};
 const WAVES: usize = 10;
 /// How much the zones of a lens differ in width: two out of three are within this
 /// factor of the usual one.
-const WIDTHS: f32 = 1.45;
+const WIDTHS: f32 = 1.2;
 /// How much more light the dot of a lens with `zones` 1 has in a disc with this one of
-/// Fresnel's numbers, before `polish` makes it less clear.
-const DOT: f32 = 0.6;
-const NUMBER: f32 = 600.0;
+/// Fresnel's numbers, as a power of e: at f/8 such a disc is a twentieth of the picture
+/// wide. Two of fourteen photographs have one that is a fifth to three quarters brighter
+/// than the rest, and around it a ring that is a fifth to two fifths darker.
+const DOT: f32 = 0.7;
+const NUMBER: f32 = 200.0;
 
 /// Waves of a glass: how many there are to the radius of the pupil at f/2, and how deep
 /// each is, in radians.
@@ -61,9 +63,8 @@ impl Zones {
 mod tests {
     use super::*;
 
-    /// As in two of eight photographs of strings of lamps: a bright dot, a dark ring, a
-    /// bright one a third of the way out, and little beyond the half. All of that takes no
-    /// light and gives none.
+    /// A bright dot, a dark ring, a bright one a third of the way out, and little beyond the
+    /// half. All of that takes no light and gives none.
     #[test]
     fn zones_are_rings_around_a_dot() {
         assert!(Zones::new(&Make::default()).is_none());
@@ -77,9 +78,23 @@ mod tests {
             let far = own(0.7, 1.0).map(f32::abs).fold(0.0, f32::max);
             assert!((0.12..0.42).contains(&(-dark / DOT)) && (0.03..0.3).contains(&(bright / DOT)) && far < 0.12 * DOT, "{seed}: {dark} {bright} {far}");
             let mean = across(0.0, 2.0).map(|far| at(far, NUMBER, 0.0) * far).sum::<f32>() / across(0.0, 2.0).sum::<f32>();
-            assert!(mean.abs() < 0.004, "{seed}: {mean}");
+            assert!(mean.abs() < 0.03 * DOT, "{seed}: {mean}");
             // A larger disc has less of them, and so has that of a wide lamp.
             assert!(at(0.0, 4.0 * NUMBER, 0.0) < 0.4 * DOT && at(0.0, NUMBER, 0.15) < 0.4 * DOT, "{seed}");
+        }
+    }
+
+    /// Light goes aside behind zones half as wide as much as behind others after a quarter
+    /// of the way: that is one with four times Fresnel's number.
+    #[test]
+    fn narrow_zones_are_wide_ones_from_nearby() {
+        let lit = |k: f32, far: f32, number: f32, soft: f32| {
+            let zones = Zones(from_fn(|i| (k * (3.0 + 0.7 * i as f32), 0.1)));
+            zones.lit(far / k, number * k * k, soft / k).y
+        };
+        for (far, number, soft) in [(0.0, 60.0, 0.0), (0.3, 60.0, 0.05), (0.5, 400.0, 0.02)] {
+            let (wide, narrow) = (lit(1.0, far, number, soft), lit(2.0, far, number, soft));
+            assert!((wide - narrow).abs() < 1e-3 * wide.abs() && wide.abs() > 1e-3, "{wide} {narrow}");
         }
     }
 }

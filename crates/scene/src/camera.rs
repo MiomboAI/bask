@@ -30,7 +30,7 @@ pub struct Camera {
     pub panorama: bool,
 }
 
-/// Stop at which the iris begins to be smaller than the barrel.
+/// Stop at which the iris of the ordinary lens begins to be smaller than its barrel.
 const WIDE_OPEN: f32 = 2.8;
 
 impl Default for Camera {
@@ -89,9 +89,10 @@ impl Camera {
     }
     /// The rim of the barrel, which cuts the pupil at `field` half-widths
     /// from the middle of the picture: its radius and how far its centre lies
-    /// inwards, both in pupil radii.
+    /// inwards, both in pupil radii. A lens has just the barrel that its widest stop
+    /// needs: a slow one that is open as far as it goes cuts as much as a fast one.
     pub fn barrel(&self, field: f32) -> (f32, f32) {
-        let r = (self.fstop / WIDE_OPEN).max(1.0);
+        let r = (self.fstop / self.make.widest.unwrap_or(WIDE_OPEN)).max(1.0);
         (r, self.cat_eye * field * r)
     }
     /// Share of the pupil that the barrel leaves open at `field`.

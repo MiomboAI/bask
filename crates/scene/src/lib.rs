@@ -16,7 +16,7 @@ pub mod title;
 pub use camera::{Camera, Look, Response};
 pub use cloud::{Density, Volume};
 pub use light::{Backdrop, Env, Haze, Light, LightShape, Sky};
-pub use make::Make;
+pub use make::{Iris, Make};
 pub use material::{Material, Medium, Slot, SLOTS};
 pub use sound::Cue;
 pub use title::{Free, Title};

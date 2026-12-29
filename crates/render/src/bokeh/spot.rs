@@ -3,6 +3,7 @@
 
 use super::hidden::{MORE, RAYS};
 use super::parts::Part;
+use super::uneven::Uneven;
 use super::{When, SMALL};
 use crate::camera::stretch;
 use crate::lens::{open, Lens, Marks};
@@ -105,6 +106,8 @@ pub(super) struct Spot {
     pub when: When,
     /// Another one for every frame.
     pub seed: u32,
+    /// How its light is spread over the pupil.
+    pub uneven: Uneven,
     /// The share of the lens's errors that its disc shows, and whether that is no
     /// larger than what makes it.
     flaws: f32,
@@ -153,7 +156,7 @@ pub(super) struct Seen {
 impl Spot {
     fn new(image: Image, face: [V3; 3], area: f32) -> Spot {
         let area = area * image.square;
-        Spot { image, face, goal: Goal::Place, area, own: (area / PI).sqrt(), light: V3::ZERO, cover: 0.0, when: When::ONCE, seed: 0, flaws: 1.0, in_focus: false, open: false }
+        Spot { image, face, goal: Goal::Place, area, own: (area / PI).sqrt(), light: V3::ZERO, cover: 0.0, when: When::ONCE, seed: 0, uneven: Uneven::default(), flaws: 1.0, in_focus: false, open: false }
     }
 
     /// Item number `item` at shutter time `s`, if it is a lamp with a body.
@@ -336,7 +339,10 @@ impl Spot {
         let (r, g, b) = (of(0), of(1), of(2));
         let inside = V3x8::new(r.1, g.1, b.1);
         let open = V3x8::new(open(r.1, soft), open(g.1, soft), open(b.1, soft));
-        let share = glass.marks.bent(inside, open) * V3x8::new(r.0, g.0, b.0) * glass.marks.at(lens, g.2, (hx, hy));
+        // The light of a wide lamp comes through all of a patch, which is nearer to the middle
+        // of the pupil on the whole than the middle of the patch.
+        let nearer = (soft * soft + 1.0).recip();
+        let share = glass.marks.bent(inside, open) * V3x8::new(r.0, g.0, b.0) * glass.marks.at(lens, g.2, (hx, hy)) * self.uneven.at(g.2 .0 * nearer, g.2 .1 * nearer);
         Seen { share, x: g.2 .0, y: g.2 .1, inside: g.1.min(r.1).min(b.1) }
     }
 

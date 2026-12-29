@@ -4,6 +4,7 @@ use super::dust::{Dust, Speck};
 use super::polish::{Place, Polish};
 use super::ridges::{Ridges, Table};
 use super::rings::{self, Rings};
+use super::strokes::{strokes, Stroke};
 use super::{dust, Lens};
 use em_base::{Fx8, V3x8};
 use em_scene::Make;
@@ -14,6 +15,7 @@ pub struct Surface {
     ridges: Table,
     polish: Place,
     dust: Vec<Speck>,
+    strokes: Vec<Stroke>,
 }
 
 /// Those of the last few lenses. A film hardly has more.
@@ -26,7 +28,7 @@ impl Surface {
         if let Some((_, it)) = known.iter().find(|k| k.0 == *make) {
             return it.clone();
         }
-        let it = Arc::new(Surface { ridges: Table::new(make), polish: Place::new(make), dust: dust::specks(make) });
+        let it = Arc::new(Surface { ridges: Table::new(make), polish: Place::new(make), dust: dust::specks(make), strokes: strokes(make) });
         if known.len() == MOST {
             known.remove(0);
         }
@@ -35,12 +37,15 @@ impl Surface {
     }
 }
 
-/// Rings from its iris and from the mould of a glass, marks of polishing, and dust:
-/// all of that in one disc.
+/// Rings from its iris and from the mould of a glass, marks of polishing, dust, hairs and
+/// scratches: all of that in one disc.
 pub struct Marks {
     /// Radius of the pupil, by that at f/2, or by one that is as much wider than that of
     /// the lens itself goes (`Make::slow`).
     stop: f32,
+    /// How much nearer to the middle of the pupil the light of a wide lamp comes through on
+    /// the whole than the middle of the patch that sees it.
+    nearer: f32,
     rings: Rings,
     ridges: Ridges,
     polish: Polish,
@@ -61,12 +66,11 @@ impl Marks {
         let (px, py) = (x * self.stop, y * self.stop);
         let make = &lens.cam.make;
         let (gx, gy) = (px + hx * make.moulded, py + hy * make.moulded);
-        let (uneven, clear) = self.polish.at((px, py), (hx, hy));
-        let rings = (self.ridges.at((gx * gx + gy * gy).sqrt()) - V3x8::one()) * clear + V3x8::one();
+        let (rings, uneven) = (self.ridges.at((gx * gx + gy * gy).sqrt()), self.polish.at((px, py), (hx, hy)));
         // Coma gathers more light on the side of a disc that is further out, and glasses
         // that do not sit quite straight do so on one side of all.
         let [tx, ty] = make.slanted;
-        let slant = x * (hx * make.coma + tx) + y * (hy * make.coma + ty) + 1.0;
+        let slant = (x * (hx * make.coma + tx) + y * (hy * make.coma + ty)) * self.nearer + 1.0;
         let glass = rings * (uneven * slant * self.dust.passes((px, py), (hx, hy)));
         // A perfect lens has none of that, but the iris is there even so.
         (V3x8::one() + (glass - V3x8::one()) * lens.cam.flaws).max(V3x8::zero())
@@ -93,6 +97,39 @@ impl Lens<'_> {
         let stop = 2.0 * self.cam.make.slow() / self.cam.fstop;
         let number = rings::number(per_stop) / (stop * stop);
         let (wide, s) = (soft * stop, &self.surface);
-        Marks { stop, rings: Rings::new(per_stop, soft), ridges: Ridges::new(&s.ridges, number, wide), polish: Polish::new(&s.polish, number, wide), dust: Dust::new(&s.dust, number, wide) }
+        Marks { stop, nearer: 1.0 / (1.0 + soft * soft), rings: Rings::new(per_stop, soft), ridges: Ridges::new(&s.ridges, number, wide, stop), polish: Polish::new(&s.polish, number, wide), dust: Dust::new(&s.dust, &s.strokes, number, wide) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_scene::Camera;
+
+    /// What is on the glasses stays there when the iris closes. The smaller disc of the same
+    /// lamp shows the middle of the larger one.
+    #[test]
+    fn a_closed_iris_shows_the_middle_of_the_same_glasses() {
+        for (ridges, zones) in [(1.2, 0.0), (0.0, 0.6)] {
+            let make = Make { seed: 5, ridges, zones, polish: 1.5, dust: 3.0, widest: Some(4.0), slanted: [0.0; 2], coma: 0.0, ..Make::default() };
+            let open = Camera { fstop: 4.0, make, ..Camera::default() };
+            let closed = Camera { fstop: 8.0, ..open.clone() };
+            let (large, small) = (Lens::new(&open), Lens::new(&closed));
+            let (all, middle) = (large.marks(0.1, 0.04), small.marks(0.05, 0.08));
+            let film = (Fx8::splat(0.4), Fx8::splat(-0.2));
+            let points = (0..900).map(|i| ((i % 30) as f32 / 30.0 - 0.49, (i / 30) as f32 / 30.0 - 0.49)).filter(|(x, y)| x.hypot(*y) < 0.48);
+            let seen: Vec<(f32, f32)> = points
+                .map(|(x, y)| {
+                    let of = |m: &Marks, l: &Lens, k: f32| m.at(l, (Fx8::splat(k * x), Fx8::splat(k * y)), film).lane(0).y;
+                    (of(&all, &large, 1.0), of(&middle, &small, 2.0))
+                })
+                .collect();
+            // Rings give each disc as much light as it has without them, so that one of the
+            // two may be a little brighter.
+            let mean = |of: &dyn Fn(&(f32, f32)) -> f32| seen.iter().map(of).sum::<f32>() / seen.len() as f32;
+            let brighter = mean(&|v| v.1) / mean(&|v| v.0);
+            let (off, uneven) = (mean(&|v| (v.1 / brighter - v.0).powi(2)).sqrt(), mean(&|v| (v.0 - 1.0).powi(2)).sqrt());
+            assert!(off < 0.1 * uneven && uneven > 0.01 && (brighter - 1.0).abs() < 0.03, "{off} of {uneven}, {brighter}");
+        }
     }
 }

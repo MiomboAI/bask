@@ -7,6 +7,7 @@
 //! bright middle. Few specks lie where the iris is: light for another place on the
 //! film passes another part of the outer glasses, so no two discs show the same.
 
+use super::strokes::{Lines, Stroke};
 use em_base::hash::{combine, Rng};
 use em_base::{Fx8, LANES};
 use em_scene::Make;
@@ -27,24 +28,28 @@ pub struct Speck {
 /// So many specks lie on an ordinary lens, as far out as light for a corner passes at
 /// f/1.4.
 const SPECKS: f32 = 30.0;
-const FAR: f32 = 2.5;
+pub const FAR: f32 = 2.5;
 /// The outer glasses of a lens before and behind the iris, and two inner ones,
 /// which gather less.
-const GLASSES: [f32; 6] = [0.9, 0.9, 0.9, -0.75, -0.75, 0.3];
-/// The smallest speck, and the largest that nobody has wiped off.
+pub const GLASSES: [f32; 6] = [0.9, 0.9, 0.9, -0.75, -0.75, 0.3];
+/// The smallest speck, and the largest that nobody has wiped off: from an ordinary lens,
+/// and from one that somebody has used for years.
 const SIZES: (f32, f32) = (0.005, 0.03);
+const LARGEST: f32 = 0.045;
 
 /// Those on one lens.
 pub fn specks(make: &Make) -> Vec<Speck> {
-    let mut r = Rng::new(if make.seed == 0 { 0x6475_7374 } else { combine(0x6475_7374, make.seed) });
+    let used = make.seed != 0;
+    let mut r = Rng::new(if used { combine(0x6475_7374, make.seed) } else { 0x6475_7374 });
+    let (largest, darkest) = if used { (LARGEST, 0.9) } else { (SIZES.1, 0.43) };
     (0..(SPECKS * make.dust) as usize)
         .map(|_| {
             let (far, turn) = (FAR * r.f().sqrt(), TAU * r.f());
             Speck {
                 at: (far * turn.cos(), far * turn.sin()),
-                radius: (SIZES.0 * (1.0 - r.f()).powf(-0.6)).min(SIZES.1),
+                radius: (SIZES.0 * (1.0 - r.f()).powf(-0.6)).min(largest),
                 // Most are thin and let nearly all of it through.
-                dark: 0.03 + 0.4 * r.f().powi(3),
+                dark: 0.03 + (darkest - 0.03) * r.f().powi(3),
                 shift: GLASSES[(r.f() * GLASSES.len() as f32) as usize],
             }
         })
@@ -54,44 +59,63 @@ pub fn specks(make: &Make) -> Vec<Speck> {
 /// What less than this of the light makes brighter or darker nobody sees.
 const FAINT: f32 = 1.5e-3;
 
-/// The wave behind a speck that is dark in its middle and fades like a bell, once it
-/// has got to the film: the square of its radius is a number with an imaginary part
-/// there, the larger the smaller Fresnel's number is. Blurring it with the image of a
-/// lamp of the radius `soft` adds to the real part. What is taken from a wave of
-/// strength 1 at the squared distance `r2` is then `deep` times `near + i late` times
-/// `exp(-r2 (near + i late))`.
-struct Shadow {
+/// The wave behind something that is dark in its middle and fades like a bell, once it has
+/// got to the film: the square of its radius is a number with an imaginary part there, the
+/// larger the smaller Fresnel's number is. Blurring it with the image of a lamp of the
+/// radius `soft` adds to the real part. What is taken from a wave of strength 1 at the
+/// squared distance `r2` goes by `exp(-r2 (near + i late))`.
+pub struct Spread {
     near: f32,
     late: f32,
+}
+
+impl Spread {
+    pub fn of(radius: f32, number: f32, soft: f32) -> Spread {
+        let (wide, bent) = (radius * radius + 0.5 * soft * soft, 1.0 / (PI * number));
+        let whole = wide * wide + bent * bent;
+        Spread { near: wide / whole, late: -bent / whole }
+    }
+
+    /// How large `near + i late` is, and its angle.
+    pub fn strong(&self) -> f32 {
+        self.near.hypot(self.late)
+    }
+
+    pub fn phase(&self) -> f32 {
+        self.late.atan2(self.near)
+    }
+
+    /// How far out it can be told from nothing if it takes that much in its middle.
+    pub fn reach(&self, most: f32) -> f32 {
+        ((most / FAINT).ln().max(0.0) / self.near).sqrt()
+    }
+
+    /// Share of the light that is left if as much as `deep` is taken from the wave in the
+    /// middle, a part `turn` of a wave late.
+    #[inline(always)]
+    pub fn passes(&self, r2: Fx8, deep: f32, turn: f32) -> Fx8 {
+        let e = (r2 * -self.near).exp() * deep;
+        let (_, cos) = (r2 * -self.late + turn).sin_cos();
+        Fx8::one() - e * cos * 2.0 + e * e
+    }
+}
+
+/// That of a speck, which spreads to all sides.
+struct Shadow {
+    spread: Spread,
     deep: f32,
+    turn: f32,
 }
 
 impl Shadow {
     fn of(s: &Speck, number: f32, soft: f32) -> Shadow {
-        let own = s.radius * s.radius;
-        let (wide, bent) = (own + 0.5 * soft * soft, 1.0 / (PI * number));
-        let whole = wide * wide + bent * bent;
-        Shadow { near: wide / whole, late: -bent / whole, deep: s.dark * own }
-    }
-
-    /// How far out it can be told from nothing.
-    fn reach(&self) -> f32 {
-        let most = 2.0 * self.deep * self.near.hypot(self.late);
-        ((most / FAINT).ln().max(0.0) / self.near).sqrt()
-    }
-
-    /// Share of the light that is left.
-    #[inline(always)]
-    fn at(&self, r2: Fx8) -> Fx8 {
-        let e = (r2 * -self.near).exp() * self.deep;
-        let (sin, cos) = (r2 * -self.late).sin_cos();
-        let taken = e * (cos * self.near - sin * self.late);
-        Fx8::one() - taken * 2.0 + e * e * (self.near * self.near + self.late * self.late)
+        let spread = Spread::of(s.radius, number, soft);
+        Shadow { deep: s.dark * s.radius * s.radius * spread.strong(), turn: spread.phase(), spread }
     }
 }
 
-/// Shadows of specks in one disc, by eights.
-pub struct Dust(Vec<Eight>);
+/// Shadows of specks in one disc, by eights, and those of hairs and scratches.
+pub struct Dust(Vec<Eight>, Lines);
 
 struct Eight {
     at: [Fx8; 2],
@@ -103,14 +127,14 @@ struct Eight {
 impl Dust {
     /// `number` is Fresnel's for the disc at f/2 (`rings`), and `soft` the radius of the
     /// image of the lamp.
-    pub fn new(specks: &[Speck], number: f32, soft: f32) -> Dust {
+    pub fn new(specks: &[Speck], strokes: &[Stroke], number: f32, soft: f32) -> Dust {
         let shown = |s: &Speck| {
             let shadow = Shadow::of(s, number, soft);
-            (s.at, s.shift, shadow.reach(), shadow)
+            (s.at, s.shift, shadow.spread.reach(2.0 * shadow.deep), shadow)
         };
         let mut shown: Vec<_> = specks.iter().map(shown).filter(|s| s.2 > 0.0).collect();
         while shown.len() % LANES != 0 {
-            shown.push(((0.0, 0.0), 0.0, f32::NEG_INFINITY, Shadow { near: 1.0, late: 0.0, deep: 0.0 }));
+            shown.push(((0.0, 0.0), 0.0, f32::NEG_INFINITY, Shadow { spread: Spread { near: 1.0, late: 0.0 }, deep: 0.0, turn: 0.0 }));
         }
         let mut all = shown.into_iter();
         let mut eights = vec![];
@@ -120,24 +144,24 @@ impl Dust {
             let (at, shift, far) = ([of(&|l| some[l].0 .0), of(&|l| some[l].0 .1)], of(&|l| some[l].1), of(&|l| some[l].2));
             eights.push(Eight { at, shift, far, each: some.map(|s| s.3) });
         }
-        Dust(eights)
+        Dust(eights, Lines::new(strokes, number, soft))
     }
 
     /// Share of the light that dust lets through on the way by the pupil points `(x,
     /// y)` to `(hx, hy)` on the film.
     pub fn passes(&self, (x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8)) -> Fx8 {
-        let mut left = Fx8::one();
         // The points lie side by side: what is far from their middle is far from all.
         let middle = |v: Fx8| ((v.least() + v.most()) * 0.5, (v.most() - v.least()) * 0.5);
         let ([(px, wide), (py, high)], [(fx, more), (fy, up)]) = ([x, y].map(middle), [hx, hy].map(middle));
         let around = wide.hypot(high) + more.hypot(up);
+        let mut left = self.1.pass((x, y), (hx, hy), (px, py), (fx, fy), around);
         for s in &self.0 {
             let (dx, dy) = (s.shift * fx + px - s.at[0], s.shift * fy + py - s.at[1]);
             let near = (dx * dx + dy * dy).sqrt().lt(s.far + around);
             for l in near.each() {
                 let shift = s.shift.lane(l);
                 let (dx, dy) = (x + hx * shift - s.at[0].lane(l), y + hy * shift - s.at[1].lane(l));
-                left *= s.each[l].at(dx * dx + dy * dy);
+                left *= s.each[l].spread.passes(dx * dx + dy * dy, s.each[l].deep, s.each[l].turn);
             }
         }
         left
@@ -154,7 +178,7 @@ mod tests {
         let at = |i: i32| (i as f32 + 0.5) / N as f32 * 2.0 - 1.0;
         let all = (0..N * N).map(|i| (at(i % N), at(i / N))).filter(|(x, y)| x * x + y * y < 1.0);
         let s = Fx8::splat;
-        let dust = Dust::new(&specks(&Make::default()), number, soft);
+        let dust = Dust::new(&specks(&Make::default()), &[], number, soft);
         all.map(|(x, y)| dust.passes((s(x), s(y)), (s(field), s(0.0))).lane(0)).collect()
     }
 
@@ -177,7 +201,7 @@ mod tests {
     fn small_specks_are_rings_and_large_ones_spots() {
         let alone = |radius: f32, r: f32| {
             let speck = Speck { at: (0.0, 0.0), radius, dark: 0.9, shift: 0.0 };
-            Dust::new(&[speck], 500.0, 0.004).passes((Fx8::splat(r), Fx8::zero()), (Fx8::zero(), Fx8::zero())).lane(0)
+            Dust::new(&[speck], &[], 500.0, 0.004).passes((Fx8::splat(r), Fx8::zero()), (Fx8::zero(), Fx8::zero())).lane(0)
         };
         let ring = 1.0 / 1000f32.sqrt();
         assert!(alone(0.01, 0.0) > 0.95 && alone(0.01, ring) < 0.85, "{} {}", alone(0.01, 0.0), alone(0.01, ring));

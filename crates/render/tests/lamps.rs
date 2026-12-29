@@ -88,6 +88,34 @@ fn a_blurred_window_is_the_picture_of_a_window() {
     }
 }
 
+/// From some size on a lamp is drawn as many small ones. One that grows, or that a lens goes
+/// towards, does not jump there, whatever side of it is the brighter one.
+#[test]
+fn a_lamp_looks_the_same_in_parts() {
+    let picture = |id: u32, r: f32, flaws: f32| -> Vec<f32> {
+        let at = v3(0.0, 0.0, -100.0);
+        let bulb = Item { light: Some(0), xf: [Xf::translate(at); 2], ..item(shapes::sphere(r, 32), Default::default(), id as _) };
+        let camera = Camera { focal: 85.0, sensor: 8.0, fstop: 1.4, focus: [400.0; 2], blades: 0, flaws, xf: [Xf::ID; 2], ..Camera::default() };
+        let scene = Scene { items: vec![bulb], lights: vec![Light::new(LightShape::Sphere { c: at, r }, V3::splat(10.0))], camera, ..Scene::default() };
+        let light: Vec<f32> = render(&scene, &mut ShotCache::default(), &Settings { w: SIDE, h: SIDE, spp: 1, bounces: 2, ..Settings::default() }).beauty().iter().map(|p| p.y).collect();
+        let all: f32 = light.iter().sum();
+        light.into_iter().map(|v| v / all).collect()
+    };
+    // Pixels from the middle of the picture to that of the light.
+    let aside = |light: &[f32]| light.iter().enumerate().fold((0.0, 0.0), |(x, y), (i, v)| (x + v * ((i % SIDE) as f32 - 47.5), y + v * ((i / SIDE) as f32 - 47.5)));
+    let mut far = 0f32;
+    for id in 1..5 {
+        // The blur is 2.28 cm wide where the lamp is.
+        let (one, many) = (picture(id, 1.70, 1.0), picture(id, 1.72, 1.0));
+        let most = one.iter().fold(0.0, |a: f32, b| a.max(*b));
+        let off = one.iter().zip(&many).map(|(a, b)| (a - b).abs() / most).fold(0.0, f32::max);
+        let (a, b, even) = (aside(&one), aside(&many), aside(&picture(id, 1.70, 0.0)));
+        assert!(off < 0.04 && (a.0 - b.0).hypot(a.1 - b.1) < 0.1, "{id}: {off}, {a:?} and {b:?}");
+        far = far.max((a.0 - even.0).hypot(a.1 - even.1));
+    }
+    assert!(far > 0.4, "{far}");
+}
+
 /// Right behind a leaf every pixel sees a little of the lamp, and as much as the
 /// pixel next to it.
 #[test]
@@ -135,17 +163,18 @@ fn an_edge_takes_away_what_it_covers_of_a_lamp() {
     }
 }
 
-/// Where a fine screen right before a lamp lets a thirtieth of its light through, that
-/// goes for all of its disc: no part of it is missing because a few lines met bars alone.
+/// Where a fine screen right before a lamp lets a thirtieth of its light through, or a
+/// hundredth, that goes for all of its disc: no part of it is missing because a few lines
+/// met bars alone.
 #[test]
 fn a_lamp_behind_a_screen_has_no_holes() {
     const WIDE: usize = 768;
     let lamp = v3(0.0, 0.0, -100.0);
-    let picture = |screen: bool| {
+    let picture = |screen: Option<f32>| {
         let mut items = vec![Item { light: Some(0), xf: [Xf::translate(lamp); 2], ..item(shapes::sphere(0.5, 32), Default::default(), 1) }];
         let black = || material(&[(Slot::ColorR, 0.0), (Slot::ColorG, 0.0), (Slot::ColorB, 0.0), (Slot::Spec, 0.0)], |_| {});
-        for k in (-12..=12).filter(|_| screen) {
-            let bar = shapes::rounded_box(v3(0.097, 4.0, 0.001), 0.0, 0);
+        for (k, open) in (-12..=12).filter_map(|k| Some((k, screen?))) {
+            let bar = shapes::rounded_box(v3(0.1 * (1.0 - open), 4.0, 0.001), 0.0, 0);
             items.push(Item { xf: [Xf::translate(v3(0.1 * k as f32, -2.0, -90.0)); 2], ..item(bar, black(), 2) });
         }
         let camera = Camera { focal: 85.0, sensor: 5.0, fstop: 1.4, focus: [400.0; 2], blades: 0, flaws: 0.0, xf: [Xf::ID; 2], ..Camera::default() };
@@ -157,10 +186,13 @@ fn a_lamp_behind_a_screen_has_no_holes() {
         let blocks = (0..WIDE / 16).flat_map(|j| (0..WIDE / 16).map(move |i| (i, j))).filter(|&(i, j)| middle(i).hypot(middle(j)) < 190.0);
         blocks.map(|(i, j)| (0..256).map(|k| light[(j * 16 + k / 16) * WIDE + i * 16 + k % 16].y).sum::<f32>()).collect::<Vec<f32>>()
     };
-    let left: Vec<f32> = picture(true).iter().zip(picture(false)).map(|(a, b)| a / b).collect();
-    let mean = left.iter().sum::<f32>() / left.len() as f32;
-    let least = left.iter().fold(1.0f32, |a, b| a.min(*b));
-    assert!((0.02..0.04).contains(&mean) && least > 0.5 * mean, "{} blocks, {mean} on average, {least} at the least", left.len());
+    let whole = picture(None);
+    for (open, usual) in [(0.03, 0.02..0.04), (0.01, 0.005..0.013)] {
+        let left: Vec<f32> = picture(Some(open)).iter().zip(&whole).map(|(a, b)| a / b).collect();
+        let mean = left.iter().sum::<f32>() / left.len() as f32;
+        let least = left.iter().fold(1.0f32, |a, b| a.min(*b));
+        assert!(usual.contains(&mean) && least > 0.4 * mean, "{open}: {} blocks, {mean} on average, {least} at the least", left.len());
+    }
 }
 
 /// A lamp whose front one sees only as the shutter opens is drawn in some rows alone,

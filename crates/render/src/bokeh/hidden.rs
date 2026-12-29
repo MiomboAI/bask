@@ -18,6 +18,7 @@ use em_base::hash::combine;
 use em_base::{par, Fx8, Mx8, V3x8, LANES, V3};
 use em_field::Machine;
 use em_geo::Lines;
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// Rays by which eight pixels find out whether something stands before a lamp, over
@@ -47,6 +48,9 @@ const WRONG: f32 = 1.2;
 const BLOCK: usize = 16;
 const APART: [usize; 4] = [16, 8, CAREFUL, 2];
 const CAREFUL: usize = 4;
+/// Holes may be some blocks wide. What is asked again on one side of them raises doubts
+/// further in.
+const ROUNDS: usize = 4;
 /// Where nobody has asked.
 const UNASKED: V3 = V3::splat(-1.0);
 
@@ -68,9 +72,16 @@ impl Hidden {
         let each: Vec<(usize, usize)> = of.iter().enumerate().flat_map(|(i, rows)| blocks(rows).map(move |k| (i, k * BLOCK))).collect();
         let mut asked = par::map(each.len(), |k| ask(lamps[each[k].0], r, each[k].1, size)).into_iter();
         let mut asked: Vec<Hidden> = of.iter().map(|rows| Hidden { first: blocks(rows).start * BLOCK, rows: asked.by_ref().take(blocks(rows).len()).flatten().collect() }).collect();
-        let doubts: Vec<(usize, (usize, usize))> = par::map(asked.len(), |i| asked[i].doubts()).into_iter().enumerate().flat_map(|(i, all)| all.into_iter().map(move |at| (i, at))).collect();
-        let found = par::map(doubts.len(), |k| block(lamps[doubts[k].0], r, doubts[k].1, size, true, &mut (Machine::default(), vec![])));
-        doubts.iter().zip(found).for_each(|(&(i, at), found)| asked[i].put(at, &found));
+        let mut again = HashSet::new();
+        for _ in 0..ROUNDS {
+            let doubts = par::map(asked.len(), |i| asked[i].doubts()).into_iter().enumerate().flat_map(|(i, all)| all.into_iter().map(move |at| (i, at)));
+            let doubts: Vec<(usize, (usize, usize))> = doubts.filter(|at| again.insert(*at)).collect();
+            if doubts.is_empty() {
+                break;
+            }
+            let found = par::map(doubts.len(), |k| block(lamps[doubts[k].0], r, doubts[k].1, size, true, &mut (Machine::default(), vec![])));
+            doubts.iter().zip(found).for_each(|(&(i, at), found)| asked[i].put(at, &found));
+        }
         let each: Vec<(usize, usize)> = of.iter().enumerate().flat_map(|(i, rows)| rows.clone().map(move |row| (i, row))).collect();
         let mut evened = par::map(each.len(), |k| {
             let (i, row) = each[k];

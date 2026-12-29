@@ -9,8 +9,7 @@
 //! it is still in place when it gets to the film. What waves finely has parted the light
 //! into bright and dark by then. So a disc shows hardly more than waves of one length,
 //! the one at which that is done just once (`parted`), and finer ones as far as the lamp
-//! does not blur them. Nor are the rings of `ridges` as clear in one part of it as in
-//! another.
+//! does not blur them.
 
 use em_base::hash::Rng;
 use em_base::Fx8;
@@ -33,8 +32,6 @@ const SIDE: usize = 512;
 const DEEP: f32 = 0.028;
 const LONG: f32 = 0.06;
 const MORE: f32 = 0.9;
-/// How clear rings are on the whole, and how much that differs from place to place.
-const CLEAR: (f32, f32) = (0.6, 0.5);
 /// How far light for the side of the picture passes from that for its middle, on
 /// the first and on the last glass of the lens, and where the pattern of each begins
 /// in an ordinary one.
@@ -150,19 +147,14 @@ impl Polish {
     }
 
     /// How much brighter than on the whole it is where light comes by the pupil points
-    /// `(x, y)` to `(hx, hy)` on the film, and how clear rings are there.
-    pub fn at(&self, (x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8)) -> (Fx8, Fx8) {
-        let Some((place, deep)) = &self.0 else { return (Fx8::one(), Fx8::splat(CLEAR.0)) };
+    /// `(x, y)` to `(hx, hy)` on the film.
+    pub fn at(&self, (x, y): (Fx8, Fx8), (hx, hy): (Fx8, Fx8)) -> Fx8 {
+        let Some((place, deep)) = &self.0 else { return Fx8::one() };
         let ([x, y], [hx, hy]) = ([x, y].map(|v| v.to_array()), [hx, hy].map(|v| v.to_array()));
-        let mut clear = [0.0; 8];
-        let bright = from_fn(|l| {
+        Fx8::from_array(from_fn(|l| {
             let [a, b] = from_fn(|k| place.at(k, x[l] + hx[l] * GLASSES[k].0, y[l] + hy[l] * GLASSES[k].0));
-            // Rings are where the light is as wide as on the first glass.
-            let own = a.to_array();
-            clear[l] = (CLEAR.0 + CLEAR.1 * std::f32::consts::FRAC_1_SQRT_2 * (own[SIZES - 2] + own[SIZES - 1])).clamp(0.0, 1.3);
             1.0 + ((a + b) * *deep).sum()
-        });
-        (Fx8::from_array(bright), Fx8::from_array(clear))
+        }))
     }
 }
 
@@ -176,7 +168,7 @@ mod tests {
         const N: usize = 80;
         let at = |i: usize| (i as f32 + 0.5) / N as f32 * 2.0 - 1.0;
         let polish = Polish::new(&Place::new(&Make::default()), number, soft);
-        let of = |x: f32, y: f32| polish.at((Fx8::splat(x), Fx8::splat(y)), (Fx8::splat(field), Fx8::zero())).0.lane(0);
+        let of = |x: f32, y: f32| polish.at((Fx8::splat(x), Fx8::splat(y)), (Fx8::splat(field), Fx8::zero())).lane(0);
         let mut squares = [[0.0; 2]; 25];
         let mut all = vec![];
         for (i, j) in (0..N * N).map(|n| (n % N, n / N)).filter(|(i, j)| at(*i).hypot(at(*j)) < 1.0) {

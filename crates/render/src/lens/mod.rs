@@ -5,14 +5,17 @@
 //! in half-widths of the picture, both x right and y up as the camera sees.
 
 mod dust;
+mod iris;
 mod marks;
 mod polish;
 mod ridges;
 mod rings;
+mod strokes;
 mod zones;
 
 use em_base::{sampler, Fx8, Ix8, LANES};
 use em_scene::Camera;
+use iris::Outline;
 pub use marks::Marks;
 use marks::Surface;
 use std::f32::consts::{PI, TAU};
@@ -62,9 +65,11 @@ const ROOM: f32 = 0.6;
 pub struct Lens<'a> {
     cam: &'a Camera,
     surface: Arc<Surface>,
-    /// Angle between iris blades and how round the opening still is.
+    /// Angle between iris blades and how round the opening still is, or its outline if
+    /// they are not alike.
     sector: f32,
     round: f32,
+    outline: Option<Outline>,
     spherical: f32,
     zonal: f32,
     curvature: f32,
@@ -78,12 +83,14 @@ impl<'a> Lens<'a> {
         let (n, k, own) = (cam.fstop, cam.flaws, &cam.make);
         let (open, spherical, zonal) = make(cam.focal);
         let open = (own.widest.unwrap_or(open) / n).min(WIDER);
+        // Curved blades hold a circle for a stop or two below wide open.
+        let round = if cam.blades < 3 { 1.0 } else { (1.0 - (n / own.iris.from).log2() / own.iris.over).clamp(own.iris.least, 1.0) };
         let mut lens = Lens {
             cam,
             surface: Surface::of(own),
             sector: TAU / cam.blades.max(3) as f32,
-            // Curved blades hold a circle for a stop or two below wide open.
-            round: if cam.blades < 3 { 1.0 } else { (1.0 - (n / own.iris.from).log2() / own.iris.over).clamp(own.iris.least, 1.0) },
+            round,
+            outline: Outline::new(own, cam.blades, round),
             spherical: k * (own.spherical * spherical + own.bent) * open.powi(3),
             zonal: k * own.zonal * zonal * open.powi(7),
             curvature: k * CURVATURE / n,
@@ -92,7 +99,7 @@ impl<'a> Lens<'a> {
         };
         let angles = Ix8::from_array(std::array::from_fn(|i| i as i32)).to_float() * (lens.sector / LANES as f32);
         let (y, x) = angles.sin_cos();
-        lens.iris = lens.edge(x, y).sq().sum() / LANES as f32;
+        lens.iris = lens.outline.as_ref().map_or_else(|| lens.edge(x, y).sq().sum() / LANES as f32, Outline::area);
         lens
     }
 
@@ -125,6 +132,9 @@ impl<'a> Lens<'a> {
     pub fn edge(&self, x: Fx8, y: Fx8) -> Fx8 {
         if self.round >= 1.0 {
             return Fx8::one();
+        }
+        if let Some(outline) = &self.outline {
+            return outline.at(x, y);
         }
         let a = y.atan2(x) / self.sector + self.cam.make.iris.turn;
         let straight = Fx8::splat((self.sector * 0.5).cos()) / ((a - a.round()) * self.sector).cos();

@@ -37,19 +37,18 @@ const NUMBERS: (f32, f32) = (6.0, 6000.0);
 const ROWS: f32 = 8.0;
 const ACROSS: usize = 512;
 const FAR: f32 = 2.0;
+/// However deep they are, light does not gather more than by this power of e.
+const MOST: f32 = 1.5;
+/// Rings of the open pupil, all as large, over which the light of a disc is summed up.
+const PARTS: usize = 256;
 
 type Groups = [V3; GROUPS];
 
-/// The dot in their middle, where the tool lifted off: its radius.
-const DOT: f32 = 0.03;
-
-/// How much brighter each group makes it than it would be, and how far the dot delays
-/// the light.
+/// How much brighter each group makes it than it would be.
 pub struct Table {
     rows: Vec<[Groups; ACROSS + 1]>,
     /// Ridges to the radius.
     many: f32,
-    dot: f32,
     /// What polishing has made of them on another glass.
     zones: Option<Zones>,
 }
@@ -58,7 +57,7 @@ impl Table {
     pub fn new(make: &Make) -> Table {
         let zones = Zones::new(make);
         if make.ridges == 0.0 {
-            return Table { rows: vec![], many: make.feed, dot: 0.0, zones };
+            return Table { rows: vec![], many: make.feed, zones };
         }
         let mut r = Rng::new(combine(0x6f6e_696f, make.seed));
         let slow: [(f32, f32, f32); 3] = from_fn(|_| (0.5 + 2.0 * r.f(), TAU * r.f(), r.gauss()));
@@ -86,27 +85,15 @@ impl Table {
             })
         };
         let mut rows: Vec<_> = (0..=((NUMBERS.1 / NUMBERS.0).log2() * ROWS) as usize + 1).map(row).collect();
-        // As uneven as wanted over the pupil at f/2, on average over the numbers of large
-        // discs: by itself a feed may show no trace at one of them.
+        // As uneven as wanted over the pupil at f/2 in that one of the large discs which shows
+        // most of them: in others the same feed may leave no trace.
         let of = |number: f32| ((number / NUMBERS.0).log2() * ROWS) as usize;
-        let large = rows[of(LARGE.0)..of(LARGE.1)].iter().flat_map(|row| row[..ACROSS / FAR as usize].iter().enumerate());
-        let (squares, area) = large.fold((0.0, 0.0), |(s, a), (x, all)| (s + all.iter().map(|v| v.y).sum::<f32>().powi(2) * x as f32, a + x as f32));
-        let high = make.ridges * UNEVEN / (squares / area).sqrt().max(1e-9);
+        let across = ACROSS / FAR as usize;
+        let squares = |row: &[Groups; ACROSS + 1]| row[..across].iter().enumerate().map(|(x, all)| all.iter().map(|v| v.y).sum::<f32>().powi(2) * x as f32).sum::<f32>();
+        let most = rows[of(LARGE.0)..of(LARGE.1)].iter().map(squares).fold(1e-12, f32::max);
+        let high = make.ridges * UNEVEN / (most / (0.5 * (across * across) as f32)).sqrt();
         rows.iter_mut().flatten().flatten().for_each(|v| *v = *v * high);
-        Table { rows, many: make.feed, dot: make.dot, zones }
-    }
-
-    /// How much brighter the dot makes it so `far` from the middle: a bump that light
-    /// is a little late behind gathers it, and there are rings around that
-    /// (`dust::shadow` has the same for what keeps light out).
-    fn lit(&self, far: f32, number: f32, soft: f32) -> V3 {
-        let own = DOT * DOT;
-        over_bands(|wave| {
-            let (wide, bent) = (own + 0.5 * soft * soft, wave / (band_mean() * PI * number));
-            let whole = wide * wide + bent * bent;
-            let (sin, cos) = (far * far * bent / whole).sin_cos();
-            2.0 * self.dot * own / whole * (-far * far * wide / whole).exp() * (bent * cos - wide * sin)
-        })
+        Table { rows, many: make.feed, zones }
     }
 }
 
@@ -116,8 +103,9 @@ pub struct Ridges(Vec<V3>);
 
 impl Ridges {
     /// Those with Fresnel's `number`, at f/2. The lamp has an image of the radius
-    /// `soft`, in radii of the pupil there, which blurs the rings, the finest first.
-    pub fn new(table: &Table, number: f32, soft: f32) -> Ridges {
+    /// `soft`, in radii of the pupil there, which blurs the rings, the finest first. The
+    /// lens is open as far as `stop`, in the same radii.
+    pub fn new(table: &Table, number: f32, soft: f32, stop: f32) -> Ridges {
         let left: [f32; GROUPS] = from_fn(|g| (-0.5 * (PI * table.many * MIDDLE[g] * soft).powi(2)).exp());
         let ridges = !table.rows.is_empty() && left[0] >= 0.02;
         if number < NUMBERS.0 || !ridges && table.zones.is_none() {
@@ -131,11 +119,21 @@ impl Ridges {
             if !ridges {
                 return zones;
             }
-            let dot = if table.dot != 0.0 { table.lit(far, number, soft) } else { V3::ZERO };
-            (0..GROUPS).fold(zones + dot, |sum, g| sum + rows[0][i][g] * (left[g] * (1.0 - on)) + rows[1][i][g] * (left[g] * on))
+            (0..GROUPS).fold(zones, |sum, g| sum + rows[0][i][g] * (left[g] * (1.0 - on)) + rows[1][i][g] * (left[g] * on))
         };
         // Deep ones add up like delays do, and never take more light than there is.
-        Ridges((0..=ACROSS).map(|i| of(i).map(f32::exp)).collect())
+        let deep = |v: f32| (MOST * (v / MOST).tanh()).exp();
+        let rings = Ridges((0..=ACROSS).map(|i| of(i).map(deep)).collect());
+        // Light only goes elsewhere: what one ring has more, the others have less.
+        let all = (0..PARTS).fold(V3::ZERO, |sum, i| sum + rings.near(stop * ((i as f32 + 0.5) / PARTS as f32).sqrt()));
+        let even = all.map(|v| PARTS as f32 / v);
+        Ridges(rings.0.into_iter().map(|v| v * even).collect())
+    }
+
+    fn near(&self, far: f32) -> V3 {
+        let x = (far * (1.0 / FAR)).min(0.9999) * ACROSS as f32;
+        let (i, on) = (x as usize, x.fract());
+        self.0[i] * (1.0 - on) + self.0[i + 1] * on
     }
 
     /// Where the light has come by `far` from the middle, in the same radii.
@@ -143,11 +141,7 @@ impl Ridges {
         if self.0.is_empty() {
             return V3x8::one();
         }
-        let x = ((far * (1.0 / FAR)).min(Fx8::splat(0.9999)) * ACROSS as f32).to_array();
-        V3x8::from_lanes(|l| {
-            let (i, on) = (x[l] as usize, x[l].fract());
-            self.0[i] * (1.0 - on) + self.0[i + 1] * on
-        })
+        V3x8::from_lanes(|l| self.near(far.lane(l)))
     }
 }
 
@@ -158,7 +152,7 @@ mod tests {
     /// The light of a disc from its middle outwards, less one: its mean, its spread, and
     /// whether bright lines stand out (above 0) or dark ones.
     fn disc(make: &Make, number: f32, soft: f32) -> (f32, f32, f32) {
-        let rings = Ridges::new(&Table::new(make), number, soft);
+        let rings = Ridges::new(&Table::new(make), number, soft, 1.0);
         let all: Vec<(f32, f32)> = (0..2000).map(|i| (i as f32 + 0.5) / 2000.0).map(|far| (rings.at(Fx8::splat(far)).lane(0).y - 1.0, far)).collect();
         let mean = |of: &dyn Fn(f32) -> f32| all.iter().map(|(v, w)| of(*v) * w).sum::<f32>() / all.iter().map(|v| v.1).sum::<f32>();
         let off = mean(&|v| v);
@@ -174,11 +168,60 @@ mod tests {
                 let (off, rings, _) = disc(&make, number, 0.0);
                 assert!(off.abs() < 0.015 && rings < 0.12, "{feed}, {number}: {off} {rings}");
             }
-            let large = [150.0, 210.0, 300.0, 420.0, 600.0].map(|n| disc(&make, n, 0.0).1.powi(2)).iter().sum::<f32>() / 5.0;
-            assert!((0.6..1.6).contains(&(large.sqrt() / UNEVEN)), "{feed}: {}", large.sqrt());
+            let large = [150.0, 210.0, 300.0, 420.0, 600.0].map(|n| disc(&make, n, 0.0).1).into_iter().fold(0.0, f32::max);
+            assert!((0.7..1.2).contains(&(large / UNEVEN)), "{feed}: {large}");
             // A wide lamp has none, and a lens without ridges neither.
             assert!(disc(&make, 300.0, 0.5).1 < 1e-3 && disc(&Make { ridges: 0.0, ..make }, 300.0, 0.0).1 == 0.0);
         }
+    }
+
+    /// Broad zones are strong in small discs. Even there, and however far the iris is
+    /// closed, a disc has all of its light and no more than that, no white-hot dot and no
+    /// place without any.
+    #[test]
+    fn small_discs_have_all_their_light_too() {
+        for seed in 1..13 {
+            for (zones, ridges) in [(1.1, 0.0), (2.2, 0.0), (-1.3, 0.0), (0.0, 1.5)] {
+                let table = Table::new(&Make { seed, zones, wide: 5.0, ridges, feed: 12.0, ..Make::default() });
+                for number in [60.0, 120.0, 250.0, 600.0] {
+                    for stop in [1.0, 0.5, 0.25] {
+                        let rings = Ridges::new(&table, number, 0.0, stop);
+                        let across = |i: usize| stop * (i as f32 + 0.5) / 2000.0;
+                        let (sum, all) = (0..2000).map(across).fold((0.0, 0.0), |(s, a), far| (s + rings.at(Fx8::splat(far)).lane(0).y * far, a + far));
+                        let least = (0..500).map(|i| rings.at(Fx8::splat(stop * i as f32 / 500.0)).lane(0).y).fold(f32::MAX, f32::min);
+                        let dot = rings.at(Fx8::zero()).lane(0).y;
+                        assert!((sum / all - 1.0).abs() < 0.01 && dot < 5.5 && least > 0.1, "{seed}, {zones}, {ridges}, {number}, {stop}: {} {dot} {least}", sum / all);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The clearest rings in photographs of lamps are three hundredths brighter and darker than
+    /// what is between them, but for a dot in the middle and the ring next to it.
+    #[test]
+    fn no_lens_has_deep_rings() {
+        let mut some = 0;
+        for n in 1..=99 {
+            let make = Make::number(n, 2.8).0;
+            if make.ridges == 0.0 && make.zones == 0.0 {
+                continue;
+            }
+            some += 1;
+            let table = Table::new(&make);
+            // Wide open, and closed by a stop.
+            for stop in [0.714, 0.505] {
+                for own in [150.0, 250.0, 400.0, 600.0] {
+                    let rings = Ridges::new(&table, own / (stop * stop), 0.0, stop);
+                    let all: Vec<(f32, f32)> = (600..2000).map(|i| (i as f32 + 0.5) / 2000.0).map(|far| (rings.at(Fx8::splat(far * stop)).lane(0).y, far)).collect();
+                    let mean = |of: &dyn Fn(f32) -> f32| all.iter().map(|(v, w)| of(*v) * w).sum::<f32>() / all.iter().map(|v| v.1).sum::<f32>();
+                    let off = mean(&|v| v);
+                    let deep = mean(&|v| (v - off).powi(2)).sqrt() / off;
+                    assert!(deep < if make.zones == 0.0 { 0.045 } else { 0.055 }, "lens {n} at {own}, open to {stop}: {deep}");
+                }
+            }
+        }
+        assert!((20..42).contains(&some), "{some} of 99 have any");
     }
 
     /// Light that is not yet far from wide grooves is even, with thin bright lines.
