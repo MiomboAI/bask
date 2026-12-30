@@ -257,7 +257,7 @@ mod tests {
         let (w, h) = (151, 300);
         let noisy = |i: usize| (i.wrapping_mul(2_654_435_761) >> 23) as u8;
         let picture = |deep: usize, noise: usize| -> Vec<u8> {
-            let value = |y: usize, i: usize| if (i / deep).abs_diff(70) + y.abs_diff(150) < 60 { 200 } else { (y / 3) as u8 + noisy(y * w * deep + i) % noise as u8 };
+            let value = |y: usize, i: usize| if (i / deep).abs_diff(70) + y.abs_diff(150) < 60 { 200 } else { (noisy(y * w * deep + i) % noise as u8).wrapping_add((y / 3) as u8) };
             (0..h).flat_map(|y| (0..w * deep).map(move |i| value(y, i))).collect()
         };
         for noise in [1, 9, 255] {
