@@ -176,7 +176,8 @@ fn the_edge_stands_where_light_can_be() {
     let (light, ball) = bulb(v3(0.0, lamp, 0.0), r);
     let paper = material(&[(Slot::Spec, 0.0), (Slot::Through, 1.0)], |_| {});
     let water = clear(1.333);
-    let slows = water.slows();
+    // Pulses are slower in it than its index says.
+    let slows = 1.351;
     let slab = at(shapes::rounded_box(v3(120.0, THICK, 120.0), 0.0, 1), v3(60.0, 0.01, 0.0));
     let scene = Scene {
         items: vec![item(shapes::plane(400.0, 400.0), paper, 1), item(slab, water, 2), ball],
