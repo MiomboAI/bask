@@ -27,6 +27,17 @@ const NONE: u32 = u32::MAX;
 /// The piece that stands for what is behind everything.
 const NOTHING: u32 = 0;
 
+/// When a piece has its turn among those that begin in the same band. What is near comes first: the rest is hidden then before it costs
+/// anything.
+#[derive(Copy, Clone, PartialEq)]
+pub enum Turn {
+    /// It is in the nearer half of what it belongs to, or in the farther one.
+    First,
+    Second,
+    /// One sees its back, and most of those are hidden by what they belong to.
+    Last,
+}
+
 /// A piece whose rows have not come yet.
 struct Waiting {
     corners: [u32; 4],
@@ -42,15 +53,14 @@ pub struct Raster {
     room: usize,
     pub corners: Vec<Corner>,
     waiting: Vec<Waiting>,
-    /// The first piece that begins in every band. What faces away comes last: most of it is hidden by what it
-    /// belongs to.
-    begin: [Vec<u32>; 2],
+    /// The first piece that begins in every band, for each turn.
+    begin: [Vec<u32>; 3],
     /// Pieces that are ready, and which numbers are free for others.
     ready: Vec<Piece>,
     free: Vec<u32>,
     /// Those that go on below the band at hand, and those that have ended in it and in the one before but fill
     /// blocks there.
-    live: [Vec<u32>; 2],
+    live: [Vec<u32>; 3],
     ended: [Vec<u32>; 2],
     /// Whether the piece at hand fills any block.
     filled: bool,
@@ -85,10 +95,10 @@ impl Raster {
             room,
             corners: vec![],
             waiting: vec![],
-            begin: [vec![NONE; bands], vec![NONE; bands]],
+            begin: from_fn(|_| vec![NONE; bands]),
             ready: vec![Piece::nothing()],
             free: vec![],
-            live: [vec![], vec![]],
+            live: from_fn(|_| vec![]),
             ended: [vec![], vec![]],
             filled: false,
             whole: vec![NOTHING; KEPT * room],
@@ -110,15 +120,15 @@ impl Raster {
         self.waiting.reserve(pieces);
     }
 
-    /// Take a piece between four corners in turn, of which the last two are the same if it has three. `behind` tells that
-    /// one sees its back. Of those that begin in the same band the one added last is painted first.
+    /// Take a piece between four corners in a row, of which the last two are the same if it has three. Of those that begin in the same
+    /// band and have the same turn the one added last is painted first.
     #[inline(always)]
-    pub fn add(&mut self, corners: [u32; 4], number: u32, behind: bool) {
+    pub fn add(&mut self, corners: [u32; 4], number: u32, turn: Turn) {
         let all = corners.map(|k| &self.corners[k as usize]);
         let lines = [least(all, |c| c.y), most(all, |c| c.y)].map(|y| line(y).clamp(0.0, (self.h * LINES) as f32));
         // Of a fine mesh many lie between two lines.
         if lines[0] < lines[1] {
-            let begin = &mut self.begin[behind as usize][lines[0] as usize / (LINES * ROWS)];
+            let begin = &mut self.begin[turn as usize][lines[0] as usize / (LINES * ROWS)];
             self.waiting.push(Waiting { corners, number, next: *begin });
             *begin = self.waiting.len() as u32 - 1;
         }
@@ -141,18 +151,18 @@ impl Raster {
         }
         self.free.append(&mut self.ended[1]);
         self.ended.swap(0, 1);
-        for behind in [false, true] {
+        for turn in [Turn::First, Turn::Second, Turn::Last] {
             self.sound(&rows);
-            let mut live = take(&mut self.live[behind as usize]);
+            let mut live = take(&mut self.live[turn as usize]);
             live.retain(|&id| self.show(id, &rows));
-            let mut next = std::mem::replace(&mut self.begin[behind as usize][band], NONE);
+            let mut next = std::mem::replace(&mut self.begin[turn as usize][band], NONE);
             while next != NONE {
                 let Waiting { corners, number, next: after } = self.waiting[next as usize];
                 let all = corners.map(|k| &self.corners[k as usize]);
                 if self.hides([least(all, |c| c.x), most(all, |c| c.x)], most(all, |c| c.near)) {
                     // Farther down it may come out from behind what hides it.
                     if most(all, |c| c.y) > rows.end as f32 && rows.end < self.h {
-                        let begin = &mut self.begin[behind as usize][band + 1];
+                        let begin = &mut self.begin[turn as usize][band + 1];
                         self.waiting[next as usize].next = std::mem::replace(begin, next);
                     }
                 } else {
@@ -160,7 +170,7 @@ impl Raster {
                         self.ready.push(Piece::nothing());
                         self.ready.len() as u32 - 1
                     });
-                    if !self.ready[id as usize].set(all, number, behind, (self.h * LINES) as f32) {
+                    if !self.ready[id as usize].set(all, number, turn == Turn::Last, (self.h * LINES) as f32) {
                         self.free.push(id);
                     } else if self.show(id, &rows) {
                         live.push(id);
@@ -168,7 +178,7 @@ impl Raster {
                 }
                 next = after;
             }
-            self.live[behind as usize] = live;
+            self.live[turn as usize] = live;
         }
         self.band += 1;
         Some(rows)
@@ -405,6 +415,12 @@ impl Raster {
     pub fn blocks(&self) -> usize {
         self.blocks
     }
+
+    /// How many pieces have been made ready at the same time, at most.
+    #[cfg(test)]
+    pub fn made(&self) -> usize {
+        self.ready.len() - 1
+    }
 }
 
 /// Eight samples of a line, and for each what is one pixel left of it and one above, and how near it is there
@@ -466,11 +482,11 @@ mod tests {
             let count = [3, 30, 200][seed as usize % 3];
             let (mut raster, mut pieces) = (Raster::new(w, h), vec![]);
             for (k, q) in some(&mut rng, count, w as f32, h as f32).iter().enumerate() {
-                let behind = k % 3 == 0;
+                let turn = [Turn::Last, Turn::First, Turn::Second][k % 3];
                 raster.corners.extend(q);
-                raster.add([0, 1, 2, 3].map(|c| (4 * k + c) as u32), k as u32 + 1, behind);
+                raster.add([0, 1, 2, 3].map(|c| (4 * k + c) as u32), k as u32 + 1, turn);
                 let mut p = Piece::nothing();
-                if p.set(q.each_ref(), k as u32 + 1, behind, (h * LINES) as f32) {
+                if p.set(q.each_ref(), k as u32 + 1, turn == Turn::Last, (h * LINES) as f32) {
                     pieces.push(p);
                 }
             }

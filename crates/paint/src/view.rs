@@ -3,8 +3,8 @@
 use crate::clip::{clipped, Point};
 use crate::ink::Depth;
 use crate::piece::Corner;
-use crate::raster::Raster;
-use em_base::{Aabb, Xf, LANES, V3, V3x8};
+use crate::raster::{Raster, Turn};
+use em_base::{Aabb, Fx8, Xf, LANES, V3, V3x8};
 use em_geo::Mesh;
 use em_scene::Camera;
 
@@ -123,6 +123,8 @@ struct Sides {
     turned: bool,
     /// What faces away is painted too.
     both: bool,
+    /// How near its middle is: what is farther away is hidden more often than not.
+    middle: f32,
 }
 
 /// The picture of a view: which place in it a point of the eye's space has.
@@ -150,32 +152,34 @@ impl Plate {
         };
         let k = match self.view.lines {
             Lines::Meeting(_) => near * self.scale,
-            Lines::Parallel(..) => em_base::Fx8::splat(self.scale),
+            Lines::Parallel(..) => Fx8::splat(self.scale),
         };
-        V3x8::new(p.x.mul_add(k, em_base::Fx8::splat(self.middle[0])), (-p.y).mul_add(k, em_base::Fx8::splat(self.middle[1])), near)
+        V3x8::new(p.x.mul_add(k, Fx8::splat(self.middle[0])), (-p.y).mul_add(k, Fx8::splat(self.middle[1])), near)
     }
 
     /// Take the surface of `mesh`, which `place` puts into the world; `number` tells what each triangle of it goes by, if it is to be
     /// taken at all, and `both` whether what faces away can be seen too.
     pub fn take(&self, mesh: &Mesh, place: &Xf, number: impl Fn(usize) -> Option<u32>, both: bool, to: &mut Raster) {
         let m = self.view.eye * *place;
-        let sides = Sides { turned: m.det() < 0.0, both };
         let back = m.inverse();
         let base = to.corners.len();
         to.corners.resize(base + mesh.p.len().next_multiple_of(LANES), Corner::default());
         let axes = [m.x, m.y, m.z, m.o].map(V3x8::splat);
         let across = [back.x, back.y, back.z].map(V3x8::splat);
+        let (mut farthest, mut nearest) = (Fx8::splat(f32::MAX), Fx8::zero());
         for (k, eight) in to.corners[base..].chunks_exact_mut(LANES).enumerate() {
             let ids: [u32; LANES] = std::array::from_fn(|l| (k * LANES + l).min(mesh.p.len() - 1) as u32);
             let (p, n) = (V3x8::load_at(&mesh.p, &ids), V3x8::load_at(&mesh.n, &ids));
             let there = axes[0] * p.x + axes[1] * p.y + axes[2] * p.z + axes[3];
             let at = self.place(there);
+            (farthest, nearest) = (farthest.min(at.z), nearest.max(at.z));
             let faces = V3x8::new(across[0].dot(n), across[1].dot(n), across[2].dot(n)).norm();
             let (x, y, near, right, up) = (at.x.to_array(), at.y.to_array(), at.z.to_array(), faces.x.to_array(), faces.y.to_array());
             for (l, c) in eight.iter_mut().enumerate() {
                 *c = Corner { x: x[l], y: y[l], near: near[l], right: right[l], up: up[l] };
             }
         }
+        let sides = Sides { turned: m.det() < 0.0, both, middle: 0.5 * (farthest.least().max(0.0) + nearest.most()) };
         let mut t = 0;
         while t < mesh.tri.len() {
             let (own, [a, b, c]) = (number(t), mesh.tri[t]);
@@ -242,7 +246,8 @@ impl Plate {
         let area = (c.x - a.x) * (d.y - b.y) - (d.x - b.x) * (c.y - a.y);
         let behind = (area > 0.0) != sides.turned;
         if sides.both || !behind {
-            to.add(all, number, behind);
+            let nearest = a.near.max(b.near).max(c.near).max(d.near);
+            to.add(all, number, if behind { Turn::Last } else if nearest < sides.middle { Turn::Second } else { Turn::First });
         }
     }
 
@@ -270,6 +275,19 @@ impl Plate {
 mod tests {
     use super::*;
     use em_base::v3;
+    use em_geo::shapes;
+
+    #[test]
+    fn what_is_near_in_a_thing_hides_the_rest_of_it_before_that_costs_anything() {
+        // A pipe with 24 sides that is higher than the picture: one sees the outsides of twelve, and would see the insides of the
+        // others if those were not before them. Only beside its outline it takes a closer look to tell.
+        let pipe = shapes::lathe(&[(9.0, -50.0), (10.0, -50.0), (10.0, 50.0), (9.0, 50.0), (9.0, -50.0)], 24);
+        let view = View { eye: Xf::translate(v3(0.0, 0.0, -60.0)), lines: Lines::Meeting(0.5) };
+        let mut raster = Raster::new(160, 96);
+        Plate::new(view, 160, 96).take(&pipe, &Xf::ID, |_| Some(1), false, &mut raster);
+        while raster.band().is_some() {}
+        assert!((12..15).contains(&raster.made()), "{}", raster.made());
+    }
 
     /// Whatever is in a box, and wherever: moved by as much as it may be off its place it stays where it was in the picture, or
     /// nearly so.
