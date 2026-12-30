@@ -1,6 +1,6 @@
 //! A sky by itself, for work on clouds: no scene, no paths.
 //!
-//!   cargo run --release -p em-render --example sky -- OUT.png UP AROUND CUMULUS BROKEN CIRRUS [LENS [TIP [TURN [WIDTH]]]]
+//!   cargo run --release -p em-render --example sky -- OUT.png UP AROUND CUMULUS BROKEN CIRRUS [LENS [TIP [TURN [WIDTH [OVERCAST [HAZE]]]]]]
 //!
 //! The sun stands UP degrees high and AROUND degrees to the right of -z. The
 //! camera is tipped TIP degrees up and turned TURN degrees to the right.
@@ -14,7 +14,7 @@ fn main() {
     let num = |i: usize, d: f32| args.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
     let (up, around) = (num(2, 8.0).to_radians(), num(3, -90.0).to_radians());
     let sun = v3(up.cos() * around.sin(), up.sin(), -up.cos() * around.cos());
-    let dome = Dome::new(&Sky { sun, cumulus: num(4, 0.4), broken: num(5, 0.0), cirrus: num(6, 0.35), ..Sky::default() });
+    let dome = Dome::new(&Sky { sun, cumulus: num(4, 0.4), broken: num(5, 0.0), cirrus: num(6, 0.35), overcast: num(11, 0.0), haze: num(12, 1.0), ..Sky::default() });
     let (tan, tip, turn) = (18.0 / num(7, 35.0), num(8, 8.0).to_radians(), num(9, 0.0).to_radians());
     let w = num(10, 960.0) as usize;
     let h = w * 9 / 16;

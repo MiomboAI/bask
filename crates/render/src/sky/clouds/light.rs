@@ -93,7 +93,7 @@ fn ahead(cloud: &dyn Droplets, p: V3x8, d: V3, width: Fx8, bubbles: u32) -> Fx8 
         let long = FIRST * 2f32.powi(k as i32);
         let q = p.madd(V3x8::splat(d), splat((0.5 * long + from) * size));
         // What is further away counts as a whole.
-        let look = Detail { bubbles: bubbles.saturating_sub(k as u32 / 2), rags: false };
+        let look = Detail { bubbles: bubbles.saturating_sub(k as u32 / 2), rags: false, over: [long, long * d.y.abs()] };
         let wide = width.max(splat(0.3 * long * size));
         tau += cloud.droplets(q, wide, look).0 * (long * size * DENSE);
         from += long;

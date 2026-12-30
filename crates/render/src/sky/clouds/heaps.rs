@@ -195,8 +195,12 @@ impl Droplets for Heaps {
         }
         // The level where droplets form is even, but not cut with a knife: rags
         // hang from it, and in places it is hazy.
-        let floor = (q.y + swirl.0 * 0.02 + growth.0 * 0.03 + (out - depth) * 0.22) * hard.mix(splat(14.0), splat(45.0));
-        let rise = out / hard.mix(splat(0.15), splat(0.018));
+        let level = q.y + swirl.0 * 0.02 + growth.0 * 0.03 + (out - depth) * 0.22;
+        // Of a stretch as much counts as lies within: if all of it did or nothing,
+        // the light would fall off in steps, with a line around each.
+        let within = |deep: Fx8, soft: Fx8, over: f32| (deep + 0.5 * over) / (soft + over);
+        let floor = within(level, hard.mix(splat(1.0 / 14.0), splat(1.0 / 45.0)), look.over[1]);
+        let rise = within(out, hard.mix(splat(0.15), splat(0.018)), look.over[0]);
         let share = rise.min(floor).saturate();
         // Rising air gives off more and more of its water.
         (share * (share * 0.75 + 0.25) * (high * 1.6 + 0.4).min(Fx8::one()), out)
@@ -209,7 +213,7 @@ mod tests {
 
     /// Droplets at a point and `by` km beside it.
     fn pair(h: &Heaps, p: V3, by: f32) -> [f32; 2] {
-        let look = Detail { bubbles: 5, rags: true };
+        let look = Detail::FULL;
         [p, p + v3(by, 0.0, 0.0)].map(|p| h.droplets(V3x8::splat(p), splat(0.001), look).0.lane(0))
     }
 
@@ -236,13 +240,29 @@ mod tests {
         assert!(over > 200 && under * 20 < over, "{under} below and {over} above");
     }
 
+    /// Light goes through a cloud in a few long stretches, and one place speaks for all of
+    /// each. Beside a cloud it counts for more and more as one comes nearer: if it did at
+    /// once, there would be a line around the shade that falls on the next.
+    #[test]
+    fn a_stretch_counts_for_as_much_as_lies_within() {
+        let h = Heaps::new(1.1, 1.7, 0.75, 0.5, V3::Y, 30.0);
+        let most = |over: [f32; 2]| {
+            let look = Detail { bubbles: 1, rags: false, over };
+            let at = |line: usize, k: usize| v3(k as f32 * 0.02 - 10.0, 1.6, line as f32 - 10.0);
+            let rho = |line: usize, k: usize| h.droplets(V3x8::splat(at(line, k)), splat(0.3), look).0.lane(0);
+            (0..20 * 1000).map(|i| (rho(i / 1000, i % 1000) - rho(i / 1000, i % 1000 + 1)).abs()).fold(0.0, f32::max)
+        };
+        let (point, stretch) = (most([0.0; 2]), most([1.0, 0.5]));
+        assert!(point > 0.5 && stretch < 0.1, "{point} by points, {stretch} by stretches");
+    }
+
     /// What hangs from that level is not cut off below: hardly anything reaches as
     /// far down as they are looked for.
     #[test]
     fn nothing_cuts_their_lower_side() {
         let h = Heaps::new(1.1, 1.2, 1.0, 0.5, V3::Y, 30.0);
         let share = |y: f32| {
-            let look = Detail { bubbles: 5, rags: true };
+            let look = Detail::FULL;
             let at = |k: usize| V3x8::from_lanes(|l| v3((k % 60) as f32 * 0.7 - 21.0 + 0.09 * l as f32, y, (k / 60) as f32 * 0.7 - 21.0));
             (0..3600).map(|k| h.droplets(at(k), Fx8::zero(), look).0.gt(Fx8::zero()).select(Fx8::one(), Fx8::zero()).sum()).sum::<f32>() / 28800.0
         };

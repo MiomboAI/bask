@@ -118,7 +118,7 @@ mod tests {
         let (s, c) = up.to_radians().sin_cos();
         let step = 2.0 * HALF / s / 24.0;
         let on = |i: usize| at + V3x8::splat(v3(0.0, s, -c) * (step * (i as f32 - 11.5)));
-        let look = Detail { bubbles: 5, rags: true };
+        let look = Detail::FULL;
         let sum = (0..24).fold(Fx8::zero(), |sum, i| sum + sheet.droplets(on(i), Fx8::zero(), look).0);
         Fx8::one() - (sum * (step * -DENSE)).exp()
     }

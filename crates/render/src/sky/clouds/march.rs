@@ -26,11 +26,19 @@ fn splat(v: f32) -> Fx8 {
     Fx8::splat(v)
 }
 
-/// How closely one looks: with bubbles of so many sizes, and with rags or not.
+/// How closely one looks: with bubbles of so many sizes, and with rags or not;
+/// and how long and how high a stretch it is that one look stands for, in units
+/// of `size`.
 #[derive(Copy, Clone)]
 pub struct Detail {
     pub bubbles: u32,
     pub rags: bool,
+    pub over: [f32; 2],
+}
+
+impl Detail {
+    /// All there is to see at one point.
+    pub const FULL: Detail = Detail { bubbles: 5, rags: true, over: [0.0; 2] };
 }
 
 /// A layer of cloud, as those need to know it who look through it and light it.
@@ -81,7 +89,7 @@ pub fn march(cloud: &dyn Droplets, d: V3x8, step: f32, lamps: &Lamps) -> Met {
             break;
         }
         let fine = (t * step).min(longest).max(finest) * ((grain + k as f32 * 0.618).fract() * 0.6 + 0.7);
-        let (rho, depth) = cloud.droplets(at(d, t + fine * 0.5), t * step, Detail { bubbles: 5, rags: true });
+        let (rho, depth) = cloud.droplets(at(d, t + fine * 0.5), t * step, Detail::FULL);
         // As far as there surely is nothing.
         let free = (depth * (-NEAR * size)).min(splat(WIDE * size));
         let go = live.select(rho.gt(Fx8::zero()).select(fine, free.max(fine)), Fx8::zero());
