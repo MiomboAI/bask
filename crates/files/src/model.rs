@@ -2,12 +2,16 @@
 //! say where they stand.
 
 use crate::body::Body;
+use crate::overlap::Overlap;
 use crate::stuff::{material, plain, Stuff};
 use em_base::{hash, par, Aabb, Xf, V3};
 use em_geo::{Mesh, Shape};
 use em_scene::{Item, Material, Thing};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// A volume that is too large by less than this share is as good as right.
+const TOLD: f64 = 1e-3;
 
 /// Lengths are centimetres, and y is up.
 #[derive(Default)]
@@ -31,6 +35,9 @@ pub struct Part {
     pub body: Option<usize>,
     /// What each of the runs of its body is made of.
     pub stuffs: Vec<usize>,
+    /// Is it one of several pieces of the thing that it belongs to? Those go by what
+    /// they are made of.
+    pub piece: bool,
 }
 
 impl Model {
@@ -55,7 +62,7 @@ impl Model {
             let thing = &things[i];
             let holds = thing.items.len() != 1 || on[i].iter().any(|&k| seen[k]);
             let within = if holds {
-                model.parts.push(Part { name: thing.name.clone(), of, xf: Xf::translate(thing.origin), body: None, stuffs: vec![] });
+                model.parts.push(Part { name: thing.name.clone(), of, xf: Xf::translate(thing.origin), body: None, stuffs: vec![], piece: false });
                 Some(model.parts.len() - 1)
             } else {
                 of
@@ -68,7 +75,7 @@ impl Model {
                 let Some((slot, _)) = runs.first() else { continue };
                 let name = if holds { told.number(plain(material(item, *slot))) } else { thing.name.clone() };
                 let stuffs = runs.iter().map(|(slot, _)| made.stuff(item, *slot, time, &mut model.stuffs)).collect();
-                model.parts.push(Part { name, of: within, xf: item.xf[0], body: Some(body), stuffs });
+                model.parts.push(Part { name, of: within, xf: item.xf[0], body: Some(body), stuffs, piece: holds });
             }
             next.extend(on[i].iter().rev().filter(|&&k| seen[k]).map(|&k| (k, within)));
         }
@@ -94,6 +101,28 @@ impl Model {
         let all: Vec<_> = self.placed().collect();
         let boxes = par::map(all.len(), |i| all[i].1.bounds(&all[i].0.xf));
         boxes.iter().fold(Aabb::EMPTY, |a, b| a.union(b))
+    }
+
+    /// The things whose volumes come out too large, by name and the worst first: they
+    /// have solids that stand in each other, or that go through themselves.
+    pub fn overlaps(&self) -> Vec<(&str, Overlap)> {
+        let found = par::map(self.bodies.len(), |k| Overlap::of(&self.bodies[k]).unwrap_or_default());
+        let mut seen = HashSet::new();
+        let mut all = vec![];
+        for thing in self.parts.chunk_by(|a, b| a.piece && b.piece && a.of == b.of) {
+            let bodies: Vec<usize> = thing.iter().filter_map(|p| p.body).collect();
+            let sum = thing.iter().zip(&bodies).fold(Overlap::default(), |sum, (p, &k)| {
+                let size = p.xf.det().abs() as f64;
+                Overlap { solids: sum.solids + found[k].solids, filled: sum.filled + size * found[k].filled, more: sum.more + size * found[k].more }
+            });
+            let name = &thing[0].of.filter(|_| thing[0].piece).map_or(&thing[0], |k| &self.parts[k]).name;
+            // Another of the same is no news.
+            if sum.more > TOLD * sum.filled && seen.insert(bodies) {
+                all.push((name.as_str(), sum));
+            }
+        }
+        all.sort_by(|a, b| (b.1.more / b.1.filled).total_cmp(&(a.1.more / a.1.filled)));
+        all
     }
 
     /// The same somewhere else.

@@ -1,8 +1,9 @@
 //! A model as cells of a grid.
 
+use crate::lines::Lines;
 use crate::model::Model;
 use crate::space::Space;
-use crate::wide::W3;
+use crate::wide::{sub, W3};
 
 /// Cells along the longest side of a model at most.
 const MOST: f64 = 250.0;
@@ -25,42 +26,28 @@ pub fn grain(model: &Model) -> f64 {
     [1.0, 2.0, 5.0, 10.0].map(|k| k * ten).into_iter().find(|u| *u >= least).unwrap_or(10.0 * ten)
 }
 
-/// Where a line goes through a triangle: how far along, whether it comes out of
-/// the solid there, and the run of the triangle.
-type Crossing = (f64, bool, u8);
-
-/// Which side of the line through `a` and `b` the point `p` is on. Of a side that
-/// two triangles share each gets the opposite of the other's answer, so no line
-/// slips through between them.
-fn left_of(a: &W3, b: &W3, p: [f64; 2]) -> bool {
-    if (a[0], a[1], a[2]) < (b[0], b[1], b[2]) { turn(a, b, p) >= 0.0 } else { turn(b, a, p) < 0.0 }
-}
-
-/// Twice the area between `p` and the line from `a` to `b`, seen from above.
-fn turn(a: &W3, b: &W3, p: [f64; 2]) -> f64 {
-    (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
-}
-
 /// The cells of every part that has a body, each `grain` cm wide.
 pub fn cells(model: &Model, grain: f64) -> Vec<Cells> {
     let all: Vec<_> = model.placed().collect();
     let grid = Space { unit: 1.0 / grain, z_up: true };
     em_base::par::map(all.len(), |i| {
         let (part, body) = all[i];
-        let p: Vec<W3> = body.p.iter().map(|&p| grid.placed(part, p)).collect();
+        let mut p: Vec<W3> = body.p.iter().map(|&p| grid.placed(part, p)).collect();
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for q in &p {
             (0..3).for_each(|k| (lo[k], hi[k]) = (lo[k].min(q[k]), hi[k].max(q[k])));
         }
         let lo = lo.map(|c| c.floor());
+        p.iter_mut().for_each(|q| *q = sub(*q, lo));
         let size: [usize; 3] = std::array::from_fn(|k| (hi[k].ceil() - lo[k]).max(1.0) as usize);
         let mut cells = Cells { lo: lo.map(|c| c as i32), size, of: vec![0; size.iter().product()] };
         let run = |t: usize| body.runs.iter().position(|(_, r)| r.contains(&t)).expect("every triangle is in one").min(254) as u8 + 1;
-        let tri: Vec<([W3; 3], u8)> = body.outwards(part).enumerate().map(|(t, c)| (c.map(|i| std::array::from_fn(|k| p[i as usize][k] - lo[k])), run(t))).collect();
+        let runs: Vec<u8> = (0..body.tri.len()).map(run).collect();
+        let tri: Vec<[u32; 3]> = body.outwards(part).collect();
         if body.is_solid() {
-            [2, 0, 1].into_iter().for_each(|along| cells.fill(&tri, along));
+            [2, 0, 1].into_iter().for_each(|along| cells.fill(&p, &tri, &runs, along));
         }
-        cells.cover(&tri);
+        cells.cover(&p, &tri, &runs);
         while cells.part() {}
         cells
     })
@@ -75,31 +62,9 @@ impl Cells {
     /// one axis. Where the solid is so thin that a line meets no middle within it,
     /// the cell is filled in which that place is: a wall is one cell thick at
     /// least, whichever way it stands.
-    fn fill(&mut self, tri: &[([W3; 3], u8)], along: usize) {
-        let [u, v] = [(along + 1) % 3, (along + 2) % 3];
-        let (wide, deep, high) = (self.size[u], self.size[v], self.size[along]);
-        let mut lines: Vec<Vec<Crossing>> = vec![vec![]; wide * deep];
-        for (t, run) in tri {
-            let [a, b, c] = t.map(|p| [p[u], p[v], p[along]]);
-            let reach = |k: usize, most: usize| {
-                let (lo, hi) = (a[k].min(b[k]).min(c[k]), a[k].max(b[k]).max(c[k]));
-                (lo - 0.5).ceil().max(0.0) as usize..((hi - 0.5).floor() + 1.0).clamp(0.0, most as f64) as usize
-            };
-            for y in reach(1, deep) {
-                for x in reach(0, wide) {
-                    let p = [x as f64 + 0.5, y as f64 + 0.5];
-                    let out = left_of(&a, &b, p);
-                    if left_of(&b, &c, p) != out || left_of(&c, &a, p) != out {
-                        continue;
-                    }
-                    let (i, j, k) = (turn(&b, &c, p), turn(&c, &a, p), turn(&a, &b, p));
-                    let far = if i + j + k == 0.0 { a[2] } else { (i * a[2] + j * b[2] + k * c[2]) / (i + j + k) };
-                    lines[x + wide * y].push((far, out, *run));
-                }
-            }
-        }
-        for (k, line) in lines.iter_mut().enumerate() {
-            line.sort_by(|a, b| a.0.total_cmp(&b.0));
+    fn fill(&mut self, p: &[W3], tri: &[[u32; 3]], runs: &[u8], along: usize) {
+        let (wide, deep, high) = (self.size[(along + 1) % 3], self.size[(along + 2) % 3], self.size[along]);
+        for (k, line) in Lines::of(p, tri, along, [wide, deep]).each().enumerate() {
             let mut mark = |far: usize, run: u8| {
                 let mut at = [k % wide, k / wide, 0];
                 at.rotate_right(along + 1);
@@ -111,22 +76,23 @@ impl Cells {
             };
             // How many times it is within the solid, and since where.
             let mut within = 0;
-            let mut since: Crossing = (0.0, false, 0);
-            for &(far, out, run) in line.iter() {
-                within += if out { -1 } else { 1 };
-                if !out && within == 1 {
-                    since = (far, out, run);
+            let mut since = (0.0, 0);
+            for c in line {
+                let (far, run) = (c.far, runs[c.of as usize]);
+                within += if c.out { -1 } else { 1 };
+                if !c.out && within == 1 {
+                    since = (far, run);
                 }
-                if !out || within != 0 {
+                if !c.out || within != 0 {
                     continue;
                 }
                 let level = |h: f64| (h - 0.5).ceil().max(0.0) as usize;
                 let (from, to) = (level(since.0), level(far));
                 let middle = 0.5 * (since.0 + far);
                 if from == to {
-                    mark(middle as usize, since.2);
+                    mark(middle as usize, since.1);
                 } else if along == 2 {
-                    (from..to).for_each(|z| mark(z, if z as f64 + 0.5 < middle { since.2 } else { run }));
+                    (from..to).for_each(|z| mark(z, if z as f64 + 0.5 < middle { since.1 } else { run }));
                 }
             }
         }
@@ -134,11 +100,12 @@ impl Cells {
 
     /// Mark the cells that the surface goes through where nothing is filled near
     /// it: a sheet, and a thread that no line has met.
-    fn cover(&mut self, tri: &[([W3; 3], u8)]) {
+    fn cover(&mut self, p: &[W3], tri: &[[u32; 3]], runs: &[u8]) {
         let mut skin = vec![0; self.of.len()];
-        for ([a, b, c], run) in tri {
+        for (t, run) in tri.iter().zip(runs) {
+            let [a, b, c] = t.map(|i| p[i as usize]);
             let long = |a: &W3, b: &W3| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0, f64::max);
-            let steps = (2.0 * long(a, b).max(long(b, c)).max(long(c, a))).ceil().max(1.0) as usize;
+            let steps = (2.0 * long(&a, &b).max(long(&b, &c)).max(long(&c, &a))).ceil().max(1.0) as usize;
             for i in 0..=steps {
                 for j in 0..=steps - i {
                     let (u, v) = (i as f64 / steps as f64, j as f64 / steps as f64);

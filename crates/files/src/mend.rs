@@ -1,5 +1,6 @@
 //! From a mesh for pictures to closed solids that face outwards.
 
+use crate::groups::Groups;
 use crate::sides::{shells, wedges, Face, Shell, Sides, LONE};
 use crate::wide::{dot, narrow, normal, six_volumes, unit, wide, W3};
 use em_base::V3;
@@ -91,18 +92,18 @@ impl Net {
         ends.sort_unstable();
         ends.dedup();
         ends.sort_by(|a, b| along(*a).total_cmp(&along(*b)));
-        let mut to: Vec<u32> = (0..p.len() as u32).collect();
+        let mut groups = Groups::new(p.len());
         let mut any = false;
         for (k, &a) in ends.iter().enumerate() {
             for &b in ends[k + 1..].iter().take_while(|b| along(**b) - along(a) <= near) {
                 if (p[a as usize] - p[b as usize]).len() <= near {
-                    unite(&mut to, a, b);
+                    groups.unite(a, b);
                     any = true;
                 }
             }
         }
         if any {
-            self.one.iter_mut().for_each(|i| *i = root(&to, *i));
+            self.one.iter_mut().for_each(|i| *i = groups.first(*i));
         }
         any
     }
@@ -130,18 +131,19 @@ impl Net {
         corners.sort_unstable();
         for here in corners.chunk_by(|x, y| x.0 == y.0) {
             let index = |c: u32| here.binary_search_by_key(&c, |x| x.1).expect("a neighbour is at the same place") as u32;
-            let mut fan: Vec<u32> = (0..here.len() as u32).collect();
+            let mut fans = Groups::new(here.len());
             for (k, &(_, c)) in here.iter().enumerate() {
                 // The neighbour across the side that leaves from here ends here.
                 let mate = sides.mate[c as usize];
                 if mate != LONE {
-                    unite(&mut fan, k as u32, index(mate - mate % 3 + (mate + 1) % 3));
+                    fans.unite(k as u32, index(mate - mate % 3 + (mate + 1) % 3));
                 }
             }
+            let fan: Vec<u32> = (0..here.len() as u32).map(|k| fans.first(k)).collect();
             // The first fan keeps the place, each other gets corners of its own.
             for first in (1..here.len() as u32).filter(|&k| fan[k as usize] == k) {
                 let mut own: Vec<(u32, u32)> = vec![];
-                for &(_, c) in (first..).zip(&here[first as usize..]).filter(|(k, _)| root(&fan, *k) == first).map(|x| x.1) {
+                for &(_, c) in (first..).zip(&here[first as usize..]).filter(|(k, _)| fan[*k as usize] == first).map(|x| x.1) {
                     let (t, k) = (c as usize / 3, c as usize % 3);
                     let old = self.tri[t][k];
                     let new = own.iter().find(|o| o.0 == old).map_or_else(|| self.copy(old), |o| o.1);
@@ -353,19 +355,6 @@ fn places(p: &[V3]) -> Vec<u32> {
         }
     };
     p.iter().enumerate().map(find).collect()
-}
-
-/// The first of those that `i` has been united with.
-fn root(to: &[u32], mut i: u32) -> u32 {
-    while to[i as usize] != i {
-        i = to[i as usize];
-    }
-    i
-}
-
-fn unite(to: &mut [u32], a: u32, b: u32) {
-    let (x, y) = (root(to, a), root(to, b));
-    to[x.max(y) as usize] = x.min(y);
 }
 
 #[cfg(test)]

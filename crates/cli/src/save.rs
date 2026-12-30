@@ -2,11 +2,11 @@
 //! triangles or by its true faces, or a cut through it as a drawing.
 
 use crate::args::Args;
-use crate::phrase::{bytes, few, gauged, length, many};
+use crate::phrase::{bytes, few, gauged, length, many, percent};
 use crate::sheet::moments;
 use crate::source::Source;
 use em_base::V3;
-use em_files::{step, Curve, Cut, Drawing, Exact, Format, Model, DRAWINGS, FORMATS, TRUE_FACES};
+use em_files::{step, Curve, Cut, Drawing, Exact, Format, Model, Overlap, DRAWINGS, FORMATS, TRUE_FACES};
 use em_lang::{Cache, Film};
 use std::path::Path;
 
@@ -15,6 +15,8 @@ use std::path::Path;
 const MOST: usize = 10_000_000;
 /// True faces at most: programs that construct things take minutes for so many.
 const FACES: usize = 100_000;
+/// Of what is to be said about one thing after the other so much is said.
+const SAID: usize = 5;
 
 enum Kind {
     Model(&'static Format),
@@ -79,7 +81,8 @@ fn stands(args: &Args, out: &str) -> Result<(Model, Vec<String>), String> {
         of(&things)
     };
     if model.triangles() == 0 {
-        return Err(format!("{}: nothing with a body is there at that moment, only {}", args.file(), besides.join(", ")));
+        let only = if besides.is_empty() { String::new() } else { format!(", only {}", besides.join(", ")) };
+        return Err(format!("{}: nothing with a body is there at that moment{only}", args.file()));
     }
     Ok((model, besides))
 }
@@ -97,6 +100,9 @@ fn whole(args: &Args, out: &str, format: &Format) -> Result<(), String> {
     }
     let count = parts(model.placed().count());
     say!("{out}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), gauged(&model.bounds().size().to_array()), bytes(size), (format.unit)(&model), without(&besides));
+    if !format.joins {
+        overlaps(&model).iter().for_each(|line| say!("  {line}"));
+    }
     Ok(())
 }
 
@@ -111,6 +117,7 @@ fn exact(args: &Args, out: &str) -> Result<(), String> {
     let size = write(out, &step(&exact))?;
     let count = parts(model.placed().count());
     say!("{out}: {count}, {} faces, {} of them round, {}, {}; in mm{}", many(faces), many(round), gauged(&model.bounds().size().to_array()), bytes(size), without(&besides));
+    overlaps(&model).iter().for_each(|line| say!("  {line}"));
     Ok(())
 }
 
@@ -131,6 +138,17 @@ fn cut(args: &Args, out: &str, drawing: &Drawing) -> Result<(), String> {
     let sides = [hi[0] - lo[0], hi[1] - lo[1]].map(|v| v as f32);
     say!("{out}: {}, {lines}, {}, {}; in mm, cut at {}{}", parts(cut.parts.len()), gauged(&sides), bytes(size), length(at), without(&besides));
     Ok(())
+}
+
+/// Which things are not one solid each, so that others add up too much volume.
+fn overlaps(model: &Model) -> Vec<String> {
+    let all = model.overlaps();
+    let line = |(name, o): &(&str, Overlap)| {
+        let how = if o.solids > 0 { format!("{} solids stand in each other", many(o.solids)) } else { "goes through itself".into() };
+        format!("{name}: {how}, {} too much volume", percent(o.more / o.filled))
+    };
+    let more = all.len().saturating_sub(SAID);
+    all.iter().take(SAID).map(line).chain((more > 0).then(|| format!("and {} more", many(more)))).collect()
 }
 
 /// How large is it then?
@@ -159,6 +177,20 @@ mod tests {
         assert_eq!(moment(&film, all(), Some(4.5)), Some((2, 0.5)));
         assert_eq!(moment(&film, vec![2], Some(0.5)), Some((2, 0.5)));
         assert_eq!(moment(&film, all(), Some(1.0)), None, "only letters are there then");
+    }
+
+    #[test]
+    fn what_is_not_one_solid_is_told_the_worst_first() {
+        let told = |text: &str| {
+            let film = Film::compile(&format!("void\n{text}\nshot 1s")).unwrap();
+            let mut there = film.stage(0, Cache::default()).unwrap();
+            overlaps(&Model::new("it", &there.things(0.0).unwrap().all(MOST).0, 0.0))
+        };
+        // The second gear is the first once more, and the nut is one solid.
+        assert_eq!(told("mug\ngear at 20\ngear at 40\nnut at 60"), ["gear: 8 solids stand in each other, 7.7% too much volume", "mug: 2 solids stand in each other, 0.31% too much volume"]);
+        assert_eq!(told("spring"), ["spring: goes through itself, 1% too much volume"]);
+        let many: String = (0..7).map(|k| format!("gear r {} at {}\n", k + 3, 30 * k)).collect();
+        assert_eq!(told(&many)[5..], ["and 2 more"]);
     }
 
     #[test]

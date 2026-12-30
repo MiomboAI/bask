@@ -608,6 +608,11 @@ from a model to bytes, with nothing left to decide but what its description asks
 `space` holds the unit and the axes of each, `text` its numbers and words, `pack` and
 `zip` what is packed. `read` reads all of them back, in tests only.
 
+Solids of one body that stand in each other, as the spokes of a wheel end within its
+rim, are not joined: only `voxels` fills a grid once, by `lines` that go in and out of
+them. Along the same lines `overlap` counts how much is there more than once, and `em
+save` says so.
+
 A `Cut` is what a height meets of a model: the triangles give outlines, `unite` makes
 one of those of solids that overlap, and `curve` finds in their corners the straight
 lines and the parts of circles that they stand for.

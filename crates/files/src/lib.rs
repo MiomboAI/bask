@@ -14,10 +14,13 @@ mod dae;
 mod dxf;
 mod exact;
 mod glb;
+mod groups;
+mod lines;
 mod mend;
 mod model;
 mod obj;
 mod off;
+mod overlap;
 mod pack;
 mod ply;
 #[cfg(test)]
@@ -43,6 +46,7 @@ pub use curve::Curve;
 pub use cut::{Cut, Section};
 pub use exact::Exact;
 pub use model::{Model, Part};
+pub use overlap::Overlap;
 pub use step::step;
 pub use stuff::Stuff;
 
@@ -54,6 +58,8 @@ pub struct Format {
     pub unit: fn(&Model) -> String,
     /// Is a body that several parts have in it only once?
     pub shares: bool,
+    /// Does it make one of solids that stand in each other?
+    pub joins: bool,
     /// What belongs beside it: a file of the same name with this ending.
     pub beside: Option<(&'static str, fn(&Model) -> Vec<u8>)>,
 }
@@ -61,7 +67,7 @@ pub struct Format {
 impl Format {
     /// One that has every part with a body of its own.
     const fn apart(ending: &'static str, unit: fn(&Model) -> String, write: fn(&Model) -> Vec<u8>) -> Format {
-        Format { ending, write, unit, shares: false, beside: None }
+        Format { ending, write, unit, shares: false, joins: false, beside: None }
     }
 
     const fn sharing(ending: &'static str, unit: fn(&Model) -> String, write: fn(&Model) -> Vec<u8>) -> Format {
@@ -104,7 +110,7 @@ pub const FORMATS: &[Format] = &[
     Format::apart("amf", millimetres, amf::amf),
     Format::sharing("x3d", metres, x3d::x3d),
     Format::sharing("wrl", metres, x3d::wrl),
-    Format::apart("vox", voxels, vox::vox),
+    Format { joins: true, ..Format::apart("vox", voxels, vox::vox) },
 ];
 
 /// The ending of a model by its true faces.

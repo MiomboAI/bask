@@ -275,7 +275,8 @@ EXPR(p,t)`, with `nits 9000` a flame.
 `nut`, for other programs. Names, materials and copies are in `.glb .gltf .usda .usdz
 .dae .x3d .wrl`; in millimetres with z up for printers are `.3mf .stl .amf`; `.obj
 .ply .off` are the plain ones, and `.vox` is made of small cubes. A thing that is
-closed is closed there, corner to corner. A round hole is one cylinder in `.step`, for
+closed is closed there, corner to corner; solids that stand in each other, as a handle
+does in its mug, are told and not joined. A round hole is one cylinder in `.step`, for
 programs that construct things, and a circle in what `--cut 3cm` draws in `.svg .dxf`
 for a machine that cuts: the outlines of what is there 3 cm up.
 

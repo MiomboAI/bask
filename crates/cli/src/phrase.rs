@@ -22,12 +22,20 @@ pub fn size(s: V3) -> String {
     format!("{}x{}x{}cm", n(s.x), n(s.y), n(s.z))
 }
 
-/// Three digits that count: `12.4`, `9.62`, `120`, and all of those before the
-/// point.
-fn three(v: f32) -> String {
-    let digits = (2 - v.max(1e-9).log10().floor() as i32).clamp(0, 9);
-    let k = 10f64.powi(digits);
+/// So many digits that count, and all of those before the point.
+fn counting(v: f32, digits: i32) -> String {
+    let k = 10f64.powi((digits - 1 - v.max(1e-9).log10().floor() as i32).clamp(0, 9));
     format!("{}", (v as f64 * k).round() / k)
+}
+
+/// `12.4`, `9.62`, `120`
+fn three(v: f32) -> String {
+    counting(v, 3)
+}
+
+/// A share that is only about so much: `12%`, `6.7%`, `0.31%`.
+pub fn percent(share: f64) -> String {
+    format!("{}%", counting(100.0 * share as f32, 2))
 }
 
 /// Width, height and depth as exactly as one reads them off a gauge, in the
@@ -71,6 +79,7 @@ mod tests {
         assert_eq!([-0.3, 12.6, -8.0].map(whole), ["0", "13", "-8"]);
         assert_eq!([0, 999, 15_230, 1_000_007].map(many), ["0", "999", "15,230", "1,000,007"]);
         assert_eq!([640, 24_704, 1_234_567].map(bytes), ["640 B", "24.7 KB", "1.23 MB"]);
+        assert_eq!([0.1234, 0.0665, 0.003118, 1.049].map(percent), ["12%", "6.7%", "0.31%", "105%"]);
         let names: Vec<String> = ["cup", "jug", "pan", "pot", "jar", "lid"].map(String::from).into();
         assert_eq!((few(&names[..2]).as_str(), few(&names).as_str()), ("cup, jug", "cup, jug, pan, pot and 2 more"));
     }
