@@ -5,6 +5,7 @@ use crate::args::Cursor;
 use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, unknown, Result};
+use crate::letters;
 use em_base::{v3, V3};
 use em_scene::{Free, Title};
 use em_type::{Face, CAPS};
@@ -214,16 +215,22 @@ impl Builder<'_> {
         if w.lines.is_empty() {
             return err(at, "title needs its text in quotes: title \"MORNING\"");
         }
-        Ok(w)
+        match letters::check(&says(c), &w.face()) {
+            Ok(()) => Ok(w),
+            Err(msg) => err(at, msg),
+        }
     }
 }
 
 impl Wish {
+    fn face(&self) -> Face {
+        if self.serif { Face::serif(self.weight as f64) } else { Face::sans(self.weight as f64) }
+    }
+
     /// Outlines of all lines in picture heights from the anchor. The first
     /// line is the title, the others stand half as high below it.
     fn typeset(&self, aspect: f32) -> Vec<Vec<[f32; 2]>> {
-        let face = if self.serif { Face::serif } else { Face::sans };
-        let face = face(self.weight as f64);
+        let face = self.face();
         let [across, up] = self.anchor.unwrap_or_default().map(|v| v.clamp(-1.0, 1.0));
         let main = self.size.unwrap_or(if (across, up) == (0.0, 0.0) { 0.062 } else { 0.04 }) * self.scale;
         // Capitals by themselves want air, all the more the smaller they are.

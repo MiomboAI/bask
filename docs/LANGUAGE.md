@@ -246,8 +246,8 @@ w,d`, `lathe r,y ..`, `extrude x,z .. height h hole r`, `tube x,y,z[,r] .. radiu
 flat 1`, `band x,y .. width w thick t` (a strip: pages, straps), `bead
 .4,.3,.2` (water on what it lies on: length, width, height; `slope 60 tail .5`
 where that leans, `uneven .2`), `text "OPEN" 12
-depth 2 [serif bold light]` (letters 12 high; `flat` lies down, thin it looks
-printed, `within 40` it is set narrower or smaller to fit; `engraved` is a slab with
+depth 2 [serif bold light]` (Latin letters 12 high; `flat` lies down, thin it
+looks printed, `within 40` it is set narrower or smaller to fit; `engraved` is a slab with
 sunk letters). Points may be a formula in `u`,
 0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2` is a spring. `sweep x,y .. x,y,z ..`
 carries an outline, the pairs, along a way, the triples (a fourth number is how large

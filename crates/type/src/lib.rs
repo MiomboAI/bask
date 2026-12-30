@@ -32,6 +32,18 @@ impl Line {
     }
 }
 
+/// The characters of `text` that no letter of the face stands for, each once.
+pub fn lacking(text: &str, face: &Face) -> String {
+    let mut all = String::new();
+    for c in text.chars().filter(|c| !c.is_whitespace()) {
+        if !all.contains(c) {
+            all.push(c);
+        }
+    }
+    all.retain(|c| face.glyph(c).is_none());
+    all
+}
+
 /// Set a line, with `track` units of extra space between the letters.
 /// Characters that the face lacks are left out.
 pub fn set(text: &str, face: &Face, track: f64) -> Line {
@@ -83,6 +95,12 @@ mod tests {
         assert_eq!(after.width, before.width * 0.5);
         let pairs = after.glyphs.iter().flatten().flatten().zip(before.glyphs.iter().flatten().flatten());
         assert!(pairs.clone().count() > 50 && pairs.clone().all(|(p, q)| *p == (q.0 * 0.5, q.1)));
+    }
+
+    #[test]
+    fn what_a_face_lacks_is_known() {
+        let lacks = |s: &str| lacking(s, &Face::serif(1.0));
+        assert_eq!([lacks("Größe 8 & más"), lacks("Ωmega Ω zł"), lacks("東京 5$"), lacks("It's 5 % · öÅñ")], ["ß", "Ωł", "東京$", ""]);
     }
 
     #[test]

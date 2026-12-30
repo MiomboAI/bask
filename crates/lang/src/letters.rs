@@ -2,9 +2,10 @@
 //! into bodies. They lie on the ground, to be read from the front, capitals
 //! `height` high and the line centred on x = 0.
 
+use crate::limits;
 use em_base::{v3, Xf, V3};
 use em_geo::{shapes::extrude, Mesh};
-use em_type::{area, contains, Line, Loop, CAPS};
+use em_type::{area, contains, lacking, Face, Line, Loop, CAPS};
 
 type P2 = (f32, f32);
 
@@ -12,6 +13,19 @@ type P2 = (f32, f32);
 /// capital heights.
 const BORDER: f32 = 0.6;
 const THICK: f32 = 0.2;
+
+/// Can `text` be written in the letters of `face`?
+pub fn check(text: &str, face: &Face) -> Result<(), String> {
+    if text.chars().count() > limits::LETTERS {
+        return Err(format!("a text has {} letters at most", limits::LETTERS));
+    }
+    let lacking = lacking(text, face);
+    if lacking.is_empty() {
+        return Ok(());
+    }
+    let some: String = lacking.chars().take(12).collect();
+    Err(format!("no letters for {some}: there are Latin ones, figures and . , : ; ! ? ' - ( ) / & + = % #"))
+}
 
 /// Letters as bodies `depth` thick.
 pub fn raised(line: &Line, height: f32, depth: f32, round: f32) -> Mesh {
@@ -81,7 +95,7 @@ fn page(l: &Loop, line: &Line, height: f32) -> Vec<P2> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use em_type::{set, Face};
+    use em_type::set;
 
     /// Volume by the divergence theorem: right only if every body is closed
     /// and faces outwards.

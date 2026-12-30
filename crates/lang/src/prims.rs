@@ -281,11 +281,9 @@ pub const PRIMS: &[Prim] = &[
         points: false,
         make: |a| {
             let Some(Val::Text(line)) = a.vals.get("line") else { return Err("text takes letters in quotes".into()) };
-            if a.asked && line.chars().count() > limits::LETTERS {
-                return Err(format!("a text has {} letters at most", limits::LETTERS));
-            }
             let weight = if a.on("bold") { 1.6 } else if a.on("light") { 0.68 } else { 1.0 };
             let face = if a.on("serif") { em_type::Face::serif(weight) } else { em_type::Face::sans(weight) };
+            letters::check(line, &face)?;
             let mut line = em_type::set(line, &face, a.num("track") as f64 * em_type::CAPS);
             let (mut height, sunk) = (a.num("height"), a.on("engraved"));
             if a.num("within") > 0.0 {

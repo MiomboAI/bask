@@ -48,6 +48,23 @@ fn what_belongs_to_a_place_or_to_the_lens_is_told_as_such() {
 }
 
 #[test]
+fn letters_that_there_are_none_of_are_named() {
+    let films = [
+        ("text \"ΑΒΓ\" 5", "no letters for ΑΒΓ: there are Latin ones"),
+        ("text \"5 € 日\" 5 serif", "no letters for €日"),
+        ("title \"Доброе утро\"", "no letters for Добреут"),
+        ("title \"ONE\" \"[two]\" low", "no letters for []"),
+        ("def sign say=\"A\"\n  text say 5\nsign say \"Ж\"", "no letters for Ж"),
+    ];
+    for (line, what) in films {
+        let e = told(&format!("void\nball 1\n{line}\nshot 2s"));
+        assert!(e.len() == 1 && e[0].0 >= 3 && e[0].1.contains(what), "{line}: {e:?}");
+    }
+    let written = "void\ntext \"Ça va, señor: 100 % & it's Ångström\" 5\ntitle \"Élan\" \"it's 5·6 = 30\"\nshot 2s";
+    assert!(told(written).is_empty(), "{:?}", told(written));
+}
+
+#[test]
 fn a_right_film_has_nothing_to_tell() {
     assert!(told("table\n  mug\nlight left\nshot 2s close on mug").is_empty());
 }
