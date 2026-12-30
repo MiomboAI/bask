@@ -238,6 +238,8 @@ mod tests {
         let like = |o: [u8; 4]| word([10, 250, 0, 7]).like(word(o), word([3, 3, 0, 255])).bits();
         assert_eq!([[10, 250, 0, 7], [13, 247, 0, 250], [7, 253, 0, 0]].map(like), [0xff; 3]);
         assert_eq!([[14, 250, 0, 7], [6, 250, 0, 7], [10, 246, 0, 7], [10, 254, 0, 7], [10, 250, 1, 7]].map(like), [0; 5]);
+        let (a, b) = (word([10, 250, 0, 7]), word([13, 4, 0, 250]));
+        assert_eq!((a.bytes_apart(b).to_array(), a.bytes_added(b).to_array()), (word([3, 246, 0, 243]).to_array(), word([23, 254, 0, 255]).to_array()));
         // Three of the four bytes of each go into a row, and nothing beyond them.
         let mut row = [7; 25];
         Ix8::from_array(std::array::from_fn(|l| i32::from_le_bytes([1, 2, 3, 200].map(|k| k + 10 * l as u8)))).store24(&mut row);

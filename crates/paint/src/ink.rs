@@ -35,6 +35,8 @@ pub fn strength(inked: [[f32; 3]; 2], row: usize) -> Fx8 {
 /// By how much the way a surface faces may change from pixel to pixel without an edge: so many steps of either
 /// byte that tells it, and none of those above them, which tell whose surface it is.
 const TURN: i32 = 36 << 8 | 36;
+/// The bytes of a word that tell which way a surface faces.
+const WAY: i32 = 0xffff;
 /// How many pixels farther something of the same thing has to lie to be behind it and not beside it.
 const BEHIND: f32 = 4.0;
 /// Steps grow towards the rim of what is round. An edge is where one is so many times as large as the last.
@@ -67,14 +69,16 @@ fn shade(right: Fx8, up: Fx8) -> Fx8 {
 fn edges(a: &Around, l: usize, depth: Depth) -> Mx8 {
     let (near, what) = (a.own.near[l], a.own.what[l]);
     let least = near.mul_add(Fx8::splat(depth.share * BEHIND), Fx8::splat(depth.more * BEHIND));
-    // What is a pixel to the side, how near that is, and what is a pixel farther.
-    let goes_on = |there: Ix8, beside: Fx8, before: Fx8| {
+    // What is a pixel to the side and what a pixel farther, and how near both are.
+    let goes_on = |[there, farther]: [Ix8; 2], [beside, before]: [Fx8; 2]| {
         let leap = (beside - before).abs().mul_add(Fx8::splat(LEAP), least);
-        what.like(there, Ix8::splat(TURN)) & (near - beside).abs().le(leap)
+        // What bends as much before that is only round, or uneven.
+        let turn = (there.bytes_apart(farther) & Ix8::splat(WAY)).bytes_added(Ix8::splat(TURN));
+        what.like(there, turn) & (near - beside).abs().le(leap)
     };
-    let [left, second] = near.moved_up(a.left.near[l]);
-    let [what_left, _] = what.from_bits().moved_up(a.left.what[l].from_bits());
-    !(goes_on(what_left.to_bits(), left, second) & goes_on(a.above.what[l], a.above.near[l], a.next.near[l]))
+    let beside = near.moved_up(a.left.near[l]);
+    let there = what.from_bits().moved_up(a.left.what[l].from_bits()).map(Fx8::to_bits);
+    !(goes_on(there, beside) & goes_on([a.above.what[l], a.next.what[l]], [a.above.near[l], a.next.near[l]]))
 }
 
 /// What the picture is painted with.

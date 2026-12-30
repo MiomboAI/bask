@@ -337,14 +337,27 @@ impl Ix8 {
     pub fn gt(self, o: Self) -> Mx8 {
         Mx8(from_fn(|i| mask(self.0[i] > o.0[i])))
     }
+    #[inline(always)]
+    fn by_bytes(self, o: Self, f: impl Fn(u8, u8) -> u8) -> Self {
+        Ix8(from_fn(|i| {
+            let (a, b) = (self.0[i].to_le_bytes(), o.0[i].to_le_bytes());
+            i32::from_le_bytes(from_fn(|k| f(a[k], b[k])))
+        }))
+    }
+    /// How far each of the four bytes of a lane is from that of `o`.
+    #[inline(always)]
+    pub fn bytes_apart(self, o: Self) -> Self {
+        self.by_bytes(o, u8::abs_diff)
+    }
+    /// The bytes of both added up, to no more than 255.
+    #[inline(always)]
+    pub fn bytes_added(self, o: Self) -> Self {
+        self.by_bytes(o, u8::saturating_add)
+    }
     /// Where none of the four bytes of a lane is farther from that of `o` than the one of `by` allows.
     #[inline(always)]
     pub fn like(self, o: Self, by: Self) -> Mx8 {
-        let bytes = |v: i32| v.to_le_bytes();
-        Mx8(from_fn(|i| {
-            let (a, b, by) = (bytes(self.0[i]), bytes(o.0[i]), bytes(by.0[i]));
-            mask((0..4).all(|k| a[k].abs_diff(b[k]) <= by[k]))
-        }))
+        self.bytes_apart(o).by_bytes(by, u8::saturating_sub).eq(Ix8([0; LANES]))
     }
     /// Signed integer to float.
     #[inline(always)]

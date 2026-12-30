@@ -379,6 +379,19 @@ mod tests {
         }
     }
 
+    /// From pixel to pixel a thin pipe turns away as far as the two sides of a block, but it does so evenly.
+    #[test]
+    fn what_is_round_has_no_lines_on_it() {
+        let see = |mesh: Mesh| {
+            let all = painted(vec![thing(mesh, Xf::rotate(V3::Y, 0.6) * Xf::translate(v3(0.0, -20.0, 0.0)), RED)], from(60.0));
+            all[H / 2 * W + W / 2 - 2..H / 2 * W + W / 2 + 2].to_vec()
+        };
+        let pipe = see(shapes::lathe(&[(0.0, 0.0), (2.3, 0.0), (2.3, 40.0), (0.0, 40.0)], 48));
+        assert!(pipe.iter().all(|c| is_red(*c)), "{pipe:?}");
+        let block = see(shapes::rounded_box(v3(3.6, 40.0, 3.6), 0.0, 1));
+        assert!(block.iter().any(|c| is_ink(*c)), "{block:?}");
+    }
+
     /// Threads side by side, each of them less than a pixel wide: one sees their colour and not only ink.
     #[test]
     fn lines_too_close_to_be_told_apart_fade() {
