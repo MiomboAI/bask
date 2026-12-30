@@ -43,6 +43,8 @@ pub struct Exit {
     /// Outward normal at the exit point.
     pub n: V3,
     pub weight: V3,
+    /// How far it has come inside.
+    pub way: f32,
 }
 
 impl Body {
@@ -92,6 +94,7 @@ pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, car
     let mut favour = 1.0;
     let mut guided = rng.f() < drawn;
     let (a, b) = n.basis();
+    let mut way = 0.0;
     for step in 1..=LONGEST {
         let w = beta * carried;
         let w = w / (w.x + w.y + w.z).max(1e-20);
@@ -103,6 +106,7 @@ pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, car
         let hit = world.hit_item(Ray { o, d, tmin: 0.0, tmax: t }, s, item);
         let out = hit.t.is_finite();
         let t = t.min(hit.t);
+        way += t;
         let through = body.extinct.map(|e| (-e * t).exp());
         let steered = body.extinct.map(|e| (-e * stretch * t).exp()) * favour;
         let (gain, chance, steered) = if out {
@@ -117,7 +121,7 @@ pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, car
             let inv = it.inv_at(s);
             let ng = inv.normal_by_inverse(it.shape.mesh.face_normal(hit.tri as usize, s)).norm();
             let ng = if ng.dot(d) < 0.0 { -ng } else { ng };
-            return (Some(Exit { p: o + d * t, n: ng, weight: beta }), step);
+            return (Some(Exit { p: o + d * t, n: ng, weight: beta, way }), step);
         }
         o += d * t;
         if step > 4 {
@@ -134,7 +138,7 @@ pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, car
         let r = (1.0 - cos * cos).max(0.0).sqrt();
         d = a * (r * cos_about) + b * (r * sin) + n * cos;
     }
-    (Some(Exit { p, n, weight: beta * body.color.map(|c| em_base::power(c, DEEP)) }), LONGEST)
+    (Some(Exit { p, n, weight: beta * body.color.map(|c| em_base::power(c, DEEP)), way }), LONGEST)
 }
 
 fn cosine_about(n: V3, rng: &mut Rng) -> V3 {

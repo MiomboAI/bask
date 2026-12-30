@@ -2,6 +2,7 @@
 //! and smoke that sky and lamps light up, and from sunbeams.
 
 use super::cone::Beside;
+use super::late::{since, ALWAYS};
 use super::settle::all_over;
 use super::shadow::ShadowRay;
 use super::{told_apart, Errand, Paths, Store, Tracer, LANES};
@@ -46,6 +47,8 @@ pub(super) enum Asks {
 pub(super) struct Mote {
     path: u32,
     at: Scatter,
+    /// How far that is from the lens, as `Paths::way` counts.
+    way: f32,
     /// Direction of the path and what it carried, into which parts of the picture.
     d: V3,
     beta: V3,
@@ -106,7 +109,7 @@ pub(crate) fn lit_air(r: &Prepared, set: &Settings, places: &[Vec<Aired>]) -> Ve
             p.turn(i, a.p, (a.p - eye).norm());
             let [_, _, look @ ..] = evenly(p.seed[i], p.index[i]);
             let at = Scatter { p: a.p, weight: V3::ONE, phase: Phase::of_haze(h), within: Some(a.within) };
-            motes.push(Mote { ahead: (1.0, true), asks: Asks::Outside, ..p.mote(i as u32, at, look) });
+            motes.push(Mote { ahead: (1.0, true), asks: Asks::Outside, ..p.mote(i as u32, at, 0.0, look) });
         }
     }
     motes.chunks(LANES).for_each(|m| tracer.light_air(&p, m));
@@ -121,8 +124,9 @@ fn along(rng: &mut Rng) -> Fx8 {
 }
 
 impl Tracer<'_> {
-    /// Light the haze on the way that path `id` takes.
-    pub(super) fn haze(&mut self, p: &mut Paths, id: u32, way: &Way, wave: u32, (pick, look): (f32, [f32; 3]), rng: &mut Rng) {
+    /// Light the haze on the way that path `id` takes, which has come `gone` before.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn haze(&mut self, p: &mut Paths, id: u32, way: &Way, gone: f32, wave: u32, (pick, look): (f32, [f32; 3]), rng: &mut Rng) {
         // Scouts bring no light home.
         if matches!(self.errand, Errand::Scout(_)) {
             return;
@@ -156,7 +160,7 @@ impl Tracer<'_> {
         for k in 0..n as usize {
             let at = Scatter { p: at.lane(k), weight: weight.lane(k) / (n * share), phase: way.phase, within: Some(way.within(near.lane(k), self.r.haze_high())) };
             let look = look.map(|u: f32| (u + k as f32 * 0.755).fract());
-            self.finds.motes.push(Mote { ahead: (1.0 / n, k == ahead), asks, ..p.mote(id, at, look) });
+            self.finds.motes.push(Mote { ahead: (1.0 / n, k == ahead), asks, ..p.mote(id, at, gone + t.lane(k), look) });
         }
     }
 
@@ -179,12 +183,12 @@ impl Tracer<'_> {
                 None => *unknown = weight.luma(),
             }
         }
-        p.add(i, p.beta[i] * light);
+        p.add(i, p.beta[i] * light, ALWAYS);
         let often = self.often();
         if let Some((l, share)) = one_of(&unknown, rng.f() / often) {
             let at = Scatter { p: at.lane(l), weight: weight.lane(l) / (LANES as f32 * share * often), phase: way.phase, within: Some(way.within(near.lane(l), self.r.haze_high())) };
             let look = from_fn(|_| rng.f());
-            self.finds.motes.push(Mote { ahead: (1.0, true), asks: Asks::Outside, ..p.mote(id, at, look) });
+            self.finds.motes.push(Mote { ahead: (1.0, true), asks: Asks::Outside, ..p.mote(id, at, ALWAYS, look) });
         }
     }
 
@@ -199,7 +203,7 @@ impl Tracer<'_> {
         let counts = (lit | !known).select(weight.luma(), Fx8::zero()).to_array();
         let Some((k, share)) = one_of(&counts, rng.f()) else { return };
         let at = Scatter { p: at.lane(k), weight: weight.lane(k) / (LANES as f32 * share), phase: way.phase, within: Some(way.within(near.lane(k), self.r.haze_high())) };
-        let mote = p.mote(id, at, [0.0; 3]);
+        let mote = p.mote(id, at, ALWAYS, [0.0; 3]);
         let light = shafts.lux * way.phase.of(mote.d.dot(shafts.dir));
         let ray = mote.lit(p, (shafts.dir, f32::INFINITY, Goal::Sun), light, rng.u32());
         self.shadows.push(ShadowRay { sight: Sight { open: known.has(k), ..ray.sight }, ..ray });
@@ -274,14 +278,14 @@ impl Mote {
         let parts = told_apart(self.body_share, self.beta * self.at.weight * light);
         let turned = self.at.within.map(|w| (w, self.d.dot(d)));
         let sight = Sight { turned, ..Sight::to_light(self.at.p, d, dist, goal, p.s[self.path as usize], seed) };
-        ShadowRay { sight, path: self.path, light: parts, shift: None }
+        ShadowRay { sight, path: self.path, light: parts, way: since(goal, self.way, dist), apart: false, shift: None }
     }
 }
 
 impl Paths {
-    pub(super) fn mote(&self, path: u32, at: Scatter, u: [f32; 3]) -> Mote {
+    pub(super) fn mote(&self, path: u32, at: Scatter, way: f32, u: [f32; 3]) -> Mote {
         let i = path as usize;
-        Mote { path, at, d: self.d[i], beta: self.beta[i], body_share: self.body_share[i], u, ahead: (0.0, false), asks: Asks::All }
+        Mote { path, at, way, d: self.d[i], beta: self.beta[i], body_share: self.body_share[i], u, ahead: (0.0, false), asks: Asks::All }
     }
 }
 

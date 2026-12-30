@@ -11,6 +11,11 @@ pub(super) struct ShadowRay {
     pub path: u32,
     /// Light by `Part`: a first rough surface feeds two of them at once.
     pub light: [V3; PARTS],
+    /// How far it will have come at the lens, as `Paths::way` counts, or
+    /// `ALWAYS`; and whether it is that of a lamp on the first rough surface, or
+    /// in a mirror before that.
+    pub way: f32,
+    pub apart: bool,
     /// How the lens moves where it is seen, if that is known and it is bright.
     pub shift: Option<Shift>,
 }
@@ -26,6 +31,9 @@ impl Tracer<'_> {
         for j in jobs.iter().filter(|j| !j.sight.is_dark()) {
             for (sum, light) in p.light.iter_mut().zip(j.light) {
                 sum[j.path as usize] += light * j.sight.left;
+            }
+            if let Some(log) = &mut p.log {
+                log.note(j.path as usize, &j.light.map(|light| light * j.sight.left), j.way, j.apart);
             }
             if let Some(shift) = j.shift {
                 p.note(j.path as usize, (j.light[Part::Air as usize] + j.light[Part::Shine as usize]) * j.sight.left, shift);

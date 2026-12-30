@@ -1,11 +1,12 @@
 //! Next-event estimation: light that comes to a path vertex straight from
 //! lamps and sky, or from places that lamps light up.
 
+use super::late::since;
 use super::scatter::Packet;
 use super::shadow::ShadowRay;
 use super::{dim, Paths, Tracer, LANES, WORTH};
 use crate::lights::{Lit, Looks};
-use crate::matter::Sight;
+use crate::matter::{Goal, Sight};
 use crate::media::offsets;
 use em_base::hash::combine;
 use em_base::{Fx8, Ix8, Mx8, V3x8};
@@ -295,8 +296,10 @@ impl Tracer<'_> {
         }
         for l in lanes.each() {
             let i = k.idx[l] as usize;
-            let sight = Sight::to_light(o[l], d[l], dist[l], looks.goal(l), p.s[i], combine(p.seed[i], p.index[i]));
-            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: k.parts(p, l, body[l], gloss[l]), shift: shift[l] });
+            let goal = looks.goal(l);
+            let sight = Sight::to_light(o[l], d[l], dist[l], goal, p.s[i], combine(p.seed[i], p.index[i]));
+            let apart = matches!(goal, Goal::Lamp(_)) && p.is_unmet(i);
+            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: k.parts(p, l, body[l], gloss[l]), way: since(goal, p.way[i], dist[l]), apart, shift: shift[l] });
         }
     }
 

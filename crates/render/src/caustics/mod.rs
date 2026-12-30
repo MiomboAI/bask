@@ -32,6 +32,7 @@ use em_scene::Slot;
 use em_shade::Bsdf;
 use splat::{Splat, Splats};
 use std::array::from_fn;
+use std::sync::OnceLock;
 
 /// Widest patch of a light, in radians from its middle as seen from the glass.
 const WIDEST: f32 = 0.15;
@@ -49,6 +50,9 @@ const SOFT: f32 = 0.35;
 /// Blur of the patches of light where they are looked at, in pixels: that of
 /// a cell and of interpolating between cells.
 const BLUR: f32 = 0.45;
+/// Ways of light that are kept in a cell. Light through the side of a glass and
+/// through its foot may both be there, and that from a mirror.
+const WAYS: usize = 6;
 /// Colours seen this many pixels apart are looked up apart.
 const APART: f32 = 0.1;
 /// How much coarser patches may be where the camera does not look.
@@ -58,6 +62,9 @@ const UNSEEN: f32 = 8.0;
 pub struct Caustics {
     splats: Splats,
     cells: Cells<6>,
+    /// How far the light in a cell has come: so many ways that stand for all of
+    /// it. Filled only if somebody asks.
+    ways: OnceLock<Cells<WAYS>>,
     /// Pixels to the side of what light is looked at in.
     grain: f32,
     /// By light, then by item: is the light they pass on held here?
@@ -110,7 +117,7 @@ impl Caustics {
             .flatten()
             .flat_map(|l| Splat::landed(l, 0.1 * blur(l.beam.o), r.lights.level(l.beam.o) * DIM, hash::unit(l.beam.key)))
             .collect();
-        Caustics { splats: Splats::new(splats), cells: Cells::new(squares.len() * 4), grain, owned, items }
+        Caustics { splats: Splats::new(splats), cells: Cells::new(squares.len() * 4), ways: OnceLock::new(), grain, owned, items }
     }
 
     /// Light at `p`, on the surface of `item` with normal `n`, that came
@@ -141,6 +148,15 @@ impl Caustics {
         });
         let flux = V3::new(r, g, b);
         (flux.max_comp() > 0.0).then(|| Found { flux, d: V3::new(x, y, z) })
+    }
+
+    /// How far light has come from its lamp that is `seen` with the same `u`; by
+    /// the random number `one` it is one of all there is.
+    pub fn way(&self, item: u32, p: V3, n: V3, size: f32, u: [f32; 3], one: u32) -> f32 {
+        let ways = self.ways.get_or_init(|| Cells::new(self.cells.room()));
+        let cell = Cell::around(p, n, size * self.grain, u).of(hash::combine64(1, item as u64));
+        let some = ways.get(cell, |c| self.splats.ways(item, c.center(), c.edge() * SOFT, hash::unit(c.key() as u32)));
+        some[one as usize % WAYS]
     }
 
     /// Does `at` account for light from `light` that meets `item` first on

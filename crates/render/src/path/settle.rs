@@ -1,6 +1,7 @@
 //! Paths that end early because `Bounced` or `Blurred` knows what they would
 //! go on to look for, and the paths that find out what these have to know.
 
+use super::late::ALWAYS;
 use super::scatter::{Packet, NARROW, SCATTERED, WORTHWHILE};
 use super::{dim, Errand, Paths, Span, Store, Tracer, NOWHERE};
 use crate::frame::{Part, Settings};
@@ -177,7 +178,8 @@ impl Tracer<'_> {
         k.settled = Mx8::from_bits((0..LANES).fold(0, |m, l| m | (known[l].is_some() as u32) << l));
         k.known = k.beta * body * V3x8::from_lanes(|l| known[l].unwrap_or(V3::ZERO));
         for l in k.settled.each() {
-            p.add(k.idx[l] as usize, k.known.lane(l));
+            // Nobody knows how old that is: who asks has no such stores.
+            p.add(k.idx[l] as usize, k.known.lane(l), ALWAYS);
         }
     }
 }

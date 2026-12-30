@@ -30,6 +30,10 @@ pub struct Beam {
     /// longer, who were bent and arrive somewhere else.
     pub leg: f32,
     pub longer: [f32; 4],
+    /// How far it is from the lamp, cm in air: what light goes through counts by
+    /// how much it slows light. And by how much that is where the beam is.
+    pub way: f32,
+    pub slows: f32,
 }
 
 impl Beam {
@@ -37,13 +41,14 @@ impl Beam {
     pub fn new(o: V3, d: V3, dp: [V3; 4], dd: [V3; 4], power: V3) -> Beam {
         let inside = Inside::AIR;
         let hues = Hues { dp: [V3::ZERO], dd: [V3::ZERO] };
-        Beam { o, d, near: Neighbours { dp, dd }, hues, power, s: 0.0, inside, key: 0, tile: 0, bends: 0, leg: 0.0, longer: [0.0; 4] }
+        Beam { o, d, near: Neighbours { dp, dd }, hues, power, s: 0.0, inside, key: 0, tile: 0, bends: 0, leg: 0.0, longer: [0.0; 4], way: 0.0, slows: 1.0 }
     }
 
     /// Travel `t` without meeting anything that matters.
     pub fn pass(&mut self, t: f32) {
         self.o += self.d * t;
         self.leg += t;
+        self.way += t * self.slows;
         self.near.pass(t);
         self.hues.pass(t);
     }
@@ -59,6 +64,7 @@ impl Beam {
         let longer = self.near.land(self.d, ng, -1.0 / cos);
         self.longer.iter_mut().zip(longer).for_each(|(l, more)| *l += more);
         self.leg += t;
+        self.way += t * self.slows;
         self.o = p;
     }
 

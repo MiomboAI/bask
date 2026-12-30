@@ -137,6 +137,11 @@ impl<const N: usize> Cells<N> {
         Cells { entries: (0..count.next_power_of_two()).map(|_| entry()).collect() }
     }
 
+    /// For how many cells there is room.
+    pub fn room(&self) -> usize {
+        self.entries.len()
+    }
+
     /// The value of a cell if it has been worked out.
     #[inline(always)]
     pub fn peek(&self, c: Cell) -> Option<[f32; N]> {

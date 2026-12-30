@@ -2,6 +2,7 @@
 //! through the body, direct light, and the next direction.
 
 use super::cone::{Beside, Cone, SURE};
+use super::late::ALWAYS;
 use super::segment::mis;
 use super::surface::{surface, Faces, Slots};
 use super::{dim, told_apart, work, Chain, Errand, Pane, Paths, Store, Tracer, LANES, WAVE_DIMS};
@@ -174,7 +175,7 @@ impl Tracer<'_> {
         if m.emits() {
             let e = V3x8::new(slot(Slot::EmitR), slot(Slot::EmitG), slot(Slot::EmitB));
             let e = beta * e * self.left_to_paths(p, &idx, active, f, e.luma() * slot(Slot::Opacity));
-            active.each().for_each(|l| p.add(idx[l] as usize, e.lane(l)));
+            active.each().map(|l| (l, idx[l] as usize)).for_each(|(l, i)| p.add(i, e.lane(l), p.way[i]));
         }
 
         let lampless = self.errand == Errand::Place(Store::Bounced) && wave == 0;
@@ -307,6 +308,7 @@ impl Tracer<'_> {
                 p.work[i] += work::BELOW * steps as f32;
                 if let Some(e) = out {
                     (gain[l], exit_p[l], exit_n[l]) = (e.weight, e.p, e.n);
+                    p.way[i] += e.way * k.m.slows();
                     far |= (self.r.glow.is_far(f.item[l], (e.p - pw[l]).len()) as u32) << l;
                 }
             }
@@ -333,10 +335,8 @@ impl Tracer<'_> {
         let lit = k.active & light.max_comp().gt(Fx8::zero());
         let light = light.to_lanes();
         for l in lit.each() {
-            let parts = k.parts(p, l, light[l], V3::ZERO);
-            for (sum, light) in p.light.iter_mut().zip(parts) {
-                sum[k.idx[l] as usize] += light;
-            }
+            // It has crossed the body on a way that nobody knows.
+            p.add_parts(k.idx[l] as usize, &k.parts(p, l, light[l], V3::ZERO), ALWAYS);
         }
     }
 
@@ -356,9 +356,13 @@ impl Tracer<'_> {
         let flux = V3x8::from_lanes(|l| found[l].map_or(V3::ZERO, |f| f.flux));
         let (fd, fg) = ((k.beta * e.diffuse * flux).to_lanes(), (k.beta * e.glossy * flux).to_lanes());
         for l in (0..LANES).filter(|&l| found[l].is_some()) {
-            let light = k.parts(p, l, fd[l], fg[l]);
-            for (sum, light) in p.light.iter_mut().zip(light) {
-                sum[k.idx[l] as usize] += light;
+            let (i, light) = (k.idx[l] as usize, k.parts(p, l, fd[l], fg[l]));
+            p.light.iter_mut().zip(light).for_each(|(sum, light)| sum[i] += light);
+            if p.log.is_some() {
+                let one = combine(p.seed[i] ^ p.index[i].wrapping_mul(0x9e37), 57 + k.wave);
+                let way = p.way[i] + self.r.caustics.way(k.faces.item[l], pos[l], nn[l], foot[l], u(l), one);
+                let apart = p.is_unmet(i);
+                p.log.iter_mut().for_each(|log| log.note(i, &light, way, apart));
             }
         }
     }
@@ -408,6 +412,7 @@ impl Tracer<'_> {
         let shown = (V3x8::load_at(&p.body, idx) + V3x8::load_at(&p.gloss, idx)).max_comp();
         let worth = beta.max_comp() / (shown * WORTHWHILE).max(Fx8::splat(1e-6));
         let keep = if k.wave == 0 { one } else { worth.clamp(0.0, 1.0) };
+        let keep = p.log.as_ref().map_or(keep, |log| log.keeps(&p.way, idx, worth, keep));
         let alive = active & s.valid & rr.lt(keep) & beta.max_comp().gt(zero);
         beta = beta / keep.max(Fx8::splat(1e-6));
         beta.store_at(&mut p.beta, idx, alive);
@@ -461,6 +466,9 @@ impl Tracer<'_> {
                 (false, _) if s.mirror.has(l) => Chain::Seen,
                 (false, _) => Chain::Wide,
             };
+            if let Some(log) = p.log.as_mut().filter(|_| p.body_share[i].is_some()) {
+                log.wander(i);
+            }
             if k.first.has(l) {
                 p.body_share[i] = Some(s.body.lane(l));
             }

@@ -53,6 +53,7 @@ pub fn follow(r: &Prepared, beams: Vec<(Beam, f32)>, from: Goal, first: u32) -> 
             let item = &r.scene.items[h.item as usize];
             let (b, _) = &mut live[i];
             b.power = b.power * between(r, b, h.t);
+            b.slows = b.inside.slows(&r.matter);
             if item.no_shadow || r.matter.is_goal(h.item, from) {
                 step_over(b, h.t);
                 f.next.push(live[i]);

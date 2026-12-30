@@ -7,6 +7,7 @@
 
 pub mod camera;
 pub mod cloud;
+pub mod flight;
 pub mod light;
 pub mod make;
 pub mod material;
@@ -15,6 +16,7 @@ pub mod title;
 
 pub use camera::{Camera, Look, Response};
 pub use cloud::{Density, Volume};
+pub use flight::Flight;
 pub use light::{Backdrop, Env, Haze, Light, LightShape, Sky};
 pub use make::{Iris, Make};
 pub use material::{Material, Medium, Slot, SLOTS};
@@ -78,6 +80,28 @@ impl Scene {
             && self.is_lit_as(later)
     }
 
+    /// What keeps light from being shown on its way through it, if nothing else
+    /// may happen until `later`. How the picture is developed may change, and
+    /// clouds may drift: nobody sees them do so.
+    pub fn stirs(&self, later: &Scene) -> Option<Stir> {
+        let env = |a: &Env, b: &Env| match (a, b) {
+            (Env::Sky(a), Env::Sky(b)) => Sky { drift: a.drift, ..b.clone() } == *a,
+            _ => a.same(b),
+        };
+        let changed = |a: &[Item], b: &[Item]| a.len() != b.len() || !a.iter().zip(b).all(|(a, b)| a.same(b));
+        if !self.volumes.is_empty() || !later.volumes.is_empty() {
+            Some(Stir::Smoke)
+        } else if !self.camera.all_but(&later.camera) {
+            Some(Stir::Camera)
+        } else if self.items.iter().chain(&later.items).any(Item::changes) || changed(&self.items, &later.items) {
+            Some(Stir::Things)
+        } else if self.lights != later.lights || !env(&self.env, &later.env) || self.haze != later.haze {
+            Some(Stir::Light)
+        } else {
+            None
+        }
+    }
+
     /// Whether it gets the same light `later`, and is shown the same way: only things
     /// and the camera move.
     pub fn is_lit_as(&self, later: &Scene) -> bool {
@@ -86,6 +110,16 @@ impl Scene {
             && self.env.same(&later.env)
             && (self.haze, &self.look) == (later.haze, &later.look)
     }
+}
+
+/// What does not stand still.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Stir {
+    /// Flames too.
+    Smoke,
+    Camera,
+    Things,
+    Light,
 }
 
 impl Item {

@@ -71,6 +71,11 @@ impl Inside {
         self.index(matter).n
     }
 
+    /// How many times as long as in the open light takes from one place to another.
+    pub fn slows(&self, matter: &Matter) -> f32 {
+        self.owner(matter).map_or(1.0, Material::slows)
+    }
+
     /// Meet the surface of `item`, made of `m`, from outside or from within.
     pub fn boundary(&self, matter: &Matter, item: u32, m: &Material, outside: bool) -> Boundary {
         let rest = self.without(item);

@@ -36,6 +36,9 @@ pub struct Splat {
     /// neighbours did, one deviation along each of `g`.
     leg: f32,
     longer: [f32; 2],
+    /// How far it is from the lamp, and what a centimetre more along `d` adds.
+    way: f32,
+    slows: f32,
     /// Flux in the middle through a unit area square to `d`.
     flux: V3,
     half: V3,
@@ -98,6 +101,8 @@ impl Splat {
             d: beam.d,
             leg: beam.leg,
             longer,
+            way: beam.way,
+            slows: beam.slows,
             flux: beam.power * (PEAK / (l11 * l22 * ahead)),
             half: half + n.map(f32::abs) * thick,
         }
@@ -117,6 +122,8 @@ struct Splat8 {
     d: V3x8,
     leg: Fx8,
     longer: [Fx8; 2],
+    way: Fx8,
+    slows: Fx8,
     flux: V3x8,
 }
 
@@ -146,6 +153,8 @@ impl Splats {
                 d: v(|s| s.d),
                 leg: f(|s| s.leg),
                 longer: [f(|s| s.longer[0]), f(|s| s.longer[1])],
+                way: f(|s| s.way),
+                slows: f(|s| s.slows),
                 flux: v(|s| s.flux),
             }
         }))
@@ -159,6 +168,45 @@ impl Splats {
     /// blurred by a deviation of `blur`.
     pub fn around(&self, item: u32, p: V3, blur: f32) -> Found {
         let (mut flux, mut way, mut weight) = (V3::ZERO, V3::ZERO, 0.0);
+        self.lighting(item, p, blur, |s, _, f| {
+            let w = f.luma();
+            let d = s.d * w;
+            flux += V3::new(f.x.sum(), f.y.sum(), f.z.sum());
+            way += V3::new(d.x.sum(), d.y.sum(), d.z.sum());
+            weight += w.sum();
+        });
+        let len = way.len().max(1e-30);
+        Found { flux: flux * (len / weight.max(1e-30)), d: way / len }
+    }
+
+    /// How far that light has come: `N` ways that stand for all of it, each for as
+    /// much as any other. `u` decides which those are.
+    pub fn ways<const N: usize>(&self, item: u32, p: V3, blur: f32, u: f32) -> [f32; N] {
+        let mut all: Vec<(f32, f32)> = vec![];
+        self.lighting(item, p, blur, |s, q, f| {
+            // Light is as old all over a plane square to the way it goes.
+            let (w, way) = (f.luma().to_array(), (s.way + q.dot(s.d) * s.slows).to_array());
+            all.extend(way.into_iter().zip(w).filter(|(_, w)| *w > 0.0));
+        });
+        let sum: f32 = all.iter().map(|(_, w)| w).sum();
+        let mut left = all.iter().scan(0.0, |s, (way, w)| {
+            *s += w;
+            Some((*way, *s))
+        });
+        let mut now = left.next().unwrap_or((0.0, 0.0));
+        from_fn(|k| {
+            let want = (k as f32 + u) / N as f32 * sum;
+            while let Some(next) = (now.1 < want).then(|| left.next()).flatten() {
+                now = next;
+            }
+            now.0
+        })
+    }
+
+    /// The patches that light the surroundings of `p`, how far it is from the
+    /// middle of each, and how much comes from there.
+    #[inline(always)]
+    fn lighting(&self, item: u32, p: V3, blur: f32, mut each: impl FnMut(&Splat8, V3x8, V3x8)) {
         let reach = blur * REACH.sqrt();
         let (one, c2) = (Fx8::one(), Fx8::splat(blur * blur));
         self.0.near(p, reach, |s| {
@@ -183,15 +231,8 @@ impl Splats {
             if !on.any() {
                 return;
             }
-            let f = s.flux * on.select((one - e * (1.0 / REACH)).sq() / det.sqrt(), Fx8::zero());
-            let w = f.luma();
-            let d = s.d * w;
-            flux += V3::new(f.x.sum(), f.y.sum(), f.z.sum());
-            way += V3::new(d.x.sum(), d.y.sum(), d.z.sum());
-            weight += w.sum();
+            each(s, q, s.flux * on.select((one - e * (1.0 / REACH)).sq() / det.sqrt(), Fx8::zero()));
         });
-        let len = way.len().max(1e-30);
-        Found { flux: flux * (len / weight.max(1e-30)), d: way / len }
     }
 }
 

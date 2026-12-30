@@ -10,6 +10,7 @@ mod aim;
 mod air;
 mod cone;
 mod direct;
+mod late;
 mod record;
 mod scatter;
 mod segment;
@@ -36,9 +37,11 @@ use em_base::sampler::Sampler8;
 use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
 use em_field::{Machine, CHUNK};
 use em_geo::{Hit, Ray, Rays};
+use late::Log;
 pub(crate) use aim::{sent, Aim};
 pub(crate) use air::{air_ahead, lit_air, Aired};
 use cone::{Beside, SURE};
+pub(crate) use late::{late_tile, unpacked, Come, Steps, KINDS};
 pub use record::{Common, Extras, Found, Probe, Record, Records};
 pub(crate) use spark::{look_again, seed, Again, ONE, PUPIL};
 pub use spark::{Shift, Spark};
@@ -108,6 +111,9 @@ struct Paths {
     steps: Vec<f32>,
     o: Vec<V3>,
     d: Vec<V3>,
+    /// How far it is from the lens to `o`, cm in air: what light goes through
+    /// counts by its index.
+    way: Vec<f32>,
     /// Where the straight stretch began that the path is on; `o` moves along
     /// it past things that do not turn the path. Lamps were asked for there.
     from: Vec<V3>,
@@ -176,6 +182,9 @@ struct Paths {
     shift: Vec<Shift>,
     /// Where things that rush by are taken, what these paths tell of them.
     told: Vec<Told>,
+    /// All light that is found, piece by piece, if somebody asks how long it
+    /// has been under way.
+    log: Option<Log>,
 }
 
 /// A mirror or a clear body that a path from the lens has come upon.
@@ -204,6 +213,7 @@ impl Paths {
             steps: f(),
             o: v(),
             d: v(),
+            way: f(),
             from: v(),
             beta: vec![V3::ONE; n],
             side: v(),
@@ -239,6 +249,7 @@ impl Paths {
             glint: f(),
             shift: vec![Shift::default(); n],
             told: vec![],
+            log: None,
         }
     }
 
@@ -254,7 +265,7 @@ impl Paths {
         [&mut self.o, &mut self.d, &mut self.from, &mut self.beta, &mut self.side, &mut self.mirrors, &mut self.sends]
             .into_iter()
             .for_each(|v| twice(v, i));
-        [&mut self.steps, &mut self.s, &mut self.pdf, &mut self.found, &mut self.foot, &mut self.spread, &mut self.fan, &mut self.blur]
+        [&mut self.way, &mut self.steps, &mut self.s, &mut self.pdf, &mut self.found, &mut self.foot, &mut self.spread, &mut self.fan, &mut self.blur]
             .into_iter()
             .for_each(|v| twice(v, i));
         twice(&mut self.sees, i);
@@ -276,6 +287,9 @@ impl Paths {
         twice(&mut self.pane, i);
         [&mut self.glance, &mut self.disc].into_iter().for_each(|v| v.push(f32::INFINITY));
         self.item.push(self.item[i]);
+        if let Some(log) = &mut self.log {
+            log.split(i);
+        }
         k
     }
 
@@ -358,9 +372,19 @@ impl Paths {
         Mx8::from_bits((0..LANES).fold(0, |m, l| m | (self.split_sun[idx[l] as usize] as u32) << l))
     }
 
-    fn add(&mut self, i: usize, light: V3) {
-        let parts = told_apart(self.body_share[i], light);
-        self.light.iter_mut().zip(parts).for_each(|(sum, light)| sum[i] += light);
+    /// Path `i` has found `light` that is `way` old when it gets to the lens, as
+    /// `Paths::way` counts, or `late::ALWAYS`.
+    fn add(&mut self, i: usize, light: V3, way: f32) {
+        self.add_parts(i, &told_apart(self.body_share[i], light), way);
+    }
+
+    /// The same if it is known which parts of the picture it belongs to.
+    fn add_parts(&mut self, i: usize, parts: &[V3; PARTS], way: f32) {
+        self.light.iter_mut().zip(parts).for_each(|(sum, light)| sum[i] += *light);
+        if let Some(log) = &mut self.log {
+            let apart = self.body_share[i].is_none() || way != late::ALWAYS && log.straight(i);
+            log.note(i, parts, way, apart);
+        }
     }
 
     /// Path `i` has not met a rough surface yet.
@@ -430,10 +454,16 @@ pub struct Order<'a> {
 /// Send paths into the rectangle `[x, y, w, h]` and add them `to` its record.
 /// `range` tells how many samples a pixel already has and how many it shall
 /// have.
-pub fn render_tile(r: &Prepared, set: &Settings, order: Order, [x0, y0, w, h]: [usize; 4], to: &mut Record, range: impl Fn(usize, usize) -> (u32, u32)) {
+pub fn render_tile(r: &Prepared, set: &Settings, order: Order, rect: [usize; 4], to: &mut Record, range: impl Fn(usize, usize) -> (u32, u32)) {
     let Order { errand, cast, limits } = order;
     let mut tracer = Tracer { cast, limits, ..Tracer::new(r, set, errand) };
     let lit = errand == Errand::Picture;
+    by_batches(rect, range, |spans| to.add(&tracer.batch(spans), set.w, lit));
+}
+
+/// Cut the samples of the rectangle `[x, y, w, h]` into batches; `range` tells
+/// from which to which a pixel gets.
+fn by_batches([x0, y0, w, h]: [usize; 4], range: impl Fn(usize, usize) -> (u32, u32), mut each: impl FnMut(&[Span])) {
     let mut spans = vec![];
     let mut room = BATCH as u32;
     for pixel in 0..(w * h) as u32 {
@@ -444,14 +474,14 @@ pub fn render_tile(r: &Prepared, set: &Settings, order: Order, [x0, y0, w, h]: [
             spans.push(Span { pixel, x, y, first, count });
             (first, room) = (first + count, room - count);
             if room == 0 {
-                to.add(&tracer.batch(&spans), set.w, lit);
+                each(&spans);
                 spans.clear();
                 room = BATCH as u32;
             }
         }
     }
     if !spans.is_empty() {
-        to.add(&tracer.batch(&spans), set.w, lit);
+        each(&spans);
     }
 }
 
@@ -515,6 +545,9 @@ struct Tracer<'a> {
     /// What paths from the lens are to show.
     cast: Cast,
     limits: Option<&'a Limits>,
+    /// If paths are to say how old the light is that they find: how far those are
+    /// followed that have become faint.
+    until: Option<f32>,
     soften: f32,
     machine: Machine,
     /// What scouts have found.
@@ -534,6 +567,7 @@ impl<'a> Tracer<'a> {
             errand,
             cast: Cast::Rest,
             limits: None,
+            until: None,
             soften: soften(set),
             machine: Machine::default(),
             asked: vec![],
@@ -552,7 +586,8 @@ impl<'a> Tracer<'a> {
     /// Trace the samples in `spans`, one pixel after its neighbour, to
     /// completion.
     fn batch(&mut self, spans: &[Span]) -> Paths {
-        let mut p = Paths::new(spans.iter().map(|s| s.count as usize).sum());
+        let n = spans.iter().map(|s| s.count as usize).sum();
+        let mut p = Paths { log: self.log(n), ..Paths::new(n) };
         self.start(&mut p, spans);
         let mut first = self.look(&p);
         if self.cast == Cast::Rush {

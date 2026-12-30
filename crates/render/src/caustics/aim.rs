@@ -15,8 +15,9 @@ pub enum Lamp {
     /// of area square to it; `sigma` are the deviations of its direction.
     Far { d: V3, sigma: [V3; 2], flux: V3 },
     /// Light from around `at`, of intensity `power` in every direction or, if
-    /// `face` is set, as a panel facing that way sends it.
-    Near { at: V3, sigma: [V3; 2], power: V3, face: Option<V3>, focus: f32, skin: f32 },
+    /// `face` is set, as a panel facing that way sends it. If it is part of a
+    /// `ball`, its middle and radius.
+    Near { at: V3, sigma: [V3; 2], power: V3, face: Option<V3>, focus: f32, skin: f32, ball: Option<(V3, f32)> },
 }
 
 /// Cut `l` into patches that appear no wider than `widest` radians from the
@@ -42,22 +43,25 @@ pub fn patches(l: &Light, to: V3, widest: f32) -> Vec<Lamp> {
                     face: Some(n.norm()),
                     focus: l.focus,
                     skin: 0.0,
+                    ball: None,
                 })
                 .collect()
         }
-        LightShape::Disc { c, n, r } => round(l, to, c, n, r, count(n * r, c), Some(n)),
+        LightShape::Disc { c, n, r } => round(l, to, c, n, r, count(n * r, c), Err(n)),
         LightShape::Sphere { c, r } => {
             // The disc that looks the same from `to`.
             let (n, d) = ((to - c).norm(), (to - c).len());
             let k = (1.0 - (r / d).powi(2)).max(0.01);
+            let ball = (c, r);
             let (c, r) = (c + n * (r * r / d), r * k.sqrt());
-            round(l, to, c, n, r, count(V3::X * r, c), None)
+            round(l, to, c, n, r, count(V3::X * r, c), Ok(ball))
         }
     }
 }
 
-/// A disc-shaped light, or a ball seen as one.
-fn round(l: &Light, to: V3, c: V3, n: V3, r: f32, count: usize, face: Option<V3>) -> Vec<Lamp> {
+/// A ball seen as a disc, or a disc-shaped light with its face.
+fn round(l: &Light, to: V3, c: V3, n: V3, r: f32, count: usize, of: Result<(V3, f32), V3>) -> Vec<Lamp> {
+    let (ball, face) = (of.ok(), of.err());
     let (a, b) = n.basis();
     let area = PI * r * r;
     let skin = if face.is_none() { r * 1.001 } else { 0.0 };
@@ -68,6 +72,7 @@ fn round(l: &Light, to: V3, c: V3, n: V3, r: f32, count: usize, face: Option<V3>
         face,
         focus: l.focus,
         skin,
+        ball,
     };
     if count == 1 || (to - c).len() < r * 1.5 {
         return vec![lamp(c, r * 0.5, 1.0)];
@@ -140,6 +145,18 @@ impl Window {
         matches!(self.lamp, Lamp::Far { .. }).then(|| Sight::to_light(b.o, -b.d, f32::INFINITY, Goal::Sun, b.s, b.key))
     }
 
+    /// How far a beam that has just started is from the skin of its lamp, where it
+    /// is one with a skin: the disc that stands for a ball lies inside of it.
+    fn gone(&self, b: &Beam) -> f32 {
+        match self.lamp {
+            Lamp::Near { ball: Some((c, r)), .. } => {
+                let (away, along) = (b.o - c, (b.o - c).dot(b.d));
+                along - (along * along - away.len2() + r * r).max(0.0).sqrt()
+            }
+            _ => 0.0,
+        }
+    }
+
     /// The beam through a cell of the window: centre `(x, y)` and size as
     /// fractions of the window. Its neighbours are half a cell away.
     pub fn beam(&self, x: f32, y: f32, w: f32, h: f32) -> Option<Beam> {
@@ -152,7 +169,7 @@ impl Window {
                 let dp = [step[0], step[1], far(sigma[0]), far(sigma[1])];
                 Some(Beam::new(at - d * self.back, d, dp, [V3::ZERO, V3::ZERO, sigma[0], sigma[1]], flux * (w * h)))
             }
-            Lamp::Near { at: from, sigma, power, face, focus, skin } => {
+            Lamp::Near { at: from, sigma, power, face, focus, skin, .. } => {
                 let way = at - from;
                 let dist = way.len();
                 let d = way / dist;
@@ -169,6 +186,7 @@ impl Window {
                 let dd = [flat(step[0]), flat(step[1]), -flat(sigma[0]), -flat(sigma[1])];
                 let mut b = Beam::new(from, d, dp, dd, power * (gain * solid));
                 b.pass(skin + 1e-3);
+                b.way = self.gone(&b);
                 Some(b)
             }
         }

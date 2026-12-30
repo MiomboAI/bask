@@ -4,6 +4,7 @@
 
 use super::air::Mote;
 use super::cone::{Beside, SURE};
+use super::late::ALWAYS;
 use super::{work, Chain, Errand, Pane, Paths, Tracer, LANES, NOWHERE, WORTH};
 use crate::matter::Sight;
 use crate::media::{self, Way};
@@ -30,8 +31,10 @@ pub(super) struct Finds {
 struct Glint {
     path: u32,
     lamp: u32,
-    /// How far that is from where it was asked for.
+    /// How far that is from where it was asked for, and from the lens as
+    /// `Paths::way` has it.
     way: f32,
+    since: f32,
     /// Of a glowing cloud what arrives; of any other lamp what would, were its
     /// radiance one.
     light: V3,
@@ -47,8 +50,11 @@ impl Tracer<'_> {
         p.work[i] += work::STEP * hit.steps;
         let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x9e37), 77 + wave));
         let come = p.depth[i];
+        let (here, owner) = (p.way[i], p.inside[i].owner(&self.r.matter));
+        let slows = owner.map_or(1.0, |m| m.slows());
+        p.way[i] = here + hit.t * slows;
 
-        if let Some(m) = p.inside[i].owner(&self.r.matter).and_then(|m| m.interior) {
+        if let Some(m) = owner.and_then(|m| m.interior) {
             if m.scatter.max_comp() <= 0.0 {
                 let len = hit.t.min(1e6);
                 p.beta[i] = p.beta[i] * m.absorb.map(|a| (-a * len).exp());
@@ -73,6 +79,10 @@ impl Tracer<'_> {
                         }
                     }
                     p.turn(i, o + d * t, media::hg_sample(m.g, d, rng.f(), rng.f()));
+                    p.way[i] = here + t * slows;
+                    if let Some(log) = &mut p.log {
+                        log.wander(i);
+                    }
                     (p.pdf[i], p.chain[i], p.beside[i]) = (-SURE, Chain::Seen, Beside::Unknown);
                     let q = p.beta[i].max_comp().min(1.0);
                     if rng.f() < q {
@@ -88,27 +98,31 @@ impl Tracer<'_> {
             if let Some(h) = self.r.haze(p.is_unmet(i)) {
                 let len = if hit.item == Hit::NONE { self.r.haze_ahead(h, o, d) } else { hit.t };
                 let way = Way::new(h, o, d, len);
-                self.haze(p, id, &way, wave, (pick, look), &mut rng);
+                self.haze(p, id, &way, here, wave, (pick, look), &mut rng);
                 p.beta[i] = p.beta[i] * way.passes();
             }
             if let (Some(sky), true) = (&self.r.sky, hit.item != Hit::NONE && hit.t > NEAR_AIR) {
                 let (gain, pass) = sky.between(d, hit.t - NEAR_AIR);
-                p.add(i, p.beta[i] * gain);
+                p.add(i, p.beta[i] * gain, ALWAYS);
                 p.beta[i] = p.beta[i] * pass;
             }
             self.r.clouds.cross(&Ray { o, d, tmin: 0.0, tmax: hit.t }, wave == 0, [place, pick], |c| {
                 self.shows(p, i, come + c.near, come + c.far);
                 let light = p.beta[i] * c.emit;
+                let since = here + 0.5 * (c.near + c.far);
                 match c.lamp {
                     // Nobody could ask for it before the first surface.
                     Some(lamp) if p.pdf[i] >= 0.0 => {
                         if !self.is_known(p.chain[i], lamp) {
-                            self.finds.lamps.push(Glint { path: id, lamp, way: 0.0, light, cloud: true });
+                            self.finds.lamps.push(Glint { path: id, lamp, way: 0.0, since, light, cloud: true });
                         }
                     }
-                    _ => p.add(i, light),
+                    _ => p.add(i, light, since),
                 }
-                self.finds.motes.extend(c.mote.map(|at| p.mote(id, at, look)));
+                self.finds.motes.extend(c.mote.map(|at| {
+                    let gone = here + (at.p - o).len();
+                    p.mote(id, at, gone, look)
+                }));
                 p.beta[i] = p.beta[i] * c.trans;
             });
         }
@@ -133,7 +147,7 @@ impl Tracer<'_> {
             let drawn = p.beside[i] == Beside::Lens && self.r.bokeh.darkens(hit.item);
             if !drawn && !self.is_known(p.chain[i], l) {
                 let way = (o + d * hit.t - p.from[i]).len();
-                self.finds.lamps.push(Glint { path: id, lamp: l, way, light: p.beta[i], cloud: false });
+                self.finds.lamps.push(Glint { path: id, lamp: l, way, since: p.way[i], light: p.beta[i], cloud: false });
             }
             return;
         }
@@ -197,7 +211,7 @@ impl Tracer<'_> {
         let (beta, pdf) = (V3x8::load_at(&p.beta, &idx), Fx8::load_at(&p.pdf, &idx));
         let counts = |(light, chance): (V3x8, Fx8)| (beta * light * mis(pdf, chance)).to_lanes();
         let sky = counts(rest.sky(d, wide * 2.0, gone.len()));
-        gone.iter().zip(sky).for_each(|(i, light)| p.add(*i as usize, light));
+        gone.iter().zip(sky).for_each(|(i, light)| p.add(*i as usize, light, ALWAYS));
         self.note_all(p, &idx, &sky[..gone.len()], Fx8::zero());
         let Some(lamp) = self.r.lights.sun() else { return };
         let (light, [pdf, matte]) = lit.sun(lamp, d, split);
@@ -219,7 +233,7 @@ impl Tracer<'_> {
         let mut sun = [V3::ZERO; LANES];
         for (l, light, sight) in shining {
             sun[l] = light * sight.left;
-            p.add(gone[l] as usize, sun[l]);
+            p.add(gone[l] as usize, sun[l], ALWAYS);
         }
         self.note_all(p, &idx, &sun[..gone.len()], Fx8::zero());
     }
@@ -241,7 +255,7 @@ impl Tracer<'_> {
         let mut seen = [V3::ZERO; LANES];
         for (l, g) in lamps.iter().enumerate() {
             let light = if g.cloud { g.light } else { g.light * found[l].0 } * share[l];
-            p.add(g.path as usize, light);
+            p.add(g.path as usize, light, g.since);
             // Clouds glow all over and hardly anywhere more than elsewhere.
             seen[l] = if g.cloud { V3::ZERO } else { light };
         }

@@ -11,6 +11,7 @@
 //! normal changes across it.
 
 use super::cone::Beside;
+use super::late::ALWAYS;
 use super::scatter::{Arrival, Packet};
 use super::shadow::ShadowRay;
 use super::surface::{look_up, surface, Faces, Slots};
@@ -95,7 +96,7 @@ impl Tracer<'_> {
             let mut parts = [V3::ZERO; PARTS];
             parts[Part::Shine as usize] = light[l];
             let shift = shift.filter(|_| bright(l)).map(|s| s[l]);
-            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: parts, shift });
+            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: parts, way: ALWAYS, apart: true, shift });
         }
     }
 }

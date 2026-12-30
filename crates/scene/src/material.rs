@@ -126,6 +126,14 @@ impl Material {
     /// Abbe's number of water, and nearly that of most clear things.
     pub const ABBE: f32 = 56.0;
 
+    /// How many times as long light takes to get through it as through nothing.
+    /// That is more than its index: every pulse has many colours, and runs as
+    /// their sum does. By Cauchy's formula, for yellow light: 1.35 for water and
+    /// 1.54 for window glass.
+    pub fn slows(&self) -> f32 {
+        self.ior + 3.03 * (self.ior - 1.0) / self.abbe
+    }
+
     pub fn drives(&self, s: Slot) -> bool {
         self.slots.contains(&s)
     }
