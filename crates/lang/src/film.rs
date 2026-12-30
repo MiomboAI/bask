@@ -5,6 +5,7 @@ use crate::build::{is_taken, spoken, Builder, Cache, Library, Names, OWN, STAGE}
 use crate::error::Error;
 use crate::eval::{Clock, COLORS};
 use crate::events::{Event, Story};
+use crate::forms::FORMS;
 use crate::group::{Group, Solid};
 use crate::idiom;
 use crate::lexicon::{self, may_be_off, Entry, File};
@@ -13,6 +14,7 @@ use crate::look::is_look;
 use crate::names::Named;
 use crate::outlines;
 use crate::parse::parse;
+use crate::prims::PRIMS;
 use crate::scenery::{self, Surroundings, Vantage};
 use crate::sims::{Act, Air, Physics, MOUTH};
 use crate::sound;
@@ -22,6 +24,7 @@ use crate::title;
 use crate::traces;
 use crate::view::{Rig, Site};
 use crate::vista::{stir, Conditions, Viewpoint, Wind, Wish};
+use crate::worked::WORKS;
 use em_base::{hash, v3, Aabb, V3};
 use em_geo::Shape;
 use em_scene::{Cue, Env, Flight, Item, Look, Scene, Stir, Title};
@@ -337,7 +340,8 @@ impl Film {
         let own = |n: &&str| !n.starts_with('_');
         let colors = COLORS.iter().map(|c| c.0).collect();
         all.extend([("ground", land), (MATERIALS, mats.into_iter().filter(own).collect()), ("colours", colors), ("treatments", mods.into_iter().filter(own).collect())]);
-        all.extend([("places", places), ("light", fixtures), ("look", looks), ("of the language itself", spoken())]);
+        let shapes = PRIMS.iter().chain(FORMS).map(|p| p.name).chain(WORKS.iter().map(|w| w.0)).collect();
+        all.extend([("places", places), ("light", fixtures), ("look", looks), ("shapes", shapes), ("of the language itself", spoken())]);
         all
     }
 

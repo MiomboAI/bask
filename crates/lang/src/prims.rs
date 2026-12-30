@@ -1,5 +1,6 @@
 //! Built-in shapes. Like every object they stand on y = 0, centred in x, z.
 
+use crate::forms::FORMS;
 use crate::holes::Hole;
 use crate::letters;
 use crate::plants::PLANTS;
@@ -425,7 +426,7 @@ pub const PRIMS: &[Prim] = &[
 
 /// Every built-in shape.
 pub fn all() -> impl Iterator<Item = &'static Prim> {
-    PRIMS.iter().chain(PLANTS)
+    PRIMS.iter().chain(FORMS).chain(PLANTS)
 }
 
 pub fn find(name: &str) -> Option<&'static Prim> {

@@ -249,7 +249,13 @@ where that leans, `uneven .2`), `text "OPEN" 12
 depth 2 [serif bold light]` (letters 12 high; `flat` lies down, thin it looks
 printed, `within 40` it is set narrower or smaller to fit; `engraved` is a slab with
 sunk letters). Points may be a formula in `u`,
-0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2` is a spring.
+0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2` is a spring. `sweep x,y .. x,y,z ..`
+carries an outline, the pairs, along a way, the triples (a fourth number is how large
+it is there); `loft x,y,z ..` goes from an outline at one height to that at the next,
+or to a tip; both take `corner r smooth`. `hull` goes tight around the things below
+it. `twist 90` turns the top of any thing against its foot, `bend 45` leans it over to
+the right in an arc, `taper .5` makes its top half as wide: by its height, in the order
+said.
 **Holes** go through a `box`, a `cyl` or an `extrude` from top to bottom: `hole .4` in
 the middle, `hole 2,1,.4` at x,z, `hole 2,1,5,1,.4` a slot from there to there, `hole
 0,0 2,0 1,2` with these corners. Behind it `ring 6 radius 3`, `row 5 every 2`, `grid

@@ -13,6 +13,7 @@ use crate::material::MatRef;
 use crate::scenery::HANDY;
 use crate::sims::Free;
 use em_base::{hash, v3, Aabb, Xf, V3};
+use em_geo::bends::Bend;
 use std::rc::Rc;
 
 pub const RELATIONS: &[&str] = &["on", "in", "under", "above", "left", "right", "front", "behind", "beside"];
@@ -75,6 +76,8 @@ pub struct Place {
     pub with: Option<(MatRef, Level)>,
     /// Physics takes over from here.
     pub free: Option<Free>,
+    /// What is done to it as a whole, one after the other.
+    pub worked: Vec<Bend>,
 }
 
 impl Default for Place {
@@ -95,6 +98,7 @@ impl Default for Place {
             upon: None,
             with: None,
             free: None,
+            worked: vec![],
         }
     }
 }
@@ -182,6 +186,7 @@ impl Place {
             (self.with.is_some(), "with"),
             (self.free.is_some(), "loose, push or spin"),
             (self.gap.is_some(), "gap"),
+            (!self.worked.is_empty(), "twist, bend or taper"),
         ];
         said.into_iter().filter(|s| s.0).map(|s| s.1)
     }

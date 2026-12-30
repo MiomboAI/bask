@@ -4,6 +4,7 @@
 //! placed in a `World` by a transform. Generators only ever produce meshes.
 
 pub mod beads;
+pub mod bends;
 pub mod bloom;
 pub mod bvh;
 mod coarser;
@@ -11,7 +12,9 @@ pub mod contact;
 pub mod dew;
 pub mod drops;
 pub mod fill;
+pub mod hull;
 mod lathe;
+pub mod loft;
 pub mod mesh;
 pub mod nets;
 mod plain;
@@ -22,6 +25,7 @@ pub mod rocks;
 pub mod runnels;
 pub mod shapes;
 mod springs;
+pub mod sweep;
 pub mod terrain;
 pub mod tree;
 pub mod waves;

@@ -12,6 +12,7 @@ use crate::ast::*;
 use crate::cover;
 use crate::error::{err, nearest, Error, Result};
 use crate::eval::{named_color, Env, Held, Sides, Var, Voice, MIXED};
+use crate::forms::HULL;
 use crate::group::{Group, Piece, Solid};
 use crate::lamps;
 use crate::lexicon::Kind;
@@ -468,10 +469,13 @@ impl<'a> Builder<'a> {
             self.vista(c, at, names)?
         } else if c.head == HANG {
             self.hung(c, at, names)?
+        } else if c.head == HULL && !c.body.is_empty() {
+            self.hulled(c, at, names)?
         } else {
             let (g, p) = self.make(&c.head, &c.args, at, names)?;
             ((*g).clone(), p)
         };
+        self.work(&mut own, &place.worked, at)?;
         if let Some((mat, level)) = &place.with {
             self.fill(&mut own, mat, *level, at)?;
         }
@@ -519,7 +523,7 @@ impl<'a> Builder<'a> {
     /// What the block under `own` puts on it, and `own` as it knows of that.
     /// What is pressed into the surface leaves dents there.
     fn on_top(&mut self, c: &Cmd, own: &mut Group, inner: &mut Names) -> (Group, Rc<Solid>) {
-        let alone = c.head == GROUP || c.head == "sow" || ARRANGE.contains(&c.head.as_str()) && !self.heaped(c);
+        let alone = [GROUP, HULL, "sow"].contains(&c.head.as_str()) || ARRANGE.contains(&c.head.as_str()) && !self.heaped(c);
         let base = Solid::new(own.clone());
         if c.body.is_empty() || alone {
             return (Group::default(), base);

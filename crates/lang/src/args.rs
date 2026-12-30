@@ -9,6 +9,7 @@ use crate::holes::Hole;
 use crate::material::{is_property, misfit, MatRef, Sets};
 use crate::place::{Level, Place, RELATIONS};
 use crate::value::Val;
+use crate::worked::{meant, WORKS};
 use em_base::v3;
 use std::collections::HashMap;
 
@@ -204,6 +205,7 @@ impl Builder<'_> {
             // thing can be made of has the most.
             let known = self.parameter(&mut l, &mut g)?
                 || self.posture(&mut l, &mut g)?
+                || self.worked(&mut l, &mut g)?
                 || self.relation(&mut l, &mut g)?
                 || self.dress(&mut l, &mut g)?
                 || self.positional(&mut l, &mut g)?
@@ -429,6 +431,17 @@ impl Builder<'_> {
         Ok(true)
     }
 
+    /// What is done to the whole of it, unless what it is made of has a setting of
+    /// that name.
+    fn worked(&mut self, l: &mut Line, g: &mut Got) -> Result<bool> {
+        let Some(&(w, unit)) = l.word().and_then(|w| WORKS.iter().find(|m| m.0 == w)).filter(|m| !self.dressed_in(g, m.0)) else { return Ok(false) };
+        let at = l.here().span;
+        l.once(w, at)?;
+        let Some(v) = self.measure(l, w, unit)?.num() else { return err(at, format!("{w} takes a single number")) };
+        g.place.worked.push(meant(w, v).or_else(|msg| err(at, msg))?);
+        Ok(true)
+    }
+
     /// `with tea 70%`, `with water 4cm`: the liquid, and how full it is.
     fn contents(&mut self, l: &mut Line) -> Result<(MatRef, Level)> {
         let Some(m) = l.next().and_then(|a| self.own_material(&a.e).or_else(|| self.library_material(&a.e))) else {
@@ -597,8 +610,8 @@ impl Builder<'_> {
         if let Some(Expr::Name(r)) = before.filter(|b| matches!(b, Expr::Name(r) if RELATIONS.contains(&r.as_str()))) {
             return err(*span, format!("{r} of what? {}", self.no_such(&w, "object", l.names.keys())));
         }
-        let place = MEASURES.iter().map(|m| m.0).chain(["at", "with", "loose", "push", "bounce"]).chain(RELATIONS.iter().copied());
-        let made = self.lib.mats.keys().chain(self.lib.mods.keys()).chain(COLORS.iter().map(|c| c.0));
+        let place = MEASURES.iter().chain(WORKS).map(|m| m.0).chain(["at", "with", "loose", "push", "bounce"]).chain(RELATIONS.iter().copied());
+        let made = self.lib.mats.keys().chain(self.lib.mods.keys()).map(|s| s.as_str()).chain(COLORS.iter().map(|c| c.0));
         err(*span, unknown(l.head, &w, l.want.iter().map(|p| p.0.as_str()), place.chain(made)))
     }
 

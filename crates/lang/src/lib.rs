@@ -17,6 +17,7 @@ pub mod compose;
 pub mod cover;
 pub mod curve;
 pub mod film;
+pub mod forms;
 pub mod group;
 pub mod holes;
 pub mod idiom;
@@ -46,6 +47,7 @@ pub mod title;
 pub mod traces;
 pub mod view;
 pub mod vista;
+mod worked;
 
 pub use build::Cache;
 pub use error::{nearest, Error};

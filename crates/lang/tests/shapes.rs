@@ -105,6 +105,89 @@ fn turned_things_may_be_open_in_the_middle() {
     }
 }
 
+/// What is wrong with a source, in the program's words.
+fn fault(src: &str) -> String {
+    let film = match Film::compile(&format!("{src}\nvoid")) {
+        Ok(f) => f,
+        Err(e) => return e[0].msg.clone(),
+    };
+    let made = film.stage(0, Cache::default()).and_then(|mut s| s.scene(0).map(|_| ()));
+    made.err().unwrap_or_else(|| panic!("nothing is wrong with {src}"))[0].msg.clone()
+}
+
+/// All that a source makes, as one mesh in its place.
+fn whole(src: &str) -> Mesh {
+    let mut all = Mesh::default();
+    for i in items(src) {
+        let mut m = i.shape.mesh.clone();
+        m.transform(&i.xf[0]);
+        all.append(&m);
+    }
+    all
+}
+
+#[test]
+fn outlines_are_carried_along_and_become_others() {
+    use std::f32::consts::PI;
+    for (src, want) in [
+        ("sweep 0,0 2,0 2,1 0,1 0,0,0 9,0,0 9,5,0", 2.0 * (8.5 + 4.5)),
+        // A frame, with its corners cut across.
+        ("sweep -.5,-.5 .5,-.5 .5,.5 -.5,.5 0,1,0 20,1,0 20,1,10 0,1,10 0,1,0", 60.0),
+        ("sweep -1,-1 1,-1 1,1 -1,1 cos(u*3.14159)*9,sin(u*3.14159)*9,0 hole .5", (4.0 - PI * 0.25) * 9.0 * PI),
+        // Twice as large at its end.
+        ("sweep -1,-1 1,-1 1,1 -1,1 0,0,0 0,6,0,2", 6.0 / 3.0 * (4.0 + 16.0 + 8.0)),
+        ("loft -2,0,-2 2,0,-2 2,0,2 -2,0,2 -1,3,-1 1,3,-1 1,3,1 -1,3,1", 28.0),
+        ("loft -2,0,-2 2,0,-2 2,0,2 -2,0,2 cos(u*6.28319)*1.5,3,sin(u*6.28319)*1.5", 16.0 + PI * 2.25 + 12.0),
+        ("loft cos(u*6.28319),0,sin(u*6.28319) 0,3,0", PI),
+        ("hull -1,0,-1 1,0,-1 1,0,1 -1,0,1 0,3,0 0,1,0", 4.0),
+        ("hull\n  ball 1\n  ball 1 at 5,0", PI * (4.0 / 3.0 + 5.0)),
+        ("hull 0,9,0\n  cyl 3 .01 round 0", PI * 9.0 * 3.0),
+    ] {
+        let m = whole(src);
+        assert!(closed(&m), "{src} has a gap");
+        assert!((volume(&m) / want - 1.0).abs() < 0.012, "{src}: {} instead of {want}", volume(&m));
+    }
+    // One that is smooth runs through the points of its way.
+    let b = whole("sweep -.1,-.1 .1,-.1 .1,.1 -.1,.1 smooth 0,0,0 5,5,0 10,0,0").bounds();
+    assert!((b.hi.y - 5.1).abs() < 0.02, "{b:?}");
+    assert!(fault("sweep 0,0 2,0 2,1").contains("its way"));
+    assert!(fault("sweep -3,-1 3,-1 3,1 -3,1 0,0,0 9,0,0 9,0,1 0,0,1").contains("more tightly"));
+    assert!(fault("loft 0,0,0 1,0,0 1,0,1").contains("outline to outline"));
+    assert!(fault("loft 0,0,0 2,0,2 2,0,0 0,0,2 0,3,0").contains("crosses itself"));
+    assert!(fault("hull 0,0,0 1,0,0 0,0,1").contains("one plane"));
+    // It is made of what the first of the things is made of.
+    let of = |src: &str| items(src)[0].materials[0].name.clone();
+    assert_eq!((of("hull\n  ball 1 steel\n  ball 1 at 5,0"), of("hull wax\n  ball 1\n  ball 1 at 5,0")), ("steel".into(), "wax".into()));
+}
+
+#[test]
+fn a_thing_is_twisted_bent_and_tapered_as_a_whole() {
+    use std::f32::consts::FRAC_PI_2;
+    for (src, want) in [
+        ("box 2,10,1 round 0 twist 180", 20.0),
+        ("box 2,10,1 round 0 bend 90", 20.0),
+        ("box 2,10,1 round 0 taper 50%", 20.0 * 1.75 / 3.0),
+        // One after the other, and whatever it is.
+        ("group taper .5 twist 90\n  box 2,5,1 round 0\n  box 2,5,1 round 0 at 0,5,0", 20.0 * 1.75 / 3.0),
+        ("def post h=10 : steel\n  box 2,h,1 round 0\npost twist 60 scale 2", 160.0),
+        ("row 3 gap 4 box 2,10,1 round 0 bend 30", 60.0),
+    ] {
+        let m = whole(src);
+        assert!(closed(&m) && (volume(&m) / want - 1.0).abs() < 5e-3, "{src}: {} instead of {want}", volume(&m));
+    }
+    // It leans to the right along an arc as long as it was high.
+    let b = whole("cyl 1 10 round 0 bend 90").bounds();
+    let r = 10.0 / FRAC_PI_2;
+    assert!((b.hi.x - r).abs() < 0.02 && (b.hi.y - r - 1.0).abs() < 0.02, "{b:?}");
+    // What something is made of may have a setting of that name.
+    let strap = items("mat strap taper=.02 : leather\n  color = (taper,0,0)\nbox 9 strap taper .5");
+    assert_eq!(strap[0].shape.mesh.bounds().size(), items("mat strap taper=.02 : leather\n  color = (taper,0,0)\nbox 9 strap")[0].shape.mesh.bounds().size());
+    assert!(fault("box 20,10,1 bend 90").contains("so far"));
+    assert!(fault("sheet 9,9 twist 90").contains("lies flat"));
+    assert!(fault("box 9 taper -1").contains("taper takes"));
+    assert!(fault("box 9 twist 3cm").contains("degrees"));
+}
+
 #[test]
 fn warping_a_primitive_moves_its_points() {
     let i = items("box 10,1,2 warp (p.x,p.y+.02*p.x*p.x,p.z)");

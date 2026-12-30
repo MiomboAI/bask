@@ -52,8 +52,9 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 (statements to placed objects) with `args` (sorting words and values),
 `skin` (which parts of a thing a remark about its material reaches),
 `place` (relations to positions), `arrange` (rows, scatterings, heaps),
-`cover` (copies set into a surface), `prims` (shapes), `curve` (points by
-formula), `shape` (fields compiled for shapes, bending, relief, sharing),
+`cover` (copies set into a surface), `prims` and `forms` (shapes), `curve` (points
+by formula), `worked` (twisting and the like of a whole thing), `shape` (fields
+compiled for shapes, bending, relief, sharing),
 `lamps` (emitters, vapour, liquids), `material` (bodies to field programs) ->
 `sims` (physics) -> `stage` (light, air), `look` (exposure, film stock),
 `title` (lettering) and `view` (camera, moved by `motion`; what its statement
