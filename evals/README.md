@@ -121,34 +121,58 @@ since 28 December: there judges knew the renders by the houses. In this order:
 
 1. A small program writes scenes of the class, each from a number. It and the
    renderer are settled before anything is dealt: the key of a round names the
-   commit, the checksums of both and which attempt at the class it is.
-2. **The range of photographs.** The program measures a small picture of every
-   scene in 14 ways, such as how much of it is lit and burnt out, how large the
-   discs are, how mottled, how soft at the edge. If one of these lies outside what
-   the photographs we have studied show, it draws the scene again from the same
-   number, up to six times. Nobody looks or chooses, and we say how often that
-   was. No photograph of the gate or the test has been measured.
-3. **The gate.** 24 scenes from new numbers, none left out, each a frame of a film
-   by `em render`, beside 24 photographs that no version has met, as sorted into
-   the class by somebody who has not seen the renders. If 18 or more of the
-   renders are named, back to work.
-4. **The test.** The same with 96 renders and 96 photographs, one judge to a pair.
-   If 42 to 54 of the renders are named, the share that would be named in the long
-   run lies between 35 and 65 per cent, with a certainty of 90 per cent. A class
-   gets two such tests at most. One whose renders are named 65 times in 100 would
-   pass one attempt in 21 and one of two in 11, one with 7 in 10 almost never; but
-   one with 6 in 10 passes every fourth, so with a third the certainty would be
-   gone.
-5. Every attempt is published, the failed ones too.
+   commit, the checksums of both and which attempt at the class it is. After any
+   change to either all numbers are new.
+2. **Set like a photograph.** Every scene follows one of 39 photographs that we have
+   studied: how many lamps there are, how large, soft and bright their discs, of what
+   colours, and what lies behind. Every number is shaken, the colours often come from
+   another photograph, and the lamps hang anew. The program then measures a small
+   picture of the scene as it has measured the photographs, in 21 ways, and hangs more
+   lamps or fewer and lights them more or less until six of the numbers come near those
+   of its photograph, as somebody does who takes a picture again: at most five times.
+   If they stay far off, or more than two of the 21 lie beyond what 23 in 25 of the
+   photographs show, it draws the scene anew from the same number, at most three times,
+   and keeps the best. Nobody looks or chooses, and we say how often that was.
+3. **The photographs** come from Flickr, by way of the lists of Open Images, Openverse and
+   YFCC100M. A small program throws out what is bright or shows fine detail. Of the
+   rest, sorters who know neither the renders nor the project say twice, the second time
+   by a written rule, what belongs to the class. Of one scene there is one photograph,
+   of one author at most two. A checksum of its number put every one into one of two
+   piles before anybody had looked at it: a quarter to study, the others sealed until
+   they are dealt, in an order that a checksum gives as well. Beyond that first sieve no
+   photograph of the gate or the test has been measured, and nobody who works on the
+   program has seen one.
+4. **The pairs.** One judge sees one pair, once, at a glance and then from close by. What
+   counts is the answer after the closer look; the first one is told as well. One pair
+   in five is of two photographs. Both pictures are 1024x576, for that is the size in
+   which the web hands out these photographs. A render is a frame of a film by
+   `em render --size 1920 --spp 4`, and goes the way that the photographs went: made
+   smaller, sharpened a little and compressed as Flickr does it, which we have measured.
+   Beside a photograph that has fewer pixels it gets no more than that has.
+5. **The gate.** 24 scenes from new numbers, none left out, beside 24 photographs that
+   no version has met. If 18 or more of the renders are named, back to work.
+6. **The test.** The same with 96 renders and 96 photographs. If 42 to 54 of the renders
+   are named, the share that would be named in the long run lies between 35 and 65 per
+   cent, with a certainty of 90 per cent. A class gets two such tests at most. One whose
+   renders are named 65 times in 100 would pass one attempt in 21 and one of two in 11,
+   one with 7 in 10 almost never; but one with 6 in 10 passes every fourth, so with a
+   third the certainty would be gone.
+7. Every attempt is published, the failed ones too. A pass means that a judge who is
+   shown one pair cannot tell, and nothing more: those who saw a dozen of our pictures at
+   once have named nearly all of them so far.
 
-Every judge also gets three pairs of two photographs, is told that there are some,
-and has to choose all the same. That tells what they say where nothing was
-rendered, but not what a guess looks like: in the sixth rehearsal a judge was at a
-glance no surer of our pictures than of those pairs, and named every one of them. Two
-judges of the same twelve pairs can also be eleven points apart. So the names count, and
-how sure the judges are only tells large steps from none. Before the gate we rehearse with
-photographs that were met before; such rounds are called `rehearsal` in the results
-and prove nothing.
+These are the rules since 30 December. Up to the seventh round both pictures were shown at
+1280x720, a scene was only drawn again when one of 14 numbers lay beyond the photographs, and
+up to the sixth a judge saw a dozen pairs.
+
+The pairs of two photographs tell what judges say where nothing was rendered, but not
+what a guess looks like: in the sixth rehearsal a judge was at a glance no surer of our
+pictures than of those pairs, and named every one of them. Two judges of the same twelve
+pairs can also be eleven points apart. So the names count, and how sure the judges are
+only tells large steps from none. Before the gate we rehearse with photographs that we
+have studied; such rounds are called `rehearsal` in the results and prove nothing. There a
+render never stands beside a photograph that its scene has numbers or colours from, and
+since 30 December we write down before the round what we shall do after which result.
 
 Judges are asked which of the two was rendered and how sure they are, and are told
 nothing about what photographs or renders look like. In the rounds of 27 December

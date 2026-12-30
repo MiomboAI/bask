@@ -229,10 +229,10 @@ at night:
 
 A dozen pairs at once let a judge learn what ours have in common. With one pair each they
 have only the picture, and that is how the test will be held. The seventh round went worse
-than the sixth: the new scenes looked arranged, with even rows of lamps on empty black. In
-an older round with five subjects judges named lamps in trees in 3 of 6 pairs at a glance
-and in 4 after a closer look, the pool and the sunset in 5 of 6, and two other pictures of
-the sea every time.
+than the sixth. Scenes, renderer and photographs had all changed, so it does not say why,
+and a gap this large comes about by chance one time in 17. In an older round with five subjects judges
+named lamps in trees in 3 of 6 pairs at a glance and in 4 after a closer look, the pool and
+the sunset in 5 of 6, and two other pictures of the sea every time.
 
 The judges are fresh sessions of Claude Opus 5.6, the model that also wrote most of the
 program. All rounds so far were rehearsals, with photographs that earlier versions had met
