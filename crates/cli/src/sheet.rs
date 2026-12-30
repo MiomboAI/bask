@@ -235,14 +235,16 @@ pub fn look(args: &Args) -> Result<(), String> {
         if film.shots[s].flies() {
             // Light that has come is added up, picture after picture.
             frames.sort_unstable();
-            if quick {
-                eprintln!("  shot {}: a sketch knows no light on its way, and shows all of it", s + 1);
-            }
         }
         let order = Order { film, shot: s, frames, size, part: &part, raw: args.on("raw"), exact: args.num("exact"), steady: survey.steady };
         let first = if quick { Way::Sketch } else { Way::Trace(args.num("spp").expect("has a default")) };
         let shown = match order.fill(&mut stage, first).map_err(|e| source.report(e))? {
-            Ok(shown) => shown,
+            Ok(shown) => {
+                if quick && film.shots[s].flies() {
+                    eprintln!("  shot {}: a sketch knows no light on its way, and shows all of it", s + 1);
+                }
+                shown
+            }
             Err(lack) => {
                 eprintln!("  shot {}: traced with a quarter path per pixel, as a sketch cannot show {lack}", s + 1);
                 let mut stage = film.stage(s, std::mem::take(&mut whole)).map_err(|e| source.report(e))?;
