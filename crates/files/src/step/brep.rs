@@ -5,7 +5,7 @@ use em_body::curve::P2;
 use em_body::solid::line::Line;
 use em_body::solid::surface::{about, across, Outline, Round, Surface};
 use em_body::solid::{Edge, Face, Hull, Solid};
-use em_body::wide::{cross, dot, sub, unit, W3};
+use em_body::wide::{cross, dot, plain, sub, unit, W3};
 use std::array::from_fn;
 use std::f64::consts::{PI, TAU};
 
@@ -51,9 +51,9 @@ fn line(r: &mut Records, edge: &Edge, [from, to]: [W3; 2]) -> usize {
             r.one(format!("LINE('',#{at},#{way})"))
         }
         Line::Round { middle, axis, radius } => {
-            // It is measured from its first end.
+            // It is measured from its first end, all but rounding.
             let first = sub(from, *middle);
-            let place = r.place(*middle, *axis, unit(from_fn(|k| first[k] - dot(first, *axis) * axis[k])));
+            let place = r.place(*middle, *axis, plain(from_fn(|k| first[k] - dot(first, *axis) * axis[k])));
             r.one(format!("CIRCLE('',#{place},{})", r.length(*radius)))
         }
         Line::Broken(points) => {

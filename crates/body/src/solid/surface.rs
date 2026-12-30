@@ -35,6 +35,12 @@ pub enum Outline {
 }
 
 impl Outline {
+    /// Those nearest to `places`: a line, if that is not level, and an arc.
+    fn through(places: &[P2]) -> impl Iterator<Item = Outline> {
+        let arc = nearest(places).map(|([out, along], radius)| Outline::Arc { out, along, radius });
+        [line(places), arc].into_iter().flatten()
+    }
+
     /// How far a point is off, and which way it looks there: away from the axis or
     /// from its middle.
     fn seen(&self, [x, y]: P2) -> (f64, P2) {
@@ -123,6 +129,11 @@ impl Round {
         matches!(self.outline, Outline::Line { .. }) && corner.place[0] <= near || dot(corner.up, up) > 0.9
     }
 
+    /// Is it round about every axis through its middle?
+    pub fn is_ball(&self) -> bool {
+        matches!(self.outline, Outline::Arc { out: 0.0, .. })
+    }
+
     /// Is it no farther around it from one to the other than a mesh goes with one of
     /// its faces? What spans more has its corners on it by chance.
     pub fn is_step(&self, from: &Seen, to: &Seen) -> bool {
@@ -131,7 +142,7 @@ impl Round {
             // There is no way around a cone where it ends.
             Outline::Line { .. } => around || to.place[0] < 1e-2 * from.place[0],
             // The axis of a ball could be any.
-            Outline::Arc { out, .. } => (around || out == 0.0) && dot(from.up, to.up) > 0.9,
+            Outline::Arc { .. } => (around || self.is_ball()) && dot(from.up, to.up) > 0.9,
         }
     }
 
@@ -156,9 +167,7 @@ impl Round {
         let places = |(at, axis): (W3, W3)| points.iter().map(|p| about(at, axis, *p).0).collect::<Vec<P2>>();
         let straight = [upright(&points, &sides), leaning(&sides)].into_iter().flatten().filter_map(|a| Some((a, line(&places(a))?)));
         let turned = turned(&points, corners).into_iter().flat_map(|a| {
-            let places = places(a);
-            let arc = nearest(&places).map(|([out, along], radius)| Outline::Arc { out, along, radius });
-            [line(&places), arc].into_iter().flatten().map(move |outline| (a, outline))
+            Outline::through(&places(a)).map(move |outline| (a, outline))
         });
         let through = |((at, axis), outline)| {
             let first = Round { at, axis, outline, hollow: false }.scaled(size, middle);
@@ -173,12 +182,51 @@ impl Round {
         Some(straight.chain(turned).filter_map(through).collect())
     }
 
+    /// Those about the same axis that are nearest to all `corners`.
+    pub fn others(&self, corners: &[(W3, W3)], near: f64) -> Vec<Round> {
+        let places: Vec<P2> = corners.iter().map(|c| about(self.at, self.axis, c.0).0).collect();
+        Outline::through(&places).map(|outline| Round { outline, ..*self }.facing(corners, near)).collect()
+    }
+
+    /// The same about one axis, with which all of them together are nearest to the corners
+    /// that each has.
+    pub fn about_one(mut all: Vec<(Round, Vec<(W3, W3)>)>, near: f64) -> Vec<Round> {
+        let (middle, size) = reach(all.iter().flat_map(|(_, corners)| corners).map(|c| c.0));
+        let points: Vec<(usize, W3)> = all.iter().enumerate().flat_map(|(k, (_, corners))| corners.iter().map(move |c| (k, sub(c.0, middle).map(|v| v / size)))).collect();
+        let moved = |r: &Round, by: &[f64; 6]| r.moved(&from_fn(|i| by.get(i).copied().unwrap_or(0.0)));
+        // About a better axis their outlines are better, and so is the next.
+        for _ in 0..2 {
+            let own: Vec<Round> = all.iter().map(|(s, _)| s.scaled(1.0 / size, middle.map(|c| -c / size))).collect();
+            let off = |r: &Round, (k, p): &(usize, W3)| {
+                let (off, slopes) = Round { outline: own[*k].outline, ..*r }.slopes(p);
+                (off, from_fn(|i| slopes[i]))
+            };
+            let best = settled(own[0], &points, off, moved).scaled(size, middle);
+            for (s, corners) in &mut all {
+                *s = best.others(corners, near).into_iter().find(|o| o.is_like(s)).unwrap_or(*s);
+            }
+        }
+        all.into_iter().map(|(s, _)| s).collect()
+    }
+
     /// The same moved a little, to where it is nearest to all `corners`.
     pub fn settled(self, corners: &[(W3, W3)], near: f64) -> Round {
         let (middle, size) = reach(corners.iter().map(|c| c.0));
         let points: Vec<W3> = corners.iter().map(|c| sub(c.0, middle).map(|v| v / size)).collect();
         let first = self.scaled(1.0 / size, middle.map(|c| -c / size));
-        settled(first, &points, Round::slopes, Round::moved).scaled(size, middle).facing(corners, near)
+        let best = settled(first, &points, Round::slopes, Round::moved);
+        // An axis that is all but along one of the three is along it, and all else is where
+        // it is best then.
+        let straight = Some(plain(best.axis)).filter(|a| *a != best.axis).map(|axis| {
+            let held = |r: &Round, p: &W3| {
+                let (off, mut slopes) = r.slopes(p);
+                slopes[3..6].fill(0.0);
+                (off, slopes)
+            };
+            settled(Round { axis, ..best }, &points, held, Round::moved)
+        });
+        let within = |s: &Round| points.iter().all(|p| s.seen(*p).off.abs() * size <= near);
+        straight.filter(within).unwrap_or(best).scaled(size, middle).facing(corners, near)
     }
 
     /// How far outside of it `p` is, and how much farther with each number that
@@ -352,6 +400,17 @@ mod tests {
         let narrow = patch(&[[2.0, 0.0, 1.0, 0.2], [1.999, 0.002, 1.0, 0.7]], 0.4, 0.1, 4);
         let sides = patch(&[[1.9995 * 0.05f64.cos(), 0.001, 2.0, 1.0]], 0.45, 0.1, 3);
         assert!(matches!(found(&narrow, &sides), Outline::Line { up, .. } if (up[1].abs().atan2(up[0]) - 0.5f64.atan()).abs() < 1e-4));
+    }
+
+    /// Told from a place far up its axis a leaning one still goes through what is upright,
+    /// but there is one through the same corners that does not lean.
+    #[test]
+    fn an_axis_that_hardly_leans_is_straight() {
+        let leaning = Round { at: [1e-4, 100.0, 0.0], axis: unit([1e-6, 1.0, 0.0]), outline: Outline::Line { up: [1.0, 0.0], far: 2.0 }, hollow: false };
+        let corners: Vec<(W3, W3)> = (0..24).map(|k| (0.5 * k as f64).sin_cos()).map(|(s, c)| ([2.0 * c + 1e-6 * s, s, 2.0 * s], [c, 0.0, s])).collect();
+        let found = leaning.settled(&corners, 1e-5);
+        assert_eq!(found.axis, [0.0, 1.0, 0.0]);
+        assert!(corners.iter().all(|c| found.seen(c.0).off.abs() < 1e-5));
     }
 
     #[test]

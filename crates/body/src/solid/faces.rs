@@ -9,6 +9,7 @@
 
 use super::pieces::{Piece, Skin};
 use super::surface::{about, across, Outline, Round, Surface};
+use crate::curve::P2;
 use crate::sides::LONE;
 use crate::wide::{dot, W3};
 use em_base::par;
@@ -183,8 +184,10 @@ impl Patch<'_> {
     /// Its round faces.
     fn faces(&self) -> Vec<Found> {
         let whole: Vec<u32> = (0..self.pieces.len() as u32).collect();
-        if let Some(s) = self.through(&whole, TOLD).into_iter().flatten().find(|s| whole.iter().all(|&k| self.is_on(k, s, self.near)) && self.bends(s, &whole, 0.0)) {
-            return vec![(s, whole)];
+        let has_all = |s: &Round| whole.iter().all(|&k| self.is_on(k, s, self.near)) && self.bends(s, &whole, 0.0);
+        if let Some(s) = self.through(&whole, TOLD).into_iter().flatten().find(has_all) {
+            let best = Some(s.settled(&self.told(&whole, TOLD), self.near)).filter(has_all);
+            return vec![(best.unwrap_or(s), whole)];
         }
         let mut free = vec![true; whole.len()];
         // Those around which nothing has been looked for yet, or not since others took
@@ -256,15 +259,79 @@ impl Patch<'_> {
                     break;
                 }
             }
-            if let Some((s, all)) = find {
+            if let Some(first) = find {
                 missed = 0;
-                all.iter().for_each(|&k| done[k as usize] = true);
-                found.push((s, all));
+                found.extend(self.turned(first, free, &mut done));
             } else if !fresh[k] {
                 missed += 1;
             }
         }
         found
+    }
+
+    /// `first`, and all that goes on from there round about the same axis, as
+    /// everything does that was turned.
+    fn turned(&self, first: Found, free: &[bool], done: &mut [bool]) -> Vec<Found> {
+        first.1.iter().for_each(|&k| done[k as usize] = true);
+        let s = first.0;
+        let mut found = vec![first];
+        let mut at = 0;
+        while let Some((_, all)) = found.get(at) {
+            let mut border: Vec<u32> = all.iter().flat_map(|&k| &self.beside[k as usize]).copied().filter(|&k| free[k as usize] && !done[k as usize]).collect();
+            border.sort_unstable();
+            border.dedup();
+            let mut more = vec![];
+            for k in border {
+                // The one before it may have taken it along.
+                if done[k as usize] {
+                    continue;
+                }
+                if let Some(f) = self.going_on(&s, k, free) {
+                    f.1.iter().for_each(|&k| done[k as usize] = true);
+                    more.push(f);
+                }
+            }
+            found.extend(more);
+            at += 1;
+        }
+        // All of them together tell best where the axis is.
+        let rings: Vec<&mut Found> = found.iter_mut().filter(|f| !f.0.is_ball()).collect();
+        if rings.len() > 1 {
+            let better = Round::about_one(rings.iter().map(|(s, all)| (*s, self.told(all, TOLD))).collect(), self.near);
+            for ((s, _), b) in rings.into_iter().zip(better).filter(|((_, all), b)| all.iter().all(|&k| self.is_on(k, b, self.near))) {
+                *s = b;
+            }
+        }
+        found
+    }
+
+    /// What goes farthest from piece `k` on of all that is round about the axis of `s`.
+    fn going_on(&self, s: &Round, k: u32, free: &[bool]) -> Option<Found> {
+        // What was turned is made of rings: a side of every piece is along one.
+        let places: Vec<P2> = self.pieces[k as usize].corners.iter().map(|c| about(s.at, s.axis, c.at).0).collect();
+        let same = |p: &P2, q: &P2| (0..2).all(|i| (p[i] - q[i]).abs() <= self.near);
+        if !places.iter().enumerate().any(|(i, p)| places[..i].iter().any(|q| same(p, q))) {
+            return None;
+        }
+        let through = |s: &Round, set: &[u32]| -> Vec<Found> {
+            let all = s.others(&self.told(set, TOLD), self.near).into_iter();
+            all.map(|s| (s, self.reached(k, &s, self.near, free))).collect()
+        };
+        let beside = self.beside[k as usize].iter().copied().filter(|o| free[*o as usize]);
+        let mut best: Option<Found> = None;
+        for set in [vec![k], [k].into_iter().chain(beside).collect()] {
+            for mut f in through(s, &set).into_iter().filter(|f| f.1.len() > set.len()) {
+                // Those that are not quite on it may tell better where its outline is.
+                let about = |f: &Found| self.reached(k, &f.0, 3.0 * self.near, free);
+                while let Some(more) = through(&f.0, &about(&f)).into_iter().find(|m| m.0.is_like(&f.0) && m.1.len() > f.1.len()) {
+                    f = more;
+                }
+                if best.as_ref().is_none_or(|b| f.1.len() > b.1.len()) && self.bends(&f.0, &f.1, TURN) {
+                    best = Some(f);
+                }
+            }
+        }
+        best
     }
 
     /// The surface through all of `set` that goes farthest from piece `k` on. One that
@@ -354,8 +421,8 @@ impl Patch<'_> {
 mod tests {
     use super::*;
     use crate::body::Body;
-    use crate::wide::{normal, unit};
-    use em_base::{v3, V3};
+    use crate::wide::{normal, unit, wide};
+    use em_base::{v3, Xf, V3};
     use em_geo::{shapes, Mesh};
     use std::f32::consts::TAU;
 
@@ -379,7 +446,7 @@ mod tests {
             let c = skin.corners(t);
             assert!(c.iter().all(|c| s.off(*c).abs() <= skin.near));
             let up = normal(c);
-            assert!(dot(up, up) < 1e-12 || dot(unit(up), s.up(c[0])) > 0.8, "{s:?}");
+            assert!(dot(up, up) < 1e-11 || dot(unit(up), s.up(c[0])) > 0.8, "{s:?}");
         }
         out
     }
@@ -424,5 +491,30 @@ mod tests {
         assert_eq!(kinds(&shapes::lathe(&[(0.0, 0.0), (3.0, 0.0), (2.0, 4.0), (0.0, 4.0)], 48)), [2, 0, 1, 0, 0]);
         let soft: Vec<(f32, f32)> = Some((0.0, 0.0)).into_iter().chain(bow(2.5, 0.5, 0.5, -TAU / 4.0)).chain(bow(2.5, 3.5, 0.5, 0.0)).chain([(0.0, 4.0)]).collect();
         assert_eq!(kinds(&shapes::lathe(&soft, 48)), [2, 1, 0, 0, 2]);
+    }
+
+    /// A few pieces of the ground of a dish hardly tell where its axis is, but those
+    /// around them do.
+    #[test]
+    fn what_is_turned_has_one_axis_all_along() {
+        let ground = (4..=40).rev().map(|k| 0.25 * k as f32).map(|r| (r, 1.0 + 0.01 * r * r));
+        let outline: Vec<(f32, f32)> = [(1.0, 0.0), (10.0, 0.0)].into_iter().chain(ground).chain([(1.0, 0.0)]).collect();
+        let (mut dish, lean) = (shapes::lathe(&outline, 96), Xf::rotate(v3(0.6, 0.0, 0.8), 0.7));
+        dish.transform(&lean);
+        assert_eq!(kinds(&dish), [1, 2, 36, 0, 0]);
+        // And that is the one about which it was turned.
+        for s in Faces::of(&Skin::of(&Body::new(&dish))).surfaces {
+            let Surface::Round(r) = s else { continue };
+            let off = [0.0, 10.0].map(|y| about(r.at, r.axis, wide(lean.point(v3(0.0, y, 0.0)))).0[0]);
+            assert!(off.iter().all(|o| *o < 2e-6), "{off:?}");
+        }
+    }
+
+    /// Two rings that are all but one leave crumbs between them, which belong to the
+    /// steps beside them.
+    #[test]
+    fn crumbs_do_not_keep_it_from_being_round() {
+        let cup = [(0.0, 0.0), (3.0, 0.0), (3.4, 0.4), (3.400005, 0.400007), (3.6, 0.9), (3.7, 2.0), (0.0, 2.0)];
+        assert_eq!(kinds(&shapes::lathe(&cup, 96)), [2, 0, 3, 0, 0]);
     }
 }

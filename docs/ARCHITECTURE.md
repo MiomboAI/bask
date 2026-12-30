@@ -612,10 +612,12 @@ A `Solid` has the true faces of a body. A mesh does not say them, so they are fo
 again: `pieces` puts together the triangles in one plane, and `faces` looks among those
 between which there is no edge for a `surface` that is round about an axis and goes
 through a few that lie side by side. It stays if enough others are on it, to a
-thousandth of a millimetre at least; what is on none stays flat. The borders between
-faces are walked along then, and each of them is a `line`: straight, a circle, or a
-curve that is on both. In the plane `curve` does the same for an outline: it finds in
-its corners the straight lines and the parts of circles that they stand for.
+thousandth of a millimetre at least. From there on what goes round about the same axis
+is looked for, ring after ring, since most things that are round were turned, and all
+of them together tell where that axis is; what is on nothing round stays flat. The
+borders between faces are walked along then, and each of them is a `line`: straight, a
+circle, or a curve that is on both. In the plane `curve` does the same for an outline:
+it finds in its corners the straight lines and the parts of circles that they stand for.
 
 ## Files (`em-files`)
 

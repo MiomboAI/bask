@@ -136,8 +136,9 @@ impl Skin {
                 beside.push(of[m as usize / 3]);
             }
             let [a, b] = [s, s + 1].map(|c| self.p[self.tri[s as usize / 3][c as usize % 3] as usize]);
-            let way = unit(sub(b, a));
-            if ways.len() < 5 && ways.iter().all(|w| dot(*w, way) < ONE_WAY) {
+            let (side, way) = (sub(b, a), unit(sub(b, a)));
+            // One that is no longer than its ends may be off goes no way.
+            if dot(side, side).sqrt() > 2.0 * self.near && ways.len() < 5 && ways.iter().all(|w| dot(*w, way) < ONE_WAY) {
                 ways.push(way);
             }
         }

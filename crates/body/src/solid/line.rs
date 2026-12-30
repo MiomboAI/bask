@@ -1,7 +1,7 @@
 //! Lines where two surfaces meet: straight ones, parts of circles, and others by
 //! as many points as it takes.
 
-use super::surface::{across, Surface};
+use super::surface::{about, across, Round, Surface};
 use crate::curve::{nearest, ARC, WIDE};
 use crate::wide::{cross, dot, sub, unit, W3};
 use std::array::from_fn;
@@ -35,13 +35,14 @@ impl Line {
         if from != to && points.iter().all(|p| beside(p) <= near) && points.windows(2).all(|w| on(middle(w))) {
             return Line::Straight;
         }
-        let round = |points: &[W3], wide| round(points, wide, near).filter(|c| points.windows(2).all(|w| on(c.nearest(middle(w)))));
-        let found = match more(two, points) {
+        let goes = |c: &Line, points: &[W3], wide| c.goes_through(points, wide, near) && points.windows(2).all(|w| on(c.nearest(middle(w))));
+        let round = |points: &[W3], wide| circle(points).filter(|c| goes(c, points, wide));
+        let found = common(two, points).filter(|c| goes(c, points, PI)).or_else(|| match more(two, points) {
             // The points between stray along both if they hardly cross.
             Some(more) => round(points, PI).or_else(|| round(&more, PI)).or_else(|| bent(two, more, near)),
             // Where they only touch it is known from the points alone.
             None => round(points, WIDE).filter(|_| points.len() >= ARC),
-        };
+        });
         let steps = [sub(points[1], from), sub(to, points[points.len() - 2])].map(unit);
         let fits = |l: &Line| (0..2).all(|k| dot(l.way([from, to][k], k), steps[k]).clamp(-1.0, 1.0).acos() < 0.5 * room[k]);
         found.filter(fits).unwrap_or_else(|| Line::Broken(points.to_vec()))
@@ -61,6 +62,20 @@ impl Line {
     pub fn off(&self, two: [&Surface; 2]) -> f64 {
         let Line::Broken(points) = self else { return 0.0 };
         points.windows(2).flat_map(|w| two.map(|s| s.off(middle(w)).abs())).fold(0.0, f64::max)
+    }
+
+    /// Whether a round one goes through all of `points`, one after the other, in steps of
+    /// less than `wide`.
+    fn goes_through(&self, points: &[W3], wide: f64, near: f64) -> bool {
+        let Line::Round { middle, axis, .. } = self else { return false };
+        let on = |p: &W3| {
+            let gone = sub(*p, self.nearest(*p));
+            dot(gone, gone).sqrt() <= near
+        };
+        let [x, y] = across(*axis);
+        let angle = |p: W3| dot(sub(p, *middle), y).atan2(dot(sub(p, *middle), x));
+        let turns = || points.windows(2).map(|w| (angle(w[1]) - angle(w[0])).rem_euclid(TAU));
+        points.iter().all(on) && turns().all(|t| t < wide) && turns().sum::<f64>() < TAU + 1e-3
     }
 
     /// The point of a round one that is nearest to `p`.
@@ -119,26 +134,32 @@ fn meet([a, b]: [&Surface; 2], mut p: W3) -> W3 {
     p
 }
 
-/// The circle through all of `points`, if they go around it one after the other in
-/// steps of less than `wide`.
-fn round(points: &[W3], wide: f64, near: f64) -> Option<Line> {
-    let n = points.len() as f64;
-    let mean: W3 = from_fn(|k| points.iter().map(|p| p[k]).sum::<f64>() / n);
+/// The circle nearest to `points` about the axis that both surfaces have, if they have
+/// one. A ball has all through its middle, and what is flat all that go straight
+/// through it.
+fn common(mut two: [&Surface; 2], points: &[W3]) -> Option<Line> {
+    two.sort_by_key(|s| matches!(s, Surface::Flat { .. }));
+    let Surface::Round(Round { at, .. }) = *two[0] else { return None };
+    let axis = two.iter().find_map(|s| match s {
+        Surface::Round(r) => Some(r.axis).filter(|_| !r.is_ball()),
+        Surface::Flat { up, .. } => Some(*up),
+    })?;
+    let many = points.len() as f64;
+    let [out, along] = points.iter().map(|p| about(at, axis, *p).0).fold([0.0; 2], |m, p| [m[0] + p[0] / many, m[1] + p[1] / many]);
+    let turn: f64 = points.windows(2).map(|w| dot(cross(sub(w[0], at), sub(w[1], at)), axis)).sum();
+    Some(Line::Round { middle: from_fn(|k| at[k] + along * axis[k]), axis: axis.map(|c| turn.signum() * c), radius: out })
+}
+
+/// The circle nearest to `points`, which go around it.
+fn circle(points: &[W3]) -> Option<Line> {
+    let mean: W3 = from_fn(|k| points.iter().map(|p| p[k]).sum::<f64>() / points.len() as f64);
     // As long as twice the area that they go around.
     let sides = points.iter().zip(points.iter().cycle().skip(1));
     let axis = unit(sides.map(|(a, b)| cross(sub(*a, mean), sub(*b, mean))).fold([0.0; 3], |s, c| from_fn(|k| s[k] + c[k])));
     let [x, y] = across(axis);
     let flat: Vec<[f64; 2]> = points.iter().map(|p| sub(*p, mean)).map(|d| [dot(d, x), dot(d, y)]).collect();
     let (c, radius) = nearest(&flat)?;
-    let middle: W3 = from_fn(|k| mean[k] + c[0] * x[k] + c[1] * y[k]);
-    let line = Line::Round { middle, axis, radius };
-    let on = |p: &W3| {
-        let gone = sub(*p, line.nearest(*p));
-        dot(gone, gone).sqrt() <= near
-    };
-    let angle = |p: &[f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
-    let turns = || flat.windows(2).map(|w| (angle(&w[1]) - angle(&w[0])).rem_euclid(TAU));
-    (points.iter().all(on) && turns().all(|t| t < wide) && turns().sum::<f64>() < TAU + 1e-3).then_some(line)
+    Some(Line::Round { middle: from_fn(|k| mean[k] + c[0] * x[k] + c[1] * y[k]), axis, radius })
 }
 
 /// The curve through `points` that stays on both surfaces between them.
@@ -193,6 +214,9 @@ mod tests {
             assert!(tube.off(m).abs() <= NEAR && slope.off(m).abs() <= NEAR);
             assert!(dot(w[0].1, sub(w[1].0, w[0].0)) > 0.0, "it goes ahead");
         }
+        // Where it goes over into a soft edge both are round about one axis, and few points are enough.
+        let soft = Surface::Round(Round { at: [0.0; 3], axis: [0.0, 1.0, 0.0], outline: Outline::Arc { out: 1.5, along: 1.0, radius: 0.5 }, hollow: false });
+        assert_eq!(Line::between([&tube, &soft], &[[2.0, 1.0, 0.0], [0.0, 1.0, -2.0]], WIDE, NEAR), Line::Round { middle: [0.0, 1.0, 0.0], axis: [0.0, 1.0, 0.0], radius: 2.0 });
         // In a face that is a splinter there it has no room.
         assert_eq!(Line::between([&tube, &slope], &aslant[..3], [PI, 0.1], NEAR), Line::Broken(aslant[..3].to_vec()));
         // Along it there is a straight line, whatever is in between.
