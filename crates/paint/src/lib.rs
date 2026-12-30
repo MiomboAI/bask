@@ -30,7 +30,7 @@ use ink::{strength, Paints, BYTES};
 use marks::Mark;
 use numbers::numbers;
 use raster::{Raster, Row};
-use shown::shown;
+use shown::{shown, DEEP};
 use std::array::from_fn;
 use std::ops::Range;
 use tones::{Look, NOWHERE};
@@ -53,7 +53,7 @@ pub struct Painter {
     w: usize,
     h: usize,
     clear: bool,
-    /// What hides everything behind it, and what one sees through, from the outermost to the innermost.
+    /// What hides everything behind it, and what one sees through: things that are in the same part of the picture are in different ones.
     layers: Vec<Raster>,
     paints: Paints,
     /// What is written over it.
@@ -173,14 +173,7 @@ impl Painter {
             self.inked[1][k + 1] += inked * share;
             k += count;
         }
-        for layer in (1..self.layers.len()).rev() {
-            let mut k = of.start;
-            while k < of.end {
-                let (count, inked) = self.clear(layer, row, place, k, strong);
-                self.inked[1][k + 1] += inked * share;
-                k += count;
-            }
-        }
+        self.veils(row, place, of, strong, share);
     }
 
     /// Paint the first of these blocks of a row, or as many as show the same piece and nothing else. Tells how many those are, and
@@ -203,17 +196,37 @@ impl Painter {
         (count, 0.0)
     }
 
-    /// Lay what one sees through over a block, or pass by as many as have nothing of it.
+    /// Lay what one sees through over these blocks, in each of them what is farthest away first.
     #[inline(always)]
-    fn clear(&mut self, layer: usize, row: usize, place: Row, k: usize, strong: Fx8) -> (usize, f32) {
-        let (count, piece) = self.layers[layer].run(place, k, self.paints.depth);
-        if count > 0 && piece.what == 0 {
-            return (count, 0.0);
+    fn veils(&mut self, row: usize, place: Row, of: Range<usize>, strong: Fx8, share: f32) {
+        let (solid, clear) = self.layers.split_at_mut(1);
+        // Up to which block each layer has nothing.
+        let mut bare = [of.start; DEEP];
+        let mut k = of.start;
+        while k < of.end {
+            let (mut there, mut count) = ([(0.0, 0); DEEP], 0);
+            for (layer, bare) in bare.iter_mut().enumerate().take(clear.len()).filter(|b| *b.1 <= k) {
+                let (blocks, piece) = clear[layer].run(place, k, self.paints.depth);
+                if blocks > 0 && piece.what == 0 {
+                    *bare = k + blocks;
+                } else {
+                    there[count] = (clear[layer].samples(place, k).nearest(), layer);
+                    count += 1;
+                }
+            }
+            if count == 0 {
+                k = bare[..clear.len()].iter().fold(of.end, |k, b| k.min(*b));
+                continue;
+            }
+            there[..count].sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            let first = (row % ROWS * solid[0].blocks() + k) * BYTES;
+            for (_, layer) in &there[..count] {
+                let near = &solid[0].samples(place, k).near;
+                let inked = self.paints.over(&clear[*layer].around(place, k), near, strong, &mut self.band[first..first + BYTES]);
+                self.inked[1][k + 1] += inked * share;
+            }
+            k += 1;
         }
-        let (solid, clear) = self.layers.split_at_mut(layer);
-        let first = (row % ROWS * solid[0].blocks() + k) * BYTES;
-        let near = &solid[0].samples(place, k).near;
-        (1, self.paints.over(&clear[0].around(place, k), near, strong, &mut self.band[first..first + BYTES]))
     }
 }
 
@@ -480,6 +493,27 @@ mod tests {
         // What stands in front of it is not touched.
         let before = of(vec![thing(cube(6.0), Xf::translate(v3(0.0, -3.0, 30.0)), RED), block(20.0, 0.0, 0.4)]);
         assert!(is_red(before[middle]) && before[middle] == of(vec![thing(cube(6.0), Xf::translate(v3(0.0, -3.0, 30.0)), RED)])[middle]);
+    }
+
+    /// A pane does not take away what is clear behind it, and where two such things meet the nearer one is laid over the other.
+    #[test]
+    fn clear_things_show_behind_one_another() {
+        let pane = |turned: f32, z: f32| holed(shapes::rounded_box(v3(70.0, 40.0, 1.0), 0.0, 1), Xf::translate(v3(0.0, -20.0, z)) * Xf::rotate(V3::Y, turned), BLUE, 0.5);
+        let block = || holed(cube(16.0), Xf::translate(v3(0.0, -8.0, 0.0)), RED, 0.5);
+        let middle = |items: Vec<Item>| painted(items, from(60.0))[H / 2 * W + W / 2].map(|v| v as i32);
+        let (alone, behind, before) = (middle(vec![pane(0.0, 20.0)]), middle(vec![pane(0.0, 20.0), block()]), middle(vec![pane(0.0, -20.0), block()]));
+        assert!(behind[0] < alone[0] - 10 && behind[2] < alone[2] - 30, "{behind:?} with a block behind the pane, {alone:?} without");
+        assert!(before[0] > behind[0] + 25 && before[2] < behind[2] - 25, "{before:?} with the block in front, {behind:?} behind");
+        // One end of this pane is nearer than all of the block, and what the block stands before is farther away.
+        let askew = middle(vec![pane(0.9, -15.0), block()]);
+        assert!((0..3).all(|k| (askew[k] - before[k]).abs() < 25), "{askew:?} where the pane is askew, {before:?} where it is not");
+        // Of too many the last ones share a layer, and only the nearest of those is seen.
+        let many = |count: usize| middle((0..count).map(|k| holed(cube(20.0), Xf::translate(v3(0.0, -10.0, -30.0 * k as f32)), [0.0; 3], 0.2)).collect())[1] as f32;
+        let (ground, own) = (many(0), (many(1) - 0.8 * many(0)) / 0.2);
+        for (count, seen) in [(3, 3), (DEEP, DEEP), (DEEP + 4, DEEP)] {
+            let wanted = own + (ground - own) * 0.8f32.powi(seen as i32);
+            assert!((many(count) - wanted).abs() < 6.0, "{} through {count}, {wanted} wanted", many(count));
+        }
     }
 
     /// Laid on the ground that a picture has otherwise, one with a clear ground is the same.

@@ -43,6 +43,12 @@ impl Samples {
         Samples { near: [Fx8::zero(); LINES], what: [Ix8::splat(0); LINES] }
     }
 
+    /// How near it comes.
+    pub fn nearest(&self) -> f32 {
+        let [a, b, c, d] = self.near;
+        a.max(b).max(c.max(d)).most()
+    }
+
     /// What there would be left of it in a mirror: the second pixel comes before the first.
     pub fn mirrored(&self) -> Samples {
         let from = |l: usize| (LANES - l) % LANES;

@@ -566,12 +566,13 @@ dark as the marks on it. Through a liquid light goes there and back. How far tha
 its surface, or, where it lies open on something, from a few rays down to that. Open water is as good as black by itself, and
 gets a little blue.
 
-What has no plain shape is given one. A thing that one sees through lies in a layer of its own over what hides everything
-(`shown`), up to three deep, as ice in water in a glass; however clear it is a veil shows that it is there, and a liquid that
-hides more than half is painted as if it were solid, in the colour of what gets through it. What is cut out by its opacity
-hides as much as the mean of that, and cloth all of it. Flames, smoke and vapour get a body that ends where a seventieth of
-their density is left (`clouds`): one net finds out where they are, and another one is as fine there as it is seen. Haze, and
-what the camera is not to see, are left out.
+What has no plain shape is given one. What one sees through lies in layers over what hides everything (`shown`). Two such
+things in the same part of the picture have different ones, be it the water in a glass or a glass behind a pane; there are up to
+eight, and each block lays what it has of them over one another, the farthest first. However clear a thing is a veil shows that
+it is there, and a liquid that hides more than half is painted as if it were solid, in the colour of what gets through it. What
+is cut out by its opacity hides as much as the mean of that, and cloth all of it. Flames, smoke and vapour get a body that ends
+where a seventieth of their density is left (`clouds`): one net finds out where they are, and another one is as fine there as
+it is seen. Haze, and what the camera is not to see, are left out.
 
 From a side (`sides`: front, right, back, left, top, bottom, or a corner) the lines of sight run side by side, and the picture
 is fitted to what the film makes, without its place and without floors and walls that reach far beyond the rest

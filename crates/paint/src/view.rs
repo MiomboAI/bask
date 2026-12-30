@@ -263,6 +263,16 @@ impl Plate {
         matches!(self.view.lines, Lines::Meeting(_)) && Aabb::new(b.lo - near, b.hi + near).holds(eye.o)
     }
 
+    /// The part of the picture that has all of a box in the world, as far as that is in it: where it begins and ends to the right and
+    /// down, in pixels.
+    pub fn around(&self, b: &Aabb) -> [[f32; 2]; 2] {
+        let corners = b.corners().map(|p| self.view.eye.point(p));
+        let at = self.place(V3x8::load_at(&corners, &std::array::from_fn(|l| l as u32)));
+        let whole = [[0.0; 2], self.middle.map(|m| 2.0 * m)];
+        // What reaches behind the eye can be anywhere.
+        if at.z.least() <= 0.0 { whole } else { [[at.x.least(), at.y.least()], [at.x.most(), at.y.most()]] }
+    }
+
     /// Whether anything of a box in the world can be in the picture, and how near it comes: the eye is at 0 and looks
     /// at what is less.
     pub fn sees(&self, b: &Aabb) -> Option<f32> {

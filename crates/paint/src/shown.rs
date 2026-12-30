@@ -3,17 +3,17 @@
 use crate::cut::cut;
 use crate::tones::{down, look, places, Look, Place};
 use crate::view::{Plate, View};
-use em_base::{v3, Aabb, LANES, V3};
+use em_base::{v3, LANES, V3};
 use em_geo::{Few, Mesh};
 use em_scene::{Env, Item, Scene};
 use std::cell::LazyCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// How deep things that one sees through can lie in one another so that each of them shows: a glass, the water in it, and ice in
-/// that.
-const DEEP: usize = 3;
-/// Whether something lies in another one is only asked of so many of the largest.
+/// How many things that one sees through can be behind or in one another so that each of them shows: a pane, a glass, the water in
+/// that, and ice in the water.
+pub const DEEP: usize = 8;
+/// Whether something is in the same part of the picture as another one is only asked of so many of the largest.
 const LARGEST: usize = 16;
 
 /// Something in the picture.
@@ -25,8 +25,8 @@ pub struct Shown<'a> {
     pub both: bool,
     /// If a part of it was taken away: what is left of its surface, and what fills it there if it is the surface of a body.
     pub cut: Option<(Mesh, Mesh)>,
-    /// In how many others that one sees through it lies.
-    deep: usize,
+    /// The layer that has what one sees through of it.
+    veil: usize,
 }
 
 impl Shown<'_> {
@@ -40,20 +40,20 @@ impl Shown<'_> {
     }
 
     /// The layer in which each of its materials is painted, if at all: what hides all that lies behind it is in the first one, and
-    /// the others are laid over that from the last to the second.
+    /// the others are laid over that.
     pub fn layer(&self, slot: usize) -> Option<usize> {
         let hides = self.looks[slot].hides;
-        if hides >= 1.0 { Some(0) } else { (hides > 0.0).then_some(self.deep + 1) }
+        if hides >= 1.0 { Some(0) } else { (hides > 0.0).then_some(self.veil) }
     }
 
     /// All layers that it is in.
     pub fn layers(&self) -> impl Iterator<Item = usize> + use<'_> {
-        [0, self.deep + 1].into_iter().filter(|l| (0..self.looks.len()).any(|s| self.layer(s) == Some(*l)))
+        [0, self.veil].into_iter().filter(|l| (0..self.looks.len()).any(|s| self.layer(s) == Some(*l)))
     }
 }
 
 /// Everything of `scene`, and of the bodies that its `clouds` have, that is in a picture `w` by `h` pixels large from `view`, what
-/// comes nearest first. If there is a plane, given by a direction and how far from the origin it lies in that, whatever is on the
+/// comes nearest last. If there is a plane, given by a direction and how far from the origin it lies in that, whatever is on the
 /// same side of it as who looks is taken away.
 pub fn shown<'a>(scene: &'a Scene, clouds: &'a [Item], view: &View, plane: Option<(V3, f32)>, w: usize, h: usize) -> Vec<Shown<'a>> {
     let plate = Plate::new(*view, w, h);
@@ -93,23 +93,26 @@ pub fn shown<'a>(scene: &'a Scene, clouds: &'a [Item], view: &View, plane: Optio
         let places = asked.entry((Arc::as_ptr(&item.shape), count)).or_insert_with(|| places(&item.shape.mesh, count));
         let looks = places.iter().enumerate().map(|(slot, there)| look(item, slot, there, scene.time, through)).collect();
         // Whoever is outside of a body does not see it from within.
-        Some((near, Shown { item, looks, both: !whole || plate.is_in(&bounds, place), cut, deep: 0 }))
+        Some((near, Shown { item, looks, both: !whole || plate.is_in(&bounds, place), cut, veil: 1 }))
     }).collect();
     // What is added last is painted first, and hides the rest before that costs anything.
     seen.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut seen: Vec<Shown> = seen.into_iter().map(|s| s.1).collect();
-    nest(&mut seen);
+    veil(&mut seen, &plate);
     seen
 }
 
-/// Find out what lies in what.
-fn nest(seen: &mut [Shown]) {
-    let mut clear: Vec<(usize, Aabb)> = (0..seen.len()).filter(|&k| seen[k].layers().any(|l| l > 0)).map(|k| (k, seen[k].item.shape.bounds().transformed(&seen[k].item.xf[0]))).collect();
-    let large = |b: &Aabb| b.size().len();
+/// Give everything that one sees through the first layer that none of the larger ones in the same part of the picture has, or it
+/// would hide them or be hidden: a pane would take away all glasses behind it, and a glass the water in it.
+fn veil(seen: &mut [Shown], plate: &Plate) {
+    let around = |s: &Shown| plate.around(&s.item.shape.bounds().transformed(&s.item.xf[0]));
+    let mut clear: Vec<(usize, [[f32; 2]; 2])> = (0..seen.len()).filter(|&k| seen[k].layers().any(|l| l > 0)).map(|k| (k, around(&seen[k]))).collect();
+    let large = |[from, to]: &[[f32; 2]; 2]| (to[0] - from[0]) * (to[1] - from[1]);
     clear.sort_by(|a, b| large(&b.1).total_cmp(&large(&a.1)));
     for k in 1..clear.len() {
-        let (own, b) = clear[k];
-        let holds = |a: &(usize, Aabb)| a.1.holds(b.lo) && a.1.holds(b.hi);
-        seen[own].deep = clear[..k.min(LARGEST)].iter().filter(|a| holds(a)).count().min(DEEP - 1);
+        let (own, [from, to]) = clear[k];
+        let meets = |[start, end]: &[[f32; 2]; 2]| (0..2).all(|a| start[a] <= to[a] && from[a] <= end[a]);
+        let taken = clear[..k.min(LARGEST)].iter().filter(|a| meets(&a.1)).fold(1, |all: u32, a| all | 1 << seen[a.0].veil);
+        seen[own].veil = (taken.trailing_ones() as usize).min(DEEP);
     }
 }
