@@ -8,11 +8,90 @@ description: Make realistic pictures and short films with sound from a small tex
 - Linux, macOS: `curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh`
 - Windows: `irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex`
 
-Where there is no ready-built program for the system yet, the same line builds it, which takes Rust and a few minutes. If `em` is not found afterwards, call it as `~/.local/bin/em`. Films need ffmpeg; pictures do not.
+Where there is no ready-built program, the same line builds it with Rust in a few minutes. If `em` is not found then, it is `~/.local/bin/em`. Films need ffmpeg; pictures do not.
 
 1. `em card` is the language on one page. `em words` lists every thing, material, place and light, `em words mug oak` says what these take, `em example` lists finished films and `em example sunset` prints one.
-2. Write film.em. Say little: whatever is left out gets a sensible default.
-3. `em check film.em` says in words what every shot shows. Change the film until the last line is `ok`. It tells of things and light; a landscape has to be looked at.
-4. `em look film.em --quick --size 640 -o look.png` is a sketch of every shot. (An em older than 0.2.0 does not know `--quick`: put `--spp 1` in its place.) Open it, be critical and change the film until all stands where it should. `em look film.em --size 640 --spp 2 -o look.png` is a quick picture. Change and look again, at one shot alone with `--shot 2`. Frayed edges and specks come from the quick setting. A landscape can cost 80 processor seconds a shot and 4 GB of memory, and the picture is written only at the end: give it time. For a final picture leave out `--spp 2` and say how wide it shall be: `em look film.em --shot 1 --size 1920 -o shot1.png`.
+2. Write film.em, from the recipe below that comes nearest. Say little: what is left out gets a sensible default.
+3. `em check film.em` after every change says in words what each shot shows. Go on when the last line is `ok`.
+4. `em look film.em --quick --size 640 -o look.png` is a sketch of every shot, `--shot 2` of one. (Before em 0.2.0: `--spp 1` instead.) `em look film.em --size 640 --spp 2 -o look.png` is a quick picture. Open it. The first is a draft, never the film. Change, check and look again until
+   - what the shot is about is seen first, sharp and large,
+   - nothing floats, sticks in something or is cut off by accident,
+   - the light comes from a side, with little quite white or black.
+
+   Specks come from `--spp 2`. A landscape can take 80 processor seconds and 4 GB. After eight looks go on and say what is still wrong.
 5. `em hear film.em -o film.wav` writes the sound alone and says what is heard when.
-6. `em render film.em --size 640 -o film.mp4` is a small film with sound. On 4 cores it takes about a minute for each second of film: run it in the background. Without `--size` it is full HD and takes several seconds a frame on 8 cores.
+6. `em render film.em --size 640 -o film.mp4` is a small film with sound: on 4 cores about a minute for each second, so run it in the background. Without `--size` it is full HD, several seconds a frame on 8 cores. One picture: `em look film.em --shot 1 --size 1920 -o shot1.png`.
+
+You are done when the check says `ok`, the last look left nothing to change and the render has told how many frames film.mp4 has.
+
+## Recipes
+
+A thing of your own, in a studio:
+
+```
+studio teal
+def flask h=24 : orange lacquer
+  lathe 0,0 3.6,0 3.6,h-6 2,h-3 2,h 0,h round .5
+  cyl 2.4 3 round .3 oak at 0,h-1,0
+flask
+light left high soft
+shot 4s 85mm f5.6 on flask fill 70% push 10%
+```
+
+Something poured, and a closer shot:
+
+```
+table oak
+  mug
+  pour coffee in mug for 2.5
+  plate right mug
+    croissant
+steam on mug
+light window left
+shot 4s 60mm on mug up 20 push 8%
+shot 3s 85mm f2.8 on croissant close
+```
+
+Something that falls:
+
+```
+kitchen
+table oak
+  bowl celadon
+    drop 24 blueberry over 2 from 25
+shot 4s 60mm on bowl up 30
+```
+
+A landscape:
+
+```
+ground grass lake
+tree birch 12m at -6m,-14m
+sun golden left
+haze 80m low
+sound birds
+shot 5s 28mm f8 from 0,150,0 to 0,150,-40 on 0,300,-30m
+```
+
+A street through a wet pane:
+
+```
+street
+rainpane 60 40 at 0,120,0
+sound rain
+shot 6s 50mm f2.8 from 0,138,46 to 3,138,45 on 0,139,0
+```
+
+An evening with title and music:
+
+```
+look kodak
+music piano calm tempo 72
+den
+  candle red
+  book turn 20 left candle
+title "ONE EVENING" low 1..4s
+shot 5s 35mm on candle wide pull
+shot 4s 85mm f2 on candle close
+  fade out 2s
+```

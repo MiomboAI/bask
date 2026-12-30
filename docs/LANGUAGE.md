@@ -265,11 +265,10 @@ the middle, `hole 2,1,.4` at x,z, `hole 2,1,5,1,.4` a slot from there to there, 
 screw, so wide and so deep, `sunk .8` one for a flat head; `ring 6 radius 3`, `row 5
 every 2`, `grid 4x3 every 2,3` repeat it: a flange is `cyl 20 4 hole 5 hole 0,16,1.5
 ring 5`.
-**Formulas** `height w,d EXPR(p,t)`; `solid w,h,d EXPR(p,t)` is matter where negative
-(`solid w,h,d A B` where both are; `cut C D inner MAT` takes away where either is
-positive and shows MAT there; 32 at most; edges are sharp and walls may be as
-thin as 1/1500 of its longest side: `max(a,b)` is where both are, `min(a,b)` where one
-of them is, `-a` all but it;
+**Formulas** `height w,d EXPR(p,t)`; `solid w,h,d EXPR(p,t)` is matter where negative,
+with sharp edges, and walls down to 1/1500 of its longest side (`max(a,b)`, or `solid
+w,h,d A B`, is where both are, `min(a,b)` where one of them is, `-a` all but it; `cut C
+D inner MAT` takes away where either is positive and shows MAT there; 32 at most;
 `rmax(a,b,.2)` and `rmin(a,b,.2)` give the edge between the two an arc of that radius);
 `boxed(p,(w,h,d))` and `limb(p,(from),(to),r1,r2)` are such distances, and
 `smin(a,b,.2)` lets two flow together: figures, handles, horns. `warp (X,Y,Z)`, in

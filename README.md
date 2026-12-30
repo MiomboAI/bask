@@ -73,27 +73,31 @@ afar: if the film needs more, tell me instead of building it from shapes.
    What some of them are and take: em words mug oak kitchen
    Finished films to start from: em example
 3. Write film.em. Say little: whatever you leave out gets a sensible default.
-4. Read what each shot shows, in words, until the last line says ok: em check film.em
-   It tells of things and light. A landscape you have to look at.
+4. After every change read what each shot shows, in words: em check film.em
+   Go on when the last line says ok. A landscape you have to look at.
 5. Make a sketch of every shot: em look film.em --quick --size 640 -o look.png
    (An em older than 0.2.0 does not know --quick: put --spp 1 in its place.)
-   Open it, be critical, change film.em until all stands where it should. Then a picture:
+   Open it and change film.em until all stands where it should. Then a picture:
    em look film.em --size 640 --spp 2 -o look.png
-   Change and look again until it is right. After a change look at that shot alone, with
-   --shot 2. Frayed edges and specks come from the quick setting: without --spp 2 a
-   picture is cleaner and takes several times as long.
+   The first is a draft, never the film. Change, check and look again, at that
+   shot alone with --shot 2, until what the shot is about is seen first, sharp and large,
+   nothing floats or sticks in something else, and the light comes from a side. After
+   eight looks go on, and tell me what is still wrong. Frayed edges and specks come from
+   the quick setting: without --spp 2 a picture is cleaner and takes several times as long.
    A landscape can cost 80 processor seconds a shot and 4 GB of memory, and the picture
    is written only at the end: give it time.
 6. Read what is heard, and when: em hear film.em -o film.wav
 7. Make a small version with sound: em render film.em --size 640 -o film.mp4
    On 4 cores that takes about a minute for each second of film: run it in the background.
    Without --size it is full HD, which takes several seconds per frame on 8 cores.
+You are done when the check says ok, the last look left nothing to change and the render
+has told how many frames film.mp4 has.
 
 The film: (say here what you want to see)
 ```
 
 For agents that work with skills the same is in
-[`skills/emulsion`](skills/emulsion/SKILL.md).
+[`skills/emulsion`](skills/emulsion/SKILL.md), with six short films to start from.
 
 Nine of the short films in [`scenes`](scenes), one still each, and how long the
 whole text of the film is. The stills are cleaner than the films: each got 57 times as

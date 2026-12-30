@@ -4,7 +4,7 @@
 
 Install the one program, `em`: `curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh`, on Windows `irm https://raw.githubusercontent.com/derekblair/emulsion/main/install.ps1 | iex`. Where there is no ready-built one yet the same line builds it, if Rust is there. If `em` is not found afterwards, call it as `~/.local/bin/em`. It explains itself: `em card` is the language on one page, `em help` lists the commands.
 
-- [How to use it, step by step](https://raw.githubusercontent.com/derekblair/emulsion/main/skills/emulsion/SKILL.md)
+- [How to use it, step by step, with six short films to start from](https://raw.githubusercontent.com/derekblair/emulsion/main/skills/emulsion/SKILL.md)
 - [The language: one page, then more on each topic](https://raw.githubusercontent.com/derekblair/emulsion/main/docs/LANGUAGE.md)
 - [Finished films to start from](https://github.com/derekblair/emulsion/tree/main/scenes)
 
