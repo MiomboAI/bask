@@ -26,10 +26,12 @@ pub const BUILT_FOR: (&str, bool) = if cfg!(all(target_arch = "x86_64", target_f
     ("any processor", false)
 };
 
+mod bytes;
 mod math;
 mod stack;
 mod vec8;
 mod xf8;
+pub use bytes::Bx32;
 pub use stack::Stack;
 pub use vec8::V3x8;
 pub use xf8::{Normals8, Xf8};

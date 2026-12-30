@@ -12,7 +12,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 
 | crate | job | knows nothing about |
 |---|---|---|
-| `em-base` | vectors, 8-wide SIMD, hashing, sampling, colour, threads, PNG | everything else |
+| `em-base` | vectors, 8-wide SIMD, hashing, sampling, colour, threads, packed PNG | everything else |
 | `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients, what a program stays between in a box; fields given on a net | geometry, light |
 | `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
 | `em-body` | meshes -> closed solids that face outwards, and their true faces, flat, round and smooth, with the lines between them; what of them is there more than once | materials, scenes, formats of files |

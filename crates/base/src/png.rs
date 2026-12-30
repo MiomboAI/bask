@@ -1,8 +1,10 @@
-//! PNG files, without compression and without help from outside.
+//! PNG files, packed, without help from outside.
 
+use crate::deflate::{Packer, BEYOND};
+use crate::simd::{Bx32, Ix8};
 use std::io::{self, Write};
 
-/// Write 8-bit RGB (`w * h * 3` bytes) as an uncompressed PNG.
+/// Write 8-bit RGB (`w * h * 3` bytes) as a PNG.
 pub fn write_png(out: &mut impl Write, w: usize, h: usize, rgb: &[u8]) -> io::Result<()> {
     assert_eq!(rgb.len(), w * h * 3);
     let mut png = Png::new(out, w, h)?;
@@ -10,122 +12,155 @@ pub fn write_png(out: &mut impl Write, w: usize, h: usize, rgb: &[u8]) -> io::Re
     png.end()
 }
 
-/// Bytes that zlib keeps together as they are, and what it puts before them.
-const BLOCK: usize = 65_535;
-const HEAD: usize = 5;
+/// So many bytes are packed together, with codes that suit them.
+const BLOCK: usize = 64 << 10;
+/// Ways to tell a row: by its difference from the bytes to the left, from those above, from the middle of both or from the
+/// one of them that is most like them all. The number of each is one less than what stands in the file for it.
+const WAYS: usize = 4;
 
-/// A picture on its way into a file, row by row. No more than a block of it is held, wherever its
-/// rows lie.
+/// A picture on its way into a file, row by row. No more than a block of it is held.
 pub struct Png<W> {
     out: W,
-    /// Bytes that are still to come, one before each row being among them.
+    rows: Rows,
+    /// Rows still to come.
     left: usize,
-    /// The block that is being filled, with room for its head.
-    block: Vec<u8>,
-    /// Checksums of the file and of the picture in it.
-    crc: u32,
-    adler: [u32; 2],
 }
 
 impl<W: Write> Png<W> {
-    pub fn new(mut out: W, w: usize, h: usize) -> io::Result<Png<W>> {
+    /// One of red, green and blue.
+    pub fn new(out: W, w: usize, h: usize) -> io::Result<Png<W>> {
+        Png::of(out, w, h, 3, 2)
+    }
+
+    /// One of red, green, blue and how much each pixel covers what is behind the picture.
+    pub fn clear(out: W, w: usize, h: usize) -> io::Result<Png<W>> {
+        Png::of(out, w, h, 4, 6)
+    }
+
+    fn of(mut out: W, w: usize, h: usize, deep: usize, kind: u8) -> io::Result<Png<W>> {
         let [size, high] = [w, h].map(|n| (n as u32).to_be_bytes());
         out.write_all(b"\x89PNG\r\n\x1a\n")?;
-        chunk(&mut out, b"IHDR", &[&size[..], &high, &[8, 2, 0, 0, 0]].concat())?;
-        let left = (w * 3 + 1) * h;
-        // The two bytes with which zlib begins, and the four of its sum.
-        let all = 2 + left + left.div_ceil(BLOCK) * HEAD + 4;
-        out.write_all(&(all as u32).to_be_bytes())?;
-        let mut block = Vec::with_capacity(HEAD + BLOCK);
-        block.resize(HEAD, 0);
-        let mut png = Png { out, left, block, crc: !0, adler: [1, 0] };
-        png.put(b"IDAT\x78\x01")?;
-        Ok(png)
+        out.write_all(&chunk(b"IHDR", &[&size[..], &high, &[8, kind, 0, 0, 0]].concat()))?;
+        Ok(Png { out, rows: Rows::new(w * deep, deep), left: h })
     }
 
     /// The next row, in as many pieces as it lies in.
     pub fn row<'a>(&mut self, pieces: impl IntoIterator<Item = &'a [u8]>) -> io::Result<()> {
-        // It is not told by its difference from another.
-        self.add(&[0])?;
-        pieces.into_iter().try_for_each(|p| self.add(p))
+        let to = self.rows.next();
+        let mut at = 0;
+        for p in pieces {
+            to[at..at + p.len()].copy_from_slice(p);
+            at += p.len();
+        }
+        assert_eq!(at, to.len(), "a row has another length");
+        self.left -= 1;
+        self.rows.tell();
+        if self.rows.block.len() >= BLOCK || self.left == 0 { self.out.write_all(&self.rows.packed(self.left == 0)) } else { Ok(()) }
     }
 
     /// To be called when all rows are there.
     pub fn end(mut self) -> io::Result<()> {
-        if self.block.len() > HEAD {
-            self.store()?;
-        }
         assert_eq!(self.left, 0, "rows are missing");
-        let [a, b] = self.adler;
-        self.put(&(b << 16 | a).to_be_bytes())?;
-        self.out.write_all(&(!self.crc).to_be_bytes())?;
-        chunk(&mut self.out, b"IEND", &[])
+        self.out.write_all(&chunk(b"IEND", &[]))
+    }
+}
+
+/// The rows of a picture on their way to a block of packed bytes.
+struct Rows {
+    /// Bytes of a pixel.
+    deep: usize,
+    /// The row at hand and the one above it, each behind a pixel of nothing and with room to read on.
+    now: Vec<u8>,
+    above: Vec<u8>,
+    /// The row at hand told in every way.
+    ways: [Vec<u8>; WAYS],
+    block: Vec<u8>,
+    packer: Packer,
+}
+
+impl Rows {
+    /// Rows of `n` bytes.
+    fn new(n: usize, deep: usize) -> Rows {
+        let row = vec![0; deep + n + BEYOND];
+        let ways = std::array::from_fn(|_| vec![0; n + BEYOND]);
+        Rows { deep, now: row.clone(), above: row, ways, block: Vec::with_capacity(BLOCK + n + 1 + BEYOND), packer: Packer::default() }
     }
 
-    fn add(&mut self, mut bytes: &[u8]) -> io::Result<()> {
-        while !bytes.is_empty() {
-            let (some, rest) = bytes.split_at(bytes.len().min(HEAD + BLOCK - self.block.len()));
-            self.block.extend_from_slice(some);
-            if self.block.len() == HEAD + BLOCK {
-                self.store()?;
+    /// Room for the next row.
+    fn next(&mut self) -> &mut [u8] {
+        std::mem::swap(&mut self.now, &mut self.above);
+        let end = self.now.len() - BEYOND;
+        &mut self.now[self.deep..end]
+    }
+
+    /// Add the row at hand to the block, told in the way that leaves the smallest numbers.
+    fn tell(&mut self) {
+        let n = self.now.len() - self.deep - BEYOND;
+        let mut sums = [Ix8::splat(0); WAYS];
+        for at in (0..n).step_by(32) {
+            let [now, left] = [at + self.deep, at].map(|k| Bx32::load(&self.now[k..]));
+            let [above, corner] = [at + self.deep, at].map(|k| Bx32::load(&self.above[k..]));
+            let told = [left, above, left.middle(above), nearest(left, above, corner)].map(|like| now.less(like));
+            // What lies beyond the end of the row does not count.
+            let counts = if n - at < 32 { &INSIDE[32 - (n - at)..] } else { &INSIDE[..] };
+            let counts = Bx32::load(counts);
+            for ((told, way), sum) in told.into_iter().zip(&mut self.ways).zip(&mut sums) {
+                told.store(&mut way[at..]);
+                *sum += told.size().and(counts).sums();
             }
-            bytes = rest;
         }
-        Ok(())
+        let sums = sums.map(|s| s.to_array().iter().sum::<i32>());
+        let way = (0..WAYS).min_by_key(|k| sums[*k]).expect("there are four");
+        self.block.push(way as u8 + 1);
+        self.block.extend_from_slice(&self.ways[way][..n]);
     }
 
-    /// Write the block and begin another one.
-    fn store(&mut self) -> io::Result<()> {
-        let mut block = std::mem::take(&mut self.block);
-        let n = block.len() - HEAD;
-        self.left -= n;
-        let ([a, b], [c, d]) = ((n as u16).to_le_bytes(), (!(n as u16)).to_le_bytes());
-        block[..HEAD].copy_from_slice(&[(self.left == 0) as u8, a, b, c, d]);
-        self.adler = adler(self.adler, &block[HEAD..]);
-        self.put(&block)?;
-        block.truncate(HEAD);
-        self.block = block;
-        Ok(())
-    }
-
-    fn put(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.crc = crc(self.crc, bytes);
-        self.out.write_all(bytes)
+    /// The part of the file that has the block in it.
+    fn packed(&mut self, last: bool) -> Vec<u8> {
+        let n = self.block.len();
+        self.block.resize(n + BEYOND, 0);
+        self.packer.pack(&self.block, n, last);
+        self.block.clear();
+        let part = chunk(b"IDAT", &self.packer.out);
+        self.packer.out.clear();
+        part
     }
 }
 
-fn chunk(out: &mut impl Write, kind: &[u8; 4], data: &[u8]) -> io::Result<()> {
-    out.write_all(&(data.len() as u32).to_be_bytes())?;
-    out.write_all(kind)?;
-    out.write_all(data)?;
-    out.write_all(&(!crc(crc(!0, kind), data)).to_be_bytes())
-}
-
-/// The checksum of zlib over more bytes: their sum, and the sum of all the sums on the way there.
-fn adler([mut a, mut b]: [u32; 2], bytes: &[u8]) -> [u32; 2] {
-    // Of so many the sums still fit into 16 bits, and of so many blocks of them into 32.
-    const N: usize = 16;
-    for some in bytes.chunks(N * 347) {
-        let (groups, rest) = some.split_at(some.len() / N * N);
-        for group in groups.chunks_exact(N) {
-            let (mut sum, mut sums) = (0u16, 0u16);
-            for (i, x) in group.iter().enumerate() {
-                sum += *x as u16;
-                sums += (N - i) as u16 * *x as u16;
-            }
-            b += N as u32 * a + sums as u32;
-            a += sum as u32;
-        }
-        for x in rest {
-            a += *x as u32;
-            b += a;
-        }
-        (a, b) = (a % 65_521, b % 65_521);
+/// Bytes that count, and as many that do not.
+const INSIDE: [u8; 64] = {
+    let mut all = [0; 64];
+    let mut k = 0;
+    while k < 32 {
+        all[k] = 255;
+        k += 1;
     }
-    [a, b]
+    all
+};
+
+/// Of three neighbours the one that is nearest to `left + above - corner`: the first of them if there are several.
+#[inline(always)]
+fn nearest(left: Bx32, above: Bx32, corner: Bx32) -> Bx32 {
+    let (to_left, to_above) = (above.apart(corner), left.apart(corner));
+    // To the corner it is the sum of both ways if they go the same way, more than either, and otherwise what one has more.
+    let same = corner.le(left).eq(corner.le(above));
+    let to_corner = same.or(to_left.apart(to_above));
+    let first = to_left.le(to_above).and(to_left.le(to_corner));
+    first.select(left, to_above.le(to_corner).select(above, corner))
 }
 
-/// Bytes that go into the other checksum together.
+/// A part of the file.
+fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut all = Vec::with_capacity(data.len() + 12);
+    all.extend((data.len() as u32).to_be_bytes());
+    all.extend(kind);
+    all.extend(data);
+    let sum = crc(&all[4..]);
+    all.extend(sum.to_be_bytes());
+    all
+}
+
+/// Bytes that go into the checksum together.
 const WIDE: usize = 16;
 /// What a byte does to it, by the number of those that follow it.
 const TABLES: [[u32; 256]; WIDE] = {
@@ -149,8 +184,10 @@ const TABLES: [[u32; 256]; WIDE] = {
     t
 };
 
-fn crc(mut sum: u32, bytes: &[u8]) -> u32 {
+/// The checksum of PNG files.
+fn crc(bytes: &[u8]) -> u32 {
     let (groups, rest) = bytes.split_at(bytes.len() / WIDE * WIDE);
+    let mut sum = !0u32;
     for group in groups.chunks_exact(WIDE) {
         let before = sum.to_le_bytes();
         sum = 0;
@@ -159,51 +196,89 @@ fn crc(mut sum: u32, bytes: &[u8]) -> u32 {
             sum ^= TABLES[WIDE - 1 - k][x as usize];
         }
     }
-    rest.iter().fold(sum, |c, x| (c >> 8) ^ TABLES[0][((c ^ *x as u32) & 255) as usize])
+    !rest.iter().fold(sum, |c, x| (c >> 8) ^ TABLES[0][((c ^ *x as u32) & 255) as usize])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deflate::tests::unpacked;
 
-    /// The sums as they are defined, byte by byte.
     #[test]
-    fn checksums_do_not_depend_on_how_bytes_are_taken() {
-        assert_eq!(!crc(!0, b"IEND"), 0xae42_6082);
-        let bytes: Vec<u8> = (0..20_000u32).map(|i| if i % 7 < 5 { 255 } else { (i * i >> 3) as u8 }).collect();
+    fn the_checksum_does_not_depend_on_how_bytes_are_taken() {
+        assert_eq!(crc(b"IEND"), 0xae42_6082);
+        let bytes: Vec<u8> = (0..999u32).map(|i| (i * i >> 3) as u8).collect();
         for all in [&bytes[..], &bytes[1..50], &bytes[..31], &[]] {
             let one = |c: u32, x: &u8| (0..8).fold(c ^ *x as u32, |c, _| (c >> 1) ^ (0xedb8_8320 & (c & 1).wrapping_neg()));
-            assert_eq!(crc(7, all), all.iter().fold(7, one));
-            let sums = all.iter().fold([1, 0], |[a, b], x| [(a + *x as u32) % 65_521, (a + *x as u32 + b) % 65_521]);
-            assert_eq!(adler([1, 0], all), sums);
+            assert_eq!(crc(all), !all.iter().fold(!0, one));
         }
     }
 
-    /// Whoever reads the file finds the rows in it, in blocks that say how long they are.
-    #[test]
-    fn a_file_has_all_rows_in_it() {
-        let (w, h) = (151, 300);
-        let rgb: Vec<u8> = (0..w * h * 3).map(|i| (i * 31 >> 4) as u8).collect();
-        let (mut file, mut pieces) = (vec![], vec![]);
-        write_png(&mut file, w, h, &rgb).unwrap();
-        let mut png = Png::new(&mut pieces, w, h).unwrap();
-        rgb.chunks(w * 3).for_each(|row| png.row(row.chunks(100)).unwrap());
-        png.end().unwrap();
-        assert!(file == pieces);
-
-        let number = |at: usize| u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize;
-        assert_eq!((&file[1..4], &file[12..16], number(16), number(20), &file[37..41]), (&b"PNG"[..], &b"IHDR"[..], w, h, &b"IDAT"[..]));
-        let end = 41 + number(33);
-        assert_eq!((number(end), &file[end + 8..end + 12]), (!crc(!0, &file[37..end]) as usize, &b"IEND"[..]));
-        let (mut at, mut raw, mut last) = (43, vec![], false);
-        while !last {
-            let n = u16::from_le_bytes([file[at + 1], file[at + 2]]);
-            assert_eq!(!n, u16::from_le_bytes([file[at + 3], file[at + 4]]));
-            last = file[at] == 1;
-            raw.extend_from_slice(&file[at + 5..][..n as usize]);
-            at += 5 + n as usize;
+    /// The bytes of a picture in a file, worked out from the rows above as its rules have it, and its head.
+    fn read(file: &[u8]) -> ([u32; 2], [u8; 5], Vec<u8>) {
+        assert_eq!(file[..8], *b"\x89PNG\r\n\x1a\n");
+        let number = |at: usize| u32::from_be_bytes(file[at..at + 4].try_into().unwrap());
+        let (mut at, mut stream) = (33, vec![]);
+        loop {
+            let end = at + 8 + number(at) as usize;
+            assert_eq!(number(end), crc(&file[at + 4..end]));
+            match &file[at + 4..at + 8] {
+                b"IDAT" => stream.extend_from_slice(&file[at + 8..end]),
+                _ => break assert_eq!((&file[at + 4..at + 8], file.len()), (&b"IEND"[..], end + 4)),
+            }
+            at = end + 4;
         }
-        assert_eq!(at + 4, end);
-        assert!(raw.chunks(w * 3 + 1).zip(rgb.chunks(w * 3)).all(|(a, b)| a[0] == 0 && a[1..] == *b) && raw.len() == (w * 3 + 1) * h);
+        let head: [u8; 5] = file[24..29].try_into().unwrap();
+        let deep = if head[1] == 6 { 4 } else { 3 };
+        let wide = number(16) as usize * deep;
+        let mut all: Vec<u8> = vec![];
+        for row in unpacked(&stream).chunks(wide + 1) {
+            let begin = all.len();
+            for (i, x) in row[1..].iter().enumerate() {
+                let had = |back: usize, inside: bool| if inside && all.len() >= back { all[all.len() - back] as i32 } else { 0 };
+                let (left, above, corner) = (had(deep, i >= deep), had(wide, begin > 0), had(wide + deep, i >= deep && begin > 0));
+                let sum = left + above - corner;
+                let like = match row[0] {
+                    1 => left,
+                    2 => above,
+                    3 => (left + above) / 2,
+                    4 => [left, above, corner].into_iter().min_by_key(|v| (sum - v).abs()).unwrap(),
+                    way => panic!("row told in way {way}"),
+                };
+                all.push(x.wrapping_add(like as u8));
+            }
+        }
+        ([number(16), number(20)], head, all)
+    }
+
+    /// Whoever reads the file finds the picture in it, be it plain or full of noise.
+    #[test]
+    fn a_file_has_the_whole_picture_in_it() {
+        let (w, h) = (151, 300);
+        let noisy = |i: usize| (i.wrapping_mul(2_654_435_761) >> 23) as u8;
+        let picture = |deep: usize, noise: usize| -> Vec<u8> {
+            let value = |y: usize, i: usize| if (i / deep).abs_diff(70) + y.abs_diff(150) < 60 { 200 } else { (y / 3) as u8 + noisy(y * w * deep + i) % noise as u8 };
+            (0..h).flat_map(|y| (0..w * deep).map(move |i| value(y, i))).collect()
+        };
+        for noise in [1, 9, 255] {
+            let rgb = picture(3, noise);
+            let (mut file, mut pieces) = (vec![], vec![]);
+            write_png(&mut file, w, h, &rgb).unwrap();
+            let mut png = Png::new(&mut pieces, w, h).unwrap();
+            rgb.chunks(w * 3).for_each(|row| png.row(row.chunks(100)).unwrap());
+            png.end().unwrap();
+            assert!(file == pieces, "rows may lie in pieces");
+            let (size, head, all) = read(&file);
+            assert_eq!((size, head), ([w as u32, h as u32], [8, 2, 0, 0, 0]));
+            assert!(all == rgb, "noise {noise}");
+            assert!(file.len() < [rgb.len() / 40, rgb.len() / 2, rgb.len() * 21 / 20][[1, 9, 255].iter().position(|n| *n == noise).unwrap()], "noise {noise}: {}", file.len());
+        }
+        let rgba = picture(4, 5);
+        let mut file = vec![];
+        let mut png = Png::clear(&mut file, w, h).unwrap();
+        rgba.chunks(w * 4).for_each(|row| png.row([row]).unwrap());
+        png.end().unwrap();
+        let (_, head, all) = read(&file);
+        assert!(all == rgba && head == [8, 6, 0, 0, 0]);
     }
 }
