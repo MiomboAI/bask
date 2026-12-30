@@ -24,19 +24,19 @@ pub const LAMPS: &[Lamp] = &[
     // camera sees only the light.
     Lamp {
         name: "bulb",
-        params: &[("radius", D::Num(1.0)), ("lumens", D::Num(800.0)), ("kelvin", D::Num(2700.0)), ("hidden", D::Off)],
+        params: &[("radius", D::Much(1.0)), ("lumens", D::Much(800.0)), ("kelvin", D::Num(2700.0)), ("hidden", D::Off)],
     },
     // A glowing rectangle, or a disc if `round`, standing in the xy plane and
     // facing +z. `fade` darkens its edge, `focus` narrows its beam.
     Lamp {
         name: "panel",
-        params: &[("size", D::Size), ("nits", D::Num(5000.0)), ("kelvin", D::Num(5600.0)), ("focus", D::Num(0.0)), ("fade", D::Num(0.0)), ("round", D::Off), ("hidden", D::Off)],
+        params: &[("size", D::Size), ("nits", D::Much(5000.0)), ("kelvin", D::Num(5600.0)), ("focus", D::Much(0.0)), ("fade", D::Much(0.0)), ("round", D::Off), ("hidden", D::Off)],
     },
     // A cloud: density is an expression over p and t. With `nits` it glows, and
     // sheds the light it shows.
     Lamp {
         name: "vapor",
-        params: &[("size", D::Size), ("density", D::Field), ("thick", D::Num(0.05)), ("dark", D::Num(0.0)), ("phase", D::Num(0.5)), ("nits", D::Num(0.0)), ("kelvin", D::Num(1900.0))],
+        params: &[("size", D::Size), ("density", D::Field), ("thick", D::Much(0.05)), ("dark", D::Much(0.0)), ("phase", D::Num(0.5)), ("nits", D::Much(0.0)), ("kelvin", D::Num(1900.0))],
     },
 ];
 
@@ -56,7 +56,7 @@ impl Builder<'_> {
         let named = if self.flies { got.mat.clone().or_else(|| Some(MatRef::named("opal"))) } else { None };
         let body = named.unwrap_or_else(|| self.skin.main());
         let num = |n: &str| {
-            let d = l.params.iter().find(|p| p.0 == n).map_or(0.0, |p| if let D::Num(d) = p.1 { d } else { 0.0 });
+            let d = l.params.iter().find(|p| p.0 == n).map_or(0.0, |p| if let D::Num(d) | D::Much(d) = p.1 { d } else { 0.0 });
             got.vals.get(n).and_then(|v| v.num()).unwrap_or(d)
         };
         let tint = got.edits.sets.iter().rev().find(|s| s.0 == "color").and_then(|s| s.1.v3());

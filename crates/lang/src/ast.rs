@@ -91,6 +91,20 @@ impl Expr {
             _ => None,
         }
     }
+
+    /// The least and the most that a number or a range of numbers can be, where
+    /// one sees it without working it out.
+    pub fn span(&self) -> Option<(f32, f32)> {
+        match self {
+            Expr::Num(v, _) => Some((*v, *v)),
+            Expr::Neg(a) => a.span().map(|(lo, hi)| (-hi, -lo)),
+            Expr::Range(a, b) => {
+                let ((a, b), (c, d)) = (a.span()?, b.span()?);
+                Some((a.min(c), b.max(d)))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl BinOp {

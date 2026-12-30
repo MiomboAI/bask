@@ -10,6 +10,7 @@ use crate::error::{err, Result};
 use crate::group::{Group, Piece};
 use crate::material::MatRef;
 use crate::place::Place;
+use crate::sizes::Measure;
 use crate::value::Val;
 use crate::vista::Wind;
 use em_base::{hash, Aabb, Xf, V3};
@@ -135,6 +136,9 @@ impl Builder<'_> {
         let want = [("size", Want::Value), ("full", Want::Named), ("side", Want::Switch), ("rumpled", Want::Named)];
         let want: Vec<_> = want.map(|(n, w)| (n.to_string(), w)).into();
         let got = self.arguments(&c.head, &want, false, &c.args, names)?;
+        if self.is_authors() {
+            got.check("size", Measure::Length, None)?;
+        }
         let Some([w, h]) = got.vals.get("size").and_then(|v| v.nums()).and_then(|v| <[f32; 2]>::try_from(v).ok()) else {
             return err(at, "hang takes a fabric and its width,height, as in: hang linen 120,220");
         };

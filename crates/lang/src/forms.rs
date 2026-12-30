@@ -7,7 +7,8 @@ use crate::error::{Error, Result};
 use crate::group::Group;
 use crate::place::Place;
 use crate::prims::D::*;
-use crate::prims::{open, short, Args, Prim};
+use crate::prims::{open, Args, Prim};
+use crate::sizes::told;
 use em_base::{hash, v3, V3};
 use em_geo::hull::hull;
 use em_geo::loft::loft;
@@ -23,7 +24,7 @@ pub const FORMS: &[Prim] = &[
         // goes along; points in space are the way, a fourth number how large it is
         // there. A way that ends where it began is a frame.
         name: "sweep",
-        params: &[("corner", Num(0.0)), ("smooth", Off), ("hole", Holes), ("seg", Num(0.0))],
+        params: &[("corner", Much(0.0)), ("smooth", Off), ("hole", Holes), ("seg", Num(0.0))],
         points: true,
         make: |a| {
             let outline: Vec<P2> = a.points.iter().filter(|p| p.len() == 2).map(|p| (p[0], p[1])).collect();
@@ -46,7 +47,7 @@ pub const FORMS: &[Prim] = &[
                 Some(Fault::Hole(0)) => Some("the outline crosses itself".into()),
                 Some(Fault::Hole(k)) => a.stray(k),
                 Some(Fault::Bend(p)) => {
-                    Some(format!("after {},{},{} the way turns more tightly than the outline is wide: a side of it would run back", short(p.x), short(p.y), short(p.z)))
+                    Some(format!("after {},{},{} the way turns more tightly than the outline is wide: a side of it would run back", told(p.x), told(p.y), told(p.z)))
                 }
                 None => None,
             };
@@ -57,7 +58,7 @@ pub const FORMS: &[Prim] = &[
         // The corners of an outline all have the same height; the next height
         // begins the next outline. One corner is a tip, two are a ridge.
         name: "loft",
-        params: &[("corner", Num(0.0)), ("smooth", Off)],
+        params: &[("corner", Much(0.0)), ("smooth", Off)],
         points: true,
         make: |a| {
             let mut levels: Vec<(f32, Vec<P2>)> = vec![];
@@ -73,7 +74,7 @@ pub const FORMS: &[Prim] = &[
             for (_, o) in levels.iter_mut().filter(|l| l.1.len() > 2) {
                 *o = fillet(open(o), a.num("corner"), true);
             }
-            loft(&levels, a.on("smooth")).map_err(|k| format!("the outline at height {} crosses itself", short(levels[k].0)))
+            loft(&levels, a.on("smooth")).map_err(|k| format!("the outline at height {} crosses itself", told(levels[k].0)))
         },
     },
     Prim {

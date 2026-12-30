@@ -240,6 +240,7 @@ pub(crate) fn few(all: impl Iterator<Item = (V3, f32, V3)>, off: f32) -> Vec<usi
 /// Prism over a closed outline in the xz plane with holes in it, from y = 0
 /// to `h`, all edges rounded by `r`, or by less where the outline is too narrow
 /// for that. It is nowhere wider than its outline, and no hole is narrower.
+/// One that is lower than nothing is flat.
 pub fn extrude(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> Mesh {
     pierced(outline, holes, h, r).0
 }
@@ -518,6 +519,9 @@ fn rest(m: &mut Mesh, o: &[P2], wide: &[P2], s: &Seat, foot: f32) {
 /// along the course and across it, 0 on the middle line.
 pub fn band(path: &[P2], width: f32, t: f32) -> Mesh {
     let n = path.len();
+    if n < 2 {
+        return Mesh::default();
+    }
     let across = |i: usize| {
         let (a, b) = (path[i], path[i + 1]);
         let l = (b.0 - a.0).hypot(b.1 - a.1).max(1e-9);
@@ -601,6 +605,24 @@ mod tests {
         let b = rounded_box(v3(2.0, 3.0, 4.0), 0.3, 4);
         normals_face_out(&b);
         assert!((b.bounds().size() - v3(2.0, 3.0, 4.0)).len() < 1e-4);
+    }
+
+    /// The library may come to such sizes on its way.
+    #[test]
+    fn sizes_that_nothing_has_end_no_program() {
+        let square = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+        for odd in [-8.0, 0.0, f32::NAN, f32::INFINITY, -f32::INFINITY] {
+            for (a, b) in [(odd, 1.0), (1.0, odd), (odd, odd)] {
+                extrude(&square, &[round(b, 8)], a, b);
+                rounded_box(v3(a, 1.0, b), b, 2);
+                lathe(&[(0.0, 0.0), (a, 0.0), (a, b), (0.0, b)], 8);
+                tube(&[(V3::ZERO, a), (v3(0.0, b, 0.0), 1.0)], b, 8, 0.0);
+                band(&[(0.0, 0.0), (a, b)], a, b);
+                sphere(a, 8);
+            }
+        }
+        assert!(extrude(&square, &[], -8.0, 0.1).bounds().size().y == 0.0);
+        assert!(band(&[(0.0, 0.0)], 1.0, 0.1).tri.is_empty());
     }
 
     /// Points of a circle.

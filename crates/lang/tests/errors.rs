@@ -70,9 +70,9 @@ fn numbers_a_camera_has_no_use_for_are_refused() {
 
 #[test]
 fn what_goes_wrong_in_the_library_is_told_at_the_line_of_the_author() {
-    let film = Film::compile("table\n  mug\n  gear n 0\n  shelves 0").unwrap();
+    let film = Film::compile("table\n  mug\n  casement cols .3\n  casement rows .3").unwrap();
     let told: Vec<String> = film.proofread().into_iter().map(|e| e.to_string()).collect();
-    assert!(told.len() == 2 && told[0].starts_with("3:3 gear cannot be made like this: ") && told[1].starts_with("4:3 shelves cannot"), "{told:?}");
+    assert!(told.len() == 2 && told[0].starts_with("3:3 casement cannot be made like this: ") && told[1].starts_with("4:3 casement cannot"), "{told:?}");
 }
 
 #[test]
@@ -124,5 +124,43 @@ fn what_cannot_be_is_refused() {
     // The library bends to any size, and what grows begins with nothing.
     for src in ["mug tall 1\nshot 1s", "ball t*2\nshot 1s", "sun 24:00\nball 3\nshot 1s", "box 4 round 2\nshot 1s 300mm f1.0 orbit -720 fill 250%"] {
         assert!(told(src).is_empty(), "{src} {:?}", told(src));
+    }
+}
+
+/// A size that nothing has is refused where it stands, whoever makes the thing.
+#[test]
+fn a_size_that_nothing_has_is_refused() {
+    let all = [
+        ("box 3,-2,1", 5, "size is -2: a length is more than 0"),
+        ("cyl 3 0", 7, "height is 0: a length is more than 0"),
+        ("cyl 3 2 hole -1", 14, "hole is -1: it cannot be less than 0"),
+        ("bulb 0", 6, "radius is 0: a length is more than 0"),
+        ("ball 200km", 6, "radius is 20000000: nothing can be larger than 100 km"),
+        ("ball .00001mm", 6, "radius is 1e-6: nothing can be smaller than 0.0001 mm"),
+        ("tube 0,0,0 0,5,0 seg 9999", 1, "seg 9999: what is round has 3 to 1024 sides"),
+        ("lathe -3,0 3,4", 1, "-3,0 lies beyond the axis: a point of a lathe is how far from it, 0 or more, and how high"),
+        ("tube 0,0,0,-1 0,5,0", 1, "the radius at a point is 0 or more, not -1"),
+        ("gear n 20 h -8", 13, "h is -8: a length is more than 0; 0.5 is usual"),
+        ("notebook h 0", 12, "h is 0: a length is more than 0; 1.5 is usual"),
+        ("gear n -5", 8, "n is -5: it has to be more than 0; 32 is usual"),
+        ("croissant crumbs -8", 18, "crumbs is -8: it cannot be less than 0; 14 is usual"),
+        ("mug tall -5", 10, "tall is -5: a length is more than 0"),
+        ("mug scale 0", 11, "scale 0: 1 is as it is, more is larger; tilt 180 turns it over"),
+        ("mug at 200km,0", 8, "at is 20000000: nothing can be farther away than 100 km"),
+        ("row -3 mug", 5, "count is -3: it cannot be less than 0"),
+        ("hang linen -5,20", 12, "size is -5: a length is more than 0"),
+        ("leaf 8 4 teeth -3", 16, "teeth is -3: it cannot be less than 0"),
+        ("gear n 1e9", 8, "n is 1e9: that is more than there can be; 32 is usual"),
+        ("sea fetch -5", 11, "fetch is -5: it cannot be less than 0"),
+        ("for i -3\n  ball 1", 1, "for i -3: it goes from 0 to 200000 times"),
+    ];
+    for (thing, column, said) in all {
+        let told: Vec<String> = Film::compile(&format!("table\n{thing}\nshot 1s")).unwrap().proofread().iter().map(|e| e.to_string()).collect();
+        assert_eq!(told, [format!("2:{column} {said}")], "{thing}");
+    }
+    // What grows begins with nothing, a thing may stand mirrored, and there may
+    // be no hole.
+    for thing in ["box 3,t,1", "gear h t", "mug tall t*3", "mug scale t", "jug scale -1,1,1", "gear bore 0", "row 0 mug", "def rod long=3\n  cyl .2 long\nrod long .5"] {
+        assert!(told(&format!("{thing}\nshot 1s")).is_empty(), "{thing}: {:?}", told(&format!("{thing}\nshot 1s")));
     }
 }

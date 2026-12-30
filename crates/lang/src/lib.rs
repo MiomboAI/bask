@@ -38,6 +38,7 @@ pub mod scenery;
 pub mod shape;
 pub mod shelf;
 pub mod sims;
+mod sizes;
 pub mod skin;
 mod solid;
 pub mod sound;

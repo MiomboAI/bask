@@ -8,7 +8,7 @@ use crate::ast::{Arg, Expr, Span};
 use crate::build::Builder;
 use crate::error::{err, Result};
 use crate::eval::Voice;
-use crate::prims::short;
+use crate::sizes::told;
 use em_base::{hash, v3, Xf, V3};
 use em_geo::profile::P2;
 use std::f32::consts::{PI, TAU};
@@ -95,7 +95,7 @@ impl Builder<'_> {
             return err(at, "hole takes a radius, or x,z,radius, or x,z,x,z,radius for a slot, or its corners x,z, three at least");
         }
         if let Some(h) = all.iter().find(|h| h.r < 0.0 && self.env.voice != Voice::Library) {
-            return err(at, format!("a hole's radius is {}: a length is more than 0", short(h.r)));
+            return err(at, format!("a hole's radius is {}: a length is more than 0", told(h.r)));
         }
         // One that grows begins with nothing.
         all.retain(|h| h.r > 0.0);
@@ -120,14 +120,14 @@ impl Builder<'_> {
             Some(Arg { e: Expr::Name(n), span }) if n == "sunk" => *span,
             _ => return Ok(false),
         };
-        let told = args.get(1).map_or(Ok(None), |a| self.env.value(&a.e, a.span).map(|v| v.nums()))?;
-        let seat = match told.as_deref() {
+        let size = args.get(1).map_or(Ok(None), |a| self.env.value(&a.e, a.span).map(|v| v.nums()))?;
+        let seat = match size.as_deref() {
             Some(&[wide]) => (wide, None),
             Some(&[wide, deep]) => (wide, Some(deep)),
             _ => return err(at, "sunk takes how wide and how deep the head of a screw goes in: sunk .4,.4, or only how wide for a flat one"),
         };
         if let Some(h) = all.iter().find(|h| h.r >= seat.0) {
-            return err(at, format!("a seat of {} is no wider than its hole of {}", short(seat.0), short(h.r)));
+            return err(at, format!("a seat of {} is no wider than its hole of {}", told(seat.0), told(h.r)));
         }
         all.iter_mut().for_each(|h| h.sunk = Some(seat));
         Ok(true)

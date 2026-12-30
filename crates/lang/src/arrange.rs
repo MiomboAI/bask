@@ -8,6 +8,7 @@ use crate::error::{err, Result};
 use crate::group::{Group, Solid};
 use crate::place::{rest, Place, RELATIONS};
 use crate::prims;
+use crate::sizes::Measure;
 use crate::traces::{self, TRACES};
 use em_base::{hash, v3, Xf, V3};
 use std::mem::take;
@@ -132,6 +133,9 @@ impl Builder<'_> {
             want.push((SPIRAL.into(), Want::Switch));
         }
         let mut got = self.arguments(&c.head, &want, false, &many.own, names)?;
+        if self.is_authors() {
+            ["count", "radius", "spread", "press"].iter().try_for_each(|n| got.check(n, Measure::Share, None))?;
+        }
         let own = Got { vals: take(&mut got.vals), fields: take(&mut got.fields), place: take(&mut got.place), ..Got::default() };
         // `row 3 red cup`: what is said of all of them goes for each.
         self.dressed(&c.head, &got, |b| b.arranged(many, own, c, at, support, names))

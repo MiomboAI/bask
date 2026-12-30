@@ -8,6 +8,7 @@ use crate::eval::{named_color, COLORS, MIXED};
 use crate::holes::Hole;
 use crate::material::{is_property, misfit, MatRef, Sets};
 use crate::place::{Level, Place, RELATIONS};
+use crate::sizes::{self, Measure};
 use crate::value::Val;
 use crate::worked::{meant, OPEN, WORKS};
 use em_base::v3;
@@ -75,10 +76,19 @@ impl Want {
     }
 }
 
+/// Where a value was written, and whether it is another one a moment later.
+#[derive(Copy, Clone, Debug)]
+pub struct Origin {
+    pub at: Span,
+    pub timed: bool,
+}
+
 /// Arguments of one statement, sorted.
 #[derive(Default)]
 pub struct Got {
     pub vals: HashMap<String, Val>,
+    /// Where the line says so, for those that it gives a value.
+    pub origins: HashMap<String, Origin>,
     /// Parameters that were turned on without a word about how much.
     pub plainly: Vec<String>,
     /// Kinds of things given to named parameters.
@@ -100,6 +110,13 @@ pub struct Got {
     /// Remark by remark what was said for all of these.
     pub said: Vec<Said>,
     pub place: Place,
+}
+
+impl Got {
+    fn put(&mut self, name: &str, v: Val, o: Origin) {
+        self.vals.insert(name.into(), v);
+        self.origins.insert(name.into(), o);
+    }
 }
 
 /// One remark about a material, as it stands on the line.
@@ -145,6 +162,8 @@ struct Line<'l> {
     said: Vec<&'l str>,
     /// The parameter that was named last, if it takes several expressions.
     field: Option<&'l str>,
+    /// Whether the value that was read last goes by the clock.
+    timed: bool,
 }
 
 impl<'l> Line<'l> {
@@ -198,7 +217,7 @@ impl Builder<'_> {
         names: &Names,
     ) -> Result<Got> {
         let mut g = Got::default();
-        let mut l = Line { head, want, points, args, i: 0, names, said: vec![], field: None };
+        let mut l = Line { head, want, points, args, i: 0, names, said: vec![], field: None, timed: false };
         while l.i < args.len() {
             // Own names come first: `cyl r 1` in an object with a radius `r`
             // is not `cyl` with `r` of 1. Then those about the place; what a
@@ -221,7 +240,13 @@ impl Builder<'_> {
     fn value(&mut self, l: &mut Line, word: &str) -> Result<Val> {
         let Some(a) = l.next() else { return err(l.here().span, format!("{word} needs a value behind it")) };
         l.i += 2;
-        self.env.value(&a.e, a.span)
+        self.read(l, a)
+    }
+
+    fn read(&mut self, l: &mut Line, a: &Arg) -> Result<Val> {
+        let (v, timed) = self.env.tracked(|env| env.value(&a.e, a.span))?;
+        l.timed = timed;
+        Ok(v)
     }
 
     /// The same for a number that counts in `unit`; one with another unit is
@@ -242,7 +267,8 @@ impl Builder<'_> {
     /// One of the parameters, with what is said about it.
     fn parameter(&mut self, l: &mut Line, g: &mut Got) -> Result<bool> {
         let Some(w) = l.word() else { return Ok(false) };
-        let (at, next) = (l.here().span, l.next());
+        let (here, next) = (l.here(), l.next());
+        let at = here.span;
         let mine = self.env.own(w).is_some();
         let same = l.want.iter().find(|p| p.0 == *w);
         // `cyl h h` in an object with a height `h`: the next value is that of
@@ -272,9 +298,9 @@ impl Builder<'_> {
             l.once(name, at)?;
         }
         if mine && hands_on && kind.is_open() {
-            let v = self.env.value(&l.here().e, at)?;
+            let v = self.read(l, here)?;
             l.i += 1;
-            return give(g, p, v, at).map(|_| true);
+            return give(g, p, v, Origin { at, timed: l.timed }).map(|_| true);
         }
         match kind {
             Want::Switch => {
@@ -323,7 +349,7 @@ impl Builder<'_> {
             }
             _ => {
                 let v = self.value(l, w)?;
-                give(g, p, v, next.map_or(at, |a| a.span))?;
+                give(g, p, v, Origin { at: next.map_or(at, |a| a.span), timed: l.timed })?;
             }
         }
         Ok(true)
@@ -378,12 +404,20 @@ impl Builder<'_> {
                 l.once(w, at)?;
             }
             let v = self.measure(l, w, *unit)?.nums().unwrap_or_default();
+            let (from, timed) = (l.args[l.i - 1].span, l.timed);
+            if *unit == Unit::Length && w != "gap" && self.is_authors() {
+                sizes::check(w, &v, Measure::Length, None, from, timed)?;
+            }
             match (w, &v[..]) {
                 ("turn", [a]) => *p.turn.get_or_insert(0.0) += a,
                 // One number leans to the right, two are x and z.
                 ("tilt", [a]) => p.tilt = v3(0.0, 0.0, -a),
                 ("tilt", [x, z] | [x, 0.0, z]) => p.tilt = v3(*x, 0.0, *z),
                 ("tilt", _) => return err(at, "tilt takes degrees to the right, or about x and z: tilt 5, tilt 10,0"),
+                // It may stand mirrored, but not on its head: that is below its foot.
+                ("scale", [y] | [_, y, _]) if *y < 0.0 || v.contains(&0.0) && !timed => {
+                    return err(from, format!("scale {}: 1 is as it is, more is larger; tilt 180 turns it over", l.args[l.i - 1].e));
+                }
                 ("scale", [k]) => p.scale = v3(*k, *k, *k),
                 ("scale", [x, y, z]) => p.scale = v3(*x, *y, *z),
                 ("scale", _) => return err(at, "scale takes one number, or one each for x, y and z"),
@@ -401,7 +435,10 @@ impl Builder<'_> {
             "at" => {
                 l.once(w, at)?;
                 match self.measure(l, w, Unit::Length)?.nums() {
-                    Some(n) if n.len() <= 3 => p.at = Some(n),
+                    Some(n) if n.len() <= 3 => {
+                        sizes::check(w, &n, Measure::Place, None, l.args[l.i - 1].span, false)?;
+                        p.at = Some(n);
+                    }
                     _ => return err(at, "at takes x,z or x,y,z"),
                 }
             }
@@ -547,7 +584,7 @@ impl Builder<'_> {
 
     /// A value without a name in front of it.
     fn positional(&mut self, l: &mut Line, g: &mut Got) -> Result<bool> {
-        let Arg { e, span: at } = l.here();
+        let here @ Arg { e, span: at } = l.here();
         if !self.has_value(e) {
             return Ok(false);
         }
@@ -568,12 +605,13 @@ impl Builder<'_> {
             g.traced = true;
             return Ok(true);
         }
-        let v = self.env.value(e, *at)?;
+        let v = self.read(l, here)?;
+        let from = Origin { at: *at, timed: l.timed };
         if let Val::Color(_) = v {
             // Something with a colour of its own knows better where it goes.
             if l.wants("color").is_some_and(|w| w.suits(&v)) {
                 l.once("color", *at)?;
-                g.vals.insert("color".into(), v);
+                g.put("color", v, from);
                 return Ok(true);
             }
             return set(l, g, l.i - 1, "color", v).map(|_| true);
@@ -586,7 +624,7 @@ impl Builder<'_> {
         let mut open = l.want.iter().filter(|p| p.1.is_open() && !g.vals.contains_key(&p.0));
         if let Some((name, _)) = open.clone().find(|p| p.1.suits(&v)) {
             l.said.push(name);
-            g.vals.insert(name.clone(), v);
+            g.put(name, v, from);
             return Ok(true);
         }
         // `cyl 3,10` is `cyl 3 10`.
@@ -594,7 +632,7 @@ impl Builder<'_> {
             let numbers: Vec<_> = open.by_ref().filter(|p| p.1 == Want::Number).take(each.len()).map(|p| p.0.as_str()).collect();
             if numbers.len() == each.len() {
                 l.said.extend(&numbers);
-                g.vals.extend(numbers.into_iter().map(String::from).zip(each.iter().map(|x| Val::Num(*x, Unit::None))));
+                numbers.into_iter().zip(each).for_each(|(name, x)| g.put(name, Val::Num(*x, Unit::None), from));
                 return Ok(true);
             }
         }
@@ -603,6 +641,7 @@ impl Builder<'_> {
             let all = [size.parts(), v.parts()].concat();
             if !v.parts().is_empty() && all.len() <= 3 {
                 *size = Val::Vec(all);
+                g.origins.entry("size".into()).and_modify(|o| o.timed |= l.timed);
                 return Ok(true);
             }
         }
@@ -680,15 +719,15 @@ fn both(all: &Expr, one: &Expr) -> Expr {
 }
 
 /// Set a parameter to a value of the kind it takes.
-fn give(g: &mut Got, (name, kind): &(String, Want), v: Val, at: Span) -> Result<()> {
+fn give(g: &mut Got, (name, kind): &(String, Want), v: Val, o: Origin) -> Result<()> {
     let v = match (kind, v.parts()[..].try_into()) {
         (Want::Color, Ok(c)) => Val::Color(c),
         _ => v,
     };
     if !kind.suits(&v) {
-        return err(at, format!("{name} takes {}, not {}", kind.what(), v.what()));
+        return err(o.at, format!("{name} takes {}, not {}", kind.what(), v.what()));
     }
-    g.vals.insert(name.clone(), v);
+    g.put(name, v, o);
     Ok(())
 }
 

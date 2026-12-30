@@ -4,6 +4,7 @@ use crate::forms::FORMS;
 use crate::holes::Hole;
 use crate::letters;
 use crate::plants::PLANTS;
+use crate::sizes::told;
 use crate::solid::Functions;
 use crate::value::Val;
 use em_base::{v3, Xf, V3};
@@ -25,6 +26,9 @@ pub enum D {
     /// Letters, which must be given.
     Text,
     Num(f32),
+    /// How much there is of something that may be left out: a rounding, a hole.
+    /// A default below nothing leaves it to the shape, which nobody can ask for.
+    Much(f32),
     /// A switch, off unless named.
     Off,
     /// An expression over `p`, compiled rather than evaluated.
@@ -94,7 +98,8 @@ impl Args {
             .iter()
             .map(|p| match p[..] {
                 [x, y, z] => Ok((v3(x, y, z), radius)),
-                [x, y, z, r] => Ok((v3(x, y, z), r)),
+                [_, _, _, r] if self.asked && r < 0.0 => Err(format!("the radius at a point is 0 or more, not {}", told(r))),
+                [x, y, z, r] => Ok((v3(x, y, z), r.max(0.0))),
                 _ => Err("path points are x,y,z or x,y,z,radius".to_string()),
             })
             .collect()
@@ -137,7 +142,7 @@ impl Args {
             let by = wide - h.r;
             let far = deep.unwrap_or(by);
             if self.asked && !(0.0..height).contains(&far) {
-                return Err(format!("a seat {} deep goes through what is {} high", short(far), short(height)));
+                return Err(format!("a seat {} deep goes through what is {} high", told(far), told(height)));
             }
             Ok(Some(Seat { by, deep: far.clamp(0.0, 0.99 * height), funnel: deep.is_none() }))
         };
@@ -146,22 +151,7 @@ impl Args {
     /// What to say if hole number `k`, counted from 1, turned out to be none.
     pub(crate) fn stray(&self, k: usize) -> Option<String> {
         let h = self.holes.get(k.checked_sub(1)?).filter(|_| self.asked)?;
-        Some(format!("the hole at {},{} runs over the edge or into another one, or lies outside", short(h.at[0].0), short(h.at[0].1)))
-    }
-    /// Lengths that are there have to be more than nothing, or nothing for the
-    /// moment, as while something grows.
-    fn lengths(&self, params: &[(&str, D)]) -> Result<(), String> {
-        let all = params.iter().filter(|p| matches!(p.1, D::Req | D::Size));
-        let bad = |n: &str| self.vals.get(n).and_then(|v| v.nums()).unwrap_or_default().into_iter().find(|v| *v < -1e-3 || v.is_nan());
-        match all.filter_map(|p| Some((p.0, bad(p.0)?))).next() {
-            Some((n, v)) if self.asked => Err(format!("{n} is {}: a length is more than 0", short(v))),
-            _ => Ok(()),
-        }
-    }
-    /// Make it, unless it cannot be.
-    pub fn make(&self, p: &Prim) -> Result<Mesh, String> {
-        self.lengths(p.params)?;
-        (p.make)(self)
+        Some(format!("the hole at {},{} runs over the edge or into another one, or lies outside", told(h.at[0].0), told(h.at[0].1)))
     }
 }
 
@@ -192,11 +182,6 @@ fn extent(o: &[P2]) -> f32 {
     (hi.0 - lo.0).max(hi.1 - lo.1)
 }
 
-/// A number as one would write it down.
-pub(crate) fn short(v: f32) -> f32 {
-    (v * 100.0).round() / 100.0
-}
-
 fn lift(mut m: Mesh, y: f32) -> Mesh {
     m.transform(&Xf::translate(v3(0.0, y, 0.0)));
     m
@@ -207,7 +192,7 @@ use D::*;
 pub const PRIMS: &[Prim] = &[
     Prim {
         name: "box",
-        params: &[("size", Size), ("round", Num(-1.0)), ("hole", Holes)],
+        params: &[("size", Size), ("round", Much(-1.0)), ("hole", Holes)],
         points: false,
         make: |a| {
             let s = a.size("size");
@@ -218,7 +203,7 @@ pub const PRIMS: &[Prim] = &[
             };
             let most = 0.5 * s.x.min(s.y).min(s.z);
             if a.asked && r > most * 1.001 + 1e-3 {
-                return Err(format!("round {} is more than half of its smallest side, {}", short(r), short(most)));
+                return Err(format!("round {} is more than half of its smallest side, {}", told(r), told(most)));
             }
             if !a.holes.is_empty() {
                 let (x, z) = (s.x * 0.5, s.z * 0.5);
@@ -238,7 +223,7 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "cyl",
-        params: &[("radius", Req), ("height", Req), ("top", Num(-1.0)), ("round", Num(-1.0)), ("hole", Holes), ("seg", Num(0.0))],
+        params: &[("radius", Req), ("height", Req), ("top", Much(-1.0)), ("round", Much(-1.0)), ("hole", Holes), ("seg", Num(0.0))],
         points: false,
         make: |a| {
             let (r, h) = (a.num("radius"), a.num("height"));
@@ -252,7 +237,7 @@ pub const PRIMS: &[Prim] = &[
                 _ => return Err("what is narrower at the top has one plain hole, in the middle".into()),
             };
             if a.asked && hole > 0.0 && hole >= r.min(top) {
-                return Err(format!("hole {} is as wide as the cylinder or wider: its radius is {}", short(hole), short(r.min(top))));
+                return Err(format!("hole {} is as wide as the cylinder or wider: its radius is {}", told(hole), told(r.min(top))));
             }
             let i = hole.min(r.min(top) * 0.99);
             match i > 0.0 {
@@ -269,10 +254,10 @@ pub const PRIMS: &[Prim] = &[
         params: &[
             ("line", Text),
             ("height", Req),
-            ("depth", Num(-1.0)),
-            ("round", Num(-1.0)),
+            ("depth", Much(-1.0)),
+            ("round", Much(-1.0)),
             ("track", Num(0.02)),
-            ("within", Num(0.0)),
+            ("within", Much(0.0)),
             ("serif", Off),
             ("bold", Off),
             ("light", Off),
@@ -308,7 +293,7 @@ pub const PRIMS: &[Prim] = &[
         // point. The line of its foot may be `uneven`, each `seed` in its own
         // way.
         name: "bead",
-        params: &[("size", Size), ("slope", Num(0.0)), ("tail", Num(0.0)), ("uneven", Num(0.0)), ("seed", Num(0.0)), ("seg", Num(0.0))],
+        params: &[("size", Size), ("slope", Num(0.0)), ("tail", Much(0.0)), ("uneven", Much(0.0)), ("seed", Num(0.0)), ("seg", Much(0.0))],
         points: false,
         make: |a| {
             let s = a.size("size");
@@ -330,7 +315,7 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "disc",
-        params: &[("radius", Req), ("hole", Num(0.0)), ("seg", Num(0.0))],
+        params: &[("radius", Req), ("hole", Much(0.0)), ("seg", Num(0.0))],
         points: false,
         make: |a| a.turned(&[(a.num("radius"), 0.0), (a.num("hole"), 0.0)]),
     },
@@ -345,13 +330,17 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "lathe",
-        params: &[("shell", Num(0.0)), ("round", Num(0.0)), ("smooth", Off), ("seg", Num(0.0))],
+        params: &[("shell", Much(0.0)), ("round", Much(0.0)), ("smooth", Off), ("seg", Num(0.0))],
         points: true,
         make: |a| {
             let mut p = a.pairs()?;
             if p.len() < 2 {
                 return Err("lathe needs at least two points: radius,height".into());
             }
+            if let Some((r, y)) = p.iter().find(|q| a.asked && q.0 < -1e-3) {
+                return Err(format!("{},{} lies beyond the axis: a point of a lathe is how far from it, 0 or more, and how high", told(*r), told(*y)));
+            }
+            p.iter_mut().for_each(|q| q.0 = q.0.max(0.0));
             if a.on("smooth") {
                 let raw: Vec<[f32; 2]> = p.iter().map(|p| [p.0, p.1]).collect();
                 p = spline(&raw, 12).into_iter().map(|[r, y]| (r.max(0.0), y)).collect();
@@ -368,7 +357,7 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "extrude",
-        params: &[("height", Req), ("round", Num(0.0)), ("smooth", Off), ("corner", Num(0.0)), ("hole", Holes)],
+        params: &[("height", Req), ("round", Much(0.0)), ("smooth", Off), ("corner", Much(0.0)), ("hole", Holes)],
         points: true,
         make: |a| {
             let mut p = open(&a.pairs()?).to_vec();
@@ -388,7 +377,7 @@ pub const PRIMS: &[Prim] = &[
         // Its course is drawn in x,y and its width lies along z: folded cloth,
         // turning pages, straps, coils.
         name: "band",
-        params: &[("width", Req), ("thick", Num(0.1)), ("smooth", Off)],
+        params: &[("width", Req), ("thick", Much(0.1)), ("smooth", Off)],
         points: true,
         make: |a| {
             let mut p = a.pairs()?;
@@ -404,7 +393,7 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "tube",
-        params: &[("radius", Num(1.0)), ("flat", Num(1.0)), ("straight", Off), ("seg", Num(0.0))],
+        params: &[("radius", Much(1.0)), ("flat", Much(1.0)), ("straight", Off), ("seg", Num(0.0))],
         points: true,
         make: |a| {
             let p = a.path(a.num("radius"))?;
@@ -413,13 +402,13 @@ pub const PRIMS: &[Prim] = &[
             }
             let p = if a.on("straight") || a.traced || p.len() == 2 { p } else { spline3(&p, 12) };
             let r = p.iter().fold(0.0f32, |m, q| m.max(q.1));
-            let seg = if a.num("seg") > 0.0 { a.num("seg") as usize } else { (12.0 + 14.0 * r.sqrt()).min(64.0) as usize };
+            let seg = if a.on("seg") { a.segments(r, 2.0 * r)? } else { (12.0 + 14.0 * r.sqrt()).min(64.0) as usize };
             Ok(shapes::tube(&p, a.num("flat").max(0.01), seg, a.off(r, seg)))
         },
     },
     Prim {
         name: "height",
-        params: &[("size", Size), ("field", Field), ("res", Num(0.0))],
+        params: &[("size", Size), ("field", Field), ("res", Much(0.0))],
         points: false,
         make: |a| {
             let s = a.size("size");
@@ -439,7 +428,7 @@ pub const PRIMS: &[Prim] = &[
         // expressions is their intersection. `cut` takes away where it is
         // positive and shows the `inner` material there.
         name: "solid",
-        params: &[("size", Size), ("field", Fields), ("cut", Fields), ("inner", Mat), ("res", Num(0.0))],
+        params: &[("size", Size), ("field", Fields), ("cut", Fields), ("inner", Mat), ("res", Much(0.0))],
         points: false,
         make: |a| {
             let functions = a.functions.as_ref().ok_or("solid takes expressions over p")?;

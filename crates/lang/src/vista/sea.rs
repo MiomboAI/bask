@@ -13,6 +13,7 @@ use crate::error::Result;
 use crate::group::Piece;
 use crate::material::{Mat, MatRef};
 use crate::place::Place;
+use crate::sizes::Measure;
 use crate::value::Val;
 use em_base::{v3, Xf, V3};
 use em_geo::terrain::{terrain, Edge};
@@ -231,6 +232,9 @@ impl Builder<'_> {
     pub(super) fn sea(&mut self, args: &[Arg], at: Span, names: &Names) -> Result<(Sea, Place)> {
         let want = ["fetch", "swell", "breeze"].map(|n| (n.to_string(), Want::Named));
         let got = self.arguments("sea", &want, false, args, names)?;
+        if self.is_authors() {
+            want.iter().try_for_each(|(n, _)| got.check(n, Measure::Share, None))?;
+        }
         let num = |n: &str, d: f32| got.vals.get(n).and_then(|v| v.num()).unwrap_or(d).max(0.0);
         let (fetch, swell, breeze) = (num("fetch", 300.0), num("swell", 0.5), num("breeze", BREEZE));
         let own = got.mat.unwrap_or_else(|| self.skin.dress(MatRef::named(WATER)));

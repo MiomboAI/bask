@@ -22,6 +22,7 @@ use crate::place::Place;
 use crate::prims::{self, Prim, D};
 use crate::shape::{self, Shapes};
 use crate::shelf::Shelf;
+use crate::sizes::{self, told, Measure};
 use crate::skin::{Skin, PLAIN};
 use crate::sound::{silences, SOUND};
 use crate::value::Val;
@@ -209,6 +210,8 @@ const WARP: &str = "warp";
 
 /// Fusing stops at this many triangles, so big shared shapes stay shared.
 const FUSE_LIMIT: usize = 300_000;
+/// How many times a block is repeated at most.
+const MOST_TIMES: f32 = 200_000.0;
 
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
@@ -324,8 +327,9 @@ impl<'a> Builder<'a> {
                 let (n, timed) = self.env.tracked(|env| env.value(e, s.span))?;
                 self.worn.open |= timed;
                 let n = match n.num() {
-                    Some(n) if (0.0..=200_000.0).contains(&n) => n as u64,
-                    _ => return err(s.span, "for i N: N is a count"),
+                    Some(n) if (0.0..=MOST_TIMES).contains(&n) => n as u64,
+                    Some(n) => return err(s.span, format!("for {var} {}: it goes from 0 to {MOST_TIMES} times", told(n))),
+                    None => return err(s.span, format!("for {var} N: N is how many times, not {}", n.what())),
                 };
                 for i in 0..n {
                     self.env.seed = hash::combine64(id, i + 1);
@@ -546,6 +550,9 @@ impl<'a> Builder<'a> {
         if let Some(l) = lamps::find(head) {
             let want: Vec<_> = wants(l.params).collect();
             let got = self.arguments(head, &want, false, args, names)?;
+            if self.is_authors() {
+                l.params.iter().try_for_each(|(n, d)| got.check(n, Measure::built_in(n, *d), None))?;
+            }
             return Ok((Rc::new(self.lamp(l, &got, at)?), got.place));
         }
         // Fixtures build on one another; elsewhere it takes a `light` statement.
@@ -648,6 +655,14 @@ impl<'a> Builder<'a> {
             self.env.timed |= timed;
             (got?, timed)
         };
+        // Those who write a definition of their own are told by what it is
+        // made of.
+        if self.is_authors() && def.span.file != OWN {
+            for p in &def.params {
+                let usual = p.default.as_ref().filter(|e| e.span().is_some()).map(|e| e.to_string());
+                got.check(&p.name, Measure::of(p), usual)?;
+            }
+        }
         let Got { mut vals, plainly, mat, kind, edits, mut parts, said, place, .. } = got;
         // `ground sand` is made of sand, where `tree birch` is not made of
         // planks: it names what it is made of itself.
@@ -731,7 +746,7 @@ impl<'a> Builder<'a> {
             Some(e) if self.library_material(e).is_some() => Want::Mat,
             Some(Expr::Str(_)) => Want::Text,
             Some(e) if is_color(e) => Want::Color,
-            Some(e) if is_number(e) => Want::Number,
+            Some(e) if e.span().is_some() => Want::Number,
             _ => Want::Value,
         }
     }
@@ -791,12 +806,17 @@ impl<'a> Builder<'a> {
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
         let want: Vec<_> = wants(p.params).chain([(WARP.to_string(), Want::Field)]).collect();
         let got = self.arguments(p.name, &want, p.points, args, names)?;
-        let (asked, still) = (self.env.voice != Voice::Library, !self.env.timed);
+        let (asked, still) = (self.is_authors(), !self.env.timed);
+        if asked {
+            p.params.iter().try_for_each(|(n, d)| got.check(n, Measure::built_in(n, *d), None))?;
+            got.points.iter().try_for_each(|q| sizes::check("a point", q, Measure::Place, None, at, false))?;
+        }
         let mut a = prims::Args { points: got.points, traced: got.traced, holes: got.holes, asked, still, coarse: self.cache.coarse, ..Default::default() };
         for (n, d) in p.params {
             match (got.vals.get(*n), d) {
+                (Some(v), D::Req | D::Size) => a.vals.insert(n.to_string(), sizes::no_less(v)),
                 (Some(v), _) => a.vals.insert(n.to_string(), v.clone()),
-                (None, D::Num(d)) => a.vals.insert(n.to_string(), Val::k(*d)),
+                (None, D::Num(d) | D::Much(d)) => a.vals.insert(n.to_string(), Val::k(*d)),
                 (None, D::Off) => a.vals.insert(n.to_string(), Val::k(0.0)),
                 (None, D::Text) => return err(at, format!("{0} needs its letters in quotes: {0} \"OPEN\" 12", p.name)),
                 (None, D::Req | D::Size) => return err(at, format!("{} needs {n}", p.name)),
@@ -825,7 +845,7 @@ impl<'a> Builder<'a> {
         key = a.functions.as_ref().map_or(key, |f| hash::combine64(key, f.key()));
         key = bend.as_ref().map_or(key, |f| hash::combine64(key, f.key()));
         let make = || {
-            let mut m = a.make(p)?;
+            let mut m = (p.make)(&a)?;
             if let Some(b) = &bend {
                 shape::warp(&mut m, b);
             }
@@ -884,8 +904,8 @@ fn wants(params: &'static [(&'static str, D)]) -> impl Iterator<Item = (String, 
             D::Fields => Want::Fields,
             D::Holes => Want::Holes,
             D::Mat => Want::Mat,
-            D::Num(_) if i > 0 => Want::Named,
-            D::Req | D::Num(_) => Want::Number,
+            D::Num(_) | D::Much(_) if i > 0 => Want::Named,
+            D::Req | D::Num(_) | D::Much(_) => Want::Number,
             D::Size => Want::Size,
             D::Text => Want::Text,
         };
@@ -899,16 +919,6 @@ fn is_color(e: &Expr) -> bool {
         Expr::Color(_) => true,
         Expr::Call(f, _) => MIXED.contains(&f.as_str()),
         Expr::Name(n) => named_color(n).is_some(),
-        _ => false,
-    }
-}
-
-/// The same for a number.
-fn is_number(e: &Expr) -> bool {
-    match e {
-        Expr::Num(..) => true,
-        Expr::Neg(a) => is_number(a),
-        Expr::Range(a, b) => is_number(a) && is_number(b),
         _ => false,
     }
 }

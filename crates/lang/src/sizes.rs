@@ -1,0 +1,138 @@
+//! What a size can be. A film that asks for one that nothing has is told so
+//! where it stands. A thing of the library that comes to such a size on its
+//! way gives way instead: a cup of any size is a cup.
+
+use crate::args::Got;
+use crate::ast::{Param, Span};
+use crate::build::Builder;
+use crate::error::{err, Result};
+use crate::eval::Voice;
+use crate::prims::D;
+use crate::value::{Val, S};
+
+/// The largest there can be, cm: 100 km. Farther out a number is too coarse to
+/// tell where a surface is.
+const MOST: f32 = 1e7;
+/// The smallest, cm: less than light can show.
+const LEAST: f32 = 1e-5;
+/// What sums leave behind where nothing should be left.
+const DUST: f32 = 1e-3;
+
+/// What a number measures, as far as that says how small it can be.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Measure {
+    /// A length is more than nothing, but for the moment that something takes
+    /// to begin to grow.
+    Length,
+    /// The same goes for how many there are.
+    Count,
+    /// There may be none of it: a rounding, a hole.
+    Share,
+    /// A place on either side of the middle.
+    Place,
+    /// An angle, a temperature: anything.
+    Free,
+}
+
+/// Parameters that the library calls by these names measure a thing or count
+/// its parts.
+const LENGTHS: &[&str] = &["r", "radius", "h", "height", "w", "width", "d", "depth", "l", "length", "long", "wide", "s", "size", "cell"];
+const COUNTS: &[&str] = &["n", "count", "rows", "cols"];
+
+impl Measure {
+    /// What a number of a built-in shape or lamp is.
+    pub fn built_in(name: &str, d: D) -> Measure {
+        match d {
+            D::Req if COUNTS.contains(&name) => Measure::Count,
+            D::Req | D::Size => Measure::Length,
+            D::Much(usual) if usual > 0.0 && LENGTHS.contains(&name) => Measure::Length,
+            D::Much(_) => Measure::Share,
+            _ => Measure::Free,
+        }
+    }
+
+    /// The same for a parameter of the library, by its name and its default:
+    /// what is more than nothing by itself has no opposite.
+    pub fn of(p: &Param) -> Measure {
+        match p.name.as_str() {
+            n if LENGTHS.contains(&n) => Measure::Length,
+            n if COUNTS.contains(&n) => Measure::Count,
+            _ if p.default.as_ref().is_some_and(|e| e.span().is_some_and(|(least, _)| least > 0.0)) => Measure::Share,
+            _ => Measure::Free,
+        }
+    }
+
+    /// What is wrong with such a number. One that is `timed` is another one a
+    /// moment later.
+    pub fn refuses(self, v: f32, timed: bool) -> Option<&'static str> {
+        let none = v < -DUST || v <= 0.0 && !timed;
+        match self {
+            Measure::Free => None,
+            Measure::Place => (v.abs() > MOST).then_some("nothing can be farther away than 100 km"),
+            Measure::Length if v > MOST => Some("nothing can be larger than 100 km"),
+            _ if v > MOST => Some("that is more than there can be"),
+            Measure::Length if none => Some("a length is more than 0"),
+            Measure::Length if v < LEAST && !timed => Some("nothing can be smaller than 0.0001 mm"),
+            Measure::Count if none => Some("it has to be more than 0"),
+            Measure::Share if v < -DUST => Some("it cannot be less than 0"),
+            _ => None,
+        }
+    }
+}
+
+impl Builder<'_> {
+    /// Are these lines of the author's, who is told what cannot be?
+    pub(crate) fn is_authors(&self) -> bool {
+        self.env.voice != Voice::Library
+    }
+}
+
+impl Got {
+    /// Refuse what `name` cannot be. `usual` is what it is when nobody says
+    /// anything.
+    pub(crate) fn check(&self, name: &str, m: Measure, usual: Option<String>) -> Result<()> {
+        match (self.vals.get(name).and_then(|v| v.nums()), self.origins.get(name)) {
+            (Some(v), Some(o)) => check(name, &v, m, usual, o.at, o.timed),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The same for numbers that stand at `at`.
+pub(crate) fn check(name: &str, v: &[f32], m: Measure, usual: Option<String>, at: Span, timed: bool) -> Result<()> {
+    match v.iter().find_map(|v| Some((v, m.refuses(*v, timed)?))) {
+        Some((v, why)) => err(at, format!("{name} is {}: {why}{}", told(*v), usual.map_or(String::new(), |u| format!("; {u} is usual")))),
+        None => Ok(()),
+    }
+}
+
+/// A size as something is built with it: what is less than nothing is nothing.
+pub(crate) fn no_less(v: &Val) -> Val {
+    let least = |s: &S| s.known().map_or(*s, |v| S::K(v.max(0.0)));
+    match v {
+        Val::Num(s, unit) => Val::Num(least(s), *unit),
+        Val::Vec(all) => Val::Vec(all.iter().map(least).collect()),
+        v => v.clone(),
+    }
+}
+
+/// A number as one would write it down, with the three digits that count.
+pub(crate) fn told(v: f32) -> String {
+    let size = v.abs();
+    if size > 0.0 && !(1e-4..1e9).contains(&size) {
+        return format!("{v:e}");
+    }
+    let places = 10f64.powf((2.0 - size.max(1e-4).log10().floor() as f64).max(0.0));
+    format!("{}", (v as f64 * places).round() / places)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::told;
+
+    #[test]
+    fn numbers_are_told_with_the_digits_that_count() {
+        let written = [-8.0, 0.0, 0.1, 0.0345, 1.2346, 12.346, 1234.6, 2e7, 1e12, 1e-12].map(told);
+        assert_eq!(written, ["-8", "0", "0.1", "0.0345", "1.23", "12.3", "1235", "20000000", "1e12", "1e-12"]);
+    }
+}
