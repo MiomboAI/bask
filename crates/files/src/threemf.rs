@@ -7,7 +7,7 @@ use crate::model::{Model, Part};
 use crate::space::PRINTED;
 use crate::text::{escaped, number, numbers};
 use crate::wide::wide;
-use crate::zip::{zip, Member};
+use crate::zip::{zip, Lies, Member};
 use em_base::Xf;
 use std::collections::HashMap;
 use std::io::Write;
@@ -20,7 +20,7 @@ const START: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 pub fn threemf(model: &Model) -> Vec<u8> {
     let member = |name, data| Member { name, data };
-    zip(vec![member("[Content_Types].xml", TYPES.into()), member("_rels/.rels", START.into()), member("3D/3dmodel.model", document(model))])
+    zip(vec![member("[Content_Types].xml", TYPES.into()), member("_rels/.rels", START.into()), member("3D/3dmodel.model", document(model))], Lies::Packed)
 }
 
 /// Number of the list of materials.
@@ -155,29 +155,22 @@ mod tests {
     use super::*;
     use crate::read::inflate::unzip;
     use crate::read::xml::Tag;
+    use crate::read::place::Place;
     use crate::read::{check, sample, Found};
     use crate::wide::W3;
 
-    const HERE: [W3; 4] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]];
-
-    fn matrix(tag: &Tag) -> [W3; 4] {
-        let Some(told) = tag.find("transform") else { return HERE };
+    fn matrix(tag: &Tag) -> Place {
+        let Some(told) = tag.find("transform") else { return Place::HERE };
         let all: Vec<f64> = told.split(' ').map(|n| n.parse().unwrap()).collect();
         assert_eq!(all.len(), 12);
-        std::array::from_fn(|r| std::array::from_fn(|c| all[3 * r + c]))
-    }
-
-    fn at(m: &[W3; 4], p: W3) -> W3 {
-        std::array::from_fn(|k| m[0][k] * p[0] + m[1][k] * p[1] + m[2][k] * p[2] + m[3][k])
+        Place(std::array::from_fn(|r| std::array::from_fn(|c| all[3 * r + c])))
     }
 
     /// All meshes that are built, by the name of the object that places each: one
     /// that has nothing but another in it is a copy of that.
-    fn build(resources: &Tag, of: &Tag, m: [W3; 4], name: Option<&str>, out: &mut Vec<Found>) {
+    fn build(resources: &Tag, of: &Tag, m: Place, name: Option<&str>, out: &mut Vec<Found>) {
         let object = resources.all("object").find(|o| o.get("id") == of.get("objectid")).expect("it is there");
-        let own = matrix(of);
-        let turn = |c: W3| at(&[m[0], m[1], m[2], [0.0; 3]], c);
-        let m = [turn(own[0]), turn(own[1]), turn(own[2]), at(&m, own[3])];
+        let m = m.with(matrix(of));
         let name = name.unwrap_or(object.get("name"));
         if let Some(parts) = object.all("components").next() {
             assert!(object.find("pid").is_none() && !parts.within.is_empty());
@@ -186,9 +179,8 @@ mod tests {
             return;
         }
         let mesh = object.one("mesh");
-        let p: Vec<W3> = mesh.one("vertices").all("vertex").map(|v| at(&m, ["x", "y", "z"].map(|k| v.number(k)))).map(|[x, y, z]| [x / 10.0, z / 10.0, -y / 10.0]).collect();
-        let mirrored = crate::wide::six_volumes([m[0], m[1], m[2]]) < 0.0;
-        let one = |t: &Tag| [t.number("v1"), t.number(if mirrored { "v3" } else { "v2" }), t.number(if mirrored { "v2" } else { "v3" })];
+        let p: Vec<W3> = mesh.one("vertices").all("vertex").map(|v| m.at(["x", "y", "z"].map(|k| v.number(k)))).map(|[x, y, z]| [x / 10.0, z / 10.0, -y / 10.0]).collect();
+        let one = |t: &Tag| m.face(["v1", "v2", "v3"].map(|k| t.number(k)));
         let found = Found { name: name.into(), p, tri: mesh.one("triangles").all("triangle").map(one).collect() };
         // What is a model must be closed, with every place there once.
         assert_eq!(object.get("type") == "model", found.open() == 0, "{name}");
@@ -205,7 +197,7 @@ mod tests {
         let m = Tag::parse(&files[2].1);
         assert_eq!(m.get("unit"), "millimeter");
         let mut found = vec![];
-        m.one("build").all("item").for_each(|i| build(m.one("resources"), i, HERE, None, &mut found));
+        m.one("build").all("item").for_each(|i| build(m.one("resources"), i, Place::HERE, None, &mut found));
         check(&model, &found, str::to_string);
         let colours: Vec<&str> = m.one("resources").one("basematerials").all("base").map(|b| b.get("displaycolor")).collect();
         // Half as bright in light is much more than half on a screen.

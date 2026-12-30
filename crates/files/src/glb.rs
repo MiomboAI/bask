@@ -273,6 +273,7 @@ impl Kept {
 mod tests {
     use super::*;
     use crate::read::json::Json;
+    use crate::read::place::Place;
     use crate::read::{check, sample, Found};
     use crate::wide::W3;
 
@@ -321,16 +322,18 @@ mod tests {
         let nodes = g.get("nodes").list();
         let mut out = vec![];
         let first = &g.get("scenes").list()[0];
-        let mut next: Vec<(usize, [W3; 4])> = first.get("nodes").list().iter().rev().map(|n| (n.whole(), [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]])).collect();
+        let mut next: Vec<(usize, Place)> = first.get("nodes").list().iter().rev().map(|n| (n.whole(), Place::HERE)).collect();
         while let Some((k, m)) = next.pop() {
             let node = &nodes[k];
-            let turned = |v: &[f64], o: f64| -> W3 { std::array::from_fn(|r| m[0][r] * v[0] + m[1][r] * v[1] + m[2][r] * v[2] + m[3][r] * o) };
-            let own = match (node.find("matrix"), node.find("translation")) {
-                (Some(a), _) => a.numbers(),
-                (_, Some(o)) => [&[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0][..], &o.numbers(), &[1.0]].concat(),
-                _ => vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-            };
-            let m: [W3; 4] = std::array::from_fn(|c| turned(&own[4 * c..], own[4 * c + 3]));
+            let mut own = Place::HERE;
+            if let Some(o) = node.find("translation") {
+                own.0[3] = triples(&o.numbers())[0];
+            }
+            if let Some(a) = node.find("matrix") {
+                assert!([a.numbers()[3], a.numbers()[7], a.numbers()[11], a.numbers()[15]] == [0.0, 0.0, 0.0, 1.0]);
+                own = Place(std::array::from_fn(|c| std::array::from_fn(|r| a.numbers()[4 * c + r])));
+            }
+            let m = m.with(own);
             if let Some(mesh) = node.find("mesh") {
                 let mesh = &g.get("meshes").list()[mesh.whole()];
                 let runs = mesh.get("primitives").list();
@@ -340,9 +343,8 @@ mod tests {
                 let all: Vec<f64> = runs.iter().flat_map(|r| numbers(g, data, r.get("indices"))).collect();
                 let solid = mesh.find("extensions").map(|e| numbers(g, data, e.get("EXT_mesh_manifold").get("manifoldPrimitive").get("indices")));
                 assert!(solid.iter().flatten().zip(&all).all(|(a, b)| p[*a as usize] == p[*b as usize]), "corners that are one are at one place");
-                let world: Vec<W3> = p.iter().map(|p| std::array::from_fn(|r| 100.0 * (m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r]))).collect();
-                let mirrored = m[0][0] * (m[1][1] * m[2][2] - m[2][1] * m[1][2]) - m[1][0] * (m[0][1] * m[2][2] - m[2][1] * m[0][2]) + m[2][0] * (m[0][1] * m[1][2] - m[1][1] * m[0][2]) < 0.0;
-                let tri = triples(&solid.unwrap_or(all)).iter().map(|t| t.map(|i| i as usize)).map(|[a, b, c]| if mirrored { [a, c, b] } else { [a, b, c] }).collect();
+                let world: Vec<W3> = p.iter().map(|p| m.at(*p).map(|c| 100.0 * c)).collect();
+                let tri = triples(&solid.unwrap_or(all)).iter().map(|t| m.face(t.map(|i| i as usize))).collect();
                 out.push(Found { name: node.get("name").text().into(), p: world, tri });
             }
             next.extend(node.find("children").into_iter().flat_map(|c| c.list()).rev().map(|c| (c.whole(), m)));

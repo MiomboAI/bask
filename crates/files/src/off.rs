@@ -41,3 +41,38 @@ pub fn off(model: &Model) -> Vec<u8> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::read::{check, sample, Found};
+    use crate::wide::W3;
+
+    #[test]
+    fn every_part_comes_back_by_its_remark() {
+        let model = sample();
+        let text = String::from_utf8(off(&model)).unwrap();
+        let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+        assert_eq!(lines.next(), Some("OFF"));
+        let mut counts = lines.next().unwrap().split(' ').map(|n| n.parse::<usize>().unwrap());
+        let (places, faces) = (counts.next().unwrap(), counts.next().unwrap());
+        let p: Vec<W3> = lines.by_ref().take(places).map(|l| l.split(' ').map(|n| n.parse::<f64>().unwrap() * 100.0).collect::<Vec<_>>().try_into().unwrap()).collect();
+        assert_eq!(lines.count(), faces);
+        // The names stand twice: before the places and before the faces.
+        let names = model.placed().count();
+        let mut found: Vec<(&str, Vec<[usize; 3]>)> = vec![];
+        for line in text.lines() {
+            match (line.strip_prefix("# "), line.strip_prefix("3 ")) {
+                (Some(name), _) => found.push((name, vec![])),
+                (_, Some(face)) if found.len() > 1 + names => {
+                    let n: Vec<usize> = face.split(' ').map(|n| n.parse().unwrap()).collect();
+                    assert_eq!(n.len(), 6);
+                    found.last_mut().unwrap().1.push([n[0], n[1], n[2]]);
+                }
+                _ => {}
+            }
+        }
+        check(&model, &found[1 + names..].iter().map(|(n, tri)| Found::of(n, &p, tri)).collect::<Vec<_>>(), str::to_string);
+        assert!(text.contains(" 188 149 89\n"), "oak is light brown on a screen");
+    }
+}

@@ -272,9 +272,10 @@ used in another way.
 **Emitters** `bulb r lumens 400 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d
 EXPR(p,t)`, with `nits 9000` a flame.
 **Files** `em save film.em nut.stl --only nut` makes a model of what `em check` calls
-`nut`, for other programs: `.glb .gltf` have names, materials and copies, `.3mf` those
-in millimetres with z up for printers, `.stl` nothing but that size, `.obj .ply .off`
-are the plain ones. A thing that is closed is closed there, corner to corner.
+`nut`, for other programs. Names, materials and copies are in `.glb .gltf .usda .usdz
+.dae .x3d .wrl`; in millimetres with z up for printers are `.3mf .stl .amf`; `.obj
+.ply .off` are the plain ones, and `.vox` is made of small cubes. A thing that is
+closed is closed there, corner to corner.
 
 ## materials
 

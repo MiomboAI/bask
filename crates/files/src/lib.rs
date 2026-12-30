@@ -6,7 +6,9 @@
 //! bytes of a model. In a `Model` lengths are centimetres and y is up; each
 //! format turns and scales that into what its readers expect.
 
+mod amf;
 mod body;
+mod dae;
 mod glb;
 mod mend;
 mod model;
@@ -22,7 +24,11 @@ mod stl;
 mod stuff;
 mod text;
 mod threemf;
+mod usd;
+mod vox;
+mod voxels;
 mod wide;
+mod x3d;
 mod zip;
 
 pub use body::Body;
@@ -33,20 +39,59 @@ pub use stuff::Stuff;
 pub struct Format {
     pub ending: &'static str,
     pub write: fn(&Model) -> Vec<u8>,
+    /// What a one in it is, in words.
+    pub unit: fn(&Model) -> String,
+    /// Is a body that several parts have in it only once?
+    pub shares: bool,
     /// What belongs beside it: a file of the same name with this ending.
     pub beside: Option<(&'static str, fn(&Model) -> Vec<u8>)>,
 }
 
-const fn alone(ending: &'static str, write: fn(&Model) -> Vec<u8>) -> Format {
-    Format { ending, write, beside: None }
+impl Format {
+    /// One that has every part with a body of its own.
+    const fn apart(ending: &'static str, unit: fn(&Model) -> String, write: fn(&Model) -> Vec<u8>) -> Format {
+        Format { ending, write, unit, shares: false, beside: None }
+    }
+
+    const fn sharing(ending: &'static str, unit: fn(&Model) -> String, write: fn(&Model) -> Vec<u8>) -> Format {
+        Format { shares: true, ..Format::apart(ending, unit, write) }
+    }
+
+    /// How many triangles of `model` it has to write.
+    pub fn triangles(&self, model: &Model) -> usize {
+        if self.shares { model.bodies.iter().map(|b| b.tri.len()).sum() } else { model.triangles() }
+    }
+}
+
+fn metres(_: &Model) -> String {
+    "metres".into()
+}
+
+fn centimetres(_: &Model) -> String {
+    "cm".into()
+}
+
+fn millimetres(_: &Model) -> String {
+    "mm".into()
+}
+
+fn voxels(model: &Model) -> String {
+    format!("voxels of {}", space::length(voxels::grain(model)))
 }
 
 pub const FORMATS: &[Format] = &[
-    alone("glb", glb::glb),
-    alone("gltf", glb::gltf),
-    alone("stl", stl::stl),
-    alone("3mf", threemf::threemf),
-    Format { ending: "obj", write: obj::obj, beside: Some(("mtl", obj::mtl)) },
-    alone("ply", ply::ply),
-    alone("off", off::off),
+    Format::sharing("glb", metres, glb::glb),
+    Format::sharing("gltf", metres, glb::gltf),
+    Format::apart("stl", millimetres, stl::stl),
+    Format::sharing("3mf", millimetres, threemf::threemf),
+    Format { beside: Some(("mtl", obj::mtl)), ..Format::apart("obj", metres, obj::obj) },
+    Format::apart("ply", metres, ply::ply),
+    Format::apart("off", metres, off::off),
+    Format::sharing("usda", centimetres, usd::usda),
+    Format::sharing("usdz", centimetres, usd::usdz),
+    Format::sharing("dae", centimetres, dae::dae),
+    Format::apart("amf", millimetres, amf::amf),
+    Format::sharing("x3d", metres, x3d::x3d),
+    Format::sharing("wrl", metres, x3d::wrl),
+    Format::apart("vox", voxels, vox::vox),
 ];

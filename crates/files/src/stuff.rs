@@ -1,6 +1,7 @@
 //! What things are made of, as other programs know it: a few numbers where a
 //! film has a pattern.
 
+use crate::wide::{wide, W3};
 use em_base::{hash, V3};
 use em_field::Input;
 use em_scene::{Item, Material, Slot};
@@ -77,8 +78,30 @@ impl Stuff {
 
     /// Its colour as a screen takes it, eight bits each.
     pub fn bytes(&self) -> [u8; 3] {
-        self.plain().map(em_base::color::linear_to_srgb).to_array().map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
+        shown(self.plain()).map(|c| (c * 255.0).round() as u8)
     }
+
+    /// The light of its own, as far as programs go that know no brighter light
+    /// than white.
+    pub fn glowing(&self) -> V3 {
+        self.glow / self.glow.max_comp().max(1.0)
+    }
+
+    /// What a smooth surface of it sends back like a mirror.
+    pub fn mirrored(&self) -> V3 {
+        V3::splat(((self.ior - 1.0) / (self.ior + 1.0)).powi(2)).mix(self.plain(), self.metal)
+    }
+
+    /// The exponent of a highlight [Phong 1975] as wide as one of its roughness.
+    pub fn shine(&self) -> f32 {
+        2.0 / self.rough.max(0.02).powi(4) - 2.0
+    }
+}
+
+/// Light as a screen takes it, 0 to 1. Formats that are older than light in
+/// numbers have their colours so.
+pub fn shown(light: V3) -> W3 {
+    wide(light.map(|c| em_base::color::linear_to_srgb(c.clamp(0.0, 1.0))))
 }
 
 /// The last material goes for all slots after it.

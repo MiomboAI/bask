@@ -150,6 +150,16 @@ mod tests {
     }
 
     #[test]
+    fn the_card_names_every_kind_of_file() {
+        let told = CARD.split_once("**Files**").unwrap().1.split("\n\n").next().unwrap();
+        let named: Vec<&str> = told.split(|c: char| " `\n".contains(c)).filter_map(|w| w.strip_prefix('.')).collect();
+        for f in em_files::FORMATS {
+            assert!(named.contains(&f.ending), "{} is not on the card", f.ending);
+        }
+        assert_eq!(named.len(), em_files::FORMATS.len());
+    }
+
+    #[test]
     fn the_card_shows_the_words_of_the_language() {
         for word in ["drop", "lathe", "rack", "push", "haze", "rough", "ease"] {
             assert!(!about(word).is_empty() && words().any(|w| w == word), "{word}");

@@ -1,5 +1,7 @@
 //! Numbers and names as text.
 
+use std::collections::HashSet;
+
 /// Append a number with at most so many digits behind the point, and no zero
 /// at the end of them.
 pub fn number(out: &mut Vec<u8>, v: f64, digits: usize) {
@@ -76,6 +78,23 @@ pub fn escaped(name: &str) -> String {
     out
 }
 
+/// Names as single words of plain letters that no two have in common: the second
+/// `a cup` is `a_cup_2`.
+#[derive(Default)]
+pub struct Words(HashSet<String>);
+
+impl Words {
+    pub fn word(&mut self, name: &str) -> String {
+        let mut word: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        if !word.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            word.insert(0, '_');
+        }
+        let own = (1..).map(|k| if k == 1 { word.clone() } else { format!("{word}_{k}") }).find(|w| !self.0.contains(w)).expect("numbers do not end");
+        self.0.insert(own.clone());
+        own
+    }
+}
+
 /// Bytes as letters, four for every three.
 pub fn base64(bytes: &[u8]) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -104,6 +123,8 @@ mod tests {
     fn names_and_bytes_are_written_as_their_readers_have_them() {
         assert_eq!(quoted("6\" \\ pipe\n"), "\"6\\\" \\\\ pipe \"");
         assert_eq!(escaped("nut & \"bolt\" <2>"), "nut &amp; &quot;bolt&quot; &lt;2&gt;");
+        let mut words = Words::default();
+        assert_eq!(["row of nut", "nut 2", "nut_2", "2 cups", ""].map(|n| words.word(n)), ["row_of_nut", "nut_2", "nut_2_2", "_2_cups", "_"]);
         // The examples of the description, RFC 4648.
         assert_eq!(["", "f", "fo", "foo", "foob"].map(|s| base64(s.as_bytes())), ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg=="]);
     }

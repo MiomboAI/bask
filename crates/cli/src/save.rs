@@ -9,8 +9,8 @@ use em_files::{Format, Model, FORMATS};
 use em_lang::{Cache, Film};
 use std::path::Path;
 
-/// Triangles in a file at most. What has a name is always in it; blades of grass
-/// are as far as there is room.
+/// Triangles in a file at most. Of what is sown there is as much as there is room
+/// for, and what is nearest comes first.
 const MOST: usize = 10_000_000;
 
 /// The format that the name of a file asks for.
@@ -57,7 +57,12 @@ pub fn save(args: &Args) -> Result<(), String> {
         of(&things)
     };
     if model.triangles() == 0 {
-        return Err(format!("{}: nothing with a body is there at that moment", args.file()));
+        return Err(format!("{}: nothing with a body is there at that moment, only {}", args.file(), besides.join(", ")));
+    }
+    let triangles = format.triangles(&model);
+    if triangles > MOST {
+        let other = if format.shares { "" } else { "; a .glb has copies only once" };
+        return Err(format!("{out}: {} triangles are too many, {} is the most: take one thing with --only NAME{other}", many(triangles), many(MOST)));
     }
     let mut size = 0;
     let mut write = |path: &str, made: Vec<u8>| {
@@ -69,9 +74,9 @@ pub fn save(args: &Args) -> Result<(), String> {
         write(&Path::new(out).with_extension(ending).to_string_lossy(), beside(&model))?;
     }
     let count = model.placed().count();
-    let without = if besides.is_empty() { String::new() } else { format!("; without {}", besides.join(", ")) };
+    let without = if besides.is_empty() { String::new() } else { format!(", without {}", besides.join(", ")) };
     let parts = if count == 1 { "1 part".into() } else { format!("{} parts", many(count)) };
-    say!("{out}: {parts}, {} triangles, {}, {}{without}", many(model.triangles()), gauged(model.bounds().size()), bytes(size));
+    say!("{out}: {parts}, {} triangles, {}, {}; in {}{without}", many(model.triangles()), gauged(model.bounds().size()), bytes(size), (format.unit)(&model));
     Ok(())
 }
 

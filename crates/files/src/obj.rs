@@ -4,7 +4,7 @@
 
 use crate::model::Model;
 use crate::space::METRES;
-use crate::stuff::Stuff;
+use crate::stuff::{shown, Stuff};
 use crate::text::{number, numbers};
 use crate::wide::wide;
 use em_base::V3;
@@ -63,21 +63,19 @@ pub fn mtl(model: &Model) -> Vec<u8> {
 /// The words of 1992, and behind them those that readers know today for
 /// roughness, metal and varnish.
 fn stuff(s: &Stuff) -> String {
-    let rgb = |v: V3| {
+    let rgb = |light: V3| {
         let mut out = vec![];
-        numbers(&mut out, wide(v), 4);
+        numbers(&mut out, shown(light), 4);
         String::from_utf8(out).expect("only digits")
     };
-    let mirror = V3::splat(((s.ior - 1.0) / (s.ior + 1.0)).powi(2)).mix(s.plain(), s.metal);
-    // The highlight that is as wide as one of that roughness.
-    let shine = (2.0 / s.rough.max(0.02).powi(4) - 2.0).clamp(0.0, 1000.0);
     let more = if s.clear > 0.0 { format!("Ni {:.3}\nTf {}\nillum 7\n", s.ior, rgb(s.plain())) } else { "illum 2\n".into() };
     format!(
-        "newmtl {}\nKd {}\nKs {}\nNs {shine:.0}\nKe {}\nd {:.3}\n{more}Pr {:.3}\nPm {:.3}\nPc {:.3}\nPcr {:.3}\n",
+        "newmtl {}\nKd {}\nKs {}\nNs {:.0}\nKe {}\nd {:.3}\n{more}Pr {:.3}\nPm {:.3}\nPc {:.3}\nPcr {:.3}\n",
         worded(&s.name),
         rgb(s.plain() * (1.0 - s.metal)),
-        rgb(mirror),
-        rgb(s.glow),
+        rgb(s.mirrored()),
+        s.shine().clamp(0.0, 1000.0),
+        rgb(s.glowing()),
         s.alpha(),
         s.rough,
         s.metal,

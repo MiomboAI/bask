@@ -55,6 +55,11 @@ impl Tag {
         self.get(key).parse().unwrap_or_else(|_| panic!("{key} is {}", self.get(key)))
     }
 
+    /// The numbers that stand in it.
+    pub fn numbers(&self) -> Vec<f64> {
+        self.text.split_whitespace().map(|n| n.parse().expect("a number")).collect()
+    }
+
     /// Those of a name right within it.
     pub fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Tag> {
         self.within.iter().filter(move |t| t.name == name)

@@ -4,7 +4,7 @@
 
 use crate::model::Model;
 use crate::space::PRINTED;
-use crate::wide::{normal, unit, W3};
+use crate::wide::{normal, unit};
 
 /// The text that a file begins with. The format has no meaning for it, but in
 /// the kind made of letters the first word is "solid".
@@ -18,17 +18,12 @@ pub fn stl(model: &Model) -> Vec<u8> {
     out.resize(HEAD, b' ');
     out.extend([0; 4]);
     for (part, body) in model.placed() {
-        let p: Vec<W3> = body.p.iter().map(|&p| PRINTED.placed(part, p)).collect();
-        for t in body.outwards(part) {
+        let (p, tri) = PRINTED.single(part, body);
+        for (_, t) in tri {
             let t = t.map(|i| p[i as usize]);
-            let [a, b, c] = t.map(|p| p.map(|c| c as f32));
-            // What is too small for single precision leaves no gap.
-            if a == b || b == c || c == a {
-                continue;
-            }
+            let to = unit(normal(t.map(|p| p.map(|c| c as f64)))).map(|c| c as f32);
             let mut one = [0; EACH];
-            let numbers = [unit(normal(t)).map(|c| c as f32), a, b, c];
-            one.chunks_mut(4).zip(numbers.iter().flatten()).for_each(|(to, c)| to.copy_from_slice(&c.to_le_bytes()));
+            one.chunks_mut(4).zip([to, t[0], t[1], t[2]].iter().flatten()).for_each(|(to, c)| to.copy_from_slice(&c.to_le_bytes()));
             out.extend_from_slice(&one);
         }
     }
@@ -41,6 +36,7 @@ pub fn stl(model: &Model) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::read::{sample, Found};
+    use crate::wide::W3;
 
     /// Every triangle, as centimetres with y up, and its normal.
     fn read(file: &[u8]) -> (Found, Vec<W3>) {
