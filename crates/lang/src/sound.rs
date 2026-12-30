@@ -5,6 +5,7 @@ use crate::args::Cursor;
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, unknown, Result};
+use crate::sizes::{self, Measure};
 use crate::vista::Wind;
 use em_base::V3;
 use em_scene::sound::{Chord, Cue, Music, Voice, MOODS, PLAYERS, STUFF, VOICES};
@@ -105,7 +106,11 @@ impl Builder<'_> {
             }
             let timed = matches!(args.peek(), Some(Expr::Num(..)));
             match w.as_str() {
-                "every" => every = Some(args.numbers(self, w, a.span)?[0].max(0.02)),
+                "every" => {
+                    let n = args.numbers(self, w, a.span)?[0];
+                    sizes::check(w, &[n], Measure::Share, None, a.span, false)?;
+                    every = Some(n.max(0.02));
+                }
                 "tempo" => every = Some(60.0 / args.numbers(self, w, a.span)?[0].max(1.0)),
                 "from" if timed => times.push(args.numbers(self, w, a.span)?[0]),
                 "to" | "until" if timed => cue.until = Some(args.numbers(self, w, a.span)?[0]),

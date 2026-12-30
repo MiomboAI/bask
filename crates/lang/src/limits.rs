@@ -13,6 +13,8 @@ pub const ROUNDS: usize = 2_000_000;
 /// a heap, and those that lie on one another.
 pub const LOOSE: usize = 1_000;
 pub const STACKED: usize = 5_000;
+/// Things that flow, smoke or hang in a shot, each a simulation of its own.
+pub const STIRRED: usize = 100;
 /// Triangles of all shapes of a shot, each counted once however many copies
 /// there are of it.
 pub const TRIANGLES: usize = 16_000_000;
@@ -33,6 +35,9 @@ const RIDGES: f32 = 4096.0;
 pub const WIDE: f32 = 2_000.0;
 pub const HUNG: f32 = 1e6;
 pub const DRAPED: f32 = 4e5;
+/// How rumpled a cloth can be: it is half as wide then. Five times as much
+/// makes a ball of it, which takes long to come to rest.
+pub const RUMPLED: f32 = 20.0;
 /// How far a thing that flies or falls is followed, in cm.
 pub const FLIGHT: f32 = 1e5;
 /// Seconds for which a liquid is followed, and cm³ of it in one pour.

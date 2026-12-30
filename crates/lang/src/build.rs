@@ -6,7 +6,7 @@
 //! that never read the clock are evaluated once per shot.
 
 use crate::arrange::ARRANGE;
-use crate::sims::{Bakes, ACTS, HANG};
+use crate::sims::{Bakes, Busy, ACTS, HANG};
 use crate::args::{Got, Said, Want};
 use crate::ast::*;
 use crate::cover;
@@ -191,6 +191,7 @@ pub struct Builder<'a> {
     /// many times loops have gone round.
     things: usize,
     rounds: usize,
+    busy: Busy,
     /// The line of the author for whose sake the library is at work, and what
     /// that makes.
     pub(crate) author: Option<(Rc<str>, Span)>,
@@ -228,7 +229,7 @@ const FUSE_LIMIT: usize = 300_000;
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
         let (env, skin) = (Env::default(), Skin::default());
-        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![], things: 0, rounds: 0, author: None }
+        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![], things: 0, rounds: 0, busy: Busy::default(), author: None }
     }
 
     pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s str>) -> String {
@@ -407,7 +408,7 @@ impl<'a> Builder<'a> {
         }
         self.depth += 1;
         let before = std::mem::replace(&mut self.env.timed, false);
-        let made = self.placed(c, at, support, names).and_then(|m| self.alone(m, at, names));
+        let made = self.placed(c, at, support, names).and_then(|m| self.fits(m, at, names));
         let timed = std::mem::replace(&mut self.env.timed, before);
         self.env.timed |= timed;
         self.depth -= 1;
@@ -460,14 +461,19 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// `made` by the statement `at`, unless there is some of it already that a
-    /// shot has room for once.
-    fn alone(&self, made: Made, at: Span, names: &Names) -> Result<Made> {
+    /// `made` by the statement `at`, unless a shot has no room for it beside
+    /// what is there already.
+    fn fits(&mut self, made: Made, at: Span, names: &Names) -> Result<Made> {
         let before = names.get(GROUND).map_or(&[][..], |g| &g.solid.group.vistas);
-        match vista::crowd(before, &made.all.vistas).filter(|_| self.is_authors()) {
-            Some(why) => err(at, why),
-            None => Ok(made),
+        let busy = self.busy.with(&made.all.sims);
+        let crowd = vista::crowd(before, &made.all.vistas).filter(|_| self.is_authors());
+        if let Some(why) = crowd.or_else(|| busy.refuse()) {
+            return err(at, why);
         }
+        if self.depth == 1 {
+            self.busy = busy;
+        }
+        Ok(made)
     }
 
     /// What to call an object when speaking to the author: its name, else

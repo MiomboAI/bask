@@ -129,9 +129,10 @@ pub(crate) fn no_less(v: &Val) -> Val {
 pub fn told(v: f32) -> String {
     let size = v.abs();
     if size > 0.0 && !(1e-4..1e9).contains(&size) {
-        return format!("{v:e}");
+        // The way there and back takes the zeros off its end.
+        return format!("{v:.2e}").parse().map_or(String::new(), |v: f32| format!("{v:e}"));
     }
-    let places = 10f64.powf((2.0 - size.max(1e-4).log10().floor() as f64).max(0.0));
+    let places = 10u64.pow((2 - size.max(1e-4).log10().floor() as i32).max(0) as u32) as f64;
     format!("{}", (v as f64 * places).round() / places)
 }
 
@@ -141,7 +142,7 @@ mod tests {
 
     #[test]
     fn numbers_are_told_with_the_digits_that_count() {
-        let written = [-8.0, 0.0, 0.1, 0.0345, 1.2346, 12.346, 1234.6, 2e7, 1e12, 1e-12].map(told);
-        assert_eq!(written, ["-8", "0", "0.1", "0.0345", "1.23", "12.3", "1235", "20000000", "1e12", "1e-12"]);
+        let written = [-8.0, 0.0, 0.1, 0.0345, 1.2346, 12.346, 1234.6, 2e7, 1e12, 1.0995e12, 1e-12, -1.2346e-12].map(told);
+        assert_eq!(written, ["-8", "0", "0.1", "0.0345", "1.23", "12.3", "1235", "20000000", "1e12", "1.1e12", "1e-12", "-1.23e-12"]);
     }
 }

@@ -18,6 +18,7 @@ use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Names};
 use crate::error::{self, Error};
 use crate::group::{Group, Piece, Solid};
+use crate::limits;
 use bodies::{Bodies, Cast};
 use cloth::Cloths;
 use fume::{Fume, Fumes, Rising};
@@ -60,6 +61,29 @@ pub enum Task {
     Still(Rc<Fill>),
     Fume(Rc<Fume>),
     Hung(Rc<Hung>),
+}
+
+/// What keeps physics busy in a shot: how many things fall, and how many flow,
+/// smoke or hang.
+#[derive(Copy, Clone, Default)]
+pub(crate) struct Busy {
+    fall: usize,
+    stir: usize,
+}
+
+impl Busy {
+    pub fn with(self, more: &[Order]) -> Busy {
+        let fall = more.iter().filter(|o| matches!(o.task, Task::Body(_))).count();
+        let quiet = more.iter().filter(|o| matches!(&o.task, Task::Still(f) if f.quiet())).count();
+        Busy { fall: self.fall + fall, stir: self.stir + more.len() - fall - quiet }
+    }
+
+    /// What to say if that is too much for one shot.
+    pub fn refuse(self) -> Option<String> {
+        let kinds = [(self.fall, limits::LOOSE, "fall"), (self.stir, limits::STIRRED, "flow, smoke or hang")];
+        let (n, most, what) = kinds.into_iter().find(|(n, most, _)| n > most)?;
+        Some(format!("with this {n} things {what} in this shot, and {most} are the most"))
+    }
 }
 
 /// Finished simulations, by what went into them.

@@ -148,7 +148,7 @@ impl Builder<'_> {
             Some(Some(v)) => Ok(v),
             Some(None) => err(at, format!("{n} takes a number")),
         };
-        let (full, rumpled) = (num("full", 1.8)?.clamp(1.0, 4.0), num("rumpled", 0.12)?.max(0.0));
+        let (full, rumpled) = (num("full", 1.8)?.clamp(1.0, 4.0), self.rumpled(num("rumpled", 0.12)?, at)?);
         let side = got.vals.contains_key("side");
         let mut mat = self.surface(got.mat.clone(), &got.edits, at)?;
         if !mat.mat.drives(Slot::Through) {

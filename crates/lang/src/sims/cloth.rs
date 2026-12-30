@@ -9,7 +9,7 @@ use crate::group::{Group, Piece, Solid};
 use crate::limits;
 use crate::material::Mat;
 use crate::skin::PLAIN;
-use crate::sizes::told;
+use crate::sizes::{told, Measure};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, Shape};
 use em_sim::breeze::Breeze;
@@ -57,6 +57,15 @@ impl Builder<'_> {
         Ok(size.map(|s| s.clamp(2.0, limits::WIDE)))
     }
 
+    /// How rumpled a cloth is, as it was asked for.
+    pub(super) fn rumpled(&self, much: f32, at: Span) -> Result<f32> {
+        let most = limits::RUMPLED;
+        if self.is_authors() && !(0.0..=most).contains(&much) {
+            return err(at, format!("rumpled {}: it goes from 0, ironed, to {most}, half as wide for all its folds", told(much)));
+        }
+        Ok(much.clamp(0.0, most))
+    }
+
     /// `drape linen 120,90 on table turn 45 rumpled .8`: a cloth let down on
     /// something, over whatever stands there. Later things stand on it. `net .8`
     /// ties its points so many cm apart, `gathered 30` lays it down in folds, so
@@ -77,6 +86,9 @@ impl Builder<'_> {
             return err(at, "drape takes a fabric, as in: drape linen on table");
         }
         let mat = self.surface(asked.got.mat.clone(), &asked.got.edits, at)?;
+        if self.is_authors() {
+            asked.got.check("cut", Measure::Length, None)?;
+        }
         let b = asked.bounds();
         // Off a table it hangs down a hand or two, off a plate it lies.
         let over = (0.4 * b.hi.y).clamp(4.0, 28.0);
@@ -87,7 +99,7 @@ impl Builder<'_> {
             Some(Some(v)) if v.len() == 2 => [v[0], v[1]],
             _ => return err(at, "a cloth is cut to a width, or to width,depth"),
         };
-        let rumpled = asked.num("rumpled")?.unwrap_or(0.4).max(0.0);
+        let rumpled = self.rumpled(asked.num("rumpled")?.unwrap_or(0.4), at)?;
         let (fabric, thick) = fabric(&mat);
         let size = self.cut(size, limits::DRAPED, at)?;
         let net = asked.num("net")?;

@@ -5,6 +5,7 @@ use crate::args::Cursor;
 use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, unknown, Result};
+use crate::sizes::{self, Measure};
 use crate::letters;
 use em_base::{v3, V3};
 use em_scene::{Free, Title};
@@ -184,6 +185,8 @@ impl Builder<'_> {
                 w.serif = word == "serif";
             } else if TAKES.contains(&word) {
                 let v = args.numbers(self, word, a.span)?[0];
+                let measure = if word == "track" { Measure::Free } else { Measure::Share };
+                sizes::check(word, &[v], measure, None, a.span, false)?;
                 match word {
                     "size" => w.size = Some(v),
                     "fade" => w.fade = v,
@@ -206,7 +209,10 @@ impl Builder<'_> {
                 };
                 match (v.unit(), v.num(), v.v3()) {
                     (Unit::Time, Some(t), _) => w.from = Some(t),
-                    (Unit::Percent, Some(s), _) => w.size = Some(s),
+                    (Unit::Percent, Some(s), _) => {
+                        sizes::check("size", &[s], Measure::Share, None, a.span, false)?;
+                        w.size = Some(s);
+                    }
                     (_, None, Some(c)) => w.color = Some(c),
                     _ => return err(a.span, "title takes times (1..3s), a size (8%) and a colour"),
                 }
