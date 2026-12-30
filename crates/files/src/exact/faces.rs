@@ -8,11 +8,12 @@
 //! such surface stays flat pieces.
 
 use super::pieces::{Piece, Skin};
-use super::surface::{about, across, Outline, Surface};
+use super::surface::{about, across, Outline, Round, Surface};
 use crate::sides::LONE;
-use crate::wide::{dot, sub, W3};
+use crate::wide::{dot, W3};
 use em_base::par;
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 /// Along each way that it bends something round has so many corners, or it is so
@@ -24,11 +25,9 @@ const TURN: f64 = 0.35;
 /// So many corners are enough to tell a surface by, or to begin with.
 const TOLD: usize = 100;
 const FEW: usize = 40;
-/// After so many vain tries one after the other nothing more is looked for in a
-/// patch.
+/// After so many pieces one after the other around which there is nothing round
+/// nothing more is looked for in a patch.
 const TRIES: usize = 200;
-/// A strip that is so thin, by its area and its length, may look anywhere.
-const THIN: f64 = 0.05;
 
 /// The faces of a skin.
 pub struct Faces {
@@ -40,13 +39,13 @@ pub struct Faces {
 impl Faces {
     pub fn of(skin: &Skin) -> Faces {
         let (pieces, piece) = skin.pieces();
-        let round = Round { skin, pieces: &pieces };
-        let patches = round.patches();
+        let (patches, at) = patches(&pieces);
+        let found = par::map(patches.len(), |k| Patch::new(&pieces, &patches[k], &at, skin.near).faces());
         let mut face = vec![LONE; pieces.len()];
         let mut surfaces = vec![];
-        for (s, all) in par::map(patches.len(), |k| round.faces(&patches[k])).into_iter().flatten() {
-            all.iter().for_each(|&k| face[k as usize] = surfaces.len() as u32);
-            surfaces.push(s);
+        for (patch, (s, all)) in patches.iter().zip(found).flat_map(|(patch, found)| found.into_iter().map(move |f| (patch, f))) {
+            all.iter().for_each(|&k| face[patch[k as usize] as usize] = surfaces.len() as u32);
+            surfaces.push(Surface::Round(s));
         }
         for (f, p) in face.iter_mut().zip(&pieces).filter(|(f, _)| **f == LONE) {
             *f = surfaces.len() as u32;
@@ -56,100 +55,156 @@ impl Faces {
     }
 }
 
-/// What is needed to look for something round.
-struct Round<'a> {
-    skin: &'a Skin,
-    pieces: &'a [Piece],
+/// All small pieces, by which hang together without an edge, and the place of each
+/// among those.
+fn patches(pieces: &[Piece]) -> (Vec<Vec<u32>>, Vec<u32>) {
+    let mut at = vec![LONE; pieces.len()];
+    let mut all = vec![];
+    for first in 0..pieces.len() {
+        if !pieces[first].small || at[first] != LONE {
+            continue;
+        }
+        at[first] = 0;
+        let mut patch = vec![first as u32];
+        let mut k = 0;
+        while let Some(&p) = patch.get(k) {
+            for &o in pieces[p as usize].beside.iter().filter(|o| pieces[**o as usize].small) {
+                if at[o as usize] == LONE {
+                    at[o as usize] = patch.len() as u32;
+                    patch.push(o);
+                }
+            }
+            k += 1;
+        }
+        all.push(patch);
+    }
+    (all, at)
+}
+
+/// Finds that are not worth it.
+#[derive(Default)]
+struct Vain {
+    many: usize,
+    /// On which of them each piece is: apart those with a part of a circle for their
+    /// outline and those with a line.
+    on: [HashMap<u32, Vec<usize>>; 2],
+}
+
+impl Vain {
+    fn add(&mut self, (s, all): &Found) {
+        self.many += 1;
+        let on = &mut self.on[matches!(s.outline, Outline::Line { .. }) as usize];
+        all.iter().for_each(|&p| on.entry(p).or_default().push(self.many));
+    }
+
+    /// Is all of `set` on one of them? Three pieces that are on a ring may be on a cone
+    /// as well.
+    fn has(&self, set: &[u32]) -> bool {
+        self.on[(set.len() == 3) as usize..].iter().any(|on| {
+            let known = |p: &u32| on.get(p).map_or(&[][..], |v| &v[..]);
+            known(&set[0]).iter().any(|f| set[1..].iter().all(|p| known(p).contains(f)))
+        })
+    }
 }
 
 /// A surface and pieces on it that hang together.
-type Found = (Surface, Vec<u32>);
+type Found = (Round, Vec<u32>);
 
-impl Round<'_> {
-    fn piece(&self, k: u32) -> &Piece {
-        &self.pieces[k as usize]
+/// Pieces that hang together, by their places among these.
+struct Patch<'a> {
+    pieces: Vec<&'a Piece>,
+    beside: Vec<Vec<u32>>,
+    /// How far a corner may be from a surface that it is on.
+    near: f64,
+    /// Which of the ways from piece to piece came last by each, and how many there
+    /// were.
+    walks: RefCell<(Vec<u32>, u32)>,
+}
+
+impl Patch<'_> {
+    fn new<'a>(pieces: &'a [Piece], all: &[u32], at: &[u32], near: f64) -> Patch<'a> {
+        let own: Vec<&Piece> = all.iter().map(|&k| &pieces[k as usize]).collect();
+        let beside = own.iter().map(|p| p.beside.iter().filter(|o| pieces[**o as usize].small).map(|&o| at[o as usize]).collect()).collect();
+        Patch { beside, near, walks: RefCell::new((vec![0; own.len()], 0)), pieces: own }
     }
 
     fn area(&self, all: &[u32]) -> f64 {
-        all.iter().map(|&k| self.piece(k).area).sum()
+        all.iter().map(|&k| self.pieces[k as usize].area).sum()
     }
 
-    /// Small pieces from `first` on that hang together without an edge, of which
-    /// `with` is true.
+    /// Pieces from `first` on that hang together, of which `with` is true.
     fn grown(&self, first: u32, with: impl Fn(u32) -> bool) -> Vec<u32> {
-        let mut seen = HashSet::from([first]);
+        let (last, walk) = &mut *self.walks.borrow_mut();
+        *walk += 1;
+        last[first as usize] = *walk;
         let mut all: Vec<u32> = Some(first).into_iter().filter(|k| with(*k)).collect();
         let mut k = 0;
         while let Some(&p) = all.get(k) {
-            all.extend(self.piece(p).beside.iter().copied().filter(|&o| self.piece(o).small && seen.insert(o) && with(o)));
+            for &o in &self.beside[p as usize] {
+                if std::mem::replace(&mut last[o as usize], *walk) != *walk && with(o) {
+                    all.push(o);
+                }
+            }
             k += 1;
         }
         all
     }
 
-    /// All small pieces, by which hang together.
-    fn patches(&self) -> Vec<Vec<u32>> {
-        let mut seen = vec![false; self.pieces.len()];
-        let mut all = vec![];
-        for first in (0..seen.len() as u32).filter(|&k| self.piece(k).small) {
-            if !seen[first as usize] {
-                let patch = self.grown(first, |_| true);
-                patch.iter().for_each(|&k| seen[k as usize] = true);
-                all.push(patch);
-            }
-        }
-        all.into_iter().filter(|p| p.len() > 1).collect()
-    }
-
-    /// Corners of `all`, and which way the surface looks there: about `most` of them.
+    /// Corners of `all`, each once, and which way the surface looks there: about `most`
+    /// of them, or all if they are fewer.
     fn told(&self, all: &[u32], most: usize) -> Vec<(W3, W3)> {
-        let corners = || all.iter().flat_map(|&k| &self.piece(k).tri).flat_map(|&t| (0..3).map(move |k| (t, k)));
-        let step = corners().count().div_ceil(most);
-        corners().step_by(step).map(|(t, k)| (self.skin.corners(t)[k], self.skin.ups[t as usize][k])).collect()
+        let corners = || all.iter().flat_map(|&k| &self.pieces[k as usize].corners);
+        // One belongs to about three of them.
+        let step = corners().count().div_ceil(3 * most);
+        let mut some: Vec<_> = corners().step_by(step).collect();
+        some.sort_by_key(|c| c.place);
+        some.dedup_by_key(|c| c.place);
+        some.iter().map(|c| (c.at, c.up)).collect()
     }
 
-    /// Surfaces through all of `set`.
-    fn through(&self, set: &[u32], most: usize) -> Vec<Surface> {
-        let sides: Vec<(W3, W3)> = set.iter().step_by(set.len().div_ceil(most)).map(|&k| self.piece(k)).map(|p| (p.middle, p.up)).collect();
-        Surface::round(&self.told(set, most), &sides, self.skin.near)
+    /// Surfaces through all of `set`, or `None` if anything could go through it.
+    fn through(&self, set: &[u32], most: usize) -> Option<Vec<Round>> {
+        let sides: Vec<(W3, W3)> = set.iter().step_by(set.len().div_ceil(most)).map(|&k| self.pieces[k as usize]).map(|p| (p.middle, p.up)).collect();
+        Round::through(&self.told(set, most), &sides, self.near)
     }
 
-    /// Is piece `k` on `s`, with all of its corners and as one of many steps around it?
-    fn is_on(&self, k: u32, s: &Surface) -> bool {
-        let p = self.piece(k);
-        let far = |i: &u32| {
-            let d = sub(self.skin.p[*i as usize], self.skin.p[p.corners[0] as usize]);
-            dot(d, d)
+    /// Is piece `k` on `s`, with all of its corners `near` it, and as one of many steps
+    /// around it?
+    fn is_on(&self, k: u32, s: &Round, near: f64) -> bool {
+        let p = self.pieces[k as usize];
+        let middle = s.seen(p.middle);
+        let on = |at: W3, up: W3| {
+            let c = s.seen(at);
+            c.off.abs() <= near && s.is_step(&middle, &c) && s.looks(&c, up, near)
         };
-        let thin = || p.area < THIN * p.corners.iter().map(far).fold(0.0, f64::max);
-        let looks = |t: &u32| self.skin.corners(*t).into_iter().zip(self.skin.ups[*t as usize]).all(|c| s.looks(&c, self.skin.near));
-        let on = |i: &u32| {
-            let c = self.skin.p[*i as usize];
-            s.off(c).abs() <= self.skin.near && s.is_step(p.middle, c)
-        };
-        p.corners.iter().all(on) && p.tri.iter().all(looks) && (dot(s.up(p.middle), p.up) > 0.9 || thin())
+        p.corners.iter().all(|c| on(c.at, c.up)) && (dot(middle.up, p.up) > 0.9 || p.thin)
     }
 
-    /// The round faces of a patch.
-    fn faces(&self, patch: &[u32]) -> Vec<Found> {
-        if let Some(s) = self.through(patch, TOLD).into_iter().find(|s| patch.iter().all(|&k| self.is_on(k, s)) && self.bends(s, patch, 0.0)) {
-            return vec![(s, patch.to_vec())];
+    /// Its round faces.
+    fn faces(&self) -> Vec<Found> {
+        let whole: Vec<u32> = (0..self.pieces.len() as u32).collect();
+        if let Some(s) = self.through(&whole, TOLD).into_iter().flatten().find(|s| whole.iter().all(|&k| self.is_on(k, s, self.near)) && self.bends(s, &whole, 0.0)) {
+            return vec![(s, whole)];
         }
-        let mut free: HashSet<u32> = patch.iter().copied().collect();
-        let mut faces = vec![];
+        let mut free = vec![true; whole.len()];
+        // Those around which nothing has been looked for yet, or not since others took
+        // a part of that.
+        let mut fresh = free.clone();
+        let mut left = vec![false; whole.len()];
+        let mut faces: Vec<Found> = vec![];
         loop {
             // The larger ones have the first word: a part of a ball may be on a cone.
-            let mut found = self.parts(patch, &free);
+            let mut found = self.parts(&free, &mut fresh);
             found.sort_by(|a, b| self.area(&b.1).total_cmp(&self.area(&a.1)));
             let before = faces.len();
             for (s, all) in found {
+                all.iter().for_each(|&k| left[k as usize] = free[k as usize]);
                 // What another has taken may have cut it in two.
-                let mut left: HashSet<u32> = all.iter().copied().filter(|k| free.contains(k)).collect();
                 for k in all {
-                    let own = self.grown(k, |o| left.contains(&o));
-                    own.iter().for_each(|o| _ = left.remove(o));
+                    let own = self.grown(k, |o| left[o as usize]);
+                    own.iter().for_each(|&o| left[o as usize] = false);
                     if self.bends(&s, &own, TURN) {
-                        own.iter().for_each(|o| _ = free.remove(o));
+                        own.iter().for_each(|&o| free[o as usize] = false);
                         faces.push((s, own));
                     }
                 }
@@ -157,80 +212,126 @@ impl Round<'_> {
             if faces.len() == before {
                 return faces;
             }
+            for &k in faces[before..].iter().flat_map(|f| &f.1).flat_map(|k| &self.beside[*k as usize]) {
+                fresh[k as usize] = true;
+                self.beside[k as usize].iter().for_each(|&o| fresh[o as usize] = true);
+            }
         }
     }
 
-    /// Surfaces that parts of the pieces of a patch that are still `free` are on, and
-    /// those parts, which may overlap.
-    fn parts(&self, patch: &[u32], free: &HashSet<u32>) -> Vec<Found> {
+    /// Surfaces that parts of what is still `free` are on, and those parts, which may
+    /// overlap. They are looked for around those pieces that are `fresh`.
+    fn parts(&self, free: &[bool], fresh: &mut [bool]) -> Vec<Found> {
         let mut found: Vec<Found> = vec![];
-        let mut done: HashSet<u32> = HashSet::new();
-        // On which of the finds that are not worth it each piece is: apart for those
-        // from three pieces, since a simpler surface may go through these.
-        let mut vain: [HashMap<u32, Vec<usize>>; 2] = Default::default();
-        let (mut tried, mut last) = (0, 0);
+        let mut done = vec![false; free.len()];
+        let mut vain = Vain::default();
+        let mut missed = 0;
         // From all over the patch, one far from the next: so what has most pieces is
         // found soon.
-        let mut order: Vec<(u32, u32)> = (0u32..).map(|i| i.wrapping_mul(0x9e37_79b9)).zip(patch.iter().copied().filter(|k| free.contains(k))).collect();
+        let mut order: Vec<(u32, usize)> = (0..free.len()).filter(|&k| free[k] && fresh[k]).map(|k| ((k as u32).wrapping_mul(0x9e37_79b9), k)).collect();
         order.sort_unstable();
-        for (k, set) in order.iter().flat_map(|&(_, k)| self.sets(k, free).into_iter().map(move |set| (k, set))) {
-            let own = (set.len() == 3) as usize;
-            let known = |p: &u32| vain[own].get(p).map_or(&[][..], |v| &v[..]);
-            if done.contains(&k) || known(&k).iter().any(|f| set.iter().all(|p| known(p).contains(f))) {
-                continue;
-            }
-            if tried == last + TRIES {
+        for (_, k) in order {
+            if missed == TRIES {
                 break;
             }
-            tried += 1;
-            // One that goes on beyond them is no chance.
-            let reached = self.through(&set, FEW).into_iter().filter_map(|s| self.settled(k, s, set.len(), free));
-            if let Some((s, all)) = reached.reduce(|a, b| if b.1.len() > a.1.len() { b } else { a }) {
-                if self.bends(&s, &all, TURN) {
-                    last = tried;
-                    done.extend(&all);
-                    found.push((s, all));
-                } else {
-                    all.iter().for_each(|&p| vain[own].entry(p).or_default().push(tried));
+            if done[k] {
+                continue;
+            }
+            fresh[k] = false;
+            let mut find = None;
+            for set in self.sets(k as u32, free) {
+                if vain.has(&set) {
+                    // It has another chance once others have been taken.
+                    fresh[k] = true;
+                    continue;
                 }
+                find = self.around(k as u32, &set, free).filter(|f| {
+                    let bends = self.bends(&f.0, &f.1, TURN);
+                    if !bends {
+                        vain.add(f);
+                    }
+                    bends
+                });
+                if find.is_some() {
+                    break;
+                }
+            }
+            if let Some((s, all)) = find {
+                missed = 0;
+                all.iter().for_each(|&k| done[k as usize] = true);
+                found.push((s, all));
+            } else if !fresh[k] {
+                missed += 1;
             }
         }
         found
     }
 
-    /// All that is on `s` from piece `k` on, if there are more than `few`. All of
-    /// them tell better where it is than those that it was made from, and then more
-    /// may be on it.
-    fn settled(&self, k: u32, s: Surface, few: usize, free: &HashSet<u32>) -> Option<Found> {
-        let reached = |s: Surface| (s, self.grown(k, |o| free.contains(&o) && self.is_on(o, &s)));
-        let mut best = reached(s);
-        let mut before = few;
-        while best.1.len() > before {
-            before = best.1.len();
-            let next = reached(best.0.settled(&self.told(&best.1, TOLD), self.skin.near));
-            if next.1.len() >= before {
-                best = next;
+    /// The surface through all of `set` that goes farthest from piece `k` on. One that
+    /// goes no farther than they do is there by chance.
+    fn around(&self, k: u32, set: &[u32], free: &[bool]) -> Option<Found> {
+        let mut first: Vec<Found> = vec![];
+        for s in self.through(set, FEW)? {
+            let all = self.reached(k, &s, self.near, free);
+            // Two of a kind that reach the same are one.
+            if all.len() > set.len() && !first.iter().any(|(t, a)| t.is_like(&s) && *a == all) {
+                first.push((s, all));
             }
         }
-        Some(best).filter(|b| b.1.len() > few)
+        let again = |f: Found| Some(self.settled(k, &f.0, &f.1, free)).filter(|b| b.1.len() >= f.1.len()).unwrap_or(f);
+        let mut best = first.into_iter().map(again).reduce(|a, b| if b.1.len() > a.1.len() { b } else { a })?;
+        loop {
+            let before = best.1.len();
+            // Those that are not quite on it may tell better where it is.
+            let about = self.reached(k, &best.0, 3.0 * self.near, free);
+            best = Some(self.settled(k, &best.0, &about, free)).filter(|b| b.1.len() > before).unwrap_or(best);
+            if best.1.len() == before {
+                return Some(best);
+            }
+            best = again(best);
+        }
     }
 
-    /// Piece `k` with those beside it that may be on a surface with it: with all,
-    /// and with one on each side that do not touch.
-    fn sets(&self, k: u32, free: &HashSet<u32>) -> Vec<Vec<u32>> {
-        let beside: Vec<u32> = self.piece(k).beside.iter().copied().filter(|o| free.contains(o)).collect();
-        let apart = |a: u32, b: u32| !self.piece(a).corners.iter().any(|c| self.piece(b).corners.contains(c));
+    /// All that is on `s` from piece `k` on.
+    fn reached(&self, k: u32, s: &Round, near: f64, free: &[bool]) -> Vec<u32> {
+        self.grown(k, |o| free[o as usize] && self.is_on(o, s, near))
+    }
+
+    /// The same surface where all of `about` has it, which tells better where it is than
+    /// those that it was made from, and what is on it then from piece `k` on.
+    fn settled(&self, k: u32, s: &Round, about: &[u32], free: &[bool]) -> Found {
+        let s = s.settled(&self.told(about, TOLD), self.near);
+        (s, self.reached(k, &s, self.near, free))
+    }
+
+    /// Piece `k` with those beside it that may be on a surface with it: with all that
+    /// are up to two steps away, with all that are one step away, and with one on each
+    /// side that do not touch.
+    fn sets(&self, k: u32, free: &[bool]) -> Vec<Vec<u32>> {
+        let around = |k: u32| self.beside[k as usize].iter().copied().filter(|o| free[*o as usize]);
+        let beside: Vec<u32> = around(k).collect();
+        let apart = |a: u32, b: u32| {
+            let [a, b] = [a, b].map(|k| &self.pieces[k as usize].corners);
+            !a.iter().any(|c| b.iter().any(|d| c.place == d.place))
+        };
         let pairs = (0..beside.len()).flat_map(|i| (0..i).map(move |j| (i, j))).map(|(i, j)| [beside[j], beside[i]]).filter(|[a, b]| apart(*a, *b));
-        let all = Some([&[k], &beside[..]].concat()).filter(|_| beside.len() > 1);
-        all.into_iter().chain(pairs.take(6).map(|[a, b]| vec![a, k, b])).collect()
+        // Where nothing goes through these nothing goes through more of them.
+        let may = |all: &Vec<u32>| self.through(all, FEW).is_none_or(|s| !s.is_empty());
+        let all = Some([&[k], &beside[..]].concat()).filter(|all| beside.len() > 1 && may(all));
+        let far = all.iter().map(|all| all.iter().copied().chain(all.iter().flat_map(|&o| around(o))).collect::<Vec<u32>>());
+        let mut sets: Vec<Vec<u32>> = far.chain(all.clone()).chain(pairs.take(6).map(|[a, b]| vec![a, k, b])).collect();
+        for s in &mut sets {
+            s.sort_unstable();
+            s.dedup();
+        }
+        sets
     }
 
     /// Whether these bend with it in more than a few steps and at least so far, and
     /// it is no surface that crosses itself.
-    fn bends(&self, s: &Surface, all: &[u32], least: f64) -> bool {
-        let Surface::Round { at, axis, outline, .. } = *s else { return false };
-        let [x, y] = across(axis);
-        let corners = || all.iter().flat_map(|&k| &self.piece(k).corners).map(|&i| about(at, axis, self.skin.p[i as usize]));
+    fn bends(&self, s: &Round, all: &[u32], least: f64) -> bool {
+        let [x, y] = across(s.axis);
+        let corners = || all.iter().flat_map(|&k| &self.pieces[k as usize].corners).map(|c| about(s.at, s.axis, c.at));
         let turns = |mut angles: Vec<f64>| {
             angles.sort_by(f64::total_cmp);
             angles.dedup_by(|a, b| *a - *b < 1e-3);
@@ -238,11 +339,11 @@ impl Round<'_> {
             let round = angles.iter().zip(angles.iter().cycle().skip(1)).map(|(a, b)| (b - a).rem_euclid(TAU));
             angles.len() >= ROWS && TAU - round.fold(0.0, f64::max) >= least
         };
-        let around = || turns(corners().filter(|c| c.0[0] > self.skin.near).map(|(_, way)| dot(way, y).atan2(dot(way, x))).collect());
-        match outline {
+        let around = || turns(corners().filter(|c| c.0[0] > self.near).map(|(_, way)| dot(way, y).atan2(dot(way, x))).collect());
+        match s.outline {
             Outline::Line { .. } => around(),
             Outline::Arc { out: o, along: a, radius } => {
-                let simple = o.abs() <= self.skin.near || o > radius;
+                let simple = o.abs() <= self.near || o > radius;
                 simple && turns(corners().map(|([out, along], _)| (along - a).atan2(out - o)).collect()) && around()
             }
         }
@@ -254,7 +355,7 @@ mod tests {
     use super::*;
     use crate::body::Body;
     use crate::wide::{normal, unit};
-    use em_base::v3;
+    use em_base::{v3, V3};
     use em_geo::{shapes, Mesh};
     use std::f32::consts::TAU;
 
@@ -268,8 +369,8 @@ mod tests {
         for s in &faces.surfaces {
             out[match s {
                 Surface::Flat { .. } => 0,
-                Surface::Round { outline: Outline::Line { lean, .. }, .. } => 1 + (lean.abs() > 1e-4) as usize,
-                Surface::Round { outline: Outline::Arc { out, .. }, .. } => 3 + (out.abs() > 1e-4) as usize,
+                Surface::Round(Round { outline: Outline::Line { up, .. }, .. }) => 1 + (up[1].abs() > 1e-4) as usize,
+                Surface::Round(Round { outline: Outline::Arc { out, .. }, .. }) => 3 + (out.abs() > 1e-4) as usize,
             }] += 1;
         }
         // Every triangle lies on its face and looks the same way.
@@ -305,6 +406,16 @@ mod tests {
         assert_eq!(kinds(&shapes::extrude(&plate, &[hole(-3.0), hole(0.0), hole(3.0)], 1.0, 0.0)), [6, 3, 0, 0, 0]);
         // A nut has only the hole.
         assert_eq!(kinds(&shapes::extrude(&round(2.0, 6), &[round(1.0, 32)], 1.0, 0.0)), [8, 1, 0, 0, 0]);
+    }
+
+    /// From each ring of its corners to the next it is as good as round about an axis
+    /// of its own.
+    #[test]
+    fn a_bent_wire_is_round_all_along() {
+        let turn = |k: usize| 0.05 * k as f32;
+        let path: Vec<(V3, f32)> = (0..100).map(|k| (v3(turn(k).cos(), 0.1 * turn(k), turn(k).sin()), 0.12)).collect();
+        let [flat, upright, leaning, balls, _] = kinds(&shapes::tube(&path, 1.0, 12));
+        assert!(flat < 200 && upright + leaning > 150 && balls == 2, "{flat} flat, {upright} upright, {leaning} leaning, {balls} balls");
     }
 
     #[test]

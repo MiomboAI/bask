@@ -7,6 +7,8 @@ use crate::wide::{cross, dot, normal, plain, sub, unit, wide, W3};
 use em_base::Xf;
 use std::array::from_fn;
 
+/// A strip that is so thin, by its area and its length, may look anywhere.
+const THIN: f64 = 0.05;
 /// The cosine of the angle by which the surface may turn at a side that is no edge.
 const SMOOTH: f64 = 0.99;
 /// The same for sides of a piece that go one way.
@@ -27,17 +29,23 @@ pub struct Skin {
 }
 
 pub struct Piece {
-    pub tri: Vec<u32>,
-    /// The places it has, each once.
-    pub corners: Vec<u32>,
+    pub corners: Vec<Corner>,
     pub middle: W3,
     pub up: W3,
     pub area: f64,
+    pub thin: bool,
     /// It may be a part of something round: it has four sides at most, or is one
     /// triangle with crumbs beside it.
     pub small: bool,
     /// Those that the surface goes on to without an edge.
     pub beside: Vec<u32>,
+}
+
+/// A place that a piece has, and which way the surface looks there.
+pub struct Corner {
+    pub place: u32,
+    pub at: W3,
+    pub up: W3,
 }
 
 impl Skin {
@@ -112,11 +120,12 @@ impl Skin {
     }
 
     fn piece(&self, tri: Vec<u32>, of: &[u32], normals: &[W3]) -> Piece {
-        let mut corners: Vec<u32> = tri.iter().flat_map(|&t| self.tri[t as usize]).collect();
-        corners.sort_unstable();
-        corners.dedup();
+        let all = tri.iter().flat_map(|&t| self.tri[t as usize].into_iter().zip(self.ups[t as usize]));
+        let mut corners: Vec<Corner> = all.map(|(place, up)| Corner { place, at: self.p[place as usize], up }).collect();
+        corners.sort_by_key(|c| c.place);
+        corners.dedup_by_key(|c| c.place);
         let sum = tri.iter().fold([0.0; 3], |s, &t| from_fn(|c| s[c] + normals[t as usize][c]));
-        let middle = corners.iter().fold([0.0; 3], |m, &i| from_fn(|c| m[c] + self.p[i as usize][c] / corners.len() as f64));
+        let middle = corners.iter().fold([0.0; 3], |m, c| from_fn(|k| m[k] + c.at[k] / corners.len() as f64));
         let (mut beside, mut ways): (Vec<u32>, Vec<W3>) = (vec![], vec![]);
         for s in tri.iter().flat_map(|t| 3 * t..3 * t + 3) {
             let m = self.mate[s as usize];
@@ -134,10 +143,12 @@ impl Skin {
         }
         beside.sort_unstable();
         beside.dedup();
-        let on = |up: &W3| corners.iter().all(|&i| dot(sub(self.p[i as usize], middle), *up).abs() <= self.near);
+        let on = |up: &W3| corners.iter().all(|c| dot(sub(c.at, middle), *up).abs() <= self.near);
         let up = Some(plain(sum)).filter(on).unwrap_or(unit(sum));
-        let area = |n: W3| 0.5 * dot(n, n).sqrt();
-        let small = ways.len() < 5 || area(sum) < 1.5 * area(normals[tri[0] as usize]);
-        Piece { tri, corners, middle, up, area: area(sum), small, beside }
+        let size = |n: W3| 0.5 * dot(n, n).sqrt();
+        let area = size(sum);
+        let small = ways.len() < 5 || area < 1.5 * size(normals[tri[0] as usize]);
+        let long = corners.iter().map(|c| sub(c.at, corners[0].at)).map(|d| dot(d, d)).fold(0.0, f64::max);
+        Piece { corners, middle, up, area, thin: area < THIN * long, small, beside }
     }
 }

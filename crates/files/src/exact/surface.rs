@@ -11,35 +11,39 @@ use std::array::from_fn;
 pub enum Surface {
     /// Through a point, and which way is outside.
     Flat { at: W3, up: W3 },
-    /// About the axis through a point. What is solid is within it, or around it
-    /// if it is `hollow`.
-    Round { at: W3, axis: W3, outline: Outline, hollow: bool },
+    Round(Round),
+}
+
+/// What is round about the axis through a point. What is solid is within it, or
+/// around it if it is `hollow`.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Round {
+    pub at: W3,
+    pub axis: W3,
+    pub outline: Outline,
+    pub hollow: bool,
 }
 
 /// The outline of what is round, by how far points are out from the axis and how
 /// far along it.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Outline {
-    /// All with `out cos(lean) + along sin(lean) = far`.
-    Line { lean: f64, far: f64 },
+    /// All that is so far away, seen the way that it looks: [1, 0] is out from the
+    /// axis, and then it is a cylinder.
+    Line { up: P2, far: f64 },
     Arc { out: f64, along: f64, radius: f64 },
 }
 
 impl Outline {
-    fn off(&self, [x, y]: P2) -> f64 {
+    /// How far a point is off, and which way it looks there: away from the axis or
+    /// from its middle.
+    fn seen(&self, [x, y]: P2) -> (f64, P2) {
         match self {
-            Outline::Line { lean, far } => x * lean.cos() + y * lean.sin() - far,
-            Outline::Arc { out, along, radius } => (x - out).hypot(y - along) - radius,
-        }
-    }
-
-    /// Which way it looks at a point, away from the axis or from its middle.
-    fn looks(&self, [x, y]: P2) -> P2 {
-        match self {
-            Outline::Line { lean, .. } => [lean.cos(), lean.sin()],
-            Outline::Arc { out, along, .. } => {
-                let long = (x - out).hypot(y - along).max(1e-30);
-                [(x - out) / long, (y - along) / long]
+            Outline::Line { up, far } => (x * up[0] + y * up[1] - far, *up),
+            Outline::Arc { out, along, radius } => {
+                let (x, y) = (x - out, y - along);
+                let long = (x * x + y * y).sqrt();
+                (long - radius, [x, y].map(|c| c / long.max(1e-30)))
             }
         }
     }
@@ -50,7 +54,8 @@ pub fn about(at: W3, axis: W3, p: W3) -> (P2, W3) {
     let q = sub(p, at);
     let along = dot(q, axis);
     let out: W3 = from_fn(|k| q[k] - along * axis[k]);
-    ([dot(out, out).sqrt(), along], unit(out))
+    let far = dot(out, out).sqrt();
+    ([far, along], if far > 0.0 { out.map(|c| c / far) } else { out })
 }
 
 /// Two ways across an axis and each other.
@@ -64,7 +69,7 @@ impl Surface {
     pub fn off(&self, p: W3) -> f64 {
         match self {
             Surface::Flat { at, up } => dot(sub(p, *at), *up),
-            Surface::Round { at, axis, outline, hollow } => outline.off(about(*at, *axis, p).0) * if *hollow { -1.0 } else { 1.0 },
+            Surface::Round(r) => r.seen(p).off,
         }
     }
 
@@ -72,46 +77,80 @@ impl Surface {
     pub fn up(&self, p: W3) -> W3 {
         match self {
             Surface::Flat { up, .. } => *up,
-            Surface::Round { at, axis, outline, hollow } => {
-                let (place, out) = about(*at, *axis, p);
-                let [x, y] = outline.looks(place).map(|v| if *hollow { -v } else { v });
-                from_fn(|k| x * out[k] + y * axis[k])
+            Surface::Round(r) => r.seen(p).up,
+        }
+    }
+
+    /// A point on it: a pole, if it has one.
+    pub fn some(&self) -> W3 {
+        match *self {
+            Surface::Flat { at, .. } => at,
+            Surface::Round(Round { at, axis, outline, .. }) => {
+                let [out, along] = match outline {
+                    Outline::Line { up, far } => [far / up[0], 0.0],
+                    Outline::Arc { out: 0.0, along, radius } => [0.0, along + radius],
+                    Outline::Arc { out, along, radius } => [out + radius, along],
+                };
+                let way = across(axis)[0];
+                from_fn(|k| at[k] + out * way[k] + along * axis[k])
             }
         }
     }
+}
 
-    /// Does it look about where a corner of a mesh does? The normals of a mesh are
-    /// not exact beside its edges, and where a cone ends it looks every way.
-    pub fn looks(&self, corner: &(W3, W3), near: f64) -> bool {
-        let ends = matches!(*self, Surface::Round { at, axis, outline: Outline::Line { .. }, .. } if about(at, axis, corner.0).0[0] <= near);
-        ends || dot(self.up(corner.0), corner.1) > 0.9
+/// A point as something round has it.
+pub struct Seen {
+    /// How far out from its axis and along it, and which way out.
+    pub place: P2,
+    pub out: W3,
+    /// How far outside of it, less than 0 on its other side, and which way is outside
+    /// there.
+    pub off: f64,
+    pub up: W3,
+}
+
+impl Round {
+    pub fn seen(&self, p: W3) -> Seen {
+        let (place, out) = about(self.at, self.axis, p);
+        let (off, looks) = self.outline.seen(place);
+        let side = if self.hollow { -1.0 } else { 1.0 };
+        Seen { place, out, off: side * off, up: from_fn(|k| side * (looks[0] * out[k] + looks[1] * self.axis[k])) }
     }
 
-    /// Is it no farther around it from `p` to `q` than a mesh goes with one of its
-    /// faces? What spans more has its corners on it by chance.
-    pub fn is_step(&self, p: W3, q: W3) -> bool {
-        let Surface::Round { at, axis, outline, .. } = *self else { return true };
-        let [(from, a), (to, b)] = [p, q].map(|p| about(at, axis, p));
-        match outline {
+    /// Does it look about where a mesh does with a corner there? The normals of a mesh
+    /// are not exact beside its edges, and where a cone ends it looks every way.
+    pub fn looks(&self, corner: &Seen, up: W3, near: f64) -> bool {
+        matches!(self.outline, Outline::Line { .. }) && corner.place[0] <= near || dot(corner.up, up) > 0.9
+    }
+
+    /// Is it no farther around it from one to the other than a mesh goes with one of
+    /// its faces? What spans more has its corners on it by chance.
+    pub fn is_step(&self, from: &Seen, to: &Seen) -> bool {
+        let around = dot(from.out, to.out) > 0.9;
+        match self.outline {
             // There is no way around a cone where it ends.
-            Outline::Line { .. } => dot(a, b) > 0.9 || to[0] < 1e-2 * from[0],
+            Outline::Line { .. } => around || to.place[0] < 1e-2 * from.place[0],
             // The axis of a ball could be any.
-            Outline::Arc { out, .. } => (dot(a, b) > 0.9 || out == 0.0) && dot(self.up(p), self.up(q)) > 0.9,
+            Outline::Arc { out, .. } => (around || out == 0.0) && dot(from.up, to.up) > 0.9,
         }
     }
 
-    /// Round ones that go through all of `corners`, which are places and the way
-    /// that a surface looks there, the simplest first. `sides` are the middles of the
-    /// faces between them and the ways that these look, and `near` is how far one may
-    /// be off.
-    pub fn round(corners: &[(W3, W3)], sides: &[(W3, W3)], near: f64) -> Vec<Surface> {
+    /// Have both a line for their outline, or both a part of a circle?
+    pub fn is_like(&self, other: &Round) -> bool {
+        matches!((self.outline, other.outline), (Outline::Line { .. }, Outline::Line { .. }) | (Outline::Arc { .. }, Outline::Arc { .. }))
+    }
+
+    /// Those that go through all of `corners`, which are places and the way that a
+    /// surface looks there, the simplest first; `None` if anything could, since they
+    /// are all but flat. `sides` are the middles of the faces between them and the ways
+    /// that these look, and `near` is how far one may be off.
+    pub fn through(corners: &[(W3, W3)], sides: &[(W3, W3)], near: f64) -> Option<Vec<Round>> {
         let (middle, size) = reach(corners.iter().map(|c| c.0));
         let points: Vec<W3> = corners.iter().map(|c| sub(c.0, middle).map(|v| v / size)).collect();
         let (_, ways) = axes(squares(points.iter().copied()));
         let bow = size * points.iter().map(|p| dot(*p, ways[0]).abs()).fold(0.0, f64::max);
-        // What is all but flat could be on anything.
         if bow < 8.0 * near {
-            return vec![];
+            return None;
         }
         let sides: Vec<(W3, W3)> = sides.iter().map(|s| (sub(s.0, middle).map(|v| v / size), s.1)).collect();
         let places = |(at, axis): (W3, W3)| points.iter().map(|p| about(at, axis, *p).0).collect::<Vec<P2>>();
@@ -122,85 +161,83 @@ impl Surface {
             [line(&places), arc].into_iter().flatten().map(move |outline| (a, outline))
         });
         let through = |((at, axis), outline)| {
-            let first = Surface::Round { at, axis, outline, hollow: false }.scaled(size, middle);
-            let off = corners.iter().map(|c| first.off(c.0).abs()).fold(0.0, f64::max);
-            let best = if off <= near { first.facing(corners, near) } else { Some(first).filter(|_| off < 5.0 * near)?.settled(corners, near) };
-            Some(best).filter(|s| corners.iter().all(|c| s.off(c.0).abs() <= near && s.looks(c, near)))
+            let first = Round { at, axis, outline, hollow: false }.scaled(size, middle);
+            let within = |far: f64| corners.iter().all(|c| first.seen(c.0).off.abs() <= far);
+            let best = if within(near) { first.facing(corners, near) } else { Some(first).filter(|_| within(5.0 * near))?.settled(corners, near) };
+            let on = |c: &(W3, W3)| {
+                let s = best.seen(c.0);
+                s.off.abs() <= near && best.looks(&s, c.1, near)
+            };
+            corners.iter().all(on).then_some(best)
         };
-        straight.chain(turned).filter_map(through).collect()
+        Some(straight.chain(turned).filter_map(through).collect())
     }
 
     /// The same moved a little, to where it is nearest to all `corners`.
-    pub fn settled(self, corners: &[(W3, W3)], near: f64) -> Surface {
+    pub fn settled(self, corners: &[(W3, W3)], near: f64) -> Round {
         let (middle, size) = reach(corners.iter().map(|c| c.0));
-        let Surface::Round { at, axis, outline, .. } = self.scaled(1.0 / size, middle.map(|c| -c / size)) else { return self };
         let points: Vec<W3> = corners.iter().map(|c| sub(c.0, middle).map(|v| v / size)).collect();
-        let [a, b, c, arc] = match outline {
-            Outline::Line { lean, far } => [lean, far, 0.0, 0.0],
-            Outline::Arc { out, along, radius } => [out, along, radius, 1.0],
+        let first = self.scaled(1.0 / size, middle.map(|c| -c / size));
+        settled(first, &points, Round::slopes, Round::moved).scaled(size, middle).facing(corners, near)
+    }
+
+    /// How far outside of it `p` is, and how much farther with each number that
+    /// `moved` takes.
+    fn slopes(&self, p: &W3) -> (f64, [f64; 9]) {
+        let ([x, y], out) = about(self.at, self.axis, *p);
+        let (off, [a, b]) = self.outline.seen([x, y]);
+        let up: W3 = from_fn(|k| a * out[k] + b * self.axis[k]);
+        // What the point does if all turns about the place that this is told from.
+        let turn = b * x - a * y;
+        let own = match self.outline {
+            Outline::Line { .. } => [-turn, -1.0, 0.0],
+            Outline::Arc { .. } => [-a, -b, -1.0],
         };
-        let of = |x: &[f64; 9]| Surface::Round {
-            at: [x[0], x[1], x[2]],
-            axis: unit([x[3], x[4], x[5]]),
-            outline: if arc > 0.0 { Outline::Arc { out: x[6], along: x[7], radius: x[8] } } else { Outline::Line { lean: x[6], far: x[7] } },
-            hollow: false,
+        (off, [-up[0], -up[1], -up[2], turn * out[0], turn * out[1], turn * out[2], own[0], own[1], own[2]])
+    }
+
+    /// The same with its place, its axis and the numbers of its outline changed by
+    /// so much, of which none is more than a little.
+    fn moved(&self, by: &[f64; 9]) -> Round {
+        let outline = match self.outline {
+            Outline::Line { up: [x, y], far } => {
+                let [x, y] = [x - by[6] * y, y + by[6] * x];
+                let long = (x * x + y * y).sqrt();
+                Outline::Line { up: [x / long, y / long], far: far + by[7] }
+            }
+            Outline::Arc { out, along, radius } => Outline::Arc { out: out + by[6], along: along + by[7], radius: radius + by[8] },
         };
-        let first = [at[0], at[1], at[2], axis[0], axis[1], axis[2], a, b, c];
-        of(&settled(first, &points, of, |s, p| s.off(*p))).scaled(size, middle).facing(corners, near)
+        Round { at: from_fn(|k| self.at[k] + by[k]), axis: unit(from_fn(|k| self.axis[k] + by[3 + k])), outline, hollow: self.hollow }
     }
 
     /// The same with its outside where most of `corners` look, and by simpler
     /// numbers if all of them are on that as well: with an axis along one of the
     /// three, a wall that does not lean, a ball about its middle.
-    fn facing(self, corners: &[(W3, W3)], near: f64) -> Surface {
-        let Surface::Round { at, axis, outline, .. } = self else { return self };
-        let hollow = corners.iter().map(|c| dot(self.up(c.0), c.1)).sum::<f64>() < 0.0;
-        let best = Surface::Round { at, axis, outline, hollow };
-        let axis = plain(axis);
-        let places = || corners.iter().map(|c| about(at, axis, c.0).0);
-        let simple = match outline {
+    fn facing(self, corners: &[(W3, W3)], near: f64) -> Round {
+        let within = corners.iter().map(|c| dot(self.seen(c.0).up, c.1)).sum::<f64>() < 0.0;
+        let best = Round { hollow: self.hollow != within, ..self };
+        let axis = plain(best.axis);
+        let simple = match best.outline {
             Outline::Line { .. } => {
-                let far = places().map(|p| p[0]).sum::<f64>() / corners.len() as f64;
-                Surface::Round { at, axis, outline: Outline::Line { lean: 0.0, far }, hollow }
+                let far = corners.iter().map(|c| about(best.at, axis, c.0).0[0]).sum::<f64>() / corners.len() as f64;
+                Round { axis, outline: Outline::Line { up: [1.0, 0.0], far }, ..best }
             }
             Outline::Arc { along, radius, .. } => {
-                let middle = from_fn(|k| at[k] + along * axis[k]);
-                Surface::Round { at: middle, axis: [0.0, 1.0, 0.0], outline: Outline::Arc { out: 0.0, along: 0.0, radius }, hollow }
+                let middle = from_fn(|k| best.at[k] + along * axis[k]);
+                Round { at: middle, axis: [0.0, 1.0, 0.0], outline: Outline::Arc { out: 0.0, along: 0.0, radius }, ..best }
             }
         };
-        let straight = Surface::Round { at, axis, outline, hollow };
-        [simple, straight].into_iter().find(|s| corners.iter().all(|c| s.off(c.0).abs() <= near)).unwrap_or(best)
-    }
-
-    /// A point on it: a pole, if it has one.
-    pub fn some(&self) -> W3 {
-        match *self {
-            Surface::Flat { at, .. } => at,
-            Surface::Round { at, axis, outline, .. } => {
-                let [out, along] = match outline {
-                    Outline::Line { lean, far } => [far / lean.cos(), 0.0],
-                    Outline::Arc { out: 0.0, along, radius } => [0.0, along + radius],
-                    Outline::Arc { out, along, radius } => [out + radius, along],
-                };
-                let way = across(axis)[0];
-                from_fn(|k| at[k] + out * way[k] + along * axis[k])
-            }
-        }
+        let straight = Round { axis, ..best };
+        [simple, straight].into_iter().find(|s| corners.iter().all(|c| s.seen(c.0).off.abs() <= near)).unwrap_or(best)
     }
 
     /// So many times as large, and then moved.
-    pub fn scaled(self, size: f64, by: W3) -> Surface {
-        let place = |p: W3| from_fn(|k| size * p[k] + by[k]);
-        match self {
-            Surface::Flat { at, up } => Surface::Flat { at: place(at), up },
-            Surface::Round { at, axis, outline, hollow } => {
-                let outline = match outline {
-                    Outline::Line { lean, far } => Outline::Line { lean, far: size * far },
-                    Outline::Arc { out, along, radius } => Outline::Arc { out: size * out, along: size * along, radius: size * radius },
-                };
-                Surface::Round { at: place(at), axis, outline, hollow }
-            }
-        }
+    fn scaled(self, size: f64, by: W3) -> Round {
+        let outline = match self.outline {
+            Outline::Line { up, far } => Outline::Line { up, far: size * far },
+            Outline::Arc { out, along, radius } => Outline::Arc { out: size * out, along: size * along, radius: size * radius },
+        };
+        Round { at: from_fn(|k| size * self.at[k] + by[k]), outline, ..self }
     }
 }
 
@@ -264,7 +301,7 @@ fn line(places: &[P2]) -> Option<Outline> {
     let mean = places.iter().fold([0.0; 2], |m, p| [m[0] + p[0] / n, m[1] + p[1] / n]);
     let (_, ways) = axes(squares(places.iter().map(|p| [p[0] - mean[0], p[1] - mean[1]])));
     let [c, s] = ways[0].map(|v| if ways[0][0] < 0.0 { -v } else { v });
-    (c > 1e-3).then(|| Outline::Line { lean: s.atan2(c), far: mean[0] * c + mean[1] * s })
+    (c > 1e-3).then(|| Outline::Line { up: [c, s], far: mean[0] * c + mean[1] * s })
 }
 
 #[cfg(test)]
@@ -287,14 +324,14 @@ mod tests {
     }
 
     fn found(corners: &[(W3, W3)], sides: &[(W3, W3)]) -> Outline {
-        let all = Surface::round(corners, sides, NEAR);
-        if let Some(Surface::Round { outline, hollow: false, .. }) = all.first() { *outline } else { panic!("{all:?}") }
+        let all = Round::through(corners, sides, NEAR).unwrap();
+        if let Some(Round { outline, hollow: false, .. }) = all.first() { *outline } else { panic!("{all:?}") }
     }
 
     #[test]
     fn what_is_round_is_found_from_a_small_patch() {
         let close = |a: f64, b: f64| (a - b).abs() < 1e-4;
-        let leans = |o: Outline, angle: f64| matches!(o, Outline::Line { lean, .. } if close(lean.abs(), angle));
+        let leans = |o: Outline, angle: f64| matches!(o, Outline::Line { up, .. } if close(up[1].abs().atan2(up[0]), angle));
         assert!(leans(found(&patch(&[[2.0, 0.0, 1.0, 0.0], [2.0, 3.0, 1.0, 0.0]], 0.4, 0.1, 4), &[]), 0.0));
         assert!(leans(found(&patch(&[[2.0, 0.0, 2.0, 1.0], [1.0, 2.0, 2.0, 1.0]], 0.4, 0.1, 4), &[]), 0.5f64.atan()));
         let rows = |radius: f64, out: f64| [0.2f64, 0.35, 0.5].map(|a| [out + radius * a.cos(), radius * a.sin(), a.cos(), a.sin()]);
@@ -310,16 +347,16 @@ mod tests {
     fn a_strip_is_told_by_its_faces_where_its_corners_mislead() {
         let strip = patch(&[[2.0, 0.0, 1.0, -0.1], [2.0, 9.0, 1.0, 0.1]], 0.4, 0.2, 4);
         let sides = patch(&[[2.0 * 0.1f64.cos(), 4.5, 1.0, 0.0]], 0.5, 0.2, 3);
-        assert!(matches!(found(&strip, &sides), Outline::Line { lean: 0.0, far } if (far - 2.0).abs() < 1e-5));
+        assert!(matches!(found(&strip, &sides), Outline::Line { up: [1.0, 0.0], far } if (far - 2.0).abs() < 1e-5));
         // So is one that is so narrow that its corners all but look away from one point.
         let narrow = patch(&[[2.0, 0.0, 1.0, 0.2], [1.999, 0.002, 1.0, 0.7]], 0.4, 0.1, 4);
         let sides = patch(&[[1.9995 * 0.05f64.cos(), 0.001, 2.0, 1.0]], 0.45, 0.1, 3);
-        assert!(matches!(found(&narrow, &sides), Outline::Line { lean, .. } if (lean.abs() - 0.5f64.atan()).abs() < 1e-4));
+        assert!(matches!(found(&narrow, &sides), Outline::Line { up, .. } if (up[1].abs().atan2(up[0]) - 0.5f64.atan()).abs() < 1e-4));
     }
 
     #[test]
     fn a_saddle_is_not_round() {
         let corners: Vec<(W3, W3)> = (0..16).map(|k| [(k % 4) as f64 * 0.2, (k / 4) as f64 * 0.2]).map(|[x, y]| ([x, x * x - y * y * y, y], unit([-2.0 * x, 1.0, 3.0 * y * y]))).collect();
-        assert_eq!(Surface::round(&corners, &[], NEAR), []);
+        assert_eq!(Round::through(&corners, &[], NEAR), Some(vec![]));
     }
 }

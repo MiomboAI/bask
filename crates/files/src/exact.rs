@@ -78,7 +78,7 @@ impl Exact {
     /// How many faces it has, copies left out, and how many of these are round.
     pub fn faces(&self) -> [usize; 2] {
         let all = || self.pieces.iter().flat_map(|p| &p.solid.faces);
-        [all().count(), all().filter(|f| matches!(f.surface, Surface::Round { .. })).count()]
+        [all().count(), all().filter(|f| matches!(f.surface, Surface::Round(_))).count()]
     }
 }
 

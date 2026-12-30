@@ -160,13 +160,13 @@ fn bent(two: [&Surface; 2], mut points: Vec<W3>, near: f64) -> Option<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::exact::surface::Outline;
+    use crate::exact::surface::{Outline, Round};
 
     const NEAR: f64 = 1e-5;
     const WIDE: [f64; 2] = [PI, PI];
 
     fn tube(axis: W3, radius: f64) -> Surface {
-        Surface::Round { at: [0.0; 3], axis, outline: Outline::Line { lean: 0.0, far: radius }, hollow: false }
+        Surface::Round(Round { at: [0.0; 3], axis, outline: Outline::Line { up: [1.0, 0.0], far: radius }, hollow: false })
     }
 
     fn flat(up: W3) -> Surface {

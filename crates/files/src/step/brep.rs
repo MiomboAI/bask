@@ -4,7 +4,7 @@ use super::records::{list, real, truth, Records};
 use crate::curve::P2;
 use crate::exact::line::Line;
 use crate::exact::solid::{Edge, Face, Hull, Solid};
-use crate::exact::surface::{about, across, Outline, Surface};
+use crate::exact::surface::{about, across, Outline, Round, Surface};
 use crate::wide::{cross, dot, sub, unit, W3};
 use std::array::from_fn;
 use std::f64::consts::{PI, TAU};
@@ -122,7 +122,7 @@ fn face(r: &mut Records, solid: &Solid, f: &Face, edges: &[usize]) -> usize {
     let area = |l: &(Vec<W3>, usize), up: W3| l.0.windows(2).map(|w| dot(cross(sub(w[0], l.0[0]), sub(w[1], l.0[0])), up)).sum::<f64>();
     let outer = match f.surface {
         Surface::Flat { up, .. } => (0..loops.len()).max_by(|&a, &b| area(&loops[a], up).total_cmp(&area(&loops[b], up))),
-        Surface::Round { .. } => None,
+        Surface::Round(_) => None,
     };
     let bounds: Vec<usize> = loops.iter().enumerate().map(|(k, l)| r.new(format!("{}('',#{},.T.)", if outer == Some(k) { "FACE_OUTER_BOUND" } else { "FACE_BOUND" }, l.1))).collect();
     let points: Vec<W3> = loops.into_iter().flat_map(|l| l.0).collect();
@@ -132,8 +132,8 @@ fn face(r: &mut Records, solid: &Solid, f: &Face, edges: &[usize]) -> usize {
 
 /// Where a cone ends, if a face with these loops has that point within.
 fn tip<'a>(s: &Surface, loops: impl Iterator<Item = &'a [W3]>) -> Option<W3> {
-    let Surface::Round { at, axis, outline: Outline::Line { lean, far }, .. } = *s else { return None };
-    let along = Some(far / lean.sin()).filter(|a| a.is_finite())?;
+    let Surface::Round(Round { at, axis, outline: Outline::Line { up, far }, .. }) = *s else { return None };
+    let along = Some(far / up[1]).filter(|a| a.is_finite())?;
     let mut turns = 0.0;
     for l in loops {
         let ways: Vec<(P2, W3)> = l.iter().map(|p| about(at, axis, *p)).collect();
@@ -151,12 +151,12 @@ fn tip<'a>(s: &Surface, loops: impl Iterator<Item = &'a [W3]>) -> Option<W3> {
 /// A surface and whether it looks outwards by itself, as a cylinder does if it is
 /// not that of a hole. `points` are on the edges of the face that lies in it.
 fn surface(r: &mut Records, s: &Surface, points: &[W3]) -> (usize, bool) {
-    let (at, axis, outline, hollow) = match *s {
+    let Round { at, axis, outline, hollow } = match *s {
         Surface::Flat { at, up } => {
             let place = r.place(points.first().copied().unwrap_or(at), up, across(up)[0]);
             return (r.one(format!("PLANE('',#{place})")), true);
         }
-        Surface::Round { at, axis, outline, hollow } => (at, axis, outline, hollow),
+        Surface::Round(r) => r,
     };
     // It is measured around from somewhere: best from behind the face.
     let behind = |at: W3, axis: W3| {
@@ -170,12 +170,12 @@ fn surface(r: &mut Records, s: &Surface, points: &[W3]) -> (usize, bool) {
     let ends = |axis: W3| points.iter().map(|p| about(at, axis, *p).0).collect::<Vec<_>>();
     let foot = |axis: W3| ends(axis).iter().map(|e| e[1]).fold(f64::INFINITY, f64::min);
     let record = match outline {
-        Outline::Line { lean, far } if lean == 0.0 => format!("CYLINDRICAL_SURFACE('',#{},{})", placed(r, foot(axis), axis), r.length(far)),
-        Outline::Line { lean, .. } => {
+        Outline::Line { up: [_, 0.0], far } => format!("CYLINDRICAL_SURFACE('',#{},{})", placed(r, foot(axis), axis), r.length(far)),
+        Outline::Line { up, .. } => {
             // It is told by how wide it is at a place, and gets wider from there on.
-            let axis = if lean > 0.0 { axis.map(|c| -c) } else { axis };
+            let axis = if up[1] > 0.0 { axis.map(|c| -c) } else { axis };
             let [out, along] = ends(axis).into_iter().fold([0.0, 0.0], |a, b| if b[0] > a[0] { b } else { a });
-            format!("CONICAL_SURFACE('',#{},{},{})", placed(r, along, axis), r.length(out), real(lean.abs(), 9))
+            format!("CONICAL_SURFACE('',#{},{},{})", placed(r, along, axis), r.length(out), real(up[1].abs().atan2(up[0]), 9))
         }
         Outline::Arc { out, along, radius } if out < radius => {
             // A ball stands any way: so that its poles are not on the face.

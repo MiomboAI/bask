@@ -25,6 +25,8 @@ pub fn axes<const N: usize>(mut m: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N]) {
                 (0..N).for_each(|k| (m[k][i], m[k][j]) = turned(m[k][i], m[k][j]));
                 (0..N).for_each(|k| (m[i][k], m[j][k]) = turned(m[i][k], m[j][k]));
                 (0..N).for_each(|k| (ways[i][k], ways[j][k]) = turned(ways[i][k], ways[j][k]));
+                // But for rounding, which would never be done with.
+                (m[i][j], m[j][i]) = (0.0, 0.0);
             }
         }
     }
@@ -38,38 +40,50 @@ pub fn squares<const N: usize>(all: impl Iterator<Item = [f64; N]>) -> [[f64; N]
     all.fold([[0.0; N]; N], |m, v| from_fn(|i| from_fn(|k| m[i][k] + v[i] * v[k])))
 }
 
-/// The numbers near `x` for which all of `points` are least off, by the sum of the
-/// squares [Levenberg 1944]. `of` makes of the numbers what the points are off
-/// from. All of them have to be about as large as 1.
-pub fn settled<const N: usize, P, S>(mut x: [f64; N], points: &[P], of: impl Fn(&[f64; N]) -> S, off: impl Fn(&S, &P) -> f64) -> [f64; N] {
-    const STEP: f64 = 1e-6;
-    let sum = |x: &[f64; N]| {
-        let s = of(x);
-        points.iter().map(|p| off(&s, p).powi(2)).sum::<f64>()
+/// What is off by less than this, all being about as large as 1, is as good as on
+/// it: the places of a mesh are not told more exactly.
+const EXACT: f64 = 1e-10;
+
+/// How far all of some points are off, by the sum of the squares; and what that
+/// makes of changes to `N` numbers: how it slopes with each, and how it bends.
+struct Sum<const N: usize> {
+    off: f64,
+    slope: [f64; N],
+    bend: [[f64; N]; N],
+}
+
+/// What `x` becomes when it is moved to where all of `points` are least off, by the
+/// sum of the squares [Levenberg 1944]. `off` tells how far off one is, and how much
+/// farther with each of the numbers by which `moved` changes `x`. All of them have to
+/// be about as large as 1.
+pub fn settled<const N: usize, P, X>(mut x: X, points: &[P], off: impl Fn(&X, &P) -> (f64, [f64; N]), moved: impl Fn(&X, &[f64; N]) -> X) -> X {
+    let sum = |x: &X| {
+        points.iter().fold(Sum { off: 0.0, slope: [0.0; N], bend: [[0.0; N]; N] }, |mut s, p| {
+            let (r, d) = off(x, p);
+            s.off += r * r;
+            for i in 0..N {
+                s.slope[i] += d[i] * r;
+                (0..=i).for_each(|k| s.bend[i][k] += d[i] * d[k]);
+            }
+            s
+        })
     };
-    let (mut left, mut damp) = (sum(&x), 1e-8);
-    for _ in 0..20 {
-        // How every number changes what is off, for each point.
-        let beside: [[S; 2]; N] = from_fn(|k| {
-            [-STEP, STEP].map(|d| {
-                let mut a = x;
-                a[k] += d;
-                of(&a)
-            })
-        });
-        let s = of(&x);
-        let slopes: Vec<([f64; N], f64)> = points.iter().map(|p| (from_fn(|k| (off(&beside[k][1], p) - off(&beside[k][0], p)) / (2.0 * STEP)), off(&s, p))).collect();
-        let m = squares(slopes.iter().map(|s| s.0));
-        let g: [f64; N] = from_fn(|k| slopes.iter().map(|(s, r)| s[k] * r).sum());
-        let better = std::iter::repeat_with(|| {
-            let d = solved(from_fn(|i| from_fn(|k| m[i][k] + if i == k { damp * points.len() as f64 } else { 0.0 })), g);
-            let next: [f64; N] = from_fn(|k| x[k] - d[k]);
+    let many = points.len() as f64;
+    let (mut now, mut damp) = (sum(&x), 1e-8);
+    for _ in 0..40 {
+        let mut bend = now.bend;
+        (0..N).for_each(|k| bend[k][k] += damp * many);
+        let by = solved(bend, now.slope).map(|v| -v);
+        let next = moved(&x, &by);
+        let then = sum(&next);
+        let promised = -(0..N).map(|k| by[k] * now.slope[k]).sum::<f64>();
+        // It is as good as there if this step has gained little, or should have.
+        let done = then.off > 0.9 * now.off && promised < 0.1 * now.off || then.off <= EXACT * EXACT * many;
+        if then.off < now.off {
+            (x, now, damp) = (next, then, 0.1 * damp);
+        } else {
             damp *= 10.0;
-            (next, sum(&next))
-        });
-        let Some((next, less)) = better.take(8).find(|n| n.1 < left) else { break };
-        let done = less > 0.9 * left;
-        (x, left, damp) = (next, less, damp * 1e-2);
+        }
         if done {
             break;
         }
@@ -78,6 +92,7 @@ pub fn settled<const N: usize, P, S>(mut x: [f64; N], points: &[P], of: impl Fn(
 }
 
 /// What `m`, symmetric and with only positive axes, makes `g` of [Cholesky 1910].
+/// Only what is on and below its diagonal is read.
 fn solved<const N: usize>(mut m: [[f64; N]; N], mut g: [f64; N]) -> [f64; N] {
     for j in 0..N {
         for i in j..N {
@@ -113,7 +128,11 @@ mod tests {
     #[test]
     fn a_circle_is_found_from_a_poor_guess() {
         let points: Vec<[f64; 2]> = (0..9).map(|k| (0.2 * k as f64).sin_cos()).map(|(s, c)| [0.3 + 0.7 * c, -0.4 + 0.7 * s]).collect();
-        let x = settled([0.0, 0.0, 1.0], &points, |x| *x, |x, p| (p[0] - x[0]).hypot(p[1] - x[1]) - x[2]);
+        let off = |x: &[f64; 3], p: &[f64; 2]| {
+            let (a, b) = (p[0] - x[0], p[1] - x[1]);
+            (a.hypot(b) - x[2], [-a / a.hypot(b), -b / a.hypot(b), -1.0])
+        };
+        let x = settled([0.0, 0.0, 1.0], &points, off, |x, by| from_fn(|k| x[k] + by[k]));
         assert!((x[0] - 0.3).abs() < 1e-9 && (x[1] + 0.4).abs() < 1e-9 && (x[2] - 0.7).abs() < 1e-9, "{x:?}");
     }
 }
