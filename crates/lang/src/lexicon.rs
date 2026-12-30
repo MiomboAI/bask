@@ -272,7 +272,7 @@ mod tests {
         assert_eq!(of("tulip", "stage"), is(Takes::Number, "by chance"));
         assert_eq!(of("tulip", KINDS), None);
         // From the parent, which was given another value.
-        assert_eq!(of("pine", "knot"), is(Takes::Number, "0.5"));
+        assert_eq!(of("pine", "knot"), is(Takes::Number, "0.3"));
         assert_eq!(of("denim", "color"), is(Takes::Color, "navy"));
         // `misted 9`, but not `misted k .2`.
         let misted = f.explain("misted").remove(0).takes;

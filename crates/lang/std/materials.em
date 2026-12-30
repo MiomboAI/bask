@@ -10,103 +10,131 @@ mat matte color=#b9b2a6
 // ---- Wood. `grain` is p with x along the longest side of the object and y
 // through its thinnest. Wide things are glued up from boards, as in life, each
 // from somewhere in its own trunk, whose heart runs at a slight angle some way
-// below the face. So the rings come out as nested arches in the middle of a
-// board and as close lines along its sides. Years are not alike, and streaks of
-// colour follow them: they, and boards that differ from their neighbours, are
-// what says wood when it is out of focus. Close by it is the vessels that do:
-// short dark dashes along the grain, crowded where a ring begins (`rows`), on
-// which arches fray and the highlight breaks up. There are fine of them to a cm
-// across the grain, long cm each, and fill is the share of places that have one.
-// grow is the width of a ring, late its dark share; vary is how much boards
-// differ, streak how much years do, dull how grey the wood is between its warm
-// streaks, ribbon the stripes of fibres that lean now this way, now that; knot
-// is the chance of a knot on 70 cm of a board, and the grain flows around it.
+// below the face. So the years come out as nested arches in the middle of one
+// board and as close lines all over the next. What says wood is that nothing
+// about these lines is regular: years are wide and narrow, strong and faint,
+// neighbours sway together where the trunk was crooked, each frays by itself,
+// and between them there is something to see at every size, down to the
+// vessels: short dark dashes, crowded where a year begins (`rows`), on which
+// the highlight breaks up. Next to that come soft shades that follow the years
+// in groups, and boards that differ from each other.
+// grow is the width of a year in cm, ring how strong its line is and late how
+// much of it is dark; fibre is the strength of the fine streaks, streak that of
+// the shades. There are fine vessels to a cm across the grain, long cm each; fill
+// is the share of places that have one and pore how dark they are. wave is how
+// crooked the trunk was, fray how much the lines do by themselves, vary how much
+// boards differ, dull how grey the wood is between its warm streaks, ribbon the
+// stripes of fibres that lean now this way, now that; knot is the chance of a
+// knot on 70 cm of a board, and the grain flows around it, sap that of a pale
+// edge, from under the bark.
 // Colours are those of oiled wood under a satin varnish.
 
-// Brown wood of no particular tree. `board` is how wide the boards are that it
-// is glued from, `knot` how many knots it has, `gloss` how dull it is, 0 to 1.
-mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.32 ring=.5 late=.35 pore=.5 long=.45 fine=26 fill=.42 dull=0 rows=.4 streak=.3 knot=.12 ribbon=0 vary=.25 board=10 seam=.02
+// Brown wood of no particular tree; `board 5 piece 40` glues it from staves so
+// wide and long, `knot .5` gives it knots and `sap .5` pale edges. Without `piece`
+// boards are as long as the thing; `gloss` is how dull it is, 0 to 1.
+mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=.5 long=.9 fine=14 fill=.3 fibre=.4 streak=.4 dull=0 ribbon=0 knot=.12 sap=0 vary=.2 board=10 piece=0 uneven=.5 seam=.012 wave=1 fray=.1
   stock = .65,3,18
   // Boards of unequal width: each joint a little off its place.
   b = grain.z/board+.5
-  a0 = .5*(hash((floor(b),id*97,11))-.5)
-  a1 = .5*(hash((floor(b)+1,id*97,11))+1.5)
-  over = if(fract(b)<a0,-1,if(fract(b)>a1,1,0))
-  s = floor(b)+over+17
-  h = hash((s,id*97,1))
-  j = hash((s,id*97,2))
-  o = (h*91,h*37,id*53)
+  lo = uneven*(hash((floor(b),id*97,11))-.5)
+  hi = 1+uneven*(hash((floor(b)+1,id*97,11))-.5)
+  over = if(fract(b)<lo,-1,if(fract(b)>hi,1,0))
+  row = floor(b)+over+17
+  along = if(piece>0,grain.x/max(piece,1)+9*hash((row,id*97,12)),.5)
+  nth = 20*floor(along)
+  h = hash((row,id*97,nth+1))
+  j = hash((row,id*97,nth+2))
+  c = hash((row,id*97,nth+3))
+  l = hash((row,id*97,nth+4))-.5
   g = (grain.x,grain.y*if(h>.5,1,-1),(fract(b)-over-.5)*board)
   kx = g.x/70+h*9
   kn = floor(kx)
-  big = (.45+.7*hash((kn,s,id*97+9)))*step(hash((kn,s,id*97+2)),knot)+.0001
-  kz = g.z-(hash((kn,s,id*97+5))-.5)*.7*board
-  away = (((fract(kx)-.2-.6*hash((kn,s,id*97+7)))*42)^2+kz^2)^.5
-  core = smooth(big*1.1,big*.8,away)
-  wind = sfbm((g.x*.012+o.x,g.z*.045+o.y,g.y*.05+o.z),3,.35)
-  z = g.z-.85*kz*smooth(big*4.5,big*.6,away)
-  deep = .8+5*h*h+g.y+g.x*(.012+.045*fract(j*7))*if(fract(j*9)>.5,1,-1)+.9*wind+.55*snoise((g.x*.045+o.y,h*50,1))
-  r = len(deep,z+(2*j-1)*abs(2*j-1)*2.4*board+1.2*wind)+.05*snoise((g.x*.16+o.y,z*.55+o.x,g.y*.5))
-  q = g+o+(0,0,z-g.z+g.x*(h-.5)*.035+1.4*wind)
-  fibre = sfbm((q.x*.5,q.y*17,q.z*17),3,.8)
-  strand = sfbm((q.x*.22,q.y*6,q.z*6)+9,3,.7)
-  years = r/grow+.9*snoise((r*.3/grow,h*50,3))+1.6*snoise((r*.11/grow,h*50,7))
-  n1 = years+(.03+.05*pore)*strand+.02*fibre
-  f = fract(n1)
-  // Summer wood darkens towards winter and ends in a fine line.
-  dark = (.45*smooth(.97-late,.97,f)^2+.75*smooth(.86,.965,f))*(1-smooth(.98,1,f))*(.5+.8*hash((floor(n1),s,id*97)))
-  // Vessels, cut open lengthwise: each a dark dash of its own.
-  v = (q.x/long,q.y*fine,q.z*fine)
-  open = smooth(.46,.30,cells(v))*smooth(0,.12,fill+rows*(.4-smooth(.05,.6,f))+.5*strand-cellid(v))
-  pores = pore*open
-  tone = streak*(1.6*snoise((years*.13,s*7,g.x*.012))+1.1*snoise((years*.47,s*7,9+g.x*.02))+.25*strand)
+  big = (.35+1.2*hash((kn,h*911,9))^3)*step(hash((kn,h*911,2)),knot)+.0001
+  kz = g.z-(hash((kn,h*911,5))-.5)*.7*board
+  away = (((fract(kx)-.2-.6*hash((kn,h*911,7)))*(26+30*fract(kn*.37+h*19)))^2+kz^2)^.5
+  near = exp(-.35*(away/(big+.05))^2)*step(.001,big)
+  // The trunk was never quite straight, and everything in it follows its bends.
+  // They are too gentle for the finer patterns to stretch much, so those are
+  // spared from working out by how much (`slow`): that halves the cost of wood.
+  bend = slow(sfbm((g.x*.017+h*91,g.z*.06+h*37,g.y*.06+id*53),3,.38)*wave*(.6+1.2*fract(j*5)))
+  y = g.y+.5*bend
+  z = g.z+g.x*(c-.5)*.05+1.8*bend-1.1*slow(kz*near)
+  q = (g.x+h*91,y+h*37,z+id*53)
+  frayed = sfbm((q.x*.27,q.y*1.9,q.z*1.9),2,.6)
+  under = 2.5+6*h
+  aside = (.2+1.3*abs(2*j-1)^1.2)*clamp(board,8,14)*if(j>.5,1,-1)
+  r = len(under+y+g.x*(.02+.08*fract(j*7))*if(fract(j*9)>.5,1,-1),z-aside)+slow(fray*frayed+1.2*big*near)
+  strand = sfbm((q.x*.11,q.y*4,q.z*4),5,.85)
+  shade = snoise((r*.22,h*50,g.x*.012))
+  group = sfbm((r*.8,h*50,9+g.x*.022),4,.8)
+  wide = grow*(.7+.6*c)
+  years = r/wide+slow(1.3*snoise((r*.25/wide,h*50,3))+.6*fray*strand)
+  f = fract(years)
+  // Summer wood darkens towards winter and ends in a fine line; spring wood
+  // begins with its vessels.
+  own = clamp(.2+1.4*hash((floor(years),h*911,c))^1.3+.7*strand+1.1*shade+.7*group,.05,1.5)*(.65+.6*fract(c*7))
+  dark = (.6*smooth(1-late,1,f)^2+.5*smooth(.80,.95,f))*(1-smooth(.93,1,f))*(1-.65*rows)*own
+  young = rows*smooth(.55,0,f)*smooth(0,.05,f)*own
+  v = sfbm((q.x/long,q.y*fine,q.z*fine)+5,2,.7)
+  edge = .62-.6*fill-.5*(young-.35*rows)
+  pores = pore*smooth(edge,edge+.13,v)
+  tone = streak*(1.1*shade+1.2*group)
   cut = endgrain^2
-  joint = clamp((seam-min(abs(fract(b)-a0),abs(fract(b)-a1))*board)*50+1)
-  one = vary*(1.5*(hash((s,id*97,3))-.5)+.5*(fract(s*.5)-.25))
-  color = pow(color,1+.5*ring*(dark-.2)+.30*tone-.5*one)*(1+.9*one)
-  color = color*(1+.20*tone+.14*strand+.24*fibre+.10*ribbon*snoise((q.x*.03+2,q.y*.2,q.z*.9)))
-  color = color*(1-.75*pores)*(1-.28*cut)*(1-.75*joint)
-  color = color*(1-core*(.55+.2*fract(away*7)))*(1-.35*smooth(big*2.2,big,away)*step(.001,big))
-  ashen = dull*smooth(-.35,.45,snoise((years*.21,s*7,g.x*.01+40))+.6*sfbm((q.x*.035,q.y*.7,q.z*.7)+31,3)+.8*(hash((s,id*97,6))-.5))
-  color = mix(color,(.92,1.0,.86)*(.3*color.x+.6*color.y+.1*color.z),ashen)*(1-.18*ashen)
+  side = min(abs(fract(b)-lo),abs(fract(b)-hi))*board
+  joint = clamp((seam-if(piece>0,min(side,(.5-abs(fract(along)-.5))*piece),side))*60+1)*min(.35+4*seam,.85)
+  // Sapwood passes over softly, with a brown line where it begins.
+  outer = r-len(under,abs(aside)+board*(.5-.4*fract(c*5)))+shade
+  sappy = step(fract(c*9),sap)
+  color = mix(color,pow(color,.6),.5*sappy*smooth(-1.5,2,outer))*(1-.22*sappy*exp(-5*outer^2)*(.6+2*frayed))
+  k = ring*(1.6*dark-.25+young)+.5*tone+.3*fibre*strand
+  one = 1.6*vary*l
+  color = pow(color,1+.5*k-.5*one)*(1-.35*k+.9*one)*(1+fibre*strand+.10*ribbon*snoise((q.x*.03+2,q.y*.2,q.z*.9)))
+  ashen = dull*smooth(-.5,.6,snoise((r*.4,h*70,g.x*.012+40))+.4*bend+.8*(fract(l*13)-.5))
+  color = mix(color,(1.02,1.0,.84)*(.3*color.x+.6*color.y+.1*color.z),ashen)
+  color = color*(1-.6*pores)*(1-.25*cut)*(1-joint)
+  core = smooth(big*1.1,big*.75,away+.12*frayed*big)
+  color = mix(color,color*(.55,.38,.28)*(.9+.5*frayed+.25*sin(away*17)),.9*core)*(1-.35*smooth(big*2.2,big,away)*step(.001,big))
   bare = color
-  rough = gloss+.05*fibre+.25*pores+.14*cut
+  rough = gloss+.15*fibre*strand+.25*pores+.14*cut
   haze = .2
-  bump = .0011*fibre-.0045*pores-.0008*dark-.008*joint
+  bump = .0011*strand-.004*pore*smooth(.2,.5,v)-.008*joint
 
-// Light brown with open pores: tables, floors, barrels.
-mat oak : wood color=rgb(.40,.245,.118) grow=.24 ring=.35 late=.6 pore=.75 long=1.1 fill=.5 rows=1.1 streak=.3 dull=.2 knot=.05 vary=.3 board=11
-// Pale and straight, coarser than birch: handles, chairs.
-mat ash : oak color=rgb(.47,.335,.20) grow=.36 ring=.5 streak=.2 dull=.1 knot=.02
+// Light brown with open vessels in rows: tables, floors, barrels; `oak board 5
+// piece 40` is a block of staves.
+mat oak : wood color=rgb(.40,.245,.118) grow=.27 ring=.5 late=.5 pore=.8 fill=.42 rows=1 streak=.25 dull=.08 knot=.1 vary=.26 board=12 fibre=.45 sap=.08
+// Pale, with wider years and bolder lines than oak: handles, chairs.
+mat ash : oak color=rgb(.47,.335,.20) grow=.4 ring=.55 streak=.4 dull=0 knot=.02 sap=.3 wave=1.4
 // Brown and oiled: good furniture. It turns from grey to orange along one
-// board and is full of pores.
-mat walnut : wood color=rgb(.215,.108,.050) gloss=.46 grow=.25 ring=.5 late=.5 pore=.95 long=.8 fill=.8 rows=.3 streak=1.2 dull=.55 knot=.08 vary=.35 board=9
+// board and is full of vessels.
+mat walnut : wood color=rgb(.205,.111,.055) gloss=.46 ring=.42 pore=.95 long=.8 fine=12 fill=.45 streak=.55 dull=.3 knot=.06 fibre=.7 sap=.12 fray=.06
   spec = .28
   haze = .03
-// Yellow, with strong rings and many knots: shelves, boxes.
-mat pine : wood color=rgb(.56,.345,.155) grow=.38 ring=.8 late=.4 pore=0 streak=.15 knot=.5 vary=.2
+// Yellow, with many fine lines and some knots: shelves, boxes.
+mat pine : wood color=rgb(.56,.345,.155) grow=.19 ring=.28 late=.75 pore=.85 long=.45 fine=13 fill=.2 rows=0 streak=.6 knot=.3 vary=.12 board=12 fibre=.5 fray=.03
 // Very pale and even: spoons, plywood.
-mat birch : wood color=rgb(.57,.40,.235) ring=.16 late=.25 pore=.12 rows=.1 knot=.03 vary=.12
+mat birch : wood color=rgb(.57,.40,.235) grow=.26 ring=.14 late=.25 pore=.15 rows=0 streak=.3 knot=.03 vary=.12 fibre=.2 fray=.06
 // Pale, hard and even: chopping boards, violins.
-mat maple : wood color=rgb(.52,.355,.205) grow=.36 ring=.18 late=.2 pore=.12 rows=.1 streak=.2 knot=.02 vary=.16
+mat maple : wood color=rgb(.52,.355,.205) grow=.26 ring=.16 late=.25 pore=.12 rows=0 streak=.25 knot=.02 vary=.1 fibre=.16 fray=.05
 // Reddish brown and fine: old furniture.
-mat cherry : wood color=rgb(.27,.125,.055) ring=.3 late=.25 pore=.3 rows=.2 knot=.06
+mat cherry : wood color=rgb(.27,.125,.055) grow=.24 ring=.25 late=.25 pore=.3 rows=.2 streak=.45 knot=.06 fibre=.3 fray=.06
 // Dark red-brown, with bands that shimmer.
-mat mahogany : wood color=rgb(.160,.068,.033) grow=.5 ring=.2 late=.3 pore=.8 long=.9 fill=.7 rows=.1 streak=.35 knot=0 ribbon=1
+mat mahogany : wood color=rgb(.160,.068,.033) grow=.45 ring=.15 late=.3 pore=.8 long=1 fine=12 fill=.45 rows=0 streak=.4 knot=0 fibre=.45 ribbon=1
 // Golden brown and streaked: decks, garden chairs.
-mat teak : wood color=rgb(.25,.135,.062) grow=.4 late=.4 pore=.7 long=1 fill=.5 rows=.6 streak=.6 dull=.2 knot=.03
+mat teak : wood color=rgb(.25,.135,.062) grow=.3 ring=.45 late=.4 pore=.7 rows=.6 streak=.7 dull=.15 knot=.03 fibre=.5 sap=.08
 // Nearly black and very smooth: piano keys, chess men.
-mat ebony : wood color=rgb(.022,.018,.016) ring=.25 grow=.18 pore=.5 long=.5 fill=.6 streak=.35 vary=.15 dull=.3 knot=0 gloss=.26
+mat ebony : wood color=rgb(.022,.018,.016) grow=.16 ring=.2 pore=.5 long=.5 streak=.35 vary=.15 dull=.3 knot=0 gloss=.26
   stock = 1.1,3.8,30
-// Yellowish strips, glued side by side.
-mat bamboo : wood color=rgb(.50,.30,.12) grow=2 ring=.12 pore=.5 rows=0 streak=.2 knot=0 board=2
+// Yellowish strips, glued side by side, each with the joints of the cane.
+mat bamboo : wood color=rgb(.50,.30,.12) grow=.9 ring=.1 late=.3 pore=.5 long=2 fine=16 rows=0 streak=.25 knot=0 board=2 uneven=0 fibre=.45 wave=.1 fray=.02
   stock = .7,4,30
+  node = abs(fract(g.x/26+h*9)-.5)*26
+  color = color*(1-.3*exp(-(node*node)*30)+.12*exp(-(node-.5)*(node-.5)*9))
 
 // Paint over wood: brushed on, chipped where edges get knocked.
 mat painted color=#8fa39a gloss=.42 : wood color=rgb(.38,.26,.15) gloss=.7 seam=.05
   brushed = sfbm((grain.x*.25,grain.y*9,grain.z*9),3)
   chip = smooth(.75,.95,.35*smooth(.8,3,curve)+.55*sfbm(p*1.3+id*9,5)+.45)
-  color = mix(color*(1+.05*brushed+.08*sfbm(p*.2,3))*(1-.5*joint),bare,chip)
+  color = mix(color*(1+.05*brushed+.08*sfbm(p*.2,3))*(1-.8*joint),bare,chip)
   rough = mix(gloss+.08*brushed,.75,chip)
   haze = 0
   bump = .0016*brushed-.002*pores-.01*chip-.5*seam*joint
@@ -114,16 +142,16 @@ mat painted color=#8fa39a gloss=.42 : wood color=rgb(.38,.26,.15) gloss=.7 seam=
 // Out in the weather: bleached to grey where the wood is soft, the hard lines
 // of late summer standing out, with cracks along the grain where it has dried,
 // and the marks of what stood and dripped there.
-mat planks : wood color=rgb(.29,.205,.13) gloss=.62 pore=.3 streak=.5 knot=.35 vary=.4 seam=.22
+mat planks : wood color=rgb(.29,.205,.13) gloss=.62 ring=.5 pore=.4 fibre=.55 streak=.5 knot=.35 vary=.3 seam=.22
   grey = smooth(-.3,.45,sfbm((q.x*.05,q.y*.6,q.z*.6)+7,3)-.3*dark)
   split = smooth(.972,.993,ridge((q.x*.016,q.y*.55,q.z*.55)+3,2))*smooth(0,.3,snoise((q.x*.03,q.y*.3,q.z*.3)+21))
   spill = smooth(.12,.5,sfbm(p*.11+id*31,4))
-  color = mix(color,rgb(.30,.28,.25)*(1+.3*fibre)*(1-.35*dark),.65*grey)*(1-.8*split)*(1-.22*spill)
+  color = mix(color,rgb(.30,.28,.25)*(1+.5*strand)*(1-.35*dark),.65*grey)*(1-.8*split)*(1-.22*spill)
   haze = 0
   bump = bump*2.5+.006*dark-.06*split-.02*core
 
 // Years of sun and rain: silver, the soft wood washed out between the rings.
-mat driftwood : wood color=rgb(.29,.255,.215) gloss=.86 ring=.35 pore=.3 streak=.5 knot=.9 seam=.35
+mat driftwood : wood color=rgb(.29,.255,.215) gloss=.86 pore=.3 fibre=.5 streak=.5 knot=.9 seam=.35
   split = smooth(.955,.99,ridge((q.x*.03,q.y*1.1,q.z*1.1)+3,3))
   color = color*(1-.45*split)
   haze = 0
@@ -132,7 +160,7 @@ mat driftwood : wood color=rgb(.29,.255,.215) gloss=.86 ring=.35 pore=.3 streak=
 // Thin layers of birch, that show as stripes where it is cut.
 mat plywood : birch
   ply = step(.5,fract(p.y*3))
-  color = mix(color,color*(.66+.4*ply)*(1+.3*fibre),1-abs(n.y))
+  color = mix(color,color*(.66+.4*ply)*(1+.5*strand),1-abs(n.y))
 
 // Pressed cork, brown and full of pores.
 mat cork color=rgb(.40,.235,.12)

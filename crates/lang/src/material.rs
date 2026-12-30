@@ -862,6 +862,43 @@ mod tests {
         }
     }
 
+    /// Brightness of what `line` makes along 40 cm across its grain, every
+    /// half millimetre, for a pixel that covers `foot` cm.
+    fn across(line: &str, foot: f32) -> Vec<f32> {
+        let s = scene(line);
+        let m = &s.items[0].materials[0];
+        let red = m.slots.iter().position(|s| *s == Slot::ColorR).unwrap();
+        let out = m.program.eval(800, |i, k| match i {
+            Input::Z | Input::Wz => k as f32 * 0.05 - 20.0,
+            Input::X | Input::Wx => 7.0,
+            Input::Y | Input::Wy => 1.5,
+            Input::Ny | Input::Up => 1.0,
+            Input::Foot => foot,
+            Input::Id => 0.37,
+            _ => 0.0,
+        });
+        out[red].clone()
+    }
+
+    #[test]
+    fn wood_has_something_to_see_at_every_size() {
+        // Share of brightness by which neighbours differ, `step` half
+        // millimetres apart.
+        let differ = |c: &[f32], step: usize| {
+            let mean = c.iter().sum::<f32>() / c.len() as f32;
+            let part = |k: usize| c[k * step..(k + 1) * step].iter().sum::<f32>() / step as f32;
+            let n = c.len() / step - 1;
+            (0..n).map(|k| (part(k + 1) - part(k)).powi(2)).sum::<f32>().sqrt() / (n as f32).sqrt() / mean
+        };
+        for wood in ["oak", "walnut", "pine", "ash", "teak"] {
+            let c = across(&format!("box 90,3,60 {wood} clean"), 0.02);
+            for (step, least) in [(1, 0.04), (4, 0.03), (20, 0.015)] {
+                let much = differ(&c, step);
+                assert!((least..0.4).contains(&much), "{wood}: {much:.3} at {} mm", step as f32 * 0.5);
+            }
+        }
+    }
+
     #[test]
     fn a_slow_bend_moves_a_pattern_and_costs_less() {
         let s = scene(

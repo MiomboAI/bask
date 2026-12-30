@@ -264,12 +264,13 @@ takes all of these: `picture frame gold dusty`. A colour on something clear
 tints it through, by `depth` cm of it: `tumbler blue depth 1` is deep blue. What
 would change nothing, or is said twice, is refused.
 
-Patterns are life size; `marble coarse 2` doubles any of them, `oak board 20`,
-`tile square 15` (cm) and `linen count 8` (threads per cm) only that part. Your
-own compute properties from the point `p`, the surface coordinates `uv` (cm),
-normal `n`, `up` (1 on top faces), `curve` (1/radius, >0 on edges), `id`, and
-`grain`: `p` with x along the longest side of the thing and y through its thinnest
-(`endgrain` is 1 where that x comes out):
+Patterns are life size; `marble coarse 2` doubles any of them;
+`oak board 20 piece 90` (boards so wide and long), `tile square 15` (cm) and
+`linen count 8` (threads per cm) only that part. Your own compute properties
+from the point `p`, the surface coordinates `uv` (cm), normal `n`, `up` (1 on top
+faces), `curve` (1/radius, >0 on edges), `id`, and `grain`: `p` with x along the
+longest side of the thing and y through its thinnest (`endgrain` is 1 where that x
+comes out):
 ```
 mat rust age=.5 : steel worn            // inherits
   k = smooth(.6,.75,fbm(p*.8)+age-.5)
