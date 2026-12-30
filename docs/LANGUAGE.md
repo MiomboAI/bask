@@ -231,6 +231,7 @@ puddle) is let into whatever carries it:
 ```
 def vase h=24 r=7 : porcelain           // default material
   lathe 0,0 r*.5,0 r,h*.4 r*.35,h*.85 r*.5,h shell .4 smooth
+vase 30 celadon
 ```
 A parameter may be text: `def crate say="FRAGILE"`, used as `crate say "GLASS"`;
 or off until it is named: `def crate open=off dusty=off|.5` for `crate open`, `crate
@@ -280,9 +281,11 @@ a point where one divides by 0 goes amid those around it.
 clean` has none. A thing of your own gets them so:
 ```
 def desk w=120 d=60 h=74 : oak
+  row 2 gap w-20 box 5,h-3,d-4
   top = box w,3,d round .2 used at 0,h-3,0    // hairlines, dull lanes, a glass ring
   traces 20 breadcrumb on top                 // strewn in handfuls about its middle
   traces 5 waterdrop on top at 30,-10 radius 6
+desk 100
 ```
 They are seen, but nothing rests on them or makes room for them. Any thing may be
 strewn (`traces 9 blueberry on top`); made for it are `breadcrumb saltgrain waterdrop
@@ -326,6 +329,7 @@ mat rust age=.5 : steel worn            // inherits
   color = mix(color,#6b3518,k)
   metal = 1-k
   bump = .02*k*fbm(p*9)
+box 9,6,6 round .3 rust age .6
 ```
 **Properties** `color rough haze metal rimtint spec aniso coat coatrough sheen
 film clear through sss opacity glow bump displace ior thin tint depth radius

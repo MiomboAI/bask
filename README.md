@@ -37,7 +37,7 @@ are computed like the picture: [no recording is in it](#the-sound-is-rust-too).
 
 To see it work, paste this on Linux or a Mac:
 
-```
+```sh
 curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh
 ~/.local/bin/em example lastlight > lastlight.em
 ~/.local/bin/em look lastlight.em --shot 3 --size 640 --spp 2 -o wood.png
@@ -111,7 +111,7 @@ many light paths as a frame of a film gets at the least.
 
 One line puts `em`, a single program, into `~/.local/bin`:
 
-```
+```sh
 curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh
 ```
 
@@ -126,7 +126,7 @@ and a few minutes. Version 0.1.0 was installed this way on fresh machines of all
 kinds. Films need ffmpeg: `brew install ffmpeg`, `sudo apt install ffmpeg` or `winget
 install ffmpeg`.
 
-```
+```sh
 em example coffee > coffee.em
 em look coffee.em --quick --size 640 -o sketch.png
 em look coffee.em --size 640 --spp 2 -o quick.png
