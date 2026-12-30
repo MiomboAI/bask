@@ -19,6 +19,8 @@ use std::ops::Range;
 pub const ROWS: usize = 8;
 const ABOVE: usize = 2;
 const KEPT: usize = ROWS + ABOVE;
+/// Pieces for which there is room from the start. More would have to be copied, and in most pictures no more are in one band.
+const AT_ONCE: usize = 260;
 /// After so many blocks painted it pays to look again how far away the farthest thing is that shows.
 const OFTEN: usize = 64;
 
@@ -54,7 +56,7 @@ pub struct Raster {
     pub corners: Vec<Corner>,
     waiting: Vec<Waiting>,
     /// The first piece that begins in every band, for each turn.
-    begin: [Vec<u32>; 3],
+    begins: [Vec<u32>; 3],
     /// Pieces that are ready, and which numbers are free for others.
     ready: Vec<Piece>,
     free: Vec<u32>,
@@ -113,22 +115,37 @@ impl Raster {
             room,
             corners: vec![],
             waiting: vec![],
-            begin: from_fn(|_| vec![NONE; bands]),
-            ready: vec![Piece::nothing()],
+            begins: from_fn(|_| vec![NONE; bands]),
+            ready: vec![],
             free: vec![],
             live: from_fn(|_| vec![]),
             ended: [vec![], vec![]],
             filled: false,
-            whole: vec![NOTHING; KEPT * room],
-            laid: vec![NONE; KEPT * room],
-            flat: vec![true; KEPT * room],
-            least: vec![0.0; KEPT * room],
-            most: vec![0.0; KEPT * room],
-            floor: vec![0.0; blocks.next_multiple_of(LANES)],
+            whole: vec![],
+            laid: vec![],
+            flat: vec![],
+            least: vec![],
+            most: vec![],
+            floor: vec![],
             since: 0,
-            samples: vec![Samples::nothing(); KEPT * room],
+            samples: vec![],
             band: 0,
         }
+    }
+
+    /// Come by all that is needed to paint. That is done when the first band is wanted, so that a picture below others gets
+    /// what those have given back.
+    fn begin(&mut self) {
+        let count = KEPT * self.room;
+        self.ready.reserve(AT_ONCE);
+        self.ready.push(Piece::nothing());
+        self.whole.resize(count, NOTHING);
+        self.laid.resize(count, NONE);
+        self.flat.resize(count, true);
+        self.least.resize(count, 0.0);
+        self.most.resize(count, 0.0);
+        self.floor.resize(self.blocks.next_multiple_of(LANES), 0.0);
+        self.samples.resize(count, Samples::nothing());
     }
 
     /// Make room for so many more corners and pieces.
@@ -142,17 +159,19 @@ impl Raster {
     #[inline(always)]
     pub fn add(&mut self, corners: [u32; 4], number: u32, turn: Turn) {
         let all = self.between(corners);
-        let lines = [least(all, |c| c.y), most(all, |c| c.y)].map(|y| line(y).clamp(0.0, (self.h * LINES) as f32));
+        let in_picture = |y: f32| line(y).clamp(0.0, (self.h * LINES) as f32);
+        let (first, end) = (in_picture(least(all, |c| c.y)), in_picture(most(all, |c| c.y)));
         // Of a fine mesh many lie between two lines.
-        if lines[0] < lines[1] {
-            let begin = &mut self.begin[turn as usize][lines[0] as usize / (LINES * ROWS)];
+        if first < end {
+            let begin = &mut self.begins[turn as usize][first as usize / (LINES * ROWS)];
             self.waiting.push(Waiting { corners, number, next: *begin });
             *begin = self.waiting.len() as u32 - 1;
         }
     }
 
+    /// The four corners with these numbers.
     #[inline(always)]
-    fn between(&self, [a, b, c, d]: [u32; 4]) -> [&Corner; 4] {
+    pub fn between(&self, [a, b, c, d]: [u32; 4]) -> [&Corner; 4] {
         let all = &self.corners[..];
         [&all[a as usize], &all[b as usize], &all[c as usize], &all[d as usize]]
     }
@@ -174,6 +193,9 @@ impl Raster {
         if band * ROWS >= self.h {
             return None;
         }
+        if band == 0 {
+            self.begin();
+        }
         let rows = band * ROWS..((band + 1) * ROWS).min(self.h);
         for row in rows.clone() {
             let all = self.at(row)..self.at(row) + self.blocks;
@@ -189,14 +211,14 @@ impl Raster {
             self.sound(&rows);
             let mut live = take(&mut self.live[turn as usize]);
             live.retain(|&id| self.show(id, &rows));
-            let mut next = std::mem::replace(&mut self.begin[turn as usize][band], NONE);
+            let mut next = std::mem::replace(&mut self.begins[turn as usize][band], NONE);
             while next != NONE {
                 let Waiting { corners, number, next: after } = self.waiting[next as usize];
                 let all = self.between(corners);
                 if self.hides([least(all, |c| c.x), most(all, |c| c.x)], most(all, |c| c.near)) {
                     // Farther down it may come out from behind what hides it.
                     if most(all, |c| c.y) > rows.end as f32 && rows.end < self.h {
-                        let begin = &mut self.begin[turn as usize][band + 1];
+                        let begin = &mut self.begins[turn as usize][band + 1];
                         self.waiting[next as usize].next = std::mem::replace(begin, next);
                     }
                 } else {

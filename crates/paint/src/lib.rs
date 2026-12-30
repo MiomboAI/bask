@@ -112,7 +112,8 @@ impl Painter {
         if self.clear { 4 } else { 3 }
     }
 
-    /// Paint the next `ROWS` rows, or as many as there still are, into `out`, where one begins every `stride` bytes.
+    /// Paint the next `ROWS` rows, or as many as there still are, into `out`, where one begins every `stride` bytes. After the last ones it
+    /// lets go of all that it was painted from.
     pub fn paint(&mut self, out: &mut [u8], stride: usize) {
         let mut rows = None;
         self.layers.iter_mut().for_each(|l| rows = l.band());
@@ -134,6 +135,9 @@ impl Painter {
                     out[..self.w * 3].copy_from_slice(own);
                 }
             }
+        }
+        if rows.end == self.h {
+            self.layers.clear();
         }
     }
 

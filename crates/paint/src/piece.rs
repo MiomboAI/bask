@@ -100,14 +100,14 @@ pub fn line(y: f32) -> f32 {
 /// The least that any of four corners has of something, and the most.
 #[inline(always)]
 pub fn least(corners: [&Corner; 4], get: impl Fn(&Corner) -> f32) -> f32 {
-    let [a, b, c, d] = corners.map(get);
-    a.min(b).min(c.min(d))
+    let [a, b, c, d] = corners;
+    get(a).min(get(b)).min(get(c).min(get(d)))
 }
 
 #[inline(always)]
 pub fn most(corners: [&Corner; 4], get: impl Fn(&Corner) -> f32) -> f32 {
-    let [a, b, c, d] = corners.map(get);
-    a.max(b).max(c.max(d))
+    let [a, b, c, d] = corners;
+    get(a).max(get(b)).max(get(c).max(get(d)))
 }
 
 /// One in the lanes that stand for the lines of one side, and another in those of the next.
@@ -131,7 +131,8 @@ impl Piece {
         let (ac, bd) = ([c.x - a.x, c.y - a.y], [d.x - b.x, d.y - b.y]);
         let area = ac[0] * bd[1] - bd[0] * ac[1];
         let per = 1.0 / area;
-        self.lines = [least(corners, |c| c.y), most(corners, |c| c.y)].map(|y| line(y).clamp(0.0, count) as u32);
+        let in_picture = |y: f32| line(y).clamp(0.0, count) as u32;
+        self.lines = [in_picture(least(corners, |c| c.y)), in_picture(most(corners, |c| c.y))];
         if !per.is_finite() || self.lines[0] >= self.lines[1] {
             return false;
         }
@@ -252,13 +253,25 @@ impl Piece {
     /// What one sees at the samples of the block there, line by line.
     #[inline(always)]
     pub fn seen(&self, x: f32, y: f32) -> [Ix8; LINES] {
-        if self.gentle { [self.pixels(x, y); LINES] } else { from_fn(|l| self.turned(x + ACROSS[l], y + DOWN[l])) }
+        if self.gentle {
+            return [self.pixels(x, y); LINES];
+        }
+        let [right, up] = &self.faces;
+        let (first_right, first_up) = (along(right, x, y), along(up, x, y));
+        let more = |s: &Slope, l: usize| s[1] * ACROSS[l] + s[2] * DOWN[l];
+        from_fn(|l| self.facing(first_right + more(right, l), first_up + more(up, l)))
     }
 
     #[inline(always)]
     fn turned(&self, x: f32, y: f32) -> Ix8 {
-        let [right, up] = self.faces.each_ref().map(|s| along(s, x, y).clamp(0.0, 255.0).to_int());
-        Ix8::splat(self.what as i32) | right.shl::<8>() | up
+        self.facing(along(&self.faces[0], x, y), along(&self.faces[1], x, y))
+    }
+
+    /// What one sees where it faces so far right and up.
+    #[inline(always)]
+    fn facing(&self, right: Fx8, up: Fx8) -> Ix8 {
+        let byte = |v: Fx8| v.clamp(0.0, 255.0).to_int();
+        Ix8::splat(self.what as i32) | byte(right).shl::<8>() | byte(up)
     }
 }
 

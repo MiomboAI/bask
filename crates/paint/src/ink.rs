@@ -252,8 +252,5 @@ impl Paints {
 #[inline(always)]
 fn write(c: V3x8, out: &mut [u8]) {
     let byte = |v: Fx8| v.saturate().mul_add(Fx8::splat(255.0), Fx8::splat(0.5)).to_int();
-    let all = (byte(c.x) | byte(c.y).shl::<8>() | byte(c.z).shl::<16>()).to_array();
-    for (px, c) in out.chunks_exact_mut(3).zip(all) {
-        px.copy_from_slice(&c.to_le_bytes()[..3]);
-    }
+    (byte(c.x) | byte(c.y).shl::<8>() | byte(c.z).shl::<16>()).store24(out);
 }

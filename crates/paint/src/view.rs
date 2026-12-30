@@ -2,7 +2,7 @@
 
 use crate::clip::{clipped, Point};
 use crate::ink::Depth;
-use crate::piece::Corner;
+use crate::piece::{least, most, Corner};
 use crate::raster::{Raster, Turn};
 use em_base::{Aabb, Fx8, Xf, LANES, V3, V3x8};
 use em_geo::Mesh;
@@ -187,11 +187,13 @@ impl Plate {
             let d = mesh.tri.get(t + 1).filter(|n| n[0] == a && n[1] == c && number(t + 1) == own).map(|n| n[2]);
             t += 1;
             let Some(own) = own else { continue };
-            if let Some(d) = d.filter(|&d| self.fits([a, b, c, d].map(|k| &to.corners[base + k as usize]))) {
+            let first = base as u32;
+            let (a, b, c) = (first + a, first + b, first + c);
+            if let Some(d) = d.map(|d| first + d).filter(|&d| self.fits(to.between([a, b, c, d]))) {
                 t += 1;
-                self.add([a, b, c, d].map(|k| base as u32 + k), 4, (mesh, &m), base, sides, own, to);
+                self.add([a, b, c, d], 4, (mesh, &m), base, sides, own, to);
             } else {
-                self.add([a, b, c, c].map(|k| base as u32 + k), 3, (mesh, &m), base, sides, own, to);
+                self.add([a, b, c, c], 3, (mesh, &m), base, sides, own, to);
             }
         }
     }
@@ -215,11 +217,9 @@ impl Plate {
     /// Hand on a piece with so many corners, or what of it is in the picture.
     #[inline(always)]
     fn add(&self, all: [u32; 4], count: usize, (mesh, m): (&Mesh, &Xf), base: usize, sides: Sides, number: u32, to: &mut Raster) {
-        let q = all.map(|k| to.corners[k as usize]);
-        let least = |get: fn(&Corner) -> f32| get(&q[0]).min(get(&q[1])).min(get(&q[2])).min(get(&q[3]));
-        let most = |get: fn(&Corner) -> f32| get(&q[0]).max(get(&q[1])).max(get(&q[2])).max(get(&q[3]));
-        let (left, right, top, low) = (least(|c| c.x), most(|c| c.x), least(|c| c.y), most(|c| c.y));
-        if least(|c| c.near) <= 0.0 || left.min(top) < -FAR || right.max(low) > FAR {
+        let q = to.between(all);
+        let (left, right, top, low) = (least(q, |c| c.x), most(q, |c| c.x), least(q, |c| c.y), most(q, |c| c.y));
+        if least(q, |c| c.near) <= 0.0 || left.min(top) < -FAR || right.max(low) > FAR {
             let whole: Vec<Point> = all[..count].iter().map(|&k| {
                 let c = &to.corners[k as usize];
                 Point { p: m.point(mesh.p[k as usize - base]), right: c.right, up: c.up }
@@ -242,12 +242,12 @@ impl Plate {
     /// Hand on a piece that is in the picture, and which side of it one sees.
     #[inline(always)]
     fn hand(&self, all: [u32; 4], sides: Sides, number: u32, to: &mut Raster) {
-        let [a, b, c, d] = all.map(|k| &to.corners[k as usize]);
+        let q = to.between(all);
+        let [a, b, c, d] = q;
         let area = (c.x - a.x) * (d.y - b.y) - (d.x - b.x) * (c.y - a.y);
         let behind = (area > 0.0) != sides.turned;
         if sides.both || !behind {
-            let nearest = a.near.max(b.near).max(c.near).max(d.near);
-            to.add(all, number, if behind { Turn::Last } else if nearest < sides.middle { Turn::Second } else { Turn::First });
+            to.add(all, number, if behind { Turn::Last } else if most(q, |c| c.near) < sides.middle { Turn::Second } else { Turn::First });
         }
     }
 
