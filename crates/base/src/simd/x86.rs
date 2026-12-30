@@ -113,6 +113,15 @@ pub(super) fn store3([x, y, z]: [Fx8; 3], s: &mut [V3; 8]) {
     }
 }
 
+/// Eight numbers side by side from `N` places in `s`: the first at `first`, the
+/// others `apart` from each other.
+#[inline(always)]
+pub fn loads<const N: usize>(s: &[f32], first: usize, apart: usize) -> [Fx8; N] {
+    // The first two keep the sum from running over.
+    assert!(apart <= s.len() / N && first <= s.len() && first + (N - 1) * apart + 8 <= s.len());
+    std::array::from_fn(|k| unsafe { Fx8(_mm256_loadu_ps(s.as_ptr().add(first + k * apart))) })
+}
+
 /// The twelve numbers of eight transforms, as columns.
 #[inline(always)]
 pub(super) fn load12(m: [&Xf; 8]) -> [Fx8; 12] {

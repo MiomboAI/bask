@@ -89,9 +89,86 @@ pub fn glow(l: &Light) -> Glow {
 
 /// Aim from eight places `p` at the points `(u, v)` of a light each.
 #[inline(always)]
-pub fn aim(at: [&Target; LANES], p: V3x8, (u, v): (Fx8, Fx8)) -> Aims {
-    let row = |k: usize| columns8(at.map(|t| &t.0[k]));
+pub fn aim(at: [&Target; LANES], p: V3x8, uv: (Fx8, Fx8)) -> Aims {
+    aim_by(|k| columns8(at.map(|t| &t.0[k])), p, uv)
+}
+
+/// The same for one light.
+#[inline(always)]
+pub fn aim_at_one(t: &Target, p: V3x8, uv: (Fx8, Fx8)) -> Aims {
+    aim_by(|k| t.0[k].map(Fx8::splat), p, uv)
+}
+
+/// Aim at the point of a light that stands for all of it in the middle of a lobe around the
+/// directions `d` that fills the solid angle `lobe`: the nearest one if that is narrow, and
+/// the light's own middle if it is wide.
+#[inline(always)]
+pub fn aim_near(t: &Target, p: V3x8, d: V3x8, lobe: Fx8) -> Aims {
+    let row = |k: usize| t.0[k].map(Fx8::splat);
+    let [cx, cy, cz, area, nx, ny, nz, _] = row(0);
+    let [ex, ey, ez, curved, r2, near, ..] = row(2);
+    let (c, one) = (V3x8::new(cx, cy, cz), Fx8::one());
+    if r2.gt(Fx8::zero()).any() {
+        let to = c - p * near;
+        let far2 = to.len2();
+        let (axis, sin2) = (to / far2.sqrt(), r2 / far2);
+        let gap = cone_gap(sin2);
+        // Turned from there towards the axis until it lies in the cone.
+        let cos = d.dot(axis);
+        let across = (d - axis * cos).norm();
+        let rim = axis * gap.inv() + across * sin2.min(one).sqrt();
+        let d = V3x8::select(cos.ge(gap.inv()), d, rim);
+        let d = V3x8::mix(axis, d, gap * TAU / (gap * TAU + lobe)).norm();
+        let outside = near.eq(Fx8::zero()) | far2.gt(r2 * 1.0001);
+        let dist = near.gt(Fx8::zero()).select((far2 - r2).max(Fx8::zero()).sqrt(), Fx8::splat(f32::INFINITY));
+        return Aims { d, dist, radiance: V3x8::new(ex, ey, ez), pdf: outside.select((gap * TAU).recip(), Fx8::zero()) };
+    }
+    let [ux, uy, uz, _, vx, vy, vz, _] = row(1);
+    let (n, u, v) = (V3x8::new(nx, ny, nz), V3x8::new(ux, uy, uz), V3x8::new(vx, vy, vz));
+    let to = c - p;
+    // Where a way leads past it one follows it far out.
+    let (toward, far) = (d.dot(n), to.len2().sqrt() * 8.0);
+    let way = to.dot(n) / toward;
+    let way = (toward.lt(Fx8::splat(-1e-4)) & way.lt(far)).select(way, far);
+    let q = d * way - to;
+    let (x, y) = (q.dot(u) / u.len2(), q.dot(v) / v.len2());
+    let k = (x.sq() + y.sq()).sqrt().max(one).recip();
+    let disc = curved.gt(Fx8::zero());
+    let share = share_of(area, to, n, lobe);
+    on_face(&row, p, (disc.select(x * k, x.clamp(-1.0, 1.0)) * share, disc.select(y * k, y.clamp(-1.0, 1.0)) * share))
+}
+
+/// How much of a lobe that fills the solid angle `lobe` a flat light would fill whose
+/// middle is `to` away, if it filled as much as it can: 1 if that is all.
+#[inline(always)]
+pub fn share_of(area: Fx8, to: V3x8, n: V3x8, lobe: Fx8) -> Fx8 {
+    let far2 = to.len2().max(Fx8::splat(1e-8));
+    let fills = area * to.dot(n).abs() / (far2 * far2.sqrt());
+    fills / (fills + lobe).max(Fx8::splat(1e-12))
+}
+
+/// Aim at the points `(x, y)` of flat lights, as `Target` counts them.
+#[inline(always)]
+fn on_face(row: &impl Fn(usize) -> [Fx8; 8], p: V3x8, (x, y): (Fx8, Fx8)) -> Aims {
     let [cx, cy, cz, area, nx, ny, nz, narrow] = row(0);
+    let [ux, uy, uz, middle, vx, vy, vz, edge] = row(1);
+    let [ex, ey, ez, ..] = row(2);
+    let to = V3x8::new(cx, cy, cz) + V3x8::new(ux, uy, uz) * x + V3x8::new(vx, vy, vz) * y - p;
+    let far2 = to.len2().max(Fx8::splat(1e-8));
+    let dist = far2.sqrt();
+    let d = to / dist;
+    let lean = -d.dot(V3x8::new(nx, ny, nz));
+    let mut shine = middle - edge * (x.sq() + y.sq());
+    if narrow.gt(Fx8::zero()).any() {
+        shine *= lean.max(Fx8::splat(1e-6)).powf(narrow);
+    }
+    let pdf = lean.gt(Fx8::splat(1e-4)).select(far2 / (area * lean), Fx8::zero());
+    Aims { d, dist, radiance: V3x8::new(ex, ey, ez) * shine, pdf }
+}
+
+#[inline(always)]
+fn aim_by(row: impl Fn(usize) -> [Fx8; 8], p: V3x8, (u, v): (Fx8, Fx8)) -> Aims {
+    let [cx, cy, cz, ..] = row(0);
     let [ex, ey, ez, curved, r2, near, flat, _] = row(2);
     let (c, emit) = (V3x8::new(cx, cy, cz), V3x8::new(ex, ey, ez));
     let zero = Fx8::zero();
@@ -100,20 +177,9 @@ pub fn aim(at: [&Target; LANES], p: V3x8, (u, v): (Fx8, Fx8)) -> Aims {
 
     let mut out = Aims { d: V3x8::zero(), dist: zero, radiance: V3x8::zero(), pdf: zero };
     if !round.all() {
-        let [ux, uy, uz, middle, vx, vy, vz, edge] = row(1);
         let (disc, s) = (curved.gt(zero), u.sqrt());
         let (x, y) = (disc.select(s * cos, u * 2.0 - 1.0), disc.select(s * sin, v * 2.0 - 1.0));
-        let to = c + V3x8::new(ux, uy, uz) * x + V3x8::new(vx, vy, vz) * y - p;
-        let far2 = to.len2().max(Fx8::splat(1e-8));
-        let dist = far2.sqrt();
-        let d = to / dist;
-        let lean = -d.dot(V3x8::new(nx, ny, nz));
-        let mut shine = middle - edge * (x.sq() + y.sq());
-        if narrow.gt(zero).any() {
-            shine *= lean.max(Fx8::splat(1e-6)).powf(narrow);
-        }
-        let pdf = lean.gt(Fx8::splat(1e-4)).select(far2 / (area * lean), zero);
-        out = Aims { d, dist, radiance: emit * shine, pdf };
+        out = on_face(&row, p, (x, y));
     }
     if round.any() {
         let to = c - p * near;

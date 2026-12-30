@@ -20,7 +20,7 @@ mod spot;
 mod sun;
 mod uneven;
 
-use crate::frame::{Frame, Overlay, Settings};
+use crate::frame::{Overlay, Settings};
 use crate::lens::Lens;
 use crate::media;
 use crate::prepare::Prepared;
@@ -63,6 +63,8 @@ pub struct Bokeh {
     specks: Vec<usize>,
     /// By item.
     drawn: Vec<Option<Drawn>>,
+    /// Are lamps shown as they are in the middle of the exposure only?
+    once: bool,
 }
 
 #[derive(Copy, Clone, PartialEq)]
@@ -77,7 +79,7 @@ impl Bokeh {
     /// For pictures `w` pixels wide, with the `sun` in the sky.
     pub fn new(scene: &Scene, sun: Option<Light>, w: usize) -> Bokeh {
         if scene.camera.panorama {
-            return Bokeh { drawn: vec![None; scene.items.len()], ..Bokeh::default() };
+            return Bokeh::none(scene);
         }
         let (lens, pixel) = (Lens::new(&scene.camera), 2.0 / w as f32);
         let is_lost = |s: &Spot| s.is_lost(&lens, pixel);
@@ -102,7 +104,21 @@ impl Bokeh {
         let drawn: Vec<_> = (0..scene.items.len()).map(kind).collect();
         let specks = (0..drawn.len()).filter(|&i| drawn[i] == Some(Drawn::Speck)).collect();
         let sun = sun.filter(|sun| Spot::of_sun(&scene.camera, sun, 0.5).is_some_and(|s| is_lost(&s)));
-        Bokeh { sun, lamps, specks, drawn }
+        Bokeh { sun, lamps, specks, drawn, once: false }
+    }
+
+    /// The same for a sketch: nothing but lamps and the sun, in the middle of the exposure.
+    pub fn lamps(scene: &Scene, sun: Option<Light>, w: usize) -> Bokeh {
+        let mut all = Bokeh { once: true, ..Bokeh::new(scene, sun, w) };
+        for i in std::mem::take(&mut all.specks) {
+            all.drawn[i] = None;
+        }
+        all
+    }
+
+    /// Where none is drawn.
+    pub fn none(scene: &Scene) -> Bokeh {
+        Bokeh { drawn: vec![None; scene.items.len()], ..Bokeh::default() }
     }
 
     /// Is this item a lamp whose direct image is drawn here, and that the camera looks
@@ -134,18 +150,19 @@ impl Bokeh {
         self.drawn[item] == Some(Drawn::Speck)
     }
 
-    /// Lay them over a picture of everything else.
-    pub fn draw(&self, r: &Prepared, set: &Settings, f: &mut Frame) {
+    /// What lies over a picture of everything else, or nothing at all. A pixel of that is
+    /// mostly as bright as `usual`.
+    pub fn draw(&self, r: &Prepared, set: &Settings, usual: impl FnOnce() -> f32) -> Vec<Overlay> {
         let (w, h, cam) = (set.w, set.h, &r.scene.camera);
         let lens = Lens::new(cam);
         let mut spots: Vec<Spot> = self.shining(r, set).into_iter().map(|s| s.eased(&lens, 2.0 / w as f32)).collect();
         if !self.specks.is_empty() {
-            spots.extend(speck::spots(r, set, &self.specks, f.usual()));
+            spots.extend(speck::spots(r, set, &self.specks, usual()));
         }
         if spots.is_empty() {
-            return;
+            return vec![];
         }
-        f.overlay.resize(w * h, Overlay::NOTHING);
+        let mut over = vec![Overlay::NOTHING; w * h];
         // What a row shows of a thing that stands still is drawn together.
         let together: Vec<&[Spot]> = spots.chunk_by(|a, b| a.when.turn.is_some() && b.when.turn == a.when.turn && b.when.rank == a.when.rank + 1).collect();
         let discs: Vec<Disc> = par::map(together.len(), |i| Disc::new(together[i], r, &lens, (w, h)));
@@ -154,7 +171,7 @@ impl Bokeh {
         for some in batches(lamps.iter().map(kept), AT_ONCE) {
             let lamps = &lamps[some];
             let hidden = Hidden::all(lamps, r, (w, h));
-            par::chunks_mut(&mut f.overlay, w * BAND, |band, lines| {
+            par::chunks_mut(&mut over, w * BAND, |band, lines| {
                 let here = |d: &&Disc| d.rows.start < (band + 1) * BAND && d.rows.end > band * BAND;
                 for (discs, hidden) in lamps.iter().zip(&hidden) {
                     for disc in discs.iter().filter(here) {
@@ -165,6 +182,7 @@ impl Bokeh {
                 }
             });
         }
+        over
     }
 
     /// The lamps and the sun, some times each.
@@ -172,7 +190,7 @@ impl Bokeh {
         let mut spots = vec![];
         let mut add = |at: &dyn Fn(f32) -> Option<Spot>, uneven: Uneven, light: &dyn Fn(&Spot) -> V3| {
             let far = at(0.0).zip(at(1.0)).map_or(0.0, |(a, b)| a.way(&b) * 0.5 * set.w as f32);
-            for when in instants(far) {
+            for when in if self.once { vec![When::ONCE] } else { instants(far) } {
                 let Some(mut spot) = at(when.s) else { continue };
                 (spot.light, spot.seed) = (light(&spot) / when.of as f32, set.seed);
                 (spot.when, spot.uneven) = (when, uneven);

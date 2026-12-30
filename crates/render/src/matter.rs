@@ -4,10 +4,10 @@ use crate::bodies::Inside;
 use crate::media::Within;
 use crate::veils::Veils;
 use em_base::hash::{mix32, unit};
-use em_base::V3;
+use em_base::{Fx8, Mx8, LANES, V3};
 use em_field::Machine;
-use em_geo::{Hit, Lines, Packet, Placed, Ray, World};
-use em_scene::{Item, Material};
+use em_geo::{Hit, Lines, Packet, Placed, Ray, Rays, World};
+use em_scene::{Item, Material, Slot};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -27,6 +27,8 @@ pub struct Matter {
     veils: Veils,
     /// Items that the camera does not show.
     unseen: Vec<bool>,
+    /// Those that light goes through as if they were not there.
+    clear: Vec<bool>,
 }
 
 /// What a line of sight heads for.
@@ -98,8 +100,19 @@ impl Between {
 }
 
 impl Matter {
+    /// The same if light goes through clear things as if they were not there, for
+    /// those who do not follow where it goes.
+    pub fn plain<'a>(items: impl Iterator<Item = &'a Item>, time: f32) -> Matter {
+        Matter::of(items, time, |_| false, |i| i.materials.iter().all(|m| m.drives(Slot::Clear)))
+    }
+
     /// Rays pass by the items that are `apart`, unless they look for them.
     pub fn new<'a>(items: impl Iterator<Item = &'a Item>, time: f32, apart: impl Fn(usize) -> bool) -> Matter {
+        Matter::of(items, time, apart, |_| false)
+    }
+
+    /// Those that are `clear` throw no shadow.
+    fn of<'a>(items: impl Iterator<Item = &'a Item>, time: f32, apart: impl Fn(usize) -> bool, clear: impl Fn(&Item) -> bool) -> Matter {
         let items: Vec<&Item> = items.collect();
         let mut seen: HashMap<*const Material, u32> = HashMap::new();
         let (mut materials, mut item_slots, mut slots) = (vec![], vec![], vec![]);
@@ -118,7 +131,7 @@ impl Matter {
         Matter {
             veils: Veils::new(veils.map(|i| (i as u32, placed(items[i])))),
             world: World::new(
-                (0..).zip(&items).map(|(k, i)| placed(i).shadowless(i.no_shadow || is_veil(i)).aside(apart(k))).collect(),
+                (0..).zip(&items).map(|(k, i)| placed(i).shadowless(i.no_shadow || is_veil(i) || clear(i)).aside(apart(k))).collect(),
             ),
             looks: materials.iter().map(|m| m.program.cost()).collect(),
             materials,
@@ -128,7 +141,25 @@ impl Matter {
             ids: items.iter().map(|i| unit(mix32(i.id as u32))).collect(),
             time,
             unseen: items.iter().map(|i| i.off_camera).collect(),
+            clear: items.iter().map(|i| clear(i)).collect(),
         }
+    }
+
+    /// What rays meet if light goes through clear things as if they were not there.
+    pub fn meet(&self, rays: Rays, s: Fx8) -> [Hit; LANES] {
+        /// Faces of clear things that they go through at the most.
+        const FACES: u32 = 8;
+        let mut hits = self.world.hit_together(rays, s);
+        for _ in 0..FACES {
+            let through = Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((hits[l].item != Hit::NONE && self.clear[hits[l].item as usize]) as u32) << l));
+            if !through.any() {
+                break;
+            }
+            let on = Fx8::from_array(hits.map(|h| h.t)) * 1.0001 + 1e-3;
+            let next = self.world.hit_together(Rays { tmin: on, ..rays }.only(through), s);
+            through.each().for_each(|l| hits[l] = next[l]);
+        }
+        hits
     }
 
     /// Index into `materials` for a mesh slot of an item.

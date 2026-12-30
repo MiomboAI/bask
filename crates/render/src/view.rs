@@ -7,8 +7,8 @@ use crate::frame::Settings;
 use crate::matter::Matter;
 use crate::media::offset;
 use em_base::hash::Rng;
-use em_base::{v3, Fx8, LANES, V3};
-use em_geo::{Hit, Ray, Rays, World};
+use em_base::{v3, Fx8, V3x8, LANES, V3};
+use em_geo::{Hit, Met, Near, Ray, Rays, World};
 use em_scene::{Camera, Scene};
 use std::f32::consts::{PI, TAU};
 
@@ -45,6 +45,13 @@ impl View<'_> {
             }
         }
         hits
+    }
+
+    /// The same for rays from one point to a small part of the picture, all at the
+    /// shutter time `s`, where everything is taken but what rushes by.
+    /// All items are told that are seen between the directions `rim` around them.
+    pub fn fan<const N: usize>(&self, world: &World, o: V3, d: &[V3x8; N], rim: Option<V3x8>, s: f32) -> ([Met; N], Near) {
+        world.fan(o, d, rim, s, |i| !self.through[Cast::Rest as usize][i as usize])
     }
 
     /// The same, and how far from the lens the last thing is that the camera

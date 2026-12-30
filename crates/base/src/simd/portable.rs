@@ -61,6 +61,13 @@ pub(super) fn store3([x, y, z]: [Fx8; 3], s: &mut [V3; 8]) {
     *s = from_fn(|l| V3::new(x.0[l], y.0[l], z.0[l]));
 }
 
+/// Eight numbers side by side from `N` places in `s`: the first at `first`, the
+/// others `apart` from each other.
+#[inline(always)]
+pub fn loads<const N: usize>(s: &[f32], first: usize, apart: usize) -> [Fx8; N] {
+    from_fn(|k| Fx8::load(&s[first + k * apart..]))
+}
+
 /// The twelve numbers of eight transforms, as columns.
 #[inline(always)]
 pub(super) fn load12(m: [&Xf; 8]) -> [Fx8; 12] {

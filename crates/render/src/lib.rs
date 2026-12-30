@@ -37,6 +37,7 @@ pub mod regain;
 pub mod rush;
 pub mod scenery;
 pub mod shafts;
+pub mod sketch;
 pub mod sky;
 pub mod sparks;
 mod strays;
@@ -73,7 +74,7 @@ pub(crate) fn picture(ready: &Prepared, set: &Settings) -> Frame {
     f.rush = ready.rush.parts().iter().map(|part| cut(ready, set, *part)).collect();
     f.items = ready.scene.items.iter().map(|i| (i.id, i.xf[0].lerp(&i.xf[1], 0.5))).collect();
     f.camera = ready.scene.camera.clone();
-    ready.bokeh.draw(ready, set, &mut f);
+    f.overlay = ready.bokeh.draw(ready, set, || f.usual());
     f
 }
 

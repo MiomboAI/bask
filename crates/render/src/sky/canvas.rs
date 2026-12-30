@@ -3,7 +3,7 @@
 //! does not matter which thread happens to ask for it first.
 
 use crate::env::{dir_to_uv, uv_to_dir};
-use em_base::{par, V3};
+use em_base::{par, Fx8, V3x8, V3};
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
@@ -57,6 +57,9 @@ impl Tile {
 
 pub trait Paint: Send + Sync {
     fn paint(&self, tile: &Tile) -> Vec<Layer>;
+    /// Light from eight directions above the horizon and the share that comes through, in
+    /// the detail that `width` radians show.
+    fn glance(&self, d: V3x8, width: f32) -> (V3x8, Fx8);
 }
 
 /// The upper half of the dome; nothing is painted below the horizon.
@@ -72,6 +75,11 @@ impl Canvas {
             (0..across * across / 4).map(|_| OnceLock::new()).collect()
         };
         Canvas { painter: Box::new(painter), levels: (0..LEVELS).map(tiles).collect() }
+    }
+
+    /// What `Paint::glance` tells, with nothing painted.
+    pub fn glance(&self, d: V3x8, width: f32) -> (V3x8, Fx8) {
+        self.painter.glance(d, width)
     }
 
     /// Tile `i` of a level, painted now if nobody has looked there before.
@@ -124,6 +132,9 @@ mod tests {
         fn paint(&self, tile: &Tile) -> Vec<Layer> {
             tile.directions().into_iter().map(|light| Layer { light, pass: 0.5 }).collect()
         }
+        fn glance(&self, d: V3x8, _: f32) -> (V3x8, Fx8) {
+            (d, Fx8::splat(0.5))
+        }
     }
 
     #[test]
@@ -145,6 +156,9 @@ mod tests {
         fn paint(&self, tile: &Tile) -> Vec<Layer> {
             self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             vec![Layer::CLEAR; tile.directions().len()]
+        }
+        fn glance(&self, _: V3x8, _: f32) -> (V3x8, Fx8) {
+            (V3x8::zero(), Fx8::one())
         }
     }
 
@@ -171,6 +185,9 @@ mod tests {
     impl Paint for Edge {
         fn paint(&self, tile: &Tile) -> Vec<Layer> {
             tile.directions().into_iter().map(|d| Layer { light: V3::splat(if d.x > 0.1 { 1.0 } else { 0.0 }), pass: 0.0 }).collect()
+        }
+        fn glance(&self, d: V3x8, _: f32) -> (V3x8, Fx8) {
+            (V3x8::gray(d.x.gt(Fx8::splat(0.1)).select(Fx8::one(), Fx8::zero())), Fx8::zero())
         }
     }
 

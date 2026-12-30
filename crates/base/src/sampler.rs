@@ -103,6 +103,18 @@ impl Sampler8 {
     }
 }
 
+/// Three numbers in [0, 1) for each index of the plain sequence, in the way
+/// `way` of several: what the last digits of the index say of a number is the
+/// same whatever stands before them.
+#[inline(always)]
+pub fn plain(index: Ix8, way: u32) -> [Fx8; 3] {
+    let each = [index, sobol1_rev(index), sobol2_rev(index)];
+    std::array::from_fn(|k| {
+        let turned = hash::combine(way, k as u32);
+        (each[k].reverse_bits() ^ Ix8::splat(turned as i32)).shr::<8>().to_float() * (1.0 / 16_777_216.0)
+    })
+}
+
 /// Numbers in [0, 1) for sample `index`, for single paths that would leave
 /// most lanes of a `Sampler8` empty. As the index goes on, each of the first
 /// three fills the line evenly, and the last two together fill the square.

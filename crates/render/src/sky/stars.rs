@@ -93,4 +93,9 @@ impl Paint for Stars {
         }
         out
     }
+
+    /// All of it but the stars.
+    fn glance(&self, d: V3x8, width: f32) -> (V3x8, Fx8) {
+        (glow(d, width), Fx8::one())
+    }
 }

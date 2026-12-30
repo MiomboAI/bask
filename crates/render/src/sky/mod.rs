@@ -8,8 +8,8 @@ mod stars;
 use air::Air;
 use canvas::{Canvas, Layer};
 use clouds::Clouds;
-use crate::env::{EnvMap, SUN_ANGLE};
-use em_base::{v3, Fx8, V3x8, LANES, V3};
+use crate::env::{texel_dir, EnvMap, SUN_ANGLE};
+use em_base::{par, v3, Fx8, Image, V3x8, LANES, V3};
 use em_scene::Sky;
 use stars::Stars;
 use std::f32::consts::TAU;
@@ -24,6 +24,8 @@ const DISC: f32 = SUN_ANGLE / 12.0;
 
 /// Texels of the map of a sky once around the horizon.
 const AROUND: usize = 512;
+/// The same for those who only want to know how bright it is there.
+const FEW: usize = 64;
 
 /// A solved sky. Everything in it depends on the weather and the place of
 /// the sun only, so one dome serves all frames of a shot.
@@ -60,6 +62,25 @@ impl Dome {
         let texel = TAU / AROUND as f32;
         [&self.clouds, &self.stars].into_iter().flatten().for_each(|c| c.complete(texel));
         EnvMap::paint(AROUND, AROUND / 2, |d| self.radiance(d, Fx8::splat(texel), V3::ZERO))
+    }
+
+    /// The same with few texels, for which nothing has to be painted before.
+    pub fn rough_map(&self) -> EnvMap {
+        let (w, h, texel) = (FEW, FEW / 2, TAU / FEW as f32);
+        let eight = |x: usize, y: usize| {
+            let d = V3x8::from_lanes(|l| texel_dir(x + l, y, w, h));
+            let mut back = self.air.sky8(d);
+            if y >= h / 2 {
+                return V3x8::mix(back, V3x8::splat(self.dull), Fx8::splat(self.deck)).to_lanes();
+            }
+            if let Some(s) = &self.stars {
+                back += s.glance(d, texel).0;
+            }
+            let (light, pass) = self.clouds.as_ref().map_or((V3x8::zero(), Fx8::one()), |c| c.glance(d, texel));
+            (light + back * pass).to_lanes()
+        };
+        let rows = par::map(h, |y| (0..w).step_by(LANES).flat_map(|x| eight(x, y)).collect::<Vec<_>>());
+        EnvMap::new(Image { w, h, px: rows.concat() })
     }
 
     /// Radiance from directions `d` resolved to about `width` radians, without

@@ -8,7 +8,7 @@ use crate::caustics::Caustics;
 use crate::clouds::Clouds;
 use crate::env::{EnvMap, SUN_ANGLE};
 use crate::frame::{Frame, Settings};
-use crate::gaps::gaps;
+use crate::gaps::{gaps, is_open};
 use crate::glow::Glow;
 use crate::lights::{Lights, Luminous};
 use crate::matter::{Goal, Matter, Sight};
@@ -29,6 +29,9 @@ use em_scene::{Backdrop, Env, Haze, Light, LightShape, Scene, Sky};
 use std::f32::consts::PI;
 use std::sync::Arc;
 
+/// Windows that a sketch looks through one by one.
+const WINDOWS: usize = 12;
+
 /// Turns a noisy frame into clean radiance.
 pub type Filter = fn(&Frame) -> Vec<V3>;
 
@@ -42,9 +45,16 @@ pub struct ShotCache {
     /// How many paths the whole shot takes, and so how much care the work
     /// done once for all of it deserves.
     pub paths: u64,
-    sky: Option<(Sky, Arc<EnvMap>, Arc<Dome>)>,
+    sky: Option<Solved>,
     map: Option<(usize, Arc<EnvMap>)>,
     backdrop: Option<(Arc<Backdrop>, Outside)>,
+}
+
+/// A sky, and the maps that have been made of it: a full one and a rough one.
+struct Solved {
+    of: Sky,
+    dome: Arc<Dome>,
+    maps: [Option<Arc<EnvMap>>; 2],
 }
 
 /// Everything that lights a scene from outside.
@@ -143,6 +153,31 @@ impl<'a> Prepared<'a> {
         r
     }
 
+    /// The same for a sketch: what guides the search for light and what is worked
+    /// out beforehand for the sake of many paths is left out.
+    pub fn for_sketch(scene: &'a Scene, cache: &mut ShotCache, set: &Settings) -> Prepared<'a> {
+        let outside = cache.surroundings(&scene.env, true);
+        let bokeh = Bokeh::lamps(scene, outside.sunlight(), set.w);
+        let rush = Rush::default();
+        let matter = Matter::plain(scene.items.iter(), scene.time);
+        let view = View::new(scene, &bokeh, &rush, set);
+        let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
+        let lamps = [&scene.lights[..], &clouds.lamps].concat();
+        let mut gaps = if outside.env.is_some() && !is_open(&matter, view.eye()) { gaps(&matter, &view) } else { vec![] };
+        gaps.truncate(WINDOWS);
+        for g in &mut gaps {
+            // Outwards.
+            if g.normal().dot(g.c - view.eye()) < 0.0 {
+                std::mem::swap(&mut g.u, &mut g.v);
+            }
+        }
+        let lights = Lights::new(&lamps, Luminous::default(), &outside, &gaps, None, |_, _| 1.0);
+        let Outside { sky, scenery, drift, .. } = outside;
+        let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
+        let (outlook, bounced, blurred, airlight) = (Outlook::default(), Bounced::default(), Blurred::default(), Airlight::default());
+        Prepared { scene, view, matter, gaps, lights, outlook, sky, drift, room: None, bokeh, rush, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts: None, airlight, blunt: scene.haze.map(|h| h.blunt()) }
+    }
+
     /// The haze as the lens sees it, or as something does that is lit by it.
     pub fn haze(&self, sharp: bool) -> Option<&Haze> {
         if sharp { self.scene.haze.as_ref() } else { self.blunt.as_ref() }
@@ -230,17 +265,20 @@ impl ShotCache {
     }
 
     pub(crate) fn environment(&mut self, env: &Env) -> Outside {
+        self.surroundings(env, false)
+    }
+
+    /// The same; if `roughly`, no more is known of a sky than how bright it is where.
+    fn surroundings(&mut self, env: &Env, roughly: bool) -> Outside {
         match env {
             Env::Uniform(c) if c.max_comp() <= 0.0 => Outside::default(),
             Env::Uniform(c) => Outside { env: Some(Arc::new(EnvMap::paint(4, 2, |_| V3x8::splat(*c)))), ..Outside::default() },
             Env::Sky(s) => {
                 // The wind only shifts what has been painted already.
                 let still = Sky { drift: V3::ZERO, ..s.clone() };
-                if self.sky.as_ref().is_none_or(|(k, ..)| *k != still) {
-                    let dome = Dome::new(&still);
-                    self.sky = Some((still, Arc::new(dome.map()), Arc::new(dome)));
-                }
-                let (_, map, dome) = self.sky.as_ref().unwrap();
+                let known = self.sky.take().filter(|k| k.of == still);
+                let Solved { dome, maps, .. } = self.sky.insert(known.unwrap_or_else(|| Solved { dome: Arc::new(Dome::new(&still)), of: still, maps: [None, None] }));
+                let map = maps[roughly as usize].get_or_insert_with(|| Arc::new(if roughly { dome.rough_map() } else { dome.map() }));
                 let direct = dome.direct();
                 let sun = (direct.luma() > 0.0).then_some((s.sun, direct));
                 Outside { env: Some(map.clone()), sun, sky: Some(dome.clone()), drift: s.drift, scenery: None }

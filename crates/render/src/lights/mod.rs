@@ -20,6 +20,7 @@ use std::sync::Arc;
 use tree::{Picked, Tree, View, Worth};
 
 pub(crate) use lamp::beam;
+pub use lamp::share_of;
 pub use luminous::Luminous;
 pub(crate) use tree::narrowness;
 pub use tree::{Facing, Glow, Sees, BRANCHES};
@@ -212,9 +213,51 @@ impl Lights {
         self.at(V3x8::splat(p), &Facing::matte(V3x8::zero())).view.total().lane(0)
     }
 
+    /// Looks at the points `at` of light `i`, as `Lit::sample` would have them if it
+    /// were the only one.
+    #[inline(always)]
+    pub fn at_one(&self, i: u32, p: V3x8, at: (Fx8, Fx8)) -> Looks {
+        Looks::at(lamp::aim_at_one(&self.targets[i as usize], p, at), Ix8::splat(i as i32))
+    }
+
+    /// The same at that point of it which is seen nearest to `d`, or rather in its middle if
+    /// the `lobe` around `d` is a wide one.
+    #[inline(always)]
+    pub fn near(&self, i: u32, p: V3x8, d: V3x8, lobe: Fx8) -> Looks {
+        Looks::at(lamp::aim_near(&self.targets[i as usize], p, d, lobe), Ix8::splat(i as i32))
+    }
+
+    /// Does a ray from `p` along `d` leave through an opening before it has come `far`?
+    pub fn lead_out(&self, p: V3, d: V3, far: f32) -> bool {
+        self.openings.lead(p, d, far)
+    }
+
+    /// The same at another light from each place.
+    #[inline(always)]
+    pub fn at_each(&self, i: &[u32; LANES], p: V3x8, at: (Fx8, Fx8)) -> Looks {
+        Looks::at(lamp::aim(i.map(|i| &self.targets[i as usize]), p, at), Ix8::load(i))
+    }
+
     /// Radiance that light `i` sends along `d` to a place at distance `t`.
     pub fn radiance(&self, i: u32, p: V3, d: V3, t: f32) -> V3 {
         lamp::met(&self.list[i as usize], p, d, t).0
+    }
+
+    /// Light from outside the scene, but for that of the sun, from the directions
+    /// `d`: roughly, for those that only want to know how bright it is there.
+    pub fn glance(&self, d: V3x8) -> V3x8 {
+        self.env.as_ref().map_or(V3x8::zero(), |e| e.glance(d))
+    }
+
+    /// The same as it is seen from `p`, in the detail that `width` radians show if
+    /// it is looked at `straight`. Lanes of no use had better repeat one that has some:
+    /// clouds are painted wherever somebody looks.
+    pub fn beyond(&self, p: V3x8, d: V3x8, width: f32, straight: bool) -> V3x8 {
+        match (&self.sky, &self.env) {
+            (Some((s, drift)), _) if straight => s.radiance(d, Fx8::splat(width), *drift),
+            (_, Some(e)) => e.radiance(p, d),
+            _ => V3x8::zero(),
+        }
     }
 
     /// How far the air of the scene goes along a ray that leaves it: to the
@@ -236,6 +279,12 @@ impl Looks {
     pub fn at_places(d: V3x8, dist: Fx8, light: V3x8) -> Looks {
         let pdf = light.max_comp().gt(Fx8::zero()).select(Fx8::one(), Fx8::zero());
         Looks { d, dist, radiance: light, pdf, ..Looks::none() }
+    }
+
+    /// At these points of lamps of the list.
+    #[inline(always)]
+    fn at(a: lamp::Aims, lamp: Ix8) -> Looks {
+        Looks { d: a.d, dist: a.dist, radiance: a.radiance, pdf: a.pdf, lamp, ..Looks::none() }
     }
 
     /// Those that go to one of `Lights::list`.
@@ -326,8 +375,7 @@ impl Lit<'_> {
     #[inline(always)]
     fn at_lamps(&self, found: &[u32; LANES], at: (Fx8, Fx8)) -> Looks {
         let targets = found.map(|i| self.all.targets.get(i as usize).unwrap_or(&self.all.targets[0]));
-        let a = lamp::aim(targets, self.p, at);
-        Looks { d: a.d, dist: a.dist, radiance: a.radiance, pdf: a.pdf, lamp: Ix8::from_array(found.map(|i| i as i32)), ..Looks::none() }
+        Looks::at(lamp::aim(targets, self.p, at), Ix8::from_array(found.map(|i| i as i32)))
     }
 
     /// Looks at the sun, if there is one.

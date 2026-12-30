@@ -132,6 +132,17 @@ fn through(matter: &Matter, looks: &[Look]) -> Vec<Pane> {
     if pays(&kept, looks) { kept } else { vec![] }
 }
 
+/// Is most of the sky in sight from `p`? A few looks tell.
+pub fn is_open(matter: &Matter, p: V3) -> bool {
+    const LOOKS: usize = 64;
+    let sky = (0..LOOKS).filter(|i| {
+        let (up, turn) = (1.0 - (2 * i + 1) as f32 / LOOKS as f32, *i as f32 * 2.399_963);
+        let flat = (1.0 - up * up).sqrt();
+        way(matter, p, V3::new(flat * turn.cos(), up, flat * turn.sin())).is_infinite()
+    });
+    sky.count() as f32 > OPEN * LOOKS as f32
+}
+
 fn open(panes: &[Pane]) -> Openings {
     Openings::new(panes.iter().map(|p| Opening::new(*p, 1.0)).collect())
 }

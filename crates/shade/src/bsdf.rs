@@ -570,24 +570,42 @@ impl Bsdf {
         self.coat * fresnel::schlick(self.coat_f0, c)
     }
 
+    /// The world direction `wi` as the surface sees it.
+    #[inline(always)]
+    fn local(&self, wi: V3x8) -> V3x8 {
+        V3x8::new(wi.dot(self.t), wi.dot(self.b), wi.dot(self.n))
+    }
+
+    /// What the body, reflecting above and letting through below, and fibres make of light
+    /// from `wi`, and how much of the body's share goes there.
+    #[inline(always)]
+    fn dull(&self, wi: V3x8) -> (V3x8, Fx8) {
+        let zero = Fx8::zero();
+        let up = wi.z.gt(zero);
+        let share = up.select(self.through.inv(), self.through) * wi.z.abs();
+        let body = V3x8::select(up, self.matte.reflect(self.wo, wi), self.matte.transmit());
+        let mut sent = self.pass * body * share;
+        if self.fuzz.max_comp().gt(zero).any() {
+            sent += self.fuzz * up.select(fuzz::eval(self.wo, wi), zero);
+        }
+        (sent, share)
+    }
+
+    /// Only the diffuse part of `eval`.
+    #[inline(always)]
+    pub fn diffuse(&self, wi: V3x8) -> V3x8 {
+        self.dull(self.local(wi)).0
+    }
+
     /// Evaluate all lobes with finite width for world direction `wi`.
     pub fn eval(&self, wi: V3x8) -> Eval {
         let zero = Fx8::zero();
-        let wi = V3x8::new(wi.dot(self.t), wi.dot(self.b), wi.dot(self.n));
+        let wi = self.local(wi);
         let up = wi.z.gt(zero);
         let cos = wi.z.abs();
         let wo = self.wo;
-        let mut out = Eval { diffuse: V3x8::zero(), glossy: V3x8::zero(), pdf: zero };
-
-        // Matte body: reflected above, transmitted below.
-        let share = up.select(self.through.inv(), self.through) * cos;
-        let body = V3x8::select(up, self.matte.reflect(wo, wi), self.matte.transmit());
-        out.diffuse = self.pass * body * share;
-        out.pdf = self.p_body * share * FRAC_1_PI;
-
-        if self.fuzz.max_comp().gt(zero).any() {
-            out.diffuse += self.fuzz * up.select(fuzz::eval(wo, wi), zero);
-        }
+        let (diffuse, share) = self.dull(wi);
+        let mut out = Eval { diffuse, glossy: V3x8::zero(), pdf: self.p_body * share * FRAC_1_PI };
 
         // Interface reflection (and thin-sheet transmission, its mirror image).
         let wide = !self.mirror_face();

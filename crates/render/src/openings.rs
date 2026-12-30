@@ -183,6 +183,11 @@ impl Opening {
         (cos > 1e-4).then(|| Glimpse { d: d / r, pdf: share * r * r / (self.area * cos), lum })
     }
 
+    /// Its middle and its half-axes.
+    pub fn axes(&self) -> [V3; 3] {
+        [self.pane.c, self.pane.u, self.pane.v]
+    }
+
     /// Density of `sample` in direction `d` for a ray that passes there.
     pub fn density(&self, d: V3, at: Pass) -> f32 {
         let share = self.picture.as_ref().map_or(1.0, |i| i.table.density(at.x, at.y));
@@ -216,6 +221,21 @@ impl Openings {
         })
     }
 
+    /// Does a ray from `p` along `d` go out through one of them, along its normal, before it
+    /// has come `far`? What is seen right beside one, but lies behind it, belongs to it too.
+    pub fn lead(&self, p: V3, d: V3, far: f32) -> bool {
+        const RIM: f32 = 1.25;
+        const BEHIND: f32 = 5.0;
+        let one = Fx8::one();
+        self.eights.iter().any(|e| {
+            let (t, x, y, met) = e.within(p, d, RIM);
+            let out = V3x8::splat(d).dot(e.n);
+            let inside = x.abs().le(one) & y.abs().le(one) & t.lt(Fx8::splat(far));
+            let beside = ((Fx8::splat(far) - t) * out).gt(Fx8::splat(BEHIND));
+            (met & out.gt(Fx8::zero()) & (inside | beside)).any()
+        })
+    }
+
     /// How many it goes through.
     pub fn count(&self, p: V3, d: V3) -> u32 {
         self.eights.iter().map(|e| e.cross(p, d).3.bits().count_ones()).sum()
@@ -227,7 +247,13 @@ impl Eight {
     /// it does.
     #[inline(always)]
     fn cross(&self, p: V3, d: V3) -> (Fx8, Fx8, Fx8, Mx8) {
-        let (p, d, one) = (V3x8::splat(p), V3x8::splat(d), Fx8::one());
+        self.within(p, d, 1.0)
+    }
+
+    /// The same for panes that are `wider` by so many times.
+    #[inline(always)]
+    fn within(&self, p: V3, d: V3, wider: f32) -> (Fx8, Fx8, Fx8, Mx8) {
+        let (p, d, one) = (V3x8::splat(p), V3x8::splat(d), Fx8::splat(wider));
         let t = (self.c - p).dot(self.n) / d.dot(self.n);
         let q = p + d * t - self.c;
         let (x, y) = (q.dot(self.x), q.dot(self.y));

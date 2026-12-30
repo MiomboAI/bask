@@ -166,6 +166,10 @@ impl Paint for Clouds {
         self.see(&dirs, tile.step(), &rest, &mut out);
         out
     }
+
+    fn glance(&self, d: V3x8, width: f32) -> (V3x8, Fx8) {
+        self.look(d, width)
+    }
 }
 
 #[cfg(test)]
