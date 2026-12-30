@@ -210,9 +210,12 @@ impl Vantage {
         // picture of some of the walls keeps sending what would have been
         // lost, so either all of them are real or none.
         let whole = self.room.hi.y < OPEN && set.group.pieces.iter().map(bounds).any(|b| is_wall(&b) && !self.is_far(&b));
+        // And real walls hide what stands in a picture behind them: a lamp in
+        // the room would light nothing then, so all that is in it is real too.
+        let within = |b: &Aabb| (0..3).all(|k| b.hi[k] > self.room.lo[k] && b.lo[k] < self.room.hi[k]);
         let (mut near, mut far) = set.group.split(|p| {
             let b = bounds(p);
-            !self.is_far(&b) || whole && is_wall(&b)
+            !self.is_far(&b) || whole && (is_wall(&b) || within(&b))
         });
         for p in &mut near.pieces {
             p.off_camera |= self.in_the_way(p);
@@ -399,11 +402,26 @@ mod tests {
         assert_eq!(walls_around_a_mug(&table, "85mm f1.4 at 40,30,40"), [0, 6, 0]);
     }
 
+    /// Stopped down, a lens shows the walls of a studio sharply, and they are
+    /// real. The lamps between them must be real too, seen or not: from a picture
+    /// behind the walls no light would come.
+    #[test]
+    fn the_lamps_of_a_room_are_on_this_side_of_its_walls() {
+        let lamps = |stop: &str| {
+            let s = first(&format!("studio\nball 3\nshot 1s 50mm f{stop} from 0,15,40 on ball"));
+            let walls = s.items.iter().filter(|i| i.shape.bounds().size().max_comp() > 800.0).count();
+            (walls, s.lights.len())
+        };
+        let ((far, _), (real, lit)) = (lamps("2.8"), lamps("16"));
+        assert!(far == 0 && real > 4, "{far} walls at f/2.8, {real} at f/16");
+        assert!(lit > 2, "{lit} lamps");
+    }
+
     #[test]
     fn a_table_of_ones_own_replaces_that_of_the_room() {
         let floor = |s: &Scene| {
-            let Env::Backdrop(b) = &s.env else { panic!("no room") };
-            b.scene.items.iter().map(|i| i.shape.bounds().transformed(&i.xf[0]).lo.y).fold(f32::INFINITY, f32::min)
+            let baked = if let Env::Backdrop(b) = &s.env { &b.scene.items[..] } else { &[] };
+            s.items.iter().chain(baked).map(|i| i.shape.bounds().transformed(&i.xf[0]).lo.y).fold(f32::INFINITY, f32::min)
         };
         // The mug is at y = 0 either way: on the table, or on the floor.
         let drop = floor(&first("table walnut\n  mug")) - floor(&first("mug"));

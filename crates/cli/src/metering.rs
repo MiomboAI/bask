@@ -102,6 +102,29 @@ mod tests {
     use crate::source::Source;
     use em_lang::Cache;
 
+    /// The light in a place does not depend on how far the lens is stopped down.
+    /// What is sharp then is real and no longer part of a picture around it, and
+    /// each time something may get between a lamp and what it lights.
+    #[test]
+    fn a_small_stop_puts_out_no_lamps() {
+        let words = em_lang::Film::compile("").unwrap();
+        let words = words.words();
+        let (_, places) = words.iter().find(|(about, _)| about.contains("places")).expect("places");
+        let light = |place: &str, stop: &str| {
+            let source = Source::of(&format!("{place}\nball 3 red\nshot 1s 50mm f{stop} on ball up 15 fill 30% still"));
+            let mut stage = source.film.stage(0, Cache::default()).unwrap();
+            let mut moments = Moments::new(&mut stage, 24).unwrap();
+            let seen = Metered::by(&mut moments, &mut stage, 16.0 / 9.0, false, &mut ShotCache::default()).unwrap().seen;
+            let px = &seen[0].beauty();
+            px.iter().map(|l| l.luma()).sum::<f32>() / px.len() as f32
+        };
+        for place in places {
+            let [open, closed] = ["2.8", "16"].map(|stop| light(place, stop));
+            assert!(open > 0.0 && (closed / open).log2().abs() < 0.4, "{place}: {open} at f/2.8, {closed} at f/16");
+        }
+        assert!(places.len() > 10, "{places:?}");
+    }
+
     /// Once a shot has been metered the scene of its middle is still there, and is
     /// the one that the stage would make. Where the film says how to expose and what
     /// is white there is nothing to look at.
