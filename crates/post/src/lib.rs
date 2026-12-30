@@ -9,7 +9,7 @@ pub mod page;
 pub mod photo;
 pub mod title;
 
-pub use denoise::{denoise, last, still, Plate};
+pub use denoise::{denoise, last, still, Plate, Sieve};
 pub use develop::{develop, fade, to_bytes, to_words};
 pub use expose::{meter, Exposure};
 pub use page::Page;

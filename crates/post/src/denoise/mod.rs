@@ -34,6 +34,7 @@ mod plane;
 mod plate;
 mod regions;
 mod rush;
+mod sieve;
 mod signal;
 mod switch;
 mod tile;
@@ -48,6 +49,7 @@ use signal::Signal;
 use std::iter::once;
 
 pub use plate::Plate;
+pub use sieve::Sieve;
 
 /// Frames before and after that help to clean one.
 pub const REACH: usize = 4;
