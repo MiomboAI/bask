@@ -1,6 +1,7 @@
 //! Clouds: heaps with flat bases, a sheet torn into veils, streaks of ice high
 //! above them, and the even grey deck of a dull day. Lengths are in kilometres.
 
+mod deck;
 mod heaps;
 mod ice;
 mod light;
@@ -10,7 +11,7 @@ mod sheet;
 use super::air::Air;
 use super::canvas::{Layer, Paint, Tile, SIDE};
 use em_base::{v3, Fx8, V3, V3x8};
-use em_field::noise;
+use deck::Deck;
 use em_scene::Sky;
 use heaps::Heaps;
 use ice::Ice;
@@ -23,10 +24,8 @@ use std::sync::Arc;
 const EARTH: f32 = 6360.0;
 /// Beyond this distance the air hides everything.
 const FAR: f32 = 140.0;
-/// Height at which rising air begins to form heaps, and that of the deck of a
-/// dull day.
+/// Height at which rising air begins to form heaps.
 const BASE: f32 = 1.1;
-const DECK: f32 = 1.0;
 /// Places of the sky that differ by less than this share are alike.
 const ALIKE: f32 = 0.02;
 
@@ -36,8 +35,10 @@ pub struct Clouds {
     /// Layers of droplets, the lowest first.
     layers: Vec<(Box<dyn Droplets>, Lamps)>,
     ice: Option<Ice>,
-    deck: f32,
-    /// Luminance of the deck at the zenith.
+    /// The deck, and which share of all that is above it hides.
+    deck: Deck,
+    share: f32,
+    /// Its luminance at the zenith.
     pub grey: V3,
     /// Height of the lowest of them all.
     pub low: f32,
@@ -77,17 +78,10 @@ impl Clouds {
         // An overcast sky passes about a third of the light, as measured.
         let grey = (air.dome.luma() + air.direct.luma() * sky.sun.y.max(0.0)) * 0.35 / (PI * 7.0 / 9.0);
         let ice = (sky.cirrus > 0.0).then(|| Ice::new(sky.cirrus, sky.sun, &air));
-        let deck = if sky.overcast > 0.0 { DECK } else { ice::HIGH };
-        let low = layers.iter().map(|(cloud, _)| cloud.span()[0]).fold(deck, f32::min);
-        Some(Clouds { sun: sky.sun, layers, ice, deck: sky.overcast, grey: v3(0.97, 1.0, 1.05) * grey, low, air })
-    }
-
-    fn deck(&self, d: V3x8, step: f32) -> V3x8 {
-        let t = reach(d.y, DECK);
-        let p = d * t;
-        let width = t * step / d.y.max(Fx8::splat(0.02));
-        let n = noise::fbm::<false>(V3x8::new(p.x * 0.4, Fx8::splat(2.2), p.z * 0.55), width * 0.5, 5, 0.55).v;
-        V3x8::splat(self.grey) * ((d.y * 2.0 + 1.0) * (1.0 / 3.0) * (n * 0.28 + 1.0))
+        let grey = v3(0.97, 1.0, 1.05) * grey;
+        let highest = if sky.overcast > 0.0 { deck::HIGH } else { ice::HIGH };
+        let low = layers.iter().map(|(cloud, _)| cloud.span()[0]).fold(highest, f32::min);
+        Some(Clouds { sun: sky.sun, layers, ice, deck: Deck::new(grey), share: sky.overcast, grey, low, air })
     }
 
     fn look(&self, d: V3x8, step: f32) -> (V3x8, Fx8) {
@@ -116,9 +110,11 @@ impl Clouds {
             behind_air(light * share, share, t, t);
             pass = pass * thru;
         }
-        // The deck hides whatever is above it.
-        let deck = self.deck(d, step) * (pass * self.deck);
-        (out + deck, pass * (1.0 - self.deck))
+        if self.share > 0.0 {
+            out += self.deck.look(d, step, &self.air) * (pass * self.share);
+            pass = pass * (1.0 - self.share);
+        }
+        (out, pass)
     }
 }
 
