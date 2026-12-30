@@ -46,6 +46,8 @@ fn unit(s: &str) -> Option<(f32, Unit)> {
         "rad" => (180.0 / std::f32::consts::PI, Unit::Angle),
         "s" => (1.0, Unit::Time),
         "ms" => (1e-3, Unit::Time),
+        "us" => (1e-6, Unit::Time),
+        "ns" => (1e-9, Unit::Time),
         "K" | "k" => (1.0, Unit::Kelvin),
         "%" => (0.01, Unit::Percent),
         "fps" => (1.0, Unit::None),

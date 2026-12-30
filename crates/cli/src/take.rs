@@ -7,6 +7,7 @@
 
 use crate::clock::Clock;
 use crate::effort::{self, Taken};
+use crate::flight::{Flown, PATHS};
 use crate::metering::Metered;
 use crate::source::Source;
 use crate::window::Window;
@@ -14,8 +15,8 @@ use em_base::V3;
 use em_lang::{Cache, Stage};
 use em_post::denoise::REACH;
 use em_post::{denoise, develop, fade, still, titles, Exposure, Plate};
-use em_render::{render as trace, Frame, ShotCache};
-use em_scene::{Look, Title};
+use em_render::{render as trace, Frame, Settings, ShotCache};
+use em_scene::{Flight, Look, Title};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::mpsc::{sync_channel, Receiver, RecvError};
@@ -53,6 +54,9 @@ impl<'a> Take<'a> {
 
     /// Film `frames` and hand each finished picture, as code values, to `out`.
     pub fn film(&mut self, frames: Range<usize>, clock: &Clock, mut out: impl FnMut(usize, &[V3]) -> Result<(), String> + Send) -> Result<(), String> {
+        if let Some(flight) = self.stage.flight().map_err(|e| self.source.report(e))? {
+            return self.fly(&flight, frames, clock, out);
+        }
         let Take { source, stage, size: (w, h), spp, .. } = self;
         let (w, h, spp, film) = (*w, *h, *spp, &source.film);
         let all = film.frames(self.shot);
@@ -118,6 +122,35 @@ impl<'a> Take<'a> {
             drop(build);
             lab.join().expect("pictures are finished without panicking")
         })
+    }
+
+    /// The same for a shot of light on its way. All its pictures are sums over the
+    /// same paths, however few of them are asked for.
+    fn fly(&mut self, flight: &Flight, frames: Range<usize>, clock: &Clock, mut out: impl FnMut(usize, &[V3]) -> Result<(), String>) -> Result<(), String> {
+        let Take { source, stage, size: (w, h), spp, .. } = self;
+        let (w, h, film) = (*w, *h, &source.film);
+        let all = film.frames(self.shot);
+        let mut letters = frames.clone().map(|f| stage.titles(f)).collect::<Result<Vec<_>, _>>().map_err(|e| source.report(e))?;
+        let free = letters.iter().flatten().any(Title::is_free);
+        // The meter reads the light that there is when all of it has come.
+        let metered = Metered::new(stage, all, w as f32 / h as f32, free, &mut ShotCache::new(Some(still), 0)).map_err(|e| source.report(e))?;
+        metered.settle(letters.iter_mut().flatten());
+        let scene = stage.scene(0).map_err(|e| source.report(e))?;
+        let times: Vec<f32> = (0..all).map(|f| f as f32 / film.fps).collect();
+        let set = Settings { w, h, seed: 1, ..Settings::default() }.with_paths(spp.unwrap_or(PATHS).max(1.0));
+        let mut flown = Flown::new(&scene, flight, &times, film.fps, &mut ShotCache::exact(Some(still)), &set, clock);
+        for (f, letters) in frames.zip(letters) {
+            let look = clock.time("scene", || stage.look(f)).map_err(|e| source.report(e))?;
+            let light = flown.picture(f, false, clock);
+            let px = clock.time("develop", || {
+                let mut px = develop(light, w, h, &metered.exposure, &scene.camera, &look, f as u32);
+                titles(&mut px, w, h, &letters);
+                fade(&mut px, film.fade(self.shot, f));
+                px
+            });
+            out(f, &px)?;
+        }
+        Ok(())
     }
 }
 

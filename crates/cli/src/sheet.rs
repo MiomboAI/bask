@@ -2,6 +2,8 @@
 
 use crate::args::Args;
 use crate::bench::go_near;
+use crate::clock::Clock;
+use crate::flight::Flown;
 use crate::metering::{Metered, Moments, SKETCHED, TRACED};
 use crate::phrase::short;
 use crate::report::complaints;
@@ -135,7 +137,7 @@ impl Order<'_> {
         // Where one picture of a shot tells the meter all, that may be the one
         // asked for. For a sketch it is enough that the light stays the same.
         let tells = if way == Way::Sketch { self.steady } else { to_meter.show_in_any((w * h) as f32 * spp) };
-        let alone = self.frames.len() == 1 && self.part.is_empty() && tells;
+        let alone = self.frames.len() == 1 && self.part.is_empty() && tells && !self.film.shots[self.shot].flies();
         let metered = if alone && !free {
             None
         } else {
@@ -153,7 +155,19 @@ impl Order<'_> {
             cache = ShotCache::exact(Some(still));
         }
         let mut all = vec![];
-        for (&f, letters) in self.frames.iter().zip(letters) {
+        // Light on its way is traced once for all of them.
+        let flight = stage.flight()?.filter(|_| way != Way::Sketch);
+        let mut flown = None;
+        if let Some(flight) = &flight {
+            let mut scene = stage.scene(0)?;
+            go_near(&mut scene.camera, self.part);
+            let times: Vec<f32> = self.frames.iter().map(|f| *f as f32 / self.film.fps).collect();
+            let seed = self.exact.map_or(0, |n| hash::combine(n as u32, 0)).wrapping_add(1);
+            let set = Settings { w, h, seed, ..Settings::default() }.with_paths(spp.max(1.0));
+            let mut cache = ShotCache::exact(Some(still));
+            flown = Some(Flown::new(&scene, flight, &times, self.film.fps, &mut cache, &set, &Clock::default()));
+        }
+        for (k, (&f, letters)) in self.frames.iter().zip(letters).enumerate() {
             let made = middle.take_if(|m| m.0 == f).map(|m| m.1);
             let mut scene = made.map_or_else(|| stage.scene(f), Ok)?;
             go_near(&mut scene.camera, self.part);
@@ -165,6 +179,9 @@ impl Order<'_> {
                     Ok(s) => (s.px, exposed(&s.small)),
                     Err(lack) => return Ok(Err(lack)),
                 }
+            } else if let Some(flown) = &mut flown {
+                let light = flown.picture(k, self.raw, &Clock::default());
+                (light, metered.expect("has been metered with all lamps on"))
             } else {
                 let raw = trace(&scene, &mut cache, &set);
                 let exposure = exposed(&raw);
@@ -214,7 +231,11 @@ pub fn look(args: &Args) -> Result<(), String> {
         for c in complaints(&survey).iter().filter(|_| filmed) {
             eprintln!("! shot {}: {c}", s + 1);
         }
-        let frames = moments.iter().map(|t| ((t * film.fps) as usize).min(frames - 1)).collect();
+        let mut frames: Vec<usize> = moments.iter().map(|t| ((t * film.fps) as usize).min(frames - 1)).collect();
+        if film.shots[s].flies() {
+            // Light that has come is added up, picture after picture.
+            frames.sort_unstable();
+        }
         let order = Order { film, shot: s, frames, size, part: &part, raw: args.on("raw"), exact: args.num("exact"), steady: survey.steady };
         let first = if quick { Way::Sketch } else { Way::Trace(args.num("spp").expect("has a default")) };
         let shown = match order.fill(&mut stage, first).map_err(|e| source.report(e))? {

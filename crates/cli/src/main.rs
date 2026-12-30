@@ -18,6 +18,7 @@ mod effort;
 mod encode;
 mod example;
 mod film;
+mod flight;
 mod help;
 mod light;
 mod metering;

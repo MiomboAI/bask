@@ -189,6 +189,10 @@ part named inside a `def`, `far`, `sink`, `shift .2,0` (the subject a fifth of t
 picture to the right; the second number is upwards), `still` (without the slight
 unrest), `on X follow` (goes along as X moves), `anamorphic`; `eye level`, `front`,
 `side`; a `camera` line in the shot's block.
+`flight 1ns` in a shot shows light on its way: a second of the film is a nanosecond, in
+which light goes 30 cm (`ns us ms`). The lamps go on as the shot begins, and everything
+is seen when its light has come, in a mirror last; `flight 1ns off after 4s`: they go
+out then. Nothing else may move.
 `lens 7` puts on another lens: 1 to 99 differ in what lamps out of focus show of
 them, such as rings, corners, scratches, dust and coloured rims.
 What is not said is judged by what stands there: height, side, lens and stop, and
