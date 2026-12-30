@@ -48,6 +48,8 @@ pub struct Args {
     /// The film itself asks for it and is told what cannot be. What the
     /// library is made of gives way instead: a cup of any size is a cup.
     pub asked: bool,
+    /// For a quick sketch, in which nobody looks at an edge from close by.
+    pub coarse: bool,
     pub fields: HashMap<String, Program>,
 }
 
@@ -84,10 +86,11 @@ impl Args {
             })
             .collect()
     }
-    /// Segments for a round thing of radius `r`: fine enough for close-ups.
+    /// Segments for a round thing of radius `r`: fine enough for close-ups,
+    /// unless it is only sketched.
     fn segments(&self, r: f32) -> Result<usize, String> {
         match self.num("seg") {
-            0.0 => Ok((64.0 + 24.0 * r.max(0.0).sqrt()).min(256.0) as usize),
+            0.0 => Ok(((64.0 + 24.0 * r.max(0.0).sqrt()).min(256.0) * if self.coarse { 0.4 } else { 1.0 }) as usize),
             n if self.asked && !(3.0..=1024.0).contains(&n) => Err(format!("seg {n}: what is round has 3 to 1024 sides")),
             n => Ok((n as usize).clamp(3, 1024)),
         }

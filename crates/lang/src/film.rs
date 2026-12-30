@@ -410,7 +410,8 @@ impl Film {
         }
         let views = path.iter().step_by(4).map(|(t, r)| r.camera(*t, r, *t, [V3::ZERO; 2])).collect();
         let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect, haze.as_ref());
-        let place = set.map(|set| Vantage { center, room, reach, views }.divide(set, sky, &lamps));
+        let real = b.cache.coarse;
+        let place = set.map(|set| Vantage { center, room, reach, views, real }.divide(set, sky, &lamps));
         let breeze = place.is_none().then(|| b.wind(&m.air).unwrap_or_default());
         let sea = m.all.vistas.iter().any(|v| matches!(&v.wish, Wish::Sea(s) if s.is_open()));
         let air = sound::air(breeze.as_ref(), sea);
@@ -480,6 +481,8 @@ pub struct Survey {
     /// What does not get into the picture at any time.
     pub missed: Vec<Missed>,
     pub lighting: Lighting,
+    /// Whether that stays the same through all of the shot.
+    pub steady: bool,
     pub events: Vec<Event>,
     /// Objects that cut through each other.
     pub collisions: Vec<Clash>,
@@ -633,6 +636,7 @@ fn checked(b: &mut Builder) -> Fallible<()> {
 fn rehearse(film: &Film, shot: usize, cache: &mut Cache) -> Fallible<Physics> {
     let Shot { start, dur, .. } = film.shots[shot];
     let mut bakes = std::mem::take(&mut cache.bakes);
+    let coarse = cache.coarse;
     let mut layout = |t: f32| -> Fallible<(Moment, bool, Wind)> {
         let (mut b, m) = lay_out(film, shot, cache, t);
         let wind = b.wind(&m.air).unwrap_or_default();
@@ -643,7 +647,8 @@ fn rehearse(film: &Film, shot: usize, cache: &mut Cache) -> Fallible<Physics> {
     let air = Air { wind, indoors: first.setting().is_some() };
     let physics = Physics::new(&first.all, timed, start + dur, air, &mut bakes, |t| Ok(layout(t)?.0.all));
     cache.bakes = bakes;
-    physics
+    // A sketch shows neither steam nor smoke, and they take long to work out.
+    physics.map(|p| if coarse { p.clear() } else { p })
 }
 
 /// Let `items` move to where they are in `later`, the end of the exposure.
@@ -754,6 +759,7 @@ impl Stage<'_> {
         Ok(Survey {
             things,
             lighting: survey::lighting(&views[0], self.place.as_ref(), &about, lamps),
+            steady: stills[1..].iter().all(|s| s.scene.is_lit_as(&stills[0].scene)),
             collisions: survey::collisions(first),
             adrift,
             touching: outlines::touching(first, camera, self.aspect()),

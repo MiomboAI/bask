@@ -74,9 +74,16 @@ impl Scene {
             && quiet(later)
             && self.items.len() == later.items.len()
             && self.items.iter().zip(&later.items).all(alike)
-            && self.lights == later.lights
-            && self.env.same(&later.env)
             && self.camera.all_but(&later.camera)
+            && self.is_lit_as(later)
+    }
+
+    /// Whether it gets the same light `later`, and is shown the same way: only things
+    /// and the camera move.
+    pub fn is_lit_as(&self, later: &Scene) -> bool {
+        self.lights == later.lights
+            && self.volumes.len() == later.volumes.len()
+            && self.env.same(&later.env)
             && (self.haze, &self.look) == (later.haze, &later.look)
     }
 }

@@ -197,6 +197,9 @@ pub(crate) struct Vantage {
     pub reach: f32,
     /// The camera at several moments of the shot.
     pub views: Vec<Camera>,
+    /// Nothing is to become a picture. A sketch asks for little light, and for a
+    /// picture all of it would have to be followed first.
+    pub real: bool,
 }
 
 impl Vantage {
@@ -247,6 +250,9 @@ impl Vantage {
 
     /// Small enough in angle, and blurred enough, for a panorama.
     fn is_far(&self, b: &Aabb) -> bool {
+        if self.real {
+            return false;
+        }
         let gap = (b.lo - self.center).max(self.center - b.hi).max(V3::ZERO).len();
         let texel = 2.0 * PI / DETAIL as f32;
         gap > 3.0 * self.reach && self.views.iter().all(|v| blur(v, b) > 1.2 * texel)

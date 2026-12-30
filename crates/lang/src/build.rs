@@ -63,6 +63,8 @@ const ON_TOP: u64 = 0x746f70;
 /// Results that outlive a frame, keyed by what produced them.
 #[derive(Default)]
 pub struct Cache {
+    /// Round things get fewer sides, as is enough for a sketch.
+    pub coarse: bool,
     pub shapes: Shapes,
     /// Stems before and after they were bent in a bunch.
     pub bent: HashMap<u64, [Arc<Shape>; 2]>,
@@ -782,7 +784,7 @@ impl<'a> Builder<'a> {
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
         let want: Vec<_> = wants(p.params).chain([(WARP.to_string(), Want::Field)]).collect();
         let got = self.arguments(p.name, &want, p.points, args, names)?;
-        let mut a = prims::Args { points: got.points, traced: got.traced, asked: self.env.voice != Voice::Library, ..Default::default() };
+        let mut a = prims::Args { points: got.points, traced: got.traced, asked: self.env.voice != Voice::Library, coarse: self.cache.coarse, ..Default::default() };
         for (n, d) in p.params {
             match (got.vals.get(*n), d) {
                 (Some(v), _) => a.vals.insert(n.to_string(), v.clone()),

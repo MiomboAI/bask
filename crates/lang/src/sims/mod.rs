@@ -204,6 +204,11 @@ impl Physics {
         Ok(Physics { cast, pours, fumes, hangings, landed, flows })
     }
 
+    /// The same in clear air, without steam and smoke.
+    pub fn clear(self) -> Physics {
+        Physics { fumes: vec![], ..self }
+    }
+
     /// Replace the orders in `all` by what has become of them at scene time
     /// `t`, and let the names they go by refer to that. Liquids change shape:
     /// that is only worked out for a picture, whose shutter stays open for
