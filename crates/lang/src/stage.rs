@@ -193,7 +193,7 @@ impl Builder<'_> {
                 _ if self.lib.defs.contains_key(w) => o.fixture = self.lib.defs[w].clone(),
                 _ => {
                     let own = FROM.iter().map(|f| f.0).chain(["at", "up", "around", "on", "low", "high", "top", "soft", "hard", "warm", "cool", "near", "far"]);
-                    return err(a.span, unknown("light", w, own, self.lib.fixtures.keys().map(|s| s.as_str())));
+                    return err(a.span, unknown("light", w, own, self.lib.fixtures.keys()));
                 }
             }
         }

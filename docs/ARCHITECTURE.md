@@ -57,6 +57,9 @@ formula), `shape` (fields compiled for shapes, bending, relief, sharing),
 `title` (lettering) and `view` (camera, moved by `motion`; what its statement
 leaves open is judged by `compose`, and it steps aside where `outlines` of two
 things run along each other) -> `Scene`.
+A film pays only for what it uses of the library: `index` finds all definitions
+in the files of `std` while the program is built, and `shelf` has one read when
+its name is first looked up. What a film defines itself comes before that.
 `scenery` builds the set around a shot once and divides it: what is near the
 subject or sharp in the picture stays geometry, the rest becomes a `Backdrop`.
 It is divided object by object; a `def` is one object, a `set` within a set is

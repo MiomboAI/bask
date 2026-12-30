@@ -113,8 +113,8 @@ impl Names {
     pub fn contains_key(&self, word: &str) -> bool {
         self.get(word).is_some()
     }
-    pub fn keys(&self) -> impl Iterator<Item = &String> {
-        self.by_word.keys().chain(self.parts.keys())
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.by_word.keys().chain(self.parts.keys()).map(String::as_str)
     }
     /// Every object, but not the parts.
     pub fn values(&self) -> impl Iterator<Item = &Named> {

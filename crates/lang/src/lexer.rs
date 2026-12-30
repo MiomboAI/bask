@@ -53,10 +53,10 @@ fn unit(s: &str) -> Option<(f32, Unit)> {
     })
 }
 
-pub fn lex(src: &str, file: u16) -> Result<Vec<Line>> {
+/// The tokens of a text that begins at line `first` of its file.
+pub fn lex(src: &str, file: u16, first: u32) -> Result<Vec<Line>> {
     let mut out = vec![];
-    for (ln, text) in src.lines().enumerate() {
-        let line = ln as u32 + 1;
+    for (line, text) in (first..).zip(src.lines()) {
         let c: Vec<char> = text.chars().collect();
         let mut toks: Vec<Token> = vec![];
         let mut i = 0;
@@ -193,7 +193,7 @@ mod tests {
     use super::*;
 
     fn toks(s: &str) -> Vec<Tok> {
-        lex(s, 0).unwrap().remove(0).toks.into_iter().map(|t| t.tok).collect()
+        lex(s, 0, 1).unwrap().remove(0).toks.into_iter().map(|t| t.tok).collect()
     }
 
     #[test]
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn a_forgotten_point_is_asked_about() {
         assert_eq!(toks(".009...021"), [Tok::Num(0.009, Unit::None), Tok::Op(".."), Tok::Num(0.021, Unit::None)]);
-        let e = lex("ball .009..021", 0).err().expect("no such number");
+        let e = lex("ball .009..021", 0, 1).err().expect("no such number");
         assert!(e.msg.contains(".021 or 21?") && e.span.col == 12, "{e:?}");
     }
 }

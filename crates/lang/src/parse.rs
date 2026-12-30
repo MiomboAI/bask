@@ -8,7 +8,12 @@ use crate::lexer::{lex, Line, Tok, Token};
 use std::rc::Rc;
 
 pub fn parse(src: &str, file: u16) -> std::result::Result<Vec<Stmt>, Vec<Error>> {
-    let lines = lex(src, file).map_err(|e| vec![e])?;
+    parse_from(src, file, 1)
+}
+
+/// The same for a part of a file that begins at line `first` of it.
+pub(crate) fn parse_from(src: &str, file: u16, first: u32) -> std::result::Result<Vec<Stmt>, Vec<Error>> {
+    let lines = lex(src, file, first).map_err(|e| vec![e])?;
     let mut p = Blocks { lines: &lines, at: 0, errors: vec![] };
     let out = p.block(0);
     if p.errors.is_empty() {
@@ -72,7 +77,7 @@ const POINTS: &[&str] = &["at", "from", "to", "scale", "tilt", "shift"];
 
 /// The arguments written in `s`, all placed at `span`.
 pub fn words(s: &str, span: Span) -> Vec<Arg> {
-    let lines = lex(s, span.file).expect("own phrases are valid");
+    let lines = lex(s, span.file, span.line).expect("own phrases are valid");
     let Some(line) = lines.first() else { return vec![] };
     let args = Cur { t: &line.toks, i: 0 }.args().expect("own phrases are valid");
     args.into_iter().map(|a| Arg { span, ..a }).collect()

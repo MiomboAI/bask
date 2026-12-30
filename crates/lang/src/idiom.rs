@@ -229,27 +229,37 @@ pub(crate) fn understood(word: &str) -> Vec<(String, String)> {
 /// Rewrite a whole file.
 pub fn canonical(stmts: Vec<Stmt>, lib: &Library) -> Vec<Stmt> {
     let own = || stmts.iter().filter_map(|s| if let StmtKind::Def(d) = &s.kind { Some(d) } else { None });
-    let kinds = lib.defs.keys().chain(own().map(|d| &d.name)).cloned().collect();
+    let kinds = own().map(|d| d.name.clone()).collect();
     let read = stmts.iter().flat_map(consults).collect();
-    let mut r = Rewriter { kinds, stocks: lib.looks.keys().cloned().collect(), read };
+    let mut r = Rewriter { lib, kinds, stocks: HashSet::new(), read };
     // A look may be made of others that stand further down.
-    while let Some(d) = own().find(|d| !r.stocks.contains(&d.name) && r.is_stock(d)) {
+    while let Some(d) = own().find(|d| !r.is_look(&d.name) && r.is_stock(d)) {
         r.stocks.insert(d.name.clone());
     }
     let mut known = HashSet::new();
     r.list(stmts, &mut known, true)
 }
 
-struct Rewriter {
-    /// Everything that can be made by name.
+struct Rewriter<'a> {
+    lib: &'a Library,
+    /// What the film itself defines, by name.
     kinds: HashSet<String>,
-    /// Looks by name, the film's own among them.
+    /// The looks among that.
     stocks: HashSet<String>,
     /// Names whose value is asked for anywhere in the file.
     read: HashSet<String>,
 }
 
-impl Rewriter {
+impl Rewriter<'_> {
+    /// Can something of this name be made?
+    fn is_kind(&self, name: &str) -> bool {
+        self.kinds.contains(name) || self.lib.defs.contains_key(name)
+    }
+
+    fn is_look(&self, name: &str) -> bool {
+        self.stocks.contains(name) || self.lib.looks.contains_key(name)
+    }
+
     /// Statements of one block. `known` holds the names visible in it.
     fn list(&self, stmts: Vec<Stmt>, known: &mut HashSet<String>, top: bool) -> Vec<Stmt> {
         let out = self.each(stmts, known, top);
@@ -302,7 +312,7 @@ impl Rewriter {
     /// What a line says about the film without `look` in front of it: `ev 1`,
     /// `moody grain .5`, `kodak`.
     fn remarks(&self, c: &Cmd, at: Span, known: &HashSet<String>) -> Option<Vec<Arg>> {
-        let thing = self.kinds.contains(&c.head) && !self.stocks.contains(&c.head);
+        let thing = self.is_kind(&c.head) && !self.is_look(&c.head);
         if thing || c.bind.is_some() {
             return None;
         }
@@ -316,7 +326,7 @@ impl Rewriter {
     }
 
     fn remark(&self, args: &[Arg], known: &HashSet<String>) -> usize {
-        look::remark(args, |w| self.stocks.contains(w), |w| known.contains(w))
+        look::remark(args, |w| self.is_look(w), |w| known.contains(w))
     }
 
     fn statement(&self, mut s: Stmt, known: &HashSet<String>, top: bool, out: &mut Vec<Stmt>) {
@@ -335,7 +345,7 @@ impl Rewriter {
         let kind = match s.kind {
             StmtKind::Cmd(c) if c.head == "shot" && top => StmtKind::Cmd(self.shot(c, span, known)),
             StmtKind::Cmd(mut c) => {
-                if let Some((_, to)) = HEADS.iter().find(|(name, _)| *name == c.head && !self.kinds.contains(*name)) {
+                if let Some((_, to)) = HEADS.iter().find(|(name, _)| *name == c.head && !self.is_kind(name)) {
                     c.head = to.to_string();
                 }
                 c.args = self.phrases(&c.head, std::mem::take(&mut c.args), known);
@@ -504,7 +514,7 @@ impl Rewriter {
             }
             match (0..o.left.len()).find(|&j| o.left[j].is_some() && o.all[j].contains(&need)) {
                 Some(j) => self.place(j, o, known, depth + 1),
-                None if self.kinds.contains(&need) && !known.contains(&need) => {
+                None if self.is_kind(&need) && !known.contains(&need) => {
                     let c = Cmd { head: need.clone(), args: vec![], body: vec![], bind: None };
                     o.out.push(Stmt { kind: StmtKind::Cmd(c), span: s.span });
                     o.here.insert(need);

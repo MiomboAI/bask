@@ -14,11 +14,13 @@ use crate::error::{err, nearest, Error, Result};
 use crate::eval::{named_color, Env, Held, Sides, Var, Voice, MIXED};
 use crate::group::{Group, Piece, Solid};
 use crate::lamps;
+use crate::lexicon::Kind;
 use crate::material::{Mat, MatRef, Worn};
 pub use crate::names::{Named, Names};
 use crate::place::Place;
 use crate::prims::{self, Prim, D};
 use crate::shape::{self, Shapes, MOST};
+use crate::shelf::Shelf;
 use crate::skin::{Skin, PLAIN};
 use crate::sound::{silences, SOUND};
 use crate::value::Val;
@@ -34,19 +36,25 @@ use std::sync::Arc;
 pub(crate) const OWN: u16 = 0;
 
 /// Definitions available to a film: the standard library plus its own.
-#[derive(Default)]
 pub struct Library {
-    pub defs: HashMap<String, Rc<Def>>,
-    pub mats: HashMap<String, Rc<Def>>,
-    pub mods: HashMap<String, Rc<Def>>,
+    pub defs: Shelf,
+    pub mats: Shelf,
+    pub mods: Shelf,
     /// Names inside definitions that the film looks at from outside, as in
     /// `on watch.balance`.
     pub sought: HashSet<String>,
-    pub looks: HashMap<String, Rc<Def>>,
+    pub looks: Shelf,
     /// Places to be in: definitions written `set`.
-    pub sets: HashMap<String, Rc<Def>>,
+    pub sets: Shelf,
     /// What `light` can set up besides objects that shine.
-    pub fixtures: HashMap<String, Rc<Def>>,
+    pub fixtures: Shelf,
+}
+
+impl Default for Library {
+    fn default() -> Library {
+        let [defs, mats, mods, looks, sets, fixtures] = Shelf::of([Kind::Thing, Kind::Material, Kind::Treatment, Kind::Look, Kind::Place, Kind::Light]);
+        Library { defs, mats, mods, sought: HashSet::new(), looks, sets, fixtures }
+    }
 }
 
 /// Sets what stands on an object apart from the object.
@@ -203,8 +211,8 @@ impl<'a> Builder<'a> {
         Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, standing: vec![] }
     }
 
-    pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s String>) -> String {
-        match nearest(w, among.map(|s| s.as_str())) {
+    pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s str>) -> String {
+        match nearest(w, among) {
             Some(n) => format!("unknown {kind} '{w}' (did you mean {n}?)"),
             None => format!("unknown {kind} '{w}'"),
         }
@@ -535,7 +543,7 @@ impl<'a> Builder<'a> {
         // Fixtures build on one another; elsewhere it takes a `light` statement.
         let fixture = || self.lib.fixtures.get(head).filter(|_| self.depth > 1);
         let Some(def) = self.lib.defs.get(head).or_else(fixture).cloned() else {
-            let all = self.lib.defs.keys().map(|s| s.as_str()).chain(prims::all().map(|p| p.name));
+            let all = self.lib.defs.keys().chain(prims::all().map(|p| p.name));
             let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(ACTS).chain(VISTA).copied()).chain([GROUP, HANG]);
             return err(at, match nearest(head, all) {
                 _ if self.lib.fixtures.contains_key(head) => format!("{head} is set up by a light statement: light {head} left"),

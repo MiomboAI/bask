@@ -186,7 +186,7 @@ impl Builder<'_> {
                 made?;
             } else {
                 let all = [COLORS, LEANINGS, WHOLE].concat().into_iter().chain(NUMBERS.iter().map(|n| n.0));
-                return err(a.span, unknown("look", w, self.lib.looks.keys().map(|s| s.as_str()), all));
+                return err(a.span, unknown("look", w, self.lib.looks.keys(), all));
             }
         }
         Ok(())

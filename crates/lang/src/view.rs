@@ -285,7 +285,7 @@ impl Builder<'_> {
             _ => {
                 let all = [FRAMING, HEIGHT, SIDE, MOVES].concat();
                 let all = all.iter().map(|e| e.0).chain(OTHER.iter().copied());
-                return err(at, unknown("camera", w, all, names.keys().map(|s| s.as_str())));
+                return err(at, unknown("camera", w, all, names.keys()));
             }
         }
         Ok(())

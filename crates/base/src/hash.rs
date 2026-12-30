@@ -34,9 +34,15 @@ pub fn unit(h: u32) -> f32 {
     (h >> 8) as f32 * (1.0 / 16_777_216.0)
 }
 
-/// FNV-1a over bytes, for content keys.
-pub fn bytes64(b: &[u8]) -> u64 {
-    b.iter().fold(0xcbf2_9ce4_8422_2325, |h, &c| (h ^ c as u64).wrapping_mul(0x0000_0100_0000_01b3))
+/// FNV-1a over bytes, for content keys. Tables that are made while the program is built use it
+/// too.
+pub const fn bytes64(b: &[u8]) -> u64 {
+    let (mut h, mut i) = (0xcbf2_9ce4_8422_2325, 0);
+    while i < b.len() {
+        h = (h ^ b[i] as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        i += 1;
+    }
+    h
 }
 
 pub fn combine64(a: u64, b: u64) -> u64 {

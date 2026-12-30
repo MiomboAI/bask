@@ -8,11 +8,11 @@ use crate::bunch::CUT;
 use crate::error::closeness;
 use crate::eval::{Env, COLORS};
 use crate::film::Film;
+use crate::shelf::Shelf;
 use crate::survey::{hue, matters};
 use crate::value::Val;
 use crate::vista::{COARSE, CROWD};
 use em_base::V3;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 /// A file of the library: what it is about, and its text.
@@ -104,14 +104,13 @@ pub(crate) fn like<'a>(lib: &'a Library, files: &[File], word: &str) -> Vec<&'a 
     let word = word.to_lowercase();
     let one = |w: &str| w.trim_end_matches('s').to_lowercase();
     let meant = one(&word);
-    let rank = |d: &Def| {
-        let name = d.name.as_str();
+    let rank = |name: &str, at: Span| {
         let within = word.len() > 2 && name.contains(&word) || name.len() > 2 && word.contains(name);
-        let said = || !meant.is_empty() && gist(&comment(files, d.span)).split(|c: char| !c.is_alphanumeric()).any(|w| one(w) == meant);
+        let said = || !meant.is_empty() && gist(&comment(files, at)).split(|c: char| !c.is_alphanumeric()).any(|w| one(w) == meant);
         closeness(&word, name).or(within.then_some(10)).or_else(|| said().then_some(20))
     };
-    let all = defined(lib).into_iter().flat_map(|(_, all)| all.values()).filter(|d| !private(&d.name));
-    let mut near: Vec<(usize, &str)> = all.filter_map(|d| Some((rank(d)?, d.name.as_str()))).collect();
+    let all = defined(lib).into_iter().flat_map(|(_, all)| all.entries()).filter(|(name, _)| !private(name));
+    let mut near: Vec<(usize, &str)> = all.filter_map(|(name, at)| Some((rank(name, at)?, name))).collect();
     near.sort();
     near.dedup();
     near.into_iter().map(|n| n.1).take(LIKE).collect()
@@ -122,7 +121,7 @@ fn private(name: &str) -> bool {
     name.starts_with('_')
 }
 
-fn defined(lib: &Library) -> [(Kind, &HashMap<String, Rc<Def>>); 6] {
+fn defined(lib: &Library) -> [(Kind, &Shelf); 6] {
     [
         (Kind::Thing, &lib.defs),
         (Kind::Material, &lib.mats),
@@ -302,10 +301,10 @@ mod tests {
     #[test]
     fn every_word_has_a_comment() {
         let f = film();
-        let bare = |(kind, d): (Kind, &Rc<Def>)| (!private(&d.name) && comment(crate::film::STD, d.span).is_empty()).then(|| format!("{} ({kind:?})", d.name));
-        let common = |d: &Def| crate::film::STD[d.span.file as usize - 1].0 == crate::film::MATERIALS;
-        let all = defined(f.library()).into_iter().flat_map(|(kind, all)| all.values().map(move |d| (kind, d)));
-        let mut bare: Vec<String> = all.filter(|(kind, d)| *kind != Kind::Material || common(d)).filter_map(bare).collect();
+        let bare = |(kind, (name, at)): (Kind, (&str, Span))| (!private(name) && comment(crate::film::STD, at).is_empty()).then(|| format!("{name} ({kind:?})"));
+        let common = |at: Span| crate::film::STD[at.file as usize - 1].0 == crate::film::MATERIALS;
+        let all = defined(f.library()).into_iter().flat_map(|(kind, all)| all.entries().map(move |e| (kind, e)));
+        let mut bare: Vec<String> = all.filter(|(kind, (_, at))| *kind != Kind::Material || common(*at)).filter_map(bare).collect();
         bare.sort();
         assert!(bare.is_empty(), "{} words without a comment above them: {}", bare.len(), bare.join(", "));
     }

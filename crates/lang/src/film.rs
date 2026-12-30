@@ -157,12 +157,6 @@ impl Film {
     pub fn compile(src: &str) -> Fallible<Film> {
         let mut f = Film { w: 1920, h: 1080, fps: 24.0, shots: vec![], lib: Library::default() };
         let mut common = vec![];
-        for (i, (_, s)) in STD.iter().enumerate() {
-            let stmts = parse(s, i as u16 + 1)?;
-            for s in stmts {
-                f.define(&s);
-            }
-        }
         let mut errors = vec![];
         // Titles waiting for the shot they lie over.
         let mut waiting = vec![];
@@ -244,14 +238,14 @@ impl Film {
 
     fn define(&mut self, s: &Stmt) -> bool {
         match &s.kind {
-            StmtKind::Def(d) if is_look(d) => self.lib.looks.insert(d.name.clone(), d.clone()),
-            StmtKind::Def(d) if d.role == Role::Place => self.lib.sets.insert(d.name.clone(), d.clone()),
-            StmtKind::Def(d) if d.role == Role::Fixture => self.lib.fixtures.insert(d.name.clone(), d.clone()),
-            StmtKind::Def(d) => self.lib.defs.insert(d.name.clone(), d.clone()),
-            StmtKind::Mat(d) => self.lib.mats.insert(d.name.clone(), d.clone()),
-            StmtKind::Mod(d) => self.lib.mods.insert(d.name.clone(), d.clone()),
+            StmtKind::Def(d) if is_look(d) => self.lib.looks.add(d),
+            StmtKind::Def(d) if d.role == Role::Place => self.lib.sets.add(d),
+            StmtKind::Def(d) if d.role == Role::Fixture => self.lib.fixtures.add(d),
+            StmtKind::Def(d) => self.lib.defs.add(d),
+            StmtKind::Mat(d) => self.lib.mats.add(d),
+            StmtKind::Mod(d) => self.lib.mods.add(d),
             _ => return false,
-        };
+        }
         true
     }
 
@@ -259,10 +253,11 @@ impl Film {
     pub fn words(&self) -> Vec<(&'static str, Vec<&str>)> {
         let [things, mats, mods, looks, places, fixtures] = self.vocabulary();
         let l = &self.lib;
-        let about = |d: &Def| (d.span.file as usize).checked_sub(1).map_or("", |i| STD[i].0);
+        let at: HashMap<&str, Span> = l.defs.entries().collect();
+        let about = |n: &str| (at[n].file as usize).checked_sub(1).map_or("", |i| STD[i].0);
         let mut all: Vec<(&str, Vec<&str>)> = vec![];
         for subject in ["table", "food", "desk", "furniture", "flowers", "outdoors", "parts", "traces"] {
-            all.push((subject, things.iter().copied().filter(|n| !n.starts_with('_') && about(&l.defs[*n]) == subject).collect()));
+            all.push((subject, things.iter().copied().filter(|n| !n.starts_with('_') && about(n) == subject).collect()));
         }
         // What the land can be is said to `ground`.
         let land = l.defs["ground"].params.iter().filter(|p| p.default.as_ref().is_some_and(may_be_off)).map(|p| p.name.as_str()).collect();
@@ -299,7 +294,7 @@ impl Film {
     pub fn vocabulary(&self) -> [Vec<&str>; 6] {
         let l = &self.lib;
         [&l.defs, &l.mats, &l.mods, &l.looks, &l.sets, &l.fixtures].map(|m| {
-            let mut names: Vec<_> = m.keys().map(|k| k.as_str()).collect();
+            let mut names: Vec<_> = m.keys().collect();
             names.sort();
             names
         })
