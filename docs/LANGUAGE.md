@@ -156,6 +156,11 @@ is random by axis. Chance is the same in every shot: `bunch 9 tulip in vase`
 gives one bouquet.
 **Print** `tin packet cereal_box milk_carton jam_jar spice_jar newspaper leaflet receipt
 calendar postcard`, `books 9`: another each time; `tin say "Marlow"`, `tin kind 1` (peas).
+**Soft things** each lie as they fell: `droppedtowel`, `railtowel` over a rail,
+`hungtowel` and `apron` on a hook (any cloth: `railtowel denim`); `crumpledpaper`,
+`letter` (folded in three), `wastepaper` (a ball of it); `paperbag`, `breadbag`,
+`fruitbag`, `sponge`, `seatcushion`. `sheet 21,30 paper crumpled 1.4 seed 3` crumples
+any sheet (thick paper more roundly: `soft 6`), `folded long 30` folds it.
 **Light** `sun up 35 around -110`, `moon -20` (none, under a `sky night`: no clouds
 then), `sun 7` (7 degrees up), `sky broken|cumulus|hazy`, `sky torn .5` (half as hazy
 as a clear day), `haze 80m` (mist that takes half the light over 80 m: less is

@@ -34,6 +34,8 @@ fn what_it_mentions_in_passing_works_too() {
         "candle red", "candle\n    smoke on candle", "tin say \"Marlow\"", "tin kind 1", "books 9", "calendar kind 4", "text \"OPEN\" 12 within 40",
         "text pick(rnd(3),\"A\",\"B\",\"C\") 5", "drape linen on table", "tree oak 12m", "stack 4 pancake\n    butter",
         "drape linen 20,30 net 1 held 9,34,-14 on table", "drape linen 20,30 net 1 held 0,20,0 dropped on table", "drape linen 20,30 net 1 gathered 14 on table",
+        "sheet 21,30 paper crumpled 1.4 soft 6 seed 3", "sheet 21,30 paper folded long 30", "droppedtowel", "railtowel denim", "hungtowel", "apron", "crumpledpaper",
+        "letter", "wastepaper", "paperbag", "breadbag", "fruitbag", "sponge", "seatcushion",
     ];
     let around = [
         "sun 17:30", "sun dawn", "sun golden", "sun dusk", "sun 7", "sun low back left", "sun up 35 around -110", "moon low", "sky night\nmoon -20", "sky broken hazy", "haze 80m", "haze 80m high 25m",
