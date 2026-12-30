@@ -2,7 +2,7 @@
 //! every edge.
 
 use crate::piece::{HALF, LINES};
-use crate::raster::{Line, ROWS};
+use crate::raster::{Around, ROWS};
 use crate::tones::{Look, Tone};
 use em_base::simd::columns4;
 use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
@@ -62,15 +62,19 @@ fn shade(right: Fx8, up: Fx8) -> Fx8 {
     lamp.max(Fx8::zero()).mul_add(Fx8::splat(0.62), up.mul_add(Fx8::splat(0.06), Fx8::splat(0.44)))
 }
 
-/// Where in a line there is an edge: another thing begins there, the surface bends, or it steps back or forth.
+/// Where in line `l` of a block there is an edge: another thing begins there, the surface bends, or it steps back or forth.
 #[inline(always)]
-fn edges(l: &Line, depth: Depth) -> Mx8 {
-    let least = l.near.mul_add(Fx8::splat(depth.share * BEHIND), Fx8::splat(depth.more * BEHIND));
-    let goes_on = |(what, near, before): (Ix8, Fx8, Fx8)| {
-        let leap = (near - before).abs().mul_add(Fx8::splat(LEAP), least);
-        l.what.like(what, Ix8::splat(TURN)) & (l.near - near).abs().le(leap)
+fn edges(a: &Around, l: usize, depth: Depth) -> Mx8 {
+    let (near, what) = (a.own.near[l], a.own.what[l]);
+    let least = near.mul_add(Fx8::splat(depth.share * BEHIND), Fx8::splat(depth.more * BEHIND));
+    // What is a pixel to the side, how near that is, and what is a pixel farther.
+    let goes_on = |there: Ix8, beside: Fx8, before: Fx8| {
+        let leap = (beside - before).abs().mul_add(Fx8::splat(LEAP), least);
+        what.like(there, Ix8::splat(TURN)) & (near - beside).abs().le(leap)
     };
-    !(goes_on(l.left) & goes_on(l.above))
+    let [left, second] = near.moved_up(a.left.near[l]);
+    let [what_left, _] = what.from_bits().moved_up(a.left.what[l].from_bits());
+    !(goes_on(what_left.to_bits(), left, second) & goes_on(a.above.what[l], a.above.near[l], a.next.near[l]))
 }
 
 /// What the picture is painted with.
@@ -155,16 +159,12 @@ impl Paints {
         write(self.coloured(what), out);
     }
 
-    /// Eight pixels with the ink on them, as strong as that; tells the share of the samples that have any. `flat` tells that all
-    /// pieces that show there are.
+    /// Eight pixels with the ink on them, as strong as that; tells the share of the samples that have any.
     #[inline(always)]
-    pub fn edged(&mut self, line: impl Fn(usize) -> Line, flat: bool, strong: Fx8, out: &mut [u8]) -> f32 {
+    pub fn edged(&mut self, a: &Around, strong: Fx8, out: &mut [u8]) -> f32 {
         let part = 1.0 / LINES as f32;
-        let (mut ink, mut whats) = ([Mx8::splat(false); LINES], [Ix8::splat(0); LINES]);
-        for l in 0..LINES {
-            let line = line(l);
-            (ink[l], whats[l]) = (edges(&line, self.depth), line.what);
-        }
+        let (whats, flat) = (&a.own.what, a.flat);
+        let ink: [Mx8; LINES] = [edges(a, 0, self.depth), edges(a, 1, self.depth), edges(a, 2, self.depth), edges(a, 3, self.depth)];
         let count = ink.iter().map(|i| i.bits().count_ones()).sum::<u32>() as f32 / (LANES * LINES) as f32;
         if !flat && count == 0.0 {
             // On a surface that bends evenly one sample tells as much as all of them.
@@ -178,8 +178,8 @@ impl Paints {
         // How much of each sample is left to see.
         let shows = ink.map(|i| i.select(covers.inv() * part, Fx8::splat(part)));
         if !flat || (self.cuts as usize) < self.tones.len() {
-            for (what, shows) in whats.into_iter().zip(shows) {
-                sum += self.coloured(what) * shows;
+            for (what, shows) in whats.iter().zip(shows) {
+                sum += self.coloured(*what) * shows;
             }
             write(sum, out);
             return count;
@@ -206,18 +206,19 @@ impl Paints {
     /// Lay something that one sees through over eight pixels where it is nearer than what is `solid` there, with ink on its edges.
     /// Tells the share of the samples that have any.
     #[inline(always)]
-    pub fn over(&self, clear: impl Fn(usize) -> Line, solid: &[Fx8; LINES], strong: Fx8, out: &mut [u8]) -> f32 {
+    pub fn over(&self, clear: &Around, solid: &[Fx8; LINES], strong: Fx8, out: &mut [u8]) -> f32 {
         let part = Fx8::splat(1.0 / LINES as f32);
         let (mut sum, mut hides, mut cover) = (V3x8::splat(V3::ZERO), Fx8::zero(), Fx8::zero());
-        for (c, solid) in (0..LINES).map(clear).zip(solid) {
-            let numbers = c.what.shr::<16>().to_array();
+        for (l, solid) in solid.iter().enumerate() {
+            let (near, what) = (clear.own.near[l], clear.own.what[l]);
+            let numbers = what.shr::<16>().to_array();
             let own = Fx8::from_array(numbers.map(|n| self.hides[n as usize]));
-            let share = c.near.gt(*solid).select(own * part, Fx8::zero());
-            sum += self.coloured(c.what) * share;
+            let share = near.gt(*solid).select(own * part, Fx8::zero());
+            sum += self.coloured(what) * share;
             hides += share;
             // Its outline runs along the pixels beside it as well.
-            let near = c.near.max(c.left.1).max(c.above.1);
-            cover += (edges(&c, self.depth) & near.gt(*solid)).select(part, Fx8::zero());
+            let near = near.max(near.moved_up(clear.left.near[l])[0]).max(clear.above.near[l]);
+            cover += (edges(clear, l, self.depth) & near.gt(*solid)).select(part, Fx8::zero());
         }
         let ink = cover * strong * COVER;
         let below = |k: usize| Fx8::from_array(from_fn(|l| out[l * 3 + k] as f32 / 255.0));

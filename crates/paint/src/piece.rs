@@ -30,6 +30,25 @@ pub struct Corner {
     pub up: f32,
 }
 
+/// What a block of eight pixels shows, line by line: how near it is at each sample, and what one sees there. That is the number of a
+/// thing in the upper half of a word, and in a byte each how far its surface faces right and up.
+#[derive(Copy, Clone)]
+pub struct Samples {
+    pub near: [Fx8; LINES],
+    pub what: [Ix8; LINES],
+}
+
+impl Samples {
+    pub fn nothing() -> Samples {
+        Samples { near: [Fx8::zero(); LINES], what: [Ix8::splat(0); LINES] }
+    }
+
+    /// What there would be left of it if everything went on as it is at the left end of each line.
+    pub fn first(&self) -> Samples {
+        Samples { near: self.near.map(|n| Fx8::splat(n.lane(0))), what: self.what.map(|w| Ix8::splat(w.to_array()[0])) }
+    }
+}
+
 /// Something that changes evenly over a piece: what it would come to in the upper left corner of the picture, and what a
 /// pixel to the right and one down add to that.
 type Slope = [f32; 3];
@@ -52,16 +71,19 @@ struct Sides {
 pub struct Piece {
     sides: [Sides; 2],
     near: Slope,
+    /// How much nearer the samples of a block are than its corner at the upper left would be, and the least and the most of that.
+    steps: [Fx8; LINES],
+    reach: [f32; 2],
     /// Between which its corners lie. Beyond them slopes of slivers go astray.
     nearest: f32,
     farthest: f32,
-    /// How much nearer or farther than its middle a block can be anywhere.
-    reach: f32,
     /// How far it faces right and up, as bytes. Neither changes over a flat one.
     faces: [Slope; 2],
     pub flat: bool,
     gentle: bool,
-    /// What one sees of a flat one, see `Line`, and of any other its number alone.
+    /// It can fill a whole block.
+    pub wide: bool,
+    /// What one sees of a flat one, see `Samples`, and of any other its number alone.
     pub what: u32,
     /// The lines and the pixels between which it lies.
     pub lines: [u32; 2],
@@ -98,7 +120,7 @@ impl Piece {
     /// What stands for all that lies behind everything.
     pub fn nothing() -> Piece {
         let none = Sides { x: Fx8::zero(), y: Fx8::zero(), goes: Fx8::zero(), first: Ix8::splat(0), end: Ix8::splat(0), right: Mx8::splat(false) };
-        Piece { sides: [none; 2], near: [0.0; 3], nearest: 0.0, farthest: 0.0, reach: 0.0, faces: [[0.0; 3]; 2], flat: true, gentle: true, what: 0, lines: [0; 2], across: [0.0; 2] }
+        Piece { sides: [none; 2], near: [0.0; 3], steps: [Fx8::zero(); LINES], reach: [0.0; 2], nearest: 0.0, farthest: 0.0, faces: [[0.0; 3]; 2], flat: true, gentle: true, wide: true, what: 0, lines: [0; 2], across: [0.0; 2] }
     }
 
     /// Become the piece between four corners in turn, of which the last two are the same if it has three, on a picture with
@@ -134,9 +156,14 @@ impl Piece {
         let sign = if behind { -HALF } else { HALF };
         let byte = |s: Slope| [s[0] * sign + HALF, s[1] * sign, s[2] * sign];
         self.across = [least(corners, |c| c.x), most(corners, |c| c.x)];
+        self.wide = self.across[1] - self.across[0] > LANES as f32 - 1.0;
         self.near = slope(|c| c.near);
+        let [_, right, down] = self.near;
+        let ramp = Fx8::from_array(RAMP) * right;
+        self.steps = from_fn(|l| ramp + (right * ACROSS[l] + down * DOWN[l]));
+        let (middle, reach) = (right * MIDDLE[0] + down * MIDDLE[1], right.abs() * REACH[0] + down.abs() * REACH[1]);
+        self.reach = [middle - reach, middle + reach];
         (self.farthest, self.nearest) = (least(corners, |c| c.near), most(corners, |c| c.near));
-        self.reach = self.near[1].abs() * REACH[0] + self.near[2].abs() * REACH[1];
         self.faces = [byte(slope(|c| c.right)), byte(slope(|c| c.up))];
         self.flat = [b, c, d].iter().all(|q| q.right == a.right && q.up == a.up);
         self.gentle = self.faces.iter().all(|s| s[1].abs() + s[2].abs() <= GENTLE);
@@ -147,51 +174,47 @@ impl Piece {
         true
     }
 
-    /// The samples it covers in every line of a row that is `w` pixels wide, from the first up to the second.
+    /// The samples it covers in every line of a row that is `w` pixels wide, from the first up to the second: those of a line are in two
+    /// lanes, and of one of which it has nothing the second is no farther than the first.
     #[inline(always)]
-    pub fn covers(&self, row: usize, w: f32) -> [[i32; LINES]; 2] {
+    pub fn covers(&self, row: usize, w: f32) -> [Fx8; 2] {
         let line = Ix8::splat((row * LINES) as i32) + Ix8::from_array([0, 1, 2, 3, 0, 1, 2, 3]);
         let twice = |a: [f32; LINES]| Fx8::from_array(from_fn(|l| a[l % LINES]));
         let (across, y) = (twice(ACROSS), twice(DOWN) + row as f32);
         // At most one side on the left bounds a line and one on the right; the others say nothing.
-        let mut ends = [Ix8::splat(0); 2];
+        let mut ends = [Fx8::zero(); 2];
         for s in &self.sides {
             let sample = -(across - (y - s.y).mul_add(s.goes, s.x)).floor();
             let here = s.end.gt(line) & !s.first.gt(line);
-            let sample = here.select(sample.clamp(0.0, w), Fx8::zero()).to_int();
-            let right = s.right.select_int(sample, Ix8::splat(0));
-            ends = [ends[0] | (sample ^ right), ends[1] | right];
+            let sample = here.select(sample.clamp(0.0, w), Fx8::zero());
+            ends = [ends[0].max(s.right.select(Fx8::zero(), sample)), ends[1].max(s.right.select(sample, Fx8::zero()))];
         }
-        ends.map(|e| {
-            let e = e.to_array();
-            from_fn(|l| e[l] | e[l + LINES])
-        })
+        [ends[0].max(ends[0].turned(LINES)), ends[1].max(ends[1].turned(LINES))]
     }
 
-    /// How near it is in the middle of the block at `x`, `y`.
+    /// How near the upper left corner of the block at `x`, `y` would be. All its samples are reckoned from there.
     #[inline(always)]
-    fn mid(&self, x: f32, y: f32) -> f32 {
-        at(&self.near, x + MIDDLE[0], y + MIDDLE[1])
+    pub fn corner(&self, x: f32, y: f32) -> f32 {
+        at(&self.near, x, y)
     }
 
-    /// Between which depths it lies in the block at `x`, `y`.
+    /// Between which depths it lies in the block with such a corner.
     #[inline(always)]
-    pub fn bounds(&self, x: f32, y: f32) -> [f32; 2] {
-        let mid = self.mid(x, y);
-        [(mid - self.reach).max(self.farthest), (mid + self.reach).min(self.nearest)]
+    pub fn bounds(&self, corner: f32) -> [f32; 2] {
+        [(corner + self.reach[0]).max(self.farthest), (corner + self.reach[1]).min(self.nearest)]
     }
 
-    /// The same for eight blocks from there on.
+    /// The same for eight blocks from the one at `x`, `y` on.
     #[inline(always)]
     pub fn bounds8(&self, x: f32, y: f32) -> [Fx8; 2] {
-        let mid = Fx8::from_array(RAMP).mul_add(Fx8::splat(self.near[1] * LANES as f32), Fx8::splat(self.mid(x, y)));
-        [(mid - self.reach).max(Fx8::splat(self.farthest)), (mid + self.reach).min(Fx8::splat(self.nearest))]
+        let corners = Fx8::from_array(RAMP).mul_add(Fx8::splat(self.near[1] * LANES as f32), Fx8::splat(self.corner(x, y)));
+        [(corners + self.reach[0]).max(Fx8::splat(self.farthest)), (corners + self.reach[1]).min(Fx8::splat(self.nearest))]
     }
 
     /// The least and the most that it is nearer than another one in a block, if both went on over all of it.
     #[inline(always)]
     pub fn ahead(&self, of: &Piece, x: f32, y: f32) -> [f32; 2] {
-        let mid = self.mid(x, y) - of.mid(x, y);
+        let mid = at(&self.near, x + MIDDLE[0], y + MIDDLE[1]) - at(&of.near, x + MIDDLE[0], y + MIDDLE[1]);
         let reach = (self.near[1] - of.near[1]).abs() * REACH[0] + (self.near[2] - of.near[2]).abs() * REACH[1];
         [mid - reach, mid + reach]
     }
@@ -207,10 +230,17 @@ impl Piece {
         (self.near[0] + most(0, self.across) + most(1, rows)).min(self.nearest)
     }
 
-    /// How near eight samples of line `l` are in the block at `x`, `y`.
+    /// How near the samples of line `l` are in the block with such a corner.
     #[inline(always)]
-    pub fn samples(&self, l: usize, x: f32, y: f32) -> Fx8 {
-        along(&self.near, x + ACROSS[l], y + DOWN[l]).min(Fx8::splat(self.nearest)).max(Fx8::splat(self.farthest))
+    pub fn near(&self, corner: f32, l: usize) -> Fx8 {
+        (self.steps[l] + corner).min(Fx8::splat(self.nearest)).max(Fx8::splat(self.farthest))
+    }
+
+    /// All of the block at `x`, `y` if nothing else is in it.
+    #[inline(always)]
+    pub fn samples(&self, x: f32, y: f32) -> Samples {
+        let corner = self.corner(x, y);
+        Samples { near: from_fn(|l| self.near(corner, l)), what: self.seen(x, y) }
     }
 
     /// What one sees in the middles of the eight pixels at `x`, `y`.

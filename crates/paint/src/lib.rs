@@ -27,7 +27,7 @@ use em_scene::Scene;
 use clouds::clouds;
 use ink::{strength, Paints, BYTES};
 use marks::Mark;
-use raster::Raster;
+use raster::{Raster, Row};
 use shown::shown;
 use std::array::from_fn;
 use std::ops::Range;
@@ -155,17 +155,18 @@ impl Painter {
     #[inline(always)]
     fn row(&mut self, row: usize, of: Range<usize>, strong: Fx8, counted: bool) {
         self.paints.begin(row);
+        let place = self.layers[0].row(row);
         let share = if counted { 1.0 / ROWS as f32 } else { 0.0 };
         let mut k = of.start;
         while k < of.end {
-            let (count, inked) = self.solid(row, k..of.end, strong);
+            let (count, inked) = self.solid(row, place, k..of.end, strong);
             self.inked[1][k + 1] += inked * share;
             k += count;
         }
         for layer in (1..self.layers.len()).rev() {
             let mut k = of.start;
             while k < of.end {
-                let (count, inked) = self.clear(layer, row, k, strong);
+                let (count, inked) = self.clear(layer, row, place, k, strong);
                 self.inked[1][k + 1] += inked * share;
                 k += count;
             }
@@ -175,15 +176,14 @@ impl Painter {
     /// Paint the first of these blocks of a row, or as many as show the same piece and nothing else. Tells how many those are, and
     /// which share of the samples has ink on it.
     #[inline(always)]
-    fn solid(&mut self, row: usize, of: Range<usize>, strong: Fx8) -> (usize, f32) {
+    fn solid(&mut self, row: usize, place: Row, of: Range<usize>, strong: Fx8) -> (usize, f32) {
         let raster = &mut self.layers[0];
         let (k, first) = (of.start, (row % ROWS * raster.blocks() + of.start) * BYTES);
-        let (count, piece) = raster.run(row, k, self.paints.depth);
+        let (count, piece) = raster.run(place, k, self.paints.depth);
         let count = count.min(of.len());
         let to = &mut self.band[first..first + count.max(1) * BYTES];
         if count == 0 {
-            let flat = raster.lay_around(row, k);
-            return (1, self.paints.edged(|l| raster.line(row, k, l), flat, strong, to));
+            return (1, self.paints.edged(&raster.around(place, k), strong, to));
         }
         if piece.flat && !self.paints.is_cut(piece.what) {
             self.paints.run(piece.what, to);
@@ -195,16 +195,15 @@ impl Painter {
 
     /// Lay what one sees through over a block, or pass by as many as have nothing of it.
     #[inline(always)]
-    fn clear(&mut self, layer: usize, row: usize, k: usize, strong: Fx8) -> (usize, f32) {
-        let (count, piece) = self.layers[layer].run(row, k, self.paints.depth);
+    fn clear(&mut self, layer: usize, row: usize, place: Row, k: usize, strong: Fx8) -> (usize, f32) {
+        let (count, piece) = self.layers[layer].run(place, k, self.paints.depth);
         if count > 0 && piece.what == 0 {
             return (count, 0.0);
         }
         let (solid, clear) = self.layers.split_at_mut(layer);
         let first = (row % ROWS * solid[0].blocks() + k) * BYTES;
-        clear[0].lay_around(row, k);
-        let (near, _) = solid[0].samples(row, k);
-        (1, self.paints.over(|l| clear[0].line(row, k, l), near, strong, &mut self.band[first..first + BYTES]))
+        let near = &solid[0].samples(place, k).near;
+        (1, self.paints.over(&clear[0].around(place, k), near, strong, &mut self.band[first..first + BYTES]))
     }
 }
 
