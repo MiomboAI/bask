@@ -1,6 +1,7 @@
 //! Operations on 2D outlines used by lathes, extrusions and tubes.
 
 use em_base::V3;
+use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
 
 pub type P2 = (f32, f32);
@@ -305,7 +306,8 @@ pub fn fewest(n: usize, fits: impl Fn(usize, usize) -> bool) -> Vec<usize> {
     kept
 }
 
-/// Bends up to this much, radians, are smooth to the eye.
+/// Bends up to this much, radians, are smooth to the eye, and more are edges. That is a little less than what makes an edge of a surface,
+/// see `shapes::CREASE`.
 const SMOOTH: f32 = 0.6;
 /// No more points in a row are left out.
 const ROW: usize = 64;
@@ -324,12 +326,20 @@ pub fn glanced<const D: usize>(pts: &[[f32; D]], by: f32) -> Vec<[f32; D]> {
         let ends = (0..n).fold([0, 0], |[lo, hi], i| [if pts[i][k] < pts[lo][k] { i } else { lo }, if pts[i][k] > pts[hi][k] { i } else { hi }]);
         ends.into_iter().for_each(|i| stays[i] = true);
     }
-    // Whether the line may run straight from one point to another, if none between them is too far off.
+    let bend = |a: &[f32; D], b: &[f32; D]| dot(a, b) < SMOOTH.cos() * (dot(a, a) * dot(b, b)).sqrt();
+    let way = |i: usize| less(i + 1, i);
+    // The last two points that stay: one asks from each of them in turn.
+    let last = Cell::new([0, 0]);
+    // Whether the line may run straight from one point that stays to another, if none between them is too far off.
     let may = |from: usize, to: usize| {
-        let bends = || {
-            let (along, a, b) = (less(to, from), less(from + 1, from), less(to, to - 1));
-            dot(&along, &along) > 9.0 * by * by && dot(&a, &b) < SMOOTH.cos() * (dot(&a, &a) * dot(&b, &b)).sqrt()
-        };
+        if last.get()[1] != from {
+            last.set([last.get()[1], from]);
+        }
+        let along = less(to, from);
+        // Where it was round at either end it has to stay so, with what comes before and with the least that can come after.
+        let round = |i: usize| i > 0 && i + 1 < n && !bend(&way(i - 1), &way(i));
+        let kinks = || round(from) && bend(&less(from, last.get()[0]), &along) || round(to) && bend(&along, &way(to));
+        let bends = || dot(&along, &along) > 9.0 * by * by && (bend(&way(from), &way(to - 1)) || kinks());
         to - from <= ROW && !stays[from + 1..to].contains(&true) && !bends()
     };
     thinned(pts, by, may).into_iter().map(|i| pts[i]).collect()
@@ -455,6 +465,21 @@ mod tests {
         let circle: Vec<P2> = (0..200).map(|i| (6.3 * i as f32 / 199.0).sin_cos()).map(|(s, c)| (5.0 + 3.0 * c, 3.0 * s)).collect();
         for p in [&square[..], &slit, &touch, &circle, &[]] {
             assert_eq!(crossing(p, true), None, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_round_gets_no_edges_where_points_are_left_out() {
+        // Half a circle told by few points or by many, between two walls.
+        for steps in [6, 7, 8, 9, 11, 16, 40, 60] {
+            let mut line = vec![[-1.0, -5.0]];
+            line.extend((0..=steps).map(|i| std::f32::consts::PI * (i as f32 / steps as f32 - 0.5)).map(|a| [a.sin(), a.cos()]));
+            line.push([1.0, -5.0]);
+            for by in [0.01, 0.05, 0.1] {
+                let few = glanced(&line, by);
+                let most = few.windows(3).map(|w| ((w[1][0] - w[0][0]).atan2(w[1][1] - w[0][1]) - (w[2][0] - w[1][0]).atan2(w[2][1] - w[1][1])).abs()).fold(0.0, f32::max);
+                assert!(most < crate::shapes::CREASE, "{steps} steps, {by}: {most} in {few:?}");
+            }
         }
     }
 
