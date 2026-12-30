@@ -8,22 +8,28 @@ use crate::lights::{Lit, Looks};
 use crate::matter::Sight;
 use crate::media::offsets;
 use em_base::hash::combine;
-use em_base::{Fx8, Mx8, V3x8};
+use em_base::{Fx8, Ix8, Mx8, V3x8};
 use em_shade::Eval;
 use std::f32::consts::FRAC_1_PI;
 
 /// Points on lights that are compared for every shadow ray.
 const LOOKS: usize = 4;
+/// Most candidates in one choice: `LOOKS` on lamps and sky, the sun, and a lit
+/// place.
+const CAP: usize = LOOKS + 2;
 
 /// Looks to choose from.
 struct Choice {
     n: usize,
-    /// Light that each is expected to send on, added up.
-    upto: [Fx8; LOOKS + 1],
-    looks: [Looks; LOOKS + 1],
+    /// Light that each is expected to send on, their sum, and the heaviest.
+    w: [Fx8; CAP],
+    sum: Fx8,
+    max_w: Fx8,
+    max_i: Ix8,
+    looks: [Looks; CAP],
     /// What body and interface make of a radiance of one.
-    body: [V3x8; LOOKS + 1],
-    gloss: [V3x8; LOOKS + 1],
+    body: [V3x8; CAP],
+    gloss: [V3x8; CAP],
 }
 
 /// The look that each lane has kept, with what it stands for.
@@ -31,28 +37,72 @@ struct Kept {
     looks: Looks,
     body: V3x8,
     gloss: V3x8,
-    /// Where it begins in the row of looks: no two begin at the same place.
-    from: Fx8,
+    /// Slot in `Choice` from which this look came.
+    which: Ix8,
+}
+
+impl Kept {
+    #[inline(always)]
+    fn none() -> Kept {
+        Kept { looks: Looks::none(), body: V3x8::zero(), gloss: V3x8::zero(), which: Ix8::splat(-1) }
+    }
+
+    #[inline(always)]
+    fn select_in(&mut self, take: Mx8, looks: &Looks, body: V3x8, gloss: V3x8, which: Ix8) {
+        self.looks = Looks::select(take, looks, &self.looks);
+        self.body = V3x8::select(take, body, self.body);
+        self.gloss = V3x8::select(take, gloss, self.gloss);
+        self.which = take.select_int(which, self.which);
+    }
+
+    #[inline(always)]
+    fn select(m: Mx8, a: &Kept, b: &Kept) -> Kept {
+        Kept {
+            looks: Looks::select(m, &a.looks, &b.looks),
+            body: V3x8::select(m, a.body, b.body),
+            gloss: V3x8::select(m, a.gloss, b.gloss),
+            which: m.select_int(a.which, b.which),
+        }
+    }
+
+    #[inline(always)]
+    fn scale(&mut self, k: Fx8) {
+        self.body = self.body * k;
+        self.gloss = self.gloss * k;
+    }
 }
 
 impl Choice {
     #[inline(always)]
     fn new() -> Choice {
-        let dark = [V3x8::zero(); LOOKS + 1];
-        Choice { n: 0, upto: [Fx8::zero(); LOOKS + 1], looks: [Looks::none(); LOOKS + 1], body: dark, gloss: dark }
+        let dark = [V3x8::zero(); CAP];
+        Choice {
+            n: 0,
+            w: [Fx8::zero(); CAP],
+            sum: Fx8::zero(),
+            max_w: Fx8::zero(),
+            max_i: Ix8::splat(-1),
+            looks: [Looks::none(); CAP],
+            body: dark,
+            gloss: dark,
+        }
     }
 
     /// Weigh another look of the lanes `seen`.
     #[inline(always)]
     fn offer(&mut self, seen: Mx8, found: Looks, body: V3x8, gloss: V3x8) {
         let counts = seen.select(((body.abs() + gloss) * found.radiance).luma() * found.likely, Fx8::zero());
-        self.upto[self.n] = self.sum() + counts;
+        let more = counts.gt(self.max_w);
+        self.max_w = more.select(counts, self.max_w);
+        self.max_i = more.select_int(Ix8::splat(self.n as i32), self.max_i);
+        self.w[self.n] = counts;
+        self.sum += counts;
         (self.looks[self.n], self.body[self.n], self.gloss[self.n]) = (found, body, gloss);
         self.n += 1;
     }
 
     fn sum(&self) -> Fx8 {
-        if self.n > 0 { self.upto[self.n - 1] } else { Fx8::zero() }
+        self.sum
     }
 
     /// Each lane keeps one look, in proportion to its light (Talbot et al.
@@ -60,20 +110,65 @@ impl Choice {
     /// `chance` that are spread evenly spread the looks evenly over a lamp.
     #[inline(always)]
     fn pick(&self, chance: Fx8) -> Kept {
-        let (sum, tiny) = (self.sum(), Fx8::splat(1e-30));
+        let (sum, zero, tiny) = (self.sum, Fx8::zero(), Fx8::splat(1e-30));
         let at = chance * sum;
-        let mut kept = Kept { looks: Looks::none(), body: V3x8::zero(), gloss: V3x8::zero(), from: Fx8::zero() };
-        let mut from = Fx8::zero();
+        let mut kept = Kept::none();
+        let mut from = zero;
         for i in 0..self.n {
-            let take = at.ge(from) & at.lt(self.upto[i]);
-            let per = sum / (self.upto[i] - from).max(tiny);
-            kept.looks = Looks::select(take, &self.looks[i], &kept.looks);
-            kept.body = V3x8::select(take, self.body[i] * per, kept.body);
-            kept.gloss = V3x8::select(take, self.gloss[i] * per, kept.gloss);
-            kept.from = take.select(from, kept.from);
-            from = self.upto[i];
+            let wi = self.w[i];
+            let take = from.le(at) & wi.gt(zero);
+            let per = sum / wi.max(tiny);
+            kept.select_in(take, &self.looks[i], self.body[i] * per, self.gloss[i] * per, Ix8::splat(i as i32));
+            from += wi;
         }
         kept
+    }
+
+    /// Keep two distinct looks without replacement (Horvitz-Thompson inclusion).
+    /// Any candidate with more than half of the total weight is always taken
+    /// at unit weight, and the second ray picks from the rest; otherwise two
+    /// draws half a row apart never collide.
+    #[inline(always)]
+    fn pick_two(&self, chance: Fx8) -> (Kept, Kept, Mx8) {
+        let (sum, zero, tiny) = (self.sum, Fx8::zero(), Fx8::splat(1e-30));
+        let heavy = (self.max_w * 2.0).gt(sum);
+        let (mut one, mut two, mut has_two) = if !heavy.all() {
+            let mut a = self.pick(chance);
+            let mut b = self.pick((chance + 0.5).fract());
+            let both = !a.which.eq(b.which);
+            let half = both.select(Fx8::splat(0.5), Fx8::one());
+            a.scale(half);
+            b.scale(half);
+            (a, b, both)
+        } else {
+            (Kept::none(), Kept::none(), Mx8::splat(false))
+        };
+        if heavy.any() {
+            let mut rem = zero;
+            for i in 0..self.n {
+                rem += Ix8::splat(i as i32).eq(self.max_i).select(zero, self.w[i]);
+            }
+            let at = chance * rem;
+            let mut heavy_one = Kept::none();
+            let mut heavy_two = Kept::none();
+            let mut from = zero;
+            for i in 0..self.n {
+                let is_max = Ix8::splat(i as i32).eq(self.max_i);
+                heavy_one.select_in(is_max, &self.looks[i], self.body[i], self.gloss[i], self.max_i);
+                let wi = is_max.select(zero, self.w[i]);
+                let take = from.le(at) & wi.gt(zero);
+                let per = rem / wi.max(tiny);
+                heavy_two.select_in(take, &self.looks[i], self.body[i] * per, self.gloss[i] * per, Ix8::splat(i as i32));
+                from += wi;
+            }
+            if heavy.all() {
+                return (heavy_one, heavy_two, rem.gt(zero));
+            }
+            one = Kept::select(heavy, &heavy_one, &one);
+            two = Kept::select(heavy, &heavy_two, &two);
+            has_two = (heavy & rem.gt(zero)) | (!heavy & has_two);
+        }
+        (one, two, has_two)
     }
 }
 
@@ -90,8 +185,12 @@ impl Packet<'_> {
 impl Tracer<'_> {
     /// Each lane looks at a few points on lights and at a lit place, and asks
     /// for a shadow ray to one of them. Where the path meets the scene first it
-    /// asks for two, half a row apart: there a shadow ray is a small part of
-    /// what the path costs, and shadows with soft edges most of its noise.
+    /// asks for two: there a shadow ray is a small part of what the path costs,
+    /// and shadows with soft edges or competing sun and sky most of its noise.
+    ///
+    /// The sun is evaluated once on its own rather than duplicated across looks:
+    /// its disc is too small for several looks to differ, leaving all four looks
+    /// to sample the sky, windows and lamps.
     pub(super) fn direct(&mut self, p: &Paths, k: &Packet) {
         let rough = k.active & !k.bsdf.is_pure_mirror();
         let lanes = k.cone.as_ref().map_or(rough, |c| rough | c.lanes);
@@ -103,57 +202,82 @@ impl Tracer<'_> {
             self.r.spots.ahead(u);
         }
         let lit = self.r.lights.at(k.at, &k.facing);
+        let has_sun = self.r.lights.splits_sun();
+        let (rest, rest_share) = lit.without_sun(Mx8::splat(has_sun));
         // Every path has a lamp and a place on it of its own, spread as evenly
         // as can be. The look that finds it is the one to be kept if all send
         // the same; the others go to the other quarters, of the lamps as well
         // as of each lamp.
         let (u, v, lamp) = k.q.get3(k.base + dim::LIGHT);
-        let (right, up) = ((u * 2.0).floor(), (v * 2.0).floor());
-        let own = right + up * 2.0;
-        let chance = (own + k.q.get1(k.base + dim::LOOK)) * (1.0 / LOOKS as f32);
         let (zero, tiny) = (Fx8::zero(), Fx8::splat(1e-30));
+        let (right, up) = ((u * 2.0).floor(), (v * 2.0).floor());
+        let own = up * 2.0 + right;
+        let (sun_uv, pick_u) = if has_sun {
+            let (su, sv, lu) = k.q.get3(k.base + dim::LOOK);
+            ((su, sv), lu)
+        } else {
+            ((zero, zero), k.q.get1(k.base + dim::LOOK))
+        };
+        let chance = (own + pick_u) * (1.0 / LOOKS as f32);
         let mut choice = Choice::new();
-        for look in 0..LOOKS {
-            let place = (u + (-right + (look & 1) as f32) * 0.5, v + (-up + (look >> 1) as f32) * 0.5);
-            let turn = (-own + (LOOKS + look) as f32) * (1.0 / LOOKS as f32);
-            let found = lit.sample((lamp + turn).fract(), place);
-            // `Glow` has asked for lamps already where light came from far.
-            let seen = lanes & found.pdf.gt(zero) & !(k.far & found.at_lamp());
-            if !seen.any() {
-                continue;
-            }
+        let mut offer_look = |found: Looks, seen: Mx8, mis_pdf: Fx8, scale: Fx8| {
             let mut e = k.bsdf.eval(found.d);
             if let Some(cone) = &k.cone {
                 e.glossy = V3x8::select(cone.lanes, cone.eval(found.d, found.dist), e.glossy);
                 e.pdf = cone.lanes.select(cone.density, e.pdf);
             }
-            let share = |pdf: Fx8| found.pdf * (WORTH * WORTH / LOOKS as f32) / ((found.pdf * WORTH).sq() + pdf.sq()).max(tiny);
+            let mis = (mis_pdf * WORTH).sq();
+            let share = |pdf: Fx8| mis / ((mis + pdf.sq()).max(tiny) * (found.pdf * scale).max(tiny));
             // From bodies that have settled no path goes on to look for light.
             let on_body = share(k.settled.select(zero, e.pdf));
             let left = self.not_asked(k, &found);
             let body = V3x8::select(k.settled & !found.at_lamp(), k.uneven(&found, &e), e.diffuse * left);
             let gloss = V3x8::select(k.shines & found.sun, V3x8::zero(), e.glossy * k.told.select(left, Fx8::one()));
             choice.offer(seen, found, k.beta * body * on_body, k.beta * gloss * share(e.pdf));
+        };
+        let rest_mis = k.first.select(Fx8::one(), rest_share);
+        for look in 0..LOOKS {
+            let place = (u + (-right + (look & 1) as f32) * 0.5, v + (-up + (look >> 1) as f32) * 0.5);
+            let turn = (-own + (LOOKS + look) as f32) * (1.0 / LOOKS as f32);
+            let found = rest.sample((lamp + turn).fract(), place);
+            // `Glow` has asked for lamps already where light came from far.
+            let seen = lanes & found.pdf.gt(zero) & !(k.far & found.at_lamp());
+            if seen.any() {
+                offer_look(found, seen, found.pdf * rest_mis, Fx8::splat(LOOKS as f32));
+            }
+        }
+        if has_sun {
+            let (found, sun_share) = lit.sun_look(sun_uv);
+            let seen = lanes & found.pdf.gt(zero) & !k.far;
+            if seen.any() {
+                let sun_mis = k.first.select(Fx8::one(), sun_share);
+                offer_look(found, seen, found.pdf * sun_mis, Fx8::one());
+            }
         }
         if let Some(u) = spot {
             self.places(k, u, rough, &mut choice);
         }
         let lanes = lanes & choice.sum().gt(zero);
-        let (one, mut part) = (choice.pick(chance), Fx8::one());
-        let first = lanes & k.first;
-        if first.any() {
-            let other = choice.pick((chance + 0.5).fract());
-            let two = first & !one.from.eq(other.from);
-            part = two.select(part * 0.5, part);
-            self.ask(p, k, two, &lit, &other, part);
+        if !lanes.any() {
+            return;
         }
-        self.ask(p, k, lanes, &lit, &one, part);
+        let first = lanes & k.first;
+        let one = if first.any() {
+            let (first_one, other, has_two) = choice.pick_two(chance);
+            self.ask(p, k, first & has_two, &lit, &other);
+            if (lanes & !first).any() { Kept::select(first, &first_one, &choice.pick(chance)) } else { first_one }
+        } else {
+            choice.pick(chance)
+        };
+        self.ask(p, k, lanes, &lit, &one);
     }
 
-    /// Request shadow rays for what `lanes` have kept, each worth `part` of the
-    /// light from lamps.
-    fn ask(&mut self, p: &Paths, k: &Packet, lanes: Mx8, lit: &Lit, kept: &Kept, part: Fx8) {
-        let (light, looks) = (lit.exact(&kept.looks) * part, &kept.looks);
+    /// Request shadow rays for what `lanes` have kept.
+    fn ask(&mut self, p: &Paths, k: &Packet, lanes: Mx8, lit: &Lit, kept: &Kept) {
+        if !lanes.any() {
+            return;
+        }
+        let (light, looks) = (lit.exact(&kept.looks), &kept.looks);
         // A look may correct what is known, but not turn it around: one that
         // finds what is hardly ever looked for would weigh far too much.
         let most = V3x8::select(k.settled & !looks.at_lamp(), k.known, V3x8::gray(Fx8::splat(f32::INFINITY)));
@@ -198,5 +322,52 @@ impl Tracer<'_> {
         }
         let met = k.found / found.d.dot(k.outward).abs().max(Fx8::splat(1e-6));
         self.r.spots.left(found.lamp, k.at, found.d, found.matte, met)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::V3;
+
+    /// `pick_two` is unbiased for both balanced and heavy-tailed weights, never
+    /// duplicates a slot, and always includes a dominant candidate at unit weight.
+    #[test]
+    fn pick_two_is_unbiased_and_includes_dominant_light() {
+        for weights in [[8.0f32, 0.5, 0.5, 0.5, 0.5], [1.0, 2.0, 3.0, 1.5, 2.5], [5.0, 0.0, 0.0, 0.0, 0.0]] {
+            let mut choice = Choice::new();
+            for (i, w) in weights.iter().enumerate() {
+                let mut looks = Looks::none();
+                looks.radiance = V3x8::splat(V3::ONE);
+                looks.likely = Fx8::one();
+                looks.lamp = Ix8::splat(i as i32);
+                let body = V3x8::splat(V3::new(*w, *w * (i + 1) as f32, 0.0));
+                choice.offer(Mx8::splat(true), looks, body, V3x8::zero());
+            }
+            const N: usize = 4096;
+            let (mut sum, mut first_hits, mut second_hits) = (V3::ZERO, 0usize, 0usize);
+            for k in 0..N {
+                let u = Fx8::splat((k as f32 + 0.5) / N as f32);
+                let (one, two, has_two) = choice.pick_two(u);
+                assert!(!has_two.has(0) || one.which.to_array()[0] != two.which.to_array()[0]);
+                if one.which.to_array()[0] == 0 {
+                    first_hits += 1;
+                }
+                sum += one.body.lane(0);
+                if has_two.has(0) {
+                    second_hits += 1;
+                    sum += two.body.lane(0);
+                }
+            }
+            let got = sum / N as f32;
+            let want = V3::new(weights.iter().sum(), weights.iter().enumerate().map(|(i, w)| w * (i + 1) as f32).sum(), 0.0);
+            assert!((got - want).len() < 1e-3 * want.len().max(1.0), "{weights:?}: got {got:?}, want {want:?}");
+            if weights[0] * 2.0 > weights.iter().sum::<f32>() {
+                assert_eq!(first_hits, N, "dominant candidate must always be included");
+            }
+            if weights[1..].iter().sum::<f32>() == 0.0 {
+                assert_eq!(second_hits, 0, "no second ray when only one candidate has weight");
+            }
+        }
     }
 }

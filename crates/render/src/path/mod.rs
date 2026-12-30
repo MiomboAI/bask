@@ -118,6 +118,9 @@ struct Paths {
     mirrors: Vec<V3>,
     sends: Vec<V3>,
     sees: Vec<Sees>,
+    /// Whether the last surface asked for the sun apart from the other lights
+    /// when weighing light sampling against the surface.
+    split_sun: Vec<bool>,
     /// Shutter time in [0, 1].
     s: Vec<f32>,
     /// Density with which `d` was sampled, against which the chance to find
@@ -207,6 +210,7 @@ impl Paths {
             mirrors: v(),
             sends: vec![V3::X; n],
             sees: vec![Sees::ALL; n],
+            split_sun: vec![false; n],
             s: f(),
             pdf: vec![-SURE; n],
             found: vec![f32::INFINITY; n],
@@ -254,6 +258,7 @@ impl Paths {
             .into_iter()
             .for_each(|v| twice(v, i));
         twice(&mut self.sees, i);
+        twice(&mut self.split_sun, i);
         twice(&mut self.inside, i);
         twice(&mut self.turns, i);
         twice(&mut self.body_share, i);
@@ -306,7 +311,7 @@ impl Paths {
 
     /// Set out from `o` in a new direction.
     fn turn(&mut self, i: usize, o: V3, d: V3) {
-        (self.o[i], self.from[i], self.d[i]) = (o, o, d);
+        (self.o[i], self.from[i], self.d[i], self.split_sun[i]) = (o, o, d, false);
     }
 
     /// The same for the paths `idx` that are set in `lanes`.
@@ -349,6 +354,10 @@ impl Paths {
         Facing { side, mirrors, body: sends.x, gloss: sends.y, width2: sends.z, sees: idx.map(|i| self.sees[i as usize]) }
     }
 
+    fn split_sun(&self, idx: &[u32; LANES]) -> Mx8 {
+        Mx8::from_bits((0..LANES).fold(0, |m, l| m | (self.split_sun[idx[l] as usize] as u32) << l))
+    }
+
     fn add(&mut self, i: usize, light: V3) {
         let parts = told_apart(self.body_share[i], light);
         self.light.iter_mut().zip(parts).for_each(|(sum, light)| sum[i] += light);
@@ -384,7 +393,7 @@ mod dim {
     pub const LOBE: u32 = 1;
     /// Which lamp, and where on it.
     pub const LIGHT: u32 = 2;
-    /// Which of several looks at lamps is kept.
+    /// Which of several looks at lamps is kept, and where on the sun's disc.
     pub const LOOK: u32 = 3;
     pub const ROULETTE: u32 = 4;
     pub const CUT: u32 = 5;

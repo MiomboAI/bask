@@ -275,7 +275,7 @@ impl Tracer<'_> {
             return Fx8::one();
         }
         let from = V3x8::load_at(&p.from, idx);
-        let lit = self.r.lights.at(from, &p.facing(idx));
+        let (lit, _) = self.r.lights.at(from, &p.facing(idx)).without_sun(p.split_sun(idx));
         let on_body = Fx8::from_array(from_fn(|l| if asked(l) { lit.on_body(l, at(l), lum.lane(l)) } else { 0.0 }));
         let way = f.at.p - from;
         let r2 = way.len2();
@@ -448,9 +448,11 @@ impl Tracer<'_> {
             (Fx8::load_at(&p.fan, idx) + turn * bend).store_at(&mut p.fan, idx, on & s.mirror);
         }
         let pure = k.bsdf.is_pure_mirror();
+        let has_sun = self.r.lights.splits_sun();
         for l in on.each() {
             let i = idx[l] as usize;
             p.beside[i] = Beside::Unknown;
+            p.split_sun[i] = k.first.has(l) && has_sun;
             p.chain[i] = match (pure.has(l), p.chain[i]) {
                 (true, Chain::Seen) => Chain::Seen,
                 (true, _) => Chain::Past(f.item[l]),

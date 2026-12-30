@@ -191,14 +191,16 @@ impl Tracer<'_> {
         let idx: [u32; LANES] = from_fn(|l| gone[l.min(gone.len() - 1)]);
         let (from, d) = (V3x8::load_at(&p.from, &idx), V3x8::load_at(&p.d, &idx));
         let lit = self.r.lights.at(from, &p.facing(&idx));
+        let split = p.split_sun(&idx);
+        let (rest, _) = lit.without_sun(split);
         let wide = Fx8::load_at(&p.spread, &idx) + Fx8::load_at(&p.fan, &idx);
         let (beta, pdf) = (V3x8::load_at(&p.beta, &idx), Fx8::load_at(&p.pdf, &idx));
         let counts = |(light, chance): (V3x8, Fx8)| (beta * light * mis(pdf, chance)).to_lanes();
-        let sky = counts(lit.sky(d, wide * 2.0, gone.len()));
+        let sky = counts(rest.sky(d, wide * 2.0, gone.len()));
         gone.iter().zip(sky).for_each(|(i, light)| p.add(*i as usize, light));
         self.note_all(p, &idx, &sky[..gone.len()], Fx8::zero());
         let Some(lamp) = self.r.lights.sun() else { return };
-        let (light, [pdf, matte]) = lit.sun(lamp, d);
+        let (light, [pdf, matte]) = lit.sun(lamp, d, split);
         if !light.max_comp().gt(Fx8::zero()).any() {
             return;
         }
@@ -227,7 +229,7 @@ impl Tracer<'_> {
         let at = |l: usize| &lamps[l.min(lamps.len() - 1)];
         let idx: [u32; LANES] = from_fn(|l| at(l).path);
         let from = V3x8::load_at(&p.from, &idx);
-        let lit = self.r.lights.at(from, &p.facing(&idx));
+        let (lit, _) = self.r.lights.at(from, &p.facing(&idx)).without_sun(p.split_sun(&idx));
         let mut found = [(V3::ZERO, [0.0; 2]); LANES];
         for (l, g) in lamps.iter().enumerate() {
             found[l] = lit.hit(l, g.lamp, p.d[g.path as usize], g.way);

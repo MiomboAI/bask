@@ -187,6 +187,12 @@ impl Lights {
         self.list.len() > self.sun.is_some() as usize
     }
 
+    /// Is there a sun alongside other light sources, so that asking for it
+    /// apart from them leaves the looks for the rest?
+    pub fn splits_sun(&self) -> bool {
+        self.sun.is_some() && (self.is_open() || self.has_lamps() || !self.luminous.is_empty())
+    }
+
     /// Look at the lights from places `p`, for the sake of such surfaces.
     #[inline(always)]
     pub fn at(&self, p: V3x8, facing: &Facing) -> Lit<'_> {
@@ -329,13 +335,46 @@ impl Looks {
     }
 }
 
-impl Lit<'_> {
+impl<'a> Lit<'a> {
     /// The same but for the sun, in some lanes.
     pub fn sunless(self, lanes: Mx8) -> Self {
         match self.all.sun() {
             Some(i) if lanes.any() => Lit { view: self.view.without(i, lanes), ..self },
             _ => self,
         }
+    }
+
+    /// The same without asking for the sun in `lanes`, while keeping matte
+    /// shares unchanged; also returns the remaining lights' share of the full tree.
+    #[inline(always)]
+    pub fn without_sun(&self, lanes: Mx8) -> (Lit<'a>, Fx8) {
+        match self.all.sun() {
+            Some(i) if lanes.any() => {
+                let full = self.view.own_sum().max(Fx8::splat(1e-30));
+                let view = self.view.skip_far(i, lanes);
+                let share = view.own_sum() / full;
+                (Lit { all: self.all, p: self.p, view }, share)
+            }
+            _ => (Lit { all: self.all, p: self.p, view: self.view }, Fx8::one()),
+        }
+    }
+
+    /// Look at the sun alone where it may shine here, with its visibility share
+    /// and full matte density, plus its share of the full tree.
+    #[inline(always)]
+    pub fn sun_look(&self, at: (Fx8, Fx8)) -> (Looks, Fx8) {
+        let Some(i) = self.all.sun() else { return (Looks::none(), Fx8::zero()) };
+        let (shines, sees) = self.view.sees_far(i);
+        if !shines.any() {
+            return (Looks::none(), Fx8::zero());
+        }
+        let mut out = self.at_lamps(&[i; LANES], at);
+        let Worth { own, matte } = self.view.chance_of_far(i);
+        out.sun = shines;
+        out.pdf = shines.select(out.pdf, Fx8::zero());
+        out.matte = out.pdf * matte;
+        out.likely = sees;
+        (out, own)
     }
 
     /// Colour of all light together, of luminance 1.
@@ -491,11 +530,14 @@ impl Lit<'_> {
         })
     }
 
-    /// The sun `i` seen that way, with densities as for `hit`.
-    pub fn sun(&self, i: u32, d: V3x8) -> (V3x8, [Fx8; 2]) {
+    /// The sun `i` seen that way, with densities as for `hit`. In `direct` lanes
+    /// the sun was asked for on its own, so its density carries no tree share.
+    pub fn sun(&self, i: u32, d: V3x8, direct: Mx8) -> (V3x8, [Fx8; 2]) {
         let (light, pdf) = lamp::sunny(&self.all.list[i as usize], d);
+        let (shines, _) = self.view.sees_far(i);
         let Worth { own, matte } = self.view.chance_of_far(i);
-        (light, [pdf * own, pdf * matte])
+        let asked = direct.select(shines.select(Fx8::one(), Fx8::zero()), own);
+        (light, [pdf * asked, pdf * matte])
     }
 }
 
@@ -525,7 +567,7 @@ mod tests {
             for _ in 0..200 {
                 let mut any = || Fx8::from_array(from_fn(|_| r.f()));
                 let s = lit.sample(any(), (any(), any()));
-                let (sky, (_, [sun, _])) = (lit.sky(s.d, Fx8::zero(), LANES), lit.sun(l.sun().unwrap(), s.d));
+                let (sky, (_, [sun, _])) = (lit.sky(s.d, Fx8::zero(), LANES), lit.sun(l.sun().unwrap(), s.d, Mx8::splat(false)));
                 for k in 0..LANES {
                     let (d, pdf, dist) = (s.d.lane(k), s.pdf.lane(k), s.dist.lane(k));
                     assert!(pdf > 0.0 && (d.len() - 1.0).abs() < 1e-4);
@@ -544,5 +586,42 @@ mod tests {
             }
         }
         assert!(kinds.iter().all(|&k| k > 50), "{kinds:?}");
+    }
+
+    /// Splitting the sun out keeps non-sun densities consistent with `without_sun`
+    /// and preserves matte shares for `Spots`.
+    #[test]
+    fn sun_split_densities_match() {
+        let lamps = [Light::new(LightShape::Disc { c: v3(20.0, 80.0, 0.0), n: -V3::Y, r: 25.0 }, V3::splat(500.0))];
+        let sky = Arc::new(EnvMap::paint(64, 32, |d| V3x8::gray(d.y.max(Fx8::zero()) * 200.0 + 50.0)));
+        let outside = Outside { env: Some(sky), sun: Some((v3(0.0, 0.6, 0.8), V3::splat(50_000.0))), ..Outside::default() };
+        let l = Lights::new(&lamps, Luminous::default(), &outside, &[], None, |_, _| 1.0);
+        let facing = Facing::matte(V3x8::splat(V3::Y));
+        let lit = l.at(V3x8::splat(v3(0.0, 0.0, 0.0)), &facing);
+        let all = Mx8::splat(true);
+        let (rest, rest_share) = lit.without_sun(all);
+        let (sun, sun_share) = lit.sun_look((Fx8::splat(0.5), Fx8::splat(0.5)));
+        assert!((rest_share.lane(0) + sun_share.lane(0) - 1.0).abs() < 1e-4);
+        assert!(sun_share.lane(0) > 0.8 && rest_share.lane(0) < 0.2);
+        let (_, [direct_pdf, direct_matte]) = lit.sun(l.sun().unwrap(), sun.d, all);
+        assert!((direct_pdf.lane(0) / sun.pdf.lane(0) - 1.0).abs() < 1e-4);
+        assert!((direct_matte.lane(0) / sun.matte.lane(0) - 1.0).abs() < 1e-4);
+        let mut r = Rng::new(9);
+        for _ in 0..100 {
+            let mut any = || Fx8::from_array(from_fn(|_| r.f()));
+            let s = rest.sample(any(), (any(), any()));
+            assert!(!s.sun.any(), "sun must not appear in sunless draws");
+            let (_, sky_pdf) = rest.sky(s.d, Fx8::zero(), LANES);
+            for k in 0..LANES {
+                if s.at_lamp().has(k) {
+                    let (_, [own, matte]) = rest.hit(k, 0, s.d.lane(k), s.dist.lane(k));
+                    let (_, [_, full_matte]) = lit.hit(k, 0, s.d.lane(k), s.dist.lane(k));
+                    assert!((own / s.pdf.lane(k) - 1.0).abs() < 0.02);
+                    assert!((matte / full_matte - 1.0).abs() < 1e-4);
+                } else {
+                    assert!((sky_pdf.lane(k) / s.pdf.lane(k) - 1.0).abs() < 0.02);
+                }
+            }
+        }
     }
 }

@@ -148,6 +148,7 @@ pub struct Tree {
 }
 
 /// The lights as seen from eight places.
+#[derive(Copy, Clone)]
 pub struct View<'a> {
     tree: &'a Tree,
     p: V3x8,
@@ -295,6 +296,12 @@ impl View<'_> {
         self.sum.matte
     }
 
+    /// Total weight of all lights to the surface.
+    #[inline(always)]
+    pub fn own_sum(&self) -> Fx8 {
+        self.sum.own
+    }
+
     /// Leave out light `i`, one of those that are far, in some lanes.
     pub fn without(mut self, i: u32, lanes: Mx8) -> Self {
         let k = self.far(i);
@@ -302,6 +309,24 @@ impl View<'_> {
         self.each[k] = Worth { own: left(self.each[k].own), matte: left(self.each[k].matte) };
         self.sum = sum(&self.each[..self.tree.top.len()]);
         self
+    }
+
+    /// Leave light `i`, one of those that are far, out of sampling in some lanes,
+    /// while keeping matte shares unchanged.
+    #[inline(always)]
+    pub fn skip_far(mut self, i: u32, lanes: Mx8) -> Self {
+        let k = self.far(i);
+        self.each[k].own = lanes.select(Fx8::zero(), self.each[k].own);
+        self.sum.own = self.each[..self.tree.top.len()].iter().fold(Fx8::zero(), |s, e| s + e.own);
+        self
+    }
+
+    /// Whether far light `i` can shine here, and the share of its light that gets
+    /// through.
+    #[inline(always)]
+    pub fn sees_far(&self, i: u32) -> (Mx8, Fx8) {
+        let k = self.far(i);
+        (self.each[k].own.gt(Fx8::zero()), self.sees[k])
     }
 
     /// Leave out all but branch `k`.
