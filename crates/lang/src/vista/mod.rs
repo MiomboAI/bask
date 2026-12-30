@@ -54,6 +54,9 @@ pub struct Vista {
     pub wish: Wish,
     pub at: V3,
     pub id: u64,
+    /// The line of the author that it goes back to, if it stands in the
+    /// library, and what that line makes.
+    pub by: Option<(Rc<str>, Span)>,
 }
 
 impl Vista {
@@ -65,6 +68,16 @@ impl Vista {
             Wish::Sown(_) | Wish::Falling(_) => None,
         }
     }
+}
+
+/// What is wrong with `more` where there `is` some already? Land and sea go on
+/// to the horizon, and two of a kind would lie in each other all the way.
+pub(crate) fn crowd(is: &[Vista], more: &[Vista]) -> Option<String> {
+    let kinds: [(&str, fn(&Wish) -> bool); 2] = [("land", |w| matches!(w, Wish::Land(_))), ("sea", |w| matches!(w, Wish::Sea(_)))];
+    kinds.into_iter().find_map(|(what, one)| {
+        let [old, new] = [is, more].map(|v| v.iter().filter(|v| one(&v.wish)).count());
+        (new > 0 && old + new > 1).then(|| format!("a {what} goes on to the horizon, so a shot has one: with this it has {}", old + new))
+    })
 }
 
 /// Where things can grow: the land, as far as no water covers it.
@@ -252,7 +265,7 @@ impl Builder<'_> {
             "fall" => self.fall(c, at, names).map(|(f, p)| (Wish::Falling(Rc::new(f)), p)),
             _ => self.sow(c, at, names).map(|(s, p)| (Wish::Sown(Rc::new(s)), p)),
         }?;
-        let v = Vista { wish, at: V3::ZERO, id: self.env.seed };
+        let v = Vista { wish, at: V3::ZERO, id: self.env.seed, by: self.author.clone() };
         Ok((Group { vistas: vec![v], set: true, ..Group::default() }, place))
     }
 
@@ -261,11 +274,15 @@ impl Builder<'_> {
         let vistas = std::mem::take(&mut g.vistas);
         let soil = Soil::of(&vistas, now.view);
         for v in &vistas {
-            match &v.wish {
-                Wish::Land(l) => g.pieces.push(self.raise_land(l, v, &soil.end, now.view)?),
-                Wish::Sea(s) => g.pieces.extend(self.raise_sea(s, v, &soil, now)?),
-                Wish::Sown(s) => self.raise_sown(s, v, &soil, now, g)?,
-                Wish::Falling(f) => self.raise_falling(f, v, &soil, now, g)?,
+            let mut raise = |b: &mut Self| match &v.wish {
+                Wish::Land(l) => b.raise_land(l, v, &soil.end, now.view).map(|p| g.pieces.push(p)),
+                Wish::Sea(s) => b.raise_sea(s, v, &soil, now).map(|p| g.pieces.extend(p)),
+                Wish::Sown(s) => b.raise_sown(s, v, &soil, now, g),
+                Wish::Falling(f) => b.raise_falling(f, v, &soil, now, g),
+            };
+            match &v.by {
+                Some((name, at)) => self.on_behalf(name, *at, raise)?,
+                None => raise(self)?,
             }
         }
         Ok(())

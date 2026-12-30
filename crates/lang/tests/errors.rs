@@ -144,6 +144,27 @@ fn what_goes_wrong_in_the_library_is_told_at_the_line_of_the_author() {
 }
 
 #[test]
+fn there_is_one_land_and_one_sea_to_the_horizon() {
+    let many = [
+        ("ground grass\nball 3\nground sand", 3, "land", 2),
+        ("for i 4\n  ground grass", 2, "land", 2),
+        ("row 5 ground grass", 1, "land", 5),
+        ("ball 3\n  cover 60 ground grass", 2, "land", 60),
+        ("sea\ngrid 2x2 sea", 2, "sea", 5),
+        ("ground grass\nshot 1s\n  meadow", 3, "land", 2),
+    ];
+    for (film, line, what, n) in many {
+        let e = told(&format!("{film}\nshot 1s"));
+        let why = format!("a {what} goes on to the horizon, so a shot has one: with this it has {n}");
+        assert!(e.len() == 1 && e[0] == (line, e[0].1.clone()) && e[0].1 == why, "{film}: {e:?}");
+    }
+    // Beds in a row, water on land, and another land in another shot.
+    for film in ["ground grass\nrow 3 gap 200 sow tulip every 9 to 1m", "land 9*noise(p*.01) sand\nsea at 0,-5,0", "shot 1s\n  ground sand\nshot 1s\n  ground snow"] {
+        assert_eq!(told(&format!("{film}\nshot 1s")), [], "{film}");
+    }
+}
+
+#[test]
 fn a_material_is_no_thing() {
     let e = told("table\n  glass blue");
     assert!(e.len() == 1 && e[0].1.contains("glass is a material: say first what is made of it, as in: ball 3 glass"), "{e:?}");

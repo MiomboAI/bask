@@ -35,6 +35,7 @@ fn more_than_there_is_room_for_is_refused_at_once() {
         ("hang linen 1500,1500", "55.6 m² and 2000 cm to a side at most"),
         ("table\n  drape linen 1500,1500 on table", "40 m² and 2000 cm to a side at most"),
         ("land stone\nsow tuft every .01", "too many of tuft"),
+        ("rainfall thick 900", "rainfall cannot be made like this: too many of raindrop in the air"),
         (&format!("text \"{}\" 5", "A".repeat(3_000)), "2000 letters at most"),
         (&format!("ball {}", long(100_000, "1")), "2000 signs in a row at most"),
         (&format!("x = p.x+{}", long(100_000, "p.y")), "2000 signs in a row at most"),

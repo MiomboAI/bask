@@ -27,7 +27,7 @@ use crate::sizes::{self, told, Measure};
 use crate::skin::{Skin, PLAIN};
 use crate::sound::{silences, SOUND};
 use crate::value::Val;
-use crate::vista::{Crop, Flock, Swell, VISTA};
+use crate::vista::{self, Crop, Flock, Swell, VISTA};
 use em_base::{hash, Aabb, Xf};
 use em_geo::{Mesh, Shape};
 use em_scene::Slot;
@@ -185,6 +185,9 @@ pub struct Builder<'a> {
     /// many times loops have gone round.
     things: usize,
     rounds: usize,
+    /// The line of the author for whose sake the library is at work, and what
+    /// that makes.
+    pub(crate) author: Option<(Rc<str>, Span)>,
 }
 
 /// Heads that describe the picture: collected, then handled by `film`.
@@ -219,7 +222,7 @@ const FUSE_LIMIT: usize = 300_000;
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
         let (env, skin) = (Env::default(), Skin::default());
-        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![], things: 0, rounds: 0 }
+        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![], things: 0, rounds: 0, author: None }
     }
 
     pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s str>) -> String {
@@ -253,11 +256,13 @@ impl<'a> Builder<'a> {
     /// at `at`, who has never seen those: what goes wrong in them is told of
     /// that line.
     pub(crate) fn on_behalf<T>(&mut self, name: &str, at: Span, make: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        let first = self.errors.len();
-        let made = make(self);
         if at.file != OWN {
-            return made;
+            return make(self);
         }
+        let first = self.errors.len();
+        let outer = self.author.replace((name.into(), at));
+        let made = make(self);
+        self.author = outer;
         let told = |e: Error| match e.span.file {
             OWN => e,
             _ => Error { span: at, msg: format!("{name} cannot be made like this: {} (at {}:{} in the library)", e.msg, e.span.line, e.span.col) },
@@ -391,7 +396,7 @@ impl<'a> Builder<'a> {
         }
         self.depth += 1;
         let before = std::mem::replace(&mut self.env.timed, false);
-        let made = self.placed(c, at, support, names);
+        let made = self.placed(c, at, support, names).and_then(|m| self.alone(m, at, names));
         let timed = std::mem::replace(&mut self.env.timed, before);
         self.env.timed |= timed;
         self.depth -= 1;
@@ -442,6 +447,16 @@ impl<'a> Builder<'a> {
             self.cache.fixed.insert(id, (Rc::new(made.all), Rc::new(added)));
         }
         Ok(())
+    }
+
+    /// `made` by the statement `at`, unless there is some of it already that a
+    /// shot has room for once.
+    fn alone(&self, made: Made, at: Span, names: &Names) -> Result<Made> {
+        let before = names.get(GROUND).map_or(&[][..], |g| &g.solid.group.vistas);
+        match vista::crowd(before, &made.all.vistas).filter(|_| self.is_authors()) {
+            Some(why) => err(at, why),
+            None => Ok(made),
+        }
     }
 
     /// What to call an object when speaking to the author: its name, else
