@@ -12,6 +12,7 @@ pub mod light;
 pub mod make;
 pub mod material;
 pub mod sound;
+pub mod thing;
 pub mod title;
 
 pub use camera::{Camera, Look, Response};
@@ -21,6 +22,7 @@ pub use light::{Backdrop, Env, Haze, Light, LightShape, Sky};
 pub use make::{Iris, Make};
 pub use material::{Material, Medium, Slot, SLOTS};
 pub use sound::Cue;
+pub use thing::Thing;
 pub use title::{Free, Title};
 
 use em_base::Xf;

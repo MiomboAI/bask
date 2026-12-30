@@ -2,8 +2,8 @@
 //! command lines are read by it, `em help` prints it, and what does not fit is
 //! answered from it.
 
-use crate::args::{Args, Form, FILE, FRAMES, NAMES, PART, PATHS, SECONDS, SIZE, WHOLE};
-use crate::{bench, card, check, example, film, help, light, sheet, sound, words};
+use crate::args::{Args, Form, FILE, FRAMES, NAME, NAMES, PART, PATHS, SECOND, SECONDS, SIZE, WHOLE};
+use crate::{bench, card, check, example, film, help, light, save, sheet, sound, words};
 use em_lang::nearest;
 
 #[derive(Debug)]
@@ -20,6 +20,8 @@ pub struct Command {
 #[derive(Debug)]
 pub enum Takes {
     One(&'static str),
+    /// One, and where to put what is made of it.
+    Two(&'static str, &'static str),
     /// One or nothing.
     Maybe(&'static str),
     Any(&'static str),
@@ -132,6 +134,19 @@ pub const COMMANDS: &[Command] = &[
         run: film::render,
     },
     Command {
+        name: "save",
+        takes: Takes::Two("FILE", "OUT"),
+        does: "what stands in the film at one moment as a model for other programs, in the format that OUT ends with",
+        options: &[
+            Opt::new("only", NAME, "one thing by the name that em check calls it by, stood upright at the origin, or the place"),
+            Opt::new("at", SECOND, "this second of the film, or of the shot if --shot is given; otherwise the middle of the first shot"),
+            SHOT,
+            THREADS,
+        ],
+        example: "em save film.em mug.glb --only mug",
+        run: save::save,
+    },
+    Command {
         name: "light",
         takes: Takes::One("PLACE"),
         does: "how much light falls on a thing in the middle of a place or a film, and from where",
@@ -182,6 +197,7 @@ impl Command {
     pub fn call(&self) -> String {
         let rest = match self.takes {
             Takes::One(w) => w.to_string(),
+            Takes::Two(a, b) => format!("{a} {b}"),
             Takes::Maybe(w) => format!("[{w}]"),
             Takes::Any(w) => format!("[{w} ..]"),
         };
@@ -205,6 +221,7 @@ impl Command {
     pub fn takes(&self, words: &[String]) -> Result<(), String> {
         match (&self.takes, words) {
             (Takes::One(w), []) => Err(format!("em {} needs a {w}, as in: {}", self.name, self.example)),
+            (Takes::Two(a, b), all) if all.len() != 2 => Err(format!("em {} needs a {a} and an {b}, as in: {}", self.name, self.example)),
             (Takes::One(w) | Takes::Maybe(w), [a, b, ..]) => Err(format!("em {} takes one {w}: {a} or {b}", self.name)),
             _ => Ok(()),
         }

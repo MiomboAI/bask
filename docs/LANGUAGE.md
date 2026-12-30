@@ -58,11 +58,11 @@ bright faded warm cool`, `ev -.5`, `grain`. `fade in 1s`, `fade out 1s`.
 room until `sound rain 40%` replaces them; `sound none`; `music piano strings calm
 tempo 72`.
 
-`em check film.em` tells in words what each shot shows. A line with `!` is a
-mistake: things hang in the air, hide or cut through each other; the last line is `ok`
-when there is none. `em look film.em` makes a picture of every shot (`--at 1.5,4`: of
-these seconds; `--quick`: a sketch), `em render film.em` the film. `em help look` lists
-more.
+`em check film.em` tells what each shot shows. A line with `!` is a mistake: things
+hang in the air, hide or cut through each other; the last line is `ok` when there is
+none. `em look film.em` is a picture of every shot (`--at 1.5,4`: of these seconds;
+`--quick`: a sketch), `em render film.em` the film, `em save film.em a.glb` a model.
+`em help look` lists more.
 
 More: `em card nature`, `physics`, `scene`, `picture`, `sound`, `modelling`,
 `materials`. `em words` tells of single words from them too: sow fetch swell crowd
@@ -271,6 +271,10 @@ lint dustfleck soilcrumb dryleaf`. `mod sticky : everyday` is a treatment for wh
 used in another way.
 **Emitters** `bulb r lumens 400 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d
 EXPR(p,t)`, with `nits 9000` a flame.
+**Files** `em save film.em nut.stl --only nut` makes a model of what `em check` calls
+`nut`, for other programs: `.glb .gltf` have names, materials and copies, `.3mf` those
+in millimetres with z up for printers, `.stl` nothing but that size, `.obj .ply .off`
+are the plain ones. A thing that is closed is closed there, corner to corner.
 
 ## materials
 

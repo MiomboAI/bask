@@ -12,6 +12,7 @@ em-shade.workspace = true
 em-render.workspace = true
 em-post.workspace = true
 em-lang.workspace = true
+em-files.workspace = true
 em-sound.workspace = true
 
 [[bin]]

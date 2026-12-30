@@ -25,7 +25,7 @@ pub const ABREAST: usize = 1600;
 
 /// Which moments of which shots to show: the middle of each, unless times are
 /// given. Those count from the start of the film, or of the only shot.
-fn moments(film: &Film, shots: Vec<usize>, times: Option<Vec<f32>>) -> Vec<(usize, Vec<f32>)> {
+pub fn moments(film: &Film, shots: Vec<usize>, times: Option<Vec<f32>>) -> Vec<(usize, Vec<f32>)> {
     let Some(times) = times else {
         return shots.into_iter().map(|s| (s, vec![film.shots[s].dur * 0.5])).collect();
     };

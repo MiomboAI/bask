@@ -149,6 +149,7 @@ What `em` can do:
 | `em look film.em -o sheet.png` | one picture of every shot; `--quick` for a sketch |
 | `em check film.em` | what each shot shows, in words |
 | `em hear film.em -o film.wav` | the sound alone, and what is heard when |
+| `em save film.em mug.glb --only mug` | a thing of the film, or all of it, as a model for other programs |
 | `em card` | the language on one page |
 | `em example sunset` | a finished film to start from; without a name, the list of them |
 | `em words` | every thing, material, place and light there is |

@@ -19,6 +19,7 @@ em-post = { path = "crates/post" }
 em-lang = { path = "crates/lang" }
 em-sound = { path = "crates/sound" }
 em-type = { path = "crates/type" }
+em-files = { path = "crates/files" }
 
 [profile.release]
 opt-level = 3

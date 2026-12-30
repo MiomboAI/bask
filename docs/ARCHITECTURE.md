@@ -18,6 +18,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, coil, film, drips, what soaks in, skin), liquid in vessels (waves, swirl, bubbles, fizz) and bodies in it (buoyancy, splashes), steam and smoke (air on a net, motes, the fog they make), cloth | materials, light, the language |
 | `em-type` | lettering: two faces drawn with a pen from one skeleton, optical spacing, clean outlines | everything else |
 | `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look, titles | how it is made or used |
+| `em-files` | what stands in a scene -> model files for other programs: closed solids, a tree of names, one file for each format | the language, pictures |
 | `em-shade` | surface scattering | scenes, geometry |
 | `em-render` | `render(&Scene, &mut ShotCache, &Settings) -> Frame` | the language |
 | `em-post` | denoise, meter, develop, titles, metrics | the language |

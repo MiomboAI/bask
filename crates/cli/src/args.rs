@@ -27,10 +27,12 @@ pub struct Form {
 }
 
 pub const FILE: Form = Form { sign: "FILE", like: "a file", fits: |_| true };
+pub const NAME: Form = Form { sign: "NAME", like: "a name, as mug", fits: |_| true };
 pub const NAMES: Form = Form { sign: "A,B,..", like: "names, as mug,honey", fits: |_| true };
 pub const WHOLE: Form = Form { sign: "N", like: "a whole number, 1 or more", fits: |v| v.parse::<u32>().is_ok_and(|n| n > 0) };
 pub const PATHS: Form = Form { sign: "N", like: ".25, .5, .75 or a whole number", fits: |v| number(v).is_some_and(Settings::can_have) };
 pub const PART: Form = Form { sign: "K[,X,Y]", like: "how much larger, or that and a place, as 5,-.6,.5", fits: |v| list(v).is_some_and(|k| k[0] > 0.0 && k.len() < 4) };
+pub const SECOND: Form = Form { sign: "T", like: "seconds, as 1.5", fits: |v| number(v).is_some() };
 pub const SECONDS: Form = Form { sign: "T,T,..", like: "seconds, as 1.5,4", fits: |v| list(v).is_some() };
 pub const FRAMES: Form = Form { sign: "A..B", like: "a number, or two as 0..24", fits: |v| range(v).is_some() };
 pub const SIZE: Form = Form { sign: "W[xH]", like: "a width from 16 to 8192, or both sides as 1280x720", fits: |v| size(v).is_some() };
@@ -216,6 +218,8 @@ mod tests {
             ("render a.em --shot 1.5", "--shot takes a whole number"),
             ("render a.em b.em", "one FILE: a.em or b.em"),
             ("render", "em render needs a FILE, as in: em render "),
+            ("save a.em", "em save needs a FILE and an OUT, as in: em save "),
+            ("save a.em b.glb --at 1,2", "--at takes seconds, as 1.5"),
             ("lok a.em", "no command 'lok' (did you mean look?)"),
             ("a.em", "em help lists"),
         ] {

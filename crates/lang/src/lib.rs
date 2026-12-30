@@ -48,6 +48,6 @@ pub mod vista;
 pub use build::Cache;
 pub use error::{nearest, Error};
 pub use events::{Event, Rest, What};
-pub use film::{Film, Glimpse, Stage, Survey};
+pub use film::{Film, Glimpse, Stage, Survey, There};
 pub use lexicon::{Entry, Kind, Takes};
 pub use survey::{Adrift, Clash, Lighting, Missed, Off, Sight};

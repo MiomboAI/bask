@@ -22,6 +22,34 @@ pub fn size(s: V3) -> String {
     format!("{}x{}x{}cm", n(s.x), n(s.y), n(s.z))
 }
 
+/// Three digits that count: `12.4`, `9.62`, `120`, and all of those before the
+/// point.
+fn three(v: f32) -> String {
+    let digits = (2 - v.max(1e-9).log10().floor() as i32).clamp(0, 9);
+    let k = 10f64.powi(digits);
+    format!("{}", (v as f64 * k).round() / k)
+}
+
+/// Width, height and depth as exactly as one reads them off a gauge, in the
+/// unit that the smallest of them asks for: `9.62x12.4x9.62cm`, `120x80x0.4mm`.
+pub fn gauged(s: V3) -> String {
+    let least = s.to_array().into_iter().fold(f32::INFINITY, f32::min);
+    let (unit, per) = if least < 1.0 { ("mm", 10.0) } else if least < 100.0 { ("cm", 1.0) } else { ("m", 0.01) };
+    let [x, y, z] = (s * per).to_array().map(three);
+    format!("{x}x{y}x{z}{unit}")
+}
+
+/// How large a file is: `640 B`, `24.7 KB`, `1.23 MB`.
+pub fn bytes(n: usize) -> String {
+    let (unit, per) = if n < 1000 { ("B", 1.0) } else if n < 1_000_000 { ("KB", 1e3) } else { ("MB", 1e6) };
+    format!("{} {unit}", three(n as f32 / per))
+}
+
+/// A whole number that one can read: `15,230`.
+pub fn many(n: usize) -> String {
+    if n < 1000 { n.to_string() } else { format!("{},{:03}", many(n / 1000), n % 1000) }
+}
+
 /// `a, b, c, d and 3 more`
 pub fn few(all: &[String]) -> String {
     let named = all[..all.len().min(NAMED)].join(", ");
@@ -36,7 +64,20 @@ mod tests {
     fn numbers_and_lists_stay_short() {
         assert_eq!([1.5, 4.0, -0.0, 4.958333, 12.3, 0.1 + 0.2].map(short), ["1.5", "4", "0", "4.96", "12.3", "0.3"]);
         assert_eq!([-0.3, 12.6, -8.0].map(whole), ["0", "13", "-8"]);
+        assert_eq!([0, 999, 15_230, 1_000_007].map(many), ["0", "999", "15,230", "1,000,007"]);
+        assert_eq!([640, 24_704, 1_234_567].map(bytes), ["640 B", "24.7 KB", "1.23 MB"]);
         let names: Vec<String> = ["cup", "jug", "pan", "pot", "jar", "lid"].map(String::from).into();
         assert_eq!((few(&names[..2]).as_str(), few(&names).as_str()), ("cup, jug", "cup, jug, pan, pot and 2 more"));
+    }
+
+    /// A wall of .4 mm is not one of 0, and a part is told in the unit that a
+    /// gauge has.
+    #[test]
+    fn sizes_keep_three_digits_that_count() {
+        assert_eq!(gauged(V3::new(12.0, 0.04, 8.0)), "120x0.4x80mm");
+        assert_eq!(gauged(V3::new(1.24, 3.45, 0.49)), "12.4x34.5x4.9mm");
+        assert_eq!(gauged(V3::new(9.6249, 12.38, 104.6)), "9.62x12.4x105cm");
+        assert_eq!(gauged(V3::new(1234.4, 250.0, 60_000.0)), "12.3x2.5x600m");
+        assert_eq!(gauged(V3::new(10.0, 0.0, 9.999)), "100x0x100mm");
     }
 }

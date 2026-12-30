@@ -24,6 +24,7 @@ mod light;
 mod metering;
 mod phrase;
 mod report;
+mod save;
 mod sheet;
 mod sound;
 mod take;

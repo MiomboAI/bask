@@ -11,6 +11,7 @@ name = "em-cli"
 version = "0.2.0"
 dependencies = [
  "em-base",
+ "em-files",
  "em-geo",
  "em-lang",
  "em-post",
@@ -34,6 +35,16 @@ name = "em-field"
 version = "0.2.0"
 dependencies = [
  "em-base",
+]
+
+[[package]]
+name = "em-files"
+version = "0.1.2"
+dependencies = [
+ "em-base",
+ "em-field",
+ "em-geo",
+ "em-scene",
 ]
 
 [[package]]
