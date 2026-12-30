@@ -56,12 +56,13 @@ impl Depth {
     }
 }
 
-/// Light from the upper left and a little of it from everywhere, on what faces so far right and up.
+/// Light from the upper left, and enough of it from everywhere that something white in the shade is not taken for grey: what faces so
+/// far right and up.
 #[inline(always)]
 fn shade(right: Fx8, up: Fx8) -> Fx8 {
     let front = (Fx8::one() - right.mul_add(right, up * up)).max(Fx8::zero()).sqrt();
     let lamp = right.mul_add(Fx8::splat(-0.42), up.mul_add(Fx8::splat(0.66), front * 0.62));
-    lamp.max(Fx8::zero()).mul_add(Fx8::splat(0.62), up.mul_add(Fx8::splat(0.06), Fx8::splat(0.44)))
+    lamp.max(Fx8::zero()).mul_add(Fx8::splat(0.5), up.mul_add(Fx8::splat(0.05), Fx8::splat(0.55)))
 }
 
 /// Where in line `l` of a block there is an edge: another thing begins there, the surface bends, or it steps back or forth.
