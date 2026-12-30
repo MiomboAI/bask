@@ -4,7 +4,6 @@
 use super::scatter::Packet;
 use super::shadow::ShadowRay;
 use super::{dim, Paths, Tracer, LANES, WORTH};
-use crate::frame::Part;
 use crate::lights::{Lit, Looks};
 use crate::matter::Sight;
 use crate::media::offsets;
@@ -164,7 +163,7 @@ impl Tracer<'_> {
         // What is asked for in a mirror may be a spark in it.
         let mut shift = [None; LANES];
         if let Some(cone) = &k.cone {
-            let sparks = |l: usize| p.part[k.idx[l] as usize] == Part::Air && p.is_bright(k.idx[l] as usize, gloss[l]);
+            let sparks = |l: usize| p.is_unmet(k.idx[l] as usize) && p.is_bright(k.idx[l] as usize, gloss[l]);
             if (cone.lanes & lanes).each().any(sparks) {
                 let all = cone.shift(looks.d, looks.dist, self.set);
                 (cone.lanes & lanes).each().filter(|l| sparks(*l)).for_each(|l| shift[l] = Some(all[l]));

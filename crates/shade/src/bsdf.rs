@@ -121,6 +121,8 @@ pub struct Sample {
     pub wi: V3x8,
     /// Throughput multiplier: value * cosine / pdf.
     pub weight: V3x8,
+    /// The share of it that the body has, whichever lobe was picked.
+    pub body: V3x8,
     pub pdf: Fx8,
     /// GGX width of the lobe that was picked: 0 for a mirror, 1 for the body.
     pub width: Fx8,
@@ -152,6 +154,7 @@ impl Sample {
         Sample {
             wi: V3x8::select(m, a.wi, b.wi),
             weight: V3x8::select(m, a.weight, b.weight),
+            body: V3x8::select(m, a.body, b.body),
             pdf: m.select(a.pdf, b.pdf),
             width: m.select(a.width, b.width),
             mirror: either(a.mirror, b.mirror),
@@ -667,6 +670,7 @@ impl Bsdf {
         let way = |local: V3x8, weight: V3x8, crossed: bool| Sample {
             wi: (self.t * local.x + self.b * local.y + self.n * local.z).norm(),
             weight,
+            body: V3x8::zero(),
             pdf: zero,
             width: zero,
             mirror: Mx8::splat(true),
@@ -716,7 +720,8 @@ impl Bsdf {
 
         // Mirror lobes carry their own weight; everything else is evaluated.
         let e = self.eval(wi);
-        let f = V3x8::select(self.p_body.gt(zero), e.diffuse, V3x8::zero()) + e.glossy;
+        let own = V3x8::select(self.p_body.gt(zero), e.diffuse, V3x8::zero());
+        let f = own + e.glossy;
         let weight = f / e.pdf.max(Fx8::splat(1e-12));
         let coat_w = V3x8::gray(self.coat_reflectance(c) / self.p_coat.max(Fx8::splat(1e-8)));
         let refl_w = r * (self.under / (self.p_face * pr).max(Fx8::splat(1e-8)));
@@ -727,6 +732,7 @@ impl Bsdf {
         Sample {
             wi,
             weight,
+            body: V3x8::select(smooth, V3x8::zero(), own / f.max(V3x8::splat(V3::splat(1e-12)))),
             pdf: e.pdf,
             width: body.select(Fx8::one(), smooth.select(zero, ax.max(ay))),
             mirror: smooth,

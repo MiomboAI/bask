@@ -4,7 +4,7 @@
 use super::cone::{Beside, Cone, SURE};
 use super::segment::mis;
 use super::surface::{surface, Faces, Slots};
-use super::{dim, work, Chain, Errand, Pane, Paths, Store, Tracer, LANES, WAVE_DIMS};
+use super::{dim, told_apart, work, Chain, Errand, Pane, Paths, Store, Tracer, LANES, WAVE_DIMS};
 use crate::bodies::Crossing;
 use crate::camera;
 use crate::cells::Cell;
@@ -142,14 +142,13 @@ impl Packet<'_> {
     /// Sort light that lane `l` sends on, off its body and off its interface,
     /// into the parts of the picture.
     pub fn parts(&self, p: &Paths, l: usize, body: V3, gloss: V3) -> [V3; PARTS] {
-        let mut light = [V3::ZERO; PARTS];
         if self.first.has(l) {
+            let mut light = [V3::ZERO; PARTS];
             light[Part::Body as usize] = body;
             light[Part::Gloss as usize] = gloss;
-        } else {
-            light[p.part[self.idx[l] as usize] as usize] = body + gloss;
+            return light;
         }
-        light
+        told_apart(p.body_share[self.idx[l] as usize], body + gloss)
     }
 }
 
@@ -382,7 +381,7 @@ impl Tracer<'_> {
     /// may be many, by a `chance`.
     fn accompany(&mut self, p: &mut Paths, k: &Packet, chance: Fx8, s: &mut Sample) {
         let (both, [back, across]) = k.bsdf.both_ways();
-        let own = |i: u32| p.part[i as usize] == Part::Air && p.of[i as usize] == i;
+        let own = |i: u32| p.is_unmet(i as usize) && p.of[i as usize] == i;
         let both = k.active & both & Mx8::from_bits((0..LANES).fold(0, |m, l| m | (own(k.idx[l]) as u32) << l));
         if !both.any() {
             return;
@@ -461,7 +460,7 @@ impl Tracer<'_> {
                 (false, _) => Chain::Wide,
             };
             if k.first.has(l) {
-                p.part[i] = if s.diffuse.has(l) { Part::Body } else { Part::Gloss };
+                p.body_share[i] = Some(s.body.lane(l));
             }
             p.goes_on[i] = true;
         }

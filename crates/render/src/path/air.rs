@@ -4,10 +4,10 @@
 use super::cone::Beside;
 use super::settle::all_over;
 use super::shadow::ShadowRay;
-use super::{Errand, Paths, Store, Tracer, LANES};
+use super::{told_apart, Errand, Paths, Store, Tracer, LANES};
 use crate::airlight::place;
 use crate::cells::Cell;
-use crate::frame::{Part, Settings, PARTS};
+use crate::frame::{Part, Settings};
 use crate::lights::Facing;
 use crate::matter::{Goal, Sight};
 use crate::media::{Medium, Phase, Scatter, Way, Within, ARRIVES};
@@ -46,10 +46,10 @@ pub(super) enum Asks {
 pub(super) struct Mote {
     path: u32,
     at: Scatter,
-    /// Direction of the path and what it carried, into which part of the picture.
+    /// Direction of the path and what it carried, into which parts of the picture.
     d: V3,
     beta: V3,
-    part: Part,
+    body_share: Option<V3>,
     /// Random numbers that pick a point on a light.
     u: [f32; 3],
     /// Looks ahead for each one at a light, on average, and here. From ahead
@@ -128,7 +128,7 @@ impl Tracer<'_> {
             return;
         }
         // Still as the lens sees it.
-        let seen = p.part[id as usize] == Part::Air;
+        let seen = p.is_unmet(id as usize);
         let mut asks = Asks::All;
         if seen && self.r.shafts.is_some() {
             self.sunbeams(p, id, way, rng);
@@ -271,8 +271,7 @@ impl Mote {
     /// `light` that comes from `goal`, `dist` away in direction `d`, and is
     /// passed on along the path.
     fn lit(&self, p: &Paths, (d, dist, goal): (V3, f32, Goal), light: V3, seed: u32) -> ShadowRay {
-        let mut parts = [V3::ZERO; PARTS];
-        parts[self.part as usize] = self.beta * self.at.weight * light;
+        let parts = told_apart(self.body_share, self.beta * self.at.weight * light);
         let turned = self.at.within.map(|w| (w, self.d.dot(d)));
         let sight = Sight { turned, ..Sight::to_light(self.at.p, d, dist, goal, p.s[self.path as usize], seed) };
         ShadowRay { sight, path: self.path, light: parts, shift: None }
@@ -282,7 +281,7 @@ impl Mote {
 impl Paths {
     pub(super) fn mote(&self, path: u32, at: Scatter, u: [f32; 3]) -> Mote {
         let i = path as usize;
-        Mote { path, at, d: self.d[i], beta: self.beta[i], part: self.part[i], u, ahead: (0.0, false), asks: Asks::All }
+        Mote { path, at, d: self.d[i], beta: self.beta[i], body_share: self.body_share[i], u, ahead: (0.0, false), asks: Asks::All }
     }
 }
 

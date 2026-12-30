@@ -76,6 +76,20 @@ enum Chain {
     Crossed,
 }
 
+/// Light by the parts of the picture, of which a body sends on such a share.
+fn told_apart(body_share: Option<V3>, light: V3) -> [V3; PARTS] {
+    let mut parts = [V3::ZERO; PARTS];
+    match body_share {
+        None => parts[Part::Air as usize] = light,
+        Some(share) => {
+            let body = light * share;
+            parts[Part::Body as usize] = body;
+            parts[Part::Gloss as usize] = light - body;
+        }
+    }
+    parts
+}
+
 struct Paths {
     /// How many there are but for companions, which stand behind the others.
     own: usize,
@@ -127,8 +141,9 @@ struct Paths {
     /// Bounces so far, but for those off and through clear bodies: light runs
     /// along in the wall of a glass for dozens of them.
     turns: Vec<u8>,
-    /// Which kind of light the path is collecting.
-    part: Vec<Part>,
+    /// Which share of the light that the path collects is sent on by the body of the first
+    /// surface, and not by its gloss. None before there is one.
+    body_share: Vec<Option<V3>>,
     chain: Vec<Chain>,
     /// Other rays of the pixel where the path last set out, if they are known.
     neighbours: Neighbours<Vec<V3>>,
@@ -201,7 +216,7 @@ impl Paths {
             blur: f(),
             inside: vec![Inside::AIR; n],
             turns: vec![0; n],
-            part: vec![Part::Air; n],
+            body_share: vec![None; n],
             chain: vec![Chain::Seen; n],
             neighbours: Neighbours { dp: from_fn(|_| v()), dd: from_fn(|_| v()) },
             beside: vec![Beside::Lens; n],
@@ -241,7 +256,7 @@ impl Paths {
         twice(&mut self.sees, i);
         twice(&mut self.inside, i);
         twice(&mut self.turns, i);
-        twice(&mut self.part, i);
+        twice(&mut self.body_share, i);
         twice(&mut self.chain, i);
         self.neighbours.dp.iter_mut().chain(&mut self.neighbours.dd).for_each(|v| twice(v, i));
         self.hues.dp.iter_mut().chain(&mut self.hues.dd).for_each(|v| twice(v, i));
@@ -335,12 +350,18 @@ impl Paths {
     }
 
     fn add(&mut self, i: usize, light: V3) {
-        self.light[self.part[i] as usize][i] += light;
+        let parts = told_apart(self.body_share[i], light);
+        self.light.iter_mut().zip(parts).for_each(|(sum, light)| sum[i] += light);
     }
 
-    /// Those of the paths `idx` that have not met a rough surface yet.
+    /// Path `i` has not met a rough surface yet.
+    fn is_unmet(&self, i: usize) -> bool {
+        self.body_share[i].is_none()
+    }
+
+    /// Those of the paths `idx` that have not.
     fn unmet(&self, idx: &[u32; LANES]) -> Mx8 {
-        Mx8::from_bits((0..LANES).fold(0, |m, l| m | ((self.part[idx[l] as usize] == Part::Air) as u32) << l))
+        Mx8::from_bits((0..LANES).fold(0, |m, l| m | (self.is_unmet(idx[l] as usize) as u32) << l))
     }
 
     fn sampler(&self, idx: &[u32; LANES]) -> Sampler8 {

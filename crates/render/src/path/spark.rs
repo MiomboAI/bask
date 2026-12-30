@@ -156,7 +156,7 @@ impl Tracer<'_> {
     pub(super) fn note_all(&self, p: &mut Paths, idx: &[u32; LANES], light: &[V3], near: Fx8) {
         let bright = |p: &Paths, l: usize| {
             let i = idx[l] as usize;
-            p.part[i] == Part::Air && p.beside[i] != Beside::Unknown && p.is_bright(i, light[l])
+            p.is_unmet(i) && p.beside[i] != Beside::Unknown && p.is_bright(i, light[l])
         };
         if !(0..light.len()).any(|l| bright(p, l)) {
             return;

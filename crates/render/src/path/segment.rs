@@ -5,7 +5,6 @@
 use super::air::Mote;
 use super::cone::{Beside, SURE};
 use super::{work, Chain, Errand, Pane, Paths, Tracer, LANES, NOWHERE, WORTH};
-use crate::frame::Part;
 use crate::matter::Sight;
 use crate::media::{self, Way};
 use em_base::hash::{combine, Rng};
@@ -63,9 +62,9 @@ impl Tracer<'_> {
                 let tr = ext.map(|e| (-e * len).exp());
                 if t < hit.t {
                     p.beta[i] = p.beta[i] * m.scatter * tr / w.dot(ext * tr).max(1e-20);
-                    if p.part[i] == Part::Air {
+                    if p.is_unmet(i) {
                         // A cloudy drink or wax shows its own body.
-                        p.part[i] = Part::Body;
+                        p.body_share[i] = Some(V3::ONE);
                         p.body[i] = p.beta[i];
                         p.depth[i] += t;
                         p.glance[i] = p.work[i];
@@ -86,7 +85,7 @@ impl Tracer<'_> {
             }
         } else {
             let [place, pick, look @ ..] = evenly(combine(p.seed[i], 77 + wave), p.index[i]);
-            if let Some(h) = self.r.haze(p.part[i] == Part::Air) {
+            if let Some(h) = self.r.haze(p.is_unmet(i)) {
                 let len = if hit.item == Hit::NONE { self.r.haze_ahead(h, o, d) } else { hit.t };
                 let way = Way::new(h, o, d, len);
                 self.haze(p, id, &way, wave, (pick, look), &mut rng);
@@ -114,7 +113,7 @@ impl Tracer<'_> {
             });
         }
 
-        if p.part[i] == Part::Air {
+        if p.is_unmet(i) {
             p.depth[i] += hit.t.min(1e7);
         }
         if hit.item == Hit::NONE {
@@ -146,7 +145,7 @@ impl Tracer<'_> {
     /// Path `i` comes upon something so far on its way, or somewhere between two
     /// distances, before it has met a rough surface.
     fn shows(&self, p: &mut Paths, i: usize, near: f32, far: f32) {
-        if p.part[i] == Part::Air {
+        if p.is_unmet(i) {
             let straight = p.beside[i] == Beside::Lens;
             p.disc[i] = p.disc[i].min(if straight { self.r.view.disc(p.d[i], near, far) } else { self.image(p, i, far) });
         }
