@@ -79,6 +79,7 @@ struct Detail {
 
 /// The mesh of a body that lies in `b`. What is finer than `res` need not be
 /// seen, unless it is a wall: walls are found down to a sixteenth of that.
+/// It is closed if what the body says of boxes and of the points in them agrees.
 pub fn surface(b: Aabb, res: f32, body: &impl Body) -> Mesh {
     let size = b.size();
     // The sides of the body must not lie on those of the first box.
@@ -112,7 +113,7 @@ mod tests {
 
     /// Inside where its function is negative.
     #[derive(Copy, Clone, Debug)]
-    enum Part {
+    pub(super) enum Part {
         /// Closer than this to a place, going only by the axes that are picked: a
         /// ball, or a rod.
         Round(V3, V3, f32),
@@ -122,10 +123,10 @@ mod tests {
         Below(V3, f32),
     }
 
-    struct Mix {
-        parts: Vec<Part>,
+    pub(super) struct Mix {
+        pub parts: Vec<Part>,
         /// Whether what is inside of these parts belongs to the body.
-        is: Box<dyn Fn(u64) -> bool + Sync>,
+        pub is: Box<dyn Fn(u64) -> bool + Sync>,
     }
 
     type Span = [Fx8; 2];

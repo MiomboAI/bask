@@ -5,7 +5,7 @@
 //! be joined to form a chain, which bulges towards the line. Every corner the
 //! line comes to is joined to as much of the chain as it sees.
 
-use crate::profile::{area, P2};
+use crate::profile::P2;
 use std::collections::VecDeque;
 
 /// A side of an outline by its two corners, the left one first.
@@ -75,17 +75,18 @@ fn join_high(all: &Corners, chain: &mut VecDeque<u32>, v: u32, out: &mut Vec<[u3
 /// every triangle turns from x towards y. If it cannot be done, the number of a
 /// loop that crosses or touches a side, or that lies where it is no hole.
 pub fn fill(loops: &[Vec<P2>]) -> Result<Vec<[u32; 3]>, usize> {
-    cover(loops, |l| l > 0)
+    cover(loops, |l, _| l > 0)
 }
 
 /// The same for any number of outlines, which turn from x towards y, and holes
 /// in them, which turn the other way.
 pub fn fill_turned(loops: &[Vec<P2>]) -> Result<Vec<[u32; 3]>, usize> {
-    let holes: Vec<bool> = loops.iter().map(|o| area(o) < 0.0).collect();
-    cover(loops, |l| holes[l])
+    cover(loops, |_, back| back)
 }
 
-fn cover(loops: &[Vec<P2>], is_hole: impl Fn(usize) -> bool) -> Result<Vec<[u32; 3]>, usize> {
+/// `is_hole` tells it of a loop by its number and by whether it turns from y towards x,
+/// which one sees at its first corner: the area of a sliver is too small to tell.
+fn cover(loops: &[Vec<P2>], is_hole: impl Fn(usize, bool) -> bool) -> Result<Vec<[u32; 3]>, usize> {
     let count = loops.iter().map(Vec::len).sum();
     let at: Vec<[f64; 2]> = loops.iter().flatten().map(|p| [p.0 as f64, p.1 as f64]).collect();
     // The neighbours of each corner, without those that stand on the same spot.
@@ -96,7 +97,7 @@ fn cover(loops: &[Vec<P2>], is_hole: impl Fn(usize) -> bool) -> Result<Vec<[u32;
         let mut own: Vec<u32> = (0..o.len()).filter(|&i| o[i] != o[(i + 1) % o.len()]).map(|i| (from + i) as u32).collect();
         from += o.len();
         if own.len() < 3 {
-            if !is_hole(l) {
+            if !is_hole(l, true) {
                 return Err(l);
             }
             own.clear();
@@ -134,7 +135,7 @@ fn cover(loops: &[Vec<P2>], is_hole: impl Fn(usize) -> bool) -> Result<Vec<[u32;
                 let wide = all.turn(v, a, b);
                 let (low, high) = if wide > 0.0 { ([v, a], [v, b]) } else { ([v, b], [v, a]) };
                 let within = strips.get(i).map_or(-1.0, |s| all.turn(s.low[0], s.low[1], v).min(-all.turn(s.high[0], s.high[1], v)));
-                if wide == 0.0 || within == 0.0 || first && (within > 0.0) != is_hole(whose[v as usize] as usize) {
+                if wide == 0.0 || within == 0.0 || first && (within > 0.0) != is_hole(whose[v as usize] as usize, wide > 0.0) {
                     return fault;
                 }
                 if within > 0.0 {
@@ -206,6 +207,7 @@ fn cover(loops: &[Vec<P2>], is_hole: impl Fn(usize) -> bool) -> Result<Vec<[u32;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::area;
     use em_base::hash::{combine, unit};
 
     /// The triangles cover as much as is left of the outline, none of them is
@@ -257,6 +259,15 @@ mod tests {
             }
             covered(&loops);
         }
+    }
+
+    #[test]
+    fn a_sliver_is_an_outline_or_a_hole_by_the_way_it_turns() {
+        // So thin that its area is lost in what the numbers are off.
+        let sliver = vec![(7.7164607, 4.5732327), (8.0, 4.6), (7.858231, 4.5866166)];
+        let turned: Vec<P2> = sliver.iter().rev().copied().collect();
+        let ways = [&sliver, &turned].map(|o| fill_turned(&[o.clone()]).is_ok());
+        assert!(ways[0] != ways[1], "{ways:?}");
     }
 
     #[test]

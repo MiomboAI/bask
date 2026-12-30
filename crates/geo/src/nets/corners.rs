@@ -162,7 +162,9 @@ impl<B: Body> Ring<'_, B> {
             for (k, &i) in joints.iter().enumerate() {
                 let apart = |j: usize| sort(j) == sort(i) && (i..j).any(|m| sort(m) != sort(i)) && (j..n + i).any(|m| sort(m) != sort(i));
                 if let Some(&j) = joints[k + 1..].iter().find(|&&j| apart(j)) {
-                    for m in [i, j] {
+                    // Two that follow each other only since the ring was cut there before
+                    // have no face of the box between them.
+                    for m in [i, j].into_iter().filter(|&m| self.next(around[m % n]) == around[(m + 1) % n]) {
                         gaps.push([m, m + 1].map(|m| {
                             let s = &self.seen[around[m % n]];
                             (s.crossing, s.places[0] as usize)
@@ -429,5 +431,26 @@ impl Corners {
         let used = self.all.iter_mut().zip(&first).filter(|(_, f)| **f != NONE);
         used.zip(&places).for_each(|((c, _), place)| c.p = place.p);
         (first, ways)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::Mix;
+    use super::*;
+
+    /// There the box beside has the same gap, or a face closes it. Between two crossings
+    /// that only come together where the ring was cut before there is neither.
+    #[test]
+    fn a_ring_cut_in_three_has_gaps_only_on_the_faces_of_its_box() {
+        let body = Mix { parts: vec![], is: Box::new(|_| false) };
+        let one = |part| Crossing { p: V3::ZERO, axis: 0, part, flat: false, jump: false, leaves: true, cells: [0; 4] };
+        let crossings: Vec<Crossing> = [0, 0, 1, 0, 0, 1, 0, 0, 1].map(one).into();
+        let seen: Vec<Seen> = (0..9).map(|k| Seen { crossing: k, places: [0; 2], beside: [k, (k + 1) % 9] }).collect();
+        let ring = Ring { body: &body, crossings: &crossings, cells: &[], cell: 0, seen: &seen };
+        let (mut rings, mut gaps) = (vec![], vec![]);
+        ring.split((0..9).collect(), &mut rings, &mut gaps);
+        assert_eq!((rings.len(), gaps.len()), (3, 3), "{rings:?} {gaps:?}");
+        assert!(gaps.iter().all(|[a, b]| (a.0 + 1) % 9 == b.0), "{gaps:?}");
     }
 }

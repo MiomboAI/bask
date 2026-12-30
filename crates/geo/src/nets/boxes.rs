@@ -262,14 +262,18 @@ impl<'a, B: Body> Eyes<'a, B> {
         let bend = pieces.round();
         for (l, o) in some.iter().enumerate() {
             let b = &boxes[o.at];
-            out[o.at] = if far.lane(l) > 0.0 {
+            let (inside, close) = self.sides(o, l);
+            let parts = self.body.known(inside, close).1;
+            out[o.at] = if parts == 0 {
+                Found::Even
+            } else if far.lane(l) > 0.0 {
                 let a = far_on.lane(l) as usize;
                 Found::Cut(a, b.center()[a])
             } else if pieces.lane(l) > 1.5 {
                 let (a, n) = (pieces_on.lane(l) as usize, bend.lane(l));
                 Found::Cut(a, b.lo[a] + (b.hi[a] - b.lo[a]) * (n * 0.5).floor() / n)
             } else {
-                self.settle(b, o, l)
+                self.settle(b, parts, l)
             };
         }
     }
@@ -330,28 +334,29 @@ impl<'a, B: Body> Eyes<'a, B> {
         Sheet { part, on, slope, value, jump, turn, wide, sure, back, near }
     }
 
-    /// What is to become of box `b`, in lane `l`, in which no sheet bends.
-    fn settle(&mut self, b: &Aabb, o: &Open, l: usize) -> Found {
-        let (mut inside, mut close, mut flat, mut wild, mut leaps) = (o.inside, 0, 0, 0, 0);
-        for s in self.sheets.iter().filter(|s| s.on.has(l)) {
+    /// The parts that all of a box in lane `l` is inside of, and those that come into
+    /// it, as far as their sheets tell.
+    fn sides(&self, o: &Open, l: usize) -> (u64, u64) {
+        self.sheets.iter().filter(|s| s.on.has(l)).fold((o.inside, 0), |(inside, close), s| {
+            let part = 1 << s.part;
+            if s.near.has(l) { (inside, close | part) } else if s.value.lane(l) < 0.0 { (inside | part, close) } else { (inside, close) }
+        })
+    }
+
+    /// What is to become of box `b`, in lane `l`, in which no sheet bends and which
+    /// hangs on `parts`.
+    fn settle(&mut self, b: &Aabb, parts: u64, l: usize) -> Found {
+        let (mut flat, mut wild, mut leaps) = (0, 0, 0);
+        for s in self.sheets.iter().filter(|s| s.on.has(l) && s.near.has(l)) {
             let part = 1u64 << s.part;
-            if s.near.has(l) {
-                close |= part;
-                if s.jump.lane(l) >= 0.0 {
-                    leaps |= part;
-                }
-                if !s.sure.has(l) {
-                    wild |= part;
-                } else if s.turn.iter().all(|t| t.lane(l) < 1e-5) {
-                    flat |= part;
-                }
-            } else if s.value.lane(l) < 0.0 {
-                inside |= part;
+            if s.jump.lane(l) >= 0.0 {
+                leaps |= part;
             }
-        }
-        let parts = self.body.known(inside, close).1;
-        if parts == 0 {
-            return Found::Even;
+            if !s.sure.has(l) {
+                wild |= part;
+            } else if s.turn.iter().all(|t| t.lane(l) < 1e-5) {
+                flat |= part;
+            }
         }
         let planes = self.planes(parts, l, b.size());
         if planes.len() > 2 && crowded(&planes) {

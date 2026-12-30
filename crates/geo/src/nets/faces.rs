@@ -45,6 +45,11 @@ pub(super) fn mesh(body: &impl Body, crossings: &[Crossing], corners: &Corners, 
     // have corners of their own, which face as they do.
     let mut own: HashMap<(u32, usize), u32> = HashMap::new();
     let mut face = |x: &Crossing, around: [u32; 4], m: &mut Mesh| {
+        // A box in which the surface was not expected has no corner for it: what the body
+        // has said of that box was wrong. Then there is a hole here.
+        if around.contains(&NONE) {
+            return;
+        }
         // A box that is there twice has one corner.
         let mut v = [0; 4];
         let mut n = 0;
@@ -77,13 +82,32 @@ pub(super) fn mesh(body: &impl Body, crossings: &[Crossing], corners: &Corners, 
     for (x, &[a, b, c, d]) in crossings.iter().zip(&corners.of).filter(|(x, _)| !x.flat) {
         face(x, if x.leaves { [a, b, c, d] } else { [d, c, b, a] }, &mut m);
     }
+    // Gaps within boxes, from one corner to another. Where a ring was cut in two the sides
+    // of that are the same, where it was cut in more a face is left between them.
+    let mut within: Vec<(&Crossing, u32, u32)> = vec![];
     for &[a, b] in &corners.gaps {
         let corner = |(x, q): (u32, usize)| corners.of[x as usize][q];
         let beside = |(x, q): (u32, usize), on: bool| (x, crossings[x as usize].beside(q, on).0);
         let (x, over, back) = (&crossings[a.0 as usize], beside(a, true), beside(b, false));
+        if x.flat {
+            continue;
+        }
         // The same gap may be there as seen from the other box.
-        if !x.flat && (corner(over) == corner(back) || x.cells[a.1] < x.cells[over.1]) {
+        if corner(over) == corner(back) || x.cells[a.1] < x.cells[over.1] {
             face(x, [corner(a), corner(b), corner(back), corner(over)], &mut m);
+        }
+        match within.iter().position(|&(_, from, to)| (from, to) == (corner(a), corner(b))) {
+            Some(same) => {
+                within.swap_remove(same);
+            }
+            None => within.push((x, corner(b), corner(a))),
+        }
+    }
+    while let Some((x, first, mut to)) = within.pop() {
+        while let Some(k) = within.iter().position(|side| side.1 == to && to != first) {
+            let next = within.swap_remove(k).2;
+            face(x, [first, to, next, next], &mut m);
+            to = next;
         }
     }
     own.values().for_each(|&v| m.n[v as usize] = m.n[v as usize].norm());
@@ -146,6 +170,9 @@ fn borders(crossings: &[Crossing], corners: &Corners, first: &[u32]) -> Result<V
                 // Along the edge to the next corner, and there on to the end.
                 let x = corners.order[at];
                 corner = corners.of[x as usize][crossings[x as usize].beside(corners.place_of(x, corner), true).0];
+                if corner == NONE {
+                    return Err(1 << part);
+                }
                 let around = corners.all[corner as usize].around.clone();
                 let from = around.clone().position(|i| corners.order[i] == x).expect("a crossing is around the corners of its boxes");
                 let mut on = around.clone().cycle().skip(from).take(around.len());
