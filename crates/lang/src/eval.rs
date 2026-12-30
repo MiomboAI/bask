@@ -104,7 +104,7 @@ pub struct Env {
 pub const FUNCTIONS: &[&str] = &[
     "abs", "floor", "fract", "sqrt", "exp", "ln", "sin", "cos", "tan", "asin", "acos", "atan", "angle", "min", "max", "clamp",
     "mix", "step", "smooth", "pow", "slow", "len", "dot", "cross", "norm", "noise", "fbm", "snoise", "sfbm", "ridge", "eroded", "cells", "crack", "cellid",
-    "spots", "scratch", "hash", "osc", "key", "wobble", "rnd", "rgb", "hsv", "gray", "kelvin", "sum", "if", "smin",
+    "spots", "scratch", "hash", "osc", "key", "wobble", "rnd", "rgb", "hsv", "gray", "kelvin", "sum", "if", "pick", "smin",
     "boxed", "limb",
 ];
 
@@ -253,7 +253,7 @@ impl Env {
                 for a in args {
                     match self.eval(a, at)? {
                         Val::Word(w) => return self.unknown(&w, at),
-                        Val::Text(s) => return err(at, format!("{f}() takes numbers, not the text \"{s}\"")),
+                        Val::Text(s) if f != "pick" => return err(at, format!("{f}() takes numbers, not the text \"{s}\"")),
                         x => v.push(x),
                     }
                 }
@@ -625,6 +625,14 @@ impl Env {
                 let c = scalar(0)?;
                 self.zip(a[1].clone(), a[2].clone(), at, |e, x, y| e.select(c, x, y))
             }
+            "pick" => {
+                // One of a list, counted from 0, and round again after the last.
+                need(2, 64)?;
+                match a[0].num() {
+                    Some(k) => Ok(a[1 + k.max(0.0) as usize % (a.len() - 1)].clone()),
+                    None => err(at, "pick() goes by a number that is known beforehand: pick(rnd(3),\"A\",\"B\",\"C\")"),
+                }
+            }
             "smin" => {
                 need(3, 3)?;
                 let (x, y, k) = (scalar(0)?, scalar(1)?, scalar(2)?);
@@ -865,6 +873,13 @@ mod tests {
             let StmtKind::Let(_, x) = parse(&format!("r = {src}"), 0).unwrap().remove(0).kind else { panic!() };
             assert!(e.value(&x, Span::default()).is_err(), "{src}");
         }
+    }
+
+    #[test]
+    fn a_list_of_anything_can_be_picked_from() {
+        assert_eq!(run("r = pick(1.9,\"A\",\"B\",\"C\")"), Val::Text("B".into()));
+        assert_eq!(run("r = pick(4,3,5,7)").num(), Some(5.0));
+        assert_eq!(run("r = pick(0,red,2)"), Val::color(named_color("red").unwrap()));
     }
 
     /// As everybody expects: `noise` and `fbm` fill 0 to 1 around a half.
