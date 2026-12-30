@@ -51,6 +51,8 @@ const UNEVEN: f32 = 0.9;
 /// and that fades over so many threads. Its upper corner carries all of it
 /// when the wind drops, and a single thread could not.
 const BAND: (f32, f32) = (20.0, 5.0);
+/// How far around, in threads, fingers hold it.
+const PINCH: f32 = 1.6;
 /// Waves in a cloth that is held out, and the steepest of them.
 const WAVES: usize = 7;
 const STEEP: f32 = 0.25;
@@ -170,6 +172,40 @@ impl Sheet {
         self.heavy[..across].fill(f32::INFINITY);
     }
 
+    /// Lay a sheet down in folds that run from front to back, `width` wide all
+    /// in all; `draw` gives numbers from 0 to 1.
+    pub fn pleat(&mut self, width: f32, draw: impl FnMut() -> f32) {
+        self.gather(width, draw);
+        let half = 0.5 * self.size()[1];
+        self.start.iter_mut().for_each(|p| *p = v3(p.x, p.z, half - p.y));
+        self.heavy.fill(1.0);
+    }
+
+    /// Take a sheet that lies around the origin by its point at `at.x`, `at.z`
+    /// and hold that over the origin at the height `at.y`, or as high as it
+    /// takes to clear the ground. Near its edge it hangs from there, held in its
+    /// middle it is about to fall down on all sides.
+    pub fn hold(&mut self, at: V3) {
+        let at_point = |p: &V3| (p.x - at.x).hypot(p.z - at.z);
+        let near = (0..self.start.len()).min_by(|&a, &b| at_point(&self.start[a]).total_cmp(&at_point(&self.start[b])));
+        let point = self.start[near.unwrap_or(0)];
+        let off = v3(-point.x, 0.0, -point.z);
+        let hangs = off.len() > 0.2 * self.size()[0].min(self.size()[1]);
+        let down = off.norm();
+        for p in &mut self.start {
+            let d = *p - point;
+            *p = v3(0.0, at.y, 0.0) + if hangs { v3(d.dot(v3(down.z, 0.0, -down.x)), -d.dot(down), d.y) } else { d };
+        }
+        let low = self.start.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+        self.start.iter_mut().for_each(|p| p.y += (self.h - low).max(0.0));
+        // Fingers hold more than a thread, which could not carry all the rest.
+        let (across, near) = (self.n[0], near.unwrap_or(0));
+        for (k, heavy) in self.heavy.iter_mut().enumerate() {
+            let far = ((k % across).abs_diff(near % across) as f32).hypot((k / across).abs_diff(near / across) as f32);
+            *heavy = if far < PINCH { f32::INFINITY } else { 1.0 + BAND.0 * (-far / BAND.1).exp() };
+        }
+    }
+
     /// Hold a flat sheet upright by its left edge, where x = 0; its lower
     /// edge is at y = 0.
     pub fn hoist(&mut self) {
@@ -205,6 +241,19 @@ mod tests {
             let deep = top.iter().map(|p| p.z.abs()).fold(0.0, f32::max);
             assert!(if full == 1.0 { deep < 1.0 } else { (1.5..15.0).contains(&deep) }, "{full}: {deep}");
         }
+    }
+
+    #[test]
+    fn a_held_sheet_hangs_down_from_that_point() {
+        let mut s = Sheet::cut(Fabric { weight: 0.015, stiff: 50.0 }, [24.0, 40.0], 1000.0);
+        s.hold(v3(11.0, 50.0, -19.0));
+        let held: Vec<V3> = s.start.iter().zip(&s.heavy).filter(|(_, w)| w.is_infinite()).map(|(p, _)| *p).collect();
+        assert!((4..=9).contains(&held.len()) && held.iter().all(|p| (*p - v3(0.0, 50.0, 0.0)).len() < 3.0), "{held:?}");
+        let low = s.start.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+        assert!((low - (50.0 - 24f32.hypot(40.0))).abs() < 4.0, "{low}");
+        // Too low for its length it is held higher.
+        s.hold(v3(0.0, 0.0, 0.0));
+        assert!(s.start.iter().all(|p| p.y >= 0.0));
     }
 
     #[test]

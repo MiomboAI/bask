@@ -18,6 +18,12 @@ use std::sync::Arc;
 /// Least and most steps per tick. The stretch that remains goes with their
 /// inverse square.
 const STEPS: [f32; 2] = [20.0, 50.0];
+/// For a cloth of which nobody sees how it comes down: least steps per tick,
+/// and the share of its speed that it loses in each. Slow layers do not get
+/// through each other.
+const HASTE: (f32, f32) = (10.0, 0.08);
+/// Ticks over which layers that press on each other tremble.
+const TREMBLE: usize = 8;
 /// Resistance to shear in g/s^2; threads turn against each other easily.
 const SHEAR: f32 = 3e4;
 /// Share of the speed that threads rubbing on threads take per second.
@@ -64,8 +70,11 @@ pub struct Cloth {
     near: Vec<(u32, V3, f32)>,
     links: Vec<Link>,
     layers: Layers,
-    /// Steps a tick that its stiffness asks for.
+    /// Steps a tick that its stiffness asks for, and how many it takes at least.
     steps: f32,
+    least: f32,
+    /// Share of the speed that it loses in every tick while it settles.
+    drag: f32,
     time: f32,
 }
 
@@ -94,6 +103,8 @@ impl Cloth {
             ],
             bent: [still.clone(), still.clone()],
             steps: most.sqrt() / RATE,
+            least: STEPS[0],
+            drag: 0.0,
             was: p.clone(),
             p,
             v: still.clone(),
@@ -117,6 +128,34 @@ impl Cloth {
         self.ground.as_deref()
     }
 
+    /// Spend less on it: only how it lies in the end is seen.
+    pub fn hasten(&mut self) {
+        (self.least, self.drag) = HASTE;
+    }
+
+    /// Nothing holds any of it from here on.
+    pub fn let_go(&mut self) {
+        let mass = (self.sheet.fabric.weight + self.air.load) * self.sheet.h * self.sheet.h;
+        let count = self.sheet.heavy.len();
+        self.w.iter_mut().flat_map(|w| &mut w[..count]).filter(|w| **w == 0.0).for_each(|w| *w = 1.0 / mass);
+    }
+
+    /// Where its points are on average while its layers tremble, and off the
+    /// ground if they were pressed into it.
+    pub fn stilled(&mut self) -> Vec<V3> {
+        let mut sum = self.state();
+        for _ in 1..TREMBLE {
+            self.tick();
+            sum.iter_mut().zip(self.p.iter()).for_each(|(s, p)| *s += p);
+        }
+        let off = OFF * self.sheet.h;
+        let out = |p: V3| match self.ground.as_ref().map(|g| g.sample(p)) {
+            Some((d, n)) if d < off => p + n.norm() * (off - d),
+            _ => p,
+        };
+        sum.into_iter().map(|s| out(s / TREMBLE as f32)).collect()
+    }
+
     /// Let it come to rest: for `seconds` at most, the last third of them ever
     /// slower.
     pub fn settle(&mut self, seconds: f32) {
@@ -127,7 +166,8 @@ impl Cloth {
                 break;
             }
             let late = (3.0 * k as f32 / ticks as f32 - 2.0).max(0.0);
-            (0..self.v.len()).step_by(8).for_each(|i| self.v.store(i, self.v.load(i) * (1.0 - 0.25 * late)));
+            let keeps = 1.0 - self.drag.max(0.25 * late);
+            (0..self.v.len()).step_by(8).for_each(|i| self.v.store(i, self.v.load(i) * keeps));
         }
     }
 
@@ -236,7 +276,7 @@ impl Process for Cloth {
         self.feel();
         // Ripples run along with the wind, and not too far in a step.
         let runs = self.air.speed() / (RATE * RUNS * self.sheet.h);
-        let steps = self.steps.max(runs).clamp(STEPS[0], STEPS[1]).ceil();
+        let steps = self.steps.max(runs).clamp(self.least, STEPS[1]).ceil();
         let dt = 1.0 / (RATE * steps);
         // Steps until something that changes at `speed` has moved by `way`.
         let every = |way: f32, speed: f32| (way * self.sheet.h / (speed * dt).max(1e-9)).max(1.0) as usize;
@@ -468,6 +508,25 @@ mod tests {
         assert!(low < 3.0 && high < 11.5, "{low} to {high}");
         let (mean, most) = stretch(&c);
         assert!(mean < 0.01 && most < 0.1, "{mean} {most}");
+    }
+
+    #[test]
+    fn in_haste_a_cloth_that_is_let_go_comes_down_in_less_time() {
+        let floor = shapes::plane(200.0, 200.0);
+        let region = Aabb::new(v3(-20.0, -1.0, -20.0), v3(20.0, 30.0, 20.0));
+        let ground = Arc::new(distance(&[(&floor, Xf::ID)], region, 0.6, 2.5));
+        let mut s = Sheet::flat(COTTON, [24, 32], 0.8);
+        s.hold(v3(3.0, 16.0, -2.0));
+        let mut c = Cloth::new(s, Some(ground), Breeze::still());
+        c.hasten();
+        c.settle(0.5);
+        let high = |c: &Cloth| c.p.iter().map(|p| p.y).fold(0.0, f32::max);
+        assert!(high(&c) > 15.0, "{}", high(&c));
+        c.let_go();
+        c.settle(1.3);
+        let p = c.stilled();
+        assert!(p.iter().all(|p| p.y > 0.0 && p.y < 8.0), "{}", high(&c));
+        assert!(stretch(&c).0 < 0.03, "{:?}", stretch(&c));
     }
 
     #[test]

@@ -137,7 +137,10 @@ part it calls `mouth`, or over its rim).
 20,0,0` (cm/s), `after`, `for`, `from` a place over the thing, a colour for smoke.
 **Cloth** `drape linen on table` (`drape silk 60,40`: its size; `rumpled 2`, 0 is
 ironed) hangs, folds and carries what comes later; any material will do, `fabric
-190,.12` is weight (g/m2) and stiffness. `curtain sheer 150 230` (`full 1.9`)
+190,.12` is weight (g/m2) and stiffness. `drape linen 45,65 net .85` ties its points
+that far apart, which is soon done, `held 21,56,-31` hangs it up by a point (x,z from
+its middle, y how high), `dropped` lets go of that, and `gathered 24` lays it down in
+folds, so wide all in all. `curtain sheer 150 230` (`full 1.9`)
 stirs in the draught of a room, `flag silk 90 60` flies, and `wind 1 back` moves
 both; `hang linen 120,220` is the cloth alone, held on top or, with `side`, on
 its left.

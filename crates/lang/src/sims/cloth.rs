@@ -7,6 +7,7 @@ use crate::build::{Builder, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use crate::material::Mat;
+use crate::skin::PLAIN;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, Shape};
 use em_sim::breeze::Breeze;
@@ -26,6 +27,12 @@ pub type Cloths = HashMap<u64, Arc<Shape>>;
 const POINTS: f32 = 24e3;
 /// Seconds after which a cloth lies still at the latest.
 const RESTS: f32 = 4.0;
+/// The same for one with a net of its own, and how long a hand holds it before
+/// it lets go.
+const SOON: f32 = 1.1;
+const HELD: f32 = 0.5;
+/// How finely the folds of such a one are drawn, in cm.
+const DRAWN: f32 = 0.35;
 
 /// The fabric a material stands for: weight per area and stiffness as textile
 /// labs give them, in g/m^2 and gf cm^2/cm. Thickness follows from the weight.
@@ -38,9 +45,12 @@ pub(super) fn fabric(m: &Mat) -> (Fabric, f32) {
 
 impl Builder<'_> {
     /// `drape linen 120,90 on table turn 45 rumpled .8`: a cloth let down on
-    /// something, over whatever stands there. Later things stand on it.
+    /// something, over whatever stands there. Later things stand on it. `net .8`
+    /// ties its points so many cm apart, `gathered 30` lays it down in folds, so
+    /// wide all in all, `held 20,45,-30` holds it by a point at a height, and
+    /// `dropped` lets go of that.
     pub(super) fn draped(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
-        let mut asked = self.asked(&c.head, &Uses { settings: &["cut", "rumpled"], posture: &["turn"], beside: false, high: false }, &c.args, at, support, names)?;
+        let mut asked = self.asked(&c.head, &Uses { settings: &["cut", "rumpled", "net", "gathered", "held", "dropped"], posture: &["turn"], beside: false, high: false }, &c.args, at, support, names)?;
         // It falls over all that stands there, and hides both that and what
         // carries it.
         let mut hidden: Vec<Rc<Solid>> = support.cloned().into_iter().collect();
@@ -49,8 +59,11 @@ impl Builder<'_> {
             hidden = vec![names[t].solid.clone(), names[t].whole.clone()];
             hidden.dedup_by(|a, b| Rc::ptr_eq(a, b));
         }
-        let Some(mat) = &asked.got.mat else { return err(at, "drape takes a fabric, as in: drape linen on table") };
-        let mat = self.material(&mat.clone().edited(&asked.got.edits), at)?;
+        // Within a thing it is made of what that is made of.
+        if asked.got.mat.is_none() && self.skin.main().name == PLAIN {
+            return err(at, "drape takes a fabric, as in: drape linen on table");
+        }
+        let mat = self.surface(asked.got.mat.clone(), &asked.got.edits, at)?;
         let b = asked.bounds();
         // Off a table it hangs down a hand or two, off a plate it lies.
         let over = (0.4 * b.hi.y).clamp(4.0, 28.0);
@@ -63,11 +76,26 @@ impl Builder<'_> {
         };
         let rumpled = asked.num("rumpled")?.unwrap_or(0.4).max(0.0);
         let (fabric, thick) = fabric(&mat);
-        let mut sheet = Sheet::cut(fabric, size.map(|s| s.clamp(2.0, 2000.0)), POINTS);
+        let size = size.map(|s| s.clamp(2.0, 2000.0));
+        let net = asked.num("net")?;
+        let points = net.map_or(POINTS, |net| (size[0] * size[1] / (net * net).max(0.01)).min(POINTS));
+        let mut sheet = Sheet::cut(fabric, size, points);
         sheet.crease(rumpled, self.env.draw() * 100.0);
         // Nobody lays a cloth down quite square or quite smooth.
         let turn = asked.got.place.turn.unwrap_or(0.0) + 2.0 * (self.env.draw() - 0.5);
-        sheet.wave(0.4 + 0.3 * rumpled, || self.env.draw());
+        match asked.num("gathered")? {
+            Some(width) => sheet.pleat(width.max(1.0), || self.env.draw()),
+            None => sheet.wave(0.4 + 0.3 * rumpled, || self.env.draw()),
+        }
+        let held = match asked.got.vals.get("held").map(|v| v.nums()) {
+            None => false,
+            Some(Some(v)) if v.len() == 3 => {
+                sheet.hold(v3(v[0], v[1], v[2]));
+                true
+            }
+            _ => return err(at, "held takes x,y,z: which point of the cloth, x,z from its middle, and how high"),
+        };
+        let dropped = asked.got.vals.contains_key("dropped");
         let solid = asked.base.as_deref();
         let middle = solid.map_or(V3::ZERO, |s| s.middle()) + asked.shift;
         let to = Xf::rotate(V3::Y, -turn.to_radians());
@@ -76,18 +104,20 @@ impl Builder<'_> {
             b.grow(*p);
             (low.min(p.y), b)
         });
-        let up = b.hi.y - low + 0.5;
+        let up = if held { b.hi.y } else { b.hi.y - low + 0.5 };
         sheet.start.iter_mut().for_each(|p| p.y += up);
 
         let parts: Vec<(Arc<Shape>, Xf)> = solid.map_or(vec![], |s| s.group.solids().map(|(p, x)| (p.shape.clone(), x)).collect());
-        let numbers = sheet.numbers().chain([thick]);
+        let numbers = sheet.numbers().chain([thick, dropped as u8 as f32, net.is_some() as u8 as f32]);
         let key = numbers.fold(17, |k, v| hash::combine64(k, v.to_bits() as u64));
         let key = parts.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, Arc::as_ptr(s) as u64), x));
         let done = self.cache.bakes.cloths.get(&key).cloned();
         let shape = done.unwrap_or_else(|| {
-            let margin = v3(3.0, 0.0, 3.0);
+            // One that is let go spreads out from where it hung.
+            let aside = if dropped { 0.6 * size[0].max(size[1]) } else { 3.0 };
+            let margin = v3(aside, 0.0, aside);
             let region = Aabb::new(v3(reach.lo.x, -1.0, reach.lo.z) - margin, v3(reach.hi.x, b.hi.y + 2.0, reach.hi.z) + margin);
-            Arc::new(Shape::new(rested(sheet, thick, &parts, region)))
+            Arc::new(Shape::new(rested(sheet, thick, &parts, region, net.is_some(), dropped)))
         });
         self.cache.bakes.cloths.insert(key, shape.clone());
         let id = self.env.seed;
@@ -105,12 +135,21 @@ pub(super) fn ground(parts: &[(Arc<Shape>, Xf)], region: Aabb, h: f32) -> Arc<Gr
     Arc::new(distance(&all, region, (0.6 * h).max(0.2), 2.5 * h))
 }
 
-/// What becomes of a sheet that is let go over `parts`.
-fn rested(sheet: Sheet, thick: f32, parts: &[(Arc<Shape>, Xf)], region: Aabb) -> Mesh {
-    let (ground, make) = (ground(parts, region, sheet.h), Make::of(&sheet, thick));
+/// What becomes of a sheet that is let go over `parts`: soon, or well watched,
+/// and `dropped` by a hand that held it first.
+fn rested(sheet: Sheet, thick: f32, parts: &[(Arc<Shape>, Xf)], region: Aabb, soon: bool, dropped: bool) -> Mesh {
+    let (ground, mut make) = (ground(parts, region, sheet.h), Make::of(&sheet, thick));
     let mut c = Cloth::new(sheet, Some(ground.clone()), Breeze::still());
-    c.settle(RESTS);
-    let p = c.state();
+    if soon {
+        make.fine = make.fine.min(DRAWN);
+        c.hasten();
+    }
+    if dropped {
+        c.settle(HELD);
+        c.let_go();
+    }
+    c.settle(if soon { SOON } else { RESTS });
+    let p = if soon { c.stilled() } else { c.state() };
     cloth(&c.sheet, &p, &p, &make, Some(&ground))
 }
 
@@ -123,6 +162,14 @@ mod tests {
         let film = Film::compile(source).unwrap();
         let scene = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
         scene.items.iter().map(|i| (i.materials[0].name.clone(), i.shape.bounds().transformed(&i.xf[0]))).collect()
+    }
+
+    #[test]
+    fn a_cloth_hangs_from_the_point_it_is_held_by_until_that_lets_go() {
+        let of = |how: &str| bounds(&format!("def it\n  drape linen 20,30 net 1 held 9,34,-14 {how}\nit\nvoid"))[0].1;
+        let (held, dropped) = (of(""), of("dropped"));
+        assert!(held.hi.y > 33.0 && held.lo.y < 4.0 && held.size().x < 20.0, "{held:?}");
+        assert!(dropped.hi.y < 9.0 && dropped.lo.y > 0.0, "{dropped:?}");
     }
 
     #[test]

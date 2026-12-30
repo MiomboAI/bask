@@ -18,7 +18,8 @@ const FROM: &str = "from";
 fn kind(word: &str) -> Want {
     match word {
         FROM => Want::Thing,
-        "push" | "spin" | "draft" | "cut" => Want::Value,
+        "push" | "spin" | "draft" | "cut" | "held" => Want::Value,
+        "dropped" => Want::Switch,
         _ => Want::Number,
     }
 }
