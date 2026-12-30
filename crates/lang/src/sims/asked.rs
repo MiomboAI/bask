@@ -7,7 +7,9 @@ use crate::ast::{Arg, Span};
 use crate::build::{Builder, Names, LAST};
 use crate::error::{err, Result};
 use crate::group::Solid;
+use crate::limits;
 use crate::place::Place;
+use crate::sizes::told;
 use em_base::{v3, Aabb, V3};
 use std::rc::Rc;
 
@@ -151,14 +153,23 @@ impl Asked {
     /// `from 8` is that high over `place`, as is the height in `at x,y,z`;
     /// `from x,y,z` is a place over the middle of the thing's top.
     pub fn from(&self, place: V3) -> Result<Option<V3>> {
+        let (far, most) = (|v: V3| v.len() > limits::FLIGHT, told(limits::FLIGHT / 1e5));
+        let off = |base: V3, v: V3| match far(v) {
+            true => err(self.at, format!("it starts {} km away, and what falls is followed for {most}", told(v.len() / 1e5))),
+            false => Ok(Some(base + v)),
+        };
+        let over = |y: f32| match y < 0.0 {
+            true => err(self.at, format!("{} is below where it comes down: it starts at a height of 0 or more", told(y))),
+            false => off(place, V3::Y * y),
+        };
         match self.got.vals.get(FROM).map(|v| v.nums()) {
             None => match self.source() {
-                None => Ok(self.high.map(|y| place + V3::Y * y)),
+                None => self.high.map_or(Ok(None), over),
                 Some(n) => err(self.at, format!("from takes a height or x,y,z here, not {n}")),
             },
             Some(_) if self.high.is_some() => err(self.at, "at x,y,z and from both say how high: at takes x,z here"),
-            Some(Some(v)) if v.len() == 1 => Ok(Some(place + V3::Y * v[0])),
-            Some(Some(v)) if v.len() == 3 => Ok(Some(self.over(0.0) + v3(v[0], v[1], v[2]))),
+            Some(Some(v)) if v.len() == 1 => over(v[0]),
+            Some(Some(v)) if v.len() == 3 => off(self.over(0.0), v3(v[0], v[1], v[2])),
             _ => err(self.at, "from takes a height or x,y,z"),
         }
     }

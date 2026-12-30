@@ -134,6 +134,19 @@ fn numbers_a_camera_has_no_use_for_are_refused() {
         let e = told(&format!("ball 3\ncamera on ball {word} 20,3"));
         assert!(e.len() == 1 && e[0].1.contains("takes one number"), "{word}: {e:?}");
     }
+    let refused = [
+        ("on ball push 100%", "push by 100%: that is all the way to what the camera looks at; push 50% goes half of it"),
+        ("on ball zoom out 100%", "zoom by 100%: that leaves nothing of the lens; zoom out 50% shows twice as much"),
+        ("on ball zoom 9m", "there is no lens like 9000mm: they go from 3mm to 3000mm"),
+        ("on ball truck left 1e30", "truck by 1e30%: 10000% are the most"),
+        ("on ball rise 900km", "rise is 90000000: nothing can be farther away than 100 km"),
+        ("from 1e30,9,9 to 0,0,0", "from is 1e30: nothing can be farther away than 100 km"),
+        ("from 9,9,9 to 0,1e30,0", "to is 1e30: nothing can be farther away than 100 km"),
+        ("on ball focus 1e30", "focus is 1e30: nothing can be farther away than 100 km"),
+    ];
+    for (words, why) in refused {
+        assert_eq!(told(&format!("ball 3\ncamera {words}")), [(2, why.to_string())], "{words}");
+    }
 }
 
 #[test]
@@ -253,6 +266,8 @@ fn a_size_that_nothing_has_is_refused() {
         ("cog 20 3 1 play 900", 1, "play 900 takes more than half of each tooth: 0.471 is the most there"),
         ("croissant crumbs -8", 18, "crumbs is -8: it cannot be less than 0; 14 is usual"),
         ("drop -5 lemon", 6, "count is -5: it cannot be less than 0"),
+        ("drop 3 lemon from -5", 1, "-5 is below where it comes down: it starts at a height of 0 or more"),
+        ("row 5 gap 1e30 mug", 11, "gap is 1e30: nothing can be farther away than 100 km"),
         ("drape linen -5,60", 13, "cut is -5: a length is more than 0"),
         ("look saturation -5", 6, "saturation is -5: it cannot be less than 0; .8 is usual"),
         ("title \"A\" -5%", 11, "size is -0.05: it cannot be less than 0"),

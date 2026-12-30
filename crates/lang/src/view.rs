@@ -8,6 +8,7 @@ use crate::compose::{self, Mass};
 use crate::error::{err, unknown, Error, Result};
 use crate::motion::{pushed, travel, unrest};
 use crate::outlines;
+use crate::sizes::{self, told, Measure};
 use crate::value::{Val, S};
 use crate::vista::Pose;
 use em_base::{hash, v3, Aabb, Xf, V3};
@@ -209,7 +210,24 @@ impl Builder<'_> {
         }
         // `push 20` and `push 20%` mean the same.
         let bare = !long && !TURNS.contains(&way) && by.abs() > 1.0;
-        Ok(Move { way, by: sign * if bare { by * 0.01 } else { by }, long })
+        let by = sign * if bare { by * 0.01 } else { by };
+        let refuse = |why: &str| err(at, format!("{way} by {}%: {why}", told(by.abs() * 100.0)));
+        match way {
+            "zoom" if long => LENS.take(&mut None, by * 10.0).map_err(|msg| Error { span: at, msg })?,
+            _ if long => sizes::check(way, &[by], Measure::Place, None, at, false)?,
+            "push" if by >= 1.0 => return refuse("that is all the way to what the camera looks at; push 50% goes half of it"),
+            "zoom" if by <= -1.0 => return refuse("that leaves nothing of the lens; zoom out 50% shows twice as much"),
+            w if !TURNS.contains(&w) && by.abs() > MOST_MOVED => return refuse(&format!("{:.0}% are the most", MOST_MOVED * 100.0)),
+            _ => {}
+        }
+        Ok(Move { way, by, long })
+    }
+
+    /// The numbers behind `from`, `to`, `on` and `focus` are places.
+    fn places(&mut self, w: &str, args: &mut Cursor, at: Span) -> Result<Vec<f32>> {
+        let n = args.numbers(self, w, at)?;
+        sizes::check(w, &n, Measure::Place, None, at, false)?;
+        Ok(n)
     }
 
     fn view_setting(&mut self, w: &str, at: Span, args: &mut Cursor, names: &Names, v: &mut View) -> Result<()> {
@@ -226,11 +244,11 @@ impl Builder<'_> {
                     args.next();
                 }
                 if v.subject.is_empty() {
-                    v.at = Some(point(&args.numbers(self, "on", at)?));
+                    v.at = Some(point(&self.places(w, args, at)?));
                 }
             }
-            "from" => v.from = Some(point(&args.numbers(self, w, at)?)),
-            "to" => v.way = Some(point(&args.numbers(self, w, at)?)),
+            "from" => v.from = Some(point(&self.places(w, args, at)?)),
+            "to" => v.way = Some(point(&self.places(w, args, at)?)),
             "up" => v.up = Angle::exactly(args.number(self, w, at)?),
             "around" => v.around = Angle::exactly(args.number(self, w, at)?),
             "roll" => v.roll = args.number(self, w, at)?,
@@ -267,7 +285,7 @@ impl Builder<'_> {
                             Focus::On(n)
                         }
                         Some(n) => return err(at, self.no_such(&n, "object", names.keys())),
-                        _ => match args.numbers(self, w, at)?[..] {
+                        _ => match self.places(w, args, at)?[..] {
                             [far] => Focus::Far(far),
                             [x, y, z] => Focus::At(v3(x, y, z)),
                             _ => return err(at, format!("{w} takes a thing, a point x,y,z or a distance in cm")),
@@ -320,6 +338,9 @@ impl One {
 
 /// The most a camera turns in one shot, degrees.
 const MOST_TURNED: f32 = 1080.0;
+/// The farthest it goes: so many times as far as it is away, or as the picture
+/// is wide.
+const MOST_MOVED: f32 = 100.0;
 /// The largest share of the picture that a subject is asked to fill. Closer up
 /// the lens would be inside of it.
 const MOST_FILLED: f32 = 2.5;

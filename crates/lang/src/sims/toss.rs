@@ -34,6 +34,9 @@ const WAYS: [(f32, f32); 6] = [
     (0.939_692_6, -0.342_020_13),
     (-0.939_692_6, -0.342_020_13),
 ];
+/// A thing waits for those before it a tenth of the time in which it falls
+/// through its own size, and this often at most: they are far away by then.
+const PATIENCE: usize = 1_000;
 /// Differences in speed between things that leave one hand, as shares of it:
 /// along the way and across.
 const UNEVEN: (f32, f32) = (0.08, 0.07);
@@ -88,7 +91,7 @@ impl Goal {
     /// what has fallen and then gone on for `run` ends up there; and the way it
     /// throws. It keeps clear of what stands about.
     pub fn lip(&self, high: f32, speed: f32, run: f32, wide: f32, about: &[Aabb]) -> (V3, V3) {
-        let fall = (2.0 * high / GRAVITY).sqrt();
+        let fall = (2.0 * high.max(0.1) / GRAVITY).sqrt();
         let from = |way: V3| self.at + V3::Y * high - way * (speed * fall + run);
         let clear = |way: &V3| {
             let lip = from(*way);
@@ -143,6 +146,7 @@ impl Toss {
     }
 
     /// The next to leave after those that are `gone`, as soon as there is room.
+    /// So late that the clock no longer tells tenths of a second there never is.
     fn next(&self, lip: V3, size: f32, gone: &[Leaving], sizes: &[f32], clock: &mut f32, draw: &mut impl FnMut() -> f32) -> Leaving {
         let v = self.speed.len();
         let along = if v > 1.0 { self.speed / v } else { -V3::Y };
@@ -152,7 +156,9 @@ impl Toss {
         let wait = pace * (0.3 + 0.9 * draw());
         // The first goes when it is said to.
         *clock += if gone.is_empty() { 0.0 } else { wait };
+        let mut patience = PATIENCE;
         let place = loop {
+            patience -= 1;
             let spot = (0..6).find_map(|_| {
                 let (d, a) = (self.wide * draw().sqrt(), draw() * TAU);
                 let p = lip + (u * a.cos() + w * a.sin()) * d;
@@ -161,7 +167,7 @@ impl Toss {
                     let there = g.pose.o + g.speed * t - V3::Y * (0.5 * GRAVITY * t * t);
                     (there - p).len() > 0.52 * (size + s)
                 };
-                gone.iter().zip(sizes).all(clear).then_some(p)
+                (patience == 0 || gone.iter().zip(sizes).all(clear)).then_some(p)
             });
             match spot {
                 Some(p) => break p,
@@ -181,7 +187,19 @@ impl Toss {
 
 #[cfg(test)]
 mod tests {
-    use super::WAYS;
+    use super::*;
+
+    #[test]
+    fn a_hand_opens_wherever_and_whenever_it_is() {
+        let goal = Goal { at: V3::ZERO, mouth: None, room: 40.0 };
+        for (high, after) in [(20.0, 0.0), (-5.0, 0.0), (0.0, 3_000.0), (20.0, 1e8)] {
+            let (lip, way) = goal.lip(high, 30.0, 6.0, 2.0, &[]);
+            let toss = Toss { lip, wide: 2.0, speed: way * 30.0, spin: V3::ZERO, after, over: None };
+            let mut rng = em_base::hash::Rng::new(5);
+            let gone = toss.leave(&[1.4; 12], 1, || rng.f());
+            assert!(gone.len() == 12 && gone.iter().all(|l| l.after >= after && l.pose.o.len() < 100.0), "from {high} after {after}");
+        }
+    }
 
     #[test]
     fn the_ways_to_throw_are_the_angles_they_are_said_to_be() {

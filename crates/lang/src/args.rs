@@ -420,8 +420,9 @@ impl Builder<'_> {
             }
             let v = self.measure(l, w, *unit)?.nums().unwrap_or_default();
             let (from, timed) = (l.args[l.i - 1].span, l.timed);
-            if *unit == Unit::Length && w != "gap" && self.is_authors() {
-                sizes::check(w, &v, Measure::Length, None, from, timed)?;
+            if *unit == Unit::Length && self.is_authors() {
+                let measure = if w == "gap" { Measure::Place } else { Measure::Length };
+                sizes::check(w, &v, measure, None, from, timed)?;
             }
             match (w, &v[..]) {
                 ("turn", [a]) => *p.turn.get_or_insert(0.0) += a,
