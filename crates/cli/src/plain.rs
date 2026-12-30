@@ -4,7 +4,7 @@ use crate::args::Args;
 use crate::bench::go_near;
 use crate::page::Page;
 use crate::phrase::{short, size};
-use crate::sheet::{moments, told, ABREAST, ALONE};
+use crate::sheet::{ABREAST, ALONE};
 use crate::source::Source;
 use em_base::{Aabb, V3};
 use em_lang::Cache;
@@ -22,7 +22,8 @@ pub fn is_asked(args: &Args) -> bool {
     OWN.iter().any(|o| args.on(o))
 }
 
-pub fn look(args: &Args) -> Result<(), String> {
+/// Show some moments of each of these shots of a film.
+pub fn look(args: &Args, source: &Source, moments: Vec<(usize, Vec<f32>)>) -> Result<(), String> {
     let own = OWN.iter().find(|o| args.on(o)).expect("it is asked for");
     if let Some(o) = LIT.iter().find(|o| args.on(o)) {
         return Err(format!("--{o} says how the light is worked out, and --{own} does without"));
@@ -33,10 +34,9 @@ pub fn look(args: &Args) -> Result<(), String> {
         None if args.on("views") => FOUR.into(),
         None => vec![],
     };
-    let source = Source::open(args)?;
-    let (page, shows) = page(&source, args, &sides)?;
+    let page = page(source, args, &sides, moments)?;
     let out = args.get("o").expect("has a default");
-    let told = told(page.size(), &shows);
+    let told = page.told();
     std::fs::File::create(out).and_then(|file| page.write(file)).map_err(|e| format!("{out}: {e}"))?;
     let names: Vec<_> = sides.iter().map(|s| s.name()).collect();
     let from = if sides.is_empty() { String::new() } else { format!(" from {}", names.join(", ")) };
@@ -44,27 +44,25 @@ pub fn look(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-/// Every moment asked for, from these `sides` or as the camera has it, and what is told of each.
-fn page(source: &Source, args: &Args, sides: &[Side]) -> Result<(Page, Vec<String>), String> {
+/// All these moments, from such `sides` or as the camera has them.
+fn page(source: &Source, args: &Args, sides: &[Side], moments: Vec<(usize, Vec<f32>)>) -> Result<Page, String> {
     let film = &source.film;
-    let asked = moments(film, source.shots(args)?, args.list("at"));
-    let count = asked.iter().map(|m| m.1.len()).sum::<usize>();
+    let count = moments.iter().map(|m| m.1.len()).sum::<usize>();
     let cols = (count as f32).sqrt().ceil() as usize;
     let default = if count == 1 { ALONE } else { ABREAST / cols };
     // Things have no shape in common that their pictures could have.
     let (w, h) = args.size(if sides.is_empty() { (default, default * film.h / film.w) } else { (default, default) });
     let part = args.list("zoom").unwrap_or_default();
-    let mut page = Page { moments: vec![], w, h, cols };
+    let mut page = Page { moments: vec![], shows: vec![], w, h, cols };
     if sides.len() > 1 {
         (page.w, page.h) = (w / 2, h / 2);
     }
-    let mut shows = vec![];
     let mut cache = Cache::default();
     let wires = args.on("wire");
     // The triangles of a film are to be seen, and not those of something as coarse as it looks.
     let least = if wires { 0.0 } else { f32::INFINITY };
     let style = |middle: V3| Style { cut: args.plane("cut").map(|(axis, at)| (axis, at.unwrap_or(axis.dot(middle)))), wires, clear: args.on("clear") };
-    for (s, times) in asked {
+    for (s, times) in moments {
         let from = if args.on("shot") { 0.0 } else { film.before(s) };
         for t in times {
             let t = ((t * film.fps) as usize).min(film.frames(s) - 1) as f32 / film.fps;
@@ -103,10 +101,10 @@ fn page(source: &Source, args: &Args, sides: &[Side]) -> Result<(Page, Vec<Strin
                 of.painters(&shapes.scene, &style(of.all.center()), &names)
             };
             page.moments.push(painters);
-            shows.push(shown);
+            page.shows.push(shown);
         }
     }
-    Ok((page, shows))
+    Ok(page)
 }
 
 #[cfg(test)]
@@ -117,23 +115,25 @@ mod tests {
         Args::parse(line.split(' ').map(String::from)).unwrap()
     }
 
-    /// The bytes of a page, row by row, how large it is and what is told of it.
-    fn painted(film: &str, line: &str, sides: &[Side]) -> (Vec<u8>, (usize, usize), Vec<String>) {
-        let (page, shows) = page(&Source::of(film), &args(line), sides).unwrap();
-        let (size, mut all) = (page.size(), vec![]);
+    /// The bytes of a page with some moments of a few shots, row by row, how large it is and what is told of it.
+    fn painted(film: &str, moments: &[&[f32]], line: &str, sides: &[Side]) -> (Vec<u8>, (usize, usize), String) {
+        let moments = moments.iter().enumerate().map(|(s, times)| (s, times.to_vec())).collect();
+        let page = page(&Source::of(film), &args(line), sides, moments).unwrap();
+        let (size, told, mut all) = (page.size(), page.told(), vec![]);
         page.paint(|row| Ok(all.extend_from_slice(row))).unwrap();
         assert_eq!(all.len(), size.0 * size.1 * 3);
-        (all, size, shows)
+        (all, size, told)
     }
 
     #[test]
     fn a_page_has_a_picture_of_every_moment() {
         let film = "void\nbox 10\nshot 4s still from 0,20,60 to 0,5,0\nshot 2s on box\n";
-        let both = painted(film, "look film.em --plain --size 64x36", &[]);
-        assert_eq!(told(both.1, &both.2), "128x36 shows row by row shot 1 at 2 s, shot 2 at 5 s");
-        assert!(both == painted(film, "look film.em --plain --size 64x36", &[]), "it is the same every time");
+        let line = "look film.em --plain --size 64x36";
+        let both = painted(film, &[&[2.0], &[1.0]], line, &[]);
+        assert_eq!(both.2, "128x36 shows row by row shot 1 at 2 s, shot 2 at 5 s");
+        assert!(both == painted(film, &[&[2.0], &[1.0]], line, &[]), "it is the same every time");
         // Three of them leave a place empty.
-        let (three, size, _) = painted(film, "look film.em --plain --size 64x36 --shot 1 --at 0,1,2", &[]);
+        let (three, size, _) = painted(film, &[&[0.0, 1.0, 2.0]], line, &[]);
         assert_eq!(size, (128, 72));
         let empty = |x: usize, y: usize| three[(y * 128 + x) * 3..][..3] == [0; 3];
         for y in 0..36 {
@@ -147,8 +147,8 @@ mod tests {
     fn four_sides_stand_as_in_a_drawing() {
         // Wide, flat and red, with something blue on it at the right and in front.
         let film = "void\nbox 12,2,6 red\nbox 2 blue at 5,2 on box\nshot 1s\n";
-        let (all, (w, h), shows) = painted(film, "look film.em --views --size 200", &FOUR);
-        assert_eq!((w, h, shows.join("")), (200, 200, "shot 1 at 0.5 s (12x4.01x6cm)".into()));
+        let (all, (w, _), told) = painted(film, &[&[0.5]], "look film.em --views --size 200", &FOUR);
+        assert_eq!(told, "200x200 shows shot 1 at 0.5 s (12x4.01x6cm)");
         let middle = |is: fn(&[u8]) -> bool, left: usize, top: usize| {
             let there: Vec<(usize, usize)> = (0..100 * 100).map(|k| (left + k % 100, top + k / 100)).filter(|(x, y)| is(&all[(y * w + x) * 3..][..3])).collect();
             assert!(there.len() > 20, "{} at {left} {top}", there.len());
@@ -164,10 +164,11 @@ mod tests {
 
     #[test]
     fn what_is_about_light_is_refused() {
+        let refused = |line: &str| look(&args(line), &Source::of("void\nbox 10\nshot 1s"), vec![]).unwrap_err();
         for o in ["--spp 4", "--raw", "--quick", "--exact 1"] {
-            let e = look(&args(&format!("look film.em --views {o}"))).unwrap_err();
+            let e = refused(&format!("look film.em --views {o}"));
             assert!(e.starts_with(o.split(' ').next().unwrap()) && e.contains("--views does without"), "{e}");
         }
-        assert!(look(&args("look film.em --views --from top")).unwrap_err().contains("which of the two?"));
+        assert!(refused("look film.em --views --from top").contains("which of the two?"));
     }
 }

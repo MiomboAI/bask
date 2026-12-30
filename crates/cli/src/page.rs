@@ -11,6 +11,8 @@ const LINE: u8 = 0x60;
 /// is `w` by `h` pixels.
 pub struct Page {
     pub moments: Vec<Vec<Painter>>,
+    /// What there is to be seen of each.
+    pub shows: Vec<String>,
     pub w: usize,
     pub h: usize,
     /// How many moments stand side by side.
@@ -33,6 +35,13 @@ impl Page {
     pub fn size(&self) -> (usize, usize) {
         let (across, down) = self.each();
         (self.cols * across * self.w, self.moments.len().div_ceil(self.cols) * down * self.h)
+    }
+
+    /// Its size, and what stands where.
+    pub fn told(&self) -> String {
+        let (wide, high) = self.size();
+        let order = if self.shows.len() > 1 { "row by row " } else { "" };
+        format!("{wide}x{high} shows {order}{}", self.shows.join(", "))
     }
 
     pub fn write(self, out: impl Write) -> io::Result<()> {
