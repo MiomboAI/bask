@@ -1,6 +1,8 @@
 //! What is written over a picture: how a thing is called, and how long something is.
 
 use crate::ink::INK;
+use crate::piece::RAMP;
+use em_base::{Fx8, LANES};
 use em_type::{ways, CAPS};
 
 /// Half the thickness of a line for every pixel that a capital letter is high, and the least that is still black.
@@ -23,7 +25,7 @@ pub fn text(at: [f32; 2], high: f32, words: &str) -> (Lines, f32) {
 
 /// Lines over a part of a picture.
 pub struct Mark {
-    /// Where that part begins, and how wide it is.
+    /// Where that part begins, and how wide it is: whole eights of pixels, be it over the edge of the picture.
     left: usize,
     top: usize,
     wide: usize,
@@ -45,30 +47,35 @@ impl Mark {
         };
         let across = around(&mut lines.iter().flatten().map(|p| p[0]), w);
         let down = around(&mut lines.iter().flatten().map(|p| p[1]), h);
-        let mut far = vec![f32::MAX; across.len() * down.len()];
+        let wide = across.len().next_multiple_of(LANES);
+        // Squares of how far they are, until all lines have been seen.
+        let mut far = vec![f32::MAX; wide * down.len()];
         for l in lines {
             for (a, b) in l.iter().zip(l.iter().skip(1).chain((l.len() == 1).then_some(&l[0]))) {
                 let way = [b[0] - a[0], b[1] - a[1]];
-                let long = (way[0] * way[0] + way[1] * way[1]).max(1e-9);
+                let per = 1.0 / (way[0] * way[0] + way[1] * way[1]).max(1e-9);
                 let columns = span(a[0].min(b[0]), a[0].max(b[0]), w);
                 for y in span(a[1].min(b[1]), a[1].max(b[1]), h) {
-                    for x in columns.clone() {
-                        let to = [x as f32 + 0.5 - a[0], y as f32 + 0.5 - a[1]];
-                        let t = ((to[0] * way[0] + to[1] * way[1]) / long).clamp(0.0, 1.0);
-                        let off = (to[0] - t * way[0]).hypot(to[1] - t * way[1]);
-                        let own = &mut far[(y - down.start) * across.len() + x - across.start];
-                        *own = own.min(off);
+                    let down_to = y as f32 + 0.5 - a[1];
+                    let row = &mut far[(y - down.start) * wide..][..wide];
+                    for (k, eight) in row.chunks_exact_mut(LANES).enumerate().take((columns.end - across.start).div_ceil(LANES)).skip((columns.start - across.start) / LANES) {
+                        let to = Fx8::from_array(RAMP) + ((across.start + k * LANES) as f32 + 0.5 - a[0]);
+                        let t = to.mul_add(Fx8::splat(way[0] * per), Fx8::splat(down_to * way[1] * per)).saturate();
+                        let (x, y) = (to - t * way[0], Fx8::splat(down_to) - t * way[1]);
+                        Fx8::load(eight).min(x.mul_add(x, y * y)).store(eight);
                     }
                 }
             }
         }
-        Mark { left: across.start, top: down.start, wide: across.len(), pen, far }
+        far.chunks_exact_mut(LANES).for_each(|f| Fx8::load(f).sqrt().store(f));
+        Mark { left: across.start, top: down.start, wide, pen, far }
     }
 
     /// The part of the picture it is over: from the left and the top to the right and the bottom.
     #[cfg(test)]
     pub fn around(&self) -> [usize; 4] {
-        [self.left, self.top, self.left + self.wide, self.top + self.far.len() / self.wide.max(1)]
+        let there = (0..self.far.len()).filter(|k| self.far[*k] < self.pen + HALO + 1.0).map(|k| [k % self.wide + self.left, k / self.wide + self.top]);
+        there.fold([usize::MAX, usize::MAX, 0, 0], |b, [x, y]| [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)])
     }
 
     /// Lay it over a row of the picture.
@@ -113,6 +120,18 @@ mod tests {
         for (x, y) in dark {
             let pale = (y - 3..=y + 3).any(|v| all[v * W + x - 3..=v * W + x + 3].iter().any(|v| *v < -50));
             assert!(pale, "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn a_line_is_as_thick_wherever_it_begins() {
+        // One that leans, and a dot.
+        let at = |x: f32| written(&Mark::new(&vec![vec![[x, 8.0], [x + 9.0, 21.0]], vec![[x + 14.0, 9.5]]], 10.0, W, H));
+        let first = at(20.0);
+        assert!(first.iter().any(|v| *v > 100) && first.iter().any(|v| *v < -50));
+        for by in 1..12 {
+            let all = at(20.0 + by as f32);
+            assert!((0..W * H).filter(|k| k % W >= by).all(|k| all[k] == first[k - by]), "moved by {by} pixels it is another");
         }
     }
 

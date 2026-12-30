@@ -68,7 +68,7 @@ pub struct Piece {
     pub across: [f32; 2],
 }
 
-const RAMP: [f32; LANES] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+pub const RAMP: [f32; LANES] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
 
 /// The first line of samples at or below `y`.
 pub fn line(y: f32) -> f32 {
