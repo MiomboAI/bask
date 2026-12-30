@@ -1,20 +1,12 @@
 //! A model by the true faces of its bodies, for programs that construct things: a
 //! hole there is round and not a row of flat pieces.
 
-mod faces;
-pub mod line;
-mod pieces;
-pub mod solid;
-mod solve;
-pub mod surface;
-
-use crate::body::Body;
 use crate::model::{Model, Part};
 use crate::stuff::Stuff;
 use em_base::{par, Xf, V3};
-use solid::Solid;
+use em_body::solid::surface::Surface;
+use em_body::Solid;
 use std::collections::HashMap;
-use surface::Surface;
 
 pub struct Exact {
     /// What the model is called.
@@ -87,20 +79,6 @@ fn only_turns(xf: &Xf) -> bool {
     let all = [xf.x, xf.y, xf.z];
     let square = (0..3).all(|i| (0..=i).all(|k| (all[i].dot(all[k]) - f32::from(i == k)).abs() < 3e-6));
     square && xf.det() > 0.0
-}
-
-impl Body {
-    /// The same after `xf`, facing outwards again if that is a mirror.
-    fn changed(&self, xf: &Xf) -> Body {
-        let mirrored = xf.det() < 0.0;
-        let back = xf.inverse();
-        Body {
-            p: self.p.iter().map(|p| xf.point(*p)).collect(),
-            n: self.n.iter().map(|n| back.normal_by_inverse(*n).norm()).collect(),
-            tri: self.tri.iter().map(|&[a, b, c]| if mirrored { [a, c, b] } else { [a, b, c] }).collect(),
-            ..self.clone()
-        }
-    }
 }
 
 #[cfg(test)]

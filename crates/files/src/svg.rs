@@ -2,9 +2,9 @@
 //! as they are. Every part is a group with its name, a round outline is a circle,
 //! and round corners are parts of circles.
 
-use crate::curve::{Curve, P2};
 use crate::cut::{Cut, DIGITS};
 use crate::text::{escaped, number, numbers, Words};
+use em_body::curve::{Curve, P2};
 use std::f64::consts::PI;
 use std::io::Write;
 
@@ -75,9 +75,9 @@ fn curve(out: &mut Vec<u8>, c: &Curve) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::curve::Step;
     use crate::cut::{tests::cut_sample, Section};
     use crate::read::xml::Tag;
+    use em_body::curve::Step;
 
     /// The curves of a group, as they were before they were on a page.
     fn curves(group: &Tag) -> Vec<Curve> {

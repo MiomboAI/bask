@@ -2,9 +2,9 @@
 //! millimetres. Every part is a layer with its name. A round outline is a circle;
 //! any other is one line, whose round corners are parts of circles.
 
-use crate::curve::Curve;
 use crate::cut::{Cut, DIGITS};
 use crate::text::{number, Words};
+use em_body::curve::Curve;
 use std::io::Write;
 
 /// A file is a row of groups: a number that says what comes, and that. Whoever
@@ -143,8 +143,8 @@ fn curve(g: &mut Groups, c: &Curve, page: &str, layer: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::curve::{Step, P2};
     use crate::cut::{tests::cut_sample, Section};
+    use em_body::curve::{Step, P2};
 
     fn groups(file: &[u8]) -> Vec<(u16, &str)> {
         let lines: Vec<&str> = std::str::from_utf8(file).unwrap().lines().collect();

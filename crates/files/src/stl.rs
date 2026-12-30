@@ -4,7 +4,7 @@
 
 use crate::model::Model;
 use crate::space::PRINTED;
-use crate::wide::{normal, unit};
+use em_body::wide::{normal, unit};
 
 /// The text that a file begins with. The format has no meaning for it, but in
 /// the kind made of letters the first word is "solid".
@@ -36,7 +36,7 @@ pub fn stl(model: &Model) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::read::{sample, Found};
-    use crate::wide::W3;
+    use em_body::wide::W3;
 
     /// Every triangle, as centimetres with y up, and its normal.
     fn read(file: &[u8]) -> (Found, Vec<W3>) {
@@ -68,7 +68,7 @@ mod tests {
         assert!((found.volume() / volume - 1.0).abs() < 1e-4, "{} and not {volume}", found.volume());
         for (t, n) in found.tri.iter().zip(normals) {
             let face = unit(normal(t.map(|i| found.p[i])));
-            assert!(crate::wide::dot(face, n) > 0.999, "{n:?} on a face to {face:?}");
+            assert!(em_body::wide::dot(face, n) > 0.999, "{n:?} on a face to {face:?}");
         }
     }
 }

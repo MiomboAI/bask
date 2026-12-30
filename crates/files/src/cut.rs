@@ -1,13 +1,13 @@
 //! A cut through a model at a height: the outlines of its parts there, seen from
 //! above.
 
-use crate::body::Body;
-use crate::curve::{near, Curve, P2};
 use crate::model::{Model, Part};
 use crate::space::CENTIMETRES;
 use crate::unite::united;
-use crate::wide::W3;
 use em_base::par;
+use em_body::curve::{near, Curve, P2};
+use em_body::wide::W3;
+use em_body::Body;
 use std::collections::{HashMap, HashSet};
 
 /// Digits behind the point of a millimetre in a drawing: a line may be that far
@@ -69,7 +69,7 @@ fn outlines(part: &Part, body: &Body, at: f64, near: f64) -> (Vec<Vec<P2>>, Vec<
     let mut next: HashMap<[u32; 2], [u32; 2]> = HashMap::new();
     let mut order = vec![];
     let mut ends = HashSet::new();
-    for t in body.outwards(part) {
+    for t in body.outwards(&part.xf) {
         let t = t.map(|i| joints[i as usize]);
         let up = t.map(above);
         if up == [true; 3] || up == [false; 3] {

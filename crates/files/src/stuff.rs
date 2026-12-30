@@ -1,8 +1,8 @@
 //! What things are made of, as other programs know it: a few numbers where a
 //! film has a pattern.
 
-use crate::wide::{wide, W3};
 use em_base::{hash, V3};
+use em_body::wide::{wide, W3};
 use em_field::Input;
 use em_scene::{Item, Material, Slot};
 use std::sync::Arc;

@@ -15,10 +15,11 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-base` | vectors, 8-wide SIMD, hashing, sampling, colour, threads, PNG | everything else |
 | `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients; fields given on a net | geometry, light |
 | `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
+| `em-body` | meshes -> closed solids that face outwards, and their true faces, flat and round, with the lines between them; what of them is there more than once | materials, scenes, formats of files |
 | `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, coil, film, drips, what soaks in, skin), liquid in vessels (waves, swirl, bubbles, fizz) and bodies in it (buoyancy, splashes), steam and smoke (air on a net, motes, the fog they make), cloth | materials, light, the language |
 | `em-type` | lettering: two faces drawn with a pen from one skeleton, optical spacing, clean outlines | everything else |
 | `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look, titles | how it is made or used |
-| `em-files` | what stands in a scene -> model files for other programs, and drawings of a cut through it: closed solids, a tree of names, one file for each format | the language, pictures |
+| `em-files` | what stands in a scene -> model files for other programs, and drawings of a cut through it: a tree of names, one file for each format | the language, pictures |
 | `em-shade` | surface scattering | scenes, geometry |
 | `em-render` | `render(&Scene, &mut ShotCache, &Settings) -> Frame` | the language |
 | `em-post` | denoise, meter, develop, titles, metrics | the language |
@@ -597,33 +598,39 @@ and bars in `instrument`. `score` writes the music by rule and lets its beats fa
 the cuts. The rain was tuned to field recordings with `examples/texture.rs`, the
 surf to published measurements.
 
+## Bodies (`em-body`)
+
+A mesh for pictures becomes a `Body` in `mend`: corners at one place are one, `sides`
+pairs the faces around an edge by the matter between them, every solid gets corners of
+its own, and what is inside out is turned round.
+
+Solids of one body that stand in each other, as the spokes of a wheel end within its
+rim, are not joined. `lines` go through it side by side and tell where each goes in and
+out, and along them `overlap` counts how much is there more than once.
+
+A `Solid` has the true faces of a body. A mesh does not say them, so they are found
+again: `pieces` puts together the triangles in one plane, and `faces` looks among those
+between which there is no edge for a `surface` that is round about an axis and goes
+through a few that lie side by side. It stays if enough others are on it, to a
+thousandth of a millimetre at least; what is on none stays flat. The borders between
+faces are walked along then, and each of them is a `line`: straight, a circle, or a
+curve that is on both. In the plane `curve` does the same for an outline: it finds in
+its corners the straight lines and the parts of circles that they stand for.
+
 ## Files (`em-files`)
 
 `Stage::things` gives what stands there at one moment as a tree of names, and `Model`
-turns that into parts with places, each of a `Body` that all its copies share. A mesh
-for pictures becomes a body in `mend`: corners at one place are one, `sides` pairs
-the faces around an edge by the matter between them, every solid gets corners of its
-own, and what is inside out is turned round. After that a format is one function
-from a model to bytes, with nothing left to decide but what its description asks for.
-`space` holds the unit and the axes of each, `text` its numbers and words, `pack` and
-`zip` what is packed. `read` reads all of them back, in tests only.
+turns that into parts with places, each of a `Body` that all its copies share. After
+that a format is one function from a model to bytes, with nothing left to decide but
+what its description asks for. `space` holds the unit and the axes of each, `text` its
+numbers and words, `pack` and `zip` what is packed. `read` reads all of them back, in
+tests only.
 
-Solids of one body that stand in each other, as the spokes of a wheel end within its
-rim, are not joined: only `voxels` fills a grid once, by `lines` that go in and out of
-them. Along the same lines `overlap` counts how much is there more than once, and `em
-save` says so.
-
-A `Cut` is what a height meets of a model: the triangles give outlines, `unite` makes
-one of those of solids that overlap, and `curve` finds in their corners the straight
-lines and the parts of circles that they stand for.
-
-An `Exact` has the true faces of its bodies. A mesh does not say them, so they are
-found again: `pieces` puts together the triangles in one plane, and `faces` looks among
-those between which there is no edge for a `surface` that is round about an axis and
-goes through a few that lie side by side. It stays if enough others are on it, to a
-thousandth of a millimetre at least; what is on none stays flat. `solid` walks along
-the borders between faces, each of which is a `line`: straight, a circle, or a curve
-that is on both. `step` writes that down, with every copy of a thing only once.
+A `Cut` is what a height meets of a model: the triangles give outlines, and `unite`
+makes one of those of solids that overlap. An `Exact` is a model by the true faces of
+its bodies, and `step` writes that down, with every copy of a thing only once. `em
+save` says of which things the volume comes out too large, since only `voxels` fills
+what solids share a single time.
 
 ## Working on it
 

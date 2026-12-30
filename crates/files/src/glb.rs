@@ -6,11 +6,11 @@
 //! up both by one number. So that a solid is still known to be closed, a list
 //! goes with it of the corners that are one (`EXT_mesh_manifold`).
 
-use crate::body::Body;
 use crate::model::Model;
 use crate::stuff::Stuff;
 use crate::text::{base64, quoted};
 use em_base::{Xf, V3};
+use em_body::Body;
 use std::collections::{BTreeSet, HashMap};
 
 /// A centimetre in metres.
@@ -275,7 +275,7 @@ mod tests {
     use crate::read::json::Json;
     use crate::read::place::Place;
     use crate::read::{check, sample, Found};
-    use crate::wide::W3;
+    use em_body::wide::W3;
 
     /// The JSON and the numbers of a `.glb`.
     fn chunks(file: &[u8]) -> (Json, Vec<u8>) {

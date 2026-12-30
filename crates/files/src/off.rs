@@ -24,7 +24,7 @@ pub fn off(model: &Model) -> Vec<u8> {
     let mut first = 0;
     for ((part, body), (p, joints)) in model.placed().zip(&joined) {
         told(&mut out, &part.name);
-        let tri: Vec<[u32; 3]> = body.outwards(part).collect();
+        let tri: Vec<[u32; 3]> = body.outwards(&part.xf).collect();
         for ((_, run), stuff) in body.runs.iter().zip(&part.stuffs) {
             let [r, g, b] = model.stuffs[*stuff].bytes();
             let like = format!(" {r} {g} {b}\n");
@@ -46,7 +46,7 @@ pub fn off(model: &Model) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::read::{check, sample, Found};
-    use crate::wide::W3;
+    use em_body::wide::W3;
 
     #[test]
     fn every_part_comes_back_by_its_remark() {

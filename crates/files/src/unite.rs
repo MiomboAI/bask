@@ -3,7 +3,7 @@
 //! reaches into itself, as a wire does that is bent to a ring: what is drawn of a
 //! cut through it is where all of that ends.
 
-use crate::curve::P2;
+use em_body::curve::P2;
 use std::collections::HashMap;
 
 /// Where two lines cross, on one of them: how far along its side, which crossing

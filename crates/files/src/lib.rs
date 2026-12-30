@@ -7,25 +7,18 @@
 //! format turns and scales that into what its readers expect.
 
 mod amf;
-mod body;
-mod curve;
 mod cut;
 mod dae;
 mod dxf;
 mod exact;
 mod glb;
-mod groups;
-mod lines;
-mod mend;
 mod model;
 mod obj;
 mod off;
-mod overlap;
 mod pack;
 mod ply;
 #[cfg(test)]
 mod read;
-mod sides;
 mod space;
 mod step;
 mod stl;
@@ -37,16 +30,13 @@ mod unite;
 mod usd;
 mod vox;
 mod voxels;
-mod wide;
 mod x3d;
 mod zip;
 
-pub use body::Body;
-pub use curve::Curve;
 pub use cut::{Cut, Section};
+pub use em_body::{Body, Curve, Overlap};
 pub use exact::Exact;
 pub use model::{Model, Part};
-pub use overlap::Overlap;
 pub use step::step;
 pub use stuff::Stuff;
 

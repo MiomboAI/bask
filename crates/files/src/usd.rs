@@ -2,14 +2,14 @@
 //! open. Centimetres, y up, both said. A thing that stands there several times is
 //! described once, and each of them refers to that.
 
-use crate::body::Body;
 use crate::model::{Model, Part};
 use crate::space::CENTIMETRES;
 use crate::stuff::Stuff;
 use crate::text::{number, quoted, Words};
-use crate::wide::{wide, W3};
 use crate::zip::{zip, Lies, Member};
 use em_base::{Xf, V3};
+use em_body::wide::{wide, W3};
+use em_body::Body;
 use std::collections::HashMap;
 use std::io::Write;
 

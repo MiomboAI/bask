@@ -160,7 +160,7 @@ fn bent(two: [&Surface; 2], mut points: Vec<W3>, near: f64) -> Option<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::exact::surface::{Outline, Round};
+    use crate::solid::surface::{Outline, Round};
 
     const NEAR: f64 = 1e-5;
     const WIDE: [f64; 2] = [PI, PI];

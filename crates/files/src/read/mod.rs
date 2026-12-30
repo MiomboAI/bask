@@ -9,8 +9,8 @@ pub mod records;
 pub mod xml;
 
 use crate::model::Model;
-use crate::wide::{six_volumes, sub, W3};
 use em_base::{v3, Xf, V3};
+use em_body::wide::{six_volumes, sub, W3};
 use em_field::Graph;
 use em_geo::{shapes, Mesh, Shape};
 use em_scene::{Item, Material, Medium, Slot, Thing};

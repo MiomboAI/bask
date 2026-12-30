@@ -7,6 +7,14 @@ name = "em-base"
 version = "0.2.0"
 
 [[package]]
+name = "em-body"
+version = "0.1.2"
+dependencies = [
+ "em-base",
+ "em-geo",
+]
+
+[[package]]
 name = "em-cli"
 version = "0.2.0"
 dependencies = [
@@ -42,6 +50,7 @@ name = "em-files"
 version = "0.1.2"
 dependencies = [
  "em-base",
+ "em-body",
  "em-field",
  "em-geo",
  "em-scene",

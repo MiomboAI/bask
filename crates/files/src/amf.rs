@@ -30,7 +30,7 @@ pub fn amf(model: &Model) -> Vec<u8> {
         // A volume has to be closed, so all of a part is one, and what is of
         // another material than most of it has its own colour.
         let _ = write!(out, "</vertices><volume materialid=\"{}\">\n", part.stuffs[0] + 1);
-        let tri: Vec<[u32; 3]> = body.outwards(part).collect();
+        let tri: Vec<[u32; 3]> = body.outwards(&part.xf).collect();
         for ((_, run), stuff) in body.runs.iter().zip(&part.stuffs) {
             let own = if *stuff == part.stuffs[0] { String::new() } else { color(&model.stuffs[*stuff]) };
             for t in &tri[run.clone()] {
@@ -60,7 +60,7 @@ mod tests {
     use super::*;
     use crate::read::xml::Tag;
     use crate::read::{check, sample, Found};
-    use crate::wide::W3;
+    use em_body::wide::W3;
 
     #[test]
     fn every_part_is_an_object_with_one_volume() {

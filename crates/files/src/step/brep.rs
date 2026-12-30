@@ -1,11 +1,11 @@
 //! The faces, edges and corners of a solid as records of STEP [ISO 10303-42].
 
 use super::records::{list, real, truth, Records};
-use crate::curve::P2;
-use crate::exact::line::Line;
-use crate::exact::solid::{Edge, Face, Hull, Solid};
-use crate::exact::surface::{about, across, Outline, Round, Surface};
-use crate::wide::{cross, dot, sub, unit, W3};
+use em_body::curve::P2;
+use em_body::solid::line::Line;
+use em_body::solid::surface::{about, across, Outline, Round, Surface};
+use em_body::solid::{Edge, Face, Hull, Solid};
+use em_body::wide::{cross, dot, sub, unit, W3};
 use std::array::from_fn;
 use std::f64::consts::{PI, TAU};
 

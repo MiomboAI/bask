@@ -3,7 +3,7 @@
 
 use crate::space::PRINTED;
 use crate::text::number;
-use crate::wide::W3;
+use em_body::wide::W3;
 use std::collections::HashMap;
 use std::fmt::Write;
 

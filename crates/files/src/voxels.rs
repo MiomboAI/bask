@@ -1,9 +1,9 @@
 //! A model as cells of a grid.
 
-use crate::lines::Lines;
 use crate::model::Model;
 use crate::space::Space;
-use crate::wide::{sub, W3};
+use em_body::lines::Lines;
+use em_body::wide::{sub, W3};
 
 /// Cells along the longest side of a model at most.
 const MOST: f64 = 250.0;
@@ -43,7 +43,7 @@ pub fn cells(model: &Model, grain: f64) -> Vec<Cells> {
         let mut cells = Cells { lo: lo.map(|c| c as i32), size, of: vec![0; size.iter().product()] };
         let run = |t: usize| body.runs.iter().position(|(_, r)| r.contains(&t)).expect("every triangle is in one").min(254) as u8 + 1;
         let runs: Vec<u8> = (0..body.tri.len()).map(run).collect();
-        let tri: Vec<[u32; 3]> = body.outwards(part).collect();
+        let tri: Vec<[u32; 3]> = body.outwards(&part.xf).collect();
         if body.is_solid() {
             [2, 0, 1].into_iter().for_each(|along| cells.fill(&p, &tri, &runs, along));
         }

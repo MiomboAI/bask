@@ -6,8 +6,8 @@ use crate::model::Model;
 use crate::space::METRES;
 use crate::stuff::{shown, Stuff};
 use crate::text::{number, numbers};
-use crate::wide::wide;
 use em_base::V3;
+use em_body::wide::wide;
 use std::io::Write;
 
 /// Digits of a normal behind the point: a tenth of a minute of arc.
@@ -32,7 +32,7 @@ pub fn obj(model: &Model) -> Vec<u8> {
             numbers(&mut out, wide(back.normal_by_inverse(*n).norm()), NORMAL);
             out.push(b'\n');
         }
-        let tri: Vec<[u32; 3]> = body.outwards(part).collect();
+        let tri: Vec<[u32; 3]> = body.outwards(&part.xf).collect();
         for ((_, run), stuff) in body.runs.iter().zip(&part.stuffs) {
             let _ = writeln!(out, "usemtl {}", worded(&model.stuffs[*stuff].name));
             for t in &tri[run.clone()] {
@@ -93,7 +93,7 @@ fn worded(name: &str) -> String {
 mod tests {
     use super::*;
     use crate::read::{check, sample, Found};
-    use crate::wide::{dot, W3};
+    use em_body::wide::{dot, W3};
 
     fn read(file: &str) -> Vec<Found> {
         let (mut p, mut n): (Vec<W3>, Vec<W3>) = (vec![], vec![]);

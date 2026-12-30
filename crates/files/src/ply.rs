@@ -45,7 +45,7 @@ pub fn ply(model: &Model) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::read::{check, sample, Found};
-    use crate::wide::W3;
+    use em_body::wide::W3;
 
     #[test]
     fn every_part_comes_back_with_its_colours() {

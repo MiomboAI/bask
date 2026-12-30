@@ -2,13 +2,13 @@
 //! and once as XML. Metres, y up, as both have it. A body is described where it
 //! stands first and called by its name after that.
 
-use crate::body::Body;
 use crate::model::{Model, Part};
 use crate::space::METRES;
 use crate::stuff::{shown, Stuff};
 use crate::text::{escaped, number, numbers, quoted, Words};
-use crate::wide::{cross, dot, unit, wide, W3};
 use em_base::Xf;
+use em_body::wide::{cross, dot, unit, wide, W3};
+use em_body::Body;
 use std::collections::HashMap;
 use std::io::Write;
 
@@ -242,7 +242,7 @@ fn faces(body: &Body, at: Option<&Part>, paint: &[Stuff], stuffs: &[usize]) -> N
         numbers(&mut vectors, wide(back.map_or(*n, |b| b.normal_by_inverse(*n).norm())), 4);
         vectors.push(b' ');
     }
-    let tri: Vec<[u32; 3]> = at.map_or_else(|| body.tri.clone(), |part| body.outwards(part).collect());
+    let tri: Vec<[u32; 3]> = at.map_or_else(|| body.tri.clone(), |part| body.outwards(&part.xf).collect());
     for t in tri {
         for (out, i) in t.iter().flat_map(|i| [(false, joints[*i as usize]), (true, *i)]) {
             let out = if out { &mut looks } else { &mut places };

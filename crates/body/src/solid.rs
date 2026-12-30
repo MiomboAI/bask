@@ -1,16 +1,22 @@
 //! Bodies by their faces, the edges between these and the corners at their ends, as
 //! programs that construct things have them.
 
-use super::faces::Faces;
-use super::line::Line;
-use super::pieces::Skin;
-use super::surface::Surface;
+mod faces;
+pub mod line;
+mod pieces;
+mod solve;
+pub mod surface;
+
 use crate::body::Body;
 use crate::mend::angle;
 use crate::sides::{shells, Shell, LONE};
 use crate::wide::{cross, dot, normal, six_volumes, sub, unit, W3};
 use em_base::Xf;
+use faces::Faces;
+use line::Line;
+use pieces::Skin;
 use std::f64::consts::TAU;
+use surface::Surface;
 
 /// The cosine of the angle by which a line turns at a corner: more than that of
 /// anything round, which has eight steps at least.

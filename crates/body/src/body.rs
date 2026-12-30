@@ -7,7 +7,6 @@
 //! of it faces outwards.
 
 use crate::mend::Net;
-use crate::model::Part;
 use crate::wide::{dot, normal, six_volumes, wide};
 use em_base::{Aabb, Xf, V3};
 use em_geo::Mesh;
@@ -48,11 +47,22 @@ impl Body {
         self.open == 0
     }
 
-    /// Its triangles as they face outwards where `part` has it: a mirror turns
+    /// Its triangles as they face outwards where `xf` puts it: a mirror turns
     /// them round.
-    pub fn outwards(&self, part: &Part) -> impl Iterator<Item = [u32; 3]> + '_ {
-        let mirrored = part.xf.det() < 0.0;
+    pub fn outwards(&self, xf: &Xf) -> impl Iterator<Item = [u32; 3]> + '_ {
+        let mirrored = xf.det() < 0.0;
         self.tri.iter().map(move |&[a, b, c]| if mirrored { [a, c, b] } else { [a, b, c] })
+    }
+
+    /// The same after `xf`.
+    pub fn changed(&self, xf: &Xf) -> Body {
+        let back = xf.inverse();
+        Body {
+            p: self.p.iter().map(|p| xf.point(*p)).collect(),
+            n: self.n.iter().map(|n| back.normal_by_inverse(*n).norm()).collect(),
+            tri: self.outwards(xf).collect(),
+            ..self.clone()
+        }
     }
 
     /// The box around it where `xf` puts it.

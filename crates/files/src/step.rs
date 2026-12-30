@@ -5,12 +5,12 @@
 mod brep;
 mod records;
 
-use crate::curve::NEAR;
 use crate::exact::{Exact, Piece, Placed};
 use crate::space::PRINTED;
 use crate::stuff::{shown, Stuff};
-use crate::wide::wide;
 use em_base::Xf;
+use em_body::curve::NEAR;
+use em_body::wide::wide;
 use records::{list, real, text, Records};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -165,8 +165,8 @@ mod tests {
     use crate::read::place::Place;
     use crate::read::records::{Records, Told};
     use crate::read::{item, sample, stuff};
-    use crate::wide::{cross, dot, sub, W3};
     use em_base::V3;
+    use em_body::wide::{cross, dot, sub, W3};
     use em_geo::{shapes, Mesh};
     use em_scene::{Slot, Thing};
     use std::collections::HashMap;

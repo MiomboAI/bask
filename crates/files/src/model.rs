@@ -1,10 +1,9 @@
 //! What goes into a file: bodies, what they are made of, and named parts that
 //! say where they stand.
 
-use crate::body::Body;
-use crate::overlap::Overlap;
 use crate::stuff::{material, plain, Stuff};
 use em_base::{hash, par, Aabb, Xf, V3};
+use em_body::{Body, Overlap};
 use em_geo::{Mesh, Shape};
 use em_scene::{Item, Material, Thing};
 use std::collections::{HashMap, HashSet};

@@ -1,9 +1,9 @@
 //! The units and directions that formats have. Ours are centimetres with y up.
 
-use crate::body::Body;
 use crate::model::Part;
-use crate::wide::{wide, W3};
 use em_base::{Xf, V3};
+use em_body::wide::{wide, W3};
+use em_body::Body;
 
 #[derive(Copy, Clone)]
 pub struct Space {
@@ -41,7 +41,7 @@ impl Space {
     pub fn single(&self, part: &Part, body: &Body) -> (Vec<[f32; 3]>, Vec<(usize, [u32; 3])>) {
         let p: Vec<[f32; 3]> = body.p.iter().map(|&p| self.placed(part, p).map(|c| c as f32)).collect();
         let runs = body.runs.iter().enumerate().flat_map(|(k, (_, run))| run.clone().map(move |_| k));
-        let tri = runs.zip(body.outwards(part)).filter(|(_, t)| {
+        let tri = runs.zip(body.outwards(&part.xf)).filter(|(_, t)| {
             let [a, b, c] = t.map(|i| p[i as usize]);
             a != b && b != c && c != a
         });

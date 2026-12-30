@@ -2,13 +2,13 @@
 //! with the model as XML in it. Millimetres, z up. A solid is one there by its
 //! corners, copies are told by where they are, and everything has its name.
 
-use crate::body::Body;
 use crate::model::{Model, Part};
 use crate::space::PRINTED;
 use crate::text::{escaped, number, numbers};
-use crate::wide::wide;
 use crate::zip::{zip, Lies, Member};
 use em_base::Xf;
+use em_body::wide::wide;
+use em_body::Body;
 use std::collections::HashMap;
 use std::io::Write;
 
@@ -154,10 +154,10 @@ fn mesh(out: &mut Vec<u8>, body: &Body, stuffs: &[usize]) {
 mod tests {
     use super::*;
     use crate::read::inflate::unzip;
-    use crate::read::xml::Tag;
     use crate::read::place::Place;
+    use crate::read::xml::Tag;
     use crate::read::{check, sample, Found};
-    use crate::wide::W3;
+    use em_body::wide::W3;
 
     fn matrix(tag: &Tag) -> Place {
         let Some(told) = tag.find("transform") else { return Place::HERE };

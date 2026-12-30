@@ -1,6 +1,6 @@
 //! Where something is: its three axes and its origin.
 
-use crate::wide::{six_volumes, W3};
+use em_body::wide::{six_volumes, W3};
 
 #[derive(Copy, Clone)]
 pub struct Place(pub [W3; 4]);

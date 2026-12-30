@@ -360,10 +360,9 @@ fn places(p: &[V3]) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use crate::body::Body;
-    use crate::read::Found;
-    use crate::wide::wide;
     use em_base::{v3, V3};
     use em_geo::{shapes, Mesh};
+    use std::collections::HashMap;
 
     /// The faces between cells that are full and those that are not, each with
     /// corners of its own.
@@ -393,18 +392,20 @@ mod tests {
         m
     }
 
-    /// The body with its places as one.
-    fn joined(b: &Body) -> Found {
-        let tri: Vec<[usize; 3]> = b.tri.iter().map(|t| t.map(|i| b.one[i as usize] as usize)).collect();
-        Found { name: String::new(), p: b.p.iter().map(|p| wide(*p)).collect(), tri }
+    /// Sides of triangles that are not met by exactly one that runs the other way.
+    fn open(b: &Body) -> usize {
+        let mut ways: HashMap<[u32; 2], usize> = HashMap::new();
+        for t in b.tri.iter().map(|t| t.map(|i| b.one[i as usize])) {
+            (0..3).for_each(|k| *ways.entry([t[k], t[(k + 1) % 3]]).or_default() += 1);
+        }
+        ways.iter().filter(|([a, b], n)| **n != 1 || ways.get(&[*b, *a]) != Some(&1)).count()
     }
 
     /// Closed, with every edge there once each way, of this volume, and with
     /// normals that look where faces do.
     fn solid(b: &Body, volume: f64) {
-        let f = joined(b);
-        assert!(b.is_solid() && f.open() == 0, "{} and {} sides are open", b.open, f.open());
-        assert!((f.volume() - volume).abs() < 1e-4 * volume, "{} and not {volume}", f.volume());
+        assert!(b.is_solid() && open(b) == 0, "{} and {} sides are open", b.open, open(b));
+        assert!((b.measure().0 - volume).abs() < 1e-4 * volume, "{} and not {volume}", b.measure().0);
         for t in &b.tri {
             let [x, y, z] = t.map(|i| i as usize);
             let face = (b.p[y] - b.p[x]).cross(b.p[z] - b.p[x]);

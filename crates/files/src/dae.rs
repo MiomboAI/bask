@@ -1,13 +1,13 @@
 //! COLLADA 1.4.1 [Khronos Group 2008]: XML with a tree of named parts.
 //! Centimetres, y up, both said.
 
-use crate::body::Body;
 use crate::model::Model;
 use crate::space::CENTIMETRES;
 use crate::stuff::{shown, Stuff};
 use crate::text::{escaped, number, numbers};
-use crate::wide::{wide, W3};
 use em_base::{Xf, V3};
+use em_body::wide::{wide, W3};
+use em_body::Body;
 use std::io::Write;
 
 /// A file has to say when it was made. It would not be the same twice if it

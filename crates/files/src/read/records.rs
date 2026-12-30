@@ -1,7 +1,7 @@
 //! Reading of numbered records that speak of each other [ISO 10303-21].
 
 use super::place::Place;
-use crate::wide::{cross, W3};
+use em_body::wide::{cross, W3};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq)]
