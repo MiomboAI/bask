@@ -2,14 +2,16 @@
 
 use crate::args::Args;
 use crate::bench::go_near;
-use crate::metering::{Metered, Moments};
+use crate::metering::{Metered, Moments, SKETCHED, TRACED};
 use crate::phrase::short;
 use crate::report::complaints;
 use crate::source::Source;
 use em_base::{hash, png::Png};
-use em_lang::{Cache, Film};
-use em_post::{develop, last, meter, photo, still, titles, to_bytes};
-use em_render::{render as trace, Settings, ShotCache};
+use em_lang::{Cache, Error, Film, Stage};
+use em_post::photo::{self, Remark};
+use em_post::{develop, last, meter, still, titles, to_bytes};
+use em_render::sketch::{sketch, Lack};
+use em_render::{render as trace, Frame, Settings, ShotCache};
 use std::collections::HashSet;
 
 /// Differences from photographs told per picture.
@@ -87,6 +89,100 @@ impl Sheet {
     }
 }
 
+/// How pictures are made: drawn as sketches, or traced with so many paths per pixel.
+#[derive(Copy, Clone, PartialEq)]
+enum Way {
+    Sketch,
+    Trace(f32),
+}
+
+/// Paths per pixel of a picture that stands in for a sketch.
+const INSTEAD: f32 = 0.25;
+
+/// What is to be seen of a shot.
+struct Order<'a> {
+    film: &'a Film,
+    shot: usize,
+    /// Some of its frames, as pictures of this size, or `part` of each.
+    frames: Vec<usize>,
+    size: (usize, usize),
+    part: &'a [f32],
+    raw: bool,
+    /// The number of a reference, if these are to be such.
+    exact: Option<f32>,
+    /// Is the light the same all along the shot?
+    steady: bool,
+}
+
+/// A picture, and what sets it apart from photographs.
+struct Shown {
+    rgb: Vec<u8>,
+    remarks: Vec<Remark>,
+}
+
+impl Order<'_> {
+    /// The pictures, or what they have that cannot be shown this way.
+    fn fill(&self, stage: &mut Stage, way: Way) -> Result<Result<Vec<Shown>, Lack>, Vec<Error>> {
+        let (w, h) = self.size;
+        let (spp, see) = match way {
+            Way::Sketch => (1.0, &SKETCHED),
+            Way::Trace(spp) => (spp, &TRACED),
+        };
+        let mut cache = ShotCache::new(Some(still), ((w * h * self.frames.len()) as f32 * spp) as u64);
+        let mut letters = self.frames.iter().map(|f| stage.titles(*f)).collect::<Result<Vec<_>, _>>()?;
+        let free = letters.iter().flatten().any(|t| t.is_free());
+        let mut to_meter = Moments::new(stage, self.film.frames(self.shot))?;
+        // Where one picture of a shot tells the meter all, that may be the one
+        // asked for. For a sketch it is enough that the light stays the same.
+        let tells = if way == Way::Sketch { self.steady } else { to_meter.show_in_any((w * h) as f32 * spp) };
+        let alone = self.frames.len() == 1 && self.part.is_empty() && tells;
+        let metered = if alone && !free {
+            None
+        } else {
+            match Metered::by(&mut to_meter, stage, w as f32 / h as f32, free, &mut cache, see)? {
+                Ok(metered) => {
+                    metered.settle(letters.iter_mut().flatten());
+                    Some(metered.exposure)
+                }
+                Err(lack) => return Ok(Err(lack)),
+            }
+        };
+        // Mostly the middle of the shot is what is asked for, and that is made.
+        let mut middle = Some(to_meter.middle()).filter(|m| self.frames.contains(&m.0));
+        if self.exact.is_some() {
+            cache = ShotCache::exact(Some(still));
+        }
+        let mut all = vec![];
+        for (&f, letters) in self.frames.iter().zip(letters) {
+            let made = middle.take_if(|m| m.0 == f).map(|m| m.1);
+            let mut scene = made.map_or_else(|| stage.scene(f), Ok)?;
+            go_near(&mut scene.camera, self.part);
+            let seed = self.exact.map_or(0, |n| hash::combine(n as u32, 0)).wrapping_add(f as u32 + 1);
+            let set = Settings { w, h, seed, exact: self.exact.is_some(), ..Settings::default() }.with_paths(spp);
+            let exposed = |seen: &Frame| metered.unwrap_or_else(|| meter(std::slice::from_ref(seen), &scene.look));
+            let (light, exposure) = if way == Way::Sketch {
+                match sketch(&scene, &mut cache, &set) {
+                    Ok(s) => (s.px, exposed(&s.small)),
+                    Err(lack) => return Ok(Err(lack)),
+                }
+            } else {
+                let raw = trace(&scene, &mut cache, &set);
+                let exposure = exposed(&raw);
+                (if self.raw || self.exact.is_some() { raw.into_beauty() } else { last(raw) }, exposure)
+            };
+            let mut px = develop(light, w, h, &exposure, &scene.camera, &scene.look, f as u32);
+            let mut rgb = to_bytes(&px, f as u32);
+            let remarks = photo::unlike(&rgb, w, h, way == Way::Sketch);
+            if !letters.is_empty() {
+                titles(&mut px, w, h, &letters);
+                rgb = to_bytes(&px, f as u32);
+            }
+            all.push(Shown { rgb, remarks });
+        }
+        Ok(Ok(all))
+    }
+}
+
 pub fn look(args: &Args) -> Result<(), String> {
     let source = Source::open(args)?;
     let film = &source.film;
@@ -94,13 +190,16 @@ pub fn look(args: &Args) -> Result<(), String> {
     let count = moments.iter().map(|m| m.1.len()).sum::<usize>();
     let cols = (count as f32).sqrt().ceil() as usize;
     let default = if count == 1 { ALONE } else { ABREAST / cols };
-    let (w, h) = args.size((default, default * film.h / film.w));
-    let spp = args.num("spp").expect("has a default");
+    let size = args.size((default, default * film.h / film.w));
     let part = args.list("zoom").unwrap_or_default();
-    let exact = args.num("exact");
-    let mut sheet = Sheet::new(count, cols, (w, h));
+    let quick = args.on("quick");
+    if let Some(other) = ["spp", "raw", "exact"].into_iter().find(|o| quick && args.on(o)) {
+        return Err(format!("--quick finds its own way to a picture: leave out --{other}"));
+    }
+    let mut sheet = Sheet::new(count, cols, size);
     let mut advised = HashSet::new();
     let mut cache = Cache::default();
+    cache.coarse = quick;
     for (s, moments) in moments {
         let frames = film.frames(s);
         // Times are told as they are asked for.
@@ -112,50 +211,25 @@ pub fn look(args: &Args) -> Result<(), String> {
         for c in complaints(&survey).iter().filter(|_| filmed) {
             eprintln!("! shot {}: {c}", s + 1);
         }
-        let mut shot_cache = ShotCache::new(Some(still), ((w * h * moments.len()) as f32 * spp) as u64);
-        let moments: Vec<usize> = moments.iter().map(|t| ((t * film.fps) as usize).min(frames - 1)).collect();
-        let mut letters = moments.iter().map(|f| stage.titles(*f)).collect::<Result<Vec<_>, _>>().map_err(|e| source.report(e))?;
-        let free = letters.iter().flatten().any(|t| t.is_free());
-        let mut to_meter = Moments::new(&mut stage, frames).map_err(|e| source.report(e))?;
-        // Where one picture of a shot tells the meter all, that may be the one
-        // asked for.
-        let alone = moments.len() == 1 && part.is_empty() && to_meter.show_in_any((w * h) as f32 * spp);
-        let metered = if alone && !free {
-            None
-        } else {
-            let metered = Metered::by(&mut to_meter, &mut stage, w as f32 / h as f32, free, &mut shot_cache).map_err(|e| source.report(e))?;
-            metered.settle(letters.iter_mut().flatten());
-            Some(metered.exposure)
+        let frames = moments.iter().map(|t| ((t * film.fps) as usize).min(frames - 1)).collect();
+        let order = Order { film, shot: s, frames, size, part: &part, raw: args.on("raw"), exact: args.num("exact"), steady: survey.steady };
+        let first = if quick { Way::Sketch } else { Way::Trace(args.num("spp").expect("has a default")) };
+        let shown = match order.fill(&mut stage, first).map_err(|e| source.report(e))? {
+            Ok(shown) => shown,
+            Err(lack) => {
+                eprintln!("  shot {}: traced with a quarter path per pixel, as a sketch cannot show {lack}", s + 1);
+                order.fill(&mut stage, Way::Trace(INSTEAD)).map_err(|e| source.report(e))?.expect("a traced picture lacks nothing")
+            }
         };
-        // Mostly the middle of the shot is what is asked for, and that is made.
-        let mut middle = Some(to_meter.middle()).filter(|m| moments.contains(&m.0));
-        if exact.is_some() {
-            shot_cache = ShotCache::exact(Some(still));
-        }
-        for (f, letters) in moments.into_iter().zip(letters) {
-            let moment = format!("shot {} at {} s", s + 1, short(from + f as f32 / film.fps));
-            let made = middle.take_if(|m| m.0 == f).map(|m| m.1);
-            let mut scene = made.map_or_else(|| stage.scene(f), Ok).map_err(|e| source.report(e))?;
-            go_near(&mut scene.camera, &part);
-            let seed = exact.map_or(0, |n| hash::combine(n as u32, 0)).wrapping_add(f as u32 + 1);
-            let set = Settings { w, h, seed, exact: exact.is_some(), ..Settings::default() }.with_paths(spp);
-            let raw = trace(&scene, &mut shot_cache, &set);
-            let exposure = metered.unwrap_or_else(|| meter(std::slice::from_ref(&raw), &scene.look));
-            let camera = raw.camera.clone();
-            let light = if args.on("raw") || exact.is_some() { raw.into_beauty() } else { last(raw) };
-            let mut px = develop(light, w, h, &exposure, &camera, &scene.look, f as u32);
-            let mut bytes = to_bytes(&px, f as u32);
-            for r in photo::unlike(&bytes, w, h).iter().take(REMARKS).filter(|_| filmed) {
+        for (f, shown) in order.frames.iter().zip(shown) {
+            let moment = format!("shot {} at {} s", s + 1, short(from + *f as f32 / film.fps));
+            for r in shown.remarks.iter().take(REMARKS).filter(|_| filmed) {
                 // What to make of it is told once. Only what is a mistake for
                 // certain is marked as one.
                 let new = advised.insert(r.advice.clone());
                 eprintln!("{} {moment}: {}", if r.grave { "!" } else { " " }, if new { r.to_string() } else { r.seen.clone() });
             }
-            if !letters.is_empty() {
-                titles(&mut px, w, h, &letters);
-                bytes = to_bytes(&px, f as u32);
-            }
-            sheet.add(bytes, moment);
+            sheet.add(shown.rgb, moment);
         }
         cache = std::mem::take(&mut stage.cache);
     }
@@ -178,6 +252,32 @@ mod tests {
         assert_eq!(of(&[1], &[0.5]), [(1, vec![0.5])]);
         // What lies before the film or after it is its first or last picture.
         assert_eq!(of(&[0, 1], &[-1.0, 9.0]), [(0, vec![0.0]), (1, vec![7.0])]);
+    }
+
+    /// A part of a sketch that is looked at from near shows what a large one shows there.
+    #[test]
+    fn a_part_of_a_sketch_is_a_part_of_a_large_one() {
+        let film = Film::compile("studio\nball 5 red\nmug at -14,0\nshot 1s 50mm f8 on ball up 20 still").unwrap();
+        let mut stage = film.stage(0, Cache::default()).unwrap();
+        let of = |scene: &em_scene::Scene, w: usize| sketch(scene, &mut ShotCache::default(), &Settings { w, h: w / 2, ..Settings::default() }).unwrap().px;
+        let mut scene = stage.scene(0).unwrap();
+        let large = of(&scene, 576);
+        go_near(&mut scene.camera, &[3.0]);
+        let near = of(&scene, 192);
+        // By squares of eight pixels: each picture has places of its own.
+        let light = |px: &[em_base::V3], w: usize, (x, y): (usize, usize)| {
+            (0..64).map(|i| px[(y + i / 8) * w + x + i % 8].luma()).sum::<f32>()
+        };
+        let off = |aside: usize| {
+            let one = |i: usize| {
+                let (x, y) = (i % 24 * 8, i / 24 * 8);
+                (light(&near, 192, (x, y)) / light(&large, 576, (x + aside, y + 96))).ln().abs()
+            };
+            (0..24 * 12).map(one).sum::<f32>() / (24.0 * 12.0)
+        };
+        let (there, beside) = (off(192), off(192 + 8));
+        println!("{there:.3} {beside:.3}");
+        assert!(there < 0.15 && there < 0.6 * beside, "{there}, and {beside} beside it");
     }
 
     #[test]

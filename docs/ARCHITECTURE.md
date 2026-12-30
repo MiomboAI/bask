@@ -348,7 +348,7 @@ one frame of ten. `clouds`
 reads the density of smoke and steam from a net. None of them knows the seed, so
 what is left of their errors stands still instead of flickering.
 
-The sky is solved once per shot. `sky/air` follows sunlight through the air into
+The sky is solved once for as long as it stays the same. `sky/air` follows sunlight through the air into
 tables, at eight wavelengths, for a low sun loses its blue, its green and most of
 its red one after the other (`matter`). Rays that rise equally steeply meet the same
 air all around the horizon, so they are followed together (`ring`), and only the sun
@@ -458,6 +458,23 @@ What such a thing looks like is known from the samples that have met it. How muc
 of a pixel it covers takes more, or its outline comes out as dots, and so pixels
 that differ from their neighbours get 32 samples that only see whether it is there
 (`path/touch`), eight at once.
+
+`sketch` is a second way to a picture, for whoever wants to see at once what a scene
+looks like (`em look --quick`, and its meter). No path is followed and no noise is
+filtered. Light and colour are worked out at one place for every 4x4 pixels (`places`):
+one look at the lamps (`lamps`), one at the windows (`windows`), one all around
+(`around`, and `outside` for what windows show). The looks follow a pattern that repeats
+every four places, so that neighbours on one surface have together looked everywhere,
+and their mean (`smooth`) has no grain. Light that comes in a second time round is one
+number for the whole picture. A pixel takes its light from the places around it that show
+the same surface; where they do not speak for it, at outlines, patterns, edges of shadows,
+in mirrors and glass, it is drawn by itself (`draw`, `edges`, `brush`), eight at a time,
+as fine as places show it. Blur is a mean over its disc (`blur`); lamps out of focus and
+the sun are drawn as ever (`bokeh`, `sun`). `small` is what the meter reads of all that,
+without what is mirrored: a highlight taken for light on a body would make the picture
+far too dark. What no sketch shows it says (`Lack`) before the work begins, and `em look`
+traces that picture with a quarter of a path per pixel. A film is built more coarsely for
+it (`Cache::coarse`), with nothing of a place turned into a panorama.
 
 ## Finish (`em-post`)
 

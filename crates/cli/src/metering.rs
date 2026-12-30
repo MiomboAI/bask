@@ -1,17 +1,29 @@
 //! The exposure of a shot, and where on it there is room for titles. Both are
 //! told by three small pictures along its length, or by one if nothing moves.
 
+use em_base::V3;
 use em_lang::{Error, Stage};
 use em_post::expose::is_told;
-use em_post::{meter, Exposure, Page};
+use em_post::{meter, still, Exposure, Page};
+use em_render::sketch::{glimpse, Lack};
 use em_render::{render as trace, Frame, Settings, ShotCache};
 use em_scene::{Look, Scene, Title};
 use std::cell::OnceCell;
 
-/// How wide they are, and their paths per pixel. The meter goes by hundreds of
-/// patches, so noise hardly matters to it: with so few paths it reads within
-/// some hundredths of a stop what it reads with 64.
-const WIDE: usize = 192;
+/// How they are taken, what somebody sees of them, and how wide they are.
+pub struct See {
+    take: fn(&Scene, &mut ShotCache, &Settings) -> Result<Frame, Lack>,
+    shown: fn(&Frame) -> Vec<V3>,
+    wide: usize,
+}
+
+pub const TRACED: See = See { take: |scene, cache, set| Ok(trace(scene, cache, set)), shown: still, wide: 192 };
+/// A sketch has one place for four pixels, and no noise that has to be taken out.
+pub const SKETCHED: See = See { take: glimpse, shown: Frame::beauty, wide: 384 };
+
+/// Their paths per pixel. The meter goes by hundreds of patches, so noise hardly
+/// matters to it: with so few paths it reads within some hundredths of a stop what it
+/// reads with 64.
 const PATHS: f32 = 2.0;
 /// Where in the shot they are taken.
 const MOMENTS: [f32; 3] = [0.1, 0.5, 0.9];
@@ -58,6 +70,7 @@ impl Moments {
 pub struct Metered {
     pub exposure: Exposure,
     seen: Vec<Frame>,
+    shown: fn(&Frame) -> Vec<V3>,
     look: Look,
     page: OnceCell<Page>,
 }
@@ -66,13 +79,14 @@ impl Metered {
     /// Meter a shot of so many `frames`. Some of its titles may be `free` to
     /// hang where there is room.
     pub fn new(stage: &mut Stage, frames: usize, aspect: f32, free: bool, cache: &mut ShotCache) -> Result<Metered, Vec<Error>> {
-        Metered::by(&mut Moments::new(stage, frames)?, stage, aspect, free, cache)
+        let metered = Metered::by(&mut Moments::new(stage, frames)?, stage, aspect, free, cache, &TRACED)?;
+        Ok(metered.expect("a traced picture lacks nothing"))
     }
 
-    /// Meter some `moments` of the shot on this `stage`. The scene of the middle
-    /// one is still there afterwards.
-    pub fn by(moments: &mut Moments, stage: &mut Stage, aspect: f32, free: bool, cache: &mut ShotCache) -> Result<Metered, Vec<Error>> {
-        let set = Settings { w: WIDE, h: (WIDE as f32 / aspect) as usize & !1, seed: 7, ..Settings::default() }.with_paths(PATHS);
+    /// Meter some `moments` of the shot on this `stage`, if they can be taken this way.
+    /// The scene of the middle one is still there afterwards.
+    pub fn by(moments: &mut Moments, stage: &mut Stage, aspect: f32, free: bool, cache: &mut ShotCache, see: &See) -> Result<Result<Metered, Lack>, Vec<Error>> {
+        let set = Settings { w: see.wide, h: (see.wide as f32 / aspect) as usize & !1, seed: 7, ..Settings::default() }.with_paths(PATHS);
         let look = moments.made[1].as_ref().expect("is made before all others").look.clone();
         let count = match is_told(&look) {
             true if !free => 0,
@@ -82,16 +96,19 @@ impl Metered {
         let mut seen = vec![];
         for k in 0..count {
             let scene = moments.made[k].take().map_or_else(|| stage.scene(moments.at[k]), Ok)?;
-            seen.push(trace(&scene, cache, &set));
+            match (see.take)(&scene, cache, &set) {
+                Ok(frame) => seen.push(frame),
+                Err(lack) => return Ok(Err(lack)),
+            }
             moments.made[k] = (k == 1).then_some(scene);
         }
-        Ok(Metered { exposure: meter(&seen, &look), seen, look, page: OnceCell::new() })
+        Ok(Ok(Metered { exposure: meter(&seen, &look), seen, shown: see.shown, look, page: OnceCell::new() }))
     }
 
     /// Hang those titles that may hang anywhere where there is room for them.
     pub fn settle<'t>(&self, titles: impl Iterator<Item = &'t mut Title>) {
         for t in titles.filter(|t| t.is_free()) {
-            self.page.get_or_init(|| Page::new(&self.seen, &self.exposure, &self.look)).settle(t);
+            self.page.get_or_init(|| Page::new(&self.seen, self.shown, &self.exposure, &self.look)).settle(t);
         }
     }
 }
@@ -114,7 +131,7 @@ mod tests {
             let source = Source::of(&format!("{place}\nball 3 red\nshot 1s 50mm f{stop} on ball up 15 fill 30% still"));
             let mut stage = source.film.stage(0, Cache::default()).unwrap();
             let mut moments = Moments::new(&mut stage, 24).unwrap();
-            let seen = Metered::by(&mut moments, &mut stage, 16.0 / 9.0, false, &mut ShotCache::default()).unwrap().seen;
+            let seen = Metered::by(&mut moments, &mut stage, 16.0 / 9.0, false, &mut ShotCache::default(), &TRACED).unwrap().unwrap().seen;
             let px = &seen[0].beauty();
             px.iter().map(|l| l.luma()).sum::<f32>() / px.len() as f32
         };
@@ -123,6 +140,27 @@ mod tests {
             assert!(open > 0.0 && (closed / open).log2().abs() < 0.4, "{place}: {open} at f/2.8, {closed} at f/16");
         }
         assert!(places.len() > 10, "{places:?}");
+    }
+
+    /// Titles hang where there is room for them, be it traced pictures or sketches that
+    /// tell of it.
+    #[test]
+    fn a_sketch_leaves_a_title_the_same_room() {
+        for film in ["studio\nball 9 red\nshot 1s 50mm f8 on ball low still", "table oak\nmug white\nshot 1s 50mm f4 on mug still"] {
+            let source = Source::of(&format!("{film}\n  title \"MORNING\""));
+            let settled = |see: &See, coarse: bool| {
+                let mut cache = Cache::default();
+                cache.coarse = coarse;
+                let mut stage = source.film.stage(0, cache).unwrap();
+                let mut titles = stage.titles(12).unwrap();
+                let mut moments = Moments::new(&mut stage, 24).unwrap();
+                let metered = Metered::by(&mut moments, &mut stage, 16.0 / 9.0, true, &mut ShotCache::default(), see).unwrap().unwrap();
+                metered.settle(titles.iter_mut());
+                (titles[0].anchor, titles[0].color)
+            };
+            let (traced, sketched) = (settled(&TRACED, false), settled(&SKETCHED, true));
+            assert!((traced.0[1] - sketched.0[1]).abs() < 0.11 && traced.1 == sketched.1, "{film}: {traced:?} {sketched:?}");
+        }
     }
 
     /// Once a shot has been metered the scene of its middle is still there, and is
@@ -134,7 +172,7 @@ mod tests {
             let source = Source::of(&format!("ball 5 red\nlight left\nvoid\n{look}\nshot .5s orbit 20"));
             let mut stage = source.film.stage(0, Cache::default()).unwrap();
             let mut moments = Moments::new(&mut stage, 12).unwrap();
-            let metered = Metered::by(&mut moments, &mut stage, 16.0 / 9.0, false, &mut ShotCache::default()).unwrap();
+            let metered = Metered::by(&mut moments, &mut stage, 16.0 / 9.0, false, &mut ShotCache::default(), &TRACED).unwrap().unwrap();
             assert_eq!(metered.seen.len(), pictures, "{look}");
             let (frame, middle) = moments.middle();
             let (same, other) = (stage.scene(frame).unwrap(), stage.scene(frame + 1).unwrap());

@@ -3,7 +3,7 @@
 //! A designer hangs a title where little goes on behind it, and prints it dark
 //! on a pale sky. The small pictures on which a shot is metered tell both.
 
-use crate::{develop, still, Exposure};
+use crate::{develop, Exposure};
 use em_base::{v3, V3};
 use em_render::Frame;
 use em_scene::{Look, Title};
@@ -35,8 +35,9 @@ const DIM: f32 = 0.55;
 const PALE: f32 = 0.62;
 
 impl Page {
-    pub fn new(frames: &[Frame], exposure: &Exposure, look: &Look) -> Page {
-        let light = |f: &Frame| develop(still(f), f.w, f.h, exposure, &f.camera, look, 0).iter().map(|p| p.luma()).collect();
+    /// `shown` tells what somebody sees of a frame.
+    pub fn new(frames: &[Frame], shown: fn(&Frame) -> Vec<V3>, exposure: &Exposure, look: &Look) -> Page {
+        let light = |f: &Frame| develop(shown(f), f.w, f.h, exposure, &f.camera, look, 0).iter().map(|p| p.luma()).collect();
         let (w, h) = frames.first().map_or((0, 0), |f| (f.w, f.h));
         Page { w, h, pictures: frames.iter().map(light).collect() }
     }

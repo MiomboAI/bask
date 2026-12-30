@@ -57,8 +57,18 @@ fn main() {
     }
 }
 
+/// Memory that a picture needs is asked for once and kept: an allocator that has
+/// seen a large block come and go stops handing every one of them back to the
+/// system, which would clear it again each time.
+fn keep_memory() {
+    for size in [31 << 20, 16 << 20] {
+        drop(std::hint::black_box(Vec::<u8>::with_capacity(size)));
+    }
+}
+
 #[inline(never)]
 fn all() -> Result<(), String> {
+    keep_memory();
     let mut words = std::env::args().skip(1).peekable();
     if words.peek().is_some_and(|w| ["--version", "-V", "version"].contains(&w.as_str())) {
         // Ready-built ones say what they were made of.

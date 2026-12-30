@@ -46,17 +46,22 @@ struct Trait {
 /// all black or all white, of 255.
 const NOTHING: [f32; 2] = [5.0, 245.0];
 
+/// How much further out than a limit something has to be if the picture is a sketch, as a
+/// share of the limit: so far the final picture may well be on the other side.
+const ROUGHLY: f32 = 0.2;
+
 /// What sets the 8-bit picture `px` of `w` by `h` apart from photographs, the
 /// most striking first. The same counsel is given once, for what calls for it
-/// most.
-pub fn unlike(px: &[u8], w: usize, h: usize) -> Vec<Remark> {
+/// most. Of a `sketch` that is only what will be so in the final picture too.
+pub fn unlike(px: &[u8], w: usize, h: usize, sketch: bool) -> Vec<Remark> {
     let tones = Tones::of(px);
     let mut all = traits(&tones);
-    if WIDTH.contains(&w) {
+    if WIDTH.contains(&w) && !sketch {
         let luma: Vec<f32> = eights(px).flat_map(|(c, n)| luma(c).to_array().into_iter().take(n)).collect();
         all.extend(details(&luma, w, h));
     }
-    let mut told: Vec<(f32, &str, Remark)> = all.iter().filter_map(remark).collect();
+    let slack = if sketch { ROUGHLY } else { 0.0 };
+    let mut told: Vec<(f32, &str, Remark)> = all.iter().filter_map(|t| remark(t, slack)).collect();
     let mean = tones.mean;
     if !(NOTHING[0]..=NOTHING[1]).contains(&mean) {
         let (seen, more) = if mean < NOTHING[0] { ("nearly black", "raise") } else { ("nearly white", "lower") };
@@ -69,13 +74,13 @@ pub fn unlike(px: &[u8], w: usize, h: usize) -> Vec<Remark> {
 }
 
 /// How far outside the range, in widths of it, the counsel for that and the
-/// whole of it in words.
-fn remark(t: &Trait) -> Option<(f32, &'static str, Remark)> {
+/// whole of it in words; nothing within so much `slack`.
+fn remark(t: &Trait, slack: f32) -> Option<(f32, &'static str, Remark)> {
     let [lo, hi] = t.range;
     let (limit, words) = if t.value < lo { (lo, t.less) } else { (hi, t.more) };
     let n = |v: f32| format!("{v:.*}", (v < 10.0 && v.fract() != 0.0) as usize);
     // A hair's breadth would be told with the same number twice.
-    let within = (lo..=hi).contains(&t.value) || n(t.value) == n(limit);
+    let within = (lo * (1.0 - slack)..=hi * (1.0 + slack)).contains(&t.value) || n(t.value) == n(limit);
     let [seen, fine] = words.filter(|_| !within)?;
     let seen = seen.replace('#', &(n(t.value) + t.unit));
     let advice = format!("in nearly all of 48 photographs it was {} to {}{}. {fine}", n(lo), n(hi), t.unit);
@@ -304,7 +309,7 @@ mod tests {
 
     #[test]
     fn grey_walls_are_flat_and_pale_and_have_no_black() {
-        let told = unlike(&picture(64, 64, |x, _| 100.0 + x as f32), 64, 64);
+        let told = unlike(&picture(64, 64, |x, _| 100.0 + x as f32), 64, 64, false);
         for what in ["flat", "nothing is black", "nothing is bright", "pale"] {
             assert!(told.iter().any(|t| t.seen.contains(what)), "{what}: {told:?}");
         }
@@ -330,7 +335,7 @@ mod tests {
 
     #[test]
     fn a_night_is_told_to_be_fine() {
-        let night = |lit: usize| unlike(&picture(100, 100, move |x, y| if x < lit { if y % 2 == 0 { 220.0 } else { 90.0 } } else { 2.0 }), 100, 100);
+        let night = |lit: usize| unlike(&picture(100, 100, move |x, y| if x < lit { if y % 2 == 0 { 220.0 } else { 90.0 } } else { 2.0 }), 100, 100, false);
         let told: Vec<String> = night(33).iter().map(|r| r.to_string()).collect();
         let dark = "67 % of the picture is almost black; in nearly all of 48 photographs it was 0 to 48 %. Fine for a night scene; otherwise raise ev.";
         assert!(told.iter().any(|t| t == dark), "{told:?}");
@@ -343,7 +348,7 @@ mod tests {
 
     #[test]
     fn steps_are_harder_than_lenses_draw() {
-        let told = unlike(&picture(1280, 720, |x, y| if (x / 40 + y / 40) % 2 == 0 { 10.0 } else { 230.0 }), 1280, 720);
+        let told = unlike(&picture(1280, 720, |x, y| if (x / 40 + y / 40) % 2 == 0 { 10.0 } else { 230.0 }), 1280, 720, false);
         assert!(told.iter().any(|t| t.seen.starts_with("edges are hard all over, 1 px wide")), "{told:?}");
     }
 

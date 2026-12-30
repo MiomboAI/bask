@@ -9,5 +9,5 @@ fn main() {
     let mut px = vec![];
     std::io::stdin().read_to_end(&mut px).expect("a picture on standard input");
     assert_eq!(px.len(), w * h * 3, "{w}x{h} rgb24");
-    em_post::photo::unlike(&px, w, h).iter().for_each(|r| println!("{r}"));
+    em_post::photo::unlike(&px, w, h, false).iter().for_each(|r| println!("{r}"));
 }
