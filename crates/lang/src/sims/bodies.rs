@@ -12,7 +12,7 @@ use crate::build::{Builder, Named, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use crate::limits;
-use crate::sizes::told;
+use crate::sizes::{told, Measure};
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, Shape};
 use em_scene::sound::Stock;
@@ -324,14 +324,17 @@ impl Builder<'_> {
         let many = self.many(c, &[&WORDS[1..], &["gap"]].concat(), at, names)?;
         let mut asked = self.asked(&c.head, &Uses { settings: WORDS, posture: &["gap"], beside: true, high: true }, &many.own, at, support, names)?;
         single(&asked, &many)?;
+        if self.is_authors() {
+            asked.got.check("count", Measure::Share, None)?;
+        }
         let n = self.counted(&c.head, asked.num("count")?.unwrap_or(1.0), limits::LOOSE, at)?;
         let (after, bounce) = (asked.num("after")?.unwrap_or(0.0), asked.num("bounce")?);
         // `drop red ball`: what is said before the thing goes for each.
         let parts = self.dressed(&c.head, &asked.got, |b| (0..n).map(|i| b.copy(&many, c, i, true, at)).collect::<Result<Vec<Group>>>())?;
-        if parts.iter().any(|g| g.pieces.is_empty() && solid(g).is_empty()) {
-            return match &many.item {
+        if parts.iter().any(|g| solid(g).is_empty()) {
+            return match many.item {
                 None if !self.errors.is_empty() => Ok(Group::default()),
-                item => err(at, format!("there is nothing of {} that could fall", item.as_ref().map_or("this", |i| &i.head))),
+                _ => err(at, many.nothing("fall")),
             };
         }
         self.aim(&mut asked, &parts, names, at)?;
@@ -390,7 +393,7 @@ impl Builder<'_> {
             let held = |g| if stays { self.held(g, free, from.y - asked.over(0.0).y, asked.at) } else { Xf::ID };
             return Ok(parts.iter().map(held).map(|h| Leaving { after, pose: Xf::translate(from) * h, speed: push, spin }).collect());
         }
-        let forms: Vec<Arc<Form>> = parts.iter().map(|g| self.cache.bakes.bodies.form(&framed(&g.pieces).1).1).collect();
+        let forms: Vec<Arc<Form>> = parts.iter().map(|g| self.cache.bakes.bodies.form(&framed(&solid(g)).1).1).collect();
         let sizes: Vec<f32> = forms.iter().map(|f| 2.0 * f.radius).collect();
         let largest = sizes.iter().copied().fold(0.0, f32::max);
         let round = forms.iter().map(|f| f.roundness()).sum::<f32>() / forms.len() as f32;
@@ -477,7 +480,7 @@ impl Builder<'_> {
             let at = Xf::translate(top + v3(d * a.cos(), 1.1 * size * l as f32, d * a.sin()) + jitter)
                 * Xf::rotate(axis, self.env.draw() * 1.2)
                 * Xf::translate(-p.bounds.center());
-            let (frame, pieces) = framed(&p.group.pieces);
+            let (frame, pieces) = framed(&solid(&p.group));
             let form = self.cache.bakes.bodies.form(&pieces).1;
             starts.push(Start { mass: form.volume * mixed(&pieces).density, form, at: at * frame, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch });
             frames.push(frame.inverse());
@@ -504,7 +507,7 @@ impl Builder<'_> {
 }
 
 /// The pieces of `g`, with what it holds as if that were frozen.
-fn solid(g: &Group) -> Vec<Piece> {
+pub(crate) fn solid(g: &Group) -> Vec<Piece> {
     g.pieces.iter().cloned().chain(g.sims.iter().filter_map(Order::still)).collect()
 }
 

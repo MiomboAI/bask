@@ -165,6 +165,23 @@ fn there_is_one_land_and_one_sea_to_the_horizon() {
 }
 
 #[test]
+fn what_is_repeated_has_to_be_there() {
+    for head in ["row 5", "grid 3x3", "ring 8", "stack 5", "scatter 9", "pile 6", "pile 6 linen", "bunch 7", "cover 9", "traces 5"] {
+        let word = head.split(' ').next().unwrap();
+        let but = if head.ends_with("linen") { " linen is a material;" } else { "" };
+        assert_eq!(told(&format!("table\n  {head}\nshot 1s")), [(2, format!("{word} of what?{but} the thing is named behind the number: {word} 9 orange"))], "{head}");
+    }
+    for thing in ["smoke", "sheet 5,5 none"] {
+        let e = told(&format!("table\n  pile 3 {thing}\nshot 1s"));
+        assert!(e.len() == 1 && e[0].0 == 2, "{thing}: {e:?}");
+    }
+    // A cloth that hangs falls and lies as it is.
+    for film in ["void\npile 3 hang linen 5,5", "table\n  drop 3 hang linen 5,5"] {
+        assert_eq!(told(&format!("{film}\nshot 1s")), [], "{film}");
+    }
+}
+
+#[test]
 fn a_material_is_no_thing() {
     let e = told("table\n  glass blue");
     assert!(e.len() == 1 && e[0].1.contains("glass is a material: say first what is made of it, as in: ball 3 glass"), "{e:?}");
@@ -235,6 +252,7 @@ fn a_size_that_nothing_has_is_refused() {
         ("gear .0001 6 .5", 6, "n is 0.0001: it has to be 1 or more; 32 is usual"),
         ("cog 20 3 1 play 900", 1, "play 900 takes more than half of each tooth: 0.471 is the most there"),
         ("croissant crumbs -8", 18, "crumbs is -8: it cannot be less than 0; 14 is usual"),
+        ("drop -5 lemon", 6, "count is -5: it cannot be less than 0"),
         ("mug tall -5", 10, "tall is -5: a length is more than 0"),
         ("mug scale 0", 11, "scale 0: 1 is as it is, more is larger; tilt 180 turns it over"),
         ("mug at 200km,0", 8, "at is 20000000: nothing can be farther away than 100 km"),

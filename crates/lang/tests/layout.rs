@@ -352,7 +352,7 @@ fn what_cannot_be_followed_is_told() {
     assert!(told("bowl\n  scatter 6 turn 20 ball 1").contains("behind the object"));
     assert!(told("pile 9 walnut").contains("walnut is a material"));
     assert!(told("ring 5").contains("ring of what?") && told("drop 5").contains("drop of what?"));
-    assert!(told("pile 3 steam").contains("solid"));
+    assert!(told("pile 3 steam").contains("nothing of steam that could lie on a heap"));
     assert!(told("ball 9\n  cover 20 ball 1 at 2,3").contains("where"));
     assert!(told("box 40,2,40\n  cyl 3 9\n  box 9,1,9 at 12,0\n    ball 1 right of cyl").contains("no cyl in this block"));
 }

@@ -9,6 +9,7 @@ use crate::group::{Group, Solid};
 use crate::limits;
 use crate::place::{rest, Place, RELATIONS};
 use crate::prims;
+use crate::sims::solid;
 use crate::sizes::{told, Measure};
 use crate::traces::{self, TRACES};
 use em_base::{hash, v3, Xf, V3};
@@ -32,6 +33,13 @@ const DIFFERENT: u64 = 100;
 pub(crate) struct Many {
     pub own: Vec<Arg>,
     pub item: Option<Cmd>,
+}
+
+impl Many {
+    /// What to say if nothing of it is solid, for only what is `could` do so.
+    pub fn nothing(&self, could: &str) -> String {
+        format!("there is nothing of {} that could {could}", self.item.as_ref().map_or("this", |i| &i.head))
+    }
 }
 
 impl Builder<'_> {
@@ -296,8 +304,11 @@ impl Builder<'_> {
                     }
                 };
                 let heap = c.head == "pile";
-                if heap && parts.iter().any(|p| p.group.pieces.is_empty()) {
-                    return err(at, "what is piled up has to be solid");
+                if heap && parts.iter().any(|p| solid(&p.group).is_empty()) {
+                    return match many.item {
+                        None if !self.errors.is_empty() => Ok((out, None)),
+                        _ => err(at, many.nothing("lie on a heap")),
+                    };
                 }
                 // On a level place a heap is a thing like any other and goes
                 // where there is room.

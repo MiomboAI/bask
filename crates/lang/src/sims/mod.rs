@@ -31,7 +31,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 pub(crate) use acts::{Act, Way};
-pub(crate) use bodies::begins;
+pub(crate) use bodies::{begins, solid};
 pub use bodies::{Free, Loose};
 pub(crate) use fume::MOUTH;
 pub use hang::Air;
