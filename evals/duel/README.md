@@ -97,7 +97,7 @@ spotless picture.
 
 ## What is not on the board
 
-- **Only they do:** models that are exact, closed solids, written to 20 formats;
+- **Only they do:** models that are exact, closed solids, written to 18 formats;
   reading models and Blender files; graphics cards; the web; servers for agents
   (MCP). Emulsion has none of these.
 - **Only we do:** sound and music; motion blur; things that fall, pour, steam or
@@ -116,4 +116,5 @@ evals/duel/run
 ```
 
 What is on the board follows from the lines in [`results/`](results), one for
-every run: `evals board evals/duel/results` prints it.
+every picture that was made: `evals board evals/duel/results` prints it. The first
+full run is in a folder of its own there.
