@@ -20,6 +20,7 @@ mod gaps;
 pub mod glow;
 pub mod lens;
 pub mod lights;
+pub mod lines;
 pub mod matter;
 pub mod media;
 mod neighbours;
@@ -49,6 +50,7 @@ pub mod walk;
 
 pub use camera::Projection;
 pub use frame::{Frame, Light, Lit, Overlay, Part, Seen, Settings, Squares, PARTS};
+pub use lines::Lines;
 pub use prepare::{Filter, Prepared, ShotCache};
 pub use rush::{Cut, Told};
 

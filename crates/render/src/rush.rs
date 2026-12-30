@@ -125,6 +125,11 @@ pub struct Cut {
 }
 
 impl Cut {
+    /// Does it have something of line `y` of the picture?
+    pub(crate) fn meets(&self, y: usize) -> bool {
+        (self.at[1]..self.at[1] + self.frame.h).contains(&y)
+    }
+
     /// What a pixel of the picture shows of it as rendered. Nothing outside.
     pub fn raw(&self, x: usize, y: usize) -> Overlay {
         let [x, y] = [x.wrapping_sub(self.at[0]), y.wrapping_sub(self.at[1])];

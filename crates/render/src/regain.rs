@@ -22,7 +22,7 @@ const OTHERS: f32 = 0.02;
 pub fn regain(f: &Frame, clean: Vec<V3>) -> Vec<V3> {
     let (w, h) = (f.w, f.h);
     let level: Vec<f32> = clean.iter().map(|c| c.luma().max(1e-6)).collect();
-    let mut sums: Vec<[V3; 2]> = (0..w * h).map(|i| [f.radiance(i), clean[i]]).collect();
+    let mut sums: Vec<[V3; 2]> = f.beauty().into_iter().zip(&clean).map(|(light, clean)| [light, *clean]).collect();
     for ring in 0..RINGS {
         let rows = par::map(h, |y| (0..w).map(|x| gather(f, &level, &sums, x, y, 1 << ring)).collect::<Vec<_>>());
         sums = rows.into_iter().flatten().collect();

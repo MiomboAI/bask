@@ -1,8 +1,9 @@
 //! Renderer settings and output buffers.
 
+use crate::lines::Lines;
 use crate::rush::Cut;
 use em_base::hash::combine;
-use em_base::{Xf, V3};
+use em_base::{par, Xf, V3};
 use em_scene::Camera;
 use std::array::from_fn;
 
@@ -114,6 +115,9 @@ impl Squares {
         down.flat_map(move |y| across.clone().map(move |x| y * w + x))
     }
 }
+
+/// Lines of a picture that are added up in one go, whole squares of them.
+const ROWS: usize = 16;
 
 /// The kinds of light a picture is made of. They are kept apart because each
 /// is smooth in a different way. A path starts in `Air` and changes over when
@@ -345,11 +349,20 @@ impl Frame {
         }
     }
 
+    /// What lies over a pixel as rendered.
+    pub(crate) fn over(&self, i: usize) -> Overlay {
+        let near = self.overlay.get(i).copied().unwrap_or(Overlay::NOTHING);
+        self.rush.iter().fold(near, |o, c| o.on(&c.raw(i % self.w, i / self.w)))
+    }
+
     /// Radiance of a pixel as rendered, before any filtering.
     pub fn radiance(&self, i: usize) -> V3 {
-        let near = self.overlay.get(i).copied().unwrap_or(Overlay::NOTHING);
-        let over = self.rush.iter().fold(near, |o, c| o.on(&c.raw(i % self.w, i / self.w)));
-        over.over(Part::ALL.into_iter().fold(V3::ZERO, |s, part| s + self.light(part, i)))
+        self.over(i).over(Part::ALL.into_iter().fold(V3::ZERO, |s, part| s + self.light(part, i)))
+    }
+
+    /// What `values` by pixels has for those of line `y`.
+    pub fn line<'v, T>(&self, values: &'v [T], y: usize) -> &'v [T] {
+        &values[y * self.w..][..self.w]
     }
 
     /// Luminance of a pixel as most are, be there a lamp in the picture or not:
@@ -361,8 +374,24 @@ impl Frame {
         if least > 0.0 { (all.iter().map(|l| l.max(least).ln()).sum::<f32>() / n).exp() } else { 0.0 }
     }
 
+    /// Radiance of all pixels.
     pub fn beauty(&self) -> Vec<V3> {
-        (0..self.w * self.h).map(|i| self.radiance(i)).collect()
+        self.completed(self.air.light.mean.clone())
+    }
+
+    /// The same of a frame that has nothing else to tell: the picture stays in its memory.
+    pub fn into_beauty(mut self) -> Vec<V3> {
+        let air = std::mem::take(&mut self.air.light.mean);
+        self.completed(air)
+    }
+
+    /// The picture, for who has its `Part::Air`.
+    fn completed(&self, mut air: Vec<V3>) -> Vec<V3> {
+        par::chunks_mut(&mut air, (self.w * ROWS).max(1), |part, some| {
+            let mut lines = Lines::new(self);
+            some.chunks_exact_mut(self.w).enumerate().for_each(|(j, line)| lines.complete(part * ROWS + j, line));
+        });
+        air
     }
 
     /// World position at mid-shutter of what a pixel shows first.
