@@ -10,7 +10,7 @@
 //! out of use, as in a reference (`Settings::exact`).
 
 use crate::frame::{Frame, Settings, Squares};
-use crate::path::{late_tile, unpacked, Come, Extras, Records, Steps, KINDS};
+use crate::path::{late_tile, unpacked, Apart, Extras, Records, Steps, KINDS};
 use crate::prepare::{Prepared, ShotCache};
 use crate::{tiled, TILE};
 use em_base::{par, Aabb, V3};
@@ -107,7 +107,11 @@ pub struct Late {
     /// The picture of the same paths with the lamps on since ever.
     pub standing: Frame,
     rects: Vec<[usize; 4]>,
-    tiles: Vec<Come>,
+    /// Light with an edge, by tiles.
+    apart: Vec<Vec<Apart>>,
+    /// All other light as `packed` numbers, tile after tile. Nothing for a kind
+    /// that there is none of.
+    rest: [Vec<u32>; KINDS],
     steps: usize,
 }
 
@@ -135,18 +139,29 @@ pub fn late(scene: &Scene, cache: &mut ShotCache, set: &Settings, gate: &Gate) -
     let steps = Steps { ends: gate.ends.iter().map(|t| t * LIGHT).collect(), open: gate.open * LIGHT, to_the_last: gate.to_the_last };
     let rects = tiled(set.w, set.h);
     let mut all = Records::new([set.w, set.h], TILE, Extras::default());
-    let tiles = par::map_into(all.tiles(), |i, mut t| late_tile(&r, &set, &steps, rects[i], &mut t));
+    // Nobody knows yet what there will be. But memory that is asked for as zeros is
+    // only there where something else is written, which is not so for what never
+    // comes: steps before and after the light of a tile, and haze where there is none.
+    let mut rest: [Vec<u32>; KINDS] = from_fn(|_| vec![0; steps.places() * set.w * set.h]);
+    let mut left = rest.each_mut().map(|r| &mut r[..]);
+    let room = |[_, _, w, h]: &[usize; 4]| left.each_mut().map(|l| l.split_off_mut(..steps.places() * w * h).expect("there is room for all tiles"));
+    let work = all.tiles().into_iter().zip(rects.iter().map(room)).collect();
+    let come = par::map_into(work, |i, (mut t, rest)| late_tile(&r, &set, &steps, rects[i], rest, &mut t));
+    for (_, none) in rest.iter_mut().enumerate().filter(|(k, _)| !come.iter().any(|c| c.rest[*k])) {
+        *none = vec![];
+    }
+    let apart = come.into_iter().map(|c| c.apart).collect();
     let (mut standing, _) = all.finish(Squares::new(set.w, set.h, 1));
     standing.items = scene.items.iter().map(|i| (i.id, i.xf[0])).collect();
     standing.camera = scene.camera.clone();
-    Late { standing, rects, tiles, steps: gate.ends.len() }
+    Late { standing, rects, apart, rest, steps: gate.ends.len() }
 }
 
 impl Late {
     /// Where the sums begin: before the first picture.
     pub fn begin(&self) -> Came {
         let n = self.standing.w * self.standing.h;
-        let there = |k: usize| k == Kind::Apart as usize || self.tiles.iter().any(|t| !t.rest[k].is_empty());
+        let there = |k: usize| k == Kind::Apart as usize || !self.rest[k].is_empty();
         let none = || -> Kinds<[f64; 3]> { from_fn(|k| if there(k) { vec![[0.0; 3]; n] } else { vec![] }) };
         let mut came = Came { steps: 0, sum: none(), all: none(), always: none() };
         self.add(0..1, &mut came.always);
@@ -163,24 +178,27 @@ impl Late {
 
     /// Add what is kept in `places`.
     fn add(&self, places: std::ops::Range<usize>, to: &mut Kinds<[f64; 3]>) {
-        let w = self.standing.w;
+        let (w, all) = (self.standing.w, self.steps + 2);
         for (k, sum) in to.iter_mut().enumerate().filter(|(_, sum)| !sum.is_empty()) {
             // Bands of tiles, each of which has rows of its own.
             let across = w.div_ceil(TILE);
             par::chunks_mut(sum, w * TILE, |band, rows| {
-                for (rect, tile) in self.rects.iter().zip(&self.tiles).skip(band * across).take(across) {
-                    let [x0, _, tw, th] = *rect;
+                for (tile, rect) in self.rects.iter().enumerate().skip(band * across).take(across) {
+                    let [x0, y0, tw, th] = *rect;
                     let at = |pixel: usize| pixel / tw * w + x0 + pixel % tw;
                     let mut add = |pixel: usize, light: V3| {
                         let s = &mut rows[at(pixel)];
                         *s = [s[0] + light.x as f64, s[1] + light.y as f64, s[2] + light.z as f64];
                     };
                     if k == Kind::Apart as usize {
-                        let from = tile.apart.partition_point(|a| (a.place as usize) < places.start);
-                        tile.apart[from..].iter().take_while(|a| (a.place as usize) < places.end).for_each(|a| add(a.pixel as usize, a.light));
-                    } else if !tile.rest[k].is_empty() {
+                        let apart = &self.apart[tile];
+                        let from = apart.partition_point(|a| (a.place as usize) < places.start);
+                        apart[from..].iter().take_while(|a| (a.place as usize) < places.end).for_each(|a| add(a.pixel as usize, a.light));
+                    } else {
+                        // Before it are all lines above and the tiles to the left.
+                        let rest = &self.rest[k][(y0 * w + x0 * th) * all..];
                         for place in places.clone() {
-                            let some = &tile.rest[k][place * tw * th..][..tw * th];
+                            let some = &rest[place * tw * th..][..tw * th];
                             some.iter().enumerate().filter(|(_, p)| **p != 0).for_each(|(pixel, p)| add(pixel, unpacked(*p)));
                         }
                     }
@@ -191,8 +209,8 @@ impl Late {
 
     /// Bytes that the light takes up.
     pub fn size(&self) -> usize {
-        let of = |t: &Come| std::mem::size_of_val(&t.apart[..]) + t.rest.iter().map(|r| std::mem::size_of_val(&r[..])).sum::<usize>();
-        self.tiles.iter().map(of).sum()
+        let apart: usize = self.apart.iter().map(|a| std::mem::size_of_val(&a[..])).sum();
+        apart + self.rest.iter().map(|r| std::mem::size_of_val(&r[..])).sum::<usize>()
     }
 }
 

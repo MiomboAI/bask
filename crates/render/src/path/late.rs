@@ -126,16 +126,15 @@ pub struct Apart {
     pub light: V3,
 }
 
-/// What has come to the pixels of a tile, place after place of `Steps`.
-#[derive(Default)]
+/// What has come to the pixels of a tile.
 pub struct Come {
     /// What is seen of lamps themselves, and what comes straight from them, or by
-    /// way of glass and mirrors, to the first rough surface. From outside only
-    /// what is seen itself: daylight comes from all sides and is noisy.
+    /// way of glass and mirrors, to the first rough surface: place after place of
+    /// `Steps`. From outside only what is seen itself: daylight comes from all sides
+    /// and is noisy.
     pub apart: Vec<Apart>,
-    /// All other light by its kind, in `packed` numbers, one tile after another.
-    /// Nothing for a kind that there is none of.
-    pub rest: [Vec<u32>; KINDS],
+    /// Whether there is other light, by its kind.
+    pub rest: [bool; KINDS],
 }
 
 /// Pixels of a tile while light comes.
@@ -169,8 +168,9 @@ impl Pool {
         }
     }
 
-    /// Means in place of the sums.
-    fn finish(self) -> Come {
+    /// Means in place of the sums, those of other light as `packed` numbers, which
+    /// go to where zeros are, place after place.
+    fn finish(self, to: [&mut [u32]; KINDS]) -> Come {
         let Pool { mut apart, rest, weight } = self;
         let share: Vec<f32> = weight.iter().map(|w| if *w > 0.0 { 1.0 / w } else { 0.0 }).collect();
         apart.sort_by_key(|a| (a.place, a.pixel));
@@ -178,15 +178,21 @@ impl Pool {
             let light = same.iter().fold(V3::ZERO, |s, a| s + a.light) * share[same[0].pixel as usize];
             Apart { light, ..same[0] }
         });
-        let pack = |v: Vec<V3>| v.chunks(share.len()).flat_map(|px| px.iter().zip(&share).map(|(l, s)| packed(*l * *s))).collect();
-        Come { apart: apart.collect(), rest: rest.map(pack) }
+        for (to, light) in to.into_iter().zip(&rest) {
+            for ((to, light), share) in to.iter_mut().zip(light).zip(share.iter().cycle()).filter(|((_, l), _)| **l != V3::ZERO) {
+                *to = packed(*light * *share);
+            }
+        }
+        let mut all: Vec<Apart> = apart.collect();
+        all.shrink_to_fit();
+        Come { apart: all, rest: rest.map(|v| !v.is_empty()) }
     }
 }
 
 /// Send paths into the rectangle `[x, y, w, h]` for a picture that is to be told
 /// in `steps`; `spp` of them for every pixel. They are added `to` its record like
-/// any others.
-pub fn late_tile(r: &Prepared, set: &Settings, steps: &Steps, rect: [usize; 4], to: &mut Record) -> Come {
+/// any others. There is room for `rest` by kind, place and pixel, all of it zeros.
+pub fn late_tile(r: &Prepared, set: &Settings, steps: &Steps, rect: [usize; 4], rest: [&mut [u32]; KINDS], to: &mut Record) -> Come {
     let pixels = rect[2] * rect[3];
     let last = steps.ends.last().filter(|_| steps.to_the_last);
     let until = last.map_or(0.0, |end| end + steps.open);
@@ -197,7 +203,7 @@ pub fn late_tile(r: &Prepared, set: &Settings, steps: &Steps, rect: [usize; 4], 
         pool.add(&p, steps, pixels);
         to.add(&p, set.w, true);
     });
-    pool.finish()
+    pool.finish(rest)
 }
 
 impl Tracer<'_> {
