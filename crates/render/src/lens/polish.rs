@@ -118,7 +118,11 @@ pub struct Place {
 
 impl Place {
     pub fn new(make: &Make) -> Place {
-        let deep = from_fn(|k| DEEP * make.polish * (length(k) / LONG).powf(MORE - make.fine));
+        // The glasses of a lens that does not open as far are smaller, and so are waves that are as
+        // long beside them: less deep by the same law. Told as deep as those of a fast lens they
+        // came out two to five times as strong as in photographs at f/8 to f/16.
+        let less = make.slow().max(1.0).powf(MORE);
+        let deep = from_fn(|k| DEEP * make.polish * (length(k) / LONG).powf(MORE - make.fine) / less);
         if make.seed == 0 {
             return Place { axes: [(1.0, 0.0), (0.0, 1.0)], from: GLASSES.map(|g| (g.1, g.2)), deep };
         }

@@ -21,6 +21,19 @@ use std::f32::consts::TAU;
 /// much again.
 const SLOPE: f32 = 0.10;
 const SADDLE: f32 = 0.07;
+/// Some gather light into a crescent along the rim on one side, as the caps of diodes do and
+/// glass that the light of a wire is mirrored in: so many, how much more light than on the
+/// whole there is in the middle of one, and how far from the middle of the pupil it begins.
+/// In a quarter of the photographs that is so with many of the lamps (`Make::crescents`).
+const CRESCENT: (f32, f32) = (0.2, 1.1);
+const BEGINS: f32 = 0.8;
+/// Such a cap or glass also throws lines into the lens, thin arcs across a disc: how far away the
+/// middle of their circle lies, how wide they are, how long, and how much more light they have.
+const AWAY: (f32, f32) = (1.6, 5.0);
+const THIN: (f32, f32) = (0.03, 0.07);
+const ARC: (f32, f32) = (0.3, 0.9);
+const BRIGHT: (f32, f32) = (0.15, 0.7);
+const ARCS: usize = 2;
 /// How deep each of the waves is that make its patches, and how long, in radii.
 const PATCHES: f32 = 0.0122;
 const LONG: (f32, f32) = (0.3, 1.0);
@@ -33,8 +46,58 @@ pub(super) struct Uneven {
     slope: (f32, f32),
     saddle: (f32, f32),
     waves: [Wave; WAVES],
-    /// What the waves come to on the whole.
+    /// Which side its crescent is on, with how much light there is in it.
+    crescent: (f32, f32),
+    arcs: [Arc; ARCS],
+    /// What the waves, the crescent and the arcs come to on the whole.
     mean: f32,
+}
+
+/// A thin bright line, part of a circle that is larger than the disc.
+#[derive(Copy, Clone, Debug, Default)]
+struct Arc {
+    /// Where the middle of its circle is, the direction to it, and its radius.
+    from: (f32, f32),
+    to: (f32, f32),
+    radius: f32,
+    thin: f32,
+    /// How far to both sides it goes on, and how much more light it has.
+    long: f32,
+    bright: f32,
+}
+
+impl Arc {
+    fn new(r: &mut Rng, much: f32) -> Arc {
+        let mut some = |of: (f32, f32)| of.0 * (of.1 / of.0).powf(r.f());
+        let (away, thin, long, bright) = (some(AWAY), some(THIN), some(ARC), some(BRIGHT));
+        let (turn, across) = (TAU * r.f(), 1.4 * r.f() - 0.7);
+        Arc { from: (away * turn.cos(), away * turn.sin()), to: (turn.cos(), turn.sin()), radius: away + across, thin, long, bright: much * bright }
+    }
+
+    /// How much more light there is by it.
+    #[inline(always)]
+    fn at(&self, x: Fx8, y: Fx8) -> Fx8 {
+        let (dx, dy) = (x - self.from.0, y - self.from.1);
+        let off = ((dx * dx + dy * dy).sqrt() - self.radius) * (1.0 / self.thin);
+        let along = (y * self.to.0 - x * self.to.1).abs() * (-1.0 / self.long) + 1.3;
+        (off * off * -1.0).exp() * along.max(Fx8::zero()).min(Fx8::one()) * self.bright
+    }
+
+    /// The same seen in the disc of a lamp whose image is `soft` in radius.
+    fn behind(mut self, soft: f32) -> Arc {
+        let wide = self.thin.hypot(0.7 * soft);
+        self.bright *= self.thin / wide;
+        self.thin = wide;
+        self
+    }
+
+    /// Its mean over the pupil.
+    fn mean(&self) -> f32 {
+        const N: usize = 40;
+        let points = (0..N * N).map(|n| [n % N, n / N].map(|i| (i as f32 + 0.5) / N as f32 * 2.0 - 1.0)).filter(|[x, y]| x * x + y * y < 1.0);
+        let (sum, all) = points.fold((0.0, 0), |(sum, all), [x, y]| (sum + self.at(Fx8::splat(x), Fx8::splat(y)).lane(0), all + 1));
+        sum / all as f32
+    }
 }
 
 #[derive(Copy, Clone, Debug, Default)]
@@ -66,7 +129,25 @@ impl Uneven {
             let (often, turn, from) = (TAU / (LONG.0 * (LONG.1 / LONG.0).powf(r.f())), TAU * r.f(), TAU * r.f());
             Wave { a: often * turn.cos(), b: often * turn.sin(), from, deep: PATCHES * much }
         });
-        Uneven { slope, saddle, waves, ..Uneven::default() }.behind(0.0)
+        let (has, turn, strong) = (r.f() < cam.make.crescents, TAU * r.f(), CRESCENT.0 * (CRESCENT.1 / CRESCENT.0).powf(r.f()));
+        let crescent = if has { (cam.flaws * strong * turn.cos(), cam.flaws * strong * turn.sin()) } else { (0.0, 0.0) };
+        let arcs = from_fn(|_| if r.f() < 0.8 * cam.make.crescents { Arc::new(&mut r, cam.flaws) } else { Arc::default() });
+        Uneven { slope, saddle, waves, crescent, arcs, ..Uneven::default() }.behind(0.0)
+    }
+
+    /// How much of its crescent there is at a point of the pupil, for one that points to the
+    /// direction `(a, b)`: `r2` is the square of how far out it is, and `on` how far to that side.
+    #[inline(always)]
+    fn crescent(r2: Fx8, on: Fx8) -> Fx8 {
+        let out = ((r2 - BEGINS * BEGINS) * (1.0 / (1.0 - BEGINS * BEGINS))).max(Fx8::zero());
+        let side = on.max(Fx8::zero());
+        out * out * side * side
+    }
+
+    /// The mean of that over the pupil.
+    fn crescent_mean() -> f32 {
+        let (inside, ring) = (BEGINS * BEGINS, 1.0 - BEGINS * BEGINS);
+        0.25 * ring * (inside / 3.0 + 0.25 * ring)
     }
 
     /// The same as it is seen in the disc of a lamp whose own image is `soft` in radius, by
@@ -75,7 +156,12 @@ impl Uneven {
         for w in &mut self.waves {
             w.deep *= (-0.125 * (w.a * w.a + w.b * w.b) * soft * soft).exp();
         }
-        self.mean = self.waves.iter().map(Wave::mean).sum();
+        // One as thin as that is blurred away by a lamp a fifth as large as its disc.
+        let left = 1.0 / (1.0 + (soft / 0.1).powi(2));
+        self.crescent = (self.crescent.0 * left, self.crescent.1 * left);
+        self.arcs = self.arcs.map(|a| if a.bright > 0.0 { a.behind(soft) } else { a });
+        let arcs: f32 = self.arcs.iter().filter(|a| a.bright > 0.0).map(Arc::mean).sum();
+        self.mean = self.waves.iter().map(Wave::mean).sum::<f32>() + self.crescent.0.hypot(self.crescent.1) * Uneven::crescent_mean() + arcs;
         self
     }
 
@@ -86,6 +172,13 @@ impl Uneven {
         let mut more = (x * x - y * y) * along + x * y * across + x * sx + y * sy + (1.0 - self.mean);
         for w in self.waves.iter().filter(|w| w.deep > 5e-4) {
             more += (x * w.a + y * w.b + w.from).cos() * w.deep;
+        }
+        for a in self.arcs.iter().filter(|a| a.bright > 0.01) {
+            more += a.at(x, y);
+        }
+        let strong = self.crescent.0.hypot(self.crescent.1);
+        if strong > 0.01 {
+            more += Uneven::crescent(x * x + y * y, (x * self.crescent.0 + y * self.crescent.1) * (1.0 / strong)) * strong;
         }
         more.max(Fx8::zero())
     }
@@ -117,6 +210,47 @@ mod tests {
         let far = mean(&|v| v[1] * v[1] + v[2] * v[2]).sqrt();
         assert!((0.125..0.155).contains(&far), "{far}");
         assert!(Uneven::of(3, &with(0.0)).at(Fx8::splat(0.9), Fx8::zero()).lane(0) == 1.0);
+    }
+
+    /// Thin lines across a disc: bright where they are, nothing beside them, and none of the light
+    /// of the lamp is new. A lamp that is not small beside its disc shows none.
+    #[test]
+    fn some_have_lines_across() {
+        let make = em_scene::Make { crescents: 0.6, uneven: 0.0, ..em_scene::Make::default() };
+        let of = |id: u64| Uneven { crescent: (0.0, 0.0), ..Uneven::of(id, &Camera { make, ..with(1.0) }) }.behind(0.0);
+        let points: Vec<(f32, f32)> = (0..6000).map(|i| (((i as f32 + 0.5) / 6000.0).sqrt(), i as f32 * 2.399_963)).map(|(r, t)| (r * t.cos(), r * t.sin())).collect();
+        let light = |lamp: &Uneven| -> Vec<f32> { points.iter().map(|(x, y)| lamp.at(Fx8::splat(*x), Fx8::splat(*y)).lane(0)).collect() };
+        let some: Vec<Uneven> = (0..60).map(of).filter(|l| l.arcs.iter().any(|a| a.bright > 0.0)).collect();
+        assert!((25..55).contains(&some.len()), "{}", some.len());
+        for lamp in &some {
+            let all = light(lamp);
+            let (mean, most) = (all.iter().sum::<f32>() / all.len() as f32, all.iter().copied().fold(0.0, f32::max));
+            let wide = all.iter().filter(|v| **v > 1.05).count() as f32 / all.len() as f32;
+            assert!((mean - 1.0).abs() < 0.006 && most > 1.08 && wide < 0.2, "{mean} {most} {wide}");
+            assert!(light(&lamp.behind(0.5)).iter().all(|v| *v < 0.4 * (most - 1.0) + 1.0));
+        }
+    }
+
+    /// A few have a bright crescent along the rim on one side: as many as the lens is told,
+    /// none with the ordinary one, and no lamp gives more light on the whole for it.
+    #[test]
+    fn some_have_a_crescent() {
+        let make = em_scene::Make { crescents: 0.5, uneven: 0.0, ..em_scene::Make::default() };
+        let of = |id: u64| Uneven { arcs: Default::default(), ..Uneven::of(id, &Camera { make, ..with(1.0) }) }.behind(0.0);
+        let light = |lamp: &Uneven, r: f32, turn: f32| lamp.at(Fx8::splat(r * turn.cos()), Fx8::splat(r * turn.sin())).lane(0);
+        let bright: Vec<Uneven> = (0..200).map(of).filter(|l| l.crescent != (0.0, 0.0)).collect();
+        assert!((75..125).contains(&bright.len()), "{}", bright.len());
+        assert!((0..200).all(|id| Uneven::of(id, &with(1.0)).crescent == (0.0, 0.0)));
+        for lamp in &bright {
+            let there = lamp.crescent.1.atan2(lamp.crescent.0);
+            let (side, other, middle) = (light(lamp, 0.99, there), light(lamp, 0.99, there + 3.1), light(lamp, 0.5, there));
+            assert!(side > 1.12 && (other - middle).abs() < 1e-3 && middle > 0.95, "{side} {other} {middle}");
+            let all = (0..4000).map(|i| ((i as f32 + 0.5) / 4000.0).sqrt()).enumerate().map(|(i, r)| light(lamp, r, i as f32 * 2.399_963)).sum::<f32>() / 4000.0;
+            assert!((all - 1.0).abs() < 2e-3, "{all}");
+            // A lamp half as large as its disc shows none of it.
+            let soft = lamp.behind(0.5);
+            assert!(light(&soft, 0.99, there) < 1.05);
+        }
     }
 
     /// Some have more of it on two sides than on the two between them.

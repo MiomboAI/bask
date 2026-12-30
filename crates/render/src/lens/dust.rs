@@ -37,12 +37,16 @@ pub const GLASSES: [f32; 6] = [0.9, 0.9, 0.9, -0.75, -0.75, 0.3];
 const SIZES: (f32, f32) = (0.008, 0.03);
 const LARGEST: f32 = 0.07;
 
+/// What lies on a used lens and is larger than this is seldom round: two to six crumbs that
+/// hang together, in one of three as they fell, else along a line.
+const CRUMBS: f32 = 0.016;
+
 /// Those on one lens.
 pub fn specks(make: &Make) -> Vec<Speck> {
     let used = make.seed != 0;
     let mut r = Rng::new(if used { combine(0x6475_7374, make.seed) } else { 0x6475_7374 });
     let (largest, darkest) = if used { (LARGEST, 0.9) } else { (SIZES.1, 0.43) };
-    (0..(SPECKS * make.dust) as usize)
+    let whole: Vec<Speck> = (0..(SPECKS * make.dust) as usize)
         .map(|_| {
             let (far, turn) = (FAR * r.f().sqrt(), TAU * r.f());
             Speck {
@@ -53,7 +57,22 @@ pub fn specks(make: &Make) -> Vec<Speck> {
                 shift: GLASSES[(r.f() * GLASSES.len() as f32) as usize],
             }
         })
-        .collect()
+        .collect();
+    let crumbs = |s: Speck| if used && s.radius > CRUMBS { crumbled(&s, &mut r) } else { vec![s] };
+    whole.into_iter().flat_map(crumbs).collect()
+}
+
+/// A speck in pieces, which cover about as much as it did.
+fn crumbled(s: &Speck, r: &mut Rng) -> Vec<Speck> {
+    let (many, turn) = (2 + (5.0 * r.f()) as usize, TAU * r.f());
+    let long = if r.f() < 0.33 { 1.0 } else { 2.2 };
+    let size = s.radius * 1.15 / (many as f32).sqrt();
+    let mut one = || {
+        let (along, across) = (r.gauss() * 0.75 * long * s.radius, r.gauss() * 0.75 / long * s.radius);
+        let at = (s.at.0 + along * turn.cos() - across * turn.sin(), s.at.1 + along * turn.sin() + across * turn.cos());
+        Speck { at, radius: (size * (0.6 + 0.9 * r.f())).min(0.9 * s.radius), dark: (s.dark * (0.6 + 0.8 * r.f())).min(0.95), shift: s.shift }
+    };
+    (0..many).map(|_| one()).collect()
 }
 
 /// What less than this of the light makes brighter or darker nobody sees.
@@ -207,6 +226,24 @@ mod tests {
         assert!(alone(0.01, 0.0) > 0.95 && alone(0.01, ring) < 0.85, "{} {}", alone(0.01, 0.0), alone(0.01, ring));
         assert!(alone(0.01, ring * 3f32.sqrt()) > 1.02 && alone(0.01, 0.6) == 1.0);
         assert!(alone(0.08, 0.0) < 0.1 && (alone(0.08, 0.3) - 1.0).abs() < 0.02, "{} {}", alone(0.08, 0.0), alone(0.08, 0.3));
+    }
+
+    /// What is large on a used lens is a few crumbs side by side, that cover about as much as
+    /// one round speck would. The ordinary lens has none.
+    #[test]
+    fn large_specks_are_crumbs() {
+        let one = Speck { at: (0.3, -0.2), radius: 0.05, dark: 0.7, shift: 0.0 };
+        let mut r = Rng::new(7);
+        let (mut cover, mut far) = (0.0, 0.0f32);
+        for _ in 0..200 {
+            let all = crumbled(&one, &mut r);
+            assert!((2..=6).contains(&all.len()) && all.iter().all(|s| s.radius < one.radius && s.dark < 0.96));
+            cover += all.iter().map(|s| (s.radius / one.radius).powi(2)).sum::<f32>() / 200.0;
+            far = far.max(all.iter().map(|s| (s.at.0 - one.at.0).hypot(s.at.1 - one.at.1)).fold(0.0, f32::max));
+        }
+        assert!((0.9..2.2).contains(&cover) && (0.1..0.5).contains(&far), "{cover} {far}");
+        assert_eq!(specks(&Make::default()).len(), SPECKS as usize);
+        assert!(specks(&Make { seed: 3, ..Make::default() }).len() > SPECKS as usize);
     }
 
     #[test]
