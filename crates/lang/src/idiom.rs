@@ -381,18 +381,20 @@ impl Rewriter<'_> {
     }
 
     /// `shot 4s 85mm close on mug push fade out 1s`: what is neither a time
-    /// nor a fade is the camera.
+    /// nor a fade is the camera. `flight 1ns` may stand there like a fade.
     fn shot(&self, mut c: Cmd, span: Span, known: &HashSet<String>) -> Cmd {
         let (mut time, mut view) = (vec![], vec![]);
-        let is_fade = |a: &Arg| matches!(&a.e, Expr::Name(n) if ["fade", "in", "out", "to", "from", "black"].contains(&n.as_str()));
+        let own = [("fade", &["fade", "in", "out", "to", "from", "black"][..]), ("flight", &["off", "after"])];
         let mut args = std::mem::take(&mut c.args).into_iter().peekable();
         while let Some(a) = args.next() {
             let seconds = |a: &Arg| matches!(a.e, Expr::Num(_, Unit::Time | Unit::None));
             match &a.e {
                 Expr::Num(_, Unit::Time | Unit::None) if view.is_empty() => time.push(a),
-                Expr::Name(n) if n == "fade" => {
-                    let args = std::iter::from_fn(|| args.next_if(|a| is_fade(a) || seconds(a))).collect();
-                    let line = Cmd { head: "fade".into(), args, body: vec![], bind: None };
+                Expr::Name(n) if own.iter().any(|(head, _)| head == n) => {
+                    let (head, words) = own.iter().find(|(head, _)| head == n).expect("is one of them");
+                    let its = |a: &Arg| matches!(&a.e, Expr::Name(n) if words.contains(&n.as_str()));
+                    let args = std::iter::from_fn(|| args.next_if(|a| its(a) || seconds(a))).collect();
+                    let line = Cmd { head: head.to_string(), args, body: vec![], bind: None };
                     c.body.push(Stmt { kind: StmtKind::Cmd(line), span: a.span });
                 }
                 Expr::Name(n) if n == "from" && args.peek().is_some_and(seconds) => {

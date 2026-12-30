@@ -1064,6 +1064,7 @@ mod tests {
         let still = "ball 3\nshot 1s 50mm on ball";
         assert_eq!(flight(still).unwrap(), None);
         assert_eq!(told(&format!("{still}\n  flight 2ns")), Flight { pace: 2.0, after: 0.0, off: false });
+        assert_eq!(told(&format!("{still} flight 2ns off after .5s")), Flight { pace: 2.0, after: 0.5, off: true });
         // For the whole film, or as the shot has it.
         let off = Flight { pace: 1000.0, after: 0.5, off: true };
         assert_eq!(told(&format!("flight 1us off after .5s\n{still}")), off);
