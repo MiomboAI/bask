@@ -1,11 +1,15 @@
 //! Precomputed directional albedo of the microfacet interface and the fuzz.
 //!
 //! Used to keep layered materials energy conserving and to return the light
-//! lost to multiple scattering between microfacets.
+//! lost to multiple scattering between microfacets. To work them out takes some
+//! 20 ms of a processor, longer than many a small picture, so they come with the
+//! program; `tables.bin` is written by the test at the end when asked to.
 
-use crate::microfacet as facet;
-use crate::{fresnel, fuzz};
-use em_base::{par, sampler, Fx8, Ix8, V3x8};
+#[cfg(test)]
+use crate::{fresnel, fuzz, microfacet as facet};
+use em_base::{Fx8, Ix8};
+#[cfg(test)]
+use em_base::{par, sampler, V3x8};
 use std::sync::OnceLock;
 
 const N: usize = 32;
@@ -26,11 +30,13 @@ pub struct Tables {
 }
 
 /// Stratified points for lanes of sample group `k` out of `n`.
+#[cfg(test)]
 fn points(k: usize, n: usize) -> (Fx8, Fx8) {
     let i = Ix8::from_array(std::array::from_fn(|l| (k * 8 + l) as i32));
     ((i.to_float() + 0.5) / (n * 8) as f32, i.reverse_bits().shr::<8>().to_float() / 16_777_216.0)
 }
 
+#[cfg(test)]
 fn view(mu: f32) -> V3x8 {
     V3x8::new(Fx8::splat((1.0 - mu * mu).sqrt()), Fx8::zero(), Fx8::splat(mu))
 }
@@ -38,9 +44,17 @@ fn view(mu: f32) -> V3x8 {
 impl Tables {
     pub fn get() -> &'static Tables {
         static T: OnceLock<Tables> = OnceLock::new();
-        T.get_or_init(Tables::build)
+        T.get_or_init(|| Tables::read(include_bytes!("tables.bin")))
     }
 
+    /// From the bytes of all numbers, one table after the other.
+    fn read(bytes: &[u8]) -> Tables {
+        let mut all = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let mut next = |n: usize| all.by_ref().take(n).collect();
+        Tables { a: next(N * N), b: next(N * N), clear: next(G * G * LAYERS), fuzz: next(N) }
+    }
+
+    #[cfg(test)]
     fn build() -> Tables {
         let rows = par::map(N, metal_row);
         let (a, b) = rows.into_iter().fold((vec![], vec![]), |(mut a, mut b), (ra, rb)| {
@@ -121,10 +135,12 @@ impl Cell {
 }
 
 /// Width of the facets in row `r` of `n`.
+#[cfg(test)]
 fn alpha(r: usize, n: usize) -> Fx8 {
     Fx8::splat((r as f32 / (n - 1) as f32).powi(2).max(1e-3))
 }
 
+#[cfg(test)]
 fn metal_row(r: usize) -> (Vec<f32>, Vec<f32>) {
     const SAMPLES: usize = 256;
     let alpha = alpha(r, N);
@@ -148,6 +164,7 @@ fn metal_row(r: usize) -> (Vec<f32>, Vec<f32>) {
         .unzip()
 }
 
+#[cfg(test)]
 fn clear_row(layer: usize, r: usize) -> Vec<f32> {
     const SAMPLES: usize = 96;
     let eta = Fx8::splat(((layer as f32 / (LAYERS - 1) as f32 * 2.0 - 1.0) * LN_ETA).exp());
@@ -171,4 +188,25 @@ fn clear_row(layer: usize, r: usize) -> Vec<f32> {
             (sum / (SAMPLES * 8) as f32).max(0.05)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What comes with the program is what working it out gives. After a change of
+    /// the lobes, `EM_WRITE_TABLES=1 cargo test -p em-shade` writes it anew.
+    #[test]
+    fn the_tables_that_are_kept_are_right() {
+        let new = Tables::build();
+        let of = |t: &Tables| [&t.a[..], &t.b[..], &t.clear[..], &t.fuzz[..]].concat();
+        if std::env::var_os("EM_WRITE_TABLES").is_some() {
+            let bytes: Vec<u8> = of(&new).iter().flat_map(|v| v.to_le_bytes()).collect();
+            std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/tables.bin"), bytes).unwrap();
+            return;
+        }
+        let (new, kept) = (of(&new), of(Tables::get()));
+        assert_eq!(new.len(), kept.len());
+        assert!(new.iter().zip(&kept).all(|(a, b)| (a - b).abs() < 1e-5));
+    }
 }
