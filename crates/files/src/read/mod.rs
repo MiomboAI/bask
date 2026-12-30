@@ -113,11 +113,11 @@ pub fn sample() -> Model {
     let paper = Arc::new(Material { thin: true, ..(*stuff("paper", &[(Slot::ColorR, 0.8), (Slot::ColorG, 0.8), (Slot::ColorB, 0.8), (Slot::Opacity, 0.5), (Slot::EmitR, 20.0), (Slot::EmitG, 10.0)])).clone() });
     let thing = |name: &str, on, origin, items| Thing { name: name.into(), on, origin, items };
 
-    let top = item(shapes::rounded_box(v3(80.0, 4.0, 60.0), 0.5, 2), Xf::translate(v3(0.0, 72.0, 0.0)), &[&oak]);
+    let top = item(shapes::rounded_box(v3(80.0, 4.0, 60.0), 0.5, 2), Xf::translate(v3(0.0, 70.0, 0.0)), &[&oak]);
     // One piece of two materials.
     let mut foot = shapes::rounded_box(v3(8.0, 70.0, 8.0), 0.0, 1);
     foot.slot = (0..foot.tri.len()).map(|t| (t % 2) as u8).collect();
-    let foot = item(foot, Xf::translate(v3(0.0, 35.0, 0.0)), &[&steel, &oak]);
+    let foot = item(foot, Xf::ID, &[&steel, &oak]);
     let glass = shapes::lathe(&[(0.0, 0.0), (3.0, 0.0), (3.5, 12.0), (3.2, 12.0), (2.7, 1.0), (0.0, 1.0)], 24);
     let glass = item(glass, Xf { o: v3(-10.0, 74.0, 5.0), ..Xf::rotate(V3::Y, 0.7) }, &[&clear]);
     let nut = item(shapes::extrude(&[(1.0, 0.0), (0.5, 0.9), (-0.7, 0.8), (-1.0, 0.0), (-0.5, -0.9), (0.5, -0.9)], &[vec![(0.4, 0.0), (0.0, 0.4), (-0.4, 0.0), (0.0, -0.4)]], 0.8, 0.0), Xf::ID, &[&steel]);

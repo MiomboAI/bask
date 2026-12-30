@@ -35,6 +35,7 @@ pub const PART: Form = Form { sign: "K[,X,Y]", like: "how much larger, or that a
 pub const SECOND: Form = Form { sign: "T", like: "seconds, as 1.5", fits: |v| number(v).is_some() };
 pub const SECONDS: Form = Form { sign: "T,T,..", like: "seconds, as 1.5,4", fits: |v| list(v).is_some() };
 pub const FRAMES: Form = Form { sign: "A..B", like: "a number, or two as 0..24", fits: |v| range(v).is_some() };
+pub const HEIGHT: Form = Form { sign: "H", like: "a height, as 3cm or 4.5mm", fits: |v| length(v).is_some() };
 pub const SIZE: Form = Form { sign: "W[xH]", like: "a width from 16 to 8192, or both sides as 1280x720", fits: |v| size(v).is_some() };
 
 /// Pixels along one side of a picture.
@@ -42,6 +43,13 @@ const SIDE: RangeInclusive<usize> = 16..=8192;
 
 fn number(v: &str) -> Option<f32> {
     v.trim().trim_end_matches('s').parse().ok().filter(|v: &f32| v.is_finite())
+}
+
+/// Centimetres, as in a film, if no other unit stands behind it.
+fn length(v: &str) -> Option<f32> {
+    let units = [("mm", 0.1), ("cm", 1.0), ("m", 100.0), ("", 1.0)];
+    let (v, unit) = units.iter().find_map(|(u, k)| Some((v.trim().strip_suffix(u)?, k)))?;
+    v.parse().ok().map(|v: f32| v * unit).filter(|v| v.is_finite())
 }
 
 fn list(v: &str) -> Option<Vec<f32>> {
@@ -113,6 +121,10 @@ impl Args {
     pub fn num(&self, k: &str) -> Option<f32> {
         self.get(k).and_then(number)
     }
+    /// A length in centimetres.
+    pub fn length(&self, k: &str) -> Option<f32> {
+        self.get(k).and_then(length)
+    }
     /// `A..B` or a single value.
     pub fn range(&self, k: &str) -> Option<(usize, usize)> {
         self.get(k).and_then(range)
@@ -165,6 +177,7 @@ mod tests {
         assert_eq!(parse("look a.em --size 33").unwrap().size((4000, 100)), (32, 2));
         assert_eq!(parse("look --at 1.5s,4 a.em").unwrap().list("at"), Some(vec![1.5, 4.0]));
         assert_eq!(parse("words mug glazed").unwrap().words, ["mug", "glazed"]);
+        assert_eq!(["3cm", "30mm", ".03m", "3", "-1cm"].map(|h| parse(&format!("save a.em a.svg --cut {h}")).unwrap().length("cut")), [3.0, 3.0, 3.0, 3.0, -1.0].map(Some));
     }
 
     #[test]
@@ -208,6 +221,7 @@ mod tests {
             ("render a.em --spp", "--spp takes .25, .5, .75 or a whole number"),
             ("render a.em --spp 1.5", "--spp takes .25, .5, .75 or a whole number"),
             ("render a.em --size big", "1280x720"),
+            ("save a.em a.svg --cut deep", "--cut takes a height, as 3cm or 4.5mm"),
             ("render a.em --size 0", "from 16 to 8192"),
             ("look a.em --size 640x99999", "from 16 to 8192"),
             ("look a.em --zoom 0", "--zoom takes how much larger"),

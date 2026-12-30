@@ -8,7 +8,10 @@
 
 mod amf;
 mod body;
+mod curve;
+mod cut;
 mod dae;
+mod dxf;
 mod glb;
 mod mend;
 mod model;
@@ -22,8 +25,10 @@ mod sides;
 mod space;
 mod stl;
 mod stuff;
+mod svg;
 mod text;
 mod threemf;
+mod unite;
 mod usd;
 mod vox;
 mod voxels;
@@ -32,6 +37,8 @@ mod x3d;
 mod zip;
 
 pub use body::Body;
+pub use curve::Curve;
+pub use cut::{Cut, Section};
 pub use model::{Model, Part};
 pub use stuff::Stuff;
 
@@ -95,3 +102,11 @@ pub const FORMATS: &[Format] = &[
     Format::sharing("wrl", metres, x3d::wrl),
     Format::apart("vox", voxels, vox::vox),
 ];
+
+/// A format for the outlines of a cut, in millimetres.
+pub struct Drawing {
+    pub ending: &'static str,
+    pub write: fn(&Cut) -> Vec<u8>,
+}
+
+pub const DRAWINGS: &[Drawing] = &[Drawing { ending: "svg", write: svg::svg }, Drawing { ending: "dxf", write: dxf::dxf }];

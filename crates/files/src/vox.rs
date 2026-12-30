@@ -129,8 +129,8 @@ mod tests {
         assert_eq!([whole(size), whole(&size[4..]), whole(&size[8..])], [160, 120, 8]);
         let full = whole(cells) as f64 / (160.0 * 120.0 * 8.0);
         assert!((0.99..=1.0).contains(&full) && cells.len() == 4 + 4 * whole(cells), "{full}");
-        // Its middle is 74 cm above the ground, and it is oak: the first colour.
-        assert!(has(told[1], "0 0 148"));
+        // Its middle is 72 cm above the ground, and it is oak: the first colour.
+        assert!(has(told[1], "0 0 144"));
         assert_eq!((cells[7], &of(b"RGBA")[0][..4]), (1, &[188, 149, 89, 255][..]));
     }
 }

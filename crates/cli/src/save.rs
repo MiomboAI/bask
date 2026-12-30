@@ -1,11 +1,12 @@
-//! `em save`: what stands in a film as a model for other programs.
+//! `em save`: what stands in a film as a model for other programs, or a cut
+//! through it as a drawing.
 
 use crate::args::Args;
-use crate::phrase::{bytes, few, gauged, many};
+use crate::phrase::{bytes, few, gauged, length, many};
 use crate::sheet::moments;
 use crate::source::Source;
 use em_base::V3;
-use em_files::{Format, Model, FORMATS};
+use em_files::{Curve, Cut, Drawing, Format, Model, DRAWINGS, FORMATS};
 use em_lang::{Cache, Film};
 use std::path::Path;
 
@@ -13,12 +14,18 @@ use std::path::Path;
 /// for, and what is nearest comes first.
 const MOST: usize = 10_000_000;
 
-/// The format that the name of a file asks for.
-fn format(out: &str) -> Result<&'static Format, String> {
+enum Kind {
+    Model(&'static Format),
+    Drawing(&'static Drawing),
+}
+
+/// What the name of a file asks for.
+fn kind(out: &str) -> Result<Kind, String> {
     let ending = Path::new(out).extension().map_or(String::new(), |e| e.to_string_lossy().to_lowercase());
-    FORMATS.iter().find(|f| f.ending == ending).ok_or_else(|| {
-        let all: Vec<String> = FORMATS.iter().map(|f| format!(".{}", f.ending)).collect();
-        format!("{out}: a model ends in {}", all.join(" "))
+    let model = FORMATS.iter().find(|f| f.ending == ending).map(Kind::Model);
+    model.or(DRAWINGS.iter().find(|d| d.ending == ending).map(Kind::Drawing)).ok_or_else(|| {
+        let endings = |all: Vec<&str>| all.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" ");
+        format!("{out}: a model ends in {}, a cut through it in {}", endings(FORMATS.iter().map(|f| f.ending).collect()), endings(DRAWINGS.iter().map(|d| d.ending).collect()))
     })
 }
 
@@ -32,7 +39,16 @@ fn moment(film: &Film, shots: Vec<usize>, at: Option<f32>) -> Option<(usize, f32
 
 pub fn save(args: &Args) -> Result<(), String> {
     let out = &args.words[1];
-    let format = format(out)?;
+    match kind(out)? {
+        Kind::Model(_) if args.on("cut") => Err(format!("{out}: --cut is for .svg and .dxf")),
+        Kind::Model(format) => whole(args, out, format),
+        Kind::Drawing(drawing) => cut(args, out, drawing),
+    }
+}
+
+/// What stands in the film at the moment that is asked for, or the one thing of
+/// it, and what of the rest is no body and so left out.
+fn stands(args: &Args, out: &str) -> Result<(Model, Vec<String>), String> {
     let source = Source::open(args)?;
     let film = &source.film;
     let nothing = || format!("{}: only letters are there at that moment, and nothing to save", args.file());
@@ -59,25 +75,56 @@ pub fn save(args: &Args) -> Result<(), String> {
     if model.triangles() == 0 {
         return Err(format!("{}: nothing with a body is there at that moment, only {}", args.file(), besides.join(", ")));
     }
+    Ok((model, besides))
+}
+
+fn whole(args: &Args, out: &str, format: &Format) -> Result<(), String> {
+    let (model, besides) = stands(args, out)?;
     let triangles = format.triangles(&model);
     if triangles > MOST {
         let other = if format.shares { "" } else { "; a .glb has copies only once" };
         return Err(format!("{out}: {} triangles are too many, {} is the most: take one thing with --only NAME{other}", many(triangles), many(MOST)));
     }
-    let mut size = 0;
-    let mut write = |path: &str, made: Vec<u8>| {
-        size += made.len();
-        std::fs::write(path, &made).map_err(|e| format!("{path}: {e}"))
-    };
-    write(out, (format.write)(&model))?;
+    let mut size = write(out, &(format.write)(&model))?;
     if let Some((ending, beside)) = format.beside {
-        write(&Path::new(out).with_extension(ending).to_string_lossy(), beside(&model))?;
+        size += write(&Path::new(out).with_extension(ending).to_string_lossy(), &beside(&model))?;
     }
-    let count = model.placed().count();
-    let without = if besides.is_empty() { String::new() } else { format!(", without {}", besides.join(", ")) };
-    let parts = if count == 1 { "1 part".into() } else { format!("{} parts", many(count)) };
-    say!("{out}: {parts}, {} triangles, {}, {}; in {}{without}", many(model.triangles()), gauged(model.bounds().size()), bytes(size), (format.unit)(&model));
+    let count = parts(model.placed().count());
+    say!("{out}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), gauged(&model.bounds().size().to_array()), bytes(size), (format.unit)(&model), without(&besides));
     Ok(())
+}
+
+/// A cut at the height that is asked for, or half way up.
+fn cut(args: &Args, out: &str, drawing: &Drawing) -> Result<(), String> {
+    let (model, besides) = stands(args, out)?;
+    let reach = model.bounds();
+    let at = args.length("cut").unwrap_or_else(|| reach.center().y);
+    let cut = Cut::new(&model, at as f64);
+    if cut.parts.is_empty() {
+        return Err(format!("{}: nothing to cut at {}, all of it is between {} and {}", args.file(), length(at), length(reach.lo.y), length(reach.hi.y)));
+    }
+    let size = write(out, &(drawing.write)(&cut))?;
+    let curves: Vec<&Curve> = cut.parts.iter().flat_map(|p| &p.curves).collect();
+    let circles = curves.iter().filter(|c| matches!(c, Curve::Circle { .. })).count();
+    let lines = format!("{} outline{}, {circles} of them round", many(curves.len()), if curves.len() == 1 { "" } else { "s" });
+    let [lo, hi] = cut.bounds();
+    let sides = [hi[0] - lo[0], hi[1] - lo[1]].map(|v| v as f32);
+    say!("{out}: {}, {lines}, {}, {}; in mm, cut at {}{}", parts(cut.parts.len()), gauged(&sides), bytes(size), length(at), without(&besides));
+    Ok(())
+}
+
+/// How large is it then?
+fn write(path: &str, made: &[u8]) -> Result<usize, String> {
+    std::fs::write(path, made).map_err(|e| format!("{path}: {e}"))?;
+    Ok(made.len())
+}
+
+fn parts(n: usize) -> String {
+    if n == 1 { "1 part".into() } else { format!("{} parts", many(n)) }
+}
+
+fn without(besides: &[String]) -> String {
+    if besides.is_empty() { String::new() } else { format!(", without {}", besides.join(", ")) }
 }
 
 #[cfg(test)]
@@ -96,9 +143,10 @@ mod tests {
 
     #[test]
     fn the_ending_of_the_name_chooses_the_format() {
-        assert_eq!(format("a/b.GLB").unwrap().ending, "glb");
+        assert!(matches!(kind("a/b.GLB"), Ok(Kind::Model(f)) if f.ending == "glb"));
+        assert!(matches!(kind("b.dxf"), Ok(Kind::Drawing(d)) if d.ending == "dxf"));
         for wrong in ["mug", "mug.blend"] {
-            assert!(format(wrong).err().is_some_and(|e| e.contains(".glb .gltf")), "{wrong}");
+            assert!(kind(wrong).err().is_some_and(|e| e.contains(".glb .gltf") && e.contains(".svg .dxf")), "{wrong}");
         }
     }
 }

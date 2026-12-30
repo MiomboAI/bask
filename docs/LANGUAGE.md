@@ -275,7 +275,8 @@ EXPR(p,t)`, with `nits 9000` a flame.
 `nut`, for other programs. Names, materials and copies are in `.glb .gltf .usda .usdz
 .dae .x3d .wrl`; in millimetres with z up for printers are `.3mf .stl .amf`; `.obj
 .ply .off` are the plain ones, and `.vox` is made of small cubes. A thing that is
-closed is closed there, corner to corner.
+closed is closed there, corner to corner. `--cut 3cm` with `.svg .dxf` draws the
+outlines of what is there 3 cm up, for a machine that cuts: a round hole is a circle.
 
 ## materials
 

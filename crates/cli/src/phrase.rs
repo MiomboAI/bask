@@ -32,11 +32,16 @@ fn three(v: f32) -> String {
 
 /// Width, height and depth as exactly as one reads them off a gauge, in the
 /// unit that the smallest of them asks for: `9.62x12.4x9.62cm`, `120x80x0.4mm`.
-pub fn gauged(s: V3) -> String {
-    let least = s.to_array().into_iter().fold(f32::INFINITY, f32::min);
+pub fn gauged(sides: &[f32]) -> String {
+    let least = sides.iter().copied().fold(f32::INFINITY, f32::min);
     let (unit, per) = if least < 1.0 { ("mm", 10.0) } else if least < 100.0 { ("cm", 1.0) } else { ("m", 0.01) };
-    let [x, y, z] = (s * per).to_array().map(three);
-    format!("{x}x{y}x{z}{unit}")
+    format!("{}{unit}", sides.iter().map(|s| three(s * per)).collect::<Vec<_>>().join("x"))
+}
+
+/// A height in centimetres, to a thousandth of a millimetre at best: `2.5cm`.
+pub fn length(v: f32) -> String {
+    let v = (v * 1e4).round() / 1e4;
+    format!("{}{}cm", if v < 0.0 { "-" } else { "" }, three(v.abs()))
 }
 
 /// How large a file is: `640 B`, `24.7 KB`, `1.23 MB`.
@@ -74,10 +79,11 @@ mod tests {
     /// gauge has.
     #[test]
     fn sizes_keep_three_digits_that_count() {
-        assert_eq!(gauged(V3::new(12.0, 0.04, 8.0)), "120x0.4x80mm");
-        assert_eq!(gauged(V3::new(1.24, 3.45, 0.49)), "12.4x34.5x4.9mm");
-        assert_eq!(gauged(V3::new(9.6249, 12.38, 104.6)), "9.62x12.4x105cm");
-        assert_eq!(gauged(V3::new(1234.4, 250.0, 60_000.0)), "12.3x2.5x600m");
-        assert_eq!(gauged(V3::new(10.0, 0.0, 9.999)), "100x0x100mm");
+        assert_eq!(gauged(&[12.0, 0.04, 8.0]), "120x0.4x80mm");
+        assert_eq!(gauged(&[1.24, 3.45, 0.49]), "12.4x34.5x4.9mm");
+        assert_eq!(gauged(&[9.6249, 12.38, 104.6]), "9.62x12.4x105cm");
+        assert_eq!(gauged(&[1234.4, 250.0, 60_000.0]), "12.3x2.5x600m");
+        assert_eq!(gauged(&[10.0, 0.0, 9.999]), "100x0x100mm");
+        assert_eq!((gauged(&[40.0, 20.0]).as_str(), length(2.5).as_str(), length(-0.251).as_str(), length(-3e-8).as_str()), ("40x20cm", "2.5cm", "-0.251cm", "0cm"));
     }
 }

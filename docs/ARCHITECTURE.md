@@ -18,7 +18,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, coil, film, drips, what soaks in, skin), liquid in vessels (waves, swirl, bubbles, fizz) and bodies in it (buoyancy, splashes), steam and smoke (air on a net, motes, the fog they make), cloth | materials, light, the language |
 | `em-type` | lettering: two faces drawn with a pen from one skeleton, optical spacing, clean outlines | everything else |
 | `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look, titles | how it is made or used |
-| `em-files` | what stands in a scene -> model files for other programs: closed solids, a tree of names, one file for each format | the language, pictures |
+| `em-files` | what stands in a scene -> model files for other programs, and drawings of a cut through it: closed solids, a tree of names, one file for each format | the language, pictures |
 | `em-shade` | surface scattering | scenes, geometry |
 | `em-render` | `render(&Scene, &mut ShotCache, &Settings) -> Frame` | the language |
 | `em-post` | denoise, meter, develop, titles, metrics | the language |
@@ -596,6 +596,21 @@ breakers in `nature`, vowels in `people`, contact and rebound in `foley`, string
 and bars in `instrument`. `score` writes the music by rule and lets its beats fall on
 the cuts. The rain was tuned to field recordings with `examples/texture.rs`, the
 surf to published measurements.
+
+## Files (`em-files`)
+
+`Stage::things` gives what stands there at one moment as a tree of names, and `Model`
+turns that into parts with places, each of a `Body` that all its copies share. A mesh
+for pictures becomes a body in `mend`: corners at one place are one, `sides` pairs
+the faces around an edge by the matter between them, every solid gets corners of its
+own, and what is inside out is turned round. After that a format is one function
+from a model to bytes, with nothing left to decide but what its description asks for.
+`space` holds the unit and the axes of each, `text` its numbers and words, `pack` and
+`zip` what is packed. `read` reads all of them back, in tests only.
+
+A `Cut` is what a height meets of a model: the triangles give outlines, `unite` makes
+one of those of solids that overlap, and `curve` finds in their corners the straight
+lines and the parts of circles that they stand for.
 
 ## Working on it
 

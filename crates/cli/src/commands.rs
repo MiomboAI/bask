@@ -2,7 +2,7 @@
 //! command lines are read by it, `em help` prints it, and what does not fit is
 //! answered from it.
 
-use crate::args::{Args, Form, FILE, FRAMES, NAME, NAMES, PART, PATHS, SECOND, SECONDS, SIZE, WHOLE};
+use crate::args::{Args, Form, FILE, FRAMES, HEIGHT, NAME, NAMES, PART, PATHS, SECOND, SECONDS, SIZE, WHOLE};
 use crate::{bench, card, check, example, film, help, light, save, sheet, sound, words};
 use em_lang::nearest;
 
@@ -136,9 +136,10 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "save",
         takes: Takes::Two("FILE", "OUT"),
-        does: "what stands in the film at one moment as a model for other programs, in the format that OUT ends with",
+        does: "what stands in the film at one moment as a model for other programs, or a cut through it, in the format that OUT ends with",
         options: &[
             Opt::new("only", NAME, "one thing by the name that em check calls it by, stood upright at the origin, or the place"),
+            Opt::new("cut", HEIGHT, "for .svg and .dxf, how far up from the ground, or from the foot of the one thing; otherwise half way up"),
             Opt::new("at", SECOND, "this second of the film, or of the shot if --shot is given; otherwise the middle of the first shot"),
             SHOT,
             THREADS,
