@@ -1,40 +1,85 @@
 //! Flames, smoke and vapour, which have no surface: here they end where little of them is left.
 
-use em_base::{v3, V3x8, LANES, V3};
+use crate::view::View;
+use em_base::{v3, Aabb, Fx8, V3x8, Xf, LANES, V3};
 use em_field::Graph;
 use em_geo::{Mesh, Shape};
 use em_scene::{Item, Material, Scene, Slot, Volume};
 use std::f32::consts::PI;
 use std::sync::Arc;
 
-/// Places at which one looks how dense a cloud is, along its longest side.
-const NET: f32 = 24.0;
-/// It ends where it has this share of its greatest density.
-const END: f32 = 0.1;
+/// Places of a net: enough to find out where in its box a cloud is, and as many as there may be.
+const ROUGH: f32 = 2e4;
+const MOST: f32 = 2e5;
+/// A step is so many times as long as what could be off its place without being seen, which is a pixel and a half.
+const STEP: f32 = 6.0;
+/// It ends where this share of its greatest density is left to the eye, for which sixteen times as much of anything is twice as much.
+const END: f32 = 0.35;
 /// How much of what lies behind it a flame hides, and how much smoke does.
 const FLAME: f32 = 0.7;
 const SMOKE: f32 = 0.3;
 
-/// Something with a surface in the place of every cloud in `scene`.
-pub fn clouds(scene: &Scene) -> Vec<Item> {
-    scene.volumes.iter().filter_map(|v| body(v, scene.time)).collect()
+/// Something with a surface in the place of every cloud of `scene` that is in a picture `w` by `h` pixels large from `view`.
+pub fn clouds(scene: &Scene, view: &View, w: usize, h: usize) -> Vec<Item> {
+    scene.volumes.iter().filter_map(|v| {
+        let place = v.inv.inverse();
+        let step = STEP * view.leeway(&v.bounds.transformed(&place), w, h) / place.mean_scale();
+        if step.is_finite() { body(v, place, step, scene.time) } else { None }
+    }).collect()
 }
 
-fn body(v: &Volume, time: f32) -> Option<Item> {
-    let step = v.bounds.size().max_comp() / NET;
-    // A simulation has a net of its own, as fine as it needs. There is nothing on the outermost places of this one.
-    let own = v.density.on_net(&v.bounds, step, time);
-    let n = (v.bounds.size() / step).to_array().map(|s| s.ceil() as usize + 3);
-    let place = |k: usize| v3((k % n[0]) as f32, (k / n[0] % n[1]) as f32, (k / n[0] / n[1]) as f32) - V3::ONE;
-    let count = n[0] * n[1] * n[2];
-    let eights = (0..count).step_by(LANES).map(|k| own.sample(V3x8::from_lanes(|l| v.bounds.lo + place(k + l) * step)).to_array());
-    let dense: Vec<f32> = eights.flatten().take(count).collect();
-    let most = dense.iter().copied().fold(0.0, f32::max);
-    if most <= 0.0 {
+/// How much there is of a cloud on a net of places, as the eye takes it.
+struct Net {
+    lo: V3,
+    step: f32,
+    n: [usize; 3],
+    dense: Vec<f32>,
+}
+
+impl Net {
+    /// That of `v` within `b`, with a place more on every side.
+    fn new(v: &Volume, b: &Aabb, step: f32, time: f32) -> Net {
+        // A simulation has a net of its own, as fine as it needs.
+        let own = v.density.on_net(b, step, time);
+        let n = (b.size() / step).to_array().map(|s| s.ceil() as usize + 3);
+        let empty = Net { lo: b.lo - V3::splat(step), step, n, dense: vec![] };
+        let count = n[0] * n[1] * n[2];
+        let eights = (0..count).step_by(LANES).map(|k| own.sample(V3x8::from_lanes(|l| empty.place(k + l))).max(Fx8::splat(0.0)));
+        Net { dense: eights.flat_map(|d| d.sqrt().sqrt().to_array()).take(count).collect(), ..empty }
+    }
+
+    fn place(&self, k: usize) -> V3 {
+        let n = &self.n;
+        self.lo + v3((k % n[0]) as f32, (k / n[0] % n[1]) as f32, (k / n[0] / n[1]) as f32) * self.step
+    }
+
+    fn most(&self) -> f32 {
+        self.dense.iter().copied().fold(0.0, f32::max)
+    }
+
+    /// The box around all places where there is more than so much.
+    fn around(&self, level: f32) -> Aabb {
+        let mut b = Aabb::EMPTY;
+        self.dense.iter().enumerate().filter(|d| *d.1 > level).for_each(|(k, _)| b.grow(self.place(k)));
+        b
+    }
+}
+
+/// The surface of `v` with steps as long as `seen`, or longer ones if there would be too many of them.
+fn body(v: &Volume, place: Xf, seen: f32, time: f32) -> Option<Item> {
+    let step = |b: &Aabb, places: f32| (b.size().x * b.size().y * b.size().z / places).cbrt();
+    let mut net = Net::new(v, &v.bounds, step(&v.bounds, ROUGH), time);
+    if net.most() == 0.0 {
         return None;
     }
-    let mut mesh = outside(n, &dense, END * most);
-    mesh.p.iter_mut().for_each(|p| *p = v.bounds.lo + (*p - V3::ONE) * step);
+    // A flame fills a tenth of its box, and only there the net has to be fine.
+    if seen < net.step {
+        let (some, more) = (net.around(0.25 * END * net.most()), V3::splat(net.step));
+        let wide = Aabb::new(some.lo - more, some.hi + more);
+        net = Net::new(v, &wide, seen.max(step(&wide, MOST)), time);
+    }
+    let mut mesh = outside(net.n, &net.dense, END * net.most());
+    mesh.p.iter_mut().for_each(|p| *p = net.lo + *p * net.step);
     mesh.smooth(PI);
     // Smoke has the colour of the light that it sends back, a flame its own.
     let lost = v.scatter + v.absorb;
@@ -47,7 +92,6 @@ fn body(v: &Volume, time: f32) -> Option<Item> {
     let mut g = Graph::default();
     let out = [colour.x, colour.y, colour.z, hides].map(|k| g.k(k));
     let made = Material { program: g.compile(&out), slots: slots.into_iter().chain([Slot::Opacity]).collect(), ..Material::default() };
-    let place = v.inv.inverse();
     (!mesh.tri.is_empty()).then(|| Item { shape: Arc::new(Shape::new(mesh)), xf: [place; 2], materials: vec![Arc::new(made)], id: 0, light: None, no_shadow: true, off_camera: false })
 }
 
@@ -92,7 +136,7 @@ fn outside(n: [usize; 3], dense: &[f32], level: f32) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use em_base::{Aabb, Xf};
+    use crate::view::Lines;
     use em_field::Input;
     use em_scene::Density;
 
@@ -106,7 +150,7 @@ mod tests {
         });
         let (flat, nine) = (g.sum(x, y), g.k(9.0));
         let far = g.sum(flat, z);
-        let dense = g.sub(nine, far);
+        let (dense, none) = (g.sub(nine, far), g.k(0.0));
         let flame = |emit: V3| Volume {
             inv: (Xf::translate(v3(20.0, 5.0, 0.0)) * Xf::scale(V3::splat(2.0))).inverse(),
             bounds: Aabb::new(V3::splat(-4.0), V3::splat(4.0)),
@@ -116,19 +160,31 @@ mod tests {
             g: 0.0,
             emit,
         };
-        let scene = Scene { volumes: vec![flame(v3(900.0, 400.0, 90.0)), flame(V3::ZERO)], ..Scene::default() };
-        let all = clouds(&scene);
+        // The last one has gone out.
+        let gone = Volume { density: Density::Field(Arc::new(g.compile(&[none]))), ..flame(V3::ZERO) };
+        let scene = Scene { volumes: vec![flame(v3(900.0, 400.0, 90.0)), flame(V3::ZERO), gone], ..Scene::default() };
+        // It is 10 cm large, and seen so many pixels large.
+        let from = |pixels: usize, eye: Xf| clouds(&scene, &View { eye, lines: Lines::Meeting(0.5) }, 10 * pixels, 10 * pixels);
+        let there = Xf::translate(v3(-20.0, -5.0, -120.0));
+        let all = from(8, there);
         assert_eq!(all.len(), 2);
-        // It has a tenth of its density where the square of the distance is nine tenths of 9.
-        let (b, r) = (all[0].shape.bounds().transformed(&all[0].xf[0]), 2.0 * (0.9f32 * 9.0).sqrt());
-        assert!((b.center() - v3(20.0, 5.0, 0.0)).len() < 0.1 && (b.size() - V3::splat(2.0 * r)).len() < 0.3, "{b:?}");
+        // It has as little of its density where the square of the distance is nearly 9.
+        let r = 2.0 * ((1.0 - END.powi(4)) * 9.0).sqrt();
+        let off = |all: &[Item]| {
+            let b = all[0].shape.bounds().transformed(&all[0].xf[0]);
+            ((b.center() - v3(20.0, 5.0, 0.0)).len()).max((b.size() - V3::splat(2.0 * r)).max_comp().abs())
+        };
+        // The more of it is seen the finer it is, and where it is not in the picture there is nothing.
+        let near = from(80, there);
+        let count = |all: &[Item]| all[0].shape.mesh.tri.len();
+        assert!(off(&all) < 0.3 && off(&near) < 0.2 && count(&near) > 4 * count(&all), "{} {} {} {}", off(&all), off(&near), count(&all), count(&near));
+        assert!(from(8, Xf::translate(v3(-20.0, -5.0, 120.0))).is_empty());
         // It is closed all around and faces out.
-        let mesh = &all[0].shape.mesh;
-        assert!(all[0].shape.is_whole() && (0..mesh.tri.len()).all(|t| mesh.face_normal(t, 0.0).dot(mesh.p[mesh.tri[t][0] as usize]) > 0.0));
-        assert!(mesh.p.iter().zip(&mesh.n).all(|(p, n)| (p.len() - 0.5 * r).abs() < 0.05 && n.dot(p.norm()) > 0.98));
+        let mesh = &near[0].shape.mesh;
+        assert!(near[0].shape.is_whole() && (0..mesh.tri.len()).all(|t| mesh.face_normal(t, 0.0).dot(mesh.p[mesh.tri[t][0] as usize]) > 0.0));
+        assert!(mesh.p.iter().zip(&mesh.n).all(|(p, n)| (p.len() - 0.5 * r).abs() < 0.06 && n.dot(p.norm()) > 0.97));
         let looks = [0, 1].map(|k| crate::tones::look(&all[k], 0, &crate::tones::places(&all[k].shape.mesh, 1)[0], 0.0, || 1.0));
         assert!(looks[0].tone[3] == 1.0 && looks[0].tone[0] > looks[0].tone[2] && (looks[0].hides - FLAME).abs() < 1e-3, "{looks:?}");
         assert!(looks[1].tone[3] == 0.0 && (looks[1].hides - SMOKE).abs() < 1e-3, "{looks:?}");
-        assert!(clouds(&Scene::default()).is_empty());
     }
 }

@@ -69,7 +69,7 @@ impl Painter {
     /// Get ready to paint what `scene` has in it, seen from `view`, `w` by `h` pixels large.
     pub fn new(scene: &Scene, view: View, style: &Style, w: usize, h: usize) -> Painter {
         let mut faces = vec![];
-        let clouds = clouds(scene);
+        let clouds = clouds(scene, &view, w, h);
         let shown = shown(scene, &clouds, &view, style.cut, w, h);
         let mut layers: Vec<Raster> = (0..=shown.iter().flat_map(|s| s.layers().max()).max().unwrap_or(0)).map(|_| Raster::new(w, h)).collect();
         // Mostly two triangles are one piece.
