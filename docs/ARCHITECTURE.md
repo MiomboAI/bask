@@ -52,8 +52,8 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 (statements to placed objects) with `args` (sorting words and values),
 `skin` (which parts of a thing a remark about its material reaches),
 `place` (relations to positions), `arrange` (rows, scatterings, heaps),
-`cover` (copies set into a surface), `prims` and `forms` (shapes), `curve` (points
-by formula), `worked` (twisting and the like of a whole thing), `shape` (fields
+`cover` (copies set into a surface), `prims`, `forms` and `machines` (shapes), `curve`
+(points by formula), `worked` (twisting and the like of a whole thing), `shape` (fields
 compiled for shapes, bending, relief, sharing),
 `lamps` (emitters, vapour, liquids), `material` (bodies to field programs) ->
 `sims` (physics) -> `stage` (light, air), `look` (exposure, film stock),
@@ -103,6 +103,13 @@ A line is answered for as a whole. `args` keeps every remark about a material wi
 its place on the line; what the surfaces of the finished thing say (`Worn`) is
 compared with it, and a remark that is true of none of them is refused. What goes
 wrong in a definition of the library is told of the author's line that used it.
+`idle` finds the lines about camera and place that another line outdoes.
+
+Whatever takes time or room without end has its most in `limits`, for one statement
+or for a shot, and is refused before the work begins. `sizes` knows what a size can
+be. The author is told where one stands that cannot be, while a definition of the
+library that comes to one gives way: a cup of any size is a cup. Shapes are kept as
+long as there is room; then those go that nothing shows any more.
 
 `names` holds every object of a block; a word stands for the latest object it
 was used for. Values are looked up from the inside out: the block's own, the
