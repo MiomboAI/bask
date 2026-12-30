@@ -1,11 +1,12 @@
 //! What of a scene is in a picture, and how it looks.
 
 use crate::cut::cut;
-use crate::tones::{look, places, Look};
+use crate::tones::{down, look, places, Look, Place};
 use crate::view::{Plate, View};
-use em_base::{v3, Aabb, V3};
-use em_geo::Mesh;
+use em_base::{v3, Aabb, LANES, V3};
+use em_geo::{Few, Mesh};
 use em_scene::{Env, Item, Scene};
+use std::cell::LazyCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -63,6 +64,7 @@ pub fn shown<'a>(scene: &'a Scene, clouds: &'a [Item], view: &View, plane: Optio
         _ => &[],
     };
     let there = scene.items.iter().chain(around).chain(clouds).filter(|i| !i.off_camera && !i.shape.mesh.p.is_empty());
+    let few = LazyCell::new(|| Few::new(scene.items.iter().filter(|i| !i.shape.mesh.p.is_empty()).map(|i| (i.shape.clone(), i.xf[0]))));
     // Copies of a thing have their materials at the same places.
     let mut asked = HashMap::new();
     let mut seen: Vec<(f32, Shown)> = there.filter_map(|item| {
@@ -79,10 +81,13 @@ pub fn shown<'a>(scene: &'a Scene, clouds: &'a [Item], view: &View, plane: Optio
             let (rest, face) = cut(&item.shape.mesh, way, at);
             (rest, if whole { face } else { Mesh::default() })
         });
-        // One looks through both walls of what is hollow, and through a ball on ways of every length: that comes to the same.
-        let through = || {
+        let through = |there: &[Place; LANES]| {
+            if !whole {
+                return down(there, place, &few, bounds.size().len() * place.mean_scale());
+            }
+            // One looks through both walls of what is hollow, and through a ball on ways of every length: that comes to the same.
             let (volume, area) = item.shape.mesh.measure(place);
-            if whole { 4.0 * volume / area.max(1e-9) } else { 0.0 }
+            4.0 * volume / area.max(1e-9)
         };
         let count = item.materials.len();
         let places = asked.entry((Arc::as_ptr(&item.shape), count)).or_insert_with(|| places(&item.shape.mesh, count));

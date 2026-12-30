@@ -1,9 +1,9 @@
 //! What colour a material has in a plain picture.
 
 use em_base::color::linear_to_srgb;
-use em_base::{hash, v3, LANES, V3};
+use em_base::{hash, v3, Xf, LANES, V3};
 use em_field::Input;
-use em_geo::Mesh;
+use em_geo::{Few, Mesh};
 use em_scene::{Item, Slot};
 use std::array::from_fn;
 
@@ -41,8 +41,10 @@ const WATER: V3 = V3::new(0.014, 0.050, 0.075);
 /// Nothing else that is not clear bends light as little as water does.
 const WET: f32 = 1.34;
 
-/// Of so many places the lightest and the darkest do not count: a little foam makes no sea white, and marks on it no bark black.
+/// Of so many places the lightest and the darkest do not count: the dark marks on a birch do not make it dark.
 const RARE: usize = LANES / 4;
+/// What takes no more of the light than this on the longest way through it is as clear as nothing.
+const FAINT: f32 = 0.05;
 
 /// A place on a surface: where it is, which way it faces, its surface coordinates, and how far around it reaches what it stands for:
 /// halfway to the nearest of the others.
@@ -92,9 +94,21 @@ fn on(mesh: &Mesh, these: impl Iterator<Item = usize>) -> [Place; LANES] {
     all
 }
 
-/// How material number `slot` of something looks at a time, given places that have it, if light goes through it for so many cm: a pattern
-/// is as light as all of it together.
-pub fn look(item: &Item, slot: usize, there: &Option<[Place; LANES]>, time: f32, through: impl Fn() -> f32) -> Look {
+/// How far light goes, in cm, through a skin of something clear at `place` that is open where it lies on something: from these places
+/// down to what there is of all the others, and back. Where it is farther than `most` it has slipped out at the rim.
+pub fn down(there: &[Place; LANES], place: &Xf, others: &Few, most: f32) -> f32 {
+    let back = place.inverse();
+    let deep: Vec<f32> = there.iter().filter_map(|a| {
+        let way = -back.normal_by_inverse(a.n).norm();
+        // It begins a little below the skin, not to meet that.
+        others.first(place.point(a.p) + way * 0.01, way).filter(|far| *far < most)
+    }).collect();
+    2.0 * deep.iter().sum::<f32>() / deep.len().max(1) as f32
+}
+
+/// How material number `slot` of something looks at a time, given places that have it. `through` tells how far it is, in cm, through
+/// it from these.
+pub fn look(item: &Item, slot: usize, there: &Option<[Place; LANES]>, time: f32, through: impl Fn(&[Place; LANES]) -> f32) -> Look {
     let Some(there) = there else { return Look { tone: NOWHERE, hides: 0.0 } };
     let m = &item.materials[slot];
     let (place, back) = (&item.xf[0], item.xf[0].inverse());
@@ -139,16 +153,22 @@ pub fn look(item: &Item, slot: usize, there: &Option<[Place; LANES]>, time: f32,
     let (red, green, blue, clear) = (of(Slot::ColorR), of(Slot::ColorG), of(Slot::ColorB), mean(Slot::Clear));
     let mut colours: [V3; LANES] = from_fn(|l| v3(red[l], green[l], blue[l]));
     colours.sort_unstable_by(|a, b| a.luma().total_cmp(&b.luma()));
-    let own = colours[RARE..LANES - RARE].iter().fold(V3::ZERO, |sum, c| sum + *c) / (LANES - 2 * RARE) as f32;
+    // Foam lies on water and is not its colour: that is where there is the least of it.
+    let wet = clear == 0.0 && m.ior < WET;
+    let common = if wet { &colours[..1] } else { &colours[RARE..LANES - RARE] };
+    let own = common.iter().fold(V3::ZERO, |sum, c| sum + *c) / common.len() as f32;
+    let own = if wet { own.max(WATER) } else { own };
     let (left, passes) = match m.interior.filter(|_| clear > 0.0) {
         Some(i) => {
-            let (far, lightest) = (through(), i.absorb.x.min(i.absorb.y).min(i.absorb.z));
+            // What comes out of a liquid has mostly been thrown back inside of it once.
+            let longest = 2.0 * item.shape.bounds().size().len() * place.mean_scale();
+            let far = if (i.absorb + i.scatter).max_comp() * longest > FAINT { 2.0 * through(there) } else { 0.0 };
+            let lightest = i.absorb.x.min(i.absorb.y).min(i.absorb.z);
             let after = |lost: V3, far: f32| lost.map(|l| (-l * far).exp());
             (after(i.absorb, far.min(-LEFT.ln() / lightest.max(1e-6))), after(i.absorb + i.scatter, far).luma())
         }
         None => (V3::ONE, 1.0),
     };
-    let own = if clear == 0.0 && m.ior < WET { own.max(WATER) } else { own };
     let [r, g, b] = screen(own * V3::ONE.mix(left, clear));
     Look { tone: [r, g, b, 0.0], hides: hides * most(1.0 - clear * passes * (1.0 - VEIL), LIQUID) }
 }
@@ -166,19 +186,18 @@ fn screen(c: V3) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use em_base::Xf;
     use em_field::{Bin, Graph, Pattern, Tex, N};
     use em_geo::{shapes, Shape};
     use em_scene::{Material, Medium};
     use std::sync::Arc;
 
-    /// How number `slot` of the three materials of `mesh` looks, all of which are the same, if light goes through it for 5 cm.
+    /// How number `slot` of the three materials of `mesh` looks, all of which are the same, if it is 2.5 cm through it.
     fn seen(mesh: Mesh, slot: usize, slots: &[Slot], make: &dyn Fn(&mut Graph) -> Vec<N>, other: Material) -> Look {
         let mut g = Graph::default();
         let out = make(&mut g);
         let made = Arc::new(Material { program: g.compile(&out), slots: slots.to_vec(), ..other });
         let item = Item { shape: Arc::new(Shape::new(mesh)), xf: [Xf::ID; 2], materials: vec![made; 3], id: 1, light: None, no_shadow: false, off_camera: false };
-        look(&item, slot, &places(&item.shape.mesh, 3)[slot], 0.0, || 5.0)
+        look(&item, slot, &places(&item.shape.mesh, 3)[slot], 0.0, |_| 2.5)
     }
 
     /// A block 10 cm large.
@@ -262,6 +281,29 @@ mod tests {
         let (brook, foam, lacquer) = (dark(1.333, 0.01), dark(1.333, 0.8), dark(1.5, 0.01));
         assert!(brook[2] > 1.3 * brook[0] && lacquer[2] == lacquer[0], "{brook:?} {lacquer:?}");
         assert!(foam[0] > 0.8 && foam[2] == foam[0], "{foam:?}");
+        // Foam on most of it does not make it grey.
+        let specks = seen(block(), 0, &[Slot::ColorR, Slot::ColorG, Slot::ColorB], &|g| vec![more(Input::Z, -2.0)(g)[0]; 3], Material { ior: 1.333, ..Material::default() });
+        assert_eq!(specks.tone, dark(1.333, 0.0));
+    }
+
+    /// Of syrup on a table there is only the skin: light goes down to the table and back.
+    #[test]
+    fn what_is_open_below_is_as_deep_as_what_it_lies_on() {
+        let amber = Some(Medium { absorb: v3(0.1, 0.3, 1.5), ..Medium::VACUUM });
+        let (slab, place) = (|deep: f32| shapes::rounded_box(v3(40.0, deep, 40.0), 0.0, 1), Xf::translate(v3(100.0, 70.0, 0.0)));
+        let mut skin = slab(1.0);
+        let below = |t: &[u32; 3]| t.iter().all(|k| skin.p[*k as usize].y < 0.01);
+        skin.tri = skin.tri.iter().copied().filter(|t| !below(t)).collect();
+        let table = Few::new([(Arc::new(Shape::new(slab(5.0))), Xf::translate(v3(0.0, -5.0, 0.0)) * place)].into_iter());
+        let of = |mesh: Mesh, far: &dyn Fn(&[Place; LANES]) -> f32| {
+            let mut g = Graph::default();
+            let one = [g.k(1.0)];
+            let made = Arc::new(Material { program: g.compile(&one), slots: vec![Slot::Clear], interior: amber, ..Material::default() });
+            let item = Item { shape: Arc::new(Shape::new(mesh)), xf: [place; 2], materials: vec![made], id: 1, light: None, no_shadow: false, off_camera: false };
+            look(&item, 0, &places(&item.shape.mesh, 1)[0], 0.0, far)
+        };
+        let (open, whole) = (of(skin, &|there| down(there, &place, &table, 50.0)), of(slab(1.0), &|_| 2.0));
+        assert!((0..3).all(|k| (open.tone[k] - whole.tone[k]).abs() < 0.03) && open.tone[0] > open.tone[2] + 0.3, "{open:?} {whole:?}");
     }
 
     #[test]
