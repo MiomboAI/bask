@@ -49,10 +49,11 @@ memory and, on 8 cores, about a quarter of an hour, or 9 to 11 GB and about an h
 [in full HD](https://github.com/derekblair/emulsion/releases/download/films/last-light-1080p.mp4)
 (130 MB). [Windows, and more to try](#try-it).
 
-The pictures are made to pass for photographs, and [do not yet](#where-it-stands): on 30
-December 39 AI judges saw one pair each, a picture of lamps at night, out of focus, beside
-a photograph, and 32 of them picked out ours. AI agents wrote the renderer, the language
-and the texts of the films; no AI runs when a film is rendered.
+The pictures are made to pass for photographs, and [are not there yet](#where-it-stands): on
+30 December 39 AI judges saw one pair each, a picture of lamps at night, out of focus, beside
+a photograph, and 23 of them picked out ours. Guessing would have given 19 or 20, and the
+version before was picked out 32 times. AI agents wrote the renderer, the language and the
+texts of the films; no AI runs when a film is rendered.
 
 No agent? [Install it and try it by hand](#try-it). Otherwise paste this to your coding
 agent, with your film in the last line:
@@ -225,7 +226,7 @@ https://github.com/user-attachments/assets/c4b8da5e-a37d-4511-881d-b37c09b4c742
 
 ## Where it stands
 
-**Its pictures do not pass for photographs yet.** To find out, an AI judge gets one of our
+**Its pictures have not passed for photographs yet.** To find out, an AI judge gets one of our
 stills beside a photograph of the same kind of thing and says which of the two was
 rendered. Guessing would name ours in half of the pairs. Since 28 December these are lamps
 at night, wholly out of focus: nothing in the picture is sharp, and nothing but lights can
@@ -237,31 +238,42 @@ be recognised.
 | The 24 pairs of round six again, one pair to a judge | 13 of 24 | 15 of 24 |
 | Round seven, 24 new scenes of a later version, one pair to a judge | 20 of 24 | 19 of 24 |
 | Round eight, 39 new scenes of a still later one, one pair to a judge | 29 of 39 | 32 of 39 |
+| Round nine, 39 new scenes of the next one, one pair to a judge | 21 of 39 | 23 of 39 |
 
 A dozen pairs at once let a judge learn what ours have in common. With one pair each they
 have only the picture, and that is how the test will be held; the answer after the closer
-look counts. Later versions have not done better. Before round eight we wrote down what
-would follow: on to the next step with 21 or fewer named, back to work with 27 or more. It
-was 32. (The first work was to be a comparison of two of our own versions; we first counted
-what our pictures show and photographs do not, without judges.) In that round nothing had
-been fitted to 21 of the photographs, and beside those 18 of ours were named both times. In
-an older round with five subjects judges named lamps in trees in 3 of 6 pairs at a glance
-and in 4 after a closer look, the pool and the sunset in 5 of 6, and two other pictures of
-the sea every time.
+look counts. After round eight other sessions counted what photographs of such lamps show
+and ours did not: dust, rings and streaks in the discs, rims brighter on one side, lamps half
+hidden. We built that. In round nine 23 were named, and guessing gives 19 or 20. That proves
+nothing yet: with 39 pairs any share from 43 to 73 in 100 fits. No scene had been set like 21
+of the photographs, which both rounds share, though for round nine they had helped to say how
+often dust or rings come; beside them 18 of ours were named in round eight and 10 in round
+nine.
+
+Before a round we write down what will follow: on to the next step with 21 or fewer named,
+back to work with 27 or more, and in between twelve pictures of the round before beside
+photographs of this one, to see whether our pictures have changed or only the luck. Of those
+twelve 8 were named, and of the new ones beside the same photographs 5. So this subject gets
+one more round. In an older round with five subjects judges named lamps in trees in 3 of 6
+pairs at a glance and in 4 after a closer look, the pool and the sunset in 5 of 6, and two
+other pictures of the sea every time.
 
 The judges are fresh sessions of Claude Opus 5.6, the model that also wrote most of the
 program. All rounds so far were rehearsals, most of them with photographs that earlier
 versions had met, and with renders of versions that are not released yet. Nobody chose the
 pictures, but a program draws some of them again when they lie outside of what photographs
 show: five of twelve in the fifth round, two of the twelve new ones in the sixth, three of
-24 in the seventh, 21 of 39 in the eighth. No person and no model of another maker has
-judged yet, and the judged pictures are not in this repository. [The rules](evals/README.md)
+24 in the seventh, 21 of 39 in the eighth, 11 of 39 in the ninth. Those of the ninth were
+made anew several times before a judge saw any, after other sessions had counted twice what
+is in them. No person and no model of another maker has judged yet, and the judged
+pictures are not in this repository. [The rules](evals/README.md)
 say what has to happen before we claim that judges cannot tell.
 
-What gives it away most, say the judges: things are too clean and too much alike. The discs
-of our lamps are too evenly filled: those in photographs show more dust, rings, streaks and
-uneven rims. Nothing lies on the floor of the pool, waves come in even rows, and the bark
-looks the same on every trunk.
+What gives it away most, say the judges: things are too clean and too much alike. Of two
+pictures of lamps they take the one with the cleaner, more equal discs on the emptier ground
+for ours; a speck of dust that moves a little from disc to disc speaks for a photograph.
+Nothing lies on the floor of the pool, waves come in even rows, and the bark looks the same
+on every trunk.
 
 | | Now |
 |---|---|
@@ -281,7 +293,7 @@ yet.
 
 | Question | Latest result |
 |---|---|
-| Can a judge tell its pictures from photographs? | mostly: lamps at night, out of focus, in 32 of 39 pairs on 30 December, with one pair to a judge, and in all 24 of the sixth round by judges who saw a dozen pairs; five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
+| Can a judge tell its pictures from photographs? | lamps at night, out of focus, in 23 of 39 pairs on 30 December, with one pair to a judge, where guessing gives 19 or 20; in 32 of 39 in the round before; in all 24 of the sixth round by judges who saw a dozen pairs; five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief. Measured on 27 December, before the first release and the one-line install, and not since |
 | What do others do better? | beside [Sculta](https://github.com/wrong-nebula/sculta), which makes exact solid models from short texts, and [Jolteon](https://github.com/wrong-nebula/jolteon), which lights and renders them, it lost four of nine comparisons and won three, in both of two full runs. Above all, a first look takes them less than a quarter of our time, with their quickest settings far less still, and less than a third of our memory. [The board](evals/duel/BOARD.md) has all nine |
 | How far are its pictures from its own exact ones, made with very many light paths? | 39.5 dB (PSNR, more is closer) on average over ten small test scenes with 16 light paths per pixel, on 29 December 2026 |
