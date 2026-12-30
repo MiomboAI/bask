@@ -2,7 +2,7 @@
 //! triangles or by its true faces, or a cut through it as a drawing.
 
 use crate::args::Args;
-use crate::phrase::{bytes, few, gauged, length, many, percent};
+use crate::phrase::{bytes, few, length, many, percent, size};
 use crate::sheet::moments;
 use crate::source::Source;
 use em_base::V3;
@@ -95,15 +95,15 @@ fn whole(args: &Args, out: &str, format: &Format) -> Result<(), String> {
         let other = if format.shares { "" } else { "; a .glb has copies only once" };
         return Err(format!("{out}: {} triangles are too many, {} is the most: take one thing with --only NAME{other}", many(triangles), many(MOST)));
     }
-    let mut size = write(Path::new(out), &(format.write)(&model))?;
+    let mut written = write(Path::new(out), &(format.write)(&model))?;
     let mut also = String::new();
     if let Some((ending, make)) = format.beside {
         let path = beside(out, &model, ending);
-        size += write(&path, &make(&model))?;
+        written += write(&path, &make(&model))?;
         also = format!(" and {}", path.display());
     }
     let count = counted(model.placed().count(), "part");
-    say!("{out}{also}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), gauged(&model.bounds().size().to_array()), bytes(size), (format.unit)(&model), without(&besides));
+    say!("{out}{also}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), size(&model.bounds().size().to_array()), bytes(written), (format.unit)(&model), without(&besides));
     if !format.joins {
         unsound(&model).iter().for_each(|line| say!("  {line}"));
     }
@@ -118,10 +118,10 @@ fn exact(args: &Args, out: &str) -> Result<(), String> {
     if faces > FACES {
         return Err(format!("{out}: {} faces are too many, {} is the most: take one thing with --only NAME, or a .3mf", many(faces), many(FACES)));
     }
-    let size = write(Path::new(out), &step(&exact))?;
+    let written = write(Path::new(out), &step(&exact))?;
     let count = counted(model.placed().count(), "part");
     let smooth = if smooth > 0 { format!(" and {} free-form", many(smooth)) } else { String::new() };
-    say!("{out}: {count}, {}, {} of them round{smooth}, {}, {}; in mm{}", counted(faces, "face"), many(round), gauged(&model.bounds().size().to_array()), bytes(size), without(&besides));
+    say!("{out}: {count}, {}, {} of them round{smooth}, {}, {}; in mm{}", counted(faces, "face"), many(round), size(&model.bounds().size().to_array()), bytes(written), without(&besides));
     unsound(&model).iter().for_each(|line| say!("  {line}"));
     Ok(())
 }
@@ -133,15 +133,15 @@ fn cut(args: &Args, out: &str, drawing: &Drawing) -> Result<(), String> {
     let at = args.length("cut").unwrap_or_else(|| reach.center().y);
     let cut = Cut::new(&model, at as f64);
     if cut.parts.is_empty() {
-        return Err(format!("{}: nothing to cut at {}, all of it is between {} and {}", args.file(), length(at), length(reach.lo.y), length(reach.hi.y)));
+        return Err(format!("{}: nothing to cut at {}, all of it is between {} and {}", args.file(), length(&[at]), length(&[reach.lo.y]), length(&[reach.hi.y])));
     }
-    let size = write(Path::new(out), &(drawing.write)(&cut))?;
+    let written = write(Path::new(out), &(drawing.write)(&cut))?;
     let curves: Vec<&Curve> = cut.parts.iter().flat_map(|p| &p.curves).collect();
     let circles = curves.iter().filter(|c| matches!(c, Curve::Circle { .. })).count();
     let lines = format!("{}, {} of them round", counted(curves.len(), "outline"), many(circles));
     let [lo, hi] = cut.bounds();
     let sides = [hi[0] - lo[0], hi[1] - lo[1]].map(|v| v as f32);
-    say!("{out}: {}, {lines}, {}, {}; in mm, cut at {}{}", counted(cut.parts.len(), "part"), gauged(&sides), bytes(size), length(at), without(&besides));
+    say!("{out}: {}, {lines}, {}, {}; in mm, cut at {}{}", counted(cut.parts.len(), "part"), size(&sides), bytes(written), length(&[at]), without(&besides));
     Ok(())
 }
 

@@ -9,6 +9,7 @@ use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use crate::material::{Mat, MatRef};
 use crate::place::Level;
+use crate::sizes::told;
 use crate::value::Val;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::Shape;
@@ -277,7 +278,7 @@ impl Builder<'_> {
         let share = match level {
             Level::Share(k) => k,
             Level::Deep(d) if d <= inside.deep => d / inside.deep,
-            Level::Deep(d) => return err(at, format!("it is {:.1} cm deep inside, so there is no room for {d} cm of {}", inside.deep, mat.name)),
+            Level::Deep(d) => return err(at, format!("it is {} cm deep inside, so there is no room for {} cm of {}", told(inside.deep), told(d), mat.name)),
         };
         let y = inside.deep * share.clamp(0.02, 0.99);
         let key = [y, inside.foot.x, inside.foot.z].iter().fold(Arc::as_ptr(&inside) as u64, |k, v| hash::combine64(k, v.to_bits() as u64));

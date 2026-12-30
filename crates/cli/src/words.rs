@@ -43,7 +43,7 @@ fn explain(film: &Film, word: &str) -> Vec<String> {
     vec![format!("{word}: no such word; {near}")]
 }
 
-/// `mug: thing, 12x10x9 cm. A mug with a handle.`, what it takes, and what it
+/// `mug: thing, 11.7x9.8x8.4cm. A mug with a handle.`, what it takes, and what it
 /// is made of.
 fn entry(word: &str, e: &Entry) -> Vec<String> {
     let kind = match e.kind {
@@ -56,7 +56,7 @@ fn entry(word: &str, e: &Entry) -> Vec<String> {
         Kind::Color => "colour",
     };
     let parent = e.parent.as_ref().map(|p| format!(", a kind of {p}"));
-    let extent = e.built.as_ref().map(|b| format!(", {}", size(b.size)));
+    let extent = e.built.as_ref().map(|b| format!(", {}", size(&b.size.to_array())));
     let about = (!e.about.is_empty()).then(|| format!(". {}", e.about));
     let head = [Some(format!("{word}: {kind}")), parent, extent, about].into_iter().flatten().collect();
     let takes = match (e.kind, &e.takes[..]) {

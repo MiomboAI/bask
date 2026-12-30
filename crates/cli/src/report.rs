@@ -2,7 +2,7 @@
 //! every word: what lights it, what is in the picture, what happens in it, and
 //! what is probably not meant.
 
-use crate::phrase::{few, short, size, whole};
+use crate::phrase::{few, length, short, size, whole};
 use em_base::V3;
 use em_lang::{Adrift, Clash, Event, Lighting, Missed, Off, Rest, Sight, Survey, What};
 
@@ -38,10 +38,10 @@ pub fn light(l: &Lighting) -> String {
     [few(&near), far.join(", ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("; ")
 }
 
-/// `mug, white glaze, 9x10x11cm centre 62%h sharp, at the end left 74%h`
+/// `mug, white glaze, 9.2x10x11.4cm centre 62%h sharp, at the end left 74%h`
 pub fn sight(o: &Sight, end: Option<&Sight>) -> String {
     let stuff = if o.stuff.is_empty() { String::new() } else { format!(", {}", o.stuff) };
-    let mut s = format!("{}{stuff}, {} {}", o.name, size(o.size), framing(o));
+    let mut s = format!("{}{stuff}, {} {}", o.name, size(&o.size.to_array()), framing(o));
     match end {
         None => s += ", leaves the frame",
         Some(e) if (e.height() / o.height() - 1.0).abs() > 0.08 || e.place() != o.place() => {
@@ -132,16 +132,9 @@ fn footing(a: &Adrift) -> String {
     let cure = |drawn: &str| if a.drawn { drawn.to_string() } else { "without a height it stands there".into() };
     match &a.off {
         Off::Above(None) => format!("{} hangs in the air, there is nothing under it", a.name),
-        Off::Above(Some((by, on))) => format!("{} hangs {} cm above {on}: {}", a.name, short(tenth(*by)), cure("it is drawn that high above its own y 0")),
-        Off::In(by, tall, on) => {
-            format!("{} is {} of {} cm deep in {on}: {}", a.name, short(tenth(*by)), short(tenth(*tall)), cure("it is drawn below its own y 0"))
-        }
+        Off::Above(Some((by, on))) => format!("{} hangs {} above {on}: {}", a.name, length(&[*by]), cure("it is drawn that high above its own y 0")),
+        Off::In(by, tall, on) => format!("{} is {} deep in {on}: {}", a.name, length(&[*by, *tall]), cure("it is drawn below its own y 0")),
     }
-}
-
-/// To a tenth of a centimetre, and what is small to a hundredth.
-fn tenth(v: f32) -> f32 {
-    if v < 1.0 { v } else { (v * 10.0).round() / 10.0 }
 }
 
 /// What is probably not meant.
@@ -151,7 +144,7 @@ pub fn complaints(v: &Survey) -> Vec<String> {
     let told = |c: &&Clash| v.adrift.iter().any(|a| matches!(&a.off, Off::In(_, _, on) if [&c.a, &c.b].contains(&&a.name) && [&c.a, &c.b].contains(&on)));
     let cuts = match &v.collisions.iter().filter(|c| !told(c)).collect::<Vec<_>>()[..] {
         [] => None,
-        [c] => Some(format!("{} and {} cut through each other, {} cm along {}", c.a, c.b, short(tenth(c.deep)), c.along)),
+        [c] => Some(format!("{} and {} cut through each other, {} along {}", c.a, c.b, length(&[c.deep]), c.along)),
         all => {
             let pairs: Vec<_> = all.iter().map(|c| format!("{} + {}", c.a, c.b)).collect();
             Some(format!("cut through each other: {}", few(&pairs)))
@@ -274,7 +267,7 @@ mod tests {
         let slips = [
             (film("b = ball 20 blue at 60,25,0", SHOT), "b hangs 25 cm above the floor: without a height it stands there"),
             (film("b = box 30 blue at 60,-15,0", SHOT), "b is 15 of 30 cm deep in the floor: without a height it stands there"),
-            (film("b = tube 60,9,-20 60,9,20 radius 9\nc = tube -60,0,-20 -60,0,20 radius 9", SHOT), "c is 9.1 of 18 cm deep in the table: it is drawn below its own y 0"),
+            (film("b = tube 60,9,-20 60,9,20 radius 9\nc = tube -60,0,-20 -60,0,20 radius 9", SHOT), "c is 9.05 of 18 cm deep in the table: it is drawn below its own y 0"),
             (film("b = ball 20 blue at 400,0", SHOT), "not in the picture: b"),
             (film("b = ball 8 blue at 0,-40", "shot 1s 50mm level front on a"), "hidden: b behind a"),
             (film("b = ball 20 blue at 25,0", SHOT), "a and b cut through each other, 14"),

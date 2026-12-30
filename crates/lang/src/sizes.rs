@@ -124,7 +124,7 @@ pub(crate) fn no_less(v: &Val) -> Val {
 }
 
 /// A number as one would write it down, with the three digits that count.
-pub(crate) fn told(v: f32) -> String {
+pub fn told(v: f32) -> String {
     let size = v.abs();
     if size > 0.0 && !(1e-4..1e9).contains(&size) {
         return format!("{v:e}");
