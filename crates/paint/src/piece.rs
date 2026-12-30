@@ -43,9 +43,10 @@ impl Samples {
         Samples { near: [Fx8::zero(); LINES], what: [Ix8::splat(0); LINES] }
     }
 
-    /// What there would be left of it if everything went on as it is at the left end of each line.
-    pub fn first(&self) -> Samples {
-        Samples { near: self.near.map(|n| Fx8::splat(n.lane(0))), what: self.what.map(|w| Ix8::splat(w.to_array()[0])) }
+    /// What there would be left of it in a mirror: the second pixel comes before the first.
+    pub fn mirrored(&self) -> Samples {
+        let from = |l: usize| (LANES - l) % LANES;
+        Samples { near: self.near.map(|n| Fx8::from_array(from_fn(|l| n.lane(from(l))))), what: self.what.map(|w| Ix8::from_array(from_fn(|l| w.to_array()[from(l)]))) }
     }
 }
 

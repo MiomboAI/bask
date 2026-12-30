@@ -399,6 +399,35 @@ mod tests {
         assert!(block.iter().any(|c| is_ink(*c)), "{block:?}");
     }
 
+    /// Something rough has as much ink on it where it runs out of the picture as anywhere.
+    #[test]
+    fn what_is_uneven_is_no_darker_at_the_edges() {
+        // Its corners are a pixel apart from each other, and none of them lies as high as the next.
+        let (wide, high) = (200i32, 120i32);
+        let rise = |x: i32, y: i32| (em_base::hash::mix32((y * 1000 + x) as u32) & 1023) as f32 / 1023.0;
+        let mut mesh = Mesh::default();
+        for (y, x) in (0..high).flat_map(|y| (0..wide).map(move |x| (y, x))) {
+            mesh.p.push(v3((x - wide / 2) as f32, (y - high / 2) as f32, rise(x, y)));
+            mesh.n.push(v3(rise(x - 1, y) - rise(x + 1, y), rise(x, y - 1) - rise(x, y + 1), 2.0).norm());
+            if x + 1 < wide && y + 1 < high {
+                let a = (y * wide + x) as u32;
+                let (b, c, d) = (a + 1, a + 1 + wide as u32, a + wide as u32);
+                mesh.tri.extend([[a, b, c], [a, c, d]]);
+            }
+        }
+        let all = painted(vec![thing(mesh, Xf::ID, RED)], from(80.0));
+        let mean = |of: &dyn Fn(usize, usize) -> bool| {
+            let some: Vec<f32> = (0..W * H).filter(|k| of(k % W, k / W)).map(|k| all[k][0] as f32).collect();
+            some.iter().sum::<f32>() / some.len() as f32
+        };
+        let inside = mean(&|x, y| (10..W - 10).contains(&x) && (10..H - 10).contains(&y));
+        for k in 0..3 {
+            for (edge, name) in [(mean(&|_, y| y == k), "row"), (mean(&|x, _| x == k), "column")] {
+                assert!((edge - inside).abs() < 0.05 * inside, "{edge} in {name} {k}, {inside} inside");
+            }
+        }
+    }
+
     /// Threads side by side, each of them less than a pixel wide: one sees their colour and not only ink.
     #[test]
     fn lines_too_close_to_be_told_apart_fade() {

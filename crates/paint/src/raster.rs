@@ -93,14 +93,20 @@ pub struct Around<'a> {
     pub flat: bool,
 }
 
-/// A row that is known, and where its first block is kept, that of the row above and that of the one above it. Over the edge of the
-/// picture there is the same as at it.
+/// A row that is known, and where its first block is kept.
+#[derive(Copy, Clone)]
+struct Known {
+    y: usize,
+    at: usize,
+}
+
+/// A row, the one above it and the one above that. Over the edge of the picture it goes on as in a mirror: what is uneven has as many
+/// lines on it there as anywhere.
 #[derive(Copy, Clone)]
 pub struct Row {
-    y: usize,
-    own: usize,
-    above: usize,
-    next: usize,
+    own: Known,
+    above: Known,
+    next: Known,
 }
 
 impl Raster {
@@ -184,7 +190,11 @@ impl Raster {
 
     #[inline(always)]
     pub fn row(&self, row: usize) -> Row {
-        Row { y: row, own: self.at(row), above: self.at(row.saturating_sub(1)), next: self.at(row.saturating_sub(2)) }
+        let up = |by: usize| {
+            let y = row.abs_diff(by).min(self.h - 1);
+            Known { y, at: self.at(y) }
+        };
+        Row { own: up(0), above: up(1), next: up(2) }
     }
 
     /// Paint the next band and tell its rows. None if the picture is complete.
@@ -381,7 +391,7 @@ impl Raster {
     /// or above, and which piece that is.
     #[inline(always)]
     pub fn run(&self, row: Row, block: usize, depth: Depth) -> (usize, &Piece) {
-        let (here, up) = (row.own + block, row.above + block);
+        let (here, up) = (row.own.at + block, row.above.at + block);
         let id = self.whole[here];
         if id == NONE || (block > 0 && self.whole[here - 1] != id && !self.goes_on(id, row, block, depth, true)) {
             return (0, &self.ready[NOTHING as usize]);
@@ -409,8 +419,8 @@ impl Raster {
         if !p.flat {
             return false;
         }
-        let (at, x, y) = if left { (row.own + block - 1, block - 1, row.y) } else { (row.above + block, block, row.y - 1) };
-        let (x, y) = ((x * LANES) as f32, y as f32);
+        let (row, block) = if left { (row.own, block - 1) } else { (row.above, block) };
+        let (at, x, y) = (row.at + block, (block * LANES) as f32, row.y as f32);
         let other = self.whole[at];
         // Half a pixel nearer or farther is no step.
         let step = 0.5 * depth.pixel(p.nearest_corner());
@@ -431,14 +441,15 @@ impl Raster {
     /// The samples of a block.
     #[inline(always)]
     pub fn samples(&mut self, row: Row, block: usize) -> &Samples {
-        self.known(row.own + block, block, row.y)
+        self.known(row.own, block)
     }
 
-    /// The samples of a block that is kept `at`, which one piece may fill.
+    /// The samples of a block, which one piece may fill.
     #[inline(always)]
-    fn known(&mut self, at: usize, block: usize, row: usize) -> &Samples {
+    fn known(&mut self, row: Known, block: usize) -> &Samples {
+        let at = row.at + block;
         if self.whole[at] != NONE {
-            self.lay(at, block, row);
+            self.lay(at, block, row.y);
         }
         &self.samples[at]
     }
@@ -446,14 +457,14 @@ impl Raster {
     /// The samples of a block and of those that count for its edges.
     #[inline(always)]
     pub fn around(&mut self, row: Row, block: usize) -> Around<'_> {
-        let (own, above, next) = (row.own + block, row.above + block, row.next + block);
-        self.known(next, block, row.y.saturating_sub(2));
-        self.known(above, block, row.y.saturating_sub(1));
-        self.known(own, block, row.y);
+        self.known(row.next, block);
+        self.known(row.above, block);
+        self.known(row.own, block);
+        let [own, above, next] = [row.own, row.above, row.next].map(|r| r.at + block);
         if block > 0 {
-            self.known(own - 1, block - 1, row.y);
+            self.known(row.own, block - 1);
         } else {
-            self.samples[own - 1] = self.samples[own].first();
+            self.samples[own - 1] = self.samples[own].mirrored();
         }
         let id = self.whole[own];
         let flat = if id == NONE { self.flat[own] } else { self.ready[id as usize].flat };
