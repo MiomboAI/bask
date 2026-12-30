@@ -180,6 +180,6 @@ mod tests {
         assert_eq!(all.len(), 3, "{all:?}");
         assert!(all[0].starts_with("13:7") && all[0].contains("'#f00' would change nothing"), "{all:?}");
         assert!(all[1].starts_with("15:14") && all[1].contains("chest does not know 'board'"), "{all:?}");
-        assert!(all[2].starts_with("16:7") && all[2].contains("'wet' would change nothing of flame (it takes h draught)"), "{all:?}");
+        assert!(all[2].starts_with("16:7") && all[2].contains("'wet' would change nothing of flame (it takes h draught lean)"), "{all:?}");
     }
 }

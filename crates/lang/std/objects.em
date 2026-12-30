@@ -141,50 +141,64 @@ mat candlewax h=10 r=3.6 kind=0 deep=1 way=.36 color=rgb(.90,.825,.67)
   d = len(p.x,p.z)
   a = atan(p.z,p.x)*r
   pool = step(d,r-.5)*step(h-1.3*deep,p.y)
+  // The flame has made the rim wet, here further down than there.
+  wet = smooth(h-1-.5*sfbm((a*.5,kind,1),2),h-.35,p.y)*smooth(-.23,.37,sfbm((a*.35,kind+5,p.y*.6),2))*(1-pool)
   c = floor(a/2.1)
   run = step(.72,cellid((c+.5,3,kind)))*smooth(.55,.1,abs(a-(c+.5)*2.1)+.12*sfbm(p*.6+kind,2))*smooth(0,1.5,p.y-h*(.95-.8*cellid((c+.5,7,kind))))
   // Molten it is clearer and deeper in colour.
   color = mix(color*(1+.03*sfbm(p*.3,3)),color^1.4,pool)
-  rough = mix(.42+.1*sfbm(p*.9,3),.02,pool)
-  coat = pool
-  coatrough = .02
+  rough = mix(mix(.42+.1*sfbm(p*.9,3),.13,wet),.02,pool)
+  coat = max(pool,.9*wet)
+  coatrough = mix(.10,.02,pool)
   sss = 1
-  displace = (.07*sfbm(p*.22+kind,2)+.012*sfbm(p*1.6+kind,3)+.15*run)*(1-pool)
+  displace = (.07*sfbm(p*.22+kind,2)+.012*sfbm(p*1.6+kind,3)*(1-.7*wet)+.15*run)*(1-pool)
 
-// The flame of a candle. Soot glows yellow above, the wick shows through the
-// clear foot, and a blue hem burns around that. It stands still, until a breath
-// of air comes by and makes it flicker for a moment.
-def flame h=3.1 draught=1 :
+// The flame of a candle, `h` high. Around the wick there is only vapour yet, a
+// dark dome; soot glows yellow above it, and dimly down both its sides, and a
+// blue hem burns around the foot. It stands still, until a breath of air comes
+// by and makes it flicker for a moment. `lean .1` bends it over by a tenth.
+def flame h=3.1 draught=1 lean=0 :
   gust = draught*smooth(.06,.24,wobble(.5))
-  s = 1+.02*draught*wobble(1.3)+.4*gust*wobble(5)
-  lean = .06*draught*wobble(.8)+.5*gust*wobble(3.1)
-  vapor h*.55,h*1.25,h*.4 smooth(1,.62,len(p.x-lean*p.y*p.y/h,p.z)/(h*.31*sqrt(max(p.y/h/s,.0001))*pow(max(1-p.y/h/s,.0001),1.15)))*(.0004+pow(smooth(.18,.66,p.y/h/s),3))*step(p.y,h*s) thick 9 dark 1 nits 22000*(1+.04*draught*wobble(3.4)+.5*gust*wobble(6)) kelvin 1880
-  vapor h*.4,h*.4,h*.4 smooth(.06,.02,abs(len(p.x,p.z)-h*.30*sqrt(max(p.y/h,.0001))*pow(max(1-p.y/h,.0001),1.15)))*smooth(0,.05,p.y/h)*smooth(.34,.10,p.y/h) thick 3 dark 1 nits 6 color rgb(.15,.22,1)
+  s = h*(1+.02*draught*wobble(1.3)+.4*gust*wobble(5))
+  over = lean+.06*draught*wobble(.8)+.5*gust*wobble(3.1)
+  vapor h*.55,h*1.25,h*.4 smooth(1,.62,len(p.x-over*p.y*p.y/h,p.z)/(h*.31*sqrt(max(p.y/s,.0001))*pow(max(1-p.y/s,.0001),1.15)))*(.0004+smooth(.8,1.25,len(len(p.x-over*p.y*p.y/h,p.z)/(h*.065),(p.y/s-.03)/.26))^2*(.04*smooth(0,.1,p.y/s)+pow(smooth(.10,.42,p.y/s),1.6)))*step(p.y,s) thick 1.2 dark 1 nits 34000*(1+.04*draught*wobble(3.4)+.5*gust*wobble(6)) kelvin 1880
+  vapor h*.4,h*.4,h*.4 smooth(.045,.012,abs(len(p.x,p.z)-h*.30*sqrt(max(p.y/h,.0001))*pow(max(1-p.y/h,.0001),1.15)))*smooth(0,.05,p.y/h)*smooth(.30,.08,p.y/h) thick .2 dark 1 nits 39 color rgb(.16,.36,1)
 
-// Burnt cotton, ash on its threads, aglow at the `tip` (its height) as long as it
-// burns.
-mat _wick tip=0 color=rgb(.013,.010,.008)
+// The cotton of a wick `long` cm: soaked with wax at its foot, charred further up.
+// As long as it burns (`lit`), embers sit at its end.
+mat _wick long=1.2 lit=1 color=rgb(.013,.010,.008)
   threads = sfbm(p*(16,5,16),3)
-  color = mix(color,rgb(.16,.145,.13),smooth(.12,.5,threads))
-  rough = 1
-  spec = .1
-  bump = .02*threads
-  glow = 260*rgb(1,.20,.02)*smooth(tip-.12,tip,p.y+.05*threads)
+  rags = sfbm(p*(7,9,7),3)
+  burnt = smooth(.24,.50,uv.y+.16*rags)
+  end = lit*smooth(long-.35,long-.08,uv.y+.10*rags)
+  crumbs = sfbm(p*12+3,2)
+  color = mix(mix(rgb(.62,.47,.27),rgb(.10,.035,.012),smooth(0,.55,burnt)),mix(color,rgb(.055,.048,.043),smooth(.12,.5,threads)),smooth(.45,1,burnt))
+  rough = mix(.3,1,burnt)
+  spec = mix(.5,.1,burnt)
+  bump = .03*threads+.05*rags*burnt
+  displace = burnt*(.016*sfbm(p*13+7,2)+.010*end)
+  glow = end*(rgb(1,.17,.01)*(30+420*smooth(.10,.32,crumbs))+rgb(1,.24,.03)*800*smooth(.30,.46,crumbs))
 
 // A thick candle, or `candle red`. It burns by itself and lights what is around
 // it; `lit 0` puts it out. Burnt down a little: a thin uneven rim, low where it
-// ran over, around a clear pool that lies `deep` below it, in cm.
-def candle h=8..12 r=3.2..3.7 lit=1 deep=1 : candlewax
+// ran over, around a clear pool that lies `deep` below it. Its `wick` stands so
+// high above that and has `bend` cm to one side. The flame is `tall` and leans
+// over a little (`lean .1`). All in cm.
+def candle h=8..12 r=3.2..3.7 lit=1 deep=1 wick=.95 bend=.26 thick=.05 lean=0 tall=0 : candlewax
   k = rnd()*50
   low = rnd()*6.28
-  lathe 0,0 r-.1,0 r,.12 r,h-.8 r-.01,h-.25 r-.06,h-.04 r-.16,h r-.27,h-.07*deep r-.37,h-.3*deep r-.48,h-.7*deep r-.7,h-.94*deep r-1,h-deep 0,h-deep smooth h h r r deep deep kind k warp (p.x,p.y+deep*smooth(h-deep,h-.2*deep,p.y)*(.30*sfbm((atan(p.z,p.x)*1.1,k,0),2)-.42*smooth(.55,1,cos(atan(p.z,p.x)-low))),p.z)
-  // The wick is twisted from three strands and leans over.
   y = h-deep
+  c = thick*20
+  drop = .5*bend^2/wick
+  // Molten wax climbs up the wick a little.
+  lathe 0,0 r-.1,0 r,.12 r,h-.8 r-.01,h-.25 r-.06,h-.04 r-.16,h r-.27,h-.07*deep r-.37,h-.3*deep r-.48,h-.7*deep r-.7,h-.94*deep r-1,y .4*c,y .22*c,y+.012*c .14*c,y+.04*c .10*c,y+.085*c .075*c,y+.12*c 0,y+.12*c smooth h h r r deep deep kind k warp (p.x,p.y+deep*smooth(y,h-.2*deep,p.y)*step(.5,len(p.x,p.z))*(.36*sfbm((atan(p.z,p.x)*1.3,k,0),3)-.42*smooth(.55,1,cos(atan(p.z,p.x)-low))),p.z)
+  // The wick is twisted from three strands.
   for i 3
     a = i*120deg
-    tube .02+.26*u^3+.035*sin(u*20+a),y-.1+1.06*u-.05*u^4,.04*u+.035*cos(u*20+a) radius .05 _wick tip if(lit,y+.95,99)
+    tube .02+bend*u^3+.7*thick*sin(u*20+a),y-.1+(wick+.1)*u-drop*u^4,.04*u+.7*thick*cos(u*20+a) radius thick _wick lit lit long wick+.15+.42*bend^2/(wick+.55*bend)
+  own = rnd(3.1,3.6)
   if lit
-    flame 3.1..3.6 at .08,y+.30,.02
+    flame if(tall,tall,own) lean lean at .08,y+.3*wick,.02
 
 // --- Kitchen
 
