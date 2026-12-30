@@ -17,9 +17,16 @@ if { git diff main...HEAD | grep '^+'; git log main..HEAD --format=%B | grep -v 
   echo "private, so not landed: take it out of the files and messages above"
   exit 1
 fi
-# The front page has nothing that a test could find.
+# The front page has nothing that a test could find, and what was measured is read by
+# the tests of the evals alone.
+page='README[.]md|LICENSE|docs/.*[.](svg|jpg|png)|[.]github/.*'
+changed=$(git diff --name-only main...HEAD)
 passed=
-if git diff --name-only main...HEAD | grep -qvE '^(README[.]md|LICENSE|docs/.*[.](svg|jpg|png)|[.]github/.*)$'; then
+if [ -z "$changed" ] || ! grep -qvE "^($page)$" <<< "$changed"; then
+  :
+elif ! grep -qvE "^($page|evals/[^/]*[.](md|jsonl)|bench/ledger[.]jsonl)$" <<< "$changed"; then
+  nice tools/test -p em-evals || { echo "not landed"; exit 1; }
+else
   nice cargo build --release --quiet -p em-cli & build=$!
   passed=$(nice tools/test) || { echo "$passed"; echo "not landed"; exit 1; }
   echo "$passed"

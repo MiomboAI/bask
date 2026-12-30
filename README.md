@@ -41,9 +41,9 @@ hour, and [in full HD](https://github.com/derekblair/emulsion/releases/download/
 (130 MB) about an hour.
 
 The pictures are made to pass for photographs, and [do not yet](#where-it-stands): on 29
-December AI judges saw 24 pictures of lamps at night, each beside a photograph, and picked
-out all 24. AI agents wrote the renderer, the language and the texts of the films; no AI
-runs when a film is rendered.
+December 24 AI judges saw one pair each, a picture of lamps at night beside a photograph,
+and 20 of them picked out ours. AI agents wrote the renderer, the language and the texts of
+the films; no AI runs when a film is rendered.
 
 No agent? [Install it and try it by hand](#try-it). Otherwise paste this to your coding
 agent, with your film in the last line:
@@ -107,11 +107,11 @@ On Windows it is `irm https://raw.githubusercontent.com/derekblair/emulsion/main
 in PowerShell, which puts `em` into `%LOCALAPPDATA%\Programs\emulsion` and that folder on
 your PATH.
 
-Both fetch a ready-built program: there is one for Linux on x86-64 and on ARM, for Macs
-with an Apple chip and for Windows. Those for x86-64 need a processor with AVX2.
-Elsewhere, as on a Mac with an Intel chip, the line builds `em`, which takes
-[Rust](https://rustup.rs) and a few minutes. It has been tried on fresh machines of all
-these kinds. Films need ffmpeg: `brew install ffmpeg`, `sudo apt install ffmpeg` or
+Both fetch a ready-built program: there is one for Linux on x86-64, for Macs with an Apple
+chip and for Windows. Those for x86-64 need a processor with AVX2. Elsewhere, as on a Mac
+with an Intel chip and, for this version, on Linux on ARM, the line builds `em`, which
+takes [Rust](https://rustup.rs) and a few minutes. It has been tried on fresh machines of
+all these kinds. Films need ffmpeg: `brew install ffmpeg`, `sudo apt install ffmpeg` or
 `winget install ffmpeg`.
 
 ```
@@ -218,20 +218,29 @@ https://github.com/user-attachments/assets/c4b8da5e-a37d-4511-881d-b37c09b4c742
 
 **Its pictures do not pass for photographs yet.** To find out, an AI judge gets one of our
 stills beside a photograph of the same kind of thing and says which of the two was
-rendered. In the last six rounds these were lamps at night, 84 pairs in all: the judges
-named ours in 83, where guessing gives 42. They have grown less sure, though: 94 % after a
-closer look in the first of these rounds and 72 % in the fifth. In the sixth, on 29
-December, it was 66 % for the same twelve scenes, drawn by a later version, and 71 % for
-twelve new ones. Between two photographs it was 54 %. In an older round with five subjects
-judges named lamps in trees in 3 of 6 pairs at a glance and in 4 after a closer look, the
-pool and the sunset in 5 of 6, and two other pictures of the sea every time.
+rendered. Guessing would name ours in half of the pairs. Since 28 December these are lamps
+at night:
+
+| Lamps at night | Ours named at a glance | After a closer look |
+|---|---|---|
+| Rounds one to six, a dozen pairs to a judge | 83 of 84 | 83 of 84 |
+| The 24 pairs of round six again, one pair to a judge | 13 of 24 | 15 of 24 |
+| Round seven, 24 new scenes of a later version, one pair to a judge | 20 of 24 | 19 of 24 |
+
+A dozen pairs at once let a judge learn what ours have in common. With one pair each they
+have only the picture, and that is how the test will be held. The seventh round went worse
+than the sixth: the new scenes looked arranged, with even rows of lamps on empty black. In
+an older round with five subjects judges named lamps in trees in 3 of 6 pairs at a glance
+and in 4 after a closer look, the pool and the sunset in 5 of 6, and two other pictures of
+the sea every time.
 
 The judges are fresh sessions of Claude Opus 5.6, the model that also wrote most of the
-program. The six rounds were rehearsals, with photographs that earlier versions had met.
-Nobody chose the pictures, but a program drew some of them again because they lay outside
-of what photographs show: five of twelve in the fifth round, two of the twelve new ones in
-the sixth. [The rules](evals/README.md) say what has to happen before we claim that judges
-cannot tell.
+program. All rounds so far were rehearsals, with photographs that earlier versions had met
+and renders of versions that are not released yet. Nobody chose the pictures, but a program
+draws some of them again when they lie outside of what photographs show: five of twelve in
+the fifth round, two of the twelve new ones in the sixth, three of 24 in the seventh.
+[The rules](evals/README.md) say what has to happen before we claim that judges cannot
+tell.
 
 What gives it away most, say the judges: things are too clean and too much alike. No place
 can be made out behind the lamps, nothing lies on the floor of the pool, waves come in even
@@ -255,7 +264,7 @@ yet.
 
 | Question | Latest result |
 |---|---|
-| Can a judge tell its pictures from photographs? | nearly always: lamps at night in all 24 pairs on 29 December, five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
+| Can a judge tell its pictures from photographs? | mostly: lamps at night in 20 of 24 pairs on 29 December, with one pair to a judge, and in all 24 of the round before by judges who saw a dozen pairs; five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief |
 | What do others do better? | beside [Sculta](https://github.com/wrong-nebula/sculta), which makes exact solid models from short texts, and [Jolteon](https://github.com/wrong-nebula/jolteon), which lights and renders them, it loses four of nine comparisons. Above all, a first look takes them less than a quarter of our time and less than a third of our memory. [The board](evals/duel/BOARD.md) has all nine |
 | How far are its pictures from its own exact ones, made with very many light paths? | 39.5 dB (PSNR, more is closer) on average over ten small test scenes with 16 light paths per pixel, on 29 December 2026 |
