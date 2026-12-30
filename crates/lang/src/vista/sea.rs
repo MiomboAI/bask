@@ -72,24 +72,134 @@ pub struct Swell {
 }
 
 /// Where waves `tall` cm high break: in water less deep than they are high,
-/// and somewhat further out.
-fn surf(net: &[V3], tall: f32, soil: &Soil, at: V3) -> Vec<f32> {
+/// and somewhat further out. `clearance` is the height of the land above rest
+/// water at each vertex of `net`.
+fn surf(net: &[V3], clearance: &[f32], tall: f32, soil: &Soil, at: V3) -> Vec<f32> {
     let much = ((tall - LAPS) / (BREAKS - LAPS)).clamp(0.0, 1.0);
-    let mut foam = vec![0.0f32; net.len()];
-    if much == 0.0 || soil.land.is_none() {
-        return foam;
+    if much == 0.0 || soil.land.is_none() || net.is_empty() {
+        return vec![];
     }
-    for (k, out) in BELT.into_iter().enumerate() {
-        for i in 0..if out > 0.0 { 6 } else { 1 } {
+    let mut foam: Vec<f32> = clearance
+        .iter()
+        .map(|&c| much * (1.3 + c / tall).clamp(0.0, 1.0))
+        .collect();
+    for (k, out) in BELT.into_iter().enumerate().skip(1) {
+        let cap = much * (1.0 - 0.13 * out);
+        // Vertices already at or above what this ring can contribute cannot increase.
+        let need: Vec<usize> = foam.iter().enumerate().filter(|(_, &f)| f < cap).map(|(i, _)| i).collect();
+        if need.is_empty() {
+            continue;
+        }
+        for i in 0..6 {
             let (s, c) = ((i as f32 + 0.5 * k as f32) / 6.0 * TAU).sin_cos();
-            let there: Vec<V3> = net.iter().map(|p| *p + at + v3(c, 0.0, s) * (out * tall)).collect();
-            for (f, ground) in foam.iter_mut().zip(soil.on(&there)) {
+            let shift = at + v3(c, 0.0, s) * (out * tall);
+            let there: Vec<V3> = need.iter().map(|&idx| net[idx] + shift).collect();
+            for (&idx, ground) in need.iter().zip(soil.on(&there)) {
                 let shallow = (1.3 + (ground.y - soil.end.rise(ground) - at.y) / tall).clamp(0.0, 1.0);
-                *f = f.max(much * shallow * (1.0 - 0.13 * out));
+                foam[idx] = foam[idx].max(cap * shallow);
             }
         }
     }
     foam
+}
+
+/// Drop triangles of the water net that lie safely underground beneath the
+/// land, keeping every wet triangle and a two-ring border around the shore.
+/// Coarse dry triangles are probed at their interior before being dropped so a
+/// narrow gully cannot slip between their corners.
+fn prune_buried(
+    net: Mesh,
+    spacing: Vec<f32>,
+    rise: Vec<f32>,
+    clearance: Vec<f32>,
+    tall: f32,
+    probe: impl Fn(&[V3]) -> Vec<f32>,
+) -> (Mesh, Vec<f32>, Vec<f32>, Vec<f32>) {
+    // Allow five standard deviations above rest level plus a margin for chop.
+    let crest = 1.25 * tall + 5.0;
+    let mut keep_v: Vec<bool> = clearance.iter().map(|&c| c <= crest).collect();
+    // Expand twice along triangles so the water net always tucks cleanly under the shore.
+    for _ in 0..2 {
+        let mut next = keep_v.clone();
+        for t in &net.tri {
+            if t.iter().any(|&v| keep_v[v as usize]) {
+                t.iter().for_each(|&v| next[v as usize] = true);
+            }
+        }
+        keep_v = next;
+    }
+    let mut keep_tri = vec![false; net.tri.len()];
+    // Dry triangles of moderate size whose interior needs probing before dropping.
+    let mut probe_tris: Vec<(usize, u8)> = vec![];
+    let mut probe_pts: Vec<V3> = vec![];
+    for (ti, &t) in net.tri.iter().enumerate() {
+        let [a, b, c] = t.map(|v| v as usize);
+        if keep_v[a] || keep_v[b] || keep_v[c] {
+            keep_tri[ti] = true;
+            continue;
+        }
+        let edge = (net.p[a] - net.p[b])
+            .len2()
+            .max((net.p[b] - net.p[c]).len2())
+            .max((net.p[c] - net.p[a]).len2())
+            .sqrt();
+        let min_clear = clearance[a].min(clearance[b]).min(clearance[c]);
+        if edge <= 50.0 || min_clear > crest + 1.5 * edge {
+            continue;
+        }
+        if edge > 800.0 {
+            keep_tri[ti] = true;
+            continue;
+        }
+        let mid = (net.p[a] + net.p[b] + net.p[c]) * (1.0 / 3.0);
+        probe_pts.push(mid);
+        if edge > 200.0 {
+            probe_pts.push((net.p[a] + net.p[b]) * 0.5);
+            probe_pts.push((net.p[b] + net.p[c]) * 0.5);
+            probe_pts.push((net.p[c] + net.p[a]) * 0.5);
+            probe_tris.push((ti, 4));
+        } else {
+            probe_tris.push((ti, 1));
+        }
+    }
+    if !probe_pts.is_empty() {
+        let probed = probe(&probe_pts);
+        let mut off = 0usize;
+        for (ti, count) in probe_tris {
+            let any_wet = (0..count as usize).any(|k| probed[off + k] <= crest);
+            off += count as usize;
+            if any_wet {
+                keep_tri[ti] = true;
+            }
+        }
+    }
+    let kept_count = keep_tri.iter().filter(|&&k| k).count();
+    if kept_count * 20 >= net.tri.len() * 19 {
+        return (net, spacing, rise, clearance);
+    }
+    let mut remap = vec![u32::MAX; net.p.len()];
+    let mut out = Mesh::default();
+    let (mut new_spacing, mut new_rise, mut new_clear) = (vec![], vec![], vec![]);
+    for (ti, &t) in net.tri.iter().enumerate() {
+        if !keep_tri[ti] {
+            continue;
+        }
+        let mapped = t.map(|v| {
+            let i = v as usize;
+            if remap[i] == u32::MAX {
+                remap[i] = out.p.len() as u32;
+                out.p.push(net.p[i]);
+                out.n.push(net.n[i]);
+                out.uv.push(net.uv[i]);
+                new_spacing.push(spacing[i]);
+                new_rise.push(rise[i]);
+                new_clear.push(clearance[i]);
+            }
+            remap[i]
+        });
+        out.tri.push(mapped);
+    }
+    (out, new_spacing, new_rise, new_clear)
 }
 
 /// Mean length of the edges at each vertex.
@@ -159,8 +269,21 @@ impl Builder<'_> {
         skin.sets.extend(told.into_iter().filter(|t| self.takes(&s.skin.name, t.0)).map(|(n, v)| (n.to_string(), v)));
         let mat = self.material(&skin, s.at)?;
         let tall = 4.0 * waves.swing();
-        let rise = net.p.iter().map(|p| soil.end.rise(*p + at)).collect();
-        Ok(Swell { surf: surf(&net.p, tall, soil, v.at), tall, rise, waves, mat, spacing, net: Shape::new(net) })
+        let rise: Vec<f32> = net.p.iter().map(|p| soil.end.rise(*p + at)).collect();
+        let (net, spacing, rise, surf) = if soil.land.is_some() {
+            let shifted: Vec<V3> = net.p.iter().map(|p| *p + at).collect();
+            let clearance: Vec<f32> = soil.on(&shifted).into_iter().zip(&rise).map(|(g, &r)| g.y - r - at.y).collect();
+            let probe = |pts: &[V3]| {
+                let world: Vec<V3> = pts.iter().map(|&p| p + at).collect();
+                soil.on(&world).into_iter().map(|g| g.y - soil.end.rise(g) - at.y).collect()
+            };
+            let (net, spacing, rise, clearance) = prune_buried(net, spacing, rise, clearance, tall, probe);
+            let foam = surf(&net.p, &clearance, tall, soil, v.at);
+            (net, spacing, rise, foam)
+        } else {
+            (net, spacing, rise, vec![])
+        };
+        Ok(Swell { surf, tall, rise, waves, mat, spacing, net: Shape::new(net) })
     }
 
     /// The water while the shutter is open.
@@ -175,10 +298,15 @@ impl Builder<'_> {
             }
         };
         let net = &swell.net.mesh;
+        if net.tri.is_empty() {
+            return Ok(None);
+        }
         let mut water = swell.waves.at(&net.p, &swell.spacing, self.env.clock.t, exposure);
-        for (([foam, _], surf), p) in water.skin.iter_mut().zip(&swell.surf).zip(&water.p) {
-            // More of it where a crest comes in.
-            *foam = foam.max((surf * (0.8 + p.y / swell.tall)).clamp(0.0, 1.0));
+        if !swell.surf.is_empty() {
+            for (([foam, _], &surf), p) in water.skin.iter_mut().zip(&swell.surf).zip(&water.p) {
+                // More of it where a crest comes in.
+                *foam = foam.max((surf * (0.8 + p.y / swell.tall)).clamp(0.0, 1.0));
+            }
         }
         water.p.iter_mut().zip(&swell.rise).for_each(|(p, rise)| p.y += rise);
         let mesh = Mesh { p: water.p, n: water.n, motion: water.motion, uv: water.skin, tri: net.tri.clone(), ..Mesh::default() };
@@ -192,5 +320,48 @@ impl Builder<'_> {
             off_camera: false,
             slight: false,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buried_water_triangles_are_dropped_with_a_shore_collar() {
+        // 10x10 grid of 5 cm cells; only x <= 10 is below water.
+        let mut m = Mesh::default();
+        let n = 11usize;
+        for j in 0..n {
+            for i in 0..n {
+                m.push(v3(i as f32 * 5.0, 0.0, j as f32 * 5.0), V3::Y, [0.0; 2]);
+            }
+        }
+        for j in 0..n - 1 {
+            for i in 0..n - 1 {
+                let k = (j * n + i) as u32;
+                m.quad(k, k + n as u32, k + n as u32 + 1, k + 1);
+            }
+        }
+        let sp = spacing(&m);
+        let rise = vec![0.0; m.p.len()];
+        let clear: Vec<f32> = m.p.iter().map(|p| if p.x <= 10.0 { -20.0 } else { 80.0 }).collect();
+        let (pruned, sp2, _, _) = prune_buried(m.clone(), sp, rise, clear, 4.0, |pts| vec![80.0; pts.len()]);
+        // Columns 0..2 are wet, two rings expand keep_v to col 4, keeping 5 of 10 columns (100 of 200 tris).
+        assert_eq!(pruned.tri.len(), 100, "{} of {}", pruned.tri.len(), m.tri.len());
+        let max_x = pruned.p.iter().map(|p| p.x).fold(0.0f32, f32::max);
+        assert_eq!(max_x, 25.0);
+        assert_eq!(pruned.p.len(), sp2.len());
+
+        // A coarse triangle whose corners are dry but whose centre dips below water is kept.
+        let mut coarse = Mesh::default();
+        for p in [v3(0.0, 0.0, 0.0), v3(120.0, 0.0, 0.0), v3(0.0, 0.0, 120.0)] {
+            coarse.push(p, V3::Y, [0.0; 2]);
+        }
+        coarse.tri.push([0, 1, 2]);
+        let (kept, _, _, _) = prune_buried(coarse.clone(), vec![120.0; 3], vec![0.0; 3], vec![40.0; 3], 4.0, |pts| vec![-5.0; pts.len()]);
+        assert_eq!(kept.tri.len(), 1);
+        let (dropped, _, _, _) = prune_buried(coarse, vec![120.0; 3], vec![0.0; 3], vec![40.0; 3], 4.0, |pts| vec![40.0; pts.len()]);
+        assert_eq!(dropped.tri.len(), 0);
     }
 }
