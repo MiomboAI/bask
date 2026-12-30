@@ -212,6 +212,7 @@ impl Waves {
                 waves.push(make(frequency(TAU / length), a, way, &mut r));
             }
         }
+        waves.retain(|w| w.a > 0.0);
         waves.sort_by(|a, b| b.length.total_cmp(&a.length));
         const GUSTS: usize = 18;
         let gusts = (0..GUSTS)
@@ -227,100 +228,336 @@ impl Waves {
         let even = (u / EVENLY).min(1.0);
         Waves { waves, gusts, patchy: 2.6 - 2.1 * even, calm: 0.05 + 0.4 * even, octave, ripples, rare: deviations(whitecaps(u)) }
     }
+}
 
+/// One wave prepared for a frame, with all time-dependent values worked out once.
+#[derive(Copy, Clone)]
+struct WaveAt {
+    kx: f32,
+    kz: f32,
+    phase: f32,
+    a: f32,
+    length: f32,
+    neg_ux: f32,
+    neg_uz: f32,
+    neg_ux_kx: f32,
+    neg_uz_kz: f32,
+    neg_ux_kz: f32,
+    sd: f32,
+    cd: f32,
+}
+
+/// Extra constants for waves long enough to break, used only when whitecaps can form.
+#[derive(Copy, Clone)]
+struct BreakAt {
+    k: f32,
+    /// Sine and cosine of `w * lag` for every non-zero lag in `LAGS`.
+    lags: [(f32, f32); LAGS.len() - 1],
+}
+
+/// One wind gust prepared for a frame.
+#[derive(Copy, Clone)]
+struct GustAt {
+    kx: f32,
+    kz: f32,
+    phase: f32,
+    a: f32,
+}
+
+/// All wave data prepared once per frame before visiting vertices.
+struct Prepared {
+    gusts: Vec<GustAt>,
+    waves: Vec<WaveAt>,
+    lengths: Vec<f32>,
+    breaks: Vec<BreakAt>,
+    /// Index of the first wave shorter than 300 cm (ruffled by gusts).
+    long_end: usize,
+    /// Index of the first wave not longer than `BREAKING` (cannot break).
+    break_end: usize,
+    patchy: f32,
+    calm: f32,
+    rare: f32,
+    foam_decay: [f32; LAGS.len()],
+}
+
+/// Running sums across waves for eight vertices at once.
+struct Sums {
+    d: V3x8,
+    later: V3x8,
+    hx: Fx8,
+    hz: Fx8,
+    dxx: Fx8,
+    dzz: Fx8,
+    dxz: Fx8,
+    steep: Fx8,
+    past: [[Fx8; 3]; LAGS.len() - 1],
+}
+
+impl Sums {
+    #[inline(always)]
+    fn zero() -> Sums {
+        let z = Fx8::zero();
+        Sums {
+            d: V3x8::zero(),
+            later: V3x8::zero(),
+            hx: z,
+            hz: z,
+            dxx: z,
+            dzz: z,
+            dxz: z,
+            steep: z,
+            past: [[z; 3]; LAGS.len() - 1],
+        }
+    }
+
+    #[inline(always)]
+    fn add<const RUFFLED: bool, const FULL: bool, const FOAM: bool>(
+        &mut self,
+        waves: &[WaveAt],
+        breaks: &[BreakAt],
+        x: Fx8,
+        z: Fx8,
+        half: Fx8,
+        gust: Fx8,
+    ) {
+        let one = Fx8::one();
+        for (idx, w) in waves.iter().enumerate() {
+            let mut a = Fx8::splat(w.a);
+            if RUFFLED {
+                a = a * gust;
+            }
+            if !FULL {
+                let shown = half.mul_sub(Fx8::splat(w.length), one).saturate();
+                a = a * shown;
+            }
+            let phase = x.mul_add(Fx8::splat(w.kx), z.mul_add(Fx8::splat(w.kz), Fx8::splat(w.phase)));
+            let (s, c) = phase.sin_cos();
+            let (sa, ca) = (s * a, c * a);
+            let (neg_ux, neg_uz) = (Fx8::splat(w.neg_ux), Fx8::splat(w.neg_uz));
+            self.d.x = sa.mul_add(neg_ux, self.d.x);
+            self.d.y = self.d.y + ca;
+            self.d.z = sa.mul_add(neg_uz, self.d.z);
+            let (sd, cd) = (Fx8::splat(w.sd), Fx8::splat(w.cd));
+            // A moment later the phase is smaller by w dt.
+            let sl = sa.mul_sub(cd, ca * sd);
+            let cl = ca.mul_add(cd, sa * sd);
+            self.later.x = sl.mul_add(neg_ux, self.later.x);
+            self.later.y = self.later.y + cl;
+            self.later.z = sl.mul_add(neg_uz, self.later.z);
+            self.hx = sa.mul_add(Fx8::splat(-w.kx), self.hx);
+            self.hz = sa.mul_add(Fx8::splat(-w.kz), self.hz);
+            let (neg_ux_kx, neg_uz_kz, neg_ux_kz) = (Fx8::splat(w.neg_ux_kx), Fx8::splat(w.neg_uz_kz), Fx8::splat(w.neg_ux_kz));
+            self.dxx = ca.mul_add(neg_ux_kx, self.dxx);
+            self.dzz = ca.mul_add(neg_uz_kz, self.dzz);
+            self.dxz = ca.mul_add(neg_ux_kz, self.dxz);
+            if FOAM {
+                let b = &breaks[idx];
+                let ak = a * b.k;
+                self.steep = ak.mul_add(ak, self.steep);
+                for (q, &(sl, cl)) in self.past.iter_mut().zip(&b.lags) {
+                    let was = ca.mul_sub(Fx8::splat(cl), sa * sl);
+                    q[0] = was.mul_add(neg_ux_kx, q[0]);
+                    q[1] = was.mul_add(neg_uz_kz, q[1]);
+                    q[2] = was.mul_add(neg_ux_kz, q[2]);
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn segment<const RUFFLED: bool, const FOAM: bool>(
+        &mut self,
+        p: &Prepared,
+        lo: usize,
+        hi: usize,
+        full: usize,
+        x: Fx8,
+        z: Fx8,
+        half: Fx8,
+        gust: Fx8,
+    ) {
+        if lo >= hi {
+            return;
+        }
+        let mid = full.clamp(lo, hi);
+        if lo < mid {
+            let b = if FOAM { &p.breaks[lo..mid] } else { &[] };
+            self.add::<RUFFLED, true, FOAM>(&p.waves[lo..mid], b, x, z, half, gust);
+        }
+        if mid < hi {
+            let b = if FOAM { &p.breaks[mid..hi] } else { &[] };
+            self.add::<RUFFLED, false, FOAM>(&p.waves[mid..hi], b, x, z, half, gust);
+        }
+    }
+}
+
+/// Group nearby spacings together using the exponent and top mantissa bits so
+/// every eight-lane batch shares a tight range of active waves.
+#[inline(always)]
+fn spacing_bin(gap: f32) -> usize {
+    ((gap.max(0.0).to_bits() >> 21).saturating_sub(480)).min(255) as usize
+}
+
+impl Prepared {
+    fn new(w: &Waves, t: f32, dt: f32) -> Prepared {
+        let gusts = w.gusts.iter().map(|g| GustAt { kx: g.kx, kz: g.kz, phase: g.phase - g.w * t, a: g.a }).collect();
+        let waves: Vec<WaveAt> = w
+            .waves
+            .iter()
+            .map(|w| {
+                let (ux, uz) = (w.ux * CHOP, w.uz * CHOP);
+                let (sd, cd) = (w.w * dt).sin_cos();
+                WaveAt {
+                    kx: w.kx,
+                    kz: w.kz,
+                    phase: w.phase - w.w * t,
+                    a: w.a,
+                    length: w.length,
+                    neg_ux: -ux,
+                    neg_uz: -uz,
+                    neg_ux_kx: -(ux * w.kx),
+                    neg_uz_kz: -(uz * w.kz),
+                    neg_ux_kz: -(ux * w.kz),
+                    sd,
+                    cd,
+                }
+            })
+            .collect();
+        let lengths: Vec<f32> = waves.iter().map(|w| w.length).collect();
+        let long_end = lengths.partition_point(|&l| l >= 300.0);
+        let break_end = lengths.partition_point(|&l| l > BREAKING * 100.0);
+        let breaks = if w.rare < 4.0 {
+            w.waves[..break_end]
+                .iter()
+                .map(|w| BreakAt {
+                    k: TAU / w.length * CHOP,
+                    lags: std::array::from_fn(|m| (w.w * LAGS[m + 1]).sin_cos()),
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        Prepared {
+            gusts,
+            waves,
+            lengths,
+            breaks,
+            long_end,
+            break_end,
+            patchy: w.patchy,
+            calm: w.calm,
+            rare: w.rare,
+            foam_decay: LAGS.map(|lag| (-lag / FOAM_LIFE).exp()),
+        }
+    }
+
+    /// Displacement, normal, motion, foam and gust of eight points.
+    #[inline(always)]
+    fn eight<const FOAM: bool>(&self, x: Fx8, z: Fx8, gap: Fx8, min_gap: f32, max_gap: f32) -> (V3x8, V3x8, V3x8, Fx8, Fx8) {
+        let mut gust = Fx8::zero();
+        for g in &self.gusts {
+            let phase = x.mul_add(Fx8::splat(g.kx), z.mul_add(Fx8::splat(g.kz), Fx8::splat(g.phase)));
+            gust = phase.cos().mul_add(Fx8::splat(g.a), gust);
+        }
+        let gust = gust.mul_add(Fx8::splat(self.patchy), Fx8::one()).max(Fx8::splat(self.calm));
+        // Nothing shorter than two samples can be shown.
+        let end = self.lengths.partition_point(|&l| l >= 2.0 * min_gap);
+        if end == 0 {
+            return (V3x8::zero(), V3x8::splat(V3::Y), V3x8::zero(), Fx8::zero(), gust);
+        }
+        let full = self.lengths[..end].partition_point(|&l| l >= 4.0 * max_gap);
+        let half = Fx8::splat(0.5) / gap;
+        let mut s = Sums::zero();
+        let long_stop = end.min(self.long_end);
+        let break_stop = end.min(self.break_end);
+        s.segment::<false, FOAM>(self, 0, long_stop, full, x, z, half, gust);
+        s.segment::<true, FOAM>(self, long_stop, break_stop, full, x, z, half, gust);
+        // LAGS[0] is zero, so the breaking-wave derivatives at t match the first lag.
+        let past0 = [s.dxx, s.dzz, s.dxz];
+        s.segment::<true, false>(self, break_stop, end, full, x, z, half, gust);
+        let tx = V3x8::new(Fx8::one() + s.dxx, s.hx, s.dxz);
+        let tz = V3x8::new(s.dxz, s.hz, Fx8::one() + s.dzz);
+        let n = tz.cross(tx).norm();
+        let mut foam = Fx8::zero();
+        if FOAM {
+            let inv_sigma = (s.steep * 0.5).sqrt().max(Fx8::splat(1e-4)).recip();
+            let rare = Fx8::splat(-self.rare);
+            let mut add_lag = |q: [Fx8; 3], decay: f32| {
+                let j = (Fx8::one() + q[0]) * (Fx8::one() + q[1]) - q[2] * q[2];
+                // Where the surface is squeezed most, crests topple.
+                let over = (Fx8::one() - j).mul_add(inv_sigma, rare) * 1.6;
+                foam = foam.max(over.saturate() * decay);
+            };
+            add_lag(past0, self.foam_decay[0]);
+            for (q, &decay) in s.past.iter().zip(&self.foam_decay[1..]) {
+                add_lag(*q, decay);
+            }
+        }
+        (s.d, n, s.later - s.d, foam, gust)
+    }
+}
+
+impl Waves {
     /// The surface at rest positions `x`, `spacing` apart, at time `t`, and
     /// what moves until `t + dt`.
     pub fn at(&self, x: &[V3], spacing: &[f32], t: f32, dt: f32) -> Surface {
-        const BATCH: usize = 1024;
+        const BATCH: usize = 4096;
+        let prep = Prepared::new(self, t, dt);
         let blank = || vec![V3::ZERO; x.len()];
         let mut all = Surface { p: blank(), n: blank(), motion: blank(), skin: vec![[0.0; 2]; x.len()] };
         // Everything is written where it stays.
         let parts = all.p.chunks_mut(BATCH).zip(all.n.chunks_mut(BATCH)).zip(all.motion.chunks_mut(BATCH)).zip(all.skin.chunks_mut(BATCH));
+        let foam_on = prep.rare < 4.0;
         par::map_into(parts.collect(), |k, (((p, n), motion), skin)| {
             let first = k * BATCH;
-            for i in (0..p.len()).step_by(8) {
-                let lane = |l: usize| first + (i + l).min(p.len() - 1);
-                let px = Fx8::from_array(std::array::from_fn(|l| x[lane(l)].x));
-                let pz = Fx8::from_array(std::array::from_fn(|l| x[lane(l)].z));
-                let gap = Fx8::from_array(std::array::from_fn(|l| spacing[lane(l)]));
-                let (at, normal, way, foam, gust) = self.eight(px, pz, gap, t, dt);
+            let len = p.len();
+            let gaps = &spacing[first..first + len];
+            let mut counts = [0u16; 256];
+            for &g in gaps {
+                counts[spacing_bin(g)] += 1;
+            }
+            let mut offsets = [0u16; 256];
+            let mut total = 0u16;
+            for b in 0..256 {
+                offsets[b] = total;
+                total += counts[b];
+            }
+            let mut order = [0u16; BATCH];
+            for (j, &g) in gaps.iter().enumerate() {
+                let b = spacing_bin(g);
+                order[offsets[b] as usize] = j as u16;
+                offsets[b] += 1;
+            }
+            for i in (0..len).step_by(8) {
+                let idx = std::array::from_fn(|l| order[(i + l).min(len - 1)] as usize);
+                let px = Fx8::from_array(idx.map(|j| x[first + j].x));
+                let pz = Fx8::from_array(idx.map(|j| x[first + j].z));
+                let g = idx.map(|j| gaps[j]);
+                let (mut min_gap, mut max_gap) = (f32::INFINITY, 0.0f32);
+                for &v in &g {
+                    min_gap = min_gap.min(v);
+                    max_gap = max_gap.max(v);
+                }
+                let gap = Fx8::from_array(g);
+                let (at, normal, way, foam, gust) = if foam_on {
+                    prep.eight::<true>(px, pz, gap, min_gap, max_gap)
+                } else {
+                    prep.eight::<false>(px, pz, gap, min_gap, max_gap)
+                };
                 let (at, normal, way) = (at.to_lanes(), normal.to_lanes(), way.to_lanes());
                 let (foam, gust) = (foam.to_array(), gust.to_array());
-                for (l, i) in (i..p.len().min(i + 8)).enumerate() {
-                    (p[i], n[i], motion[i]) = (x[first + i] + at[l], normal[l], way[l]);
-                    skin[i] = [foam[l], gust[l]];
+                for l in 0..(len - i).min(8) {
+                    let j = order[i + l] as usize;
+                    (p[j], n[j], motion[j]) = (x[first + j] + at[l], normal[l], way[l]);
+                    skin[j] = [foam[l], gust[l]];
                 }
             }
         });
         all
     }
+}
 
-    /// Displacement, normal, motion, foam and gust of eight points.
-    #[inline(always)]
-    fn eight(&self, x: Fx8, z: Fx8, gap: Fx8, t: f32, dt: f32) -> (V3x8, V3x8, V3x8, Fx8, Fx8) {
-        let zero = Fx8::zero();
-        let mut gust = Fx8::zero();
-        for g in &self.gusts {
-            let phase = x * g.kx + z * g.kz + Fx8::splat(g.phase - g.w * t);
-            gust = gust + phase.cos() * g.a;
-        }
-        let gust = (gust * self.patchy + 1.0).max(Fx8::splat(self.calm));
-        let nearest = gap.to_array().into_iter().fold(f32::INFINITY, f32::min);
-        let half = Fx8::splat(0.5) / gap;
-        let (mut d, mut later) = (V3x8::zero(), V3x8::zero());
-        // Derivatives of height and of the sideways way.
-        let (mut hx, mut hz) = (zero, zero);
-        let (mut dxx, mut dzz, mut dxz) = (zero, zero, zero);
-        let mut past = [[zero; 3]; LAGS.len()];
-        let mut steep = zero;
-        for w in &self.waves {
-            // Nothing shorter than two samples can be shown.
-            if w.length < 2.0 * nearest {
-                break;
-            }
-            let shown = (half * w.length - Fx8::one()).saturate();
-            let ruffled = if w.length < 300.0 { gust } else { Fx8::one() };
-            let a = shown * ruffled * w.a;
-            let (s, c) = (x * w.kx + z * w.kz + Fx8::splat(w.phase - w.w * t)).sin_cos();
-            let (sa, ca) = (s * a, c * a);
-            let (ux, uz) = (w.ux * CHOP, w.uz * CHOP);
-            d = d + V3x8::new(-(sa * ux), ca, -(sa * uz));
-            let (sd, cd) = (w.w * dt).sin_cos();
-            // A moment later the phase is smaller by w dt.
-            let (sl, cl) = (sa * cd - ca * sd, ca * cd + sa * sd);
-            later = later + V3x8::new(-(sl * ux), cl, -(sl * uz));
-            hx = hx - sa * w.kx;
-            hz = hz - sa * w.kz;
-            dxx = dxx - ca * (ux * w.kx);
-            dzz = dzz - ca * (uz * w.kz);
-            dxz = dxz - ca * (ux * w.kz);
-            if w.length > BREAKING * 100.0 {
-                let k = TAU / w.length * CHOP;
-                steep = steep + (a * k) * (a * k) * 0.5;
-                for (q, lag) in past.iter_mut().zip(LAGS) {
-                    let (sl, cl) = (w.w * lag).sin_cos();
-                    let was = ca * cl - sa * sl;
-                    q[0] = q[0] - was * (ux * w.kx);
-                    q[1] = q[1] - was * (uz * w.kz);
-                    q[2] = q[2] - was * (ux * w.kz);
-                }
-            }
-        }
-        let tx = V3x8::new(Fx8::one() + dxx, hx, dxz);
-        let tz = V3x8::new(dxz, hz, Fx8::one() + dzz);
-        let n = tz.cross(tx).norm();
-        let mut foam = zero;
-        if self.rare < 4.0 {
-            let sigma = steep.sqrt().max(Fx8::splat(1e-4));
-            for (q, lag) in past.iter().zip(LAGS) {
-                let j = (Fx8::one() + q[0]) * (Fx8::one() + q[1]) - q[2] * q[2];
-                // Where the surface is squeezed most, crests topple.
-                let over = ((Fx8::one() - j) / sigma - Fx8::splat(self.rare)) * 1.6;
-                foam = foam.max(over.saturate() * (-lag / FOAM_LIFE).exp());
-            }
-        }
-        (d, n, later - d, foam, gust)
-    }
+impl Waves {
 
     /// Mean square slope that an octave of the waves below a metre adds, and
     /// how steep ripples are compared with it.
@@ -444,5 +681,72 @@ mod tests {
         let (calm, fresh, gale) = (cover(3.0), cover(9.0), cover(16.0));
         assert_eq!(calm, 0.0);
         assert!(fresh > 0.001 && fresh < 0.05 && gale > fresh && gale < 0.3, "{fresh} {gale}");
+    }
+
+    #[test]
+    fn mixed_spacings_match_direct_sum() {
+        for wind in [1.5, 9.0] {
+            let w = Waves::new(&Weather { wind, dir: v3(0.6, 0.0, -0.8), fetch: 300.0, swell: 0.4 }, 7);
+            let gaps = [1.0f32, 300_000.0, 4.5, 65.0, 180.0, 0.8, 1200.0, 45.0, 12.0, 5000.0, 2.5, 310.0, 20.0];
+            let x: Vec<V3> = (0..gaps.len()).map(|i| v3(i as f32 * 137.0 - 400.0, 0.0, i as f32 * 89.0 - 200.0)).collect();
+            let (t, dt) = (2.3, 1.0 / 48.0);
+            let got = w.at(&x, &gaps, t, dt);
+            for (i, (&pt, &gap)) in x.iter().zip(&gaps).enumerate() {
+                let mut gust = 0.0f32;
+                for g in &w.gusts {
+                    gust += (pt.x * g.kx + pt.z * g.kz + g.phase - g.w * t).cos() * g.a;
+                }
+                let gust = (gust * w.patchy + 1.0).max(w.calm);
+                let (mut d, mut later) = (V3::ZERO, V3::ZERO);
+                let (mut hx, mut hz, mut dxx, mut dzz, mut dxz, mut steep) = (0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0);
+                let mut past = [[0.0f32; 3]; LAGS.len()];
+                for wv in &w.waves {
+                    if wv.length < 2.0 * gap {
+                        break;
+                    }
+                    let shown = (0.5 * wv.length / gap - 1.0).clamp(0.0, 1.0);
+                    let ruffled = if wv.length < 300.0 { gust } else { 1.0 };
+                    let a = shown * ruffled * wv.a;
+                    let (s, c) = (pt.x * wv.kx + pt.z * wv.kz + wv.phase - wv.w * t).sin_cos();
+                    let (sa, ca) = (s * a, c * a);
+                    let (ux, uz) = (wv.ux * CHOP, wv.uz * CHOP);
+                    d += v3(-(sa * ux), ca, -(sa * uz));
+                    let (sd, cd) = (wv.w * dt).sin_cos();
+                    let (sl, cl) = (sa * cd - ca * sd, ca * cd + sa * sd);
+                    later += v3(-(sl * ux), cl, -(sl * uz));
+                    hx -= sa * wv.kx;
+                    hz -= sa * wv.kz;
+                    dxx -= ca * (ux * wv.kx);
+                    dzz -= ca * (uz * wv.kz);
+                    dxz -= ca * (ux * wv.kz);
+                    if wv.length > BREAKING * 100.0 {
+                        let k = TAU / wv.length * CHOP;
+                        steep += (a * k) * (a * k) * 0.5;
+                        for (q, lag) in past.iter_mut().zip(LAGS) {
+                            let (sl, cl) = (wv.w * lag).sin_cos();
+                            let was = ca * cl - sa * sl;
+                            q[0] -= was * (ux * wv.kx);
+                            q[1] -= was * (uz * wv.kz);
+                            q[2] -= was * (ux * wv.kz);
+                        }
+                    }
+                }
+                let n = v3(dxz, hz, 1.0 + dzz).cross(v3(1.0 + dxx, hx, dxz)).norm();
+                let mut foam = 0.0f32;
+                if w.rare < 4.0 {
+                    let sigma = steep.sqrt().max(1e-4);
+                    for (q, lag) in past.iter().zip(LAGS) {
+                        let j = (1.0 + q[0]) * (1.0 + q[1]) - q[2] * q[2];
+                        let over = ((1.0 - j) / sigma - w.rare) * 1.6;
+                        foam = foam.max(over.clamp(0.0, 1.0) * (-lag / FOAM_LIFE).exp());
+                    }
+                }
+                assert!((got.p[i] - (pt + d)).len() < 1e-3, "wind={wind} i={i} p {:?} vs {:?}", got.p[i], pt + d);
+                assert!((got.n[i] - n).len() < 1e-4, "wind={wind} i={i} n {:?} vs {:?}", got.n[i], n);
+                assert!((got.motion[i] - (later - d)).len() < 1e-3, "wind={wind} i={i} motion");
+                assert!((got.skin[i][0] - foam).abs() < 1e-4, "wind={wind} i={i} foam {} vs {foam}", got.skin[i][0]);
+                assert!((got.skin[i][1] - gust).abs() < 1e-4, "wind={wind} i={i} gust");
+            }
+        }
     }
 }
