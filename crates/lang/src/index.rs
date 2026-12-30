@@ -176,7 +176,8 @@ mod tests {
                 n += 1;
             }
         }
-        assert_eq!(n, COUNT);
+        let listed = [Kind::Thing, Kind::Material, Kind::Treatment, Kind::Place, Kind::Light, Kind::Look].map(|k| names(k).count());
+        assert_eq!((n, listed.iter().sum()), (COUNT, COUNT));
         assert!(find(Kind::Thing, "oak").is_none() && find(Kind::Material, "").is_none());
     }
 }
