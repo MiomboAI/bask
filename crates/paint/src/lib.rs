@@ -144,23 +144,30 @@ impl Painter {
     /// Paint these rows side by side. If they are painted for the `first` time it is found out how much ink there is on them.
     fn strip(&mut self, rows: &Range<usize>, first: bool) {
         let blocks = self.layers[0].blocks();
+        let share = if first { 1.0 / rows.len() as f32 } else { 0.0 };
         for row in rows.clone() {
-            self.row(row, 0..blocks, Fx8::one(), first);
+            self.row(row, 0..blocks, Fx8::one(), share);
+        }
+        // Beyond the edges of the picture it goes on like that.
+        let [above, own] = &mut self.inked;
+        (own[0], own[blocks + 1]) = (own[1], own[blocks]);
+        if rows.start == 0 {
+            above.copy_from_slice(own);
         }
         for k in 0..blocks {
             let near = [0, 1].map(|b| from_fn(|l| self.inked[b][k + l]));
             if strength(near, 0).min(strength(near, ROWS - 1)).least() < 1.0 {
-                rows.clone().for_each(|row| self.row(row, k..k + 1, strength(near, row % ROWS), false));
+                rows.clone().for_each(|row| self.row(row, k..k + 1, strength(near, row % ROWS), 0.0));
             }
         }
     }
 
-    /// Paint these blocks of a row with ink that is so strong, and if they are to be `counted` keep in mind how much of it there was.
+    /// Paint these blocks of a row with ink that is so strong, and keep in mind how much of it there was: the row has that `share` of
+    /// all that are counted together.
     #[inline(always)]
-    fn row(&mut self, row: usize, of: Range<usize>, strong: Fx8, counted: bool) {
+    fn row(&mut self, row: usize, of: Range<usize>, strong: Fx8, share: f32) {
         self.paints.begin(row);
         let place = self.layers[0].row(row);
-        let share = if counted { 1.0 / ROWS as f32 } else { 0.0 };
         let mut k = of.start;
         while k < of.end {
             let (count, inked) = self.solid(row, place, k..of.end, strong);
@@ -386,6 +393,18 @@ mod tests {
         // A pixel is 0.75 cm there.
         let (wide, fine) = (mean(&of(8.0)), mean(&of(0.8)));
         assert!(fine > 0.75 * wide, "{fine} of {wide}");
+        // Where they run out of the picture they are no darker.
+        let threads = (0..200).map(|k| thing(shapes::rounded_box(v3(0.55, 200.0, 1.0), 0.0, 1), Xf::translate(v3((k as f32 - 100.0) * 0.8, -100.0, 0.0)), RED));
+        let all = painted(threads.collect(), from(60.0));
+        let (columns, rows) = (|x: usize| x % W, |y: usize| y / W);
+        let mean = |of: &dyn Fn(usize) -> bool| {
+            let some: Vec<f32> = (0..W * H).filter(|k| of(*k)).map(|k| all[k][0] as f32).collect();
+            some.iter().sum::<f32>() / some.len() as f32
+        };
+        let inside = mean(&|k| (20..W - 20).contains(&columns(k)) && (20..H - 20).contains(&rows(k)));
+        for (edge, name) in [(mean(&|k| rows(k) < 2), "above"), (mean(&|k| rows(k) >= H - 2), "below"), (mean(&|k| columns(k) < 4), "left"), (mean(&|k| columns(k) >= W - 4), "right")] {
+            assert!((edge - inside).abs() < 0.12 * inside, "{edge} {name}, {inside} inside");
+        }
     }
 
     /// Three boxes in one another, each of which hides four tenths of what is behind it, and something red in the middle.
