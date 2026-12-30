@@ -107,6 +107,23 @@ fn what_is_said_of_any_object_shows_on_it_or_is_refused() {
     assert!(faults.is_empty(), "{faults:#?}");
 }
 
+/// In no cupboard stand two tins of one print. What is said is what they are called.
+#[test]
+fn printed_things_differ_and_bear_the_name_they_are_given() {
+    let named = ["tin", "packet", "cereal_box", "milk_carton", "jam_jar", "spice_jar", "newspaper", "leaflet", "receipt", "calendar", "postcard"];
+    let size = |src: String| {
+        let film = Film::compile(&format!("{src}\nvoid")).unwrap();
+        triangles(&film.stage(0, Cache::default()).unwrap().scene(0).unwrap().items)
+    };
+    for thing in named {
+        let called = |name: &str| size(format!("{thing} say \"{name}\""));
+        assert!(called("COCOA") != called("I"), "{thing} does not say its name");
+        // Two of one print would share all their shapes.
+        let one = size(format!("{thing} at 0,0"));
+        assert!(size(format!("for i 2\n  {thing} at i*60,0")) > one, "{thing} comes in one print only");
+    }
+}
+
 #[test]
 fn every_fixture_shines_from_where_it_is_asked_to_stand() {
     let library = Film::compile("").unwrap();

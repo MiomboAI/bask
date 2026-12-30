@@ -31,7 +31,8 @@ fn what_it_mentions_in_passing_works_too() {
         "ball 3 at 0,ease(1,3)*4,0", "ball key(0,1, 1,2, 2,1)", "ball 2 at osc(1),0", "ball 2..5", "ball 4 scale .9..1.1,1,.9..1.1",
         "mug with coffee\n    steam on mug", "drop 12 blueberry over 2 from 20", "pour coffee in mug after 1 for 3", "vase\n    bunch 9 tulip",
         "traces 20 breadcrumb on table", "traces 9 blueberry on table", "traces 5 waterdrop on table at 30,-10 radius 6",
-        "candle red", "candle\n    smoke on candle", "drape linen on table", "tree oak 12m", "stack 4 pancake\n    butter",
+        "candle red", "candle\n    smoke on candle", "tin say \"Marlow\"", "tin kind 1", "books 9", "calendar kind 4",
+        "text \"OPEN\" 12 within 40", "text pick(rnd(3),\"A\",\"B\",\"C\") 5", "drape linen on table", "tree oak 12m", "stack 4 pancake\n    butter",
     ];
     let around = [
         "sun 17:30", "sun dawn", "sun golden", "sun dusk", "sun 7", "sun low back left", "sun up 35 around -110", "moon low", "sky night\nmoon -20", "sky broken hazy", "haze 80m", "haze 80m high 25m",

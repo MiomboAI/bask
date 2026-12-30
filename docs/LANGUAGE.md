@@ -151,6 +151,8 @@ plants grow, `where EXPR(p)`). `group turn t*20` moves the things in its block,
 placed by coordinates, as one. `for i 10`, `if a>b`, `else`. `.9..1.1,1,.9..1.1`
 is random by axis. Chance is the same in every shot: `bunch 9 tulip in vase`
 gives one bouquet.
+**Print** `tin packet cereal_box milk_carton jam_jar spice_jar newspaper leaflet receipt
+calendar postcard`, `books 9`: another each time; `tin say "Marlow"`, `tin kind 1` (peas).
 **Light** `sun up 35 around -110`, `moon -20` (none, under a `sky night`: no clouds
 then), `sun 7` (7 degrees up), `sky broken|cumulus|hazy`, `sky torn .5` (half as hazy
 as a clear day), `haze 80m` (mist that takes half the light over 80 m: less is

@@ -40,6 +40,8 @@ pub(crate) static STD: &[File] = &[
     ("desk", include_str!("../std/desk.em")),
     ("desk", include_str!("../std/watch.em")),
     ("desk", include_str!("../std/hifi.em")),
+    ("printed", include_str!("../std/print.em")),
+    ("printed", include_str!("../std/papers.em")),
     ("parts", include_str!("../std/parts.em")),
     ("food", include_str!("../std/food.em")),
     ("outdoors", include_str!("../std/nature.em")),
@@ -263,7 +265,7 @@ impl Film {
         let at: HashMap<&str, Span> = l.defs.entries().collect();
         let about = |n: &str| (at[n].file as usize).checked_sub(1).map_or("", |i| STD[i].0);
         let mut all: Vec<(&str, Vec<&str>)> = vec![];
-        for subject in ["table", "food", "desk", "furniture", "flowers", "outdoors", "parts", "traces"] {
+        for subject in ["table", "food", "desk", "printed", "furniture", "flowers", "outdoors", "parts", "traces"] {
             all.push((subject, things.iter().copied().filter(|n| !n.starts_with('_') && about(n) == subject).collect()));
         }
         // What the land can be is said to `ground`.
