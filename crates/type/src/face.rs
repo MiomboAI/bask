@@ -66,6 +66,22 @@ impl Face {
         Some(all)
     }
 
+    /// The ways the pen takes for a character of the face without serifs, each from its beginning to its end; a dot is a way of
+    /// one point. Marks above and below are left out.
+    pub fn ways(&self, c: char) -> Option<Vec<Vec<P>>> {
+        let own = |c: char| SHARED.iter().find(|g| g.0 == c).map(|g| g.1);
+        let bare = || MARKED.iter().find_map(|(set, _)| {
+            let (marked, plain) = set.split_once(' ')?;
+            plain.chars().nth(marked.chars().position(|m| m == c)?)
+        });
+        let glyph = own(c).or_else(|| own(bare()?))?;
+        let way = |stroke: &str| {
+            let nodes: Vec<Node> = stroke.split_whitespace().map(|n| self.node(n.trim_end_matches('*'), tall(c)).0).collect();
+            if nodes.len() == 1 { vec![nodes[0].p] } else { self.hand.way(&nodes, stroke.trim_end().ends_with('*')) }
+        };
+        Some(glyph.split(';').map(way).collect())
+    }
+
     /// Overlapping strokes of a glyph.
     fn solids(&self, glyph: &str, tall: bool) -> Vec<Vec<Loop>> {
         let mut out = vec![];

@@ -69,14 +69,54 @@ pub fn set(text: &str, face: &Face, track: f64) -> Line {
     line
 }
 
+/// What a pen has to draw for a line of small text, on the line y = 0 from x = 0, and how long the line is. So small that no
+/// stroke is wider than a line, letters need no outlines, and only as much room between them as keeps them apart.
+pub fn ways(text: &str) -> (Vec<Loop>, f64) {
+    /// Between two letters, between two words, and what the pen covers by itself.
+    const APART: f64 = 170.0;
+    const SPACE: f64 = 300.0;
+    let face = Face::sans(1.0);
+    let (mut all, mut x) = (vec![], 0.0);
+    for c in text.chars() {
+        // Nobody can write what stands in no face, but it takes its place.
+        let Some(mut ways) = face.ways(c) else {
+            x += SPACE;
+            continue;
+        };
+        let (lo, hi) = face::extent(&ways);
+        ways.iter_mut().flatten().for_each(|p| p.0 += x - lo);
+        x += hi - lo + APART;
+        all.extend(ways);
+    }
+    (all, (x - APART).max(0.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Letters of lines are where those with a body are.
+    #[test]
+    fn small_letters_are_the_middle_of_large_ones() {
+        let face = Face::sans(1.0);
+        for c in ('a'..='z').chain('0'..='9').chain(".-_xé".chars()) {
+            let (thin, _) = ways(&c.to_string());
+            let thick = face.glyph(c).unwrap_or_else(|| panic!("no {c}"));
+            let (a, b) = (face::extent(&thin), face::extent(&thick));
+            // The pen covers half its thickness on either side, unless its way ends there.
+            assert!((-1.0..120.0).contains(&(b.1 - b.0 - (a.1 - a.0))), "{c}: {a:?} {b:?}");
+            let top = |all: &[Loop]| all.iter().flatten().map(|p| p.1).fold(f64::MIN, f64::max);
+            assert!(c == 'é' || (top(&thick) - top(&thin)).abs() < 60.0, "{c}");
+        }
+        let long = |text: &str| ways(text).1;
+        assert!(long("mug") > long("mu") && long("a b") > long("ab") + 100.0 && long("") == 0.0);
+        assert!(ways("mug x 3").0.iter().flatten().all(|p| p.0 >= -1e-9 && p.0 <= long("mug x 3") + 1e-9));
+    }
+
     #[test]
     fn every_letter_is_drawn_whole() {
         for face in [Face::sans(1.0), Face::serif(1.0), Face::sans(1.5), Face::serif(0.8)] {
-            for c in ('!'..='~').chain("–—·’éÅñçü".chars()).filter(|c| !"$*<>@[\\]^_`{|}~\"".contains(*c)) {
+            for c in ('!'..='~').chain("–—·’éÅñçü".chars()).filter(|c| !"$*<>@[\\]^`{|}~\"".contains(*c)) {
                 let g = face.glyph(c).unwrap_or_else(|| panic!("no {c}"));
                 let ink: f64 = g.iter().map(|l| area(l)).sum();
                 assert!(ink > 3000.0, "{c}: {ink}");

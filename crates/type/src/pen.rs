@@ -78,7 +78,14 @@ impl Hand {
         vec![left]
     }
 
-    /// Left (`side` 1) or right (-1) edge of a stroke.
+    /// The middle of a stroke; that of a ring ends where it begins.
+    pub fn way(&self, nodes: &[Node], ring: bool) -> Vec<P> {
+        let mut way = self.edge(nodes, ring, 0.0);
+        way.extend(ring.then(|| way[0]));
+        way
+    }
+
+    /// Left (`side` 1) or right (-1) edge of a stroke, or its middle (0).
     fn edge(&self, nodes: &[Node], ring: bool, side: f64) -> Loop {
         let n = nodes.len();
         let dir = |i: usize| nodes[i].dir.unwrap_or_else(|| travel(nodes, i));
