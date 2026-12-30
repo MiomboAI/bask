@@ -116,12 +116,12 @@ On Windows it is `irm https://raw.githubusercontent.com/derekblair/emulsion/main
 in PowerShell, which puts `em` into `%LOCALAPPDATA%\Programs\emulsion` and that folder on
 your PATH.
 
-Both fetch a ready-built program: there is one for Linux on x86-64, for Macs with an Apple
-chip and for Windows. Those for x86-64 need a processor with AVX2. Elsewhere, as on a Mac
-with an Intel chip and, for this version, on Linux on ARM, the line builds `em`, which
-takes [Rust](https://rustup.rs) and a few minutes. Version 0.1.0 was installed this way on
-fresh machines of all these kinds. Films need ffmpeg: `brew install ffmpeg`, `sudo apt
-install ffmpeg` or `winget install ffmpeg`.
+Both fetch a ready-built program: there is one for Linux on x86-64 and on ARM, for Macs
+with an Apple chip and for Windows. Those for x86-64 need a processor with AVX2. Elsewhere,
+as on a Mac with an Intel chip, the line builds `em`, which takes [Rust](https://rustup.rs)
+and a few minutes. Version 0.1.0 was installed this way on fresh machines of all these
+kinds. Films need ffmpeg: `brew install ffmpeg`, `sudo apt install ffmpeg` or `winget
+install ffmpeg`.
 
 ```
 em example coffee > coffee.em
