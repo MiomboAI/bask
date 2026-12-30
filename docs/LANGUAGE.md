@@ -293,7 +293,7 @@ used in another way.
 **Emitters** `bulb r lumens 400 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d
 EXPR(p,t)`, with `nits 9000` a flame.
 **Limits** 200000 things in a shot, 4 million triangles in a shape and 16 million in a
-film; copies of one thing cost little.
+shot; copies of one thing cost little.
 
 ## materials
 

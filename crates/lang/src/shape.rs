@@ -16,15 +16,23 @@ use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
+/// Times that a shape which depends on the clock is there: as it was at first,
+/// an instant ago, and now.
+const STAGES: usize = 3;
+
 /// Every shape that was built, by what it was made from.
 #[derive(Default)]
 pub struct Shapes {
     kept: HashMap<u64, Arc<Shape>>,
     /// Triangles of all of them.
     held: usize,
+    /// Those of the beds that this shot sows, which are kept with the fields.
+    sown: usize,
     /// There is no end to those that depend on the clock: only the shapes of
     /// this instant and of the one before are kept.
     passing: [HashMap<u64, Arc<Shape>>; 2],
+    /// Triangles of those of this instant.
+    moving: usize,
     /// When the shot began, and what each object that changes with the clock
     /// looked like then. Most only move their corners about.
     began: Option<f32>,
@@ -42,6 +50,18 @@ impl Shapes {
         self.opening = *self.began.get_or_insert(t) == t;
         self.passing.swap(0, 1);
         self.passing[0].clear();
+        self.moving = 0;
+    }
+
+    /// Is there room for so many triangles more?
+    fn holds(&self, more: usize) -> bool {
+        self.held + self.sown + STAGES * self.moving + more <= limits::TRIANGLES
+    }
+
+    /// Let go of those that nothing is made of any more.
+    fn let_go(&mut self) {
+        self.kept.retain(|_, s| Arc::strong_count(s) > 1);
+        self.held = self.kept.values().map(|s| s.mesh.tri.len()).sum();
     }
 
     fn get(&mut self, key: u64) -> Option<Arc<Shape>> {
@@ -50,6 +70,7 @@ impl Shapes {
         }
         // Still the same as an instant ago.
         let s = self.passing[1].remove(&key)?;
+        self.moving += s.mesh.tri.len();
         self.passing[0].insert(key, s.clone());
         Some(s)
     }
@@ -72,6 +93,7 @@ impl Shapes {
         if self.opening {
             self.first.entry(id).or_insert_with(|| s.clone());
         }
+        self.moving += s.mesh.tri.len();
         self.passing[0].insert(key, s.clone());
         s
     }
@@ -143,6 +165,26 @@ impl Builder<'_> {
         Ok(parts.into_iter().map(node).collect())
     }
 
+    /// Make sure of room for so many triangles more, or say what to do
+    /// `otherwise`. What earlier shots have left behind goes first.
+    fn room(&mut self, more: usize, otherwise: &str) -> std::result::Result<(), String> {
+        if !self.cache.shapes.holds(more) {
+            self.cache.forget_unused();
+            self.cache.shapes.let_go();
+        }
+        if self.cache.shapes.holds(more) {
+            return Ok(());
+        }
+        Err(format!("with this the shot comes to more than {} triangles: {otherwise}", limits::TRIANGLES))
+    }
+
+    /// The same for the beds of a field, which lie there until the shot is over.
+    pub(crate) fn room_to_sow(&mut self, triangles: usize) -> std::result::Result<(), String> {
+        self.room(triangles, "sow less, or what is coarser")?;
+        self.cache.shapes.sown += triangles;
+        Ok(())
+    }
+
     /// Shape for `key`, generated on first use. Materials that bend it or have
     /// real relief move the mesh, so they are part of the key. The first one
     /// has the say about how it is bent: parts of one body stay together.
@@ -162,9 +204,8 @@ impl Builder<'_> {
         if mesh.is_full() {
             return Err(format!("it comes to more than {} triangles: make fewer of it, or make it coarser", Mesh::MOST));
         }
-        if self.cache.shapes.held + mesh.tri.len() > limits::TRIANGLES {
-            return Err(format!("with this the film comes to more than {} triangles: let things be copies of one, or make them coarser", limits::TRIANGLES));
-        }
+        let more = mesh.tri.len() * if self.env.timed { STAGES } else { 1 };
+        self.room(more, "let things be copies of one, or make them coarser")?;
         if let Some(b) = bend {
             mesh.fold(|s| bent(b, s));
         }
@@ -217,5 +258,38 @@ fn at_site(i: Input, s: &Sites, k: usize) -> f32 {
         Input::U => s.uv[k][0],
         Input::V => s.uv[k][1],
         i => at_point(i, s.p[k], 0.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build::Library;
+    use crate::{Cache, Film};
+
+    #[test]
+    fn what_earlier_shots_left_behind_makes_room() {
+        let film = Film::compile("void\nball 2\nshot 1s\n  row 3 ball 3\nshot 1s\n  box 4").unwrap();
+        let mut cache = film.stage(0, Cache::default()).unwrap().cache;
+        let (before, there) = (cache.shapes.held, cache.shapes.kept.len());
+        // As if it had been as much as there can be.
+        cache.shapes.held = limits::TRIANGLES;
+        let shapes = film.stage(1, cache).unwrap().cache.shapes;
+        assert_eq!(shapes.kept.len(), there, "the box in place of the larger ball");
+        assert!(shapes.held < before && shapes.held == shapes.kept.values().map(|s| s.mesh.tri.len()).sum());
+    }
+
+    #[test]
+    fn fields_and_what_moves_take_room_too() {
+        let film = Film::compile("ball 3+t\nshot 1s").unwrap();
+        let mut cache = film.stage(0, Cache::default()).unwrap().cache;
+        let ball = cache.shapes.moving;
+        assert!(ball > 1_000, "{ball}");
+        let lib = Library::default();
+        let mut b = Builder::new(&lib, &mut cache);
+        assert!(b.room_to_sow(limits::TRIANGLES - 3 * ball).is_ok());
+        assert!(b.room(1, "less").unwrap_err().ends_with("comes to more than 16000000 triangles: less"));
+        b.cache.new_shot();
+        assert!(b.room(1, "less").is_ok());
     }
 }

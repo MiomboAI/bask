@@ -13,7 +13,8 @@ pub const ROUNDS: usize = 2_000_000;
 /// a heap, and those that lie on one another.
 pub const LOOSE: usize = 1_000;
 pub const STACKED: usize = 5_000;
-/// Triangles of all shapes that a film keeps.
+/// Triangles of all shapes of a shot, each counted once however many copies
+/// there are of it.
 pub const TRIANGLES: usize = 16_000_000;
 /// Values that are worked out for one solid, and heights for one field.
 const VALUES: f32 = 2.56e8;

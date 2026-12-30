@@ -442,6 +442,8 @@ impl Builder<'_> {
         if let (true, Some(k)) = (bends, s.sway) {
             beds.iter_mut().for_each(|b| *b = Rc::new(b.softer(k)));
         }
+        let held = beds.iter().flat_map(|b| &b.pieces).map(|p| p.shape.mesh.tri.len()).sum();
+        self.room_to_sow(held).or_else(|e| err(s.thing.at, e))?;
         Ok(Crop { beds, spots, sway, tall })
     }
 }

@@ -101,6 +101,12 @@ impl Cache {
         self.seas.clear();
         self.flocks.clear();
     }
+
+    /// Let go of whatever holds shapes only because it may be asked for again.
+    pub(crate) fn forget_unused(&mut self) {
+        self.defs.clear();
+        self.bent.clear();
+    }
 }
 
 /// Parameter by which a definition says how many different copies there are.
