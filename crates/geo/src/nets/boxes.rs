@@ -1,6 +1,7 @@
 //! Space cut into boxes in each of which a body is simple.
 
 use super::{Asked, Body, Detail, GROUPS};
+use crate::profile::CLOSEST;
 use crate::relief::meet;
 use em_base::{par, Aabb, Fx8, Mx8, V3x8, LANES, V3};
 use std::array::from_fn;
@@ -250,7 +251,10 @@ impl<'a, B: Body> Eyes<'a, B> {
                 (far, far_on) = (more.select(unknown, far), more.select(name, far_on));
                 // A pattern shows less of itself in the corners than there is.
                 let turn = rough.select(s.wide[a].max(s.turn[a]), s.turn[a].max(s.wide[a] * 0.25));
-                let need = (turn * (1.0 / d.turn)).max((turn * size * (0.125 / d.off)).sqrt());
+                // How far a flat face over it would lie off, which no lens shows below
+                // a certain size, as long as it turns by less than a side of a coin.
+                let off = turn * size * 0.125;
+                let need = (turn * (1.0 / d.turn)).min((off * (1.0 / CLOSEST)).sqrt().max(turn * 2.5)).max((off * (1.0 / d.off)).sqrt());
                 let more = s.on & s.near & s.sure & size.gt(coarse) & need.gt(pieces);
                 (pieces, pieces_on) = (more.select(need, pieces), more.select(name, pieces_on));
             }

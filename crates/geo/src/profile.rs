@@ -1,6 +1,7 @@
 //! Operations on 2D outlines used by lathes, extrusions and tubes.
 
 use em_base::V3;
+use std::f32::consts::{PI, TAU};
 
 pub type P2 = (f32, f32);
 
@@ -53,7 +54,21 @@ pub fn spline<const D: usize>(pts: &[[f32; D]], per: usize) -> Vec<[f32; D]> {
     out
 }
 
-/// Replace corners by arcs of radius up to `r`.
+/// How far, in centimetres, a surface can lie off its place without the closest
+/// lens showing it.
+pub const CLOSEST: f32 = 0.0012;
+
+/// How many straight pieces can stand for an arc of radius `r` that turns by
+/// `turn`: fine enough for close-ups of what is large, and no finer than any lens
+/// shows.
+pub fn pieces(r: f32, turn: f32) -> usize {
+    let shown = PI / (1.0 - CLOSEST / r.max(CLOSEST)).acos();
+    let around = (64.0 + 24.0 * r.max(0.0).sqrt()).min(256.0).min(shown).max(8.0);
+    (around * turn / TAU).round() as usize
+}
+
+/// Replace corners by arcs of radius `r`, or of less where the sides are too
+/// short for that.
 pub fn fillet(pts: &[P2], r: f32, closed: bool) -> Vec<P2> {
     let n = pts.len();
     if r <= 0.0 || n < 3 {
@@ -76,15 +91,17 @@ pub fn fillet(pts: &[P2], r: f32, closed: bool) -> Vec<P2> {
             continue;
         }
         let cut = (r / half.tan()).min(lu * 0.49).min(lv * 0.49);
-        let steps = (6.0 * (std::f32::consts::FRAC_PI_2 - half) / 0.8).ceil().clamp(2.0, 12.0) as usize;
-        for k in 0..=steps {
-            // Quadratic arc through the cut points, tangent to both sides.
-            let t = k as f32 / steps as f32;
-            let (w0, w1, w2) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);
-            let q0 = (p.0 + u.0 * cut, p.1 + u.1 * cut);
-            let q2 = (p.0 + v.0 * cut, p.1 + v.1 * cut);
-            out.push((q0.0 * w0 + p.0 * w1 + q2.0 * w2, q0.1 * w0 + p.1 * w1 + q2.1 * w2));
-        }
+        let turn = PI - 2.0 * half;
+        // From where it leaves one side, seen from its middle, to the other.
+        let r = cut * half.tan();
+        let steps = pieces(r, turn).max(2);
+        let from = (p.0 + u.0 * cut, p.1 + u.1 * cut);
+        let on = (u.0 * v.1 - u.1 * v.0).signum();
+        let out_of = (u.1 * on, -u.0 * on);
+        out.extend((0..=steps).map(|k| {
+            let (s, c) = (turn * k as f32 / steps as f32).sin_cos();
+            (from.0 + r * (out_of.0 * (c - 1.0) - u.0 * s), from.1 + r * (out_of.1 * (c - 1.0) - u.1 * s))
+        }));
     }
     out
 }
@@ -120,7 +137,7 @@ pub fn shell(outer: &[P2], t: f32) -> Vec<P2> {
         let c = ((from.0 + to.0) * 0.5, (from.1 + to.1) * 0.5);
         let r = (from.0 - c.0, from.1 - c.1);
         (1..8).map(move |k| {
-            let (s, cs) = (std::f32::consts::PI * k as f32 / 8.0).sin_cos();
+            let (s, cs) = (PI * k as f32 / 8.0).sin_cos();
             (c.0 + r.0 * cs - r.1 * s, c.1 + r.1 * cs + r.0 * s)
         })
     };
@@ -188,6 +205,33 @@ pub fn triangulate(p: &[P2]) -> Vec<[u32; 3]> {
     out
 }
 
+/// Which points can stand for all of them, if none may lie farther than `off`
+/// from the straight lines between those: the first, the last, and as few in
+/// between as `reach`, which has a say in every single line, allows.
+pub fn thinned<const D: usize>(pts: &[[f32; D]], off: f32, reach: impl Fn(usize, usize) -> bool) -> Vec<usize> {
+    let close = |a: usize, b: usize| {
+        let way: [f32; D] = std::array::from_fn(|c| pts[b][c] - pts[a][c]);
+        let long = way.iter().map(|w| w * w).sum::<f32>().max(1e-20);
+        pts[a + 1..b].iter().all(|p| {
+            let t = ((0..D).map(|c| (p[c] - pts[a][c]) * way[c]).sum::<f32>() / long).clamp(0.0, 1.0);
+            (0..D).map(|c| (p[c] - pts[a][c] - way[c] * t).powi(2)).sum::<f32>() <= off * off
+        })
+    };
+    fewest(pts.len(), |a, b| reach(a, b) && close(a, b))
+}
+
+/// Which of `n` in a row can stand for all of them: the first, the last, and in
+/// between those that it takes if `fits` tells whether a straight line from one to
+/// another can stand for what lies between them.
+pub fn fewest(n: usize, fits: impl Fn(usize, usize) -> bool) -> Vec<usize> {
+    let mut kept: Vec<usize> = (0..n.min(1)).collect();
+    while let Some(&from) = kept.last().filter(|&&k| k + 1 < n) {
+        let to = (from + 2..n).take_while(|&to| fits(from, to)).last();
+        kept.push(to.unwrap_or(from + 1));
+    }
+    kept
+}
+
 /// Convenience for tubes: spline through points with radii.
 pub fn spline3(pts: &[(V3, f32)], per: usize) -> Vec<(V3, f32)> {
     let raw: Vec<[f32; 4]> = pts.iter().map(|(p, r)| [p.x, p.y, p.z, *r]).collect();
@@ -211,6 +255,27 @@ mod tests {
             .sum();
         assert_eq!(t.len(), 4);
         assert!((area - 5.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_rounded_corner_is_an_arc() {
+        // A right angle, a sharp one, a blunt one and one that turns the other way.
+        let zigzag = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (2.0, 4.0), (-3.0, 12.0), (-9.0, 14.0)];
+        let line = fillet(&zigzag, 1.5, false);
+        assert_eq!((line[0], line[line.len() - 1]), (zigzag[0], zigzag[5]));
+        for (i, w) in zigzag.windows(3).enumerate() {
+            // The middle of the arc lies as far from both sides as each of its points from it.
+            let (u, v) = (norm(sub(w[0], w[1])), norm(sub(w[2], w[1])));
+            let sine = ((1.0 - (u.0 * v.0 + u.1 * v.1)) * 0.5).sqrt();
+            let b = norm((u.0 + v.0, u.1 + v.1));
+            let middle = (w[1].0 + b.0 * 1.5 / sine, w[1].1 + b.1 * 1.5 / sine);
+            let near = line.iter().filter(|p| len(sub(**p, middle)) < 1.501).count();
+            assert!(near >= 3, "corner {i} has {near} points");
+            assert!(line.iter().all(|p| len(sub(*p, middle)) > 1.499), "corner {i} is cut too deep");
+        }
+        // Without room it takes what there is.
+        let short = fillet(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)], 5.0, false);
+        assert!(short.len() > 3 && (short[1].0 - 0.51).abs() < 1e-5);
     }
 
     #[test]

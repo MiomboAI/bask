@@ -169,7 +169,8 @@ mod tests {
             // One that is yet to come.
             ("hole 3,1,0", 0.0),
         ] {
-            assert!((gone(words) - want).abs() < 0.004 * want.max(1.0), "{words}: {} for {want}", gone(words));
+            // A circle of few sides holds a little less than a round one.
+            assert!((gone(words) - want).abs() < 0.007 * want.max(1.0), "{words}: {} for {want}", gone(words));
         }
         let m = made("extrude -10,-5 10,-5 10,5 -10,5 height 1 hole 4,1,2").unwrap();
         let rim = |p: &&em_base::V3| ((p.x - 4.0).hypot(p.z - 1.0) - 2.0).abs() < 1e-4;

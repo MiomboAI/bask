@@ -207,7 +207,7 @@ pub(crate) const GROUP: &str = "group";
 const WARP: &str = "warp";
 
 /// Fusing stops at this many triangles, so big shared shapes stay shared.
-const FUSE_LIMIT: usize = 400_000;
+const FUSE_LIMIT: usize = 300_000;
 
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
@@ -787,8 +787,8 @@ impl<'a> Builder<'a> {
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
         let want: Vec<_> = wants(p.params).chain([(WARP.to_string(), Want::Field)]).collect();
         let got = self.arguments(p.name, &want, p.points, args, names)?;
-        let asked = self.env.voice != Voice::Library;
-        let mut a = prims::Args { points: got.points, traced: got.traced, holes: got.holes, asked, coarse: self.cache.coarse, ..Default::default() };
+        let (asked, still) = (self.env.voice != Voice::Library, !self.env.timed);
+        let mut a = prims::Args { points: got.points, traced: got.traced, holes: got.holes, asked, still, coarse: self.cache.coarse, ..Default::default() };
         for (n, d) in p.params {
             match (got.vals.get(*n), d) {
                 (Some(v), _) => a.vals.insert(n.to_string(), v.clone()),

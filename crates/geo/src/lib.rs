@@ -11,6 +11,7 @@ pub mod contact;
 pub mod dew;
 pub mod drops;
 pub mod fill;
+mod lathe;
 pub mod mesh;
 pub mod nets;
 mod plain;

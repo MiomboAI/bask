@@ -7,10 +7,11 @@ use crate::solid::Functions;
 use crate::value::Val;
 use em_base::{v3, Xf, V3};
 use em_field::Program;
-use em_geo::profile::{fillet, shell, spline, spline3, P2};
+use em_geo::profile::{fillet, pieces, shell, spline, spline3, CLOSEST, P2};
 use em_geo::beads::{self, Bead};
 use em_geo::{shapes, Mesh};
 use std::collections::HashMap;
+use std::f32::consts::{PI, TAU};
 
 /// Default of a parameter.
 #[derive(Copy, Clone)]
@@ -50,6 +51,9 @@ pub struct Args {
     pub holes: Vec<Hole>,
     /// The points lie close together and need no smoothing.
     pub traced: bool,
+    /// It has this shape for good. What changes has to be made of the same
+    /// corners at every moment, or none of them could be seen moving.
+    pub still: bool,
     /// The film itself asks for it and is told what cannot be. What the
     /// library is made of gives way instead: a cup of any size is a cup.
     pub asked: bool,
@@ -93,23 +97,40 @@ impl Args {
             })
             .collect()
     }
-    /// Segments for a round thing of radius `r`: fine enough for close-ups,
-    /// unless it is only sketched.
-    fn segments(&self, r: f32) -> Result<usize, String> {
+    /// Segments for a round thing of radius `r`, by fours, so that it is as wide
+    /// as it should be along both axes: fine enough for close-ups, unless it is
+    /// only sketched.
+    pub(crate) fn segments(&self, r: f32) -> Result<usize, String> {
         match self.num("seg") {
-            0.0 => Ok(((64.0 + 24.0 * r.max(0.0).sqrt()).min(256.0) * if self.coarse { 0.4 } else { 1.0 }) as usize),
+            0.0 => Ok((pieces(r, TAU) / if self.coarse { 2 } else { 1 }).max(24).next_multiple_of(4)),
             n if self.asked && !(3.0..=1024.0).contains(&n) => Err(format!("seg {n}: what is round has 3 to 1024 sides")),
             n => Ok((n as usize).clamp(3, 1024)),
         }
     }
+    /// How far a round thing of radius `r` with `seg` sides may lie off its
+    /// course: as far as it does around, where its sides are straight.
+    pub(crate) fn off(&self, r: f32, seg: usize) -> f32 {
+        if self.still { (r * (1.0 - (PI / seg as f32).cos())).max(CLOSEST) } else { 0.0 }
+    }
+    /// What an outline of radii and heights makes when it turns.
+    fn turned(&self, outline: &[P2]) -> Result<Mesh, String> {
+        let r = outline.iter().fold(0.0f32, |m, q| m.max(q.0));
+        let seg = self.segments(r)?;
+        Ok(shapes::turned(outline, seg, self.off(r, seg)))
+    }
     /// What stands on `outline`, less the holes in it.
     fn prism(&self, outline: &[P2], height: f32, round: f32) -> Result<Mesh, String> {
-        let holes = self.holes.iter().map(|h| Ok(h.outline(self.segments(h.r)?))).collect::<Result<Vec<_>, String>>()?;
-        let (mesh, fault) = shapes::pierced(outline, &holes, height, round);
-        match fault.filter(|_| self.asked).and_then(|k| self.holes.get(k.checked_sub(1)?)) {
-            Some(h) => Err(format!("the hole at {},{} runs over the edge or into another one, or lies outside", short(h.at[0].0), short(h.at[0].1))),
-            None => Ok(mesh),
-        }
+        let (mesh, fault) = shapes::pierced(outline, &self.outlines()?, height, round);
+        fault.and_then(|k| self.stray(k)).map_or(Ok(mesh), Err)
+    }
+    /// The outlines of its holes.
+    pub(crate) fn outlines(&self) -> Result<Vec<Vec<P2>>, String> {
+        self.holes.iter().map(|h| Ok(h.outline(self.segments(h.r)?))).collect()
+    }
+    /// What to say if hole number `k`, counted from 1, turned out to be none.
+    pub(crate) fn stray(&self, k: usize) -> Option<String> {
+        let h = self.holes.get(k.checked_sub(1)?).filter(|_| self.asked)?;
+        Some(format!("the hole at {},{} runs over the edge or into another one, or lies outside", short(h.at[0].0), short(h.at[0].1)))
     }
     /// Lengths that are there have to be more than nothing, or nothing for the
     /// moment, as while something grows.
@@ -131,8 +152,23 @@ impl Args {
 /// How far letters may be pressed together before they look it.
 const NARROWEST: f64 = 0.7;
 
+/// The outline of a ring, closed and with all its corners rounded by `r`.
+fn ring(points: &[P2], r: f32) -> Vec<P2> {
+    let mut line = fillet(open(points), r, true);
+    line.push(line[0]);
+    line
+}
+
+/// A closed outline without the last point, if that is the first one again.
+pub(crate) fn open(points: &[P2]) -> &[P2] {
+    match points {
+        [a, rest @ .., b] if (a.0 - b.0).hypot(a.1 - b.1) < 1e-4 => &points[..=rest.len()],
+        _ => points,
+    }
+}
+
 /// A number as one would write it down.
-fn short(v: f32) -> f32 {
+pub(crate) fn short(v: f32) -> f32 {
     (v * 100.0).round() / 100.0
 }
 
@@ -193,13 +229,11 @@ pub const PRIMS: &[Prim] = &[
             if a.asked && hole > 0.0 && hole >= r.min(top) {
                 return Err(format!("hole {} is as wide as the cylinder or wider: its radius is {}", short(hole), short(r.min(top))));
             }
-            // With a hole the outline starts and ends halfway up its wall.
             let i = hole.min(r.min(top) * 0.99);
-            let p = match i > 0.0 {
-                true => vec![(i, h * 0.5), (i, 0.0), (r, 0.0), (top, h), (i, h), (i, h * 0.5)],
-                false => vec![(0.0, 0.0), (r, 0.0), (top, h), (0.0, h)],
-            };
-            Ok(shapes::lathe(&fillet(&p, edge, false), a.segments(r)?))
+            match i > 0.0 {
+                true => a.turned(&ring(&[(i, 0.0), (r, 0.0), (top, h), (i, h)], edge)),
+                false => a.turned(&fillet(&[(0.0, 0.0), (r, 0.0), (top, h), (0.0, h)], edge, false)),
+            }
         },
     },
     Prim {
@@ -273,7 +307,7 @@ pub const PRIMS: &[Prim] = &[
         name: "disc",
         params: &[("radius", Req), ("hole", Num(0.0)), ("seg", Num(0.0))],
         points: false,
-        make: |a| Ok(shapes::lathe(&[(a.num("radius"), 0.0), (a.num("hole"), 0.0)], a.segments(a.num("radius"))?)),
+        make: |a| a.turned(&[(a.num("radius"), 0.0), (a.num("hole"), 0.0)]),
     },
     Prim {
         name: "sheet",
@@ -302,13 +336,9 @@ pub const PRIMS: &[Prim] = &[
                 p = shell(&fillet(&p, a.num("round"), false), a.num("shell"));
             } else {
                 // Away from the axis at both ends it is the section of a ring.
-                if p.len() > 2 && first.0.min(last.0) > 1e-3 && first != last {
-                    p.push(first);
-                }
-                p = fillet(&p, a.num("round"), false);
+                p = if p.len() > 2 && first.0.min(last.0) > 1e-3 { ring(&p, a.num("round")) } else { fillet(&p, a.num("round"), false) };
             }
-            let r = p.iter().fold(0.0f32, |m, q| m.max(q.0));
-            Ok(shapes::lathe(&p, a.segments(r)?))
+            a.turned(&p)
         },
     },
     Prim {
@@ -316,10 +346,7 @@ pub const PRIMS: &[Prim] = &[
         params: &[("height", Req), ("round", Num(0.0)), ("smooth", Off), ("corner", Num(0.0)), ("hole", Holes)],
         points: true,
         make: |a| {
-            let mut p = a.pairs()?;
-            if p.len() > 1 && (p[0].0 - p[p.len() - 1].0).hypot(p[0].1 - p[p.len() - 1].1) < 1e-4 {
-                p.pop();
-            }
+            let mut p = open(&a.pairs()?).to_vec();
             if p.len() < 3 {
                 return Err("extrude needs at least three x,z points".into());
             }
@@ -362,7 +389,7 @@ pub const PRIMS: &[Prim] = &[
             let p = if a.on("straight") || a.traced || p.len() == 2 { p } else { spline3(&p, 12) };
             let r = p.iter().fold(0.0f32, |m, q| m.max(q.1));
             let seg = if a.num("seg") > 0.0 { a.num("seg") as usize } else { (12.0 + 14.0 * r.sqrt()).min(64.0) as usize };
-            Ok(shapes::tube(&p, a.num("flat").max(0.01), seg))
+            Ok(shapes::tube(&p, a.num("flat").max(0.01), seg, a.off(r, seg)))
         },
     },
     Prim {

@@ -131,6 +131,8 @@ between what each part of it stays in a box, eight boxes at a time. So space is
 only cut into small boxes where a surface bends, a wall is found however thin,
 edges are sharp and a flat face is one piece. Every face knows which function
 made it, which is how a cut shows a second material.
+What is round has as many sides as a close-up needs, and never more than any lens
+shows (`profile::pieces`).
 
 Natural phrasings are accepted in `idiom.rs`, one table line each, never by
 special cases further down. Errors are one line, name the author's own line

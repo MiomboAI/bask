@@ -1,9 +1,11 @@
 //! Mesh generators. All sizes are centimetres; objects stand on y = 0 and are
 //! centred in x and z unless stated otherwise.
 
+pub use crate::lathe::{lathe, turned};
+
 use crate::fill::fill;
 use crate::mesh::Mesh;
-use crate::profile::{area, joined, triangulate, P2};
+use crate::profile::{area, joined, pieces, thinned, triangulate, P2};
 use em_base::{v3, Xf, V3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -12,8 +14,25 @@ pub const CREASE: f32 = 0.7;
 
 /// Sine and cosine after `i` of `seg` steps around; the last step ends
 /// exactly where the first began.
-fn turn(i: usize, seg: usize) -> (f32, f32) {
+pub(crate) fn turn(i: usize, seg: usize) -> (f32, f32) {
     (TAU * (i % seg) as f32 / seg as f32).sin_cos()
+}
+
+/// Where a surface looks along the edge between two strips of it that look to
+/// `a` and `b` and are `wide`: one way where it only bends, and None where it
+/// breaks. A strip much wider than its neighbour is a wall that a rounding
+/// begins at, and flat up to there.
+pub(crate) fn shared(a: P2, b: P2, wide: [f32; 2]) -> Option<P2> {
+    const WALL: f32 = 4.0;
+    if a.0 * b.0 + a.1 * b.1 < CREASE.cos() {
+        return None;
+    }
+    let (x, z) = (a.0 + b.0, a.1 + b.1);
+    Some(match wide {
+        [first, second] if first > WALL * second => a,
+        [first, second] if second > WALL * first => b,
+        _ => (x / x.hypot(z), z / x.hypot(z)),
+    })
 }
 
 /// Unit-topology sphere centred on the origin.
@@ -128,44 +147,12 @@ pub fn height_grid(w: f32, d: f32, nx: usize, nz: usize, h: &[Vec<f32>]) -> Mesh
     m
 }
 
-/// Surface of revolution around y. `profile` is a list of (radius, height)
-/// points; consecutive points are joined by straight segments, and edges
-/// flatter than the crease angle shade smooth. Traverse the profile so that
-/// the solid lies to its left (bottom centre, outwards, up, back in).
-pub fn lathe(profile: &[(f32, f32)], seg: usize) -> Mesh {
-    let mut m = Mesh::default();
-    let seg = seg.max(8);
-    let mut arc = 0.0;
-    for (k, &(r, y)) in profile.iter().enumerate() {
-        if k > 0 {
-            let (r0, y0) = profile[k - 1];
-            arc += (r - r0).hypot(y - y0);
-        }
-        for i in 0..=seg {
-            let (s, c) = turn(i, seg);
-            m.push(v3(r * c, y, r * s), V3::Y, [TAU * i as f32 / seg as f32 * r, arc]);
-        }
-    }
-    let w = seg as u32 + 1;
-    for k in 0..profile.len() as u32 - 1 {
-        for i in 0..seg as u32 {
-            let a = k * w + i;
-            if profile[k as usize + 1].0 > 1e-6 {
-                m.tri.push([a, a + w, a + w + 1]);
-            }
-            if profile[k as usize].0 > 1e-6 {
-                m.tri.push([a, a + w + 1, a + 1]);
-            }
-        }
-    }
-    m.smooth(CREASE);
-    m
-}
-
 /// Tube of varying radius along a polyline, with rounded ends. `flat` is the
 /// thickness of its section over the width; the wide side lies across the
-/// plane the path bends in, as in the handle of a cup.
-pub fn tube(path: &[(V3, f32)], flat: f32, seg: usize) -> Mesh {
+/// plane the path bends in, as in the handle of a cup. Points of the path that
+/// a straight line can stand for so that nothing lies farther than `off` from
+/// where it should are left out.
+pub fn tube(path: &[(V3, f32)], flat: f32, seg: usize, off: f32) -> Mesh {
     let mut m = Mesh::default();
     if path.len() < 2 {
         return m;
@@ -175,48 +162,79 @@ pub fn tube(path: &[(V3, f32)], flat: f32, seg: usize) -> Mesh {
     let bend = (1..path.len()).fold(V3::ZERO, |s, i| s + dir(i - 1).cross(dir(i)));
     let across = [bend, dir(0).cross(V3::Y), V3::X].into_iter().find(|v| v.len2() > 1e-6);
     let mut side = across.expect("X is not zero");
-    let mut rings: Vec<(V3, V3, V3, f32, f32)> = vec![]; // centre, side, tangent, radius, slope
-    let caps = 6;
-    let mut ring = |c: V3, side: V3, t: V3, r: f32, bend: f32| rings.push((c, side, t, r, bend));
-    for (i, &(c, r)) in path.iter().enumerate() {
-        let t = dir(i);
-        side = (side - t * side.dot(t)).norm(); // parallel transport
-        let reach = r * flat.min(1.0);
-        if i == 0 {
-            for k in 0..caps {
-                let a = FRAC_PI_2 * (1.0 - k as f32 / caps as f32);
-                ring(c - t * (reach * a.sin()), side, t, r * a.cos(), -a.sin());
-            }
-        }
-        ring(c, side, t, r, 0.0);
-        if i + 1 == path.len() {
-            for k in 1..=caps {
-                let a = FRAC_PI_2 * k as f32 / caps as f32;
-                ring(c + t * (reach * a.sin()), side, t, r * a.cos(), a.sin());
-            }
-        }
-    }
-    let mut arc = 0.0;
-    for (k, &(c, s, t, r, bend)) in rings.iter().enumerate() {
-        if k > 0 {
-            arc += (c - rings[k - 1].0).len();
-        }
-        let b = t.cross(s);
+    let mut along = 0.0;
+    let all: Vec<Ring> = (0..path.len())
+        .map(|i| {
+            let way = dir(i);
+            side = (side - way * side.dot(way)).norm(); // parallel transport
+            along += (path[i].0 - path[i.saturating_sub(1)].0).len();
+            Ring { at: path[i].0, r: path[i].1, way, side, along, lean: 0.0 }
+        })
+        .collect();
+    let kept = if off > 0.0 { few(all.iter().map(|r| (r.at, r.r, r.way)), off) } else { (0..all.len()).collect() };
+    // Half a ball at either end, as fine along the tube as around it.
+    let caps = (seg / 4).clamp(2, 6);
+    let cap = |end: &Ring, k: usize, on: f32| {
+        let (s, c) = if k == caps { (1.0, 0.0) } else { (FRAC_PI_2 * k as f32 / caps as f32).sin_cos() };
+        let reach = end.r * flat.min(1.0) * s * on;
+        Ring { at: end.at + end.way * reach, r: end.r * c, along: end.along + reach, lean: s * on, ..*end }
+    };
+    let (first, last) = (all[0], all[all.len() - 1]);
+    let mut rings: Vec<Ring> = (1..=caps).rev().map(|k| cap(&first, k, -1.0)).collect();
+    rings.extend(kept.iter().map(|&i| all[i]));
+    rings.extend((1..=caps).map(|k| cap(&last, k, 1.0)));
+    let start = rings[0].along;
+    for ring in &rings {
+        let b = ring.way.cross(ring.side);
         for i in 0..=seg {
             let (sn, cs) = turn(i, seg);
-            let out = (s * (cs * flat) + b * sn).norm();
-            let n = (out * (1.0 - bend * bend).max(0.0).sqrt() + t * bend).norm();
-            m.push(c + (s * cs + b * (sn * flat)) * r, n, [TAU * i as f32 / seg as f32 * r, arc]);
+            let out = (ring.side * (cs * flat) + b * sn).norm();
+            let n = (out * (1.0 - ring.lean * ring.lean).max(0.0).sqrt() + ring.way * ring.lean).norm();
+            m.push(ring.at + (ring.side * cs + b * (sn * flat)) * ring.r, n, [TAU * i as f32 / seg as f32 * ring.r, ring.along - start]);
         }
     }
     let w = seg as u32 + 1;
-    for k in 0..rings.len() as u32 - 1 {
-        for i in 0..seg as u32 {
-            let a = k * w + i;
-            m.quad(a, a + 1, a + w + 1, a + w);
+    for (k, pair) in (0..).zip(rings.windows(2)) {
+        for a in (0..seg as u32).map(|i| k * w + i) {
+            // At its tips a ring is a point.
+            if pair[0].r > 0.0 {
+                m.tri.push([a, a + 1, a + w + 1]);
+            }
+            if pair[1].r > 0.0 {
+                m.tri.push([a, a + w + 1, a + w]);
+            }
         }
     }
     m
+}
+
+/// A section of a tube: its middle and radius, where the tube goes there and
+/// where its wide side lies, how far along it is, and how far the surface leans
+/// ahead.
+#[derive(Copy, Clone)]
+struct Ring {
+    at: V3,
+    r: f32,
+    way: V3,
+    side: V3,
+    along: f32,
+    lean: f32,
+}
+
+/// Which sections can stand for all of them along a course, each given by its
+/// middle, how far it reaches from there and where the course goes.
+pub(crate) fn few(all: impl Iterator<Item = (V3, f32, V3)>, off: f32) -> Vec<usize> {
+    // A place, a reach and how far the course has turned there: all have to fit,
+    // the last one to a hundredth of a right angle.
+    let (k, mut turned, mut last) = (off / 0.015, 0.0, None);
+    let places: Vec<[f32; 5]> = all
+        .map(|(at, r, way)| {
+            let before: V3 = last.replace(way).unwrap_or(way);
+            turned += before.cross(way).len().atan2(before.dot(way));
+            [at.x, at.y, at.z, r, turned * k]
+        })
+        .collect();
+    thinned(&places, off, |a, b| places[b][4] - places[a][4] < 0.8 * k)
 }
 
 /// Prism over a closed outline in the xz plane with holes in it, from y = 0
@@ -232,17 +250,7 @@ pub fn extrude(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> Mesh {
 pub fn pierced(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> (Mesh, Option<usize>) {
     let mut m = Mesh::default();
     let h = h.max(0.0);
-    // Counter-clockwise seen from above (+y towards the eye, z down the page),
-    // holes the other way round, so that every edge has the solid on its left.
-    let wound = |o: &[P2], solid: bool| -> Vec<P2> {
-        let mut o = distinct(o);
-        if (area(&o) > 0.0) == solid {
-            o.reverse();
-        }
-        o
-    };
-    let holes = holes.iter().map(|o| wound(o, false)).filter(|o| o.len() > 2);
-    let loops: Vec<Vec<P2>> = [wound(outline, true)].into_iter().chain(holes).collect();
+    let loops = wound(outline, holes);
     if loops[0].len() < 3 {
         return (m, Some(0));
     }
@@ -250,20 +258,7 @@ pub fn pierced(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> (Mesh, Opti
     for o in &loops {
         wall(&mut m, o, h, r);
     }
-    let mut rim: Vec<Vec<P2>> = loops.iter().map(|o| within(o, r)).collect();
-    let filled = fill(&rim);
-    let fault = filled.as_ref().err().copied();
-    let (face, tris) = match filled {
-        Ok(tris) => (rim.concat(), tris),
-        // What crosses itself has no inside to speak of, but it can be cut up
-        // corner by corner.
-        Err(_) => {
-            rim.iter_mut().for_each(|o| o.dedup());
-            let face = joined(&rim);
-            let tris = triangulate(&face).into_iter().map(|[a, b, c]| [a, c, b]).collect();
-            (face, tris)
-        }
-    };
+    let (face, tris, fault) = face(loops.iter().map(|o| within(o, r)).collect());
     for (y, up) in [(0.0, false), (h, true)] {
         let first = m.p.len() as u32;
         for p in &face {
@@ -274,8 +269,38 @@ pub fn pierced(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> (Mesh, Opti
     (m, fault)
 }
 
+/// What lies within the first of these outlines and in none of the others: its
+/// corners, its triangles, and which outline is at fault, if one is. What crosses
+/// itself has no inside to speak of, but it can be cut up corner by corner.
+pub(crate) fn face(mut loops: Vec<Vec<P2>>) -> (Vec<P2>, Vec<[u32; 3]>, Option<usize>) {
+    match fill(&loops) {
+        Ok(tris) => (loops.concat(), tris, None),
+        Err(fault) => {
+            loops.iter_mut().for_each(|o| o.dedup());
+            let all = joined(&loops);
+            let tris = triangulate(&all).into_iter().map(|[a, b, c]| [a, c, b]).collect();
+            (all, tris, Some(fault))
+        }
+    }
+}
+
+/// An outline and the holes in it, counter-clockwise seen from above (+y towards
+/// the eye, z down the page) and the holes the other way round, so that every edge
+/// has the solid on its left.
+pub(crate) fn wound(outline: &[P2], holes: &[Vec<P2>]) -> Vec<Vec<P2>> {
+    let one = |o: &[P2], solid: bool| -> Vec<P2> {
+        let mut o = distinct(o);
+        if (area(&o) > 0.0) == solid {
+            o.reverse();
+        }
+        o
+    };
+    let holes = holes.iter().map(|o| one(o, false)).filter(|o| o.len() > 2);
+    [one(outline, true)].into_iter().chain(holes).collect()
+}
+
 /// An outline without the corners that stand where the next one does.
-fn distinct(o: &[P2]) -> Vec<P2> {
+pub(crate) fn distinct(o: &[P2]) -> Vec<P2> {
     let apart = |i: &usize| {
         let (a, b) = (o[*i], o[(*i + 1) % o.len()]);
         (a.0 - b.0).hypot(a.1 - b.1) > 1e-7
@@ -372,36 +397,41 @@ fn within(o: &[P2], d: f32) -> Vec<P2> {
     if d > 0.0 { inset(o, d).unwrap_or_else(|| o.to_vec()) } else { o.to_vec() }
 }
 
+/// The columns of a wall over an outline: every side of it stands between two,
+/// which are a corner of the outline and where the surface looks there. For each
+/// side the first of its two comes back as well.
+pub(crate) fn columns(o: &[P2]) -> (Vec<(usize, P2)>, Vec<u32>) {
+    let n = o.len();
+    let sides: Vec<(P2, f32)> = (0..n)
+        .map(|i| {
+            let (a, b) = (o[i], o[(i + 1) % n]);
+            let l = (b.0 - a.0).hypot(b.1 - a.1);
+            (((a.1 - b.1) / l, (b.0 - a.0) / l), l)
+        })
+        .collect();
+    let common = |i: usize, k: usize| shared(sides[i].0, sides[k].0, [sides[i].1, sides[k].1]);
+    let (mut columns, mut first) = (Vec::with_capacity(n + 1), Vec::with_capacity(n));
+    for i in 0..n {
+        let before = common((i + n - 1) % n, i);
+        if i == 0 || before.is_none() {
+            columns.push((i, before.unwrap_or(sides[i].0)));
+        }
+        first.push(columns.len() as u32 - 1);
+        columns.push((i + 1, common(i, (i + 1) % n).unwrap_or(sides[i].0)));
+    }
+    (columns, first)
+}
+
 /// The side of a prism with rounded edges.
 fn wall(m: &mut Mesh, o: &[P2], h: f32, r: f32) {
     let n = o.len();
-    let looks = |i: usize| {
-        let (a, b) = (o[i % n], o[(i + 1) % n]);
-        let l = (b.0 - a.0).hypot(b.1 - a.1);
-        ((a.1 - b.1) / l, (b.0 - a.0) / l)
-    };
-    let out: Vec<P2> = (0..n).map(looks).collect();
-    // Where the outline hardly bends its sides look the same way at the corner
-    // between them.
-    let shared = |a: P2, b: P2| {
-        let (x, z) = (a.0 + b.0, a.1 + b.1);
-        (a.0 * b.0 + a.1 * b.1 >= CREASE.cos()).then(|| (x / x.hypot(z), z / x.hypot(z)))
-    };
-    // Every side stands between two columns, which are a corner of the outline
-    // and where the surface looks there.
-    let (mut columns, mut first) = (Vec::with_capacity(n + 1), Vec::with_capacity(n));
-    for i in 0..n {
-        let before = shared(out[(i + n - 1) % n], out[i]);
-        if i == 0 || before.is_none() {
-            columns.push((i, before.unwrap_or(out[i])));
-        }
-        first.push(columns.len() as u32 - 1);
-        columns.push((i + 1, shared(out[i], out[(i + 1) % n]).unwrap_or(out[i])));
-    }
+    let (columns, first) = columns(o);
     // Bottom edge from the inset underside out to the full outline; the top
-    // edge is its mirror image.
-    let steps: &[f32] = if r > 0.0 { &[0.0, 0.25, 0.5, 0.75, 1.0] } else { &[1.0] };
-    let edge = steps.iter().map(|k| (FRAC_PI_2 * k).sin_cos()).map(|(s, c)| (r * (1.0 - c), within(o, r * (1.0 - s)), s, -c));
+    // edge is its mirror image. A tiny one needs fewer steps, for no lens comes
+    // so close.
+    let steps = if r > 0.0 { pieces(r, FRAC_PI_2).clamp(2, 4) } else { 0 };
+    let turns = (0..=steps).map(|k| if k == steps { (1.0, 0.0) } else { (FRAC_PI_2 * k as f32 / steps as f32).sin_cos() });
+    let edge = turns.map(|(s, c)| (r * (1.0 - c), within(o, r * (1.0 - s)), s, -c));
     let mut rings: Vec<(f32, Vec<P2>, f32, f32)> = edge.collect();
     rings.extend(rings.clone().into_iter().rev().map(|(y, o, side, up)| (h - y, o, side, -up)));
     let (base, row) = (m.p.len() as u32, columns.len() as u32);
@@ -501,8 +531,8 @@ mod tests {
                 10.0,
             ),
             ("band", band(&[(0.0, 0.0), (10.0, 0.0), (10.0, 5.0)], 3.0, 0.1), 15.0 * 3.0 * 0.1),
-            ("strap", tube(&[(V3::ZERO, 0.5), (v3(0.0, 40.0, 0.0), 0.5)], 0.3, 64), PI * 0.25 * 0.3 * 40.2),
-            ("tube", tube(&[(V3::ZERO, 0.5), (v3(0.0, 4.0, 0.0), 0.5)], 1.0, 64), PI * 0.25 * 4.0 + 4.0 / 3.0 * PI * 0.125),
+            ("strap", tube(&[(V3::ZERO, 0.5), (v3(0.0, 40.0, 0.0), 0.5)], 0.3, 64, 0.0), PI * 0.25 * 0.3 * 40.2),
+            ("tube", tube(&[(V3::ZERO, 0.5), (v3(0.0, 4.0, 0.0), 0.5)], 1.0, 64, 0.0), PI * 0.25 * 4.0 + 4.0 / 3.0 * PI * 0.125),
         ];
         for (name, m, want) in cases {
             let v = volume(&m);

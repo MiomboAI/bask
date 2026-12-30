@@ -2,6 +2,7 @@
 //! detail, moving the surface by that function, bending the whole shape.
 
 use crate::mesh::{nearly, Mesh};
+use crate::profile::CLOSEST;
 use em_base::hash::Map;
 use em_base::{par, v3, V3};
 use std::array::from_fn;
@@ -30,7 +31,7 @@ impl Detail {
     /// These parts of the size of a thing, but no closer than the closest lens
     /// would show: a crumb needs no thousands of triangles.
     fn of(size: f32, [coarse, fine, error]: [f32; 3]) -> Detail {
-        Detail { coarse: (size / coarse).max(0.024), fine: (size / fine).max(0.01), error: (size / error).max(0.0012) }
+        Detail { coarse: (size / coarse).max(0.024), fine: (size / fine).max(0.01), error: (size / error).max(CLOSEST) }
     }
 }
 
@@ -394,13 +395,28 @@ impl Mesh {
                 *group.entry((weld[i], flat)).or_insert(i as u32)
             })
             .collect();
+        let before = self.facing(&side);
         for g in order.chunk_by(|a, b| weld[*a as usize] == weld[*b as usize]) {
             let shift = meet(g.iter().map(|&i| (self.n[i as usize], h[i as usize].x)));
             let most = 2.0 * g.iter().map(|&i| h[i as usize].x.abs()).fold(0.0, f32::max);
             let shift = shift * (most / shift.len().max(1e-9)).min(1.0);
             g.iter().for_each(|&i| self.p[i as usize] += shift);
         }
-        // Faces that shared a normal before the move still share one.
+        // Faces that shared a normal before the move still share one. It turns
+        // with them, and does not become theirs: what is round is made of few.
+        let after = self.facing(&side);
+        for (i, n) in self.n.iter_mut().enumerate() {
+            let k = side[i] as usize;
+            let turned = *n + after[k] - before[k];
+            if turned.len2() > 1e-12 {
+                *n = turned.norm();
+            }
+        }
+    }
+
+    /// Where the faces around each vertex look on average, for those that are
+    /// the first of their `side`.
+    fn facing(&self, side: &[u32]) -> Vec<V3> {
         let mut sum = vec![V3::ZERO; self.p.len()];
         for (t, tri) in self.tri.iter().enumerate() {
             let n = self.face_normal(t, 0.0).norm();
@@ -408,12 +424,8 @@ impl Mesh {
                 sum[side[tri[k] as usize] as usize] += n * self.corner_angle(t, k);
             }
         }
-        for (i, n) in self.n.iter_mut().enumerate() {
-            let s = sum[side[i] as usize];
-            if s.len2() > 1e-12 {
-                *n = s.norm();
-            }
-        }
+        sum.iter_mut().filter(|s| s.len2() > 1e-12).for_each(|s| *s = s.norm());
+        sum
     }
 
     /// Bend the shape as a whole. `f` gives the new place of a point and how
@@ -472,6 +484,18 @@ mod tests {
         let welded = edges.welded(&weld);
         assert_eq!((&welded.ends, &welded.of), (&one.ends, &one.of));
         assert!(one.ends.len() < edges.ends.len(), "it has creases");
+    }
+
+    /// What is round looks round with a relief on it, too, however few its sides.
+    #[test]
+    fn a_relief_keeps_what_the_surface_was_like() {
+        let ball = shapes::sphere(3.0, 24);
+        let mut m = ball.clone();
+        m.displace(|s| s.p.iter().map(|p| 0.002 * (p.x * 9.0).sin()).collect());
+        assert!(m.p.len() > ball.p.len());
+        // A tenth of the turn between two sides, and what the waves add to it.
+        let off = m.p.iter().zip(&m.n).map(|(p, n)| p.norm().dot(*n).min(1.0).acos()).fold(0.0, f32::max);
+        assert!(off < 0.05, "{off} radians off");
     }
 
     #[test]
