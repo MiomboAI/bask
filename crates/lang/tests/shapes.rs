@@ -72,6 +72,10 @@ fn turned_things_may_be_open_in_the_middle() {
         // A tube: a wall without a floor.
         ("lathe 3,0 3,10 shell .2", 2.0 * PI * 2.9 * 0.2 * 10.0),
         ("lathe 0,0 3,0 3,10 shell .2", PI * 9.0 * 0.2 + 2.0 * PI * 2.9 * 0.2 * 9.8),
+        // An outline may run the other way.
+        ("lathe 3,2 4,2 4,0 3,0", PI * 7.0 * 2.0),
+        ("lathe 3,0 3,4 6,4 6,0 3,0 glass", PI * 27.0 * 4.0),
+        ("lathe 0,2 3,2 3,0 0,0 round .1", PI * 9.0 * 2.0),
     ] {
         let m = &items(src)[0].shape.mesh;
         assert!((volume(m) / want - 1.0).abs() < 0.03, "{src}: {} instead of {want}", volume(m));
