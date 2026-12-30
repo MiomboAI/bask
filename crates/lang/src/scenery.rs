@@ -87,6 +87,8 @@ impl Set {
 /// A set divided for one shot.
 pub(crate) struct Surroundings {
     pub name: String,
+    /// Whether it is a room: something closes it above.
+    pub roofed: bool,
     /// Whether it has lamps of its own.
     pub lamps: bool,
     pub walls: Rc<Solid>,
@@ -205,11 +207,11 @@ impl Vantage {
         // Nothing at all outside is an even, dim, warm glow.
         let env = sky.or(set.outside).unwrap_or(Env::Uniform(v3(1.12, 0.98, 0.82) * 22.0));
         let (name, haze, shades) = (set.name, set.haze, set.shades);
-        let stand = Solid::new(set.stand.clone());
+        let (stand, roofed) = (Solid::new(set.stand.clone()), self.room.hi.y < OPEN);
         // Under a roof, light goes from wall to wall and out at the window. A
         // picture of some of the walls keeps sending what would have been
         // lost, so either all of them are real or none.
-        let whole = self.room.hi.y < OPEN && set.group.pieces.iter().map(bounds).any(|b| is_wall(&b) && !self.is_far(&b));
+        let whole = roofed && set.group.pieces.iter().map(bounds).any(|b| is_wall(&b) && !self.is_far(&b));
         // And real walls hide what stands in a picture behind them: a lamp in
         // the room would light nothing then, so all that is in it is real too.
         let within = |b: &Aabb| (0..3).all(|k| b.hi[k] > self.room.lo[k] && b.lo[k] < self.room.hi[k]);
@@ -224,7 +226,7 @@ impl Vantage {
         near.append(&set.stand, 0x73_7461_6e64);
         if far.pieces.is_empty() {
             near.append(&far, 0);
-            return Surroundings { name, lamps: lamps_on, walls, stand, near, shades, env, haze };
+            return Surroundings { name, roofed, lamps: lamps_on, walls, stand, near, shades, env, haze };
         }
         // What stays real is not in the picture, and yet it shades and lights
         // the rest: without the roof, a far wall would stand in the sun. The
@@ -240,7 +242,7 @@ impl Vantage {
         far.append(&unseen, 0x6e65_6172);
         let scene = far.into_scene(Scene { env, ..Scene::default() });
         let env = Env::Backdrop(Arc::new(Backdrop { scene, center: self.center, width: DETAIL }));
-        Surroundings { name, lamps: lamps_on, walls, stand, near, shades, env, haze }
+        Surroundings { name, roofed, lamps: lamps_on, walls, stand, near, shades, env, haze }
     }
 
     /// Small enough in angle, and blurred enough, for a panorama.

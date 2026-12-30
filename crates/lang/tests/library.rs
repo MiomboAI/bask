@@ -129,8 +129,11 @@ fn every_place_offers_a_lit_table_and_is_mostly_a_picture() {
         }
         let film = Film::compile(&format!("mug\n{}", places[i])).unwrap();
         let near = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
-        let Env::Backdrop(b) = &near.env else { return Some(format!("{}: nothing is far away", places[i])) };
-        let far = &b.scene;
+        // A small room can be real as a whole.
+        let far = match &near.env {
+            Env::Backdrop(b) => &b.scene,
+            _ => &near,
+        };
         // The mug stands at the origin, on something larger than itself.
         let holds = |i: &Item| {
             let b = i.shape.bounds().transformed(&i.xf[0]);
@@ -141,7 +144,7 @@ fn every_place_offers_a_lit_table_and_is_mostly_a_picture() {
         let things = |s: &Scene| s.items.iter().filter(|i| i.shape.bounds().size().max_comp() > 2.0).count();
         let (n, f) = (things(&near), things(far));
         let lit = !far.lights.is_empty() || matches!(far.env, Env::Sky(_));
-        let good = near.items.iter().any(holds) && lit && n < f && triangles < 1_200_000;
+        let good = near.items.iter().any(holds) && lit && (n < f || std::ptr::eq(far, &near)) && triangles < 1_200_000;
         (!good).then(|| format!("{}: {n} things near, {f} far with {triangles} triangles, lit: {lit}", places[i]))
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();

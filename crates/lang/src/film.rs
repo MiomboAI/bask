@@ -707,6 +707,8 @@ impl Stage<'_> {
         traces::wiped(&mut m.all);
         if scene.look.white == 0.0 {
             scene.look.white = match &scene.env {
+                // In a room all of which is real, the sky is what the window shows.
+                _ if self.roofed() => 0.0,
                 Env::Sky(sky) if sky.moon => MOONLIGHT,
                 Env::Sky(_) => DAYLIGHT,
                 _ => 0.0,
@@ -810,13 +812,18 @@ impl Stage<'_> {
         Ok(Glimpse {
             sights: Picture::new(&scene, self.aspect()).sights(&gathered(&things)),
             eye: scene.camera.xf[0].o,
-            outdoors: matches!(scene.env, Env::Sky(_)),
+            outdoors: matches!(scene.env, Env::Sky(_)) && !self.roofed(),
             daylight: matches!(sky, Env::Sky(s) if !s.moon && s.sun.y > 0.0),
         })
     }
 
     fn aspect(&self) -> f32 {
         self.film.w as f32 / self.film.h as f32
+    }
+
+    /// Does the shot take place in a room?
+    fn roofed(&self) -> bool {
+        self.place.as_ref().is_some_and(|p| p.roofed)
     }
 
     /// The start of the shot, its middle and its end.
@@ -954,5 +961,20 @@ mod tests {
             f.stage(0, Cache::default()).unwrap().scene(0).unwrap().look.white
         };
         assert_eq!([white("sun 20"), white("moon 20"), white("light soft")], [DAYLIGHT, MOONLIGHT, 0.0]);
+    }
+
+    /// Indoors it is set for the lamps, also where all of a room is real and the
+    /// sky in its window is not part of a picture.
+    #[test]
+    fn a_room_is_not_the_outdoors_however_much_of_it_is_real() {
+        for stop in ["1.4", "16"] {
+            let f = Film::compile(&format!("ball 3\nroom\nshot 1s 50mm f{stop} on ball")).unwrap();
+            let mut stage = f.stage(0, Cache::default()).unwrap();
+            let scene = stage.scene(0).unwrap();
+            assert_eq!(matches!(scene.env, Env::Backdrop(_)), stop == "1.4", "f/{stop}");
+            assert_eq!(scene.look.white, 0.0, "f/{stop}");
+            let now = stage.glimpse(0.0).unwrap();
+            assert!(now.daylight && !now.outdoors, "f/{stop}");
+        }
     }
 }
