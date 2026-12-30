@@ -357,7 +357,7 @@ impl Ix8 {
     /// Where none of the four bytes of a lane is farther from that of `o` than the one of `by` allows.
     #[inline(always)]
     pub fn like(self, o: Self, by: Self) -> Mx8 {
-        self.bytes_apart(o).by_bytes(by, u8::saturating_sub).eq(Ix8([0; LANES]))
+        self.bytes_apart(o).by_bytes(by, u8::saturating_sub).eq(Ix8([0; 8]))
     }
     /// Signed integer to float.
     #[inline(always)]
