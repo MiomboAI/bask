@@ -4,23 +4,33 @@ use crate::mesh::Mesh;
 use em_base::V3;
 
 impl Mesh {
-    /// Whether it encloses a body and faces out of it all around: then nobody who is outside sees its inner side.
+    /// Whether it encloses a body, or several, and faces out of each of them all around: then nobody who is outside sees its inner side.
     ///
     /// Each side of a triangle adds a number that depends on its two ends in turn, and takes away the one that belongs to the way back. Where
     /// every side is gone along as often one way as the other nothing is left; a single one that is not leaves something. Corners are told by where
-    /// they are, so it does not matter whether triangles share them.
+    /// they are, so it does not matter whether triangles share them. Several bodies in one mesh come one after the other: as often as nothing is
+    /// left one of them is complete. If one lies inside out the others do not make up for that.
     pub fn is_whole(&self) -> bool {
         let marks: Vec<u64> = self.p.iter().map(|p| mark(*p)).collect();
-        let (mut left, mut volume) = (0u64, 0.0);
+        // Seen from a corner of its own a small body is measured as well as a large one, however far it is from the others.
+        let (mut left, mut volume, mut all, mut corner) = (0u64, 0.0, 0.0, None);
         for t in &self.tri {
             let [a, b, c] = t.map(|k| marks[k as usize]);
             for (a, b) in [(a, b), (b, c), (c, a)] {
                 left = left.wrapping_add(mix(a, b)).wrapping_sub(mix(b, a));
             }
-            let [a, b, c] = t.map(|k| self.p[k as usize] - self.p[0]);
-            volume += a.dot(b.cross(c));
+            let [a, b, c] = t.map(|k| self.p[k as usize]);
+            let from = *corner.get_or_insert(a);
+            volume += (a - from).dot((b - from).cross(c - from));
+            if left == 0 {
+                if volume < 0.0 {
+                    return false;
+                }
+                all += volume;
+                (volume, corner) = (0.0, None);
+            }
         }
-        left == 0 && volume > 0.0
+        left == 0 && all > 0.0
     }
 }
 
@@ -67,6 +77,17 @@ mod tests {
             let mut inside_out = m.clone();
             inside_out.tri.iter_mut().for_each(|t| t.swap(0, 1));
             assert!(!inside_out.is_whole(), "body {k} inside out");
+            // Nor if there is something much larger in the same mesh, before it or after it.
+            let large = shapes::sphere(90.0, 32);
+            for (mut one, other) in [(inside_out.clone(), &large), (large.clone(), &inside_out)] {
+                one.append(other);
+                assert!(!one.is_whole(), "body {k} inside out beside a ball");
+            }
+            // Small ones far away from each other are bodies as well.
+            let (mut small, mut both) = (m.clone(), m.clone());
+            small.transform(&(Xf::translate(v3(900.0, 0.0, 700.0)) * Xf::scale(V3::splat(0.02))));
+            both.append(&small);
+            assert!(both.is_whole(), "body {k} with a small one far away");
         }
         assert!(!shapes::plane(3.0, 4.0).is_whole());
         assert!(!Mesh::default().is_whole());
