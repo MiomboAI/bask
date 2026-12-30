@@ -59,6 +59,24 @@ unsafe fn columns4_at(p: [*const f32; 8]) -> [Fx8; 4] {
     }
 }
 
+/// Eight rows of three as columns: lane `l` of column `c` is `rows[l][c]`.
+#[inline(always)]
+pub fn columns3(rows: &[[u32; 3]; 8]) -> [Ix8; 3] {
+    unsafe {
+        let p = rows.as_ptr() as *const f32;
+        // Row 0 up to 3 in the lower halves, 4 up to 7 in the upper ones.
+        let four = |k: usize| _mm256_insertf128_ps::<1>(_mm256_castps128_ps256(_mm_loadu_ps(p.add(k))), _mm_loadu_ps(p.add(k + 12)));
+        let (a, b, c) = (four(0), four(4), four(8));
+        let (last, first) = (_mm256_shuffle_ps::<0b10_01_11_10>(b, c), _mm256_shuffle_ps::<0b01_00_10_01>(a, b));
+        let columns = [
+            _mm256_shuffle_ps::<0b10_00_11_00>(a, last),
+            _mm256_shuffle_ps::<0b11_01_10_00>(first, last),
+            _mm256_shuffle_ps::<0b11_00_11_01>(first, c),
+        ];
+        columns.map(|c| Ix8(_mm256_castps_si256(c)))
+    }
+}
+
 /// Eight rows of four as columns: lane `l` of column `c` is `rows[l][c]`.
 #[inline(always)]
 pub fn columns4(rows: [&[f32; 4]; 8]) -> [Fx8; 4] {

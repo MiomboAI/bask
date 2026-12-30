@@ -10,7 +10,7 @@ use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use crate::material::{Mat, MatRef};
 use em_base::{hash, v3, Aabb, Xf, V3};
-use em_geo::{shapes, Hit, Mesh, Placed, Ray, Shape, World};
+use em_geo::{shapes, Mesh, PlainWorld, Ray, Shape};
 use em_sim::liquid::Liquid;
 use em_sim::ground::Ground;
 use em_sim::pour::Pour;
@@ -258,13 +258,13 @@ fn room(path: &[V3], base: &Aabb, obstacles: &[Obstacle], volume: f32) -> Aabb {
 /// The lowest place one gets to on the way down from height `from`, wherever
 /// over `area` one starts. The ground at height 0 is always there.
 fn lowest(area: &Aabb, from: f32, obstacles: &[Obstacle]) -> f32 {
-    let world = World::new(obstacles.iter().map(|o| Placed::new(o.shape.clone(), o.path[0], o.path[0])).collect());
+    let things = PlainWorld::new(obstacles.iter().map(|o| (o.shape.clone(), o.path[0])));
     const N: usize = 5;
     let down = |k: usize| {
         let at = |i: usize, lo: f32, hi: f32| lo + (hi - lo) * (i as f32 + 0.5) / N as f32;
         let o = v3(at(k % N, area.lo.x, area.hi.x), from, at(k / N, area.lo.z, area.hi.z));
-        let hit = world.hit(Ray { o, d: -V3::Y, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
-        if hit.item == Hit::NONE { 0.0 } else { from - hit.t }
+        let far = things.far(Ray { o, d: -V3::Y, tmin: 0.0, tmax: f32::INFINITY });
+        if far.is_finite() { from - far } else { 0.0 }
     };
     (0..N * N).map(down).fold(from, f32::min)
 }

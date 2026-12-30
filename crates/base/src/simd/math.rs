@@ -187,6 +187,14 @@ mod tests {
     }
 
     #[test]
+    fn rows_of_three_become_columns() {
+        let rows: [[u32; 3]; 8] = std::array::from_fn(|l| [l as u32, 100 + l as u32, u32::MAX - l as u32]);
+        for (c, column) in columns3(&rows).into_iter().enumerate() {
+            assert_eq!(column.to_array().map(|i| i as u32), rows.map(|r| r[c]), "{c}");
+        }
+    }
+
+    #[test]
     fn indexed_loads_and_stores_agree_with_scalars() {
         let src: Vec<crate::V3> = (0..20).map(|i| crate::v3(i as f32, i as f32 + 0.25, -(i as f32))).collect();
         let flat: Vec<f32> = src.iter().map(|v| v.y).collect();

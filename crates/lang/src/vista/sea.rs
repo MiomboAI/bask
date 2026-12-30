@@ -60,7 +60,7 @@ pub struct Swell {
     waves: Waves,
     mat: Mat,
     /// Particles at rest and the triangles between them.
-    net: Shape,
+    net: Arc<Shape>,
     /// Distance to the neighbours of each particle.
     spacing: Vec<f32>,
     /// Share of foam that waves leave at each particle when they break on the
@@ -283,7 +283,7 @@ impl Builder<'_> {
         } else {
             (net, spacing, rise, vec![])
         };
-        Ok(Swell { surf, tall, rise, waves, mat, spacing, net: Shape::new(net) })
+        Ok(Swell { surf, tall, rise, waves, mat, spacing, net: Arc::new(Shape::new(net)) })
     }
 
     /// The water while the shutter is open.

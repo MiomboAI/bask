@@ -37,6 +37,12 @@ fn mask(b: bool) -> u32 {
     (b as u32).wrapping_neg()
 }
 
+/// Eight rows of three as columns: lane `l` of column `c` is `rows[l][c]`.
+#[inline(always)]
+pub fn columns3(rows: &[[u32; 3]; 8]) -> [Ix8; 3] {
+    from_fn(|c| Ix8(from_fn(|l| rows[l][c] as i32)))
+}
+
 /// Eight rows of four as columns: lane `l` of column `c` is `rows[l][c]`.
 #[inline(always)]
 pub fn columns4(rows: [&[f32; 4]; 8]) -> [Fx8; 4] {

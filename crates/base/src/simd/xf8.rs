@@ -26,6 +26,11 @@ impl Xf8 {
         let [xx, xy, xz, yx, yy, yz, zx, zy, zz, ox, oy, oz] = load12(m);
         Xf8 { x: V3x8::new(xx, xy, xz), y: V3x8::new(yx, yy, yz), z: V3x8::new(zx, zy, zz), o: V3x8::new(ox, oy, oz) }
     }
+    /// The same transform in every lane.
+    #[inline(always)]
+    pub fn splat(m: &Xf) -> Xf8 {
+        Xf8 { x: V3x8::splat(m.x), y: V3x8::splat(m.y), z: V3x8::splat(m.z), o: V3x8::splat(m.o) }
+    }
     /// Same blend as `Xf::lerp`.
     #[inline(always)]
     pub fn mix(a: &Xf8, b: &Xf8, t: Fx8) -> Xf8 {
@@ -76,6 +81,7 @@ mod tests {
         for i in 0..8 {
             let want: V3 = m[i].inverse().normal_by_inverse(n).norm();
             assert!((q.lane(i) - m[i].point(p)).len() < 1e-4 && (w.lane(i) - want).len() < 1e-4, "lane {i}");
+            assert_eq!(Xf8::splat(&m[i]).point(V3x8::splat(p)).to_lanes(), [m[i].point(p); 8], "to the last bit");
         }
     }
 }

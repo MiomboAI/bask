@@ -180,13 +180,19 @@ fn bin(prims: &mut [Prim], leaf_max: usize) -> usize {
 }
 
 impl Node {
+    /// Without children: their boxes are turned inside out.
+    pub(super) const EMPTY: Node = {
+        let (inf, ninf) = ([f32::INFINITY; WIDE], [f32::NEG_INFINITY; WIDE]);
+        Node { b: [inf, ninf, inf, ninf, inf, ninf], child: [LEAF; WIDE] }
+    };
+
     /// Turned inside out where there is no child.
     pub(super) fn child_box(&self, i: usize) -> Aabb {
         let at = |side: usize| self.b[side][i];
         Aabb::new(v3(at(0), at(2), at(4)), v3(at(1), at(3), at(5)))
     }
 
-    fn set(&mut self, i: usize, b: &Aabb) {
+    pub(super) fn set(&mut self, i: usize, b: &Aabb) {
         for axis in 0..3 {
             self.b[axis * 2][i] = b.lo[axis];
             self.b[axis * 2 + 1][i] = b.hi[axis];
@@ -249,8 +255,7 @@ impl Bvh8 {
             _ => kids.push(tree),
         }
         let at = self.nodes.len();
-        let (inf, ninf) = ([f32::INFINITY; WIDE], [f32::NEG_INFINITY; WIDE]);
-        self.nodes.push(Node { b: [inf, ninf, inf, ninf, inf, ninf], child: [LEAF; WIDE] });
+        self.nodes.push(Node::EMPTY);
         for (i, t) in kids.into_iter().enumerate() {
             let c = if t.leaf { LEAF | pack(t) } else { self.widen(t, pack) };
             self.nodes[at].set(i, &t.b);
