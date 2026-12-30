@@ -2,6 +2,8 @@
 
 use em_base::Aabb;
 use em_lang::{Cache, Film};
+use std::collections::HashSet;
+use std::sync::Arc;
 
 /// Extents of everything in the first shot at `frame`, with nothing around it.
 fn boxes(src: &str, frame: usize) -> Vec<Aabb> {
@@ -244,6 +246,14 @@ fn what_lies_below_an_objects_ground_is_let_into_the_support() {
     assert!((low("") - 2.0).abs() < 0.01);
     // A leaning thing has no ground of its own: it lies on its lowest corner.
     assert!((low("tilt 40") - 3.0).abs() < 0.05);
+}
+
+#[test]
+fn a_long_row_begins_again_after_a_hundred() {
+    let film = Film::compile("def chip\n  box .5..1.5\nvoid\nrow 130 chip").unwrap();
+    let scene = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
+    let shapes: HashSet<_> = scene.items.iter().map(|i| Arc::as_ptr(&i.shape)).collect();
+    assert_eq!((scene.items.len(), shapes.len()), (130, 100));
 }
 
 #[test]

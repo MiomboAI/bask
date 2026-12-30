@@ -23,6 +23,9 @@ const SPIRAL: &str = "spiral";
 /// Copies in a scattering differ, but only in this many ways, so that shapes
 /// are shared between them.
 const VARIANTS: u64 = 12;
+/// In a row one sees two that are alike, so there each is another one, up to
+/// so many.
+const DIFFERENT: u64 = 100;
 
 /// A repetition taken apart: its own arguments and what it repeats, unless
 /// that follows as an indented block.
@@ -84,7 +87,7 @@ impl Builder<'_> {
     /// Copy number `i` of what `c` repeats, built with its own randomness.
     pub(crate) fn copy(&mut self, many: &Many, c: &Cmd, i: usize, varied: bool, at: Span) -> Result<Group> {
         let outer = (self.env.seed, self.env.draws);
-        let v = if varied { hash::combine64(outer.0, i as u64) % VARIANTS } else { i as u64 };
+        let v = if varied { hash::combine64(outer.0, i as u64) % VARIANTS } else { i as u64 % DIFFERENT };
         self.env.seed = hash::combine64(outer.0, v + 1);
         self.env.draws = 0;
         self.env.push();
