@@ -31,8 +31,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// The standard library, written in the language itself, and what its files
-/// are about. Names that begin with `_` are of use only within it.
-pub(crate) const STD: &[File] = &[
+/// are about. Names that begin with `_` are of use only within it. A `static`,
+/// since a constant would be in the program once for every part that reads it.
+pub(crate) static STD: &[File] = &[
     (MATERIALS, include_str!("../std/materials.em")),
     ("traces", include_str!("../std/traces.em")),
     ("table", include_str!("../std/objects.em")),
