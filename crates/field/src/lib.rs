@@ -8,13 +8,17 @@
 //! over batches of up to 64 points with 8-wide arithmetic. What cannot be
 //! written down as an expression comes as a `Lattice` of values.
 
+pub mod bounds;
 mod erosion;
 pub mod graph;
 pub mod lattice;
 pub mod noise;
+pub mod parts;
 pub mod program;
 mod range;
 
+pub use bounds::{Bounder, Bounds};
 pub use graph::{Bin, Graph, Input, Pattern, Tex, Un, N};
 pub use lattice::{Lattice, Spans};
+pub use parts::Made;
 pub use program::{at_point, Machine, Program, CHUNK};

@@ -3,12 +3,13 @@
 use crate::holes::Hole;
 use crate::letters;
 use crate::plants::PLANTS;
+use crate::solid::Functions;
 use crate::value::Val;
-use em_base::{v3, Aabb, Xf, V3};
-use em_field::{at_point, Program};
+use em_base::{v3, Xf, V3};
+use em_field::Program;
 use em_geo::profile::{fillet, shell, spline, spline3, P2};
 use em_geo::beads::{self, Bead};
-use em_geo::{nets, shapes, Mesh};
+use em_geo::{shapes, Mesh};
 use std::collections::HashMap;
 
 /// Default of a parameter.
@@ -55,6 +56,8 @@ pub struct Args {
     /// For a quick sketch, in which nobody looks at an edge from close by.
     pub coarse: bool,
     pub fields: HashMap<String, Program>,
+    /// Those of all parameters that take one or more.
+    pub functions: Option<Functions>,
 }
 
 impl Args {
@@ -387,27 +390,8 @@ pub const PRIMS: &[Prim] = &[
         params: &[("size", Size), ("field", Fields), ("cut", Fields), ("inner", Mat), ("res", Num(0.0))],
         points: false,
         make: |a| {
-            let s = a.size("size");
-            let body = a.fields.get("field").ok_or("solid needs an expression over p that is negative inside")?;
-            let cut = a.fields.get("cut");
-            let all = body.outputs() + cut.map_or(0, |c| c.outputs());
-            if all >= nets::PARTS {
-                return Err(format!("solid takes {} expressions, not {all}: max(a,b) is where both are, min(a,b) where one of them is", nets::PARTS - 1));
-            }
-            let res = if a.num("res") > 0.0 { a.num("res") } else { s.x.max(s.y).max(s.z) / 140.0 };
-            let half = v3(s.x * 0.5, 0.0, s.z * 0.5);
-            let b = Aabb::new(-half, half + v3(0.0, s.y, 0.0));
-            let mut m = nets::surface(b, res, &|p: &[V3]| {
-                let at = |i, k: usize| at_point(i, p[k], 0.0);
-                let mut parts = body.eval(p.len(), at);
-                parts.extend(cut.map(|c| c.eval(p.len(), at)).unwrap_or_default());
-                parts
-            });
-            if m.tri.is_empty() {
-                return Err("solid is empty: the expression is never negative within its size".into());
-            }
-            m.slot.iter_mut().for_each(|s| *s = (*s as usize >= body.outputs()) as u8);
-            Ok(m)
+            let functions = a.functions.as_ref().ok_or("solid takes expressions over p")?;
+            functions.solid(a.size("size"), a.num("res"))
         },
     },
 ];

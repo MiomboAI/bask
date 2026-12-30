@@ -1,235 +1,335 @@
-//! Meshes from implicit functions (surface nets with sharp edges).
+//! Meshes of bodies that are given by formulas.
+//!
+//! A body is put together from parts, each inside where its function is
+//! negative. Space is cut in two again and again until every box holds one edge
+//! or corner of the body at most and nothing in it bends more than one would see
+//! (`boxes`). Lines at which boxes meet run through the surface here and there
+//! (`lines`). Around each of these crossings goes a face [Ju and others 2002],
+//! whose corners lie in the boxes (`corners`): one for every sheet of the surface
+//! that a box holds, so that both sides of a thin wall are there however large
+//! the box. They sit where surfaces meet, so edges are sharp. Flat faces come out
+//! in one piece (`faces`).
+
+mod boxes;
+mod corners;
+mod faces;
+mod lines;
 
 use crate::mesh::Mesh;
-use crate::relief::meet;
-use em_base::{par, v3, Aabb, V3};
-use std::array::from_fn;
+use corners::Corners;
+use em_base::{Aabb, Fx8, V3x8, V3};
 
-/// Most functions one body can be made of, its bounds included.
-pub const PARTS: usize = 8;
+/// Most groups of eight points or boxes that a body is asked about at once.
+pub const GROUPS: usize = 8;
 
-/// A grid cell the surface passes through, with its one vertex.
-struct Cell {
-    at: usize,
-    p: V3,
-    /// Functions that bound the body here, one bit each.
-    parts: u8,
+/// What a body is asked about its parts.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Asked {
+    /// One number for each part: its value.
+    Values,
+    /// Four for each: its value, and its slopes along the axes.
+    Slopes,
 }
 
-/// A vertex moved into place: up to three functions meet there, each with
-/// its own normal.
-type Corner = (V3, [V3; 3]);
-
-/// The body inside `b` where all functions are negative. `f` evaluates them
-/// at many points, one list per function. Vertices are moved onto the exact
-/// surface and onto the edges where functions meet, so `res` sets the
-/// smallest feature, not the smoothness. The bounds cut the body off cleanly.
-/// Slots tell which function made each face; faces on the bounds count as the
-/// first function's.
-pub fn surface(b: Aabb, res: f32, f: &(impl Fn(&[V3]) -> Vec<Vec<f32>> + Sync)) -> Mesh {
-    let s = b.size();
-    // One spare cell all around lets the bounds be a surface like any other.
-    let n = [s.x, s.y, s.z].map(|l| ((l / res).ceil() as usize).clamp(2, 1024) + 2);
-    let h = v3(s.x / (n[0] - 2) as f32, s.y / (n[1] - 2) as f32, s.z / (n[2] - 2) as f32);
-    let origin = b.lo - h;
-    let (c, half) = (b.center(), s * 0.5);
-    let field = |p: &[V3]| -> Vec<Vec<f32>> {
-        let mut v = f(p);
-        v.truncate(PARTS - 1);
-        v.push(p.iter().map(|&p| ((p - c).map(f32::abs) - half).max_comp()).collect());
-        v
-    };
-    let (px, py) = (n[0] + 1, n[1] + 1);
-    let slices = par::map(n[2] + 1, |k| {
-        let place = |i: usize| origin + v3((i % px) as f32, (i / px) as f32, k as f32) * h;
-        field(&(0..px * py).map(place).collect::<Vec<_>>())
-    });
-    let count = slices[0].len();
-    let bounds = count - 1;
-    let inside = |i: usize, k: usize| slices[k].iter().all(|part| part[i] < 0.0);
-    // Going from an inner to an outer grid point: which function is crossed
-    // first, and where.
-    let crossing = |(i, k): (usize, usize), (i2, k2): (usize, usize)| -> (usize, f32) {
-        let mut first = (bounds, f32::INFINITY);
-        for q in 0..count {
-            let (a, b) = (slices[k][q][i], slices[k2][q][i2]);
-            if b >= 0.0 && a / (a - b) < first.1 {
-                first = (q, a / (a - b));
-            }
-        }
-        first
-    };
-
-    let layers: Vec<(Vec<Cell>, Vec<Corner>)> = par::map(n[2], |k| {
-        let mut cells = vec![];
-        for j in 0..n[1] {
-            for i in 0..n[0] {
-                let at = |q: usize| (((j + (q >> 1 & 1)) * px + i + (q & 1)), k + (q >> 2));
-                let c: [bool; 8] = from_fn(|q| inside(at(q).0, at(q).1));
-                if c == [c[0]; 8] {
-                    continue;
-                }
-                let unit = |q: usize| v3((q & 1) as f32, (q >> 1 & 1) as f32, (q >> 2) as f32);
-                let (mut sum, mut m, mut parts) = (V3::ZERO, 0.0, 0u8);
-                for a in 0..8usize {
-                    for bit in [1usize, 2, 4] {
-                        let e = a | bit;
-                        if a & bit == 0 && c[a] != c[e] {
-                            let (from, to) = if c[a] { (a, e) } else { (e, a) };
-                            let (q, t) = crossing(at(from), at(to));
-                            sum += unit(from).mix(unit(to), t);
-                            m += 1.0;
-                            parts |= 1 << q;
-                        }
-                    }
-                }
-                while parts.count_ones() > 3 {
-                    parts &= parts - 1;
-                }
-                let p = origin + (v3(i as f32, j as f32, k as f32) + sum / m) * h;
-                cells.push(Cell { at: j * n[0] + i, p, parts });
-            }
-        }
-        let corners = settle(&cells, h.x.min(h.y).min(h.z), &field);
-        (cells, corners)
-    });
-
-    let mut m = Mesh::default();
-    // First vertex and functions of each cell, for the layers before and
-    // after the grid plane being worked on.
-    const NONE: (u32, u8) = (u32::MAX, 0);
-    let mut near = [vec![NONE; n[0] * n[1]], vec![NONE; n[0] * n[1]]];
-    for k in 0..=n[2] {
-        near.swap(0, 1);
-        near[1].fill(NONE);
-        if let Some((cells, corners)) = layers.get(k) {
-            for (cell, (p, normals)) in cells.iter().zip(corners) {
-                near[1][cell.at] = (m.p.len() as u32, cell.parts);
-                for normal in normals.iter().take(cell.parts.count_ones() as usize) {
-                    m.push(*p, *normal, [p.x, p.z]);
-                }
-            }
-        }
-        for j in 0..=n[1] {
-            for i in 0..=n[0] {
-                let here = (j * px + i, k);
-                let a = inside(here.0, k);
-                // One quad around every grid edge the surface crosses.
-                let mut face = |there: (usize, usize), cells: [(usize, usize, usize); 4]| {
-                    if a == inside(there.0, there.1) {
-                        return;
-                    }
-                    let (q, _) = if a { crossing(here, there) } else { crossing(there, here) };
-                    let v = cells.map(|(i, j, side)| {
-                        let (first, parts) = near[side][j * n[0] + i];
-                        first + (parts & ((1u8 << q) - 1)).count_ones().min(parts.count_ones() - 1)
-                    });
-                    if a {
-                        m.quad(v[0], v[1], v[2], v[3]);
-                    } else {
-                        m.quad(v[0], v[3], v[2], v[1]);
-                    }
-                    m.slot.extend([if q == bounds { 0 } else { q as u8 }; 2]);
-                };
-                if i < n[0] && j > 0 && k > 0 && j < n[1] && k < n[2] {
-                    face((here.0 + 1, k), [(i, j - 1, 0), (i, j, 0), (i, j, 1), (i, j - 1, 1)]);
-                }
-                if j < n[1] && i > 0 && k > 0 && i < n[0] && k < n[2] {
-                    face((here.0 + px, k), [(i - 1, j, 0), (i - 1, j, 1), (i, j, 1), (i, j, 0)]);
-                }
-                if k < n[2] && i > 0 && j > 0 && i < n[0] && j < n[1] {
-                    face((here.0, k + 1), [(i - 1, j - 1, 1), (i, j - 1, 1), (i, j, 1), (i - 1, j, 1)]);
-                }
-            }
-        }
-    }
-    if m.slot.iter().all(|&s| s == 0) {
-        m.slot.clear();
-    }
-    m
+/// A body made of up to 64 parts. The surface of a part has no edges, or none
+/// that show.
+pub trait Body: Sync {
+    /// Working memory of one thread.
+    type Memory: Default;
+    fn parts(&self) -> usize;
+    /// Parts with a pattern on them, which may be finer than any net; a bit for
+    /// each.
+    fn rough(&self) -> u64;
+    /// The slot of the faces that a part makes.
+    fn slot(&self, part: usize) -> u8;
+    /// What is known of a place that is inside of some parts and may be inside
+    /// of others: whether it belongs to the body even if it is in none of these,
+    /// and on which of them that still hangs.
+    fn known(&self, inside: u64, maybe: u64) -> (bool, u64);
+    /// Number `k` of what is asked at the points `p[g]` goes to
+    /// `out[k * GROUPS + g]`.
+    fn at(&self, m: &mut Self::Memory, asked: Asked, p: &[V3x8], out: &mut [Fx8]);
+    /// The least and the most that number `k` can be anywhere in the boxes
+    /// between the points `b[g]` goes to `out[k * GROUPS + g]`. No value at a
+    /// point of the box may lie outside of that. Where a function jumps within a
+    /// box there may be several cases, one for either side; `case` is the one
+    /// that is meant, and how many there are comes back.
+    fn within(&self, m: &mut Self::Memory, asked: Asked, case: usize, b: &[[V3x8; 2]], out: &mut [[Fx8; 2]]) -> usize;
 }
 
-/// Newton steps that put each vertex on every function that bounds its cell;
-/// the gradients double as normals.
-fn settle(cells: &[Cell], h: f32, field: &impl Fn(&[V3]) -> Vec<Vec<f32>>) -> Vec<Corner> {
-    let e = h * 0.25;
-    let mut out: Vec<Corner> = cells.iter().map(|c| (c.p, [V3::Y; 3])).collect();
-    for step in 0..4 {
-        let mut q = Vec::with_capacity(out.len() * 7);
-        for &(x, _) in &out {
-            q.extend([x, x + V3::X * e, x - V3::X * e, x + V3::Y * e, x - V3::Y * e, x + V3::Z * e, x - V3::Z * e]);
-        }
-        let v = field(&q);
-        for (i, (x, normals)) in out.iter_mut().enumerate() {
-            let slope = |part: usize| {
-                let w = &v[part][i * 7..][..7];
-                (w[0], v3(w[1] - w[2], w[3] - w[4], w[5] - w[6]) / (2.0 * e))
-            };
-            let bounding = (0..v.len()).filter(|part| cells[i].parts >> part & 1 == 1);
-            if step == 3 {
-                bounding.zip(normals).for_each(|(part, n)| *n = slope(part).1.norm());
-                continue;
-            }
-            // Another function may cut in where no grid edge showed it.
-            let over = (0..v.len()).filter(|&part| cells[i].parts >> part & 1 == 0 && v[part][i * 7] > 0.0);
-            let planes = bounding.chain(over).map(|part| {
-                let (value, g) = slope(part);
-                let l = g.len().max(1e-6);
-                (g / l, -value / l)
-            });
-            let shift = meet(planes);
-            *x += if shift.len() > h { shift.norm() * h } else { shift };
+/// The numbers of the parts in a set.
+fn bits(set: u64) -> impl Iterator<Item = usize> + Clone {
+    let next = |s: u64| (s != 0).then_some(s);
+    std::iter::successors(next(set), move |s| next(s & (s - 1))).map(|s| s.trailing_zeros() as usize)
+}
+
+/// How closely a net follows a body.
+struct Detail {
+    /// Diagonal of all that is looked at.
+    room: f32,
+    /// Boxes as small as this will do where nothing is known of a surface.
+    res: f32,
+    /// None are smaller than this.
+    least: f32,
+    /// Most that a face may lie off the surface.
+    off: f32,
+    /// Most that the surface may turn from one corner to the next.
+    turn: f32,
+}
+
+/// The mesh of a body that lies in `b`. What is finer than `res` need not be
+/// seen, unless it is a wall: walls are found down to a sixteenth of that.
+pub fn surface(b: Aabb, res: f32, body: &impl Body) -> Mesh {
+    let size = b.size();
+    // The sides of the body must not lie on those of the first box.
+    let half = size * 0.5 + V3::splat(0.02 * size.max_comp());
+    // A pattern gets boxes of one size: half of half of the first one, and so on,
+    // is what has been asked for.
+    let half = if body.rough() == 0 { half } else { half.map(|h| res * 0.5 * (2.0 * h / res).log2().ceil().exp2()) };
+    let root = Aabb::new(b.center() - half, b.center() + half);
+    let detail = Detail { room: root.size().len(), res, least: res / 16.0, off: res * 0.08, turn: 0.12 };
+    let (nodes, mut cells) = boxes::cut(body, root, &detail);
+    loop {
+        // Parts that are flat wherever there is something of them.
+        let plain = cells.iter().fold(u64::MAX, |all, c| all & !(c.parts & !c.flat));
+        let crossings = lines::crossings(body, root, &nodes, &cells, plain);
+        let mut corners = Corners::new(body, &crossings, &cells, plain);
+        let (first, ways) = corners.place(body, &crossings, &cells);
+        match faces::mesh(body, &crossings, &corners, &first, &ways) {
+            Ok(m) => return m,
+            // A flat piece that cannot be had in one is put together like any other.
+            Err(parts) => cells.iter_mut().for_each(|c| (c.flat, c.quiet) = (c.flat & !parts, c.quiet && c.parts & parts == 0)),
         }
     }
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh::tests::volume;
+    use crate::mesh::tests::{closed, volume};
+    use em_base::{hash::Rng, v3, LANES};
+    use std::f32::consts::PI;
 
-    fn ball(p: &[V3]) -> Vec<f32> {
-        p.iter().map(|p| p.len() - 1.0).collect()
+    /// Inside where its function is negative.
+    #[derive(Copy, Clone, Debug)]
+    enum Part {
+        /// Closer than this to a place, going only by the axes that are picked: a
+        /// ball, or a rod.
+        Round(V3, V3, f32),
+        /// The same turned inside out.
+        Hole(V3, V3, f32),
+        /// Not as far this way.
+        Below(V3, f32),
     }
 
-    #[test]
-    fn implicit_sphere_is_exact_and_faces_out() {
-        let b = Aabb::new(V3::splat(-1.3), V3::splat(1.3));
-        let m = surface(b, 0.1, &|p: &[V3]| vec![ball(p)]);
-        assert!(m.tri.len() > 1000);
-        for (p, n) in m.p.iter().zip(&m.n) {
-            assert!((p.len() - 1.0).abs() < 1e-3 && n.dot(p.norm()) > 0.999);
-        }
-        for t in 0..m.tri.len() {
-            assert!(m.face_normal(t, 0.0).dot(m.p[m.tri[t][0] as usize]) > 0.0);
-        }
+    struct Mix {
+        parts: Vec<Part>,
+        /// Whether what is inside of these parts belongs to the body.
+        is: Box<dyn Fn(u64) -> bool + Sync>,
     }
 
-    #[test]
-    fn cuts_are_flat_with_a_sharp_edge_and_their_own_slot() {
-        let b = Aabb::new(V3::splat(-1.3), V3::splat(1.3));
-        let m = surface(b, 0.1, &|p: &[V3]| vec![ball(p), p.iter().map(|p| p.y - 0.3).collect()]);
-        for (t, tri) in m.tri.iter().enumerate() {
-            for p in tri.map(|i| m.p[i as usize]) {
-                match m.slot_of(t) {
-                    0 => assert!((p.len() - 1.0).abs() < 2e-3 && p.y < 0.301),
-                    _ => assert!((p.y - 0.3).abs() < 1e-3 && p.len() < 1.002),
+    type Span = [Fx8; 2];
+
+    impl Part {
+        /// Its value and its slopes in a box, or at a point.
+        fn within(self, [lo, hi]: [V3x8; 2]) -> [Span; 4] {
+            let one = |v: f32| [Fx8::splat(v); 2];
+            match self {
+                Part::Below(way, far) => {
+                    let ends = |a: usize| if way[a] < 0.0 { [axis(hi, a), axis(lo, a)] } else { [axis(lo, a), axis(hi, a)] };
+                    let value = [0, 1].map(|end| (0..3).fold(Fx8::splat(-far), |s, a| s + ends(a)[end] * way[a]));
+                    [value, one(way.x), one(way.y), one(way.z)]
+                }
+                Part::Round(at, by, r) | Part::Hole(at, by, r) => {
+                    let to: [Span; 3] = [0, 1, 2].map(|a| [(axis(lo, a) - at[a]) * by[a], (axis(hi, a) - at[a]) * by[a]]);
+                    let least = |s: Span| s[0].max(-s[1]).max(Fx8::zero());
+                    let most = |s: Span| s[1].max(-s[0]);
+                    let far = |by: &dyn Fn(Span) -> Fx8| to.iter().fold(Fx8::zero(), |sum, s| sum + by(*s) * by(*s)).sqrt();
+                    let (near, off) = (far(&least), far(&most));
+                    let slope = |s: Span| {
+                        let all = [s[0] / near, s[0] / off, s[1] / near, s[1] / off];
+                        let known = near.gt(Fx8::splat(1e-6));
+                        let end = |f: fn(Fx8, Fx8) -> Fx8, or: f32| known.select(all[1..].iter().fold(all[0], |a, b| f(a, *b)), Fx8::splat(or));
+                        [end(Fx8::min, -1.0), end(Fx8::max, 1.0)]
+                    };
+                    let all = [[near - r, off - r], slope(to[0]), slope(to[1]), slope(to[2])];
+                    if matches!(self, Part::Hole(..)) { all.map(|[lo, hi]| [-hi, -lo]) } else { all }
                 }
             }
         }
-        // Volume of a ball below a plane 0.3 above its centre.
-        let cap = std::f32::consts::PI * 0.49 * (3.0 - 0.7) / 3.0;
-        let want = 4.0 / 3.0 * std::f32::consts::PI - cap;
-        assert!((volume(&m) - want).abs() < 0.02 * want, "{} vs {want}", volume(&m));
+    }
+
+    fn axis(v: V3x8, a: usize) -> Fx8 {
+        [v.x, v.y, v.z][a]
+    }
+
+    impl Body for Mix {
+        type Memory = ();
+        fn parts(&self) -> usize {
+            self.parts.len()
+        }
+        fn rough(&self) -> u64 {
+            0
+        }
+        fn slot(&self, part: usize) -> u8 {
+            matches!(self.parts[part], Part::Below(..)) as u8
+        }
+        fn known(&self, inside: u64, maybe: u64) -> (bool, u64) {
+            let (mut hangs, mut some) = (0, maybe);
+            loop {
+                let now = (self.is)(inside | some);
+                bits(maybe & !hangs).filter(|&k| (self.is)((inside | some) ^ 1 << k) != now).for_each(|k| hangs |= 1 << k);
+                if some == 0 || hangs == maybe {
+                    return ((self.is)(inside), hangs);
+                }
+                some = (some - 1) & maybe;
+            }
+        }
+        fn at(&self, _: &mut (), asked: Asked, p: &[V3x8], out: &mut [Fx8]) {
+            let mut all = vec![[Fx8::zero(); 2]; out.len()];
+            self.within(&mut (), asked, 0, &p.iter().map(|p| [*p, *p]).collect::<Vec<_>>(), &mut all);
+            out.iter_mut().zip(all).for_each(|(o, a)| *o = a[0]);
+        }
+        fn within(&self, _: &mut (), asked: Asked, _: usize, b: &[[V3x8; 2]], out: &mut [Span]) -> usize {
+            let each = if asked == Asked::Values { 1 } else { 4 };
+            for (k, part) in self.parts.iter().enumerate() {
+                for (g, b) in b.iter().enumerate() {
+                    part.within(*b)[..each].iter().enumerate().for_each(|(c, v)| out[(k * each + c) * GROUPS + g] = *v);
+                }
+            }
+            1
+        }
+    }
+
+    /// What lies in all of these.
+    fn all(parts: Vec<Part>) -> Mix {
+        let every = (1 << parts.len()) - 1;
+        Mix { parts, is: Box::new(move |s| s == every) }
+    }
+
+    /// The six sides of a block.
+    fn block(lo: V3, hi: V3) -> Vec<Part> {
+        let ways = [v3(1.0, 0.0, 0.0), V3::Y, v3(0.0, 0.0, 1.0)];
+        ways.into_iter().zip(0..).flat_map(|(w, a)| [Part::Below(w, hi[a]), Part::Below(-w, -lo[a])]).collect()
+    }
+
+    const ALL: V3 = V3::ONE;
+    const UPRIGHT: V3 = V3 { x: 1.0, y: 0.0, z: 1.0 };
+
+    fn around(size: f32) -> Aabb {
+        Aabb::new(V3::splat(-size), V3::splat(size))
     }
 
     #[test]
-    fn bounds_close_a_body_that_reaches_them() {
-        let b = Aabb::new(v3(-1.3, 0.0, -1.3), V3::splat(1.3));
-        let m = surface(b, 0.1, &|p: &[V3]| vec![ball(p)]);
-        let want = 2.0 / 3.0 * std::f32::consts::PI;
-        assert!((volume(&m) - want).abs() < 0.02 * want, "{} vs {want}", volume(&m));
-        assert!(m.slot.is_empty());
+    fn a_ball_is_round_and_faces_out() {
+        let m = surface(around(1.0), 0.05, &all(vec![Part::Round(V3::ZERO, ALL, 1.0)]));
+        assert!((1000..4000).contains(&m.tri.len()), "{}", m.tri.len());
+        for (p, n) in m.p.iter().zip(&m.n) {
+            assert!((p.len() - 1.0).abs() < 1e-5 && n.dot(p.norm()) > 0.99999);
+        }
+        assert!((0..m.tri.len()).all(|t| m.face_normal(t, 0.0).dot(m.p[m.tri[t][0] as usize]) > 0.0));
+        assert!(closed(&m) && m.slot.is_empty());
+        assert!((volume(&m) / (4.0 / 3.0 * PI) - 1.0).abs() < 0.01, "{}", volume(&m));
+    }
+
+    #[test]
+    fn a_cut_is_flat_with_a_sharp_edge_and_its_own_slot() {
+        let m = surface(around(1.0), 0.05, &all(vec![Part::Round(V3::ZERO, ALL, 1.0), Part::Below(v3(0.0, 0.6, 0.8), 0.3)]));
+        let high = |p: V3| p.dot(v3(0.0, 0.6, 0.8)) - 0.3;
+        for (t, tri) in m.tri.iter().enumerate() {
+            for p in tri.map(|i| m.p[i as usize]) {
+                let off = if m.slot_of(t) == 0 { [p.len() - 1.0, high(p).max(0.0)] } else { [high(p), (p.len() - 1.0).max(0.0)] };
+                assert!(off.iter().all(|v| v.abs() < 1e-5), "{p:?}: {off:?}");
+            }
+        }
+        let cap = PI * 0.49 * (3.0 - 0.7) / 3.0;
+        assert!(closed(&m) && (volume(&m) / (4.0 / 3.0 * PI - cap) - 1.0).abs() < 0.01, "{}", volume(&m));
+    }
+
+    #[test]
+    fn a_flat_face_comes_in_one_piece() {
+        let (lo, hi) = (v3(-3.0, 0.0, -2.0), v3(3.0, 0.7, 2.0));
+        let body = |more: &[Part]| all([block(lo, hi), more.to_vec()].concat());
+        // Nothing but its twelve triangles.
+        let m = surface(around(3.0), 0.04, &body(&[]));
+        assert!(m.tri.len() == 12 && closed(&m) && (volume(&m) - 16.8).abs() < 1e-3, "{} {}", m.tri.len(), volume(&m));
+        // Every corner around a hole has two on its wall and two on the faces.
+        let m = surface(around(3.0), 0.04, &body(&[Part::Hole(v3(1.0, 0.0, 0.3), UPRIGHT, 0.6), Part::Hole(v3(-1.0, 0.0, 0.0), UPRIGHT, 0.9)]));
+        assert!(m.tri.len() < 12 + 2 * 4 * 64, "{}", m.tri.len());
+        let want = 16.8 - 0.7 * PI * (0.36 + 0.81);
+        assert!(closed(&m) && (volume(&m) / want - 1.0).abs() < 0.002, "{} of {want}", volume(&m));
+    }
+
+    /// Whichever is there is there on both sides, however large the boxes are.
+    #[test]
+    fn a_wall_of_any_thinness_is_there() {
+        for wall in [0.04, 0.004] {
+            // A tray, open at the top.
+            let sides = [block(v3(-3.0, 0.0, -2.0), v3(3.0, 2.0, 2.0)), block(v3(wall - 3.0, wall, wall - 2.0), v3(3.0 - wall, 9.0, 2.0 - wall))].concat();
+            let tray = Mix { parts: sides, is: Box::new(|s| s & 63 == 63 && s >> 6 & 63 != 63) };
+            let m = surface(around(3.0), 6.0 / 140.0, &tray);
+            let want = 48.0 - (6.0 - 2.0 * wall) * (2.0 - wall) * (4.0 - 2.0 * wall);
+            assert!(closed(&m) && (volume(&m) / want - 1.0).abs() < 0.002, "{wall}: {} of {want}", volume(&m));
+            // A bubble.
+            let m = surface(around(1.0), 0.05, &all(vec![Part::Round(V3::ZERO, ALL, 1.0), Part::Hole(V3::ZERO, ALL, 1.0 - wall)]));
+            assert!(closed(&m) && m.p.iter().all(|p| (p.len() - 1.0).abs() < 1e-5 || (p.len() - 1.0 + wall).abs() < 1e-5));
+            assert!((volume(&m) / (4.0 * PI * wall) - 1.0).abs() < 0.3, "{wall}: {}", volume(&m));
+        }
+    }
+
+    /// Two that lie side by side have one top, and nothing between them.
+    #[test]
+    fn faces_in_one_plane_are_one() {
+        let two = [block(v3(-2.0, 0.0, -1.0), v3(0.5, 1.0, 1.0)), block(v3(-0.5, 0.0, -1.0), v3(2.0, 1.0, 1.0))].concat();
+        let m = surface(around(2.0), 0.03, &Mix { parts: two, is: Box::new(|s| s & 63 == 63 || s >> 6 & 63 == 63) });
+        assert!(closed(&m) && (volume(&m) - 8.0).abs() < 1e-3, "{}", volume(&m));
+        assert!(m.tri.len() < 60, "{}", m.tri.len());
+        // One that only touches the other's side is a body of its own.
+        let two = [block(v3(-2.0, 0.0, -1.0), v3(0.0, 1.0, 1.0)), block(v3(0.0, 0.5, -0.5), v3(2.0, 1.5, 0.5))].concat();
+        let m = surface(around(2.0), 0.03, &Mix { parts: two, is: Box::new(|s| s & 63 == 63 || s >> 6 & 63 == 63) });
+        assert!(closed(&m) && (volume(&m) - 6.0).abs() < 1e-3, "{}", volume(&m));
+    }
+
+    /// The volume of what is within 1 of the origin along each axis, by counting.
+    fn weighed(body: &Mix) -> f32 {
+        const N: usize = 40;
+        let place = |i: usize| (i as f32 + 0.5) * 2.0 / N as f32 - 1.0;
+        let mut values = vec![Fx8::zero(); body.parts() * GROUPS];
+        let mut count = 0;
+        for i in 0..N * N * N / LANES {
+            body.at(&mut (), Asked::Values, &[V3x8::from_lanes(|l| v3(place((i * LANES + l) % N), place(i * LANES / N % N), place(i * LANES / N / N)))], &mut values);
+            let set = |l: usize| (0..body.parts()).fold(0, |set, k| set | ((values[k * GROUPS].lane(l) < 0.0) as u64) << k);
+            count += (0..LANES).filter(|&l| (body.is)(set(l))).count();
+        }
+        count as f32 * (2.0 / N as f32).powi(3)
+    }
+
+    /// Rims that graze a box, edges that cross and walls that end in nothing.
+    #[test]
+    fn whatever_is_put_together_is_closed() {
+        let mut r = Rng::new(3);
+        for k in 0..60 {
+            let mut parts = block(V3::splat(-1.0), V3::splat(1.0));
+            let mut kinds = vec![];
+            for _ in 0..1 + r.u32() % 4 {
+                let by = [ALL, UPRIGHT, v3(0.0, 1.0, 1.0)][r.u32() as usize % 3];
+                // On round numbers more of them touch.
+                let round = |v: f32| if k % 2 == 0 { (v * 4.0).round() * 0.25 } else { v };
+                let at = v3(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0)).map(round);
+                let size = round(r.range(0.3, 0.9));
+                kinds.push(r.u32() % 3);
+                parts.push(if kinds[kinds.len() - 1] == 0 { Part::Hole(at, by, size) } else { Part::Round(at, by, size) });
+            }
+            // Holes and what is cut off, and besides a few added to a smaller block.
+            let is = move |s: u64| {
+                let more = kinds.iter().zip(6..).map(|(kind, part)| (*kind, s >> part & 1 == 1));
+                s & 63 == 63 && more.clone().all(|(kind, on)| kind > 1 || on) && (s >> 6 == 0 || more.clone().any(|(kind, on)| kind == 2 && on) || more.clone().all(|(kind, _)| kind < 2))
+            };
+            let body = Mix { parts, is: Box::new(is) };
+            let m = surface(around(1.0), 0.04, &body);
+            let want = weighed(&body);
+            assert!(closed(&m), "body {k} has a gap");
+            assert!((volume(&m) - want).abs() < 0.03 + 0.015 * want, "body {k}: {} of {want}", volume(&m));
+        }
     }
 }

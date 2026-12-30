@@ -13,7 +13,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | crate | job | knows nothing about |
 |---|---|---|
 | `em-base` | vectors, 8-wide SIMD, hashing, sampling, colour, threads, PNG | everything else |
-| `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients; fields given on a net | geometry, light |
+| `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients, what a program stays between in a box; fields given on a net | geometry, light |
 | `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
 | `em-body` | meshes -> closed solids that face outwards, and their true faces, flat, round and smooth, with the lines between them; what of them is there more than once | materials, scenes, formats of files |
 | `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, coil, film, drips, what soaks in, skin), liquid in vessels (waves, swirl, bubbles, fizz) and bodies in it (buoyancy, splashes), steam and smoke (air on a net, motes, the fog they make), cloth | materials, light, the language |
@@ -125,8 +125,12 @@ and materials by content. Finished opaque objects are fused into one mesh.
 
 Relief (`em-geo::relief`) refines a mesh only where the function has detail and
 keeps creases, so a displaced body stays one closed mesh with exact normals.
-Implicit bodies (`em-geo::nets`) are intersections of functions: every face
-knows which function made it, which is how a cut shows a second material.
+Bodies given by formulas (`em-geo::nets`) are put together from surfaces without
+edges: `em-field` takes a formula apart at every max, min, abs and step, and says
+between what each part of it stays in a box, eight boxes at a time. So space is
+only cut into small boxes where a surface bends, a wall is found however thin,
+edges are sharp and a flat face is one piece. Every face knows which function
+made it, which is how a cut shows a second material.
 
 Natural phrasings are accepted in `idiom.rs`, one table line each, never by
 special cases further down. Errors are one line, name the author's own line

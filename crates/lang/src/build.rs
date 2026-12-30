@@ -19,7 +19,7 @@ use crate::material::{Mat, MatRef, Worn};
 pub use crate::names::{Named, Names};
 use crate::place::Place;
 use crate::prims::{self, Prim, D};
-use crate::shape::{self, Shapes, MOST};
+use crate::shape::{self, Shapes};
 use crate::shelf::Shelf;
 use crate::skin::{Skin, PLAIN};
 use crate::sound::{silences, SOUND};
@@ -799,13 +799,15 @@ impl<'a> Builder<'a> {
                 (None, D::Field | D::Fields | D::Mat | D::Holes) => None,
             };
         }
-        let mut bend = None;
-        for (n, (e, span)) in &got.fields {
-            if n == WARP {
-                bend = Some(self.at_once(|b| b.bend(e, *span))?);
-            } else {
-                a.fields.insert(n.clone(), self.at_once(|b| b.field(e, *span, 1..=MOST))?);
+        let bend = got.fields.get(WARP).map(|(e, span)| self.at_once(|b| b.bend(e, *span))).transpose()?;
+        for (n, _) in p.params.iter().filter(|(_, d)| matches!(d, D::Field)) {
+            if let Some((e, span)) = got.fields.get(*n) {
+                a.fields.insert(n.to_string(), self.at_once(|b| b.field(e, *span, 1..=1))?);
             }
+        }
+        let lists: Vec<_> = p.params.iter().filter(|(_, d)| matches!(d, D::Fields)).map(|(n, _)| got.fields.get(*n)).collect();
+        if !lists.is_empty() {
+            a.functions = Some(self.at_once(|b| b.functions(&lists))?);
         }
         let mut key = hash::bytes64(p.name.as_bytes());
         for (n, _) in p.params {
@@ -816,6 +818,7 @@ impl<'a> Builder<'a> {
             key = q.iter().fold(hash::combine64(key, q.len() as u64), |k, c| hash::combine64(k, c.to_bits() as u64));
         }
         key = a.holes.iter().fold(key, |k, h| hash::combine64(k, h.key()));
+        key = a.functions.as_ref().map_or(key, |f| hash::combine64(key, f.key()));
         key = bend.as_ref().map_or(key, |f| hash::combine64(key, f.key()));
         let make = || {
             let mut m = a.make(p)?;

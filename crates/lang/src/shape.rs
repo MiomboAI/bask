@@ -5,6 +5,7 @@ use crate::ast::{Expr, Span};
 use crate::build::Builder;
 use crate::error::{err, Result};
 use crate::material::Mat;
+use crate::solid::Functions;
 use crate::value::S;
 use em_base::{hash, v3, V3};
 use em_field::{at_point, Graph, Input, Program, N};
@@ -12,9 +13,6 @@ use em_geo::{Mesh, Shape, Sites};
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
-
-/// Most expressions one body may be the intersection of.
-pub const MOST: usize = 6;
 
 /// Every shape that was built, by what it was made from.
 #[derive(Default)]
@@ -94,6 +92,20 @@ impl Builder<'_> {
         self.in_graph(e, at, 3..=3, with_slopes)
     }
 
+    /// The functions that a body is given by: one list, or none, for each
+    /// parameter that takes some.
+    pub(crate) fn functions(&mut self, lists: &[Option<&(Expr, Span)>]) -> Result<Functions> {
+        let mut g = Graph::sharp();
+        let mut all = vec![];
+        for list in lists {
+            all.push(match list {
+                Some((e, at)) => self.nodes(e, *at, &mut g, 1..=usize::MAX)?,
+                None => vec![],
+            });
+        }
+        Ok(Functions::new(g, all))
+    }
+
     fn in_graph(
         &mut self,
         e: &Expr,
@@ -101,9 +113,17 @@ impl Builder<'_> {
         want: RangeInclusive<usize>,
         outputs: impl FnOnce(&mut Graph, Vec<N>) -> Vec<N>,
     ) -> Result<Program> {
-        let outer = self.env.graph.replace(Graph::new());
+        let mut g = Graph::new();
+        let nodes = self.nodes(e, at, &mut g, want)?;
+        let nodes = outputs(&mut g, nodes);
+        Ok(g.compile(&nodes))
+    }
+
+    /// An expression over `p` as nodes of a graph, one for each of its components.
+    fn nodes(&mut self, e: &Expr, at: Span, g: &mut Graph, want: RangeInclusive<usize>) -> Result<Vec<N>> {
+        let outer = self.env.graph.replace(std::mem::take(g));
         let v = self.env.value(e, at);
-        let mut g = std::mem::replace(&mut self.env.graph, outer).expect("set above");
+        *g = std::mem::replace(&mut self.env.graph, outer).expect("set above");
         let parts = v?.parts();
         if !want.contains(&parts.len()) {
             return err(at, match want.end() {
@@ -111,13 +131,11 @@ impl Builder<'_> {
                 n => format!("expected {} to {n} numbers that depend on p", want.start()),
             });
         }
-        let nodes = parts.into_iter().map(|s| match s {
+        let node = |s| match s {
             S::N(n) => n,
             S::K(k) => g.k(k),
-        });
-        let nodes = nodes.collect();
-        let nodes = outputs(&mut g, nodes);
-        Ok(g.compile(&nodes))
+        };
+        Ok(parts.into_iter().map(node).collect())
     }
 
     /// Shape for `key`, generated on first use. Materials that bend it or have

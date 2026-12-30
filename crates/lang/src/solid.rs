@@ -1,0 +1,218 @@
+//! Bodies given by formulas: the functions of a `solid`, taken apart into surfaces
+//! without edges, as the net that goes over them asks for them.
+
+use em_base::{v3, Aabb, Fx8, V3x8, V3};
+use em_field::{Bin, Bounder, Bounds, Graph, Input, Machine, Made, Program, N};
+use em_geo::nets::{self, Asked, Body, GROUPS};
+use em_geo::Mesh;
+
+/// Most surfaces that a net tells apart; six are the sides that a body is cut off
+/// at where it leaves its size.
+const MOST: usize = 64;
+
+/// What a body lies within, and what is cut out of it where it is more than
+/// nothing, all in one graph.
+pub struct Functions {
+    graph: Graph,
+    lists: Vec<Vec<N>>,
+}
+
+impl Functions {
+    pub fn new(graph: Graph, lists: Vec<Vec<N>>) -> Functions {
+        Functions { graph, lists }
+    }
+
+    /// The same for the same functions.
+    pub fn key(&self) -> u64 {
+        let counts: Vec<usize> = self.lists.iter().map(Vec::len).collect();
+        em_base::hash::combine64(self.graph.compile(&self.lists.concat()).key(), em_base::hash::bytes64(format!("{counts:?}").as_bytes()))
+    }
+
+    /// The body of this size, which stands on y = 0, with a net of cells of size
+    /// `res` where nothing else is known; 0 is a fineness that suits it. Faces
+    /// where something is cut away are in slot 1.
+    pub fn solid(&self, size: V3, res: f32) -> Result<Mesh, String> {
+        let count: usize = self.lists.iter().map(Vec::len).sum();
+        if self.lists[0].is_empty() {
+            return Err("solid needs an expression over p that is negative inside".into());
+        }
+        if count > MOST / 2 {
+            return Err(format!("solid takes {} expressions, not {count}: max(a,b) is where both are, min(a,b) where one of them is", MOST / 2));
+        }
+        let half = v3(size.x * 0.5, 0.0, size.z * 0.5);
+        let b = Aabb::new(-half, half + v3(0.0, size.y, 0.0));
+        let m = nets::surface(b, if res > 0.0 { res } else { size.max_comp() / 140.0 }, &Formula::new(self, b));
+        if m.tri.is_empty() {
+            return Err("solid is empty: the expression is never negative within its size".into());
+        }
+        Ok(m)
+    }
+}
+
+/// A body as programs that tell of all its surfaces at once.
+struct Formula {
+    values: Program,
+    /// The value of each surface and its slopes along the axes.
+    slopes: Program,
+    made: Made,
+    slots: Vec<u8>,
+    rough: u64,
+}
+
+impl Formula {
+    fn new(f: &Functions, b: Aabb) -> Formula {
+        let mut g = f.graph.clone();
+        let (mut parts, mut all, mut slots) = (vec![], vec![], vec![]);
+        for (list, slot) in f.lists.iter().zip(0..) {
+            for &n in list {
+                all.push(g.apart(n, &mut parts, MOST - 6));
+                slots.resize(parts.len(), slot);
+            }
+        }
+        for (axis, i) in [Input::X, Input::Y, Input::Z].into_iter().enumerate() {
+            let (p, lo, hi) = (g.input(i), g.k(b.lo[axis]), g.k(b.hi[axis]));
+            for n in [g.bin(Bin::Sub, p, hi), g.bin(Bin::Sub, lo, p)] {
+                all.push(g.apart(n, &mut parts, MOST));
+            }
+        }
+        slots.resize(parts.len(), 0);
+        let slopes: Vec<N> = parts.iter().flat_map(|&n| [n, g.deriv(n, 0), g.deriv(n, 1), g.deriv(n, 2)]).collect();
+        let rough = parts.iter().enumerate().filter(|(_, n)| g.patterned(**n)).fold(0, |m, (k, _)| m | 1u64 << k);
+        Formula { values: g.compile(&parts), slopes: g.compile(&slopes), made: Made::all(all), slots, rough }
+    }
+
+    fn program(&self, asked: Asked) -> &Program {
+        if asked == Asked::Values { &self.values } else { &self.slopes }
+    }
+}
+
+#[derive(Default)]
+struct Memory {
+    points: Machine,
+    boxes: Bounder,
+}
+
+impl Body for Formula {
+    type Memory = Memory;
+
+    fn parts(&self) -> usize {
+        self.slots.len()
+    }
+    fn rough(&self) -> u64 {
+        self.rough
+    }
+    fn slot(&self, part: usize) -> u8 {
+        self.slots[part]
+    }
+    fn known(&self, inside: u64, maybe: u64) -> (bool, u64) {
+        self.made.known(inside, maybe)
+    }
+    fn at(&self, m: &mut Memory, asked: Asked, p: &[V3x8], out: &mut [Fx8]) {
+        self.program(asked).run(&mut m.points, p.len(), |i, g| along(i, p[g]), |k, g, v| out[k * GROUPS + g] = v);
+    }
+    fn within(&self, m: &mut Memory, asked: Asked, case: usize, b: &[[V3x8; 2]], out: &mut [[Fx8; 2]]) -> usize {
+        let input = |i, g: usize| Bounds::new(along(i, b[g][0]), along(i, b[g][1]));
+        self.program(asked).bounds(&mut m.boxes, b.len(), case, input, |k, g, v| out[k * GROUPS + g] = [v.lo, v.hi])
+    }
+}
+
+/// The only inputs that the functions of a body have.
+fn along(i: Input, p: V3x8) -> Fx8 {
+    match i {
+        Input::X => p.x,
+        Input::Y => p.y,
+        Input::Z => p.z,
+        _ => unreachable!("a body has no surface yet, and is not anywhere"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Cache, Film};
+    use em_base::V3;
+    use em_geo::Mesh;
+    use std::collections::HashMap;
+    use std::f32::consts::PI;
+
+    /// The body that `solid` makes of these words; it has no hole anywhere.
+    fn solid(words: &str) -> Mesh {
+        let film = Film::compile(&format!("solid {words}\nvoid")).unwrap_or_else(|e| panic!("{e:?}"));
+        let scene = film.stage(0, Cache::default()).and_then(|mut s| s.scene(0)).unwrap_or_else(|e| panic!("{e:?}"));
+        let m = scene.items[0].shape.mesh.clone();
+        let key = |i: u32| [m.p[i as usize].x, m.p[i as usize].y, m.p[i as usize].z].map(|c| (c + 0.0).to_bits());
+        let mut edges = HashMap::new();
+        for t in &m.tri {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (a, b) = (key(a), key(b));
+                *edges.entry((a.min(b), a.max(b))).or_insert(0) += if a < b { 1 } else { -1 };
+            }
+        }
+        assert!(edges.values().all(|n| *n == 0), "{words} is open");
+        m
+    }
+
+    fn volume(m: &Mesh) -> f32 {
+        let one = |t: &[u32; 3]| {
+            let [a, b, c] = t.map(|i| m.p[i as usize]);
+            (a.dot(b.cross(c)) / 6.0) as f64
+        };
+        m.tri.iter().map(one).sum::<f64>() as f32
+    }
+
+    /// Whether all faces look to the light as they lie.
+    fn faced(m: &Mesh) -> bool {
+        m.tri.iter().all(|t| {
+            let [a, b, c] = t.map(|i| m.p[i as usize]);
+            let way = (b - a).cross(c - a);
+            way.len() < 1e-9 || t.iter().all(|&i| m.n[i as usize].dot(way.norm()) > 0.999)
+        })
+    }
+
+    #[test]
+    fn a_tray_keeps_its_walls_however_thin() {
+        for wall in [0.04, 0.004] {
+            let m = solid(&format!("6,2,4 max(abs(p.x)-3,abs(p.z)-2) cut min(3-{wall}-abs(p.x),2-{wall}-abs(p.z),p.y-{wall})"));
+            let want = 6.0 * 2.0 * 4.0 - (6.0 - 2.0 * wall) * (2.0 - wall) * (4.0 - 2.0 * wall);
+            assert!((volume(&m) / want - 1.0).abs() < 1e-3 && m.tri.len() < 40, "{}: {} of {want}", m.tri.len(), volume(&m));
+        }
+    }
+
+    #[test]
+    fn stairs_have_level_treads_and_upright_risers() {
+        let m = solid("8,6,4 p.y-floor(p.x+4)*.6-.6");
+        assert!((volume(&m) - 86.4).abs() < 1e-3 && faced(&m), "{}", volume(&m));
+        // Where the condition is no pattern of steps the jump is a face like any other.
+        for merlons in ["2-.5*step(1,abs(p.x))", "if(abs(p.x)-1,2.5,2)", "2-.5*step(.5,abs(fract(p.x/4)-.5)*2)"] {
+            let m = solid(&format!("8,3,1 p.y-{merlons}"));
+            assert!(faced(&m) && m.tri.len() < 400, "{merlons}: {}", m.tri.len());
+        }
+        assert!((volume(&solid("8,3,1 p.y-2-.5*step(1,abs(p.x))")) - 19.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn holes_in_a_row_by_fract_do_not_touch() {
+        let m = solid("6,1,4 p.y-1 .3-len(fract(p.x)-.5,fract(p.z)-.5)");
+        let want = 24.0 - 24.0 * PI * 0.09;
+        assert!((volume(&m) / want - 1.0).abs() < 2e-3, "{} of {want}", volume(&m));
+        // Half way between two of them there is nothing.
+        let on = |p: &V3| p.y.abs() < 1e-4 || (p.y - 1.0).abs() < 1e-4 || p.x.abs() > 2.999 || p.z.abs() > 1.999;
+        assert!(m.p.iter().all(|p| on(p) || (p.x - p.x.floor() - 0.5).hypot(p.z - p.z.floor() - 0.5) < 0.301));
+    }
+
+    #[test]
+    fn a_rough_skin_is_as_fine_as_asked_and_no_finer() {
+        let count = |res: f32| solid(&format!("4,4,4 len(p-(0,2,0))-1.5+.1*sfbm(p*3) res {res}")).tri.len() as f32;
+        for res in [0.12, 0.06] {
+            // Two triangles on each square of that size, and half as many more, for
+            // a ball stands askew in most boxes.
+            let (n, plain) = (count(res), 2.0 * 4.0 * PI * 2.25 / (res * res));
+            assert!((1.0..2.2).contains(&(n / plain)), "{res}: {n} of {plain}");
+        }
+    }
+
+    #[test]
+    fn a_puddle_that_runs_out_to_nothing_is_whole() {
+        let m = solid("6,1,6 p.y-.3*smooth(2.5,1.2,len(p.x,p.z))");
+        assert!(m.bounds().size().y < 0.301 && (1.5..6.0).contains(&volume(&m)), "{}", volume(&m));
+    }
+}

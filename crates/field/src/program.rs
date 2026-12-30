@@ -15,6 +15,7 @@ pub(crate) enum Op {
     Bin(Bin),
     Mad,
     Sel,
+    Soft,
     /// A noise and how many of its outputs are read.
     Tex(Tex, u8),
 }
@@ -25,6 +26,7 @@ impl Op {
         match self {
             Op::Un(Un::Exp | Un::Ln | Un::Sin | Un::Cos | Un::Asin | Un::Acos) | Op::Bin(Bin::Pow | Bin::Atan2) => 8.0,
             Op::Un(_) | Op::Bin(_) | Op::Mad | Op::Sel => 1.5,
+            Op::Soft => 5.0,
             Op::Tex(Tex::Layers { pattern, octaves, .. }, outs) => {
                 let (least, each, slopes) = match pattern {
                     Pattern::Fbm => (90.0, 65.0, 1.2),
@@ -186,6 +188,13 @@ fn map3(r: &[Reg], i: &Inst, n: usize, f: impl Fn(Fx8, Fx8, Fx8) -> Fx8) {
     }
 }
 
+/// The smaller of `a` and `b`, but for a parabola where they differ by less than
+/// `k`.
+pub(crate) fn soft(a: Fx8, b: Fx8, k: Fx8) -> Fx8 {
+    let near = (k - (a - b).abs()).max(Fx8::zero());
+    a.min(b) - near * near * (k * 4.0).max(Fx8::splat(1e-30)).recip()
+}
+
 fn exec(i: &Inst, r: &[Reg], n: usize) {
     let flag = |m: Mx8| m.select(Fx8::one(), Fx8::zero());
     match i.op {
@@ -227,6 +236,7 @@ fn exec(i: &Inst, r: &[Reg], n: usize) {
         },
         Op::Mad => map3(r, i, n, |a, b, c| a.mul_add(b, c)),
         Op::Sel => map3(r, i, n, |c, a, b| c.gt(Fx8::zero()).select(a, b)),
+        Op::Soft => map3(r, i, n, soft),
         Op::Tex(t, outs) => tex(t, outs as usize, i, r, n),
     }
 }
@@ -236,62 +246,49 @@ fn exec(i: &Inst, r: &[Reg], n: usize) {
 fn tex(t: Tex, outs: usize, i: &Inst, r: &[Reg], n: usize) {
     let [x, y, z, w] = i.args.map(|k| &r[k as usize]);
     for g in 0..n {
-        let p = V3x8::new(x[g].get(), y[g].get(), z[g].get());
-        let w = w[g].get();
-        let put = |k: usize, v: Fx8| {
-            if k < outs {
-                r[i.dst as usize + k][g].set(v);
-            }
-        };
-        let put3 = |k: usize, v: V3x8| {
-            put(k, v.x);
-            put(k + 1, v.y);
-            put(k + 2, v.z);
-        };
-        match t {
-            Tex::Layers { pattern, octaves, gain } => {
-                let (o, k) = (octaves as u32, gain as f32 / 256.0);
-                let v = match (pattern, outs > 3) {
-                    (Pattern::Fbm, false) => noise::fbm::<false>(p, w, o, k),
-                    (Pattern::Fbm, true) => noise::fbm::<true>(p, w, o, k),
-                    (Pattern::Spots, false) => noise::spots::<false>(p, w, o, k),
-                    (Pattern::Spots, true) => noise::spots::<true>(p, w, o, k),
-                    (Pattern::Scratch, false) => noise::scratch::<false>(p, w, o, k),
-                    (Pattern::Scratch, true) => noise::scratch::<true>(p, w, o, k),
-                    (Pattern::Eroded, false) => range::eroded::<false>(p, w, o),
-                    (Pattern::Eroded, true) => range::eroded::<true>(p, w, o),
-                    (Pattern::Waves, false) => noise::waves::<false>(p, w, o, k),
-                    (Pattern::Waves, true) => noise::waves::<true>(p, w, o, k),
-                };
-                put(0, v.v);
-                put(1, v.lost);
-                put(2, v.lost_slope);
-                put3(3, v.g);
-            }
-            Tex::Cells => {
-                let c = if outs > 4 { noise::cells::<true>(p, w) } else { noise::cells::<false>(p, w) };
-                put(0, c.near);
-                put(1, c.gap);
-                put(2, c.id);
-                put(3, c.lost);
-                put3(4, c.g_near);
-                put3(7, c.g_gap);
-            }
-            Tex::Lot => {
-                let (v, lost) = noise::lot(p, w);
-                put(0, v);
-                put(1, lost);
-            }
-            Tex::Saw => {
-                let s = noise::saw(p.x, w);
-                put(0, s.part);
-                put(1, s.lost);
-                put(2, s.whole);
-                put(3, s.slope);
-                put(4, s.slope.inv());
-            }
+        let v = noise_at(t, outs, V3x8::new(x[g].get(), y[g].get(), z[g].get()), w[g].get());
+        v.iter().take(outs).enumerate().for_each(|(k, &v)| r[i.dst as usize + k][g].set(v));
+    }
+}
+
+/// Most outputs that a noise has.
+pub(crate) const OUTPUTS: usize = 10;
+
+/// What a noise yields at `p`, blurred over `w`. Slopes are only worked out if
+/// they are among the `outs` first outputs.
+pub(crate) fn noise_at(t: Tex, outs: usize, p: V3x8, w: Fx8) -> [Fx8; OUTPUTS] {
+    let mut out = [Fx8::zero(); OUTPUTS];
+    match t {
+        Tex::Layers { pattern, octaves, gain } => {
+            let (o, k) = (octaves as u32, gain as f32 / 256.0);
+            let v = match (pattern, outs > 3) {
+                (Pattern::Fbm, false) => noise::fbm::<false>(p, w, o, k),
+                (Pattern::Fbm, true) => noise::fbm::<true>(p, w, o, k),
+                (Pattern::Spots, false) => noise::spots::<false>(p, w, o, k),
+                (Pattern::Spots, true) => noise::spots::<true>(p, w, o, k),
+                (Pattern::Scratch, false) => noise::scratch::<false>(p, w, o, k),
+                (Pattern::Scratch, true) => noise::scratch::<true>(p, w, o, k),
+                (Pattern::Eroded, false) => range::eroded::<false>(p, w, o),
+                (Pattern::Eroded, true) => range::eroded::<true>(p, w, o),
+                (Pattern::Waves, false) => noise::waves::<false>(p, w, o, k),
+                (Pattern::Waves, true) => noise::waves::<true>(p, w, o, k),
+            };
+            out[..6].copy_from_slice(&[v.v, v.lost, v.lost_slope, v.g.x, v.g.y, v.g.z]);
+        }
+        Tex::Cells => {
+            let c = if outs > 4 { noise::cells::<true>(p, w) } else { noise::cells::<false>(p, w) };
+            out = [c.near, c.gap, c.id, c.lost, c.g_near.x, c.g_near.y, c.g_near.z, c.g_gap.x, c.g_gap.y, c.g_gap.z];
+        }
+        Tex::Lot => {
+            let (v, lost) = noise::lot(p, w);
+            out[..2].copy_from_slice(&[v, lost]);
+        }
+        Tex::Saw => {
+            let s = noise::saw(p.x, w);
+            out[..5].copy_from_slice(&[s.part, s.lost, s.whole, s.slope, s.slope.inv()]);
         }
     }
+    out
 }
 
 #[cfg(test)]
@@ -334,18 +331,41 @@ mod tests {
         let e = g.sum(e, c);
         let q = g.mul(y, z);
         let e = g.bin(Bin::Max, e, q);
-        let grads: Vec<N> = (0..3).map(|a| g.deriv(e, a)).collect();
-        let value = g.compile(&[e]);
+        // Kinks at the borders of cells and of the larger of two.
+        assert!(off(&mut g, e) < 36, "{} of 1200 differ", off(&mut g, e));
+    }
+
+    /// How many slopes of `e` are not what its values say, of 400 places.
+    fn off(g: &mut Graph, e: N) -> usize {
+        let (value, pts, h) = (g.compile(&[e]), points(400), 2e-3);
+        let beside = |step: V3| value.eval_points(&pts.iter().map(|&p| p + step).collect::<Vec<_>>(), 0.0);
+        let along = |(axis, step): (u8, V3)| {
+            let slope = g.deriv(e, axis);
+            let d = g.compile(&[slope]).eval_points(&pts, 0.0);
+            let (hi, lo) = (beside(step * h), beside(step * -h));
+            (0..pts.len()).filter(|&i| ((hi[i] - lo[i]) / (2.0 * h) - d[i]).abs() > 0.05).count()
+        };
+        [(0, V3::X), (1, V3::Y), (2, V3::Z)].map(along).iter().sum()
+    }
+
+    #[test]
+    fn the_softer_of_two_lies_below_both_and_has_no_kink() {
+        let mut g = Graph::sharp();
+        let [x, y, z] = [Input::X, Input::Y, Input::Z].map(|i| g.input(i));
+        let (half, some) = (g.k(0.5), g.k(0.1));
+        let (a, b) = (g.mul(x, half), g.sum(y, z));
+        // It goes over within .4 to 1, more slowly the higher up.
+        let k = g.mul(y, some);
+        let wide = g.k(0.7);
+        let k = g.sum(k, wide);
+        let e = g.soft(a, b, k);
+        assert_eq!(off(&mut g, e), 0);
         let pts = points(400);
-        let h = 2e-3;
-        for axis in 0..3 {
-            let d = g.compile(&[grads[axis]]).eval_points(&pts, 0.0);
-            let mut step = V3::ZERO;
-            step[axis] = h;
-            let hi = value.eval_points(&pts.iter().map(|&p| p + step).collect::<Vec<_>>(), 0.0);
-            let lo = value.eval_points(&pts.iter().map(|&p| p - step).collect::<Vec<_>>(), 0.0);
-            let bad = (0..pts.len()).filter(|&i| ((hi[i] - lo[i]) / (2.0 * h) - d[i]).abs() > 0.05).count();
-            assert!(bad < 12, "axis {axis}: {bad} of 400 differ"); // kinks at cell borders and max()
+        let v = g.compile(&[a, b, k, e]).eval(pts.len(), |i, q| at_point(i, pts[q], 0.0));
+        for q in 0..pts.len() {
+            let (a, b, k, e) = (v[0][q], v[1][q], v[2][q], v[3][q]);
+            let below = a.min(b) - e;
+            assert!((-1e-6..k * 0.25 + 1e-6).contains(&below) && (below < 1e-6 || (a - b).abs() < k), "{a} {b} {k}: {e}");
         }
     }
 

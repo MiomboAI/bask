@@ -1,8 +1,9 @@
 //! The expression graph: construction, simplification, differentiation.
 
 use crate::noise;
-use crate::program::{Inst, Op, Program};
+use crate::program::{at_point, soft, Inst, Op, Program};
 use em_base::hash::Map;
+use em_base::V3;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -150,6 +151,11 @@ impl Tex {
         }
     }
 
+    /// Whether output `i` only tells what was filtered out.
+    fn is_loss(self, i: u8) -> bool {
+        matches!((self, i), (Tex::Layers { .. }, 1 | 2) | (Tex::Cells, 3) | (Tex::Lot | Tex::Saw, 1))
+    }
+
     /// Variance filtered out of the slope of output `i` along one axis.
     fn lost_slope(self, i: u8) -> Option<(u8, f32)> {
         match (self, i) {
@@ -210,6 +216,8 @@ enum Node {
     Bin(Bin, N, N),
     /// c > 0 ? a : b
     Sel(N, N, N),
+    /// The smaller of two, round where they are closer than the third.
+    Soft(N, N, N),
     /// x, y, z, width
     Tex(Tex, [N; 4]),
     Out(N, u8),
@@ -223,6 +231,8 @@ pub struct Graph {
     reads: Vec<[bool; 2]>,
     derivs: HashMap<(N, For), Rc<Map<N, N>>>,
     bends: HashMap<N, Bend>,
+    /// Looked at point by point: there is no footprint to blur anything over.
+    sharp: bool,
 }
 
 fn fold1(op: Un, a: f32) -> f32 {
@@ -269,6 +279,12 @@ impl Graph {
         Graph::default()
     }
 
+    /// For a body, whose surface is where it is however small it is seen:
+    /// nothing is filtered, and nothing asks what a filter took away.
+    pub fn sharp() -> Graph {
+        Graph { sharp: true, ..Graph::default() }
+    }
+
     fn add(&mut self, n: Node) -> N {
         if let Some(&i) = self.index.get(&n) {
             return i;
@@ -293,7 +309,22 @@ impl Graph {
     }
 
     pub fn input(&mut self, i: Input) -> N {
+        // A body has no surface yet, and is where it is made.
+        let i = match i {
+            Input::Wx if self.sharp => Input::X,
+            Input::Wy if self.sharp => Input::Y,
+            Input::Wz if self.sharp => Input::Z,
+            i => i,
+        };
+        if self.sharp && !AXES.contains(&i) {
+            return self.k(at_point(i, V3::ZERO, 0.0));
+        }
         self.add(Node::In(i))
+    }
+
+    /// Whether there is a pattern in it, which may be of any fineness.
+    pub fn patterned(&self, n: N) -> bool {
+        self.reads[n.0 as usize][1]
     }
 
     /// The value of a node that folded to a constant.
@@ -387,12 +418,71 @@ impl Graph {
         self.add(Node::Bin(op, a, b))
     }
 
+    /// `n` as the larger or the smaller of two, if that is what it is but for
+    /// its sign, a factor and what is added to it.
+    pub(crate) fn fold(&mut self, n: N) -> Option<(Bin, [N; 2])> {
+        let other = |op: Bin| if op == Bin::Min { Bin::Max } else { Bin::Min };
+        match self.nodes[n.0 as usize] {
+            Node::Bin(op @ (Bin::Min | Bin::Max), a, b) => Some((op, [a, b])),
+            Node::Un(Un::Abs, a) => Some((Bin::Max, [a, self.un(Un::Neg, a)])),
+            Node::Un(Un::Neg, a) => {
+                let (op, two) = self.fold(a)?;
+                Some((other(op), two.map(|x| self.un(Un::Neg, x))))
+            }
+            Node::Bin(op @ (Bin::Add | Bin::Sub), a, b) => {
+                if let Some((which, two)) = self.fold(a) {
+                    return Some((which, two.map(|x| self.bin(op, x, b))));
+                }
+                let (which, two) = self.fold(b)?;
+                Some((if op == Bin::Sub { other(which) } else { which }, two.map(|x| self.bin(op, a, x))))
+            }
+            Node::Bin(Bin::Mul, ..) => {
+                let (k, rest) = self.split(Bin::Mul, n)?;
+                let ((op, two), factor) = (self.fold(rest)?, self.k(k));
+                Some((if k < 0.0 { other(op) } else { op }, two.map(|x| self.mul(factor, x))))
+            }
+            _ => None,
+        }
+    }
+
+    /// `n` as one of two, the first where `c` is above nothing, if that is what it
+    /// is but for what is done to either alike. A pattern has no place where it
+    /// jumps that would be worth a face of its own.
+    pub(crate) fn choice(&mut self, n: N) -> Option<(N, [N; 2])> {
+        let (c, two) = match self.nodes[n.0 as usize] {
+            Node::Sel(c, a, b) => (c, [a, b]),
+            Node::Bin(Bin::Less, a, b) => (self.sub(b, a), [1.0, 0.0].map(|v| self.k(v))),
+            Node::Un(Un::Neg, a) => {
+                let (c, two) = self.choice(a)?;
+                (c, two.map(|x| self.un(Un::Neg, x)))
+            }
+            Node::Bin(op @ (Bin::Add | Bin::Sub | Bin::Mul), a, b) => match self.choice(a) {
+                Some((c, two)) => (c, two.map(|x| self.bin(op, x, b))),
+                None => {
+                    let (c, two) = self.choice(b)?;
+                    (c, two.map(|x| self.bin(op, a, x)))
+                }
+            },
+            _ => return None,
+        };
+        (!self.patterned(c)).then_some((c, two))
+    }
+
     /// `c > 0 ? a : b`
     pub fn select(&mut self, c: N, a: N, b: N) -> N {
         match self.constant(c) {
             Some(v) => [b, a][(v > 0.0) as usize],
             None if a == b => a,
             None => self.add(Node::Sel(c, a, b)),
+        }
+    }
+
+    /// The smaller of `a` and `b`. Where they come closer to each other than `k`
+    /// it goes over from one to the other in a parabola that lies below both.
+    pub fn soft(&mut self, a: N, b: N, k: N) -> N {
+        match [a, b, k].map(|n| self.constant(n)) {
+            [Some(a), Some(b), Some(k)] => self.k(soft(a.into(), b.into(), k.into()).lane(0)),
+            _ => self.add(Node::Soft(a, b, k)),
         }
     }
 
@@ -425,6 +515,21 @@ impl Graph {
 
     /// Output `i` of a noise node.
     pub fn out(&mut self, t: N, i: u8) -> N {
+        if self.sharp {
+            let (kind, p) = self.texture(t);
+            if kind.is_loss(i) {
+                return self.k(0.0);
+            }
+            if kind == Tex::Saw {
+                let whole = self.un(Un::Floor, p[0]);
+                return match i {
+                    WHOLE => whole,
+                    0 => self.sub(p[0], whole),
+                    // Between its jumps the fraction rises with `x`.
+                    _ => self.k((i == 3) as u8 as f32),
+                };
+            }
+        }
         self.add(Node::Out(t, i))
     }
 
@@ -507,6 +612,19 @@ impl Graph {
             Node::Sel(c, a, b) => {
                 let zero = self.k(0.0);
                 vec![(a, self.select(c, d, zero)), (b, self.select(c, zero, d))]
+            }
+            Node::Soft(a, b, k) => {
+                // How far it has gone over from `b` to `a`.
+                let [zero, half, one] = [0.0, 0.5, 1.0].map(|v| self.k(v));
+                let (apart, twice) = (self.sub(b, a), self.sum(k, k));
+                let share = self.div(apart, twice);
+                let share = self.sum(share, half);
+                let share = self.bin(Bin::Max, share, zero);
+                let share = self.bin(Bin::Min, share, one);
+                let rest = self.sub(one, share);
+                let (first, second) = (self.mul(d, share), self.mul(d, rest));
+                let lower = self.mul(first, rest);
+                vec![(a, first), (b, second), (k, self.un(Un::Neg, lower))]
             }
             Node::Out(t, k) => {
                 let (kind, p) = self.texture(t);
@@ -723,7 +841,7 @@ impl Graph {
             Node::K(_) | Node::In(_) => vec![],
             Node::Un(_, a) => vec![a],
             Node::Bin(_, a, b) => vec![a, b],
-            Node::Sel(c, a, b) => vec![c, a, b],
+            Node::Sel(a, b, c) | Node::Soft(a, b, c) => vec![a, b, c],
             Node::Tex(_, p) => p.to_vec(),
             Node::Out(t, _) => vec![t],
         }
@@ -872,6 +990,7 @@ impl Graph {
                     Node::Un(u, a) => (Op::Un(u), [r(a), 0, 0, 0]),
                     Node::Bin(b, x, y) => (Op::Bin(b), [r(x), r(y), 0, 0]),
                     Node::Sel(c, a, b) => (Op::Sel, [r(c), r(a), r(b), 0]),
+                    Node::Soft(a, b, k) => (Op::Soft, [r(a), r(b), r(k), 0]),
                     Node::Tex(t, q) => (Op::Tex(t, width[i] as u8), q.map(r)),
                     _ => unreachable!(),
                 }

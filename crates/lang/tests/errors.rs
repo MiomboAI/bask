@@ -114,7 +114,7 @@ fn what_cannot_be_is_refused() {
         (thing("box 40 round 50"), "round 50 is more than half of its smallest side, 20"),
         (thing("ball 20 seg 1"), "seg 1: what is round has 3 to 1024 sides"),
         (thing("cyl 3 -5"), "height is -5: a length is more than 0"),
-        (thing("solid 9,9,9 len(p)-4 p.x-1 p.x-2 p.x-3 p.y-1 p.y-2 cut p.z-1 p.z-2"), "solid takes 7 expressions, not 8: max(a,b) is where both are, min(a,b) where one of them is"),
+        (thing(&format!("solid 9,9,9{} cut p.y-1", " p.x-1".repeat(32))), "solid takes 32 expressions, not 33: max(a,b) is where both are, min(a,b) where one of them is"),
         (thing("height 9,9 noise(p) noise(p*2)"), "height takes one expression over p, and noise(p*2) is a second one"),
     ];
     for ((src, line), said) in all {

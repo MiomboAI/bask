@@ -395,15 +395,15 @@ impl Env {
     }
     /// Polynomial smooth minimum with blend radius `k`.
     fn smin(&mut self, a: S, b: S, k: S) -> S {
-        let d = self.bin(Bin::Sub, a, b);
-        let d = self.un(Un::Abs, d);
-        let h = self.bin(Bin::Sub, k, d);
-        let h = self.bin(Bin::Max, h, S::K(0.0));
-        let hh = self.mul(h, h);
-        let k4 = self.mul(k, S::K(4.0));
-        let q = self.bin(Bin::Div, hh, k4);
-        let m = self.bin(Bin::Min, a, b);
-        self.bin(Bin::Sub, m, q)
+        if let (S::K(a), S::K(b), S::K(k)) = (a, b, k) {
+            let mut g = Graph::new();
+            let [a, b, k] = [a, b, k].map(|v| g.k(v));
+            let r = g.soft(a, b, k);
+            return S::K(g.constant(r).unwrap());
+        }
+        let [a, b, k] = [a, b, k].map(|s| self.node(s));
+        let r = self.graph.as_mut().unwrap().soft(a, b, k);
+        self.lift(r)
     }
     pub fn mul(&mut self, a: S, b: S) -> S {
         self.bin(Bin::Mul, a, b)
