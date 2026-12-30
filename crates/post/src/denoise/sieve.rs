@@ -272,3 +272,56 @@ fn even(v: &[f32], w: usize, h: usize) -> Vec<f32> {
         (0..TAPS).map(|t| k[t / 3] * k[t % 3] * v[rows[t / 3] * w + cols[t % 3]]).sum()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::hash::{combine, unit};
+
+    const W: usize = 48;
+    const H: usize = 32;
+
+    /// Two walls that meet in a corner, chequered and of unlike brightness, as so
+    /// few paths show them that a pixel is off by a quarter.
+    fn corner() -> (Frame, Vec<V3>, Vec<V3>) {
+        let mut f = Frame::new(W, H);
+        let (mut clean, mut noisy) = (vec![], vec![]);
+        for i in 0..W * H {
+            let (x, y) = (i % W, i / W);
+            let paint = V3::splat(if (x / 3 + y / 3) % 2 == 0 { 0.2 } else { 0.7 });
+            f.guides.normal[i] = if x < W / 2 { V3::X } else { V3::Z };
+            f.guides.depth[i] = 100.0;
+            (f.guides.body[i], f.lit[0].met[i]) = (paint, paint);
+            let light = paint * if x < W / 2 { 1.0 } else { 3.0 };
+            let off = 0.25 * 3f32.sqrt() * (2.0 * unit(combine(1, i as u32)) - 1.0);
+            f.lit[0].var[i] = 3.0 * (0.25 * light.x).powi(2);
+            clean.push(light);
+            noisy.push(light * (1.0 + off));
+        }
+        (f, clean, noisy)
+    }
+
+    /// Pixels are off by less than a tenth of what they were, and nothing comes
+    /// across the corner. Two parts of the light are what they are together, and
+    /// what comes straight from a lamp stays as it is.
+    #[test]
+    fn moments_are_cleaned_alike() {
+        let (f, clean, noisy) = corner();
+        let n = W * H;
+        let edge: Vec<V3> = (0..n).map(|i| V3::splat((i % 7 == 0) as u32 as f32)).collect();
+        let of = |body: Vec<V3>, apart: Vec<V3>| -> Moment { [vec![], body, vec![], apart] };
+        let sieve = Sieve::new(&f, &of(noisy.clone(), edge.clone()));
+        assert!(sieve.clean(&of(vec![V3::ZERO; n], edge.clone())) == edge);
+        let all = sieve.clean(&of(noisy.clone(), vec![V3::ZERO; n]));
+        let off = |a: &[V3]| (a.iter().zip(&clean).map(|(a, b)| (a.x / b.x - 1.0).powi(2)).sum::<f32>() / n as f32).sqrt();
+        assert!(off(&all) < 0.1 * off(&noisy), "{} after {}", off(&all), off(&noisy));
+        for (i, (a, b)) in all.iter().zip(&clean).enumerate() {
+            assert!((a.x / b.x - 1.0).abs() < 0.12, "pixel {} of line {}: {} instead of {}", i % W, i / W, a.x, b.x);
+        }
+        let part = |k: u32| noisy.iter().enumerate().map(|(i, c)| *c * (k as f32 - unit(combine(2, i as u32))).abs()).collect::<Vec<_>>();
+        let two = [0, 1].map(|k| sieve.clean(&of(part(k), vec![V3::ZERO; n])));
+        for i in 0..n {
+            assert!((two[0][i] + two[1][i] - all[i]).map(f32::abs).max_comp() < 1e-4 * all[i].x);
+        }
+    }
+}

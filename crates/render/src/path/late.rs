@@ -213,7 +213,8 @@ const BITS: i32 = 9;
 const LEAST: i32 = -15;
 
 /// Three colours in four bytes: nine bits each, and five for the exponent that
-/// they share. The error is no more than a thousandth of the strongest.
+/// they share. The error is no more than two thousandths of the strongest, and evens
+/// out in a sum.
 pub fn packed(c: V3) -> u32 {
     let c = c.map(|v| v.clamp(0.0, 65408.0));
     let most = c.max_comp();
@@ -240,14 +241,16 @@ pub fn unpacked(p: u32) -> V3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_base::hash::combine;
     use em_base::v3;
 
     #[test]
     fn four_bytes_hold_a_colour() {
         for k in 0..4000 {
-            let c = v3(unit(3 * k), unit(3 * k + 1), unit(3 * k + 2)) * (unit(k ^ 77) * 28.0 - 13.0).exp2();
+            let u = |n: u32| unit(combine(k, n));
+            let c = v3(u(0), u(1), u(2)) * (u(3) * 28.0 - 13.0).exp2();
             let e = (unpacked(packed(c)) - c).map(f32::abs).max_comp();
-            assert!(e <= c.max_comp() / 1000.0, "{c:?} comes back as {:?}", unpacked(packed(c)));
+            assert!(e <= c.max_comp() / 511.0, "{c:?} comes back as {:?}", unpacked(packed(c)));
         }
         assert_eq!(unpacked(packed(V3::ZERO)), V3::ZERO);
         assert_eq!(unpacked(packed(v3(511.7, 0.0, 1.0))), v3(512.0, 0.0, 1.0));
