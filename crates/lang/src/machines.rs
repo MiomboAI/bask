@@ -28,7 +28,11 @@ pub const MACHINES: &[Prim] = &[
                 return Err(format!("a wheel that turns another has {FEWEST} teeth or more"));
             }
             let (teeth, h, round) = (teeth.max(FEWEST), a.num("height"), a.num("round"));
-            let whole = Wheel { teeth, r, play: a.num("play") };
+            let (tight, play) = (Wheel { teeth, r, play: 0.0 }, a.num("play"));
+            if a.asked && play > tight.loosest() {
+                return Err(format!("play {} takes more than half of each tooth: {} is the most there", told(play), told(tight.loosest())));
+            }
+            let whole = Wheel { play: play.min(tight.loosest()), ..tight };
             let circle = |r: f32| (0..256).map(|i| TAU * i as f32 / 256.0).map(|a| (r * a.sin(), r * a.cos())).collect::<Vec<_>>();
             if mate > 0 {
                 let mate = mate.max(FEWEST);

@@ -24,7 +24,7 @@ pub(crate) enum Measure {
     /// A length is more than nothing, but for the moment that something takes
     /// to begin to grow.
     Length,
-    /// The same goes for how many there are.
+    /// There is at least one of what is counted, but for the same moment.
     Count,
     /// There may be none of it: a rounding, a hole.
     Share,
@@ -65,7 +65,8 @@ impl Measure {
     /// What is wrong with such a number. One that is `timed` is another one a
     /// moment later.
     pub fn refuses(self, v: f32, timed: bool) -> Option<&'static str> {
-        let none = v < -DUST || v <= 0.0 && !timed;
+        let less = |least: f32| v < -DUST || !timed && v < least;
+        let none = less(f32::MIN_POSITIVE);
         match self {
             Measure::Free => None,
             Measure::Place => (v.abs() > MOST).then_some("nothing can be farther away than 100 km"),
@@ -73,7 +74,8 @@ impl Measure {
             _ if v > MOST => Some("that is more than there can be"),
             Measure::Length if none => Some("a length is more than 0"),
             Measure::Length if v < LEAST && !timed => Some("nothing can be smaller than 0.0001 mm"),
-            Measure::Count if none => Some("it has to be more than 0"),
+            // They are rounded.
+            Measure::Count if less(0.5) => Some("it has to be 1 or more"),
             Measure::Share if v < -DUST => Some("it cannot be less than 0"),
             _ => None,
         }

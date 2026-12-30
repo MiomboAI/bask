@@ -138,9 +138,9 @@ fn numbers_a_camera_has_no_use_for_are_refused() {
 
 #[test]
 fn what_goes_wrong_in_the_library_is_told_at_the_line_of_the_author() {
-    let film = Film::compile("table\n  mug\n  casement cols .3\n  casement rows .3").unwrap();
+    let film = Film::compile("table\n  mug\n  nut 1 2 pitch 9\n  ringgear 20 3 mate 30").unwrap();
     let told: Vec<String> = film.proofread().into_iter().map(|e| e.to_string()).collect();
-    assert!(told.len() == 2 && told[0].starts_with("3:3 casement cannot be made like this: ") && told[1].starts_with("4:3 casement cannot"), "{told:?}");
+    assert!(told.len() == 2 && told[0].starts_with("3:3 nut cannot be made like this: ") && told[1].starts_with("4:3 ringgear cannot"), "{told:?}");
 }
 
 #[test]
@@ -231,7 +231,9 @@ fn a_size_that_nothing_has_is_refused() {
         ("tube 0,0,0,-1 0,5,0", 1, "the radius at a point is 0 or more, not -1"),
         ("gear n 20 h -8", 13, "h is -8: a length is more than 0; 0.5 is usual"),
         ("notebook h 0", 12, "h is 0: a length is more than 0; 1.5 is usual"),
-        ("gear n -5", 8, "n is -5: it has to be more than 0; 32 is usual"),
+        ("gear n -5", 8, "n is -5: it has to be 1 or more; 32 is usual"),
+        ("gear .0001 6 .5", 6, "n is 0.0001: it has to be 1 or more; 32 is usual"),
+        ("cog 20 3 1 play 900", 1, "play 900 takes more than half of each tooth: 0.471 is the most there"),
         ("croissant crumbs -8", 18, "crumbs is -8: it cannot be less than 0; 14 is usual"),
         ("mug tall -5", 10, "tall is -5: a length is more than 0"),
         ("mug scale 0", 11, "scale 0: 1 is as it is, more is larger; tilt 180 turns it over"),
@@ -249,7 +251,7 @@ fn a_size_that_nothing_has_is_refused() {
     }
     // What grows begins with nothing, a thing may stand mirrored, and there may
     // be no hole.
-    for thing in ["box 3,t,1", "gear h t", "mug tall t*3", "mug scale t", "jug scale -1,1,1", "gear bore 0", "row 0 mug", "def rod long=3\n  cyl .2 long\nrod long .5"] {
+    for thing in ["box 3,t,1", "gear h t", "gear n 8+t play 9", "mug tall t*3", "mug scale t", "jug scale -1,1,1", "gear bore 0", "row 0 mug", "def rod long=3\n  cyl .2 long\nrod long .5"] {
         assert!(told(&format!("{thing}\nshot 1s")).is_empty(), "{thing}: {:?}", told(&format!("{thing}\nshot 1s")));
     }
 }

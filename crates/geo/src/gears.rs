@@ -46,6 +46,11 @@ impl Wheel {
         PI / self.teeth as f32
     }
 
+    /// The most play there can be: it leaves half of each tooth.
+    pub fn loosest(&self) -> f32 {
+        self.half() * self.r
+    }
+
     /// Radius of the ground between the teeth.
     pub fn ground(&self) -> f32 {
         self.r - FOOT * self.module()
@@ -233,5 +238,9 @@ mod tests {
         let t = (3.0 - ra) / (rb - ra);
         let half = (a.0 + (b.0 - a.0) * t).abs();
         assert!((2.0 * half - (PI * 0.25 / 2.0 - 0.025)).abs() < 1e-3, "{half}");
+        // With all the play there can be half of it is left.
+        let loose = Wheel { play: w.loosest(), ..w }.flank(HEAD);
+        let side = loose.iter().min_by(|a, b| (a.0 - 3.0).abs().total_cmp(&(b.0 - 3.0).abs())).unwrap().1;
+        assert!((side / w.half() - 0.25).abs() < 0.03, "{side}");
     }
 }
