@@ -498,6 +498,14 @@ impl Ix8 {
     pub fn gt(self, o: Self) -> Mx8 {
         unsafe { Mx8(_mm256_castsi256_ps(_mm256_cmpgt_epi32(self.0, o.0))) }
     }
+    /// Where none of the four bytes of a lane is farther from that of `o` than the one of `by` allows.
+    #[inline(always)]
+    pub fn like(self, o: Self, by: Self) -> Mx8 {
+        unsafe {
+            let far = _mm256_or_si256(_mm256_subs_epu8(self.0, o.0), _mm256_subs_epu8(o.0, self.0));
+            Mx8(_mm256_castsi256_ps(_mm256_cmpeq_epi32(_mm256_subs_epu8(far, by.0), _mm256_setzero_si256())))
+        }
+    }
     /// Signed integer to float.
     #[inline(always)]
     pub fn to_float(self) -> Fx8 {

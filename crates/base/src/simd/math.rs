@@ -233,6 +233,11 @@ mod tests {
             assert_eq!(r[i], v[i].reverse_bits());
         }
         assert_eq!(Mx8::first(3).bits(), 0b111);
+        // Bytes are compared as they are, without a sign, and each by itself.
+        let word = |bytes: [u8; 4]| Ix8::splat(i32::from_le_bytes(bytes));
+        let like = |o: [u8; 4]| word([10, 250, 0, 7]).like(word(o), word([3, 3, 0, 255])).bits();
+        assert_eq!([[10, 250, 0, 7], [13, 247, 0, 250], [7, 253, 0, 0]].map(like), [0xff; 3]);
+        assert_eq!([[14, 250, 0, 7], [6, 250, 0, 7], [10, 246, 0, 7], [10, 254, 0, 7], [10, 250, 1, 7]].map(like), [0; 5]);
         let s = [10.0, 11.0, 12.0];
         let g = Fx8::gather(&s, Ix8::from_array([0, 1, 2, 3, -1, 0, 1, 2])).to_array();
         assert_eq!(g, [10.0, 11.0, 12.0, 12.0, 12.0, 10.0, 11.0, 12.0]);

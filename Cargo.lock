@@ -22,6 +22,7 @@ dependencies = [
  "em-files",
  "em-geo",
  "em-lang",
+ "em-paint",
  "em-post",
  "em-render",
  "em-scene",
@@ -73,6 +74,16 @@ dependencies = [
  "em-scene",
  "em-sim",
  "em-type",
+]
+
+[[package]]
+name = "em-paint"
+version = "0.2.0"
+dependencies = [
+ "em-base",
+ "em-field",
+ "em-geo",
+ "em-scene",
 ]
 
 [[package]]

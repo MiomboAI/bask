@@ -332,6 +332,15 @@ impl Ix8 {
     pub fn gt(self, o: Self) -> Mx8 {
         Mx8(from_fn(|i| mask(self.0[i] > o.0[i])))
     }
+    /// Where none of the four bytes of a lane is farther from that of `o` than the one of `by` allows.
+    #[inline(always)]
+    pub fn like(self, o: Self, by: Self) -> Mx8 {
+        let bytes = |v: i32| v.to_le_bytes();
+        Mx8(from_fn(|i| {
+            let (a, b, by) = (bytes(self.0[i]), bytes(o.0[i]), bytes(by.0[i]));
+            mask((0..4).all(|k| a[k].abs_diff(b[k]) <= by[k]))
+        }))
+    }
     /// Signed integer to float.
     #[inline(always)]
     pub fn to_float(self) -> Fx8 {

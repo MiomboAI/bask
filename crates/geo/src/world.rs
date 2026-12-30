@@ -53,7 +53,10 @@ pub struct Shape {
     before: Before,
     /// What does for a few rays.
     plain: OnceLock<Plain>,
+    /// Whether it is all of the surface of a body, once somebody wants to know.
+    whole: OnceLock<bool>,
 }
+
 
 /// What a shape was before its corners moved. That one's index serves for this one as well,
 /// and once it has done so it is of no more use.
@@ -217,7 +220,7 @@ pub(crate) fn meet([v0, e1, e2]: [V3x8; 3], r: &Ray) -> (Mx8, Fx8, Fx8, Fx8) {
 impl Shape {
     pub fn new(mesh: Mesh) -> Shape {
         assert!(mesh.motion.is_empty() || mesh.motion.len() == mesh.p.len(), "one motion vector per vertex");
-        Shape { bounds: mesh.bounds(), mesh, key: OnceLock::new(), index: OnceLock::new(), before: Before::default(), plain: OnceLock::new() }
+        Shape { bounds: mesh.bounds(), mesh, key: OnceLock::new(), index: OnceLock::new(), before: Before::default(), plain: OnceLock::new(), whole: OnceLock::new() }
     }
 
     /// By this one knows it again. Where it lies in memory tells nothing about it:
@@ -283,6 +286,11 @@ impl Shape {
 
     pub fn bounds(&self) -> Aabb {
         self.bounds
+    }
+
+    /// See `Mesh::is_whole`.
+    pub fn is_whole(&self) -> bool {
+        *self.whole.get_or_init(|| self.mesh.is_whole())
     }
 
     /// Closest hit in object space at shutter time `s`: `(u, v, triangle)`,

@@ -17,6 +17,7 @@ em-sim = { path = "crates/sim" }
 em-shade = { path = "crates/shade" }
 em-render = { path = "crates/render" }
 em-post = { path = "crates/post" }
+em-paint = { path = "crates/paint" }
 em-lang = { path = "crates/lang" }
 em-sound = { path = "crates/sound" }
 em-type = { path = "crates/type" }

@@ -33,6 +33,7 @@ pub mod terrain;
 pub mod threads;
 pub mod tree;
 pub mod waves;
+mod whole;
 pub mod world;
 
 pub use bvh::{Bvh8, Lines, Ray, Rays};

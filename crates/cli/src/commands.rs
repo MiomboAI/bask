@@ -99,6 +99,7 @@ pub const COMMANDS: &[Command] = &[
             Opt::new("size", SIZE, "of every moment; otherwise 960 wide if it is only one, and 1600 shared by those side by side"),
             Opt::new("spp", PATHS, "paths of light per pixel, .25 .5 .75 or a whole number: more are cleaner and slower").or("24"),
             Opt::new("zoom", PART, "the middle K times as large, or a place X right of it and Y above, in halves of the picture"),
+            Opt::switch("plain", "shapes only, without the light of the film: at once"),
             Opt::switch("raw", "without the filter that takes out the noise"),
             Opt::switch("quick", "a sketch in a fraction of the time; a shot with haze, flames, much glass or grass gets a quarter of a path per pixel instead"),
             Opt::new("exact", WHOLE, "a reference to measure others by: no filter and no shortcuts, and other random numbers for every N"),

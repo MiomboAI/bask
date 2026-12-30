@@ -22,6 +22,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-files` | what stands in a scene -> model files for other programs, and drawings of a cut through it: a tree of names, one file for each format | the language, pictures |
 | `em-shade` | surface scattering | scenes, geometry |
 | `em-render` | `render(&Scene, &mut ShotCache, &Settings) -> Frame` | the language |
+| `em-paint` | `Painter::new(&Scene, View, w, h)`: the shapes of a scene at a glance | light, the language |
 | `em-post` | denoise, meter, develop, titles, metrics | the language |
 | `em-sound` | cues -> stereo: voices by physical model, score, rooms, loudness | pictures |
 | `em-lang` | source -> `Film` -> `Stage` -> `Scene`; standard library in `std/*.em` | the renderer |
@@ -541,6 +542,19 @@ without what is mirrored: a highlight taken for light on a body would make the p
 far too dark. What no sketch shows it says (`Lack`) before the work begins, and `em look`
 traces that picture with a quarter of a path per pixel. A film is built more coarsely for
 it (`Cache::coarse`), with nothing of a place turned into a panorama.
+
+## Plain
+ pictures (`em-paint`)
+
+`em look --plain` asks for the shapes and not for the light, and has to be there at once: the scene of one instant goes
+straight from its triangles to a packed file. Pieces of surfaces with three or four corners (`piece`; two triangles in turn
+are one piece where they lie flat) wait for the band of eight rows in which they begin (`raster`), and are made ready only
+if something of them shows there. A row is told in blocks of eight pixels: as long as one piece fills a block, its number
+and between which depths it lies are all that is written down, eight blocks at a time. Only where edges run are four
+samples per pixel laid out, no two of them below one another. `ink` turns that into a row of the picture: every thing has
+one colour (`tones`), shaded by the way it faces, and a dark line runs where one thing ends, where a surface bends and
+where a part of it lies behind another. The back of a surface is painted only if one can see it: a mesh knows whether it
+is the whole surface of a body (`em-geo::whole`).
 
 ## Finish (`em-post`)
 

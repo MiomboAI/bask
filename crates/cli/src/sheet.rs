@@ -7,6 +7,7 @@ use crate::flight::Flown;
 use crate::memory;
 use crate::metering::{Metered, Moments, SKETCHED, TRACED};
 use crate::phrase::short;
+use crate::plain;
 use crate::report::complaints;
 use crate::source::Source;
 use em_base::{hash, png::Png};
@@ -15,7 +16,9 @@ use em_post::photo::{self, Remark};
 use em_post::{develop, last, meter, still, titles, to_bytes};
 use em_render::sketch::{sketch, Lack};
 use em_render::{render as trace, Frame, Settings, ShotCache};
+use std::borrow::Borrow;
 use std::collections::HashSet;
+
 
 /// Differences from photographs told per picture.
 const REMARKS: usize = 3;
@@ -85,11 +88,15 @@ impl Sheet {
 
     /// Its size, and what stands where.
     fn told(&self) -> String {
-        let (wide, high) = self.size();
-        let order = if self.pictures.len() > 1 { "row by row " } else { "" };
         let shows: Vec<&str> = self.pictures.iter().map(|p| &p.1[..]).collect();
-        format!("{wide}x{high} shows {order}{}", shows.join(", "))
+        told(self.size(), &shows)
     }
+}
+
+/// The size of a page, and what stands where on it.
+pub fn told<S: Borrow<str>>((wide, high): (usize, usize), shows: &[S]) -> String {
+    let order = if shows.len() > 1 { "row by row " } else { "" };
+    format!("{wide}x{high} shows {order}{}", shows.join(", "))
 }
 
 /// How pictures are made: drawn as sketches, or traced with so many paths per pixel.
@@ -202,6 +209,9 @@ impl Order<'_> {
 }
 
 pub fn look(args: &Args) -> Result<(), String> {
+    if args.on("plain") {
+        return plain::look(args);
+    }
     let source = Source::open(args)?;
     let film = &source.film;
     let moments = moments(film, source.shots(args)?, args.list("at"));
