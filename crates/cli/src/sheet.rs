@@ -6,7 +6,7 @@ use crate::metering::{Metered, Moments};
 use crate::phrase::short;
 use crate::report::complaints;
 use crate::source::Source;
-use em_base::hash;
+use em_base::{hash, png::Png};
 use em_lang::{Cache, Film};
 use em_post::{develop, last, meter, photo, still, titles, to_bytes};
 use em_render::{render as trace, Settings, ShotCache};
@@ -40,42 +40,50 @@ fn moments(film: &Film, shots: Vec<usize>, times: Option<Vec<f32>>) -> Vec<(usiz
 struct Sheet {
     w: usize,
     h: usize,
+    /// How many there will be, and how many side by side.
+    count: usize,
     cols: usize,
-    page: Vec<u8>,
-    /// What each picture on it shows.
-    shows: Vec<String>,
+    /// The bytes of each, and what it shows.
+    pictures: Vec<(Vec<u8>, String)>,
+    /// A line where there is none.
+    black: Vec<u8>,
 }
 
 impl Sheet {
     fn new(count: usize, cols: usize, (w, h): (usize, usize)) -> Sheet {
-        Sheet { w, h, cols, page: vec![0; cols * w * count.div_ceil(cols) * h * 3], shows: vec![] }
+        Sheet { w, h, count, cols, pictures: vec![], black: vec![0; w * 3] }
     }
 
-    fn add(&mut self, rgb: &[u8], shows: String) {
-        let (k, wide) = (self.shows.len(), self.cols * self.w);
-        let (x, y) = (k % self.cols * self.w, k / self.cols * self.h);
-        for (j, row) in rgb.chunks_exact(self.w * 3).enumerate() {
-            self.page[((y + j) * wide + x) * 3..][..self.w * 3].copy_from_slice(row);
-        }
-        self.shows.push(shows);
+    fn add(&mut self, rgb: Vec<u8>, shows: String) {
+        self.pictures.push((rgb, shows));
     }
 
     fn size(&self) -> (usize, usize) {
-        let wide = self.cols * self.w;
-        (wide, self.page.len() / 3 / wide)
+        (self.cols * self.w, self.count.div_ceil(self.cols) * self.h)
+    }
+
+    /// Line `y` of the page, as the lines of the pictures that lie side by side there.
+    fn line(&self, y: usize) -> impl Iterator<Item = &[u8]> {
+        let (first, y, wide) = (y / self.h * self.cols, y % self.h, self.w * 3);
+        (first..first + self.cols).map(move |k| self.pictures.get(k).map_or(&self.black[..], |(rgb, _)| &rgb[y * wide..][..wide]))
     }
 
     fn write(&self, path: &str) -> Result<(), String> {
         let (wide, high) = self.size();
-        let mut file = std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
-        em_base::img::write_png(&mut file, wide, high, &self.page).map_err(|e| format!("{path}: {e}"))
+        let write = || {
+            let mut png = Png::new(std::fs::File::create(path)?, wide, high)?;
+            (0..high).try_for_each(|y| png.row(self.line(y)))?;
+            png.end()
+        };
+        write().map_err(|e| format!("{path}: {e}"))
     }
 
     /// Its size, and what stands where.
     fn told(&self) -> String {
         let (wide, high) = self.size();
-        let order = if self.shows.len() > 1 { "row by row " } else { "" };
-        format!("{wide}x{high} shows {order}{}", self.shows.join(", "))
+        let order = if self.pictures.len() > 1 { "row by row " } else { "" };
+        let shows: Vec<&str> = self.pictures.iter().map(|p| &p.1[..]).collect();
+        format!("{wide}x{high} shows {order}{}", shows.join(", "))
     }
 }
 
@@ -134,16 +142,20 @@ pub fn look(args: &Args) -> Result<(), String> {
             let raw = trace(&scene, &mut shot_cache, &set);
             let exposure = metered.unwrap_or_else(|| meter(std::slice::from_ref(&raw), &scene.look));
             let camera = raw.camera.clone();
-            let px = if args.on("raw") || exact.is_some() { raw.beauty() } else { last(raw) };
-            let mut px = develop(&px, w, h, &exposure, &camera, &scene.look, f as u32);
-            for r in photo::unlike(&to_bytes(&px, f as u32), w, h).iter().take(REMARKS).filter(|_| filmed) {
+            let light = if args.on("raw") || exact.is_some() { raw.into_beauty() } else { last(raw) };
+            let mut px = develop(light, w, h, &exposure, &camera, &scene.look, f as u32);
+            let mut bytes = to_bytes(&px, f as u32);
+            for r in photo::unlike(&bytes, w, h).iter().take(REMARKS).filter(|_| filmed) {
                 // What to make of it is told once. Only what is a mistake for
                 // certain is marked as one.
                 let new = advised.insert(r.advice.clone());
                 eprintln!("{} {moment}: {}", if r.grave { "!" } else { " " }, if new { r.to_string() } else { r.seen.clone() });
             }
-            titles(&mut px, w, h, &letters);
-            sheet.add(&to_bytes(&px, f as u32), moment);
+            if !letters.is_empty() {
+                titles(&mut px, w, h, &letters);
+                bytes = to_bytes(&px, f as u32);
+            }
+            sheet.add(bytes, moment);
         }
         cache = std::mem::take(&mut stage.cache);
     }
@@ -172,10 +184,10 @@ mod tests {
     fn a_sheet_tells_what_stands_where() {
         let mut sheet = Sheet::new(3, 2, (4, 2));
         for k in 1..4u8 {
-            sheet.add(&[k; 4 * 2 * 3], format!("shot {k}"));
+            sheet.add(vec![k; 4 * 2 * 3], format!("shot {k}"));
         }
         assert_eq!(sheet.told(), "8x4 shows row by row shot 1, shot 2, shot 3");
-        let at = |x: usize, y: usize| sheet.page[(y * 8 + x) * 3];
+        let at = |x: usize, y: usize| sheet.line(y).flatten().copied().nth(x * 3).unwrap();
         assert_eq!([at(0, 0), at(3, 1), at(4, 0), at(7, 1), at(0, 2), at(3, 3), at(4, 2)], [1, 1, 2, 2, 3, 3, 0]);
     }
 }

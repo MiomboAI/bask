@@ -118,24 +118,36 @@ fn edge(acc: &mut [f32], w: usize, h: usize, a: (f32, f32), b: (f32, f32)) {
 
 /// Three box blurs of radius `r`, close to a Gaussian.
 fn blurred(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
-    let mut a = src.to_vec();
-    let mut line = vec![0.0; w.max(h)];
-    let mut pass = |a: &mut [f32], first: usize, step: usize, n: usize| {
-        let at = |i: isize| first + i.clamp(0, n as isize - 1) as usize * step;
-        let mut sum: f32 = (-(r as isize)..=r as isize).map(|i| a[at(i)]).sum();
-        for (i, l) in line[..n].iter_mut().enumerate() {
-            *l = sum / (2 * r + 1) as f32;
-            sum += a[at((i + r + 1) as isize)] - a[at(i as isize - r as isize)];
-        }
-        for (i, l) in line[..n].iter().enumerate() {
-            a[first + i * step] = l.max(1e-6) - 1e-6;
-        }
-    };
-    for _ in 0..3 {
-        (0..h).for_each(|y| pass(&mut a, y * w, 1, w));
-        (0..w).for_each(|x| pass(&mut a, x, w, h));
+    // Sums that run down the columns are made for a whole line at a time, and those along the
+    // lines while the picture lies on its side.
+    (0..3).fold(src.to_vec(), |a, _| {
+        let along = smeared(&on_its_side(&a, w), h, r);
+        smeared(&on_its_side(&along, h), w, r)
+    })
+}
+
+/// Columns for lines, in a picture `w` wide.
+fn on_its_side(a: &[f32], w: usize) -> Vec<f32> {
+    let mut out = vec![0.0; a.len()];
+    for (x, line) in out.chunks_exact_mut(a.len() / w).enumerate() {
+        line.iter_mut().zip(a[x..].iter().step_by(w)).for_each(|(to, v)| *to = *v);
     }
-    a
+    out
+}
+
+/// The mean of the values no further than `r` above and below each one. Beyond its ends a column
+/// goes on as it ends.
+fn smeared(a: &[f32], w: usize, r: usize) -> Vec<f32> {
+    let (r, last) = (r as isize, (a.len() / w) as isize - 1);
+    let line = |y: isize| &a[y.clamp(0, last) as usize * w..][..w];
+    let mut sum = vec![0.0f32; w];
+    (-r..=r).for_each(|y| sum.iter_mut().zip(line(y)).for_each(|(s, v)| *s += v));
+    let mut out = Vec::with_capacity(a.len());
+    for y in 0..=last {
+        out.extend(sum.iter().map(|s| (s / (2 * r + 1) as f32).max(1e-6) - 1e-6));
+        sum.iter_mut().zip(line(y + r + 1).iter().zip(line(y - r))).for_each(|(s, (next, gone))| *s += next - gone);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -162,6 +174,23 @@ mod tests {
     fn outlines_may_leave_the_picture() {
         let c = cover(&[(-5.0, -3.0), (30.0, -3.0), (30.0, 4.0), (-5.0, 4.0)]);
         assert!(c[..48].iter().all(|v| (*v - 1.0).abs() < 1e-5) && c[48..].iter().all(|v| *v == 0.0));
+    }
+
+    /// A dot has as much shade to its sides as above and below, as far as three blurs reach, and
+    /// what fills the picture up to its edges has it everywhere.
+    #[test]
+    fn a_shade_is_the_same_to_all_sides() {
+        let (w, h, r) = (61, 45, 4);
+        let mut dot = vec![0.0; w * h];
+        dot[22 * w + 30] = 1.0;
+        let shade = blurred(&dot, w, h, r);
+        let at = |x: usize, y: usize| shade[y * w + x];
+        for d in 0..20 {
+            let sides = [at(30 - d, 22), at(30 + d, 22), at(30, 22 - d), at(30, 22 + d)];
+            assert!(sides.iter().all(|s| (s - sides[0]).abs() < 1e-5) && (sides[0] > 1e-5) == (d <= 3 * r), "{d} away: {sides:?}");
+        }
+        assert!((shade.iter().sum::<f32>() - 1.0).abs() < 0.01);
+        assert!(blurred(&vec![0.5; w * h], w, h, r).iter().all(|s| (s - 0.5).abs() < 1e-4));
     }
 
     #[test]

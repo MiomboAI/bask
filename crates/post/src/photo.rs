@@ -5,6 +5,8 @@
 //! snow, candles, streets at night. By these rules 34 of the 48 show no
 //! difference at all and none more than three.
 
+use em_base::{Fx8, Ix8, V3x8, LANES, V3};
+use std::array::from_fn;
 use std::collections::HashSet;
 
 /// Width at which fine detail was measured; other sizes only tell tone and
@@ -48,13 +50,14 @@ const NOTHING: [f32; 2] = [5.0, 245.0];
 /// most striking first. The same counsel is given once, for what calls for it
 /// most.
 pub fn unlike(px: &[u8], w: usize, h: usize) -> Vec<Remark> {
-    let luma: Vec<f32> = px.chunks_exact(3).map(|c| 0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32).collect();
-    let mut all = tones(px, &luma);
+    let tones = Tones::of(px);
+    let mut all = traits(&tones);
     if WIDTH.contains(&w) {
+        let luma: Vec<f32> = eights(px).flat_map(|(c, n)| luma(c).to_array().into_iter().take(n)).collect();
         all.extend(details(&luma, w, h));
     }
     let mut told: Vec<(f32, &str, Remark)> = all.iter().filter_map(remark).collect();
-    let mean = luma.iter().sum::<f32>() / luma.len().max(1) as f32;
+    let mean = tones.mean;
     if !(NOTHING[0]..=NOTHING[1]).contains(&mean) {
         let (seen, more) = if mean < NOTHING[0] { ("nearly black", "raise") } else { ("nearly white", "lower") };
         let advice = format!("{mean:.0} of 255 on average: {more} ev, or leave it to the meter");
@@ -79,36 +82,78 @@ fn remark(t: &Trait) -> Option<(f32, &'static str, Remark)> {
     Some(((t.value - limit).abs() / (hi - lo), fine, Remark { seen, advice, grave: false }))
 }
 
-fn tones(px: &[u8], luma: &[f32]) -> Vec<Trait> {
-    let n = luma.len().max(1) as f32;
-    let mut bins = [0u32; 1024];
-    luma.iter().for_each(|y| bins[(y * 4.0) as usize] += 1);
+/// Eight pixels at a time, and how many of them there are.
+fn eights(px: &[u8]) -> impl Iterator<Item = (V3x8, usize)> + '_ {
+    px.chunks(3 * LANES).map(|bytes| {
+        let all = Ix8::load24(bytes);
+        let colour = [all, all.shr::<8>(), all.shr::<16>()].map(|c| (c & Ix8::splat(255)).to_float());
+        (V3x8 { x: colour[0], y: colour[1], z: colour[2] }, bytes.len() / 3)
+    })
+}
+
+fn luma(c: V3x8) -> Fx8 {
+    (c * V3x8::splat(V3::LUMA)).total()
+}
+
+/// How far colours are from grey, of 255.
+fn from_grey(c: V3x8) -> [f32; LANES] {
+    let blue = (c.z * 0.5 - c.x * 0.168_736 - c.y * 0.331_264).to_array();
+    let red = (c.x * 0.5 - c.y * 0.418_688 - c.z * 0.081_312).to_array();
+    from_fn(|l| (f64::from(blue[l]).powi(2) + f64::from(red[l]).powi(2)).sqrt() as f32)
+}
+
+/// What the pixels are like, wherever they are.
+struct Tones {
+    count: f32,
+    /// How many there are of each brightness, in quarters of a code value.
+    bins: [u32; 1024],
+    /// Brightness, how much it varies, and the distance from grey, of 255.
+    mean: f32,
+    spread: f32,
+    colour: f32,
+}
+
+impl Tones {
+    fn of(px: &[u8]) -> Tones {
+        let count = (px.len() / 3).max(1) as f32;
+        let (mut bins, mut sum, mut colour, mut apart) = ([0; 1024], 0.0, 0.0, 0.0);
+        for (c, n) in eights(px) {
+            let bright = luma(c);
+            let (bin, bright, far) = ((bright * 4.0).to_int().to_array(), bright.to_array(), from_grey(c));
+            for l in 0..n {
+                bins[bin[l] as usize] += 1;
+                sum += bright[l];
+                colour += far[l];
+            }
+        }
+        let mean = sum / count;
+        for (c, n) in eights(px) {
+            luma(c).to_array()[..n].iter().for_each(|y| apart += (y - mean).powi(2));
+        }
+        Tones { count, bins, mean, spread: (apart / count).sqrt(), colour: colour / count }
+    }
+}
+
+fn traits(tones: &Tones) -> Vec<Trait> {
     let quantile = |q: f32| {
-        let mut left = (q * n) as i64;
-        let k = bins.iter().position(|b| {
+        let mut left = (q * tones.count) as i64;
+        let k = tones.bins.iter().position(|b| {
             left -= *b as i64;
             left < 0
         });
         k.unwrap_or(1023) as f32 / 4.0
     };
-    let share = |bins: &[u32]| 100.0 * bins.iter().sum::<u32>() as f32 / n;
-    let mean = luma.iter().sum::<f32>() / n;
-    let spread = (luma.iter().map(|y| (y - mean).powi(2)).sum::<f32>() / n).sqrt();
-    let colour = |c: &[u8]| {
-        let [r, g, b] = [c[0] as f32, c[1] as f32, c[2] as f32];
-        (0.5 * b - 0.168_736 * r - 0.331_264 * g).hypot(0.5 * r - 0.418_688 * g - 0.081_312 * b)
-    };
-    let colour = px.chunks_exact(3).map(colour).sum::<f32>() / n;
+    let share = |bins: &[u32]| 100.0 * bins.iter().sum::<u32>() as f32 / tones.count;
     vec![
         Trait {
-            value: mean,
+            value: tones.mean,
             unit: " of 255",
             range: [40.0, 160.0],
             less: Some(["the picture is dark, # on average", "Fine for a night scene; otherwise raise ev."]),
             more: Some(["the picture is bright, # on average", "Fine for snow or a white studio; otherwise lower ev."]),
         },
         Trait {
-            value: spread,
+            value: tones.spread,
             unit: " of 255",
             range: [38.0, 76.0],
             less: Some(["the picture is flat, brightness varies by #", "Fine in fog; otherwise light it from one side or raise the contrast."]),
@@ -129,21 +174,21 @@ fn tones(px: &[u8], luma: &[f32]) -> Vec<Trait> {
             more: None,
         },
         Trait {
-            value: share(&bins[..65]),
+            value: share(&tones.bins[..65]),
             unit: " %",
             range: [0.0, 48.0],
             less: None,
             more: Some(["# of the picture is almost black", "Fine for a night scene; otherwise raise ev."]),
         },
         Trait {
-            value: share(&bins[960..]),
+            value: share(&tones.bins[960..]),
             unit: " %",
             range: [0.0, 9.0],
             less: None,
             more: Some(["# of the picture is burnt out", "Fine for snow or a window by day; otherwise lower ev."]),
         },
         Trait {
-            value: colour,
+            value: tones.colour,
             unit: " of 255",
             range: [5.0, 48.0],
             less: Some(["the colours are pale, # away from grey", "Fine for snow, fog, black and white; otherwise show something coloured."]),
@@ -263,6 +308,23 @@ mod tests {
             assert!(told.iter().any(|t| t.seen.contains(what)), "{what}: {told:?}");
         }
         assert_eq!(told.len(), 4, "{told:?}");
+    }
+
+    /// All pixels count, and the same wherever they stand, also those behind the last eight.
+    #[test]
+    fn tones_are_those_of_all_pixels() {
+        let colours = [[255, 0, 0], [0, 0, 255], [90, 91, 92], [0, 0, 0], [255, 255, 255], [7, 200, 31]];
+        for n in [1, 8, 29] {
+            let px: Vec<[u8; 3]> = (0..n).map(|i| colours[i * i % 6]).collect();
+            let of = |f: &dyn Fn(V3) -> f32| px.iter().map(|c| f(V3::new(c[0].into(), c[1].into(), c[2].into()))).sum::<f32>() / n as f32;
+            let grey = |c: V3| (0.5 * c.z - 0.168_736 * c.x - 0.331_264 * c.y).hypot(0.5 * c.x - 0.418_688 * c.y - 0.081_312 * c.z);
+            let tones = Tones::of(px.as_flattened());
+            let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+            assert!(near(tones.mean, of(&V3::luma)) && near(tones.colour, of(&grey)), "{n} pixels");
+            assert!(near(tones.spread, of(&|c| (c.luma() - tones.mean).powi(2)).sqrt()), "{n} pixels");
+            let least = px.iter().filter(|c| **c == [0; 3]).count() as u32;
+            assert!(tones.bins[0] == least && tones.bins.iter().sum::<u32>() == n as u32, "{n} pixels");
+        }
     }
 
     #[test]
