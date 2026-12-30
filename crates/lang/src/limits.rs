@@ -16,8 +16,14 @@ pub const STACKED: usize = 5_000;
 /// Triangles of all shapes of a shot, each counted once however many copies
 /// there are of it.
 pub const TRIANGLES: usize = 16_000_000;
-/// Values that are worked out for one solid, and heights for one field.
+/// Time that a formula takes at one point, in nanoseconds, and that of a noise,
+/// for comparison.
+pub const FORMULA: f32 = 9_000.0;
+pub const NOISE: f32 = 45.0;
+/// Values that are worked out for one solid, the time for all of them, and
+/// heights for one field.
 const VALUES: f32 = 2.56e8;
+const SOLID: f32 = 1e10;
 const HEIGHTS: f32 = 2e6;
 /// Steps along a side of either.
 const STEPS: f32 = 1024.0;
@@ -27,6 +33,13 @@ const RIDGES: f32 = 4096.0;
 pub const WIDE: f32 = 2_000.0;
 pub const HUNG: f32 = 1e6;
 pub const DRAPED: f32 = 4e5;
+/// How far a thing that flies or falls is followed, in cm.
+pub const FLIGHT: f32 = 1e5;
+/// Seconds for which a liquid is followed, and cm³ of it in one pour.
+pub const FLOWS: f32 = 120.0;
+pub const POURED: f32 = 5_000.0;
+/// Seconds before the film from which on something may be under way.
+pub const EARLY: f32 = 3_600.0;
 /// Letters of one text.
 pub const LETTERS: usize = 2_000;
 /// Signs in a row in one expression, and brackets, branches and blocks inside
@@ -39,9 +52,11 @@ pub const SIDE: RangeInclusive<usize> = 16..=8_192;
 pub const RATE: RangeInclusive<f32> = 1.0..=1_000.0;
 
 /// The least distance between the points of a net through a box of the size
-/// `s`, at each of which so many `parts` have a value.
-pub fn net([x, y, z]: [f32; 3], parts: usize) -> f32 {
-    (x.max(y).max(z) / STEPS).max((x * y * z * parts as f32 / VALUES).cbrt())
+/// `s`, at each of which so many `parts` have a value and all of them together
+/// take so many nanoseconds.
+pub fn net([x, y, z]: [f32; 3], parts: usize, time: f32) -> f32 {
+    let each = (parts as f32 / VALUES).max(time / SOLID);
+    (x.max(y).max(z) / STEPS).max((x * y * z * each).cbrt())
 }
 
 /// The same for the heights of a field, `x` by `z`.

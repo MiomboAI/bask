@@ -365,6 +365,24 @@ mod tests {
     }
 
     #[test]
+    fn a_graph_tells_when_it_holds_more_than_a_program_can() {
+        // Three values each: a number, x times that, and the sum so far.
+        let sum = |n: usize| {
+            let mut g = Graph::new();
+            let x = g.input(Input::X);
+            let all = (0..n).fold(x, |all, k| {
+                let k = g.k(k as f32 + 0.5);
+                let part = g.mul(x, k);
+                g.sum(all, part)
+            });
+            (g, all)
+        };
+        let (g, all) = sum(21_000);
+        assert!(!g.is_full() && g.compile(&[all]).len() == 21_000);
+        assert!(sum(22_000).0.is_full());
+    }
+
+    #[test]
     fn symbolic_gradient_matches_differences() {
         let mut g = Graph::new();
         let [x, y, z] = [Input::X, Input::Y, Input::Z].map(|i| g.input(i));

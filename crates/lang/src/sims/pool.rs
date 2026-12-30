@@ -31,6 +31,8 @@ pub struct Fill {
     pub body: [Piece; 1],
     /// What its bubbles are made of, if it sparkles.
     bubble: Option<Bubbly>,
+    /// The line that asks for it.
+    at: Span,
 }
 
 /// The air, the skin and the froth that bubbles of a liquid are made of.
@@ -90,6 +92,8 @@ pub(super) struct Basin {
     /// The fill this replaces.
     pub over: Option<u64>,
     pours: Vec<Pouring>,
+    /// The line that asked for what was there first.
+    pub at: Span,
 }
 
 /// One of the streams that go into a basin.
@@ -114,6 +118,7 @@ impl Basin {
             mixes: false,
             over: Some(o.id),
             pours: vec![],
+            at: f.at,
         })
     }
 
@@ -129,6 +134,7 @@ impl Basin {
             mixes: false,
             over: None,
             pours: vec![],
+            at: jug.at,
         };
         orders.iter().filter_map(Basin::still).find(|b| b.is(&empty.vessel)).unwrap_or(empty)
     }
@@ -293,6 +299,7 @@ impl Builder<'_> {
             vessel: inside,
             body: [Piece { id, ..self.piece(shape, mats.into()).pieces.remove(0) }],
             bubble,
+            at: self.line(at),
         };
         vessel.sims.push(Order { tag: id, id, xf: Xf::ID, task: Task::Still(Rc::new(fill)) });
         Ok(())

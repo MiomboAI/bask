@@ -283,6 +283,11 @@ impl<'a> Builder<'a> {
         made.map_err(told)
     }
 
+    /// Where the author asks for what is made at `at`.
+    pub(crate) fn line(&self, at: Span) -> Span {
+        self.author.as_ref().filter(|_| at.file != OWN).map_or(at, |a| a.1)
+    }
+
     /// Run a block. Objects land on `support` when given, else on the ground;
     /// their names become visible to later statements through `names`.
     pub fn block(&mut self, stmts: &[Stmt], support: Option<&Rc<Solid>>, names: &mut Names) -> Group {
@@ -568,7 +573,7 @@ impl<'a> Builder<'a> {
         all.append(&on_top, ON_TOP);
         if let Some(free) = place.free {
             // Whatever stands on a loose thing is part of it.
-            (own, all) = (self.let_go(own, free, false), self.let_go(all, free, false));
+            (own, all) = (self.let_go(own, free, false, at), self.let_go(all, free, false, at));
         }
         let own = Solid::around(all_xf.o, own);
         own.carry(&base, &all_xf);

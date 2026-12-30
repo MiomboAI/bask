@@ -50,6 +50,11 @@ impl Mesh {
         self.p.iter().zip(0..).map(|(p, i)| *seen.entry(place(*p)).or_insert(i)).collect()
     }
 
+    /// Stands for one that would come to more than that.
+    pub fn full() -> Mesh {
+        Mesh { tri: vec![[0; 3]; Mesh::MOST], ..Mesh::default() }
+    }
+
     /// Extent over the whole shutter interval.
     pub fn bounds(&self) -> Aabb {
         let mut b = Aabb::EMPTY;

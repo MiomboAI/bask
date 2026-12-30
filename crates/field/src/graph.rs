@@ -127,6 +127,9 @@ pub enum Tex {
     Saw,
 }
 
+/// The most outputs that one of them has.
+const OUTPUTS: usize = 10;
+
 /// The output of `Tex::Saw` that is a whole number.
 const WHOLE: u8 = 2;
 
@@ -962,6 +965,13 @@ impl Graph {
                 self.div(one, r)
             }
         }
+    }
+
+    /// May it hold more values than an instruction can name? Then it cannot be
+    /// lowered.
+    pub fn is_full(&self) -> bool {
+        let values = |n: &Node| if let Node::Tex(..) = n { OUTPUTS } else { 1 };
+        self.nodes.iter().map(values).sum::<usize>() > u16::MAX as usize
     }
 
     /// Lower to a program computing `outputs`, in order.

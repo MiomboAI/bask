@@ -125,10 +125,12 @@ impl Builder<'_> {
         let mut g = Graph::sharp();
         let mut all = vec![];
         for list in lists {
-            all.push(match list {
-                Some((e, at)) => self.nodes(e, *at, &mut g, 1..=usize::MAX)?,
-                None => vec![],
-            });
+            let Some((e, at)) = list else {
+                all.push(vec![]);
+                continue;
+            };
+            all.push(self.nodes(e, *at, &mut g, 1..=usize::MAX)?);
+            compiled(&g, &all.concat()).or_else(|e| err(*at, e))?;
         }
         Ok(Functions::new(g, all))
     }
@@ -143,7 +145,7 @@ impl Builder<'_> {
         let mut g = Graph::new();
         let nodes = self.nodes(e, at, &mut g, want)?;
         let nodes = outputs(&mut g, nodes);
-        Ok(g.compile(&nodes))
+        compiled(&g, &nodes).or_else(|e| err(at, e))
     }
 
     /// An expression over `p` as nodes of a graph, one for each of its components.
@@ -224,6 +226,18 @@ impl Builder<'_> {
 pub(crate) fn with_slopes(g: &mut Graph, place: Vec<N>) -> Vec<N> {
     let turn: Vec<N> = (0..3).flat_map(|axis| place.iter().map(move |&c| (c, axis))).map(|(c, a)| g.deriv(c, a)).collect();
     [place, turn].concat()
+}
+
+/// `outputs` as a program, unless that takes too long to be run at every point.
+pub(crate) fn compiled(g: &Graph, outputs: &[N]) -> std::result::Result<Program, String> {
+    if g.is_full() {
+        return Err("this formula is too long: name parts of it and leave some out".into());
+    }
+    let p = g.compile(outputs);
+    match p.cost() > limits::FORMULA {
+        true => Err(format!("this takes as long as {:.0} noises at every point, and {:.0} are the most: fewer of them, or fewer octaves", p.cost() / limits::NOISE, limits::FORMULA / limits::NOISE)),
+        false => Ok(p),
+    }
 }
 
 /// Bend a mesh by a program from `Builder::bend`.

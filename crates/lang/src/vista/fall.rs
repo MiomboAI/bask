@@ -181,6 +181,9 @@ impl Builder<'_> {
         let mean = |x: &dyn Fn(&Group) -> f32| kinds.iter().map(|g| x(g)).sum::<f32>() / KINDS as f32;
         let size = mean(&|g| g.bounds().size().max_comp());
         let tris = mean(&|g| g.pieces.iter().map(|p| p.shape.mesh.tri.len() as f32).sum());
+        if f.every < size {
+            return err(f.thing.at, format!("{} is {} cm wide: closer than that they would fall in each other (every {})", f.thing.name(), told(size), told(2.0 * size)));
+        }
         let far = f.far.unwrap_or((size / (LEAST * view.pixel)).min(REACH * f.every));
         // The camera looks at each crumb by itself.
         let alone = if size < CRUMB { far } else { (size / (ALONE * view.pixel)).min(OWN * f.every).min(far) };
@@ -213,9 +216,9 @@ impl Builder<'_> {
             let frame = Xf::rotate(V3::Y, 2.1 * k as f32);
             let cell = f.every * (PACES.len() as f32).cbrt();
             let stream = Stream { seed: combine64(v.id, k as u64), cell, frame, v: v0, gust: 2.0 * k as f32 };
-            f.place(&flock, &stream, v.id, soil, now.view, (t, close), out);
-            if out.pieces.len() > MOST {
-                return err(f.thing.at, format!("too many of {} in the air: let them fall farther apart (every {})", f.thing.name(), told(2.0 * f.every)));
+            if !f.place(&flock, &stream, v.id, soil, now.view, (t, close), out) {
+                let nearer = f.far.map_or(String::new(), |far| format!(", or less far (to {})", told(0.5 * far.min(REACH * f.every))));
+                return err(f.thing.at, format!("too many of {} in the air: let them fall farther apart (every {}){nearer}", f.thing.name(), told(2.0 * f.every)));
             }
         }
         Ok(())
@@ -238,8 +241,8 @@ impl Falling {
     }
 
     /// Put one lattice in the air at time `t`, all of it that can be seen
-    /// when the shutter closes, unless that is more than can be held.
-    fn place(&self, flock: &Flock, s: &Stream, seed: u64, soil: &Soil, view: &Viewpoint, (t, close): (f32, f32), out: &mut Group) {
+    /// when the shutter closes. Whether that is no more than can be held.
+    fn place(&self, flock: &Flock, s: &Stream, seed: u64, soil: &Soil, view: &Viewpoint, (t, close): (f32, f32), out: &mut Group) -> bool {
         let put = |out: &mut Group, g: &Group, xf: Xf, id: u64| {
             for p in &g.pieces {
                 out.pieces.push(Piece { xf: xf * p.xf, id: combine64(id, p.id), no_shadow: p.no_shadow || flock.size < CRUMB, ..p.clone() });
@@ -253,6 +256,10 @@ impl Falling {
         let lo = view.eyes().map(local).fold(V3::splat(f32::INFINITY), V3::min) - V3::splat(reach);
         let hi = view.eyes().map(local).fold(V3::splat(f32::NEG_INFINITY), V3::max) + V3::splat(reach);
         let range = |a: f32, b: f32| a.floor() as i32..=b.floor() as i32;
+        let across = (hi - lo).map(|n| n + 1.0);
+        if across.x * across.y * across.z > MOST as f32 {
+            return false;
+        }
         let mut stack = vec![];
         for x in range(lo.x, hi.x) {
             for y in range(lo.y, hi.y) {
@@ -309,6 +316,7 @@ impl Falling {
             let h = n / 2;
             stack.extend((0..8).map(|k| ([c[0] + (k & 1) * h, c[1] + (k >> 1 & 1) * h, c[2] + (k >> 2) * h], h, floor)));
         }
+        out.pieces.len() <= MOST
     }
 }
 

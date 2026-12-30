@@ -1,7 +1,7 @@
 //! What the statements that set something going have in common: settings by
 //! name, the thing they are about, and a place over it.
 
-use super::bodies::Free;
+use super::bodies::{begins, Free};
 use crate::args::{Got, Want};
 use crate::ast::{Arg, Span};
 use crate::build::{Builder, Names, LAST};
@@ -50,7 +50,7 @@ pub(super) struct Asked {
     pub high: Option<f32>,
     /// The floor there, if it is done to nothing.
     floor: f32,
-    at: Span,
+    pub at: Span,
 }
 
 impl Builder<'_> {
@@ -67,6 +67,9 @@ impl Builder<'_> {
     ) -> Result<Asked> {
         let want: Vec<_> = uses.settings.iter().map(|n| (n.to_string(), kind(n))).collect();
         let mut got = self.arguments(head, &want, false, args, names)?;
+        if let Some(t) = got.vals.get("after").and_then(|v| v.num()) {
+            begins(t, at)?;
+        }
         if let Some(w) = got.place.posture().find(|w| !uses.posture.contains(w)) {
             return err(at, format!("{head} has no use for {w}; it takes {}", [uses.settings, uses.posture].concat().join(" ")));
         }

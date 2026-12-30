@@ -292,8 +292,9 @@ lint dustfleck soilcrumb dryleaf`. `mod sticky : everyday` is a treatment for wh
 used in another way.
 **Emitters** `bulb r lumens 400 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d
 EXPR(p,t)`, with `nits 9000` a flame.
-**Limits** 200000 things in a shot, 4 million triangles in a shape and 16 million in a
-shot; copies of one thing cost little.
+**Limits** Of one shot: 200000 things, 16 million triangles (4 million in one shape;
+copies cost little), 1000 things that fall, one land and one sea; a liquid flows for
+120 s. A formula is as long as 200 noises.
 
 ## materials
 

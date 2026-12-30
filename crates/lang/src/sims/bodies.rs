@@ -3,6 +3,7 @@
 
 use super::asked::{Asked, Uses};
 use super::pool::Basin;
+use super::pour::followed;
 use super::toss::{self, Goal, Leaving, Toss};
 use super::{keyed, Order, Task};
 use crate::arrange::Many;
@@ -11,6 +12,7 @@ use crate::build::{Builder, Named, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
 use crate::limits;
+use crate::sizes::told;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, Shape};
 use em_scene::sound::Stock;
@@ -33,6 +35,8 @@ pub struct Loose {
     pub free: Free,
     /// Not there before it is let go.
     pub hidden: bool,
+    /// The line that asks for it.
+    pub at: Span,
 }
 
 /// How a thing is let go, as its statement says it.
@@ -45,6 +49,15 @@ pub struct Free {
     /// come to rest by then.
     pub after: f32,
     pub bounce: Option<f32>,
+}
+
+/// The scene time `t` as one at which something begins to move: that can be
+/// before the film does, but is not looked for all through a night.
+pub(crate) fn begins(t: f32, at: Span) -> Result<f32> {
+    if t < -limits::EARLY {
+        return err(at, format!("after {}: nothing begins more than {} s before the film", told(t), limits::EARLY));
+    }
+    Ok(t)
 }
 
 impl Free {
@@ -183,7 +196,7 @@ impl Cast {
     /// `stocks` says what each of the `obstacles` is made of. Something is
     /// poured into each of the `basins`; those a body may fall into are found
     /// here.
-    pub fn new(orders: &[Order], obstacles: &[Obstacle], stocks: &[Stock], mut basins: Vec<Basin>, end: f32, bakes: &mut Bodies) -> Option<Cast> {
+    pub fn new(orders: &[Order], obstacles: &[Obstacle], stocks: &[Stock], mut basins: Vec<Basin>, end: f32, bakes: &mut Bodies) -> Result<Option<Cast>> {
         let (mut actors, mut starts) = (vec![], vec![]);
         let loose = || orders.iter().filter_map(|o| match &o.task {
             Task::Body(b) if !b.pieces.is_empty() => Some((o, b)),
@@ -196,7 +209,12 @@ impl Cast {
             let (own, mut pieces, start) = bakes.start(b, &o.xf, b.free.after - begin);
             pieces.iter_mut().for_each(|p| p.id = hash::combine64(o.id, p.id));
             key = hash::combine64(key, own);
-            room = room.union(&reach(start.at.point(start.form.center), &start.form, start.touch, start.speed, end - begin));
+            let way = reach(start.at.point(start.form.center), &start.form, start.touch, start.speed, end - begin);
+            if way.size().max_comp() > limits::FLIGHT {
+                let [far, most] = [way.size().max_comp(), limits::FLIGHT].map(|cm| told(cm / 1e5));
+                return err(b.at, format!("it flies up to {far} km, and it is followed for {most}: from lower, or with less push"));
+            }
+            room = room.union(&way);
             starts.push(start);
             actors.push(Actor { tag: o.tag, from: if b.hidden { b.free.after } else { f32::NEG_INFINITY }, pieces });
         }
@@ -206,8 +224,9 @@ impl Cast {
             }
         }
         if actors.is_empty() && basins.is_empty() {
-            return None;
+            return Ok(None);
         }
+        basins.iter().try_for_each(|b| followed(b.at, begin, end))?;
         let around = |o: &(&Obstacle, &Stock)| o.0.moves() || o.0.shape.bounds().transformed(&o.0.path[0]).meets(&room);
         // Nothing moves before the scene begins.
         let early = (-begin * RATE).round() as usize;
@@ -229,7 +248,7 @@ impl Cast {
             });
             Rc::new(RefCell::new(Bake::new(World::new(bodies, pools))))
         });
-        Some(Cast { bake: bake.clone(), begin, actors, basins, near })
+        Ok(Some(Cast { bake: bake.clone(), begin, actors, basins, near }))
     }
 
     /// The pieces of every body present at `t`, each with the tag of its order.
@@ -288,12 +307,12 @@ fn reach(p: V3, form: &Form, touch: Touch, speed: V3, end: f32) -> Aabb {
 
 impl Builder<'_> {
     /// Hand a finished object over to physics.
-    pub(crate) fn let_go(&self, g: Group, free: Free, hidden: bool) -> Group {
+    pub(crate) fn let_go(&self, g: Group, free: Free, hidden: bool, at: Span) -> Group {
         let pieces = solid(&g);
         let mut sims = g.sims;
         sims.retain(|o| o.fill().is_none());
         let id = self.env.seed;
-        sims.push(Order { tag: id, id, xf: Xf::ID, task: Task::Body(Rc::new(Loose { pieces, free, hidden })) });
+        sims.push(Order { tag: id, id, xf: Xf::ID, task: Task::Body(Rc::new(Loose { pieces, free, hidden, at: self.line(at) })) });
         Group { pieces: vec![], sims, ..g }
     }
 
@@ -321,7 +340,7 @@ impl Builder<'_> {
         let mut out = Group::default();
         for (i, (mut g, l)) in parts.into_iter().zip(leave).enumerate() {
             g.transform(&(l.pose * Xf::translate(-g.bounds().center())));
-            out.repeat(&self.let_go(g, Free { push: l.speed, spin: l.spin, after: l.after, ..free }, true), i);
+            out.repeat(&self.let_go(g, Free { push: l.speed, spin: l.spin, after: l.after, ..free }, true, at), i);
         }
         Ok(Group { set: true, ..out })
     }
@@ -368,7 +387,7 @@ impl Builder<'_> {
             let from = asked.from(asked.over(0.0))?.unwrap_or(asked.over(high));
             // Who throws it, or drops it where a rim holds it, does not mind.
             let stays = self.vessel(asked).is_none() && push == V3::ZERO && spin == V3::ZERO && !asked.is_from_a_place();
-            let held = |g| if stays { self.held(g, free, from.y - asked.over(0.0).y) } else { Xf::ID };
+            let held = |g| if stays { self.held(g, free, from.y - asked.over(0.0).y, asked.at) } else { Xf::ID };
             return Ok(parts.iter().map(held).map(|h| Leaving { after, pose: Xf::translate(from) * h, speed: push, spin }).collect());
         }
         let forms: Vec<Arc<Form>> = parts.iter().map(|g| self.cache.bakes.bodies.form(&framed(&g.pieces).1).1).collect();
@@ -400,7 +419,7 @@ impl Builder<'_> {
     /// How to turn `g` before it is let go so `high` over where it is to stay.
     /// An apple dropped upright tips over and rolls on for a hand's breadth or
     /// two; as it lies then, it can be dropped and hardly moves.
-    fn held(&mut self, g: &Group, free: Free, high: f32) -> Xf {
+    fn held(&mut self, g: &Group, free: Free, high: f32, at: Span) -> Xf {
         const TRIES: usize = 3;
         let (middle, size) = (g.bounds().center(), g.bounds().size());
         let near = (0.25 * size.x.max(size.z)).max(2.0);
@@ -408,7 +427,7 @@ impl Builder<'_> {
         for _ in 0..TRIES {
             let mut there = g.clone();
             there.transform(&(Xf::translate(V3::Y * high) * turned * Xf::translate(-middle)));
-            let (far, rests) = self.cache.bakes.bodies.rest(&Loose { pieces: solid(&there), free, hidden: false });
+            let (far, rests) = self.cache.bakes.bodies.rest(&Loose { pieces: solid(&there), free, hidden: false, at });
             if far < best.0 {
                 best = (far, turned);
             }

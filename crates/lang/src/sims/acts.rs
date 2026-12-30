@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn bodies_move_only_for_those_whose_they_are() {
         let sims = Film::compile("drop 2 ball 1 plastic from 9").unwrap().things().sims;
-        let cast = Cast::new(&sims, &[], &[], vec![], 1.0, &mut Default::default()).unwrap();
+        let cast = Cast::new(&sims, &[], &[], vec![], 1.0, &mut Default::default()).unwrap().unwrap();
         let tag = cast.actors[0].tag;
         {
             // Whoever wants them to move would have to wait for this one.

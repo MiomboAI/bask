@@ -8,7 +8,9 @@ use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
+use crate::limits;
 use crate::material::{Mat, MatRef};
+use crate::sizes::told;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, PlainWorld, Ray, Shape};
 use em_sim::liquid::Liquid;
@@ -48,6 +50,8 @@ pub struct Jug {
     held: Option<Held>,
     /// The side it is on over what it lands on, if the liquid does not show.
     side: V3,
+    /// The line that asks for it.
+    pub at: Span,
 }
 
 impl Jug {
@@ -81,6 +85,17 @@ impl Jug {
     pub fn amount(&self, end: f32) -> (f32, f32) {
         let lasts = self.lasts.min(end - self.after).max(0.0);
         (self.rate * lasts, lasts)
+    }
+
+    /// Refuse more of it before `end` than can be followed.
+    pub fn check(&self, end: f32) -> Result<()> {
+        followed(self.at, self.after, end)?;
+        let (much, lasts) = self.amount(end);
+        if much > limits::POURED {
+            let rate = told(self.rate);
+            return err(self.at, format!("rate {rate} for {} s comes to {} cm³, and {} are the most: for {}", told(lasts), told(much), limits::POURED, told(limits::POURED / self.rate)));
+        }
+        Ok(())
     }
 
     /// The vessel, placed by `xf`, that will fill up rather than have a bit
@@ -119,6 +134,17 @@ const NEAR: f32 = 6.0;
 /// Below this, g/(cm s), a liquid keeps the speed it had at the lip; thicker
 /// ones creep over it and fall straight.
 const RUNNY: f32 = 3.0;
+
+/// A liquid that begins to flow at `begin`, or with the scene, is worked out
+/// moment by moment to the `end` of the shot, also where it lies still again.
+/// Refuse one for which that is too long.
+pub(super) fn followed(at: Span, begin: f32, end: f32) -> Result<()> {
+    let long = end - begin.min(0.0);
+    if long > limits::FLOWS {
+        return err(at, format!("a liquid is followed for {} s at most, and here that would be {}: a shorter shot", limits::FLOWS, told(long)));
+    }
+    Ok(())
+}
 
 /// How a material flows.
 pub fn liquid(m: &Mat) -> Liquid {
@@ -327,6 +353,7 @@ impl Builder<'_> {
             return err(at, "turn says from which side it is poured, and this comes from straight above");
         }
         let mut jug = Jug {
+            at: self.line(at),
             held: None,
             side: turned.vector(-V3::X),
             aim,

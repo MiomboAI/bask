@@ -85,10 +85,10 @@ impl Args {
         Ok((v.max(0.0) as usize).min(most))
     }
     /// The distance between the points of a net: what `res` says, which is not
-    /// less than the `least`, or else the `usual` one.
+    /// less than the `least`, or else the `usual` one, if there is time for that.
     fn res(&self, usual: f32, least: f32) -> Result<f32, String> {
         match self.num("res") {
-            r if r <= 0.0 => Ok(usual),
+            r if r <= 0.0 => Ok(usual.max(least)),
             r if self.asked && r < least => Err(format!("res {} is too fine: {} is the finest for this size", told(r), told(1.005 * least))),
             r => Ok(r.max(least)),
         }
@@ -473,7 +473,8 @@ pub const PRIMS: &[Prim] = &[
         make: |a| {
             let functions = a.functions.as_ref().ok_or("solid takes expressions over p")?;
             let s = a.size("size");
-            functions.solid(s, a.res(s.max_comp() / 140.0, limits::net([s.x, s.y, s.z], functions.count() + 1))?)
+            let finest = limits::net([s.x, s.y, s.z], functions.count() + 1, functions.time());
+            functions.solid(s, a.res(s.max_comp() / 140.0, finest)?)
         },
     },
 ];

@@ -31,6 +31,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 pub(crate) use acts::{Act, Way};
+pub(crate) use bodies::begins;
 pub use bodies::{Free, Loose};
 pub(crate) use fume::MOUTH;
 pub use hang::Air;
@@ -170,6 +171,7 @@ impl Physics {
         let mut flows = vec![];
         for o in &first.sims {
             let Task::Pour(j) = &o.task else { continue };
+            j.check(end).map_err(|e| vec![e])?;
             flows.extend(heard::flow(o, j, end));
             let path = spouts.remove(&o.id).unwrap_or(vec![o.xf.point(j.from)]);
             let Some(vessel) = j.pool(&o.xf, end) else {
@@ -182,7 +184,7 @@ impl Physics {
             });
             basins[k].add(o, j, path);
         }
-        let cast = Cast::new(&first.sims, &obstacles, &stocks, basins, end, &mut bakes.bodies);
+        let cast = Cast::new(&first.sims, &obstacles, &stocks, basins, end, &mut bakes.bodies).map_err(|e| vec![e])?;
         let pours = spread.into_iter().map(|(o, j, path)| {
             // What has been dropped before is ground like any other.
             let resting = cast.as_ref().map_or(vec![], |c| c.resting(j.after, end));

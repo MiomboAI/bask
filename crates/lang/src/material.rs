@@ -10,7 +10,7 @@ use crate::ast::{Arg, Def, Expr, Span, Stmt, StmtKind, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
 use crate::eval::{Coarse, Held, Voice};
-use crate::shape::with_slopes;
+use crate::shape::{compiled, with_slopes};
 use crate::value::{Val, S};
 use em_base::{hash, v3, V3};
 use em_field::{Graph, Input, Program, Un, N};
@@ -594,7 +594,7 @@ impl Builder<'_> {
         // needs no program.
         let early = |b: &mut Self, n: &str, nodes: &[N]| -> Result<Option<Arc<Program>>> {
             let g = b.env.graph.as_mut().unwrap();
-            let program = g.compile(nodes);
+            let program = compiled(g, nodes).or_else(|e| err(at, format!("{name}: {e}")))?;
             if let Some((_, w)) = TOO_EARLY.iter().find(|(i, _)| program.reads(*i)) {
                 return err(at, format!("{name}: {n} cannot depend on {w}, only on p, uv and n: it makes one shape for all copies and times"));
             }
@@ -622,7 +622,7 @@ impl Builder<'_> {
         if m.drives(Slot::Clear) && !m.thin {
             m.interior = Some(Medium { absorb, scatter, g: scalar(self, "phase", 0.0)? });
         }
-        m.program = self.env.graph.as_ref().unwrap().compile(&outs);
+        m.program = compiled(self.env.graph.as_ref().unwrap(), &outs).or_else(|e| err(at, format!("{name}: {e}")))?;
         let visc = constant(self, "visc")?.map(|v| v.x);
         let foam = scalar(self, "foam", 0.4)?.max(0.0);
         let fizz = scalar(self, "fizz", 0.0)?.max(0.0);

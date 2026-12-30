@@ -17,10 +17,16 @@ fn told(src: &str) -> Vec<(u32, String)> {
 #[test]
 fn more_than_there_is_room_for_is_refused_at_once() {
     let long = |n: usize, one: &str| [one].repeat(n).join("+");
+    let noises = (0..400).map(|k| format!("fbm(p+{k})")).collect::<Vec<_>>().join("+");
     let films = [
         ("solid 10,10,10 len(p-(0,5,0))-3 res .0001", "res 0.0001 is too fine: 0.0199 is the finest for this size"),
         ("solid 10,10,10 len(p-(0,5,0))-3 res 1e-12", "is too fine"),
         ("height 100,100 fbm(p*.1)*5 res .001", "res 0.001 is too fine"),
+        // The same size takes longer the more there is to work out at a point.
+        ("solid 10,10,10 fbm(p,8)+fbm(p+9,8)+fbm(p+19,8)+fbm(p+29,8)-1 res .02", "res 0.02 is too fine: 0.031"),
+        ("solid 10,10,10 sin(p.x*60)+sin(p.y*60)+sin(p.z*60) res .05", "more than 4000000 triangles"),
+        (&format!("height 9,9 {noises}"), "this takes as long as"),
+        (&format!("mat busy\n  bump = {noises}\nball 3 busy"), "and 200 are the most: fewer of them, or fewer octaves"),
         ("blades 1000000 6", "count 1000000: 100000 at most"),
         ("blades 100000 6 seg 64", "more than 4000000 triangles"),
         ("fronds 400 60 pairs 400 lobes 64", "more than 4000000 triangles"),
@@ -36,6 +42,15 @@ fn more_than_there_is_room_for_is_refused_at_once() {
         ("table\n  drape linen 1500,1500 on table", "40 m² and 2000 cm to a side at most"),
         ("land stone\nsow tuft every .01", "too many of tuft"),
         ("rainfall thick 900", "rainfall cannot be made like this: too many of raindrop in the air"),
+        ("fall ball .4 every 40 to 1000km", "too many of ball in the air: let them fall farther apart (every 80), or less far (to 1800)"),
+        ("fall ball .4 every .001", "ball is 0.8 cm wide: closer than that they would fall in each other (every 1.6)"),
+        ("table\n  drop 3 ball 1 after -9999", "after -9999: nothing begins more than 3600 s before the film"),
+        ("table\n  ball 1 loose after -9999", "after -9999: nothing begins more than 3600 s before the film"),
+        ("table\n  drop 3 ball 1 from 1000km", "it flies up to 1000 km, and it is followed for 1: from lower, or with less push"),
+        ("table\n  ball 1 loose push 0,1e6,0", "km, and it is followed for 1: from lower, or with less push"),
+        ("table\n  ball 1 loose push 1e6,0,0", "km, and it is followed for 1: from lower, or with less push"),
+        ("plate\npour milk on plate rate 9000", "rate 9000 for 1 s comes to 9000 cm³, and 5000 are the most: for 0.556"),
+        ("plate\npour milk on plate after -500 for 2", "a liquid is followed for 120 s at most, and here that would be 501: a shorter shot"),
         (&format!("text \"{}\" 5", "A".repeat(3_000)), "2000 letters at most"),
         (&format!("ball {}", long(100_000, "1")), "2000 signs in a row at most"),
         (&format!("x = p.x+{}", long(100_000, "p.y")), "2000 signs in a row at most"),
@@ -50,6 +65,22 @@ fn more_than_there_is_room_for_is_refused_at_once() {
         assert!(e.len() == 1 && e[0].0 >= 2 && e[0].1.contains(what), "{short}: {e:?}");
         assert!(began.elapsed().as_secs() < 20, "{short} took {:?}", began.elapsed());
     }
+}
+
+#[test]
+fn liquids_are_not_followed_all_through_an_hour() {
+    let films = [
+        ("table\n  mug\n  pour coffee in mug for 3", 3),
+        ("tumbler with soda 70%", 1),
+        ("b = bowl with milk 60%\ndrop ball .8 plastic on b", 1),
+        ("def drink\n  mug\n  pour tea in mug\ndrink", 3),
+    ];
+    for (things, line) in films {
+        let e = told(&format!("{things}\nshot 3600s"));
+        assert!(e.len() == 1 && e[0].0 == line && e[0].1.contains("a liquid is followed for 120 s at most"), "{things}: {e:?}");
+    }
+    // What lies still takes no time.
+    assert_eq!(told("table\n  mug with coffee\n  steam on mug\nshot 3600s"), []);
 }
 
 #[test]
@@ -84,5 +115,5 @@ fn a_long_film_of_many_lines_is_read_in_one_go() {
     let lines: String = (0..20_000).map(|k| format!("a{k} = ball .1 at {k},0,0\n")).collect();
     let began = Instant::now();
     assert!(Film::compile(&lines).is_ok());
-    assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
 }

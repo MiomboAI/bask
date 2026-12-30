@@ -41,6 +41,10 @@ pub trait Body: Sync {
     /// Parts with a pattern on them, which may be finer than any net; a bit for
     /// each.
     fn rough(&self) -> u64;
+    /// Nanoseconds that it takes at one point.
+    fn time(&self) -> f32 {
+        0.0
+    }
     /// The slot of the faces that a part makes.
     fn slot(&self, part: usize) -> u8;
     /// What is known of a place that is inside of some parts and may be inside
@@ -79,6 +83,8 @@ struct Detail {
     /// With more than this at once that are smaller than `res` no more will come of it:
     /// what the body says of itself is too loose. From then on `res` will do.
     many: usize,
+    /// Most boxes at once: with more there is no room for the mesh either.
+    most: usize,
     /// Most that a face may lie off the surface.
     off: f32,
     /// Most that the surface may turn from one corner to the next.
@@ -88,6 +94,7 @@ struct Detail {
 /// The mesh of a body that lies in `b`. What is finer than `res` need not be
 /// seen, unless it is a wall: walls are found down to a sixteenth of that.
 /// It is closed if what the body says of boxes and of the points in them agrees.
+/// One that would come to more than a mesh may have is not finished first.
 pub fn surface(b: Aabb, res: f32, body: &impl Body) -> Mesh {
     let size = b.size();
     // The sides of the body must not lie on those of the first box.
@@ -96,8 +103,8 @@ pub fn surface(b: Aabb, res: f32, body: &impl Body) -> Mesh {
     // is what has been asked for.
     let half = if body.rough() == 0 { half } else { half.map(|h| res * 0.5 * (2.0 * h / res).log2().ceil().exp2()) };
     let root = Aabb::new(b.center() - half, b.center() + half);
-    let detail = Detail { room: root.size().len(), res, least: res / 16.0, many: 1 << 18, off: res * 0.08, turn: 0.12 };
-    let (nodes, mut cells) = boxes::cut(body, root, &detail);
+    let detail = Detail { room: root.size().len(), res, least: res / 16.0, many: 1 << 18, most: 1 << 23, off: res * 0.08, turn: 0.12 };
+    let Some((nodes, mut cells)) = boxes::cut(body, root, &detail) else { return Mesh::full() };
     loop {
         // Parts that are flat wherever there is something of them.
         let plain = cells.iter().fold(u64::MAX, |all, c| all & !(c.parts & !c.flat));
@@ -322,10 +329,12 @@ mod tests {
     #[test]
     fn a_body_that_knows_little_of_itself_gets_boxes_of_one_size() {
         let ball = all(vec![Part::Vague(Box::new(Part::Round(V3::ZERO, ALL, 1.0)))]);
-        let d = Detail { room: 4.0, res: 0.1, least: 0.1 / 16.0, many: 1000, off: 0.008, turn: 0.12 };
-        let (_, cells) = boxes::cut(&ball, around(1.1), &d);
+        let d = Detail { room: 4.0, res: 0.1, least: 0.1 / 16.0, many: 1000, most: 50_000, off: 0.008, turn: 0.12 };
+        let (_, cells) = boxes::cut(&ball, around(1.1), &d).unwrap();
         assert!((1000..20000).contains(&cells.len()), "{}", cells.len());
         assert!(cells.iter().all(|c| c.b.size().max_comp() > 0.02));
+        // Or it is given up, if that is too many.
+        assert!(boxes::cut(&ball, around(1.1), &Detail { most: 1000, ..d }).is_none());
     }
 
     /// Two that lie side by side have one top, and nothing between them.

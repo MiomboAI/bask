@@ -1,6 +1,7 @@
 //! Bodies given by formulas: the functions of a `solid`, taken apart into surfaces
 //! without edges, as the net that goes over them asks for them.
 
+use crate::sizes::told;
 use em_base::{v3, Aabb, Fx8, V3x8, V3};
 use em_field::{Bin, Bounder, Bounds, Graph, Input, Machine, Made, Program, N};
 use em_geo::nets::{self, Asked, Body, GROUPS};
@@ -27,6 +28,13 @@ impl Functions {
         self.lists.iter().map(Vec::len).sum()
     }
 
+    /// Nanoseconds that they take at one point, if there is a pattern in them: then a net
+    /// asks all through the body, and not only where its surface bends.
+    pub fn time(&self) -> f32 {
+        let all = self.lists.concat();
+        if all.iter().any(|n| self.graph.patterned(*n)) { self.graph.compile(&all).cost() } else { 0.0 }
+    }
+
     /// The same for the same functions.
     pub fn key(&self) -> u64 {
         let counts: Vec<usize> = self.lists.iter().map(Vec::len).collect();
@@ -46,7 +54,11 @@ impl Functions {
         }
         let half = v3(size.x * 0.5, 0.0, size.z * 0.5);
         let b = Aabb::new(-half, half + v3(0.0, size.y, 0.0));
-        let m = nets::surface(b, if res > 0.0 { res } else { size.max_comp() / 140.0 }, &Formula::new(self, b));
+        let res = if res > 0.0 { res } else { size.max_comp() / 140.0 };
+        let m = nets::surface(b, res, &Formula::new(self, b));
+        if m.is_full() {
+            return Err(format!("it takes too long, or comes to more than {} triangles: res {} is coarser than now, or let less happen in it", Mesh::MOST, told(2.0 * res)));
+        }
         if m.tri.is_empty() {
             return Err("solid is empty: the expression is never negative within its size".into());
         }
@@ -115,6 +127,9 @@ impl Body for Formula {
     }
     fn rough(&self) -> u64 {
         self.rough
+    }
+    fn time(&self) -> f32 {
+        self.values.cost()
     }
     fn slot(&self, part: usize) -> u8 {
         self.slots[part]

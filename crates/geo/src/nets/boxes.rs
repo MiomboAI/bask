@@ -55,14 +55,23 @@ enum Found {
 /// Boxes that one thread takes on at a time.
 const BATCH: usize = 16 * GROUPS * LANES;
 
-/// Cut `root` until all is simple.
-pub(super) fn cut<B: Body>(body: &B, root: Aabb, d: &Detail) -> (Vec<Node>, Vec<Cell>) {
+/// Nanoseconds that a body may take at one point of every box: with what else there is to
+/// do, a minute of one processor.
+const TIME: f32 = 4e9;
+
+/// Cut `root` until all is simple, or until it is too much.
+pub(super) fn cut<B: Body>(body: &B, root: Aabb, d: &Detail) -> Option<(Vec<Node>, Vec<Cell>)> {
     let all = u64::MAX >> (64 - body.parts());
     let (mut nodes, mut cells, mut open) = (vec![Node::Even], vec![], vec![(root, Known { inside: 0, hangs: all })]);
     // The boxes of one round all come from the round before, in its order.
     let mut these = vec![0u32];
     let mut d = *d;
+    let mut time = 0.0;
     while !open.is_empty() {
+        time += open.len() as f32 * body.time();
+        if open.len().max(cells.len()) > d.most || time > TIME {
+            return None;
+        }
         // Those of a pattern are as small as `res` anyway.
         if open.iter().filter(|(b, _)| b.size().max_comp() < 0.75 * d.res).count() > d.many {
             d.least = d.res;
@@ -87,7 +96,7 @@ pub(super) fn cut<B: Body>(body: &B, root: Aabb, d: &Detail) -> (Vec<Node>, Vec<
         }
         (open, these) = (next, those);
     }
-    (nodes, cells)
+    Some((nodes, cells))
 }
 
 pub(super) fn halves(b: &Aabb, axis: usize, at: f32) -> [Aabb; 2] {

@@ -8,6 +8,7 @@ use crate::eval::{named_color, COLORS, MIXED};
 use crate::holes::Hole;
 use crate::material::{is_property, misfit, MatRef, Sets};
 use crate::place::{Level, Place, RELATIONS};
+use crate::sims::begins;
 use crate::sizes::{self, Measure};
 use crate::value::Val;
 use crate::worked::{meant, OPEN, WORKS};
@@ -469,7 +470,7 @@ impl Builder<'_> {
                 let v = if w == "after" { self.measure(l, w, Unit::Time)? } else { self.value(l, w)? };
                 let free = p.free.get_or_insert_with(Default::default);
                 match (w, v.num(), v.v3()) {
-                    ("after", Some(t), _) => free.after = t,
+                    ("after", Some(t), _) => free.after = begins(t, at)?,
                     ("bounce", Some(b), _) => free.bounce = Some(b),
                     ("push", None, Some(v)) => free.push = v,
                     ("spin", None, Some(v)) => free.spin = v,
