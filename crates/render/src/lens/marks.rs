@@ -21,6 +21,8 @@ pub struct Surface {
 /// Those of the last few lenses. A film hardly has more.
 static KNOWN: Mutex<Vec<(Make, Arc<Surface>)>> = Mutex::new(vec![]);
 const MOST: usize = 8;
+/// The least that is left on the darker side of a disc.
+const DARKEST: f32 = 0.15;
 
 impl Surface {
     pub fn of(make: &Make) -> Arc<Surface> {
@@ -70,7 +72,12 @@ impl Marks {
         // Coma gathers more light on the side of a disc that is further out, and glasses
         // that do not sit quite straight do so on one side of all.
         let [tx, ty] = make.slanted;
-        let slant = (x * (hx * make.coma + tx) + y * (hy * make.coma + ty)) * self.nearer + 1.0;
+        let slant = x * (hx * make.coma + tx) + y * (hy * make.coma + ty);
+        // What is left of that where it was cured on the whole comes from the outermost parts:
+        // a line along the rim on one side, and a dim rim on the other.
+        let ([out, ex, ey], r2) = (make.edged, (x * x + y * y).min(Fx8::one()));
+        let edge = (x * (hx * out + ex) + y * (hy * out + ey)) * (r2 * r2);
+        let slant = ((slant + edge) * self.nearer + 1.0).max(Fx8::splat(DARKEST));
         let glass = rings * (uneven * slant * self.dust.passes((px, py), (hx, hy)));
         // A perfect lens has none of that, but the iris is there even so.
         (V3x8::one() + (glass - V3x8::one()) * lens.cam.flaws).max(V3x8::zero())
@@ -131,5 +138,19 @@ mod tests {
             let (off, uneven) = (mean(&|v| (v.1 / brighter - v.0).powi(2)).sqrt(), mean(&|v| (v.0 - 1.0).powi(2)).sqrt());
             assert!(off < 0.1 * uneven && uneven > 0.01 && (brighter - 1.0).abs() < 0.03, "{off} of {uneven}, {brighter}");
         }
+    }
+
+    /// What is left of coma near the rim of the pupil draws a line on one side of a disc and
+    /// dims the other, and does nothing to the middle.
+    #[test]
+    fn a_rim_can_be_bright_on_one_side() {
+        let film = (Fx8::splat(0.5), Fx8::zero());
+        let make = Make { widest: Some(2.8), coma: 0.0, slanted: [0.0; 2], edged: [-1.2, 0.0, 0.0], polish: 0.0, dust: 0.0, ..Make::default() };
+        let cam = Camera { fstop: 2.8, make, ..Camera::default() };
+        let lens = Lens::new(&cam);
+        let marks = lens.marks(0.1, 0.02);
+        let of = |x: f32| marks.at(&lens, (Fx8::splat(x), Fx8::zero()), film).lane(0).y;
+        let (towards, away, middle) = (of(-0.92), of(0.92), of(-0.4) - of(0.4));
+        assert!((1.3..1.5).contains(&towards) && (0.5..0.7).contains(&away) && middle.abs() < 0.03, "{towards} {away} {middle}");
     }
 }

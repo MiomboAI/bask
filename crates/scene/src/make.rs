@@ -43,6 +43,9 @@ pub struct Make {
     /// picture, and on one side of all of them, as a share at the rim.
     pub coma: f32,
     pub slanted: [f32; 2],
+    /// What is left of both near the rim of the pupil: per half-width of the picture that a
+    /// disc is further out, and everywhere to the right and up.
+    pub edged: [f32; 3],
     /// How much more or less than usual the lamps that it is used for differ in what they
     /// shine to one side and to the other, and how many of them gather light into a crescent.
     pub uneven: f32,
@@ -88,6 +91,7 @@ impl Default for Make {
             bent: 0.0,
             coma: 0.05,
             slanted: [0.02, -0.03],
+            edged: [0.0; 3],
             uneven: 1.0,
             crescents: 0.0,
             axial: [1.0; 2],
@@ -170,6 +174,12 @@ impl Make {
         let uneven = (0.8 * Rng::new(combine(0x6c61_6d70, n)).gauss()).clamp(-1.6, 1.4).exp();
         let mut caps = Rng::new(combine(0x6361_7073, n));
         let crescents = if caps.f() < 0.25 { 0.3 + 0.4 * caps.f() } else { 0.06 };
+        // One photograph in three has discs with a line along one side of the rim and hardly any
+        // light along the other. In some it is always the same side, in others that towards the
+        // middle of the picture or away from it.
+        let mut sides = Rng::new(combine(0x7369_6465, n));
+        let strong = if sides.f() < 0.35 { 1.0 } else { 0.25 };
+        let edged = [0.55, 0.4, 0.4].map(|v| (strong * v * sides.gauss()).clamp(-1.4, 1.4));
         // The glass from a mould sits before the iris or behind it.
         let moulded = if Rng::new(combine(0x6d6f_756c, n)).f() < 0.5 { -moulded } else { moulded };
         let make = Make {
@@ -190,10 +200,12 @@ impl Make {
             // In one photograph out of three the light at four fifths of the radius is
             // less than .85 of that in the middle, in one out of ten it is 1.3 times that.
             bent: small * (0.0005 + 0.0045 * r.gauss()).clamp(-0.009, 0.011),
-            // In photographs the discs are a little more often brighter towards the middle. The
-            // larger part of what makes one side of a disc brighter is the lamp's own.
-            coma: 0.08 * r.gauss() - 0.02,
-            slanted: [0.05 * r.gauss(), 0.05 * r.gauss()],
+            // In 33 photographs the discs are brighter towards the middle of the picture, by a
+            // fifth per half-width on the whole and by two thirds in some, and in one out of four
+            // away from it.
+            coma: (0.28 * r.gauss() - 0.2).clamp(-0.9, 0.5),
+            slanted: [0.1 * r.gauss(), 0.1 * r.gauss()],
+            edged,
             uneven,
             crescents,
             axial,
