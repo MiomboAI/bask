@@ -14,7 +14,7 @@ use crate::group::{Group, Piece};
 use crate::place::Place;
 use em_base::{hash, par, v3, Aabb, Xf, V3};
 use em_field::Program;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// Parameter a definition may take to stand for this many copies in a row,
@@ -289,10 +289,18 @@ impl Builder<'_> {
     /// are still to be made.
     fn plantlets(&mut self, s: &Sown, seed: u64, fine: f32, these: &[Single]) -> Result<Vec<(Rc<Group>, f32)>> {
         let mut ones = Vec::with_capacity(these.len());
+        // Those of a thing that is told nothing: they are the same for near and far.
+        let mut known: HashMap<u64, Rc<Group>> = HashMap::new();
         for c in these {
             let told = [(CROWD, s.crowds, c.crowd), (COARSE, s.coarsens, c.coarse)];
             let told: Vec<_> = told.into_iter().filter(|t| t.1).map(|t| (t.0, t.2)).collect();
-            let one = self.specimen(&s.thing, seed, &told, c.kind)?;
+            let one = match known.get(&c.kind) {
+                Some(one) => one.clone(),
+                None => self.specimen(&s.thing, seed, &told, c.kind)?,
+            };
+            if told.is_empty() {
+                known.insert(c.kind, one.clone());
+            }
             // One that stands for many may have larger parts already.
             let (now, count) = fineness(&one);
             let rest = c.coarse * fine / now;
@@ -626,5 +634,30 @@ impl Plan<'_> {
         if roll < chance && !self.in_the_lens(x, z, 0.0) && !self.is_blocked(x, z, 0.3 * lv.gap.min(self.tall)) {
             plant(lv.first + which as usize % lv.kinds, Xf { o: V3::ZERO, ..m }, (x, z), (lv.gap * 0.5).min(FOOTING), self.upright, roll / chance);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vista::Wish;
+    use crate::{Cache, Film};
+    use std::sync::Arc;
+
+    /// To make a plant takes longer than to look one up: near and far have the very same
+    /// one, unless it wants to know how far away it is.
+    #[test]
+    fn a_thing_that_is_told_nothing_is_made_once_for_near_and_far() {
+        let same = |setting: &str| {
+            let film = Film::compile(&format!("def stalk{setting}\n  cyl .2 9\n  ball 1 at 0,9,0\nland\nsow stalk every 30")).unwrap();
+            let sown = film.things().vistas.iter().find_map(|v| if let Wish::Sown(s) = &v.wish { Some(s.clone()) } else { None }).unwrap();
+            let single = |kind: u64, crowd: f32| Single { kind, coarse: 1.0, crowd };
+            let made = Builder::new(film.library(), &mut Cache::default()).plantlets(&sown, 5, 0.0, &[single(0, 1.0), single(0, 8.0), single(1, 1.0)]).unwrap();
+            let [near, far, other] = [0, 1, 2].map(|k: usize| &made[k].0.pieces[0].shape);
+            assert!(!Arc::ptr_eq(near, other), "each kind is a thing of its own");
+            Arc::ptr_eq(near, far)
+        };
+        assert!(same(""));
+        assert!(!same(" crowd=1"));
     }
 }

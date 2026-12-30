@@ -5,9 +5,11 @@ use crate::cover::{surface_at, Dent};
 use crate::material::Mat;
 use crate::sims::Order;
 use crate::vista::Vista;
-use em_base::{hash, par, v3, Aabb, Xf, V3};
-use em_geo::{Hit, Placed, Ray, Shape, World};
+use em_base::simd::Ix8;
+use em_base::{hash, par, v3, Aabb, Fx8, Xf, Xf8, LANES, V3, V3x8};
+use em_geo::{Hit, PlainWorld, Ray, Rays, Shape};
 use em_scene::{Cue, Item, Light, LightShape, Scene, Volume};
+use std::array::from_fn;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -65,16 +67,32 @@ impl Group {
         Group::all_coarser(&[(self, k)]).swap_remove(0)
     }
 
-    /// Several groups, each made that much coarser, all at the same time.
+    /// Several groups, each made that much coarser, all at the same time. What occurs in more
+    /// than one of them, such as a plant for near and far, is taken apart only once.
     pub fn all_coarser(these: &[(&Group, f32)]) -> Vec<Group> {
-        let jobs: Vec<(&Arc<Shape>, f32, u64)> = these.iter().flat_map(|&(g, k)| g.pieces.iter().map(move |p| (&p.shape, k, p.id))).collect();
-        let done = par::map(jobs.len(), |i| {
-            let (shape, k, lot) = jobs[i];
-            if k > 1.0 { Arc::new(Shape::new(shape.mesh.coarser(k, lot))) } else { shape.clone() }
+        type Job<'a> = (&'a Arc<Shape>, u64, Vec<f32>);
+        let (mut jobs, mut known): (Vec<Job>, HashMap<_, usize>) = Default::default();
+        // Which job makes a piece, and which of its results that is.
+        let mut places = vec![];
+        for (p, k) in these.iter().flat_map(|&(g, k)| g.pieces.iter().map(move |p| (p, k))).filter(|(_, k)| *k > 1.0) {
+            let job = *known.entry((Arc::as_ptr(&p.shape), p.id)).or_insert(jobs.len());
+            if job == jobs.len() {
+                jobs.push((&p.shape, p.id, vec![]));
+            }
+            let ks = &mut jobs[job].2;
+            let at = ks.iter().position(|q| *q == k).unwrap_or(ks.len());
+            if at == ks.len() {
+                ks.push(k);
+            }
+            places.push((job, at));
+        }
+        let done: Vec<Vec<Arc<Shape>>> = par::map(jobs.len(), |i| {
+            let (shape, lot, ks) = &jobs[i];
+            shape.mesh.all_coarser(ks, *lot).into_iter().map(|m| Arc::new(Shape::new(m))).collect()
         });
-        let mut done = done.into_iter();
-        let mut now = |p: &Piece| Piece { shape: done.next().expect("every piece was made"), ..p.clone() };
-        these.iter().map(|(g, _)| Group { pieces: g.pieces.iter().map(&mut now).collect(), ..(*g).clone() }).collect()
+        let mut places = places.into_iter().map(|(job, at)| done[job][at].clone());
+        let mut now = |p: &Piece| Piece { shape: places.next().expect("every piece was made"), ..p.clone() };
+        these.iter().map(|(g, k)| if *k > 1.0 { Group { pieces: g.pieces.iter().map(&mut now).collect(), ..(*g).clone() } } else { (*g).clone() }).collect()
     }
 
     /// Is there anything in it that bends in the wind?
@@ -204,25 +222,44 @@ impl Group {
 }
 
 /// The points that lie farthest out in some direction or other.
-fn farthest(points: impl Iterator<Item = V3>) -> Vec<V3> {
+fn farthest(points: &[V3]) -> Vec<V3> {
     const N: usize = 128;
+    /// So many points in a row are looked at only if the box around them reaches out far
+    /// enough.
+    const ROW: usize = 32;
+    /// One of so many tells beforehand how far that is at least.
+    const SOME: usize = 23;
     // Directions spread evenly over the sphere.
     let way = |k: usize| {
         let (y, a) = (1.0 - 2.0 * (k as f32 + 0.5) / N as f32, k as f32 * 2.399_963);
         let r = (1.0 - y * y).sqrt();
         v3(r * a.cos(), y, r * a.sin())
     };
-    let ways: Vec<V3> = (0..N).map(way).collect();
-    let mut best = vec![(f32::NEG_INFINITY, V3::ZERO); N];
-    for p in points {
-        for (d, b) in ways.iter().zip(&mut best) {
-            let far = d.dot(p);
-            if far > b.0 {
-                *b = (far, p);
+    let ways: [V3x8; N / LANES] = from_fn(|k| V3x8::from_lanes(|l| way(k * LANES + l)));
+    let none = Fx8::splat(f32::NEG_INFINITY);
+    let far = |d: &V3x8, p: &V3| d.x * p.x + d.y * p.y + d.z * p.z;
+    // Of two the second one counts where the first is not a number.
+    let least = ways.map(|d| points.iter().step_by(SOME).fold(none, |least, p| far(&d, p).max(least)));
+    let mut best = [(none, V3x8::zero()); N / LANES];
+    for row in points.chunks(ROW) {
+        let mut around = Aabb::EMPTY;
+        row.iter().for_each(|p| around.grow(*p));
+        for ((d, least), (most, at)) in ways.iter().zip(&least).zip(&mut best) {
+            // Added up in the same order as for a point, no point comes out farther.
+            let corner = (*d * V3x8::splat(around.lo)).max(*d * V3x8::splat(around.hi));
+            let reaches = corner.x + corner.y + corner.z;
+            if (reaches.le(*most) | reaches.lt(*least)).all() {
+                continue;
+            }
+            for p in row {
+                let here = far(d, p);
+                let farther = here.gt(*most);
+                (*most, *at) = (farther.select(here, *most), V3x8::select(farther, V3x8::splat(*p), *at));
             }
         }
     }
-    best.into_iter().filter(|b| b.0.is_finite()).map(|b| b.1).collect()
+    let all = best.iter().flat_map(|(far, at)| far.to_array().into_iter().zip(at.to_lanes()));
+    all.filter(|(far, _)| far.is_finite()).map(|(_, p)| p).collect()
 }
 
 /// A finished object that others can stand on, with a ray index built on
@@ -232,7 +269,7 @@ pub struct Solid {
     pub bounds: Aabb,
     /// The point it is modelled around.
     pub origin: V3,
-    world: OnceCell<World>,
+    world: OnceCell<PlainWorld>,
     /// Lowest and highest points all over its footprint, and those that stand
     /// out farthest in any direction.
     feet: OnceCell<Vec<V3>>,
@@ -297,6 +334,19 @@ impl Solid {
         self.covered.replace(before.covered.borrow().as_ref().map(|s| s.moved(m)));
     }
 
+    /// Whether it is the same thing in the same place `later`. What flickers or is
+    /// yet to be simulated is not.
+    pub fn rests(&self, later: &Solid) -> bool {
+        let told = |p: &Piece| (Arc::as_ptr(&p.shape), p.xf, p.id, p.off_camera, p.slight);
+        let ([a, b], quiet) = ([&self.group, &later.group], |g: &Group| g.volumes.is_empty() && g.sims.is_empty());
+        self.bounds == later.bounds
+            && a.copies == b.copies
+            && quiet(a)
+            && quiet(b)
+            && a.pieces.len() == b.pieces.len()
+            && a.pieces.iter().zip(&b.pieces).all(|(a, b)| told(a) == told(b))
+    }
+
     pub fn moved(&self, m: &Xf) -> Rc<Solid> {
         let mut g = self.group.clone();
         g.transform(m);
@@ -346,11 +396,11 @@ impl Solid {
         self.outline.get_or_init(|| {
             let mut shapes: HashMap<*const Shape, Vec<V3>> = HashMap::new();
             let all = self.group.solids().flat_map(|(p, xf)| {
-                let own = shapes.entry(Arc::as_ptr(&p.shape)).or_insert_with(|| farthest(p.shape.mesh.p.iter().copied()));
+                let own = shapes.entry(Arc::as_ptr(&p.shape)).or_insert_with(|| farthest(&p.shape.mesh.p));
                 own.iter().map(|q| xf.point(*q)).collect::<Vec<_>>()
             });
             let flames = self.group.volumes.iter().filter(|v| v.emit != V3::ZERO);
-            farthest(all.chain(flames.flat_map(|v| v.bounds.corners().map(|p| v.inv.inverse().point(p)))))
+            farthest(&all.chain(flames.flat_map(|v| v.bounds.corners().map(|p| v.inv.inverse().point(p)))).collect::<Vec<_>>())
         })
     }
 
@@ -358,44 +408,51 @@ impl Solid {
     /// cells over the footprint.
     fn extremes(&self, way: f32, n: usize) -> Vec<V3> {
         let (lo, size) = (self.bounds.lo, self.bounds.size());
-        let cell = |v: f32, w: f32| ((v / w.max(1e-6) * n as f32) as usize).min(n - 1);
-        let mut best: Vec<Option<V3>> = vec![None; n * n];
+        let last = Fx8::splat(n as f32 - 1.0);
+        let cell = |v: Fx8, w: f32| (v / w.max(1e-6) * n as f32).max(Fx8::zero()).min(last).to_int();
+        // How far up it gets in each cell, and where.
+        let mut best: Vec<Option<(f32, V3)>> = vec![None; n * n];
         for (p, xf) in self.group.solids() {
-            for q in p.shape.mesh.p.iter().map(|q| xf.point(*q)) {
-                let c = &mut best[cell(q.z - lo.z, size.z) * n + cell(q.x - lo.x, size.x)];
-                if c.is_none_or(|b| q.y * way > b.y * way) {
-                    *c = Some(q);
+            let (all, xf) = (&p.shape.mesh.p, Xf8::splat(&xf));
+            for k in (0..all.len()).step_by(LANES) {
+                let q = xf.point(V3x8::load_at(all, &from_fn(|l| (k + l).min(all.len() - 1) as u32)));
+                let cells = cell(q.z - lo.z, size.z) * Ix8::splat(n as i32) + cell(q.x - lo.x, size.x);
+                for (l, (c, high)) in cells.to_array().into_iter().zip((q.y * way).to_array()).enumerate() {
+                    let b = &mut best[c as usize];
+                    if b.is_none_or(|b| high > b.0) {
+                        *b = Some((high, q.lane(l)));
+                    }
                 }
             }
         }
-        best.into_iter().flatten().collect()
+        best.into_iter().flatten().map(|b| b.1).collect()
     }
 
-    fn hit(&self, o: V3, d: V3) -> Option<Hit> {
-        let w = self.world.get_or_init(|| {
-            World::new(self.group.solids().map(|(p, xf)| Placed::new(p.shape.clone(), xf, xf)).collect())
-        });
-        let h = w.hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
-        (h.item != Hit::NONE).then_some(h)
+    fn world(&self) -> &PlainWorld {
+        self.world.get_or_init(|| PlainWorld::new(self.group.solids().map(|(p, xf)| (p.shape.clone(), xf))))
     }
 
-    /// Distance along `d` from `o` to the first surface.
+    /// What a ray along `d` from `o` meets first, for whoever only tells about it: where
+    /// several triangles meet it may be any of them.
+    pub fn met(&self, o: V3, d: V3) -> Option<Met<'_>> {
+        Met::by(self, self.world().hit(endless(o, d)))
+    }
+
+    /// How far rays side by side get before they meet anything, for whoever only tells about
+    /// it: those that never do go on forever.
+    pub fn met_together(&self, rays: Rays) -> [f32; LANES] {
+        self.world().hit_together(rays).map(|h| h.t)
+    }
+
+    /// Distance along `d` from `o` to the first surface, for whoever builds upon it.
     pub fn cast(&self, o: V3, d: V3) -> Option<f32> {
-        self.hit(o, d).map(|h| h.t)
+        Some(self.world().far(endless(o, d))).filter(|t| t.is_finite())
     }
 
-    /// The piece that a ray meets first, and how far away.
-    pub fn met(&self, o: V3, d: V3) -> Option<(f32, &Piece)> {
-        let h = self.hit(o, d)?;
-        self.group.solids().nth(h.item as usize).map(|(p, _)| (h.t, p))
-    }
-
-    /// First surface point along `d` from `o`, and the normal there.
+    /// First surface point along `d` from `o`, and the normal there, for whoever builds upon
+    /// them.
     pub fn touch(&self, o: V3, d: V3) -> Option<(V3, V3)> {
-        self.hit(o, d).and_then(|h| {
-            let (p, xf) = self.group.solids().nth(h.item as usize)?;
-            Some(surface_at(&p.shape.mesh, &xf, h.tri as usize, h.u, h.v))
-        })
+        Met::by(self, self.world().same(endless(o, d))).map(|m| m.surface())
     }
 
     /// Highest surface at `(x, z)`.
@@ -409,5 +466,149 @@ impl Solid {
     pub fn bottom_at(&self, x: f32, z: f32) -> Option<f32> {
         let y = self.bounds.lo.y - 1.0;
         self.cast(v3(x, y, z), V3::Y).map(|t| y + t)
+    }
+}
+
+fn endless(o: V3, d: V3) -> Ray {
+    Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }
+}
+
+/// What a ray has met.
+pub struct Met<'a> {
+    of: &'a Solid,
+    hit: Hit,
+}
+
+impl<'a> Met<'a> {
+    fn by(of: &'a Solid, hit: Hit) -> Option<Met<'a>> {
+        (hit.item != Hit::NONE).then_some(Met { of, hit })
+    }
+
+    /// How far away it is.
+    pub fn far(&self) -> f32 {
+        self.hit.t
+    }
+
+    fn placed(&self) -> (&'a Piece, Xf) {
+        self.of.group.solids().nth(self.hit.item as usize).expect("it was made of these")
+    }
+
+    pub fn piece(&self) -> &'a Piece {
+        self.placed().0
+    }
+
+    /// The point of the surface, and the normal there.
+    pub fn surface(&self) -> (V3, V3) {
+        let (p, xf) = self.placed();
+        surface_at(&p.shape.mesh, &xf, self.hit.tri as usize, self.hit.u, self.hit.v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Film;
+    use em_base::hash::Rng;
+
+    fn made(src: &str) -> Group {
+        Film::compile(src).unwrap().things()
+    }
+
+    fn strewn(rng: &mut Rng, by: f32) -> V3 {
+        v3(rng.range(-by, by), rng.range(-by, by), rng.range(-by, by))
+    }
+
+    /// Those that stand out farthest are found among many just as if each were tried, and
+    /// those that are nowhere do not count.
+    #[test]
+    fn the_farthest_points_are_those_of_a_plain_search() {
+        let mut rng = Rng::new(3);
+        // Small heaps, and here and there one that stands out.
+        let mut points: Vec<V3> = (0..900).map(|k| strewn(&mut rng, if k % 200 == 7 { 9.0 } else { 1.0 }) + V3::X * (k / 100) as f32).collect();
+        points.extend_from_within(100..300);
+        let mut torn = points.clone();
+        torn.iter_mut().step_by(23).for_each(|p| p.y = f32::NAN);
+        let mut endless = torn.clone();
+        endless[40].z = f32::INFINITY;
+        for some in [&points[..], &points[..3], &points[640..705], &[], &torn, &endless] {
+            let way = |k: usize| {
+                let (y, a) = (1.0 - 2.0 * (k as f32 + 0.5) / 128.0, k as f32 * 2.399_963);
+                let r = (1.0 - y * y).sqrt();
+                v3(r * a.cos(), y, r * a.sin())
+            };
+            let best = |d: V3| some.iter().fold((f32::NEG_INFINITY, V3::ZERO), |b, p| if d.dot(*p) > b.0 { (d.dot(*p), *p) } else { b });
+            let plain: Vec<V3> = (0..128).map(|k| best(way(k))).filter(|b| b.0.is_finite()).map(|b| b.1).collect();
+            assert_eq!(farthest(some), plain, "{} points", some.len());
+        }
+    }
+
+    #[test]
+    fn feet_and_peaks_are_the_lowest_and_highest_corners_of_each_cell() {
+        // Nobody can say how high the ball is.
+        let s = Solid::new(made("ball 1 at 0,0/0,0\nmug\nbox 3,2,4 round .2 at 9 turn 20"));
+        let (lo, size) = (s.bounds.lo, s.bounds.size());
+        for (way, n) in [(1.0, 5), (-1.0, 4)] {
+            let mut plain: Vec<Option<V3>> = vec![None; n * n];
+            for (p, xf) in s.group.solids() {
+                for q in p.shape.mesh.p.iter().map(|q| xf.point(*q)) {
+                    let cell = |v: f32, w: f32| ((v / w * n as f32) as usize).min(n - 1);
+                    let best = &mut plain[cell(q.z - lo.z, size.z) * n + cell(q.x - lo.x, size.x)];
+                    if best.is_none_or(|b| q.y * way > b.y * way) {
+                        *best = Some(q);
+                    }
+                }
+            }
+            let told = |all: Vec<V3>| format!("{all:?}");
+            assert_eq!(told(s.extremes(way, n)), told(plain.into_iter().flatten().collect()), "{n}");
+            assert!(s.extremes(way, n).iter().any(|p| p.y.is_nan()) && s.extremes(way, n).iter().any(|p| p.y.is_finite()));
+        }
+    }
+
+    /// What several groups have in common is made coarser once, and comes out as if each
+    /// had been by itself.
+    #[test]
+    fn groups_share_what_is_made_coarser_for_them() {
+        let g = made("ball 3\nbox 4 round .5 at 9");
+        let all = Group::all_coarser(&[(&g, 4.0), (&g, 1.0), (&g, 8.0), (&g, 4.0)]);
+        let shared = |a: &Group, b: &Group| a.pieces.iter().zip(&b.pieces).all(|(a, b)| Arc::ptr_eq(&a.shape, &b.shape));
+        assert!(shared(&all[0], &all[3]) && shared(&all[1], &g) && !shared(&all[0], &all[2]));
+        for (one, k) in [(&all[0], 4.0), (&all[2], 8.0)] {
+            for (a, b) in one.pieces.iter().zip(&g.coarser(k).pieces) {
+                assert_eq!((&a.shape.mesh.p, &a.shape.mesh.tri, a.id), (&b.shape.mesh.p, &b.shape.mesh.tri, b.id), "{k}");
+            }
+        }
+    }
+
+    /// Whoever only tells about a thing meets it where those do who build upon it.
+    #[test]
+    fn rays_meet_a_thing_at_the_same_place_whoever_asks() {
+        let s = Solid::new(made("mug\nball 3 at 9\nplate at -20"));
+        let mut rng = Rng::new(4);
+        let (mut hits, mut far) = (0, vec![]);
+        let rays: Vec<(V3, V3)> = (0..800).map(|_| (strewn(&mut rng, 40.0), strewn(&mut rng, 9.0))).map(|(o, to)| (o, (to - o).norm())).collect();
+        for &(o, d) in &rays {
+            let (met, touched) = (s.met(o, d), s.touch(o, d));
+            assert_eq!(met.as_ref().map(|m| m.far()), s.cast(o, d));
+            assert_eq!(met.as_ref().map(|m| m.surface()), touched);
+            hits += met.is_some() as u32;
+            far.push(met.map_or(f32::INFINITY, |m| m.far()));
+        }
+        assert!(hits > 100, "{hits}");
+        for (rays, far) in rays.chunks(LANES).zip(far.chunks(LANES)) {
+            let [o, d] = [V3x8::from_lanes(|l| rays[l].0), V3x8::from_lanes(|l| rays[l].1)];
+            let together = s.met_together(Rays { o, d, tmin: Fx8::zero(), tmax: Fx8::splat(f32::INFINITY) });
+            assert_eq!(together, far);
+        }
+    }
+
+    #[test]
+    fn a_thing_rests_as_long_as_it_is_the_same_one_in_its_place() {
+        let g = made("mug");
+        let s = Solid::new(g.clone());
+        assert!(s.rests(&Solid::new(g.clone())));
+        assert!(!s.rests(&s.moved(&Xf::translate(V3::X * 1e-3))));
+        assert!(!s.rests(&Solid::new(made("mug"))), "made anew it may be another one");
+        let candle = Solid::new(made("candle"));
+        assert!(!candle.rests(&candle), "flames flicker");
     }
 }

@@ -290,6 +290,12 @@ impl Film {
         &self.lib
     }
 
+    /// What there is in the first shot, as it is before anything moves.
+    #[cfg(test)]
+    pub(crate) fn things(&self) -> Group {
+        lay_out(self, 0, &mut Cache::default(), self.shots[0].start).1.all
+    }
+
     /// All names in the library: objects, materials, treatments, looks, places
     /// and fixtures.
     pub fn vocabulary(&self) -> [Vec<&str>; 6] {
@@ -518,6 +524,16 @@ struct Still {
     things: Vec<Listed>,
 }
 
+impl Still {
+    /// Whether the camera sees in it just what it sees in the `other`.
+    fn shows_what(&self, other: &Still) -> bool {
+        self.scene.rests(&other.scene)
+            && self.scene.camera == other.scene.camera
+            && self.things.len() == other.things.len()
+            && self.things.iter().zip(&other.things).all(|(a, b)| a.rests(b))
+    }
+}
+
 /// One moment of a shot.
 pub struct Glimpse {
     /// What is in the picture, largest first, things on their way down too.
@@ -741,12 +757,18 @@ impl Stage<'_> {
     /// lights it and what happens in it.
     pub fn survey(&mut self) -> Fallible<Survey> {
         let stills = self.stills()?;
-        let views = stills.each_ref().map(|s| Picture::new(&s.scene, self.aspect()));
-        let all = stills.each_ref().map(|s| gathered(&s.things));
-        let [sights, halfway, later] = [0, 1, 2].map(|i| views[i].sights(&all[i]));
+        let [first, others @ ..] = &stills;
+        let view = Picture::new(&first.scene, self.aspect());
+        let all = gathered(&first.things);
+        let sights = view.sights(&all);
+        // Where nothing moves one look will do.
+        let [halfway, later] = others.each_ref().map(|s| match s.shows_what(first) {
+            true => sights.clone(),
+            false => Picture::new(&s.scene, self.aspect()).sights(&gathered(&s.things)),
+        });
         let seen: Vec<&Sight> = sights.iter().chain(&halfway).chain(&later).collect();
         let own = self.own();
-        let missed = survey::missed(&all[0], &seen, &own, &views[0]);
+        let missed = survey::missed(&all, &seen, &own, &view);
         let events = self.told(&stills, &own);
 
         let (first, camera) = (&stills[0].names, &stills[0].scene.camera);
@@ -758,7 +780,7 @@ impl Stage<'_> {
 
         Ok(Survey {
             things,
-            lighting: survey::lighting(&views[0], self.place.as_ref(), &about, lamps),
+            lighting: survey::lighting(&view, self.place.as_ref(), &about, lamps),
             steady: stills[1..].iter().all(|s| s.scene.is_lit_as(&stills[0].scene)),
             collisions: survey::collisions(first),
             adrift,
@@ -943,6 +965,22 @@ mod tests {
         assert!(rests("room\nball 3\nshot 1s 50mm on ball"));
         assert!(!rests("ball 3 at 5*t\nshot 1s 50mm on 0,3,0"));
         assert!(!rests("ball 3\nshot 1s 50mm on ball push in"));
+    }
+
+    /// One look does for all of a shot only if things, camera, flames and materials
+    /// stay what they are.
+    #[test]
+    fn a_still_shows_what_another_does_while_nothing_moves() {
+        let same = |things: &str, camera: &str| {
+            let f = Film::compile(&format!("void\n{things}\nshot 1s 50mm {camera} on 0,3,0")).unwrap();
+            let [start, _, end] = f.stage(0, Cache::default()).unwrap().stills().unwrap();
+            end.shows_what(&start)
+        };
+        assert!(same("ball 3", "still") && same("ball 3 at t-t", "still"));
+        assert!(!same("ball 3", "push in"));
+        for moves in ["ball 3 at 5*t", "ball 3+t", "candle", "drop ball 1 from 9", "ball 3 matte color=rgb(t,.2,.2)"] {
+            assert!(!same(moves, "still"), "{moves}");
+        }
     }
 
     #[test]

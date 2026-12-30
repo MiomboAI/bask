@@ -69,7 +69,9 @@ is built for every instant, unseen by the camera, so that light can move.
 `survey` tells of a shot what the camera sees of each thing and what that is made
 of, and what lights it, and `survey/footing` what hangs in the air or is sunk in
 what it should stand on: how far each thing would have to be lifted to rest on
-what is under it. What the library itself draws in the air is meant so. How much
+what is under it. What the library itself draws in the air is meant so. The picture
+that is judged is a coarse grid of rays (`survey/grid`), sent eight at a time and only
+where a question needs them; one does for all of a shot in which nothing moves. How much
 of a thing is beyond the edge of the picture counts as a mistake only where the
 camera looks at a point and most other things are whole. `events` tells what
 happens in it, from what the simulations did (`sims/acts`) and from what is
@@ -301,6 +303,17 @@ focused; rays that do not belong together must go singly. What leaves its place
 while the shutter is open is in a tree of its own, whose boxes go along with it
 (`bvh/moving`): boxes around all of the way of the 170 seeds of a falling
 strawberry lie on top of each other, and a ray would have to look into them all.
+
+The best of trees takes longer to make than a few thousand rays take to come back.
+Whoever lays out a scene or tells of it asks a `PlainWorld` instead: triangles hang in
+it eight by eight as they come in the mesh, sorted along a curve through space
+(`bvh/order`), and find their corners there. That is for those who only tell about a
+hit. A layout is built upon it and needs the very hit that a `World` finds
+(`PlainWorld::same`, or `far` for no more than the distance), which makes a difference
+where several triangles are equally far away: these few rays are left to a `World`. So are
+all of them if a film has divided by nothing and something is nowhere. The tree of a
+`Shape` is made when the first ray asks for it, also that of a shape that has moved, which
+takes it over from what it was before.
 
 Light through glass and liquid and off mirrors is followed from the lamps
 (`caustics`), because paths from the camera find it only by accident. A regular

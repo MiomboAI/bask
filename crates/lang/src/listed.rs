@@ -32,6 +32,11 @@ impl Listed {
         self.it.solid.group.is_empty()
     }
 
+    /// Whether it is what it is `later`, and still in the same place.
+    pub fn rests(&self, later: &Listed) -> bool {
+        self.name == later.name && self.it.kind == later.it.kind && self.it.solid.rests(&later.it.solid)
+    }
+
     /// Does it stand for many?
     pub fn is_heap(&self) -> bool {
         self.all.len() > 1

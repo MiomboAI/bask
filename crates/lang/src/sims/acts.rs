@@ -100,6 +100,10 @@ impl Cast {
         /// comes down no faster than that in a tick does not fall.
         const STAYS: f32 = 0.3;
         const FALLS: f32 = 0.2;
+        let own: Vec<_> = self.actors.iter().enumerate().filter(|(_, a)| tags.contains(&a.tag) && a.from < end).collect();
+        if own.is_empty() {
+            return None;
+        }
         let mut bake = self.bake.borrow_mut();
         let last = ((end - self.begin) * RATE) as usize;
         bake.run(end - self.begin);
@@ -108,7 +112,7 @@ impl Cast {
         let time = |k: usize| self.begin + k as f32 / RATE;
         let (mut from, mut until) = (f32::INFINITY, f32::NEG_INFINITY);
         let (mut landed, mut still, mut ends) = (vec![], true, vec![]);
-        for (i, a) in self.actors.iter().enumerate().filter(|(_, a)| tags.contains(&a.tag) && a.from < end) {
+        for (i, a) in own {
             let first = ((a.from.max(self.begin) - self.begin) * RATE).ceil() as usize;
             let moves = |k: &usize| {
                 let ((p, turned), (q, turns)) = (at(i, *k), at(i, k + 1));
@@ -131,5 +135,25 @@ impl Cast {
         }
         let lands = landed.into_iter().reduce(f32::min);
         (!ends.is_empty()).then_some((from, until, Way::Goes { lands, still, last: ends }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Film;
+
+    /// What cloth and coffee do can be told without playing out where every ball rolls.
+    #[test]
+    fn bodies_move_only_for_those_whose_they_are() {
+        let sims = Film::compile("drop 2 ball 1 plastic from 9").unwrap().things().sims;
+        let cast = Cast::new(&sims, &[], &[], vec![], 1.0, &mut Default::default()).unwrap();
+        let tag = cast.actors[0].tag;
+        {
+            // Whoever wants them to move would have to wait for this one.
+            let _held = cast.bake.borrow_mut();
+            assert!(cast.fate(&[], 1.0).is_none() && cast.fate(&[tag ^ 1], 1.0).is_none());
+        }
+        assert!(cast.fate(&[tag], 1.0).is_some());
     }
 }

@@ -4,6 +4,7 @@
 //! a picture. What lights the shot has a module of its own.
 
 mod footing;
+mod grid;
 mod light;
 mod stuff;
 
@@ -11,14 +12,17 @@ use crate::group::Solid;
 use crate::listed::{gathered, shown, Listed};
 use crate::names::{Named, Names};
 use em_base::hash::Rng;
-use em_base::{v3, Aabb, V3};
-use em_geo::{Hit, Placed, Ray, World};
+use em_base::{v3, Aabb, Fx8, Mx8, LANES, V3};
+use em_geo::{Hit, PlainWorld, Ray, Rays};
 use em_scene::{Camera, Item, Material, Scene, Slot};
+use grid::crosses;
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 pub use footing::{Adrift, Off};
 pub use light::{Lamp, Lighting, Room, Sun};
 pub(crate) use footing::{adrift, Ground};
+pub(crate) use grid::Grid;
 pub(crate) use light::lighting;
 pub(crate) use stuff::{hue, matters};
 
@@ -90,46 +94,55 @@ impl Sight {
     }
 }
 
-/// A picture as a coarse grid of rays, with what each of them meets on its way
-/// up to the first thing that one cannot look through.
+/// A coarse picture of a scene. No ray is sent before somebody asks what it meets.
 pub(crate) struct Picture<'a> {
     pub scene: &'a Scene,
-    world: World,
-    w: usize,
-    h: usize,
-    rays: Vec<V3>,
-    met: Vec<Vec<Hit>>,
+    grid: Grid,
+    world: OnceCell<PlainWorld>,
+    /// What the rays of each bundle have met, each hit with the lane it is in.
+    met: Vec<OnceCell<Vec<(usize, Hit)>>>,
 }
 
 impl Picture<'_> {
     pub fn new(scene: &Scene, aspect: f32) -> Picture<'_> {
-        let world = World::new(scene.items.iter().map(|i| Placed::new(i.shape.clone(), i.xf[0], i.xf[0])).collect());
-        let cam = &scene.camera;
-        let (w, h) = (COLUMNS, (COLUMNS as f32 / aspect) as usize);
-        let rays: Vec<V3> = (0..w * h).map(|k| direction(cam, (k % w) as f32 + 0.5, (k / w) as f32 + 0.5, w, h)).collect();
-        let way = |d: &V3| {
-            let (mut from, mut met) = (0.0, vec![]);
-            loop {
-                let hit = world.hit(Ray { o: cam.xf[0].o, d: *d, tmin: from, tmax: f32::INFINITY }, 0.0);
-                from = hit.t + 1e-3;
-                let item = scene.items.get(hit.item as usize);
+        let grid = Grid::new(&scene.camera, COLUMNS, aspect);
+        Picture { scene, met: vec![OnceCell::new(); grid.bundles()], grid, world: OnceCell::new() }
+    }
+
+    fn world(&self) -> &PlainWorld {
+        self.world.get_or_init(|| PlainWorld::new(self.scene.items.iter().map(|i| (i.shape.clone(), i.xf[0]))))
+    }
+
+    /// What ray `k` meets on its way up to the first thing that one cannot look
+    /// through, or a miss where there is none.
+    fn look(&self, k: usize) -> impl Iterator<Item = &Hit> {
+        let all = self.met[k / LANES].get_or_init(|| self.follow(self.grid.bundle(k / LANES)));
+        all.iter().filter(move |h| h.0 == k % LANES).map(|h| &h.1)
+    }
+
+    fn follow(&self, mut rays: Rays) -> Vec<(usize, Hit)> {
+        let (mut met, mut walls) = (vec![], [0; LANES]);
+        while rays.lanes().any() {
+            let hits = self.world().hit_together(rays);
+            let mut goes_on = |l: usize| {
+                let item = self.scene.items.get(hits[l].item as usize);
                 // Lights standing in the picture do not hide anything.
                 if item.is_some_and(|i| i.off_camera) {
-                    continue;
+                    return true;
                 }
-                met.push(hit);
-                if met.len() == WALLS || !item.is_some_and(|i| is_clear(material(i, &hit))) {
-                    return met;
-                }
-            }
-        };
-        let met = rays.iter().map(way).collect();
-        Picture { scene, world, w, h, rays, met }
+                met.push((l, hits[l]));
+                walls[l] += 1;
+                walls[l] < WALLS && item.is_some_and(|i| is_clear(material(i, &hits[l])))
+            };
+            let on = rays.lanes().each().filter(|&l| goes_on(l)).fold(0, |on, l| on | 1 << l);
+            rays = Rays { tmin: Fx8::from_array(hits.map(|h| h.t + 1e-3)), ..rays.only(Mx8::from_bits(on)) };
+        }
+        met
     }
 
     /// What a ray through the scene meets first: how far away and what of.
     pub fn met(&self, o: V3, d: V3) -> Option<(f32, &Material)> {
-        let hit = self.world.hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+        let hit = self.world().hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY });
         let item = self.scene.items.get(hit.item as usize)?;
         Some((hit.t, material(item, &hit)))
     }
@@ -144,22 +157,22 @@ impl Picture<'_> {
     /// Whether the camera stands before a thing so large that it is a part of the
     /// place, as the wall behind it is.
     fn surrounds(&self, l: &Listed) -> bool {
-        let (eye, solid) = (self.scene.camera.xf[0].o, &l.it.solid);
+        let (eye, solid) = (self.grid.eye, &l.it.solid);
         // Evenly over the sphere, each a golden angle on from the last.
         let look = |k: usize| {
             let (up, turn) = (1.0 - (2 * k + 1) as f32 / LOOKS as f32, 2.399_963 * k as f32);
             let flat = (1.0 - up * up).sqrt();
             v3(flat * turn.cos(), up, flat * turn.sin())
         };
-        let meets = (0..LOOKS).map(look).filter(|d| crosses(&solid.bounds, eye, *d) && solid.cast(eye, *d).is_some()).count();
+        let meets = (0..LOOKS).map(look).filter(|d| crosses(&solid.bounds, eye, *d) && solid.met(eye, *d).is_some()).count();
         meets as f32 >= AROUND * LOOKS as f32
     }
 
     /// The one of the `things` that most of the looks at `l` end on.
     fn hiding(&self, l: &Listed, things: &[Listed]) -> Option<String> {
-        let eye = self.scene.camera.xf[0].o;
-        let meets = |o: &Listed, d: V3| if crosses(&o.it.solid.bounds, eye, d) { o.it.solid.cast(eye, d) } else { None };
-        let ends = self.rays.iter().zip(&self.met).filter(|(d, _)| meets(l, **d).is_some()).filter_map(|(d, m)| Some((*d, m.last()?.t)));
+        let eye = self.grid.eye;
+        let meets = |o: &Listed, d: V3| if crosses(&o.it.solid.bounds, eye, d) { o.it.solid.met(eye, d).map(|m| m.far()) } else { None };
+        let ends = self.grid.meet(&l.it.solid).filter_map(|(k, _)| Some((self.grid.way(k), self.look(k).last()?.t)));
         let mut votes: HashMap<&str, usize> = HashMap::new();
         // Some of the looks tell as much as all of them.
         for (d, t) in ends.step_by(3).take(60) {
@@ -170,8 +183,7 @@ impl Picture<'_> {
     }
 
     fn sight(&self, l: &Listed) -> Option<Sight> {
-        let (w, h, cam, solid) = (self.w, self.h, &self.scene.camera, &l.it.solid);
-        let eye = cam.xf[0].o;
+        let (w, h, cam, solid) = (self.grid.w, self.grid.h, &self.scene.camera, &l.it.solid);
         // A hidden lamp only lights the picture.
         if solid.group.solids().all(|(p, _)| p.off_camera) {
             return None;
@@ -180,17 +192,14 @@ impl Picture<'_> {
         let (mut left, mut right, mut top, mut bottom) = (w, 0, h, 0);
         let mut blur = f32::INFINITY;
         let mut seen = vec![];
-        for (k, d) in self.rays.iter().enumerate() {
-            if !crosses(&solid.bounds, eye, *d) {
-                continue;
-            }
-            let Some(t) = solid.cast(eye, *d) else { continue };
+        for (k, t) in self.grid.meet(solid) {
             all += 1;
             (left, right) = (left.min(k % w), right.max(k % w + 1));
             (top, bottom) = (top.min(k / w), bottom.max(k / w + 1));
-            if let Some(hit) = self.met[k].iter().find(|h| t < h.t * 1.0005 + 1e-3) {
-                blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(*d)));
-                seen.push((*hit, *d));
+            if let Some(hit) = self.look(k).find(|h| t < h.t * 1.0005 + 1e-3) {
+                let d = self.grid.way(k);
+                blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(d)));
+                seen.push((hit, d));
             }
         }
         (all > 0).then(|| Sight {
@@ -316,7 +325,7 @@ pub fn collisions(names: &Names) -> Vec<Clash> {
 pub fn buries(names: &Names, eye: V3) -> Vec<String> {
     let mut v: Vec<String> = names
         .values()
-        .filter(|n| !n.blends && n.solid.touch(eye, V3::Y).is_some_and(|(_, up)| up.y > 0.0))
+        .filter(|n| !n.blends && n.solid.met(eye, V3::Y).is_some_and(|m| m.surface().1.y > 0.0))
         .map(|n| n.name.to_string())
         .collect();
     v.sort();
@@ -332,7 +341,7 @@ fn within(s: &Solid, p: V3) -> bool {
     let left = |d: V3| {
         let (mut o, mut n) = (p, 0);
         for _ in 0..64 {
-            let Some((q, up)) = s.touch(o, d) else { break };
+            let Some((q, up)) = s.met(o, d).map(|m| m.surface()) else { break };
             n += if up.dot(d) > 0.0 { 1 } else { -1 };
             o = q + d * 1e-3;
         }
@@ -344,13 +353,6 @@ fn within(s: &Solid, p: V3) -> bool {
 /// How far a point at this depth is spread, as a share of the picture's width.
 pub(crate) fn spread(cam: &Camera, depth: f32) -> f32 {
     cam.pupil() * (1.0 / depth - 1.0 / cam.focus[0]).abs() / cam.half_width()
-}
-
-/// Where the ray through column `x` and row `y` of `w` by `h` goes.
-pub(crate) fn direction(cam: &Camera, x: f32, y: f32, w: usize, h: usize) -> V3 {
-    let k = cam.half_width() * 2.0 / w as f32;
-    let m = &cam.xf[0];
-    (m.x * ((x - w as f32 * 0.5) * k) + m.y * ((h as f32 * 0.5 - y) * k) - m.z).norm()
 }
 
 /// How much of what these points enclose is outside the frame, by its extent
@@ -374,20 +376,11 @@ fn outside(cam: &Camera, aspect: f32, points: &[V3]) -> f32 {
     1.0 - within(all.lo.x, all.hi.x) * within(all.lo.y, all.hi.y)
 }
 
-/// Does the way from `o` along `d` lead through a box?
-pub(crate) fn crosses(b: &Aabb, o: V3, d: V3) -> bool {
-    let (mut near, mut far) = (0.0f32, f32::INFINITY);
-    for (lo, hi, o, d) in [(b.lo.x, b.hi.x, o.x, d.x), (b.lo.y, b.hi.y, o.y, d.y), (b.lo.z, b.hi.z, o.z, d.z)] {
-        let (a, b) = ((lo - o) / d, (hi - o) / d);
-        near = near.max(a.min(b));
-        far = far.min(a.max(b));
-    }
-    near <= far * 1.0001 + 1e-3
-}
-
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::{Cache, Film};
+    use em_geo::{Placed, World};
 
     fn survey(src: &str) -> crate::film::Survey {
         let f = Film::compile(src).unwrap();
@@ -412,6 +405,39 @@ mod tests {
         let [c] = &s.collisions[..] else { panic!("{:?}", s.collisions) };
         assert_eq!((c.a.as_str(), c.b.as_str(), c.along), ("a", "c", "x"));
         assert!((1.5..3.5).contains(&c.deep), "{c:?}");
+    }
+
+    /// Rays go side by side, each of them as far as it would by itself, and none before
+    /// somebody asks.
+    #[test]
+    fn a_picture_looks_only_where_it_is_asked_to() {
+        let film = Film::compile("t = tumbler with water 70%\nbox 4 at 3,-9\nshot 2s on t").unwrap();
+        let scene = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
+        let view = Picture::new(&scene, 1.5);
+        let looked = || view.met.iter().filter(|m| m.get().is_some()).count();
+        assert_eq!(looked(), 0);
+        view.look(100).count();
+        assert_eq!(looked(), 1);
+        let world = World::new(scene.items.iter().map(|i| Placed::new(i.shape.clone(), i.xf[0], i.xf[0])).collect());
+        let mut clear = 0;
+        for k in (0..view.grid.w * view.grid.h).step_by(3) {
+            let (mut from, mut met) = (0.0, vec![]);
+            loop {
+                let hit = world.hit(Ray { o: view.grid.eye, d: view.grid.way(k), tmin: from, tmax: f32::INFINITY }, 0.0);
+                let item = scene.items.get(hit.item as usize);
+                from = hit.t + 1e-3;
+                if item.is_some_and(|i| i.off_camera) {
+                    continue;
+                }
+                met.push(hit.t);
+                if met.len() == WALLS || !item.is_some_and(|i| is_clear(material(i, &hit))) {
+                    break;
+                }
+            }
+            clear += (met.len() > 2) as u32;
+            assert_eq!(view.look(k).map(|h| h.t).collect::<Vec<_>>(), met, "ray {k}");
+        }
+        assert!(clear > 50, "through the glass: {clear}");
     }
 
     #[test]

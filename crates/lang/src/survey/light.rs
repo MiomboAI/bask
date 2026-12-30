@@ -101,7 +101,7 @@ fn window(walls: &Solid, eye: V3) -> Option<&'static str> {
 }
 
 fn sees_out(walls: &Solid, o: V3, d: V3) -> bool {
-    is_free(o, d, |o| walls.met(o, d).map(|(t, p)| (t, p.mats.iter().all(|m| m.mat.lets_light_by()))))
+    is_free(o, d, |o| walls.met(o, d).map(|m| (m.far(), m.piece().mats.iter().all(|m| m.mat.lets_light_by()))))
 }
 
 /// Is there nothing but panes on the way from `o` along `d`? `first` tells how

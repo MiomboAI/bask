@@ -29,7 +29,7 @@ struct Touch<'a> {
 
 /// `brown walnut`, `clear glass`. `hits` are the places where rays from the
 /// camera meet the thing, each with the way it came.
-pub(super) fn stuff(scene: &Scene, hits: &[(Hit, V3)]) -> String {
+pub(super) fn stuff(scene: &Scene, hits: &[(&Hit, V3)]) -> String {
     let step = hits.len().div_ceil(POINTS).max(1);
     let all: Vec<Touch> = hits.iter().step_by(step).filter_map(|(h, d)| touch(scene, h, *d)).collect();
     let count = |name: &str| all.iter().filter(|t| t.of.name == name).count();
