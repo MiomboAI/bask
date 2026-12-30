@@ -226,25 +226,27 @@ at night:
 | Rounds one to six, a dozen pairs to a judge | 83 of 84 | 83 of 84 |
 | The 24 pairs of round six again, one pair to a judge | 13 of 24 | 15 of 24 |
 | Round seven, 24 new scenes of a later version, one pair to a judge | 20 of 24 | 19 of 24 |
+| Round eight, 39 new scenes of a still later one, one pair to a judge | 29 of 39 | 32 of 39 |
 
 A dozen pairs at once let a judge learn what ours have in common. With one pair each they
-have only the picture, and that is how the test will be held. The seventh round went worse
-than the sixth. Scenes, renderer and photographs had all changed, so it does not say why,
-and a gap this large comes about by chance one time in 17. In an older round with five subjects judges
-named lamps in trees in 3 of 6 pairs at a glance and in 4 after a closer look, the pool and
-the sunset in 5 of 6, and two other pictures of the sea every time.
+have only the picture, and that is how the test will be held. Later versions have not done
+better. In round eight nothing had been fitted to 21 of the photographs, and beside those 18
+of ours were named both times. In an older round with five subjects judges named lamps in
+trees in 3 of 6 pairs at a glance and in 4 after a closer look, the pool and the sunset in 5
+of 6, and two other pictures of the sea every time.
 
 The judges are fresh sessions of Claude Opus 5.6, the model that also wrote most of the
-program. All rounds so far were rehearsals, with photographs that earlier versions had met
-and renders of versions that are not released yet. Nobody chose the pictures, but a program
-draws some of them again when they lie outside of what photographs show: five of twelve in
-the fifth round, two of the twelve new ones in the sixth, three of 24 in the seventh.
-[The rules](evals/README.md) say what has to happen before we claim that judges cannot
-tell.
+program. All rounds so far were rehearsals, most of them with photographs that earlier
+versions had met, and with renders of versions that are not released yet. Nobody chose the
+pictures, but a program draws some of them again when they lie outside of what photographs
+show: five of twelve in the fifth round, two of the twelve new ones in the sixth, three of
+24 in the seventh, 21 of 39 in the eighth. [The rules](evals/README.md) say what has to
+happen before we claim that judges cannot tell.
 
-What gives it away most, say the judges: things are too clean and too much alike. No place
-can be made out behind the lamps, nothing lies on the floor of the pool, waves come in even
-rows, and the bark looks the same on every trunk.
+What gives it away most, say the judges: things are too clean and too much alike. The discs
+of our lamps are evenly filled, where those in photographs show dust, rings, streaks and
+uneven rims. Nothing lies on the floor of the pool, waves come in even rows, and the bark
+looks the same on every trunk.
 
 | | Now |
 |---|---|
@@ -264,7 +266,7 @@ yet.
 
 | Question | Latest result |
 |---|---|
-| Can a judge tell its pictures from photographs? | mostly: lamps at night in 20 of 24 pairs on 29 December, with one pair to a judge, and in all 24 of the round before by judges who saw a dozen pairs; five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
+| Can a judge tell its pictures from photographs? | mostly: lamps at night in 32 of 39 pairs on 30 December, with one pair to a judge, and in all 24 of the sixth round by judges who saw a dozen pairs; five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief |
 | What do others do better? | beside [Sculta](https://github.com/wrong-nebula/sculta), which makes exact solid models from short texts, and [Jolteon](https://github.com/wrong-nebula/jolteon), which lights and renders them, it loses four of nine comparisons. Above all, a first look takes them less than a quarter of our time and less than a third of our memory. [The board](evals/duel/BOARD.md) has all nine |
 | How far are its pictures from its own exact ones, made with very many light paths? | 39.5 dB (PSNR, more is closer) on average over ten small test scenes with 16 light paths per pixel, on 29 December 2026 |
