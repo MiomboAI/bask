@@ -58,9 +58,9 @@ bright faded warm cool`, `ev -.5`, `grain`. `fade in 1s`, `fade out 1s`.
 
 `em check film.em` tells what each shot shows. A line with `!` is a mistake: things
 hang in the air, hide or cut through each other; it ends with `ok` if there is none.
-`em look film.em` pictures every shot (`--at 1.5,4`: of these seconds;
-`--quick`: sketched), `em render film.em` the film, `em save film.em a.glb` a model.
-`em help look`: more.
+`em look film.em` pictures every shot (`--at 1.5,4`: of these seconds; `--plain`: only
+shapes, at once; `--quick`: sketched), `em render film.em` the film, `em save film.em
+a.glb` a model. `em help look`: more.
 
 More: `em card nature`, `physics`, `scene`, `picture`, `sound`, `modelling`,
 `materials`, `files`. `em words` tells of single words from them too: sow fetch swell

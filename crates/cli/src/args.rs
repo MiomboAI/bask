@@ -3,6 +3,8 @@
 
 use crate::commands::{find, Command};
 use crate::example;
+use em_base::V3;
+use em_paint::Side;
 use em_render::Settings;
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -36,10 +38,12 @@ pub const SECOND: Form = Form { sign: "T", like: "seconds, as 1.5", fits: |v| nu
 pub const SECONDS: Form = Form { sign: "T,T,..", like: "seconds, as 1.5,4", fits: |v| list(v).is_some() };
 pub const FRAMES: Form = Form { sign: "A..B", like: "a number, or two as 0..24", fits: |v| range(v).is_some() };
 pub const HEIGHT: Form = Form { sign: "H", like: "a height, as 3cm or 4.5mm", fits: |v| length(v).is_some() };
+pub const SIDE: Form = Form { sign: "SIDE", like: "front, right, back, left, top, bottom or corner", fits: |v| Side::named(v).is_some() };
+pub const PLANE: Form = Form { sign: "X[,H]", like: "x, y or z, or that and a place, as y,3cm", fits: |v| plane(v).is_some() };
 pub const SIZE: Form = Form { sign: "W[xH]", like: "a width from 16 to 8192, or both sides as 1280x720", fits: |v| size(v).is_some() };
 
 /// Pixels along one side of a picture.
-const SIDE: RangeInclusive<usize> = 16..=8192;
+const PIXELS: RangeInclusive<usize> = 16..=8192;
 
 fn number(v: &str) -> Option<f32> {
     v.trim().trim_end_matches('s').parse().ok().filter(|v: &f32| v.is_finite())
@@ -50,6 +54,13 @@ fn length(v: &str) -> Option<f32> {
     let units = [("mm", 0.1), ("cm", 1.0), ("m", 100.0), ("", 1.0)];
     let (v, unit) = units.iter().find_map(|(u, k)| Some((v.trim().strip_suffix(u)?, k)))?;
     v.parse().ok().map(|v: f32| v * unit).filter(|v| v.is_finite())
+}
+
+/// The axis that a plane stands on, and where on it.
+fn plane(v: &str) -> Option<(V3, Option<f32>)> {
+    let (axis, at) = v.split_once(',').map_or((v, None), |(a, at)| (a, Some(at)));
+    let axis = [("x", V3::X), ("y", V3::Y), ("z", V3::Z)].into_iter().find(|a| a.0 == axis)?.1;
+    Some((axis, at.map(|at| length(at).ok_or(())).transpose().ok()?))
 }
 
 fn list(v: &str) -> Option<Vec<f32>> {
@@ -66,7 +77,7 @@ fn range(v: &str) -> Option<(usize, usize)> {
 
 /// Width, and height if it is given.
 fn size(v: &str) -> Option<(usize, Option<usize>)> {
-    let side = |v: &str| v.parse().ok().filter(|n| SIDE.contains(n));
+    let side = |v: &str| v.parse().ok().filter(|n| PIXELS.contains(n));
     match v.split_once('x') {
         Some((w, h)) => Some((side(w)?, Some(side(h)?))),
         None => Some((side(v)?, None)),
@@ -125,6 +136,10 @@ impl Args {
     pub fn length(&self, k: &str) -> Option<f32> {
         self.get(k).and_then(length)
     }
+    /// An axis, and a place on it in centimetres if one is given.
+    pub fn plane(&self, k: &str) -> Option<(V3, Option<f32>)> {
+        self.get(k).and_then(plane)
+    }
     /// `A..B` or a single value.
     pub fn range(&self, k: &str) -> Option<(usize, usize)> {
         self.get(k).and_then(range)
@@ -178,6 +193,9 @@ mod tests {
         assert_eq!(parse("look --at 1.5s,4 a.em").unwrap().list("at"), Some(vec![1.5, 4.0]));
         assert_eq!(parse("words mug glazed").unwrap().words, ["mug", "glazed"]);
         assert_eq!(["3cm", "30mm", ".03m", "3", "-1cm"].map(|h| parse(&format!("save a.em a.svg --cut {h}")).unwrap().length("cut")), [3.0, 3.0, 3.0, 3.0, -1.0].map(Some));
+        for (cut, at) in [("y", None), ("y,3cm", Some(3.0)), ("y,30mm", Some(3.0)), ("y,-.03m", Some(-3.0)), ("y,3", Some(3.0))] {
+            assert_eq!(parse(&format!("look a.em --cut {cut}")).unwrap().plane("cut"), Some((V3::Y, at)), "{cut}");
+        }
     }
 
     #[test]
@@ -227,6 +245,8 @@ mod tests {
             ("look a.em --zoom 0", "--zoom takes how much larger"),
             ("look a.em --at 1,,2", "--at takes seconds"),
             ("look a.em --at nan", "--at takes seconds"),
+            ("look a.em --cut 3cm", "--cut takes x, y or z, or that and a place, as y,3cm"),
+            ("look a.em --from behind", "--from takes front, right, back, left, top, bottom or corner"),
             ("look a.em --raw --spp 4 --raw", "--raw is given twice"),
             ("render a.em --draft=1", "--draft takes no value"),
             ("render a.em --shot 1.5", "--shot takes a whole number"),

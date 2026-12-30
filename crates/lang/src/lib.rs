@@ -57,7 +57,7 @@ mod worked;
 pub use build::Cache;
 pub use error::{nearest, Error};
 pub use events::{Event, Rest, What};
-pub use film::{Film, Glimpse, Stage, Survey, There};
+pub use film::{Film, Glimpse, Shapes, Stage, Survey, There};
 pub use lexicon::{Entry, Kind, Takes};
 pub use sizes::told;
 pub use survey::{Adrift, Clash, Lighting, Missed, Off, Sight};

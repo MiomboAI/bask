@@ -84,6 +84,7 @@ dependencies = [
  "em-field",
  "em-geo",
  "em-scene",
+ "em-type",
 ]
 
 [[package]]

@@ -2,14 +2,35 @@
 //! every edge.
 
 use crate::piece::{HALF, LINES};
-use crate::raster::Line;
-use crate::tones::Tone;
+use crate::raster::{Line, ROWS};
+use crate::tones::{Look, Tone};
 use em_base::simd::columns4;
-use em_base::{Fx8, Ix8, Mx8, V3x8, LANES};
+use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
+use std::array::from_fn;
 
 /// Ink, and how much of it an edge gets.
-const INK: [f32; 3] = [0.07, 0.08, 0.10];
+pub const INK: [f32; 3] = [0.07, 0.08, 0.10];
 const COVER: f32 = 0.82;
+
+/// What a line of the hatching on the face of a cut leaves of its colour.
+const HATCH: f32 = 0.55;
+
+/// This share of the samples in a part of the picture can have ink on them before one line can no longer be told from the next.
+const DENSE: f32 = 0.4;
+
+/// How strong ink is in the eight pixels of a block in row `row` of those that are painted together, where such shares of the
+/// samples have any: in the rows above these and in these, left of the block, in it and right of it. Where lines lie closer than
+/// anybody can tell them apart they fade, or they would hide what they belong to.
+#[inline(always)]
+pub fn strength(inked: [[f32; 3]; 2], row: usize) -> Fx8 {
+    let down = (row as f32 + 0.5) / ROWS as f32;
+    let [a, b, c] = from_fn(|k| inked[0][k] + (inked[1][k] - inked[0][k]) * down);
+    // From the middle of one block to that of the next.
+    let across = Fx8::from_array([9.0, 11.0, 13.0, 15.0, 1.0, 3.0, 5.0, 7.0]) * (1.0 / 16.0);
+    let share = across.mul_add(Fx8::from_array([b - a, b - a, b - a, b - a, c - b, c - b, c - b, c - b]), Fx8::from_array([a, a, a, a, b, b, b, b]));
+    let fades = (Fx8::splat(DENSE) / share.max(Fx8::splat(DENSE))).min(Fx8::one());
+    fades * fades
+}
 
 /// By how much the way a surface faces may change from pixel to pixel without an edge: so many steps of either
 /// byte that tells it, and none of those above them, which tell whose surface it is.
@@ -55,6 +76,12 @@ fn edges(l: &Line, depth: Depth) -> Mx8 {
 /// What the picture is painted with.
 pub struct Paints {
     tones: Vec<Tone>,
+    /// Which share of what lies behind it each hides.
+    hides: Vec<f32>,
+    /// The first number of what is seen where a body is cut: such faces are hatched, and those that touch each other lean to
+    /// different sides. What is left of the colour of eight pixels in this row for both.
+    cuts: u32,
+    hatch: [Fx8; 2],
     pub depth: Depth,
     /// Colours of flat pieces that were wanted before.
     mixed: Vec<Mixed>,
@@ -74,11 +101,30 @@ pub const BYTES: usize = LANES * 3;
 const KEPT: usize = 256;
 
 impl Paints {
-    pub fn new(tones: Vec<Tone>, depth: Depth) -> Paints {
-        let mut paints = Paints { tones, depth, mixed: vec![] };
+    pub fn new(looks: &[Look], cuts: u32, depth: Depth) -> Paints {
+        let (tones, hides) = looks.iter().map(|l| (l.tone, l.hides)).unzip();
+        let mut paints = Paints { tones, hides, cuts, hatch: [Fx8::one(); 2], depth, mixed: vec![] };
         let nothing = paints.mix(0);
         paints.mixed = vec![nothing; KEPT];
         paints
+    }
+
+    /// Have this where nothing is.
+    pub fn lay_on(&mut self, ground: Tone) {
+        if self.tones[0] != ground {
+            self.tones[0] = ground;
+            let nothing = self.mix(0);
+            self.mixed.fill(nothing);
+        }
+    }
+
+    /// Get ready for the pixels of a row.
+    pub fn begin(&mut self, row: usize) {
+        self.hatch = [row, LANES - row % LANES].map(|y| Fx8::from_array(from_fn(|x| if (x + y) % LANES == 0 { HATCH } else { 1.0 })));
+    }
+
+    pub fn is_cut(&self, what: u32) -> bool {
+        what >> 16 >= self.cuts
     }
 
     fn mix(&self, what: u32) -> Mixed {
@@ -109,21 +155,30 @@ impl Paints {
         write(self.coloured(what), out);
     }
 
-    /// Eight pixels with the ink on them. `flat` tells that all pieces that show there are.
+    /// Eight pixels with the ink on them, as strong as that; tells the share of the samples that have any. `flat` tells that all
+    /// pieces that show there are.
     #[inline(always)]
-    pub fn edged(&mut self, lines: &[Line; LINES], flat: bool, out: &mut [u8]) {
+    pub fn edged(&mut self, lines: &[Line; LINES], flat: bool, strong: Fx8, out: &mut [u8]) -> f32 {
         let part = 1.0 / LINES as f32;
         let ink = lines.each_ref().map(|l| edges(l, self.depth));
+        let count = ink.iter().map(|i| i.bits().count_ones()).sum::<u32>() as f32 / (LANES * LINES) as f32;
+        if !flat && count == 0.0 {
+            // On a surface that bends evenly one sample tells as much as all of them.
+            write(self.coloured(lines[1].what), out);
+            return count;
+        }
+        let covers = strong * COVER;
         let mut cover = Fx8::zero();
-        ink.iter().for_each(|i| cover += i.select(Fx8::splat(COVER * part), Fx8::zero()));
+        ink.iter().for_each(|i| cover += i.select(covers * part, Fx8::zero()));
         let mut sum = V3x8::new(cover * INK[0], cover * INK[1], cover * INK[2]);
         // How much of each sample is left to see.
-        let shows = ink.map(|i| i.select(Fx8::splat((1.0 - COVER) * part), Fx8::splat(part)));
-        if !flat {
+        let shows = ink.map(|i| i.select(covers.inv() * part, Fx8::splat(part)));
+        if !flat || (self.cuts as usize) < self.tones.len() {
             for (l, shows) in lines.iter().zip(shows) {
                 sum += self.coloured(l.what) * shows;
             }
-            return write(sum, out);
+            write(sum, out);
+            return count;
         }
         // Few flat pieces meet in one place, and each has one colour.
         let mut rest = [u8::MAX; LINES];
@@ -141,6 +196,33 @@ impl Paints {
             }
         }
         write(sum, out);
+        count
+    }
+
+    /// Lay something that one sees through over eight pixels where it is nearer than what is solid there, with ink on its edges.
+    /// Tells the share of the samples that have any.
+    #[inline(always)]
+    pub fn over(&self, clear: &[Line; LINES], solid: &[Line; LINES], strong: Fx8, out: &mut [u8]) -> f32 {
+        let part = Fx8::splat(1.0 / LINES as f32);
+        let (mut sum, mut hides, mut cover) = (V3x8::splat(V3::ZERO), Fx8::zero(), Fx8::zero());
+        for (c, s) in clear.iter().zip(solid) {
+            let numbers = c.what.shr::<16>().to_array();
+            let own = Fx8::from_array(numbers.map(|n| self.hides[n as usize]));
+            let share = c.near.gt(s.near).select(own * part, Fx8::zero());
+            sum += self.coloured(c.what) * share;
+            hides += share;
+            // Its outline runs along the pixels beside it as well.
+            let near = c.near.max(c.left.1).max(c.above.1);
+            cover += (edges(c, self.depth) & near.gt(s.near)).select(part, Fx8::zero());
+        }
+        let ink = cover * strong * COVER;
+        let below = |k: usize| Fx8::from_array(from_fn(|l| out[l * 3 + k] as f32 / 255.0));
+        let [r, g, b] = from_fn(|k| {
+            let c = below(k).mul_add(hides.inv(), [sum.x, sum.y, sum.z][k]);
+            c.mul_add(ink.inv(), ink * INK[k])
+        });
+        write(V3x8::new(r, g, b), out);
+        cover.sum() / LANES as f32
     }
 
     /// The colour of eight places on surfaces, 0 to 1.
@@ -152,7 +234,11 @@ impl Paints {
         let all = number.to_array();
         let tone = |n: i32| &self.tones[n as usize];
         let [r, g, b, own] = if number.eq(Ix8::splat(all[0])).all() { tone(all[0]).map(Fx8::splat) } else { columns4(all.map(tone)) };
-        let light = own.mix(light, Fx8::one());
+        let mut light = own.mix(light, Fx8::one());
+        if (self.cuts as usize) < self.tones.len() {
+            let leans = (number & Ix8::splat(1)).eq(Ix8::splat(0)).select(self.hatch[0], self.hatch[1]);
+            light = number.gt(Ix8::splat(self.cuts as i32 - 1)).select(light * leans, light);
+        }
         V3x8::new(r * light, g * light, b * light)
     }
 }

@@ -66,8 +66,17 @@ impl View {
         UNSEEN * 2.0 * self.half() / w as f32 * far.max(NEAR)
     }
 
+    /// Whether who looks is on the side to which `way` points of a plane that lies `at` in that direction, or looks along it.
+    pub(crate) fn is_before(&self, way: V3, at: f32) -> bool {
+        let eye = self.eye.inverse();
+        match self.lines {
+            Lines::Meeting(_) => way.dot(eye.o) > at,
+            Lines::Parallel(..) => way.dot(eye.z) > -1e-3 * way.len(),
+        }
+    }
+
     /// Half the width of the picture: at unit distance where the lines of sight meet.
-    fn half(&self) -> f32 {
+    pub(crate) fn half(&self) -> f32 {
         match self.lines {
             Lines::Meeting(half) | Lines::Parallel(half, _) => half,
         }
@@ -146,9 +155,9 @@ impl Plate {
         V3x8::new(p.x.mul_add(k, em_base::Fx8::splat(self.middle[0])), (-p.y).mul_add(k, em_base::Fx8::splat(self.middle[1])), near)
     }
 
-    /// Take the surface of `mesh`, which `place` puts into the world; `number` tells what each part of it goes by, and `both`
-    /// whether what faces away can be seen too.
-    pub fn take(&self, mesh: &Mesh, place: &Xf, number: impl Fn(u8) -> Option<u32>, both: bool, to: &mut Raster) {
+    /// Take the surface of `mesh`, which `place` puts into the world; `number` tells what each triangle of it goes by, if it is to be
+    /// taken at all, and `both` whether what faces away can be seen too.
+    pub fn take(&self, mesh: &Mesh, place: &Xf, number: impl Fn(usize) -> Option<u32>, both: bool, to: &mut Raster) {
         let m = self.view.eye * *place;
         let sides = Sides { turned: m.det() < 0.0, both };
         let back = m.inverse();
@@ -167,23 +176,18 @@ impl Plate {
                 *c = Corner { x: x[l], y: y[l], near: near[l], right: right[l], up: up[l] };
             }
         }
-        let mut slot = (0, number(0));
         let mut t = 0;
         while t < mesh.tri.len() {
-            let own = mesh.slot_of(t);
-            if own != slot.0 {
-                slot = (own, number(own));
-            }
-            let [a, b, c] = mesh.tri[t];
+            let (own, [a, b, c]) = (number(t), mesh.tri[t]);
             // Most meshes are made of pieces with four corners, given as two triangles one after the other.
-            let d = mesh.tri.get(t + 1).filter(|n| n[0] == a && n[1] == c && mesh.slot_of(t + 1) == own).map(|n| n[2]);
+            let d = mesh.tri.get(t + 1).filter(|n| n[0] == a && n[1] == c && number(t + 1) == own).map(|n| n[2]);
             t += 1;
-            let Some(number) = slot.1 else { continue };
+            let Some(own) = own else { continue };
             if let Some(d) = d.filter(|&d| self.fits([a, b, c, d].map(|k| &to.corners[base + k as usize]))) {
                 t += 1;
-                self.add([a, b, c, d].map(|k| base as u32 + k), 4, (mesh, &m), base, sides, number, to);
+                self.add([a, b, c, d].map(|k| base as u32 + k), 4, (mesh, &m), base, sides, own, to);
             } else {
-                self.add([a, b, c, c].map(|k| base as u32 + k), 3, (mesh, &m), base, sides, number, to);
+                self.add([a, b, c, c].map(|k| base as u32 + k), 3, (mesh, &m), base, sides, own, to);
             }
         }
     }

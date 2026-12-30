@@ -357,7 +357,7 @@ fn a_shape_is_as_coarse_as_one_may_make_it() {
     ] {
         let film = Film::compile(&format!("{src}\nvoid")).unwrap_or_else(|e| panic!("{src}: {e:?}"));
         let fine = &items(src)[0].shape.mesh;
-        let few = film.shapes(0, 0.0, &mut Cache::default(), |_| |_: &Aabb| most).unwrap();
+        let few = film.shapes(0, 0.0, &mut Cache::default(), |_| |_: &Aabb| most).unwrap().scene;
         let few = &few.items[0].shape.mesh;
         assert!(few.tri.len() * 2 < fine.tri.len(), "{src}: {} of {}", few.tri.len(), fine.tri.len());
         let off = |p: &V3| (0..few.tri.len()).map(|t| gap(*p, few.corners(t, 0.0))).fold(f32::MAX, f32::min);

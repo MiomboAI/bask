@@ -3,17 +3,66 @@
 use super::*;
 use crate::grain::Grain;
 use crate::sims::Order;
+use em_scene::Item;
+
+/// A board so many times as wide as it is thick, wider than this in cm, and so many times as wide as all that is no such board
+/// together, is ground or a wall.
+const THIN: f32 = 8.0;
+const VAST: f32 = 200.0;
+const LARGER: f32 = 4.0;
+
+/// What the camera is focused on may be this share of the distance away from there.
+const SHARP: f32 = 0.02;
+
+/// What there is at one instant.
+pub struct Shapes {
+    pub scene: Scene,
+    names: Names,
+}
+
+impl Shapes {
+    /// Where each of the things is that the film has made, by the name that a survey has for it: its own body, without what stands
+    /// on it.
+    pub fn things(&self) -> Vec<(String, Aabb)> {
+        listed::gathered(&listed::shown(&self.names)).into_iter().map(|l| (l.name, l.it.solid.bounds)).collect()
+    }
+
+    /// The middle of the thing that the camera has in focus: the smallest of those that are there, or as near as any other.
+    pub fn subject(&self) -> V3 {
+        let camera = &self.scene.camera;
+        let at = camera.xf[0].o - camera.xf[0].z * camera.focus[0];
+        let far = |b: &Aabb| (at.max(b.lo).min(b.hi) - at).len();
+        let things = self.things();
+        let near = things.iter().map(|t| far(&t.1)).fold(f32::INFINITY, f32::min) + SHARP * camera.focus[0];
+        let there = things.iter().filter(|t| far(&t.1) <= near).map(|t| &t.1);
+        there.min_by(|a, b| a.size().len().total_cmp(&b.size().len())).map_or(at, Aabb::center)
+    }
+}
 
 impl Film {
     /// Everything `t` seconds into a shot, and the camera where it is then. Nothing moves in it. After a first look at what there
     /// is, `sees` tells how far the surface of something in a box could be from its place before anybody saw it: no more time
     /// than that takes is spent on it.
-    pub fn shapes<S: Fn(&Aabb) -> f32>(&self, shot: usize, t: f32, cache: &mut Cache, sees: impl Fn(&Scene) -> S) -> Fallible<Scene> {
+    pub fn shapes<S: Fn(&Aabb) -> f32>(&self, shot: usize, t: f32, cache: &mut Cache, sees: impl Fn(&Scene) -> S) -> Fallible<Shapes> {
         self.coarsely(shot, cache, sees, |physics, cache| {
             let mut stage = self.set_up(shot, std::mem::take(physics), std::mem::take(cache))?;
-            let scene = stage.shapes(t)?;
+            let shapes = stage.shapes(t)?;
             (*physics, *cache) = (stage.physics, stage.cache);
-            Ok(scene)
+            Ok(shapes)
+        })
+    }
+
+    /// The same without the place, its lamps and a camera: only the things that the film itself has made, and no floor or wall
+    /// that they stand before.
+    pub fn bare<S: Fn(&Aabb) -> f32>(&self, shot: usize, t: f32, cache: &mut Cache, sees: impl Fn(&Scene) -> S) -> Fallible<Shapes> {
+        let now = self.shots[shot].start + t;
+        self.coarsely(shot, cache, sees, |physics, cache| {
+            let (mut b, mut m) = lay_out(self, shot, cache, now);
+            checked(&mut b)?;
+            physics.perform(now, Some(0.0), &mut m.all, &mut m.names);
+            let mut scene = m.all.into_scene(Scene::default());
+            leave_grounds(&mut scene.items);
+            Ok(Shapes { scene, names: m.names })
         })
     }
 
@@ -23,8 +72,8 @@ impl Film {
         shot: usize,
         cache: &mut Cache,
         sees: impl Fn(&Scene) -> S,
-        make: impl Fn(&mut Physics, &mut Cache) -> Fallible<Scene>,
-    ) -> Fallible<Scene> {
+        make: impl Fn(&mut Physics, &mut Cache) -> Fallible<Shapes>,
+    ) -> Fallible<Shapes> {
         cache.new_shot();
         cache.grain = Grain::rough();
         let (mut b, m) = lay_out(self, shot, cache, self.shots[shot].start);
@@ -38,23 +87,37 @@ impl Film {
             cache.new_shot();
             cache.grain = rough;
         }
-        let mut scene = make(&mut physics, cache)?;
-        if cache.grain.suit(sees(&scene)) {
+        let mut shapes = make(&mut physics, cache)?;
+        if cache.grain.suit(sees(&shapes.scene)) {
             cache.new_shot();
-            scene = make(&mut physics, cache)?;
+            shapes = make(&mut physics, cache)?;
         }
         cache.grain = Grain::default();
-        Ok(scene)
+        Ok(shapes)
+    }
+}
+
+/// Take out what is part of a place, though the film has made it as a thing.
+fn leave_grounds(items: &mut Vec<Item>) {
+    let board = |i: &Item| {
+        let (size, m) = (i.shape.bounds().size(), &i.xf[0]);
+        let s = v3(size.x * m.x.len(), size.y * m.y.len(), size.z * m.z.len());
+        let (thin, wide) = (s.x.min(s.y).min(s.z), s.max_comp());
+        (wide > VAST && wide > THIN * thin).then_some(wide)
+    };
+    let others = items.iter().filter(|i| !i.off_camera && board(i).is_none()).fold(Aabb::EMPTY, |all, i| all.union(&i.shape.bounds().transformed(&i.xf[0])));
+    if !others.is_empty() {
+        items.retain(|i| board(i).is_none_or(|wide| wide < LARGER * others.size().max_comp()));
     }
 }
 
 impl Stage<'_> {
     /// Everything `t` seconds into the shot, and the camera where it is then. Nothing moves in it.
-    fn shapes(&mut self, t: f32) -> Fallible<Scene> {
+    fn shapes(&mut self, t: f32) -> Fallible<Shapes> {
         // Water has a shape only while a shutter is open, be it for no time at all.
         let Instant { mut scene, names, rig, .. } = self.instant(t, Some(0.0))?;
         scene.camera = rig.camera(t, &rig, t, [rig.drift(&names, &self.first); 2]);
-        Ok(scene)
+        Ok(Shapes { scene, names })
     }
 }
 
@@ -73,7 +136,7 @@ mod tests {
             assert_eq!(scene.items.len(), lit.items.len());
             |b| if near(b) { 0.001 } else { f32::INFINITY }
         });
-        let plain = plain.unwrap();
+        let plain = plain.unwrap().scene;
         assert_eq!(plain.items.len(), lit.items.len());
         for (a, b) in plain.items.iter().zip(&lit.items) {
             let (seen, all) = (a.shape.bounds(), b.shape.bounds());
@@ -88,5 +151,39 @@ mod tests {
         // What is made with the same memory later is as fine as ever.
         let after = film.stage(0, cache).unwrap().scene(12).unwrap();
         assert!(after.items.iter().zip(&lit.items).all(|(a, b)| a.shape.mesh.p == b.shape.mesh.p));
+    }
+
+    /// A room has walls and a table, and by themselves things are where they stand on it.
+    #[test]
+    fn things_can_be_had_without_their_place() {
+        let film = Film::compile("cyl 3,10 at 5,0\nbox 4 on cyl\nlight softbox\nshot 1s on box\n").unwrap();
+        let mut cache = Cache::default();
+        let all = film.shapes(0, 0.0, &mut cache, |_| |_: &Aabb| 1.0).unwrap();
+        let bare = film.bare(0, 0.0, &mut cache, |_| |_: &Aabb| 1.0).unwrap();
+        let things = all.things();
+        let names: Vec<&str> = things.iter().map(|t| t.0.as_str()).collect();
+        assert!(names == ["cyl", "box"] && (things[1].1.lo.y - things[0].1.hi.y).abs() < 0.02, "{things:?}");
+        // The camera is on the box, and focused on its front.
+        assert!((all.subject() - things[1].1.center()).len() < 0.1, "{:?}", all.subject());
+        let (all, bare) = (all.scene, bare.scene);
+        assert!(bare.items.len() == 2 && all.items.len() > 2, "{} of {}", bare.items.len(), all.items.len());
+        for i in &bare.items {
+            assert!(all.items.iter().any(|a| a.id == i.id && a.xf[0] == i.xf[0]), "{:?}", i.xf[0]);
+        }
+    }
+
+    #[test]
+    fn a_floor_is_no_thing_as_long_as_there_are_others() {
+        let count = |text: &str| {
+            let film = Film::compile(&format!("void\n{text}\nshot 1s\n")).unwrap();
+            film.bare(0, 0.0, &mut Cache::default(), |_| |_: &Aabb| 1.0).unwrap().scene.items.len()
+        };
+        let (floor, wall) = ("box 900,6,700", "box 900,300,6 at 0,-300");
+        assert_eq!((count(floor), count(&format!("{floor}\n{wall}"))), (1, 2));
+        assert_eq!(count(&format!("{floor}\n{wall}\nball 20")), 1);
+        // A lamp that nobody sees is none of them.
+        assert_eq!(count(&format!("{floor}\npanel 60,40 nits 900 hidden at 0,250,300\nball 20")), 2);
+        // Not so what is no wider than a table, or what has hardly room for the rest.
+        assert_eq!((count("box 150,4,90\nball 2 on box"), count(&format!("{floor}\nbox 400,90,50 on box"))), (2, 2));
     }
 }

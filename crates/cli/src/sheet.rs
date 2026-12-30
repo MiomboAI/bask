@@ -208,7 +208,7 @@ impl Order<'_> {
 }
 
 pub fn look(args: &Args) -> Result<(), String> {
-    if args.on("plain") {
+    if plain::is_asked(args) {
         return plain::look(args);
     }
     let source = Source::open(args)?;

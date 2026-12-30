@@ -9,3 +9,4 @@ em-base.workspace = true
 em-field.workspace = true
 em-geo.workspace = true
 em-scene.workspace = true
+em-type.workspace = true

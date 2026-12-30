@@ -23,6 +23,7 @@ mod help;
 mod light;
 mod memory;
 mod metering;
+mod page;
 mod phrase;
 mod plain;
 mod report;

@@ -554,7 +554,22 @@ and between which depths it lies are all that is written down, eight blocks at a
 samples per pixel laid out, no two of them below one another. `ink` turns that into a row of the picture: every thing has
 one colour (`tones`), shaded by the way it faces, and a dark line runs where one thing ends, where a surface bends and
 where a part of it lies behind another. The back of a surface is painted only if one can see it: a mesh knows whether it
-is the whole surface of a body (`em-geo::whole`).
+is the whole surface of a body (`em-geo::whole`). Where lines lie so close that they would be one dark spot, as in grass, they
+fade: how much ink there is on a block is counted, and blocks with too much of it are painted again with thinner ink.
+
+What has no plain shape is given one. A thing that one sees through lies in a layer of its own over what hides everything
+(`shown`), up to three deep, as ice in water in a glass; however clear it is a veil shows that it is there, and a liquid that
+hides more than half is painted as if it were solid, in the colour of what gets through it (`tones`). What is cut out by its
+opacity hides as much as the mean of that, and cloth all of it. Flames, smoke and vapour get a body that ends where a tenth of
+their density is left (`clouds`). Haze, and what the camera is not to see, are left out.
+
+From a side (`sides`: front, right, back, left, top, bottom, or a corner) the lines of sight run side by side, and the picture
+is fitted to what the film makes, without its place and without floors and walls that reach far beyond the rest
+(`Film::bare`), with a scale. `cut` takes away what lies on one side of a plane, and fills what bodies it goes through: the
+edges that it leaves are closed by a sweep over their heights, where the winding is not zero. Triangles get lines by having
+different numbers (`wires`). Names stand on what is large enough for them, beside the rest, and never over one another
+(`names`); they are the names that `em check` tells. Letters are strokes laid over the finished rows (`marks`). A clear ground
+comes from painting twice, on black and on white: what differs is what is clear.
 
 Making shapes as fine as a film has them would take much longer than painting them. So `Film::shapes` lays a film out
 twice. At first every surface is within 2 mm of its place: that tells where the camera goes and how near everything is. Then

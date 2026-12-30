@@ -75,8 +75,11 @@ afar: if the film needs more, tell me instead of building it from shapes.
 3. Write film.em. Say little: whatever you leave out gets a sensible default.
 4. After every change read what each shot shows, in words: em check film.em
    Go on when the last line says ok. A landscape you have to look at.
-5. Make a sketch of every shot: em look film.em --quick --size 640 -o look.png
-   (An em older than 0.2.0 does not know --quick: put --spp 1 in its place.)
+5. See whether everything is where you want it, at once and without light:
+   em look film.em --plain --names
+   Things from four sides, with a scale: em look film.em --views
+   A sketch has the light too: em look film.em --quick --size 640 -o look.png
+   (An em older than 0.2.0 knows none of these: put --spp 1 in the place of --quick.)
    Open it and change film.em until all stands where it should. Then a picture:
    em look film.em --size 640 --spp 2 -o look.png
    The first is a draft, never the film. Change, check and look again, at that
@@ -151,6 +154,7 @@ What `em` can do:
 |---|---|
 | `em render film.em -o film.mp4` | the film in full HD, with sound; `--size 640 --draft` for a quick try |
 | `em look film.em -o sheet.png` | one picture of every shot; `--quick` for a sketch |
+| `em look film.em --plain` | the shapes at once, without their light; `--views` from four sides with a scale, `--cut x` cut open, `--names` with names |
 | `em check film.em` | what each shot shows, in words |
 | `em hear film.em -o film.wav` | the sound alone, and what is heard when |
 | `em save film.em mug.glb --only mug` | a thing of the film, or all of it, as a model for other programs, or a cut through it as a drawing |

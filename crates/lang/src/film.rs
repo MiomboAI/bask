@@ -39,6 +39,8 @@ mod plain;
 mod things;
 pub use things::There;
 
+pub use plain::Shapes;
+
 /// The standard library, written in the language itself, and what its files
 /// are about. Names that begin with `_` are of use only within it. A `static`,
 /// since a constant would be in the program once for every part that reads it.

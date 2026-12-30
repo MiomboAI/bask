@@ -2,7 +2,7 @@
 //! command lines are read by it, `em help` prints it, and what does not fit is
 //! answered from it.
 
-use crate::args::{Args, Form, FILE, FRAMES, HEIGHT, NAME, NAMES, PART, PATHS, SECOND, SECONDS, SIZE, WHOLE};
+use crate::args::{Args, Form, FILE, FRAMES, HEIGHT, NAME, NAMES, PART, PATHS, PLANE, SECOND, SECONDS, SIDE, SIZE, WHOLE};
 use crate::{bench, card, check, example, film, help, light, save, sheet, sound, words};
 use em_lang::nearest;
 
@@ -99,7 +99,13 @@ pub const COMMANDS: &[Command] = &[
             Opt::new("size", SIZE, "of every moment; otherwise 960 wide if it is only one, and 1600 shared by those side by side"),
             Opt::new("spp", PATHS, "paths of light per pixel, .25 .5 .75 or a whole number: more are cleaner and slower").or("24"),
             Opt::new("zoom", PART, "the middle K times as large, or a place X right of it and Y above, in halves of the picture"),
-            Opt::switch("plain", "shapes only, without the light of the film: at once"),
+            Opt::switch("plain", "the shapes without their light, at once"),
+            Opt::switch("views", "plain, from top, corner, front and right, without the place"),
+            Opt::new("from", SIDE, "plain, from one side"),
+            Opt::new("cut", PLANE, "plain, cut open at x, y or z, or in the middle"),
+            Opt::switch("wire", "plain, with all triangles"),
+            Opt::switch("names", "plain, with names"),
+            Opt::switch("clear", "plain, with a clear background"),
             Opt::switch("raw", "without the filter that takes out the noise"),
             Opt::switch("quick", "a sketch in a fraction of the time; a shot with haze, flames, much glass or grass gets a quarter of a path per pixel instead"),
             Opt::new("exact", WHOLE, "a reference to measure others by: no filter and no shortcuts, and other random numbers for every N"),

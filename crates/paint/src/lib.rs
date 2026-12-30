@@ -5,88 +5,225 @@
 //! That says nothing about how a film will look and takes a thousandth of the time.
 
 mod clip;
+mod clouds;
+mod cut;
 mod ink;
+mod marks;
+mod names;
 mod piece;
 mod raster;
+mod shown;
+mod sides;
 mod tones;
 mod view;
 
 pub use raster::ROWS;
+pub use sides::{Side, Sides};
 pub use view::{Lines, View};
 
-use em_base::LANES;
+use em_base::{Fx8, LANES, V3};
 use em_geo::Mesh;
-use em_scene::{Env, Scene};
-use ink::{Paints, BYTES};
+use em_scene::Scene;
+use clouds::clouds;
+use ink::{strength, Paints, BYTES};
+use marks::Mark;
 use raster::Raster;
-use tones::{tone, NOWHERE};
+use shown::shown;
+use std::array::from_fn;
+use std::ops::Range;
+use tones::{Look, NOWHERE};
 use view::Plate;
+
+/// What else is done with what is in a scene before it is painted.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct Style {
+    /// Everything on one side of a plane is taken away, the side of whoever looks: a direction, and how far from the origin the plane
+    /// lies in it.
+    pub cut: Option<(V3, f32)>,
+    /// Every triangle has lines around it.
+    pub wires: bool,
+    /// Where nothing is the picture is clear, so that it can be laid on another.
+    pub clear: bool,
+}
 
 /// A picture that is painted from the top down.
 pub struct Painter {
     w: usize,
-    raster: Raster,
+    h: usize,
+    clear: bool,
+    /// What hides everything behind it, and what one sees through, from the outermost to the innermost.
+    layers: Vec<Raster>,
     paints: Paints,
-    /// Room for a row of whole blocks.
-    row: Vec<u8>,
+    /// What is written over it.
+    marks: Vec<Mark>,
+    /// The rows that are painted together, in whole blocks.
+    band: Vec<u8>,
+    /// Which share of the samples of each block has ink on it, all rows of a band taken together, in the last one and in this. There
+    /// is one more on either side.
+    inked: [Vec<f32>; 2],
 }
 
 impl Painter {
     /// Get ready to paint what `scene` has in it, seen from `view`, `w` by `h` pixels large.
-    pub fn new(scene: &Scene, view: View, w: usize, h: usize) -> Painter {
-        let plate = Plate::new(view, w, h);
-        // What a film only has as a picture around it is there like everything else.
-        let around = match &scene.env {
-            Env::Backdrop(b) => &b.scene.items[..],
-            _ => &[],
-        };
-        let mut seen: Vec<_> = scene.items.iter().chain(around).filter(|i| !i.off_camera && !i.shape.mesh.p.is_empty()).filter_map(|i| Some((plate.sees(&i.shape.bounds().transformed(&i.xf[0]))?, i))).collect();
-        // What is added last is painted first, and hides the rest before that costs anything.
-        seen.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut raster = Raster::new(w, h);
+    pub fn new(scene: &Scene, view: View, style: &Style, w: usize, h: usize) -> Painter {
+        let mut looks = vec![Look { tone: NOWHERE, hides: 0.0 }];
+        let mut faces = vec![];
+        let clouds = clouds(scene);
+        let shown = shown(scene, &clouds, &view, style.cut, w, h);
+        let mut layers: Vec<Raster> = (0..=shown.iter().flat_map(|s| s.layers().max()).max().unwrap_or(0)).map(|_| Raster::new(w, h)).collect();
         // Mostly two triangles are one piece.
-        let sum = |count: fn(&Mesh) -> usize| seen.iter().map(|s| count(&s.1.shape.mesh)).sum::<usize>();
-        raster.expect(sum(|m| m.p.len() + LANES), sum(|m| m.tri.len() / 2));
-        let mut tones = vec![NOWHERE];
-        for (_, item) in seen {
-            let (first, bounds) = (tones.len() as u32, item.shape.bounds());
-            tones.extend(item.materials.iter().map(|m| tone(m, &bounds)));
-            let slots = item.materials.len() as u32;
-            // Whoever is outside of a body does not see it from within.
-            let both = plate.is_in(&bounds, &item.xf[0]) || !item.shape.is_whole();
-            plate.take(&item.shape.mesh, &item.xf[0], |s| Some(first + (s as u32).min(slots - 1)), both, &mut raster);
+        let sum = |count: fn(&Mesh) -> usize| shown.iter().map(|s| count(&s.item.shape.mesh)).sum::<usize>();
+        layers[0].expect(sum(|m| m.p.len() + LANES), sum(|m| m.tri.len() / 2));
+        let count = if style.wires { wires(shown.iter().map(|s| s.item.materials.len()).sum()) } else { 1 };
+        let plate = Plate::new(view, w, h);
+        for s in &shown {
+            let (mesh, first, slots) = (s.surface(), looks.len() as u32, s.looks.len() as u32);
+            let count = count.min(mesh.tri.len()).max(1) as u32;
+            (0..count).for_each(|_| looks.extend(&s.looks));
+            for layer in s.layers() {
+                let number = |t: usize| {
+                    let slot = s.slot(mesh, t);
+                    (s.layer(slot) == Some(layer)).then(|| first + t as u32 % count * slots + slot as u32)
+                };
+                plate.take(mesh, &s.item.xf[0], number, s.both, &mut layers[layer]);
+            }
+            if s.cut.as_ref().is_some_and(|c| !c.1.tri.is_empty()) {
+                faces.push(s);
+            }
         }
-        Painter { w, raster, paints: Paints::new(tones, view.depth(w)), row: vec![0; w.next_multiple_of(LANES) * 3] }
+        // Where bodies were cut their numbers are higher than all others.
+        let cuts = looks.len() as u32;
+        for (s, (_, face)) in faces.iter().filter_map(|s| Some((s, s.cut.as_ref()?))) {
+            let first = looks.len() as u32;
+            looks.extend(s.looks.iter().map(|l| Look { tone: tones::filled(&l.tone), hides: 1.0 }));
+            plate.take(face, &s.item.xf[0], |t| Some(first + s.slot(face, t) as u32), true, &mut layers[0]);
+        }
+        let blocks = layers[0].blocks();
+        Painter { w, h, clear: style.clear, layers, paints: Paints::new(&looks, cuts, view.depth(w)), marks: vec![], band: vec![0; ROWS * blocks * BYTES], inked: [vec![0.0; blocks + 2], vec![0.0; blocks + 2]] }
+    }
+
+    /// Have something written over the picture.
+    fn write(&mut self, mark: Mark) {
+        self.marks.push(mark);
+    }
+
+    /// Bytes of a pixel: red, green and blue, and how much it covers if where nothing is shall be clear.
+    pub fn bytes(&self) -> usize {
+        if self.clear { 4 } else { 3 }
     }
 
     /// Paint the next `ROWS` rows, or as many as there still are, into `out`, where one begins every `stride` bytes.
     pub fn paint(&mut self, out: &mut [u8], stride: usize) {
-        let Some(rows) = self.raster.band() else { return };
-        let blocks = self.raster.blocks();
-        for (row, out) in rows.zip(out.chunks_mut(stride)) {
-            let mut k = 0;
-            while k < blocks {
-                let (count, piece) = self.raster.run(row, k, self.paints.depth);
-                let to = &mut self.row[k * BYTES..(k + count.max(1)) * BYTES];
-                if count == 0 {
-                    let (lines, flat) = self.raster.lines(row, k);
-                    self.paints.edged(&lines, flat, to);
-                } else if piece.flat {
-                    self.paints.run(piece.what, to);
+        let mut rows = None;
+        self.layers.iter_mut().for_each(|l| rows = l.band());
+        let Some(rows) = rows else { return };
+        self.inked.swap(0, 1);
+        self.inked[1].fill(0.0);
+        // What shows of black and of white behind it tells how much a pixel covers.
+        let grounds = [[0.0, 0.0, 0.0, 1.0], [1.0; 4]];
+        for (k, ground) in if self.clear { &grounds[..] } else { &[NOWHERE] }.iter().enumerate() {
+            self.paints.lay_on(*ground);
+            self.strip(&rows, k == 0);
+            let wide = self.layers[0].blocks() * BYTES;
+            for (row, out) in rows.clone().zip(out.chunks_mut(stride)) {
+                let own = &mut self.band[row % ROWS * wide..][..self.w * 3];
+                self.marks.iter().for_each(|m| m.lay(row, own));
+                if self.clear {
+                    out.chunks_exact_mut(4).zip(own.chunks_exact(3)).for_each(|(px, c)| if k == 0 { px[..3].copy_from_slice(c) } else { uncover(px, c) });
                 } else {
-                    to.chunks_exact_mut(BYTES).zip(k..).for_each(|(to, k)| self.paints.even(piece.pixels((k * LANES) as f32, row as f32), to));
+                    out[..self.w * 3].copy_from_slice(own);
                 }
-                k += count.max(1);
             }
-            out[..self.w * 3].copy_from_slice(&self.row[..self.w * 3]);
         }
     }
+
+    /// Paint these rows side by side. If they are painted for the `first` time it is found out how much ink there is on them.
+    fn strip(&mut self, rows: &Range<usize>, first: bool) {
+        let blocks = self.layers[0].blocks();
+        for row in rows.clone() {
+            self.row(row, 0..blocks, Fx8::one(), first);
+        }
+        for k in 0..blocks {
+            let near = [0, 1].map(|b| from_fn(|l| self.inked[b][k + l]));
+            if strength(near, 0).min(strength(near, ROWS - 1)).least() < 1.0 {
+                rows.clone().for_each(|row| self.row(row, k..k + 1, strength(near, row % ROWS), false));
+            }
+        }
+    }
+
+    /// Paint these blocks of a row with ink that is so strong, and if they are to be `counted` keep in mind how much of it there was.
+    #[inline(always)]
+    fn row(&mut self, row: usize, of: Range<usize>, strong: Fx8, counted: bool) {
+        self.paints.begin(row);
+        let share = if counted { 1.0 / ROWS as f32 } else { 0.0 };
+        let mut k = of.start;
+        while k < of.end {
+            let (count, inked) = self.solid(row, k..of.end, strong);
+            self.inked[1][k + 1] += inked * share;
+            k += count;
+        }
+        for layer in (1..self.layers.len()).rev() {
+            let mut k = of.start;
+            while k < of.end {
+                let (count, inked) = self.clear(layer, row, k, strong);
+                self.inked[1][k + 1] += inked * share;
+                k += count;
+            }
+        }
+    }
+
+    /// Paint the first of these blocks of a row, or as many as show the same piece and nothing else. Tells how many those are, and
+    /// which share of the samples has ink on it.
+    #[inline(always)]
+    fn solid(&mut self, row: usize, of: Range<usize>, strong: Fx8) -> (usize, f32) {
+        let raster = &mut self.layers[0];
+        let (k, first) = (of.start, (row % ROWS * raster.blocks() + of.start) * BYTES);
+        let (count, piece) = raster.run(row, k, self.paints.depth);
+        let count = count.min(of.len());
+        let to = &mut self.band[first..first + count.max(1) * BYTES];
+        if count == 0 {
+            let (lines, flat) = raster.lines(row, k);
+            return (1, self.paints.edged(&lines, flat, strong, to));
+        }
+        if piece.flat && !self.paints.is_cut(piece.what) {
+            self.paints.run(piece.what, to);
+        } else {
+            to.chunks_exact_mut(BYTES).zip(k..).for_each(|(to, k)| self.paints.even(piece.pixels((k * LANES) as f32, row as f32), to));
+        }
+        (count, 0.0)
+    }
+
+    /// Lay what one sees through over a block, or pass by as many as have nothing of it.
+    #[inline(always)]
+    fn clear(&mut self, layer: usize, row: usize, k: usize, strong: Fx8) -> (usize, f32) {
+        let (count, piece) = self.layers[layer].run(row, k, self.paints.depth);
+        if count > 0 && piece.what == 0 {
+            return (count, 0.0);
+        }
+        let (clear, solid) = (self.layers[layer].lines(row, k).0, self.layers[0].lines(row, k).0);
+        let first = (row % ROWS * self.layers[0].blocks() + k) * BYTES;
+        (1, self.paints.over(&clear, &solid, strong, &mut self.band[first..first + BYTES]))
+    }
+}
+
+/// A pixel has the colour it had before black, and `white` is what it had before white: make it what it is by itself, and add how
+/// much it covers.
+fn uncover(px: &mut [u8], white: &[u8]) {
+    let covers = 255 - white[1].saturating_sub(px[1]) as u32;
+    px[..3].iter_mut().for_each(|v| *v = ((*v as u32 * 255 + covers / 2) / covers.max(1)).min(255) as u8);
+    px[3] = covers as u8;
+}
+
+/// How many numbers there are for the triangles of each of so many surfaces, so that two that share a side have different ones: all
+/// have to go into two bytes. In a mesh of rows neighbours are a row apart, and no row is as long as a prime number or a few of them.
+fn wires(surfaces: usize) -> usize {
+    [16381, 4093, 1021, 251, 61, 13].into_iter().find(|n| n * surfaces < 60000).unwrap_or(1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use em_base::{v3, Xf, V3};
+    use em_base::{v3, Xf};
     use em_field::Graph;
     use em_geo::{shapes, Shape};
     use em_scene::{Item, Material, Slot};
@@ -94,9 +231,14 @@ mod tests {
 
     /// Something of a colour, moved to its place.
     pub(crate) fn thing(mesh: Mesh, place: Xf, colour: [f32; 3]) -> Item {
-        let mut g = Graph::default();
-        let c = colour.map(|v| g.k(v));
-        let made = Material { program: g.compile(&c), slots: vec![Slot::ColorR, Slot::ColorG, Slot::ColorB], ..Material::default() };
+        holed(mesh, place, colour, 1.0)
+    }
+
+    /// The same if holes in it let something through.
+    fn holed(mesh: Mesh, place: Xf, [r, g, b]: [f32; 3], opacity: f32) -> Item {
+        let mut graph = Graph::default();
+        let c = [r, g, b, opacity].map(|v| graph.k(v));
+        let made = Material { program: graph.compile(&c), slots: vec![Slot::ColorR, Slot::ColorG, Slot::ColorB, Slot::Opacity], ..Material::default() };
         Item { shape: Arc::new(Shape::new(mesh)), xf: [place; 2], materials: vec![Arc::new(made)], id: 1, light: None, no_shadow: false, off_camera: false }
     }
 
@@ -114,7 +256,11 @@ mod tests {
 
     /// The colours of a picture, row by row.
     fn painted(items: Vec<Item>, view: View) -> Vec<[u8; 3]> {
-        let mut painter = Painter::new(&Scene { items, ..Scene::default() }, view, W, H);
+        styled(items, view, &Style::default())
+    }
+
+    fn styled(items: Vec<Item>, view: View, style: &Style) -> Vec<[u8; 3]> {
+        let mut painter = Painter::new(&Scene { items, ..Scene::default() }, view, style, W, H);
         let mut all = vec![0; W * H * 3];
         all.chunks_mut(ROWS * W * 3).for_each(|band| painter.paint(band, W * 3));
         all.as_chunks().0.to_vec()
@@ -124,10 +270,10 @@ mod tests {
     const BLUE: [f32; 3] = [0.02, 0.02, 0.6];
 
     fn is_red(c: [u8; 3]) -> bool {
-        c[0] > 90 && c[0] > 2 * c[2]
+        c[0] > 90 && c[0] > c[2].saturating_mul(2)
     }
     fn is_blue(c: [u8; 3]) -> bool {
-        c[2] > 90 && c[2] > 2 * c[0]
+        c[2] > 90 && c[2] > c[0].saturating_mul(2)
     }
     fn is_ink(c: [u8; 3]) -> bool {
         c.iter().all(|v| *v < 90)
@@ -179,6 +325,124 @@ mod tests {
         let mirror = Xf::scale(v3(-1.0, 1.0, 1.0));
         let place = Xf::translate(v3(7.0, -20.0, 0.0));
         assert!(painted(vec![thing(cube(40.0), place * mirror, RED)], from(60.0)) == painted(vec![thing(cube(40.0), place, RED)], from(60.0)));
+    }
+
+    /// Half a block with a hole in it, seen from in front.
+    #[test]
+    fn a_cut_takes_away_what_is_before_it_and_fills_the_rest() {
+        let ring = |s: f32| vec![(-s, -s), (s, -s), (s, s), (-s, s)];
+        let pipe = || shapes::extrude(&ring(20.0), &[ring(10.0)], 40.0, 0.0);
+        let far = || thing(cube(8.0), Xf::translate(v3(0.0, -4.0, -40.0)), BLUE);
+        let of = |cut: Option<(V3, f32)>| styled(vec![thing(pipe(), Xf::translate(v3(0.0, -20.0, 0.0)), RED), far()], from(60.0), &Style { cut, ..Style::default() });
+        let (whole, half) = (of(None), of(Some((V3::Z, 0.0))));
+        let row = |all: &[[u8; 3]]| all[H / 2 * W..(H / 2 + 1) * W].to_vec();
+        // The front of the block is 40 away and 20 wide on either side, the cut 60 away: a pixel is a 80th of that.
+        let (a, b) = (row(&whole), row(&half));
+        assert!(a[45..115].iter().all(|c| is_red(*c)), "{a:?}");
+        // The face of a wall is pale and hatched: every eighth pixel is darker.
+        let wall = &b[56..64];
+        let light = wall.iter().filter(|c| c[0] > 200 && c[1] > 100).count();
+        assert!(light == 7 && wall.iter().any(|c| c[0] < 160), "{wall:?}");
+        // One looks along the inner walls at what stands behind.
+        assert!(b[70..90].iter().all(|c| is_red(*c) || is_ink(*c) || *c == whole[0]) || b.iter().any(|c| is_blue(*c)), "{b:?}");
+        assert!(b[..50].iter().all(|c| *c == whole[0]));
+        // From behind the other half is taken away, and a plane that passes by takes nothing.
+        let behind = View { eye: Xf::translate(v3(0.0, 0.0, -60.0)) * Xf::rotate(V3::Y, std::f32::consts::PI), lines: Lines::Meeting(1.0) };
+        let back = styled(vec![thing(pipe(), Xf::translate(v3(0.0, -20.0, 0.0)), RED)], behind, &Style { cut: Some((V3::Z, 0.0)), ..Style::default() });
+        assert!(row(&back)[56..64].iter().filter(|c| c[0] > 200 && c[1] > 100).count() == 7);
+        assert!(of(Some((V3::Z, 50.0))) == whole);
+    }
+
+    #[test]
+    fn wires_run_along_every_triangle() {
+        let see = |wires: bool| styled(vec![thing(cube(40.0), Xf::translate(v3(0.0, -20.0, 0.0)), RED)], from(60.0), &Style { wires, ..Style::default() });
+        let (plain, wired) = (see(false), see(true));
+        // The front is two triangles: from corner to corner, 80 pixels wide and high, runs a line, and it is the only one.
+        for y in 10..80 {
+            let new: Vec<usize> = (45..115).filter(|x| plain[y * W + x] != wired[y * W + x]).collect();
+            assert!((1..4).contains(&new.len()) && new.last().unwrap() - new[0] < 3, "row {y}: {new:?}");
+        }
+        for (surfaces, n) in [(1, 16381), (4, 4093), (300, 61), (90000, 1)] {
+            assert_eq!(wires(surfaces), n);
+        }
+    }
+
+    /// Threads side by side, each of them less than a pixel wide: one sees their colour and not only ink.
+    #[test]
+    fn lines_too_close_to_be_told_apart_fade() {
+        let of = |step: f32| {
+            let threads = (0..(40.0 / step) as usize).map(|k| thing(shapes::rounded_box(v3(0.7 * step, 40.0, 1.0), 0.0, 1), Xf::translate(v3((k as f32 + 0.5) * step - 20.0, -20.0, 0.0)), RED));
+            painted(threads.collect(), from(60.0))
+        };
+        let mean = |all: &[[u8; 3]]| {
+            let part = (20..70).flat_map(|y| all[y * W + 55..y * W + 105].iter());
+            part.map(|c| c[0] as f32).sum::<f32>() / 2500.0
+        };
+        // A pixel is 0.75 cm there.
+        let (wide, fine) = (mean(&of(8.0)), mean(&of(0.8)));
+        assert!(fine > 0.75 * wide, "{fine} of {wide}");
+    }
+
+    /// Three boxes in one another, each of which hides four tenths of what is behind it, and something red in the middle.
+    #[test]
+    fn one_sees_through_what_is_clear() {
+        let block = |side: f32, z: f32, hides: f32| holed(cube(side), Xf::translate(v3(0.0, -0.5 * side, z)), [0.6, 0.6, 0.6], hides);
+        let red = || thing(cube(6.0), Xf::translate(v3(0.0, -3.0, 0.0)), RED);
+        let of = |items: Vec<Item>| painted(items, from(60.0));
+        let (bare, one) = (of(vec![red()]), of(vec![red(), block(20.0, 0.0, 0.4)]));
+        let all = of(vec![red(), block(20.0, 0.0, 0.4), block(40.0, 0.0, 0.4), block(30.0, 0.0, 0.4)]);
+        let hidden = of(vec![red(), block(20.0, 0.0, 1.0)]);
+        let middle = H / 2 * W + W / 2;
+        let grey = hidden[middle][1] as f32;
+        for (veiled, times) in [(&one, 1), (&all, 3)] {
+            let left = 0.6f32.powi(times);
+            for k in 0..3 {
+                let wanted = bare[middle][k] as f32 * left + grey * (1.0 - left);
+                assert!((veiled[middle][k] as f32 - wanted).abs() < 6.0, "{:?} through {times}, {wanted} wanted", veiled[middle]);
+            }
+        }
+        // Lines run along the edges of each of them, left and right: that of the outer one is 40 away from the middle.
+        let line = |x: usize| (x - 1..=x + 1).any(|x| is_ink(all[H / 2 * W + x]));
+        assert!(line(W / 2 - 40) && line(W / 2 + 40) && !line(W / 2 - 34), "{:?}", &all[H / 2 * W + 30..H / 2 * W + 60]);
+        // What stands in front of it is not touched.
+        let before = of(vec![thing(cube(6.0), Xf::translate(v3(0.0, -3.0, 30.0)), RED), block(20.0, 0.0, 0.4)]);
+        assert!(is_red(before[middle]) && before[middle] == of(vec![thing(cube(6.0), Xf::translate(v3(0.0, -3.0, 30.0)), RED)])[middle]);
+    }
+
+    /// Laid on the ground that a picture has otherwise, one with a clear ground is the same.
+    #[test]
+    fn a_picture_can_have_a_clear_ground() {
+        let items = || vec![thing(cube(20.0), Xf::translate(v3(-20.0, -10.0, 0.0)), RED), holed(cube(20.0), Xf::translate(v3(20.0, -10.0, 0.0)), [0.1, 0.5, 0.1], 0.4)];
+        let scene = Scene { items: items(), ..Scene::default() };
+        let mut painter = Painter::new(&scene, from(60.0), &Style { clear: true, ..Style::default() }, W, H);
+        painter.write(Mark::new(&vec![vec![[10.0, 10.5], [60.0, 10.5]]], 10.0, W, H));
+        let mut all = vec![0; W * H * 4];
+        all.chunks_mut(ROWS * W * 4).for_each(|band| painter.paint(band, W * 4));
+        let mut same = Painter::new(&scene, from(60.0), &Style::default(), W, H);
+        same.write(Mark::new(&vec![vec![[10.0, 10.5], [60.0, 10.5]]], 10.0, W, H));
+        let mut plain = vec![0; W * H * 3];
+        plain.chunks_mut(ROWS * W * 3).for_each(|band| same.paint(band, W * 3));
+        for (k, (px, c)) in all.chunks(4).zip(plain.chunks(3)).enumerate() {
+            let covers = px[3] as f32 / 255.0;
+            for l in 0..3 {
+                let laid = px[l] as f32 * covers + 255.0 * NOWHERE[l] * (1.0 - covers);
+                assert!((laid - c[l] as f32).abs() < 3.0, "{} {}: {px:?} for {c:?}", k % W, k / W);
+            }
+        }
+        let covers = |x: usize, y: usize| all[(y * W + x) * 4 + 3];
+        assert_eq!((covers(W - 1, H - 1), covers(W / 2 - 32, H / 2)), (0, 255));
+        assert!(covers(W / 2 + 32, H / 2).abs_diff(102) < 2 && covers(30, 10) == 255);
+    }
+
+    /// Where dense lines beside it make a part of the picture be painted again it stays where it was.
+    #[test]
+    fn what_is_clear_stays_there_beside_dense_lines() {
+        let pane = || holed(cube(40.0), Xf::translate(v3(10.0, -20.0, 0.0)), [0.6, 0.6, 0.6], 0.4);
+        let threads = (0..50).map(|k| thing(shapes::rounded_box(v3(0.5, 40.0, 1.0), 0.0, 1), Xf::translate(v3(k as f32 * 0.8 - 52.0, -20.0, 20.0)), RED));
+        let (alone, beside) = (painted(vec![pane()], from(60.0)), painted(threads.chain([pane()]).collect(), from(60.0)));
+        for y in 0..H {
+            assert_eq!(alone[y * W + 90..(y + 1) * W], beside[y * W + 90..(y + 1) * W], "row {y}");
+        }
     }
 
     #[test]
