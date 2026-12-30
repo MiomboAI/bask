@@ -13,6 +13,7 @@ const MOST: usize = 64;
 
 /// What a body lies within, and what is cut out of it where it is more than
 /// nothing, all in one graph.
+#[derive(Clone)]
 pub struct Functions {
     graph: Graph,
     lists: Vec<Vec<N>>,
@@ -42,9 +43,9 @@ impl Functions {
     }
 
     /// The body of this size, which stands on y = 0, with a net of cells of size
-    /// `res` where nothing else is known; 0 is a fineness that suits it. Faces
-    /// where something is cut away are in slot 1.
-    pub fn solid(&self, size: V3, res: f32) -> Result<Mesh, String> {
+    /// `res` where nothing else is known. With `leeway` it is made for a single
+    /// look. Faces where something is cut away are in slot 1.
+    pub fn solid(&self, size: V3, res: f32, leeway: f32) -> Result<Mesh, String> {
         let count = self.count();
         if self.lists[0].is_empty() {
             return Err("solid needs an expression over p that is negative inside".into());
@@ -54,8 +55,8 @@ impl Functions {
         }
         let half = v3(size.x * 0.5, 0.0, size.z * 0.5);
         let b = Aabb::new(-half, half + v3(0.0, size.y, 0.0));
-        let res = if res > 0.0 { res } else { size.max_comp() / 140.0 };
-        let m = nets::surface(b, res, &Formula::new(self, b));
+        let body = Formula::new(self, b);
+        let m = if leeway > 0.0 { nets::glanced(b, res, leeway, &body) } else { nets::surface(b, res, &body) };
         if m.is_full() {
             return Err(format!("it takes too long, or comes to more than {} triangles: res {} is coarser than now, or let less happen in it", Mesh::MOST, told(2.0 * res)));
         }

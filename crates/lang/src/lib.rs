@@ -18,6 +18,7 @@ pub mod cover;
 pub mod curve;
 pub mod film;
 pub mod forms;
+pub mod grain;
 pub mod group;
 pub mod holes;
 mod idle;

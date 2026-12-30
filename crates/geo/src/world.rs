@@ -4,6 +4,7 @@ mod pairs;
 
 use crate::bvh::{Bvh8, Lines, Moving, Ray, Rays};
 use crate::contact::{vertices, Vertex};
+use crate::few::Runs;
 use crate::mesh::Mesh;
 use crate::plain::Plain;
 use crate::Spring;
@@ -53,10 +54,13 @@ pub struct Shape {
     before: Before,
     /// What does for a few rays.
     plain: OnceLock<Plain>,
+    /// Whether it is made for a single look and not for light, and what serves
+    /// the few rays that ask how such a thing stands.
+    rough: bool,
+    runs: OnceLock<Runs>,
     /// Whether it is all of the surface of a body, once somebody wants to know.
     whole: OnceLock<bool>,
 }
-
 
 /// What a shape was before its corners moved. That one's index serves for this one as well,
 /// and once it has done so it is of no more use.
@@ -220,7 +224,7 @@ pub(crate) fn meet([v0, e1, e2]: [V3x8; 3], r: &Ray) -> (Mx8, Fx8, Fx8, Fx8) {
 impl Shape {
     pub fn new(mesh: Mesh) -> Shape {
         assert!(mesh.motion.is_empty() || mesh.motion.len() == mesh.p.len(), "one motion vector per vertex");
-        Shape { bounds: mesh.bounds(), mesh, key: OnceLock::new(), index: OnceLock::new(), before: Before::default(), plain: OnceLock::new(), whole: OnceLock::new() }
+        Shape { bounds: mesh.bounds(), mesh, key: OnceLock::new(), index: OnceLock::new(), before: Before::default(), plain: OnceLock::new(), rough: false, runs: OnceLock::new(), whole: OnceLock::new() }
     }
 
     /// By this one knows it again. Where it lies in memory tells nothing about it:
@@ -233,6 +237,21 @@ impl Shape {
     /// the mesh.
     pub fn known_by(self, key: u64) -> Shape {
         Shape { key: key.into(), ..self }
+    }
+
+    /// The same for a single look, if `so`: nobody follows light to it, and its
+    /// surface may be a little off its place.
+    pub fn roughly(self, so: bool) -> Shape {
+        Shape { rough: so, ..self }
+    }
+
+    pub fn is_rough(&self) -> bool {
+        self.rough
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_tree(&self) -> bool {
+        self.plain.get().is_some()
     }
 
     #[inline(always)]
@@ -264,7 +283,7 @@ impl Shape {
     /// new shape, unless neighbours have parted and it takes a new one.
     pub fn moved(self: &Arc<Shape>, mesh: Mesh) -> Shape {
         assert!(mesh.is_built_like(&self.mesh), "a shape moves, but stays the same shape");
-        Shape { before: Before(Mutex::new(Some(self.clone()))), ..Shape::new(mesh) }
+        Shape { before: Before(Mutex::new(Some(self.clone()))), ..Shape::new(mesh).roughly(self.rough) }
     }
 
     /// The same shape on its way to `end`, where it is when the shutter
@@ -291,6 +310,24 @@ impl Shape {
     /// See `Mesh::is_whole`.
     pub fn is_whole(&self) -> bool {
         *self.whole.get_or_init(|| self.mesh.is_whole())
+    }
+
+    /// How far along a ray, in object space, the first surface is when the
+    /// shutter opens, but for the last digit. If only a few ask that takes no
+    /// tree.
+    pub(crate) fn first(&self, mut ray: Ray) -> Option<f32> {
+        let far = ray.tmax;
+        let runs = self.runs.get_or_init(|| Runs::new(&self.mesh));
+        if runs.is_enough(self.mesh.tri.len()) {
+            let mut near = far;
+            self.plain().meet(&self.mesh, &mut ray, |t, _, _, _| {
+                near = near.min(t);
+                near
+            });
+        } else {
+            runs.first(&self.mesh, &mut ray);
+        }
+        (ray.tmax < far).then_some(ray.tmax)
     }
 
     /// Closest hit in object space at shutter time `s`: `(u, v, triangle)`,

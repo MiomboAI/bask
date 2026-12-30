@@ -84,9 +84,9 @@ impl Shapes {
         Some(s)
     }
 
-    fn keep(&mut self, key: u64, mesh: Mesh) -> Arc<Shape> {
-        self.held += mesh.tri.len();
-        let s = Arc::new(Shape::new(mesh).known_by(key));
+    fn keep(&mut self, key: u64, shape: Shape) -> Arc<Shape> {
+        self.held += shape.mesh.tri.len();
+        let s = Arc::new(shape.known_by(key));
         self.kept.insert(key, s.clone());
         s
     }
@@ -107,10 +107,10 @@ impl Shapes {
     /// Add what the object `id` looks like at this instant. It is always
     /// built from its first shape, never from the last one, so that a frame
     /// does not depend on which others were made before it.
-    fn pass(&mut self, key: u64, mesh: Mesh, id: u64) -> Arc<Shape> {
-        let s = match self.first.get(&id).filter(|f| f.mesh.is_built_like(&mesh)) {
-            Some(first) => first.moved(mesh),
-            None => Shape::new(mesh),
+    fn pass(&mut self, key: u64, shape: Shape, id: u64) -> Arc<Shape> {
+        let s = match self.first.get(&id).filter(|f| f.mesh.is_built_like(&shape.mesh)) {
+            Some(first) => first.moved(shape.mesh),
+            None => shape,
         };
         let s = Arc::new(s.known_by(key));
         if self.opening {
@@ -123,8 +123,8 @@ impl Shapes {
 }
 
 /// One mesh of all `parts`. Their `slots` tell under which number the materials
-/// of each go in it.
-fn joined(parts: &[Piece], slots: &[Vec<u8>]) -> Mesh {
+/// of each go in it. If one is only good for a single look, so are all.
+fn joined(parts: &[Piece], slots: &[Vec<u8>]) -> Shape {
     let mut mesh = Mesh::default();
     for (p, slots) in parts.iter().zip(slots) {
         let mut m = p.shape.mesh.clone();
@@ -132,12 +132,12 @@ fn joined(parts: &[Piece], slots: &[Vec<u8>]) -> Mesh {
         m.slot = (0..m.tri.len()).map(|t| slots[(m.slot_of(t) as usize).min(slots.len() - 1)]).collect();
         mesh.append(&m);
     }
-    mesh
+    Shape::new(mesh).roughly(parts.iter().any(|p| p.shape.is_rough()))
 }
 
 /// The same as a shape that there will be no second one of.
 pub(crate) fn alone(parts: &[Piece], slots: &[Vec<u8>]) -> Arc<Shape> {
-    Arc::new(Shape::new(joined(parts, slots)))
+    Arc::new(joined(parts, slots))
 }
 
 impl Builder<'_> {
@@ -232,11 +232,12 @@ impl Builder<'_> {
     /// Shape for `key`, generated on first use. Materials that bend it or have
     /// real relief move the mesh, so they are part of the key. The first one
     /// has the say about how it is bent: parts of one body stay together.
+    /// `make` also tells whether it is coarser than in a film.
     pub(crate) fn shape(
         &mut self,
         key: u64,
         mats: &[Mat],
-        make: impl FnOnce() -> std::result::Result<Mesh, String>,
+        make: impl FnOnce() -> std::result::Result<(Mesh, bool), String>,
     ) -> std::result::Result<Arc<Shape>, String> {
         let reliefs = || mats.iter().filter_map(|m| m.displace.as_ref());
         let bend = mats.first().and_then(|m| m.warp.as_ref());
@@ -244,23 +245,33 @@ impl Builder<'_> {
         if let Some(s) = self.cache.shapes.get(key) {
             return Ok(s);
         }
-        let mut mesh = make()?;
+        let leeway = self.cache.grain.leeway;
+        let rough = self.cache.grain.key(key);
+        if let Some(s) = self.cache.shapes.get(rough) {
+            self.cache.grain.coarse = true;
+            return Ok(s);
+        }
+        let (mut mesh, mut coarse) = make()?;
         if mesh.is_full() {
             return Err(format!("it comes to more than {} triangles: make fewer of it, or make it coarser", Mesh::MOST));
         }
         let more = mesh.tri.len() * if self.env.timed { STAGES } else { 1 };
         self.room(more, FEWER)?;
         if let Some(b) = bend {
-            mesh.fold(|s| bent(b, s));
+            mesh.fold(leeway, |s| bent(b, s));
         }
         if reliefs().next().is_some() {
-            mesh.displace(|s| relief(mats, s));
+            mesh.displace(leeway, |s| relief(mats, s));
         }
         if !mesh.mend(sizes::MOST) {
             return Err("nothing of it is within 100 km: its formula comes to no number, or to one far too large".into());
         }
+        coarse |= leeway > 0.0 && (bend.is_some() || reliefs().next().is_some());
+        self.cache.grain.coarse |= coarse;
+        let key = if coarse { rough } else { key };
+        let shape = Shape::new(mesh).roughly(leeway > 0.0);
         let (shapes, id) = (&mut self.cache.shapes, self.env.seed);
-        Ok(if self.env.timed { shapes.pass(key, mesh, id) } else { shapes.keep(key, mesh) })
+        Ok(if self.env.timed { shapes.pass(key, shape, id) } else { shapes.keep(key, shape) })
     }
 }
 
@@ -282,9 +293,9 @@ pub(crate) fn compiled(g: &Graph, outputs: &[N]) -> std::result::Result<Program,
     }
 }
 
-/// Bend a mesh by a program from `Builder::bend`.
-pub fn warp(mesh: &mut Mesh, bend: &Program) {
-    mesh.warp(|s| bent(bend, s));
+/// Bend a mesh by a program from `Builder::bend`, to within `leeway`.
+pub fn warp(mesh: &mut Mesh, bend: &Program, leeway: f32) {
+    mesh.warp(leeway, |s| bent(bend, s));
 }
 
 fn bent(bend: &Program, s: &Sites) -> Vec<[V3; 4]> {

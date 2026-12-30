@@ -167,7 +167,7 @@ impl Plain {
 
     /// `found(t, u, v, triangle)` for whatever a ray meets on its way. It returns up to
     /// where the ray still matters. Tells how many steps it took.
-    fn meet(&self, mesh: &Mesh, ray: &mut Ray, mut found: impl FnMut(f32, f32, f32, u32) -> f32) -> u32 {
+    pub fn meet(&self, mesh: &Mesh, ray: &mut Ray, mut found: impl FnMut(f32, f32, f32, u32) -> f32) -> u32 {
         self.tree.walk_wide(ray, astray(ray.o), |k, r| {
             let first = k as usize * self.full;
             let (there, [a, b, c]) = leaf(mesh, first, self.full);

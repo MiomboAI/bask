@@ -43,7 +43,10 @@ pub const FORMS: &[Prim] = &[
             let outline = a.rounded(open(&outline), a.num("corner"), true)?;
             let path: Vec<(V3, f32)> = path.into_iter().map(|[x, y, z, k]| (v3(x, y, z), k.max(0.0))).collect();
             let reach = outline.iter().map(|p| p.0.hypot(p.1)).fold(0.0, f32::max);
-            let (mesh, fault) = sweep(&outline, &a.outlines(&outline)?, &path, a.off(reach, a.segments(reach, 2.0 * reach)?));
+            let holes = a.outlines(&outline)?;
+            let (outline, path) = (a.outline(outline), a.course(path));
+            let (mesh, fault) = sweep(&outline, &holes, &path, a.off(reach, a.segments(reach, 2.0 * reach)?));
+            a.sure(fault.is_none())?;
             let wrong = match fault {
                 Some(Fault::Hole(0)) => Some("the outline crosses itself".into()),
                 Some(Fault::Hole(k)) => a.stray(k),
@@ -98,7 +101,7 @@ impl Builder<'_> {
         points.extend(all.solids().flat_map(|(p, xf)| p.shape.mesh.p.iter().map(move |q| xf.point(*q))));
         let mats = all.pieces.first().map_or(vec![], |p| vec![p.mats[0].clone()]);
         let key = points.iter().flat_map(|p| [p.x, p.y, p.z]).fold(hash::bytes64(HULL.as_bytes()), |k, v| hash::combine64(k, v.to_bits() as u64));
-        let shape = self.shape(key, &mats, || tight(&points)).map_err(failed)?;
+        let shape = self.shape(key, &mats, || Ok((tight(&points)?, false))).map_err(failed)?;
         Ok((self.piece(shape, mats.into()), got.place))
     }
 }

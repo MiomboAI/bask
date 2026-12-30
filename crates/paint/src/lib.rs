@@ -16,7 +16,7 @@ pub use view::{Lines, View};
 
 use em_base::LANES;
 use em_geo::Mesh;
-use em_scene::Scene;
+use em_scene::{Env, Scene};
 use ink::{Paints, BYTES};
 use raster::Raster;
 use tones::{tone, NOWHERE};
@@ -35,7 +35,12 @@ impl Painter {
     /// Get ready to paint what `scene` has in it, seen from `view`, `w` by `h` pixels large.
     pub fn new(scene: &Scene, view: View, w: usize, h: usize) -> Painter {
         let plate = Plate::new(view, w, h);
-        let mut seen: Vec<_> = scene.items.iter().filter(|i| !i.off_camera && !i.shape.mesh.p.is_empty()).filter_map(|i| Some((plate.sees(&i.shape.bounds().transformed(&i.xf[0]))?, i))).collect();
+        // What a film only has as a picture around it is there like everything else.
+        let around = match &scene.env {
+            Env::Backdrop(b) => &b.scene.items[..],
+            _ => &[],
+        };
+        let mut seen: Vec<_> = scene.items.iter().chain(around).filter(|i| !i.off_camera && !i.shape.mesh.p.is_empty()).filter_map(|i| Some((plate.sees(&i.shape.bounds().transformed(&i.xf[0]))?, i))).collect();
         // What is added last is painted first, and hides the rest before that costs anything.
         seen.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut raster = Raster::new(w, h);

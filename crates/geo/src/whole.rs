@@ -34,7 +34,7 @@ fn mark(p: V3) -> u64 {
 
 /// A number that stands for both of these in turn.
 #[inline(always)]
-fn mix(a: u64, b: u64) -> u64 {
+pub(crate) fn mix(a: u64, b: u64) -> u64 {
     let wide = (a ^ 0x9e37_79b9_7f4a_7c15) as u128 * (b ^ 0xd1b5_4a32_d192_ed03) as u128;
     (wide >> 64) as u64 ^ wide as u64
 }

@@ -33,6 +33,12 @@ impl Detail {
     fn of(size: f32, [coarse, fine, error]: [f32; 3]) -> Detail {
         Detail { coarse: (size / coarse).max(0.024), fine: (size / fine).max(0.01), error: (size / error).max(CLOSEST) }
     }
+
+    /// The same where the surface may be about so far from its place. Nobody can
+    /// tell of a dent where exactly it should be.
+    fn within(self, leeway: f32) -> Detail {
+        Detail { coarse: self.coarse.max(32.0 * leeway), fine: self.fine.max(24.0 * leeway), error: self.error.max(3.0 * leeway) }
+    }
 }
 
 /// Refining stops at this many triangles.
@@ -375,11 +381,12 @@ pub(crate) fn meet(planes: impl Iterator<Item = (V3, f32)>) -> V3 {
 
 impl Mesh {
     /// Move the surface outwards by `f` centimetres, refining it first where
-    /// the relief has detail.
-    pub fn displace(&mut self, f: impl Fn(&Sites) -> Vec<f32> + Sync) {
+    /// the relief has detail that `leeway`, also in centimetres, lets nobody
+    /// miss.
+    pub fn displace(&mut self, leeway: f32, f: impl Fn(&Sites) -> Vec<f32> + Sync) {
         let size = self.bounds().size().len();
         let mut r = Refiner::new(self);
-        let detail = Detail::of(size, [56.0, 700.0, 4000.0]);
+        let detail = Detail::of(size, [56.0, 700.0, 4000.0]).within(leeway);
         let h = r.follow(detail, &|s: &Sites| f(s).into_iter().map(|h| v3(h, 0.0, 0.0)).collect());
         let weld = r.weld;
         // Faces that meet in an edge each move along their own normal; the
@@ -428,17 +435,17 @@ impl Mesh {
         sum
     }
 
-    /// Bend the shape as a whole. `f` gives the new place of a point and how
-    /// it changes along x, y and z.
-    pub fn warp(&mut self, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync) {
-        self.reshape(f, Detail::of(self.bounds().size().len(), [32.0, 400.0, 2000.0]));
+    /// Bend the shape as a whole, to within `leeway`. `f` gives the new place
+    /// of a point and how it changes along x, y and z.
+    pub fn warp(&mut self, leeway: f32, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync) {
+        self.reshape(f, Detail::of(self.bounds().size().len(), [32.0, 400.0, 2000.0]).within(leeway));
     }
 
     /// The same for what has creases. An edge that runs across one makes it
     /// look sawn, so those are short, but half a millimetre will do.
-    pub fn fold(&mut self, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync) {
+    pub fn fold(&mut self, leeway: f32, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync) {
         let detail = Detail::of(self.bounds().size().len(), [32.0, 900.0, 8000.0]);
-        self.reshape(f, Detail { fine: detail.fine.max(0.04), error: detail.error.max(0.0025), ..detail });
+        self.reshape(f, Detail { fine: detail.fine.max(0.04), error: detail.error.max(0.0025), ..detail }.within(leeway));
     }
 
     fn reshape(&mut self, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync, detail: Detail) {
@@ -491,7 +498,7 @@ mod tests {
     fn a_relief_keeps_what_the_surface_was_like() {
         let ball = shapes::sphere(3.0, 24);
         let mut m = ball.clone();
-        m.displace(|s| s.p.iter().map(|p| 0.002 * (p.x * 9.0).sin()).collect());
+        m.displace(0.0, |s| s.p.iter().map(|p| 0.002 * (p.x * 9.0).sin()).collect());
         assert!(m.p.len() > ball.p.len());
         // A tenth of the turn between two sides, and what the waves add to it.
         let off = m.p.iter().zip(&m.n).map(|(p, n)| p.norm().dot(*n).min(1.0).acos()).fold(0.0, f32::max);
@@ -504,10 +511,10 @@ mod tests {
             s.p.iter().map(|p| if p.x > 0.0 { (p.x * 40.0).sin() * 0.03 * p.x } else { 0.0 }).collect()
         };
         let mut m = shapes::rounded_box(v3(2.0, 2.0, 2.0), 0.0, 1);
-        m.displace(relief);
+        m.displace(0.0, relief);
         assert!(closed(&m));
         let mut flat = shapes::rounded_box(v3(2.0, 2.0, 2.0), 0.0, 1);
-        flat.displace(|s| vec![0.0; s.p.len()]);
+        flat.displace(0.0, |s| vec![0.0; s.p.len()]);
         assert!(m.tri.len() * 2 > flat.tri.len() * 3, "{} vs {}", m.tri.len(), flat.tri.len());
     }
 
@@ -540,7 +547,7 @@ mod tests {
     #[test]
     fn a_displaced_box_keeps_its_corners() {
         let mut m = shapes::rounded_box(v3(2.0, 2.0, 2.0), 0.0, 1);
-        m.displace(|s| vec![0.1; s.p.len()]);
+        m.displace(0.0, |s| vec![0.1; s.p.len()]);
         assert!((m.bounds().size() - v3(2.2, 2.2, 2.2)).len() < 1e-3);
         for t in 0..m.tri.len() {
             let f = m.face_normal(t, 0.0).norm();
@@ -553,7 +560,7 @@ mod tests {
         let outline = [[0.0, 0.0], [4.9, 0.0], [5.75, 0.22], [6.02, 0.5], [5.88, 0.78], [5.0, 1.59], [0.0, 1.6]];
         let outline: Vec<(f32, f32)> = crate::profile::spline(&outline, 12).into_iter().map(|[r, y]| (r, y)).collect();
         let mut m = shapes::lathe(&outline, 96);
-        m.displace(|s| vec![0.1; s.p.len()]);
+        m.displace(0.0, |s| vec![0.1; s.p.len()]);
         let off = |p: &V3| {
             let q = v3(p.x.hypot(p.z), p.y, 0.0);
             let side = |s: &[(f32, f32)]| {
@@ -573,7 +580,7 @@ mod tests {
         let mut m = shapes::extrude(&outline, &[], 0.03, 0.0);
         let area = |m: &Mesh| (0..m.tri.len()).map(|t| m.face_normal(t, 0.0).len()).sum::<f32>();
         let before = area(&m);
-        m.displace(|s| vec![0.0; s.p.len()]);
+        m.displace(0.0, |s| vec![0.0; s.p.len()]);
         assert!(closed(&m) && (area(&m) / before - 1.0).abs() < 1e-3);
         assert!(m.tri.len() < 13_000, "{} triangles", m.tri.len());
     }
@@ -583,7 +590,7 @@ mod tests {
         // A roll of cloth: its course has far more corners than its length.
         let course: Vec<(f32, f32)> = (0..200).map(|i| (i as f32 * 0.05, 0.4 * (i as f32 * 0.1).sin())).collect();
         let mut m = shapes::band(&course, 10.0, 0.1);
-        m.warp(|s| s.p.iter().map(|&p| [p, V3::X, V3::Y, V3::Z]).collect());
+        m.warp(0.0, |s| s.p.iter().map(|&p| [p, V3::X, V3::Y, V3::Z]).collect());
         assert!(closed(&m) && m.tri.len() < 40_000, "{} triangles", m.tri.len());
     }
 
@@ -591,7 +598,7 @@ mod tests {
     fn warping_bends_places_and_normals_together() {
         // A flat strip rolled into an arc of radius 2.
         let mut m = shapes::plane(3.0, 1.0);
-        m.warp(|s| {
+        m.warp(0.0, |s| {
             let bend = |p: &V3| {
                 let (sn, cs) = (p.x / 2.0).sin_cos();
                 [v3(sn * (2.0 + p.y), cs * (2.0 + p.y), p.z), v3(cs, -sn, 0.0), v3(sn, cs, 0.0), V3::Z]

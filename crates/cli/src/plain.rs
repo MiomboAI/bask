@@ -6,8 +6,10 @@ use crate::phrase::short;
 use crate::sheet::{moments, told, ABREAST, ALONE};
 use crate::source::Source;
 use em_base::png::Png;
+use em_base::Aabb;
 use em_lang::Cache;
 use em_paint::{Painter, View, ROWS};
+use em_scene::Scene;
 use std::io::{self, Write};
 
 /// What has to do with light, of which there is none.
@@ -50,15 +52,21 @@ impl Page {
         let mut cache = Cache::default();
         for (s, times) in moments {
             let from = if args.on("shot") { 0.0 } else { film.before(s) };
-            let mut stage = film.stage(s, std::mem::take(&mut cache)).map_err(|e| source.report(e))?;
             for t in times {
                 let t = ((t * film.fps) as usize).min(film.frames(s) - 1) as f32 / film.fps;
-                let mut scene = stage.shapes(t).map_err(|e| source.report(e))?;
-                go_near(&mut scene.camera, &part);
-                painters.push(Painter::new(&scene, View::of(&scene.camera), w, h));
+                let view = |scene: &Scene| {
+                    let mut camera = scene.camera.clone();
+                    go_near(&mut camera, &part);
+                    View::of(&camera)
+                };
+                let sees = |scene: &Scene| {
+                    let view = view(scene);
+                    move |b: &Aabb| view.leeway(b, w, h)
+                };
+                let scene = film.shapes(s, t, &mut cache, sees).map_err(|e| source.report(e))?;
+                painters.push(Painter::new(&scene, view(&scene), w, h));
                 shows.push(format!("shot {} at {} s", s + 1, short(from + t)));
             }
-            cache = std::mem::take(&mut stage.cache);
         }
         Ok(Page { painters, shows, w, h, cols })
     }

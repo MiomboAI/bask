@@ -120,8 +120,9 @@ pub fn surface_at(m: &Mesh, xf: &Xf, t: usize, u: f32, v: f32) -> (V3, V3) {
     (xf.point(mix(&m.p)), xf.inverse().normal_by_inverse(mix(&m.n)).norm())
 }
 
-/// The shape with all dents pressed in, seen in the space `xf` leads to.
-pub fn dented(shape: &Shape, xf: &Xf, dents: &[Dent]) -> Arc<Shape> {
+/// The shape with all dents pressed in to within `leeway`, seen in the space
+/// `xf` leads to.
+pub fn dented(shape: &Shape, xf: &Xf, dents: &[Dent], leeway: f32) -> Arc<Shape> {
     let cell = dents.iter().fold(1e-3f32, |m, d| m.max(d.radius));
     let key = |p: V3| [p.x, p.y, p.z].map(|c| (c / cell).floor() as i32);
     let mut near: HashMap<[i32; 3], Vec<&Dent>> = HashMap::new();
@@ -139,6 +140,6 @@ pub fn dented(shape: &Shape, xf: &Xf, dents: &[Dent]) -> Arc<Shape> {
     };
     let mut m = shape.mesh.clone();
     let scale = xf.mean_scale().max(1e-6);
-    m.displace(|s| s.p.iter().map(|&p| -depth(xf.point(p)) / scale).collect());
-    Arc::new(Shape::new(m))
+    m.displace(leeway / scale, |s| s.p.iter().map(|&p| -depth(xf.point(p)) / scale).collect());
+    Arc::new(Shape::new(m).roughly(shape.is_rough()))
 }

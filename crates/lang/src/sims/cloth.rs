@@ -139,13 +139,13 @@ impl Builder<'_> {
                 // Something as large, for what stands on it.
                 let mut flat = shapes::plane(size[0], size[1]);
                 flat.transform(&(Xf::translate(v3(middle.x, b.hi.y, middle.z)) * to));
-                return Ok(flat);
+                return Ok((flat, false));
             }
             // One that is let go spreads out from where it hung.
             let aside = if dropped { 0.6 * size[0].max(size[1]) } else { 3.0 };
             let margin = v3(aside, 0.0, aside);
             let region = Aabb::new(v3(reach.lo.x, -1.0, reach.lo.z) - margin, v3(reach.hi.x, b.hi.y + 2.0, reach.hi.z) + margin);
-            Ok(rested(sheet, thick, &parts, region, net.is_some(), dropped))
+            Ok((rested(sheet, thick, &parts, region, net.is_some(), dropped), false))
         };
         let shape = self.shape(key, &[], lay).or_else(|e| err(at, e))?;
         let id = self.env.seed;

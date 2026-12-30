@@ -44,7 +44,7 @@ const STACK: usize = 256;
 
 /// A ray prepared for testing against the boxes of a node: it passes the plane
 /// `x = b` at distance `b * inv.x - o.x`.
-struct Slabs {
+pub(crate) struct Slabs {
     o: V3x8,
     inv: V3x8,
     /// Which of `Node::b` the ray meets first, per axis.
@@ -54,7 +54,7 @@ struct Slabs {
 
 impl Slabs {
     #[inline(always)]
-    fn new(r: &Ray) -> Slabs {
+    pub fn new(r: &Ray) -> Slabs {
         let inv = r.d.map(|d| 1.0 / if d.abs() < 1e-12 { 1e-12f32.copysign(d) } else { d });
         let near = [(inv.x < 0.0) as usize, 2 + (inv.y < 0.0) as usize, 4 + (inv.z < 0.0) as usize];
         Slabs { o: V3x8::splat(r.o * inv), inv: V3x8::splat(inv), near, tmin: Fx8::splat(r.tmin) }
@@ -63,7 +63,8 @@ impl Slabs {
     /// Children the ray crosses before `tmax`, one bit each, and the
     /// distances at which it enters them. `plane(k)` is `Node::b[k]`.
     #[inline(always)]
-    fn cross(&self, plane: impl Fn(usize) -> Fx8, tmax: Fx8) -> (u32, Fx8) {
+    pub fn cross(&self, plane: impl Fn(usize) -> Fx8, tmax: Fx8) -> (u32, Fx8) {
+
         let at = |far: usize| {
             let [x, y, z] = self.near.map(|k| plane(k ^ far));
             [x.mul_sub(self.inv.x, self.o.x), y.mul_sub(self.inv.y, self.o.y), z.mul_sub(self.inv.z, self.o.z)]

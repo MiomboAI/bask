@@ -68,13 +68,12 @@ impl Outline {
     /// Where the picture ends there is no outline.
     fn new(thing: &Solid, grid: &Grid) -> Outline {
         let (w, h) = (grid.w, grid.h);
-        let mut rays: Vec<usize> = grid.meet(thing).map(|m| m.0).collect();
-        let mut met = vec![false; w * h];
-        rays.iter().for_each(|&k| met[k] = true);
-        rays.retain(|&k| {
+        let met = grid.met(thing);
+        let ends = |&k: &usize| {
             let (x, y) = (k % w, k / w);
-            x > 0 && !met[k - 1] || x + 1 < w && !met[k + 1] || y > 0 && !met[k - w] || y + 1 < h && !met[k + w]
-        });
+            met[k] && (x > 0 && !met[k - 1] || x + 1 < w && !met[k + 1] || y > 0 && !met[k - w] || y + 1 < h && !met[k + w])
+        };
+        let rays: Vec<usize> = (0..w * h).filter(ends).collect();
         let mut near = vec![false; w * h];
         for &k in &rays {
             let (x, y) = (k % w, k / w);

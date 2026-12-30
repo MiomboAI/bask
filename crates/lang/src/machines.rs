@@ -45,13 +45,13 @@ pub const MACHINES: &[Prim] = &[
                 let mate = teeth_of(a, "mate")?;
                 let runs = Wheel { teeth: mate, r: r * mate as f32 / teeth as f32, ..whole };
                 let inside = runs.ring(teeth).ok_or_else(|| format!("a wheel of {mate} teeth does not turn in a ring of {teeth}"))?;
-                return a.pierced(&circle(2.0 * r - whole.ground() + a.num("rim")), Some(inside), h, round);
+                return a.pierced(circle(2.0 * r - whole.ground() + a.num("rim")), Some(inside), h, round);
             }
             let most = 0.99 * whole.ground();
             if let Some(hole) = a.holes.iter().find(|h| a.asked && h.at == [(0.0, 0.0)] && h.r > most) {
                 return Err(format!("hole {} reaches the teeth: {} is the most there", told(hole.r), told(most)));
             }
-            a.pierced(&whole.outline(), None, h, round)
+            a.pierced(whole.outline(), None, h, round)
         },
     },
     Prim {

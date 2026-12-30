@@ -59,10 +59,11 @@ impl Bend {
 }
 
 impl Mesh {
-    /// Work on it as part of a body so `high`, in whose space it lies as `xf` says.
-    pub fn bend(&mut self, how: Bend, high: f32, xf: &Xf) {
+    /// Work on it as part of a body so `high`, in whose space it lies as `xf` says,
+    /// to within `leeway` in its own.
+    pub fn bend(&mut self, how: Bend, high: f32, xf: &Xf, leeway: f32) {
         let back = xf.inverse();
-        self.warp(|s| {
+        self.warp(leeway, |s| {
             let one = |p: &V3| {
                 let [to, x, y, z] = how.at(xf.point(*p), high);
                 let along = |v: V3| back.vector(x * v.x + y * v.y + z * v.z);
@@ -82,7 +83,7 @@ mod tests {
 
     fn bent(m: &Mesh, how: Bend, high: f32) -> Mesh {
         let mut m = m.clone();
-        m.bend(how, high, &Xf::ID);
+        m.bend(how, high, &Xf::ID, 0.0);
         assert!(closed(&m), "{how:?} leaves it open");
         for t in 0..m.tri.len() {
             let n = m.face_normal(t, 0.0);
@@ -122,8 +123,8 @@ mod tests {
         own.transform(&xf.inverse());
         for how in [Bend::Twist(2.0), Bend::Over(1.0), Bend::Taper(0.4)] {
             let (mut a, mut b) = (part.clone(), own.clone());
-            a.bend(how, 15.0, &Xf::ID);
-            b.bend(how, 15.0, &xf);
+            a.bend(how, 15.0, &Xf::ID, 0.0);
+            b.bend(how, 15.0, &xf, 0.0);
             b.transform(&xf);
             let (a, b) = (a.bounds(), b.bounds());
             assert!((a.lo - b.lo).len() < 0.02 && (a.hi - b.hi).len() < 0.02, "{how:?}: {a:?} {b:?}");

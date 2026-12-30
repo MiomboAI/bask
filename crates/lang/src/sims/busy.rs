@@ -58,7 +58,7 @@ impl Builder<'_> {
             return Ok(());
         }
         let cache = take(self.cache);
-        (self.cache.shapes, self.cache.coarse) = (cache.shapes.clone(), cache.coarse);
+        (self.cache.shapes, self.cache.coarse, self.cache.grain) = (cache.shapes.clone(), cache.coarse, cache.grain.clone());
         let (errors, deferred) = (take(&mut self.errors), take(&mut self.deferred));
         let (worn, standing) = (self.worn.clone(), self.standing.clone());
         let (things, rounds, refused) = (self.things, self.rounds, self.refused);

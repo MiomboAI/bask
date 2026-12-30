@@ -13,6 +13,7 @@ use crate::cover;
 use crate::error::{err, nearest, Error, Result};
 use crate::eval::{named_color, Env, Held, Sides, Var, Voice, MIXED};
 use crate::forms::HULL;
+use crate::grain::Grain;
 use crate::group::{Group, Piece, Solid};
 use crate::idiom;
 use crate::lamps;
@@ -89,6 +90,7 @@ pub struct Cache {
     pub flocks: HashMap<u64, Rc<Flock>>,
     /// Open water, by `sea` statement.
     pub seas: HashMap<u64, Rc<Swell>>,
+    pub grain: Grain,
 }
 
 impl Cache {
@@ -411,6 +413,10 @@ impl<'a> Builder<'a> {
                 return Ok(());
             }
         }
+        let whole = self.depth == self.level;
+        if whole {
+            self.cache.grain.begin(id);
+        }
         self.depth += 1;
         let before = std::mem::replace(&mut self.env.timed, false);
         let made = self.placed(c, at, support, names).and_then(|m| self.fits(m, at, names));
@@ -427,6 +433,9 @@ impl<'a> Builder<'a> {
                 return Err(e);
             }
         };
+        if whole {
+            self.cache.grain.done(id, &made.all);
+        }
         if !made.all.set {
             words.push(LAST);
         }
@@ -601,7 +610,9 @@ impl<'a> Builder<'a> {
         let g = self.block(&c.body, Some(&base), inner);
         let dents = base.dents.take();
         if !dents.is_empty() {
-            own.pieces.iter_mut().for_each(|p| p.shape = cover::dented(&p.shape, &p.xf, &dents));
+            let grain = &mut self.cache.grain;
+            grain.coarse |= grain.leeway > 0.0;
+            own.pieces.iter_mut().for_each(|p| p.shape = cover::dented(&p.shape, &p.xf, &dents, grain.leeway));
         }
         (g, base)
     }
@@ -668,9 +679,17 @@ impl<'a> Builder<'a> {
         if let Some(done) = self.env.recall(self.cache.defs.get(&key)) {
             return Ok(done);
         }
+        let rough = self.cache.grain.key(key);
+        if let Some(done) = self.env.recall(self.cache.defs.get(&rough)) {
+            self.cache.grain.coarse = true;
+            return Ok(done);
+        }
         let timed_args = bound.timed;
         let before = self.env.note();
+        let others = std::mem::replace(&mut self.cache.grain.coarse, false);
         let built = self.within(def, bound, at, |b| Ok(b.block(&def.body, None, &mut Names::new())));
+        let coarse = self.cache.grain.coarse;
+        self.cache.grain.coarse |= others;
         let reads = self.env.noted(before);
         let Within { made: group, timed, worn } = built?;
         if timed || timed_args {
@@ -680,7 +699,7 @@ impl<'a> Builder<'a> {
         let made = Rc::new(fuse(group, own, |parts, slots| self.cache.shapes.join(parts, slots)));
         self.room(0, FEWER).or_else(|e| err(at, e))?;
         let done = (made, Rc::new(worn));
-        self.cache.defs.insert(key, Held { made: done.clone(), reads });
+        self.cache.defs.insert(if coarse { rough } else { key }, Held { made: done.clone(), reads });
         Ok(done)
     }
 
@@ -875,12 +894,12 @@ impl<'a> Builder<'a> {
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
         let want: Vec<_> = wants(p.params).chain([(WARP.to_string(), Want::Field)]).collect();
         let got = self.arguments(p.name, &want, p.points, args, names)?;
-        let (asked, still) = (self.is_authors(), !self.env.timed);
+        let (asked, still, leeway) = (self.is_authors(), !self.env.timed, self.cache.grain.leeway);
         if asked {
             p.params.iter().try_for_each(|(n, d)| got.check(n, Measure::built_in(n, *d), None))?;
             got.points.iter().try_for_each(|q| sizes::check("a point", q, Measure::Place, None, at, false))?;
         }
-        let mut a = prims::Args { points: got.points, traced: got.traced, holes: got.holes, asked, still, coarse: self.cache.coarse, ..Default::default() };
+        let mut a = prims::Args { points: got.points, traced: got.traced, holes: got.holes, asked, still, coarse: self.cache.coarse, leeway, ..Default::default() };
         for (n, d) in p.params {
             match (got.vals.get(*n), d) {
                 (Some(v), D::Req | D::Size) => a.vals.insert(n.to_string(), sizes::no_less(v)),
@@ -914,11 +933,12 @@ impl<'a> Builder<'a> {
         key = a.functions.as_ref().map_or(key, |f| hash::combine64(key, f.key()));
         key = bend.as_ref().map_or(key, |f| hash::combine64(key, f.key()));
         let make = || {
-            let mut m = (p.make)(&a)?;
+            let (mut m, mut fewer) = a.make(p)?;
             if let Some(b) = &bend {
-                shape::warp(&mut m, b);
+                shape::warp(&mut m, b, leeway);
+                fewer |= leeway > 0.0;
             }
-            Ok(m)
+            Ok((m, fewer))
         };
         let failed = |msg| Error { span: at, msg };
         let inner = p.params.iter().filter(|(_, d)| matches!(d, D::Mat)).filter_map(|(n, _)| got.parts.get(*n));

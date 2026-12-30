@@ -39,7 +39,6 @@ mod plain;
 mod things;
 pub use things::There;
 
-
 /// The standard library, written in the language itself, and what its files
 /// are about. Names that begin with `_` are of use only within it. A `static`,
 /// since a constant would be in the program once for every part that reads it.
@@ -470,6 +469,11 @@ impl Film {
     pub fn stage(&self, shot: usize, mut cache: Cache) -> Fallible<Stage<'_>> {
         cache.new_shot();
         let physics = rehearse(self, shot, &mut cache)?;
+        self.set_up(shot, physics, cache)
+    }
+
+    /// The same once it is known what the physics do.
+    fn set_up(&self, shot: usize, physics: Physics, mut cache: Cache) -> Fallible<Stage<'_>> {
         let Shot { start, dur, .. } = self.shots[shot];
         let (mut b, mut m) = lay_out(self, shot, &mut cache, start);
         let script = m.names.clone();

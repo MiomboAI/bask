@@ -107,7 +107,7 @@ impl Builder<'_> {
                 (e.len / (40.0 * px * long)).max(outline).max(shading)
             };
             let heights = |p: &[V3], s: &[f32]| l.heights(p, |k| s[k]).iter().zip(p).map(|(h, p)| h + end.rise(*p + at)).collect();
-            Ok(terrain(REACH, MOST, &heights, &excess))
+            Ok((terrain(REACH, MOST, &heights, &excess), false))
         };
         Ok(Piece {
             shape: self.shape(key, &[], mesh).map_err(|msg| Error { span: l.at, msg })?,

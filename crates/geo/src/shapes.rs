@@ -272,6 +272,23 @@ pub struct Seat {
     pub funnel: bool,
 }
 
+/// By how much the edges of such a body can be rounded, `r` at the most.
+pub fn rounding(outline: &[P2], holes: &[Vec<P2>], seats: &[Option<Seat>], h: f32, r: f32) -> f32 {
+    let loops = wound(outline, holes);
+    if loops[0].len() < 3 { r } else { above(&loops, seats, h.max(0.0), r).1 }
+}
+
+/// These outlines at the upper end, where some are as wide as their seats, and by
+/// how much the edges at both ends can be rounded.
+fn above(loops: &[Vec<P2>], seats: &[Option<Seat>], h: f32, r: f32) -> (Vec<Vec<P2>>, f32) {
+    let seat = |k: usize| k.checked_sub(1).and_then(|k| *seats.get(k)?);
+    let upper: Vec<Vec<P2>> = loops.iter().enumerate().map(|(k, o)| seat(k).map_or_else(|| o.clone(), |s| within(o, s.by))).collect();
+    let high = seats.iter().flatten().fold(h * 0.5, |high, s| high.min(h - s.deep).min(if s.funnel { h } else { s.deep }));
+    let r = room(loops, r.min(high).max(0.0));
+    let r = if seats.is_empty() { r } else { room(&upper, r) };
+    (upper, r)
+}
+
 /// The same with a seat in those of the holes that are given one.
 pub fn sunk(outline: &[P2], holes: &[Vec<P2>], seats: &[Option<Seat>], h: f32, r: f32) -> Prism {
     let mut m = Mesh::default();
@@ -281,12 +298,7 @@ pub fn sunk(outline: &[P2], holes: &[Vec<P2>], seats: &[Option<Seat>], h: f32, r
         return Prism { mesh: m, fault: Some(0), round: r };
     }
     let seat = |k: usize| k.checked_sub(1).and_then(|k| *seats.get(k)?);
-    let upper: Vec<Vec<P2>> = loops.iter().enumerate().map(|(k, o)| seat(k).map_or_else(|| o.clone(), |s| within(o, s.by))).collect();
-    let high = seats.iter().flatten().fold(h * 0.5, |high, s| high.min(h - s.deep).min(if s.funnel { h } else { s.deep }));
-    let mut r = room(&loops, r.min(high).max(0.0));
-    if !seats.is_empty() {
-        r = room(&upper, r);
-    }
+    let (upper, r) = above(&loops, seats, h, r);
     for (k, (o, wide)) in loops.iter().zip(&upper).enumerate() {
         let Some(s) = seat(k) else {
             wall(&mut m, o, (0.0, r), (h, r));

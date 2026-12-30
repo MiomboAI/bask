@@ -135,6 +135,7 @@ impl Builder<'_> {
         let small = low && size.x < HANDY.x && size.z < HANDY.z;
         let (stand, rest) = named(STAND, &def.body);
         let (shade, rest) = named(SHADE, &rest);
+        let before = self.cache.grain.lots();
         let Within { made: mut set, .. } = self.within(&def, bound, at, |b| {
             let mut names = Names::new();
             b.scenery = true;
@@ -174,6 +175,7 @@ impl Builder<'_> {
         set.group.transform(&pose);
         set.stand.transform(&pose);
         set.shades.iter_mut().for_each(|s| s.pose = pose * s.pose);
+        self.cache.grain.moved(before, &pose);
         Ok(set)
     }
 

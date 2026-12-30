@@ -84,6 +84,11 @@ impl Order {
         }
     }
 
+    /// Whether it stays as it is.
+    pub fn rests(&self) -> bool {
+        matches!(&self.task, Task::Still(f) if f.quiet())
+    }
+
     /// Whether it is something dropped, which is nowhere until its turn comes.
     fn falls(&self) -> bool {
         matches!(&self.task, Task::Body(b) if b.hidden)
@@ -135,7 +140,7 @@ impl Physics {
         bakes: &mut Bakes,
         mut layout: impl FnMut(f32) -> Result<Group, Vec<Error>>,
     ) -> Result<Physics, Vec<Error>> {
-        if first.sims.iter().all(|o| matches!(&o.task, Task::Still(f) if f.quiet())) {
+        if first.sims.iter().all(Order::rests) {
             return Ok(Physics::default());
         }
         let (mut paths, mut spouts): (HashMap<u64, Vec<Xf>>, HashMap<u64, Vec<V3>>) = Default::default();

@@ -7,7 +7,7 @@ use crate::sims::Order;
 use crate::vista::Vista;
 use em_base::simd::Ix8;
 use em_base::{hash, par, v3, Aabb, Fx8, Xf, Xf8, LANES, V3, V3x8};
-use em_geo::{Hit, PlainWorld, Ray, Rays, Shape};
+use em_geo::{Few, Hit, PlainWorld, Ray, Rays, Shape};
 use em_scene::{Cue, Item, Light, LightShape, Scene, Volume};
 use std::array::from_fn;
 use std::cell::{OnceCell, RefCell};
@@ -88,7 +88,7 @@ impl Group {
         }
         let done: Vec<Vec<Arc<Shape>>> = par::map(jobs.len(), |i| {
             let (shape, lot, ks) = &jobs[i];
-            shape.mesh.all_coarser(ks, *lot).into_iter().map(|m| Arc::new(Shape::new(m))).collect()
+            shape.mesh.all_coarser(ks, *lot).into_iter().map(|m| Arc::new(Shape::new(m).roughly(shape.is_rough()))).collect()
         });
         let mut places = places.into_iter().map(|(job, at)| done[job][at].clone());
         let mut now = |p: &Piece| Piece { shape: places.next().expect("every piece was made"), ..p.clone() };
@@ -270,6 +270,8 @@ pub struct Solid {
     /// The point it is modelled around.
     pub origin: V3,
     world: OnceCell<PlainWorld>,
+    /// What serves the few rays that ask about something rough.
+    few: OnceCell<Option<Few>>,
     /// Lowest and highest points all over its footprint, and those that stand
     /// out farthest in any direction.
     feet: OnceCell<Vec<V3>>,
@@ -299,17 +301,17 @@ impl Solid {
             Some(v) if group.pieces.is_empty() => Aabb::new(v.at, v.at),
             _ => group.bounds().union(&reach),
         };
-        let (world, feet, peaks, outline) = Default::default();
-        Rc::new(Solid { bounds, group, origin, world, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default(), covered: RefCell::default() })
+        let (world, few, feet, peaks, outline) = Default::default();
+        Rc::new(Solid { bounds, group, origin, world, few, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default(), covered: RefCell::default() })
     }
 
     /// What `whole` is when only the points of `outline` matter for its size.
     pub fn part(whole: &Solid, outline: Vec<V3>) -> Rc<Solid> {
         let mut bounds = Aabb::EMPTY;
         outline.iter().for_each(|p| bounds.grow(*p));
-        let (world, feet, peaks) = Default::default();
+        let (world, few, feet, peaks) = Default::default();
         let (group, outline) = (whole.group.clone(), OnceCell::from(outline));
-        Rc::new(Solid { bounds, origin: bounds.center(), group, world, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default(), covered: RefCell::default() })
+        Rc::new(Solid { bounds, origin: bounds.center(), group, world, few, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default(), covered: RefCell::default() })
     }
 
     /// Its surface as it is by now.
@@ -439,13 +441,26 @@ impl Solid {
 
     /// Distance along `d` from `o` to the first surface.
     pub fn cast(&self, o: V3, d: V3) -> Option<f32> {
-        Some(self.world().far(endless(o, d))).filter(|t| t.is_finite())
+        match self.few() {
+            Some(few) => few.first(o, d),
+            None => Some(self.world().far(endless(o, d))).filter(|t| t.is_finite()),
+        }
     }
 
     /// The same for rays side by side, but for rounding. Those that meet nothing go on
     /// forever.
     pub fn cast_together(&self, rays: Rays) -> [f32; LANES] {
         self.world().hit_together(rays).map(|h| h.t)
+    }
+
+    /// Whether it is made for a single look and not for a film.
+    pub fn is_rough(&self) -> bool {
+        self.few().is_some()
+    }
+
+    fn few(&self) -> Option<&Few> {
+        let of = || Few::new(self.group.solids().map(|(p, xf)| (p.shape.clone(), xf)));
+        self.few.get_or_init(|| self.group.solids().any(|(p, _)| p.shape.is_rough()).then(of)).as_ref()
     }
 
     /// The piece that a ray meets first, and how far away.

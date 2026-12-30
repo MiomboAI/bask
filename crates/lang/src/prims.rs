@@ -11,10 +11,11 @@ use crate::solid::Functions;
 use crate::value::Val;
 use em_base::{v3, Xf, V3};
 use em_field::Program;
-use em_geo::profile::{crossing, fillet, pieces, shell, spline, spline3, unseen, Rounded, P2};
+use em_geo::profile::{crossing, fillet, glanced, pieces, shell, spline, spline3, unseen, Rounded, P2};
 use em_geo::beads::{self, Bead};
 use em_geo::shapes::{self, Seat};
 use em_geo::Mesh;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
@@ -52,7 +53,7 @@ pub struct Prim {
 }
 
 /// Evaluated arguments of one primitive.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Args {
     pub vals: HashMap<String, Val>,
     pub points: Vec<Vec<f32>>,
@@ -70,7 +71,14 @@ pub struct Args {
     pub fields: HashMap<String, Program>,
     /// Those of all parameters that take one or more.
     pub functions: Option<Functions>,
+    /// How far the surface may be from where it should be, cm, and whether
+    /// that made anything coarser than it is in a film.
+    pub leeway: f32,
+    pub fewer: Cell<bool>,
 }
+
+/// What has no more sides than these has them for all to see.
+const FACETS: usize = 12;
 
 impl Args {
     pub(crate) fn num(&self, n: &str) -> f32 {
@@ -146,40 +154,79 @@ impl Args {
     /// so that it is as wide as it should be along both axes: fine enough for
     /// close-ups, unless it is only sketched.
     pub(crate) fn segments(&self, r: f32, size: f32) -> Result<usize, String> {
-        match self.num("seg") {
-            0.0 => Ok((pieces(r, TAU, unseen(size)) / if self.coarse { 2 } else { 1 }).max(24).next_multiple_of(4)),
-            n if self.asked && !(3.0..=1024.0).contains(&n) => Err(format!("seg {n}: what is round has 3 to 1024 sides")),
-            n => Ok((n as usize).clamp(3, 1024)),
-        }
+        let fine = match self.num("seg") {
+            0.0 => (pieces(r, TAU, unseen(size)) / if self.coarse { 2 } else { 1 }).max(24).next_multiple_of(4),
+            n if self.asked && !(3.0..=1024.0).contains(&n) => return Err(format!("seg {n}: what is round has 3 to 1024 sides")),
+            n => (n as usize).clamp(3, 1024),
+        };
+        Ok(self.enough(fine, self.few(r).max(FACETS)))
     }
     /// How far a round thing of radius `r` with `seg` sides may lie off its
-    /// course: as far as it does around, where its sides are straight.
+    /// course: as far as it does around, where its sides are straight. With
+    /// leeway its course has been thinned before.
     pub(crate) fn off(&self, r: f32, seg: usize) -> f32 {
-        if self.still { r * (1.0 - (PI / seg as f32).cos()) } else { 0.0 }
+        if self.still && self.leeway == 0.0 { r * (1.0 - (PI / seg as f32).cos()) } else { 0.0 }
     }
     /// What an outline of radii and heights makes when it turns.
-    fn turned(&self, outline: &[P2]) -> Result<Mesh, String> {
+    fn turned(&self, outline: Vec<P2>) -> Result<Mesh, String> {
         let r = outline.iter().fold(0.0f32, |m, q| m.max(q.0));
-        let seg = self.segments(r, (2.0 * r).max(extent(outline)))?;
-        Ok(shapes::turned(outline, seg, self.off(r, seg)))
+        let seg = self.segments(r, (2.0 * r).max(extent(&outline)))?;
+        Ok(shapes::turned(&self.outline(outline), seg, self.off(r, seg)))
     }
     /// What stands on `outline`, less the holes in it, its edges as `round` as they
     /// should be if they have room for that.
-    fn prism(&self, outline: &[P2], height: f32, round: f32) -> Result<Mesh, String> {
+    fn prism(&self, outline: Vec<P2>, height: f32, round: f32) -> Result<Mesh, String> {
         self.pierced(outline, None, height, round)
     }
     /// The same with one more hole, which is its own.
-    pub(crate) fn pierced(&self, outline: &[P2], own: Option<Vec<P2>>, height: f32, round: f32) -> Result<Mesh, String> {
-        let mut holes = self.outlines(outline)?;
-        holes.extend(own);
-        let body = shapes::sunk(outline, &holes, &self.seats(height)?, height, round);
+    pub(crate) fn pierced(&self, outline: Vec<P2>, own: Option<Vec<P2>>, height: f32, round: f32) -> Result<Mesh, String> {
+        let mut holes = self.outlines(&outline)?;
+        holes.extend(own.map(|o| self.outline(o)));
+        let (outline, seats, edge) = (self.outline(outline), self.seats(height)?, self.edge(round));
+        let body = shapes::sunk(&outline, &holes, &seats, height, edge);
+        self.sure(body.fault.is_none())?;
         if let Some(stray) = body.fault.and_then(|k| self.stray(k)) {
             return Err(stray);
         }
-        if self.asked && body.round < 0.995 * self.num("round") {
-            return Err(format!("round {} finds no room: {} is the most there", told(self.num("round")), told(body.round)));
+        // Whether there is room for it counts where it is left out, too.
+        let asked = if self.asked { self.num("round") } else { 0.0 };
+        let most = if asked > edge { shapes::rounding(&outline, &holes, &seats, height, asked) } else { body.round };
+        if most < 0.995 * asked {
+            return Err(format!("round {} finds no room: {} is the most there", told(asked), told(most)));
         }
         Ok(body.mesh)
+    }
+    /// What turns out wrong may be so only for lack of a finer outline. Then
+    /// it is made once more.
+    pub(crate) fn sure(&self, right: bool) -> Result<(), String> {
+        if right || self.leeway == 0.0 { Ok(()) } else { Err("too coarse".into()) }
+    }
+    /// As `fine` as in a film, or as `few` as the leeway allows.
+    fn enough<T: PartialOrd>(&self, fine: T, few: T) -> T {
+        let less = self.leeway > 0.0 && few < fine;
+        self.fewer.set(self.fewer.get() || less);
+        if less { few } else { fine }
+    }
+    /// The fewest sides that the leeway allows something round of radius `r`.
+    fn few(&self, r: f32) -> usize {
+        pieces(r, TAU, self.leeway).next_multiple_of(4)
+    }
+    /// A line that does without the points that nobody would miss.
+    fn thin<const D: usize>(&self, line: Vec<[f32; D]>) -> Vec<[f32; D]> {
+        let few = glanced(&line, self.leeway);
+        self.fewer.set(self.fewer.get() || few.len() < line.len());
+        few
+    }
+    pub(crate) fn outline(&self, p: Vec<P2>) -> Vec<P2> {
+        self.thin(p.into_iter().map(|(x, y)| [x, y]).collect()).into_iter().map(|[x, y]| (x, y)).collect()
+    }
+    pub(crate) fn course(&self, p: Vec<(V3, f32)>) -> Vec<(V3, f32)> {
+        self.thin(p.into_iter().map(|(p, r)| [p.x, p.y, p.z, r]).collect()).into_iter().map(|[x, y, z, r]| (v3(x, y, z), r)).collect()
+    }
+    /// The radius of a rounded edge: none if the edge stands out by less than
+    /// anybody can see where it is left sharp.
+    fn edge(&self, r: f32) -> f32 {
+        self.enough(r, if 0.5 * r > self.leeway { r } else { 0.0 })
     }
     /// The outlines of its holes, which are in what stands on this one.
     pub(crate) fn outlines(&self, around: &[P2]) -> Result<Vec<Vec<P2>>, String> {
@@ -203,6 +250,14 @@ impl Args {
     pub(crate) fn stray(&self, k: usize) -> Option<String> {
         let h = self.holes.get(k.checked_sub(1)?).filter(|_| self.asked)?;
         Some(format!("the hole at {},{} runs over the edge or into another one, or lies outside", told(h.at[0].0), told(h.at[0].1)))
+    }
+    /// The shape, and whether it is coarser than in a film. What cannot be made so
+    /// coarsely is made as a film has it, or else it is told what is wrong with it.
+    pub fn make(&self, p: &Prim) -> Result<(Mesh, bool), String> {
+        match (p.make)(self) {
+            Err(_) if self.leeway > 0.0 => (p.make)(&Args { leeway: 0.0, ..self.clone() }).map(|m| (m, false)),
+            made => made.map(|m| (m, self.fewer.get())),
+        }
     }
 }
 
@@ -251,9 +306,11 @@ pub const PRIMS: &[Prim] = &[
             }
             if !a.holes.is_empty() {
                 let (x, z) = (s.x * 0.5, s.z * 0.5);
-                return a.prism(&fillet(&[(-x, -z), (x, -z), (x, z), (-x, z)], r, true).p, s.y, r);
+                return a.prism(fillet(&[(-x, -z), (x, -z), (x, z), (-x, z)], r, true).p, s.y, r);
             }
-            Ok(shapes::rounded_box(s, r, 4))
+            let r = a.edge(r);
+            let steps = if r > 0.0 { a.enough(4, a.few(r).div_ceil(8)) } else { 0 };
+            Ok(shapes::rounded_box(s, r, steps))
         },
     },
     Prim {
@@ -277,7 +334,7 @@ pub const PRIMS: &[Prim] = &[
             let hole = match &a.holes[..] {
                 [] => 0.0,
                 [h] if h.at == round.at && h.sunk.is_none() => h.r,
-                _ if top == r => return a.prism(&round.outline(a.segments(r, h.max(2.0 * r))?), h, edge),
+                _ if top == r => return a.prism(round.outline(a.segments(r, h.max(2.0 * r))?), h, edge),
                 _ => return Err("what is narrower at the top has one plain hole, in the middle".into()),
             };
             if a.asked && hole > 0.0 && hole >= r.min(top) {
@@ -285,8 +342,8 @@ pub const PRIMS: &[Prim] = &[
             }
             let i = hole.min(r.min(top) * 0.99);
             match i > 0.0 {
-                true => a.turned(&a.ring(&[(i, 0.0), (r, 0.0), (top, h), (i, h)], edge)?),
-                false => a.turned(&a.rounded(&[(0.0, 0.0), (r, 0.0), (top, h), (0.0, h)], edge, false)?),
+                true => a.turned(a.ring(&[(i, 0.0), (r, 0.0), (top, h), (i, h)], edge)?),
+                false => a.turned(a.rounded(&[(0.0, 0.0), (r, 0.0), (top, h), (0.0, h)], edge, false)?),
             }
         },
     },
@@ -362,7 +419,7 @@ pub const PRIMS: &[Prim] = &[
         name: "disc",
         params: &[("radius", Req), ("hole", Much(0.0)), ("seg", Num(0.0))],
         points: false,
-        make: |a| a.turned(&[(a.num("radius"), 0.0), (a.num("hole"), 0.0)]),
+        make: |a| a.turned(vec![(a.num("radius"), 0.0), (a.num("hole"), 0.0)]),
     },
     Prim {
         name: "sheet",
@@ -401,7 +458,7 @@ pub const PRIMS: &[Prim] = &[
             } else {
                 p = a.rounded(&p, round, false)?;
             }
-            a.turned(&p)
+            a.turned(p)
         },
     },
     Prim {
@@ -420,7 +477,7 @@ pub const PRIMS: &[Prim] = &[
                 let s = spline(&raw, 10);
                 p = s[20..20 + n * 10].iter().map(|q| (q[0], q[1])).collect();
             }
-            a.prism(&a.rounded(&p, a.num("corner"), true)?, a.num("height"), a.num("round"))
+            a.prism(a.rounded(&p, a.num("corner"), true)?, a.num("height"), a.num("round"))
         },
     },
     Prim {
@@ -438,7 +495,7 @@ pub const PRIMS: &[Prim] = &[
                 let raw: Vec<[f32; 2]> = p.iter().map(|p| [p.0, p.1]).collect();
                 p = spline(&raw, 10).into_iter().map(|[x, y]| (x, y)).collect();
             }
-            Ok(shapes::band(&p, a.num("width"), a.num("thick")))
+            Ok(shapes::band(&a.outline(p), a.num("width"), a.num("thick")))
         },
     },
     Prim {
@@ -453,7 +510,8 @@ pub const PRIMS: &[Prim] = &[
             let p = if a.on("straight") || a.traced || p.len() == 2 { p } else { spline3(&p, 12) };
             let r = p.iter().fold(0.0f32, |m, q| m.max(q.1));
             let seg = if a.on("seg") { a.segments(r, 2.0 * r)? } else { (12.0 + 14.0 * r.sqrt()).min(64.0) as usize };
-            Ok(shapes::tube(&p, a.num("flat").max(0.01), seg, a.off(r, seg)))
+            let seg = a.enough(seg, a.few(r));
+            Ok(shapes::tube(&a.course(p), a.num("flat").max(0.01), seg, a.off(r, seg)))
         },
     },
     Prim {
@@ -464,6 +522,7 @@ pub const PRIMS: &[Prim] = &[
             let s = a.size("size");
             let f = a.fields.get("field").ok_or("height needs an expression over p, like fbm(p*.1)*5")?;
             let n = ((s.x / a.res(s.x / 512.0, limits::ridges(s.x, s.y))?) as usize).clamp(2, 4096);
+            let n = a.enough(n, (s.x / (7.0 * a.leeway)) as usize + 16);
             let nz = ((n as f32 * s.y / s.x) as usize).clamp(2, 4096);
             let pts: Vec<V3> = (0..=nz)
                 .flat_map(|j| (0..=n).map(move |i| (i, j)))
@@ -482,9 +541,13 @@ pub const PRIMS: &[Prim] = &[
         points: false,
         make: |a| {
             let functions = a.functions.as_ref().ok_or("solid takes expressions over p")?;
-            let s = a.size("size");
-            let finest = limits::net([s.x, s.y, s.z], functions.count() + 1, functions.time());
-            functions.solid(s, a.res(s.max_comp() / 140.0, finest)?)
+            let size = a.size("size");
+            let most = size.max_comp();
+            let finest = limits::net([size.x, size.y, size.z], functions.count() + 1, functions.time());
+            let res = a.res(most / 140.0, finest)?;
+            // Fewer and larger cells, though not so large that a part of it is missed.
+            let res = most / a.enough(most / res, (most / (16.0 * a.leeway)).max(24.0));
+            functions.solid(size, res, if a.fewer.get() { a.leeway } else { 0.0 })
         },
     },
 ];

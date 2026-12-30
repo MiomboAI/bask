@@ -305,6 +305,36 @@ pub fn fewest(n: usize, fits: impl Fn(usize, usize) -> bool) -> Vec<usize> {
     kept
 }
 
+/// Bends up to this much, radians, are smooth to the eye.
+const SMOOTH: f32 = 0.6;
+/// No more points in a row are left out.
+const ROW: usize = 64;
+
+/// The same line for a glance at it, within `by` of all its points. What is round stays round, unless it is too small for
+/// anybody to tell, and the points at which it goes farthest along an axis stay where they are.
+pub fn glanced<const D: usize>(pts: &[[f32; D]], by: f32) -> Vec<[f32; D]> {
+    let n = pts.len();
+    if by <= 0.0 || n < 3 {
+        return pts.to_vec();
+    }
+    let less = |a: usize, b: usize| -> [f32; D] { std::array::from_fn(|k| pts[a][k] - pts[b][k]) };
+    let dot = |a: &[f32; D], b: &[f32; D]| (0..D).map(|k| a[k] * b[k]).sum::<f32>();
+    let mut stays = vec![false; n];
+    for k in 0..D {
+        let ends = (0..n).fold([0, 0], |[lo, hi], i| [if pts[i][k] < pts[lo][k] { i } else { lo }, if pts[i][k] > pts[hi][k] { i } else { hi }]);
+        ends.into_iter().for_each(|i| stays[i] = true);
+    }
+    // Whether the line may run straight from one point to another, if none between them is too far off.
+    let may = |from: usize, to: usize| {
+        let bends = || {
+            let (along, a, b) = (less(to, from), less(from + 1, from), less(to, to - 1));
+            dot(&along, &along) > 9.0 * by * by && dot(&a, &b) < SMOOTH.cos() * (dot(&a, &a) * dot(&b, &b)).sqrt()
+        };
+        to - from <= ROW && !stays[from + 1..to].contains(&true) && !bends()
+    };
+    thinned(pts, by, may).into_iter().map(|i| pts[i]).collect()
+}
+
 /// Convenience for tubes: spline through points with radii.
 pub fn spline3(pts: &[(V3, f32)], per: usize) -> Vec<(V3, f32)> {
     let raw: Vec<[f32; 4]> = pts.iter().map(|(p, r)| [p.x, p.y, p.z, *r]).collect();
@@ -336,6 +366,32 @@ mod tests {
             let square = [(0.0, 0.0), (0.5, 0.0), (0.5, 0.5), (0.0, 0.5)].map(|p| (p.0 + at, p.1 + at));
             assert_eq!(area(&square), 0.5, "{at}");
         }
+    }
+
+    #[test]
+    fn a_line_with_fewer_points_runs_where_it_did() {
+        // Up a wall, over a round rim and down a wave, all of it told by far more points than it takes.
+        let mut line: Vec<[f32; 2]> = (0..50).map(|i| [0.0, i as f32 * 0.2]).collect();
+        line.extend((0..=60).map(|i| (std::f32::consts::PI * i as f32 / 60.0).sin_cos()).map(|(s, c)| [2.0 - 2.0 * c, 10.0 + 2.0 * s]));
+        line.extend((1..200).map(|i| i as f32 * 0.1).map(|x| [4.0 + 0.3 * x, 10.0 + (x * 0.5).sin() * 0.4]));
+        for (by, most) in [(0.01, 80), (0.05, 40), (0.3, 20)] {
+            let few = glanced(&line, by);
+            assert!(few.len() < most && few.first() == line.first() && few.last() == line.last(), "{} points for {by}", few.len());
+            for p in &line {
+                let gap = |s: &[[f32; 2]]| {
+                    let (a, b) = ([s[1][0] - s[0][0], s[1][1] - s[0][1]], [p[0] - s[0][0], p[1] - s[0][1]]);
+                    let t = ((a[0] * b[0] + a[1] * b[1]) / (a[0] * a[0] + a[1] * a[1])).clamp(0.0, 1.0);
+                    (b[0] - a[0] * t).hypot(b[1] - a[1] * t)
+                };
+                let off = few.windows(2).map(gap).fold(f32::MAX, f32::min);
+                assert!(off < by * 1.01, "{p:?} is {off} away from it, for {by}");
+            }
+            let top = |l: &[[f32; 2]]| l.iter().fold(0.0f32, |m, p| m.max(p[1]));
+            assert_eq!(top(&few), top(&line));
+        }
+        assert_eq!(glanced(&line, 0.0).len(), line.len());
+        // Corners are corners.
+        assert_eq!(glanced(&[[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 1.0], [2.0, 2.0]], 0.1), [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0]]);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 mod measure;
 
-use em_base::{v3, V3};
+use em_base::{v3, Aabb, V3};
 use em_geo::Mesh;
 use em_lang::{Cache, Film};
 use measure::{closed, items, volume, whole};
@@ -324,5 +324,44 @@ fn a_formula_may_come_to_no_number_at_a_point() {
         let all = items.iter().flat_map(|i| i.shape.mesh.p.iter().chain(&i.shape.mesh.n));
         assert!(!items.is_empty() && all.into_iter().all(|v| v.is_finite()), "{thing}");
         assert!(items.iter().all(|i| i.shape.bounds().size().max_comp() <= 2e7), "{thing}");
+    }
+}
+
+/// From a point to a triangle.
+fn gap(p: V3, [a, b, c]: [V3; 3]) -> f32 {
+    let side = |a: V3, b: V3| {
+        let d = b - a;
+        (p - a - d * ((p - a).dot(d) / d.len2().max(1e-12)).clamp(0.0, 1.0)).len()
+    };
+    let n = (b - a).cross(c - a);
+    let over = [(a, b), (b, c), (c, a)].iter().all(|(a, b)| (*b - *a).cross(p - *a).dot(n) >= 0.0);
+    if over && n.len2() > 1e-12 { ((p - a).dot(n) / n.len()).abs() } else { side(a, b).min(side(b, c)).min(side(c, a)) }
+}
+
+/// What is made for one look has far fewer triangles, and hardly one of them is
+/// farther from where it belongs than that look allows.
+#[test]
+fn a_shape_is_as_coarse_as_one_may_make_it() {
+    let most = 0.05;
+    for (src, times) in [
+        ("box 8,5,6 round 1", 1.0),
+        ("cyl 3,8 top 4 round .3", 1.0),
+        ("lathe smooth 0,0 3,0 4,2 2.5,6 3,8 0,8", 2.0),
+        ("extrude smooth 0,0 8,0 8,5 4,9 0,5 height 2 round .3 hole 4,4,1", 2.0),
+        ("tube 0,0,0 5,4,0 9,0,3 radius .8", 2.0),
+        ("height 20,20 sin(p.x*.5)*2", 1.0),
+        ("solid 8,8,8 len(p-(0,4,0))-3.5", 1.1),
+        // Where a dent should be is not told as exactly.
+        ("box 2,10,2 warp (p.x+sin(p.y*.3)*2,p.y,p.z)", 4.0),
+        ("mat lumpy : clay\n  displace = noise(p*.6)*.6\nball 4 lumpy", 4.0),
+    ] {
+        let film = Film::compile(&format!("{src}\nvoid")).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        let fine = &items(src)[0].shape.mesh;
+        let few = film.shapes(0, 0.0, &mut Cache::default(), |_| |_: &Aabb| most).unwrap();
+        let few = &few.items[0].shape.mesh;
+        assert!(few.tri.len() * 2 < fine.tri.len(), "{src}: {} of {}", few.tri.len(), fine.tri.len());
+        let off = |p: &V3| (0..few.tri.len()).map(|t| gap(*p, few.corners(t, 0.0))).fold(f32::MAX, f32::min);
+        let worst = fine.p.iter().step_by(fine.p.len() / 500 + 1).map(off).fold(0.0, f32::max);
+        assert!(worst < 1.05 * times * most, "{src}: {worst} off, {} of {} triangles", few.tri.len(), fine.tri.len());
     }
 }

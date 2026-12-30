@@ -13,6 +13,8 @@ const NEAR: f32 = 0.1;
 /// Corners up to so many pixels away have their places told exactly enough; triangles that reach farther are cut
 /// at the edge of the picture first.
 const FAR: f32 = 8192.0;
+/// A surface that lies only this share of a pixel from where it should be looks as if it were there.
+const UNSEEN: f32 = 0.25;
 /// By how much the way that a surface faces at the fourth corner of a piece may differ from what the other three
 /// say: too little to be seen.
 const BEND: f32 = 0.04;
@@ -37,6 +39,38 @@ impl View {
     /// What the camera of a film sees when the shutter opens, through a lens without faults.
     pub fn of(camera: &Camera) -> View {
         View { eye: camera.xf[0].inverse(), lines: Lines::Meeting(camera.half_width()) }
+    }
+
+    /// How far from its place, in cm, the surface of something inside of a box may be before anybody sees it in a picture `w` by `h`
+    /// pixels large: there is no end to it if nothing of the box is in the picture.
+    pub fn leeway(&self, b: &Aabb, w: usize, h: usize) -> f32 {
+        let high = h as f32 / w as f32;
+        let planes = self.sides(high);
+        let corners = b.corners().map(|p| self.eye.point(p));
+        let inside = |s: &(V3, f32), p: &V3| s.0.dot(*p) + s.1 >= 0.0;
+        if b.is_empty() || planes.iter().any(|s| corners.iter().all(|p| !inside(s, p))) {
+            return f32::INFINITY;
+        }
+        let nearest = |all: &mut dyn Iterator<Item = V3>| all.fold(f32::INFINITY, |near, p| near.min(-p.z));
+        let far = match self.lines {
+            Lines::Parallel(..) => 1.0,
+            _ if b.holds(self.eye.inverse().o) => NEAR,
+            _ if planes.iter().all(|s| corners.iter().all(|p| inside(s, p))) => nearest(&mut corners.into_iter()),
+            // What of its sides is in the picture.
+            _ => nearest(&mut (0..6).flat_map(|k| {
+                let (over, [u, v]) = ((k & 1) << (k / 2), [1 << ((k / 2 + 1) % 3), 1 << ((k / 2 + 2) % 3)]);
+                let side = [0, u, u | v, v].map(|c| Point { p: corners[over | c], right: 0.0, up: 0.0 });
+                clipped(&side, &planes).into_iter().map(|q| q.p)
+            })),
+        };
+        UNSEEN * 2.0 * self.half() / w as f32 * far.max(NEAR)
+    }
+
+    /// Half the width of the picture: at unit distance where the lines of sight meet.
+    fn half(&self) -> f32 {
+        match self.lines {
+            Lines::Meeting(half) | Lines::Parallel(half, _) => half,
+        }
     }
 
     /// How far a step between two pixels has to go to be an edge.
@@ -95,10 +129,7 @@ pub(crate) struct Plate {
 
 impl Plate {
     pub fn new(view: View, w: usize, h: usize) -> Plate {
-        let half = match view.lines {
-            Lines::Meeting(half) | Lines::Parallel(half, _) => half,
-        };
-        Plate { view, middle: [w as f32 * 0.5, h as f32 * 0.5], scale: w as f32 * 0.5 / half, high: h as f32 / w as f32, depth: view.depth(w) }
+        Plate { view, middle: [w as f32 * 0.5, h as f32 * 0.5], scale: w as f32 * 0.5 / view.half(), high: h as f32 / w as f32, depth: view.depth(w) }
     }
 
     /// Where eight points are, and how near. Those behind the eye have a nearness below nothing.
@@ -228,5 +259,45 @@ impl Plate {
     pub fn sees(&self, b: &Aabb) -> Option<f32> {
         let b = b.transformed(&self.view.eye);
         (!b.is_empty() && self.view.sees(&b, self.high)).then_some(b.hi.z)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::v3;
+
+    /// Whatever is in a box, and wherever: moved by as much as it may be off its place it stays where it was in the picture, or
+    /// nearly so.
+    #[test]
+    fn what_is_off_by_less_than_its_leeway_looks_as_if_it_were_in_its_place() {
+        let eye = Xf::translate(v3(3.0, 40.0, 90.0)) * Xf::rotate(V3::Y, 0.3) * Xf::rotate(V3::X, -0.4);
+        for (lines, small) in [(Lines::Meeting(0.5), 0.1), (Lines::Parallel(30.0, 60.0), 0.5)] {
+            let view = View { eye: eye.inverse(), lines };
+            let plate = Plate::new(view, 640, 360);
+            let at = |p: V3| plate.place(V3x8::splat(view.eye.point(p))).to_lanes()[0];
+            let (mut most, mut out) = (0.0f32, 0);
+            for k in 0..60 {
+                // Boxes ahead of the eye, some of them near, and some beside the picture.
+                let c = eye.point(v3((k % 7) as f32 * 12.0 - 36.0, (k % 5) as f32 * 8.0 - 16.0, -20.0 - 9.0 * (k % 11) as f32));
+                let b = Aabb::new(c - V3::splat(3.0), c + V3::splat(3.0));
+                let leeway = view.leeway(&b, 640, 360);
+                if leeway == f32::INFINITY {
+                    out += 1;
+                    continue;
+                }
+                for i in 0..64 {
+                    let p = b.lo + v3((i % 4) as f32, (i / 4 % 4) as f32, (i / 16) as f32) * 2.0;
+                    let V3 { x, y, .. } = at(p);
+                    if !(0.0..640.0).contains(&x) || !(0.0..360.0).contains(&y) {
+                        continue;
+                    }
+                    for d in [V3::X, V3::Y, V3::Z].map(|d| at(p + d * leeway)) {
+                        most = most.max((d.x - x).hypot(d.y - y));
+                    }
+                }
+            }
+            assert!(most < 1.2 * UNSEEN && most > small * UNSEEN && (5..50).contains(&out), "{most} pixels, {out} unseen");
+        }
     }
 }

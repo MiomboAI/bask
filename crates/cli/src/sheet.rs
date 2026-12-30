@@ -19,7 +19,6 @@ use em_render::{render as trace, Frame, Settings, ShotCache};
 use std::borrow::Borrow;
 use std::collections::HashSet;
 
-
 /// Differences from photographs told per picture.
 const REMARKS: usize = 3;
 

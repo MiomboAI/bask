@@ -71,6 +71,13 @@ fn bits(set: u64) -> impl Iterator<Item = usize> + Clone {
     std::iter::successors(next(set), move |s| next(s & (s - 1))).map(|s| s.trailing_zeros() as usize)
 }
 
+/// How far a face may lie off the surface if boxes of size 1 will do, and how far the
+/// surface may turn from one of its corners to the next: hardly, or as far as that of
+/// something round with twelve sides, which has them for all to see.
+const OFF: f32 = 0.08;
+const TURN: f32 = 0.12;
+const ANY: f32 = 0.5;
+
 /// How closely a net follows a body.
 #[derive(Copy, Clone)]
 struct Detail {
@@ -96,6 +103,17 @@ struct Detail {
 /// It is closed if what the body says of boxes and of the points in them agrees.
 /// One that would come to more than a mesh may have is not finished first.
 pub fn surface(b: Aabb, res: f32, body: &impl Body) -> Mesh {
+    net(b, res, OFF * res, TURN, body)
+}
+
+/// The same for a single look, for which a face may lie `leeway` off the surface, and
+/// the surface may turn much. Nothing smaller than `res` need be seen.
+pub fn glanced(b: Aabb, res: f32, leeway: f32, body: &impl Body) -> Mesh {
+    // Faces reach from box to box, and so up to twice as far off as one box tells.
+    net(b, res, 0.5 * leeway, ANY, body)
+}
+
+fn net(b: Aabb, res: f32, off: f32, turn: f32, body: &impl Body) -> Mesh {
     let size = b.size();
     // The sides of the body must not lie on those of the first box.
     let half = size * 0.5 + V3::splat(0.02 * size.max_comp());
@@ -103,7 +121,7 @@ pub fn surface(b: Aabb, res: f32, body: &impl Body) -> Mesh {
     // is what has been asked for.
     let half = if body.rough() == 0 { half } else { half.map(|h| res * 0.5 * (2.0 * h / res).log2().ceil().exp2()) };
     let root = Aabb::new(b.center() - half, b.center() + half);
-    let detail = Detail { room: root.size().len(), res, least: res / 16.0, many: 1 << 18, most: 1 << 23, off: res * 0.08, turn: 0.12 };
+    let detail = Detail { room: root.size().len(), res, least: res / 16.0, many: 1 << 18, most: 1 << 23, off, turn };
     let Some((nodes, mut cells)) = boxes::cut(body, root, &detail) else { return Mesh::full() };
     loop {
         // Parts that are flat wherever there is something of them.

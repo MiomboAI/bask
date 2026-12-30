@@ -285,7 +285,7 @@ impl Builder<'_> {
         let bubble = if flows.fizz > 0.0 { Some(self.bubbles(&flows, at)?) } else { None };
         let mats = [flows];
         let still = inside.clone();
-        let shape = self.shape(key, &mats, move || Ok(still.body(y, still.rings(y, 0.8), |_, _| (0.0, 0.0, 0.0)))).or_else(|e| err(at, e))?;
+        let shape = self.shape(key, &mats, move || Ok((still.body(y, still.rings(y, 0.8), |_, _| (0.0, 0.0, 0.0)), false))).or_else(|e| err(at, e))?;
         let id = hash::combine64(self.env.seed, 0x6c6971);
         let fill = Fill {
             volume: inside.volume(y),

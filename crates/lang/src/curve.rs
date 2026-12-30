@@ -7,6 +7,7 @@ use crate::build::Builder;
 use crate::error::{err, Result};
 use crate::sizes::told;
 use em_field::Input;
+use std::array::from_fn;
 
 /// Points looked at along the curve.
 const FINE: usize = 4096;
@@ -29,12 +30,16 @@ impl Builder<'_> {
         if let Some(k) = (0..=FINE).find(|k| v.iter().any(|c| !c[*k].is_finite())) {
             return err(at, format!("{e} is at no place where u is {}: what it is divided by has to be more than 0 there, like max(u,.01)", told(k as f32 / FINE as f32)));
         }
-        Ok(thin((0..=FINE).map(|k| v.iter().map(|c| c[k]).collect()).collect()))
+        let all = (0..=FINE).map(|k| from_fn(|c| v.get(c).map_or(0.0, |c| c[k]))).collect();
+        Ok(thin(all).iter().map(|q| q[..v.len()].to_vec()).collect())
     }
 }
 
+/// A point of a curve, 0 in what it has no coordinates for.
+type Point = [f32; 4];
+
 /// Leave out points on nearly straight pieces, and repeated ones.
-fn thin(mut all: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
+fn thin(mut all: Vec<Point>) -> Vec<Point> {
     all.dedup();
     if all.len() < 3 {
         return all;
@@ -43,12 +48,12 @@ fn thin(mut all: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
         let (lo, hi) = all.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[c]), hi.max(p[c])));
         hi - lo
     };
-    let off = OFF * (0..all[0].len()).map(|c| reach(c).powi(2)).sum::<f32>().sqrt();
+    let off = OFF * (0..4).map(|c| reach(c).powi(2)).sum::<f32>().sqrt();
     // From one point towards another: the way, and how far it is.
-    let way = |a: usize, b: usize| -> (Vec<f32>, f32) {
-        let d: Vec<f32> = all[b].iter().zip(&all[a]).map(|(b, a)| b - a).collect();
+    let way = |a: usize, b: usize| -> (Point, f32) {
+        let d: Point = from_fn(|c| all[b][c] - all[a][c]);
         let l = dot(&d, &d).sqrt().max(1e-12);
-        (d.iter().map(|x| x / l).collect(), l)
+        (d.map(|x| x / l), l)
     };
     // Whether the straight piece from `a` to `b` can stand for the curve.
     let close = |a: usize, b: usize| {
@@ -59,24 +64,26 @@ fn thin(mut all: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
         })
     };
     let last = all.len() - 1;
-    let (mut out, mut from) = (vec![all[0].clone()], 0);
+    let straight = BEND.cos();
+    let (mut out, mut from, mut ahead) = (vec![all[0]], 0, way(0, 1).0);
     for i in 1..last {
-        if dot(&way(from, from + 1).0, &way(i, i + 1).0) < BEND.cos() || !close(from, i + 1) {
-            out.push(all[i].clone());
-            from = i;
+        let next = way(i, i + 1).0;
+        if dot(&ahead, &next) < straight || !close(from, i + 1) {
+            out.push(all[i]);
+            (from, ahead) = (i, next);
         }
     }
-    out.push(all[last].clone());
+    out.push(all[last]);
     out
 }
 
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
+fn dot(a: &Point, b: &Point) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{thin, FINE};
+    use super::{thin, Point, FINE};
     use crate::{Cache, Film};
 
     fn size(src: &str) -> ([f32; 3], usize) {
@@ -98,9 +105,9 @@ mod tests {
     #[test]
     fn straight_pieces_stay_on_the_curve() {
         // A blade of grass that bends by a quarter of a right angle.
-        let blade: Vec<Vec<f32>> = (0..=FINE).map(|k| 12.0 * k as f32 / FINE as f32).map(|x| vec![x, -0.02 * x * x]).collect();
+        let blade: Vec<Point> = (0..=FINE).map(|k| 12.0 * k as f32 / FINE as f32).map(|x| [x, -0.02 * x * x, 0.0, 0.0]).collect();
         let few = thin(blade.clone());
-        let off = |p: &Vec<f32>| {
+        let off = |p: &Point| {
             let w = few.windows(2).find(|w| p[0] <= w[1][0]).unwrap();
             (w[0][1] + (p[0] - w[0][0]) / (w[1][0] - w[0][0]) * (w[1][1] - w[0][1]) - p[1]).abs()
         };

@@ -98,14 +98,14 @@ impl Builder<'_> {
         if asked && how.folds(b.hi.y, [b.lo.x, b.hi.x]) {
             return err(at, "it cannot bend so far: its inner side is wider than the arc, so it would run into itself");
         }
-        let high = b.hi.y.max(1e-3);
+        let (high, leeway) = (b.hi.y.max(1e-3), self.cache.grain.leeway);
         for p in &mut own.pieces {
             let (shape, xf) = (p.shape.clone(), p.xf);
             let key = hash::bytes64(format!("{how:?} {high} {xf:?} {}", key(&shape.mesh)).as_bytes());
             let bent = || {
                 let mut m = shape.mesh.clone();
-                m.bend(how, high, &xf);
-                Ok(m)
+                m.bend(how, high, &xf, leeway / xf.mean_scale().max(1e-6));
+                Ok((m, leeway > 0.0))
             };
             p.shape = self.shape(key, &[], bent).map_err(|msg| Error { span: at, msg })?;
         }
@@ -129,7 +129,7 @@ impl Builder<'_> {
             let walls = || {
                 let mut h = hollow(&m, wall, open).map_err(|f| told(f).to_string())?;
                 h.transform(&xf.inverse());
-                Ok(h)
+                Ok((h, false))
             };
             match self.shape(key, &[], walls) {
                 Ok(s) => (p.shape, done) = (s, true),
@@ -137,6 +137,8 @@ impl Builder<'_> {
                 Err(msg) => fault = fault.or(Some(msg)),
             }
         }
+        // What is only sketched may be too coarse for it.
+        done |= self.cache.grain.leeway > 0.0;
         fault.filter(|_| !done).map_or(Ok(()), |msg| err(at, msg))
     }
 
@@ -155,7 +157,7 @@ impl Builder<'_> {
                 m.transform(&xf);
                 let mut h = half(&m, middle, way);
                 h.transform(&xf.inverse());
-                Ok(h)
+                Ok((h, false))
             };
             p.shape = self.shape(key, &[], left).map_err(|msg: String| Error { span: at, msg })?;
         }
@@ -172,7 +174,7 @@ impl Builder<'_> {
             let other = || {
                 let mut m = shape.mesh.clone();
                 m.transform(&(xf.inverse() * turned * xf));
-                Ok(m)
+                Ok((m, false))
             };
             p.shape = self.shape(key, &[], other).map_err(|msg| Error { span: at, msg })?;
         }

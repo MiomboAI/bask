@@ -80,7 +80,7 @@ impl Builder<'_> {
                 let mesh = move || {
                     let mut m = shapes::sphere(r, 48);
                     m.transform(&Xf::translate(v3(0.0, r, 0.0)));
-                    Ok(m)
+                    Ok((m, false))
                 };
                 self.emitter(&body, hash::combine64(1, r.to_bits() as u64), mesh, Light::new(shape, emit), num("hidden") > 0.0, at)
             }
@@ -95,7 +95,7 @@ impl Builder<'_> {
                 let mesh = move || {
                     let mut m = if round { shapes::lathe(&[(r, 0.0), (0.0, 0.0)], 64) } else { shapes::plane(w, h) };
                     m.transform(&(Xf::translate(c) * Xf::rotate(V3::X, PI * 0.5)));
-                    Ok(m)
+                    Ok((m, false))
                 };
                 let key = [w.to_bits(), h.to_bits(), round as u32].iter().fold(2, |k, b| hash::combine64(k, *b as u64));
                 let shape = if round { LightShape::Disc { c, n: V3::Z, r } } else { LightShape::Rect { c, u, v } };
@@ -134,7 +134,7 @@ impl Builder<'_> {
         &mut self,
         body: &MatRef,
         key: u64,
-        mesh: impl FnOnce() -> std::result::Result<Mesh, String>,
+        mesh: impl FnOnce() -> std::result::Result<(Mesh, bool), String>,
         light: Light,
         hidden: bool,
         at: Span,

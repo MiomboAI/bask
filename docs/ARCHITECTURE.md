@@ -556,6 +556,14 @@ one colour (`tones`), shaded by the way it faces, and a dark line runs where one
 where a part of it lies behind another. The back of a surface is painted only if one can see it: a mesh knows whether it
 is the whole surface of a body (`em-geo::whole`).
 
+Making shapes as fine as a film has them would take much longer than painting them. So `Film::shapes` lays a film out
+twice. At first every surface is within 2 mm of its place: that tells where the camera goes and how near everything is. Then
+whatever would show to be off its place is made again, each statement with a leeway of a quarter of a pixel where it comes
+nearest (`em-lang::grain`). Round things get as many sides as hide their corners, outlines lose the points that nobody would
+miss, relief and formulas get wider nets. The few rays that ask how things stand need no index: they go through boxes around
+runs of triangles (`em-geo::few`), and which lines of sight an outline lies between is asked of its triangles
+(`em-geo::sight`). What falls, hangs or flows is let go as fine as in the film, or it would come to lie elsewhere.
+
 ## Finish (`em-post`)
 
 `denoise` works on a `Plate` per frame and a window of four frames either side

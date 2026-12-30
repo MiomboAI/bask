@@ -1,7 +1,8 @@
 //! Indexed triangle meshes.
 
+use crate::weld::firsts;
 use crate::Spring;
-use em_base::hash::{self, Map};
+use em_base::hash;
 use em_base::{Aabb, Xf, V3};
 use std::array::from_fn;
 use std::sync::Arc;
@@ -46,8 +47,7 @@ impl Mesh {
 
     /// For every vertex the number of the first one in the same place.
     pub(crate) fn welded(&self, place: impl Fn(V3) -> [u32; 3]) -> Vec<u32> {
-        let mut seen: Map<[u32; 3], u32> = Map::with_capacity_and_hasher(self.p.len(), Default::default());
-        self.p.iter().zip(0..).map(|(p, i)| *seen.entry(place(*p)).or_insert(i)).collect()
+        firsts(&self.p, place)
     }
 
     /// Stands for one that would come to more than that.
@@ -197,6 +197,7 @@ impl Mesh {
             all[*at as usize] = c as u32;
             *at += 1;
         }
+
         let face: Vec<V3> = (0..self.tri.len()).map(|t| self.face_normal(t, 0.0).norm()).collect();
         // What each of them has to say about the normals around it.
         let say: Vec<V3> = corners.map(|c| face[c / 3] * self.corner_angle(c / 3, c % 3)).collect();
@@ -214,7 +215,9 @@ impl Mesh {
                 normal[c as usize] = if n.len2() > 1e-20 { n.norm() } else { f };
             }
         }
-        // Re-index: one vertex per distinct (old vertex, normal).
+
+        // Re-index: one vertex per distinct (old vertex, normal). Each knows
+        // the one that was made of the same old vertex before it.
         let mut out = Mesh { slot: std::mem::take(&mut self.slot), ..Mesh::default() };
         // The last that was made of each old vertex, and the one made of the same before it.
         let (mut last, mut before): (Vec<u32>, Vec<(u32, [i32; 3])>) = (vec![NONE; self.p.len()], vec![]);
@@ -354,7 +357,7 @@ pub(crate) mod tests {
         same(&m, &end);
         // Edge midpoints move like the edges they split.
         let coarse = end.p.len();
-        m.displace(|s| vec![0.0; s.p.len()]);
+        m.displace(0.0, |s| vec![0.0; s.p.len()]);
         assert!(m.tri.len() > coarse && m.motion.len() == m.p.len());
         let area = |m: &Mesh, s: f32| (0..m.tri.len()).map(|t| m.face_normal(t, s).len()).sum::<f32>();
         assert!((area(&m, 1.0) / area(&end, 0.0) - 1.0).abs() < 1e-3);

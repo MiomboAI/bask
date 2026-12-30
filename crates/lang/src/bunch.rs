@@ -142,7 +142,7 @@ impl Bow {
     fn mesh(&self, s: &Shape, xf: &Xf) -> Shape {
         let back = xf.inverse();
         let mut m = s.mesh.clone();
-        m.warp(|sites: &Sites| {
+        m.warp(0.0, |sites: &Sites| {
             let bent = |q: &V3| {
                 let (p, a) = self.at(xf.point(*q));
                 let turn = back * Xf::rotate(V3::Z, -a) * *xf;
@@ -150,7 +150,7 @@ impl Bow {
             };
             sites.p.iter().map(bent).collect()
         });
-        Shape::new(m)
+        Shape::new(m).roughly(s.is_rough())
     }
 }
 

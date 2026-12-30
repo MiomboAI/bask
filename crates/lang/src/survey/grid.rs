@@ -1,8 +1,8 @@
 //! A picture as a coarse grid of rays, and which of them meet a thing.
 
 use crate::group::Solid;
-use em_base::{Aabb, Fx8, Mx8, V3x8, LANES, V3};
-use em_geo::Rays;
+use em_base::{Aabb, Fx8, Mx8, V3x8, Xf, LANES, V3};
+use em_geo::{Rays, Sight};
 use em_scene::Camera;
 
 /// One ray from the camera through the middle of every cell of a picture.
@@ -10,6 +10,9 @@ pub(crate) struct Grid {
     pub w: usize,
     pub h: usize,
     pub eye: V3,
+    /// Where the eye is put, and how wide half of the picture is at unit distance.
+    place: Xf,
+    half: f32,
     /// Where they go, row by row from the top left, in bundles of eight.
     ways: Vec<V3x8>,
 }
@@ -22,7 +25,20 @@ impl Grid {
         let through = |x: f32, y: f32| (m.x * ((x - w as f32 * 0.5) * k) + m.y * ((h as f32 * 0.5 - y) * k) - m.z).norm();
         let way = |k: usize| through((k % w) as f32 + 0.5, (k / w) as f32 + 0.5);
         let ways = (0..(w * h).div_ceil(LANES)).map(|b| V3x8::from_lanes(|l| way(b * LANES + l))).collect();
-        Grid { w, h, eye: m.o, ways }
+        Grid { w, h, eye: m.o, place: *m, half: cam.half_width(), ways }
+    }
+
+    /// For every ray whether it meets a thing.
+    pub fn met(&self, thing: &Solid) -> Vec<bool> {
+        if thing.is_rough() {
+            // Nothing else needs an index of it.
+            let mut sight = Sight::new(&self.place, self.half, self.w, self.h);
+            thing.group.solids().for_each(|(p, xf)| sight.add(&p.shape.mesh, &xf));
+            return sight.met();
+        }
+        let mut met = vec![false; self.w * self.h];
+        self.meet(thing).for_each(|(k, _)| met[k] = true);
+        met
     }
 
     /// Where ray `k` goes.
