@@ -262,6 +262,22 @@ lamps seen by way of glossy things are then found by asking them instead of by
 accident. `Settings::exact` leaves both out, for references; `ShotCache::exact`
 does the same for the pictures of scenery behind them.
 
+Light can be shown on its way (`flight 1ns`): a second of the film is then some
+nanoseconds, and `late` traces one picture for all of it. Every place that adds
+light to a path (`path/`) hands on how far it has come, from the lamp to the lens,
+in centimetres of air: what light goes through counts by `Material::slows`, its
+group index, for one colour that stands for all. Beams of caustics carry their
+ways too, and a cell of them keeps six that stand for the light in it. Paths note
+what they find only if somebody asks (`path/late::Log`), so other pictures stay as
+they are to the bit. What was found is kept by pixel and by step, one for every
+picture of the film, as three colours in four bytes; any moment is a sum over
+steps, exact because so few bits are added in many. Sky and sun have always been
+there. Stores that know light but not its age (`glow`, `bounced`, `outlook`) are out
+of use, as with `Settings::exact`. Roulette goes on as ever if lamps go on, but
+spares what comes late if they go out: after that there is no other light. What
+comes straight from a lamp, through glass and by mirrors too, is kept apart
+(`Kind::Apart`), since its edge is what the film is about.
+
 Sun and moon in ripples, metal and varnish are a few dots, far brighter than all
 around them. Paths that come upon one by chance look like sparks, and the filter
 took them out: water lost its glitter. But a surface that is known tells what it
@@ -508,6 +524,12 @@ stays a function of its number: it gets the same window wherever a rendering
 starts. Nine frames with more than forty numbers for every pixel wait in a window,
 in 16 bits each (`denoise/kept`), which changes nothing that can be measured; a
 picture by itself is not packed, and has nothing to be merged with.
+
+Light on its way has a filter of its own (`denoise/sieve`). All pictures of such a
+film are sums over the same paths, so its noise stands still, and the one with
+all light in it knows best what belongs together: it tells the weights, once, and
+every moment goes through the same ones. Light straight from a lamp does not go
+through it at all. The meter reads the picture with all lamps on.
 
 `expose` meters three small frames of a shot, once, or only one if nothing
 moves; a look at such a shot meters its own picture. What counts is the light on
