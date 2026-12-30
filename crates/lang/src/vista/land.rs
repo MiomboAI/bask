@@ -4,7 +4,7 @@ use super::{Horizon, Viewpoint, Vista, REACH};
 use crate::args::Want;
 use crate::ast::{Arg, Span};
 use crate::build::{Builder, Names};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::group::Piece;
 use crate::material::Mat;
 use crate::place::Place;
@@ -29,6 +29,7 @@ pub struct Land {
     /// relief.
     level: f32,
     key: u64,
+    at: Span,
 }
 
 impl Land {
@@ -81,13 +82,13 @@ impl Builder<'_> {
         };
         let mat = self.surface(got.mat, &got.edits, at)?;
         let key = hash::combine64(mat.key, shape.as_ref().map_or(0x1a9d, |f| f.key()));
-        let mut land = Land { shape, mat, level: 0.0, key };
+        let mut land = Land { shape, mat, level: 0.0, key, at };
         land.level = land.at(0.0, 0.0);
         land.key = hash::combine64(land.key, land.level.to_bits() as u64);
         Ok((land, got.place))
     }
 
-    pub(super) fn raise_land(&mut self, l: &Land, v: &Vista, end: &Horizon, view: &Viewpoint) -> Piece {
+    pub(super) fn raise_land(&mut self, l: &Land, v: &Vista, end: &Horizon, view: &Viewpoint) -> Result<Piece> {
         let key = [view.key(), v.at.y.to_bits() as u64, end.key()].into_iter().fold(l.key, hash::combine64);
         let at = v.at;
         let mesh = || {
@@ -108,8 +109,8 @@ impl Builder<'_> {
             let heights = |p: &[V3], s: &[f32]| l.heights(p, |k| s[k]).iter().zip(p).map(|(h, p)| h + end.rise(*p + at)).collect();
             Ok(terrain(REACH, MOST, &heights, &excess))
         };
-        Piece {
-            shape: self.shape(key, &[], mesh).unwrap_or_else(|_| unreachable!()),
+        Ok(Piece {
+            shape: self.shape(key, &[], mesh).map_err(|msg| Error { span: l.at, msg })?,
             xf: Xf::translate(v.at),
             mats: vec![l.mat.clone()].into(),
             id: v.id,
@@ -117,6 +118,6 @@ impl Builder<'_> {
             no_shadow: false,
             off_camera: false,
             slight: false,
-        }
+        })
     }
 }

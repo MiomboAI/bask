@@ -289,6 +289,8 @@ lint dustfleck soilcrumb dryleaf`. `mod sticky : everyday` is a treatment for wh
 used in another way.
 **Emitters** `bulb r lumens 400 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d
 EXPR(p,t)`, with `nits 9000` a flame.
+**Room** There is some for 200000 things in a shot, 4 million triangles in a shape and
+16 million in a film: many copies of one thing cost little, many different ones much.
 **Files** `em save film.em nut.stl --only nut` makes a model of what `em check` calls
 `nut`, for other programs. Names, materials and copies are in `.glb .gltf .usda .usdz
 .dae .x3d .wrl`; in millimetres with z up for printers are `.3mf .stl .amf`; `.obj

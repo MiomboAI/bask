@@ -10,6 +10,7 @@ use crate::ast::{Arg, Cmd, Expr, Span};
 use crate::build::{Builder, Named, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
+use crate::limits;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, Shape};
 use em_scene::sound::Stock;
@@ -304,7 +305,7 @@ impl Builder<'_> {
         let many = self.many(c, &[&WORDS[1..], &["gap"]].concat(), at, names)?;
         let mut asked = self.asked(&c.head, &Uses { settings: WORDS, posture: &["gap"], beside: true, high: true }, &many.own, at, support, names)?;
         single(&asked, &many)?;
-        let n = asked.num("count")?.unwrap_or(1.0).clamp(0.0, 5000.0) as usize;
+        let n = self.counted(&c.head, asked.num("count")?.unwrap_or(1.0), limits::LOOSE, at)?;
         let (after, bounce) = (asked.num("after")?.unwrap_or(0.0), asked.num("bounce")?);
         // `drop red ball`: what is said before the thing goes for each.
         let parts = self.dressed(&c.head, &asked.got, |b| (0..n).map(|i| b.copy(&many, c, i, true, at)).collect::<Result<Vec<Group>>>())?;

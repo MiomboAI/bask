@@ -25,6 +25,7 @@ mod index;
 pub mod lamps;
 pub mod letters;
 pub mod lexicon;
+mod limits;
 mod listed;
 pub mod look;
 pub mod material;

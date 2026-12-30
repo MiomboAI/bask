@@ -4,6 +4,7 @@ use crate::args::Args;
 use crate::bench::go_near;
 use crate::clock::Clock;
 use crate::flight::Flown;
+use crate::memory;
 use crate::metering::{Metered, Moments, SKETCHED, TRACED};
 use crate::phrase::short;
 use crate::report::complaints;
@@ -208,6 +209,7 @@ pub fn look(args: &Args) -> Result<(), String> {
     let cols = (count as f32).sqrt().ceil() as usize;
     let default = if count == 1 { ALONE } else { ABREAST / cols };
     let size = args.size((default, default * film.h / film.w));
+    memory::holds(size.0, size.1, memory::ALONE)?;
     let part = args.list("zoom").unwrap_or_default();
     let quick = args.on("quick");
     if let Some(other) = ["spp", "raw", "exact"].into_iter().find(|o| quick && args.on(o)) {

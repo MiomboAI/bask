@@ -8,6 +8,7 @@ use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece};
+use crate::limits;
 use crate::material::MatRef;
 use crate::place::Place;
 use crate::sizes::Measure;
@@ -157,7 +158,7 @@ impl Builder<'_> {
             mat = self.surface(got.mat.clone(), &glow.edited(&got.edits), at)?;
         }
         let (fabric, _) = fabric(&mat);
-        let (w, h) = (w.clamp(2.0, 2000.0), h.clamp(2.0, 2000.0));
+        let [w, h] = self.cut([w, h], limits::HUNG / if side { 1.0 } else { full }, at)?;
         let mut sheet = Sheet::cut(fabric, [if side { w } else { w * full }, h], POINTS);
         sheet.crease(rumpled, self.env.draw() * 100.0);
         if side { sheet.hoist() } else { sheet.gather(w, || self.env.draw()) }

@@ -5,6 +5,7 @@
 use crate::ast::*;
 use crate::error::{err, Error, Result};
 use crate::lexer::{lex, Line, Tok, Token};
+use crate::limits;
 use std::rc::Rc;
 
 pub fn parse(src: &str, file: u16) -> std::result::Result<Vec<Stmt>, Vec<Error>> {
@@ -14,7 +15,7 @@ pub fn parse(src: &str, file: u16) -> std::result::Result<Vec<Stmt>, Vec<Error>>
 /// The same for a part of a file that begins at line `first` of it.
 pub(crate) fn parse_from(src: &str, file: u16, first: u32) -> std::result::Result<Vec<Stmt>, Vec<Error>> {
     let lines = lex(src, file, first).map_err(|e| vec![e])?;
-    let mut p = Blocks { lines: &lines, at: 0, errors: vec![] };
+    let mut p = Blocks { lines: &lines, at: 0, deep: 0, errors: vec![] };
     let out = p.block(0);
     if p.errors.is_empty() {
         Ok(out)
@@ -26,10 +27,25 @@ pub(crate) fn parse_from(src: &str, file: u16, first: u32) -> std::result::Resul
 struct Blocks<'a> {
     lines: &'a [Line],
     at: usize,
+    /// Blocks around the one at hand.
+    deep: usize,
     errors: Vec<Error>,
 }
 
-impl Blocks<'_> {
+impl<'a> Blocks<'a> {
+    /// The block that begins with `first`.
+    fn inner(&mut self, first: &'a Line) -> Vec<Stmt> {
+        if self.deep == limits::BLOCKS {
+            self.errors.push(Error { span: first.toks[0].span, msg: format!("blocks stand inside each other {} deep at most", limits::BLOCKS) });
+            self.at = self.lines.len();
+            return vec![];
+        }
+        self.deep += 1;
+        let block = self.block(first.indent);
+        self.deep -= 1;
+        block
+    }
+
     /// Statements at `indent` or deeper, until a shallower line.
     fn block(&mut self, indent: usize) -> Vec<Stmt> {
         let mut out: Vec<Stmt> = vec![];
@@ -42,7 +58,7 @@ impl Blocks<'_> {
             let own = line.indent;
             self.at += 1;
             let body = match self.lines.get(self.at) {
-                Some(n) if n.indent > own => self.block(n.indent),
+                Some(n) if n.indent > own => self.inner(n),
                 _ => vec![],
             };
             let is_else = line.toks[0].tok == Tok::Name("else".into());
@@ -63,6 +79,10 @@ impl Blocks<'_> {
                 continue;
             }
             match chain {
+                Some(limits::BRACKETS) => {
+                    self.errors.push(Error { span: line.toks[0].span, msg: format!("an if goes on with {} else at most", limits::BRACKETS) });
+                    self.at = self.lines.len();
+                }
                 Some(n) => *last_else(out.last_mut().expect("holds the chain"), n) = made,
                 None => self.errors.push(Error { span: line.toks[0].span, msg: "else without if".into() }),
             }
@@ -79,7 +99,7 @@ const POINTS: &[&str] = &["at", "from", "to", "scale", "tilt", "shift"];
 pub fn words(s: &str, span: Span) -> Vec<Arg> {
     let lines = lex(s, span.file, span.line).expect("own phrases are valid");
     let Some(line) = lines.first() else { return vec![] };
-    let args = Cur { t: &line.toks, i: 0 }.args().expect("own phrases are valid");
+    let args = Cur::new(&line.toks).args().expect("own phrases are valid");
     args.into_iter().map(|a| Arg { span, ..a }).collect()
 }
 
@@ -87,6 +107,10 @@ pub fn words(s: &str, span: Span) -> Vec<Arg> {
 struct Cur<'a> {
     t: &'a [Token],
     i: usize,
+    /// Brackets, calls and signs around it.
+    deep: usize,
+    /// Levels in the expression that was read last.
+    high: usize,
 }
 
 /// The branch at the end of an `if` followed by `n` times `else if`.
@@ -97,7 +121,7 @@ fn last_else(s: &mut Stmt, n: usize) -> &mut Vec<Stmt> {
 
 fn statement(t: &[Token], body: Vec<Stmt>) -> Result<Stmt> {
     let span = t[0].span;
-    let mut c = Cur { t, i: 0 };
+    let mut c = Cur::new(t);
     let Tok::Name(head) = &t[0].tok else {
         return err(span, match (&t[0].tok, t.get(1).map(|n| &n.tok)) {
             (Tok::Num(n, Unit::FStop), Some(Tok::Op("="))) => format!("f{n} is how far a lens is open, so no name for a thing: call it a{n}"),
@@ -153,13 +177,18 @@ fn statement(t: &[Token], body: Vec<Stmt>) -> Result<Stmt> {
             }
             // `x = a + b` is a value, `cup = mug blue` places an object.
             let whole = c.expr(true).and_then(|e| c.end().map(|_| e));
+            let far = c.i;
             match (whole, &t[2].tok) {
                 (Ok(e), _) if body.is_empty() => StmtKind::Let(head.clone(), e),
-                (_, Tok::Name(h)) => {
+                (whole, Tok::Name(h)) => {
                     c.i = 3;
-                    let args = c.args()?;
-                    c.end()?;
-                    StmtKind::Cmd(Cmd { head: h.clone(), args, body, bind: Some(head.clone()) })
+                    let args = c.args().and_then(|a| c.end().map(|_| a));
+                    match (args, whole) {
+                        (Ok(args), _) => StmtKind::Cmd(Cmd { head: h.clone(), args, body, bind: Some(head.clone()) }),
+                        // It is meant as that in which more of it makes sense.
+                        (Err(_), Err(e)) if far > c.i => return Err(e),
+                        (Err(e), _) => return Err(e),
+                    }
                 }
                 (Err(e), _) => return Err(e),
                 (Ok(_), _) => return err(span, "a value cannot have a block"),
@@ -194,7 +223,32 @@ fn binary(op: &str) -> Option<BinOp> {
     })
 }
 
-impl Cur<'_> {
+impl<'a> Cur<'a> {
+    fn new(t: &'a [Token]) -> Cur<'a> {
+        Cur { t, i: 0, deep: 0, high: 0 }
+    }
+
+    /// Read what stands in a bracket or behind a sign.
+    fn inside(&mut self, read: impl FnOnce(&mut Self) -> Result<Expr>) -> Result<Expr> {
+        if self.deep == limits::BRACKETS {
+            return err(self.span(), format!("brackets stand inside each other {} deep at most", limits::BRACKETS));
+        }
+        self.deep += 1;
+        let read = read(self);
+        self.deep -= 1;
+        read
+    }
+
+    /// An expression has been made of others, of which the highest has so
+    /// many levels.
+    fn on(&mut self, high: usize) -> Result<()> {
+        self.high = high + 1;
+        if self.high > limits::SIGNS {
+            return err(self.span(), format!("an expression has {} signs in a row at most", limits::SIGNS));
+        }
+        Ok(())
+    }
+
     fn peek(&self) -> Option<&Tok> {
         self.t.get(self.i).map(|t| &t.tok)
     }
@@ -258,21 +312,30 @@ impl Cur<'_> {
     /// One expression. With `loose`, spaces around operators are fine.
     fn expr(&mut self, loose: bool) -> Result<Expr> {
         let mut v = vec![self.range(loose)?];
+        let mut high = self.high;
         while self.tight(loose) && self.peek() == Some(&Tok::Op(",")) {
             if !loose && self.t.get(self.i + 1).is_none_or(|t| t.spaced) {
                 break;
             }
             self.i += 1;
             v.push(self.range(loose)?);
+            high = high.max(self.high);
         }
-        Ok(if v.len() == 1 { v.remove(0) } else { Expr::Tuple(v) })
+        if v.len() == 1 {
+            return Ok(v.remove(0));
+        }
+        self.on(high)?;
+        Ok(Expr::Tuple(v))
     }
 
     /// `a` or `a..b`.
     fn range(&mut self, loose: bool) -> Result<Expr> {
         let a = self.level(1, loose)?;
         if self.tight(loose) && self.eat("..") {
-            return Ok(Expr::Range(a.into(), self.level(1, loose)?.into()));
+            let high = self.high;
+            let b = self.level(1, loose)?;
+            self.on(high.max(self.high))?;
+            return Ok(Expr::Range(a.into(), b.into()));
         }
         Ok(a)
     }
@@ -284,6 +347,7 @@ impl Cur<'_> {
 
     fn level(&mut self, min: u8, loose: bool) -> Result<Expr> {
         let mut a = self.unary(loose)?;
+        let mut high = self.high;
         while self.tight(loose) {
             let Some(Tok::Op(o)) = self.peek() else { break };
             let Some(op) = binary(o) else { break };
@@ -292,29 +356,36 @@ impl Cur<'_> {
             }
             self.i += 1;
             let b = self.level(op.binds() + 1, loose)?;
+            self.on(high.max(self.high))?;
+            high = self.high;
             a = Expr::Bin(op, a.into(), b.into());
         }
+        self.high = high;
         Ok(a)
     }
 
     fn unary(&mut self, loose: bool) -> Result<Expr> {
         // A sign belongs to what it touches: `ev +1` says 1 and that it is more.
         if self.t.get(self.i + 1).is_some_and(|t| !t.spaced) && self.eat("+") {
-            return self.unary(loose);
+            return self.inside(|c| c.unary(loose));
         }
         if self.eat("-") {
-            let e = self.unary(loose)?;
+            let e = self.inside(|c| c.unary(loose))?;
+            self.on(self.high)?;
             return Ok(match e {
                 Expr::Num(v, u) => Expr::Num(-v, u),
                 e => Expr::Neg(e.into()),
             });
         }
         if self.eat("!") {
-            return Ok(Expr::Bin(BinOp::Eq, self.unary(loose)?.into(), Expr::Num(0.0, Unit::None).into()));
+            let e = self.inside(|c| c.unary(loose))?;
+            self.on(self.high)?;
+            return Ok(Expr::Bin(BinOp::Eq, e.into(), Expr::Num(0.0, Unit::None).into()));
         }
         let mut e = self.atom()?;
         while matches!(self.t.get(self.i), Some(Token { tok: Tok::Op("."), spaced: false, .. })) {
             self.i += 1;
+            self.on(self.high)?;
             e = Expr::Member(e.into(), self.name("x, y or z")?);
         }
         Ok(e)
@@ -326,6 +397,7 @@ impl Cur<'_> {
             return err(span, "line ends too early");
         };
         self.i += 1;
+        self.high = 1;
         Ok(match &t.tok {
             Tok::Num(v, u) => Expr::Num(*v, *u),
             Tok::Dims(d) => Expr::Tuple(d.iter().map(|&v| Expr::Num(v, Unit::Length)).collect()),
@@ -334,20 +406,22 @@ impl Cur<'_> {
             Tok::Name(n) => {
                 if matches!(self.t.get(self.i), Some(Token { tok: Tok::Op("("), spaced: false, .. })) {
                     self.i += 1;
-                    let mut args = vec![];
+                    let (mut args, mut high) = (vec![], 0);
                     while !self.eat(")") {
-                        args.push(self.range(true)?);
+                        args.push(self.inside(|c| c.range(true))?);
+                        high = high.max(self.high);
                         if !self.eat(",") && self.peek() != Some(&Tok::Op(")")) {
                             return err(self.span(), format!("expected , or ) in {n}(...)"));
                         }
                     }
+                    self.on(high)?;
                     Expr::Call(n.clone(), args)
                 } else {
                     Expr::Name(n.clone())
                 }
             }
             Tok::Op("(") => {
-                let e = self.expr(true)?;
+                let e = self.inside(|c| c.expr(true))?;
                 if !self.eat(")") {
                     return err(self.span(), "missing )");
                 }

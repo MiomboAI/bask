@@ -6,9 +6,10 @@ use crate::build::{Builder, Names, LAST};
 use crate::cover::{self, Dent};
 use crate::error::{err, Result};
 use crate::group::{Group, Solid};
+use crate::limits;
 use crate::place::{rest, Place, RELATIONS};
 use crate::prims;
-use crate::sizes::Measure;
+use crate::sizes::{told, Measure};
 use crate::traces::{self, TRACES};
 use em_base::{hash, v3, Xf, V3};
 use std::mem::take;
@@ -107,6 +108,15 @@ impl Builder<'_> {
         made.map(|_| g)
     }
 
+    /// How many `head` makes, of which there can be so many at `most`. Those
+    /// who ask for more are told, what the library is made of gives way.
+    pub(crate) fn counted(&self, head: &str, n: f32, most: usize, at: Span) -> Result<usize> {
+        if self.is_authors() && n > most as f32 {
+            return err(at, format!("{head} {}: {most} at most", told(n)));
+        }
+        Ok(n.clamp(0.0, most as f32) as usize)
+    }
+
     /// `scatter 30 radius 12 blueberry on plate`, or with the thing to repeat
     /// as an indented block. Returns no `Place` when the copies already lie
     /// where they belong.
@@ -152,7 +162,12 @@ impl Builder<'_> {
     ) -> Result<(Group, Option<Place>)> {
         let Got { vals, fields, mut place, .. } = own;
         let count = vals.get("count").and_then(|v| v.nums()).unwrap_or(vec![1.0]);
-        let n = count.iter().product::<f32>().clamp(0.0, 200_000.0) as usize;
+        let most = match c.head.as_str() {
+            "pile" | "bunch" => limits::LOOSE,
+            "stack" => limits::STACKED,
+            _ => limits::THINGS,
+        };
+        let n = self.counted(&c.head, count.iter().product(), most, at)?;
         let radius = vals.get("radius").and_then(|v| v.num());
         let varied = matches!(c.head.as_str(), "scatter" | "pile" | "stack" | "cover" | TRACES);
 

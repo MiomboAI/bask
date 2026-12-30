@@ -11,7 +11,7 @@ use crate::look;
 use crate::parse::words;
 use crate::place::RELATIONS;
 use crate::prims;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// A phrase and its canonical form, which may be empty. A trailing `!` means:
 /// only when no value follows.
@@ -274,11 +274,18 @@ impl Rewriter<'_> {
     fn each(&self, stmts: Vec<Stmt>, known: &HashSet<String>, top: bool) -> Vec<Stmt> {
         let is_shot = |s: &Stmt| matches!(&s.kind, StmtKind::Cmd(c) if c.head == "shot" && top);
         let around: Vec<HashSet<String>> = stmts.iter().map(|s| if is_shot(s) { HashSet::new() } else { self.brings(s) }).collect();
+        let mut times: HashMap<&String, usize> = HashMap::new();
+        around.iter().flatten().for_each(|n| *times.entry(n).or_default() += 1);
+        let mut visible: HashSet<String> = known.iter().chain(times.keys().copied()).cloned().collect();
         let mut out = vec![];
-        for (i, s) in stmts.into_iter().enumerate() {
-            let others = around.iter().enumerate().filter(|(k, _)| *k != i).flat_map(|(_, names)| names.iter().cloned());
-            let visible = known.iter().cloned().chain(others).collect();
+        for (s, names) in stmts.into_iter().zip(&around) {
+            // What no other statement brings it does not know of.
+            let own = || names.iter().filter(|n| times[n] == 1 && !known.contains(*n));
+            for n in own() {
+                visible.remove(n);
+            }
             self.statement(s, &visible, top, &mut out);
+            visible.extend(own().cloned());
         }
         out
     }
@@ -358,6 +365,10 @@ impl Rewriter<'_> {
                         let look = Cmd { head: LOOK_LINE.into(), args, body: vec![], bind: None };
                         out.push(Stmt { kind: StmtKind::Cmd(look), span });
                     }
+                }
+                if c.body.is_empty() {
+                    out.push(Stmt { kind: StmtKind::Cmd(c), span });
+                    return;
                 }
                 let mut inner = known.clone();
                 inner.extend([c.head.clone()].into_iter().chain(c.bind.clone()));

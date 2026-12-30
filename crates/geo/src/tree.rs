@@ -369,6 +369,9 @@ impl Growth<'_> {
         let n = fewer(all, by);
         let many = s.many * (all + 1) as f32 / (n + 1) as f32;
         for i in 0..n {
+            if self.m.is_full() {
+                break;
+            }
             let q = s.bare + (0.99 - s.bare) * ((i as f32 + 0.15 + 0.7 * self.r.f()) / n as f32);
             let (p, d, r) = along(&line, q);
             self.branch(me, &s, (p, d, r), q, many);

@@ -50,9 +50,12 @@ impl Dew {
             // By chance there are none on one blade and several on the next.
             let next = |r: &mut Rng| -r.f().max(1e-6).ln() / self.drops.max(1e-6);
             let mut at = next(&mut r);
-            while at < 1.0 {
+            while at < 1.0 && !m.is_full() {
                 self.large(&mut m, c, &mut r);
                 at += next(&mut r);
+            }
+            if m.is_full() {
+                break;
             }
         }
         m
@@ -68,7 +71,7 @@ impl Dew {
     fn edge(&self, m: &mut Mesh, c: &Course, side: f32, wet: f32, r: &mut Rng) {
         let much = Dew::stretches(r);
         let mut s = 0.03;
-        while s < 0.985 {
+        while s < 0.985 && !m.is_full() {
             let (at, much) = (c.at(s), (wet * much(s)).clamp(0.0, 1.0));
             // Now and then two have run together, and drunk what was near them.
             let run = r.f() < 0.05;
@@ -88,6 +91,9 @@ impl Dew {
         let much = Dew::stretches(r);
         let area = c.len * self.on.width * 0.5;
         for _ in 0..(area * self.fine * wet) as usize {
+            if m.is_full() {
+                break;
+            }
             let (s, x) = (r.range(0.03, 0.97), r.f().sqrt());
             if r.f() > much(s) * (0.35 + 0.65 * x) {
                 continue;

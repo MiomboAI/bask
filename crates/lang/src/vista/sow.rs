@@ -500,7 +500,7 @@ struct Planted {
 impl Plan<'_> {
     /// Everything there is to see, unless that is more than can be held.
     fn spots(&self) -> Option<Vec<Spot>> {
-        let (mut land, mut spots) = (self.squares(), vec![]);
+        let (mut land, mut spots) = (self.squares()?, vec![]);
         while !land.is_empty() {
             if land.len() + spots.len() > MOST {
                 return None;
@@ -517,13 +517,16 @@ impl Plan<'_> {
     }
 
     /// The land that is in view, in squares as large as the largest beds of
-    /// their level.
-    fn squares(&self) -> Vec<Square> {
+    /// their level, unless there are too many of them.
+    fn squares(&self) -> Option<Vec<Square>> {
         let (mut out, mut stack) = (vec![], vec![]);
         let top = self.levels.len() - 1;
         let side = self.levels[top].cell;
         let c = self.view.middle();
         let reach = (self.far / side).ceil() as i32;
+        if reach as f32 > 0.5 * (MOST as f32).sqrt() {
+            return None;
+        }
         let (i0, j0) = ((c.x / side).floor() as i32, (c.z / side).floor() as i32);
         for j in -reach..=reach {
             for i in -reach..=reach {
@@ -547,10 +550,13 @@ impl Plan<'_> {
                 stack.extend([(0.0, 0.0), (half, 0.0), (0.0, half), (half, half)].map(|(a, b)| (level - 1, x0 + a, z0 + b)));
                 continue;
             }
+            if out.len() + lv.beds * lv.beds > MOST {
+                return None;
+            }
             let at = |k: usize| (k as f32 + 0.5) * lv.gap * lv.n as f32;
             out.extend((0..lv.beds * lv.beds).map(|k| Square { x: x0 + at(k % lv.beds), z: z0 + at(k / lv.beds), y, level, half: 0 }));
         }
-        out
+        Some(out)
     }
 
     /// Share of the places that are taken around some points on the land.

@@ -9,6 +9,7 @@ use crate::forms::FORMS;
 use crate::group::{Group, Solid};
 use crate::idiom;
 use crate::lexicon::{self, may_be_off, Entry, File};
+use crate::limits;
 use crate::listed::{self, gathered, Listed};
 use crate::look::is_look;
 use crate::names::Named;
@@ -65,10 +66,6 @@ pub(crate) static STD: &[File] = &[
 /// thing.
 pub(crate) const MATERIALS: &str = "materials";
 
-/// Pixels along a side of the picture.
-const SIDE: std::ops::RangeInclusive<usize> = 16..=8192;
-/// Pictures in a second.
-const RATE: std::ops::RangeInclusive<f32> = 1.0..=1000.0;
 /// Seconds that a shot may take: a frame at the least.
 const SHOT: std::ops::RangeInclusive<f32> = 0.04..=3600.0;
 /// Fraction of the frame interval during which the shutter is open.
@@ -253,20 +250,23 @@ impl Film {
                                 [Expr::Num(w, _), Expr::Num(h, _)] => (f.w, f.h) = (w as usize & !1, h as usize & !1),
                                 _ => errors.push(Error { span: a.span, msg: "film takes a size like 1920x1080".into() }),
                             },
-                            Expr::Num(r, Unit::Rate) if !RATE.contains(r) => {
-                                let msg = format!("a film has {} to {} pictures a second, not {r}: film 24fps", RATE.start(), RATE.end());
-                                errors.push(Error { span: a.span, msg });
-                            }
                             // A bare number is a rate too, unless it can only be a shape.
-                            Expr::Num(r, unit) if *unit == Unit::Rate || *r > 5.0 => f.fps = *r,
+                            Expr::Num(r, unit) if *unit == Unit::Rate || *r > 5.0 => {
+                                if limits::RATE.contains(r) {
+                                    f.fps = *r;
+                                } else {
+                                    let msg = format!("a film has {} to {} pictures a second, not {r}: film 24fps", limits::RATE.start(), limits::RATE.end());
+                                    errors.push(Error { span: a.span, msg });
+                                }
+                            }
                             // `film 2.39` keeps the width and sets the shape. A
                             // height that comes out whole may be a hair short.
                             Expr::Num(r, _) => f.h = (f.w as f32 / r + 0.01) as usize & !1,
                             _ => errors.push(Error { span: a.span, msg: "film takes a size and a rate: film 1920x1080 24fps".into() }),
                         }
                     }
-                    if ![f.w, f.h].iter().all(|side| SIDE.contains(side)) {
-                        let msg = format!("each side of a film has {} to {} pixels: film 1920x1080", SIDE.start(), SIDE.end());
+                    if ![f.w, f.h].iter().all(|side| limits::SIDE.contains(side)) {
+                        let msg = format!("each side of a film has {} to {} pixels: film 1920x1080", limits::SIDE.start(), limits::SIDE.end());
                         errors.push(Error { span: s.span, msg });
                     }
                 }

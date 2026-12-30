@@ -7,6 +7,7 @@ use crate::group::Solid;
 use crate::listed::Listed;
 use crate::place::contact;
 use em_base::{v3, Aabb, V3};
+use std::collections::HashMap;
 
 /// Things that are closer than this share of their size touch.
 const CLOSE: f32 = 0.02;
@@ -51,7 +52,9 @@ pub(crate) struct Ground<'a> {
 /// nor hang or lean anywhere. `asked` says whether a kind of thing is of the
 /// film's own making: what the library lets into the ground belongs there.
 pub(crate) fn adrift(things: &[Listed], grounds: &[Ground], asked: impl Fn(&str) -> bool) -> Vec<Adrift> {
-    let few = |l: &Listed| things.iter().filter(|o| o.it.name == l.it.name).count() <= SWARM;
+    let mut many: HashMap<&str, usize> = HashMap::new();
+    things.iter().for_each(|l| *many.entry(&l.it.name).or_default() += 1);
+    let few = |l: &Listed| many[&*l.it.name] <= SWARM;
     things.iter().filter(|l| is_judged(l) && few(l)).filter_map(|l| astray(l, things, grounds, &asked)).collect()
 }
 

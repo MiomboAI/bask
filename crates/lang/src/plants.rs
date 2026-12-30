@@ -11,9 +11,9 @@ use em_geo::rocks::Rock;
 use em_geo::runnels::{Runnels, BIG};
 use em_geo::tree::{Foliage, Tree, WHOLE};
 
-fn clump(a: &Args) -> Clump {
-    Clump {
-        count: a.count("count", 100_000),
+fn clump(a: &Args) -> Result<Clump, String> {
+    Ok(Clump {
+        count: a.count("count", 100_000)?,
         radius: a.num("radius"),
         height: a.num("height"),
         width: a.num("width"),
@@ -22,7 +22,7 @@ fn clump(a: &Args) -> Clump {
         fold: a.num("fold"),
         seg: a.num("seg").clamp(1.0, 64.0) as usize,
         seed: a.num("seed") as u32,
-    }
+    })
 }
 
 pub const PLANTS: &[Prim] = &[
@@ -41,7 +41,7 @@ pub const PLANTS: &[Prim] = &[
         ],
         points: false,
         make: |a| {
-            Ok(clump(a).mesh())
+            Ok(clump(a)?.mesh())
         },
     },
     Prim {
@@ -67,7 +67,7 @@ pub const PLANTS: &[Prim] = &[
         ],
         points: false,
         make: |a| {
-            let d = Dew { on: clump(a), size: a.num("size").max(1e-3), every: a.num("every").max(0.01), fine: a.num("fine"), drops: a.num("drops") };
+            let d = Dew { on: clump(a)?, size: a.num("size").max(1e-3), every: a.num("every").max(0.01), fine: a.num("fine"), drops: a.num("drops") };
             Ok(d.mesh())
         },
     },
@@ -88,7 +88,7 @@ pub const PLANTS: &[Prim] = &[
                 return Err("bristles need at least two x,y,z points".into());
             }
             let p = if a.traced || p.len() == 2 { p } else { spline3(&p, 12) };
-            let b = Bristles { count: a.count("count", 100_000), long: a.num("long"), width: a.num("width"), seed: a.num("seed") as u32 };
+            let b = Bristles { count: a.count("count", 100_000)?, long: a.num("long"), width: a.num("width"), seed: a.num("seed") as u32 };
             Ok(b.mesh(&p))
         },
     },
@@ -149,13 +149,13 @@ pub const PLANTS: &[Prim] = &[
         points: false,
         make: |a| {
             let f = Fronds {
-                count: a.count("count", 400),
+                count: a.count("count", 400)?,
                 length: a.num("length"),
                 width: a.num("width"),
                 widest: a.num("widest"),
-                pairs: a.count("pairs", 400),
+                pairs: a.count("pairs", 400)?,
                 slim: a.num("slim"),
-                lobes: a.count("lobes", 64),
+                lobes: a.count("lobes", 64)?,
                 lean: a.num("lean"),
                 vary: a.num("vary"),
                 curl: a.num("curl"),
@@ -196,7 +196,7 @@ pub const PLANTS: &[Prim] = &[
         points: false,
         make: |a| {
             let b = Bloom {
-                count: a.count("count", 2_000),
+                count: a.count("count", 2_000)?,
                 length: a.num("length"),
                 inner: a.num("inner"),
                 width: a.num("width"),
@@ -216,7 +216,7 @@ pub const PLANTS: &[Prim] = &[
                 fold: a.num("fold"),
                 twist: a.num("twist"),
                 loose: a.num("loose"),
-                ring: a.count("ring", 2_000),
+                ring: a.count("ring", 2_000)?,
                 seg: a.num("seg").clamp(2.0, 64.0) as usize,
                 seed: a.num("seed") as u32,
             };
@@ -237,7 +237,7 @@ pub const PLANTS: &[Prim] = &[
         points: false,
         make: |a| {
             let f = Fallen {
-                count: a.count("count", 100_000),
+                count: a.count("count", 100_000)?,
                 radius: a.num("radius"),
                 deep: a.num("deep"),
                 length: a.num("length"),
@@ -285,15 +285,15 @@ pub const PLANTS: &[Prim] = &[
                 bare: a.num("bare").clamp(0.0, 0.95),
                 spread: a.num("spread"),
                 widest: a.num("widest"),
-                forks: a.count("forks", 12),
-                stubs: a.count("stubs", 200),
+                forks: a.count("forks", 12)?,
+                stubs: a.count("stubs", 200)?,
                 whole: a.num("whole"),
                 stout: a.num("stout"),
-                roots: a.count("roots", 40),
-                limbs: a.count("limbs", 400),
-                twigs: a.count("twigs", 100),
-                sprigs: a.count("sprigs", 100),
-                leaves: a.count("each", 200),
+                roots: a.count("roots", 40)?,
+                limbs: a.count("limbs", 400)?,
+                twigs: a.count("twigs", 100)?,
+                sprigs: a.count("sprigs", 100)?,
+                leaves: a.count("each", 200)?,
                 angle: a.num("angle"),
                 lift: a.num("lift"),
                 hang: a.num("hang"),
@@ -329,10 +329,10 @@ pub const PLANTS: &[Prim] = &[
                 radius: a.num("r"),
                 tall: a.num("flat"),
                 deep: a.num("deep"),
-                cuts: a.count("cuts", 200),
+                cuts: a.count("cuts", 200)?,
                 worn: a.num("worn"),
                 sunk: a.num("sunk"),
-                seg: a.count("seg", 256),
+                seg: a.count("seg", 256)?,
                 seed: a.num("seed") as u32,
             };
             Ok(r.mesh())

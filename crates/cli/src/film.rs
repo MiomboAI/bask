@@ -4,6 +4,7 @@ use crate::args::Args;
 use crate::clock::Clock;
 use crate::effort::fewest;
 use crate::encode::{Encoder, Format};
+use crate::memory;
 use crate::sound;
 use crate::source::Source;
 use crate::take::Take;
@@ -15,6 +16,7 @@ pub fn render(args: &Args) -> Result<(), String> {
     let source = Source::open(args)?;
     let film = &source.film;
     let ((w, h), fps) = (args.size((film.w, film.h)), film.fps);
+    memory::holds(w, h, memory::FILMED)?;
     if args.on("draft") && args.on("spp") {
         return Err("--draft says itself how many paths of light there are: leave out that or --spp".into());
     }

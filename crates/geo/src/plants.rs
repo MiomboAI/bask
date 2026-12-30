@@ -57,7 +57,12 @@ impl Clump {
 
     pub fn mesh(&self) -> Mesh {
         let mut m = Mesh::default();
-        self.courses().iter().for_each(|c| self.blade(&mut m, c));
+        for c in &self.courses() {
+            self.blade(&mut m, c);
+            if m.is_full() {
+                break;
+            }
+        }
         m
     }
 
@@ -389,6 +394,9 @@ impl Fronds {
             let lean = (self.lean + self.vary * (2.0 * age - 1.0)).to_radians();
             let around = first + k as f32 * 2.399_963 + 0.3 * r.gauss();
             self.frond(&mut m, &mut r, around, lean, 0.75 + 0.25 * age.sqrt());
+            if m.is_full() {
+                break;
+            }
         }
         m
     }

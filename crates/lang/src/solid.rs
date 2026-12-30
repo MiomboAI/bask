@@ -22,6 +22,11 @@ impl Functions {
         Functions { graph, lists }
     }
 
+    /// How many there are.
+    pub fn count(&self) -> usize {
+        self.lists.iter().map(Vec::len).sum()
+    }
+
     /// The same for the same functions.
     pub fn key(&self) -> u64 {
         let counts: Vec<usize> = self.lists.iter().map(Vec::len).collect();
@@ -32,7 +37,7 @@ impl Functions {
     /// `res` where nothing else is known; 0 is a fineness that suits it. Faces
     /// where something is cut away are in slot 1.
     pub fn solid(&self, size: V3, res: f32) -> Result<Mesh, String> {
-        let count: usize = self.lists.iter().map(Vec::len).sum();
+        let count = self.count();
         if self.lists[0].is_empty() {
             return Err("solid needs an expression over p that is negative inside".into());
         }

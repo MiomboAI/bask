@@ -3,6 +3,7 @@
 use crate::forms::FORMS;
 use crate::holes::Hole;
 use crate::letters;
+use crate::limits;
 use crate::plants::PLANTS;
 use crate::sizes::told;
 use crate::solid::Functions;
@@ -75,8 +76,21 @@ impl Args {
         self.vals.get(n).and_then(|v| v.num()).unwrap_or(0.0)
     }
     /// A whole number up to `most`.
-    pub(crate) fn count(&self, n: &str, most: usize) -> usize {
-        ((self.num(n) + 0.5).max(0.0) as usize).min(most)
+    pub(crate) fn count(&self, n: &str, most: usize) -> Result<usize, String> {
+        let v = self.num(n) + 0.5;
+        if self.asked && v >= most as f32 + 1.0 {
+            return Err(format!("{n} {}: {most} at most", told(self.num(n))));
+        }
+        Ok((v.max(0.0) as usize).min(most))
+    }
+    /// The distance between the points of a net: what `res` says, which is not
+    /// less than the `least`, or else the `usual` one.
+    fn res(&self, usual: f32, least: f32) -> Result<f32, String> {
+        match self.num("res") {
+            r if r <= 0.0 => Ok(usual),
+            r if self.asked && r < least => Err(format!("res {} is too fine: {} is the finest for this size", told(r), told(1.005 * least))),
+            r => Ok(r.max(least)),
+        }
     }
     pub(crate) fn on(&self, n: &str) -> bool {
         self.num(n) != 0.0
@@ -267,6 +281,9 @@ pub const PRIMS: &[Prim] = &[
         points: false,
         make: |a| {
             let Some(Val::Text(line)) = a.vals.get("line") else { return Err("text takes letters in quotes".into()) };
+            if a.asked && line.chars().count() > limits::LETTERS {
+                return Err(format!("a text has {} letters at most", limits::LETTERS));
+            }
             let weight = if a.on("bold") { 1.6 } else if a.on("light") { 0.68 } else { 1.0 };
             let face = if a.on("serif") { em_type::Face::serif(weight) } else { em_type::Face::sans(weight) };
             let mut line = em_type::set(line, &face, a.num("track") as f64 * em_type::CAPS);
@@ -301,7 +318,7 @@ pub const PRIMS: &[Prim] = &[
             if least <= 0.0 {
                 return Err("bead needs a foot and a height: bead .4,.3,.2".into());
             }
-            let seg = if a.on("seg") { a.count("seg", 384) } else { 48 };
+            let seg = if a.on("seg") { a.count("seg", 384)? } else { 48 };
             let shape = Bead {
                 foot: [s.x, s.y],
                 high: s.z,
@@ -413,7 +430,7 @@ pub const PRIMS: &[Prim] = &[
         make: |a| {
             let s = a.size("size");
             let f = a.fields.get("field").ok_or("height needs an expression over p, like fbm(p*.1)*5")?;
-            let n = if a.num("res") > 0.0 { (s.x / a.num("res")) as usize } else { 512 }.clamp(2, 4096);
+            let n = ((s.x / a.res(s.x / 512.0, limits::ridges(s.x, s.y))?) as usize).clamp(2, 4096);
             let nz = ((n as f32 * s.y / s.x) as usize).clamp(2, 4096);
             let pts: Vec<V3> = (0..=nz)
                 .flat_map(|j| (0..=n).map(move |i| (i, j)))
@@ -432,7 +449,8 @@ pub const PRIMS: &[Prim] = &[
         points: false,
         make: |a| {
             let functions = a.functions.as_ref().ok_or("solid takes expressions over p")?;
-            functions.solid(a.size("size"), a.num("res"))
+            let s = a.size("size");
+            functions.solid(s, a.res(s.max_comp() / 140.0, limits::net([s.x, s.y, s.z], functions.count() + 1))?)
         },
     },
 ];

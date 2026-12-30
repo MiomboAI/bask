@@ -6,8 +6,10 @@ use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece, Solid};
+use crate::limits;
 use crate::material::Mat;
 use crate::skin::PLAIN;
+use crate::sizes::told;
 use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{shapes, Mesh, Shape};
 use em_sim::breeze::Breeze;
@@ -44,6 +46,17 @@ pub(super) fn fabric(m: &Mat) -> (Fabric, f32) {
 }
 
 impl Builder<'_> {
+    /// The size of a cloth as it was asked for, of which there is no more
+    /// than so many cm² at `most`.
+    pub(super) fn cut(&self, size: [f32; 2], most: f32, at: Span) -> Result<[f32; 2]> {
+        let [w, h] = size;
+        if self.is_authors() && (w.max(h) > limits::WIDE || w * h > most) {
+            let most = told(most * 1e-4);
+            return err(at, format!("a cloth of {} x {} cm is too large: {most} m² and {} cm to a side at most", told(w), told(h), limits::WIDE));
+        }
+        Ok(size.map(|s| s.clamp(2.0, limits::WIDE)))
+    }
+
     /// `drape linen 120,90 on table turn 45 rumpled .8`: a cloth let down on
     /// something, over whatever stands there. Later things stand on it. `net .8`
     /// ties its points so many cm apart, `gathered 30` lays it down in folds, so
@@ -76,7 +89,7 @@ impl Builder<'_> {
         };
         let rumpled = asked.num("rumpled")?.unwrap_or(0.4).max(0.0);
         let (fabric, thick) = fabric(&mat);
-        let size = size.map(|s| s.clamp(2.0, 2000.0));
+        let size = self.cut(size, limits::DRAPED, at)?;
         let net = asked.num("net")?;
         let points = net.map_or(POINTS, |net| (size[0] * size[1] / (net * net).max(0.01)).min(POINTS));
         let mut sheet = Sheet::cut(fabric, size, points);

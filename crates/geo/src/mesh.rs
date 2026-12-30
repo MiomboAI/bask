@@ -36,6 +36,14 @@ pub(crate) fn nearly(p: V3) -> [u32; 3] {
 }
 
 impl Mesh {
+    /// The most triangles that one shape has: what grows piece by piece ends
+    /// there.
+    pub const MOST: usize = 4_000_000;
+
+    pub fn is_full(&self) -> bool {
+        self.tri.len() >= Mesh::MOST
+    }
+
     /// For every vertex the number of the first one in the same place.
     pub(crate) fn welded(&self, place: impl Fn(V3) -> [u32; 3]) -> Vec<u32> {
         let mut seen: Map<[u32; 3], u32> = Map::with_capacity_and_hasher(self.p.len(), Default::default());

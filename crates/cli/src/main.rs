@@ -21,6 +21,7 @@ mod film;
 mod flight;
 mod help;
 mod light;
+mod memory;
 mod metering;
 mod phrase;
 mod report;

@@ -16,6 +16,7 @@ use crate::forms::HULL;
 use crate::group::{Group, Piece, Solid};
 use crate::lamps;
 use crate::lexicon::Kind;
+use crate::limits;
 use crate::material::{Mat, MatRef, Worn};
 pub use crate::names::{Named, Names};
 use crate::place::Place;
@@ -180,6 +181,10 @@ pub struct Builder<'a> {
     pub(crate) flies: bool,
     /// Room taken by what the film has placed so far.
     pub(crate) standing: Vec<Aabb>,
+    /// How many things have been laid out, those inside of others too, and how
+    /// many times loops have gone round.
+    things: usize,
+    rounds: usize,
 }
 
 /// Heads that describe the picture: collected, then handled by `film`.
@@ -210,13 +215,11 @@ const WARP: &str = "warp";
 
 /// Fusing stops at this many triangles, so big shared shapes stay shared.
 const FUSE_LIMIT: usize = 300_000;
-/// How many times a block is repeated at most.
-const MOST_TIMES: f32 = 200_000.0;
 
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
         let (env, skin) = (Env::default(), Skin::default());
-        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![] }
+        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![], things: 0, rounds: 0 }
     }
 
     pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s str>) -> String {
@@ -334,11 +337,18 @@ impl<'a> Builder<'a> {
                 let (n, timed) = self.env.tracked(|env| env.value(e, s.span))?;
                 self.worn.open |= timed;
                 let n = match n.num() {
-                    Some(n) if (0.0..=MOST_TIMES).contains(&n) => n as u64,
-                    Some(n) => return err(s.span, format!("for {var} {}: it goes from 0 to {MOST_TIMES} times", told(n))),
+                    Some(n) if (0.0..=limits::THINGS as f32).contains(&n) => n as u64,
+                    Some(n) => return err(s.span, format!("for {var} {}: it goes from 0 to {} times", told(n), limits::THINGS)),
                     None => return err(s.span, format!("for {var} N: N is how many times, not {}", n.what())),
                 };
                 for i in 0..n {
+                    if self.is_full() {
+                        break;
+                    }
+                    self.rounds += 1;
+                    if self.rounds > limits::ROUNDS {
+                        return err(s.span, format!("this goes round and round: loops do so {} times in one shot at most", limits::ROUNDS));
+                    }
                     self.env.seed = hash::combine64(id, i + 1);
                     self.env.push();
                     self.env.set(var, Val::k(i as f32), false);
@@ -358,7 +368,16 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// Has the shot got more than it can hold? What went past that has said
+    /// so, and all that is left is let go.
+    fn is_full(&self) -> bool {
+        self.things > limits::THINGS || self.rounds > limits::ROUNDS
+    }
+
     fn object(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &mut Names, out: &mut Group) -> Result<()> {
+        if self.is_full() {
+            return Ok(());
+        }
         if self.depth > 24 {
             return err(at, format!("{} is nested too deeply (does it contain itself?)", c.head));
         }
@@ -454,6 +473,10 @@ impl<'a> Builder<'a> {
 
     /// Build an object, what stands on it, and move both into position.
     pub(crate) fn placed(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Made> {
+        self.things += 1;
+        if self.things > limits::THINGS {
+            return err(at, format!("no more fits: one shot holds {} things, the parts of things among them", limits::THINGS));
+        }
         let mut inner = Names::new();
         if ACTS.contains(&c.head.as_str()) {
             let all = self.act(c, at, support, names)?;

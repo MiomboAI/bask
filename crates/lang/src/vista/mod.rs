@@ -262,7 +262,7 @@ impl Builder<'_> {
         let soil = Soil::of(&vistas, now.view);
         for v in &vistas {
             match &v.wish {
-                Wish::Land(l) => g.pieces.push(self.raise_land(l, v, &soil.end, now.view)),
+                Wish::Land(l) => g.pieces.push(self.raise_land(l, v, &soil.end, now.view)?),
                 Wish::Sea(s) => g.pieces.extend(self.raise_sea(s, v, &soil, now)?),
                 Wish::Sown(s) => self.raise_sown(s, v, &soil, now, g)?,
                 Wish::Falling(f) => self.raise_falling(f, v, &soil, now, g)?,

@@ -4,6 +4,7 @@
 use crate::ast::{Expr, Span};
 use crate::build::Builder;
 use crate::error::{err, Result};
+use crate::limits;
 use crate::material::Mat;
 use crate::sizes;
 use crate::solid::Functions;
@@ -19,6 +20,8 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct Shapes {
     kept: HashMap<u64, Arc<Shape>>,
+    /// Triangles of all of them.
+    held: usize,
     /// There is no end to those that depend on the clock: only the shapes of
     /// this instant and of the one before are kept.
     passing: [HashMap<u64, Arc<Shape>>; 2],
@@ -31,7 +34,7 @@ pub struct Shapes {
 
 impl Shapes {
     pub fn new_shot(&mut self) {
-        *self = Shapes { kept: std::mem::take(&mut self.kept), ..Shapes::default() };
+        *self = Shapes { kept: std::mem::take(&mut self.kept), held: self.held, ..Shapes::default() };
     }
 
     /// Now everything is built as it is at time `t`.
@@ -52,6 +55,7 @@ impl Shapes {
     }
 
     fn keep(&mut self, key: u64, mesh: Mesh) -> Arc<Shape> {
+        self.held += mesh.tri.len();
         let s = Arc::new(Shape::new(mesh));
         self.kept.insert(key, s.clone());
         s
@@ -155,6 +159,12 @@ impl Builder<'_> {
             return Ok(s);
         }
         let mut mesh = make()?;
+        if mesh.is_full() {
+            return Err(format!("it comes to more than {} triangles: make fewer of it, or make it coarser", Mesh::MOST));
+        }
+        if self.cache.shapes.held + mesh.tri.len() > limits::TRIANGLES {
+            return Err(format!("with this the film comes to more than {} triangles: let things be copies of one, or make them coarser", limits::TRIANGLES));
+        }
         if let Some(b) = bend {
             mesh.fold(|s| bent(b, s));
         }

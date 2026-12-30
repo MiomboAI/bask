@@ -13,6 +13,7 @@ use crate::build::{fuse, Builder, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece};
 use crate::place::Place;
+use crate::sizes::told;
 use em_base::hash::{combine64, Rng};
 use em_base::{v3, Xf, V3};
 use em_field::Program;
@@ -39,6 +40,8 @@ const REACH: f32 = 90.0;
 /// What glows is there on all sides of the camera up to this share of the way that it is
 /// seen: glass, water and mirrors show it.
 const AROUND: f32 = 0.35;
+/// Things and blocks of them in the air at most.
+const MOST: usize = 500_000;
 
 /// A recorded `fall` statement.
 pub struct Falling {
@@ -211,6 +214,9 @@ impl Builder<'_> {
             let cell = f.every * (PACES.len() as f32).cbrt();
             let stream = Stream { seed: combine64(v.id, k as u64), cell, frame, v: v0, gust: 2.0 * k as f32 };
             f.place(&flock, &stream, v.id, soil, now.view, (t, close), out);
+            if out.pieces.len() > MOST {
+                return err(f.thing.at, format!("too many of {} in the air: let them fall farther apart (every {})", f.thing.name(), told(2.0 * f.every)));
+            }
         }
         Ok(())
     }
@@ -232,9 +238,9 @@ impl Falling {
     }
 
     /// Put one lattice in the air at time `t`, all of it that can be seen
-    /// when the shutter closes.
+    /// when the shutter closes, unless that is more than can be held.
     fn place(&self, flock: &Flock, s: &Stream, seed: u64, soil: &Soil, view: &Viewpoint, (t, close): (f32, f32), out: &mut Group) {
-        let mut put = |g: &Group, xf: Xf, id: u64| {
+        let put = |out: &mut Group, g: &Group, xf: Xf, id: u64| {
             for p in &g.pieces {
                 out.pieces.push(Piece { xf: xf * p.xf, id: combine64(id, p.id), no_shadow: p.no_shadow || flock.size < CRUMB, ..p.clone() });
             }
@@ -253,7 +259,7 @@ impl Falling {
                 stack.extend(range(lo.z, hi.z).map(|z| ([x, y, z].map(|k| k * PERIOD), PERIOD, f32::NEG_INFINITY)));
             }
         }
-        while let Some((c, n, mut floor)) = stack.pop() {
+        while let Some((c, n, mut floor)) = stack.pop().filter(|_| out.pieces.len() <= MOST) {
             let id = c.iter().fold(combine64(s.seed, n as u64), |k, &c| combine64(k, c as u32 as u64));
             if n == 1 {
                 let d = Dweller::of(seed, c);
@@ -266,7 +272,7 @@ impl Falling {
                     continue;
                 }
                 let own = if flock.blocks.is_empty() { 1.0 } else { ((flock.alone - far) / (0.4 * flock.alone)).clamp(0.0, 1.0) };
-                put(&flock.kinds[d.kind], Xf::translate(at(t) + self.swing(&d, t) * own) * s.frame * self.pose(&d, t), id);
+                put(out, &flock.kinds[d.kind], Xf::translate(at(t) + self.swing(&d, t) * own) * s.frame * self.pose(&d, t), id);
                 continue;
             }
             let half = 0.5 * n as f32 * s.cell;
@@ -295,7 +301,7 @@ impl Falling {
                     let chance = (id >> 40) as f32 / (1u64 << 24) as f32;
                     if chance < 2.0 - 2.0 * near / flock.far {
                         let which = if n == PERIOD { flock.blocks.len() - 1 } else { block_number(c) };
-                        put(&flock.blocks[which], Xf::translate(s.corner(c, t)) * s.frame, id);
+                        put(out, &flock.blocks[which], Xf::translate(s.corner(c, t)) * s.frame, id);
                     }
                     continue;
                 }
