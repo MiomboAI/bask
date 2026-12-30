@@ -475,7 +475,9 @@ impl Film {
         let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect, haze.as_ref());
         let real = b.cache.coarse;
         let place = set.map(|set| Vantage { center, room, reach, views, real }.divide(set, sky, &lamps));
-        let breeze = place.is_none().then(|| b.wind(&m.air).unwrap_or_default());
+        // While light is on its way, no leaf gets anywhere.
+        let windy = place.is_none() && !self.shots[shot].flies();
+        let breeze = windy.then(|| b.wind(&m.air).unwrap_or_default());
         let sea = m.all.vistas.iter().any(|v| matches!(&v.wish, Wish::Sea(s) if s.is_open()));
         let air = sound::air(breeze.as_ref(), sea);
         let heard = m.all.sounds.iter().chain(place.iter().flat_map(|p| &p.near.sounds));
@@ -1066,6 +1068,8 @@ mod tests {
         let off = Flight { pace: 1000.0, after: 0.5, off: true };
         assert_eq!(told(&format!("flight 1us off after .5s\n{still}")), off);
         assert_eq!(told(&format!("flight 1us off after .5s\n{still}\n  flight 2ns")).pace, 2.0);
+        // It is over before the wind bends a stem or a hand trembles.
+        assert!(flight("flight 1ns\nwind 9 left\ndaisy\nshot 1s 50mm on daisy").unwrap().is_some());
         // While it is, nothing else happens.
         let faults = [
             ("flight 1ns\nmug at 5*t\nshot 1s 50mm on 0,3,0", "mug moves"),
