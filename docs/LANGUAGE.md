@@ -289,6 +289,7 @@ about 0), `waves` (water that runs along x, y is its clock), `spots scratch`, `c
 to the nearest of points strewn one to a unit), `crack` (to the border between
 two), `cellid` (a number from 0 to 1 for the nearest), `hash` (another for each
 value: of `floor(x)` one per unit), `smooth(2,5,x)` (0 up to 2, 1 from 5 on), `step
-mix clamp min max smin abs sin cos len dot norm angle fract floor pow if`, operators
-`+ - * / % ^ < >= == & |`. Patterns too fine for a pixel turn into their mean and into
-roughness.
+mix clamp min max smin abs sin cos len dot norm angle fract floor pow if`, `slow`
+(the number itself, for what gently bends a finer pattern: that then costs less),
+operators `+ - * / % ^ < >= == & |`. Patterns too fine for a pixel turn into their
+mean and into roughness.

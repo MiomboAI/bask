@@ -862,6 +862,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_slow_bend_moves_a_pattern_and_costs_less() {
+        let s = scene(
+            "mat plain\n  color = gray(.5+.2*sfbm(p*3+2*sfbm(p*.05)))\n  bump = .01*sfbm(p*3+2*sfbm(p*.05))\n\
+             mat spared\n  bend = slow(2*sfbm(p*.05))\n  color = gray(.5+.2*sfbm(p*3+bend))\n  bump = .01*sfbm(p*3+bend)\n\
+             ball 1 plain clean\nball 1 spared clean",
+        );
+        let [a, b] = [0, 1].map(|i| &s.items[i].materials[0]);
+        let color = |m: &Material| sampled(m, 200, 50.0, 0.05).1[0].clone();
+        for (x, y) in color(a).iter().zip(color(b)) {
+            assert!((x - y).abs() < 0.02, "{x} became {y}");
+        }
+        assert!(b.program.cost() < 0.9 * a.program.cost(), "{} and {} ns", b.program.cost(), a.program.cost());
+    }
+
     /// The colour in the middle of what `line` makes, by the name of the
     /// material.
     fn color_of(src: &str, material: &str) -> V3 {

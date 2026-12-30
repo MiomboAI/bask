@@ -195,6 +195,7 @@ fn exec(i: &Inst, r: &[Reg], n: usize) {
             Un::Floor => map1(r, i, n, |a| a.floor()),
             Un::Sqrt => map1(r, i, n, |a| a.max(Fx8::zero()).sqrt()),
             Un::Exp => map1(r, i, n, |a| a.exp()),
+            Un::Slow => map1(r, i, n, |a| a),
             Un::Ln => map1(r, i, n, |a| a.ln()),
             Un::Sin => map1(r, i, n, |a| a.sin()),
             Un::Cos => map1(r, i, n, |a| a.cos()),

@@ -79,6 +79,10 @@ pub enum Un {
     Ease,
     EaseSlope,
     EaseBend,
+    /// The number itself, taken for a constant by whoever asks how fast things
+    /// change. A pattern pushed about by another one follows it at every point,
+    /// and working out how much that stretches it can cost more than both.
+    Slow,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -228,6 +232,7 @@ fn fold1(op: Un, a: f32) -> f32 {
         Un::Floor => a.floor(),
         Un::Sqrt => a.max(0.0).sqrt(),
         Un::Exp => a.exp(),
+        Un::Slow => a,
         Un::Ln => a.max(f32::MIN_POSITIVE).ln(),
         Un::Sin => a.sin(),
         Un::Cos => a.cos(),
@@ -731,7 +736,7 @@ impl Graph {
                 let (one, minus) = (self.k(1.0), self.k(-1.0));
                 self.select(a, one, minus)
             }
-            Un::Floor => self.k(0.0),
+            Un::Floor | Un::Slow => self.k(0.0),
             Un::Sqrt => {
                 let (half, tiny) = (self.k(0.5), self.k(1e-6));
                 let v = self.bin(Bin::Max, value, tiny);
