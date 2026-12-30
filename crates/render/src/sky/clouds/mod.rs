@@ -84,6 +84,19 @@ impl Clouds {
         Some(Clouds { sun: sky.sun, layers, ice, deck: Deck::new(grey), share: sky.overcast, grey, low, air })
     }
 
+    /// Share of the sun or moon's light that passes all cloud layers apart
+    /// from an overcast deck, along `d` resolved to `step` radians.
+    pub fn pass(&self, d: V3x8, step: f32) -> Fx8 {
+        let mut pass = Fx8::one();
+        for (cloud, _) in &self.layers {
+            pass = pass * march::pass(&**cloud, d, step);
+        }
+        if let Some(ice) = &self.ice {
+            pass = pass * ice.pass(d, step);
+        }
+        d.y.gt(Fx8::zero()).select(pass, Fx8::one())
+    }
+
     fn look(&self, d: V3x8, step: f32) -> (V3x8, Fx8) {
         let mut out = V3x8::zero();
         let mut pass = Fx8::one();
@@ -151,6 +164,15 @@ impl Clouds {
             thin - thick > ALIKE || bright - dark > ALIKE * bright
         };
         between.into_iter().filter(differs).collect()
+    }
+}
+
+impl Paint for Arc<Clouds> {
+    fn paint(&self, tile: &Tile) -> Vec<Layer> {
+        (**self).paint(tile)
+    }
+    fn glance(&self, d: V3x8, width: f32) -> (V3x8, Fx8) {
+        (**self).glance(d, width)
     }
 }
 

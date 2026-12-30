@@ -57,9 +57,8 @@ impl Ice {
         Ice { much, to_sun, sun: air.beam(HIGH), dome: air.dome }
     }
 
-    /// Its light, the share of what is behind that gets through, and how far
-    /// away it is.
-    pub fn look(&self, d: V3x8, step: f32) -> (V3x8, Fx8, Fx8) {
+    /// Optical depth of the streaks along `d`, and their distance.
+    fn depth(&self, d: V3x8, step: f32) -> (Fx8, Fx8) {
         let middle = reach(d.y, HIGH - 0.4 * FALL);
         let width = middle * step / d.y.max(splat(0.03));
         let mut sum = Fx8::zero();
@@ -84,7 +83,18 @@ impl Ice {
                 sum += n * n * (1.0 - fallen);
             }
         }
-        let tau = sum * (2.0 / LEVELS as f32 * self.much * 1.1) / d.y.max(splat(0.12)).sqrt();
+        (sum * (2.0 / LEVELS as f32 * self.much * 1.1) / d.y.max(splat(0.12)).sqrt(), middle)
+    }
+
+    /// Share of light from behind that gets through.
+    pub fn pass(&self, d: V3x8, step: f32) -> Fx8 {
+        (self.depth(d, step).0 * -1.0).exp()
+    }
+
+    /// Its light, the share of what is behind that gets through, and how far
+    /// away it is.
+    pub fn look(&self, d: V3x8, step: f32) -> (V3x8, Fx8, Fx8) {
+        let (tau, middle) = self.depth(d, step);
         let c = d.dot(V3x8::splat(self.to_sun));
         // The bulk of what crystals bend, what their edges throw close around
         // the sun, and what goes everywhere.

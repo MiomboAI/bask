@@ -71,6 +71,31 @@ fn noise_of(d: V3x8) -> Fx8 {
     (h ^ h.shr::<12>()).shr::<8>().to_float() * (1.0 / 16_777_216.0)
 }
 
+/// Share of light from the sun or moon that gets through a layer of cloud
+/// along `d`, without working out how the cloud itself is lit.
+pub fn pass(cloud: &dyn Droplets, d: V3x8, step: f32) -> Fx8 {
+    let ([low, high], size, finest) = (cloud.span(), cloud.size(), cloud.fine(d.y));
+    let (lo, hi) = (reach(d.y, low), reach(d.y, high).min(splat(FAR)));
+    let enough = splat(2.0 * DEEP);
+    let grain = noise_of(d);
+    let longest = (hi - lo) * (1.0 / THROUGH);
+    let mut t = lo + grain * (0.01 * size);
+    let mut met = Fx8::zero();
+    for k in 0..STEPS {
+        let live = t.lt(hi) & met.lt(enough);
+        if !live.any() {
+            break;
+        }
+        let fine = (t * step).min(longest).max(finest) * ((grain + k as f32 * 0.618).fract() * 0.6 + 0.7);
+        let (rho, depth) = cloud.droplets(at(d, t + fine * 0.5), t * step, Detail::FULL);
+        let free = (depth * (-NEAR * size)).min(splat(WIDE * size));
+        let go = live.select(rho.gt(Fx8::zero()).select(fine, free.max(fine)), Fx8::zero());
+        t += go;
+        met += rho * go * DENSE;
+    }
+    (met * -1.0).exp()
+}
+
 /// Follow rays from the ground whose neighbours are `step` radians away.
 pub fn march(cloud: &dyn Droplets, d: V3x8, step: f32, lamps: &Lamps) -> Met {
     let ([low, high], size, finest) = (cloud.span(), cloud.size(), cloud.fine(d.y));

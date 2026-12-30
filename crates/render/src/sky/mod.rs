@@ -13,7 +13,7 @@ use em_base::{par, v3, Fx8, Image, V3x8, LANES, V3};
 use em_scene::Sky;
 use stars::Stars;
 use std::f32::consts::TAU;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 /// Moonlight relative to sunlight: a quarter of a lux at full moon, tinted
 /// towards blue the way film shows it.
@@ -21,17 +21,93 @@ const MOON: V3 = v3(1.55e-6, 1.95e-6, 2.6e-6);
 /// Detail in which clouds pass before the disc, radians: a dozen cells from its
 /// middle to its rim.
 const DISC: f32 = SUN_ANGLE / 12.0;
+/// Half-width of the cached transmittance grid around the disc, radians, and
+/// corners along each side.
+const DISC_SPAN: f32 = 1.2 * SUN_ANGLE;
+const DISC_SIDE: usize = 29;
+/// Distinct wind drifts kept per dome before old entries are dropped.
+const DRIFTS: usize = 32;
 
 /// Texels of the map of a sky once around the horizon.
 const AROUND: usize = 512;
 /// The same for those who only want to know how bright it is there.
 const FEW: usize = 64;
 
+/// Share of the sun or moon's light that clouds let through across its disc,
+/// cached on a small grid around the disc so shadow rays neither paint fine
+/// sky tiles nor look up directions on the whole dome.
+pub struct DiscPass {
+    sun: V3,
+    a: V3,
+    b: V3,
+    clear: bool,
+    pass: [f32; DISC_SIDE * DISC_SIDE],
+}
+
+impl DiscPass {
+    fn new(clouds: &Clouds, sun: V3, low: f32, drift: V3) -> DiscPass {
+        let (a, b) = sun.basis();
+        let carry = |d: V3| {
+            if d.y <= 1e-3 || drift == V3::ZERO { d } else { (d * (low / d.y) - drift).norm() }
+        };
+        let mut pass = [1.0f32; DISC_SIDE * DISC_SIDE];
+        let at = |k: usize| {
+            let (i, j) = (k % DISC_SIDE, k / DISC_SIDE);
+            let (u, v) = (i as f32 / (DISC_SIDE - 1) as f32 * 2.0 - 1.0, j as f32 / (DISC_SIDE - 1) as f32 * 2.0 - 1.0);
+            carry((sun + (a * u + b * v) * DISC_SPAN).norm())
+        };
+        for first in (0..pass.len()).step_by(LANES) {
+            let end = (first + LANES).min(pass.len());
+            let d = V3x8::from_lanes(|l| at((first + l).min(end - 1)));
+            let p = clouds.pass(d, DISC).to_array();
+            pass[first..end].copy_from_slice(&p[..end - first]);
+        }
+        let clear = pass.iter().all(|&p| p >= 1.0 - 1e-6);
+        DiscPass { sun, a, b, clear, pass }
+    }
+
+    /// True when the whole disc is unobstructed by clouds.
+    #[inline(always)]
+    pub fn is_clear(&self) -> bool {
+        self.clear
+    }
+
+    /// Share that gets through along `d`, or none if `d` lies outside the grid.
+    #[inline(always)]
+    pub fn at(&self, d: V3) -> Option<f32> {
+        let ahead = d.dot(self.sun);
+        if ahead <= 0.0 {
+            return None;
+        }
+        let inv = 1.0 / (ahead * DISC_SPAN);
+        let (u, v) = (d.dot(self.a) * inv, d.dot(self.b) * inv);
+        if u.abs() > 1.0 || v.abs() > 1.0 {
+            return None;
+        }
+        if self.clear {
+            return Some(1.0);
+        }
+        let step = (DISC_SIDE - 1) as f32 * 0.5;
+        let (x, y) = ((u + 1.0) * step, (v + 1.0) * step);
+        let (ix, iy) = ((x as usize).min(DISC_SIDE - 2), (y as usize).min(DISC_SIDE - 2));
+        let (fx, fy) = (x - ix as f32, y - iy as f32);
+        let k = iy * DISC_SIDE + ix;
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        Some(mix(mix(self.pass[k], self.pass[k + 1], fx), mix(self.pass[k + DISC_SIDE], self.pass[k + DISC_SIDE + 1], fx), fy))
+    }
+}
+
 /// A solved sky. Everything in it depends on the weather and the place of
 /// the sun only, so one dome serves all frames of a shot.
 pub struct Dome {
     air: Arc<Air>,
+    sun: V3,
     clouds: Option<Canvas>,
+    /// Cloud layers kept alongside the canvas for transmittance queries on the
+    /// solar or lunar disc without painting full tiles.
+    layers: Option<Arc<Clouds>>,
+    /// Cached disc transmittance grids by wind drift bits.
+    discs: RwLock<Vec<([u32; 3], Arc<DiscPass>)>>,
     /// Height of the lowest of them, km: the wind carries them all as one.
     low: f32,
     stars: Option<Canvas>,
@@ -46,13 +122,16 @@ impl Dome {
         let power = if sky.moon { MOON } else { V3::ONE };
         let air = Arc::new(Air::new(sky.sun, power, sky.haze, sky.ground));
         let dark = sky.moon || sky.sun.y < -0.07;
-        let clouds = Clouds::new(sky, air.clone());
+        let clouds = Clouds::new(sky, air.clone()).map(Arc::new);
         Dome {
             dull: clouds.as_ref().map_or(V3::ZERO, |c| c.grey * 0.33),
             low: clouds.as_ref().map_or(1.0, |c| c.low),
-            clouds: clouds.map(Canvas::new),
+            clouds: clouds.as_ref().map(|c| Canvas::new(c.clone())),
+            layers: clouds,
+            discs: RwLock::new(vec![]),
             stars: dark.then(|| Canvas::new(Stars::new())),
             deck: sky.overcast,
+            sun: sky.sun,
             air,
         }
     }
@@ -103,10 +182,33 @@ impl Dome {
         V3x8::select(d.y.le(Fx8::zero()), below, above)
     }
 
+    /// Cached transmittance across the disc of the sun or moon after wind `drift`.
+    pub fn sun_pass(&self, drift: V3) -> Option<Arc<DiscPass>> {
+        let layers = self.layers.as_ref()?;
+        let key = [drift.x.to_bits(), drift.y.to_bits(), drift.z.to_bits()];
+        if let Some((_, found)) = self.discs.read().unwrap().iter().find(|(k, _)| *k == key) {
+            return Some(found.clone());
+        }
+        let built = Arc::new(DiscPass::new(layers, self.sun, self.low, drift));
+        let mut cache = self.discs.write().unwrap();
+        if let Some((_, found)) = cache.iter().find(|(k, _)| *k == key) {
+            return Some(found.clone());
+        }
+        if cache.len() >= DRIFTS {
+            cache.clear();
+        }
+        cache.push((key, built.clone()));
+        Some(built)
+    }
+
     /// Share of the light of the sun or the moon that the clouds let through on
     /// its way along `d`, a direction to some place on the disc.
     pub fn unclouded(&self, d: V3, drift: V3) -> f32 {
-        self.clouds.as_ref().map_or(1.0, |c| c.at(self.carry(d, drift), DISC).pass / (1.0 - self.deck).max(1e-6))
+        let Some(layers) = &self.layers else { return 1.0 };
+        if let Some(pass) = self.sun_pass(drift).and_then(|disc| disc.at(d)) {
+            return pass;
+        }
+        layers.pass(V3x8::splat(self.carry(d, drift)), DISC).lane(0)
     }
 
     /// Light added and light let through by the air in front of something
@@ -177,6 +279,34 @@ mod tests {
         let [stars, clouds] = [(&d.stars, way), (&d.clouds, d.carry(way, drift))].map(|(c, way)| c.as_ref().expect("both are there").at(way, width));
         let want = clouds.light + (d.air.sky(way) + stars.light) * clouds.pass;
         assert!((all[7] - want).len() < 1e-5 * want.len(), "{:?} {want:?}", all[7]);
+    }
+
+    /// Asking how much of the disc clouds let through agrees with the cloud
+    /// canvas without painting any tiles on the dome.
+    #[test]
+    fn unclouded_matches_clouds_without_painting_tiles() {
+        let sun = v3(0.0, 0.2, -1.0).norm();
+        let (a, b) = sun.basis();
+        for sky in [
+            Sky { sun, moon: true, torn: 0.5, ..Sky::default() },
+            Sky { sun, cumulus: 0.3, cirrus: 0.5, ..Sky::default() },
+            Sky { sun, broken: 0.4, overcast: 0.3, ..Sky::default() },
+        ] {
+            let d = Dome::new(&sky);
+            for drift in [V3::ZERO, v3(0.6, 0.0, -0.4)] {
+                let mut got = vec![];
+                for k in 0..32 {
+                    let (r, (s, c)) = (((k as f32 + 0.5) / 32.0).sqrt() * SUN_ANGLE, (k as f32 * 2.4).sin_cos());
+                    let way = (sun + (a * c + b * s) * r).norm();
+                    got.push((way, d.unclouded(way, drift)));
+                }
+                assert_eq!(d.clouds.as_ref().unwrap().painted(), 0);
+                for (way, pass) in got {
+                    let direct = d.layers.as_ref().unwrap().pass(V3x8::splat(d.carry(way, drift)), DISC).lane(0);
+                    assert!((pass - direct).abs() < 0.03, "{pass} vs {direct}");
+                }
+            }
+        }
     }
 
     /// The same wind takes ice at nine kilometres past the eye more slowly than

@@ -88,6 +88,12 @@ impl Canvas {
         self.levels[level][i].get_or_init(|| self.painter.paint(&Tile { round, col: i % across * SIDE, row: i / across * SIDE }))
     }
 
+    /// Number of tiles painted so far across all levels.
+    #[cfg(test)]
+    pub fn painted(&self) -> usize {
+        self.levels.iter().flatten().filter(|t| t.get().is_some()).count()
+    }
+
     /// Paint all that a look of `width` radians can show, whatever its direction.
     /// Who wants a tile that another thread is painting has to wait for it: threads
     /// that go over the sky side by side would paint one tile after the other.

@@ -19,7 +19,7 @@ use crate::outlook::Outlook;
 use crate::rush::Rush;
 use crate::scenery::{self, Scenery};
 use crate::shafts::Shafts;
-use crate::sky::Dome;
+use crate::sky::{DiscPass, Dome};
 use crate::spots::Spots;
 use crate::sunshine::Sunshine;
 use crate::view::View;
@@ -96,6 +96,8 @@ pub struct Prepared<'a> {
     /// The sky, when the scene stands under one, and how far the wind has
     /// carried its clouds, km.
     pub sky: Option<Arc<Dome>>,
+    /// Cached transmittance of clouds across the sun or moon disc for this frame.
+    sun_pass: Option<Arc<DiscPass>>,
     drift: V3,
     /// All that is built, scenery too, where light comes in from outside.
     room: Option<Aabb>,
@@ -141,9 +143,10 @@ impl<'a> Prepared<'a> {
         let luminous = Luminous::new(&scene.items, &matter, |i| bokeh.has_speck(i), lot);
         let lights = Lights::new(&lamps, luminous, &outside, &gaps, sunshine, |env, openings| openness(&matter, env, openings, &view));
         let Outside { sky, scenery, drift, .. } = outside;
+        let sun_pass = sky.as_ref().and_then(|s| s.sun_pass(drift));
         let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
         let (outlook, bounced, blurred, airlight) = (Outlook::default(), Bounced::default(), Blurred::default(), Airlight::default());
-        let mut r = Prepared { scene, view, matter, gaps, lights, outlook, sky, drift, room, bokeh, rush, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts, airlight, blunt: scene.haze.map(|h| h.blunt()) };
+        let mut r = Prepared { scene, view, matter, gaps, lights, outlook, sky, sun_pass, drift, room, bokeh, rush, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts, airlight, blunt: scene.haze.map(|h| h.blunt()) };
         r.outlook = Outlook::new(&r, set);
         r.caustics = Caustics::new(&r, set);
         r.glow = Glow::new(&r, set);
@@ -174,9 +177,10 @@ impl<'a> Prepared<'a> {
         }
         let lights = Lights::new(&lamps, Luminous::default(), &outside, &gaps, None, |_, _| 1.0);
         let Outside { sky, scenery, drift, .. } = outside;
+        let sun_pass = sky.as_ref().and_then(|s| s.sun_pass(drift));
         let (caustics, glow, spots) = (Caustics::default(), Glow::default(), Spots::default());
         let (outlook, bounced, blurred, airlight) = (Outlook::default(), Bounced::default(), Blurred::default(), Airlight::default());
-        Prepared { scene, view, matter, gaps, lights, outlook, sky, drift, room: None, bokeh, rush, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts: None, airlight, blunt: scene.haze.map(|h| h.blunt()) }
+        Prepared { scene, view, matter, gaps, lights, outlook, sky, sun_pass, drift, room: None, bokeh, rush, scenery, clouds, caustics, glow, spots, bounced, blurred, shafts: None, airlight, blunt: scene.haze.map(|h| h.blunt()) }
     }
 
     /// The haze as the lens sees it, or as something does that is lit by it.
@@ -210,9 +214,12 @@ impl<'a> Prepared<'a> {
     /// Dim lines of sight to the sun by clouds, and by scenery that is only a
     /// picture.
     pub fn dim_sun(&self, machine: &mut Machine, sights: &mut [&mut Sight]) {
-        if let Some(sky) = &self.sky {
-            for s in sights.iter_mut() {
-                s.left = s.left * sky.unclouded(s.ray.d, self.drift);
+        if let Some(disc) = &self.sun_pass {
+            if !disc.is_clear() {
+                for s in sights.iter_mut() {
+                    let pass = disc.at(s.ray.d).unwrap_or_else(|| self.sky.as_ref().map_or(1.0, |sky| sky.unclouded(s.ray.d, self.drift)));
+                    s.left = s.left * pass;
+                }
             }
         }
         if let Some(s) = &self.scenery {
