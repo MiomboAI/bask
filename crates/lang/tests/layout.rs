@@ -240,7 +240,7 @@ fn a_cup_stands_with_its_axis_in_the_middle_of_the_saucer() {
 #[test]
 fn what_lies_below_an_objects_ground_is_let_into_the_support() {
     let post = "def post\n  box 2,5,2 at 0,-1,0\nslab = box 20,3,20\n";
-    let low = |how: &str| boxes(&format!("{post}post on slab {how}\nvoid\ncamera on slab"), 0)[1].lo.y;
+    let low = |how: &str| boxes(&format!("{post}post on slab {how}\ncamera on slab"), 0)[1].lo.y;
     assert!((low("") - 2.0).abs() < 0.01);
     // A leaning thing has no ground of its own: it lies on its lowest corner.
     assert!((low("tilt 40") - 3.0).abs() < 0.05);
