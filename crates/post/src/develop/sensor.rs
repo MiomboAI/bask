@@ -14,9 +14,9 @@
 //! mostly seen green and red, and that is made brighter with the rest: colours
 //! come out paler than they are.
 
-use super::burnt;
 use super::grain::Grain;
-use em_base::{par, v3, V3};
+use super::{burnt, lines};
+use em_base::{v3, V3x8, V3};
 
 /// How much of red, green and blue each of the three kinds sees, about as in
 /// common cameras: fitted to the colours of a flame and of the red wax around it
@@ -31,8 +31,11 @@ const TRUST: f32 = 0.5;
 /// where the curve of a camera has just reached white.
 pub const FULL: f32 = 1.45;
 
-fn mixed(m: &[V3; 3], c: V3) -> V3 {
-    v3(m[0].dot(c), m[1].dot(c), m[2].dot(c))
+/// What each kind of a mixture takes of eight colours.
+#[inline(always)]
+fn mixed(m: &[V3; 3], c: V3x8) -> V3x8 {
+    let [x, y, z] = m.map(|kind| (c * V3x8::splat(kind)).total());
+    V3x8 { x, y, z }
 }
 
 /// What the photosites count of light in which white is white already, if that
@@ -61,25 +64,36 @@ impl Sensor {
     /// `balance` is what light was multiplied by to make white white.
     pub fn new(balance: V3) -> Sensor {
         let white = V3::ONE / balance;
-        let gain = V3::splat(OVERLAP[1].dot(white)) / mixed(&OVERLAP, white);
+        let [red, green, blue] = OVERLAP.map(|kind| kind.dot(white));
         let warm = |light: V3| (light.x / light.z).ln();
         let lamp = (warm(white) / warm(LAMP)).clamp(0.0, 1.0) * TRUST;
         let (day, dusk) = (undone(seen_by(V3::ONE)), undone(seen_by(LAMP)));
-        Sensor { seen: seen_by(white), apart: std::array::from_fn(|i| day[i] * (1.0 - lamp) + dusk[i] * lamp), gain }
+        Sensor { seen: seen_by(white), apart: std::array::from_fn(|i| day[i] * (1.0 - lamp) + dusk[i] * lamp), gain: v3(green / red, 1.0, green / blue) }
     }
 
-    /// One colour as the sensor reads it.
-    pub fn read(&self, c: V3) -> V3 {
-        mixed(&self.apart, mixed(&self.seen, c).min(V3::splat(FULL))).max(V3::ZERO)
+    /// Colours as the sensor reads them.
+    pub fn read(&self, c: V3x8) -> V3x8 {
+        self.told(mixed(&self.seen, c).min(V3x8::splat(V3::splat(FULL))))
     }
 
-    /// The light of a whole picture as the sensor reads it. A pixel stands for
-    /// many photosites, of which some may be full and others not.
-    pub fn expose(&self, px: &mut [V3], w: usize, h: usize, noise: &Grain) {
-        par::chunks_mut(px, w, |_, row| row.iter_mut().for_each(|p| *p = mixed(&self.seen, *p)));
-        noise.count(px, w, self.gain);
+    /// What the photosites count of the light of a whole picture. Before they do, `fall` makes of
+    /// each of its lines what arrives there. A pixel stands for many of them, of which some may be
+    /// full and others not.
+    pub fn count(&self, px: &mut [V3], w: usize, h: usize, grain: &Grain, fall: impl Fn(usize, &mut [V3x8]) + Sync) {
+        lines::eights(px, w, |y| grain.from(y, w), |noise, y, line| {
+            fall(y, line);
+            line.iter_mut().for_each(|c| *c = mixed(&self.seen, *c));
+            if let Some(noise) = noise {
+                noise.count(line, self.gain);
+            }
+        });
         burnt::hold(px, w, h, FULL);
-        par::chunks_mut(px, w, |_, row| row.iter_mut().for_each(|p| *p = mixed(&self.apart, *p).max(V3::ZERO)));
+    }
+
+    /// The colours in what they have counted.
+    #[inline(always)]
+    pub fn told(&self, c: V3x8) -> V3x8 {
+        mixed(&self.apart, c).max(V3x8::zero())
     }
 }
 
@@ -87,6 +101,18 @@ impl Sensor {
 mod tests {
     use super::*;
     use em_scene::{Camera, Look, Response};
+
+    impl Sensor {
+        fn read_one(&self, c: V3) -> V3 {
+            self.read(V3x8::splat(c)).lane(0)
+        }
+
+        /// A whole picture.
+        fn expose(&self, px: &mut [V3], w: usize, h: usize, grain: &Grain) {
+            self.count(px, w, h, grain, |_, _| ());
+            lines::eights(px, w, |_| (), |_, _, line| line.iter_mut().for_each(|c| *c = self.told(*c)));
+        }
+    }
 
     const DAYLIGHT: V3 = V3::ONE;
     /// What makes the light of a candle white.
@@ -98,9 +124,9 @@ mod tests {
     fn colours_are_told_apart() {
         let day = Sensor::new(DAYLIGHT);
         for c in [v3(1.0, 0.2, 0.05), v3(0.02, 0.4, 0.1), v3(0.1, 0.1, 1.3), V3::splat(1.4)] {
-            assert!((day.read(c) - c).len() < 2e-3, "{c:?} is read as {:?}", day.read(c));
+            assert!((day.read_one(c) - c).len() < 2e-3, "{c:?} is read as {:?}", day.read_one(c));
         }
-        let white = Sensor::new(CANDLELIGHT).read(V3::splat(0.7));
+        let white = Sensor::new(CANDLELIGHT).read_one(V3::splat(0.7));
         assert!((white - V3::splat(0.7)).len() < 2e-3, "{white:?}");
     }
 
@@ -108,7 +134,7 @@ mod tests {
     /// numbers are those of a photograph.
     #[test]
     fn colours_are_paler_by_candle_light() {
-        let read = |c: V3| Sensor::new(CANDLELIGHT).read(c) / Sensor::new(CANDLELIGHT).read(c).x;
+        let read = |c: V3| Sensor::new(CANDLELIGHT).read_one(c) / Sensor::new(CANDLELIGHT).read_one(c).x;
         let (deep, rim) = (read(v3(1.0, 0.0, 0.0)), read(v3(1.0, 0.105, 0.0)));
         assert!((0.01..0.03).contains(&deep.y) && (0.035..0.06).contains(&deep.z), "{deep:?}");
         assert!((rim.y - 0.117).abs() < 0.02 && (rim.z - 0.060).abs() < 0.03, "{rim:?}");
@@ -119,7 +145,7 @@ mod tests {
     #[test]
     fn flames_burn_out_to_white() {
         let (flame, day) = (v3(1.0, 0.45, 0.0), Sensor::new(DAYLIGHT));
-        let shown = |k: f32| day.read(flame * k) / day.read(flame * k).max_comp();
+        let shown = |k: f32| day.read_one(flame * k) / day.read_one(flame * k).max_comp();
         let (thin, thicker, full) = (shown(1.0), shown(5.0), shown(60.0));
         assert!((0.4..0.5).contains(&thin.y) && thin.z < 0.01, "{thin:?}");
         assert!(thicker.y > 0.6 && thicker.z < 0.2, "{thicker:?}");
@@ -135,7 +161,7 @@ mod tests {
         let lamp = Sensor::new(CANDLELIGHT);
         lamp.expose(&mut px, w, h, &noise(0.0, w));
         for x in [2, 13] {
-            assert!((px[3 * w + x] - lamp.read(of(x))).len() < 2e-3, "{x}: {:?}", px[3 * w + x]);
+            assert!((px[3 * w + x] - lamp.read_one(of(x))).len() < 2e-3, "{x}: {:?}", px[3 * w + x]);
         }
     }
 

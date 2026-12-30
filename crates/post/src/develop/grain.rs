@@ -14,8 +14,9 @@
 //! down to calm dark ground: what looks coarser in photographs of lamps at night is
 //! blurred things and the blocks of the file.
 
-use em_base::{hash, par, Fx8, Ix8, V3x8, LANES, V3};
+use em_base::{hash, Fx8, Ix8, V3x8, LANES, V3};
 use em_scene::{Camera, Look, Response};
+use std::array::from_fn;
 
 /// Fluctuation in stops that an `amount` of 1 gives a pixel of 1 um, before
 /// the blur (Selwyn: it falls with the side of the pixel). An amount of 0.35
@@ -57,9 +58,6 @@ const FASTER: f32 = 0.6;
 const FOG: f32 = 2.4;
 const DROWNED: f32 = 6.0;
 
-/// Lines that are made noisy in one go.
-const ROWS: usize = 8;
-
 pub struct Grain {
     seed: u32,
     strength: f32,
@@ -98,85 +96,120 @@ impl Grain {
         }
     }
 
-    /// Noise for `rows` lines from `y0`, in stops at mid grey, eight pixels to
-    /// an entry. Depends only on the pixel, not on how the picture is cut.
-    pub fn block(&self, y0: usize, rows: usize, groups: usize) -> Vec<V3x8> {
-        if self.strength <= 0.0 {
-            return vec![V3x8::zero(); rows * groups];
-        }
-        let common = self.layer(0, &self.common.1, y0, rows, groups);
-        let [r, g, b] = std::array::from_fn(|c| self.layer(c as u32 + 1, &self.own.1, y0, rows, groups));
-        let mix = |all: Fx8, own: Fx8, c: usize| (all * self.common.0 + own * self.own.0[c]) * self.strength;
-        (0..rows * groups).map(|i| V3x8::new(mix(common[i], r[i], 0), mix(common[i], g[i], 1), mix(common[i], b[i], 2))).collect()
+    /// Noise for the lines of a picture `w` pixels wide from line `y` on, if there is any. It
+    /// depends only on the pixel, not on how the picture is cut.
+    pub fn from(&self, y: usize, w: usize) -> Option<Noise<'_>> {
+        let groups = w.div_ceil(LANES);
+        let layer = |c: usize| Layer::new(hash::combine(self.seed, c as u32), if c == 0 { &self.common.1 } else { &self.own.1 }, y, groups);
+        (self.strength > 0.0).then(|| Noise { grain: self, layers: from_fn(layer), line: vec![V3x8::zero(); groups] })
     }
 
-    /// Unit noise of one layer, blurred by a `bell`.
-    fn layer(&self, c: u32, bell: &[f32], y0: usize, rows: usize, groups: usize) -> Vec<Fx8> {
-        let reach = bell.len() - 1;
-        let lines = rows + 2 * reach;
-        let mut wide = vec![Fx8::zero(); lines * groups];
-        let mut raw = vec![0.0f32; (groups + 2) * LANES];
-        let steps = Ix8::from_array(std::array::from_fn(|l| l as i32));
-        for (j, line) in wide.chunks_exact_mut(groups).enumerate() {
-            let key = hash::combine(hash::combine(self.seed, c), (y0 + j) as u32) as i32;
-            for (g, out) in raw.chunks_exact_mut(LANES).enumerate() {
-                let x = steps + Ix8::splat((g * LANES) as i32);
-                let h = hash::mix8((x * Ix8::splat(0x9e37_79b9u32 as i32)) ^ Ix8::splat(key));
-                // Two 16-bit uniforms make a triangle; the blur does the rest.
-                let sum = (h.shr::<16>() + (h & Ix8::splat(0xffff))).to_float();
-                ((sum * (1.0 / 65_535.0) - 1.0) * 6f32.sqrt()).store(out);
-            }
-            for (g, out) in line.iter_mut().enumerate() {
-                let at = |d: isize| Fx8::load(&raw[((g + 1) * LANES).wrapping_add_signed(d)..]);
-                *out = blur(bell, at);
-            }
-        }
-        (0..rows * groups)
-            .map(|i| blur(bell, |d| wide[(i + reach * groups).wrapping_add_signed(d * groups as isize)]))
-            .collect()
-    }
-
-    /// What the grain of film at mid grey becomes at another exposure: near the
+    /// How much more of it than at mid grey film has at another exposure: near the
     /// toe a few large grains carry the image, and there is the fog.
     #[inline(always)]
-    pub fn at(&self, stops: V3x8, n: V3x8) -> V3x8 {
-        let more = |stops: Fx8| {
-            let fog = ((stops + 4.0) * -std::f32::consts::LN_2).min(Fx8::splat(3.0)).exp() * self.fog;
-            (stops + 1.5).smoothstep(Fx8::zero(), Fx8::splat(-3.5)) * 0.8 + 1.0 + fog.min(Fx8::splat(DROWNED))
-        };
-        V3x8::new(n.x * more(stops.x), n.y * more(stops.y), n.z * more(stops.z))
+    fn more(&self, stops: Fx8) -> Fx8 {
+        let large = (stops + 1.5).smoothstep(Fx8::zero(), Fx8::splat(-3.5)) * 0.8 + 1.0;
+        if self.fog == 0.0 {
+            return large;
+        }
+        let fog = ((stops + 4.0) * -std::f32::consts::LN_2).min(Fx8::splat(3.0)).exp() * self.fog;
+        large + fog.min(Fx8::splat(DROWNED))
+    }
+}
+
+/// The noise of one line of a picture after the other.
+pub struct Noise<'g> {
+    grain: &'g Grain,
+    /// What all colours have in common, and what each has by itself.
+    layers: [Layer<'g>; 4],
+    line: Vec<V3x8>,
+}
+
+impl Noise<'_> {
+    /// That of the next line, in stops at mid grey.
+    fn next(&mut self) -> &[V3x8] {
+        let Grain { strength, common: (common, _), own: (own, _), .. } = self.grain;
+        let [all, r, g, b] = self.layers.each_mut().map(Layer::next);
+        for (i, n) in self.line.iter_mut().enumerate() {
+            let shared = all[i] * *common;
+            let mix = |one: Fx8, much: f32| (shared + one * much) * *strength;
+            *n = V3x8 { x: mix(r[i], own[0]), y: mix(g[i], own[1]), z: mix(b[i], own[2]) };
+        }
+        &self.line
     }
 
-    /// Let photosites count light as it comes, some grains more or less, and be read. The
-    /// brighter each kind is made afterwards, the `gain`, the fewer it has had, and what
-    /// reading adds is made brighter with them.
-    pub fn count(&self, px: &mut [V3], w: usize, gain: V3) {
-        if self.strength <= 0.0 {
-            return;
+    /// Give the next line, exposures of film in stops, its grain.
+    pub fn grow(&mut self, line: &mut [V3x8]) {
+        let grain = self.grain;
+        let grown = |stops: Fx8, n: Fx8| stops + n * grain.more(stops);
+        for (c, n) in line.iter_mut().zip(self.next()) {
+            *c = V3x8 { x: grown(c.x, n.x), y: grown(c.y, n.y), z: grown(c.z, n.z) };
         }
-        let groups = w.div_ceil(LANES);
+    }
+
+    /// Let photosites count the light of the next line as it comes, some grains more or less, and
+    /// be read. The brighter each kind is made afterwards, the `gain`, the fewer it has had, and
+    /// what reading adds is made brighter with them.
+    pub fn count(&mut self, line: &mut [V3x8], gain: V3) {
         // As many as there are at mid grey.
-        let (few, read) = (V3x8::splat(gain * 0.18), V3x8::splat(gain * READ));
-        par::chunks_mut(px, w * ROWS, |part, lines| {
-            let noise = self.block(part * ROWS, lines.len() / w, groups);
-            for (j, row) in lines.chunks_exact_mut(w).enumerate() {
-                for (g, out) in row.chunks_mut(LANES).enumerate() {
-                    let c = V3x8::from_lanes(|l| out[l.min(out.len() - 1)]);
-                    let counted = |c: Fx8, n: Fx8, few: Fx8, read: Fx8, spread: f32| {
-                        let c = c.max(Fx8::zero());
-                        let one = ((c + read) * few).sqrt() * std::f32::consts::LN_2;
-                        (c + n * one).max(Fx8::zero()) * kept(c / (one * spread))
-                    };
-                    let n = noise[j * groups + g];
-                    let c = V3x8::new(
-                        counted(c.x, n.x, few.x, read.x, self.spread.x),
-                        counted(c.y, n.y, few.y, read.y, self.spread.y),
-                        counted(c.z, n.z, few.z, read.z, self.spread.z),
-                    );
-                    out.iter_mut().zip(c.to_lanes()).for_each(|(o, c)| *o = c);
-                }
-            }
-        });
+        let (few, read, spread) = (gain * 0.18, gain * READ, self.grain.spread);
+        let counted = |c: Fx8, n: Fx8, k: usize| {
+            let c = c.max(Fx8::zero());
+            let one = ((c + read[k]) * few[k]).sqrt() * std::f32::consts::LN_2;
+            (c + n * one).max(Fx8::zero()) * kept(c / (one * spread[k]))
+        };
+        for (c, n) in line.iter_mut().zip(self.next()) {
+            *c = V3x8 { x: counted(c.x, n.x, 0), y: counted(c.y, n.y, 1), z: counted(c.z, n.z, 2) };
+        }
+    }
+}
+
+/// Unit noise that a `bell` blurs, line by line.
+struct Layer<'g> {
+    key: u32,
+    bell: &'g [f32],
+    /// The line of points that comes next.
+    y: usize,
+    /// One of them, with room beside it.
+    raw: Vec<f32>,
+    /// As many lines of them as the whole bell is high, blurred across, each at its number in turns.
+    wide: Vec<Vec<Fx8>>,
+    line: Vec<Fx8>,
+}
+
+impl Layer<'_> {
+    fn new(key: u32, bell: &[f32], y: usize, groups: usize) -> Layer<'_> {
+        let line = vec![Fx8::zero(); groups];
+        let mut layer = Layer { key, bell, y, raw: vec![0.0; (groups + 2) * LANES], wide: vec![line.clone(); 2 * bell.len() - 1], line };
+        // All lines of points that the first one is made of, but for the last.
+        (1..layer.wide.len()).for_each(|_| layer.points());
+        layer
+    }
+
+    /// The next line of points.
+    fn points(&mut self) {
+        let key = Ix8::splat(hash::combine(self.key, self.y as u32) as i32);
+        let steps = Ix8::from_array(from_fn(|l| l as i32));
+        for (g, out) in self.raw.chunks_exact_mut(LANES).enumerate() {
+            let x = steps + Ix8::splat((g * LANES) as i32);
+            let h = hash::mix8((x * Ix8::splat(0x9e37_79b9u32 as i32)) ^ key);
+            // Two 16-bit uniforms make a triangle; the blur does the rest.
+            let sum = (h.shr::<16>() + (h & Ix8::splat(0xffff))).to_float();
+            ((sum * (1.0 / 65_535.0) - 1.0) * 6f32.sqrt()).store(out);
+        }
+        let turn = self.y % self.wide.len();
+        let raw = &self.raw;
+        blur(self.bell, &mut self.wide[turn], |d| raw[LANES.wrapping_add_signed(d)..].chunks_exact(LANES).map(Fx8::load));
+        self.y += 1;
+    }
+
+    fn next(&mut self) -> &[Fx8] {
+        self.points();
+        // Of the lines that are there the last is the one that came last.
+        let middle = self.y + self.wide.len() - self.bell.len();
+        let wide = &self.wide;
+        blur(self.bell, &mut self.line, |d| wide[middle.wrapping_add_signed(d) % wide.len()].iter().copied());
+        &self.line
     }
 }
 
@@ -198,27 +231,38 @@ fn bell(sigma: f32) -> Vec<f32> {
     high.iter().map(|b| b / sum).collect()
 }
 
+/// A line as a bell blurs it, given those that lie so far to either side.
 #[inline(always)]
-fn blur(bell: &[f32], at: impl Fn(isize) -> Fx8) -> Fx8 {
-    let mut s = at(0) * bell[0];
+fn blur<I: Iterator<Item = Fx8>>(bell: &[f32], out: &mut [Fx8], at: impl Fn(isize) -> I) {
+    out.iter_mut().zip(at(0)).for_each(|(s, v)| *s = v * bell[0]);
     for (d, high) in (1..).zip(&bell[1..]) {
-        s += (at(d) + at(-d)) * *high;
+        out.iter_mut().zip(at(d).zip(at(-d))).for_each(|(s, (a, b))| *s += (a + b) * *high);
     }
-    s
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::develop::lines;
 
     fn grain(w: usize) -> Grain {
         Grain::new(&Camera::default(), &Look { grain: 1.0, ..Look::default() }, w, 7, 1e-4)
     }
 
+    fn block(g: &Grain, y: usize, rows: usize, groups: usize) -> Vec<V3x8> {
+        let mut noise = g.from(y, groups * LANES).unwrap();
+        (0..rows).flat_map(|_| noise.next().to_vec()).collect()
+    }
+
+    /// The photosites of a sensor under a whole picture.
+    fn count(grain: &Grain, px: &mut [V3], w: usize, gain: V3) {
+        lines::eights(px, w, |y| grain.from(y, w).unwrap(), |noise, _, line| noise.count(line, gain));
+    }
+
     #[test]
     fn blocks_join_seamlessly() {
         let g = grain(1920);
-        let (a, b) = (g.block(10, 6, 3), g.block(13, 3, 3));
+        let (a, b) = (block(&g, 10, 6, 3), block(&g, 13, 3, 3));
         for i in 0..9 {
             assert_eq!(a[9 + i].y.to_array(), b[i].y.to_array());
         }
@@ -229,7 +273,7 @@ mod tests {
     #[test]
     fn strength_follows_the_format() {
         let rms = |w: usize| {
-            let v = grain(w).block(0, 64, 64);
+            let v = block(&grain(w), 0, 64, 64);
             let s: f32 = v.iter().map(|n| (n.y * n.y).sum()).sum();
             (s / (64.0 * 64.0 * 8.0)).sqrt()
         };
@@ -241,7 +285,7 @@ mod tests {
     /// The layers of film have more than half of their grain in common.
     #[test]
     fn film_has_some_colour_in_its_grain() {
-        let v = grain(1920).block(0, 64, 64);
+        let v = block(&grain(1920), 0, 64, 64);
         let sum = |f: &dyn Fn(&V3x8) -> Fx8| v.iter().map(|n| f(n).sum()).sum::<f32>();
         let alike = sum(&|n| n.x * n.y) / (sum(&|n| n.x * n.x) * sum(&|n| n.y * n.y)).sqrt();
         assert!((0.55..0.72).contains(&alike), "{alike}");
@@ -254,7 +298,7 @@ mod tests {
         let look = Look { grain: 0.1, response: Response::Sensor, ..Look::default() };
         let of = |light: f32| {
             let mut px = vec![V3::splat(light); w * h];
-            Grain::new(&Camera::default(), &look, w, 3, 1e-4).count(&mut px, w, V3::ONE);
+            count(&Grain::new(&Camera::default(), &look, w, 3, 1e-4), &mut px, w, V3::ONE);
             (px.iter().map(|p| (p.y - light).powi(2)).sum::<f32>() / px.len() as f32).sqrt()
         };
         let [none, dark, grey, bright] = [0.0, 0.045, 0.18, 0.72].map(of);
@@ -270,7 +314,7 @@ mod tests {
         for light in [0.0, 0.0005, 0.002, 0.01] {
             let mut px = vec![V3::splat(light); w * h];
             let grain = Grain::new(&Camera::default(), &look, w, 3, 1e-4);
-            grain.count(&mut px, w, V3::new(1.6, 1.0, 1.9));
+            count(&grain, &mut px, w, V3::new(1.6, 1.0, 1.9));
             let mean = px.iter().fold(V3::ZERO, |a, &p| a + p) / px.len() as f32;
             let read = (READ * 0.18).sqrt() * std::f32::consts::LN_2;
             let spread = V3::new(1.6 * grain.spread.x, grain.spread.y, 1.9 * grain.spread.z) * read;
@@ -289,7 +333,7 @@ mod tests {
         let of = |w: usize, across: usize| {
             let (h, n) = (w / 10, w / across);
             let mut px = vec![V3::splat(0.18); w * h];
-            Grain::new(&Camera::default(), &look, w, 3, 1e-4).count(&mut px, w, V3::ONE);
+            count(&Grain::new(&Camera::default(), &look, w, 3, 1e-4), &mut px, w, V3::ONE);
             let mean = |x: usize, y: usize| (0..n * n).map(|i| px[(y * n + i / n) * w + x * n + i % n].y).sum::<f32>() / (n * n) as f32;
             let all: Vec<f32> = (0..h / n).flat_map(|y| (0..across).map(move |x| (x, y))).map(|(x, y)| mean(x, y) - 0.18).collect();
             (all.iter().map(|v| v * v).sum::<f32>() / all.len() as f32).sqrt()
@@ -304,7 +348,7 @@ mod tests {
     fn little_light_takes_a_faster_film() {
         let grain = |scale: f32, stops: f32| {
             let g = Grain::new(&Camera::default(), &Look::default(), 1280, 0, scale);
-            g.strength * g.at(V3x8::splat(V3::splat(stops)), V3x8::splat(V3::ONE)).lane(0).x
+            g.strength * g.more(Fx8::splat(stops)).lane(0)
         };
         let more = [0.0f32, -3.0, -5.0].map(|s| grain(1.5, s) / grain(1e-4, s));
         assert_eq!(grain(1e-4, -5.0), grain(0.25, -5.0));

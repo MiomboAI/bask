@@ -501,6 +501,10 @@ calm part of a shot's metered pictures for what nobody has put anywhere. It come
 `Stage::titles`, not with the scene, so that frames under a black card are
 never rendered. Constants are checked against the statistics of 48 photographs: tone, grain, edge widths.
 
+From the light to the bytes a picture is changed where it lies, line by line and in eights of
+pixels (`develop/lines`), and a frame is read in the same way (`em-render::Lines`): fresh memory
+for each step of a large picture takes as long as the step.
+
 ## Sound (`em-sound`)
 
 All sound is synthesised here, on the standard library alone like the picture:

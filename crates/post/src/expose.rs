@@ -6,10 +6,11 @@
 //! darkest corner is black. A camera has one curve for all: haze stays pale and
 //! the troughs of a calm sea grey.
 
-use crate::develop::tone;
-use em_base::{color, par, V3};
-use em_render::{Frame, Part};
+use crate::develop::tones;
+use em_base::{color, par, simd::columns8, Fx8, V3x8, LANES, V3};
+use em_render::{Frame, Lines};
 use em_scene::{Look, Response};
+use std::ops::Range;
 
 /// What the camera is set to: a scale from cd/m^2 to scene-linear values in
 /// which 0.18 is mid grey, and per-channel gains; and what it is printed on.
@@ -151,13 +152,14 @@ pub fn meter(frames: &[Frame], look: &Look) -> Exposure {
 fn paper(patches: &[Vec<Patch>], scale: f32, balance: V3) -> Paper {
     let look = Look::default();
     let gain = balance * scale;
-    let count = patches.iter().map(Vec::len).sum::<usize>().max(1) as f32;
-    let stop = |p: &Patch| ((p.light * gain).luma().max(1e-9) / 0.18).log2().clamp(-5.0, 3.0);
-    let middle = patches.iter().flatten().map(stop).sum::<f32>() / count;
+    let lights: Vec<Vec<V3>> = patches.iter().map(|f| f.iter().map(|p| p.light * gain).collect()).collect();
+    let count = lights.iter().map(Vec::len).sum::<usize>().max(1) as f32;
+    let stop = |c: &V3| (c.luma().max(1e-9) / 0.18).log2().clamp(-5.0, 3.0);
+    let middle = lights.iter().flatten().map(stop).sum::<f32>() / count;
     let print = |grade: f32| {
         let paper = Paper { grade, middle, ..Paper::default() };
-        let code = |p: &Patch| tone(p.light * gain, &look, paper, balance).luma();
-        let prints: Vec<Vec<f32>> = patches.iter().map(|f| f.iter().map(code).collect()).collect();
+        let codes = |f: &Vec<V3>| tones(f, &look, paper, balance).into_iter().map(V3::luma).collect();
+        let prints: Vec<Vec<f32>> = lights.iter().map(codes).collect();
         let ends = ends(&prints);
         (Paper { ends, ..paper }, prints.iter().map(|p| deviation(p)).sum::<f32>() / prints.len() as f32 / (ends[1] - ends[0]))
     };
@@ -184,9 +186,8 @@ fn deviation(codes: &[f32]) -> f32 {
 fn ends(prints: &[Vec<f32>]) -> [f32; 2] {
     let at = |share: f32| {
         let of = |p: &Vec<f32>| {
-            let mut p = p.clone();
-            p.sort_by(f32::total_cmp);
-            p.get((p.len() as f32 * share) as usize).copied()
+            let (mut p, k) = (p.clone(), (p.len() as f32 * share) as usize);
+            (k < p.len()).then(|| *p.select_nth_unstable_by(k, f32::total_cmp).1)
         };
         let all: Vec<f32> = prints.iter().filter_map(of).collect();
         all.iter().sum::<f32>() / all.len().max(1) as f32
@@ -198,59 +199,113 @@ fn ends(prints: &[Vec<f32>]) -> [f32; 2] {
     [black.clamp(0.0, MOVES), (black + slope).clamp(1.0 - MOVES, 1.0)]
 }
 
+/// What the pixels of a patch add up to.
+#[derive(Copy, Clone)]
+struct Sums {
+    /// Light of `Part::Body` and `Part::Gloss`, and the shares that are in focus: by a loose
+    /// measure and by that of `KEEN`.
+    lit: [f32; LANES],
+    /// All light and the albedo.
+    all: [f32; LANES],
+    sky: bool,
+    covered: f32,
+    discs: V3,
+}
+
 fn patches(f: &Frame) -> Vec<Patch> {
-    let cam = &f.camera;
-    let (eye, fwd) = (cam.xf[0].o, -cam.xf[0].z);
-    let focus = cam.focus[0];
-    // Blur disc at infinity as a share of the picture's width.
-    let blur = cam.pupil() / (cam.half_width() * focus);
     let nx = ACROSS.min(f.w);
     let ny = (f.h * nx / f.w).max(1);
-    let patch = |i: usize| {
-        let (bx, by) = (i % nx, i / nx);
-        let (across, down) = (bx * f.w / nx..(bx + 1) * f.w / nx, by * f.h / ny..(by + 1) * f.h / ny);
-        let (mut body, mut gloss, mut light, mut albedo, mut discs) = (V3::ZERO, V3::ZERO, V3::ZERO, V3::ZERO, V3::ZERO);
-        let (mut sharp, mut keen, mut covered, mut sky) = (0.0, 0.0, 0.0, true);
-        for p in down.clone().flat_map(|y| across.clone().map(move |x| y * f.w + x)) {
-            body += f.light(Part::Body, p);
-            gloss += f.light(Part::Gloss, p);
-            light += f.radiance(p);
-            albedo += f.guides.body[p];
-            sky &= f.item[p] == u32::MAX;
-            let depth = (f.place(p) - eye).dot(fwd).max(1e-3);
-            let within = |size: f32| 1.0 / (1.0 + ((1.0 - focus / depth) * blur / size).powi(2));
-            sharp += within(0.02);
-            keen += within(KEEN);
-            // Lamps add to what is behind them, all else hides it.
-            if let Some(lamp) = f.overlay.get(p).filter(|o| o.left == 1.0 && o.light.luma() > 0.0) {
-                discs += lamp.light;
-                covered += 1.0;
+    let row = |by: usize| {
+        let down = by * f.h / ny..(by + 1) * f.h / ny;
+        let across: Vec<Range<usize>> = (0..nx).map(|bx| bx * f.w / nx..(bx + 1) * f.w / nx).collect();
+        let y = (by as f32 + 0.5) / ny as f32 - 0.5;
+        let patch = |(bx, sums): (usize, Sums)| {
+            let x = (bx as f32 + 0.5) / nx as f32 - 0.5;
+            patch(&sums, (down.len() * across[bx].len()) as f32, x * x + y * y)
+        };
+        sums(f, down.clone(), &across).into_iter().enumerate().filter_map(patch).collect::<Vec<_>>()
+    };
+    par::map(ny, row).into_iter().flatten().collect()
+}
+
+/// The sums of a row of patches: one for each of the pieces `across` the lines `down`.
+fn sums(f: &Frame, down: Range<usize>, across: &[Range<usize>]) -> Vec<Sums> {
+    let cam = &f.camera;
+    let (eye, fwd) = (V3x8::splat(cam.xf[0].o), V3x8::splat(-cam.xf[0].z));
+    let focus = Fx8::splat(cam.focus[0]);
+    // Blur disc at infinity as a share of the picture's width.
+    let blur = cam.pupil() / (cam.half_width() * cam.focus[0]);
+    let mut sums = vec![Sums { lit: [0.0; LANES], all: [0.0; LANES], sky: true, covered: 0.0, discs: V3::ZERO }; across.len()];
+    let mut lines = Lines::new(f);
+    let mut light = vec![V3::ZERO; f.w];
+    // The numbers of every pixel of a line side by side, as they are added up.
+    let mut pixels = vec![[Fx8::zero(); 2]; f.w.next_multiple_of(LANES)];
+    for y in down {
+        light.copy_from_slice(f.line(&f.air.light.mean, y));
+        lines.complete(y, &mut light);
+        let (places, albedo) = (lines.places(y), f.line(&f.guides.body, y));
+        let [body, gloss] = lines.lit(y);
+        for ((g, place), pixels) in places.enumerate().zip(pixels.chunks_exact_mut(LANES)) {
+            let depth = ((place - eye) * fwd).total().max(Fx8::splat(1e-3));
+            let disc = (focus / depth).inv() * blur;
+            let within = |size: f32| ((disc / size).sq() + 1.0).recip();
+            let (b, r) = (body[g], gloss[g]);
+            let (c, a) = (V3x8::load(&light[g * LANES..]), V3x8::load(&albedo[g * LANES..]));
+            let lit = by_pixel([b.x, b.y, b.z, r.x, r.y, r.z, within(0.02), within(KEEN)]);
+            let all = by_pixel([c.x, c.y, c.z, a.x, a.y, a.z, Fx8::zero(), Fx8::zero()]);
+            pixels.iter_mut().zip(lit.into_iter().zip(all)).for_each(|(p, (lit, all))| *p = [lit, all]);
+        }
+        for (sum, across) in sums.iter_mut().zip(across) {
+            let start = [Fx8::from_array(sum.lit), Fx8::from_array(sum.all)];
+            let [lit, all] = pixels[across.clone()].iter().fold(start, |[a, b], [lit, all]| [a + *lit, b + *all]);
+            (sum.lit, sum.all) = (lit.to_array(), all.to_array());
+            sum.sky &= f.line(&f.item, y)[across.clone()].iter().all(|item| *item == u32::MAX);
+        }
+        if !f.overlay.is_empty() {
+            for (sum, across) in sums.iter_mut().zip(across) {
+                // Lamps add to what is behind them, all else hides it.
+                for lamp in f.line(&f.overlay, y)[across.clone()].iter().filter(|o| o.left == 1.0 && o.light.luma() > 0.0) {
+                    sum.discs += lamp.light;
+                    sum.covered += 1.0;
+                }
             }
         }
-        if !light.is_finite() {
-            return None;
-        }
-        let n = (down.len() * across.len()) as f32;
-        let (x, y) = ((bx as f32 + 0.5) / nx as f32 - 0.5, (by as f32 + 0.5) / ny as f32 - 0.5);
-        // The light on even the blackest paint can be told from the little it
-        // sends back; metal and glass have no body to tell it by.
-        let card = (body / albedo.max(V3::splat(1e-6))).max(V3::ZERO);
-        let solid = (albedo.luma() / n / BLACK).min(1.0);
-        // Noise around a lamp may take all light from a patch, or more: what
-        // is left tells nothing then.
-        let sent = ((body + gloss).luma() / light.luma().max(1e-9)).clamp(0.0, 1.0);
-        Some(Patch {
-            light: light / n,
-            card,
-            trust: if light.luma() > 0.0 { solid * sent } else { 0.0 },
-            subject: (-(x * x + y * y) * 5.0).exp() * (0.05 + sharp / n),
-            sky,
-            keen: keen / n,
-            covered: covered / n,
-            discs: discs / covered.max(1.0),
-        })
-    };
-    par::map(nx * ny, patch).into_iter().flatten().collect()
+    }
+    sums
+}
+
+/// Eight numbers for each of eight pixels, as eight pixels with all of theirs.
+#[inline(always)]
+fn by_pixel(numbers: [Fx8; LANES]) -> [Fx8; LANES] {
+    columns8(numbers.map(Fx8::to_array).each_ref())
+}
+
+/// A patch of `n` pixels, the square of its distance from the middle of the picture being
+/// `away`. None where there was no telling what light it has.
+fn patch(sums: &Sums, n: f32, away: f32) -> Option<Patch> {
+    let three = |s: &[f32]| V3::new(s[0], s[1], s[2]);
+    let ([body, gloss], [light, albedo]) = ([0, 3].map(|i| three(&sums.lit[i..])), [0, 3].map(|i| three(&sums.all[i..])));
+    let [.., sharp, keen] = sums.lit;
+    if !light.is_finite() {
+        return None;
+    }
+    // The light on even the blackest paint can be told from the little it
+    // sends back; metal and glass have no body to tell it by.
+    let card = (body / albedo.max(V3::splat(1e-6))).max(V3::ZERO);
+    let solid = (albedo.luma() / n / BLACK).min(1.0);
+    // Noise around a lamp may take all light from a patch, or more: what
+    // is left tells nothing then.
+    let sent = ((body + gloss).luma() / light.luma().max(1e-9)).clamp(0.0, 1.0);
+    Some(Patch {
+        light: light / n,
+        card,
+        trust: if light.luma() > 0.0 { solid * sent } else { 0.0 },
+        subject: (-away * 5.0).exp() * (0.05 + sharp / n),
+        sky: sums.sky,
+        keen: keen / n,
+        covered: sums.covered / n,
+        discs: sums.discs / sums.covered.max(1.0),
+    })
 }
 
 fn automatic(patches: &[Patch], balance: V3) -> f32 {
@@ -361,7 +416,9 @@ fn mired(c: V3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use em_render::Overlay;
+    use crate::develop::tone;
+    use em_base::hash::Rng;
+    use em_render::{Overlay, Part, Squares};
 
     /// A wall of one albedo under one light, all of it in focus.
     fn wall(albedo: f32, white: V3) -> Frame {
@@ -385,6 +442,46 @@ mod tests {
     fn grey(f: &Frame) -> f32 {
         let e = meter(std::slice::from_ref(f), &Look::default());
         e.scale * f.radiance(0).luma()
+    }
+
+    /// Wherever a patch begins and ends among the eights that pixels are read in, it has what
+    /// each of its own would tell by itself.
+    #[test]
+    fn a_patch_adds_up_its_own_pixels() {
+        let (w, h, mut rng) = (101, 9, Rng::new(4));
+        let mut any = |n: usize| (0..n).map(|_| V3::new(rng.f(), rng.f(), rng.f())).collect::<Vec<_>>();
+        let mut f = Frame { squares: Squares::new(w, h, 2), ..Frame::new(w, h) };
+        (f.air.light.mean, f.shine.light.mean, f.guides.body) = (any(w * h), any(w * h), any(w * h));
+        for l in &mut f.lit {
+            l.light.mean = any(w * h);
+            l.light.count = any(w * h).iter().map(|c| (c.x * 4.0) as u32).collect();
+        }
+        let (eye, fwd, focus) = (f.camera.xf[0].o, -f.camera.xf[0].z, f.camera.focus[0]);
+        f.pos = any(w * h).iter().map(|c| eye + (fwd + *c * 0.1) * (focus * (0.95 + 0.1 * c.x))).collect();
+        f.overlay = any(w * h).iter().map(|c| Overlay { light: *c, left: if c.x < 0.5 { 1.0 } else { 0.5 } }).collect();
+        let blur = f.camera.pupil() / (f.camera.half_width() * focus);
+        let (down, across) = (2..7, [0..3, 3..14, 14..15, 85..101]);
+        for (sums, across) in sums(&f, down.clone(), &across).iter().zip(&across) {
+            let of = |what: &dyn Fn(usize) -> V3| {
+                let pixels = down.clone().flat_map(|y| across.clone().map(move |x| y * w + x));
+                pixels.fold(V3::ZERO, |sum, i| sum + what(i))
+            };
+            let lamp = |i: usize| f.overlay[i].left == 1.0;
+            let sharp = |i: usize, size: f32| 1.0 / (1.0 + (blur * (1.0 - focus / (f.place(i) - eye).dot(fwd)) / size).powi(2));
+            let want = [
+                (&sums.lit[..3], of(&|i| f.light(Part::Body, i))),
+                (&sums.lit[3..6], of(&|i| f.light(Part::Gloss, i))),
+                (&sums.lit[6..], of(&|i| V3::new(sharp(i, 0.02), sharp(i, KEEN), 0.0))),
+                (&sums.all[..3], of(&|i| f.radiance(i))),
+                (&sums.all[3..6], of(&|i| f.guides.body[i])),
+                (&sums.discs.to_array(), of(&|i| if lamp(i) { f.overlay[i].light } else { V3::ZERO })),
+                (&[sums.covered], of(&|i| if lamp(i) { V3::X } else { V3::ZERO })),
+            ];
+            for (k, (got, want)) in want.into_iter().enumerate() {
+                let near = got.iter().zip(want.to_array()).all(|(a, b)| (a - b).abs() < 1e-3 * b.abs().max(1.0));
+                assert!(near, "sum {k} of {across:?}: {got:?} instead of {want:?}");
+            }
+        }
     }
 
     #[test]

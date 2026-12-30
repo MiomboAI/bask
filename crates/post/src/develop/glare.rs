@@ -17,8 +17,10 @@
 use super::around::Around;
 use super::star::{self, Lamp};
 use super::burnt;
-use em_base::{par, v3, V3};
+use super::lines::{self, Line};
+use em_base::{v3, Ix8, V3x8, LANES, V3};
 use em_scene::{Camera, Look, Response};
+use std::array::from_fn;
 
 /// Share of the light an unremarkable lens scatters at `bloom` 1 beyond a pixel
 /// of a picture that is `WIDTH` pixels wide. In a larger one, whose pixels are
@@ -46,7 +48,7 @@ const RIM: usize = 2;
 /// Spread the light of a picture as lens and film would. What the grains of a
 /// film take up where it falls is limited; what is scattered on the way there is
 /// not.
-pub fn spread(px: &mut Vec<V3>, w: usize, h: usize, cam: &Camera, look: &Look) {
+pub fn spread(px: &mut [V3], w: usize, h: usize, cam: &Camera, look: &Look) {
     let scattered = scattered(px, w, h, cam, look);
     if look.response == Response::Film {
         burnt::hold(px, w, h, burnt::FILM);
@@ -54,23 +56,28 @@ pub fn spread(px: &mut Vec<V3>, w: usize, h: usize, cam: &Camera, look: &Look) {
         while blur > 1e-2 {
             // One pass can blur by no more than this without ringing.
             let step = blur.min(0.5);
-            *px = soften(px, w, h, step * 0.5);
+            soften(px, w, step * 0.5);
             blur -= step;
         }
     }
     let Some(Scattered { kept, veil, glow, lamps, ghost }) = scattered else { return };
-    par::chunks_mut(px, w, |y, row| {
-        let line = glow.line(y as isize);
-        // The glow of what is darker than the edges is less than nothing.
-        row.iter_mut().enumerate().for_each(|(x, p)| *p = (*p * kept + veil + between(&line, x as isize)).max(V3::ZERO));
+    let (veil, tint) = (V3x8::splat(veil), V3x8::splat(GHOST * look.ghost));
+    let room = || Line::new(glow.w + 2 * RIM);
+    lines::eights(px, w, |_| [room(), room()], |[light, turned], y, line| {
+        glow.line(y as isize, light);
+        for (g, c) in line.iter_mut().enumerate() {
+            // The glow of what is darker than the edges is less than nothing.
+            *c = (*c * kept + veil + between(light, (g * LANES) as isize)).max(V3x8::zero());
+        }
+        if let Some(ghost) = &ghost {
+            ghost.line((h - 1 - y) as isize, turned);
+            turned.turn();
+            for (g, c) in line.iter_mut().enumerate() {
+                // Turned round, a line of an odd number of pixels begins within a texel.
+                *c = (*c + tint * between(turned, (g * LANES + w % 2) as isize)).max(V3x8::zero());
+            }
+        }
     });
-    if let Some(ghost) = ghost {
-        let tint = GHOST * look.ghost;
-        par::chunks_mut(px, w, |y, row| {
-            let line = ghost.line((h - 1 - y) as isize);
-            row.iter_mut().enumerate().for_each(|(x, p)| *p = (*p + tint * between(&line, (w - 1 - x) as isize)).max(V3::ZERO));
-        });
-    }
     star::draw(px, w, cam, &lamps);
 }
 
@@ -111,34 +118,28 @@ fn scattered(px: &[V3], w: usize, h: usize, cam: &Camera, look: &Look) -> Option
         weight[i] += HALO * (look.halation * share * (1.0 - f));
         weight[(i + 1).min(n - 1)] += HALO * (look.halation * share * f);
     }
-    let mut sum: Option<Level> = None;
-    for (l, k) in levels.iter().zip(&weight).rev() {
-        let mut px = sum.map_or_else(|| vec![V3::ZERO; l.px.len()], |s| s.grown(l.w, l.h));
-        px.iter_mut().zip(&l.px).for_each(|(s, p)| *s += *p * *k);
-        // So that growing it further does not show squares.
-        sum = Some(Level { px: soften(&px, l.w + 2 * RIM, l.h + 2 * RIM, 0.25), w: l.w, h: l.h });
-    }
-    let glow = sum?;
     let lamps = levels.get(4).map_or_else(Vec::new, |wide| star::lamps(px, w, cam, |x, y| (wide.px[wide.at(x >> 5, y >> 5)] + edges).luma()));
-    let mut veil = edges * weight.iter().copied().fold(V3::ZERO, |s, k| s + k);
     let ghost = (look.ghost > 0.0).then(|| blurred(&levels, GHOST_BLUR * w as f32));
+    let mut veil = edges * weight.iter().copied().fold(V3::ZERO, |s, k| s + k);
     veil += edges * GHOST * look.ghost;
-    Some(Scattered { kept, veil, glow, lamps, ghost })
+    let mut glow: Option<Level> = None;
+    for (mut l, k) in levels.into_iter().zip(weight).rev() {
+        l.weigh(k, glow.as_ref());
+        // So that growing it further does not show squares.
+        soften(&mut l.px, l.w + 2 * RIM, 0.25);
+        glow = Some(l);
+    }
+    Some(Scattered { kept, veil, glow: glow?, lamps, ghost })
 }
 
 /// The first of the levels, blurred by about so many pixels of the picture.
 fn blurred(levels: &[Level], pixels: f32) -> Level {
     let at = ((pixels.max(2.0).log2().round() as usize) - 1).min(levels.len() - 1);
-    let coarse = &levels[at];
-    let mut px = coarse.px.clone();
-    for i in (0..at).rev() {
-        let (from, to) = (&levels[i + 1], &levels[i]);
-        px = Level { px, w: from.w, h: from.h }.grown(to.w, to.h);
-    }
-    Level { px, w: levels[0].w, h: levels[0].h }
+    levels[..at].iter().rev().fold(levels[at].clone(), |coarse, to| coarse.grown(to.w, to.h))
 }
 
 /// One step of the pyramid: a picture of `w` by `h` texels in a `RIM`.
+#[derive(Clone)]
 struct Level {
     px: Vec<V3>,
     w: usize,
@@ -155,46 +156,50 @@ fn half(px: &[V3], [w, h]: [usize; 2], rim: usize, size: usize, around: &Around)
     // The first of the four texels under one of the new ones.
     let first = |i: usize| (i as isize - RIM as isize) * 2 - 1 + rim as isize;
     const TAPS: [f32; 4] = [0.125, 0.375, 0.375, 0.125];
-    let zero = if rim == 0 { around.mean } else { V3::ZERO };
+    let zero = V3x8::splat(if rim == 0 { around.mean } else { V3::ZERO });
     let mut out = vec![V3::ZERO; (nw + 2 * RIM) * (nh + 2 * RIM)];
-    par::chunks_mut(&mut out, nw + 2 * RIM, |y, row| {
-        let mut tall = vec![V3::ZERO; across];
-        for (j, k) in TAPS.iter().enumerate() {
+    lines::each(&mut out, nw + 2 * RIM, |_| Line::new(across), |tall, y, row| {
+        let within = (RIM..nh + RIM).contains(&y);
+        if within {
             // Only the picture itself has nothing beyond its last line.
-            let line = usize::try_from(first(y) + j as isize).unwrap_or(0).min(down - 1);
-            tall.iter_mut().zip(&px[line * across..]).for_each(|(t, p)| *t += (*p - zero) * *k);
+            let lines: [&[V3]; 4] = from_fn(|j| &px[usize::try_from(first(y) + j as isize).unwrap_or(0).min(down - 1) * across..][..across]);
+            tall.fill(|x| {
+                let part = |j: usize| (V3x8::load(&lines[j][x..]) - zero) * TAPS[j];
+                part(0) + part(1) + part(2) + part(3)
+            });
+            for (x, o) in row[RIM..nw + RIM].chunks_mut(LANES).enumerate().map(|(g, o)| (RIM + g * LANES, o)) {
+                let at = |i: usize| tall.at(first(x) + i as isize);
+                let ([a, b], [c, d]) = (V3x8::dealt(at(0), at(LANES)), V3x8::dealt(at(2), at(2 + LANES)));
+                ((a + d) * TAPS[0] + (b + c) * TAPS[1]).store(o);
+            }
         }
-        let beside = |i: usize, n: usize| i < RIM || i >= n + RIM;
         let middle = |i: usize| (i as f32 - RIM as f32 + 0.5) * (2 * size) as f32;
-        for (x, o) in row.iter_mut().enumerate() {
-            *o = if beside(x, nw) || beside(y, nh) {
-                around.at(middle(x), middle(y)) - around.mean
-            } else {
-                let at = |i: usize| tall[usize::try_from(first(x) + i as isize).unwrap_or(0).min(across - 1)];
-                (at(0) + at(3)) * TAPS[0] + (at(1) + at(2)) * TAPS[1]
-            };
-        }
+        let beside = |x: &usize| !within || !(RIM..nw + RIM).contains(x);
+        (0..row.len()).filter(beside).for_each(|x| row[x] = around.at(middle(x), middle(y)) - around.mean);
     });
     Level { px: out, w: nw, h: nh }
 }
 
-/// Every pixel gives the share `side` to each neighbour, first up and down,
+/// Every pixel of a picture `w` wide gives the share `side` to each neighbour, first up and down,
 /// then left and right.
-fn soften(px: &[V3], w: usize, h: usize, side: f32) -> Vec<V3> {
-    let mut out = vec![V3::ZERO; w * h];
+fn soften(px: &mut [V3], w: usize, side: f32) {
+    let last = px.len() / w - 1;
     let keep = 1.0 - 2.0 * side;
-    par::chunks_mut(&mut out, w, |y, row| {
-        let line = |y: usize| &px[y * w..][..w];
-        let (a, b, c) = (line(y.saturating_sub(1)), line(y), line((y + 1).min(h - 1)));
-        let tall: Vec<V3> = (0..w).map(|x| (a[x] + c[x]) * side + b[x] * keep).collect();
-        for (x, o) in row.iter_mut().enumerate() {
-            *o = (tall[x.saturating_sub(1)] + tall[(x + 1).min(w - 1)]) * side + tall[x] * keep;
+    lines::change(px, w, 1, || Line::new(w), |tall, y, old, line| {
+        let [a, b, c] = [y.saturating_sub(1), y, (y + 1).min(last)].map(|y| old.line(y));
+        let mix = |a: V3x8, b: V3x8, c: V3x8| (a + c) * side + b * keep;
+        tall.fill(|x| {
+            let [a, b, c] = [a, b, c].map(|line| line.at(x as isize));
+            mix(a, b, c)
+        });
+        for (g, out) in line.chunks_mut(LANES).enumerate() {
+            let at = |d: isize| tall.at((g * LANES) as isize + d);
+            mix(at(-1), at(0), at(1)).store(out);
         }
     });
-    out
 }
 
-/// The texels of a level in which pixel `i` of the next larger one lies, and
+/// The texel of a level in which pixel `i` of the next larger one lies, and the one
 /// beside which: three parts of the one and one of the other. Grown like this
 /// again and again, a dot becomes a smooth hill.
 #[inline(always)]
@@ -204,10 +209,16 @@ fn parents(i: isize) -> (usize, usize) {
     (at(within), at(within + if i & 1 == 1 { 1 } else { -1 }))
 }
 
+/// What a line of texels has for eight pixels of the next larger level, from `x` on.
 #[inline(always)]
-fn between(line: &[V3], x: isize) -> V3 {
-    let (a, b) = parents(x);
-    line[a] * 0.75 + line[b] * 0.25
+fn between(line: &Line, x: isize) -> V3x8 {
+    // Counted from the texel beside the first one, for lines that begin with a texel and for
+    // those that begin in its middle.
+    const WITHIN: [[i32; LANES]; 2] = [[1, 1, 2, 2, 3, 3, 4, 4], [1, 2, 2, 3, 3, 4, 4, 5]];
+    const NEXT: [[i32; LANES]; 2] = [[0, 2, 1, 3, 2, 4, 3, 5], [2, 1, 3, 2, 4, 3, 5, 4]];
+    let (from, odd) = (parents(x & !1).1, (x & 1) as usize);
+    let some = line.at(from as isize);
+    some.arranged(Ix8::from_array(WITHIN[odd])) * 0.75 + some.arranged(Ix8::from_array(NEXT[odd])) * 0.25
 }
 
 impl Level {
@@ -217,22 +228,31 @@ impl Level {
         (y + RIM) * (self.w + 2 * RIM) + x + RIM
     }
 
-    /// What row `y` of the next larger level has between the texels of this one.
-    fn line(&self, y: isize) -> Vec<V3> {
+    /// Make `line` of what row `y` of the next larger level has between the texels of this one.
+    fn line(&self, y: isize, line: &mut Line) {
         let across = self.w + 2 * RIM;
         let (a, b) = parents(y);
         let (a, b) = (&self.px[a * across..][..across], &self.px[b * across..][..across]);
-        a.iter().zip(b).map(|(a, b)| *a * 0.75 + *b * 0.25).collect()
+        line.fill(|x| V3x8::load(&a[x..]) * 0.75 + V3x8::load(&b[x..]) * 0.25);
+    }
+
+    /// Its own light times `k`, on top of what `under`, the next smaller level, has there.
+    fn weigh(&mut self, k: V3, under: Option<&Level>) {
+        let k = V3x8::splat(k);
+        let room = |_| Line::new(under.map_or(0, |l| l.w + 2 * RIM));
+        lines::eights(&mut self.px, self.w + 2 * RIM, room, |light, y, line| {
+            line.iter_mut().for_each(|c| *c = *c * k);
+            if let Some(under) = under {
+                under.line(y as isize - RIM as isize, light);
+                line.iter_mut().enumerate().for_each(|(g, c)| *c += between(light, (g * LANES) as isize - RIM as isize));
+            }
+        });
     }
 
     /// Twice the size, a texel less where `w` and `h` say so.
-    fn grown(&self, w: usize, h: usize) -> Vec<V3> {
-        let across = w + 2 * RIM;
-        let mut out = vec![V3::ZERO; across * (h + 2 * RIM)];
-        par::chunks_mut(&mut out, across, |y, row| {
-            let line = self.line(y as isize - RIM as isize);
-            row.iter_mut().enumerate().for_each(|(x, o)| *o = between(&line, x as isize - RIM as isize));
-        });
+    fn grown(&self, w: usize, h: usize) -> Level {
+        let mut out = Level { px: vec![V3::ZERO; (w + 2 * RIM) * (h + 2 * RIM)], w, h };
+        out.weigh(V3::ZERO, Some(self));
         out
     }
 }
@@ -245,10 +265,54 @@ mod tests {
     fn softening_spreads_light_by_the_width_asked_for() {
         let mut px = vec![V3::ZERO; 15 * 15];
         px[7 * 15 + 7] = V3::ONE;
-        let out = soften(&soften(&px, 15, 15, 0.25), 15, 15, 0.1);
-        let sum: f32 = out.iter().map(|p| p.y).sum();
-        let var: f32 = out.iter().enumerate().map(|(i, p)| p.y * ((i % 15) as f32 - 7.0).powi(2)).sum();
+        soften(&mut px, 15, 0.25);
+        soften(&mut px, 15, 0.1);
+        let sum: f32 = px.iter().map(|p| p.y).sum();
+        let var: f32 = px.iter().enumerate().map(|(i, p)| p.y * ((i % 15) as f32 - 7.0).powi(2)).sum();
         assert!((sum - 1.0).abs() < 1e-5 && (var - 0.7).abs() < 1e-5, "{sum} {var}");
+    }
+
+    /// A picture in which no two pixels are alike.
+    fn many_coloured(n: usize) -> Vec<V3> {
+        (0..n).map(|i| v3(0.1, 0.7, 0.4) * (1 + i * i % 83) as f32).collect()
+    }
+
+    /// At the edges of a picture and where eight pixels end, neighbours count as everywhere, and
+    /// all of them as they have been.
+    #[test]
+    fn softening_takes_from_neighbours_as_they_were() {
+        for (w, h) in [(1, 1), (7, 3), (8, 2), (21, 5)] {
+            let before = many_coloured(w * h);
+            let mut px = before.clone();
+            soften(&mut px, w, 0.2);
+            let near = |i: usize, n: usize| [(i.saturating_sub(1), 0.2), (i, 0.6), ((i + 1).min(n - 1), 0.2)];
+            for (i, p) in px.iter().enumerate() {
+                let of = |(y, k): (usize, f32)| near(i % w, w).map(|(x, l)| before[y * w + x] * (k * l)).into_iter().fold(V3::ZERO, |a, b| a + b);
+                let want = near(i / w, h).map(of).into_iter().fold(V3::ZERO, |a, b| a + b);
+                assert!((*p - want).len() < 1e-5 * want.len(), "pixel {i} of {w}x{h}: {p:?} instead of {want:?}");
+            }
+        }
+    }
+
+    /// Every texel is made of the sixteen below it, wherever it is in a picture of any size, and
+    /// one beside the picture is what lies around that.
+    #[test]
+    fn halves_are_made_of_all_that_lies_under_them() {
+        for (w, h, rim) in [(16, 16, 0), (37, 21, 0), (20, 11, RIM)] {
+            let (across, down) = (w + 2 * rim, h + 2 * rim);
+            let px = many_coloured(across * down);
+            let around = Around::new(&px, across, down);
+            let half = half(&px, [w, h], rim, 1, &around);
+            assert_eq!((half.w, half.h), (w.div_ceil(2), h.div_ceil(2)));
+            let zero = if rim == 0 { around.mean } else { V3::ZERO };
+            let under = |i: usize, n: usize| [0.125, 0.375, 0.375, 0.125].into_iter().enumerate().map(move |(k, much)| ((2 * i + rim + k).saturating_sub(1).min(n - 1), much));
+            for (x, y) in (0..half.h).flat_map(|y| (0..half.w).map(move |x| (x, y))) {
+                let want = under(y, down).flat_map(|(v, k)| under(x, across).map(move |(u, l)| (v * across + u, k * l)));
+                let (want, got) = (want.fold(V3::ZERO, |s, (i, k)| s + (px[i] - zero) * k), half.px[half.at(x, y)]);
+                assert!((got - want).len() < 1e-4 * around.mean.len(), "{x},{y} of {w}x{h}: {got:?} instead of {want:?}");
+            }
+            assert!((half.px[0] - (around.at(-3.0, -3.0) - around.mean)).len() < 1e-4 * around.mean.len());
+        }
     }
 
     fn lamp(w: usize, h: usize, light: f32) -> Vec<V3> {

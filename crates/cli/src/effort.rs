@@ -75,7 +75,7 @@ fn left(stage: &mut Stage, frames: usize, (w, h): (usize, usize), few: f32, expo
             looks.push(scene.look);
         }
         let at = near.iter().position(|f| *f == mid).expect("is among them");
-        let seen = develop(&denoise(&plates, at), w, h, exposure, &plates[at].camera, &looks[at], mid as u32);
+        let seen = develop(denoise(&plates, at), w, h, exposure, &plates[at].camera, &looks[at], mid as u32);
         Ok((seen, near.into_iter().zip(plates.into_iter().zip(looks)).collect()))
     };
     let ((a, first), (b, mut taken)) = (half(0)?, half(1)?);

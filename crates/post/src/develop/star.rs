@@ -2,7 +2,7 @@
 //! show when the lens is stopped down, where the blades cut a polygon, and
 //! only around lights far brighter than the rest of the picture.
 
-use em_base::{hash, par, v3, V3};
+use em_base::{hash, par, v3, Fx8, V3x8, LANES, V3};
 use em_scene::Camera;
 use std::f32::consts::{PI, TAU};
 
@@ -38,16 +38,19 @@ pub fn lamps(px: &[V3], w: usize, cam: &Camera, around: impl Fn(usize, usize) ->
             let near = |i: usize, n: usize| i.saturating_sub(1)..(i + 2).min(n);
             near(y, h).flat_map(|y| near(x, w).map(move |x| px[y * w + x].luma())).sum::<f32>()
         };
-        let of = |(x, l): (usize, &V3)| {
-            if l.luma() < 0.03 * LAMP {
-                return None;
-            }
+        let line = &px[y * w..][..w];
+        let of = |x: usize| {
             // Lamps are small: whatever fills its surroundings is a window.
             let all = nine(x);
             let excess = if all > LAMP { all - LAMP - 36.0 * around(x, y) } else { 0.0 };
-            (excess > 0.0).then(|| Lamp { x, y, light: *l * (excess / all) })
+            (excess > 0.0).then(|| Lamp { x, y, light: line[x] * (excess / all) })
         };
-        px[y * w..][..w].iter().enumerate().filter_map(of).collect::<Vec<_>>()
+        // Nearly everything in a picture is too dark for more than a glance.
+        let bright = |(g, c): (usize, &[V3])| {
+            let luma = (V3x8::load(c) * V3x8::splat(V3::LUMA)).total();
+            luma.ge(Fx8::splat(0.03 * LAMP)).each().map(move |l| g * LANES + l)
+        };
+        line.chunks(LANES).enumerate().flat_map(bright).filter_map(of).collect::<Vec<_>>()
     });
     rows.into_iter().flatten().collect()
 }
@@ -127,5 +130,17 @@ mod tests {
         let all: Vec<f32> = (0..25).map(|i| lit(100.0 + 0.2 * (i % 5) as f32, 60.0 + 0.2 * (i / 5) as f32)).collect();
         let (least, most) = all.iter().fold((f32::MAX, 0.0f32), |(a, b), v| (a.min(*v), b.max(*v)));
         assert!(least > 30.0 && most < 1.02 * least, "from {least} to {most}");
+    }
+
+    /// Wherever it stands, also at the very end of a line.
+    #[test]
+    fn no_lamp_is_overlooked() {
+        let (w, h) = (45, 6);
+        for (x, y) in [(0, 0), (7, 1), (8, 3), (40, 2), (44, 5)] {
+            let mut px = vec![V3::ZERO; w * h];
+            px[y * w + x] = V3::splat(100.0);
+            let found = lamps(&px, w, &Camera { fstop: 16.0, ..Camera::default() }, |_, _| 0.0);
+            assert!(found.iter().map(|l| (l.x, l.y)).eq([(x, y)]), "the one at {x},{y}");
+        }
     }
 }

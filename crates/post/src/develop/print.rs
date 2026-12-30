@@ -13,7 +13,7 @@
 use super::burnt::FILM;
 use super::sensor::{Sensor, FULL};
 use crate::expose::Paper;
-use em_base::{Fx8, V3x8, V3};
+use em_base::{Fx8, V3x8, LANES, V3};
 use em_scene::{Look, Response};
 
 /// Greatest density of the chain, over the factor for a lit room, in units
@@ -52,29 +52,34 @@ const RISES: f32 = 0.75;
 const STARTS: f32 = 2.332;
 const LEANS: f32 = 0.75;
 
+/// Eights of pixels that are printed together. Each function goes over all of them before the next
+/// one begins: a logarithm is a long chain of small steps, and only where nothing else has to wait
+/// for its end does the processor work at those of many pixels at a time.
+const STRETCH: usize = 32;
+
 /// A look, resolved to the numbers the inner loop needs.
 pub struct Print {
     response: Response,
     /// Stops of light and dark that the paper adds for every stop away from
     /// its middle.
-    harder: Fx8,
-    middle: Fx8,
+    harder: f32,
+    middle: f32,
     /// Stops on the negative to stops on the print.
-    contrast: Fx8,
+    contrast: f32,
     saturation: Fx8,
     /// One over the light through the print where the negative is full.
-    clear: Fx8,
+    clear: f32,
     shadows: V3x8,
     lights: V3x8,
     black: V3x8,
     /// Clear film minus black.
     span: V3x8,
     /// Code value that is made black, and what makes the other end white.
-    floor: Fx8,
-    stretch: Fx8,
+    floor: f32,
+    stretch: f32,
     mono: Option<V3x8>,
     /// Light that lay on a sensor everywhere, haze or glare: what its black is made of.
-    pub veil: V3,
+    pub veil: V3x8,
 }
 
 impl Print {
@@ -95,68 +100,100 @@ impl Print {
         let (clear, dense) = match look.response {
             Response::Film => {
                 let full = (FILM / 0.18).log2();
-                let clear = through(Fx8::splat((full + (full - paper.middle) * harder) * look.contrast)).lane(0).recip();
+                let clear = of_one(|line| through(line, look.contrast), full + (full - paper.middle) * harder).recip();
                 (clear, DENSEST * clear)
             }
             Response::Sensor => (1.0, 0.0),
         };
         Print {
             response: look.response,
-            harder: Fx8::splat(harder),
-            middle: Fx8::splat(paper.middle),
-            contrast: Fx8::splat(look.contrast),
+            harder,
+            middle: paper.middle,
+            contrast: look.contrast,
             saturation: Fx8::splat(look.saturation),
-            clear: Fx8::splat(clear),
+            clear,
             shadows: V3x8::splat(even(look.shadows)),
             lights: V3x8::splat(even(look.lights)),
             black: V3x8::splat(black - (look.paper - black) * (dense / (1.0 - dense))),
             span: V3x8::splat((look.paper - black) / (1.0 - dense)),
-            floor: Fx8::splat(paper.ends[0]),
-            stretch: Fx8::splat(1.0 / (paper.ends[1] - paper.ends[0])),
+            floor: paper.ends[0],
+            stretch: 1.0 / (paper.ends[1] - paper.ends[0]),
             mono: (look.mono.max_comp() > 0.0)
                 .then(|| V3x8::splat(look.mono / (look.mono.x + look.mono.y + look.mono.z))),
-            veil,
+            veil: V3x8::splat(veil),
         }
     }
 
-    /// Exposure of the three layers in stops from mid grey. The paper moves
+    /// Exposure of the three layers in stops from mid grey, for a line of light. The paper moves
     /// light and dark apart but all layers alike: were each one left to itself,
     /// a hard paper would turn brown wood orange.
+    pub fn expose(&self, line: &mut [V3x8]) {
+        line.chunks_mut(STRETCH).for_each(|some| match self.response {
+            Response::Film => self.negative(some),
+            Response::Sensor => self.reading(some),
+        });
+    }
+
     #[inline(always)]
-    pub fn expose(&self, light: V3x8) -> V3x8 {
-        let stops = |x: Fx8| (x * (1.0 / 0.18)).max(Fx8::splat(1e-6)).ln() * std::f32::consts::LOG2_E;
-        let bright = stops(light.luma());
-        let moved = (bright - self.middle) * self.harder;
-        let light = match self.mono {
-            Some(m) => V3x8::gray(light.dot(m)),
-            // Its colours have been told apart already.
-            None if self.response == Response::Sensor => light,
-            None => {
-                let shared = (light.x + light.y + light.z) * (LEAK / 3.0);
-                light * (1.0 - LEAK) + V3x8::gray(shared)
-            }
-        };
-        let c = V3x8::new(stops(light.x), stops(light.y), stops(light.z));
-        match self.response {
-            Response::Film => c + V3x8::gray(moved),
-            // What has filled up the photosites is white, however soft the rest. That begins a
-            // little below mid grey, or on hard paper something bright could end up darker than
-            // what is less bright.
-            Response::Sensor => {
-                let left = Fx8::one() - bright.smoothstep(Fx8::splat(-0.6), Fx8::splat((FULL / 0.18).log2()));
-                c + (c * (self.contrast - 1.0) + V3x8::gray(moved)) * left
-            }
+    fn negative(&self, line: &mut [V3x8]) {
+        let mut moved = [Fx8::zero(); STRETCH];
+        // On ordinary paper nothing is moved.
+        if self.harder != 0.0 {
+            line.iter().zip(&mut moved).for_each(|(c, m)| *m = (stops(c.luma()) - self.middle) * self.harder);
+        }
+        for c in line.iter_mut() {
+            *c = match self.mono {
+                Some(m) => V3x8::gray(c.dot(m)),
+                None => *c * (1.0 - LEAK) + V3x8::gray((c.x + c.y + c.z) * (LEAK / 3.0)),
+            };
+        }
+        each(line, stops);
+        line.iter_mut().zip(moved).for_each(|(c, m)| *c += V3x8::gray(m));
+    }
+
+    #[inline(always)]
+    fn reading(&self, line: &mut [V3x8]) {
+        // The colours have been told apart already.
+        let mut bright = [Fx8::zero(); STRETCH];
+        let as_is = self.harder == 0.0 && self.contrast == 1.0;
+        if !as_is {
+            line.iter().zip(&mut bright).for_each(|(c, b)| *b = stops(c.luma()));
+        }
+        if let Some(m) = self.mono {
+            line.iter_mut().for_each(|c| *c = V3x8::gray(c.dot(m)));
+        }
+        each(line, stops);
+        if as_is {
+            return;
+        }
+        // What has filled up the photosites is white, however soft the rest. That begins a
+        // little below mid grey, or on hard paper something bright could end up darker than
+        // what is less bright.
+        let full = Fx8::splat((FULL / 0.18).log2());
+        for (c, bright) in line.iter_mut().zip(bright) {
+            let left = bright.smoothstep(Fx8::splat(-0.6), full).inv();
+            let moved = (bright - self.middle) * self.harder;
+            *c += (*c * (self.contrast - 1.0) + V3x8::gray(moved)) * left;
         }
     }
 
-    /// The picture made from an exposure, as sRGB code values in [0, 1].
+    /// The picture made from a line of exposures, as sRGB code values in [0, 1].
+    pub fn show(&self, line: &mut [V3x8]) {
+        for some in line.chunks_mut(STRETCH) {
+            match self.response {
+                // With the grain in it.
+                Response::Film => film(some, self.contrast, self.clear),
+                Response::Sensor => camera(some),
+            }
+            some.iter_mut().for_each(|c| *c = self.coloured(*c));
+            encode(some);
+            each(some, |x| ((x - self.floor) * self.stretch).saturate());
+        }
+    }
+
+    /// Light of the picture with the colours that the look gives it.
     #[inline(always)]
-    pub fn show(&self, stops: V3x8) -> V3x8 {
-        let c = match self.response {
-            // With the grain in it.
-            Response::Film => film(stops * self.contrast, self.clear),
-            Response::Sensor => camera(stops),
-        };
+    fn coloured(&self, c: V3x8) -> V3x8 {
         let l = c.luma().saturate();
         // More colour than there is cannot be had: at most half of the weakest
         // of the three is given up for it, or strong reds would all end in the
@@ -166,60 +203,109 @@ impl Print {
         let c = V3x8::gray(l) + (c - V3x8::gray(l)) * self.saturation.min(most);
         // Tints cross over around mid grey, which stays put.
         let gone = ((l - CLEAR) * (1.0 / (1.0 - CLEAR))).saturate();
-        let c = c * V3x8::mix(V3x8::mix(self.shadows, self.lights, l.sqrt()), V3x8::gray(Fx8::one()), gone);
-        let c = self.black + self.span * c;
-        let code = |x: Fx8| ((encode(x) - self.floor) * self.stretch).saturate();
-        V3x8::new(code(c.x), code(c.y), code(c.z))
+        let c = c * V3x8::mix(V3x8::mix(self.shadows, self.lights, l.sqrt()), V3x8::one(), gone);
+        self.black + self.span * c
     }
 }
 
-/// Light that comes through the print after so many stops from mid grey.
+/// Let `f` change every colour of a line.
 #[inline(always)]
-fn through(stops: Fx8) -> Fx8 {
-    let z = ((stops - BEND) * STEEP).exp() + 1.0;
-    (z.powf(Fx8::splat(-SKEW)) * -DEPTH).exp()
+fn each(line: &mut [V3x8], f: impl Fn(Fx8) -> Fx8) {
+    line.iter_mut().for_each(|c| *c = V3x8 { x: f(c.x), y: f(c.y), z: f(c.z) });
+}
+
+/// The same for a function of what it is and of what it was `before`.
+#[inline(always)]
+fn both(line: &mut [V3x8], before: &[V3x8], f: impl Fn(Fx8, Fx8) -> Fx8) {
+    line.iter_mut().zip(before).for_each(|(c, b)| *c = V3x8 { x: f(c.x, b.x), y: f(c.y, b.y), z: f(c.z, b.z) });
+}
+
+/// A stretch of a line as it is.
+#[inline(always)]
+fn copied(line: &[V3x8]) -> [V3x8; STRETCH] {
+    let mut copy = [V3x8::zero(); STRETCH];
+    copy[..line.len()].copy_from_slice(line);
+    copy
+}
+
+/// What `f` makes of a single number.
+fn of_one(f: impl Fn(&mut [V3x8]), x: f32) -> f32 {
+    let mut line = [V3x8::splat(V3::splat(x))];
+    f(&mut line);
+    line[0].x.lane(0)
+}
+
+#[inline(always)]
+fn stops(light: Fx8) -> Fx8 {
+    (light * (1.0 / 0.18)).max(Fx8::splat(1e-6)).ln() * std::f32::consts::LOG2_E
+}
+
+/// Light that comes through a print of this contrast after so many stops from mid grey.
+#[inline(always)]
+fn through(line: &mut [V3x8], contrast: f32) {
+    each(line, |stops| ((stops * contrast - BEND) * STEEP).exp() + 1.0);
+    each(line, |x| x.ln() * -SKEW);
+    each(line, |x| x.exp() * -DEPTH);
+    each(line, Fx8::exp);
 }
 
 /// The three layers of a print together, `clear` being what makes its clear film
 /// white.
 #[inline(always)]
-fn film(stops: V3x8, clear: Fx8) -> V3x8 {
-    let c = V3x8::new(through(stops.x), through(stops.y), through(stops.z)) * clear;
-    let shared = (c.x + c.y + c.z) * (RETURN / 3.0);
-    (c - V3x8::gray(shared)) * (1.0 / (1.0 - RETURN))
+fn film(line: &mut [V3x8], contrast: f32, clear: f32) {
+    through(line, contrast);
+    for c in line {
+        let own = *c * clear;
+        let shared = (own.x + own.y + own.z) * (RETURN / 3.0);
+        *c = (own - V3x8::gray(shared)) * (1.0 / (1.0 - RETURN));
+    }
 }
 
 /// Light of the picture that a camera makes itself. More than 1 is white.
 #[inline(always)]
-fn camera(stops: V3x8) -> V3x8 {
-    let shown = |s: Fx8| {
-        let code = ((s * -RISES).exp() * STARTS + 1.0).powf(Fx8::splat(-LEANS)) * RUNS_TO;
-        let light = ((code + 0.055) * (1.0 / 1.055)).powf(Fx8::splat(2.4));
-        code.le(Fx8::splat(0.040_45)).select(code * (1.0 / 12.92), light)
-    };
-    V3x8::new(shown(stops.x), shown(stops.y), shown(stops.z))
+fn camera(line: &mut [V3x8]) {
+    each(line, |stops| (stops * -RISES).exp() * STARTS + 1.0);
+    each(line, |x| x.ln() * -LEANS);
+    each(line, |x| x.exp() * RUNS_TO);
+    let code = copied(line);
+    each(line, |code| ((code + 0.055) * (1.0 / 1.055)).ln() * 2.4);
+    both(line, &code, |x, code| code.le(Fx8::splat(0.040_45)).select(code * (1.0 / 12.92), x.exp()));
 }
 
 /// The way back through `camera`: stops from mid grey of what is shown as so much light.
 fn seen(x: f32) -> f32 {
-    let code = encode(Fx8::splat(x)).lane(0).max(1e-4);
+    let code = of_one(encode, x).max(1e-4);
     -(((code / RUNS_TO).powf(-1.0 / LEANS) - 1.0) / STARTS).ln() / RISES
 }
 
 /// Linear display light to sRGB code value, limited to what a screen shows.
 #[inline(always)]
-fn encode(x: Fx8) -> Fx8 {
-    let x = x.saturate();
-    let curve = x.powf(Fx8::splat(1.0 / 2.4)) * 1.055 - 0.055;
-    x.le(Fx8::splat(0.003_130_8)).select(x * 12.92, curve)
+fn encode(line: &mut [V3x8]) {
+    each(line, Fx8::saturate);
+    let light = copied(line);
+    each(line, |x| x.ln() * (1.0 / 2.4));
+    both(line, &light, |x, light| light.le(Fx8::splat(0.003_130_8)).select(light * 12.92, x.exp() * 1.055 - 0.055));
 }
 
-/// One colour through the whole response, without grain. It has been multiplied
+/// Colours through the whole response, without grain. They have been multiplied
 /// by `balance` before.
+pub fn tones(colours: &[V3], look: &Look, paper: Paper, balance: V3) -> Vec<V3> {
+    let print = Print::new(look, paper);
+    let mut line: Vec<V3x8> = colours.chunks(LANES).map(V3x8::load).collect();
+    if look.response == Response::Sensor {
+        let sensor = Sensor::new(balance);
+        line.iter_mut().for_each(|c| *c = sensor.read(*c + print.veil));
+    }
+    print.expose(&mut line);
+    print.show(&mut line);
+    let mut out = vec![V3::ZERO; colours.len()];
+    out.chunks_mut(LANES).zip(line).for_each(|(to, c)| c.store(to));
+    out
+}
+
+/// The same for one of them.
 pub fn tone(c: V3, look: &Look, paper: Paper, balance: V3) -> V3 {
-    let p = Print::new(look, paper);
-    let c = if look.response == Response::Sensor { Sensor::new(balance).read(c + p.veil) } else { c };
-    p.show(p.expose(V3x8::splat(c))).lane(0)
+    tones(&[c], look, paper, balance)[0]
 }
 
 #[cfg(test)]
@@ -245,6 +331,20 @@ mod tests {
         assert!((0.44..0.49).contains(&g), "mid grey lands at code {g}");
     }
 
+    /// Many colours are printed together, and each comes out as it does by itself.
+    #[test]
+    fn a_line_is_printed_like_its_pixels() {
+        let colours: Vec<V3> = (0..2 * STRETCH * LANES + 13).map(|i| v3(0.9, 0.5, 0.2) * (0.01 * 1.02f32.powi(i as i32))).collect();
+        let paper = Paper { grade: 1.3, middle: -0.5, ends: [0.03, 0.96] };
+        for response in [Response::Film, Response::Sensor] {
+            for mono in [V3::ZERO, v3(0.3, 0.6, 0.1)] {
+                let look = Look { response, mono, contrast: 1.1, saturation: 1.2, ..Look::default() };
+                let all = tones(&colours, &look, paper, V3::ONE);
+                assert!(all.iter().zip(&colours).all(|(shown, c)| *shown == tone(*c, &look, paper)), "{response:?} {mono:?}");
+            }
+        }
+    }
+
     /// Without light the print is as black as the look says, and no darker.
     #[test]
     fn black_is_what_the_look_says() {
@@ -267,7 +367,7 @@ mod tests {
             let paper = Paper { grade, middle: -1.0, ..Paper::default() };
             let (none, some) = (tone(V3::ZERO, &look, paper), tone(V3::splat(0.004), &look, paper));
             for (got, want) in none.to_array().into_iter().zip(black.to_array()) {
-                assert!((got - encode(Fx8::splat(want)).lane(0)).abs() < 1.0 / 255.0, "{got} for {want}, {contrast} {grade}");
+                assert!((got - of_one(encode, want)).abs() < 1.0 / 255.0, "{got} for {want}, {contrast} {grade}");
             }
             assert!(some.y > none.y + 0.004, "{none:?} {some:?}");
         }
@@ -282,7 +382,7 @@ mod tests {
         for (look, grade, contrast) in [(&warm, 1.0, 1.0), (&warm, 0.85, 0.86), (&warm, 1.6, 1.2), (&old, 1.0, 0.86)] {
             let look = Look { contrast, ..look.clone() };
             let c = tone(V3::splat(FILM), &look, Paper { grade, ..Paper::default() });
-            let paper = look.paper.map(|x| encode(Fx8::splat(x)).lane(0));
+            let paper = look.paper.map(|x| of_one(encode, x));
             assert!((c - paper).to_array().iter().all(|d| d.abs() < 0.5 / 255.0), "{c:?} for {paper:?}, grade {grade}");
         }
     }
@@ -377,7 +477,7 @@ mod tests {
     #[test]
     fn encoding_matches_the_reference() {
         for x in [0.0, 0.002, 0.18, 0.7, 1.0] {
-            assert!((encode(Fx8::splat(x)).lane(0) - color::linear_to_srgb(x)).abs() < 1e-5);
+            assert!((of_one(encode, x) - color::linear_to_srgb(x)).abs() < 1e-5);
         }
     }
 }

@@ -36,7 +36,7 @@ const PALE: f32 = 0.62;
 
 impl Page {
     pub fn new(frames: &[Frame], exposure: &Exposure, look: &Look) -> Page {
-        let light = |f: &Frame| develop(&still(f), f.w, f.h, exposure, &f.camera, look, 0).iter().map(|p| p.luma()).collect();
+        let light = |f: &Frame| develop(still(f), f.w, f.h, exposure, &f.camera, look, 0).iter().map(|p| p.luma()).collect();
         let (w, h) = frames.first().map_or((0, 0), |f| (f.w, f.h));
         Page { w, h, pictures: frames.iter().map(light).collect() }
     }

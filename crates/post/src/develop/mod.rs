@@ -8,12 +8,13 @@ mod around;
 mod burnt;
 mod glare;
 mod grain;
+mod lines;
 mod optics;
 mod print;
 mod sensor;
 mod star;
 
-pub use print::tone;
+pub use print::{tone, tones};
 
 use crate::expose::Exposure;
 use em_base::{hash, par, Fx8, Ix8, V3x8, LANES, V3};
@@ -21,47 +22,53 @@ use em_scene::{Camera, Look, Response};
 use grain::Grain;
 use print::Print;
 use sensor::Sensor;
+use std::borrow::Cow;
 
-/// Lines developed in one go.
-const ROWS: usize = 8;
-
-/// The picture as sRGB code values in [0, 1]. `frame` renews the grain.
-pub fn develop(light: &[V3], w: usize, h: usize, e: &Exposure, cam: &Camera, look: &Look, frame: u32) -> Vec<V3> {
-    let scale = e.scale * 2f32.powf(look.ev);
-    let mut px = optics::fringe(light, w, h, cam, e.balance * scale);
-    glare::spread(&mut px, w, h, cam, look);
-    let (grain, print) = (Grain::new(cam, look, w, frame, scale), Print::new(look, e.paper));
-    let mut corners = optics::Corners::new(cam, look);
-    let film = look.response == Response::Film;
-    if !film {
-        // In a dark corner it takes more light to fill a photosite.
-        corners.darken(&mut px, w, h);
-        corners = optics::Corners::even();
-        if print.veil != V3::ZERO {
-            par::chunks_mut(&mut px, w, |_, row| row.iter_mut().for_each(|p| *p += print.veil));
-        }
-        Sensor::new(e.balance).expose(&mut px, w, h, &grain);
-    }
-    let columns = Fx8::from_array(std::array::from_fn(|l| l as f32 + 0.5));
-    let groups = w.div_ceil(LANES);
-    par::chunks_mut(&mut px, w * ROWS, |part, lines| {
-        let y0 = part * ROWS;
-        let clumps = film.then(|| grain.block(y0, lines.len() / w, groups));
-        for (j, row) in lines.chunks_exact_mut(w).enumerate() {
-            let v = ((y0 + j) as f32 + 0.5 - h as f32 * 0.5) * 2.0 / w as f32;
-            for (g, out) in row.chunks_mut(LANES).enumerate() {
-                let u = (columns + (g * LANES) as f32) * (2.0 / w as f32) - 1.0;
-                let c = V3x8::from_lanes(|l| out[l.min(out.len() - 1)]) * corners.at(u * u + v * v);
-                let mut stops = print.expose(c);
-                if let Some(clumps) = &clumps {
-                    stops += grain.at(stops, clumps[j * groups + g]);
-                }
-                let c = print.show(stops).to_lanes();
-                out.iter_mut().zip(c).for_each(|(o, c)| *o = c);
-            }
-        }
-    });
+/// The picture as sRGB code values in [0, 1]. `frame` renews the grain. Light that is given away
+/// is changed where it lies.
+pub fn develop<'a>(light: impl Into<Cow<'a, [V3]>>, w: usize, h: usize, e: &Exposure, cam: &Camera, look: &Look, frame: u32) -> Vec<V3> {
+    let mut px = light.into().into_owned();
+    finish(&mut px, w, h, e, cam, look, frame);
     px
+}
+
+fn finish(px: &mut [V3], w: usize, h: usize, e: &Exposure, cam: &Camera, look: &Look, frame: u32) {
+    let scale = e.scale * 2f32.powf(look.ev);
+    optics::fringe(px, w, h, cam, e.balance * scale);
+    glare::spread(px, w, h, cam, look);
+    let (grain, print) = (Grain::new(cam, look, w, frame, scale), Print::new(look, e.paper));
+    let corners = optics::Corners::new(cam, look);
+    match look.response {
+        Response::Film => {
+            let columns = Fx8::from_array(std::array::from_fn(|l| l as f32 + 0.5));
+            lines::eights(px, w, |y| grain.from(y, w), |noise, y, line| {
+                // What `Corners::darken` does for a sensor, but for the last digits.
+                let v = (y as f32 + 0.5 - h as f32 * 0.5) * 2.0 / w as f32;
+                for (g, c) in line.iter_mut().enumerate() {
+                    let u = (columns + (g * LANES) as f32) * (2.0 / w as f32) - 1.0;
+                    *c = *c * corners.at(u * u + v * v);
+                }
+                print.expose(line);
+                if let Some(noise) = noise {
+                    noise.grow(line);
+                }
+                print.show(line);
+            });
+        }
+        Response::Sensor => {
+            let sensor = Sensor::new(e.balance);
+            sensor.count(px, w, h, &grain, |y, line| {
+                // In a dark corner it takes more light to fill a photosite.
+                corners.darken(line, y, [w, h]);
+                line.iter_mut().for_each(|c| *c += print.veil);
+            });
+            lines::eights(px, w, |_| (), |_, _, line| {
+                line.iter_mut().for_each(|c| *c = sensor.told(*c));
+                print.expose(line);
+                print.show(line);
+            });
+        }
+    }
 }
 
 /// Darken a finished picture towards black, evenly to the eye.
@@ -84,10 +91,9 @@ pub fn to_bytes(px: &[V3], frame: u32) -> Vec<u8> {
             let h = hash::mix8((steps + Ix8::splat(first as i32)) ^ key);
             // One draw for all channels: noise in brightness, not in colour.
             let noise = (h.shr::<16>() + (h & Ix8::splat(0xffff))).to_float() * (1.0 / 65_536.0);
-            let c = V3x8::from_lanes(|l| px[(first + l).min(px.len() - 1)]) * 255.0 + V3x8::gray(noise - 0.5);
-            let code = |v: Fx8| v.clamp(0.0, 255.0).to_int().to_array();
-            let c = [code(c.x), code(c.y), code(c.z)];
-            out.iter_mut().enumerate().for_each(|(i, o)| *o = c[i % 3][i / 3] as u8);
+            let c = V3x8::load(&px[first..]) * 255.0 + V3x8::gray(noise - 0.5);
+            let code = |v: Fx8| v.clamp(0.0, 255.0).to_int();
+            (code(c.x) | code(c.y).shl::<8>() | code(c.z).shl::<16>()).store24(out);
         }
     });
     out
@@ -99,9 +105,13 @@ pub fn to_words(px: &[V3]) -> Vec<u8> {
     let mut out = vec![0u8; px.len() * 6];
     const N: usize = 1 << 14;
     par::chunks_mut(&mut out, N * 6, |part, bytes| {
-        for (b, p) in bytes.chunks_exact_mut(6).zip(&px[part * N..]) {
-            for (b, v) in b.chunks_exact_mut(2).zip(p.to_array()) {
-                b.copy_from_slice(&((v.clamp(0.0, 1.0) * (255.0 * 256.0) + 0.5) as u16).to_le_bytes());
+        for (out, px) in bytes.chunks_mut(LANES * 6).zip(px[part * N..].chunks(LANES)) {
+            let c = V3x8::load(px);
+            let code = |v: Fx8| (v.saturate() * (255.0 * 256.0) + 0.5).to_int();
+            let (two, third) = ((code(c.x) | code(c.y).shl::<16>()).to_array(), code(c.z).to_array());
+            for (out, (two, third)) in out.chunks_exact_mut(6).zip(two.into_iter().zip(third)) {
+                out[..4].copy_from_slice(&two.to_le_bytes());
+                out[4..].copy_from_slice(&third.to_le_bytes()[..2]);
             }
         }
     });
@@ -121,6 +131,35 @@ mod tests {
         for (k, want) in [0.1003, 0.5, 0.9].into_iter().enumerate() {
             let mean = b.iter().skip(k).step_by(3).map(|b| *b as f64).sum::<f64>() / 80_000.0;
             assert!((mean - want * 255.0).abs() < 0.02, "{mean} for {}", want * 255.0);
+        }
+    }
+
+    /// Two bytes for each of the three colours, the lower one first, however many pixels there are.
+    #[test]
+    fn words_are_deep_and_in_order() {
+        for n in [1, 8, 21] {
+            let of = |i: usize| v3(i as f32 / 21.0, 0.5, if i % 2 == 0 { 1.5 } else { -0.5 });
+            let words = to_words(&(0..n).map(of).collect::<Vec<_>>());
+            let word = |i: usize, c: usize| u16::from_le_bytes([words[i * 6 + c * 2], words[i * 6 + c * 2 + 1]]) as f32;
+            assert_eq!(words.len(), n * 6);
+            assert!((0..n).all(|i| (0..3).all(|c| (word(i, c) - 65_280.0 * of(i)[c].clamp(0.0, 1.0)).abs() <= 0.5)), "{n}: {words:?}");
+        }
+    }
+
+    /// Whether light is lent or given away and however many threads there are, the picture is the
+    /// same, also where the lines end in the middle of eight pixels.
+    #[test]
+    fn a_picture_is_the_same_whoever_makes_it() {
+        let (w, h) = (203, 117);
+        let mut light: Vec<V3> = (0..w * h).map(|i| v3(0.3, 0.2, 0.1) * (1.0 + (i % w / 9 + i / w / 7) as f32 % 3.0)).collect();
+        light[60 * w + 90..][..9].fill(V3::splat(900.0));
+        let e = Exposure { scale: 0.7, balance: v3(0.9, 1.0, 1.2), paper: Paper { grade: 1.2, middle: -0.3, ends: [0.02, 0.97] } };
+        for response in [Response::Film, Response::Sensor] {
+            let look = Look { response, grain: 0.4, ..Look::default() };
+            let many = develop(&light, w, h, &e, &Camera::default(), &look, 3);
+            // Loops inside of one that has all threads at work have one each.
+            let each = par::map(par::threads(), |_| develop(light.clone(), w, h, &e, &Camera::default(), &look, 3));
+            assert!(each.iter().all(|one| *one == many), "{response:?}");
         }
     }
 

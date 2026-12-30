@@ -148,7 +148,7 @@ impl Lab<'_> {
         let look = looks.remove(&f).expect("came with its frame");
         let px = clock.time("denoise", || denoise(plates, mid));
         let exposure = (*exposure)?;
-        Some(clock.time("develop", || develop(&px, w, h, &exposure, &plates[mid].camera, &look, f as u32)))
+        Some(clock.time("develop", || develop(px, w, h, &exposure, &plates[mid].camera, &look, f as u32)))
     }
 }
 
