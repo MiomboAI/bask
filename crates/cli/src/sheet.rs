@@ -200,6 +200,9 @@ pub fn look(args: &Args) -> Result<(), String> {
     let mut advised = HashSet::new();
     let mut cache = Cache::default();
     cache.coarse = quick;
+    // A stage for sketches has rougher shapes and neither steam nor smoke. What has
+    // to be traced after all is built anew, and shares nothing with it.
+    let mut whole = Cache::default();
     for (s, moments) in moments {
         let frames = film.frames(s);
         // Times are told as they are asked for.
@@ -218,7 +221,10 @@ pub fn look(args: &Args) -> Result<(), String> {
             Ok(shown) => shown,
             Err(lack) => {
                 eprintln!("  shot {}: traced with a quarter path per pixel, as a sketch cannot show {lack}", s + 1);
-                order.fill(&mut stage, Way::Trace(INSTEAD)).map_err(|e| source.report(e))?.expect("a traced picture lacks nothing")
+                let mut stage = film.stage(s, std::mem::take(&mut whole)).map_err(|e| source.report(e))?;
+                let shown = order.fill(&mut stage, Way::Trace(INSTEAD)).map_err(|e| source.report(e))?;
+                whole = std::mem::take(&mut stage.cache);
+                shown.expect("a traced picture lacks nothing")
             }
         };
         for (f, shown) in order.frames.iter().zip(shown) {
@@ -252,6 +258,25 @@ mod tests {
         assert_eq!(of(&[1], &[0.5]), [(1, vec![0.5])]);
         // What lies before the film or after it is its first or last picture.
         assert_eq!(of(&[0, 1], &[-1.0, 9.0]), [(0, vec![0.0]), (1, vec![7.0])]);
+    }
+
+    /// What a sketch cannot show looks as if nobody had asked for a sketch: round
+    /// things are as round, and what steams does.
+    #[test]
+    fn what_no_sketch_can_show_is_traced_as_ever() {
+        let dir = std::env::temp_dir().join(format!("em-instead-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let film = dir.join("mist.em");
+        std::fs::write(&film, "ground sand\nhaze 3m\nball 30 red at 0,30,0\nshot 1s 50mm f8 from 0,60,300 to 0,30,0 still").unwrap();
+        let of = |way: &[&str], name: &str| {
+            let out = dir.join(name);
+            let words = ["look", film.to_str().unwrap(), "--size", "96x54", "-o", out.to_str().unwrap()];
+            look(&Args::parse(words.iter().chain(way).map(|w| w.to_string())).unwrap()).unwrap();
+            std::fs::read(out).unwrap()
+        };
+        let same = of(&["--quick"], "quick.png") == of(&["--spp", "0.25"], "traced.png");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(same);
     }
 
     /// A part of a sketch that is looked at from near shows what a large one shows there.
