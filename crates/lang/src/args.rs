@@ -272,7 +272,9 @@ impl Builder<'_> {
         }
         match kind {
             Want::Switch => {
-                g.vals.insert(name.clone(), Val::k(1.0));
+                // A variable of that name says whether it is on.
+                let set = self.env.own(w).map(|v| v.val.clone()).filter(|v| v.num().is_some());
+                g.vals.insert(name.clone(), set.unwrap_or(Val::k(1.0)));
                 if self.lib.mats.contains_key(w) {
                     g.kind = self.as_material(&l.here().e);
                 }
@@ -751,6 +753,17 @@ mod tests {
             (0..m.tri.len()).filter(of).flat_map(move |t| m.tri[t].map(|k| i.xf[0].point(m.p[k as usize])))
         });
         corners.fold(Aabb::EMPTY, |b, p| b.union(&Aabb::new(p, p)))
+    }
+
+    #[test]
+    fn a_variable_called_like_a_switch_sets_it() {
+        let faces = |serif: u8| {
+            let def = format!("def sign heavy=1\n  serif = {serif}\n  bold = heavy\n  text \"HO\" 9 serif bold");
+            built(&format!("{def}\nsign heavy 0\nvoid"))[0].shape.mesh.p.len()
+        };
+        let plain = |how: &str| built(&format!("text \"HO\" 9 {how}\nvoid"))[0].shape.mesh.p.len();
+        assert_eq!([faces(0), faces(1)], [plain(""), plain("serif")]);
+        assert_ne!(faces(0), faces(1));
     }
 
     #[test]

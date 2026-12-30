@@ -220,7 +220,8 @@ def vase h=24 r=7 : porcelain           // default material
 ```
 A parameter may be text: `def crate say="FRAGILE"`, used as `crate say "GLASS"`;
 or off until it is named: `def crate open=off dusty=off|.5` for `crate open`, `crate
-dusty` (.5) and `crate dusty .2`.
+dusty` (.5) and `crate dusty .2`. A variable of your own that is called like a switch
+sets it: `bold = say=="A"`, then `text say 3 bold`.
 A parameter called `kinds` (`def berry kinds=6`) limits how many different
 copies there are; copies of a kind share their shapes. `def book cover=leather :
 cover` makes that parameter the main material. A setting of the material wins
