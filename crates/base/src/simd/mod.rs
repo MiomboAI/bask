@@ -121,6 +121,11 @@ impl Fx8 {
     pub fn lane(self, i: usize) -> f32 {
         self.to_array()[i]
     }
+    /// Lane `l` gets what lane `l + k` has, round and round.
+    #[inline(always)]
+    pub fn turned(self, k: usize) -> Self {
+        self.arranged(Ix8::from_array([0, 1, 2, 3, 4, 5, 6, 7]) + Ix8::splat(k as i32))
+    }
     /// `s[i[l]] = self` for the lanes set in `lanes`.
     #[inline(always)]
     pub fn store_at(self, s: &mut [f32], i: &[u32; 8], lanes: Mx8) {
@@ -139,6 +144,33 @@ impl Ix8 {
     pub fn load_at(s: &[u32], i: &[u32; 8]) -> Self {
         Ix8::from_array(i.map(|k| s[k as usize] as i32))
     }
+    /// The first eight numbers of three bytes each, the lowest byte first. Where a row has fewer
+    /// there is nothing in the other lanes.
+    #[inline(always)]
+    pub fn load24(s: &[u8]) -> Self {
+        match s.first_chunk() {
+            Some(s) => Ix8::from_bytes24(s),
+            None => Ix8::from_bytes24(&ended(s)),
+        }
+    }
+    /// The lower three bytes of every lane, for as many as a row has room.
+    #[inline(always)]
+    pub fn store24(self, s: &mut [u8]) {
+        match s.first_chunk_mut() {
+            Some(s) => self.to_bytes24(s),
+            None => {
+                let mut all = [0; 24];
+                self.to_bytes24(&mut all);
+                s.copy_from_slice(&all[..s.len()]);
+            }
+        }
+    }
+}
+
+/// The end of a row that has fewer than `N`, and nothing behind it.
+#[cold]
+fn ended<T: Copy + Default, const N: usize>(s: &[T]) -> [T; N] {
+    std::array::from_fn(|i| s.get(i).copied().unwrap_or_default())
 }
 
 impl Mx8 {

@@ -49,6 +49,18 @@ pub fn columns8(rows: [&[f32; 8]; 8]) -> [Fx8; 8] {
     from_fn(|c| Fx8(from_fn(|l| rows[l][c])))
 }
 
+/// Eight that lie one after another, as three columns.
+#[inline(always)]
+pub(super) fn load3(s: &[V3; 8]) -> [Fx8; 3] {
+    from_fn(|c| Fx8(from_fn(|l| s[l][c])))
+}
+
+/// Three columns to eight that lie one after another.
+#[inline(always)]
+pub(super) fn store3([x, y, z]: [Fx8; 3], s: &mut [V3; 8]) {
+    *s = from_fn(|l| V3::new(x.0[l], y.0[l], z.0[l]));
+}
+
 /// The twelve numbers of eight transforms, as columns.
 #[inline(always)]
 pub(super) fn load12(m: [&Xf; 8]) -> [Fx8; 12] {
@@ -164,10 +176,15 @@ impl Fx8 {
     pub fn max(self, o: Self) -> Self {
         Fx8(from_fn(|i| if self.0[i] > o.0[i] { self.0[i] } else { o.0[i] }))
     }
-    /// Lane `l` gets what lane `l + k` has, round and round.
+    /// Lane `l` gets what lane `from[l]` has.
     #[inline(always)]
-    pub fn turned(self, k: usize) -> Self {
-        Fx8(from_fn(|l| self.0[(l + k) % 8]))
+    pub fn arranged(self, from: Ix8) -> Self {
+        Fx8(from.0.map(|k| self.0[k as usize % 8]))
+    }
+    /// The first, the third and so on of sixteen in a row, and those between.
+    #[inline(always)]
+    pub fn dealt(a: Self, b: Self) -> [Self; 2] {
+        from_fn(|k| Fx8(from_fn(|l| if l < 4 { a.0[2 * l + k] } else { b.0[2 * l - 8 + k] })))
     }
     /// The least of all lanes.
     #[inline(always)]
@@ -267,6 +284,16 @@ impl Ix8 {
     pub fn store16(self, s: &mut [u16]) {
         for i in 0..8 {
             s[i] = self.0[i] as u16;
+        }
+    }
+    #[inline(always)]
+    pub(super) fn from_bytes24(s: &[u8; 24]) -> Self {
+        Ix8(from_fn(|i| i32::from_le_bytes([s[3 * i], s[3 * i + 1], s[3 * i + 2], 0])))
+    }
+    #[inline(always)]
+    pub(super) fn to_bytes24(self, s: &mut [u8; 24]) {
+        for i in 0..8 {
+            s[3 * i..][..3].copy_from_slice(&self.0[i].to_le_bytes()[..3]);
         }
     }
     #[inline(always)]

@@ -23,20 +23,20 @@ impl Fx8 {
         let r = n.mul_add(Fx8::splat(2.121_944_4e-4), r);
         let p = poly(r, [1.987_569_1e-4, 1.398_199_9e-3, 8.333_452e-3, 4.166_579_6e-2, 1.666_666_5e-1, 0.5]);
         let y = p.mul_add(r * r, r) + 1.0;
-        let e = (n.to_int() + Ix8::splat(127)).shl::<23>().from_bits();
-        y * e
+        // Times two to the power of `n`.
+        (y.to_bits() + n.to_int().shl::<23>()).from_bits()
     }
 
     /// Natural logarithm; x <= 0 returns a large negative number.
     #[inline(always)]
     pub fn ln(self) -> Self {
-        let x = self.max(Fx8::splat(f32::MIN_POSITIVE));
-        let b = x.to_bits();
-        let mut e = (b.shr::<23>() - Ix8::splat(126)).to_float();
-        let mut m = ((b & Ix8::splat(0x007f_ffff)) | Ix8::splat(0x3f00_0000)).from_bits();
-        let small = m.lt(Fx8::splat(std::f32::consts::FRAC_1_SQRT_2));
-        e = small.select(e - 1.0, e);
-        m = small.select(m + m, m) - 1.0;
+        let b = self.max(Fx8::splat(f32::MIN_POSITIVE)).to_bits();
+        // Bits counted from those of the root of a half: what their exponent says is how often to
+        // halve or double, and without that a number between this root and that of two is left.
+        let whole = (b - Ix8::splat(std::f32::consts::FRAC_1_SQRT_2.to_bits() as i32)) & Ix8::splat(!0x007f_ffff);
+        let m = (b - whole).from_bits() - 1.0;
+        let e = whole.to_float();
+        const ONCE: f32 = 1.0 / 8_388_608.0;
         let z = m * m;
         let p = poly(
             m,
@@ -52,8 +52,9 @@ impl Fx8 {
                 3.333_333e-1,
             ],
         );
-        let y = p * m * z + e * -2.121_944_4e-4 - z * 0.5;
-        m + y + e * 0.693_359_4
+        // Half of `z` and the larger part of the logarithm of two, which has few digits, are exact.
+        let y = z.mul_add(Fx8::splat(-0.5), p * m * z + e * (-2.121_944_4e-4 * ONCE));
+        e.mul_add(Fx8::splat(0.693_359_4 * ONCE), m + y)
     }
 
     /// `self^p` for non-negative bases.
@@ -163,6 +164,28 @@ mod tests {
         assert!((p - 2.5f32.powf(3.2)).abs() < 1e-4);
     }
 
+    /// Wherever a logarithm begins with another power of two, and an exponential with another
+    /// multiple of its logarithm, both are as good as in between, from the smallest numbers to the
+    /// greatest. Beyond these they stay what they are at the end.
+    #[test]
+    fn powers_of_two_meet_without_a_step() {
+        let near = |x: f32| (0..5).map(move |k| f32::from_bits(x.to_bits() + k - 2));
+        for k in -125..127 {
+            let power = f32::from_bits(((k + 127) << 23) as u32);
+            for x in near(power).chain(near(power * std::f32::consts::FRAC_1_SQRT_2)) {
+                let (got, want) = (Fx8::splat(x).ln().lane(5), (x as f64).ln());
+                assert!((got as f64 - want).abs() < 1.5e-7 * want.abs().max(1.0), "ln({x}) = {got}, want {want}");
+            }
+            for x in near((k as f32 + 0.5) * std::f32::consts::LN_2) {
+                let (got, want) = (Fx8::splat(x).exp().lane(5), (x as f64).exp());
+                assert!((got as f64 / want - 1.0).abs() < 2e-7, "exp({x}) = {got}, want {want}");
+            }
+        }
+        let ends = [-1e9, -87.0, 88.0, 1e9].map(|x| Fx8::splat(x).exp().lane(0));
+        assert!(ends[0] == ends[1] && ends[0] > 0.0 && ends[2] == ends[3] && ends[2].is_finite(), "{ends:?}");
+        assert!(Fx8::splat(-1.0).ln().lane(0) == Fx8::zero().ln().lane(0) && Fx8::zero().ln().lane(0) < -87.0);
+    }
+
     #[test]
     fn indexed_loads_and_stores_agree_with_scalars() {
         let src: Vec<crate::V3> = (0..20).map(|i| crate::v3(i as f32, i as f32 + 0.25, -(i as f32))).collect();
@@ -205,5 +228,19 @@ mod tests {
         let s = [10.0, 11.0, 12.0];
         let g = Fx8::gather(&s, Ix8::from_array([0, 1, 2, 3, -1, 0, 1, 2])).to_array();
         assert_eq!(g, [10.0, 11.0, 12.0, 12.0, 12.0, 10.0, 11.0, 12.0]);
+    }
+
+    /// They are read and written from anywhere in a row, and nothing beyond its end.
+    #[test]
+    fn three_bytes_make_a_number() {
+        let row: Vec<u8> = (0..60).map(|i| (i * 37 + 5) as u8).collect();
+        for from in (0..60).step_by(3) {
+            let (end, v) = ((from + 24).min(60), Ix8::load24(&row[from..]).to_array());
+            let want = |l: usize| row[from..].chunks(3).nth(l).map_or(0, |b| i32::from_le_bytes([b[0], b[1], b[2], 0]));
+            assert!((0..8).all(|l| v[l] == want(l)), "from {from}: {v:?}");
+            let mut back = vec![7; 60];
+            (Ix8::from_array(v) | Ix8::splat(0x5500_0000)).store24(&mut back[from..]);
+            assert!(back[from..end] == row[from..end] && back[end..].iter().all(|b| *b == 7), "from {from}: {back:?}");
+        }
     }
 }

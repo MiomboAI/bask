@@ -84,6 +84,8 @@ impl V3 {
     pub const X: V3 = v3(1.0, 0.0, 0.0);
     pub const Y: V3 = v3(0.0, 1.0, 0.0);
     pub const Z: V3 = v3(0.0, 0.0, 1.0);
+    /// What red, green and blue count for in Rec.709 luminance.
+    pub const LUMA: V3 = v3(0.2126, 0.7152, 0.0722);
 
     #[inline(always)]
     pub const fn new(x: f32, y: f32, z: f32) -> V3 {
@@ -136,7 +138,7 @@ impl V3 {
     /// Rec.709 luminance.
     #[inline(always)]
     pub fn luma(self) -> f32 {
-        0.2126 * self.x + 0.7152 * self.y + 0.0722 * self.z
+        self.dot(V3::LUMA)
     }
     /// How much light stands out as: pure blue has next to no luminance and yet
     /// is plain to see.

@@ -76,6 +76,43 @@ pub fn columns8(rows: [&[f32; 8]; 8]) -> [Fx8; 8] {
     }
 }
 
+/// Eight that lie one after another, as three columns.
+#[inline(always)]
+pub(super) fn load3(s: &[V3; 8]) -> [Fx8; 3] {
+    unsafe {
+        let p = s.as_ptr() as *const f32;
+        // Four of them fill three registers of four, and the next four begin like the first.
+        let r = |k: usize| _mm256_insertf128_ps::<1>(_mm256_castps128_ps256(_mm_loadu_ps(p.add(k))), _mm_loadu_ps(p.add(k + 12)));
+        let (a, b, c) = (r(0), r(4), r(8));
+        let (xy, yz) = (_mm256_shuffle_ps::<0b10_01_11_10>(b, c), _mm256_shuffle_ps::<0b01_00_10_01>(a, b));
+        [
+            Fx8(_mm256_shuffle_ps::<0b10_00_11_00>(a, xy)),
+            Fx8(_mm256_shuffle_ps::<0b11_01_10_00>(yz, xy)),
+            Fx8(_mm256_shuffle_ps::<0b11_00_11_01>(yz, c)),
+        ]
+    }
+}
+
+/// Three columns to eight that lie one after another.
+#[inline(always)]
+pub(super) fn store3([x, y, z]: [Fx8; 3], s: &mut [V3; 8]) {
+    unsafe {
+        let p = s.as_mut_ptr() as *mut f32;
+        let xy = _mm256_shuffle_ps::<0b10_00_10_00>(x.0, y.0);
+        let yz = _mm256_shuffle_ps::<0b11_01_11_01>(y.0, z.0);
+        let zx = _mm256_shuffle_ps::<0b11_01_10_00>(z.0, x.0);
+        let rows = [
+            _mm256_shuffle_ps::<0b10_00_10_00>(xy, zx),
+            _mm256_shuffle_ps::<0b11_01_10_00>(yz, xy),
+            _mm256_shuffle_ps::<0b11_01_11_01>(zx, yz),
+        ];
+        for (k, r) in rows.into_iter().enumerate() {
+            _mm_storeu_ps(p.add(4 * k), _mm256_castps256_ps128(r));
+            _mm_storeu_ps(p.add(4 * k + 12), _mm256_extractf128_ps::<1>(r));
+        }
+    }
+}
+
 /// The twelve numbers of eight transforms, as columns.
 #[inline(always)]
 pub(super) fn load12(m: [&Xf; 8]) -> [Fx8; 12] {
@@ -245,12 +282,19 @@ impl Fx8 {
     pub fn max(self, o: Self) -> Self {
         unsafe { Fx8(_mm256_max_ps(self.0, o.0)) }
     }
-    /// Lane `l` gets what lane `l + k` has, round and round.
+    /// Lane `l` gets what lane `from[l]` has.
     #[inline(always)]
-    pub fn turned(self, k: usize) -> Self {
+    pub fn arranged(self, from: Ix8) -> Self {
         // Only the last three bits of an index count.
-        let from = unsafe { _mm256_add_epi32(_mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), _mm256_set1_epi32(k as i32)) };
-        Fx8(unsafe { _mm256_permutevar8x32_ps(self.0, from) })
+        Fx8(unsafe { _mm256_permutevar8x32_ps(self.0, from.0) })
+    }
+    /// The first, the third and so on of sixteen in a row, and those between.
+    #[inline(always)]
+    pub fn dealt(a: Self, b: Self) -> [Self; 2] {
+        unsafe {
+            let halves = [_mm256_shuffle_ps::<0b10_00_10_00>(a.0, b.0), _mm256_shuffle_ps::<0b11_01_11_01>(a.0, b.0)];
+            halves.map(|v| Fx8(_mm256_castpd_ps(_mm256_permute4x64_pd::<0b11_01_10_00>(_mm256_castps_pd(v)))))
+        }
     }
     /// The least of all lanes.
     #[inline(always)]
@@ -376,6 +420,28 @@ impl Ix8 {
             let low = _mm256_and_si256(self.0, _mm256_set1_epi32(0xffff));
             let pairs = _mm256_permute4x64_epi64::<0b1000>(_mm256_packus_epi32(low, low));
             _mm_storeu_si128(s.as_mut_ptr() as *mut __m128i, _mm256_castsi256_si128(pairs));
+        }
+    }
+    #[inline(always)]
+    pub(super) fn from_bytes24(s: &[u8; 24]) -> Self {
+        unsafe {
+            let p = s.as_ptr() as *const __m128i;
+            let all = _mm256_inserti128_si256::<1>(_mm256_castsi128_si256(_mm_loadu_si128(p)), _mm_loadl_epi64(p.add(1)));
+            // Four of them to each half, and there every one to a lane.
+            let halves = _mm256_permutevar8x32_epi32(all, _mm256_setr_epi32(0, 1, 2, 7, 3, 4, 5, 7));
+            let apart = _mm_setr_epi8(0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11, -1);
+            Ix8(_mm256_shuffle_epi8(halves, _mm256_broadcastsi128_si256(apart)))
+        }
+    }
+    #[inline(always)]
+    pub(super) fn to_bytes24(self, s: &mut [u8; 24]) {
+        unsafe {
+            let close = _mm_setr_epi8(0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, -1, -1, -1, -1);
+            let halves = _mm256_shuffle_epi8(self.0, _mm256_broadcastsi128_si256(close));
+            let all = _mm256_permutevar8x32_epi32(halves, _mm256_setr_epi32(0, 1, 2, 4, 5, 6, 7, 7));
+            let p = s.as_mut_ptr() as *mut __m128i;
+            _mm_storeu_si128(p, _mm256_castsi256_si128(all));
+            _mm_storel_epi64(p.add(1), _mm256_extracti128_si256::<1>(all));
         }
     }
     #[inline(always)]

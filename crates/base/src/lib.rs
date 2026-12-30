@@ -11,6 +11,7 @@ pub mod fft;
 pub mod hash;
 pub mod img;
 pub mod par;
+pub mod png;
 pub mod sampler;
 pub mod simd;
 pub mod spare;

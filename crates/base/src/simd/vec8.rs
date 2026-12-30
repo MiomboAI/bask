@@ -75,9 +75,26 @@ impl V3x8 {
     pub fn turned(self, k: usize) -> Self {
         V3x8 { x: self.x.turned(k), y: self.y.turned(k), z: self.z.turned(k) }
     }
+    /// Lane `l` gets what lane `from[l]` has.
+    #[inline(always)]
+    pub fn arranged(self, from: Ix8) -> Self {
+        V3x8 { x: self.x.arranged(from), y: self.y.arranged(from), z: self.z.arranged(from) }
+    }
+    /// The first, the third and so on of sixteen in a row, and those between.
+    #[inline(always)]
+    pub fn dealt(a: Self, b: Self) -> [Self; 2] {
+        let ([x, u], [y, v], [z, w]) = (Fx8::dealt(a.x, b.x), Fx8::dealt(a.y, b.y), Fx8::dealt(a.z, b.z));
+        [V3x8 { x, y, z }, V3x8 { x: u, y: v, z: w }]
+    }
     #[inline(always)]
     pub fn one() -> Self {
         Self::gray(Fx8::one())
+    }
+    /// The sum of the three, rounded as `V3` does: for a product with another, what `V3::dot`
+    /// gives to the last bit.
+    #[inline(always)]
+    pub fn total(self) -> Fx8 {
+        self.x + self.y + self.z
     }
     #[inline(always)]
     pub fn dot(self, o: Self) -> Fx8 {
@@ -140,7 +157,7 @@ impl V3x8 {
     /// Rec.709 luminance.
     #[inline(always)]
     pub fn luma(self) -> Fx8 {
-        self.x.mul_add(Fx8::splat(0.2126), self.y.mul_add(Fx8::splat(0.7152), self.z * 0.0722))
+        self.dot(Self::splat(V3::LUMA))
     }
     #[inline(always)]
     pub fn exp(self) -> Self {
@@ -154,6 +171,24 @@ impl V3x8 {
     pub fn to_lanes(self) -> [V3; 8] {
         let (x, y, z) = (self.x.to_array(), self.y.to_array(), self.z.to_array());
         std::array::from_fn(|i| V3::new(x[i], y[i], z[i]))
+    }
+    /// The first eight of a row. Where it has fewer there is nothing in the other lanes.
+    #[inline(always)]
+    pub fn load(s: &[V3]) -> Self {
+        let [x, y, z] = match s.first_chunk() {
+            Some(s) => load3(s),
+            None => load3(&ended(s)),
+        };
+        V3x8 { x, y, z }
+    }
+    /// To the first eight of a row, or to as many as it has.
+    #[inline(always)]
+    pub fn store(self, s: &mut [V3]) {
+        let own = [self.x, self.y, self.z];
+        match s.first_chunk_mut() {
+            Some(s) => store3(own, s),
+            None => s.copy_from_slice(&self.to_lanes()[..s.len()]),
+        }
     }
     /// `s[i[l]]` in lane `l`; indices must be in range.
     #[inline(always)]
@@ -194,6 +229,27 @@ impl V3x8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rows are read and written from anywhere, and nothing beyond their ends.
+    #[test]
+    fn rows_are_read_and_written_in_eights() {
+        let row: Vec<V3> = (0..21).map(|i| V3::new(i as f32, 100.0 + i as f32, -(i as f32))).collect();
+        for from in 0..row.len() {
+            let v = V3x8::load(&row[from..]);
+            assert!((0..8).all(|l| v.lane(l) == row.get(from + l).copied().unwrap_or(V3::ZERO)), "from {from}: {v:?}");
+            let mut out = vec![V3::ONE; row.len()];
+            v.store(&mut out[from..]);
+            assert!((0..row.len()).all(|i| out[i] == if (from..from + 8).contains(&i) { row[i] } else { V3::ONE }), "from {from}: {out:?}");
+        }
+        let [even, odd] = V3x8::dealt(V3x8::load(&row[3..]), V3x8::load(&row[11..]));
+        assert!((0..8).all(|l| even.lane(l) == row[3 + 2 * l] && odd.lane(l) == row[4 + 2 * l]), "{even:?} {odd:?}");
+        let from = [7, 0, 0, 3, 6, 1, 5, 5];
+        let v = V3x8::load(&row).arranged(Ix8::from_array(from));
+        assert!((0..8).all(|l| v.lane(l) == row[from[l] as usize]), "{v:?}");
+        // The products of a scalar vector are added up in this order, without a better one in between.
+        let (a, b) = (V3::new(0.1, 0.7, 0.3), V3::new(1.3, 0.9, 1.0 / 3.0));
+        assert_eq!((V3x8::splat(a) * V3x8::splat(b)).total().lane(2), a.dot(b));
+    }
 
     #[test]
     fn lanes_turn_round() {
