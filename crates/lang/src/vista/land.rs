@@ -1,6 +1,6 @@
 //! `land`: the surface everything stands on, from the toes to the horizon.
 
-use super::{Viewpoint, Vista, REACH};
+use super::{Horizon, Viewpoint, Vista, REACH};
 use crate::args::Want;
 use crate::ast::{Arg, Span};
 use crate::build::{Builder, Names};
@@ -86,8 +86,8 @@ impl Builder<'_> {
         Ok((land, got.place))
     }
 
-    pub(super) fn raise_land(&mut self, l: &Land, v: &Vista, view: &Viewpoint) -> Piece {
-        let key = hash::combine64(hash::combine64(l.key, view.key()), v.at.y.to_bits() as u64);
+    pub(super) fn raise_land(&mut self, l: &Land, v: &Vista, end: &Horizon, view: &Viewpoint) -> Piece {
+        let key = [view.key(), v.at.y.to_bits() as u64, end.key()].into_iter().fold(l.key, hash::combine64);
         let at = v.at;
         let mesh = || {
             let excess = |e: &Edge| {
@@ -104,7 +104,8 @@ impl Builder<'_> {
                 let shading = (e.len / (3.0 * px * long)).min(e.error / (0.02 * e.len));
                 (e.len / (40.0 * px * long)).max(outline).max(shading)
             };
-            Ok(terrain(REACH, MOST, &|p, s| l.heights(p, |k| s[k]), &excess))
+            let heights = |p: &[V3], s: &[f32]| l.heights(p, |k| s[k]).iter().zip(p).map(|(h, p)| h + end.rise(*p + at)).collect();
+            Ok(terrain(REACH, MOST, &heights, &excess))
         };
         Piece {
             shape: self.shape(key, &[], mesh).unwrap_or_else(|_| unreachable!()),

@@ -397,7 +397,7 @@ impl Builder<'_> {
             keep: s.keep.as_ref(),
             // Nothing grows in water, but stones, which no wind moves, lie
             // there too.
-            wet: soil.water - if s.sway == Some(0.0) { (WADES * tall).min(KNEE) } else { 0.0 },
+            wades: if s.sway == Some(0.0) { (WADES * tall).min(KNEE) } else { 0.0 },
             soil,
             view,
             things: names.values().filter(|n| !n.solid.group.set).flat_map(|n| feet(&n.whole.group, tall)).collect(),
@@ -449,8 +449,8 @@ struct Plan<'a> {
     every: f32,
     vary: f32,
     keep: Option<&'a Program>,
-    /// Nothing grows below this height.
-    wet: f32,
+    /// Nothing grows deeper in water than this.
+    wades: f32,
     soil: &'a Soil<'a>,
     view: &'a Viewpoint,
     /// What stands in the way, and places to keep clear around the lens.
@@ -548,7 +548,7 @@ impl Plan<'_> {
     /// Share of the places that are taken around some points on the land.
     fn share(&self, p: &[V3]) -> Vec<f32> {
         let mut k = self.keep.map_or(vec![1.0; p.len()], |f| f.eval_points(p, 0.0));
-        k.iter_mut().zip(p).filter(|(_, p)| p.y < self.wet).for_each(|(k, _)| *k = 0.0);
+        k.iter_mut().zip(p).filter(|(_, p)| self.soil.depth(**p) > self.wades).for_each(|(k, _)| *k = 0.0);
         k
     }
 

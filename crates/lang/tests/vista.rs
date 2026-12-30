@@ -185,6 +185,31 @@ fn water_is_as_steep_as_measured_near_and_far() {
     }
 }
 
+/// The sky begins at the height of the eye. Land and water reach up to there, and end as far
+/// off as they do on a round earth.
+#[test]
+fn land_and_water_end_where_the_sky_begins() {
+    for (ground, high) in [("sea swell 0 breeze 1", 170.0f32), ("sea swell 0 breeze 1", 3500.0), ("land", 3500.0)] {
+        let s = &scenes(&format!("{ground}\nshot 1s 35mm from 0,{high},0 to 0,{high},-1000\n"), &[0.0])[0];
+        for net in s.items.iter().filter(|i| i.shape.bounds().size().x > 1e5) {
+            let end = (1.274e9 * high).sqrt();
+            let (mut near, mut far) = (0, 0);
+            for p in net.shape.mesh.p.iter().map(|p| net.xf[0].point(*p)) {
+                let off = p.x.hypot(p.z);
+                if off < 0.45 * end {
+                    near += 1;
+                    assert!(p.y.abs() < 10.0, "{ground} from {high}: {p:?}");
+                } else if off > end {
+                    far += 1;
+                    let up = (p.y - high) / off;
+                    assert!((-1e-4..1e-4).contains(&up), "{ground} from {high}: {p:?}");
+                }
+            }
+            assert!(near > 100 && far > 10, "{ground} from {high}: {near} near, {far} far");
+        }
+    }
+}
+
 #[test]
 fn water_covers_the_land_below_it() {
     let src = format!("land p.x*.2\nsea swell 0 breeze 1 at 0,40,0\nbox 10 at -100,100\nbox 12 at 400,100\n{VIEW}");

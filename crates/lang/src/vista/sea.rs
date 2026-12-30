@@ -67,6 +67,8 @@ pub struct Swell {
     /// shore, and their height.
     surf: Vec<f32>,
     tall: f32,
+    /// How far each lies above the level of the water, towards the horizon.
+    rise: Vec<f32>,
 }
 
 /// Where waves `tall` cm high break: in water less deep than they are high,
@@ -82,7 +84,7 @@ fn surf(net: &[V3], tall: f32, soil: &Soil, at: V3) -> Vec<f32> {
             let (s, c) = ((i as f32 + 0.5 * k as f32) / 6.0 * TAU).sin_cos();
             let there: Vec<V3> = net.iter().map(|p| *p + at + v3(c, 0.0, s) * (out * tall)).collect();
             for (f, ground) in foam.iter_mut().zip(soil.on(&there)) {
-                let shallow = (1.3 + (ground.y - at.y) / tall).clamp(0.0, 1.0);
+                let shallow = (1.3 + (ground.y - soil.end.rise(ground) - at.y) / tall).clamp(0.0, 1.0);
                 *f = f.max(much * shallow * (1.0 - 0.13 * out));
             }
         }
@@ -157,7 +159,8 @@ impl Builder<'_> {
         skin.sets.extend(told.into_iter().filter(|t| self.takes(&s.skin.name, t.0)).map(|(n, v)| (n.to_string(), v)));
         let mat = self.material(&skin, s.at)?;
         let tall = 4.0 * waves.swing();
-        Ok(Swell { surf: surf(&net.p, tall, soil, v.at), tall, waves, mat, spacing, net: Shape::new(net) })
+        let rise = net.p.iter().map(|p| soil.end.rise(*p + at)).collect();
+        Ok(Swell { surf: surf(&net.p, tall, soil, v.at), tall, rise, waves, mat, spacing, net: Shape::new(net) })
     }
 
     /// The water while the shutter is open.
@@ -177,6 +180,7 @@ impl Builder<'_> {
             // More of it where a crest comes in.
             *foam = foam.max((surf * (0.8 + p.y / swell.tall)).clamp(0.0, 1.0));
         }
+        water.p.iter_mut().zip(&swell.rise).for_each(|(p, rise)| p.y += rise);
         let mesh = Mesh { p: water.p, n: water.n, motion: water.motion, uv: water.skin, tri: net.tri.clone(), ..Mesh::default() };
         Ok(Some(Piece {
             shape: Arc::new(swell.net.moved(mesh)),

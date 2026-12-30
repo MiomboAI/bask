@@ -270,7 +270,8 @@ impl Falling {
             }
             if n >= BLOCK {
                 // Nothing falls through the ground, or is seen under water.
-                floor = soil.lie(mid.x, mid.z, half).0.max(soil.water);
+                floor = soil.lie(mid.x, mid.z, half).0;
+                floor += soil.depth(v3(mid.x, floor, mid.z)).max(0.0);
                 if mid.y + r < floor {
                     continue;
                 }

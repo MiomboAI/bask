@@ -7,6 +7,7 @@
 //! whole shot decides that once, so detail never pops.
 
 mod fall;
+mod horizon;
 mod land;
 mod sea;
 mod sow;
@@ -30,13 +31,13 @@ use crate::group::Group;
 use crate::place::Place;
 use em_base::{hash, v3, V3};
 use em_scene::Haze;
+use horizon::Horizon;
 use std::rc::Rc;
 
 /// Statements handled here.
 pub const VISTA: &[&str] = &["land", "sea", "sow", "fall"];
 
-/// Half the side of land and water, cm. From eye height they end well within
-/// a tenth of a pixel of the true horizon.
+/// Half the side of land and water, cm.
 const REACH: f32 = 4_000_000.0;
 
 #[derive(Clone)]
@@ -69,27 +70,34 @@ impl Vista {
 /// Where things can grow: the land, as far as no water covers it.
 struct Soil<'a> {
     land: Option<(&'a Land, V3)>,
-    water: f32,
+    water: Option<V3>,
+    end: Horizon,
 }
 
 impl Soil<'_> {
-    fn of(all: &[Vista]) -> Soil<'_> {
-        let mut s = Soil { land: None, water: f32::NEG_INFINITY };
+    fn of<'a>(all: &'a [Vista], view: &Viewpoint) -> Soil<'a> {
+        let (mut land, mut water) = (None, None::<V3>);
         for v in all {
             match &v.wish {
-                Wish::Land(l) if s.land.is_none() => s.land = Some((l, v.at)),
-                Wish::Sea(_) => s.water = s.water.max(v.at.y),
+                Wish::Land(l) if land.is_none() => land = Some((&**l, v.at)),
+                Wish::Sea(_) if water.is_none_or(|w| w.y < v.at.y) => water = Some(v.at),
                 _ => {}
             }
         }
-        s
+        let at = water.or(land.map(|l| l.1)).unwrap_or(V3::ZERO);
+        Soil { land, water, end: Horizon::new(view, at) }
     }
 
     /// Height at the centre of a patch of half size `r`, and its slopes.
     fn lie(&self, x: f32, z: f32, r: f32) -> (f32, f32, f32) {
         let Some((l, o)) = &self.land else { return (0.0, 0.0, 0.0) };
         let (y, a, b) = l.lie(x - o.x, z - o.z, r);
-        (y + o.y, a, b)
+        (y + o.y + self.end.rise(v3(x, 0.0, z)), a, b)
+    }
+
+    /// How deep under water `p` lies, or less than nothing.
+    fn depth(&self, p: V3) -> f32 {
+        self.water.map_or(f32::NEG_INFINITY, |w| w.y + self.end.rise(p) - p.y)
     }
 
     /// Lowest and highest place on a patch of half size `r`, as far as nine
@@ -103,7 +111,7 @@ impl Soil<'_> {
     fn on(&self, p: &[V3]) -> Vec<V3> {
         let Some((l, o)) = &self.land else { return p.to_vec() };
         let level: Vec<V3> = p.iter().map(|q| v3(q.x - o.x, 0.0, q.z - o.z)).collect();
-        l.over(&level).iter().zip(p).map(|(h, q)| v3(q.x, h + o.y, q.z)).collect()
+        l.over(&level).iter().zip(p).map(|(h, q)| v3(q.x, h + o.y + self.end.rise(*q), q.z)).collect()
     }
 }
 
@@ -251,10 +259,10 @@ impl Builder<'_> {
     /// Turn all wishes of `g` into pieces.
     pub(crate) fn grow(&mut self, g: &mut Group, now: &Conditions) -> Result<()> {
         let vistas = std::mem::take(&mut g.vistas);
-        let soil = Soil::of(&vistas);
+        let soil = Soil::of(&vistas, now.view);
         for v in &vistas {
             match &v.wish {
-                Wish::Land(l) => g.pieces.push(self.raise_land(l, v, now.view)),
+                Wish::Land(l) => g.pieces.push(self.raise_land(l, v, &soil.end, now.view)),
                 Wish::Sea(s) => g.pieces.extend(self.raise_sea(s, v, &soil, now)?),
                 Wish::Sown(s) => self.raise_sown(s, v, &soil, now, g)?,
                 Wish::Falling(f) => self.raise_falling(f, v, &soil, now, g)?,
