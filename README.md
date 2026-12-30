@@ -45,7 +45,7 @@ curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh
 
 That is the wood above, quick and small: about 45 processor seconds and 2 GB of memory. The
 whole film is `em render lastlight.em --size 640 -o lastlight.mp4`. It needs ffmpeg, 5 GB of
-memory and, on 8 cores, about a quarter of an hour, or about an hour
+memory and, on 8 cores, about a quarter of an hour, or 9 to 11 GB and about an hour
 [in full HD](https://github.com/derekblair/emulsion/releases/download/films/last-light-1080p.mp4)
 (130 MB). [Windows, and more to try](#try-it).
 
@@ -119,9 +119,9 @@ your PATH.
 Both fetch a ready-built program: there is one for Linux on x86-64, for Macs with an Apple
 chip and for Windows. Those for x86-64 need a processor with AVX2. Elsewhere, as on a Mac
 with an Intel chip and, for this version, on Linux on ARM, the line builds `em`, which
-takes [Rust](https://rustup.rs) and a few minutes. It has been tried on fresh machines of
-all these kinds. Films need ffmpeg: `brew install ffmpeg`, `sudo apt install ffmpeg` or
-`winget install ffmpeg`.
+takes [Rust](https://rustup.rs) and a few minutes. Version 0.1.0 was installed this way on
+fresh machines of all these kinds. Films need ffmpeg: `brew install ffmpeg`, `sudo apt
+install ffmpeg` or `winget install ffmpeg`.
 
 ```
 em example coffee > coffee.em
@@ -242,10 +242,12 @@ A dozen pairs at once let a judge learn what ours have in common. With one pair 
 have only the picture, and that is how the test will be held; the answer after the closer
 look counts. Later versions have not done better. Before round eight we wrote down what
 would follow: on to the next step with 21 or fewer named, back to work with 27 or more. It
-was 32. In that round nothing had been fitted to 21 of the photographs, and beside those 18
-of ours were named both times. In an older round with five subjects judges named lamps in
-trees in 3 of 6 pairs at a glance and in 4 after a closer look, the pool and the sunset in 5
-of 6, and two other pictures of the sea every time.
+was 32. (The first work was to be a comparison of two of our own versions; we first counted
+what our pictures show and photographs do not, without judges.) In that round nothing had
+been fitted to 21 of the photographs, and beside those 18 of ours were named both times. In
+an older round with five subjects judges named lamps in trees in 3 of 6 pairs at a glance
+and in 4 after a closer look, the pool and the sunset in 5 of 6, and two other pictures of
+the sea every time.
 
 The judges are fresh sessions of Claude Opus 5.6, the model that also wrote most of the
 program. All rounds so far were rehearsals, most of them with photographs that earlier
