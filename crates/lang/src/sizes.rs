@@ -30,6 +30,8 @@ pub(crate) enum Measure {
     Share,
     /// A place on either side of the middle.
     Place,
+    /// Light in stops: how often it is doubled, or halved.
+    Stops,
     /// An angle, a temperature: anything.
     Free,
 }
@@ -70,6 +72,7 @@ impl Measure {
         match self {
             Measure::Free => None,
             Measure::Place => (v.abs() > MOST).then_some("nothing can be farther away than 100 km"),
+            Measure::Stops => (v.abs() > 20.0).then_some("it is in stops, 1 is twice as bright and 20 are the most"),
             Measure::Length if v > MOST => Some("nothing can be larger than 100 km"),
             _ if v > MOST => Some("that is more than there can be"),
             Measure::Length if none => Some("a length is more than 0"),

@@ -292,7 +292,7 @@ used in another way.
 **Emitters** `bulb r lumens 400 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d
 EXPR(p,t)`, with `nits 9000` a flame.
 **Limits** Of one shot: 200000 things, 16 million triangles (4 million in one shape;
-copies cost little), 1000 things that fall, 100 that flow, smoke or hang, one land and
+copies cost little), 1000 things that fall, 100 that flow, smoke or are cloth, one land and
 one sea; a liquid flows for 120 s. A formula is as long as 200 noises.
 
 ## materials

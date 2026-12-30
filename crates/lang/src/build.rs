@@ -191,7 +191,7 @@ pub struct Builder<'a> {
     /// many times loops have gone round.
     things: usize,
     rounds: usize,
-    busy: Busy,
+    pub(crate) busy: Busy,
     /// The line of the author for whose sake the library is at work, and what
     /// that makes.
     pub(crate) author: Option<(Rc<str>, Span)>,
@@ -465,11 +465,10 @@ impl<'a> Builder<'a> {
     /// what is there already.
     fn fits(&mut self, made: Made, at: Span, names: &Names) -> Result<Made> {
         let before = names.get(GROUND).map_or(&[][..], |g| &g.solid.group.vistas);
-        let busy = self.busy.with(&made.all.sims);
-        let crowd = vista::crowd(before, &made.all.vistas).filter(|_| self.is_authors());
-        if let Some(why) = crowd.or_else(|| busy.refuse()) {
+        if let Some(why) = vista::crowd(before, &made.all.vistas).filter(|_| self.is_authors()) {
             return err(at, why);
         }
+        let busy = self.busy.with(&made.all.sims).fitting(at)?;
         if self.depth == 1 {
             self.busy = busy;
         }

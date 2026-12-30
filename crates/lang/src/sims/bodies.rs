@@ -330,7 +330,7 @@ impl Builder<'_> {
         let n = self.counted(&c.head, asked.num("count")?.unwrap_or(1.0), limits::LOOSE, at)?;
         let (after, bounce) = (asked.num("after")?.unwrap_or(0.0), asked.num("bounce")?);
         // `drop red ball`: what is said before the thing goes for each.
-        let parts = self.dressed(&c.head, &asked.got, |b| (0..n).map(|i| b.copy(&many, c, i, true, at)).collect::<Result<Vec<Group>>>())?;
+        let parts = self.dressed(&c.head, &asked.got, |b| b.copies(&many, c, n, true, at))?;
         if parts.iter().any(|g| solid(g).is_empty()) {
             return match many.item {
                 None if !self.errors.is_empty() => Ok(Group::default()),

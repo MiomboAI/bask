@@ -137,6 +137,7 @@ impl Builder<'_> {
         let key = numbers.fold(17, |k, v| hash::combine64(k, v.to_bits() as u64));
         let key = parts.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, Arc::as_ptr(s) as u64), x));
         let done = self.cache.bakes.cloths.get(&key).cloned();
+        self.busy = self.busy.and(0, done.is_none() as usize).fitting(at)?;
         let shape = done.unwrap_or_else(|| {
             // One that is let go spreads out from where it hung.
             let aside = if dropped { 0.6 * size[0].max(size[1]) } else { 3.0 };

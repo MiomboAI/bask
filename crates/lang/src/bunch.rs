@@ -227,7 +227,7 @@ impl Builder<'_> {
         if let (true, Some(h), Some(item)) = (soft, &hold, &mut many.item) {
             item.set(CUT, h.height, at);
         }
-        let parts = (0..n).map(|i| self.copy(&many, c, i, true, at).map(|g| Solid::new(upright(g)))).collect::<Result<Vec<_>>>()?;
+        let parts: Vec<Rc<Solid>> = self.copies(&many, c, n, true, at)?.into_iter().map(|g| Solid::new(upright(g))).collect();
         let hold = hold.unwrap_or_else(|| Hold::tied(&parts));
         let foot = Xf::translate(hold.vessel.as_ref().map_or(V3::ZERO, |v| v.foot));
         let mut out = Group::default();

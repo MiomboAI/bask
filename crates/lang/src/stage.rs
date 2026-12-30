@@ -7,6 +7,7 @@ use crate::error::{err, unknown, Result};
 use crate::eval::named_color;
 use crate::group::{Group, Solid};
 use crate::lamps::white;
+use crate::sizes::{self, Measure};
 use crate::value::Val;
 use crate::view::spoken;
 use em_base::{v3, Xf, V3};
@@ -144,7 +145,10 @@ impl Builder<'_> {
                 match (v.unit(), v.num()) {
                     (Unit::Kelvin, Some(k)) => o.tint = Some(white(k)),
                     (_, Some(_)) if strong => return err(a.span, "light takes one strength in stops; a place is x,y,z"),
-                    (_, Some(s)) => (o.stops, strong) = (s, true),
+                    (_, Some(s)) => {
+                        sizes::check("light", &[s], Measure::Stops, None, a.span, false)?;
+                        (o.stops, strong) = (s, true);
+                    }
                     _ => match v {
                         Val::Color(_) => o.tint = v.v3(),
                         // `light from -40,60,20`

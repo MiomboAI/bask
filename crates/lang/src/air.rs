@@ -5,6 +5,7 @@ use crate::args::Cursor;
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::Builder;
 use crate::error::{err, unknown, Result};
+use crate::sizes::{self, Measure};
 use crate::stage::{direction, Bearing, FROM};
 use crate::vista::Wind;
 use em_base::V3;
@@ -84,7 +85,10 @@ impl Builder<'_> {
                                 az = Some(95.0 - 190.0 * k);
                             }
                             ("sun" | "moon", _, Some(d)) => el = Some(d),
-                            ("haze", _, Some(d)) => fog = Some(d),
+                            ("haze", _, Some(d)) => {
+                                sizes::check(head, &[d], Measure::Length, Some("80m".into()), a.span, false)?;
+                                fog = Some(d);
+                            }
                             ("sky", _, Some(d)) => sky.haze = d,
                             _ => return err(a.span, format!("{head} does not take this")),
                         }

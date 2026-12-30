@@ -92,8 +92,22 @@ impl Builder<'_> {
         Ok(Many { own, item: Some(Cmd { head: head.clone(), args, body, bind: None }) })
     }
 
-    /// Copy number `i` of what `c` repeats, built with its own randomness.
-    pub(crate) fn copy(&mut self, many: &Many, c: &Cmd, i: usize, varied: bool, at: Span) -> Result<Group> {
+    /// All `n` copies of what `c` repeats. The first tells whether physics has
+    /// room for what is laid out in all of them.
+    pub(crate) fn copies(&mut self, many: &Many, c: &Cmd, n: usize, varied: bool, at: Span) -> Result<Vec<Group>> {
+        let (before, ways) = (self.busy, if varied { VARIANTS } else { DIFFERENT });
+        let mut all = Vec::with_capacity(n);
+        for i in 0..n {
+            all.push(self.copy(many, c, i, varied, at)?);
+            if i == 0 {
+                self.busy.repeated(before, n.min(ways as usize)).fitting(at)?;
+            }
+        }
+        Ok(all)
+    }
+
+    /// Copy number `i`, built with its own randomness.
+    fn copy(&mut self, many: &Many, c: &Cmd, i: usize, varied: bool, at: Span) -> Result<Group> {
         let outer = (self.env.seed, self.env.draws);
         let v = if varied { hash::combine64(outer.0, i as u64) % VARIANTS } else { i as u64 % DIFFERENT };
         self.env.seed = hash::combine64(outer.0, v + 1);
@@ -193,10 +207,7 @@ impl Builder<'_> {
         };
         match c.head.as_str() {
             "row" | "grid" | "ring" => {
-                let mut parts = vec![];
-                for i in 0..n {
-                    parts.push(self.copy(&many, c, i, varied, at)?);
-                }
+                let parts = self.copies(&many, c, n, varied, at)?;
                 let cell = parts.iter().fold(V3::ZERO, |m, g| m.max(g.bounds().size()));
                 let gap = place.gap.unwrap_or(V3::splat(cell.x.min(cell.z) * 0.2));
                 let (nx, nz) = match (c.head.as_str(), &count[..]) {
@@ -223,8 +234,7 @@ impl Builder<'_> {
                 // Each copy is laid on the ones below, never quite aligned.
                 let spread = vals.get("spread").and_then(|v| v.num());
                 let mut below: Option<Rc<Solid>> = None;
-                for i in 0..n {
-                    let mut g = self.copy(&many, c, i, varied, at)?;
+                for (i, mut g) in self.copies(&many, c, n, varied, at)?.into_iter().enumerate() {
                     let w = g.bounds().size();
                     let s = spread.unwrap_or(0.03 * w.x.min(w.z));
                     g.transform(&Xf::rotate(V3::Y, rnd() * std::f32::consts::TAU));
@@ -243,10 +253,7 @@ impl Builder<'_> {
                 if self.unused() {
                     return Ok((out, None));
                 }
-                let mut parts = vec![];
-                for i in 0..n {
-                    parts.push(self.copy(&many, c, i, varied, at)?);
-                }
+                let parts = self.copies(&many, c, n, varied, at)?;
                 out = traces::left_on(base, parts, radius, place.at.as_ref().map(|_| place.spot()), &mut rnd);
                 return lies(&place, &c.head, at).map(|_| (out, None));
             }
@@ -257,10 +264,7 @@ impl Builder<'_> {
                     None => None,
                 };
                 let keep = |p: V3| field.as_ref().map_or(1.0, |f| f.eval_points(&[p], 0.0)[0]);
-                let mut parts = vec![];
-                for i in 0..n {
-                    parts.push(self.copy(&many, c, i, varied, at)?);
-                }
+                let parts = self.copies(&many, c, n, varied, at)?;
                 // Room each copy keeps for itself; a negative `gap` crowds them.
                 let gap = place.gap.map_or(0.0, |g| 0.5 * g.x);
                 let reach = |g: &Group| 0.25 * (g.bounds().size().x + g.bounds().size().z) + gap;
@@ -286,12 +290,11 @@ impl Builder<'_> {
                 return lies(&place, &c.head, at).map(|_| (out, None));
             }
             _ => {
-                let mut parts = vec![];
-                for i in 0..n {
-                    let mut g = self.copy(&many, c, i, varied, at)?;
+                let turned = |mut g: Group| {
                     g.transform(&Xf::rotate(V3::Y, rnd() * std::f32::consts::TAU));
-                    parts.push(Solid::new(g));
-                }
+                    Solid::new(g)
+                };
+                let parts: Vec<Rc<Solid>> = self.copies(&many, c, n, varied, at)?.into_iter().map(turned).collect();
                 let on = |w: &str| matches!(w, "on" | "in");
                 let target = match &place.relation {
                     Some((w, Some(t))) if on(w) => Some(names[t].solid.top()),
@@ -314,6 +317,9 @@ impl Builder<'_> {
                 // where there is room.
                 let spread = heap.then(|| heaped(&parts, radius));
                 let target = target.filter(|b| !spread.is_some_and(|r| level(b, place.spot(), r)));
+                if heap {
+                    self.busy = self.busy.and(n, 0).fitting(at)?;
+                }
                 let spots = match &target {
                     _ if heap => self.heap(&parts, target.as_ref(), radius, place.spot(), names),
                     Some(b) => {

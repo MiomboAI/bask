@@ -24,8 +24,6 @@ const NUMBERS: &[(&str, &str, Option<f32>)] = &[
     ("ghost", "1", Some(1.0)),
     ("vignette", "1", Some(1.0)),
 ];
-/// Those that may be less than nothing.
-const BOTH_WAYS: &[&str] = &["ev", "ev100", "warmth"];
 const COLORS: &[&str] = &["shadows", "lights", "black", "paper"];
 /// Words that lean the look one way, by as much as is said behind them.
 const LEANINGS: &[&str] = &["warm", "cool", "bright", "dark", "moody", "soft", "punchy", "faded"];
@@ -166,7 +164,11 @@ impl Builder<'_> {
             if let Some((_, example, alone)) = NUMBERS.iter().find(|n| n.0 == w) {
                 let v = if given { args.value(self, w, a.span)?.num() } else { *alone };
                 let Some(v) = v else { return err(a.span, format!("{w} needs a number: {w} {example}")) };
-                let measure = if BOTH_WAYS.contains(&w) { Measure::Free } else { Measure::Share };
+                let measure = match w {
+                    "ev" | "ev100" => Measure::Stops,
+                    "warmth" => Measure::Free,
+                    _ => Measure::Share,
+                };
                 sizes::check(w, &[v], measure, Some(example.to_string()), a.span, false)?;
                 number(look, w, v);
             } else if LEANINGS.contains(&w) {
