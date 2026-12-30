@@ -10,6 +10,7 @@ mod coarser;
 pub mod contact;
 pub mod dew;
 pub mod drops;
+pub mod fill;
 pub mod mesh;
 pub mod nets;
 mod plain;

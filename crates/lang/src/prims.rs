@@ -1,5 +1,6 @@
 //! Built-in shapes. Like every object they stand on y = 0, centred in x, z.
 
+use crate::holes::Hole;
 use crate::letters;
 use crate::plants::PLANTS;
 use crate::value::Val;
@@ -28,6 +29,8 @@ pub enum D {
     Fields,
     /// A second material, for mesh slot 1.
     Mat,
+    /// Any number of holes in an outline.
+    Holes,
 }
 
 pub struct Prim {
@@ -43,6 +46,7 @@ pub struct Prim {
 pub struct Args {
     pub vals: HashMap<String, Val>,
     pub points: Vec<Vec<f32>>,
+    pub holes: Vec<Hole>,
     /// The points lie close together and need no smoothing.
     pub traced: bool,
     /// The film itself asks for it and is told what cannot be. What the
@@ -95,6 +99,15 @@ impl Args {
             n => Ok((n as usize).clamp(3, 1024)),
         }
     }
+    /// What stands on `outline`, less the holes in it.
+    fn prism(&self, outline: &[P2], height: f32, round: f32) -> Result<Mesh, String> {
+        let holes = self.holes.iter().map(|h| Ok(h.outline(self.segments(h.r)?))).collect::<Result<Vec<_>, String>>()?;
+        let (mesh, fault) = shapes::pierced(outline, &holes, height, round);
+        match fault.filter(|_| self.asked).and_then(|k| self.holes.get(k.checked_sub(1)?)) {
+            Some(h) => Err(format!("the hole at {},{} runs over the edge or into another one, or lies outside", short(h.at[0].0), short(h.at[0].1))),
+            None => Ok(mesh),
+        }
+    }
     /// Lengths that are there have to be more than nothing, or nothing for the
     /// moment, as while something grows.
     fn lengths(&self, params: &[(&str, D)]) -> Result<(), String> {
@@ -130,7 +143,7 @@ use D::*;
 pub const PRIMS: &[Prim] = &[
     Prim {
         name: "box",
-        params: &[("size", Size), ("round", Num(-1.0))],
+        params: &[("size", Size), ("round", Num(-1.0)), ("hole", Holes)],
         points: false,
         make: |a| {
             let s = a.size("size");
@@ -142,6 +155,10 @@ pub const PRIMS: &[Prim] = &[
             let most = 0.5 * s.x.min(s.y).min(s.z);
             if a.asked && r > most * 1.001 + 1e-3 {
                 return Err(format!("round {} is more than half of its smallest side, {}", short(r), short(most)));
+            }
+            if !a.holes.is_empty() {
+                let (x, z) = (s.x * 0.5, s.z * 0.5);
+                return a.prism(&fillet(&[(-x, -z), (x, -z), (x, z), (-x, z)], r, true), s.y, r);
             }
             Ok(shapes::rounded_box(s, r, 4))
         },
@@ -157,13 +174,19 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "cyl",
-        params: &[("radius", Req), ("height", Req), ("top", Num(-1.0)), ("round", Num(-1.0)), ("hole", Num(0.0)), ("seg", Num(0.0))],
+        params: &[("radius", Req), ("height", Req), ("top", Num(-1.0)), ("round", Num(-1.0)), ("hole", Holes), ("seg", Num(0.0))],
         points: false,
         make: |a| {
             let (r, h) = (a.num("radius"), a.num("height"));
             let top = if a.num("top") < 0.0 { r } else { a.num("top") };
             let edge = if a.num("round") < 0.0 { (r.min(h) * 0.04).min(0.2) } else { a.num("round") };
-            let hole = a.num("hole");
+            let round = Hole { at: vec![(0.0, 0.0)], r };
+            let hole = match &a.holes[..] {
+                [] => 0.0,
+                [h] if h.at == round.at => h.r,
+                _ if top == r => return a.prism(&round.outline(a.segments(r)?), h, edge),
+                _ => return Err("what is narrower at the top has one hole, in the middle".into()),
+            };
             if a.asked && hole > 0.0 && hole >= r.min(top) {
                 return Err(format!("hole {} is as wide as the cylinder or wider: its radius is {}", short(hole), short(r.min(top))));
             }
@@ -287,7 +310,7 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         name: "extrude",
-        params: &[("height", Req), ("round", Num(0.0)), ("smooth", Off), ("corner", Num(0.0)), ("hole", Num(0.0))],
+        params: &[("height", Req), ("round", Num(0.0)), ("smooth", Off), ("corner", Num(0.0)), ("hole", Holes)],
         points: true,
         make: |a| {
             let mut p = a.pairs()?;
@@ -303,13 +326,7 @@ pub const PRIMS: &[Prim] = &[
                 let s = spline(&raw, 10);
                 p = s[20..20 + n * 10].iter().map(|q| (q[0], q[1])).collect();
             }
-            let p = fillet(&p, a.num("corner"), true);
-            let r = a.num("hole");
-            let sides = a.segments(r)?;
-            let turn = std::f32::consts::TAU / sides as f32;
-            let round = (0..sides).map(|i| turn * i as f32).map(|a| (r * a.sin(), r * a.cos()));
-            let hole = (r > 0.0).then(|| round.collect());
-            Ok(shapes::extrude(&p, hole.as_slice(), a.num("height"), a.num("round")))
+            a.prism(&fillet(&p, a.num("corner"), true), a.num("height"), a.num("round"))
         },
     },
     Prim {

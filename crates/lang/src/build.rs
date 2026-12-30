@@ -787,7 +787,8 @@ impl<'a> Builder<'a> {
     fn primitive(&mut self, p: &'static Prim, args: &[Arg], at: Span, names: &Names) -> Result<(Rc<Group>, Place)> {
         let want: Vec<_> = wants(p.params).chain([(WARP.to_string(), Want::Field)]).collect();
         let got = self.arguments(p.name, &want, p.points, args, names)?;
-        let mut a = prims::Args { points: got.points, traced: got.traced, asked: self.env.voice != Voice::Library, coarse: self.cache.coarse, ..Default::default() };
+        let asked = self.env.voice != Voice::Library;
+        let mut a = prims::Args { points: got.points, traced: got.traced, holes: got.holes, asked, coarse: self.cache.coarse, ..Default::default() };
         for (n, d) in p.params {
             match (got.vals.get(*n), d) {
                 (Some(v), _) => a.vals.insert(n.to_string(), v.clone()),
@@ -795,7 +796,7 @@ impl<'a> Builder<'a> {
                 (None, D::Off) => a.vals.insert(n.to_string(), Val::k(0.0)),
                 (None, D::Text) => return err(at, format!("{0} needs its letters in quotes: {0} \"OPEN\" 12", p.name)),
                 (None, D::Req | D::Size) => return err(at, format!("{} needs {n}", p.name)),
-                (None, D::Field | D::Fields | D::Mat) => None,
+                (None, D::Field | D::Fields | D::Mat | D::Holes) => None,
             };
         }
         let mut bend = None;
@@ -814,6 +815,7 @@ impl<'a> Builder<'a> {
         for q in &a.points {
             key = q.iter().fold(hash::combine64(key, q.len() as u64), |k, c| hash::combine64(k, c.to_bits() as u64));
         }
+        key = a.holes.iter().fold(key, |k, h| hash::combine64(k, h.key()));
         key = bend.as_ref().map_or(key, |f| hash::combine64(key, f.key()));
         let make = || {
             let mut m = a.make(p)?;
@@ -873,6 +875,7 @@ fn wants(params: &'static [(&'static str, D)]) -> impl Iterator<Item = (String, 
             D::Off => Want::Switch,
             D::Field => Want::Field,
             D::Fields => Want::Fields,
+            D::Holes => Want::Holes,
             D::Mat => Want::Mat,
             D::Num(_) if i > 0 => Want::Named,
             D::Req | D::Num(_) => Want::Number,

@@ -250,6 +250,10 @@ depth 2 [serif bold light]` (letters 12 high; `flat` lies down, thin it looks
 printed, `within 40` it is set narrower or smaller to fit; `engraved` is a slab with
 sunk letters). Points may be a formula in `u`,
 0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2` is a spring.
+**Holes** go through a `box`, a `cyl` or an `extrude` from top to bottom: `hole .4` in
+the middle, `hole 2,1,.4` at x,z, `hole 2,1,5,1,.4` a slot from there to there, `hole
+0,0 2,0 1,2` with these corners. Behind it `ring 6 radius 3`, `row 5 every 2`, `grid
+4x3 every 2,3` repeat it: a flange is `cyl 20 4 hole 5 hole 0,16,1.5 ring 5`.
 **Formulas** `height w,d EXPR(p,t)`; `solid w,h,d EXPR(p,t)` is matter where negative
 (`solid w,h,d A B` where both are, with sharp edges; `cut C D inner MAT` takes away
 where either is positive and shows MAT there; seven at most); `boxed(p,(w,h,d))` and `limb(p,(from),(to),r1,r2)`

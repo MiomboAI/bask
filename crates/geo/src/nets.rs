@@ -187,17 +187,10 @@ fn settle(cells: &[Cell], h: f32, field: &impl Fn(&[V3]) -> Vec<Vec<f32>>) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mesh::tests::volume;
 
     fn ball(p: &[V3]) -> Vec<f32> {
         p.iter().map(|p| p.len() - 1.0).collect()
-    }
-
-    fn volume(m: &Mesh) -> f32 {
-        let one = |t: &[u32; 3]| {
-            let [a, b, c] = t.map(|i| m.p[i as usize]);
-            a.dot(b.cross(c)) / 6.0
-        };
-        m.tri.iter().map(one).sum()
     }
 
     #[test]

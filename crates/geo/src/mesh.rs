@@ -219,7 +219,7 @@ impl Mesh {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::shapes;
     use em_base::v3;
@@ -252,6 +252,31 @@ mod tests {
             made.insert((was, exactly(m.n[v].map(|c| (c * 1024.0).round()))));
         }
         assert_eq!(made.len(), m.p.len(), "one vertex for each place and normal");
+    }
+
+    /// Volume by the divergence theorem, positive where faces point outwards.
+    pub(crate) fn volume(m: &Mesh) -> f32 {
+        let one = |t: &[u32; 3]| {
+            let [a, b, c] = t.map(|i| m.p[i as usize]);
+            a.dot(b.cross(c)) as f64 / 6.0
+        };
+        m.tri.iter().map(one).sum::<f64>() as f32
+    }
+
+    /// Whether every edge, matched by where it lies, is used as often one way as
+    /// the other.
+    pub(crate) fn closed(m: &Mesh) -> bool {
+        let key = |p: V3| [p.x, p.y, p.z].map(|c| (c * 1e3).round() as i32);
+        let mut edges: HashMap<([i32; 3], [i32; 3]), i32> = HashMap::new();
+        for t in &m.tri {
+            for k in 0..3 {
+                let (a, b) = (key(m.p[t[k] as usize]), key(m.p[t[(k + 1) % 3] as usize]));
+                if a != b {
+                    *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+                }
+            }
+        }
+        edges.values().all(|&c| c == 0)
     }
 
     /// Editing a deforming mesh gives the same triangles, at the end of the

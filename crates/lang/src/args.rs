@@ -5,6 +5,7 @@ use crate::ast::{Arg, Expr, Span, Unit};
 use crate::build::{Builder, Names};
 use crate::error::{err, unknown, Error, Result};
 use crate::eval::{named_color, COLORS, MIXED};
+use crate::holes::Hole;
 use crate::material::{is_property, misfit, MatRef, Sets};
 use crate::place::{Level, Place, RELATIONS};
 use crate::value::Val;
@@ -38,6 +39,8 @@ pub enum Want {
     Field,
     /// One or more of them: `solid 9,9,9 A B cut C D`.
     Fields,
+    /// See `holes`.
+    Holes,
 }
 
 impl Want {
@@ -54,7 +57,7 @@ impl Want {
             Want::Text => matches!(v, Val::Text(_)),
             Want::Color => matches!(v, Val::Color(_)),
             Want::Value | Want::Thing => true,
-            Want::Switch | Want::Mat | Want::Field | Want::Fields => false,
+            Want::Switch | Want::Mat | Want::Field | Want::Fields | Want::Holes => false,
         }
     }
 
@@ -66,7 +69,7 @@ impl Want {
             Want::Color => "a colour",
             Want::Mat => "a material, a colour or a treatment",
             Want::Field | Want::Fields => "an expression over p",
-            Want::Value | Want::Thing | Want::Switch => "a value",
+            Want::Value | Want::Thing | Want::Switch | Want::Holes => "a value",
         }
     }
 }
@@ -83,6 +86,7 @@ pub struct Got {
     /// The points come from a formula and lie close together.
     pub traced: bool,
     pub fields: HashMap<String, (Expr, Span)>,
+    pub holes: Vec<Hole>,
     /// Material for the whole object, if named, and edits to it.
     pub mat: Option<MatRef>,
     /// The material that goes by the same word as the kind that is asked for:
@@ -247,7 +251,7 @@ impl Builder<'_> {
         };
         let short = || l.want.iter().find(|p| same_measure(&p.0, w)).filter(|_| !mine || twice());
         let Some(p @ (name, kind)) = same.or_else(short) else { return Ok(false) };
-        let valued = !matches!(kind, Want::Switch | Want::Mat);
+        let valued = !matches!(kind, Want::Switch | Want::Mat | Want::Holes);
         // What it has been told already may be a setting of its material too,
         // and `rock wet` without a number asks for the treatment.
         let told = l.said.contains(&name.as_str()) && self.dressed_in(g, w);
@@ -293,6 +297,11 @@ impl Builder<'_> {
                 g.fields.insert(name.clone(), (a.e.clone(), a.span));
                 l.field = Some(name.as_str()).filter(|_| *kind == Want::Fields);
                 l.i += 2;
+            }
+            Want::Holes => {
+                let (holes, used) = self.holes(&l.args[l.i + 1..], at)?;
+                g.holes.extend(holes);
+                l.i += 1 + used;
             }
             Want::Mat => {
                 let from = l.i;
@@ -599,7 +608,7 @@ impl Builder<'_> {
     }
 
     /// Everything but a word that stands for nothing.
-    fn has_value(&self, e: &Expr) -> bool {
+    pub(crate) fn has_value(&self, e: &Expr) -> bool {
         !matches!(e, Expr::Name(n) if !self.env.knows(n) && named_color(n).is_none())
     }
 

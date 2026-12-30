@@ -1,6 +1,7 @@
 //! Mesh generators. All sizes are centimetres; objects stand on y = 0 and are
 //! centred in x and z unless stated otherwise.
 
+use crate::fill::fill;
 use crate::mesh::Mesh;
 use crate::profile::{area, joined, triangulate, P2};
 use em_base::{v3, Xf, V3};
@@ -222,33 +223,64 @@ pub fn tube(path: &[(V3, f32)], flat: f32, seg: usize) -> Mesh {
 /// to `h`, all edges rounded by `r`, or by less where the outline is too narrow
 /// for that. It is nowhere wider than its outline, and no hole is narrower.
 pub fn extrude(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> Mesh {
+    pierced(outline, holes, h, r).0
+}
+
+/// The same, and which of its holes is none, if there is one, counted from 1:
+/// it crosses the outline or another hole, or lies outside. 0 is an outline
+/// that crosses or touches itself.
+pub fn pierced(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> (Mesh, Option<usize>) {
     let mut m = Mesh::default();
-    if outline.len() < 3 {
-        return m;
-    }
+    let h = h.max(0.0);
     // Counter-clockwise seen from above (+y towards the eye, z down the page),
     // holes the other way round, so that every edge has the solid on its left.
     let wound = |o: &[P2], solid: bool| -> Vec<P2> {
-        if (area(o) > 0.0) == solid { o.iter().rev().copied().collect() } else { o.to_vec() }
+        let mut o = distinct(o);
+        if (area(&o) > 0.0) == solid {
+            o.reverse();
+        }
+        o
     };
-    let loops: Vec<Vec<P2>> = [wound(outline, true)].into_iter().chain(holes.iter().map(|o| wound(o, false))).collect();
-    let r = room(&loops, r.clamp(0.0, h * 0.5));
+    let holes = holes.iter().map(|o| wound(o, false)).filter(|o| o.len() > 2);
+    let loops: Vec<Vec<P2>> = [wound(outline, true)].into_iter().chain(holes).collect();
+    if loops[0].len() < 3 {
+        return (m, Some(0));
+    }
+    let r = room(&loops, r.min(h * 0.5).max(0.0));
     for o in &loops {
         wall(&mut m, o, h, r);
     }
     let mut rim: Vec<Vec<P2>> = loops.iter().map(|o| within(o, r)).collect();
-    rim.iter_mut().for_each(|o| o.dedup());
-    let face = joined(&rim);
-    let tris = triangulate(&face);
+    let filled = fill(&rim);
+    let fault = filled.as_ref().err().copied();
+    let (face, tris) = match filled {
+        Ok(tris) => (rim.concat(), tris),
+        // What crosses itself has no inside to speak of, but it can be cut up
+        // corner by corner.
+        Err(_) => {
+            rim.iter_mut().for_each(|o| o.dedup());
+            let face = joined(&rim);
+            let tris = triangulate(&face).into_iter().map(|[a, b, c]| [a, c, b]).collect();
+            (face, tris)
+        }
+    };
     for (y, up) in [(0.0, false), (h, true)] {
         let first = m.p.len() as u32;
         for p in &face {
             m.push(v3(p.0, y, p.1), if up { V3::Y } else { -V3::Y }, [p.0, p.1]);
         }
-        m.tri.extend(tris.iter().map(|t| t.map(|i| i + first)).map(|[a, b, c]| if up { [a, b, c] } else { [a, c, b] }));
+        m.tri.extend(tris.iter().map(|t| t.map(|i| i + first)).map(|[a, b, c]| if up { [a, c, b] } else { [a, b, c] }));
     }
-    m.smooth(CREASE);
-    m
+    (m, fault)
+}
+
+/// An outline without the corners that stand where the next one does.
+fn distinct(o: &[P2]) -> Vec<P2> {
+    let apart = |i: &usize| {
+        let (a, b) = (o[*i], o[(*i + 1) % o.len()]);
+        (a.0 - b.0).hypot(a.1 - b.1) > 1e-7
+    };
+    (0..o.len()).filter(apart).map(|i| o[i]).collect()
 }
 
 /// The outline moved into the solid by `d`. Its sides stay parallel to what
@@ -322,10 +354,10 @@ impl Side {
 fn room(loops: &[Vec<P2>], r: f32) -> f32 {
     let fits = |d: f32| {
         let moved: Option<Vec<Vec<P2>>> = loops.iter().map(|o| inset(o, d)).collect();
-        moved.is_some_and(|all| all.iter().zip(loops).all(|(m, o)| area(m) * area(o) > 0.0) && !crossed(&all))
+        moved.is_some_and(|all| all.iter().zip(loops).all(|(m, o)| area(m) * area(o) > 0.0) && fill(&all).is_ok())
     };
     if r <= 0.0 || fits(r) {
-        return r.max(0.0);
+        return r;
     }
     let (mut free, mut full) = (0.0, r);
     for _ in 0..10 {
@@ -333,14 +365,6 @@ fn room(loops: &[Vec<P2>], r: f32) -> f32 {
         *(if fits(d) { &mut free } else { &mut full }) = d;
     }
     free * 0.95
-}
-
-/// Whether any two sides of these outlines cross.
-fn crossed(loops: &[Vec<P2>]) -> bool {
-    let sides: Vec<[P2; 2]> = loops.iter().flat_map(|o| (0..o.len()).map(|i| [o[i], o[(i + 1) % o.len()]])).filter(|[a, b]| a != b).collect();
-    let turn = |a: P2, b: P2, c: P2| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-    let cross = |[a, b]: [P2; 2], [c, d]: [P2; 2]| turn(a, b, c) * turn(a, b, d) < 0.0 && turn(c, d, a) * turn(c, d, b) < 0.0;
-    sides.iter().enumerate().any(|(i, s)| sides[i + 1..].iter().any(|t| cross(*s, *t)))
 }
 
 /// The same where there is `room` for it.
@@ -351,33 +375,50 @@ fn within(o: &[P2], d: f32) -> Vec<P2> {
 /// The side of a prism with rounded edges.
 fn wall(m: &mut Mesh, o: &[P2], h: f32, r: f32) {
     let n = o.len();
-    let steps = if r > 0.0 { 4 } else { 0 };
+    let looks = |i: usize| {
+        let (a, b) = (o[i % n], o[(i + 1) % n]);
+        let l = (b.0 - a.0).hypot(b.1 - a.1);
+        ((a.1 - b.1) / l, (b.0 - a.0) / l)
+    };
+    let out: Vec<P2> = (0..n).map(looks).collect();
+    // Where the outline hardly bends its sides look the same way at the corner
+    // between them.
+    let shared = |a: P2, b: P2| {
+        let (x, z) = (a.0 + b.0, a.1 + b.1);
+        (a.0 * b.0 + a.1 * b.1 >= CREASE.cos()).then(|| (x / x.hypot(z), z / x.hypot(z)))
+    };
+    // Every side stands between two columns, which are a corner of the outline
+    // and where the surface looks there.
+    let (mut columns, mut first) = (Vec::with_capacity(n + 1), Vec::with_capacity(n));
+    for i in 0..n {
+        let before = shared(out[(i + n - 1) % n], out[i]);
+        if i == 0 || before.is_none() {
+            columns.push((i, before.unwrap_or(out[i])));
+        }
+        first.push(columns.len() as u32 - 1);
+        columns.push((i + 1, shared(out[i], out[(i + 1) % n]).unwrap_or(out[i])));
+    }
     // Bottom edge from the inset underside out to the full outline; the top
     // edge is its mirror image.
-    let edge: Vec<(f32, Vec<P2>)> = (0..=steps)
-        .map(|k| {
-            let a = FRAC_PI_2 * k as f32 / steps.max(1) as f32;
-            (r * (1.0 - a.cos()), within(o, r * (1.0 - a.sin())))
-        })
-        .collect();
-    let mut all = edge.clone();
-    all.extend(edge.into_iter().rev().map(|(y, o)| (h - y, o)));
-    let first = m.p.len() as u32;
-    let row = n as u32 + 1;
-    for (y, o) in &all {
-        let mut arc = 0.0;
-        for i in 0..=n {
+    let steps: &[f32] = if r > 0.0 { &[0.0, 0.25, 0.5, 0.75, 1.0] } else { &[1.0] };
+    let edge = steps.iter().map(|k| (FRAC_PI_2 * k).sin_cos()).map(|(s, c)| (r * (1.0 - c), within(o, r * (1.0 - s)), s, -c));
+    let mut rings: Vec<(f32, Vec<P2>, f32, f32)> = edge.collect();
+    rings.extend(rings.clone().into_iter().rev().map(|(y, o, side, up)| (h - y, o, side, -up)));
+    let (base, row) = (m.p.len() as u32, columns.len() as u32);
+    for (y, o, side, up) in &rings {
+        let (mut arc, mut last) = (0.0, 0);
+        for &(i, look) in &columns {
             let p = o[i % n];
-            if i > 0 {
-                let q = o[i - 1];
-                arc += (p.0 - q.0).hypot(p.1 - q.1);
+            if i > last {
+                arc += (p.0 - o[last].0).hypot(p.1 - o[last].1);
+                last = i;
             }
-            m.push(v3(p.0, *y, p.1), V3::Y, [arc, *y]);
+            m.push(v3(p.0, *y, p.1), v3(look.0 * side, *up, look.1 * side), [arc, *y]);
         }
     }
-    for k in 0..all.len() as u32 - 1 {
-        for i in 0..n as u32 {
-            let a = first + k * row + i;
+    for (k, _) in rings.windows(2).enumerate().filter(|(_, w)| w[0].0 < w[1].0) {
+        for i in &first {
+            let a = base + k as u32 * row + i;
             m.quad(a, a + 1, a + row + 1, a + row);
         }
     }
@@ -428,17 +469,7 @@ pub fn band(path: &[P2], width: f32, t: f32) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Signed volume; positive when faces point outwards.
-    fn volume(m: &Mesh) -> f32 {
-        m.tri
-            .iter()
-            .map(|t| {
-                let [a, b, c] = t.map(|i| m.p[i as usize]);
-                a.dot(b.cross(c)) / 6.0
-            })
-            .sum()
-    }
+    use crate::mesh::tests::{closed, volume};
 
     fn normals_face_out(m: &Mesh) {
         for t in 0..m.tri.len() {
@@ -501,6 +532,26 @@ mod tests {
             assert!(top().all(|p| p.x.hypot(p.z) > 4.98), "its edge is not rounded");
             normals_face_out(&m);
         }
+    }
+
+    #[test]
+    fn a_plate_has_as_many_holes_as_it_is_given() {
+        let (plate, hole) = ([(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)], round(0.3, 24));
+        let at = |k: usize, d: f32| hole.iter().map(|p| (p.0 + d * ((k % 20) as f32 + 0.5), p.1 + d * ((k / 20) as f32 + 0.5))).collect::<Vec<P2>>();
+        let holes: Vec<Vec<P2>> = (0..400).map(|k| at(k, 1.0)).collect();
+        let less = area(&hole).abs() * 0.5;
+        for r in [0.0, 0.04] {
+            let (m, fault) = pierced(&plate, &holes, 2.0, r);
+            assert!(fault.is_none() && closed(&m));
+            let want = 2.0 * (400.0 - 400.0 * less) - r * r * (1.0 - PI / 4.0) * 2.0 * (80.0 + 400.0 * TAU * 0.3);
+            assert!((volume(&m) / want - 1.0).abs() < 1e-3, "{} of {want}", volume(&m));
+            // Flat is flat up to the edge, and the walls stand upright.
+            assert!(m.p.iter().zip(&m.n).filter(|(p, _)| p.y == 2.0).all(|(_, n)| n.y == 1.0 || r == 0.0 && n.y.abs() < 1e-6));
+            normals_face_out(&m);
+        }
+        // The one that lies over its neighbour is told.
+        let near = |k: usize| if k == 7 { hole.iter().map(|p| (p.0 + 7.0, p.1 + 0.5)).collect() } else { at(k, 1.0) };
+        assert!(matches!(pierced(&plate, &(0..400).map(near).collect::<Vec<_>>(), 2.0, 0.0).1, Some(7 | 8)));
     }
 
     /// What is rounded by more than it has room for keeps its outline and does

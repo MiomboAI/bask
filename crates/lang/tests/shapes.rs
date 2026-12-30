@@ -183,3 +183,8 @@ fn a_solid_heeds_all_its_expressions() {
     assert_eq!((size, n), of("(len(p.x,p.z)-1.5,p.y-2)"));
     assert_eq!(of("len(p)-1.5 cut p.x-.5 p.z res .1"), of("len(p)-1.5 cut (p.x-.5,p.z) res .1"));
 }
+
+#[test]
+fn a_height_that_the_library_gets_wrong_ends_nothing() {
+    assert!(items("gear h -8").iter().all(|i| i.shape.mesh.bounds().size().is_finite()));
+}

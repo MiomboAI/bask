@@ -18,6 +18,7 @@ pub mod cover;
 pub mod curve;
 pub mod film;
 pub mod group;
+pub mod holes;
 pub mod idiom;
 mod index;
 pub mod lamps;

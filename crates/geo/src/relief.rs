@@ -448,23 +448,9 @@ impl Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mesh::tests::closed;
     use crate::shapes;
     use std::f32::consts::TAU;
-
-    /// Every edge, matched by position, is used once each way.
-    fn closed(m: &Mesh) -> bool {
-        let key = |p: V3| [p.x, p.y, p.z].map(|c| (c * 1e3).round() as i32);
-        let mut edges: Map<([i32; 3], [i32; 3]), i32> = Map::default();
-        for t in &m.tri {
-            for k in 0..3 {
-                let (a, b) = (key(m.p[t[k] as usize]), key(m.p[t[(k + 1) % 3] as usize]));
-                if a != b {
-                    *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
-                }
-            }
-        }
-        edges.values().all(|&c| c == 0)
-    }
 
     /// Edges are numbered as the triangles come by them, also those that are the same only
     /// when both sides of a crease are one.
