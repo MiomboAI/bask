@@ -182,7 +182,7 @@ fn bracketed(out: &mut Vec<u8>, v: W3, digits: usize) {
 fn mesh(out: &mut Vec<u8>, body: &Body, deep: usize) {
     let tab = indent(deep);
     let (p, joints) = body.joints();
-    let digits = CENTIMETRES.digits(body, &Xf::ID);
+    let digits = CENTIMETRES.digits(body.size(&Xf::ID));
     let reach = body.bounds(&Xf::ID);
     let _ = write!(out, "{tab}float3[] extent = [");
     listed(out, [reach.lo, reach.hi], |out, v| bracketed(out, wide(v), digits));

@@ -63,6 +63,11 @@ impl Body {
         })
     }
 
+    /// The longest side of that box.
+    pub fn size(&self, xf: &Xf) -> f64 {
+        self.bounds(xf).size().max_comp() as f64
+    }
+
     /// Every place once, however many corners are there, and which of them each
     /// corner is at.
     pub fn joints(&self) -> (Vec<V3>, Vec<u32>) {

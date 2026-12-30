@@ -15,7 +15,7 @@ pub fn off(model: &Model) -> Vec<u8> {
     };
     for ((part, body), (p, _)) in model.placed().zip(&joined) {
         told(&mut out, &part.name);
-        let digits = METRES.digits(body, &part.xf);
+        let digits = METRES.digits(body.size(&part.xf));
         for p in p {
             numbers(&mut out, METRES.placed(part, *p), digits);
             out.push(b'\n');

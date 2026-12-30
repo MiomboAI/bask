@@ -19,7 +19,7 @@ pub const CENTIMETRES: Space = Space { unit: 1.0, z_up: false };
 pub const PRINTED: Space = Space { unit: 10.0, z_up: true };
 
 impl Space {
-    fn turned(&self, [x, y, z]: W3) -> W3 {
+    pub fn turned(&self, [x, y, z]: W3) -> W3 {
         if self.z_up { [x, -z, y] } else { [x, y, z] }
     }
 
@@ -57,11 +57,10 @@ impl Space {
         if self.z_up { [x, z.map(|c| -c), y, o] } else { [x, y, z, o] }
     }
 
-    /// So many digits behind the point tell the places of `body` to a millionth
-    /// of its size where `xf` puts it, and to a thousandth of a unit at least.
-    pub fn digits(&self, body: &Body, xf: &Xf) -> usize {
-        let size = body.bounds(xf).size().max_comp() as f64 * self.unit;
-        (6.0 - size.max(1e-9).log10()).ceil().clamp(3.0, 9.0) as usize
+    /// So many digits behind the point tell the places of a thing of this size, cm,
+    /// to a millionth of it, and to a thousandth of a unit at least.
+    pub fn digits(&self, size: f64) -> usize {
+        (6.0 - (size * self.unit).max(1e-9).log10()).ceil().clamp(3.0, 9.0) as usize
     }
 }
 

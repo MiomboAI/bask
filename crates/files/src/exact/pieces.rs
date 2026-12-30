@@ -1,0 +1,143 @@
+//! The flat pieces of a body: triangles in one plane that hang together.
+
+use crate::body::Body;
+use crate::curve::near;
+use crate::sides::{Sides, LONE};
+use crate::wide::{cross, dot, normal, plain, sub, unit, wide, W3};
+use em_base::Xf;
+use std::array::from_fn;
+
+/// The cosine of the angle by which the surface may turn at a side that is no edge.
+const SMOOTH: f64 = 0.99;
+/// The same for sides of a piece that go one way.
+const ONE_WAY: f64 = 0.995;
+
+/// The triangles of a body between its places.
+pub struct Skin {
+    pub p: Vec<W3>,
+    pub tri: Vec<[u32; 3]>,
+    /// Which way the surface looks at each corner of them.
+    pub ups: Vec<[W3; 3]>,
+    /// The neighbour of every side, as `Sides` has it.
+    pub mate: Vec<u32>,
+    /// Which run of the body each is in.
+    pub run: Vec<usize>,
+    /// How far a corner may be from where it is said to be, cm.
+    pub near: f64,
+}
+
+pub struct Piece {
+    pub tri: Vec<u32>,
+    /// The places it has, each once.
+    pub corners: Vec<u32>,
+    pub middle: W3,
+    pub up: W3,
+    pub area: f64,
+    /// It may be a part of something round: it has four sides at most, or is one
+    /// triangle with crumbs beside it.
+    pub small: bool,
+    /// Those that the surface goes on to without an edge.
+    pub beside: Vec<u32>,
+}
+
+impl Skin {
+    pub fn of(body: &Body) -> Skin {
+        let (places, joints) = body.joints();
+        let tri: Vec<[u32; 3]> = body.tri.iter().map(|t| t.map(|i| joints[i as usize])).collect();
+        let mate = Sides::of(&tri, &places).mate;
+        Skin {
+            p: places.into_iter().map(wide).collect(),
+            tri,
+            ups: body.tri.iter().map(|t| t.map(|i| wide(body.n[i as usize]))).collect(),
+            mate,
+            run: body.runs.iter().enumerate().flat_map(|(k, (_, run))| run.clone().map(move |_| k)).collect(),
+            near: near(body.size(&Xf::ID)),
+        }
+    }
+
+    pub fn corners(&self, t: u32) -> [W3; 3] {
+        self.tri[t as usize].map(|i| self.p[i as usize])
+    }
+
+    /// Does the surface go on over side `s` to its neighbour without an edge?
+    fn is_smooth(&self, s: u32, mate: u32) -> bool {
+        let up = |s: u32| self.ups[s as usize / 3][s as usize % 3];
+        let next = |s: u32| s - s % 3 + (s + 1) % 3;
+        dot(up(s), up(next(mate))) > SMOOTH && dot(up(next(s)), up(mate)) > SMOOTH
+    }
+
+    /// All pieces, and which of them each triangle is in. Two materials are in two.
+    pub fn pieces(&self) -> (Vec<Piece>, Vec<u32>) {
+        let normals: Vec<W3> = (0..self.tri.len() as u32).map(|t| normal(self.corners(t))).collect();
+        let twice = |t: u32| dot(normals[t as usize], normals[t as usize]).sqrt();
+        // One that is hardly higher than a corner may be off does not know which
+        // way it looks.
+        let unsure = |t: u32| {
+            let [a, b, c] = self.corners(t);
+            let long = [sub(b, a), sub(c, b), sub(a, c)].iter().map(|d| dot(*d, *d)).fold(0.0, f64::max).sqrt();
+            1e-3 + 2.0 * self.near * long / twice(t).max(1e-30)
+        };
+        // Each is as flat as its largest triangle.
+        let mut order: Vec<u32> = (0..self.tri.len() as u32).collect();
+        order.sort_by(|a, b| twice(*b).total_cmp(&twice(*a)).then(a.cmp(b)));
+        let mut of = vec![LONE; self.tri.len()];
+        let mut pieces: Vec<Vec<u32>> = vec![];
+        for first in order {
+            if of[first as usize] != LONE {
+                continue;
+            }
+            of[first as usize] = pieces.len() as u32;
+            let (at, up) = (self.corners(first)[0], unit(normals[first as usize]));
+            let within = |t: u32| {
+                let turned = cross(up, unit(normals[t as usize]));
+                // Thin ones may be folded over, but the surface looks one way there. Of
+                // two sheets that lie on one another it does not.
+                let looks: f64 = self.ups[t as usize].iter().map(|n| dot(*n, up)).sum();
+                dot(turned, turned).sqrt() < unsure(t) && looks > -1.0 && self.corners(t).iter().all(|c| dot(sub(*c, at), up).abs() <= self.near)
+            };
+            let mut tri = vec![first];
+            let mut k = 0;
+            while let Some(&t) = tri.get(k) {
+                for m in (3 * t..3 * t + 3).map(|s| self.mate[s as usize]).filter(|m| *m != LONE).map(|m| m / 3) {
+                    if of[m as usize] == LONE && self.run[m as usize] == self.run[t as usize] && within(m) {
+                        of[m as usize] = pieces.len() as u32;
+                        tri.push(m);
+                    }
+                }
+                k += 1;
+            }
+            pieces.push(tri);
+        }
+        (pieces.into_iter().map(|tri| self.piece(tri, &of, &normals)).collect(), of)
+    }
+
+    fn piece(&self, tri: Vec<u32>, of: &[u32], normals: &[W3]) -> Piece {
+        let mut corners: Vec<u32> = tri.iter().flat_map(|&t| self.tri[t as usize]).collect();
+        corners.sort_unstable();
+        corners.dedup();
+        let sum = tri.iter().fold([0.0; 3], |s, &t| from_fn(|c| s[c] + normals[t as usize][c]));
+        let middle = corners.iter().fold([0.0; 3], |m, &i| from_fn(|c| m[c] + self.p[i as usize][c] / corners.len() as f64));
+        let (mut beside, mut ways): (Vec<u32>, Vec<W3>) = (vec![], vec![]);
+        for s in tri.iter().flat_map(|t| 3 * t..3 * t + 3) {
+            let m = self.mate[s as usize];
+            if m != LONE && of[m as usize / 3] == of[s as usize / 3] {
+                continue;
+            }
+            if m != LONE && self.run[m as usize / 3] == self.run[s as usize / 3] && self.is_smooth(s, m) {
+                beside.push(of[m as usize / 3]);
+            }
+            let [a, b] = [s, s + 1].map(|c| self.p[self.tri[s as usize / 3][c as usize % 3] as usize]);
+            let way = unit(sub(b, a));
+            if ways.len() < 5 && ways.iter().all(|w| dot(*w, way) < ONE_WAY) {
+                ways.push(way);
+            }
+        }
+        beside.sort_unstable();
+        beside.dedup();
+        let on = |up: &W3| corners.iter().all(|&i| dot(sub(self.p[i as usize], middle), *up).abs() <= self.near);
+        let up = Some(plain(sum)).filter(on).unwrap_or(unit(sum));
+        let area = |n: W3| 0.5 * dot(n, n).sqrt();
+        let small = ways.len() < 5 || area(sum) < 1.5 * area(normals[tri[0] as usize]);
+        Piece { tri, corners, middle, up, area: area(sum), small, beside }
+    }
+}

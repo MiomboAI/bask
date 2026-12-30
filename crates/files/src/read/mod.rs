@@ -5,6 +5,7 @@
 pub mod inflate;
 pub mod json;
 pub mod place;
+pub mod records;
 pub mod xml;
 
 use crate::model::Model;

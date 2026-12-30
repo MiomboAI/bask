@@ -17,7 +17,7 @@ pub fn amf(model: &Model) -> Vec<u8> {
     for (i, (part, body)) in model.placed().enumerate() {
         let _ = write!(out, "\n<object id=\"{}\"><metadata type=\"name\">{}</metadata><mesh><vertices>\n", i + 1, escaped(&part.name));
         let (p, joints) = body.joints();
-        let digits = PRINTED.digits(body, &part.xf);
+        let digits = PRINTED.digits(body.size(&part.xf));
         for p in p {
             out.extend(b"<vertex><coordinates>");
             for (name, c) in ["x", "y", "z"].iter().zip(PRINTED.placed(part, p)) {

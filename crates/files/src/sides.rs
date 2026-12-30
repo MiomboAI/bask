@@ -73,37 +73,37 @@ impl Sides {
     fn join(&mut self, x: u32, y: u32) {
         (self.mate[x as usize], self.mate[y as usize]) = (y, x);
     }
-
-    /// Triangles that hang together.
-    pub fn shells(&self) -> Vec<Shell> {
-        let mut seen = vec![false; self.mate.len() / 3];
-        let mut all = vec![];
-        for first in 0..seen.len() {
-            if std::mem::replace(&mut seen[first], true) {
-                continue;
-            }
-            let mut s = Shell { tri: vec![first as u32], closed: true };
-            let mut k = 0;
-            while let Some(&t) = s.tri.get(k) {
-                for side in 3 * t..3 * t + 3 {
-                    match self.mate[side as usize] {
-                        LONE => s.closed = false,
-                        m if !std::mem::replace(&mut seen[m as usize / 3], true) => s.tri.push(m / 3),
-                        _ => {}
-                    }
-                }
-                k += 1;
-            }
-            all.push(s);
-        }
-        all
-    }
 }
 
 /// Triangles that hang together, and whether they close.
 pub struct Shell {
     pub tri: Vec<u32>,
     pub closed: bool,
+}
+
+/// All of them, by the neighbours of all sides.
+pub fn shells(mate: &[u32]) -> Vec<Shell> {
+    let mut seen = vec![false; mate.len() / 3];
+    let mut all = vec![];
+    for first in 0..seen.len() {
+        if std::mem::replace(&mut seen[first], true) {
+            continue;
+        }
+        let mut s = Shell { tri: vec![first as u32], closed: true };
+        let mut k = 0;
+        while let Some(&t) = s.tri.get(k) {
+            for side in 3 * t..3 * t + 3 {
+                match mate[side as usize] {
+                    LONE => s.closed = false,
+                    m if !std::mem::replace(&mut seen[m as usize / 3], true) => s.tri.push(m / 3),
+                    _ => {}
+                }
+            }
+            k += 1;
+        }
+        all.push(s);
+    }
+    all
 }
 
 /// One of several faces at an edge: which side of it that is, whether that runs

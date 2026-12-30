@@ -1,21 +1,25 @@
-//! `em save`: what stands in a film as a model for other programs, or a cut
-//! through it as a drawing.
+//! `em save`: what stands in a film as a model for other programs, by its
+//! triangles or by its true faces, or a cut through it as a drawing.
 
 use crate::args::Args;
 use crate::phrase::{bytes, few, gauged, length, many};
 use crate::sheet::moments;
 use crate::source::Source;
 use em_base::V3;
-use em_files::{Curve, Cut, Drawing, Format, Model, DRAWINGS, FORMATS};
+use em_files::{step, Curve, Cut, Drawing, Exact, Format, Model, DRAWINGS, FORMATS, TRUE_FACES};
 use em_lang::{Cache, Film};
 use std::path::Path;
 
 /// Triangles in a file at most. Of what is sown there is as much as there is room
 /// for, and what is nearest comes first.
 const MOST: usize = 10_000_000;
+/// True faces at most: programs that construct things take minutes for so many.
+const FACES: usize = 100_000;
 
 enum Kind {
     Model(&'static Format),
+    /// By its true faces.
+    Exact,
     Drawing(&'static Drawing),
 }
 
@@ -23,9 +27,10 @@ enum Kind {
 fn kind(out: &str) -> Result<Kind, String> {
     let ending = Path::new(out).extension().map_or(String::new(), |e| e.to_string_lossy().to_lowercase());
     let model = FORMATS.iter().find(|f| f.ending == ending).map(Kind::Model);
-    model.or(DRAWINGS.iter().find(|d| d.ending == ending).map(Kind::Drawing)).ok_or_else(|| {
+    let exact = (ending == TRUE_FACES).then_some(Kind::Exact);
+    model.or(exact).or(DRAWINGS.iter().find(|d| d.ending == ending).map(Kind::Drawing)).ok_or_else(|| {
         let endings = |all: Vec<&str>| all.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" ");
-        format!("{out}: a model ends in {}, a cut through it in {}", endings(FORMATS.iter().map(|f| f.ending).collect()), endings(DRAWINGS.iter().map(|d| d.ending).collect()))
+        format!("{out}: a model ends in {}, one by its true faces in .{TRUE_FACES}, a cut through it in {}", endings(FORMATS.iter().map(|f| f.ending).collect()), endings(DRAWINGS.iter().map(|d| d.ending).collect()))
     })
 }
 
@@ -40,8 +45,9 @@ fn moment(film: &Film, shots: Vec<usize>, at: Option<f32>) -> Option<(usize, f32
 pub fn save(args: &Args) -> Result<(), String> {
     let out = &args.words[1];
     match kind(out)? {
-        Kind::Model(_) if args.on("cut") => Err(format!("{out}: --cut is for .svg and .dxf")),
+        Kind::Model(_) | Kind::Exact if args.on("cut") => Err(format!("{out}: --cut is for .svg and .dxf")),
         Kind::Model(format) => whole(args, out, format),
+        Kind::Exact => exact(args, out),
         Kind::Drawing(drawing) => cut(args, out, drawing),
     }
 }
@@ -91,6 +97,20 @@ fn whole(args: &Args, out: &str, format: &Format) -> Result<(), String> {
     }
     let count = parts(model.placed().count());
     say!("{out}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), gauged(&model.bounds().size().to_array()), bytes(size), (format.unit)(&model), without(&besides));
+    Ok(())
+}
+
+/// By the true faces of everything.
+fn exact(args: &Args, out: &str) -> Result<(), String> {
+    let (model, besides) = stands(args, out)?;
+    let exact = Exact::new(&model);
+    let [faces, round] = exact.faces();
+    if faces > FACES {
+        return Err(format!("{out}: {} faces are too many, {} is the most: take one thing with --only NAME, or a .3mf", many(faces), many(FACES)));
+    }
+    let size = write(out, &step(&exact))?;
+    let count = parts(model.placed().count());
+    say!("{out}: {count}, {} faces, {} of them round, {}, {}; in mm{}", many(faces), many(round), gauged(&model.bounds().size().to_array()), bytes(size), without(&besides));
     Ok(())
 }
 
@@ -145,8 +165,9 @@ mod tests {
     fn the_ending_of_the_name_chooses_the_format() {
         assert!(matches!(kind("a/b.GLB"), Ok(Kind::Model(f)) if f.ending == "glb"));
         assert!(matches!(kind("b.dxf"), Ok(Kind::Drawing(d)) if d.ending == "dxf"));
+        assert!(matches!(kind("c.step"), Ok(Kind::Exact)));
         for wrong in ["mug", "mug.blend"] {
-            assert!(kind(wrong).err().is_some_and(|e| e.contains(".glb .gltf") && e.contains(".svg .dxf")), "{wrong}");
+            assert!(kind(wrong).err().is_some_and(|e| [".glb .gltf", ".step", ".svg .dxf"].iter().all(|w| e.contains(w))), "{wrong}");
         }
     }
 }

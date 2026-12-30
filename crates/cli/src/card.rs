@@ -153,7 +153,7 @@ mod tests {
     fn the_card_names_every_kind_of_file() {
         let told = CARD.split_once("**Files**").unwrap().1.split("\n\n").next().unwrap();
         let named: Vec<&str> = told.split(|c: char| " `\n".contains(c)).filter_map(|w| w.strip_prefix('.')).collect();
-        let all: Vec<&str> = em_files::FORMATS.iter().map(|f| f.ending).chain(em_files::DRAWINGS.iter().map(|d| d.ending)).collect();
+        let all: Vec<&str> = em_files::FORMATS.iter().map(|f| f.ending).chain(em_files::DRAWINGS.iter().map(|d| d.ending)).chain([em_files::TRUE_FACES]).collect();
         assert!(all.iter().all(|e| named.contains(e)) && named.len() == all.len(), "{all:?} and not {named:?}");
     }
 

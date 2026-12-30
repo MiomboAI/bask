@@ -127,7 +127,7 @@ fn mesh(out: &mut Vec<u8>, body: &Body, stuffs: &[usize]) {
     let kind = if body.is_solid() { "model" } else { "surface" };
     let _ = write!(out, " type=\"{kind}\" pid=\"{STUFFS}\" pindex=\"{}\"><mesh><vertices>\n", stuffs[0]);
     let (p, joints) = body.joints();
-    let digits = PRINTED.digits(body, &Xf::ID);
+    let digits = PRINTED.digits(body.size(&Xf::ID));
     for p in p {
         for (name, c) in [&b"<vertex x=\""[..], b"\" y=\"", b"\" z=\""].into_iter().zip(PRINTED.point(wide(p))) {
             out.extend(name);

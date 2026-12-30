@@ -612,6 +612,14 @@ A `Cut` is what a height meets of a model: the triangles give outlines, `unite` 
 one of those of solids that overlap, and `curve` finds in their corners the straight
 lines and the parts of circles that they stand for.
 
+An `Exact` has the true faces of its bodies. A mesh does not say them, so they are
+found again: `pieces` puts together the triangles in one plane, and `faces` looks among
+those between which there is no edge for a `surface` that is round about an axis and
+goes through a few that lie side by side. It stays if enough others are on it, to a
+thousandth of a millimetre at least; what is on none stays flat. `solid` walks along
+the borders between faces, each of which is a `line`: straight, a circle, or a curve
+that is on both. `step` writes that down, with every copy of a thing only once.
+
 ## Working on it
 
 - One worktree per task under `../worktrees/<name>` on its own branch. The

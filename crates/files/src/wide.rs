@@ -31,6 +31,12 @@ pub fn unit(v: W3) -> W3 {
     if long > 0.0 { v.map(|c| c / long) } else { v }
 }
 
+/// The same direction without what may be only rounding: along an axis if it is
+/// nearly so.
+pub fn plain(v: W3) -> W3 {
+    unit(unit(v).map(|c| if c.abs() < 1e-4 { 0.0 } else { c }))
+}
+
 /// Normal of a triangle, twice as long as its area.
 pub fn normal([a, b, c]: [W3; 3]) -> W3 {
     cross(sub(b, a), sub(c, a))

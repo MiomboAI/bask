@@ -1,6 +1,6 @@
 //! From a mesh for pictures to closed solids that face outwards.
 
-use crate::sides::{wedges, Face, Shell, Sides, LONE};
+use crate::sides::{shells, wedges, Face, Shell, Sides, LONE};
 use crate::wide::{dot, narrow, normal, six_volumes, unit, wide, W3};
 use em_base::V3;
 use em_geo::Mesh;
@@ -219,7 +219,7 @@ impl Net {
     /// of a hollow within another. Normals look to the side that faces do; of a
     /// sheet, which has no inside, they say which side that is.
     fn turn_out(&mut self, sides: &Sides) {
-        let shells = sides.shells();
+        let shells = shells(&sides.mate);
         let from = self.p.first().copied().unwrap_or(V3::ZERO);
         let seen = |t: u32, from: V3| self.tri[t as usize].map(|i| wide(self.p[i as usize] - from));
         let volume = |s: &Shell| if s.closed { s.tri.iter().map(|&t| six_volumes(seen(t, from))).sum::<f64>() } else { 0.0 };
@@ -327,7 +327,7 @@ impl Net {
 
 /// The angle under which a triangle is seen from the origin: less than none
 /// from behind it [Van Oosterom and Strackee 1983].
-fn angle([a, b, c]: [W3; 3]) -> f64 {
+pub fn angle([a, b, c]: [W3; 3]) -> f64 {
     let [x, y, z] = [a, b, c].map(|v| dot(v, v).sqrt());
     2.0 * six_volumes([a, b, c]).atan2(x * y * z + dot(a, b) * z + dot(b, c) * x + dot(c, a) * y)
 }

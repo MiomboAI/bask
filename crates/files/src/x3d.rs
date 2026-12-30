@@ -231,7 +231,7 @@ fn appearance(s: &Stuff) -> Node {
 /// of its run.
 fn faces(body: &Body, at: Option<&Part>, paint: &[Stuff], stuffs: &[usize]) -> Node {
     let (p, joints) = body.joints();
-    let digits = METRES.digits(body, at.map_or(&Xf::ID, |part| &part.xf));
+    let digits = METRES.digits(body.size(at.map_or(&Xf::ID, |part| &part.xf)));
     let (mut points, mut vectors, mut places, mut looks) = (vec![], vec![], vec![], vec![]);
     for p in p {
         numbers(&mut points, at.map_or_else(|| METRES.point(wide(p)), |part| METRES.placed(part, p)), digits);

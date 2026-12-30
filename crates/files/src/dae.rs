@@ -91,7 +91,7 @@ fn geometry(out: &mut Vec<u8>, k: usize, name: &str, body: &Body) {
     let _ = write!(out, "\n<geometry id=\"body{k}\" name=\"{}\"><mesh>", escaped(name));
     let (p, joints) = body.joints();
     let p: Vec<W3> = p.into_iter().map(wide).collect();
-    source(out, &format!("body{k}p"), &p, CENTIMETRES.digits(body, &Xf::ID));
+    source(out, &format!("body{k}p"), &p, CENTIMETRES.digits(body.size(&Xf::ID)));
     let n: Vec<W3> = body.n.iter().map(|n| wide(*n)).collect();
     source(out, &format!("body{k}n"), &n, 4);
     let _ = write!(out, "\n<vertices id=\"body{k}v\"><input semantic=\"POSITION\" source=\"#body{k}p\"/></vertices>");

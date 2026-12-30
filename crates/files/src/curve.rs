@@ -21,7 +21,7 @@ pub struct Step {
 
 /// So far may a point be from the line that stands for it, cm: a thousandth of a
 /// millimetre.
-const NEAR: f64 = 1e-4;
+pub const NEAR: f64 = 1e-4;
 
 /// The same for a straight line, for one that is so large: single precision is
 /// coarser far from the middle.
@@ -31,10 +31,10 @@ pub fn near(size: f64) -> f64 {
 
 /// Corners that make an arc of what lies between them. Fewer are on one circle
 /// by chance: those of a flat hump are.
-const ARC: usize = 5;
+pub const ARC: usize = 5;
 /// Two neighbours on a circle are not further apart than this, as seen from its
 /// middle. So a nut stays a nut.
-const WIDE: f64 = PI / 6.0 + 1e-3;
+pub const WIDE: f64 = PI / 6.0 + 1e-3;
 /// Nor is one step of an arc a larger part of it than this. A long straight side
 /// behind a few short ones would be on a circle with them by its two ends.
 const SHARE: f64 = 0.4;
@@ -156,12 +156,14 @@ fn arc(corners: &[P2], first: usize) -> Option<(usize, f64)> {
     (turn.abs() < TAU - WIDE).then_some((end - 1 + behind.is_some() as usize, turn))
 }
 
-/// The circle through `points`, if all of them are on one: that with the least
-/// squares [Kasa 1976].
+/// The circle through `points`, if all of them are on one.
 fn circle(points: &[P2]) -> Option<(P2, f64)> {
-    if points.len() < ARC {
-        return None;
-    }
+    let (middle, radius) = nearest(points).filter(|_| points.len() >= ARC)?;
+    points.iter().all(|p| (distance(*p, middle) - radius).abs() <= NEAR).then_some((middle, radius))
+}
+
+/// The circle that is nearest to `points`, by the least squares [Kasa 1976].
+pub fn nearest(points: &[P2]) -> Option<(P2, f64)> {
     let n = points.len() as f64;
     let mean = points.iter().fold([0.0; 2], |m, p| [m[0] + p[0] / n, m[1] + p[1] / n]);
     let (mut xx, mut xy, mut yy, mut xr, mut yr, mut rr) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
@@ -176,8 +178,7 @@ fn circle(points: &[P2]) -> Option<(P2, f64)> {
         return None;
     }
     let (x, y) = (0.5 * (xr * yy - yr * xy) / whole, 0.5 * (yr * xx - xr * xy) / whole);
-    let (middle, radius) = ([mean[0] + x, mean[1] + y], (x * x + y * y + rr / n).sqrt());
-    points.iter().all(|p| (distance(*p, middle) - radius).abs() <= NEAR).then_some((middle, radius))
+    Some(([mean[0] + x, mean[1] + y], (x * x + y * y + rr / n).sqrt()))
 }
 
 /// How far `points` go around `middle` from the first to the last, if they do

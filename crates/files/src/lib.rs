@@ -12,6 +12,7 @@ mod curve;
 mod cut;
 mod dae;
 mod dxf;
+mod exact;
 mod glb;
 mod mend;
 mod model;
@@ -23,6 +24,7 @@ mod ply;
 mod read;
 mod sides;
 mod space;
+mod step;
 mod stl;
 mod stuff;
 mod svg;
@@ -39,7 +41,9 @@ mod zip;
 pub use body::Body;
 pub use curve::Curve;
 pub use cut::{Cut, Section};
+pub use exact::Exact;
 pub use model::{Model, Part};
+pub use step::step;
 pub use stuff::Stuff;
 
 /// A format, by the ending of its files.
@@ -102,6 +106,9 @@ pub const FORMATS: &[Format] = &[
     Format::sharing("wrl", metres, x3d::wrl),
     Format::apart("vox", voxels, vox::vox),
 ];
+
+/// The ending of a model by its true faces.
+pub const TRUE_FACES: &str = "step";
 
 /// A format for the outlines of a cut, in millimetres.
 pub struct Drawing {

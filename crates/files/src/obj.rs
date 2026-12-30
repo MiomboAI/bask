@@ -20,7 +20,7 @@ pub fn obj(model: &Model) -> Vec<u8> {
     for (part, body) in model.placed() {
         let _ = writeln!(out, "o {}", worded(&part.name));
         let (p, joints) = body.joints();
-        let digits = METRES.digits(body, &part.xf);
+        let digits = METRES.digits(body.size(&part.xf));
         for p in &p {
             out.extend(b"v ");
             numbers(&mut out, METRES.placed(part, *p), digits);
