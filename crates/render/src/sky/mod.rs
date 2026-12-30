@@ -151,6 +151,11 @@ mod tests {
         // Below the horizon there are no clouds, but it is dull under them.
         let (below, clear) = (all[0], d.air.sky(ways.lane(0)));
         assert!((below - clear.mix(d.dull, 0.3)).len() < 1e-5 * below.len() && below != clear, "{below:?} {clear:?}");
+        // Above it stars and air shine through clouds that have gone with the wind.
+        let (way, width) = (ways.lane(7), widths.lane(7));
+        let [stars, clouds] = [(&d.stars, way), (&d.clouds, d.carry(way, drift))].map(|(c, way)| c.as_ref().expect("both are there").at(way, width));
+        let want = clouds.light + (d.air.sky(way) + stars.light) * clouds.pass;
+        assert!((all[7] - want).len() < 1e-5 * want.len(), "{:?} {want:?}", all[7]);
     }
 
     /// The same wind takes ice at nine kilometres past the eye more slowly than

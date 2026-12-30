@@ -10,7 +10,7 @@ use em_base::{Fx8, Ix8, LANES, V3};
 const KEEP: usize = 2;
 const SLICES: usize = STEPS / KEEP;
 
-/// Both up to each slice.
+/// What it adds and what it lets through, up to each slice.
 pub struct Before {
     /// Light gathered, by azimuth and distance, in 16 bits: a view from a hill needs
     /// that for all elevations.
@@ -94,5 +94,14 @@ mod tests {
                 assert!((pass - share(sum.left)).len() < 1e-5, "{i}: {pass:?}");
             }
         });
+    }
+
+    /// Close by, twice as much air adds twice as much light and takes twice as much away.
+    #[test]
+    fn a_little_air_counts_by_its_length() {
+        let before = Before::new(&Ring::new(&Day::new(0.5, 1.0, V3::splat(0.3)), 0.1), V3::ONE);
+        let [(gain, pass), (more, less)] = [0.1, 0.2].map(|km| before.at(20, 0.5, km));
+        assert!(gain.0.iter().zip(&more.0).all(|(gain, more)| *gain > 0.0 && (gain * 2.0 - more).abs() < 1e-5 * more), "{:?} {:?}", gain.0, more.0);
+        assert!(((V3::ONE - pass) * 2.0 - (V3::ONE - less)).len() < 1e-6 && less.max_comp() < 1.0, "{pass:?} {less:?}");
     }
 }

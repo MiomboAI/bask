@@ -426,6 +426,44 @@ mod tests {
         }
     }
 
+    /// What is kept for a direction is the sum of all harmonics there, and nobody sees
+    /// that some are left out where there is little of them.
+    #[test]
+    fn little_is_left_out() {
+        let (air, mu) = (Medium::new(3.0, V3::splat(0.4), straight()), 0.1f32);
+        let (shaft, sun) = (Shaft::new(&air), Sunlight::new(&air, mu.asin()));
+        let column = Column::new(&shaft, &sun, mu);
+        let all = Shaft { heights: [LEVELS; MODES], ..shaft };
+        let sunlight: Vec<Light> = (0..LEVELS).map(|k| sun.at(height(k), mu)).collect();
+        let sent: Vec<_> = (0..MODES).map(|m| all.solve(&sunlight, mu, m, &[Fx8::splat(1e-12); LEVELS]).0).collect();
+        for (k, e) in [(0, 3), (0, 12), (1, 20), (9, 14), (31, 24)] {
+            let up = (PI * e as f32 / (EL - 1) as f32 - FRAC_PI_2).sin();
+            for (a, got) in whole(&column.again[place(k, e)]).into_iter().enumerate() {
+                let turn = |m: usize| (m as f32 * PI * a as f32 / (AZ - 1) as f32).cos();
+                let order = |m: usize| harmonics(m, up).iter().zip(&sent[m][k]).fold(Fx8::zero(), |sum, (along, sent)| sum + *sent * *along);
+                let want = (0..MODES).fold(Fx8::zero(), |sum, m| sum + order(m) * turn(m));
+                assert!((got - want).abs().le(want * 1e-4).all(), "{k} {e} {a}: {got:?} {want:?}");
+            }
+        }
+    }
+
+    /// Where the sun stands as high as in one of the columns, up to the outermost, there
+    /// is the light of that hour.
+    #[test]
+    fn far_away_it_is_another_hour() {
+        let air = Medium::new(1.0, V3::splat(0.3), straight());
+        let seen = |sun: f32, rise: f32| {
+            let (round, mut light) = (|x: f32| [Fx8::splat(x); AROUND / LANES], Fx8::zero());
+            let place = Place { alt: 3.0, up: 0.1, sun: round(0.0), rise: round(rise), turn: round(0.5) };
+            Columns::new(&air, &Sunlight::new(&air, sun), sun).around(&place, |_, there| light = there);
+            light
+        };
+        for rise in [-0.14, 0.07875] {
+            let (got, want) = (seen(0.0, rise), seen(rise, 0.0));
+            assert!((got - want).abs().le(want * 1e-4).all(), "{rise}: {got:?} {want:?}");
+        }
+    }
+
     /// Around a ring one finds what lies between the nearest heights, elevations,
     /// azimuths and columns, one after the other.
     #[test]

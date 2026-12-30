@@ -198,6 +198,29 @@ mod tests {
     use super::*;
     use std::f64::consts::{FRAC_PI_2, PI};
 
+    /// The steps lead to the end of the air: there is as much light left as of a star's
+    /// that comes in from there.
+    #[test]
+    fn the_way_ends_where_the_air_does() {
+        let day = Day::new(0.3, 1.0, V3::ZERO);
+        for el in [0.01f32, 0.1, 1.2] {
+            let left = [Ring::new(&day, el).sky().left, day.air.sunlight(EYE as f32, el.sin())];
+            let [got, want] = left.map(|left| left.to_array().map(f32::ln));
+            assert!(got.iter().zip(want).all(|(got, want)| (got / want - 1.0).abs() < 0.01), "{el}: {got:?} {want:?}");
+        }
+    }
+
+    /// At dusk the land ahead, towards the sun, has more light than the land behind, even
+    /// a few kilometres away.
+    #[test]
+    fn dusk_comes_later_to_the_land_ahead() {
+        let day = Day::new(-0.1, 1.0, V3::splat(0.3));
+        let ring = Ring::new(&day, -0.0009);
+        let (all, air) = (ring.sky(), ring.near(ring.len, |_, _| ()));
+        let [ahead, behind] = [0, AROUND - 1].map(|a| all.by[2][a] - air.by[2][a]);
+        assert!(ahead.gt(behind * 1.02).all() && behind.gt(Fx8::zero()).all(), "{ahead:?} {behind:?}");
+    }
+
     /// What a place is like, against points and directions in space: also with the sun
     /// right overhead, for the eye or for the place.
     #[test]

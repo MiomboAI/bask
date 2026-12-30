@@ -296,6 +296,28 @@ mod tests {
         }
     }
 
+    /// The part of a picture that is not to be sampled is hardly looked at, and its light
+    /// does not count.
+    #[test]
+    fn half_a_picture_can_be_left_out() {
+        let (w, h) = (24, 16);
+        let near = Near { center: V3::ZERO, dist: vec![100.0; w * h] };
+        let e = EnvMap::around(Image { w, h, px: vec![V3::splat(2.0); w * h] }, near, |_, y| (y >= h / 2) as u32 as f32);
+        assert!((e.mean - V3::ONE).len() < 0.01, "{:?}", e.mean);
+        let pdf = e.pdf(V3x8::from_lanes(|l| v3(1.0, if l < 4 { 0.8 } else { -0.8 }, 0.3 * l as f32).norm()));
+        assert!((0..LANES).all(|l| if l < 4 { pdf.lane(l) < 1e-5 } else { (pdf.lane(l) * 2.0 * PI - 1.0).abs() < 0.05 }), "{pdf:?}");
+    }
+
+    /// What is black in a picture is given a hundredth of the mean at a glance.
+    #[test]
+    fn a_glance_is_never_quite_dark() {
+        let mut map = Image::new(32, 16);
+        map.px[..256].fill(V3::splat(2.0));
+        let e = EnvMap::new(map);
+        let [up, down] = [V3::Y, -V3::Y].map(|d| e.glance(V3x8::splat(d)).lane(0));
+        assert!((up - V3::splat(2.0)).len() < 1e-5 && (down - e.mean * 0.01).len() < 1e-7, "{up:?} {down:?}");
+    }
+
     #[test]
     fn sampling_density_integrates_to_one_and_matches() {
         let mut m = Image::new(64, 32);

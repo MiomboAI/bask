@@ -260,6 +260,41 @@ mod tests {
         assert_eq!(a.shaded(d, 20.0, 6.0).1, a.between(d, 20.0).1);
     }
 
+    /// Wherever the sun goes the sky goes with it, the same to its left and to its right.
+    #[test]
+    fn the_sky_turns_with_the_sun() {
+        let way = |up: f32, around: f32| v3(up.cos() * around.cos(), up.sin(), up.cos() * around.sin());
+        let [ahead, aside] = [0.0, 2.2].map(|turn| Air::new(way(0.35, turn), V3::ONE, 1.0, V3::splat(0.3)));
+        for (up, around) in [(0.1, 0.4), (0.5, 1.6), (-0.3, 2.9)] {
+            let seen = |air: &Air, around: f32| [air.sky(way(up, around)), air.between(way(up, around), 9.0).0];
+            let want = seen(&ahead, around);
+            for got in [2.2 + around, 2.2 - around].map(|around| seen(&aside, around)) {
+                assert!((0..2).all(|k| (got[k] - want[k]).len() < 1e-4 * want[k].len()), "{up} {around}: {got:?} {want:?}");
+            }
+        }
+    }
+
+    /// By the moon everything is darker by as much as the moon itself.
+    #[test]
+    fn a_weaker_light_dims_everything() {
+        let (to, moon) = (v3(0.6, 0.35, -0.7).norm(), v3(2e-6, 3e-6, 4e-6));
+        let [day, night] = [V3::ONE, moon].map(|power| {
+            let (a, d) = (Air::new(to, power, 1.0, V3::splat(0.3)), v3(0.9, 0.1, 0.3).norm());
+            [a.direct, a.dome, a.sky(d), a.between(d, 9.0).0]
+        });
+        for (day, night) in day.into_iter().zip(night) {
+            assert!((night - day * moon).len() < 1e-3 * night.len(), "{night:?} {day:?}");
+        }
+    }
+
+    /// Below the horizon lies land, as bright as sun and sky make it.
+    #[test]
+    fn the_land_is_lit() {
+        let (a, high) = (air(40.0, 1.0), 40f32.to_radians().sin());
+        let (seen, want) = (a.sky(v3(0.1, -1.0, 0.1).norm()), (a.direct * high + a.dome) * (0.3 / PI));
+        assert!((seen - want).len() < 0.02 * want.len(), "{seen:?} {want:?}");
+    }
+
     /// The air before things waits for somebody to look, and does not depend on who
     /// looked where before.
     #[test]
