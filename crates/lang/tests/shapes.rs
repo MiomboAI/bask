@@ -313,7 +313,16 @@ fn a_solid_heeds_all_its_expressions() {
     assert_eq!(of("len(p)-1.5 cut p.x-.5 p.z res .1"), of("len(p)-1.5 cut (p.x-.5,p.z) res .1"));
 }
 
+/// A formula over points may divide by zero at some of them.
 #[test]
-fn a_height_that_the_library_gets_wrong_ends_nothing() {
-    assert!(items("gear h -8").iter().all(|i| i.shape.mesh.bounds().size().is_finite()));
+fn a_formula_may_come_to_no_number_at_a_point() {
+    for thing in [
+        "height 20,20 1/p.x", "height 20,20 1/len(p)", "solid 9,9,9 len(p-(0,4,0))-3-.1/len(p-(0,4,0))", "solid 9,9,9 len(p)-4 cut 1/p.x",
+        "box 9 warp (p.x/len(p.x,p.z)*4,p.y,p.z)", "mat odd : stone\n  displace = 1/p.x\nbox 9 odd", "land 100/p.x stone\nball 3", "sow ball 1 every 90 where 1/p.x to 9m\nland stone",
+    ] {
+        let items = items(thing);
+        let all = items.iter().flat_map(|i| i.shape.mesh.p.iter().chain(&i.shape.mesh.n));
+        assert!(!items.is_empty() && all.into_iter().all(|v| v.is_finite()), "{thing}");
+        assert!(items.iter().all(|i| i.shape.bounds().size().max_comp() <= 2e7), "{thing}");
+    }
 }

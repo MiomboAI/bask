@@ -133,7 +133,7 @@ fn a_size_that_nothing_has_is_refused() {
     let all = [
         ("box 3,-2,1", 5, "size is -2: a length is more than 0"),
         ("cyl 3 0", 7, "height is 0: a length is more than 0"),
-        ("cyl 3 2 hole -1", 14, "hole is -1: it cannot be less than 0"),
+        ("cyl 3 2 hole -1", 9, "a hole's radius is -1: a length is more than 0"),
         ("bulb 0", 6, "radius is 0: a length is more than 0"),
         ("ball 200km", 6, "radius is 20000000: nothing can be larger than 100 km"),
         ("ball .00001mm", 6, "radius is 1e-6: nothing can be smaller than 0.0001 mm"),
@@ -162,5 +162,28 @@ fn a_size_that_nothing_has_is_refused() {
     // be no hole.
     for thing in ["box 3,t,1", "gear h t", "mug tall t*3", "mug scale t", "jug scale -1,1,1", "gear bore 0", "row 0 mug", "def rod long=3\n  cyl .2 long\nrod long .5"] {
         assert!(told(&format!("{thing}\nshot 1s")).is_empty(), "{thing}: {:?}", told(&format!("{thing}\nshot 1s")));
+    }
+}
+
+/// What comes to no number is refused where a statement takes it, with the
+/// time if it is none at that moment only.
+#[test]
+fn a_number_without_end_is_refused() {
+    let none = |what: &str| format!("{what} is no number: nothing can be divided by 0");
+    let all = [
+        ("mug at 4/0,0", 8, none("4/0")),
+        ("mug turn 90/(2-2)", 10, none("90/(2-2)").replace("nothing", "2-2 is 0 there, and nothing").replace("divided by 0", "divided by that; max(2-2,.01) is more")),
+        ("box 3,0/0,1", 5, none("0/0")),
+        ("row 1/0 mug", 5, none("1/0")),
+        ("for i 1/0\n  ball 1", 1, none("1/0")),
+        ("x = 1/0\nball x", 1, none("1/0")),
+        ("ball 10^400", 6, "10^400 is no number: it is too large".into()),
+        ("ball 4/t", 6, "4/t is no number at 0 s: t is 0 there, and nothing can be divided by that; max(t,.01) is more".into()),
+        ("tube 1/u,u*9,0 radius .2", 6, "1/u,u*9,0 is at no place where u is 0: what it is divided by has to be more than 0 there, like max(u,.01)".into()),
+        ("height 9,9 p.x+1e9", 1, "nothing of it is within 100 km: its formula comes to no number, or to one far too large".into()),
+    ];
+    for (thing, column, said) in all {
+        let told: Vec<String> = Film::compile(&format!("table\n{thing}\nshot 1s")).unwrap().proofread().iter().map(|e| e.to_string()).collect();
+        assert_eq!(told, [format!("2:{column} {said}")], "{thing}");
     }
 }

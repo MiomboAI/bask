@@ -5,6 +5,7 @@ use crate::ast::{Expr, Span};
 use crate::build::Builder;
 use crate::error::{err, Result};
 use crate::material::Mat;
+use crate::sizes;
 use crate::solid::Functions;
 use crate::value::S;
 use em_base::{hash, v3, V3};
@@ -159,6 +160,9 @@ impl Builder<'_> {
         }
         if reliefs().next().is_some() {
             mesh.displace(|s| relief(mats, s));
+        }
+        if !mesh.mend(sizes::MOST) {
+            return Err("nothing of it is within 100 km: its formula comes to no number, or to one far too large".into());
         }
         let (shapes, id) = (&mut self.cache.shapes, self.env.seed);
         Ok(if self.env.timed { shapes.pass(key, mesh, id) } else { shapes.keep(key, mesh) })

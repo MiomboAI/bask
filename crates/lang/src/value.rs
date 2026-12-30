@@ -57,6 +57,16 @@ impl Val {
             _ => None,
         }
     }
+    /// Is every component a number that has an end, as far as it is known?
+    pub fn is_finite(&self) -> bool {
+        let all: &[S] = match self {
+            Val::Num(s, _) => std::slice::from_ref(s),
+            Val::Vec(v) => v,
+            Val::Color(c) => c,
+            Val::Word(_) | Val::Text(_) => &[],
+        };
+        all.iter().all(|s| s.known().is_none_or(f32::is_finite))
+    }
     /// Constant components.
     pub fn nums(&self) -> Option<Vec<f32>> {
         let p = self.parts();

@@ -158,7 +158,7 @@ impl Stage<'_> {
                 Thing { name, on: Some(i), origin: items[0].xf[0].o, items }
             }));
         }
-        // A place that is no number, as 1/0, is nowhere.
+        // A place that is no number is nowhere. A film is told of it; the library is not.
         others.retain(|i| !i.off_camera && i.xf[0].is_finite());
         things.iter_mut().for_each(|t| t.items.retain(|i| !i.off_camera));
         let far = |i: &Item| self.viewpoint.distance(i.xf[0].o);
@@ -345,14 +345,6 @@ mod tests {
         let (falling, lying) = (at(0.15), at(1.9));
         assert!(falling.len() == 2 && falling.iter().any(|y| *y > 85.0), "{falling:?}");
         assert!(lying.iter().all(|y| (74.0..82.0).contains(y)), "{lying:?}");
-    }
-
-    /// The camera does not see it either.
-    #[test]
-    fn what_stands_nowhere_is_not_there() {
-        let film = "void\nball 2\nball 3 at 0/0\ncyl 1,9 at 1/0\nbox 2 turn 0/0\nfor i 3\n  ball 1 at 9/i\nshot 1s";
-        let (things, _) = there(film, 0.0).all(usize::MAX);
-        assert_eq!(things.iter().map(|t| t.items.len()).sum::<usize>(), 3, "{:?}", told(&things));
     }
 
     /// Blades are as far as there is room, the nearest first.

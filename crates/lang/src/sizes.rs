@@ -12,7 +12,7 @@ use crate::value::{Val, S};
 
 /// The largest there can be, cm: 100 km. Farther out a number is too coarse to
 /// tell where a surface is.
-const MOST: f32 = 1e7;
+pub(crate) const MOST: f32 = 1e7;
 /// The smallest, cm: less than light can show.
 const LEAST: f32 = 1e-5;
 /// What sums leave behind where nothing should be left.
@@ -104,6 +104,13 @@ pub(crate) fn check(name: &str, v: &[f32], m: Measure, usual: Option<String>, at
         Some((v, why)) => err(at, format!("{name} is {}: {why}{}", told(*v), usual.map_or(String::new(), |u| format!("; {u} is usual")))),
         None => Ok(()),
     }
+}
+
+/// What a formula over points comes to at one of them, as something can be
+/// built with it: where it comes to no number, as 1/p.x does in the middle, it
+/// counts as nothing.
+pub(crate) fn counted(v: f32) -> f32 {
+    if v.is_nan() { 0.0 } else { v.clamp(-MOST, MOST) }
 }
 
 /// A size as something is built with it: what is less than nothing is nothing.

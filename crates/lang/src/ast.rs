@@ -105,9 +105,41 @@ impl Expr {
             _ => None,
         }
     }
+
+    /// The expressions it is made of.
+    pub fn parts(&self) -> Vec<&Expr> {
+        match self {
+            Expr::Num(..) | Expr::Color(_) | Expr::Name(_) | Expr::Str(_) => vec![],
+            Expr::Neg(a) | Expr::Member(a, _) => vec![a],
+            Expr::Bin(_, a, b) | Expr::Range(a, b) => vec![a, b],
+            Expr::Call(_, a) | Expr::Tuple(a) => a.iter().collect(),
+        }
+    }
+
+    /// As it is written beside something that binds so strongly.
+    fn beside(&self, binds: u8) -> String {
+        let own = match self {
+            Expr::Bin(op, ..) => op.binds(),
+            Expr::Range(..) | Expr::Tuple(_) => 0,
+            _ => return self.to_string(),
+        };
+        if own < binds { format!("({self})") } else { self.to_string() }
+    }
 }
 
 impl BinOp {
+    /// How strongly it binds what stands beside it: from left to right among equals.
+    pub(crate) fn binds(self) -> u8 {
+        match self {
+            BinOp::Or => 1,
+            BinOp::And => 2,
+            BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge | BinOp::Eq | BinOp::Ne => 3,
+            BinOp::Add | BinOp::Sub => 4,
+            BinOp::Mul | BinOp::Div | BinOp::Mod => 5,
+            BinOp::Pow => 6,
+        }
+    }
+
     fn sign(self) -> &'static str {
         match self {
             BinOp::Add => "+",
@@ -143,12 +175,12 @@ impl Display for Expr {
             }
             Expr::Name(n) => write!(f, "{n}"),
             Expr::Str(s) => write!(f, "\"{s}\""),
-            Expr::Neg(a) => write!(f, "-{a}"),
-            Expr::Bin(op, a, b) => write!(f, "{a}{}{b}", op.sign()),
+            Expr::Neg(a) => write!(f, "-{}", a.beside(u8::MAX)),
+            Expr::Bin(op, a, b) => write!(f, "{}{}{}", a.beside(op.binds()), op.sign(), b.beside(op.binds() + 1)),
             Expr::Call(n, a) => write!(f, "{n}({})", list(a)),
             Expr::Tuple(a) => write!(f, "{}", list(a)),
             Expr::Range(a, b) => write!(f, "{a}..{b}"),
-            Expr::Member(a, m) => write!(f, "{a}.{m}"),
+            Expr::Member(a, m) => write!(f, "{}.{m}", a.beside(u8::MAX)),
         }
     }
 }

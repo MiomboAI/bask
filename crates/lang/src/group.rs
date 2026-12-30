@@ -532,7 +532,9 @@ mod tests {
     #[test]
     fn feet_and_peaks_are_the_lowest_and_highest_corners_of_each_cell() {
         // Nobody can say how high the ball is.
-        let s = Solid::new(made("ball 1 at 0,0/0,0\nmug\nbox 3,2,4 round .2 at 9 turn 20"));
+        let mut g = made("ball 1 at 0,0\nmug\nbox 3,2,4 round .2 at 9 turn 20");
+        g.pieces[0].xf.o.y = f32::NAN;
+        let s = Solid::new(g);
         let (lo, size) = (s.bounds.lo, s.bounds.size());
         for (way, n) in [(1.0, 5), (-1.0, 4)] {
             let mut plain: Vec<Option<V3>> = vec![None; n * n];

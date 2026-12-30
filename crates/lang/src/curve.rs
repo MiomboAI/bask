@@ -4,7 +4,8 @@
 use crate::args::mentions;
 use crate::ast::{Expr, Span};
 use crate::build::Builder;
-use crate::error::Result;
+use crate::error::{err, Result};
+use crate::sizes::told;
 use em_field::Input;
 
 /// Points looked at along the curve.
@@ -25,6 +26,9 @@ impl Builder<'_> {
     pub(crate) fn curve(&mut self, e: &Expr, at: Span) -> Result<Vec<Vec<f32>>> {
         let p = self.at_once(|b| b.field(e, at, 2..=4))?;
         let v = p.eval(FINE + 1, |i, k| if i == Input::U { k as f32 / FINE as f32 } else { 0.0 });
+        if let Some(k) = (0..=FINE).find(|k| v.iter().any(|c| !c[*k].is_finite())) {
+            return err(at, format!("{e} is at no place where u is {}: what it is divided by has to be more than 0 there, like max(u,.01)", told(k as f32 / FINE as f32)));
+        }
         Ok(thin((0..=FINE).map(|k| v.iter().map(|c| c[k]).collect()).collect()))
     }
 }

@@ -174,22 +174,22 @@ fn statement(t: &[Token], body: Vec<Stmt>) -> Result<Stmt> {
     Ok(Stmt { kind, span })
 }
 
-fn binary(op: &str) -> Option<(u8, BinOp)> {
+fn binary(op: &str) -> Option<BinOp> {
     Some(match op {
-        "|" | "||" => (1, BinOp::Or),
-        "&" | "&&" => (2, BinOp::And),
-        "<" => (3, BinOp::Lt),
-        ">" => (3, BinOp::Gt),
-        "<=" => (3, BinOp::Le),
-        ">=" => (3, BinOp::Ge),
-        "==" => (3, BinOp::Eq),
-        "!=" => (3, BinOp::Ne),
-        "+" => (4, BinOp::Add),
-        "-" => (4, BinOp::Sub),
-        "*" => (5, BinOp::Mul),
-        "/" => (5, BinOp::Div),
-        "%" => (5, BinOp::Mod),
-        "^" => (6, BinOp::Pow),
+        "|" | "||" => BinOp::Or,
+        "&" | "&&" => BinOp::And,
+        "<" => BinOp::Lt,
+        ">" => BinOp::Gt,
+        "<=" => BinOp::Le,
+        ">=" => BinOp::Ge,
+        "==" => BinOp::Eq,
+        "!=" => BinOp::Ne,
+        "+" => BinOp::Add,
+        "-" => BinOp::Sub,
+        "*" => BinOp::Mul,
+        "/" => BinOp::Div,
+        "%" => BinOp::Mod,
+        "^" => BinOp::Pow,
         _ => return None,
     })
 }
@@ -286,12 +286,12 @@ impl Cur<'_> {
         let mut a = self.unary(loose)?;
         while self.tight(loose) {
             let Some(Tok::Op(o)) = self.peek() else { break };
-            let Some((prec, op)) = binary(o) else { break };
-            if prec < min {
+            let Some(op) = binary(o) else { break };
+            if op.binds() < min {
                 break;
             }
             self.i += 1;
-            let b = self.level(prec + 1, loose)?;
+            let b = self.level(op.binds() + 1, loose)?;
             a = Expr::Bin(op, a.into(), b.into());
         }
         Ok(a)

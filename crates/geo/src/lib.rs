@@ -16,6 +16,7 @@ pub mod hollow;
 pub mod hull;
 mod lathe;
 pub mod loft;
+mod mend;
 pub mod mesh;
 pub mod nets;
 mod plain;

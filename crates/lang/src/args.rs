@@ -792,13 +792,7 @@ fn same_measure(a: &str, b: &str) -> bool {
 
 /// Does the expression read the variable `v`?
 pub fn mentions(e: &Expr, v: &str) -> bool {
-    match e {
-        Expr::Name(n) => n == v,
-        Expr::Num(..) | Expr::Color(_) | Expr::Str(_) => false,
-        Expr::Neg(a) | Expr::Member(a, _) => mentions(a, v),
-        Expr::Bin(_, a, b) | Expr::Range(a, b) => mentions(a, v) || mentions(b, v),
-        Expr::Call(_, a) | Expr::Tuple(a) => a.iter().any(|a| mentions(a, v)),
-    }
+    matches!(e, Expr::Name(n) if n == v) || e.parts().into_iter().any(|e| mentions(e, v))
 }
 
 #[cfg(test)]

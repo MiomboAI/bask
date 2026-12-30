@@ -2,6 +2,7 @@
 
 use crate::ast::{BinOp, Expr, Span, Unit};
 use crate::error::{err, nearest, Result};
+use crate::sizes::told;
 use crate::value::{Val, S};
 use em_base::{color, hash, V3};
 use em_field::{Bin, Graph, Input, Pattern, Tex, Un};
@@ -262,11 +263,38 @@ impl Env {
         })
     }
 
-    /// Evaluate to something numeric; a leftover word is an error.
+    /// Evaluate to something numeric; a leftover word is an error, and so is a
+    /// number without end. Only a formula over points may have such places.
     pub fn value(&mut self, e: &Expr, at: Span) -> Result<Val> {
         match self.eval(e, at)? {
             Val::Word(w) => self.unknown(&w, at),
-            v => Ok(v),
+            v if self.graph.is_some() || v.is_finite() => Ok(v),
+            v => self.endless(e, &v, at),
+        }
+    }
+
+    /// Tell why `e`, which came to `v`, is no number.
+    fn endless<T>(&mut self, e: &Expr, v: &Val, at: Span) -> Result<T> {
+        // Of a list only the one that is none.
+        let e = match (e, v.parts().iter().position(|s| s.known().is_some_and(|k| !k.is_finite()))) {
+            (Expr::Tuple(all), Some(i)) if all.len() == v.parts().len() => &all[i],
+            _ => e,
+        };
+        let (_, timed) = self.tracked(|env| env.eval(e, at))?;
+        let when = if timed { format!(" at {} s", told(self.clock.t)) } else { String::new() };
+        let why = match self.divisor(e, at) {
+            Some(d) if d.parts().is_empty() && !matches!(d, Expr::Name(_)) => "nothing can be divided by 0".to_string(),
+            Some(d) => format!("{d} is 0 there, and nothing can be divided by that; max({d},.01) is more"),
+            None => "it is too large".to_string(),
+        };
+        err(at, format!("{e} is no number{when}: {why}"))
+    }
+
+    /// What something in the expression is divided by though it is nothing.
+    fn divisor<'a>(&mut self, e: &'a Expr, at: Span) -> Option<&'a Expr> {
+        match e {
+            Expr::Bin(BinOp::Div | BinOp::Mod, _, d) if self.eval(d, at).is_ok_and(|v| v.nums().is_some_and(|v| v.contains(&0.0))) => Some(d),
+            _ => e.parts().into_iter().find_map(|e| self.divisor(e, at)),
         }
     }
 

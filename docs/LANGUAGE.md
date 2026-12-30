@@ -273,7 +273,8 @@ thinness: `max(a,b)` is where both are, `min(a,b)` where one of them is, `-a` al
 `boxed(p,(w,h,d))` and `limb(p,(from),(to),r1,r2)` are such distances, and
 `smin(a,b,.2)` lets two flow together: figures, handles, horns. `warp (X,Y,Z)`, in
 terms of `p`, bends any shape; `warp = ..` in a treatment bends all that wears it, after
-what the ones before it made of `warp`. Angles in formulas are radians, or `cos(30deg)`.
+what the ones before it made of `warp`. Angles in formulas are radians, or `cos(30deg)`;
+a point where one divides by 0 goes amid those around it.
 **Traces** of use belong to every top that people sit or work at; `table walnut
 clean` has none. A thing of your own gets them so:
 ```

@@ -8,6 +8,7 @@ use crate::error::Result;
 use crate::group::Piece;
 use crate::material::Mat;
 use crate::place::Place;
+use crate::sizes::counted;
 use em_base::{hash, v3, Xf, V3};
 use em_field::{at_point, Input, Program};
 use em_geo::terrain::{terrain, Edge};
@@ -38,10 +39,10 @@ impl Land {
                 Input::Foot => spacing(k) * 0.25,
                 i => at_point(i, p[k], 0.0),
             };
-            f.eval(p.len(), at).swap_remove(0)
+            f.eval(p.len(), at).swap_remove(0).into_iter().map(counted)
         };
         let mut h = match &self.shape {
-            Some(f) => field(f, p).iter().map(|h| h - self.level).collect(),
+            Some(f) => field(f, p).map(|h| h - self.level).collect(),
             None => vec![-self.level; p.len()],
         };
         if let Some(d) = &self.mat.displace {

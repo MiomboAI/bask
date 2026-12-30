@@ -306,8 +306,15 @@ impl<'a> Builder<'a> {
                         return self.object(&cmd, s.span, support, names, out);
                     }
                 }
-                let (v, timed) = self.env.tracked(|env| env.value(e, s.span))?;
-                self.env.set(n, v, timed);
+                match self.env.tracked(|env| env.value(e, s.span)) {
+                    Ok((v, timed)) => self.env.set(n, v, timed),
+                    Err(e) => {
+                        // For what comes after it there is one all the same:
+                        // a mistake is told once.
+                        self.env.set(n, Val::k(1.0), false);
+                        return Err(e);
+                    }
+                }
             }
             StmtKind::Cmd(c) if self.depth == self.level && (STAGE.contains(&c.head.as_str()) || self.is_set(&c.head)) => {
                 self.deferred.push((c.clone(), s.span));
