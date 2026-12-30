@@ -76,11 +76,12 @@ impl View<'_> {
         (0..n).filter_map(look).collect()
     }
 
-    /// Places in the open between the lens and what the picture shows, near
-    /// and far, and the lens itself. If the camera looks through something,
-    /// the place behind that stands for the lens.
+    /// The lens, and places in the open between it and what the picture shows,
+    /// near and far. If the camera looks through something, the place behind
+    /// that stands for the lens.
     pub fn midway(&self, matter: &Matter) -> Vec<V3> {
         const SIDE: usize = 3;
+        let lens = SIDE * SIDE / 2;
         let place = |k: usize| {
             let at = |k: usize| (k as f32 + 0.5) / SIDE as f32;
             let (o, d) = self.ray(at(k % SIDE), at(k / SIDE));
@@ -88,11 +89,11 @@ impl View<'_> {
             let near = near + offset(o + d * near);
             // The middle one stays at the lens.
             let share = (k * 2 % (SIDE * SIDE)) as f32 / (SIDE * SIDE) as f32;
-            let share = if k == SIDE * SIDE / 2 { 0.0 } else { 0.1 + 0.8 * share };
+            let share = if k == lens { 0.0 } else { 0.1 + 0.8 * share };
             let way = if share > 0.0 { (far.t - near) * share } else { 0.0 };
             (far.item != Hit::NONE || share == 0.0).then(|| o + d * (near + way))
         };
-        (0..SIDE * SIDE).filter_map(place).collect()
+        std::iter::once(lens).chain((0..SIDE * SIDE).filter(|k| *k != lens)).filter_map(place).collect()
     }
 
     /// The ray through the middle of the lens to the point `(x, y)` of the

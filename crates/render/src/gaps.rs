@@ -31,7 +31,7 @@ const WIDE: f32 = 5.0;
 /// much more of what is seen through them has to be sky than all around.
 const MOST: usize = 24;
 const ENOUGH: f32 = 0.6;
-const BETTER: f32 = 5.0;
+const BETTER: f32 = 3.0;
 /// What a direction in which the wall is met beside a gap takes away from the
 /// worth of one that shows the sky.
 const WASTE: f32 = 0.15;
@@ -88,14 +88,35 @@ pub fn gaps(matter: &Matter, view: &View) -> Vec<Pane> {
     let from = view.midway(matter);
     let ways: Vec<(V3, f32)> = (0..W * H).map(|i| (texel_dir(i % W, i / W, W, H), texel_angle(i / W, W, H))).collect();
     let mut looks = par::map(from.len(), |i| Look::new(matter, from[i], &ways));
+    let open = |l: &Look| l.sky > OPEN * 4.0 * PI;
+    // How far one sees in most directions, if the lens is not in the open.
+    let room = looks.first().filter(|lens| !open(lens)).map(|lens| {
+        let mut dist = lens.dist.clone();
+        dist.sort_by(f32::total_cmp);
+        (lens.from, dist[dist.len() / 2])
+    });
     looks.sort_by(|a, b| a.sky.total_cmp(&b.sky));
-    if looks.get(looks.len() / 2).is_none_or(|l| l.sky > OPEN * 4.0 * PI) {
+    if looks.get(looks.len() / 2).is_none_or(open) && room.is_none() {
         return vec![];
     }
-    looks.retain(|l| l.sky > 0.0);
+    looks.retain(|l| l.sky > 0.0 && !(room.is_some() && open(l)));
+    let found = through(matter, &looks);
+    match room {
+        // A picture of a window shows what lies outside too, and places there tell
+        // nothing of the room.
+        Some((lens, far)) if found.is_empty() => {
+            looks.retain(|l| (l.from - lens).len() < far);
+            through(matter, &looks)
+        }
+        _ => found,
+    }
+}
+
+/// Openings through which most of the sky is seen that these `looks` have in sight.
+fn through(matter: &Matter, looks: &[Look]) -> Vec<Pane> {
     let each = par::map(looks.len(), |i| looks[i].panes(matter)).concat();
     let found = [merge(each.clone()), each].concat();
-    let mut windows = par::map(found.len(), |i| Window::new(grown(found[i], matter), &looks));
+    let mut windows = par::map(found.len(), |i| Window::new(grown(found[i], matter), looks));
     // The one that shows most of what no other has shown, again and again.
     let mut kept = vec![];
     while kept.len() < MOST {
@@ -108,7 +129,7 @@ pub fn gaps(matter: &Matter, view: &View) -> Vec<Pane> {
         windows.iter_mut().for_each(|o| o.sky.retain(|s| w.sky.binary_search_by_key(&s.0, |s| s.0).is_err()));
         kept.push(w.pane);
     }
-    if pays(&kept, &looks) { kept } else { vec![] }
+    if pays(&kept, looks) { kept } else { vec![] }
 }
 
 fn open(panes: &[Pane]) -> Openings {
@@ -474,6 +495,17 @@ mod tests {
     fn a_window_is_found_from_right_below() {
         let found = seen(&hall(), v3(-200.0, 40.0, 110.0), v3(-300.0, 40.0, 110.0));
         assert!(is_there(&found, v3(-330.0, 90.0, 60.0), v3(-300.0, 220.0, 160.0)), "{found:?}");
+    }
+
+    /// Most of the picture shows what lies outside.
+    #[test]
+    fn a_window_that_one_looks_out_of_is_found() {
+        let field = wall(v3(-1e5, -60.0, -1e5), v3(-400.0, -20.0, 1e5));
+        let walls = [&hall()[..], &[field]].concat();
+        for x in [-240.0, -150.0, 0.0] {
+            let found = seen(&walls, v3(x, 150.0, 110.0), v3(-300.0, 140.0, 110.0));
+            assert!(is_there(&found, v3(-330.0, 90.0, 60.0), v3(-300.0, 220.0, 160.0)), "from {x}: {found:?}");
+        }
     }
 
     #[test]
