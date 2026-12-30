@@ -95,7 +95,8 @@ fn luma(c: V3x8) -> Fx8 {
     (c * V3x8::splat(V3::LUMA)).total()
 }
 
-/// How far colours are from grey, of 255.
+/// How far colours are from grey, of 255. It is what `hypot` tells, which squares in double
+/// precision, but for eight at a time.
 fn from_grey(c: V3x8) -> [f32; LANES] {
     let blue = (c.z * 0.5 - c.x * 0.168_736 - c.y * 0.331_264).to_array();
     let red = (c.x * 0.5 - c.y * 0.418_688 - c.z * 0.081_312).to_array();

@@ -190,6 +190,23 @@ mod tests {
         assert!((lifted.1 / seen.1 - 1.0).abs() < 0.1 && lifted.1 > 0.5, "{lifted:?} {seen:?}");
     }
 
+    /// On film as on a sensor one side of the picture is as dark as the other, to the last pixel.
+    #[test]
+    fn corners_are_alike() {
+        let (w, h) = (61, 34);
+        let (e, cam) = (Exposure { scale: 1.0, balance: V3::ONE, paper: Paper::default() }, Camera { focal: 24.0, fstop: 8.0, ..Camera::default() });
+        for response in [Response::Film, Response::Sensor] {
+            let look = Look { response, grain: 0.0, vignette: 1.0, bloom: 0.0, halation: 0.0, ..Look::default() };
+            let px = develop(vec![V3::splat(0.18); w * h], w, h, &e, &cam, &look, 0);
+            let at = |x: usize, y: usize| px[y * w + x].y;
+            for (x, y) in (0..h / 2).flat_map(|y| (0..w / 2).map(move |x| (x, y))) {
+                let four = [at(x, y), at(w - 1 - x, y), at(x, h - 1 - y), at(w - 1 - x, h - 1 - y)];
+                assert!(four.iter().all(|c| (c - four[0]).abs() < 1e-5), "{response:?}, {x},{y}: {four:?}");
+            }
+            assert!(at(0, 0) < 0.8 * at(w / 2, h / 2), "{response:?}");
+        }
+    }
+
     #[test]
     fn corners_darken_with_wide_lenses() {
         let (w, h) = (64, 36);

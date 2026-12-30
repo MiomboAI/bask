@@ -81,6 +81,18 @@ mod tests {
         }
     }
 
+    /// The rim may cover so little of a line that nothing in that is burnt out by itself.
+    #[test]
+    fn a_rim_is_held_beside_the_lines_of_a_lamp() {
+        let (w, h) = (9, 6);
+        let lit = |lamp: f32| (0..w * h).map(|i| V3::splat(lamp * [0.0, 0.0, 0.001, 1.0, 1.0, 1.0][i / w])).collect::<Vec<_>>();
+        let (mut lamp, paper) = (lit(5000.0), lit(FULL));
+        hold(&mut lamp, w, h, FULL);
+        for (i, (a, b)) in lamp.iter().zip(&paper).enumerate() {
+            assert!((a.x - b.x).abs() < 1e-3 * FULL, "pixel {i}: {} instead of {}", a.x, b.x);
+        }
+    }
+
     #[test]
     fn what_is_not_burnt_out_stays_as_it_is() {
         let (w, h) = (24, 16);

@@ -46,7 +46,7 @@ impl<'f> Lines<'f> {
         }
     }
 
-    /// Where in the world it is what the pixels of line `y` show first, as `Frame::place`.
+    /// World positions of what the pixels of line `y` show first, as `Frame::place` tells them.
     pub fn places(&self, y: usize) -> impl Iterator<Item = V3x8> + use<'f> {
         let f = self.frame;
         // Next to each other they mostly show the same thing.
@@ -111,20 +111,22 @@ mod tests {
         f
     }
 
-    /// Whether pixels share their paths or not, something lies over them or rushes by, and
+    /// Whether pixels share their paths or not, something lies over them or rushes by or both, and
     /// wherever a line ends: line by line there is what every pixel has by itself.
     #[test]
     fn lines_show_what_their_pixels_do() {
         let mut rng = Rng::new(5);
-        for (w, h, side) in [(48, 6, 1), (48, 6, 2), (37, 5, 1), (37, 5, 2), (3, 4, 2)] {
+        for (w, h, side) in [(48, 6, 1), (48, 6, 2), (37, 5, 1), (37, 5, 2), (3, 4, 2), (9, 35, 2)] {
             let mut f = any(w, h, side, &mut rng);
-            for round in 0..3 {
-                if round == 1 {
-                    f.overlay = (0..w * h).map(|_| Overlay { light: V3::splat(rng.f()), left: rng.f() }).collect();
-                }
-                if round == 2 {
-                    let told = (0..6).map(|_| Told { met: rng.f(), ..Told::default() }).collect();
-                    f.rush = vec![Cut { at: [1, 2], frame: any(2, 3, 1, &mut rng), told }];
+            for round in 0..4 {
+                match round {
+                    1 => f.overlay = (0..w * h).map(|_| Overlay { light: V3::splat(rng.f()), left: rng.f() }).collect(),
+                    2 => {
+                        let told = (0..6).map(|_| Told { met: rng.f(), ..Told::default() }).collect();
+                        f.rush = vec![Cut { at: [1, 2], frame: any(2, 3, 1, &mut rng), told }];
+                    }
+                    3 => f.overlay.clear(),
+                    _ => (),
                 }
                 let all = f.beauty();
                 assert!((0..w * h).all(|i| all[i] == f.radiance(i)), "{w}x{h}, squares of {side}, {round}");

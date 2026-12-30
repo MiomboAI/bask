@@ -246,7 +246,7 @@ mod tests {
         let from = [7, 0, 0, 3, 6, 1, 5, 5];
         let v = V3x8::load(&row).arranged(Ix8::from_array(from));
         assert!((0..8).all(|l| v.lane(l) == row[from[l] as usize]), "{v:?}");
-        // The products of a scalar vector are added up in this order, without a better one in between.
+        // `V3::dot` rounds each product before it adds them up, in this order, and so does this.
         let (a, b) = (V3::new(0.1, 0.7, 0.3), V3::new(1.3, 0.9, 1.0 / 3.0));
         assert_eq!((V3x8::splat(a) * V3x8::splat(b)).total().lane(2), a.dot(b));
     }

@@ -315,6 +315,22 @@ mod tests {
         }
     }
 
+    /// Eight pixels of a larger level are mixed from the same texels as each of them, wherever they
+    /// begin.
+    #[test]
+    fn eight_pixels_lie_between_the_texels_of_each() {
+        let texel = |i: usize| (i * i % 17) as f32;
+        let mut line = Line::new(16);
+        line.fill(|x| V3x8::from_lanes(|l| V3::splat(texel(x + l))));
+        for x in [-2, -1, 0, 1, 10, 11] {
+            let want = |l: usize| {
+                let (within, beside) = parents(x + l as isize);
+                texel(within) * 0.75 + texel(beside) * 0.25
+            };
+            assert!((0..8).all(|l| between(&line, x).lane(l).y == want(l)), "from {x}");
+        }
+    }
+
     fn lamp(w: usize, h: usize, light: f32) -> Vec<V3> {
         let mut px = vec![V3::splat(0.2); w * h];
         px[h / 2 * w + w / 2] = V3::splat(light);
@@ -386,6 +402,21 @@ mod tests {
         println!("{} {} {} {}", at(225, 130), at(225, 45), at(95, 130), at(225, 160));
         assert!((0.8..1.1).contains(&at(225, 130)));
         assert!([at(225, 45), at(95, 130), at(225, 160)].iter().all(|k| k.abs() < 0.01));
+    }
+
+    /// To a part of a pixel, however many of them there are across and down.
+    #[test]
+    fn a_ghost_is_as_far_from_the_middle_as_its_lamp() {
+        let look = Look { halation: 0.0, bloom: 0.0, ghost: 1.0, ..Look::default() };
+        for (w, h) in [(64, 48), (61, 48), (64, 45), (61, 45)] {
+            let (mut px, lamp) = (vec![V3::ZERO; w * h], 12 * w + 20);
+            px[lamp] = V3::splat(1e6);
+            spread(&mut px, w, h, &Camera { sensor: 6000.0, ..Camera::default() }, &look);
+            px[lamp] = V3::ZERO;
+            let of = |much: &dyn Fn(usize) -> f32| px.iter().enumerate().map(|(i, p)| p.y * much(i)).sum::<f32>();
+            let (x, y) = (of(&|i| (i % w) as f32) / of(&|_| 1.0), of(&|i| (i / w) as f32) / of(&|_| 1.0));
+            assert!((x - (w - 21) as f32).abs() < 0.01 && (y - (h - 13) as f32).abs() < 0.01, "at {x},{y} in {w}x{h}");
+        }
     }
 
     #[test]
