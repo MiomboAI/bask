@@ -35,15 +35,24 @@ seconds. The others say what is there. Words such as `forest` stand for a lot mo
 added to it while this film was made. The piano, the strings, the birds and the crickets
 are computed like the picture: [no recording is in it](#the-sound-is-rust-too).
 
-To make the film yourself: `em example lastlight > lastlight.em`, then `em render
-lastlight.em --size 640 -o lastlight.mp4`. On 8 cores that takes about a quarter of an
-hour, and [in full HD](https://github.com/derekblair/emulsion/releases/download/films/last-light-1080p.mp4)
-(130 MB) about an hour.
+To see it work, paste this on Linux or a Mac:
 
-The pictures are made to pass for photographs, and [do not yet](#where-it-stands): on 29
-December 24 AI judges saw one pair each, a picture of lamps at night beside a photograph,
-and 20 of them picked out ours. AI agents wrote the renderer, the language and the texts of
-the films; no AI runs when a film is rendered.
+```
+curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh
+~/.local/bin/em example lastlight > lastlight.em
+~/.local/bin/em look lastlight.em --shot 3 --size 640 --spp 2 -o wood.png
+```
+
+That is the wood above, quick and small: about 45 processor seconds and 2 GB of memory. The
+whole film is `em render lastlight.em --size 640 -o lastlight.mp4`. It needs ffmpeg, 5 GB of
+memory and, on 8 cores, about a quarter of an hour, or about an hour
+[in full HD](https://github.com/derekblair/emulsion/releases/download/films/last-light-1080p.mp4)
+(130 MB). [Windows, and more to try](#try-it).
+
+The pictures are made to pass for photographs, and [do not yet](#where-it-stands): on 30
+December 39 AI judges saw one pair each, a picture of lamps at night, out of focus, beside
+a photograph, and 32 of them picked out ours. AI agents wrote the renderer, the language
+and the texts of the films; no AI runs when a film is rendered.
 
 No agent? [Install it and try it by hand](#try-it). Otherwise paste this to your coding
 agent, with your film in the last line:
@@ -219,7 +228,8 @@ https://github.com/user-attachments/assets/c4b8da5e-a37d-4511-881d-b37c09b4c742
 **Its pictures do not pass for photographs yet.** To find out, an AI judge gets one of our
 stills beside a photograph of the same kind of thing and says which of the two was
 rendered. Guessing would name ours in half of the pairs. Since 28 December these are lamps
-at night:
+at night, wholly out of focus: nothing in the picture is sharp, and nothing but lights can
+be recognised.
 
 | Lamps at night | Ours named at a glance | After a closer look |
 |---|---|---|
@@ -229,8 +239,10 @@ at night:
 | Round eight, 39 new scenes of a still later one, one pair to a judge | 29 of 39 | 32 of 39 |
 
 A dozen pairs at once let a judge learn what ours have in common. With one pair each they
-have only the picture, and that is how the test will be held. Later versions have not done
-better. In round eight nothing had been fitted to 21 of the photographs, and beside those 18
+have only the picture, and that is how the test will be held; the answer after the closer
+look counts. Later versions have not done better. Before round eight we wrote down what
+would follow: on to the next step with 21 or fewer named, back to work with 27 or more. It
+was 32. In that round nothing had been fitted to 21 of the photographs, and beside those 18
 of ours were named both times. In an older round with five subjects judges named lamps in
 trees in 3 of 6 pairs at a glance and in 4 after a closer look, the pool and the sunset in 5
 of 6, and two other pictures of the sea every time.
@@ -240,17 +252,18 @@ program. All rounds so far were rehearsals, most of them with photographs that e
 versions had met, and with renders of versions that are not released yet. Nobody chose the
 pictures, but a program draws some of them again when they lie outside of what photographs
 show: five of twelve in the fifth round, two of the twelve new ones in the sixth, three of
-24 in the seventh, 21 of 39 in the eighth. [The rules](evals/README.md) say what has to
-happen before we claim that judges cannot tell.
+24 in the seventh, 21 of 39 in the eighth. No person and no model of another maker has
+judged yet, and the judged pictures are not in this repository. [The rules](evals/README.md)
+say what has to happen before we claim that judges cannot tell.
 
 What gives it away most, say the judges: things are too clean and too much alike. The discs
-of our lamps are evenly filled, where those in photographs show dust, rings, streaks and
+of our lamps are too evenly filled: those in photographs show more dust, rings, streaks and
 uneven rims. Nothing lies on the floor of the pool, waves come in even rows, and the bark
 looks the same on every trunk.
 
 | | Now |
 |---|---|
-| **Speed** | 18 to 56 processor seconds per full HD frame for the six shots of the film on top, and 6.8 processor hours for all 792 frames, measured on 29 December 2026 on 8 cores of an AMD EPYC of the Milan generation, in a virtual server. It has 16 threads to share that among |
+| **Speed** | 18 to 56 processor seconds per full HD frame for the six shots of the film on top, and 6.8 processor hours for all 792 frames, measured on 29 December 2026 on 8 cores of an AMD EPYC of the Milan generation, in a virtual server. It has 16 threads to share that among. A frame of the film gets from half a path of light per pixel to a few; a filter that uses the frames around it does the rest |
 | **Memory** | 9 to 11 GB for full HD frames of that film, several of which are worked on at once. A small picture of a landscape takes up to 4 GB |
 | **What is missing** | people, animals other than fireflies, and vehicles seen from near. It cannot read models made elsewhere, and it is far from real time |
 
@@ -266,8 +279,8 @@ yet.
 
 | Question | Latest result |
 |---|---|
-| Can a judge tell its pictures from photographs? | mostly: lamps at night in 32 of 39 pairs on 30 December, with one pair to a judge, and in all 24 of the sixth round by judges who saw a dozen pairs; five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
-| Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief |
+| Can a judge tell its pictures from photographs? | mostly: lamps at night, out of focus, in 32 of 39 pairs on 30 December, with one pair to a judge, and in all 24 of the sixth round by judges who saw a dozen pairs; five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
+| Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief. Measured on 27 December, before the first release and the one-line install, and not since |
 | What do others do better? | beside [Sculta](https://github.com/wrong-nebula/sculta), which makes exact solid models from short texts, and [Jolteon](https://github.com/wrong-nebula/jolteon), which lights and renders them, it loses four of nine comparisons. Above all, a first look takes them less than a quarter of our time and less than a third of our memory. [The board](evals/duel/BOARD.md) has all nine |
 | How far are its pictures from its own exact ones, made with very many light paths? | 39.5 dB (PSNR, more is closer) on average over ten small test scenes with 16 light paths per pixel, on 29 December 2026 |
 | How long is a film? | the 37 in [`scenes`](scenes) have 149 tokens on average, counted with `cl100k_base`, a tokenizer of OpenAI. For the film on top `o200k_base` gives the same number |

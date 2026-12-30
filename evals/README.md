@@ -300,3 +300,9 @@ versions of the language, with one another.
 with at least a `date`, the `commit` of the version that was measured, the `eval`
 (`blind`, `pairs`, `rehearsal`, `cold start`, `bench`, `tokens` or `duel`), and its
 numbers. Add a line for every run, whatever comes out.
+
+In the rounds of pairs `sure` is what the judges gave our render on average: how sure they
+were where they named it, and 100 less that where they named the photograph. `sure between
+photographs` is how sure they were of the picture they named in a pair of two photographs.
+The two are not the same measure. Counted alike, the judges of the eighth round were 62
+sure after the closer look with one of ours in the pair, and 62 with two photographs.
