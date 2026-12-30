@@ -10,6 +10,7 @@ mod cut;
 mod ink;
 mod marks;
 mod names;
+mod numbers;
 mod piece;
 mod raster;
 mod shown;
@@ -27,6 +28,7 @@ use em_scene::Scene;
 use clouds::clouds;
 use ink::{strength, Paints, BYTES};
 use marks::Mark;
+use numbers::numbers;
 use raster::{Raster, Row};
 use shown::shown;
 use std::array::from_fn;
@@ -66,7 +68,6 @@ pub struct Painter {
 impl Painter {
     /// Get ready to paint what `scene` has in it, seen from `view`, `w` by `h` pixels large.
     pub fn new(scene: &Scene, view: View, style: &Style, w: usize, h: usize) -> Painter {
-        let mut looks = vec![Look { tone: NOWHERE, hides: 0.0 }];
         let mut faces = vec![];
         let clouds = clouds(scene);
         let shown = shown(scene, &clouds, &view, style.cut, w, h);
@@ -74,16 +75,14 @@ impl Painter {
         // Mostly two triangles are one piece.
         let sum = |count: fn(&Mesh) -> usize| shown.iter().map(|s| count(&s.item.shape.mesh)).sum::<usize>();
         layers[0].expect(sum(|m| m.p.len() + LANES), sum(|m| m.tri.len() / 2));
-        let count = if style.wires { wires(shown.iter().map(|s| s.item.materials.len()).sum()) } else { 1 };
+        let (numbers, mut looks) = numbers(&shown, style.wires);
         let plate = Plate::new(view, w, h);
-        for s in &shown {
-            let (mesh, first, slots) = (s.surface(), looks.len() as u32, s.looks.len() as u32);
-            let count = count.min(mesh.tri.len()).max(1) as u32;
-            (0..count).for_each(|_| looks.extend(&s.looks));
+        for (s, own) in shown.iter().zip(&numbers) {
+            let mesh = s.surface();
             for layer in s.layers() {
                 let number = |t: usize| {
                     let slot = s.slot(mesh, t);
-                    (s.layer(slot) == Some(layer)).then(|| first + t as u32 % count * slots + slot as u32)
+                    (s.layer(slot) == Some(layer)).then(|| own.of(t, slot))
                 };
                 plate.take(mesh, &s.item.xf[0], number, s.both, &mut layers[layer]);
             }
@@ -96,7 +95,7 @@ impl Painter {
         for (s, (_, face)) in faces.iter().filter_map(|s| Some((s, s.cut.as_ref()?))) {
             let first = looks.len() as u32;
             looks.extend(s.looks.iter().map(|l| Look { tone: tones::filled(&l.tone), hides: 1.0 }));
-            plate.take(face, &s.item.xf[0], |t| Some(first + s.slot(face, t) as u32), true, &mut layers[0]);
+            plate.take(face, &s.item.xf[0], |t| Some((first + s.slot(face, t) as u32).min(u16::MAX as u32)), true, &mut layers[0]);
         }
         let blocks = layers[0].blocks();
         Painter { w, h, clear: style.clear, layers, paints: Paints::new(&looks, cuts, view.depth(w)), marks: vec![], band: vec![0; ROWS * blocks * BYTES], inked: [vec![0.0; blocks + 2], vec![0.0; blocks + 2]] }
@@ -224,12 +223,6 @@ fn uncover(px: &mut [u8], white: &[u8]) {
     let covers = 255 - white[1].saturating_sub(px[1]) as u32;
     px[..3].iter_mut().for_each(|v| *v = ((*v as u32 * 255 + covers / 2) / covers.max(1)).min(255) as u8);
     px[3] = covers as u8;
-}
-
-/// How many numbers there are for the triangles of each of so many surfaces, so that two that share a side have different ones: all
-/// have to go into two bytes. In a mesh of rows neighbours are a row apart, and no row is as long as a prime number or a few of them.
-fn wires(surfaces: usize) -> usize {
-    [16381, 4093, 1021, 251, 61, 13].into_iter().find(|n| n * surfaces < 60000).unwrap_or(1)
 }
 
 #[cfg(test)]
@@ -374,9 +367,23 @@ mod tests {
             let new: Vec<usize> = (45..115).filter(|x| plain[y * W + x] != wired[y * W + x]).collect();
             assert!((1..4).contains(&new.len()) && new.last().unwrap() - new[0] < 3, "row {y}: {new:?}");
         }
-        for (surfaces, n) in [(1, 16381), (4, 4093), (300, 61), (90000, 1)] {
-            assert_eq!(wires(surfaces), n);
-        }
+    }
+
+    /// However many things there are, each keeps its colour, and lines run along its triangles if they are wanted.
+    #[test]
+    fn numbers_do_not_run_out() {
+        let straw = Arc::new(Shape::new(cube(0.4)));
+        let block = || thing(cube(40.0), Xf::translate(v3(0.0, -20.0, -20.0)), RED);
+        let see = |count: usize, wires: bool| {
+            let one = thing(cube(0.4), Xf::ID, BLUE);
+            let heap = (0..count).map(|_| Item { shape: straw.clone(), xf: [Xf::translate(v3(-80.0, 40.0, -60.0)); 2], ..one.clone() });
+            styled(heap.chain([block()]).collect(), from(60.0), &Style { wires, ..Style::default() })
+        };
+        let row = |all: &[[u8; 3]]| all[H / 2 * W + 60..H / 2 * W + 100].to_vec();
+        assert!(row(&see(66_000, false)).iter().all(|c| is_red(*c)));
+        let wired = row(&see(1, true));
+        assert!(wired != row(&see(1, false)));
+        assert_eq!(row(&see(9_000, true)), wired);
     }
 
     /// From pixel to pixel a thin pipe turns away as far as the two sides of a block, but it does so evenly.
