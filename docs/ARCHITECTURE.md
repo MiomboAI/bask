@@ -548,28 +548,39 @@ it (`Cache::coarse`), with nothing of a place turned into a panorama.
 
 `em look --plain` asks for the shapes and not for the light, and has to be there at once: the scene of one instant goes
 straight from its triangles to a packed file. Pieces of surfaces with three or four corners (`piece`; two triangles in turn
-are one piece where they lie flat) wait for the band of eight rows in which they begin (`raster`), and are made ready only
-if something of them shows there. A row is told in blocks of eight pixels: as long as one piece fills a block, its number
-and between which depths it lies are all that is written down, eight blocks at a time. Only where edges run are four
-samples per pixel laid out, no two of them below one another. `ink` turns that into a row of the picture: every thing has
-one colour (`tones`), shaded by the way it faces, and a dark line runs where one thing ends, where a surface bends and
-where a part of it lies behind another. The back of a surface is painted only if one can see it: a mesh knows whether it
-is the whole surface of a body (`em-geo::whole`). Where lines lie so close that they would be one dark spot, as in grass, they
-fade: how much ink there is on a block is counted, and blocks with too much of it are painted again with thinner ink.
+are one piece where they lie flat) wait for the band of eight rows in which they begin (`raster`), what is nearest first and
+of every thing its near half before its far one, and are made ready only if something of them shows there. A row is told in
+blocks of eight pixels: as long as one piece fills a block, its number and between which depths it lies are all that is
+written down, eight blocks at a time. Only where edges run are four samples per pixel laid out, no two of them below one
+another. `ink` turns that into a row of the picture: every thing has one colour, shaded by the way it faces, and a dark line
+runs where one thing ends, where a surface bends and where a part of it lies behind another. What turns as far from one pixel
+to the next as it did a pixel before is round, and has no line on it. The back of a surface is painted only if one can see
+it: a mesh knows whether it is the whole surface of a body (`em-geo::whole`). Where lines lie so close that they would be one
+dark spot, as in grass, they fade: how much ink there is on a block is counted, and blocks with too much of it are painted
+again with thinner ink. Things and their materials go by numbers (`numbers`), all of which have to go into two bytes: where
+there are more than that, as in a large wood, the copies of a thing share theirs.
+
+The one colour of a thing is that of its material (`tones`), asked at eight places on the part of the surface that has it,
+each of which stands for as much as lies around it. The lightest and the darkest of them do not count, or a birch would be as
+dark as the marks on it. Through a liquid light goes there and back. How far that is follows from the volume of the body and
+its surface, or, where it lies open on something, from a few rays down to that. Open water is as good as black by itself, and
+gets a little blue.
 
 What has no plain shape is given one. A thing that one sees through lies in a layer of its own over what hides everything
 (`shown`), up to three deep, as ice in water in a glass; however clear it is a veil shows that it is there, and a liquid that
-hides more than half is painted as if it were solid, in the colour of what gets through it (`tones`). What is cut out by its
-opacity hides as much as the mean of that, and cloth all of it. Flames, smoke and vapour get a body that ends where a tenth of
-their density is left (`clouds`). Haze, and what the camera is not to see, are left out.
+hides more than half is painted as if it were solid, in the colour of what gets through it. What is cut out by its opacity
+hides as much as the mean of that, and cloth all of it. Flames, smoke and vapour get a body that ends where a seventieth of
+their density is left (`clouds`): one net finds out where they are, and another one is as fine there as it is seen. Haze, and
+what the camera is not to see, are left out.
 
 From a side (`sides`: front, right, back, left, top, bottom, or a corner) the lines of sight run side by side, and the picture
 is fitted to what the film makes, without its place and without floors and walls that reach far beyond the rest
-(`Film::bare`), with a scale. `cut` takes away what lies on one side of a plane, and fills what bodies it goes through: the
-edges that it leaves are closed by a sweep over their heights, where the winding is not zero. Triangles get lines by having
-different numbers (`wires`). Names stand on what is large enough for them, beside the rest, and never over one another
-(`names`); they are the names that `em check` tells. Letters are strokes laid over the finished rows (`marks`). A clear ground
-comes from painting twice, on black and on white: what differs is what is clear.
+(`Film::bare`), with a scale. Pictures that stand below others are painted in the memory of those. `cut` takes away what lies
+on one side of a plane, and fills what bodies it goes through: the edges that it leaves are closed by a sweep over their
+heights, where the winding is not zero. Triangles get lines by taking different numbers in turn. Names stand on what is large
+enough for them, beside the rest, and never over one another (`names`); they are the names that `em check` tells. Letters are
+strokes laid over the finished rows (`marks`). A clear ground comes from painting twice, on black and on white: what differs
+is what is clear.
 
 Making shapes as fine as a film has them would take much longer than painting them. So `Film::shapes` lays a film out
 twice. At first every surface is within 2 mm of its place: that tells where the camera goes and how near everything is. Then
@@ -577,7 +588,9 @@ whatever would show to be off its place is made again, each statement with a lee
 nearest (`em-lang::grain`). Round things get as many sides as hide their corners, outlines lose the points that nobody would
 miss, relief and formulas get wider nets. The few rays that ask how things stand need no index: they go through boxes around
 runs of triangles (`em-geo::few`), and which lines of sight an outline lies between is asked of its triangles
-(`em-geo::sight`). What falls, hangs or flows is let go as fine as in the film, or it would come to lie elsewhere.
+(`em-geo::sight`). What falls, hangs or flows is let go as fine as in the film, or it would come to lie elsewhere. Land, sea
+and what is sown wait for the second time: which stone lies where depends on how fine the stone is and on where the camera
+stands, so there both are what they are in the film.
 
 ## Finish (`em-post`)
 
