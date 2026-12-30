@@ -100,6 +100,11 @@ impl Rows {
         for at in (0..n).step_by(32) {
             let [now, left] = [at + self.deep, at].map(|k| Bx32::load(&self.now[k..]));
             let [above, corner] = [at + self.deep, at].map(|k| Bx32::load(&self.above[k..]));
+            // On an even ground there is nothing to be told, whichever way.
+            if now.eq(left).and(now.eq(above)).bits() == u32::MAX {
+                self.ways.iter_mut().for_each(|way| Bx32::splat(0).store(&mut way[at..]));
+                continue;
+            }
             let told = [left, above, left.middle(above), nearest(left, above, corner)].map(|like| now.less(like));
             // What lies beyond the end of the row does not count.
             let counts = if n - at < 32 { &INSIDE[32 - (n - at)..] } else { &INSIDE[..] };
