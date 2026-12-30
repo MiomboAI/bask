@@ -900,6 +900,23 @@ mod tests {
     }
 
     #[test]
+    fn floors_are_laid_in_boards_as_wide_as_asked() {
+        // With nothing drawn on the wood, the seams are the darkest there is.
+        for w in [13, 20] {
+            let c = across(&format!("box 90,3,60 floorboards w {w} ring 0 pore 0 fibre 0 streak 0 clean"), 0.02);
+            let mean = c.iter().sum::<f32>() / c.len() as f32;
+            let mut seams: Vec<f32> = vec![];
+            for (k, _) in c.iter().enumerate().filter(|(_, c)| **c < 0.6 * mean) {
+                let at = k as f32 * 0.05;
+                if seams.last().is_none_or(|s| at - s > 1.0) {
+                    seams.push(at);
+                }
+            }
+            assert!(seams.len() >= 2 && seams.windows(2).all(|s| (s[1] - s[0] - w as f32).abs() < 0.3), "{w}: {seams:?}");
+        }
+    }
+
+    #[test]
     fn a_slow_bend_moves_a_pattern_and_costs_less() {
         let s = scene(
             "mat plain\n  color = gray(.5+.2*sfbm(p*3+2*sfbm(p*.05)))\n  bump = .01*sfbm(p*3+2*sfbm(p*.05))\n\

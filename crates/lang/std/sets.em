@@ -10,7 +10,7 @@ set void
 // window in the left wall and, along the dark wall opposite to the camera, low,
 // where one that looks down on a table sees them, lamps, books and records.
 set parlour lux=400 shade=350
-  box 1200,4,1200 round 0 floorboards at 0,-4,60
+  box 1200,4,1300 round 0 floorboards at 0,-4,60
   box 480,4,760 round 0 paint color=#e4e2dc at 60,260,0
   _holedwall w=760 x=-20 hw=150 hh=165 sill=82 paint color=#dad7cf turn -90 at -172,0,10
   box 480,260,12 round 0 paint color=#46545a at 60,0,-346
@@ -133,7 +133,7 @@ set kitchen lux=1300
 set study lux=700
   stand = table 170 84 mahogany
   sky overcast
-  box 1200,4,1200 round 0 floorboards color=#5d412c at 0,-4,0
+  box 1200,4,1300 round 0 floorboards color=#5d412c at 0,-4,0
   box 560,4,700 round 0 paint color=#d8d2c4 at -40,270,0
   _holedwall w=700 h=270 x=10 hw=120 hh=175 sill=70 paint color=#8d9a86 turn 90 at 190,0,0
   casement 120 175 cols=2 rows=4 paint color=#e6e3da turn 90 at 194,70,10

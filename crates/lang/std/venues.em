@@ -53,7 +53,7 @@ set cafe lux=1000
 // Late. Bottles in lit cupboards behind the bar, a sign, a lamp overhead.
 set bar lux=90
   stand = box 320,110,64 round 1.2 walnut polished
-  box 1400,4,1400 round 0 floorboards color=#33241a at 0,-4,100
+  box 1400,4,1500 round 0 floorboards color=#33241a at 0,-4,100
   box 760,4,1000 round 0 paint color=#1d1a19 at 0,280,140
   box 760,280,12 round 0 brick color=#4a2a20 at 0,0,-250
   box 12,280,1000 round 0 paint color=#27201d at -380,0,140

@@ -3,15 +3,9 @@
 // matter most: a camera that looks down on a table sees the lowest metre of
 // the wall behind it.
 
-// A floor of brown boards, `w` cm wide.
-mat floorboards color=#7a5a3c w=13
-  stock = .65,3,14
-  i = floor(p.x/w)
-  j = floor(p.z/190+cellid((i,3,1))*7)
-  e = min(min(fract(p.x/w),1-fract(p.x/w))*w,min(fract(p.z/190+cellid((i,3,1))*7),1)*190)
-  g = sfbm((p.x*.5+i*9,1,p.z*.02+j*5),4)
-  color = color*(.72+.5*cellid((i*3,j*5,2)))*(1+.25*g)*smooth(0,.25,e)
-  rough = .34+.12*g
+// A floor of brown oak boards, `w` cm wide and laid end to end along its longer
+// side, their edges taken off a little.
+mat floorboards color=#7a5a3c w=13 : oak board=w piece=190 uneven=0 seam=.05 gloss=.34 vary=.3 sap=0
 
 // A woven rug with diamonds, `color` and `ground` in turn.
 mat rug color=#8c3f33 ground=#c9b48f
