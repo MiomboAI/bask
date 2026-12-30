@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn a_wall_is_flat_up_to_its_rounded_edge() {
-        let m = lathe(&fillet(&[(0.0, 0.0), (3.0, 0.0), (3.0, 5.0), (0.0, 5.0)], 0.4, false), 48);
+        let m = lathe(&fillet(&[(0.0, 0.0), (3.0, 0.0), (3.0, 5.0), (0.0, 5.0)], 0.4, false).p, 48);
         let on = |i: &usize| (m.p[*i].x.hypot(m.p[*i].z) - 3.0).abs() < 1e-5 && m.p[*i].y > 0.3 && m.p[*i].y < 4.7;
         let wall: Vec<usize> = (0..m.p.len()).filter(on).collect();
         assert!(wall.len() > 48 && wall.iter().all(|&i| m.n[i].y.abs() < 1e-6));

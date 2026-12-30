@@ -65,6 +65,26 @@ fn letters_that_there_are_none_of_are_named() {
 }
 
 #[test]
+fn a_rounding_that_finds_no_room_is_told() {
+    let films = [
+        // A flange .5 thick between two corners.
+        ("lathe 0,0 1,0 1,.5 .5,.5 .5,3 0,3 round .3", "round corners of 0.3 find no room at 1,0: 0.25 is the most there"),
+        ("cyl 1 .3 round .2", "round corners of 0.2 find no room at"),
+        ("cyl 1 3 hole .7 round .2", "0.15 is the most there"),
+        ("extrude 0,0 4,0 4,1 0,1 height 1 corner .6", "round corners of 0.6 find no room at"),
+        ("extrude 0,0 4,0 4,1 0,1 height 1 round .6", "round 0.6 finds no room: 0.475 is the most there"),
+        ("def foot r=1\n  lathe 0,0 r,0 r,.5 .5*r,.5 0,3 round .4\nfoot", "round corners of 0.4 find no room at 1,0"),
+    ];
+    for (line, what) in films {
+        let e = told(&format!("void\n{line}\nshot 2s"));
+        assert!(e.len() == 1 && e[0].0 >= 2 && e[0].1.contains(what), "{line}: {e:?}");
+    }
+    for fits in ["lathe 0,0 1,0 1,.5 .5,.5 .5,3 0,3 round .25", "cyl 1 .3 round .15", "cyl 1 3 hole .7 round .15", "extrude 0,0 4,0 4,1 0,1 height 1 corner .5", "extrude 0,0 4,0 4,1 0,1 height 1 round .475"] {
+        assert_eq!(told(&format!("void\n{fits}\nshot 2s")), [], "{fits}");
+    }
+}
+
+#[test]
 fn a_right_film_has_nothing_to_tell() {
     assert!(told("table\n  mug\nlight left\nshot 2s close on mug").is_empty());
 }

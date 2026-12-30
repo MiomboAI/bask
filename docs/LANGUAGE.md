@@ -242,7 +242,7 @@ copies there are; copies of a kind share their shapes. `def book cover=leather :
 cover` makes that parameter the main material. A setting of the material wins
 over a variable of the same name: `ball r ripe ripe`.
 **Shapes** `box w,h,d round r`, `ball r`, `cyl r h top r2 hole r`, `disc r`, `sheet
-w,d`, `lathe r,y ..`, `extrude x,z .. height h hole r`, `tube x,y,z[,r] .. radius r
+w,d`, `lathe r,y .. round r`, `extrude x,z .. height h hole r`, `tube x,y,z[,r] .. radius r
 flat 1`, `band x,y .. width w thick t` (a strip: pages, straps), `bead
 .4,.3,.2` (water on what it lies on: length, width, height; `slope 60 tail .5`
 where that leans, `uneven .2`), `text "OPEN" 12

@@ -242,13 +242,22 @@ pub(crate) fn few(all: impl Iterator<Item = (V3, f32, V3)>, off: f32) -> Vec<usi
 /// for that. It is nowhere wider than its outline, and no hole is narrower.
 /// One that is lower than nothing is flat.
 pub fn extrude(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> Mesh {
-    pierced(outline, holes, h, r).0
+    pierced(outline, holes, h, r).mesh
 }
 
-/// The same, and which of its holes is none, if there is one, counted from 1:
-/// it crosses the outline or another hole, or lies outside. 0 is an outline
-/// that crosses or touches itself.
-pub fn pierced(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> (Mesh, Option<usize>) {
+/// Such a prism, and what became of what was asked for.
+pub struct Prism {
+    pub mesh: Mesh,
+    /// Which of its holes is none, if there is one, counted from 1: it crosses the
+    /// outline or another hole, or lies outside. 0 is an outline that crosses or
+    /// touches itself.
+    pub fault: Option<usize>,
+    /// By how much its edges are rounded.
+    pub round: f32,
+}
+
+/// The same with all that is known of it.
+pub fn pierced(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> Prism {
     sunk(outline, holes, &[], h, r)
 }
 
@@ -264,12 +273,12 @@ pub struct Seat {
 }
 
 /// The same with a seat in those of the holes that are given one.
-pub fn sunk(outline: &[P2], holes: &[Vec<P2>], seats: &[Option<Seat>], h: f32, r: f32) -> (Mesh, Option<usize>) {
+pub fn sunk(outline: &[P2], holes: &[Vec<P2>], seats: &[Option<Seat>], h: f32, r: f32) -> Prism {
     let mut m = Mesh::default();
     let h = h.max(0.0);
     let loops = wound(outline, holes);
     if loops[0].len() < 3 {
-        return (m, Some(0));
+        return Prism { mesh: m, fault: Some(0), round: r };
     }
     let seat = |k: usize| k.checked_sub(1).and_then(|k| *seats.get(k)?);
     let upper: Vec<Vec<P2>> = loops.iter().enumerate().map(|(k, o)| seat(k).map_or_else(|| o.clone(), |s| within(o, s.by))).collect();
@@ -303,7 +312,7 @@ pub fn sunk(outline: &[P2], holes: &[Vec<P2>], seats: &[Option<Seat>], h: f32, r
         }
         m.tri.extend(tris.iter().map(|t| t.map(|i| i + first)).map(|[a, b, c]| if up { [a, c, b] } else { [a, b, c] }));
     }
-    (m, below.2.or(above.2))
+    Prism { mesh: m, fault: below.2.or(above.2), round: r }
 }
 
 /// What lies within the first of these outlines and in none of the others: its
@@ -652,7 +661,7 @@ mod tests {
         let holes: Vec<Vec<P2>> = (0..400).map(|k| at(k, 1.0)).collect();
         let less = area(&hole).abs() * 0.5;
         for r in [0.0, 0.04] {
-            let (m, fault) = pierced(&plate, &holes, 2.0, r);
+            let Prism { mesh: m, fault, .. } = pierced(&plate, &holes, 2.0, r);
             assert!(fault.is_none() && closed(&m));
             let want = 2.0 * (400.0 - 400.0 * less) - r * r * (1.0 - PI / 4.0) * 2.0 * (80.0 + 400.0 * TAU * 0.3);
             assert!((volume(&m) / want - 1.0).abs() < 1e-3, "{} of {want}", volume(&m));
@@ -662,7 +671,7 @@ mod tests {
         }
         // The one that lies over its neighbour is told.
         let near = |k: usize| if k == 7 { hole.iter().map(|p| (p.0 + 7.0, p.1 + 0.5)).collect() } else { at(k, 1.0) };
-        assert!(matches!(pierced(&plate, &(0..400).map(near).collect::<Vec<_>>(), 2.0, 0.0).1, Some(7 | 8)));
+        assert!(matches!(pierced(&plate, &(0..400).map(near).collect::<Vec<_>>(), 2.0, 0.0).fault, Some(7 | 8)));
     }
 
     #[test]
@@ -676,14 +685,14 @@ mod tests {
             (vec![Some(flat), Some(deep)], 0.25 * 0.6 + (0.81 + 0.45 + 0.25) / 3.0 * 0.4 + 0.25 * 0.7 + 0.81 * 0.3),
         ] {
             for r in [0.0, 0.05] {
-                let (m, fault) = sunk(&plate, &[at(-1.5), at(1.5)], &seats, 1.0, r);
+                let Prism { mesh: m, fault, .. } = sunk(&plate, &[at(-1.5), at(1.5)], &seats, 1.0, r);
                 assert!(fault.is_none() && closed(&m), "{seats:?} {r}");
                 assert!((volume(&m) / (24.0 - PI * less) - 1.0).abs() < 4e-3, "{seats:?} {r}: {} of {}", volume(&m), 24.0 - PI * less);
                 normals_face_out(&m);
             }
         }
         // Two seats that run into each other are told as holes are that do.
-        assert!(matches!(sunk(&plate, &[at(-0.6), at(0.6)], &[Some(deep); 2], 1.0, 0.0).1, Some(1 | 2)));
+        assert!(matches!(sunk(&plate, &[at(-0.6), at(0.6)], &[Some(deep); 2], 1.0, 0.0).fault, Some(1 | 2)));
     }
 
     /// What is rounded by more than it has room for keeps its outline and does

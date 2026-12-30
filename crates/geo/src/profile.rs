@@ -73,30 +73,52 @@ pub fn pieces(r: f32, turn: f32, off: f32) -> usize {
     (around * turn / TAU).round() as usize
 }
 
-/// Replace corners by arcs of radius `r`, or of less where the sides are too
-/// short for that.
-pub fn fillet(pts: &[P2], r: f32, closed: bool) -> Vec<P2> {
+/// An outline with round corners.
+pub struct Rounded {
+    pub p: Vec<P2>,
+    /// The corner with the least room, and the radius that it has room for, if
+    /// that is less than what was asked for.
+    pub short: Option<(P2, f32)>,
+}
+
+/// A corner turned by less than this many radians is taken for part of a curve.
+const STRAIGHT: f32 = 0.14;
+
+/// Put arcs of the radius `r` in place of the corners. Two corners share the
+/// side between them: where it is too short for both, both get smaller arcs.
+pub fn fillet(pts: &[P2], r: f32, closed: bool) -> Rounded {
     let n = pts.len();
     if r <= 0.0 || n < 3 {
-        return pts.to_vec();
+        return Rounded { p: pts.to_vec(), short: None };
     }
-    let mut out = vec![];
-    for i in 0..n {
-        if !closed && (i == 0 || i == n - 1) {
-            out.push(pts[i]);
-            continue;
+    let side = |i: usize| len(sub(pts[(i + 1) % n], pts[i % n]));
+    // Half the angle at each corner that is to be rounded.
+    let half: Vec<Option<f32>> = (0..n).map(|i| {
+        let (before, after) = (side(i + n - 1), side(i));
+        if !closed && (i == 0 || i == n - 1) || before.min(after) < 1e-6 {
+            return None;
         }
-        let (a, p, b) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
-        let (u, v) = (sub(a, p), sub(b, p));
-        let (lu, lv) = (len(u), len(v));
-        let (u, v) = (norm(u), norm(v));
-        let cos = (u.0 * v.0 + u.1 * v.1).clamp(-1.0, 1.0);
-        let half = cos.acos() * 0.5;
-        if half > 1.5 || lu < 1e-6 || lv < 1e-6 {
-            out.push(p); // already straight
+        let (u, v) = (norm(sub(pts[(i + n - 1) % n], pts[i])), norm(sub(pts[(i + 1) % n], pts[i])));
+        let half = 0.5 * (u.0 * v.0 + u.1 * v.1).clamp(-1.0, 1.0).acos();
+        (half < 0.5 * (PI - STRAIGHT)).then_some(half)
+    }).collect();
+    // An arc begins this many times its radius before the corner.
+    let ahead = |i: usize| half[i % n].map_or(0.0, |h| 1.0 / h.tan());
+    let room = |i: usize| side(i) / (ahead(i) + ahead(i + 1)).max(1e-9);
+    let mut short: Option<(P2, f32)> = None;
+    let mut out: Vec<P2> = vec![];
+    for (i, &p) in pts.iter().enumerate() {
+        let Some(half) = half[i] else {
+            out.push(p);
             continue;
+        };
+        let own = r.min(room(i + n - 1)).min(room(i));
+        // What the third digit changes is not worth a word.
+        if own < 0.995 * r && short.is_none_or(|s| own < s.1) {
+            short = Some((p, own));
         }
-        let cut = (r / half.tan()).min(lu * 0.49).min(lv * 0.49);
+        let (u, v) = (norm(sub(pts[(i + n - 1) % n], p)), norm(sub(pts[(i + 1) % n], p)));
+        let cut = own / half.tan();
         let turn = PI - 2.0 * half;
         // From where it leaves one side, seen from its middle, to the other.
         let r = cut * half.tan();
@@ -104,12 +126,19 @@ pub fn fillet(pts: &[P2], r: f32, closed: bool) -> Vec<P2> {
         let from = (p.0 + u.0 * cut, p.1 + u.1 * cut);
         let on = (u.0 * v.1 - u.1 * v.0).signum();
         let out_of = (u.1 * on, -u.0 * on);
-        out.extend((0..=steps).map(|k| {
+        for k in 0..=steps {
             let (s, c) = (turn * k as f32 / steps as f32).sin_cos();
-            (from.0 + r * (out_of.0 * (c - 1.0) - u.0 * s), from.1 + r * (out_of.1 * (c - 1.0) - u.1 * s))
-        }));
+            let q = (from.0 + r * (out_of.0 * (c - 1.0) - u.0 * s), from.1 + r * (out_of.1 * (c - 1.0) - u.1 * s));
+            // Where nothing is left of a side, two arcs meet in one point.
+            if k > 0 || out.last().is_none_or(|l| len(sub(q, *l)) > 1e-4 * own) {
+                out.push(q);
+            }
+        }
     }
-    out
+    if closed && out.len() > 3 && len(sub(out[0], out[out.len() - 1])) < 1e-4 * r {
+        out.pop();
+    }
+    Rounded { p: out, short }
 }
 
 /// Turn an open outer profile (axis at the bottom, out, up to the rim) into a
@@ -278,7 +307,7 @@ mod tests {
     fn a_rounded_corner_is_an_arc() {
         // A right angle, a sharp one, a blunt one and one that turns the other way.
         let zigzag = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (2.0, 4.0), (-3.0, 12.0), (-9.0, 14.0)];
-        let line = fillet(&zigzag, 1.5, false);
+        let line = fillet(&zigzag, 1.5, false).p;
         assert_eq!((line[0], line[line.len() - 1]), (zigzag[0], zigzag[5]));
         for (i, w) in zigzag.windows(3).enumerate() {
             // The middle of the arc lies as far from both sides as each of its points from it.
@@ -290,9 +319,29 @@ mod tests {
             assert!(near >= 3, "corner {i} has {near} points");
             assert!(line.iter().all(|p| len(sub(*p, middle)) > 1.499), "corner {i} is cut too deep");
         }
-        // Without room it takes what there is.
-        let short = fillet(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)], 5.0, false);
-        assert!(short.len() > 3 && (short[1].0 - 0.51).abs() < 1e-5);
+    }
+
+    #[test]
+    fn round_corners_are_arcs_as_large_as_asked() {
+        // A shaft on a flange: every corner by itself.
+        let shaft = [(0.0, 0.0), (1.0, 0.0), (1.0, 0.5), (0.5, 0.5), (0.5, 3.0), (0.0, 3.0)];
+        let centres = [(0.8, 0.2), (0.8, 0.3), (0.7, 0.7), (0.3, 2.8)];
+        let Rounded { p, short } = fillet(&shaft, 0.2, false);
+        let each = (p.len() - 2) / 4;
+        assert!(each > 6 && p.len() == 2 + 4 * each && short.is_none());
+        for (k, c) in centres.iter().enumerate() {
+            let arc = &p[1 + each * k..][..each];
+            assert!(arc.iter().all(|q| (len(sub(*q, *c)) - 0.2).abs() < 1e-5), "{arc:?} around {c:?}");
+        }
+        // The side between two corners is as long as both need together.
+        let p = fillet(&shaft, 0.25, false);
+        assert!(p.short.is_none() && p.p.windows(2).all(|w| len(sub(w[0], w[1])) > 1e-3));
+        // With a longer reach they get what there is, and that is told.
+        let Some((at, most)) = fillet(&shaft, 0.3, false).short else { panic!("there is no room") };
+        assert!((most - 0.25).abs() < 1e-5 && at == (1.0, 0.0), "{at:?} {most}");
+        // Round all the way: a square becomes a circle.
+        let p = fillet(&[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)], 1.0, true).p;
+        assert!(p.len() >= 40 && p.iter().all(|q| (len(*q) - 1.0).abs() < 1e-5) && p.first() != p.last());
     }
 
     #[test]

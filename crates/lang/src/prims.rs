@@ -10,7 +10,7 @@ use crate::solid::Functions;
 use crate::value::Val;
 use em_base::{v3, Xf, V3};
 use em_field::Program;
-use em_geo::profile::{fillet, pieces, shell, spline, spline3, unseen, P2};
+use em_geo::profile::{fillet, pieces, shell, spline, spline3, unseen, Rounded, P2};
 use em_geo::beads::{self, Bead};
 use em_geo::shapes::{self, Seat};
 use em_geo::Mesh;
@@ -107,6 +107,22 @@ impl Args {
             .map(|p| if p.len() == 2 { Ok((p[0], p[1])) } else { Err("points here are pairs: x,y".to_string()) })
             .collect()
     }
+    /// An outline with its corners rounded by `r`, if they have room for that. The
+    /// usual rounding, which nobody asked for, takes what there is.
+    pub(crate) fn rounded(&self, p: &[P2], r: f32, closed: bool) -> Result<Vec<P2>, String> {
+        match fillet(p, r, closed) {
+            Rounded { short: Some(((x, y), most)), .. } if self.asked && self.num("round") >= 0.0 => {
+                Err(format!("round corners of {} find no room at {},{}: {} is the most there", told(r), told(x), told(y), told(most)))
+            }
+            rounded => Ok(rounded.p),
+        }
+    }
+    /// The outline of a ring, closed and with all its corners rounded by `r`.
+    fn ring(&self, points: &[P2], r: f32) -> Result<Vec<P2>, String> {
+        let mut line = self.rounded(open(points), r, true)?;
+        line.push(line[0]);
+        Ok(line)
+    }
     pub(crate) fn path(&self, radius: f32) -> Result<Vec<(V3, f32)>, String> {
         self.points
             .iter()
@@ -139,10 +155,17 @@ impl Args {
         let seg = self.segments(r, (2.0 * r).max(extent(outline)))?;
         Ok(shapes::turned(outline, seg, self.off(r, seg)))
     }
-    /// What stands on `outline`, less the holes in it.
+    /// What stands on `outline`, less the holes in it, its edges as `round` as they
+    /// should be if they have room for that.
     fn prism(&self, outline: &[P2], height: f32, round: f32) -> Result<Mesh, String> {
-        let (mesh, fault) = shapes::sunk(outline, &self.outlines(outline)?, &self.seats(height)?, height, round);
-        fault.and_then(|k| self.stray(k)).map_or(Ok(mesh), Err)
+        let body = shapes::sunk(outline, &self.outlines(outline)?, &self.seats(height)?, height, round);
+        if let Some(stray) = body.fault.and_then(|k| self.stray(k)) {
+            return Err(stray);
+        }
+        if self.asked && body.round < 0.995 * self.num("round") {
+            return Err(format!("round {} finds no room: {} is the most there", told(self.num("round")), told(body.round)));
+        }
+        Ok(body.mesh)
     }
     /// The outlines of its holes, which are in what stands on this one.
     pub(crate) fn outlines(&self, around: &[P2]) -> Result<Vec<Vec<P2>>, String> {
@@ -171,13 +194,6 @@ impl Args {
 
 /// How far letters may be pressed together before they look it.
 const NARROWEST: f64 = 0.7;
-
-/// The outline of a ring, closed and with all its corners rounded by `r`.
-fn ring(points: &[P2], r: f32) -> Vec<P2> {
-    let mut line = fillet(open(points), r, true);
-    line.push(line[0]);
-    line
-}
 
 /// A closed outline without the last point, if that is the first one again.
 pub(crate) fn open(points: &[P2]) -> &[P2] {
@@ -221,7 +237,7 @@ pub const PRIMS: &[Prim] = &[
             }
             if !a.holes.is_empty() {
                 let (x, z) = (s.x * 0.5, s.z * 0.5);
-                return a.prism(&fillet(&[(-x, -z), (x, -z), (x, z), (-x, z)], r, true), s.y, r);
+                return a.prism(&fillet(&[(-x, -z), (x, -z), (x, z), (-x, z)], r, true).p, s.y, r);
             }
             Ok(shapes::rounded_box(s, r, 4))
         },
@@ -255,8 +271,8 @@ pub const PRIMS: &[Prim] = &[
             }
             let i = hole.min(r.min(top) * 0.99);
             match i > 0.0 {
-                true => a.turned(&ring(&[(i, 0.0), (r, 0.0), (top, h), (i, h)], edge)),
-                false => a.turned(&fillet(&[(0.0, 0.0), (r, 0.0), (top, h), (0.0, h)], edge, false)),
+                true => a.turned(&a.ring(&[(i, 0.0), (r, 0.0), (top, h), (i, h)], edge)?),
+                false => a.turned(&a.rounded(&[(0.0, 0.0), (r, 0.0), (top, h), (0.0, h)], edge, false)?),
             }
         },
     },
@@ -360,12 +376,14 @@ pub const PRIMS: &[Prim] = &[
                 let raw: Vec<[f32; 2]> = p.iter().map(|p| [p.0, p.1]).collect();
                 p = spline(&raw, 12).into_iter().map(|[r, y]| (r.max(0.0), y)).collect();
             }
-            let (first, last) = (p[0], p[p.len() - 1]);
+            let (round, first, last) = (a.num("round"), p[0], p[p.len() - 1]);
             if a.num("shell") > 0.0 {
-                p = shell(&fillet(&p, a.num("round"), false), a.num("shell"));
-            } else {
+                p = shell(&a.rounded(&p, round, false)?, a.num("shell"));
+            } else if p.len() > 2 && first.0.min(last.0) > 1e-3 {
                 // Away from the axis at both ends it is the section of a ring.
-                p = if p.len() > 2 && first.0.min(last.0) > 1e-3 { ring(&p, a.num("round")) } else { fillet(&p, a.num("round"), false) };
+                p = a.ring(&p, round)?;
+            } else {
+                p = a.rounded(&p, round, false)?;
             }
             a.turned(&p)
         },
@@ -385,7 +403,7 @@ pub const PRIMS: &[Prim] = &[
                 let s = spline(&raw, 10);
                 p = s[20..20 + n * 10].iter().map(|q| (q[0], q[1])).collect();
             }
-            a.prism(&fillet(&p, a.num("corner"), true), a.num("height"), a.num("round"))
+            a.prism(&a.rounded(&p, a.num("corner"), true)?, a.num("height"), a.num("round"))
         },
     },
     Prim {

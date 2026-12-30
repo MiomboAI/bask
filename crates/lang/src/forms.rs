@@ -12,7 +12,7 @@ use crate::sizes::told;
 use em_base::{hash, v3, V3};
 use em_geo::hull::hull;
 use em_geo::loft::loft;
-use em_geo::profile::{fillet, spline, P2};
+use em_geo::profile::{spline, P2};
 use em_geo::sweep::{sweep, Fault};
 
 /// Heads points, or a block of things.
@@ -39,7 +39,7 @@ pub const FORMS: &[Prim] = &[
             if a.holes.iter().any(|h| h.sunk.is_some()) {
                 return Err("what is carried along a way has no top for the head of a screw: sunk goes with box, cyl and extrude".into());
             }
-            let outline = fillet(open(&outline), a.num("corner"), true);
+            let outline = a.rounded(open(&outline), a.num("corner"), true)?;
             let path: Vec<(V3, f32)> = path.into_iter().map(|[x, y, z, k]| (v3(x, y, z), k.max(0.0))).collect();
             let reach = outline.iter().map(|p| p.0.hypot(p.1)).fold(0.0, f32::max);
             let (mesh, fault) = sweep(&outline, &a.outlines(&outline)?, &path, a.off(reach, a.segments(reach, 2.0 * reach)?));
@@ -72,7 +72,7 @@ pub const FORMS: &[Prim] = &[
                 return Err("loft goes from outline to outline, or to a tip: x,y,z for each corner, and those of one outline have the same y".into());
             }
             for (_, o) in levels.iter_mut().filter(|l| l.1.len() > 2) {
-                *o = fillet(open(o), a.num("corner"), true);
+                *o = a.rounded(open(o), a.num("corner"), true)?;
             }
             loft(&levels, a.on("smooth")).map_err(|k| format!("the outline at height {} crosses itself", told(levels[k].0)))
         },
