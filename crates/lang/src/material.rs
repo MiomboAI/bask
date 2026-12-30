@@ -907,7 +907,7 @@ mod tests {
     #[test]
     fn a_treatment_bends_what_wears_it_step_by_step() {
         let bounds = |line: &str| {
-            let s = scene(&format!("mod lifted k=1\n  for i 3\n    warp = warp+(0,k*i,0)\nmod broad\n  warp = warp*(2,1,1)\n{line}\nvoid"));
+            let s = scene(&format!("mod lifted k=1\n  for i 3\n    warp = warp+(0,k*i,0)\nmod broad\n  warp = warp*(2,1,1)\n{line}"));
             s.items[0].shape.bounds()
         };
         let (flat, up) = (bounds("sheet 4,6 paper"), bounds("sheet 4,6 paper lifted 2 broad"));

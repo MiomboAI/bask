@@ -201,6 +201,19 @@ impl<'l> Line<'l> {
         format!("{} is given two values for {word}", self.head)
     }
 
+    /// A number behind that of a place, as in `mug at 3 12`, may belong to it or
+    /// be a size: refuse to choose.
+    fn parted(&self) -> Result<()> {
+        let is_number = |e: &Expr| matches!(e, Expr::Num(_, Unit::None | Unit::Length)) || matches!(e, Expr::Neg(k) if matches!(**k, Expr::Num(..)));
+        match &self.args[self.i.saturating_sub(2)..=self.i] {
+            [Arg { e: Expr::Name(w), .. }, a, b] if ["at", "turn", "tilt", "scale"].contains(&w.as_str()) && is_number(&a.e) && is_number(&b.e) => {
+                let joined = if w == "turn" { String::new() } else { format!(", {w} {},{} is one place", a.e, b.e) };
+                err(b.span, format!("is {} a size? Then it comes first: {} {0} {w} {}{joined}", b.e, self.head, a.e))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The remark that ends at the cursor and began at argument `from`.
     fn remark(&self, from: usize, what: MatRef) -> Said {
         Said { at: self.args[from].span, text: written(&self.args[from..self.i]), what }
@@ -219,6 +232,7 @@ impl Builder<'_> {
         let mut g = Got::default();
         let mut l = Line { head, want, points, args, i: 0, names, said: vec![], field: None, timed: false };
         while l.i < args.len() {
+            l.parted()?;
             // Own names come first: `cyl r 1` in an object with a radius `r`
             // is not `cyl` with `r` of 1. Then those about the place; what a
             // thing can be made of has the most.
@@ -830,6 +844,16 @@ mod tests {
         let plain = |how: &str| built(&format!("text \"HO\" 9 {how}\nvoid"))[0].shape.mesh.p.len();
         assert_eq!([faces(0), faces(1)], [plain(""), plain("serif")]);
         assert_ne!(faces(0), faces(1));
+    }
+
+    #[test]
+    fn three_numbers_behind_at_are_a_place() {
+        let at = |src: &str| built(&format!("void\n{src}\nshot 2s from 0 20 -60 on it"))[0].xf[0].o;
+        assert_eq!(at("it = ball 2 at 5 0 -5cm"), at("it = ball 2 at 5,0,-5"));
+        assert_eq!(at("it = ball 2 at 5 -3 1 blue turn 3"), at("it = ball 2 at 5,-3,1 blue turn 3"));
+        // Four are none, and what comes behind a whole one is a size.
+        assert!(faults("void\nball at 1 2 3 4\nshot 2s").len() == 1);
+        assert_eq!(at("it = ball at 5,1 2"), at("it = ball 2 at 5,1"));
     }
 
     #[test]

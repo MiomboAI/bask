@@ -20,6 +20,7 @@ pub mod film;
 pub mod forms;
 pub mod group;
 pub mod holes;
+mod idle;
 pub mod idiom;
 mod index;
 pub mod lamps;

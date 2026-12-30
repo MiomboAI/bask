@@ -681,7 +681,7 @@ mod tests {
         t("slab\n  cup to the left of ball\n  ball 3", "slab\n  ball 3\n  cup left ball");
         t("slab\n  cup height 12", "slab\n  cup h 12");
         t("slab\n  cup\nbox 3 2 1", "slab\n  cup\nbox 3,2,1");
-        t("slab\n  cup\n  camera on cup\n  light left", "slab\n  cup\nlight left");
+        same(&format!("{SET}slab\n  cup\n  camera on cup\n  light left"), &format!("{SET}slab\n  cup\ncamera on cup\nlight left"));
     }
 
     #[test]

@@ -8,6 +8,7 @@ use crate::events::{Event, Story};
 use crate::forms::FORMS;
 use crate::group::{Group, Solid};
 use crate::idiom;
+use crate::idle::idle;
 use crate::lexicon::{self, may_be_off, Entry, File};
 use crate::limits;
 use crate::listed::{self, gathered, Listed};
@@ -303,6 +304,8 @@ impl Film {
         if only_cards && (f.shots.is_empty() || !common.is_empty()) {
             f.shots.push(Shot::default());
         }
+        let seen: Vec<_> = f.shots.iter().filter(|s| !s.card).map(|s| &s.body[..]).collect();
+        errors.extend(idle(&common, &seen, |w| f.lib.sets.contains_key(w)));
         f.shots.iter_mut().for_each(|s| s.join(&common));
         f.shots.iter_mut().filter(|s| !s.card).for_each(|s| s.flight = s.flight.or(flight));
         let first = f.shots.iter().position(|s| !s.card).unwrap_or(0);

@@ -96,6 +96,37 @@ fn a_camera_cannot_stand_in_two_places() {
 }
 
 #[test]
+fn what_nobody_sees_is_refused() {
+    let films = [
+        ("ball 3\ncamera 200mm on ball\nshot 2s 35mm on ball", 2, "this camera is never seen: every shot has its own"),
+        ("ball 3\nshot 2s\n  camera 200mm on ball\n  camera 35mm on ball", 3, "this camera is never seen: line 4 has another one"),
+        ("room\nden\nball 3\nshot 2s", 1, "this place is never seen: line 2 has another one"),
+        ("room\nball 3\nshot 2s\n  den\nshot 2s\n  den", 1, "this place is never seen: every shot has its own"),
+    ];
+    for (film, line, what) in films {
+        let e = told(film);
+        assert!(e.len() == 1 && e[0].0 == line && e[0].1 == what, "{film}: {e:?}");
+    }
+    // One shot goes by it.
+    assert_eq!(told("title \"A\" 2s\nroom\nball 3\ncamera 200mm on ball\nshot 2s 35mm on ball\n  den\nshot 2s"), []);
+}
+
+#[test]
+fn a_number_behind_a_place_may_be_a_size() {
+    let films = [
+        ("mug at 3 12", "is 12 a size? Then it comes first: mug 12 at 3, at 3,12 is one place"),
+        ("mug turn 0 -45 0", "is -45 a size? Then it comes first: mug -45 turn 0"),
+        ("cup = mug scale 2 9 blue", "is 9 a size? Then it comes first: mug 9 scale 2, scale 2,9 is one place"),
+        ("mug\nlight at 0 30", "a light stands at x,y,z"),
+        ("mug\nlight left 1 -2", "light takes one strength in stops; a place is x,y,z"),
+    ];
+    for (line, what) in films {
+        let e = told(&format!("void\n{line}\nshot 2s"));
+        assert!(e.len() == 1 && e[0].1 == what, "{line}: {e:?}");
+    }
+}
+
+#[test]
 fn numbers_a_camera_has_no_use_for_are_refused() {
     let e = told("ball 3\ncamera on ball focus 0,20");
     assert!(e.len() == 1 && e[0].1.contains("a point x,y,z or a distance"), "{e:?}");

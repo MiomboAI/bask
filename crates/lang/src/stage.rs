@@ -137,12 +137,14 @@ impl Builder<'_> {
         let fixture = self.lib.fixtures[PLAIN].clone();
         let mut o = Order { fixture, settings: vec![], from: Bearing { az: None }, up: None, spot: None, aim, size: 1.0, far: 1.0, stops: 0.0, tint: None };
         let mut args = Cursor::new(&c.args);
+        let mut strong = false;
         while let Some(a) = args.next() {
             let Expr::Name(w) = &a.e else {
                 let v = self.env.value(&a.e, a.span)?;
                 match (v.unit(), v.num()) {
                     (Unit::Kelvin, Some(k)) => o.tint = Some(white(k)),
-                    (_, Some(s)) => o.stops = s,
+                    (_, Some(_)) if strong => return err(a.span, "light takes one strength in stops; a place is x,y,z"),
+                    (_, Some(s)) => (o.stops, strong) = (s, true),
                     _ => match v {
                         Val::Color(_) => o.tint = v.v3(),
                         // `light from -40,60,20`
@@ -156,9 +158,9 @@ impl Builder<'_> {
                 continue;
             }
             match w.as_str() {
-                "at" => match args.value(self, "at", a.span)?.v3() {
-                    Some(p) => o.spot = Some(p),
-                    None => return err(a.span, "a light stands at x,y,z"),
+                "at" => match args.numbers(self, "at", a.span)?[..] {
+                    [x, y, z] => o.spot = Some(v3(x, y, z)),
+                    _ => return err(a.span, "a light stands at x,y,z"),
                 },
                 "up" => o.up = Some(args.numbers(self, w, a.span)?[0]),
                 "around" => o.from.az = Some(args.numbers(self, w, a.span)?[0]),
@@ -168,9 +170,9 @@ impl Builder<'_> {
                             args.next();
                             n.bounds().center()
                         }
-                        None => match args.value(self, "on", a.span)?.v3() {
-                            Some(p) => p,
-                            None => return err(a.span, "a light shines on an object or on x,y,z"),
+                        None => match args.value(self, "on", a.span)?.nums().as_deref() {
+                            Some(&[x, y, z]) => v3(x, y, z),
+                            _ => return err(a.span, "a light shines on an object or on x,y,z"),
                         },
                     }
                 }

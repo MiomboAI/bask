@@ -285,10 +285,17 @@ impl<'a> Cur<'a> {
                 continue;
             }
             let span = self.span();
+            let point = out.last().is_some_and(|a| matches!(&a.e, Expr::Name(n) if POINTS.contains(&n.as_str())));
+            // `at 3 0 4`: three numbers behind such a word can be nothing else.
+            if point && self.numbers() == 3 {
+                let each = (0..3).map(|_| self.expr(false)).collect::<Result<_>>()?;
+                out.push(Arg { e: Expr::Tuple(each), span });
+                continue;
+            }
             let mut e = self.expr(false)?;
             // `at 3, 4`: after a word that takes a point, a comma joins even
             // with a space behind it.
-            if out.last().is_some_and(|a| matches!(&a.e, Expr::Name(n) if POINTS.contains(&n.as_str()))) {
+            if point {
                 while self.i + 1 < self.t.len() && self.eat(",") {
                     let next = self.level(1, false)?;
                     e = match e {
@@ -307,6 +314,17 @@ impl<'a> Cur<'a> {
             out.push(Arg { e, span });
         }
         Ok(out)
+    }
+
+    /// How many plain numbers stand here in a row, with spaces between them.
+    fn numbers(&self) -> usize {
+        let mut i = self.i;
+        let next = std::iter::from_fn(|| {
+            i += (self.t.get(i)?.tok == Tok::Op("-")) as usize + 1;
+            let is_number = matches!(self.t.get(i - 1)?.tok, Tok::Num(_, Unit::None | Unit::Length));
+            (is_number && self.t.get(i).is_none_or(|t| t.spaced)).then_some(())
+        });
+        next.count()
     }
 
     /// One expression. With `loose`, spaces around operators are fine.
