@@ -112,6 +112,9 @@ impl Args {
     }
 }
 
+/// How far letters may be pressed together before they look it.
+const NARROWEST: f64 = 0.7;
+
 /// A number as one would write it down.
 fn short(v: f32) -> f32 {
     (v * 100.0).round() / 100.0
@@ -175,7 +178,8 @@ pub const PRIMS: &[Prim] = &[
     },
     Prim {
         // Letters standing on their line, facing the front, or sunk into a
-        // slab. Thin ones laid on a surface look printed.
+        // slab. Thin ones laid on a surface look printed. A line that would be
+        // wider than `within` is set narrower, and smaller if that is not enough.
         name: "text",
         params: &[
             ("line", Text),
@@ -183,6 +187,7 @@ pub const PRIMS: &[Prim] = &[
             ("depth", Num(-1.0)),
             ("round", Num(-1.0)),
             ("track", Num(0.02)),
+            ("within", Num(0.0)),
             ("serif", Off),
             ("bold", Off),
             ("light", Off),
@@ -194,8 +199,14 @@ pub const PRIMS: &[Prim] = &[
             let Some(Val::Text(line)) = a.vals.get("line") else { return Err("text takes letters in quotes".into()) };
             let weight = if a.on("bold") { 1.6 } else if a.on("light") { 0.68 } else { 1.0 };
             let face = if a.on("serif") { em_type::Face::serif(weight) } else { em_type::Face::sans(weight) };
-            let line = em_type::set(line, &face, a.num("track") as f64 * em_type::CAPS);
-            let (height, sunk) = (a.num("height"), a.on("engraved"));
+            let mut line = em_type::set(line, &face, a.num("track") as f64 * em_type::CAPS);
+            let (mut height, sunk) = (a.num("height"), a.on("engraved"));
+            if a.num("within") > 0.0 {
+                let fits = (a.num("within") as f64 * em_type::CAPS / (line.width * height as f64)).min(1.0);
+                let narrow = fits.max(NARROWEST);
+                line.squeeze(narrow);
+                height *= (fits / narrow) as f32;
+            }
             let or = |name: &str, usual: f32| if a.num(name) < 0.0 { usual } else { a.num(name) };
             let depth = or("depth", if sunk { 0.06 } else { 0.15 } * height);
             // What is as thin as print has no edges that could catch light.

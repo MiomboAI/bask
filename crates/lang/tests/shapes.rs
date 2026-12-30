@@ -33,6 +33,16 @@ fn a_cut_shows_the_inner_material() {
     }
 }
 
+/// It is pressed together first, and then set smaller.
+#[test]
+fn a_line_is_set_so_that_it_fits() {
+    let size = |words: &str| items(&format!("text \"MARLOW\" 9 {words}"))[0].shape.mesh.bounds().size();
+    let [free, wide, near, tight] = ["", "within 99", "within 40", "within 20"].map(size);
+    assert!(free.x > 45.0 && wide == free);
+    assert!((38.0..40.01).contains(&near.x) && near.y == free.y, "{near:?}");
+    assert!((19.0..20.01).contains(&tight.x) && tight.y < 0.7 * free.y, "{tight:?}");
+}
+
 /// Water on the level is as round as its foot. On a slope it hangs downhill, and
 /// where that is too steep for so much of it, it is told.
 #[test]

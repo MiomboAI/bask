@@ -231,7 +231,8 @@ flat 1`, `band x,y .. width w thick t` (a strip: pages, straps), `bead
 .4,.3,.2` (water on what it lies on: length, width, height; `slope 60 tail .5`
 where that leans, `uneven .2`), `text "OPEN" 12
 depth 2 [serif bold light]` (letters 12 high; `flat` lies down, thin it looks
-printed; `engraved` is a slab with sunk letters). Points may be a formula in `u`,
+printed, `within 40` it is set narrower or smaller to fit; `engraved` is a slab with
+sunk letters). Points may be a formula in `u`,
 0 to 1: `tube cos(u*50),u*9,sin(u*50) radius .2` is a spring.
 **Formulas** `height w,d EXPR(p,t)`; `solid w,h,d EXPR(p,t)` is matter where negative
 (`solid w,h,d A B` where both are, with sharp edges; `cut C D inner MAT` takes away

@@ -24,6 +24,14 @@ pub struct Line {
     pub width: f64,
 }
 
+impl Line {
+    /// Make everything `k` times as wide.
+    pub fn squeeze(&mut self, k: f64) {
+        self.glyphs.iter_mut().flatten().flatten().for_each(|p| p.0 *= k);
+        self.width *= k;
+    }
+}
+
 /// Set a line, with `track` units of extra space between the letters.
 /// Characters that the face lacks are left out.
 pub fn set(text: &str, face: &Face, track: f64) -> Line {
@@ -65,6 +73,16 @@ mod tests {
             let holes = |c: char| face.glyph(c).unwrap().iter().filter(|l| area(l) < 0.0).count();
             assert_eq!([holes('o'), holes('B'), holes('8'), holes('&'), holes('n'), holes('e')], [1, 2, 2, 2, 0, 1]);
         }
+    }
+
+    #[test]
+    fn a_squeezed_line_is_as_high_as_before() {
+        let line = || set("Marlow", &Face::serif(1.0), 0.0);
+        let (before, mut after) = (line(), line());
+        after.squeeze(0.5);
+        assert_eq!(after.width, before.width * 0.5);
+        let pairs = after.glyphs.iter().flatten().flatten().zip(before.glyphs.iter().flatten().flatten());
+        assert!(pairs.clone().count() > 50 && pairs.clone().all(|(p, q)| *p == (q.0 * 0.5, q.1)));
     }
 
     #[test]
