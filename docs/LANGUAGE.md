@@ -241,7 +241,8 @@ sunk letters). Points may be a formula in `u`,
 (`solid w,h,d A B` where both are, with sharp edges; `cut C D inner MAT` takes away
 where either is positive and shows MAT there; seven at most); `boxed(p,(w,h,d))` and `limb(p,(from),(to),r1,r2)`
 are such distances, and `smin(a,b,.2)` lets two flow together: figures, handles,
-horns. `warp (X,Y,Z)`, in terms of `p`, bends any shape. Angles in formulas are
+horns. `warp (X,Y,Z)`, in terms of `p`, bends any shape; `warp = ..` in a treatment
+bends all that wears it, after what the ones before it made of `warp`. Angles in formulas are
 radians, or `cos(30deg)`.
 **Traces** of use belong to every top that people sit or work at; `table walnut
 clean` has none. A thing of your own gets them so:
@@ -285,7 +286,8 @@ mat rust age=.5 : steel worn            // inherits
 **Properties** `color rough haze metal rimtint spec aniso coat coatrough sheen
 film clear through sss opacity glow bump displace ior thin tint depth radius
 rank` (`haze`: share of a wide skirt around the highlight; `film`: nm;
-`displace`, from `p`, `uv` and `n` only, is real geometry).
+`displace`, from `p`, `uv` and `n` only, is real geometry, and `warp`, from the same,
+where a point goes). `for i 5` repeats the lines below it.
 **Colours** in formulas are `rgb(.9,.2,.05)`, shares of light and not codes, and
 `hsv(.1,.5,.4)`; `kelvin(2700)` is that of a lamp.
 **Functions** `rnd(2,5)` (what `2..5` is outside formulas, `rnd()` from 0 to 1),

@@ -6,10 +6,11 @@
 //! any material it is added to.
 
 use crate::args::mentions;
-use crate::ast::{Arg, Def, Expr, Span, StmtKind, Unit};
+use crate::ast::{Arg, Def, Expr, Span, Stmt, StmtKind, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
 use crate::eval::{Coarse, Held, Voice};
+use crate::shape::with_slopes;
 use crate::value::{Val, S};
 use em_base::{hash, v3, V3};
 use em_field::{Graph, Input, Program, Un, N};
@@ -39,10 +40,11 @@ const FIELDS: &[(&str, Slot, usize)] = &[
 ];
 
 /// Properties of the whole body. `bump` and `displace` are heights in cm;
-/// `stock` is a density in g/cm^3, the speed of sound in km/s and the number of
-/// swings after which a blow has died down.
+/// `warp` is where a point of the shape goes; `stock` is a density in g/cm^3,
+/// the speed of sound in km/s and the number of swings after which a blow has
+/// died down.
 const REST: &[&str] =
-    &["bump", "displace", "ior", "abbe", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth", "visc", "foam", "fizz", "soaks", "fabric", "stock"];
+    &["bump", "displace", "warp", "ior", "abbe", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth", "visc", "foam", "fizz", "soaks", "fabric", "stock"];
 
 /// Setting that enlarges the whole pattern of a material, relief included.
 const COARSE: &str = "coarse";
@@ -63,6 +65,14 @@ pub fn misfit(n: &str, v: &Val) -> Option<&'static str> {
     }
 }
 
+/// The place that a point of the surface gets.
+const WARP: &str = "warp";
+
+/// Weavers call their threads so, too: only a place bends anything.
+fn is_place(v: &Val) -> bool {
+    v.parts().len() == 3
+}
+
 /// Heights in cm.
 const RELIEF: [&str; 2] = ["bump", "displace"];
 
@@ -71,6 +81,9 @@ const RELIEF: [&str; 2] = ["bump", "displace"];
 /// the move that bends it.
 const TOO_EARLY: [(Input, &str); 5] =
     [(Input::Id, "id"), (Input::Up, "up"), (Input::Time, "t"), (Input::Facing, "facing"), (Input::Curve, "curve")];
+
+/// How often a material may repeat its lines: every pixel pays for each.
+const MOST_TURNS: f32 = 64.0;
 
 /// Longest line of ancestors a material may have.
 const MAX_DEPTH: u32 = 16;
@@ -81,6 +94,8 @@ pub struct Mat {
     pub mat: Arc<Material>,
     /// Height field that moves the actual surface.
     pub displace: Option<Arc<Program>>,
+    /// Bends the whole shape before that, as from `Builder::bend`.
+    pub warp: Option<Arc<Program>>,
     /// The pattern follows the sides of the shape (`grain`), so it has to be
     /// compiled for each order they can have.
     pub grained: bool,
@@ -330,6 +345,10 @@ impl Builder<'_> {
                 self.env.set(relief, Val::k(0.0), false);
             }
         }
+        if self.env.own(WARP).is_none_or(|v| !is_place(&v.val)) {
+            let p = self.env.value(&Expr::Name("p".into()), at)?;
+            self.env.set(WARP, p, false);
+        }
         self.speaking_for(&def, |b| {
             for (i, p) in def.params.iter().enumerate() {
                 // An unnamed value is the first parameter.
@@ -346,13 +365,28 @@ impl Builder<'_> {
     }
 
     fn assignments(&mut self, def: &Def) -> Result<()> {
-        for s in &def.body {
+        self.lines(&def.name, &def.body)
+    }
+
+    /// Lines of a material or treatment: values, one after the other, and some
+    /// of them over and over.
+    fn lines(&mut self, name: &str, lines: &[Stmt]) -> Result<()> {
+        for s in lines {
             match &s.kind {
                 StmtKind::Let(n, e) => {
                     let v = self.env.value(e, s.span)?;
                     self.env.set(n, v, false);
                 }
-                _ => return err(s.span, format!("{} only takes lines like: rough = .3", def.name)),
+                StmtKind::For(count, e, body) => {
+                    let Some(n) = self.env.value(e, s.span)?.num().filter(|n| (0.0..=MOST_TURNS).contains(n)) else {
+                        return err(s.span, format!("for {count} N: N is a count up to {MOST_TURNS} here"));
+                    };
+                    for i in 0..n as u32 {
+                        self.env.set(count, Val::k(i as f32), false);
+                        self.lines(name, body)?;
+                    }
+                }
+                _ => return err(s.span, format!("{name} only takes lines like: rough = .3")),
             }
         }
         Ok(())
@@ -555,18 +589,34 @@ impl Builder<'_> {
             outs.extend(d);
             m.slots.extend([Slot::ReliefX, Slot::ReliefY, Slot::ReliefZ]);
         }
+        // Neither knows what comes later, and what leaves everything as it is
+        // needs no program.
+        let early = |b: &mut Self, n: &str, nodes: &[N]| -> Result<Option<Arc<Program>>> {
+            let g = b.env.graph.as_mut().unwrap();
+            let program = g.compile(nodes);
+            if let Some((_, w)) = TOO_EARLY.iter().find(|(i, _)| program.reads(*i)) {
+                return err(at, format!("{name}: {n} cannot depend on {w}, only on p, uv and n: it makes one shape for all copies and times"));
+            }
+            let idle = match nodes {
+                [height] => g.constant(*height).is_some(),
+                place => (0..3).all(|k| place[k] == g.input([Input::X, Input::Y, Input::Z][k])),
+            };
+            Ok((!idle).then(|| Arc::new(program)))
+        };
         let displace = match get(self, "displace") {
             Some(Val::Num(h, _)) => {
-                let n = self.as_node(h);
-                let program = self.env.graph.as_ref().unwrap().compile(&[n]);
-                if let Some((_, w)) = TOO_EARLY.iter().find(|(i, _)| program.reads(*i)) {
-                    return err(at, format!("{name}: displace cannot depend on {w}, only on p, uv and n: it makes one shape for all copies and times"));
-                }
-                // Moving everything by the same amount shows nothing.
-                let g = self.env.graph.as_ref().unwrap();
-                g.constant(n).is_none().then(|| Arc::new(program))
+                let h = self.as_node(h);
+                early(self, "displace", &[h])?
             }
             _ => None,
+        };
+        let warp = match get(self, WARP).filter(is_place) {
+            None => None,
+            Some(v) => {
+                let place: Vec<N> = v.parts().into_iter().map(|s| self.as_node(s)).collect();
+                let nodes = with_slopes(self.env.graph.as_mut().unwrap(), place);
+                early(self, WARP, &nodes)?
+            }
         };
         if m.drives(Slot::Clear) && !m.thin {
             m.interior = Some(Medium { absorb, scatter, g: scalar(self, "phase", 0.0)? });
@@ -586,7 +636,7 @@ impl Builder<'_> {
             speed: v.y.max(0.01),
             ring: v.z.max(0.5),
         });
-        Ok(Mat { mat: Arc::new(m), displace, grained: self.env.asked_sides, visc, foam, fizz, soaks, fabric, stock, key })
+        Ok(Mat { mat: Arc::new(m), displace, warp, grained: self.env.asked_sides, visc, foam, fizz, soaks, fabric, stock, key })
     }
 
     /// Slopes of the bump height, if it has any. Relief too fine for a pixel
@@ -851,6 +901,21 @@ mod tests {
             let e = compile(by).expect_err(by);
             assert!(format!("{e:?}").contains(&format!("depend on {by}")), "{e:?}");
         }
+    }
+
+    #[test]
+    fn a_treatment_bends_what_wears_it_step_by_step() {
+        let bounds = |line: &str| {
+            let s = scene(&format!("mod lifted k=1\n  for i 3\n    warp = warp+(0,k*i,0)\nmod broad\n  warp = warp*(2,1,1)\n{line}\nvoid"));
+            s.items[0].shape.bounds()
+        };
+        let (flat, up) = (bounds("sheet 4,6 paper"), bounds("sheet 4,6 paper lifted 2 broad"));
+        assert_eq!(flat.hi.y, 0.0);
+        assert!((up.lo.y - 6.0).abs() < 1e-3 && (up.hi - v3(4.0, 6.0, 3.0)).len() < 1e-3, "{up:?}");
+        // What weavers call warp is a thread.
+        assert_eq!(bounds("sheet 4,6 upholstery").hi, flat.hi);
+        let e = Film::compile("mod m\n  warp = p+(id,0,0)\nsheet 4,6 paper m\nvoid").unwrap().stage(0, Cache::default()).and_then(|mut s| s.scene(0)).map(|_| ());
+        assert!(format!("{e:?}").contains("warp cannot depend on id"), "{e:?}");
     }
 
     #[test]

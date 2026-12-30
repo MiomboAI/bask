@@ -91,10 +91,7 @@ impl Builder<'_> {
     /// Compile a deformation `p -> p'`: the new place, then its derivatives
     /// along x, y and z.
     pub(crate) fn bend(&mut self, e: &Expr, at: Span) -> Result<Program> {
-        self.in_graph(e, at, 3..=3, |g, place| {
-            let turn: Vec<N> = (0..3).flat_map(|axis| place.iter().map(move |&c| (c, axis))).map(|(c, a)| g.deriv(c, a)).collect();
-            [place, turn].concat()
-        })
+        self.in_graph(e, at, 3..=3, with_slopes)
     }
 
     fn in_graph(
@@ -123,8 +120,9 @@ impl Builder<'_> {
         Ok(g.compile(&nodes))
     }
 
-    /// Shape for `key`, generated on first use. Materials with real relief
-    /// move the mesh, so they are part of the key.
+    /// Shape for `key`, generated on first use. Materials that bend it or have
+    /// real relief move the mesh, so they are part of the key. The first one
+    /// has the say about how it is bent: parts of one body stay together.
     pub(crate) fn shape(
         &mut self,
         key: u64,
@@ -132,11 +130,15 @@ impl Builder<'_> {
         make: impl FnOnce() -> std::result::Result<Mesh, String>,
     ) -> std::result::Result<Arc<Shape>, String> {
         let reliefs = || mats.iter().filter_map(|m| m.displace.as_ref());
-        let key = reliefs().fold(key, |k, d| hash::combine64(k, d.key()));
+        let bend = mats.first().and_then(|m| m.warp.as_ref());
+        let key = bend.into_iter().chain(reliefs()).fold(key, |k, d| hash::combine64(k, d.key()));
         if let Some(s) = self.cache.shapes.get(key) {
             return Ok(s);
         }
         let mut mesh = make()?;
+        if let Some(b) = bend {
+            mesh.fold(|s| bent(b, s));
+        }
         if reliefs().next().is_some() {
             mesh.displace(|s| relief(mats, s));
         }
@@ -145,13 +147,21 @@ impl Builder<'_> {
     }
 }
 
+/// A place and then its derivatives along x, y and z.
+pub(crate) fn with_slopes(g: &mut Graph, place: Vec<N>) -> Vec<N> {
+    let turn: Vec<N> = (0..3).flat_map(|axis| place.iter().map(move |&c| (c, axis))).map(|(c, a)| g.deriv(c, a)).collect();
+    [place, turn].concat()
+}
+
 /// Bend a mesh by a program from `Builder::bend`.
 pub fn warp(mesh: &mut Mesh, bend: &Program) {
-    mesh.warp(|s| {
-        let v = bend.eval(s.p.len(), |i, k| at_site(i, s, k));
-        let vec = |k: usize, first: usize| v3(v[first][k], v[first + 1][k], v[first + 2][k]);
-        (0..s.p.len()).map(|k| [0, 3, 6, 9].map(|first| vec(k, first))).collect()
-    });
+    mesh.warp(|s| bent(bend, s));
+}
+
+fn bent(bend: &Program, s: &Sites) -> Vec<[V3; 4]> {
+    let v = bend.eval(s.p.len(), |i, k| at_site(i, s, k));
+    let vec = |k: usize, first: usize| v3(v[first][k], v[first + 1][k], v[first + 2][k]);
+    (0..s.p.len()).map(|k| [0, 3, 6, 9].map(|first| vec(k, first))).collect()
 }
 
 /// Height of the relief at each site; every material moves its own faces.
