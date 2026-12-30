@@ -27,6 +27,10 @@ const LIKE: usize = 6;
 /// author to set.
 const INNER: [&str; 4] = [KINDS, CUT, COARSE, CROWD];
 
+pub(crate) fn is_inner(name: &str) -> bool {
+    INNER.contains(&name)
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Thing,
@@ -173,7 +177,7 @@ fn settings(lib: &Library, kind: Kind, def: &Rc<Def>) -> Vec<Setting> {
 
 /// The parameters of a definition that mean something to an author.
 fn own(def: &Def) -> impl Iterator<Item = (&str, Option<&Expr>)> {
-    def.params.iter().filter(|p| !INNER.contains(&p.name.as_str())).map(|p| (p.name.as_str(), p.default.as_ref()))
+    def.params.iter().filter(|p| !is_inner(&p.name)).map(|p| (p.name.as_str(), p.default.as_ref()))
 }
 
 /// Is this the default of something that is not there until it is named?
@@ -280,6 +284,23 @@ mod tests {
         // `misted 9`, but not `misted k .2`.
         let misted = f.explain("misted").remove(0).takes;
         assert_eq!((misted.len(), misted[0].name.as_str()), (1, "high"));
+    }
+
+    #[test]
+    fn a_number_without_a_name_is_about_the_first_that_is_told() {
+        let f = film();
+        let mut tried = 0;
+        // Those in which something stands before it that is not told.
+        let defs = &f.library().defs;
+        for d in defs.keys().filter_map(|n| defs.get(n)).filter(|d| !private(&d.name) && d.params.first().is_some_and(|p| is_inner(&p.name))) {
+            let told = f.explain(&d.name).remove(0).takes;
+            let Some(Setting { name, default, .. }) = told.first().filter(|s| s.takes == Takes::Number) else { continue };
+            let more = 1.4 * default.split("..").next().unwrap().parse::<f32>().unwrap();
+            let size = |words: &str| built(&format!("{} {words}{more}", d.name)).unwrap().size;
+            assert_eq!(size(""), size(&format!("{name} ")), "{}", d.name);
+            tried += 1;
+        }
+        assert!(tried > 9, "{tried}");
     }
 
     #[test]

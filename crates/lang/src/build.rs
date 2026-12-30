@@ -15,7 +15,7 @@ use crate::eval::{named_color, Env, Held, Sides, Var, Voice, MIXED};
 use crate::forms::HULL;
 use crate::group::{Group, Piece, Solid};
 use crate::lamps;
-use crate::lexicon::Kind;
+use crate::lexicon::{is_inner, Kind};
 use crate::limits;
 use crate::material::{Mat, MatRef, Worn};
 pub use crate::names::{Named, Names};
@@ -708,7 +708,10 @@ impl<'a> Builder<'a> {
 
     /// Match arguments to the parameters of a definition.
     pub(crate) fn bind(&mut self, def: &Def, args: &[Arg], at: Span, names: &Names) -> Result<Bound> {
-        let want: Vec<(String, Want)> = def.params.iter().map(|p| (p.name.clone(), self.kind_of(p))).collect();
+        // `pawn 7` is about its height, and not about what only the program sets.
+        let named = |p: &Param| def.span.file != OWN && is_inner(&p.name);
+        let kind = |p: &Param| if named(p) { Want::Named } else { self.kind_of(p) };
+        let want: Vec<(String, Want)> = def.params.iter().map(|p| (p.name.clone(), kind(p))).collect();
         let (got, timed) = {
             let before = std::mem::replace(&mut self.env.timed, false);
             let got = self.arguments(&def.name, &want, false, args, names);
