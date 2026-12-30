@@ -4,33 +4,29 @@
 //! Two tables answer every question about a view ray from the ground: the
 //! light the sky sends along it, and what the air in front of a distant
 //! object adds and takes away. Both come from the same march, so a mountain
-//! fades into exactly the sky behind it.
+//! fades into exactly the sky behind it. All rays that rise equally steeply
+//! are followed together, as a [`ring`].
 //!
 //! Aerosol throws most of its light close around the sun, far closer than the
 //! tables can tell apart. So what is scattered for the first time is kept by
 //! itself, and which way it goes is worked out for every ray: the glow around
 //! the sun is round. All light scattered more than once comes from [`column`].
 
+mod before;
 mod column;
 mod matter;
+mod ring;
 
-use column::Columns;
-use em_base::{par, v3, Fx8, V3};
-use matter::{colour, exit, phase_aerosol, phase_molecules, share, Light, Medium, Sunlight, GROUND};
+use before::Before;
+use em_base::simd::columns8;
+use em_base::{par, v3, Fx8, V3x8, LANES, V3};
+use matter::{colour, phase_aerosol, phase_molecules, Medium};
+use ring::{cell, Day, Gains, Ring, AROUND as AZ};
 use std::f32::consts::{FRAC_PI_2, PI};
+use std::sync::OnceLock;
 
-/// Height of the eye above the ground, km.
-const EYE: f64 = 0.002;
-
-/// Azimuths from the sun to the anti-sun, elevations, and distances.
-const AZ: usize = 64;
+/// Elevations.
 const EL: usize = 128;
-const STEPS: usize = 40;
-/// Every `KEEP`-th step of the march is kept as a distance slice.
-const KEEP: usize = 2;
-const SLICES: usize = STEPS / KEEP;
-/// Kilometres up to which the slices reach; further steps only feed the sky.
-const REACH: f32 = 160.0;
 
 pub struct Air {
     sun: V3,
@@ -43,41 +39,54 @@ pub struct Air {
     /// Horizontal illuminance of the sky dome, lux.
     pub dome: V3,
     sky: Vec<Gathered>,
-    /// Light gathered and light let through, up to each slice.
-    gain: Vec<Gathered>,
-    pass: Vec<V3>,
+    /// The air before things, elevation by elevation. In most scenes few of them have
+    /// anything far away, so each is worked out when somebody first looks there.
+    before: Vec<OnceLock<Before>>,
+    day: Day,
     /// All that is lost counts here, also what aerosol throws nearly straight on.
     clear: Medium,
 }
 
-/// Light gathered on the way through air: how much of the sun's own there is that
-/// molecules and that aerosol have scattered, whichever way it goes, and what
-/// comes to the eye after more turns than one.
+/// Light gathered on the way through air, three colours each: how much of the sun's
+/// own there is that molecules and that aerosol have scattered, whichever way it
+/// goes, and what comes to the eye after more turns than one.
 #[derive(Copy, Clone)]
-struct Gathered {
-    molecules: V3,
-    motes: V3,
-    again: V3,
-}
+struct Gathered([f32; NUMBERS]);
+const NUMBERS: usize = 9;
 
 impl Gathered {
-    const NONE: Gathered = Gathered { molecules: V3::ZERO, motes: V3::ZERO, again: V3::ZERO };
+    const NONE: Gathered = Gathered([0.0; NUMBERS]);
 
-    fn mix(self, o: Gathered, t: f32) -> Gathered {
-        Gathered { molecules: self.molecules.mix(o.molecules, t), motes: self.motes.mix(o.motes, t), again: self.again.mix(o.again, t) }
-    }
-
+    #[inline(always)]
     fn add(self, o: Gathered, k: f32) -> Gathered {
-        Gathered { molecules: self.molecules + o.molecules * k, motes: self.motes + o.motes * k, again: self.again + o.again * k }
+        Gathered(std::array::from_fn(|i| self.0[i] + o.0[i] * k))
+    }
+    #[inline(always)]
+    fn mix(self, o: Gathered, t: f32) -> Gathered {
+        Gathered(std::array::from_fn(|i| self.0[i] + (o.0[i] - self.0[i]) * t))
     }
 
-    fn scaled(self, k: V3) -> Gathered {
-        Gathered { molecules: self.molecules * k, motes: self.motes * k, again: self.again * k }
+    /// Eight of them, given the three of each side by side.
+    #[inline(always)]
+    fn eight([molecules, motes, again]: [V3x8; 3]) -> [Gathered; LANES] {
+        let (a, b, last) = (molecules, motes, again.z.to_array());
+        let first = columns8([a.x, a.y, a.z, b.x, b.y, b.z, again.x, again.y].map(Fx8::to_array).each_ref());
+        std::array::from_fn(|l| {
+            let mut all = [last[l]; NUMBERS];
+            all[..LANES].copy_from_slice(&first[l].to_array());
+            Gathered(all)
+        })
     }
 
-    /// As seen at the cosine `c` to the sun.
-    fn seen(self, c: f32) -> V3 {
-        self.molecules * phase_molecules(c) + self.motes * phase_aerosol(c) + self.again
+    /// The three of one, and those of eight side by side.
+    fn parts(self) -> [V3; 3] {
+        let [ax, ay, az, bx, by, bz, x, y, z] = self.0;
+        [v3(ax, ay, az), v3(bx, by, bz), v3(x, y, z)]
+    }
+    #[inline(always)]
+    fn parts8(all: &[Gathered; LANES]) -> [V3x8; 3] {
+        let [ax, ay, az, bx, by, bz, x, y] = columns8(all.each_ref().map(|g| g.0.first_chunk().expect("more than eight")));
+        [V3x8::new(ax, ay, az), V3x8::new(bx, by, bz), V3x8::new(x, y, Fx8::from_array(all.map(|g| g.0[8])))]
     }
 }
 
@@ -94,13 +103,11 @@ impl Air {
     /// relative to the real sun, `haze` the aerosol load relative to a clear
     /// day, `ground` the albedo of the land.
     pub fn new(sun: V3, power: V3, haze: f32, ground: V3) -> Air {
-        let air = Medium::new(haze, ground, column::straight());
-        let clear = Medium::new(haze, ground, 0.0);
-        let light = Sunlight::new(&air);
-        let columns = Columns::new(&air, &light, sun.y.clamp(-1.0, 1.0).asin());
-        let rays = par::map(AZ * EL, |i| {
-            let az = i as f32 % AZ as f32 / (AZ - 1) as f32 * PI;
-            march(&air, &light, &columns, sun.y, az, elevation((i / AZ) as f32 / (EL - 1) as f32))
+        let day = Day::new(sun.y, haze, ground);
+        let mut sky = vec![Gathered::NONE; AZ * EL];
+        par::chunks_mut(&mut sky, AZ, |j, row| {
+            let light = Ring::new(&day, elevation(j)).sky();
+            row.chunks_exact_mut(LANES).zip(all_around(&light, power)).for_each(|(to, light)| to.copy_from_slice(&light));
         });
         let h = (sun.x * sun.x + sun.z * sun.z).sqrt().max(1e-6);
         let mut out = Air {
@@ -109,65 +116,83 @@ impl Air {
             power,
             direct: V3::ZERO,
             dome: V3::ZERO,
-            sky: rays.iter().map(|r| r.sky.scaled(power)).collect(),
-            gain: rays.iter().flat_map(|r| r.gain).map(|g| g.scaled(power)).collect(),
-            pass: rays.iter().flat_map(|r| r.pass).collect(),
-            clear,
+            sky,
+            before: (0..EL).map(|_| OnceLock::new()).collect(),
+            day,
+            clear: Medium::new(haze, ground, 0.0),
         };
         out.direct = out.beam(0.0);
         let n = 512;
-        out.dome = (0..n)
-            .map(|k| spiral(k, 2 * n))
-            .fold(V3::ZERO, |s, d| s + out.sky(d) * (d.y * 2.0 * PI / n as f32));
+        for k in (0..n).step_by(LANES) {
+            let d = V3x8::from_lanes(|l| spiral(k + l, 2 * n));
+            let light = out.sky8(d) * (d.y * (2.0 * PI / n as f32));
+            out.dome += v3(light.x.sum(), light.y.sum(), light.z.sum());
+        }
         out
     }
 
-    /// Four table cells around a direction and their weights. Along the
-    /// azimuth the tables are mirrored at the sun's meridian.
-    fn cells(&self, d: V3) -> [(usize, f32); 4] {
-        let az = (d.x * self.ahead.0 + d.z * self.ahead.1).atan2(d.x * self.ahead.1 - d.z * self.ahead.0);
-        let az = (FRAC_PI_2 - az).abs();
-        let az = if az > PI { 2.0 * PI - az } else { az };
-        let el = d.y.clamp(-1.0, 1.0).asin() / FRAC_PI_2;
-        let (x, y) = (az / PI * (AZ - 1) as f32, (el.abs().sqrt().copysign(el) + 1.0) * 0.5 * (EL - 1) as f32);
-        let (i, j) = ((x as usize).min(AZ - 2), (y as usize).min(EL - 2));
-        let (fx, fy) = (x - i as f32, y - j as f32);
-        let c = j * AZ + i;
-        [(c, (1.0 - fx) * (1.0 - fy)), (c + 1, fx * (1.0 - fy)), (c + AZ, (1.0 - fx) * fy), (c + AZ + 1, fx * fy)]
+    /// Between which azimuths and which elevations of the tables eight directions
+    /// lie: the number of the first, and how far on they are. Along the azimuth the
+    /// tables are mirrored at the sun's meridian.
+    #[inline(always)]
+    fn cells(&self, d: V3x8) -> [([u32; LANES], Fx8); 2] {
+        let (ahead, side) = (d.x * self.ahead.0 + d.z * self.ahead.1, d.x * self.ahead.1 - d.z * self.ahead.0);
+        let az = side.abs().atan2(ahead) * (1.0 / PI);
+        let el = d.y.asin() * (1.0 / FRAC_PI_2);
+        [cell(az * (AZ - 1) as f32, AZ), cell((el.abs().sqrt().copysign(el) + 1.0) * (0.5 * (EL - 1) as f32), EL)]
     }
 
     /// Radiance of the clear sky in direction `d`, without the sun's disc.
     pub fn sky(&self, d: V3) -> V3 {
-        self.cells(d).iter().fold(Gathered::NONE, |s, &(c, w)| s.add(self.sky[c], w)).seen(d.dot(self.sun))
+        self.sky8(V3x8::splat(d)).lane(0)
+    }
+
+    /// The same for eight.
+    pub fn sky8(&self, d: V3x8) -> V3x8 {
+        let [(x, fx), (y, fy)] = self.cells(d);
+        let weights = [fx.inv() * fy.inv(), fx * fy.inv(), fx.inv() * fy, fx * fy].map(Fx8::to_array);
+        let all: [Gathered; LANES] = std::array::from_fn(|l| {
+            let c = y[l] as usize * AZ + x[l] as usize;
+            [c, c + 1, c + AZ, c + AZ + 1].iter().zip(&weights).fold(Gathered::NONE, |s, (&c, w)| s.add(self.sky[c], w[l]))
+        });
+        self.seen(Gathered::parts8(&all), d)
     }
 
     /// What the air between the eye and a point `km` away along `d` adds, and
     /// the share of the light from there that it lets through.
     pub fn between(&self, d: V3, km: f32) -> (V3, V3) {
-        let (gain, pass) = self.gathered(d, km);
-        (gain.seen(d.dot(self.sun)), pass)
+        let (gain, pass) = self.along(d)(km);
+        (self.seen(gain.parts().map(V3x8::splat), V3x8::splat(d)).lane(0), pass)
     }
 
     /// The same where only the first `lit` km lie in the sun and the rest in
     /// the shadow of what stands there.
     pub fn shaded(&self, d: V3, km: f32, lit: f32) -> (V3, V3) {
-        let ((all, pass), (near, _)) = (self.gathered(d, km), self.gathered(d, lit));
-        (Gathered { again: all.again, ..near }.seen(d.dot(self.sun)), pass)
+        let along = self.along(d);
+        let ((all, pass), (near, _)) = (along(km), along(lit));
+        // In the shadow nothing is scattered for the first time.
+        let ([_, _, again], [molecules, motes, _]) = (all.parts(), near.parts());
+        (self.seen([molecules, motes, again].map(V3x8::splat), V3x8::splat(d)).lane(0), pass)
     }
 
-    fn gathered(&self, d: V3, km: f32) -> (Gathered, V3) {
-        let s = (km / REACH).clamp(0.0, 1.0).sqrt() * SLICES as f32;
-        let k = (s as usize).min(SLICES - 1);
-        // Little air adds light in proportion to its length.
-        let f = if k == 0 { s * s } else { s - k as f32 };
-        let (mut gain, mut pass) = (Gathered::NONE, V3::ZERO);
-        for (c, w) in self.cells(d) {
-            let i = c * SLICES + k;
-            let before = if k == 0 { (Gathered::NONE, V3::ONE) } else { (self.gain[i - 1], self.pass[i - 1]) };
-            gain = gain.add(before.0.mix(self.gain[i], f), w);
-            pass += before.1.mix(self.pass[i], f) * w;
+    /// What has been gathered by molecules, by aerosol and after more turns, seen in the
+    /// directions `d`.
+    #[inline(always)]
+    fn seen(&self, [molecules, motes, again]: [V3x8; 3], d: V3x8) -> V3x8 {
+        let c = d.dot(V3x8::splat(self.sun));
+        molecules * phase_molecules(c) + motes * phase_aerosol(c) + again
+    }
+
+    /// What is gathered and what is let through on the way along `d` up to a distance.
+    #[inline(always)]
+    fn along(&self, d: V3) -> impl Fn(f32) -> (Gathered, V3) + '_ {
+        let [(x, fx), (y, fy)] = self.cells(V3x8::splat(d)).map(|(i, f)| (i[0] as usize, f.lane(0)));
+        let known = |y: usize| self.before[y].get_or_init(|| Before::new(&Ring::new(&self.day, elevation(y)), self.power));
+        let (below, above) = (known(y), known(y + 1));
+        move |km| {
+            let (below, above) = (below.at(x, fx, km), above.at(x, fx, km));
+            (below.0.mix(above.0, fy), below.1.mix(above.1, fy))
         }
-        (gain, pass)
     }
 
     /// Sunlight arriving at height `km` above the ground, lux.
@@ -176,86 +201,15 @@ impl Air {
     }
 }
 
-/// Elevation of table coordinate `t` in [0, 1], crowded at the horizon.
-fn elevation(t: f32) -> f32 {
-    let s = t * 2.0 - 1.0;
+/// The `j`-th elevation of the tables, crowded at the horizon.
+fn elevation(j: usize) -> f32 {
+    let s = j as f32 / (EL - 1) as f32 * 2.0 - 1.0;
     s * s.abs() * FRAC_PI_2
 }
 
-struct Ray {
-    sky: Gathered,
-    gain: [Gathered; SLICES],
-    pass: [V3; SLICES],
-}
-
-/// Integrate the light along one view ray from the eye, `az` from the sun and
-/// `el` above the horizon.
-fn march(air: &Medium, sunlight: &Sunlight, columns: &Columns, sun_y: f32, az: f32, el: f32) -> Ray {
-    let eye = GROUND + EYE;
-    let mu = (el as f64).sin();
-    let (len, hit) = exit(eye, mu);
-    let sun_h = (1.0 - sun_y * sun_y).max(0.0).sqrt();
-    let c = mu as f32 * sun_y + el.cos() * sun_h * az.cos();
-    let mut out = Ray { sky: Gathered::NONE, gain: [Gathered::NONE; SLICES], pass: [V3::ONE; SLICES] };
-    let seen = |sum: &[Light; 3]| {
-        let [molecules, motes, again] = sum.map(colour);
-        Gathered { molecules, motes, again }
-    };
-    // Height, and cosines of the zenith angles of the ray and of the sun. From a hill
-    // or a tower one sees much further below the horizon than from here: where this ray
-    // meets the ground the air goes on along it.
-    let place = |s: f64| {
-        let (from, mu, s) = if hit && s > len { (GROUND, 0.0, s - len) } else { (eye, mu, s) };
-        let r = (from * from + s * s + 2.0 * from * mu * s).sqrt();
-        let sun = ((from + s * mu) * sun_y as f64 + s * (1.0 - mu * mu).max(0.0).sqrt() * (sun_h * az.cos()) as f64) / r;
-        (((r - GROUND) as f32).max(0.0), ((from * mu + s) / r) as f32, sun as f32)
-    };
-    // By molecules, by aerosol and again; and what gets through up to there.
-    let step = |(sum, left): &mut ([Light; 3], Light), from: f64, to: f64| {
-        let (alt, up, sun) = place(0.5 * (from + to));
-        let across = ((1.0 - up * up) * (1.0 - sun * sun)).max(1e-12).sqrt();
-        let turn = ((c - up * sun) / across).clamp(-1.0, 1.0).acos();
-        let m = air.at(alt);
-        let light = sunlight.at(alt, sun) / m.lost;
-        let keep = (m.lost * -(to - from) as f32).exp();
-        let met = *left * keep.inv();
-        sum[0] += m.molecules * light * met;
-        sum[1] += m.aerosol * light * met;
-        sum[2] += columns.again(alt, up, turn, sun) * met;
-        *left = *left * keep;
-    };
-    // Finer steps close to the eye, where the air is dense.
-    let near = len.min(REACH as f64);
-    let at = |i: usize| (i as f64 / STEPS as f64).powi(2) * REACH as f64;
-    // Before a thing, and before the sky or the ground.
-    let mut thing = ([Fx8::zero(); 3], Fx8::one());
-    let mut sky = thing;
-    for i in 0..STEPS {
-        let (a, b) = (at(i).min(near), at(i + 1).min(near));
-        if b > a {
-            step(&mut sky, a, b);
-        }
-        if hit {
-            step(&mut thing, at(i), at(i + 1));
-        } else {
-            thing = sky;
-        }
-        if (i + 1) % KEEP == 0 {
-            (out.gain[i / KEEP], out.pass[i / KEEP]) = (seen(&thing.0), share(thing.1));
-        }
-    }
-    for i in 0..STEPS {
-        let at = |i: usize| near + (len - near) * (i as f64 / STEPS as f64).powi(2);
-        if len > near {
-            step(&mut sky, at(i), at(i + 1));
-        }
-    }
-    let (mut sum, left) = sky;
-    if hit {
-        sum[2] += left * columns.ground(place(len).2);
-    }
-    out.sky = seen(&sum);
-    out
+/// What a ring has gathered with the sun as strong as `power`, by eight azimuths.
+fn all_around(sum: &Gains, power: V3) -> impl Iterator<Item = [Gathered; LANES]> + '_ {
+    (0..AZ).step_by(LANES).map(move |a| Gathered::eight(sum.colours(a).map(|light| light * V3x8::splat(power))))
 }
 
 #[cfg(test)]
@@ -265,6 +219,61 @@ mod tests {
     fn air(el: f32, haze: f32) -> Air {
         let e = el.to_radians();
         Air::new(v3(e.cos(), e.sin(), 0.0), V3::ONE, haze, V3::splat(0.3))
+    }
+
+    #[test]
+    fn eight_are_put_side_by_side_and_taken_apart_again() {
+        let all: [Gathered; LANES] = std::array::from_fn(|l| Gathered(std::array::from_fn(|i| (10 * l + i) as f32)));
+        let side_by_side = Gathered::parts8(&all);
+        assert_eq!(Gathered::eight(side_by_side).map(|g| g.0), all.map(|g| g.0));
+        assert_eq!(side_by_side.map(|part| part.lane(3)), all[3].parts());
+        assert_eq!(all[3].parts(), [v3(30.0, 31.0, 32.0), v3(33.0, 34.0, 35.0), v3(36.0, 37.0, 38.0)]);
+    }
+
+    /// Who looks along a line of sight that has been followed sees what it gathered.
+    #[test]
+    fn every_ring_is_found_where_it_lies() {
+        let (a, x) = (air(20.0, 1.0), 17);
+        for j in [30, 62, 66, 100] {
+            let (e, turn) = (elevation(j), x as f32 / (AZ - 1) as f32 * PI);
+            let (d, ring) = (v3(e.cos() * turn.cos(), e.sin(), e.cos() * turn.sin()), Ring::new(&a.day, e));
+            let near = |got: V3, want: Gathered| {
+                let want = a.seen(want.parts().map(V3x8::splat), V3x8::splat(d)).lane(0);
+                assert!((got - want).len() < 1e-3 * want.len(), "{j}: {got:?} {want:?}");
+            };
+            near(a.sky(d), all_around(&ring.sky(), V3::ONE).flatten().nth(x).expect("as many as azimuths"));
+            let ((gain, pass), (want, through)) = (a.between(d, 8.0), Before::new(&ring, V3::ONE).at(x, 0.0, 8.0));
+            near(gain, want);
+            assert!((pass - through).len() < 1e-4, "{j}: {pass:?} {through:?}");
+        }
+    }
+
+    /// What the sun adds on the part of the way that it reaches is the same whether the
+    /// way ends there or goes on in the shadow.
+    #[test]
+    fn the_sun_adds_nothing_in_the_shadow() {
+        let (a, d) = (air(30.0, 1.0), v3(0.9, 0.1, 0.3).norm());
+        let sunlit = |km: f32, lit: f32| a.shaded(d, km, lit).0 - a.shaded(d, km, 0.0).0;
+        let (short, long) = (sunlit(6.0, 6.0), sunlit(20.0, 6.0));
+        assert!((short - long).len() < 1e-3 * long.len() && long.luma() > 0.0, "{short:?} {long:?}");
+        assert_eq!(a.shaded(d, 20.0, 20.0), a.between(d, 20.0));
+        assert_eq!(a.shaded(d, 20.0, 6.0).1, a.between(d, 20.0).1);
+    }
+
+    /// The air before things waits for somebody to look, and does not depend on who
+    /// looked where before.
+    #[test]
+    fn air_before_things_is_worked_out_on_demand() {
+        let (a, b) = (air(20.0, 1.0), air(20.0, 1.0));
+        let known = |a: &Air| a.before.iter().filter(|b| b.get().is_some()).count();
+        let looks = [(v3(1.0, 0.1, 0.2).norm(), 3.0), (v3(-0.3, -0.2, 1.0).norm(), 40.0), (v3(0.1, 0.6, -1.0).norm(), 0.5)];
+        assert_eq!(known(&a), 0);
+        let mut there = looks.map(|(d, km)| a.between(d, km));
+        // Every look lies between two elevations.
+        assert_eq!(known(&a), 2 * looks.len());
+        there.reverse();
+        let back = [2, 1, 0].map(|k: usize| b.between(looks[k].0, looks[k].1));
+        assert_eq!(there, back);
     }
 
     /// Levels that another model gives for an aerosol optical depth of 0.15 (sun

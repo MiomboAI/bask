@@ -350,13 +350,16 @@ what is left of their errors stands still instead of flickering.
 
 The sky is solved once per shot. `sky/air` follows sunlight through the air into
 tables, at eight wavelengths, for a low sun loses its blue, its green and most of
-its red one after the other (`matter`). What is scattered for the first time it
-keeps apart and turns to every ray by itself: close around the sun it changes
-faster than a table can hold. All light scattered again comes from columns of the
-atmosphere, in which it goes up and down, haze throwing it forward, until nothing
-changes any more (`column`). A test holds all that against random walks of light
-through the same air. The tables are those of an eye at two metres; where a ray from
-there meets the ground they go on along it, because from a hill one sees further.
+its red one after the other (`matter`). Rays that rise equally steeply meet the same
+air all around the horizon, so they are followed together (`ring`), and only the sun
+stands differently for each. What is scattered for the first time it keeps apart and
+turns to every ray by itself: close around the sun it changes faster than a table can
+hold. All light scattered again comes from columns of the atmosphere, in which it goes
+up and down, haze throwing it forward, until nothing changes any more (`column`). A
+test holds all that against random walks of light through the same air. The tables are
+those of an eye at two metres; where a ray from there meets the ground they go on along
+it, because from a hill one sees further. What the air `before` things adds and takes
+away is worked out for an elevation when somebody first sees something far away there.
 `sky/canvas` paints what is slow to find out in tiles, each as fine as the lens asks for, when
 somebody looks there: the stars, and the `clouds`, of which only edges and texture
 are looked up at every corner of a tile. Those are layers of droplets: `heaps` and
