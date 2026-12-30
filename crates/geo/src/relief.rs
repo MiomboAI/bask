@@ -231,17 +231,17 @@ impl Refiner<'_> {
         *of.iter().max_by(|a, b| length(**a).total_cmp(&length(**b)).then(b.cmp(a))).unwrap()
     }
 
-    /// Per edge the two triangles beside it when they form one flat piece, in
-    /// a moving mesh from beginning to end.
-    fn flat(&self, edges: &Edges) -> Vec<Option<[usize; 2]>> {
+    /// Per edge of the triangles `of` the two beside it when they form one flat
+    /// piece, in a moving mesh from beginning to end.
+    fn flat(&self, edges: &Edges, of: &[usize]) -> Vec<Option<[usize; 2]>> {
         let m = &*self.m;
-        let faces = |s: &f32| -> Vec<V3> { (0..m.tri.len()).map(|t| m.face_normal(t, *s).norm()).collect() };
+        let faces = |s: &f32| -> Vec<V3> { of.iter().map(|&t| m.face_normal(t, *s).norm()).collect() };
         let times: &[f32] = if m.motion.is_empty() { &[0.0] } else { &[0.0, 1.0] };
         let face: Vec<Vec<V3>> = times.iter().map(faces).collect();
         let pair = |&[i, j]: &[u32; 2]| {
             let (i, j) = (i as usize, j as usize);
             let even = || face.iter().all(|n| n[i].dot(n[j]) > 0.99999);
-            (j != NONE as usize && even() && m.slot_of(i) == m.slot_of(j)).then_some([i, j])
+            (j != NONE as usize && even() && m.slot_of(of[i]) == m.slot_of(of[j])).then(|| [of[i], of[j]])
         };
         edges.faces().iter().map(pair).collect()
     }
@@ -257,7 +257,8 @@ impl Refiner<'_> {
             .iter()
             .map(|of| (of.iter().filter(|&&e| cut[e as usize]).count() == 2).then(|| self.longest(edges, of)))
             .collect();
-        for (e, pair) in self.flat(edges).into_iter().enumerate() {
+        let all: Vec<usize> = (0..edges.of.len()).collect();
+        for (e, pair) in self.flat(edges, &all).into_iter().enumerate() {
             if let Some([i, j]) = pair.filter(|p| p.iter().all(|&t| slim[t] == Some(e as u32))) {
                 (strips[i], strips[j], cut[e]) = (true, true, false);
             }
@@ -269,21 +270,29 @@ impl Refiner<'_> {
     /// (Delaunay). Outlines are filled with slivers, and splitting slivers
     /// yields ever more of them.
     fn relax(&mut self) {
+        // Where nothing has turned the last time nothing will, so only what has
+        // turned and what lies beside it is looked at again.
+        let mut near: Vec<usize> = (0..self.m.tri.len()).collect();
+        let mut fresh = vec![true; near.len()];
         loop {
-            let edges = Edges::new(&self.m.tri, self.m.p.len());
-            let flat = self.flat(&edges);
+            let tri: Vec<[u32; 3]> = near.iter().map(|&t| self.m.tri[t]).collect();
+            let edges = Edges::new(&tri, self.m.p.len());
+            let flat = self.flat(&edges, &near);
             let m = &mut *self.m;
             let mut busy = vec![false; m.tri.len()];
             let mut turned = false;
             for (&[a, b], pair) in edges.ends.iter().zip(&flat) {
-                let Some([i, j]) = pair.filter(|p| !p.iter().any(|&t| busy[t])) else { continue };
+                let Some([i, j]) = pair.filter(|p| p.iter().any(|&t| fresh[t]) && !p.iter().any(|&t| busy[t])) else { continue };
                 let across = |t: usize| *m.tri[t].iter().find(|&&v| v != a && v != b).unwrap_or(&a);
                 let (c, d) = (across(i), across(j));
-                let angle = |k: u32| {
+                let sides = |k: u32| {
                     let [a, b, k] = [a, b, k].map(|v| m.p[v as usize]);
-                    (a - k).cross(b - k).len().atan2((a - k).dot(b - k))
+                    (a - k, b - k)
                 };
-                if angle(c) + angle(d) > std::f32::consts::PI + 1e-3 {
+                let (at_c, at_d) = (sides(c), sides(d));
+                let blunt = |s: &(V3, V3)| s.0.dot(s.1) < 0.0;
+                let angle = |s: (V3, V3)| s.0.cross(s.1).len().atan2(s.0.dot(s.1));
+                if (blunt(&at_c) || blunt(&at_d)) && angle(at_c) + angle(at_d) > std::f32::consts::PI + 1e-3 {
                     let k = m.tri[i].iter().position(|&v| v == a).unwrap();
                     let (a, b) = if m.tri[i][(k + 1) % 3] == b { (a, b) } else { (b, a) };
                     (m.tri[i], m.tri[j]) = ([a, d, c], [d, b, c]);
@@ -293,6 +302,10 @@ impl Refiner<'_> {
             if !turned {
                 break;
             }
+            let mut met = vec![false; m.p.len()];
+            m.tri.iter().zip(&busy).filter(|t| *t.1).for_each(|(t, _)| t.iter().for_each(|&v| met[v as usize] = true));
+            near = (0..m.tri.len()).filter(|&t| m.tri[t].iter().filter(|&&v| met[v as usize]).count() > 1).collect();
+            fresh = busy;
         }
     }
 
@@ -477,6 +490,32 @@ mod tests {
         let mut flat = shapes::rounded_box(v3(2.0, 2.0, 2.0), 0.0, 1);
         flat.displace(|s| vec![0.0; s.p.len()]);
         assert!(m.tri.len() * 2 > flat.tri.len() * 3, "{} vs {}", m.tri.len(), flat.tri.len());
+    }
+
+    /// An outline is filled with slivers. When they have been relaxed, no two
+    /// that lie flat side by side would be rounder the other way.
+    #[test]
+    fn nothing_is_left_that_would_be_rounder_turned() {
+        let comb: Vec<(f32, f32)> = (0..60).map(|i| (i as f32 * 0.1, if i % 2 == 0 { 0.0 } else { 1.0 + 0.4 * (i as f32).sin() })).collect();
+        let outline: Vec<(f32, f32)> = comb.into_iter().chain([(6.0, -1.0), (0.0, -1.0)]).collect();
+        let mut m = shapes::extrude(&outline, &[], 0.2, 0.0);
+        let mut r = Refiner::new(&mut m);
+        let blunt = |r: &Refiner| {
+            let (edges, all) = (Edges::new(&r.m.tri, r.m.p.len()), (0..r.m.tri.len()).collect::<Vec<_>>());
+            let flat = r.flat(&edges, &all);
+            let turned = |(&[a, b], pair): (&[u32; 2], &Option<[usize; 2]>)| {
+                let angle = |t: usize| {
+                    let k = *r.m.tri[t].iter().find(|&&v| v != a && v != b).unwrap();
+                    let [a, b, k] = [a, b, k].map(|v| r.m.p[v as usize]);
+                    (a - k).norm().dot((b - k).norm()).acos()
+                };
+                pair.is_some_and(|p| p.map(angle).iter().sum::<f32>() > std::f32::consts::PI + 2e-3)
+            };
+            edges.ends.iter().zip(&flat).filter(|e| turned(*e)).count()
+        };
+        assert!(blunt(&r) > 3, "{}", blunt(&r));
+        r.relax();
+        assert_eq!(blunt(&r), 0);
     }
 
     #[test]
