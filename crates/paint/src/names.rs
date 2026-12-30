@@ -130,7 +130,7 @@ fn whose(things: &[(String, Aabb)], scene: &Scene, view: View, style: &Style, w:
         let mut numbers = Vec::with_capacity(w * h);
         while let Some(rows) = raster.band() {
             for row in rows {
-                (0..raster.blocks()).for_each(|k| numbers.extend(raster.lines(row, k).0[0].what.shr::<16>().to_array().map(|n| n as u32)));
+                (0..raster.blocks()).for_each(|k| numbers.extend(raster.samples(row, k).1[0].shr::<16>().to_array().map(|n| n as u32)));
                 numbers.truncate((row + 1) * w);
             }
         }

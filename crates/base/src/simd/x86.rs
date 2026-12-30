@@ -323,6 +323,15 @@ impl Fx8 {
             halves.map(|v| Fx8(_mm256_castpd_ps(_mm256_permute4x64_pd::<0b11_01_10_00>(_mm256_castps_pd(v)))))
         }
     }
+    /// Its lanes moved up by one place, and by two, where the last ones of `before` come first.
+    #[inline(always)]
+    pub fn moved_up(self, before: Self) -> [Self; 2] {
+        unsafe {
+            let between = _mm256_permute2f128_ps::<0x21>(before.0, self.0);
+            let one = _mm256_alignr_epi8::<12>(_mm256_castps_si256(self.0), _mm256_castps_si256(between));
+            [Fx8(_mm256_castsi256_ps(one)), Fx8(_mm256_shuffle_ps::<0b01_00_11_10>(between, self.0))]
+        }
+    }
     /// The least of all lanes.
     #[inline(always)]
     pub fn least(self) -> f32 {

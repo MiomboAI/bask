@@ -199,6 +199,11 @@ impl Fx8 {
     pub fn dealt(a: Self, b: Self) -> [Self; 2] {
         from_fn(|k| Fx8(from_fn(|l| if l < 4 { a.0[2 * l + k] } else { b.0[2 * l - 8 + k] })))
     }
+    /// Its lanes moved up by one place, and by two, where the last ones of `before` come first.
+    #[inline(always)]
+    pub fn moved_up(self, before: Self) -> [Self; 2] {
+        [1, 2].map(|k| Fx8(from_fn(|l| if l < k { before.0[8 + l - k] } else { self.0[l - k] })))
+    }
     /// The least of all lanes.
     #[inline(always)]
     pub fn least(self) -> f32 {

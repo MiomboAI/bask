@@ -11,6 +11,7 @@
 use crate::ink::Depth;
 use crate::piece::{least, line, most, Corner, Piece, LINES};
 use em_base::{Fx8, Ix8, Mx8, LANES};
+use std::array::from_fn;
 use std::mem::take;
 use std::ops::Range;
 
@@ -18,8 +19,6 @@ use std::ops::Range;
 pub const ROWS: usize = 8;
 const ABOVE: usize = 2;
 const KEPT: usize = ROWS + ABOVE;
-/// Room left of every line for what lies there as well.
-const MARGIN: usize = LANES;
 /// After so many blocks painted it pays to look again how far away the farthest thing is that shows.
 const OFTEN: usize = 64;
 
@@ -41,8 +40,6 @@ pub struct Raster {
     /// Blocks in a row, and how many there is room for.
     blocks: usize,
     room: usize,
-    /// Samples from one line to the next.
-    wide: usize,
     pub corners: Vec<Corner>,
     waiting: Vec<Waiting>,
     /// The first piece that begins in every band. What faces away comes last: most of it is hidden by what it
@@ -69,8 +66,9 @@ pub struct Raster {
     /// that was found out.
     floor: Vec<f32>,
     since: usize,
-    near: Vec<f32>,
-    what: Vec<u32>,
+    /// How near the samples of each block are, line by line, and what one sees there.
+    near: Vec<[Fx8; LINES]>,
+    what: Vec<[Ix8; LINES]>,
     /// The band to be painted next.
     band: usize,
 }
@@ -80,13 +78,11 @@ impl Raster {
     pub fn new(w: usize, h: usize) -> Raster {
         let blocks = w.div_ceil(LANES);
         let room = blocks.next_multiple_of(LANES) + LANES;
-        let wide = MARGIN + blocks * LANES;
         let bands = h.div_ceil(ROWS);
         Raster {
             h,
             blocks,
             room,
-            wide,
             corners: vec![],
             waiting: vec![],
             begin: [vec![NONE; bands], vec![NONE; bands]],
@@ -102,8 +98,8 @@ impl Raster {
             most: vec![0.0; KEPT * room],
             floor: vec![0.0; room],
             since: 0,
-            near: vec![0.0; KEPT * LINES * wide],
-            what: vec![0; KEPT * LINES * wide],
+            near: vec![[Fx8::zero(); LINES]; KEPT * room],
+            what: vec![[Ix8::splat(0); LINES]; KEPT * room],
             band: 0,
         }
     }
@@ -290,18 +286,15 @@ impl Raster {
         let p = &self.ready[id as usize];
         self.flat[at] &= p.flat;
         let place = Ix8::splat((block * LANES) as i32) + Ix8::from_array([0, 1, 2, 3, 4, 5, 6, 7]);
-        let start = row % KEPT * LINES * self.wide + MARGIN + block * LANES;
+        let own = p.seen(x, y);
+        let (near, what) = (&mut self.near[at], &mut self.what[at]);
         let mut least = Fx8::splat(f32::MAX);
         for l in 0..LINES {
-            let all = start + l * self.wide..start + l * self.wide + LANES;
-            let (near, what) = (&mut self.near[all.clone()], &mut self.what[all]);
-            let (own, new) = p.samples(l, x, y);
-            let (there, old) = (Fx8::load(near), Ix8::load(what));
-            let wins = there.lt(own) & Ix8::splat(to[l]).gt(place) & !Ix8::splat(from[l]).gt(place);
-            let nearer = wins.select(own, there);
-            least = least.min(nearer);
-            nearer.store(near);
-            (old ^ wins.select_int(old ^ new, Ix8::splat(0))).store(what);
+            let covered = Ix8::splat(to[l]).gt(place) & !Ix8::splat(from[l]).gt(place);
+            let nearness = covered.select(p.samples(l, x, y), Fx8::zero());
+            what[l] = near[l].lt(nearness).select_int(own[l], what[l]);
+            near[l] = near[l].max(nearness);
+            least = least.min(near[l]);
         }
         (self.least[at], self.most[at]) = (least.least(), self.most[at].max(most));
     }
@@ -315,14 +308,9 @@ impl Raster {
             return;
         }
         self.laid[at] = id;
-        let p = &self.ready[id as usize];
-        let start = row % KEPT * LINES * self.wide + MARGIN + block * LANES;
-        for l in 0..LINES {
-            let all = start + l * self.wide..start + l * self.wide + LANES;
-            let (near, what) = p.samples(l, (block * LANES) as f32, row as f32);
-            near.store(&mut self.near[all.clone()]);
-            what.store(&mut self.what[all]);
-        }
+        let (p, x, y) = (&self.ready[id as usize], (block * LANES) as f32, row as f32);
+        self.near[at] = from_fn(|l| p.samples(l, x, y));
+        self.what[at] = p.seen(x, y);
     }
 
     /// How many blocks from `block` on show one piece and nothing else, and that without an edge to what lies left of them
@@ -368,48 +356,50 @@ impl Raster {
             let [least, most] = p.ahead(o, x, y);
             return o.flat && o.what == p.what && least > -step && most < step;
         }
-        let start = row % KEPT * LINES * self.wide + MARGIN + block * LANES;
         // To the left only the last pixel counts.
         let counts = if left { Mx8::from_bits(1 << (LANES - 1)) } else { Mx8::splat(true) };
+        let there = row % KEPT * self.room + block;
+        let (near, what) = (&self.near[there], &self.what[there]);
         (0..LINES).all(|l| {
-            let all = start + l * self.wide..start + l * self.wide + LANES;
-            let (near, what) = p.samples(l, x, y);
-            let same = Ix8::load(&self.what[all.clone()]).eq(what) & (Fx8::load(&self.near[all]) - near).abs().lt(Fx8::splat(step));
+            let same = what[l].eq(Ix8::splat(p.what as i32)) & (near[l] - p.samples(l, x, y)).abs().lt(Fx8::splat(step));
             (same | !counts).all()
         })
     }
 
-    /// All samples of a block, and whether all pieces that show in it are flat.
+    /// How near the samples of a block are, line by line, and what one sees there.
     #[inline(always)]
-    pub fn lines(&mut self, row: usize, block: usize) -> ([Line; LINES], bool) {
-        let rows = [row, row.saturating_sub(1), row.saturating_sub(2)];
-        for r in rows {
-            if self.whole[r % KEPT * self.room + block] != NONE {
-                self.lay(r, block);
-            }
+    pub fn samples(&mut self, row: usize, block: usize) -> (&[Fx8; LINES], &[Ix8; LINES]) {
+        let at = row % KEPT * self.room + block;
+        if self.whole[at] != NONE {
+            self.lay(row, block);
         }
-        if block > 0 {
-            if self.whole[row % KEPT * self.room + block - 1] != NONE {
-                self.lay(row, block - 1);
-            }
-        } else {
-            // Beyond the edge of the picture all goes on as it is there.
-            for l in 0..LINES {
-                let start = (row % KEPT * LINES + l) * self.wide;
-                let (near, what) = (self.near[start + MARGIN], self.what[start + MARGIN]);
-                self.near[start..start + MARGIN].fill(near);
-                self.what[start..start + MARGIN].fill(what);
+        (&self.near[at], &self.what[at])
+    }
+
+    /// Lay out the samples of a block and of those that count for its edges, and tell whether all pieces that show in it are flat.
+    #[inline(always)]
+    pub fn lay_around(&mut self, row: usize, block: usize) -> bool {
+        for (r, b) in [(row, block), (row.saturating_sub(1), block), (row.saturating_sub(2), block), (row, block.saturating_sub(1))] {
+            if self.whole[r % KEPT * self.room + b] != NONE {
+                self.lay(r, b);
             }
         }
         let at = row % KEPT * self.room + block;
-        let flat = if self.whole[at] == NONE { self.flat[at] } else { self.ready[self.whole[at] as usize].flat };
-        let lines = std::array::from_fn(|l| {
-            let [own, up, next] = rows.map(|r| (r % KEPT * LINES + l) * self.wide + MARGIN + block * LANES);
-            let near = |start: usize| Fx8::load(&self.near[start..start + LANES]);
-            let what = |start: usize| Ix8::load(&self.what[start..start + LANES]);
-            Line { what: what(own), near: near(own), left: (what(own - 1), near(own - 1), near(own - 2)), above: (what(up), near(up), near(next)) }
-        });
-        (lines, flat)
+        if self.whole[at] == NONE { self.flat[at] } else { self.ready[self.whole[at] as usize].flat }
+    }
+
+    /// Line `l` of a block that has been laid out with what is around it. Beyond the edge of the picture all goes on as it is there.
+    #[inline(always)]
+    pub fn line(&self, row: usize, block: usize, l: usize) -> Line {
+        let [own, up, next] = [row, row.saturating_sub(1), row.saturating_sub(2)].map(|r| r % KEPT * self.room + block);
+        let (near, what) = (self.near[own][l], self.what[own][l]);
+        let (near_before, what_before) = match block {
+            0 => (Fx8::splat(near.lane(0)), Ix8::splat(what.to_array()[0])),
+            _ => (self.near[own - 1][l], self.what[own - 1][l]),
+        };
+        let [left, second] = near.moved_up(near_before);
+        let [what_left, _] = what.from_bits().moved_up(what_before.from_bits());
+        Line { what, near, left: (what_left.to_bits(), left, second), above: (self.what[up][l], self.near[up][l], self.near[next][l]) }
     }
 
     pub fn blocks(&self) -> usize {
@@ -463,10 +453,8 @@ mod tests {
             let [from, to] = p.covers(row, 4096.0);
             (from[l]..to[l]).contains(&((block * LANES + k) as i32))
         };
-        let sample = |p: &&Piece| {
-            let (near, what) = p.samples(l, (block * LANES) as f32, row as f32);
-            (near.lane(k), what.to_array()[k] as u32)
-        };
+        let (x, y) = ((block * LANES) as f32, row as f32);
+        let sample = |p: &&Piece| (p.samples(l, x, y).lane(k), p.seen(x, y)[l].to_array()[k] as u32);
         pieces.iter().filter(covers).map(sample).chain([(0.0, 0)]).collect()
     }
 
@@ -491,11 +479,12 @@ mod tests {
                     let near_row: Vec<&Piece> = pieces.iter().filter(|p| p.lines[0] as usize / LINES <= row && row <= p.lines[1] as usize / LINES).collect();
                     let (count, piece) = raster.run(row, block, Depth { share: 0.0, more: 1e-4 });
                     let even = (count > 0 && piece.flat).then_some(piece.what);
-                    let (lines, _) = raster.lines(row, block);
+                    raster.lay_around(row, block);
                     for (l, k) in (0..LINES).flat_map(|l| (0..LANES).map(move |k| (l, k))) {
+                        let line = raster.line(row, block, l);
                         let there = there(&near_row, row, block, l, k);
                         let nearest = there.iter().fold(0.0f32, |m, p| m.max(p.0));
-                        let (near, what) = (lines[l].near.lane(k), lines[l].what.to_array()[k] as u32);
+                        let (near, what) = (line.near.lane(k), line.what.to_array()[k] as u32);
                         // Of two that are as near as each other either may show.
                         let right = |what: u32| there.iter().any(|p| p.1 == what && nearest - p.0 < 1e-5);
                         let place = || format!("seed {seed}, sample {k} of line {l} of block {block} in row {row}");

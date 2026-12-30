@@ -261,5 +261,7 @@ mod tests {
                 assert_eq!(v.turned(k).lane(l), v.lane(from), "{k} {l}");
             }
         }
+        // Or they go on where others have ended.
+        assert_eq!((x + 8.0).moved_up(x).map(Fx8::to_array), [7.0, 6.0].map(|first| std::array::from_fn(|l| first + l as f32)));
     }
 }

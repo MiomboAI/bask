@@ -158,13 +158,17 @@ impl Paints {
     /// Eight pixels with the ink on them, as strong as that; tells the share of the samples that have any. `flat` tells that all
     /// pieces that show there are.
     #[inline(always)]
-    pub fn edged(&mut self, lines: &[Line; LINES], flat: bool, strong: Fx8, out: &mut [u8]) -> f32 {
+    pub fn edged(&mut self, line: impl Fn(usize) -> Line, flat: bool, strong: Fx8, out: &mut [u8]) -> f32 {
         let part = 1.0 / LINES as f32;
-        let ink = lines.each_ref().map(|l| edges(l, self.depth));
+        let (mut ink, mut whats) = ([Mx8::splat(false); LINES], [Ix8::splat(0); LINES]);
+        for l in 0..LINES {
+            let line = line(l);
+            (ink[l], whats[l]) = (edges(&line, self.depth), line.what);
+        }
         let count = ink.iter().map(|i| i.bits().count_ones()).sum::<u32>() as f32 / (LANES * LINES) as f32;
         if !flat && count == 0.0 {
             // On a surface that bends evenly one sample tells as much as all of them.
-            write(self.coloured(lines[1].what), out);
+            write(self.coloured(whats[0]), out);
             return count;
         }
         let covers = strong * COVER;
@@ -174,8 +178,8 @@ impl Paints {
         // How much of each sample is left to see.
         let shows = ink.map(|i| i.select(covers.inv() * part, Fx8::splat(part)));
         if !flat || (self.cuts as usize) < self.tones.len() {
-            for (l, shows) in lines.iter().zip(shows) {
-                sum += self.coloured(l.what) * shows;
+            for (what, shows) in whats.into_iter().zip(shows) {
+                sum += self.coloured(what) * shows;
             }
             write(sum, out);
             return count;
@@ -184,10 +188,10 @@ impl Paints {
         let mut rest = [u8::MAX; LINES];
         for l in 0..LINES {
             while rest[l] != 0 {
-                let what = lines[l].what.to_array()[rest[l].trailing_zeros() as usize];
+                let what = whats[l].to_array()[rest[l].trailing_zeros() as usize];
                 let mut all = Fx8::zero();
                 for k in l..LINES {
-                    let own = lines[k].what.eq(Ix8::splat(what));
+                    let own = whats[k].eq(Ix8::splat(what));
                     all += own.select(shows[k], Fx8::zero());
                     rest[k] &= !own.bits() as u8;
                 }
@@ -199,21 +203,21 @@ impl Paints {
         count
     }
 
-    /// Lay something that one sees through over eight pixels where it is nearer than what is solid there, with ink on its edges.
+    /// Lay something that one sees through over eight pixels where it is nearer than what is `solid` there, with ink on its edges.
     /// Tells the share of the samples that have any.
     #[inline(always)]
-    pub fn over(&self, clear: &[Line; LINES], solid: &[Line; LINES], strong: Fx8, out: &mut [u8]) -> f32 {
+    pub fn over(&self, clear: impl Fn(usize) -> Line, solid: &[Fx8; LINES], strong: Fx8, out: &mut [u8]) -> f32 {
         let part = Fx8::splat(1.0 / LINES as f32);
         let (mut sum, mut hides, mut cover) = (V3x8::splat(V3::ZERO), Fx8::zero(), Fx8::zero());
-        for (c, s) in clear.iter().zip(solid) {
+        for (c, solid) in (0..LINES).map(clear).zip(solid) {
             let numbers = c.what.shr::<16>().to_array();
             let own = Fx8::from_array(numbers.map(|n| self.hides[n as usize]));
-            let share = c.near.gt(s.near).select(own * part, Fx8::zero());
+            let share = c.near.gt(*solid).select(own * part, Fx8::zero());
             sum += self.coloured(c.what) * share;
             hides += share;
             // Its outline runs along the pixels beside it as well.
             let near = c.near.max(c.left.1).max(c.above.1);
-            cover += (edges(c, self.depth) & near.gt(s.near)).select(part, Fx8::zero());
+            cover += (edges(&c, self.depth) & near.gt(*solid)).select(part, Fx8::zero());
         }
         let ink = cover * strong * COVER;
         let below = |k: usize| Fx8::from_array(from_fn(|l| out[l * 3 + k] as f32 / 255.0));

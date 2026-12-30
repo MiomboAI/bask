@@ -182,8 +182,8 @@ impl Painter {
         let count = count.min(of.len());
         let to = &mut self.band[first..first + count.max(1) * BYTES];
         if count == 0 {
-            let (lines, flat) = raster.lines(row, k);
-            return (1, self.paints.edged(&lines, flat, strong, to));
+            let flat = raster.lay_around(row, k);
+            return (1, self.paints.edged(|l| raster.line(row, k, l), flat, strong, to));
         }
         if piece.flat && !self.paints.is_cut(piece.what) {
             self.paints.run(piece.what, to);
@@ -200,9 +200,11 @@ impl Painter {
         if count > 0 && piece.what == 0 {
             return (count, 0.0);
         }
-        let (clear, solid) = (self.layers[layer].lines(row, k).0, self.layers[0].lines(row, k).0);
-        let first = (row % ROWS * self.layers[0].blocks() + k) * BYTES;
-        (1, self.paints.over(&clear, &solid, strong, &mut self.band[first..first + BYTES]))
+        let (solid, clear) = self.layers.split_at_mut(layer);
+        let first = (row % ROWS * solid[0].blocks() + k) * BYTES;
+        clear[0].lay_around(row, k);
+        let (near, _) = solid[0].samples(row, k);
+        (1, self.paints.over(|l| clear[0].line(row, k, l), near, strong, &mut self.band[first..first + BYTES]))
     }
 }
 
