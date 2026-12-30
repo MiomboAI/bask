@@ -22,7 +22,8 @@ pub struct Around {
 
 impl Around {
     pub fn new(px: &[V3], w: usize, h: usize) -> Around {
-        let wide = (h / EDGE).max(1);
+        // No wider than the picture itself, which may be a mere strip.
+        let wide = (h / EDGE).clamp(1, w);
         // The mean of roots: a lamp that happens to stand there does not stand for
         // all that is out of sight.
         let light = |xs: [usize; 2], ys: [usize; 2]| {
@@ -80,5 +81,12 @@ mod tests {
         px[80 * w + 1] = V3::splat(1e4);
         let a = Around::new(&px, w, h);
         assert!(a.at(-1.0, 80.0).y < 40.0 && a.mean.y < 2.0, "{} {}", a.at(-1.0, 80.0).y, a.mean.y);
+    }
+
+    #[test]
+    fn a_strip_has_edges_too() {
+        let (w, h) = (3, 480);
+        let a = Around::new(&vec![V3::splat(0.4); w * h], w, h);
+        assert!((a.at(-1.0, 200.0).y - 0.4).abs() < 1e-5 && (a.mean.y - 0.4).abs() < 1e-5, "{} {}", a.at(-1.0, 200.0).y, a.mean.y);
     }
 }
