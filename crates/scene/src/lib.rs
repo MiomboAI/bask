@@ -82,12 +82,13 @@ impl Scene {
 
     /// What keeps light from being shown on its way through it, if nothing else
     /// may happen until `later`. How the picture is developed may change, and
-    /// clouds may drift: nobody sees them do so.
+    /// clouds and wisps may drift: nobody sees them do so.
     pub fn stirs(&self, later: &Scene) -> Option<Stir> {
         let env = |a: &Env, b: &Env| match (a, b) {
             (Env::Sky(a), Env::Sky(b)) => Sky { drift: a.drift, ..b.clone() } == *a,
             _ => a.same(b),
         };
+        let haze = |a: Haze, b: Haze| a == Haze { drift: a.drift, ..b };
         let changed = |a: &[Item], b: &[Item]| a.len() != b.len() || !a.iter().zip(b).all(|(a, b)| a.same(b));
         if !self.volumes.is_empty() || !later.volumes.is_empty() {
             Some(Stir::Smoke)
@@ -95,7 +96,7 @@ impl Scene {
             Some(Stir::Camera)
         } else if self.items.iter().chain(&later.items).any(Item::changes) || changed(&self.items, &later.items) {
             Some(Stir::Things)
-        } else if self.lights != later.lights || !env(&self.env, &later.env) || self.haze != later.haze {
+        } else if self.lights != later.lights || !env(&self.env, &later.env) || self.haze.zip(later.haze).is_none_or(|(a, b)| !haze(a, b)) && self.haze != later.haze {
             Some(Stir::Light)
         } else {
             None

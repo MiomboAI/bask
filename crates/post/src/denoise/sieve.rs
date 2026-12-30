@@ -27,6 +27,13 @@ const FACING: f32 = 48.0;
 /// The part of the distance by which depths may differ, beyond what a surface
 /// that runs on would bring.
 const NEAR: f32 = 0.01;
+/// Pixels on an outline show a little of what is on both sides of it and are like
+/// none of their neighbours. When these are clean, so many more rounds give such a
+/// pixel the light of those that it is most like.
+const MENDED: usize = 2;
+/// A pixel is one of those if a smaller share of the eight around it is like it.
+/// Along a straight outline those next to it have three.
+const KIN: f32 = 0.3;
 /// Reflectance below which a surface tells nothing about the light on it.
 const BLACK: f32 = 1e-3;
 
@@ -35,8 +42,9 @@ const TAPS: usize = 9;
 
 /// Weights for the light of one kind.
 struct Mesh {
-    /// By rounds: for every line those of the first tap, then of the next.
-    rounds: Vec<Vec<f32>>,
+    /// By rounds: how far apart neighbours are, and for every line the weights of
+    /// the first tap, then of the next.
+    rounds: Vec<(usize, Vec<f32>)>,
     /// What the light is to be multiplied by in the end: the reflectance of the
     /// pixel over what the averaged light has met.
     over: [Vec<f32>; 3],
@@ -55,6 +63,8 @@ struct Guides {
     depth: Vec<f32>,
     /// By how much the depth of a pixel changes to the right and downwards.
     slope: [Vec<f32>; 2],
+    /// Whether it is on an outline, from 0 to 1.
+    lone: Vec<f32>,
 }
 
 type Plane3 = [Vec<f32>; 3];
@@ -105,21 +115,22 @@ impl Guides {
         let (w, h, depth) = (f.w, f.h, &f.guides.depth);
         // The smaller step of those to both sides: the other may lead over an edge.
         let slope = [(1, 0), (0, 1)].map(|(dx, dy)| {
-            par::map(h, |y| {
-                let step = |x: usize| {
-                    let i = y * w + x;
-                    let next = (x + dx < w && y + dy < h).then(|| depth[i + dy * w + dx] - depth[i]);
-                    let last = (x >= dx && y >= dy).then(|| depth[i] - depth[i - dy * w - dx]);
-                    match (last, next) {
-                        (Some(a), Some(b)) => if a.abs() < b.abs() { a } else { b },
-                        (a, b) => a.or(b).unwrap_or(0.0),
-                    }
-                };
-                (0..w).map(step).collect::<Vec<_>>()
+            by_lines(w, h, |x, y| {
+                let i = y * w + x;
+                let next = (x + dx < w && y + dy < h).then(|| depth[i + dy * w + dx] - depth[i]);
+                let last = (x >= dx && y >= dy).then(|| depth[i] - depth[i - dy * w - dx]);
+                match (last, next) {
+                    (Some(a), Some(b)) => if a.abs() < b.abs() { a } else { b },
+                    (a, b) => a.or(b).unwrap_or(0.0),
+                }
             })
-            .concat()
         });
-        Guides { normal: f.guides.normal.iter().map(|n| *n / n.len().max(1e-6)).collect(), depth: depth.clone(), slope }
+        let mut g = Guides { normal: f.guides.normal.iter().map(|n| *n / n.len().max(1e-6)).collect(), depth: depth.clone(), slope, lone: vec![] };
+        g.lone = by_lines(w, h, |x, y| {
+            let like: f32 = around(x, y, 1, w, h).filter(|n| n.tap != TAPS / 2).map(|n| (-g.apart(y * w + x, n.at, n.off)).exp()).sum();
+            (1.0 - like / (KIN * (TAPS - 1) as f32)).max(0.0)
+        });
+        g
     }
 
     /// How little the pixels `i` and `k` have in common, `k` lying `(dx, dy)`
@@ -143,30 +154,42 @@ impl Mesh {
         let mut var: Vec<f32> = (0..n).map(|i| var[i] / 3.0 / bright[i].powi(2)).collect();
         let mut met = planes(met);
         let mut rounds = vec![];
-        for round in 0..ROUNDS[kind] {
-            let step = 1usize << round;
+        // What is black says little, and that loudly.
+        let trust = |k: usize| (bright[k] / BLACK - 1.0).clamp(1e-3, 1.0);
+        let steps = (0..ROUNDS[kind]).map(|r| 1usize << r).chain([1; MENDED]);
+        for (round, step) in steps.enumerate() {
             let calm = even(&var, w, h);
-            let weights: Vec<f32> = par::map(h, |y| {
+            let weigh = |x: usize, y: usize, row: &mut [f32]| {
+                let i = y * w + x;
+                let far = NOISE[kind] * calm[i].sqrt() + SAME * now[i].abs() + 1e-9;
+                around(x, y, step, w, h).for_each(|n| {
+                    let off = guides.apart(i, n.at, n.off) + (now[n.at] - now[i]).abs() / far;
+                    row[n.tap * w + x] = if n.tap == TAPS / 2 { n.near } else { n.near * trust(n.at) * (-off).exp() };
+                });
+            };
+            let mend = |x: usize, y: usize, row: &mut [f32]| {
+                let i = y * w + x;
+                row[TAPS / 2 * w + x] = 1.0 - guides.lone[i];
+                if guides.lone[i] == 0.0 {
+                    return;
+                }
+                let others = || around(x, y, step, w, h).filter(|n| n.tap != TAPS / 2);
+                let off = |n: &Next| guides.apart(i, n.at, n.off);
+                let least = others().map(|n| off(&n)).fold(f32::INFINITY, f32::min).max(1e-3);
+                let mut sum = 1e-9;
+                others().for_each(|n| {
+                    let v = n.near * trust(n.at) * (1.05 - guides.lone[n.at]) * (-off(&n) / least).exp();
+                    row[n.tap * w + x] = v;
+                    sum += v;
+                });
+                others().for_each(|n| row[n.tap * w + x] *= guides.lone[i] / sum);
+            };
+            let weights = par::map(h, |y| {
                 let mut row = vec![0.0; TAPS * w];
                 for x in 0..w {
-                    let i = y * w + x;
-                    let far = NOISE[kind] * calm[i].sqrt() + SAME * now[i].abs() + 1e-9;
-                    let mut sum = 0.0;
-                    for (t, (dx, dy)) in taps().enumerate() {
-                        let (a, b) = (x as i32 + dx * step as i32, y as i32 + dy * step as i32);
-                        if a < 0 || b < 0 || a >= w as i32 || b >= h as i32 {
-                            continue;
-                        }
-                        let k = b as usize * w + a as usize;
-                        let near = [0.5, 0.25][dx.unsigned_abs() as usize] * [0.5, 0.25][dy.unsigned_abs() as usize];
-                        let off = guides.apart(i, k, ((dx * step as i32) as f32, (dy * step as i32) as f32)) + (now[k] - now[i]).abs() / far;
-                        // What is black says little, and that loudly.
-                        let trust = (bright[k] / BLACK - 1.0).clamp(1e-3, 1.0);
-                        let v = if t == TAPS / 2 { near } else { near * trust * (-off).exp() };
-                        row[t * w + x] = v;
-                        sum += v;
-                    }
-                    (0..TAPS).for_each(|t| row[t * w + x] /= sum);
+                    if round < ROUNDS[kind] { weigh(x, y, &mut row) } else { mend(x, y, &mut row) }
+                    let sum: f32 = (0..TAPS).map(|t| row[t * w + x]).sum();
+                    (0..TAPS).for_each(|t| row[t * w + x] /= sum.max(1e-30));
                 }
                 row
             })
@@ -174,7 +197,7 @@ impl Mesh {
             now = pass(&weights, &now, w, h, step, |v| v);
             var = pass(&weights, &var, w, h, step, |v| v * v);
             met = met.map(|m| pass(&weights, &m, w, h, step, |v| v));
-            rounds.push(weights);
+            rounds.push((step, weights));
         }
         let shown = planes(shown);
         let over = from_fn(|c| shown[c].iter().zip(&met[c]).map(|(s, m)| if *m > 0.0 { s / m } else { 0.0 }).collect());
@@ -183,8 +206,8 @@ impl Mesh {
 
     fn filter(&self, light: Plane3, w: usize, h: usize) -> Plane3 {
         let mut light = light;
-        for (round, weights) in self.rounds.iter().enumerate() {
-            light = light.map(|c| pass(weights, &c, w, h, 1 << round, |v| v));
+        for (step, weights) in &self.rounds {
+            light = light.map(|c| pass(weights, &c, w, h, *step, |v| v));
         }
         light
     }
@@ -193,6 +216,30 @@ impl Mesh {
 /// Steps to the neighbours, the pixel itself in the middle.
 fn taps() -> impl Iterator<Item = (i32, i32)> {
     (0..TAPS as i32).map(|t| (t % 3 - 1, t / 3 - 1))
+}
+
+/// A pixel that another is averaged with.
+struct Next {
+    tap: usize,
+    at: usize,
+    /// How far it is, in pixels, and what it counts for that is so far.
+    off: (f32, f32),
+    near: f32,
+}
+
+/// The pixel `(x, y)` and those `step` from it, as far as there are any.
+fn around(x: usize, y: usize, step: usize, w: usize, h: usize) -> impl Iterator<Item = Next> {
+    taps().enumerate().filter_map(move |(tap, (dx, dy))| {
+        let (a, b) = (x as i32 + dx * step as i32, y as i32 + dy * step as i32);
+        let inside = a >= 0 && b >= 0 && a < w as i32 && b < h as i32;
+        let near = [0.5, 0.25][dx.unsigned_abs() as usize] * [0.5, 0.25][dy.unsigned_abs() as usize];
+        inside.then(|| Next { tap, at: b as usize * w + a as usize, off: ((dx * step as i32) as f32, (dy * step as i32) as f32), near })
+    })
+}
+
+/// One number for every pixel.
+fn by_lines(w: usize, h: usize, of: impl Fn(usize, usize) -> f32 + Sync) -> Vec<f32> {
+    par::map(h, |y| (0..w).map(|x| of(x, y)).collect::<Vec<_>>()).concat()
 }
 
 /// Average by `weights`, of which `by` tells what they count for.
@@ -220,13 +267,8 @@ fn pass(weights: &[f32], v: &[f32], w: usize, h: usize, step: usize, by: impl Fn
 fn even(v: &[f32], w: usize, h: usize) -> Vec<f32> {
     let k = [0.25, 0.5, 0.25];
     let near = |x: usize, n: usize| [x.saturating_sub(1), x, (x + 1).min(n - 1)];
-    par::map(h, |y| {
-        let rows = near(y, h);
-        (0..w).map(|x| {
-            let cols = near(x, w);
-            (0..TAPS).map(|t| k[t / 3] * k[t % 3] * v[rows[t / 3] * w + cols[t % 3]]).sum()
-        })
-        .collect::<Vec<f32>>()
+    by_lines(w, h, |x, y| {
+        let (rows, cols) = (near(y, h), near(x, w));
+        (0..TAPS).map(|t| k[t / 3] * k[t % 3] * v[rows[t / 3] * w + cols[t % 3]]).sum()
     })
-    .concat()
 }
