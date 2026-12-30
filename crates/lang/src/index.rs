@@ -62,7 +62,10 @@ const fn found() -> ([Passage; MOST], usize) {
 }
 
 const fn next_line(text: &[u8], mut at: usize) -> usize {
-    while at < text.len() && text[at] != b'\n' {
+    // The search is spent almost wholly in this loop, and the compiler, which carries it out,
+    // would take twice as long with a call in it.
+    let end = text.len();
+    while at < end && text[at] != b'\n' {
         at += 1;
     }
     at + 1
