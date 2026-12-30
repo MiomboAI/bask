@@ -21,6 +21,9 @@ pub struct Grain {
     own: HashMap<u64, f32>,
     usual: f32,
     lots: Vec<Lot>,
+    /// Nobody has looked yet, and whether something waits for that.
+    first: bool,
+    waits: bool,
 }
 
 /// Boxes around what a statement has made, at most.
@@ -38,7 +41,14 @@ struct Lot {
 impl Grain {
     /// For a first look at what there is.
     pub fn rough() -> Grain {
-        Grain { usual: ROUGH, ..Grain::default() }
+        Grain { usual: ROUGH, first: true, ..Grain::default() }
+    }
+
+    /// Whether something can wait until it is known what there is: what grows for the lens of a shot takes long and tells nothing
+    /// about how near everything else is.
+    pub fn waits(&mut self) -> bool {
+        self.waits |= self.first;
+        self.first
     }
 
     /// What is made from here on belongs to the statement `id`.
@@ -72,9 +82,10 @@ impl Grain {
     }
 
     /// Whatever `sees` tells of a box in which something is, namely how far from its place its surface could be before anybody
-    /// saw it, everything is made like that from now on. Returns whether anything has to be made again for it.
+    /// saw it, everything is made like that from now on. Returns whether anything has to be made again for it, or has waited.
     pub fn suit(&mut self, sees: impl Fn(&Aabb) -> f32) -> bool {
         let lots = std::mem::take(&mut self.lots);
+        self.first = false;
         self.own = lots.iter().map(|l| (l.id, l.leeway)).collect();
         for l in &lots {
             // In steps, so that things of a kind that are about as far away are made only once.
@@ -83,7 +94,7 @@ impl Grain {
             // Who sees everything has it as a film does.
             *own = if least > 0.0 { own.min((0.5 * (2.0 * least.log2()).floor()).exp2()) } else { 0.0 };
         }
-        lots.iter().any(|l| self.own[&l.id] < l.leeway)
+        std::mem::take(&mut self.waits) || lots.iter().any(|l| self.own[&l.id] < l.leeway)
     }
 
     /// What was made with this leeway is kept apart from the same thing as fine as in a film.
@@ -128,10 +139,13 @@ mod tests {
             g.key(7)
         };
         assert!(key(0.030) == key(0.031) && key(0.030) != key(0.05));
+        // What waits for the first look is there at the second.
+        let mut g = Grain::rough();
+        assert!(g.waits() && g.suit(|_| 9.0) && !g.waits() && !g.suit(|_| 9.0));
         // A film knows nothing of all this.
         let mut film = Grain::default();
         film.begin(1);
-        assert!(film.leeway == 0.0 && film.key(7) == 7 && !film.suit(|_| 0.001));
+        assert!(film.leeway == 0.0 && film.key(7) == 7 && !film.waits() && !film.suit(|_| 0.001));
         // Nor does who wants to see every triangle.
         let (again, mut g) = seen(0.0, 9.0);
         g.begin(1);

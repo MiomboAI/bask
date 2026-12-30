@@ -272,13 +272,16 @@ impl Builder<'_> {
     /// Turn all wishes of `g` into pieces.
     pub(crate) fn grow(&mut self, g: &mut Group, now: &Conditions) -> Result<()> {
         let vistas = std::mem::take(&mut g.vistas);
+        if !vistas.is_empty() && self.cache.grain.waits() {
+            return Ok(());
+        }
         let soil = Soil::of(&vistas, now.view);
         for v in &vistas {
             let mut raise = |b: &mut Self| match &v.wish {
                 Wish::Land(l) => b.raise_land(l, v, &soil.end, now.view).map(|p| g.pieces.push(p)),
                 Wish::Sea(s) => b.raise_sea(s, v, &soil, now).map(|p| g.pieces.extend(p)),
-                Wish::Sown(s) => b.raise_sown(s, v, &soil, now, g),
-                Wish::Falling(f) => b.raise_falling(f, v, &soil, now, g),
+                Wish::Sown(s) => b.in_full(|b| b.raise_sown(s, v, &soil, now, g)),
+                Wish::Falling(f) => b.in_full(|b| b.raise_falling(f, v, &soil, now, g)),
             };
             match &v.by {
                 Some((name, at)) => self.on_behalf(name, *at, raise)?,
@@ -286,5 +289,14 @@ impl Builder<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Make things as fine as a film has them: where the copies of a thing are, and how many, depends on how fine it is, and nobody
+    /// should look for a tree where the film has none.
+    fn in_full<T>(&mut self, make: impl FnOnce(&mut Self) -> T) -> T {
+        let leeway = std::mem::take(&mut self.cache.grain.leeway);
+        let made = make(self);
+        self.cache.grain.leeway = leeway;
+        made
     }
 }

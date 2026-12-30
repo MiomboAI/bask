@@ -283,6 +283,21 @@ fn nothing_falls_through_the_ground() {
     assert!(low > -450.0 && low < 20.0, "{low}");
 }
 
+/// Who looks at shapes only finds every stone and every flake where the film has it, however coarse the rest may be. Only
+/// where a stone all but touches what stands there can it be that one of the two has it and the other has not.
+#[test]
+fn what_grows_and_falls_is_the_same_without_light() {
+    let src = format!("{AIR}def stone h=9\n  ball h/2\nland p.x*.1\nsow stone every 20 to 12m sway 0\nfall bit every 50 to 5m\nball 10 at -24,0\n{VIEW}");
+    let (film, t) = (Film::compile(&src).unwrap(), 1.0);
+    let lit = film.stage(0, Cache::default()).unwrap().scene_between(t, t).unwrap();
+    let plain = film.shapes(0, t, &mut Cache::default(), |_: &Scene| |_: &em_base::Aabb| 1.0).unwrap().scene;
+    assert!(lit.items.len() > 200 && lit.items.len() == plain.items.len(), "{} and {} things", lit.items.len(), plain.items.len());
+    for (a, b) in lit.items.iter().zip(&plain.items) {
+        // Only the ball may lie a little lower, being no longer quite round.
+        assert!(a.id == b.id && (a.xf[0].o - b.xf[0].o).len() < 0.2, "{:?} and {:?}", a.xf[0].o, b.xf[0].o);
+    }
+}
+
 /// Fog in which one sees no more than a few steps still has daylight in it.
 #[test]
 fn the_sun_gets_through_any_fog() {

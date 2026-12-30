@@ -287,7 +287,7 @@ impl Builder<'_> {
         } else {
             (net, spacing, rise, vec![])
         };
-        Ok(Swell { surf, tall, rise, waves, mat, spacing, net: Arc::new(Shape::new(net)) })
+        Ok(Swell { surf, tall, rise, waves, mat, spacing, net: Arc::new(Shape::new(net).roughly(self.cache.grain.leeway > 0.0)) })
     }
 
     /// The water while the shutter is open.
