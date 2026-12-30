@@ -2,6 +2,7 @@
 
 use crate::noise;
 use crate::program::{Inst, Op, Program};
+use em_base::hash::Map;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -213,10 +214,10 @@ enum Node {
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
     nodes: Vec<Node>,
-    index: HashMap<Node, N>,
+    index: Map<Node, N>,
     /// Which nodes depend on a place, and which on a pattern.
     reads: Vec<[bool; 2]>,
-    derivs: HashMap<(N, For), Rc<HashMap<N, N>>>,
+    derivs: HashMap<(N, For), Rc<Map<N, N>>>,
     bends: HashMap<N, Bend>,
 }
 
@@ -452,21 +453,22 @@ impl Graph {
     }
 
     /// The derivative with respect to input `x`, if there is one.
-    fn toward(&self, by: &HashMap<N, N>, x: Input) -> Option<N> {
+    fn toward(&self, by: &Map<N, N>, x: Input) -> Option<N> {
         self.index.get(&Node::In(x)).and_then(|i| by.get(i)).copied()
     }
 
     /// Derivatives of `n` with respect to everything it reads, in one sweep
     /// from the result back to its inputs: a field has one value and many
     /// inputs, so this shares nearly all of the work between them.
-    fn derivatives(&mut self, n: N, what: For) -> Rc<HashMap<N, N>> {
+    fn derivatives(&mut self, n: N, what: For) -> Rc<Map<N, N>> {
         if let Some(d) = self.derivs.get(&(n, what)) {
             return d.clone();
         }
-        let mut by: HashMap<N, N> = HashMap::from([(n, self.k(1.0))]);
+        let mut by: Vec<Option<N>> = vec![None; n.0 as usize + 1];
+        by[n.0 as usize] = Some(self.k(1.0));
         // Nodes come after their operands.
         for i in (0..=n.0).rev().map(N) {
-            let Some(&d) = by.get(&i) else { continue };
+            let Some(d) = by[i.0 as usize] else { continue };
             if self.is_end(i, what) {
                 continue;
             }
@@ -476,14 +478,14 @@ impl Graph {
                 if !hangs || self.constant(part) == Some(0.0) {
                     continue;
                 }
-                let sum = match by.get(&a) {
-                    Some(&s) => self.sum(s, part),
+                let sum = match by[a.0 as usize] {
+                    Some(s) => self.sum(s, part),
                     None => part,
                 };
-                by.insert(a, sum);
+                by[a.0 as usize] = Some(sum);
             }
         }
-        let by = Rc::new(by);
+        let by = Rc::new((0..).map(N).zip(by).filter_map(|(i, d)| Some((i, d?))).collect::<Map<N, N>>());
         self.derivs.insert((n, what), by.clone());
         by
     }

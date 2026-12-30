@@ -1,8 +1,9 @@
 //! Indexed triangle meshes.
 
 use crate::Spring;
+use em_base::hash::Map;
 use em_base::{Aabb, Xf, V3};
-use std::collections::HashMap;
+use std::array::from_fn;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
@@ -22,7 +23,25 @@ pub struct Mesh {
     pub springs: Arc<Vec<Spring>>,
 }
 
+const NONE: u32 = u32::MAX;
+
+/// What is in the very same place.
+pub(crate) fn exactly(p: V3) -> [u32; 3] {
+    [p.x, p.y, p.z].map(|c| (c + 0.0).to_bits())
+}
+
+/// What is in the same place but for rounding.
+pub(crate) fn nearly(p: V3) -> [u32; 3] {
+    exactly(p.map(|c| (c * 1e4).round()))
+}
+
 impl Mesh {
+    /// For every vertex the number of the first one in the same place.
+    pub(crate) fn welded(&self, place: impl Fn(V3) -> [u32; 3]) -> Vec<u32> {
+        let mut seen: Map<[u32; 3], u32> = Map::with_capacity_and_hasher(self.p.len(), Default::default());
+        self.p.iter().zip(0..).map(|(p, i)| *seen.entry(place(*p)).or_insert(i)).collect()
+    }
+
     /// Extent over the whole shutter interval.
     pub fn bounds(&self) -> Aabb {
         let mut b = Aabb::EMPTY;
@@ -88,7 +107,6 @@ impl Mesh {
 
     /// The triangles that `keep` picks by their numbers, and their corners.
     pub fn part(&self, keep: impl Fn(usize) -> bool) -> Mesh {
-        const NONE: u32 = u32::MAX;
         let mut to = vec![NONE; self.p.len()];
         let mut out = Mesh::default();
         for t in (0..self.tri.len()).filter(|&t| keep(t)) {
@@ -144,43 +162,57 @@ impl Mesh {
     /// meet at more than `crease` radians. Coincident vertices are treated as
     /// one, so generators need not weld.
     pub fn smooth(&mut self, crease: f32) {
-        let key = |p: V3| [p.x, p.y, p.z].map(|c| ((c * 1e4).round() + 0.0).to_bits());
-        let mut group: HashMap<[u32; 3], Vec<(u32, u32)>> = HashMap::new();
-        for (t, tri) in self.tri.iter().enumerate() {
-            for k in 0..3 {
-                group.entry(key(self.p[tri[k] as usize])).or_default().push((t as u32, k as u32));
-            }
+        let weld = self.welded(nearly);
+        // The corners in each place one after the other.
+        let place = |c: usize| weld[self.tri[c / 3][c % 3] as usize] as usize;
+        let corners = 0..self.tri.len() * 3;
+        let mut start = vec![0u32; self.p.len() + 1];
+        corners.clone().for_each(|c| start[place(c) + 1] += 1);
+        (1..start.len()).for_each(|i| start[i] += start[i - 1]);
+        let (mut end, mut all) = (start.clone(), vec![0u32; corners.len()]);
+        for c in corners.clone() {
+            let at = &mut end[place(c)];
+            all[*at as usize] = c as u32;
+            *at += 1;
         }
         let face: Vec<V3> = (0..self.tri.len()).map(|t| self.face_normal(t, 0.0).norm()).collect();
+        // What each of them has to say about the normals around it.
+        let say: Vec<V3> = corners.map(|c| face[c / 3] * self.corner_angle(c / 3, c % 3)).collect();
         let cos = crease.cos();
-        let mut corner = vec![V3::ZERO; self.tri.len() * 3];
-        for g in group.values() {
-            for &(t, k) in g {
-                let f = face[t as usize];
+        let mut normal = vec![V3::ZERO; all.len()];
+        for g in start.windows(2).map(|w| &all[w[0] as usize..w[1] as usize]) {
+            for &c in g {
+                let f = face[c as usize / 3];
                 let mut n = V3::ZERO;
-                for &(t2, k2) in g {
-                    let f2 = face[t2 as usize];
-                    if f.dot(f2) >= cos {
-                        n += f2 * self.corner_angle(t2 as usize, k2 as usize);
+                for &other in g {
+                    if f.dot(face[other as usize / 3]) >= cos {
+                        n += say[other as usize];
                     }
                 }
-                corner[(t * 3 + k) as usize] = if n.len2() > 1e-20 { n.norm() } else { f };
+                normal[c as usize] = if n.len2() > 1e-20 { n.norm() } else { f };
             }
         }
         // Re-index: one vertex per distinct (old vertex, normal).
         let mut out = Mesh { slot: std::mem::take(&mut self.slot), ..Mesh::default() };
-        let mut seen: HashMap<(u32, [i32; 3]), u32> = HashMap::new();
+        // The last that was made of each old vertex, and the one made of the same before it.
+        let (mut last, mut before): (Vec<u32>, Vec<(u32, [i32; 3])>) = (vec![NONE; self.p.len()], vec![]);
         for (t, tri) in self.tri.iter().enumerate() {
-            let mut nt = [0; 3];
-            for k in 0..3 {
-                let (v, n) = (tri[k], corner[t * 3 + k]);
+            let new = from_fn(|k| {
+                let (v, n) = (tri[k] as usize, normal[t * 3 + k]);
                 let q = [n.x, n.y, n.z].map(|c| (c * 1024.0).round() as i32);
-                nt[k] = *seen.entry((v, q)).or_insert_with(|| {
-                    out.motion.extend(self.motion.get(v as usize));
-                    out.push(self.p[v as usize], n, self.uv[v as usize])
-                });
-            }
-            out.tri.push(nt);
+                let mut i = last[v];
+                while i != NONE && before[i as usize].1 != q {
+                    i = before[i as usize].0;
+                }
+                if i == NONE {
+                    i = out.push(self.p[v], n, self.uv[v]);
+                    out.motion.extend(self.motion.get(v));
+                    before.push((last[v], q));
+                    last[v] = i;
+                }
+                i
+            });
+            out.tri.push(new);
         }
         *self = out;
     }
@@ -191,6 +223,36 @@ mod tests {
     use super::*;
     use crate::shapes;
     use em_base::v3;
+
+    /// Every corner gets the normal of the faces around it that it goes on into, however
+    /// many vertices there are in its place, and corners share a vertex where they share that.
+    #[test]
+    fn normals_are_those_of_all_faces_that_go_on_into_each_other() {
+        const CREASE: f32 = 0.6;
+        let mut m = shapes::lathe(&[(0.0, 0.0), (1.0, 0.0), (1.2, 2.0), (1.0, 2.6), (0.0, 2.7)], 14);
+        m.append(&shapes::rounded_box(v3(2.0, 1.0, 1.5), 0.2, 2));
+        m.motion = m.p.iter().map(|p| v3(p.y, 0.0, 1.0)).collect();
+        m.slot = (0..m.tri.len()).map(|t| (t % 5) as u8).collect();
+        let old = m.clone();
+        m.smooth(CREASE);
+        assert_eq!((m.tri.len(), &m.slot, m.motion.len()), (old.tri.len(), &old.slot, m.p.len()));
+        let corners = || (0..old.tri.len()).flat_map(|t| (0..3).map(move |k| (t, k)));
+        let face = |t: usize| old.face_normal(t, 0.0).norm();
+        let mut made = std::collections::BTreeSet::new();
+        for (t, k) in corners() {
+            let (v, was) = (m.tri[t][k] as usize, old.tri[t][k] as usize);
+            assert_eq!((m.p[v], m.uv[v], m.motion[v]), (old.p[was], old.uv[was], old.motion[was]));
+            let mut n = V3::ZERO;
+            for (t2, k2) in corners().filter(|&(t2, k2)| (old.p[old.tri[t2][k2] as usize] - old.p[was]).len() < 1e-5) {
+                if face(t).dot(face(t2)) >= CREASE.cos() {
+                    n += face(t2) * old.corner_angle(t2, k2);
+                }
+            }
+            assert!((m.n[v] - n.norm()).len() < 2e-3, "corner {k} of {t}");
+            made.insert((was, exactly(m.n[v].map(|c| (c * 1024.0).round()))));
+        }
+        assert_eq!(made.len(), m.p.len(), "one vertex for each place and normal");
+    }
 
     /// Editing a deforming mesh gives the same triangles, at the end of the
     /// shutter interval as at its start, as editing the two poses by hand.

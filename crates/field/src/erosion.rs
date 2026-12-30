@@ -8,7 +8,7 @@
 //! foot. The piece is a square that goes on on its other side, so land made of
 //! it has no end. Lengths count in mountains, heights in the highest of them.
 
-use em_base::{hash, Fx8};
+use em_base::{hash, Fx8, Ix8, LANES};
 use std::f32::consts::TAU;
 
 /// Mountains along each side of the piece.
@@ -159,11 +159,12 @@ impl Land {
         (z & last) << self.n.trailing_zeros() | (x & last)
     }
 
-    /// Way to neighbour `k`, a little longer or shorter each time: on a
-    /// perfect net water would run in eight directions only.
-    fn way(&self, i: usize, k: usize, time: u32) -> f32 {
-        let r = hash::unit(hash::combine(i as u32 * 8 + k as u32, time));
-        self.cell() * if k % 2 == 0 { 1.0 } else { 1.414 } * (0.7 + 0.6 * r)
+    /// Way from each of eight points to its neighbour `k`, a little longer or
+    /// shorter each time: on a perfect net water would run in eight directions
+    /// only.
+    fn way(&self, i: Ix8, k: usize, time: u32) -> Fx8 {
+        let r = hash::unit8(hash::combine8(i.shl::<3>() + Ix8::splat(k as i32), time));
+        (r * 0.6 + 0.7) * (self.cell() * if k % 2 == 0 { 1.0 } else { 1.414 })
     }
 
     /// Fill what has no way out, and tell for every point where it drains to.
@@ -200,18 +201,33 @@ impl Land {
 
     /// The steepest way down from every point.
     fn drain(&self, time: u32) -> Vec<u32> {
+        let (n, zero) = (self.n, Fx8::zero());
+        let within = |v: Ix8| v & Ix8::splat(n as i32 - 1);
         let row = |z: usize| {
-            let down = |i: usize| {
-                if self.rests(i) {
-                    return i as u32;
+            // The rows before it, there and after it, each with what follows on either side.
+            let near = [n - 1, 0, 1].map(|dz| {
+                let row = &self.h[(z + dz) % n * n..][..n];
+                [&row[n - 1..], row, &row[..1]].concat()
+            });
+            let mut to = vec![0; n];
+            for x in (0..n).step_by(LANES) {
+                let over = Ix8::from_array(std::array::from_fn(|l| (x + l) as i32));
+                let i = Ix8::splat((z * n) as i32) + over;
+                let here = Fx8::load(&near[1][x + 1..]);
+                let (mut most, mut down) = (zero, i);
+                for (k, (dx, dz)) in AROUND.into_iter().enumerate() {
+                    let there = Fx8::load(&near[1_usize.wrapping_add_signed(dz)][(x + 1).wrapping_add_signed(dx)..]);
+                    let fall = (here - there) / self.way(i, k, time);
+                    // Of two that are as steep it is the later one.
+                    let steeper = fall.gt(zero) & fall.ge(most);
+                    let beside = within(Ix8::splat(z as i32 + dz as i32)) * Ix8::splat(n as i32) + within(over + Ix8::splat(dx as i32));
+                    (most, down) = (steeper.select(fall, most), steeper.select_int(beside, down));
                 }
-                let fall = |k: usize| (self.h[i] - self.h[self.beside(i, k)]) / self.way(i, k, time);
-                let best = (0..8).map(|k| (fall(k), k)).max_by(|a, b| a.0.total_cmp(&b.0)).expect("eight neighbours");
-                if best.0 > 0.0 { self.beside(i, best.1) as u32 } else { i as u32 }
-            };
-            (z * self.n..(z + 1) * self.n).map(down).collect::<Vec<_>>()
+                Fx8::load(&self.lift[z * n + x..]).le(zero).select_int(i, down).store(&mut to[x..]);
+            }
+            to
         };
-        em_base::par::map(self.n, row).concat()
+        em_base::par::map(n, row).concat()
     }
 
     /// How high point `i` may be if the land is to fall by no more than `fall`
@@ -301,4 +317,37 @@ pub fn worn() -> (usize, Vec<f32>) {
         }
     }
     (land.n, land.bent())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Eight points at a time find the way down that each of them finds by itself, also
+    /// across the sides of the piece.
+    #[test]
+    fn water_runs_down_the_steepest_way() {
+        let mut land = Land::new(16);
+        // A terrace, where nothing is steeper than anything else.
+        land.h[70..75].fill(0.5);
+        land.h[86..91].fill(0.5);
+        let mut kinds = [0; 3];
+        for time in 1..4 {
+            for (i, to) in land.drain(time).into_iter().enumerate() {
+                let mut best = (0.0, i);
+                for k in 0..8 {
+                    let r = hash::unit(hash::combine(i as u32 * 8 + k as u32, time));
+                    let way = land.cell() * if k % 2 == 0 { 1.0 } else { 1.414 } * (0.7 + 0.6 * r);
+                    let fall = (land.h[i] - land.h[land.beside(i, k)]) / way;
+                    if fall > 0.0 && fall >= best.0 {
+                        best = (fall, land.beside(i, k));
+                    }
+                }
+                let want = if land.rests(i) { i } else { best.1 };
+                assert_eq!(to as usize, want, "from {i}");
+                kinds[if land.rests(i) { 0 } else { 1 + (want != i) as usize }] += 1;
+            }
+        }
+        assert!(kinds.iter().all(|k| *k > 5), "{kinds:?}");
+    }
 }

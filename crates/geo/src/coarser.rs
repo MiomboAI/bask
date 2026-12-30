@@ -7,10 +7,13 @@
 //! left out in turn, and those that stay grow until they cover the area of all
 //! [Cook and others 2007].
 
-use crate::mesh::Mesh;
+use crate::mesh::{exactly, Mesh};
+use em_base::hash::Map;
 use em_base::{hash, par, V3};
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
+use std::ops::Range;
+use std::rc::Rc;
 
 /// A part has at least this many triangles.
 const LEAST: f32 = 4.0;
@@ -27,47 +30,79 @@ const BATCH: usize = 16;
 
 type Tri = [u32; 3];
 
+/// A part of a mesh that stays: which one, how many triangles are to be left of it, and
+/// what area it is to cover.
+struct Stays {
+    part: usize,
+    want: usize,
+    area: f32,
+}
+
 impl Mesh {
     /// As if made from triangles `k` times as wide and `k * k` times fewer.
     /// `lot` decides which of the small parts stay.
     pub fn coarser(&self, k: f32, lot: u64) -> Mesh {
-        if k <= 1.0 || self.tri.is_empty() {
-            return self.clone();
+        self.all_coarser(&[k], lot).swap_remove(0)
+    }
+
+    /// The same for several `k`. To join corners takes nearly all the time, and
+    /// whatever is joined for one `k` is joined for every larger one as well.
+    pub fn all_coarser(&self, ks: &[f32], lot: u64) -> Vec<Mesh> {
+        let same = |k: f32| k <= 1.0 || self.tri.is_empty();
+        if ks.iter().all(|k| same(*k)) {
+            return vec![self.clone(); ks.len()];
         }
         let area = |t: usize| 0.5 * self.face_normal(t, 0.0).len();
         let parts: Vec<_> = parts(self).into_iter().map(|part| (part.iter().map(|&t| area(t)).sum::<f32>(), part)).collect();
-        let sum = |parts: &[(f32, Vec<usize>)]| parts.iter().map(|p| p.0).sum::<f32>();
-        // Area of the new triangles, and the least a part must have.
-        let unit = (k * k * sum(&parts) / self.tri.len() as f32).max(1e-20);
-        let least = LEAST * unit;
-        let (small, large): (Vec<_>, Vec<_>) = parts.into_iter().partition(|p| p.0 < least);
-        // Triangles that stay, and how many are to be left with what area.
-        let mut jobs: Vec<(&[usize], f32, f32)> = large.iter().map(|(own, part)| (&part[..], own / unit, *own)).collect();
-        // Small parts in a row that have enough together send one by lot.
-        let all = sum(&small);
-        let stay = ((all / least).round() as u32).max(large.is_empty() as u32);
-        let (share, mut passed, mut sent) = (all / stay.max(1) as f32, 0.0, 0);
-        for (own, part) in &small {
-            passed += own;
-            if sent < stay && passed >= (sent as f32 + hash::unit(hash::combine64(lot, sent as u64) as u32)) * share {
-                sent += 1;
-                jobs.push((part, LEAST, share));
-            }
-        }
-        let done = par::map(jobs.len().div_ceil(BATCH), |k| {
-            let these = &jobs[k * BATCH..((k + 1) * BATCH).min(jobs.len())];
-            let made = |&(part, want, area): &(&[usize], f32, f32)| Part::new(self, part).fewer(want as usize).covering(area);
-            these.iter().map(made).collect::<Vec<_>>()
+        let areas: Vec<f32> = parts.iter().map(|p| p.0).collect();
+        let stay: Vec<Vec<Stays>> = ks.iter().map(|&k| if same(k) { vec![] } else { staying(&areas, self.tri.len(), k, lot) }).collect();
+        // Everything that is to be made of a part, side by side.
+        let mut jobs: Vec<(usize, usize, usize)> = stay.iter().enumerate().flat_map(|(k, all)| all.iter().enumerate().map(move |(i, s)| (s.part, k, i))).collect();
+        jobs.sort_unstable();
+        let jobs: Vec<_> = jobs.chunk_by(|a, b| a.0 == b.0).collect();
+        let done = par::map(jobs.len().div_ceil(BATCH), |b| {
+            let these = &jobs[b * BATCH..((b + 1) * BATCH).min(jobs.len())];
+            let made = |job: &&[(usize, usize, usize)]| {
+                let part = Part::new(self, &parts[job[0].0].1);
+                let wants: Vec<usize> = job.iter().map(|&(_, k, i)| stay[k][i].want).collect();
+                let left = part.fewer(&wants);
+                job.iter().zip(left).map(|(&(_, k, i), tri)| (k, i, part.with(tri).covering(stay[k][i].area).mesh())).collect::<Vec<_>>()
+            };
+            these.iter().flat_map(made).collect::<Vec<_>>()
         });
-        let mut out = Mesh::default();
-        done.iter().flatten().for_each(|p| p.append_to(&mut out));
+        let mut done: Vec<_> = done.into_iter().flatten().collect();
+        done.sort_unstable_by_key(|d| (d.0, d.1));
+        let mut out: Vec<Mesh> = ks.iter().map(|&k| if same(k) { self.clone() } else { Mesh::default() }).collect();
+        done.iter().for_each(|(k, _, part)| out[*k].append(part));
         out
     }
 }
 
+/// Which parts stay in a mesh of `count` triangles that is made `k` times coarser, by the
+/// area of each.
+fn staying(areas: &[f32], count: usize, k: f32, lot: u64) -> Vec<Stays> {
+    // Area of the new triangles, and the least a part must have.
+    let unit = (k * k * areas.iter().sum::<f32>() / count as f32).max(1e-20);
+    let least = LEAST * unit;
+    let (small, large): (Vec<usize>, Vec<usize>) = (0..areas.len()).partition(|&p| areas[p] < least);
+    let mut stay: Vec<Stays> = large.iter().map(|&part| Stays { part, want: (areas[part] / unit) as usize, area: areas[part] }).collect();
+    // Small parts in a row that have enough together send one by lot.
+    let all = small.iter().map(|&p| areas[p]).sum::<f32>();
+    let many = ((all / least).round() as u32).max(large.is_empty() as u32);
+    let (share, mut passed, mut sent) = (all / many.max(1) as f32, 0.0, 0);
+    for part in small {
+        passed += areas[part];
+        if sent < many && passed >= (sent as f32 + hash::unit(hash::combine64(lot, sent as u64) as u32)) * share {
+            sent += 1;
+            stay.push(Stays { part, want: LEAST as usize, area: share });
+        }
+    }
+    stay
+}
+
 /// Triangles that hang together by their edges.
 fn parts(m: &Mesh) -> Vec<Vec<usize>> {
-    let at = welded(m);
+    let at = m.welded(exactly);
     let mut sides: Vec<(u32, u32, u32)> = vec![];
     for (t, c) in m.tri.iter().enumerate() {
         let [a, b, c] = c.map(|i| at[i as usize]);
@@ -86,7 +121,7 @@ fn parts(m: &Mesh) -> Vec<Vec<usize>> {
         let (a, b) = (find(&mut root, w[0].2), find(&mut root, w[1].2));
         root[a.max(b) as usize] = a.min(b);
     }
-    let (mut out, mut which) = (vec![], HashMap::new());
+    let (mut out, mut which) = (vec![], Map::default());
     for t in 0..m.tri.len() {
         let r = find(&mut root, t as u32);
         let i = *which.entry(r).or_insert_with(|| {
@@ -96,13 +131,6 @@ fn parts(m: &Mesh) -> Vec<Vec<usize>> {
         out[i].push(t);
     }
     out
-}
-
-/// One number for all vertices in the same place.
-fn welded(m: &Mesh) -> Vec<u32> {
-    let mut seen = HashMap::new();
-    let key = |p: &V3| [p.x, p.y, p.z].map(|c| (c + 0.0).to_bits());
-    m.p.iter().map(|p| { let n = seen.len() as u32; *seen.entry(key(p)).or_insert(n) }).collect()
 }
 
 /// Sum of the squared distances to some planes, by where one is.
@@ -135,10 +163,21 @@ struct Join {
     noted: [u32; 2],
 }
 
+impl Join {
+    /// Its cost, and after that its corners, as one whole number: a heap compares so often
+    /// that it must not have to guess how each comparison ends.
+    fn rank(&self) -> u128 {
+        // Sorts like `total_cmp`.
+        let bits = self.cost.to_bits() as i64;
+        let cost = (bits ^ ((bits >> 63) as u64 >> 1) as i64) as u64 ^ 1 << 63;
+        (cost as u128) << 64 | (self.from as u128) << 32 | self.to as u128
+    }
+}
+
 impl Ord for Join {
     fn cmp(&self, o: &Join) -> Ordering {
         // The cheapest is the greatest.
-        o.cost.total_cmp(&self.cost).then_with(|| (o.from, o.to).cmp(&(self.from, self.to)))
+        o.rank().cmp(&self.rank())
     }
 }
 impl PartialOrd for Join {
@@ -159,38 +198,42 @@ fn those_left(tri: &[(usize, Tri)], gone: &[bool]) -> Vec<(usize, Tri)> {
 
 /// One connected part. Its corners are places; which vertices of the mesh meet
 /// there is only asked in the end.
-#[derive(Clone)]
 struct Part<'a> {
-    mesh: &'a Mesh,
+    of: &'a Mesh,
     p: Vec<V3>,
-    vertices: Vec<Vec<u32>>,
+    vertices: Rc<Vec<Vec<u32>>>,
     /// Which triangle of the mesh each was, and its corners.
-    tri: Vec<(usize, Tri)>,
+    tri: Rc<Vec<(usize, Tri)>>,
 }
 
-impl Part<'_> {
-    fn new<'a>(mesh: &'a Mesh, of: &[usize]) -> Part<'a> {
-        let mut seen: HashMap<[u32; 3], u32> = HashMap::new();
-        let mut part = Part { mesh, p: vec![], vertices: vec![], tri: vec![] };
-        for &t in of {
-            let corner = mesh.tri[t].map(|v| {
-                let p = mesh.p[v as usize];
-                let i = *seen.entry([p.x, p.y, p.z].map(|c| (c + 0.0).to_bits())).or_insert_with(|| {
-                    part.p.push(p);
-                    part.vertices.push(vec![]);
-                    part.p.len() as u32 - 1
+impl<'a> Part<'a> {
+    fn new(of: &'a Mesh, these: &[usize]) -> Part<'a> {
+        let mut seen: Map<[u32; 3], u32> = Map::default();
+        let (mut places, mut vertices, mut tri): (Vec<V3>, Vec<Vec<u32>>, Vec<(usize, Tri)>) = Default::default();
+        for &t in these {
+            let corner = of.tri[t].map(|v| {
+                let p = of.p[v as usize];
+                let i = *seen.entry(exactly(p)).or_insert_with(|| {
+                    places.push(p);
+                    vertices.push(vec![]);
+                    places.len() as u32 - 1
                 });
-                let all = &mut part.vertices[i as usize];
+                let all = &mut vertices[i as usize];
                 if !all.contains(&v) {
                     all.push(v);
                 }
                 i
             });
             if corner[0] != corner[1] && corner[1] != corner[2] && corner[2] != corner[0] {
-                part.tri.push((t, corner));
+                tri.push((t, corner));
             }
         }
-        part
+        Part { of, p: places, vertices: Rc::new(vertices), tri: Rc::new(tri) }
+    }
+
+    /// The same with other triangles between its corners.
+    fn with(&self, tri: Rc<Vec<(usize, Tri)>>) -> Part<'a> {
+        Part { tri, p: self.p.clone(), vertices: self.vertices.clone(), ..*self }
     }
 
     /// Twice its area along the normal of a triangle.
@@ -203,20 +246,22 @@ impl Part<'_> {
         tri.iter().map(|t| 0.5 * self.normal(t.1).len()).sum()
     }
 
-    /// Join corners until no more than `want` triangles are left, or two, four
-    /// or more times as many if it would collapse with fewer.
-    fn fewer(mut self, want: usize) -> Self {
-        let mut marks: Vec<usize> = std::iter::successors(Some(want.max(1)), |w| Some(2 * w)).take_while(|w| *w < self.tri.len()).collect();
-        marks.reverse();
+    /// Its triangles once corners are joined until no more than each of `wants` are left,
+    /// or two, four or more times as many if it would collapse with fewer.
+    fn fewer(&self, wants: &[usize]) -> Vec<Rc<Vec<(usize, Tri)>>> {
+        let steps = |want: usize| std::iter::successors(Some(want.max(1)), |w| Some(2 * w)).take_while(|w| *w < self.tri.len());
+        // At how many triangles to look at what is left, and for which of them.
+        let mut marks: Vec<(usize, usize)> = wants.iter().enumerate().flat_map(|(i, &want)| steps(want).map(move |w| (w, i))).collect();
+        marks.sort_unstable_by(|a, b| b.cmp(a));
         let least = KEPT * self.area(&self.tri);
-        let mut best = None;
-        self.join(&marks, |left| {
+        let mut best = vec![self.tri.clone(); wants.len()];
+        self.join(&marks.iter().map(|m| m.0).collect::<Vec<_>>(), |these, left| {
             if self.area(&left) > least {
-                best = Some(left);
+                let left = Rc::new(left);
+                marks[these].iter().for_each(|m| best[m.1] = left.clone());
             }
         });
-        self.tri = best.unwrap_or(self.tri);
-        self
+        best
     }
 
     /// Cover `area`: joining cuts off what is round, and some parts stand for
@@ -229,29 +274,44 @@ impl Part<'_> {
         self
     }
 
-    /// What it takes away from the surface to move corner `a` to `b`.
-    fn cost(&self, tri: &[(usize, Tri)], loss: &[Loss], faces: &[Vec<u32>], a: u32, b: u32) -> f64 {
+    /// The same, and how long that is.
+    fn facing(&self, c: Tri) -> (V3, f32) {
+        let n = self.normal(c);
+        (n, n.len())
+    }
+
+    /// How to make one of two corners. Of the two ways only the cheaper one is ever taken:
+    /// nothing puts an end to it that would leave the other.
+    fn cheaper(&self, tri: &[(usize, Tri)], facing: &[(V3, f32)], loss: &[Loss], faces: &[Vec<u32>], now: &[u32], [a, b]: [u32; 2]) -> Join {
+        let way = |from: u32, to: u32| Join { cost: self.cost(tri, facing, loss, faces, from, to), from, to, noted: [now[from as usize], now[to as usize]] };
+        way(a, b).max(way(b, a))
+    }
+
+    /// What it takes away from the surface to move corner `a` to `b`. Each triangle comes with
+    /// its corners and with what `Part::facing` says of it, which is asked again and again.
+    fn cost(&self, tri: &[(usize, Tri)], facing: &[(V3, f32)], loss: &[Loss], faces: &[Vec<u32>], a: u32, b: u32) -> f64 {
         let mut all = loss[a as usize];
         all.add(&loss[b as usize]);
         let long = (self.p[a as usize] - self.p[b as usize]).len2() as f64;
-        let turns_over = faces[a as usize].iter().map(|&t| tri[t as usize].1).filter(|c| !c.contains(&b)).any(|c| {
-            let (old, new) = (self.normal(c), self.normal(c.map(|v| if v == a { b } else { v })));
-            old.dot(new) <= 0.1 * old.len() * new.len()
+        let turns_over = faces[a as usize].iter().map(|&t| (tri[t as usize].1, facing[t as usize])).filter(|(c, _)| !c.contains(&b)).any(|(c, (old, was))| {
+            let (new, is) = self.facing(c.map(|v| if v == a { b } else { v }));
+            old.dot(new) <= 0.1 * was * is
         });
         all.at(self.p[b as usize]).max(0.0) + long * long * if turns_over { 1.0 } else { SHORT }
     }
 
     /// Join corners, the cheapest first, and tell what is `left` as soon as
-    /// there are no more triangles than each of the `marks`, falling numbers.
-    fn join(&self, marks: &[usize], mut left_at: impl FnMut(Vec<(usize, Tri)>)) {
+    /// there are no more triangles than some of the `marks`, falling numbers.
+    fn join(&self, marks: &[usize], mut left_at: impl FnMut(Range<usize>, Vec<(usize, Tri)>)) {
         let Some(&want) = marks.last() else { return };
-        let mut tri = self.tri.clone();
+        let mut tri = (*self.tri).clone();
+        let mut facing: Vec<(V3, f32)> = tri.iter().map(|t| self.facing(t.1)).collect();
         let mut loss = vec![Loss::default(); self.p.len()];
         let mut faces: Vec<Vec<u32>> = vec![vec![]; self.p.len()];
         let mut sides = vec![];
         for (t, &(_, c)) in self.tri.iter().enumerate() {
-            let n = self.normal(c);
-            let plane = Loss::plane(n.norm(), self.p[c[0] as usize], n.len() as f64);
+            let (n, long) = facing[t];
+            let plane = Loss::plane(n.norm(), self.p[c[0] as usize], long as f64);
             for k in 0..3 {
                 loss[c[k] as usize].add(&plane);
                 faces[c[k] as usize].push(t as u32);
@@ -260,25 +320,21 @@ impl Part<'_> {
             }
         }
         sides.sort_unstable();
-        let mut heap = BinaryHeap::new();
         for same in sides.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
             let (a, b, t) = same[0];
             if same.len() == 1 {
                 // A sheet ends here.
                 let along = self.p[b as usize] - self.p[a as usize];
-                let edge = Loss::plane(along.cross(self.normal(self.tri[t as usize].1)).norm(), self.p[a as usize], OUTLINE * along.len2() as f64);
+                let edge = Loss::plane(along.cross(facing[t as usize].0).norm(), self.p[a as usize], OUTLINE * along.len2() as f64);
                 loss[a as usize].add(&edge);
                 loss[b as usize].add(&edge);
             }
         }
-        for same in sides.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
-            let (a, b, _) = same[0];
-            heap.extend([(a, b), (b, a)].map(|(a, b)| Join { cost: self.cost(&tri, &loss, &faces, a, b), from: a, to: b, noted: [0; 2] }));
-        }
         let mut now = vec![0u32; self.p.len()];
+        sides.dedup_by_key(|s| (s.0, s.1));
+        let mut heap: BinaryHeap<Join> = sides.iter().map(|&(a, b, _)| self.cheaper(&tri, &facing, &loss, &faces, &now, [a, b])).collect();
         let mut gone = vec![false; tri.len()];
-        let mut left = tri.len();
-        let mut marks = marks.iter().copied().peekable();
+        let (mut left, mut passed) = (tri.len(), 0);
         while left > want {
             let Some(j) = heap.pop() else { break };
             let (a, b) = (j.from as usize, j.to as usize);
@@ -292,6 +348,7 @@ impl Part<'_> {
                     left -= 1;
                 } else {
                     c.iter_mut().filter(|v| **v == j.from).for_each(|v| *v = j.to);
+                    facing[t as usize] = self.facing(*c);
                     faces[b].push(t);
                 }
             }
@@ -308,22 +365,16 @@ impl Part<'_> {
                 faces[v as usize].retain(|&t| !gone[t as usize]);
             }
             faces[b].retain(|&t| !gone[t as usize]);
-            let mut at_a_mark = false;
-            while marks.next_if(|m| left <= *m).is_some() {
-                at_a_mark = true;
+            let next = passed + marks[passed..].iter().take_while(|m| left <= **m).count();
+            if next > passed {
+                left_at(passed..next, those_left(&tri, &gone));
+                passed = next;
             }
-            if at_a_mark {
-                left_at(those_left(&tri, &gone));
-            }
-            for v in around {
-                for (a, b) in [(j.to, v), (v, j.to)] {
-                    heap.push(Join { cost: self.cost(&tri, &loss, &faces, a, b), from: a, to: b, noted: [now[a as usize], now[b as usize]] });
-                }
-            }
+            heap.extend(around.iter().map(|&v| self.cheaper(&tri, &facing, &loss, &faces, &now, [j.to, v])));
         }
         // Nothing more could be joined.
-        if marks.peek().is_some() {
-            left_at(those_left(&tri, &gone));
+        if passed < marks.len() {
+            left_at(passed..marks.len(), those_left(&tri, &gone));
         }
     }
 
@@ -357,11 +408,11 @@ impl Part<'_> {
         }
     }
 
-    /// Each corner takes the vertex whose normal suits its triangle best.
-    fn append_to(&self, out: &mut Mesh) {
-        let m = self.mesh;
-        let mut new: HashMap<u32, u32> = HashMap::new();
-        for &(t, c) in &self.tri {
+    /// What it is by now. Each corner takes the vertex whose normal suits its triangle best.
+    fn mesh(&self) -> Mesh {
+        let (m, mut out) = (self.of, Mesh::default());
+        let mut new: Map<u32, u32> = Map::default();
+        for &(t, c) in self.tri.iter() {
             let n = self.normal(c);
             let suits = |v: &u32| m.n[*v as usize].dot(n);
             let corners = c.map(|i| {
@@ -373,6 +424,7 @@ impl Part<'_> {
                 out.slot.push(m.slot_of(t));
             }
         }
+        out
     }
 }
 
@@ -424,6 +476,22 @@ mod tests {
         }
     }
 
+    /// The middle of a sheet can go to its rim, and what is halfway along a side to a corner:
+    /// nothing is lost. The other way round some of the sheet would go with it.
+    #[test]
+    fn a_sheet_loses_nothing_to_its_rim() {
+        let mut sheet = Mesh::default();
+        for k in 0..9 {
+            sheet.push(v3((k % 3) as f32, 0.0, (k / 3) as f32), V3::Y, [0.0; 2]);
+        }
+        [0, 1, 3, 4].into_iter().for_each(|a| sheet.quad(a, a + 3, a + 4, a + 1));
+        let part = Part::new(&sheet, &(0..8).collect::<Vec<_>>());
+        for (want, left) in [6, 4, 2].into_iter().zip(part.fewer(&[6, 4, 2])) {
+            assert!(left.len() <= want, "{want}: {}", left.len());
+            assert_eq!(part.area(&left), 4.0, "{want}");
+        }
+    }
+
     /// Of many leaves some stay, spread over the whole, and grow.
     #[test]
     fn leaves_are_left_out_evenly() {
@@ -446,5 +514,35 @@ mod tests {
         let mean = |m: &Mesh| m.p.iter().fold(V3::ZERO, |a, b| a + *b) / m.p.len() as f32;
         assert!((mean(&c) - mean(&tree)).len() < 6.0, "{:?} {:?}", mean(&c), mean(&tree));
         assert_eq!(c.p, tree.coarser(4.0, 1).p, "the same every time");
+    }
+
+    /// Corners are joined once for all of them, and each is what it would be by itself.
+    #[test]
+    fn several_at_once_are_what_each_is_alone() {
+        let mut m = shapes::sphere(5.0, 24);
+        m.append(&shapes::rounded_box(v3(0.5, 12.0, 0.5), 0.2, 3));
+        for k in 0..60 {
+            let mut crumb = shapes::sphere(0.3, 6);
+            crumb.transform(&Xf::translate(v3((k % 8) as f32, 9.0, (k / 8) as f32)));
+            m.append(&crumb);
+        }
+        m.slot = (0..m.tri.len()).map(|t| (t % 3) as u8).collect();
+        let ks = [3.0, 1.0, 2.0, 11.0, 5.0, 3.0];
+        for (k, c) in ks.iter().zip(m.all_coarser(&ks, 9)) {
+            let alone = m.coarser(*k, 9);
+            assert_eq!((c.p, c.n, c.uv, c.tri, c.slot), (alone.p, alone.n, alone.uv, alone.tri, alone.slot), "{k}");
+        }
+        assert_eq!(m.all_coarser(&[1.0, 0.5], 9).iter().map(|c| c.tri.len()).collect::<Vec<_>>(), [m.tri.len(); 2]);
+    }
+
+    #[test]
+    fn the_cheapest_is_joined_first() {
+        let costs = [f64::NEG_INFINITY, -2.5, -0.0, 0.0, 1e-300, 1.0, 1.0 + f64::EPSILON, 3e8, f64::INFINITY];
+        let all: Vec<Join> = costs.iter().flat_map(|&cost| [(0, 1), (0, 7), (3, 1)].map(|(from, to)| Join { cost, from, to, noted: [0; 2] })).collect();
+        for (i, a) in all.iter().enumerate() {
+            for (k, b) in all.iter().enumerate() {
+                assert_eq!(a.cmp(b), k.cmp(&i), "{} {} {}, {} {} {}", a.cost, a.from, a.to, b.cost, b.from, b.to);
+            }
+        }
     }
 }

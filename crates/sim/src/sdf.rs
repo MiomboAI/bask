@@ -5,7 +5,7 @@
 //! bodies therefore merge into one, and an open sheet facing up is ground.
 
 use crate::grid::{slot, Grid, BLOCK, CELLS, NODES};
-use em_base::{par, Aabb, Fx8, V3x8, Xf, V3};
+use em_base::{par, Aabb, Fx8, Mx8, V3x8, Xf, V3};
 use em_geo::Mesh;
 use std::collections::HashMap;
 
@@ -31,7 +31,8 @@ pub fn distance_by(parts: &[(&Mesh, Xf)], region: Aabb, h: f32, far: f32, band: 
     let nodes: Vec<Nodes> = place.iter().map(|&at| nodes(&g, at)).collect();
     g.fill(|b, d| {
         let mut away = [far; BLOCK];
-        closest(&tris, &near[b].1, &nodes[b], [0; 3], NODES, far, &mut away);
+        let faces: Vec<Face> = near[b].1.iter().map(|&t| Face::new(&tris[t as usize])).collect();
+        closest(&faces, &(0..faces.len() as u32).collect::<Vec<_>>(), &nodes[b], [0; 3], NODES, far, &mut away);
         for k in 0..NODES {
             for i in 0..NODES {
                 let line = lines.at(place[b][0] * CELLS + i, place[b][2] * CELLS + k);
@@ -120,11 +121,16 @@ fn eighth(e: usize) -> [usize; 3] {
     [e & 1, e >> 1 & 1, e >> 2]
 }
 
+/// Which eighths lie in the second half of a cube along an axis.
+fn second(axis: usize) -> Mx8 {
+    Mx8::from_bits([0b1010_1010, 0b1100_1100, 0b1111_0000][axis])
+}
+
 /// For each of eight places the distance to the nearest of the triangles
 /// `near`, and which of them may be the nearest, or `far` off at most, to
-/// something within `r` of it.
-fn sift(tris: &[Tri], near: &[u32], places: V3x8, r: f32, far: f32) -> [(f32, Vec<u32>); 8] {
-    let away: Vec<Fx8> = near.iter().map(|&t| apart(&tris[t as usize], places).sqrt()).collect();
+/// something within `r` of it. `apart` tells the squared distances to one.
+fn sift(near: &[u32], apart: impl Fn(u32) -> Fx8, r: f32, far: f32) -> [(f32, Vec<u32>); 8] {
+    let away: Vec<Fx8> = near.iter().map(|&t| apart(t).sqrt()).collect();
     let least = away.iter().fold(Fx8::splat(f32::INFINITY), |least, &d| least.min(d));
     // Once across from the nearest, and a little for rounding.
     let most = (least + 2.001 * r).min(Fx8::splat(far + 1.001 * r));
@@ -150,7 +156,8 @@ fn blocks(tris: &[Tri], g: &Grid, band: impl Fn(V3) -> f32 + Sync) -> Vec<(usize
             let place = |e: usize| [0, 1, 2].map(|a| first[a] + eighth(e)[a] * size);
             let middles: [V3; 8] = std::array::from_fn(|e| g.corner(place(e)) + V3::splat(0.5 * edge));
             let axis = |a: usize| Fx8::from_array(middles.map(|m| m[a]));
-            let parts = sift(tris, near, V3x8::new(axis(0), axis(1), axis(2)), r, g.far);
+            let places = V3x8::new(axis(0), axis(1), axis(2));
+            let parts = sift(near, |t| Face::new(&tris[t as usize]).apart(places), r, g.far);
             let kept = parts.into_iter().enumerate().filter(|(e, (least, _))| {
                 let band = if size > 1 { g.far } else { band(middles[*e]) };
                 (0..3).all(|a| place(*e)[a] < n[a]) && *least <= band + r
@@ -165,40 +172,72 @@ fn blocks(tris: &[Tri], g: &Grid, band: impl Fn(V3) -> f32 + Sync) -> Vec<(usize
 }
 
 /// Write into `away` how far a cube of nodes, `size` along each edge from
-/// `first` on, is from the nearest of the triangles `near`, at most `far`.
-fn closest(tris: &[Tri], near: &[u32], at: &Nodes, first: [usize; 3], size: usize, far: f32, away: &mut [f32; BLOCK]) {
+/// `first` on, is from the nearest of the triangles `near`, at most `far`, which
+/// is what stands there already.
+fn closest(faces: &[Face], near: &[u32], at: &Nodes, first: [usize; 3], size: usize, far: f32, away: &mut [f32; BLOCK]) {
+    if near.is_empty() {
+        return;
+    }
     let half = size / 2;
     let place = |e: usize| [0, 1, 2].map(|a| first[a] + eighth(e)[a] * half);
-    let middle = |a: usize| Fx8::from_array(std::array::from_fn(|e| 0.5 * (at[a][place(e)[a]] + at[a][place(e)[a] + half - 1])));
+    let middle = |a: usize| {
+        let of = |from: usize| Fx8::splat(0.5 * (at[a][from] + at[a][from + half - 1]));
+        second(a).select(of(first[a] + half), of(first[a]))
+    };
     let places = V3x8::new(middle(0), middle(1), middle(2));
     if half > 1 {
         let r = 0.5 * 3f32.sqrt() * (at[0][half - 1] - at[0][0]);
-        let parts = sift(tris, near, places, r, far);
-        return parts.iter().enumerate().for_each(|(e, part)| closest(tris, &part.1, at, place(e), half, far, away));
+        let parts = sift(near, |t| faces[t as usize].apart(places), r, far);
+        return parts.iter().enumerate().for_each(|(e, part)| closest(faces, &part.1, at, place(e), half, far, away));
     }
-    let least = near.iter().fold(Fx8::splat(f32::INFINITY), |least, &t| least.min(apart(&tris[t as usize], places))).sqrt();
+    let least = near.iter().fold(Fx8::splat(f32::INFINITY), |least, &t| least.min(faces[t as usize].apart(places))).sqrt();
     for (e, d) in least.to_array().into_iter().enumerate() {
         let [i, j, k] = place(e);
         away[slot(i, j, k)] = d.min(far);
     }
 }
 
-/// Squared distance from points to a triangle.
-#[inline(always)]
-fn apart([a, b, c]: &Tri, p: V3x8) -> Fx8 {
-    let (ba, cb, ac) = (*b - *a, *c - *b, *a - *c);
-    let n = ba.cross(ac);
-    let edge = |o: V3, e: V3| {
-        let d = p - V3x8::splat(o);
-        let t = (d.dot(V3x8::splat(e)) * (1.0 / e.len2().max(1e-24))).saturate();
-        (d - V3x8::splat(e) * t).len2()
-    };
-    let rim = edge(*a, ba).min(edge(*b, cb)).min(edge(*c, ac));
-    let side = |o: V3, e: V3| (p - V3x8::splat(o)).dot(V3x8::splat(e.cross(n)));
-    let zero = Fx8::zero();
-    let over = side(*a, ba).ge(zero) & side(*b, cb).ge(zero) & side(*c, ac).ge(zero);
-    let up = (p - V3x8::splat(*a)).dot(V3x8::splat(n));
-    (over & Fx8::splat(n.len2()).gt(zero)).select(up * up * (1.0 / n.len2().max(1e-30)), rim)
+/// A triangle with all that is asked about it again and again.
+struct Face {
+    edges: [Edge; 3],
+    /// Across it, and one over the square of how long that is; none if the
+    /// triangle is but a line.
+    n: V3,
+    flat: Option<f32>,
+}
+
+/// From corner `o` along `e`, one over the square of its length, and the way
+/// into the triangle.
+struct Edge {
+    o: V3,
+    e: V3,
+    short: f32,
+    inward: V3,
+}
+
+impl Face {
+    #[inline(always)]
+    fn new([a, b, c]: &Tri) -> Face {
+        let (ba, cb, ac) = (*b - *a, *c - *b, *a - *c);
+        let n = ba.cross(ac);
+        let edge = |o: V3, e: V3| Edge { o, e, short: 1.0 / e.len2().max(1e-24), inward: e.cross(n) };
+        Face { edges: [edge(*a, ba), edge(*b, cb), edge(*c, ac)], n, flat: (n.len2() > 0.0).then(|| 1.0 / n.len2().max(1e-30)) }
+    }
+
+    /// Squared distance from points to it.
+    #[inline(always)]
+    fn apart(&self, p: V3x8) -> Fx8 {
+        let mut rim = Fx8::splat(f32::INFINITY);
+        let mut over = Mx8::splat(self.flat.is_some());
+        for Edge { o, e, short, inward } in &self.edges {
+            let (d, e) = (p - V3x8::splat(*o), V3x8::splat(*e));
+            let t = (d.dot(e) * *short).saturate();
+            rim = rim.min((d - e * t).len2());
+            over = over & d.dot(V3x8::splat(*inward)).ge(Fx8::zero());
+        }
+        let up = (p - V3x8::splat(self.edges[0].o)).dot(V3x8::splat(self.n));
+        over.select(up * up * self.flat.unwrap_or(0.0), rim)
+    }
 }
 
 /// Coordinates of a block's nodes along each axis.
@@ -321,6 +360,28 @@ mod tests {
     }
 
     #[test]
+    fn a_face_is_as_far_away_as_its_nearest_place() {
+        const N: usize = 48;
+        let mut rng = em_base::hash::Rng::new(5);
+        let mut any = |by: f32| v3(rng.range(-by, by), rng.range(-by, by), rng.range(-by, by));
+        let mut all: Vec<Tri> = (0..60).map(|_| [any(1.0), any(1.0), any(1.0)]).collect();
+        // One is but a line, and one but a point.
+        all.extend([[V3::ZERO, V3::X, V3::X * 0.25], [V3::Y; 3]]);
+        for t in &all {
+            let p: [V3; 8] = std::array::from_fn(|_| any(2.0));
+            let away = Face::new(t).apart(V3x8::from_lanes(|l| p[l])).sqrt();
+            // Places on it are at most so far from the next one that was tried.
+            let step = [t[1] - t[0], t[2] - t[1], t[0] - t[2]].map(|e| e.len()).into_iter().fold(0.0, f32::max) / N as f32;
+            for (l, p) in p.into_iter().enumerate() {
+                let place = |i: usize, k: usize| t[0] + ((t[1] - t[0]) * i as f32 + (t[2] - t[0]) * k as f32) / N as f32;
+                let least = (0..=N).flat_map(|i| (0..=N - i).map(move |k| (place(i, k) - p).len())).fold(f32::INFINITY, f32::min);
+                let d = away.lane(l);
+                assert!(d < least + 1e-5 && least < d.hypot(step) + 1e-5, "{t:?} from {p:?}: {d} for {least}");
+            }
+        }
+    }
+
+    #[test]
     fn halving_finds_the_same_as_trying_every_triangle() {
         let (ball, ground) = (shapes::sphere(1.0, 48), shapes::plane(20.0, 20.0));
         let parts = [(&ball, Xf::translate(v3(0.2, 0.6, 0.0))), (&ground, Xf::ID)];
@@ -333,7 +394,7 @@ mod tests {
             let at = nodes(&g, g.place(b));
             for s in (0..BLOCK).step_by(5) {
                 let p = v3(at[0][s % NODES], at[1][s / NODES % NODES], at[2][s / NODES / NODES]);
-                let least = tris.iter().map(|t| apart(t, V3x8::splat(p)).lane(0).sqrt()).fold(far, f32::min);
+                let least = tris.iter().map(|t| Face::new(t).apart(V3x8::splat(p)).lane(0).sqrt()).fold(far, f32::min);
                 assert_eq!(g.block(b)[s].abs(), least, "{p:?}");
             }
         }

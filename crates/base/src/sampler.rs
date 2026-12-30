@@ -3,18 +3,13 @@
 //! Each lane is one path: a pixel seed plus a sample index. Every call names
 //! the group of numbers it wants, so stages can run in any order.
 
-use crate::hash;
+use crate::hash::{self, combine8, unit8};
 use crate::simd::{Fx8, Ix8, Mx8};
 
 #[derive(Copy, Clone)]
 pub struct Sampler8 {
     pub seed: Ix8,
     pub index: Ix8,
-}
-
-#[inline(always)]
-fn combine(a: Ix8, b: u32) -> Ix8 {
-    hash::mix8(a ^ Ix8::splat(b.wrapping_mul(0x9e37_79b9).wrapping_add(0x7f4a_7c15) as i32))
 }
 
 /// Laine-Karras permutation: an Owen scramble acting on bit-reversed input.
@@ -67,7 +62,7 @@ fn sobol2_rev(index: Ix8) -> Ix8 {
 /// Scramble the bit-reversed coordinate `x` and bring it to [0, 1).
 #[inline(always)]
 fn scrambled(x: Ix8, seed: Ix8) -> Fx8 {
-    laine_karras(x, seed).reverse_bits().shr::<8>().to_float() * (1.0 / 16_777_216.0)
+    unit8(laine_karras(x, seed).reverse_bits())
 }
 
 impl Sampler8 {
@@ -75,7 +70,7 @@ impl Sampler8 {
     /// on in the bit-reversed domain, which saves most of the reversals.
     #[inline(always)]
     fn shuffled(&self, dim: u32) -> (Ix8, Ix8) {
-        let s = combine(self.seed, dim);
+        let s = combine8(self.seed, dim);
         (laine_karras(self.index.reverse_bits(), s).reverse_bits(), s)
     }
 
@@ -83,14 +78,14 @@ impl Sampler8 {
     #[inline(always)]
     pub fn get1(&self, dim: u32) -> Fx8 {
         let (i, s) = self.shuffled(dim);
-        scrambled(i, combine(s, 1))
+        scrambled(i, combine8(s, 1))
     }
 
     /// Two that together fill the square evenly.
     #[inline(always)]
     pub fn get2(&self, dim: u32) -> (Fx8, Fx8) {
         let (i, s) = self.shuffled(dim);
-        (scrambled(i, combine(s, 1)), scrambled(sobol1_rev(i), combine(s, 2)))
+        (scrambled(i, combine8(s, 1)), scrambled(sobol1_rev(i), combine8(s, 2)))
     }
 
     /// Three that together fill the cube: a place in the square as from `get2`,
@@ -98,8 +93,8 @@ impl Sampler8 {
     #[inline(always)]
     pub fn get3(&self, dim: u32) -> (Fx8, Fx8, Fx8) {
         let (i, s) = self.shuffled(dim);
-        let (x, y) = (scrambled(i, combine(s, 1)), scrambled(sobol1_rev(i), combine(s, 2)));
-        (x, y, scrambled(sobol2_rev(i), combine(s, 3)))
+        let (x, y) = (scrambled(i, combine8(s, 1)), scrambled(sobol1_rev(i), combine8(s, 2)));
+        (x, y, scrambled(sobol2_rev(i), combine8(s, 3)))
     }
 }
 

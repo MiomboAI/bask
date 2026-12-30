@@ -1,10 +1,10 @@
 //! Changing a finished mesh: refining it where a function of the surface has
 //! detail, moving the surface by that function, bending the whole shape.
 
-use crate::mesh::Mesh;
+use crate::mesh::{nearly, Mesh};
+use em_base::hash::Map;
 use em_base::{par, v3, V3};
 use std::array::from_fn;
-use std::collections::HashMap;
 
 /// Places on a surface in parallel lists, as relief functions see them.
 #[derive(Default)]
@@ -44,37 +44,44 @@ struct Edges {
     of: Vec<[u32; 3]>,
 }
 
+/// These pairs of vertices, each of them once, in the order in which they come; and for
+/// each that comes which of them it is.
+fn once(pairs: impl ExactSizeIterator<Item = [u32; 2]> + Clone, vertices: usize) -> (Vec<[u32; 2]>, Vec<u32>) {
+    let pairs = pairs.map(|[a, b]| [a.min(b), a.max(b)]);
+    // One bucket per lower end; each holds only a handful of pairs.
+    let mut first = vec![0u32; vertices + 1];
+    pairs.clone().for_each(|p| first[p[0] as usize + 1] += 1);
+    for i in 1..first.len() {
+        first[i] += first[i - 1];
+    }
+    let mut end = first.clone();
+    let mut known = vec![(0u32, 0u32); pairs.len()];
+    let mut all = vec![];
+    let number = |[a, b]: [u32; 2]| {
+        let bucket = first[a as usize] as usize..end[a as usize] as usize;
+        if let Some(e) = known[bucket.clone()].iter().find(|e| e.0 == b) {
+            return e.1;
+        }
+        all.push([a, b]);
+        known[bucket.end] = (b, all.len() as u32 - 1);
+        end[a as usize] += 1;
+        all.len() as u32 - 1
+    };
+    let which = pairs.map(number).collect();
+    (all, which)
+}
+
 impl Edges {
     fn new(tri: &[[u32; 3]], vertices: usize) -> Edges {
-        let side = |t: &[u32; 3], k: usize| {
-            let (a, b) = (t[k], t[(k + 1) % 3]);
-            (a.min(b), a.max(b))
-        };
-        // One bucket per lower end; each holds only a handful of edges.
-        let mut first = vec![0u32; vertices + 1];
-        for t in tri {
-            (0..3).for_each(|k| first[side(t, k).0 as usize + 1] += 1);
-        }
-        for i in 1..first.len() {
-            first[i] += first[i - 1];
-        }
-        let mut end = first.clone();
-        let mut known = vec![(0u32, 0u32); tri.len() * 3];
-        let (mut ends, mut of) = (vec![], Vec::with_capacity(tri.len()));
-        for t in tri {
-            of.push(from_fn(|k| {
-                let (a, b) = side(t, k);
-                let bucket = first[a as usize] as usize..end[a as usize] as usize;
-                if let Some(e) = known[bucket.clone()].iter().find(|e| e.0 == b) {
-                    return e.1;
-                }
-                ends.push([a, b]);
-                known[bucket.end] = (b, ends.len() as u32 - 1);
-                end[a as usize] += 1;
-                ends.len() as u32 - 1
-            }));
-        }
-        Edges { ends, of }
+        let sides = (0..tri.len() * 3).map(|s| [tri[s / 3][s % 3], tri[s / 3][(s + 1) % 3]]);
+        let (ends, of) = once(sides, vertices);
+        Edges { ends, of: of.chunks_exact(3).map(|e| [e[0], e[1], e[2]]).collect() }
+    }
+
+    /// What they are if all vertices are one that have the same number in `weld`.
+    fn welded(&self, weld: &[u32]) -> Edges {
+        let (ends, which) = once(self.ends.iter().map(|e| e.map(|i| weld[i as usize])), weld.len());
+        Edges { ends, of: self.of.iter().map(|e| e.map(|k| which[k as usize])).collect() }
     }
 
     /// The two triangles beside each edge, the second `NONE` at a border.
@@ -103,9 +110,7 @@ struct Refiner<'m> {
 
 impl Refiner<'_> {
     fn new(m: &mut Mesh) -> Refiner<'_> {
-        let key = |p: V3| [p.x, p.y, p.z].map(|c| ((c * 1e4).round() + 0.0).to_bits());
-        let mut seen: HashMap<[u32; 3], u32> = HashMap::with_capacity(m.p.len());
-        let weld = (0..m.p.len()).map(|i| *seen.entry(key(m.p[i])).or_insert(i as u32)).collect();
+        let weld = m.welded(nearly);
         let mut slot = vec![0; m.p.len()];
         // Corners that are yet to come belong to none of them.
         m.springs = Default::default();
@@ -140,8 +145,7 @@ impl Refiner<'_> {
     fn split(&mut self, relaxed: bool, wanted: impl FnOnce(&Self, &[[u32; 2]]) -> Vec<bool>) -> Vec<[u32; 2]> {
         let count = self.m.p.len();
         let edges = Edges::new(&self.m.tri, count);
-        let welded: Vec<[u32; 3]> = self.m.tri.iter().map(|t| t.map(|i| self.weld[i as usize])).collect();
-        let shared = Edges::new(&welded, count);
+        let shared = edges.welded(&self.weld);
         let mut cut = vec![false; shared.ends.len()];
         let mut own = wanted(self, &edges.ends);
         let strips = if relaxed { self.strips(&edges, &mut own) } else { vec![false; edges.of.len()] };
@@ -369,7 +373,7 @@ impl Mesh {
         // far away, so the way is limited like a mitre.
         let mut order: Vec<u32> = (0..weld.len() as u32).collect();
         order.sort_unstable_by_key(|&i| (weld[i as usize], i));
-        let mut group: HashMap<(u32, [i32; 3]), u32> = HashMap::with_capacity(weld.len());
+        let mut group: Map<(u32, [i32; 3]), u32> = Map::with_capacity_and_hasher(weld.len(), Default::default());
         let side: Vec<u32> = (0..weld.len())
             .map(|i| {
                 let n = self.n[i];
@@ -428,7 +432,7 @@ mod tests {
     /// Every edge, matched by position, is used once each way.
     fn closed(m: &Mesh) -> bool {
         let key = |p: V3| [p.x, p.y, p.z].map(|c| (c * 1e3).round() as i32);
-        let mut edges: HashMap<([i32; 3], [i32; 3]), i32> = HashMap::new();
+        let mut edges: Map<([i32; 3], [i32; 3]), i32> = Map::default();
         for t in &m.tri {
             for k in 0..3 {
                 let (a, b) = (key(m.p[t[k] as usize]), key(m.p[t[(k + 1) % 3] as usize]));
@@ -438,6 +442,28 @@ mod tests {
             }
         }
         edges.values().all(|&c| c == 0)
+    }
+
+    /// Edges are numbered as the triangles come by them, also those that are the same only
+    /// when both sides of a crease are one.
+    #[test]
+    fn welded_edges_are_those_of_welded_triangles() {
+        let mut m = shapes::rounded_box(v3(2.0, 3.0, 1.0), 0.0, 3);
+        m.append(&shapes::lathe(&[(0.0, 0.0), (1.0, 0.0), (1.2, 2.0)], 16));
+        let (weld, count) = (m.welded(nearly), m.p.len());
+        let edges = Edges::new(&m.tri, count);
+        for (t, of) in m.tri.iter().zip(&edges.of) {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                assert_eq!(edges.ends[of[k] as usize], [a.min(b), a.max(b)]);
+            }
+        }
+        let all: std::collections::HashSet<[u32; 2]> = edges.ends.iter().copied().collect();
+        assert_eq!(all.len(), edges.ends.len(), "each of them once");
+        let one = Edges::new(&m.tri.iter().map(|t| t.map(|i| weld[i as usize])).collect::<Vec<_>>(), count);
+        let welded = edges.welded(&weld);
+        assert_eq!((&welded.ends, &welded.of), (&one.ends, &one.of));
+        assert!(one.ends.len() < edges.ends.len(), "it has creases");
     }
 
     #[test]
