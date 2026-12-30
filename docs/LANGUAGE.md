@@ -1,7 +1,7 @@
 # Emulsion on one page
 
 One statement per line, blocks by indentation, `//` comments, no spaces inside
-an argument (`at 3,h*2`). Whatever is not said gets a photographic default:
+an argument (`at 3,h*2`). What is not said gets a photographic default:
 exposure, focus, wear, handling, layout, sound. So say little.
 
 ```
@@ -53,9 +53,8 @@ table (74 high) or more than 110x50x90.
 **Look** on a shot or for the film: `look kodak|fuji|cinestill|noir|digital`, `moody
 bright faded warm cool`, `ev -.5`, `grain`. `fade in 1s`, `fade out 1s`.
 **Titles** `title "MORNING" "a film about coffee"`, `low top left`, `serif`, `1..3s`.
-**Sound** What falls, splashes or is poured is heard by itself, as are wind, sea or
-room until `sound rain 40%` replaces them; `sound none`; `music piano strings calm
-tempo 72`.
+**Sound** What falls, splashes or is poured is heard, as are wind, sea or room until
+`sound rain 40%` replaces them; `sound none`; `music piano strings calm tempo 72`.
 
 `em check film.em` tells what each shot shows. A line with `!` is a mistake: things
 hang in the air, hide or cut through each other; it ends with `ok` if there is none.
@@ -64,10 +63,10 @@ hang in the air, hide or cut through each other; it ends with `ok` if there is n
 `em help look`: more.
 
 More: `em card nature`, `physics`, `scene`, `picture`, `sound`, `modelling`,
-`materials`. `em words` tells of single words from them too: sow fetch swell crowd
-land brook, contrast saturation white ev100 bloom, birds clock splash, rate loose,
-cover group follow, box ball cyl tube lathe extrude bulb panel lumens kelvin text, rgb
-rnd smooth noise.
+`materials`, `files`. `em words` tells of single words from them too: sow fetch swell
+crowd land brook, contrast saturation white ev100 bloom, birds clock splash, rate
+loose, cover group follow, box ball cyl tube lathe extrude bulb panel lumens kelvin
+text, rgb rnd smooth noise.
 
 ## nature
 
@@ -244,7 +243,7 @@ over a variable of the same name: `ball r ripe ripe`.
 **Shapes** `box w,h,d round r`, `ball r`, `cyl r h top r2 hole r`, `disc r`, `sheet
 w,d`, `lathe r,y .. round r`, `extrude x,z .. height h hole r`, `tube x,y,z[,r] .. radius r
 flat 1`, `band x,y .. width w thick t` (a strip: pages, straps), `cog n r h`
-(teeth; with `mate 20 rim w` the ring that such a wheel of 20 runs in), `thread r h
+(teeth; with `mate 20 rim w` the ring for a wheel of 20), `thread r h
 pitch p` (with `wall w` its nut), `bead .4,.3,.2` (water on what it lies on: length,
 width, height; `slope 60 tail .5` where that leans, `uneven .2`), `text "OPEN" 12
 depth 2 [serif bold light]` (Latin letters 12 high; `flat` lies down, thin it
@@ -256,10 +255,10 @@ it is there); `loft x,y,z ..` goes from an outline at one height to that at the 
 or to a tip; both take `corner r smooth`. `hull` goes tight around the things below
 it. `twist 90` turns the top of any thing against its foot, `bend 45` leans it over to
 the right in an arc, `taper .5` makes its top half as wide: by its height, in the order
-said. `hollow 3mm` leaves nothing of a closed body but a wall, `hollow 3mm open` takes
-its level top away too; bodies that run into each other each keep their own. `halved`
-takes away the front half of any thing (`halved 90` the right one) and shows what it is
-like inside: `mug halved turn 20`; `mirrored` changes its left and right.
+said. `hollow 3mm` leaves only the wall of a closed body, `hollow 3mm open` takes
+its level top away too; bodies that run into each other each keep theirs. `halved`
+takes away the front half of a thing (`halved 90` the right one) and shows its
+inside: `mug halved turn 20`; `mirrored` changes its left and right.
 **Holes** go through a `box`, a `cyl`, a `cog` or an `extrude` from top to bottom: `hole .4` in
 the middle, `hole 2,1,.4` at x,z, `hole 2,1,5,1,.4` a slot from there to there, `hole
 0,0 2,0 1,2` with these corners. Behind it `sunk .8,.5` makes a seat for the head of a
@@ -287,24 +286,14 @@ def desk w=120 d=60 h=74 : oak
   traces 5 waterdrop on top at 30,-10 radius 6
 desk 100
 ```
-They are seen, but nothing rests on them or makes room for them. Any thing may be
-strewn (`traces 9 blueberry on top`); made for it are `breadcrumb saltgrain waterdrop
+They are seen, but nothing rests on them or makes room for them. Anything can be
+strewn, `traces 9 blueberry on top`; made for it are `breadcrumb saltgrain waterdrop
 lint dustfleck soilcrumb dryleaf`. `mod sticky : everyday` is a treatment for what is
 used in another way.
 **Emitters** `bulb r lumens 400 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d
 EXPR(p,t)`, with `nits 9000` a flame.
-**Room** There is some for 200000 things in a shot, 4 million triangles in a shape and
-16 million in a film: many copies of one thing cost little, many different ones much.
-**Files** `em save film.em nut.stl --only nut` makes a model of what `em check` calls
-`nut`, for other programs. Names, materials and copies are in `.glb .gltf .usda .usdz
-.dae .x3d .wrl`; in millimetres with z up for printers are `.3mf .stl .amf`; `.obj
-.ply .off` are the plain ones, and `.vox` is made of small cubes. A thing that is
-closed is closed there, corner to corner; you are told what is not closed, and of
-solids that stand in each other, as a handle does in its mug: they are not joined. In
-`.step`, for programs that construct things, a round hole is one cylinder and a bent
-wire one smooth face. `--cut 3cm` draws the outlines of what is there 3 cm up: in `.svg
-.dxf` for a machine that cuts, where a round hole is a circle, and in `.pdf` for paper,
-as large as they are.
+**Limits** 200000 things in a shot, 4 million triangles in a shape and 16 million in a
+film; copies of one thing cost little.
 
 ## materials
 
@@ -349,3 +338,16 @@ mix clamp min max smin rmin rmax abs sin cos len dot norm angle fract floor pow 
 (the number itself, for what gently bends a finer pattern: that then costs less),
 operators `+ - * / % ^ < >= == & |`. Patterns too fine for a pixel turn into their
 mean and into roughness.
+
+## files
+
+**Files** `em save film.em nut.stl --only nut` makes a model of what `em check` calls
+`nut`, for other programs. Names, materials and copies are in `.glb .gltf .usda .usdz
+.dae .x3d .wrl`; in millimetres with z up for printers are `.3mf .stl .amf`; `.obj
+.ply .off` are the plain ones, and `.vox` is made of small cubes. A thing that is
+closed is closed there, corner to corner; you are told what is not closed, and of
+solids that stand in each other, as a handle does in its mug: they are not joined. In
+`.step`, for programs that construct things, a round hole is one cylinder and a bent
+wire one smooth face. `--cut 3cm` draws the outlines of what is there 3 cm up: in `.svg
+.dxf` for a machine that cuts, where a round hole is a circle, and in `.pdf` for paper,
+as large as they are.
