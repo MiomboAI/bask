@@ -444,6 +444,17 @@ impl Raster {
         self.known(row.own, block)
     }
 
+    /// Which share of each pixel of a block shows nothing at all.
+    #[inline(always)]
+    pub fn bare(&self, row: Row, block: usize) -> Fx8 {
+        let at = row.own.at + block;
+        match self.whole[at] {
+            NOTHING => Fx8::one(),
+            NONE => self.samples[at].what.iter().fold(Fx8::zero(), |sum, w| sum + w.eq(Ix8::splat(0)).select(Fx8::splat(1.0 / LINES as f32), Fx8::zero())),
+            _ => Fx8::zero(),
+        }
+    }
+
     /// The samples of a block, which one piece may fill.
     #[inline(always)]
     fn known(&mut self, row: Known, block: usize) -> &Samples {

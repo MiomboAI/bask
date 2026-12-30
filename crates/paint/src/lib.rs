@@ -8,11 +8,13 @@ mod clip;
 mod clouds;
 mod cut;
 mod ink;
+mod lowest;
 mod marks;
 mod names;
 mod numbers;
 mod piece;
 mod raster;
+mod shadow;
 mod shown;
 mod sides;
 mod tones;
@@ -26,10 +28,11 @@ use em_base::{Fx8, LANES, V3};
 use em_geo::Mesh;
 use em_scene::Scene;
 use clouds::clouds;
-use ink::{strength, Paints, BYTES};
+use ink::{dim, strength, Paints, BYTES};
 use marks::Mark;
 use numbers::numbers;
 use raster::{Raster, Row};
+use shadow::Shadow;
 use shown::{shown, DEEP};
 use std::array::from_fn;
 use std::ops::Range;
@@ -55,6 +58,8 @@ pub struct Painter {
     clear: bool,
     /// What hides everything behind it, and what one sees through: things that are in the same part of the picture are in different ones.
     layers: Vec<Raster>,
+    /// What the ground has of the things on it.
+    shadow: Option<Shadow>,
     paints: Paints,
     /// What is written over it.
     marks: Vec<Mark>,
@@ -98,7 +103,12 @@ impl Painter {
             plate.take(face, &s.item.xf[0], |t| Some((first + s.slot(face, t) as u32).min(u16::MAX as u32)), true, &mut layers[0]);
         }
         let blocks = layers[0].blocks();
-        Painter { w, h, clear: style.clear, layers, paints: Paints::new(&looks, cuts, view.depth(w)), marks: vec![], band: vec![0; ROWS * blocks * BYTES], inked: [vec![0.0; blocks + 2], vec![0.0; blocks + 2]] }
+        Painter { w, h, clear: style.clear, layers, shadow: None, paints: Paints::new(&looks, cuts, view.depth(w)), marks: vec![], band: vec![0; ROWS * blocks * BYTES], inked: [vec![0.0; blocks + 2], vec![0.0; blocks + 2]] }
+    }
+
+    /// Have a soft shadow below what stands on the ground or hangs over it.
+    fn ground(&mut self, scene: &Scene, view: &View) {
+        self.shadow = Shadow::new(scene, view, self.w, self.h);
     }
 
     /// Have something written over the picture.
@@ -173,6 +183,9 @@ impl Painter {
             self.inked[1][k + 1] += inked * share;
             k += count;
         }
+        if self.shadow.is_some() {
+            self.darken(row, place, of.clone());
+        }
         self.veils(row, place, of, strong, share);
     }
 
@@ -194,6 +207,18 @@ impl Painter {
             to.chunks_exact_mut(BYTES).zip(k..).for_each(|(to, k)| self.paints.even(piece.pixels((k * LANES) as f32, row as f32), to));
         }
         (count, 0.0)
+    }
+
+    /// Lay the shadow on the ground over what these blocks have of it.
+    fn darken(&mut self, row: usize, place: Row, of: Range<usize>) {
+        let (raster, Some(shadow)) = (&self.layers[0], &self.shadow) else { return };
+        for k in of {
+            let bare = raster.bare(place, k);
+            if let Some(dark) = Fx8::zero().lt(bare).any().then(|| shadow.at(k * LANES, row)).flatten() {
+                let first = (row % ROWS * raster.blocks() + k) * BYTES;
+                dim(&mut self.band[first..first + BYTES], dark * bare);
+            }
+        }
     }
 
     /// Lay what one sees through over these blocks, in each of them what is farthest away first.

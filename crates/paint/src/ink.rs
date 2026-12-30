@@ -253,6 +253,13 @@ impl Paints {
     }
 }
 
+/// Take such a share of its light away from each of eight pixels.
+#[inline(always)]
+pub fn dim(out: &mut [u8], dark: Fx8) {
+    let [r, g, b] = from_fn(|k| Fx8::from_array(from_fn(|l| out[l * 3 + k] as f32 / 255.0)) * dark.inv());
+    write(V3x8::new(r, g, b), out);
+}
+
 /// Red, green and blue of eight pixels as bytes.
 #[inline(always)]
 fn write(c: V3x8, out: &mut [u8]) {

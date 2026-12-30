@@ -136,6 +136,10 @@ impl Sides {
     pub fn painters(&self, scene: &Scene, style: &Style, things: &[(String, Aabb)]) -> Vec<Painter> {
         self.views.iter().map(|(side, view)| {
             let mut painter = Painter::new(scene, *view, style, self.w, self.h);
+            // What is cut open does not cast that of the whole, and a clear ground has none.
+            if *side == Side::Corner && style.cut.is_none() && !style.clear {
+                painter.ground(scene, view);
+            }
             if !things.is_empty() {
                 painter.name(things, scene, *view, style);
             }
@@ -222,6 +226,26 @@ mod tests {
         let near = |part: &[f32]| Sides::new(&[Side::Front], &plate(), part, W, H).views[0].1;
         let (all, part) = (near(&[]), near(&[2.0, 0.5, 0.0]));
         assert!((part.half() * 2.0 - all.half()).abs() < 1e-4 && (all.eye.o.x - all.half() - part.eye.o.x + part.half()).abs() < 1e-4);
+    }
+
+    /// It falls on the ground, and only seen from above that is not a line: beside the plate the picture is darker there.
+    #[test]
+    fn what_is_on_the_ground_has_a_soft_shadow_seen_from_a_corner() {
+        let mut scene = plate();
+        scene.items.iter_mut().for_each(|i| i.xf = i.xf.map(|x| Xf::translate(v3(0.0, -5.0, 0.0)) * x));
+        // How many shades of the ground there are above what is written below the picture.
+        let shades = |side: Side, style: &Style| {
+            let mut painter = Sides::new(&[side], &scene, &[], W, H).painters(&scene, style, &[]).remove(0);
+            let bytes = painter.bytes();
+            let mut all = vec![0; W * H * bytes];
+            all.chunks_mut(crate::ROWS * W * bytes).for_each(|band| painter.paint(band, W * bytes));
+            let ground = all[..bytes].to_vec();
+            let pale = |c: &[u8]| c[0] < ground[0] && c[0] > ground[0] - 60 && (0..3).all(|k| (c[k] as i32 * ground[0] as i32 / c[0] as i32 - ground[k] as i32).abs() < 3);
+            all[..W * (H - 20) * bytes].chunks(bytes).filter(|c| pale(c)).count()
+        };
+        let (whole, open) = (Style::default(), Style { cut: Some((V3::X, 20.0)), ..Style::default() });
+        let counts = [(Side::Corner, &whole), (Side::Front, &whole), (Side::Top, &whole), (Side::Corner, &open)].map(|(side, style)| shades(side, style));
+        assert!(counts[0] > 200 && counts[1..].iter().all(|n| *n < 40), "{counts:?}");
     }
 
     #[test]

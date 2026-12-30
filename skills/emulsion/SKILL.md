@@ -13,7 +13,7 @@ Where there is no ready-built program, the same line builds it with Rust in a fe
 1. `em card` is the language on one page. `em words` lists every thing, material, place and light, `em words mug oak` says what these take, `em example` lists finished films and `em example sunset` prints one.
 2. Write film.em, from the recipe below that comes nearest. Say little: what is left out gets a sensible default.
 3. `em check film.em` after every change says in words what each shot shows. Go on when the last line is `ok`.
-4. `em look film.em --plain --names -o plain.png` paints the shapes of every shot without their light, mostly in a fraction of a second: is everything where it should be? `--views` has the things from four sides with a scale, `--from top` from one, `--cut x` cuts them open.
+4. `em look film.em --plain --names -o plain.png` paints the shapes of every shot without their light, mostly in a fraction of a second: is everything where it should be? `--views` has the things from four sides with a scale (seen from the corner, what hangs in the air has its shadow apart from it), `--from top` from one, `--cut x` cuts them open.
 5. `em look film.em --quick --size 640 -o look.png` is a sketch with the light too, `--shot 2` of one shot. (Before em 0.2.0: `--spp 1` instead, and nothing plain.) `em look film.em --size 640 --spp 2 -o look.png` is a quick picture. Open it. The first is a draft, never the film. Change, check and look again until
    - what the shot is about is seen first, sharp and large,
    - nothing floats, sticks in something or is cut off by accident,
