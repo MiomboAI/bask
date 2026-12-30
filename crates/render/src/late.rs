@@ -10,7 +10,7 @@
 //! out of use, as in a reference (`Settings::exact`).
 
 use crate::frame::{Frame, Settings, Squares};
-use crate::path::{late_tile, unpacked, Apart, Extras, Records, Steps, KINDS};
+use crate::path::{late_tile, unpacked, Apart, Come, Extras, Records, Steps, KINDS};
 use crate::prepare::{Prepared, ShotCache};
 use crate::{tiled, TILE};
 use em_base::{par, Aabb, V3};
@@ -113,6 +113,7 @@ pub struct Late {
     /// that there is none of.
     rest: [Vec<u32>; KINDS],
     steps: usize,
+    size: usize,
 }
 
 /// The light of a moment by `Kind`, radiance by pixels. A kind that there is
@@ -150,11 +151,13 @@ pub fn late(scene: &Scene, cache: &mut ShotCache, set: &Settings, gate: &Gate) -
     for (_, none) in rest.iter_mut().enumerate().filter(|(k, _)| !come.iter().any(|c| c.rest[*k])) {
         *none = vec![];
     }
+    let rest_of = |(c, [_, _, w, h]): (&Come, &[usize; 4])| c.rest.iter().filter(|some| **some).count() * steps.places() * w * h * size_of::<u32>();
+    let size = come.iter().zip(&rects).map(|t| rest_of(t) + size_of_val(&t.0.apart[..])).sum();
     let apart = come.into_iter().map(|c| c.apart).collect();
     let (mut standing, _) = all.finish(Squares::new(set.w, set.h, 1));
     standing.items = scene.items.iter().map(|i| (i.id, i.xf[0])).collect();
     standing.camera = scene.camera.clone();
-    Late { standing, rects, apart, rest, steps: gate.ends.len() }
+    Late { standing, rects, apart, rest, steps: gate.ends.len(), size }
 }
 
 impl Late {
@@ -207,10 +210,9 @@ impl Late {
         }
     }
 
-    /// Bytes that the light takes up.
+    /// Bytes that the light takes up at most.
     pub fn size(&self) -> usize {
-        let apart: usize = self.apart.iter().map(|a| std::mem::size_of_val(&a[..])).sum();
-        apart + self.rest.iter().map(|r| std::mem::size_of_val(&r[..])).sum::<usize>()
+        self.size
     }
 }
 

@@ -151,8 +151,8 @@ fn take_fades(body: &mut Vec<Stmt>, errors: &mut Vec<Error>) -> [f32; 2] {
     fade
 }
 
-/// Most nanoseconds that a second may show, and fewest: in a picture light goes
-/// from an atom's width to around the Earth.
+/// Fewest nanoseconds that a second may show, and most: in the ones light goes a
+/// third of a thousandth of a millimetre, in the others 30,000 km.
 const PACE: std::ops::RangeInclusive<f32> = 1e-6..=1e8;
 
 /// Remove the `flight` lines from a block. The last one counts.
@@ -475,7 +475,7 @@ impl Film {
         let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect, haze.as_ref());
         let real = b.cache.coarse;
         let place = set.map(|set| Vantage { center, room, reach, views, real }.divide(set, sky, &lamps));
-        // While light is on its way, no leaf gets anywhere.
+        // While light is on its way, no leaf gets anywhere: there is no wind.
         let windy = place.is_none() && !self.shots[shot].flies();
         let breeze = windy.then(|| b.wind(&m.air).unwrap_or_default());
         let sea = m.all.vistas.iter().any(|v| matches!(&v.wish, Wish::Sea(s) if s.is_open()));
@@ -751,7 +751,9 @@ impl Stage<'_> {
         let start = self.film.shots[self.shot].start;
         let (mut b, mut m) = lay_out(self.film, self.shot, &mut self.cache, start + t);
         self.physics.perform(start + t, exposure, &mut m.all, &mut m.names);
+        let flies = self.film.shots[self.shot].flies();
         let grown = b.wind(&m.air).and_then(|wind| {
+            let wind = if flies { Wind { speed: Some(0.0), ..wind } } else { wind };
             b.grow(&mut m.all, &Conditions { view: &self.viewpoint, wind, exposure, names: &m.names })
         });
         grown.unwrap_or_else(|e| b.errors.push(e));
@@ -837,7 +839,7 @@ impl Stage<'_> {
                 let mut names: Vec<String> = self.events()?.into_iter().map(|e| e.name).collect();
                 names.dedup();
                 match &names[..] {
-                    [] => "a thing changes, or the wind is in it".into(),
+                    [] => "something changes".into(),
                     [one] => format!("{one} moves"),
                     [one, .., last] => format!("{one} and {last} move"),
                 }

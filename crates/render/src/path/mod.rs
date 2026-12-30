@@ -41,7 +41,7 @@ use late::Log;
 pub(crate) use aim::{sent, Aim};
 pub(crate) use air::{air_ahead, lit_air, Aired};
 use cone::{Beside, SURE};
-pub(crate) use late::{late_tile, unpacked, Apart, Steps, KINDS};
+pub(crate) use late::{late_tile, unpacked, Apart, Come, Steps, KINDS};
 pub use record::{Common, Extras, Found, Probe, Record, Records};
 pub(crate) use spark::{look_again, seed, Again, ONE, PUPIL};
 pub use spark::{Shift, Spark};

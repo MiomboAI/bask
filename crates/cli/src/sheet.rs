@@ -180,7 +180,7 @@ impl Order<'_> {
                     Err(lack) => return Ok(Err(lack)),
                 }
             } else if let Some(flown) = &mut flown {
-                let light = flown.picture(k, self.raw, &Clock::default());
+                let light = flown.picture(k, self.raw || self.exact.is_some(), &Clock::default());
                 (light, metered.expect("has been metered with all lamps on"))
             } else {
                 let raw = trace(&scene, &mut cache, &set);
@@ -235,6 +235,9 @@ pub fn look(args: &Args) -> Result<(), String> {
         if film.shots[s].flies() {
             // Light that has come is added up, picture after picture.
             frames.sort_unstable();
+            if quick {
+                eprintln!("  shot {}: a sketch knows no light on its way, and shows all of it", s + 1);
+            }
         }
         let order = Order { film, shot: s, frames, size, part: &part, raw: args.on("raw"), exact: args.num("exact"), steady: survey.steady };
         let first = if quick { Way::Sketch } else { Way::Trace(args.num("spp").expect("has a default")) };

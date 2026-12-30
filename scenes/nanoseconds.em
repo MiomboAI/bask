@@ -1,5 +1,5 @@
-// A lamp goes on in a kitchen at dusk, and goes out again. A second of the film
-// is a nanosecond, in which light goes 30 cm: it is seen on its way.
+// A lamp goes on in a kitchen at dusk and out again, and light is seen on its way.
+// A second of the film is a nanosecond, in which it goes 30 cm.
 sun up -5.2 left
 sky clear
 look white 3250K contrast .85

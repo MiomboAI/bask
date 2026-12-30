@@ -259,7 +259,7 @@ mod tests {
             assert!(e <= c.max_comp() / 511.0, "{c:?} comes back as {:?}", unpacked(packed(c)));
         }
         assert_eq!(unpacked(packed(V3::ZERO)), V3::ZERO);
-        assert_eq!(unpacked(packed(v3(511.7, 0.0, 1.0))), v3(512.0, 0.0, 1.0));
+        assert_eq!(unpacked(packed(v3(511.7, 0.0, 2.0))), v3(512.0, 0.0, 2.0));
     }
 
     #[test]
