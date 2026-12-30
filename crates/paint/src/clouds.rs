@@ -126,7 +126,7 @@ mod tests {
         let mesh = &all[0].shape.mesh;
         assert!(all[0].shape.is_whole() && (0..mesh.tri.len()).all(|t| mesh.face_normal(t, 0.0).dot(mesh.p[mesh.tri[t][0] as usize]) > 0.0));
         assert!(mesh.p.iter().zip(&mesh.n).all(|(p, n)| (p.len() - 0.5 * r).abs() < 0.05 && n.dot(p.norm()) > 0.98));
-        let looks = [0, 1].map(|k| crate::tones::look(&all[k].materials[0], &all[k].shape.bounds(), || 1.0));
+        let looks = [0, 1].map(|k| crate::tones::look(&all[k], 0, &crate::tones::places(&all[k].shape.mesh, 1)[0], 0.0, || 1.0));
         assert!(looks[0].tone[3] == 1.0 && looks[0].tone[0] > looks[0].tone[2] && (looks[0].hides - FLAME).abs() < 1e-3, "{looks:?}");
         assert!(looks[1].tone[3] == 0.0 && (looks[1].hides - SMOKE).abs() < 1e-3, "{looks:?}");
         assert!(clouds(&Scene::default()).is_empty());

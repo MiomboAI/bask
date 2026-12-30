@@ -1,11 +1,13 @@
 //! What of a scene is in a picture, and how it looks.
 
 use crate::cut::cut;
-use crate::tones::{look, Look};
+use crate::tones::{look, places, Look};
 use crate::view::{Plate, View};
 use em_base::{v3, Aabb, V3};
 use em_geo::Mesh;
 use em_scene::{Env, Item, Scene};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// How deep things that one sees through can lie in one another so that each of them shows: a glass, the water in it, and ice in
 /// that.
@@ -61,6 +63,8 @@ pub fn shown<'a>(scene: &'a Scene, clouds: &'a [Item], view: &View, plane: Optio
         _ => &[],
     };
     let there = scene.items.iter().chain(around).chain(clouds).filter(|i| !i.off_camera && !i.shape.mesh.p.is_empty());
+    // Copies of a thing have their materials at the same places.
+    let mut asked = HashMap::new();
     let mut seen: Vec<(f32, Shown)> = there.filter_map(|item| {
         let (place, bounds) = (&item.xf[0], item.shape.bounds());
         let near = plate.sees(&bounds.transformed(place))?;
@@ -80,7 +84,9 @@ pub fn shown<'a>(scene: &'a Scene, clouds: &'a [Item], view: &View, plane: Optio
             let (volume, area) = item.shape.mesh.measure(place);
             if whole { 4.0 * volume / area.max(1e-9) } else { 0.0 }
         };
-        let looks = item.materials.iter().map(|m| look(m, &bounds, through)).collect();
+        let count = item.materials.len();
+        let places = asked.entry((Arc::as_ptr(&item.shape), count)).or_insert_with(|| places(&item.shape.mesh, count));
+        let looks = places.iter().enumerate().map(|(slot, there)| look(item, slot, there, scene.time, through)).collect();
         // Whoever is outside of a body does not see it from within.
         Some((near, Shown { item, looks, both: !whole || plate.is_in(&bounds, place), cut, deep: 0 }))
     }).collect();
