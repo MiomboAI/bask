@@ -29,4 +29,4 @@ pub use contact::Contact;
 pub use mesh::Mesh;
 pub use relief::Sites;
 pub use springs::Spring;
-pub use world::{Hit, Packet, Placed, Shape, World};
+pub use world::{Hit, Met, Near, Packet, Placed, Shape, World};

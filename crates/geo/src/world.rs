@@ -8,6 +8,10 @@ use em_base::simd::fetch;
 use em_base::{par, Aabb, Fx8, Mx8, Xf, Xf8, LANES, V3, V3x8};
 use std::sync::{Arc, OnceLock};
 
+mod fan;
+
+pub use fan::{Met, Near};
+
 /// Eight triangles tested together. Unused lanes are degenerate and belong to
 /// triangle `VACANT`.
 #[derive(Clone)]
@@ -148,15 +152,24 @@ impl Index {
         Index { vertices: vertices(mesh), tris, moves, parts: Parts::new(&bvh), bvh }
     }
 
+    /// The first corner and both edges of the triangles in packet `k` at shutter
+    /// time `s`.
+    #[inline(always)]
+    fn corners(&self, k: u32, s: f32) -> [V3x8; 3] {
+        let Tri8 { v0, e1, e2, .. } = self.tris[k as usize];
+        match self.moves.get(k as usize) {
+            Some(m) => {
+                let s = Fx8::splat(s);
+                [v0.madd(m[0], s), e1.madd(m[1], s), e2.madd(m[2], s)]
+            }
+            None => [v0, e1, e2],
+        }
+    }
+
     /// Packet `k` against a ray at shutter time `s`: `(hit, t, u, v)`.
     #[inline(always)]
     fn test(&self, k: u32, r: &Ray, s: f32) -> (Mx8, Fx8, Fx8, Fx8) {
-        let t8 = &self.tris[k as usize];
-        let (mut v0, mut e1, mut e2) = (t8.v0, t8.e1, t8.e2);
-        if let Some(m) = self.moves.get(k as usize) {
-            let s = Fx8::splat(s);
-            (v0, e1, e2) = (v0.madd(m[0], s), e1.madd(m[1], s), e2.madd(m[2], s));
-        }
+        let [v0, e1, e2] = self.corners(k, s);
         let (o, d) = (V3x8::splat(r.o), V3x8::splat(r.d));
         let p = d.cross(e2);
         let det = e1.dot(p);

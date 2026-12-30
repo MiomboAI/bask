@@ -4,7 +4,7 @@
 //! and a ray that meets one would meet them all. Here every box goes along
 //! with what is in it, and a ray meets it where it is at the time of the ray.
 
-use super::{Bvh8, Lines, Node, Ray, LEAF, WIDE};
+use super::{Bvh8, Lines, Node, Ray, Wedge, LEAF, WIDE};
 use em_base::{Aabb, Fx8};
 
 #[derive(Clone, Default)]
@@ -57,6 +57,12 @@ impl Moving {
     #[inline(always)]
     pub fn any(&self, ray: &Ray, s: f32, soon: impl Fn(u32), leaf: impl FnMut(u32) -> bool) -> bool {
         self.open.search(ray, self.planes(s), soon, leaf)
+    }
+
+    /// As `Bvh8::walk_wedge`, at shutter time `s`.
+    #[inline(always)]
+    pub fn walk_wedge(&self, w: &Wedge, far: &mut f32, s: f32, soon: impl Fn(u32), leaf: impl FnMut(u32, &mut f32)) {
+        self.open.pass(w, far, self.planes(s), soon, leaf);
     }
 
     /// As `Bvh8::between`, at any time while the shutter is open.
