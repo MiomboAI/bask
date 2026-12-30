@@ -16,9 +16,8 @@ shot 3s 35mm on plate wide high left orbit 20
   sun 18:10                   // only in this shot
 ```
 
-**Units** cm unless marked (`mm m km`). y is up, x to the right, z towards the
-camera. A film is as long as its shots together; `t` is seconds from the start of
-the shot.
+**Units** cm unless marked (`mm m km inch foot`). y is up, x to the right, z towards the
+camera. A film is as long as its shots; `t` is seconds from the start of the shot.
 **Things** `name [value..] [material] [colour] [key value..] [where]`, in any
 order. `cup = mug blue` names one. A colour is a word or `#a33`. Any material
 fits any thing (`mug glass`), with settings (`oak color #a97 rough .3`) and

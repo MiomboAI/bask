@@ -34,7 +34,7 @@ const OPS: [&str; 24] =
     ["..", "==", "!=", "<=", ">=", "&&", "||", "+", "-", "*", "/", "%", "^", "<", ">", "=", ",", ":", ".", "(", ")", "&", "|", "!"];
 
 /// Scale to base units and the dimension of a suffix.
-fn unit(s: &str) -> Option<(f32, Unit)> {
+pub(crate) fn unit(s: &str) -> Option<(f32, Unit)> {
     Some(match s {
         "" => (1.0, Unit::None),
         "mm" => (0.1, Unit::Length),
@@ -42,6 +42,8 @@ fn unit(s: &str) -> Option<(f32, Unit)> {
         "m" => (100.0, Unit::Length),
         "km" => (1e5, Unit::Length),
         "um" => (1e-4, Unit::Length),
+        "inch" | "inches" => (2.54, Unit::Length),
+        "foot" | "feet" | "ft" => (30.48, Unit::Length),
         "deg" => (1.0, Unit::Angle),
         "rad" => (180.0 / std::f32::consts::PI, Unit::Angle),
         "s" => (1.0, Unit::Time),
@@ -181,7 +183,7 @@ fn number(c: &[char], i: &mut usize, span: Span) -> Result<Tok> {
     }
     let suffix: String = c[s..*i].iter().collect();
     let Some((k, u)) = unit(&suffix) else {
-        return err(span, format!("unknown unit '{suffix}' (mm cm m km deg s K %)"));
+        return err(span, format!("unknown unit '{suffix}' (mm cm m km inch foot deg s K %)"));
     };
     if dims.len() > 1 {
         dims.iter_mut().for_each(|d| *d *= k);
@@ -208,6 +210,9 @@ mod tests {
         assert_eq!(toks("50% // note"), [Tok::Num(0.5, Unit::Percent)]);
         assert_eq!(toks("0.5 0 10 07:30"), [Tok::Num(0.5, Unit::None), Tok::Num(0.0, Unit::None), Tok::Num(10.0, Unit::None), Tok::Num(7.5, Unit::Clock)]);
         assert_eq!(toks("1.5e3 2e-1s"), [Tok::Num(1500.0, Unit::None), Tok::Num(0.2, Unit::Time)]);
+        assert_eq!(toks("10inch 6foot 6ft 2x4inches"), [Tok::Num(25.4, Unit::Length), Tok::Num(182.88, Unit::Length), Tok::Num(182.88, Unit::Length), Tok::Dims(vec![5.08, 10.16])]);
+        // The other short name is a word: soup in a bowl.
+        assert!(lex("ball 2in", 0, 0).is_err_and(|e| e.msg.contains("(mm cm m km inch foot ")));
     }
 
     /// A point that has been forgotten makes a number a thousand times larger:

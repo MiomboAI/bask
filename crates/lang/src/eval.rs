@@ -2,6 +2,7 @@
 
 use crate::ast::{BinOp, Expr, Span, Unit};
 use crate::error::{err, nearest, Result};
+use crate::lexer::unit;
 use crate::sizes::told;
 use crate::value::{Val, S};
 use em_base::{color, hash, V3};
@@ -361,11 +362,11 @@ impl Env {
             "dur" => Some(Val::Num(S::K(self.clock.dur), Unit::Time)),
             "pi" => Some(Val::k(std::f32::consts::PI)),
             "tau" => Some(Val::k(std::f32::consts::TAU)),
-            // `n*mm`
-            "mm" => Some(Val::Num(S::K(0.1), Unit::Length)),
-            "cm" => Some(Val::Num(S::K(1.0), Unit::Length)),
-            "m" => Some(Val::Num(S::K(100.0), Unit::Length)),
-            _ => named_color(n).map(Val::color),
+            _ => match unit(n) {
+                // `n*mm`
+                Some((k, Unit::Length)) => Some(Val::Num(S::K(k), Unit::Length)),
+                _ => named_color(n).map(Val::color),
+            },
         }
     }
 
@@ -898,6 +899,7 @@ mod tests {
         assert_eq!(run("r = 2 + 3 * 4").num(), Some(14.0));
         assert_eq!(run("r = (1,2,3) * 2").nums().unwrap(), [2.0, 4.0, 6.0]);
         assert_eq!(run("r = 2m / 4").unit(), Unit::Length);
+        assert_eq!((run("r = 3*inch").num(), run("r = 3*inch").unit()), (Some(7.62), Unit::Length));
         assert_eq!(run("a = 4\nr = a % 3 + 2^3").num(), Some(9.0));
         assert_eq!(run("r = (3,4)\nr = len(r)").num(), Some(5.0));
     }
