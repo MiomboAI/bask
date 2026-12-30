@@ -2,7 +2,7 @@
 
 use crate::table::{cells, Grid, Table};
 use em_base::simd::{columns4, columns8};
-use em_base::{par, v3, Fx8, Image, V3x8, V3};
+use em_base::{par, v3, Fx8, Image, V3x8, LANES, V3};
 use std::f32::consts::{PI, TAU};
 
 /// Angular radius of the sun and the moon, radians.
@@ -17,8 +17,7 @@ const FINE: usize = 128;
 /// Light from all around as a picture that can be looked up and sampled.
 pub struct EnvMap {
     pub map: Image<V3>,
-    /// How much more often than its share of the picture each texel is looked at.
-    weight: Vec<f32>,
+    weights: Weights,
     /// Mean radiance over the sphere, as far as it is sampled.
     pub mean: V3,
     /// Set when the picture shows things at a finite distance.
@@ -45,6 +44,14 @@ pub struct Looks {
     pub light: V3x8,
 }
 
+/// How often each texel of a picture is looked at, against the others.
+struct Weights {
+    w: usize,
+    h: usize,
+    each: Vec<f32>,
+    sum: f32,
+}
+
 /// Where a picture was taken, and how far from there each texel lies.
 pub struct Near {
     pub center: V3,
@@ -65,9 +72,19 @@ pub fn dir_to_uv(d: V3) -> (f32, f32) {
 }
 
 pub fn uv_to_dir(u: f32, v: f32) -> V3 {
-    let (st, ct) = (v * PI).sin_cos();
-    let (sp, cp) = ((u - 0.5) * TAU).sin_cos();
-    v3(sp * st, ct, -cp * st)
+    way(azimuth(u), zenith(v))
+}
+
+/// The azimuth of a column and the angle of a row from the zenith, as sine and cosine,
+/// and the way that both give together.
+fn azimuth(u: f32) -> (f32, f32) {
+    ((u - 0.5) * TAU).sin_cos()
+}
+fn zenith(v: f32) -> (f32, f32) {
+    (v * PI).sin_cos()
+}
+fn way((sin, cos): (f32, f32), (out, up): (f32, f32)) -> V3 {
+    v3(sin * out, up, -cos * out)
 }
 
 /// Places of directions on an octahedron that is unfolded to the unit square.
@@ -97,12 +114,25 @@ pub fn texel_angle(y: usize, w: usize, h: usize) -> f32 {
     2.0 * PI * PI / (w * h) as f32 * ((y as f32 + 0.5) / h as f32 * PI).sin()
 }
 
+/// Fill a row with what `f` finds in the direction of each place in it, eight at a time.
+fn fill<T: Copy>(row: &mut [T], ways: impl Iterator<Item = V3>, f: impl Fn(V3x8) -> [T; LANES]) {
+    let ways: Vec<V3> = ways.collect();
+    for (row, ways) in row.chunks_mut(LANES).zip(ways.chunks(LANES)) {
+        let all = f(V3x8::from_lanes(|l| ways[l.min(ways.len() - 1)]));
+        row.copy_from_slice(&all[..row.len()]);
+    }
+}
+
 impl EnvMap {
     /// Map of a function of direction.
-    pub fn paint(w: usize, h: usize, f: impl Fn(V3) -> V3 + Sync) -> EnvMap {
-        let at = |x: usize, y: usize| f(uv_to_dir((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32));
-        let rows = par::map(h, |y| (0..w).map(|x| at(x, y)).collect::<Vec<_>>());
-        EnvMap::new(Image { w, h, px: rows.concat() })
+    pub fn paint(w: usize, h: usize, f: impl Fn(V3x8) -> V3x8 + Sync) -> EnvMap {
+        let around: Vec<_> = (0..w).map(|x| azimuth((x as f32 + 0.5) / w as f32)).collect();
+        let mut map = Image::new(w, h);
+        par::chunks_mut(&mut map.px, w, |y, row| {
+            let zenith = zenith((y as f32 + 0.5) / h as f32);
+            fill(row, around.iter().map(|a| way(*a, zenith)), |d| f(d).to_lanes());
+        });
+        EnvMap::new(map)
     }
 
     pub fn new(map: Image<V3>) -> EnvMap {
@@ -117,24 +147,36 @@ impl EnvMap {
     /// `share` scales how often a texel is sampled relative to its brightness.
     fn sampled(map: Image<V3>, share: impl Fn(usize, usize) -> f32) -> EnvMap {
         let (w, h) = (map.w, map.h);
-        let light = |x, y| (map.at(x, y).luma() * share(x, y)).max(1e-6) * texel_angle(y, w, h);
-        let table = Table::new(w, h, light);
-        let weight: Vec<f32> = (0..w * h).map(|i| light(i % w, i / w) * (w * h) as f32 / table.sum).collect();
-        let mean = |y: usize| (0..w).fold(V3::ZERO, |s, x| s + map.at(x, y) * share(x, y)) * (texel_angle(y, w, h) / (4.0 * PI));
-        let mean = (0..h).fold(V3::ZERO, |s, y| s + mean(y));
+        let (mut each, mut rows, mut mean) = (Vec::with_capacity(w * h), vec![0.0; h], V3::ZERO);
+        for (y, row) in rows.iter_mut().enumerate() {
+            let (angle, mut sum) = (texel_angle(y, w, h), V3::ZERO);
+            for x in 0..w {
+                let (light, share) = (map.at(x, y), share(x, y));
+                let weight = (light.luma() * share).max(1e-6) * angle;
+                each.push(weight);
+                *row += weight;
+                sum += light * share;
+            }
+            mean += sum * (angle / (4.0 * PI));
+        }
+        let rows = Table::new(1, h, |_, y| rows[y]);
+        let weights = Weights { w, h, each, sum: rows.sum };
         // A spot that is dark in the picture may still be bright from nearby.
-        let least = mean * 0.01;
-        let from = |d: V3| texel(&map, V3x8::splat(d)).lane(0).max(least);
-        let looks = Grid::new((w / 2).clamp(32, FINE), |u, v| {
-            let (u, v) = table.sample(u, v);
-            let (d, c) = (uv_to_dir(u, v), from(uv_to_dir(u, v)));
-            Look([d.x, d.y, d.z, density(&weight, w, h, V3x8::splat(d)).lane(0), c.x, c.y, c.z, 0.0])
+        let least = V3x8::splat(mean * 0.01);
+        let from = |d: V3x8| texel(&map, d).max(least);
+        let looks = Grid::rows((w / 2).clamp(32, FINE), Look([0.0; 8]), |u, v, looks| {
+            // All of them lie in one row of the picture, so no other needs a table.
+            let (y, down) = rows.row(v);
+            let (row, zenith) = (Table::new(w, 1, |x, _| weights.each[y * w + x]), zenith((y as f32 + down) / h as f32));
+            fill(looks, row.along(u, 0.5).map(|(u, _)| way(azimuth(u), zenith)), |d| {
+                let (c, pdf) = (from(d), weights.density(d));
+                columns8([d.x, d.y, d.z, pdf, c.x, c.y, c.z, Fx8::zero()].map(Fx8::to_array).each_ref()).map(|look| Look(look.to_array()))
+            })
         });
-        let coarse = Grid::new(COARSE, |u, v| {
-            let c = from(unfold(u, v));
-            [c.x, c.y, c.z, 0.0]
+        let coarse = Grid::rows(COARSE, [0.0; 4], |u, v, row| {
+            fill(row, u.iter().map(|u| unfold(*u, v)), |d| from(d).to_lanes().map(|c| [c.x, c.y, c.z, 0.0]))
         });
-        EnvMap { mean, map, weight, near: None, looks, coarse }
+        EnvMap { mean, map, weights, near: None, looks, coarse }
     }
 
     /// Looks different from different places.
@@ -171,7 +213,7 @@ impl EnvMap {
 
     /// Solid-angle density of `sample` in direction `d`.
     pub fn pdf(&self, d: V3x8) -> Fx8 {
-        density(&self.weight, self.map.w, self.map.h, d)
+        self.weights.density(d)
     }
 }
 
@@ -189,12 +231,14 @@ fn texel(map: &Image<V3>, d: V3x8) -> V3x8 {
     V3x8::mix(row(y0), row(y0 + 1.0), fy)
 }
 
-/// Solid-angle density of directions drawn from a picture whose texels are
-/// drawn as often as `weight` says.
-fn density(weight: &[f32], w: usize, h: usize, d: V3x8) -> Fx8 {
-    let (x, y) = on_map(d, w, h);
-    let round = (d.x.sq() + d.z.sq()).sqrt().max(Fx8::splat(1e-4));
-    Fx8::load_at(weight, &cells(x, y, w, h)) / (round * (2.0 * PI * PI))
+impl Weights {
+    /// Solid-angle density of directions drawn by them.
+    fn density(&self, d: V3x8) -> Fx8 {
+        let (x, y) = on_map(d, self.w, self.h);
+        let round = (d.x.sq() + d.z.sq()).sqrt().max(Fx8::splat(1e-4));
+        let often = Fx8::load_at(&self.each, &cells(x, y, self.w, self.h)) * (self.w * self.h) as f32 / self.sum;
+        often / (round * (2.0 * PI * PI))
+    }
 }
 
 impl Near {
@@ -239,6 +283,16 @@ mod tests {
             let (p, c, d) = (V3x8::splat(p), V3x8::splat(c), V3x8::splat(d));
             assert!((e.radiance(p, d).lane(3) - want).len() < 0.02);
             assert!((e.glance(d) - e.radiance(c, d)).lane(3).len() < 0.05);
+        }
+    }
+
+    /// Also in a row that does not end with a whole number of eights.
+    #[test]
+    fn every_texel_is_painted_with_its_own_direction() {
+        let (w, h) = (37, 19);
+        let e = EnvMap::paint(w, h, |d| d + V3x8::splat(V3::ONE));
+        for i in 0..w * h {
+            assert!((e.map.px[i] - texel_dir(i % w, i / w, w, h) - V3::ONE).len() < 1e-6, "{i}");
         }
     }
 

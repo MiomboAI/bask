@@ -5,7 +5,7 @@
 //! The sun stands UP degrees high and AROUND degrees to the right of -z. The
 //! camera is tipped TIP degrees up and turned TURN degrees to the right.
 
-use em_base::{img, par, v3, V3};
+use em_base::{img, par, v3, Fx8, V3x8, V3};
 use em_render::sky::Dome;
 use em_scene::Sky;
 
@@ -23,7 +23,7 @@ fn main() {
             let (x, y) = ((i as f32 + 0.5) / w as f32 * 2.0 - 1.0, (h as f32 * 0.5 - j as f32 - 0.5) / w as f32 * 2.0);
             let (x, ahead) = (x * tan, tip.cos() - y * tan * tip.sin());
             let d = v3(x * turn.cos() + ahead * turn.sin(), y * tan * tip.cos() + tip.sin(), x * turn.sin() - ahead * turn.cos());
-            dome.radiance(d.norm(), 2.0 * tan / w as f32, V3::ZERO)
+            dome.radiance(V3x8::splat(d.norm()), Fx8::splat(2.0 * tan / w as f32), V3::ZERO).lane(0)
         };
         (0..w).map(at).collect::<Vec<V3>>()
     });

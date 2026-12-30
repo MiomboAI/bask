@@ -432,8 +432,10 @@ impl Lit<'_> {
         self.all.env.as_ref().map_or((V3x8::zero(), Fx8::zero()), |e| {
             let light = match &self.all.sky {
                 Some((s, drift)) => {
-                    let (d, width) = (d.to_lanes(), width.to_array());
-                    V3x8::from_lanes(|l| if l < n { s.radiance(d[l], width[l], *drift) } else { V3::ZERO })
+                    // The others look where the first does, so that nothing is painted
+                    // for them.
+                    let some = Mx8::first(n);
+                    s.radiance(V3x8::select(some, d, V3x8::splat(d.lane(0))), some.select(width, Fx8::splat(width.lane(0))), *drift)
                 }
                 None => e.radiance(self.p, d),
             };
@@ -465,7 +467,7 @@ mod tests {
         ];
         let list: Vec<Light> =
             shapes.into_iter().map(|shape| Light::new(shape, V3::splat(1000.0))).collect();
-        let sky = Arc::new(EnvMap::paint(64, 32, |d| V3::splat(300.0 + 900.0 * d.y.max(0.0))));
+        let sky = Arc::new(EnvMap::paint(64, 32, |d| V3x8::gray(d.y.max(Fx8::zero()) * 900.0 + 300.0)));
         let l = Lights::new(&list, Luminous::default(), &Outside { env: Some(sky), sun: Some((v3(0.0, 0.6, 0.8), V3::splat(2000.0))), ..Outside::default() }, &[], None, |_, _| 1.0);
         let mut r = Rng::new(1);
         let mut kinds = [0; 3];

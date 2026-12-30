@@ -5,7 +5,7 @@
 //! reference. The files are named after the scene they show, so nothing is
 //! ever compared with a reference of something else.
 
-use em_base::{hash, v3, V3};
+use em_base::{hash, v3, Fx8, V3x8, V3};
 use em_post::{metric, still};
 use em_render::sky::Dome;
 use em_render::{render as trace, Settings, ShotCache};
@@ -128,7 +128,8 @@ fn fingerprint(s: &Scene) -> u64 {
         for k in 0..48 {
             let (up, around) = ((k as f32 + 0.5) / 48.0, k as f32 * 2.4);
             let out = (1.0 - up * up).sqrt();
-            h = hash::combine64(h, print(&dome.radiance(v3(out * around.cos(), up, out * around.sin()), 0.01, sky.drift)));
+            let d = V3x8::splat(v3(out * around.cos(), up, out * around.sin()));
+            h = hash::combine64(h, print(&dome.radiance(d, Fx8::splat(0.01), sky.drift).lane(0)));
         }
     }
     for i in &s.items {

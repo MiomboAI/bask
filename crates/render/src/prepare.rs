@@ -23,7 +23,7 @@ use crate::sky::Dome;
 use crate::spots::Spots;
 use crate::sunshine::Sunshine;
 use crate::view::View;
-use em_base::{Aabb, V3};
+use em_base::{Aabb, V3x8, V3};
 use em_field::Machine;
 use em_scene::{Backdrop, Env, Haze, Light, LightShape, Scene, Sky};
 use std::f32::consts::PI;
@@ -232,7 +232,7 @@ impl ShotCache {
     pub(crate) fn environment(&mut self, env: &Env) -> Outside {
         match env {
             Env::Uniform(c) if c.max_comp() <= 0.0 => Outside::default(),
-            Env::Uniform(c) => Outside { env: Some(Arc::new(EnvMap::paint(4, 2, |_| *c))), ..Outside::default() },
+            Env::Uniform(c) => Outside { env: Some(Arc::new(EnvMap::paint(4, 2, |_| V3x8::splat(*c)))), ..Outside::default() },
             Env::Sky(s) => {
                 // The wind only shifts what has been painted already.
                 let still = Sky { drift: V3::ZERO, ..s.clone() };
