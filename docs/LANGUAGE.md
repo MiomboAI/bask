@@ -243,9 +243,10 @@ cover` makes that parameter the main material. A setting of the material wins
 over a variable of the same name: `ball r ripe ripe`.
 **Shapes** `box w,h,d round r`, `ball r`, `cyl r h top r2 hole r`, `disc r`, `sheet
 w,d`, `lathe r,y .. round r`, `extrude x,z .. height h hole r`, `tube x,y,z[,r] .. radius r
-flat 1`, `band x,y .. width w thick t` (a strip: pages, straps), `bead
-.4,.3,.2` (water on what it lies on: length, width, height; `slope 60 tail .5`
-where that leans, `uneven .2`), `text "OPEN" 12
+flat 1`, `band x,y .. width w thick t` (a strip: pages, straps), `cog n r h`
+(teeth; with `mate 20 rim w` the ring that such a wheel of 20 runs in), `thread r h
+pitch p` (with `wall w` its nut), `bead .4,.3,.2` (water on what it lies on: length,
+width, height; `slope 60 tail .5` where that leans, `uneven .2`), `text "OPEN" 12
 depth 2 [serif bold light]` (Latin letters 12 high; `flat` lies down, thin it
 looks printed, `within 40` it is set narrower or smaller to fit; `engraved` is a slab with
 sunk letters). Points may be a formula in `u`,
@@ -259,7 +260,7 @@ said. `hollow 3mm` leaves nothing of a closed body but a wall, `hollow 3mm open`
 its level top away too; bodies that run into each other each keep their own. `halved`
 takes away the front half of any thing (`halved 90` the right one) and shows what it is
 like inside: `mug halved turn 20`; `mirrored` changes its left and right.
-**Holes** go through a `box`, a `cyl` or an `extrude` from top to bottom: `hole .4` in
+**Holes** go through a `box`, a `cyl`, a `cog` or an `extrude` from top to bottom: `hole .4` in
 the middle, `hole 2,1,.4` at x,z, `hole 2,1,5,1,.4` a slot from there to there, `hole
 0,0 2,0 1,2` with these corners. Behind it `sunk .8,.5` makes a seat for the head of a
 screw, so wide and so deep, `sunk .8` one for a flat head; `ring 6 radius 3`, `row 5

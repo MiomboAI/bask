@@ -28,6 +28,7 @@ pub mod lexicon;
 mod limits;
 mod listed;
 pub mod look;
+mod machines;
 pub mod material;
 pub mod motion;
 pub mod names;

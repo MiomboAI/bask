@@ -4,6 +4,7 @@ use crate::forms::FORMS;
 use crate::holes::Hole;
 use crate::letters;
 use crate::limits;
+use crate::machines::MACHINES;
 use crate::plants::PLANTS;
 use crate::sizes::told;
 use crate::solid::Functions;
@@ -158,7 +159,13 @@ impl Args {
     /// What stands on `outline`, less the holes in it, its edges as `round` as they
     /// should be if they have room for that.
     fn prism(&self, outline: &[P2], height: f32, round: f32) -> Result<Mesh, String> {
-        let body = shapes::sunk(outline, &self.outlines(outline)?, &self.seats(height)?, height, round);
+        self.pierced(outline, None, height, round)
+    }
+    /// The same with one more hole, which is its own.
+    pub(crate) fn pierced(&self, outline: &[P2], own: Option<Vec<P2>>, height: f32, round: f32) -> Result<Mesh, String> {
+        let mut holes = self.outlines(outline)?;
+        holes.extend(own);
+        let body = shapes::sunk(outline, &holes, &self.seats(height)?, height, round);
         if let Some(stray) = body.fault.and_then(|k| self.stray(k)) {
             return Err(stray);
         }
@@ -473,7 +480,7 @@ pub const PRIMS: &[Prim] = &[
 
 /// Every built-in shape.
 pub fn all() -> impl Iterator<Item = &'static Prim> {
-    PRIMS.iter().chain(FORMS).chain(PLANTS)
+    PRIMS.iter().chain(FORMS).chain(PLANTS).chain(MACHINES)
 }
 
 pub fn find(name: &str) -> Option<&'static Prim> {

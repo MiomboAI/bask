@@ -202,8 +202,8 @@ mod tests {
             let mut there = film.stage(0, Cache::default()).unwrap();
             unsound(&Model::new("it", &there.things(0.0).unwrap().all(MOST).0, 0.0))
         };
-        // The second gear is the first once more, and the nut is one solid.
-        assert_eq!(told("mug\ngear at 20\ngear at 40\nnut at 60"), ["gear: 8 solids stand in each other, 7.7% too much volume", "mug: 2 solids stand in each other, 0.31% too much volume"]);
+        // The second gear is the first once more, and a nut is a thread in a block.
+        assert_eq!(told("mug\ngear at 20\ngear at 40\nnut at 60"), ["gear: 8 solids stand in each other, 7.7% too much volume", "nut: 2 solids stand in each other, 7.6% too much volume", "mug: 2 solids stand in each other, 0.31% too much volume"]);
         assert_eq!(told("spring"), ["spring: goes through itself, 1% too much volume"]);
         let many: String = (0..7).map(|k| format!("gear r {} at {}\n", k + 3, 30 * k)).collect();
         assert_eq!(told(&many)[5..], ["and 2 more"]);

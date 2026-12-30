@@ -37,7 +37,7 @@ pub(crate) enum Measure {
 /// Parameters that the library calls by these names measure a thing or count
 /// its parts.
 const LENGTHS: &[&str] = &["r", "radius", "h", "height", "w", "width", "d", "depth", "l", "length", "long", "wide", "s", "size", "cell"];
-const COUNTS: &[&str] = &["n", "count", "rows", "cols"];
+const COUNTS: &[&str] = &["n", "count", "rows", "cols", "teeth"];
 
 impl Measure {
     /// What a number of a built-in shape or lamp is.
