@@ -159,7 +159,7 @@ impl Make {
         let mut r = Rng::new(combine(0x6c65_6e73, n));
         // Two out of three are within a factor of `wide`.
         let mut about = |usual: f32, wide: f32, most: f32| (usual * wide.powf(r.gauss())).clamp(usual / most, usual * most);
-        let (ridges, polish, dust) = (about(1.6, 1.8, 2.5), about(1.8, 2.0, 3.5), about(1.0, 2.2, 5.0));
+        let (ridges, polish, dust) = (about(1.6, 1.8, 2.5), about(1.0, 2.2, 2.8), about(1.0, 2.2, 5.0));
         let (spherical, zonal) = (about(1.0, 1.6, 3.0), about(1.0, 1.6, 3.0));
         // Discs at the sides are cut by a third of their radius, in some pictures by most of it.
         let (fringe, barrel) = (about(1.7, 1.7, 2.4), about(0.33, 1.8, 2.6));

@@ -28,10 +28,13 @@ const SPAN: f32 = 2.56;
 const SIDE: usize = 512;
 /// How much brighter or darker waves of a length make a disc once they have parted the
 /// light, on one glass of an ordinary lens, and by what power of their length it is more
-/// for longer ones. Measured in photographs whose discs have no rings.
-const DEEP: f32 = 0.028;
-const LONG: f32 = 0.06;
-const MORE: f32 = 0.9;
+/// for longer ones. In 33 photographs of lamps discs are uneven by .41 codes in waves
+/// of less than 4 pixels of 1,024, and by .50, .58 and .63 in those of about 5, 9 and 18. Six scenes
+/// with a grain of .2 and less have .41, .40, .46 and .63. With the power .9 there was hardly less in
+/// the finest than in the longest, and describers took that for noise.
+const DEEP: f32 = 0.046;
+const LONG: f32 = 0.12;
+const MORE: f32 = 1.3;
 /// How far light for the side of the picture passes from that for its middle, on
 /// the first and on the last glass of the lens, and where the pattern of each begins
 /// in an ordinary one.
@@ -198,6 +201,21 @@ mod tests {
         // That of a wide lamp shows less.
         let [sharp, wide] = [0.0, 0.5].map(|soft| disc(0.2, 300.0, soft)[1]);
         assert!(wide < 0.7 * sharp, "{wide} of a wide lamp, {sharp} of a small one");
+    }
+
+    /// Discs as large as those of lamps in photographs are mottled more than they are grainy: places
+    /// an eightieth of the radius apart, half a pixel in most, are not far from alike.
+    #[test]
+    fn it_is_mottle_and_no_grain() {
+        let place = Place::new(&Make::default());
+        let polish = Polish::new(&place, 1100.0, 0.01);
+        let at = |i: i32, aside: f32| {
+            let (y, x) = ((i / 60) as f32 / 30.0 - 1.0, (i % 60) as f32 / 30.0 - 1.0 + aside);
+            polish.at((Fx8::splat(x), Fx8::splat(y)), (Fx8::zero(), Fx8::zero())).lane(0) - 1.0
+        };
+        let mean = |of: &dyn Fn(i32) -> f32| ((0..3600).map(|i| of(i).powi(2)).sum::<f32>() / 3600.0).sqrt();
+        let (all, beside) = (mean(&|i| at(i, 0.0)), mean(&|i| at(i, 0.0125) - at(i, 0.0)));
+        assert!(beside < 0.84 * all && all > 0.01, "{beside} from one to the next, {all} in all");
     }
 
     /// The larger a disc, the finer is what it shows: wide waves have hardly begun to

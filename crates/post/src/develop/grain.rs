@@ -45,13 +45,12 @@ const SMOOTHED: f32 = 24.0;
 /// Reading a photosite adds as much noise as that of so much light would have.
 const READ: f32 = 0.006;
 /// Photosites are not alike: for the same light one gives more than the next, by this share if
-/// they are a thousandth of a millimetre wide, and larger ones by less. It is what 84
-/// photographs of lamps have as the web shows them: inside their bright discs these are a sixth
-/// rougher than with the noise of light alone, and in the dark no rougher. The photosites of a good
-/// camera differ by less than a hundredth, which would be a quarter of this in a pixel made of
-/// several. So the most of it must be what cameras do to their readings: they calm the dark and
-/// sharpen what is bright.
-const UNEQUAL: f32 = 0.7;
+/// they are a thousandth of a millimetre wide, and larger ones by less. Those of a good camera
+/// differ by less than a hundredth, and in a pixel made of several that comes to this. Discs of lamps
+/// are rougher in photographs than the noise of light makes them, but not by that: three and a half
+/// times as much gave ours their roughness as one number tells it, and to describers 64 of 100
+/// pictures had noise in their discs, of photographs 27. It is rings and what polishing has left.
+const UNEQUAL: f32 = 0.2;
 /// So it is where there is at least as much of the other noise as in the calmest of them. A look
 /// that asks for less has less of this too, down to none.
 const CALM: f32 = 0.05;
@@ -330,7 +329,7 @@ mod tests {
     #[test]
     fn bright_things_have_noise_that_the_dark_has_not() {
         let more = |amount: f32, light: f32| wrong(amount, light, false) / wrong(amount, light, true);
-        assert!(more(0.15, 0.7) > 1.25 && more(0.15, 0.004) < 1.02, "{} {}", more(0.15, 0.7), more(0.15, 0.004));
+        assert!((1.01..1.1).contains(&more(0.15, 0.7)) && more(0.15, 0.004) < 1.005, "{} {}", more(0.15, 0.7), more(0.15, 0.004));
         let own = |amount: f32, light: f32| (wrong(amount, light, false).powi(2) - wrong(amount, light, true).powi(2)).sqrt() / light;
         let all = [(0.1, 0.35), (0.1, 1.2), (0.3, 1.2)].map(|(amount, light)| own(amount, light));
         assert!(all.iter().all(|share| (share / all[0] - 1.0).abs() < 0.12), "{all:?}");
