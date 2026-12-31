@@ -322,7 +322,6 @@ impl Way {
     /// Points on the way, one for every `u` in [0, 1), where the haze scatters
     /// most: how far they are, the throughput for light that it scatters there to
     /// the start, and the optical depth up to there.
-    #[cfg(test)]
     pub fn points(&self, u: Fx8) -> (Fx8, V3x8, Fx8) {
         let (t, _, weight, near) = self.points_at(u);
         (t, weight, near)
