@@ -85,7 +85,11 @@ pub const COMMANDS: &[Command] = &[
         name: "check",
         takes: Takes::One("FILE"),
         does: "what every shot shows, in words: sizes, framing, light, movement and mistakes",
-        options: &[SHOT, THREADS],
+        options: &[
+            Opt::switch("make", "also what about each thing cannot be made or will break, metal milled and plastic or plain colour printed: walls, holes, gaps, loose bits, overhang, inner corners"),
+            SHOT,
+            THREADS,
+        ],
         example: "em check film.em",
         run: check::check,
     },

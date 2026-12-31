@@ -38,7 +38,7 @@ fn kind(out: &str) -> Result<Kind, String> {
 
 /// The shot and the second of it that are asked for: the middle of the first
 /// shot in which there is more than letters, unless it is said.
-fn moment(film: &Film, shots: Vec<usize>, at: Option<f32>) -> Option<(usize, f32)> {
+pub fn moment(film: &Film, shots: Vec<usize>, at: Option<f32>) -> Option<(usize, f32)> {
     let filmed = shots.into_iter().filter(|s| at.is_some() || !film.shots[*s].card).collect();
     let (shot, times) = moments(film, filmed, at.map(|t| vec![t])).into_iter().next()?;
     // Before a shot begins and after it ends there is nothing that anybody sees.

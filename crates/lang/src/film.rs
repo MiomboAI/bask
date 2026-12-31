@@ -9,7 +9,7 @@ use crate::forms::FORMS;
 use crate::group::{Group, Solid};
 use crate::idiom;
 use crate::idle::idle;
-use crate::lexicon::{self, may_be_off, Entry, File};
+use crate::lexicon::{self, may_be_off, Entry, File, Kind};
 use crate::limits;
 use crate::listed::{self, gathered, Listed};
 use crate::look::is_look;
@@ -365,6 +365,13 @@ impl Film {
         let shapes = PRIMS.iter().chain(FORMS).map(|p| p.name).chain(WORKS.iter().map(|w| w.0)).collect();
         all.extend([("places", places), ("light", fixtures), ("look", looks), ("shapes", shapes), ("of the language itself", spoken())]);
         all
+    }
+
+    /// The subject by which the library has a word of one of these kinds, the first of them that
+    /// there is; none if the film itself says what it is.
+    pub fn subject(&self, kinds: &[Kind], word: &str) -> Option<&'static str> {
+        let file = kinds.iter().find_map(|k| lexicon::file(&self.lib, *k, word))?;
+        file.checked_sub(1).map(|i| STD[i].0)
     }
 
     /// Where a word is understood that is only another name for something, and

@@ -4,6 +4,7 @@
 //! how many of these there are, or `ok`.
 
 use crate::args::Args;
+use crate::making::making;
 use crate::phrase::{few, short};
 use crate::report::{complaints, event, hint, light, sight};
 use crate::source::Source;
@@ -71,6 +72,14 @@ pub fn check(args: &Args) -> Result<(), String> {
             Some(so_far) => so_far.into_iter().filter(|n| lost.contains(n)).collect(),
         });
         cache = std::mem::take(&mut stage.cache);
+    }
+    if args.on("make") {
+        let made = making(&source, shots.clone(), cache)?;
+        made.judged.iter().for_each(|l| say!("{l}"));
+        for c in made.faults {
+            say!("! {c}");
+            said.insert(c);
+        }
     }
     if let Some(names) = never.filter(|n| !n.is_empty() && shots.len() == film.shots.len()) {
         said.insert(String::new());

@@ -350,4 +350,5 @@ solids that stand in each other, as a handle does in its mug: they are not joine
 `.step`, for programs that construct things, a round hole is one cylinder and a bent
 wire one smooth face. `--cut 3cm` draws the outlines of what is there 3 cm up: in `.svg
 .dxf` for a machine that cuts, where a round hole is a circle, and in `.pdf` for paper,
-as large as they are.
+as large as they are. `em check film.em --make` tells what of it cannot be made or will
+break: metal is milled, plastic and plain colour printed.

@@ -102,22 +102,28 @@ impl Model {
         boxes.iter().fold(Aabb::EMPTY, |a, b| a.union(b))
     }
 
-    /// Every thing by its name, with the bodies of its pieces and how large each of
-    /// these is there. Another of the same is no news.
-    fn things(&self) -> impl Iterator<Item = (&str, Vec<(usize, f64)>)> {
-        let mut seen = HashSet::new();
-        self.parts.chunk_by(|a, b| a.piece && b.piece && a.of == b.of).filter_map(move |thing| {
-            let bodies: Vec<usize> = thing.iter().filter_map(|p| p.body).collect();
+    /// Every thing by its name, with all pieces that have a body.
+    pub fn things(&self) -> impl Iterator<Item = (&str, Vec<&Part>)> {
+        self.parts.chunk_by(|a, b| a.piece && b.piece && a.of == b.of).filter_map(|thing| {
             let name = &thing[0].of.filter(|_| thing[0].piece).map_or(&thing[0], |k| &self.parts[k]).name;
-            let sizes = thing.iter().map(|p| p.xf.det().abs() as f64);
-            let all = bodies.iter().copied().zip(sizes).collect();
-            seen.insert(bodies).then_some((name.as_str(), all))
+            let pieces: Vec<&Part> = thing.iter().filter(|p| p.body.is_some()).collect();
+            (!pieces.is_empty()).then_some((name.as_str(), pieces))
+        })
+    }
+
+    /// The bodies of the pieces of each, and how large each of these is there. Another of
+    /// the same is no news.
+    fn made(&self) -> impl Iterator<Item = (&str, Vec<(usize, f64)>)> {
+        let mut seen = HashSet::new();
+        self.things().filter_map(move |(name, pieces)| {
+            let all: Vec<(usize, f64)> = pieces.iter().filter_map(|p| Some((p.body?, p.xf.det().abs() as f64))).collect();
+            seen.insert(all.iter().map(|b| b.0).collect::<Vec<_>>()).then_some((name, all))
         })
     }
 
     /// The things that are not closed, by name: they have no inside.
     pub fn open(&self) -> Vec<&str> {
-        self.things().filter(|(_, bodies)| bodies.iter().any(|(k, _)| !self.bodies[*k].is_solid())).map(|t| t.0).collect()
+        self.made().filter(|(_, bodies)| bodies.iter().any(|(k, _)| !self.bodies[*k].is_solid())).map(|t| t.0).collect()
     }
 
     /// The things whose volumes come out too large, by name and the worst first: they
@@ -127,7 +133,7 @@ impl Model {
         let sum = |bodies: Vec<(usize, f64)>| {
             bodies.into_iter().fold(Overlap::default(), |sum, (k, size)| Overlap { solids: sum.solids + found[k].solids, filled: sum.filled + size * found[k].filled, more: sum.more + size * found[k].more })
         };
-        let mut all: Vec<(&str, Overlap)> = self.things().map(|(name, bodies)| (name, sum(bodies))).filter(|(_, o)| o.more > TOLD * o.filled).collect();
+        let mut all: Vec<(&str, Overlap)> = self.made().map(|(name, bodies)| (name, sum(bodies))).filter(|(_, o)| o.more > TOLD * o.filled).collect();
         all.sort_by(|a, b| (b.1.more / b.1.filled).total_cmp(&(a.1.more / a.1.filled)));
         all
     }

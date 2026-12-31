@@ -120,6 +120,13 @@ pub(crate) fn like<'a>(lib: &'a Library, files: &[File], word: &str) -> Vec<&'a 
     near.into_iter().map(|n| n.1).take(LIKE).collect()
 }
 
+/// The number of the file in which a word is defined, 0 for the film.
+pub(crate) fn file(lib: &Library, kind: Kind, word: &str) -> Option<usize> {
+    let shelf = defined(lib).into_iter().find(|(k, _)| *k == kind)?.1;
+    let at = shelf.entries().find(|e| e.0 == word)?.1;
+    Some(at.file as usize)
+}
+
 /// Names of use only within the library.
 fn private(name: &str) -> bool {
     name.starts_with('_')
@@ -320,6 +327,15 @@ mod tests {
         assert_eq!(f.like("Apples")[0], "apple");
         assert!(f.like("glas").contains(&"glass") && f.like("glassware").contains(&"glass"));
         assert!(f.like("qwrtz").is_empty() && f.like("").is_empty());
+    }
+
+    #[test]
+    fn what_a_film_says_itself_is_not_the_library_s() {
+        let f = Film::compile("def mug : steel\n  ball 3\nmat sad : oak\nmug").unwrap();
+        let things = |w| f.subject(&[Kind::Thing, Kind::Light], w);
+        assert_eq!((things("mug"), things("jug"), things("strip"), things("oak")), (None, Some("table"), Some("light"), None));
+        assert!(f.subject(&[Kind::Material], "oak").is_some() && f.subject(&[Kind::Material], "sad").is_none());
+        assert_eq!(f.explain("sad")[0].parent.as_deref(), Some("oak"));
     }
 
     /// What `em words` lists it can also explain.
