@@ -485,8 +485,8 @@ mod tests {
             no_shadow: false,
             off_camera: false,
         };
-        // Rays know nothing of what lies on the glass.
-        let camera = Camera { make: Make { polish: 0.0, dust: 0.0, coma: 0.0, slanted: [0.0; 2], ..Make::default() }, ..camera };
+        // Rays know nothing of what lies on the glass, nor of what is lost there.
+        let camera = Camera { make: Make { polish: 0.0, dust: 0.0, fade: 0.0, coma: 0.0, slanted: [0.0; 2], ..Make::default() }, ..camera };
         Scene { items: vec![item], lights: vec![light], camera, ..Scene::default() }
     }
 
@@ -588,7 +588,7 @@ mod tests {
     fn drawn_suns_are_as_bright_as_found_ones() {
         let (w, h) = (960, 540);
         let light = Light::new(LightShape::Sun { dir: v3(0.08, 0.05, -1.0).norm(), angle: 0.004_65 }, V3::ONE);
-        let camera = |fstop: f32| Camera { xf: [Xf::ID; 2], fstop, focal: 85.0, ..Camera::default() };
+        let camera = |fstop: f32| Camera { xf: [Xf::ID; 2], fstop, focal: 85.0, make: Make { fade: 0.0, ..Make::default() }, ..Camera::default() };
         let sc = Scene { camera: camera(2.0), ..Scene::default() };
         assert!(Bokeh::new(&sc, Some(light.clone()), w).draws_sun());
         assert!(!Bokeh::new(&Scene { camera: camera(22.0), ..Scene::default() }, Some(light.clone()), w).draws_sun());

@@ -23,6 +23,8 @@ static KNOWN: Mutex<Vec<(Make, Arc<Surface>)>> = Mutex::new(vec![]);
 const MOST: usize = 8;
 /// The least that is left on the darker side of a disc.
 const DARKEST: f32 = 0.15;
+/// And the most that its rim may have less than its middle.
+const FADED: f32 = 0.6;
 
 impl Surface {
     pub fn of(make: &Make) -> Arc<Surface> {
@@ -48,6 +50,7 @@ pub struct Marks {
     /// How much nearer to the middle of the pupil the light of a wide lamp comes through on
     /// the whole than the middle of the patch that sees it.
     nearer: f32,
+    dome: Dome,
     rings: Rings,
     ridges: Ridges,
     polish: Polish,
@@ -75,12 +78,53 @@ impl Marks {
         let slant = x * (hx * make.coma + tx) + y * (hy * make.coma + ty);
         // What is left of that where it was cured on the whole comes from the outermost parts:
         // a line along the rim on one side, and a dim rim on the other.
-        let ([out, ex, ey], r2) = (make.edged, (x * x + y * y).min(Fx8::one()));
+        let ([out, ex, ey], far2) = (make.edged, x * x + y * y);
+        let r2 = far2.min(Fx8::one());
         let edge = (x * (hx * out + ex) + y * (hy * out + ey)) * (r2 * r2);
         let slant = ((slant + edge) * self.nearer + 1.0).max(Fx8::splat(DARKEST));
-        let glass = rings * (uneven * slant * self.dust.passes((px, py), (hx, hy)));
+        let glass = rings * (uneven * slant * self.dome.at(far2) * self.dust.passes((px, py), (hx, hy)));
         // A perfect lens has none of that, but the iris is there even so.
         (V3x8::one() + (glass - V3x8::one()) * lens.cam.flaws).max(V3x8::zero())
+    }
+}
+
+/// How much darker a disc gets from its middle outwards.
+struct Dome {
+    /// By the square of how far out in the pupil its light comes through, against what it has on
+    /// the whole.
+    fade: f32,
+    /// Radius of the image of what makes it, as a share of its own.
+    soft: f32,
+    /// How much of the way to the rim of the pupil goes by the square, once some of that image is
+    /// beyond it.
+    late: f32,
+}
+
+impl Dome {
+    /// Images are no larger than this where they are drawn whole. Nearer to the focus, where they
+    /// are twice as large, a disc has the shape of what makes it and nothing else.
+    const LARGE: f32 = 0.75;
+
+    fn new(fade: f32, soft: f32) -> Dome {
+        let (fade, left) = (fade.min(FADED), (2.0 - soft / Dome::LARGE).clamp(0.0, 1.0));
+        let soft = soft.min(Dome::LARGE);
+        Dome { fade: left * fade / (1.0 - 0.5 * fade), soft, late: (1.9 * soft - 0.65).clamp(0.0, 1.0) }
+    }
+
+    /// At the square of a distance from its middle.
+    #[inline(always)]
+    fn at(&self, far2: Fx8) -> Fx8 {
+        // Light gets here from all points of the lamp, through a patch of the pupil as large as its
+        // image. The mean square of how far out that is, exact while the patch lies within the
+        // pupil and right to .03 as it leaves that, and 1 where the last of it does.
+        let within = far2 + 0.5 * self.soft * self.soft;
+        let edge = 1.0 - self.soft;
+        let left = edge * edge + 0.5 * self.soft * self.soft;
+        let on = ((far2.sqrt() - edge) / (2.0 * self.soft).max(1e-3)).max(Fx8::zero()).min(Fx8::one());
+        let beyond = (on * (1.0 - self.late) + on * on * self.late) * (1.0 - left) + left;
+        let mean = far2.gt(Fx8::splat(edge * edge)).select(beyond, within);
+        // Half of the pupil lies within the root of a half.
+        (mean * -1.0 + 0.5) * self.fade + 1.0
     }
 }
 
@@ -104,13 +148,15 @@ impl Lens<'_> {
         let stop = 2.0 * self.cam.make.slow() / self.cam.fstop;
         let number = rings::number(per_stop) / (stop * stop);
         let (wide, s) = (soft * stop, &self.surface);
-        Marks { stop, nearer: 1.0 / (1.0 + soft * soft), rings: Rings::new(per_stop, soft), ridges: Ridges::new(&s.ridges, number, wide, stop), polish: Polish::new(&s.polish, number, wide), dust: Dust::new(&s.dust, &s.strokes, number, wide) }
+        let fade = self.cam.make.fade / self.cam.fstop.powi(2);
+        Marks { stop, nearer: 1.0 / (1.0 + soft * soft), dome: Dome::new(fade, soft), rings: Rings::new(per_stop, soft), ridges: Ridges::new(&s.ridges, number, wide, stop), polish: Polish::new(&s.polish, number, wide), dust: Dust::new(&s.dust, &s.strokes, number, wide) }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_base::{Ix8, LANES};
     use em_scene::Camera;
 
     /// What is on the glasses stays there when the iris closes. The smaller disc of the same
@@ -152,5 +198,55 @@ mod tests {
         let of = |x: f32| marks.at(&lens, (Fx8::splat(x), Fx8::zero()), film).lane(0).y;
         let (towards, away, middle) = (of(-0.92), of(0.92), of(-0.4) - of(0.4));
         assert!((1.3..1.5).contains(&towards) && (0.5..0.7).contains(&away) && middle.abs() < 0.03, "{towards} {away} {middle}");
+    }
+
+    /// The dome of a wide lamp is that of all its points together.
+    #[test]
+    fn a_wide_lamp_has_a_flatter_dome() {
+        for soft in [0.05f32, 0.2, 0.5, 0.75] {
+            let dome = Dome::new(0.4, soft);
+            for k in 0..20 {
+                let far = (1.0 + soft) * k as f32 / 20.0;
+                let points = (0..4000).map(|i| (soft * ((i as f32 + 0.5) / 4000.0).sqrt(), i as f32 * 2.399_963)).map(|(r, turn)| (far - r * turn.cos()).powi(2) + (r * turn.sin()).powi(2));
+                let (sum, count) = points.filter(|r2| *r2 <= 1.0).fold((0.0, 0.0), |(sum, count), r2| (sum + r2, count + 1.0));
+                let (got, want) = (dome.at(Fx8::splat(far * far)).lane(0), 1.0 + (0.5 - sum / count) * 0.4 / 0.8);
+                assert!((got - want).abs() < 0.02, "{soft} at {far}: {got} for {want}");
+            }
+        }
+    }
+
+    /// Discs of lamps are darker towards the rim, on whichever side of the focus these are. At four
+    /// fifths of the radius 40 of 77 photographs have less than .88 of the light of the middle, which
+    /// is .95 of its code value, and one has more than 1.12 times that.
+    #[test]
+    fn discs_are_brightest_in_the_middle() {
+        let (film, h2) = ((Fx8::splat(0.3), Fx8::splat(-0.2)), Fx8::splat(0.13));
+        let turns = Ix8::from_array(std::array::from_fn(|i| i as i32)).to_float() * (std::f32::consts::TAU / LANES as f32);
+        let (sin, cos) = turns.sin_cos();
+        // Around a disc so many half-widths of the picture in radius.
+        let out = |cam: &Camera, blur: f32| {
+            let lens = Lens::new(cam);
+            let (lens, marks) = (lens.with_errors(lens.shown(blur, 0.13)), lens.marks(blur, 0.1));
+            let around = |far: f32| {
+                let q = (cos * (far * blur), sin * (far * blur));
+                let (x, y, wide) = lens.trace_back(1, q, (blur, blur), h2, Fx8::splat(0.1));
+                (marks.at(&lens, (x, y), film).y / wide).sum()
+            };
+            around(0.8) / around(0.1)
+        };
+        // Lenses for three quarters of all photographs of lamps, by the numbers of a large sensor.
+        let cameras = [(50.0, 1.6), (75.0, 2.7), (80.0, 2.9), (75.0, 3.3), (157.0, 4.2), (82.0, 8.4)];
+        let all: Vec<f32> = (1..=40)
+            .flat_map(|n| cameras.map(|(focal, fstop)| Camera { focal, fstop, ..Camera::default() }.with_lens(n)))
+            .flat_map(|cam| [0.05, 0.09].map(|blur| out(&cam, blur)))
+            .collect();
+        let share = |of: &dyn Fn(f32) -> bool| all.iter().filter(|v| of(**v)).count() as f32 / all.len() as f32;
+        let (darker, brighter) = (share(&|v| v < 0.88), share(&|v| v > 1.12));
+        assert!((0.42..0.66).contains(&darker) && brighter < 0.03, "{darker} {brighter}");
+        // The ordinary lens, wide open and closed, behind the focus and before it.
+        let of = |fstop: f32, blur: f32| out(&Camera { fstop, ..Camera::default() }, blur);
+        for blur in [0.1, -0.1] {
+            assert!((0.75..0.93).contains(&of(1.8, blur)) && (0.95..1.03).contains(&of(8.0, blur)), "{blur}: {} {}", of(1.8, blur), of(8.0, blur));
+        }
     }
 }

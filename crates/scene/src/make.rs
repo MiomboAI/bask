@@ -39,6 +39,9 @@ pub struct Make {
     /// What is left of the first of these beyond that, half-widths of the picture at the
     /// widest stop. The discs behind the focus are domes with more, bowls with less.
     pub bent: f32,
+    /// How much less light comes through the rim of its pupil than through the middle, at f/1. With
+    /// the iris closed it is less, by the square of the stop.
+    pub fade: f32,
     /// How much more light it gathers on the outer side of a disc at the side of the
     /// picture, and on one side of all of them, as a share at the rim.
     pub coma: f32,
@@ -89,6 +92,7 @@ impl Default for Make {
             spherical: 1.0,
             zonal: 1.0,
             bent: 0.0,
+            fade: SPREAD + SLANT,
             coma: 0.05,
             slanted: [0.02, -0.03],
             edged: [0.0; 3],
@@ -111,6 +115,24 @@ const BLADES: [u32; 8] = [5, 6, 7, 7, 7, 8, 9, 9];
 /// have smaller errors on the film: a zoom that opens to f/8, in terms of a large sensor, a
 /// good third of them.
 const FAST: f32 = 1.8;
+/// Lamps out of focus have discs that are darker towards the rim, behind the focus and before it: in
+/// the middle one of 77 photographs the light at four fifths of the radius is .87 of that near the
+/// middle, in one of ten .71, in another as much. It is so in large discs as in small ones, while
+/// what is left of spherical aberration is the less of a disc the larger that is. So it is a share
+/// of the light, and there are two that grow with the square of how far out it comes through. A
+/// lens that is sharp beside the middle of the picture as well sends light to its focus at an angle
+/// whose sine, not its tangent, goes with that (Abbe). Beyond the focus such light parts the more,
+/// and the place r of a disc has (1 - (r / 2N)^2)^2 of what its middle has.
+const SPREAD: f32 = 0.5;
+/// And light at a slant is lost: at every coated glass, and in the pixels, which lie at the bottom of
+/// a well. So much is what those photographs have more than the first, at the stops that lamps are
+/// taken with: a tenth of all light at f/1.4.
+const SLANT: f32 = 0.4;
+/// The stop is told as on a large sensor. Seven in ten of the cameras with which lamps are taken have
+/// a smaller one, and a lens that is in truth as much wider open; one in twelve has a tiny one. But
+/// hardly anybody has a lens that opens further than this.
+const SMALLER: [f32; 2] = [1.55, 4.7];
+const WIDEST: f32 = 1.25;
 
 impl Make {
     /// What its glasses have on them is told in radii of the pupil at f/2. A lens that does
@@ -180,6 +202,14 @@ impl Make {
         let mut sides = Rng::new(combine(0x7369_6465, n));
         let strong = if sides.f() < 0.35 { 1.0 } else { 0.25 };
         let edged = [0.55, 0.4, 0.4].map(|v| (strong * v * sides.gauss()).clamp(-1.4, 1.4));
+        let mut size = Rng::new(combine(0x7369_7a65, n));
+        let smaller = match size.f() {
+            f if f < 0.3 => 1.0,
+            f if f < 0.92 => SMALLER[0],
+            _ => SMALLER[1],
+        };
+        let smaller = if stop / smaller < WIDEST { 1.0 } else { smaller };
+        let fade = (SPREAD + SLANT * 1.5f32.powf(size.gauss().clamp(-2.0, 2.0))) * smaller * smaller;
         // The glass from a mould sits before the iris or behind it.
         let moulded = if Rng::new(combine(0x6d6f_756c, n)).f() < 0.5 { -moulded } else { moulded };
         let make = Make {
@@ -197,9 +227,11 @@ impl Make {
             iris: Iris { turn: r.f(), from: widest * 1.05, over: 0.4 + 2.8 * r.f(), least, uneven: blades },
             spherical: small * spherical,
             zonal: small * zonal,
-            // In one photograph out of three the light at four fifths of the radius is
-            // less than .85 of that in the middle, in one out of ten it is 1.3 times that.
-            bent: small * (0.0005 + 0.0045 * r.gauss()).clamp(-0.009, 0.011),
+            // Makers leave a little of it, so that what lies behind the focus is soft. Discs that are
+            // brighter towards the rim are rare: two photographs of the 77 have more than 1.1 times the
+            // light of the middle at four fifths of the radius.
+            bent: small * (0.001 + 0.0015 * r.gauss()).clamp(-0.002, 0.005),
+            fade,
             // In 33 photographs the discs are brighter towards the middle of the picture, by a
             // fifth per half-width on the whole and by two thirds in some, and in one out of four
             // away from it.
