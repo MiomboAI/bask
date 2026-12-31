@@ -261,10 +261,10 @@ def droppedtowel cloth=teacloth : cloth
   drape 45,65 net 1 held rnd(-12,12),18..26,rnd(-14,14) dropped turn 0..360
 
 // A tea towel over a rail, as somebody left it who had dried a glass. The rail is
-// 33 cm above its lower edge and 6 cm off the wall: `railtowel at 0,50,-30` for
+// 32 cm above its lower edge and 6 cm off the wall: `railtowel at 0,50,-30` for
 // one at -36.
 def railtowel cloth=teacloth : cloth
-  rail = tube 0,33.4,-6 0,33.4,-1 1,33.4,0 45,33.4,0 46,33.4,-1 46,33.4,-6 radius .7 steel at -23,0
+  rail = tube 0,32.6,-6 0,32.6,-1 1,32.6,0 45,32.6,0 46,32.6,-1 46,32.6,-6 radius .7 steel at -23,0
   drape 45,65 net .85 gathered 22..32 rumpled 1 on rail at 0,2.4..3.2 turn -3..3
 
 // A tea towel hung up by a corner, on a hook 58 cm above y 0 that sticks out 5 cm
