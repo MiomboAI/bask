@@ -274,13 +274,13 @@ def hungtowel cloth=teacloth : cloth
   drape 45,65 net .85 held 21.5,56.8,-31.5 turn -20..20
 
 // Cotton cut for an apron: narrow over the chest, wide from the waist down,
-// bound along its edges, with a pocket.
-mat _aproncloth color=rgb(.10,.14,.17) w=70 d=82 : cotton fabric=(230,.09) count=17
+// bound along its edges, with a pocket. `whole=1` leaves it uncut, for its loop.
+mat _aproncloth color=rgb(.10,.14,.17) w=70 d=82 whole=0 : cotton fabric=(230,.09) count=17
   x = abs(u-w/2)
   y = uv.y
   // Half as wide as it is there: the chest ends in a curve under the arms.
   half = mix(14,w/2,smooth(8,31,y)^1.5)
-  edge = min(min(half-x,y),d-y)
+  edge = min(min(half-x,y),d-y)+999*whole
   opacity = step(0,edge)
   seam = smooth(.10,0,abs(edge-1.1))
   sewn = seam*step(.3,fract((x+y)*3))
@@ -296,7 +296,7 @@ mat _aproncloth color=rgb(.10,.14,.17) w=70 d=82 : cotton fabric=(230,.09) count
 // An apron on a brass hook, 102 cm above its lower edge and 5 cm off the wall.
 def apron : _aproncloth
   drape 70,82 net 1.3 held 0,90.3,-40.4 turn -12..12
-  tube -.8,88.8,.3 -1.6,94.3,.2 -1.2,100.3,.6 0,101.9,.9 1.2,100.3,.9 1.7,94.3,.5 .8,88.8,.6 radius .45 flat .35
+  tube -.8,88.8,.3 -1.6,94.3,.2 -1.2,100.3,.6 0,101.9,.9 1.2,100.3,.9 1.7,94.3,.5 .8,88.8,.6 radius .45 flat .35 whole=1
   box 3,7,.5 round .25 brass at 0,97.3,-5
   tube 0,100.8,-5 0,100.7,-1 0,100.5,1.2 0,101.9,2.2 0,103.3,2.4 radius .42 brass
   ball .7 brass at 0,102.7,2.4

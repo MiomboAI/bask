@@ -1,8 +1,9 @@
 //! Every object of the standard library, as an author gets it without settings.
 
 use em_base::{par, v3, Aabb, V3};
+use em_field::Input;
 use em_lang::{Cache, Film};
-use em_scene::{Env, Item, Light, LightShape, Material, Scene};
+use em_scene::{Env, Item, Light, LightShape, Material, Scene, Slot};
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::sync::Arc;
@@ -107,6 +108,28 @@ fn what_is_in_a_bag_does_not_stick_out_of_it() {
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();
     assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// An apron is cut out of its cloth by what it is made of. That must not take
+/// its loop away, too, or it hangs in the air.
+#[test]
+fn an_apron_hangs_from_its_hook() {
+    let scene = Film::compile("apron\nvoid").unwrap().stage(0, Cache::default()).unwrap().scene(0).unwrap();
+    let mut high = 0.0f32;
+    for (item, (k, cloth)) in scene.items.iter().flat_map(|i| i.materials.iter().enumerate().map(move |m| (i, m))) {
+        let mesh = &item.shape.mesh;
+        let left = cloth.program.eval(mesh.p.len(), |input, k| match input {
+            Input::U => mesh.uv[k][0],
+            Input::V => mesh.uv[k][1],
+            _ => 0.0,
+        });
+        let cut = cloth.slots.iter().position(|s| *s == Slot::Opacity);
+        for (t, _) in mesh.tri.iter().zip(&mesh.slot).filter(|(_, s)| cloth.name == "_aproncloth" && **s as usize == k) {
+            let seen = t.iter().map(|p| *p as usize).filter(|p| cut.is_none_or(|c| left[c][*p] > 0.5));
+            high = seen.map(|p| mesh.p[p].y).fold(high, f32::max);
+        }
+    }
+    assert!(high > 101.0, "it ends at {high} cm");
 }
 
 /// Land and weather, which stay what they are.
