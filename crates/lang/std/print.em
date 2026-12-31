@@ -137,7 +137,8 @@ mat _design w=11 h=10 plan=0 a=white b=red c=black pic=0 skin=red deep=red leaf=
   rules = max(step(abs(y-h*.5+h*.135),h*.0045),step(abs(y+h*.5-h*.105),h*.0045))
   ray = step(.5,fract(atan(y-ay,x-ax)*3.82))
   glow = smooth(1.25,.1,len(x-ax,y-ay)/(w*.62))
-  ground = pick(plan,mix(mix(a,b,frame),c,rules),mix(b*(.72+.45*lift),a,smooth(.03,-.03,y+h*.06-wave)*(1-off)),mix(mix(a,mix(a,b,.26),ray*(1-off)),b,max(step(h*.14-.022*h*(x/w*5)^2,y),step(y,-h*.5+h*.055))),mix(a,b,step(y,-h*.10)),mix(b*(.55+.4*lift),mix(b,a,.45),.8*glow*(1-off)),mix(a,mix(a,b,.75),step(.5,fract(x/w*7.5+.25))*step(y,h*.02)))
+  arch = h*.14-.022*h*(x/w*5)^2
+  ground = pick(plan,mix(mix(a,b,frame),c,rules),mix(b*(.72+.45*lift),a,smooth(.03,-.03,y+h*.06-wave)*(1-off)),mix(mix(a,mix(a,b,.26),ray*(1-off)),b,max(step(arch,y),step(y,-h*.5+h*.055))),mix(a,b,step(y,-h*.10)),mix(b*(.55+.4*lift),mix(b,a,.45),.8*glow*(1-off)),mix(a,mix(a,b,.75),step(.5,fract(x/w*7.5+.25))*step(y,h*.02)))
   inked = mix(ground,art*(1+.08*sfbm((x*9,y*9,5),2)),cover)
   g = (y-by)/bh
   edge = bh*(1-pick(badge,9,len(x/bw,g),max(abs(x-.12*(y-by))/bw,abs(g)),max(abs(x)/bw-.10*abs(g)+.10,abs(g+.5*(x/bw)^2-.2))))*(1-off)-off
@@ -158,7 +159,7 @@ mat _design w=11 h=10 plan=0 a=white b=red c=black pic=0 skin=red deep=red leaf=
   words = fine*step(abs(l),tw)*step(l,tw*(.45+.9*end))*step(abs(y-ly),lh)*step(.14,hash((row,4)))
   code = step(abs(x-kx),kw)*step(abs(y-ky),kw*.62)
   bar = step(abs(x-kx),kw-.24)*(bars*step(abs(y-ky-.13*kw),kw*.42)+fine*step(abs(y-ky+kw*.46),line*.5))
-  inked = mix(inked,pick(plan,c,a,c,if(ly<0,a,c),a,c),words)
+  inked = mix(inked,pick(plan,c,a,if(y>arch,a,c),if(ly<0,a,c),a,c),words)
   inked = mix(mix(inked,rgb(.72,.71,.66),max(panel,code)),rgb(.032,.03,.032),max(panel*cell,bar))
 
 // Ink of one colour on it, as glossy as the rest.
@@ -177,7 +178,7 @@ def _printed say="A" high=1 face=1 most=9 about=0 lean=0 bow=0 w=13 h=20 swell=0
   bold = step(face,1.5)
   k = about+.004
   if about>0
-    text say high within most depth .006 serif bold warp ((k+p.z)*sin((p.x+lean*p.y)/k),p.y-bow*p.x^2,(k+p.z)*cos((p.x+lean*p.y)/k)) turn x0/k*57.3 at 0,y0,0
+    text say high within most depth .006 serif bold warp ((k+p.z)*sin((p.x+lean*p.y)/k),p.y-bow*p.x^2,(k+p.z)*cos((p.x+lean*p.y)/k)) turn -x0/k*57.3 at 0,y0,0
   else
     text say high within most depth .012 serif bold warp (p.x+lean*p.y,p.y-bow*p.x^2,p.z+swell*(1-(2*(p.x+lean*p.y+x0)/w)^2)*(1-(2*(p.y-bow*p.x^2+y0)/h-1)^2)) at x0,y0,0
 
@@ -211,8 +212,8 @@ def _can r=3.75 h=11 : tin
 // `plan` 0 to 5 is how the label is laid out, `badge` 1 to 3 what the name stands
 // on. All of the label is as large as a tin of that size, `h 5.5` or `r 7`, has room for.
 def tin say="" kind=99 h=11 r=3.75 plan=99 badge=99 : tin
-  o = floor(if(kind>98,rnd(10),kind))
-  l = floor(if(plan>98,rnd(6),plan))
+  o = floor(if(kind>98,rnd(10),kind%10))
+  l = floor(if(plan>98,rnd(6),plan%6))
   a = pick(rnd(4),#efe6cf,#f2efe6,#f0dfae,#e6ead9)
   b = pick(o,#b3201c,#1f6b34,#1d4f8c,#7a2d1a,#c9661a,#5a1730,#12466b,#8a1c22,#2d5a4a,#a5641a)
   c = pick(rnd(3),#3a2413,#22242a,#4a1512)
@@ -220,7 +221,7 @@ def tin say="" kind=99 h=11 r=3.75 plan=99 badge=99 : tin
   more = pick(o,"chopped, in rich juice","young and tender","crisp & golden","in tomato sauce","halves in light syrup","pitted, in syrup","fillets in olive oil","ready in four minutes","soaked and steamed","halves in juice")
   s = pick(if(say=="",1+rnd(16),0),say,"Marlow","Wenlow","Pellory","Dunmarrow","Fennock","Marrable","Tansy's","Corvello","Osmere","Brindle","Quillan","Harrable","Orm Mill","Ivo & Daughters","Rosewater","Bell & Thorn")
   f = floor(rnd(4))
-  g = floor(if(badge>98,max(rnd(6)-2,0),badge))
+  g = floor(if(badge>98,max(rnd(6)-2,0),badge%4))
   // Dark ground behind the name, and behind what stands under it.
   d1 = pick(l,0,1,1,0,1,0)
   e = pick(rnd(4),#a81c1c,#1c3f78,#1f5a34,#2a2320)
@@ -285,9 +286,9 @@ def _packed s="A" what="B" more="C" net="500 g e" w=13 h=20 d=5 l=0 f=0 g=0 a=wh
 // soup, 3 tea, 4 biscuits, 5 nuts, 6 rice, 7 fruit tea. `plan` 0 to 5 is how it is
 // laid out, `badge` 1 to 3 what the name stands on.
 def packet say="" kind=99 plan=99 badge=99 w=12..14 h=18..21 d=4..5.5 : card
-  o = floor(if(kind>98,rnd(8),kind))
-  l = floor(if(plan>98,rnd(6),plan))
-  g = floor(if(badge>98,max(rnd(6)-2,0),badge))
+  o = floor(if(kind>98,rnd(8),kind%8))
+  l = floor(if(plan>98,rnd(6),plan%6))
+  g = floor(if(badge>98,max(rnd(6)-2,0),badge%4))
   s = pick(if(say=="",1+rnd(16),0),say,"Halder","Morrone","Fennick","Casa Lume","Pippin's","Tillworth","Oddfield","Brannock","Lunetta","Saltmarsh","Orrilo","Hazelby","Kell Acre","Mill & Moor","Nonna Ilse","Larkwold")
   what = pick(o,"PASTA SHAPES","ROLLED OATS","TOMATO SOUP","GREEN TEA","GINGER BISCUITS","HAZELNUTS","LONG GRAIN RICE","ORANGE TEA")
   more = pick(o,"durum wheat, slowly dried","wholegrain, ready in 3 minutes","4 servings, just add water","50 bags, picked by hand","baked with real butter","roasted, with a pinch of salt","fluffy every time","25 bags of black tea with peel")
@@ -303,7 +304,7 @@ def packet say="" kind=99 plan=99 badge=99 w=12..14 h=18..21 d=4..5.5 : card
 // What one pours into a bowl in the morning, in a tall carton: `cereal_box say
 // "Goldlings"`; `kind` 0 corn, 1 oats, 2 cocoa, 3 with fruit.
 def cereal_box say="" kind=99 w=19 h=29 d=6.2 : card
-  o = floor(if(kind>98,rnd(4),kind))
+  o = floor(if(kind>98,rnd(4),kind%4))
   s = pick(if(say=="",1+o*2+rnd(2),0),say,"Sunny Hoops","Goldlings","Oat Orbits","Morning Mill","Cocoa Moons","Bumble Bites","Red Berry Crunch","Orchard Flakes")
   what = pick(o,"HONEY AND CORN","WHOLE OATS","COCOA AND RICE","FRUIT AND WHEAT")
   more = pick(o,"crunchy rings with a drop of honey","toasted slowly, with nothing to hide","turns the milk to chocolate","with real pieces of dried fruit")
@@ -345,7 +346,7 @@ def _screwcap r=1.38 h=1.5 : plastic color rgb(.80,.80,.78)
 // A litre of milk in a carton with a slanting top and a screw cap: `milk_carton
 // say "Alderbeck"`; `kind` 0 whole, 1 semi-skimmed, 2 skimmed.
 def milk_carton say="" kind=99 w=7 d=7.2 h=20 : card
-  o = floor(if(kind>98,rnd(5),kind))
+  o = floor(if(kind>98,rnd(5),kind%5))
   l = pick(o,1,3,1,4,1)
   a = #eeeeea
   b = pick(o,#1a3f8f,#2f7f3e,#a8242c,#3d6fae,#1c6a72)
@@ -395,7 +396,7 @@ def _twistlid r=3 h=1.5 : glossy
 // A jar of jam with a label: `jam_jar say "Hedgeley"`; `kind` 0 strawberry, 1
 // orange, 2 blackcurrant, 3 cherry, 4 honey, 5 gooseberry; `full .5` is half eaten.
 def jam_jar say="" kind=99 r=3.4 h=11.5 full=.80..0.92 : glass
-  o = floor(if(kind>98,rnd(6),kind))
+  o = floor(if(kind>98,rnd(6),kind%6))
   l = floor(pick(rnd(4),0,2,3,4))
   a = pick(rnd(3),#f1ecdc,#f4f1ea,#efe3c0)
   b = pick(o,#8c1f2b,#c0651a,#4a2350,#7d1838,#a08018,#2c5a3a)
@@ -458,7 +459,7 @@ mat _tag w=3.8 h=4 hue=green wordy=0 : _smallprint x uv.x-w*.5 y uv.y-h*.5
 // A square jar of spice with a cap in the colour of its kind: `spice_jar say
 // "SAFFRON"`; `kind` 0 paprika, 1 oregano, 2 turmeric, 3 pepper and so on up to 9.
 def spice_jar say="" kind=99 w=4.3 h=10.4 full=.5..0.96 : glass
-  o = floor(if(kind>98,rnd(10),kind))
+  o = floor(if(kind>98,rnd(10),kind%10))
   what = pick(if(say=="",1+o,0),say,"PAPRIKA","OREGANO","TURMERIC","PEPPERCORNS","GINGER","THYME","CUMIN SEED","CHILLI FLAKES","NUTMEG","BAY LEAF")
   how = pick(o,"from red peppers, mild","rubbed leaves","ground root","whole and black","ground, with a bite","leaves from the hills","whole seed","dried in the sun","finely ground","broken by hand")
   tone = pick(o,#a04a22,#6a9440,#c08a2a,#444446,#c08a2a,#6a9440,#c08a2a,#a04a22,#84603a,#6a9440)

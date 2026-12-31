@@ -1,9 +1,10 @@
-//! Print on things of the library: it lies on them.
+//! Print on things of the library: it lies on them and can be read.
 
-use em_base::{par, V3};
+use em_base::{par, v3, V3};
+use em_field::Input;
 use em_geo::{Hit, Placed, Ray, World};
 use em_lang::{Cache, Film};
-use em_scene::{Item, Material};
+use em_scene::{Item, Material, Slot};
 
 /// Letters are thin bodies of their own, laid on what they are printed on.
 struct Printed {
@@ -81,6 +82,39 @@ impl Printed {
         }
         [1.0 - 2.0 * free / faces, loose / all]
     }
+
+    /// How bright the colour of a triangle is at a place on it.
+    fn brightness(&self, i: usize, t: usize, [u, v]: [f32; 2]) -> f32 {
+        let (mesh, m) = (&self.items[i].shape.mesh, self.material(i, t));
+        let [a, b, c] = mesh.tri[t].map(|k| k as usize);
+        let p = mesh.p[a] * (1.0 - u - v) + mesh.p[b] * u + mesh.p[c] * v;
+        let uv: [f32; 2] = std::array::from_fn(|k| mesh.uv[a][k] * (1.0 - u - v) + mesh.uv[b][k] * u + mesh.uv[c][k] * v);
+        let at = |i: Input, _: usize| match i {
+            Input::U => uv[0],
+            Input::V => uv[1],
+            Input::Foot => 0.01,
+            Input::Id => 0.5,
+            i => em_field::at_point(i, p, 0.0),
+        };
+        let out = m.program.eval(1, at);
+        let of = |s: Slot| m.slots.iter().position(|&o| o == s).map_or(0.0, |k| out[k][0]);
+        v3(of(Slot::ColorR), of(Slot::ColorG), of(Slot::ColorB)).dot(v3(0.21, 0.72, 0.07))
+    }
+
+    /// How much of the ink is about as bright as what it is printed on.
+    fn faint(&self) -> f32 {
+        let [mut all, mut faint] = [0.0; 2];
+        for (i, t) in self.ink() {
+            let f = self.face(i, t);
+            let Some((h, far, false)) = self.next(f.m, -f.n) else { continue };
+            if far < 0.05 && self.looks_out(&f) {
+                let [a, b] = [self.brightness(i, t, [0.33; 2]), self.brightness(h.item as usize, h.tri as usize, [h.u, h.v])];
+                all += f.area;
+                faint += if a.max(b) + 0.05 < 1.4 * (a.min(b) + 0.05) { f.area } else { 0.0 };
+            }
+        }
+        faint / all
+    }
 }
 
 /// Those of the films that make print of which `is_bad` says so.
@@ -99,6 +133,21 @@ fn print_lies_on_what_it_is_printed_on() {
     let faults = bad(&films, |p| {
         let [sunk, loose] = p.misplaced();
         (!(sunk < 0.03 && loose < 0.01)).then(|| format!("{sunk} sunk, {loose} loose"))
+    });
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// On every ground that a label may have, and for a kind that is one too many.
+#[test]
+fn print_can_be_read() {
+    let films = [
+        "tin plan 0 badge 0", "tin plan 1 badge 1", "tin plan 2 badge 0", "tin plan 3 badge 2", "tin plan 4 badge 3", "tin plan 5 badge 0",
+        "packet plan 0 badge 3", "packet plan 1 badge 2", "packet plan 2 badge 0", "packet plan 4 badge 1", "cereal_box", "milk_carton", "jam_jar", "spice_jar kind 10",
+        "books 9", "newspaper", "receipt", "leaflet", "calendar kind 12", "postcard kind 4",
+    ];
+    let faults = bad(&films, |p| {
+        let faint = p.faint();
+        (!(faint < 0.05)).then(|| format!("{faint} faint"))
     });
     assert!(faults.is_empty(), "{faults:#?}");
 }

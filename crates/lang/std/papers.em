@@ -190,7 +190,7 @@ mat _photo w=14 h=10 kind=0 along=0 margin=.45 : _view x uv.x-w*.5 y uv.y-h*.5 w
 // A picture postcard, standing: `postcard say "Porthallow"`; `kind` 0 a bay, 1
 // mountains, 2 fields, 3 a harbour.
 def postcard say="" kind=99 w=14.8 h=10.5 : paper
-  k = floor(if(kind>98,rnd(4),kind))
+  k = floor(if(kind>98,rnd(4),kind%4))
   curl = -.25..0.45
   along = rnd(9)
   for i 2
@@ -295,7 +295,7 @@ mat _month w=30 h=21 e=red : paper
 // A calendar on a nail, a picture over the leaf of a month in which somebody has
 // ringed a day, foot at 0 and back to the wall: `calendar kind 4` is May.
 def calendar say="" kind=99 w=29.7 h=21 : paper
-  m = floor(if(kind>98,rnd(12),kind))
+  m = floor(if(kind>98,rnd(12),kind%12))
   first = floor(rnd(7))
   z = min(w/29.7,h/21)
   curl = z*.8..2.2
