@@ -212,25 +212,30 @@ impl Tracer<'_> {
     /// Ask for sunlight that has wandered about in the haze before it comes to
     /// some points there. It comes from all around the sun, so what hides that
     /// does not keep it off.
-    fn wandered(&mut self, p: &Paths, motes: &[Mote], rng: &mut Rng) {
+    fn wandered(&mut self, p: &Paths, motes: &[Mote], rngs: &mut [Rng; LANES]) {
         let Some(shafts) = &self.r.shafts else { return };
-        for m in motes {
+        for (l, m) in motes.iter().enumerate() {
             let Some(within) = m.at.within.filter(|w| !matches!(w.of, Medium::Cloud(_))) else { continue };
             let Some(h) = self.r.haze(within.of == Medium::Haze) else { return };
             let way = Way::new(h, m.at.p, shafts.dir, self.r.haze_ahead(h, m.at.p, shafts.dir));
             let light = shafts.lux * way.detours(Phase::wandered, within, m.d.dot(shafts.dir));
-            let d = Phase::dust(ARRIVES).sample(shafts.dir, rng.f(), rng.f());
-            let ray = m.lit(p, (d, f32::INFINITY, Goal::Sky), light, rng.u32());
+            let d = Phase::dust(ARRIVES).sample(shafts.dir, rngs[l].f(), rngs[l].f());
+            let ray = m.lit(p, (d, f32::INFINITY, Goal::Sky), light, rngs[l].u32());
             self.shadows.push(ShadowRay { sight: Sight { aired: true, turned: None, ..ray.sight }, ..ray });
         }
     }
 
-    /// Light points in the air directly; all ask for the same.
+    /// Light points in the air directly; all ask for the same. Each lane owns
+    /// its own random stream so a place's light never depends on which others
+    /// share its packet.
     pub(super) fn light_air(&mut self, p: &Paths, motes: &[Mote]) {
         let at = |l: usize| &motes[l.min(motes.len() - 1)];
-        let mut rng = Rng::new(combine(p.seed[at(0).path as usize], p.index[at(0).path as usize]));
+        let mut rngs: [Rng; LANES] = from_fn(|l| {
+            let m = at(l);
+            Rng::new(combine(combine(p.seed[m.path as usize], p.index[m.path as usize]), m.u[0].to_bits()))
+        });
         if at(0).asks != Asks::Lamps {
-            self.wandered(p, motes, &mut rng);
+            self.wandered(p, motes, &mut rngs);
         }
         let places = V3x8::from_lanes(|l| at(l).at.p);
         let asks = at(0).asks;
@@ -242,7 +247,11 @@ impl Tracer<'_> {
         let counts = !look.at_lamp() | Mx8::splat(asks != Asks::Outside);
         let wide = !look.at_lamp() & look.from_afar();
         let (known, shone) = match &self.r.shafts {
-            Some(s) if look.sun.any() => s.lit(&self.r.matter.world, places, [0; 2].map(|_| Fx8::from_array(from_fn(|_| rng.f()))).into()),
+            Some(s) if look.sun.any() => s.lit(
+                &self.r.matter.world,
+                places,
+                (Fx8::from_array(from_fn(|l| rngs[l].f())), Fx8::from_array(from_fn(|l| rngs[l].f()))),
+            ),
             _ => (Mx8::splat(false), Mx8::splat(false)),
         };
         let (light, d, dist, pdf) = (lit.exact(&look).to_lanes(), look.d.to_lanes(), look.dist.to_array(), look.pdf.to_array());
@@ -254,19 +263,19 @@ impl Tracer<'_> {
             let passed = m.at.phase.of(m.d.dot(d[l]));
             // Both ways to find the sky share its light.
             let both = if wide.has(l) { pdf[l] + m.ahead.0 * passed } else { pdf[l] };
-            let ray = m.lit(p, (d[l], dist[l], look.goal(l)), light[l] * (passed / both), rng.u32());
+            let ray = m.lit(p, (d[l], dist[l], look.goal(l)), light[l] * (passed / both), rngs[l].u32());
             self.shadows.push(ShadowRay { sight: Sight { open: known, ..ray.sight }, ..ray });
         }
         if !motes.iter().any(|m| m.ahead.1) {
             return;
         }
-        let d: [V3; LANES] = from_fn(|l| at(l).at.phase.sample(at(l).d, rng.f(), rng.f()));
+        let d: [V3; LANES] = from_fn(|l| at(l).at.phase.sample(at(l).d, rngs[l].f(), rngs[l].f()));
         let (sky, pdf) = lit.sky(V3x8::from_lanes(|l| d[l]), Fx8::splat(0.02), motes.len());
         let (sky, pdf) = (sky.to_lanes(), pdf.to_array());
         for (l, m) in motes.iter().enumerate().filter(|(l, m)| m.ahead.1 && sky[*l] != V3::ZERO) {
             let passed = m.at.phase.of(m.d.dot(d[l]));
             let share = passed / (pdf[l] + m.ahead.0 * passed);
-            self.shadows.push(m.lit(p, (d[l], f32::INFINITY, Goal::Sky), sky[l] * share, rng.u32()));
+            self.shadows.push(m.lit(p, (d[l], f32::INFINITY, Goal::Sky), sky[l] * share, rngs[l].u32()));
         }
     }
 }

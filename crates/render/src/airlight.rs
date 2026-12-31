@@ -13,17 +13,18 @@ use crate::cells::{Cell, Cells};
 use crate::frame::Settings;
 use crate::path::{self, Aired};
 use crate::prepare::Prepared;
-use em_base::{par, LANES, V3};
+use em_base::{par, V3};
 use em_geo::Ray;
 
 /// Paths of the picture for every one that goes ahead, fewest and most of them.
 const PATHS: usize = 64;
-const SCOUTS: [usize; 2] = [4096, 65_536];
+const SCOUTS: [usize; 2] = [512, 65_536];
 /// Handed to a thread at a time.
 const LOAD: usize = 1024;
-/// Looks at the light outside whenever a place was asked for, and the most for
-/// one place.
+/// Looks at the light outside whenever a place was asked for, fewest and most
+/// for one place.
 const EACH: usize = 2;
+const LEAST: usize = 4;
 const MOST: usize = 32;
 /// Edge of a place relative to its distance from the lens, and the distance
 /// below which it is no longer smaller, cm.
@@ -56,9 +57,10 @@ impl Airlight {
         let walls = !r.lights.openings().is_empty();
         let places: Vec<&[Aired]> = asked.chunk_by(|a, b| a.cell == b.cell).filter(|a| !walls || is_whole(r, a)).collect();
         const GROUP: usize = 16;
+        let least = if walls { 8 } else { LEAST };
         let light = |k: usize| {
             let group = &places[k * GROUP..places.len().min((k + 1) * GROUP)];
-            path::lit_air(r, set, &group.iter().map(|a| looks(a)).collect::<Vec<_>>())
+            path::lit_air(r, set, &group.iter().map(|a| looks(a, least)).collect::<Vec<_>>())
         };
         let lit = par::map(places.len().div_ceil(GROUP), light).concat();
         let cells = Cells::new(places.len() * 4);
@@ -80,10 +82,9 @@ impl Airlight {
 }
 
 /// From where to look around for the light of a place: from wherever it was
-/// asked for, which is surely in the air. Whole eights, so that what one place
-/// gets does not depend on others.
-fn looks(place: &[Aired]) -> Vec<Aired> {
-    let n = (place.len() * EACH).min(MOST).next_multiple_of(LANES);
+/// asked for, which is surely in the air.
+fn looks(place: &[Aired], least: usize) -> Vec<Aired> {
+    let n = (place.len() * EACH).clamp(least, MOST);
     (0..n).map(|k| place[k * place.len() / n].clone()).collect()
 }
 
@@ -94,4 +95,40 @@ fn is_whole(r: &Prepared, place: &[Aired]) -> bool {
         let way = (to - from).len();
         way <= 0.0 || !r.matter.world.blocked(Ray { o: from, d: (to - from) / way, tmin: 0.0, tmax: way }, two[0].s)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::{Medium, Within};
+    use crate::prepare::ShotCache;
+    use em_base::{v3, Xf};
+    use em_scene::{Camera, Env, Haze, Scene};
+
+    /// A place's airlight depends only on its own cell and samples, never on
+    /// which other places share an 8-lane packet with it.
+    #[test]
+    fn place_light_is_independent_of_packet_neighbours() {
+        let scene = Scene {
+            env: Env::Uniform(V3::splat(500.0)),
+            haze: Some(Haze { scatter: V3::splat(5e-4), absorb: V3::ZERO, g: 0.6, round: 0.0, through: 0.0, base: 0.0, half_height: 2e3, wisps: 0.0, drift: V3::ZERO }),
+            camera: Camera { xf: [Xf::look_at(v3(0.0, 100.0, 200.0), v3(0.0, 100.0, -200.0), V3::Y); 2], ..Camera::default() },
+            ..Scene::default()
+        };
+        let set = Settings { w: 64, h: 64, spp: 2, ..Settings::default() };
+        let r = Prepared::new(&scene, &mut ShotCache::default(), &set);
+        let mk = |p: V3, far: f32| Aired {
+            p,
+            within: Within { of: Medium::Haze, across: 1000.0, near: 0.1 },
+            s: 0.5,
+            cell: place(p, far, [0.25; 4]),
+        };
+        let a = looks(&[mk(v3(10.0, 120.0, -100.0), 300.0)], LEAST);
+        let b = looks(&[mk(v3(-40.0, 90.0, -250.0), 450.0)], LEAST);
+        let c = looks(&[mk(v3(25.0, 140.0, -400.0), 600.0)], LEAST);
+        assert_eq!(a.len(), LEAST);
+        let alone = path::lit_air(&r, &set, std::slice::from_ref(&b))[0];
+        let paired = path::lit_air(&r, &set, &[a.clone(), b.clone(), c])[1];
+        assert_eq!(alone, paired);
+    }
 }
