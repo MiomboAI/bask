@@ -103,7 +103,9 @@ impl Plan {
         let (work, glance) = (of(&|p| p.work), of(&|p| p.glance));
         let share = |k: usize| {
             let met = of(&|p| p.met[k]);
-            let both = of(&|p| p.both[k] / (p.light * p.light + dark).sqrt());
+            // Scale covariance by the same clamp as `shows`, so wild lighting
+            // variance cannot make reflectance seem to explain all of it.
+            let both = of(&|p| p.both[k] / (p.light * p.light + dark).max(p.lit / WILD).sqrt());
             (met, both)
         };
         let [body, gloss] = [share(0), share(1)];
@@ -265,5 +267,18 @@ mod tests {
         let counts = Plan::new([w, SIDE], 1, 16, &probes).counts;
         assert_eq!(counts[at], counts[far]);
         assert!(counts[at + 1] > counts[far], "{:?} {:?}", counts[at + 1], counts[far]);
+    }
+
+    /// A wild lighting variance that `WILD` clamps still keeps its share of
+    /// unexplained light instead of letting unclamped covariance claim all of it.
+    #[test]
+    fn wild_variance_keeps_paths_when_reflectance_explains_part() {
+        let (w, h) = (64, 32);
+        // Variance is 160 (10x WILD); reflectance explains only 25% of it
+        // (both^2 / met = 40), leaving 75% unexplained lighting variance.
+        let wild = Probe { lit: 160.0, met: [0.0625, 0.0], both: [1.5811388, 0.0], ..PROBE };
+        let probe = |i: usize| if i % w < 32 { wild } else { PROBE };
+        let p = Plan::new([w, SIDE], 1, 16, &(0..w * h).map(probe).collect::<Vec<_>>());
+        assert!(p.paths(10, 10) > 12, "wild high-variance region starved of paths: {:?}", p.of(10, 10));
     }
 }
