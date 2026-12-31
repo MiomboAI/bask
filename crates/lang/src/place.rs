@@ -186,7 +186,7 @@ impl Place {
             (self.with.is_some(), "with"),
             (self.free.is_some(), "loose, push or spin"),
             (self.gap.is_some(), "gap"),
-            (!self.worked.is_empty(), "twist, bend, taper or hollow"),
+            (!self.worked.is_empty(), "twist, bend, taper, hollow, halved or mirrored"),
         ];
         said.into_iter().filter(|s| s.0).map(|s| s.1)
     }

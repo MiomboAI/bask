@@ -9,13 +9,17 @@
 mod bodies;
 mod crossing;
 mod deep;
+mod half;
 mod moved;
 mod pieces;
 mod skin;
+mod strips;
 
 use crate::mesh::Mesh;
 use bodies::bodies;
 use skin::{Skin, NONE};
+
+pub use half::half;
 
 /// Why something cannot be made hollow.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -40,12 +44,17 @@ struct Room {
     rim: Mesh,
 }
 
+/// What is closer together in a body of this size is in the same place.
+fn slack(size: f32) -> f32 {
+    (size * 2e-6).max(5e-5)
+}
+
 /// `m` with a wall this thick and nothing within, and if it is `open` at some height
 /// without the faces that lie level there. Bodies that run into each other keep each
 /// their own wall, and those that are too thin for it stay as they are, unless all are.
 pub fn hollow(m: &Mesh, wall: f32, open: Option<f32>) -> Result<Mesh, Fault> {
     let size = m.bounds().size().len();
-    let slack = (size * 2e-6).max(5e-5);
+    let slack = slack(size);
     let lid = |skin: &Skin| -> Vec<bool> {
         let level = |t: usize| open.is_some_and(|y| skin.places(t).iter().all(|p| (p.y - y).abs() < 1e-5 * size));
         (0..skin.tri.len()).map(level).collect()

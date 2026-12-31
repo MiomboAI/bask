@@ -1,6 +1,6 @@
 //! What is done to a finished thing as a whole, whatever it is: `twist 90`, `bend
-//! 45`, `taper .6`, `hollow 3mm`. It is done in the order in which the line says it,
-//! before the thing is scaled, tilted and put in its place.
+//! 45`, `taper .6`, `hollow 3mm`, `halved`, `mirrored`. It is done in the order in
+//! which the line says it, before the thing is scaled, tilted and put in its place.
 
 use crate::ast::{Span, Unit};
 use crate::build::Builder;
@@ -8,13 +8,21 @@ use crate::error::{err, Error, Result};
 use crate::eval::Voice;
 use crate::group::Group;
 use crate::place::Place;
-use em_base::{hash, Xf};
+use em_base::{hash, v3, Xf, V3};
 use em_geo::bends::Bend;
-use em_geo::hollow::{hollow, Fault};
+use em_geo::hollow::{half, hollow, Fault};
 use em_geo::Mesh;
 
-/// The words for it, and what their numbers count.
-pub(crate) const WORKS: &[(&str, Unit)] = &[("twist", Unit::Angle), ("bend", Unit::Angle), ("taper", Unit::Percent), ("hollow", Unit::Length)];
+/// The words for it, what their numbers count, and the number of those that can do
+/// without: the side they are about, 0 in front and 90 to the right.
+pub(crate) const WORKS: &[(&str, Unit, Option<f32>)] = &[
+    ("twist", Unit::Angle, None),
+    ("bend", Unit::Angle, None),
+    ("taper", Unit::Percent, None),
+    ("hollow", Unit::Length, None),
+    ("halved", Unit::Angle, Some(0.0)),
+    ("mirrored", Unit::Angle, Some(90.0)),
+];
 /// Said behind `hollow 3mm` it takes away the top.
 pub(crate) const OPEN: &str = "open";
 
@@ -23,6 +31,10 @@ pub enum Work {
     Bend(Bend),
     /// Only a wall so thick stays of it, and no top if it is open.
     Hollow { wall: f32, open: bool },
+    /// The half that lies this way is taken away.
+    Halved(V3),
+    /// What lies this way and what lies behind change places.
+    Mirrored(V3),
 }
 
 /// What one of these words does with its number, or what that has to be.
@@ -32,9 +44,17 @@ pub(crate) fn meant(word: &str, v: f32, open: bool) -> std::result::Result<Work,
         "bend" => Ok(Work::Bend(Bend::Over(v.to_radians()))),
         "hollow" if v > 0.0 => Ok(Work::Hollow { wall: v, open }),
         "hollow" => Err("hollow takes the thickness of the wall: hollow 3mm"),
+        "halved" => Ok(Work::Halved(side(v))),
+        "mirrored" => Ok(Work::Mirrored(side(v))),
         _ if v >= 0.0 => Ok(Work::Bend(Bend::Taper(v))),
         _ => Err("taper takes the width of the top as a share of that of the foot: taper .6"),
     }
+}
+
+/// So many degrees around to the right.
+fn side(around: f32) -> V3 {
+    let (s, c) = around.to_radians().sin_cos();
+    v3(s, 0.0, c)
 }
 
 /// Why nothing became of `hollow`.
@@ -54,7 +74,7 @@ impl Builder<'_> {
         for how in &place.worked {
             let solid = own.lights.is_empty() && own.volumes.is_empty() && own.sims.is_empty() && own.vistas.is_empty();
             if self.env.voice != Voice::Library && !solid {
-                return err(at, "twist, bend, taper and hollow are for what is solid: this holds a lamp, a flame, land or something loose");
+                return err(at, "only what is solid can be twisted, bent, tapered, made hollow, halved or mirrored: this holds a lamp, a flame, land or something loose");
             }
             match *how {
                 Work::Bend(how) => self.bent(own, how, at)?,
@@ -63,6 +83,8 @@ impl Builder<'_> {
                     let size = place.pose(&own.bounds());
                     self.hollowed(own, wall / size.x.len().min(size.y.len()).min(size.z.len()), open, at)?;
                 }
+                Work::Halved(way) => self.halved(own, way, at)?,
+                Work::Mirrored(way) => self.mirrored(own, way, at)?,
             }
         }
         Ok(())
@@ -116,6 +138,46 @@ impl Builder<'_> {
             }
         }
         fault.filter(|_| !done).map_or(Ok(()), |msg| err(at, msg))
+    }
+
+    /// Take away the half that lies this way. It is parted at its axis, or through its
+    /// middle if that is somewhere else.
+    fn halved(&mut self, own: &mut Group, way: V3, at: Span) -> Result<()> {
+        let b = own.bounds();
+        let (lo, hi, middle) = (b.lo.mix(b.hi, 0.1), b.hi.mix(b.lo, 0.1), b.center());
+        let through = |axis: usize| if lo[axis] < 0.0 && hi[axis] > 0.0 { 0.0 } else { middle[axis] };
+        let middle = v3(through(0), 0.0, through(2));
+        for p in &mut own.pieces {
+            let (shape, xf) = (p.shape.clone(), p.xf);
+            let key = hash::bytes64(format!("halved {way:?} {middle:?} {xf:?} {}", key(&shape.mesh)).as_bytes());
+            let left = || {
+                let mut m = shape.mesh.clone();
+                m.transform(&xf);
+                let mut h = half(&m, middle, way);
+                h.transform(&xf.inverse());
+                Ok(h)
+            };
+            p.shape = self.shape(key, &[], left).map_err(|msg: String| Error { span: at, msg })?;
+        }
+        own.pieces.retain(|p| !p.shape.mesh.tri.is_empty());
+        Ok(())
+    }
+
+    fn mirrored(&mut self, own: &mut Group, way: V3, at: Span) -> Result<()> {
+        let over = |v: V3| v - way * (2.0 * v.dot(way));
+        let turned = Xf { x: over(V3::X), y: V3::Y, z: over(V3::Z), o: V3::ZERO };
+        for p in &mut own.pieces {
+            let (shape, xf) = (p.shape.clone(), p.xf);
+            let key = hash::bytes64(format!("mirrored {way:?} {xf:?} {}", key(&shape.mesh)).as_bytes());
+            let other = || {
+                let mut m = shape.mesh.clone();
+                m.transform(&(xf.inverse() * turned * xf));
+                Ok(m)
+            };
+            p.shape = self.shape(key, &[], other).map_err(|msg| Error { span: at, msg })?;
+        }
+        own.parts.iter_mut().flat_map(|p| &mut p.1).for_each(|q| *q = over(*q));
+        Ok(())
     }
 }
 

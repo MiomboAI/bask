@@ -434,10 +434,17 @@ impl Builder<'_> {
     /// What is done to the whole of it, unless what it is made of has a setting of
     /// that name.
     fn worked(&mut self, l: &mut Line, g: &mut Got) -> Result<bool> {
-        let Some(&(w, unit)) = l.word().and_then(|w| WORKS.iter().find(|m| m.0 == w)).filter(|m| !self.dressed_in(g, m.0)) else { return Ok(false) };
+        let Some(&(w, unit, or)) = l.word().and_then(|w| WORKS.iter().find(|m| m.0 == w)).filter(|m| !self.dressed_in(g, m.0)) else { return Ok(false) };
         let at = l.here().span;
         l.once(w, at)?;
-        let Some(v) = self.measure(l, w, unit)?.num() else { return err(at, format!("{w} takes a single number")) };
+        let v = match or.filter(|_| !l.next().is_some_and(|a| self.is_amount(&a.e, l))) {
+            Some(v) => {
+                l.i += 1;
+                Some(v)
+            }
+            None => self.measure(l, w, unit)?.num(),
+        };
+        let Some(v) = v else { return err(at, format!("{w} takes a single number")) };
         let said = w == "hollow" && l.word() == Some(OPEN) && l.wants(OPEN).is_none();
         l.i += said as usize;
         // In something that may be open itself it is so when that is.
@@ -614,7 +621,7 @@ impl Builder<'_> {
         if let Some(Expr::Name(r)) = before.filter(|b| matches!(b, Expr::Name(r) if RELATIONS.contains(&r.as_str()))) {
             return err(*span, format!("{r} of what? {}", self.no_such(&w, "object", l.names.keys())));
         }
-        let place = MEASURES.iter().chain(WORKS).map(|m| m.0).chain(["at", "with", "loose", "push", "bounce"]).chain(RELATIONS.iter().copied());
+        let place = MEASURES.iter().map(|m| m.0).chain(WORKS.iter().map(|m| m.0)).chain(["at", "with", "loose", "push", "bounce"]).chain(RELATIONS.iter().copied());
         let made = self.lib.mats.keys().chain(self.lib.mods.keys()).map(|s| s.as_str()).chain(COLORS.iter().map(|c| c.0));
         err(*span, unknown(l.head, &w, l.want.iter().map(|p| p.0.as_str()), place.chain(made)))
     }

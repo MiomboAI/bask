@@ -50,6 +50,8 @@ const OBJECT: Phrases = &[
     ("named", "as"),
     ("full of", "with"),
     ("filled with", "with"),
+    ("cut in half", "halved"),
+    ("cut in two", "halved"),
 ];
 
 const CAMERA: Phrases = &[

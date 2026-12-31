@@ -2,7 +2,7 @@
 
 mod measure;
 
-use em_base::V3;
+use em_base::{v3, V3};
 use em_geo::Mesh;
 use em_lang::{Cache, Film};
 use measure::{closed, items, volume, whole};
@@ -178,6 +178,34 @@ fn a_thing_is_made_hollow_with_a_wall_as_thick_as_said() {
     assert!(fault("ball 3 hollow 2mm open").contains("level top"));
     assert!(fault("sheet 9,9 hollow 2mm").contains("closed all round"));
     assert!(fault("bulb 1 hollow 2mm").contains("what is solid"));
+}
+
+#[test]
+fn a_thing_is_halved_and_mirrored() {
+    use std::f32::consts::PI;
+    for (src, want, lo, hi) in [
+        // What lies in front is gone, and what lies to the right.
+        ("box 4,2,6 round 0 halved", 24.0, v3(-2.0, 0.0, -3.0), v3(2.0, 2.0, 0.0)),
+        ("box 4,2,6 round 0 halved 90", 24.0, v3(-2.0, 0.0, -3.0), v3(0.0, 2.0, 3.0)),
+        ("box 4,2,6 round 0 cut in half turn 180", 24.0, v3(-2.0, 0.0, 0.0), v3(2.0, 2.0, 3.0)),
+        // Beside its axis it is parted through its middle.
+        ("extrude 5,1 9,1 9,7 5,7 height 2 round 0 halved", 24.0, v3(5.0, 0.0, 1.0), v3(9.0, 2.0, 4.0)),
+        // The wall shows, and all that is in it is cut as well.
+        ("cyl 3 8 round 0 hollow 2mm open halved", PI * (9.0 * 8.0 - 2.8f32.powi(2) * 7.8) / 2.0, v3(-3.0, 0.0, -3.0), v3(3.0, 8.0, 0.0)),
+        ("group halved\n  box 4,2,6 round 0\n  box 1,1,1 round 0 at 0,2,2\n  box 1,1,1 round 0 at 0,2,-2", 25.0, v3(-2.0, 0.0, -3.0), v3(2.0, 3.0, 0.0)),
+        // Left becomes right, or front back.
+        ("extrude 0,0 4,0 0,3 height 2 round 0 mirrored", 12.0, v3(-4.0, 0.0, 0.0), v3(0.0, 2.0, 3.0)),
+        ("extrude 0,0 4,0 0,3 height 2 round 0 mirrored 0", 12.0, v3(0.0, 0.0, -3.0), v3(4.0, 2.0, 0.0)),
+    ] {
+        let m = whole(src);
+        assert!(closed(&m) && (volume(&m) / want - 1.0).abs() < 5e-3, "{src}: {} instead of {want}", volume(&m));
+        let b = m.bounds();
+        assert!((b.lo - lo).len() < 1e-3 && (b.hi - hi).len() < 1e-3, "{src}: {b:?}");
+    }
+    // A mere sheet is cut, but there is nothing to be closed.
+    assert!((whole("sheet 4,6 halved").bounds().size().z - 3.0).abs() < 1e-3);
+    assert!(fault("bulb 1 halved").contains("what is solid"));
+    assert!(fault("box 9 halved 3cm").contains("degrees"));
 }
 
 #[test]
