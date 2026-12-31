@@ -301,6 +301,10 @@ mod tests {
             t.iter().any(|&i| m.n[i as usize].dot((b - a).cross(c - a)) < 0.0)
         };
         assert_eq!(m.tri.iter().filter(against).count(), 0);
+        // Two boxes find the corner that lies between them, each with last digits of its own.
+        for words in ["abs(p.x-.42*p.z)-1,p.y-floor(p.z*.7)*.5-2", ".28*p.y+.89*p.z-.36*p.x-1,p.y-floor(p.x*.7)*.46-2"] {
+            assert!(faced(&solid(&format!("4,4,4 max({words})"))), "{words}");
+        }
     }
 
     #[test]

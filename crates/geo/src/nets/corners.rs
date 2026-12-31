@@ -506,6 +506,17 @@ impl Corners {
         }
         let used = self.all.iter_mut().zip(&first).filter(|(_, f)| **f != NONE);
         used.zip(&places).for_each(|((c, _), place)| c.p = place.p);
+        // Two boxes beside each other may both have found the corner that lies between
+        // them, but for the last digits.
+        for (a, b) in self.of.iter().flat_map(|of| (0..4).map(|k| (of[k], of[(k + 1) % 4]))) {
+            if a != b && [a, b].iter().all(|&c| c != NONE && first[c as usize] != NONE) {
+                let (p, c) = (self.all[a as usize].p, &mut self.all[b as usize]);
+                let near = 1e-4 * cells[c.cell as usize].b.size().len();
+                if (c.p - p).len2() < near * near {
+                    c.p = p;
+                }
+            }
+        }
         (first, ways)
     }
 }
