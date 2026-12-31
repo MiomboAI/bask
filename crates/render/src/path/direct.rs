@@ -214,7 +214,9 @@ impl Tracer<'_> {
         let (u, v, lamp) = k.q.get3(k.base + dim::LIGHT);
         let (zero, tiny) = (Fx8::zero(), Fx8::splat(1e-30));
         let (right, up) = ((u * 2.0).floor(), (v * 2.0).floor());
-        let own = up * 2.0 + right;
+        // Cyclic quadrant order `(0,0),(1,0),(1,1),(0,1)` pairs diagonally
+        // opposite quadrants when `pick_two` draws half a row apart.
+        let own = up * 2.0 + (right - up).abs();
         let (sun_uv, pick_u) = if has_sun {
             let (su, sv, lu) = k.q.get3(k.base + dim::LOOK);
             ((su, sv), lu)
@@ -243,7 +245,8 @@ impl Tracer<'_> {
         };
         let rest_mis = k.first.select(Fx8::one(), rest_share);
         for look in 0..LOOKS {
-            let place = (u + (-right + (look & 1) as f32) * 0.5, v + (-up + (look >> 1) as f32) * 0.5);
+            let (dx, dy) = (((look ^ (look >> 1)) & 1) as f32, (look >> 1) as f32);
+            let place = (u + (-right + dx) * 0.5, v + (-up + dy) * 0.5);
             let turn = (-own + (LOOKS + look) as f32) * (1.0 / LOOKS as f32);
             let found = rest.sample((lamp + turn).fract(), place);
             // `Glow` has asked for lamps already where light came from far.
@@ -384,6 +387,21 @@ mod tests {
             if weights[1..].iter().sum::<f32>() == 0.0 {
                 assert_eq!(second_hits, 0, "no second ray when only one candidate has weight");
             }
+        }
+    }
+
+    /// Cyclic quadrant ordering visits every quarter of the unit square once
+    /// and pairs diagonally opposite quarters when drawn half a row apart.
+    #[test]
+    fn cyclic_quadrants_pair_diagonally() {
+        let quad = |look: usize| (((look ^ (look >> 1)) & 1) as f32, (look >> 1) as f32);
+        let own_of = |right: f32, up: f32| (up * 2.0 + (right - up).abs()) as usize;
+        for (right, up) in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+            let own = own_of(right, up);
+            assert_eq!(quad(own), (right, up));
+            let opposite = quad((own + 2) % LOOKS);
+            assert_ne!(opposite.0, right);
+            assert_ne!(opposite.1, up);
         }
     }
 }
