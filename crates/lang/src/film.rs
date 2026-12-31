@@ -277,12 +277,15 @@ impl Film {
                 }
                 "shot" => {
                     let mut shot = Shot { body: c.body.clone(), ..Shot::default() };
-                    let mut from = false;
+                    let (mut from, mut length) = (false, None);
                     for a in &c.args {
                         match &a.e {
                             Expr::Num(d, _) if from => shot.start = *d,
                             Expr::Num(d, _) if !SHOT.contains(d) => errors.push(Error { span: a.span, msg: format!("a shot takes from {} to {} seconds, not {d}", SHOT.start(), SHOT.end()) }),
-                            Expr::Num(d, _) => shot.dur = *d,
+                            Expr::Num(d, _) => match length.replace(*d) {
+                                None => shot.dur = *d,
+                                Some(one) => errors.push(Error { span: a.span, msg: format!("two lengths for one shot: {one}s and {d}s; a lens is written 85mm") }),
+                            },
                             Expr::Name(n) if n == "from" => from = true,
                             _ => errors.push(Error { span: a.span, msg: "shot takes a length: shot 4s, or shot 4s from 10s".into() }),
                         }
