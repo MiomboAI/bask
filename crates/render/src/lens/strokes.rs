@@ -30,9 +30,10 @@ fn held_up(by: f32) -> (f32, f32) {
     (2.0 * (0.5 * by).sin(), 0.5 * (by - PI))
 }
 
-/// So many hairs lie on an ordinary lens, and that share of all lenses has been wiped dry.
-const HAIRS: f32 = 0.3;
-const WIPED: f32 = 0.45;
+/// So many hairs lie on an ordinary lens, and that share of all lenses has been wiped dry. In
+/// photographs of lamps describers find one or two such lines in 8 of 45, and many side by side in 2.
+const HAIRS: f32 = 0.15;
+const WIPED: f32 = 0.07;
 /// Half as wide as a hair and as a scratch.
 const HAIR: f32 = 0.0008;
 const SCRATCH: f32 = 0.0006;
@@ -204,10 +205,19 @@ mod tests {
         }
     }
 
+    /// Three lenses in four have none, and hardly one has many.
+    #[test]
+    fn most_lenses_are_clean() {
+        let all: Vec<usize> = (1..=99).map(|n| strokes(&Make::number(n, 1.4).0).len()).collect();
+        let (any, many) = (all.iter().filter(|n| **n > 0).count(), all.iter().filter(|n| **n > 2).count());
+        assert!((16..30).contains(&any) && (2..12).contains(&many), "{any} have some, {many} many");
+    }
+
     /// A wide lamp blurs them away, and an ordinary lens has none.
     #[test]
     fn wide_lamps_show_no_hairs() {
-        let make = Make { seed: 3, dust: 3.0, ..Make::default() };
+        // The first lens that has more than a hair or two.
+        let make = (1..).map(|seed| Make { seed, dust: 3.0, ..Make::default() }).find(|make| strokes(make).len() > 3).unwrap();
         assert!(strokes(&Make::default()).is_empty());
         // How far the light is from even in all that the lens lets pass anywhere.
         let most = |soft: f32| {
