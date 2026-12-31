@@ -173,9 +173,9 @@ impl Sheet {
     }
 
     /// Lay a sheet down in folds that run from front to back, `width` wide all
-    /// in all; `draw` gives numbers from 0 to 1.
+    /// in all or as wide as it is; `draw` gives numbers from 0 to 1.
     pub fn pleat(&mut self, width: f32, draw: impl FnMut() -> f32) {
-        self.gather(width, draw);
+        self.gather(width.min(self.size()[0]), draw);
         let half = 0.5 * self.size()[1];
         self.start.iter_mut().for_each(|p| *p = v3(p.x, p.z, half - p.y));
         self.heavy.fill(1.0);
@@ -254,6 +254,14 @@ mod tests {
         // Too low for its length it is held higher.
         s.hold(v3(0.0, 0.0, 0.0));
         assert!(s.start.iter().all(|p| p.y >= 0.0));
+    }
+
+    #[test]
+    fn nobody_can_lay_a_sheet_down_wider_than_it_is() {
+        let mut s = Sheet::cut(Fabric { weight: 0.015, stiff: 50.0 }, [40.0, 60.0], 1000.0);
+        s.pleat(400.0, || 0.5);
+        let gap = |k: usize| (s.start[k + 1] - s.start[k]).len();
+        assert!((0..s.n[0] - 1).all(|k| gap(k) < 1.05 * s.h), "{} cm between threads {} cm apart", gap(0), s.h);
     }
 
     #[test]
