@@ -178,7 +178,10 @@ fn along(i: Input, p: V3x8) -> Fx8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prims::Args;
+    use crate::value::Val;
     use crate::{Cache, Film};
+    use em_field::{Pattern, Tex};
     use std::collections::HashMap;
     use std::f32::consts::PI;
 
@@ -378,5 +381,27 @@ mod tests {
     fn a_puddle_that_runs_out_to_nothing_is_whole() {
         let m = solid("6,1,6 p.y-.3*smooth(2.5,1.2,len(p.x,p.z))");
         assert!(m.bounds().size().y < 0.301 && (1.5..6.0).contains(&volume(&m)), "{}", volume(&m));
+    }
+
+    /// Cells a hair larger find other corners, and a tree in a film that nobody has touched is another one.
+    #[test]
+    fn a_body_has_the_cells_that_are_asked_for() {
+        let mut g = Graph::sharp();
+        let (at, level) = ([Input::X, Input::Y, Input::Z].map(|i| g.input(i)), g.k(5.0));
+        let bumps = g.tex(Tex::Layers { pattern: Pattern::Fbm, octaves: 2, gain: 500 }, at);
+        let bumps = g.out(bumps, 0);
+        let ground = g.sub(at[1], level);
+        let field = g.sum(ground, bumps);
+        let body = Functions::new(g, vec![vec![field]]);
+        let size = 13.0;
+        // Those that dividing twice does not give back.
+        let odd: Vec<f32> = (0..200).map(|k| 0.5 + 0.01 * k as f32).filter(|res| size / (size / res) != *res).collect();
+        assert!(odd.len() > 3);
+        for &res in odd.iter().take(4) {
+            let vals = [("size", size), ("res", res)].map(|(name, v)| (name.to_string(), Val::k(v)));
+            let args = Args { vals: vals.into(), functions: Some(body.clone()), ..Args::default() };
+            let (made, coarse) = args.make(crate::prims::find("solid").unwrap()).unwrap();
+            assert!(!coarse && made.p == body.solid(V3::splat(size), res, 0.0).unwrap().p, "{res}");
+        }
     }
 }

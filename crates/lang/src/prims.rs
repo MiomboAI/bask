@@ -546,8 +546,9 @@ pub const PRIMS: &[Prim] = &[
             let finest = limits::net([size.x, size.y, size.z], functions.count() + 1, functions.time());
             let res = a.res(most / 140.0, finest)?;
             // Fewer and larger cells, though not so large that a part of it is missed.
-            let res = most / a.enough(most / res, (most / (16.0 * a.leeway)).max(24.0));
-            functions.solid(size, res, if a.fewer.get() { a.leeway } else { 0.0 })
+            let cells = a.enough(most / res, (most / (16.0 * a.leeway)).max(24.0));
+            // A film has them to the last digit as they were asked for.
+            if a.fewer.get() { functions.solid(size, most / cells, a.leeway) } else { functions.solid(size, res, 0.0) }
         },
     },
 ];
