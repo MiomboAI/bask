@@ -76,13 +76,12 @@ pub fn shown<'a>(scene: &'a Scene, clouds: &'a [Item], view: &View, plane: Optio
         if beyond == Some(8) {
             return None;
         }
-        let whole = item.shape.is_whole();
         let cut = own.filter(|_| beyond > Some(0)).map(|(way, at)| {
             let (rest, face) = cut(&item.shape.mesh, way, at);
-            (rest, if whole { face } else { Mesh::default() })
+            (rest, if item.shape.is_closed() { face } else { Mesh::default() })
         });
         let through = |there: &[Place; LANES]| {
-            if !whole {
+            if !item.shape.is_closed() {
                 return down(there, place, &few, bounds.size().len() * place.mean_scale());
             }
             // One looks through both walls of what is hollow, and through a ball on ways of every length: that comes to the same.
@@ -93,7 +92,7 @@ pub fn shown<'a>(scene: &'a Scene, clouds: &'a [Item], view: &View, plane: Optio
         let places = asked.entry((Arc::as_ptr(&item.shape), count)).or_insert_with(|| places(&item.shape.mesh, count));
         let looks = places.iter().enumerate().map(|(slot, there)| look(item, slot, there, scene.time, through)).collect();
         // Whoever is outside of a body does not see it from within.
-        Some((near, Shown { item, looks, both: !whole || plate.is_in(&bounds, place), cut, veil: 1 }))
+        Some((near, Shown { item, looks, both: !item.shape.is_whole() || plate.is_in(&bounds, place), cut, veil: 1 }))
     }).collect();
     // What is added last is painted first, and hides the rest before that costs anything.
     seen.sort_by(|a, b| a.0.total_cmp(&b.0));

@@ -370,6 +370,26 @@ mod tests {
         assert!(painted(vec![thing(cube(40.0), place * mirror, RED)], from(60.0)) == painted(vec![thing(cube(40.0), place, RED)], from(60.0)));
     }
 
+    /// Where the surface of a body faces inwards, around a hollow in it or because it lies inside out, it is one all the same.
+    #[test]
+    fn a_cut_fills_whatever_encloses_something() {
+        let mut inwards = cube(20.0);
+        inwards.tri.iter_mut().for_each(|t| t.swap(0, 1));
+        inwards.n.iter_mut().for_each(|n| *n = -*n);
+        inwards.transform(&Xf::translate(v3(0.0, 10.0, 0.0)));
+        // Where in the middle row one sees the pale face of a cut. There a pixel is .75 cm wide.
+        let pale = |mesh: Mesh| -> Vec<bool> {
+            let all = styled(vec![thing(mesh, Xf::translate(v3(0.0, -20.0, 0.0)), RED)], from(60.0), &Style { cut: Some((V3::Z, 0.0)), ..Style::default() });
+            [44, 58, 72, 80, 88, 102, 116].map(|x| (0..3).any(|k| all[H / 2 * W + x + k][1] > 100 && all[H / 2 * W + x + k] != all[0])).to_vec()
+        };
+        assert_eq!(pale(inwards.clone()), [false, false, true, true, true, false, false]);
+        let mut hollow = cube(40.0);
+        hollow.append(&inwards);
+        assert_eq!(pale(hollow), [false, true, false, false, false, true, false]);
+        // What is open has no inside.
+        assert_eq!(pale(cube(40.0).part(|t| t != 0)), [false; 7]);
+    }
+
     /// Half a block with a hole in it, seen from in front.
     #[test]
     fn a_cut_takes_away_what_is_before_it_and_fills_the_rest() {

@@ -58,8 +58,8 @@ pub struct Shape {
     /// the few rays that ask how such a thing stands.
     rough: bool,
     runs: OnceLock<Runs>,
-    /// Whether it is all of the surface of a body, once somebody wants to know.
-    whole: OnceLock<bool>,
+    /// How large the bodies are that it encloses, once somebody wants to know.
+    volumes: OnceLock<Option<[f32; 2]>>,
 }
 
 /// What a shape was before its corners moved. That one's index serves for this one as well,
@@ -224,7 +224,7 @@ pub(crate) fn meet([v0, e1, e2]: [V3x8; 3], r: &Ray) -> (Mx8, Fx8, Fx8, Fx8) {
 impl Shape {
     pub fn new(mesh: Mesh) -> Shape {
         assert!(mesh.motion.is_empty() || mesh.motion.len() == mesh.p.len(), "one motion vector per vertex");
-        Shape { bounds: mesh.bounds(), mesh, key: OnceLock::new(), index: OnceLock::new(), before: Before::default(), plain: OnceLock::new(), rough: false, runs: OnceLock::new(), whole: OnceLock::new() }
+        Shape { bounds: mesh.bounds(), mesh, key: OnceLock::new(), index: OnceLock::new(), before: Before::default(), plain: OnceLock::new(), rough: false, runs: OnceLock::new(), volumes: OnceLock::new() }
     }
 
     /// By this one knows it again. Where it lies in memory tells nothing about it:
@@ -307,9 +307,18 @@ impl Shape {
         self.bounds
     }
 
-    /// See `Mesh::is_whole`.
+    /// Whether it encloses a body, or several, and faces out of each of them all around: then nobody who is outside sees its inner side.
     pub fn is_whole(&self) -> bool {
-        *self.whole.get_or_init(|| self.mesh.is_whole())
+        self.volumes().is_some_and(|[least, all]| least >= 0.0 && all > 0.0)
+    }
+
+    /// Whether it ends nowhere. Around a hollow in a body, or if one lies inside out, it may face inwards all the same.
+    pub fn is_closed(&self) -> bool {
+        self.volumes().is_some()
+    }
+
+    fn volumes(&self) -> Option<[f32; 2]> {
+        *self.volumes.get_or_init(|| self.mesh.volumes())
     }
 
     /// How far along a ray, in object space, the first surface is when the
