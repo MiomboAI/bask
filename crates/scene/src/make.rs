@@ -18,6 +18,8 @@ pub struct Make {
     pub ridges: f32,
     pub feed: f32,
     pub moulded: f32,
+    /// How far these rings are broken into pieces, 0 where every one is whole.
+    pub broken: f32,
     /// How clear the zones are that polishing left on it or on another glass, 0 without
     /// any, how many there are to the same radius, and whether all of them are higher in
     /// the middle, so that there is a dot as well as rings.
@@ -84,6 +86,7 @@ impl Default for Make {
             ridges: 0.0,
             feed: 12.0,
             moulded: 0.15,
+            broken: 0.0,
             zones: 0.0,
             wide: 6.0,
             dot: true,
@@ -156,22 +159,29 @@ impl Make {
         let mut r = Rng::new(combine(0x6c65_6e73, n));
         // Two out of three are within a factor of `wide`.
         let mut about = |usual: f32, wide: f32, most: f32| (usual * wide.powf(r.gauss())).clamp(usual / most, usual * most);
-        let (ridges, polish, dust) = (about(0.9, 1.4, 1.5), about(1.8, 2.0, 3.5), about(1.0, 2.2, 5.0));
+        let (ridges, polish, dust) = (about(1.6, 1.8, 2.5), about(1.8, 2.0, 3.5), about(1.0, 2.2, 5.0));
         let (spherical, zonal) = (about(1.0, 1.6, 3.0), about(1.0, 1.6, 3.0));
         // Discs at the sides are cut by a third of their radius, in some pictures by most of it.
         let (fringe, barrel) = (about(1.7, 1.7, 2.4), about(0.33, 1.8, 2.6));
-        let moulded = about(0.3, 1.7, 2.5);
+        // Rings lie around the middle of a disc at the side of the picture as well, or as far from it as
+        // three quarters of its radius: that was so in eight photographs, per half-width of the picture.
+        let moulded = about(0.25, 2.2, 3.5);
         let (zones, wide) = (about(6.5, 1.8, 3.0), about(4.2, 1.3, 1.6));
         // Out of 74 photographs of lamps seven have rings in their discs that one sees at once,
         // broad and uneven, two to four of them to the radius, and in five of the seven there is
-        // a dot in the middle. In three more they are faint. Lamps are not points: what is as
-        // fine as the traces of the tool that cut a mould is lost in their own image, and
-        // hardly a lens shows it.
+        // a dot in the middle. In three more they are faint. In 45 newer photographs
+        // describers find rings in 19 and clear ones in 10, and most of these are fine, six and more to
+        // the radius: many newer lenses have a glass from a mould. Lamps are not points, though. Where
+        // the image of one is a twentieth of the disc, little is left of fine rings.
         let (ridges, zones) = match r.f() {
             f if f < 0.03 => (ridges, 0.0),
-            f if f < 0.16 => (0.0, zones),
+            f if f < 0.13 => (0.0, zones),
+            f if f < 0.45 => (ridges, 0.0),
             _ => (0.0, 0.0),
         };
+        // In half of those photographs the circles are whole, in the others they are in pieces.
+        let mut pieces = Rng::new(combine(0x7069_6563, n));
+        let broken = if pieces.f() < 0.5 { 0.3 * pieces.f() } else { 0.6 + 0.7 * pieces.f() };
         let dot = Rng::new(combine(0x646f_7421, n)).f() < 0.5;
         // Six to sixteen rings to the radius of a lens that is wide open. Finer ones are lost
         // in all but the largest discs.
@@ -227,6 +237,7 @@ impl Make {
             ridges,
             feed,
             moulded,
+            broken,
             zones,
             wide,
             dot,
@@ -286,15 +297,18 @@ mod tests {
         let all: Vec<_> = (0..=99).map(|n| Make::number(n, 2.8)).collect();
         for (i, (a, iris)) in all.iter().enumerate() {
             assert!(all[..i].iter().all(|b| b.0 != *a));
-            assert!([a.polish, a.dust, a.spherical, a.zonal, a.uneven].iter().all(|v| (0.1..9.0).contains(v)) && a.ridges <= 1.5, "{a:?}");
+            assert!([a.polish, a.dust, a.spherical, a.zonal, a.uneven].iter().all(|v| (0.1..9.0).contains(v)) && a.ridges <= 4.01, "{a:?}");
             assert!(iris.is_none_or(|(blades, barrel)| (5..=9).contains(&blades) && (0.1..0.87).contains(&barrel)));
         }
-        // Few have rings, hardly any narrow ones, about half of those a dot, and five in eight are
-        // open as far as they go. Behind the focus of most red and blue end inside of green.
+        // Four in ten have narrow rings, half of them broken ones, and one in ten broad zones, about half
+        // of those with a dot. Five in eight are open as far as they go. Behind the focus of most red and
+        // blue end inside of green. One in six draws a line all around.
         let some = |of: fn(&Make) -> bool| all.iter().filter(|m| of(&m.0)).count();
         let (narrow, wide, open) = (some(|m| m.ridges > 0.0), some(|m| m.zones > 0.0), some(|m| m.widest == Some(2.8)));
         let dots = some(|m| m.zones > 0.0 && m.dot);
-        assert!((1..8).contains(&narrow) && (8..20).contains(&wide) && (3..wide - 2).contains(&dots) && (50..74).contains(&open), "{narrow} {wide} {dots} {open}");
+        let (pieces, around) = (some(|m| m.ridges > 0.0 && m.broken > 0.5), some(|m| m.zone > 0.2));
+        assert!((narrow / 3..narrow * 2 / 3).contains(&pieces) && (11..23).contains(&around), "{pieces} {around}");
+        assert!((26..44).contains(&narrow) && (5..15).contains(&wide) && (3..wide - 2).contains(&dots) && (50..74).contains(&open), "{narrow} {wide} {dots} {open}");
         let (green, apart) = (some(|m| m.axial.iter().all(|v| *v > 0.0)), some(|m| m.axial[0] * m.axial[1] < 0.0));
         assert!((62..84).contains(&green) && (8..25).contains(&apart), "{green} {apart}");
     }

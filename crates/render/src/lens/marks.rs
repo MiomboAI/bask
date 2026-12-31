@@ -80,7 +80,7 @@ impl Marks {
         let (px, py) = (x * self.stop, y * self.stop);
         let make = &lens.cam.make;
         let (gx, gy) = (px + hx * make.moulded, py + hy * make.moulded);
-        let (rings, uneven) = (self.ridges.at((gx * gx + gy * gy).sqrt()), self.polish.at((px, py), (hx, hy)));
+        let (rings, uneven) = (self.ridges.at(gx, gy), self.polish.at((px, py), (hx, hy)));
         // Coma gathers more light on the side of a disc that is further out, and glasses
         // that do not sit quite straight do so on one side of all.
         let [tx, ty] = make.slanted;
