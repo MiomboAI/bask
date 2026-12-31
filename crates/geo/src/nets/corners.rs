@@ -318,6 +318,7 @@ fn settle<B: Body>(body: &B, places: &mut [Place]) -> Vec<V3> {
     let ways = par::map_into(places.chunks_mut(BATCH).collect(), |_, some| {
         let (mut memory, mut out, mut ways) = (B::Memory::default(), vec![Fx8::zero(); body.parts() * 4 * GROUPS], vec![]);
         for some in some.chunks_mut(GROUPS * LANES) {
+            body.only(&mut memory, Asked::Slopes, some.iter().fold(0, |all, s| all | s.parts));
             let mut groups: Vec<Places> = some.chunks(LANES).map(Places::new).collect();
             // Every step makes about twice as many digits right.
             for _ in 0..8 {

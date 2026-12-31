@@ -46,6 +46,9 @@ pub trait Body: Sync {
     /// of others: whether it belongs to the body even if it is in none of these,
     /// and on which of them that still hangs.
     fn known(&self, inside: u64, maybe: u64) -> (bool, u64);
+    /// From here on this memory is only asked for these parts, if it is asked for this. What
+    /// comes out for others may be anything.
+    fn only(&self, _: &mut Self::Memory, _: Asked, _parts: u64) {}
     /// Number `k` of what is asked at the points `p[g]` goes to
     /// `out[k * GROUPS + g]`.
     fn at(&self, m: &mut Self::Memory, asked: Asked, p: &[V3x8], out: &mut [Fx8]);
@@ -305,28 +308,86 @@ mod tests {
         count as f32 * (2.0 / N as f32).powi(3)
     }
 
+    /// A block with a few holes in it and with some of it cut off, or with a few added to
+    /// what is left of it.
+    fn drawn(r: &mut Rng, even: bool) -> Mix {
+        let mut parts = block(V3::splat(-1.0), V3::splat(1.0));
+        let mut kinds = vec![];
+        for _ in 0..1 + r.u32() % 4 {
+            let by = [ALL, UPRIGHT, v3(0.0, 1.0, 1.0)][r.u32() as usize % 3];
+            // On round numbers more of them touch.
+            let round = |v: f32| if even { (v * 4.0).round() * 0.25 } else { v };
+            let at = v3(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0)).map(round);
+            let size = round(r.range(0.3, 0.9));
+            kinds.push(r.u32() % 3);
+            parts.push(if kinds[kinds.len() - 1] == 0 { Part::Hole(at, by, size) } else { Part::Round(at, by, size) });
+        }
+        let is = move |s: u64| {
+            let more = kinds.iter().zip(6..).map(|(kind, part)| (*kind, s >> part & 1 == 1));
+            s & 63 == 63 && more.clone().all(|(kind, on)| kind > 1 || on) && (s >> 6 == 0 || more.clone().any(|(kind, on)| kind == 2 && on) || more.clone().all(|(kind, _)| kind < 2))
+        };
+        Mix { parts, is: Box::new(is) }
+    }
+
+    /// A body that only tells what it has been asked for, and lies about the rest.
+    struct Strict(Mix);
+
+    impl Strict {
+        fn asked([values, slopes]: &mut [Option<u64>; 2], asked: Asked) -> (&mut Option<u64>, usize) {
+            if asked == Asked::Values { (values, 1) } else { (slopes, 4) }
+        }
+
+        fn hide<T: Copy>(&self, m: &mut [Option<u64>; 2], asked: Asked, out: &mut [T], lie: T) {
+            let (some, each) = Strict::asked(m, asked);
+            out.chunks_mut(each * GROUPS).take(self.parts()).zip(0..).filter(|(_, part)| some.is_some_and(|some| some >> part & 1 == 0)).for_each(|(out, _)| out.fill(lie));
+        }
+    }
+
+    impl Body for Strict {
+        type Memory = [Option<u64>; 2];
+        fn parts(&self) -> usize {
+            self.0.parts()
+        }
+        fn rough(&self) -> u64 {
+            self.0.rough()
+        }
+        fn slot(&self, part: usize) -> u8 {
+            self.0.slot(part)
+        }
+        fn known(&self, inside: u64, maybe: u64) -> (bool, u64) {
+            self.0.known(inside, maybe)
+        }
+        fn only(&self, m: &mut Self::Memory, asked: Asked, parts: u64) {
+            *Strict::asked(m, asked).0 = Some(parts);
+        }
+        fn at(&self, m: &mut Self::Memory, asked: Asked, p: &[V3x8], out: &mut [Fx8]) {
+            self.0.at(&mut (), asked, p, out);
+            self.hide(m, asked, out, Fx8::splat(-7.0));
+        }
+        fn within(&self, m: &mut Self::Memory, asked: Asked, case: usize, b: &[[V3x8; 2]], out: &mut [Span]) -> usize {
+            let cases = self.0.within(&mut (), asked, case, b, out);
+            self.hide(m, asked, out, [Fx8::splat(-7.0); 2]);
+            cases
+        }
+    }
+
+    #[test]
+    fn a_body_is_asked_for_no_more_than_it_was_told() {
+        let mut r = Rng::new(4);
+        for k in 0..40 {
+            let body = drawn(&mut r, k % 2 == 0);
+            let whole = surface(around(1.0), 0.05, &body);
+            let some = surface(around(1.0), 0.05, &Strict(body));
+            assert!(whole.p == some.p && whole.tri == some.tri && whole.n == some.n, "body {k}: {} and {} triangles", whole.tri.len(), some.tri.len());
+        }
+    }
+
     /// Rims that graze a box, edges that cross and walls that end in nothing.
     #[test]
     fn whatever_is_put_together_is_closed() {
         let mut r = Rng::new(3);
         for k in 0..60 {
-            let mut parts = block(V3::splat(-1.0), V3::splat(1.0));
-            let mut kinds = vec![];
-            for _ in 0..1 + r.u32() % 4 {
-                let by = [ALL, UPRIGHT, v3(0.0, 1.0, 1.0)][r.u32() as usize % 3];
-                // On round numbers more of them touch.
-                let round = |v: f32| if k % 2 == 0 { (v * 4.0).round() * 0.25 } else { v };
-                let at = v3(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0)).map(round);
-                let size = round(r.range(0.3, 0.9));
-                kinds.push(r.u32() % 3);
-                parts.push(if kinds[kinds.len() - 1] == 0 { Part::Hole(at, by, size) } else { Part::Round(at, by, size) });
-            }
-            // Holes and what is cut off, and besides a few added to a smaller block.
-            let is = move |s: u64| {
-                let more = kinds.iter().zip(6..).map(|(kind, part)| (*kind, s >> part & 1 == 1));
-                s & 63 == 63 && more.clone().all(|(kind, on)| kind > 1 || on) && (s >> 6 == 0 || more.clone().any(|(kind, on)| kind == 2 && on) || more.clone().all(|(kind, _)| kind < 2))
-            };
-            let body = Mix { parts, is: Box::new(is) };
+            let body = drawn(&mut r, k % 2 == 0);
             let m = surface(around(1.0), 0.04, &body);
             let want = weighed(&body);
             assert!(closed(&m), "body {k} has a gap");

@@ -90,6 +90,16 @@ impl Formula {
 struct Memory {
     points: Machine,
     boxes: Bounder,
+    few: Option<Few>,
+}
+
+/// As much of one of the two programs as some of the parts take.
+struct Few {
+    asked: Asked,
+    parts: u64,
+    program: Program,
+    /// The numbers of its outputs among all that there are.
+    outputs: Vec<usize>,
 }
 
 impl Body for Formula {
@@ -107,12 +117,30 @@ impl Body for Formula {
     fn known(&self, inside: u64, maybe: u64) -> (bool, u64) {
         self.made.known(inside, maybe)
     }
+    fn only(&self, m: &mut Memory, asked: Asked, parts: u64) {
+        let all = self.program(asked);
+        // To leave out a few parts, or some of what is short, takes longer than it saves.
+        if parts.count_ones() as usize * 3 > self.slots.len() * 2 || all.len() < 64 {
+            m.few = None;
+        } else if m.few.as_ref().is_none_or(|few| few.asked != asked || few.parts != parts) {
+            let each = all.outputs() / self.slots.len();
+            let outputs: Vec<usize> = (0..all.outputs()).filter(|k| parts >> (k / each) & 1 == 1).collect();
+            m.few = Some(Few { asked, parts, program: all.only(&outputs), outputs });
+        }
+    }
     fn at(&self, m: &mut Memory, asked: Asked, p: &[V3x8], out: &mut [Fx8]) {
-        self.program(asked).run(&mut m.points, p.len(), |i, g| along(i, p[g]), |k, g, v| out[k * GROUPS + g] = v);
+        let input = |i, g: usize| along(i, p[g]);
+        match &m.few {
+            Some(few) if few.asked == asked => few.program.run(&mut m.points, p.len(), input, |k, g, v| out[few.outputs[k] * GROUPS + g] = v),
+            _ => self.program(asked).run(&mut m.points, p.len(), input, |k, g, v| out[k * GROUPS + g] = v),
+        }
     }
     fn within(&self, m: &mut Memory, asked: Asked, case: usize, b: &[[V3x8; 2]], out: &mut [[Fx8; 2]]) -> usize {
         let input = |i, g: usize| Bounds::new(along(i, b[g][0]), along(i, b[g][1]));
-        self.program(asked).bounds(&mut m.boxes, b.len(), case, input, |k, g, v| out[k * GROUPS + g] = [v.lo, v.hi])
+        match &m.few {
+            Some(few) if few.asked == asked => few.program.bounds(&mut m.boxes, b.len(), case, input, |k, g, v| out[few.outputs[k] * GROUPS + g] = [v.lo, v.hi]),
+            _ => self.program(asked).bounds(&mut m.boxes, b.len(), case, input, |k, g, v| out[k * GROUPS + g] = [v.lo, v.hi]),
+        }
     }
 }
 
@@ -128,9 +156,8 @@ fn along(i: Input, p: V3x8) -> Fx8 {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::{Cache, Film};
-    use em_base::V3;
-    use em_geo::Mesh;
     use std::collections::HashMap;
     use std::f32::consts::PI;
 
@@ -166,6 +193,35 @@ mod tests {
             let way = (b - a).cross(c - a);
             way.len() < 1e-9 || t.iter().all(|&i| m.n[i as usize].dot(way.norm()) > 0.999)
         })
+    }
+
+    #[test]
+    fn a_few_parts_of_a_body_say_what_they_do_among_all() {
+        let mut g = Graph::sharp();
+        let (x, z, r) = (g.input(Input::X), g.input(Input::Z), g.k(0.3));
+        let pins = (0..24).map(|k| {
+            let at = g.k(k as f32);
+            let x = g.sub(x, at);
+            let (xx, zz) = (g.mul(x, x), g.mul(z, z));
+            let sum = g.sum(xx, zz);
+            let far = g.un(em_field::Un::Sqrt, sum);
+            g.sub(far, r)
+        });
+        let pins: Vec<N> = pins.collect();
+        let all = pins.into_iter().reduce(|a, b| g.bin(Bin::Min, a, b)).unwrap();
+        let body = Formula::new(&Functions::new(g, vec![vec![all]]), Aabb::new(v3(-1.0, 0.0, -1.0), v3(24.0, 1.0, 1.0)));
+        let p = [V3x8::from_lanes(|l| v3(l as f32 * 0.7, 0.5, 0.2))];
+        for (asked, each) in [(Asked::Values, 1), (Asked::Slopes, 4)] {
+            let (mut whole, mut few) = (Memory::default(), Memory::default());
+            let [mut a, mut b] = [0, 1].map(|_| vec![Fx8::zero(); body.parts() * each * GROUPS]);
+            body.only(&mut few, asked, 0b1010);
+            assert!(few.few.as_ref().is_some_and(|few| few.program.len() * 3 < body.program(asked).len()));
+            body.at(&mut whole, asked, &p, &mut a);
+            body.at(&mut few, asked, &p, &mut b);
+            for k in [1, 3].into_iter().flat_map(|part| part * each..(part + 1) * each) {
+                assert!((0..8).all(|l| a[k * GROUPS].lane(l) == b[k * GROUPS].lane(l)), "{k}");
+            }
+        }
     }
 
     #[test]

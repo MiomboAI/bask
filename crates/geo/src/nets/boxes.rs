@@ -1,6 +1,6 @@
 //! Space cut into boxes in each of which a body is simple.
 
-use super::{Asked, Body, Detail, GROUPS};
+use super::{bits, Asked, Body, Detail, GROUPS};
 use crate::profile::CLOSEST;
 use crate::relief::meet;
 use em_base::{par, Aabb, Fx8, Mx8, V3x8, LANES, V3};
@@ -20,6 +20,8 @@ pub(super) enum Node {
 
 pub(super) struct Cell {
     pub b: Aabb,
+    /// Parts that all of it is inside of.
+    pub inside: u64,
     /// Parts of whose surfaces the body is made in this box.
     pub parts: u64,
     /// Those that are flat in it.
@@ -32,11 +34,21 @@ pub(super) struct Cell {
     pub quiet: bool,
 }
 
+/// What is known of all of a box.
+#[derive(Copy, Clone)]
+struct Known {
+    /// Parts that it is inside of all over.
+    inside: u64,
+    /// Those on which it hangs what belongs to the body. Of all others it makes no
+    /// difference to know more, in no box within this one either.
+    hangs: u64,
+}
+
 /// What is found out about a box.
 #[derive(Copy, Clone)]
 enum Found {
-    Cut(usize, f32),
-    Cell { parts: u64, flat: u64, wild: u64, leaps: u64, quiet: bool },
+    Cut(usize, f32, Known),
+    Cell { known: Known, flat: u64, wild: u64, leaps: u64, quiet: bool },
     Even,
 }
 
@@ -45,24 +57,25 @@ const BATCH: usize = 16 * GROUPS * LANES;
 
 /// Cut `root` until all is simple.
 pub(super) fn cut<B: Body>(body: &B, root: Aabb, d: &Detail) -> (Vec<Node>, Vec<Cell>) {
-    let (mut nodes, mut cells, mut open) = (vec![Node::Even], vec![], vec![root]);
+    let all = u64::MAX >> (64 - body.parts());
+    let (mut nodes, mut cells, mut open) = (vec![Node::Even], vec![], vec![(root, Known { inside: 0, hangs: all })]);
     // The boxes of one round all come from the round before, in its order.
     let mut these = vec![0u32];
     while !open.is_empty() {
         let found = par::map(open.len().div_ceil(BATCH), |k| Eyes::new(body, d).look(&open[k * BATCH..open.len().min((k + 1) * BATCH)]));
         let (mut next, mut those) = (vec![], vec![]);
-        for ((b, n), found) in open.iter().zip(&these).zip(found.iter().flatten()) {
+        for (((b, _), n), found) in open.iter().zip(&these).zip(found.iter().flatten()) {
             nodes[*n as usize] = match *found {
                 Found::Even => Node::Even,
-                Found::Cell { parts, flat, wild, leaps, quiet } => {
-                    cells.push(Cell { b: *b, parts, flat, wild, leaps, quiet });
+                Found::Cell { known, flat, wild, leaps, quiet } => {
+                    cells.push(Cell { b: *b, inside: known.inside, parts: known.hangs, flat, wild, leaps, quiet });
                     Node::Cell(cells.len() as u32 - 1)
                 }
-                Found::Cut(axis, at) => {
+                Found::Cut(axis, at, known) => {
                     let first = nodes.len() as u32;
                     nodes.extend([Node::Even; 2]);
                     those.extend([first, first + 1]);
-                    next.extend(halves(b, axis, at));
+                    next.extend(halves(b, axis, at).map(|b| (b, known)));
                     Node::Cut { axis, at, halves: [first, first + 1] }
                 }
             };
@@ -80,8 +93,8 @@ pub(super) fn halves(b: &Aabb, axis: usize, at: f32) -> [Aabb; 2] {
 
 /// Up to eight boxes side by side; the last one is there again for those that
 /// are missing.
-fn wide(some: &[Aabb]) -> [V3x8; 2] {
-    let of = |l: usize| &some[l.min(some.len() - 1)];
+fn wide(count: usize, of: impl Fn(usize) -> Aabb) -> [V3x8; 2] {
+    let of = |l: usize| of(l.min(count - 1));
     [V3x8::from_lanes(|l| of(l).lo), V3x8::from_lanes(|l| of(l).hi)]
 }
 
@@ -94,10 +107,7 @@ fn axis(v: V3x8, a: usize) -> Fx8 {
 struct Open {
     /// Its number among those looked at.
     at: usize,
-    /// Parts that it is inside of all over.
-    inside: u64,
-    /// Those on which it hangs what belongs to the body.
-    hangs: u64,
+    known: Known,
 }
 
 /// The surface of one part as it runs through eight boxes.
@@ -142,15 +152,16 @@ impl<'a, B: Body> Eyes<'a, B> {
         Eyes { body, d, memory: B::Memory::default(), slopes: spans.clone(), spans, corners: vec![none; most], sheets: vec![] }
     }
 
-    fn look(mut self, boxes: &[Aabb]) -> Vec<Found> {
+    fn look(mut self, boxes: &[(Aabb, Known)]) -> Vec<Found> {
         let mut out = vec![Found::Even; boxes.len()];
         let mut open = vec![];
         for (k, some) in boxes.chunks(GROUPS * LANES).enumerate() {
-            let hangs = self.hangs(some);
-            open.extend(hangs.into_iter().zip(k * GROUPS * LANES..).filter(|(h, _)| h.1 != 0).map(|((inside, hangs), at)| Open { at, inside, hangs }));
+            let known = self.known(some);
+            open.extend(known.into_iter().zip(k * GROUPS * LANES..).filter(|(k, _)| k.hangs != 0).map(|(known, at)| Open { at, known }));
         }
         for some in open.chunks(GROUPS * LANES) {
-            let groups: Vec<[V3x8; 2]> = some.chunks(LANES).map(|o| wide(&from_fn::<_, LANES, _>(|l| boxes[o[l.min(o.len() - 1)].at]))).collect();
+            self.body.only(&mut self.memory, Asked::Slopes, some.iter().fold(0, |all, o| all | o.known.hangs));
+            let groups: Vec<[V3x8; 2]> = some.chunks(LANES).map(|some| wide(some.len(), |k| boxes[some[k].at].0)).collect();
             // Slopes jump where a fold lies on a face, and nobody inside sees that.
             let hair = V3x8::splat(V3::splat(self.d.room * 1e-6));
             let insides: Vec<[V3x8; 2]> = groups.iter().map(|[lo, hi]| [*lo + hair, *hi - hair]).collect();
@@ -166,31 +177,35 @@ impl<'a, B: Body> Eyes<'a, B> {
         out
     }
 
-    /// For each of these boxes the parts that it is inside of, and those on which
-    /// it hangs whether a place in it belongs to the body.
-    fn hangs(&mut self, some: &[Aabb]) -> Vec<(u64, u64)> {
-        let groups: Vec<[V3x8; 2]> = some.chunks(LANES).map(wide).collect();
-        let mut all: Vec<(u64, u64)> = vec![];
+    /// The same of each of these boxes, from what is known of the one that it was cut out of.
+    fn known(&mut self, some: &[(Aabb, Known)]) -> Vec<Known> {
+        let groups: Vec<[V3x8; 2]> = some.chunks(LANES).map(|some| wide(some.len(), |k| some[k].0)).collect();
+        let these = some.iter().fold(0, |all, (_, known)| all | known.hangs);
+        self.body.only(&mut self.memory, Asked::Values, these);
+        let mut all: Vec<Known> = vec![];
         let (mut case, mut cases) = (0, 1);
         while case < cases {
             cases = cases.max(self.body.within(&mut self.memory, Asked::Values, case, &groups, &mut self.spans));
-            let mut sets = vec![(0, 0); groups.len() * LANES];
-            for (g, sets) in sets.chunks_mut(LANES).enumerate() {
-                for part in 0..self.body.parts() {
+            let mut now = vec![Known { inside: 0, hangs: 0 }; groups.len() * LANES];
+            for (g, now) in now.chunks_mut(LANES).enumerate() {
+                for part in bits(these) {
                     let [least, most] = self.spans[part * GROUPS + g];
                     let within = most.lt(Fx8::zero());
-                    within.each().for_each(|l| sets[l].0 |= 1 << part);
+                    within.each().for_each(|l| now[l].inside |= 1 << part);
                     // What is no number may be anything.
                     let maybe = !(within | least.ge(Fx8::zero()));
-                    maybe.each().for_each(|l| sets[l].1 |= 1 << part);
+                    maybe.each().for_each(|l| now[l].hangs |= 1 << part);
                 }
             }
-            sets.truncate(some.len());
-            sets.iter_mut().for_each(|s| s.1 = self.body.known(s.0, s.1).1);
+            now.truncate(some.len());
+            for (now, (_, before)) in now.iter_mut().zip(some) {
+                now.inside = now.inside & before.hangs | before.inside;
+                now.hangs = self.body.known(now.inside, now.hangs & before.hangs).1;
+            }
             if case == 0 {
-                all = sets;
+                all = now;
             } else {
-                all.iter_mut().zip(sets).for_each(|(a, b)| *a = self.either(*a, b));
+                all.iter_mut().zip(now).for_each(|(a, b)| *a = self.either(*a, b));
             }
             case += 1;
         }
@@ -199,13 +214,13 @@ impl<'a, B: Body> Eyes<'a, B> {
 
     /// What is known of a box that a jump runs through, from what is known of it
     /// for either side.
-    fn either(&self, a: (u64, u64), b: (u64, u64)) -> (u64, u64) {
-        let open = a.1 | b.1;
+    fn either(&self, a: Known, b: Known) -> Known {
+        let open = a.hangs | b.hangs;
         // Mostly the two sides make no difference to the body.
         let same = open.count_ones() < 5 && {
             let mut set = open;
             loop {
-                if self.body.known(a.0 | set, 0).0 != self.body.known(b.0 | set, 0).0 {
+                if self.body.known(a.inside | set, 0).0 != self.body.known(b.inside | set, 0).0 {
                     break false;
                 }
                 if set == 0 {
@@ -214,22 +229,22 @@ impl<'a, B: Body> Eyes<'a, B> {
                 set = (set - 1) & open;
             }
         };
-        if same { (a.0, open) } else { (a.0 & b.0, open | (a.0 ^ b.0)) }
+        if same { Known { hangs: open, ..a } } else { Known { inside: a.inside & b.inside, hangs: open | (a.inside ^ b.inside) } }
     }
 
     /// Say what is to become of up to eight boxes, whose slopes are those of
     /// group `g`.
-    fn judge(&mut self, boxes: &[Aabb], some: &[Open], [lo, hi]: [V3x8; 2], g: usize, out: &mut [Found]) {
+    fn judge(&mut self, boxes: &[(Aabb, Known)], some: &[Open], [lo, hi]: [V3x8; 2], g: usize, out: &mut [Found]) {
         let size = hi - lo;
         let corners: [V3x8; 8] = from_fn(|q| {
             let side = |a: usize| if q >> a & 1 == 0 { axis(lo, a) } else { axis(hi, a) };
             V3x8::new(side(0), side(1), side(2))
         });
         self.body.at(&mut self.memory, Asked::Slopes, &corners, &mut self.corners);
-        let these = some.iter().fold(0, |all, o| all | o.hangs);
+        let these = some.iter().fold(0, |all, o| all | o.known.hangs);
         self.sheets.clear();
-        for part in (0..self.body.parts()).filter(|p| these >> p & 1 == 1) {
-            let on = some.iter().zip(0..).fold(0, |m, (o, l)| m | ((o.hangs >> part & 1) as u32) << l);
+        for part in bits(these) {
+            let on = some.iter().zip(0..).fold(0, |m, (o, l)| m | ((o.known.hangs >> part & 1) as u32) << l);
             let sheet = self.sheet(part, Mx8::from_bits(on), g, size);
             self.sheets.push(sheet);
         }
@@ -261,19 +276,20 @@ impl<'a, B: Body> Eyes<'a, B> {
         }
         let bend = pieces.round();
         for (l, o) in some.iter().enumerate() {
-            let b = &boxes[o.at];
+            let b = &boxes[o.at].0;
             let (inside, close) = self.sides(o, l);
             let parts = self.body.known(inside, close).1;
+            let known = Known { inside, hangs: parts };
             out[o.at] = if parts == 0 {
                 Found::Even
             } else if far.lane(l) > 0.0 {
                 let a = far_on.lane(l) as usize;
-                Found::Cut(a, b.center()[a])
+                Found::Cut(a, b.center()[a], known)
             } else if pieces.lane(l) > 1.5 {
                 let (a, n) = (pieces_on.lane(l) as usize, bend.lane(l));
-                Found::Cut(a, b.lo[a] + (b.hi[a] - b.lo[a]) * (n * 0.5).floor() / n)
+                Found::Cut(a, b.lo[a] + (b.hi[a] - b.lo[a]) * (n * 0.5).floor() / n, known)
             } else {
-                self.settle(b, parts, l)
+                self.settle(b, known, l)
             };
         }
     }
@@ -337,16 +353,15 @@ impl<'a, B: Body> Eyes<'a, B> {
     /// The parts that all of a box in lane `l` is inside of, and those that come into
     /// it, as far as their sheets tell.
     fn sides(&self, o: &Open, l: usize) -> (u64, u64) {
-        self.sheets.iter().filter(|s| s.on.has(l)).fold((o.inside, 0), |(inside, close), s| {
+        self.sheets.iter().filter(|s| s.on.has(l)).fold((o.known.inside, 0), |(inside, close), s| {
             let part = 1 << s.part;
             if s.near.has(l) { (inside, close | part) } else if s.value.lane(l) < 0.0 { (inside | part, close) } else { (inside, close) }
         })
     }
 
-    /// What is to become of box `b`, in lane `l`, in which no sheet bends and which
-    /// hangs on `parts`.
-    fn settle(&mut self, b: &Aabb, parts: u64, l: usize) -> Found {
-        let (mut flat, mut wild, mut leaps) = (0, 0, 0);
+    /// What is to become of box `b`, in lane `l`, in which no sheet bends.
+    fn settle(&mut self, b: &Aabb, known: Known, l: usize) -> Found {
+        let (parts, mut flat, mut wild, mut leaps) = (known.hangs, 0, 0, 0);
         for s in self.sheets.iter().filter(|s| s.on.has(l) && s.near.has(l)) {
             let part = 1u64 << s.part;
             if s.jump.lane(l) >= 0.0 {
@@ -361,11 +376,11 @@ impl<'a, B: Body> Eyes<'a, B> {
         let planes = self.planes(parts, l, b.size());
         if planes.len() > 2 && crowded(&planes) {
             if let Some((axis, at)) = self.apart(b, &planes) {
-                return Found::Cut(axis, at);
+                return Found::Cut(axis, at, known);
             }
         }
         let quiet = flat & parts == parts && planes[1..].iter().all(|p| p.way.dot(planes[0].way).abs() > 0.999999);
-        Found::Cell { parts, flat: flat & parts, wild, leaps, quiet }
+        Found::Cell { known, flat: flat & parts, wild, leaps, quiet }
     }
 
     /// The planes of some sheets, seen from the middle of a box whose sides are

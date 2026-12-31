@@ -21,6 +21,16 @@ pub(crate) enum Op {
 }
 
 impl Op {
+    /// How many registers it reads, and how many it writes from the first one on.
+    fn takes(self) -> (usize, usize) {
+        match self {
+            Op::Un(_) => (1, 1),
+            Op::Bin(_) => (2, 1),
+            Op::Mad | Op::Sel | Op::Soft => (3, 1),
+            Op::Tex(_, outs) => (4, outs as usize),
+        }
+    }
+
     /// About how long it takes for a group of eight points, nanoseconds.
     fn cost(self) -> f32 {
         match self {
@@ -88,6 +98,26 @@ impl Program {
     }
     pub fn reads(&self, i: Input) -> bool {
         self.inputs.iter().any(|(x, _)| *x == i)
+    }
+
+    /// The same for these outputs alone, without the steps that only others need.
+    pub fn only(&self, outputs: &[usize]) -> Program {
+        let outputs: Vec<u16> = outputs.iter().map(|&k| self.outputs[k]).collect();
+        // Registers that are read further on before anything else is written there.
+        let mut read = vec![false; self.regs];
+        outputs.iter().for_each(|&o| read[o as usize] = true);
+        let needed = |i: &&Inst| {
+            let (from, (takes, gives)) = (i.dst as usize, i.op.takes());
+            let needed = read[from..from + gives].contains(&true);
+            if needed {
+                read[from..from + gives].fill(false);
+                i.args[..takes].iter().for_each(|&a| read[a as usize] = true);
+            }
+            needed
+        };
+        let mut code: Vec<Inst> = self.code.iter().rev().filter(needed).copied().collect();
+        code.reverse();
+        Program { code, consts: self.consts.clone(), inputs: self.inputs.clone(), outputs, regs: self.regs }
     }
 
     /// The same pattern in a space where axis `k` is called `to[k]`.
@@ -346,6 +376,31 @@ mod tests {
             (0..pts.len()).filter(|&i| ((hi[i] - lo[i]) / (2.0 * h) - d[i]).abs() > 0.05).count()
         };
         [(0, V3::X), (1, V3::Y), (2, V3::Z)].map(along).iter().sum()
+    }
+
+    #[test]
+    fn a_few_outputs_come_without_the_steps_of_the_others() {
+        let mut g = Graph::sharp();
+        let p = [Input::X, Input::Y, Input::Z].map(|i| g.input(i));
+        let [x, y, z] = p;
+        // They share some of their steps, and one step gives several values at once.
+        let cells = g.tex(Tex::Cells, p);
+        let (far, own) = (g.out(cells, 0), g.out(cells, 1));
+        let wave = g.un(Un::Sin, x);
+        let a = g.mul(wave, far);
+        let b = g.select(a, y, own);
+        let c = g.mul(y, z);
+        let c = g.sum(c, x);
+        let some = g.k(0.3);
+        let d = g.soft(b, c, some);
+        let (all, pts) = (g.compile(&[a, b, c, d]), points(64));
+        let values = |p: &Program| p.eval(pts.len(), |i, q| at_point(i, pts[q], 0.0));
+        let whole = values(&all);
+        for few in [&[0][..], &[1], &[2], &[3], &[2, 0], &[3, 2, 1, 0]] {
+            let some = values(&all.only(few));
+            assert!(few.iter().zip(&some).all(|(&of, v)| *v == whole[of]), "{few:?}");
+        }
+        assert!(all.only(&[2]).len() == 1 && all.only(&[0, 1, 2, 3]).len() == all.len());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Lines at which boxes meet, and where they run through the surface.
 
 use super::boxes::{halves, Cell, Node};
-use super::{Asked, Body, GROUPS};
+use super::{bits, Asked, Body, GROUPS};
 use em_base::{par, Aabb, Fx8, Mx8, V3x8, LANES, V3};
 use std::array::from_fn;
 
@@ -61,22 +61,30 @@ pub(super) fn crossings<B: Body>(body: &B, root: Aabb, nodes: &[Node], cells: &[
         let mut inside = vec![[0u32; 2]; body.parts()];
         for some in lines[k * BATCH..lines.len().min((k + 1) * BATCH)].chunks(LINES) {
             let of = |g: usize, l: usize| &some[(g / 2 * LANES + l).min(some.len() - 1)];
+            // On others than the parts of the boxes around it nothing hangs.
+            let near: Vec<u64> = some.iter().map(|l| l.cells.iter().fold(0, |all, &c| all | cells[c as usize].parts)).collect();
+            let these = near.iter().fold(0, |all, near| all | near);
+            body.only(&mut memory, Asked::Values, these);
             let ends: [V3x8; GROUPS] = from_fn(|g| V3x8::from_lanes(|l| if g % 2 == 0 { of(g, l).from } else { with(of(g, l).from, of(g, l).axis, of(g, l).to) }));
             body.at(&mut memory, Asked::Values, &ends[..some.len().div_ceil(LANES) * 2], &mut values);
-            for (g, some) in some.chunks(LANES).enumerate() {
+            for (g, (some, near)) in some.chunks(LANES).zip(near.chunks(LANES)).enumerate() {
                 let value = |part: usize, end: usize| values[part * GROUPS + 2 * g + end];
-                inside.iter_mut().enumerate().for_each(|(part, i)| *i = [0, 1].map(|end| value(part, end).lt(Fx8::zero()).bits()));
+                for part in bits(these) {
+                    let on = near.iter().zip(0..).fold(0, |m, (near, l)| m | ((near >> part & 1) as u32) << l);
+                    inside[part] = [0, 1].map(|end| value(part, end).lt(Fx8::zero()).bits() & on);
+                }
                 let turned = |part: usize| inside[part][0] ^ inside[part][1];
-                let change = (0..inside.len()).fold(0, |all, part| all | turned(part));
+                let change = bits(these).fold(0, |all, part| all | turned(part));
                 if change == 0 {
                     continue;
                 }
                 let mut turns: Vec<(usize, [Turn; LANES])> = vec![];
-                for part in (0..inside.len()).filter(|&part| turned(part) != 0) {
+                for part in bits(these).filter(|&part| turned(part) != 0) {
                     turns.push((part, turn(body, &mut memory, cells, some, part, [value(part, 0), value(part, 1)], turned(part))));
                 }
-                for l in Mx8::from_bits(change).each().filter(|l| *l < some.len()) {
-                    let sets = [0, 1].map(|end| inside.iter().zip(0..).fold(0, |set, (i, part)| set | ((i[end] >> l & 1) as u64) << part));
+                for l in Mx8::from_bits(change).each() {
+                    let known = cells[some[l].cells[0] as usize].inside & !near[l];
+                    let sets = [0, 1].map(|end| bits(near[l]).fold(known, |set, part| set | ((inside[part][end] >> l & 1) as u64) << part));
                     let these = turns.iter().filter(|(part, _)| turned(*part) >> l & 1 == 1).map(|(part, t)| (t[l], *part)).collect();
                     through(body, &mut memory, cells, &some[l], close, sets, these, &mut out);
                 }
@@ -110,6 +118,7 @@ fn turn<B: Body>(body: &B, m: &mut B::Memory, cells: &[Cell], lines: &[Line], pa
     let mut out = from_fn(|l| Turn { at: at.lane(l), jump: false });
     let wild = lines.iter().zip(0..).filter(|(line, _)| line.cells.iter().any(|&c| cells[c as usize].wild >> part & 1 == 1)).fold(0, |m, (_, l)| m | 1u32 << l) & these;
     if wild != 0 {
+        body.only(m, Asked::Values, 1 << part);
         let mut value = |p: V3x8| {
             let mut values = vec![Fx8::zero(); body.parts() * GROUPS];
             body.at(m, Asked::Values, &[p], &mut values);
@@ -146,6 +155,9 @@ fn through<B: Body>(body: &B, m: &mut B::Memory, cells: &[Cell], l: &Line, close
     let is = |set: u64| body.known(set, 0).0;
     // What the line only grazes is not met at all.
     let met = sets[0] ^ sets[1];
+    if turns.len() > 1 {
+        body.only(m, Asked::Values, met);
+    }
     turns.sort_by(|a, b| a.0.at.total_cmp(&b.0.at));
     let mut now = sets[0];
     for (k, (turn, _)) in turns.iter().enumerate() {
@@ -170,7 +182,7 @@ fn through<B: Body>(body: &B, m: &mut B::Memory, cells: &[Cell], l: &Line, close
     }
 }
 
-/// The parts that a point is inside of.
+/// The parts that a point is inside of, among those for which `m` is there.
 pub(super) fn inside<B: Body>(body: &B, m: &mut B::Memory, p: V3) -> u64 {
     let mut values = vec![Fx8::zero(); body.parts() * GROUPS];
     body.at(m, Asked::Values, &[V3x8::splat(p)], &mut values);
