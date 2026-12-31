@@ -277,6 +277,7 @@ mod tests {
         assert_eq!(of("ground", "woods"), is(Takes::Number, "off|24000"));
         assert_eq!(of("tulip", "stage"), is(Takes::Number, "by chance"));
         assert_eq!(of("lug", "h"), is(Takes::Number, "1.6*d"));
+        assert_eq!(of("nut", "pitch"), is(Takes::Number, "0.3*bore"));
         assert_eq!(of("tulip", KINDS), None);
         // From the parent, which was given another value.
         assert_eq!(of("pine", "knot"), is(Takes::Number, "0.3"));

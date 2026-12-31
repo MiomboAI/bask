@@ -27,7 +27,7 @@ def gear n=32 r=4 h=.5 spokes=5 bore=.12 beside=0 play=.1*r/n : brass brushed
     cyl bore*r*.5 h*1.7 steel polished
 
 // A ring with `n` teeth inside, lying flat, for a gear of `mate` teeth to run
-// in: `gear 20 2 at 0,4` in `ringgear 60 6 mate 20`; both turn the same way.
+// in: `gear 20 2 at 0,4` in `ringgear 60 6 mate 20 at 0,0`; both turn the same way.
 def ringgear n=60 r=6 h=.5 mate=20 wide=.08*r play=.1*r/n : brass brushed
   cog n r h mate mate rim wide play play round min(2*r/n,h)*.09
 
