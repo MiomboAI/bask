@@ -136,6 +136,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "em-solid"
+version = "0.2.0"
+dependencies = [
+ "em-base",
+ "em-geo",
+]
+
+[[package]]
 name = "em-sound"
 version = "0.2.0"
 dependencies = [

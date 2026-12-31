@@ -12,6 +12,7 @@ em-base = { path = "crates/base" }
 em-field = { path = "crates/field" }
 em-geo = { path = "crates/geo" }
 em-body = { path = "crates/body" }
+em-solid = { path = "crates/solid" }
 em-scene = { path = "crates/scene" }
 em-sim = { path = "crates/sim" }
 em-shade = { path = "crates/shade" }

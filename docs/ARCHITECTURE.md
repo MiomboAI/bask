@@ -17,6 +17,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
 | `em-body` | meshes -> closed solids that face outwards, and their true faces, flat, round and smooth, with the lines between them; what of them is there more than once; what of a thing cannot be made | materials, scenes, formats of files |
 | `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, coil, film, drips, what soaks in, skin), liquid in vessels (waves, swirl, bubbles, fizz) and bodies in it (buoyancy, splashes), steam and smoke (air on a net, motes, the fog they make), cloth | materials, light, the language |
+| `em-solid` | closed bodies joined, cut, or what they share, exactly: on a net of whole numbers, where nothing is rounded; meshes in and out | materials, scenes, the language |
 | `em-type` | lettering: two faces drawn with a pen from one skeleton, optical spacing, clean outlines | everything else |
 | `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look, titles | how it is made or used |
 | `em-files` | what stands in a scene -> model files for other programs, and drawings of a cut through it: a tree of names, one file for each format | the language, pictures |
@@ -732,6 +733,27 @@ The borders between faces are walked along then, and each of them is a `line`: s
 circle, the side of a net, or a curve that is on both. In the plane `curve` does the same
 for an outline: it finds in its corners the straight lines and the parts of circles that
 they stand for.
+
+## Bodies joined and cut (`em-solid`)
+
+Where two bodies share a plane or an edge, rounding decides wrongly which side something
+is on, and what comes out has cracks. So the corners are laid on a net of whole numbers
+(`Net`), some millionths of a percent apart, and from there on nothing is rounded (`wide`,
+`space`). A plane goes through three corners, a line lies in two planes and a point on a
+line and a plane. Planes and lines are kept from cut to cut and never made of points that
+came out of a cut, so numbers stay as short after a hundred cuts as after one. What
+floating point can tell for sure it tells; only the rest is worked out in full.
+
+`fresh` makes faces of triangles: those in one plane and of one kind are one. `weave`
+finds where faces meet (`tree` tells which come near each other) and divides all borders
+there, so that afterwards no two of them cross. `levels` counts for both sides of every
+face how often each body covers that place: it goes from face to face around the edges,
+and one `ray` for each part that hangs together tells where to begin. `settle` keeps the
+faces that have matter on one side only, and `fill` makes triangles of them at the end.
+Whatever does not agree is a `Fault` with its place, never a body with a gap.
+
+A `Stock` is a mesh out of which bodies are taken: heights that differ only by rounding
+are made one, and normals and coordinates go on over what is left of a triangle.
 
 ## Files (`em-files`)
 
