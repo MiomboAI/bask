@@ -102,6 +102,9 @@ fn what_nobody_sees_is_refused() {
         ("ball 3\nshot 2s\n  camera 200mm on ball\n  camera 35mm on ball", 3, "this camera is never seen: line 4 has another one"),
         ("room\nden\nball 3\nshot 2s", 1, "this place is never seen: line 2 has another one"),
         ("room\nball 3\nshot 2s\n  den\nshot 2s\n  den", 1, "this place is never seen: every shot has its own"),
+        ("ball 3\ncamera\nshot 2s", 2, "camera by itself says nothing: camera low 85mm on mug"),
+        ("ball 3\nshot 2s\n  look", 3, "look by itself says nothing: look faded"),
+        ("ball 3\nfade\nshot 2s", 2, "fade is written: fade in 1s, fade out 2s"),
     ];
     for (film, line, what) in films {
         let e = told(film);
@@ -109,6 +112,7 @@ fn what_nobody_sees_is_refused() {
     }
     // One shot goes by it.
     assert_eq!(told("title \"A\" 2s\nroom\nball 3\ncamera 200mm on ball\nshot 2s 35mm on ball\n  den\nshot 2s"), []);
+    assert_eq!(told("ball 3\ncamera 200mm on ball\nshot 2s moody"), []);
 }
 
 #[test]

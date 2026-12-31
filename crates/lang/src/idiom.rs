@@ -364,6 +364,11 @@ impl Rewriter<'_> {
                     if !args.is_empty() {
                         let look = Cmd { head: LOOK_LINE.into(), args, body: vec![], bind: None };
                         out.push(Stmt { kind: StmtKind::Cmd(look), span });
+                        // `shot 4s moody` says nothing of the camera, so that
+                        // of the film holds.
+                        if c.args.is_empty() && c.body.is_empty() {
+                            return;
+                        }
                     }
                 }
                 if c.body.is_empty() {

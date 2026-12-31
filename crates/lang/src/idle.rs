@@ -1,12 +1,16 @@
 //! What a film says in vain. A picture has one camera and is taken in one place:
 //! of several lines about these the last one counts, and those of a shot more than
-//! those of the film.
+//! those of the film. And a line may say nothing at all.
 
 use crate::ast::{Span, Stmt, StmtKind};
 use crate::error::Error;
 
-/// The lines about camera and place that no shot goes by. Those in `common` hold
-/// for all `shots` that have none of their own.
+/// What means nothing without a word behind it, and how it could go on. `sun`,
+/// `haze` and `music` mean something.
+const BARE: [(&str, &str); 2] = [("camera", "camera low 85mm on mug"), ("look", "look faded")];
+
+/// The lines about camera and place that no shot goes by, and those that say
+/// nothing. Those in `common` hold for all `shots` that have none of their own.
 pub(crate) fn idle(common: &[Stmt], shots: &[&[Stmt]], is_place: impl Fn(&str) -> bool) -> Vec<Error> {
     let kinds: [(&str, &dyn Fn(&str) -> bool); 2] = [("camera", &|w| w == "camera"), ("place", &is_place)];
     let mut all = vec![];
@@ -22,6 +26,12 @@ pub(crate) fn idle(common: &[Stmt], shots: &[&[Stmt]], is_place: impl Fn(&str) -
         }
         if let Some(last) = about(common).last().filter(|_| shots.iter().all(|s| !about(s).is_empty())) {
             told(last, "every shot has its own".into());
+        }
+    }
+    for s in common.iter().chain(shots.iter().copied().flatten()) {
+        let StmtKind::Cmd(c) = &s.kind else { continue };
+        if let Some((what, such)) = BARE.iter().find(|b| b.0 == c.head && c.args.is_empty() && c.body.is_empty()) {
+            all.push(Error { span: s.span, msg: format!("{what} by itself says nothing: {such}") });
         }
     }
     all

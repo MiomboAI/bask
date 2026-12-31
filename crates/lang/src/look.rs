@@ -273,7 +273,7 @@ mod tests {
     fn a_name_of_the_authors_own_is_no_remark() {
         // A value that somebody asks for, a thing, and a shape.
         for top in ["ev = 1\nball ev", "def moody\n  ball 1\nmoody", "bloom 8 4 width 2", "warm = ball 1\nbox 1 left warm"] {
-            assert_eq!(told([top, "", ""]), look(""), "{top}");
+            assert_eq!(told([top, "", ""]), told([""; 3]), "{top}");
         }
     }
 
@@ -281,7 +281,7 @@ mod tests {
     fn a_leaning_goes_as_far_as_is_said() {
         let warmth = |words: &str| look(words).warmth;
         assert!((warmth("warm 2") - 2.0 * warmth("warm")).abs() < 1e-5 && warmth("warm .5") > 0.0);
-        assert_eq!((look("moody 1"), look("moody 0"), warmth("warm -1")), (look("moody"), look(""), warmth("cool")));
+        assert_eq!((look("moody 1"), look("moody 0"), warmth("warm -1")), (look("moody"), told([""; 3]), warmth("cool")));
         assert!(look("faded 2").contrast < look("faded").contrast);
         for (words, answer) in [
             ("warm 9", "warm .5"),

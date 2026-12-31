@@ -140,6 +140,10 @@ fn take_fades(body: &mut Vec<Stmt>, errors: &mut Vec<Error>) -> [f32; 2] {
             return true;
         }
         let mut way = 1;
+        let mut wrong = |span| errors.push(Error { span, msg: "fade is written: fade in 1s, fade out 2s".into() });
+        if c.args.is_empty() {
+            wrong(s.span);
+        }
         for (i, a) in c.args.iter().enumerate() {
             let next = c.args.get(i + 1).map(|a| &a.e);
             match &a.e {
@@ -150,7 +154,7 @@ fn take_fades(body: &mut Vec<Stmt>, errors: &mut Vec<Error>) -> [f32; 2] {
                     }
                 }
                 Expr::Num(v, _) => fade[way] = *v,
-                _ => errors.push(Error { span: a.span, msg: "fade is written: fade in 1s, fade out 2s".into() }),
+                _ => wrong(a.span),
             }
         }
         false
