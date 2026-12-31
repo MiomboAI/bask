@@ -2,11 +2,11 @@
 //! it names, a bare value fills the next open parameter that takes its kind.
 
 use crate::ast::{Arg, Expr, Span, Unit};
-use crate::build::{Builder, Names};
+use crate::build::{Builder, Names, OWN};
 use crate::error::{err, unknown, Error, Result};
 use crate::eval::{named_color, COLORS, MIXED};
 use crate::holes::Hole;
-use crate::material::{is_property, misfit, MatRef, Sets};
+use crate::material::{amount, is_property, measure, misfit, MatRef, Sets};
 use crate::place::{Level, Place, RELATIONS};
 use crate::sims::begins;
 use crate::sizes::{self, Measure};
@@ -396,8 +396,12 @@ impl Builder<'_> {
         let Some(def) = l.word().and_then(|w| self.lib.mods.get(w)).cloned() else { return Ok(None) };
         let mut sets = vec![];
         if let Some(Arg { e: e @ Expr::Num(v, _), span }) = l.next() {
-            if def.params.is_empty() {
+            let Some(first) = def.params.first() else {
                 return err(*span, format!("{} is so or not, there is no {e} of it", def.name));
+            };
+            // Whoever wrote it knows best what it takes.
+            if self.is_authors() && def.span.file != OWN {
+                sizes::check(&def.name, &[*v], amount(first), None, *span, false)?;
             }
             sets.push((String::new(), Val::k(*v)));
             l.i += 1;
@@ -593,8 +597,12 @@ impl Builder<'_> {
         let Some(w) = l.word().filter(|w| is_property(w) || self.is_followed(l)) else { return Ok(false) };
         let from = l.i;
         let v = self.value(l, w)?;
+        let at = l.args[from + 1].span;
         if let Some(takes) = misfit(w, &v) {
-            return err(l.args[from + 1].span, format!("{w} takes {takes}, not {}", v.what()));
+            return err(at, format!("{w} takes {takes}, not {}", v.what()));
+        }
+        if let Some(v) = v.nums().filter(|_| self.is_authors()) {
+            sizes::check(w, &v, measure(w), None, at, l.timed)?;
         }
         set(l, g, from, w, v)?;
         Ok(true)

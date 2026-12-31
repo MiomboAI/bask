@@ -322,9 +322,9 @@ box 9,6,6 round .3 rust age .6
 ```
 **Properties** `color rough haze metal rimtint spec aniso coat coatrough sheen
 film clear through sss opacity glow bump displace ior thin tint depth radius
-rank` (`haze`: share of a wide skirt around the highlight; `film`: nm;
-`displace`, from `p`, `uv` and `n` only, is real geometry, and `warp`, from the same,
-where a point goes). `for i 5` repeats the lines below it.
+rank`: most go from 0 to 1, or to 100% (`haze`: share of a wide skirt around the
+highlight; `film`: nm; `displace`, from `p`, `uv` and `n` only, is real geometry, and
+`warp`, from the same, where a point goes). `for i 5` repeats the lines below it.
 **Colours** in formulas are `rgb(.9,.2,.05)`, shares of light and not codes, and
 `hsv(.1,.5,.4)`; `kelvin(2700)` is that of a lamp.
 **Functions** `rnd(2,5)` (what `2..5` is outside formulas, `rnd()` from 0 to 1),

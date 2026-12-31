@@ -18,8 +18,8 @@ const LEAST: f32 = 1e-5;
 /// What sums leave behind where nothing should be left.
 const DUST: f32 = 1e-3;
 
-/// What a number measures, as far as that says how small it can be.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+/// What a number measures, as far as that says how small it can be, and how large.
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) enum Measure {
     /// A length is more than nothing, but for the moment that something takes
     /// to begin to grow.
@@ -30,9 +30,9 @@ pub(crate) enum Measure {
     Share,
     /// A place on either side of the middle.
     Place,
-    /// Light in stops: how often it is doubled, or halved.
-    Stops,
-    /// An angle, a temperature: anything.
+    /// From the first to the second, and what such a number means.
+    Within(f32, f32, &'static str),
+    /// A temperature, a turn: anything.
     Free,
 }
 
@@ -42,6 +42,12 @@ const LENGTHS: &[&str] = &["r", "radius", "h", "height", "w", "width", "d", "dep
 const COUNTS: &[&str] = &["n", "count", "rows", "cols", "teeth"];
 
 impl Measure {
+    /// Some of all there is.
+    pub const PART: Measure = Measure::Within(0.0, 1.0, "it goes from 0 to 1, or to 100%");
+    /// Light: how often it is doubled, or halved.
+    pub const STOPS: Measure = Measure::Within(-20.0, 20.0, "it is in stops, 1 is twice as bright and 20 are the most");
+    pub const LOUDNESS: Measure = Measure::Within(-60.0, 60.0, "it is in decibels, 6 is twice as loud and 60 are the most");
+
     /// What a number of a built-in shape or lamp is.
     pub fn built_in(name: &str, d: D) -> Measure {
         match d {
@@ -72,7 +78,8 @@ impl Measure {
         match self {
             Measure::Free => None,
             Measure::Place => (v.abs() > MOST).then_some("nothing can be farther away than 100 km"),
-            Measure::Stops => (v.abs() > 20.0).then_some("it is in stops, 1 is twice as bright and 20 are the most"),
+            // What moves out of it stays at the end.
+            Measure::Within(least, most, means) => (!timed && !(least - DUST..=most + DUST).contains(&v)).then_some(means),
             Measure::Length if v > MOST => Some("nothing can be larger than 100 km"),
             _ if v > MOST => Some("that is more than there can be"),
             Measure::Length if none => Some("a length is more than 0"),

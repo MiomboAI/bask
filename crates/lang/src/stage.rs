@@ -146,7 +146,7 @@ impl Builder<'_> {
                     (Unit::Kelvin, Some(k)) => o.tint = Some(white(k)),
                     (_, Some(_)) if strong => return err(a.span, "light takes one strength in stops; a place is x,y,z"),
                     (_, Some(s)) => {
-                        sizes::check("light", &[s], Measure::Stops, None, a.span, false)?;
+                        sizes::check("light", &[s], Measure::STOPS, None, a.span, false)?;
                         (o.stops, strong) = (s, true);
                     }
                     _ => match v {

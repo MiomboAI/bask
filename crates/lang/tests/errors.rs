@@ -250,6 +250,36 @@ fn what_cannot_be_is_refused() {
     }
 }
 
+/// A surface, the light and what is heard are what they are within bounds; what
+/// lies outside of them would be cut to them in silence.
+#[test]
+fn an_amount_that_there_is_none_of_is_refused() {
+    let all = [
+        ("mug rough 40", 11, "rough is 40: it goes from 0 to 1, or to 100%"),
+        ("mug rough -.2", 11, "rough is -0.2: it goes from 0 to 1, or to 100%"),
+        ("mug steel worn 30", 16, "worn is 30: it goes from 0 to 1, or to 100%"),
+        ("tumbler misted -5", 16, "misted is -5: it cannot be less than 0"),
+        ("tumbler ior .2", 13, "ior is 0.2: it is 1 in air, 1.33 in water and 2.4 in diamond"),
+        ("mug glow -4", 10, "glow is -4: it is in cd/m2, of which a screen has 300 and the sun 1.6e9"),
+        ("mug\nsun 700", 5, "sun is 700: it stands so many degrees up, 90 at the most"),
+        ("mug\nsun up 95 left", 5, "up is 95: it stands so many degrees up, 90 at the most"),
+        ("mug\nsky 300", 5, "sky is 300: 1 is a clear day, and 5 is milky"),
+        ("mug\nwind -3", 6, "wind is -3: it is in m/s, and a storm has 25"),
+        ("mug\nsound rain 900", 12, "sound is 900: it is in decibels, 6 is twice as loud and 60 are the most"),
+        ("mug\nsound rain 900%", 12, "sound is 9: it goes from 0 to 1, or to 100%"),
+    ];
+    for (line, col, said) in all {
+        let e = Film::compile(&format!("{line}\nshot 1s")).map_or_else(|e| e, |f| f.proofread());
+        let told: Vec<_> = e.iter().map(|e| (e.span.line, e.span.col, e.msg.as_str())).collect();
+        assert_eq!(told, [(line.lines().count() as u32, col, said)], "{line}");
+    }
+    // What moves out of them stays at the end, and a treatment of one's own
+    // takes what it takes.
+    for src in ["mug rough t*2\nshot 3s", "mug rough 40% worn 100% glow 600\nsound rain -12\nsky 2\nsun -20\nshot 1s", "mod spotted k=5\n  rough = .1*k\nmug spotted 8\nshot 1s"] {
+        assert!(told(src).is_empty(), "{src} {:?}", told(src));
+    }
+}
+
 /// A size that nothing has is refused where it stands, whoever makes the thing.
 #[test]
 fn a_size_that_nothing_has_is_refused() {

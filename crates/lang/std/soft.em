@@ -10,12 +10,12 @@
 // and mirrored: tipped, and whatever then stands above one level or below
 // another is folded back, several times over. The creases of thick paper are
 // rounder: `soft 6`.
-mod crumpled k=1 soft=1 seed=0
+mod crumpled much=1 soft=1 seed=0
   q = warp+(0,.5*sfbm(p*.09+seed*7,2),0)
   yaw = 0
   for i 6
     a = 6.283*hash((seed,i,1))
-    tip = k*(.13+.30*hash((seed,i,2)))
+    tip = much*(.13+.30*hash((seed,i,2)))
     gap = .9+.8*hash((seed,i,3))
     u = q.x*cos(a)+q.z*sin(a)
     v = q.z*cos(a)-q.x*sin(a)

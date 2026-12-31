@@ -6,11 +6,12 @@
 //! any material it is added to.
 
 use crate::args::mentions;
-use crate::ast::{Arg, Def, Expr, Span, Stmt, StmtKind, Unit};
+use crate::ast::{Arg, Def, Expr, Param, Span, Stmt, StmtKind, Unit};
 use crate::build::Builder;
 use crate::error::{err, nearest, Result};
 use crate::eval::{Coarse, Held, Voice};
 use crate::shape::{compiled, with_slopes};
+use crate::sizes::Measure;
 use crate::value::{Val, S};
 use em_base::{hash, v3, V3};
 use em_field::{Graph, Input, Program, Un, N};
@@ -43,15 +44,54 @@ const FIELDS: &[(&str, Slot, usize)] = &[
 /// `warp` is where a point of the shape goes; `stock` is a density in g/cm^3,
 /// the speed of sound in km/s and the number of swings after which a blow has
 /// died down.
-const REST: &[&str] =
-    &["bump", "displace", "warp", "ior", "abbe", "rimtint", "thin", "absorb", "scatter", "phase", "radius", "rank", "tint", "depth", "visc", "foam", "fizz", "soaks", "fabric", "stock"];
+const REST: &[(&str, Measure)] = &[
+    ("bump", Measure::Place),
+    ("displace", Measure::Place),
+    ("warp", Measure::Place),
+    ("ior", Measure::Within(1.0, 5.0, "it is 1 in air, 1.33 in water and 2.4 in diamond")),
+    ("abbe", Measure::Share),
+    ("rimtint", Measure::PART),
+    ("thin", Measure::PART),
+    ("absorb", Measure::Share),
+    ("scatter", Measure::Share),
+    ("phase", Measure::Within(-0.99, 0.99, "light goes on with .99, back with -.99 and to all sides with 0")),
+    ("radius", Measure::Share),
+    ("rank", Measure::Share),
+    ("tint", Measure::PART),
+    ("depth", Measure::Length),
+    ("visc", Measure::Share),
+    ("foam", Measure::Share),
+    ("fizz", Measure::Share),
+    ("soaks", Measure::Share),
+    ("fabric", Measure::Share),
+    ("stock", Measure::Share),
+];
 
 /// Setting that enlarges the whole pattern of a material, relief included.
 const COARSE: &str = "coarse";
 
+/// How the library calls the amount of a treatment.
+const AMOUNT: &str = "k";
+
 /// Is `n` something any material accepts as an override?
 pub fn is_property(n: &str) -> bool {
-    n == COARSE || FIELDS.iter().any(|f| f.0 == n) || REST.contains(&n)
+    n == COARSE || FIELDS.iter().any(|f| f.0 == n) || REST.iter().any(|r| r.0 == n)
+}
+
+/// What the numbers of property `n` measure. Those of a setting that only one
+/// material knows may be anything.
+pub(crate) fn measure(n: &str) -> Measure {
+    match FIELDS.iter().find(|f| f.0 == n).map(|f| f.1) {
+        Some(Slot::EmitR) => Measure::Within(0.0, 2e9, "it is in cd/m2, of which a screen has 300 and the sun 1.6e9"),
+        Some(s) if s.range().1 > 1.0 => Measure::Share,
+        Some(_) => Measure::PART,
+        None => REST.iter().find(|r| r.0 == n).map_or(Measure::Free, |r| r.1),
+    }
+}
+
+/// The same for the first number that a treatment of the library takes.
+pub(crate) fn amount(first: &Param) -> Measure {
+    if first.name == AMOUNT { Measure::PART } else { Measure::of(first) }
 }
 
 /// What property `n` takes, if that is no value such as `v`.
@@ -524,7 +564,7 @@ impl Builder<'_> {
     fn overrides(&mut self, name: &str, sets: &Sets, at: Span) -> Result<()> {
         for (n, v) in sets {
             if self.env.own(n).is_none() && !is_property(n) {
-                let all = FIELDS.iter().map(|f| f.0).chain(REST.iter().copied());
+                let all = FIELDS.iter().map(|f| f.0).chain(REST.iter().map(|r| r.0));
                 let hint = nearest(n, all).map_or(String::new(), |h| format!(" (did you mean {h}?)"));
                 return err(at, format!("{name} has no setting '{n}'{hint}"));
             }

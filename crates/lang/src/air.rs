@@ -14,6 +14,12 @@ use em_scene::{Env, Haze, Sky};
 /// Words for the wind near the ground, m/s.
 const WINDS: &[(&str, f32)] = &[("still", 0.0), ("calm", 0.8), ("light", 2.2), ("fresh", 6.0), ("strong", 11.0)];
 
+/// How fast wind blows, how high the sun or the moon stands and how hazy the
+/// sky is, where that is said in numbers.
+const SPEED: Measure = Measure::Within(0.0, 100.0, "it is in m/s, and a storm has 25");
+const UP: Measure = Measure::Within(-90.0, 90.0, "it stands so many degrees up, 90 at the most");
+const MILKY: Measure = Measure::Within(0.0, 20.0, "1 is a clear day, and 5 is milky");
+
 /// Words that set where the light stands: (word, elevation in degrees).
 const HEIGHTS: &[(&str, f32)] = &[("low", 9.0), ("high", 62.0), ("golden", 6.0), ("sunset", 2.5), ("dusk", -4.0)];
 /// Words that choose the clouds: (word, cumulus, broken, torn, cirrus, overcast).
@@ -84,20 +90,31 @@ impl Builder<'_> {
                                 el = Some(62.0 * (std::f32::consts::PI * k).sin());
                                 az = Some(95.0 - 190.0 * k);
                             }
-                            ("sun" | "moon", _, Some(d)) => el = Some(d),
+                            ("sun" | "moon", _, Some(d)) => {
+                                sizes::check(head, &[d], UP, None, a.span, false)?;
+                                el = Some(d);
+                            }
                             ("haze", _, Some(d)) => {
                                 sizes::check(head, &[d], Measure::Length, Some("80m".into()), a.span, false)?;
                                 fog = Some(d);
                             }
-                            ("sky", _, Some(d)) => sky.haze = d,
+                            ("sky", _, Some(d)) => {
+                                sizes::check(head, &[d], MILKY, None, a.span, false)?;
+                                sky.haze = d;
+                            }
                             _ => return err(a.span, format!("{head} does not take this")),
                         }
                         continue;
                     }
                 };
                 if let ("sun" | "moon", "up" | "around") = (head, word) {
-                    let v = Some(args.numbers(self, word, a.span)?[0]);
-                    if word == "up" { el = v } else { az = v }
+                    let v = args.numbers(self, word, a.span)?[0];
+                    if word == "up" {
+                        sizes::check(word, &[v], UP, None, a.span, false)?;
+                        el = Some(v);
+                    } else {
+                        az = Some(v);
+                    }
                 } else if (head, word) == ("haze", "low") {
                     lies = Some(MIST);
                 } else if (head, word) == ("haze", "high") {
@@ -170,7 +187,10 @@ impl Builder<'_> {
                         None => return err(a.span, format!("wind takes a speed in m/s or one of {}, and the side it comes from", WINDS.iter().map(|k| k.0).collect::<Vec<_>>().join(" "))),
                     },
                     e => match self.env.value(e, a.span)?.num() {
-                        Some(v) => wind.speed = Some(v.max(0.0)),
+                        Some(v) => {
+                            sizes::check("wind", &[v], SPEED, None, a.span, false)?;
+                            wind.speed = Some(v);
+                        }
                         None => return err(a.span, "wind takes a speed in m/s"),
                     },
                 }

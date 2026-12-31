@@ -70,8 +70,14 @@ impl Builder<'_> {
                     let v = self.env.value(e, a.span)?;
                     match (v.unit(), v.num()) {
                         (Unit::Time, Some(t)) => times.push(t),
-                        (Unit::Percent, Some(p)) => cue.force = p.clamp(0.0, 1.0),
-                        (_, Some(db)) => cue.gain = db,
+                        (Unit::Percent, Some(p)) => {
+                            sizes::check(&c.head, &[p], Measure::PART, None, a.span, false)?;
+                            cue.force = p;
+                        }
+                        (_, Some(db)) => {
+                            sizes::check(&c.head, &[db], Measure::LOUDNESS, None, a.span, false)?;
+                            cue.gain = db;
+                        }
                         _ => return err(a.span, format!("{} takes a time (2s), an amount (60%) or a change of level (-6)", c.head)),
                     }
                     continue;

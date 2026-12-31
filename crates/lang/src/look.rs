@@ -165,7 +165,7 @@ impl Builder<'_> {
                 let v = if given { args.value(self, w, a.span)?.num() } else { *alone };
                 let Some(v) = v else { return err(a.span, format!("{w} needs a number: {w} {example}")) };
                 let measure = match w {
-                    "ev" | "ev100" => Measure::Stops,
+                    "ev" | "ev100" => Measure::STOPS,
                     "warmth" => Measure::Free,
                     _ => Measure::Share,
                 };
