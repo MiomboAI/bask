@@ -35,6 +35,7 @@ fn more_than_there_is_room_for_is_refused_at_once() {
         ("blades 100000 6 seg 64", "more than 4000000 triangles"),
         ("fronds 400 60 pairs 400 lobes 64", "more than 4000000 triangles"),
         ("grid 1000x1000 ball 1", "grid 1000000: 200000 at most"),
+        ("fairylights 10000", "fairylights cannot be made like this: with this the shot comes to more than 16000000 triangles"),
         ("scatter 1e30 ball 1", "count is 1e30: that is more than there can be"),
         ("pile 5000 ball 1", "pile 5000: 1000 at most"),
         ("drop 5000 ball 1", "drop 5000: 1000 at most"),

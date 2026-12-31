@@ -141,7 +141,7 @@ impl Builder<'_> {
     ) -> Result<Group> {
         let mat = self.material(body, at)?;
         let mats = [mat];
-        let shape = self.shape(hash::combine64(key, 0x6c616d70), &mats, mesh).unwrap_or_else(|_| unreachable!());
+        let shape = self.shape(hash::combine64(key, 0x6c616d70), &mats, mesh).or_else(|e| err(at, e))?;
         let mut g = self.piece(shape, mats.into());
         g.pieces[0].light = Some(0);
         g.pieces[0].off_camera = hidden;
