@@ -312,7 +312,7 @@ fn tex(t: Tex, outs: usize, [x, y, z, w]: [Bounds; 4]) -> [Bounds; OUTPUTS] {
         Tex::Layers { pattern, octaves, gain } => {
             let gain = gain as f32 / 256.0;
             let layers = if pattern == Pattern::Eroded { 1 } else { octaves as i32 };
-            let sum = |of: f32| (0..layers).map(|i| (gain * of).powi(i)).sum::<f32>();
+            let sum = |of: f32| (0..layers).map(|i| em_base::power::power(gain * of, i)).sum::<f32>();
             let [least, most, steep, bend] = reach(pattern);
             let (steep, bend) = (steep * sum(2.0), bend * sum(4.0));
             from_fn(|k| match k {

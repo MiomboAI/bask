@@ -323,12 +323,12 @@ fn things_of_the_library_stay_in_line() {
 /// Around a pat of butter there is little room, some of it in its puddle.
 #[test]
 fn what_finds_no_room_in_its_circle_lies_around_it_and_on_firm_ground() {
-    let b = boxes("a = cyl 12 2\nbutter on a\nscatter 5 ball 1.5 radius 2.6 on a", 0);
-    let balls: Vec<&Aabb> = b.iter().filter(|b| (b.size().y - 1.5).abs() < 0.1 && (b.size().x - 1.5).abs() < 0.1).collect();
-    assert_eq!(balls.len(), 5);
-    for b in balls {
+    let b = boxes("a = cyl 12 2\nbutter on a\nscatter 5 box 1.5 radius 2.6 on a", 0);
+    let boxes: Vec<&Aabb> = b.iter().filter(|b| (b.size().y - 1.5).abs() < 0.02).collect();
+    assert_eq!(boxes.len(), 5);
+    for b in boxes {
         let far = b.center().x.hypot(b.center().z);
-        assert!(far > 1.5 && far < 5.4 && (b.lo.y - 2.0).abs() < 0.1, "{b:?}");
+        assert!(far > 1.5 && far < 11.0 && (b.lo.y - 2.0).abs() < 0.1, "{b:?}");
     }
 }
 

@@ -23,6 +23,9 @@ use em_base::V3;
 pub const LEAST: f32 = 4.0;
 /// Edge of a place relative to that radius: a pixel sees a dozen of them.
 const EDGE: f32 = 0.5;
+/// No place is larger, in cm: seen by way of several curved mirrors or lenses, two
+/// pixels may lie farther apart than numbers go.
+const LARGEST: f32 = 1e9;
 /// Paths of the picture for each scout, up to one scout for each pixel. Beyond
 /// that they would find no other places, so each stands for more paths.
 const PATHS: usize = 4;
@@ -40,7 +43,7 @@ pub struct Blurred {
 /// The place for a point `p` with normal `n` on something made of `material`,
 /// where the radius of the blur is `disc`. Random numbers `u` interpolate.
 pub fn place(p: V3, n: V3, material: u32, disc: f32, u: [f32; 3]) -> Cell {
-    Cell::around(p, n, disc * EDGE, u).of(combine64(side(n).1, material as u64 + 1))
+    Cell::around(p, n, (disc * EDGE).min(LARGEST), u).of(combine64(side(n).1, material as u64 + 1))
 }
 
 impl Blurred {
