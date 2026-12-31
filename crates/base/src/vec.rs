@@ -223,6 +223,10 @@ impl Xf {
     pub fn normal_by_inverse(&self, n: V3) -> V3 {
         v3(self.x.dot(n), self.y.dot(n), self.z.dot(n))
     }
+    /// Is it anywhere, and as large as one can say?
+    pub fn is_finite(&self) -> bool {
+        [self.x, self.y, self.z, self.o].iter().all(|v| v.is_finite())
+    }
     pub fn det(&self) -> f32 {
         self.x.dot(self.y.cross(self.z))
     }

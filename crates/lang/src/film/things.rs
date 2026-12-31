@@ -158,7 +158,8 @@ impl Stage<'_> {
                 Thing { name, on: Some(i), origin: items[0].xf[0].o, items }
             }));
         }
-        others.retain(|i| !i.off_camera);
+        // A place that is no number, as 1/0, is nowhere.
+        others.retain(|i| !i.off_camera && i.xf[0].is_finite());
         things.iter_mut().for_each(|t| t.items.retain(|i| !i.off_camera));
         let far = |i: &Item| self.viewpoint.distance(i.xf[0].o);
         others.sort_by(|a, b| far(a).total_cmp(&far(b)));
@@ -210,14 +211,17 @@ fn tree(listed: &[Listed], solids: &[Rc<Solid>]) -> (Vec<Thing>, Places) {
 struct Places(HashMap<(*const Shape, [i32; 3]), Vec<(Xf, usize)>>);
 
 impl Places {
-    /// Let `p` be one of thing `i`, unless it is another's.
+    /// Let `p` be one of thing `i`, unless it is another's or nowhere.
     fn enter(&mut self, p: &Piece, i: usize) {
-        if self.find(&p.shape, &p.xf).is_none() {
+        if p.xf.is_finite() && self.find(&p.shape, &p.xf).is_none() {
             self.0.entry((Arc::as_ptr(&p.shape), p.xf.o.map(f32::floor).to_array().map(|c| c as i32))).or_default().push((p.xf, i));
         }
     }
 
     fn find(&self, shape: &Arc<Shape>, xf: &Xf) -> Option<usize> {
+        if !xf.is_finite() {
+            return None;
+        }
         let slack = 1e-4 + 1e-6 * xf.o.len();
         let cell = |k: usize, by: f32| (xf.o[k] + by).floor() as i32;
         let along = |k: usize| cell(k, -slack)..=cell(k, slack);
@@ -341,6 +345,14 @@ mod tests {
         let (falling, lying) = (at(0.15), at(1.9));
         assert!(falling.len() == 2 && falling.iter().any(|y| *y > 85.0), "{falling:?}");
         assert!(lying.iter().all(|y| (74.0..82.0).contains(y)), "{lying:?}");
+    }
+
+    /// The camera does not see it either.
+    #[test]
+    fn what_stands_nowhere_is_not_there() {
+        let film = "void\nball 2\nball 3 at 0/0\ncyl 1,9 at 1/0\nbox 2 turn 0/0\nfor i 3\n  ball 1 at 9/i\nshot 1s";
+        let (things, _) = there(film, 0.0).all(usize::MAX);
+        assert_eq!(things.iter().map(|t| t.items.len()).sum::<usize>(), 3, "{:?}", told(&things));
     }
 
     /// Blades are as far as there is room, the nearest first.
