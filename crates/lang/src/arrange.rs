@@ -209,9 +209,11 @@ impl Builder<'_> {
                 let parts = self.copies(&many, c, n, varied, at)?;
                 let cell = parts.iter().fold(V3::ZERO, |m, g| m.max(g.bounds().size()));
                 let gap = place.gap.unwrap_or(V3::splat(cell.x.min(cell.z) * 0.2));
+                // Of none, or of half a one, there is still a line to stand in.
+                let line = |k: f32| (k as usize).max(1);
                 let (nx, nz) = match (c.head.as_str(), &count[..]) {
-                    ("grid", [a, b, ..]) => (*a as usize, *b as usize),
-                    ("grid", _) => ((n as f32).sqrt().ceil() as usize, n.div_ceil((n as f32).sqrt().ceil() as usize)),
+                    ("grid", [a, b, ..]) => (line(*a), line(*b)),
+                    ("grid", _) => (line((n as f32).sqrt().ceil()), n.div_ceil(line((n as f32).sqrt().ceil()))),
                     _ => (n, 1),
                 };
                 for (i, g) in parts.into_iter().enumerate() {

@@ -345,7 +345,7 @@ fn a_size_that_nothing_has_is_refused() {
     }
     // What grows begins with nothing, a thing may stand mirrored, and there may
     // be no hole.
-    for thing in ["box 3,t,1", "gear h t", "gear n 8+t play 9", "mug tall t*3", "mug scale t", "jug scale -1,1,1", "gear bore 0", "row 0 mug", "def rod long=3\n  cyl .2 long\nrod long .5"] {
+    for thing in ["box 3,t,1", "gear h t", "gear n 8+t play 9", "mug tall t*3", "mug scale t", "jug scale -1,1,1", "gear bore 0", "row 0 mug", "grid 0 mug", "grid .5x4 mug", "def rod long=3\n  cyl .2 long\nrod long .5"] {
         assert!(told(&format!("{thing}\nshot 1s")).is_empty(), "{thing}: {:?}", told(&format!("{thing}\nshot 1s")));
     }
 }
