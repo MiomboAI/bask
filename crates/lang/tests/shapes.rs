@@ -335,7 +335,7 @@ fn a_glance_tells_the_faults_of_a_film() {
     for thing in [
         &format!("{square} .3 round .2"), &format!("{square} 2 round .3 hole 1,4,.8"), &format!("{square} 2 round .1 hole .6,4,.5"), &format!("{square} .3 round .1"),
         "extrude 0,0 .3,0 .3,9 0,9 height 1 corner .2", "box 9,.3,9 round .2", "cyl 3 .3 round .2", "cyl 3 2 round .1 hole 2.95", "cog 12 3 1 round .3", "cog 12 3 1 hole 2.9",
-        "tube 0,0,0 9,0,0 seg 2", "solid 9,9,9 len(p)-4 res .0001", "solid 9,9,9 len(p)+4", "height 9,9 p.x res .0001", "height 9,9 1/0", "ball 9 warp (p.x/0,p.y,p.z)",
+        "tube 0,0,0 9,0,0 seg 2", "solid 9,9,9 len(p)-4 res .0001", "solid 9,9,9 len(p)+4", "height 9,9 p.x res .0001", "height 9,9 1/0", "def none\n  if 0\n    ball 1\ntable oak\n  none", "ball 9 warp (p.x/0,p.y,p.z)",
         "height 20,20 1/p.x", "solid 9,9,9 len(p-(0,4,0))-3-.1/len(p-(0,4,0))", "box 9 warp (p.x/len(p.x,p.z)*4,p.y,p.z)", "mat odd : stone\n  displace = 1/p.x\nbox 9 odd",
     ] {
         let film = Film::compile(&format!("{thing}\nvoid")).unwrap_or_else(|e| panic!("{thing}: {e:?}"));

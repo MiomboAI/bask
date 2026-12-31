@@ -14,8 +14,8 @@ use std::sync::Arc;
 /// Triangles in a run.
 const RUN: usize = 64;
 
-/// Boxes, eight side by side: the least and the most of each along x, y and z.
-struct Boxes(Vec<[Fx8; 6]>);
+/// So many boxes, eight side by side: the least and the most of each along x, y and z.
+struct Boxes(Vec<[Fx8; 6]>, usize);
 
 impl Boxes {
     fn new(all: &[Aabb]) -> Boxes {
@@ -23,17 +23,21 @@ impl Boxes {
             let at = |l: usize| eight.get(l).unwrap_or(&Aabb::EMPTY);
             from_fn(|k| Fx8::from_array(from_fn(|l| if k % 2 == 0 { at(l).lo[k / 2] } else { at(l).hi[k / 2] })))
         };
-        Boxes(all.chunks(LANES).map(beside).collect())
+        Boxes(all.chunks(LANES).map(beside).collect(), all.len())
     }
 
-    /// Go through the numbers of those that a ray crosses. `look` shortens it where it meets something.
+    /// Go through the numbers of those that a ray crosses. `look` shortens it where it meets something. A ray that is no number
+    /// somewhere may cross even boxes that are none.
     #[inline(always)]
     fn visit(&self, ray: &mut Ray, mut look: impl FnMut(usize, &mut Ray)) {
         let slabs = Slabs::new(ray);
         for (k, eight) in self.0.iter().enumerate() {
             let mut crossed = slabs.cross(|p| eight[p], Fx8::splat(ray.tmax)).0;
             while crossed != 0 {
-                look(k * LANES + crossed.trailing_zeros() as usize, ray);
+                let one = k * LANES + crossed.trailing_zeros() as usize;
+                if one < self.1 {
+                    look(one, ray);
+                }
                 crossed &= crossed - 1;
             }
         }
@@ -115,6 +119,16 @@ mod tests {
     use crate::shapes;
     use em_base::hash::Rng;
     use em_base::v3;
+
+    /// A formula may put a corner nowhere, and a ray may begin there.
+    #[test]
+    fn a_ray_from_nowhere_meets_nothing() {
+        let few = Few::new((0..3).map(|k| (Arc::new(Shape::new(shapes::sphere(3.0, 8)).roughly(true)), Xf::translate(V3::X * k as f32))));
+        for none in [f32::NAN, f32::INFINITY] {
+            assert_eq!(few.first(V3::splat(none), V3::Y), None);
+            assert_eq!(few.first(V3::ZERO, V3::splat(none)), None);
+        }
+    }
 
     /// The first surface is as far away without an index, but for the last digit where faces meet.
     #[test]
