@@ -8,7 +8,7 @@ use crate::source::Source;
 use em_base::V3;
 use em_files::{step, Curve, Cut, Drawing, Exact, Format, Model, Overlap, DRAWINGS, FORMATS, TRUE_FACES};
 use em_lang::{Cache, Film};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Triangles in a file at most. Of what is sown there is as much as there is room
 /// for, and what is nearest comes first.
@@ -94,12 +94,15 @@ fn whole(args: &Args, out: &str, format: &Format) -> Result<(), String> {
         let other = if format.shares { "" } else { "; a .glb has copies only once" };
         return Err(format!("{out}: {} triangles are too many, {} is the most: take one thing with --only NAME{other}", many(triangles), many(MOST)));
     }
-    let mut size = write(out, &(format.write)(&model))?;
-    if let Some((ending, beside)) = format.beside {
-        size += write(&Path::new(out).with_extension(ending).to_string_lossy(), &beside(&model))?;
+    let mut size = write(Path::new(out), &(format.write)(&model))?;
+    let mut also = String::new();
+    if let Some((ending, make)) = format.beside {
+        let path = beside(out, &model, ending);
+        size += write(&path, &make(&model))?;
+        also = format!(" and {}", path.display());
     }
     let count = parts(model.placed().count());
-    say!("{out}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), gauged(&model.bounds().size().to_array()), bytes(size), (format.unit)(&model), without(&besides));
+    say!("{out}{also}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), gauged(&model.bounds().size().to_array()), bytes(size), (format.unit)(&model), without(&besides));
     if !format.joins {
         overlaps(&model).iter().for_each(|line| say!("  {line}"));
     }
@@ -114,7 +117,7 @@ fn exact(args: &Args, out: &str) -> Result<(), String> {
     if faces > FACES {
         return Err(format!("{out}: {} faces are too many, {} is the most: take one thing with --only NAME, or a .3mf", many(faces), many(FACES)));
     }
-    let size = write(out, &step(&exact))?;
+    let size = write(Path::new(out), &step(&exact))?;
     let count = parts(model.placed().count());
     let smooth = if smooth > 0 { format!(" and {} free-form", many(smooth)) } else { String::new() };
     say!("{out}: {count}, {} faces, {} of them round{smooth}, {}, {}; in mm{}", many(faces), many(round), gauged(&model.bounds().size().to_array()), bytes(size), without(&besides));
@@ -131,7 +134,7 @@ fn cut(args: &Args, out: &str, drawing: &Drawing) -> Result<(), String> {
     if cut.parts.is_empty() {
         return Err(format!("{}: nothing to cut at {}, all of it is between {} and {}", args.file(), length(at), length(reach.lo.y), length(reach.hi.y)));
     }
-    let size = write(out, &(drawing.write)(&cut))?;
+    let size = write(Path::new(out), &(drawing.write)(&cut))?;
     let curves: Vec<&Curve> = cut.parts.iter().flat_map(|p| &p.curves).collect();
     let circles = curves.iter().filter(|c| matches!(c, Curve::Circle { .. })).count();
     let lines = format!("{} outline{}, {circles} of them round", many(curves.len()), if curves.len() == 1 { "" } else { "s" });
@@ -139,6 +142,11 @@ fn cut(args: &Args, out: &str, drawing: &Drawing) -> Result<(), String> {
     let sides = [hi[0] - lo[0], hi[1] - lo[1]].map(|v| v as f32);
     say!("{out}: {}, {lines}, {}, {}; in mm, cut at {}{}", parts(cut.parts.len()), gauged(&sides), bytes(size), length(at), without(&besides));
     Ok(())
+}
+
+/// Where the file lies that belongs to `out`: the model says how it is called.
+fn beside(out: &str, model: &Model, ending: &str) -> PathBuf {
+    Path::new(out).with_file_name(format!("{}.{ending}", model.name))
 }
 
 /// Which things are not one solid each, so that others add up too much volume.
@@ -153,8 +161,8 @@ fn overlaps(model: &Model) -> Vec<String> {
 }
 
 /// How large is it then?
-fn write(path: &str, made: &[u8]) -> Result<usize, String> {
-    std::fs::write(path, made).map_err(|e| format!("{path}: {e}"))?;
+fn write(path: &Path, made: &[u8]) -> Result<usize, String> {
+    std::fs::write(path, made).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(made.len())
 }
 
@@ -192,6 +200,17 @@ mod tests {
         assert_eq!(told("spring"), ["spring: goes through itself, 1% too much volume"]);
         let many: String = (0..7).map(|k| format!("gear r {} at {}\n", k + 3, 30 * k)).collect();
         assert_eq!(told(&many)[5..], ["and 2 more"]);
+    }
+
+    /// Readers look for the one that the other names, and that has no spaces.
+    #[test]
+    fn a_model_finds_what_lies_beside_it() {
+        let out = "a/my mug.v2.obj";
+        let Ok(Kind::Model(format)) = kind(out) else { panic!("it is a format") };
+        let model = Model::new("my mug.v2", &[], 0.0);
+        let path = beside(out, &model, format.beside.unwrap().0);
+        assert_eq!(path, Path::new("a/my_mug_v2.mtl"));
+        assert!(String::from_utf8((format.write)(&model)).unwrap().contains("\nmtllib my_mug_v2.mtl\n"));
     }
 
     #[test]
