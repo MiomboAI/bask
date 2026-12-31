@@ -2,11 +2,16 @@
 
 use std::collections::HashSet;
 
+/// How many of the last of so many digits behind the point a number is.
+pub fn whole(v: f64, digits: usize) -> i64 {
+    const TENS: [f64; 10] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9];
+    (v * TENS[digits] + 0.5f64.copysign(v)) as i64
+}
+
 /// Append a number with at most so many digits behind the point, and no zero
 /// at the end of them.
 pub fn number(out: &mut Vec<u8>, v: f64, digits: usize) {
-    const TENS: [f64; 10] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9];
-    let whole = (v * TENS[digits] + 0.5f64.copysign(v)) as i64;
+    let whole = whole(v, digits);
     let mut n = whole.unsigned_abs();
     let mut text = [0u8; 32];
     let mut at = text.len();

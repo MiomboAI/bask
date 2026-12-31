@@ -2,15 +2,19 @@
 //! [ISO 10303-21].
 
 use crate::space::PRINTED;
-use crate::text::number;
+use crate::text::{number, whole};
 use em_body::wide::W3;
 use std::collections::HashMap;
 use std::fmt::Write;
 
 #[derive(Default)]
 pub struct Records {
-    all: Vec<String>,
+    /// All of them as a file has them, one on a line.
+    pub written: Vec<u8>,
+    many: usize,
     known: HashMap<String, usize>,
+    /// Points by their numbers, for there are more of these than of all else.
+    points: HashMap<[i64; 3], usize>,
     /// So many digits behind the point has a length, mm.
     pub digits: usize,
 }
@@ -18,8 +22,17 @@ pub struct Records {
 impl Records {
     /// One of its own.
     pub fn new(&mut self, record: String) -> usize {
-        self.all.push(record);
-        self.all.len()
+        self.add(|out| out.extend(record.bytes()))
+    }
+
+    fn add(&mut self, record: impl FnOnce(&mut Vec<u8>)) -> usize {
+        self.many += 1;
+        self.written.push(b'#');
+        number(&mut self.written, self.many as f64, 0);
+        self.written.push(b'=');
+        record(&mut self.written);
+        self.written.extend(b";\n");
+        self.many
     }
 
     /// One that is there only once, however often it is asked for: of what has the
@@ -28,7 +41,7 @@ impl Records {
         if let Some(&n) = self.known.get(&record) {
             return n;
         }
-        let n = self.new(record.clone());
+        let n = self.add(|out| out.extend(record.bytes()));
         self.known.insert(record, n);
         n
     }
@@ -40,13 +53,26 @@ impl Records {
 
     /// A place, cm.
     pub fn point(&mut self, p: W3) -> usize {
-        let p = triple(PRINTED.point(p), self.digits);
-        self.one(format!("CARTESIAN_POINT('',{p})"))
+        let (p, digits) = (PRINTED.point(p), self.digits);
+        // The same numbers are the same however many digits there might be.
+        let told = p.map(|v| whole(v, digits) * 10i64.pow(9 - digits as u32));
+        if let Some(&n) = self.points.get(&told) {
+            return n;
+        }
+        let n = self.add(|out| {
+            out.extend(b"CARTESIAN_POINT('',");
+            triple(out, p, digits);
+            out.push(b')');
+        });
+        self.points.insert(told, n);
+        n
     }
 
     pub fn way(&mut self, v: W3) -> usize {
-        let v = triple(PRINTED.turned(v), 9);
-        self.one(format!("DIRECTION('',{v})"))
+        let mut out = b"DIRECTION('',".to_vec();
+        triple(&mut out, PRINTED.turned(v), 9);
+        out.push(b')');
+        self.one(String::from_utf8(out).expect("digits"))
     }
 
     /// Where something is, which way it stands, and which way across that is its
@@ -61,32 +87,39 @@ impl Records {
         let (at, axis, first) = (self.point(at), self.way(axis), self.way(first));
         format!("AXIS2_PLACEMENT_3D('',#{at},#{axis},#{first})")
     }
+}
 
-    /// All of them, one on a line.
-    pub fn write(&self, out: &mut String) {
-        for (k, r) in self.all.iter().enumerate() {
-            let _ = writeln!(out, "#{}={r};", k + 1);
-        }
+/// Append a number, which has a point here even if nothing is behind it.
+fn pointed(out: &mut Vec<u8>, v: f64, digits: usize) {
+    let from = out.len();
+    number(out, v, digits);
+    if !out[from..].contains(&b'.') {
+        out.push(b'.');
     }
 }
 
-/// A number, which has a point here even if nothing is behind it.
+/// The same by itself.
 pub fn real(v: f64, digits: usize) -> String {
     let mut out = vec![];
-    number(&mut out, v, digits);
-    if !out.contains(&b'.') {
-        out.push(b'.');
-    }
+    pointed(&mut out, v, digits);
     String::from_utf8(out).expect("digits")
 }
 
-fn triple(v: W3, digits: usize) -> String {
-    format!("({})", v.map(|c| real(c, digits)).join(","))
+fn triple(out: &mut Vec<u8>, v: W3, digits: usize) {
+    for (k, c) in v.into_iter().enumerate() {
+        out.push(if k == 0 { b'(' } else { b',' });
+        pointed(out, c, digits);
+    }
+    out.push(b')');
 }
 
 /// The numbers of several records.
 pub fn list(all: impl IntoIterator<Item = usize>) -> String {
-    format!("({})", all.into_iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join(","))
+    let mut out = String::from("(");
+    for (k, n) in all.into_iter().enumerate() {
+        let _ = write!(out, "{}#{n}", if k == 0 { "" } else { "," });
+    }
+    out + ")"
 }
 
 pub fn truth(v: bool) -> &'static str {
@@ -123,8 +156,9 @@ mod tests {
         let mut r = Records { digits: 4, ..Records::default() };
         // Centimetres with y up are millimetres with z up.
         assert_eq!([r.point([1.0, 2.0, 3.0]), r.point([1.0, 2.0, 3.0000001]), r.new("A(#1)".into()), r.new("A(#1)".into())], [1, 1, 2, 3]);
-        let mut out = String::new();
-        r.write(&mut out);
-        assert_eq!(out, "#1=CARTESIAN_POINT('',(10.,-30.,20.));\n#2=A(#1);\n#3=A(#1);\n");
+        // With more digits it is the same one, or another.
+        r.digits = 6;
+        assert_eq!([r.point([1.0, 2.0, 3.0]), r.point([1.0, 2.0, 3.000001])], [1, 4]);
+        assert_eq!(String::from_utf8(r.written).unwrap(), "#1=CARTESIAN_POINT('',(10.,-30.,20.));\n#2=A(#1);\n#3=A(#1);\n#4=CARTESIAN_POINT('',(10.,-30.00001,20.));\n");
     }
 }

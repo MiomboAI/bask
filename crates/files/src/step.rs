@@ -32,9 +32,7 @@ pub fn step(exact: &Exact) -> Vec<u8> {
     let mut out = String::from("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\n");
     let _ = writeln!(out, "FILE_NAME({},'',(''),(''),'em {}','','');", text(&exact.name), env!("CARGO_PKG_VERSION"));
     out.push_str("FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n");
-    file.records.write(&mut out);
-    out.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
-    out.into_bytes()
+    [out.as_bytes(), &file.records.written, b"ENDSEC;\nEND-ISO-10303-21;\n"].concat()
 }
 
 /// What has a name and a shape: numbers of its definition, of its shape, and of the
