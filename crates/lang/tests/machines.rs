@@ -52,6 +52,18 @@ fn gears_run_in_each_other_and_in_a_ring() {
     }
 }
 
+/// The hub ends where the spokes are, or as far out as its hole needs.
+#[test]
+fn the_hub_of_a_gear_is_a_wall_round_its_hole() {
+    for bore in [0.05, 0.12, 0.3, 0.39, 0.4, 0.41, 0.6, 0.9, 1.2] {
+        let gear = &items(&format!("gear n 20 r 2 bore {bore}"))[0];
+        // Nothing else ends as high as the hub: the axle is taller, the wheel lower.
+        let mesh: &Mesh = &gear.shape.mesh;
+        let out = mesh.p.iter().filter(|p| (p.y - 0.625).abs() < 0.01).map(|p| p.x.hypot(p.z)).fold(0.0, f32::max);
+        assert!(out > bore + 0.1 && out < 1.8, "bore {bore}: the hub ends {out} cm from the middle");
+    }
+}
+
 #[test]
 fn a_nut_turns_on_its_bolt() {
     for k in 0..8 {

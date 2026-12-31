@@ -16,6 +16,8 @@ mat blued : steel polished
 def gear n=32 r=4 h=.5 spokes=5 bore=.12 beside=0 play=.1*r/n : brass brushed
   m = 2*r/n
   inner = r-1.25*m-max(.09*r,.8*m)
+  // The hub is always a wall round its hole, however wide that is.
+  hub = max(.2,bore*.5+.08)*r
   group turn if(beside>0,90-(90*beside-180)/n,0)
     cog n r h hole inner play play round min(m,h)*.09
     if n<13
@@ -23,7 +25,7 @@ def gear n=32 r=4 h=.5 spokes=5 bore=.12 beside=0 play=.1*r/n : brass brushed
     if n>=13
       for i spokes
         extrude -.075*r,0 -.045*r,inner+.01*r .045*r,inner+.01*r .075*r,0 height .72*h round .05*h at 0,.14*h,0 turn (i+.5)*360/spokes
-      lathe bore*r*.5,0 .2*r,0 .2*r,h*1.25 bore*r*.5,h*1.25 bore*r*.5,0 round .06*h
+      lathe bore*r*.5,0 hub,0 hub,h*1.25 bore*r*.5,h*1.25 bore*r*.5,0 round .06*h
     cyl bore*r*.5 h*1.7 steel polished
 
 // A ring with `n` teeth inside, lying flat, for a gear of `mate` teeth to run
