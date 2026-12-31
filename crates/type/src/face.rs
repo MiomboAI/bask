@@ -67,9 +67,9 @@ impl Face {
     }
 
     /// The ways the pen takes for a character of the face without serifs, each from its beginning to its end; a dot is a way of
-    /// one point. Marks above and below are left out.
+    /// one point. Marks above and below are left out, but an i always has its dot.
     pub fn ways(&self, c: char) -> Option<Vec<Vec<P>>> {
-        let own = |c: char| SHARED.iter().find(|g| g.0 == c).map(|g| g.1);
+        let own = |c: char| SHARED.iter().find(|g| g.0 == if c == 'ı' { 'i' } else { c }).map(|g| g.1);
         let bare = || MARKED.iter().find_map(|(set, _)| {
             let (marked, plain) = set.split_once(' ')?;
             plain.chars().nth(marked.chars().position(|m| m == c)?)

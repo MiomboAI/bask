@@ -111,6 +111,8 @@ mod tests {
         let long = |text: &str| ways(text).1;
         assert!(long("mug") > long("mu") && long("a b") > long("ab") + 100.0 && long("") == 0.0);
         assert!(ways("mug x 3").0.iter().flatten().all(|p| p.0 >= -1e-9 && p.0 <= long("mug x 3") + 1e-9));
+        // Without their marks these are other words, and all of their letters are there.
+        assert!(ways("naïve città") == ways("naive citta") && !ways("ı").0.is_empty());
     }
 
     #[test]
