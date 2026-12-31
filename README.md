@@ -76,7 +76,6 @@ afar: if the film needs more, tell me instead of building it from shapes.
 4. After every change read what each shot shows, in words: em check film.em
    Go on when the last line says ok. A landscape you have to look at.
 5. Make a sketch of every shot: em look film.em --quick --size 640 -o look.png
-   (An em older than 0.2.0 does not know --quick: put --spp 1 in its place.)
    Open it and change film.em until all stands where it should. Then a picture:
    em look film.em --size 640 --spp 2 -o look.png
    The first is a draft, never the film. Change, check and look again, at that
@@ -126,9 +125,9 @@ your PATH.
 Both fetch a ready-built program: there is one for Linux on x86-64 and on ARM, for Macs
 with an Apple chip and for Windows. Those for x86-64 need a processor with AVX2. Elsewhere,
 as on a Mac with an Intel chip, the line builds `em`, which takes [Rust](https://rustup.rs)
-and a few minutes. Version 0.1.0 was installed this way on fresh machines of all these
-kinds. Films need ffmpeg: `brew install ffmpeg`, `sudo apt install ffmpeg` or `winget
-install ffmpeg`.
+and a few minutes. Version 0.2.0 was installed this way on five fresh machines: three with
+Linux, one of them on ARM, a Mac and one with Windows. Films need ffmpeg: `brew install
+ffmpeg`, `sudo apt install ffmpeg` or `winget install ffmpeg`.
 
 ```sh
 em example coffee > coffee.em
@@ -137,9 +136,6 @@ em look coffee.em --size 640 --spp 2 -o quick.png
 em look coffee.em -o coffee.png
 em render coffee.em --size 640 -o coffee.mp4
 ```
-
-`--quick` is new in version 0.2.0, which is being built for all these systems since 31
-December. As long as `em --version` says 0.1.2, take `--spp 1` in its place.
 
 This film is one second long. The sketch costs about 1.5 processor seconds, the quick
 picture 14, the good one about 95 and the film about 215. With two threads on each of 8 cores
@@ -312,9 +308,9 @@ yet.
 |---|---|
 | Can a judge tell its pictures from photographs? | lamps at night, out of focus, in 16 of 24 pairs on 31 December, beside photographs that no version had met, where guessing gives 12; in 20 of 39 in the round before, beside photographs that we had studied; in all 24 of the sixth round by judges who saw a dozen pairs; five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief. Measured on 27 December, before the first release and the one-line install, and not since |
-| What do others do better? | beside [Sculta](https://github.com/wrong-nebula/sculta), which makes exact solid models from short texts, and [Jolteon](https://github.com/wrong-nebula/jolteon), which lights and renders them, it lost four of nine comparisons and won three, in both of two full runs. Above all, a first look takes them less than a quarter of our time, with their quickest settings far less still, and less than a third of our memory. [The board](evals/duel/BOARD.md) has all nine |
+| What do others do better? | beside [Sculta](https://github.com/wrong-nebula/sculta), which makes exact solid models from short texts, and [Jolteon](https://github.com/wrong-nebula/jolteon), which lights and renders them, it lost three of eleven comparisons on 31 December and won four, with a version that is newer than the released one. A first picture in the light of the scene still takes us 1.3 times their processor time, and pictures up to 1.8 times their memory. A clean picture takes a quarter of their time. [The board](evals/duel/BOARD.md) has all eleven |
 | How far are its pictures from its own exact ones, made with very many light paths? | 39.5 dB (PSNR, more is closer) on average over ten small test scenes with 16 light paths per pixel, on 29 December 2026 |
-| How long is a film? | the 37 in [`scenes`](scenes) have 149 tokens on average, counted with `cl100k_base`, a tokenizer of OpenAI. For the film on top `o200k_base` gives the same number |
+| How long is a film? | the 37 [`scenes`](scenes) of version 0.2.0 have 149 tokens on average, counted with `cl100k_base`, a tokenizer of OpenAI. For the film on top `o200k_base` gives the same number |
 
 ## Find your way
 
