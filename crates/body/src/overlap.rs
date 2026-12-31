@@ -16,6 +16,8 @@ const MOST: f64 = 16_384.0;
 /// How much the rows of these lean across the body: no row runs along a straight wall
 /// then, and the few lines tell how much is on either side of it as well as many.
 const LEAN: f64 = 0.236;
+/// So many rows go across a long body: more would have nearly all of their lines beside it.
+const ACROSS: f64 = 128.0;
 /// Solids that share no more than this part of the way through a body only touch.
 const TOUCH: f64 = 1e-4;
 
@@ -41,12 +43,13 @@ impl Overlap {
         if !body.is_solid() || grain <= 0.0 {
             return None;
         }
+        let (lean, many) = laid(size[u], size[v], grain);
         let place = |p: &V3| -> W3 {
             let p = sub(wide(*p), lo).map(|c| c / grain);
-            [p[u] + LEAN * p[v], p[v] - LEAN * p[u] + LEAN * size[u] / grain, p[along]]
+            [p[u] + lean * p[v], p[v] - lean * p[u] + lean * size[u] / grain, p[along]]
         };
         let p: Vec<W3> = body.p.iter().map(place).collect();
-        let lines = Lines::of(&p, &body.tri, 2, [size[u] + LEAN * size[v], size[v] + LEAN * size[u]].map(|s| (s / grain).ceil() as usize));
+        let lines = Lines::of(&p, &body.tri, 2, many);
         // Along each of them, from one wall to the next: how many times it is within.
         let times = |line: &[Crossing]| {
             let mut times = 0;
@@ -57,10 +60,17 @@ impl Overlap {
         };
         let (sum, filled) = lines.each().map(times).fold((0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
         // As far apart as the lines are when the rows lean.
-        let each = grain.powi(3) / (1.0 + LEAN * LEAN);
+        let each = grain.powi(3) / (1.0 + lean * lean);
         let solids = if sum > filled { stand(body, &lines, TOUCH * size[along] / grain) } else { 0 };
         Some(Overlap { solids, filled: each * filled, more: each * (sum - filled) })
     }
+}
+
+/// How much the rows of lines that are `grain` apart lean across a body, and how many
+/// lines it takes either way to have all of it among them.
+fn laid(wide: f64, deep: f64, grain: f64) -> (f64, [usize; 2]) {
+    let lean = LEAN.min(ACROSS * grain / wide.max(deep));
+    (lean, [wide + lean * deep, deep + lean * wide].map(|s| (s / grain).ceil() as usize))
 }
 
 /// How many solids of a body have some of another within them for longer than `touch`
@@ -139,6 +149,18 @@ mod tests {
         let mut hollow = block(v3(3.0, 1.0, 2.0), v3(0.0, 0.5, 0.0));
         hollow.tri.iter_mut().for_each(|t| t.swap(0, 1));
         assert!(none(of(&[a, hollow, block(v3(1.0, 0.5, 1.0), v3(0.0, 0.7, 0.0))])));
+    }
+
+    /// A cable from one end of a town to the other.
+    #[test]
+    fn what_is_very_long_takes_no_more_lines_than_it_is_worth() {
+        let [a, b] = [0.0, 25_000.0].map(|x| block(v3(100_000.0, 1.0, 2.0), v3(x, 0.0, 0.0)));
+        let o = of(&[a, b]).unwrap();
+        assert!(o.solids == 2 && (o.more / o.filled - 0.6).abs() < 0.03, "{o:?}");
+        for (wide, deep) in [(1e5, 1.0), (2.0, 1e6), (3.0, 3.0)] {
+            let (_, many) = laid(wide, deep, (wide * deep / MOST).sqrt());
+            assert!(many[0] * many[1] < 20_000_000, "{many:?} lines for {wide} by {deep}");
+        }
     }
 
     #[test]
