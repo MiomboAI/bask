@@ -973,15 +973,10 @@ impl World {
         };
         if self.moving.is_empty() {
             // `shadow_still` is already ordered largest-occluder-first; deep
-            // unfiltered trees (`meadow`, `forest`) descend nearest-child-first.
+            // unfiltered trees (`meadow`, `forest`) descend nearest-child-first
+            // in an outlined helper so `counts` stays inlined on both paths.
             if near_first {
-                tree.any_near(&ray, self.soon(), |i| {
-                    if !counts(i) {
-                        return false;
-                    }
-                    let hot = &self.hot[i as usize];
-                    hot.index.as_deref().is_some_and(|index| index.blocked(&self.to_local_at(i, hot, &ray, s), s))
-                })
+                self.meets_still_near(tree, &ray, s, &counts)
             } else {
                 tree.any(&ray, self.soon(), |i| {
                     if !counts(i) {
@@ -994,6 +989,17 @@ impl World {
         } else {
             self.meets_with_moving(tree, near_first, &ray, s, &counts)
         }
+    }
+
+    #[inline(never)]
+    fn meets_still_near(&self, still: &Bvh8, ray: &Ray, s: f32, counts: &impl Fn(u32) -> bool) -> bool {
+        still.any_near(ray, self.soon(), |i| {
+            if !counts(i) {
+                return false;
+            }
+            let hot = &self.hot[i as usize];
+            hot.index.as_deref().is_some_and(|index| index.blocked(&self.to_local_at(i, hot, ray, s), s))
+        })
     }
 
     #[inline(never)]
@@ -1438,6 +1444,33 @@ mod tests {
             let b = idx.bvh.any_near(&r, |_| {}, |k| idx.test_still(k, &r).0.any());
             assert_eq!(a, b);
             if a { hits += 1; } else { misses += 1; }
+        }
+        assert!(hits > 100 && misses > 100);
+    }
+
+    /// Deep still worlds (`still.node_count() >= 16`) routed through the
+    /// outlined `meets_still_near` helper agree with `World::hit` on every ray.
+    #[test]
+    fn meets_still_near_matches_hit() {
+        let ball = Arc::new(Shape::new(shapes::sphere(0.6, 8)));
+        let mut rng = Rng::new(2027);
+        let items: Vec<Placed> = (0..160)
+            .map(|_| {
+                let at = Xf::translate(v3(rng.range(-12.0, 12.0), rng.range(-12.0, 12.0), rng.range(-12.0, 12.0)));
+                Placed::new(ball.clone(), at, at)
+            })
+            .collect();
+        let w = World::new(items);
+        assert!(w.still.node_count() >= 16, "need deep world tree, got {}", w.still.node_count());
+        let (mut hits, mut misses) = (0, 0);
+        for _ in 0..1500 {
+            let o = v3(rng.range(-16.0, 16.0), rng.range(-16.0, 16.0), rng.range(-16.0, 16.0));
+            let d = (v3(rng.range(-10.0, 10.0), rng.range(-10.0, 10.0), rng.range(-10.0, 10.0)) - o).norm();
+            let r = Ray { o, d, tmin: 1e-4, tmax: rng.range(5.0, 30.0) };
+            let met = w.meets(r, 0.0, |_| true);
+            let hit = w.hit(r, 0.0).item != Hit::NONE;
+            assert_eq!(met, hit);
+            if met { hits += 1; } else { misses += 1; }
         }
         assert!(hits > 100 && misses > 100);
     }
