@@ -248,25 +248,61 @@ pub fn extrude(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> Mesh {
 /// it crosses the outline or another hole, or lies outside. 0 is an outline
 /// that crosses or touches itself.
 pub fn pierced(outline: &[P2], holes: &[Vec<P2>], h: f32, r: f32) -> (Mesh, Option<usize>) {
+    sunk(outline, holes, &[], h, r)
+}
+
+/// Room for the head of a screw at the upper end of a hole.
+#[derive(Copy, Clone, Debug)]
+pub struct Seat {
+    /// By how much it is wider than the hole, all round.
+    pub by: f32,
+    /// How far down it goes.
+    pub deep: f32,
+    /// It narrows to the hole on its way there. The rim of such a funnel is sharp.
+    pub funnel: bool,
+}
+
+/// The same with a seat in those of the holes that are given one.
+pub fn sunk(outline: &[P2], holes: &[Vec<P2>], seats: &[Option<Seat>], h: f32, r: f32) -> (Mesh, Option<usize>) {
     let mut m = Mesh::default();
     let h = h.max(0.0);
     let loops = wound(outline, holes);
     if loops[0].len() < 3 {
         return (m, Some(0));
     }
-    let r = room(&loops, r.min(h * 0.5).max(0.0));
-    for o in &loops {
-        wall(&mut m, o, h, r);
+    let seat = |k: usize| k.checked_sub(1).and_then(|k| *seats.get(k)?);
+    let upper: Vec<Vec<P2>> = loops.iter().enumerate().map(|(k, o)| seat(k).map_or_else(|| o.clone(), |s| within(o, s.by))).collect();
+    let high = seats.iter().flatten().fold(h * 0.5, |high, s| high.min(h - s.deep).min(if s.funnel { h } else { s.deep }));
+    let mut r = room(&loops, r.min(high).max(0.0));
+    if !seats.is_empty() {
+        r = room(&upper, r);
     }
-    let (face, tris, fault) = face(loops.iter().map(|o| within(o, r)).collect());
-    for (y, up) in [(0.0, false), (h, true)] {
+    for (k, (o, wide)) in loops.iter().zip(&upper).enumerate() {
+        let Some(s) = seat(k) else {
+            wall(&mut m, o, (0.0, r), (h, r));
+            continue;
+        };
+        let foot = h - s.deep;
+        wall(&mut m, o, (0.0, r), (foot, 0.0));
+        rest(&mut m, o, wide, &s, foot);
+        if !s.funnel {
+            wall(&mut m, wide, (foot, 0.0), (h, r));
+        }
+    }
+    let below = face(loops.iter().map(|o| within(o, r)).collect());
+    let above = (!seats.is_empty()).then(|| {
+        let rim = |(k, o): (usize, &Vec<P2>)| within(o, if seat(k).is_some_and(|s| s.funnel) { 0.0 } else { r });
+        face(upper.iter().enumerate().map(rim).collect())
+    });
+    let above = above.as_ref().unwrap_or(&below);
+    for (y, up, (face, tris, _)) in [(0.0, false, &below), (h, true, above)] {
         let first = m.p.len() as u32;
-        for p in &face {
+        for p in face {
             m.push(v3(p.0, y, p.1), if up { V3::Y } else { -V3::Y }, [p.0, p.1]);
         }
         m.tri.extend(tris.iter().map(|t| t.map(|i| i + first)).map(|[a, b, c]| if up { [a, c, b] } else { [a, b, c] }));
     }
-    (m, fault)
+    (m, below.2.or(above.2))
 }
 
 /// What lies within the first of these outlines and in none of the others: its
@@ -422,18 +458,22 @@ pub(crate) fn columns(o: &[P2]) -> (Vec<(usize, P2)>, Vec<u32>) {
     (columns, first)
 }
 
-/// The side of a prism with rounded edges.
-fn wall(m: &mut Mesh, o: &[P2], h: f32, r: f32) {
+/// The side of a prism from one height to another, with its edge at each rounded
+/// by as much as stands beside that.
+fn wall(m: &mut Mesh, o: &[P2], from: (f32, f32), to: (f32, f32)) {
     let n = o.len();
     let (columns, first) = columns(o);
-    // Bottom edge from the inset underside out to the full outline; the top
-    // edge is its mirror image. A tiny one needs fewer steps, for no lens comes
-    // so close.
-    let steps = if r > 0.0 { pieces(r, FRAC_PI_2).clamp(2, 4) } else { 0 };
-    let turns = (0..=steps).map(|k| if k == steps { (1.0, 0.0) } else { (FRAC_PI_2 * k as f32 / steps as f32).sin_cos() });
-    let edge = turns.map(|(s, c)| (r * (1.0 - c), within(o, r * (1.0 - s)), s, -c));
-    let mut rings: Vec<(f32, Vec<P2>, f32, f32)> = edge.collect();
-    rings.extend(rings.clone().into_iter().rev().map(|(y, o, side, up)| (h - y, o, side, -up)));
+    // An edge, from the inset face out to the full outline. A tiny one needs fewer
+    // steps, for no lens comes so close.
+    let edge = |r: f32| -> Vec<(f32, Vec<P2>, f32, f32)> {
+        let steps = if r > 0.0 { pieces(r, FRAC_PI_2).clamp(2, 4) } else { 0 };
+        let turns = (0..=steps).map(|k| if k == steps { (1.0, 0.0) } else { (FRAC_PI_2 * k as f32 / steps as f32).sin_cos() });
+        turns.map(|(s, c)| (r * (1.0 - c), within(o, r * (1.0 - s)), s, c)).collect()
+    };
+    let low = edge(from.1);
+    let high = if to.1 == from.1 { low.clone() } else { edge(to.1) };
+    let mut rings: Vec<(f32, Vec<P2>, f32, f32)> = low.into_iter().map(|(y, o, side, up)| (from.0 + y, o, side, -up)).collect();
+    rings.extend(high.into_iter().rev().map(|(y, o, side, up)| (to.0 - y, o, side, up)));
     let (base, row) = (m.p.len() as u32, columns.len() as u32);
     for (y, o, side, up) in &rings {
         let (mut arc, mut last) = (0.0, 0);
@@ -451,6 +491,25 @@ fn wall(m: &mut Mesh, o: &[P2], h: f32, r: f32) {
             let a = base + k as u32 * row + i;
             m.quad(a, a + 1, a + row + 1, a + row);
         }
+    }
+}
+
+/// What the head of a screw rests on: from the line of a hole at the height `foot` out
+/// to the wider one of its seat.
+fn rest(m: &mut Mesh, o: &[P2], wide: &[P2], s: &Seat, foot: f32) {
+    let (columns, first) = columns(o);
+    let rise = if s.funnel { s.deep } else { 0.0 };
+    let l = rise.hypot(s.by);
+    let (base, row) = (m.p.len() as u32, columns.len() as u32);
+    for (o, y) in [(o, foot), (wide, foot + rise)] {
+        for &(i, look) in &columns {
+            let p = o[i % o.len()];
+            m.push(v3(p.0, y, p.1), v3(look.0 * rise, s.by, look.1 * rise) * (1.0 / l), [p.0, p.1]);
+        }
+    }
+    for i in &first {
+        let a = base + i;
+        m.quad(a, a + 1, a + row + 1, a + row);
     }
 }
 
@@ -582,6 +641,27 @@ mod tests {
         // The one that lies over its neighbour is told.
         let near = |k: usize| if k == 7 { hole.iter().map(|p| (p.0 + 7.0, p.1 + 0.5)).collect() } else { at(k, 1.0) };
         assert!(matches!(pierced(&plate, &(0..400).map(near).collect::<Vec<_>>(), 2.0, 0.0).1, Some(7 | 8)));
+    }
+
+    #[test]
+    fn a_hole_has_room_for_the_head_of_a_screw() {
+        let plate = [(-3.0, -2.0), (3.0, -2.0), (3.0, 2.0), (-3.0, 2.0)];
+        let at = |x: f32| round(0.5, 64).iter().map(|p| (p.0 + x, p.1)).collect::<Vec<P2>>();
+        let (deep, flat) = (Seat { by: 0.4, deep: 0.3, funnel: false }, Seat { by: 0.4, deep: 0.4, funnel: true });
+        for (seats, less) in [
+            (vec![Some(deep), None], 0.25 * 0.7 + 0.81 * 0.3 + 0.25),
+            (vec![None, Some(flat)], 0.25 + 0.25 * 0.6 + (0.81 + 0.45 + 0.25) / 3.0 * 0.4),
+            (vec![Some(flat), Some(deep)], 0.25 * 0.6 + (0.81 + 0.45 + 0.25) / 3.0 * 0.4 + 0.25 * 0.7 + 0.81 * 0.3),
+        ] {
+            for r in [0.0, 0.05] {
+                let (m, fault) = sunk(&plate, &[at(-1.5), at(1.5)], &seats, 1.0, r);
+                assert!(fault.is_none() && closed(&m), "{seats:?} {r}");
+                assert!((volume(&m) / (24.0 - PI * less) - 1.0).abs() < 4e-3, "{seats:?} {r}: {} of {}", volume(&m), 24.0 - PI * less);
+                normals_face_out(&m);
+            }
+        }
+        // Two seats that run into each other are told as holes are that do.
+        assert!(matches!(sunk(&plate, &[at(-0.6), at(0.6)], &[Some(deep); 2], 1.0, 0.0).1, Some(1 | 2)));
     }
 
     /// What is rounded by more than it has room for keeps its outline and does

@@ -10,7 +10,8 @@ use em_base::{v3, Xf, V3};
 use em_field::Program;
 use em_geo::profile::{fillet, pieces, shell, spline, spline3, CLOSEST, P2};
 use em_geo::beads::{self, Bead};
-use em_geo::{shapes, Mesh};
+use em_geo::shapes::{self, Seat};
+use em_geo::Mesh;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
@@ -121,12 +122,26 @@ impl Args {
     }
     /// What stands on `outline`, less the holes in it.
     fn prism(&self, outline: &[P2], height: f32, round: f32) -> Result<Mesh, String> {
-        let (mesh, fault) = shapes::pierced(outline, &self.outlines()?, height, round);
+        let (mesh, fault) = shapes::sunk(outline, &self.outlines()?, &self.seats(height)?, height, round);
         fault.and_then(|k| self.stray(k)).map_or(Ok(mesh), Err)
     }
     /// The outlines of its holes.
     pub(crate) fn outlines(&self) -> Result<Vec<Vec<P2>>, String> {
-        self.holes.iter().map(|h| Ok(h.outline(self.segments(h.r)?))).collect()
+        self.holes.iter().map(|h| Ok(h.outline(self.segments(h.sunk.map_or(h.r, |s| s.0))?))).collect()
+    }
+    /// Which of its holes have a seat for the head of a screw, if any has, in what is
+    /// `height` high.
+    fn seats(&self, height: f32) -> Result<Vec<Option<Seat>>, String> {
+        let seat = |h: &Hole| {
+            let Some((wide, deep)) = h.sunk else { return Ok(None) };
+            let by = wide - h.r;
+            let far = deep.unwrap_or(by);
+            if self.asked && !(0.0..height).contains(&far) {
+                return Err(format!("a seat {} deep goes through what is {} high", short(far), short(height)));
+            }
+            Ok(Some(Seat { by, deep: far.clamp(0.0, 0.99 * height), funnel: deep.is_none() }))
+        };
+        if self.holes.iter().any(|h| h.sunk.is_some()) { self.holes.iter().map(seat).collect() } else { Ok(vec![]) }
     }
     /// What to say if hole number `k`, counted from 1, turned out to be none.
     pub(crate) fn stray(&self, k: usize) -> Option<String> {
@@ -220,12 +235,12 @@ pub const PRIMS: &[Prim] = &[
             let (r, h) = (a.num("radius"), a.num("height"));
             let top = if a.num("top") < 0.0 { r } else { a.num("top") };
             let edge = if a.num("round") < 0.0 { (r.min(h) * 0.04).min(0.2) } else { a.num("round") };
-            let round = Hole { at: vec![(0.0, 0.0)], r };
+            let round = Hole::round((0.0, 0.0), r);
             let hole = match &a.holes[..] {
                 [] => 0.0,
-                [h] if h.at == round.at => h.r,
+                [h] if h.at == round.at && h.sunk.is_none() => h.r,
                 _ if top == r => return a.prism(&round.outline(a.segments(r)?), h, edge),
-                _ => return Err("what is narrower at the top has one hole, in the middle".into()),
+                _ => return Err("what is narrower at the top has one plain hole, in the middle".into()),
             };
             if a.asked && hole > 0.0 && hole >= r.min(top) {
                 return Err(format!("hole {} is as wide as the cylinder or wider: its radius is {}", short(hole), short(r.min(top))));

@@ -35,6 +35,9 @@ pub const FORMS: &[Prim] = &[
             if a.on("smooth") {
                 path = spline(&path, 12);
             }
+            if a.holes.iter().any(|h| h.sunk.is_some()) {
+                return Err("what is carried along a way has no top for the head of a screw: sunk goes with box, cyl and extrude".into());
+            }
             let outline = fillet(open(&outline), a.num("corner"), true);
             let path: Vec<(V3, f32)> = path.into_iter().map(|[x, y, z, k]| (v3(x, y, z), k.max(0.0))).collect();
             let reach = outline.iter().map(|p| p.0.hypot(p.1)).fold(0.0, f32::max);
