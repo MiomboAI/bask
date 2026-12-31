@@ -68,7 +68,7 @@ impl Sheet {
 /// Maximum positive contribution of `n` detail octaves in `Sheet::droplets`.
 fn octave_most(layers: u32) -> f32 {
     let max_finer = FINER + UNEVEN * NOISE_MOST;
-    FIRST * NOISE_MOST * (1.0 - max_finer.powi(layers as i32)) / (1.0 - max_finer)
+    FIRST * NOISE_MOST * (1.0 - em_base::power(max_finer, layers as i32)) / (1.0 - max_finer)
 }
 
 impl Droplets for Sheet {

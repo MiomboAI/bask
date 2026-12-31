@@ -187,7 +187,7 @@ fn bubbles_most(layers: u32) -> f32 {
         return 0.0;
     }
     // 0.32 * 0.36 * 1.15 * (1 - 0.6^layers) / (1 - 0.6)
-    0.3312 * (1.0 - 0.6f32.powi(layers as i32))
+    0.3312 * (1.0 - em_base::power(0.6, layers as i32))
 }
 
 /// A heap that stands at `x` and `z`, with radius `r`, all in units of the
@@ -389,8 +389,8 @@ impl Heaps {
         if active == 0 {
             return Fx8::zero();
         }
-        let mut torn = 0.24 * 0.7f32.powi(active as i32);
-        let mut round = 0.17 * 0.66f32.powi(active as i32);
+        let mut torn = 0.24 * em_base::power(0.7, active as i32);
+        let mut round = 0.17 * em_base::power(0.66, active as i32);
         let mut tail = Fx8::zero();
         for k in (0..active).rev() {
             torn /= 0.7;
@@ -430,7 +430,7 @@ impl Heaps {
             // If even the maximum positive contribution of remaining layers
             // cannot lift any lane above the cutoff, stop early.
             if let Some(cut) = cut {
-                let rem = bubbles_most(layers - 1 - k) * 0.6f32.powi((k + 1) as i32);
+                let rem = bubbles_most(layers - 1 - k) * em_base::power(0.6, (k + 1) as i32);
                 if !(depth + sum * weight + rem).gt(splat(cut)).any() {
                     break;
                 }
