@@ -23,7 +23,7 @@ use crate::swirl::Swirl;
 use crate::vessel::Vessel;
 use crate::waves::{self, Waves};
 use crate::Quat;
-use em_base::{v3, V3};
+use em_base::{hash, v3, V3};
 use em_geo::Mesh;
 use std::collections::BTreeMap;
 use std::f32::consts::PI;
@@ -94,8 +94,13 @@ impl Pool {
     pub fn new(vessel: Arc<Vessel>, liquid: Liquid, volume: f32, spouts: Vec<Spout>, mixes: bool) -> Pool {
         let half = vessel.reach + waves::MIRRORED;
         let h = 2.0 * half / (POINTS - 1) as f32;
+        // The same pour looks the same in another shot, and any other one does not.
+        let seed = spouts.iter().fold(0, |seed, s| {
+            let way = s.path.first().map_or(V3::ZERO, |p| (*p - vessel.foot) * 10.0);
+            [way.x, way.y, way.z, s.rate * 10.0, (s.until - s.from) * 10.0].iter().fold(seed, |h, v| hash::combine(h, v.round() as i32 as u32))
+        });
         Pool {
-            other: mixes.then(|| (Swirl::new((vessel.foot.x, vessel.foot.z), half), 0.0)),
+            other: mixes.then(|| (Swirl::new((vessel.foot.x, vessel.foot.z), half, seed), 0.0)),
             waves: Waves::new(liquid, (vessel.foot.x, vessel.foot.z), POINTS, h),
             streams: spouts.into_iter().map(|s| Stream::new(liquid, s)).collect(),
             froth: Froth::new(liquid),

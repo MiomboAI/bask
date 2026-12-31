@@ -5,7 +5,7 @@
 use crate::froth::Plunge;
 use crate::stream::waver;
 use crate::vessel::Vessel;
-use em_base::{par, Fx8, V3x8};
+use em_base::{hash, par, Fx8, V3x8};
 use em_field::noise;
 
 /// Points along each side of the square, and how many of them make one step
@@ -24,17 +24,20 @@ pub struct Swirl {
     churn: f32,
     turn: f32,
     time: f32,
+    /// Where in the noise its clouds and eddies are read, so that no two look alike.
+    chance: f32,
 }
 
 /// Share of the poured liquid in a cloud that has just come up.
 const CLOUD: f32 = 0.75;
 
 impl Swirl {
-    /// Still liquid in the square of half width `half` around `center`.
-    pub fn new(center: (f32, f32), half: f32) -> Swirl {
+    /// Still liquid in the square of half width `half` around `center`. Another
+    /// `seed` makes other clouds and eddies.
+    pub fn new(center: (f32, f32), half: f32, seed: u32) -> Swirl {
         let h = 2.0 * half / (POINTS - 1) as f32;
         let lo = (center.0 - half, center.1 - half);
-        Swirl { lo, h, share: vec![0.0; POINTS * POINTS], churn: 0.0, turn: 0.0, time: 0.0 }
+        Swirl { lo, h, share: vec![0.0; POINTS * POINTS], churn: 0.0, turn: 0.0, time: 0.0, chance: 60.0 * hash::unit(hash::mix32(seed)) }
     }
 
     /// Go on for `dt` in liquid standing `level` high, all of which holds
@@ -55,8 +58,9 @@ impl Swirl {
         let at = |x: f32, z: f32| cubic(&was, x.clamp(1.0, POINTS as f32 - 2.01), z.clamp(1.0, POINTS as f32 - 2.01));
         let k = dt / h;
         // Clouds come up around the jet, now here, now there.
+        let chance = self.chance;
         let clouds: Vec<(f32, f32, f32, f32)> = jets.iter().flat_map(|j| (0..5).map(move |i| {
-            let seed = 80.0 + 3.0 * i as f32;
+            let seed = 80.0 + chance + 3.0 * i as f32;
             let wide = 0.45 * size;
             let (x, z) = (waver(t * 1.1, seed) * wide, waver(t * 1.1, seed + 1.0) * wide);
             let strong = (0.4 + waver(t * 2.0, seed + 2.0)).max(0.0) * (j.rate / 4.0).min(2.0);
@@ -101,8 +105,8 @@ impl Swirl {
                 Fx8::splat(seed + self.time * pace),
                 Fx8::from_array(std::array::from_fn(|k| at(k).1 / s)),
             );
-            let a = noise::gradient::<false>(p(big, 3.7, 0.35)).0;
-            let c = noise::gradient::<false>(p(small, 17.3, 0.8)).0;
+            let a = noise::gradient::<false>(p(big, 3.7 + self.chance, 0.35)).0;
+            let c = noise::gradient::<false>(p(small, 17.3 + self.chance, 0.8)).0;
             for (k, o) in out.iter_mut().enumerate() {
                 let (x, z) = at(k);
                 let free = (vessel.shore(level, x, z).0 / (0.35 * size)).clamp(0.0, 1.0);
@@ -188,7 +192,7 @@ mod tests {
     fn clouds_come_up_stay_inside_and_end_as_one_colour() {
         let cast = |o: V3, d: V3| if d.y < 0.0 { Some(o.y) } else { (o.y < 8.0).then(|| 4.0 - o.x.hypot(o.z)) };
         let mug = Vessel::find(v3(0.0, 9.0, 0.0), cast).unwrap();
-        let mut s = Swirl::new((0.0, 0.0), 5.0);
+        let mut s = Swirl::new((0.0, 0.0), 5.0, 1);
         let jet = Plunge { at: v3(0.5, 6.0, 0.0), r: 0.2, speed: 120.0, rate: 8.0 };
         (0..60).for_each(|_| s.advance(1.0 / 40.0, &mug, 6.0, 0.03, &[jet]));
         let spread = |s: &Swirl| {
@@ -207,5 +211,22 @@ mod tests {
         (0..150).for_each(|_| s.advance(0.2, &mug, 6.0, 0.1, &[]));
         let (mean, off, _) = spread(&s);
         assert!((mean - 0.1).abs() < 0.01 && off < 0.01, "{mean} {off}");
+    }
+
+    #[test]
+    fn no_two_pours_look_alike() {
+        let cast = |o: V3, d: V3| if d.y < 0.0 { Some(o.y) } else { (o.y < 8.0).then(|| 4.0 - o.x.hypot(o.z)) };
+        let mug = Vessel::find(v3(0.0, 9.0, 0.0), cast).unwrap();
+        let jet = Plunge { at: v3(0.5, 6.0, 0.0), r: 0.2, speed: 120.0, rate: 8.0 };
+        let share = |seed: u32| {
+            let mut s = Swirl::new((0.0, 0.0), 5.0, seed);
+            (0..40).for_each(|_| s.advance(1.0 / 40.0, &mug, 6.0, 0.03, &[jet]));
+            s.share
+        };
+        let one = share(1);
+        assert!(one == share(1));
+        let other = share(2);
+        let (off, all) = one.iter().zip(&other).fold((0.0, 0.0), |(o, s), (a, b)| (o + (a - b).abs(), s + a + b));
+        assert!(off / all > 0.2, "{}", off / all);
     }
 }

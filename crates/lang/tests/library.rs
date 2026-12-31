@@ -16,6 +16,31 @@ fn triangles(items: &[Item]) -> usize {
 /// What fills the air does not end at the ground, where nobody sees it.
 const AIRBORNE: [&str; 5] = ["rainfall", "snowfall", "leaffall", "motes", "fireflies"];
 
+/// `tall 20` makes anything 20 cm tall, and `scale` and `turn` work on everything. An object
+/// with a setting of that name would take the word for itself: a candle once had a flame of
+/// 16 cm that way. One that has the word means the same by it.
+#[test]
+fn no_object_takes_a_word_for_itself_that_is_there_for_all() {
+    let mut own = vec!["mug".to_string()];
+    for file in std::fs::read_dir("std").unwrap() {
+        for line in std::fs::read_to_string(file.unwrap().path()).unwrap().lines().filter(|l| l.starts_with("def ")) {
+            let has = |word: &str| line.contains(&format!(" {word}="));
+            assert!(!["turn", "tilt", "scale", "gap", "at"].iter().any(|w| has(w)), "{line}");
+            if has("tall") || has("height") {
+                own.push(line.split_whitespace().nth(1).unwrap().into());
+            }
+        }
+    }
+    for name in own {
+        for tall in [9.0, 20.0] {
+            let film = Film::compile(&format!("{name} tall {tall}\nvoid")).unwrap();
+            let scene = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
+            let top = scene.items.iter().flat_map(|i| i.shape.mesh.p.iter().map(|p| i.xf[0].point(*p).y)).fold(0.0, f32::max);
+            assert!((0.97..1.1).contains(&(top / tall)), "{name} tall {tall} is {top} cm tall");
+        }
+    }
+}
+
 #[test]
 fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
     let library = Film::compile("").unwrap();

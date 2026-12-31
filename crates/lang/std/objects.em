@@ -182,23 +182,25 @@ mat _wick long=1.2 lit=1 color=rgb(.013,.010,.008)
 // A thick candle, or `candle red`. It burns by itself and lights what is around
 // it; `lit 0` puts it out. Burnt down a little: a thin uneven rim, low where it
 // ran over, around a clear pool that lies `deep` below it. Its `wick` stands so
-// high above that and has `bend` cm to one side. The flame is `tall` and leans
-// over a little (`lean .1`). All in cm.
-def candle h=8..12 r=3.2..3.7 lit=1 deep=1 wick=.95 bend=.26 thick=.05 lean=0 tall=0 : candlewax
+// high above that and has `bend` cm to one side. The flame burns `high`, 3
+// to 4 as a rule, and leans over a little (`lean .1`). All in cm. A candle that is
+// `tall 16` has the flame of any other.
+def candle h=8..12 r=3.2..3.7 lit=1 deep=1 wick=.95 bend=.26 thick=.05 lean=0 high=0 tall=0 : candlewax
   k = rnd()*50
   low = rnd()*6.28
-  y = h-deep
+  wax = if(tall,tall,h)
+  y = wax-deep
   c = thick*20
   drop = .5*bend^2/wick
   // Molten wax climbs up the wick a little.
-  lathe 0,0 r-.1,0 r,.12 r,h-.8 r-.01,h-.25 r-.06,h-.04 r-.16,h r-.27,h-.07*deep r-.37,h-.3*deep r-.48,h-.7*deep r-.7,h-.94*deep r-1,y .4*c,y .22*c,y+.012*c .14*c,y+.04*c .10*c,y+.085*c .075*c,y+.12*c 0,y+.12*c smooth h h r r deep deep kind k warp (p.x,p.y+deep*smooth(y,h-.2*deep,p.y)*step(.5,len(p.x,p.z))*(.36*sfbm((atan(p.z,p.x)*1.3,k,0),3)-.42*smooth(.55,1,cos(atan(p.z,p.x)-low))),p.z)
+  lathe 0,0 r-.1,0 r,.12 r,wax-.8 r-.01,wax-.25 r-.06,wax-.04 r-.16,wax r-.27,wax-.07*deep r-.37,wax-.3*deep r-.48,wax-.7*deep r-.7,wax-.94*deep r-1,y .4*c,y .22*c,y+.012*c .14*c,y+.04*c .10*c,y+.085*c .075*c,y+.12*c 0,y+.12*c smooth h wax r r deep deep kind k warp (p.x,p.y+deep*smooth(y,wax-.2*deep,p.y)*step(.5,len(p.x,p.z))*(.36*sfbm((atan(p.z,p.x)*1.3,k,0),3)-.42*smooth(.55,1,cos(atan(p.z,p.x)-low))),p.z)
   // The wick is twisted from three strands.
   for i 3
     a = i*120deg
     tube .02+bend*u^3+.7*thick*sin(u*20+a),y-.1+(wick+.1)*u-drop*u^4,.04*u+.7*thick*cos(u*20+a) radius thick _wick lit lit long wick+.15+.42*bend^2/(wick+.55*bend)
   own = rnd(3.1,3.6)
   if lit
-    flame if(tall,tall,own) lean lean at .08,y+.3*wick,.02
+    flame if(high,high,own) lean lean at .08,y+.3*wick,.02
 
 // --- Kitchen
 
