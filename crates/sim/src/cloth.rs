@@ -18,10 +18,11 @@ use std::sync::Arc;
 /// Least and most steps per tick. The stretch that remains goes with their
 /// inverse square.
 const STEPS: [f32; 2] = [20.0, 50.0];
-/// For a cloth of which nobody sees how it comes down: least steps per tick,
-/// and the share of its speed that it loses in each. Slow layers do not get
-/// through each other.
-const HASTE: (f32, f32) = (10.0, 0.08);
+/// For a cloth of which nobody sees how it comes down: the share of its speed
+/// that it loses in every tick, and how often its layers are kept apart. In a
+/// heap that is pushed at every other step they boil, and get through each
+/// other.
+const HASTE: (f32, usize) = (0.08, 1);
 /// Ticks over which layers that press on each other tremble.
 const TREMBLE: usize = 8;
 /// Resistance to shear in g/s^2; threads turn against each other easily.
@@ -70,11 +71,12 @@ pub struct Cloth {
     near: Vec<(u32, V3, f32)>,
     links: Vec<Link>,
     layers: Layers,
-    /// Steps a tick that its stiffness asks for, and how many it takes at least.
+    /// Steps a tick that its stiffness asks for.
     steps: f32,
-    least: f32,
-    /// Share of the speed that it loses in every tick while it settles.
+    /// Share of the speed that it loses in every tick while it settles, and
+    /// steps from one parting of its layers to the next.
     drag: f32,
+    parted: usize,
     time: f32,
 }
 
@@ -103,8 +105,8 @@ impl Cloth {
             ],
             bent: [still.clone(), still.clone()],
             steps: most.sqrt() / RATE,
-            least: STEPS[0],
             drag: 0.0,
+            parted: PARTED,
             was: p.clone(),
             p,
             v: still.clone(),
@@ -130,7 +132,7 @@ impl Cloth {
 
     /// Spend less on it: only how it lies in the end is seen.
     pub fn hasten(&mut self) {
-        (self.least, self.drag) = HASTE;
+        (self.drag, self.parted) = HASTE;
     }
 
     /// Nothing holds any of it from here on.
@@ -243,7 +245,7 @@ impl Cloth {
         rows.pull([0, 1], h * std::f32::consts::SQRT_2, soft(SHEAR));
         rows.pull([1, 0], h * std::f32::consts::SQRT_2, soft(SHEAR));
         rows.tighten(h, &mut self.links);
-        if k % PARTED == 0 {
+        if k % self.parted == 0 {
             self.layers.part(&mut self.p, &mut self.was, &self.w[0]);
         }
         for &(i, n, high) in &self.near {
@@ -276,7 +278,7 @@ impl Process for Cloth {
         self.feel();
         // Ripples run along with the wind, and not too far in a step.
         let runs = self.air.speed() / (RATE * RUNS * self.sheet.h);
-        let steps = self.steps.max(runs).clamp(self.least, STEPS[1]).ceil();
+        let steps = self.steps.max(runs).clamp(STEPS[0], STEPS[1]).ceil();
         let dt = 1.0 / (RATE * steps);
         // Steps until something that changes at `speed` has moved by `way`.
         let every = |way: f32, speed: f32| (way * self.sheet.h / (speed * dt).max(1e-9)).max(1.0) as usize;
@@ -527,6 +529,9 @@ mod tests {
         let p = c.stilled();
         assert!(p.iter().all(|p| p.y > 0.0 && p.y < 8.0), "{}", high(&c));
         assert!(stretch(&c).0 < 0.03, "{:?}", stretch(&c));
+        // It lies in a heap, and does not boil there.
+        let speed = c.v.iter().map(|v| v.len()).sum::<f32>() / c.v.len() as f32;
+        assert!(speed < 2.0, "{speed} cm/s on average");
     }
 
     #[test]
