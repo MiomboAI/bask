@@ -17,6 +17,10 @@ pub struct Limits {
 /// to wait for its turn. After that it hangs and does nothing.
 const WAITS: usize = 60;
 
+/// How often it is tried if the system ends it, as it does when others have
+/// filled the memory of the machine. That says nothing about the film.
+const TRIES: usize = 3;
+
 /// How it ended.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum End {
@@ -28,14 +32,22 @@ pub enum End {
     Full,
     /// By a mistake of its own.
     Broken,
+    /// Somebody else ended it, every time.
+    Killed,
 }
 
 /// Run a program, what it says goes to the file `said`.
 pub fn trial(line: &[&str], said: &Path, limits: Limits) -> Result<End, String> {
+    let mut ends = (0..TRIES).map(|_| once(line, said, limits));
+    ends.find(|e| *e != Ok(End::Killed)).unwrap_or(Ok(End::Killed))
+}
+
+fn once(line: &[&str], said: &Path, limits: Limits) -> Result<End, String> {
     let told = |e: std::io::Error| format!("{}: {e}", said.display());
     let out = File::create(said).map_err(told)?;
-    // The shell sets the limits and makes way for the program.
-    let set = "ulimit -c 0; ulimit -v $1; ulimit -t $2; shift 2; exec \"$@\"";
+    // The shell sets the limits and makes way for the program. At a soft limit
+    // of time it gets another signal than from those who want its memory.
+    let set = "ulimit -c 0; ulimit -v $1; ulimit -S -t $2; shift 2; exec \"$@\"";
     let given = [(limits.megabytes * 1024).to_string(), limits.seconds.to_string()];
     let mut run = Command::new("sh");
     run.args(["-c", set, "sh"]).args(given).args(line).env("EM_THREADS", "1").stdout(out.try_clone().map_err(told)?).stderr(out);
@@ -64,7 +76,8 @@ fn ended(status: &ExitStatus, said: &str) -> End {
         _ if said.contains("panicked at") => End::Broken,
         (Some(0), _) => End::Content,
         (Some(1), _) => End::Told,
-        (None, Some(XCPU | KILL)) => End::Endless,
+        (None, Some(XCPU)) => End::Endless,
+        (None, Some(KILL)) => End::Killed,
         _ => End::Broken,
     }
 }
@@ -91,6 +104,7 @@ mod tests {
             ("while :; do :; done", End::Endless),
             ("echo \"thread 'main' panicked at x.rs\" >&2; exit 1", End::Broken),
             ("kill -SEGV $$", End::Broken),
+            ("kill -KILL $$", End::Killed),
             ("echo 'memory allocation of 9 bytes failed'; kill -ABRT $$", End::Full),
         ] {
             assert_eq!(trial(&["sh", "-c", script], &said, Limits { seconds: 1, megabytes: 1000 }), Ok(end), "{script}");

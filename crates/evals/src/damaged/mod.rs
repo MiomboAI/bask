@@ -35,9 +35,9 @@ pub fn damaged(args: &Args) -> Result<(), String> {
     });
     let ends = ends.into_iter().collect::<Result<Vec<_>, String>>()?;
     let count = |e: End| ends.iter().filter(|x| **x == e).count();
-    let bad = [End::Broken, End::Endless, End::Full].map(count);
-    say!("{n} damaged films: {} told what is wrong, {} content; {} broke off, {} took over {} s or {} for a look, {} over {} MB", count(End::Told), count(End::Content), bad[0], bad[1], limits.seconds, LOOK * limits.seconds, bad[2], limits.megabytes);
-    if bad == [0; 3] { Ok(()) } else { Err(format!("the films that did are in {}", out.display())) }
+    let bad = [End::Broken, End::Endless, End::Full, End::Killed].map(count);
+    say!("{n} damaged films: {} told what is wrong, {} content; {} broke off, {} took over {} s or {} for a look, {} over {} MB, {} the system ended for others", count(End::Told), count(End::Content), bad[0], bad[1], limits.seconds, LOOK * limits.seconds, bad[2], limits.megabytes, bad[3]);
+    if bad == [0; 4] { Ok(()) } else { Err(format!("the films that did are in {}", out.display())) }
 }
 
 /// Check one film, and take a very small look at it if nothing was wrong. It

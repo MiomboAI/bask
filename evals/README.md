@@ -376,8 +376,9 @@ times as long; `--seconds` and `--megabytes` say otherwise.
 
 It counts how many were told what is wrong and how many were seen. Those that broke
 off, ran on or filled the memory are named and stay in the folder, with what was said
-until then. There should be none. But processor seconds are longer on a machine that has
-much else to do: try a film that ran on once more by itself.
+until then. There should be none. One that the system ends because others have filled the
+machine is tried again, three times in all. But processor seconds are longer on a machine
+that has much else to do: try a film that ran on once more by itself.
 
 ## Results
 
