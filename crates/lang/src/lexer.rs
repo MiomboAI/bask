@@ -50,7 +50,7 @@ fn unit(s: &str) -> Option<(f32, Unit)> {
         "ns" => (1e-9, Unit::Time),
         "K" | "k" => (1.0, Unit::Kelvin),
         "%" => (0.01, Unit::Percent),
-        "fps" => (1.0, Unit::None),
+        "fps" => (1.0, Unit::Rate),
         _ => return None,
     })
 }

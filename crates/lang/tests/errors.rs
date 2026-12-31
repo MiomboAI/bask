@@ -104,6 +104,7 @@ fn what_cannot_be_is_refused() {
         (shot("sun 25:99"), "25:99 is no time of day"),
         (shot("film 1x1"), "each side of a film has 16 to 8192 pixels: film 1920x1080"),
         (shot("film 0"), "each side of a film has 16 to 8192 pixels: film 1920x1080"),
+        (shot("film 0fps"), "a film has 1 to 1000 pictures a second, not 0: film 24fps"),
         (shot("shot 1s 50mm 85mm"), "two lenses for one shot: 50mm and 85mm"),
         (shot("shot 1s f2 f4"), "two stops for one shot: f2 and f4"),
         (shot("shot 1s f0.1"), "there is no stop like f0.1: they go from f0.7 to f128"),

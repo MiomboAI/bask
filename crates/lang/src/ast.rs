@@ -23,6 +23,7 @@ pub enum Unit {
     Percent,
     FStop,
     Clock,
+    Rate,
 }
 
 impl Unit {
@@ -39,6 +40,7 @@ impl Unit {
             Unit::Percent => format!("{}%", (v * 1e4).round() / 1e2),
             Unit::FStop => format!("f{v}"),
             Unit::Clock => format!("{}:{:02}", v as u32, (v.fract() * 60.0).round()),
+            Unit::Rate => format!("{v}fps"),
         }
     }
 }

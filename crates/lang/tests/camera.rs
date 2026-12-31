@@ -197,3 +197,18 @@ fn no_strip_of_the_floor_shows_beyond_a_table() {
         assert!(!(0.78..0.99).contains(&up), "{way}: {up}");
     }
 }
+
+/// Few pictures a second are a rate and no shape, once the unit says so.
+#[test]
+fn a_film_has_the_size_the_shape_and_the_rate_it_asks_for() {
+    for (asked, is) in [
+        ("film 960x540 5fps", (960, 540, 5.0)),
+        ("film 960x540 2fps", (960, 540, 2.0)),
+        ("film 30", (1920, 1080, 30.0)),
+        ("film 2.4", (1920, 800, 24.0)),
+        ("film 960x540 2.4 12fps", (960, 400, 12.0)),
+    ] {
+        let film = Film::compile(&format!("{asked}\nmug\nshot 1s")).unwrap();
+        assert_eq!((film.w, film.h, film.fps), is, "{asked}");
+    }
+}
