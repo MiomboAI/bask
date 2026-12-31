@@ -18,7 +18,7 @@ use crate::openness::openness;
 use crate::outlook::Outlook;
 use crate::rush::Rush;
 use crate::scenery::{self, Scenery};
-use crate::shafts::Shafts;
+use crate::shafts::{side_for, Shafts, WorldKey};
 use crate::sky::{DiscPass, Dome};
 use crate::spots::Spots;
 use crate::sunshine::Sunshine;
@@ -46,6 +46,7 @@ pub struct ShotCache {
     /// done once for all of it deserves.
     pub paths: u64,
     sky: Option<Solved>,
+    shafts: [Option<(WorldKey, Arc<Shafts>)>; 2],
     map: Option<(usize, Arc<EnvMap>)>,
     backdrop: Option<(Arc<Backdrop>, Outside)>,
 }
@@ -112,7 +113,7 @@ pub struct Prepared<'a> {
     pub blurred: Blurred,
     /// Where the sun shines in the haze, and how much of the light from sky
     /// and windows there is.
-    pub shafts: Option<Shafts>,
+    pub shafts: Option<Arc<Shafts>>,
     pub airlight: Airlight,
     /// `Haze::blunt`.
     blunt: Option<Haze>,
@@ -130,7 +131,14 @@ impl<'a> Prepared<'a> {
         let room = open.then(|| around.iter().fold(matter.world.bounds(), |b, w| b.union(&w.bounds())));
         let view = View::new(scene, &bokeh, &rush, set);
         let lot = if set.exact { set.seed } else { 0 };
-        let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|sun| Shafts::new(sun, &scene.camera, &matter.world, lot));
+        let shafts = outside.sun.filter(|_| scene.haze.is_some()).map(|sun| {
+            let side = side_for(set.w, set.exact);
+            let slot = usize::from(side > 128);
+            let prev = cache.shafts[slot].as_ref().map(|(k, s)| (k, s));
+            let built = Shafts::from_previous(sun, &scene.camera, &matter.world, lot, side, prev);
+            cache.shafts[slot] = Some((WorldKey::of(&matter.world), built.clone()));
+            built
+        });
         let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
         let gaps = if outside.env.is_some() { gaps(&matter, &view) } else { vec![] };
         // In the open it can reach nearly everything.
