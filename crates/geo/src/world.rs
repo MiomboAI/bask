@@ -413,7 +413,7 @@ enum Motion {
 pub struct Placed {
     pub shape: Arc<Shape>,
     /// Object-to-world at shutter open and close, and world-to-object.
-    xf: [Xf; 2],
+    pub(crate) xf: [Xf; 2],
     inv: [Xf; 2],
     motion: Motion,
     /// Typical length of an object unit in the world.
@@ -422,6 +422,11 @@ pub struct Placed {
     pub no_shadow: bool,
     /// All rays do, but for those that ask for it alone (`World::hit_item`).
     pub apart: bool,
+}
+
+#[inline(always)]
+pub(crate) fn splat_xf(m: &Xf) -> Xf8 {
+    Xf8 { x: V3x8::splat(m.x), y: V3x8::splat(m.y), z: V3x8::splat(m.z), o: V3x8::splat(m.o) }
 }
 
 /// Largest change of a unit vector, in the space of the thing, that is no turn.

@@ -1,10 +1,9 @@
 //! From ray hits to the geometry that shading needs, eight at a time.
 
 use crate::mesh::Mesh;
-use crate::world::{Hit, Placed, World};
+use crate::world::{splat_xf, Hit, Placed, World};
 use em_base::simd::{columns8, Normals8, LANES};
-use em_base::{Fx8, V3x8, Xf, Xf8, V3};
-use std::array::from_fn;
+use em_base::{Fx8, V3x8, Xf8, V3};
 
 /// Position, u, normal and v of a vertex: one row that loads in one go.
 pub(crate) type Vertex = [f32; 8];
@@ -121,23 +120,33 @@ impl Contact {
 impl World {
     /// Geometry at eight hits, each at its own shutter time. Every lane must
     /// hold a real hit.
-    #[inline(always)]
+    #[inline]
     pub fn contact(&self, hits: [&Hit; LANES], s: Fx8) -> Contact {
-        let items = hits.map(|h| &self.items[h.item as usize]);
-        let corners = corners(items, hits, s);
+        let i0 = hits[0].item;
+        let same = hits[1].item == i0
+            && hits[2].item == i0
+            && hits[3].item == i0
+            && hits[4].item == i0
+            && hits[5].item == i0
+            && hits[6].item == i0
+            && hits[7].item == i0;
+        let (corners, xf, scale) = if same {
+            self.contact_same(i0, hits, s)
+        } else {
+            self.contact_mixed(hits, s)
+        };
         let [ca, cb, cc] = &corners;
-        let b = Fx8::from_array(from_fn(|l| hits[l].u));
-        let c = Fx8::from_array(from_fn(|l| hits[l].v));
+        let b = Fx8::from_array([hits[0].u, hits[1].u, hits[2].u, hits[3].u, hits[4].u, hits[5].u, hits[6].u, hits[7].u]);
+        let c = Fx8::from_array([hits[0].v, hits[1].v, hits[2].v, hits[3].v, hits[4].v, hits[5].v, hits[6].v, hits[7].v]);
         let a = Fx8::one() - b - c;
         let uv = |k: usize| ca.uv[k].mul_add(a, cb.uv[k].mul_add(b, cc.uv[k] * c));
         let po = ca.p * a + cb.p * b + cc.p * c;
         let no = (ca.n * a + cb.n * b + cc.n * c).norm();
         let (e1, e2) = (cb.p - ca.p, cc.p - ca.p);
-        let ([du1, dv1], [du2, dv2]) = ([0, 1].map(|k| cb.uv[k] - ca.uv[k]), [0, 1].map(|k| cc.uv[k] - ca.uv[k]));
+        let (du1, dv1) = (cb.uv[0] - ca.uv[0], cb.uv[1] - ca.uv[1]);
+        let (du2, dv2) = (cc.uv[0] - ca.uv[0], cc.uv[1] - ca.uv[1]);
         let tangent = (e1 * dv2 - e2 * dv1) * Fx8::one().copysign(du1 * dv2 - du2 * dv1);
 
-        let xf: [Xf; LANES] = from_fn(|l| items[l].at(s.lane(l)));
-        let xf = Xf8::load(xf.each_ref());
         let normals = xf.normals();
         Contact {
             po,
@@ -148,28 +157,176 @@ impl World {
             ng: normals.apply(e1.cross(e2)),
             n: normals.apply(no),
             t: xf.vector(tangent),
-            scale: Fx8::from_array(items.map(|i| i.scale)),
+            scale,
             corners,
             xf,
             normals,
         }
     }
+
+    #[inline(always)]
+    fn contact_same(&self, i0: u32, hits: [&Hit; LANES], s: Fx8) -> ([Corner; 3], Xf8, Fx8) {
+        let it = &self.items[i0 as usize];
+        let verts = it.shape.vertices();
+        let mesh = &it.shape.mesh;
+        let tri = [
+            mesh.tri[hits[0].tri as usize],
+            mesh.tri[hits[1].tri as usize],
+            mesh.tri[hits[2].tri as usize],
+            mesh.tri[hits[3].tri as usize],
+            mesh.tri[hits[4].tri as usize],
+            mesh.tri[hits[5].tri as usize],
+            mesh.tri[hits[6].tri as usize],
+            mesh.tri[hits[7].tri as usize],
+        ];
+        let mut corners = [corner_same(verts, &tri, 0), corner_same(verts, &tri, 1), corner_same(verts, &tri, 2)];
+        if !mesh.motion.is_empty() {
+            deform_same(&mesh.motion, &tri, s, &mut corners);
+        }
+        let xf = if !it.moves() { splat_xf(&it.xf[0]) } else { xf_moving_same(it, s) };
+        (corners, xf, Fx8::splat(it.scale))
+    }
+
+    #[inline(never)]
+    fn contact_mixed(&self, hits: [&Hit; LANES], s: Fx8) -> ([Corner; 3], Xf8, Fx8) {
+        let items: [&Placed; LANES] = [
+            &self.items[hits[0].item as usize],
+            &self.items[hits[1].item as usize],
+            &self.items[hits[2].item as usize],
+            &self.items[hits[3].item as usize],
+            &self.items[hits[4].item as usize],
+            &self.items[hits[5].item as usize],
+            &self.items[hits[6].item as usize],
+            &self.items[hits[7].item as usize],
+        ];
+        let verts: [&[Vertex]; LANES] = [
+            items[0].shape.vertices(),
+            items[1].shape.vertices(),
+            items[2].shape.vertices(),
+            items[3].shape.vertices(),
+            items[4].shape.vertices(),
+            items[5].shape.vertices(),
+            items[6].shape.vertices(),
+            items[7].shape.vertices(),
+        ];
+        let tri = [
+            items[0].shape.mesh.tri[hits[0].tri as usize],
+            items[1].shape.mesh.tri[hits[1].tri as usize],
+            items[2].shape.mesh.tri[hits[2].tri as usize],
+            items[3].shape.mesh.tri[hits[3].tri as usize],
+            items[4].shape.mesh.tri[hits[4].tri as usize],
+            items[5].shape.mesh.tri[hits[5].tri as usize],
+            items[6].shape.mesh.tri[hits[6].tri as usize],
+            items[7].shape.mesh.tri[hits[7].tri as usize],
+        ];
+        let mut corners = [corner_mixed(&verts, &tri, 0), corner_mixed(&verts, &tri, 1), corner_mixed(&verts, &tri, 2)];
+        if items.iter().any(|i| !i.shape.mesh.motion.is_empty()) {
+            deform_mixed(&items, &tri, s, &mut corners);
+        }
+        let any_moves = items[0].moves()
+            || items[1].moves()
+            || items[2].moves()
+            || items[3].moves()
+            || items[4].moves()
+            || items[5].moves()
+            || items[6].moves()
+            || items[7].moves();
+        let xf = if !any_moves {
+            Xf8::load([
+                &items[0].xf[0],
+                &items[1].xf[0],
+                &items[2].xf[0],
+                &items[3].xf[0],
+                &items[4].xf[0],
+                &items[5].xf[0],
+                &items[6].xf[0],
+                &items[7].xf[0],
+            ])
+        } else {
+            xf_moving_mixed(&items, s)
+        };
+        let scale = Fx8::from_array([
+            items[0].scale,
+            items[1].scale,
+            items[2].scale,
+            items[3].scale,
+            items[4].scale,
+            items[5].scale,
+            items[6].scale,
+            items[7].scale,
+        ]);
+        (corners, xf, scale)
+    }
 }
 
-/// Corners of the triangles hit, moved along where a mesh deforms.
 #[inline(always)]
-fn corners(items: [&Placed; LANES], hits: [&Hit; LANES], s: Fx8) -> [Corner; 3] {
-    let tri: [[u32; 3]; LANES] = from_fn(|l| items[l].shape.mesh.tri[hits[l].tri as usize]);
-    let deforms = items.iter().any(|i| !i.shape.mesh.motion.is_empty());
-    [0, 1, 2].map(|k| {
-        let [x, y, z, u, nx, ny, nz, v] = columns8(from_fn(|l| &items[l].shape.vertices()[tri[l][k] as usize]));
-        let mut p = V3x8::new(x, y, z);
-        if deforms {
-            let travel = |l: usize| items[l].shape.mesh.motion.get(tri[l][k] as usize).copied();
-            p = p.madd(V3x8::from_lanes(|l| travel(l).unwrap_or(V3::ZERO)), s);
-        }
-        Corner { p, n: V3x8::new(nx, ny, nz), uv: [u, v] }
-    })
+fn corner_same(verts: &[Vertex], tri: &[[u32; 3]; LANES], k: usize) -> Corner {
+    let [x, y, z, u, nx, ny, nz, v] = columns8([
+        &verts[tri[0][k] as usize],
+        &verts[tri[1][k] as usize],
+        &verts[tri[2][k] as usize],
+        &verts[tri[3][k] as usize],
+        &verts[tri[4][k] as usize],
+        &verts[tri[5][k] as usize],
+        &verts[tri[6][k] as usize],
+        &verts[tri[7][k] as usize],
+    ]);
+    Corner { p: V3x8::new(x, y, z), n: V3x8::new(nx, ny, nz), uv: [u, v] }
+}
+
+#[inline(always)]
+fn corner_mixed(verts: &[&[Vertex]; LANES], tri: &[[u32; 3]; LANES], k: usize) -> Corner {
+    let [x, y, z, u, nx, ny, nz, v] = columns8([
+        &verts[0][tri[0][k] as usize],
+        &verts[1][tri[1][k] as usize],
+        &verts[2][tri[2][k] as usize],
+        &verts[3][tri[3][k] as usize],
+        &verts[4][tri[4][k] as usize],
+        &verts[5][tri[5][k] as usize],
+        &verts[6][tri[6][k] as usize],
+        &verts[7][tri[7][k] as usize],
+    ]);
+    Corner { p: V3x8::new(x, y, z), n: V3x8::new(nx, ny, nz), uv: [u, v] }
+}
+
+#[cold]
+#[inline(never)]
+fn deform_same(motion: &[V3], tri: &[[u32; 3]; LANES], s: Fx8, corners: &mut [Corner; 3]) {
+    for k in 0..3 {
+        corners[k].p = corners[k].p.madd(V3x8::from_lanes(|l| motion[tri[l][k] as usize]), s);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn deform_mixed(items: &[&Placed; LANES], tri: &[[u32; 3]; LANES], s: Fx8, corners: &mut [Corner; 3]) {
+    for k in 0..3 {
+        let travel = |l: usize| items[l].shape.mesh.motion.get(tri[l][k] as usize).copied().unwrap_or(V3::ZERO);
+        corners[k].p = corners[k].p.madd(V3x8::from_lanes(travel), s);
+    }
+}
+
+#[inline(never)]
+fn xf_moving_same(it: &Placed, s: Fx8) -> Xf8 {
+    let t = s.to_array();
+    let at = [it.at(t[0]), it.at(t[1]), it.at(t[2]), it.at(t[3]), it.at(t[4]), it.at(t[5]), it.at(t[6]), it.at(t[7])];
+    Xf8::load([&at[0], &at[1], &at[2], &at[3], &at[4], &at[5], &at[6], &at[7]])
+}
+
+#[inline(never)]
+fn xf_moving_mixed(items: &[&Placed; LANES], s: Fx8) -> Xf8 {
+    let t = s.to_array();
+    let at = [
+        items[0].at(t[0]),
+        items[1].at(t[1]),
+        items[2].at(t[2]),
+        items[3].at(t[3]),
+        items[4].at(t[4]),
+        items[5].at(t[5]),
+        items[6].at(t[6]),
+        items[7].at(t[7]),
+    ];
+    Xf8::load([&at[0], &at[1], &at[2], &at[3], &at[4], &at[5], &at[6], &at[7]])
 }
 
 #[cfg(test)]
@@ -258,5 +415,70 @@ mod tests {
         let h = w.hit(Ray { o: v3(0.3, 5.0, -0.9), d: -V3::Y, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
         let c = w.contact([&h; 8], Fx8::zero());
         assert!((c.slope(0).lane(3) - v3(3.0, 0.0, 0.5)).len() < 1e-4 && (c.slope(1).lane(3) - v3(0.0, 0.0, -2.0)).len() < 1e-4);
+    }
+
+    /// Same-item and mixed-item contact paths agree lane for lane across still,
+    /// swaying, turning and deforming items.
+    #[test]
+    fn same_and_mixed_contacts_match_exactly() {
+        let ball = shapes::sphere(1.0, 20);
+        let mut swell = ball.clone();
+        swell.motion = ball.p.iter().map(|&p| p * 0.25).collect();
+        let s_still = Arc::new(Shape::new(ball));
+        let s_deform = Arc::new(Shape::new(swell));
+        let base = Xf::rotate(V3::Y, 0.3) * Xf::scale(v3(1.2, 0.9, 1.1));
+        let items = vec![
+            Placed::new(s_still.clone(), Xf::translate(v3(-6.0, 0.0, 0.0)) * base, Xf::translate(v3(-6.0, 0.0, 0.0)) * base),
+            Placed::new(s_still.clone(), Xf::translate(v3(-2.0, 0.0, 0.0)) * base, Xf::translate(v3(-2.0, 0.4, 0.0)) * base),
+            Placed::new(
+                s_still.clone(),
+                Xf::translate(v3(2.0, 0.0, 0.0)) * base,
+                Xf::translate(v3(2.0, 0.0, 0.0)) * Xf::rotate(V3::Z, 0.8) * base,
+            ),
+            Placed::new(s_deform, Xf::translate(v3(6.0, 0.0, 0.0)) * base, Xf::translate(v3(6.0, 0.0, 0.0)) * base),
+        ];
+        let w = World::new(items);
+        let mut r = Rng::new(19);
+        let mut per_item: [Vec<(Hit, f32)>; 4] = Default::default();
+        for item in 0..4 {
+            let cx = item as f32 * 4.0 - 6.0;
+            while per_item[item].len() < 8 {
+                let s = r.f();
+                let o = v3(cx + r.range(-0.6, 0.6), r.range(-0.6, 0.6), 5.0);
+                let h = w.hit(Ray { o, d: -V3::Z, tmin: 0.0, tmax: f32::INFINITY }, s);
+                if h.item == item as u32 {
+                    per_item[item].push((h, s));
+                }
+            }
+        }
+        let batches: [[&Hit; 8]; 2] = [
+            std::array::from_fn(|l| &per_item[l % 4][l / 4].0),
+            std::array::from_fn(|l| &per_item[if l % 2 == 0 { 0 } else { 3 }][l / 2].0),
+        ];
+        let times: [Fx8; 2] = [
+            Fx8::from_array(std::array::from_fn(|l| per_item[l % 4][l / 4].1)),
+            Fx8::from_array(std::array::from_fn(|l| per_item[if l % 2 == 0 { 0 } else { 3 }][l / 2].1)),
+        ];
+        for (mixed_h, mixed_s) in batches.into_iter().zip(times) {
+            let mixed = w.contact(mixed_h, mixed_s);
+            for l in 0..8 {
+                let single = w.contact([mixed_h[l]; 8], Fx8::splat(mixed_s.lane(l)));
+                for (a, b) in [
+                    (mixed.p.lane(l), single.p.lane(l)),
+                    (mixed.po.lane(l), single.po.lane(l)),
+                    (mixed.n.lane(l), single.n.lane(l)),
+                    (mixed.ng.lane(l), single.ng.lane(l)),
+                    (mixed.no.lane(l), single.no.lane(l)),
+                    (mixed.t.lane(l), single.t.lane(l)),
+                ] {
+                    assert_eq!(a.x.to_bits(), b.x.to_bits());
+                    assert_eq!(a.y.to_bits(), b.y.to_bits());
+                    assert_eq!(a.z.to_bits(), b.z.to_bits());
+                }
+                assert_eq!(mixed.u.lane(l).to_bits(), single.u.lane(l).to_bits());
+                assert_eq!(mixed.v.lane(l).to_bits(), single.v.lane(l).to_bits());
+                assert_eq!(mixed.scale.lane(l).to_bits(), single.scale.lane(l).to_bits());
+            }
+        }
     }
 }
