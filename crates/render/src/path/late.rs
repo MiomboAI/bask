@@ -199,7 +199,7 @@ pub struct Come {
     /// the first rough surface, straight or by way of glass and mirrors that beams
     /// have been sent through. Place after place of `Steps`. From outside only what
     /// is seen itself and what glass gathers of the sun: daylight comes from all
-    /// sides and is noisy. So is light that nobody could ask for.
+    /// sides and is noisy. So is what a path comes upon only later.
     pub edges: Vec<Edge>,
     /// How far that from surfaces may be off by chance: the variance of its mean, added
     /// up over colours.

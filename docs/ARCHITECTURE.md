@@ -280,8 +280,8 @@ of use, as with `Settings::exact`. Roulette goes on as ever if lamps go on, but
 spares what comes late if they go out: after that there is no other light. What
 comes straight from a lamp or from something that glows, through glass and by mirrors
 too, is kept as a list of its own (`path/late::Edge`), since its edge is what the film
-is about; but only what a path could have asked for: what it finds by chance would be
-white dots. Lamps far out of focus are drawn as ever, each in the steps in which its
+is about; what a path comes upon only later, thrown back by the glass around a lamp, is
+not, for few do, and it would be white dots. Lamps far out of focus are drawn as ever, each in the steps in which its
 light comes (`late::discs`). And here a path does not end at a lamp: one that is out is
 a thing like others, of white glass (`opal`) unless its line names a material.
 
@@ -535,7 +535,10 @@ picture by itself is not packed, and has nothing to be merged with.
 Light on its way has a filter of its own (`denoise/sieve`). All pictures of such a
 film are sums over the same paths, so its noise stands still, and the one with
 all light in it knows best what belongs together: it tells the weights, once, and
-every moment goes through the same ones. Light straight from a lamp does not go
+every moment goes through the same ones. Light that few paths find is first brought down
+to what the pixels around it have (as `outlier` does it for other pictures), and how
+unsure a pixel is these tell too: one that found nothing seems to be sure of it, and
+would stay a dark stain. Light straight from a lamp does not go
 through it moment by moment. Only the end of it does, when all has come, by as much as
 its paths differ: with thirty lamps in a room every pixel has asked others. Which part
 of that is there by now a pixel tells from its own paths, so edges do not move. And

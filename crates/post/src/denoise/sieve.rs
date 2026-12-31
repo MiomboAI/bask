@@ -28,19 +28,32 @@ struct Way {
     same: f32,
     /// Whether pixels on outlines are mended.
     mends: bool,
+    /// Whether sparks are taken out.
+    calms: bool,
+    /// How far off light is by chance is told by the pixels around too, in so many rounds:
+    /// one that has not found what few do seems to know very well that there is nothing.
+    /// But in a shadow light is not as unsure as beside it.
+    doubts: usize,
 }
 
 /// For `Kind::Air`, `Kind::Body` and `Kind::Gloss`, whose reflections are finer.
 const WAYS: [Way; 3] = [
-    Way { rounds: 6, noise: 4.0, same: 0.02, mends: true },
-    Way { rounds: 6, noise: 4.0, same: 0.02, mends: true },
-    Way { rounds: 4, noise: 3.0, same: 0.02, mends: true },
+    Way { rounds: 6, noise: 4.0, same: 0.02, mends: true, calms: true, doubts: 3 },
+    Way { rounds: 6, noise: 4.0, same: 0.02, mends: true, calms: true, doubts: 3 },
+    Way { rounds: 4, noise: 3.0, same: 0.02, mends: true, calms: true, doubts: 3 },
 ];
+/// A pixel may be so many times as bright as all but `RANK` of those up to `NEXT` from it.
+/// Light that hardly any path finds is a spark otherwise, and as nothing around it is like
+/// it, it would stay. Light with an edge is spared: that of a lamp in a glass is as small.
+const GAIN: f32 = 1.5;
+const RANK: usize = 5;
+const NEXT: usize = 3;
+
 /// For `Kind::BodyEdge` and `Kind::GlossEdge`. Of these it is known well how far they are
 /// off, and mostly that is next to nothing: shadows stay as sharp as they are.
 const EDGES: [Way; 2] = [
-    Way { rounds: 5, noise: 3.0, same: 0.002, mends: true },
-    Way { rounds: 4, noise: 3.0, same: 0.002, mends: true },
+    Way { rounds: 5, noise: 3.0, same: 0.002, mends: true, calms: false, doubts: 0 },
+    Way { rounds: 4, noise: 3.0, same: 0.002, mends: true, calms: false, doubts: 0 },
 ];
 /// How soon surfaces that face other ways are left out.
 const FACING: f32 = 48.0;
@@ -62,6 +75,8 @@ const TAPS: usize = 9;
 
 /// Weights for the light of one kind.
 struct Mesh {
+    /// The part of its light that a pixel may keep; nothing if that is all of it.
+    keep: Vec<f32>,
     /// By rounds: how far apart neighbours are, and for every line the weights of
     /// the first tap, then of the next.
     rounds: Vec<(usize, Vec<f32>)>,
@@ -189,6 +204,20 @@ impl Guides {
         g
     }
 
+    /// Weights of neighbours by that alone.
+    fn alike(&self, step: usize, w: usize, h: usize) -> Vec<f32> {
+        let rows = par::map(h, |y| {
+            let mut row = vec![0.0; TAPS * w];
+            for x in 0..w {
+                around(x, y, step, w, h).for_each(|n| row[n.tap * w + x] = n.near * (-self.apart(y * w + x, n.at, n.off)).exp());
+                let sum: f32 = (0..TAPS).map(|t| row[t * w + x]).sum();
+                (0..TAPS).for_each(|t| row[t * w + x] /= sum);
+            }
+            row
+        });
+        rows.concat()
+    }
+
     /// How little the pixels `i` and `k` have in common, `k` lying `(dx, dy)`
     /// from `i`.
     fn apart(&self, i: usize, k: usize, (dx, dy): (f32, f32)) -> f32 {
@@ -200,6 +229,20 @@ impl Guides {
     }
 }
 
+/// Which part of its light the pixel `(x, y)` may keep.
+fn believed(light: &[f32], x: usize, y: usize, w: usize, h: usize) -> f32 {
+    let mut top = [0.0f32; RANK + 1];
+    for b in y.saturating_sub(NEXT)..(y + NEXT + 1).min(h) {
+        for a in (x.saturating_sub(NEXT)..(x + NEXT + 1).min(w)).filter(|a| (*a, b) != (x, y)) {
+            let mut v = light[b * w + a];
+            for t in &mut top {
+                (*t, v) = (t.max(v), t.min(v));
+            }
+        }
+    }
+    (GAIN * top[RANK] / light[y * w + x].max(1e-30)).min(1.0)
+}
+
 impl Mesh {
     fn new([w, h]: [usize; 2], way: &Way, light: &[V3], met: &[V3], shown: &[V3], var: &[f32], guides: &Guides) -> Mesh {
         let n = w * h;
@@ -208,6 +251,16 @@ impl Mesh {
         let bright: Vec<f32> = met.iter().map(|m| m.luma().max(BLACK)).collect();
         let mut now: Vec<f32> = (0..n).map(|i| light[i].luma() / bright[i]).collect();
         let mut var: Vec<f32> = (0..n).map(|i| var[i] / 3.0 / bright[i].powi(2)).collect();
+        let keep = if way.calms { by_lines(w, h, |x, y| believed(&now, x, y, w, h)) } else { vec![] };
+        for ((now, var), keep) in now.iter_mut().zip(&mut var).zip(&keep) {
+            (*now, *var) = (*now * keep, *var * keep * keep);
+        }
+        let own = var.clone();
+        for step in (0..way.doubts).map(|r| 1usize << r) {
+            var = pass(&guides.alike(step, w, h), &var, w, h, step, |v| v);
+        }
+        // A spark knows best how unsure it is.
+        var.iter_mut().zip(&own).for_each(|(v, own)| *v = v.max(*own));
         let mut met = planes(met);
         let mut rounds = vec![];
         // What is black says little, and that loudly.
@@ -257,7 +310,7 @@ impl Mesh {
         }
         let shown = planes(shown);
         let over = from_fn(|c| shown[c].iter().zip(&met[c]).map(|(s, m)| if *m > 0.0 { s / m } else { 0.0 }).collect());
-        Mesh { rounds, over }
+        Mesh { keep, rounds, over }
     }
 
     /// The light of pixel `i`, on the surface that it shows, if that averaged is `light`.
@@ -268,6 +321,7 @@ impl Mesh {
 
     fn filter(&self, light: Plane3, w: usize, h: usize) -> Plane3 {
         let mut light = light;
+        light.iter_mut().for_each(|c| c.iter_mut().zip(&self.keep).for_each(|(c, keep)| *c *= keep));
         for (step, weights) in &self.rounds {
             light = light.map(|c| pass(weights, &c, w, h, *step, |v| v));
         }
@@ -420,6 +474,31 @@ mod tests {
         };
         for lit in [true, false] {
             assert!(off(&now, lit) < 0.2 * off(&noisy, lit), "{} after {}, lit: {lit}", off(&now, lit), off(&noisy, lit));
+        }
+    }
+
+    /// Light that one pixel in three has found, and one in two hundred in heaps, with nothing
+    /// to tell those that have not: no dark stains are left, no sparks, and little is lost.
+    #[test]
+    fn what_few_have_found_is_there_for_all() {
+        let (mut f, clean, _) = corner();
+        let n = W * H;
+        let luck = |i: usize| unit(combine(5, i as u32));
+        let found = |i: usize| if luck(i) < 0.005 { 60.0 } else if luck(i) < 0.35 { 1.0 / 0.35 } else { 0.0 };
+        let noisy: Vec<V3> = clean.iter().enumerate().map(|(i, c)| *c * found(i)).collect();
+        f.lit[0].var = (0..n).map(|i| 3.0 * noisy[i].x.powi(2)).collect();
+        let none = || vec![V3::ZERO; n];
+        let of = |body: Vec<V3>| -> Moment { [vec![], body, vec![], none(), none(), none()] };
+        let sieve = Sieve::new(&f, &of(noisy.clone()), &[vec![0.0; n], vec![0.0; n]], &of(none()));
+        let all = sieve.clean(&of(noisy), false, |_| false);
+        let [left, right] = [true, false].map(|left| {
+            let of: Vec<f32> = (0..n).filter(|i| (i % W < W / 2) == left).map(|i| all[i].x / clean[i].x).collect();
+            let mean = of.iter().sum::<f32>() / of.len() as f32;
+            (mean, of.iter().map(|v| (v / mean - 1.0).abs()).fold(0.0, f32::max))
+        });
+        println!("{left:?} {right:?}");
+        for (mean, most) in [left, right] {
+            assert!((0.8..1.1).contains(&mean) && most < 0.4, "{mean} on average, and up to {most} off that");
         }
     }
 }

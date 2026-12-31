@@ -382,9 +382,9 @@ impl Paths {
     fn add_parts(&mut self, i: usize, parts: &[V3; PARTS], way: f32) {
         self.light.iter_mut().zip(parts).for_each(|(sum, light)| sum[i] += *light);
         if let Some(log) = &mut self.log {
-            // What only few paths come upon, as nobody could ask for it, would be white
-            // dots if it were not evened out.
-            let edge = self.body_share[i].is_none() || way != ALWAYS && log.straight(i) && self.pdf[i] != -SURE;
+            // What a path comes upon later, thrown back by glass around a lamp, was found by few,
+            // and would be white dots if it were not evened out.
+            let edge = self.body_share[i].is_none() || way != ALWAYS && log.straight(i);
             log.note(i, parts, way, edge);
         }
     }

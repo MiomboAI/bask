@@ -157,15 +157,15 @@ fn what_glows_throws_an_edge_like_a_lamp() {
 fn what_is_found_by_chance_has_no_edge() {
     const SIDE: usize = 64;
     // Not in the middle, or all that the glass throws back would end on the lamp.
-    let (light, lamp) = bulb(v3(0.0, 26.4, 0.0), 1.0);
+    let (light, lamp) = bulb(v3(0.0, 36.0, 0.0), 1.0);
     let glass = material(&[(Slot::Rough, 0.0), (Slot::Clear, 1.0)], |m| m.thin = true);
     let scene = Scene {
-        items: vec![item(shapes::plane(300.0, 300.0), matte([0.5; 3]), 1), item(at(shapes::sphere(3.0, 64), v3(0.0, 25.0, 0.0)), glass, 2), lamp],
+        items: vec![item(shapes::plane(300.0, 300.0), matte([0.5; 3]), 1), item(at(shapes::sphere(8.0, 64), v3(0.0, 32.0, 0.0)), glass, 2), lamp],
         lights: vec![light],
         camera: Camera { focal: 35.0, ..camera(v3(0.0, 40.0, 60.0), v3(0.0, 0.0, 0.0), V3::Y) },
         ..Scene::default()
     };
-    let l = shoot(&scene, &set(SIDE, SIDE, 64), &gate(&scene, 0.5, 20));
+    let l = shoot(&scene, &set(SIDE, SIDE, 128), &gate(&scene, 0.5, 20));
     let all = l.begin().standing();
     let light = edged(&all);
     let mut dots = 0;
