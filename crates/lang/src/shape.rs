@@ -218,6 +218,7 @@ impl Builder<'_> {
         if self.cache.shapes.holds(more) {
             return Ok(());
         }
+        self.refused += 1;
         Err(format!("with this the shot comes to more than {} triangles: {otherwise}", limits::TRIANGLES))
     }
 
@@ -319,7 +320,8 @@ fn at_site(i: Input, s: &Sites, k: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build::Library;
+    use crate::build::{Library, Names};
+    use crate::parse::parse;
     use crate::{Cache, Film};
     use std::collections::HashSet;
 
@@ -351,6 +353,19 @@ mod tests {
         // In another colour it is the same shape, and with a part that leans it is not.
         assert_eq!(made("two\ntwo c green at 3,0\ntwo c navy at 6,0").1, 1);
         assert_eq!(made("two\ntwo lean 5 at 3,0\ntwo at 6,0").1, 2);
+    }
+
+    #[test]
+    fn a_loop_ends_where_there_is_no_more_room() {
+        let film = Film::compile("void\nball 1\nshot 1s").unwrap();
+        let mut cache = film.stage(0, Cache::default()).unwrap().cache;
+        let (lib, one) = (Library::default(), cache.shapes.held);
+        let mut b = Builder::new(&lib, &mut cache);
+        b.room_to_sow(limits::TRIANGLES - 4 * one).unwrap();
+        let loops = parse("for i 9\n  for j 1000\n    ball 1+i+.001*j\nball 5", 0).unwrap();
+        let made = b.block(&loops, None, &mut Names::new());
+        assert_eq!((b.refused, b.errors.len()), (2, 2), "one for the loops and one for the last ball");
+        assert!((2..=4).contains(&made.pieces.len()), "{}", made.pieces.len());
     }
 
     #[test]

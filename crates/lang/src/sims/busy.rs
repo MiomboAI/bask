@@ -61,7 +61,7 @@ impl Builder<'_> {
         (self.cache.shapes, self.cache.coarse) = (cache.shapes.clone(), cache.coarse);
         let (errors, deferred) = (take(&mut self.errors), take(&mut self.deferred));
         let (worn, standing) = (self.worn.clone(), self.standing.clone());
-        let (things, rounds) = (self.things, self.rounds);
+        let (things, rounds, refused) = (self.things, self.rounds, self.refused);
         self.busy.foreseen = true;
         for i in 1..n {
             copy(self, i);
@@ -70,7 +70,7 @@ impl Builder<'_> {
             }
         }
         let all = replace(&mut self.busy, busy);
-        (self.things, self.rounds) = (things, rounds);
+        (self.things, self.rounds, self.refused) = (things, rounds, refused);
         (self.worn, self.standing) = (worn, standing);
         (self.errors, self.deferred) = (errors, deferred);
         *self.cache = cache;

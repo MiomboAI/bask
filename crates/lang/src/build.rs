@@ -191,6 +191,8 @@ pub struct Builder<'a> {
     /// many times loops have gone round.
     pub(crate) things: usize,
     pub(crate) rounds: usize,
+    /// How many shapes there was no room for.
+    pub(crate) refused: usize,
     pub(crate) busy: Busy,
     /// The line of the author for whose sake the library is at work, and what
     /// that makes.
@@ -229,7 +231,7 @@ const FUSE_LIMIT: usize = 300_000;
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
         let (env, skin) = (Env::default(), Skin::default());
-        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![], things: 0, rounds: 0, busy: Busy::default(), author: None }
+        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![], things: 0, rounds: 0, refused: 0, busy: Busy::default(), author: None }
     }
 
     pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s str>) -> String {
@@ -358,8 +360,10 @@ impl<'a> Builder<'a> {
                     Some(n) => return err(s.span, format!("for {var} {}: it goes from 0 to {} times", told(n), limits::THINGS)),
                     None => return err(s.span, format!("for {var} N: N is how many times, not {}", n.what())),
                 };
+                let refused = self.refused;
                 for i in 0..n {
-                    if self.is_full() {
+                    // Where one round found no room, those after it find none.
+                    if self.is_full() || self.refused > refused {
                         break;
                     }
                     self.rounds += 1;
