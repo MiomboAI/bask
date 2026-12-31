@@ -141,6 +141,29 @@ pub fn fillet(pts: &[P2], r: f32, closed: bool) -> Rounded {
     Rounded { p: out, short }
 }
 
+/// Where two sides of an outline cross, if any do. Touching is no crossing.
+pub fn crossing(p: &[P2], closed: bool) -> Option<P2> {
+    let sides: Vec<(P2, P2)> = (0..p.len().saturating_sub(!closed as usize)).map(|i| (p[i], p[(i + 1) % p.len()])).collect();
+    // How far to the left of a side a point lies.
+    let left = |(a, b): (P2, P2), q: P2| {
+        let (way, to) = (norm(sub(b, a)), sub(q, a));
+        way.0 * to.1 - way.1 * to.0
+    };
+    // What parts by less than a thousandth of the whole runs side by side: a
+    // circle by a formula that goes on a little after once around.
+    let wide = |of: fn(&P2) -> f32| p.iter().map(of).fold(f32::NEG_INFINITY, f32::max) - p.iter().map(of).fold(f32::INFINITY, f32::min);
+    let least = 1e-3 * wide(|q| q.0).max(wide(|q| q.1));
+    let parted = |a: f32, b: f32| a.min(b) < -least && a.max(b) > least;
+    sides.iter().enumerate().find_map(|(i, &side)| {
+        sides[..i].iter().find_map(|&other| {
+            let (from, to) = (left(other, side.0), left(other, side.1));
+            let cross = parted(from, to) && parted(left(side, other.0), left(side, other.1));
+            let (t, d) = (from / (from - to), sub(side.1, side.0));
+            cross.then(|| (side.0.0 + d.0 * t, side.0.1 + d.1 * t))
+        })
+    })
+}
+
 /// Turn an open outer profile (axis at the bottom, out, up to the rim) into a
 /// closed wall of thickness `t` with a rounded rim, ending back on the axis.
 /// A profile that begins away from the axis has no floor: its wall is open at
@@ -342,6 +365,25 @@ mod tests {
         // Round all the way: a square becomes a circle.
         let p = fillet(&[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)], 1.0, true).p;
         assert!(p.len() >= 40 && p.iter().all(|q| (len(*q) - 1.0).abs() < 1e-5) && p.first() != p.last());
+    }
+
+    #[test]
+    fn an_outline_tells_where_it_crosses_itself() {
+        let bow = [(0.0, 0.0), (4.0, 4.0), (4.0, 0.0), (0.0, 4.0)];
+        assert!(crossing(&bow, true).is_some_and(|at| len(sub(at, (2.0, 2.0))) < 1e-5));
+        // Only the side that closes it does.
+        let hook = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (2.0, 2.0), (2.0, 0.5), (3.0, 1.0)];
+        assert_eq!(crossing(&hook, false), None);
+        assert!(crossing(&hook, true).is_some_and(|at| len(sub(at, (2.0, 2.0 / 3.0))) < 1e-5));
+        // Corners in order, a slit there and back, a corner on a side, and a
+        // circle that is more than one.
+        let square = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+        let slit = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (2.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+        let touch = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (2.0, 0.0), (0.0, 4.0)];
+        let circle: Vec<P2> = (0..200).map(|i| (6.3 * i as f32 / 199.0).sin_cos()).map(|(s, c)| (5.0 + 3.0 * c, 3.0 * s)).collect();
+        for p in [&square[..], &slit, &touch, &circle, &[]] {
+            assert_eq!(crossing(p, true), None, "{p:?}");
+        }
     }
 
     #[test]

@@ -39,6 +39,7 @@ pub const FORMS: &[Prim] = &[
             if a.holes.iter().any(|h| h.sunk.is_some()) {
                 return Err("what is carried along a way has no top for the head of a screw: sunk goes with box, cyl and extrude".into());
             }
+            a.uncrossed(open(&outline), true)?;
             let outline = a.rounded(open(&outline), a.num("corner"), true)?;
             let path: Vec<(V3, f32)> = path.into_iter().map(|[x, y, z, k]| (v3(x, y, z), k.max(0.0))).collect();
             let reach = outline.iter().map(|p| p.0.hypot(p.1)).fold(0.0, f32::max);
@@ -71,7 +72,8 @@ pub const FORMS: &[Prim] = &[
             if levels.len() < 2 || levels.iter().all(|l| l.1.len() < 3) {
                 return Err("loft goes from outline to outline, or to a tip: x,y,z for each corner, and those of one outline have the same y".into());
             }
-            for (_, o) in levels.iter_mut().filter(|l| l.1.len() > 2) {
+            for (y, o) in levels.iter_mut().filter(|l| l.1.len() > 2) {
+                a.uncrossed(open(o), true).map_err(|e| format!("at height {}, {e}", told(*y)))?;
                 *o = a.rounded(open(o), a.num("corner"), true)?;
             }
             loft(&levels, a.on("smooth")).map_err(|k| format!("the outline at height {} crosses itself", told(levels[k].0)))

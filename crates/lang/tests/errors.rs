@@ -85,6 +85,25 @@ fn a_rounding_that_finds_no_room_is_told() {
 }
 
 #[test]
+fn an_outline_that_crosses_itself_is_told() {
+    let films = [
+        ("extrude 0,0 4,4 4,0 0,4 height 1", "the outline crosses itself at 2,2: give its points in order"),
+        ("extrude 0,0 4,4 4,0 0,4 height 1 smooth", "crosses itself at 2,2"),
+        ("lathe 0,0 3,0 1,3 3,3 1,0 0,1", "crosses itself at 2,1.5"),
+        ("lathe 1,0 4,0 4,2 2,2 2,.2 3,1", "crosses itself at 2,0.5"),
+        ("sweep 0,0 4,4 4,0 0,4 0,0,0 9,0,0", "the outline crosses itself at 2,2: give its points in order"),
+        ("loft 0,0,0 4,0,4 4,0,0 0,0,4 0,3,0", "at height 0, the outline crosses itself at 2,2: give its points in order"),
+    ];
+    for (line, what) in films {
+        let e = told(&format!("void\n{line}\nshot 2s"));
+        assert!(e.len() == 1 && e[0].0 == 2 && e[0].1.contains(what), "{line}: {e:?}");
+    }
+    for right in ["extrude 0,0 4,0 4,4 0,4 height 1", "lathe 0,0 3,0 1,1 1,3 3,3 0,4", "lathe 1,0 4,0 4,2 2,2 2,.6 3,1"] {
+        assert_eq!(told(&format!("void\n{right}\nshot 2s")), [], "{right}");
+    }
+}
+
+#[test]
 fn a_right_film_has_nothing_to_tell() {
     assert!(told("table\n  mug\nlight left\nshot 2s close on mug").is_empty());
 }

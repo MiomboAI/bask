@@ -11,7 +11,7 @@ use crate::solid::Functions;
 use crate::value::Val;
 use em_base::{v3, Xf, V3};
 use em_field::Program;
-use em_geo::profile::{fillet, pieces, shell, spline, spline3, unseen, Rounded, P2};
+use em_geo::profile::{crossing, fillet, pieces, shell, spline, spline3, unseen, Rounded, P2};
 use em_geo::beads::{self, Bead};
 use em_geo::shapes::{self, Seat};
 use em_geo::Mesh;
@@ -107,6 +107,13 @@ impl Args {
             .iter()
             .map(|p| if p.len() == 2 { Ok((p[0], p[1])) } else { Err("points here are pairs: x,y".to_string()) })
             .collect()
+    }
+    /// An outline that crosses itself has no inside.
+    pub(crate) fn uncrossed(&self, p: &[P2], closed: bool) -> Result<(), String> {
+        match self.asked.then(|| crossing(p, closed)).flatten() {
+            Some((x, y)) => Err(format!("the outline crosses itself at {},{}: give its points in order, once around", told(x), told(y))),
+            None => Ok(()),
+        }
     }
     /// An outline with its corners rounded by `r`, if they have room for that. The
     /// usual rounding, which nobody asked for, takes what there is.
@@ -379,15 +386,17 @@ pub const PRIMS: &[Prim] = &[
                 return Err(format!("{},{} lies beyond the axis: a point of a lathe is how far from it, 0 or more, and how high", told(*r), told(*y)));
             }
             p.iter_mut().for_each(|q| q.0 = q.0.max(0.0));
+            // Away from the axis at both ends it is the section of a ring.
+            let ring = a.num("shell") <= 0.0 && p.len() > 2 && p[0].0.min(p[p.len() - 1].0) > 1e-3;
+            a.uncrossed(&p, ring)?;
             if a.on("smooth") {
                 let raw: Vec<[f32; 2]> = p.iter().map(|p| [p.0, p.1]).collect();
                 p = spline(&raw, 12).into_iter().map(|[r, y]| (r.max(0.0), y)).collect();
             }
-            let (round, first, last) = (a.num("round"), p[0], p[p.len() - 1]);
+            let round = a.num("round");
             if a.num("shell") > 0.0 {
                 p = shell(&a.rounded(&p, round, false)?, a.num("shell"));
-            } else if p.len() > 2 && first.0.min(last.0) > 1e-3 {
-                // Away from the axis at both ends it is the section of a ring.
+            } else if ring {
                 p = a.ring(&p, round)?;
             } else {
                 p = a.rounded(&p, round, false)?;
@@ -404,6 +413,7 @@ pub const PRIMS: &[Prim] = &[
             if p.len() < 3 {
                 return Err("extrude needs at least three x,z points".into());
             }
+            a.uncrossed(&p, true)?;
             if a.on("smooth") {
                 let n = p.len();
                 let raw: Vec<[f32; 2]> = (0..n + 5).map(|i| p[(i + n - 2) % n]).map(|q| [q.0, q.1]).collect();
