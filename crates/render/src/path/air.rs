@@ -87,7 +87,7 @@ pub(crate) fn air_ahead(r: &Prepared, set: &Settings, which: Range<usize>) -> Ve
         let len = if hit.t.is_finite() { hit.t } else { r.haze_ahead(h, p.o[i], p.d[i]) };
         let way = Way::new(h, p.o[i], p.d[i], len);
         let mut rng = Rng::new(combine(p.seed[i], p.index[i]));
-        let (t, _, near) = way.points(along(&mut rng));
+        let (t, near) = way.positions(along(&mut rng));
         let (at, t) = (way.at(t).to_lanes(), t.to_array());
         out.extend((0..LANES).map(|l| Aired { p: at[l], within: way.within(near.lane(l), r.haze_high()), s: p.s[i], cell: place(at[l], t[l], from_fn(|_| rng.f())) }));
     }
@@ -270,7 +270,10 @@ impl Tracer<'_> {
             return;
         }
         let d: [V3; LANES] = from_fn(|l| at(l).at.phase.sample(at(l).d, rngs[l].f(), rngs[l].f()));
-        let (sky, pdf) = lit.sky(V3x8::from_lanes(|l| d[l]), Fx8::splat(0.02), motes.len());
+        // Match the coarsest already-painted dome map (256 around, ~0.0245 rad)
+        // so diffuse haze scattering reuses level-0 tiles rather than painting
+        // a finer cloud level across the whole hemisphere.
+        let (sky, pdf) = lit.sky(V3x8::from_lanes(|l| d[l]), Fx8::splat(0.025), motes.len());
         let (sky, pdf) = (sky.to_lanes(), pdf.to_array());
         for (l, m) in motes.iter().enumerate().filter(|(l, m)| m.ahead.1 && sky[*l] != V3::ZERO) {
             let passed = m.at.phase.of(m.d.dot(d[l]));

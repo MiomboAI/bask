@@ -1,7 +1,6 @@
 //! Light in the air: phase functions and haze.
 
-use em_base::{v3, Fx8, V3x8, V3};
-use em_field::noise::fbm;
+use em_base::{v3, Fx8, Ix8, V3x8, V3};
 use em_scene::Haze;
 use std::f32::consts::{PI, TAU};
 
@@ -280,11 +279,26 @@ impl Way {
         }
     }
 
+    /// Distances and optical depths of points along the way, without computing
+    /// throughput weights or wisp noise.
+    pub fn positions(&self, u: Fx8) -> (Fx8, Fx8) {
+        let total = 1.0 - (-self.e * self.depth).exp();
+        if total <= 0.0 {
+            return (Fx8::zero(), Fx8::zero());
+        }
+        let target = -(Fx8::one() - u * total).ln() * (1.0 / self.e);
+        let t = crossed(self.thins, target * (1.0 / self.depth.max(1e-20))) * self.len;
+        (t, target * self.e)
+    }
+
     /// Points on the way, one for every `u` in [0, 1), where the haze scatters
     /// most: how far they are, the throughput for light that it scatters there to
     /// the start, and the optical depth up to there.
     pub fn points(&self, u: Fx8) -> (Fx8, V3x8, Fx8) {
         let total = 1.0 - (-self.e * self.depth).exp();
+        if total <= 0.0 {
+            return (Fx8::zero(), V3x8::zero(), Fx8::zero());
+        }
         let inv_e = 1.0 / self.e;
         let target = -(Fx8::one() - u * total).ln() * inv_e;
         let t = crossed(self.thins, target * (1.0 / self.depth.max(1e-20))) * self.len;
@@ -307,13 +321,67 @@ impl Way {
         }
         let fine = self.e / WISP;
         let q = (p - V3x8::splat(self.drift)) * V3x8::splat(v3(fine, fine * FLAT, fine));
-        let more = fbm::<false>(q, Fx8::zero(), LAYERS, FINER).v * (self.wisps / SPREAD);
+        let more = wisp_fbm(q) * (self.wisps / SPREAD);
         (more + 1.0).max(Fx8::splat(0.1))
     }
 
     pub fn at(&self, t: Fx8) -> V3x8 {
         V3x8::splat(self.o) + V3x8::splat(self.d) * t
     }
+}
+
+/// Unfiltered `LAYERS`-octave gradient fBm matching
+/// `em_field::noise::fbm::<false>(p, Fx8::zero(), LAYERS, FINER).v`, hoisting
+/// lattice-hash terms and corner offsets out of the eight corners.
+#[inline(always)]
+fn wisp_fbm(p: V3x8) -> Fx8 {
+    const M: [[f32; 3]; 3] = [
+        [0.788_078, -0.208_106, 0.579_331],
+        [0.521_089, 0.726_561, -0.447_857],
+        [-0.327_717, 0.654_829, 0.681_029],
+    ];
+    let mut q = V3x8::new(
+        p.x * M[0][0] + p.y * M[0][1] + p.z * M[0][2],
+        p.x * M[1][0] + p.y * M[1][1] + p.z * M[1][2],
+        p.x * M[2][0] + p.y * M[2][1] + p.z * M[2][2],
+    );
+    let fade = |t: Fx8| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let one = Ix8::splat(1);
+    let (px, py, pz) = (Ix8::splat(0x27d4_eb2f), Ix8::splat(0x1656_67b1), Ix8::splat(0x9e37_79b1u32 as i32));
+    let mix = Ix8::splat(0x85eb_ca77u32 as i32);
+    let mask = Ix8::splat(1023);
+    let k = Fx8::splat(1.0 / 512.0);
+    let neg1 = Fx8::splat(-1.0);
+    let shift = V3x8::new(Fx8::splat(17.13), Fx8::splat(-9.71), Fx8::splat(31.37));
+    let (mut sum, mut amp) = (Fx8::zero(), 1.25f32);
+    for _ in 0..LAYERS {
+        let fl = V3x8::new(q.x.floor(), q.y.floor(), q.z.floor());
+        let (ix, iy, iz) = (fl.x.to_int(), fl.y.to_int(), fl.z.to_int());
+        let (dx0, dy0, dz0) = (q.x - fl.x, q.y - fl.y, q.z - fl.z);
+        let (dx1, dy1, dz1) = (dx0 - 1.0, dy0 - 1.0, dz0 - 1.0);
+        let (u, v, w) = (fade(dx0), fade(dy0), fade(dz0));
+        let (hx0, hx1) = (ix * px, (ix + one) * px);
+        let (hy0, hy1) = (iy * py, (iy + one) * py);
+        let (hz0, hz1) = (iz * pz, (iz + one) * pz);
+        let (hxy00, hxy10, hxy01, hxy11) = (hx0 + hy0, hx1 + hy0, hx0 + hy1, hx1 + hy1);
+        let dot = |hxy: Ix8, hz: Ix8, dx: Fx8, dy: Fx8, dz: Fx8| {
+            let mut h = hxy + hz;
+            h = (h ^ h.shr::<15>()) * mix;
+            h = h ^ h.shr::<13>();
+            let gx = (h & mask).to_float().mul_add(k, neg1);
+            let gy = (h.shr::<10>() & mask).to_float().mul_add(k, neg1);
+            let gz = (h.shr::<20>() & mask).to_float().mul_add(k, neg1);
+            gx.mul_add(dx, gy.mul_add(dy, gz * dz))
+        };
+        let x00 = u.mix(dot(hxy00, hz0, dx0, dy0, dz0), dot(hxy10, hz0, dx1, dy0, dz0));
+        let x10 = u.mix(dot(hxy01, hz0, dx0, dy1, dz0), dot(hxy11, hz0, dx1, dy1, dz0));
+        let x01 = u.mix(dot(hxy00, hz1, dx0, dy0, dz1), dot(hxy10, hz1, dx1, dy0, dz1));
+        let x11 = u.mix(dot(hxy01, hz1, dx0, dy1, dz1), dot(hxy11, hz1, dx1, dy1, dz1));
+        sum = w.mix(v.mix(x00, x10), v.mix(x01, x11)).mul_add(Fx8::splat(amp), sum);
+        q = q * 2.0 + shift;
+        amp *= FINER;
+    }
+    sum
 }
 
 /// Haze along a way of length `len`: its optical depth for unit extinction at
@@ -449,6 +517,19 @@ mod tests {
             for cos in [-0.5, 0.4, 0.95] {
                 assert_eq!(gray.detours(of, within, cos), general.detours(of, within, cos));
             }
+        }
+    }
+
+    /// Hoisted wisp noise matches `em_field::noise::fbm` across arbitrary points.
+    #[test]
+    fn hoisted_wisp_fbm_matches_field_fbm() {
+        let mut r = Rng::new(29);
+        for _ in 0..400 {
+            let pts: [V3; 8] = std::array::from_fn(|_| v3(r.range(-40.0, 40.0), r.range(-40.0, 40.0), r.range(-40.0, 40.0)));
+            let p = V3x8::from_lanes(|l| pts[l]);
+            let got = wisp_fbm(p);
+            let want = em_field::noise::fbm::<false>(p, Fx8::zero(), LAYERS, FINER).v;
+            assert!((got - want).abs().lt(Fx8::splat(2e-5)).all(), "{got:?} vs {want:?}");
         }
     }
 }

@@ -409,4 +409,19 @@ mod tests {
         assert_eq!(rev_b_px, fresh_b_px, "warm reverse B differed from fresh B");
         assert_eq!(warm_c_px, fresh_c_px, "warm azimuth-rotated C differed from fresh C");
     }
+
+    /// Diffuse haze scattering lookups (`0.025` rad) stay on the coarsest
+    /// already-painted dome map level and paint zero extra cloud tiles.
+    #[test]
+    fn haze_sky_width_reuses_map_tiles() {
+        let d = dome(Sky { cumulus: 0.4, cirrus: 0.3, ..Sky::default() });
+        let _ = d.map();
+        let before = d.clouds.as_ref().unwrap().painted();
+        for k in 0..8 {
+            let a = k as f32 * 0.78;
+            let ways = V3x8::from_lanes(|l| v3((a + 0.1 * l as f32).cos(), 0.1 + 0.1 * l as f32, (a + 0.1 * l as f32).sin()).norm());
+            let _ = d.radiance(ways, Fx8::splat(0.025), V3::ZERO);
+        }
+        assert_eq!(d.clouds.as_ref().unwrap().painted(), before);
+    }
 }
