@@ -42,7 +42,7 @@ pub fn number(per_stop: f32) -> f32 {
 const ROUND: (f32, f32) = (1.0, 10.0);
 
 /// So many units of Fresnel's integrals make up the radius of a disc.
-fn unit(number: f32) -> f32 {
+pub fn unit(number: f32) -> f32 {
     (2.0 * number).sqrt()
 }
 

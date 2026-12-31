@@ -135,6 +135,11 @@ impl Lens<'_> {
         rings::beyond(self.per_stop(blur))
     }
 
+    /// A unit of Fresnel's integrals at the edge of the iris, as a share of the radius of a disc.
+    pub fn unit(&self, blur: f32) -> f32 {
+        1.0 / rings::unit(rings::number(self.per_stop(blur)))
+    }
+
     /// Radius of a disc in millimetres on the film, over the stop.
     fn per_stop(&self, blur: f32) -> f32 {
         blur.abs() * 0.5 * self.cam.sensor / self.cam.fstop

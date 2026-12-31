@@ -9,6 +9,7 @@
 //! theirs. Then each takes the mean of those around that found as much as it did, as
 //! far as two hundred lines can tell.
 
+use super::bent::Bend;
 use super::disc::Disc;
 use super::spot::{Seen, Spot};
 use super::{When, OF_ROW};
@@ -88,7 +89,13 @@ impl Hidden {
             asked[i].evened(row)
         })
         .into_iter();
-        of.iter().map(|rows| (!rows.is_empty()).then(|| Hidden { first: rows.start, rows: evened.by_ref().take(rows.len()).collect() })).collect()
+        let mut all: Vec<Option<Hidden>> = of.iter().map(|rows| (!rows.is_empty()).then(|| Hidden { first: rows.start, rows: evened.by_ref().take(rows.len()).collect() })).collect();
+        par::chunks_mut(&mut all, 1, |i, one| {
+            if let (Some(hidden), Some(bend)) = (&mut one[0], Bend::of(&lamps[i][0].all[0], r, 2.0 / size.0 as f32)) {
+                bend.light(&mut hidden.rows);
+            }
+        });
+        all
     }
 
     /// What eight pixels of a row from column `x` on get.

@@ -202,6 +202,11 @@ impl Matter {
         shows && !self.is_goal(item, goal)
     }
 
+    /// Has a line from the lens to `goal` met something there that lets none of its light by?
+    pub fn blocks(&self, hit: &Hit, goal: Goal) -> bool {
+        hit.item != Hit::NONE && self.hides(hit.item, goal) && !self.unseen[hit.item as usize]
+    }
+
     /// The next surface on a way that begins `inside` of these bodies. One
     /// that stands apart is there only for rays that are within it.
     #[inline(always)]

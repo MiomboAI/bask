@@ -11,8 +11,9 @@ use crate::matter::{Between, Goal, Sight};
 use crate::prepare::Prepared;
 use em_base::hash::combine;
 use em_base::sampler::evenly;
-use em_base::{v3, Aabb, Fx8, Mx8, V3x8, Xf, V3};
+use em_base::{v3, Aabb, Fx8, Mx8, V3x8, Xf, LANES, V3};
 use em_field::Machine;
+use em_geo::{Hit, Rays};
 use em_scene::{Camera, Light, LightShape, Scene};
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
@@ -283,6 +284,31 @@ impl Spot {
     /// Share of the pupil that sees it from the middle of its disc.
     pub fn density(&self) -> f32 {
         self.area / (PI * self.image.blur.0 * self.image.blur.1).abs()
+    }
+
+    /// Radius of its disc, and that of its image were it sharp, in pixels of this size.
+    pub fn radii(&self, pixel: f32) -> (f32, f32) {
+        ((self.image.blur.0 * self.image.blur.1).abs().sqrt() / pixel, self.own / pixel)
+    }
+
+    /// Where something solid stands in the way of `many` lines from all over the pupil: how much
+    /// smaller there the image of the lamp is, seen through the pupil as its disc shows it, than
+    /// right before the lens. In focus it is nothing.
+    pub fn nearer(&self, r: &Prepared, many: usize) -> Vec<f32> {
+        let ((rx, ry), beyond) = (self.image.pupil, self.image.depth / self.image.focus);
+        let from = |i: usize| {
+            let (far, (sin, cos)) = (((i as f32 + 0.5) / many as f32).sqrt(), (i as f32 * 2.399_963).sin_cos());
+            self.image.eye.point(v3(rx * cos, ry * sin, 0.0) * far)
+        };
+        let eight = |first: usize| {
+            let o = V3x8::from_lanes(|l| from(first + l));
+            let to = V3x8::splat(self.face[0]) - o;
+            let long = to.len();
+            let hits = r.matter.meet(Rays { o, d: to * long.recip(), tmin: Fx8::zero(), tmax: long * 0.9999 }, Fx8::splat(self.image.s));
+            let share = |(hit, long): (Hit, f32)| r.matter.blocks(&hit, self.goal).then_some(hit.t / long);
+            hits.into_iter().zip(long.to_array()).filter_map(share)
+        };
+        (0..many).step_by(LANES).flat_map(eight).map(|at| (1.0 - at * beyond).abs() / (1.0 - at)).collect()
     }
 
     /// How far from its place there may be light.

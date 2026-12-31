@@ -455,14 +455,17 @@ what is behind it. What the lens leaves in a disc (`Marks`:
 rings, polish, dust, strokes) is worked out once for all of it, and so is whether anything at all
 can stand before the lamp (`World::between`: whatever meets the hull of all lines from
 the pupil to it). That one side of a disc is brighter is the lamp's own (`uneven`), as no two on a
-string look the same way. If something stands before it, 32 lines a pixel ask what, 160 more along edges, and again more where only
+string look the same way; that nearly all are a little brighter in the middle is the
+lens's (`Dome` in `lens/marks`). If something stands before it, 32 lines a pixel ask what, 160 more along edges, and again more where only
 a sliver of it shows. Those go to points of the lamp that all pixels share, or a disc
 behind twigs would be torn: each pixel would find another part of the same sliver.
 An edge is sharp in a disc only if it is almost in focus. Where nothing stands in that
 stretch of the lines, only every 4th to 16th pixel asks, and those between get what lies
 between theirs. If all lines of such a stretch miss a lamp of which the next one sees
 some, far more of them are asked again. Then every pixel takes the mean of those around it
-that found as much (`bokeh/hidden`). Where a lamp comes close to the focus it is left to
+that found as much (`bokeh/hidden`). In the end light bends around what is there, as it does at
+the iris: the edge of a twig close to the lens has a soft shadow and a bright fringe beside it,
+as wide as Fresnel's integrals say for that distance (`bokeh/bent`). Where a lamp comes close to the focus it is left to
 the paths, and nobody should see where: its disc is as soft at the rim as two discs that
 overlap, that of the lens and that of the lamp, and the errors of the lens average out
 over a wide lamp.
@@ -577,8 +580,9 @@ white where a photograph has them). Light that comes in from beside the picture
 is taken to go on as its edge is (`around`). With `look digital` there is a
 `sensor` in place of film: photosites whose colours overlap, balanced before these
 are told apart by what a maker has measured for daylight and for lamps, full at
-three stops above grey, with the noise of counted light, which every photosite has
-for itself; it throws a faint ghost of every lamp across the middle; and `print` has a camera's
+1.6 times what is white, three stops above grey, so that a strong colour does not turn white
+at once, with the noise of counted light, which every photosite has for itself, and some
+that grows with the light itself, as no two photosites are alike; it throws a faint ghost of every lamp across the middle; and `print` has a camera's
 curve. A `black` of its look is light that lay on it everywhere, as haze and glare do (`veil`),
 and is counted like all other light, so that ground has noise too. `title`
 lays lettering over the developed picture with exact coverage; `page` finds the

@@ -154,13 +154,55 @@ fn an_edge_takes_away_what_it_covers_of_a_lamp() {
         };
         let shows = |x: usize| (40..56).map(|y| cut[y * SIDE + x] / whole[y * SIDE + x]).collect::<Vec<f32>>();
         let wrong = |x: usize| shows(x).iter().map(|s| (s - share(x)).abs()).fold(0.0, f32::max);
-        let all: Vec<f32> = (16..80).map(wrong).collect();
+        // Close to the edge of what is not close to the lamp light bends: see below.
+        let bent = if far == 60.0 { 44..52 } else { 0..0 };
+        let all: Vec<f32> = (16..80).filter(|x| !bent.contains(x)).map(wrong).collect();
         let (mean, most) = (all.iter().sum::<f32>() / all.len() as f32, all.iter().fold(0.0f32, |a, b| a.max(*b)));
         assert!(mean < 0.01 && most < 0.04, "{far}: {mean} {most}");
         // Of what little shows, a tenth of the lamp and less, no light is lost.
         let little: Vec<f32> = (16..80).filter(|x| (0.03..0.12).contains(&share(*x))).map(wrong).collect();
         assert!(little.iter().sum::<f32>() <= 0.02 * little.len() as f32, "{far}: {little:?}");
     }
+}
+
+/// Light bends at the edge of a twig close before the lens: from a fifth to four fifths of it is
+/// as wide on the disc as Fresnel's integrals say, .74 units of them, a quarter gets to the edge
+/// itself, and beside the shadow it is brighter than where there is no twig.
+#[test]
+fn light_bends_around_a_twig_before_a_lamp() {
+    const WIDE: usize = 384;
+    // An opening of 22 mm, in cm: in focus are 80, the twig is at 240 and the lamp at 1000.
+    let (radius, focus, twig, lamp) = (1.1f32, 80.0f32, 240.0f32, 1000.0f32);
+    let eye = v3(300.0, 150.0, -200.0);
+    let picture = |board: bool| -> Vec<f32> {
+        let at = eye + v3(0.0, 0.0, -lamp);
+        let mut items = vec![Item { light: Some(0), xf: [Xf::translate(at); 2], ..item(shapes::sphere(0.05, 16), Default::default(), 1) }];
+        if board {
+            let black = material(&[(Slot::ColorR, 0.0), (Slot::ColorG, 0.0), (Slot::ColorB, 0.0), (Slot::Spec, 0.0)], |_| {});
+            items.push(Item { xf: [Xf::translate(eye + v3(20.0, -20.0, -twig)); 2], ..item(shapes::rounded_box(v3(40.0, 40.0, 0.01), 0.0, 0), black, 2) });
+        }
+        let camera = Camera { focal: 50.0, sensor: 1.6, fstop: 50.0 / 22.0, focus: [focus; 2], blades: 0, cat_eye: 0.0, flaws: 0.0, xf: [Xf::translate(eye); 2], ..Camera::default() };
+        let scene = Scene { items, lights: vec![Light::new(LightShape::Sphere { c: at, r: 0.05 }, V3::splat(1000.0))], camera, ..Scene::default() };
+        let light = render(&scene, &mut ShotCache::default(), &Settings { w: WIDE, h: WIDE, spp: 1, bounces: 2, ..Settings::default() }).beauty();
+        (0..WIDE).map(|x| (WIDE / 2 - 12..WIDE / 2 + 12).map(|y| light[y * WIDE + x].y).sum::<f32>()).collect()
+    };
+    let (cut, whole) = (picture(true), picture(false));
+    let wide = whole.iter().filter(|v| **v > 0.5 * whole[WIDE / 2]).count() as f32 / 2.0;
+    // The shadow is on one side or the other, as the place in focus is before the twig or behind it.
+    let mut left: Vec<f32> = cut[60..WIDE - 60].iter().zip(&whole[60..]).map(|(a, b)| a / b).collect();
+    if left[0] > 0.5 {
+        left.reverse();
+    }
+    let place = |want: f32| {
+        let x = left.iter().position(|v| *v > want).unwrap();
+        x as f32 - (left[x] - want) / (left[x] - left[x - 1])
+    };
+    let unit = (5.4e-5 / 2.0 * lamp * lamp * (twig - focus) / ((lamp - focus) * (lamp - twig))).sqrt() / radius;
+    let (step, edge) = ((place(0.8) - place(0.2)) / wide, left.len() as f32 / 2.0 - 0.5);
+    assert!((step - 0.74 * unit).abs() < 0.1 * unit && (0.05..0.056).contains(&(0.74 * unit)), "{step} for {}", 0.74 * unit);
+    assert!((place(0.25) - edge).abs() < 0.12 * unit * wide, "{} for {edge}", place(0.25));
+    let most = left.iter().fold(0.0, |a: f32, b| a.max(*b));
+    assert!((1.3..1.4).contains(&most), "{most}");
 }
 
 /// Where a fine screen right before a lamp lets a thirtieth of its light through, or a

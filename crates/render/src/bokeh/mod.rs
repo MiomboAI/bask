@@ -6,13 +6,14 @@
 //! samples. But their image is known. Every point of the film sees the thing
 //! through one small patch of the pupil; here that patch is computed, checked
 //! against the outline of the pupil (`spot`), looked at for a whole row (`disc`) and
-//! tested for things in the way (`hidden`).
+//! tested for things in the way (`hidden`), at whose edges its light bends (`bent`).
 //! Lamps are as bright as they say; what other things send to the lens is
 //! found by a few paths aimed at each of them (`speck`). Paths of the picture
 //! ignore all these, so nothing is counted twice; but what glows, a firefly, they
 //! find in mirrors, water and glass. The sun is such a lamp too;
 //! where it is almost in focus it gets more samples instead (`sun`).
 
+mod bent;
 mod disc;
 mod hidden;
 mod parts;
