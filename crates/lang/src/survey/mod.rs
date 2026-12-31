@@ -8,16 +8,18 @@ mod grid;
 mod light;
 mod stuff;
 
-use crate::group::Solid;
+use crate::group::{box_span, Solid};
 use crate::listed::{gathered, shown, Listed};
 use crate::names::{Named, Names};
 use em_base::hash::Rng;
-use em_base::{v3, Aabb, Fx8, Mx8, LANES, V3};
+use em_base::{v3, Aabb, Fx8, Mx8, Xf, LANES, V3};
 use em_geo::{Hit, PlainWorld, Ray, Rays};
 use em_scene::{Camera, Item, Material, Scene, Slot};
 use grid::crosses;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
 
 pub use footing::{Adrift, Off};
 pub use light::{Lamp, Lighting, Room, Sun};
@@ -94,23 +96,109 @@ impl Sight {
     }
 }
 
+/// Key matching a placed solid piece to its item in `Scene::items`.
+type ItemKey = (usize, [u32; 12]);
+
+fn item_key(shape: &Arc<em_geo::Shape>, xf: &Xf) -> ItemKey {
+    let mut bits = [0u32; 12];
+    for (i, v) in [xf.x, xf.y, xf.z, xf.o].iter().enumerate() {
+        bits[i * 3] = if v.x == 0.0 { 0 } else { v.x.to_bits() };
+        bits[i * 3 + 1] = if v.y == 0.0 { 0 } else { v.y.to_bits() };
+        bits[i * 3 + 2] = if v.z == 0.0 { 0 } else { v.z.to_bits() };
+    }
+    (Arc::as_ptr(shape) as usize, bits)
+}
+
+/// Items of `Scene::items` that belong to one listed object.
+enum Owned {
+    All,
+    One(u32),
+    Many(Vec<bool>),
+}
+
+impl Owned {
+    #[inline(always)]
+    fn has(&self, item: u32) -> bool {
+        match self {
+            Owned::All => true,
+            Owned::One(only) => item == *only,
+            Owned::Many(set) => set.get(item as usize).copied().unwrap_or(false),
+        }
+    }
+}
+
 /// A coarse picture of a scene. No ray is sent before somebody asks what it meets.
 pub(crate) struct Picture<'a> {
     pub scene: &'a Scene,
     grid: Grid,
-    world: OnceCell<PlainWorld>,
+    world: Rc<OnceCell<PlainWorld>>,
+    /// Index from `(shape, xf)` to the unique item number in `scene.items` (`u32::MAX` if shared).
+    items: OnceCell<HashMap<ItemKey, u32>>,
     /// What the rays of each bundle have met, each hit with the lane it is in.
     met: Vec<OnceCell<Vec<(usize, Hit)>>>,
 }
 
 impl Picture<'_> {
     pub fn new(scene: &Scene, aspect: f32) -> Picture<'_> {
+        Picture::sharing(scene, aspect, Rc::new(OnceCell::new()))
+    }
+
+    /// A picture of another instant that has the same geometry, sharing its ray index.
+    pub fn sharing(scene: &Scene, aspect: f32, world: Rc<OnceCell<PlainWorld>>) -> Picture<'_> {
         let grid = Grid::new(&scene.camera, COLUMNS, aspect);
-        Picture { scene, met: vec![OnceCell::new(); grid.bundles()], grid, world: OnceCell::new() }
+        Picture { scene, met: vec![OnceCell::new(); grid.bundles()], grid, world, items: OnceCell::new() }
+    }
+
+    pub fn shared_world(&self) -> Rc<OnceCell<PlainWorld>> {
+        self.world.clone()
     }
 
     fn world(&self) -> &PlainWorld {
         self.world.get_or_init(|| PlainWorld::new(self.scene.items.iter().map(|i| (i.shape.clone(), i.xf[0]))))
+    }
+
+    fn items(&self) -> &HashMap<ItemKey, u32> {
+        self.items.get_or_init(|| {
+            let mut map = HashMap::with_capacity(self.scene.items.len());
+            for (i, item) in self.scene.items.iter().enumerate() {
+                let key = item_key(&item.shape, &item.xf[0]);
+                map.entry(key).and_modify(|v| *v = u32::MAX).or_insert(i as u32);
+            }
+            map
+        })
+    }
+
+    /// Which items in `scene.items` make up `solid`, if all of its pieces appear there uniquely.
+    fn owned(&self, solid: &Solid) -> Option<Owned> {
+        if !solid.group.sims.is_empty() || solid.group.pieces.is_empty() {
+            return None;
+        }
+        if solid.group.pieces.iter().any(|p| p.off_camera || p.slight) {
+            return None;
+        }
+        let map = self.items();
+        if solid.group.pieces.len() == 1 {
+            let p = &solid.group.pieces[0];
+            let idx = *map.get(&item_key(&p.shape, &p.xf))?;
+            if idx == u32::MAX {
+                return None;
+            }
+            return Some(if self.scene.items.len() == 1 { Owned::All } else { Owned::One(idx) });
+        }
+        if solid.group.pieces.len() == self.scene.items.len()
+            && solid.group.pieces.iter().all(|p| map.get(&item_key(&p.shape, &p.xf)).is_some_and(|&i| i != u32::MAX))
+        {
+            return Some(Owned::All);
+        }
+        let mut set = vec![false; self.scene.items.len()];
+        for p in &solid.group.pieces {
+            let idx = *map.get(&item_key(&p.shape, &p.xf))?;
+            if idx == u32::MAX {
+                return None;
+            }
+            set[idx as usize] = true;
+        }
+        Some(Owned::Many(set))
     }
 
     /// What ray `k` meets on its way up to the first thing that one cannot look
@@ -149,7 +237,12 @@ impl Picture<'_> {
 
     /// Those of the `things` that are within the frame, largest first.
     pub fn sights(&self, things: &[Listed]) -> Vec<Sight> {
-        let mut out: Vec<Sight> = things.iter().filter_map(|l| self.sight(l)).collect();
+        self.sights_with(things, |_| true)
+    }
+
+    /// The same, evaluating material colours only where `need_stuff` asks for them.
+    pub fn sights_with(&self, things: &[Listed], need_stuff: impl Fn(&Listed) -> bool) -> Vec<Sight> {
+        let mut out: Vec<Sight> = things.iter().filter_map(|l| self.sight(l, need_stuff(l))).collect();
         out.sort_by(|a, b| b.area.total_cmp(&a.area).then(a.name.cmp(&b.name)));
         out
     }
@@ -182,7 +275,7 @@ impl Picture<'_> {
         votes.into_iter().max_by_key(|v| (v.1, std::cmp::Reverse(v.0))).map(|v| v.0.to_string())
     }
 
-    fn sight(&self, l: &Listed) -> Option<Sight> {
+    fn sight(&self, l: &Listed, need_stuff: bool) -> Option<Sight> {
         let (w, h, cam, solid) = (self.grid.w, self.grid.h, &self.scene.camera, &l.it.solid);
         // A hidden lamp only lights the picture.
         if solid.group.solids().all(|(p, _)| p.off_camera) {
@@ -192,21 +285,64 @@ impl Picture<'_> {
         let (mut left, mut right, mut top, mut bottom) = (w, 0, h, 0);
         let mut blur = f32::INFINITY;
         let mut seen = vec![];
-        for (k, t) in self.grid.meet(solid) {
-            all += 1;
-            (left, right) = (left.min(k % w), right.max(k % w + 1));
-            (top, bottom) = (top.min(k / w), bottom.max(k / w + 1));
-            if let Some(hit) = self.look(k).find(|h| t < h.t * 1.0005 + 1e-3) {
-                let d = self.grid.way(k);
-                blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(d)));
-                seen.push((hit, d));
+        if let Some(owned) = self.owned(solid) {
+            if let Some((xs, ys)) = self.grid.span(&solid.bounds) {
+                for y in ys {
+                    for x in xs.clone() {
+                        let k = y * w + x;
+                        let d = self.grid.way(k);
+                        let Some((_, t_far)) = box_span(&solid.bounds, self.grid.eye, d) else { continue };
+                        let (mut own_hit, mut last, mut count) = (None, None, 0usize);
+                        for h in self.look(k) {
+                            count += 1;
+                            last = Some(h);
+                            if own_hit.is_none() && h.item != Hit::NONE && owned.has(h.item) {
+                                own_hit = Some(h);
+                            }
+                        }
+                        if let Some(h) = own_hit {
+                            let t = h.t;
+                            all += 1;
+                            (left, right) = (left.min(x), right.max(x + 1));
+                            (top, bottom) = (top.min(y), bottom.max(y + 1));
+                            let hit = self.look(k).find(|h| t < h.t * 1.0005 + 1e-3).unwrap_or(h);
+                            blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(d)));
+                            seen.push((hit, d));
+                            continue;
+                        }
+                        // If the ray passed all the way past the box without hitting it, it missed.
+                        if count < WALLS && last.is_none_or(|h| h.item == Hit::NONE || h.t > t_far * 1.0005 + 1e-3) {
+                            continue;
+                        }
+                        if let Some(t) = solid.cast(self.grid.eye, d) {
+                            all += 1;
+                            (left, right) = (left.min(x), right.max(x + 1));
+                            (top, bottom) = (top.min(y), bottom.max(y + 1));
+                            if let Some(hit) = self.look(k).find(|h| t < h.t * 1.0005 + 1e-3) {
+                                blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(d)));
+                                seen.push((hit, d));
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            for (k, t) in self.grid.meet(solid) {
+                all += 1;
+                (left, right) = (left.min(k % w), right.max(k % w + 1));
+                (top, bottom) = (top.min(k / w), bottom.max(k / w + 1));
+                if let Some(hit) = self.look(k).find(|h| t < h.t * 1.0005 + 1e-3) {
+                    let d = self.grid.way(k);
+                    blur = blur.min(spread(cam, t * -cam.xf[0].z.dot(d)));
+                    seen.push((hit, d));
+                }
             }
         }
         (all > 0).then(|| Sight {
             name: l.name.clone(),
             kind: l.it.kind.to_string(),
             count: l.it.count(),
-            stuff: stuff::stuff(self.scene, &seen),
+            stuff: if need_stuff { stuff::stuff(self.scene, &seen) } else { String::new() },
             at: solid.bounds.center(),
             size: solid.bounds.size(),
             area: all as f32 / (w * h) as f32,
@@ -542,6 +678,34 @@ mod tests {
     fn a_camera_on_a_point_is_focused_there() {
         let s = survey("sheet 9000,9000\nbox 40\ncamera from 0,60,300 on 0,60,-100");
         assert!((s.scene.camera.focus[0] - 400.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn unoccluded_objects_share_the_pictures_index() {
+        let film = Film::compile("void\nbox 10 at 0,0,0\nshot 1s 50mm still on box").unwrap();
+        let mut stage = film.stage(0, Cache::default()).unwrap();
+        let scene = stage.scene(0).unwrap();
+        let solid = Solid::new(crate::group::Group {
+            pieces: vec![crate::group::Piece {
+                shape: scene.items[0].shape.clone(),
+                xf: scene.items[0].xf[0],
+                mats: vec![].into(),
+                id: scene.items[0].id,
+                light: None,
+                no_shadow: false,
+                off_camera: false,
+                slight: false,
+            }],
+            ..Default::default()
+        });
+        let listed = Listed {
+            name: "box".into(),
+            it: Named { name: "box".into(), kind: "box".into(), whole: solid.clone(), solid: solid.clone(), timed: false, blends: false },
+            all: vec!["box".into()],
+        };
+        let view = Picture::new(&scene, 1.5);
+        assert_eq!(view.sights(&[listed]).len(), 1);
+        assert!(!solid.has_world(), "an unoccluded object needs no index of its own");
     }
 
     #[test]

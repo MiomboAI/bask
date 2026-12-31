@@ -939,10 +939,22 @@ impl Stage<'_> {
         let view = Picture::new(&first.scene, self.aspect());
         let all = gathered(&first.things);
         let sights = view.sights(&all);
-        // Where nothing moves one look will do.
-        let [halfway, later] = others.each_ref().map(|s| match s.shows_what(first) {
+        let dropped: HashSet<&str> = self.acts().iter().filter(|a| a.falls()).map(|a| a.thing.name.as_str()).collect();
+        // Where nothing moves one look will do. Where only the camera moves, the ray index is shared.
+        let same_items = |a: &Scene, b: &Scene| {
+            a.items.len() == b.items.len()
+                && a.items.iter().zip(&b.items).all(|(x, y)| Arc::ptr_eq(&x.shape, &y.shape) && x.xf[0] == y.xf[0])
+        };
+        let [halfway, later] = [(&others[0], false), (&others[1], true)].map(|(s, is_end)| match s.shows_what(first) {
             true => sights.clone(),
-            false => Picture::new(&s.scene, self.aspect()).sights(&gathered(&s.things)),
+            false => {
+                let pic = if same_items(&first.scene, &s.scene) {
+                    Picture::sharing(&s.scene, self.aspect(), view.shared_world())
+                } else {
+                    Picture::new(&s.scene, self.aspect())
+                };
+                pic.sights_with(&gathered(&s.things), |l| is_end && dropped.contains(l.name.as_str()))
+            }
         });
         let seen: Vec<&Sight> = sights.iter().chain(&halfway).chain(&later).collect();
         let own = self.own();
@@ -977,22 +989,43 @@ impl Stage<'_> {
     /// What of all that is `seen` does not stand anywhere. What falls is on its
     /// way.
     fn adrift(&self, now: &Still, seen: &[&Sight]) -> Vec<Adrift> {
-        let place = self.place.as_ref();
-        let floor = place.map(|p| {
-            let mut all = p.near.clone();
-            all.append(&p.walls.group, 0);
-            Solid::new(all)
-        });
-        let stand = place.map(|p| Ground { name: "the table", solid: &p.stand, soft: false });
-        let floor = floor.as_deref().map(|solid| Ground { name: "the floor", solid, soft: false });
-        let land = now.names.values().filter(|n| !n.solid.group.vistas.is_empty()).map(|n| Ground { name: &n.name, solid: &n.solid, soft: true });
-        let grounds: Vec<Ground> = stand.into_iter().chain(floor).filter(|g| !g.solid.group.is_empty()).chain(land).collect();
         let asked = |kind: &str| self.film.lib.defs.get(kind).is_none_or(|d| d.span.file == OWN);
         let shows = |l: &Listed| seen.iter().any(|s| s.shows() && (s.name == l.name || s.name.starts_with(&format!("{} x", l.it.name))));
         let falls = |l: &Listed| self.acts().iter().any(|a| a.thing.name == l.name);
         // What is draped or poured lies as it fell.
         let lies = |l: &Listed| self.film.lib.mats.contains_key(&*l.it.kind) && !self.film.lib.defs.contains_key(&*l.it.kind);
         let kept: HashSet<&str> = now.things.iter().filter(|l| shows(l) && !falls(l) && !lies(l)).map(|l| l.name.as_str()).collect();
+        if kept.is_empty() {
+            return vec![];
+        }
+        let place = self.place.as_ref();
+        // Only pieces of the place that lie under or beside the things can hold them.
+        let zone = now.things.iter().filter(|l| kept.contains(l.name.as_str())).fold(Aabb::EMPTY, |a, l| a.union(&l.it.solid.bounds));
+        let pad = 0.02 * zone.size().max_comp() + 0.05;
+        let floor = place.map(|p| {
+            let mut pieces = vec![];
+            let mut seen_piece: HashSet<(usize, [u32; 12])> = HashSet::new();
+            for piece in p.near.pieces.iter().chain(&p.walls.group.pieces) {
+                let b = piece.shape.bounds().transformed(&piece.xf);
+                if b.hi.x < zone.lo.x - pad || b.lo.x > zone.hi.x + pad || b.hi.z < zone.lo.z - pad || b.lo.z > zone.hi.z + pad || b.lo.y > zone.hi.y + pad {
+                    continue;
+                }
+                let mut xf = [0u32; 12];
+                for (i, v) in [piece.xf.x, piece.xf.y, piece.xf.z, piece.xf.o].iter().enumerate() {
+                    xf[i * 3] = if v.x == 0.0 { 0 } else { v.x.to_bits() };
+                    xf[i * 3 + 1] = if v.y == 0.0 { 0 } else { v.y.to_bits() };
+                    xf[i * 3 + 2] = if v.z == 0.0 { 0 } else { v.z.to_bits() };
+                }
+                if seen_piece.insert((Arc::as_ptr(&piece.shape) as usize, xf)) {
+                    pieces.push(piece.clone());
+                }
+            }
+            Solid::new(Group { pieces, ..Group::default() })
+        });
+        let stand = place.map(|p| Ground { name: "the table", solid: &p.stand, soft: false });
+        let floor = floor.as_deref().map(|solid| Ground { name: "the floor", solid, soft: false });
+        let land = now.names.values().filter(|n| !n.solid.group.vistas.is_empty()).map(|n| Ground { name: &n.name, solid: &n.solid, soft: true });
+        let grounds: Vec<Ground> = stand.into_iter().chain(floor).filter(|g| !g.solid.group.is_empty()).chain(land).collect();
         let mut all = survey::adrift(&now.things, &grounds, asked);
         all.retain(|a| kept.contains(a.name.as_str()));
         all

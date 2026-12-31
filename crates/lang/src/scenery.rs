@@ -8,9 +8,10 @@
 use crate::ast::{Cmd, Span, Stmt, StmtKind};
 use crate::build::{Builder, Names, Within};
 use crate::error::{err, Result};
-use crate::group::{Group, Piece, Solid};
+use crate::group::{box_span, Group, Piece, Solid};
 use em_base::{v3, Aabb, Xf, V3};
 use em_scene::{Backdrop, Camera, Env, Haze, LightShape, Scene};
+use std::cell::OnceCell;
 use std::f32::consts::PI;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -45,6 +46,8 @@ const HAIR: f32 = 0.005;
 pub(crate) struct Set {
     name: String,
     group: Group,
+    /// Cached walls so inside, lights and surroundings share one index.
+    walls: OnceCell<Rc<Solid>>,
     /// Furniture under the film's own things, its top at y = 0.
     stand: Group,
     /// Whether there is some, but too small for them.
@@ -69,11 +72,32 @@ const HANGINGS: f32 = 25.0;
 /// Way to the wall where there is none.
 const OPEN: f32 = 1e7;
 
+/// Pieces with no more triangles than this are tested triangle by triangle in `Set::inside`
+/// instead of building a ray index for six rays.
+const DIRECT_TRIS: usize = 256;
+
 impl Set {
     /// The space between its walls.
     pub fn inside(&self) -> Aabb {
         let (walls, middle) = (self.walls(), v3(0.0, 40.0, 0.0));
-        let way = |d: V3| walls.cast(middle, d).unwrap_or(OPEN);
+        let large: Vec<(&Piece, Aabb)> = walls.group.pieces.iter().map(|p| (p, bounds(p))).collect();
+        let way = |d: V3| {
+            let mut near: Vec<(f32, &Piece)> = large
+                .iter()
+                .filter_map(|(p, b)| Some((box_span(b, middle, d)?.0, *p)))
+                .collect();
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut best = OPEN;
+            for (t_near, p) in near {
+                if t_near >= best {
+                    break;
+                }
+                if let Some(t) = piece_cast(p, middle, d, best) {
+                    best = best.min(t);
+                }
+            }
+            best
+        };
         let lo = v3(way(-V3::X), way(-V3::Y), way(-V3::Z));
         let hi = v3(way(V3::X), way(V3::Y), way(V3::Z));
         Aabb::new(middle - lo, middle + hi)
@@ -81,10 +105,50 @@ impl Set {
 
     /// The large things in it, which no light can stand behind.
     pub fn walls(&self) -> Rc<Solid> {
-        let large = self.group.pieces.iter().filter(|p| is_wall(&bounds(p)));
-        let pieces = large.map(|p| Piece { light: None, ..p.clone() }).collect();
-        Solid::new(Group { pieces, ..Group::default() })
+        self.walls
+            .get_or_init(|| {
+                let large = self.group.pieces.iter().filter(|p| is_wall(&bounds(p)));
+                let pieces = large.map(|p| Piece { light: None, ..p.clone() }).collect();
+                Solid::new(Group { pieces, ..Group::default() })
+            })
+            .clone()
     }
+}
+
+/// First distance along `d` from `o` to `p` nearer than `best`.
+fn piece_cast(p: &Piece, o: V3, d: V3, best: f32) -> Option<f32> {
+    let mesh = &p.shape.mesh;
+    if mesh.tri.len() > DIRECT_TRIS {
+        return Solid::new(Group { pieces: vec![p.clone()], ..Group::default() }).cast(o, d).filter(|&t| t < best);
+    }
+    let inv = p.xf.inverse();
+    let (lo, ld) = (inv.point(o), inv.vector(d));
+    let mut hit = best;
+    for &[i0, i1, i2] in &mesh.tri {
+        let (v0, v1, v2) = (mesh.p[i0 as usize], mesh.p[i1 as usize], mesh.p[i2 as usize]);
+        let (e1, e2) = (v1 - v0, v2 - v0);
+        let h = ld.cross(e2);
+        let a = e1.dot(h);
+        if a.abs() < 1e-12 {
+            continue;
+        }
+        let f = 1.0 / a;
+        let s = lo - v0;
+        let u = f * s.dot(h);
+        if !(0.0..=1.0).contains(&u) {
+            continue;
+        }
+        let q = s.cross(e1);
+        let v = f * ld.dot(q);
+        if v < 0.0 || u + v > 1.0 {
+            continue;
+        }
+        let t = f * e2.dot(q);
+        if t >= 0.0 && t < hit {
+            hit = t;
+        }
+    }
+    (hit < best).then_some(hit)
 }
 
 /// A set divided for one shot.
@@ -154,7 +218,7 @@ impl Builder<'_> {
             let (sets, air): (Vec<_>, Vec<_>) = std::mem::take(&mut b.deferred).into_iter().partition(|(c, _)| b.is_set(&c.head));
             let (outside, haze) = b.air(&air, false)?;
             let lux = b.env.own("lux").and_then(|v| v.val.num());
-            let mut set = Set { name: c.head.clone(), group, stand, narrow, shades, outside, haze, lux };
+            let mut set = Set { name: c.head.clone(), group, walls: OnceCell::new(), stand, narrow, shades, outside, haze, lux };
             for (i, (c, at)) in sets.iter().enumerate() {
                 let base = b.raise(c, *at, things)?;
                 set.group.append(&base.group, 0x7365_74 + i as u64);
@@ -491,6 +555,20 @@ mod tests {
         };
         assert_eq!(wall(""), wall("clean"));
         assert_ne!(wall(""), wall("worn"));
+    }
+
+    #[test]
+    fn inside_finds_the_walls_without_building_an_index() {
+        let film = Film::compile("room\nmug").unwrap();
+        let mut cache = Cache::default();
+        let mut b = crate::build::Builder::new(film.library(), &mut cache);
+        let set = b.raise(&crate::ast::Cmd { head: "room".into(), args: vec![], body: vec![], bind: None }, crate::ast::Span::default(), &em_base::Aabb::EMPTY).unwrap();
+        let got = set.inside();
+        assert!(!set.walls().has_world(), "box walls need no ray index for six rays");
+        let (walls, middle) = (set.walls(), em_base::v3(0.0, 40.0, 0.0));
+        let way = |d| walls.cast(middle, d).unwrap_or(super::OPEN);
+        let want = em_base::Aabb::new(middle - em_base::v3(way(-em_base::V3::X), way(-em_base::V3::Y), way(-em_base::V3::Z)), middle + em_base::v3(way(em_base::V3::X), way(em_base::V3::Y), way(em_base::V3::Z)));
+        assert!((got.lo - want.lo).len() < 1e-3 && (got.hi - want.hi).len() < 1e-3, "{got:?} vs {want:?}");
     }
 
     #[test]

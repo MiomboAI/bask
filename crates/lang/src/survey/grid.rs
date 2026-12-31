@@ -31,8 +31,12 @@ impl Grid {
 
     /// For every ray whether it meets a thing.
     pub fn met(&self, thing: &Solid) -> Vec<bool> {
-        if thing.is_rough() {
-            // Nothing else needs an index of it.
+        if self.span(&thing.bounds).is_none() {
+            return vec![false; self.w * self.h];
+        }
+        if !thing.has_world() {
+            // An outline asks once per object, so finding the cells of each triangle costs
+            // far less than building an index for rays.
             let mut sight = Sight::new(&self.place, self.half, self.w, self.h);
             thing.group.solids().for_each(|(p, xf)| sight.add(&p.shape.mesh, &xf));
             return sight.met();

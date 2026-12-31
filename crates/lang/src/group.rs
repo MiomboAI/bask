@@ -438,6 +438,11 @@ impl Solid {
         best.into_iter().flatten().map(|b| b.1).collect()
     }
 
+    /// Whether a ray index has already been built for this object.
+    pub(crate) fn has_world(&self) -> bool {
+        self.world.get().is_some()
+    }
+
     fn world(&self) -> &PlainWorld {
         self.world.get_or_init(|| PlainWorld::new(self.group.solids().map(|(p, xf)| (p.shape.clone(), xf))))
     }
@@ -520,16 +525,16 @@ fn endless(o: V3, d: V3) -> Ray {
     Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }
 }
 
-/// Does the ray from `o` along `d` meet `b`?
-pub(crate) fn crosses(b: &Aabb, o: V3, d: V3) -> bool {
+/// Distances `(near, far)` along `d` from `o` where the ray crosses `b`, if at all.
+pub(crate) fn box_span(b: &Aabb, o: V3, d: V3) -> Option<(f32, f32)> {
     if b.is_empty() {
-        return false;
+        return None;
     }
     let (mut near, mut far) = (0.0f32, f32::INFINITY);
     for (lo, hi, o, d) in [(b.lo.x, b.hi.x, o.x, d.x), (b.lo.y, b.hi.y, o.y, d.y), (b.lo.z, b.hi.z, o.z, d.z)] {
         if d == 0.0 {
             if o < lo - 1e-3 || o > hi + 1e-3 {
-                return false;
+                return None;
             }
             continue;
         }
@@ -537,7 +542,12 @@ pub(crate) fn crosses(b: &Aabb, o: V3, d: V3) -> bool {
         near = near.max(a.min(b));
         far = far.min(a.max(b));
     }
-    near <= far * 1.0001 + 1e-3
+    (near <= far * 1.0001 + 1e-3).then_some((near, far))
+}
+
+/// Does the ray from `o` along `d` meet `b`?
+pub(crate) fn crosses(b: &Aabb, o: V3, d: V3) -> bool {
+    box_span(b, o, d).is_some()
 }
 
 #[cfg(test)]
