@@ -261,12 +261,14 @@ def droppedtowel cloth=teacloth : cloth
   drape 45,65 net 1 held rnd(-12,12),18..26,rnd(-14,14) dropped turn 0..360
 
 // A tea towel over a rail, as somebody left it who had dried a glass. The rail is
-// 33 cm above its lower edge: `railtowel at 0,50,-30`.
+// 33 cm above its lower edge and 6 cm off the wall: `railtowel at 0,50,-30` for
+// one at -36.
 def railtowel cloth=teacloth : cloth
   rail = tube 0,33.4,-6 0,33.4,-1 1,33.4,0 45,33.4,0 46,33.4,-1 46,33.4,-6 radius .7 steel at -23,0
   drape 45,65 net .85 gathered 22..32 rumpled 1 on rail at 0,2.4..3.2 turn -3..3
 
-// A tea towel hung up by a corner, on a hook 58 cm above y 0.
+// A tea towel hung up by a corner, on a hook 58 cm above y 0 that sticks out 5 cm
+// from the wall.
 def hungtowel cloth=teacloth : cloth
   tube 0,58,-5 0,57.6,-1 0,57.5,.2 0,58.5,.8 radius .3 steel
   drape 45,65 net .85 held 21.5,56.8,-31.5 turn -20..20
@@ -291,7 +293,7 @@ mat _aproncloth color=rgb(.10,.14,.17) w=70 d=82 : cotton fabric=(230,.09) count
   bump = bump+.03*step(edge,1.2)-.02*seam+.04*smooth(0,.12,pocket)-.02*hem
   color = color*(1+.12*sfbm(uv*.06+3,4))
 
-// An apron on a brass hook, 102 cm above its lower edge.
+// An apron on a brass hook, 102 cm above its lower edge and 5 cm off the wall.
 def apron : _aproncloth
   drape 70,82 net 1.3 held 0,90.3,-40.4 turn -12..12
   tube -.8,88.8,.3 -1.6,94.3,.2 -1.2,100.3,.6 0,101.9,.9 1.2,100.3,.9 1.7,94.3,.5 .8,88.8,.6 radius .45 flat .35
