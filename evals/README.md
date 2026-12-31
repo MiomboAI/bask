@@ -169,7 +169,8 @@ Since 31 December, written down before the first gate is dealt:
   effort `xhigh`, where a judge took 15 seconds instead of four minutes or more, and 19 of
   39 renders were named. So the same pairs were judged again by this rule, together with
   those of the eighth: 20 of 39, and 32 of 39 as the first time. That count stands.
-- **The gate opens the test** if 7 to 17 of the 24 renders are named. 18 or more is back to
+- **The gate opens the test** (the first gate; later ones have the rule further down) if 7 to
+  17 of the 24 renders are named. 18 or more is back to
   work, and so is 6 or fewer: then judges take ours for the real ones, and that tells them
   apart too. Who guesses is within these bounds in 98 gates of 100; a class whose renders
   are named 6 times in 10 is so in 90, and one with 7 in 10 in 61. The gate only
@@ -198,9 +199,28 @@ is open. We had meant to hold it at once with the same version, and have changed
 seeing the number: if 16 of 24 is the true share, the test would pass twice in a hundred
 times, and a class has only two. So the version is mended first, and the next one has to go
 through a gate of its own, with photographs that nobody has seen. That makes no later pass
-easier to get by luck, because a test has pictures and photographs of its own, and it stays
-at two tests. A little over 120 sealed photographs are left: enough for one more gate and
-one test.
+easier to get by luck, because a test has pictures and photographs of its own. 126 sealed
+photographs are left.
+
+A review of that round found that the bounds were to blame: a class named 17 times in 24
+opens a test that it passes once in 600. It also found what decides: beside photographs whose
+discs have fine bright lines along their rims ours was named 29 times in 35, beside plain ones
+7 times in 28 (this gate and the tenth rehearsal together). Our scenes are more alike than
+photographs are.
+
+**From the second gate on**, written on 31 December before a scene for it exists:
+
+- **The gate is the first quarter of the test.** If 9 to 15 of its 24 renders are named, the
+  other 72 pairs are dealt at once, with the same version and the same judge, and the class
+  passes if 42 to 54 of all 96 are named. One whose renders are named 65 times in 100 passes
+  4 times in 100, one with 6 in 10 22 times, one at a true half 72 times.
+- Fewer than 9 or more than 15 is back to work, and **nothing is changed after the number**.
+- Rich and plain photographs are counted apart and both counts are told. They decide nothing.
+  Rich is one with more than 23 fine bright marks, by a measure settled before.
+- The judges' own records are read by the program that counts. If one judge was another model
+  or had another effort, the round does not count. For the first gate that was checked
+  afterwards: all 48 were right.
+- One whole attempt takes 96 photographs and leaves 30. Another one needs new sealed ones.
 
 Points 1 to 7 are the rules since 30 December. Up to the seventh round both pictures were shown at
 1280x720, a scene was only drawn again when one of 14 numbers lay beyond the photographs, and
