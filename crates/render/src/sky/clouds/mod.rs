@@ -103,14 +103,12 @@ impl Clouds {
         // Light of a layer at distance `t` on its way through the air, of
         // which the sun shines on the first `sunlit` km.
         let mut behind_air = |light: V3x8, share: Fx8, t: Fx8, sunlit: Fx8| {
-            let (l, s, t, near, d) = (light.to_lanes(), share.to_array(), t.to_array(), sunlit.to_array(), d.to_lanes());
-            out += V3x8::from_lanes(|i| {
-                if s[i] <= 0.0 {
-                    return l[i];
-                }
-                let (gain, thru) = self.air.shaded(d[i], t[i], near[i]);
-                gain * s[i] + thru * l[i]
-            });
+            if !share.gt(Fx8::zero()).any() {
+                out += light;
+                return;
+            }
+            let (gain, thru) = self.air.shaded8(d, t, sunlit, share);
+            out += gain * share + thru * light;
         };
         for (cloud, lamps) in &self.layers {
             let met = march(&**cloud, d, step, lamps);
@@ -153,17 +151,43 @@ impl Clouds {
     /// Fill in what lies `between` corners that have been looked at, where these
     /// are alike. The others are left.
     fn fill(&self, dirs: &[V3], between: Vec<usize>, out: &mut [Layer]) -> Vec<usize> {
-        let differs = |&k: &usize| {
+        let mut rest = Vec::new();
+        let mut need = Vec::new();
+        for k in between {
             let (dx, dy) = ((k % ACROSS) % 2, (k / ACROSS) % 2 * ACROSS);
             let near = [k - dx - dy, k + dx + dy, k - dx + dy, k + dx - dy].map(|k| out[k]);
-            let back = self.air.sky(dirs[k]);
-            let ends = |of: [f32; 4]| (of.into_iter().fold(f32::MAX, f32::min), of.into_iter().fold(f32::MIN, f32::max));
-            let (dark, bright) = ends(near.map(|l| (l.light + back * l.pass).luma()));
-            let (thick, thin) = ends(near.map(|l| l.pass));
-            out[k] = Layer { light: near.iter().fold(V3::ZERO, |s, l| s + l.light) * 0.25, pass: near.iter().map(|l| l.pass).sum::<f32>() * 0.25 };
-            thin - thick > ALIKE || bright - dark > ALIKE * bright
-        };
-        between.into_iter().filter(differs).collect()
+            out[k] = Layer {
+                light: (near[0].light + near[1].light + near[2].light + near[3].light) * 0.25,
+                pass: (near[0].pass + near[1].pass + near[2].pass + near[3].pass) * 0.25,
+            };
+            let thick = near[0].pass.min(near[1].pass).min(near[2].pass).min(near[3].pass);
+            let thin = near[0].pass.max(near[1].pass).max(near[2].pass).max(near[3].pass);
+            if thin - thick > ALIKE {
+                rest.push(k);
+            } else if near[0] != near[1] || near[0] != near[2] || near[0] != near[3] {
+                need.push((k, near));
+            }
+        }
+        for chunk in need.chunks(8) {
+            let d = V3x8::from_lanes(|l| dirs[chunk[l.min(chunk.len() - 1)].0]);
+            let backs = self.air.sky8(d).to_lanes();
+            for (i, &(k, near)) in chunk.iter().enumerate() {
+                let back = backs[i];
+                let l0 = (near[0].light + back * near[0].pass).luma();
+                let l1 = (near[1].light + back * near[1].pass).luma();
+                let l2 = (near[2].light + back * near[2].pass).luma();
+                let l3 = (near[3].light + back * near[3].pass).luma();
+                let dark = l0.min(l1).min(l2).min(l3);
+                let bright = l0.max(l1).max(l2).max(l3);
+                if bright - dark > ALIKE * bright {
+                    rest.push(k);
+                }
+            }
+        }
+        // Preserve row-major order so adjacent corners stay packed in the same
+        // eight-lane chunk during `see`.
+        rest.sort_unstable();
+        rest
     }
 }
 

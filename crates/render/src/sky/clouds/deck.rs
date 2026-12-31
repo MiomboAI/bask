@@ -89,7 +89,7 @@ impl Deck {
         let thru = V3x8::new(thru.powf(Fx8::splat(TINT.x)), thru, thru.powf(Fx8::splat(TINT.z)));
         // On the whole it is three times as bright overhead as at the horizon.
         let mean = V3x8::splat(self.grey) * ((d.y * 2.0 + 1.0) * (1.0 / 3.0));
-        let clear = V3x8::from_lanes(|l| air.shaded(d.lane(l), far.lane(l), 0.0).1);
+        let clear = V3x8::from_lanes(|l| air.pass(d.lane(l), far.lane(l)));
         mean * (V3x8::splat(V3::ONE) - clear + clear * thru)
     }
 }

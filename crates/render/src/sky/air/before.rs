@@ -49,6 +49,7 @@ impl Before {
 
     /// Light gathered up to a distance of `km`, a part `on` of the way from the azimuth
     /// `x` to the next one, and light let through.
+    #[inline(always)]
     pub fn at(&self, x: usize, on: f32, km: f32) -> (Gathered, V3) {
         let s = (km / REACH as f32).clamp(0.0, 1.0).sqrt() * SLICES as f32;
         let k = (s as usize).min(SLICES - 1);
@@ -56,13 +57,93 @@ impl Before {
         let f = if k == 0 { s * s } else { s - k as f32 };
         let gain = |x: usize| {
             let i = x * SLICES + k;
-            let start = if k == 0 { Gathered::NONE } else { self.gain(i - 1) };
-            start.mix(self.gain(i), f)
+            let end = self.gain(i);
+            if k == 0 { end.scale(f) } else { self.gain(i - 1).mix(end, f) }
         };
         let start = if k == 0 { V3::ONE } else { self.pass[k - 1] };
         (gain(x).mix(gain(x + 1), on), start.mix(self.pass[k], f))
     }
 
+    /// Share of light let through up to `km`, independent of azimuth.
+    #[inline(always)]
+    pub fn pass_at(&self, km: f32) -> V3 {
+        let s = (km / REACH as f32).clamp(0.0, 1.0).sqrt() * SLICES as f32;
+        let k = (s as usize).min(SLICES - 1);
+        let f = if k == 0 { s * s } else { s - k as f32 };
+        let start = if k == 0 { V3::ONE } else { self.pass[k - 1] };
+        start.mix(self.pass[k], f)
+    }
+
+    /// First-scatter (molecules and aerosol) gathered up to `lit` km, plus
+    /// multi-scatter and transmittance up to `km` km, unpacking only the
+    /// channels actually needed at each distance.
+    #[inline(always)]
+    pub fn shaded_at(&self, x: usize, on: f32, km: f32, lit: f32) -> (Gathered, V3) {
+        if km == lit {
+            return self.at(x, on, km);
+        }
+        let s_all = (km / REACH as f32).clamp(0.0, 1.0).sqrt() * SLICES as f32;
+        let k_all = (s_all as usize).min(SLICES - 1);
+        let f_all = if k_all == 0 { s_all * s_all } else { s_all - k_all as f32 };
+        let start_p = if k_all == 0 { V3::ONE } else { self.pass[k_all - 1] };
+        let pass = start_p.mix(self.pass[k_all], f_all);
+
+        let s_lit = (lit / REACH as f32).clamp(0.0, 1.0).sqrt() * SLICES as f32;
+        let k_lit = (s_lit as usize).min(SLICES - 1);
+        let f_lit = if k_lit == 0 { s_lit * s_lit } else { s_lit - k_lit as f32 };
+
+        let mut out = [0.0f32; NUMBERS];
+        // Channels 0..6 come from `lit`, channels 6..9 from `km`.
+        let i0_lit = x * SLICES + k_lit;
+        let i1_lit = i0_lit + SLICES;
+        let g0_lit = &self.gain[NUMBERS * i0_lit..][..6];
+        let g1_lit = &self.gain[NUMBERS * i1_lit..][..6];
+        if k_lit == 0 {
+            let w0 = (1.0 - on) * f_lit * self.scale;
+            let w1 = on * f_lit * self.scale;
+            for c in 0..6 {
+                out[c] = f32::from_bits((g0_lit[c] as u32) << 12) * w0 + f32::from_bits((g1_lit[c] as u32) << 12) * w1;
+            }
+        } else {
+            let p0_lit = &self.gain[NUMBERS * (i0_lit - 1)..][..6];
+            let p1_lit = &self.gain[NUMBERS * (i1_lit - 1)..][..6];
+            for c in 0..6 {
+                let a = f32::from_bits((p0_lit[c] as u32) << 12);
+                let b = f32::from_bits((g0_lit[c] as u32) << 12);
+                let u = a + (b - a) * f_lit;
+                let a = f32::from_bits((p1_lit[c] as u32) << 12);
+                let b = f32::from_bits((g1_lit[c] as u32) << 12);
+                let v = a + (b - a) * f_lit;
+                out[c] = (u + (v - u) * on) * self.scale;
+            }
+        }
+        let i0_all = x * SLICES + k_all;
+        let i1_all = i0_all + SLICES;
+        let g0_all = &self.gain[NUMBERS * i0_all + 6..][..3];
+        let g1_all = &self.gain[NUMBERS * i1_all + 6..][..3];
+        if k_all == 0 {
+            let w0 = (1.0 - on) * f_all * self.scale;
+            let w1 = on * f_all * self.scale;
+            for c in 0..3 {
+                out[6 + c] = f32::from_bits((g0_all[c] as u32) << 12) * w0 + f32::from_bits((g1_all[c] as u32) << 12) * w1;
+            }
+        } else {
+            let p0_all = &self.gain[NUMBERS * (i0_all - 1) + 6..][..3];
+            let p1_all = &self.gain[NUMBERS * (i1_all - 1) + 6..][..3];
+            for c in 0..3 {
+                let a = f32::from_bits((p0_all[c] as u32) << 12);
+                let b = f32::from_bits((g0_all[c] as u32) << 12);
+                let u = a + (b - a) * f_all;
+                let a = f32::from_bits((p1_all[c] as u32) << 12);
+                let b = f32::from_bits((g1_all[c] as u32) << 12);
+                let v = a + (b - a) * f_all;
+                out[6 + c] = (u + (v - u) * on) * self.scale;
+            }
+        }
+        (Gathered(out), pass)
+    }
+
+    #[inline(always)]
     fn gain(&self, i: usize) -> Gathered {
         let kept = &self.gain[NUMBERS * i..][..NUMBERS];
         Gathered(std::array::from_fn(|k| f32::from_bits((kept[k] as u32) << 12) * self.scale))

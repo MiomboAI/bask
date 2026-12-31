@@ -68,6 +68,11 @@ pub fn phase_molecules(c: Fx8) -> Fx8 {
     c.mul_add(c, Fx8::one()) * (3.0 / (16.0 * PI))
 }
 
+#[inline(always)]
+pub fn phase_molecules1(c: f32) -> f32 {
+    (c * c + 1.0) * (3.0 / (16.0 * PI))
+}
+
 pub fn phase_aerosol(c: Fx8) -> Fx8 {
     let lobe = |(share, g): (f32, f32)| {
         let k = share * 3.0 / (8.0 * PI) * (1.0 - g * g) / (2.0 + g * g);
@@ -76,6 +81,16 @@ pub fn phase_aerosol(c: Fx8) -> Fx8 {
     };
     let [bulk, large] = LOBES.map(lobe);
     (bulk + large) * c.mul_add(c, Fx8::one())
+}
+
+#[inline(always)]
+pub fn phase_aerosol1(c: f32) -> f32 {
+    let lobe = |(share, g): (f32, f32)| {
+        let k = share * 3.0 / (8.0 * PI) * (1.0 - g * g) / (2.0 + g * g);
+        let far = 1.0 + g * g - 2.0 * g * c;
+        k / (far * far.sqrt())
+    };
+    (lobe(LOBES[0]) + lobe(LOBES[1])) * (c * c + 1.0)
 }
 
 /// Mean of the Legendre polynomial of order `l` over the light that molecules

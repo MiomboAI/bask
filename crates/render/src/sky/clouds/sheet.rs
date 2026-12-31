@@ -7,6 +7,7 @@
 //! and where eddies wind up what is finer than they are, folds and curls give
 //! the noise away.
 
+use super::ice::gradient_slice;
 use super::march::{Detail, Droplets};
 use em_base::{v3, Fx8, V3x8, V3};
 use em_field::noise::gradient;
@@ -102,7 +103,7 @@ impl Droplets for Sheet {
         // Slow eddies pull all of it about.
         let bend = gradient::<true>(V3x8::new(x * 0.09, splat(1.3), z * 0.13)).1;
         (x, z) = (x + bend.x, z + bend.z);
-        let slow = |along: f32, across: f32, slice: f32| gradient::<false>(V3x8::new(x * along, splat(slice), z * across)).0;
+        let slow = |along: f32, across: f32, slice: f32| gradient_slice(x * along, slice, z * across);
         // Where there is more of it and where less, and in which bands.
         let much = slow(0.055, 0.07, 7.7) * 0.9 + slow(0.07, 0.26, 11.2) * 0.7 + self.level;
         let mut sum = much - y2;
