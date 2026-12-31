@@ -1,14 +1,14 @@
 //! Grids in a mesh. What is swept along a way, bent or draped is made of steps with four
 //! corners, which lie in rows and columns.
 
-use super::pieces::{next, Skin};
+use super::pieces::{every, next, Skin};
 use super::smooth::{Held, Smooth, AWAY};
 use crate::sides::LONE;
 use crate::wide::{cross, dot, far, sub, unit, W3};
-use em_base::par;
 use std::array::from_fn;
 use std::collections::VecDeque;
 use std::iter::successors;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// The cosine of the angles in a step at most: what leans more is none.
 const LEAN: f64 = 0.9;
@@ -18,8 +18,6 @@ const LEANS: f64 = 0.3;
 /// walls of a rail between its soft edges are; and those that are so many times shorter
 /// than others of their row are crumbs.
 pub const UNEVEN: f64 = 4.0;
-/// So many triangles are looked at in one go.
-const PART: usize = 1024;
 
 /// Triangles in twos. Each step is known by one of its four sides: from there `turn` goes
 /// around it against the clock, and `beyond` to the next one.
@@ -29,7 +27,13 @@ pub struct Steps<'a> {
     within: Vec<u32>,
     /// How long each side is, on average with all to which one gets by going straight on.
     pub long: Vec<f64>,
+    /// Which side goes straight on from each, as far as that has been asked: lines from all
+    /// around go the same ways.
+    ahead: Vec<AtomicU32>,
 }
+
+/// A side of which nobody has asked yet what goes on from it.
+const UNASKED: u32 = LONE - 1;
 
 /// Rows of steps, each above the one before it. Every step is told by its side on the
 /// right.
@@ -46,17 +50,20 @@ impl Steps<'_> {
         // How much the corners lean that two triangles have together, and how much these two
         // are bent: a thin step of a ring leans more than what the triangles on both sides
         // of its edge would make, but it is flat.
+        let sides = every(skin.tri.len(), |t| {
+            let p = skin.corners(t as u32);
+            let ways: [W3; 3] = from_fn(|k| unit(sub(p[(k + 1) % 3], p[k])));
+            (ways, unit(cross(ways[0], ways[1])))
+        });
         let leans = |s: u32| {
-            let Some(m) = skin.beyond(s).filter(|m| *m > s) else { return f64::INFINITY };
-            let around = [s, next(next(m)), next(s), next(next(s))].map(|c| skin.at(c));
-            let ways: [W3; 4] = from_fn(|k| unit(sub(around[(k + 1) % 4], around[k])));
+            let Some(m) = skin.beyond(s).filter(|m| *m > s) else { return f32::INFINITY };
+            let ways = [next(m), next(next(m)), next(s), next(next(s))].map(|s| sides[s as usize / 3].0[s as usize % 3]);
             let lean = (0..4).map(|k| dot(ways[k], ways[(k + 1) % 4]).abs()).fold(0.0, f64::max);
-            let [a, b] = [0, 2].map(|k| unit(cross(ways[k], ways[k + 1])));
-            let bent = cross(a, b);
-            if lean < LEAN { lean + dot(bent, bent).sqrt() } else { f64::INFINITY }
+            let bent = cross(sides[m as usize / 3].1, sides[s as usize / 3].1);
+            if lean < LEAN { (lean + dot(bent, bent).sqrt()) as f32 } else { f32::INFINITY }
         };
         let count = skin.mate.len();
-        let leans: Vec<f64> = par::map(count.div_ceil(PART), |k| (k * PART..((k + 1) * PART).min(count)).map(|s| leans(s as u32)).collect::<Vec<_>>()).concat();
+        let leans = every(count, |s| leans(s as u32));
         // Both that have a side in common ask the first of them.
         let lean = |s: u32| leans[s.min(skin.mate[s as usize]) as usize];
         // A grid begins where both make a better step with each other than with any else, at
@@ -64,7 +71,7 @@ impl Steps<'_> {
         let best = |s: u32| lean(s).is_finite() && [s, skin.mate[s as usize]].iter().all(|s| lean(next(*s)).min(lean(next(next(*s)))) >= lean(*s));
         let mut first: Vec<u32> = (0..count as u32).filter(|&s| skin.mate[s as usize] != LONE && skin.mate[s as usize] > s && best(s)).collect();
         first.sort_by(|a, b| lean(*a).total_cmp(&lean(*b)));
-        let mut steps = Steps { skin, within: vec![LONE; skin.tri.len()], long: vec![0.0; count] };
+        let mut steps = Steps { skin, within: vec![LONE; skin.tri.len()], long: vec![0.0; count], ahead: (0..count).map(|_| UNASKED.into()).collect() };
         for s in first {
             let mut new: Vec<u32> = steps.join(s).into_iter().collect();
             while let Some(s) = new.pop() {
@@ -95,13 +102,13 @@ impl Steps<'_> {
     /// Make a step beyond this side of another: of two that there may be that which goes on
     /// as this one does, and leans little. Where it is thin and the row turns that is told
     /// by both together.
-    fn straight_on(&mut self, side: u32, lean: impl Fn(u32) -> f64) -> Option<u32> {
+    fn straight_on(&mut self, side: u32, lean: impl Fn(u32) -> f32) -> Option<u32> {
         let skin = self.skin;
         let both = |a: u32, b: u32| -> W3 { from_fn(|k| skin.at(a)[k] + skin.at(b)[k]) };
         let on = skin.beyond(side).filter(|m| !self.is_step(m / 3))?;
         let back = self.opposite(side);
         let (from, here) = (both(back, next(back)), both(side, next(side)));
-        let goes = |c: &u32| dot(unit(sub(here, from)), unit(sub(both(next(next(on)), next(next(skin.mate[*c as usize]))), here))) - LEANS * lean(*c);
+        let goes = |c: &u32| dot(unit(sub(here, from)), unit(sub(both(next(next(on)), next(next(skin.mate[*c as usize]))), here))) - LEANS * lean(*c) as f64;
         let c = [next(on), next(next(on))].into_iter().filter(|c| skin.beyond(*c).is_some()).max_by(|a, b| goes(a).total_cmp(&goes(b)))?;
         if lean(c).is_finite() { self.join(c) } else { None }
     }
@@ -152,9 +159,18 @@ impl Steps<'_> {
         all.iter().for_each(|&s| self.long[s as usize] = mean);
     }
 
-    /// The side that goes on straight ahead from the end of `s`: what the steps to its left or
-    /// those to its right say, the straighter of both if they do not agree.
+    /// The side that goes on straight ahead from the end of `s`.
     fn ahead(&self, s: u32) -> Option<u32> {
+        let known = &self.ahead[s as usize];
+        if known.load(Relaxed) == UNASKED {
+            known.store(self.straightest(s).unwrap_or(LONE), Relaxed);
+        }
+        Some(known.load(Relaxed)).filter(|on| *on != LONE)
+    }
+
+    /// What the steps to the left of `s` or those to its right say goes on from its end, the
+    /// straighter of both if they do not agree.
+    fn straightest(&self, s: u32) -> Option<u32> {
         let mate = |s: u32| Some(self.skin.mate[s as usize]).filter(|m| *m != LONE);
         let step = |s: &u32| self.is_step(s / 3);
         let left = Some(s).filter(step).and_then(|s| self.beyond(self.turn(s))).map(|to| self.turn(to));
@@ -200,21 +216,19 @@ impl Steps<'_> {
         self.beyond(turned(s, way)).map(|to| turned(to, (6 - way) % 4))
     }
 
-    /// Do lines of steps go on alike to the right and up past this one?
-    fn is_even(&self, s: u32) -> bool {
-        (0..4).all(|way| {
-            let two = |a: usize, b: usize| self.beside(s, a).and_then(|s| self.beside(s, b));
-            let after = (way + 1) % 4;
-            two(way, after).is_some_and(|s| two(after, way) == Some(s))
-        })
-    }
-
     /// All steps, those first that are farthest from where lines of them end.
     fn deepest(&self) -> Vec<u32> {
         let sides: Vec<u32> = (0..self.within.len() as u32).filter(|&t| self.is_step(t) && self.both(3 * t)[0] < self.both(3 * t)[1]).map(|t| self.turn(self.within[t as usize])).collect();
-        let even: Vec<bool> = par::map(sides.len().div_ceil(PART), |k| sides[k * PART..((k + 1) * PART).min(sides.len())].iter().map(|&s| self.is_even(s)).collect::<Vec<_>>()).concat();
+        // The side of the next step around the corner at which one begins.
+        let on = |s: u32| Some(s).filter(|s| self.is_step(s / 3) && self.within[*s as usize / 3] != *s).and_then(|s| self.beyond(s)).map_or(LONE, |s| self.turn(s));
+        let on = every(self.skin.mate.len(), |s| on(s as u32));
+        // Lines go on past a step if four of them are around each of its corners.
+        let goes_on = |s: &u32| {
+            let around = |s: u32| (0..4).try_fold(s, |s, _| Some(on[s as usize]).filter(|s| *s != LONE)) == Some(s);
+            successors(Some(*s), |s| Some(self.turn(*s))).take(4).all(around)
+        };
         let mut near = vec![false; self.within.len()];
-        let mut all: Vec<u32> = sides.iter().zip(&even).filter(|(_, even)| !**even).map(|(&s, _)| s).collect();
+        let mut all: Vec<u32> = sides.iter().filter(|s| !goes_on(s)).copied().collect();
         all.iter().flat_map(|&s| self.both(s)).for_each(|t| near[t as usize] = true);
         let mut k = 0;
         while let Some(&s) = all.get(k) {

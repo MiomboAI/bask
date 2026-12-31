@@ -208,32 +208,35 @@ impl Smooth {
 /// on.
 fn speeds(points: &[W3], steps: &[f64], fixed: &[Option<W3>]) -> Vec<W3> {
     let last = points.len() - 1;
-    let ahead: Vec<W3> = (0..last).map(|i| sub(points[i + 1], points[i]).map(|c| c / steps[i])).collect();
-    // Each is `own` less so much of the one after it.
-    let (mut own, mut next): (Vec<W3>, Vec<f64>) = match fixed[0] {
-        Some(first) => (vec![first], vec![0.0]),
-        None => (vec![ahead[0].map(|c| 2.0 * c)], vec![1.0]),
-    };
+    let ahead = |i: usize| -> W3 { from_fn(|k| (points[i + 1][k] - points[i][k]) / steps[i]) };
+    // Each is what stands in `all` less so much of the one after it.
+    let (mut all, mut next) = (Vec::with_capacity(last + 1), Vec::with_capacity(last));
+    let mut before = ahead(0);
+    let (first, less) = fixed[0].map_or((before.map(|c| 2.0 * c), 1.0), |v| (v, 0.0));
+    all.push(first);
+    next.push(less);
     for i in 1..last {
-        if let Some(v) = fixed[i] {
-            own.push(v);
-            next.push(0.0);
-            continue;
-        }
-        let (a, b) = (1.0 / steps[i - 1], 1.0 / steps[i]);
-        let whole = 2.0 * (a + b) - a * next[i - 1];
-        own.push(from_fn(|k| (3.0 * (a * ahead[i - 1][k] + b * ahead[i][k]) - a * own[i - 1][k]) / whole));
-        next.push(b / whole);
+        let on = ahead(i);
+        let (own, less) = fixed[i].map_or_else(
+            || {
+                let (a, b) = (1.0 / steps[i - 1], 1.0 / steps[i]);
+                let whole = 1.0 / (2.0 * (a + b) - a * next[i - 1]);
+                (from_fn(|k| (3.0 * (a * before[k] + b * on[k]) - a * all[i - 1][k]) * whole), b * whole)
+            },
+            |v| (v, 0.0),
+        );
+        all.push(own);
+        next.push(less);
+        before = on;
     }
-    let mut all = vec![[0.0; 3]; last + 1];
-    all[last] = match fixed[last] {
+    all.push(match fixed[last] {
         Some(last) => last,
         // Two points alone are a straight step.
-        None if last == 1 => ahead[0],
-        None => from_fn(|k| (2.0 * ahead[last - 1][k] - own[last - 1][k]) / (1.0 - next[last - 1])),
-    };
+        None if last == 1 => before,
+        None => from_fn(|k| (2.0 * before[k] - all[last - 1][k]) / (1.0 - next[last - 1])),
+    });
     for i in (0..last).rev() {
-        all[i] = from_fn(|k| own[i][k] - next[i] * all[i + 1][k]);
+        all[i] = from_fn(|k| all[i][k] - next[i] * all[i + 1][k]);
     }
     all
 }
