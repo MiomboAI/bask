@@ -56,7 +56,7 @@ mod tests {
             }
         }
         let mut found = Vec::new();
-        for part in ["base", "field", "geo", "sim", "type", "scene", "shade", "render", "post", "sound", "lang", "cli"] {
+        for part in ["base", "field", "geo", "sim", "type", "scene", "shade", "render", "post", "sound", "lang", "body", "files", "cli"] {
             look(&Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(part).join("src"), &mut found);
         }
         found.retain(|f| !f.contains("base/src/power.rs"));

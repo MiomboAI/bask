@@ -24,7 +24,7 @@ pub fn size(s: V3) -> String {
 
 /// So many digits that count, and all of those before the point.
 fn counting(v: f32, digits: i32) -> String {
-    let k = 10f64.powi((digits - 1 - v.max(1e-9).log10().floor() as i32).clamp(0, 9));
+    let k = 10u64.pow((digits - 1 - v.max(1e-9).log10().floor() as i32).clamp(0, 9) as u32) as f64;
     format!("{}", (v as f64 * k).round() / k)
 }
 
