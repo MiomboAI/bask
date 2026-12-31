@@ -8,7 +8,7 @@ use crate::phrase::{few, short};
 use crate::report::{complaints, event, hint, light, sight};
 use crate::source::Source;
 use em_lang::{Cache, Film, Sight, What};
-use em_render::late::LIGHT;
+use em_render::late::{self, LIGHT};
 use em_scene::{Flight, Scene};
 use std::collections::HashSet;
 
@@ -36,7 +36,11 @@ pub fn check(args: &Args) -> Result<(), String> {
         say!("{when}: {}", taken(&v.scene));
         say!("  light: {}", light(&v.lighting));
         if let Some(flight) = stage.flight().map_err(|e| source.report(e))? {
-            say!("  {}", under_way(&flight));
+            say!("  {}; {}", under_way(&flight), memory((film.w, film.h), film.frames(s), v.scene.haze.is_some()));
+            if let Some(c) = never_seen(&flight, &v.scene, film.shots[s].dur) {
+                said.insert(format!("{when}: {c}"));
+                say!("! {c}");
+            }
         }
         // What is dropped is told with its fall.
         let dropped = |o: &Sight| v.events.iter().any(|e| e.name == o.name && matches!(e.what, What::Falls { dropped: true, .. }));
@@ -99,6 +103,23 @@ fn under_way(f: &Flight) -> String {
     format!("light on its way: a second is {} ns, in which it goes {far}; the lamps go {turn} at {} s", short(f.pace), short(f.after))
 }
 
+/// `up to 1.2 GB of memory at 960x540`: all pictures of such a shot are made at once.
+fn memory((w, h): (usize, usize), frames: usize, haze: bool) -> String {
+    format!("up to {} GB of memory at {w}x{h}", few_digits(late::bytes(w * h, frames, haze) as f32 * 1e-9))
+}
+
+/// Why nobody sees light on its way in a shot of `dur` seconds.
+fn never_seen(f: &Flight, scene: &Scene, dur: f32) -> Option<String> {
+    let turn = if f.off { "out" } else { "on" };
+    if late::first_light(scene).is_none() {
+        Some(format!("flight: there is no lamp that could go {turn}; the light of sun and sky has always been there"))
+    } else if f.after >= dur {
+        Some(format!("flight: the lamps go {turn} at {} s, and by then the shot of {} s is over", short(f.after), short(dur)))
+    } else {
+        None
+    }
+}
+
 /// Two digits that count.
 fn few_digits(v: f32) -> String {
     let k = 10f32.powf(v.log10().floor() - 1.0);
@@ -121,6 +142,22 @@ mod tests {
         let of = |pace, off| under_way(&Flight { pace, after: 0.0, off });
         assert_eq!(of(1.0, false), "light on its way: a second is 1 ns, in which it goes 30 cm; the lamps go on at 0 s");
         assert_eq!(of(100.0, true), "light on its way: a second is 100 ns, in which it goes 30 m; the lamps go out at 0 s");
+    }
+
+    /// A shot in which no light can be seen coming is a mistake.
+    #[test]
+    fn says_why_nothing_comes() {
+        let of = |src: &str| {
+            let film = Film::compile(src).unwrap();
+            let mut stage = film.stage(0, Cache::default()).unwrap();
+            let flight = stage.flight().unwrap().unwrap();
+            never_seen(&flight, &stage.survey().unwrap().scene, film.shots[0].dur)
+        };
+        let lamp = "void\nball 3\nbulb 1 lumens 500 at 0,20,5\nshot 1s 50mm on ball";
+        assert_eq!(of(&format!("{lamp}\n  flight 1ns off after .5s")), None);
+        assert!(of(&format!("{lamp}\n  flight 1ns off after 9s")).unwrap().contains("the lamps go out at 9 s, and by then the shot of 1 s is over"));
+        assert!(of("void\nball 3\nsun up 40 left\nshot 1s 50mm on ball\n  flight 1ns").unwrap().contains("no lamp"));
+        assert_eq!(memory((960, 540), 1080, true), "up to 7.6 GB of memory at 960x540");
     }
 
     #[test]
