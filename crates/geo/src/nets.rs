@@ -10,6 +10,7 @@
 //! the box. They sit where surfaces meet, so edges are sharp. Flat faces come out
 //! in one piece (`faces`).
 
+mod across;
 mod boxes;
 mod corners;
 mod faces;
@@ -100,7 +101,13 @@ pub fn surface(b: Aabb, res: f32, body: &impl Body) -> Mesh {
         let mut corners = Corners::new(body, &crossings, &cells, plain);
         let (first, ways) = corners.place(body, &crossings, &cells);
         match faces::mesh(body, &crossings, &corners, &first, &ways) {
-            Ok(m) => return m,
+            Ok(mut m) => {
+                // What is rough looks many ways between one corner and the next.
+                if body.rough() == 0 {
+                    across::divide(&mut m);
+                }
+                return m;
+            }
             // A flat piece that cannot be had in one is put together like any other.
             Err(parts) => cells.iter_mut().for_each(|c| (c.flat, c.quiet) = (c.flat & !parts, c.quiet && c.parts & parts == 0)),
         }
@@ -115,7 +122,7 @@ mod tests {
     use std::f32::consts::PI;
 
     /// Inside where its function is negative.
-    #[derive(Copy, Clone, Debug)]
+    #[derive(Clone, Debug)]
     pub(super) enum Part {
         /// Closer than this to a place, going only by the axes that are picked: a
         /// ball, or a rod.
@@ -124,6 +131,9 @@ mod tests {
         Hole(V3, V3, f32),
         /// Not as far this way.
         Below(V3, f32),
+        /// Both of two that meet at a right angle, with an arc of this radius from the
+        /// surface of one to that of the other.
+        Arc(Box<[Part; 2]>, f32),
     }
 
     pub(super) struct Mix {
@@ -136,7 +146,7 @@ mod tests {
 
     impl Part {
         /// Its value and its slopes in a box, or at a point.
-        fn within(self, [lo, hi]: [V3x8; 2]) -> [Span; 4] {
+        fn within(&self, [lo, hi]: [V3x8; 2]) -> [Span; 4] {
             let one = |v: f32| [Fx8::splat(v); 2];
             match self {
                 Part::Below(way, far) => {
@@ -156,8 +166,24 @@ mod tests {
                         let end = |f: fn(Fx8, Fx8) -> Fx8, or: f32| known.select(all[1..].iter().fold(all[0], |a, b| f(a, *b)), Fx8::splat(or));
                         [end(Fx8::min, -1.0), end(Fx8::max, 1.0)]
                     };
-                    let all = [[near - r, off - r], slope(to[0]), slope(to[1]), slope(to[2])];
+                    let all = [[near - *r, off - *r], slope(to[0]), slope(to[1]), slope(to[2])];
                     if matches!(self, Part::Hole(..)) { all.map(|[lo, hi]| [-hi, -lo]) } else { all }
+                }
+                Part::Arc(two, r) => {
+                    let two = [0, 1].map(|k| two[k].within([lo, hi]));
+                    let [a, b] = [0, 1].map(|k| two[k][0].map(|v| (v + *r).max(Fx8::zero())));
+                    let far = |a: Fx8, b: Fx8| (a * a + b * b).sqrt();
+                    // The share of a slope rises with its own side and falls with the other.
+                    let share = |a: Fx8, b: Fx8| a / far(a, b).max(Fx8::splat(1e-9));
+                    let shares = [[share(a[0], b[1]), share(a[1], b[0])], [share(b[0], a[1]), share(b[1], a[0])]];
+                    let along = |axis: usize| {
+                        let one = |k: usize| {
+                            let ([s, t], [m, n]) = (shares[k], two[k][axis]);
+                            [(s * m).min(t * m), (s * n).max(t * n)]
+                        };
+                        [one(0)[0] + one(1)[0], one(0)[1] + one(1)[1]]
+                    };
+                    [[far(a[0], b[0]) - *r, far(a[1], b[1]) - *r], along(1), along(2), along(3)]
                 }
             }
         }
@@ -292,6 +318,87 @@ mod tests {
         let two = [block(v3(-2.0, 0.0, -1.0), v3(0.0, 1.0, 1.0)), block(v3(0.0, 0.5, -0.5), v3(2.0, 1.5, 0.5))].concat();
         let m = surface(around(2.0), 0.03, &Mix { parts: two, is: Box::new(|s| s & 63 == 63 || s >> 6 & 63 == 63) });
         assert!(closed(&m) && (volume(&m) - 6.0).abs() < 1e-3, "{}", volume(&m));
+    }
+
+    /// A round edge between two that meet at a right angle.
+    fn arc(a: &Part, b: &Part, r: f32) -> Part {
+        Part::Arc(Box::new([a.clone(), b.clone()]), r)
+    }
+
+    /// Arcs along the four edges of the top of a block: all of them run on in the top, and
+    /// where two meet is an edge that is bent.
+    #[test]
+    fn no_face_stands_across_an_edge() {
+        let (x, z, top, r) = (v3(1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), Part::Below(V3::Y, 1.0), 0.3);
+        let mut parts = [x, -x, z, -z].map(|way| arc(&Part::Below(way, 1.0), &top, r)).to_vec();
+        parts.push(Part::Below(-V3::Y, 1.0));
+        let m = surface(around(1.0), 0.03, &all(parts));
+        let s = 2.0 - 2.0 * r;
+        let want = 4.0 * (2.0 - r) + s * s * r + s * PI * r * r + 8.0 / 3.0 * r * r * r;
+        assert!(closed(&m) && (volume(&m) / want - 1.0).abs() < 1e-3, "{} of {want}", volume(&m));
+        let askew = m.tri.iter().filter(|t| {
+            let [a, b, c] = t.map(|i| m.p[i as usize]);
+            t.iter().any(|&i| m.n[i as usize].dot((b - a).cross(c - a).norm()) < 0.9)
+        });
+        assert_eq!(askew.count(), 0, "of {}", m.tri.len());
+    }
+
+    /// A plate with a hole whose rims are round: with each of the six sides of the plate the
+    /// hole has a surface of its own, and all of these are the same but for the rims.
+    #[test]
+    fn surfaces_that_lie_on_each_other_count_once() {
+        let (hole, r) = (Part::Hole(V3::ZERO, v3(1.0, 1.0, 0.0), 0.5), 0.13);
+        let sides = block(v3(-1.0, -0.8, -0.4), v3(1.0, 0.8, 0.4));
+        let rims: Vec<Part> = sides.iter().map(|side| arc(side, &hole, r)).collect();
+        let m = surface(around(1.0), 0.03, &all(rims.clone()));
+        let rim = 2.0 * PI * ((0.5 + r) * (1.0 - PI / 4.0) * r * r - r * r * r / 6.0);
+        let want = 2.0 * 1.6 * 0.8 - 0.8 * PI * 0.25 - 2.0 * rim;
+        assert!(closed(&m) && (volume(&m) / want - 1.0).abs() < 1e-3, "{} of {want}", volume(&m));
+        assert!(m.tri.len() < 3000, "{}", m.tri.len());
+        // Where the planes themselves are there too each of them comes in one piece.
+        let n = surface(around(1.0), 0.03, &all([rims, sides].concat()));
+        assert!(closed(&n) && n.tri.len() + 100 < m.tri.len(), "{} and {}", m.tri.len(), n.tri.len());
+    }
+
+    /// A body whose slopes nobody knows in large boxes.
+    struct Vague(Mix);
+
+    impl Body for Vague {
+        type Memory = ();
+        fn parts(&self) -> usize {
+            self.0.parts()
+        }
+        fn rough(&self) -> u64 {
+            self.0.rough()
+        }
+        fn slot(&self, part: usize) -> u8 {
+            self.0.slot(part)
+        }
+        fn known(&self, inside: u64, maybe: u64) -> (bool, u64) {
+            self.0.known(inside, maybe)
+        }
+        fn at(&self, m: &mut (), asked: Asked, p: &[V3x8], out: &mut [Fx8]) {
+            self.0.at(m, asked, p, out);
+        }
+        fn within(&self, m: &mut (), asked: Asked, case: usize, b: &[[V3x8; 2]], out: &mut [Span]) -> usize {
+            let cases = self.0.within(m, asked, case, b, out);
+            if asked == Asked::Slopes {
+                for (g, [lo, hi]) in b.iter().enumerate() {
+                    let size = *hi - *lo;
+                    let large = size.x.max(size.y).max(size.z).gt(Fx8::splat(0.2));
+                    let endless = [-f32::INFINITY, f32::INFINITY].map(Fx8::splat);
+                    (0..self.parts() * 4).filter(|k| k % 4 > 0).for_each(|k| out[k * GROUPS + g] = [0, 1].map(|end| large.select(endless[end], out[k * GROUPS + g][end])));
+                }
+            }
+            cases
+        }
+    }
+
+    #[test]
+    fn what_nobody_knows_is_cut_along_its_longest_side() {
+        let ball = || all(vec![Part::Round(V3::ZERO, ALL, 1.0)]);
+        let (known, vague) = (surface(around(1.0), 0.1, &ball()), surface(around(1.0), 0.1, &Vague(ball())));
+        assert!(closed(&vague) && vague.tri.len() < 2 * known.tri.len(), "{} and {}", known.tri.len(), vague.tri.len());
     }
 
     /// The volume of what is within 1 of the origin along each axis, by counting.

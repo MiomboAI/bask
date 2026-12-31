@@ -86,7 +86,7 @@ pub(super) fn crossings<B: Body>(body: &B, root: Aabb, nodes: &[Node], cells: &[
                     let known = cells[some[l].cells[0] as usize].inside & !near[l];
                     let sets = [0, 1].map(|end| bits(near[l]).fold(known, |set, part| set | ((inside[part][end] >> l & 1) as u64) << part));
                     let these = turns.iter().filter(|(part, _)| turned(*part) >> l & 1 == 1).map(|(part, t)| (t[l], *part)).collect();
-                    through(body, &mut memory, cells, &some[l], close, sets, these, &mut out);
+                    through(body, &mut memory, cells, &some[l], close, plain, sets, these, &mut out);
                 }
             }
         }
@@ -150,7 +150,7 @@ fn turn<B: Body>(body: &B, m: &mut B::Memory, cells: &[Cell], lines: &[Line], pa
 /// change sides. What lies between two of these is asked for, not guessed: they
 /// may be as good as one, if they are no further apart than `close`. `sets` are
 /// the parts that its ends are inside of.
-fn through<B: Body>(body: &B, m: &mut B::Memory, cells: &[Cell], l: &Line, close: f32, sets: [u64; 2], mut turns: Vec<(Turn, usize)>, out: &mut Vec<Crossing>) {
+fn through<B: Body>(body: &B, m: &mut B::Memory, cells: &[Cell], l: &Line, close: f32, plain: u64, sets: [u64; 2], mut turns: Vec<(Turn, usize)>, out: &mut Vec<Crossing>) {
     let long = l.to - l.from[l.axis];
     let is = |set: u64| body.known(set, 0).0;
     // What the line only grazes is not met at all.
@@ -168,11 +168,11 @@ fn through<B: Body>(body: &B, m: &mut B::Memory, cells: &[Cell], l: &Line, close
         };
         if is(now) != is(next) {
             // Where several surfaces lie on each other only one may be that of the body: one
-            // that the boxes around know of, and better one that runs there than one that
-            // jumps.
+            // that the boxes around know of, better one that runs there than one that jumps,
+            // and better a plane than what only touches it here.
             let known = l.cells.iter().fold(u64::MAX, |all, &c| all & cells[c as usize].parts);
             let mut changed: Vec<&(Turn, usize)> = turns.iter().filter(|(_, part)| (now ^ next) >> part & 1 == 1).collect();
-            changed.sort_by_key(|(turn, part)| (known >> part & 1 == 0, turn.jump, *part));
+            changed.sort_by_key(|(turn, part)| (known >> part & 1 == 0, turn.jump, plain >> part & 1 == 0, *part));
             let alone = changed.iter().find(|(_, part)| is(now ^ 1 << part) != is(now));
             let &&(Turn { at, jump }, part) = alone.or(changed.first()).expect("something has changed");
             let flat = l.cells.iter().all(|&c| cells[c as usize].flat >> part & 1 == 1);

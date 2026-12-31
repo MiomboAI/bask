@@ -102,6 +102,10 @@ fn axis(v: V3x8, a: usize) -> Fx8 {
     [v.x, v.y, v.z][a]
 }
 
+/// Where a slope may be this many times as far off as it is long, nobody knows a thing of
+/// it, and one side of a box is as good to cut as the other but for its length.
+const NOBODY: f32 = 1e9;
+
 /// A box in which something is.
 #[derive(Copy, Clone)]
 struct Open {
@@ -261,7 +265,7 @@ impl<'a, B: Body> Eyes<'a, B> {
             for a in 0..3 {
                 let (size, name) = (axis(size, a), Fx8::splat(a as f32));
                 let open = s.on & s.near & size.gt(limit);
-                let unknown = s.wide[a] * size;
+                let unknown = s.wide[a].min(Fx8::splat(NOBODY)) * size;
                 let more = open & unknown.gt(s.sure.select(Fx8::splat(f32::INFINITY), far));
                 (far, far_on) = (more.select(unknown, far), more.select(name, far_on));
                 // A pattern shows less of itself in the corners than there is.
@@ -384,7 +388,8 @@ impl<'a, B: Body> Eyes<'a, B> {
     }
 
     /// The planes of some sheets, seen from the middle of a box whose sides are
-    /// 2 long. One that jumps has a second plane there, which may be anywhere.
+    /// 2 long. One that jumps has a second plane there, which may be anywhere. Sheets
+    /// that lie on each other have one between them.
     fn planes(&self, which: u64, l: usize, size: V3) -> Vec<Plane> {
         let mut planes = vec![];
         for s in self.sheets.iter().filter(|s| which >> s.part & 1 == 1) {
@@ -394,7 +399,8 @@ impl<'a, B: Body> Eyes<'a, B> {
             // A quarter of what it bends, and what rounding makes of its value.
             let bend = s.turn.iter().fold(0.0, |most: f32, t| most.max(t.lane(l)));
             let off = 0.25 * bend + slope.len() * unit * self.d.room * 4e-6;
-            if jump < 0.0 || high.abs() < n.map(f32::abs).dot(V3::ONE) {
+            let same = |p: &Plane| p.way.dot(n * unit) > 0.999999 && (p.high - high * unit).abs() < 1e-4;
+            if (jump < 0.0 || high.abs() < n.map(f32::abs).dot(V3::ONE)) && !planes.iter().any(same) {
                 planes.push(Plane { way: n * unit, high: high * unit, off });
             }
             if jump >= 0.0 {
