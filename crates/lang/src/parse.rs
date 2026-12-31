@@ -99,7 +99,11 @@ fn statement(t: &[Token], body: Vec<Stmt>) -> Result<Stmt> {
     let span = t[0].span;
     let mut c = Cur { t, i: 0 };
     let Tok::Name(head) = &t[0].tok else {
-        return err(span, "a line starts with a word");
+        return err(span, match (&t[0].tok, t.get(1).map(|n| &n.tok)) {
+            (Tok::Num(n, Unit::FStop), Some(Tok::Op("="))) => format!("f{n} is how far a lens is open, so no name for a thing: call it a{n}"),
+            (Tok::Num(..), Some(Tok::Name(what))) => format!("a line starts with a word; several of a thing are, say: row 3 {what}"),
+            _ => "a line starts with a word".into(),
+        });
     };
     c.i = 1;
     let kind = match head.as_str() {

@@ -34,6 +34,19 @@ fn a_setting_behind_the_parent_is_told_where_it_belongs() {
     assert!(e.len() == 1 && e[0].1.contains("before the colon: mat b far="), "{e:?}");
 }
 
+/// Cheap models met both again and again, and the old words told them nothing.
+#[test]
+fn what_belongs_to_a_place_or_to_the_lens_is_told_as_such() {
+    let e = told("def cove\n  ball 3\n  sun 12 left\nshot 2s on cove\n  cove");
+    assert!(e.len() == 1 && e[0].1.contains("'set' instead of 'def'"), "{e:?}");
+    let place = "set cove\n  ground sand lake\n  sun 12 left\n  rock 40 mossy .3 at 150,0,-120\nshot 2s from 0,60,300 to 0,80,-3000\n  cove";
+    assert!(told(place).is_empty(), "{:?}", told(place));
+    let e = told("table\n  f2 = ball 3\nshot 2s on table");
+    assert!(e.len() == 1 && e[0].1.contains("call it a2"), "{e:?}");
+    let e = told("table\n  3 mug\nshot 2s on table");
+    assert!(e.len() == 1 && e[0].1.contains("row 3 mug"), "{e:?}");
+}
+
 #[test]
 fn a_right_film_has_nothing_to_tell() {
     assert!(told("table\n  mug\nlight left\nshot 2s close on mug").is_empty());

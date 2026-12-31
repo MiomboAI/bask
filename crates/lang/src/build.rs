@@ -549,6 +549,7 @@ impl<'a> Builder<'a> {
             let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(ACTS).chain(VISTA).copied()).chain([GROUP, HANG]);
             return err(at, match nearest(head, all) {
                 _ if self.lib.fixtures.contains_key(head) => format!("{head} is set up by a light statement: light {head} left"),
+                _ if STAGE.contains(&head) => format!("{head} belongs to a shot or to a place, not to a thing: move the line out, or begin with 'set' instead of 'def'"),
                 _ if self.lib.mats.contains_key(head) => format!("{head} is a material: say first what is made of it, as in: ball 3 {head}"),
                 Some(n) => format!("unknown object '{head}' (did you mean {n}?)"),
                 None => format!("unknown object '{head}'; make it with: def {head}"),
