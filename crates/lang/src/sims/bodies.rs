@@ -485,6 +485,10 @@ impl Builder<'_> {
             starts.push(Start { mass: form.volume * mixed(&pieces).density, form, at: at * frame, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch });
             frames.push(frame.inverse());
         }
+        if self.busy.foreseen {
+            // Where they would be let go.
+            return starts.iter().zip(frames).map(|(s, frame)| Some(s.at * frame)).collect();
+        }
         let margin = v3(wide.x, 0.0, wide.z);
         let high = top.y + size * (2.0 + 1.1 * (parts.len() / layer) as f32);
         let room = Aabb::new(v3(top.x, b.lo.y - size, top.z) - margin, v3(top.x, high, top.z) + margin);

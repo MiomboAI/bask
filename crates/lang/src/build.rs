@@ -189,8 +189,8 @@ pub struct Builder<'a> {
     pub(crate) standing: Vec<Aabb>,
     /// How many things have been laid out, those inside of others too, and how
     /// many times loops have gone round.
-    things: usize,
-    rounds: usize,
+    pub(crate) things: usize,
+    pub(crate) rounds: usize,
     pub(crate) busy: Busy,
     /// The line of the author for whose sake the library is at work, and what
     /// that makes.

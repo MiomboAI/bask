@@ -5,6 +5,7 @@
 mod acts;
 mod asked;
 mod bodies;
+mod busy;
 mod cloth;
 mod fume;
 mod hang;
@@ -18,7 +19,6 @@ use crate::ast::{Cmd, Span};
 use crate::build::{Builder, Names};
 use crate::error::{self, Error};
 use crate::group::{Group, Piece, Solid};
-use crate::limits;
 use bodies::{Bodies, Cast};
 use fume::{Fume, Fumes, Rising};
 use hang::{Hanging, Hangings, Hung};
@@ -33,6 +33,7 @@ use std::rc::Rc;
 pub(crate) use acts::{Act, Way};
 pub(crate) use bodies::{begins, solid};
 pub use bodies::{Free, Loose};
+pub(crate) use busy::Busy;
 pub(crate) use fume::MOUTH;
 pub use hang::Air;
 
@@ -60,40 +61,6 @@ pub enum Task {
     Still(Rc<Fill>),
     Fume(Rc<Fume>),
     Hung(Rc<Hung>),
-}
-
-/// What keeps physics busy in a shot: how many things fall, on their way or into
-/// a heap, and how many flow, smoke or are cloth.
-#[derive(Copy, Clone, Default)]
-pub(crate) struct Busy {
-    fall: usize,
-    stir: usize,
-}
-
-impl Busy {
-    pub fn with(self, more: &[Order]) -> Busy {
-        let fall = more.iter().filter(|o| matches!(o.task, Task::Body(_))).count();
-        let quiet = more.iter().filter(|o| matches!(&o.task, Task::Still(f) if f.quiet())).count();
-        self.and(fall, more.len() - fall - quiet)
-    }
-
-    pub fn and(self, fall: usize, stir: usize) -> Busy {
-        Busy { fall: self.fall + fall, stir: self.stir + stir }
-    }
-
-    /// What it comes to if all that came since `before` comes `n` times.
-    pub fn repeated(self, before: Busy, n: usize) -> Busy {
-        before.and(n * (self.fall - before.fall), n * (self.stir - before.stir))
-    }
-
-    /// The same, unless it is too much for one shot.
-    pub fn fitting(self, at: Span) -> error::Result<Busy> {
-        let kinds = [(self.fall, limits::LOOSE, "fall"), (self.stir, limits::STIRRED, "flow, smoke or are cloth")];
-        match kinds.into_iter().find(|(n, most, _)| n > most) {
-            Some((n, most, what)) => error::err(at, format!("with this {n} things {what} in this shot, and {most} are the most")),
-            None => Ok(self),
-        }
-    }
 }
 
 /// Finished simulations, by what went into them.

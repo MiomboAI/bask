@@ -133,7 +133,14 @@ impl Builder<'_> {
         let key = numbers.fold(17, |k, v| hash::combine64(k, v.to_bits() as u64));
         let key = parts.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, s.key()), x));
         self.busy = self.busy.and(0, !self.cache.shapes.has(key) as usize).fitting(at)?;
+        let foreseen = self.busy.foreseen;
         let lay = || {
+            if foreseen {
+                // Something as large, for what stands on it.
+                let mut flat = shapes::plane(size[0], size[1]);
+                flat.transform(&(Xf::translate(v3(middle.x, b.hi.y, middle.z)) * to));
+                return Ok(flat);
+            }
             // One that is let go spreads out from where it hung.
             let aside = if dropped { 0.6 * size[0].max(size[1]) } else { 3.0 };
             let margin = v3(aside, 0.0, aside);

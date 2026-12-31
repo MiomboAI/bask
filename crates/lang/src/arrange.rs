@@ -92,15 +92,14 @@ impl Builder<'_> {
         Ok(Many { own, item: Some(Cmd { head: head.clone(), args, body, bind: None }) })
     }
 
-    /// All `n` copies of what `c` repeats. The first tells whether physics has
-    /// room for what is laid out in all of them.
+    /// All `n` copies of what `c` repeats.
     pub(crate) fn copies(&mut self, many: &Many, c: &Cmd, n: usize, varied: bool, at: Span) -> Result<Vec<Group>> {
-        let (before, ways) = (self.busy, if varied { VARIANTS } else { DIFFERENT });
+        let before = self.busy;
         let mut all = Vec::with_capacity(n);
         for i in 0..n {
             all.push(self.copy(many, c, i, varied, at)?);
             if i == 0 {
-                self.busy.repeated(before, n.min(ways as usize)).fitting(at)?;
+                self.foresee(before, n, at, |b, i| drop(b.copy(many, c, i, varied, at)))?;
             }
         }
         Ok(all)

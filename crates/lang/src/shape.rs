@@ -26,7 +26,7 @@ pub(crate) const FEWER: &str = "let things be copies of one, or make them coarse
 const STAGES: usize = 3;
 
 /// Every shape that was built, by what it was made from.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Shapes {
     kept: HashMap<u64, Arc<Shape>>,
     /// Triangles of all of them.

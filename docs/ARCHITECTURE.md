@@ -106,10 +106,12 @@ wrong in a definition of the library is told of the author's line that used it.
 `idle` finds the lines about camera and place that another line outdoes.
 
 Whatever takes time or room without end has its most in `limits`, for one statement
-or for a shot, and is refused before the work begins. `sizes` knows what a size can
-be. The author is told where one stands that cannot be, while a definition of the
-library that comes to one gives way: a cup of any size is a cup. Shapes are kept as
-long as there is room; then those go that nothing shows any more.
+or for a shot, and is refused before the work begins. Heaps and laid cloths come to
+rest while a shot is laid out; where a row or the like looks like too many of them
+they are counted first (`sims::busy`). `sizes` knows what a size can be. The author is
+told where one stands that cannot be, while a definition of the library that comes to
+one gives way: a cup of any size is a cup. Shapes are kept as long as there is room;
+then those go that nothing shows any more.
 
 `names` holds every object of a block; a word stands for the latest object it
 was used for. Values are looked up from the inside out: the block's own, the

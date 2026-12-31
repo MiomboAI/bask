@@ -50,8 +50,8 @@ fn more_than_there_is_room_for_is_refused_at_once() {
         ("fall ball .4 every .001", "ball is 0.8 cm wide: closer than that they would fall in each other (every 1.6)"),
         ("table\n  drape linen rumpled (2^40)", "rumpled 1.1e12: it goes from 0, ironed, to 20, half as wide for all its folds"),
         ("hang linen 40,20 rumpled -1", "rumpled -1: it goes from 0, ironed, to 20"),
-        ("row 60\n  drape linen 9,9 at -9,0\n  drape linen 9,9 at 9,0", "with this 120 things flow, smoke or are cloth in this shot, and 100 are the most"),
-        ("row 30\n  pile 40 ball 1", "with this 1200 things fall in this shot, and 1000 are the most"),
+        ("row 60\n  drape linen 9,9 at -9,0\n  drape linen 9,9 at 9,0", "with this 102 things flow, smoke or are cloth in this shot, and 100 are the most"),
+        ("row 300\n  pile 4 ball 1", "with this 1004 things fall in this shot, and 1000 are the most"),
         ("table\n  row 200 tumbler with soda 70%", "with this 200 things flow, smoke or are cloth in this shot, and 100 are the most"),
         ("for i 120\n  hang linen 5,5 at i*8,0", "with this 101 things flow, smoke or are cloth in this shot, and 100 are the most"),
         ("table\n  drop 700 ball .3\n  drop 700 ball .3", "with this 1400 things fall in this shot, and 1000 are the most"),
@@ -78,6 +78,18 @@ fn more_than_there_is_room_for_is_refused_at_once() {
         let short = &line[..line.len().min(60)];
         assert!(e.len() == 1 && e[0].0 >= 2 && e[0].1.contains(what), "{short}: {e:?}");
         assert!(began.elapsed() < SOON, "{short} took {:?}", began.elapsed());
+    }
+}
+
+#[test]
+fn a_first_copy_that_has_more_than_the_others_is_no_measure() {
+    for film in [
+        "void\nrow 60\n  if i < 1\n    pile 20 ball 1\n  else\n    ball 1\nshot 1s",
+        "void\nfor i 60\n  if i < 1\n    pile 20 ball 1\n  else\n    ball 1 at 9*i,0\nshot 1s",
+        // Of a scattering only a few copies are different, and equal cloths are laid once.
+        "void\nscatter 150 radius 300\n  drape linen 5,5\nshot 1s",
+    ] {
+        assert_eq!(told(film), [], "{film}");
     }
 }
 
