@@ -76,6 +76,7 @@ pub struct Looks {
 }
 
 /// The lights as they shine on eight places.
+#[derive(Copy, Clone)]
 pub struct Lit<'a> {
     all: &'a Lights,
     p: V3x8,

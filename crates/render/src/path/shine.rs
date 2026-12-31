@@ -75,14 +75,15 @@ impl Tracer<'_> {
     pub(super) fn shine(&mut self, p: &Paths, k: &mut Packet, lanes: Mx8) {
         let (Some((dir, size)), true) = (self.shining(), k.is_opaque()) else { return };
         k.shines = lanes & !k.bsdf.is_rough(SMOOTH) & !k.bsdf.is_pure_mirror();
-        if !k.shines.any() {
+        let may = k.shines & self.r.lights.sun_may_reach(k.at);
+        if !may.any() {
             return;
         }
         // A shadow ray goes to some point of the disc, all of which shines.
         let looks = self.r.lights.at(k.at, &k.facing).at_sun(k.q.get2(k.base + dim::SPOT));
         let image = k.bsdf.glint(V3x8::splat(dir), size, k.tilt());
         let sure = (image.luma() * (PI / FAINT)).min(Fx8::one());
-        let asks = k.shines & looks.pdf.gt(Fx8::zero()) & k.q.get1(k.base + dim::LOOK).lt(sure);
+        let asks = may & looks.pdf.gt(Fx8::zero()) & k.q.get1(k.base + dim::LOOK).lt(sure);
         let light = (k.beta * image * looks.radiance / (looks.pdf * sure).max(Fx8::splat(1e-30))).to_lanes();
         let o = k.at + k.outward * offsets(k.at).copysign(looks.d.dot(k.outward));
         let (o, d, dist) = (o.to_lanes(), looks.d.to_lanes(), looks.dist.to_array());

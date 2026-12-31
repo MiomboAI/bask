@@ -92,37 +92,105 @@ struct Try {
 }
 
 /// The share of the light of every branch that gets through to `places`.
+///
+/// One stratified wave of `LANES` rays probes each branch first; unanimous
+/// results (all clear, or all blocked with few scouts) stop there, and only
+/// mixed or uncertain branches spend the remaining waves.
 fn shares(r: &Prepared, places: &[&[Asked]]) -> Vec<[f32; BRANCHES]> {
+    let mut machine = Machine::default();
+    let branches = r.lights.branches();
+    let mut sums = vec![[(0.0f32, 0.0f32); BRANCHES]; places.len()];
+    let mut counts = vec![[(0u8, 0u8); BRANCHES]; places.len()];
     let (mut tries, mut sights) = (vec![], vec![]);
+
+    // Wave 0: one stratified eight-wide probe per place and branch.
     for (k, place) in places.iter().enumerate() {
-        for first in (0..TRIES).step_by(LANES) {
+        let from: [&Asked; LANES] = from_fn(|l| &place[l % place.len()]);
+        let u: [[f32; 5]; LANES] = from_fn(|l| evenly(place[0].cell.key() as u32, l as u32));
+        let u = |j: usize| Fx8::from_array(u.map(|u| u[j]));
+        look_out(r, &from, (u(0), (u(3), u(4))), |branch| branch < branches, |branch, light, sight| {
+            tries.push(Try { place: k, branch, light });
+            sights.push(sight);
+        });
+    }
+    r.dim(&mut machine, &mut sights.iter_mut().collect::<Vec<_>>());
+    for (t, s) in tries.iter().zip(&sights) {
+        let (came, all) = &mut sums[t.place][t.branch];
+        let passed = s.left.luma();
+        *came += t.light * passed;
+        *all += t.light;
+        let (hit, n) = &mut counts[t.place][t.branch];
+        *hit += (passed > 0.0) as u8;
+        *n += 1;
+    }
+
+    // Refine only branches where the first wave disagreed or was partially
+    // dimmed, or where a hot cell with many scouts may hide a small lit patch.
+    tries.clear();
+    sights.clear();
+    for (k, place) in places.iter().enumerate() {
+        let (mut full, mut extra) = (0u32, 0u32);
+        for b in 0..branches {
+            let (came, all) = sums[k][b];
+            let (hit, n) = counts[k][b];
+            if n == 0 {
+                continue;
+            }
+            let mixed = (hit > 0 && hit < n) || (came > 0.0 && came < all * 0.999);
+            if mixed {
+                full |= 1 << b;
+            } else if hit == 0 && place.len() >= 6 {
+                // A hot cell with many scouts might still hide a sunlit corner if
+                // all eight probes missed; refine with one extra wave (16 total).
+                extra |= 1 << b;
+            }
+        }
+        if (full | extra) == 0 {
+            continue;
+        }
+        for first in (LANES..TRIES).step_by(LANES) {
+            let active = if first == LANES { full | extra } else { full };
+            if active == 0 {
+                break;
+            }
             let from: [&Asked; LANES] = from_fn(|l| &place[(first + l) % place.len()]);
             let u: [[f32; 5]; LANES] = from_fn(|l| evenly(place[0].cell.key() as u32, (first + l) as u32));
-            let u = |k: usize| Fx8::from_array(u.map(|u| u[k]));
-            look_out(r, &from, (u(0), (u(3), u(4))), |branch, light, sight| {
+            let u = |j: usize| Fx8::from_array(u.map(|u| u[j]));
+            look_out(r, &from, (u(0), (u(3), u(4))), |b| active >> b & 1 == 1, |branch, light, sight| {
                 tries.push(Try { place: k, branch, light });
                 sights.push(sight);
             });
         }
     }
-    r.dim(&mut Machine::default(), &mut sights.iter_mut().collect::<Vec<_>>());
-    let mut sums = vec![[(0.0f32, 0.0f32); BRANCHES]; places.len()];
-    for (t, s) in tries.iter().zip(&sights) {
-        let (came, all) = &mut sums[t.place][t.branch];
-        *came += t.light * s.left.luma();
-        *all += t.light;
+    if !sights.is_empty() {
+        r.dim(&mut machine, &mut sights.iter_mut().collect::<Vec<_>>());
+        for (t, s) in tries.iter().zip(&sights) {
+            let (came, all) = &mut sums[t.place][t.branch];
+            *came += t.light * s.left.luma();
+            *all += t.light;
+        }
     }
     let share = |(came, all): (f32, f32)| if all > 0.0 { (came / all).max(LEAST) } else { 1.0 };
     sums.iter().map(|s| s.map(share)).collect()
 }
 
-/// Look from eight points at every branch, at a light and a point on it that
-/// `pick` and `at` choose.
-fn look_out(r: &Prepared, from: &[&Asked; LANES], (pick, at): (Fx8, (Fx8, Fx8)), mut tell: impl FnMut(usize, f32, Sight)) {
+/// Look from eight points at selected branches, at a light and a point on it
+/// that `pick` and `at` choose.
+fn look_out(
+    r: &Prepared,
+    from: &[&Asked; LANES],
+    (pick, at): (Fx8, (Fx8, Fx8)),
+    want: impl Fn(usize) -> bool,
+    mut tell: impl FnMut(usize, f32, Sight),
+) {
     let (p, n) = (V3x8::from_lanes(|l| from[l].p), V3x8::from_lanes(|l| from[l].n));
     let around = n.len2().eq(Fx8::zero());
+    let lit = r.lights.at(p, &Facing::matte(n));
     for branch in 0..r.lights.branches() {
-        let looks = r.lights.at(p, &Facing::matte(n)).only(branch).sample(pick, at);
+        if !want(branch) {
+            continue;
+        }
+        let looks = lit.only(branch).sample(pick, at);
         let light = looks.radiance.luma() * around.select(Fx8::one(), looks.d.dot(n)) / looks.pdf;
         let step = V3x8::select(around, looks.d, n) * offsets(p);
         let o = p + step;
