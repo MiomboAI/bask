@@ -25,6 +25,7 @@ mod plain;
 pub mod plants;
 pub mod profile;
 pub mod relief;
+pub mod ripples;
 pub mod rocks;
 pub mod runnels;
 pub mod shapes;

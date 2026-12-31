@@ -13,7 +13,7 @@ const G: f32 = 9.81;
 /// Surface tension over density, m³/s².
 const SKIN: f32 = 7.2e-5;
 /// Waves in the sum, and the shortest of them in metres.
-const COUNT: usize = 448;
+const COUNT: usize = 576;
 const SHORTEST: f32 = 0.05;
 /// Waves shorter than this do not break, metres.
 const BREAKING: f32 = 0.6;
@@ -72,6 +72,8 @@ pub struct Surface {
     pub n: Vec<V3>,
     /// Way of each particle until the end of the exposure.
     pub motion: Vec<V3>,
+    /// Change in each surface normal until the end of the exposure.
+    pub normal_motion: Vec<V3>,
     /// Share covered by foam, 0 to 1, and how ruffled the water is by the wind
     /// there, 1 on the average.
     pub skin: Vec<[f32; 2]>,
@@ -162,18 +164,22 @@ impl Waves {
             let (uz, ux) = way.sin_cos();
             Wave { kx: ux * k * 0.01, kz: uz * k * 0.01, ux, uz, a, w, phase: r.f() * TAU, length: TAU / k * 100.0 }
         };
+        let calm = (u / RUFFLES).min(1.0);
+        let sea_shape = ((u - 1.5) / 1.5).clamp(0.0, 1.0);
         let energy = |w: f32| {
-            let s = if w <= peak { 0.07 } else { 0.09 };
+            let s = if w <= peak { 0.07 + 0.02 * sea_shape } else { 0.09 + 0.03 * sea_shape };
             let bump = (-(w - peak).powi(2) / (2.0 * (s * peak).powi(2))).exp();
-            w.powi(-5) * (-1.25 * (peak / w).powi(4)).exp() * 3.3f32.powf(bump)
+            let gam = 3.3 - 1.3 * sea_shape;
+            let knee = 2.0 * sea_shape * peak;
+            w.powi(-4) / (w + knee) * (-(1.25 - 0.10 * sea_shape) * (peak / w).powi(4)).exp() * gam.powf(bump)
         };
-        let (lo, hi) = ((0.7 * peak).ln(), frequency(TAU / SHORTEST).ln());
+        let (lo, hi) = (((0.70 - 0.18 * sea_shape) * peak).ln(), frequency(TAU / SHORTEST).ln());
         let step = (hi - lo) / COUNT as f32;
         let mut waves: Vec<Wave> = (0..COUNT)
             .map(|i| {
                 let w = (lo + (i as f32 + r.f()) * step).exp();
                 // Rayleigh distributed heights, as real records show.
-                let a = (2.0 * energy(w) * w * step * -(1.0 - r.f()).ln()).sqrt();
+                let a = (2.0 * energy(w) * w * step * (-(1.0 - r.f()).ln()).min(4.0)).sqrt();
                 let q = w / peak;
                 let b = if q < 0.95 {
                     2.61 * q.powf(1.3)
@@ -189,7 +195,6 @@ impl Waves {
         // The formula fixes the shape; the height follows from growth laws.
         // They were fitted to winds that ruffle all of the water: light airs
         // do so only here and there, and a lake becomes a mirror.
-        let calm = (u / RUFFLES).min(1.0);
         let tall = (0.0016 * u * (fetch / G).sqrt()).min(0.22 * u * u / G) * calm;
         let now = 4.0 * waves.iter().map(|w| w.a * w.a * 0.5).sum::<f32>().sqrt();
         waves.iter_mut().for_each(|w| w.a *= tall / now * 100.0);
@@ -205,10 +210,16 @@ impl Waves {
             let side = turn + 0.7;
             // Long on a sea, short on a pond.
             let long = TAU / number(highest(BEFORE));
-            for i in 0..N {
+            let mut weights = [0.0f32; N];
+            let mut w_sum = 0.0f32;
+            for w in &mut weights {
+                *w = (-(1.0 - r.f()).max(1e-4).ln()).min(4.0);
+                w_sum += *w;
+            }
+            for (i, &wt) in weights.iter().enumerate() {
                 let length = long * 0.63 * 1.9f32.powf((i as f32 + r.f()) / N as f32);
-                let a = at.swell * 100.0 / 4.0 * (2.0 / N as f32).sqrt();
-                let way = side + 0.16 * r.gauss();
+                let a = at.swell * 100.0 / 4.0 * (2.0 * wt / w_sum).sqrt();
+                let way = side + 0.22 * r.gauss();
                 waves.push(make(frequency(TAU / length), a, way, &mut r));
             }
         }
@@ -226,7 +237,9 @@ impl Waves {
             })
             .collect();
         let even = (u / EVENLY).min(1.0);
-        Waves { waves, gusts, patchy: 2.6 - 2.1 * even, calm: 0.05 + 0.4 * even, octave, ripples, rare: deviations(whitecaps(u)) }
+        // Whitecaps require waves tall enough to break, not tiny fetch-limited chop.
+        let breaking = ((tall - 0.12) / 0.20).clamp(0.0, 1.0);
+        Waves { waves, gusts, patchy: 2.6 - 2.1 * even, calm: 0.05 + 0.4 * even, octave, ripples, rare: deviations(whitecaps(u) * breaking) }
     }
 }
 
@@ -286,6 +299,8 @@ struct Sums {
     later: V3x8,
     hx: Fx8,
     hz: Fx8,
+    lhx: Fx8,
+    lhz: Fx8,
     dxx: Fx8,
     dzz: Fx8,
     dxz: Fx8,
@@ -302,6 +317,8 @@ impl Sums {
             later: V3x8::zero(),
             hx: z,
             hz: z,
+            lhx: z,
+            lhz: z,
             dxx: z,
             dzz: z,
             dxz: z,
@@ -346,6 +363,8 @@ impl Sums {
             self.later.z = sl.mul_add(neg_uz, self.later.z);
             self.hx = sa.mul_add(Fx8::splat(-w.kx), self.hx);
             self.hz = sa.mul_add(Fx8::splat(-w.kz), self.hz);
+            self.lhx = sl.mul_add(Fx8::splat(-w.kx), self.lhx);
+            self.lhz = sl.mul_add(Fx8::splat(-w.kz), self.lhz);
             let (neg_ux_kx, neg_uz_kz, neg_ux_kz) = (Fx8::splat(w.neg_ux_kx), Fx8::splat(w.neg_uz_kz), Fx8::splat(w.neg_ux_kz));
             self.dxx = ca.mul_add(neg_ux_kx, self.dxx);
             self.dzz = ca.mul_add(neg_uz_kz, self.dzz);
@@ -451,9 +470,9 @@ impl Prepared {
         }
     }
 
-    /// Displacement, normal, motion, foam and gust of eight points.
+    /// Displacement, normal, motion, normal motion, foam and gust of eight points.
     #[inline(always)]
-    fn eight<const FOAM: bool>(&self, x: Fx8, z: Fx8, gap: Fx8, min_gap: f32, max_gap: f32) -> (V3x8, V3x8, V3x8, Fx8, Fx8) {
+    fn eight<const FOAM: bool>(&self, x: Fx8, z: Fx8, gap: Fx8, min_gap: f32, max_gap: f32) -> (V3x8, V3x8, V3x8, V3x8, Fx8, Fx8) {
         let mut gust = Fx8::zero();
         for g in &self.gusts {
             let phase = x.mul_add(Fx8::splat(g.kx), z.mul_add(Fx8::splat(g.kz), Fx8::splat(g.phase)));
@@ -463,7 +482,7 @@ impl Prepared {
         // Nothing shorter than two samples can be shown.
         let end = self.lengths.partition_point(|&l| l >= 2.0 * min_gap);
         if end == 0 {
-            return (V3x8::zero(), V3x8::splat(V3::Y), V3x8::zero(), Fx8::zero(), gust);
+            return (V3x8::zero(), V3x8::splat(V3::Y), V3x8::zero(), V3x8::zero(), Fx8::zero(), gust);
         }
         let full = self.lengths[..end].partition_point(|&l| l >= 4.0 * max_gap);
         let half = Fx8::splat(0.5) / gap;
@@ -478,6 +497,9 @@ impl Prepared {
         let tx = V3x8::new(Fx8::one() + s.dxx, s.hx, s.dxz);
         let tz = V3x8::new(s.dxz, s.hz, Fx8::one() + s.dzz);
         let n = tz.cross(tx).norm();
+        let ltx = V3x8::new(Fx8::one() + s.dxx, s.lhx, s.dxz);
+        let ltz = V3x8::new(s.dxz, s.lhz, Fx8::one() + s.dzz);
+        let n_later = ltz.cross(ltx).norm();
         let mut foam = Fx8::zero();
         if FOAM {
             let inv_sigma = (s.steep * 0.5).sqrt().max(Fx8::splat(1e-4)).recip();
@@ -493,7 +515,7 @@ impl Prepared {
                 add_lag(*q, decay);
             }
         }
-        (s.d, n, s.later - s.d, foam, gust)
+        (s.d, n, s.later - s.d, n_later - n, foam, gust)
     }
 }
 
@@ -504,11 +526,11 @@ impl Waves {
         const BATCH: usize = 4096;
         let prep = Prepared::new(self, t, dt);
         let blank = || vec![V3::ZERO; x.len()];
-        let mut all = Surface { p: blank(), n: blank(), motion: blank(), skin: vec![[0.0; 2]; x.len()] };
+        let mut all = Surface { p: blank(), n: blank(), motion: blank(), normal_motion: blank(), skin: vec![[0.0; 2]; x.len()] };
         // Everything is written where it stays.
-        let parts = all.p.chunks_mut(BATCH).zip(all.n.chunks_mut(BATCH)).zip(all.motion.chunks_mut(BATCH)).zip(all.skin.chunks_mut(BATCH));
+        let parts = all.p.chunks_mut(BATCH).zip(all.n.chunks_mut(BATCH)).zip(all.motion.chunks_mut(BATCH)).zip(all.normal_motion.chunks_mut(BATCH)).zip(all.skin.chunks_mut(BATCH));
         let foam_on = prep.rare < 4.0;
-        par::map_into(parts.collect(), |k, (((p, n), motion), skin)| {
+        par::map_into(parts.collect(), |k, ((((p, n), motion), nmotion), skin)| {
             let first = k * BATCH;
             let len = p.len();
             let gaps = &spacing[first..first + len];
@@ -539,30 +561,32 @@ impl Waves {
                     max_gap = max_gap.max(v);
                 }
                 let gap = Fx8::from_array(g);
-                let (at, normal, way, foam, gust) = if foam_on {
+                let (at, normal, way, nway, foam, gust) = if foam_on {
                     prep.eight::<true>(px, pz, gap, min_gap, max_gap)
                 } else {
                     prep.eight::<false>(px, pz, gap, min_gap, max_gap)
                 };
-                let (at, normal, way) = (at.to_lanes(), normal.to_lanes(), way.to_lanes());
+                let (at, normal, way, nway) = (at.to_lanes(), normal.to_lanes(), way.to_lanes(), nway.to_lanes());
                 let (foam, gust) = (foam.to_array(), gust.to_array());
                 for l in 0..(len - i).min(8) {
                     let j = order[i + l] as usize;
-                    (p[j], n[j], motion[j]) = (x[first + j] + at[l], normal[l], way[l]);
+                    (p[j], n[j], motion[j], nmotion[j]) = (x[first + j] + at[l], normal[l], way[l], nway[l]);
                     skin[j] = [foam[l], gust[l]];
                 }
             }
         });
         all
     }
-}
-
-impl Waves {
 
     /// Mean square slope that an octave of the waves below a metre adds, and
     /// how steep ripples are compared with it.
     pub fn slope_per_octave(&self) -> (f32, f32) {
         (self.octave, self.ripples)
+    }
+
+    /// Mean square slope carried by mesh waves whose length (cm) lies in `[lo, hi)`.
+    pub fn mesh_slope_band(&self, lo: f32, hi: f32) -> f32 {
+        self.waves.iter().filter(|w| w.length >= lo && w.length < hi).map(|w| (w.a * TAU / w.length).powi(2) * 0.5).sum()
     }
 
     /// Standard deviation of the height, cm.

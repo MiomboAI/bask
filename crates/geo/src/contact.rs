@@ -107,6 +107,17 @@ impl Contact {
         })
     }
 
+    /// Mean horizontal edge length of the hit triangle, in object units: tells
+    /// water materials the exact local mesh spacing for seamless wave handoff.
+    pub fn spacing(&self) -> Fx8 {
+        let [a, b, c] = &self.corners;
+        let edge = |u: &Corner, v: &Corner| {
+            let (dx, dz) = (v.p.x - u.p.x, v.p.z - u.p.z);
+            (dx * dx + dz * dz).sqrt()
+        };
+        (edge(a, b) + edge(b, c) + edge(c, a)) * (1.0 / 3.0)
+    }
+
     /// Object-space gradient of a surface coordinate: 0 for u, 1 for v.
     pub fn slope(&self, c: usize) -> V3x8 {
         let [a, b, d] = &self.corners;
@@ -182,7 +193,7 @@ impl World {
         ];
         let mut corners = [corner_same(verts, &tri, 0), corner_same(verts, &tri, 1), corner_same(verts, &tri, 2)];
         if !mesh.motion.is_empty() {
-            deform_same(&mesh.motion, &tri, s, &mut corners);
+            deform_same(&mesh.motion, &mesh.normal_motion, &tri, s, &mut corners);
         }
         let xf = if hot.motion == Motion::Still { splat_xf(&it.xf[0]) } else { xf_moving_same(it, s) };
         (corners, xf, Fx8::splat(it.scale))
@@ -292,9 +303,14 @@ fn corner_mixed(verts: &[&[Vertex]; LANES], tri: &[[u32; 3]; LANES], k: usize) -
 
 #[cold]
 #[inline(never)]
-fn deform_same(motion: &[V3], tri: &[[u32; 3]; LANES], s: Fx8, corners: &mut [Corner; 3]) {
+fn deform_same(motion: &[V3], normal_motion: &[V3], tri: &[[u32; 3]; LANES], s: Fx8, corners: &mut [Corner; 3]) {
     for k in 0..3 {
         corners[k].p = corners[k].p.madd(V3x8::from_lanes(|l| motion[tri[l][k] as usize]), s);
+    }
+    if !normal_motion.is_empty() {
+        for k in 0..3 {
+            corners[k].n = corners[k].n.madd(V3x8::from_lanes(|l| normal_motion[tri[l][k] as usize]), s);
+        }
     }
 }
 
@@ -304,6 +320,12 @@ fn deform_mixed(items: &[&Placed; LANES], tri: &[[u32; 3]; LANES], s: Fx8, corne
     for k in 0..3 {
         let travel = |l: usize| items[l].shape.mesh.motion.get(tri[l][k] as usize).copied().unwrap_or(V3::ZERO);
         corners[k].p = corners[k].p.madd(V3x8::from_lanes(travel), s);
+    }
+    if items.iter().any(|i| !i.shape.mesh.normal_motion.is_empty()) {
+        for k in 0..3 {
+            let ntravel = |l: usize| items[l].shape.mesh.normal_motion.get(tri[l][k] as usize).copied().unwrap_or(V3::ZERO);
+            corners[k].n = corners[k].n.madd(V3x8::from_lanes(ntravel), s);
+        }
     }
 }
 

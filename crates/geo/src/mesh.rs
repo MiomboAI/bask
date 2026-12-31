@@ -20,6 +20,9 @@ pub struct Mesh {
     /// How far each vertex travels while the shutter is open, starting from
     /// `p`: one entry per vertex, or empty for a mesh that keeps its shape.
     pub motion: Vec<V3>,
+    /// Change in each vertex shading normal while the shutter is open, starting
+    /// from `n`: empty unless shading normals deform within a frame.
+    pub normal_motion: Vec<V3>,
     /// What in it gives way to the wind. Lost when it is cut or refined.
     pub springs: Arc<Vec<Spring>>,
 }
