@@ -84,18 +84,30 @@ pub struct Rounded {
 /// A corner turned by less than this many radians is taken for part of a curve.
 const STRAIGHT: f32 = 0.14;
 
+/// The points of an outline without those that stand where the one before does,
+/// as the last one does where a formula closes it.
+fn once(pts: &[P2], closed: bool) -> Vec<P2> {
+    let same = |a: P2, b: P2| len(sub(a, b)) < 1e-6;
+    let mut p = pts.to_vec();
+    p.dedup_by(|a, b| same(*a, *b));
+    if closed && p.len() > 1 && same(p[0], p[p.len() - 1]) {
+        p.pop();
+    }
+    p
+}
+
 /// Put arcs of the radius `r` in place of the corners. Two corners share the
 /// side between them: where it is too short for both, both get smaller arcs.
 pub fn fillet(pts: &[P2], r: f32, closed: bool) -> Rounded {
-    let n = pts.len();
-    if r <= 0.0 || n < 3 {
+    if r <= 0.0 || pts.len() < 3 {
         return Rounded { p: pts.to_vec(), short: None };
     }
+    let pts = once(pts, closed);
+    let n = pts.len();
     let side = |i: usize| len(sub(pts[(i + 1) % n], pts[i % n]));
     // Half the angle at each corner that is to be rounded.
     let half: Vec<Option<f32>> = (0..n).map(|i| {
-        let (before, after) = (side(i + n - 1), side(i));
-        if !closed && (i == 0 || i == n - 1) || before.min(after) < 1e-6 {
+        if !closed && (i == 0 || i == n - 1) {
             return None;
         }
         let (u, v) = (norm(sub(pts[(i + n - 1) % n], pts[i])), norm(sub(pts[(i + 1) % n], pts[i])));
@@ -362,9 +374,13 @@ mod tests {
         // With a longer reach they get what there is, and that is told.
         let Some((at, most)) = fillet(&shaft, 0.3, false).short else { panic!("there is no room") };
         assert!((most - 0.25).abs() < 1e-5 && at == (1.0, 0.0), "{at:?} {most}");
-        // Round all the way: a square becomes a circle.
-        let p = fillet(&[(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)], 1.0, true).p;
-        assert!(p.len() >= 40 && p.iter().all(|q| (len(*q) - 1.0).abs() < 1e-5) && p.first() != p.last());
+        // Round all the way: a square becomes a circle, also one that comes back
+        // to where it began.
+        let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)];
+        for points in [&square[..], &square[..5]] {
+            let p = fillet(points, 1.0, true).p;
+            assert!(p.len() >= 40 && p.iter().all(|q| (len(*q) - 1.0).abs() < 1e-5) && p.first() != p.last());
+        }
     }
 
     #[test]
