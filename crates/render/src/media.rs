@@ -279,6 +279,12 @@ impl Way {
         }
     }
 
+    /// True when the segment has positive optical depth.
+    #[inline(always)]
+    pub fn has_depth(&self) -> bool {
+        1.0 - (-self.e * self.depth).exp() > 0.0
+    }
+
     /// Distances and optical depths of points along the way, without computing
     /// throughput weights or wisp noise.
     pub fn positions(&self, u: Fx8) -> (Fx8, Fx8) {
@@ -292,24 +298,34 @@ impl Way {
     }
 
     /// Points on the way, one for every `u` in [0, 1), where the haze scatters
-    /// most: how far they are, the throughput for light that it scatters there to
-    /// the start, and the optical depth up to there.
-    pub fn points(&self, u: Fx8) -> (Fx8, V3x8, Fx8) {
+    /// most: how far they are, their world positions, the throughput for light
+    /// that it scatters there to the start, and the optical depth up to there.
+    pub fn points_at(&self, u: Fx8) -> (Fx8, V3x8, V3x8, Fx8) {
         let total = 1.0 - (-self.e * self.depth).exp();
         if total <= 0.0 {
-            return (Fx8::zero(), V3x8::zero(), Fx8::zero());
+            return (Fx8::zero(), V3x8::splat(self.o), V3x8::zero(), Fx8::zero());
         }
         let inv_e = 1.0 / self.e;
         let target = -(Fx8::one() - u * total).ln() * inv_e;
         let t = crossed(self.thins, target * (1.0 / self.depth.max(1e-20))) * self.len;
+        let at = self.at(t);
         let base = V3x8::splat(self.scatter * (total * inv_e));
         let weight = if self.gray_takes {
             base
         } else {
             (V3x8::splat(V3::splat(self.e) - self.takes) * target).exp() * base
         };
-        let weight = if self.wisps == 0.0 { weight } else { weight * self.thick(self.at(t)) };
-        (t, weight, target * self.e)
+        let weight = if self.wisps == 0.0 { weight } else { weight * self.thick(at) };
+        (t, at, weight, target * self.e)
+    }
+
+    /// Points on the way, one for every `u` in [0, 1), where the haze scatters
+    /// most: how far they are, the throughput for light that it scatters there to
+    /// the start, and the optical depth up to there.
+    #[cfg(test)]
+    pub fn points(&self, u: Fx8) -> (Fx8, V3x8, Fx8) {
+        let (t, _, weight, near) = self.points_at(u);
+        (t, weight, near)
     }
 
     /// How much more haze there is at some places than on the whole. Only the
@@ -505,9 +521,12 @@ mod tests {
         general.gray_takes = false;
         general.gray_scatter = false;
         assert_eq!(gray.passes(), general.passes());
-        let (t0, w0, n0) = gray.points(even());
+        let (t0, at0, w0, n0) = gray.points_at(even());
         let (t1, w1, n1) = general.points(even());
+        assert!(gray.has_depth());
+        assert!(!Way::new(&h, v3(0.0, 50.0, 0.0), V3::X, 0.0).has_depth());
         assert_eq!(t0.to_array(), t1.to_array());
+        assert_eq!(at0.to_lanes(), gray.at(t0).to_lanes());
         assert_eq!(n0.to_array(), n1.to_array());
         for l in 0..8 {
             assert!((w0.lane(l) - w1.lane(l)).len() < 1e-6);

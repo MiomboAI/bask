@@ -127,23 +127,31 @@ impl Tracer<'_> {
     /// Light the haze on the way that path `id` takes, which has come `gone` before.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn haze(&mut self, p: &mut Paths, id: u32, way: &Way, gone: f32, wave: u32, (pick, look): (f32, [f32; 3]), rng: &mut Rng) {
-        // Scouts bring no light home.
-        if matches!(self.errand, Errand::Scout(_)) {
+        // Scouts bring no light home, and empty haze segments scatter nothing.
+        if matches!(self.errand, Errand::Scout(_)) || !way.has_depth() {
             return;
         }
         // Still as the lens sees it.
         let seen = p.is_unmet(id as usize);
         let mut asks = Asks::All;
-        if seen && self.r.shafts.is_some() {
-            self.sunbeams(p, id, way, rng);
-            asks = Asks::Sunless;
-        }
-        if seen && p.beside[id as usize] == Beside::Lens && !self.r.airlight.is_empty() {
-            self.daylight(p, id, way, rng);
-            if !self.r.lights.has_lamps() {
-                return;
+        let has_shafts = seen && self.r.shafts.is_some();
+        let has_airlight = seen && p.beside[id as usize] == Beside::Lens && !self.r.airlight.is_empty();
+        if has_shafts || has_airlight {
+            // Sunbeams and diffuse daylight integrate independent light sources
+            // along the same segment, so sharing the stratified sample avoids
+            // evaluating wisp noise and optical-depth inversion twice per ray.
+            let samples = way.points_at(along(rng));
+            if has_shafts {
+                self.sunbeams(p, id, way, samples, rng);
+                asks = Asks::Sunless;
             }
-            asks = Asks::Lamps;
+            if has_airlight {
+                self.daylight(p, id, way, samples, rng);
+                if !self.r.lights.has_lamps() {
+                    return;
+                }
+                asks = Asks::Lamps;
+            }
         }
         let most = if asks != Asks::All { FEWER } else if seen { POINTS } else { 1.0 };
         let often = if wave < EARLY { self.often() } else { RARE };
@@ -153,8 +161,7 @@ impl Tracer<'_> {
             return;
         }
         let place = |k: usize| (k as f32 + (pick + k as f32 * 0.618).fract()) / n;
-        let (t, weight, near) = way.points(Fx8::from_array(from_fn(place)).min(Fx8::splat(1.0 - 1e-6)));
-        let at = way.at(t);
+        let (t, at, weight, near) = way.points_at(Fx8::from_array(from_fn(place)).min(Fx8::splat(1.0 - 1e-6)));
         // Any of them may look ahead for all: what they see differs.
         let ahead = if asks == Asks::Lamps { n } else { rng.f() * n } as usize;
         for k in 0..n as usize {
@@ -171,14 +178,14 @@ impl Tracer<'_> {
 
     /// Read how much light from outside the haze gets on the way from the lens,
     /// and ask for it at one of the places where that is not known.
-    fn daylight(&mut self, p: &mut Paths, id: u32, way: &Way, rng: &mut Rng) {
+    fn daylight(&mut self, p: &mut Paths, id: u32, way: &Way, (t, at, weight, near): (Fx8, V3x8, V3x8, Fx8), rng: &mut Rng) {
         let i = id as usize;
-        let (t, weight, near) = way.points(along(rng));
-        let (at, gone) = (way.at(t), (p.o[i] - p.from[i]).len());
+        let gone = (p.o[i] - p.from[i]).len();
+        let (at_lanes, w_lanes, t_arr) = (at.to_lanes(), weight.to_lanes(), t.to_array());
         let (mut light, mut unknown) = (V3::ZERO, [0.0; LANES]);
         for (l, unknown) in unknown.iter_mut().enumerate() {
-            let weight = weight.lane(l) / LANES as f32;
-            match self.r.airlight.at(place(at.lane(l), gone + t.lane(l), from_fn(|_| rng.f()))) {
+            let weight = w_lanes[l] * (1.0 / LANES as f32);
+            match self.r.airlight.at(place(at_lanes[l], gone + t_arr[l], from_fn(|_| rng.f()))) {
                 Some(known) => light += weight * known,
                 None => *unknown = weight.luma(),
             }
@@ -186,7 +193,7 @@ impl Tracer<'_> {
         p.add(i, p.beta[i] * light, ALWAYS);
         let often = self.often();
         if let Some((l, share)) = one_of(&unknown, rng.f() / often) {
-            let at = Scatter { p: at.lane(l), weight: weight.lane(l) / (LANES as f32 * share * often), phase: way.phase, within: Some(way.within(near.lane(l), self.r.haze_high())) };
+            let at = Scatter { p: at_lanes[l], weight: w_lanes[l] / (LANES as f32 * share * often), phase: way.phase, within: Some(way.within(near.lane(l), self.r.haze_high())) };
             let look = from_fn(|_| rng.f());
             self.finds.motes.push(Mote { ahead: (1.0, true), asks: Asks::Outside, ..p.mote(id, at, ALWAYS, look) });
         }
@@ -194,10 +201,8 @@ impl Tracer<'_> {
 
     /// Look for the sun all along a way, and ask how much of it gets to one of
     /// the places where it shines.
-    fn sunbeams(&mut self, p: &Paths, id: u32, way: &Way, rng: &mut Rng) {
+    fn sunbeams(&mut self, p: &Paths, id: u32, way: &Way, (_, at, weight, near): (Fx8, V3x8, V3x8, Fx8), rng: &mut Rng) {
         let Some(shafts) = &self.r.shafts else { return };
-        let (t, weight, near) = way.points(along(rng));
-        let at = way.at(t);
         let mut u = || Fx8::from_array(from_fn(|_| rng.f()));
         let (known, lit) = shafts.lit(&self.r.matter.world, at, (u(), u()));
         let counts = (lit | !known).select(weight.luma(), Fx8::zero()).to_array();
