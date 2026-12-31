@@ -242,7 +242,7 @@ mod tests {
         assert_eq!((a.bytes_apart(b).to_array(), a.bytes_added(b).to_array()), (word([3, 246, 0, 243]).to_array(), word([23, 254, 0, 255]).to_array()));
         // Three of the four bytes of each go into a row, and nothing beyond them.
         let mut row = [7; 25];
-        Ix8::from_array(std::array::from_fn(|l| i32::from_le_bytes([1, 2, 3, 200].map(|k| k + 10 * l as u8)))).store24(&mut row);
+        Ix8::from_array(std::array::from_fn(|l| i32::from_le_bytes([1, 2, 3, 100].map(|k| k + 10 * l as u8)))).store24(&mut row);
         assert!((0..24).all(|i| row[i] as usize == i % 3 + 1 + i / 3 * 10) && row[24] == 7, "{row:?}");
         let s = [10.0, 11.0, 12.0];
         let g = Fx8::gather(&s, Ix8::from_array([0, 1, 2, 3, -1, 0, 1, 2])).to_array();

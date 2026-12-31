@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn bytes_are_reckoned_with_by_themselves() {
-        let some = |seed: u32| -> Vec<u8> { (0..32u32).map(|i| ((i * 2_654_435 + seed) * 40_503 >> 7) as u8).collect() };
+        let some = |seed: u32| -> Vec<u8> { (0..32u32).map(|i| (i.wrapping_mul(2_654_435).wrapping_add(seed).wrapping_mul(40_503) >> 7) as u8).collect() };
         let to = |v: Bx32| {
             let mut all = [0; 32];
             v.store(&mut all);
