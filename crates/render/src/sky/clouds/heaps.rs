@@ -38,6 +38,179 @@ fn splat(v: f32) -> Fx8 {
     Fx8::splat(v)
 }
 
+/// Safe clearance (in cell units) from the nearest heap surface beyond which
+/// gradient bending, smooth blending and bubbles/rags cannot produce droplets.
+/// Accounts for bend (empirically < 0.72 cells) plus smooth-join margin (0.56).
+const CLEAR_MARGIN: f32 = 1.35;
+
+/// Minimum distance in cell units from any point in cell `(x, y)` (the unit
+/// square `[x, x + 1] x [y, y + 1]`) to the surface of the nearest heap.
+fn surface_gap(all: &[Heap], side: usize) -> Vec<f32> {
+    let half = (side / 2) as f32;
+    let occ: Vec<bool> = all.iter().map(|h| h.0[2] > 0.0).collect();
+    let mut out = distance_field(&occ, side);
+    // For far cells, subtract cell-diagonal (sqrt(2)) and largest heap radius.
+    for d in &mut out {
+        *d = (*d - (std::f32::consts::SQRT_2 + LARGE)).max(0.0);
+    }
+    // For cells within 4 cells of any heap, compute the tight distance from the
+    // cell square to each nearby heap circle.
+    for j in 0..side {
+        for i in 0..side {
+            if out[j * side + i] >= 2.0 {
+                continue;
+            }
+            let (x0, x1) = (i as f32 - half, i as f32 + 1.0 - half);
+            let (z0, z1) = (j as f32 - half, j as f32 + 1.0 - half);
+            let mut best = f32::INFINITY;
+            for y in j.saturating_sub(4)..=(j + 4).min(side - 1) {
+                for x in i.saturating_sub(4)..=(i + 4).min(side - 1) {
+                    let [mx, mz, r, _] = all[y * side + x].0;
+                    if r <= 0.0 {
+                        continue;
+                    }
+                    let dx = (x0 - mx).max(0.0).max(mx - x1);
+                    let dz = (z0 - mz).max(0.0).max(mz - z1);
+                    best = best.min(dx.hypot(dz) - r);
+                }
+            }
+            out[j * side + i] = best.max(0.0);
+        }
+    }
+    out
+}
+
+/// Exact Euclidean distance, in cell units, from each cell of a `side x side`
+/// lattice to the nearest cell where `busy` is true.
+fn distance_field(busy: &[bool], side: usize) -> Vec<f32> {
+    const INF: f32 = 1e12;
+    let mut g = vec![INF; side * side];
+    for x in 0..side {
+        let mut d = INF;
+        for y in 0..side {
+            d = if busy[y * side + x] { 0.0 } else { d + 1.0 };
+            g[y * side + x] = d * d;
+        }
+        let mut d = INF;
+        for y in (0..side).rev() {
+            d = if busy[y * side + x] { 0.0 } else { d + 1.0 };
+            let d2 = d * d;
+            if d2 < g[y * side + x] {
+                g[y * side + x] = d2;
+            }
+        }
+    }
+    let mut out = vec![0.0f32; side * side];
+    let mut v = vec![0usize; side];
+    let mut z = vec![0.0f32; side + 1];
+    for y in 0..side {
+        let row = &g[y * side..(y + 1) * side];
+        let mut k = 0usize;
+        v[0] = 0;
+        z[0] = -INF;
+        z[1] = INF;
+        for q in 1..side {
+            let fq = row[q];
+            if fq >= INF * 0.5 {
+                continue;
+            }
+            loop {
+                let p = v[k];
+                let fp = row[p];
+                let s = if fp >= INF * 0.5 {
+                    -INF
+                } else {
+                    ((fq + (q * q) as f32) - (fp + (p * p) as f32)) / (2.0 * (q as f32 - p as f32))
+                };
+                if s <= z[k] {
+                    if k == 0 {
+                        v[0] = q;
+                        z[0] = -INF;
+                        z[1] = INF;
+                        break;
+                    }
+                    k -= 1;
+                } else {
+                    k += 1;
+                    v[k] = q;
+                    z[k] = s;
+                    z[k + 1] = INF;
+                    break;
+                }
+            }
+        }
+        let mut k = 0usize;
+        for q in 0..side {
+            while z[k + 1] < q as f32 {
+                k += 1;
+            }
+            let p = v[k];
+            let dx = q as f32 - p as f32;
+            let d2 = dx * dx + row[p];
+            out[y * side + q] = if d2 >= INF * 0.5 { side as f32 } else { d2.sqrt() };
+        }
+    }
+    out
+}
+
+/// Squared distance to the nearest Worley feature point, matching
+/// `em_field::noise::cells::<false>(p, Fx8::zero()).near.sq()` without
+/// computing the second-nearest distance, cell id or square roots.
+#[inline(always)]
+fn cells_near_sq(p: V3x8) -> Fx8 {
+    const M: [[f32; 3]; 3] = [
+        [0.788_078, -0.208_106, 0.579_331],
+        [0.521_089, 0.726_561, -0.447_857],
+        [-0.327_717, 0.654_829, 0.681_029],
+    ];
+    let q = V3x8::new(
+        p.x * M[0][0] + p.y * M[0][1] + p.z * M[0][2],
+        p.x * M[1][0] + p.y * M[1][1] + p.z * M[1][2],
+        p.x * M[2][0] + p.y * M[2][1] + p.z * M[2][2],
+    );
+    let fl = V3x8::new(q.x.floor(), q.y.floor(), q.z.floor());
+    let (ix, iy, iz) = (fl.x.to_int(), fl.y.to_int(), fl.z.to_int());
+    let f = q - fl;
+    let one = Ix8::splat(1);
+    let (px, py, pz) = (Ix8::splat(0x27d4_eb2f), Ix8::splat(0x1656_67b1), Ix8::splat(0x9e37_79b1u32 as i32));
+    let hx = [(ix - one) * px, ix * px, (ix + one) * px];
+    let hy = [(iy - one) * py, iy * py, (iy + one) * py];
+    let hz = [(iz - one) * pz, iz * pz, (iz + one) * pz];
+    let fx = [f.x + 1.0, f.x, f.x - 1.0];
+    let fy = [f.y + 1.0, f.y, f.y - 1.0];
+    let fz = [f.z + 1.0, f.z, f.z - 1.0];
+    let mask = Ix8::splat(1023);
+    let mix = Ix8::splat(0x85eb_ca77u32 as i32);
+    let mut d1 = Fx8::splat(1e9);
+    for cz in 0..3 {
+        let fzc = fz[cz];
+        for cy in 0..3 {
+            let hyz = hy[cy] + hz[cz];
+            let fyc = fy[cy];
+            for cx in 0..3 {
+                let mut h = hx[cx] + hyz;
+                h = (h ^ h.shr::<15>()) * mix;
+                h = h ^ h.shr::<13>();
+                let dx = fx[cx] - (h & mask).to_float() * (1.0 / 1024.0);
+                let dy = fyc - (h.shr::<10>() & mask).to_float() * (1.0 / 1024.0);
+                let dz = fzc - (h.shr::<20>() & mask).to_float() * (1.0 / 1024.0);
+                d1 = d1.min(dx * dx + dy * dy + dz * dz);
+            }
+        }
+    }
+    d1.max(Fx8::splat(1e-12))
+}
+
+/// Upper bound on the positive addition of `layers` of bubbles to `depth`.
+#[inline(always)]
+fn bubbles_most(layers: u32) -> f32 {
+    if layers == 0 {
+        return 0.0;
+    }
+    // 0.32 * 0.36 * 1.15 * (1 - 0.6^layers) / (1 - 0.6)
+    0.3312 * (1.0 - 0.6f32.powi(layers as i32))
+}
+
 /// A heap that stands at `x` and `z`, with radius `r`, all in units of the
 /// distance between heaps. Where none stands `r` is 0.
 #[derive(Copy, Clone)]
@@ -54,6 +227,9 @@ pub struct Heaps {
     tall: f32,
     /// One for every cell of a square lattice around the eye, `side` cells wide.
     all: Vec<Heap>,
+    /// Minimum distance, in cell units, from each cell square to the surface of
+    /// the nearest heap.
+    gap: Vec<f32>,
     side: usize,
 }
 
@@ -85,32 +261,50 @@ impl Heaps {
             };
             (0..side).map(heap).collect::<Vec<_>>()
         };
-        Heaps { base, size, tall, all: par::map(side, row).concat(), side }
+        let all = par::map(side, row).concat();
+        let gap = surface_gap(&all, side);
+        Heaps { base, size, tall, all, gap, side }
     }
 
-    /// How deep `p` lies below the smooth outline of the heaps, in units of
-    /// `size`; negative outside.
-    fn depth(&self, p: V3x8) -> Fx8 {
-        let q = V3x8::new(p.x, p.y - self.base, p.z) * (1.0 / self.size);
+    /// How deep `q` (in units of `size`, above `base`) lies below the smooth
+    /// outline of the heaps, in units of `size`; negative outside.
+    fn depth(&self, q: V3x8) -> Fx8 {
+        let most = self.side as f32 - 2.0;
+        let half = (self.side / 2) as f32;
+        let cell = |x: Fx8| (x.floor() + half).clamp(1.0, most).to_int();
+        let (gx, gz) = (cell(q.x).to_array(), cell(q.z).to_array());
+        if (0..8).all(|l| self.gap[gz[l] as usize * self.side + gx[l] as usize] > CLEAR_MARGIN) {
+            return Fx8::splat(-OUT);
+        }
         let bend = noise::gradient::<true>(q * 0.8 + V3x8::splat(v3(3.7, 0.0, 9.1))).1 * 0.16;
         let bend = bend + noise::gradient::<true>(q * 2.3 + V3x8::splat(v3(-1.9, 6.3, 2.2))).1 * 0.04;
         let (x, z) = (q.x + bend.x, q.z + bend.z);
-        let most = self.side as f32 - 2.0;
-        let cell = |x: Fx8| (x.floor() + (self.side / 2) as f32).clamp(1.0, most).to_int();
         let first = (cell(z) * Ix8::splat(self.side as i32) + cell(x)).to_array();
         let mut sum = Fx8::zero();
         for k in 0..9 {
             let next = (k / 3) * self.side as i32 + k % 3 - self.side as i32 - 1;
             let [mx, mz, r, slim] = columns4(first.map(|i| &self.all[(i + next) as usize].0));
+            let has = r.gt(Fx8::zero());
+            if !has.any() {
+                continue;
+            }
             let (dx, dz) = (x - mx, z - mz);
             // Widest somewhat above the level they stand on.
             let dy = q.y * slim - r * 0.25;
-            let far = (dx * dx + dz * dz + dy * dy).sqrt();
-            let mut near = r.gt(Fx8::zero()).select((r - far + 1.0).max(Fx8::zero()), Fx8::zero());
+            let far2 = dx * dx + dz * dz + dy * dy;
+            let lim = r + 1.0;
+            if !(has & far2.lt(lim * lim)).any() {
+                continue;
+            }
+            let far = far2.sqrt();
+            let mut near = has.select((lim - far).max(Fx8::zero()), Fx8::zero());
             for _ in 0..JOIN {
                 near = near * near;
             }
             sum += near;
+        }
+        if !sum.gt(Fx8::zero()).any() {
+            return Fx8::splat(-1.0);
         }
         for _ in 0..JOIN {
             sum = sum.sqrt();
@@ -149,8 +343,7 @@ impl Heaps {
             if !keep.gt(Fx8::zero()).any() {
                 break;
             }
-            let near = noise::cells::<false>(q, Fx8::zero()).near;
-            sum += (splat(0.32) - near * near) * keep * amp;
+            sum += (splat(0.32) - cells_near_sq(q)) * keep * amp;
             q = q * 2.17 + V3x8::splat(v3(11.3, 4.7, -8.9));
             width = width * 2.17;
             amp *= 0.6;
@@ -172,18 +365,51 @@ impl Droplets for Heaps {
         splat(FINE * self.size)
     }
 
+    fn clear(&self, p: V3x8) -> Fx8 {
+        let inv = 1.0 / self.size;
+        let half = (self.side / 2) as f32;
+        let (fx, fz) = (p.x * inv + half, p.z * inv + half);
+        let hi = self.side as f32 - 2.0;
+        let inside = fx.ge(Fx8::one()) & fx.lt(splat(hi)) & fz.ge(Fx8::one()) & fz.lt(splat(hi));
+        let (ix, iz) = (fx.floor().clamp(0.0, hi).to_int().to_array(), fz.floor().clamp(0.0, hi).to_int().to_array());
+        let d = Fx8::from_array(std::array::from_fn(|l| self.gap[iz[l] as usize * self.side + ix[l] as usize]));
+        inside.select((d - CLEAR_MARGIN).max(Fx8::zero()) * self.size, Fx8::zero())
+    }
+
     fn droplets(&self, p: V3x8, width: Fx8, look: Detail) -> (Fx8, Fx8) {
-        let depth = self.depth(p);
-        if !depth.gt(splat(-OUT)).any() {
-            return (Fx8::zero(), depth);
-        }
         let scale = 1.0 / self.size;
         let q = V3x8::new(p.x, p.y - self.base, p.z) * scale;
+        let bmax = bubbles_most(look.bubbles);
+        // Lighting probes that leave the layer above or below have zero density
+        // everywhere, so skip the heap query and all noise.
+        if !look.rags {
+            let low_y = -(0.5 * look.over[1] + 0.095 + 0.22 * bmax);
+            let high_y = 2.37 * self.tall;
+            if !(q.y.gt(splat(low_y)) & q.y.lt(splat(high_y))).any() {
+                return (Fx8::zero(), splat(-1.0));
+            }
+        }
+        let depth = self.depth(q);
+        let min_depth = if look.rags { -OUT } else { (-OUT).max(-(bmax + 0.5 * look.over[0])) };
+        if !depth.gt(splat(min_depth)).any() {
+            return (Fx8::zero(), depth);
+        }
         let width = width * scale;
         let high = q.y * (1.0 / self.tall);
+        // Deep inside a smooth probe where both rise and floor saturate to 1,
+        // no turbulence noise can change the droplet share.
+        if !look.rags && look.bubbles == 0
+            && (depth.ge(splat(0.15 + 0.5 * look.over[0])) & q.y.ge(splat(0.17 + 0.5 * look.over[1]))).all()
+        {
+            return ((high * 1.6 + 0.4).min(Fx8::one()), depth);
+        }
         // Tops grow, flanks and whole heaps that are past it dissolve.
-        let swirl = noise::gradient::<true>(q * 3.1 + V3x8::splat(v3(-2.3, 5.9, 0.7)));
-        let growth = noise::gradient::<true>(q * 1.1 + V3x8::splat(v3(1.7, 8.1, -4.4)));
+        let (swirl_p, growth_p) = (q * 3.1 + V3x8::splat(v3(-2.3, 5.9, 0.7)), q * 1.1 + V3x8::splat(v3(1.7, 8.1, -4.4)));
+        let (swirl, growth) = if look.bubbles > 0 {
+            (noise::gradient::<true>(swirl_p), noise::gradient::<true>(growth_p))
+        } else {
+            (noise::gradient::<false>(swirl_p), noise::gradient::<false>(growth_p))
+        };
         let hard = (growth.0 * 1.5 + swirl.0 * 1.3 + high * 0.7 + 0.55).saturate();
         let mut out = depth;
         if look.bubbles > 0 {
@@ -269,5 +495,69 @@ mod tests {
         let [low, _] = h.span();
         let (cut, level) = (share(low + 1e-4), share(h.base + 0.1 * h.size));
         assert!(cut < 0.02 * level, "{cut} of the sky is cut, {level} covered just above");
+    }
+
+    #[test]
+    fn distance_field_matches_brute_force() {
+        let side = 23;
+        let mut r = Rng::new(7);
+        for density in [0.0f32, 0.05, 0.25] {
+            let busy: Vec<bool> = (0..side * side).map(|_| r.f() < density).collect();
+            let got = distance_field(&busy, side);
+            for y in 0..side {
+                for x in 0..side {
+                    let mut best = (side * side) as f32;
+                    let mut any = false;
+                    for j in 0..side {
+                        for i in 0..side {
+                            if busy[j * side + i] {
+                                any = true;
+                                let d = (x as f32 - i as f32).hypot(y as f32 - j as f32);
+                                best = best.min(d);
+                            }
+                        }
+                    }
+                    let want = if any { best } else { side as f32 };
+                    assert!((got[y * side + x] - want).abs() < 1e-4, "{x},{y}: {} vs {want}", got[y * side + x]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cells_near_sq_matches_field_cells() {
+        let mut r = Rng::new(11);
+        for _ in 0..2000 {
+            let pts: [V3; 8] = std::array::from_fn(|_| v3(r.range(-40.0, 40.0), r.range(-40.0, 40.0), r.range(-40.0, 40.0)));
+            let p = V3x8::from_lanes(|l| pts[l]);
+            let got = cells_near_sq(p);
+            let want = noise::cells::<false>(p, Fx8::zero()).near.sq();
+            assert!((got - want).abs().lt(splat(1e-5)).all(), "{got:?} vs {want:?}");
+        }
+    }
+
+    #[test]
+    fn clear_space_holds_no_droplets() {
+        let h = Heaps::new(1.1, 1.7, 0.75, 0.2, v3(0.0, 0.1, -1.0).norm(), 60.0);
+        // Disable the gap shortcut on a copy to verify against direct evaluation.
+        let direct = Heaps { base: h.base, size: h.size, tall: h.tall, all: h.all.clone(), gap: vec![0.0; h.gap.len()], side: h.side };
+        let mut r = Rng::new(19);
+        let mut cleared = 0usize;
+        for _ in 0..4000 {
+            let pts: [V3; 8] = std::array::from_fn(|_| v3(r.range(-50.0, 50.0), r.range(1.0, 3.0), r.range(-50.0, 50.0)));
+            let p = V3x8::from_lanes(|l| pts[l]);
+            let skip = h.clear(p).to_array();
+            let rho = direct.droplets(p, Fx8::zero(), Detail::FULL).0;
+            for l in 0..8 {
+                if skip[l] > 0.0 {
+                    cleared += 1;
+                    assert_eq!(rho.lane(l), 0.0);
+                    let d = v3(r.range(-1.0, 1.0), r.range(-0.05, 0.05), r.range(-1.0, 1.0)).norm();
+                    let end = pts[l] + d * skip[l];
+                    assert_eq!(direct.droplets(V3x8::splat(end), Fx8::zero(), Detail::FULL).0.lane(0), 0.0);
+                }
+            }
+        }
+        assert!(cleared > 4000, "only {cleared} clear samples");
     }
 }

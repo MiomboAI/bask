@@ -54,6 +54,11 @@ pub trait Droplets: Send + Sync {
     /// in the cloud in units of `size`, negative outside. `width` is as far as
     /// one sample reaches.
     fn droplets(&self, p: V3x8, width: Fx8, look: Detail) -> (Fx8, Fx8);
+    /// Distance in kilometres around `p` that is guaranteed free of droplets,
+    /// or zero where the cloud must be queried directly.
+    fn clear(&self, _p: V3x8) -> Fx8 {
+        Fx8::zero()
+    }
 }
 
 /// What eight rays meet in a layer.
@@ -87,8 +92,23 @@ pub fn pass(cloud: &dyn Droplets, d: V3x8, step: f32) -> Fx8 {
             break;
         }
         let fine = (t * step).min(longest).max(finest) * ((grain + k as f32 * 0.618).fract() * 0.6 + 0.7);
-        let (rho, depth) = cloud.droplets(at(d, t + fine * 0.5), t * step, Detail::FULL);
-        let free = (depth * (-NEAR * size)).min(splat(WIDE * size));
+        let pos = at(d, t + fine * 0.5);
+        let wid = t * step;
+        // Finished lanes repeat an active one so they neither pull empty steps
+        // into fine detail nor keep octaves alive.
+        let (pos, wid) = if live.all() {
+            (pos, wid)
+        } else {
+            let first = live.bits().trailing_zeros() as usize;
+            (V3x8::select(live, pos, V3x8::splat(pos.lane(first))), live.select(wid, Fx8::splat(wid.lane(first))))
+        };
+        let skip = cloud.clear(pos);
+        let (rho, free) = if skip.gt(fine).all() {
+            (Fx8::zero(), skip)
+        } else {
+            let (rho, depth) = cloud.droplets(pos, wid, Detail::FULL);
+            (rho, (depth * (-NEAR * size)).min(splat(WIDE * size)).max(skip))
+        };
         let go = live.select(rho.gt(Fx8::zero()).select(fine, free.max(fine)), Fx8::zero());
         t += go;
         met += rho * go * DENSE;
@@ -106,18 +126,46 @@ pub fn march(cloud: &dyn Droplets, d: V3x8, step: f32, lamps: &Lamps) -> Met {
     let longest = (hi - lo) * (1.0 / THROUGH);
     let mut t = lo + grain * (0.01 * size);
     let mut met = Fx8::zero();
-    // Distances, and how much cloud lies before each.
-    let mut way: Vec<(Fx8, Fx8)> = vec![(t, met)];
+    // Distances, and how much cloud lies before each; allocated only once a ray
+    // actually meets droplets.
+    let mut way: Vec<(Fx8, Fx8)> = Vec::new();
+    let mut start = t;
     for k in 0..STEPS {
         let live = t.lt(hi) & met.lt(enough);
         if !live.any() {
             break;
         }
         let fine = (t * step).min(longest).max(finest) * ((grain + k as f32 * 0.618).fract() * 0.6 + 0.7);
-        let (rho, depth) = cloud.droplets(at(d, t + fine * 0.5), t * step, Detail::FULL);
-        // As far as there surely is nothing.
-        let free = (depth * (-NEAR * size)).min(splat(WIDE * size));
+        let pos = at(d, t + fine * 0.5);
+        let wid = t * step;
+        // Finished lanes repeat an active one so they neither pull empty steps
+        // into fine detail nor keep octaves alive.
+        let (pos, wid) = if live.all() {
+            (pos, wid)
+        } else {
+            let first = live.bits().trailing_zeros() as usize;
+            (V3x8::select(live, pos, V3x8::splat(pos.lane(first))), live.select(wid, Fx8::splat(wid.lane(first))))
+        };
+        let skip = cloud.clear(pos);
+        let (rho, free) = if skip.gt(fine).all() {
+            (Fx8::zero(), skip)
+        } else {
+            let (rho, depth) = cloud.droplets(pos, wid, Detail::FULL);
+            // As far as there surely is nothing.
+            (rho, (depth * (-NEAR * size)).min(splat(WIDE * size)).max(skip))
+        };
         let go = live.select(rho.gt(Fx8::zero()).select(fine, free.max(fine)), Fx8::zero());
+        let hit_now = (rho.gt(Fx8::zero()) & live).any();
+        if way.is_empty() {
+            if hit_now {
+                way.reserve(32);
+                way.push((start, Fx8::zero()));
+            } else {
+                t += go;
+                start = t;
+                continue;
+            }
+        }
         t += go;
         met += rho * go * DENSE;
         way.push((t, met));

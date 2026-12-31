@@ -58,9 +58,12 @@ impl Ice {
     }
 
     /// Optical depth of the streaks along `d`, and their distance.
+    #[inline(always)]
     fn depth(&self, d: V3x8, step: f32) -> (Fx8, Fx8) {
         let middle = reach(d.y, HIGH - 0.4 * FALL);
         let width = middle * step / d.y.max(splat(0.03));
+        let mut reaches = [Fx8::zero(); LEVELS];
+        let mut have_reaches = false;
         let mut sum = Fx8::zero();
         for (dx, dz, own) in WINDS {
             // Where there are any at all.
@@ -70,11 +73,19 @@ impl Ice {
             if !much.gt(splat(-0.45)).any() {
                 continue;
             }
-            for k in 0..LEVELS {
+            if !have_reaches {
+                for (k, r) in reaches.iter_mut().enumerate() {
+                    let fallen = (k as f32 + 0.5) / LEVELS as f32;
+                    *r = reach(d.y, HIGH - FALL * fallen);
+                }
+                have_reaches = true;
+            }
+            let d_along = d.x * dx + d.z * dz;
+            let d_across = d.z * dx - d.x * dz;
+            for (k, &r) in reaches.iter().enumerate() {
                 let fallen = (k as f32 + 0.5) / LEVELS as f32;
-                let p = d * reach(d.y, HIGH - FALL * fallen);
-                let along = p.x * dx + p.z * dz + LAG * fallen * fallen;
-                let across = p.z * dx - p.x * dz;
+                let along = d_along * r + LAG * fallen * fallen;
+                let across = d_across * r;
                 let bend = noise::fbm::<false>(V3x8::new(along * 0.035, splat(own + 5.1), across * 0.045), width * 0.045, 3, 0.45).v;
                 let across = across + bend * 7.0 + fallen * fallen * 1.8;
                 let heads = noise::fbm::<false>(V3x8::new(along * 0.16, splat(own + 9.7), across * 0.34), width * 0.34, 3, 0.55).v;

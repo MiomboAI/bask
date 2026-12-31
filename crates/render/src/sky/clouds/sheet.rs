@@ -65,6 +65,15 @@ impl Sheet {
     }
 }
 
+/// Strict upper bound on `em_field::noise::gradient::<false>(p).0`.
+const NOISE_MOST: f32 = 1.88;
+
+/// Maximum positive contribution of `n` detail octaves in `Sheet::droplets`.
+fn octave_most(layers: u32) -> f32 {
+    let max_finer = FINER + UNEVEN * NOISE_MOST;
+    FIRST * NOISE_MOST * (1.0 - max_finer.powi(layers as i32)) / (1.0 - max_finer)
+}
+
 impl Droplets for Sheet {
     fn span(&self) -> [f32; 2] {
         [MIDDLE - HALF, MIDDLE + HALF]
@@ -80,6 +89,14 @@ impl Droplets for Sheet {
 
     fn droplets(&self, p: V3x8, width: Fx8, look: Detail) -> (Fx8, Fx8) {
         let y = (p.y - MIDDLE) * (1.0 / HALF);
+        let y2 = y * y;
+        let layers = if look.rags { LAYERS } else { look.bubbles + 1 };
+        let oct_max = octave_most(layers);
+        // When lighting probes leave the thin sheet vertically, density is
+        // guaranteed zero before any noise is evaluated.
+        if !look.rags && !y2.lt(splat(self.level + 1.6 * NOISE_MOST + oct_max)).any() {
+            return (Fx8::zero(), y2 * -1.0);
+        }
         let on = |axis: V3, at: f32| (p - V3x8::splat(self.from)).dot(V3x8::splat(axis)) + at;
         let (mut x, mut z) = (on(self.axes[0], PLACE[0]), on(self.axes[1], PLACE[1]));
         // Slow eddies pull all of it about.
@@ -88,12 +105,14 @@ impl Droplets for Sheet {
         let slow = |along: f32, across: f32, slice: f32| gradient::<false>(V3x8::new(x * along, splat(slice), z * across)).0;
         // Where there is more of it and where less, and in which bands.
         let much = slow(0.055, 0.07, 7.7) * 0.9 + slow(0.07, 0.26, 11.2) * 0.7 + self.level;
+        let mut sum = much - y2;
+        if !look.rags && !(sum + oct_max).gt(Fx8::zero()).any() {
+            return (Fx8::zero(), sum);
+        }
         let finer = slow(0.12, 0.2, 15.9) * UNEVEN + FINER;
-        let thick = (slow(0.21, 0.33, 21.4) * VEILS).exp();
-        let mut sum = much - y * y;
         let mut q = V3x8::new(x * 0.5, y * (0.9 * HALF), z * 0.75);
         let (mut wide, mut high) = (width * 0.75, splat(FIRST));
-        for _ in 0..if look.rags { LAYERS } else { look.bubbles + 1 } {
+        for _ in 0..layers {
             let shown = (splat(1.5) - wide * 2.0).saturate();
             if !shown.gt(Fx8::zero()).any() {
                 break;
@@ -103,6 +122,10 @@ impl Droplets for Sheet {
             q = V3x8::new(q.x * 1.63 - q.z * 1.27, q.y * 2.07 + 5.3, q.x * 1.27 + q.z * 1.63);
             (wide, high) = (wide * 2.07, high * finer);
         }
+        if !sum.gt(Fx8::zero()).any() {
+            return (Fx8::zero(), sum);
+        }
+        let thick = (slow(0.21, 0.33, 21.4) * VEILS).exp();
         (sum.saturate().sq() * thick * DENSEST, sum)
     }
 }
@@ -146,6 +169,47 @@ mod tests {
             let some = |k: usize| hidden(&sheet, 15.0, V3x8::from_lanes(|l| far(k * 8 + l))).gt(splat(0.1)).select(Fx8::one(), Fx8::zero()).sum();
             let share = (0..250).map(some).sum::<f32>() / 2000.0;
             assert!((share - cover).abs() < 0.05, "{share} for {cover}");
+        }
+    }
+
+    /// Vertical and coarse early exits agree with full noise evaluation across
+    /// every lighting probe depth.
+    #[test]
+    fn early_exits_match_full_sheet() {
+        let sheet = Sheet::new(0.7, v3(0.0, 0.17, -1.0).norm());
+        let mut r = em_base::hash::Rng::new(23);
+        for bubbles in [0u32, 1, 4] {
+            let look = Detail { bubbles, rags: false, over: [0.1, 0.1] };
+            for _ in 0..400 {
+                let pts: [V3; 8] = std::array::from_fn(|_| v3(r.range(-40.0, 40.0), MIDDLE + r.range(-1.2, 1.2), r.range(-40.0, 40.0)));
+                let p = V3x8::from_lanes(|l| pts[l]);
+                let w = splat(r.range(0.0, 0.2));
+                let got = sheet.droplets(p, w, look).0;
+                // Evaluate without early exits.
+                let y = (p.y - MIDDLE) * (1.0 / HALF);
+                let on = |axis: V3, at: f32| (p - V3x8::splat(sheet.from)).dot(V3x8::splat(axis)) + at;
+                let (mut x, mut z) = (on(sheet.axes[0], PLACE[0]), on(sheet.axes[1], PLACE[1]));
+                let bend = gradient::<true>(V3x8::new(x * 0.09, splat(1.3), z * 0.13)).1;
+                (x, z) = (x + bend.x, z + bend.z);
+                let slow = |along: f32, across: f32, slice: f32| gradient::<false>(V3x8::new(x * along, splat(slice), z * across)).0;
+                let much = slow(0.055, 0.07, 7.7) * 0.9 + slow(0.07, 0.26, 11.2) * 0.7 + sheet.level;
+                let finer = slow(0.12, 0.2, 15.9) * UNEVEN + FINER;
+                let thick = (slow(0.21, 0.33, 21.4) * VEILS).exp();
+                let mut sum = much - y * y;
+                let mut q = V3x8::new(x * 0.5, y * (0.9 * HALF), z * 0.75);
+                let (mut wide, mut high) = (w * 0.75, splat(FIRST));
+                for _ in 0..bubbles + 1 {
+                    let shown = (splat(1.5) - wide * 2.0).saturate();
+                    if !shown.gt(Fx8::zero()).any() {
+                        break;
+                    }
+                    sum += gradient::<false>(q).0 * high * shown;
+                    q = V3x8::new(q.x * 1.63 - q.z * 1.27, q.y * 2.07 + 5.3, q.x * 1.27 + q.z * 1.63);
+                    (wide, high) = (wide * 2.07, high * finer);
+                }
+                let want = sum.saturate().sq() * thick * DENSEST;
+                assert!((got - want).abs().lt(splat(1e-6)).all(), "{got:?} vs {want:?}");
+            }
         }
     }
 }
