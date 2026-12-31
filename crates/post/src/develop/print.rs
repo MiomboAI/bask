@@ -11,7 +11,7 @@
 //! film in the lights, and at an end three stops above mid grey.
 
 use super::burnt::FILM;
-use super::sensor::{Sensor, FULL};
+use super::sensor::{Sensor, WHITE};
 use crate::expose::Paper;
 use em_base::{Fx8, V3x8, LANES, V3};
 use em_scene::{Look, Response};
@@ -169,7 +169,7 @@ impl Print {
         // What has filled up the photosites is white, however soft the rest. That begins a
         // little below mid grey, or on hard paper something bright could end up darker than
         // what is less bright.
-        let full = Fx8::splat((FULL / 0.18).log2());
+        let full = Fx8::splat((WHITE / 0.18).log2());
         for (c, bright) in line.iter_mut().zip(bright) {
             let left = bright.smoothstep(Fx8::splat(-0.6), full).inv();
             let moved = (bright - self.middle) * self.harder;
@@ -428,7 +428,7 @@ mod tests {
         for grade in [0.85, 1.0, 1.6] {
             let paper = Paper { grade, middle: -3.0, ..Paper::default() };
             let of = |light: f32| tone(V3::splat(light), &look, paper).y;
-            assert!(of(FULL) > 0.997, "{} on {grade}", of(FULL));
+            assert!(of(WHITE) > 0.997, "{} on {grade}", of(WHITE));
             // On the way there it only gets brighter.
             assert!((0..60).all(|i| of(0.04 * 1.07f32.powi(i)) < of(0.04 * 1.07f32.powi(i + 1)) + 1e-5), "{grade}");
         }

@@ -17,7 +17,13 @@ pub const FILM: f32 = 12.0;
 /// pixel is bright follows from where it stands between its darkest and its
 /// brightest neighbour.
 pub fn hold(px: &mut [V3], w: usize, h: usize, full: f32) {
-    let above = |line: &[V3]| line.chunks(LANES).any(|c| V3x8::load(c).max_comp().gt(Fx8::splat(full)).any());
+    among(px, w, h, full, |mean, dark, bright| held(mean, dark, bright, full));
+}
+
+/// Let `f` make every pixel, near lines that have something brighter than `limit`, of what it is
+/// and of its darkest and its brightest neighbour.
+pub fn among(px: &mut [V3], w: usize, h: usize, limit: f32, f: impl Fn(V3x8, V3x8, V3x8) -> V3x8 + Sync) {
+    let above = |line: &[V3]| line.chunks(LANES).any(|c| V3x8::load(c).max_comp().gt(Fx8::splat(limit)).any());
     let bright: Vec<bool> = px.chunks(w).map(above).collect();
     if !bright.contains(&true) {
         return;
@@ -33,13 +39,7 @@ pub fn hold(px: &mut [V3], w: usize, h: usize, full: f32) {
         most.fill(|x| of_three(three(x), V3x8::max));
         for (g, p) in line.chunks_mut(LANES).enumerate() {
             let three = |all: &Line| [-1, 0, 1].map(|d| all.at((g * LANES) as isize + d));
-            let (mean, dark, bright) = (b.at((g * LANES) as isize), of_three(three(least), V3x8::min), of_three(three(most), V3x8::max));
-            let c = V3x8 {
-                x: held(mean.x, dark.x, bright.x, full),
-                y: held(mean.y, dark.y, bright.y, full),
-                z: held(mean.z, dark.z, bright.z, full),
-            };
-            c.store(p);
+            f(b.at((g * LANES) as isize), of_three(three(least), V3x8::min), of_three(three(most), V3x8::max)).store(p);
         }
     });
 }
@@ -52,10 +52,13 @@ fn of_three([a, b, c]: [V3x8; 3], which: impl Fn(V3x8, V3x8) -> V3x8) -> V3x8 {
 /// The mean of a mixture of `dark` and `bright` once each grain holds no more
 /// than it can, given the mean of the mixture.
 #[inline(always)]
-fn held(mean: Fx8, dark: Fx8, bright: Fx8, full: f32) -> Fx8 {
+pub fn held(mean: V3x8, dark: V3x8, bright: V3x8, full: f32) -> V3x8 {
     let full = Fx8::splat(full);
-    let some = dark + (mean - dark) * (full - dark) / (bright - dark);
-    bright.le(full).select(mean, dark.ge(full).select(full, some))
+    let one = |mean: Fx8, dark: Fx8, bright: Fx8| {
+        let some = dark + (mean - dark) * (full - dark) / (bright - dark);
+        bright.le(full).select(mean, dark.ge(full).select(full, some))
+    };
+    V3x8 { x: one(mean.x, dark.x, bright.x), y: one(mean.y, dark.y, bright.y), z: one(mean.z, dark.z, bright.z) }
 }
 
 #[cfg(test)]

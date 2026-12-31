@@ -5,7 +5,9 @@
 //! apart again, unless there was more light than a photosite holds: then the
 //! strongest colour stops growing first and the others catch up. A flame has
 //! next to no blue and is white in a photograph, yellow where it is thinner and
-//! orange at its hem.
+//! orange at its hem. A photosite holds more than what is white in the picture, though.
+//! In between the strongest colour has come to its end and the others are what they
+//! were, so that a green lamp is green in a photograph where it is not far too bright.
 //!
 //! The balance of white is made with what the photosites have counted, before
 //! the colours are told apart. How to do that was found out by the maker of the
@@ -27,9 +29,14 @@ const OVERLAP: [V3; 3] = [v3(0.540, 0.380, 0.080), v3(0.030, 0.730, 0.240), v3(0
 /// a candle and its red wax have the colours of a photograph.
 const LAMP: V3 = v3(1.8401, 0.8276, 0.2343);
 const TRUST: f32 = 0.5;
-/// Light in which a photosite is full, mid grey being 0.18: three stops above it,
-/// where the curve of a camera has just reached white.
-pub const FULL: f32 = 1.45;
+/// Light in which the curve of a camera has just reached white, mid grey being 0.18: three
+/// stops above it.
+pub const WHITE: f32 = 1.45;
+/// Light in which a photosite is full. Makers leave room above white, about two thirds of a
+/// stop by what photographers report of their raw files. Where photographs of lamps are at the
+/// top in blue and at 160 to 200 in green, they have 72 of red in the middle one of 84. Our
+/// scenes of lamps had 153 without that room and have 123 with it. More room changed little.
+const FULL: f32 = 1.6 * WHITE;
 
 /// What each kind of a mixture takes of eight colours.
 #[inline(always)]
@@ -54,8 +61,9 @@ fn undone([a, b, c]: [V3; 3]) -> [V3; 3] {
 pub struct Sensor {
     /// What the photosites count of light in which white is white already.
     seen: [V3; 3],
-    /// What tells the colours apart again.
+    /// What tells the colours apart again, and what undoes that.
     apart: [V3; 3],
+    back: [V3; 3],
     /// By how much each kind is made brighter for that, against the second.
     gain: V3,
 }
@@ -68,7 +76,8 @@ impl Sensor {
         let warm = |light: V3| (light.x / light.z).ln();
         let lamp = (warm(white) / warm(LAMP)).clamp(0.0, 1.0) * TRUST;
         let (day, dusk) = (undone(seen_by(V3::ONE)), undone(seen_by(LAMP)));
-        Sensor { seen: seen_by(white), apart: std::array::from_fn(|i| day[i] * (1.0 - lamp) + dusk[i] * lamp), gain: v3(green / red, 1.0, green / blue) }
+        let apart = std::array::from_fn(|i| day[i] * (1.0 - lamp) + dusk[i] * lamp);
+        Sensor { seen: seen_by(white), apart, back: undone(apart), gain: v3(green / red, 1.0, green / blue) }
     }
 
     /// Colours as the sensor reads them.
@@ -87,7 +96,20 @@ impl Sensor {
                 noise.count(line, self.gain);
             }
         });
-        burnt::hold(px, w, h, FULL);
+        // Of a pixel that a lamp covers in part, that part is white and no more, or its rim would be
+        // the wider the more room there is above white. So what the lamp has above it does not count.
+        burnt::among(px, w, h, WHITE, |mean, dark, bright| {
+            let full = V3x8::splat(V3::splat(FULL));
+            let [below, most] = [dark, bright].map(|c| self.above(c.min(full)));
+            let part = (mean - dark) / (bright - dark).max(V3x8::splat(V3::splat(1e-6)));
+            burnt::held(mean, dark, bright, FULL) - (below + (most - below) * part)
+        });
+    }
+
+    /// What of these counts makes colours brighter than white.
+    #[inline(always)]
+    fn above(&self, c: V3x8) -> V3x8 {
+        mixed(&self.back, (mixed(&self.apart, c) - V3x8::splat(V3::splat(WHITE))).max(V3x8::zero()))
     }
 
     /// The colours in what they have counted.
@@ -152,6 +174,30 @@ mod tests {
         assert!(full.y > 0.99 && full.z > 0.99, "{full:?}");
     }
 
+    /// A coloured lamp that is a little brighter than white has its colour still, and is white
+    /// when it is far brighter.
+    #[test]
+    fn a_strong_colour_is_not_white_at_once() {
+        for lamp in [v3(0.1, 1.0, 0.45), v3(0.1, 0.35, 1.0), v3(0.05, 0.7, 1.0)] {
+            let weakest = |k: f32| Sensor::new(DAYLIGHT).read_one(lamp * (k * WHITE)).to_array().into_iter().fold(9.0, f32::min) / WHITE;
+            assert!(weakest(1.6) < 0.2 && weakest(8.0) > 0.999, "{lamp:?}: {} {}", weakest(1.6), weakest(8.0));
+        }
+    }
+
+    /// A pixel that half of a lamp covers is half as bright as white, however bright the lamp:
+    /// the room above white makes no rim harder or wider.
+    #[test]
+    fn half_a_pixel_of_a_lamp_is_half_as_bright_as_white() {
+        let (w, h) = (24, 8);
+        let of = |x: usize| [0.0, 0.5, 1.0][(x + 1).clamp(11, 13) - 11];
+        for lamp in [2.0, 5.0, 500.0] {
+            let mut px: Vec<V3> = (0..w * h).map(|i| V3::splat(of(i % w) * lamp * WHITE)).collect();
+            Sensor::new(DAYLIGHT).expose(&mut px, w, h, &noise(0.0, w));
+            let [none, half, all] = [10, 11, 12].map(|x| px[3 * w + x].y / WHITE);
+            assert!(none < 0.01 && (half - 0.5).abs() < 0.02 && (all - 1.0).abs() < 0.01, "{lamp}: {none} {half} {all}");
+        }
+    }
+
     /// The same goes for a picture, and what is not burnt out in it stays.
     #[test]
     fn a_picture_is_read_like_a_colour() {
@@ -161,7 +207,8 @@ mod tests {
         let lamp = Sensor::new(CANDLELIGHT);
         lamp.expose(&mut px, w, h, &noise(0.0, w));
         for x in [2, 13] {
-            assert!((px[3 * w + x] - lamp.read_one(of(x))).len() < 2e-3, "{x}: {:?}", px[3 * w + x]);
+            let want = lamp.read_one(of(x)).map(|c| c.min(WHITE));
+            assert!((px[3 * w + x] - want).len() < 2e-3, "{x}: {:?}", px[3 * w + x]);
         }
     }
 
