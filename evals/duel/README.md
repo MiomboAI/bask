@@ -109,9 +109,12 @@ instructions to agents say today.
 
 ## What is not on the board
 
-- **Only they do:** models that are exact, closed solids, written to 18 formats;
-  reading models and Blender files; graphics cards; the web; servers for agents
-  (MCP). Emulsion has none of these.
+- **Only they do:** reading models and Blender files; joining bodies so that no
+  wall is left inside; drawings with sizes; textures from pictures; graphics cards;
+  the web; servers for agents (MCP). Emulsion has none of these.
+- **Both do, and no row says who is better:** writing models. Both write
+  the same 17 formats. Sculta itself can open 16 of our files and reads 15 with the
+  right volume, all but `.vox`.
 - **Only we do:** sound and music; motion blur; things that fall, pour, steam or
   drape; titles; a finished film with one command.
 - **Not measured yet:** what an agent makes of the same brief with either; a
@@ -129,4 +132,4 @@ evals/duel/run
 
 What is on the board follows from the lines in [`results/`](results), one for
 every picture that was made: `evals board evals/duel/results` prints it. The first
-full run is in a folder of its own there.
+two full runs are in folders of their own there.
