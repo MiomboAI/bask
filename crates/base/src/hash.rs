@@ -66,12 +66,19 @@ pub fn combine64(a: u64, b: u64) -> u64 {
     x ^ (x >> 31)
 }
 
+/// A number that stands for both of these in turn. Every bit of either has its say in all of it.
+#[inline(always)]
+pub fn mix64(a: u64, b: u64) -> u64 {
+    let wide = (a ^ 0x9e37_79b9_7f4a_7c15) as u128 * (b ^ 0xd1b5_4a32_d192_ed03) as u128;
+    (wide >> 64) as u64 ^ wide as u64
+}
+
 /// A map whose keys nobody chose in order to make it slow, which is what the
 /// standard one takes its time to guard against.
 pub type Map<K, V> = HashMap<K, V, BuildHasherDefault<Mixer>>;
 
-/// `combine64` over all that a key is made of.
-#[derive(Default)]
+/// `mix64` over all that a key is made of.
+#[derive(Copy, Clone, Debug, Default)]
 pub struct Mixer(u64);
 
 impl Hasher for Mixer {
@@ -83,19 +90,27 @@ impl Hasher for Mixer {
             self.write_u64(u64::from_le_bytes(eight));
         }
     }
-    #[inline]
+    #[inline(always)]
+    fn write_u8(&mut self, n: u8) {
+        self.write_u64(n as u64);
+    }
+    #[inline(always)]
+    fn write_u16(&mut self, n: u16) {
+        self.write_u64(n as u64);
+    }
+    #[inline(always)]
     fn write_u32(&mut self, n: u32) {
         self.write_u64(n as u64);
     }
-    #[inline]
+    #[inline(always)]
     fn write_u64(&mut self, n: u64) {
-        self.0 = combine64(self.0, n);
+        self.0 = mix64(self.0, n);
     }
-    #[inline]
+    #[inline(always)]
     fn write_usize(&mut self, n: usize) {
         self.write_u64(n as u64);
     }
-    #[inline]
+    #[inline(always)]
     fn finish(&self) -> u64 {
         self.0
     }
@@ -133,7 +148,7 @@ impl Rng {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::hash::Hash;
+    use std::hash::{BuildHasher, Hash};
 
     /// The bits of round numbers are mostly zeros, and all of them end alike: a map looks for
     /// its place by the last bits of a hash and tells neighbours apart by the first ones.
@@ -152,5 +167,23 @@ mod tests {
             count.iter().all(|c| (*c as f32 - each).abs() < 5.0 * each.sqrt())
         };
         assert!(even(&last) && even(&first), "{last:?} {first:?}");
+    }
+
+    #[test]
+    fn keys_that_differ_little_are_far_apart() {
+        fn crowd<K: Hash>(keys: impl Iterator<Item = K>) -> [usize; 2] {
+            let of = Map::<K, ()>::default();
+            let (mut boxes, mut marks) = (vec![0; 1 << 12], vec![0; 1 << 7]);
+            for hash in keys.map(|k| of.hasher().hash_one(k)) {
+                boxes[hash as usize % (1 << 12)] += 1;
+                marks[(hash >> 57) as usize] += 1;
+            }
+            [boxes, marks].map(|all| all.into_iter().max().unwrap())
+        }
+        // Drawn by lot, 4096 keys would leave some seven in the fullest box, and 32 with a mark each.
+        let few = 0..4096u32;
+        for most in [crowd(few.clone()), crowd(few.clone().map(|k| k << 20)), crowd(few.clone().map(|k| (k / 64, k % 64))), crowd(few.map(|k| format!("name {k}")))] {
+            assert!(most[0] < 12 && most[1] < 64, "{most:?}");
+        }
     }
 }

@@ -5,7 +5,6 @@ use crate::noise;
 use crate::program::{arc, at_point, soft, Inst, Op, Program};
 use em_base::hash::Map;
 use em_base::V3;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 /// What a program may read about the point it is evaluated at.
@@ -238,10 +237,10 @@ pub struct Graph {
     reads: Vec<[bool; 2]>,
     /// Between what each node stays, as far as that shows from what it is made of.
     ranges: Vec<[f32; 2]>,
-    derivs: HashMap<(N, For), Rc<Map<N, N>>>,
-    bends: HashMap<N, Bend>,
+    derivs: Map<(N, For), Rc<[(N, N)]>>,
+    bends: Map<N, Bend>,
     /// Round edges, by the nodes that are their surfaces.
-    pub(crate) round: HashMap<N, Edge>,
+    pub(crate) round: Map<N, Edge>,
     /// Looked at point by point: there is no footprint to blur anything over.
     sharp: bool,
 }
@@ -283,6 +282,11 @@ fn fold2(op: Bin, a: f32, b: f32) -> f32 {
         Bin::Atan2 => a.atan2(b),
         Bin::Less => (a < b) as u8 as f32,
     }
+}
+
+/// The derivative with respect to node `n` among these.
+fn with(by: &[(N, N)], n: N) -> Option<N> {
+    by.binary_search_by_key(&n, |d| d.0).ok().map(|k| by[k].1)
 }
 
 impl Graph {
@@ -623,22 +627,24 @@ impl Graph {
     }
 
     /// The derivative with respect to input `x`, if there is one.
-    fn toward(&self, by: &Map<N, N>, x: Input) -> Option<N> {
-        self.index.get(&Node::In(x)).and_then(|i| by.get(i)).copied()
+    fn toward(&self, by: &[(N, N)], x: Input) -> Option<N> {
+        self.index.get(&Node::In(x)).and_then(|i| with(by, *i))
     }
 
-    /// Derivatives of `n` with respect to everything it reads, in one sweep
-    /// from the result back to its inputs: a field has one value and many
-    /// inputs, so this shares nearly all of the work between them.
-    fn derivatives(&mut self, n: N, what: For) -> Rc<Map<N, N>> {
+    /// Derivatives of `n` with respect to everything it reads, node by node, in
+    /// one sweep from the result back to its inputs: a field has one value and
+    /// many inputs, so this shares nearly all of the work between them.
+    fn derivatives(&mut self, n: N, what: For) -> Rc<[(N, N)]> {
         if let Some(d) = self.derivs.get(&(n, what)) {
             return d.clone();
         }
-        let mut by: Vec<Option<N>> = vec![None; n.0 as usize + 1];
+        let mut by = vec![None; n.0 as usize + 1];
         by[n.0 as usize] = Some(self.k(1.0));
+        let mut found = vec![];
         // Nodes come after their operands.
         for i in (0..=n.0).rev().map(N) {
             let Some(d) = by[i.0 as usize] else { continue };
+            found.push((i, d));
             if self.is_end(i, what) {
                 continue;
             }
@@ -655,9 +661,10 @@ impl Graph {
                 by[a.0 as usize] = Some(sum);
             }
         }
-        let by = Rc::new((0..).map(N).zip(by).filter_map(|(i, d)| Some((i, d?))).collect::<Map<N, N>>());
-        self.derivs.insert((n, what), by.clone());
-        by
+        found.reverse();
+        let found: Rc<[(N, N)]> = found.into();
+        self.derivs.insert((n, what), found.clone());
+        found
     }
 
     /// The part of derivative `d` that node `i` hands to each of its operands.
@@ -874,7 +881,7 @@ impl Graph {
     /// slope at its mean x = 0. Patterns acting on each other are left out.
     fn mean_square(&mut self, w: &Weight, what: For, share: f32) -> N {
         let square = self.mul(w.by, w.by);
-        let bend = self.derivatives(w.by, what).get(&w.on).copied();
+        let bend = with(&self.derivatives(w.by, what), w.on);
         let (Some(bend), Some(lost)) = (bend, self.lost_output(w.on)) else { return square };
         let share = self.k(share);
         let bend2 = self.mul(bend, bend);
@@ -910,11 +917,8 @@ impl Graph {
     /// How strongly `n` hangs on each pattern and bend it reads.
     fn weights(&mut self, n: N, what: For) -> Vec<Weight> {
         let by = self.derivatives(n, what);
-        let patterns = by.iter().filter(|(o, _)| matches!(self.nodes[o.0 as usize], Node::Out(..)) || self.is_end(**o, what));
-        let mut found: Vec<Weight> = patterns.map(|(&on, &by)| Weight { on, by }).collect();
-        // The same order every time, so that a frame is reproducible.
-        found.sort_by_key(|w| w.on);
-        found
+        let patterns = by.iter().filter(|(o, _)| matches!(self.nodes[o.0 as usize], Node::Out(..)) || self.is_end(*o, what));
+        patterns.map(|&(on, by)| Weight { on, by }).collect()
     }
 
     /// Nodes that node `i` reads. They always come before it.
@@ -994,7 +998,7 @@ impl Graph {
 
         // Fuse a multiply into the one add that consumes it.
         let mut fused = vec![false; n];
-        let mut mad: HashMap<usize, (N, N, N)> = HashMap::new();
+        let mut mad: Map<usize, (N, N, N)> = Map::default();
         for &i in &live {
             if let Node::Bin(Bin::Add, a, b) = self.nodes[i] {
                 for (m, c) in [(a, b), (b, a)] {
@@ -1044,7 +1048,7 @@ impl Graph {
         let mut p = Program::default();
         let mut reg = vec![u16::MAX; n];
         // Free runs of registers, by length.
-        let mut free: HashMap<u16, Vec<u16>> = HashMap::new();
+        let mut free: Map<u16, Vec<u16>> = Map::default();
         let mut count = 0u16;
         // Constants and inputs hold their registers for the whole program.
         for &i in &live {
@@ -1062,7 +1066,7 @@ impl Graph {
                 _ => {}
             }
         }
-        let mut expiring: HashMap<usize, Vec<(u16, u16)>> = HashMap::new();
+        let mut expiring: Map<usize, Vec<(u16, u16)>> = Map::default();
         for &i in &live {
             if fused[i] || matches!(self.nodes[i], Node::K(_) | Node::In(_)) {
                 continue;

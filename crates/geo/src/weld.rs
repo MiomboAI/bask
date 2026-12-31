@@ -1,7 +1,7 @@
 //! Which corners of a mesh stand at one place. Faces that are shaded apart have corners of their own along the edge between
 //! them, and whoever wants to go across such an edge has to know which of them belong together.
 
-use crate::whole::mix;
+use em_base::hash::mix64;
 use em_base::V3;
 
 const NONE: u32 = u32::MAX;
@@ -13,7 +13,7 @@ pub(crate) fn firsts(p: &[V3], place: impl Fn(V3) -> [u32; 3]) -> Vec<u32> {
     let boxes = (2 * p.len()).next_power_of_two().max(2);
     let mut known = vec![NONE; boxes];
     let first = |(i, &key): (usize, &[u32; 3])| {
-        let mut at = mix((key[0] as u64) << 32 | key[1] as u64, key[2] as u64) as usize;
+        let mut at = mix64((key[0] as u64) << 32 | key[1] as u64, key[2] as u64) as usize;
         loop {
             at &= boxes - 1;
             if known[at] == NONE {

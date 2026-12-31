@@ -1,6 +1,7 @@
 //! Of what bodies a mesh is the surface.
 
 use crate::mesh::Mesh;
+use em_base::hash::mix64;
 use em_base::V3;
 
 impl Mesh {
@@ -19,7 +20,7 @@ impl Mesh {
         for t in &self.tri {
             let [a, b, c] = t.map(|k| marks[k as usize]);
             for (a, b) in [(a, b), (b, c), (c, a)] {
-                left = left.wrapping_add(mix(a, b)).wrapping_sub(mix(b, a));
+                left = left.wrapping_add(mix64(a, b)).wrapping_sub(mix64(b, a));
             }
             let [a, b, c] = t.map(|k| self.p[k as usize]);
             let from = *corner.get_or_insert(a);
@@ -38,14 +39,7 @@ impl Mesh {
 fn mark(p: V3) -> u64 {
     const FINE: f32 = 4096.0;
     let [x, y, z] = [p.x, p.y, p.z].map(|c| (c * FINE).round_ties_even() as i32 as u32 as u64);
-    mix(x << 32 | y, z)
-}
-
-/// A number that stands for both of these in turn.
-#[inline(always)]
-pub(crate) fn mix(a: u64, b: u64) -> u64 {
-    let wide = (a ^ 0x9e37_79b9_7f4a_7c15) as u128 * (b ^ 0xd1b5_4a32_d192_ed03) as u128;
-    (wide >> 64) as u64 ^ wide as u64
+    mix64(x << 32 | y, z)
 }
 
 #[cfg(test)]
