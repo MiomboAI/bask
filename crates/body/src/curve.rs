@@ -47,7 +47,7 @@ impl Curve {
     pub fn through(points: &[P2], closed: bool, near: f64) -> Option<Curve> {
         let corners = corners(points, closed, near);
         let near = near.max(NEAR);
-        if corners.len() < 2 + closed as usize || closed && thickness(&corners) < near {
+        if corners.len() < 2 + closed as usize || closed && thickness(&corners).abs() < near {
             return None;
         }
         if closed {
@@ -117,11 +117,12 @@ impl Step {
     }
 }
 
-/// How thick what lies within `corners` is, on the mean along it.
-fn thickness(corners: &[P2]) -> f64 {
+/// How thick what lies within `corners` is, on the mean along it; below 0 if they go
+/// around it with the clock.
+pub fn thickness(corners: &[P2]) -> f64 {
     let sides = || corners.iter().zip(corners.iter().cycle().skip(1));
     let twice = sides().map(|(a, b)| (a[0] - corners[0][0]) * (b[1] - corners[0][1]) - (a[1] - corners[0][1]) * (b[0] - corners[0][0])).sum::<f64>();
-    2.0 * twice.abs() / sides().map(|(a, b)| distance(*a, *b)).sum::<f64>()
+    2.0 * twice / sides().map(|(a, b)| distance(*a, *b)).sum::<f64>()
 }
 
 fn distance(a: P2, b: P2) -> f64 {

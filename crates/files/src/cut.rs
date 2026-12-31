@@ -5,7 +5,7 @@ use crate::model::{Model, Part};
 use crate::space::CENTIMETRES;
 use crate::unite::united;
 use em_base::par;
-use em_body::curve::{near, Curve, Step, P2};
+use em_body::curve::{near, thickness, Curve, Step, P2};
 use em_body::wide::W3;
 use em_body::Body;
 use std::collections::{HashMap, HashSet};
@@ -13,6 +13,10 @@ use std::collections::{HashMap, HashSet};
 /// Digits behind the point of a millimetre in a drawing: a line may be that far
 /// off anyway.
 pub const DIGITS: usize = 3;
+/// A gap within a thing is a crack if it is thinner than this, cm, and than this part of
+/// the thing: a pin fills its hole, but both are round by corners, and these stand at
+/// different places.
+const CRACK: f64 = 1e-3;
 
 pub struct Cut {
     /// What the model is called.
@@ -35,10 +39,12 @@ impl Cut {
         let all: Vec<_> = model.placed().collect();
         let sections = par::map(all.len(), |i| {
             let (part, body) = all[i];
-            let near = near(body.size(&part.xf));
+            let size = body.size(&part.xf);
+            let near = near(size);
             let (sheets, solids) = outlines(part, body, at, near);
             let solids = united(solids, near);
-            let curves = sheets.iter().filter_map(|l| Curve::through(l, false, near)).chain(solids.iter().filter_map(|l| Curve::through(l, true, near)));
+            let whole = solids.iter().filter(|l| !(-CRACK * size.min(1.0)..0.0).contains(&thickness(l)));
+            let curves = sheets.iter().filter_map(|l| Curve::through(l, false, near)).chain(whole.filter_map(|l| Curve::through(l, true, near)));
             Section { name: part.name.clone(), curves: curves.collect() }
         });
         Cut { name: model.name.clone(), at, parts: sections.into_iter().filter(|s| !s.curves.is_empty()).collect() }
@@ -119,7 +125,10 @@ fn outlines(part: &Part, body: &Body, at: f64, near: f64) -> (Vec<Vec<P2>>, Vec<
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::read::sample;
+    use crate::read::{item, sample, stuff};
+    use em_base::{Xf, V3};
+    use em_geo::shapes;
+    use em_scene::Thing;
 
     pub fn cut_sample(at: f64) -> Cut {
         Cut::new(&sample(), at)
@@ -181,6 +190,20 @@ pub mod tests {
             let outline = 0.5 * [(1.0, 0.0), (0.5, 0.9), (-0.7, 0.8), (-1.0, 0.0), (-0.5, -0.9), (0.5, -0.9)].windows(2).chain([[(0.5, -0.9), (1.0, 0.0)]].iter().map(|w| &w[..])).map(|w: &[(f64, f64)]| w[0].0 * w[1].1 - w[0].1 * w[1].0).sum::<f64>();
             assert!((area(&nut.curves) - wide * (outline - 0.32)).abs() < 1e-5, "{}", area(&nut.curves));
         }
+    }
+
+    #[test]
+    fn a_pin_that_fills_its_hole_leaves_no_cracks() {
+        let mut m = shapes::lathe(&[(0.24, 0.0), (1.0, 0.0), (1.0, 1.0), (0.24, 1.0), (0.24, 0.0)], 64);
+        m.append(&shapes::lathe(&[(0.0, 0.0), (0.24, 0.0), (0.24, 1.0), (0.0, 1.0)], 48));
+        let wheel = |scale: f32| {
+            let steel = stuff("steel", &[]);
+            let thing = Thing { name: "wheel".into(), on: None, origin: V3::ZERO, items: vec![item(m.clone(), Xf::scale(V3::splat(scale)), &[&steel])] };
+            Cut::new(&Model::new("wheel", &[thing], 0.0), 0.5 * scale as f64).parts.remove(0).curves
+        };
+        assert!(matches!(wheel(1.0)[..], [Curve::Circle { radius, .. }] if (radius - 1.0).abs() < 1e-5), "{:?}", wheel(1.0));
+        // Twenty times as large they are gaps that one sees.
+        assert!(wheel(20.0).len() > 10);
     }
 
     #[test]
