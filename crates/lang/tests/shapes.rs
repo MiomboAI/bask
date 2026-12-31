@@ -327,6 +327,30 @@ fn a_formula_may_come_to_no_number_at_a_point() {
     }
 }
 
+/// What is too small to be seen at a glance is left out, but not what is wrong with it. And a formula that comes to no number at a
+/// point is no worse there than in a film.
+#[test]
+fn a_glance_tells_the_faults_of_a_film() {
+    let square = "extrude 0,0 9,0 9,9 0,9 height";
+    for thing in [
+        &format!("{square} .3 round .2"), &format!("{square} 2 round .3 hole 1,4,.8"), &format!("{square} 2 round .1 hole .6,4,.5"), &format!("{square} .3 round .1"),
+        "extrude 0,0 .3,0 .3,9 0,9 height 1 corner .2", "box 9,.3,9 round .2", "cyl 3 .3 round .2", "cyl 3 2 round .1 hole 2.95", "cog 12 3 1 round .3", "cog 12 3 1 hole 2.9",
+        "tube 0,0,0 9,0,0 seg 2", "solid 9,9,9 len(p)-4 res .0001", "solid 9,9,9 len(p)+4", "height 9,9 p.x res .0001", "height 9,9 1/0", "ball 9 warp (p.x/0,p.y,p.z)",
+        "height 20,20 1/p.x", "solid 9,9,9 len(p-(0,4,0))-3-.1/len(p-(0,4,0))", "box 9 warp (p.x/len(p.x,p.z)*4,p.y,p.z)", "mat odd : stone\n  displace = 1/p.x\nbox 9 odd",
+    ] {
+        let film = Film::compile(&format!("{thing}\nvoid")).unwrap_or_else(|e| panic!("{thing}: {e:?}"));
+        let made = film.stage(0, Cache::default()).and_then(|mut s| s.scene(0)).map(|s| s.items);
+        let glanced = film.shapes(0, 0.0, &mut Cache::default(), |_| |_: &Aabb| 0.5).map(|s| s.scene.items);
+        match (made, glanced) {
+            (Err(told), Err(also)) => assert_eq!(format!("{told:?}"), format!("{also:?}"), "{thing}"),
+            (Ok(_), Ok(items)) => {
+                assert!(items.iter().flat_map(|i| &i.shape.mesh.p).all(|v| v.is_finite()), "{thing}");
+            }
+            (made, _) => panic!("{thing}: one of them refuses it, and the film {}", if made.is_ok() { "does not" } else { "does" }),
+        }
+    }
+}
+
 /// From a point to a triangle.
 fn gap(p: V3, [a, b, c]: [V3; 3]) -> f32 {
     let side = |a: V3, b: V3| {
