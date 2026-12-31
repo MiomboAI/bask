@@ -155,34 +155,50 @@ fn take_fades(body: &mut Vec<Stmt>, errors: &mut Vec<Error>) -> [f32; 2] {
 /// third of a thousandth of a millimetre, in the others 30,000 km.
 const PACE: std::ops::RangeInclusive<f32> = 1e-6..=1e8;
 
+/// What a `flight` line says, or where it goes wrong and how.
+fn flight(c: &Cmd, span: Span) -> Result<Flight, Error> {
+    let (mut pace, mut off, mut after) = (None, None, None);
+    let mut args = c.args.iter();
+    while let Some(a) = args.next() {
+        let wrong = |msg: &str| Err(Error { span: a.span, msg: msg.into() });
+        match &a.e {
+            Expr::Name(n) if n == "off" || n == "on" => match off.replace(n == "off") {
+                Some(before) if before != (n == "off") => return wrong("in one shot the lamps go on or off, not both"),
+                _ => {}
+            },
+            Expr::Name(n) if n == "after" => match args.next().map(|a| &a.e) {
+                Some(Expr::Num(t, Unit::Time)) if after.replace(*t).is_none() => {}
+                Some(Expr::Num(_, Unit::Time)) => return wrong("the lamps can go on or off only once in a shot"),
+                _ => return wrong("after takes the time in the shot at which the lamps go on or off: flight 1ns off after 4s"),
+            },
+            Expr::Num(t, Unit::Time) if PACE.contains(&(t * 1e9)) => {
+                if pace.replace(t * 1e9).is_some() {
+                    return wrong("flight takes one time only, which one second shows; when the lamps go on or off is told by after: flight 1ns off after 4s");
+                }
+            }
+            Expr::Num(_, Unit::Time) => return wrong("one second can show from .000001ns to 100ms of light on its way, as in flight 1ns"),
+            _ => return wrong("flight is written: flight 1ns, or flight 1ns off after 4s"),
+        }
+    }
+    let pace = pace.ok_or(Error { span, msg: "flight takes the time that one second shows: flight 1ns".into() })?;
+    Ok(Flight { pace, after: after.unwrap_or(0.0), off: off == Some(true) })
+}
+
 /// Remove the `flight` lines from a block. The last one counts.
 fn take_flight(body: &mut Vec<Stmt>, errors: &mut Vec<Error>) -> Option<(Flight, Span)> {
-    let mut flight = None;
+    let mut last = None;
     body.retain(|s| {
         let StmtKind::Cmd(c) = &s.kind else { return true };
         if c.head != "flight" {
             return true;
         }
-        let (mut pace, mut off, mut after, mut late) = (None, false, 0.0, false);
-        for a in &c.args {
-            match &a.e {
-                Expr::Num(t, Unit::Time) if late => after = *t,
-                Expr::Num(t, Unit::Time) if PACE.contains(&(t * 1e9)) => pace = Some(t * 1e9),
-                Expr::Name(n) if n == "off" || n == "on" => off = n == "off",
-                Expr::Name(n) if n == "after" => late = true,
-                _ => {
-                    errors.push(Error { span: a.span, msg: "flight is written: flight 1ns, or flight 1ns off after 4s".into() });
-                    return false;
-                }
-            }
-        }
-        match pace {
-            Some(pace) => flight = Some((Flight { pace, after, off }, s.span)),
-            None => errors.push(Error { span: s.span, msg: "flight takes the time that one second shows: flight 1ns".into() }),
+        match flight(c, s.span) {
+            Ok(f) => last = Some((f, s.span)),
+            Err(e) => errors.push(e),
         }
         false
     });
-    flight
+    last
 }
 
 /// Parts of objects that a statement about the picture speaks of:
@@ -505,6 +521,8 @@ struct Moment {
     /// The set it plays in.
     place: Option<(Cmd, Span)>,
     look: Look,
+    /// Whether that changes with time, apart from anything else.
+    fades: bool,
     titles: Vec<(Cmd, Span)>,
     /// Only the sounds it asks for are heard.
     silent: bool,
@@ -531,6 +549,8 @@ impl Moment {
 /// Everything at one instant of a shot.
 struct Instant {
     scene: Scene,
+    /// Whether the time counts for anything but how the picture is developed.
+    timed: bool,
     names: Names,
     rig: Rig,
 }
@@ -672,9 +692,11 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
             "light" => m.lights.push((c, at)),
             "sun" | "moon" | "sky" | "haze" | "wind" => m.air.push((c, at)),
             "look" => {
+                let others = std::mem::take(&mut b.env.timed);
                 if let Err(e) = b.look(&c, &mut m.look) {
                     b.errors.push(e);
                 }
+                m.fades |= std::mem::replace(&mut b.env.timed, others);
             }
             "title" => m.titles.push((c, at)),
             "sound" => m.silent = true,
@@ -716,7 +738,8 @@ fn rehearse(film: &Film, shot: usize, cache: &mut Cache) -> Fallible<Physics> {
         let (mut b, m) = lay_out(film, shot, cache, t);
         let wind = b.wind(&m.air).unwrap_or_default();
         checked(&mut b)?;
-        Ok((m, b.env.timed, wind))
+        let timed = b.env.timed || m.fades;
+        Ok((m, timed, wind))
     };
     let (first, timed, wind) = layout(start)?;
     let air = Air { wind, indoors: first.setting().is_some() };
@@ -777,6 +800,7 @@ impl Stage<'_> {
             Err(e) => b.errors.push(e),
         }
         checked(&mut b)?;
+        let timed = b.env.timed;
         if let Some(p) = &self.place {
             m.all.append(&p.near, 0x7365_74);
             scene.env = p.env.clone();
@@ -792,7 +816,7 @@ impl Stage<'_> {
                 _ => 0.0,
             };
         }
-        Ok(Instant { scene: m.all.into_scene(scene), names: m.names, rig })
+        Ok(Instant { scene: m.all.into_scene(scene), timed, names: m.names, rig })
     }
 
     /// What is heard, in shot time: what the film asks for, and what follows
@@ -820,17 +844,21 @@ impl Stage<'_> {
         let Some((flight, span)) = self.film.shots[self.shot].flight else { return Ok(None) };
         let last = self.film.frames(self.shot) - 1;
         let first = self.scene(0)?;
-        for f in [last / 2, last] {
+        // What is written with the time in it may be back where it was in the middle and at
+        // the end.
+        let timed = self.instant(0.0, None)?.timed || !self.events()?.is_empty();
+        let frames: Vec<usize> = if timed { (1..=last).collect() } else { vec![last / 2, last] };
+        for f in frames {
             if let Some(stir) = first.stirs(&self.scene(f)?) {
-                let what = self.stirring(stir)?;
+                let what = self.stirring(stir, f)?;
                 return Err(vec![Error { span, msg: format!("light on its way needs a shot in which all stands still, and here {what}") }]);
             }
         }
         Ok(Some(flight))
     }
 
-    /// That in words.
-    fn stirring(&mut self, stir: Stir) -> Fallible<String> {
+    /// That in words, if it is so in frame `f`.
+    fn stirring(&mut self, stir: Stir, f: usize) -> Fallible<String> {
         Ok(match stir {
             Stir::Smoke => "flames, smoke or steam are never still".into(),
             Stir::Camera => "the camera moves".into(),
@@ -838,6 +866,13 @@ impl Stage<'_> {
             Stir::Things => {
                 let mut names: Vec<String> = self.events()?.into_iter().map(|e| e.name).collect();
                 names.dedup();
+                if names.is_empty() {
+                    // What nobody would call an event may be over by then.
+                    let [first, now] = [0.0, f as f32 / self.film.fps].map(|t| self.instant(t, None).map(|i| i.names));
+                    let (first, now) = (first?, now?);
+                    names = listed::numbered(&first).into_iter().filter(|l| l.shows()).map(|l| l.name).collect();
+                    names.retain(|n| first.get(n).zip(now.get(n)).is_some_and(|(a, b)| a.bounds() != b.bounds()));
+                }
                 match &names[..] {
                     [] => "something changes".into(),
                     [one] => format!("{one} moves"),
@@ -954,7 +989,7 @@ impl Stage<'_> {
     }
 
     fn still(&mut self, t: f32) -> Fallible<Still> {
-        let Instant { mut scene, names, rig } = self.instant(t, None)?;
+        let Instant { mut scene, names, rig, .. } = self.instant(t, None)?;
         scene.camera = rig.camera(t, &rig, t, [rig.drift(&names, &self.first); 2]);
         let now = self.film.shots[self.shot].start + t;
         let there = |l: Listed| match self.acts().iter().find(|a| a.falls() && a.thing.name == l.name) {
@@ -1071,6 +1106,8 @@ mod tests {
         let off = Flight { pace: 1000.0, after: 0.5, off: true };
         assert_eq!(told(&format!("flight 1us off after .5s\n{still}")), off);
         assert_eq!(told(&format!("flight 1us off after .5s\n{still}\n  flight 2ns")).pace, 2.0);
+        // The camera's look may change: that is no light.
+        assert!(flight("flight 1ns\nball 3\nlook ev key(0,0, .2,1, .4,0)\nshot 1s 50mm on ball").unwrap().is_some());
         // It is over before the wind bends a stem or a hand trembles.
         assert!(flight("flight 1ns\nwind 9 left\ndaisy\nshot 1s 50mm on daisy").unwrap().is_some());
         // While it is, nothing else happens.
@@ -1078,8 +1115,19 @@ mod tests {
             ("flight 1ns\nmug at 5*t\nshot 1s 50mm on 0,3,0", "mug moves"),
             ("flight 1ns\nball 3\nshot 1s 50mm on ball push in", "the camera moves"),
             ("flight 1ns\nball 3\nbulb 2 lumens 100+100*t at 0,20\nshot 1s 50mm on ball", "the light changes"),
+            // Even if it is all over in the middle and at the end.
+            ("flight 1ns\nmug at key(0,0, .2,0, .3,9, .4,0),0,0\nshot 1s 50mm on 0,3,0", "mug moves"),
+            ("flight 1ns\nball 3\nbulb 2 lumens key(0,100, .2,100, .3,1, .4,100) at 0,20\nshot 1s 50mm on ball", "the light changes"),
             ("flight 1cm\nball 3", "flight 1ns off after 4s"),
+            ("flight 1\nball 3", "flight 1ns off after 4s"),
             ("flight off\nball 3", "the time that one second shows"),
+            ("flight 1ns off after\nball 3", "after takes the time in the shot"),
+            ("flight 1ns off after ball\nball 3", "after takes the time in the shot"),
+            ("flight 1ns 2ns\nball 3", "one time only"),
+            ("flight 1ns after 1s after 2s\nball 3", "only once in a shot"),
+            ("flight 1ns on off\nball 3", "not both"),
+            ("flight 2s\nball 3", "from .000001ns to 100ms"),
+            ("flight 0ns\nball 3", "from .000001ns to 100ms"),
         ];
         for (src, what) in faults {
             let e = flight(src).unwrap_err();
