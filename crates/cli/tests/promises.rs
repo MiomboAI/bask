@@ -53,10 +53,16 @@ fn loaded(program: &[u8]) -> Option<u64> {
     parts.map(|at| number(at + 0x20, 8)).sum()
 }
 
-/// If there is a finished one, beside that of the tests.
+/// If there is a finished one, beside that of the tests. One that is older than theirs
+/// was made of something else.
 #[test]
 fn the_finished_program_is_small() {
-    let finished = Path::new(env!("CARGO_BIN_EXE_em")).ancestors().nth(2).expect("a folder for all").join("release/em");
+    let own = Path::new(env!("CARGO_BIN_EXE_em"));
+    let finished = own.ancestors().nth(2).expect("a folder for all").join("release/em");
+    let made = |program: &Path| std::fs::metadata(program).and_then(|m| m.modified()).ok();
+    if made(&finished) < made(own) {
+        return;
+    }
     let Some(size) = std::fs::read(finished).ok().and_then(|p| loaded(&p)) else { return };
     assert!((1_000_000..12_600_000).contains(&size), "{size} bytes");
 }

@@ -31,6 +31,8 @@ else
   passed=$(nice tools/test) || { echo "$passed"; echo "not landed"; exit 1; }
   echo "$passed"
   wait $build || { echo "no release build: not landed"; exit 1; }
+  # The tests may have been through before there was a finished program.
+  nice cargo test --quiet -p em-cli --test promises finished > /dev/null || { echo "the finished program is too large: not landed"; exit 1; }
   printf '%s\n' scenes/*.em | nice xargs -P 4 -I{} sh -c 'said=$(tools/em check {} 2>&1) || { echo "{} is not faultless:"; echo "$said" | grep -v "^ "; exit 1; }' ||
     { echo "not landed"; exit 1; }
 fi
