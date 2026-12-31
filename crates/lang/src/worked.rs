@@ -72,8 +72,7 @@ impl Builder<'_> {
     /// gets to its place.
     pub(crate) fn work(&mut self, own: &mut Group, place: &Place, at: Span) -> Result<()> {
         for how in &place.worked {
-            let solid = own.lights.is_empty() && own.volumes.is_empty() && own.sims.is_empty() && own.vistas.is_empty();
-            if self.env.voice != Voice::Library && !solid {
+            if self.env.voice != Voice::Library && !own.is_solid() {
                 return err(at, "only what is solid can be twisted, bent, tapered, made hollow, halved or mirrored: this holds a lamp, a flame, land or something loose");
             }
             match *how {
@@ -184,7 +183,7 @@ impl Builder<'_> {
 }
 
 /// The same for the same mesh.
-fn key(m: &Mesh) -> u64 {
+pub(crate) fn key(m: &Mesh) -> u64 {
     let places = m.p.iter().chain(&m.n).flat_map(|v| [v.x, v.y, v.z]).map(f32::to_bits);
     let all = places.chain(m.tri.iter().flatten().copied()).chain(m.slot.iter().map(|s| *s as u32));
     all.fold(m.p.len() as u64, |k, v| hash::combine64(k, v as u64))

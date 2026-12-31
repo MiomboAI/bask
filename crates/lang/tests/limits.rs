@@ -31,6 +31,8 @@ fn more_than_there_is_room_for_is_refused_at_once() {
         ("solid 10,10,10 sin(p.x*60)+sin(p.y*60)+sin(p.z*60) res .05", "more than 4000000 triangles"),
         (&format!("height 9,9 {noises}"), "this takes as long as"),
         (&format!("mat busy\n  bump = {noises}\nball 3 busy"), "and 200 are the most: fewer of them, or fewer octaves"),
+        ("cut\n  ball 20 seg 1000\n  box 9 at 0,0,20", "cut takes 500000 triangles at most, and these bodies have"),
+        ("join\n  ball 20 seg 1000\n  ball 5", "join takes 500000 triangles at most"),
         ("blades 1000000 6", "count 1000000: 100000 at most"),
         ("blades 100000 6 seg 64", "more than 4000000 triangles"),
         ("fronds 400 60 pairs 400 lobes 64", "more than 4000000 triangles"),

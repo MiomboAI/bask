@@ -74,6 +74,7 @@ dependencies = [
  "em-geo",
  "em-scene",
  "em-sim",
+ "em-solid",
  "em-type",
 ]
 

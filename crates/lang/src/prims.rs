@@ -1,5 +1,6 @@
 //! Built-in shapes. Like every object they stand on y = 0, centred in x, z.
 
+use crate::bodies::BODIES;
 use crate::forms::FORMS;
 use crate::holes::Hole;
 use crate::letters;
@@ -68,6 +69,8 @@ pub struct Args {
     pub asked: bool,
     /// For a quick sketch, in which nobody looks at an edge from close by.
     pub coarse: bool,
+    /// The size of what it is a part of, if that is the larger one.
+    pub whole: f32,
     pub fields: HashMap<String, Program>,
     /// Those of all parameters that take one or more.
     pub functions: Option<Functions>,
@@ -155,7 +158,7 @@ impl Args {
     /// close-ups, unless it is only sketched.
     pub(crate) fn segments(&self, r: f32, size: f32) -> Result<usize, String> {
         let fine = match self.num("seg") {
-            0.0 => (pieces(r, TAU, unseen(size)) / if self.coarse { 2 } else { 1 }).max(24).next_multiple_of(4),
+            0.0 => (pieces(r, TAU, unseen(size.max(self.whole))) / if self.coarse { 2 } else { 1 }).max(24).next_multiple_of(4),
             n if self.asked && !(3.0..=1024.0).contains(&n) => return Err(format!("seg {n}: what is round has 3 to 1024 sides")),
             n => (n as usize).clamp(3, 1024),
         };
@@ -555,7 +558,7 @@ pub const PRIMS: &[Prim] = &[
 
 /// Every built-in shape.
 pub fn all() -> impl Iterator<Item = &'static Prim> {
-    PRIMS.iter().chain(FORMS).chain(PLANTS).chain(MACHINES)
+    PRIMS.iter().chain(FORMS).chain(BODIES).chain(PLANTS).chain(MACHINES)
 }
 
 pub fn find(name: &str) -> Option<&'static Prim> {

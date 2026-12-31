@@ -701,8 +701,9 @@ pairs the faces around an edge by the matter between them, every solid gets corn
 its own, and what is inside out is turned round.
 
 Solids of one body that stand in each other, as the spokes of a wheel end within its
-rim, are not joined. `lines` go through it side by side and tell where each goes in and
-out, and along them `overlap` counts how much is there more than once.
+rim, are not joined unless the author did so (`em-solid`). `lines` go through it side by
+side and tell where each goes in and out, and along them `overlap` counts how much is
+there more than once.
 
 `making` tells what about a thing cannot be made or will break. The same lines go through
 it along all three axes, .15 mm apart or closer, and leave `spans` of matter with a face
@@ -753,7 +754,10 @@ faces that have matter on one side only, and `fill` makes triangles of them at t
 Whatever does not agree is a `Fault` with its place, never a body with a gap.
 
 A `Stock` is a mesh out of which bodies are taken: heights that differ only by rounding
-are made one, and normals and coordinates go on over what is left of a triangle.
+are made one, and normals and coordinates go on over what is left of a triangle. In the
+language `bodies` makes `join` and `cut` of that. For a plain picture they take the
+coarse shapes that it has of everything, and those of a film where that does not work out,
+as with a notch less deep than a coarse side is off.
 
 ## Files (`em-files`)
 

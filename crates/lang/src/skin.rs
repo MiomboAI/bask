@@ -171,7 +171,7 @@ mod tests {
             ("group #f00\n  box 1\n  lock gold\n  ball 1 copper clean", "copper gold matte!"),
             ("group gold clean\n  box 1\n  lock", "gold"),
         ]);
-        check("def cut : steel clean\n  box 1\n", &[("row 3 #f00 cut", "steel!"), ("row 3 cut #f00", "steel!"), ("row 3 #f00\n  cut", "steel!")]);
+        check("def slab : steel clean\n  box 1\n", &[("row 3 #f00 slab", "steel!"), ("row 3 slab #f00", "steel!"), ("row 3 #f00\n  slab", "steel!")]);
     }
 
     #[test]

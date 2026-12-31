@@ -5,9 +5,9 @@
 //! right and that nobody knows here is not made better by the one that looks most like it: whoever
 //! writes `night` does not mean `knight`, and would go looking for the mistake in the wrong place.
 
-/// What other programs call the plain bodies. Lines further down may go by these names, so they
-/// are told and not replaced.
-const ELSEWHERE: &[(&str, &str)] = &[("sphere", "ball"), ("cube", "box"), ("cuboid", "box"), ("cylinder", "cyl"), ("circle", "disc"), ("plane", "sheet"), ("pipe", "tube")];
+/// What other programs call the plain bodies, and how one is made of several. Lines further down
+/// may go by these names, so they are told and not replaced.
+const ELSEWHERE: &[(&str, &str)] = &[("sphere", "ball"), ("cube", "box"), ("cuboid", "box"), ("cylinder", "cyl"), ("circle", "disc"), ("plane", "sheet"), ("pipe", "tube"), ("union", "join"), ("difference", "cut"), ("subtract", "cut")];
 
 /// So many words are read at a glance.
 const FEW: usize = 28;

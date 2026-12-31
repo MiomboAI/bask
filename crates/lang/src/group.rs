@@ -170,6 +170,11 @@ impl Group {
         self.vistas.iter().filter_map(|v| v.top(x, z)).reduce(f32::max)
     }
 
+    /// Is there nothing in it but what has a shape of its own that stays?
+    pub fn is_solid(&self) -> bool {
+        self.lights.is_empty() && self.volumes.is_empty() && self.sims.is_empty() && self.vistas.is_empty()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.pieces.is_empty()
             && self.lights.is_empty()

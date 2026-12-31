@@ -5,6 +5,7 @@ use crate::build::{is_taken, spoken, Builder, Cache, Library, Names, OWN, STAGE}
 use crate::error::Error;
 use crate::eval::{Clock, COLORS};
 use crate::events::{Event, Story};
+use crate::bodies::BODIES;
 use crate::forms::FORMS;
 use crate::group::{Group, Solid};
 use crate::idiom;
@@ -362,7 +363,7 @@ impl Film {
         let own = |n: &&str| !n.starts_with('_');
         let colors = COLORS.iter().map(|c| c.0).collect();
         all.extend([("ground", land), (MATERIALS, mats.into_iter().filter(own).collect()), ("colours", colors), ("treatments", mods.into_iter().filter(own).collect())]);
-        let shapes = PRIMS.iter().chain(FORMS).map(|p| p.name).chain(WORKS.iter().map(|w| w.0)).collect();
+        let shapes = PRIMS.iter().chain(FORMS).chain(BODIES).map(|p| p.name).chain(WORKS.iter().map(|w| w.0)).collect();
         all.extend([("places", places), ("light", fixtures), ("look", looks), ("shapes", shapes), ("of the language itself", spoken())]);
         all
     }

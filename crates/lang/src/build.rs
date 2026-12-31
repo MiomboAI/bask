@@ -9,6 +9,7 @@ use crate::arrange::ARRANGE;
 use crate::sims::{Bakes, Busy, ACTS, HANG};
 use crate::args::{Got, Said, Want};
 use crate::ast::*;
+use crate::bodies::unites;
 use crate::cover;
 use crate::error::{err, Error, Result};
 use crate::eval::{named_color, Env, Held, Sides, Var, Voice, MIXED};
@@ -200,6 +201,8 @@ pub struct Builder<'a> {
     /// The line of the author for whose sake the library is at work, and what
     /// that makes.
     pub(crate) author: Option<(Rc<str>, Span)>,
+    /// The size of the body that the things in the block at hand become a part of, or 0.
+    pub(crate) whole: f32,
 }
 
 /// Heads that describe the picture: collected, then handled by `film`.
@@ -234,7 +237,7 @@ const FUSE_LIMIT: usize = 300_000;
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
         let (env, skin) = (Env::default(), Skin::default());
-        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![], things: 0, rounds: 0, refused: 0, busy: Busy::default(), author: None }
+        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![], things: 0, rounds: 0, refused: 0, busy: Busy::default(), author: None, whole: 0.0 }
     }
 
     pub(crate) fn is_object(&self, w: &str) -> bool {
@@ -541,6 +544,8 @@ impl<'a> Builder<'a> {
             self.hung(c, at, names)?
         } else if c.head == HULL && !c.body.is_empty() {
             self.hulled(c, at, names)?
+        } else if unites(c) {
+            self.united(c, at, names)?
         } else {
             let (g, p) = self.make(&c.head, &c.args, at, names)?;
             ((*g).clone(), p)
@@ -593,7 +598,7 @@ impl<'a> Builder<'a> {
     /// What the block under `own` puts on it, and `own` as it knows of that.
     /// What is pressed into the surface leaves dents there.
     fn on_top(&mut self, c: &Cmd, own: &mut Group, inner: &mut Names) -> (Group, Rc<Solid>) {
-        let alone = [GROUP, HULL, "sow"].contains(&c.head.as_str()) || ARRANGE.contains(&c.head.as_str()) && !self.heaped(c);
+        let alone = [GROUP, HULL, "sow"].contains(&c.head.as_str()) || unites(c) || ARRANGE.contains(&c.head.as_str()) && !self.heaped(c);
         let base = Solid::new(own.clone());
         if c.body.is_empty() || alone {
             return (Group::default(), base);
@@ -853,6 +858,7 @@ impl<'a> Builder<'a> {
         let around = std::mem::take(&mut self.worn);
         let before = std::mem::replace(&mut self.env.timed, false);
         let draws = std::mem::replace(&mut self.env.draws, 1000);
+        let whole = std::mem::take(&mut self.whole);
         self.depth += 1;
         let level = self.level;
         if def.role == Role::Place {
@@ -875,6 +881,7 @@ impl<'a> Builder<'a> {
         self.level = level;
         self.depth -= 1;
         self.env.draws = draws;
+        self.whole = whole;
         let timed = std::mem::replace(&mut self.env.timed, before);
         self.env.timed |= timed;
         self.skin = outer;
@@ -891,7 +898,7 @@ impl<'a> Builder<'a> {
             p.params.iter().try_for_each(|(n, d)| got.check(n, Measure::built_in(n, *d), None))?;
             got.points.iter().try_for_each(|q| sizes::check("a point", q, Measure::Place, None, at, false))?;
         }
-        let mut a = prims::Args { points: got.points, traced: got.traced, holes: got.holes, asked, still, coarse: self.cache.coarse, leeway, ..Default::default() };
+        let mut a = prims::Args { points: got.points, traced: got.traced, holes: got.holes, asked, still, coarse: self.cache.coarse, leeway, whole: self.whole, ..Default::default() };
         for (n, d) in p.params {
             match (got.vals.get(*n), d) {
                 (Some(v), D::Req | D::Size) => a.vals.insert(n.to_string(), sizes::no_less(v)),
@@ -914,6 +921,9 @@ impl<'a> Builder<'a> {
             a.functions = Some(self.at_once(|b| b.functions(&lists))?);
         }
         let mut key = hash::bytes64(p.name.as_bytes());
+        if self.whole > 0.0 {
+            key = hash::combine64(key, self.whole.to_bits() as u64);
+        }
         for (n, _) in p.params {
             key = hash::combine64(key, a.vals.get(*n).map_or(7, |v| v.key()));
             key = a.fields.get(*n).map_or(key, |f| hash::combine64(key, f.key()));
@@ -1020,6 +1030,24 @@ pub(crate) fn fuse(g: Group, key: u64, join: impl FnOnce(&[Piece], &[Vec<u8>]) -
         melt.extend(keep);
         return Group { pieces: melt, ..g };
     }
+    let (shape, mats) = melted(&melt, join);
+    let one = Piece {
+        shape,
+        xf: Xf::ID,
+        mats: mats.into(),
+        id: key,
+        light: None,
+        no_shadow: false,
+        off_camera: false,
+        slight: false,
+    };
+    let mut pieces = vec![one];
+    pieces.extend(keep);
+    Group { pieces, ..g }
+}
+
+/// The shape that `join` makes of all these, where they stand, and what it is made of.
+pub(crate) fn melted(pieces: &[Piece], join: impl FnOnce(&[Piece], &[Vec<u8>]) -> Arc<Shape>) -> (Arc<Shape>, Vec<Mat>) {
     let mut mats: Vec<Mat> = vec![];
     let mut slots_of = |p: &Piece| -> Vec<u8> {
         let lies = p.xf.axes();
@@ -1033,18 +1061,6 @@ pub(crate) fn fuse(g: Group, key: u64, join: impl FnOnce(&[Piece], &[Vec<u8>]) -
         };
         p.mats.iter().map(slot).collect()
     };
-    let slots: Vec<Vec<u8>> = melt.iter().map(&mut slots_of).collect();
-    let one = Piece {
-        shape: join(&melt, &slots),
-        xf: Xf::ID,
-        mats: mats.into(),
-        id: key,
-        light: None,
-        no_shadow: false,
-        off_camera: false,
-        slight: false,
-    };
-    let mut pieces = vec![one];
-    pieces.extend(keep);
-    Group { pieces, ..g }
+    let slots: Vec<Vec<u8>> = pieces.iter().map(&mut slots_of).collect();
+    (join(pieces, &slots), mats)
 }

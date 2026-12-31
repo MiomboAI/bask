@@ -153,6 +153,8 @@ pub struct Mat {
     pub fabric: [f32; 2],
     pub stock: Stock,
     pub key: u64,
+    /// The same however the thing lies whose grain it follows.
+    pub stuff: u64,
 }
 
 impl Mat {
@@ -297,8 +299,8 @@ fn replaces(def: &Def, n: &str) -> bool {
 impl Builder<'_> {
     /// Compile a material reference.
     pub fn material(&mut self, r: &MatRef, at: Span) -> Result<Mat> {
-        let key = hash::combine64(r.key(), self.scenery as u64);
-        let key = self.env.sides.0.iter().fold(key, |k, &a| hash::combine64(k, a as u64));
+        let stuff = hash::combine64(r.key(), self.scenery as u64);
+        let key = self.env.sides.0.iter().fold(stuff, |k, &a| hash::combine64(k, a as u64));
         if let Some(m) = self.env.recall(self.cache.mats.get(&key)) {
             return Ok(m);
         }
@@ -313,7 +315,7 @@ impl Builder<'_> {
         self.env.scopes = scopes;
         self.env.graph = outer;
         let mut made = built?;
-        made.key = reads.iter().fold(made.key, |k, r| hash::combine64(k, r.1));
+        [made.key, made.stuff] = [made.key, stuff].map(|k| reads.iter().fold(k, |k, r| hash::combine64(k, r.1)));
         self.cache.mats.insert(key, Held { made: made.clone(), reads });
         Ok(made)
     }
@@ -677,7 +679,7 @@ impl Builder<'_> {
             speed: v.y.max(0.01),
             ring: v.z.max(0.5),
         });
-        Ok(Mat { mat: Arc::new(m), displace, warp, grained: self.env.asked_sides, visc, foam, fizz, soaks, fabric, stock, key })
+        Ok(Mat { mat: Arc::new(m), displace, warp, grained: self.env.asked_sides, visc, foam, fizz, soaks, fabric, stock, key, stuff: key })
     }
 
     /// Slopes of the bump height, if it has any. Relief too fine for a pixel

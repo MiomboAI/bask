@@ -11,6 +11,7 @@ pub mod events;
 pub mod value;
 pub mod args;
 pub mod arrange;
+pub mod bodies;
 pub mod build;
 pub mod bunch;
 pub mod compose;

@@ -179,6 +179,10 @@ that high above the subject, with `unseen=1` the camera sees it only behind the
 subject, and mirrors always.
 **Values** set at the top (`w = 12`) reach your own things and materials too; a
 shot may set its own. `osc(hz)` swings between -1 and 1.
+**Limits** Of one shot: 200000 things, 16 million triangles (4 million in one shape,
+500000 in all that one line joins or cuts; copies cost little), 1000 things that fall, 100
+that flow, smoke or are cloth, one land and one sea; a liquid flows for 120 s. A formula is
+as long as 200 noises.
 
 ## picture
 
@@ -254,12 +258,20 @@ sunk letters). Points may be a formula in `u`,
 carries an outline, the pairs, along a way, the triples (a fourth number is how large
 it is there); `loft x,y,z ..` goes from an outline at one height to that at the next,
 or to a tip; both take `corner r smooth`. `hull` goes tight around the things below
-it. `twist 90` turns the top of any thing against its foot, `bend 45` leans it over to
-the right in an arc, `taper .5` makes its top half as wide: by its height, in the order
-said. `hollow 3mm` leaves only the wall of a closed body, `hollow 3mm open` takes
-its level top away too; bodies that run into each other each keep theirs. `halved`
-takes away the front half of a thing (`halved 90` the right one) and shows its
-inside: `mug halved turn 20`; `mirrored` changes its left and right.
+it. `join` makes one body of the things below it, `cut` takes out of the first the others,
+all closed:
+```
+cut steel
+  box 8,1,5
+  cyl 1 1 at 2    // sharp without round .1
+  ball 1 brass at -2,.4,0    // brass wall
+```
+`twist 90` turns the top of any thing against its foot, `bend 45` leans it over to the right
+in an arc, `taper .5` makes its top half as wide: by its height, in the order said. `hollow
+3mm` leaves only the wall of a closed body, `hollow 3mm open` takes its level top away too;
+bodies that run into each other each keep theirs unless joined. `halved` takes away the
+front half of a thing (`halved 90` the right one) and shows its inside: `mug halved turn
+20`; `mirrored` changes its left and right.
 **Holes** go through a `box`, a `cyl`, a `cog` or an `extrude` from top to bottom: `hole .4` in
 the middle, `hole 2,1,.4` at x,z, `hole 2,1,5,1,.4` a slot from there to there, `hole
 0,0 2,0 1,2` with these corners. Behind it `sunk .8,.5` makes a seat for the head of a
@@ -292,9 +304,6 @@ lint dustfleck soilcrumb dryleaf`. `mod sticky : everyday` is a treatment for wh
 used in another way.
 **Emitters** `bulb r lumens 400 kelvin 2700`, `panel w,h nits 4000`; `vapor w,h,d
 EXPR(p,t)`, with `nits 9000` a flame.
-**Limits** Of one shot: 200000 things, 16 million triangles (4 million in one shape;
-copies cost little), 1000 things that fall, 100 that flow, smoke or are cloth, one land and
-one sea; a liquid flows for 120 s. A formula is as long as 200 noises.
 
 ## materials
 
@@ -347,7 +356,7 @@ mean and into roughness.
 .dae .x3d .wrl`; in millimetres with z up for printers are `.3mf .stl .amf`; `.obj
 .ply .off` are the plain ones, and `.vox` is made of small cubes. A thing that is
 closed is closed there, corner to corner; you are told what is not closed, and of
-solids that stand in each other, as a handle does in its mug: they are not joined. In
+solids that stand in each other, as a handle does in its mug: `join` makes one of them. In
 `.step`, for programs that construct things, a round hole is one cylinder and a bent
 wire one smooth face. `--cut 3cm` draws the outlines of what is there 3 cm up: in `.svg
 .dxf` for a machine that cuts, where a round hole is a circle, and in `.pdf` for paper,

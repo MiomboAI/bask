@@ -10,4 +10,5 @@ em-field.workspace = true
 em-geo.workspace = true
 em-scene.workspace = true
 em-sim.workspace = true
+em-solid.workspace = true
 em-type.workspace = true

@@ -18,6 +18,9 @@ pub const STIRRED: usize = 100;
 /// Triangles of all shapes of a shot, each counted once however many copies
 /// there are of it.
 pub const TRIANGLES: usize = 16_000_000;
+/// Those of all bodies that one line joins or cuts: with so many on bent surfaces
+/// it takes ten seconds, as every one of them is a plane of its own.
+pub const UNITED: usize = 500_000;
 /// Time that a formula takes at one point, in nanoseconds, and that of a noise,
 /// for comparison.
 pub const FORMULA: f32 = 9_000.0;
