@@ -462,6 +462,17 @@ impl Solid {
         })
     }
 
+    /// The room that nothing else can stand in. The puddle around a pat of butter
+    /// is none of it, unless there is nothing but a puddle.
+    pub fn room(&self) -> Aabb {
+        let firm = |p: &Piece| p.mats.iter().any(|m| m.visc.is_none());
+        if self.group.solids().all(|(p, _)| firm(p)) {
+            return self.bounds;
+        }
+        let room = self.group.solids().filter(|(p, _)| firm(p)).fold(Aabb::EMPTY, |b, (p, xf)| b.union(&p.shape.bounds().transformed(&xf)));
+        if room.is_empty() { self.bounds } else { room }
+    }
+
     /// Highest surface at `(x, z)`.
     pub fn top_at(&self, x: f32, z: f32) -> Option<f32> {
         let y = self.bounds.hi.y + 1.0;

@@ -375,11 +375,14 @@ fn strew(
         .map(|p| {
             let s = p.bounds.size();
             let r = s.x.max(s.z) * 0.5;
-            for attempt in 0..60i32 {
+            // The last tries are for what is too small to be stood on well.
+            let last = if around.is_some() { 120 } else { 40 };
+            for attempt in 0..last + 20 {
+                // Where something else fills the circle, they lie around that.
+                let wider = if around.is_some() && (10..=last).contains(&attempt) { 0.015 * (attempt - 10) as f32 } else { 0.0 };
                 let (x, z) = match around {
                     Some((m, (ox, oz))) => {
-                        // Where something else fills the circle, they lie around that.
-                        let m = m * (1.0 + 0.07 * (attempt - 10).max(0) as f32);
+                        let m = m * (1.0 + wider);
                         let (d, a) = (m * rnd().sqrt(), rnd() * std::f32::consts::TAU);
                         (c.x + ox + d * a.cos(), c.z + oz + d * a.sin())
                     }
@@ -397,10 +400,12 @@ fn strew(
                 if hit || occupied {
                     continue;
                 }
-                // Nothing stays at an edge it would roll or tip over.
+                // Nothing stays at an edge it would roll or tip over, and nobody lays it
+                // where a part of it is in the air unless that was asked for.
                 let steady = |b: &Solid, top: f32| {
-                    let near = [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)].map(|(i, j)| b.top_at(x + 0.6 * i, z + 0.6 * j));
-                    attempt > 40 || near.into_iter().all(|y| y.is_some_and(|y| (y - top).abs() < 0.4 * r))
+                    let k = if wider > 0.0 { 0.9 } else { 0.6 };
+                    let near = [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)].map(|(i, j)| b.top_at(x + k * i, z + k * j));
+                    attempt > last || near.into_iter().all(|y| y.is_some_and(|y| (y - top).abs() < 0.4 * r))
                 };
                 let y = match base {
                     Some(b) if !b.top_at(x, z).is_some_and(|top| steady(b, top)) => continue,

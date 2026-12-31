@@ -288,10 +288,14 @@ impl Aabb {
     pub fn union(&self, o: &Aabb) -> Aabb {
         Aabb { lo: self.lo.min(o.lo), hi: self.hi.max(o.hi) }
     }
-    /// Whether the two overlap.
+    pub fn moved(&self, by: V3) -> Aabb {
+        Aabb { lo: self.lo + by, hi: self.hi + by }
+    }
+    /// Whether the point is inside.
     pub fn holds(&self, p: V3) -> bool {
         (0..3).all(|k| (self.lo[k]..=self.hi[k]).contains(&p[k]))
     }
+    /// Whether the two overlap.
     pub fn meets(&self, o: &Aabb) -> bool {
         self.lo.x < o.hi.x && o.lo.x < self.hi.x && self.lo.y < o.hi.y && o.lo.y < self.hi.y && self.lo.z < o.hi.z && o.lo.z < self.hi.z
     }

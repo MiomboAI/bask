@@ -269,7 +269,7 @@ impl Builder<'_> {
                 let word = if word == "beside" { self.side(obj, &o, place, support, d) } else { word };
                 let p = next_to(obj, word, &o, place, support, d);
                 if let (Some(s), false) = (support, matches!(word, "above" | "under")) {
-                    s.taken.borrow_mut().push(Aabb::new(b.lo + p, b.hi + p));
+                    s.taken.borrow_mut().push(obj.room().moved(p));
                 }
                 return Ok(p);
             }
@@ -293,7 +293,7 @@ impl Builder<'_> {
             self.open_spot(&b, &Room { bounds: base.bounds, middle: c, taken: &base.taken.borrow(), over: &over })
         };
         let y = rest(obj, base, x, z, place.floor());
-        base.taken.borrow_mut().push(Aabb::new(b.lo + v3(x, y, z), b.hi + v3(x, y, z)));
+        base.taken.borrow_mut().push(obj.room().moved(v3(x, y, z)));
         Ok(v3(x, y, z))
     }
 

@@ -543,7 +543,7 @@ mod tests {
     fn a_bent_wire_is_two_smooth_halves_between_two_balls() {
         let turn = |k: usize| 0.05 * k as f32;
         let path: Vec<(V3, f32)> = (0..100).map(|k| (v3(turn(k).cos(), 0.1 * turn(k), turn(k).sin()), 0.12)).collect();
-        assert_eq!(kinds(&shapes::tube(&path, 1.0, 12, 0.0)), [0, 0, 0, 2, 0, 2]);
+        assert_eq!(kinds(&shapes::tube(&path, 1.0, 24, 0.0)), [0, 0, 0, 2, 0, 2]);
     }
 
     #[test]
