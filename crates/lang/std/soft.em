@@ -106,13 +106,14 @@ mod _bagged k=1 w=18 d=11 h=22 long=30 roll=1.1 seed=0
 mod _tied k=1 w=12 d=11 fill=14 neck=26 long=34 tight=1.1 lies=0 seed=0
   a = 6.2832*warp.x/(w+d)/1.5
   s = max(long/2-warp.z,0)
-  end = min(s/(.14*d),1)
+  end = min(s/(mix(.08,.14,lies)*d),1)
   end = (1-(1-end)^2+.0004)^.5
   shut = smooth(fill,neck,s)^.8
   sunk = mix(shut,smooth(fill-1,fill+.5*(neck-fill),s),lies)
   flare = max(s-neck,0)
-  // Round things leave dents between them where it falls in.
-  hugs = (1-lies)*(.10*sin(3*a+seed)*sin(s*.62+.5)-.16*(s/fill)^2)*(1-shut)
+  // Three round things and three more in the gaps between them: it bulges where
+  // they are and falls in where they are not.
+  hugs = (1-lies)*(.10*cos(3*a-1.5)*cos((s/fill-.3)*7.3)-.05*(s/fill)^2)*(1-shut)
   x = .5*w*end*(1+hugs)*(1-sunk)+tight*sunk+.42*flare
   z = .5*d*end*(1+hugs)*(1-shut)+tight*.8*shut+.20*flare
   // More film than way round goes to and fro.
@@ -138,8 +139,8 @@ mat _film color=rgb(.96,.97,.97)
   bump = .02*sfbm((uv.x*.9,uv.y*.3,id*9),2)+.045*crack((uv.x*.8+.5*sfbm(uv*.3,2),uv.y*.28,id*9))+.02*crack((uv.x*1.9,uv.y*.8,id*7))
 
 // The bag of a loaf, printed at its closed end.
-mat _breadfilm ink=rgb(.05,.12,.33) : _film
-  s = uv.y
+mat _breadfilm ink=rgb(.05,.12,.33) long=38 : _film
+  s = uv.y+38-long
   k = max(smooth(29.5,29.6,s)*smooth(35.1,35,s),max(smooth(28.6,28.7,s)*smooth(29.1,29,s),smooth(35.6,35.7,s)*smooth(36.3,36.2,s)))
   color = mix(color,ink,k)
   clear = clear*(1-.94*k)
@@ -163,26 +164,31 @@ mat _sliced color=rgb(.74,.60,.39)
 def _toast kinds=2 : _sliced
   k = rnd(0,99)
   box 10.4,1.32,10.6 round .3 warp (p.x*(1+.09*step(p.x,0)*(1-(p.z/5.3)^2))+.15*sfbm(p*.25+k+5,2),p.y,p.z*(1+.11*smooth(1,-3,p.x)-.05*smooth(3.5,5.3,abs(p.z))*smooth(-3,-5,p.x))+.15*sfbm(p*.3+k,2))
-// One that all of a bag share.
-def _orange kinds=1
-  orange
+// One that all of a bag share, upright.
+def _orange kinds=1 : rind
+  _citrus r 3.7 long 7.1 parts 10 color rgb(.62,.20,.008)
 
 // What is left of a sliced loaf, in its bag; it lies along x.
 def breadbag n=8 w=11.6 h=12.2
   s = rnd(0,99)
+  neck = max(27,n*1.42+12)
   for i n
-    _toast tilt 0,-86..-81 at -15.2+i*1.42,.2,0
+    _toast tilt 0,-86..-81 at -15.2+i*1.42,5.5,0
   group tilt 0,-90 at -17,h/2,0
-    sheet (w+h)*1.5,38 _breadfilm _tied w h d w fill n*1.42+3 neck 27 long 38 lies 1 seed s
+    sheet (w+h)*1.5,neck+11 _breadfilm long neck+11 _tied w h d w fill n*1.42+3 neck neck long neck+11 lies 1 seed s
 
 // Fruit from the market in a thin bag, knotted.
 def fruitbag w=15.8
   s = rnd(0,99)
-  for i 3
-    _orange turn i*77 at 4.1*cos(i*2.09+.5),.2,4.1*sin(i*2.09+.5)
-  for i 3
-    _orange turn i*50+20 at 3.9*cos(i*2.09+1.55),5.7,3.9*sin(i*2.09+1.55)
-  sheet w*3,34 _film _tied w w d w fill 13 neck 21 long 34 seed s
+  k = w/15.8
+  group turn 0..360
+    for i 3
+      group tilt 30+i*50,0 turn i*77 scale k at 4.2*k*cos(i*2.094+.5),3.9*k,4.2*k*sin(i*2.094+.5)
+        _orange at 0,-3.55,0
+    for i 3
+      group tilt 80-i*50,0 turn i*50+20 scale k at 4.1*k*cos(i*2.094+1.55),9.5*k,4.1*k*sin(i*2.094+1.55)
+        _orange at 0,-3.55,0
+    sheet w*3,34*k _film _tied w w d w fill 13*k neck 21*k long 34*k seed s
 
 // --- Sponges and cushions
 

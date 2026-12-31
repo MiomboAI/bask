@@ -1,6 +1,6 @@
 //! Every object of the standard library, as an author gets it without settings.
 
-use em_base::{par, Aabb};
+use em_base::{par, v3, Aabb, V3};
 use em_lang::{Cache, Film};
 use em_scene::{Env, Item, Light, LightShape, Material, Scene};
 use std::collections::HashMap;
@@ -69,6 +69,41 @@ fn every_object_builds_stands_on_the_ground_and_stays_affordable() {
         // into the ground.
         let stands = (-0.2 * size..0.03 * size).contains(&b.lo.y) || !scene.volumes.is_empty() || AIRBORNE.contains(&names[i]);
         (!stands || triangles > 400_000).then(|| format!("{}: from y {} up, {triangles} triangles", names[i], b.lo.y))
+    });
+    let faults: Vec<String> = faults.into_iter().flatten().collect();
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+/// Everybody sees through a bag of film: nothing in it may be further out than
+/// that is on the same side and at the same height.
+#[test]
+fn what_is_in_a_bag_does_not_stick_out_of_it() {
+    // Around which line each of them stands or lies, and along it.
+    let upright: fn(V3) -> V3 = |p| p;
+    let lying: fn(V3) -> V3 = |p| v3(p.z, p.x, p.y - 6.1);
+    let bags = [("fruitbag", upright), ("fruitbag 12", upright), ("fruitbag 24", upright), ("breadbag 1", lying), ("breadbag", lying), ("breadbag 20", lying)];
+    let faults = par::map(bags.len(), |i| {
+        let (bag, along) = bags[i];
+        let film = Film::compile(&format!("{bag} at 0,0\nvoid")).unwrap();
+        let scene = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
+        let side = |p: V3| ((p.x.atan2(p.z) * 24.0 / PI).round() as i32, p.y.round() as i32);
+        let points = |item: &Item| -> Vec<V3> { item.shape.mesh.p.iter().map(|p| along(item.xf[0].point(*p))).collect() };
+        let (skin, rest): (Vec<_>, Vec<_>) = scene.items.iter().partition(|i| i.materials[0].thin);
+        let mut reach: HashMap<_, f32> = HashMap::new();
+        for item in skin {
+            let p = points(item);
+            for t in &item.shape.mesh.tri {
+                let [a, b, c] = t.map(|k| p[k as usize]);
+                for (i, j) in (0..=8).flat_map(|i| (0..=8 - i).map(move |j| (i as f32 / 8.0, j as f32 / 8.0))) {
+                    let q = a + (b - a) * i + (c - a) * j;
+                    let r = reach.entry(side(q)).or_default();
+                    *r = r.max(q.x.hypot(q.z));
+                }
+            }
+        }
+        let out = |p: V3| p.x.hypot(p.z) - reach.get(&side(p)).copied().unwrap_or(0.0);
+        let most = rest.into_iter().flat_map(points).map(out).fold(0.0, f32::max);
+        (most > 0.35).then(|| format!("{bag}: {most} cm"))
     });
     let faults: Vec<String> = faults.into_iter().flatten().collect();
     assert!(faults.is_empty(), "{faults:#?}");
