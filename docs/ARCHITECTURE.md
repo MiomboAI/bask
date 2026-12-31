@@ -588,18 +588,19 @@ Names stand on what is large enough for them, beside the rest, and never over on
 `em check` tells. Letters are strokes laid over the finished rows (`marks`). A clear ground comes from painting twice, on black and
 on white: what differs is what is clear.
 
-Making shapes as fine as a film has them would take much longer than painting them. So `Film::shapes` lays a film out
-twice. At first every surface is within 2 mm of its place: that tells where the camera goes and how near everything is. Then
+Making shapes as fine as a film has them would take much longer than painting them. So `Film::shapes` lays a film out twice.
+At first every surface is within 2 mm of its place: that tells where the camera goes and how near everything is. Then
 whatever would show to be off its place is made again, each statement with a leeway of a quarter of a pixel where it comes
 nearest (`em-lang::grain`). Round things get as many sides as hide their corners, outlines lose the points that nobody would
 miss, relief and formulas get wider nets. The few rays that ask how things stand need no index: they go through boxes around
-runs of triangles (`em-geo::few`), and which lines of sight an outline lies between is asked of its triangles
-(`em-geo::sight`). What falls, hangs or flows is let go as fine as in the film, or it would come to lie elsewhere. Steam and
-smoke carry nothing along: for them `em-sim::plume` has a glance that tells how far they rise and which way they drift, on a wider
-net, with longer ticks and fewer motes, and that begins only as long before the moment as what rises can be seen. Land, sea and
-what is sown wait for the second time: which stone lies where depends on how fine the stone is and on where the camera stands, so
-there both are what they are in the film. Water gets a net for larger points and as many triangles for each of them as in a film.
-So does land, but only for how it is shaded: it stays as true to its height as in a film, or leaves on it would lie under it.
+runs of triangles (`em-geo::few`), and only what is asked again and again gets a tree. Which lines of sight an outline lies
+between is asked of its triangles (`em-geo::sight`). What falls, hangs or flows is let go as fine as in the film, or it would
+come to lie elsewhere. Steam and smoke carry nothing along: for them `em-sim::plume` has a glance that tells how far they
+rise and which way they drift, on a wider net, with longer ticks and fewer motes, and that begins only as long before the
+moment as what rises can be seen. Land, sea and what is sown wait for the second time: which stone lies where depends on how
+fine the stone is and on where the camera stands, so there both are what they are in the film. Water gets a net for larger
+points and as many triangles for each of them as in a film. So does land, but only for how it is shaded: it stays as true to
+its height as in a film, or leaves on it would lie under it.
 
 ## Finish (`em-post`)
 
