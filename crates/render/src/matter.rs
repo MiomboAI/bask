@@ -24,6 +24,7 @@ pub struct Matter {
     /// A number in [0, 1) that tells each thing from its copies.
     pub ids: Vec<f32>,
     pub time: f32,
+    pub exposure: f32,
     veils: Veils,
     /// Items that the camera does not show.
     unseen: Vec<bool>,
@@ -105,17 +106,17 @@ impl Between {
 impl Matter {
     /// The same if light goes through clear things as if they were not there, for
     /// those who do not follow where it goes.
-    pub fn plain<'a>(items: impl Iterator<Item = &'a Item>, time: f32, waters: &[Water]) -> Matter {
-        Matter::of(items, time, waters, |_| false, |i| i.materials.iter().all(|m| m.drives(Slot::Clear)))
+    pub fn plain<'a>(items: impl Iterator<Item = &'a Item>, time: f32, exposure: f32, waters: &[Water]) -> Matter {
+        Matter::of(items, time, exposure, waters, |_| false, |i| i.materials.iter().all(|m| m.drives(Slot::Clear)))
     }
 
     /// Rays pass by the items that are `apart`, unless they look for them.
-    pub fn new<'a>(items: impl Iterator<Item = &'a Item>, time: f32, waters: &[Water], apart: impl Fn(usize) -> bool) -> Matter {
-        Matter::of(items, time, waters, apart, |_| false)
+    pub fn new<'a>(items: impl Iterator<Item = &'a Item>, time: f32, exposure: f32, waters: &[Water], apart: impl Fn(usize) -> bool) -> Matter {
+        Matter::of(items, time, exposure, waters, apart, |_| false)
     }
 
     /// Those that are `clear` throw no shadow.
-    fn of<'a>(items: impl Iterator<Item = &'a Item>, time: f32, waters: &[Water], apart: impl Fn(usize) -> bool, clear: impl Fn(&Item) -> bool) -> Matter {
+    fn of<'a>(items: impl Iterator<Item = &'a Item>, time: f32, exposure: f32, waters: &[Water], apart: impl Fn(usize) -> bool, clear: impl Fn(&Item) -> bool) -> Matter {
         let items: Vec<&Item> = items.collect();
         let mut seen: HashMap<*const Material, u32> = HashMap::new();
         let (mut materials, mut item_slots, mut slots) = (vec![], vec![], vec![]);
@@ -137,13 +138,14 @@ impl Matter {
             world: World::new(
                 (0..).zip(&items).map(|(k, i)| placed(i).shadowless(i.no_shadow || is_veil(i) || clear(i)).aside(apart(k))).collect(),
             ),
-            looks: materials.iter().map(|m| m.program.cost()).collect(),
+            looks: materials.iter().map(|m| m.program.cost() + if m.ripples.is_some() { 120.0 } else { 0.0 }).collect(),
             materials,
             item_slots,
             lamps: items.iter().map(|i| i.light).collect(),
             slots,
             ids: items.iter().map(|i| unit(mix32(i.id as u32))).collect(),
             time,
+            exposure,
             unseen: items.iter().map(|i| i.off_camera).collect(),
             clear: items.iter().map(|i| clear(i)).collect(),
             waters: waters.to_vec(),

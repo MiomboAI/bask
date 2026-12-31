@@ -1575,6 +1575,7 @@ impl Stage<'_> {
         let drift = [&first.names, &last.names].map(|n| self.rig.drift(n, &self.first));
         a.camera = first.rig.camera(open, &last.rig, close, drift);
         a.time = (a.time + b.time) * 0.5;
+        a.exposure = close - open;
         Ok((a, cast))
     }
 }

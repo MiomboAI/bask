@@ -539,7 +539,7 @@ mod tests {
                 no_shadow: false,
                 off_camera: false,
             };
-            let matter = Matter::new(std::iter::once(&item), 0.0, &[], |_| false);
+            let matter = Matter::new(std::iter::once(&item), 0.0, 0.0, &[], |_| false);
             Luminous::new(&[item], &matter, |_| false, 7)
         };
         let smooth = build(true);

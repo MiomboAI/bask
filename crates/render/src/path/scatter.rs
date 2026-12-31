@@ -45,7 +45,7 @@ const KNOWN: f32 = 0.1;
 
 /// Radius of the blur, in pixels, from which on an image of the sun is so soft
 /// that it belongs to all other light.
-const SOFT: f32 = 8.0;
+const SOFT: f32 = 24.0;
 
 /// Up to eight paths that meet surfaces of one material.
 pub(super) struct Arrival {
@@ -116,9 +116,15 @@ impl Packet<'_> {
     pub fn side(&self) -> V3x8 {
         V3x8::select(self.sub | Mx8::splat(!self.m.lets_light_through()), self.outward, V3x8::zero())
     }
-    /// Light comes from one side only, and nothing shines through.
+    /// Light comes from one side only, and nothing shines through (except open
+    /// water whose thin crests scatter backlit sunlight while keeping sharp
+    /// front-surface sun glints).
     pub fn is_opaque(&self) -> bool {
-        !self.m.lets_light_through() && !self.m.drives(Slot::Clear)
+        !self.m.thin && !self.m.drives(Slot::Clear) && (!self.m.drives(Slot::Through) || self.m.ripples.is_some())
+    }
+    /// Whether this surface carries analytic gravity-capillary water ripples.
+    pub fn has_ripples(&self) -> bool {
+        self.m.ripples.is_some()
     }
     /// Air-side face of a solid clear body, such as water.
     pub fn is_clear_surface(&self) -> Mx8 {

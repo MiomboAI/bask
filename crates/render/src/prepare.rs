@@ -126,7 +126,7 @@ impl<'a> Prepared<'a> {
         let bokeh = Bokeh::new(scene, outside.sunlight(), set.w);
         let bokeh = if set.aged { bokeh.without_specks() } else { bokeh };
         let rush = Rush::new(scene, &bokeh, set);
-        let matter = Matter::new(scene.items.iter(), scene.time, &scene.waters, |i| bokeh.has_speck(i));
+        let matter = Matter::new(scene.items.iter(), scene.time, scene.exposure, &scene.waters, |i| bokeh.has_speck(i));
         let around = outside.scenery.as_ref().map_or(vec![], |s| s.worlds());
         let open = outside.sky.is_some() || outside.scenery.is_some();
         let room = open.then(|| around.iter().fold(matter.world.bounds(), |b, w| b.union(&w.bounds())));
@@ -172,7 +172,7 @@ impl<'a> Prepared<'a> {
         let outside = cache.surroundings(&scene.env, true);
         let bokeh = Bokeh::lamps(scene, outside.sunlight(), set.w);
         let rush = Rush::default();
-        let matter = Matter::plain(scene.items.iter(), scene.time, &scene.waters);
+        let matter = Matter::plain(scene.items.iter(), scene.time, scene.exposure, &scene.waters);
         let view = View::new(scene, &bokeh, &rush, set);
         let clouds = Clouds::new(&scene.volumes, scene.lights.len(), scene.time, &view, set);
         let lamps = [&scene.lights[..], &clouds.lamps].concat();

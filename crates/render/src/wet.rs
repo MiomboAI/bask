@@ -192,7 +192,7 @@ mod tests {
             no_shadow: false,
             off_camera: false,
         };
-        let matter = Matter::new(std::iter::once(&item), 0.0, waters, |_| false);
+        let matter = Matter::new(std::iter::once(&item), 0.0, 0.0, waters, |_| false);
         let hit = Hit { t: 10.0, u: 0.3, v: 0.3, tri: 0, item: 0, ..Hit::MISS };
         let mut faces = [Faces::new(&matter, [&hit; 8], V3x8::splat(-V3::Y), Fx8::zero(), Fx8::splat(0.1))];
         let slots = look_up(&matter, &mut Machine::default(), &m, &mut faces);

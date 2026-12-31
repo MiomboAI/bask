@@ -7,6 +7,7 @@ use crate::bodies::Crossing;
 use crate::matter::Matter;
 use em_base::{Fx8, Mx8, V3x8};
 use em_field::{Input, Machine, CHUNK};
+use em_geo::ripples::RippleAt;
 use em_geo::{Contact, Hit};
 use em_scene::{Material, Slot, SLOTS};
 use em_shade::Surface;
@@ -32,11 +33,15 @@ pub(crate) struct Faces {
     /// How far the latter changes across what a sample stands for, in two ways:
     /// not at all where nobody asks.
     pub tilt: [V3x8; 2],
+    /// Analytic object-space ripple curvature `[hxx, hxz, hzz]`, if any.
+    pub curv: [Fx8; 3],
     /// Radius of the ray's footprint, in the world and in the object.
     pub foot: Fx8,
     pub foot_o: Fx8,
     id: Fx8,
     facing: Fx8,
+    /// Shutter time in [0, 1] for each lane.
+    s: Fx8,
     /// The way the rays came.
     d: V3x8,
 }
@@ -56,10 +61,12 @@ impl Faces {
             ng: V3x8::select(outside, at.ng, -at.ng),
             n: V3x8::select(outside, at.n, -at.n),
             tilt: [V3x8::zero(); 2],
+            curv: [Fx8::zero(); 3],
             foot,
             foot_o: foot / at.scale,
             id: Fx8::from_array(item.map(|i| matter.ids[i as usize])),
             facing: at.n.dot(d).abs(),
+            s,
             d,
             at,
         }
@@ -122,7 +129,7 @@ impl Tracer<'_> {
 }
 
 /// Run a material's program on up to `GROUP` points on it, and bend their
-/// normals by its relief.
+/// normals by its relief and any attached gravity-capillary ripples.
 pub(crate) fn look_up(matter: &Matter, machine: &mut Machine, m: &Material, faces: &mut [Faces]) -> Slots {
     let mut slots: Slots = from_fn(|k| [Fx8::splat(Slot::DEFAULTS[k]); CHUNK]);
     let slopes: [[OnceCell<V3x8>; CHUNK]; 2] = Default::default();
@@ -154,7 +161,11 @@ pub(crate) fn look_up(matter: &Matter, machine: &mut Machine, m: &Material, face
                 Input::Wz => f.at.p.z,
                 Input::Id => f.id,
                 Input::Foot => f.foot_o,
-                Input::Time => Fx8::splat(matter.time),
+                Input::Time => if m.ripples.is_some() {
+                    (f.s - 0.5).mul_add(Fx8::splat(matter.exposure), Fx8::splat(matter.time))
+                } else {
+                    Fx8::splat(matter.time)
+                },
                 Input::Facing => f.facing,
                 Input::Up => f.at.n.y,
                 Input::Curve => f.at.curvature(),
@@ -168,7 +179,49 @@ pub(crate) fn look_up(matter: &Matter, machine: &mut Machine, m: &Material, face
     if !matter.waters.is_empty() && !m.drives(Slot::Clear) && !m.emits() {
         crate::wet::apply(matter, m, faces, &mut slots);
     }
-    if m.drives(Slot::ReliefX) {
+    let has_relief = m.drives(Slot::ReliefX);
+    if let Some(ripples) = &m.ripples {
+        let zero = Fx8::zero();
+        let one = Fx8::one();
+        for (g, f) in faces.iter_mut().enumerate() {
+            let hlen = (f.d.x * f.d.x + f.d.z * f.d.z).sqrt().max(Fx8::splat(1e-4));
+            let (vx, vz) = (f.d.x / hlen, f.d.z / hlen);
+            // Smooth perspective foreshortening along the horizontal sea plane.
+            let view_sin = f.d.y.abs().max(Fx8::splat(0.06));
+            let foot_par = f.foot_o / view_sin;
+            let at = RippleAt {
+                p: f.at.po,
+                n: f.at.no,
+                uv: [f.at.u, f.at.v],
+                gap: f.at.spacing(),
+                foot: [f.foot_o, foot_par],
+                view: [vx, vz],
+            };
+            let t_s = (f.s - 0.5).mul_add(Fx8::splat(matter.exposure), Fx8::splat(matter.time));
+            let out = ripples.eval8(&at, t_s);
+            let mut grad = out.grad;
+            if has_relief {
+                grad += V3x8::new(slots[Slot::ReliefX as usize][g], slots[Slot::ReliefY as usize][g], slots[Slot::ReliefZ as usize][g]);
+            }
+            let n = f.at.no;
+            f.bend((n - (grad - n * grad.dot(n))).norm());
+            f.curv = out.curv;
+            // Map anisotropic sub-pixel slope variance into BSDF roughness + aniso
+            // aligned across/along the view so grazing reflections stretch naturally
+            // along the view axis instead of smearing horizontally into matte bands.
+            let base_v = slots[Slot::Rough as usize][g].sq().sq();
+            let a_perp = (base_v + out.lost_perp * 2.0).sqrt();
+            let a_par = (base_v + out.lost_par * 2.0).sqrt();
+            let lo = a_perp.min(a_par);
+            let hi = a_perp.max(a_par);
+            slots[Slot::Rough as usize][g] = (lo * hi).sqrt().sqrt().min(one);
+            slots[Slot::Aniso as usize][g] = ((one - lo / hi.max(Fx8::splat(1e-8))) * (1.0 / 0.97)).saturate();
+            let t_obj = V3x8::select(a_perp.le(a_par), V3x8::new(-vz, zero, vx), V3x8::new(vx, zero, vz));
+            f.at.t = f.at.normal(t_obj);
+        }
+        return slots;
+    }
+    if has_relief {
         for (g, f) in faces.iter_mut().enumerate() {
             let grad = V3x8::new(slots[Slot::ReliefX as usize][g], slots[Slot::ReliefY as usize][g], slots[Slot::ReliefZ as usize][g]);
             let n = f.at.no;

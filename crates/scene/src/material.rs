@@ -2,6 +2,8 @@
 
 use em_base::V3;
 use em_field::Program;
+use em_geo::ripples::Ripples;
+use std::sync::Arc;
 
 /// Inputs of the surface model. Multi-component quantities take consecutive slots.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -103,6 +105,9 @@ pub struct Material {
     /// When closed clear objects overlap, the higher rank owns the shared
     /// volume (glass outranks the drink that slightly penetrates it).
     pub rank: u8,
+    /// Gravity-capillary water ripples paired with a `sea` mesh, evaluated
+    /// directly from exact local triangle spacing and directional pixel footprint.
+    pub ripples: Option<Arc<Ripples>>,
 }
 
 impl Default for Material {
@@ -118,6 +123,7 @@ impl Default for Material {
             interior: None,
             sss_radius: V3::splat(0.1),
             rank: 0,
+            ripples: None,
         }
     }
 }

@@ -58,31 +58,20 @@ mat shingle color=rgb(.24,.215,.185)
   displace = max(a,b)+2*sfbm(g*.015,3)
   bump = .02*sfbm(p*4,4)
 
-// Open water as `sea` makes it: uv.x is foam, uv.y how ruffled it is. Where the
-// net of particles is too wide for waves of some length, they are added here,
-// octave by octave (slope: mean square of each) and running with the wind. The
-// finest are only `ripples` times as steep. The colour is what the depths send
-// back.
-mat seawater color=rgb(.001,.012,.017) eye=(0,200,0) wind=(1,0,0) edge=.0025 slope=.003 ripples=1
+// Open water as `sea` makes it: uv.x is foam, uv.y how ruffled it is.
+// Gravity-capillary ripples and sub-pixel roughness come directly from the sea's
+// matched ripple spectrum; bump stays 0 here so treatments like `flowing` add on
+// top cleanly. Thin steep crests let green-blue light scatter through.
+mat seawater color=rgb(.005,.064,.086) eye=(0,200,0) wind=(1,0,0) edge=.0025 slope=.003 ripples=1 swing=10 rough=.002
   g = (p.x,0,p.z)
-  far = len(wp-eye)
-  gap = edge*far
-  a = p.x*wind.x+p.z*wind.z
-  c = p.z*wind.x-p.x*wind.z
-  // Swell bends their crests.
-  b = a+9*sfbm(g*.02,2)
-  steep = (slope/1.65)^.5*uv.y
-  long = smooth(30,60,gap)/.0055
-  mid = (.6+.4*ripples)*smooth(7,15,gap)/.022
-  short = ripples*smooth(2,4,gap)/.088
-  fine = ripples*ripples
-  ripple = fine/.35
-  bump = steep*(long*waves((a*.0055,2.3*t,c*.0055),2)+mid*waves((b*.022,4.6*t,c*.022+3),2)+short*waves((b*.088,9.3*t,c*.088+7),2)+ripple*waves((b*.35,18.5*t,c*.35+1),2))
-  lace = smooth(.55,.98,.6*ridge(g*.018+(0,t*.05,0),6)+.4*ridge(g*.07+(7,t*.08,3),4))
-  white = smooth(1-uv.x,1.35-uv.x,lace)*smooth(0,.3,uv.x)
-  color = mix(color,rgb(.50,.52,.53)*(.75+.35*sfbm(g*.12,4)),white)
-  // Ripples too fine to be drawn blur what is mirrored; calm water has none.
-  rough = mix(((.002+.198*fine)*slope*uv.y*uv.y)^.25,.9,white)
+  bump = 0
+  lace = smooth(.52,.95,.45*ridge(g*.035+(0,t*.05,0),5)+.35*ridge(g*.16+(7,t*.08,3),4)+.20*ridge(g*.65+(3,t*.12,11),3))
+  white = smooth(1-uv.x,1.12-uv.x,lace)*smooth(.08,.32,uv.x)
+  crest = smooth(.25*swing,1.5*swing,p.y)*smooth(.008,.09,1-n.y)
+  deep = mix(color,rgb(.012,.168,.150),crest)
+  color = mix(deep,rgb(.56,.58,.60)*(.78+.32*sfbm(g*.35,4)),white)
+  through = .55*crest*(1-white)
+  rough = mix(rough,.65,smooth(.2,.8,white))
   ior = 1.333
 
 // Weathered stone, its pattern as large as on a boulder of 40 cm or `large`

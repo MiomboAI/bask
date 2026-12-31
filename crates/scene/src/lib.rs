@@ -64,6 +64,8 @@ pub struct Scene {
     pub look: Look,
     /// Seconds since the shot began, at mid-shutter.
     pub time: f32,
+    /// Shutter duration in seconds (`0.0` for still frames).
+    pub exposure: f32,
 }
 
 impl Scene {
@@ -132,7 +134,7 @@ pub enum Stir {
 impl Item {
     /// Whether its material is one that is told the time.
     fn changes(&self) -> bool {
-        self.materials.iter().any(|m| m.program.reads(Input::Time))
+        self.materials.iter().any(|m| m.program.reads(Input::Time) || m.ripples.is_some())
     }
 
     fn same(&self, other: &Item) -> bool {

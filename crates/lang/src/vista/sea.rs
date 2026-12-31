@@ -16,6 +16,7 @@ use crate::place::Place;
 use crate::sizes::Measure;
 use crate::value::Val;
 use em_base::{v3, Xf, V3};
+use em_geo::ripples::Ripples;
 use em_geo::terrain::{flat_terrain, Edge};
 use em_geo::waves::{Waves, Weather};
 use em_geo::{Mesh, Shape};
@@ -268,16 +269,22 @@ impl Builder<'_> {
         let mut skin = s.skin.clone();
         let eye = view.middle();
         let (slope, ripples) = waves.slope_per_octave();
+        let swing = waves.swing();
         let told = [
             ("eye", Val::vec3(eye)),
             ("wind", Val::vec3(weather.dir)),
             ("edge", Val::k(grain(&net.p, &spacing, v.at, view))),
             ("slope", Val::k(slope)),
             ("ripples", Val::k(ripples)),
+            ("swing", Val::k(swing.max(1.0))),
         ];
         skin.sets.extend(told.into_iter().filter(|t| self.takes(&s.skin.name, t.0)).map(|(n, v)| (n.to_string(), v)));
-        let mat = self.material(&skin, s.at)?;
-        let tall = 4.0 * waves.swing();
+        let mut mat = self.material(&skin, s.at)?;
+        let mut m = (*mat.mat).clone();
+        m.ripples = Some(Arc::new(Ripples::new(&weather, &waves, v.id as u32)));
+        mat.mat = Arc::new(m);
+        mat.key = em_base::hash::combine64(mat.key, v.id);
+        let tall = 4.0 * swing;
         let rise: Vec<f32> = net.p.iter().map(|p| soil.end.rise(*p + at)).collect();
         let (net, spacing, rise, surf) = if soil.land.is_some() {
             let shifted: Vec<V3> = net.p.iter().map(|p| *p + at).collect();
@@ -329,7 +336,7 @@ impl Builder<'_> {
             }
         }
         water.p.iter_mut().zip(&swell.rise).for_each(|(p, rise)| p.y += rise);
-        let mesh = Mesh { p: water.p, n: water.n, motion: water.motion, uv: water.skin, tri: net.tri.clone(), ..Mesh::default() };
+        let mesh = Mesh { p: water.p, n: water.n, motion: water.motion, normal_motion: water.normal_motion, uv: water.skin, tri: net.tri.clone(), ..Mesh::default() };
         let piece = Piece {
             shape: Arc::new(swell.net.moved(mesh)),
             xf: Xf::translate(v.at),
