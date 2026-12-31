@@ -1,6 +1,6 @@
 //! What an author is told when something is wrong.
 
-use em_lang::Film;
+use em_lang::{Cache, Film};
 
 fn told(src: &str) -> Vec<(u32, String)> {
     let all = Film::compile(src).map_or_else(|e| e, |film| film.proofread());
@@ -85,6 +85,28 @@ fn a_rounding_that_finds_no_room_is_told() {
 }
 
 #[test]
+fn a_thing_by_another_name_is_told_what_it_is_called() {
+    let films = [
+        ("sphere 4 red", "unknown object 'sphere' (did you mean ball?)"),
+        ("cylinder 2 9", "unknown object 'cylinder' (did you mean cyl?)"),
+        ("row of 5 apples", "row of what? unknown object 'apples' (did you mean apple?); the thing is named behind the number: row 9 orange"),
+        ("mug\nscatter 20 qwrtz on mug", "scatter of what? unknown object 'qwrtz'; the thing is named behind the number"),
+        ("ring 9 radius 3", "ring of what? the thing is named behind the number"),
+    ];
+    for (line, what) in films {
+        let e = told(&format!("void\n{line}\nshot 2s"));
+        assert!(e.len() == 1 && e[0].1.contains(what), "{line}: {e:?}");
+    }
+    // Where it goes may stand before the thing.
+    for right in ["bowl\npile 3 in bowl\n  cherry", "plate\nscatter 3 on plate blueberry"] {
+        assert_eq!(told(&format!("table\n  {}\nshot 2s", right.replace('\n', "\n  "))), [], "{right}");
+    }
+    let film = Film::compile("table\n  bowl\n  pile 3 in bowl\n    cherry\nshot 2s").unwrap();
+    let sights = film.stage(0, Cache::default()).unwrap().survey().unwrap().sights;
+    assert!(sights.iter().any(|s| s.name == "pile of cherry"));
+}
+
+#[test]
 fn an_outline_that_crosses_itself_is_told() {
     let films = [
         ("extrude 0,0 4,4 4,0 0,4 height 1", "the outline crosses itself at 2,2: give its points in order"),
@@ -125,6 +147,10 @@ fn what_nobody_sees_is_refused() {
         ("ball 3\nshot 2s\n  look", 3, "look by itself says nothing: look faded"),
         ("ball 3\nfade\nshot 2s", 2, "fade is written: fade in 1s, fade out 2s"),
     ];
+    // A shot that only tells how long it is has the camera of the film.
+    for shot in ["shot 3 seconds", "shot 3s slowly"] {
+        assert_eq!(told(&format!("ball 3\ncamera 200mm on ball\n{shot}")), [], "{shot}");
+    }
     for (film, line, what) in films {
         let e = told(film);
         assert!(e.len() == 1 && e[0].0 == line && e[0].1 == what, "{film}: {e:?}");

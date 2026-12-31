@@ -130,7 +130,7 @@ pub struct Said {
 
 /// Words for how a thing leans and how large it is, and what their numbers
 /// count.
-const MEASURES: &[(&str, Unit)] = &[
+pub(crate) const MEASURES: &[(&str, Unit)] = &[
     ("turn", Unit::Angle),
     ("tilt", Unit::Angle),
     ("scale", Unit::Percent),

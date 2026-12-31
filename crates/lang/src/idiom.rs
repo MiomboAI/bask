@@ -29,6 +29,10 @@ const ANY: Phrases = &[
 /// Other names for what stands at the head of a line.
 const HEADS: Phrases = &[("fog", "haze"), ("mist", "haze"), ("ocean", "sea")];
 
+/// What other programs call the plain bodies. Lines further down may go by these
+/// names, so they are told and not replaced.
+const ELSEWHERE: Phrases = &[("sphere", "ball"), ("cube", "box"), ("cuboid", "box"), ("cylinder", "cyl"), ("circle", "disc"), ("plane", "sheet"), ("pipe", "tube")];
+
 const OBJECT: Phrases = &[
     ("to the left of", "left"),
     ("to the right of", "right"),
@@ -98,6 +102,7 @@ const CAMERA: Phrases = &[
     ("crane !", "rise"),
     ("slow", ""),
     ("slowly", ""),
+    ("seconds", ""),
     ("static", "still"),
     ("locked", "still"),
     ("steady", "still"),
@@ -226,6 +231,11 @@ pub(crate) fn understood(word: &str) -> Vec<(String, String)> {
     let said = |table: Phrases| table.iter().find(|p| p.0.trim_end_matches(" !") == word && !p.1.is_empty()).map(|p| p.1);
     let heads = said(HEADS).map(|to| (word.to_string(), to.to_string()));
     heads.into_iter().chain(after.iter().filter_map(|(head, table)| Some((format!("{head} {word}"), format!("{head} {}", said(table)?))))).collect()
+}
+
+/// What a thing is called here that has the name `word` elsewhere.
+pub(crate) fn called(word: &str) -> Option<&'static str> {
+    ELSEWHERE.iter().find(|p| p.0 == word).map(|p| p.1)
 }
 
 /// Rewrite a whole file.
@@ -423,7 +433,9 @@ impl Rewriter<'_> {
             }
         }
         c.args = time;
-        if !view.is_empty() {
+        // `shot 3 seconds` and `shot 4s slowly` say nothing of the camera, so that
+        // of the film holds.
+        if !self.phrases("camera", view.clone(), known).is_empty() {
             let given = c.body.iter_mut().find_map(|s| match &mut s.kind {
                 StmtKind::Cmd(k) if k.head == "camera" => Some(k),
                 _ => None,
@@ -665,6 +677,9 @@ mod tests {
         t("camera at 0,20,60 looking at cup", "camera from 0,20,60 on cup");
         t("camera on cup\nlight from above dim", "camera on cup\nlight top -1.5");
         t("shot 2s 85mm close on cup", "shot 2s\n  camera 85mm close on cup");
+        t("shot 2 seconds 85mm close on cup", "shot 2s 85mm close on cup");
+        t("camera low on cup\nshot 2 seconds", "camera low on cup\nshot 2");
+        t("camera low on cup\nshot 2s slowly", "camera low on cup\nshot 2s");
         t("shot 2s 85mm close on cup ev -1 moody low", "shot 2s\n  camera 85mm close on cup low\n  look ev -1 moody");
     }
 

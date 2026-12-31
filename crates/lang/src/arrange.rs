@@ -1,6 +1,6 @@
 //! Repetition: rows, rings, stacks, scatterings and heaps.
 
-use crate::args::{Got, Want};
+use crate::args::{Got, Want, MEASURES};
 use crate::ast::{Arg, Cmd, Expr, Span};
 use crate::build::{Builder, Names, LAST};
 use crate::cover::{self, Dent};
@@ -28,6 +28,9 @@ const VARIANTS: u64 = 12;
 /// so many.
 const DIFFERENT: u64 = 100;
 
+/// Behind these stands what there is only one of.
+const INTO: &[&str] = &["on", "in", "under", "above", "beside"];
+
 /// A repetition taken apart: its own arguments and what it repeats, unless
 /// that follows as an indented block.
 pub(crate) struct Many {
@@ -43,9 +46,22 @@ impl Many {
 }
 
 impl Builder<'_> {
-    /// Where in its arguments a repetition names what it repeats.
-    fn repeated(&self, c: &Cmd) -> Option<usize> {
-        c.args.iter().position(|a| matches!(&a.e, Expr::Name(n) if self.is_object(n)))
+    /// Where in its arguments a repetition names what it repeats. In `pile 12 in
+    /// bowl` it does not, that is where the pile goes.
+    pub(crate) fn repeated(&self, c: &Cmd) -> Option<usize> {
+        let where_to = |i: usize| i > 0 && matches!(&c.args[i - 1].e, Expr::Name(n) if INTO.contains(&n.as_str()));
+        (0..c.args.len()).find(|&i| matches!(&c.args[i].e, Expr::Name(n) if self.is_object(n)) && !where_to(i))
+    }
+
+    /// The word behind the number, if nothing goes by it.
+    fn unheard(&self, own: &[Arg], words: &[&str]) -> Option<String> {
+        let known = |n: &str| words.contains(&n) || n == "at" || RELATIONS.contains(&n) || MEASURES.iter().any(|m| m.0 == n);
+        let word = own.windows(2).find_map(|w| match (&w[0].e, &w[1].e) {
+            (Expr::Num(..), Expr::Name(n)) if !known(n) => Some(n),
+            _ => None,
+        })?;
+        let things = self.lib.defs.keys().chain(prims::all().map(|p| p.name));
+        Some(format!(" {};", self.no_such(word, "object", things)))
     }
 
     /// Whether the block under a repetition stands on the whole of it, as
@@ -67,7 +83,7 @@ impl Builder<'_> {
                 return Ok(Many { own, item: None });
             }
             let stuff = own.iter().find_map(|a| if let Expr::Name(n) = &a.e { self.lib.mats.contains_key(n).then_some(n) } else { None });
-            let but = stuff.map_or(String::new(), |n| format!(" {n} is a material;"));
+            let but = stuff.map(|n| format!(" {n} is a material;")).or_else(|| self.unheard(&own, words)).unwrap_or_default();
             return err(at, format!("{0} of what?{but} the thing is named behind the number: {0} 9 orange", c.head));
         };
         // A word that the thing has a setting for is about that, as elsewhere.
@@ -85,7 +101,7 @@ impl Builder<'_> {
                 continue;
             }
             own.push(a.clone());
-            let named = |a: &&Arg| matches!(&a.e, Expr::Name(o) if names.contains_key(o) || matches!(n, "on" | "in" | "under" | "above" | "beside"));
+            let named = |a: &&Arg| matches!(&a.e, Expr::Name(o) if names.contains_key(o) || INTO.contains(&n));
             own.extend(more.next_if(|a| if relation { named(a) } else { n != SPIRAL }).cloned());
         }
         let body = if self.heaped(c) { vec![] } else { c.body.clone() };

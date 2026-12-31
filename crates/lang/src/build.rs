@@ -14,6 +14,7 @@ use crate::error::{err, nearest, Error, Result};
 use crate::eval::{named_color, Env, Held, Sides, Var, Voice, MIXED};
 use crate::forms::HULL;
 use crate::group::{Group, Piece, Solid};
+use crate::idiom;
 use crate::lamps;
 use crate::lexicon::{is_inner, Kind};
 use crate::limits;
@@ -495,11 +496,9 @@ impl<'a> Builder<'a> {
         let head = c.head.as_str();
         let thing = head == "drop" || ARRANGE.contains(&head);
         let stuff = matches!(head, "pour" | "drape");
-        let is = |n: &str| thing && self.is_object(n) || stuff && self.lib.mats.contains_key(n);
-        let named = c.args.iter().find_map(|a| match &a.e {
-            Expr::Name(n) if is(n) => Some(n.as_str()),
-            _ => None,
-        });
+        let is_stuff = |a: &Arg| matches!(&a.e, Expr::Name(n) if stuff && self.lib.mats.contains_key(n));
+        let which = if thing { self.repeated(c) } else { c.args.iter().position(is_stuff) };
+        let named = which.and_then(|i| if let Expr::Name(n) = &c.args[i].e { Some(n.as_str()) } else { None });
         named.or(match &c.body[..] {
             [Stmt { kind: StmtKind::Cmd(one), .. }] if thing => Some(&one.head),
             _ => None,
@@ -625,7 +624,7 @@ impl<'a> Builder<'a> {
         let Some(def) = self.lib.defs.get(head).or_else(fixture).cloned() else {
             let all = self.lib.defs.keys().chain(prims::all().map(|p| p.name));
             let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(ACTS).chain(VISTA).copied()).chain([GROUP, HANG]);
-            return err(at, match nearest(head, all) {
+            return err(at, match idiom::called(head).or_else(|| nearest(head, all)) {
                 _ if self.lib.fixtures.contains_key(head) => format!("{head} is set up by a light statement: light {head} left"),
                 _ if STAGE.contains(&head) => format!("{head} belongs to a shot or to a place, not to a thing: move the line out, or begin with 'set' instead of 'def'"),
                 _ if self.lib.mats.contains_key(head) => format!("{head} is a material: say first what is made of it, as in: ball 3 {head}"),
