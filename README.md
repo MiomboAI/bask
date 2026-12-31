@@ -50,9 +50,9 @@ memory and, on 8 cores, about a quarter of an hour, or 9 to 11 GB and about an h
 (130 MB). [Windows, and more to try](#try-it).
 
 The pictures are made to pass for photographs, and [are not there yet](#where-it-stands): on
-30 December 39 AI judges saw one pair each, a picture of lamps at night, out of focus, beside
-a photograph, and 23 of them picked out ours. Guessing would have given 19 or 20, and the
-version before was picked out 32 times. AI agents wrote the renderer, the language and the
+31 December 24 AI judges saw one pair each, a picture of lamps at night, out of focus, beside
+a photograph that no version had met before, and 16 of them picked out ours. Guessing would
+have given 12. AI agents wrote the renderer, the language and the
 texts of the films; no AI runs when a film is rendered.
 
 No agent? [Install it and try it by hand](#try-it). Otherwise paste this to your coding
@@ -239,6 +239,13 @@ be recognised.
 | Round seven, 24 new scenes of a later version, one pair to a judge | 20 of 24 | 19 of 24 |
 | Round eight, 39 new scenes of a still later one, one pair to a judge | 29 of 39 | 32 of 39 |
 | Round nine, 39 new scenes of the next one, one pair to a judge | 21 of 39 | 23 of 39 |
+| Round ten, 39 new scenes of the next one, one pair to a judge | 19 of 39 | 20 of 39 |
+| **The first gate**, 24 new scenes, photographs that nobody had seen | 16 of 24 | 16 of 24 |
+
+Round ten was as good as guessing, but with photographs that we had studied. The gate had
+sealed ones, and there two of three were named. That is within the bounds that we had set for
+going on to the big test with 96 pairs, but at that rate the test would almost surely fail, so
+we mend first.
 
 A dozen pairs at once let a judge learn what ours have in common. With one pair each they
 have only the picture, and that is how the test will be held; the answer after the closer
@@ -253,13 +260,13 @@ nine.
 Before a round we write down what will follow: on to the next step with 21 or fewer named,
 back to work with 27 or more, and in between twelve pictures of the round before beside
 photographs of this one, to see whether our pictures have changed or only the luck. Of those
-twelve 8 were named, and of the new ones beside the same photographs 5. So this subject gets
-one more round. In an older round with five subjects judges named lamps in trees in 3 of 6
+twelve 8 were named, and of the new ones beside the same photographs 5. So this subject got
+one more round, the tenth. In an older round with five subjects judges named lamps in trees in 3 of 6
 pairs at a glance and in 4 after a closer look, the pool and the sunset in 5 of 6, and two
 other pictures of the sea every time.
 
 The judges are fresh sessions of Claude Opus 5.6, the model that also wrote most of the
-program. All rounds so far were rehearsals, most of them with photographs that earlier
+program. All rounds before the gate were rehearsals, most of them with photographs that earlier
 versions had met, and with renders of versions that are not released yet. Nobody chose the
 pictures, but a program draws some of them again when they lie outside of what photographs
 show: five of twelve in the fifth round, two of the twelve new ones in the sixth, three of
@@ -293,7 +300,7 @@ yet.
 
 | Question | Latest result |
 |---|---|
-| Can a judge tell its pictures from photographs? | lamps at night, out of focus, in 23 of 39 pairs on 30 December, with one pair to a judge, where guessing gives 19 or 20; in 32 of 39 in the round before; in all 24 of the sixth round by judges who saw a dozen pairs; five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
+| Can a judge tell its pictures from photographs? | lamps at night, out of focus, in 16 of 24 pairs on 31 December, beside photographs that no version had met, where guessing gives 12; in 20 of 39 in the round before, beside photographs that we had studied; in all 24 of the sixth round by judges who saw a dozen pairs; five subjects in 25 of 30 at a glance and in 26 after a closer look. [More above](#where-it-stands) |
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief. Measured on 27 December, before the first release and the one-line install, and not since |
 | What do others do better? | beside [Sculta](https://github.com/wrong-nebula/sculta), which makes exact solid models from short texts, and [Jolteon](https://github.com/wrong-nebula/jolteon), which lights and renders them, it lost four of nine comparisons and won three, in both of two full runs. Above all, a first look takes them less than a quarter of our time, with their quickest settings far less still, and less than a third of our memory. [The board](evals/duel/BOARD.md) has all nine |
 | How far are its pictures from its own exact ones, made with very many light paths? | 39.5 dB (PSNR, more is closer) on average over ten small test scenes with 16 light paths per pixel, on 29 December 2026 |

@@ -192,6 +192,16 @@ Since 31 December, written down before the first gate is dealt:
   were set on photographs of lamps that we knew and keep 28 of 31 of them, so the test
   leans to the kind of picture that our scenes follow.
 
+**The first gate**, 31 December: 16 of 24 renders named, at a glance and after the closer look.
+Of the 18 pairs known to be worse 14 were named, so the round counts. By the rule the test
+is open. We had meant to hold it at once with the same version, and have changed that after
+seeing the number: if 16 of 24 is the true share, the test would pass twice in a hundred
+times, and a class has only two. So the version is mended first, and the next one has to go
+through a gate of its own, with photographs that nobody has seen. That makes no later pass
+easier to get by luck, because a test has pictures and photographs of its own, and it stays
+at two tests. A little over 120 sealed photographs are left: enough for one more gate and
+one test.
+
 Points 1 to 7 are the rules since 30 December. Up to the seventh round both pictures were shown at
 1280x720, a scene was only drawn again when one of 14 numbers lay beyond the photographs, and
 up to the sixth a judge saw a dozen pairs.
