@@ -3,7 +3,7 @@
 //! there are any, than to make an index for the rays.
 
 use crate::mesh::Mesh;
-use em_base::{Fx8, LANES, Xf, Xf8, V3, V3x8};
+use em_base::{Fx8, Mx8, LANES, Xf, Xf8, V3, V3x8};
 use std::array::from_fn;
 use std::ops::RangeInclusive;
 
@@ -18,14 +18,6 @@ pub struct Sight {
     met: Vec<bool>,
 }
 
-/// Where a corner of a triangle is in the space of the eye, and between which lines, counted along a row and down.
-#[derive(Copy, Clone)]
-struct Corner {
-    p: V3,
-    x: f32,
-    y: f32,
-}
-
 impl Sight {
     /// From where `eye` puts it, `w` lines to a row. The picture is twice `half` wide at unit distance.
     pub fn new(eye: &Xf, half: f32, w: usize, h: usize) -> Sight {
@@ -36,31 +28,29 @@ impl Sight {
     pub fn add(&mut self, mesh: &Mesh, place: &Xf) {
         let to = Xf8::load([&(self.eye * *place); LANES]);
         let middle = [self.w, self.h].map(|n| Fx8::splat(n as f32 * 0.5 - 0.5));
-        let mut at: Vec<Corner> = Vec::with_capacity(mesh.p.len() + LANES);
+        // Where the corners are in the space of the eye, and between which lines, counted along a row and down.
+        let (mut at, mut lines) = (Vec::with_capacity(mesh.p.len() + LANES), Vec::with_capacity(mesh.p.len() + LANES));
         for first in (0..mesh.p.len()).step_by(LANES) {
             let p = to.point(V3x8::load_at(&mesh.p, &from_fn(|l| (first + l).min(mesh.p.len() - 1) as u32)));
             let far = (p.z * Fx8::splat(-self.step)).recip();
-            let (x, y) = (p.x.mul_add(far, middle[0]).to_array(), (-p.y).mul_add(far, middle[1]).to_array());
-            at.extend(p.to_lanes().into_iter().zip(x.into_iter().zip(y)).map(|(p, (x, y))| Corner { p, x, y }));
+            at.extend(p.to_lanes());
+            lines.extend(V3x8 { x: p.x.mul_add(far, middle[0]), y: (-p.y).mul_add(far, middle[1]), z: p.z }.to_lanes());
         }
-        let last = [self.w as f32 - 1.0, self.h as f32 - 1.0];
-        for tri in &mesh.tri {
-            let all = tri.map(|k| at[k as usize]);
-            let some = |test: fn(&Corner) -> bool| all.iter().any(test);
+        let last = [self.w, self.h].map(|n| Fx8::splat(n as f32 - 1.0));
+        for some in mesh.tri.chunks(LANES) {
+            let [a, b, c] = from_fn(|k| V3x8::load_at(&lines, &from_fn(|l| some[l.min(some.len() - 1)][k])));
+            let (least, most) = (a.min(b).min(c), a.max(b).max(c));
             // If it reaches behind the eye it could be in the way of any line.
-            let ahead = !some(|c| c.p.z > -1e-3);
-            if !ahead && !some(|c| c.p.z < 0.0) {
-                continue;
-            }
+            let ahead = most.z.le(Fx8::splat(-1e-3));
             // A hair more, so that none is lost to rounding.
-            let range = |of: fn(&Corner) -> f32, last: f32| {
-                let [a, b, c] = [of(&all[0]), of(&all[1]), of(&all[2])];
-                let (lo, hi) = (a.min(b).min(c) - 1e-3, a.max(b).max(c) + 1e-3);
-                if ahead { (lo.max(0.0).ceil(), hi.min(last).floor()) } else { (0.0, last) }
+            let range = |least: Fx8, most: Fx8, last: Fx8| {
+                let (from, to) = (least - 1e-3, (most + 1e-3).min(last).floor());
+                (ahead.select(-(-from.max(Fx8::zero())).floor(), Fx8::zero()), ahead.select(to, last))
             };
-            let (x, y) = (range(|c| c.x, last[0]), range(|c| c.y, last[1]));
-            if x.0 <= x.1 && y.0 <= y.1 {
-                self.mark(all.map(|c| c.p), x.0 as usize..=x.1 as usize, y.0 as usize..=y.1 as usize);
+            let (x, y) = (range(least.x, most.x, last[0]), range(least.y, most.y, last[1]));
+            for l in (x.0.le(x.1) & y.0.le(y.1) & least.z.lt(Fx8::zero()) & Mx8::first(some.len())).each() {
+                let of = |(from, to): (Fx8, Fx8)| from.lane(l) as usize..=to.lane(l) as usize;
+                self.mark(some[l].map(|k| at[k as usize]), of(x), of(y));
             }
         }
     }
