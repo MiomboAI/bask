@@ -1,6 +1,7 @@
 //! Things seen from their sides, as in a drawing: the lines of sight run side by side, so that what is as long as something else
 //! is so in the picture too, however far away it is.
 
+use crate::clouds::flames;
 use crate::marks::{text, Mark};
 use crate::view::{Lines, View};
 use crate::{Painter, Style};
@@ -111,7 +112,10 @@ impl Sides {
         // Room around it, and below it for what is written there.
         let edge = 0.8 * letters(h);
         let (wide, high, below) = (w as f32 - 2.0 * edge, h as f32 - 4.0 * edge, 3.0 * edge);
-        let seen: Vec<(Side, Aabb)> = sides.iter().map(|s| (*s, extent(scene, &s.turn()))).collect();
+        // A flame belongs to what burns. Smoke goes out of the picture, or the rest would be small below it.
+        let flames = flames(scene);
+        let reach = |to: Xf| flames.iter().fold(extent(scene, &to), |all, (b, place)| all.union(&b.transformed(&(to * *place))));
+        let seen: Vec<(Side, Aabb)> = sides.iter().map(|s| (*s, reach(s.turn()))).collect();
         // How many cm of it are a pixel.
         let fits = |b: &Aabb| (b.size().x / wide).max(b.size().y / high).max(1e-6);
         let widest = seen.iter().filter(|s| s.0 != Side::Corner).map(|s| fits(&s.1)).fold(0.0, f32::max);
@@ -178,6 +182,7 @@ fn round(most: f32) -> (f32, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clouds::tests::balls;
     use crate::tests::thing;
     use em_geo::shapes;
 
@@ -226,6 +231,19 @@ mod tests {
         let near = |part: &[f32]| Sides::new(&[Side::Front], &plate(), part, W, H).views[0].1;
         let (all, part) = (near(&[]), near(&[2.0, 0.5, 0.0]));
         assert!((part.half() * 2.0 - all.half()).abs() < 1e-4 && (all.eye.o.x - all.half() - part.eye.o.x + part.half()).abs() < 1e-4);
+    }
+
+    /// A flame 12 cm large around 20, 5, 0, and smoke in the same place.
+    #[test]
+    fn a_flame_has_room_in_the_picture_and_smoke_goes_out_of_it() {
+        let reaches = |emit: V3| {
+            let of = Sides::new(&[Side::Front], &Scene { volumes: balls(emit).to_vec(), ..plate() }, &[], W, H);
+            assert!((of.all.size() - v3(8.0, 2.0, 4.0)).len() < 1e-4, "the plate is as large as before");
+            let view = &of.views[0].1;
+            let [bottom, top] = [-6.0, 6.0].map(|y| view.eye.point(v3(20.0, 5.0 + y, 0.0)).y * W as f32 / H as f32);
+            [bottom, top].map(|y| y.abs() < view.half())
+        };
+        assert_eq!((reaches(V3::ONE), reaches(V3::ZERO)), ([true; 2], [false; 2]));
     }
 
     /// It falls on the ground, and only seen from above that is not a line: beside the plate the picture is darker there.

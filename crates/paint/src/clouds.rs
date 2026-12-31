@@ -1,7 +1,7 @@
 //! Flames, smoke and vapour, which have no surface: here they end where little of them is left.
 
 use crate::view::View;
-use em_base::{v3, Aabb, Fx8, V3x8, LANES, V3};
+use em_base::{v3, Aabb, Fx8, V3x8, Xf, LANES, V3};
 use em_field::Graph;
 use em_geo::{Mesh, Shape};
 use em_scene::{Item, Material, Scene, Slot, Volume};
@@ -32,6 +32,12 @@ pub fn clouds(scene: &Scene, view: &View, w: usize, h: usize) -> Vec<Item> {
         let away = view.farther(place.point(v.bounds.center()), BLUR * step * size);
         Some(Item { shape: Arc::new(Shape::new(mesh)), xf: [away * place; 2], materials: vec![Arc::new(coloured(v))], id: 0, light: None, no_shadow: true, off_camera: false })
     }).collect()
+}
+
+/// About where each flame of `scene` is: a box, and what puts that into the world.
+pub fn flames(scene: &Scene) -> Vec<(Aabb, Xf)> {
+    let burning = scene.volumes.iter().filter(|v| v.emit.max_comp() > 0.0);
+    burning.map(|v| (Net::rough(v, scene.time), v)).map(|(net, v)| (net.around(END * net.most()), v.inv.inverse())).filter(|f| !f.0.is_empty()).collect()
 }
 
 /// Smoke has the colour of the light that it sends back, a flame its own.
@@ -73,6 +79,11 @@ impl Net {
         Net { dense: eights.flat_map(|d| d.sqrt().sqrt().to_array()).take(count).collect(), ..empty }
     }
 
+    /// The first look at `v`, which tells where in its box it is.
+    fn rough(v: &Volume, time: f32) -> Net {
+        Net::new(v, &v.bounds, step(&v.bounds, ROUGH), time)
+    }
+
     fn place(&self, k: usize) -> V3 {
         let n = &self.n;
         self.lo + v3((k % n[0]) as f32, (k / n[0] % n[1]) as f32, (k / n[0] / n[1]) as f32) * self.step
@@ -90,10 +101,14 @@ impl Net {
     }
 }
 
+/// How far apart so many places are if they fill a box.
+fn step(b: &Aabb, places: f32) -> f32 {
+    (b.size().x * b.size().y * b.size().z / places).cbrt()
+}
+
 /// The surface of `v` from a net with steps as long as `seen`, or longer ones if there would be too many of them, and how long they are.
 fn body(v: &Volume, seen: f32, time: f32) -> Option<(Mesh, f32)> {
-    let step = |b: &Aabb, places: f32| (b.size().x * b.size().y * b.size().z / places).cbrt();
-    let mut net = Net::new(v, &v.bounds, step(&v.bounds, ROUGH), time);
+    let mut net = Net::rough(v, time);
     if net.most() == 0.0 {
         return None;
     }
@@ -148,9 +163,8 @@ fn outside(n: [usize; 3], dense: &[f32], level: f32) -> Mesh {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use em_base::Xf;
     use crate::tests::thing;
     use crate::view::Lines;
     use crate::{Painter, Style, ROWS};
@@ -159,7 +173,7 @@ mod tests {
     use em_scene::Density;
 
     /// A ball that is densest in the middle, 3 cm around 20, 5, 0 and scaled by two, and one of which nothing is left.
-    fn balls(emit: V3) -> [Volume; 2] {
+    pub(crate) fn balls(emit: V3) -> [Volume; 2] {
         let mut g = Graph::default();
         let [x, y, z] = [Input::X, Input::Y, Input::Z].map(|i| {
             let x = g.input(i);

@@ -575,16 +575,16 @@ seventieth of their density is left (`clouds`): one net finds out where they are
 It is painted three steps of that net farther away than it is, so that nothing of what the net blurs comes through the wall of a
 mug. Haze, and what the camera is not to see, are left out.
 
-From a side (`sides`: front, right, back, left, top, bottom, or a corner) the lines of sight run side by side, and the picture
-is fitted to what the film makes, without its place and without floors and walls that reach far beyond the rest
-(`Film::bare`), with a scale. Pictures that stand below others are painted in the memory of those. From a corner the ground has a
-soft shadow (`shadow`), as if the sky were equally bright all over: a net of the ground asks what is right above it (`lowest`),
-and the higher that is the wider and paler is what it takes away. So one sees what stands and what hangs in the air. `cut` takes
-away what lies on one side of a plane, and fills what bodies it goes through: the edges that it leaves are closed by a sweep over
-their heights, where the winding is not zero. Triangles get lines by taking different numbers in turn. Names stand on what is
-large enough for them, beside the rest, and never over one another (`names`); they are the names that `em check` tells. Letters
-are strokes laid over the finished rows (`marks`). A clear ground comes from painting twice, on black and on white: what differs
-is what is clear.
+From a side (`sides`: front, right, back, left, top, bottom, or a corner) the lines of sight run side by side, and the picture is
+fitted to what the film makes and to its flames, without its place and without floors and walls that reach far beyond the rest
+(`Film::bare`), with a scale; smoke goes out of it. Pictures that stand below others are painted in the memory of those. From a
+corner the ground has a soft shadow (`shadow`), as if the sky were equally bright all over: a net of the ground asks what is right
+above it (`lowest`), and the higher that is the wider and paler is what it takes away. So one sees what stands and what hangs in
+the air. `cut` takes away what lies on one side of a plane, and fills what bodies it goes through: the edges that it leaves are
+closed by a sweep over their heights, where the winding is not zero. Triangles get lines by taking different numbers in turn.
+Names stand on what is large enough for them, beside the rest, and never over one another (`names`); they are the names that
+`em check` tells. Letters are strokes laid over the finished rows (`marks`). A clear ground comes from painting twice, on black and
+on white: what differs is what is clear.
 
 Making shapes as fine as a film has them would take much longer than painting them. So `Film::shapes` lays a film out
 twice. At first every surface is within 2 mm of its place: that tells where the camera goes and how near everything is. Then
