@@ -5,9 +5,9 @@
 
 use super::super::air::Air;
 use super::light::phase;
+use super::noise::{fbm3, gradient_slice, NOISE_MOST};
 use super::reach;
-use em_base::{Fx8, Ix8, V3x8, V3};
-use em_field::noise;
+use em_base::{Fx8, V3x8, V3};
 use std::f32::consts::PI;
 
 /// Height of the heads and how far their crystals fall, km.
@@ -19,76 +19,12 @@ const LAG: f32 = 9.0;
 const LEVELS: usize = 20;
 /// Sizes of fibres, each half as thick as the one before.
 const HAIRS: usize = 5;
-/// Strict upper bound on `em_field::noise::gradient::<false>(p).0`.
-const NOISE_MOST: f32 = 1.88;
 /// Two winds blew here one after the other: where to, and which part of the
 /// noise belongs to each.
 const WINDS: [(f32, f32, f32); 2] = [(0.94, 0.34, 0.0), (0.77, -0.64, 41.0)];
 
 fn splat(v: f32) -> Fx8 {
     Fx8::splat(v)
-}
-
-/// Gradient noise on a constant-`y` slice, matching
-/// `em_field::noise::gradient::<false>(V3x8::new(x, splat(y), z)).0` while
-/// hoisting the scalar `y` floor, fade and lattice-hash terms out of the
-/// eight corners.
-#[inline(always)]
-pub(super) fn gradient_slice(x: Fx8, y: f32, z: Fx8) -> Fx8 {
-    let fx0 = x.floor();
-    let fz0 = z.floor();
-    let ix = fx0.to_int();
-    let iz = fz0.to_int();
-    let dx0 = x - fx0;
-    let dz0 = z - fz0;
-    let dx1 = dx0 - 1.0;
-    let dz1 = dz0 - 1.0;
-
-    let fy0 = y.floor();
-    let iy = fy0 as i32;
-    let dy0 = y - fy0;
-    let dy1 = dy0 - 1.0;
-    let v = dy0 * dy0 * dy0 * (dy0 * (dy0 * 6.0 - 15.0) + 10.0);
-
-    let fade = |t: Fx8| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-    let (u, w) = (fade(dx0), fade(dz0));
-
-    let one = Ix8::splat(1);
-    let (px, py, pz) = (Ix8::splat(0x27d4_eb2f), 0x1656_67b1i32, Ix8::splat(0x9e37_79b1u32 as i32));
-    let (hx0, hx1) = (ix * px, (ix + one) * px);
-    let (hy0, hy1) = (Ix8::splat(iy.wrapping_mul(py)), Ix8::splat(iy.wrapping_add(1).wrapping_mul(py)));
-    let (hz0, hz1) = (iz * pz, (iz + one) * pz);
-    let (dy0s, dy1s) = (splat(dy0), splat(dy1));
-    let mix = Ix8::splat(0x85eb_ca77u32 as i32);
-    let mask = Ix8::splat(1023);
-    let k = 1.0 / 512.0;
-
-    let dot = |hx: Ix8, hy: Ix8, hz: Ix8, dx: Fx8, dy: Fx8, dz: Fx8| {
-        let mut h = hx + hy + hz;
-        h = (h ^ h.shr::<15>()) * mix;
-        h = h ^ h.shr::<13>();
-        let gx = (h & mask).to_float() * k - 1.0;
-        let gy = (h.shr::<10>() & mask).to_float() * k - 1.0;
-        let gz = (h.shr::<20>() & mask).to_float() * k - 1.0;
-        gx.mul_add(dx, gy.mul_add(dy, gz * dz))
-    };
-
-    let c000 = dot(hx0, hy0, hz0, dx0, dy0s, dz0);
-    let c100 = dot(hx1, hy0, hz0, dx1, dy0s, dz0);
-    let c010 = dot(hx0, hy1, hz0, dx0, dy1s, dz0);
-    let c110 = dot(hx1, hy1, hz0, dx1, dy1s, dz0);
-    let c001 = dot(hx0, hy0, hz1, dx0, dy0s, dz1);
-    let c101 = dot(hx1, hy0, hz1, dx1, dy0s, dz1);
-    let c011 = dot(hx0, hy1, hz1, dx0, dy1s, dz1);
-    let c111 = dot(hx1, hy1, hz1, dx1, dy1s, dz1);
-
-    let x00 = u.mix(c000, c100);
-    let x10 = u.mix(c010, c110);
-    let x01 = u.mix(c001, c101);
-    let x11 = u.mix(c011, c111);
-    let y0 = x00 + (x10 - x00) * v;
-    let y1 = x01 + (x11 - x01) * v;
-    w.mix(y0, y1) * 1.25
 }
 
 /// Fibres side by side: the finer ones are hardly shorter than the others.
@@ -159,7 +95,7 @@ impl Ice {
             // Where there are any at all.
             let p = d * middle;
             let far = V3x8::new(p.x * 0.021, splat(own + 1.3), p.z * 0.03);
-            let much = noise::fbm::<false>(far, width * 0.03, 4, 0.5).v * 1.5 + (self.much * 0.8 - 0.42);
+            let much = fbm3(far, width * 0.03, 4, 0.5) * 1.5 + (self.much * 0.8 - 0.42);
             let active = much.gt(splat(-0.45));
             if !active.any() {
                 continue;
@@ -177,9 +113,9 @@ impl Ice {
                 let fallen = (k as f32 + 0.5) / LEVELS as f32;
                 let along = d_along * r + LAG * fallen * fallen;
                 let across = d_across * r;
-                let bend = noise::fbm::<false>(V3x8::new(along * 0.035, splat(own + 5.1), across * 0.045), width * 0.045, 3, 0.45).v;
+                let bend = fbm3(V3x8::new(along * 0.035, splat(own + 5.1), across * 0.045), width * 0.045, 3, 0.45);
                 let across = across + bend * 7.0 + fallen * fallen * 1.8;
-                let heads = noise::fbm::<false>(V3x8::new(along * 0.16, splat(own + 9.7), across * 0.34), width * 0.34, 3, 0.55).v;
+                let heads = fbm3(V3x8::new(along * 0.16, splat(own + 9.7), across * 0.34), width * 0.34, 3, 0.55);
                 let base = much + heads * 0.9 - fallen * 0.25;
                 let hairs = hairs(along, across, own, width, base);
                 let n = (base + hairs * 0.75).saturate();
@@ -217,6 +153,7 @@ impl Ice {
 mod tests {
     use super::*;
     use em_base::hash::Rng;
+    use em_field::noise;
 
     #[test]
     fn gradient_slice_and_hairs_match_full_evaluation() {

@@ -9,11 +9,11 @@
 
 use super::light::BESIDE;
 use super::march::{Detail, Droplets};
+use super::noise::{cells_near_sq, gradient3, gradient_xz, NOISE_MOST};
 use super::{reach, FAR};
 use em_base::hash::Rng;
 use em_base::simd::columns4;
-use em_base::{hash, par, v3, Fx8, Ix8, V3x8, V3};
-use em_field::noise;
+use em_base::{hash, par, v3, Fx8, Ix8, Mx8, V3x8, V3};
 use std::sync::Arc;
 
 /// Heaps leave the disc of the sun free if they end this far beside the way to
@@ -156,54 +156,6 @@ fn distance_field(busy: &[bool], side: usize) -> Vec<f32> {
     out
 }
 
-/// Squared distance to the nearest Worley feature point, matching
-/// `em_field::noise::cells::<false>(p, Fx8::zero()).near.sq()` without
-/// computing the second-nearest distance, cell id or square roots.
-#[inline(always)]
-fn cells_near_sq(p: V3x8) -> Fx8 {
-    const M: [[f32; 3]; 3] = [
-        [0.788_078, -0.208_106, 0.579_331],
-        [0.521_089, 0.726_561, -0.447_857],
-        [-0.327_717, 0.654_829, 0.681_029],
-    ];
-    let q = V3x8::new(
-        p.x * M[0][0] + p.y * M[0][1] + p.z * M[0][2],
-        p.x * M[1][0] + p.y * M[1][1] + p.z * M[1][2],
-        p.x * M[2][0] + p.y * M[2][1] + p.z * M[2][2],
-    );
-    let fl = V3x8::new(q.x.floor(), q.y.floor(), q.z.floor());
-    let (ix, iy, iz) = (fl.x.to_int(), fl.y.to_int(), fl.z.to_int());
-    let f = q - fl;
-    let one = Ix8::splat(1);
-    let (px, py, pz) = (Ix8::splat(0x27d4_eb2f), Ix8::splat(0x1656_67b1), Ix8::splat(0x9e37_79b1u32 as i32));
-    let hx = [(ix - one) * px, ix * px, (ix + one) * px];
-    let hy = [(iy - one) * py, iy * py, (iy + one) * py];
-    let hz = [(iz - one) * pz, iz * pz, (iz + one) * pz];
-    let fx = [f.x + 1.0, f.x, f.x - 1.0];
-    let fy = [f.y + 1.0, f.y, f.y - 1.0];
-    let fz = [f.z + 1.0, f.z, f.z - 1.0];
-    let mask = Ix8::splat(1023);
-    let mix = Ix8::splat(0x85eb_ca77u32 as i32);
-    let mut d1 = Fx8::splat(1e9);
-    for cz in 0..3 {
-        let fzc = fz[cz];
-        for cy in 0..3 {
-            let hyz = hy[cy] + hz[cz];
-            let fyc = fy[cy];
-            for cx in 0..3 {
-                let mut h = hx[cx] + hyz;
-                h = (h ^ h.shr::<15>()) * mix;
-                h = h ^ h.shr::<13>();
-                let dx = fx[cx] - (h & mask).to_float() * (1.0 / 1024.0);
-                let dy = fyc - (h.shr::<10>() & mask).to_float() * (1.0 / 1024.0);
-                let dz = fzc - (h.shr::<20>() & mask).to_float() * (1.0 / 1024.0);
-                d1 = d1.min(dx * dx + dy * dy + dz * dz);
-            }
-        }
-    }
-    d1.max(Fx8::splat(1e-12))
-}
-
 /// Upper bound on the positive addition of `layers` of bubbles to `depth`.
 #[inline(always)]
 fn bubbles_most(layers: u32) -> f32 {
@@ -242,7 +194,7 @@ impl HeapsBase {
                 let (x, z) = (i as f32 + r.f(), j as f32 + r.f());
                 // Heaps gather in streets and leave wide gaps elsewhere, where
                 // they are smaller.
-                let crowd = noise::gradient::<false>(V3x8::splat(v3(x * 0.21, 25.3, z * 0.21))).0.lane(0);
+                let crowd = gradient3::<false>(V3x8::splat(v3(x * 0.21, 25.3, z * 0.21))).0.lane(0);
                 let share = ((crowd * 0.8 + cover - r.f()) * 5.0).clamp(0.0, 1.0);
                 // Many small ones, few large.
                 let u = r.f();
@@ -336,9 +288,9 @@ impl Heaps {
         if clear.all() {
             return splat(-OUT);
         }
-        let bend = noise::gradient::<true>(q * 0.8 + V3x8::splat(v3(3.7, 0.0, 9.1))).1 * 0.16;
-        let bend = bend + noise::gradient::<true>(q * 2.3 + V3x8::splat(v3(-1.9, 6.3, 2.2))).1 * 0.04;
-        let (x, z) = (q.x + bend.x, q.z + bend.z);
+        let (bx0, bz0) = gradient_xz(q * 0.8 + V3x8::splat(v3(3.7, 0.0, 9.1)));
+        let (bx1, bz1) = gradient_xz(q * 2.3 + V3x8::splat(v3(-1.9, 6.3, 2.2)));
+        let (x, z) = (q.x + bx0 * 0.16 + bx1 * 0.04, q.z + bz0 * 0.16 + bz1 * 0.04);
         let first = (cell(z) * Ix8::splat(self.side as i32) + cell(x)).to_array();
         let mut sum = Fx8::zero();
         for k in 0..9 {
@@ -373,20 +325,57 @@ impl Heaps {
     }
 
     /// What is too small to be told from its neighbours: rags where a cloud
-    /// dissolves, and still finer bubbles where it is `hard`.
-    fn rags(&self, q: V3x8, width: Fx8, hard: Fx8) -> Fx8 {
-        let mut q = q * 4.3 + 3.7;
-        let mut width = width * 4.3;
-        let (mut torn, mut round, mut sum) = (0.24, 0.17, Fx8::zero());
-        for _ in 0..RAGS {
-            let keep = (splat(1.5) - width * 2.0).saturate();
+    /// dissolves, and still finer bubbles where it is `hard`. Stops early once
+    /// every active lane is guaranteed to saturate both `rise` and `floor` to 1.
+    fn rags(
+        &self,
+        q: V3x8,
+        width: Fx8,
+        hard: Fx8,
+        active_mask: Mx8,
+        base_out: Fx8,
+        base_level: Fx8,
+        soft_rise: Fx8,
+        soft_floor: Fx8,
+        positive_rho: Mx8,
+    ) -> Fx8 {
+        let mut keeps = [Fx8::zero(); RAGS as usize];
+        let mut rem_lo = [Fx8::zero(); RAGS as usize + 1];
+        let mut w = width * 4.3;
+        let mut active = 0usize;
+        for k in 0..RAGS as usize {
+            let keep = (splat(1.5) - w * 2.0).saturate();
             if !keep.gt(Fx8::zero()).any() {
                 break;
             }
-            let n = noise::gradient::<false>(q).0;
-            sum += keep * hard.mix(n * torn, (n.abs() - 0.22) * round);
+            keeps[k] = keep;
+            active = k + 1;
+            w = w * 2.07;
+        }
+        if active == 0 {
+            return Fx8::zero();
+        }
+        let mut torn = 0.24 * 0.7f32.powi(active as i32);
+        let mut round = 0.17 * 0.66f32.powi(active as i32);
+        let mut tail = Fx8::zero();
+        for k in (0..active).rev() {
+            torn /= 0.7;
+            round /= 0.66;
+            tail += keeps[k] * hard.mix(splat(-NOISE_MOST * torn), splat(-0.22 * round));
+            rem_lo[k] = tail;
+        }
+        let mut q = q * 4.3 + 3.7;
+        let (mut torn, mut round, mut sum) = (0.24f32, 0.17f32, Fx8::zero());
+        for k in 0..active {
+            let sat = positive_rho
+                & (base_out + sum + rem_lo[k]).ge(soft_rise)
+                & (base_level + (sum + rem_lo[k]) * 0.22).ge(soft_floor);
+            if (!active_mask | sat).all() {
+                break;
+            }
+            let n = gradient3::<false>(q).0;
+            sum += keeps[k] * hard.mix(n * torn, (n.abs() - 0.22) * round);
             q = V3x8::new(q.x * 1.63 - q.z * 1.27, q.y * 2.07 + 5.3, q.x * 1.27 + q.z * 1.63);
-            width = width * 2.07;
             torn *= 0.7;
             round *= 0.66;
         }
@@ -504,11 +493,13 @@ impl Droplets for Heaps {
         // Tops grow, flanks and whole heaps that are past it dissolve.
         let (swirl_p, growth_p) = (q * 3.1 + V3x8::splat(v3(-2.3, 5.9, 0.7)), q * 1.1 + V3x8::splat(v3(1.7, 8.1, -4.4)));
         let (swirl, growth) = if look.bubbles > 0 {
-            (noise::gradient::<true>(swirl_p), noise::gradient::<true>(growth_p))
+            (gradient3::<true>(swirl_p), gradient3::<true>(growth_p))
         } else {
-            (noise::gradient::<false>(swirl_p), noise::gradient::<false>(growth_p))
+            (gradient3::<false>(swirl_p), gradient3::<false>(growth_p))
         };
         let hard = (growth.0 * 1.5 + swirl.0 * 1.3 + high * 0.7 + 0.55).saturate();
+        let soft_floor = hard.mix(splat(1.0 / 14.0), splat(1.0 / 45.0));
+        let soft_rise = hard.mix(splat(0.15), splat(0.018));
         let mut out = depth;
         if look.bubbles > 0 {
             // Eddies pull the bubbles about.
@@ -517,7 +508,10 @@ impl Droplets for Heaps {
             out += self.bubbles(q + growth.1 * 0.04 + swirl.1 * 0.025, width, look.bubbles, depth, weight, cut) * weight;
         }
         if look.rags {
-            out += self.rags(q, width, hard);
+            let level_base = q.y + swirl.0 * 0.02 + growth.0 * 0.03 + (out - depth) * 0.22;
+            let need_rise = soft_rise + 0.5 * look.over[0];
+            let need_floor = soft_floor + 0.5 * look.over[1];
+            out += self.rags(q, width, hard, keep, out, level_base, need_rise, need_floor, high.gt(splat(-0.24)));
         }
         // The level where droplets form is even, but not cut with a knife: rags
         // hang from it, and in places it is hazy.
@@ -525,8 +519,8 @@ impl Droplets for Heaps {
         // Of a stretch as much counts as lies within: if all of it did or nothing,
         // the light would fall off in steps, with a line around each.
         let within = |deep: Fx8, soft: Fx8, over: f32| (deep + 0.5 * over) / (soft + over);
-        let floor = within(level, hard.mix(splat(1.0 / 14.0), splat(1.0 / 45.0)), look.over[1]);
-        let rise = within(out, hard.mix(splat(0.15), splat(0.018)), look.over[0]);
+        let floor = within(level, soft_floor, look.over[1]);
+        let rise = within(out, soft_rise, look.over[0]);
         let share = rise.min(floor).saturate();
         // Rising air gives off more and more of its water; keep skipped lanes
         // independent of sibling lanes that enter a heap.
@@ -627,18 +621,6 @@ mod tests {
     }
 
     #[test]
-    fn cells_near_sq_matches_field_cells() {
-        let mut r = Rng::new(11);
-        for _ in 0..2000 {
-            let pts: [V3; 8] = std::array::from_fn(|_| v3(r.range(-40.0, 40.0), r.range(-40.0, 40.0), r.range(-40.0, 40.0)));
-            let p = V3x8::from_lanes(|l| pts[l]);
-            let got = cells_near_sq(p);
-            let want = noise::cells::<false>(p, Fx8::zero()).near.sq();
-            assert!((got - want).abs().lt(splat(1e-5)).all(), "{got:?} vs {want:?}");
-        }
-    }
-
-    #[test]
     fn clear_space_holds_no_droplets() {
         let h = Heaps::new(1.1, 1.7, 0.75, 0.2, v3(0.0, 0.1, -1.0).norm(), 60.0);
         // Disable the gap shortcut on a copy to verify against direct evaluation.
@@ -670,5 +652,57 @@ mod tests {
             }
         }
         assert!(cleared > 4000, "only {cleared} clear samples");
+    }
+
+    /// Interior saturation early-out in `rags` produces the exact same droplet
+    /// density as evaluating all eight octaves.
+    #[test]
+    fn rags_early_out_matches_full_octaves() {
+        let h = Heaps::new(1.1, 1.7, 0.75, 0.6, V3::Y, 30.0);
+        let mut r = Rng::new(43);
+        let mut tested = 0usize;
+        for _ in 0..600 {
+            let pts: [V3; 8] = std::array::from_fn(|_| v3(r.range(-18.0, 18.0), r.range(1.1, 2.3), r.range(-18.0, 18.0)));
+            let p = V3x8::from_lanes(|l| pts[l]);
+            let w = splat(r.range(0.0, 0.08));
+            let (got, _) = h.droplets(p, w, Detail::FULL);
+            // Reference without the rags early-out.
+            let scale = 1.0 / h.size;
+            let q = V3x8::new(p.x, p.y - h.base, p.z) * scale;
+            let depth = h.depth(q);
+            let keep = depth.gt(splat(-OUT));
+            if !keep.any() {
+                continue;
+            }
+            tested += 1;
+            let width = w * scale;
+            let high = q.y * (1.0 / h.tall);
+            let swirl = gradient3::<true>(q * 3.1 + V3x8::splat(v3(-2.3, 5.9, 0.7)));
+            let growth = gradient3::<true>(q * 1.1 + V3x8::splat(v3(1.7, 8.1, -4.4)));
+            let hard = (growth.0 * 1.5 + swirl.0 * 1.3 + high * 0.7 + 0.55).saturate();
+            let weight = hard.mix(splat(0.75), splat(1.15));
+            let mut out = depth + h.bubbles(q + growth.1 * 0.04 + swirl.1 * 0.025, width, 5, depth, weight, None) * weight;
+            let (mut rq, mut rw, mut torn, mut round, mut rag) = (q * 4.3 + 3.7, width * 4.3, 0.24f32, 0.17f32, Fx8::zero());
+            for _ in 0..RAGS {
+                let k = (splat(1.5) - rw * 2.0).saturate();
+                if !k.gt(Fx8::zero()).any() {
+                    break;
+                }
+                let n = gradient3::<false>(rq).0;
+                rag += k * hard.mix(n * torn, (n.abs() - 0.22) * round);
+                rq = V3x8::new(rq.x * 1.63 - rq.z * 1.27, rq.y * 2.07 + 5.3, rq.x * 1.27 + rq.z * 1.63);
+                rw = rw * 2.07;
+                torn *= 0.7;
+                round *= 0.66;
+            }
+            out += rag;
+            let level = q.y + swirl.0 * 0.02 + growth.0 * 0.03 + (out - depth) * 0.22;
+            let floor = level / hard.mix(splat(1.0 / 14.0), splat(1.0 / 45.0));
+            let rise = out / hard.mix(splat(0.15), splat(0.018));
+            let share = rise.min(floor).saturate();
+            let want = keep.select(share * (share * 0.75 + 0.25) * (high * 1.6 + 0.4).min(Fx8::one()), Fx8::zero());
+            assert_eq!(got.to_array().map(f32::to_bits), want.to_array().map(f32::to_bits));
+        }
+        assert!(tested > 100);
     }
 }

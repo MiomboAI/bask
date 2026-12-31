@@ -4,10 +4,10 @@
 //! shines about the same to all sides: more of it where the deck is thin, and less where it
 //! is thick, and hangs down lower.
 
+use super::noise::fbm3;
 use super::{at, reach};
 use crate::sky::air::Air;
 use em_base::{v3, Fx8, V3, V3x8};
-use em_field::noise::fbm;
 
 /// Height of its lower side, km, and how far that lies below it where the deck is thicker
 /// than elsewhere by one part of its spread.
@@ -49,16 +49,16 @@ impl Deck {
     /// who makes out what is `width` km wide.
     fn thick(p: V3x8, width: Fx8) -> Fx8 {
         let level = |y: f32| V3x8::new(p.x, Fx8::splat(y), p.z);
-        let weather = fbm::<false>(level(3.1) * (1.0 / WEATHER.0), width * (1.0 / WEATHER.0), 2, 0.7).v;
+        let weather = fbm3(level(3.1) * (1.0 / WEATHER.0), width * (1.0 / WEATHER.0), 2, 0.7);
         let (along, across) = (p.x * WIND.0 + p.z * WIND.1, p.z * WIND.0 - p.x * WIND.1);
         // The weather has bent the rolls.
         let rolls = V3x8::new(across * (1.0 / ROLLS.0) + weather * 2.0, Fx8::splat(7.7), along * (1.0 / ROLLS.1));
-        weather * WEATHER.1 + fbm::<false>(rolls, width * (1.0 / ROLLS.0), 2, 0.6).v * ROLLS.2
+        weather * WEATHER.1 + fbm3(rolls, width * (1.0 / ROLLS.0), 2, 0.6) * ROLLS.2
     }
 
     /// What lumps add to that.
     fn lumps(p: V3x8, width: Fx8) -> Fx8 {
-        fbm::<false>(V3x8::new(p.x, Fx8::splat(5.3), p.z) * (1.0 / LUMPS.0), width * (1.0 / LUMPS.0), 4, 0.5).v * LUMPS.1
+        fbm3(V3x8::new(p.x, Fx8::splat(5.3), p.z) * (1.0 / LUMPS.0), width * (1.0 / LUMPS.0), 4, 0.5) * LUMPS.1
     }
 
     /// What gets through where it is so `thick`, against what does on the whole.

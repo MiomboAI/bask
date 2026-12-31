@@ -6,6 +6,7 @@ mod heaps;
 mod ice;
 mod light;
 mod march;
+mod noise;
 mod sheet;
 
 use super::air::Air;
