@@ -378,7 +378,8 @@ It counts how many were told what is wrong and how many were seen. Those that br
 off, ran on or filled the memory are named and stay in the folder, with what was said
 until then. There should be none. One that the system ends because others have filled the
 machine is tried again, three times in all. But processor seconds are longer on a machine
-that has much else to do: try a film that ran on once more by itself.
+that has much else to do, where the largest landscapes among the examples take 45 to 110
+of them as they are: try a film that ran on once more by itself.
 
 ## Results
 

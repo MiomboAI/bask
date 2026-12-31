@@ -315,6 +315,7 @@ yet.
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief. Measured on 27 December, before the first release and the one-line install, and not since |
 | What do others do better? | beside [Sculta](https://github.com/wrong-nebula/sculta), which makes exact solid models from short texts, and [Jolteon](https://github.com/wrong-nebula/jolteon), which lights and renders them, it lost four of nine comparisons and won three, in both of two full runs. Above all, a first look takes them less than a quarter of our time, with their quickest settings far less still, and less than a third of our memory. [The board](evals/duel/BOARD.md) has all nine |
 | How far are its pictures from its own exact ones, made with very many light paths? | 39.5 dB (PSNR, more is closer) on average over ten small test scenes with 16 light paths per pixel, on 29 December 2026 |
+| What if a film is wrong? | of 4,000 films with mistakes put in by chance, on 31 December 2026, 3,274 were told what is wrong and where, and 719 could still be shown. None broke the program off or filled the memory; 7 took longer than they may, five of them large landscapes, which take about that long as they are |
 | How long is a film? | the 37 in [`scenes`](scenes) have 149 tokens on average, counted with `cl100k_base`, a tokenizer of OpenAI. For the film on top `o200k_base` gives the same number |
 
 ## Find your way
