@@ -862,15 +862,15 @@ mod tests {
         }
     }
 
-    /// Brightness of what `line` makes along 40 cm across its grain, every
-    /// half millimetre, for a pixel that covers `foot` cm.
-    fn across(line: &str, foot: f32) -> Vec<f32> {
+    /// Brightness of the top of what `line` makes at `n` points, `at` so far
+    /// along its grain and across it, for a pixel that covers `foot` cm.
+    fn top(line: &str, foot: f32, n: usize, at: impl Fn(usize) -> (f32, f32)) -> Vec<f32> {
         let s = scene(line);
         let m = &s.items[0].materials[0];
         let red = m.slots.iter().position(|s| *s == Slot::ColorR).unwrap();
-        let out = m.program.eval(800, |i, k| match i {
-            Input::Z | Input::Wz => k as f32 * 0.05 - 20.0,
-            Input::X | Input::Wx => 7.0,
+        let out = m.program.eval(n, |i, k| match i {
+            Input::X | Input::Wx => at(k).0,
+            Input::Z | Input::Wz => at(k).1,
             Input::Y | Input::Wy => 1.5,
             Input::Ny | Input::Up => 1.0,
             Input::Foot => foot,
@@ -878,6 +878,11 @@ mod tests {
             _ => 0.0,
         });
         out[red].clone()
+    }
+
+    /// The same along 40 cm across the grain, every half millimetre.
+    fn across(line: &str, foot: f32) -> Vec<f32> {
+        top(line, foot, 800, |k| (7.0, k as f32 * 0.05 - 20.0))
     }
 
     #[test]
@@ -905,22 +910,31 @@ mod tests {
         // Along the grain, where a line that ends at once would be a step: how
         // much half a millimetre changes, in a hundred rows across many boards.
         for wood in ["oak", "ash", "pine"] {
-            let s = scene(&format!("box 900,3,600 {wood} pore 0 knot 0 clean"));
-            let m = &s.items[0].materials[0];
-            let red = m.slots.iter().position(|s| *s == Slot::ColorR).unwrap();
-            let c = &m.program.eval(100 * 800, |i, k| match i {
-                Input::Z | Input::Wz => (k / 800) as f32 * 5.9 - 295.0,
-                Input::X | Input::Wx => (k % 800) as f32 * 0.05 - 20.0,
-                Input::Y | Input::Wy => 1.5,
-                Input::Ny | Input::Up => 1.0,
-                Input::Foot => 0.02,
-                Input::Id => 0.37,
-                _ => 0.0,
-            })[red];
+            let at = |k: usize| ((k % 800) as f32 * 0.05 - 20.0, (k / 800) as f32 * 5.9 - 295.0);
+            let c = top(&format!("box 900,3,600 {wood} pore 0 knot 0 clean"), 0.02, 100 * 800, at);
             let mut step: Vec<f32> = c.chunks(800).flat_map(|r| r.windows(2)).map(|w| (w[1] / w[0]).ln().abs()).collect();
             step.sort_by(f32::total_cmp);
             let much = step[step.len() - step.len() / 1000];
             assert!(much < 0.15, "{wood}: one step in a thousand is over {much:.3}");
+        }
+    }
+
+    #[test]
+    fn years_run_with_the_grain() {
+        // Arches are long: with nothing but the years drawn, few of the places
+        // where something changes have a line that crosses the grain at more
+        // than one in five.
+        for wood in ["oak", "ash", "pine"] {
+            let line = format!("box 900,3,600 {wood} pore 0 knot 0 fibre 0 streak 0 vary 0 clean");
+            let c = top(&line, 0.02, 3 * 8000, |k| {
+                let (row, step) = (k / 3, 0.02);
+                let (x, z) = ((row % 97) as f32 * 0.7, row as f32 * 0.07 - 280.0);
+                [(x, z), (x + step, z), (x, z + step)][k % 3]
+            });
+            let slopes = c.chunks(3).map(|c| [c[1], c[2]].map(|v| (v / c[0]).ln().abs()));
+            let seen: Vec<_> = slopes.filter(|[along, across]| along + across > 0.004).collect();
+            let steep = seen.iter().filter(|[along, across]| *along > 0.2 * across).count();
+            assert!(seen.len() > 2000 && steep * 12 < seen.len(), "{wood}: {steep} of {}", seen.len());
         }
     }
 

@@ -6,7 +6,7 @@
 // A floor of brown oak boards, `w` cm wide and laid end to end along its longer
 // side, their edges taken off a little. The oak is spelled out, for a film whose
 // own `oak` is another thing still wants a floor.
-mat floorboards color=#7a5a3c w=13 : wood board=w piece=190 uneven=0 seam=.05 gloss=.34 vary=.3 grow=.27 ring=.5 late=.5 pore=.8 fill=.42 rows=1 streak=.25 dull=.08 knot=.1 fibre=.7
+mat floorboards color=#7a5a3c w=13 : wood board=w piece=190 uneven=0 seam=.05 gloss=.34 vary=.3 grow=.27 ring=.5 late=.5 pore=.8 fill=.42 rows=1 streak=.25 dull=.08 knot=.1 fibre=.6
 
 // A woven rug with diamonds, `color` and `ground` in turn.
 mat rug color=#8c3f33 ground=#c9b48f

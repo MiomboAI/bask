@@ -63,9 +63,11 @@ mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=
   z = g.z+g.x*(c-.5)*.05+1.8*bend-1.1*slow(kz*near)
   q = (g.x+h*91,y+h*37,z+id*53)
   frayed = sfbm((q.x*.27,q.y*1.9,q.z*1.9),2,.6)
+  // The heart rises or sinks a little along the board: a trunk grows thinner by
+  // one or two hundredths, which draws the arches out to a hand and more.
   under = 2.5+6*h
   aside = (.2+1.3*abs(2*j-1)^1.2)*clamp(broad,8,14)*if(j>.5,1,-1)
-  r = len(under+y+g.x*(.02+.08*fract(j*7))*if(fract(j*9)>.5,1,-1),z-aside)+slow(fray*frayed+1.2*big*near)
+  r = len(under+y+g.x*(.007+.023*fract(j*7))*if(fract(j*9)>.5,1,-1),z-aside)+slow(fray*frayed+1.2*big*near)
   strand = sfbm((q.x*.11,q.y*4,q.z*4),5,.65)
   shade = snoise((r*.22,h*50,g.x*.012))
   group = sfbm((r*.8,h*50,9+g.x*.022),4,.8)
@@ -108,7 +110,7 @@ mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=
 
 // Light brown with open vessels in rows: tables, floors, barrels; `oak board 5
 // piece 40` is a block of staves.
-mat oak : wood color=rgb(.40,.245,.118) grow=.27 ring=.5 late=.5 pore=.8 fill=.42 rows=1 streak=.25 dull=.08 knot=.1 vary=.26 board=12 fibre=.7 sap=.08
+mat oak : wood color=rgb(.40,.245,.118) grow=.27 ring=.5 late=.5 pore=.8 fill=.42 rows=1 streak=.25 dull=.08 knot=.1 vary=.26 board=12 fibre=.6 sap=.08
 // Pale, with wider years and bolder lines than oak: handles, chairs.
 mat ash : oak color=rgb(.47,.335,.20) grow=.4 ring=.55 streak=.4 dull=0 knot=.02 sap=.3 wave=1.4
 // Brown and oiled: good furniture. It turns from grey to orange along one
