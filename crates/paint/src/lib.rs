@@ -39,6 +39,9 @@ use std::ops::Range;
 use tones::{Look, NOWHERE};
 use view::Plate;
 
+/// By which share of the way from the eye the face of a cut is nearer than the next larger one: more than places are rounded by.
+const NEARER: f32 = 1e-3;
+
 /// What else is done with what is in a scene before it is painted.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Style {
@@ -91,16 +94,20 @@ impl Painter {
                 };
                 plate.take(mesh, &s.item.xf[0], number, s.both, &mut layers[layer]);
             }
-            if s.cut.as_ref().is_some_and(|c| !c.1.tri.is_empty()) {
-                faces.push(s);
+            if let Some((_, face)) = s.cut.as_ref().filter(|c| !c.1.tri.is_empty()) {
+                faces.push((s, face, face.measure(&s.item.xf[0]).1));
             }
         }
-        // Where bodies were cut their numbers are higher than all others.
+        // Where bodies were cut their numbers are higher than all others. All those faces lie in one plane: where a body is in another
+        // the smaller one is what one wants to see, so each is a little nearer than all that are larger.
         let cuts = looks.len() as u32;
-        for (s, (_, face)) in faces.iter().filter_map(|s| Some((s, s.cut.as_ref()?))) {
+        faces.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let step = NEARER.min(0.5 / faces.len().max(1) as f32);
+        for (k, (s, face, _)) in faces.iter().enumerate() {
             let first = looks.len() as u32;
             looks.extend(s.looks.iter().map(|l| Look { tone: tones::filled(&l.tone), hides: 1.0 }));
-            plate.take(face, &s.item.xf[0], |t| Some((first + s.slot(face, t) as u32).min(u16::MAX as u32)), true, &mut layers[0]);
+            let place = view.nearer(k as f32 * step) * s.item.xf[0];
+            plate.take(face, &place, |t| Some((first + s.slot(face, t) as u32).min(u16::MAX as u32)), true, &mut layers[0]);
         }
         let blocks = layers[0].blocks();
         Painter { w, h, clear: style.clear, layers, shadow: None, paints: Paints::new(&looks, cuts, view.depth(w)), marks: vec![], band: vec![0; ROWS * blocks * BYTES], inked: [vec![0.0; blocks + 2], vec![0.0; blocks + 2]] }
@@ -406,14 +413,32 @@ mod tests {
         let wall = &b[56..64];
         let light = wall.iter().filter(|c| c[0] > 200 && c[1] > 100).count();
         assert!(light == 7 && wall.iter().any(|c| c[0] < 160), "{wall:?}");
-        // One looks along the inner walls at what stands behind.
-        assert!(b[70..90].iter().all(|c| is_red(*c) || is_ink(*c) || *c == whole[0]) || b.iter().any(|c| is_blue(*c)), "{b:?}");
+        // Between two of them one sees the wall at the back from within, and nothing of what stands behind that.
+        assert!(b[72..88].iter().all(|c| is_red(*c)) && !b.iter().any(|c| is_blue(*c)), "{b:?}");
         assert!(b[..50].iter().all(|c| *c == whole[0]));
         // From behind the other half is taken away, and a plane that passes by takes nothing.
         let behind = View { eye: Xf::translate(v3(0.0, 0.0, -60.0)) * Xf::rotate(V3::Y, std::f32::consts::PI), lines: Lines::Meeting(1.0) };
         let back = styled(vec![thing(pipe(), Xf::translate(v3(0.0, -20.0, 0.0)), RED)], behind, &Style { cut: Some((V3::Z, 0.0)), ..Style::default() });
         assert!(row(&back)[56..64].iter().filter(|c| c[0] > 200 && c[1] > 100).count() == 7);
         assert!(of(Some((V3::Z, 50.0))) == whole);
+    }
+
+    /// The faces of a cut all lie in one plane. Of a thing in another one that of the smaller is seen, from wherever one looks.
+    #[test]
+    fn what_is_in_something_shows_where_both_are_cut() {
+        let large = || thing(cube(40.0), Xf::translate(v3(0.0, -20.0, 0.0)), RED);
+        let small = || thing(cube(12.0), Xf::translate(v3(5.0, -9.0, 0.0)), BLUE);
+        let aslant = Xf::translate(v3(0.0, 0.0, -80.0)) * Xf::rotate(V3::X, 0.4) * Xf::rotate(V3::Y, -0.6);
+        for (eye, lines) in [(aslant, Lines::Meeting(0.6)), (aslant, Lines::Parallel(48.0, 160.0)), (Xf::translate(v3(0.0, 0.0, -80.0)), Lines::Parallel(48.0, 160.0))] {
+            let see = |items: Vec<Item>| styled(items, View { eye, lines }, &Style { cut: Some((V3::Z, 0.0)), ..Style::default() });
+            let (alone, both) = (see(vec![small()]), see(vec![large(), small()]));
+            assert!(both == see(vec![small(), large()]));
+            // Only the face is so pale, and at its edges it is mixed with what is beside it.
+            let pale = |k: usize| alone[k][0] > 90 && alone[k][2] > alone[k][0].saturating_add(30);
+            let face: Vec<usize> = (W..W * (H - 1)).filter(|k| [k - W, k - 1, *k, k + 1, k + W].iter().all(|k| pale(*k))).collect();
+            let seen = face.iter().filter(|k| both[**k] == alone[**k]).count();
+            assert!(face.len() > 100 && seen == face.len(), "{seen} of {} pixels of it are seen", face.len());
+        }
     }
 
     #[test]

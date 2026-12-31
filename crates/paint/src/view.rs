@@ -91,6 +91,15 @@ impl View {
         self.eye.inverse() * away * self.eye
     }
 
+    /// What takes everything this share of the way nearer, and leaves it where it is in the picture.
+    pub(crate) fn nearer(&self, share: f32) -> Xf {
+        let nearer = match self.lines {
+            Lines::Meeting(_) => Xf::scale(V3::splat(1.0 - share)),
+            Lines::Parallel(_, far) => Xf::translate(V3::Z * (share * far)),
+        };
+        self.eye.inverse() * nearer * self.eye
+    }
+
     /// How far a step between two pixels has to go to be an edge.
     pub(crate) fn depth(&self, w: usize) -> Depth {
         match self.lines {

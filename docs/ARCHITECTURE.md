@@ -581,7 +581,9 @@ fitted to what the film makes and to its flames, without its place and without f
 corner the ground has a soft shadow (`shadow`), as if the sky were equally bright all over: a net of the ground asks what is right
 above it (`lowest`), and the higher that is the wider and paler is what it takes away. So one sees what stands and what hangs in
 the air. `cut` takes away what lies on one side of a plane, and fills what bodies it goes through: the edges that it leaves are
-closed by a sweep over their heights, where the winding is not zero. Triangles get lines by taking different numbers in turn.
+closed by a sweep over their heights, where the winding is not zero. Where bodies lie in one another the one with the smaller
+outline is seen, in one mesh and between things: their faces all lie in that plane, so the smaller ones are painted a little
+nearer. Triangles get lines by taking different numbers in turn.
 Names stand on what is large enough for them, beside the rest, and never over one another (`names`); they are the names that
 `em check` tells. Letters are strokes laid over the finished rows (`marks`). A clear ground comes from painting twice, on black and
 on white: what differs is what is clear.
