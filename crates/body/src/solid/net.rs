@@ -454,9 +454,9 @@ impl<'a> Field<'a> {
     /// Its faces: one, or as many as it takes so that each has four sides.
     fn nets(&self) -> Vec<Found> {
         let ([m, n], near) = (self.size(), self.steps.skin.near);
-        // It is cut in two where it goes around.
-        let halves = |n: usize, around: bool| if around { vec![[0, n / 2], [n / 2, n]] } else { vec![[0, n]] };
-        let [across, up] = [halves(n, self.around[0]), halves(m, self.around[1])];
+        // It is cut in two where it comes back to where it began.
+        let halves = |n: usize, back: bool| if back { vec![[0, n / 2], [n / 2, n]] } else { vec![[0, n]] };
+        let [across, up] = [halves(n, (0..=m).all(|i| self.at(i, 0) == self.at(i, n))), halves(m, (0..=n).all(|j| self.at(0, j) == self.at(m, j)))];
         let row = |i: usize| {
             let points = (0..n + !self.around[0] as usize).map(|j| self.at(i, j)).collect();
             let held = match i {
@@ -682,6 +682,20 @@ mod tests {
         let wall = |u: f64, v: f64| [u - 0.7 * up(u), wave(u, v)[1] + 0.95 * up(u), -v];
         let (many, nets) = found(&sheet(steps(24), wall));
         assert_eq!((many, nets.len()), (2 * 22 * 24, 2));
+    }
+
+    /// The wall of a leaf has an edge at its tip. One face all around would have no side there.
+    #[test]
+    fn what_comes_back_to_an_edge_is_cut_in_two() {
+        let leaf = |u: f64, v: f64| {
+            let (s, c) = (std::f64::consts::PI * u / 8.0).sin_cos();
+            [1.0 + 2.0 * s / (1.0 + c * c), v, 1.0 + 2.0 * s * c / (1.0 + c * c)]
+        };
+        let steps = (0..32 * 4).map(|n| [n / 4, n % 4].map(|i| 0.25 * i as f64)).map(|[u, v]| [[u, v], [u + 0.25, v], [u + 0.25, v + 0.25], [u, v + 0.25]]);
+        let mesh = sheet(steps, leaf);
+        let (many, nets) = found(&mesh);
+        assert_eq!((many, nets.len()), (2 * 32 * 4, 2));
+        assert_eq!(exact(&mesh), [2, 0, 2]);
     }
 
     /// In all rows but the first one step is short. The line there would swing for that.

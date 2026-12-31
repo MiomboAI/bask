@@ -234,6 +234,8 @@ mod tests {
         let mut all = vec![];
         for face in shells.into_iter().flat_map(|s| r.many(s, 1)) {
             assert_eq!(r.kind(face), "ADVANCED_FACE");
+            // One bound at most goes around the others.
+            assert!(r.many(face, 1).into_iter().filter(|b| r.kind(*b) == "FACE_OUTER_BOUND").count() <= 1);
             let surface = r.of(face, 2);
             for l in r.many(face, 1).into_iter().map(|b| r.of(b, 1)) {
                 if r.kind(l) == "VERTEX_LOOP" {
@@ -367,6 +369,14 @@ mod tests {
         let solid = r.all("MANIFOLD_SOLID_BREP").next().unwrap();
         assert_eq!(kinds(&r, solid), [("B_SPLINE_SURFACE_WITH_KNOTS".into(), true, 1), ("PLANE".into(), true, 5)]);
         assert_eq!((r.all("B_SPLINE_CURVE_WITH_KNOTS").count(), r.all("LINE").count()), (4, 8));
+    }
+
+    #[test]
+    fn the_wall_of_a_leaf_is_two_faces_with_an_edge_at_its_tip() {
+        let leaf = (0..40).map(|k| (std::f32::consts::PI * k as f32 / 40.0).sin_cos()).map(|(s, c)| (2.0 * s / (1.0 + c * c), -2.0 * s * c / (1.0 + c * c))).collect::<Vec<_>>();
+        let r = alone(shapes::extrude(&leaf, &[], 0.5, 0.0));
+        assert_eq!(kinds(&r, r.all("MANIFOLD_SOLID_BREP").next().unwrap()), [("B_SPLINE_SURFACE_WITH_KNOTS".into(), true, 2), ("PLANE".into(), true, 2)]);
+        assert_eq!((r.all("EDGE_CURVE").count(), r.all("LINE").count()), (6, 2));
     }
 
     #[test]
