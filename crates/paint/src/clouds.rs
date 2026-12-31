@@ -37,14 +37,19 @@ struct Net {
 }
 
 impl Net {
-    /// That of `v` within `b`, with a place more on every side.
+    /// That of `v` within `b`, with a place more on every side that has nothing, so that its surface is closed.
     fn new(v: &Volume, b: &Aabb, step: f32, time: f32) -> Net {
         // A simulation has a net of its own, as fine as it needs.
         let own = v.density.on_net(b, step, time);
         let n = (b.size() / step).to_array().map(|s| s.ceil() as usize + 3);
         let empty = Net { lo: b.lo - V3::splat(step), step, n, dense: vec![] };
         let count = n[0] * n[1] * n[2];
-        let eights = (0..count).step_by(LANES).map(|k| own.sample(V3x8::from_lanes(|l| empty.place(k + l))).max(Fx8::splat(0.0)));
+        let [lo, hi] = [b.lo, b.hi].map(V3x8::splat);
+        let eights = (0..count).step_by(LANES).map(|k| {
+            let p = V3x8::from_lanes(|l| empty.place(k + l));
+            let inside = lo.x.le(p.x) & lo.y.le(p.y) & lo.z.le(p.z) & p.x.le(hi.x) & p.y.le(hi.y) & p.z.le(hi.z);
+            inside.select(own.sample(p), Fx8::zero()).max(Fx8::zero())
+        });
         Net { dense: eights.flat_map(|d| d.sqrt().sqrt().to_array()).take(count).collect(), ..empty }
     }
 
@@ -137,7 +142,7 @@ fn outside(n: [usize; 3], dense: &[f32], level: f32) -> Mesh {
 mod tests {
     use super::*;
     use crate::view::Lines;
-    use em_field::Input;
+    use em_field::{Input, Lattice};
     use em_scene::Density;
 
     /// A ball that is densest in the middle, 3 cm around a place and scaled by two.
@@ -186,5 +191,22 @@ mod tests {
         let looks = [0, 1].map(|k| crate::tones::look(&all[k], 0, &crate::tones::places(&all[k].shape.mesh, 1)[0], 0.0, |_| 1.0));
         assert!(looks[0].tone[3] == 1.0 && looks[0].tone[0] > looks[0].tone[2] && (looks[0].hides - FLAME).abs() < 1e-3, "{looks:?}");
         assert!(looks[1].tone[3] == 0.0 && (looks[1].hides - SMOKE).abs() < 1e-3, "{looks:?}");
+    }
+
+    /// Smoke of a simulation can have a wisp so thin that the first look at it goes past that on both sides, and its net goes on where the
+    /// second look ends.
+    #[test]
+    fn a_wisp_that_leads_out_of_the_net_ends_there() {
+        let n = [65; 3];
+        let dense = (0..65 * 65 * 65).map(|k| {
+            let [x, y, z] = [k % 65, k / 65 % 65, k / 65 / 65].map(|v: usize| v as f32);
+            let ball = (1.0 - (v3(x, y, z) - V3::splat(32.0)).len() / 10.0).max(0.0);
+            if y == 27.0 && z == 27.0 && x < 32.0 { 1.0 } else { ball }
+        });
+        let net = Lattice::new(V3::ZERO, 1.0, n, dense.collect());
+        let smoke = Volume { inv: Xf::ID, bounds: Aabb::new(V3::ZERO, net.hi()), density: Density::Lattice(Arc::new(net)), scatter: V3::ONE, absorb: V3::ZERO, g: 0.0, emit: V3::ZERO };
+        let own = body(&smoke, Xf::ID, 0.1, 0.0).unwrap();
+        let b = own.shape.bounds();
+        assert!(own.shape.is_whole() && b.lo.x > 10.0 && b.lo.x < 22.0 && b.hi.max_comp() < 43.0, "{b:?}");
     }
 }
