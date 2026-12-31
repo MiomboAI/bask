@@ -449,10 +449,11 @@ aberration as usual for the focal length (`MAKES`: an ordinary 50 mm has soft di
 front of the focus and pencilled ones behind it), field curvature. `Make` says how a
 lens differs from the ordinary one; `lens 7` draws one of 99 from the spread found in
 photographs of lamps, three of four as far open as they go: who wants large discs opens a
-lens. Then its barrel cuts the discs at the sides of the picture, at f/8 as at f/2. One lens
-in eight has a glass from a turned mould, whose grooves show as fine faint rings (`ridges`),
-one in six a glass from a polished mould with a few broad ones (`zones`). Some have a hair or a
-scratch on them (`strokes`), and the blades of an iris are not quite alike (`iris`). Lamps that are small against their blur or a
+lens. Then its barrel cuts the discs at the sides of the picture, at f/8 as at f/2. Four lenses
+in ten have a glass from a turned mould, whose grooves show as fine rings, whole or in pieces
+(`ridges`), one in ten a glass from a polished mould with a few broad ones (`zones`). One in six
+draws a line all around its discs (`zone` of a `Make`), one in four has a hair or a scratch on it
+(`strokes`), and the blades of an iris are not quite alike (`iris`). Lamps that are small against their blur or a
 pixel are not left to chance: `bokeh` works out through which patch of the pupil
 each pixel sees them and draws their discs without noise; paths walk through
 these lamps until they have met a surface. Raindrops, flakes, dust and fireflies are drawn the
@@ -503,7 +504,7 @@ measures (`Limits::settle`): where its paths agree about a disc, or many of them
 come upon what a smear scatters, that light stays in the sums, and `plan` goes by
 the noise that it has there. In `lens`, `rings` is how light bends around the edge of the
 iris (Fresnel's integrals, blurred by the lamp's own image), `ridges` what a tool has left
-in the mould of a glass (fine bright lines all the way round), `zones` what is left of them
+in the mould of a glass (fine bright lines, all the way round or not), `zones` what is left of them
 once the mould has been polished (broad rings around a dot, which one in five has in the
 dark), `polish` how uneven a surface is, and `dust` and `strokes` what lies on it or was
 scratched into it: rings if that is small, spots and lines if not. Glass that is uneven keeps no light back but
@@ -659,7 +660,7 @@ is taken to go on as its edge is (`around`). With `look digital` there is a
 are told apart by what a maker has measured for daylight and for lamps, full at
 1.6 times what is white, three stops above grey, so that a strong colour does not turn white
 at once, with the noise of counted light, which every photosite has for itself, and some
-that grows with the light itself, as no two photosites are alike; it throws a faint ghost of every lamp across the middle; and `print` has a camera's
+that grows with the light itself, very little, as no two photosites are alike; it throws a faint ghost of every lamp across the middle; and `print` has a camera's
 curve. A `black` of its look is light that lay on it everywhere, as haze and glare do (`veil`),
 and is counted like all other light, so that ground has noise too. If the look
 says `sharpen`, the finished picture is sharpened as cameras for snapshots do it (`crisp`), as fine
