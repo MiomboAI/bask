@@ -113,7 +113,7 @@ impl Phase {
         let (mut sum, mut share) = (0.0, self.round);
         for n in 2..=ROUNDS {
             share *= self.round * white * way / n as f32;
-            sum += share * hg(DROPS[0].powi(n), cos);
+            sum += share * hg(em_base::power(DROPS[0], n), cos);
         }
         (-depth).exp() * sum
     }

@@ -41,7 +41,7 @@ fn tones(s: &Solid) -> Vec<(f32, f32)> {
     // them, spread evenly for the ear, speak for all.
     const FEW: i32 = 14;
     let step = 24f32.powf(1.0 / FEW as f32);
-    let hz = (0..FEW).map(|k| low.max(DEEP) * step.powi(k));
+    let hz = (0..FEW).map(|k| low.max(DEEP) * em_base::power(step, k));
     hz.map(|hz| (hz, (hz * (step - 1.0) / (0.58 * low.max(1.0))).max(1.0))).collect()
 }
 

@@ -265,7 +265,7 @@ pub fn waves<const G: bool>(p: V3x8, width: Fx8, octaves: u32, gain: f32) -> Noi
 
 /// Mean of a layered pattern whose single layer has mean `one`.
 fn mean_of(one: f32, octaves: u32, gain: f32) -> f32 {
-    (0..octaves).map(|k| one * gain.powi(k as i32)).sum()
+    (0..octaves).map(|k| one * em_base::power(gain, k as i32)).sum()
 }
 
 /// A number in [0, 1) drawn by lot for each value of `p`, and the variance

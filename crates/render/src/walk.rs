@@ -134,7 +134,7 @@ pub fn walk(world: &World, item: u32, s: f32, (p, n): (V3, V3), body: &Body, car
         let r = (1.0 - cos * cos).max(0.0).sqrt();
         d = a * (r * cos_about) + b * (r * sin) + n * cos;
     }
-    (Some(Exit { p, n, weight: beta * body.color.map(|c| c.powi(DEEP)) }), LONGEST)
+    (Some(Exit { p, n, weight: beta * body.color.map(|c| em_base::power(c, DEEP)) }), LONGEST)
 }
 
 fn cosine_about(n: V3, rng: &mut Rng) -> V3 {

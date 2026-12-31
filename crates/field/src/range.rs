@@ -85,7 +85,7 @@ static RANGE: LazyLock<Range> = LazyLock::new(Range::new);
 /// picks another range.
 pub fn eroded<const G: bool>(p: V3x8, width: Fx8, detail: u32) -> Noise {
     let other = p.y.floor();
-    let width = width.max(Fx8::splat(0.5f32.powi(detail as i32)));
+    let width = width.max(Fx8::splat(em_base::power(0.5, detail as i32)));
     let [v, gx, gz] = RANGE.at(p.x + other * 1.37, p.z - other * 0.83, width);
     // What is left out rises and falls by about as much as slopes of this
     // steepness do over a sample.

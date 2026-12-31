@@ -91,8 +91,8 @@ pub fn moment_aerosol(l: usize) -> f32 {
     let up = (x + 1.0) * (x + 2.0) / ((2.0 * x + 1.0) * (2.0 * x + 3.0));
     let down = x * (x - 1.0) / ((2.0 * x + 1.0) * (2.0 * x - 1.0));
     let lobe = |(share, g): (f32, f32)| {
-        let far = if l >= 2 { down * g.powi(l as i32 - 2) } else { 0.0 };
-        share * 1.5 / (2.0 + g * g) * (g.powi(l as i32) * (2.0 - up - down) + up * g.powi(l as i32 + 2) + far)
+        let far = if l >= 2 { down * em_base::power(g, l as i32 - 2) } else { 0.0 };
+        share * 1.5 / (2.0 + g * g) * (em_base::power(g, l as i32) * (2.0 - up - down) + up * em_base::power(g, l as i32 + 2) + far)
     };
     LOBES.map(lobe).iter().sum()
 }

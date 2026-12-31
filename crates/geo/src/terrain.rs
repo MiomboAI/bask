@@ -300,7 +300,7 @@ pub fn terrain(reach: f32, most: usize, height: &Height, excess: &(dyn Fn(&Edge)
     };
     b.join((0, 0), 1);
     for round in (0..ROUNDS).rev() {
-        let limit = FINER.powi(round);
+        let limit = em_base::power(FINER, round);
         let mut fresh: Vec<u32> = (0..b.tri.len() as u32).collect();
         while !fresh.is_empty() {
             if b.tri.len() > most {

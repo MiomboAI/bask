@@ -103,7 +103,7 @@ impl Drop {
     pub fn net(&self, n: usize) -> &Cap {
         self.nets[n].get_or_init(|| {
             // One that is too heavy for its foot loses some of its water.
-            let lighter = |k: i32| cap(&Bead { high: self.bead.high * 0.8f32.powi(k), ..self.bead.clone() }, NETS[n]);
+            let lighter = |k: i32| cap(&Bead { high: self.bead.high * em_base::power(0.8, k), ..self.bead.clone() }, NETS[n]);
             (0..8).find_map(lighter).expect("so little water holds anywhere")
         })
     }

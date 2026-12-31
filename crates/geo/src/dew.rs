@@ -133,7 +133,7 @@ static DROPS: LazyLock<Vec<(Half, Half)>> = LazyLock::new(|| {
         let line = around(|a| 1.0 + odd.iter().enumerate().map(|(i, (w, at))| w * ((i + 1) as f32 * a + at).cos()).sum::<f32>());
         let mut half = |long: f32, wide: f32, high: f32| {
             let b = Bead { foot: [long * SOLVED, wide * SOLVED], high: high * SOLVED, slope: 90.0, deep: 0.0, tail: r.range(0.6, 1.0), line: line.clone() };
-            Half((0..8).find_map(|k| cap(&Bead { high: b.high * 0.85f32.powi(k), ..b.clone() }, 48)).expect("so little water holds anywhere"))
+            Half((0..8).find_map(|k| cap(&Bead { high: b.high * em_base::power(0.85, k), ..b.clone() }, 48)).expect("so little water holds anywhere"))
         };
         (half(2.9, 0.75, 1.15), half(3.3, 1.9, 0.95))
     };

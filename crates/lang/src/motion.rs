@@ -53,7 +53,7 @@ const FALLS: f32 = 0.55;
 /// of about one. Breath, balance and muscles all pull at it, the faster the
 /// less, and never do all of them rest at once.
 pub fn unrest(seed: u32, t: f32) -> f32 {
-    let all = (0..OCTAVES).map(|k| FALLS.powi(k) * wander(combine(seed, k as u32), t * SWAYS * 2f32.powi(k)));
+    let all = (0..OCTAVES).map(|k| em_base::power(FALLS, k) * wander(combine(seed, k as u32), t * SWAYS * em_base::power(2.0, k)));
     all.sum::<f32>() * (1.0 - FALLS * FALLS).sqrt()
 }
 

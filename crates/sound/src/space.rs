@@ -51,7 +51,7 @@ impl Space {
         let mut tail = Stereo::silent(n);
         for (side, x) in tail.sides().into_iter().enumerate() {
             for k in 0..8 {
-                let hz = 90.0 * 2f32.powi(k);
+                let hz = 90.0 * em_base::power(2.0, k);
                 // Long waves reach both ears alike.
                 let own = combine(seed, k as u32 * 2 + side as u32);
                 let (mut a, mut b) = (Noise::new(own), Noise::new(combine(seed, 99 + k as u32)));
@@ -87,7 +87,7 @@ impl Space {
                 (cell[a] as f32 + mirrored - ear[a]) * self.size[a]
             });
             let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            let gain = self.walls.powi(order) / dist;
+            let gain = em_base::power(self.walls, order) / dist;
             let side = d[0] / dist;
             for (ear, x) in [(-1.0, &mut out.l), (1.0, &mut out.r)] {
                 // Each ear hears the echo at its own moment, dulled by walls.

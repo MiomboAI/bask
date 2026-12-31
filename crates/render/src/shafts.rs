@@ -56,7 +56,7 @@ impl Shafts {
         let (a, b) = dir.basis();
         let eye = &camera.xf[0];
         let picture = |k: i32| {
-            let half = NEAREST * WIDER.powi(k);
+            let half = NEAREST * em_base::power(WIDER, k);
             let cell = 2.0 * half / SIDE as f32;
             // What is behind the lens does not show.
             let c = eye.o - eye.z.norm() * (0.8 * half);

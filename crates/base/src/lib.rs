@@ -12,11 +12,13 @@ pub mod hash;
 pub mod img;
 pub mod par;
 pub mod png;
+pub mod power;
 pub mod sampler;
 pub mod simd;
 pub mod spare;
 pub mod vec;
 
 pub use img::Image;
+pub use power::power;
 pub use simd::{Fx8, Ix8, Mx8, V3x8, Xf8, LANES};
 pub use vec::{v3, Aabb, Xf, V3};

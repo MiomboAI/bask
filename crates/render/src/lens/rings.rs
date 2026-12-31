@@ -121,7 +121,7 @@ impl Edge {
     const RADII: usize = 14;
 
     fn radius(k: usize) -> f32 {
-        if k == 0 { 0.0 } else { Edge::FIRST * Edge::WIDER.powi(k as i32 - 1) }
+        if k == 0 { 0.0 } else { Edge::FIRST * em_base::power(Edge::WIDER, k as i32 - 1) }
     }
 
     fn new() -> Edge {

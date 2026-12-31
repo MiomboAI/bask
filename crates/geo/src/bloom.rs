@@ -75,7 +75,7 @@ impl Folds {
     fn new(seed: u32) -> Folds {
         let mut r = Rng::new(seed);
         Folds(std::array::from_fn(|j| {
-            let many = 2.2 * 1.36f32.powi(j as i32);
+            let many = 2.2 * em_base::power(1.36, j as i32);
             let slant = r.range(-0.9, 0.9);
             [many * slant.cos(), many * slant.sin() * 1.3, r.range(0.0, PI), many.powf(-0.8)]
         }))
