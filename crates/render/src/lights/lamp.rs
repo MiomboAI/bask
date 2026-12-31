@@ -2,6 +2,7 @@
 
 use super::setting;
 use super::tree::{narrowness, Glow};
+use crate::sky::SunDisc;
 use em_base::simd::columns8;
 use em_base::{Fx8, V3x8, LANES, V3};
 use em_scene::{Light, LightShape};
@@ -209,7 +210,7 @@ fn aim_by(row: impl Fn(usize) -> [Fx8; 8], p: V3x8, (u, v): (Fx8, Fx8)) -> Aims 
 
 /// Radiance, and density of `aim`, where a ray from `p` meets a light after `t`.
 #[inline(always)]
-pub fn met(l: &Light, p: V3, d: V3, t: f32) -> (V3, f32) {
+pub fn met(l: &Light, p: V3, d: V3, t: f32, disc: Option<&SunDisc>) -> (V3, f32) {
     let (cos, area, shine) = match l.shape {
         LightShape::Rect { c, u, v } => {
             let (n, w) = (u.cross(v), p + d * t - c);
@@ -221,7 +222,7 @@ pub fn met(l: &Light, p: V3, d: V3, t: f32) -> (V3, f32) {
             return (l.emit, 1.0 / (TAU * gap));
         }
         LightShape::Sun { .. } => {
-            let (light, pdf) = sunny(l, V3x8::splat(d));
+            let (light, pdf) = sunny(l, V3x8::splat(d), disc);
             return (light.lane(0), pdf.lane(0));
         }
     };
@@ -232,7 +233,9 @@ pub fn met(l: &Light, p: V3, d: V3, t: f32) -> (V3, f32) {
 }
 
 /// Radiance of the sun `l` in eight directions, and density of `aim`.
-pub fn sunny(l: &Light, d: V3x8) -> (V3x8, Fx8) {
+/// When `disc` is present, its wavelength-dependent limb darkening and vertical
+/// atmospheric extinction shade the disc rather than returning one flat colour.
+pub fn sunny(l: &Light, d: V3x8, disc: Option<&SunDisc>) -> (V3x8, Fx8) {
     let LightShape::Sun { dir, angle } = l.shape else { return (V3x8::zero(), Fx8::zero()) };
     let gap = cone_gap(Fx8::splat(angle.sin().powi(2)));
     let off = d - V3x8::splat(dir);
@@ -241,9 +244,17 @@ pub fn sunny(l: &Light, d: V3x8) -> (V3x8, Fx8) {
         let rise = off.dot(upright(V3x8::splat(dir)));
         far2 += setting::unbent(rise, d.y, dir.y).sq() - rise.sq();
     }
-    let seen = far2.le(gap * 2.0);
+    let lim = gap * 2.0;
+    let seen = far2.le(lim);
     let pdf = (gap * (flatness(dir) * TAU)).recip();
-    (V3x8::select(seen, V3x8::splat(l.emit), V3x8::zero()), seen.select(pdf, Fx8::zero()))
+    let emit = match disc {
+        Some(disc) if seen.any() => {
+            let mu = (Fx8::one() - far2 / lim).max(Fx8::zero()).sqrt();
+            disc.radiance(d.y, mu)
+        }
+        _ => V3x8::splat(l.emit),
+    };
+    (V3x8::select(seen, emit, V3x8::zero()), seen.select(pdf, Fx8::zero()))
 }
 
 /// How high the sun in the direction `dir` looks against its width.
@@ -283,7 +294,7 @@ mod tests {
             let u = (line(|l| l * 0.125) + i as f32 * 0.618_034).fract();
             let v = (line(|l| l * 0.381_966) + i as f32 * 0.754_878).fract();
             let aims = aim([&target; LANES], V3x8::zero(), (u, v));
-            let (light, density) = sunny(&sun, aims.d);
+            let (light, density) = sunny(&sun, aims.d, None);
             seen += light.x.sum() / (200 * LANES) as f32;
             pdf = aims.pdf.lane(0);
             assert!((aims.pdf / density.max(aims.pdf * 0.5) - 1.0).abs().sum() < 8.0);
@@ -297,8 +308,65 @@ mod tests {
         for (i, j) in (-120..120).flat_map(|j| (-120..120).step_by(LANES).map(move |i| (i, j))) {
             let x = line(|l| l) + i as f32;
             let d = (V3x8::splat(dir + up * (j as f32 * step)) + V3x8::splat(side) * (x * step)).norm();
-            area += sunny(&sun, d).0.x.sum() * step * step;
+            area += sunny(&sun, d, None).0.x.sum() * step * step;
         }
         assert!((area * pdf - 1.0).abs() < 0.03, "{}", area * pdf);
+    }
+
+    /// A low sun in haze is darker and redder towards its foot and its rim;
+    /// the moon shows vertical reddening near the horizon without solar limb
+    /// darkening.
+    #[test]
+    fn low_sun_disc_reddens_and_darkens_towards_foot_and_rim() {
+        use crate::env::SUN_ANGLE;
+        use crate::sky::Dome;
+        use em_scene::Sky;
+        // At 2 degrees in haze, both red and green survive so both darkening
+        // and reddening towards foot and rim are directly measurable.
+        let el = 2.0f32.to_radians();
+        let dir = v3(0.0, el.sin(), -el.cos());
+        let dome = Dome::new(&Sky { sun: dir, haze: 2.5, ..Sky::default() });
+        let sun = Light::new(LightShape::Sun { dir, angle: SUN_ANGLE }, dome.direct() / (PI * SUN_ANGLE.sin().powi(2)));
+        let up = (V3::Y - dir * dir.y).norm();
+        let side = dir.cross(up);
+        let at = |u: f32, v: f32| {
+            let d = (dir + side * (u * SUN_ANGLE) + up * (v * SUN_ANGLE * flatness(dir))).norm();
+            sunny(&sun, V3x8::splat(d), Some(dome.sun_disc())).0.lane(0)
+        };
+        let (centre, top, foot, rim) = (at(0.0, 0.0), at(0.0, 0.75), at(0.0, -0.75), at(0.95, 0.0));
+        assert!(foot.luma() < 0.6 * top.luma(), "foot {foot:?} vs top {top:?}");
+        assert!(foot.y > 0.0 && top.y > 0.0 && foot.x / foot.y > top.x / top.y * 1.15, "foot {foot:?} vs top {top:?}");
+        // Horizontal rim is darker and redder than centre due to solar limb darkening.
+        assert!(rim.luma() < 0.65 * centre.luma(), "rim {rim:?} vs centre {centre:?}");
+        assert!(rim.x / rim.y > centre.x / centre.y * 1.05, "rim {rim:?} vs centre {centre:?}");
+        // Very near the horizon, foot darkening steepens further.
+        let low_el = 0.7f32.to_radians();
+        let low_dir = v3(0.0, low_el.sin(), -low_el.cos());
+        let low_dome = Dome::new(&Sky { sun: low_dir, haze: 2.5, ..Sky::default() });
+        let low_sun = Light::new(LightShape::Sun { dir: low_dir, angle: SUN_ANGLE }, low_dome.direct() / (PI * SUN_ANGLE.sin().powi(2)));
+        let low_up = (V3::Y - low_dir * low_dir.y).norm();
+        let low_at = |v: f32| sunny(&low_sun, V3x8::splat((low_dir + low_up * (v * SUN_ANGLE * flatness(low_dir))).norm()), Some(low_dome.sun_disc())).0.lane(0);
+        assert!(low_at(-0.75).luma() < 0.2 * low_at(0.75).luma());
+        // High sun integrates to the direct illuminance.
+        let high_dir = v3(0.0, 0.5, -(1.0 - 0.25f32).sqrt());
+        let high = Dome::new(&Sky { sun: high_dir, haze: 1.0, ..Sky::default() });
+        let hsun = Light::new(LightShape::Sun { dir: high_dir, angle: SUN_ANGLE }, high.direct() / (PI * SUN_ANGLE.sin().powi(2)));
+        let hup = (V3::Y - high_dir * high_dir.y).norm();
+        let hside = high_dir.cross(hup);
+        let step = SUN_ANGLE / 40.0;
+        let mut flux = V3::ZERO;
+        for j in -44..=44 {
+            for i in -44..=44 {
+                let d = (high_dir + hside * (i as f32 * step) + hup * (j as f32 * step)).norm();
+                flux += sunny(&hsun, V3x8::splat(d), Some(high.sun_disc())).0.lane(0) * (step * step);
+            }
+        }
+        assert!((flux - high.direct()).len() < 0.015 * high.direct().len(), "{flux:?} vs {:?}", high.direct());
+        // Full moon has uniform horizontal brightness (no solar limb darkening).
+        let moon = Dome::new(&Sky { sun: high_dir, moon: true, haze: 1.0, ..Sky::default() });
+        let msun = Light::new(LightShape::Sun { dir: high_dir, angle: SUN_ANGLE }, moon.direct() / (PI * SUN_ANGLE.sin().powi(2)));
+        let mc = sunny(&msun, V3x8::splat(high_dir), Some(moon.sun_disc())).0.lane(0);
+        let mr = sunny(&msun, V3x8::splat((high_dir + hside * (0.95 * SUN_ANGLE)).norm()), Some(moon.sun_disc())).0.lane(0);
+        assert!((mc.luma() / mr.luma() - 1.0).abs() < 0.01, "moon {mc:?} vs {mr:?}");
     }
 }

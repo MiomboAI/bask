@@ -97,10 +97,16 @@ pub fn moment_aerosol(l: usize) -> f32 {
     LOBES.map(lobe).iter().sum()
 }
 
+/// Unclamped linear Rec.709 colour of spectral `light`; linear in `light`, so
+/// spectral terms may be combined before clamping to non-negative RGB.
+pub fn raw_colour(light: Light) -> V3 {
+    let [r, g, b] = SEEN.map(|s| (light * Fx8::from_array(s)).sum());
+    v3(r, g, b)
+}
+
 /// The colour of light, lux or nits.
 pub fn colour(light: Light) -> V3 {
-    let [r, g, b] = SEEN.map(|s| (light * Fx8::from_array(s)).sum().max(0.0));
-    v3(r, g, b)
+    raw_colour(light).max(V3::ZERO)
 }
 
 /// The same for eight.
@@ -169,6 +175,15 @@ impl Medium {
     pub fn sunlight(&self, alt: f32, mu: f32) -> Light {
         let depth = self.way(GROUND + alt as f64, mu as f64);
         (depth * -1.0).exp() * risen(Fx8::splat(mu - dip(alt)))
+    }
+
+    /// Share of light left along a single ray at height `alt` from elevation
+    /// sine `mu`, zero below the horizon.
+    pub fn transmitted(&self, alt: f32, mu: f32) -> Light {
+        if mu <= dip(alt) {
+            return Fx8::zero();
+        }
+        (self.way(GROUND + alt as f64, mu as f64) * -1.0).exp()
     }
 
     /// Optical depth of the way from outside to a place `r` from the middle of the

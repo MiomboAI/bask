@@ -20,13 +20,102 @@ mod ring;
 use before::Before;
 use em_base::simd::columns8;
 use em_base::{par, v3, Fx8, V3x8, LANES, V3};
-use matter::{colour, phase_aerosol, phase_molecules, Medium};
+use matter::{colour, phase_aerosol, phase_molecules, raw_colour, Light, Medium};
 use ring::{cell, Day, Gains, Ring, AROUND as AZ};
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::OnceLock;
 
 /// Elevations.
 const EL: usize = 128;
+/// Heights tabulated across the solar or lunar disc.
+const DISC_ROWS: usize = 33;
+/// Quadratic solar limb darkening at the eight wavelengths (425..690 nm), after
+/// Neckel & Labs (1994): `I(mu) / I(1) = a0 + a1 * mu + a2 * mu^2`.
+const LIMB_A0: [f32; 8] = [0.154, 0.198, 0.244, 0.285, 0.318, 0.344, 0.371, 0.405];
+const LIMB_A1: [f32; 8] = [0.916, 0.955, 0.962, 0.946, 0.923, 0.899, 0.870, 0.828];
+const LIMB_A2: [f32; 8] = [-0.070, -0.153, -0.206, -0.231, -0.241, -0.243, -0.241, -0.233];
+
+/// Spectral radiance profile over the solar or lunar disc: differential
+/// atmospheric extinction by elevation combined with wavelength-dependent solar
+/// limb darkening, projected into linear Rec.709 coefficients
+/// `c0 + c1 * mu + c2 * mu^2` along `DISC_ROWS` heights spanning the disc.
+#[derive(Clone)]
+pub struct SunDisc {
+    y_lo: f32,
+    inv_span: f32,
+    rows: [[V3; 3]; DISC_ROWS],
+}
+
+impl SunDisc {
+    /// Tabulate disc radiance around elevation sine `sun_y` for angular radius
+    /// `angle`, with solar limb darkening when `solar_limb` is true, scaled by
+    /// `scale` (for example `(1 - deck) / solid_angle`).
+    fn new(clear: &Medium, sun_y: f32, power: V3, angle: f32, solar_limb: bool, scale: f32) -> SunDisc {
+        let [n0, n1, n2]: [Light; 3] = if solar_limb {
+            let norm = |k: usize| LIMB_A0[k] + (2.0 / 3.0) * LIMB_A1[k] + 0.5 * LIMB_A2[k];
+            [LIMB_A0, LIMB_A1, LIMB_A2].map(|a| Fx8::from_array(std::array::from_fn(|k| a[k] / norm(k))))
+        } else {
+            [Fx8::one(), Fx8::zero(), Fx8::zero()]
+        };
+        let y_lo = (sun_y - 1.3 * angle).max(0.0);
+        let y_hi = (sun_y + 1.3 * angle).min(1.0);
+        if y_hi <= 0.0 {
+            return SunDisc { y_lo: 0.0, inv_span: 0.0, rows: [[V3::ZERO; 3]; DISC_ROWS] };
+        }
+        let inv_span = (DISC_ROWS - 1) as f32 / (y_hi - y_lo).max(1e-6);
+        let k_scale = power * scale;
+        let rows = std::array::from_fn(|k| {
+            let y = y_lo + (y_hi - y_lo) * (k as f32 / (DISC_ROWS - 1) as f32);
+            let t = clear.transmitted(0.0, y.max(1e-7));
+            [raw_colour(t * n0) * k_scale, raw_colour(t * n1) * k_scale, raw_colour(t * n2) * k_scale]
+        });
+        SunDisc { y_lo, inv_span, rows }
+    }
+
+    /// Radiance on the disc at elevation sine `y` and limb cosine
+    /// `mu = sqrt(1 - r^2)` in `[0, 1]`. Zero below the horizon.
+    #[inline(always)]
+    pub fn radiance(&self, y: Fx8, mu: Fx8) -> V3x8 {
+        let above = y.gt(Fx8::zero());
+        let pos = ((y - self.y_lo) * self.inv_span).clamp(0.0, (DISC_ROWS - 2) as f32);
+        let idx = pos.floor();
+        let frac = pos - idx;
+        let i = idx.to_int().to_array();
+        let coeff = |m: usize| {
+            let lo = V3x8::from_lanes(|l| self.rows[i[l] as usize][m]);
+            let hi = V3x8::from_lanes(|l| self.rows[i[l] as usize + 1][m]);
+            V3x8::mix(lo, hi, frac)
+        };
+        let (c0, c1, c2) = (coeff(0), coeff(1), coeff(2));
+        let rgb = (c0 + (c1 + c2 * mu) * mu).max(V3x8::zero());
+        V3x8::select(above, rgb, V3x8::zero())
+    }
+
+    /// Mean value over the disc centred at `sun_y` with angular radius `angle`
+    /// and vertical flattening `flat`.
+    fn disc_mean(&self, sun_y: f32, angle: f32, flat: f32) -> V3 {
+        let horiz = (1.0 - sun_y * sun_y).max(0.0).sqrt();
+        let (mut sum, mut wsum) = (V3::ZERO, 0.0f32);
+        const SLICES: usize = 32;
+        for k in 0..SLICES {
+            let u = (k as f32 + 0.5) / (SLICES as f32 * 0.5) - 1.0;
+            let half = (1.0 - u * u).max(0.0).sqrt();
+            let w = half;
+            wsum += w;
+            let y = sun_y + u * angle * flat * horiz;
+            if y <= 0.0 {
+                continue;
+            }
+            let pos = ((y - self.y_lo) * self.inv_span).clamp(0.0, (DISC_ROWS - 2) as f32);
+            let i = pos.floor() as usize;
+            let frac = pos - i as f32;
+            let mix = |m: usize| self.rows[i][m].mix(self.rows[i + 1][m], frac);
+            let chord = (mix(0) + mix(1) * (PI * 0.25 * half) + mix(2) * ((2.0 / 3.0) * (1.0 - u * u))).max(V3::ZERO);
+            sum += chord * w;
+        }
+        if wsum > 0.0 { sum / wsum } else { V3::ZERO }
+    }
+}
 
 pub struct Air {
     sun: V3,
@@ -122,6 +211,13 @@ impl Air {
             clear: Medium::new(haze, ground, 0.0),
         };
         out.direct = out.beam(0.0);
+        // Near the horizon atmospheric extinction curves steeply across the
+        // disc, so integrate the disc profile for direct illuminance.
+        if sun.y < 0.1 {
+            let angle = crate::env::SUN_ANGLE;
+            let flat = 1.0 - 1.0 / (sun.y.max(0.0) * (sun.y.max(0.0) * 2364.0 + 146.0) + 5.65);
+            out.direct = SunDisc::new(&out.clear, sun.y, power, angle, true, 1.0).disc_mean(sun.y, angle, flat);
+        }
         let n = 512;
         for k in (0..n).step_by(LANES) {
             let d = V3x8::from_lanes(|l| spiral(k + l, 2 * n));
@@ -198,6 +294,12 @@ impl Air {
     /// Sunlight arriving at height `km` above the ground, lux.
     pub fn beam(&self, km: f32) -> V3 {
         colour(self.clear.sunlight(km, self.sun.y)) * self.power
+    }
+
+    /// Radiance profile over the solar or lunar disc of angular radius `angle`,
+    /// scaled by `scale`.
+    pub fn sun_disc(&self, angle: f32, solar_limb: bool, scale: f32) -> SunDisc {
+        SunDisc::new(&self.clear, self.sun.y, self.power, angle, solar_limb, scale)
     }
 }
 

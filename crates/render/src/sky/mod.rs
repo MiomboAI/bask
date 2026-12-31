@@ -6,13 +6,14 @@ mod clouds;
 mod stars;
 
 use air::Air;
+pub use air::SunDisc;
 use canvas::{Canvas, Layer};
 use clouds::Clouds;
 use crate::env::{texel_dir, EnvMap, SUN_ANGLE};
 use em_base::{par, v3, Fx8, Image, V3x8, LANES, V3};
 use em_scene::Sky;
 use stars::Stars;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::sync::{Arc, RwLock};
 
 /// Moonlight relative to sunlight: a quarter of a lux at full moon, tinted
@@ -102,6 +103,8 @@ impl DiscPass {
 pub struct Dome {
     air: Arc<Air>,
     sun: V3,
+    /// Spectral radiance profile over the solar or lunar disc.
+    disc: SunDisc,
     clouds: Option<Canvas>,
     /// Cloud layers kept alongside the canvas for transmittance queries on the
     /// solar or lunar disc without painting full tiles.
@@ -121,6 +124,8 @@ impl Dome {
     pub fn new(sky: &Sky) -> Dome {
         let power = if sky.moon { MOON } else { V3::ONE };
         let air = Arc::new(Air::new(sky.sun, power, sky.haze, sky.ground));
+        let scale = (1.0 - sky.overcast).max(0.0) / (PI * SUN_ANGLE.sin().powi(2));
+        let disc = air.sun_disc(SUN_ANGLE, !sky.moon, scale);
         let dark = sky.moon || sky.sun.y < -0.07;
         let clouds = Clouds::new(sky, air.clone()).map(Arc::new);
         Dome {
@@ -132,6 +137,7 @@ impl Dome {
             stars: dark.then(|| Canvas::new(Stars::new())),
             deck: sky.overcast,
             sun: sky.sun,
+            disc,
             air,
         }
     }
@@ -221,6 +227,11 @@ impl Dome {
     /// Illuminance of the direct light at the ground, lux.
     pub fn direct(&self) -> V3 {
         self.air.direct * (1.0 - self.deck).max(0.0)
+    }
+
+    /// Radiance profile over the disc of the sun or moon.
+    pub fn sun_disc(&self) -> &SunDisc {
+        &self.disc
     }
 
     /// Where the piece of cloud now seen along `d` was before the wind moved it.

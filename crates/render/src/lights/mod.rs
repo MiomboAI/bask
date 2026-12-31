@@ -9,7 +9,7 @@ use crate::env::EnvMap;
 use crate::matter::Goal;
 use crate::openings::{Glimpse, Opening, Openings, Pane};
 use crate::prepare::Outside;
-use crate::sky::Dome;
+use crate::sky::{Dome, SunDisc};
 use crate::sunshine::Sunshine;
 use em_base::{Fx8, Ix8, Mx8, V3x8, LANES, V3};
 use em_scene::{Light, LightShape};
@@ -244,9 +244,15 @@ impl Lights {
         Looks::at(lamp::aim(i.map(|i| &self.targets[i as usize]), p, at), Ix8::load(i))
     }
 
+    /// Spectral radiance profile of the sky's sun or moon disc, if any.
+    fn sun_profile(&self) -> Option<&SunDisc> {
+        self.sky.as_ref().map(|(s, _)| s.sun_disc())
+    }
+
     /// Radiance that light `i` sends along `d` to a place at distance `t`.
     pub fn radiance(&self, i: u32, p: V3, d: V3, t: f32) -> V3 {
-        lamp::met(&self.list[i as usize], p, d, t).0
+        let disc = (self.sun() == Some(i)).then(|| self.sun_profile()).flatten();
+        lamp::met(&self.list[i as usize], p, d, t, disc).0
     }
 
     /// Light from outside the scene, but for that of the sun, from the directions
@@ -481,10 +487,17 @@ impl<'a> Lit<'a> {
     /// The light that looks `s` stand for.
     #[inline(always)]
     pub fn exact(&self, s: &Looks) -> V3x8 {
-        match &self.all.env {
+        let mut light = match &self.all.env {
             Some(e) if s.guess.any() => V3x8::select(s.guess, e.radiance(self.p, s.d), s.radiance),
             _ => s.radiance,
+        };
+        if s.sun.any() {
+            if let (Some(i), Some(disc)) = (self.all.sun(), self.all.sun_profile()) {
+                let exact = lamp::sunny(&self.all.list[i as usize], s.d, Some(disc)).0;
+                light = V3x8::select(s.sun, exact, light);
+            }
         }
+        light
     }
 
     /// Density with which `sample` looks along `d` for light from outside.
@@ -507,7 +520,8 @@ impl<'a> Lit<'a> {
     /// density with which `sample` looks there, for the surface and for a matte
     /// one.
     pub fn hit(&self, l: usize, i: u32, d: V3, t: f32) -> (V3, [f32; 2]) {
-        let (light, pdf) = lamp::met(&self.all.list[i as usize], self.p.lane(l), d, t);
+        let disc = (self.all.sun() == Some(i)).then(|| self.all.sun_profile()).flatten();
+        let (light, pdf) = lamp::met(&self.all.list[i as usize], self.p.lane(l), d, t, disc);
         let Worth { own, matte } = self.view.chance(l, i);
         (light, [pdf * own, pdf * matte])
     }
@@ -533,7 +547,8 @@ impl<'a> Lit<'a> {
     /// The sun `i` seen that way, with densities as for `hit`. In `direct` lanes
     /// the sun was asked for on its own, so its density carries no tree share.
     pub fn sun(&self, i: u32, d: V3x8, direct: Mx8) -> (V3x8, [Fx8; 2]) {
-        let (light, pdf) = lamp::sunny(&self.all.list[i as usize], d);
+        let disc = (self.all.sun() == Some(i)).then(|| self.all.sun_profile()).flatten();
+        let (light, pdf) = lamp::sunny(&self.all.list[i as usize], d, disc);
         let (shines, _) = self.view.sees_far(i);
         let Worth { own, matte } = self.view.chance_of_far(i);
         let asked = direct.select(shines.select(Fx8::one(), Fx8::zero()), own);

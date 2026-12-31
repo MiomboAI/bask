@@ -40,14 +40,16 @@ pub fn shine(r: &Prepared, set: &Settings, eye: &Eye, seen: &Projection, px: &mu
             }
             // From beside it towards the nearest point of the disc.
             let to = if off > angle { d.mix(dir, 1.0 - angle / off).norm() } else { d };
+            let mu = (1.0 - (off / angle).min(1.0).powi(2)).max(0.0).sqrt();
+            let emit = r.sky.as_ref().map_or(sun.emit, |sky| sky.sun_disc().radiance(Fx8::splat(to.y), Fx8::splat(mu)).lane(0));
             let ray = Ray { o: eye.at, d: to, tmin: 0.0, tmax: f32::INFINITY };
-            shown.push((y * set.w + x, share, Sight { goal: Goal::Sun, lens: true, seed: (y * set.w + x) as u32, ..Sight::new(ray, MIDDLE) }));
+            shown.push((y * set.w + x, share, emit, Sight { goal: Goal::Sun, lens: true, seed: (y * set.w + x) as u32, ..Sight::new(ray, MIDDLE) }));
         }
-        r.dim(&mut Machine::default(), &mut shown.iter_mut().map(|s| &mut s.2).collect::<Vec<_>>());
+        r.dim(&mut Machine::default(), &mut shown.iter_mut().map(|s| &mut s.3).collect::<Vec<_>>());
         shown
     });
-    for (i, share, sight) in lines.into_iter().flatten() {
-        px[i] += sun.emit * sight.left * share;
+    for (i, share, emit, sight) in lines.into_iter().flatten() {
+        px[i] += emit * sight.left * share;
     }
 }
 
