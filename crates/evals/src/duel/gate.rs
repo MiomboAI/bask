@@ -50,7 +50,7 @@ pub fn plan(args: &Args) -> Result<(), String> {
 
 /// What a plan is in the words of each: the kind of file, and what is in it.
 pub fn texts(p: &Plan) -> [(&'static str, String); 3] {
-    let set = Setting { engine: "pt", paths: 4, filter: "oidn3", seed: 1, size: SIZE, strict: false };
+    let set = Setting { engine: "pt", half: false, paths: 4, filter: "oidn3", seed: 1, size: SIZE, strict: false };
     [("em", ours::film(p)), ("jolt", theirs::script(p, &set)), ("sculta", theirs::shapes(p))]
 }
 

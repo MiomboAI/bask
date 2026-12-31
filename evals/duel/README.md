@@ -30,9 +30,15 @@ faster. Each runs in a sealed box without a network, on the same four processors
 with four threads, all pictures at 640x360.
 
 Every row takes the way that is best for each tool. For Jolteon that is the best
-of its three engines, `realtime`, `fast` and `pt`, and of its noise filters,
-`atrous`, `oidn3` and none. `oidn3` needs a file from Intel's Open Image Denoise,
-which `fetch` brings. Ours is tried with its filter and without.
+of its three engines, `realtime`, `fast` and `pt`, of `realtime` at half the size
+inside (`rt_scale=0.5`), and of its noise filters, `atrous`, `oidn3` and none.
+`oidn3` needs a file from Intel's Open Image Denoise, which `fetch` brings. Ours is
+tried as a sketch (`em look --quick`), and with paths of light, with its filter and
+without.
+
+A picture without the light of the scene stands only beside another without it:
+ours is `em look --plain`, theirs what Sculta itself draws, with `sculta render
+--scene` and the camera of the plan.
 
 No graphics card takes part, because Emulsion cannot use one. Jolteon can, and is
 faster with it than the board says.
@@ -41,7 +47,8 @@ faster with it than the board says.
 
 | Row | What is measured |
 |---|---|
-| Any first picture | the cheapest picture that the tool can make of the scene |
+| The shapes alone | the cheapest picture of the scene without its lamps and shadows |
+| Any first picture in the light of the scene | the cheapest picture that has them, however little it is like the final one |
 | A first picture that shows what the final one will | the cheapest that agrees with the tool's own exact picture, by the measures above, with the brightness within a quarter |
 | A clean picture | what it takes to come within 35 dB of the tool's own exact picture |
 | A spotless picture | the same with 40 dB, about half the error |
@@ -55,7 +62,8 @@ faster with it than the board says.
   8 and so on. The cost at the aim is read between the two steps around it. A tool
   that needs more than 200 processor seconds for one picture does not get there.
 - Time is processor time, the system's included. Whatever a row is read from runs
-  five times, both sides in turns, and the least counts.
+  five times, both sides in turns, and the least counts. What is done in less than
+  half a second is done again and again for that long each time, and the mean counts.
 - Memory is the most that a program held at once, in any of the runs.
 
 ## Mistakes in a scene
@@ -67,7 +75,7 @@ bright, and one that is out of focus. There are four scenes of each kind, and
 twelve without a mistake, all drawn by a seed.
 
 Each side is asked as its own instructions tell an agent to ask: ours with `em
-check` and a small `em look`, theirs with `sculta eval --strict --critique
+check` and a sketch (`em look --quick`), theirs with `sculta eval --strict --critique
 --scene` and `jolteon eval` with its strict check. Sculta has two profiles for it,
 and the better one counts. A mistake is found if a warning names the thing
 concerned, or, for the last three kinds, speaks of brightness or sharpness. Any
@@ -93,7 +101,11 @@ picture allows, and both sides were asked again, with the same seed.
 
 The rules for winning and losing were fixed before anything was measured. Added
 after a first run were Jolteon's `oidn3`, which makes it better, and the row for a
-spotless picture.
+spotless picture. Added after the second, and written down before the third began,
+were its half size inside, Sculta's own drawings with rows of their own, our sketch
+and our plain picture, and that short runs are repeated. Until then our check was
+asked together with a small picture of a quarter path, now with the sketch, as our
+instructions to agents say today.
 
 ## What is not on the board
 

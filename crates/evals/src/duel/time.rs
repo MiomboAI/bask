@@ -1,5 +1,6 @@
-//! Rows B and C: what each side takes for a first look at a scene, and for a
-//! final picture that is as near to its own truth as the other's.
+//! Rows B and C: what each side takes for a first look at a scene, with its
+//! light and without, and for a final picture that is as near to its own truth
+//! as the other's.
 
 use super::gate::same;
 use super::picture::Picture;
@@ -39,7 +40,7 @@ pub fn time(args: &Args) -> Result<(), String> {
         for round in 1..rounds {
             for s in &sides {
                 for way in s.that_count(&runs) {
-                    if runs.known(&p.name, s.name).iter().any(|k| k.way == way.name() && k.runs <= round) {
+                    if s.known(&way, &runs).is_some_and(|k| k.runs <= round) {
                         s.run(&way, &mut runs)?;
                     }
                 }
@@ -58,17 +59,21 @@ struct Side<'a> {
 }
 
 impl Side<'_> {
+    fn known(&self, way: &Way, runs: &Runs) -> Option<Known> {
+        let all = if way.lit() { runs.known(&self.plan.name, self.name) } else { runs.shapes(&self.plan.name, self.name) };
+        all.into_iter().find(|k| k.way == way.name())
+    }
+
     /// Every way to take out noise with more and more paths, until it is there.
     fn climb(&mut self, runs: &mut Runs) -> Result<(), String> {
         for ladder in ladders(self.name) {
             for way in ladder {
-                let print = self.shop.print(self.plan, self.name)?;
-                let known = |runs: &Runs| runs.known(&self.plan.name, self.name).into_iter().find(|k| k.way == way.name());
+                let print = self.shop.print(self.plan, &way)?;
                 let fresh = runs.all.iter().any(|r| r.plan == self.plan.name && r.side == self.name && r.way == way.name() && r.print == print);
                 if !fresh {
                     self.run(&way, runs)?;
                 }
-                if known(runs).is_some_and(|k| k.near >= AIMS[1] || k.seconds[0] > ENOUGH) {
+                if self.known(&way, runs).is_some_and(|k| k.near >= AIMS[1] || k.seconds[0] > ENOUGH) {
                     break;
                 }
             }
@@ -87,14 +92,14 @@ impl Side<'_> {
             way: way.name(),
             kind,
             paths,
-            print: self.shop.print(self.plan, self.name)?,
+            print: self.shop.print(self.plan, way)?,
             seconds: took.seconds,
             megabytes: took.megabytes,
             near: seen.near(self.truth),
             shows: seen.agrees(&self.truth[0]),
             load,
         };
-        eprintln!("  {} {}: {:.2} s, {:.0} MB, {:.1} dB{}", r.side, r.way, r.seconds, r.megabytes, r.near, if r.shows.holds() { "" } else { ", another picture" });
+        eprintln!("  {} {}: {:.3} s, {:.0} MB, {:.1} dB{}", r.side, r.way, r.seconds, r.megabytes, r.near, if r.shows.holds() { "" } else { ", another picture" });
         runs.add(r)
     }
 
@@ -103,7 +108,7 @@ impl Side<'_> {
         let known = runs.known(&self.plan.name, self.name);
         let mut names: Vec<String> = [cheapest(&known, false), cheapest(&known, true)].into_iter().flatten().map(|k: &Known| k.way.clone()).collect();
         names.extend(AIMS.into_iter().filter_map(|aim| to_the_aim(&known, aim)).flat_map(|(cost, _)| cost.by));
-        ladders(self.name).into_iter().flatten().filter(|w| names.contains(&w.name())).collect()
+        ladders(self.name).into_iter().flatten().filter(|w| !w.lit() || names.contains(&w.name())).collect()
     }
 }
 
@@ -112,10 +117,11 @@ fn ladders(side: &str) -> Vec<Vec<Way>> {
     let doubling = |from: u32| (0..).map(move |k| from << k).take_while(|n| *n <= 1024);
     if side == "ours" {
         let climb = |raw: bool| [0.25, 0.5].into_iter().chain(doubling(1).map(f64::from)).map(|n| Way::ours(n, raw)).collect();
-        return vec![climb(false), climb(true)];
+        return vec![vec![Way::OurShapes], vec![Way::OurSketch], climb(false), climb(true)];
     }
     let climb = |filter: &'static str| doubling(1).map(|n| Way::theirs("pt", n, filter)).collect();
-    vec![vec![Way::theirs("realtime", 1, "off")], vec![Way::theirs("fast", 1, "off")], climb("atrous"), climb("oidn3"), climb("off")]
+    let quick = [Way::TheirShapes, Way::their_half(), Way::theirs("realtime", 1, "off"), Way::theirs("fast", 1, "off")];
+    quick.map(|w| vec![w]).into_iter().chain([climb("atrous"), climb("oidn3"), climb("off")]).collect()
 }
 
 /// What a side's picture of a plan would be without end, in two halves which

@@ -78,22 +78,31 @@ fn table(runs: &Runs, asked: &[Asked]) -> String {
 
 /// Rows of processor time and memory.
 fn costs(runs: &Runs, plans: &[&str]) -> Vec<Row> {
-    let known: Vec<[Vec<Known>; 2]> = plans.iter().map(|p| ["ours", "theirs"].map(|s| runs.known(p, s))).collect();
+    let of = |get: &dyn Fn(&str, &str) -> Vec<Known>| plans.iter().map(|p| ["ours", "theirs"].map(|s| get(p, s))).collect::<Vec<_>>();
+    let (known, shapes) = (of(&|p, s| runs.known(p, s)), of(&|p, s| runs.shapes(p, s)));
     let end = [f64::INFINITY; 2];
-    let pairs = |f: &dyn Fn(&[Known]) -> [f64; 2]| known.iter().map(|k| Pair { ours: f(&k[0]), theirs: f(&k[1]) }).collect::<Vec<_>>();
+    let among = |known: &[[Vec<Known>; 2]], f: &dyn Fn(&[Known]) -> [f64; 2]| known.iter().map(|k| Pair { ours: f(&k[0]), theirs: f(&k[1]) }).collect::<Vec<_>>();
+    let pairs = |f: &dyn Fn(&[Known]) -> [f64; 2]| among(&known, f);
     let first = |all: &[Known]| cheapest(all, false).map_or(end, |k| k.seconds);
     let shows = |all: &[Known]| cheapest(all, true).map_or(end, |k| k.seconds);
+    let room = |all: &[Known]| cheapest(all, false).map_or(end, |k| [k.megabytes; 2]);
     let needs = |all: &[Known]| cheapest(all, true).map_or(end, |k| [k.megabytes; 2]);
     let time = |aim: f64| move |all: &[Known]| to_the_aim(all, aim).map_or(end, |(c, _)| [c.least, c.most]);
     let holds = |aim: f64| move |all: &[Known]| to_the_aim(all, aim).map_or(end, |(_, m)| [m; 2]);
-    vec![
-        cost("Any first picture, processor seconds", &pairs(&first)),
+    let mut out = vec![];
+    if shapes.iter().flatten().any(|k| !k.is_empty()) {
+        out.push(cost("The shapes alone, without the light of the scene, processor seconds", &among(&shapes, &first)));
+        out.push(cost("Memory for the shapes alone, MB", &among(&shapes, &room)));
+    }
+    out.extend([
+        cost("Any first picture in the light of the scene, processor seconds", &pairs(&first)),
         cost("A first picture that shows what the final one will, processor seconds", &pairs(&shows)),
         cost("Memory for the first picture that shows it, MB", &pairs(&needs)),
         cost("A clean picture (35 dB from the exact one), processor seconds", &pairs(&time(AIMS[0]))),
         cost("Memory for the clean picture, MB", &pairs(&holds(AIMS[0]))),
         cost("A spotless picture (40 dB), processor seconds", &pairs(&time(AIMS[1]))),
-    ]
+    ]);
+    out
 }
 
 fn cost(what: &'static str, all: &[Pair]) -> Row {
@@ -178,9 +187,9 @@ fn sided(ours: usize, theirs: usize) -> Verdict {
     if ours > theirs { Verdict::Won } else { Verdict::Lost }
 }
 
-/// `0.20`, `4.1`, `32`, `1240`.
+/// `0.013`, `0.20`, `4.1`, `32`, `1240`.
 fn figures(v: f64) -> String {
-    let digits = if v < 0.995 { 2 } else if v < 9.95 { 1 } else { 0 };
+    let digits = if v < 0.0995 { 3 } else if v < 0.995 { 2 } else if v < 9.95 { 1 } else { 0 };
     format!("{v:.digits$}")
 }
 
@@ -231,6 +240,6 @@ mod tests {
 
     #[test]
     fn figures_are_as_exact_as_they_are_known() {
-        assert_eq!([0.2, 0.996, 4.11, 9.96, 31.9, 1240.2].map(figures), ["0.20", "1.0", "4.1", "10", "32", "1240"]);
+        assert_eq!([0.0131, 0.2, 0.996, 4.11, 9.96, 31.9, 1240.2].map(figures), ["0.013", "0.20", "1.0", "4.1", "10", "32", "1240"]);
     }
 }

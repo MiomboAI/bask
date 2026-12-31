@@ -14,6 +14,8 @@ const GLOW: P = [24.64, 21.56, 18.04];
 pub struct Setting {
     /// `realtime`, `fast` or `pt`.
     pub engine: &'static str,
+    /// Whether it works at half the size and enlarges what comes out.
+    pub half: bool,
     pub paths: u32,
     /// Its noise filter, `off` for none.
     pub filter: &'static str,
@@ -44,13 +46,24 @@ pub fn script(p: &Plan, set: &Setting) -> String {
     let away = c.from.iter().zip(c.to).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt();
     let focus = short(c.focus.unwrap_or(away) / 100.0);
     let _ = writeln!(out, "camera(lens={}, sensor=36, fstop={}, focus={focus}, pos={}, target={})", c.lens, c.stop, place(c.from), place(c.to));
-    let Setting { engine, paths, filter, seed, size: [w, h], strict } = *set;
+    let Setting { engine, half, paths, filter, seed, size: [w, h], strict } = *set;
     let ev = short(p.theirs.ev + c.stops);
     let _ = write!(out, "render(engine=\"{engine}\", res=({w}, {h}), tone=\"agx\", ev={ev}, bloom=0, strict={strict}");
     if engine == "pt" {
         let _ = write!(out, ", spp={paths}, denoise=\"{filter}\", adaptive=0, seed={seed}");
     }
+    if half {
+        out += ", rt_scale=0.5";
+    }
     out + ")\n"
+}
+
+/// The camera of the scene as Sculta reads it, which draws shapes without lamps.
+pub fn view(p: &Plan, [w, h]: [usize; 2]) -> String {
+    let c = &p.camera;
+    let list = |at: P| format!("[{}]", to(at).map(short).join(", "));
+    let up = 2.0 * (18.0 / c.lens * h as f64 / w as f64).atan().to_degrees();
+    format!("{{\"eye\": {}, \"target\": {}, \"up\": [0, 0, 1], \"width\": {w}, \"height\": {h}, \"fov_y_degrees\": {}}}\n", list(c.from), list(c.to), short(up))
 }
 
 /// Its shapes alone, as a script for Sculta, which can say more about them.
@@ -129,8 +142,10 @@ mod tests {
     #[test]
     fn a_plan_in_its_words() {
         let p = Plan::read("all", ALL).unwrap();
-        let set = Setting { engine: "pt", paths: 4, filter: "atrous", seed: 3, size: [640, 360], strict: false };
+        let set = Setting { engine: "pt", half: false, paths: 4, filter: "atrous", seed: 3, size: [640, 360], strict: false };
         let text = script(&p, &set);
+        assert!(script(&p, &Setting { engine: "realtime", half: true, ..set }).ends_with("bloom=0, strict=false, rt_scale=0.5)\n"));
+        assert_eq!(view(&p, [640, 360]), "{\"eye\": [0.4, -2.6, 0.7], \"target\": [0, 0, 0.1], \"up\": [0, 0, 1], \"width\": 640, \"height\": 360, \"fov_y_degrees\": 22.895}\n");
         for line in [
             "floor = box(4, 3, 0.1) | place(x=0, y=0, z=-0.1) | mat(\"m0\", base=(0.5, 0.4, 0.3), metallic=0, rough=0.9) | hero(false)",
             "crate2 = box(0.3, 0.4, 0.2) | rot(0, 0, -30) | place(x=-0.5, y=-0.1, z=0.2) | mat(\"m2\", base=(0.5, 0.4, 0.3), metallic=0, rough=0.9)",

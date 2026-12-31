@@ -126,11 +126,11 @@ fn speaks(warning: &str, kind: Kind, names: &[String]) -> bool {
     words.any(|w| low.contains(w)) || !matches!(kind, Kind::Dark | Kind::Burnt | Kind::Blurred) && names.iter().any(of)
 }
 
-/// The check and the cheapest look, as our card advises.
+/// The check and a sketch, as our SKILL.md advises.
 fn ask_ours(shop: &Shop, dir: &Path, p: &Plan) -> Result<Said, String> {
     write(dir, "ours.em", &ours::film(p))?;
     let check = shop.run(dir, &line("em check ours.em"))?;
-    let look = shop.run(dir, &line("em look ours.em --spp .25 --size 320x180 -o ours.png"))?;
+    let look = shop.run(dir, &line("em look ours.em --quick --size 640 -o ours.png"))?;
     let text = check.said + &look.said;
     let warnings = text.lines().filter(|l| l.starts_with('!')).map(String::from).collect();
     keep(dir, "ours.txt", Said { warnings, fails: !check.well || !look.well, text })
@@ -145,7 +145,7 @@ const PROFILES: [&str; 2] = ["visual", "general"];
 /// SKILL.md advises.
 fn ask_theirs(shop: &Shop, dir: &Path, p: &Plan) -> Result<Vec<(&'static str, Said)>, String> {
     write(dir, "theirs.sculta", &theirs::shapes(p))?;
-    write(dir, "theirs.jolt", &theirs::script(p, &Setting { engine: "realtime", paths: 1, filter: "off", seed: 1, size: SIZE, strict: true }))?;
+    write(dir, "theirs.jolt", &theirs::script(p, &Setting { engine: "realtime", half: false, paths: 1, filter: "off", seed: 1, size: SIZE, strict: true }))?;
     let shot = shop.run(dir, &line("jolteon eval theirs.jolt --out theirs.png"))?;
     let ask = |profile: &'static str| {
         let shapes = shop.run(dir, &line(&format!("sculta eval --strict --critique --profile {profile} --scene --out theirs.glb theirs.sculta")))?;

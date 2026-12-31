@@ -12,6 +12,10 @@ use std::path::{Path, PathBuf};
 /// clean, and so that nothing is left to be seen even on a second look.
 pub const AIMS: [f64; 2] = [35.0, 40.0];
 
+/// The kind of a picture without the light of the scene. It stands beside others
+/// of its kind only.
+const SHAPES: &str = "shapes";
+
 /// One picture made once.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Run {
@@ -60,8 +64,10 @@ impl Run {
         match way {
             Way::Ours { paths, raw } => (if *raw { "raw" } else { "filtered" }.into(), *paths),
             Way::OurTruth { paths, .. } => ("exact".into(), *paths as f64),
+            Way::OurSketch => ("sketch".into(), 1.0),
+            Way::OurShapes | Way::TheirShapes => (SHAPES.into(), 1.0),
             Way::Theirs(s) if s.engine == "pt" => (format!("pt {}", s.filter), s.paths as f64),
-            Way::Theirs(s) => (s.engine.into(), 1.0),
+            Way::Theirs(_) => (way.name(), 1.0),
         }
     }
 
@@ -75,7 +81,7 @@ impl Run {
             ("kind", t(&self.kind)),
             ("paths", Json::Num(self.paths)),
             ("print", t(&self.print)),
-            ("seconds", n(self.seconds, 2)),
+            ("seconds", n(self.seconds, 4)),
             ("megabytes", n(self.megabytes, 1)),
             ("near", n(self.near, 2)),
             ("light", n(self.shows.light, 3)),
@@ -123,10 +129,19 @@ impl Runs {
         out
     }
 
-    /// What is known of each way in which a side has made a plan's picture,
-    /// with its scene and program as they were last.
+    /// What is known of each way in which a side has made a plan's picture in the
+    /// light of the scene, with that and its program as they were last.
     pub fn known(&self, plan: &str, side: &str) -> Vec<Known> {
-        let mine = || self.all.iter().filter(|r| r.plan == plan && r.side == side);
+        self.of(plan, side, true)
+    }
+
+    /// The same of its pictures of the shapes alone.
+    pub fn shapes(&self, plan: &str, side: &str) -> Vec<Known> {
+        self.of(plan, side, false)
+    }
+
+    fn of(&self, plan: &str, side: &str, lit: bool) -> Vec<Known> {
+        let mine = || self.all.iter().filter(|r| r.plan == plan && r.side == side && (r.kind != SHAPES) == lit);
         let Some(last) = mine().last().map(|r| &r.print) else { return vec![] };
         let mut out: Vec<Known> = vec![];
         for r in mine().filter(|r| r.print == *last) {

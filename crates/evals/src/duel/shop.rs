@@ -16,11 +16,21 @@ pub const SIZE: [usize; 2] = [640, 360];
 /// without it a win of ours would mean nothing.
 const LEARNT: &str = "weights/rtvsd_col_alb_nrm_i8.tza";
 
+/// What takes less than this many processor seconds is done again and again for
+/// so long, and the mean counts: what a program took is told in hundredths only.
+const LONG: f64 = 0.5;
+
 /// One way to make a picture of a scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Way {
     /// Paths per pixel, with our noise filter or without.
     Ours { paths: f64, raw: bool },
+    /// Our sketch, which has light but follows no paths.
+    OurSketch,
+    /// Shapes and colours without the light of the scene, as we draw them and as
+    /// Sculta does.
+    OurShapes,
+    TheirShapes,
     /// The same as it would be without end, by random numbers of its own.
     OurTruth { paths: u32, seed: u32 },
     Theirs(Setting),
@@ -35,24 +45,37 @@ impl Way {
     }
 
     pub fn theirs(engine: &'static str, paths: u32, filter: &'static str) -> Way {
-        Way::Theirs(Setting { engine, paths, filter, seed: SEED, size: SIZE, strict: false })
+        Way::Theirs(Setting { engine, half: false, paths, filter, seed: SEED, size: SIZE, strict: false })
+    }
+
+    /// Jolteon's quickest engine, which works at half the size and enlarges.
+    pub fn their_half() -> Way {
+        Way::Theirs(Setting { engine: "realtime", half: true, paths: 1, filter: "off", seed: SEED, size: SIZE, strict: false })
     }
 
     pub fn their_truth(paths: u32, seed: u32) -> Way {
-        Way::Theirs(Setting { engine: "pt", paths, filter: "off", seed: SEED + 1000 * seed, size: SIZE, strict: false })
+        Way::Theirs(Setting { engine: "pt", half: false, paths, filter: "off", seed: SEED + 1000 * seed, size: SIZE, strict: false })
     }
 
     pub fn side(&self) -> &'static str {
-        if let Way::Theirs(_) = self { "theirs" } else { "ours" }
+        if let Way::Theirs(_) | Way::TheirShapes = self { "theirs" } else { "ours" }
+    }
+
+    /// Whether the light of the scene is in it.
+    pub fn lit(&self) -> bool {
+        !matches!(self, Way::OurShapes | Way::TheirShapes)
     }
 
     /// Short, and good for a file.
     pub fn name(&self) -> String {
         match self {
             Way::Ours { paths, raw } => format!("look-{paths}{}", if *raw { "-raw" } else { "" }),
+            Way::OurSketch => "look-quick".into(),
+            Way::OurShapes => "look-plain".into(),
+            Way::TheirShapes => "sculta".into(),
             Way::OurTruth { paths, seed } => format!("exact-{paths}-{seed}"),
             Way::Theirs(Setting { engine: "pt", paths, filter, seed, .. }) => format!("pt-{paths}-{filter}{}", if *seed == SEED { String::new() } else { format!("-{seed}") }),
-            Way::Theirs(s) => s.engine.into(),
+            Way::Theirs(s) => format!("{}{}", s.engine, if s.half { "-half" } else { "" }),
         }
     }
 }
@@ -90,8 +113,12 @@ impl Shop {
 
     /// Of a scene as a side has it and of the program that shows it: what is
     /// measured holds for these only.
-    pub fn print(&self, p: &Plan, side: &str) -> Result<String, String> {
-        let (scene, program) = if side == "ours" { (ours::film(p), "em") } else { (theirs::script(p, &Setting { engine: "pt", paths: 1, filter: "off", seed: 1, size: SIZE, strict: false }), "jolteon") };
+    pub fn print(&self, p: &Plan, way: &Way) -> Result<String, String> {
+        let (scene, program) = match way {
+            Way::TheirShapes => (theirs::shapes(p) + &theirs::view(p, SIZE), "sculta"),
+            Way::Theirs(_) => (theirs::script(p, &Setting { engine: "pt", half: false, paths: 1, filter: "off", seed: 1, size: SIZE, strict: false }), "jolteon"),
+            _ => (ours::film(p), "em"),
+        };
         let program = self.programs.join(program);
         let bytes = fs::read(&program).map_err(|e| format!("{}: {e}", program.display()))?;
         Ok(format!("{:016x}", hash::combine64(hash::bytes64(scene.as_bytes()), hash::bytes64(&bytes))))
@@ -99,7 +126,7 @@ impl Shop {
 
     /// A picture that is made only once for a scene and a program.
     pub fn kept(&self, p: &Plan, way: &Way) -> Result<PathBuf, String> {
-        let path = self.out.join("truth").join(format!("{}-{}-{}.png", p.name, way.name(), self.print(p, way.side())?));
+        let path = self.out.join("truth").join(format!("{}-{}-{}.png", p.name, way.name(), self.print(p, way)?));
         if !path.exists() {
             fs::create_dir_all(path.parent().expect("has a folder")).map_err(|e| format!("{}: {e}", path.display()))?;
             eprintln!("{}: {} {}, which takes minutes", p.name, way.side(), way.name());
@@ -123,24 +150,40 @@ impl Shop {
                 let strict = if set.strict { None } else { Some("--no-strict".into()) };
                 ["jolteon", "eval", &script, "--out", &png].map(String::from).into_iter().chain(strict).collect()
             }
+            Way::TheirShapes => {
+                write("theirs.sculta", &theirs::shapes(p))?;
+                write("view.json", &theirs::view(p, SIZE))?;
+                ["sculta", "render", "--scene", "--camera", "view.json", "--out", &png, "theirs.sculta"].map(String::from).into()
+            }
             _ => {
                 write("ours.em", &ours::film(p))?;
-                let (paths, more) = match way {
-                    Way::OurTruth { paths, seed } => (paths.to_string(), vec!["--exact".to_string(), seed.to_string()]),
-                    Way::Ours { paths, raw: true } => (paths.to_string(), vec!["--raw".into()]),
-                    Way::Ours { paths, .. } => (paths.to_string(), vec![]),
-                    Way::Theirs(_) => unreachable!("handled above"),
+                let how = match way {
+                    Way::OurTruth { paths, seed } => format!("--spp {paths} --exact {seed}"),
+                    Way::Ours { paths, raw } => format!("--spp {paths}{}", if *raw { " --raw" } else { "" }),
+                    Way::OurSketch => "--quick".into(),
+                    Way::OurShapes => "--plain".into(),
+                    Way::Theirs(_) | Way::TheirShapes => unreachable!("handled above"),
                 };
-                ["em", "look", "ours.em", "--size", &size, "--spp", &paths, "-o", &png].map(String::from).into_iter().chain(more).collect()
+                ["em", "look", "ours.em", "--size", &size, "-o", &png].into_iter().chain(how.split(' ')).map(String::from).collect()
             }
         };
         let _ = fs::remove_file(dir.join(&png));
-        let took = self.run(&dir, &line)?;
+        let mut took = self.run(&dir, &line)?;
+        if took.seconds < LONG {
+            took.seconds = self.mean(&dir, &line, (LONG / took.seconds.max(0.01)).ceil())?;
+        }
         let path = dir.join(png);
         if !path.exists() {
             return Err(format!("{}: {} made no picture:\n{}", p.name, line.join(" "), took.said));
         }
         Ok((path, took))
+    }
+
+    /// Processor seconds of one run out of so many, one after the other in one box.
+    fn mean(&self, dir: &Path, line: &[String], times: f64) -> Result<f64, String> {
+        let again = format!("i=0; while [ $i -lt {times} ]; do \"$@\"; i=$((i + 1)); done");
+        let all: Vec<String> = ["sh", "-c", &again, "sh"].map(String::from).into_iter().chain(line.iter().cloned()).collect();
+        Ok(self.run(dir, &all)?.seconds / times)
     }
 
     /// Run a program in a folder.
