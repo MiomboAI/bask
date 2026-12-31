@@ -109,6 +109,11 @@ pub struct Row {
     next: Known,
 }
 
+/// Bytes that so many corners and pieces take while they wait for their rows.
+pub fn bytes(corners: usize, pieces: usize) -> usize {
+    corners * size_of::<Corner>() + pieces * size_of::<Waiting>()
+}
+
 impl Raster {
     /// For a picture of `w` by `h` pixels.
     pub fn new(w: usize, h: usize) -> Raster {

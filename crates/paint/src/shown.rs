@@ -52,18 +52,23 @@ impl Shown<'_> {
     }
 }
 
+/// Everything that `scene` has a surface of, wherever it is.
+pub fn there(scene: &Scene) -> impl Iterator<Item = &Item> {
+    // What a film only has as a picture around it is there like everything else.
+    let around = match &scene.env {
+        Env::Backdrop(b) => &b.scene.items[..],
+        _ => &[],
+    };
+    scene.items.iter().chain(around).filter(|i| !i.off_camera && !i.shape.mesh.p.is_empty())
+}
+
 /// Everything of `scene`, and of the bodies that its `clouds` have, that is in a picture `w` by `h` pixels large from `view`, what
 /// comes nearest last. If there is a plane, given by a direction and how far from the origin it lies in that, whatever is on the
 /// same side of it as who looks is taken away.
 pub fn shown<'a>(scene: &'a Scene, clouds: &'a [Item], view: &View, plane: Option<(V3, f32)>, w: usize, h: usize) -> Vec<Shown<'a>> {
     let plate = Plate::new(*view, w, h);
     let plane = plane.map(|(way, at)| if view.is_before(way, at) { (way, at) } else { (-way, -at) });
-    // What a film only has as a picture around it is there like everything else.
-    let around = match &scene.env {
-        Env::Backdrop(b) => &b.scene.items[..],
-        _ => &[],
-    };
-    let there = scene.items.iter().chain(around).chain(clouds).filter(|i| !i.off_camera && !i.shape.mesh.p.is_empty());
+    let there = there(scene).chain(clouds.iter().filter(|i| !i.off_camera && !i.shape.mesh.p.is_empty()));
     let few = LazyCell::new(|| Few::new(scene.items.iter().filter(|i| !i.shape.mesh.p.is_empty()).map(|i| (i.shape.clone(), i.xf[0]))));
     // Copies of a thing have their materials at the same places.
     let mut asked = HashMap::new();

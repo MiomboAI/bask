@@ -2,6 +2,7 @@
 
 use crate::args::Args;
 use crate::bench::go_near;
+use crate::memory;
 use crate::page::Page;
 use crate::phrase::{short, size};
 use crate::sheet::{ABREAST, ALONE};
@@ -80,6 +81,7 @@ fn page(source: &Source, args: &Args, sides: &[Side], moments: Vec<(usize, Vec<f
                 let shapes = film.shapes(s, t, &mut cache, sees).map_err(|e| source.report(e))?;
                 // What the camera has in focus is what one wants to look into.
                 let (view, style) = (view(&shapes.scene), style(plane(args, s, shapes.subject(), || extent(&shapes.scene, &Xf::ID))?));
+                memory::holds_things(Painter::weight(&shapes.scene, view, w, h))?;
                 let mut painter = Painter::new(&shapes.scene, view, &style, w, h);
                 if args.on("names") {
                     painter.name(&shapes.things(), &shapes.scene, view, &style);
@@ -97,6 +99,7 @@ fn page(source: &Source, args: &Args, sides: &[Side], moments: Vec<(usize, Vec<f
                     return Err(format!("shot {} has nothing in it but a place; --plain shows that", s + 1));
                 }
                 shown = format!("{shown} ({})", size(&of.all.size().to_array()));
+                memory::holds_things(of.weight(&shapes.scene))?;
                 let names = if args.on("names") { shapes.things() } else { vec![] };
                 of.painters(&shapes.scene, &style(plane(args, s, of.all.center(), || of.all)?), &names)
             };

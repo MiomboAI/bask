@@ -136,6 +136,11 @@ impl Sides {
         self.views.iter().map(|v| v.1.leeway(b, self.w, self.h)).fold(f32::INFINITY, f32::min)
     }
 
+    /// How much memory the things of `scene` take in all these pictures, in bytes.
+    pub fn weight(&self, scene: &Scene) -> usize {
+        self.views.iter().map(|v| Painter::weight(scene, v.1, self.w, self.h)).sum()
+    }
+
     /// The pictures, in the order in which the sides were given, each with its name and a scale below it, and with those of `things`.
     pub fn painters(&self, scene: &Scene, style: &Style, things: &[(String, Aabb)]) -> Vec<Painter> {
         self.views.iter().map(|(side, view)| {

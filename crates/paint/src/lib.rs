@@ -31,9 +31,9 @@ use clouds::clouds;
 use ink::{dim, strength, Paints, BYTES};
 use marks::Mark;
 use numbers::numbers;
-use raster::{Raster, Row};
+use raster::{bytes, Raster, Row};
 use shadow::Shadow;
-use shown::{shown, DEEP};
+use shown::{shown, there, DEEP};
 use std::array::from_fn;
 use std::ops::Range;
 use tones::{Look, NOWHERE};
@@ -74,6 +74,14 @@ pub struct Painter {
 }
 
 impl Painter {
+    /// How much memory the things of `scene` take in such a picture, in bytes. A film has a tree once, however many stand in it;
+    /// here each has corners of its own.
+    pub fn weight(scene: &Scene, view: View, w: usize, h: usize) -> usize {
+        let plate = Plate::new(view, w, h);
+        let seen = there(scene).filter(|i| plate.sees(&i.shape.bounds().transformed(&i.xf[0])).is_some());
+        seen.map(|i| bytes(i.shape.mesh.p.len(), i.shape.mesh.tri.len() / 2)).sum()
+    }
+
     /// Get ready to paint what `scene` has in it, seen from `view`, `w` by `h` pixels large.
     pub fn new(scene: &Scene, view: View, style: &Style, w: usize, h: usize) -> Painter {
         let mut faces = vec![];
@@ -341,6 +349,15 @@ mod tests {
         }
         assert!(row(5)[42..118].iter().all(|c| is_ink(*c)) && row(85)[42..118].iter().all(|c| is_ink(*c)), "{:?} {:?}", row(5), row(85));
         assert!(all[..4 * W].iter().chain(&all[86 * W..]).all(|c| *c == all[0]));
+    }
+
+    #[test]
+    fn only_what_is_in_the_picture_needs_memory() {
+        let at = |z: f32| thing(cube(10.0), Xf::translate(V3::Z * z), RED);
+        let of = |items: Vec<Item>| Painter::weight(&Scene { items, ..Scene::default() }, from(60.0), W, H);
+        let one = of(vec![at(0.0)]);
+        assert!(one > 0 && of(vec![at(0.0), at(-90.0)]) == 2 * one, "every copy has its own corners");
+        assert_eq!(of(vec![at(0.0), at(200.0), Item { off_camera: true, ..at(0.0) }]), one, "one is behind the camera, and one it does not see");
     }
 
     #[test]

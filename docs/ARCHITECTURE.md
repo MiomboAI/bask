@@ -588,6 +588,10 @@ Names stand on what is large enough for them, beside the rest, and never over on
 `em check` tells. Letters are strokes laid over the finished rows (`marks`). A clear ground comes from painting twice, on black and
 on white: what differs is what is clear.
 
+Here every tree of a wood has corners of its own, and they all wait in memory until their rows are painted. A hundred thousand of
+them would take 90 GB, so what is in the picture is counted first (`Painter::weight`), and refused if there is no room for it. To
+lay things out only when the first of their rows comes would do without that.
+
 Making shapes as fine as a film has them would take much longer than painting them. So `Film::shapes` lays a film out twice.
 At first every surface is within 2 mm of its place: that tells where the camera goes and how near everything is. Then
 whatever would show to be off its place is made again, each statement with a leeway of a quarter of a pixel where it comes
