@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn a_bent_wire_has_two_smooth_faces_between_the_halves_of_two_balls() {
         let path: Vec<(V3, f32)> = (0..60).map(|k| 0.05 * k as f32).map(|t| (v3(t.cos(), 0.2 * t, t.sin()), 0.12)).collect();
-        let r = alone(shapes::tube(&path, 1.0, 12));
+        let r = alone(shapes::tube(&path, 1.0, 12, 0.0));
         let solid = r.all("MANIFOLD_SOLID_BREP").next().unwrap();
         assert_eq!(kinds(&r, solid), [("B_SPLINE_SURFACE_WITH_KNOTS".into(), true, 2), ("SPHERICAL_SURFACE".into(), true, 2)]);
         // Half a ball has a pole in its middle: one on an edge is nowhere for certain.

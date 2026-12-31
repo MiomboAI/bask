@@ -186,6 +186,7 @@ impl Pass<'_> {
         }
         match i.op {
             Op::Un(u) => match u {
+                Un::Slow => each!(g => a[g].get()),
                 Un::Neg => each!(g => Bounds::new(-a[g].get().hi, -a[g].get().lo)),
                 Un::Abs => each!(g => a[g].get().abs()),
                 Un::Floor => each!(g => self.floor(a[g].get(), g)),

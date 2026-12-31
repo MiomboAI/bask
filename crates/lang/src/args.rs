@@ -622,7 +622,7 @@ impl Builder<'_> {
             return err(*span, format!("{r} of what? {}", self.no_such(&w, "object", l.names.keys())));
         }
         let place = MEASURES.iter().map(|m| m.0).chain(WORKS.iter().map(|m| m.0)).chain(["at", "with", "loose", "push", "bounce"]).chain(RELATIONS.iter().copied());
-        let made = self.lib.mats.keys().chain(self.lib.mods.keys()).map(|s| s.as_str()).chain(COLORS.iter().map(|c| c.0));
+        let made = self.lib.mats.keys().chain(self.lib.mods.keys()).chain(COLORS.iter().map(|c| c.0));
         err(*span, unknown(l.head, &w, l.want.iter().map(|p| p.0.as_str()), place.chain(made)))
     }
 

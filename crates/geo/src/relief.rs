@@ -431,17 +431,17 @@ impl Mesh {
     /// Bend the shape as a whole. `f` gives the new place of a point and how
     /// it changes along x, y and z.
     pub fn warp(&mut self, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync) {
-        self.bend(f, Detail::of(self.bounds().size().len(), [32.0, 400.0, 2000.0]));
+        self.reshape(f, Detail::of(self.bounds().size().len(), [32.0, 400.0, 2000.0]));
     }
 
     /// The same for what has creases. An edge that runs across one makes it
     /// look sawn, so those are short, but half a millimetre will do.
     pub fn fold(&mut self, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync) {
         let detail = Detail::of(self.bounds().size().len(), [32.0, 900.0, 8000.0]);
-        self.bend(f, Detail { fine: detail.fine.max(0.04), error: detail.error.max(0.0025), ..detail });
+        self.reshape(f, Detail { fine: detail.fine.max(0.04), error: detail.error.max(0.0025), ..detail });
     }
 
-    fn bend(&mut self, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync, detail: Detail) {
+    fn reshape(&mut self, f: impl Fn(&Sites) -> Vec<[V3; 4]> + Sync, detail: Detail) {
         let mut r = Refiner::new(self);
         r.follow(detail, &|s: &Sites| f(s).into_iter().map(|w| w[0]).collect());
         let itself: Vec<[u32; 2]> = (0..r.m.p.len() as u32).map(|i| [i, i]).collect();

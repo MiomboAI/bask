@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn a_wire_that_crosses_its_own_way_goes_through_itself() {
         let loop_at = |high: f32| (0..=60).map(|k| k as f32 * 0.1).map(|a| (v3(3.0 * a.sin(), high * a, 2.0 * (2.0 * a).sin()), 0.3)).collect::<Vec<_>>();
-        let of = |high| of(&[shapes::tube(&loop_at(high), 1.0, 12)]).map(|o| (o.solids, o.more / o.filled)).unwrap();
+        let of = |high| of(&[shapes::tube(&loop_at(high), 1.0, 12, 0.0)]).map(|o| (o.solids, o.more / o.filled)).unwrap();
         assert!(of(0.0).0 == 0 && of(0.0).1 > 5e-3 && of(0.0).1 < 5e-2, "{:?}", of(0.0));
         assert_eq!(of(0.3), (0, 0.0), "it passes above itself");
     }

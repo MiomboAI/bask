@@ -223,6 +223,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::shapes;
     use em_base::v3;
+    use std::collections::HashMap;
 
     /// Every corner gets the normal of the faces around it that it goes on into, however
     /// many vertices there are in its place, and corners share a vertex where they share that.
