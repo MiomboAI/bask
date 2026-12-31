@@ -196,8 +196,7 @@ impl Index {
     /// Packet `k` of a still mesh against a ray: `(hit, t, u, v)`.
     #[inline(always)]
     fn test_still(&self, k: u32, r: &Ray) -> (Mx8, Fx8, Fx8, Fx8) {
-        let t = &self.tris[k as usize];
-        meet([t.v0, t.e1, t.e2], r)
+        test_tri8_ref(&self.tris[k as usize], r)
     }
 
     /// Packet `k` of a deforming mesh against a ray at shutter time `s`.
@@ -350,6 +349,26 @@ impl Index {
         let s = Fx8::splat(s);
         self.bvh.any(ray, |k| fetch(&self.tris[k as usize]), |k| self.test_deforming(k, ray, s).0.any())
     }
+}
+
+#[inline(always)]
+fn test_tri8_ref(tri: &Tri8, r: &Ray) -> (Mx8, Fx8, Fx8, Fx8) {
+    let d = V3x8::splat(r.d);
+    let p = d.cross(tri.e2);
+    let det = tri.e1.dot(p);
+    let inv = det.recip();
+    let s = V3x8::splat(r.o) - tri.v0;
+    let u = s.dot(p) * inv;
+    let q = s.cross(tri.e1);
+    let v = d.dot(q) * inv;
+    let t = tri.e2.dot(q) * inv;
+    // A hair of tolerance keeps shared edges closed.
+    let lo = Fx8::splat(-1e-6);
+    let m = lo.le(u) & lo.le(v) & (u + v).le(Fx8::splat(1.000_001))
+        & Fx8::splat(r.tmin).lt(t)
+        & t.lt(Fx8::splat(r.tmax))
+        & Fx8::zero().lt(det.abs());
+    (m, t, u, v)
 }
 
 /// Eight triangles, each by its first corner and both edges from there, against
@@ -763,6 +782,24 @@ impl World {
     }
 
     #[inline(always)]
+    fn to_local_at(&self, i: u32, hot: &HotItem, r: &Ray, s: f32) -> Ray {
+        // Transform directly from `&hot.inv0` on still items to avoid copying
+        // the 48-byte `Xf` onto the stack before reading its columns back.
+        match hot.motion {
+            Motion::Still => to_local(r, &hot.inv0),
+            Motion::Sways => {
+                let inv = hot.inv0.lerp(&self.sway_inv[i as usize], s);
+                to_local(r, &inv)
+            }
+            Motion::Turns => {
+                let inv = self.inv_turns(i, s);
+                to_local(r, &inv)
+            }
+        }
+    }
+
+    #[cfg(test)]
+    #[inline(always)]
     fn inv_at(&self, i: u32, hot: &HotItem, s: f32) -> Xf {
         match hot.motion {
             Motion::Still => hot.inv0,
@@ -826,7 +863,7 @@ impl World {
     fn test(&self, i: u32, r: &mut Ray, s: f32, best: &mut Hit) {
         let hot = &self.hot[i as usize];
         let Some(index) = &hot.index else { return };
-        let mut local = to_local(r, &self.inv_at(i, hot, s));
+        let mut local = self.to_local_at(i, hot, r, s);
         let (hit, steps) = index.hit(&mut local, s);
         best.steps += steps as f32;
         if let Some((u, v, tri)) = hit {
@@ -898,7 +935,7 @@ impl World {
     pub fn hit_item(&self, ray: Ray, s: f32, item: u32) -> Hit {
         let hot = &self.hot[item as usize];
         let Some(index) = &hot.index else { return Hit::MISS };
-        let mut local = to_local(&ray, &self.inv_at(item, hot, s));
+        let mut local = self.to_local_at(item, hot, &ray, s);
         let (hit, steps) = index.hit(&mut local, s);
         let hit = hit.map_or(Hit::MISS, |(u, v, tri)| Hit { t: local.tmax, u, v, tri, item, ..Hit::MISS });
         Hit { steps: steps as f32, ..hit }
@@ -927,7 +964,7 @@ impl World {
                     return false;
                 }
                 let hot = &self.hot[i as usize];
-                hot.index.as_deref().is_some_and(|index| index.blocked(&to_local(&ray, &self.inv_at(i, hot, s)), s))
+                hot.index.as_deref().is_some_and(|index| index.blocked(&self.to_local_at(i, hot, &ray, s), s))
             })
         } else {
             self.meets_with_moving(still, &ray, s, &counts)
@@ -942,13 +979,13 @@ impl World {
                 return false;
             }
             let hot = &self.hot[i as usize];
-            hot.index.as_deref().is_some_and(|index| index.blocked(&to_local(ray, &self.inv_at(i, hot, s)), s))
+            hot.index.as_deref().is_some_and(|index| index.blocked(&self.to_local_at(i, hot, ray, s), s))
         }) || self.moving.any_slabs(&slabs, ray, s, self.soon(), |i| {
             if !counts(i) {
                 return false;
             }
             let hot = &self.hot[i as usize];
-            hot.index.as_deref().is_some_and(|index| index.blocked(&to_local(ray, &self.inv_at(i, hot, s)), s))
+            hot.index.as_deref().is_some_and(|index| index.blocked(&self.to_local_at(i, hot, ray, s), s))
         })
     }
 
@@ -980,8 +1017,12 @@ impl World {
             let i = same[0].item;
             let hot = &self.hot[i as usize];
             let Some(index) = hot.index.as_deref() else { return false };
-            let local = to_local(&ray, &self.inv_at(i, hot, s));
-            same.iter().any(|p| index.test(p.number, &local, s).0.any())
+            let local = self.to_local_at(i, hot, &ray, s);
+            if index.moves.is_empty() {
+                same.iter().any(|p| index.test_still(p.number, &local).0.any())
+            } else {
+                same.iter().any(|p| index.test(p.number, &local, s).0.any())
+            }
         })
     }
 }
@@ -1300,6 +1341,7 @@ mod tests {
             Placed::new(ball, base, Xf::rotate(V3::Z, 0.8) * base),
         ];
         let w = World::new(items);
+        let ray = Ray { o: v3(1.5, -0.7, 2.3), d: v3(-0.4, 0.8, -0.5).norm(), tmin: 1e-4, tmax: 25.0 };
         for (i, it) in w.items.iter().enumerate() {
             assert_eq!(w.no_shadow(i as u32), it.no_shadow);
             let hot = &w.hot[i];
@@ -1307,6 +1349,10 @@ mod tests {
                 let got = w.inv_at(i as u32, hot, s);
                 let want = it.inv_at(s);
                 assert_eq!(got, want);
+                let got_ray = w.to_local_at(i as u32, hot, &ray, s);
+                let want_ray = to_local(&ray, &want);
+                assert_eq!(got_ray.o, want_ray.o);
+                assert_eq!(got_ray.d, want_ray.d);
             }
         }
     }
