@@ -123,34 +123,59 @@ impl Bvh8 {
 
     /// The same if plane `k` of the boxes in node `n` is at `plane(n, k)`.
     #[inline(always)]
-    pub(super) fn pass(&self, w: &Wedge, far: &mut f32, plane: impl Fn(usize, usize) -> Fx8, soon: impl Fn(u32), mut leaf: impl FnMut(u32, &mut f32)) {
-        let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch(&self.nodes[c as usize]) };
-        let sides = w.sides.map(|s| s.reach(true, &self.bounds));
-        let ahead = w.ahead.reach(false, &self.bounds);
-        let mut stack: Stack<(u32, f32), STACK> = Stack::default();
-        if !self.nodes.is_empty() {
-            stack.push((0, f32::NEG_INFINITY));
+    pub(super) fn pass(&self, w: &Wedge, far: &mut f32, plane: impl Fn(usize, usize) -> Fx8, soon: impl Fn(u32), leaf: impl FnMut(u32, &mut f32)) {
+        pass_nodes(
+            self.nodes.len(),
+            &self.bounds,
+            w,
+            far,
+            plane,
+            |n| &self.nodes[n].child,
+            |n| fetch(&self.nodes[n]),
+            soon,
+            leaf,
+        );
+    }
+}
+
+#[inline(always)]
+pub(super) fn pass_nodes<'a>(
+    len: usize,
+    bounds: &Aabb,
+    w: &Wedge,
+    far: &mut f32,
+    plane: impl Fn(usize, usize) -> Fx8,
+    children: impl Fn(usize) -> &'a [u32; super::WIDE],
+    fetch_node: impl Fn(usize),
+    soon: impl Fn(u32),
+    mut leaf: impl FnMut(u32, &mut f32),
+) {
+    let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch_node(c as usize) };
+    let sides = w.sides.map(|s| s.reach(true, bounds));
+    let ahead = w.ahead.reach(false, bounds);
+    let mut stack: Stack<(u32, f32), STACK> = Stack::default();
+    if len != 0 {
+        stack.push((0, f32::NEG_INFINITY));
+    }
+    while let Some((cur, near)) = stack.pop() {
+        if near > *far {
+            continue;
         }
-        while let Some((cur, near)) = stack.pop() {
-            if near > *far {
-                continue;
-            }
-            if cur & LEAF != 0 {
-                leaf(cur & !LEAF, far);
-                continue;
-            }
-            let plane = |k: usize| plane(cur as usize, k);
-            let within = sides.iter().fold(Mx8::splat(true), |m, s| m & s.of(plane).ge(Fx8::zero()));
-            let near = ahead.of(plane);
-            let mut hit = (within & near.le(Fx8::splat(*far))).bits();
-            let (t, base, child) = (near.to_array(), stack.len(), &self.nodes[cur as usize].child);
-            while hit != 0 {
-                let i = hit.trailing_zeros() as usize;
-                hit &= hit - 1;
-                stack.push((child[i], t[i]));
-                soon(child[i]);
-                stack.sink(base, |a, b| a.1 > b.1);
-            }
+        if cur & LEAF != 0 {
+            leaf(cur & !LEAF, far);
+            continue;
+        }
+        let plane = |k: usize| plane(cur as usize, k);
+        let within = sides.iter().fold(Mx8::splat(true), |m, s| m & s.of(plane).ge(Fx8::zero()));
+        let near = ahead.of(plane);
+        let mut hit = (within & near.le(Fx8::splat(*far))).bits();
+        let (t, base, child) = (near.to_array(), stack.len(), children(cur as usize));
+        while hit != 0 {
+            let i = hit.trailing_zeros() as usize;
+            hit &= hit - 1;
+            stack.push((child[i], t[i]));
+            soon(child[i]);
+            stack.sink(base, |a, b| a.1 > b.1);
         }
     }
 }

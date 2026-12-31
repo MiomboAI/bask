@@ -37,7 +37,7 @@ impl Lines {
 
 /// Lines prepared for tests against the boxes of a node. They are in a box from
 /// where their own near side has passed each of its planes until the far side has.
-struct Sides {
+pub(super) struct Sides {
     /// By plane as in `Node::b`: where the side starts that meets it, one over how
     /// far that side gets, and whether lines are in the box after it or before.
     from: [Fx8; 6],
@@ -46,7 +46,7 @@ struct Sides {
 }
 
 impl Sides {
-    fn new(l: &Lines) -> Sides {
+    pub(super) fn new(l: &Lines) -> Sides {
         // The lower planes meet the upper sides, and the other way round.
         let side = |k: usize| if k % 2 == 0 { (l.from.hi[k / 2], l.to.hi[k / 2]) } else { (l.from.lo[k / 2], l.to.lo[k / 2]) };
         let way = |k: usize| {
@@ -62,7 +62,7 @@ impl Sides {
 
     /// The boxes in which lines may be, one bit each. `plane(k)` is `Node::b[k]`.
     #[inline(always)]
-    fn cross(&self, plane: impl Fn(usize) -> Fx8) -> u32 {
+    pub(super) fn cross(&self, plane: impl Fn(usize) -> Fx8) -> u32 {
         let (mut near, mut far) = (Fx8::splat(-HAIR), Fx8::splat(1.0 + HAIR));
         for k in 0..6 {
             let at = (plane(k) - self.from[k]) * self.per[k];

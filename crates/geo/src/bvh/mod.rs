@@ -64,6 +64,19 @@ impl Slabs {
         Slabs { o: V3x8::splat(r.o * inv), inv: V3x8::splat(inv), near, tmin: Fx8::splat(r.tmin) }
     }
 
+    /// Scalar AABB overlap check using the ray's precomputed inverse direction.
+    #[inline(always)]
+    pub(super) fn hits_bounds(&self, b: &Aabb, tmin: f32, tmax: f32) -> bool {
+        let inv = self.inv.lane(0);
+        let o = self.o.lane(0);
+        let t0 = b.lo * inv - o;
+        let t1 = b.hi * inv - o;
+        let near = t0.min(t1).max_comp().max(tmin);
+        let f = t0.max(t1);
+        let far = f.x.min(f.y).min(f.z) * 1.000_000_5;
+        near <= far.min(tmax)
+    }
+
     /// Children the ray crosses before `tmax`, one bit each, and the
     /// distances at which it enters them. `plane(k)` is `Node::b[k]`.
     #[inline(always)]
