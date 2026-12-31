@@ -41,7 +41,8 @@ fn kind(out: &str) -> Result<Kind, String> {
 fn moment(film: &Film, shots: Vec<usize>, at: Option<f32>) -> Option<(usize, f32)> {
     let filmed = shots.into_iter().filter(|s| at.is_some() || !film.shots[*s].card).collect();
     let (shot, times) = moments(film, filmed, at.map(|t| vec![t])).into_iter().next()?;
-    (!film.shots[shot].card).then(|| (shot, times[0]))
+    // Before a shot begins and after it ends there is nothing that anybody sees.
+    (!film.shots[shot].card).then(|| (shot, times[0].clamp(0.0, film.shots[shot].dur)))
 }
 
 pub fn save(args: &Args) -> Result<(), String> {
@@ -186,6 +187,8 @@ mod tests {
         assert_eq!(moment(&film, all(), Some(4.5)), Some((2, 0.5)));
         assert_eq!(moment(&film, vec![2], Some(0.5)), Some((2, 0.5)));
         assert_eq!(moment(&film, all(), Some(1.0)), None, "only letters are there then");
+        // What moves would be where nobody has filmed it.
+        assert_eq!((moment(&film, all(), Some(99.0)), moment(&film, vec![1], Some(-3.0))), (Some((2, 3.0)), Some((1, 0.0))));
     }
 
     #[test]
