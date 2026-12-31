@@ -73,7 +73,11 @@ fn a_nut_turns_on_its_bolt() {
 fn what_cannot_turn_is_told() {
     let told = |s: &str| Film::compile(&format!("void\n{s}\nshot 1s")).expect("compiles").proofread().iter().map(|e| e.msg.clone()).collect::<Vec<_>>().join("; ");
     for (line, what) in [
-        ("cog 4 2 .5", "a wheel that turns another has 6 teeth or more"),
+        ("cog 4 2 .5", "a wheel that turns another has 6 to 240 teeth, not 4"),
+        ("cog 60 6 .5 mate 3", "6 to 240 teeth, not 3"),
+        // With fewer teeth than it should have it would not fit what it runs in.
+        ("gear 300 30", "gear cannot be made like this: a wheel that turns another has 6 to 240 teeth, not 300"),
+        ("ringgear 60 6 mate 5", "6 to 240 teeth, not 5"),
         ("cog 20 2 .5 hole 1.9", "hole 1.9 reaches the teeth: 1.73 is the most there"),
         ("cog 20 2 .5 mate 20", "a wheel of 20 teeth does not turn in a ring of 20"),
         ("ringgear 30 3 mate 40", "ringgear cannot be made like this: a wheel of 40 teeth does not turn in a ring of 30"),

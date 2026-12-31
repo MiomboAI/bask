@@ -1,6 +1,6 @@
 //! Built-in shapes: toothed wheels and screw threads.
 
-use crate::prims::{Prim, D::*};
+use crate::prims::{Args, Prim, D::*};
 use crate::sizes::told;
 use em_geo::gears::Wheel;
 use em_geo::threads::Thread;
@@ -11,6 +11,16 @@ const FEWEST: usize = 6;
 const MOST: usize = 240;
 /// Turns of a thread.
 const TURNS: f32 = 500.0;
+
+/// How many teeth `n` says there are. Another wheel has to fit them, so a gear of
+/// the library does not give way here as it does with its sizes.
+fn teeth_of(a: &Args, n: &str) -> Result<usize, String> {
+    let k = a.num(n).round();
+    if (FEWEST as f32..=MOST as f32).contains(&k) {
+        return Ok(k as usize);
+    }
+    Err(format!("a wheel that turns another has {FEWEST} to {MOST} teeth, not {}", told(k)))
+}
 
 pub const MACHINES: &[Prim] = &[
     Prim {
@@ -23,19 +33,16 @@ pub const MACHINES: &[Prim] = &[
         params: &[("teeth", Req), ("radius", Req), ("height", Req), ("hole", Holes), ("mate", Much(0.0)), ("rim", Much(0.0)), ("play", Much(0.0)), ("round", Much(0.0))],
         points: false,
         make: |a| {
-            let (teeth, r, mate) = (a.count("teeth", MOST)?, a.num("radius"), a.count("mate", MOST)?);
-            if a.asked && (teeth < FEWEST || mate > 0 && mate < FEWEST) {
-                return Err(format!("a wheel that turns another has {FEWEST} teeth or more"));
-            }
-            let (teeth, h, round) = (teeth.max(FEWEST), a.num("height"), a.num("round"));
+            let (teeth, r) = (teeth_of(a, "teeth")?, a.num("radius"));
+            let (h, round) = (a.num("height"), a.num("round"));
             let (tight, play) = (Wheel { teeth, r, play: 0.0 }, a.num("play"));
             if a.asked && play > tight.loosest() {
                 return Err(format!("play {} takes more than half of each tooth: {} is the most there", told(play), told(tight.loosest())));
             }
             let whole = Wheel { play: play.min(tight.loosest()), ..tight };
             let circle = |r: f32| (0..256).map(|i| TAU * i as f32 / 256.0).map(|a| (r * a.sin(), r * a.cos())).collect::<Vec<_>>();
-            if mate > 0 {
-                let mate = mate.max(FEWEST);
+            if a.on("mate") {
+                let mate = teeth_of(a, "mate")?;
                 let runs = Wheel { teeth: mate, r: r * mate as f32 / teeth as f32, ..whole };
                 let inside = runs.ring(teeth).ok_or_else(|| format!("a wheel of {mate} teeth does not turn in a ring of {teeth}"))?;
                 return a.pierced(&circle(2.0 * r - whole.ground() + a.num("rim")), Some(inside), h, round);
