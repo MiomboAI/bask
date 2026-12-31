@@ -2,10 +2,11 @@
 //!
 //! `optics` and `glare` are what lens and film base do to the light, `sensor`
 //! is what photosites see of it, `burnt` and `grain` are the texture of either,
-//! `print` is the response.
+//! `print` is the response, `crisp` what a camera makes of its own picture after that.
 
 mod around;
 mod burnt;
+mod crisp;
 mod glare;
 mod grain;
 mod lines;
@@ -69,6 +70,7 @@ fn finish(px: &mut [V3], w: usize, h: usize, e: &Exposure, cam: &Camera, look: &
             });
         }
     }
+    crisp::sharpen(px, w, look.sharpen * cam.make.crisp);
 }
 
 /// Darken a finished picture towards black, evenly to the eye.

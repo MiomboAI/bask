@@ -162,6 +162,9 @@ pub struct Look {
     pub ghost: f32,
     /// Darkening of the corners, 1 as the angle of view demands.
     pub vignette: f32,
+    /// How much a camera sharpens the finished picture, 1 as those for snapshots do when they are
+    /// sold and 0, as in the cinema, not at all.
+    pub sharpen: f32,
 }
 
 impl Default for Look {
@@ -184,6 +187,7 @@ impl Default for Look {
             halation: 0.35,
             ghost: 0.0,
             vignette: 0.6,
+            sharpen: 0.0,
         }
     }
 }

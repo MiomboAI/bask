@@ -58,6 +58,8 @@ pub struct Make {
     /// shine to one side and to the other, and how many of them gather light into a crescent.
     pub uneven: f32,
     pub crescents: f32,
+    /// How strongly the camera that it is on sharpens its pictures, 1 as most do.
+    pub crisp: f32,
     /// Red and blue: how far behind green they meet, how much larger their image is,
     /// and how far it is aside, in half-widths of the picture.
     pub axial: [f32; 2],
@@ -104,6 +106,7 @@ impl Default for Make {
             edged: [0.0; 3],
             zone: 0.0,
             uneven: 1.0,
+            crisp: 1.0,
             crescents: 0.0,
             axial: [1.0; 2],
             lateral: [1.0; 2],
@@ -228,6 +231,8 @@ impl Make {
         // more light than the rest.
         let mut all_around = Rng::new(combine(0x7269_6d73, n));
         let zone = if all_around.f() < 0.18 { 0.25 + 0.4 * all_around.f() } else { (0.08 * all_around.gauss()).clamp(-0.2, 0.2) };
+        // Every maker of cameras sharpens in its own way.
+        let crisp = 1.5f32.powf(Rng::new(combine(0x6361_6d65, n)).gauss()).clamp(0.4, 2.0);
         let mut size = Rng::new(combine(0x7369_7a65, n));
         let smaller = match size.f() {
             f if f < 0.3 => 1.0,
@@ -268,6 +273,7 @@ impl Make {
             zone,
             uneven,
             crescents,
+            crisp,
             axial,
             lateral: [larger + 0.4 * r.gauss(), larger + 0.4 * r.gauss()],
             aside: [aside, aside.map(|v| -0.8 * v)],

@@ -202,6 +202,7 @@ straight that says no place.
 sensor in place of film: crisp, white where it is full, with noise for grain. Leanings `moody
 bright soft punchy faded warm cool mono clean`, `contrast 1.2` and `saturation .8` (1
 is neutral), and `grain bloom halation ghost vignette` with a value (1 is plenty).
+`sharpen 1` makes it as crisp as cameras for snapshots do, `2` twice so; unsaid, nothing does.
 `white 5600K` is the light that comes out white (daylight; lamps have 2700K). `ev100
 12` is the brightness it is exposed for (15 in sunshine, 5 in a room by lamplight).
 Unsaid, both are measured, but outdoors white is 5400K, and 3900K by moonlight.

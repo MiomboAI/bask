@@ -661,7 +661,9 @@ are told apart by what a maker has measured for daylight and for lamps, full at
 at once, with the noise of counted light, which every photosite has for itself, and some
 that grows with the light itself, as no two photosites are alike; it throws a faint ghost of every lamp across the middle; and `print` has a camera's
 curve. A `black` of its look is light that lay on it everywhere, as haze and glare do (`veil`),
-and is counted like all other light, so that ground has noise too. `title`
+and is counted like all other light, so that ground has noise too. If the look
+says `sharpen`, the finished picture is sharpened as cameras for snapshots do it (`crisp`), as fine
+as pixels are. Unsaid it is not, nor do cinema cameras: it makes motion flicker. `title`
 lays lettering over the developed picture with exact coverage; `page` finds the
 calm part of a shot's metered pictures for what nobody has put anywhere. It comes from
 `Stage::titles`, not with the scene, so that frames under a black card are

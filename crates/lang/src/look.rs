@@ -24,6 +24,7 @@ const NUMBERS: &[(&str, &str, Option<f32>)] = &[
     ("halation", "1", Some(1.0)),
     ("ghost", "1", Some(1.0)),
     ("vignette", "1", Some(1.0)),
+    ("sharpen", "1", Some(1.0)),
 ];
 const COLORS: &[&str] = &["shadows", "lights", "black", "paper"];
 /// Words that lean the look one way, by as much as is said behind them.
@@ -32,6 +33,8 @@ const LEANINGS: &[&str] = &["warm", "cool", "bright", "dark", "moody", "soft", "
 const WHOLE: &[&str] = &["mono", "clean", "digital"];
 /// No word leans the look further than so many times the usual.
 const FURTHEST: f32 = 4.0;
+/// Beyond this sharpening draws dark lines around what is bright.
+const SHARPENED: Measure = Measure::Within(0.0, 2.0, "0 is none, 1 is as cameras for snapshots do it, and 2 is the most");
 /// Looks may be made of looks, so many deep.
 const NESTED: u32 = 8;
 
@@ -64,6 +67,7 @@ fn number(look: &mut Look, name: &str, v: f32) {
         "bloom" => look.bloom = v,
         "halation" => look.halation = v,
         "ghost" => look.ghost = v,
+        "sharpen" => look.sharpen = v,
         _ => look.vignette = v,
     }
 }
@@ -168,6 +172,7 @@ impl Builder<'_> {
                 let measure = match w {
                     "ev" | "ev100" => Measure::STOPS,
                     "warmth" => Measure::Free,
+                    "sharpen" => SHARPENED,
                     _ => Measure::Share,
                 };
                 sizes::check(w, &[v], measure, Some(example.to_string()), a.span, false)?;
@@ -241,6 +246,11 @@ mod tests {
         assert!(film.response == Response::Film && sensor.response == Response::Sensor);
         assert!(sensor.halation == 0.0 && sensor.black == V3::ZERO && sensor.saturation > film.saturation, "{sensor:?}\n{film:?}");
         assert_eq!(look("digital grain .3").grain, 0.3);
+        // Cinema cameras do not sharpen, so it has to be asked for.
+        assert_eq!([film.sharpen, sensor.sharpen, look("digital sharpen .4").sharpen, look("digital sharpen").sharpen], [0.0, 0.0, 0.4, 1.0]);
+        let film = Film::compile("look digital sharpen 3\nball 1\nvoid").unwrap();
+        let refused = film.stage(0, Cache::default()).err().expect("3 is more than there can be");
+        assert!(format!("{refused:?}").contains("2 is the most"), "{refused:?}");
         assert!(look("digital soft").contrast < sensor.contrast);
     }
 
