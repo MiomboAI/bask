@@ -900,6 +900,13 @@ mod tests {
     }
 
     #[test]
+    fn a_film_may_have_an_oak_of_its_own() {
+        // The floors of the library stay wood, though they are called oak.
+        let s = scene("mat oak\n  color = rgb(.1,.7,.1)\nbox 9 oak\nbox 60,1,40 floorboards");
+        assert_eq!(s.items.len(), 2);
+    }
+
+    #[test]
     fn floors_are_laid_in_boards_as_wide_as_asked() {
         // With nothing drawn on the wood, the seams are the darkest there is.
         for w in [13, 20] {
