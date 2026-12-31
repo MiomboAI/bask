@@ -29,7 +29,8 @@ const STAND: &str = "stand";
 /// shows is how its shade moves, so it is built anew for every instant.
 const SHADE: &str = "shade";
 
-/// Things up to this size belong on furniture, not on the floor.
+/// Things up to this size belong on furniture, not on the floor. If they take more room
+/// than this but are no higher, it has to be large enough for them.
 pub(crate) const HANDY: V3 = v3(110.0, 50.0, 90.0);
 /// Things beyond this size do not fit into an ordinary room.
 const ROOMY: f32 = 360.0;
@@ -46,6 +47,8 @@ pub(crate) struct Set {
     group: Group,
     /// Furniture under the film's own things, its top at y = 0.
     stand: Group,
+    /// Whether there is some, but too small for them.
+    narrow: bool,
     shades: Vec<Shade>,
     outside: Option<Env>,
     haze: Option<Haze>,
@@ -94,6 +97,8 @@ pub(crate) struct Surroundings {
     pub walls: Rc<Solid>,
     /// The furniture under the film's own things, if they are on any.
     pub stand: Rc<Solid>,
+    /// They would have been on it, had it been large enough.
+    pub narrow: bool,
     /// Parts that stay real.
     pub near: Group,
     pub shades: Vec<Shade>,
@@ -126,7 +131,8 @@ impl Builder<'_> {
             return err(s.at, format!("{} is a place, with things of many kinds in it: say '{}' of one of them, as in: table walnut", c.head, s.text));
         }
         let size = things.size();
-        let small = size.x < HANDY.x && size.y < HANDY.y && size.z < HANDY.z;
+        let low = size.y < HANDY.y;
+        let small = low && size.x < HANDY.x && size.z < HANDY.z;
         let (stand, rest) = named(STAND, &def.body);
         let (shade, rest) = named(SHADE, &rest);
         let Within { made: mut set, .. } = self.within(&def, bound, at, |b| {
@@ -135,14 +141,19 @@ impl Builder<'_> {
             let mut group = b.block(&rest, None, &mut names);
             b.scenery = false;
             group.set = true;
-            let stand = if small { b.block(&stand, None, &mut names) } else { Group::default() };
+            let mut stand = if low { b.block(&stand, None, &mut names) } else { Group::default() };
+            let top = stand.bounds();
+            let narrow = !stand.is_empty() && !small && (things.lo.x < top.lo.x || things.lo.z < top.lo.z || things.hi.x > top.hi.x || things.hi.z > top.hi.z);
+            if narrow {
+                stand = Group::default();
+            }
             // What is wrong with it is said now.
             b.block(&shade, None, &mut names);
             let shades = if shade.is_empty() { vec![] } else { vec![Shade { set: c.clone(), at, pose: Xf::ID }] };
             let (sets, air): (Vec<_>, Vec<_>) = std::mem::take(&mut b.deferred).into_iter().partition(|(c, _)| b.is_set(&c.head));
             let (outside, haze) = b.air(&air, false)?;
             let lux = b.env.own("lux").and_then(|v| v.val.num());
-            let mut set = Set { name: c.head.clone(), group, stand, shades, outside, haze, lux };
+            let mut set = Set { name: c.head.clone(), group, stand, narrow, shades, outside, haze, lux };
             for (i, (c, at)) in sets.iter().enumerate() {
                 let base = b.raise(c, *at, things)?;
                 set.group.append(&base.group, 0x7365_74 + i as u64);
@@ -152,6 +163,7 @@ impl Builder<'_> {
                 set.lux = set.lux.or(base.lux);
                 if set.stand.is_empty() {
                     set.stand = base.stand;
+                    set.narrow |= base.narrow;
                 }
             }
             Ok(set)
@@ -209,7 +221,7 @@ impl Vantage {
         let (walls, lamps_on) = (set.walls(), !set.group.shining().is_empty());
         // Nothing at all outside is an even, dim, warm glow.
         let env = sky.or(set.outside).unwrap_or(Env::Uniform(v3(1.12, 0.98, 0.82) * 22.0));
-        let (name, haze, shades) = (set.name, set.haze, set.shades);
+        let (name, haze, shades, narrow) = (set.name, set.haze, set.shades, set.narrow);
         let (stand, roofed) = (Solid::new(set.stand.clone()), self.room.hi.y < OPEN);
         // Under a roof, light goes from wall to wall and out at the window. A
         // picture of some of the walls keeps sending what would have been
@@ -229,7 +241,7 @@ impl Vantage {
         near.append(&set.stand, 0x73_7461_6e64);
         if far.pieces.is_empty() {
             near.append(&far, 0);
-            return Surroundings { name, roofed, lamps: lamps_on, walls, stand, near, shades, env, haze };
+            return Surroundings { name, roofed, lamps: lamps_on, walls, stand, narrow, near, shades, env, haze };
         }
         // What stays real is not in the picture, and yet it shades and lights
         // the rest: without the roof, a far wall would stand in the sun. The
@@ -245,7 +257,7 @@ impl Vantage {
         far.append(&unseen, 0x6e65_6172);
         let scene = far.into_scene(Scene { env, ..Scene::default() });
         let env = Env::Backdrop(Arc::new(Backdrop { scene, center: self.center, width: DETAIL }));
-        Surroundings { name, roofed, lamps: lamps_on, walls, stand, near, shades, env, haze }
+        Surroundings { name, roofed, lamps: lamps_on, walls, stand, narrow, near, shades, env, haze }
     }
 
     /// Small enough in angle, and blurred enough, for a panorama.
@@ -352,6 +364,23 @@ mod tests {
         assert!(b.scene.items.len() > 10 && !b.scene.lights.is_empty(), "an empty room");
         let tops: Vec<f32> = s.items.iter().map(|i| i.shape.bounds().transformed(&i.xf[0]).hi.y).collect();
         assert!(tops.iter().any(|y| y.abs() < 0.01), "nothing to stand on at y = 0: {tops:?}");
+    }
+
+    /// The worktop is two metres long. A row of things that fits on it is not put on the
+    /// floor for being longer than an arm.
+    #[test]
+    fn what_fits_on_the_furniture_stands_on_it() {
+        let set = "set nook\n  stand = box 200,88,86 round 0\n  box 900,4,900 round 0 at 0,-4,0\nnook\n";
+        let narrow = |half: f32| {
+            let film = Film::compile(&format!("{set}mug at {},0\nmug at {half},0", -half)).unwrap();
+            let mut stage = film.stage(0, Cache::default()).unwrap();
+            let s = stage.scene(0).unwrap();
+            let floor = s.items.iter().map(|i| i.shape.bounds().transformed(&i.xf[0]).hi.y).fold(f32::MAX, f32::min);
+            let place = stage.survey().unwrap().lighting.place.unwrap();
+            assert_eq!(floor > -1.0, place.narrow, "{half}: the floor is at {floor}");
+            place.narrow
+        };
+        assert_eq!([30.0, 70.0, 90.0, 120.0].map(narrow), [false, false, false, true]);
     }
 
     #[test]

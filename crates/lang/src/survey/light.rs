@@ -43,6 +43,8 @@ pub struct Room {
     pub lamps: bool,
     /// The side on which daylight comes in.
     pub window: Option<&'static str>,
+    /// Its furniture has no room for the film's own things, which are on the floor.
+    pub narrow: bool,
 }
 
 pub struct Lamp {
@@ -63,7 +65,7 @@ pub(crate) fn lighting(view: &Picture, place: Option<&Surroundings>, about: &[V3
     };
     let walls = place.map(|p| &*p.walls);
     let over = about.iter().copied().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(V3::ZERO) + V3::Y;
-    let room = |p: &Surroundings| Room { name: p.name.clone(), lamps: p.lamps, window: sky.and_then(|_| window(&p.walls, over)) };
+    let room = |p: &Surroundings| Room { name: p.name.clone(), lamps: p.lamps, window: sky.and_then(|_| window(&p.walls, over)), narrow: p.narrow };
     Lighting {
         sun: sky.and_then(|s| sun(s, view, walls, about)),
         sky: sky.map(clouds),

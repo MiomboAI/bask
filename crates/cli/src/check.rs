@@ -22,6 +22,8 @@ pub fn check(args: &Args) -> Result<(), String> {
     say!("{}", title(film));
     let mut cache = Cache::default();
     let mut said = HashSet::new();
+    // Places of which it was said that their furniture is too small.
+    let mut floor = HashSet::new();
     // What none of the shots so far has shown.
     let mut never: Option<Vec<String>> = None;
     for &s in &shots {
@@ -35,6 +37,9 @@ pub fn check(args: &Args) -> Result<(), String> {
         let v = stage.survey().map_err(|e| source.report(e))?;
         say!("{when}: {}", taken(&v.scene));
         say!("  light: {}", light(&v.lighting));
+        if let Some(p) = v.lighting.place.as_ref().filter(|p| p.narrow && floor.insert(p.name.clone())) {
+            say!("  on the floor: too wide for what there is to stand on in {}", p.name);
+        }
         if let Some(flight) = stage.flight().map_err(|e| source.report(e))? {
             say!("  {}; {}", under_way(&flight), memory((film.w, film.h), film.frames(s)));
             if let Some(c) = never_seen(&flight, &v.scene, film.shots[s].dur) {
