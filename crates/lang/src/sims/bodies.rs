@@ -301,7 +301,7 @@ impl Builder<'_> {
     /// leave a hand.
     pub(crate) fn dropped(&mut self, c: &Cmd, at: Span, support: Option<&Rc<Solid>>, names: &Names) -> Result<Group> {
         const WORDS: &[&str] = &["count", "from", "over", "radius", "after", "push", "spin", "bounce"];
-        let many = self.many(c, &[&WORDS[1..], &["gap"]].concat(), names);
+        let many = self.many(c, &[&WORDS[1..], &["gap"]].concat(), at, names)?;
         let mut asked = self.asked(&c.head, &Uses { settings: WORDS, posture: &["gap"], beside: true, high: true }, &many.own, at, support, names)?;
         single(&asked, &many)?;
         let n = asked.num("count")?.unwrap_or(1.0).clamp(0.0, 5000.0) as usize;
@@ -440,6 +440,12 @@ impl Builder<'_> {
         let column = Aabb::new(middle - column, middle + column);
         let high = beside.iter().map(|n| n.solid.bounds).filter(|o| o.meets(&column)).map(|o| o.hi.y).fold(b.hi.y, f32::max);
         let top = v3(middle.x, high + 0.6 * size, middle.z);
+        // On level ground nothing holds a heap of fruit together, and yet nobody asks for
+        // fruit that has rolled away.
+        let touch = match base {
+            Some(_) => Touch { bounce: 0.05, roll: 0.05, ..Touch::default() },
+            None => Touch { bounce: 0.0, roll: 0.5, friction: 0.9 },
+        };
         let mut starts = vec![];
         let mut frames = vec![];
         for (i, p) in parts.iter().enumerate() {
@@ -453,7 +459,6 @@ impl Builder<'_> {
                 * Xf::translate(-p.bounds.center());
             let (frame, pieces) = framed(&p.group.pieces);
             let form = self.cache.bakes.bodies.form(&pieces).1;
-            let touch = Touch { bounce: 0.05, roll: 0.05, ..Touch::default() };
             starts.push(Start { mass: form.volume * mixed(&pieces).density, form, at: at * frame, speed: V3::ZERO, spin: V3::ZERO, wait: 0.0, hidden: false, touch });
             frames.push(frame.inverse());
         }

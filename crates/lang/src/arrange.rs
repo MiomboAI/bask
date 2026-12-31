@@ -46,12 +46,20 @@ impl Builder<'_> {
     /// follows it about each copy: `row 5 turn 30 chair` is a slanting row,
     /// `row 5 chair turn 30` one of slanting chairs. Where the whole goes and
     /// the settings in `words` may stand anywhere.
-    pub(crate) fn many(&self, c: &Cmd, words: &[&str], names: &Names) -> Many {
+    pub(crate) fn many(&self, c: &Cmd, words: &[&str], at: Span, names: &Names) -> Result<Many> {
         let (own, item) = c.args.split_at(self.repeated(c).unwrap_or(c.args.len()));
         let mut own = own.to_vec();
-        let Some((Arg { e: Expr::Name(head), .. }, more)) = item.split_first() else { return Many { own, item: None } };
+        let Some((Arg { e: Expr::Name(head), .. }, more)) = item.split_first() else {
+            if !c.body.is_empty() {
+                return Ok(Many { own, item: None });
+            }
+            let stuff = own.iter().find_map(|a| if let Expr::Name(n) = &a.e { self.lib.mats.contains_key(n).then_some(n) } else { None });
+            let but = stuff.map_or(String::new(), |n| format!(" {n} is a material;"));
+            return err(at, format!("{0} of what?{but} the thing is named behind the number: {0} 9 orange", c.head));
+        };
         // A word that the thing has a setting for is about that, as elsewhere.
-        let own_word = |n: &str| self.asks(head, n) || prims::find(head).is_some_and(|p| p.params.iter().any(|q| q.0 == n));
+        let sets = |n: &str| self.asks(head, n) || prims::find(head).is_some_and(|p| p.params.iter().any(|q| q.0 == n));
+        let own_word = |n: &str| sets(n) || n == "radius" && sets("r");
         let (mut args, mut placed) = (vec![], false);
         let mut more = more.iter().peekable();
         while let Some(a) = more.next() {
@@ -68,7 +76,7 @@ impl Builder<'_> {
             own.extend(more.next_if(|a| if relation { named(a) } else { n != SPIRAL }).cloned());
         }
         let body = if self.heaped(c) { vec![] } else { c.body.clone() };
-        Many { own, item: Some(Cmd { head: head.clone(), args, body, bind: None }) }
+        Ok(Many { own, item: Some(Cmd { head: head.clone(), args, body, bind: None }) })
     }
 
     /// Copy number `i` of what `c` repeats, built with its own randomness.
@@ -81,7 +89,13 @@ impl Builder<'_> {
         self.env.set("i", crate::value::Val::k(i as f32), false);
         let mut g = Group::default();
         let made = match &many.item {
-            Some(cmd) => self.placed(cmd, at, None, &Names::new()).map(|m| g.append(&m.all, 0)),
+            Some(cmd) => {
+                // It does not look for a place of its own.
+                self.depth += 1;
+                let made = self.placed(cmd, at, None, &Names::new());
+                self.depth -= 1;
+                made.map(|m| g.append(&m.all, 0))
+            }
             None => {
                 g = self.block(&c.body, None, &mut Names::new());
                 Ok(())
@@ -102,7 +116,11 @@ impl Builder<'_> {
         support: Option<&Rc<Solid>>,
         names: &Names,
     ) -> Result<(Group, Option<Place>)> {
-        let many = self.many(c, &["gap", "spread", "press", "where", SPIRAL], names);
+        let mut words = vec!["gap", "spread", "press", "where", SPIRAL];
+        if matches!(c.head.as_str(), "scatter" | "ring" | "pile" | TRACES) {
+            words.push("radius");
+        }
+        let many = self.many(c, &words, at, names)?;
         // `grid 4x3` counts both ways.
         let mut want: Vec<(String, Want)> =
             [("count", Want::Value), ("radius", Want::Number), ("spread", Want::Number)].map(|(n, w)| (n.to_string(), w)).into();
@@ -256,6 +274,9 @@ impl Builder<'_> {
                     }
                 };
                 let heap = c.head == "pile";
+                if heap && parts.iter().any(|p| p.group.pieces.is_empty()) {
+                    return err(at, "what is piled up has to be solid");
+                }
                 // On a level place a heap is a thing like any other and goes
                 // where there is room.
                 let spread = heap.then(|| heaped(&parts, radius));

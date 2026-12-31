@@ -289,6 +289,34 @@ fn heaps_and_scatterings_lie_where_they_are_told() {
     assert!(b[2..].iter().all(|b| b.center().x.hypot(b.center().z) > 5.0), "{b:?}");
 }
 
+/// One mug finds a place of its own on the ground, but each of many has been given one.
+#[test]
+fn things_of_the_library_stay_in_line() {
+    let wide = |src: &str| {
+        let b = boxes(src, 0);
+        let thing = if src.starts_with("dish") { 1 } else { 0 };
+        let size = b[thing..].iter().fold(Aabb::EMPTY, |a, b| a.union(b)).size();
+        size.x.max(size.z)
+    };
+    for (src, most) in [
+        ("stack 4 plate", 30.0),
+        ("pile 12 orange", 45.0),
+        ("ring 9 radius 8 blueberry", 18.5),
+        ("grid 3x3 blueberry", 8.0),
+        ("scatter 9 radius 5 blueberry", 12.0),
+        ("dish = plate\nscatter 9 blueberry on dish", 27.5),
+        // Wherever the radius stands, if it is not one that the thing has.
+        ("dish = plate\nscatter 9 radius 4 blueberry on dish", 10.0),
+        ("dish = plate\nscatter 9 blueberry radius 4 on dish", 10.0),
+        ("dish = plate\nscatter 9 blueberry on dish radius 4", 10.0),
+    ] {
+        assert!(wide(src) < most, "{src}: {} cm", wide(src));
+    }
+    let row = boxes("row 5 mug", 0);
+    let deep = row.iter().fold(Aabb::EMPTY, |a, b| a.union(b)).size().z;
+    assert!(deep < 16.0, "{deep}");
+}
+
 #[test]
 fn what_cannot_be_followed_is_told() {
     let told = |src: &str| {
@@ -297,6 +325,9 @@ fn what_cannot_be_followed_is_told() {
         r.err().map(|e| format!("{e:?}")).unwrap_or_default()
     };
     assert!(told("bowl\n  scatter 6 turn 20 ball 1").contains("behind the object"));
+    assert!(told("pile 9 walnut").contains("walnut is a material"));
+    assert!(told("ring 5").contains("ring of what?") && told("drop 5").contains("drop of what?"));
+    assert!(told("pile 3 steam").contains("solid"));
     assert!(told("ball 9\n  cover 20 ball 1 at 2,3").contains("where"));
     assert!(told("box 40,2,40\n  cyl 3 9\n  box 9,1,9 at 12,0\n    ball 1 right of cyl").contains("no cyl in this block"));
 }
