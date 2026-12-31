@@ -8,10 +8,14 @@ use std::time::{Duration, Instant};
 /// How much a run may take.
 #[derive(Copy, Clone, Debug)]
 pub struct Limits {
-    /// Of a processor; with nothing to do it may wait ten times as long.
+    /// Of a processor.
     pub seconds: usize,
     pub megabytes: usize,
 }
+
+/// By the clock a run may take so many times as long: on a busy machine it has
+/// to wait for its turn. After that it hangs and does nothing.
+const WAITS: usize = 60;
 
 /// How it ended.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -40,7 +44,7 @@ pub fn trial(line: &[&str], said: &Path, limits: Limits) -> Result<End, String> 
         if let Some(status) = child.try_wait().map_err(told)? {
             break status;
         }
-        if began.elapsed() > Duration::from_secs(10 * limits.seconds as u64) {
+        if began.elapsed() > Duration::from_secs((WAITS * limits.seconds) as u64) {
             let _ = child.kill();
             let _ = child.wait();
             return Ok(End::Endless);
