@@ -6,8 +6,7 @@ use super::late::{since, ALWAYS};
 use super::settle::all_over;
 use super::shadow::ShadowRay;
 use super::{told_apart, Errand, Paths, Store, Tracer, LANES};
-use crate::airlight::place;
-use crate::cells::Cell;
+use crate::airlight::Grid;
 use crate::frame::{Part, Settings};
 use crate::lights::Facing;
 use crate::matter::{Goal, Sight};
@@ -61,7 +60,7 @@ pub(super) struct Mote {
     pub(super) asks: Asks,
 }
 
-/// A point in the haze where paths from the lens will ask for `cell`, at
+/// A point in the haze where paths from the lens will ask for `voxel`, at
 /// shutter time `s`.
 #[derive(Clone)]
 pub(crate) struct Aired {
@@ -69,12 +68,12 @@ pub(crate) struct Aired {
     /// Of the line of sight on which it lies.
     pub within: Within,
     pub s: f32,
-    pub cell: Cell,
+    pub voxel: u32,
 }
 
 /// What `Airlight` will be asked: some paths go ahead, all over the picture.
 /// These are the ones `which`.
-pub(crate) fn air_ahead(r: &Prepared, set: &Settings, which: Range<usize>) -> Vec<Aired> {
+pub(crate) fn air_ahead(r: &Prepared, set: &Settings, grid: &Grid, which: Range<usize>) -> Vec<Aired> {
     let Some(h) = &r.scene.haze else { return vec![] };
     // The same ones for every frame.
     let set = Settings { seed: 0xa19, ..set.clone() };
@@ -86,17 +85,27 @@ pub(crate) fn air_ahead(r: &Prepared, set: &Settings, which: Range<usize>) -> Ve
         let hit = tracer.meet(&mut p, i);
         let len = if hit.t.is_finite() { hit.t } else { r.haze_ahead(h, p.o[i], p.d[i]) };
         let way = Way::new(h, p.o[i], p.d[i], len);
+        if !way.has_depth() {
+            continue;
+        }
         let mut rng = Rng::new(combine(p.seed[i], p.index[i]));
         let (t, near) = way.positions(along(&mut rng));
-        let (at, t) = (way.at(t).to_lanes(), t.to_array());
-        out.extend((0..LANES).map(|l| Aired { p: at[l], within: way.within(near.lane(l), r.haze_high()), s: p.s[i], cell: place(at[l], t[l], from_fn(|_| rng.f())) }));
+        let at_v = way.at(t);
+        let u: [Fx8; 3] = from_fn(|_| Fx8::from_array(from_fn(|_| rng.f())));
+        let voxels = grid.locate8(at_v, t, u);
+        let at = at_v.to_lanes();
+        for (l, voxel) in voxels.into_iter().enumerate() {
+            if let Some(voxel) = voxel {
+                out.push(Aired { p: at[l], within: way.within(near.lane(l), r.haze_high()), s: p.s[i], voxel });
+            }
+        }
     }
     out
 }
 
 /// Light from outside, but for the sun, that haze sends on towards the lens
-/// from some places, for all that it scatters. Every place has eights of points
-/// from which to look around.
+/// from some places, for all that it scatters. Each place brings a handful of
+/// points from which to look around.
 pub(crate) fn lit_air(r: &Prepared, set: &Settings, places: &[Vec<Aired>]) -> Vec<V3> {
     let (Some(h), eye) = (&r.scene.haze, r.view.eye()) else { return vec![] };
     let mut tracer = Tracer::new(r, set, Errand::Place(Store::Airlight));
@@ -105,7 +114,7 @@ pub(crate) fn lit_air(r: &Prepared, set: &Settings, places: &[Vec<Aired>]) -> Ve
     for a in places {
         for (k, a) in a.iter().enumerate() {
             let i = motes.len();
-            (p.seed[i], p.index[i], p.s[i]) = (a.cell.key() as u32, k as u32, a.s);
+            (p.seed[i], p.index[i], p.s[i]) = (combine(a.voxel, 0xa19), k as u32, a.s);
             p.turn(i, a.p, (a.p - eye).norm());
             let [_, _, look @ ..] = evenly(p.seed[i], p.index[i]);
             let at = Scatter { p: a.p, weight: V3::ONE, phase: Phase::of_haze(h), within: Some(a.within) };
@@ -181,11 +190,13 @@ impl Tracer<'_> {
     fn daylight(&mut self, p: &mut Paths, id: u32, way: &Way, (t, at, weight, near): (Fx8, V3x8, V3x8, Fx8), rng: &mut Rng) {
         let i = id as usize;
         let gone = (p.o[i] - p.from[i]).len();
-        let (at_lanes, w_lanes, t_arr) = (at.to_lanes(), weight.to_lanes(), t.to_array());
+        let u: [Fx8; 3] = from_fn(|_| Fx8::from_array(from_fn(|_| rng.f())));
+        let found = self.r.airlight.at8(at, t + gone, u);
+        let (at_lanes, w_lanes) = (at.to_lanes(), weight.to_lanes());
         let (mut light, mut unknown) = (V3::ZERO, [0.0; LANES]);
-        for (l, unknown) in unknown.iter_mut().enumerate() {
+        for (l, (known, unknown)) in found.into_iter().zip(&mut unknown).enumerate() {
             let weight = w_lanes[l] * (1.0 / LANES as f32);
-            match self.r.airlight.at(place(at_lanes[l], gone + t_arr[l], from_fn(|_| rng.f()))) {
+            match known {
                 Some(known) => light += weight * known,
                 None => *unknown = weight.luma(),
             }
