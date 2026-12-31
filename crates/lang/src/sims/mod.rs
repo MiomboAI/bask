@@ -89,6 +89,16 @@ impl Order {
         matches!(&self.task, Task::Still(f) if f.quiet())
     }
 
+    /// Whether it is steam or smoke. That carries nothing along, so nothing else depends on it.
+    pub fn rises(&self) -> bool {
+        matches!(self.task, Task::Fume(_))
+    }
+
+    /// Whether something that moves in the scene may run into it, or it into that.
+    fn meets(&self) -> bool {
+        !(self.rests() || self.rises() || matches!(self.task, Task::Hung(_)))
+    }
+
     /// Whether it is something dropped, which is nowhere until its turn comes.
     fn falls(&self) -> bool {
         matches!(&self.task, Task::Body(b) if b.hidden)
@@ -131,7 +141,7 @@ pub struct Physics {
 impl Physics {
     /// Prepare the orders in `first`, the scene at its first instant.
     /// `layout` gives the scene at other times, up to `end`; it is only asked
-    /// when something besides the simulations moves.
+    /// when something besides the simulations moves and one of them may meet it.
     pub fn new(
         first: &Group,
         timed: bool,
@@ -152,7 +162,7 @@ impl Physics {
                 }
             }
         };
-        if timed {
+        if timed && first.sims.iter().any(Order::meets) {
             for k in 0..=(end * RATE).ceil() as usize {
                 note(&layout(k as f32 / RATE)?);
             }

@@ -1126,6 +1126,25 @@ mod tests {
         assert_eq!((f.fade(1, 0), f.fade(1, 71)), (1.0, 0.0));
     }
 
+    /// To lay out a film for every tick of a shot takes seconds, and steam goes around what stands near it at first.
+    #[test]
+    fn steam_does_not_ask_how_things_move() {
+        let asked = |does: &str| {
+            let film = Film::compile(&format!("cyl 2,9 at 0,0\n{does}\nshot 9s\n")).unwrap();
+            let mut cache = Cache::default();
+            let first = lay_out(&film, 0, &mut cache, 0.0).1.all;
+            let (air, mut times) = (Air { wind: Wind::default(), indoors: true }, 0);
+            Physics::new(&first, true, 9.0, air, &mut cache.bakes, |_| {
+                times += 1;
+                Ok(Group::default())
+            })
+            .unwrap();
+            times
+        };
+        assert_eq!(asked("smoke on cyl"), 0);
+        assert!(asked("smoke on cyl\ndrop box 1 on cyl from 20") > 500);
+    }
+
     #[test]
     fn light_on_its_way() {
         let flight = |src: &str| {
