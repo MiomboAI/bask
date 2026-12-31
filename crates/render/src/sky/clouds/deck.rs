@@ -66,9 +66,9 @@ impl Deck {
         ((thick * VARIES).exp() * DENSE + 1.0).recip() * (1.0 / THRU)
     }
 
-    /// Its light in the directions `d`, with that of the air before it. `step` is what is made
-    /// out there, in radians.
-    pub fn look(&self, d: V3x8, step: f32, air: &Air) -> V3x8 {
+    /// Sun-independent geometry of the deck along `d`: mean distance and
+    /// relative transmitted colour.
+    pub fn geo(d: V3x8, step: f32) -> (Fx8, V3x8) {
         let [from, to] = [-MOST, MOST].map(|k| reach(d.y, HIGH + k * HANGS));
         // From below one sees it at a slant.
         let wide = d.y.max(Fx8::splat(0.01)).sqrt().recip() * step;
@@ -87,10 +87,22 @@ impl Deck {
         let thick = thick + Deck::lumps(at(d, far), far * wide);
         let thru = Deck::thru(thick);
         let thru = V3x8::new(thru.powf(Fx8::splat(TINT.x)), thru, thru.powf(Fx8::splat(TINT.z)));
+        (far, thru)
+    }
+
+    /// Shade precomputed deck geometry `(far, thru)` with the air in front of it.
+    pub fn shade(&self, d: V3x8, far: Fx8, thru: V3x8, air: &Air) -> V3x8 {
         // On the whole it is three times as bright overhead as at the horizon.
         let mean = V3x8::splat(self.grey) * ((d.y * 2.0 + 1.0) * (1.0 / 3.0));
         let clear = V3x8::from_lanes(|l| air.pass(d.lane(l), far.lane(l)));
         mean * (V3x8::splat(V3::ONE) - clear + clear * thru)
+    }
+
+    /// Its light in the directions `d`, with that of the air before it. `step` is what is made
+    /// out there, in radians.
+    pub fn look(&self, d: V3x8, step: f32, air: &Air) -> V3x8 {
+        let (far, thru) = Deck::geo(d, step);
+        self.shade(d, far, thru, air)
     }
 }
 

@@ -4,12 +4,12 @@
 
 use super::light::{ambient, glow, Lamps, BESIDE, DENSE};
 use super::{at, reach, FAR};
-use em_base::{Fx8, Ix8, V3x8};
+use em_base::{Fx8, Ix8, V3x8, V3};
 
 /// Steps at most, and four-point Gauss-Legendre quadrature over the seen share
 /// of a ray's optical depth.
 const STEPS: usize = 400;
-const LIT: usize = 4;
+pub const LIT: usize = 4;
 const GAUSS_U: [f32; LIT] = [0.069_431_84, 0.330_009_48, 0.669_990_52, 0.930_568_16];
 const GAUSS_W: [f32; LIT] = [0.173_927_42, 0.326_072_58, 0.326_072_58, 0.173_927_42];
 /// Depth of cloud through which nothing shows but, twice as deep, the glow
@@ -62,6 +62,18 @@ pub trait Droplets: Send + Sync {
     fn clear(&self, _p: V3x8) -> Fx8 {
         Fx8::zero()
     }
+    /// True when the march and side ambient probes along `d` are bit-identical
+    /// to the sun-independent cloud layout and may be reused across sun positions.
+    fn matches_uncut(&self, _d: V3) -> bool {
+        false
+    }
+}
+
+/// Geometry found by marching through a cloud layer before shading.
+#[derive(Copy, Clone)]
+pub struct Trace {
+    pub met: Fx8,
+    pub ts: [Fx8; LIT],
 }
 
 /// What eight rays meet in a layer.
@@ -123,11 +135,13 @@ pub fn pass(cloud: &dyn Droplets, d: V3x8, step: f32) -> Fx8 {
     (met * -1.0).exp()
 }
 
-/// Follow rays from the ground whose neighbours are `step` radians away.
-pub fn march(cloud: &dyn Droplets, d: V3x8, step: f32, lamps: &Lamps) -> Met {
+/// Follow rays through a cloud layer to find optical depth and Gauss-Legendre
+/// sample distances, without lighting them. Every lane is bit-independent of
+/// the other seven lanes in the packet.
+pub fn trace(cloud: &dyn Droplets, d: V3x8, step: f32, to_sun: V3) -> Trace {
     let ([low, high], size, finest) = (cloud.span(), cloud.size(), cloud.fine(d.y));
     let (lo, hi) = (reach(d.y, low), reach(d.y, high).min(splat(FAR)));
-    let c = d.dot(V3x8::splat(lamps.to_sun()));
+    let c = d.dot(V3x8::splat(to_sun));
     let enough = c.gt(splat(BESIDE)).select(splat(2.0 * DEEP), splat(DEEP));
     let grain = noise_of(d);
     let longest = (hi - lo) * (1.0 / THROUGH);
@@ -158,12 +172,15 @@ pub fn march(cloud: &dyn Droplets, d: V3x8, step: f32, lamps: &Lamps) -> Met {
             (V3x8::select(live, pos, V3x8::splat(pos.lane(first))), live.select(wid, Fx8::splat(wid.lane(first))))
         };
         let skip = cloud.clear(pos);
-        let (rho, free) = if skip.gt(fine).all() {
+        let use_skip = skip.gt(fine);
+        let (rho, free) = if use_skip.all() {
             (Fx8::zero(), skip)
         } else {
             let (rho, depth) = cloud.droplets(pos, wid, Detail::FULL);
-            // As far as there surely is nothing.
-            (rho, (depth * (-NEAR * size)).min(splat(WIDE * size)).max(skip))
+            // As far as there surely is nothing; keep skipped lanes independent
+            // of sibling lanes that enter a cloud.
+            let free = (depth * (-NEAR * size)).min(splat(WIDE * size)).max(skip);
+            (use_skip.select(Fx8::zero(), rho), use_skip.select(skip, free))
         };
         let go = live.select(rho.gt(Fx8::zero()).select(fine, free.max(fine)), Fx8::zero());
         let hit_now = (rho.gt(Fx8::zero()) & live).any();
@@ -183,46 +200,82 @@ pub fn march(cloud: &dyn Droplets, d: V3x8, step: f32, lamps: &Lamps) -> Met {
     }
     let pass = (met * -1.0).exp();
     let hidden = Fx8::one() - pass;
-    let mut seen = Met { light: V3x8::zero(), pass, far: hi };
-    if !hidden.gt(splat(1e-4)).any() {
-        return seen;
-    }
-    let mut before = [Fx8::zero(); LIT];
-    let mut ts = [Fx8::zero(); LIT];
-    for k in 0..LIT {
-        before[k] = (Fx8::one() - hidden * GAUSS_U[k]).ln() * -1.0;
-        let mut found = [0.0; 8];
-        for (l, f) in found.iter_mut().enumerate() {
-            let i = way.partition_point(|w| w.1.lane(l) < before[k].lane(l)).clamp(1, way.len() - 1);
-            let [ta, a, tb, b] = [way[i - 1].0, way[i - 1].1, way[i].0, way[i].1].map(|v| v.lane(l));
-            *f = ta + (tb - ta) * ((before[k].lane(l) - a) / (b - a).max(1e-9)).clamp(0.0, 1.0);
+    let mut ts = [hi; LIT];
+    if hidden.gt(splat(1e-4)).any() {
+        for k in 0..LIT {
+            let before = (Fx8::one() - hidden * GAUSS_U[k]).ln() * -1.0;
+            let mut found = [0.0; 8];
+            for (l, f) in found.iter_mut().enumerate() {
+                if hidden.lane(l) <= 1e-4 {
+                    *f = hi.lane(l);
+                    continue;
+                }
+                let i = way.partition_point(|w| w.1.lane(l) < before.lane(l)).clamp(1, way.len() - 1);
+                let [ta, a, tb, b] = [way[i - 1].0, way[i - 1].1, way[i].0, way[i].1].map(|v| v.lane(l));
+                *f = ta + (tb - ta) * ((before.lane(l) - a) / (b - a).max(1e-9)).clamp(0.0, 1.0);
+            }
+            ts[k] = Fx8::from_array(found);
         }
-        ts[k] = Fx8::from_array(found);
     }
+    Trace { met, ts }
+}
+
+/// Light a precomputed cloud `Trace`, optionally reusing cached ambient depths
+/// along `±side` at the two endpoints. Returns the shaded layer and the
+/// computed `±side` ambient depths for caching.
+pub fn shade(
+    cloud: &dyn Droplets,
+    d: V3x8,
+    step: f32,
+    lamps: &Lamps,
+    tr: &Trace,
+    cached_side: Option<[[Fx8; 2]; 2]>,
+) -> (Met, [[Fx8; 2]; 2]) {
+    let ([_, high], size) = (cloud.span(), cloud.size());
+    let hi = reach(d.y, high).min(splat(FAR));
+    let pass = (tr.met * -1.0).exp();
+    let hidden = Fx8::one() - pass;
+    let mut seen = Met { light: V3x8::zero(), pass, far: hi };
+    let zero_side = [[Fx8::zero(); 2]; 2];
+    if !hidden.gt(splat(1e-4)).any() {
+        return (seen, zero_side);
+    }
+    let c = d.dot(V3x8::splat(lamps.to_sun()));
+    let ts = tr.ts;
     let span = ts[LIT - 1] - ts[0];
-    let thin = span.lt(splat(0.12 * size)).all();
-    let (amb0, amb1) = if thin {
-        let mid = (ts[0] + ts[LIT - 1]) * 0.5;
-        let a = ambient(cloud, at(d, mid), mid * step, lamps);
-        (a, a)
+    let thin = span.lt(splat(0.12 * size));
+    let t0 = thin.select((ts[0] + ts[LIT - 1]) * 0.5, ts[0]);
+    let amb0 = ambient(cloud, at(d, t0), t0 * step, lamps, cached_side.map(|s| s[0]));
+    let amb1 = if thin.all() {
+        amb0
     } else {
-        (ambient(cloud, at(d, ts[0]), ts[0] * step, lamps), ambient(cloud, at(d, ts[LIT - 1]), ts[LIT - 1] * step, lamps))
+        let a1 = ambient(cloud, at(d, ts[LIT - 1]), ts[LIT - 1] * step, lamps, cached_side.map(|s| s[1]));
+        std::array::from_fn(|j| thin.select(amb0[j], a1[j]))
     };
     let inv_span = span.max(splat(1e-6)).recip();
     let mut sum = Fx8::zero();
     for k in 0..LIT {
+        let before = (Fx8::one() - hidden * GAUSS_U[k]).ln() * -1.0;
         let t = ts[k];
-        let rest = if thin {
+        let rest = if thin.all() {
             amb0
         } else {
             let frac = ((t - ts[0]) * inv_span).saturate();
             std::array::from_fn(|j| amb0[j] + (amb1[j] - amb0[j]) * frac)
         };
-        seen.light += glow(cloud, at(d, t), t * step, c, met - before[k], rest, lamps) * (hidden * GAUSS_W[k]);
+        seen.light += glow(cloud, at(d, t), t * step, c, tr.met - before, rest, lamps) * (hidden * GAUSS_W[k]);
         sum += t * GAUSS_W[k];
     }
-    seen.far = sum;
-    seen
+    let active = hidden.gt(splat(1e-4));
+    seen.light = V3x8::select(active, seen.light, V3x8::zero());
+    seen.far = active.select(sum, hi);
+    (seen, [[amb0[1], amb0[2]], [amb1[1], amb1[2]]])
+}
+
+/// Follow rays from the ground whose neighbours are `step` radians away.
+pub fn march(cloud: &dyn Droplets, d: V3x8, step: f32, lamps: &Lamps) -> Met {
+    let tr = trace(cloud, d, step, lamps.to_sun());
+    shade(cloud, d, step, lamps, &tr, None).0
 }
 
 /// How much of the `t` km of air in front of a body of cloud, `size` km from the

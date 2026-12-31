@@ -82,6 +82,11 @@ impl Lamps {
     pub fn to_sun(&self) -> V3 {
         self.sides[0].0
     }
+
+    /// Horizontal axis perpendicular to the sun's meridian (`sides[2]`).
+    pub fn side(&self) -> V3 {
+        self.sides[2].0
+    }
 }
 
 /// How much cloud there is from `p` along `d`, as light that is turned
@@ -102,9 +107,19 @@ fn ahead(cloud: &dyn Droplets, p: V3x8, d: V3, width: Fx8, bubbles: u32) -> Fx8 
 }
 
 /// Optical depths from `p` along the five ambient directions (away from the sun
-/// and the four sides), which vary smoothly through a cloud skin.
-pub fn ambient(cloud: &dyn Droplets, p: V3x8, width: Fx8, lamps: &Lamps) -> [Fx8; 5] {
-    std::array::from_fn(|k| ahead(cloud, p, lamps.sides[k + 1].0, width, 1))
+/// and the four sides), optionally reusing cached depths along `±side`.
+pub fn ambient(cloud: &dyn Droplets, p: V3x8, width: Fx8, lamps: &Lamps, cached_side: Option<[Fx8; 2]>) -> [Fx8; 5] {
+    let [s_pos, s_neg] = cached_side.unwrap_or_else(|| [
+        ahead(cloud, p, lamps.sides[2].0, width, 1),
+        ahead(cloud, p, lamps.sides[3].0, width, 1),
+    ]);
+    [
+        ahead(cloud, p, lamps.sides[1].0, width, 1),
+        s_pos,
+        s_neg,
+        ahead(cloud, p, lamps.sides[4].0, width, 1),
+        ahead(cloud, p, lamps.sides[5].0, width, 1),
+    ]
 }
 
 /// Light that a place in a cloud sends on to an eye, given the precomputed

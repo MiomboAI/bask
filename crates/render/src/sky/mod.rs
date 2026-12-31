@@ -122,12 +122,19 @@ pub struct Dome {
 
 impl Dome {
     pub fn new(sky: &Sky) -> Dome {
+        Self::from_previous(sky, None)
+    }
+
+    /// Solve a sky, reusing azimuth-invariant clear-air tables and
+    /// sun-independent cloud geometry from `prev` when applicable. Every tile
+    /// remains bit-identical to solving `sky` from scratch.
+    pub fn from_previous(sky: &Sky, prev: Option<&Dome>) -> Dome {
         let power = if sky.moon { MOON } else { V3::ONE };
-        let air = Arc::new(Air::new(sky.sun, power, sky.haze, sky.ground));
+        let air = Arc::new(Air::from_previous(sky.sun, power, sky.haze, sky.ground, prev.map(|p| &*p.air)));
         let scale = (1.0 - sky.overcast).max(0.0) / (PI * SUN_ANGLE.sin().powi(2));
         let disc = air.sun_disc(SUN_ANGLE, !sky.moon, scale);
         let dark = sky.moon || sky.sun.y < -0.07;
-        let clouds = Clouds::new(sky, air.clone()).map(Arc::new);
+        let clouds = Clouds::from_previous(sky, air.clone(), prev.and_then(|p| p.layers.as_deref())).map(Arc::new);
         Dome {
             dull: clouds.as_ref().map_or(V3::ZERO, |c| c.grey * 0.33),
             low: clouds.as_ref().map_or(1.0, |c| c.low),
@@ -330,5 +337,76 @@ mod tests {
         };
         let (heaps, ice) = (moved(Sky { cumulus: 0.5, ..Sky::default() }), moved(Sky { cirrus: 0.8, ..Sky::default() }));
         assert!(heaps > 6.0 * ice && ice > 0.0, "{heaps} {ice}");
+    }
+
+    /// Reusing sun-independent cloud geometry and azimuth-invariant air tables
+    /// across frames of a moving sun is bit-identical to solving each frame on
+    /// its own, regardless of render order.
+    #[test]
+    fn moving_sun_reuse_is_bit_identical_to_fresh_dome() {
+        let sun_at = |up: f32, around: f32| {
+            let (e, a) = (up.to_radians(), around.to_radians());
+            v3(e.cos() * a.sin(), e.sin(), -e.cos() * a.cos())
+        };
+        let base = Sky { cumulus: 0.35, broken: 0.25, cirrus: 0.4, overcast: 0.2, haze: 1.5, ..Sky::default() };
+        let sky_a = Sky { sun: sun_at(4.0, 130.0), ..base.clone() };
+        let sky_b = Sky { sun: sun_at(2.5, 130.0), ..base.clone() };
+        let sky_c = Sky { sun: sun_at(2.5, 160.0), ..base };
+
+        let probe_dirs = |sun: V3| -> Vec<V3> {
+            let mut dirs = vec![];
+            for j in 0..4 {
+                for i in 0..12 {
+                    let e = (2.0 + j as f32 * 14.0).to_radians();
+                    let a = (i as f32 * 30.0).to_radians();
+                    dirs.push(v3(e.cos() * a.sin(), e.sin(), -e.cos() * a.cos()));
+                }
+            }
+            let (u, v) = sun.basis();
+            for k in 0..16 {
+                let ang = k as f32 * 0.4;
+                let r = 0.005 + (k % 4) as f32 * 0.025;
+                dirs.push((sun + (u * ang.cos() + v * ang.sin()) * r).norm());
+            }
+            dirs
+        };
+        let sample = |d: &Dome, dirs: &[V3]| -> Vec<[u32; 3]> {
+            let _ = d.map();
+            dirs.chunks(8)
+                .flat_map(|c| {
+                    let v = V3x8::from_lanes(|l| c[l.min(c.len() - 1)]);
+                    let r = d.radiance(v, Fx8::splat(0.012), V3::ZERO);
+                    (0..c.len()).map(move |l| {
+                        let px = r.lane(l);
+                        [px.x.to_bits(), px.y.to_bits(), px.z.to_bits()]
+                    })
+                })
+                .collect()
+        };
+
+        let dirs_b = probe_dirs(sky_b.sun);
+        let dirs_c = probe_dirs(sky_c.sun);
+
+        // Warm forward chain: A -> B -> C.
+        let dome_a = Dome::new(&sky_a);
+        let _ = sample(&dome_a, &dirs_b);
+        let warm_b = Dome::from_previous(&sky_b, Some(&dome_a));
+        let warm_b_px = sample(&warm_b, &dirs_b);
+        let warm_c = Dome::from_previous(&sky_c, Some(&warm_b));
+        let warm_c_px = sample(&warm_c, &dirs_c);
+
+        // Cold independent domes for B and C.
+        let fresh_b = Dome::new(&sky_b);
+        let fresh_b_px = sample(&fresh_b, &dirs_b);
+        let fresh_c = Dome::new(&sky_c);
+        let fresh_c_px = sample(&fresh_c, &dirs_c);
+
+        // Reverse chain: C -> B.
+        let rev_b = Dome::from_previous(&sky_b, Some(&fresh_c));
+        let rev_b_px = sample(&rev_b, &dirs_b);
+
+        assert_eq!(warm_b_px, fresh_b_px, "warm forward B differed from fresh B");
+        assert_eq!(rev_b_px, fresh_b_px, "warm reverse B differed from fresh B");
+        assert_eq!(warm_c_px, fresh_c_px, "warm azimuth-rotated C differed from fresh C");
     }
 }

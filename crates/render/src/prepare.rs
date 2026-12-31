@@ -284,8 +284,15 @@ impl ShotCache {
             Env::Sky(s) => {
                 // The wind only shifts what has been painted already.
                 let still = Sky { drift: V3::ZERO, ..s.clone() };
-                let known = self.sky.take().filter(|k| k.of == still);
-                let Solved { dome, maps, .. } = self.sky.insert(known.unwrap_or_else(|| Solved { dome: Arc::new(Dome::new(&still)), of: still, maps: [None, None] }));
+                let prev = self.sky.take();
+                let solved = match prev {
+                    Some(k) if k.of == still => k,
+                    prev => {
+                        let dome = Arc::new(Dome::from_previous(&still, prev.as_ref().map(|k| &*k.dome)));
+                        Solved { dome, of: still, maps: [None, None] }
+                    }
+                };
+                let Solved { dome, maps, .. } = self.sky.insert(solved);
                 let map = maps[roughly as usize].get_or_insert_with(|| Arc::new(if roughly { dome.rough_map() } else { dome.map() }));
                 let direct = dome.direct();
                 let sun = (direct.luma() > 0.0).then_some((s.sun, direct));

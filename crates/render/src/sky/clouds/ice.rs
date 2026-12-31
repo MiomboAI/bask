@@ -146,9 +146,10 @@ impl Ice {
         Ice { much, to_sun, sun: air.beam(HIGH), dome: air.dome }
     }
 
-    /// Optical depth of the streaks along `d`, and their distance.
+    /// Optical depth of the streaks along `d`, and their distance. Independent
+    /// of the sun's position and of sibling lanes in the packet.
     #[inline(always)]
-    fn depth(&self, d: V3x8, step: f32) -> (Fx8, Fx8) {
+    pub fn depth(&self, d: V3x8, step: f32) -> (Fx8, Fx8) {
         let middle = reach(d.y, HIGH - 0.4 * FALL);
         let width = middle * step / d.y.max(splat(0.03));
         let mut reaches = [Fx8::zero(); LEVELS];
@@ -159,7 +160,8 @@ impl Ice {
             let p = d * middle;
             let far = V3x8::new(p.x * 0.021, splat(own + 1.3), p.z * 0.03);
             let much = noise::fbm::<false>(far, width * 0.03, 4, 0.5).v * 1.5 + (self.much * 0.8 - 0.42);
-            if !much.gt(splat(-0.45)).any() {
+            let active = much.gt(splat(-0.45));
+            if !active.any() {
                 continue;
             }
             if !have_reaches {
@@ -181,7 +183,7 @@ impl Ice {
                 let base = much + heads * 0.9 - fallen * 0.25;
                 let hairs = hairs(along, across, own, width, base);
                 let n = (base + hairs * 0.75).saturate();
-                sum += n * n * (1.0 - fallen);
+                sum += active.select(n * n * (1.0 - fallen), Fx8::zero());
             }
         }
         (sum * (2.0 / LEVELS as f32 * self.much * 1.1) / d.y.max(splat(0.12)).sqrt(), middle)
@@ -192,16 +194,22 @@ impl Ice {
         (self.depth(d, step).0 * -1.0).exp()
     }
 
-    /// Its light, the share of what is behind that gets through, and how far
-    /// away it is.
-    pub fn look(&self, d: V3x8, step: f32) -> (V3x8, Fx8, Fx8) {
-        let (tau, middle) = self.depth(d, step);
+    /// Shade precomputed cirrus optical depth `tau` and distance `middle`.
+    #[inline(always)]
+    pub fn shade(&self, d: V3x8, tau: Fx8, middle: Fx8) -> (V3x8, Fx8, Fx8) {
         let c = d.dot(V3x8::splat(self.to_sun));
         // The bulk of what crystals bend, what their edges throw close around
         // the sun, and what goes everywhere.
         let f = phase(splat(0.66), c) * 0.4 + phase(splat(0.96), c) * 0.15 + phase(Fx8::zero(), c) * 0.9;
         let light = V3x8::splat(self.sun) * f + V3x8::splat(self.dome * (0.35 / PI));
         (light, (tau * -1.0).exp(), middle)
+    }
+
+    /// Its light, the share of what is behind that gets through, and how far
+    /// away it is.
+    pub fn look(&self, d: V3x8, step: f32) -> (V3x8, Fx8, Fx8) {
+        let (tau, middle) = self.depth(d, step);
+        self.shade(d, tau, middle)
     }
 }
 

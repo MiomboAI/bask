@@ -23,7 +23,7 @@ use em_base::{par, v3, Fx8, Ix8, V3x8, LANES, V3};
 use matter::{colour, phase_aerosol, phase_aerosol1, phase_molecules, phase_molecules1, raw_colour, Light, Medium};
 use ring::{cell, Day, Gains, Ring, AROUND as AZ};
 use std::f32::consts::{FRAC_PI_2, PI};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// Elevations.
 const EL: usize = 128;
@@ -121,21 +121,23 @@ pub struct Air {
     sun: V3,
     /// Horizontal direction of the sun.
     ahead: (f32, f32),
-    /// Strength of the sun against the real one.
+    /// Strength of the sun against the real one, aerosol load and ground albedo.
     power: V3,
+    haze: f32,
+    ground: V3,
     /// Sunlight at the ground, lux.
     pub direct: V3,
     /// Horizontal illuminance of the sky dome, lux.
     pub dome: V3,
     /// Sky table stored as nine flat channels (`AZ * EL` each) for direct
     /// SIMD gathers in `sky8`.
-    sky: [Vec<f32>; NUMBERS],
+    sky: Arc<[Vec<f32>; NUMBERS]>,
     /// The air before things, elevation by elevation. In most scenes few of them have
     /// anything far away, so each is worked out when somebody first looks there.
-    before: Vec<OnceLock<Before>>,
-    day: Day,
+    before: Arc<Vec<OnceLock<Before>>>,
+    day: Arc<Day>,
     /// All that is lost counts here, also what aerosol throws nearly straight on.
-    clear: Medium,
+    clear: Arc<Medium>,
 }
 
 /// Light gathered on the way through air, three colours each: how much of the sun's
@@ -201,25 +203,65 @@ impl Air {
     /// `sun` is the unit vector towards the light and `power` its strength
     /// relative to the real sun, `haze` the aerosol load relative to a clear
     /// day, `ground` the albedo of the land.
+    #[cfg(test)]
     pub fn new(sun: V3, power: V3, haze: f32, ground: V3) -> Air {
-        let day = Day::new(sun.y, haze, ground);
+        Self::from_previous(sun, power, haze, ground, None)
+    }
+
+    /// Solve the clear air, reusing azimuth-invariant tables from `prev` when
+    /// only the sun's horizontal direction changed.
+    pub fn from_previous(sun: V3, power: V3, haze: f32, ground: V3, prev: Option<&Air>) -> Air {
+        let h = (sun.x * sun.x + sun.z * sun.z).sqrt().max(1e-6);
+        let ahead = (sun.x / h, sun.z / h);
+        if let Some(p) = prev {
+            if p.sun.y.to_bits() == sun.y.to_bits()
+                && p.power == power
+                && p.haze.to_bits() == haze.to_bits()
+                && p.ground == ground
+            {
+                let mut out = Air {
+                    sun,
+                    ahead,
+                    power,
+                    haze,
+                    ground,
+                    direct: p.direct,
+                    dome: V3::ZERO,
+                    sky: p.sky.clone(),
+                    before: p.before.clone(),
+                    day: p.day.clone(),
+                    clear: p.clear.clone(),
+                };
+                // Recompute the discrete spiral sum at the new azimuth so
+                // `dome` stays bit-identical to solving `Air` from scratch.
+                let n = 512;
+                for k in (0..n).step_by(LANES) {
+                    let d = V3x8::from_lanes(|l| spiral(k + l, 2 * n));
+                    let light = out.sky8(d) * (d.y * (2.0 * PI / n as f32));
+                    out.dome += v3(light.x.sum(), light.y.sum(), light.z.sum());
+                }
+                return out;
+            }
+        }
+        let day = Arc::new(Day::new(sun.y, haze, ground));
         let mut flat = vec![Gathered::NONE; AZ * EL];
         par::chunks_mut(&mut flat, AZ, |j, row| {
             let light = Ring::new(&day, elevation(j)).sky();
             row.chunks_exact_mut(LANES).zip(all_around(&light, power)).for_each(|(to, light)| to.copy_from_slice(&light));
         });
-        let sky: [Vec<f32>; NUMBERS] = std::array::from_fn(|c| flat.iter().map(|g| g.0[c]).collect());
-        let h = (sun.x * sun.x + sun.z * sun.z).sqrt().max(1e-6);
+        let sky = Arc::new(std::array::from_fn(|c| flat.iter().map(|g| g.0[c]).collect()));
         let mut out = Air {
             sun,
-            ahead: (sun.x / h, sun.z / h),
+            ahead,
             power,
+            haze,
+            ground,
             direct: V3::ZERO,
             dome: V3::ZERO,
             sky,
-            before: (0..EL).map(|_| OnceLock::new()).collect(),
+            before: Arc::new((0..EL).map(|_| OnceLock::new()).collect()),
             day,
-            clear: Medium::new(haze, ground, 0.0),
+            clear: Arc::new(Medium::new(haze, ground, 0.0)),
         };
         out.direct = out.beam(0.0);
         // Near the horizon atmospheric extinction curves steeply across the

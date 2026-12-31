@@ -23,8 +23,8 @@ impl Layer {
 pub const SIDE: usize = 64;
 /// Cells once around the horizon at the coarsest level. Each further level
 /// has twice as many; the finest resolves a pixel of a long lens.
-const ROUND: usize = 256;
-const LEVELS: usize = 9;
+pub(super) const ROUND: usize = 256;
+pub(super) const LEVELS: usize = 9;
 
 /// The coarsest level with no cell wider than `width` radians.
 fn level(width: f32) -> usize {
@@ -44,6 +44,19 @@ impl Tile {
     /// Angle between neighbouring corners.
     pub fn step(&self) -> f32 {
         TAU / self.round as f32
+    }
+    /// Level and tile index within `Canvas`, if this tile sits on the standard
+    /// pyramid grid.
+    pub fn slot(&self) -> Option<(usize, usize)> {
+        if self.round < ROUND || !self.round.is_power_of_two() || self.col % SIDE != 0 || self.row % SIDE != 0 {
+            return None;
+        }
+        let level = (self.round / ROUND).trailing_zeros() as usize;
+        if level >= LEVELS {
+            return None;
+        }
+        let across = self.round / SIDE;
+        Some((level, (self.row / SIDE) * across + (self.col / SIDE)))
     }
     /// Directions of all `(SIDE + 1)^2` corners, row by row.
     pub fn directions(&self) -> Vec<V3> {

@@ -7,11 +7,14 @@
 //! edge is as rough at one scale as at any other, down to the finest that a
 //! picture shows (Lovejoy 1982), and this is what tells a cloud from a cut-out.
 
+use super::light::BESIDE;
 use super::march::{Detail, Droplets};
+use super::{reach, FAR};
 use em_base::hash::Rng;
 use em_base::simd::columns4;
 use em_base::{hash, par, v3, Fx8, Ix8, V3x8, V3};
 use em_field::noise;
+use std::sync::Arc;
 
 /// Heaps leave the disc of the sun free if they end this far beside the way to
 /// it: per distance, and for the bubbles that stand out from them.
@@ -217,26 +220,19 @@ fn bubbles_most(layers: u32) -> f32 {
 #[repr(align(16))]
 struct Heap([f32; 4]);
 
-/// A sheet of heaped clouds. Lengths are in kilometres.
-pub struct Heaps {
-    /// Height of the level they grow from.
+/// Sun-independent heap layout and distance field for one cloud layer, shared
+/// across frames of a shot as the sun moves.
+pub struct HeapsBase {
     base: f32,
-    /// Distance between neighbours.
     size: f32,
-    /// Height of a heap relative to its radius.
     tall: f32,
-    /// One for every cell of a square lattice around the eye, `side` cells wide.
-    all: Vec<Heap>,
-    /// Minimum distance, in cell units, from each cell square to the surface of
-    /// the nearest heap.
-    gap: Vec<f32>,
     side: usize,
+    uncut: Vec<Heap>,
+    gap: Arc<Vec<f32>>,
 }
 
-impl Heaps {
-    /// Heaps as far as `far` km that grow from the height `base`. They take
-    /// `cover` of the places there are, but leave the disc of the sun free.
-    pub fn new(base: f32, size: f32, tall: f32, cover: f32, to_sun: V3, far: f32) -> Heaps {
+impl HeapsBase {
+    pub fn new(base: f32, size: f32, tall: f32, cover: f32, far: f32) -> Arc<HeapsBase> {
         let half = (far / size).ceil() as i32 + 1;
         let side = 2 * half as usize + 1;
         let row = |j: usize| {
@@ -251,30 +247,94 @@ impl Heaps {
                 // Many small ones, few large.
                 let u = r.f();
                 let wide = LARGE * (0.25 + 0.75 * u * u) * (0.75 + 0.5 * cover) * share;
-                // Those that would hide the sun stay smaller, or away if little
-                // would be left of them.
-                let at = v3(x, base / size, z);
-                let along = at.dot(to_sun).max(0.0);
-                let room = (at.len2() - along * along).max(0.0).sqrt() - along * CLEAR.0 - CLEAR.1;
-                let wide = if room > 0.6 * wide && wide > 0.07 { wide.min(room) } else { 0.0 };
+                let wide = if wide > 0.07 { wide } else { 0.0 };
                 Heap([x, z, wide, 1.0 / ((0.7 * u + 0.65) * tall)])
             };
             (0..side).map(heap).collect::<Vec<_>>()
         };
-        let all = par::map(side, row).concat();
-        let gap = surface_gap(&all, side);
-        Heaps { base, size, tall, all, gap, side }
+        let uncut = par::map(side, row).concat();
+        let gap = Arc::new(surface_gap(&uncut, side));
+        Arc::new(HeapsBase { base, size, tall, side, uncut, gap })
+    }
+}
+
+/// A sheet of heaped clouds. Lengths are in kilometres.
+pub struct Heaps {
+    /// Height of the level they grow from.
+    base: f32,
+    /// Distance between neighbours.
+    size: f32,
+    /// Height of a heap relative to its radius.
+    tall: f32,
+    /// One for every cell of a square lattice around the eye, `side` cells wide.
+    all: Vec<Heap>,
+    /// Conservative minimum distance, in cell units, from each cell square to
+    /// the surface of the nearest uncut heap. Sharing the uncut distance field
+    /// keeps empty-space steps bit-identical outside the sun-clearing cone.
+    gap: Arc<Vec<f32>>,
+    /// Horizontal exclusion circles `(x_km, z_km, rad_km)` around heaps clipped
+    /// for `to_sun`; rays clear of all of them match the uncut layout exactly.
+    cut: Vec<(f32, f32, f32)>,
+    to_sun: V3,
+    side: usize,
+}
+
+impl Heaps {
+    /// Heaps as far as `far` km that grow from the height `base`. They take
+    /// `cover` of the places there are, but leave the disc of the sun free.
+    #[cfg(test)]
+    pub fn new(base: f32, size: f32, tall: f32, cover: f32, to_sun: V3, far: f32) -> Heaps {
+        Heaps::from_base(&HeapsBase::new(base, size, tall, cover, far), to_sun)
+    }
+
+    /// Derive a sun-cleared heap sheet from a shared sun-independent layout.
+    pub fn from_base(layout: &Arc<HeapsBase>, to_sun: V3) -> Heaps {
+        let mut all = layout.uncut.clone();
+        let mut cut = Vec::new();
+        let base_cells = layout.base / layout.size;
+        for h in &mut all {
+            let wide = h.0[2];
+            if wide <= 0.0 {
+                continue;
+            }
+            let (x, z) = (h.0[0], h.0[1]);
+            // Those that would hide the sun stay smaller, or away if little
+            // would be left of them.
+            let at = v3(x, base_cells, z);
+            let along = at.dot(to_sun).max(0.0);
+            let room = (at.len2() - along * along).max(0.0).sqrt() - along * CLEAR.0 - CLEAR.1;
+            let kept = if room > 0.6 * wide { wide.min(room) } else { 0.0 };
+            if kept != wide {
+                h.0[2] = kept;
+                // Cover smooth-join radius (wide + 1), max bend (0.72), ambient
+                // probe reach (0.87) and cell margin so neither `march` nor
+                // `±side` probes can touch a modified heap.
+                cut.push((x * layout.size, z * layout.size, (wide + 2.8) * layout.size));
+            }
+        }
+        Heaps {
+            base: layout.base,
+            size: layout.size,
+            tall: layout.tall,
+            all,
+            gap: layout.gap.clone(),
+            cut,
+            to_sun,
+            side: layout.side,
+        }
     }
 
     /// How deep `q` (in units of `size`, above `base`) lies below the smooth
-    /// outline of the heaps, in units of `size`; negative outside.
+    /// outline of the heaps, in units of `size`; negative outside. Every lane is
+    /// independent of its neighbours in the packet.
     fn depth(&self, q: V3x8) -> Fx8 {
         let most = self.side as f32 - 2.0;
         let half = (self.side / 2) as f32;
         let cell = |x: Fx8| (x.floor() + half).clamp(1.0, most).to_int();
         let (gx, gz) = (cell(q.x).to_array(), cell(q.z).to_array());
-        if (0..8).all(|l| self.gap[gz[l] as usize * self.side + gx[l] as usize] > CLEAR_MARGIN) {
-            return Fx8::splat(-OUT);
+        let clear = Fx8::from_array(std::array::from_fn(|l| self.gap[gz[l] as usize * self.side + gx[l] as usize])).gt(splat(CLEAR_MARGIN));
+        if clear.all() {
+            return splat(-OUT);
         }
         let bend = noise::gradient::<true>(q * 0.8 + V3x8::splat(v3(3.7, 0.0, 9.1))).1 * 0.16;
         let bend = bend + noise::gradient::<true>(q * 2.3 + V3x8::splat(v3(-1.9, 6.3, 2.2))).1 * 0.04;
@@ -304,12 +364,12 @@ impl Heaps {
             sum += near;
         }
         if !sum.gt(Fx8::zero()).any() {
-            return Fx8::splat(-1.0);
+            return clear.select(splat(-OUT), splat(-1.0));
         }
         for _ in 0..JOIN {
             sum = sum.sqrt();
         }
-        sum - 1.0
+        clear.select(splat(-OUT), sum - 1.0)
     }
 
     /// What is too small to be told from its neighbours: rags where a cloud
@@ -384,6 +444,35 @@ impl Droplets for Heaps {
         inside.select((d - CLEAR_MARGIN).max(Fx8::zero()) * self.size, Fx8::zero())
     }
 
+    fn matches_uncut(&self, d: V3) -> bool {
+        if d.y <= 0.0 || d.dot(self.to_sun) > BESIDE {
+            return false;
+        }
+        if self.cut.is_empty() {
+            return true;
+        }
+        let [low, high] = self.span();
+        let lo = reach(Fx8::splat(d.y), low).lane(0);
+        let hi_raw = reach(Fx8::splat(d.y), high).lane(0).min(FAR);
+        // Include conservative overshoot for the final step in `march`.
+        let hi = hi_raw + 0.12 * (hi_raw - lo) + 0.5 * self.size;
+        let (ax, az) = (d.x * lo, d.z * lo);
+        let (vx, vz) = (d.x * (hi - lo), d.z * (hi - lo));
+        let len2 = vx * vx + vz * vz;
+        for &(cx, cz, rad) in &self.cut {
+            let t = if len2 > 1e-12 {
+                (((cx - ax) * vx + (cz - az) * vz) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (px, pz) = (ax + vx * t - cx, az + vz * t - cz);
+            if px * px + pz * pz <= rad * rad {
+                return false;
+            }
+        }
+        true
+    }
+
     fn droplets(&self, p: V3x8, width: Fx8, look: Detail) -> (Fx8, Fx8) {
         let scale = 1.0 / self.size;
         let q = V3x8::new(p.x, p.y - self.base, p.z) * scale;
@@ -399,7 +488,8 @@ impl Droplets for Heaps {
         }
         let depth = self.depth(q);
         let min_depth = if look.rags { -OUT } else { (-OUT).max(-(bmax + 0.5 * look.over[0])) };
-        if !depth.gt(splat(min_depth)).any() {
+        let keep = depth.gt(splat(min_depth));
+        if !keep.any() {
             return (Fx8::zero(), depth);
         }
         let width = width * scale;
@@ -438,8 +528,10 @@ impl Droplets for Heaps {
         let floor = within(level, hard.mix(splat(1.0 / 14.0), splat(1.0 / 45.0)), look.over[1]);
         let rise = within(out, hard.mix(splat(0.15), splat(0.018)), look.over[0]);
         let share = rise.min(floor).saturate();
-        // Rising air gives off more and more of its water.
-        (share * (share * 0.75 + 0.25) * (high * 1.6 + 0.4).min(Fx8::one()), out)
+        // Rising air gives off more and more of its water; keep skipped lanes
+        // independent of sibling lanes that enter a heap.
+        let rho = share * (share * 0.75 + 0.25) * (high * 1.6 + 0.4).min(Fx8::one());
+        (keep.select(rho, Fx8::zero()), keep.select(out, depth))
     }
 }
 
@@ -550,7 +642,16 @@ mod tests {
     fn clear_space_holds_no_droplets() {
         let h = Heaps::new(1.1, 1.7, 0.75, 0.2, v3(0.0, 0.1, -1.0).norm(), 60.0);
         // Disable the gap shortcut on a copy to verify against direct evaluation.
-        let direct = Heaps { base: h.base, size: h.size, tall: h.tall, all: h.all.clone(), gap: vec![0.0; h.gap.len()], side: h.side };
+        let direct = Heaps {
+            base: h.base,
+            size: h.size,
+            tall: h.tall,
+            all: h.all.clone(),
+            gap: Arc::new(vec![0.0; h.gap.len()]),
+            cut: h.cut.clone(),
+            to_sun: h.to_sun,
+            side: h.side,
+        };
         let mut r = Rng::new(19);
         let mut cleared = 0usize;
         for _ in 0..4000 {
