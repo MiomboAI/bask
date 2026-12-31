@@ -111,9 +111,15 @@ fn light(merged: merge::Merged, guides: &[Signal], blur: &Plane, far: Option<&Fa
     let light: Vec<Kind> = once(Kind::new(Part::Air, air.mean, &air.weight)).chain(lit).collect();
     let blur = focus::nearby(blur);
     let clean = fit::fit(&light, &told, &blur);
-    let sum = |i: usize| {
+    let base = |i: usize| {
         let (body, gloss) = (body.pixel(i), gloss.pixel(i));
-        light.iter().zip(&clean).fold(shine.mean.pixel(i), |s, (k, c)| s + plane::pixel(c, i) * under(k.part, body, gloss))
+        light.iter().zip(&clean).fold(V3::ZERO, |s, (k, c)| s + plane::pixel(c, i) * under(k.part, body, gloss))
     };
-    focus::soften(plane::all(blur.w, blur.h, sum), &blur)
+    // Soften out-of-focus background noise without blurring crisp individual
+    // sun-glint bokeh discs already laid down in `shine`.
+    let mut out = focus::soften(plane::all(blur.w, blur.h, base), &blur);
+    for (i, px) in out.iter_mut().enumerate() {
+        *px += shine.mean.pixel(i);
+    }
+    out
 }

@@ -64,12 +64,44 @@ impl Tracer<'_> {
             let gloss = a.active & (smooth(s.rough) | s.coat.gt(zero) & smooth(s.coat_rough));
             (gloss.any() && self.known(p, &a.idx).any()).then_some(g)
         }).collect();
-        if active.is_empty() { return; }
+        if active.is_empty() {
+            return;
+        }
         let sides: Vec<[V3x8; 2]> = active.iter().map(|&g| self.pixel(p, &arrivals[g].idx, &faces[g])).collect();
+        // Scale the area a sample stands for gently by sample density so
+        // multi-sample frames stay sharp on pinpoint glints without leaving gaps
+        // between samples along thin curved reflections.
+        let has_relief = m.drives(Slot::ReliefX);
+        let analytic_ripples = m.ripples.is_some() && !has_relief;
+        let sample_side = if m.ripples.is_some() {
+            (SIDE / (self.set.spp.max(1) as f32).powf(0.18)).clamp(0.42, SIDE)
+        } else {
+            SIDE
+        };
         for k in 0..2 {
-            let mut there: Vec<Faces> = active.iter().zip(&sides).map(|(&g, side)| faces[g].moved(side[k] * SIDE)).collect();
-            if m.drives(Slot::ReliefX) { look_up(&self.r.matter, &mut self.machine, m, &mut there); }
-            for (&g, there) in active.iter().zip(there) { faces[g].tilt[k] = there.n - faces[g].n; }
+            let mut there: Vec<Faces> = active.iter().zip(&sides).map(|(&g, side)| faces[g].moved(side[k] * sample_side)).collect();
+            if has_relief {
+                look_up(&self.r.matter, &mut self.machine, m, &mut there);
+            }
+            for (&g, there) in active.iter().zip(there) {
+                if analytic_ripples {
+                    // Use exact analytic ripple curvature across the pixel step so
+                    // foreshortened ripples never alias finite differences or re-run `eval8`.
+                    let f = &faces[g];
+                    let dp = there.at.po - f.at.po;
+                    let dgx = f.curv[0] * dp.x + f.curv[1] * dp.z;
+                    let dgz = f.curv[1] * dp.x + f.curv[2] * dp.z;
+                    let dn_o = V3x8::new(-dgx, zero, -dgz);
+                    let len = dn_o.len();
+                    let dn_w = V3x8::select(len.gt(Fx8::splat(1e-7)), f.at.normal(dn_o) * len, V3x8::zero());
+                    let dn_w = V3x8::select(f.outside, dn_w, -dn_w);
+                    let dn_w = dn_w - f.n * dn_w.dot(f.n);
+                    let base_n = V3x8::select(f.outside, f.at.n, -f.at.n);
+                    faces[g].tilt[k] = (there.n - base_n) + dn_w;
+                } else {
+                    faces[g].tilt[k] = there.n - faces[g].n;
+                }
+            }
         }
     }
 
@@ -89,7 +121,11 @@ impl Tracer<'_> {
         }
         // A shadow ray goes to some point of the disc, all of which shines.
         let looks = self.r.lights.at(k.at, &k.facing).at_sun(k.q.get2(k.base + dim::SPOT));
-        let image = k.bsdf.glint(V3x8::splat(dir), size, k.tilt());
+        let image = if k.has_ripples() {
+            k.bsdf.glint_water(V3x8::splat(dir), size, k.tilt())
+        } else {
+            k.bsdf.glint(V3x8::splat(dir), size, k.tilt())
+        };
         let sure = (image.luma() * (PI / FAINT)).min(Fx8::one());
         let asks = may & looks.pdf.gt(Fx8::zero()) & k.q.get1(k.base + dim::LOOK).lt(sure);
         if !asks.any() {

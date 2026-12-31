@@ -200,3 +200,99 @@ fn clear_ripples_glint_in_the_sun() {
     assert!((mean / sum(&chance) - 1.0).abs() < 0.08, "ratio {}: {mean} vs {}", mean / sum(&chance), sum(&chance));
     assert!(err_told < err_luck * 0.6, "err_told {err_told} vs err_luck {err_luck}");
 }
+
+/// Along a glint that is a smooth curve in a picture of 4,000 paths, a picture
+/// of 32 paths has no gaps and keeps the same sum of light.
+#[test]
+fn curved_glint_has_no_gaps_at_32_paths() {
+    // A smooth curved sea wave ridge seen at 20 degrees: at 4,000 paths the
+    // sun's reflection forms a crisp 1-2 pixel wide continuous curve across the frame.
+    let (n, size) = (192usize, 640.0f32);
+    let wave_at = |x: f32, z: f32, t: f32| -> f32 {
+        let u = (x * 0.25 + z * 0.97) * 0.065 + 0.9 * (x * 0.025).sin() - t * 6.0;
+        10.0 * u.cos()
+    };
+    let make_mesh = |moving: bool| {
+        let rows: Vec<Vec<f32>> = (0..=n)
+            .map(|j| {
+                let z = (j as f32 / n as f32 - 0.5) * size;
+                (0..=n).map(|i| wave_at((i as f32 / n as f32 - 0.5) * size, z, 0.0)).collect()
+            })
+            .collect();
+        let mut m = shapes::height_grid(size, size, n, n, &rows);
+        if moving {
+            let dt = 1.0 / 48.0;
+            let rows_end: Vec<Vec<f32>> = (0..=n)
+                .map(|j| {
+                    let z = (j as f32 / n as f32 - 0.5) * size;
+                    (0..=n).map(|i| wave_at((i as f32 / n as f32 - 0.5) * size, z, dt)).collect()
+                })
+                .collect();
+            let end = shapes::height_grid(size, size, n, n, &rows_end);
+            m.motion = m.p.iter().zip(&end.p).map(|(&a, &b)| b - a).collect();
+            m.normal_motion = m.n.iter().zip(&end.n).map(|(&a, &b)| b - a).collect();
+        }
+        m
+    };
+    let dir = v3(0.0, 28.0f32.to_radians().sin(), -28.0f32.to_radians().cos()).norm();
+    let sky = em_scene::Env::Sky(em_scene::Sky { sun: dir, ..em_scene::Sky::default() });
+    let (w, h) = (96usize, 54usize);
+    let mut failed = vec![];
+    for (label, rough, fstop, focus, moving) in [
+        ("still_f71_r05", 0.05f32, 7.1f32, 560.0f32, false),
+        ("still_f71_r005", 0.005, 7.1, 560.0, false),
+        ("move_f71_r005", 0.005, 7.1, 560.0, true),
+    ] {
+        let mat = material(&[(Slot::ColorR, 0.004), (Slot::ColorG, 0.015), (Slot::ColorB, 0.025), (Slot::Rough, rough), (Slot::Spec, 1.0)], |m| m.ior = 1.333);
+        let scene = Scene {
+            items: vec![item(make_mesh(moving), mat, 1)],
+            lights: vec![],
+            env: sky.clone(),
+            exposure: if moving { 1.0 / 48.0 } else { 0.0 },
+            camera: Camera {
+                xf: [Xf::look_at(v3(0.0, 260.0, 715.0), V3::ZERO, V3::Y); 2],
+                focal: 85.0,
+                fstop,
+                focus: [focus; 2],
+                ..Camera::default()
+            },
+            ..Scene::default()
+        };
+        let mut cache = ShotCache::default();
+        let ref_f = render(&scene, &mut cache, &Settings { w, h, spp: 4000, bounces: 2, seed: 1, exact: true, ..Settings::default() });
+        let test_f = render(&scene, &mut cache, &Settings { w, h, spp: 32, bounces: 2, seed: 1, exact: false, ..Settings::default() });
+        let ref_b: Vec<f32> = ref_f.beauty().iter().map(|c| c.luma()).collect();
+        let test_b: Vec<f32> = test_f.beauty().iter().map(|c| c.luma()).collect();
+        let mut sorted = ref_b.clone();
+        sorted.sort_by(f32::total_cmp);
+        let bg = sorted[sorted.len() / 2];
+        // Bright pixels on the curved glint itself (excluding sky rows at top of frame).
+        let curve: Vec<usize> = (0..w * h).filter(|&i| ref_f.item[i] == 0 && ref_b[i] > bg * 20.0).collect();
+        assert!(curve.len() >= 40, "{label}: curve too short ({})", curve.len());
+        let sum_ref: f32 = curve.iter().map(|&i| ref_b[i]).sum();
+        let sum_32: f32 = curve.iter().map(|&i| test_b[i]).sum();
+        let mut gaps = 0usize;
+        let mut worst = 1.0f32;
+        for &i in &curve {
+            let r = test_b[i] / ref_b[i];
+            worst = worst.min(r);
+            if r < 0.15 {
+                gaps += 1;
+                println!(
+                    "  GAP {label} ({:2},{:2}): ref={:.1} test={:.1} r={:.3} shine={:.1} gloss={:.1} air={:.1} cnt={}",
+                    i % w, i / w, ref_b[i], test_b[i], r,
+                    test_f.shine.light.mean[i].luma(), test_f.lit[1].light.mean[i].luma(),
+                    test_f.air.light.mean[i].luma(), test_f.shine.light.count[i]
+                );
+            }
+        }
+        println!("{label:15}: curve={} sum_ratio={:.3} gaps={gaps}/{} worst={worst:.3}", curve.len(), sum_32 / sum_ref, curve.len());
+        if (sum_32 / sum_ref - 1.0).abs() >= 0.12 {
+            failed.push(format!("{label}: light sum off ({sum_32} vs {sum_ref})"));
+        }
+        if gaps > 0 {
+            failed.push(format!("{label}: {gaps} gaps along smooth curve (worst={worst:.3})"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("; "));
+}

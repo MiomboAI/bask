@@ -202,7 +202,7 @@ pub(crate) fn share(r: &Prepared, set: &Settings, limits: &Limits, rects: &[[usi
     let often = limits.by_blocks(rects, |i, found| sparks[i].iter().for_each(|s| found(s.pixel, 1.0)), samples);
     let lens = Lens::new(&r.scene.camera);
     let sharing = Sharing { r, set, limits, lens: &lens, count };
-    let mut light = Patch::default();
+    let mut lights = [Patch::default(), Patch::default()];
     // A few tiles at a time, so that what they come to need not all be there at
     // once.
     let some = 4 * par::threads();
@@ -212,12 +212,17 @@ pub(crate) fn share(r: &Prepared, set: &Settings, limits: &Limits, rects: &[[usi
             let one = |s: &Spark| Task { at: place(rect, s.pixel), spark: *s, times: times(often[limits.block(rect, s.pixel)]) as usize };
             sharing.tile(seed(set, rect[0], rect[1]), &sparks[first + k].iter().map(one).collect::<Vec<_>>())
         });
-        for (patch, lone) in &patches {
-            light.join(patch);
+        for (both, lone, kept_shine) in &patches {
+            for k in 0..2 {
+                lights[k].join(&both[k]);
+            }
             lone.iter().for_each(|(px, light)| strays[*px].add(*light));
+            kept_shine.iter().for_each(|(px, light)| f.shine.add(*px, *light));
         }
     }
-    light.add_to(&mut f.air, set.w);
+    for (patch, dst) in lights.iter().zip([&mut f.air, &mut f.shine]) {
+        patch.add_to(dst, set.w);
+    }
 }
 
 /// A spark, the pixel where it was found, and how often to look for it.
@@ -253,12 +258,12 @@ impl View {
 }
 
 impl Sharing<'_> {
-    /// What the sparks of a tile come to, and those that stand alone: the pixel,
-    /// and what each adds to its mean. All look from places on the pupil that
-    /// one sequence of random numbers by `seed` lays out, so that neighbours do
-    /// not look from the same ones.
-    fn tile(&self, seed: u32, mut rest: &[Task]) -> (Patch, Vec<(usize, V3)>) {
-        let (mut sums, mut lone, mut used) = (Patch::default(), vec![], 0);
+    /// What the sparks of a tile come to (`Air` and `Shine` kept separate so
+    /// out-of-focus sun glints stay crisp discs instead of entering the denoiser),
+    /// those that stand alone (`strays`), and any `Part::Shine` returned untouched
+    /// to `f.shine` when it was not a disc.
+    fn tile(&self, seed: u32, mut rest: &[Task]) -> ([Patch; 2], Vec<(usize, V3)>, Vec<(usize, V3)>) {
+        let (mut sums, mut lone, mut kept_shine, mut used) = ([Patch::default(), Patch::default()], vec![], vec![], 0);
         while !rest.is_empty() {
             let (mut rays, mut groups) = (vec![], vec![]);
             while let Some((task, more)) = rest.split_first().filter(|_| rays.len() < BATCH) {
@@ -272,15 +277,21 @@ impl Sharing<'_> {
                 let again: Vec<_> = own.iter().map(|f| f.filter(|(_, shift)| shift.is_like(&spark.shift))).collect();
                 if (again.iter().flatten().count() as f32) < ALONE * own.len() as f32 {
                     let px = y * self.set.w + x;
-                    let whole = self.whole(views[0].film) * self.count[px].max(1) as f32;
-                    lone.push((px, spark.all() * (spark.weight / whole)));
+                    let scale = spark.weight / (self.whole(views[0].film) * self.count[px].max(1) as f32);
+                    if spark.light[0].strength() > 0.0 {
+                        lone.push((px, spark.light[0] * scale));
+                    }
+                    if spark.light[1].strength() > 0.0 {
+                        kept_shine.push((px, spark.light[1] * scale));
+                    }
                 } else {
-                    self.lay(spark, &views, &again, &mut sums);
+                    let k = usize::from(spark.light[1].strength() > spark.light[0].strength());
+                    self.lay(spark, &views, &again, &mut sums[k]);
                 }
                 found = others;
             }
         }
-        (sums, lone)
+        (sums, lone, kept_shine)
     }
 
     /// What the samples that come from a place on the film weigh on average.

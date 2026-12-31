@@ -121,14 +121,19 @@ impl Paths {
         let (all, blur) = ((light[0] + light[1]).strength(), self.shift[i].blur());
         let shows = all.is_finite() && all > self.limit[i] && self.glint[i] > 0.5 * all * self.weight[i];
         let radius = blur * 0.5 * w as f32;
+        // Sharp or near-focus sun glints already receive dense analytic glances
+        // in `Part::Shine`: only pull them into `sparks` when genuinely defocused
+        // into a bokeh disc so they are never stripped into `strays` or `f.air`.
+        let least = if light[1].strength() > light[0].strength() { 1.5 } else { LEAST };
         let over = PI * (radius + EDGE).powi(2);
-        (shows && radius > LEAST && blur < FARTHEST).then(|| Spark { pixel: self.pixel[i], index: self.index[i], weight: self.weight[i], light, shift: self.shift[i], over })
+        (shows && radius > least && blur < FARTHEST).then(|| Spark { pixel: self.pixel[i], index: self.index[i], weight: self.weight[i], light, shift: self.shift[i], over })
     }
 
     /// What path `i` has seen directly, if it is bright but not a spark. It
-    /// counts as much as the path does.
+    /// counts as much as the path does. `Part::Shine` is already evaluated
+    /// deterministically per sample and stays out of `strays`.
     pub(super) fn stray(&self, i: usize) -> Option<V3> {
-        let light = self.light[Part::Air as usize][i] + self.light[Part::Shine as usize][i];
+        let light = self.light[Part::Air as usize][i];
         let l = light.strength();
         (l.is_finite() && l > self.limit[i] * self.weight[i]).then_some(light)
     }

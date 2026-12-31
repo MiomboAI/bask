@@ -22,6 +22,17 @@ impl Bsdf {
     /// point. Across the area that is seen the normal changes by `tilt`, in two
     /// ways.
     pub fn glint(&self, wi: V3x8, size: f32, tilt: [V3x8; 2]) -> V3x8 {
+        self.glint_inner(wi, size, tilt, false)
+    }
+
+    /// Same as `glint`, for open water whose unresolved sub-pixel slopes follow
+    /// Cox & Munk's Gaussian distribution rather than heavy-tailed GGX grit.
+    pub fn glint_water(&self, wi: V3x8, size: f32, tilt: [V3x8; 2]) -> V3x8 {
+        self.glint_inner(wi, size, tilt, true)
+    }
+
+    #[inline(never)]
+    fn glint_inner(&self, wi: V3x8, size: f32, tilt: [V3x8; 2], gaussian_micro: bool) -> V3x8 {
         let zero = Fx8::zero();
         let l = V3x8::new(wi.dot(self.t), wi.dot(self.b), wi.dot(self.n));
         let h = (self.wo + l).norm();
@@ -32,7 +43,7 @@ impl Bsdf {
         // Facets that send the light on meet it at this cosine.
         let c = self.wo.dot(h).max(Fx8::splat(0.02));
         let wider = self.over_area(tilt) + of_disc(size, self.wo, h, c);
-        let lobe = |ax: Fx8, ay: Fx8| lobe(self.wo, l, h, c, [ax, ay], &wider);
+        let lobe = |ax: Fx8, ay: Fx8| lobe(self.wo, l, h, c, [ax, ay], &wider, size, gaussian_micro);
         let mut out = V3x8::select(up, self.face.at(c) * self.gain * (lobe(self.ax, self.ay) * self.under), V3x8::zero());
         let coated = up & self.coat.gt(zero);
         if coated.any() {
@@ -82,7 +93,7 @@ fn of_disc(size: f32, wo: V3x8, h: V3x8, c: Fx8) -> Spread {
 
 /// How much of the light from `l` facets around `h` send to `wo`, per
 /// reflectance. Their own lobe, of the widths `a`, is made `wider`.
-fn lobe(wo: V3x8, l: V3x8, h: V3x8, c: Fx8, a: [Fx8; 2], wider: &Spread) -> Fx8 {
+fn lobe(wo: V3x8, l: V3x8, h: V3x8, c: Fx8, a: [Fx8; 2], wider: &Spread, size: f32, gaussian_micro: bool) -> Fx8 {
     let one = Fx8::one();
     let (xx, yy, xy) = (a[0].sq() + wider.xx, a[1].sq() + wider.yy, wider.xy);
     let det = (xx * yy - xy.sq()).max(Fx8::splat(1e-14));
@@ -90,15 +101,27 @@ fn lobe(wo: V3x8, l: V3x8, h: V3x8, c: Fx8, a: [Fx8; 2], wider: &Spread) -> Fx8 
     // Squared slope in units of the spread.
     let far = (h.x.sq() * yy - h.x * h.y * xy * 2.0 + h.y.sq() * xx) / (det * z2);
     let peak = (det.sqrt() * z2.sq() * PI).recip();
-    // Facets are spread with long tails, relief is not: a glint ends.
+    // Facets are spread with long tails, relief and water slopes are Gaussian: a glint ends.
     let own = a[0] * a[1] / det.sqrt();
-    let density = peak * (own / (far + 1.0).sq() + own.inv() * (-far).max(Fx8::splat(-60.0)).exp());
+    let gauss = (-far).max(Fx8::splat(-60.0)).exp();
+    let density = if gaussian_micro {
+        peak * gauss
+    } else {
+        peak * (own / (far + 1.0).sq() + own.inv() * gauss)
+    };
     // Where the normal varies more than facets do, the ones that glint are
     // where it is their own.
     let there = |z: Fx8| (z * own + c * own.inv()).max(Fx8::splat(1e-3));
     let (o, i) = (there(wo.z), there(l.z));
     let hidden = |w: V3x8, z: Fx8| ((((w.x * a[0]).sq() + (w.y * a[1]).sq()) / z.sq() + 1.0).sqrt() - 1.0) * 0.5;
-    density / ((hidden(wo, o) + hidden(l, i) + one) * o * 4.0)
+    let out = density / ((hidden(wo, o) + hidden(l, i) + one) * o * 4.0);
+    // A uniform sun disc of angular radius `size` has Gaussian peak `2 / (pi * size^2)`:
+    // clamping overshoot stops stationary-point facets from exploding into glare orbs.
+    if gaussian_micro && size > 0.0 {
+        out.min(Fx8::splat(2.0 * (PI * size * size).recip()))
+    } else {
+        out
+    }
 }
 
 #[cfg(test)]
