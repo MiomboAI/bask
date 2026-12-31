@@ -156,6 +156,30 @@ fn distance_field(busy: &[bool], side: usize) -> Vec<f32> {
     out
 }
 
+/// Conservative upper bound on `q.y` (in cell units above `base`) at which any
+/// heap reachable from cell `(x, y)` after horizontal bending can lift `depth`
+/// above `-OUT`.
+fn ceiling_field(all: &[Heap], side: usize) -> Vec<f32> {
+    let mut out = vec![-1.0f32; side * side];
+    for j in 0..side {
+        for i in 0..side {
+            let mut ceil = -1.0f32;
+            for y in j.saturating_sub(2)..=(j + 2).min(side - 1) {
+                for x in i.saturating_sub(2)..=(i + 2).min(side - 1) {
+                    let [_, _, r, slim] = all[y * side + x].0;
+                    if r > 0.0 {
+                        // Even with nine equal heaps in the smooth join,
+                        // `depth > -OUT` requires `far < r + 0.56`.
+                        ceil = ceil.max((1.25 * r + 0.58) / slim);
+                    }
+                }
+            }
+            out[j * side + i] = ceil;
+        }
+    }
+    out
+}
+
 /// Upper bound on the positive addition of `layers` of bubbles to `depth`.
 #[inline(always)]
 fn bubbles_most(layers: u32) -> f32 {
@@ -181,6 +205,7 @@ pub struct HeapsBase {
     side: usize,
     uncut: Vec<Heap>,
     gap: Arc<Vec<f32>>,
+    ceiling: Arc<Vec<f32>>,
 }
 
 impl HeapsBase {
@@ -206,7 +231,8 @@ impl HeapsBase {
         };
         let uncut = par::map(side, row).concat();
         let gap = Arc::new(surface_gap(&uncut, side));
-        Arc::new(HeapsBase { base, size, tall, side, uncut, gap })
+        let ceiling = Arc::new(ceiling_field(&uncut, side));
+        Arc::new(HeapsBase { base, size, tall, side, uncut, gap, ceiling })
     }
 }
 
@@ -224,6 +250,9 @@ pub struct Heaps {
     /// the surface of the nearest uncut heap. Sharing the uncut distance field
     /// keeps empty-space steps bit-identical outside the sun-clearing cone.
     gap: Arc<Vec<f32>>,
+    /// Conservative maximum height `q.y` in cell units reachable by any uncut
+    /// heap within two cells of each lattice square.
+    ceiling: Arc<Vec<f32>>,
     /// Horizontal exclusion circles `(x_km, z_km, rad_km)` around heaps clipped
     /// for `to_sun`; rays clear of all of them match the uncut layout exactly.
     cut: Vec<(f32, f32, f32)>,
@@ -270,6 +299,7 @@ impl Heaps {
             tall: layout.tall,
             all,
             gap: layout.gap.clone(),
+            ceiling: layout.ceiling.clone(),
             cut,
             to_sun,
             side: layout.side,
@@ -284,9 +314,13 @@ impl Heaps {
         let half = (self.side / 2) as f32;
         let cell = |x: Fx8| (x.floor() + half).clamp(1.0, most).to_int();
         let (gx, gz) = (cell(q.x).to_array(), cell(q.z).to_array());
-        let clear = Fx8::from_array(std::array::from_fn(|l| self.gap[gz[l] as usize * self.side + gx[l] as usize])).gt(splat(CLEAR_MARGIN));
+        let idx: [usize; 8] = std::array::from_fn(|l| gz[l] as usize * self.side + gx[l] as usize);
+        let ceil = Fx8::from_array(idx.map(|i| self.ceiling[i]));
+        let above = q.y.gt(ceil);
+        let clear = Fx8::from_array(idx.map(|i| self.gap[i])).gt(splat(CLEAR_MARGIN)) | above;
+        let clear_depth = (splat(-OUT) - (q.y - ceil).max(Fx8::zero()) * (1.0 / (1.35 * self.tall))).max(splat(-1.0));
         if clear.all() {
-            return splat(-OUT);
+            return clear_depth;
         }
         let (bx0, bz0) = gradient_xz(q * 0.8 + V3x8::splat(v3(3.7, 0.0, 9.1)));
         let (bx1, bz1) = gradient_xz(q * 2.3 + V3x8::splat(v3(-1.9, 6.3, 2.2)));
@@ -316,12 +350,12 @@ impl Heaps {
             sum += near;
         }
         if !sum.gt(Fx8::zero()).any() {
-            return clear.select(splat(-OUT), splat(-1.0));
+            return clear.select(clear_depth, splat(-1.0));
         }
         for _ in 0..JOIN {
             sum = sum.sqrt();
         }
-        clear.select(splat(-OUT), sum - 1.0)
+        clear.select(clear_depth, sum - 1.0)
     }
 
     /// What is too small to be told from its neighbours: rags where a cloud
@@ -623,22 +657,37 @@ mod tests {
     #[test]
     fn clear_space_holds_no_droplets() {
         let h = Heaps::new(1.1, 1.7, 0.75, 0.2, v3(0.0, 0.1, -1.0).norm(), 60.0);
-        // Disable the gap shortcut on a copy to verify against direct evaluation.
+        // Disable the gap and ceiling shortcuts on a copy to verify against direct evaluation.
         let direct = Heaps {
             base: h.base,
             size: h.size,
             tall: h.tall,
             all: h.all.clone(),
             gap: Arc::new(vec![0.0; h.gap.len()]),
+            ceiling: Arc::new(vec![f32::INFINITY; h.ceiling.len()]),
             cut: h.cut.clone(),
             to_sun: h.to_sun,
             side: h.side,
         };
         let mut r = Rng::new(19);
         let mut cleared = 0usize;
+        let mut above_hits = 0usize;
         for _ in 0..4000 {
             let pts: [V3; 8] = std::array::from_fn(|_| v3(r.range(-50.0, 50.0), r.range(1.0, 3.0), r.range(-50.0, 50.0)));
             let p = V3x8::from_lanes(|l| pts[l]);
+            let q = V3x8::new(p.x, p.y - h.base, p.z) * (1.0 / h.size);
+            let d_fast = h.depth(q).to_array();
+            let d_direct = direct.depth(q).to_array();
+            for l in 0..8 {
+                if d_direct[l] > -OUT {
+                    assert!((d_fast[l] - d_direct[l]).abs() < 1e-6, "fast {} vs direct {}", d_fast[l], d_direct[l]);
+                } else {
+                    assert!(d_fast[l] <= -OUT + 1e-6 && d_fast[l] >= d_direct[l] - 1e-4, "non-conservative {} vs {}", d_fast[l], d_direct[l]);
+                    if d_fast[l] > d_direct[l] + 1e-4 {
+                        above_hits += 1;
+                    }
+                }
+            }
             let skip = h.clear(p).to_array();
             let rho = direct.droplets(p, Fx8::zero(), Detail::FULL).0;
             for l in 0..8 {
@@ -651,7 +700,7 @@ mod tests {
                 }
             }
         }
-        assert!(cleared > 4000, "only {cleared} clear samples");
+        assert!(cleared > 4000 && above_hits > 1000, "cleared {cleared}, above_hits {above_hits}");
     }
 
     /// Interior saturation early-out in `rags` produces the exact same droplet
