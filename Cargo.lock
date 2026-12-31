@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "em-base"
-version = "0.1.2"
+version = "0.2.0"
 
 [[package]]
 name = "em-cli"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "em-base",
  "em-geo",
@@ -22,7 +22,7 @@ dependencies = [
 
 [[package]]
 name = "em-evals"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "em-base",
  "em-lang",
@@ -31,21 +31,21 @@ dependencies = [
 
 [[package]]
 name = "em-field"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "em-base",
 ]
 
 [[package]]
 name = "em-geo"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "em-base",
 ]
 
 [[package]]
 name = "em-lang"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "em-base",
  "em-field",
@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "em-post"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "em-base",
  "em-render",
@@ -66,7 +66,7 @@ dependencies = [
 
 [[package]]
 name = "em-render"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "em-base",
  "em-field",
@@ -77,7 +77,7 @@ dependencies = [
 
 [[package]]
 name = "em-scene"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "em-base",
  "em-field",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "em-shade"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "em-base",
  "em-field",
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "em-sim"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "em-base",
  "em-field",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "em-sound"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "em-base",
  "em-scene",
@@ -112,4 +112,4 @@ dependencies = [
 
 [[package]]
 name = "em-type"
-version = "0.1.2"
+version = "0.2.0"

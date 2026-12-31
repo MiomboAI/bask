@@ -61,9 +61,8 @@ agent, with your film in the last line:
 ```text
 Make a short, realistic film with Emulsion. A film is a small text file in its own
 language. The renderer is written in Rust, but you never need to touch the Rust code.
-It is good at water, sky, woods, lamps, glass, candles and rooms. It has no people, no
-animals but fireflies, and a car and a ship only to be seen from afar: if the film needs
-more, tell me instead of building it from shapes.
+It has no people, no animals but fireflies, and a car and a ship only to be seen from
+afar: if the film needs more, tell me instead of building it from shapes.
 
 1. Get it, a single program called em. Films need ffmpeg as well.
    Linux, macOS: curl -fsSL https://raw.githubusercontent.com/derekblair/emulsion/main/install.sh | sh
@@ -76,10 +75,12 @@ more, tell me instead of building it from shapes.
 3. Write film.em. Say little: whatever you leave out gets a sensible default.
 4. Read what each shot shows, in words, until the last line says ok: em check film.em
    It tells of things and light. A landscape you have to look at.
-5. Make a quick picture of every shot: em look film.em --size 640 --spp 2 -o look.png
-   Open it, be critical, change film.em and look again until it is right. After a change
-   look at that shot alone, with --shot 2. Frayed edges and specks come from the quick
-   setting: without --spp 2 a picture is cleaner and takes several times as long.
+5. Make a sketch of every shot: em look film.em --quick --size 640 -o look.png
+   Open it, be critical, change film.em until all stands where it should. Then a picture:
+   em look film.em --size 640 --spp 2 -o look.png
+   Change and look again until it is right. After a change look at that shot alone, with
+   --shot 2. Frayed edges and specks come from the quick setting: without --spp 2 a
+   picture is cleaner and takes several times as long.
    A landscape can cost 80 processor seconds a shot and 4 GB of memory, and the picture
    is written only at the end: give it time.
 6. Read what is heard, and when: em hear film.em -o film.wav
@@ -126,13 +127,14 @@ install ffmpeg`.
 
 ```
 em example coffee > coffee.em
+em look coffee.em --quick --size 640 -o sketch.png
 em look coffee.em --size 640 --spp 2 -o quick.png
 em look coffee.em -o coffee.png
 em render coffee.em --size 640 -o coffee.mp4
 ```
 
-This film is one second long. The quick picture costs about 14 processor seconds, the
-good one about 95 and the film about 215. With two threads on each of 8 cores
+This film is one second long. The sketch costs about 1.5 processor seconds, the quick
+picture 14, the good one about 95 and the film about 215. With two threads on each of 8 cores
 the good picture takes some 10 seconds and the film some 30.
 
 What `em` can do:
@@ -140,7 +142,7 @@ What `em` can do:
 | Command | What it does |
 |---|---|
 | `em render film.em -o film.mp4` | the film in full HD, with sound; `--size 640 --draft` for a quick try |
-| `em look film.em -o sheet.png` | one picture of every shot |
+| `em look film.em -o sheet.png` | one picture of every shot; `--quick` for a sketch |
 | `em check film.em` | what each shot shows, in words |
 | `em hear film.em -o film.wav` | the sound alone, and what is heard when |
 | `em card` | the language on one page |
