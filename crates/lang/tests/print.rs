@@ -151,3 +151,16 @@ fn print_can_be_read() {
     });
     assert!(faults.is_empty(), "{faults:#?}");
 }
+
+/// The darkest fruits are still fruits with light on them, not one black blob.
+#[test]
+fn blackcurrants_on_a_label_can_be_told_apart() {
+    let jar = Printed::new("jam_jar kind 2");
+    let seen = |k: usize| {
+        let o = v3((k % 20) as f32 * 0.07 - 0.7, 2.6 + (k / 20) as f32 * 0.06, 50.0);
+        let h = jar.world.hit(Ray { o, d: -V3::Z, tmin: 0.0, tmax: f32::INFINITY }, 0.0);
+        jar.brightness(h.item as usize, h.tri as usize, [h.u, h.v])
+    };
+    let lit = (0..400).filter(|&k| seen(k) > 0.04).count();
+    assert!(lit > 200, "{lit} of 400 places are lit");
+}

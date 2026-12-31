@@ -29,8 +29,9 @@ mat _smallprint x=0 y=0 line=.21 : matte
 // kx,ky. `c` is for lines and small print. The name may stand on a `badge`, 1 an
 // oval, 2 a leaning block, 3 a ribbon, whose middle is `by` up; a `medal` that wide
 // may have been won. `stars` are the green ones that tomatoes have,
-// `pips` those of strawberries, which are narrower below.
-mat _design w=11 h=10 plan=0 a=white b=red c=black pic=0 skin=red deep=red leaf=#4c7a2c many=5 ax=0 ay=-2 half=2 tx=8.4 ty=.6 tw=1.75 th=2.5 lx=-8.4 ly=1.2 lh=1.9 kx=-8.4 ky=-3.2 kw=1.5 badge=0 by=2 bw=3 bh=.8 plate=red rim=white stars=1 pips=0 medal=0 mx=2.3 my=.3 : _smallprint
+// `pips` those of strawberries, which are narrower below. What lies in a heap may
+// be `long`, so many times as long as thick, or be `rings`.
+mat _design w=11 h=10 plan=0 a=white b=red c=black pic=0 skin=red deep=red leaf=#4c7a2c many=5 ax=0 ay=-2 half=2 tx=8.4 ty=.6 tw=1.75 th=2.5 lx=-8.4 ly=1.2 lh=1.9 kx=-8.4 ky=-3.2 kw=1.5 badge=0 by=2 bw=3 bh=.8 plate=red rim=white stars=1 pips=0 long=1 rings=0 medal=0 mx=2.3 my=.3 : _smallprint
   off = step(w*.5,abs(x))
   qx = (x-ax)/half
   qy = (y-ay)/half
@@ -58,10 +59,11 @@ mat _design w=11 h=10 plan=0 a=white b=red c=black pic=0 skin=red deep=red leaf=
   art0 = mix(mix(mix(mix(mix(blade,tone*(.22+.9*s1)+shine1*.55,step(d1,1)),tone*(.22+.9*s2)+shine2*.55,step(d2,1)),leaf*(.7+.4*s1),c1*stars),groove*tone*(.25+.95*s3)+shine3*.65,step(d3,1)),leaf*(.7+.6*s3),c3*stars)
   cover0 = max(step(d1,1),step(d2,1),step(d3,1),c1*stars,c3*stars,sprig)
   // 1 and 2: a heap of small round things, as it is and in a bowl.
-  s = (qx*many,qy*many,4)
+  way = if(long>1,3.1416*cellid((qx*3.2,qy*3.2,8)),0)
+  s = ((qx*cos(way)+qy*sin(way))*many/long,(qy*cos(way)-qx*sin(way))*many,4)
   k = cells(s)
   high = sqrt(max(1-(k/.74)^2,0))
-  grain1 = mix(deep,skin,cellid(s))*(.16+1.0*high)*(1+.25*sfbm(s*2.2,2))+.42*smooth(.22,.07,cells(s+(.18,-.2,0)))
+  grain1 = mix(deep,skin,cellid(s))*(.16+1.0*high)*(1+.25*sfbm(s*2.2,2))*(1-.8*rings*smooth(.27,.17,k))+.42*(1-rings)*smooth(.22,.07,cells(s+(.18,-.2,0)))
   crown = .45-.55*qx*qx+.09*snoise((qx*many*.7,2,1))
   art1 = grain1*(.72+.38*clamp(qy+.8))
   cover1 = step(qy,crown)*step((abs(qx)/1.02)^2.6+(max(-qy,0)/.92)^2.6,1)
@@ -265,11 +267,11 @@ mat _board color=rgb(.52,.47,.39) : card
 
 // A carton with all its print, whatever is in it. On `l` see the ground of a
 // design, on `f` the face of its letters, on `g` the badge.
-def _packed s="A" what="B" more="C" net="500 g e" w=13 h=20 d=5 l=0 f=0 g=0 a=white b=red c=black e=red skin=red deep=red pic=0 many=5 : card
+def _packed s="A" what="B" more="C" net="500 g e" w=13 h=20 d=5 l=0 f=0 g=0 a=white b=red c=black e=red skin=red deep=red pic=0 many=5 long=1 rings=0 : card
   d1 = pick(l,0,1,1,0,1,0)
   swell = .12..0.30
   y = pick(l,.745,.80,.78,.76,.80,.78)*h
-  extrude -w*.5,-d*.5 -w*.5,d*.5 w*.5,d*.5 w*.5,-d*.5 height h corner .08 round .05 _boxprint w w h h d d line .21 plan l a a b b c c pic pic many many skin skin deep deep half min(w,h*.78)*pick(pic,.36,.42,.42,.36,.42,.38,.36,.38) ay -h*.20 badge g by y-h*.5+h*.031 bw w*pick(g,.4,.43,.41,.43) bh h*pick(g,.05,.072,.058,.05) plate if(d1,a,e) rim if(d1,b,a) warp (p.x*(1+.010*sin(p.y*.3)),p.y,p.z+if(p.z>0,1,-1)*swell*(1-(2*p.x/w)^2)*(1-(2*p.y/h-1)^2)*smooth(0,d*.4,abs(p.z)))
+  extrude -w*.5,-d*.5 -w*.5,d*.5 w*.5,d*.5 w*.5,-d*.5 height h corner .08 round .05 _boxprint w w h h d d line .21 plan l a a b b c c pic pic many many long long rings rings skin skin deep deep half min(w,h*.78)*pick(pic,.36,.42,.42,.36,.42,.38,.36,.38) ay -h*.20 badge g by y-h*.5+h*.031 bw w*pick(g,.4,.43,.41,.43) bh h*pick(g,.05,.072,.058,.05) plate if(d1,a,e) rim if(d1,b,a) warp (p.x*(1+.010*sin(p.y*.3)),p.y,p.z+if(p.z>0,1,-1)*swell*(1-(2*p.x/w)^2)*(1-(2*p.y/h-1)^2)*smooth(0,d*.4,abs(p.z)))
   // The lid, glued down not quite flat.
   group tilt .4..2.2,0 at 0,h-.01,-d*.5
     box w-.08,.05,d-.12 round .02 _board color mix(if(d1,b,a),a,.08) at 0,0,d*.5
@@ -299,7 +301,7 @@ def packet say="" kind=99 plan=99 badge=99 w=12..14 h=18..21 d=4..5.5 : card
   e = pick(rnd(4),#a81c1c,#1c3f78,#1f5a34,#2a2320)
   skin = pick(o,#e0b25a,#d9a94a,#c8361f,#9aa84a,#c98a3a,#c08a50,#e6e0cc,#f09a20)
   deep = pick(o,#b07a28,#8a5a1c,#8a1410,#7a5a14,#7a3f12,#7a4a24,#b8b098,#d9660c)
-  _packed s s what what more more net net w w h h d d l l f floor(rnd(4)) g g a a b b c c e e skin skin deep deep pic pick(o,1,5,2,6,3,1,2,7) many pick(o,4,8,7,7,4.2,4,11,5)
+  _packed s s what what more more net net w w h h d d l l f floor(rnd(4)) g g a a b b c c e e skin skin deep deep pic pick(o,1,5,2,6,3,1,2,7) many pick(o,4.5,8,7,7,4.2,4,11,5) long pick(o,2.2,1,1,1,1,1,2.6,1)
 
 // What one pours into a bowl in the morning, in a tall carton: `cereal_box say
 // "Goldlings"`; `kind` 0 corn, 1 oats, 2 cocoa, 3 with fruit.
@@ -314,7 +316,7 @@ def cereal_box say="" kind=99 w=19 h=29 d=6.2 : card
   e = pick(o,#1c4fa0,#8a2c12,#c9801a,#a81c34)
   skin = pick(o,#e8b03a,#d9a45a,#6a3416,#c8863a)
   deep = pick(o,#c07a18,#a06a28,#3a1a0a,#a8282a)
-  _packed s s what what more more net net w w h h d d l pick(o,2,4,2,1) f 0 g pick(rnd(3),0,2,3) a a b b c #2a1812 e e skin skin deep deep pic 2 many pick(o,5,6.5,5.5,6)
+  _packed s s what what more more net net w w h h d d l pick(o,2,4,2,1) f 0 g pick(rnd(3),0,2,3) a a b b c #2a1812 e e skin skin deep deep pic 2 many pick(o,5,6.5,8,6) long pick(o,1,1.7,1.8,1) rings (o<1)
 
 // The board of a drinks carton: coated, so it shines and no grey shows, but it
 // is dented where it was held. The ears of its top are folded down its sides.
@@ -408,8 +410,8 @@ def jam_jar say="" kind=99 r=3.4 h=11.5 full=.80..0.92 : glass
   d1 = pick(l,0,1,1,0,1)
   e = pick(rnd(3),#8c1f2b,#2c3a5a,#33502c)
   g = floor(max(rnd(4)-1,0))
-  skin = pick(o,#d3281b,#f09020,#3a1838,#b01a2c,#e0a020,#a8b850)
-  deep = pick(o,#a01810,#d9660c,#14060f,#5c0c18,#b06a10,#6a8020)
+  skin = pick(o,#d3281b,#f09020,#7a4488,#b01a2c,#e0a020,#a8b850)
+  deep = pick(o,#a01810,#d9660c,#2c1236,#5c0c18,#b06a10,#6a8020)
   lift = .0..0.16
   corner = if(rnd()>.5,1,-1)
   y = h*pick(l,.335,.0,.365,.335,.35)
