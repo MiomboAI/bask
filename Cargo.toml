@@ -23,10 +23,11 @@ em-sound = { path = "crates/sound" }
 em-type = { path = "crates/type" }
 em-files = { path = "crates/files" }
 
+# In one piece: a third longer to build, and both quicker and smaller for it.
 [profile.release]
 opt-level = 3
-codegen-units = 4
-lto = "thin"
+codegen-units = 1
+lto = "fat"
 panic = "abort"
 debug = 1
 
