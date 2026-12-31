@@ -2,13 +2,16 @@
 //! much of what lies behind each stretch of the way hides, then the light of a
 //! few places that make up most of what is seen.
 
-use super::light::{glow, Lamps, BESIDE, DENSE};
+use super::light::{ambient, glow, Lamps, BESIDE, DENSE};
 use super::{at, reach, FAR};
 use em_base::{Fx8, Ix8, V3x8};
 
-/// Steps at most, and places whose light is worked out for every ray.
+/// Steps at most, and four-point Gauss-Legendre quadrature over the seen share
+/// of a ray's optical depth.
 const STEPS: usize = 400;
-const LIT: usize = 8;
+const LIT: usize = 4;
+const GAUSS_U: [f32; LIT] = [0.069_431_84, 0.330_009_48, 0.669_990_52, 0.930_568_16];
+const GAUSS_W: [f32; LIT] = [0.173_927_42, 0.326_072_58, 0.326_072_58, 0.173_927_42];
 /// Depth of cloud through which nothing shows but, twice as deep, the glow
 /// next to the sun.
 const DEEP: f32 = 4.6;
@@ -91,7 +94,11 @@ pub fn pass(cloud: &dyn Droplets, d: V3x8, step: f32) -> Fx8 {
         if !live.any() {
             break;
         }
-        let fine = (t * step).min(longest).max(finest) * ((grain + k as f32 * 0.618).fract() * 0.6 + 0.7);
+        // Keep full step resolution in the bright outer skin and widen steps
+        // deeper inside the cloud where attenuation has already dimmed them.
+        let grow = (met - 1.5).max(Fx8::zero()) * 0.6 + 1.0;
+        let base_fine = ((t * step).min(longest).max(finest) * grow).min(longest.max(finest));
+        let fine = base_fine * ((grain + k as f32 * 0.618).fract() * 0.6 + 0.7);
         let pos = at(d, t + fine * 0.5);
         let wid = t * step;
         // Finished lanes repeat an active one so they neither pull empty steps
@@ -135,7 +142,11 @@ pub fn march(cloud: &dyn Droplets, d: V3x8, step: f32, lamps: &Lamps) -> Met {
         if !live.any() {
             break;
         }
-        let fine = (t * step).min(longest).max(finest) * ((grain + k as f32 * 0.618).fract() * 0.6 + 0.7);
+        // Keep full step resolution in the bright outer skin and widen steps
+        // deeper inside the cloud where attenuation has already dimmed them.
+        let grow = (met - 1.5).max(Fx8::zero()) * 0.6 + 1.0;
+        let base_fine = ((t * step).min(longest).max(finest) * grow).min(longest.max(finest));
+        let fine = base_fine * ((grain + k as f32 * 0.618).fract() * 0.6 + 0.7);
         let pos = at(d, t + fine * 0.5);
         let wid = t * step;
         // Finished lanes repeat an active one so they neither pull empty steps
@@ -176,21 +187,41 @@ pub fn march(cloud: &dyn Droplets, d: V3x8, step: f32, lamps: &Lamps) -> Met {
     if !hidden.gt(splat(1e-4)).any() {
         return seen;
     }
-    let mut sum = Fx8::zero();
+    let mut before = [Fx8::zero(); LIT];
+    let mut ts = [Fx8::zero(); LIT];
     for k in 0..LIT {
-        // Each stands for an equal share of what is seen of the cloud.
-        let before = (Fx8::one() - hidden * ((k as f32 + 0.5) / LIT as f32)).ln() * -1.0;
+        before[k] = (Fx8::one() - hidden * GAUSS_U[k]).ln() * -1.0;
         let mut found = [0.0; 8];
         for (l, f) in found.iter_mut().enumerate() {
-            let i = way.partition_point(|w| w.1.lane(l) < before.lane(l)).clamp(1, way.len() - 1);
+            let i = way.partition_point(|w| w.1.lane(l) < before[k].lane(l)).clamp(1, way.len() - 1);
             let [ta, a, tb, b] = [way[i - 1].0, way[i - 1].1, way[i].0, way[i].1].map(|v| v.lane(l));
-            *f = ta + (tb - ta) * ((before.lane(l) - a) / (b - a).max(1e-9)).clamp(0.0, 1.0);
+            *f = ta + (tb - ta) * ((before[k].lane(l) - a) / (b - a).max(1e-9)).clamp(0.0, 1.0);
         }
-        let t = Fx8::from_array(found);
-        seen.light += glow(cloud, at(d, t), t * step, c, met - before, lamps) * (hidden * (1.0 / LIT as f32));
-        sum += t;
+        ts[k] = Fx8::from_array(found);
     }
-    seen.far = sum * (1.0 / LIT as f32);
+    let span = ts[LIT - 1] - ts[0];
+    let thin = span.lt(splat(0.12 * size)).all();
+    let (amb0, amb1) = if thin {
+        let mid = (ts[0] + ts[LIT - 1]) * 0.5;
+        let a = ambient(cloud, at(d, mid), mid * step, lamps);
+        (a, a)
+    } else {
+        (ambient(cloud, at(d, ts[0]), ts[0] * step, lamps), ambient(cloud, at(d, ts[LIT - 1]), ts[LIT - 1] * step, lamps))
+    };
+    let inv_span = span.max(splat(1e-6)).recip();
+    let mut sum = Fx8::zero();
+    for k in 0..LIT {
+        let t = ts[k];
+        let rest = if thin {
+            amb0
+        } else {
+            let frac = ((t - ts[0]) * inv_span).saturate();
+            std::array::from_fn(|j| amb0[j] + (amb1[j] - amb0[j]) * frac)
+        };
+        seen.light += glow(cloud, at(d, t), t * step, c, met - before[k], rest, lamps) * (hidden * GAUSS_W[k]);
+        sum += t * GAUSS_W[k];
+    }
+    seen.far = sum;
     seen
 }
 

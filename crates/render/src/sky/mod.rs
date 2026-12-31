@@ -29,7 +29,7 @@ const DISC_SIDE: usize = 29;
 const DRIFTS: usize = 32;
 
 /// Texels of the map of a sky once around the horizon.
-const AROUND: usize = 512;
+const AROUND: usize = 256;
 /// The same for those who only want to know how bright it is there.
 const FEW: usize = 64;
 

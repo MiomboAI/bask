@@ -334,16 +334,24 @@ impl Heaps {
     }
 
     /// Rounded bubbles on bubbles, with creases between them.
-    fn bubbles(&self, q: V3x8, width: Fx8, layers: u32) -> Fx8 {
+    fn bubbles(&self, q: V3x8, width: Fx8, layers: u32, depth: Fx8, weight: Fx8, cut: Option<f32>) -> Fx8 {
         let mut q = q * 1.9;
         let mut width = width * 1.9;
         let (mut amp, mut sum) = (0.36, Fx8::zero());
-        for _ in 0..layers {
+        for k in 0..layers {
             let keep = (splat(1.6) - width * 2.0).saturate();
             if !keep.gt(Fx8::zero()).any() {
                 break;
             }
             sum += (splat(0.32) - cells_near_sq(q)) * keep * amp;
+            // If even the maximum positive contribution of remaining layers
+            // cannot lift any lane above the cutoff, stop early.
+            if let Some(cut) = cut {
+                let rem = bubbles_most(layers - 1 - k) * 0.6f32.powi((k + 1) as i32);
+                if !(depth + sum * weight + rem).gt(splat(cut)).any() {
+                    break;
+                }
+            }
             q = q * 2.17 + V3x8::splat(v3(11.3, 4.7, -8.9));
             width = width * 2.17;
             amp *= 0.6;
@@ -414,7 +422,9 @@ impl Droplets for Heaps {
         let mut out = depth;
         if look.bubbles > 0 {
             // Eddies pull the bubbles about.
-            out += self.bubbles(q + growth.1 * 0.04 + swirl.1 * 0.025, width, look.bubbles) * hard.mix(splat(0.75), splat(1.15));
+            let weight = hard.mix(splat(0.75), splat(1.15));
+            let cut = (!look.rags).then_some(-0.5 * look.over[0]);
+            out += self.bubbles(q + growth.1 * 0.04 + swirl.1 * 0.025, width, look.bubbles, depth, weight, cut) * weight;
         }
         if look.rags {
             out += self.rags(q, width, hard);

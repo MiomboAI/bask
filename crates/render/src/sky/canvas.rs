@@ -23,8 +23,8 @@ impl Layer {
 pub const SIDE: usize = 64;
 /// Cells once around the horizon at the coarsest level. Each further level
 /// has twice as many; the finest resolves a pixel of a long lens.
-const ROUND: usize = 512;
-const LEVELS: usize = 8;
+const ROUND: usize = 256;
+const LEVELS: usize = 9;
 
 /// The coarsest level with no cell wider than `width` radians.
 fn level(width: f32) -> usize {
@@ -151,7 +151,7 @@ mod tests {
             let d = em_base::v3(r.range(-1.0, 1.0), r.range(0.02, 1.0), r.range(-1.0, 1.0)).norm();
             let width = [0.05, 0.01, 0.002][i % 3];
             let got = c.at(d, width);
-            assert!((got.light - d).len() < width.min(0.0123) && got.pass == 0.5, "{d:?} {got:?}");
+            assert!((got.light - d).len() < width.min(TAU / ROUND as f32) && got.pass == 0.5, "{d:?} {got:?}");
         }
         assert_eq!(c.at(-V3::Y, 0.01), Layer::CLEAR);
     }
@@ -175,7 +175,7 @@ mod tests {
         let painted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let c = Canvas::new(Counting(painted.clone()));
         let count = || painted.load(std::sync::atomic::Ordering::Relaxed);
-        for (width, tiles) in [(TAU / ROUND as f32, 16), (0.01, 16 + 64)] {
+        for (width, tiles) in [(TAU / ROUND as f32, 4), (0.01, 4 + 64)] {
             c.complete(width);
             assert_eq!(count(), tiles);
             let mut r = Rng::new(5);

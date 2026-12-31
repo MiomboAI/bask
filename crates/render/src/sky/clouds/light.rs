@@ -101,15 +101,18 @@ fn ahead(cloud: &dyn Droplets, p: V3x8, d: V3, width: Fx8, bubbles: u32) -> Fx8 
     tau * (1.0 - AHEAD)
 }
 
-/// Light that a place in a cloud sends on to an eye, if the way there makes
-/// an angle of cosine `c` with that to the sun, and there is as much cloud
-/// `beyond` on it as light would have to go through unturned.
-pub fn glow(cloud: &dyn Droplets, p: V3x8, width: Fx8, c: Fx8, beyond: Fx8, lamps: &Lamps) -> V3x8 {
-    let mut k = 0;
-    let mut depth = lamps.sides.map(|(d, _)| {
-        k += 1;
-        ahead(cloud, p, d, width, if k == 1 { 4 } else { 1 })
-    });
+/// Optical depths from `p` along the five ambient directions (away from the sun
+/// and the four sides), which vary smoothly through a cloud skin.
+pub fn ambient(cloud: &dyn Droplets, p: V3x8, width: Fx8, lamps: &Lamps) -> [Fx8; 5] {
+    std::array::from_fn(|k| ahead(cloud, p, lamps.sides[k + 1].0, width, 1))
+}
+
+/// Light that a place in a cloud sends on to an eye, given the precomputed
+/// ambient depths along the five non-sun sides, if the way there makes an angle
+/// of cosine `c` with that to the sun, and there is as much cloud `beyond` on
+/// it as light would have to go through unturned.
+pub fn glow(cloud: &dyn Droplets, p: V3x8, width: Fx8, c: Fx8, beyond: Fx8, rest: [Fx8; 5], lamps: &Lamps) -> V3x8 {
+    let mut depth = [ahead(cloud, p, lamps.sides[0].0, width, 4), rest[0], rest[1], rest[2], rest[3], rest[4]];
     // The way of the eye is known much better than that of the light.
     let same = ((c - BESIDE) * (1.0 / SAME)).saturate();
     depth[0] += (beyond * (1.0 - AHEAD) - depth[0]) * same;
