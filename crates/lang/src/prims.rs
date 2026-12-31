@@ -522,7 +522,7 @@ pub const PRIMS: &[Prim] = &[
             let s = a.size("size");
             let f = a.fields.get("field").ok_or("height needs an expression over p, like fbm(p*.1)*5")?;
             let n = ((s.x / a.res(s.x / 512.0, limits::ridges(s.x, s.y))?) as usize).clamp(2, 4096);
-            let n = a.enough(n, (s.x / (7.0 * a.leeway)) as usize + 16);
+            let n = a.enough(n, ((s.x / (7.0 * a.leeway)) as usize).saturating_add(16));
             let nz = ((n as f32 * s.y / s.x) as usize).clamp(2, 4096);
             let pts: Vec<V3> = (0..=nz)
                 .flat_map(|j| (0..=n).map(move |i| (i, j)))
