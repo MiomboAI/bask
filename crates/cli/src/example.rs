@@ -14,7 +14,7 @@ macro_rules! films {
 /// All that are in `scenes`: their names and texts.
 const FILMS: &[(&str, &str)] = films![
     "beach" "breakfast" "brook" "calm" "candle" "cliffs" "coffee" "curtain" "desk" "dew" "dipper" "dominoes"
-    "evening" "flag" "forest" "glitter" "goodnight" "honey" "lake" "lamps" "lastlight" "latte" "mirrors" "nanoseconds" "number27"
+    "evening" "flag" "forest" "glitter" "goodnight" "honey" "kitchen" "lake" "lamps" "lastlight" "latte" "mirrors" "nanoseconds" "number27"
     "ocean" "orrery" "parts" "pines" "plates" "pool" "rain" "splash" "sunset" "sushi" "tablecloth" "waterfall" "whisky"
     "window"
 ];

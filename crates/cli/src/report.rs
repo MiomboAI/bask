@@ -274,7 +274,7 @@ mod tests {
         let slips = [
             (film("b = ball 20 blue at 60,25,0", SHOT), "b hangs 25 cm above the floor: without a height it stands there"),
             (film("b = box 30 blue at 60,-15,0", SHOT), "b is 15 of 30 cm deep in the floor: without a height it stands there"),
-            (film("b = tube 60,9,-20 60,9,20 radius 9\nc = tube -60,0,-20 -60,0,20 radius 9", SHOT), "c is 9 of 18 cm deep in the floor: it is drawn below its own y 0"),
+            (film("b = tube 60,9,-20 60,9,20 radius 9\nc = tube -60,0,-20 -60,0,20 radius 9", SHOT), "c is 9.1 of 18 cm deep in the table: it is drawn below its own y 0"),
             (film("b = ball 20 blue at 400,0", SHOT), "not in the picture: b"),
             (film("b = ball 8 blue at 0,-40", "shot 1s 50mm level front on a"), "hidden: b behind a"),
             (film("b = ball 20 blue at 25,0", SHOT), "a and b cut through each other, 14"),
