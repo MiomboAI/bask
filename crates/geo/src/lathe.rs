@@ -186,6 +186,8 @@ mod tests {
                 assert!(want > 1.0 && (volume(&m) - want).abs() < 0.002 * want, "{} for {want}", volume(&m));
             }
         }
+        // Out and back again it encloses nothing, and has both sides all the same.
+        assert_eq!(lathe(&[(4.1, 3.1), (1.7, 4.6), (4.1, 3.1)], 16).tri.len(), 64);
         // An open one looks to the right of its outline.
         assert!(lathe(&[(1.0, 0.0), (0.0, 0.0)], 12).n.iter().all(|n| *n == V3::Y));
         assert!(lathe(&[(0.0, 0.0), (1.0, 0.0)], 12).n.iter().all(|n| *n == -V3::Y));
