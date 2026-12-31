@@ -3,7 +3,7 @@
 //! through all of them.
 
 use super::grid::{Grid, Steps, UNEVEN};
-use super::smooth::{Held, Smooth};
+use super::smooth::{Held, Smooth, AWAY};
 use super::surface::{about, Round};
 use crate::wide::{cross, dot, far, sub, unit, W3};
 use em_base::par;
@@ -28,6 +28,8 @@ const MEANT: f64 = 1.0 / 3.0;
 const MORE: f64 = 16.0;
 /// So many places are enough to tell an axis by.
 const TOLD: usize = 100;
+/// So many steps beyond its ends are enough to see whether a line swings.
+const NEARBY: usize = 4;
 /// The cosine of the angle between where it looks at a place and where the mesh does.
 const ALIKE: f64 = 0.9;
 /// Of so many places along a smooth line one tells it, or more where that is not enough.
@@ -384,8 +386,8 @@ impl<'a> Field<'a> {
         let beside = |k: usize, all: usize| k.saturating_sub(1)..=k.min(all - 1);
         // Lines along which all is taken say nothing.
         let left: Vec<Vec<bool>> = (0..=m).map(|i| (0..=n).map(|j| beside(i, m).any(|i| taken[i][beside(j, n)].contains(&false))).collect()).collect();
-        let row = |i: usize| Smooth::through((0..=n).map(|j| self.at(i, j)).collect(), self.long[0].clone(), &[0, n].map(|j| (j, self.along(i, j))));
-        let column = |j: usize| Smooth::through((0..=m).map(|i| self.at(i, j)).collect(), self.long[1].clone(), &[0, m].map(|i| (i, self.up(i, j))));
+        let row = |i: usize| Smooth::through((0..=n).map(|j| self.at(i, j)).collect(), self.long[0].clone(), &[0, n].map(|j| (j, self.along(i, j, NEARBY))));
+        let column = |j: usize| Smooth::through((0..=m).map(|i| self.at(i, j)).collect(), self.long[1].clone(), &[0, m].map(|i| (i, self.up(i, j, NEARBY))));
         let rows: Vec<Option<Smooth>> = (0..=m).map(|i| left[i].contains(&true).then(|| row(i))).collect();
         let columns: Vec<Option<Smooth>> = (0..=n).map(|j| left.iter().any(|r| r[j]).then(|| column(j))).collect();
         for (i, line) in rows.iter().enumerate() {
@@ -423,21 +425,22 @@ impl<'a> Field<'a> {
         all
     }
 
-    /// How fast the smooth line along places `i` goes at column `j`.
-    fn along(&self, i: usize, j: usize) -> W3 {
+    /// How fast the smooth line along places `i` goes at column `j`, by the steps nearest to
+    /// that.
+    fn along(&self, i: usize, j: usize, away: usize) -> W3 {
         let ([m, n], steps) = (self.size(), self.steps);
         let (row, k) = (i.min(m - 1), j.min(n - 1));
         // Below a step the side goes ahead, above it back.
         let (up, last) = (steps.turn(self.cells[row][k]), (j > k) as usize);
-        if i == row { steps.speed(steps.opposite(up), last) } else { steps.speed(up, 1 - last).map(|c| -c) }
+        if i == row { steps.speed(steps.opposite(up), last, away) } else { steps.speed(up, 1 - last, away).map(|c| -c) }
     }
 
     /// And the one along column `j` at places `i`.
-    fn up(&self, i: usize, j: usize) -> W3 {
+    fn up(&self, i: usize, j: usize, away: usize) -> W3 {
         let ([m, _], steps) = (self.size(), self.steps);
         let k = i.min(m - 1);
         let last = (i > k) as usize;
-        if j > 0 { steps.speed(self.cells[k][j - 1], last) } else { steps.speed(steps.opposite(self.cells[k][0]), 1 - last).map(|c| -c) }
+        if j > 0 { steps.speed(self.cells[k][j - 1], last, away) } else { steps.speed(steps.opposite(self.cells[k][0]), 1 - last, away).map(|c| -c) }
     }
 
     /// Where one of its sides is held, seen as the rows and columns go: that above and that on
@@ -460,7 +463,7 @@ impl<'a> Field<'a> {
                 0 if !self.around[1] => self.held(0),
                 _ if i == m => self.held(2),
                 _ if self.around[0] => vec![],
-                _ => [0, n].map(|j| (j, self.along(i, j))).to_vec(),
+                _ => [0, n].map(|j| (j, self.along(i, j, AWAY))).to_vec(),
             };
             (points, held)
         };
@@ -472,10 +475,10 @@ impl<'a> Field<'a> {
             let sides = [self.held(3), self.held(1)];
             let speeds = (!self.around[1]).then(|| [0, m].map(|i| {
                 let one = |j: usize| match j {
-                    _ if self.around[0] => self.up(i, j),
+                    _ if self.around[0] => self.up(i, j, AWAY),
                     0 => sides[0][(i > 0) as usize * (sides[0].len() - 1)].1,
                     _ if j == n => sides[1][(i > 0) as usize * (sides[1].len() - 1)].1,
-                    _ => self.up(i, j),
+                    _ => self.up(i, j, AWAY),
                 };
                 let line = Smooth::through(told.iter().map(|&j| one(j)).collect(), told.windows(2).map(|w| self.long[0][w[0]..w[1]].iter().sum()).collect(), &[]);
                 line.counting((0..told.len()).filter(|&k| own[0].tells(told[k] - from) == 2)).pulled(poles[0].len() == 2)

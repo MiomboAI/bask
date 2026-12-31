@@ -175,14 +175,14 @@ impl Steps<'_> {
     }
 
     /// How fast the smooth line that goes straight on along side `s` goes at the beginning of
-    /// that or at its end: the same for all that ask for it.
-    pub fn speed(&self, s: u32, end: usize) -> W3 {
+    /// that or at its end, by so many steps to both sides: the same for all that ask for it.
+    pub fn speed(&self, s: u32, end: usize, away: usize) -> W3 {
         let mate = |s: u32| Some(self.skin.mate[s as usize]).filter(|m| *m != LONE);
-        let before = successors(Some(s), |&s| mate(s).and_then(|m| self.ahead(m)).and_then(mate)).skip(1).take(AWAY);
+        let before = successors(Some(s), |&s| mate(s).and_then(|m| self.ahead(m)).and_then(mate)).skip(1).take(away);
         let mut line: Vec<u32> = before.collect();
         line.reverse();
         let at = line.len() + end;
-        line.extend(successors(Some(s), |&s| self.ahead(s)).take(AWAY));
+        line.extend(successors(Some(s), |&s| self.ahead(s)).take(away));
         let points = line.iter().map(|&s| self.skin.at(s)).chain([self.skin.at(next(line[line.len() - 1]))]).collect();
         Smooth::through(points, line.iter().map(|&s| self.wide(s)).collect(), &[]).speed(at)
     }
@@ -190,7 +190,7 @@ impl Steps<'_> {
     /// How a line along these sides of triangles is held if nothing else is asked.
     pub fn ends(&self, along: &[u32]) -> Held {
         let last = along.len() - 1;
-        vec![(0, self.speed(along[0], 0)), (along.len(), self.speed(along[last], 1))]
+        vec![(0, self.speed(along[0], 0, AWAY)), (along.len(), self.speed(along[last], 1, AWAY))]
     }
 
     /// The step beyond one that is told by its side on the right, and told by that as well:
