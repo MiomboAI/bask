@@ -21,6 +21,12 @@ pub fn dot(a: W3, b: W3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// How far one place is from another.
+pub fn far(a: W3, b: W3) -> f64 {
+    let d = sub(a, b);
+    dot(d, d).sqrt()
+}
+
 pub fn cross(a: W3, b: W3) -> W3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }

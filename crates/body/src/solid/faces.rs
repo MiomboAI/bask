@@ -4,10 +4,14 @@
 //! What is flat has been put together. Where the surface goes on from piece to piece
 //! without an edge, one that is round is looked for that all of them are on. If
 //! there is none, it is looked for on a few that lie side by side, and then all
-//! others that lie on it are added [Schnabel and others 2007]. Whatever is on no
-//! such surface stays flat pieces.
+//! others that lie on it are added [Schnabel and others 2007]. Before that all is set
+//! apart that lies in a grid and is smooth, but nothing simpler: that is one face as a
+//! net. Whatever is on no such surface stays flat pieces.
 
-use super::pieces::{Piece, Skin};
+use super::ends::agree;
+use super::grid::Steps;
+use super::net::{fields, nets, Field, Found, Net};
+use super::pieces::{next, Piece, Skin};
 use super::surface::{about, across, Outline, Round, Surface};
 use crate::curve::P2;
 use crate::sides::LONE;
@@ -23,6 +27,11 @@ const ROWS: usize = 5;
 /// And it turns so far, 20 degrees, if it is not all of a patch: a few pieces of
 /// anything smooth are all but round.
 const TURN: f64 = 0.35;
+/// A mesh that looks at a corner as one of its flat pieces does, by the cosine of the angle
+/// between them, is meant to be flat there.
+const FLAT: f64 = 1.0 - 1e-6;
+/// So few triangles beside a net may be round by chance.
+const BY_CHANCE: usize = 24;
 /// So many corners are enough to tell a surface by, or to begin with.
 const TOLD: usize = 100;
 const FEW: usize = 40;
@@ -30,29 +39,73 @@ const FEW: usize = 40;
 /// nothing more is looked for in a patch.
 const TRIES: usize = 200;
 
+/// What a face lies in.
+#[derive(Debug)]
+pub enum Sheet {
+    /// A surface that a few numbers tell.
+    Told(Surface),
+    Net(Net),
+}
+
 /// The faces of a skin.
 pub struct Faces {
-    pub surfaces: Vec<Surface>,
+    pub sheets: Vec<Sheet>,
     /// Which of them each triangle belongs to.
     pub of: Vec<u32>,
+    /// Which of its four sides a net has along a side of a triangle, and at which step.
+    pub along: HashMap<u32, [usize; 2]>,
+    /// Those that lie as their edges want: a triangle, or a step, that is on nothing which
+    /// could be told, and beside something with an edge that leaves its plane.
+    pub loose: Vec<bool>,
 }
 
 impl Faces {
     pub fn of(skin: &Skin) -> Faces {
-        let (pieces, piece) = skin.pieces();
+        let steps = Steps::of(skin);
+        let mut fields = fields(&steps);
+        let mut taken = vec![false; skin.tri.len()];
+        fields.iter().flat_map(Field::tri).for_each(|t| taken[t as usize] = true);
+        let (pieces, piece) = skin.pieces(&taken);
         let (patches, at) = patches(&pieces);
         let found = par::map(patches.len(), |k| Patch::new(&pieces, &patches[k], &at, skin.near).faces());
-        let mut face = vec![LONE; pieces.len()];
-        let mut surfaces = vec![];
+        let mut round = vec![LONE; pieces.len()];
+        let mut rounds = vec![];
         for (patch, (s, all)) in patches.iter().zip(found).flat_map(|(patch, found)| found.into_iter().map(move |f| (patch, f))) {
-            all.iter().for_each(|&k| face[patch[k as usize] as usize] = surfaces.len() as u32);
-            surfaces.push(Surface::Round(s));
+            all.iter().for_each(|&k| round[patch[k as usize] as usize] = rounds.len() as u32);
+            rounds.push(s);
         }
-        for (f, p) in face.iter_mut().zip(&pieces).filter(|(f, _)| **f == LONE) {
-            *f = surfaces.len() as u32;
-            surfaces.push(Surface::Flat { at: p.middle, up: p.up });
+        // What is round tells which way it looks, and so does what is flat right to its end.
+        agree(&steps, &mut fields, |s, last| {
+            let (at, own) = (if last { next(s) } else { s }, piece[s as usize / 3]);
+            let (up, own_round) = (pieces[own as usize].up, round[own as usize]);
+            match rounds.get(own_round as usize) {
+                Some(r) => Some((own_round, r.seen(skin.at(at)).up)),
+                None => Some((rounds.len() as u32 + own, up)).filter(|_| dot(up, skin.up(at)) > FLAT),
+            }
+        });
+        let mut faces = Faces { sheets: vec![], of: vec![LONE; piece.len()], along: HashMap::new(), loose: vec![] };
+        for Found { net, tri, sides } in nets(&fields) {
+            faces.along.extend(sides.iter().enumerate().flat_map(|(k, side)| side.iter().enumerate().map(move |(i, &s)| (s, [k, i]))));
+            faces.take(tri.into_iter(), Sheet::Net(net), false);
         }
-        Faces { surfaces, of: piece.iter().map(|&k| face[k as usize]).collect() }
+        let mut own: Vec<(Vec<u32>, Surface)> = rounds.into_iter().map(|s| (vec![], Surface::Round(s))).collect();
+        for (t, &k) in piece.iter().enumerate().filter(|(_, k)| **k != LONE) {
+            if let Some((tri, _)) = own.get_mut(round[k as usize] as usize) {
+                tri.push(t as u32);
+            }
+        }
+        // Where a few are so by chance the edges of nets do not go along them.
+        own.retain(|(tri, s)| tri.len() > BY_CHANCE || !tri.iter().flat_map(|&t| 3 * t..3 * t + 3).any(|side| faces.is_crooked(skin, s, side, true)));
+        own.into_iter().for_each(|(tri, s)| faces.take(tri.into_iter(), Sheet::Told(s), false));
+        faces.fill(&steps, &pieces, &piece);
+        faces
+    }
+
+    /// A new one, to which these triangles belong.
+    pub fn take(&mut self, tri: impl Iterator<Item = u32>, sheet: Sheet, loose: bool) {
+        tri.for_each(|t| self.of[t as usize] = self.sheets.len() as u32);
+        self.sheets.push(sheet);
+        self.loose.push(loose);
     }
 }
 
@@ -92,7 +145,7 @@ struct Vain {
 }
 
 impl Vain {
-    fn add(&mut self, (s, all): &Found) {
+    fn add(&mut self, (s, all): &Find) {
         self.many += 1;
         let on = &mut self.on[matches!(s.outline, Outline::Line { .. }) as usize];
         all.iter().for_each(|&p| on.entry(p).or_default().push(self.many));
@@ -109,7 +162,7 @@ impl Vain {
 }
 
 /// A surface and pieces on it that hang together.
-type Found = (Round, Vec<u32>);
+type Find = (Round, Vec<u32>);
 
 /// Pieces that hang together, by their places among these.
 struct Patch<'a> {
@@ -182,7 +235,7 @@ impl Patch<'_> {
     }
 
     /// Its round faces.
-    fn faces(&self) -> Vec<Found> {
+    fn faces(&self) -> Vec<Find> {
         let whole: Vec<u32> = (0..self.pieces.len() as u32).collect();
         let has_all = |s: &Round| whole.iter().all(|&k| self.is_on(k, s, self.near)) && self.bends(s, &whole, 0.0);
         if let Some(s) = self.through(&whole, TOLD).into_iter().flatten().find(has_all) {
@@ -194,7 +247,7 @@ impl Patch<'_> {
         // a part of that.
         let mut fresh = free.clone();
         let mut left = vec![false; whole.len()];
-        let mut faces: Vec<Found> = vec![];
+        let mut faces: Vec<Find> = vec![];
         loop {
             // The larger ones have the first word: a part of a ball may be on a cone.
             let mut found = self.parts(&free, &mut fresh);
@@ -224,8 +277,8 @@ impl Patch<'_> {
 
     /// Surfaces that parts of what is still `free` are on, and those parts, which may
     /// overlap. They are looked for around those pieces that are `fresh`.
-    fn parts(&self, free: &[bool], fresh: &mut [bool]) -> Vec<Found> {
-        let mut found: Vec<Found> = vec![];
+    fn parts(&self, free: &[bool], fresh: &mut [bool]) -> Vec<Find> {
+        let mut found: Vec<Find> = vec![];
         let mut done = vec![false; free.len()];
         let mut vain = Vain::default();
         let mut missed = 0;
@@ -271,7 +324,7 @@ impl Patch<'_> {
 
     /// `first`, and all that goes on from there round about the same axis, as
     /// everything does that was turned.
-    fn turned(&self, first: Found, free: &[bool], done: &mut [bool]) -> Vec<Found> {
+    fn turned(&self, first: Find, free: &[bool], done: &mut [bool]) -> Vec<Find> {
         first.1.iter().for_each(|&k| done[k as usize] = true);
         let s = first.0;
         let mut found = vec![first];
@@ -295,7 +348,7 @@ impl Patch<'_> {
             at += 1;
         }
         // All of them together tell best where the axis is.
-        let rings: Vec<&mut Found> = found.iter_mut().filter(|f| !f.0.is_ball()).collect();
+        let rings: Vec<&mut Find> = found.iter_mut().filter(|f| !f.0.is_ball()).collect();
         if rings.len() > 1 {
             let better = Round::about_one(rings.iter().map(|(s, all)| (*s, self.told(all, TOLD))).collect(), self.near);
             for ((s, _), b) in rings.into_iter().zip(better).filter(|((_, all), b)| all.iter().all(|&k| self.is_on(k, b, self.near))) {
@@ -306,23 +359,23 @@ impl Patch<'_> {
     }
 
     /// What goes farthest from piece `k` on of all that is round about the axis of `s`.
-    fn going_on(&self, s: &Round, k: u32, free: &[bool]) -> Option<Found> {
+    fn going_on(&self, s: &Round, k: u32, free: &[bool]) -> Option<Find> {
         // What was turned is made of rings: a side of every piece is along one.
         let places: Vec<P2> = self.pieces[k as usize].corners.iter().map(|c| about(s.at, s.axis, c.at).0).collect();
         let same = |p: &P2, q: &P2| (0..2).all(|i| (p[i] - q[i]).abs() <= self.near);
         if !places.iter().enumerate().any(|(i, p)| places[..i].iter().any(|q| same(p, q))) {
             return None;
         }
-        let through = |s: &Round, set: &[u32]| -> Vec<Found> {
+        let through = |s: &Round, set: &[u32]| -> Vec<Find> {
             let all = s.others(&self.told(set, TOLD), self.near).into_iter();
             all.map(|s| (s, self.reached(k, &s, self.near, free))).collect()
         };
         let beside = self.beside[k as usize].iter().copied().filter(|o| free[*o as usize]);
-        let mut best: Option<Found> = None;
+        let mut best: Option<Find> = None;
         for set in [vec![k], [k].into_iter().chain(beside).collect()] {
             for mut f in through(s, &set).into_iter().filter(|f| f.1.len() > set.len()) {
                 // Those that are not quite on it may tell better where its outline is.
-                let about = |f: &Found| self.reached(k, &f.0, 3.0 * self.near, free);
+                let about = |f: &Find| self.reached(k, &f.0, 3.0 * self.near, free);
                 while let Some(more) = through(&f.0, &about(&f)).into_iter().find(|m| m.0.is_like(&f.0) && m.1.len() > f.1.len()) {
                     f = more;
                 }
@@ -336,8 +389,8 @@ impl Patch<'_> {
 
     /// The surface through all of `set` that goes farthest from piece `k` on. One that
     /// goes no farther than they do is there by chance.
-    fn around(&self, k: u32, set: &[u32], free: &[bool]) -> Option<Found> {
-        let mut first: Vec<Found> = vec![];
+    fn around(&self, k: u32, set: &[u32], free: &[bool]) -> Option<Find> {
+        let mut first: Vec<Find> = vec![];
         for s in self.through(set, FEW)? {
             let all = self.reached(k, &s, self.near, free);
             // Two of a kind that reach the same are one.
@@ -345,7 +398,7 @@ impl Patch<'_> {
                 first.push((s, all));
             }
         }
-        let again = |f: Found| Some(self.settled(k, &f.0, &f.1, free)).filter(|b| b.1.len() >= f.1.len()).unwrap_or(f);
+        let again = |f: Find| Some(self.settled(k, &f.0, &f.1, free)).filter(|b| b.1.len() >= f.1.len()).unwrap_or(f);
         let mut best = first.into_iter().map(again).reduce(|a, b| if b.1.len() > a.1.len() { b } else { a })?;
         loop {
             let before = best.1.len();
@@ -366,7 +419,7 @@ impl Patch<'_> {
 
     /// The same surface where all of `about` has it, which tells better where it is than
     /// those that it was made from, and what is on it then from piece `k` on.
-    fn settled(&self, k: u32, s: &Round, about: &[u32], free: &[bool]) -> Found {
+    fn settled(&self, k: u32, s: &Round, about: &[u32], free: &[bool]) -> Find {
         let s = s.settled(&self.told(about, TOLD), self.near);
         (s, self.reached(k, &s, self.near, free))
     }
@@ -426,23 +479,25 @@ mod tests {
     use em_geo::{shapes, Mesh};
     use std::f32::consts::TAU;
 
-    /// How many faces are flat, upright, leaning, of a ball and of a ring.
-    fn kinds(mesh: &Mesh) -> [usize; 5] {
+    /// How many faces are flat, upright, leaning, of a ball and of a ring, and how many are
+    /// nets.
+    fn kinds(mesh: &Mesh) -> [usize; 6] {
         let body = Body::new(mesh);
         assert!(body.is_solid());
         let skin = Skin::of(&body);
         let faces = Faces::of(&skin);
-        let mut out = [0; 5];
-        for s in &faces.surfaces {
+        let mut out = [0; 6];
+        for s in &faces.sheets {
             out[match s {
-                Surface::Flat { .. } => 0,
-                Surface::Round(Round { outline: Outline::Line { up, .. }, .. }) => 1 + (up[1].abs() > 1e-4) as usize,
-                Surface::Round(Round { outline: Outline::Arc { out, .. }, .. }) => 3 + (out.abs() > 1e-4) as usize,
+                Sheet::Told(Surface::Flat { .. }) => 0,
+                Sheet::Told(Surface::Round(Round { outline: Outline::Line { up, .. }, .. })) => 1 + (up[1].abs() > 1e-4) as usize,
+                Sheet::Told(Surface::Round(Round { outline: Outline::Arc { out, .. }, .. })) => 3 + (out.abs() > 1e-4) as usize,
+                Sheet::Net(_) => 5,
             }] += 1;
         }
         // Every triangle lies on its face and looks the same way.
         for (t, &f) in (0..).zip(&faces.of) {
-            let s = &faces.surfaces[f as usize];
+            let Sheet::Told(s) = &faces.sheets[f as usize] else { continue };
             let c = skin.corners(t);
             assert!(c.iter().all(|c| s.off(*c).abs() <= skin.near));
             let up = normal(c);
@@ -462,35 +517,32 @@ mod tests {
 
     #[test]
     fn a_box_with_soft_edges_has_twelve_round_ones_and_eight_corners() {
-        assert_eq!(kinds(&shapes::rounded_box(v3(8.0, 4.0, 6.0), 0.5, 4)), [6, 12, 0, 8, 0]);
-        assert_eq!(kinds(&shapes::rounded_box(v3(8.0, 4.0, 6.0), 0.0, 1)), [6, 0, 0, 0, 0]);
+        assert_eq!(kinds(&shapes::rounded_box(v3(8.0, 4.0, 6.0), 0.5, 4)), [6, 12, 0, 8, 0, 0]);
+        assert_eq!(kinds(&shapes::rounded_box(v3(8.0, 4.0, 6.0), 0.0, 1)), [6, 0, 0, 0, 0, 0]);
     }
 
     #[test]
     fn a_plate_with_holes_has_a_round_face_in_each() {
         let hole = |x: f32| round(0.6, 24).iter().map(|p| (p.0 + x, p.1)).collect::<Vec<_>>();
         let plate = [(-5.0, -2.0), (5.0, -2.0), (5.0, 2.0), (-5.0, 2.0)];
-        assert_eq!(kinds(&shapes::extrude(&plate, &[hole(-3.0), hole(0.0), hole(3.0)], 1.0, 0.0)), [6, 3, 0, 0, 0]);
+        assert_eq!(kinds(&shapes::extrude(&plate, &[hole(-3.0), hole(0.0), hole(3.0)], 1.0, 0.0)), [6, 3, 0, 0, 0, 0]);
         // A nut has only the hole.
-        assert_eq!(kinds(&shapes::extrude(&round(2.0, 6), &[round(1.0, 32)], 1.0, 0.0)), [8, 1, 0, 0, 0]);
+        assert_eq!(kinds(&shapes::extrude(&round(2.0, 6), &[round(1.0, 32)], 1.0, 0.0)), [8, 1, 0, 0, 0, 0]);
     }
 
-    /// From each ring of its corners to the next it is as good as round about an axis
-    /// of its own.
     #[test]
-    fn a_bent_wire_is_round_all_along() {
+    fn a_bent_wire_is_two_smooth_halves_between_two_balls() {
         let turn = |k: usize| 0.05 * k as f32;
         let path: Vec<(V3, f32)> = (0..100).map(|k| (v3(turn(k).cos(), 0.1 * turn(k), turn(k).sin()), 0.12)).collect();
-        let [flat, upright, leaning, balls, _] = kinds(&shapes::tube(&path, 1.0, 12));
-        assert!(flat < 200 && upright + leaning > 150 && balls == 2, "{flat} flat, {upright} upright, {leaning} leaning, {balls} balls");
+        assert_eq!(kinds(&shapes::tube(&path, 1.0, 12)), [0, 0, 0, 2, 0, 2]);
     }
 
     #[test]
     fn what_is_turned_has_the_faces_of_its_profile() {
-        assert_eq!(kinds(&shapes::sphere(2.0, 32)), [0, 0, 0, 1, 0]);
-        assert_eq!(kinds(&shapes::lathe(&[(0.0, 0.0), (3.0, 0.0), (2.0, 4.0), (0.0, 4.0)], 48)), [2, 0, 1, 0, 0]);
+        assert_eq!(kinds(&shapes::sphere(2.0, 32)), [0, 0, 0, 1, 0, 0]);
+        assert_eq!(kinds(&shapes::lathe(&[(0.0, 0.0), (3.0, 0.0), (2.0, 4.0), (0.0, 4.0)], 48)), [2, 0, 1, 0, 0, 0]);
         let soft: Vec<(f32, f32)> = Some((0.0, 0.0)).into_iter().chain(bow(2.5, 0.5, 0.5, -TAU / 4.0)).chain(bow(2.5, 3.5, 0.5, 0.0)).chain([(0.0, 4.0)]).collect();
-        assert_eq!(kinds(&shapes::lathe(&soft, 48)), [2, 1, 0, 0, 2]);
+        assert_eq!(kinds(&shapes::lathe(&soft, 48)), [2, 1, 0, 0, 2, 0]);
     }
 
     /// A few pieces of the ground of a dish hardly tell where its axis is, but those
@@ -501,10 +553,10 @@ mod tests {
         let outline: Vec<(f32, f32)> = [(1.0, 0.0), (10.0, 0.0)].into_iter().chain(ground).chain([(1.0, 0.0)]).collect();
         let (mut dish, lean) = (shapes::lathe(&outline, 96), Xf::rotate(v3(0.6, 0.0, 0.8), 0.7));
         dish.transform(&lean);
-        assert_eq!(kinds(&dish), [1, 2, 36, 0, 0]);
+        assert_eq!(kinds(&dish), [1, 2, 36, 0, 0, 0]);
         // And that is the one about which it was turned.
-        for s in Faces::of(&Skin::of(&Body::new(&dish))).surfaces {
-            let Surface::Round(r) = s else { continue };
+        for s in Faces::of(&Skin::of(&Body::new(&dish))).sheets {
+            let Sheet::Told(Surface::Round(r)) = s else { continue };
             let off = [0.0, 10.0].map(|y| about(r.at, r.axis, wide(lean.point(v3(0.0, y, 0.0)))).0[0]);
             assert!(off.iter().all(|o| *o < 2e-6), "{off:?}");
         }
@@ -515,6 +567,6 @@ mod tests {
     #[test]
     fn crumbs_do_not_keep_it_from_being_round() {
         let cup = [(0.0, 0.0), (3.0, 0.0), (3.4, 0.4), (3.400005, 0.400007), (3.6, 0.9), (3.7, 2.0), (0.0, 2.0)];
-        assert_eq!(kinds(&shapes::lathe(&cup, 96)), [2, 0, 3, 0, 0]);
+        assert_eq!(kinds(&shapes::lathe(&cup, 96)), [2, 0, 3, 0, 0, 0]);
     }
 }

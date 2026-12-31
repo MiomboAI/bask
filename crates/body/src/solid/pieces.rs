@@ -14,6 +14,11 @@ const SMOOTH: f64 = 0.99;
 /// The same for sides of a piece that go one way.
 const ONE_WAY: f64 = 0.995;
 
+/// The next side of the same triangle.
+pub fn next(s: u32) -> u32 {
+    s - s % 3 + (s + 1) % 3
+}
+
 /// The triangles of a body between its places.
 pub struct Skin {
     pub p: Vec<W3>,
@@ -67,15 +72,30 @@ impl Skin {
         self.tri[t as usize].map(|i| self.p[i as usize])
     }
 
-    /// Does the surface go on over side `s` to its neighbour without an edge?
-    fn is_smooth(&self, s: u32, mate: u32) -> bool {
-        let up = |s: u32| self.ups[s as usize / 3][s as usize % 3];
-        let next = |s: u32| s - s % 3 + (s + 1) % 3;
-        dot(up(s), up(next(mate))) > SMOOTH && dot(up(next(s)), up(mate)) > SMOOTH
+    /// The place at which a side begins.
+    pub fn from(&self, s: u32) -> usize {
+        self.tri[s as usize / 3][s as usize % 3] as usize
     }
 
-    /// All pieces, and which of them each triangle is in. Two materials are in two.
-    pub fn pieces(&self) -> (Vec<Piece>, Vec<u32>) {
+    pub fn at(&self, s: u32) -> W3 {
+        self.p[self.from(s)]
+    }
+
+    /// Which way the surface looks there.
+    pub fn up(&self, s: u32) -> W3 {
+        self.ups[s as usize / 3][s as usize % 3]
+    }
+
+    /// The same side of its neighbour, if the surface goes on there without an edge and is
+    /// made of the same.
+    pub fn beyond(&self, s: u32) -> Option<u32> {
+        let goes_on = |m: u32| self.run[m as usize / 3] == self.run[s as usize / 3] && dot(self.up(s), self.up(next(m))) > SMOOTH && dot(self.up(next(s)), self.up(m)) > SMOOTH;
+        Some(self.mate[s as usize]).filter(|m| *m != LONE && goes_on(*m))
+    }
+
+    /// All pieces of those triangles that are not `taken`, and which of them each is in. Two
+    /// materials are in two.
+    pub fn pieces(&self, taken: &[bool]) -> (Vec<Piece>, Vec<u32>) {
         let normals: Vec<W3> = (0..self.tri.len() as u32).map(|t| normal(self.corners(t))).collect();
         let twice = |t: u32| dot(normals[t as usize], normals[t as usize]).sqrt();
         // One that is hardly higher than a corner may be off does not know which
@@ -91,7 +111,7 @@ impl Skin {
         let mut of = vec![LONE; self.tri.len()];
         let mut pieces: Vec<Vec<u32>> = vec![];
         for first in order {
-            if of[first as usize] != LONE {
+            if of[first as usize] != LONE || taken[first as usize] {
                 continue;
             }
             of[first as usize] = pieces.len() as u32;
@@ -107,7 +127,7 @@ impl Skin {
             let mut k = 0;
             while let Some(&t) = tri.get(k) {
                 for m in (3 * t..3 * t + 3).map(|s| self.mate[s as usize]).filter(|m| *m != LONE).map(|m| m / 3) {
-                    if of[m as usize] == LONE && self.run[m as usize] == self.run[t as usize] && within(m) {
+                    if of[m as usize] == LONE && !taken[m as usize] && self.run[m as usize] == self.run[t as usize] && within(m) {
                         of[m as usize] = pieces.len() as u32;
                         tri.push(m);
                     }
@@ -132,11 +152,9 @@ impl Skin {
             if m != LONE && of[m as usize / 3] == of[s as usize / 3] {
                 continue;
             }
-            if m != LONE && self.run[m as usize / 3] == self.run[s as usize / 3] && self.is_smooth(s, m) {
-                beside.push(of[m as usize / 3]);
-            }
-            let [a, b] = [s, s + 1].map(|c| self.p[self.tri[s as usize / 3][c as usize % 3] as usize]);
-            let (side, way) = (sub(b, a), unit(sub(b, a)));
+            beside.extend(self.beyond(s).map(|m| of[m as usize / 3]).filter(|p| *p != LONE));
+            let side = sub(self.at(next(s)), self.at(s));
+            let way = unit(side);
             // One that is no longer than its ends may be off goes no way.
             if dot(side, side).sqrt() > 2.0 * self.near && ways.len() < 5 && ways.iter().all(|w| dot(*w, way) < ONE_WAY) {
                 ways.push(way);

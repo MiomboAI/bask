@@ -5,6 +5,7 @@ use crate::model::{Model, Part};
 use crate::stuff::Stuff;
 use em_base::{par, Xf, V3};
 use em_body::solid::surface::Surface;
+use em_body::solid::Sheet;
 use em_body::Solid;
 use std::collections::HashMap;
 
@@ -67,10 +68,12 @@ impl Exact {
         Exact { name: model.name.clone(), stuffs: model.stuffs.clone(), pieces, parts }
     }
 
-    /// How many faces it has, copies left out, and how many of these are round.
-    pub fn faces(&self) -> [usize; 2] {
+    /// How many faces it has, copies left out, how many of these are round, and how many
+    /// smooth without being round.
+    pub fn faces(&self) -> [usize; 3] {
         let all = || self.pieces.iter().flat_map(|p| &p.solid.faces);
-        [all().count(), all().filter(|f| matches!(f.surface, Surface::Round(_))).count()]
+        let round = all().filter(|f| matches!(f.sheet, Sheet::Told(Surface::Round(_)))).count();
+        [all().count(), round, all().filter(|f| matches!(f.sheet, Sheet::Net(_))).count()]
     }
 }
 

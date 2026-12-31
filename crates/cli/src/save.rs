@@ -110,13 +110,14 @@ fn whole(args: &Args, out: &str, format: &Format) -> Result<(), String> {
 fn exact(args: &Args, out: &str) -> Result<(), String> {
     let (model, besides) = stands(args, out)?;
     let exact = Exact::new(&model);
-    let [faces, round] = exact.faces();
+    let [faces, round, smooth] = exact.faces();
     if faces > FACES {
         return Err(format!("{out}: {} faces are too many, {} is the most: take one thing with --only NAME, or a .3mf", many(faces), many(FACES)));
     }
     let size = write(out, &step(&exact))?;
     let count = parts(model.placed().count());
-    say!("{out}: {count}, {} faces, {} of them round, {}, {}; in mm{}", many(faces), many(round), gauged(&model.bounds().size().to_array()), bytes(size), without(&besides));
+    let smooth = if smooth > 0 { format!(" and {} free-form", many(smooth)) } else { String::new() };
+    say!("{out}: {count}, {} faces, {} of them round{smooth}, {}, {}; in mm{}", many(faces), many(round), gauged(&model.bounds().size().to_array()), bytes(size), without(&besides));
     overlaps(&model).iter().for_each(|line| say!("  {line}"));
     Ok(())
 }

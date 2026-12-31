@@ -182,6 +182,13 @@ impl Round {
         Some(straight.chain(turned).filter_map(through).collect())
     }
 
+    /// Axes about which something with these `corners` may have been turned.
+    pub fn axes(corners: &[(W3, W3)]) -> Vec<(W3, W3)> {
+        let (middle, size) = reach(corners.iter().map(|c| c.0));
+        let points: Vec<W3> = corners.iter().map(|c| sub(c.0, middle).map(|v| v / size)).collect();
+        turned(&points, corners).into_iter().map(|(at, axis)| (from_fn(|k| size * at[k] + middle[k]), axis)).collect()
+    }
+
     /// Those about the same axis that are nearest to all `corners`.
     pub fn others(&self, corners: &[(W3, W3)], near: f64) -> Vec<Round> {
         let places: Vec<P2> = corners.iter().map(|c| about(self.at, self.axis, c.0).0).collect();

@@ -276,9 +276,10 @@ EXPR(p,t)`, with `nits 9000` a flame.
 .dae .x3d .wrl`; in millimetres with z up for printers are `.3mf .stl .amf`; `.obj
 .ply .off` are the plain ones, and `.vox` is made of small cubes. A thing that is
 closed is closed there, corner to corner; solids that stand in each other, as a handle
-does in its mug, are told and not joined. A round hole is one cylinder in `.step`, for
-programs that construct things, and a circle in what `--cut 3cm` draws in `.svg .dxf`
-for a machine that cuts: the outlines of what is there 3 cm up.
+does in its mug, are told and not joined. In `.step`, for programs that construct
+things, a round hole is one cylinder and a bent wire one smooth face. `--cut 3cm` draws
+the outlines of what is there 3 cm up in `.svg .dxf`, for a machine that cuts: a round
+hole is a circle there.
 
 ## materials
 

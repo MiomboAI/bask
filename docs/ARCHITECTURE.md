@@ -15,7 +15,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-base` | vectors, 8-wide SIMD, hashing, sampling, colour, threads, PNG | everything else |
 | `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients; fields given on a net | geometry, light |
 | `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
-| `em-body` | meshes -> closed solids that face outwards, and their true faces, flat and round, with the lines between them; what of them is there more than once | materials, scenes, formats of files |
+| `em-body` | meshes -> closed solids that face outwards, and their true faces, flat, round and smooth, with the lines between them; what of them is there more than once | materials, scenes, formats of files |
 | `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, coil, film, drips, what soaks in, skin), liquid in vessels (waves, swirl, bubbles, fizz) and bodies in it (buoyancy, splashes), steam and smoke (air on a net, motes, the fog they make), cloth | materials, light, the language |
 | `em-type` | lettering: two faces drawn with a pen from one skeleton, optical spacing, clean outlines | everything else |
 | `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look, titles | how it is made or used |
@@ -614,10 +614,19 @@ between which there is no edge for a `surface` that is round about an axis and g
 through a few that lie side by side. It stays if enough others are on it, to a
 thousandth of a millimetre at least. From there on what goes round about the same axis
 is looked for, ring after ring, since most things that are round were turned, and all
-of them together tell where that axis is; what is on nothing round stays flat. The
-borders between faces are walked along then, and each of them is a `line`: straight, a
-circle, or a curve that is on both. In the plane `curve` does the same for an outline:
-it finds in its corners the straight lines and the parts of circles that they stand for.
+of them together tell where that axis is.
+
+What was swept, bent or draped is on nothing of that kind, but it lies in steps, and these
+in rows and columns: `grid` puts them together. As much of a grid as is neither flat nor
+round is one face, a `net`: its rows and columns are `smooth` lines through all places, and
+of these it keeps only as many as it takes. Where nets meet each other, or something flat
+or round, `ends` has them agree on the line between them, so that no gap is left. What is
+on nothing at all stays flat, or is `loose` and lies as its edges want.
+
+The borders between faces are walked along then, and each of them is a `line`: straight, a
+circle, the side of a net, or a curve that is on both. In the plane `curve` does the same
+for an outline: it finds in its corners the straight lines and the parts of circles that
+they stand for.
 
 ## Files (`em-files`)
 

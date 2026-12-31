@@ -1,9 +1,14 @@
 //! Bodies by their faces, the edges between these and the corners at their ends, as
 //! programs that construct things have them.
 
+mod ends;
 mod faces;
+mod grid;
 pub mod line;
+mod loose;
+pub mod net;
 mod pieces;
+pub mod smooth;
 mod solve;
 pub mod surface;
 
@@ -13,10 +18,12 @@ use crate::sides::{shells, Shell, LONE};
 use crate::wide::{cross, dot, normal, six_volumes, sub, unit, W3};
 use em_base::Xf;
 use faces::Faces;
+pub use faces::Sheet;
 use line::Line;
-use pieces::Skin;
+use net::Net;
+use pieces::{next, Skin};
+use smooth::Smooth;
 use std::f64::consts::TAU;
-use surface::Surface;
 
 /// The cosine of the angle by which a line turns at a corner: more than that of
 /// anything round, which has eight steps at least.
@@ -43,7 +50,7 @@ pub struct Edge {
 }
 
 pub struct Face {
-    pub surface: Surface,
+    pub sheet: Sheet,
     /// Which run of triangles of the body it was, and so what it is made of.
     pub run: usize,
     /// Edges around it with the face on the left, seen from outside, and whether
@@ -64,11 +71,24 @@ impl Solid {
         let skin = Skin::of(body);
         let faces = Faces::of(&skin);
         let mut solid = Solid { hulls: hulls(&skin, &faces), size: body.size(&Xf::ID), ..Solid::default() };
-        solid.faces.extend(faces.surfaces.iter().map(|s| Face { surface: *s, run: 0, loops: vec![] }));
-        faces.of.iter().zip(&skin.run).for_each(|(&f, &run)| solid.faces[f as usize].run = run);
-        Borders::of(&skin, &faces).lay(&mut solid);
+        let loops = Borders::of(&skin, &faces).lay(&mut solid);
+        let mut runs = vec![0; loops.len()];
+        faces.of.iter().zip(&skin.run).for_each(|(&f, &run)| runs[f as usize] = run);
+        let sheets = faces.sheets.into_iter().zip(faces.loose).zip(&loops);
+        let sheets: Vec<Sheet> = sheets.map(|((sheet, loose), loops)| if loose { solid.between(&loops[0]) } else { sheet }).collect();
+        solid.faces = sheets.into_iter().zip(runs).zip(loops).map(|((sheet, run), loops)| Face { sheet, run, loops }).collect();
         solid.near = solid.edges.iter().map(|e| e.off).fold(skin.near, f64::max);
         solid
+    }
+
+    /// The smooth sheet that fits edges of one step each.
+    fn between(&self, edges: &[(usize, bool)]) -> Sheet {
+        let side = |&(edge, ahead): &(usize, bool)| {
+            let Edge { ends, line, .. } = &self.edges[edge];
+            let own = if let Line::Smooth(s) = line { s.clone() } else { Smooth::straight(self.corners[ends[0]], self.corners[ends[1]], 1.0) };
+            if ahead { own } else { own.back() }
+        };
+        Sheet::Net(Net::between(edges.iter().map(side).collect()))
     }
 }
 
@@ -78,7 +98,8 @@ struct Borders<'a> {
     faces: &'a Faces,
     /// Places at which not just two of them meet, or which are a corner between these.
     joint: Vec<bool>,
-    /// The angle of the face at the first end of each, and at its last.
+    /// The angle of the face at the first end of each, and at its last. Only what is told
+    /// has any: the others go wherever their edges do.
     angles: Vec<[f64; 2]>,
 }
 
@@ -90,14 +111,19 @@ impl<'a> Borders<'a> {
         let mut angles = vec![[0.0; 2]; skin.mate.len()];
         for s in (0..skin.mate.len() as u32).filter(|&s| b.is_border(s)) {
             let (after, angle) = b.after(s);
+            let own = b.face(s);
+            let angle = if matches!(faces.sheets[own], Sheet::Told(_)) && !faces.loose[own] { angle } else { TAU };
             angles[s as usize][1] = angle;
             angles[after as usize][0] = angle;
-            turns[b.from(after)] |= dot(b.way(s), b.way(after)) < CORNER;
+            turns[b.skin.from(after)] |= dot(b.way(s), b.way(after)) < CORNER;
             // Where there is a face beyond it, that counts it as well.
             let count = if skin.mate[s as usize] == LONE { 2 } else { 1 };
-            met[b.from(s)] += count;
-            met[b.from(next(s))] += count;
+            met[b.skin.from(s)] += count;
+            met[b.skin.from(next(s))] += count;
         }
+        // Nets and what is loose have a corner at the end of each side.
+        faces.along.iter().filter(|(_, [_, i])| *i == 0).for_each(|(&s, _)| turns[skin.from(s)] = true);
+        (0..skin.mate.len() as u32).filter(|&s| faces.loose[b.face(s)] && b.is_border(s)).for_each(|s| turns[skin.from(s)] = true);
         (b.joint, b.angles) = (met.iter().zip(turns).map(|(&m, t)| m != 4 || t).collect(), angles);
         b
     }
@@ -114,14 +140,9 @@ impl<'a> Borders<'a> {
         self.beyond(s) != Some(self.face(s))
     }
 
-    /// The place at which a side begins.
-    fn from(&self, s: u32) -> usize {
-        self.skin.tri[s as usize / 3][s as usize % 3] as usize
-    }
-
     /// Which way it goes on.
     fn way(&self, s: u32) -> W3 {
-        unit(sub(self.skin.p[self.from(next(s))], self.skin.p[self.from(s)]))
+        unit(sub(self.skin.at(next(s)), self.skin.at(s)))
     }
 
     /// The border of the same face that goes on where this one ends, and the angle
@@ -129,7 +150,7 @@ impl<'a> Borders<'a> {
     fn after(&self, mut s: u32) -> (u32, f64) {
         let mut angle = 0.0;
         loop {
-            let [a, b, c] = [s, next(s), next(next(s))].map(|s| self.skin.p[self.from(s)]);
+            let [a, b, c] = [s, next(s), next(next(s))].map(|s| self.skin.at(s));
             let (x, y) = (sub(c, b), sub(a, b));
             let across = cross(x, y);
             angle += dot(across, across).sqrt().atan2(dot(x, y));
@@ -141,8 +162,9 @@ impl<'a> Borders<'a> {
         }
     }
 
-    /// Give a solid its edges and corners, and its faces their loops.
-    fn lay(&self, solid: &mut Solid) {
+    /// Give a solid its edges and corners; the loops that its faces have.
+    fn lay(&self, solid: &mut Solid) -> Vec<Vec<Vec<(usize, bool)>>> {
+        let mut loops = vec![vec![]; self.faces.sheets.len()];
         let mut corner = vec![None; self.skin.p.len()];
         let mut seen = vec![false; self.skin.mate.len()];
         // Of sides whose neighbours are a part of an edge that is there, which.
@@ -157,10 +179,10 @@ impl<'a> Borders<'a> {
             }
             around.iter().for_each(|s| seen[*s as usize] = true);
             // It begins at a joint, if it has one.
-            let at = around.iter().position(|s| self.joint[self.from(*s)]);
+            let at = around.iter().position(|s| self.joint[self.skin.from(*s)]);
             around.rotate_left(at.unwrap_or(0));
             let mut edges = vec![];
-            for part in around.chunk_by(|_, s| at.is_none() || !self.joint[self.from(*s)]) {
+            for part in around.chunk_by(|_, s| at.is_none() || !self.joint[self.skin.from(*s)]) {
                 let edge = made[part[0] as usize].map(|e| (e, false)).unwrap_or_else(|| {
                     let new = solid.edges.len();
                     part.iter().map(|s| self.skin.mate[*s as usize]).filter(|m| *m != LONE).for_each(|m| made[m as usize] = Some(new));
@@ -173,8 +195,9 @@ impl<'a> Borders<'a> {
                 });
                 edges.push(edge);
             }
-            solid.faces[self.face(first)].loops.push(edges);
+            loops[self.face(first)].push(edges);
         }
+        loops
     }
 
     /// How narrow the faces beside these sides are at both ends.
@@ -189,17 +212,10 @@ impl<'a> Borders<'a> {
     /// The one that these sides are.
     fn edge(&self, sides: &[u32], mut corner: impl FnMut(usize) -> usize) -> Edge {
         let last = next(sides[sides.len() - 1]);
-        let points: Vec<W3> = sides.iter().chain([&last]).map(|s| self.skin.p[self.from(*s)]).collect();
-        let own = self.face(sides[0]);
-        let two = [own, self.beyond(sides[0]).unwrap_or(own)].map(|f| &self.faces.surfaces[f]);
-        let line = Line::between(two, &points, self.room(sides), self.skin.near);
-        Edge { ends: [sides[0], last].map(|s| corner(self.from(s))), off: line.off(two), line }
+        let points: Vec<W3> = sides.iter().chain([&last]).map(|s| self.skin.at(*s)).collect();
+        let (line, off) = Line::of(&self.faces.beside(&self.skin.mate, sides), &points, self.room(sides), self.skin.near);
+        Edge { ends: [sides[0], last].map(|s| corner(self.skin.from(s))), line, off }
     }
-}
-
-/// The next side of the same triangle.
-fn next(s: u32) -> u32 {
-    s - s % 3 + (s + 1) % 3
 }
 
 fn hulls(skin: &Skin, faces: &Faces) -> Vec<Hull> {

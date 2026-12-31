@@ -1,6 +1,7 @@
 //! STEP [ISO 10303-214] of a model by its true faces, in millimetres with z up.
-//! Flat faces are planes and round ones cylinders, cones, balls and rings; copies
-//! of a thing are one there, and everything has its name and colour.
+//! Flat faces are planes and round ones cylinders, cones, balls and rings, and what was
+//! swept or bent has smooth ones that poles pull into their shape. Copies of a thing are one
+//! there, and everything has its name and colour.
 
 mod brep;
 mod records;
@@ -164,8 +165,8 @@ mod tests {
     use crate::model::Model;
     use crate::read::place::Place;
     use crate::read::records::{Records, Told};
-    use crate::read::{item, sample, stuff};
-    use em_base::V3;
+    use crate::read::{item, sample, spline, stuff};
+    use em_base::{v3, V3};
     use em_body::wide::{cross, dot, sub, W3};
     use em_geo::{shapes, Mesh};
     use em_scene::{Slot, Thing};
@@ -173,6 +174,9 @@ mod tests {
 
     /// How far `p` is outside of a surface that looks away from its axis.
     fn off(r: &Records, surface: usize, p: W3) -> f64 {
+        if r.kind(surface) == "B_SPLINE_SURFACE_WITH_KNOTS" {
+            return spline::off(r, surface, p);
+        }
         let Place([_, _, z, at]) = r.place(r.of(surface, 1));
         let q = sub(p, at);
         let along = dot(q, z);
@@ -206,6 +210,11 @@ mod tests {
                 let far = (turn(b) - turn(a)).rem_euclid(std::f64::consts::TAU);
                 let half = turn(a) + 0.5 * if r.of(edge, 1) == r.of(edge, 2) { std::f64::consts::TAU } else { far };
                 m.at([r.number(line, 2) * half.cos(), r.number(line, 2) * half.sin(), 0.0])
+            }
+            "B_SPLINE_CURVE_WITH_KNOTS" => {
+                let [from, half, to] = spline::points(r, line);
+                assert!([sub(from, a), sub(to, b)].iter().all(|d| dot(*d, *d) < 1e-6));
+                half
             }
             other => panic!("{other}"),
         };
@@ -245,8 +254,9 @@ mod tests {
 
     /// The file of one thing by itself.
     fn alone(mesh: Mesh) -> Records {
-        let steel = stuff("steel", &[(Slot::Metal, 1.0)]);
-        let thing = Thing { name: "it".into(), on: None, origin: V3::ZERO, items: vec![item(mesh, Xf::ID, &[&steel])] };
+        let stuffs = [stuff("steel", &[(Slot::Metal, 1.0)]), stuff("chalk", &[(Slot::Rough, 1.0)])];
+        let own: Vec<_> = stuffs.iter().take(1 + mesh.slot.iter().max().map_or(0, |s| *s as usize)).collect();
+        let thing = Thing { name: "it".into(), on: None, origin: V3::ZERO, items: vec![item(mesh, Xf::ID, &own)] };
         let r = Records::parse(&step(&Exact::new(&Model::new("alone", &[thing], 0.0))));
         assert_eq!((r.all("PRODUCT").count(), r.all("NEXT_ASSEMBLY_USAGE_OCCURRENCE").count()), (1, 0));
         r
@@ -305,6 +315,76 @@ mod tests {
         let r = alone(ball);
         assert_eq!(kinds(&r, r.all("BREP_WITH_VOIDS").next().unwrap()), [("SPHERICAL_SURFACE".into(), false, 1), ("SPHERICAL_SURFACE".into(), true, 1)]);
         assert_eq!(r.all("EDGE_CURVE").count(), 0);
+    }
+
+    #[test]
+    fn a_bent_wire_has_two_smooth_faces_between_the_halves_of_two_balls() {
+        let path: Vec<(V3, f32)> = (0..60).map(|k| 0.05 * k as f32).map(|t| (v3(t.cos(), 0.2 * t, t.sin()), 0.12)).collect();
+        let r = alone(shapes::tube(&path, 1.0, 12));
+        let solid = r.all("MANIFOLD_SOLID_BREP").next().unwrap();
+        assert_eq!(kinds(&r, solid), [("B_SPLINE_SURFACE_WITH_KNOTS".into(), true, 2), ("SPHERICAL_SURFACE".into(), true, 2)]);
+        // Half a ball has a pole in its middle: one on an edge is nowhere for certain.
+        for f in faces(&r, solid).into_iter().filter(|f| r.kind(r.of(*f, 2)) == "SPHERICAL_SURFACE") {
+            let Place([_, _, z, at]) = r.place(r.of(r.of(f, 2), 1));
+            let edges = r.many(f, 1).into_iter().flat_map(|b| r.many(r.of(b, 1), 1)).map(|e| r.of(e, 3));
+            assert!(edges.flat_map(|e| points(&r, e)).all(|p| dot(sub(p, at), z).abs() < 0.1));
+        }
+    }
+
+    /// A block with waves on top, of so many steps each way.
+    fn waves(many: usize) -> Mesh {
+        let high = |x: f32, z: f32| 1.5 + 0.2 * (1.3 * x + 0.5).sin() * (0.9 * z + 0.3 * x).cos();
+        let place = |i: usize, j: usize| [i, j].map(|i| 0.25 * i as f32);
+        let top = |i: usize, j: usize| {
+            let [x, z] = place(i, j);
+            let slope = |a: f32, b: f32| (a - b) / 2e-2;
+            (v3(x, high(x, z), z), v3(-slope(high(x + 1e-2, z), high(x - 1e-2, z)), 1.0, -slope(high(x, z + 1e-2), high(x, z - 1e-2))).norm())
+        };
+        let foot = |i: usize, j: usize| v3(place(i, j)[0], 0.0, place(i, j)[1]);
+        let mut mesh = Mesh::default();
+        let mut step = |corners: [(V3, V3); 4]| {
+            let first = mesh.p.len() as u32;
+            corners.iter().for_each(|(p, n)| (mesh.p.push(*p), mesh.n.push(*n)).0);
+            mesh.tri.extend([[first, first + 1, first + 2], [first, first + 2, first + 3]]);
+        };
+        for (i, j) in (0..many * many).map(|n| (n / many, n % many)) {
+            step([top(i, j), top(i, j + 1), top(i + 1, j + 1), top(i + 1, j)]);
+            step([foot(i, j), foot(i + 1, j), foot(i + 1, j + 1), foot(i, j + 1)].map(|p| (p, v3(0.0, -1.0, 0.0))));
+        }
+        for k in 0..many {
+            let mut side = |[a, b]: [(usize, usize); 2], up: V3| step([foot(a.0, a.1), foot(b.0, b.1), top(b.0, b.1).0, top(a.0, a.1).0].map(|p| (p, up)));
+            side([(k + 1, 0), (k, 0)], v3(0.0, 0.0, -1.0));
+            side([(k, many), (k + 1, many)], v3(0.0, 0.0, 1.0));
+            side([(0, k), (0, k + 1)], v3(-1.0, 0.0, 0.0));
+            side([(many, k + 1), (many, k)], v3(1.0, 0.0, 0.0));
+        }
+        mesh
+    }
+
+    #[test]
+    fn what_goes_up_and_down_is_one_smooth_face_and_has_its_edges_with_flat_ones() {
+        let r = alone(waves(16));
+        let solid = r.all("MANIFOLD_SOLID_BREP").next().unwrap();
+        assert_eq!(kinds(&r, solid), [("B_SPLINE_SURFACE_WITH_KNOTS".into(), true, 1), ("PLANE".into(), true, 5)]);
+        assert_eq!((r.all("B_SPLINE_CURVE_WITH_KNOTS").count(), r.all("LINE").count()), (4, 8));
+    }
+
+    #[test]
+    fn where_one_stuff_ends_on_a_cylinder_and_another_begins_is_a_smooth_line() {
+        let ring = |high: fn(f32) -> f32| (0..=24).map(|k| std::f32::consts::TAU * (k % 24) as f32 / 24.0).map(|t| (v3(t.cos(), high(t), -t.sin()), v3(t.cos(), 0.0, -t.sin()))).collect::<Vec<_>>();
+        let rings = [ring(|_| 0.0), ring(|t| 1.0 + 0.3 * t.sin()), ring(|_| 2.0)];
+        let mut mesh = Mesh::default();
+        for k in 0..24 {
+            for (slot, two) in rings.windows(2).enumerate() {
+                let first = mesh.p.len() as u32;
+                [two[0][k], two[0][k + 1], two[1][k + 1], two[1][k]].iter().for_each(|(p, n)| (mesh.p.push(*p), mesh.n.push(*n)).0);
+                mesh.tri.extend([[first, first + 1, first + 2], [first, first + 2, first + 3]]);
+                mesh.slot.extend([slot as u8; 2]);
+            }
+        }
+        let r = alone(mesh);
+        assert_eq!(kinds(&r, r.all("SHELL_BASED_SURFACE_MODEL").next().unwrap()), [("CYLINDRICAL_SURFACE".into(), true, 2)]);
+        assert_eq!(["CIRCLE", "B_SPLINE_CURVE_WITH_KNOTS", "POLYLINE"].map(|kind| r.all(kind).count()), [2, 1, 0]);
     }
 
     #[test]

@@ -2,10 +2,11 @@
 
 use super::records::{list, real, truth, Records};
 use em_body::curve::P2;
-use em_body::solid::line::Line;
+use em_body::solid::line::{four, Line};
+use em_body::solid::net::Net;
 use em_body::solid::surface::{about, across, Outline, Round, Surface};
-use em_body::solid::{Edge, Face, Hull, Solid};
-use em_body::wide::{cross, dot, plain, sub, unit, W3};
+use em_body::solid::{Edge, Face, Hull, Sheet, Solid};
+use em_body::wide::{cross, dot, far, plain, sub, unit, W3};
 use std::array::from_fn;
 use std::f64::consts::{PI, TAU};
 
@@ -61,25 +62,36 @@ fn line(r: &mut Records, edge: &Edge, [from, to]: [W3; 2]) -> usize {
             r.one(format!("POLYLINE('',{})", list(all)))
         }
         Line::Bent(points) => {
-            // Of the four points that make it between two of these the middle ones are
-            // on the way out of one and into the other.
             let mut all = vec![points[0].0];
-            let mut knots = vec![0.0];
-            for ((p, v), (q, w)) in points.iter().zip(&points[1..]) {
-                let d = sub(*q, *p);
-                let long = dot(d, d).sqrt();
-                all.push(from_fn(|k| p[k] + v[k] * long / 3.0));
-                all.push(from_fn(|k| q[k] - w[k] * long / 3.0));
-                knots.push(knots[knots.len() - 1] + long);
+            let mut knots = vec![0.0; 4];
+            for two in points.windows(2) {
+                // It goes as fast into a point as out of it, and so that need not be told.
+                let [p, q, r, _] = four([two[0], two[1]]);
+                all.extend([q, r]);
+                knots.extend([knots[knots.len() - 1] + far(p, q); 2]);
             }
             all.push(points[points.len() - 1].0);
-            let all: Vec<usize> = all.into_iter().map(|p| r.point(p)).collect();
-            let often: Vec<&str> = (0..knots.len()).map(|k| if k == 0 || k == knots.len() - 1 { "4" } else { "2" }).collect();
-            let knots: Vec<String> = knots.into_iter().map(|k| real(k, 9)).collect();
-            let closed = truth(edge.ends[0] == edge.ends[1]);
-            r.one(format!("B_SPLINE_CURVE_WITH_KNOTS('',3,{},.UNSPECIFIED.,{closed},.F.,({}),({}),.UNSPECIFIED.)", list(all), often.join(","), knots.join(",")))
+            knots.extend([knots[knots.len() - 1]; 2]);
+            curve(r, all, &knots, edge.ends[0] == edge.ends[1])
         }
+        Line::Smooth(s) => curve(r, s.poles(), &s.knots(), edge.ends[0] == edge.ends[1]),
     }
+}
+
+/// A curve that is pulled into its shape by `poles`.
+fn curve(r: &mut Records, poles: Vec<W3>, knots: &[f64], closed: bool) -> usize {
+    let (degree, often, knots) = pulled(poles.len(), knots);
+    let poles = list(poles.into_iter().map(|p| r.point(p)));
+    r.one(format!("B_SPLINE_CURVE_WITH_KNOTS('',{degree},{poles},.UNSPECIFIED.,{},.F.,({often}),({knots}),.UNSPECIFIED.)", truth(closed)))
+}
+
+/// Of a line that so many poles pull into its shape: its degree, how often each of its knots
+/// counts and where these are.
+fn pulled(poles: usize, knots: &[f64]) -> (usize, String, String) {
+    let same: Vec<&[f64]> = knots.chunk_by(|a, b| a == b).collect();
+    let often: Vec<String> = same.iter().map(|k| k.len().to_string()).collect();
+    let knots: Vec<String> = same.iter().map(|k| real(k[0], 9)).collect();
+    (same.iter().map(|k| k.len()).sum::<usize>() - poles - 1, often.join(","), knots.join(","))
 }
 
 /// Points all along an edge, but not the last of them.
@@ -90,6 +102,7 @@ fn along(solid: &Solid, (edge, ahead): (usize, bool)) -> Vec<W3> {
         Line::Straight => vec![from, to],
         Line::Broken(points) => points.clone(),
         Line::Bent(points) => points.iter().map(|p| p.0).collect(),
+        Line::Smooth(s) => s.points.clone(),
         Line::Round { middle, axis, .. } => {
             let (x, end) = (sub(from, *middle), sub(to, *middle));
             let y = cross(*axis, x);
@@ -111,8 +124,16 @@ fn face(r: &mut Records, solid: &Solid, f: &Face, edges: &[usize]) -> usize {
         let all: Vec<usize> = l.iter().map(|(e, ahead)| r.new(format!("ORIENTED_EDGE('',*,*,#{},{})", edges[*e], truth(*ahead)))).collect();
         loops.push((points, r.new(format!("EDGE_LOOP('',{})", list(all)))));
     }
+    let told = match &f.sheet {
+        Sheet::Told(s) => s,
+        Sheet::Net(net) => {
+            let bounds: Vec<usize> = loops.iter().map(|l| r.new(format!("FACE_OUTER_BOUND('',#{},.T.)", l.1))).collect();
+            let surface = smooth(r, net);
+            return r.new(format!("ADVANCED_FACE('',{},#{surface},.T.)", list(bounds)));
+        }
+    };
     // All of a ball or a ring has a point of it for its edges.
-    let alone = if loops.is_empty() { Some(f.surface.some()) } else { tip(&f.surface, loops.iter().map(|l| &l.0[..])) };
+    let alone = if loops.is_empty() { Some(told.some()) } else { tip(told, loops.iter().map(|l| &l.0[..])) };
     if let Some(p) = alone {
         let p = r.point(p);
         let p = r.new(format!("VERTEX_POINT('',#{p})"));
@@ -120,14 +141,21 @@ fn face(r: &mut Records, solid: &Solid, f: &Face, edges: &[usize]) -> usize {
     }
     // In a plane one goes around all the others, and that against the clock.
     let area = |l: &(Vec<W3>, usize), up: W3| l.0.windows(2).map(|w| dot(cross(sub(w[0], l.0[0]), sub(w[1], l.0[0])), up)).sum::<f64>();
-    let outer = match f.surface {
+    let outer = match *told {
         Surface::Flat { up, .. } => (0..loops.len()).max_by(|&a, &b| area(&loops[a], up).total_cmp(&area(&loops[b], up))),
         Surface::Round(_) => None,
     };
     let bounds: Vec<usize> = loops.iter().enumerate().map(|(k, l)| r.new(format!("{}('',#{},.T.)", if outer == Some(k) { "FACE_OUTER_BOUND" } else { "FACE_BOUND" }, l.1))).collect();
-    let points: Vec<W3> = loops.into_iter().flat_map(|l| l.0).collect();
-    let (surface, outwards) = surface(r, &f.surface, &points);
+    let loops: Vec<Vec<W3>> = loops.into_iter().map(|l| l.0).collect();
+    let (surface, outwards) = surface(r, told, &loops);
     r.new(format!("ADVANCED_FACE('',{},#{surface},{})", list(bounds), truth(outwards)))
+}
+
+/// The surface of a net. It looks outwards by itself.
+fn smooth(r: &mut Records, net: &Net) -> usize {
+    let [across, up] = [net.poles.len(), net.poles[0].len()].into_iter().zip(&net.knots).map(|(n, k)| pulled(n, k)).collect::<Vec<_>>().try_into().expect("two");
+    let rows: Vec<String> = net.poles.iter().map(|row| list(row.iter().map(|p| r.point(*p)).collect::<Vec<_>>())).collect();
+    r.one(format!("B_SPLINE_SURFACE_WITH_KNOTS('',{},{},({}),.UNSPECIFIED.,.F.,.F.,.F.,({}),({}),({}),({}),.UNSPECIFIED.)", across.0, up.0, rows.join(","), across.1, up.1, across.2, up.2))
 }
 
 /// Where a cone ends, if a face with these loops has that point within.
@@ -149,8 +177,9 @@ fn tip<'a>(s: &Surface, loops: impl Iterator<Item = &'a [W3]>) -> Option<W3> {
 }
 
 /// A surface and whether it looks outwards by itself, as a cylinder does if it is
-/// not that of a hole. `points` are on the edges of the face that lies in it.
-fn surface(r: &mut Records, s: &Surface, points: &[W3]) -> (usize, bool) {
+/// not that of a hole. `loops` are points on the edges of the face that lies in it.
+fn surface(r: &mut Records, s: &Surface, loops: &[Vec<W3>]) -> (usize, bool) {
+    let points = loops.concat();
     let Round { at, axis, outline, hollow } = match *s {
         Surface::Flat { at, up } => {
             let place = r.place(points.first().copied().unwrap_or(at), up, across(up)[0]);
@@ -178,11 +207,16 @@ fn surface(r: &mut Records, s: &Surface, points: &[W3]) -> (usize, bool) {
             format!("CONICAL_SURFACE('',#{},{},{})", placed(r, along, axis), r.length(out), real(up[1].abs().atan2(up[0]), 9))
         }
         Outline::Arc { out, along, radius } if out < radius => {
-            // A ball stands any way: so that its poles are not on the face.
+            // A ball stands any way: so that its poles are not on the face, or if that is half
+            // of it, one of them is in the middle and not on an edge.
             let middle: W3 = from_fn(|k| at[k] + along * axis[k]);
-            let sum = points.iter().map(|p| sub(*p, middle)).fold([0.0; 3], |s, w| from_fn(|k| s[k] + w[k] / radius));
+            let from = |p: &W3| sub(*p, middle).map(|c| c / radius);
+            let sum = points.iter().map(from).fold([0.0; 3], |s, w| from_fn(|k| s[k] + w[k]));
+            let area = |l: &Vec<W3>| l.iter().zip(l.iter().cycle().skip(1)).map(|(p, q)| cross(from(p), from(q))).fold([0.0; 3], |s, w| from_fn(|k| s[k] + w[k]));
+            let widest = loops.iter().map(area).filter(|a| dot(*a, *a) > 1e-6).max_by(|a, b| dot(*a, *a).total_cmp(&dot(*b, *b)));
             let aside = dot(sum, sum) > 0.1 * (points.len() * points.len()).max(1) as f64;
-            let place = if aside { r.place(middle, across(unit(sum))[0], unit(sum).map(|c| -c)) } else { r.place(middle, axis, across(axis)[0]) };
+            let axis = if aside { across(unit(sum))[0] } else { widest.map_or(axis, plain) };
+            let place = r.place(middle, axis, if aside { unit(sum).map(|c| -c) } else { across(axis)[0] });
             format!("SPHERICAL_SURFACE('',#{place},{})", r.length(radius))
         }
         Outline::Arc { out, along, radius } => format!("TOROIDAL_SURFACE('',#{},{},{})", placed(r, along, axis), r.length(out), r.length(radius)),
