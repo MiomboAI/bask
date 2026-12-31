@@ -68,9 +68,10 @@ pub fn misfit(n: &str, v: &Val) -> Option<&'static str> {
 /// The place that a point of the surface gets.
 const WARP: &str = "warp";
 
-/// Weavers call their threads so, too: only a place bends anything.
+/// Weavers call their threads so, too, and give them a height or a colour:
+/// only a place bends anything.
 fn is_place(v: &Val) -> bool {
-    v.parts().len() == 3
+    matches!(v, Val::Vec(v) if v.len() == 3)
 }
 
 /// Heights in cm.
@@ -912,8 +913,11 @@ mod tests {
         let (flat, up) = (bounds("sheet 4,6 paper"), bounds("sheet 4,6 paper lifted 2 broad"));
         assert_eq!(flat.hi.y, 0.0);
         assert!((up.lo.y - 6.0).abs() < 1e-3 && (up.hi - v3(4.0, 6.0, 3.0)).len() < 1e-3, "{up:?}");
-        // What weavers call warp is a thread.
+        // What weavers call warp is a thread, whatever they say of it.
         assert_eq!(bounds("sheet 4,6 upholstery").hi, flat.hi);
+        for own in ["warp=#a33", "warp=.4"] {
+            assert_eq!(bounds(&format!("mat plaid {own} : cloth\n  color = gray(.5)*warp\nsheet 4,6 plaid")), flat, "{own}");
+        }
         let e = Film::compile("mod m\n  warp = p+(id,0,0)\nsheet 4,6 paper m\nvoid").unwrap().stage(0, Cache::default()).and_then(|mut s| s.scene(0)).map(|_| ());
         assert!(format!("{e:?}").contains("warp cannot depend on id"), "{e:?}");
     }
