@@ -49,6 +49,9 @@ pub struct Make {
     /// What is left of both near the rim of the pupil: per half-width of the picture that a
     /// disc is further out, and everywhere to the right and up.
     pub edged: [f32; 3],
+    /// And how much more light there is at the very rim of discs behind the focus, all around, and less
+    /// before it: what the outermost zone of the glass bends too much, or with a number below 0 too little.
+    pub zone: f32,
     /// How much more or less than usual the lamps that it is used for differ in what they
     /// shine to one side and to the other, and how many of them gather light into a crescent.
     pub uneven: f32,
@@ -96,6 +99,7 @@ impl Default for Make {
             coma: 0.05,
             slanted: [0.02, -0.03],
             edged: [0.0; 3],
+            zone: 0.0,
             uneven: 1.0,
             crescents: 0.0,
             axial: [1.0; 2],
@@ -202,6 +206,12 @@ impl Make {
         let mut sides = Rng::new(combine(0x7369_6465, n));
         let strong = if sides.f() < 0.35 { 1.0 } else { 0.25 };
         let edged = [0.55, 0.4, 0.4].map(|v| (strong * v * sides.gauss()).clamp(-1.4, 1.4));
+        // A sixth of them have a line all around: in 7 of 39 photographs a tenth of the radius along the
+        // rim is lighter than what lies inside of it, by .035 of the code value on the whole. The waves of
+        // light do not do that: beside their bright line there is a dark one, and both together have no
+        // more light than the rest.
+        let mut all_around = Rng::new(combine(0x7269_6d73, n));
+        let zone = if all_around.f() < 0.18 { 0.25 + 0.4 * all_around.f() } else { (0.08 * all_around.gauss()).clamp(-0.2, 0.2) };
         let mut size = Rng::new(combine(0x7369_7a65, n));
         let smaller = match size.f() {
             f if f < 0.3 => 1.0,
@@ -238,6 +248,7 @@ impl Make {
             coma: (0.28 * r.gauss() - 0.2).clamp(-0.9, 0.5),
             slanted: [0.1 * r.gauss(), 0.1 * r.gauss()],
             edged,
+            zone,
             uneven,
             crescents,
             axial,
