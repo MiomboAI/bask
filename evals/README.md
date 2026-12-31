@@ -161,7 +161,38 @@ since 28 December: there judges knew the renders by the houses. In this order:
    shown one pair cannot tell, and nothing more: those who saw a dozen of our pictures at
    once have named nearly all of them so far.
 
-These are the rules since 30 December. Up to the seventh round both pictures were shown at
+Since 31 December, written down before the first gate is dealt:
+
+- **The judge** is `claude-opus-5-6` at effort `max`, a fresh agent for every pair, always
+  started in the same way with the same words. The key names all of it, and a round in
+  which one judge ran otherwise does not count. The tenth rehearsal was first asked at
+  effort `xhigh`, where a judge took 15 seconds instead of four minutes or more, and 19 of
+  39 renders were named. So the same pairs were judged again by this rule, together with
+  those of the eighth: 20 of 39, and 32 of 39 as the first time. That count stands.
+- **The gate opens the test** if 7 to 17 of the 24 renders are named. 18 or more is back to
+  work, and so is 6 or fewer: then judges take ours for the real ones, and that tells them
+  apart too. Who guesses is within these bounds in 98 gates of 100; a class whose renders
+  are named 6 times in 10 is so in 90, and one with 7 in 10 in 61. The gate only
+  spares the test the hopeless ones.
+- **Pairs known to be worse.** In gate and test 18 more judges get pairs of the eighth
+  rehearsal, drawn by the seed. They are counted first. If fewer than 13 are named, the
+  judges could not see that day: the round does not count, and the other answers are
+  not counted at all. Guessing brings 13 or more in 5 rounds of 100, judges like those of
+  the eighth rehearsal in 91. The pairs of two photographs are of those we have studied.
+- **A border is cut off** the renders since the tenth rehearsal, 16 pixels left and right
+  and 9 above and below, before they go the way of the photographs: our noise filter
+  leaves a blotchy strip along the edge of dark frames. Photographs are not cut.
+- **Which photographs the scenes follow.** The sealed ones are all of the newer
+  collections, so from scene 301 on each of the 21 studied photographs of these is dealt
+  twice as often as each of the 18 older ones. The rehearsals dealt all 39 once.
+- **What the small program throws out**, measured on a copy 360 pixels wide: a median tone
+  of 175 or more, fewer than 5 flat bright spots, or more than .07 of fine detail (what is
+  lost when the picture is halved and brought back, over its contrast). One collection had
+  narrower bounds: a median tone of at most 120, at least 12 spots, at most .065. Those
+  were set on photographs of lamps that we knew and keep 28 of 31 of them, so the test
+  leans to the kind of picture that our scenes follow.
+
+Points 1 to 7 are the rules since 30 December. Up to the seventh round both pictures were shown at
 1280x720, a scene was only drawn again when one of 14 numbers lay beyond the photographs, and
 up to the sixth a judge saw a dozen pairs.
 
