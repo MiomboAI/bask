@@ -155,7 +155,10 @@ pub fn shell(outer: &[P2], t: f32) -> Vec<P2> {
 
 /// Twice the area enclosed, positive when x turns towards y.
 pub fn area(p: &[P2]) -> f32 {
-    (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()])).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum()
+    // Seen from one of its corners, for far away a small outline is lost in what
+    // the numbers are off.
+    let at = |i: usize| (p[i % p.len()].0 - p[0].0, p[i % p.len()].1 - p[0].1);
+    (0..p.len()).map(|i| (at(i), at(i + 1))).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum()
 }
 
 /// One outline running around the first loop and, over bridges of no width,
@@ -255,6 +258,14 @@ mod tests {
             .sum();
         assert_eq!(t.len(), 4);
         assert!((area - 5.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_small_outline_far_away_is_as_large_as_it_is() {
+        for at in [0.0, 7315.0, -4e5] {
+            let square = [(0.0, 0.0), (0.5, 0.0), (0.5, 0.5), (0.0, 0.5)].map(|p| (p.0 + at, p.1 + at));
+            assert_eq!(area(&square), 0.5, "{at}");
+        }
     }
 
     #[test]
