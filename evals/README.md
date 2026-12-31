@@ -1,6 +1,6 @@
 # Evals
 
-How good is Emulsion, and does it get better? Five evals answer that in numbers
+How good is Emulsion, and does it get better? Six evals answer that in numbers
 that anybody can work out again. What they said so far is in
 [`results.jsonl`](results.jsonl).
 
@@ -10,6 +10,7 @@ that anybody can work out again. What they said so far is in
 | [Cold start](#2-cold-start) | Can an agent make a film with it that has never seen it? | `evals brief` |
 | [Error and speed](#3-error-and-speed) | How far are the pictures from the exact ones, and what do they cost? | `em bench` |
 | [Length](#4-length) | How much does one have to write? | `evals tokens` |
+| [Damaged films](#5-damaged-films) | Does it say what is wrong, however wrong it is? | `evals damaged` |
 | [Beside others](duel/README.md) | What do Sculta and Jolteon do better, and what do we? | `evals/duel/run` |
 
 The first one decides: the aim is that judges do no better than guessing. The
@@ -355,11 +356,34 @@ does. Its vocabulary is public, but not part of this repository:
 Other models divide a text differently. The numbers are for comparing films, and
 versions of the language, with one another.
 
+## 5. Damaged films
+
+A film with a mistake in it should end with a line that says where and what, not
+with a program that broke off, runs on, or takes all the memory there is.
+
+```
+evals damaged 1000 scenes/*.em --seed 1 --out bad
+```
+
+takes one of the films a thousand times and puts one, three or twelve faults in it:
+the end is cut off, a few words are lost, doubled or changed for those of another
+film, a line is gone or stands elsewhere, two words change places, a sign becomes
+another one, and numbers become `0`, `-1`, `1e30`, `4/0`, `.0001`, `99999999` and the
+like. The same seed always makes the same films. `em check` gets each of them, and
+`em look` those it is content with, since many a fault leaves a film that is right.
+A check may take one thread, 60 seconds of a processor and 6000 MB, and a look five
+times as long; `--seconds` and `--megabytes` say otherwise.
+
+It counts how many were told what is wrong and how many were seen. Those that broke
+off, ran on or filled the memory are named and stay in the folder, with what was said
+until then. There should be none. But processor seconds are longer on a machine that has
+much else to do: try a film that ran on once more by itself.
+
 ## Results
 
 [`results.jsonl`](results.jsonl) has one line for every run, the oldest first,
 with at least a `date`, the `commit` of the version that was measured, the `eval`
-(`blind`, `pairs`, `rehearsal`, `cold start`, `bench`, `tokens` or `duel`), and its
+(`blind`, `pairs`, `rehearsal`, `cold start`, `bench`, `tokens`, `damaged` or `duel`), and its
 numbers. Add a line for every run, whatever comes out.
 
 In the rounds of pairs `sure` is what the judges gave our render on average: how sure they

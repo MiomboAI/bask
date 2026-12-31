@@ -12,6 +12,7 @@ macro_rules! say {
 mod args;
 mod blind;
 mod brief;
+mod damaged;
 mod duel;
 mod json;
 mod tokens;
@@ -23,6 +24,8 @@ use args::{Command, Opt};
 const OUT: Opt = Opt { name: "out", value: "DIR", needed: true };
 const BOX: Opt = Opt { name: "box", value: "FILE", needed: false };
 
+const SEED: Opt = Opt { name: "seed", value: "N", needed: false };
+
 const COMMANDS: &[Command] = &[
     Command {
         name: "mix",
@@ -30,7 +33,7 @@ const COMMANDS: &[Command] = &[
             Opt { name: "photos", value: "DIR", needed: true },
             Opt { name: "key", value: "FILE", needed: true },
             Opt { name: "out", value: "DIR", needed: true },
-            Opt { name: "seed", value: "N", needed: false },
+            SEED,
             Opt { name: "photos-count", value: "N", needed: false },
         ],
         files: &["PICTURE..."],
@@ -59,6 +62,13 @@ const COMMANDS: &[Command] = &[
         run: tokens::tokens,
     },
     Command {
+        name: "damaged",
+        options: &[OUT, SEED, Opt { name: "em", value: "FILE", needed: false }, Opt { name: "seconds", value: "N", needed: false }, Opt { name: "megabytes", value: "N", needed: false }],
+        files: &["N", "FILM.em..."],
+        does: "whether em stands N films that are cut, doubled and mixed up; those it does not stay in DIR",
+        run: damaged::damaged,
+    },
+    Command {
         name: "plan",
         options: &[OUT, BOX],
         files: &["PLAN.json..."],
@@ -74,7 +84,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "faults",
-        options: &[OUT, BOX, Opt { name: "vocabulary", value: "FILE", needed: true }, Opt { name: "seed", value: "N", needed: false }],
+        options: &[OUT, BOX, Opt { name: "vocabulary", value: "FILE", needed: true }, SEED],
         files: &["PLAN.json..."],
         does: "whether the checks of both tell mistakes that were planted in their scenes",
         run: duel::faults,

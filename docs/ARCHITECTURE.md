@@ -26,7 +26,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-sound` | cues -> stereo: voices by physical model, score, rooms, loudness | pictures |
 | `em-lang` | source -> `Film` -> `Stage` -> `Scene`; standard library in `std/*.em` | the renderer |
 | `em-cli` | the `em` command | |
-| `em-evals` | the `evals` command, no part of the product: blind tests, briefs, lengths of films ([`evals`](../evals/README.md)) | the renderer |
+| `em-evals` | the `evals` command, no part of the product: blind tests, briefs, lengths of films, damaged films ([`evals`](../evals/README.md)) | the renderer |
 
 `em-lang` and `em-render` meet only in `em-scene`. Keep it that way.
 
