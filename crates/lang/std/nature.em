@@ -950,13 +950,14 @@ def pool long=900 wide=800 deep=150 stir=1 swept=off : lining
     if lies
       _flotsam at x,stir*(2.3*waves((x*.027,5.1*t,z*.027),1)+1.7*waves((z*.031+7,5.5*t,x*.031),1)+.2*waves((x*.08,8.8*t,z*.08+3),1)),z turn 0..360
 
-// What glows in a firefly, brightly for a moment every three seconds.
+// What glows in a firefly, brightly for a moment every three seconds: a few hundredths
+// of a lumen in nature; a lens that stays open for them for seconds sees much more.
 mat firefly
   color = rgb(.08,.06,.03)
   lit = pow(max(0,sin((t*.35+id)*6.283)),4)
-  glow = rgb(.55,1,.10)*30000*lit
+  glow = rgb(.55,1,.10)*4000*lit
   opacity = lit > .001
 
-// Fireflies at night, each glowing for a moment now and then.
+// Fireflies at night in loose swarms, each glowing for a moment now and then.
 def fireflies thick=1
-  fall ball .25 firefly every 210*pow(thick,-1/3) speed -14 flutter 60 spin 0 where 260-p.y to 60m
+  fall ball .25 firefly every 200*pow(thick,-1/3) speed -14 flutter 60 spin 0 where min(1,(260-p.y)*.02)*smooth(.42,.62,fbm(p*.0035)) to 40m

@@ -9,7 +9,8 @@
 //! tested for things in the way (`hidden`).
 //! Lamps are as bright as they say; what other things send to the lens is
 //! found by a few paths aimed at each of them (`speck`). Paths of the picture
-//! ignore all these, so nothing is counted twice. The sun is such a lamp too;
+//! ignore all these, so nothing is counted twice; but what glows, a firefly, they
+//! find in mirrors, water and glass. The sun is such a lamp too;
 //! where it is almost in focus it gets more samples instead (`sun`).
 
 mod disc;
@@ -73,6 +74,8 @@ enum Drawn {
     /// In parts, over the dark thing itself, which hides what is behind it.
     Large,
     Speck,
+    /// One that glows: all but the camera see it as anything else.
+    Glowing,
 }
 
 impl Bokeh {
@@ -99,10 +102,12 @@ impl Bokeh {
             item if item.off_camera => None,
             item if item.light.is_some() => lamp(i, item.light?),
             // Others would miss its shadow and its image in a mirror.
-            item => (item.no_shadow && speck::is_small(item, &scene.camera, w)).then_some(Drawn::Speck),
+            item if !item.no_shadow || !speck::is_small(item, &scene.camera, w) => None,
+            item if item.materials.iter().any(|m| m.emits()) => Some(Drawn::Glowing),
+            _ => Some(Drawn::Speck),
         };
         let drawn: Vec<_> = (0..scene.items.len()).map(kind).collect();
-        let specks = (0..drawn.len()).filter(|&i| drawn[i] == Some(Drawn::Speck)).collect();
+        let specks = (0..drawn.len()).filter(|&i| matches!(drawn[i], Some(Drawn::Speck | Drawn::Glowing))).collect();
         let sun = sun.filter(|sun| Spot::of_sun(&scene.camera, sun, 0.5).is_some_and(|s| is_lost(&s)));
         Bokeh { sun, lamps, specks, drawn, once: false }
     }
@@ -121,11 +126,11 @@ impl Bokeh {
         Bokeh { drawn: vec![None; scene.items.len()], ..Bokeh::default() }
     }
 
-    /// Is this item a lamp whose direct image is drawn here, and that the camera looks
-    /// through as it is so small?
+    /// Is this item something that shines, whose direct image is drawn here, and that the
+    /// camera looks through as it is so small?
     #[inline(always)]
     pub fn draws(&self, item: u32) -> bool {
-        self.drawn[item as usize] == Some(Drawn::Lamp)
+        matches!(self.drawn[item as usize], Some(Drawn::Lamp | Drawn::Glowing))
     }
 
     /// Is it a lamp that is there for the camera, but dark, as its light is drawn here?

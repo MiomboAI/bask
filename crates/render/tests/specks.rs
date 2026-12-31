@@ -66,6 +66,26 @@ fn sheet(x: [f32; 2], z: f32, v: f32) -> Item {
     item(s, grey(v), 9)
 }
 
+/// A mirror behind all else that faces the lens.
+fn mirror() -> Item {
+    let silver = material(&[(Slot::Metal, 1.0), (Slot::Rough, 0.0), (Slot::ColorR, 1.0), (Slot::ColorG, 1.0), (Slot::ColorB, 1.0)], |_| {});
+    Item { materials: [silver].into(), ..sheet([-200.0, 200.0], 230.0, 0.0) }
+}
+
+/// A firefly that is seen twice, over a pond say, is as bright both times.
+#[test]
+fn what_glows_is_seen_in_a_mirror_too() {
+    let glow = material(&[(Slot::ColorR, 0.0), (Slot::Spec, 0.0), (Slot::EmitR, 500.0)], |_| {});
+    // To the side, or it would hide its own image.
+    let alone = Case { of: glow, ..Case::still(v3(5.0, 1.0, -160.0), 0.6) };
+    let before = Case { of: alone.of.clone(), around: vec![mirror()], ..Case::still(alone.at[0], 0.6) };
+    let (once, drawn, found) = (alone.adds(true, 20, 16), before.adds(true, 20, 256), before.adds(false, 1, 4096));
+    assert!((drawn / found - 1.0).abs() < 0.08, "{drawn} drawn, {found} found");
+    // The image is 300 away, the firefly itself 160.
+    let both = 1.0 + (160.0f32 / 300.0).powi(2);
+    assert!((drawn / once / both - 1.0).abs() < 0.08, "{once} once, {drawn} with its image");
+}
+
 #[test]
 fn specks_are_as_bright_as_paths_find_them() {
     let far = v3(0.0, 0.0, -160.0);

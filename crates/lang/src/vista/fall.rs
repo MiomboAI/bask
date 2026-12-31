@@ -36,6 +36,9 @@ const LEAST: f32 = 0.6;
 /// The same as multiples of the distance between neighbours.
 const OWN: f32 = 26.0;
 const REACH: f32 = 90.0;
+/// What glows is there on all sides of the camera up to this share of the way that it is
+/// seen: glass, water and mirrors show it.
+const AROUND: f32 = 0.35;
 
 /// A recorded `fall` statement.
 pub struct Falling {
@@ -61,6 +64,8 @@ pub struct Flock {
     /// Distances up to which things move by themselves and are seen at all.
     alone: f32,
     far: f32,
+    /// Distance up to which they are also where the camera does not look.
+    around: f32,
 }
 
 /// The one thing in a cell.
@@ -176,7 +181,9 @@ impl Builder<'_> {
         let far = f.far.unwrap_or((size / (LEAST * view.pixel)).min(REACH * f.every));
         // The camera looks at each crumb by itself.
         let alone = if size < CRUMB { far } else { (size / (ALONE * view.pixel)).min(OWN * f.every).min(far) };
-        let mut flock = Flock { kinds, blocks: vec![], size, alone, far };
+        let glows = kinds.iter().flat_map(|g| &g.pieces).any(|p| p.mats.iter().any(|m| m.mat.emits()));
+        let around = if glows { AROUND * far } else { 0.0 };
+        let mut flock = Flock { kinds, blocks: vec![], size, alone, far, around };
         if tris < LIGHT && alone < far {
             let side = PERIOD / BLOCK;
             let small = |b: i32| [b % side, b / side % side, b / side / side].map(|k| k * BLOCK);
@@ -233,6 +240,7 @@ impl Falling {
             }
         };
         let share = |p: &[V3]| self.keep.as_ref().map_or(vec![1.0; p.len()], |f| f.eval_points(p, close));
+        let is_shown = |p: V3, r: f32| view.distance(p) - r < flock.around || view.sees(p, r);
         // Everything around the ways of the lens, in periods of the lattice.
         let local = |p: V3| s.frame.inverse().vector(p - s.way(close)) / (s.cell * PERIOD as f32);
         let reach = flock.far / (s.cell * PERIOD as f32);
@@ -254,7 +262,7 @@ impl Falling {
                 let far = view.distance(p);
                 let chance = (id >> 40) as f32 / (1u64 << 24) as f32;
                 let fade = (2.0 - 2.0 * far / flock.far).min(1.0);
-                if p.y < floor || !view.sees(p, flock.size + self.flutter) || chance >= fade || chance >= share(&[p])[0] {
+                if p.y < floor || !is_shown(p, flock.size + self.flutter) || chance >= fade || chance >= share(&[p])[0] {
                     continue;
                 }
                 let own = if flock.blocks.is_empty() { 1.0 } else { ((flock.alone - far) / (0.4 * flock.alone)).clamp(0.0, 1.0) };
@@ -265,7 +273,7 @@ impl Falling {
             let mid = s.corner(c, close) + s.frame.vector(V3::splat(half));
             let r = half * 1.74 + flock.size + self.flutter;
             let near = view.distance(mid) - r;
-            if near > flock.far || !view.sees(mid, r) {
+            if near > flock.far || !is_shown(mid, r) {
                 continue;
             }
             if n >= BLOCK {

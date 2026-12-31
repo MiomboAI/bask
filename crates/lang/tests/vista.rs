@@ -264,6 +264,18 @@ fn what_falls_keeps_its_way_and_its_neighbours() {
     assert!((share - 1.0).abs() < 0.15, "{share}");
 }
 
+/// A ball of glass shows what is behind the camera: fireflies are there too, but no snow,
+/// which nobody would miss.
+#[test]
+fn what_glows_is_there_behind_the_camera() {
+    let behind = |air: &str| {
+        let s = &scenes(&format!("ground grass\nsky night\n{air}\nshot 4s 35mm from 0,160,0 to 0,130,-400\n"), &[1.0])[0];
+        s.items.iter().filter(|i| i.no_shadow && i.xf[0].o.z > 300.0 && i.xf[0].o.z < 1500.0).count()
+    };
+    let (flies, flakes) = (behind("fireflies thick 3"), behind("snowfall"));
+    assert!(flies > 20 && flakes == 0, "{flies} fireflies, {flakes} flakes");
+}
+
 #[test]
 fn nothing_falls_through_the_ground() {
     let src = format!("{AIR}land p.x*.5\nfall bit every 50 to 9m\nshot 4s 35mm from 0,160,400 to 0,130,0\n");
