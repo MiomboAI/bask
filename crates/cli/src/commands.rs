@@ -54,7 +54,7 @@ impl Opt {
 }
 
 const SHOT: Opt = Opt::new("shot", WHOLE, "only this shot, counted from 1");
-const THREADS: Opt = Opt::new("threads", WHOLE, "how many processors to use; otherwise as many as EM_THREADS says, or all");
+const THREADS: Opt = Opt::new("threads", WHOLE, "how many processors to use; otherwise EM_THREADS or all");
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -92,23 +92,23 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "look",
         takes: Takes::One("FILE"),
-        does: "one picture (PNG) of the middle of every shot, or of the moments asked for",
+        does: "one picture (PNG) of the middle of every shot, or of the moments asked for; --plain: only shapes, at once",
         options: &[
-            Opt::new("at", SECONDS, "these seconds of the film, or of the shot if --shot is given"),
+            Opt::new("at", SECONDS, "these seconds of the film, or with --shot of the shot"),
             SHOT,
-            Opt::new("size", SIZE, "of every moment; otherwise 960 wide if it is only one, and 1600 shared by those side by side"),
-            Opt::new("spp", PATHS, "paths of light per pixel, .25 .5 .75 or a whole number: more are cleaner and slower").or("24"),
-            Opt::new("zoom", PART, "the middle K times as large, or a place X right of it and Y above, in halves of the picture"),
-            Opt::switch("plain", "the shapes without their light, at once"),
-            Opt::switch("views", "plain, from top, corner, front and right, without the place"),
-            Opt::new("from", SIDE, "plain, from one side"),
-            Opt::new("cut", PLANE, "plain, cut open at x, y or z, or in the middle"),
+            Opt::new("size", SIZE, "of every moment; otherwise 960 wide, or 1600 shared by those side by side"),
+            Opt::new("spp", PATHS, "paths of light per pixel, .25 .5 .75 or whole: more are cleaner and slower").or("24"),
+            Opt::new("zoom", PART, "the middle K times as large, or what is X right and Y above, in halves of the picture"),
+            Opt::switch("plain", "shapes without light"),
+            Opt::switch("views", "plain, from four sides, without the place"),
+            Opt::new("from", SIDE, "plain, from front, back, left, right, top, bottom or corner"),
+            Opt::new("cut", PLANE, "plain, cut open across x, y or z, halfway or at H: y,3cm"),
             Opt::switch("wire", "plain, with all triangles"),
             Opt::switch("names", "plain, with names"),
-            Opt::switch("clear", "plain, with a clear background"),
-            Opt::switch("raw", "without the filter that takes out the noise"),
-            Opt::switch("quick", "a sketch in a fraction of the time; a shot with haze, flames, much glass or grass gets a quarter of a path per pixel instead"),
-            Opt::new("exact", WHOLE, "a reference to measure others by: no filter and no shortcuts, and other random numbers for every N"),
+            Opt::switch("clear", "plain, transparent behind"),
+            Opt::switch("raw", "with its noise"),
+            Opt::switch("quick", "a sketch; --spp .25 for haze, flames, much glass or grass"),
+            Opt::new("exact", WHOLE, "a reference: no filter, no shortcuts, other random numbers for every N"),
             Opt::new("o", FILE, "where to write it").or("look.png"),
             THREADS,
         ],
@@ -173,7 +173,7 @@ pub const COMMANDS: &[Command] = &[
         options: &[
             Opt::new("only", NAMES, "only these scenes"),
             Opt::new("spp", PATHS, "paths of light per pixel").or("16"),
-            Opt::new("zoom", PART, "the middle K times as large, or a place X right of it and Y above, in halves of the picture"),
+            Opt::new("zoom", PART, "the middle K times as large, or what is X right and Y above, in halves of the picture"),
             Opt::switch("alone", "every frame filtered by itself, not with those around it"),
             Opt::switch("refs", "makes the pictures anew that it is compared with"),
             Opt::new("passes", WHOLE, "for those pictures").or("32"),

@@ -6,9 +6,9 @@ use crate::page::Page;
 use crate::phrase::{short, size};
 use crate::sheet::{ABREAST, ALONE};
 use crate::source::Source;
-use em_base::{Aabb, V3};
+use em_base::{Aabb, Xf, V3};
 use em_lang::Cache;
-use em_paint::{Painter, Side, Sides, Style, View};
+use em_paint::{extent, Painter, Side, Sides, Style, View};
 use em_scene::Scene;
 
 /// Options that ask for such a picture.
@@ -61,7 +61,7 @@ fn page(source: &Source, args: &Args, sides: &[Side], moments: Vec<(usize, Vec<f
     let wires = args.on("wire");
     // The triangles of a film are to be seen, and not those of something as coarse as it looks.
     let least = if wires { 0.0 } else { f32::INFINITY };
-    let style = |middle: V3| Style { cut: args.plane("cut").map(|(axis, at)| (axis, at.unwrap_or(axis.dot(middle)))), wires, clear: args.on("clear") };
+    let style = |cut| Style { cut, wires, clear: args.on("clear") };
     for (s, times) in moments {
         let from = if args.on("shot") { 0.0 } else { film.before(s) };
         for t in times {
@@ -79,7 +79,7 @@ fn page(source: &Source, args: &Args, sides: &[Side], moments: Vec<(usize, Vec<f
                 };
                 let shapes = film.shapes(s, t, &mut cache, sees).map_err(|e| source.report(e))?;
                 // What the camera has in focus is what one wants to look into.
-                let (view, style) = (view(&shapes.scene), style(shapes.subject()));
+                let (view, style) = (view(&shapes.scene), style(plane(args, s, shapes.subject(), || extent(&shapes.scene, &Xf::ID))?));
                 let mut painter = Painter::new(&shapes.scene, view, &style, w, h);
                 if args.on("names") {
                     painter.name(&shapes.things(), &shapes.scene, view, &style);
@@ -98,13 +98,26 @@ fn page(source: &Source, args: &Args, sides: &[Side], moments: Vec<(usize, Vec<f
                 }
                 shown = format!("{shown} ({})", size(&of.all.size().to_array()));
                 let names = if args.on("names") { shapes.things() } else { vec![] };
-                of.painters(&shapes.scene, &style(of.all.center()), &names)
+                of.painters(&shapes.scene, &style(plane(args, s, of.all.center(), || of.all)?), &names)
             };
             page.moments.push(painters);
             page.shows.push(shown);
         }
     }
     Ok(page)
+}
+
+/// Where shot `s` is to be cut open, if at all: through `middle` unless it is told where. There something of `all` has to be.
+fn plane(args: &Args, s: usize, middle: V3, all: impl FnOnce() -> Aabb) -> Result<Option<(V3, f32)>, String> {
+    let Some((axis, at)) = args.plane("cut") else { return Ok(None) };
+    let Some(at) = at else { return Ok(Some((axis, axis.dot(middle)))) };
+    let all = all();
+    let (from, to) = (axis.dot(all.lo), axis.dot(all.hi));
+    if from < at && at < to {
+        return Ok(Some((axis, at)));
+    }
+    let told = args.get("cut").expect("it was read");
+    Err(format!("--cut {told} goes through nothing: what is in shot {} reaches from {} to {} cm there", s + 1, short(from), short(to)))
 }
 
 #[cfg(test)]
@@ -160,6 +173,22 @@ mod tests {
         assert!(from_top.1 .0 > from_top.0 .0 + 20 && from_top.1 .1 > from_top.0 .1 + 5, "right of the middle, and in front is below: {from_top:?}");
         assert!(front.1 .0 > front.0 .0 + 20 && front.1 .1 < front.0 .1, "right of the middle, and above: {front:?}");
         assert!(right.1 .0 < right.0 .0 && right.1 .1 < right.0 .1, "what is in front is at the left: {right:?}");
+    }
+
+    /// A picture in which nothing is cut, or of nothing at all, says less than where a cut would be one.
+    #[test]
+    fn a_cut_beside_everything_is_refused() {
+        let film = Source::of("void\nbox 10 at 0,5,0\nshot 1s\n");
+        let told = |line: &str, sides: &[Side]| page(&film, &args(line), sides, vec![(0, vec![0.5])]).err();
+        for sides in [&[][..], &FOUR] {
+            for beside in ["y,300", "y,-2", "y,5", "x,51mm"] {
+                let e = told(&format!("look film.em --cut {beside} --size 64"), sides).unwrap();
+                assert!(e.starts_with(&format!("--cut {beside} goes through nothing")) && e.contains(if beside.starts_with('y') { "5 to 15 cm" } else { "-5 to 5 cm" }), "{e}");
+            }
+            for through in ["y", "y,14.9", "x,-49mm", "z,0"] {
+                assert_eq!(told(&format!("look film.em --cut {through} --size 64"), sides), None);
+            }
+        }
     }
 
     #[test]

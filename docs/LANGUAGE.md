@@ -56,11 +56,11 @@ bright faded warm cool`, `ev -.5`, `grain`. `fade in 1s`, `fade out 1s`.
 **Sound** What falls, splashes or is poured is heard, as are wind, sea or room until
 `sound rain 40%` replaces them; `sound none`; `music piano strings calm tempo 72`.
 
-`em check film.em` tells what each shot shows. A line with `!` is a mistake: things
-hang in the air, hide or cut through each other; it ends with `ok` if there is none.
-`em look film.em` pictures every shot (`--at 1.5,4`: of these seconds; `--plain`: only
-shapes, at once; `--quick`: sketched), `em render film.em` the film, `em save film.em
-a.glb` a model. `em help look`: more.
+`em check film.em` tells what shots show. A line with `!` is a mistake: things hang in
+the air, hide or cut through each other; with none it ends in `ok`. `em look film.em`
+shows every shot (`--at 1.5,4`: when; `--plain`: shapes, at once; `--quick`: a sketch),
+`em render film.em` the film, `em save film.em a.glb` a model. `em help look`:
+more.
 
 More: `em card nature`, `physics`, `scene`, `picture`, `sound`, `modelling`,
 `materials`, `files`. `em words` tells of single words from them too: sow fetch swell

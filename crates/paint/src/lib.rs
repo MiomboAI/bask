@@ -21,7 +21,7 @@ mod tones;
 mod view;
 
 pub use raster::ROWS;
-pub use sides::{Side, Sides};
+pub use sides::{extent, Side, Sides};
 pub use view::{Lines, View};
 
 use em_base::{Fx8, LANES, V3};
