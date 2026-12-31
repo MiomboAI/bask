@@ -343,16 +343,18 @@ pub const PLANTS: &[Prim] = &[
         params: &[("across", Req), ("up", Req), ("thick", Much(1.0)), ("big", Much(BIG)), ("runs", Much(1.0)), ("wind", Num(0.0)), ("greasy", Much(0.0)), ("drawn", Much(0.0)), ("detail", Much(1.0)), ("time", Num(0.0)), ("seed", Num(0.0))],
         points: false,
         make: |a| {
+            let (wide, high) = (a.num("across").clamp(1.0, 400.0), a.num("up").clamp(1.0, 400.0));
             let r = Runnels {
-                wide: a.num("across").clamp(1.0, 400.0),
-                high: a.num("up").clamp(1.0, 400.0),
+                wide,
+                high,
                 thick: a.num("thick").clamp(0.0, 4.0),
                 big: a.num("big").clamp(0.03, 0.4),
                 runs: a.num("runs").clamp(0.0, 4.0),
                 wind: a.num("wind").clamp(-60.0, 60.0),
                 greasy: a.num("greasy").clamp(0.0, 1.0),
                 drawn: a.num("drawn").clamp(0.0, 1.0),
-                detail: a.num("detail").clamp(0.1, 20.0),
+                // With 1 the drops are about a ten-thousandth of the side of their pane off.
+                detail: a.enough(a.num("detail").clamp(0.1, 20.0), (1e-4 * (wide * high).sqrt() / a.leeway).max(0.1)),
                 time: a.num("time"),
                 seed: a.num("seed") as u32,
             };

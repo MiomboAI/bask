@@ -202,7 +202,7 @@ impl Args {
         if right || self.leeway == 0.0 { Ok(()) } else { Err("too coarse".into()) }
     }
     /// As `fine` as in a film, or as `few` as the leeway allows.
-    fn enough<T: PartialOrd>(&self, fine: T, few: T) -> T {
+    pub(crate) fn enough<T: PartialOrd>(&self, fine: T, few: T) -> T {
         let less = self.leeway > 0.0 && few < fine;
         self.fewer.set(self.fewer.get() || less);
         if less { few } else { fine }

@@ -159,6 +159,20 @@ mod tests {
         assert!(after.items.iter().zip(&lit.items).all(|(a, b)| a.shape.mesh.p == b.shape.mesh.p));
     }
 
+    /// They stay where they are, and the smaller they are in the picture the fewer corners they have.
+    #[test]
+    fn drops_on_a_pane_are_as_fine_as_they_are_seen() {
+        let film = Film::compile("void\nrainpane 12 8 big .05\nshot 1s").unwrap();
+        let mut cache = Cache::default();
+        let mut drops = |leeway: f32| {
+            let scene = film.shapes(0, 0.0, &mut cache, |_| move |_: &Aabb| leeway).unwrap().scene;
+            let count = |i: &Item| i.shape.mesh.tri.len();
+            scene.items.iter().max_by_key(|i| count(i)).map(|i| (count(i), i.shape.bounds())).unwrap()
+        };
+        let (near, far) = (drops(0.001), drops(0.02));
+        assert!(far.0 * 3 < near.0 && (far.1.lo - near.1.lo).len() < 0.02 && (far.1.hi - near.1.hi).len() < 0.02, "{far:?} {near:?}");
+    }
+
     /// A room has walls and a table, and by themselves things are where they stand on it.
     #[test]
     fn things_can_be_had_without_their_place() {
