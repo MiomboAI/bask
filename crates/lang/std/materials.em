@@ -33,7 +33,7 @@ mat matte color=#b9b2a6
 // wide and long, `knot .5` gives it knots and `sap .5` pale edges. Without `piece`
 // boards are as long as the thing, with `board 0` as wide; `gloss` is how dull it
 // is, 0 to 1.
-mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=.5 long=.9 fine=14 fill=.3 fibre=.4 streak=.4 dull=0 ribbon=0 knot=.12 sap=0 vary=.2 board=10 piece=0 uneven=.5 seam=.012 wave=1 fray=.1
+mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=.5 long=.9 fine=14 fill=.3 fibre=.65 streak=.35 dull=0 ribbon=0 knot=.12 sap=0 vary=.2 board=10 piece=0 uneven=.5 seam=.012 wave=1 fray=.05
   stock = .65,3,18
   // Boards of unequal width: each joint a little off its place.
   broad = if(board>0,board,1000)
@@ -66,22 +66,27 @@ mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=
   under = 2.5+6*h
   aside = (.2+1.3*abs(2*j-1)^1.2)*clamp(broad,8,14)*if(j>.5,1,-1)
   r = len(under+y+g.x*(.02+.08*fract(j*7))*if(fract(j*9)>.5,1,-1),z-aside)+slow(fray*frayed+1.2*big*near)
-  strand = sfbm((q.x*.11,q.y*4,q.z*4),5,.85)
+  strand = sfbm((q.x*.11,q.y*4,q.z*4),5,.65)
   shade = snoise((r*.22,h*50,g.x*.012))
   group = sfbm((r*.8,h*50,9+g.x*.022),4,.8)
   wide = grow*(.7+.6*c)
   years = r/wide+slow(1.3*snoise((r*.25/wide,h*50,3))+.6*fray*strand)
   f = fract(years)
-  // Summer wood darkens towards winter and ends in a fine line; spring wood
-  // begins with its vessels.
-  own = clamp(.2+1.4*hash((floor(years),h*911,c))^1.3+.7*strand+1.1*shade+.7*group,.05,1.5)*(.65+.6*fract(c*7))
-  dark = (.6*smooth(1-late,1,f)^2+.5*smooth(.80,.95,f))*(1-smooth(.93,1,f))*(1-.65*rows)*own
-  young = rows*smooth(.55,0,f)*smooth(0,.05,f)*own
+  // Summer wood darkens towards winter; spring wood begins with its vessels, a
+  // little before the year is out, so that nothing pale lies between the two.
+  // Where the face lies along a year, above the heart, its line is cut so
+  // broad that hardly anything is left of it.
+  cut = endgrain^2
+  begun = years+.18*rows
+  early = fract(begun)
+  slant = max(cut,smooth(.05,.45,abs(z-aside)/r))
+  own = clamp(.2+1.4*hash((floor(begun),h*911,c))^1.3+1.6*strand+1.1*shade+.7*group,.05,1.5)*(.65+.6*fract(c*7))*(.35+.65*slant)
+  dark = (.6*smooth(1-late,1,f)^2+.5*smooth(.80,.95,f))*(1-smooth(.86,1,f))*(1-.65*rows)*own
+  young = rows*smooth(.65,.18,early)*smooth(0,.18,early)*own
   v = sfbm((q.x/long,q.y*fine,q.z*fine)+5,2,.7)
   edge = .62-.6*fill-.5*(young-.35*rows)
   pores = pore*smooth(edge,edge+.13,v)
   tone = streak*(1.1*shade+1.2*group)
-  cut = endgrain^2
   side = min(abs(fract(b)-lo),abs(fract(b)-hi))*broad
   joint = clamp((seam-if(piece>0,min(side,(.5-abs(fract(along)-.5))*piece),side))*60+1)*min(.35+4*seam,.85)
   // Sapwood passes over softly, with a brown line where it begins.
@@ -90,7 +95,7 @@ mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=
   color = mix(color,pow(color,.6),.5*sappy*smooth(-1.5,2,outer))*(1-.22*sappy*exp(-5*outer^2)*(.6+2*frayed))
   k = ring*(1.6*dark-.25+young)+.5*tone+.3*fibre*strand
   one = 1.6*vary*l
-  color = pow(color,1+.5*k-.5*one)*(1-.35*k+.9*one)*(1+fibre*strand+.10*ribbon*snoise((q.x*.03+2,q.y*.2,q.z*.9)))
+  color = pow(color,1+.5*k-.5*one)*(1-.35*k+.9*one)*(max(.3,1+fibre*strand)+.10*ribbon*snoise((q.x*.03+2,q.y*.2,q.z*.9)))
   ashen = dull*smooth(-.5,.6,snoise((r*.4,h*70,g.x*.012+40))+.4*bend+.8*(fract(l*13)-.5))
   color = mix(color,(1.02,1.0,.84)*(.3*color.x+.6*color.y+.1*color.z),ashen)
   color = color*(1-.6*pores)*(1-.25*cut)*(1-joint)
@@ -103,16 +108,16 @@ mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=
 
 // Light brown with open vessels in rows: tables, floors, barrels; `oak board 5
 // piece 40` is a block of staves.
-mat oak : wood color=rgb(.40,.245,.118) grow=.27 ring=.5 late=.5 pore=.8 fill=.42 rows=1 streak=.25 dull=.08 knot=.1 vary=.26 board=12 fibre=.45 sap=.08
+mat oak : wood color=rgb(.40,.245,.118) grow=.27 ring=.5 late=.5 pore=.8 fill=.42 rows=1 streak=.25 dull=.08 knot=.1 vary=.26 board=12 fibre=.7 sap=.08
 // Pale, with wider years and bolder lines than oak: handles, chairs.
 mat ash : oak color=rgb(.47,.335,.20) grow=.4 ring=.55 streak=.4 dull=0 knot=.02 sap=.3 wave=1.4
 // Brown and oiled: good furniture. It turns from grey to orange along one
 // board and is full of vessels.
-mat walnut : wood color=rgb(.205,.111,.055) gloss=.46 ring=.42 pore=.95 long=.8 fine=12 fill=.45 streak=.55 dull=.3 knot=.06 fibre=.7 sap=.12 fray=.06
+mat walnut : wood color=rgb(.205,.111,.055) gloss=.46 ring=.42 pore=.95 long=.8 fine=12 fill=.45 streak=.55 dull=.3 knot=.06 fibre=.9 sap=.12 fray=.04
   spec = .28
   haze = .03
 // Yellow, with many fine lines and some knots: shelves, boxes.
-mat pine : wood color=rgb(.56,.345,.155) grow=.19 ring=.28 late=.75 pore=.85 long=.45 fine=13 fill=.2 rows=0 streak=.6 knot=.3 vary=.12 board=12 fibre=.5 fray=.03
+mat pine : wood color=rgb(.56,.345,.155) grow=.19 ring=.28 late=.75 pore=.85 long=.45 fine=13 fill=.2 rows=0 streak=.6 knot=.3 vary=.12 board=12 fibre=.65 fray=.03
 // Very pale and even: spoons, plywood.
 mat birch : wood color=rgb(.57,.40,.235) grow=.26 ring=.14 late=.25 pore=.15 rows=0 streak=.3 knot=.03 vary=.12 fibre=.2 fray=.06
 // Pale, hard and even: chopping boards, violins.

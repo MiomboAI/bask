@@ -901,6 +901,30 @@ mod tests {
     }
 
     #[test]
+    fn a_year_has_no_outline() {
+        // Along the grain, where a line that ends at once would be a step: how
+        // much half a millimetre changes, in a hundred rows across many boards.
+        for wood in ["oak", "ash", "pine"] {
+            let s = scene(&format!("box 900,3,600 {wood} pore 0 knot 0 clean"));
+            let m = &s.items[0].materials[0];
+            let red = m.slots.iter().position(|s| *s == Slot::ColorR).unwrap();
+            let c = &m.program.eval(100 * 800, |i, k| match i {
+                Input::Z | Input::Wz => (k / 800) as f32 * 5.9 - 295.0,
+                Input::X | Input::Wx => (k % 800) as f32 * 0.05 - 20.0,
+                Input::Y | Input::Wy => 1.5,
+                Input::Ny | Input::Up => 1.0,
+                Input::Foot => 0.02,
+                Input::Id => 0.37,
+                _ => 0.0,
+            })[red];
+            let mut step: Vec<f32> = c.chunks(800).flat_map(|r| r.windows(2)).map(|w| (w[1] / w[0]).ln().abs()).collect();
+            step.sort_by(f32::total_cmp);
+            let much = step[step.len() - step.len() / 1000];
+            assert!(much < 0.15, "{wood}: one step in a thousand is over {much:.3}");
+        }
+    }
+
+    #[test]
     fn a_film_may_have_an_oak_of_its_own() {
         // The floors of the library stay wood, though they are called oak.
         let s = scene("mat oak\n  color = rgb(.1,.7,.1)\nbox 9 oak\nbox 60,1,40 floorboards");
