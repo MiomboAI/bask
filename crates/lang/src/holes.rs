@@ -7,6 +7,7 @@
 use crate::ast::{Arg, Expr, Span};
 use crate::build::Builder;
 use crate::error::{err, Result};
+use crate::eval::Voice;
 use crate::prims::short;
 use em_base::{hash, v3, Xf, V3};
 use em_geo::profile::P2;
@@ -92,6 +93,9 @@ impl Builder<'_> {
         }
         if i == 0 || matches!(corners.len(), 1 | 2) {
             return err(at, "hole takes a radius, or x,z,radius, or x,z,x,z,radius for a slot, or its corners x,z, three at least");
+        }
+        if let Some(h) = all.iter().find(|h| h.r < 0.0 && self.env.voice != Voice::Library) {
+            return err(at, format!("a hole's radius is {}: a length is more than 0", short(h.r)));
         }
         // One that grows begins with nothing.
         all.retain(|h| h.r > 0.0);
@@ -263,6 +267,7 @@ mod tests {
             ("hole 30,0,1", "the hole at 30,0 "),
             ("hole 1,1 2,2", "corners"),
             ("hole", "hole takes a radius"),
+            ("hole 1,1,-2", "a hole's radius is -2: a length is more than 0"),
             ("hole .1 row 5", "row 5 every 2"),
             ("hole .1 grid 900x900 every .01", "20000 are the most"),
         ] {
