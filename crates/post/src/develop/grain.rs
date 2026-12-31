@@ -12,7 +12,9 @@
 //! grains too: it grows with the root of the light. Photosites count it with
 //! the rest, so those that are full are all alike. It is as fine as pixels are,
 //! down to calm dark ground: what looks coarser in photographs of lamps at night is
-//! blurred things and the blocks of the file.
+//! blurred things and the blocks of the file. Nor are photosites alike themselves. That
+//! noise grows with the light and not with its root, so that bright things have it and
+//! the dark has none.
 
 use em_base::{hash, Fx8, Ix8, V3x8, LANES, V3};
 use em_scene::{Camera, Look, Response};
@@ -42,6 +44,17 @@ const PHOTOSITES: [f32; 3] = [2.0, 1.3, 2.1];
 const SMOOTHED: f32 = 24.0;
 /// Reading a photosite adds as much noise as that of so much light would have.
 const READ: f32 = 0.006;
+/// Photosites are not alike: for the same light one gives more than the next, by this share if
+/// they are a thousandth of a millimetre wide, and larger ones by less. It is what 84
+/// photographs of lamps have as the web shows them: inside their bright discs these are a sixth
+/// rougher than with the noise of light alone, and in the dark no rougher. The photosites of a good
+/// camera differ by less than a hundredth, which would be a quarter of this in a pixel made of
+/// several. So the most of it must be what cameras do to their readings: they calm the dark and
+/// sharpen what is bright.
+const UNEQUAL: f32 = 0.7;
+/// So it is where there is at least as much of the other noise as in the calmest of them. A look
+/// that asks for less has less of this too, down to none.
+const CALM: f32 = 0.05;
 /// What noise would make less than no light is none, and by that alone the dark would become
 /// lighter, blue more than the rest. Of the noise that it has, no light at all is lifted by
 /// about this share, and what is a little brighter by less.
@@ -67,6 +80,8 @@ pub struct Grain {
     own: ([f32; 3], Vec<f32>),
     /// How far the noise of each colour spreads after that.
     spread: V3,
+    /// The square of what a photosite's own noise is times, for its light, where photosites are unequal.
+    unequal: f32,
     fog: f32,
 }
 
@@ -90,6 +105,7 @@ impl Grain {
             seed: hash::combine(frame, 0x6772_6169),
             strength,
             spread: V3::new(spread(0), spread(1), spread(2)),
+            unequal: (UNEQUAL / (STRENGTH * faster * look.grain.max(CALM))).powi(2),
             common,
             own,
             fog: FOG * (faster - 1.0),
@@ -101,7 +117,7 @@ impl Grain {
     pub fn from(&self, y: usize, w: usize) -> Option<Noise<'_>> {
         let groups = w.div_ceil(LANES);
         let layer = |c: usize| Layer::new(hash::combine(self.seed, c as u32), if c == 0 { &self.common.1 } else { &self.own.1 }, y, groups);
-        (self.strength > 0.0).then(|| Noise { grain: self, layers: from_fn(layer), line: vec![V3x8::zero(); groups] })
+        (self.strength > 0.0).then(|| Noise { grain: self, layers: from_fn(layer) })
     }
 
     /// How much more of it than at mid grey film has at another exposure: near the
@@ -122,28 +138,24 @@ pub struct Noise<'g> {
     grain: &'g Grain,
     /// What all colours have in common, and what each has by itself.
     layers: [Layer<'g>; 4],
-    line: Vec<V3x8>,
 }
 
 impl Noise<'_> {
-    /// That of the next line, in stops at mid grey.
-    fn next(&mut self) -> &[V3x8] {
+    /// That of the next line, in stops at mid grey: what all colours have in common, and what
+    /// each has by itself.
+    fn next(&mut self) -> impl Iterator<Item = (Fx8, V3x8)> + '_ {
         let Grain { strength, common: (common, _), own: (own, _), .. } = self.grain;
+        let (common, [x, y, z]) = (common * strength, own.map(|much| much * strength));
         let [all, r, g, b] = self.layers.each_mut().map(Layer::next);
-        for (i, n) in self.line.iter_mut().enumerate() {
-            let shared = all[i] * *common;
-            let mix = |one: Fx8, much: f32| (shared + one * much) * *strength;
-            *n = V3x8 { x: mix(r[i], own[0]), y: mix(g[i], own[1]), z: mix(b[i], own[2]) };
-        }
-        &self.line
+        all.iter().zip(r.iter().zip(g).zip(b)).map(move |(all, ((r, g), b))| (*all * common, V3x8 { x: *r * x, y: *g * y, z: *b * z }))
     }
 
     /// Give the next line, exposures of film in stops, its grain.
     pub fn grow(&mut self, line: &mut [V3x8]) {
         let grain = self.grain;
-        let grown = |stops: Fx8, n: Fx8| stops + n * grain.more(stops);
-        for (c, n) in line.iter_mut().zip(self.next()) {
-            *c = V3x8 { x: grown(c.x, n.x), y: grown(c.y, n.y), z: grown(c.z, n.z) };
+        for (c, (all, own)) in line.iter_mut().zip(self.next()) {
+            let grown = |stops: Fx8, own: Fx8| stops + (all + own) * grain.more(stops);
+            *c = V3x8 { x: grown(c.x, own.x), y: grown(c.y, own.y), z: grown(c.z, own.z) };
         }
     }
 
@@ -152,14 +164,16 @@ impl Noise<'_> {
     /// what reading adds is made brighter with them.
     pub fn count(&mut self, line: &mut [V3x8], gain: V3) {
         // As many as there are at mid grey.
-        let (few, read, spread) = (gain * 0.18, gain * READ, self.grain.spread);
-        let counted = |c: Fx8, n: Fx8, k: usize| {
-            let c = c.max(Fx8::zero());
-            let one = ((c + read[k]) * few[k]).sqrt() * std::f32::consts::LN_2;
-            (c + n * one).max(Fx8::zero()) * kept(c / (one * spread[k]))
-        };
-        for (c, n) in line.iter_mut().zip(self.next()) {
-            *c = V3x8 { x: counted(c.x, n.x, 0), y: counted(c.y, n.y, 1), z: counted(c.z, n.z, 2) };
+        let (few, read) = (gain * (0.18 * std::f32::consts::LN_2.powi(2)), gain * READ);
+        let Grain { spread, unequal, .. } = *self.grain;
+        for (c, (all, own)) in line.iter_mut().zip(self.next()) {
+            let counted = |c: Fx8, own: Fx8, k: usize| {
+                let c = c.max(Fx8::zero());
+                let light = (c + read[k]) * few[k];
+                let (one, each) = (light.sqrt(), (light + c * c * unequal).sqrt());
+                (c + all * one + own * each).max(Fx8::zero()) * kept(c / (one * spread[k]))
+            };
+            *c = V3x8 { x: counted(c.x, own.x, 0), y: counted(c.y, own.y, 1), z: counted(c.z, own.z, 2) };
         }
     }
 }
@@ -251,7 +265,7 @@ mod tests {
 
     fn block(g: &Grain, y: usize, rows: usize, groups: usize) -> Vec<V3x8> {
         let mut noise = g.from(y, groups * LANES).unwrap();
-        (0..rows).flat_map(|_| noise.next().to_vec()).collect()
+        (0..rows).flat_map(|_| noise.next().map(|(all, own)| own + V3x8::gray(all)).collect::<Vec<_>>()).collect()
     }
 
     /// The photosites of a sensor under a whole picture.
@@ -291,19 +305,36 @@ mod tests {
         assert!((0.55..0.72).contains(&alike), "{alike}");
     }
 
+    /// How far a sensor's readings of even light are from it. Photosites are as unequal as they
+    /// are, or all alike.
+    fn wrong(amount: f32, light: f32, alike: bool) -> f32 {
+        let (w, h) = (1920, 64);
+        let grain = Grain::new(&Camera::default(), &Look { grain: amount, response: Response::Sensor, ..Look::default() }, w, 3, 1e-4);
+        let grain = if alike { Grain { unequal: 0.0, ..grain } } else { grain };
+        let mut px = vec![V3::splat(light); w * h];
+        count(&grain, &mut px, w, V3::ONE);
+        (px.iter().map(|p| (p.y - light).powi(2)).sum::<f32>() / px.len() as f32).sqrt()
+    }
+
     /// Four times the light has twice the noise. Where none is there is still some of reading.
     #[test]
     fn a_sensors_noise_grows_with_the_root_of_the_light() {
-        let (w, h) = (1920, 64);
-        let look = Look { grain: 0.1, response: Response::Sensor, ..Look::default() };
-        let of = |light: f32| {
-            let mut px = vec![V3::splat(light); w * h];
-            count(&Grain::new(&Camera::default(), &look, w, 3, 1e-4), &mut px, w, V3::ONE);
-            (px.iter().map(|p| (p.y - light).powi(2)).sum::<f32>() / px.len() as f32).sqrt()
-        };
-        let [none, dark, grey, bright] = [0.0, 0.045, 0.18, 0.72].map(of);
+        let [none, dark, grey, bright] = [0.0, 0.045, 0.18, 0.72].map(|light| wrong(0.1, light, true));
         assert!((1.95..2.02).contains(&(bright / grey)) && (1.85..2.0).contains(&(grey / dark)), "{dark} {grey} {bright}");
         assert!((0.02..0.05).contains(&(none / grey)), "{none} {grey}");
+    }
+
+    /// And there is some that grows with the light itself: bright discs are rough with it,
+    /// the dark is as it was, and it is the same share of the light however much there is of
+    /// the other.
+    #[test]
+    fn bright_things_have_noise_that_the_dark_has_not() {
+        let more = |amount: f32, light: f32| wrong(amount, light, false) / wrong(amount, light, true);
+        assert!(more(0.15, 0.7) > 1.25 && more(0.15, 0.004) < 1.02, "{} {}", more(0.15, 0.7), more(0.15, 0.004));
+        let own = |amount: f32, light: f32| (wrong(amount, light, false).powi(2) - wrong(amount, light, true).powi(2)).sqrt() / light;
+        let all = [(0.1, 0.35), (0.1, 1.2), (0.3, 1.2)].map(|(amount, light)| own(amount, light));
+        assert!(all.iter().all(|share| (share / all[0] - 1.0).abs() < 0.12), "{all:?}");
+        assert!(own(0.02, 1.0) < 0.5 * all[0], "{}", own(0.02, 1.0));
     }
 
     /// Noise makes the dark no lighter and no bluer, although nothing can be less than no light.

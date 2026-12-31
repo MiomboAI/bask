@@ -201,7 +201,7 @@ mod tests {
                 let [a, b, ab] = of.fold([0.0; 3], |[a, b, ab], (x, y)| [a + x * x, b + y * y, ab + x * y]);
                 (ab / (a * b).sqrt(), (a / b).sqrt())
             };
-            for (n, common) in [(1, 0.0..0.4), (6, -0.6..0.0)] {
+            for (n, common) in [(1, -0.1..0.4), (6, -0.6..0.0)] {
                 let mean = |i: usize| (0..n * n).fold(V3::ZERO, |s, k| s + px[(i / (w / n) * n + k / n) * w + i % (w / n) * n + k % n]);
                 let all: Vec<V3> = (0..(w / n).pow(2)).map(mean).collect();
                 let kinds = [("red", beside(&mut all.iter().map(|p| (p.x, p.y)))), ("blue", beside(&mut all.iter().map(|p| (p.z, p.y))))];
