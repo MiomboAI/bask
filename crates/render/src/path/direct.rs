@@ -187,15 +187,16 @@ impl Packet<'_> {
 impl Tracer<'_> {
     /// Each lane looks at a few points on lights and at a lit place, and asks
     /// for a shadow ray to one of them. Where the path meets the scene first it
-    /// asks for two: there a shadow ray is a small part of what the path costs,
-    /// and shadows with soft edges or competing sun and sky most of its noise.
+    /// asks for two when `two` is set: there a shadow ray is a small part of
+    /// what the path costs, and shadows with soft edges or competing sun and
+    /// sky most of its noise.
     ///
     /// The sun is evaluated once on its own rather than duplicated across looks:
     /// its disc is too small for several looks to differ, leaving all four looks
     /// to sample the sky, windows and lamps.
-    pub(super) fn direct(&mut self, p: &Paths, k: &Packet) {
-        let rough = k.active & !k.bsdf.is_pure_mirror();
-        let lanes = k.cone.as_ref().map_or(rough, |c| rough | c.lanes);
+    pub(super) fn direct_on(&mut self, p: &Paths, k: &Packet, active: Mx8, two: bool) {
+        let rough = active & !k.bsdf.is_pure_mirror();
+        let lanes = k.cone.as_ref().map_or(rough, |c| rough | (active & c.lanes));
         if !lanes.any() {
             return;
         }
@@ -226,6 +227,7 @@ impl Tracer<'_> {
         let own_lamp = p.log.as_ref().map(|_| Ix8::from_array(from_fn(|l| self.r.scene.items[k.item(l) as usize].light.map_or(-1, |i| i as i32))));
         let mut offer_look = |found: Looks, seen: Mx8, mis_pdf: Fx8, scale: Fx8| {
             let mut e = k.bsdf.eval(found.d);
+            e.pdf = e.pdf * k.pdf_scale;
             if let Some(cone) = &k.cone {
                 e.glossy = V3x8::select(cone.lanes, cone.eval(found.d, found.dist), e.glossy);
                 e.pdf = cone.lanes.select(cone.density, e.pdf);
@@ -268,7 +270,7 @@ impl Tracer<'_> {
         if !lanes.any() {
             return;
         }
-        let first = lanes & k.first;
+        let first = if two { lanes & k.first } else { Mx8::splat(false) };
         let one = if first.any() {
             let (first_one, other, has_two) = choice.pick_two(chance);
             self.ask(p, k, first & has_two, &lit, &other);
@@ -320,9 +322,10 @@ impl Tracer<'_> {
         let seen = lanes & asked.looks.pdf.gt(Fx8::zero());
         if seen.any() {
             let e = k.bsdf.eval(asked.looks.d);
-            let on_body = asked.share(k.settled.select(Fx8::zero(), e.pdf));
+            let pdf = e.pdf * k.pdf_scale;
+            let on_body = asked.share(k.settled.select(Fx8::zero(), pdf));
             let body = V3x8::select(k.settled, k.uneven(&asked.looks, &e), e.diffuse);
-            choice.offer(seen, asked.looks, k.beta * body * on_body, k.beta * e.glossy * asked.share(e.pdf));
+            choice.offer(seen, asked.looks, k.beta * body * on_body, k.beta * e.glossy * asked.share(pdf));
         }
     }
 

@@ -98,6 +98,9 @@ pub(super) struct Packet<'l> {
     pub sees: [Sees; LANES],
     /// For whose sake it asks for light.
     pub facing: Facing,
+    /// Probability that the BSDF continuation runs for this branch, scaling
+    /// its sampling density in MIS when direct light is evaluated on both sides.
+    pub pdf_scale: Fx8,
 }
 
 impl Packet<'_> {
@@ -218,6 +221,7 @@ impl Tracer<'_> {
             known: V3x8::zero(),
             sees: [Sees::ALL; LANES],
             facing: Facing::matte(V3x8::zero()),
+            pdf_scale: Fx8::one(),
         };
         let (blur, half) = if shown.any() { self.patch(p, &idx, k.at) } else { (Fx8::zero(), Fx8::zero()) };
         let disc = blur / (half * 2.0).max(Fx8::splat(1e-9));
@@ -246,22 +250,37 @@ impl Tracer<'_> {
             return;
         }
         self.settle(p, &mut k);
+        let mut split = Mx8::splat(false);
         if m.drives(Slot::Sss) {
             let share = slot(Slot::Sss).saturate();
             if !(lampless || scout) {
                 self.glow(p, &k, &surf, share);
             }
-            self.through_body(p, &mut k, &surf, share);
+            if !scout {
+                split = k.active & k.first & !k.settled & (k.bsdf.p_body() * share).gt(Fx8::zero());
+            }
+            if split.any() {
+                self.split_body_direct(p, &mut k, &surf, share, split, lampless);
+            } else {
+                self.through_body(p, &mut k, &surf, share);
+            }
         }
         k.bsdf.skip_body(k.settled);
-        self.see(p, &mut k);
+        if !split.all() {
+            let saved = k.sees;
+            self.see(p, &mut k);
+            if split.any() {
+                k.sees = from_fn(|l| if split.has(l) { saved[l] } else { k.sees[l] });
+            }
+        }
         k.facing = k.faces();
 
-        if !scout {
-            self.direct(p, &k);
+        let rest = k.active & !split;
+        if !scout && rest.any() {
+            self.direct_on(p, &k, rest, true);
         }
-        if !(lampless || scout) {
-            self.focused(p, &k);
+        if !(lampless || scout) && rest.any() {
+            self.focused_on(p, &k, rest);
         }
         self.onward(p, &k);
     }
@@ -284,6 +303,76 @@ impl Tracer<'_> {
         mis(Fx8::load_at(&p.pdf, idx), on_body * per_angle)
     }
 
+    /// At first hits on a translucent body, evaluate direct light at the entry
+    /// surface (gloss and unsplit diffuse) and after the walk deterministically
+    /// so neither suffers Bernoulli spikes, while picking one side for the
+    /// indirect continuation.
+    fn split_body_direct(&mut self, p: &mut Paths, k: &mut Packet, surf: &Surface, share: Fx8, split: Mx8, lampless: bool) {
+        let (entry_bsdf, entry_beta, entry_at, entry_outward, entry_far) = (k.bsdf, k.beta, k.at, k.outward, k.far);
+        let prob = k.bsdf.p_body() * share;
+        let u = k.q.get1(k.base + dim::BODY);
+        let sub = k.active & u.lt(prob);
+
+        // 1. Entry surface direct light at unit weight (no 1/(1-prob) spike).
+        let entry = split & prob.lt(Fx8::splat(1.0 - 1e-6));
+        k.bsdf.split_body(split.select(share, Fx8::zero()));
+        k.pdf_scale = split.select(prob.inv(), Fx8::one());
+        self.see(p, k);
+        let entry_sees = k.sees;
+        if entry.any() {
+            k.facing = k.faces();
+            self.direct_on(p, k, entry, false);
+            if !lampless {
+                self.focused_on(p, k, entry);
+            }
+        }
+        k.bsdf = entry_bsdf;
+
+        // 2. Walk through the body for all first-hit SSS lanes and for deeper
+        //    lanes chosen by Russian roulette.
+        let walked = split | sub;
+        let entry_way: [f32; LANES] = from_fn(|l| p.way[k.idx[l] as usize]);
+        let (gain, exit_p, exit_n, exit_far, walk_way) = self.walk_lanes(p, k, surf, walked);
+
+        // 3. Exit direct light at exact `share` weight (no 1/prob amplification).
+        k.at = exit_p;
+        k.outward = exit_n;
+        k.bsdf = Bsdf::matte(exit_n);
+        k.beta = entry_beta * entry_bsdf.pass() * gain * share;
+        k.far = entry_far | exit_far;
+        k.sub = split;
+        k.pdf_scale = split.select(prob, Fx8::one());
+        let exited = split & gain.max_comp().gt(Fx8::zero());
+        for l in exited.each() {
+            p.way[k.idx[l] as usize] = entry_way[l] + walk_way[l];
+        }
+        self.see(p, k);
+        let exit_sees = k.sees;
+        if exited.any() {
+            k.facing = k.faces();
+            self.direct_on(p, k, exited, true);
+            if !lampless {
+                self.focused_on(p, k, exited);
+            }
+        }
+
+        // 4. Pick one branch for the indirect continuation (and deeper lanes).
+        k.sub = sub;
+        for l in walked.each() {
+            p.way[k.idx[l] as usize] = entry_way[l] + if k.sub.has(l) { walk_way[l] } else { 0.0 };
+        }
+        let straight = entry_beta / prob.inv().max(Fx8::splat(1e-6));
+        let moved = entry_beta * entry_bsdf.pass() * gain * (share / prob.max(Fx8::splat(1e-6)));
+        k.beta = V3x8::select(k.sub, moved, straight);
+        k.far = entry_far | (k.sub & exit_far);
+        k.at = V3x8::select(k.sub, exit_p, entry_at);
+        k.outward = V3x8::select(k.sub, exit_n, entry_outward);
+        k.bsdf = Bsdf::select(k.sub, &Bsdf::matte(exit_n), &entry_bsdf);
+        k.bsdf.split_body(k.sub.select(Fx8::zero(), share));
+        k.pdf_scale = split.select(k.sub.select(prob, prob.inv()), Fx8::one());
+        k.sees = from_fn(|l| if k.sub.has(l) { exit_sees[l] } else { entry_sees[l] });
+    }
+
     /// Part of the diffuse light travels through the body first: pick lanes
     /// in proportion and move them to where their light comes out.
     fn through_body(&mut self, p: &mut Paths, k: &mut Packet, surf: &Surface, share: Fx8) {
@@ -292,37 +381,46 @@ impl Tracer<'_> {
         k.sub = k.active & u.lt(prob);
         let straight = k.beta / prob.inv().max(Fx8::splat(1e-6));
         if k.sub.any() {
-            let f = k.faces;
-            let color = surf.color.to_lanes();
-            let tint = self.r.lights.at(k.at, &Facing::matte(V3x8::zero())).tint().to_lanes();
-            let (pw, nn) = (k.at.to_lanes(), k.outward.to_lanes());
-            let mut gain = [V3::ZERO; LANES];
-            let (mut exit_p, mut exit_n) = (pw, f.n.to_lanes());
-            let mut far = 0;
+            let (gain, exit_p, exit_n, exit_far, walk_way) = self.walk_lanes(p, k, surf, k.sub);
             for l in k.sub.each() {
-                let i = k.idx[l] as usize;
-                let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x51f1), 131 + k.wave));
-                let body = Body::new(color[l], k.m.sss_radius);
-                let (out, steps) =
-                    walk(&self.r.matter.world, f.item[l], p.s[i], (pw[l], nn[l]), &body, p.beta[i] * tint[l], HOME, &mut rng);
-                p.work[i] += work::BELOW * steps as f32;
-                if let Some(e) = out {
-                    (gain[l], exit_p[l], exit_n[l]) = (e.weight, e.p, e.n);
-                    p.way[i] += e.way * k.m.slows();
-                    far |= (self.r.glow.is_far(f.item[l], (e.p - pw[l]).len()) as u32) << l;
-                }
+                p.way[k.idx[l] as usize] += walk_way[l];
             }
-            let moved = k.beta * k.bsdf.pass() * V3x8::from_lanes(|l| gain[l]) * (share / prob.max(Fx8::splat(1e-6)));
+            let moved = k.beta * k.bsdf.pass() * gain * (share / prob.max(Fx8::splat(1e-6)));
             k.beta = V3x8::select(k.sub, moved, straight);
-            k.far = k.far | Mx8::from_bits(far);
-            k.at = V3x8::from_lanes(|l| exit_p[l]);
-            let out_n = V3x8::from_lanes(|l| exit_n[l]);
-            k.outward = V3x8::select(k.sub, out_n, k.outward);
-            k.bsdf = Bsdf::select(k.sub, &Bsdf::matte(out_n), &k.bsdf);
+            k.far = k.far | exit_far;
+            k.at = V3x8::select(k.sub, exit_p, k.at);
+            k.outward = V3x8::select(k.sub, exit_n, k.outward);
+            k.bsdf = Bsdf::select(k.sub, &Bsdf::matte(exit_n), &k.bsdf);
         } else {
             k.beta = straight;
         }
         k.bsdf.split_body(k.sub.select(Fx8::zero(), share));
+    }
+
+    /// Random walk through a translucent body for `lanes`.
+    fn walk_lanes(&self, p: &mut Paths, k: &Packet, surf: &Surface, lanes: Mx8) -> (V3x8, V3x8, V3x8, Mx8, [f32; LANES]) {
+        let f = k.faces;
+        let color = surf.color.to_lanes();
+        let tint = self.r.lights.at(k.at, &Facing::matte(V3x8::zero())).tint().to_lanes();
+        let (pw, nn) = (k.at.to_lanes(), k.outward.to_lanes());
+        let mut gain = [V3::ZERO; LANES];
+        let (mut exit_p, mut exit_n) = (pw, f.n.to_lanes());
+        let mut walk_way = [0.0f32; LANES];
+        let mut far = 0;
+        for l in lanes.each() {
+            let i = k.idx[l] as usize;
+            let mut rng = Rng::new(combine(p.seed[i] ^ p.index[i].wrapping_mul(0x51f1), 131 + k.wave));
+            let body = Body::new(color[l], k.m.sss_radius);
+            let (out, steps) =
+                walk(&self.r.matter.world, f.item[l], p.s[i], (pw[l], nn[l]), &body, p.beta[i] * tint[l], HOME, &mut rng);
+            p.work[i] += work::BELOW * steps as f32;
+            if let Some(e) = out {
+                (gain[l], exit_p[l], exit_n[l]) = (e.weight, e.p, e.n);
+                walk_way[l] = e.way * k.m.slows();
+                far |= (self.r.glow.is_far(f.item[l], (e.p - pw[l]).len()) as u32) << l;
+            }
+        }
+        (V3x8::from_lanes(|l| gain[l]), V3x8::from_lanes(|l| exit_p[l]), V3x8::from_lanes(|l| exit_n[l]), Mx8::from_bits(far), walk_way)
     }
 
     /// Light that has crossed the body from far away.
@@ -341,11 +439,11 @@ impl Tracer<'_> {
     }
 
     /// Light that arrives through glass or off mirrors, followed beforehand.
-    fn focused(&self, p: &mut Paths, k: &Packet) {
+    fn focused_on(&self, p: &mut Paths, k: &Packet, active: Mx8) {
         let (pos, nn, foot) = (k.at.to_lanes(), k.outward.to_lanes(), (k.faces.foot * 2.0).to_array());
         let (hue, u) = (self.hue(p, &k.idx, k.at, k.outward), k.between_cells());
         let mut found = [None; LANES];
-        for l in (k.active & !k.bsdf.is_pure_mirror()).each() {
+        for l in (active & !k.bsdf.is_pure_mirror()).each() {
             found[l] = self.r.caustics.seen(k.faces.item[l], pos[l], hue.lane(l), nn[l], foot[l], u(l));
         }
         if found.iter().all(|f| f.is_none()) {
@@ -441,7 +539,7 @@ impl Tracer<'_> {
 
         p.turn8(idx, on, k.at + k.outward * offsets(k.at).copysign(crossed.select(-one, one)), s.wi);
         let alone = k.cone.as_ref().map_or(Fx8::splat(SURE), |c| c.going(crossed));
-        s.mirror.select(-alone, s.pdf).store_at(&mut p.pdf, idx, on);
+        s.mirror.select(-alone, s.pdf * k.pdf_scale).store_at(&mut p.pdf, idx, on);
         p.face(idx, on, &k.facing);
         let found = k.found / side.abs().max(Fx8::splat(1e-6));
         (s.diffuse | k.told).select(found, Fx8::splat(f32::INFINITY)).store_at(&mut p.found, idx, on);
@@ -480,5 +578,71 @@ impl Tracer<'_> {
         if let Some(cone) = &k.cone {
             cone.store(p, idx, on & s.mirror, crossed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{render, Part, Settings, ShotCache};
+    use em_base::{v3, Xf, V3};
+    use em_field::Graph;
+    use em_geo::{shapes, Shape};
+    use em_scene::{Camera, Item, Light, LightShape, Material, Scene, Slot};
+    use std::sync::Arc;
+
+    fn glossy_wax(sss: f32) -> Scene {
+        let vals = [
+            (Slot::ColorR, 0.9),
+            (Slot::ColorG, 0.75),
+            (Slot::ColorB, 0.5),
+            (Slot::Spec, 0.5),
+            (Slot::Rough, 0.25),
+            (Slot::Coat, 0.5),
+            (Slot::Sss, sss),
+        ];
+        let mut g = Graph::new();
+        let outs: Vec<_> = vals.iter().map(|&(_, v)| g.k(v)).collect();
+        let m = Arc::new(Material {
+            program: g.compile(&outs),
+            slots: vals.iter().map(|s| s.0).collect(),
+            sss_radius: v3(1.5, 1.0, 0.6),
+            ..Material::default()
+        });
+        let box_item = Item {
+            shape: Arc::new(Shape::new(shapes::rounded_box(v3(6.0, 6.0, 2.0), 0.2, 2))),
+            xf: [Xf::ID; 2],
+            materials: vec![m],
+            id: 1,
+            light: None,
+            no_shadow: false,
+            off_camera: false,
+        };
+        let bulb = Light::new(LightShape::Sphere { c: v3(0.0, 1.0, 10.0), r: 0.5 }, V3::splat(2e3));
+        Scene {
+            items: vec![box_item],
+            lights: vec![bulb],
+            camera: Camera { xf: [Xf::look_at(v3(0.0, 0.0, 12.0), V3::ZERO, V3::Y); 2], fstop: 64.0, focus: [12.0; 2], ..Camera::default() },
+            ..Scene::default()
+        }
+    }
+
+    #[test]
+    fn glossy_sss_direct_is_always_evaluated_and_unbiased() {
+        let one = Settings { w: 32, h: 32, spp: 1, bounces: 1, exact: true, ..Settings::default() };
+        let with_sss_1 = render(&glossy_wax(1.0), &mut ShotCache::default(), &one);
+        let no_sss_1 = render(&glossy_wax(0.0), &mut ShotCache::default(), &one);
+        let n = one.w * one.h;
+        let zeros = (0..n).filter(|&i| no_sss_1.light(Part::Gloss, i).luma() > 0.01 && with_sss_1.light(Part::Gloss, i).luma() == 0.0).count();
+        // Without deterministic first-hit splitting, ~85% of 1-spp pixels miss entry gloss.
+        assert_eq!(zeros, 0, "expected every glossy SSS pixel to evaluate entry direct gloss");
+
+        // With bounces = 2, NEE and BSDF MIS terms combine and must agree with no-SSS gloss.
+        let two = Settings { w: 32, h: 32, spp: 16, bounces: 2, exact: true, ..Settings::default() };
+        let with_sss = render(&glossy_wax(1.0), &mut ShotCache::default(), &two);
+        let no_sss = render(&glossy_wax(0.0), &mut ShotCache::default(), &two);
+        let sum_sss: f32 = (0..n).map(|i| with_sss.light(Part::Gloss, i).luma()).sum();
+        let sum_ref: f32 = (0..n).map(|i| no_sss.light(Part::Gloss, i).luma()).sum();
+        let rel = (sum_sss - sum_ref).abs() / sum_ref;
+        assert!(rel < 0.02, "gloss mean mismatch: sss={sum_sss} ref={sum_ref} (rel={rel:.4})");
     }
 }
