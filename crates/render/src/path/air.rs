@@ -215,10 +215,23 @@ impl Tracer<'_> {
     fn sunbeams(&mut self, p: &Paths, id: u32, way: &Way, (_, at, weight, near): (Fx8, V3x8, V3x8, Fx8), rng: &mut Rng) {
         let Some(shafts) = &self.r.shafts else { return };
         let mut u = || Fx8::from_array(from_fn(|_| rng.f()));
-        let (known, lit) = shafts.lit(&self.r.matter.world, at, (u(), u()));
-        let counts = (lit | !known).select(weight.luma(), Fx8::zero()).to_array();
+        let (known, vis) = shafts.lit(&self.r.matter.world, at, (u(), u()));
+        let w_all = weight.luma();
+        let counts = (known.select(vis, Fx8::one()) * w_all).to_array();
+        let sum_eff: f32 = counts.iter().sum();
+        if sum_eff <= 0.0 {
+            return;
+        }
+        // Match binary Shafts' ~min(1, 8 * avg_vis) firing rate in deep shade
+        // so heavily occluded haze does not push extra shadow/transmittance rays.
+        let sum_all: f32 = w_all.to_array().iter().sum();
+        let keep = (sum_eff / sum_all.max(1e-30) * LANES as f32).min(1.0);
+        if keep < 1.0 && rng.f() >= keep {
+            return;
+        }
         let Some((k, share)) = one_of(&counts, rng.f()) else { return };
-        let at = Scatter { p: at.lane(k), weight: weight.lane(k) / (LANES as f32 * share), phase: way.phase, within: Some(way.within(near.lane(k), self.r.haze_high())) };
+        let vis_k = if known.has(k) { vis.lane(k) } else { 1.0 };
+        let at = Scatter { p: at.lane(k), weight: weight.lane(k) * (vis_k / (LANES as f32 * share * keep)), phase: way.phase, within: Some(way.within(near.lane(k), self.r.haze_high())) };
         let mote = p.mote(id, at, ALWAYS, [0.0; 3]);
         let light = shafts.lux * way.phase.of(mote.d.dot(shafts.dir));
         let ray = mote.lit(p, (shafts.dir, f32::INFINITY, Goal::Sun), light, rng.u32());
@@ -268,18 +281,19 @@ impl Tracer<'_> {
                 places,
                 (Fx8::from_array(from_fn(|l| rngs[l].f())), Fx8::from_array(from_fn(|l| rngs[l].f()))),
             ),
-            _ => (Mx8::splat(false), Mx8::splat(false)),
+            _ => (Mx8::splat(false), Fx8::zero()),
         };
         let (light, d, dist, pdf) = (lit.exact(&look).to_lanes(), look.d.to_lanes(), look.dist.to_array(), look.pdf.to_array());
         for (l, m) in motes.iter().enumerate().filter(|(l, _)| pdf[*l] > 0.0 && counts.has(*l)) {
             let known = look.sun.has(l) && known.has(l);
-            if known && !shone.has(l) {
+            let vis = if known { shone.lane(l) } else { 1.0 };
+            if vis <= 0.0 {
                 continue;
             }
             let passed = m.at.phase.of(m.d.dot(d[l]));
             // Both ways to find the sky share its light.
             let both = if wide.has(l) { pdf[l] + m.ahead.0 * passed } else { pdf[l] };
-            let ray = m.lit(p, (d[l], dist[l], look.goal(l)), light[l] * (passed / both), rngs[l].u32());
+            let ray = m.lit(p, (d[l], dist[l], look.goal(l)), light[l] * (vis * passed / both), rngs[l].u32());
             self.shadows.push(ShadowRay { sight: Sight { open: known, ..ray.sight }, ..ray });
         }
         if !motes.iter().any(|m| m.ahead.1) {

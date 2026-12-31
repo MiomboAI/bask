@@ -146,3 +146,109 @@ fn expected_sunlit_haze_matches_exact_at_1024_paths() {
         );
     }
 }
+
+/// Telephoto shot looking nearly into a low sun behind foreground trunks with
+/// dense background branches behind them:
+/// 1. Depth-locked pivots keep visibility directly in front of the central
+///    trunk occluded instead of letting lens-pivoted 0.53-degree rays bite
+///    through its edge.
+/// 2. Coarse-to-fine continuous visibility suppresses frozen radial stripes
+///    across an off-center foreground trunk while matching exact solar-disc
+///    ray tracing.
+#[test]
+fn telephoto_trunks_have_no_parallax_bite_or_radial_stripes() {
+    use em_base::hash::{combine, Rng};
+    use em_base::{Fx8, V3x8};
+    use em_geo::{Placed, Ray, Shape, World};
+    use em_render::env::SUN_ANGLE;
+    use em_render::shafts::Shafts;
+    use std::f32::consts::TAU;
+    use std::sync::Arc;
+
+    let trunk = Arc::new(Shape::new(shapes::rounded_box(v3(32.0, 2_500.0, 32.0), 0.0, 1)));
+    let twig = Arc::new(Shape::new(shapes::rounded_box(v3(500.0, 8.0, 8.0), 0.0, 1)));
+    let place = |s: &Arc<Shape>, p: V3| Placed::new(s.clone(), Xf::translate(p), Xf::translate(p));
+    let mut items = vec![
+        place(&trunk, v3(0.0, 0.0, -2_450.0)),
+        place(&trunk, v3(140.0, 0.0, -2_600.0)),
+    ];
+    let mut r = Rng::new(42);
+    for _ in 0..90 {
+        items.push(place(&twig, v3(r.range(-250.0, 350.0), r.range(700.0, 2_100.0), r.range(-7_000.0, -5_000.0))));
+    }
+    let world = World::new(items);
+    let dir = v3(0.0, 12.0f32.to_radians().sin(), -12.0f32.to_radians().cos()).norm();
+    let (a, b) = dir.basis();
+    let camera = Camera { xf: [Xf::translate(v3(0.0, 150.0, 0.0)); 2], focal: 105.0, ..Camera::default() };
+    let shafts = Shafts::new((dir, V3::ONE), &camera, &world, 0);
+
+    let exact_vis = |p: V3, seed: u32, samples: usize| -> f32 {
+        let mut rng = Rng::new(seed);
+        let mut open = 0u32;
+        for _ in 0..samples {
+            let (turn, off) = (rng.f() * TAU, rng.f().sqrt() * SUN_ANGLE.tan());
+            let d = (dir + (a * turn.cos() + b * turn.sin()) * off).norm();
+            if !world.blocked(Ray { o: p, d, tmin: 1e-2, tmax: f32::INFINITY }, 0.0) {
+                open += 1;
+            }
+        }
+        open as f32 / samples as f32
+    };
+
+    // 1. Directly in front of the central trunk: must remain occluded, matching exact rays.
+    let (mut cen_shafts, mut cen_exact) = (0.0f32, 0.0f32);
+    for k in 0..16 {
+        let p = v3(0.0, 500.0 + k as f32 * 8.0, -2_380.0);
+        let (known, vis) = shafts.lit(&world, V3x8::splat(p), (Fx8::splat(0.37), Fx8::splat(0.61)));
+        assert!(known.all());
+        cen_shafts += vis.lane(0);
+        cen_exact += exact_vis(p, 100 + k, 128);
+    }
+    cen_shafts /= 16.0;
+    cen_exact /= 16.0;
+    assert!(
+        cen_shafts < 0.05 && (cen_shafts - cen_exact).abs() < 0.05,
+        "central trunk bite: shafts={cen_shafts:.3}, exact={cen_exact:.3}"
+    );
+
+    // 2. Vertical line down the front of the off-center trunk (16 spp): frozen
+    //    stripes do not vanish with spp, whereas penumbra-jittered coarse shafts
+    //    converge smoothly to exact solar-disc visibility.
+    let n_rays = 36usize;
+    let spp = 16usize;
+    let (mut prof_shafts, mut prof_exact) = (Vec::with_capacity(n_rays), Vec::with_capacity(n_rays));
+    for iy in 0..n_rays {
+        let target = v3(140.0, 320.0 + iy as f32 * 10.0, -2_580.0);
+        let o = camera.xf[0].o;
+        let (mut s_sum, mut e_sum) = (0.0f32, 0.0f32);
+        let steps = 24usize;
+        let mut rng = Rng::new(combine(iy as u32, 0xbeef));
+        for st in 0..steps {
+            let p = o + (target - o) * ((st as f32 + 0.5) / steps as f32);
+            for _ in 0..spp {
+                let (_, vis) = shafts.lit(&world, V3x8::splat(p), (Fx8::splat(rng.f()), Fx8::splat(rng.f())));
+                s_sum += vis.lane(0);
+            }
+            e_sum += exact_vis(p, combine(iy as u32, st as u32 + 900), 64);
+        }
+        prof_shafts.push(s_sum / (steps * spp) as f32);
+        prof_exact.push(e_sum / steps as f32);
+    }
+    let rms_hp = |v: &[f32]| -> f32 {
+        let acc: f32 = (0..v.len())
+            .map(|i| {
+                let (lo, hi) = (i.saturating_sub(2), (i + 3).min(v.len()));
+                let mean = v[lo..hi].iter().sum::<f32>() / (hi - lo) as f32;
+                (v[i] - mean).powi(2)
+            })
+            .sum();
+        (acc / v.len() as f32).sqrt()
+    };
+    let hp_shafts = rms_hp(&prof_shafts);
+    let hp_exact = rms_hp(&prof_exact);
+    let mae: f32 = prof_shafts.iter().zip(&prof_exact).map(|(a, b)| (a - b).abs()).sum::<f32>() / n_rays as f32;
+    assert!(
+        hp_shafts < 0.025 && mae < 0.05,
+        "radial stripes across off-center trunk: hp_shafts={hp_shafts:.4}, hp_exact={hp_exact:.4}, mae={mae:.4}"
+    );
+}
