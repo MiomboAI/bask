@@ -272,6 +272,8 @@ fn farthest(points: &[V3]) -> Vec<V3> {
 pub struct Solid {
     pub group: Group,
     pub bounds: Aabb,
+    /// Extent of every solid piece in `group`, used to turn away rays that miss it.
+    reach: Aabb,
     /// The point it is modelled around.
     pub origin: V3,
     world: OnceCell<PlainWorld>,
@@ -301,13 +303,14 @@ impl Solid {
 
     /// One that will also fill `reach`, such as liquid still to come.
     pub fn reaching(reach: Aabb, origin: V3, group: Group) -> Rc<Solid> {
+        let own = group.bounds();
         // Land goes on forever; its middle is its origin.
         let bounds = match group.vistas.first() {
             Some(v) if group.pieces.is_empty() => Aabb::new(v.at, v.at),
-            _ => group.bounds().union(&reach),
+            _ => own.union(&reach),
         };
         let (world, few, feet, peaks, outline) = Default::default();
-        Rc::new(Solid { bounds, group, origin, world, few, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default(), covered: RefCell::default() })
+        Rc::new(Solid { bounds, reach: own, group, origin, world, few, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default(), covered: RefCell::default() })
     }
 
     /// What `whole` is when only the points of `outline` matter for its size.
@@ -316,7 +319,7 @@ impl Solid {
         outline.iter().for_each(|p| bounds.grow(*p));
         let (world, few, feet, peaks) = Default::default();
         let (group, outline) = (whole.group.clone(), OnceCell::from(outline));
-        Rc::new(Solid { bounds, origin: bounds.center(), group, world, few, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default(), covered: RefCell::default() })
+        Rc::new(Solid { bounds, reach: whole.reach, origin: bounds.center(), group, world, few, feet, peaks, outline, taken: RefCell::default(), dents: RefCell::default(), covered: RefCell::default() })
     }
 
     /// Its surface as it is by now.
@@ -440,12 +443,18 @@ impl Solid {
     }
 
     fn hit(&self, o: V3, d: V3) -> Option<Hit> {
+        if !crosses(&self.reach, o, d) {
+            return None;
+        }
         let h = self.world().same(endless(o, d));
         (h.item != Hit::NONE).then_some(h)
     }
 
     /// Distance along `d` from `o` to the first surface.
     pub fn cast(&self, o: V3, d: V3) -> Option<f32> {
+        if !crosses(&self.reach, o, d) {
+            return None;
+        }
         match self.few() {
             Some(few) => few.first(o, d),
             None => Some(self.world().far(endless(o, d))).filter(|t| t.is_finite()),
@@ -509,6 +518,26 @@ impl Solid {
 
 fn endless(o: V3, d: V3) -> Ray {
     Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }
+}
+
+/// Does the ray from `o` along `d` meet `b`?
+pub(crate) fn crosses(b: &Aabb, o: V3, d: V3) -> bool {
+    if b.is_empty() {
+        return false;
+    }
+    let (mut near, mut far) = (0.0f32, f32::INFINITY);
+    for (lo, hi, o, d) in [(b.lo.x, b.hi.x, o.x, d.x), (b.lo.y, b.hi.y, o.y, d.y), (b.lo.z, b.hi.z, o.z, d.z)] {
+        if d == 0.0 {
+            if o < lo - 1e-3 || o > hi + 1e-3 {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = ((lo - o) / d, (hi - o) / d);
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    near <= far * 1.0001 + 1e-3
 }
 
 #[cfg(test)]
@@ -608,6 +637,19 @@ mod tests {
             }
         }
         assert!(hits > 100, "{hits}");
+    }
+
+    #[test]
+    fn rays_that_miss_the_box_build_no_index() {
+        let s = Solid::new(made("box 4 at 0,0,0"));
+        assert_eq!(s.cast(v3(20.0, 2.0, 20.0), V3::X), None);
+        assert_eq!(s.touch(v3(20.0, 2.0, 20.0), V3::Y), None);
+        assert!(s.world.get().is_none(), "no ray crossed the box");
+        assert!(s.cast(v3(0.0, 2.0, 20.0), -V3::Z).is_some());
+        assert!(s.world.get().is_some());
+        // A named part still stops rays anywhere on the whole object.
+        let part = Solid::part(&s, vec![v3(10.0, 0.0, 0.0), v3(11.0, 1.0, 1.0)]);
+        assert!(part.cast(v3(0.0, 2.0, 20.0), -V3::Z).is_some());
     }
 
     #[test]
