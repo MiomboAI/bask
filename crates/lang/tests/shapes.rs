@@ -97,6 +97,8 @@ fn outlines_are_carried_along_and_become_others() {
         // A frame, with its corners cut across.
         ("sweep -.5,-.5 .5,-.5 .5,.5 -.5,.5 0,1,0 20,1,0 20,1,10 0,1,10 0,1,0", 60.0),
         ("sweep -1,-1 1,-1 1,1 -1,1 cos(u*3.14159)*9,sin(u*3.14159)*9,0 hole .5", (4.0 - PI * 0.25) * 9.0 * PI),
+        // Whoever goes around by a formula comes back only nearly.
+        ("sweep -1,-1 1,-1 1,1 -1,1 9*cos(u*tau),0,9*sin(u*tau)", 4.0 * 9.0 * 2.0 * PI),
         // Twice as large at its end.
         ("sweep -1,-1 1,-1 1,1 -1,1 0,0,0 0,6,0,2", 6.0 / 3.0 * (4.0 + 16.0 + 8.0)),
         ("loft -2,0,-2 2,0,-2 2,0,2 -2,0,2 -1,3,-1 1,3,-1 1,3,1 -1,3,1", 28.0),
@@ -114,7 +116,10 @@ fn outlines_are_carried_along_and_become_others() {
     let b = whole("sweep -.1,-.1 .1,-.1 .1,.1 -.1,.1 smooth 0,0,0 5,5,0 10,0,0").bounds();
     assert!((b.hi.y - 5.1).abs() < 0.02, "{b:?}");
     assert!(fault("sweep 0,0 2,0 2,1").contains("its way"));
-    assert!(fault("sweep -3,-1 3,-1 3,1 -3,1 0,0,0 9,0,0 9,0,1 0,0,1").contains("more tightly"));
+    assert!(fault("sweep 0,0 2,0 2,1 3,3,3 3,3,3").contains("its way"));
+    for way in ["9,0,1 0,0,1", "0,0,0"] {
+        assert!(fault(&format!("sweep -3,-1 3,-1 3,1 -3,1 0,0,0 9,0,0 {way}")).contains("more tightly"));
+    }
     assert!(fault("loft 0,0,0 1,0,0 1,0,1").contains("outline to outline"));
     assert!(fault("loft 0,0,0 2,0,2 2,0,0 0,0,2 0,3,0").contains("crosses itself"));
     assert!(fault("hull 0,0,0 1,0,0 0,0,1").contains("one plane"));

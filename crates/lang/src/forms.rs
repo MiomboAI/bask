@@ -29,7 +29,7 @@ pub const FORMS: &[Prim] = &[
             let outline: Vec<P2> = a.points.iter().filter(|p| p.len() == 2).map(|p| (p[0], p[1])).collect();
             let way = |p: &Vec<f32>| [p[0], p[1], p[2], p.get(3).copied().unwrap_or(1.0)];
             let mut path: Vec<[f32; 4]> = a.points.iter().filter(|p| p.len() > 2).map(way).collect();
-            if open(&outline).len() < 3 || path.len() < 2 {
+            if open(&outline).len() < 3 || path.iter().all(|p| p[..3] == path[0][..3]) {
                 return Err("sweep takes the corners x,y of an outline, three at least, and its way x,y,z: sweep 0,0 2,0 2,1 0,0,0 9,0,0 9,5,0".into());
             }
             if a.on("smooth") {

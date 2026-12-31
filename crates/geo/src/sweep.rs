@@ -7,6 +7,10 @@ use crate::shapes::{columns, face, few, wound, CREASE};
 use em_base::V3;
 use std::f32::consts::PI;
 
+/// A corner of the way sharper than one with this cosine of half its turn has no
+/// mitre: that would be five times as long as the outline is wide.
+const LEAST: f32 = 0.2;
+
 /// Why an outline cannot go that way as it is.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Fault {
@@ -65,7 +69,12 @@ pub fn sweep(outline: &[P2], holes: &[Vec<P2>], path: &[(V3, f32)], off: f32) ->
         path = kept.iter().map(|&i| path[i]).collect();
     }
     let n = path.len() - 1;
-    let round = n > 2 && (path[0].0 - path[n].0).len() < 1e-4;
+    // A formula comes back to where it began but for its last digits.
+    let near = path.iter().fold(1e-4, |most: f32, p| most.max((p.0 - path[0].0).len() * 1e-6));
+    let round = n > 2 && (path[0].0 - path[n].0).len() < near && (path[0].1 - path[n].1).abs() < 1e-4;
+    if round {
+        path[n] = path[0];
+    }
     let legs = legs(&path, round);
     let long = |k: usize| (path[k + 1].0 - path[k].0).len();
     let growth = |k: usize| (path[k + 1].1 - path[k].1) / long(k);
@@ -84,15 +93,21 @@ pub fn sweep(outline: &[P2], holes: &[Vec<P2>], path: &[(V3, f32)], off: f32) ->
             _ => own,
         }
     };
-    // Where a point of the outline comes to lie: on the plane half way between the
-    // two directions.
-    let place = |i: usize, p: P2| {
+    // The piece that goes on from a point, the direction half way between the two
+    // there, and how much of the one is in the other: next to nothing where the way
+    // turns back on itself.
+    let half = |i: usize| {
         let leg = beside(i).last().map(|k| legs[k]).expect("every point has a piece beside it");
         let mean = beside(i).fold(V3::ZERO, |sum, k| sum + legs[k].way).norm();
-        let out = leg.at((p.0 * path[i].1, p.1 * path[i].1));
-        path[i].0 + out - leg.way * (out.dot(mean) / leg.way.dot(mean).max(0.2))
+        (leg, mean, leg.way.dot(mean))
     };
-    let back = |i: usize| loops[0].iter().any(|&p| (place(i + 1, p) - place(i, p)).dot(legs[i].way) <= 0.0);
+    // Where a point of the outline comes to lie: on the plane across that direction.
+    let place = |i: usize, p: P2| {
+        let (leg, mean, share) = half(i);
+        let out = leg.at((p.0 * path[i].1, p.1 * path[i].1));
+        path[i].0 + out - leg.way * (out.dot(mean) / share.max(LEAST))
+    };
+    let back = |i: usize| half(i).2 < LEAST || loops[0].iter().any(|&p| (place(i + 1, p) - place(i, p)).dot(legs[i].way) <= 0.0);
     let mut fault = (0..n).find(|&i| back(i)).map(|i| Fault::Bend(path[i].0));
     for o in &loops {
         let (columns, first) = columns(o);
@@ -211,12 +226,19 @@ mod tests {
         let ring: Vec<(V3, f32)> = (0..=60).map(|k| TAU * (k % 60) as f32 / 60.0).map(|a| (v3(9.0 * a.cos(), 3.0 * (2.0 * a).sin(), 9.0 * a.sin()), 1.0)).collect();
         let (m, fault) = sweep(&block(1.0, 0.2), &[], &ring, 0.0);
         assert!(closed(&m) && fault.is_none());
+        // Nor has one that comes back only nearly, as by a formula. One that comes back
+        // narrower has two ends there.
+        let ending = |off: f32, size: f32| sweep(&block(1.0, 0.2), &[], &[&ring[..60], &[(ring[0].0 + V3::splat(off), size)]].concat(), 0.0).0;
+        assert_eq!(ending(5e-5, 1.0).p, m.p);
+        assert!(closed(&ending(0.0, 0.5)));
     }
 
     #[test]
     fn a_way_too_narrow_for_it_is_told() {
         let sharp = at(&[(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.5, 0.0, 0.5), (0.0, 0.0, 1.0)]);
         assert!(matches!(sweep(&block(2.0, 1.0), &[], &sharp, 0.0).1, Some(Fault::Bend(_))));
+        let back = at(&[(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 0.0, 0.0)]);
+        assert_eq!(sweep(&block(0.1, 0.1), &[], &back, 0.0).1, Some(Fault::Bend(v3(10.0, 0.0, 0.0))));
         let outside = vec![(3.0, 0.0), (4.0, 0.0), (4.0, 0.5)];
         assert_eq!(sweep(&block(1.0, 1.0), &[outside], &at(&[(0.0, 0.0, 0.0), (0.0, 0.0, 9.0)]), 0.0).1, Some(Fault::Hole(1)));
     }
