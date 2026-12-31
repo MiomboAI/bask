@@ -7,8 +7,6 @@ use super::line::{Beside, Line};
 use super::pieces::{next, Piece, Skin};
 use super::surface::Surface;
 use crate::sides::LONE;
-use crate::wide::{cross, dot, sub, W3};
-use std::f64::consts::TAU;
 use std::mem::replace;
 
 impl Faces {
@@ -52,7 +50,8 @@ impl Faces {
         let step = |t: u32| steps.is_step(t).then(|| steps.both(3 * t)).filter(|two| two.iter().all(|t| self.of[*t as usize] == LONE));
         let bent = left.iter().filter_map(|&t| step(t)).filter(|&[a, b]| own(a) != own(b) && many[own(a)] == 1 && many[own(b)] == 1);
         let flat = |k: usize| Surface::Flat { at: pieces[k].middle, up: pieces[k].up };
-        let crooked = left.iter().filter(|&&t| (3 * t..3 * t + 3).any(|s| self.is_crooked(skin, &flat(own(t)), s, many[own(t)] == 1)));
+        let same = |t: u32, m: u32| own(m) == own(t) && self.of[m as usize] == LONE;
+        let crooked = left.iter().filter(|&&t| (3 * t..3 * t + 3).any(|s| self.leaves(skin, &flat(own(t)), s, |m| same(t, m)) > 2.0 * skin.near));
         let whole = crooked.map(|&t| step(t).filter(|&[a, b]| own(a) == own(b)).map_or([t; 2], |two| two));
         for [a, b] in bent.chain(whole).collect::<Vec<_>>() {
             if [a, b].iter().all(|t| self.of[*t as usize] == LONE) {
@@ -75,27 +74,26 @@ impl Faces {
         }
     }
 
-    /// Would an edge along this side of a triangle leave the surface that this is on, or have
-    /// no room there because it is `alone`?
-    pub fn is_crooked(&self, skin: &Skin, on: &Surface, s: u32, alone: bool) -> bool {
+    /// How far would an edge along this side of a triangle leave the surface that this is on, or
+    /// what is beyond, if it has only as much room as there is between those that are the
+    /// `same`?
+    pub fn leaves(&self, skin: &Skin, on: &Surface, s: u32, same: impl Fn(u32) -> bool) -> f64 {
         let m = skin.mate[s as usize];
         if m == LONE || self.of[m as usize / 3] == LONE {
-            return false;
+            return 0.0;
         }
         let mut all = Beside { told: vec![on], nets: vec![] };
         self.add(&mut all, m, 1, true);
-        let [a, b, c] = [s, next(s), next(next(s))].map(|s| skin.at(s));
-        let angle = |x: W3, y: W3| {
-            let across = cross(x, y);
-            if alone { dot(across, across).sqrt().atan2(dot(x, y)) } else { TAU }
-        };
-        Line::of(&all, &[a, b], [angle(sub(b, a), sub(c, a)), angle(sub(a, b), sub(c, b))], skin.near).1 > 2.0 * skin.near
+        let room = [false, true].map(|last| skin.around(s, last, &same).1);
+        Line::of(&all, &[s, next(s)].map(|s| skin.at(s)), room, skin.near).1
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::ends::tests::{exact, sheet};
+    use std::f64::consts::{PI, TAU};
+    use std::ops::Range;
 
     /// Three steps each way in the middle of a net are triangles around one place, of which none
     /// goes with those beside it.
@@ -112,5 +110,42 @@ mod tests {
         mesh.append(&fan);
         let [nets, flat, _] = exact(&mesh);
         assert!(nets > 4 && flat == 0, "{nets} {flat}");
+    }
+
+    fn steps(across: Range<usize>, up: Range<usize>) -> impl Iterator<Item = [[f64; 2]; 4]> {
+        let at = |i: usize, j: usize| [i, j].map(|i| i as f64);
+        across.flat_map(move |i| up.clone().map(move |j| [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]))
+    }
+
+    /// The plane of a wide step beside a ball cuts that in a much smaller circle than goes
+    /// through its corners.
+    #[test]
+    fn a_flat_step_beside_a_ball_goes_along_it() {
+        // From the sixth row on it is no ball, and leans to one side.
+        let cap = |u: f64, v: f64| {
+            let (row, on) = (v.min(6.0), (v - 6.0).max(0.0));
+            let ((s, c), (t, d)) = ((TAU * u / 12.0).sin_cos(), (PI * row / 18.0).sin_cos());
+            [t * c * (1.0 + 0.1 * on) + 0.1 * on, d - 0.2 * on, t * s * (1.0 + 0.1 * on)]
+        };
+        let mut mesh = sheet(steps(0..12, 1..7), cap);
+        mesh.tri.iter_mut().for_each(|t| t.swap(1, 2));
+        mesh.n.iter_mut().for_each(|n| *n = -*n);
+        // Some lean so far that there is room for the circle.
+        assert_eq!(exact(&mesh), [8, 4, 24]);
+    }
+
+    /// Few steps are round by chance one way, and those beside them another way.
+    #[test]
+    fn what_is_round_by_chance_goes_along_what_is_beside_it() {
+        let turn = |k: f64| (PI * k / 18.0).sin_cos();
+        let bow = |u: f64, v: f64| {
+            let ((s, c), (t, d), (m, n)) = (turn(u), turn(v - 1.0), turn(0.5));
+            // Above the first of them it is straight across, and bends back around another axis.
+            let (across, out) = (m * (2.0 * u - 1.0), n - 1.0 + d);
+            if v <= 1.0 || u > 1.5 { [s, v, c] } else { [out * m + across * n, 1.0 + t, out * n - across * m] }
+        };
+        // What touches the other one lies as that wants, and the rest is flat.
+        let [nets, flat, _] = exact(&sheet(steps(0..4, 0..1).chain(steps(0..1, 1..5)), bow));
+        assert_eq!((nets, flat), (1, 3));
     }
 }

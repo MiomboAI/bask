@@ -15,7 +15,7 @@ pub mod surface;
 use crate::body::Body;
 use crate::mend::angle;
 use crate::sides::{shells, Shell, LONE};
-use crate::wide::{cross, dot, normal, six_volumes, sub, unit, W3};
+use crate::wide::{dot, normal, six_volumes, sub, unit, W3};
 use em_base::Xf;
 use faces::Faces;
 pub use faces::Sheet;
@@ -147,19 +147,8 @@ impl<'a> Borders<'a> {
 
     /// The border of the same face that goes on where this one ends, and the angle
     /// that the face has there.
-    fn after(&self, mut s: u32) -> (u32, f64) {
-        let mut angle = 0.0;
-        loop {
-            let [a, b, c] = [s, next(s), next(next(s))].map(|s| self.skin.at(s));
-            let (x, y) = (sub(c, b), sub(a, b));
-            let across = cross(x, y);
-            angle += dot(across, across).sqrt().atan2(dot(x, y));
-            s = next(s);
-            if self.is_border(s) {
-                return (s, angle);
-            }
-            s = self.skin.mate[s as usize];
-        }
+    fn after(&self, s: u32) -> (u32, f64) {
+        self.skin.around(s, true, |t| self.faces.of[t as usize] == self.faces.of[s as usize / 3])
     }
 
     /// Give a solid its edges and corners; the loops that its faces have.

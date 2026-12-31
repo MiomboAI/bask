@@ -120,6 +120,24 @@ impl Skin {
         Some(self.on[s as usize]).filter(|m| *m != LONE)
     }
 
+    /// Around the first end of this side of a triangle, or around its `last`, by all triangles
+    /// from that one on that are the `same`: the side at which these end, and the angle that
+    /// they have there.
+    pub fn around(&self, side: u32, last: bool, same: impl Fn(u32) -> bool) -> (u32, f64) {
+        let (mut s, mut angle) = (side, 0.0);
+        loop {
+            let end = if last { next(s) } else { s };
+            let [x, y] = [next(end), next(next(end))].map(|c| sub(self.at(c), self.at(end)));
+            let across = cross(x, y);
+            angle += dot(across, across).sqrt().atan2(dot(x, y));
+            s = if last { next(s) } else { next(next(s)) };
+            match self.mate[s as usize] {
+                m if m != LONE && m != side && same(m / 3) => s = m,
+                _ => return (s, angle),
+            }
+        }
+    }
+
     /// All pieces of those triangles that are not `taken`, and which of them each is in.
     pub fn pieces(&self, taken: &[bool]) -> (Vec<Piece>, Vec<u32>) {
         let normals: Vec<W3> = (0..self.tri.len() as u32).map(|t| normal(self.corners(t))).collect();

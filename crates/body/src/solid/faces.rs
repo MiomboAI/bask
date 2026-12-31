@@ -24,11 +24,15 @@ use std::f64::consts::TAU;
 /// Along each way that it bends something round has so many corners, or it is so
 /// by chance.
 const ROWS: usize = 5;
+/// Those that are no farther apart than this part of all of it are in one row.
+const ROW: f64 = 20.0;
 /// And it turns so far, 20 degrees, if it is not all of a patch: a few pieces of
 /// anything smooth are all but round.
 const TURN: f64 = 0.35;
-/// So few triangles beside a net may be round by chance.
+/// So few triangles may be round by chance: the edges of what was meant are no farther than
+/// this from what is beside it.
 const BY_CHANCE: usize = 24;
+const LEAVES: f64 = 10.0;
 /// So many corners are enough to tell a surface by, or to begin with.
 const TOLD: usize = 100;
 const FEW: usize = 40;
@@ -91,9 +95,15 @@ impl Faces {
                 tri.push(t as u32);
             }
         }
-        // Where a few are so by chance the edges of nets do not go along them.
-        own.retain(|(tri, s)| tri.len() > BY_CHANCE || !tri.iter().flat_map(|&t| 3 * t..3 * t + 3).any(|side| faces.is_crooked(skin, s, side, true)));
-        own.into_iter().for_each(|(tri, s)| faces.take(tri.into_iter(), Sheet::Told(s), false));
+        // Where a few are so by chance the edges of what is beside them do not go along them.
+        let of = |t: u32| Some(piece[t as usize]).filter(|k| *k != LONE).map(|k| round[k as usize]);
+        let (many, few): (Vec<_>, Vec<_>) = own.into_iter().partition(|(tri, _)| tri.len() > BY_CHANCE);
+        many.into_iter().for_each(|(tri, s)| faces.take(tri.into_iter(), Sheet::Told(s), false));
+        for (tri, s) in few {
+            if tri.iter().flat_map(|&t| 3 * t..3 * t + 3).all(|side| faces.leaves(skin, &s, side, |t| of(t) == of(tri[0])) < LEAVES * skin.near) {
+                faces.take(tri.into_iter(), Sheet::Told(s), false);
+            }
+        }
         faces.fill(&steps, &pieces, &piece);
         faces
     }
@@ -451,10 +461,12 @@ impl Patch<'_> {
         let corners = || all.iter().flat_map(|&k| &self.pieces[k as usize].corners).map(|c| about(s.at, s.axis, c.at));
         let turns = |mut angles: Vec<f64>| {
             angles.sort_by(f64::total_cmp);
-            angles.dedup_by(|a, b| *a - *b < 1e-3);
             // The widest gap is what it does not go around.
             let round = angles.iter().zip(angles.iter().cycle().skip(1)).map(|(a, b)| (b - a).rem_euclid(TAU));
-            angles.len() >= ROWS && TAU - round.fold(0.0, f64::max) >= least
+            let far = TAU - round.fold(0.0, f64::max);
+            // About an axis that leans a little those of one row are not all at one angle.
+            angles.dedup_by(|a, b| *a - *b < far / ROW);
+            angles.len() >= ROWS && far >= least
         };
         let around = || turns(corners().filter(|c| c.0[0] > self.near).map(|(_, way)| dot(way, y).atan2(dot(way, x))).collect());
         match s.outline {
@@ -569,6 +581,22 @@ mod tests {
         let dome = (0..=12).rev().map(|k| (0.25 * k as f32, 0.5 * (high(k - k % 2) + high(k + k % 2))));
         let outline: Vec<(f32, f32)> = [(0.0, 0.0), (3.0, 0.0)].into_iter().chain(dome).collect();
         assert_eq!(kinds(&shapes::lathe(&outline, 96)), [1, 1, 6, 0, 0, 0]);
+    }
+
+    /// Three rows are on a ring by chance. About an axis that leans a little their corners are
+    /// at more than three angles.
+    #[test]
+    fn three_rows_do_not_make_a_ring() {
+        let bends = |rows: &[f32]| {
+            let outline: Vec<(f32, f32)> = rows.iter().map(|a| (3.0 - a.cos(), a.sin())).collect();
+            let skin = Skin::of(&Body::new(&shapes::lathe(&outline, 48)));
+            let (pieces, _) = skin.pieces(&vec![false; skin.tri.len()]);
+            let (patches, at) = patches(&pieces);
+            let patch = Patch::new(&pieces, &patches[0], &at, skin.near);
+            let ring = Round { at: [0.0; 3], axis: unit([0.003, 1.0, 0.0]), outline: Outline::Arc { out: 3.0, along: 0.0, radius: 1.0 }, hollow: true };
+            patch.bends(&ring, &(0..patch.pieces.len() as u32).collect::<Vec<_>>(), TURN)
+        };
+        assert!(bends(&[-0.4, -0.2, 0.0, 0.2, 0.4]) && !bends(&[-0.4, 0.3, 0.4]));
     }
 
     /// Two rings that are all but one leave crumbs between them, which belong to the
