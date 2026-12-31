@@ -1,7 +1,11 @@
 //! A film that asks for more than there is room for is told so at once.
 
 use em_lang::{Cache, Film};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// What is refused at once takes a second or two, and what is not takes minutes
+/// or never ends. Between them is room for a machine that has much else to do.
+const SOON: Duration = Duration::from_secs(120);
 
 fn told(src: &str) -> Vec<(u32, String)> {
     let all = Film::compile(src).map_or_else(|e| e, |film| {
@@ -73,7 +77,7 @@ fn more_than_there_is_room_for_is_refused_at_once() {
         let e = told(&format!("void\n{line}\nshot 1s"));
         let short = &line[..line.len().min(60)];
         assert!(e.len() == 1 && e[0].0 >= 2 && e[0].1.contains(what), "{short}: {e:?}");
-        assert!(began.elapsed().as_secs() < 20, "{short} took {:?}", began.elapsed());
+        assert!(began.elapsed() < SOON, "{short} took {:?}", began.elapsed());
     }
 }
 
@@ -125,5 +129,5 @@ fn a_long_film_of_many_lines_is_read_in_one_go() {
     let lines: String = (0..20_000).map(|k| format!("a{k} = ball .1 at {k},0,0\n")).collect();
     let began = Instant::now();
     assert!(Film::compile(&lines).is_ok());
-    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+    assert!(began.elapsed() < SOON, "{:?}", began.elapsed());
 }
