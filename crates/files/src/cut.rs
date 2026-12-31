@@ -35,10 +35,10 @@ impl Cut {
         let all: Vec<_> = model.placed().collect();
         let sections = par::map(all.len(), |i| {
             let (part, body) = all[i];
-            let near = near(body.bounds(&part.xf).size().max_comp() as f64);
+            let near = near(body.size(&part.xf));
             let (sheets, solids) = outlines(part, body, at, near);
             let solids = united(solids, near);
-            let curves = sheets.iter().filter_map(|l| Curve::through(l, false)).chain(solids.iter().filter_map(|l| Curve::through(l, true)));
+            let curves = sheets.iter().filter_map(|l| Curve::through(l, false, near)).chain(solids.iter().filter_map(|l| Curve::through(l, true, near)));
             Section { name: part.name.clone(), curves: curves.collect() }
         });
         Cut { name: model.name.clone(), at, parts: sections.into_iter().filter(|s| !s.curves.is_empty()).collect() }

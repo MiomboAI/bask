@@ -220,7 +220,7 @@ mod tests {
                         line.pop();
                     }
                     let line: Vec<P2> = line.iter().map(|p| p.map(|v| v / 10.0)).collect();
-                    parts.last_mut().unwrap().curves.push(Curve::through(&line, word == "s").unwrap());
+                    parts.last_mut().unwrap().curves.push(Curve::through(&line, word == "s", 1e-5).unwrap());
                 }
                 "w" | "EMC" => {}
                 _ if word.starts_with('/') => name = word,

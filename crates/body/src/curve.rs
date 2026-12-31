@@ -22,11 +22,13 @@ pub struct Step {
 /// So far may a point be from the line that stands for it, cm: a thousandth of a
 /// millimetre.
 pub const NEAR: f64 = 1e-4;
+/// Single precision tells a place on a thing to this part of its size.
+const SINGLE: f64 = 2e-7;
 
-/// The same for a straight line, for one that is so large: single precision is
-/// coarser far from the middle.
+/// The same for a straight line, for one on a thing that is so large. Of what is
+/// larger than a room nobody can say as much as a thousandth of a millimetre.
 pub fn near(size: f64) -> f64 {
-    (1e-6 * size).clamp(1e-5, NEAR)
+    (1e-6 * size).clamp(1e-5, NEAR.max(SINGLE * size))
 }
 
 /// Corners that make an arc of what lies between them. Fewer are on one circle
@@ -40,15 +42,16 @@ pub const WIDE: f64 = PI / 6.0 + 1e-3;
 const SHARE: f64 = 0.4;
 
 impl Curve {
-    /// The one that goes through `points`, and back to the first if it is
-    /// `closed`. None if there is nothing between them.
-    pub fn through(points: &[P2], closed: bool) -> Option<Curve> {
-        let corners = corners(points, closed);
-        if corners.len() < 2 + closed as usize || closed && thickness(&corners) < NEAR {
+    /// The one that goes through `points`, which are `near` to where they should be,
+    /// and back to the first if it is `closed`. None if there is nothing between them.
+    pub fn through(points: &[P2], closed: bool, near: f64) -> Option<Curve> {
+        let corners = corners(points, closed, near);
+        let near = near.max(NEAR);
+        if corners.len() < 2 + closed as usize || closed && thickness(&corners) < near {
             return None;
         }
         if closed {
-            if let Some((middle, radius)) = circle(&corners).filter(|c| around(&corners, c.0).is_some_and(|t| (TAU - t.abs()) < WIDE)) {
+            if let Some((middle, radius)) = circle(&corners, near).filter(|c| around(&corners, c.0).is_some_and(|t| (TAU - t.abs()) < WIDE)) {
                 return Some(Curve::Circle { middle, radius });
             }
         }
@@ -59,7 +62,7 @@ impl Curve {
             let twice = [&all[..], &all[..]].concat();
             let (mut at, mut straight) = (0, 0);
             while straight + 1 < ARC && at < all.len() {
-                let (next, turn) = step(&twice[at..at + all.len()]);
+                let (next, turn) = step(&twice[at..at + all.len()], near);
                 at += next;
                 straight = if turn == 0.0 { straight + 1 } else { ARC };
             }
@@ -69,7 +72,7 @@ impl Curve {
         }
         let (mut at, mut steps) = (0, vec![]);
         while at + 1 < all.len() {
-            let (next, turn) = step(&all[at..]);
+            let (next, turn) = step(&all[at..], near);
             at += next;
             steps.push(Step { to: all[at], turn });
         }
@@ -131,23 +134,23 @@ fn angle(middle: P2, p: P2) -> f64 {
 
 /// The next step from the first of `corners`: how many of them it takes, and how
 /// far it turns.
-fn step(corners: &[P2]) -> (usize, f64) {
-    arc(corners, 0).or_else(|| arc(corners, 1)).unwrap_or((1, 0.0))
+fn step(corners: &[P2], near: f64) -> (usize, f64) {
+    arc(corners, 0, near).or_else(|| arc(corners, 1, near)).unwrap_or((1, 0.0))
 }
 
 /// The arc that has all corners from `first` on, as far as it goes. Where a
 /// line cuts it off between two corners, that point is not on the circle but on
 /// the side between them: one such may stand before `first`, and one at the end.
-fn arc(corners: &[P2], first: usize) -> Option<(usize, f64)> {
+fn arc(corners: &[P2], first: usize, near: f64) -> Option<(usize, f64)> {
     let run = |end: usize| {
         let of = &corners[first..end];
-        let (middle, radius) = circle(of)?;
+        let (middle, radius) = circle(of, near)?;
         let turn = around(of, middle)?;
         let widest = of.windows(2).filter_map(|w| around(w, middle)).fold(0.0, |m: f64, t| m.max(t.abs()));
         (widest <= SHARE * turn.abs()).then_some((end, middle, radius, turn, widest))
     };
     let (end, middle, radius, turn, widest) = (first + ARC..=corners.len()).map_while(run).last()?;
-    let deep = radius * (1.0 - (0.5 * widest).cos()) + NEAR;
+    let deep = radius * (1.0 - (0.5 * widest).cos()) + near;
     // How much further it goes with one more on this side of it.
     let more = |side: &[P2], off: P2| around(side, middle).filter(|t| t * turn > 0.0 && t.abs() < 1.01 * widest && (radius - distance(off, middle)).abs() <= deep);
     let before = if first == 1 { more(&corners[..2], corners[0])? } else { 0.0 };
@@ -157,9 +160,9 @@ fn arc(corners: &[P2], first: usize) -> Option<(usize, f64)> {
 }
 
 /// The circle through `points`, if all of them are on one.
-fn circle(points: &[P2]) -> Option<(P2, f64)> {
+fn circle(points: &[P2], near: f64) -> Option<(P2, f64)> {
     let (middle, radius) = nearest(points).filter(|_| points.len() >= ARC)?;
-    points.iter().all(|p| (distance(*p, middle) - radius).abs() <= NEAR).then_some((middle, radius))
+    points.iter().all(|p| (distance(*p, middle) - radius).abs() <= near).then_some((middle, radius))
 }
 
 /// The circle that is nearest to `points`, by the least squares [Kasa 1976].
@@ -197,9 +200,7 @@ fn around(points: &[P2], middle: P2) -> Option<f64> {
 
 /// Those of `points` at which the line through them has a corner. Those between
 /// are as good as on it.
-fn corners(points: &[P2], closed: bool) -> Vec<P2> {
-    let size = points.iter().fold(0.0f64, |m, p| m.max((p[0] - points[0][0]).abs()).max((p[1] - points[0][1]).abs()));
-    let near = near(size);
+fn corners(points: &[P2], closed: bool, near: f64) -> Vec<P2> {
     if !closed {
         return thinned(points, near);
     }
@@ -251,6 +252,9 @@ fn thinned(points: &[P2], near: f64) -> Vec<P2> {
 mod tests {
     use super::*;
 
+    /// Of the shapes here every corner is where it should be.
+    const FINE: f64 = 1e-5;
+
     /// Corners of a circle or of a part of it.
     fn round(middle: P2, radius: f64, from: f64, turn: f64, steps: usize) -> Vec<P2> {
         (0..=steps).map(|k| from + turn * k as f64 / steps as f64).map(|a| [middle[0] + radius * a.cos(), middle[1] + radius * a.sin()]).collect()
@@ -272,12 +276,21 @@ mod tests {
         hole.pop();
         let mut points = halved(&hole);
         points.rotate_left(7);
-        let Some(Curve::Circle { middle, radius }) = Curve::through(&points, true) else { panic!("it is round") };
+        let Some(Curve::Circle { middle, radius }) = Curve::through(&points, true, FINE) else { panic!("it is round") };
         assert!(close(middle[0], 3.0) && close(middle[1], -2.0) && close(radius, 0.45), "{middle:?} {radius}");
         let mut nut = round([0.0, 0.0], 1.0, 0.0, TAU, 6);
         nut.pop();
-        let Some(Curve::Path { steps, closed: true, .. }) = Curve::through(&halved(&nut), true) else { panic!("it has corners") };
+        let Some(Curve::Path { steps, closed: true, .. }) = Curve::through(&halved(&nut), true, FINE) else { panic!("it has corners") };
         assert!(steps.len() == 6 && steps.iter().all(|s| s.turn == 0.0), "{steps:?}");
+    }
+
+    /// Single precision has no place on it to a thousandth of a millimetre.
+    #[test]
+    fn a_hole_in_something_as_large_as_a_street_is_a_circle() {
+        let hole: Vec<P2> = round([9000.0, -4000.0], 1500.0, 0.0, TAU, 96)[..96].iter().map(|p| p.map(|c| c as f32 as f64)).collect();
+        let Some(Curve::Circle { radius, .. }) = Curve::through(&hole, true, near(20_000.0)) else { panic!("it is round") };
+        assert!((radius - 1500.0).abs() < 1e-3, "{radius}");
+        assert_eq!([1.0, 500.0].map(near), [1e-5, NEAR], "what is no larger than a room is told to a thousandth of a millimetre");
     }
 
     #[test]
@@ -288,7 +301,7 @@ mod tests {
         for at in 0..points.len() {
             let mut points = points.clone();
             points.rotate_left(at);
-            let curve = Curve::through(&points, true).unwrap();
+            let curve = Curve::through(&points, true, FINE).unwrap();
             let Curve::Path { from, steps, .. } = &curve else { panic!("it is no circle") };
             let arcs: Vec<&Step> = steps.iter().filter(|s| s.turn != 0.0).collect();
             assert!(steps.len() == 8 && arcs.len() == 4 && arcs.iter().all(|s| close(s.turn, PI / 2.0)), "from {at}: {steps:?}");
@@ -302,7 +315,7 @@ mod tests {
     fn an_arc_past_half_the_circle_keeps_its_middle_and_a_hump_its_corners() {
         // A shaft with a flat side.
         let shaft = round([1.0, 0.0], 2.0, 0.7, TAU - 1.4, 40);
-        let Some(Curve::Path { from, steps, .. }) = Curve::through(&shaft, true) else { panic!("it has a flat side") };
+        let Some(Curve::Path { from, steps, .. }) = Curve::through(&shaft, true, FINE) else { panic!("it has a flat side") };
         let mut at = from;
         for s in &steps {
             if let Some((middle, radius)) = s.circle(at) {
@@ -313,7 +326,7 @@ mod tests {
         assert_eq!(steps.len(), 2);
         // Four corners that are on one circle.
         let hump = [[-9.0, 0.0], [-3.0, 0.0], [-1.0, 0.4], [1.0, 0.4], [3.0, 0.0], [9.0, 0.0], [9.0, -5.0], [-9.0, -5.0]];
-        let straight = |points: &[P2]| matches!(Curve::through(points, true), Some(Curve::Path { steps, .. }) if steps.iter().all(|s| s.turn == 0.0));
+        let straight = |points: &[P2]| matches!(Curve::through(points, true, FINE), Some(Curve::Path { steps, .. }) if steps.iter().all(|s| s.turn == 0.0));
         assert!(straight(&hump));
         // A long side behind three short ones, its end on the circle that they are on.
         let mut plate: Vec<P2> = [0.0f64, 0.015, 0.03, 0.045, 0.5].iter().map(|a| [2.0 * a.cos(), 2.0 * a.sin()]).collect();
@@ -331,7 +344,7 @@ mod tests {
         for at in 0..slice.len() {
             let mut slice = slice.clone();
             slice.rotate_left(at);
-            let Some(Curve::Path { steps, .. }) = Curve::through(&slice, true) else { panic!("it has corners") };
+            let Some(Curve::Path { steps, .. }) = Curve::through(&slice, true, FINE) else { panic!("it has corners") };
             let turns: Vec<f64> = steps.iter().map(|s| s.turn).filter(|t| *t != 0.0).collect();
             assert!(steps.len() == 3 && turns.len() == 1 && (turns[0] - 17.0 / 80.0 * TAU).abs() < 1e-3, "from {at}: {steps:?}");
         }
@@ -340,10 +353,10 @@ mod tests {
     #[test]
     fn an_open_line_ends_where_it_does() {
         let line = [[0.0, 0.0], [1.0, 1e-6], [2.0, 0.0], [2.0, 3.0]];
-        assert_eq!(Curve::through(&line, false), Some(Curve::Path { from: [0.0; 2], steps: vec![Step { to: [2.0, 0.0], turn: 0.0 }, Step { to: [2.0, 3.0], turn: 0.0 }], closed: false }));
-        assert_eq!(Curve::through(&[[1.0, 1.0]; 3], true), None);
+        assert_eq!(Curve::through(&line, false, FINE), Some(Curve::Path { from: [0.0; 2], steps: vec![Step { to: [2.0, 0.0], turn: 0.0 }, Step { to: [2.0, 3.0], turn: 0.0 }], closed: false }));
+        assert_eq!(Curve::through(&[[1.0, 1.0]; 3], true, FINE), None);
         // A crumb between two lines that all but meet.
-        assert_eq!(Curve::through(&[[0.0, 0.0], [3e-3, 0.0], [2e-3, 1e-4]], true), None);
-        assert!(Curve::through(&[[0.0, 0.0], [3e-3, 0.0], [2e-3, 1e-3]], true).is_some());
+        assert_eq!(Curve::through(&[[0.0, 0.0], [3e-3, 0.0], [2e-3, 1e-4]], true, FINE), None);
+        assert!(Curve::through(&[[0.0, 0.0], [3e-3, 0.0], [2e-3, 1e-3]], true, FINE).is_some());
     }
 }
