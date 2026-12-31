@@ -62,10 +62,10 @@ const YIELD: f32 = 1.2;
 /// Whoever takes a picture of a lit table under the night sky exposes for the
 /// table. A room by day is another matter: there the window may burn out. So
 /// where half of the picture is as dark as things of mid grey in the light of
-/// `DARK` lux, not at all at the first number and all the way at the second, the
-/// brightest tenth of the things that would come out above the scene-linear value
-/// `LIT` stays under it; `THINGS` are the shares of the picture from which on they
-/// have a say and all of the say.
+/// `DARK` lux, not at all at the first number and all the way at the second, a
+/// white card that lies where one would be brighter than the scene-linear value
+/// `LIT` comes out as that on average, and walnut stays brown; `THINGS` are the
+/// shares of the picture from which on such places have a say and all of the say.
 const DARK: [f32; 2] = [4.0, 0.5];
 const LIT: f32 = 1.0;
 const THINGS: [f32; 2] = [0.01, 0.05];
@@ -361,19 +361,13 @@ fn ease(x: f32, ends: [f32; 2]) -> f32 {
     k * k * (3.0 - 2.0 * k)
 }
 
-/// How much say the things have that would be too bright in a picture exposed
-/// with this `scale`, and the light of their brightest tenth. What tells nothing
-/// of the light on it, a flame or the sky, is none of them.
+/// How much say the places have where a white card would be too bright in a picture
+/// exposed with this `scale`, and the light of that, a mean of its logarithms. What tells
+/// nothing of the light on it, a flame or the sky, is none of them.
 fn burnt(patches: &[Patch], scale: f32) -> (f32, f32) {
-    let mut things: Vec<(f32, f32)> = patches.iter().map(|p| (p.light.luma(), p.trust)).filter(|(l, t)| l * scale > LIT && *t > 0.0).collect();
-    things.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let area = things.iter().map(|t| t.1).sum::<f32>();
-    let mut before = 0.0;
-    let tenth = things.iter().find(|t| {
-        before += t.1;
-        before >= 0.1 * area
-    });
-    (ease(area / patches.len() as f32, THINGS), tenth.map_or(0.0, |t| t.0).max(1e-9))
+    let things = patches.iter().map(|p| (p.card.luma(), p.trust)).filter(|(l, t)| l * scale > LIT && *t > 0.0);
+    let (area, sum) = things.fold((0.0, 0.0), |(a, s), (l, t)| (a + t, s + t * l.ln()));
+    (ease(area / patches.len() as f32, THINGS), if area > 0.0 { (sum / area).exp() } else { 1e-9 })
 }
 
 /// How much say the open sky has, and the light of its brightest tenth.
@@ -633,8 +627,8 @@ mod tests {
         };
         for (around, there) in [(0.005, 15.0), (0.005, 200.0), (0.1, 15.0)] {
             let (night, table) = print(around, there);
-            assert!(table > 0.5 && table < 1.1, "{table}");
-            assert!(night < 0.02, "{night}");
+            assert!(table > 0.2 && table < 0.6, "{table}");
+            assert!(night < 0.01, "{night}");
         }
         let (_, window) = print(100.0, 20_000.0);
         assert!(window > 3.0, "{window}");
