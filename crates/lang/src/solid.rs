@@ -238,6 +238,31 @@ mod tests {
         }
     }
 
+    /// Of a body 6 long, down to a fifteen-hundredth of that: straight, a little aslant and much so.
+    #[test]
+    fn walls_slits_holes_and_pins_are_there_however_thin() {
+        for lean in [0.0f32, 0.05, 0.4, 1.0] {
+            let long = (1.0 + lean * lean).sqrt();
+            for t in [0.004, 0.01, 0.02, 0.03, 0.05, 0.08] {
+                let m = solid(&format!("6,2,4 min(p.y-.2,abs(p.x+{lean}*p.z-.011)/{long}-{})", 0.5 * t));
+                let there = (volume(&m) - 24.0 * 0.2) / (t * 1.8 * 4.0 * long);
+                assert!((there - 1.0).abs() < 0.01, "a wall of {t} at {lean}: {there} of it");
+            }
+        }
+        for r in [0.004, 0.01, 0.02, 0.05] {
+            for (what, words, none, want) in [
+                ("slit", format!("max(p.y-1.5,{}-abs(p.x-.3*p.z)/1.044)", 0.5 * r), 36.0, -r * 1.5 * 4.0 * 1.044),
+                ("hole", format!("max(p.y-1.5,{r}-len(p.x-.31,p.z+.713))"), 36.0, -PI * r * r * 1.5),
+                ("pin", format!("min(p.y-.2,len(p.x-.31,p.z+.713)-{r})"), 4.8, PI * r * r * 1.8),
+                ("ring", format!("len(len(p.x,p.z)-1.5,p.y-1)-{r}"), 0.0, 2.0 * PI * PI * 1.5 * r * r),
+            ] {
+                // What is round and so thin has few sides.
+                let there = (volume(&solid(&format!("6,2,4 {words}"))) - none) / want;
+                assert!((0.75..1.01).contains(&there), "a {what} of {r}: {there} of it");
+            }
+        }
+    }
+
     /// How much an arc of radius `r` takes away around a rim `far` out, all the way round, or
     /// puts into the corner around a foot.
     fn ring(far: f32, r: f32, foot: bool) -> f32 {
