@@ -612,9 +612,10 @@ A `Solid` has the true faces of a body. A mesh does not say them, so they are fo
 again: `pieces` puts together the triangles in one plane, and `faces` looks among those
 between which there is no edge for a `surface` that is round about an axis and goes
 through a few that lie side by side. It stays if enough others are on it, to a
-thousandth of a millimetre at least. From there on what goes round about the same axis
-is looked for, ring after ring, since most things that are round were turned, and all
-of them together tell where that axis is.
+thousandth of a millimetre at least, or as near as single precision knows a place on
+what is larger than a room. From there on what goes round about the same axis is looked
+for, ring after ring, since most things that are round were turned, and all of them
+together tell where that axis is.
 
 What was swept, bent or draped is on nothing of that kind, but it lies in steps, and these
 in rows and columns: `grid` puts them together. As much of a grid as is neither flat nor
