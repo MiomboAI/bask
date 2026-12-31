@@ -381,21 +381,26 @@ impl<'a> Field<'a> {
     /// another way than the mesh does, as at the edge of a wall: they were not meant for that.
     fn strays(&self, taken: &mut [Vec<bool>]) {
         let [m, n] = self.size();
-        let rows: Vec<Smooth> = (0..=m).map(|i| Smooth::through((0..=n).map(|j| self.at(i, j)).collect(), self.long[0].clone(), &[0, n].map(|j| (j, self.along(i, j))))).collect();
-        let columns: Vec<Smooth> = (0..=n).map(|j| Smooth::through((0..=m).map(|i| self.at(i, j)).collect(), self.long[1].clone(), &[0, m].map(|i| (i, self.up(i, j))))).collect();
         let beside = |k: usize, all: usize| k.saturating_sub(1)..=k.min(all - 1);
+        // Lines along which all is taken say nothing.
+        let left: Vec<Vec<bool>> = (0..=m).map(|i| (0..=n).map(|j| beside(i, m).any(|i| taken[i][beside(j, n)].contains(&false))).collect()).collect();
+        let row = |i: usize| Smooth::through((0..=n).map(|j| self.at(i, j)).collect(), self.long[0].clone(), &[0, n].map(|j| (j, self.along(i, j))));
+        let column = |j: usize| Smooth::through((0..=m).map(|i| self.at(i, j)).collect(), self.long[1].clone(), &[0, m].map(|i| (i, self.up(i, j))));
+        let rows: Vec<Option<Smooth>> = (0..=m).map(|i| left[i].contains(&true).then(|| row(i))).collect();
+        let columns: Vec<Option<Smooth>> = (0..=n).map(|j| left.iter().any(|r| r[j]).then(|| column(j))).collect();
         for (i, line) in rows.iter().enumerate() {
-            for j in line.swings() {
+            for j in line.iter().flat_map(Smooth::swings) {
                 beside(i, m).for_each(|i| taken[i][j] = true);
             }
         }
         for (j, line) in columns.iter().enumerate() {
-            for i in line.swings() {
+            for i in line.iter().flat_map(Smooth::swings) {
                 beside(j, n).for_each(|j| taken[i][j] = true);
             }
         }
         for (i, j) in (0..=m).flat_map(|i| (0..=n).map(move |j| (i, j))) {
-            if dot(unit(cross(rows[i].speed(j), columns[j].speed(i))), self.steps.skin.up(self.corner(i, j))) < ALIKE {
+            let (Some(row), Some(column)) = (&rows[i], &columns[j]) else { continue };
+            if dot(unit(cross(row.speed(j), column.speed(i))), self.steps.skin.up(self.corner(i, j))) < ALIKE {
                 beside(i, m).for_each(|i| taken[i][beside(j, n)].fill(true));
             }
         }
