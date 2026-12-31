@@ -59,6 +59,16 @@ const DARKENING: f32 = 0.35;
 /// stay under, and the stops that may be given up for it.
 const CEILING: f32 = 3.0;
 const YIELD: f32 = 1.2;
+/// Whoever takes a picture of a lit table under the night sky exposes for the
+/// table. A room by day is another matter: there the window may burn out. So
+/// where half of the picture is as dark as things of mid grey in the light of
+/// `DARK` lux, not at all at the first number and all the way at the second, the
+/// brightest tenth of the things that would come out above the scene-linear value
+/// `LIT` stays under it; `THINGS` are the shares of the picture from which on they
+/// have a say and all of the say.
+const DARK: [f32; 2] = [4.0, 0.5];
+const LIT: f32 = 1.0;
+const THINGS: [f32; 2] = [0.01, 0.05];
 /// Who takes a picture of the sky exposes for it: the scene-linear value that
 /// its brightest tenth stays under, and the shares of the picture from which
 /// on it has a say and all of the say.
@@ -335,6 +345,9 @@ fn automatic(patches: &[Patch], balance: V3) -> f32 {
     if over > 0.0 {
         ev -= YIELD * (1.0 - (-over / YIELD).exp());
     }
+    let around = at(0.5).max(1e-9) / 0.18 * std::f32::consts::PI;
+    let (say, things) = burnt(patches, ev.exp2());
+    ev -= say * ease(around.log2(), DARK.map(f32::log2)) * ((things / LIT).log2() + ev).max(0.0);
     let (say, sky) = heaven(patches);
     ev -= say * ((sky / HEAVEN).log2() + ev).max(0.0);
     let (say, lamps) = discs(patches, balance, ev.exp2());
@@ -346,6 +359,21 @@ fn automatic(patches: &[Patch], balance: V3) -> f32 {
 fn ease(x: f32, ends: [f32; 2]) -> f32 {
     let k = ((x - ends[0]) / (ends[1] - ends[0])).clamp(0.0, 1.0);
     k * k * (3.0 - 2.0 * k)
+}
+
+/// How much say the things have that would be too bright in a picture exposed
+/// with this `scale`, and the light of their brightest tenth. What tells nothing
+/// of the light on it, a flame or the sky, is none of them.
+fn burnt(patches: &[Patch], scale: f32) -> (f32, f32) {
+    let mut things: Vec<(f32, f32)> = patches.iter().map(|p| (p.light.luma(), p.trust)).filter(|(l, t)| l * scale > LIT && *t > 0.0).collect();
+    things.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let area = things.iter().map(|t| t.1).sum::<f32>();
+    let mut before = 0.0;
+    let tenth = things.iter().find(|t| {
+        before += t.1;
+        before >= 0.1 * area
+    });
+    (ease(area / patches.len() as f32, THINGS), tenth.map_or(0.0, |t| t.0).max(1e-9))
 }
 
 /// How much say the open sky has, and the light of its brightest tenth.
@@ -588,6 +616,28 @@ mod tests {
         };
         let (day, night) = (print(20_000.0), print(0.1));
         assert!((night / day).log2() < -3.0, "{day:?} {night:?}");
+    }
+
+    /// The top of a table in the light of a candle, a tenth of the picture, and the night
+    /// around it. A window of the same size in a room by day may still burn out.
+    #[test]
+    fn a_lit_table_is_not_lost_in_the_night() {
+        let print = |around: f32, there: f32| {
+            let card = |lux: f32| V3::splat(lux / std::f32::consts::PI);
+            let mut f = wall(0.2, card(around));
+            for i in (0..64 * 36).filter(|i| (16..24).contains(&(i / 64)) && (18..46).contains(&(i % 64))) {
+                show(&mut f, i, 0.4, card(there) * 0.4, V3::ZERO);
+            }
+            let scale = meter(std::slice::from_ref(&f), &Look::default()).scale;
+            (scale * f.radiance(0).luma(), scale * f.radiance(20 * 64 + 32).luma())
+        };
+        for (around, there) in [(0.005, 15.0), (0.005, 200.0), (0.1, 15.0)] {
+            let (night, table) = print(around, there);
+            assert!(table > 0.5 && table < 1.1, "{table}");
+            assert!(night < 0.02, "{night}");
+        }
+        let (_, window) = print(100.0, 20_000.0);
+        assert!(window > 3.0, "{window}");
     }
 
     #[test]
