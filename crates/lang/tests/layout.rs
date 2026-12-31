@@ -281,6 +281,9 @@ fn heaps_and_scatterings_lie_where_they_are_told() {
         assert!((m.x - 20.0).abs() < 1.5 && (m.z - 10.0).abs() < 1.5, "{src}: {m:?}");
         assert!(b[1..].iter().all(|b| b.center().y > 2.45), "{src}: {b:?}");
     }
+    // Around what fills the circle, and none is lost.
+    let b = boxes("box 60,2,60\n  box 8,3,8 at 0,0\n  scatter 6 box 1 radius 4", 0);
+    assert!(b.len() == 8 && b[2..].iter().all(|b| b.center().x.hypot(b.center().z) < 12.0), "{b:?}");
     // Next to something, not on it.
     let b = boxes("box 60,2,60\n  cyl 4 9 at 0,0\n  scatter 6 box 1 left of cyl", 0);
     assert!(b[2..].iter().all(|b| b.hi.x < -4.0 && (b.lo.y - 2.0).abs() < 0.01), "{b:?}");

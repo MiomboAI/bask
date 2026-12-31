@@ -375,9 +375,11 @@ fn strew(
         .map(|p| {
             let s = p.bounds.size();
             let r = s.x.max(s.z) * 0.5;
-            for attempt in 0..60 {
+            for attempt in 0..60i32 {
                 let (x, z) = match around {
                     Some((m, (ox, oz))) => {
+                        // Where something else fills the circle, they lie around that.
+                        let m = m * (1.0 + 0.07 * (attempt - 10).max(0) as f32);
                         let (d, a) = (m * rnd().sqrt(), rnd() * std::f32::consts::TAU);
                         (c.x + ox + d * a.cos(), c.z + oz + d * a.sin())
                     }
