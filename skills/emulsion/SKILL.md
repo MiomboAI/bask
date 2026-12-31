@@ -13,15 +13,15 @@ Where there is no ready-built program, the same line builds it with Rust in a fe
 1. `em card` is the language on one page. `em words` lists every thing, material, place and light, `em words mug oak` says what these take, `em example` lists finished films and `em example sunset` prints one.
 2. Write film.em, from the recipe below that comes nearest. Say little: what is left out gets a sensible default.
 3. `em check film.em` after every change says in words what each shot shows. Go on when the last line is `ok`.
-4. `em look film.em --plain --names -o plain.png` paints the shapes of every shot without their light, mostly in a fraction of a second: is everything where it should be? `--views` has the things from four sides with a scale (seen from the corner, what hangs in the air has its shadow apart from it), `--from top` from one, `--cut x` cuts them open.
-5. `em look film.em --quick --size 640 -o look.png` is a sketch with the light too, `--shot 2` of one shot. (Before em 0.2.0: `--spp 1` instead, and nothing plain.) `em look film.em --size 640 --spp 2 -o look.png` is a quick picture. Open it. The first is a draft, never the film. Change, check and look again until
+4. Is everything in its place? `em look film.em --plain --names` shows only shapes, at once, `--views` from four sides.
+5. `em look film.em --quick --size 640` is a sketch of every shot, `--shot 2` of one; `--spp 2` for `--quick` is a picture with specks. (Before em 0.2.0: `--spp 1`, nothing plain.) Open look.png. The first is a draft, never the film. Change, check and look again until
    - what the shot is about is seen first, sharp and large,
    - nothing floats, sticks in something or is cut off by accident,
    - the light comes from a side, with little quite white or black.
 
-   Specks come from `--spp 2`. A landscape can take 80 processor seconds and 4 GB. After eight looks go on and say what is still wrong.
-6. `em hear film.em -o film.wav` writes the sound alone and says what is heard when.
-7. `em render film.em --size 640 -o film.mp4` is a small film with sound: on 4 cores about a minute for each second, so run it in the background. Without `--size` it is full HD, several seconds a frame on 8 cores. One picture: `em look film.em --shot 1 --size 1920 -o shot1.png`.
+   A landscape can take 80 processor seconds and 4 GB. After eight looks go on and say what is still wrong.
+6. `em hear film.em` writes the sound alone and says what is heard when.
+7. `em render film.em --size 640 -o film.mp4` is a small film with sound: on 4 cores about a minute for each second: run it in the background. Without `--size` it is full HD, several seconds a frame on 8 cores. One picture: `em look film.em --shot 1 --size 1920`.
 
 You are done when the check says `ok`, the last look left nothing to change and the render has told how many frames film.mp4 has.
 

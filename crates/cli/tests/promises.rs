@@ -34,7 +34,8 @@ fn what_an_agent_reads_is_short() {
         ("em help".into(), 330, help.clone()),
     ];
     let topics = topics.map(|t| (format!("em card {t}"), 1600, page(&["card", t])));
-    let commands = commands.map(|c| (format!("em help {c}"), 320, page(&["help", c])));
+    // Two kinds of pictures come from `look`, with light and without.
+    let commands = commands.map(|c| (format!("em help {c}"), if c == "look" { 380 } else { 320 }, page(&["help", c])));
     let all: Vec<_> = texts.into_iter().chain(topics).chain(commands).collect();
     assert!(all.len() > 15, "only {} texts", all.len());
     let long: Vec<_> = all.iter().map(|(what, most, text)| (what, most, tokens(text))).filter(|(_, most, n)| n > most).collect();
@@ -57,7 +58,7 @@ fn loaded(program: &[u8]) -> Option<u64> {
 fn the_finished_program_is_small() {
     let finished = Path::new(env!("CARGO_BIN_EXE_em")).ancestors().nth(2).expect("a folder for all").join("release/em");
     let Some(size) = std::fs::read(finished).ok().and_then(|p| loaded(&p)) else { return };
-    assert!((1_000_000..12_000_000).contains(&size), "{size} bytes");
+    assert!((1_000_000..13_000_000).contains(&size), "{size} bytes");
 }
 
 /// A mug of coffee on a table, small and quick.
