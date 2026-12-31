@@ -102,7 +102,7 @@ fn whole(args: &Args, out: &str, format: &Format) -> Result<(), String> {
         size += write(&path, &make(&model))?;
         also = format!(" and {}", path.display());
     }
-    let count = parts(model.placed().count());
+    let count = counted(model.placed().count(), "part");
     say!("{out}{also}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), gauged(&model.bounds().size().to_array()), bytes(size), (format.unit)(&model), without(&besides));
     if !format.joins {
         unsound(&model).iter().for_each(|line| say!("  {line}"));
@@ -119,9 +119,9 @@ fn exact(args: &Args, out: &str) -> Result<(), String> {
         return Err(format!("{out}: {} faces are too many, {} is the most: take one thing with --only NAME, or a .3mf", many(faces), many(FACES)));
     }
     let size = write(Path::new(out), &step(&exact))?;
-    let count = parts(model.placed().count());
+    let count = counted(model.placed().count(), "part");
     let smooth = if smooth > 0 { format!(" and {} free-form", many(smooth)) } else { String::new() };
-    say!("{out}: {count}, {} faces, {} of them round{smooth}, {}, {}; in mm{}", many(faces), many(round), gauged(&model.bounds().size().to_array()), bytes(size), without(&besides));
+    say!("{out}: {count}, {}, {} of them round{smooth}, {}, {}; in mm{}", counted(faces, "face"), many(round), gauged(&model.bounds().size().to_array()), bytes(size), without(&besides));
     unsound(&model).iter().for_each(|line| say!("  {line}"));
     Ok(())
 }
@@ -138,10 +138,10 @@ fn cut(args: &Args, out: &str, drawing: &Drawing) -> Result<(), String> {
     let size = write(Path::new(out), &(drawing.write)(&cut))?;
     let curves: Vec<&Curve> = cut.parts.iter().flat_map(|p| &p.curves).collect();
     let circles = curves.iter().filter(|c| matches!(c, Curve::Circle { .. })).count();
-    let lines = format!("{} outline{}, {circles} of them round", many(curves.len()), if curves.len() == 1 { "" } else { "s" });
+    let lines = format!("{}, {} of them round", counted(curves.len(), "outline"), many(circles));
     let [lo, hi] = cut.bounds();
     let sides = [hi[0] - lo[0], hi[1] - lo[1]].map(|v| v as f32);
-    say!("{out}: {}, {lines}, {}, {}; in mm, cut at {}{}", parts(cut.parts.len()), gauged(&sides), bytes(size), length(at), without(&besides));
+    say!("{out}: {}, {lines}, {}, {}; in mm, cut at {}{}", counted(cut.parts.len(), "part"), gauged(&sides), bytes(size), length(at), without(&besides));
     Ok(())
 }
 
@@ -170,8 +170,9 @@ fn write(path: &Path, made: &[u8]) -> Result<usize, String> {
     Ok(made.len())
 }
 
-fn parts(n: usize) -> String {
-    if n == 1 { "1 part".into() } else { format!("{} parts", many(n)) }
+/// `1 part`, `2,400 parts`
+fn counted(n: usize, of: &str) -> String {
+    format!("{} {of}{}", many(n), if n == 1 { "" } else { "s" })
 }
 
 fn without(besides: &[String]) -> String {

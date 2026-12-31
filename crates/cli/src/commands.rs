@@ -136,9 +136,9 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "save",
         takes: Takes::Two("FILE", "OUT"),
-        does: "what stands in the film at one moment as a model for other programs, or a cut through it, in the format that OUT ends with",
+        does: "what stands in the film at one moment as a model for other programs (.glb .stl .3mf .obj .step and more), or a cut through it as a drawing (.svg .dxf .pdf)",
         options: &[
-            Opt::new("only", NAME, "one thing by the name that em check calls it by, stood upright at the origin, or the place"),
+            Opt::new("only", NAME, "one thing by the name that em check calls it by, as it is there but with its foot at the origin, or the place"),
             Opt::new("cut", HEIGHT, "for .svg, .dxf and .pdf, how far up from the ground, or from the foot of the one thing; otherwise half way up"),
             Opt::new("at", SECOND, "this second of the film, or of the shot if --shot is given; otherwise the middle of the first shot"),
             SHOT,
