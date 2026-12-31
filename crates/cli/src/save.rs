@@ -32,7 +32,7 @@ fn kind(out: &str) -> Result<Kind, String> {
     let exact = (ending == TRUE_FACES).then_some(Kind::Exact);
     model.or(exact).or(DRAWINGS.iter().find(|d| d.ending == ending).map(Kind::Drawing)).ok_or_else(|| {
         let endings = |all: Vec<&str>| all.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" ");
-        format!("{out}: a model ends in {}, one by its true faces in .{TRUE_FACES}, a cut through it in {}", endings(FORMATS.iter().map(|f| f.ending).collect()), endings(DRAWINGS.iter().map(|d| d.ending).collect()))
+        format!("{out}: a model ends in {}, one by its true faces in .{TRUE_FACES}, a cut through it in {}, and a picture of it comes from em look", endings(FORMATS.iter().map(|f| f.ending).collect()), endings(DRAWINGS.iter().map(|d| d.ending).collect()))
     })
 }
 
@@ -199,8 +199,8 @@ mod tests {
         assert!(matches!(kind("a/b.GLB"), Ok(Kind::Model(f)) if f.ending == "glb"));
         assert!(matches!(kind("b.dxf"), Ok(Kind::Drawing(d)) if d.ending == "dxf"));
         assert!(matches!(kind("c.step"), Ok(Kind::Exact)));
-        for wrong in ["mug", "mug.blend"] {
-            assert!(kind(wrong).err().is_some_and(|e| [".glb .gltf", ".step", ".svg .dxf .pdf"].iter().all(|w| e.contains(w))), "{wrong}");
+        for wrong in ["mug", "mug.blend", "mug.png"] {
+            assert!(kind(wrong).err().is_some_and(|e| [".glb .gltf", ".step", ".svg .dxf .pdf", "em look"].iter().all(|w| e.contains(w))), "{wrong}");
         }
     }
 }
