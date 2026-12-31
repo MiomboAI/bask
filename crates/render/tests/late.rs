@@ -9,7 +9,7 @@ use common::{item, material};
 use flight::*;
 use em_base::{par, v3, Xf, V3};
 use em_geo::shapes;
-use em_render::late::{Gate, LIGHT};
+use em_render::late::{bytes, Gate, LIGHT};
 use em_render::{render, Settings, ShotCache};
 use em_scene::*;
 
@@ -239,4 +239,21 @@ fn on_and_off_are_all_there_is() {
         again.go_to(k, &mut late);
         assert!([false, true].map(|off| whole(&late.moment(off))) == moments[k], "moment {k}");
     }
+}
+
+/// `em check` says how much memory a flight takes up at most: no less than its light does
+/// where there is some of every kind, as with daylight on glass, and not much more either.
+#[test]
+fn light_takes_no_more_room_than_is_foretold() {
+    let (light, lamp) = bulb(v3(25.0, 20.0, 0.0), 1.0);
+    let glass = material(&[(Slot::Rough, 0.1), (Slot::Clear, 1.0)], |m| m.interior = Some(Medium::VACUUM));
+    let ball = item(at(shapes::sphere(9.0, 64), v3(0.0, 9.0, 0.0)), glass, 2);
+    let glazed = material(&[(Slot::ColorR, 0.6), (Slot::ColorG, 0.6), (Slot::ColorB, 0.6), (Slot::Rough, 0.15)], |_| {});
+    let floor = item(shapes::plane(60.0, 60.0), glazed, 1);
+    let env = Env::Sky(Sky { sun: v3(0.6, 0.7, -0.3).norm(), ..Sky::default() });
+    let camera = camera(v3(0.0, 45.0, 60.0), V3::ZERO, V3::Y);
+    let scene = Scene { items: vec![floor, ball, lamp], lights: vec![light], camera, env, ..Scene::default() };
+    let g = gate(&scene, 0.02, 1000);
+    let (size, told) = (shoot(&scene, &set(32, 32, 16), &g).size(), bytes(32 * 32, 1000));
+    assert!((size..size * 5 / 4).contains(&told), "{told} bytes are said, and it is {size}");
 }

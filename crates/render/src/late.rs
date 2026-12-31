@@ -30,9 +30,10 @@ const BOUNCES: u32 = 64;
 /// Bytes that light without an edge may take up, if there were some of every kind
 /// everywhere. If it needs more, it is told in steps of two pictures, or four.
 const ROOM: usize = 8_000_000_000;
-/// What a pixel takes up beside that, bytes: 1885 in a kitchen and 1941 with haze in it,
-/// by what 1920x1080 took more than 960x540. The scene comes on top.
-const PIXEL: usize = 1950;
+/// What a pixel takes up beside that, bytes: up to 1941 for the picture and its filter, by
+/// what a kitchen in haze took more at 1920x1080 than at 960x540, and up to 270 for light
+/// that has an edge. The scene comes on top.
+const PIXEL: usize = 2220;
 
 /// When pictures are taken.
 #[derive(Clone, Debug)]
@@ -80,11 +81,10 @@ fn bundled(pixels: usize, pictures: usize) -> Bundles {
     Bundles::new(pictures, each)
 }
 
-/// Bytes that so many pictures of a size take up at most, if there is `haze` and if
-/// not.
-pub fn bytes(pixels: usize, pictures: usize, haze: bool) -> usize {
-    let kinds = if haze { KINDS } else { KINDS - 1 };
-    pixels * (PIXEL + bundled(pixels, pictures).places() * kinds * size_of::<u32>())
+/// Bytes that so many pictures of a size take up at most. There may be light of every kind
+/// without haze too: daylight in a window pane counts as seen straight.
+pub fn bytes(pixels: usize, pictures: usize) -> usize {
+    pixels * (PIXEL + bundled(pixels, pictures).places() * KINDS * size_of::<u32>())
 }
 
 /// Nanoseconds that light takes to the lens from the lamp nearest to it, with

@@ -43,8 +43,8 @@ impl Flown {
 
     /// Fail if so many pictures of a size need more memory than there is, before hours of
     /// work have gone into them.
-    pub fn has_room(pixels: usize, pictures: usize, haze: bool) -> Result<(), String> {
-        let bytes = late::bytes(pixels, pictures, haze);
+    pub fn has_room(pixels: usize, pictures: usize) -> Result<(), String> {
+        let bytes = late::bytes(pixels, pictures);
         let none = |_| format!("light on its way takes up to {:.1} GB of memory at this size, and there is not so much: a smaller --size or a shorter shot takes less", bytes as f32 * 1e-9);
         Vec::<u8>::new().try_reserve_exact(bytes).map_err(none)
     }

@@ -36,7 +36,7 @@ pub fn check(args: &Args) -> Result<(), String> {
         say!("{when}: {}", taken(&v.scene));
         say!("  light: {}", light(&v.lighting));
         if let Some(flight) = stage.flight().map_err(|e| source.report(e))? {
-            say!("  {}; {}", under_way(&flight), memory((film.w, film.h), film.frames(s), v.scene.haze.is_some()));
+            say!("  {}; {}", under_way(&flight), memory((film.w, film.h), film.frames(s)));
             if let Some(c) = never_seen(&flight, &v.scene, film.shots[s].dur) {
                 said.insert(format!("{when}: {c}"));
                 say!("! {c}");
@@ -104,8 +104,8 @@ fn under_way(f: &Flight) -> String {
 }
 
 /// `up to 1.2 GB of memory at 960x540`: all pictures of such a shot are made at once.
-fn memory((w, h): (usize, usize), frames: usize, haze: bool) -> String {
-    format!("up to {} GB of memory at {w}x{h}", few_digits(late::bytes(w * h, frames, haze) as f32 * 1e-9))
+fn memory((w, h): (usize, usize), frames: usize) -> String {
+    format!("up to {} GB of memory at {w}x{h}", few_digits(late::bytes(w * h, frames) as f32 * 1e-9))
 }
 
 /// Why nobody sees light on its way in a shot of `dur` seconds.
@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(of(&format!("{lamp}\n  flight 1ns off after .5s")), None);
         assert!(of(&format!("{lamp}\n  flight 1ns off after 9s")).unwrap().contains("the lamps go out at 9 s, and by then the shot of 1 s is over"));
         assert!(of("void\nball 3\nsun up 40 left\nshot 1s 50mm on ball\n  flight 1ns").unwrap().contains("no lamp"));
-        assert_eq!(memory((960, 540), 1080, true), "up to 7.7 GB of memory at 960x540");
+        assert_eq!(memory((960, 540), 1080), "up to 7.9 GB of memory at 960x540");
     }
 
     #[test]

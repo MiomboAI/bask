@@ -138,7 +138,7 @@ impl<'a> Take<'a> {
         let scene = stage.scene(0).map_err(|e| source.report(e))?;
         let times: Vec<f32> = frames.clone().map(|f| f as f32 / film.fps).collect();
         let set = Settings { w, h, seed: 1, ..Settings::default() }.with_paths(spp.unwrap_or(PATHS).max(1.0));
-        Flown::has_room(w * h, times.len(), scene.haze.is_some())?;
+        Flown::has_room(w * h, times.len())?;
         let mut flown = Flown::new(&scene, flight, &times, (all, film.fps), &mut ShotCache::exact(Some(still)), &set, clock);
         for (k, (f, letters)) in frames.zip(letters).enumerate() {
             let look = clock.time("scene", || stage.look(f)).map_err(|e| source.report(e))?;
