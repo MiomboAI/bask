@@ -538,7 +538,8 @@ all light in it knows best what belongs together: it tells the weights, once, an
 every moment goes through the same ones. Light that few paths find is first brought down
 to what the pixels around it have (as `outlier` does it for other pictures), and how
 unsure a pixel is these tell too: one that found nothing seems to be sure of it, and
-would stay a dark stain. Light straight from a lamp does not go
+would stay a dark stain. A pixel on an outline keeps its own light, a part of both sides,
+as far as it is sure of it, or outlines would be stairs. Light straight from a lamp does not go
 through it moment by moment. Only the end of it does, when all has come, by as much as
 its paths differ: with thirty lamps in a room every pixel has asked others. Which part
 of that is there by now a pixel tells from its own paths, so edges do not move. And

@@ -62,8 +62,11 @@ const FACING: f32 = 48.0;
 const NEAR: f32 = 0.01;
 /// Pixels on an outline show a little of what is on both sides of it and are like
 /// none of their neighbours. When these are clean, so many more rounds give such a
-/// pixel the light of those that it is most like.
+/// pixel the light of those that it is most like, as far as it is not sure of its own:
+/// what it differs from them by counts as noise up to `UNSURE` deviations. If it were
+/// always that of one side the outline would be a stair.
 const MENDED: usize = 2;
+const UNSURE: f32 = 2.0;
 /// A pixel is one of those if a smaller share of the eight around it is like it.
 /// Along a straight outline those next to it have three.
 const KIN: f32 = 0.3;
@@ -153,14 +156,15 @@ impl Sieve {
     }
 
     /// A moment made clean, with the lamps going on or `off`. No light can have come to or
-    /// gone from what the pixels show that still wait for it.
-    pub fn clean(&self, now: &Moment, off: bool, waits: impl Fn(usize) -> bool + Sync) -> Vec<V3> {
+    /// gone from what the pixels show that still wait for it. Where nothing is known of that
+    /// there is nothing that light with an edge could fall on.
+    pub fn clean(&self, now: &Moment, off: bool, waits: impl Fn(usize) -> Option<bool> + Sync) -> Vec<V3> {
         let mut sum = now[Kind::Apart as usize].clone();
         for (k, mesh) in self.kinds.iter().enumerate().filter_map(|(k, m)| Some((k, m.as_ref()?))) {
             let light = mesh.filter(planes(&now[k]), self.w, self.h);
             par::chunks_mut(&mut sum, self.w, |y, row| {
                 for (s, i) in row.iter_mut().zip(y * self.w..) {
-                    let before = self.before[k].as_ref().filter(|_| waits(i));
+                    let before = self.before[k].as_ref().filter(|_| waits(i) == Some(true));
                     *s += mesh.lit(before.unwrap_or(&light), i);
                 }
             });
@@ -168,7 +172,7 @@ impl Sieve {
         for ([all, clean], now) in self.edges.iter().zip(&now[Kind::BodyEdge as usize..]).filter(|(e, _)| !e[0].is_empty()) {
             // A pixel that has found nothing at all but gets some from its neighbours gets
             // that as soon as it can.
-            let none = |i: usize| if waits(i) == off { 1.0 } else { 0.0 };
+            let none = |i: usize| if waits(i) == Some(off) { 1.0 } else { 0.0 };
             let part = |now: f32, all: f32, i: usize| if all > 0.0 { now / all } else { none(i) };
             par::chunks_mut(&mut sum, self.w, |y, row| {
                 for (s, i) in row.iter_mut().zip(y * self.w..) {
@@ -261,6 +265,8 @@ impl Mesh {
         }
         // A spark knows best how unsure it is.
         var.iter_mut().zip(&own).for_each(|(v, own)| *v = v.max(*own));
+        // On an outline that is not told by pixels like it, for there are none.
+        let doubt = even(&var, w, h);
         let mut met = planes(met);
         let mut rounds = vec![];
         // What is black says little, and that loudly.
@@ -278,20 +284,24 @@ impl Mesh {
             };
             let mend = |x: usize, y: usize, row: &mut [f32]| {
                 let i = y * w + x;
-                row[TAPS / 2 * w + x] = 1.0 - guides.lone[i];
+                row[TAPS / 2 * w + x] = 1.0;
                 if guides.lone[i] == 0.0 {
                     return;
                 }
                 let others = || around(x, y, step, w, h).filter(|n| n.tap != TAPS / 2);
                 let off = |n: &Next| guides.apart(i, n.at, n.off);
                 let least = others().map(|n| off(&n)).fold(f32::INFINITY, f32::min).max(1e-3);
-                let mut sum = 1e-9;
+                let (mut sum, mut light) = (1e-9, 0.0);
                 others().for_each(|n| {
                     let v = n.near * trust(n.at) * (1.05 - guides.lone[n.at]) * (-off(&n) / least).exp();
                     row[n.tap * w + x] = v;
                     sum += v;
+                    light += v * now[n.at];
                 });
-                others().for_each(|n| row[n.tap * w + x] *= guides.lone[i] / sum);
+                let far = (now[i] - light / sum).powi(2);
+                let part = guides.lone[i] * (UNSURE.powi(2) * doubt[i] / far.max(1e-30)).min(1.0);
+                row[TAPS / 2 * w + x] = 1.0 - part;
+                others().for_each(|n| row[n.tap * w + x] *= part / sum);
             };
             let weights = par::map(h, |y| {
                 let mut row = vec![0.0; TAPS * w];
@@ -428,7 +438,7 @@ mod tests {
         let none = || vec![V3::ZERO; n];
         let of = |body: Vec<V3>, apart: Vec<V3>| -> Moment { [vec![], body, vec![], apart, none(), none()] };
         let sieve = Sieve::new(&f, &of(noisy.clone(), edge.clone()), &[vec![0.0; n], vec![0.0; n]], &of(none(), none()));
-        let clean_now = |now: &Moment| sieve.clean(now, false, |_| false);
+        let clean_now = |now: &Moment| sieve.clean(now, false, |_| Some(false));
         assert!(clean_now(&of(none(), edge.clone())) == edge);
         let all = clean_now(&of(noisy.clone(), none()));
         let off = |a: &[V3]| (a.iter().zip(&clean).map(|(a, b)| (a.x / b.x - 1.0).powi(2)).sum::<f32>() / n as f32).sqrt();
@@ -445,10 +455,10 @@ mod tests {
         // comes from there. Or they go out, and there it is as it was.
         let left = |i: usize| i % W < 12;
         let pick = |of: bool| noisy.iter().enumerate().map(|(i, c)| if left(i) == of { *c } else { V3::ZERO }).collect::<Vec<_>>();
-        let on = sieve.clean(&of(pick(true), none()), false, |i| !left(i));
+        let on = sieve.clean(&of(pick(true), none()), false, |i| Some(!left(i)));
         assert!((0..n).all(|i| left(i) != (on[i] == V3::ZERO)), "light runs ahead");
         let sieve = Sieve::new(&f, &of(noisy.clone(), edge.clone()), &[vec![0.0; n], vec![0.0; n]], &of(noisy.clone(), none()));
-        let out = sieve.clean(&of(pick(false), none()), true, |i| !left(i));
+        let out = sieve.clean(&of(pick(false), none()), true, |i| Some(!left(i)));
         assert!((0..n).all(|i| left(i) || out[i] == all[i]), "it goes out too soon");
     }
 
@@ -464,14 +474,25 @@ mod tests {
         let var: Vec<f32> = clean.iter().map(|c| 3.0 * (0.25 * c.x).powi(2)).collect();
         let none = || vec![V3::ZERO; n];
         let of = |edge: Vec<V3>| -> Moment { [vec![], vec![], vec![], none(), edge, none()] };
-        let sieve = Sieve::new(&f, &of(noisy.clone()), &[var, vec![0.0; n]], &of(none()));
+        let sieve = Sieve::new(&f, &of(noisy.clone()), &[var.clone(), vec![0.0; n]], &of(none()));
         let has = |i: usize| i % W + i / W < 30;
-        let now = sieve.clean(&of(noisy.iter().enumerate().map(|(i, c)| if has(i) { *c } else { V3::ZERO }).collect()), false, |_| false);
+        let now = sieve.clean(&of(noisy.iter().enumerate().map(|(i, c)| if has(i) { *c } else { V3::ZERO }).collect()), false, |_| Some(false));
         assert!((0..n).all(|i| has(i) != (now[i] == V3::ZERO)), "an edge has moved");
         let off = |a: &[V3], lit: bool| {
             let some: Vec<usize> = (0..n).filter(|i| has(*i) && shadow(*i) != lit && !(18..22).contains(&(i / W))).collect();
             (some.iter().map(|i| (a[*i].x / clean[*i].x - 1.0).powi(2)).sum::<f32>() / some.len() as f32).sqrt()
         };
+        // A pixel that shows nothing but a lamp has none of it, neither before it comes nor
+        // after, though all around it have some.
+        let lamp = 10 * W + 10;
+        let holed: Vec<V3> = noisy.iter().enumerate().map(|(i, c)| if i == lamp { V3::ZERO } else { *c }).collect();
+        let sieve = Sieve::new(&f, &of(holed.clone()), &[var, vec![0.0; n]], &of(none()));
+        for (now, waits) in [(none(), true), (holed, false)] {
+            for off in [false, true] {
+                let seen = sieve.clean(&of(now.clone()), off, |i| (i != lamp).then_some(waits))[lamp];
+                assert!(seen == V3::ZERO, "{seen:?} around a lamp, waiting: {waits}");
+            }
+        }
         for lit in [true, false] {
             assert!(off(&now, lit) < 0.2 * off(&noisy, lit), "{} after {}, lit: {lit}", off(&now, lit), off(&noisy, lit));
         }
@@ -490,7 +511,7 @@ mod tests {
         let none = || vec![V3::ZERO; n];
         let of = |body: Vec<V3>| -> Moment { [vec![], body, vec![], none(), none(), none()] };
         let sieve = Sieve::new(&f, &of(noisy.clone()), &[vec![0.0; n], vec![0.0; n]], &of(none()));
-        let all = sieve.clean(&of(noisy), false, |_| false);
+        let all = sieve.clean(&of(noisy), false, |_| Some(false));
         let [left, right] = [true, false].map(|left| {
             let of: Vec<f32> = (0..n).filter(|i| (i % W < W / 2) == left).map(|i| all[i].x / clean[i].x).collect();
             let mean = of.iter().sum::<f32>() / of.len() as f32;
@@ -500,5 +521,47 @@ mod tests {
         for (mean, most) in [left, right] {
             assert!((0.8..1.1).contains(&mean) && most < 0.4, "{mean} on average, and up to {most} off that");
         }
+    }
+
+    /// A wall ends before another that is lit more brightly, and pixels show a part of both.
+    /// They stay between the two as they are, or the outline would be a stair. Those that
+    /// have found nothing where others have are no dark dots.
+    #[test]
+    fn outlines_are_no_stairs() {
+        let n = W * H;
+        let cover = |i: usize| (W as f32 / 2.0 + (i / W) as f32 * 0.3 - (i % W) as f32).clamp(0.0, 1.0);
+        let between = |i: usize, a: f32, b: f32| a * cover(i) + b * (1.0 - cover(i));
+        let mut f = Frame::new(W, H);
+        for i in 0..n {
+            f.guides.normal[i] = V3::new(cover(i), 0.0, 1.0 - cover(i));
+            f.guides.depth[i] = between(i, 5.0, 5.6);
+            (f.guides.body[i], f.lit[0].met[i]) = (V3::splat(0.5), V3::splat(0.5));
+        }
+        let clean = |i: usize| between(i, 0.3, 1.0);
+        let mixed: Vec<usize> = (0..n).filter(|i| (0.1..0.9).contains(&cover(*i)) && (3..H - 3).contains(&(i / W))).collect();
+        let none = || vec![V3::ZERO; n];
+        let of = |kind: Kind, light: &[V3]| -> Moment {
+            let mut m = [vec![], none(), vec![], none(), none(), none()];
+            m[kind as usize] = light.to_vec();
+            m
+        };
+        let sieved = |f: &mut Frame, kind: Kind, light: &[V3], var: Vec<f32>| {
+            let noise = if kind == Kind::Body { f.lit[0].var = var; vec![0.0; n] } else { f.lit[0].var = vec![0.0; n]; var };
+            Sieve::new(f, &of(kind, light), &[noise, vec![0.0; n]], &of(Kind::Body, &none())).clean(&of(kind, light), false, |_| Some(false))
+        };
+        for kind in [Kind::Body, Kind::BodyEdge] {
+            let light: Vec<V3> = (0..n).map(|i| V3::splat(clean(i) * (1.0 + 0.05 * (2.0 * unit(combine(6, i as u32)) - 1.0)))).collect();
+            // What chance and the two sides make of 256 paths.
+            let var = (0..n).map(|i| 3.0 * ((0.03 * clean(i)).powi(2) + cover(i) * (1.0 - cover(i)) * 0.49 / 256.0)).collect();
+            let out = sieved(&mut f, kind, &light, var);
+            let off = mixed.iter().map(|i| (out[*i].x - clean(*i)).abs()).sum::<f32>() / mixed.len() as f32;
+            assert!(off < 0.05, "{kind:?}: {off} on average for .7 from side to side");
+        }
+        let lucky = |i: usize| unit(combine(7, i as u32)) < 0.35;
+        let light: Vec<V3> = (0..n).map(|i| V3::splat(if lucky(i) { clean(i) / 0.35 } else { 0.0 })).collect();
+        let var = light.iter().map(|c| 3.0 * c.x.powi(2)).collect();
+        let out = sieved(&mut f, Kind::Body, &light, var);
+        let least = mixed.iter().map(|i| out[*i].x).fold(f32::INFINITY, f32::min);
+        assert!(least > 0.2, "{least} where the darker side has .3");
     }
 }

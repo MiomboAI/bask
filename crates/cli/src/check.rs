@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(of(&format!("{lamp}\n  flight 1ns off after .5s")), None);
         assert!(of(&format!("{lamp}\n  flight 1ns off after 9s")).unwrap().contains("the lamps go out at 9 s, and by then the shot of 1 s is over"));
         assert!(of("void\nball 3\nsun up 40 left\nshot 1s 50mm on ball\n  flight 1ns").unwrap().contains("no lamp"));
-        assert_eq!(memory((960, 540), 1080, true), "up to 7.6 GB of memory at 960x540");
+        assert_eq!(memory((960, 540), 1080, true), "up to 7.7 GB of memory at 960x540");
     }
 
     #[test]

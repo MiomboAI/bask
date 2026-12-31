@@ -30,8 +30,9 @@ const BOUNCES: u32 = 64;
 /// Bytes that light without an edge may take up, if there were some of every kind
 /// everywhere. If it needs more, it is told in steps of two pictures, or four.
 const ROOM: usize = 8_000_000_000;
-/// What a pixel takes up beside that, bytes: by measurement.
-const PIXEL: usize = 1600;
+/// What a pixel takes up beside that, bytes: 1885 in a kitchen and 1941 with haze in it,
+/// by what 1920x1080 took more than 960x540. The scene comes on top.
+const PIXEL: usize = 1950;
 
 /// When pictures are taken.
 #[derive(Clone, Debug)]
@@ -285,10 +286,12 @@ impl Late {
     }
 
     /// Is pixel `i` still as it was before anything `came`, but for lamps that are seen
-    /// themselves, and haze?
+    /// themselves, and haze? Nobody knows if it shows no surface that a lamp could light,
+    /// but only the lamp itself.
     #[inline(always)]
-    pub fn waits(&self, i: usize, came: &Came) -> bool {
-        self.first[i] as usize > came.steps
+    pub fn waits(&self, i: usize, came: &Came) -> Option<bool> {
+        let first = self.first[i] as usize;
+        (first > 0).then(|| first > came.steps)
     }
 
     /// Add the light with an edge that is kept in `places`, and of the other such shares

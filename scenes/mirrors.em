@@ -14,10 +14,10 @@ def barelamp cord=120 : rubber
 def between : paint color=#dcd2bd
   box 340,4,300 round 0 tile square=30 color=#7d5644 at 0,-4,110
   box 340,4,300 round 0 paint color=#e6e3dc at 0,250,110
-  box 310,250,10 round 0 at 0,0,-5
-  box 310,250,10 round 0 at 0,0,230
-  box 10,250,235 round 0 paint color=#e6e0d2 at -160,0,112
-  box 10,250,235 round 0 paint color=#e6e0d2 at 160,0,112
+  box 330,260,10 round 0 at 0,-5,-5
+  box 330,260,10 round 0 at 0,-5,230
+  box 10,260,250 round 0 paint color=#e6e0d2 at -160,-5,112
+  box 10,260,250 round 0 paint color=#e6e0d2 at 160,-5,112
   box 92,98,3 round .4 oak at 4,74,1.6
   box 84,90,.6 round 0 mirror at 4,78,3.4
   box 150,128,3 round .4 oak at 10,62,217
