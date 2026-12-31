@@ -155,11 +155,12 @@ fn between(r: Fx8, [from, to]: [f32; 2]) -> Fx8 {
 }
 
 /// Means around every pixel, as far as the first `reach` says. The others are for
-/// pictures of half the size, and of half of that.
+/// pictures of half the size, and of half of that. What lies beyond the edges is as if
+/// mirrored: sums that belong together would no longer if each went on by itself.
 fn widely(p: Plane, reach: &[Plane]) -> Plane {
     let (here, smaller) = reach.split_first().expect("one for every size");
-    let p = &p.leaning();
-    let wide = (!smaller.is_empty()).then(|| widely(p.half(), smaller).leaning().twice(p.w, p.h));
+    let p = &p.mirrored();
+    let wide = (!smaller.is_empty()).then(|| widely(p.half(), smaller).mirrored().twice(p.w, p.h));
     let [out] = plane::eights(p.w, p.h, |x, y| {
         let r = here.load(x, y);
         let Some(wide) = &wide else { return [mean(p, r, x, y)] };

@@ -460,6 +460,26 @@ mod tests {
         }
     }
 
+    /// A dark wall with bright patches, far out of focus, more of them the further down,
+    /// and one of the two in brighter light: how light goes with reflectance is told by
+    /// sums over many pixels, next to the edge of the picture as well as in its middle.
+    #[test]
+    fn light_is_as_well_known_at_the_edge_of_a_picture() {
+        let far = Far::of(&count(|_| 40.0)).expect("all of it");
+        let met = [0.012, 1.0];
+        let mix = |[a, b]: [f32; 2], s: f32| a + (b - a) * s;
+        for (more, lamps) in [(0.3, [2.0, 1.0]), (0.1, [3.0, 1.0]), (0.1, [1.0, 3.0])] {
+            let lit = [met[0] * lamps[0], met[1] * lamps[1]];
+            let share = |i: usize| 0.02 + more * (i / W) as f32 / H as f32;
+            let some = |i: usize| (0..N).filter(|n| Rng::new((i * N + n) as u32 + 1).f() < share(i)).count() as f32 / N as f32;
+            let [light, met_there, there] = [colour(W, H, |i| V3::splat(mix(lit, some(i)))), colour(W, H, |i| V3::splat(mix(met, some(i)))), colour(W, H, |i| V3::splat(mix(met, share(i))))];
+            let out = even(&light, &met_there, &count(|_| 0.0), &count(|_| N as f32), &there, Some(&far));
+            let off = |i: usize| (out.pixel(i).x * mix(met, share(i)) / mix(lit, share(i)) - 1.0).powi(2);
+            let edge = ((0..2 * W).chain(W * (H - 2)..W * H).map(off).sum::<f32>() / (4 * W) as f32).sqrt();
+            assert!(edge < 0.004, "off by {edge} at the edge under {lamps:?}");
+        }
+    }
+
     /// Leaves finer than a pixel, in the sun before a dark wood: every pixel
     /// has its own share of them, and many glances tell it better than the few
     /// paths that bring light.

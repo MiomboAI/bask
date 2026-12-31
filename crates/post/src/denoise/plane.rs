@@ -160,6 +160,26 @@ impl Plane {
         }
     }
 
+    /// With margins that mirror the picture. What is told by several planes together, as sums
+    /// and the products of the same samples are, stays true of samples there.
+    pub fn mirrored(mut self) -> Plane {
+        let (w, h, stride) = (self.w, self.h, self.stride);
+        let ends = |first: usize, n: usize, apart: usize| (1..=MARGIN).flat_map(move |d| {
+            let inside = (d - 1).min(n - 1) * apart;
+            let last = first + (n - 1) * apart;
+            [(first - d * apart, first + inside), (last + d * apart, last - inside)]
+        });
+        for y in 0..h {
+            for (to, from) in ends(self.index(0, y as isize), w, 1) {
+                self.data[to] = self.data[from];
+            }
+        }
+        for (to, from) in ends(MARGIN * stride, h, stride) {
+            self.data.copy_within(from..from + stride, to);
+        }
+        self
+    }
+
     /// Mean over the `2 r + 1` square around every pixel.
     pub fn blur(&self, r: isize) -> Plane {
         let k = 1.0 / ((2 * r + 1) * (2 * r + 1)) as f32;
@@ -394,6 +414,18 @@ mod tests {
         assert_eq!(p.at(-m, -m), 0.0);
         assert_eq!(p.at(w as isize + m - 1, 2), (2 * w + w - 1) as f32);
         assert_eq!(p.load(9, h as isize + m - 1).to_array()[3..], [(w * h - 1) as f32; 5]);
+    }
+
+    #[test]
+    fn a_mirrored_margin_has_what_lies_inside() {
+        for (w, h) in [(40, 24), (13, 5), (1, 1)] {
+            let p = Plane::from_fn(w, h, |i| i as f32).mirrored();
+            let back = |v: isize, n: usize| (if v < 0 { -1 - v } else if v >= n as isize { 2 * n as isize - 1 - v } else { v }).clamp(0, n as isize - 1) as usize;
+            let m = MARGIN as isize;
+            for (x, y) in (-m..h as isize + m).flat_map(|y| (-m..w as isize + m).map(move |x| (x, y))) {
+                assert_eq!(p.at(x, y), (back(y, h) * w + back(x, w)) as f32, "{x}, {y} of {w}x{h}");
+            }
+        }
     }
 
     #[test]
