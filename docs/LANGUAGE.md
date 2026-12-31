@@ -275,11 +275,12 @@ EXPR(p,t)`, with `nits 9000` a flame.
 `nut`, for other programs. Names, materials and copies are in `.glb .gltf .usda .usdz
 .dae .x3d .wrl`; in millimetres with z up for printers are `.3mf .stl .amf`; `.obj
 .ply .off` are the plain ones, and `.vox` is made of small cubes. A thing that is
-closed is closed there, corner to corner; solids that stand in each other, as a handle
-does in its mug, are told and not joined. In `.step`, for programs that construct
-things, a round hole is one cylinder and a bent wire one smooth face. `--cut 3cm` draws
-the outlines of what is there 3 cm up: in `.svg .dxf` for a machine that cuts, where a
-round hole is a circle, and in `.pdf` for paper, as large as they are.
+closed is closed there, corner to corner; you are told what is not closed, and of
+solids that stand in each other, as a handle does in its mug: they are not joined. In
+`.step`, for programs that construct things, a round hole is one cylinder and a bent
+wire one smooth face. `--cut 3cm` draws the outlines of what is there 3 cm up: in `.svg
+.dxf` for a machine that cuts, where a round hole is a circle, and in `.pdf` for paper,
+as large as they are.
 
 ## materials
 

@@ -105,7 +105,7 @@ fn whole(args: &Args, out: &str, format: &Format) -> Result<(), String> {
     let count = parts(model.placed().count());
     say!("{out}{also}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), gauged(&model.bounds().size().to_array()), bytes(size), (format.unit)(&model), without(&besides));
     if !format.joins {
-        overlaps(&model).iter().for_each(|line| say!("  {line}"));
+        unsound(&model).iter().for_each(|line| say!("  {line}"));
     }
     Ok(())
 }
@@ -122,7 +122,7 @@ fn exact(args: &Args, out: &str) -> Result<(), String> {
     let count = parts(model.placed().count());
     let smooth = if smooth > 0 { format!(" and {} free-form", many(smooth)) } else { String::new() };
     say!("{out}: {count}, {} faces, {} of them round{smooth}, {}, {}; in mm{}", many(faces), many(round), gauged(&model.bounds().size().to_array()), bytes(size), without(&besides));
-    overlaps(&model).iter().for_each(|line| say!("  {line}"));
+    unsound(&model).iter().for_each(|line| say!("  {line}"));
     Ok(())
 }
 
@@ -150,15 +150,18 @@ fn beside(out: &str, model: &Model, ending: &str) -> PathBuf {
     Path::new(out).with_file_name(format!("{}.{ending}", model.name))
 }
 
-/// Which things are not one solid each, so that others add up too much volume.
-fn overlaps(model: &Model) -> Vec<String> {
+/// Which things are not one solid each: those that stand in themselves, of which
+/// others add up too much volume, and those that are open and have none.
+fn unsound(model: &Model) -> Vec<String> {
     let all = model.overlaps();
     let line = |(name, o): &(&str, Overlap)| {
         let how = if o.solids > 0 { format!("{} solids stand in each other", many(o.solids)) } else { "goes through itself".into() };
         format!("{name}: {how}, {} too much volume", percent(o.more / o.filled))
     };
     let more = all.len().saturating_sub(SAID);
-    all.iter().take(SAID).map(line).chain((more > 0).then(|| format!("and {} more", many(more)))).collect()
+    let open: Vec<String> = model.open().into_iter().map(String::from).collect();
+    let open = (!open.is_empty()).then(|| format!("not closed: {}", few(&open)));
+    all.iter().take(SAID).map(line).chain((more > 0).then(|| format!("and {} more", many(more)))).chain(open).collect()
 }
 
 /// How large is it then?
@@ -196,13 +199,14 @@ mod tests {
         let told = |text: &str| {
             let film = Film::compile(&format!("void\n{text}\nshot 1s")).unwrap();
             let mut there = film.stage(0, Cache::default()).unwrap();
-            overlaps(&Model::new("it", &there.things(0.0).unwrap().all(MOST).0, 0.0))
+            unsound(&Model::new("it", &there.things(0.0).unwrap().all(MOST).0, 0.0))
         };
         // The second gear is the first once more, and the nut is one solid.
         assert_eq!(told("mug\ngear at 20\ngear at 40\nnut at 60"), ["gear: 8 solids stand in each other, 7.7% too much volume", "mug: 2 solids stand in each other, 0.31% too much volume"]);
         assert_eq!(told("spring"), ["spring: goes through itself, 1% too much volume"]);
         let many: String = (0..7).map(|k| format!("gear r {} at {}\n", k + 3, 30 * k)).collect();
         assert_eq!(told(&many)[5..], ["and 2 more"]);
+        assert_eq!(told("ball 3\npen at 20\npen at 30\nlemon half at 40"), ["not closed: pen, lemon"]);
     }
 
     /// Readers look for the one that the other names, and that has no spaces.
