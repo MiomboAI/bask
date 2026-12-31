@@ -5,6 +5,7 @@ use crate::ast::Span;
 use crate::build::Builder;
 use crate::error::{err, Result};
 use crate::group::Group;
+use crate::material::MatRef;
 use crate::prims::D;
 use crate::value::Val;
 use em_base::{color, hash, v3, Aabb, Xf, V3};
@@ -50,6 +51,8 @@ pub fn white(kelvin: f32) -> V3 {
 
 impl Builder<'_> {
     pub(crate) fn lamp(&mut self, l: &'static Lamp, got: &Got, at: Span) -> Result<Group> {
+        // What it is made of shows only while it is out, and that it is not in most pictures.
+        let body = got.mat.clone().unwrap_or_else(|| MatRef::named("opal"));
         let num = |n: &str| {
             let d = l.params.iter().find(|p| p.0 == n).map_or(0.0, |p| if let D::Num(d) = p.1 { d } else { 0.0 });
             got.vals.get(n).and_then(|v| v.num()).unwrap_or(d)
@@ -77,7 +80,7 @@ impl Builder<'_> {
                     m.transform(&Xf::translate(v3(0.0, r, 0.0)));
                     Ok(m)
                 };
-                self.emitter(hash::combine64(1, r.to_bits() as u64), mesh, Light::new(shape, emit), num("hidden") > 0.0, at)
+                self.emitter(&body, hash::combine64(1, r.to_bits() as u64), mesh, Light::new(shape, emit), num("hidden") > 0.0, at)
             }
             "panel" => {
                 let s = size()?;
@@ -95,7 +98,7 @@ impl Builder<'_> {
                 let key = [w.to_bits(), h.to_bits(), round as u32].iter().fold(2, |k, b| hash::combine64(k, *b as u64));
                 let shape = if round { LightShape::Disc { c, n: V3::Z, r } } else { LightShape::Rect { c, u, v } };
                 let light = Light { focus: num("focus"), fade: num("fade"), ..Light::new(shape, emit) };
-                self.emitter(key, mesh, light, num("hidden") > 0.0, at)
+                self.emitter(&body, key, mesh, light, num("hidden") > 0.0, at)
             }
             _ => {
                 let s = size()?;
@@ -124,17 +127,17 @@ impl Builder<'_> {
         }
     }
 
-    /// A light together with the body the camera sees.
+    /// A light together with the `body` the camera sees.
     fn emitter(
         &mut self,
+        body: &MatRef,
         key: u64,
         mesh: impl FnOnce() -> std::result::Result<Mesh, String>,
         light: Light,
         hidden: bool,
         at: Span,
     ) -> Result<Group> {
-        // What it is made of does not show while it shines.
-        let mat = self.material(&self.skin.main(), at)?;
+        let mat = self.material(body, at)?;
         let mats = [mat];
         let shape = self.shape(hash::combine64(key, 0x6c616d70), &mats, mesh).unwrap_or_else(|_| unreachable!());
         let mut g = self.piece(shape, mats.into());

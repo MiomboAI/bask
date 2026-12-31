@@ -1,4 +1,4 @@
-//! The light of a lamp gets out of it.
+//! The light of a lamp gets out of it, and what a lamp is made of.
 
 use em_base::{hash::Rng, v3};
 use em_geo::{Placed, Ray, World};
@@ -49,4 +49,17 @@ fn bulbs_are_not_buried_in_their_lamps() {
         let shares = buried(&scene);
         assert!(!shares.is_empty() && shares.iter().all(|s| *s < 0.1), "{lamp}: {shares:?} of the light begins inside of something");
     }
+}
+
+/// White glass, be it in a thing of rubber, unless the line of the lamp names something:
+/// that is seen when it is out.
+#[test]
+fn lamps_are_of_white_glass_or_of_what_they_say() {
+    let of = |lamp: &str| {
+        let film = format!("def hung : rubber\n  box 2\n  {lamp} at 0,5,0\nhung\nvoid");
+        let scene = Film::compile(&film).unwrap().stage(0, Cache::default()).unwrap().scene(0).unwrap();
+        let lamp = scene.items.iter().find(|i| i.light.is_some()).expect("there is a lamp");
+        lamp.materials[0].name.clone()
+    };
+    assert_eq!(["bulb 3 lumens 400", "panel 5,5 nits 4000", "bulb 3 lumens 400 brass"].map(of), ["opal", "opal", "brass"]);
 }

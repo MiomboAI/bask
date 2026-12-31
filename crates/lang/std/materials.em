@@ -883,6 +883,12 @@ mat glossy : plastic
   rough = .11+.04*sfbm(p*.6+id*50,3)
   haze = .15
   bump = .010*sfbm(p*.4,3)
+// White glass, smooth and milky: bulbs that are out, unless they say what they are of.
+mat opal color=rgb(.78,.78,.75)
+  rough = .07
+  haze = .1
+  sss = .5
+  radius = .08
 // Cast and polished, light goes a little way into it: dice, buttons, keys.
 mat resin : glossy color=rgb(.76,.70,.57)
   rough = .13+.03*sfbm(p*.6+id*50,3)
