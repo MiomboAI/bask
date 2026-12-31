@@ -58,11 +58,17 @@ pub fn spline<const D: usize>(pts: &[[f32; D]], per: usize) -> Vec<[f32; D]> {
 /// lens showing it.
 pub const CLOSEST: f32 = 0.0012;
 
+/// The same for a thing of this size: a small one may fill the whole picture and
+/// more, and then even less is seen.
+pub fn unseen(size: f32) -> f32 {
+    (size * 4e-4).min(CLOSEST)
+}
+
 /// How many straight pieces can stand for an arc of radius `r` that turns by
-/// `turn`: fine enough for close-ups of what is large, and no finer than any lens
-/// shows.
-pub fn pieces(r: f32, turn: f32) -> usize {
-    let shown = PI / (1.0 - CLOSEST / r.max(CLOSEST)).acos();
+/// `turn`: fine enough for close-ups of what is large, and no finer than it takes
+/// to lie no more than `off` from it.
+pub fn pieces(r: f32, turn: f32, off: f32) -> usize {
+    let shown = PI / (1.0 - off / r.max(off)).acos();
     let around = (64.0 + 24.0 * r.max(0.0).sqrt()).min(256.0).min(shown).max(8.0);
     (around * turn / TAU).round() as usize
 }
@@ -94,7 +100,7 @@ pub fn fillet(pts: &[P2], r: f32, closed: bool) -> Vec<P2> {
         let turn = PI - 2.0 * half;
         // From where it leaves one side, seen from its middle, to the other.
         let r = cut * half.tan();
-        let steps = pieces(r, turn).max(2);
+        let steps = pieces(r, turn, CLOSEST).max(2);
         let from = (p.0 + u.0 * cut, p.1 + u.1 * cut);
         let on = (u.0 * v.1 - u.1 * v.0).signum();
         let out_of = (u.1 * on, -u.0 * on);

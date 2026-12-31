@@ -5,7 +5,7 @@ pub use crate::lathe::{lathe, turned};
 
 use crate::fill::fill;
 use crate::mesh::Mesh;
-use crate::profile::{area, joined, pieces, thinned, triangulate, P2};
+use crate::profile::{area, joined, pieces, thinned, triangulate, CLOSEST, P2};
 use em_base::{v3, Xf, V3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -466,7 +466,7 @@ fn wall(m: &mut Mesh, o: &[P2], from: (f32, f32), to: (f32, f32)) {
     // An edge, from the inset face out to the full outline. A tiny one needs fewer
     // steps, for no lens comes so close.
     let edge = |r: f32| -> Vec<(f32, Vec<P2>, f32, f32)> {
-        let steps = if r > 0.0 { pieces(r, FRAC_PI_2).clamp(2, 4) } else { 0 };
+        let steps = if r > 0.0 { pieces(r, FRAC_PI_2, CLOSEST).clamp(2, 4) } else { 0 };
         let turns = (0..=steps).map(|k| if k == steps { (1.0, 0.0) } else { (FRAC_PI_2 * k as f32 / steps as f32).sin_cos() });
         turns.map(|(s, c)| (r * (1.0 - c), within(o, r * (1.0 - s)), s, c)).collect()
     };

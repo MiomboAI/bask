@@ -208,6 +208,23 @@ fn a_thing_is_halved_and_mirrored() {
     assert!(fault("box 9 halved 3cm").contains("degrees"));
 }
 
+/// Small things are looked at from closer than large ones. Nor is anything much
+/// finer than it need be.
+#[test]
+fn what_is_round_shows_no_corners_where_it_fills_the_picture() {
+    use std::f32::consts::{PI, TAU};
+    let sides = |src: &str, r: f32| {
+        let m = whole(src);
+        let rim = m.p.iter().filter(|p| p.x.hypot(p.z) > 0.9999 * r).map(|p| (p.z.atan2(p.x).rem_euclid(TAU) * 1e4).round() as i32 % 62832);
+        rim.collect::<std::collections::BTreeSet<_>>().len()
+    };
+    for (src, r) in [("ball .3", 0.3), ("cyl .3 .3", 0.3), ("lathe 0,0 .3,0 .3,.2 0,.2", 0.3), ("cyl .05 .1", 0.05), ("cyl 2 1", 2.0)] {
+        let off = 1.0 - (PI / sides(src, r) as f32).cos();
+        // About half of one of a thousand rows.
+        assert!((2e-4..1e-3).contains(&off), "{src}: {} sides", sides(src, r));
+    }
+}
+
 #[test]
 fn warping_a_primitive_moves_its_points() {
     let i = items("box 10,1,2 warp (p.x,p.y+.02*p.x*p.x,p.z)");
@@ -217,7 +234,7 @@ fn warping_a_primitive_moves_its_points() {
 
 #[test]
 fn covering_sets_copies_on_all_sides_and_presses_them_in() {
-    let src = |press: &str| format!("def berry : matte\n  ball 2\n    cover 60 spiral {press} ball .1 steel\nberry");
+    let src = |press: &str| format!("def berry : matte\n  ball 2\n    cover 60 spiral {press} ball .1 seg 32 steel\nberry");
     let (plain, pressed) = (items(&src("")), items(&src("press .2")));
     let (a, b) = (&plain[0].shape.mesh, &pressed[0].shape.mesh);
     let studs = |m: &Mesh| {

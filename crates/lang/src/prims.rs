@@ -8,7 +8,7 @@ use crate::solid::Functions;
 use crate::value::Val;
 use em_base::{v3, Xf, V3};
 use em_field::Program;
-use em_geo::profile::{fillet, pieces, shell, spline, spline3, CLOSEST, P2};
+use em_geo::profile::{fillet, pieces, shell, spline, spline3, unseen, P2};
 use em_geo::beads::{self, Bead};
 use em_geo::shapes::{self, Seat};
 use em_geo::Mesh;
@@ -99,12 +99,12 @@ impl Args {
             })
             .collect()
     }
-    /// Segments for a round thing of radius `r`, by fours, so that it is as wide
-    /// as it should be along both axes: fine enough for close-ups, unless it is
-    /// only sketched.
-    pub(crate) fn segments(&self, r: f32) -> Result<usize, String> {
+    /// Segments for something round of radius `r` in a thing of this size, by fours,
+    /// so that it is as wide as it should be along both axes: fine enough for
+    /// close-ups, unless it is only sketched.
+    pub(crate) fn segments(&self, r: f32, size: f32) -> Result<usize, String> {
         match self.num("seg") {
-            0.0 => Ok((pieces(r, TAU) / if self.coarse { 2 } else { 1 }).max(24).next_multiple_of(4)),
+            0.0 => Ok((pieces(r, TAU, unseen(size)) / if self.coarse { 2 } else { 1 }).max(24).next_multiple_of(4)),
             n if self.asked && !(3.0..=1024.0).contains(&n) => Err(format!("seg {n}: what is round has 3 to 1024 sides")),
             n => Ok((n as usize).clamp(3, 1024)),
         }
@@ -112,22 +112,22 @@ impl Args {
     /// How far a round thing of radius `r` with `seg` sides may lie off its
     /// course: as far as it does around, where its sides are straight.
     pub(crate) fn off(&self, r: f32, seg: usize) -> f32 {
-        if self.still { (r * (1.0 - (PI / seg as f32).cos())).max(CLOSEST) } else { 0.0 }
+        if self.still { r * (1.0 - (PI / seg as f32).cos()) } else { 0.0 }
     }
     /// What an outline of radii and heights makes when it turns.
     fn turned(&self, outline: &[P2]) -> Result<Mesh, String> {
         let r = outline.iter().fold(0.0f32, |m, q| m.max(q.0));
-        let seg = self.segments(r)?;
+        let seg = self.segments(r, (2.0 * r).max(extent(outline)))?;
         Ok(shapes::turned(outline, seg, self.off(r, seg)))
     }
     /// What stands on `outline`, less the holes in it.
     fn prism(&self, outline: &[P2], height: f32, round: f32) -> Result<Mesh, String> {
-        let (mesh, fault) = shapes::sunk(outline, &self.outlines()?, &self.seats(height)?, height, round);
+        let (mesh, fault) = shapes::sunk(outline, &self.outlines(outline)?, &self.seats(height)?, height, round);
         fault.and_then(|k| self.stray(k)).map_or(Ok(mesh), Err)
     }
-    /// The outlines of its holes.
-    pub(crate) fn outlines(&self) -> Result<Vec<Vec<P2>>, String> {
-        self.holes.iter().map(|h| Ok(h.outline(self.segments(h.sunk.map_or(h.r, |s| s.0))?))).collect()
+    /// The outlines of its holes, which are in what stands on this one.
+    pub(crate) fn outlines(&self, around: &[P2]) -> Result<Vec<Vec<P2>>, String> {
+        self.holes.iter().map(|h| Ok(h.outline(self.segments(h.sunk.map_or(h.r, |s| s.0), extent(around))?))).collect()
     }
     /// Which of its holes have a seat for the head of a screw, if any has, in what is
     /// `height` high.
@@ -183,6 +183,15 @@ pub(crate) fn open(points: &[P2]) -> &[P2] {
     }
 }
 
+/// How far an outline goes across, or up if that is farther.
+fn extent(o: &[P2]) -> f32 {
+    let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+    for p in o {
+        (lo, hi) = ((lo.0.min(p.0), lo.1.min(p.1)), (hi.0.max(p.0), hi.1.max(p.1)));
+    }
+    (hi.0 - lo.0).max(hi.1 - lo.1)
+}
+
 /// A number as one would write it down.
 pub(crate) fn short(v: f32) -> f32 {
     (v * 100.0).round() / 100.0
@@ -224,7 +233,7 @@ pub const PRIMS: &[Prim] = &[
         points: false,
         make: |a| {
             let r = a.num("radius");
-            Ok(lift(shapes::sphere(r, a.segments(r)?), r))
+            Ok(lift(shapes::sphere(r, a.segments(r, 2.0 * r)?), r))
         },
     },
     Prim {
@@ -239,7 +248,7 @@ pub const PRIMS: &[Prim] = &[
             let hole = match &a.holes[..] {
                 [] => 0.0,
                 [h] if h.at == round.at && h.sunk.is_none() => h.r,
-                _ if top == r => return a.prism(&round.outline(a.segments(r)?), h, edge),
+                _ if top == r => return a.prism(&round.outline(a.segments(r, h.max(2.0 * r))?), h, edge),
                 _ => return Err("what is narrower at the top has one plain hole, in the middle".into()),
             };
             if a.asked && hole > 0.0 && hole >= r.min(top) {
