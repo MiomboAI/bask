@@ -61,8 +61,13 @@ pub(super) fn cut<B: Body>(body: &B, root: Aabb, d: &Detail) -> (Vec<Node>, Vec<
     let (mut nodes, mut cells, mut open) = (vec![Node::Even], vec![], vec![(root, Known { inside: 0, hangs: all })]);
     // The boxes of one round all come from the round before, in its order.
     let mut these = vec![0u32];
+    let mut d = *d;
     while !open.is_empty() {
-        let found = par::map(open.len().div_ceil(BATCH), |k| Eyes::new(body, d).look(&open[k * BATCH..open.len().min((k + 1) * BATCH)]));
+        // Those of a pattern are as small as `res` anyway.
+        if open.iter().filter(|(b, _)| b.size().max_comp() < 0.75 * d.res).count() > d.many {
+            d.least = d.res;
+        }
+        let found = par::map(open.len().div_ceil(BATCH), |k| Eyes::new(body, &d).look(&open[k * BATCH..open.len().min((k + 1) * BATCH)]));
         let (mut next, mut those) = (vec![], vec![]);
         for (((b, _), n), found) in open.iter().zip(&these).zip(found.iter().flatten()) {
             nodes[*n as usize] = match *found {
@@ -105,6 +110,10 @@ fn axis(v: V3x8, a: usize) -> Fx8 {
 /// Where a slope may be this many times as far off as it is long, nobody knows a thing of
 /// it, and one side of a box is as good to cut as the other but for its length.
 const NOBODY: f32 = 1e9;
+
+/// Boxes of a pattern are cut down to this many times `res`, which they come to but for
+/// their last digits.
+const ONE: f32 = 1.01;
 
 /// A box in which something is.
 #[derive(Copy, Clone)]
@@ -162,6 +171,14 @@ impl<'a, B: Body> Eyes<'a, B> {
         for (k, some) in boxes.chunks(GROUPS * LANES).enumerate() {
             let known = self.known(some);
             open.extend(known.into_iter().zip(k * GROUPS * LANES..).filter(|(k, _)| k.hangs != 0).map(|(known, at)| Open { at, known }));
+        }
+        // A pattern gets boxes of one size, whatever its slopes are.
+        let (large, open): (Vec<Open>, Vec<Open>) =
+            open.into_iter().partition(|o| o.known.hangs & !self.body.rough() == 0 && boxes[o.at].0.size().max_comp() > self.d.res * ONE);
+        for o in large {
+            let (b, size) = (&boxes[o.at].0, boxes[o.at].0.size());
+            let longest = (0..3).fold(0, |a, b| if size[b] > size[a] { b } else { a });
+            out[o.at] = Found::Cut(longest, b.center()[longest], o.known);
         }
         for some in open.chunks(GROUPS * LANES) {
             self.body.only(&mut self.memory, Asked::Slopes, some.iter().fold(0, |all, o| all | o.known.hangs));
@@ -260,7 +277,7 @@ impl<'a, B: Body> Eyes<'a, B> {
         let (mut pieces, mut pieces_on) = (Fx8::splat(1.5), Fx8::zero());
         for s in &self.sheets {
             let rough = Mx8::splat(self.body.rough() >> s.part & 1 == 1);
-            let coarse = rough.select(Fx8::splat(d.res * 1.01), Fx8::splat(d.least));
+            let coarse = rough.select(Fx8::splat(d.res * ONE), Fx8::splat(d.least));
             let limit = s.back.select(coarse, coarse.max(Fx8::splat(d.res)));
             for a in 0..3 {
                 let (size, name) = (axis(size, a), Fx8::splat(a as f32));

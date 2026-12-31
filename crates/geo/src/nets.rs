@@ -68,6 +68,7 @@ fn bits(set: u64) -> impl Iterator<Item = usize> + Clone {
 }
 
 /// How closely a net follows a body.
+#[derive(Copy, Clone)]
 struct Detail {
     /// Diagonal of all that is looked at.
     room: f32,
@@ -75,6 +76,9 @@ struct Detail {
     res: f32,
     /// None are smaller than this.
     least: f32,
+    /// With more than this at once that are smaller than `res` no more will come of it:
+    /// what the body says of itself is too loose. From then on `res` will do.
+    many: usize,
     /// Most that a face may lie off the surface.
     off: f32,
     /// Most that the surface may turn from one corner to the next.
@@ -92,7 +96,7 @@ pub fn surface(b: Aabb, res: f32, body: &impl Body) -> Mesh {
     // is what has been asked for.
     let half = if body.rough() == 0 { half } else { half.map(|h| res * 0.5 * (2.0 * h / res).log2().ceil().exp2()) };
     let root = Aabb::new(b.center() - half, b.center() + half);
-    let detail = Detail { room: root.size().len(), res, least: res / 16.0, off: res * 0.08, turn: 0.12 };
+    let detail = Detail { room: root.size().len(), res, least: res / 16.0, many: 1 << 18, off: res * 0.08, turn: 0.12 };
     let (nodes, mut cells) = boxes::cut(body, root, &detail);
     loop {
         // Parts that are flat wherever there is something of them.
@@ -134,6 +138,8 @@ mod tests {
         /// Both of two that meet at a right angle, with an arc of this radius from the
         /// surface of one to that of the other.
         Arc(Box<[Part; 2]>, f32),
+        /// One that can say nothing of its slopes in a box.
+        Vague(Box<Part>),
     }
 
     pub(super) struct Mix {
@@ -184,6 +190,11 @@ mod tests {
                         [one(0)[0] + one(1)[0], one(0)[1] + one(1)[1]]
                     };
                     [[far(a[0], b[0]) - *r, far(a[1], b[1]) - *r], along(1), along(2), along(3)]
+                }
+                Part::Vague(part) => {
+                    let ([value, x, y, z], point) = (part.within([lo, hi]), !hi.x.gt(lo.x));
+                    let any = |[a, b]: Span| [point.select(a, Fx8::splat(-1e3)), point.select(b, Fx8::splat(1e3))];
+                    [value, any(x), any(y), any(z)]
                 }
             }
         }
@@ -305,6 +316,16 @@ mod tests {
             assert!(closed(&m) && m.p.iter().all(|p| (p.len() - 1.0).abs() < 1e-5 || (p.len() - 1.0 + wall).abs() < 1e-5));
             assert!((volume(&m) / (4.0 * PI * wall) - 1.0).abs() < 0.3, "{wall}: {}", volume(&m));
         }
+    }
+
+    /// Smaller and smaller boxes around all of a surface would never come to an end.
+    #[test]
+    fn a_body_that_knows_little_of_itself_gets_boxes_of_one_size() {
+        let ball = all(vec![Part::Vague(Box::new(Part::Round(V3::ZERO, ALL, 1.0)))]);
+        let d = Detail { room: 4.0, res: 0.1, least: 0.1 / 16.0, many: 1000, off: 0.008, turn: 0.12 };
+        let (_, cells) = boxes::cut(&ball, around(1.1), &d);
+        assert!((1000..20000).contains(&cells.len()), "{}", cells.len());
+        assert!(cells.iter().all(|c| c.b.size().max_comp() > 0.02));
     }
 
     /// Two that lie side by side have one top, and nothing between them.
@@ -487,6 +508,39 @@ mod tests {
             let some = surface(around(1.0), 0.05, &Strict(body));
             assert!(whole.p == some.p && whole.tri == some.tri && whole.n == some.n, "body {k}: {} and {} triangles", whole.tri.len(), some.tri.len());
         }
+    }
+
+    /// A body that is a pattern all over. It takes long to tell its slopes in a box, so
+    /// they had better be of use: boxes larger than this are cut whatever they are.
+    struct Pattern(Mix, f32);
+
+    impl Body for Pattern {
+        type Memory = ();
+        fn parts(&self) -> usize {
+            self.0.parts()
+        }
+        fn rough(&self) -> u64 {
+            1
+        }
+        fn slot(&self, part: usize) -> u8 {
+            self.0.slot(part)
+        }
+        fn known(&self, inside: u64, maybe: u64) -> (bool, u64) {
+            self.0.known(inside, maybe)
+        }
+        fn at(&self, _: &mut (), asked: Asked, p: &[V3x8], out: &mut [Fx8]) {
+            self.0.at(&mut (), asked, p, out);
+        }
+        fn within(&self, _: &mut (), asked: Asked, case: usize, b: &[[V3x8; 2]], out: &mut [Span]) -> usize {
+            assert!(asked == Asked::Values || b.iter().all(|[lo, hi]| (hi.x - lo.x).lt(Fx8::splat(self.1)).all()));
+            self.0.within(&mut (), asked, case, b, out)
+        }
+    }
+
+    #[test]
+    fn a_pattern_is_asked_for_its_slopes_only_where_it_is_not_cut_any_more() {
+        let m = surface(around(1.0), 0.05, &Pattern(all(vec![Part::Round(V3::ZERO, ALL, 1.0)]), 0.051));
+        assert!(closed(&m) && (volume(&m) / (4.0 / 3.0 * PI) - 1.0).abs() < 0.01, "{}", volume(&m));
     }
 
     /// Rims that graze a box, edges that cross and walls that end in nothing.
