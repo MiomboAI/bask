@@ -7,6 +7,7 @@ use crate::cover::{self, Dent};
 use crate::error::{err, Result};
 use crate::group::{Group, Solid};
 use crate::limits;
+use crate::meant::no_such;
 use crate::place::{rest, Place, RELATIONS};
 use crate::prims;
 use crate::sims::solid;
@@ -61,7 +62,7 @@ impl Builder<'_> {
             _ => None,
         })?;
         let things = self.lib.defs.keys().chain(prims::all().map(|p| p.name));
-        Some(format!(" {};", self.no_such(word, "object", things)))
+        Some(format!(" {};", no_such("object", word, things)))
     }
 
     /// Whether the block under a repetition stands on the whole of it, as

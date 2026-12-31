@@ -34,9 +34,9 @@ pub fn about(word: &str) -> Vec<(&'static str, String)> {
     said(CARD, word)
 }
 
-/// Every word that the card shows how to write.
+/// Every word that the card shows how to write. In capitals are texts of its examples.
 pub fn words() -> impl Iterator<Item = &'static str> {
-    pages(CARD).flat_map(|p| paragraphs(p.1)).flat_map(code).flat_map(parts).filter(|w| w.len() > 2 && w.chars().all(char::is_alphabetic))
+    pages(CARD).flat_map(|p| paragraphs(p.1)).flat_map(code).flat_map(parts).filter(|w| w.len() > 2 && w.chars().all(char::is_lowercase))
 }
 
 fn said<'a>(card: &'a str, word: &str) -> Vec<(&'a str, String)> {

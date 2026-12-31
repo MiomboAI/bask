@@ -106,6 +106,22 @@ fn a_thing_by_another_name_is_told_what_it_is_called() {
     assert!(sights.iter().any(|s| s.name == "pile of cherry"));
 }
 
+/// The word that looks most like it leads away from what was meant.
+#[test]
+fn a_word_that_is_spelt_right_is_not_taken_for_another() {
+    let films = [
+        ("rain", "unknown object 'rain'; make it with: def rain"),
+        ("desk oak", "unknown object 'desk'; make it with: def desk"),
+        ("mug at left,2", "unknown name 'left'"),
+        ("mug rough f(2)", "unknown function f()"),
+        ("sound dog", "sound does not know 'dog'; it takes rain sea wind"),
+    ];
+    for (line, what) in films {
+        let e = told(&format!("table\n{line}\nshot 2s"));
+        assert!(e.len() == 1 && e[0].1.starts_with(what) && !e[0].1.contains("did you mean"), "{line}: {e:?}");
+    }
+}
+
 #[test]
 fn an_outline_that_crosses_itself_is_told() {
     let films = [

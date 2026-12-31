@@ -4,7 +4,8 @@
 use crate::args::Cursor;
 use crate::ast::{Cmd, Expr, Span, Unit};
 use crate::build::Builder;
-use crate::error::{err, unknown, Result};
+use crate::error::{err, Result};
+use crate::meant::unknown;
 use crate::sizes::{self, Measure};
 use crate::vista::Wind;
 use em_base::V3;

@@ -151,8 +151,10 @@ A body becomes hollow (`em-geo::hollow`) by its own surface, moved in by the wal
 where that is too tight for it, `nets` puts one around what lies deeper than the wall.
 
 Natural phrasings are accepted in `idiom.rs`, one table line each, never by
-special cases further down. Errors are one line, name the author's own line
-and column, and suggest the nearest word. Nothing that is accepted may be
+special cases further down. Errors are one line and name the author's own line
+and column. What a word was meant to be that nothing goes by is worked out in
+`meant.rs` and nowhere else: whoever comes upon one asks there, `em` too. It offers
+a word only where the hand may have slipped. Nothing that is accepted may be
 without effect: a word or value that would be ignored is an error. The card
 (`LANGUAGE.md`, printed by `em card`) is all an author reads: its first page for
 any film, the page of a topic when it is needed. `tests/card.rs` runs what it

@@ -2,7 +2,6 @@
 //! that nobody needs the repository to have one.
 
 use crate::args::Args;
-use em_lang::nearest;
 use std::path::Path;
 
 macro_rules! films {
@@ -27,7 +26,7 @@ pub fn example(args: &Args) -> Result<(), String> {
     }
     let name = name.strip_suffix(".em").unwrap_or(name);
     let Some((_, text)) = FILMS.iter().find(|f| f.0 == name) else {
-        let near = nearest(name, FILMS.iter().map(|f| f.0)).map_or(String::new(), |n| format!(" (did you mean {n}?)"));
+        let near = em_lang::hint(name, FILMS.iter().map(|f| f.0));
         return Err(format!("there is no example '{name}'{near}; em example lists them"));
     };
     say!("{}", text.trim_end());

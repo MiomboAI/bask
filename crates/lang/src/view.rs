@@ -5,7 +5,8 @@ use crate::args::Cursor;
 use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::{Builder, Named, Names, TABLE};
 use crate::compose::{self, Mass};
-use crate::error::{err, unknown, Error, Result};
+use crate::error::{err, Error, Result};
+use crate::meant::{no_such, unknown};
 use crate::motion::{pushed, travel, unrest};
 use crate::outlines;
 use crate::sizes::{self, told, Measure};
@@ -236,7 +237,7 @@ impl Builder<'_> {
                 while let Some(n) = args.peek().and_then(spoken) {
                     if !names.contains_key(&n) {
                         if v.subject.is_empty() {
-                            return err(at, self.no_such(&n, "object", names.keys()));
+                            return err(at, no_such("object", &n, names.keys()));
                         }
                         break;
                     }
@@ -284,7 +285,7 @@ impl Builder<'_> {
                             args.next();
                             Focus::On(n)
                         }
-                        Some(n) => return err(at, self.no_such(&n, "object", names.keys())),
+                        Some(n) => return err(at, no_such("object", &n, names.keys())),
                         _ => match self.places(w, args, at)?[..] {
                             [far] => Focus::Far(far),
                             [x, y, z] => Focus::At(v3(x, y, z)),

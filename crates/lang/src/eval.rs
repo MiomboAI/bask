@@ -1,8 +1,9 @@
 //! Expressions: names, arithmetic and the function library.
 
 use crate::ast::{BinOp, Expr, Span, Unit};
-use crate::error::{err, nearest, Result};
+use crate::error::{err, Result};
 use crate::lexer::unit;
+use crate::meant::{hint, no_such};
 use crate::sizes::told;
 use crate::value::{Val, S};
 use em_base::{color, hash, V3};
@@ -306,10 +307,7 @@ impl Env {
         let film = Some(&self.film).filter(|_| self.voice != Voice::Library);
         let names = self.scopes.iter().chain(film).flat_map(|s| s.keys().map(|k| k.as_str()));
         let known = names.chain(FUNCTIONS.iter().copied()).chain(CLOCKS).chain(["p", "n", "uv"]);
-        err(at, match nearest(w, known) {
-            Some(n) => format!("unknown name '{w}' (did you mean {n}?)"),
-            None => format!("unknown name '{w}'"),
-        })
+        err(at, no_such("name", w, known))
     }
 
     fn lookup(&mut self, n: &str) -> Option<Val> {
@@ -861,10 +859,7 @@ impl Env {
                     None => err(at, "kelvin() takes a constant"),
                 }
             }
-            _ => err(at, match nearest(f, FUNCTIONS.iter().copied()) {
-                Some(n) => format!("unknown function {f}() (did you mean {n}?)"),
-                None => format!("unknown function {f}()"),
-            }),
+            _ => err(at, format!("unknown function {f}(){}", hint(f, FUNCTIONS.iter().copied()))),
         }
     }
 

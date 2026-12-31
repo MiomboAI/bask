@@ -4,9 +4,10 @@
 use crate::args::Cursor;
 use crate::ast::{Arg, Cmd, Expr, Span, Unit};
 use crate::build::Builder;
-use crate::error::{err, unknown, Result};
+use crate::error::{err, Result};
 use crate::sizes::{self, Measure};
 use crate::letters;
+use crate::meant::unknown;
 use em_base::{v3, V3};
 use em_scene::{Free, Title};
 use em_type::{Face, CAPS};

@@ -106,6 +106,7 @@ mod tests {
     fn other_words_are_told_from_the_card_or_by_what_is_near() {
         assert!(told("drop")[0].starts_with("drop, from em card: ") && told("drop")[0].contains("`drop "));
         assert!(told("mugg")[0].starts_with("mugg: no such word; near it: mug"));
+        assert!(told("glas")[0].starts_with("glas: no such word; near it: glass, "));
         assert!(told("Mug")[0].starts_with("mug: thing, "));
         assert_eq!(told(""), [": no such word; em words lists all there are"]);
         assert_eq!(told("qwrtzu"), ["qwrtzu: no such word; em words lists all there are"]);

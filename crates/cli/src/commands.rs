@@ -4,7 +4,7 @@
 
 use crate::args::{Args, Form, FILE, FRAMES, HEIGHT, NAME, NAMES, PART, PATHS, PLANE, SECOND, SECONDS, SIDE, SIZE, WHOLE};
 use crate::{bench, card, check, example, film, help, light, save, sheet, sound, words};
-use em_lang::nearest;
+use em_lang::hint;
 
 #[derive(Debug)]
 pub struct Command {
@@ -199,8 +199,7 @@ pub const COMMANDS: &[Command] = &[
 
 pub fn find(name: &str) -> Result<&'static Command, String> {
     COMMANDS.iter().find(|c| c.name == name).ok_or_else(|| {
-        let near = nearest(name, COMMANDS.iter().map(|c| c.name)).map_or(String::new(), |n| format!(" (did you mean {n}?)"));
-        format!("there is no command '{name}'{near}; em help lists them")
+        format!("there is no command '{name}'{}; em help lists them", hint(name, COMMANDS.iter().map(|c| c.name)))
     })
 }
 

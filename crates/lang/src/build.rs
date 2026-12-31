@@ -10,16 +10,16 @@ use crate::sims::{Bakes, Busy, ACTS, HANG};
 use crate::args::{Got, Said, Want};
 use crate::ast::*;
 use crate::cover;
-use crate::error::{err, nearest, Error, Result};
+use crate::error::{err, Error, Result};
 use crate::eval::{named_color, Env, Held, Sides, Var, Voice, MIXED};
 use crate::forms::HULL;
 use crate::grain::Grain;
 use crate::group::{Group, Piece, Solid};
-use crate::idiom;
 use crate::lamps;
 use crate::lexicon::{is_inner, Kind};
 use crate::limits;
 use crate::material::{Mat, MatRef, Worn};
+use crate::meant::no_thing;
 pub use crate::names::{Named, Names};
 use crate::place::Place;
 use crate::prims::{self, Prim, D};
@@ -235,13 +235,6 @@ impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
         let (env, skin) = (Env::default(), Skin::default());
         Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![], things: 0, rounds: 0, refused: 0, busy: Busy::default(), author: None }
-    }
-
-    pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s str>) -> String {
-        match nearest(w, among) {
-            Some(n) => format!("unknown {kind} '{w}' (did you mean {n}?)"),
-            None => format!("unknown {kind} '{w}'"),
-        }
     }
 
     pub(crate) fn is_object(&self, w: &str) -> bool {
@@ -635,12 +628,11 @@ impl<'a> Builder<'a> {
         let Some(def) = self.lib.defs.get(head).or_else(fixture).cloned() else {
             let all = self.lib.defs.keys().chain(prims::all().map(|p| p.name));
             let all = all.chain(lamps::LAMPS.iter().map(|l| l.name)).chain(STAGE.iter().chain(SOUND).chain(ARRANGE).chain(ACTS).chain(VISTA).copied()).chain([GROUP, HANG]);
-            return err(at, match idiom::called(head).or_else(|| nearest(head, all)) {
+            return err(at, match head {
                 _ if self.lib.fixtures.contains_key(head) => format!("{head} is set up by a light statement: light {head} left"),
                 _ if STAGE.contains(&head) => format!("{head} belongs to a shot or to a place, not to a thing: move the line out, or begin with 'set' instead of 'def'"),
                 _ if self.lib.mats.contains_key(head) => format!("{head} is a material: say first what is made of it, as in: ball 3 {head}"),
-                Some(n) => format!("unknown object '{head}' (did you mean {n}?)"),
-                None => format!("unknown object '{head}'; make it with: def {head}"),
+                _ => no_thing(head, all),
             });
         };
         self.call(&def, args, at, names)

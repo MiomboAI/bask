@@ -8,8 +8,9 @@
 use crate::args::mentions;
 use crate::ast::{Arg, Def, Expr, Param, Span, Stmt, StmtKind, Unit};
 use crate::build::Builder;
-use crate::error::{err, nearest, Result};
+use crate::error::{err, Result};
 use crate::eval::{Coarse, Held, Voice};
+use crate::meant::{hint, no_such};
 use crate::shape::{compiled, with_slopes};
 use crate::sizes::Measure;
 use crate::value::{Val, S};
@@ -360,7 +361,7 @@ impl Builder<'_> {
     /// on.
     fn treat(&mut self, name: &str, sets: &Sets, at: Span) -> Result<()> {
         let Some(def) = self.lib.mods.get(name).cloned() else {
-            return err(at, self.no_such(name, "treatment", self.lib.mods.keys()));
+            return err(at, no_such("treatment", name, self.lib.mods.keys()));
         };
         match &def.base[..] {
             [] => {}
@@ -452,7 +453,7 @@ impl Builder<'_> {
     /// settings that no parameter in the line of ancestors took.
     fn mat_body(&mut self, name: &str, sets: &Sets, at: Span, depth: u32) -> Result<Sets> {
         let Some(def): Option<Rc<Def>> = self.lib.mats.get(name).cloned() else {
-            return err(at, self.no_such(name, "material", self.lib.mats.keys()));
+            return err(at, no_such("material", name, self.lib.mats.keys()));
         };
         if depth > MAX_DEPTH {
             return err(at, format!("material {name} inherits from itself"));
@@ -565,8 +566,7 @@ impl Builder<'_> {
         for (n, v) in sets {
             if self.env.own(n).is_none() && !is_property(n) {
                 let all = FIELDS.iter().map(|f| f.0).chain(REST.iter().map(|r| r.0));
-                let hint = nearest(n, all).map_or(String::new(), |h| format!(" (did you mean {h}?)"));
-                return err(at, format!("{name} has no setting '{n}'{hint}"));
+                return err(at, format!("{name} has no setting '{n}'{}", hint(n, all)));
             }
             self.env.set(n, v.clone(), false);
         }

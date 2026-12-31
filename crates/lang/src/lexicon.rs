@@ -5,9 +5,9 @@
 use crate::ast::{Arg, Def, Expr, Span, OFF};
 use crate::build::{Cache, Library, KINDS};
 use crate::bunch::CUT;
-use crate::error::closeness;
 use crate::eval::{Env, COLORS};
 use crate::film::Film;
+use crate::meant::closeness;
 use crate::shelf::Shelf;
 use crate::survey::{hue, matters};
 use crate::value::Val;

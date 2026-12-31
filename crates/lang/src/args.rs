@@ -3,10 +3,11 @@
 
 use crate::ast::{Arg, Expr, Span, Unit};
 use crate::build::{Builder, Names, OWN};
-use crate::error::{err, unknown, Error, Result};
+use crate::error::{err, Error, Result};
 use crate::eval::{named_color, COLORS, MIXED};
 use crate::holes::Hole;
 use crate::material::{amount, is_property, measure, misfit, MatRef, Sets};
+use crate::meant::{no_such, unknown};
 use crate::place::{Level, Place, RELATIONS};
 use crate::sims::begins;
 use crate::sizes::{self, Measure};
@@ -547,7 +548,7 @@ impl Builder<'_> {
                 return err(*span, format!("no {n} in this block: it sees what stands on the same thing, nothing outside of it"));
             }
             Some(Arg { e: Expr::Name(n), span }) if matches!(w, "on" | "in" | "under" | "above" | "beside") => {
-                return err(*span, self.no_such(n, "object", l.names.keys()));
+                return err(*span, no_such("object", n, l.names.keys()));
             }
             None if matches!(w, "on" | "in") => return err(l.here().span, format!("{w} what?")),
             _ => None,
@@ -684,7 +685,7 @@ impl Builder<'_> {
         let w = e.to_string();
         let before = l.i.checked_sub(1).map(|i| &l.args[i].e);
         if let Some(Expr::Name(r)) = before.filter(|b| matches!(b, Expr::Name(r) if RELATIONS.contains(&r.as_str()))) {
-            return err(*span, format!("{r} of what? {}", self.no_such(&w, "object", l.names.keys())));
+            return err(*span, format!("{r} of what? {}", no_such("object", &w, l.names.keys())));
         }
         let place = MEASURES.iter().map(|m| m.0).chain(WORKS.iter().map(|m| m.0)).chain(["at", "with", "loose", "push", "bounce"]).chain(RELATIONS.iter().copied());
         let made = self.lib.mats.keys().chain(self.lib.mods.keys()).chain(COLORS.iter().map(|c| c.0));
