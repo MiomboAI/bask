@@ -146,19 +146,32 @@ impl Bvh8 {
                     cur = n.child[i];
                     continue;
                 }
-                // Queue all children crossed, the nearest on top.
+                // Descend directly into the nearest crossed child and queue the
+                // rest, nearest on top. Ties favour the higher slot, matching
+                // `stack.sink` on equal distances.
                 let t = near.to_array();
                 let base = stack.len();
-                stack.push((n.child[i], t[i]));
-                soon(n.child[i]);
+                let mut best_c = n.child[i];
+                let mut best_t = t[i];
                 while hit != 0 {
-                    let i = hit.trailing_zeros() as usize;
+                    let j = hit.trailing_zeros() as usize;
                     hit &= hit - 1;
-                    stack.push((n.child[i], t[i]));
-                    soon(n.child[i]);
-                    stack.sink(base, |a, b| a.1 > b.1);
+                    let (c, tj) = (n.child[j], t[j]);
+                    let (push_c, push_t) = if tj <= best_t {
+                        let prev = (best_c, best_t);
+                        best_c = c;
+                        best_t = tj;
+                        prev
+                    } else {
+                        (c, tj)
+                    };
+                    stack.push((push_c, push_t));
+                    soon(push_c);
+                    if stack.len() > base + 1 {
+                        stack.sink(base, |a, b| a.1 > b.1);
+                    }
                 }
-                cur = stack.pop().map_or(LEAF, |e| e.0);
+                cur = best_c;
             }
             if cur & LEAF != 0 {
                 steps += 1;

@@ -94,21 +94,42 @@ impl Hull {
     #[inline(always)]
     fn new(r: &Rays, waist: f32) -> Option<Hull> {
         let lanes = r.lanes();
-        let axes = |v: V3x8| [v.x, v.y, v.z].map(|v| span(v, lanes));
-        let (d, o) = (axes(r.d), axes(r.o + r.d * waist));
-        if d.iter().any(|[a, b]| a * b <= 0.0 || a.abs().min(b.abs()) < 1e-12) {
+        let [dx0, dx1] = span(r.d.x, lanes);
+        let [dy0, dy1] = span(r.d.y, lanes);
+        let [dz0, dz1] = span(r.d.z, lanes);
+        if dx0 * dx1 <= 0.0
+            || dy0 * dy1 <= 0.0
+            || dz0 * dz1 <= 0.0
+            || dx0.abs().min(dx1.abs()) < 1e-12
+            || dy0.abs().min(dy1.abs()) < 1e-12
+            || dz0.abs().min(dz1.abs()) < 1e-12
+        {
             return None;
         }
-        let pick = |v: [f32; 3]| V3x8::new(Fx8::splat(v[0]), Fx8::splat(v[1]), Fx8::splat(v[2]));
-        let back = d.map(|d| d[0] < 0.0);
+        let ow = r.o + r.d * waist;
+        let [ox0, ox1] = span(ow.x, lanes);
+        let [oy0, oy1] = span(ow.y, lanes);
+        let [oz0, oz1] = span(ow.z, lanes);
+        let (bx, by, bz) = (dx0 < 0.0, dy0 < 0.0, dz0 < 0.0);
         // Those that start farthest along come first.
-        let from = |last: bool| pick([0, 1, 2].map(|k| o[k][(back[k] == last) as usize]));
+        let first = V3x8::new(
+            Fx8::splat(if bx { ox0 } else { ox1 }),
+            Fx8::splat(if by { oy0 } else { oy1 }),
+            Fx8::splat(if bz { oz0 } else { oz1 }),
+        );
+        let last = V3x8::new(
+            Fx8::splat(if bx { ox1 } else { ox0 }),
+            Fx8::splat(if by { oy1 } else { oy0 }),
+            Fx8::splat(if bz { oz1 } else { oz0 }),
+        );
+        let inv_hi = V3x8::new(Fx8::splat(1.0 / dx1), Fx8::splat(1.0 / dy1), Fx8::splat(1.0 / dz1));
+        let inv_lo = V3x8::new(Fx8::splat(1.0 / dx0), Fx8::splat(1.0 / dy0), Fx8::splat(1.0 / dz0));
         let one = V3x8::one();
         Some(Hull {
             waist,
-            inv: [1, 0].map(|end| pick(d.map(|d| 1.0 / d[end]))),
-            from: [from(false), from(true)],
-            near: [back[0] as usize, 2 + back[1] as usize, 4 + back[2] as usize],
+            inv: [inv_hi, inv_lo],
+            from: [first, last],
+            near: [bx as usize, 2 + by as usize, 4 + bz as usize],
             tmin: Fx8::splat(span(r.tmin, lanes)[0] - waist),
             each: V3x8::new(one.x / r.d.x, one.y / r.d.y, one.z / r.d.z),
             o: r.o,
@@ -166,6 +187,34 @@ impl Bvh8 {
     /// The same if every side `k` of the boxes in a node is at `side(k, b[k])`.
     #[inline(always)]
     pub(super) fn visit_together(&self, rays: &mut Rays, waist: f32, side: impl Fn(usize, Fx8) -> Fx8, soon: impl Fn(u32), mut leaf: impl FnMut(u32, Mx8, &mut Rays)) -> Option<u32> {
+        self.visit_bundle(rays, waist, side, soon, |k, lanes, rays| {
+            leaf(k, lanes, rays);
+            true
+        })
+    }
+
+    /// As `walk_together`, recomputing the bundle's `tmax` bound only when
+    /// `leaf` reports that at least one lane was shortened.
+    #[inline(always)]
+    pub(crate) fn walk_bundle(
+        &self,
+        rays: &mut Rays,
+        waist: f32,
+        soon: impl Fn(u32),
+        leaf: impl FnMut(u32, Mx8, &mut Rays) -> bool,
+    ) -> Option<u32> {
+        self.visit_bundle(rays, waist, |_, b| b, soon, leaf)
+    }
+
+    #[inline(always)]
+    fn visit_bundle(
+        &self,
+        rays: &mut Rays,
+        waist: f32,
+        side: impl Fn(usize, Fx8) -> Fx8,
+        soon: impl Fn(u32),
+        mut leaf: impl FnMut(u32, Mx8, &mut Rays) -> bool,
+    ) -> Option<u32> {
         let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch(&self.nodes[c as usize]) };
         let hull = Hull::new(rays, waist)?;
         let mut steps = 0;
@@ -183,8 +232,7 @@ impl Bvh8 {
             if cur & LEAF != 0 {
                 let i = of as usize % LANES;
                 let lanes = hull.enter(&self.nodes[of as usize / LANES], i, &side, rays);
-                if lanes.any() {
-                    leaf(cur & !LEAF, lanes, rays);
+                if lanes.any() && leaf(cur & !LEAF, lanes, rays) {
                     tmax = span(rays.tmax, rays.lanes())[1];
                 }
                 continue;
@@ -201,5 +249,34 @@ impl Bvh8 {
             }
         }
         Some(steps)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::v3;
+
+    /// `walk_bundle` matches `walk_together` in leaf visit order and exact step
+    /// counts, including on coincident child boxes.
+    #[test]
+    fn walk_bundle_matches_walk_together() {
+        let same = Aabb::new(v3(-1.0, -1.0, -1.0), v3(1.0, 1.0, 1.0));
+        let bvh = Bvh8::build(&[same, same], 1, |leaf| leaf[0]);
+        let mut r1 = Rays {
+            o: V3x8::from_lanes(|l| v3(l as f32 * 0.01 - 0.04, 0.0, 5.0)),
+            d: V3x8::splat(v3(0.01, 0.01, -1.0).norm()),
+            tmin: Fx8::zero(),
+            tmax: Fx8::splat(f32::INFINITY),
+        };
+        let mut r2 = r1;
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        let s1 = bvh.walk_together(&mut r1, 0.0, |_| {}, |k, lanes, _| a.push((k, lanes.bits())));
+        let s2 = bvh.walk_bundle(&mut r2, 0.0, |_| {}, |k, lanes, _| {
+            b.push((k, lanes.bits()));
+            false
+        });
+        assert_eq!(s1, s2);
+        assert_eq!(a, b);
     }
 }

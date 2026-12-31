@@ -19,6 +19,7 @@ pub use fan::{Met, Near};
 /// Eight triangles tested together. Unused lanes are degenerate and belong to
 /// triangle `VACANT`.
 #[derive(Clone)]
+#[repr(C, align(64))]
 struct Tri8 {
     v0: V3x8,
     e1: V3x8,
@@ -195,8 +196,8 @@ impl Index {
     /// Packet `k` of a still mesh against a ray: `(hit, t, u, v)`.
     #[inline(always)]
     fn test_still(&self, k: u32, r: &Ray) -> (Mx8, Fx8, Fx8, Fx8) {
-        let Tri8 { v0, e1, e2, .. } = self.tris[k as usize];
-        meet([v0, e1, e2], r)
+        let t = &self.tris[k as usize];
+        meet([t.v0, t.e1, t.e2], r)
     }
 
     /// Packet `k` of a deforming mesh against a ray at shutter time `s`.
@@ -263,30 +264,76 @@ impl Index {
     }
 
     /// The same for a bundle: `found(lane, u, v, triangle)` for every hit that
-    /// is nearer than all before it. Tells how many steps it took.
-    #[inline]
-    fn hit_together(&self, rays: &mut Rays, waist: f32, s: &[f32; LANES], mut found: impl FnMut(usize, f32, f32, u32)) -> u32 {
+    /// is nearer than all before it. Returns `(steps, hit_any)`.
+    #[inline(never)]
+    fn hit_together(&self, rays: &mut Rays, waist: f32, s: &[f32; LANES], mut found: impl FnMut(usize, f32, f32, u32)) -> (u32, bool) {
         let mut each = rays.each();
         let still = self.moves.is_empty();
-        let mut one = |l: usize, k: u32, r: &mut Ray| {
+        let mut any_hit = false;
+        let mut one = |l: usize, k: u32, r: &mut Ray| -> bool {
             let (m, t, u, v) = if still { self.test_still(k, r) } else { self.test_deforming(k, r, Fx8::splat(s[l])) };
-            for i in m.each() {
-                let at = t.lane(i);
+            let mut bits = m.bits();
+            if bits == 0 {
+                return false;
+            }
+            let t = t.to_array();
+            let mut shorter = false;
+            while bits != 0 {
+                let i = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let at = t[i];
                 if at < r.tmax {
                     r.tmax = at;
                     found(l, u.lane(i), v.lane(i), self.tris[k as usize].id[i]);
+                    shorter = true;
                 }
             }
+            shorter
         };
-        let together = self.bvh.walk_together(rays, waist, |k| fetch(&self.tris[k as usize]), |k, lanes, rays| {
-            lanes.each().for_each(|l| one(l, k, &mut each[l]));
-            rays.tmax = Fx8::from_array(each.map(|r| r.tmax));
+        let together = self.bvh.walk_bundle(rays, waist, |k| fetch(&self.tris[k as usize]), |k, lanes, rays| {
+            let mut shorter = false;
+            for l in lanes.each() {
+                shorter |= one(l, k, &mut each[l]);
+            }
+            if shorter {
+                any_hit = true;
+                rays.tmax = Fx8::from_array([
+                    each[0].tmax,
+                    each[1].tmax,
+                    each[2].tmax,
+                    each[3].tmax,
+                    each[4].tmax,
+                    each[5].tmax,
+                    each[6].tmax,
+                    each[7].tmax,
+                ]);
+            }
+            shorter
         });
-        together.unwrap_or_else(|| {
-            let steps = rays.lanes().each().map(|l| self.bvh.walk(&mut each[l], |k| fetch(&self.tris[k as usize]), |k, r| one(l, k, r))).sum();
-            rays.tmax = Fx8::from_array(each.map(|r| r.tmax));
+        let steps = together.unwrap_or_else(|| {
+            let mut steps = 0;
+            let mut shorter = false;
+            for l in rays.lanes().each() {
+                steps += self.bvh.walk(&mut each[l], |k| fetch(&self.tris[k as usize]), |k, r| {
+                    shorter |= one(l, k, r);
+                });
+            }
+            if shorter {
+                any_hit = true;
+                rays.tmax = Fx8::from_array([
+                    each[0].tmax,
+                    each[1].tmax,
+                    each[2].tmax,
+                    each[3].tmax,
+                    each[4].tmax,
+                    each[5].tmax,
+                    each[6].tmax,
+                    each[7].tmax,
+                ]);
+            }
             steps
-        })
+        });
+        (steps, any_hit)
     }
 
     #[inline]
@@ -587,9 +634,9 @@ impl Hit {
     pub const MISS: Hit = Hit { t: f32::INFINITY, u: 0.0, v: 0.0, tri: 0, item: Hit::NONE, steps: 0.0 };
 }
 
-/// Per-item ray-tracing fields packed on 64-byte boundaries: still items need
-/// only the first cache line, while swaying items find their shutter-close
-/// inverse directly on the adjacent cache line.
+/// Per-item ray-tracing fields packed into a single 64-byte cache line so
+/// still scenes achieve twice the cache density. Shutter-close inverses for
+/// swaying items live in `World::sway_inv`.
 #[derive(Clone)]
 #[repr(C, align(64))]
 pub(crate) struct HotItem {
@@ -600,11 +647,9 @@ pub(crate) struct HotItem {
     pub(crate) motion: Motion,
     no_shadow: bool,
     _pad: [u8; 6],
-    /// World-to-object at shutter close, used when `motion == Motion::Sways` (64..112).
-    inv1: Xf,
 }
 
-const _: () = assert!(std::mem::size_of::<HotItem>() == 128);
+const _: () = assert!(std::mem::size_of::<HotItem>() == 64);
 
 /// All placed shapes of one frame plus the trees over them.
 #[derive(Clone, Default)]
@@ -612,6 +657,9 @@ pub struct World {
     pub items: Vec<Placed>,
     /// Compact per-item trace data, parallel to `items`.
     pub(crate) hot: Vec<HotItem>,
+    /// Shutter-close inverses parallel to `items`, populated only when at least
+    /// one item sways (`Motion::Sways`).
+    sway_inv: Vec<Xf>,
     /// Over what stays about where it is while the shutter is open,
     still: Bvh8,
     /// Over shadow-casting still items only, when any still item throws no shadow.
@@ -668,10 +716,15 @@ impl World {
         } else {
             None
         };
+        let has_sway = items.iter().any(|it| it.motion == Motion::Sways);
         let mut hot = Vec::with_capacity(items.len());
+        let mut sway_inv = if has_sway { Vec::with_capacity(items.len()) } else { Vec::new() };
         for it in &items {
             let index = if it.shape.mesh.tri.is_empty() { None } else { Some(Arc::clone(it.shape.index_arc())) };
-            hot.push(HotItem { inv0: it.inv[0], index, motion: it.motion, no_shadow: it.no_shadow, _pad: [0; 6], inv1: it.inv[1] });
+            hot.push(HotItem { inv0: it.inv[0], index, motion: it.motion, no_shadow: it.no_shadow, _pad: [0; 6] });
+            if has_sway {
+                sway_inv.push(it.inv[1]);
+            }
         }
         World {
             still: Bvh8::build(&boxes, 1, |k| still[k[0] as usize].0),
@@ -679,6 +732,7 @@ impl World {
             moving: Moving::new(&moving),
             items,
             hot,
+            sway_inv,
         }
     }
 
@@ -695,19 +749,18 @@ impl World {
 
     #[inline(always)]
     fn soon(&self) -> impl Fn(u32) + '_ {
-        |i| fetch(&self.hot[i as usize].inv0)
+        |i| fetch(&self.hot[i as usize])
     }
 
     #[inline(always)]
     fn inv_at(&self, i: u32, hot: &HotItem, s: f32) -> Xf {
         match hot.motion {
             Motion::Still => hot.inv0,
-            Motion::Sways => hot.inv0.lerp(&hot.inv1, s),
+            Motion::Sways => hot.inv0.lerp(&self.sway_inv[i as usize], s),
             Motion::Turns => self.inv_turns(i, s),
         }
     }
 
-    #[cold]
     #[inline(never)]
     fn inv_turns(&self, i: u32, s: f32) -> Xf {
         self.items[i as usize].inv_at(s)
@@ -717,12 +770,11 @@ impl World {
     fn inv_together(&self, i: u32, hot: &HotItem, s: Fx8, times: &[f32; LANES]) -> Xf8 {
         match hot.motion {
             Motion::Still => splat_xf(&hot.inv0),
-            Motion::Sways => Xf8::mix(&splat_xf(&hot.inv0), &splat_xf(&hot.inv1), s),
+            Motion::Sways => Xf8::mix(&splat_xf(&hot.inv0), &splat_xf(&self.sway_inv[i as usize]), s),
             Motion::Turns => self.inv_turns_together(i, times),
         }
     }
 
-    #[cold]
     #[inline(never)]
     fn inv_turns_together(&self, i: u32, times: &[f32; LANES]) -> Xf8 {
         let it = &self.items[i as usize];
@@ -752,13 +804,11 @@ impl World {
         Hit { steps: best.steps + steps as f32, ..best }
     }
 
-    #[cold]
     #[inline(never)]
     fn hit_with_moving(&self, ray: &mut Ray, s: f32, best: &mut Hit) -> u32 {
         let slabs = Slabs::new(ray);
-        let mut test = |i: u32, r: &mut Ray| self.test(i, r, s, best);
-        self.still.walk_slabs(&slabs, ray, self.soon(), &mut test)
-            + self.moving.walk_slabs(&slabs, ray, s, self.soon(), &mut test)
+        self.still.walk_slabs(&slabs, ray, self.soon(), |i, r| self.test(i, r, s, best))
+            + self.moving.walk_slabs(&slabs, ray, s, self.soon(), |i, r| self.test(i, r, s, best))
     }
 
     /// Item `i` against a ray: what is nearer than `best` takes its place.
@@ -783,17 +833,20 @@ impl World {
         let mut inner = 0;
         // Distances are the same in the space of a shape.
         let waist = rays.waist();
-        let together = self.still.walk_together(&mut rays, waist, self.soon(), |i, lanes, rays| {
+        let together = self.still.walk_bundle(&mut rays, waist, self.soon(), |i, lanes, rays| {
             let hot = &self.hot[i as usize];
-            let Some(index) = &hot.index else { return };
+            let Some(index) = &hot.index else { return false };
             let inv = self.inv_together(i, hot, s, &times);
             let mut local = Rays { o: inv.point(rays.o), d: inv.vector(rays.d), ..rays.only(lanes) };
-            inner += index.hit_together(&mut local, waist, &times, |l, u, v, tri| best[l] = Hit { u, v, tri, item: i, ..best[l] });
-            rays.tmax = lanes.select(local.tmax, rays.tmax);
+            let (steps, hit) = index.hit_together(&mut local, waist, &times, |l, u, v, tri| best[l] = Hit { u, v, tri, item: i, ..best[l] });
+            inner += steps;
+            if hit {
+                rays.tmax = lanes.select(local.tmax, rays.tmax);
+            }
+            hit
         });
         let Some(steps) = together else {
-            let all = rays.each();
-            return std::array::from_fn(|l| if lanes.has(l) { self.hit(all[l], times[l]) } else { Hit::MISS });
+            return self.hit_together_each(rays, lanes, &times);
         };
         let steps = (steps + inner) as f32 / lanes.each().count().max(1) as f32;
         for (h, t) in best.iter_mut().zip(rays.tmax.to_array()) {
@@ -803,14 +856,30 @@ impl World {
         if !self.moving.is_empty() {
             let hit_moving = rays.meet(&self.moving.bounds);
             if hit_moving.any() {
-                let all = rays.each();
-                for l in hit_moving.each() {
-                    let (mut ray, h) = (Ray { tmax: rays.tmax.lane(l), ..all[l] }, &mut best[l]);
-                    h.steps += self.moving.walk(&mut ray, times[l], self.soon(), |i, r| self.test(i, r, times[l], h)) as f32;
-                }
+                self.hit_together_moving(rays, hit_moving, &times, &mut best);
             }
         }
         best
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn hit_together_each(&self, rays: Rays, lanes: Mx8, times: &[f32; LANES]) -> [Hit; LANES] {
+        let all = rays.each();
+        let mut best = [Hit::MISS; LANES];
+        for l in lanes.each() {
+            best[l] = self.hit(all[l], times[l]);
+        }
+        best
+    }
+
+    #[inline(never)]
+    fn hit_together_moving(&self, rays: Rays, hit_moving: Mx8, times: &[f32; LANES], best: &mut [Hit; LANES]) {
+        let all = rays.each();
+        for l in hit_moving.each() {
+            let (mut ray, h) = (Ray { tmax: rays.tmax.lane(l), ..all[l] }, &mut best[l]);
+            h.steps += self.moving.walk(&mut ray, times[l], self.soon(), |i, r| self.test(i, r, times[l], h)) as f32;
+        }
     }
 
     /// Closest hit against one item only: inside closed media, and on things
@@ -855,18 +924,22 @@ impl World {
         }
     }
 
-    #[cold]
     #[inline(never)]
     fn meets_with_moving(&self, still: &Bvh8, ray: &Ray, s: f32, counts: &impl Fn(u32) -> bool) -> bool {
         let slabs = Slabs::new(ray);
-        let test = |i: u32| {
+        still.any_slabs(&slabs, ray, self.soon(), |i| {
             if !counts(i) {
                 return false;
             }
             let hot = &self.hot[i as usize];
             hot.index.as_deref().is_some_and(|index| index.blocked(&to_local(ray, &self.inv_at(i, hot, s)), s))
-        };
-        still.any_slabs(&slabs, ray, self.soon(), &test) || self.moving.any_slabs(&slabs, ray, s, self.soon(), test)
+        }) || self.moving.any_slabs(&slabs, ray, s, self.soon(), |i| {
+            if !counts(i) {
+                return false;
+            }
+            let hot = &self.hot[i as usize];
+            hot.index.as_deref().is_some_and(|index| index.blocked(&to_local(ray, &self.inv_at(i, hot, s)), s))
+        })
     }
 
     /// The triangles of items that count which are in the way of some of these lines
