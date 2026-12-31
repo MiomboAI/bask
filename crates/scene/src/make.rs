@@ -118,6 +118,8 @@ impl Default for Make {
 /// corners that nobody can miss.
 const CLOSED: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.7];
 const BLADES: [u32; 8] = [5, 6, 7, 7, 7, 8, 9, 9];
+/// Rings to the radius of the pupil at f/2 that what works them out (`lens/ridges`) can still tell apart.
+const MOST_RINGS: f32 = 40.0;
 /// The errors of `MAKES` in the renderer are those of lenses that open to this. Slower ones
 /// have smaller errors on the film: a zoom that opens to f/8, in terms of a large sensor, a
 /// good third of them.
@@ -159,7 +161,7 @@ impl Make {
         let mut r = Rng::new(combine(0x6c65_6e73, n));
         // Two out of three are within a factor of `wide`.
         let mut about = |usual: f32, wide: f32, most: f32| (usual * wide.powf(r.gauss())).clamp(usual / most, usual * most);
-        let (ridges, polish, dust) = (about(1.6, 1.8, 2.5), about(1.0, 2.2, 2.8), about(1.0, 2.2, 5.0));
+        let (ridges, polish, dust) = (about(1.6, 1.8, 2.0), about(1.0, 2.2, 2.8), about(1.0, 2.2, 5.0));
         let (spherical, zonal) = (about(1.0, 1.6, 3.0), about(1.0, 1.6, 3.0));
         // Discs at the sides are cut by a third of their radius, in some pictures by most of it.
         let (fringe, barrel) = (about(1.7, 1.7, 2.4), about(0.33, 1.8, 2.6));
@@ -179,15 +181,19 @@ impl Make {
             f if f < 0.45 => (ridges, 0.0),
             _ => (0.0, 0.0),
         };
-        // In half of those photographs the circles are whole, in the others they are in pieces.
+        // In three of ten such photographs the circles are whole or nearly so, in the others they are
+        // in pieces.
         let mut pieces = Rng::new(combine(0x7069_6563, n));
-        let broken = if pieces.f() < 0.5 { 0.3 * pieces.f() } else { 0.6 + 0.7 * pieces.f() };
+        let broken = if pieces.f() < 0.33 { 0.1 + 0.3 * pieces.f() } else { 0.7 + 0.5 * pieces.f() };
         let dot = Rng::new(combine(0x646f_7421, n)).f() < 0.5;
-        // Six to sixteen rings to the radius of a lens that is wide open. Finer ones are lost
-        // in all but the largest discs.
-        let feed = 8.0 * 2.6f32.powf(r.f());
+        // Seven to seventeen rings to the radius of a lens that is wide open, as photographs have them.
+        // Finer ones are lost in all but the largest discs.
+        let feed = 10.0 * 2.4f32.powf(r.f());
         let pick = |of: f32| (of * 8.0) as usize % 8;
         let widest = stop * 2f32.powf(-0.5 * CLOSED[pick(r.f())]);
+        // Those of a lens that opens less far lie closer together, as its glass is as much smaller.
+        let slow = (widest / 2.8).max(1.0);
+        let (feed, moulded) = ((feed * slow).min(MOST_RINGS), moulded / slow);
         // The blades of most are bent so that a closed iris is almost round.
         let least = match r.f() {
             f if f < 0.7 => 0.35 + 0.45 * r.f(),
@@ -297,18 +303,21 @@ mod tests {
         let all: Vec<_> = (0..=99).map(|n| Make::number(n, 2.8)).collect();
         for (i, (a, iris)) in all.iter().enumerate() {
             assert!(all[..i].iter().all(|b| b.0 != *a));
-            assert!([a.polish, a.dust, a.spherical, a.zonal, a.uneven].iter().all(|v| (0.1..9.0).contains(v)) && a.ridges <= 4.01, "{a:?}");
+            assert!([a.polish, a.dust, a.spherical, a.zonal, a.uneven].iter().all(|v| (0.1..9.0).contains(v)) && a.ridges <= 3.21, "{a:?}");
             assert!(iris.is_none_or(|(blades, barrel)| (5..=9).contains(&blades) && (0.1..0.87).contains(&barrel)));
         }
-        // Four in ten have narrow rings, half of them broken ones, and one in ten broad zones, about half
+        // Four in ten have narrow rings, two thirds of them broken ones, and one in ten broad zones, about half
         // of those with a dot. Five in eight are open as far as they go. Behind the focus of most red and
         // blue end inside of green. One in six draws a line all around.
         let some = |of: fn(&Make) -> bool| all.iter().filter(|m| of(&m.0)).count();
         let (narrow, wide, open) = (some(|m| m.ridges > 0.0), some(|m| m.zones > 0.0), some(|m| m.widest == Some(2.8)));
         let dots = some(|m| m.zones > 0.0 && m.dot);
         let (pieces, around) = (some(|m| m.ridges > 0.0 && m.broken > 0.5), some(|m| m.zone > 0.2));
-        assert!((narrow / 3..narrow * 2 / 3).contains(&pieces) && (11..23).contains(&around), "{pieces} {around}");
+        assert!((narrow / 2..narrow * 5 / 6).contains(&pieces) && (11..23).contains(&around), "{pieces} {around}");
         assert!((26..44).contains(&narrow) && (5..15).contains(&wide) && (3..wide - 2).contains(&dots) && (50..74).contains(&open), "{narrow} {wide} {dots} {open}");
+        // Smaller glasses have as many rings: those of a lens that opens to f/8 lie closer together.
+        assert!(all.iter().all(|m| (10.0..=MOST_RINGS).contains(&m.0.feed)) && (1..=99).all(|n| Make::number(n, 8.0).0.feed >= Make::number(n, 2.8).0.feed));
+        assert!((1..=99).filter(|n| Make::number(*n, 8.0).0.feed > 25.0).count() > 70);
         let (green, apart) = (some(|m| m.axial.iter().all(|v| *v > 0.0)), some(|m| m.axial[0] * m.axial[1] < 0.0));
         assert!((62..84).contains(&green) && (8..25).contains(&apart), "{green} {apart}");
     }

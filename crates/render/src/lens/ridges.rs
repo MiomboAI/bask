@@ -52,11 +52,14 @@ type Groups = [V3; GROUPS];
 /// Where a ring of a lens with `broken` 1 lies further out or in, by this share of the way to the
 /// next, and by how much of itself it is stronger or weaker there.
 const ASIDE: f32 = 0.16;
-const PALER: f32 = 0.8;
-/// Waves that say so, in all directions, and how many of them there are to the radius of the pupil at
-/// f/2: pieces are an eighth of a circle long half way out.
-const TREMBLES: usize = 6;
-const OFTEN: (f32, f32) = (1.0, 4.0);
+const PALER: f32 = 1.0;
+/// Waves that say so, in all directions, and how many of them there are on the way from one ring to
+/// the next: most pieces are one to three times as long as rings are apart.
+const TREMBLES: usize = 8;
+const OFTEN: (f32, f32) = (0.2, 0.8);
+/// What polishing has left of the sharp tops of broken ridges: their finer waves are weaker by this
+/// power of how many times as fine they are.
+const ROUND: f32 = 1.0;
 
 /// How rings are broken: waves across the glass and where each begins.
 #[derive(Copy, Clone)]
@@ -71,7 +74,7 @@ impl Broken {
         let mut r = Rng::new(combine(0x6272_6f6b, make.seed));
         let even = make.broken * (2.0 / TREMBLES as f32).sqrt();
         let waves = from_fn(|_| {
-            let (often, (sin, cos)) = (TAU * (OFTEN.0 + (OFTEN.1 - OFTEN.0) * r.f()), (TAU * r.f()).sin_cos());
+            let (often, (sin, cos)) = (TAU * make.feed * (OFTEN.0 + (OFTEN.1 - OFTEN.0) * r.f()), (TAU * r.f()).sin_cos());
             (often * cos, often * sin, TAU * r.f())
         });
         Broken { waves, aside: ASIDE * even / make.feed, paler: PALER * even }
@@ -120,7 +123,7 @@ impl Table {
         let row = |j: usize| -> [Groups; ACROSS + 1] {
             let number = NUMBERS.0 * 2f32.powf(j as f32 / ROWS);
             // What each wave does to a band of colour at this number.
-            let deep: Vec<V3> = waves.iter().map(|k| over_bands(|wave| (PI * (k * make.feed).powi(2) * wave / (number * band_mean())).sin() / (k * k))).collect();
+            let deep: Vec<V3> = waves.iter().map(|k| over_bands(|wave| (PI * (k * make.feed).powi(2) * wave / (number * band_mean())).sin() / k.powf(2.0 + ROUND * make.broken))).collect();
             from_fn(|x| {
                 let mut all = [V3::ZERO; GROUPS];
                 for ((k, deep), group) in waves.iter().zip(&deep).zip(GROUP) {
@@ -304,6 +307,26 @@ mod tests {
             let (whole, broken) = (of(0.0), of(1.0));
             assert!(whole.0 < 1e-6 && (0.35..0.95).contains(&broken.0) && (broken.1 - 1.0).abs() < 0.01, "{seed}: {whole:?} {broken:?}");
         }
+    }
+
+    /// The pieces of narrow rings are short: where one ring's way to the next lies between two places
+    /// on a circle, they have little to do with each other.
+    #[test]
+    fn pieces_are_as_long_as_rings_are_apart() {
+        let mut alike = 0.0;
+        for seed in 1..9 {
+            let rings = Ridges::new(&Table::new(&Make { ridges: 1.5, feed: 20.0, broken: 1.0, seed, ..Make::default() }), 1200.0, 0.0, 1.0);
+            let (mut same, mut all) = (0.0, 0.0);
+            for i in 0..60 {
+                let far = 0.4 + 0.5 * i as f32 / 60.0;
+                let around: Vec<f32> = (0..200).map(|k| (k as f32 * 0.05 / far).sin_cos()).map(|(sin, cos)| rings.at(Fx8::splat(far * cos), Fx8::splat(far * sin)).lane(0).y).collect();
+                let mean = around.iter().sum::<f32>() / 200.0;
+                same += around.windows(2).map(|v| (v[0] - mean) * (v[1] - mean)).sum::<f32>();
+                all += around.iter().map(|v| (v - mean).powi(2)).sum::<f32>();
+            }
+            alike += same / all / 8.0;
+        }
+        assert!(alike < 0.35, "{alike}");
     }
 
     /// Light that is not yet far from wide grooves is even, with thin bright lines.
