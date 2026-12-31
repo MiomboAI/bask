@@ -568,14 +568,16 @@ impl Builder<'_> {
             g.mat = Some(m);
             return Ok(true);
         }
-        if let Some(t) = self.treatment(l)? {
-            g.said.push(l.remark(from, MatRef { mods: vec![t.clone()], ..MatRef::default() }));
-            g.edits.mods.push(t);
-            return Ok(true);
-        }
         // A setting of the material wins over a variable of the same name, so
-        // a definition can hand its parameters on: `melt melt`.
-        if self.dressed_in(g, w) && self.is_followed(l) { self.setting(l, g) } else { Ok(false) }
+        // a definition can hand its parameters on: `melt melt`. It wins over a
+        // treatment too: `rockface wet 30` is wet up to there.
+        if self.dressed_in(g, w) && self.is_followed(l) {
+            return self.setting(l, g);
+        }
+        let Some(t) = self.treatment(l)? else { return Ok(false) };
+        g.said.push(l.remark(from, MatRef { mods: vec![t.clone()], ..MatRef::default() }));
+        g.edits.mods.push(t);
+        Ok(true)
     }
 
     /// Is `w` a setting that the material of the thing knows, or that whose

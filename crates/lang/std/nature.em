@@ -107,8 +107,10 @@ mat rockface : pebble
   q = p/large+who
   displace = large*(3.6*sfbm(q*.045,4)+1.3*ridge(q*.10+3,2))
 
-// `rock 30`: about twice that wide, a different one each time.
-def rock r=20 flat=.7 worn=.45 sunk=.2 mossy=0 wet=-1000 coarse=1
+// `rock 30`: about twice that wide, a different one each time. Rocks and stones
+// lie by the water or in the dew of the woods, so they are wet, and soaked with it:
+// that is why it is said twice.
+def rock r=20 flat=.7 worn=.45 sunk=.2 mossy=0 coarse=1
   s = floor(0..9999)
   if coarse<2
     boulder r flat flat*rnd(.8,1.2) deep rnd(.65,.95) worn worn sunk sunk seed s rockface who s damp mossy large r/40 wet wet
@@ -116,7 +118,7 @@ def rock r=20 flat=.7 worn=.45 sunk=.2 mossy=0 wet=-1000 coarse=1
     boulder r flat flat*rnd(.8,1.2) deep rnd(.65,.95) worn worn sunk sunk seg max(2,20/coarse) seed s pebble who s damp mossy large r/40 wet wet
 
 // A handful of small stones, for `sow`.
-def stones r=2 spread=7 wet=-1000 crowd=1 coarse=1
+def stones r=2 spread=7 crowd=1 coarse=1
   for i 5
     boulder r*crowd*rnd(.35,1.15) flat rnd(.45,.8) deep rnd(.6,.95) worn rnd(.6,.95) sunk .3 seg max(3,12/coarse) seed 0..9999 pebble who i*31 large r/12 wet wet color rgb(.25,.225,.19)*rnd(.55,1.5) at rnd(-1,1)*spread*crowd,rnd(-1,1)*spread*crowd
 
@@ -784,9 +786,9 @@ def ground high=16 lush=off dewy=off woods=off|240m sand=off snow=off grass=off 
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) basin
     sea fetch .6 swell .012 breeze .7 at 0,-25,0
     // Along the water stones lie in drifts, and reeds stand in dense clumps.
-    sow stones r 2.4 wet -22.5 every 13 sway 0 to 120m where smooth(-1,-12,p.y+16*sfbm((p.x,0,p.z)*.012,3))*smooth(-60,-35,p.y)
-    sow rock 9 wet -22.5 every 42 vary .75 sway 0 to 150m where smooth(0,-14,p.y+22*sfbm((p.x+900,0,p.z)*.009,3))*smooth(-60,-40,p.y)
-    sow rock 27 wet -22.5 every 210 vary .7 sway 0 to 250m where smooth(-4,-16,p.y+14*sfbm((p.x-900,0,p.z)*.004,3))*smooth(-60,-40,p.y)
+    sow stones r 2.4 every 13 sway 0 to 120m where smooth(-1,-12,p.y+16*sfbm((p.x,0,p.z)*.012,3))*smooth(-60,-35,p.y)
+    sow rock 9 every 42 vary .75 sway 0 to 150m where smooth(0,-14,p.y+22*sfbm((p.x+900,0,p.z)*.009,3))*smooth(-60,-40,p.y)
+    sow rock 27 every 210 vary .7 sway 0 to 250m where smooth(-4,-16,p.y+14*sfbm((p.x-900,0,p.z)*.004,3))*smooth(-60,-40,p.y)
     sow _bough driftwood every 260 sway 0 to 200m where .8*smooth(-24,-20,p.y)*smooth(-6,-13,p.y)
     sow reed every 9 to 200m where smooth(-62,-50,p.y)*smooth(-23,-27,p.y)*smooth(.10,.20,sfbm((p.x+2000,0,p.z)*.0022,4))
     // Willows and birches line the far shores, where it is wet. Behind them
@@ -804,15 +806,15 @@ def ground high=16 lush=off dewy=off woods=off|240m sand=off snow=off grass=off 
   else if brook
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) gully
     sea seawater color rgb(.013,.012,.006) flowing fetch .05 swell 0 breeze 1 at 0,-20,0
-    sow rock 30 mossy .6 wet -17 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
-    sow stones r 3 wet -17 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
+    sow rock 30 mossy .6 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
+    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
   else if waterfall
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) gully ledge
     sea seawater color rgb(.013,.012,.006) flowing churned fetch .05 swell 0 breeze 1 at 0,-20,0
     _cascade at 0,0,0 turn -30
     sow rock 45 mossy .8 every 120 vary .7 sway 0 to 60m where .8*smooth(-30,40,p.y)*smooth(420,300,p.y)
-    sow rock 30 mossy .7 wet -17 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
-    sow stones r 3 wet -17 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
+    sow rock 30 mossy .7 every 85 vary .75 sway 0 to 90m where smooth(-10,-20,p.y)*(.45+2*sfbm((p.x,0,p.z)*.006))
+    sow stones r 3 every 17 sway 0 to 60m where smooth(-4,-18,p.y+9*sfbm((p.x,0,p.z)*.02))
   else if sand
     land rolling*18*sfbm((p.x,0,p.z)*.0011,4) rippled
   else if snow
