@@ -104,16 +104,20 @@ impl Parts {
 
     /// The box around them where `xf` puts them.
     pub fn around(&self, xf: &Xf) -> Aabb {
+        if self.0.is_empty() {
+            return Aabb::EMPTY;
+        }
         let axes = [xf.x, xf.y, xf.z];
         let (to, size) = (axes.map(V3x8::splat), axes.map(|v| V3x8::splat(v.map(f32::abs))));
         let sum = |by: &V3x8, axes: &[V3x8; 3]| axes[0] * by.x + axes[1] * by.y + axes[2] * by.z;
-        let mut all = Aabb::EMPTY;
+        let o = V3x8::splat(xf.o);
+        let (mut lo, mut hi) = (V3x8::splat(V3::splat(f32::INFINITY)), V3x8::splat(V3::splat(f32::NEG_INFINITY)));
         for [c, half] in &self.0 {
-            let (c, half) = (sum(c, &to) + V3x8::splat(xf.o), sum(half, &size));
-            let (lo, hi) = ((c - half).to_lanes(), (c + half).to_lanes());
-            lo.into_iter().chain(hi).for_each(|p| all.grow(p));
+            let (c, half) = (sum(c, &to) + o, sum(half, &size));
+            lo = lo.min(c - half);
+            hi = hi.max(c + half);
         }
-        all
+        Aabb::new(V3::new(lo.x.least(), lo.y.least(), lo.z.least()), V3::new(hi.x.most(), hi.y.most(), hi.z.most()))
     }
 }
 
@@ -655,7 +659,8 @@ impl Hit {
 
 /// Per-item ray-tracing fields packed into a single 64-byte cache line so
 /// still scenes achieve twice the cache density. Shutter-close inverses for
-/// swaying items live in `World::sway_inv`.
+/// swaying items are packed densely into `World::sway_inv` and indexed by
+/// `sway`.
 #[derive(Clone)]
 #[repr(C, align(64))]
 pub(crate) struct HotItem {
@@ -665,7 +670,9 @@ pub(crate) struct HotItem {
     pub(crate) index: Option<Arc<Index>>,
     pub(crate) motion: Motion,
     no_shadow: bool,
-    _pad: [u8; 6],
+    _pad: [u8; 2],
+    /// Dense index into `World::sway_inv` when `motion == Motion::Sways`.
+    sway: u32,
 }
 
 const _: () = assert!(std::mem::size_of::<HotItem>() == 64);
@@ -676,8 +683,8 @@ pub struct World {
     pub items: Vec<Placed>,
     /// Compact per-item trace data, parallel to `items`.
     pub(crate) hot: Vec<HotItem>,
-    /// Shutter-close inverses parallel to `items`, populated only when at least
-    /// one item sways (`Motion::Sways`).
+    /// Dense shutter-close inverses for swaying items only (`Motion::Sways`),
+    /// indexed by `HotItem::sway`.
     sway_inv: Vec<Xf>,
     /// Over what stays about where it is while the shutter is open,
     still: Bvh8,
@@ -745,15 +752,18 @@ impl World {
         } else {
             None
         };
-        let has_sway = items.iter().any(|it| it.motion == Motion::Sways);
         let mut hot = Vec::with_capacity(items.len());
-        let mut sway_inv = if has_sway { Vec::with_capacity(items.len()) } else { Vec::new() };
+        let mut sway_inv = Vec::new();
         for it in &items {
             let index = if it.shape.mesh.tri.is_empty() { None } else { Some(Arc::clone(it.shape.index_arc())) };
-            hot.push(HotItem { inv0: it.inv[0], index, motion: it.motion, no_shadow: it.no_shadow, _pad: [0; 6] });
-            if has_sway {
+            let sway = if it.motion == Motion::Sways {
+                let idx = sway_inv.len() as u32;
                 sway_inv.push(it.inv[1]);
-            }
+                idx
+            } else {
+                0
+            };
+            hot.push(HotItem { inv0: it.inv[0], index, motion: it.motion, no_shadow: it.no_shadow, _pad: [0; 2], sway });
         }
         World {
             still: Bvh8::build(&boxes, 1, |k| still[k[0] as usize].0),
@@ -788,7 +798,7 @@ impl World {
         match hot.motion {
             Motion::Still => to_local(r, &hot.inv0),
             Motion::Sways => {
-                let inv = hot.inv0.lerp(&self.sway_inv[i as usize], s);
+                let inv = hot.inv0.lerp(&self.sway_inv[hot.sway as usize], s);
                 to_local(r, &inv)
             }
             Motion::Turns => {
@@ -803,7 +813,7 @@ impl World {
     fn inv_at(&self, i: u32, hot: &HotItem, s: f32) -> Xf {
         match hot.motion {
             Motion::Still => hot.inv0,
-            Motion::Sways => hot.inv0.lerp(&self.sway_inv[i as usize], s),
+            Motion::Sways => hot.inv0.lerp(&self.sway_inv[hot.sway as usize], s),
             Motion::Turns => self.inv_turns(i, s),
         }
     }
@@ -817,7 +827,7 @@ impl World {
     fn inv_together(&self, i: u32, hot: &HotItem, s: Fx8, times: &[f32; LANES]) -> Xf8 {
         match hot.motion {
             Motion::Still => splat_xf(&hot.inv0),
-            Motion::Sways => Xf8::mix(&splat_xf(&hot.inv0), &splat_xf(&self.sway_inv[i as usize]), s),
+            Motion::Sways => Xf8::mix(&splat_xf(&hot.inv0), &splat_xf(&self.sway_inv[hot.sway as usize]), s),
             Motion::Turns => self.inv_turns_together(i, times),
         }
     }
@@ -1341,6 +1351,7 @@ mod tests {
             Placed::new(ball, base, Xf::rotate(V3::Z, 0.8) * base),
         ];
         let w = World::new(items);
+        assert_eq!(w.sway_inv.len(), 1);
         let ray = Ray { o: v3(1.5, -0.7, 2.3), d: v3(-0.4, 0.8, -0.5).norm(), tmin: 1e-4, tmax: 25.0 };
         for (i, it) in w.items.iter().enumerate() {
             assert_eq!(w.no_shadow(i as u32), it.no_shadow);
