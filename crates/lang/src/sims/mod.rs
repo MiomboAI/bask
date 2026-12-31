@@ -24,6 +24,7 @@ use fume::{Fume, Fumes, Rising};
 use hang::{Hanging, Hangings, Hung};
 use em_base::{hash, Aabb, Xf, V3};
 use em_scene::sound::{Cue, Stock};
+use em_sim::plume::Care;
 use em_sim::{Obstacle, RATE};
 use pool::{Basin, Fill, Pools};
 use pour::{Jug, Poured, Pours};
@@ -70,6 +71,8 @@ pub struct Bakes {
     pub(crate) pools: Pools,
     pours: Pours,
     fumes: Fumes,
+    /// With how much care steam and smoke are worked out from here on.
+    pub(crate) care: Care,
     hangings: Hangings,
 }
 
@@ -211,7 +214,7 @@ impl Physics {
         let solids: Vec<_> = first.solids().map(|(p, xf)| (p.shape.clone(), xf)).collect();
         for o in &first.sims {
             match &o.task {
-                Task::Fume(f) => fumes.push(Rising::new(o, f, &solids, &mut bakes.fumes)),
+                Task::Fume(f) => fumes.push(Rising::new(o, f, &solids, bakes.care, &mut bakes.fumes)),
                 Task::Hung(h) => hangings.push(Hanging::new(o, h, &solids, air, &mut bakes.hangings)),
                 _ => {}
             }

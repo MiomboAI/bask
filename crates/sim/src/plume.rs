@@ -54,6 +54,57 @@ impl Source {
         self.spots.iter().for_each(|&p| b.grow(p));
         b
     }
+
+    /// From one side of it to the other, cm.
+    fn wide(&self) -> f32 {
+        let size = self.bounds().size();
+        size.x.max(size.z)
+    }
+
+    /// How far apart the points of a net are that has so many from side to side and twice as many from bottom to top. There is room to
+    /// sway on both sides, and to rise.
+    fn step(&self, points: usize) -> f32 {
+        let wide = (1.6 * self.wide() + 3.0).max(0.4 * self.tall);
+        (wide / points as f32).max(1.15 * self.tall / (2 * points) as f32)
+    }
+}
+
+/// With how much care a plume is worked out.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub enum Care {
+    /// For a film: every wisp is drawn.
+    #[default]
+    Film,
+    /// For a glance that asks whether there is any, how far it rises and which way it drifts. It has fewer curls.
+    Glance,
+}
+
+/// What that takes.
+#[derive(Copy, Clone)]
+pub(crate) struct Means {
+    /// Points of the air's net from side to side, half as many as from bottom to top.
+    wide: usize,
+    /// How often a second everything moves on, and how many motes are set free each time.
+    pub rate: f32,
+    motes: usize,
+    /// Most points of the finest net that they are drawn on.
+    pub points: f32,
+}
+
+/// A glance makes do with points of the air's net so far apart, cm, or this share of how wide the source is. On a wider net threads
+/// get lost at the rim of what they come from.
+const APART: f32 = 1.7;
+const SHARE: f32 = 0.12;
+
+impl Care {
+    fn means(self, source: &Source) -> Means {
+        let glance = Means { wide: 16, rate: RATE / 3.0, motes: 300, points: 5e5 };
+        match self {
+            Care::Film => Means { wide: 32, rate: RATE, motes: 1000, points: 4e6 },
+            Care::Glance if source.step(glance.wide) < APART.max(SHARE * source.wide()) => glance,
+            Care::Glance => Means { wide: 32, rate: RATE / 1.5, ..glance },
+        }
+    }
 }
 
 /// A bit of steam or smoke, now and a tick ago.
@@ -73,6 +124,7 @@ pub struct Mote {
 pub struct Plume {
     air: Air,
     source: Source,
+    pub(crate) means: Means,
     motes: Vec<Mote>,
     /// Points of the air's net that the source warms, and how many cm^2 of it
     /// belong to each.
@@ -86,8 +138,6 @@ pub struct Plume {
     time: f32,
 }
 
-/// Motes set free per tick.
-const MOTES: usize = 1000;
 /// Size of the cells over a wide source, cm, and width of the seams between
 /// them, as a share of the noise that draws them.
 const CELL: f32 = 2.2;
@@ -126,9 +176,6 @@ const COMES: f32 = 1.3;
 const LOST: f32 = 0.5;
 /// How much wider a plume gets per cm on its way up.
 const SPREADS: f32 = 0.1;
-/// Points of the air's net from side to side and from bottom to top.
-const WIDE: usize = 32;
-const HIGH: usize = 64;
 /// How much air tumbles that goes at some speed over some width, from 0 to 1.
 fn stir(speed: f32, wide: f32) -> f32 {
     ((speed * wide / VISCOSITY - CALM) / (STIRRED - CALM)).clamp(0.0, 1.0)
@@ -136,27 +183,26 @@ fn stir(speed: f32, wide: f32) -> f32 {
 
 impl Plume {
     /// The box it is worked out in.
-    pub fn room(source: &Source) -> Aabb {
-        let b = source.bounds();
-        let (c, size) = (b.center(), b.size());
-        // Room to sway on both sides, and to rise.
-        let wide = (1.6 * size.x.max(size.z) + 3.0).max(0.4 * source.tall);
-        let h = (wide / WIDE as f32).max(1.15 * source.tall / HIGH as f32);
-        let half = 0.5 * WIDE as f32 * h;
+    pub fn room(source: &Source, care: Care) -> Aabb {
+        let points = care.means(source).wide;
+        let (b, h) = (source.bounds(), source.step(points));
+        let (c, points) = (b.center(), points as f32);
+        let half = 0.5 * points * h;
         let lo = v3(c.x - half, b.lo.y - 3.0 * h, c.z - half);
-        Aabb::new(lo, lo + v3(2.0 * half, HIGH as f32 * h, 2.0 * half))
+        Aabb::new(lo, lo + v3(2.0 * half, 2.0 * points * h, 2.0 * half))
     }
 
     /// `parts` stand in the way of the air.
-    pub fn new(source: Source, parts: &[(&Mesh, Xf)]) -> Plume {
-        let room = Plume::room(&source);
-        let h = room.size().x / WIDE as f32;
+    pub fn new(source: Source, parts: &[(&Mesh, Xf)], care: Care) -> Plume {
+        let room = Plume::room(&source, care);
+        let means = care.means(&source);
+        let h = room.size().x / means.wide as f32;
         let wall = (!parts.is_empty()).then(|| distance(parts, room, h, 2.0 * h));
         // Walls thinner than the net is wide still hold the air back.
         let solid = |p: V3| wall.as_ref().is_some_and(|w| w.sample(p).0 < 0.5 * h);
         let flux = source.leaves * 2.0 * source.r;
         let stirs = stir(source.leaves, 2.0 * source.r);
-        let air = Air::new(room.lo, [WIDE, HIGH, WIDE], h, source.degrees, VISCOSITY + stirs * MIXES * flux, solid);
+        let air = Air::new(room.lo, [means.wide, 2 * means.wide, means.wide], h, source.degrees, VISCOSITY + stirs * MIXES * flux, solid);
         // Shared out among the points around, so that the column stands over
         // the source and not over the nearest point.
         let mut warm = BTreeMap::<usize, f32>::new();
@@ -173,16 +219,22 @@ impl Plume {
             jet: source.way != V3::ZERO,
             air,
             source,
+            means,
             motes: vec![],
             rng: Rng::new(0x736d_6f6b),
             time: 0.0,
         }
     }
 
+    /// The same worked out only from `time` on, before which nothing has left the source.
+    pub fn since(self, time: f32) -> Plume {
+        Plume { time, ..self }
+    }
+
     /// How much of what leaves the source a mote stands for, in cm^3.
     pub(crate) fn each(&self) -> f32 {
-        let s = &self.source;
-        s.area * s.leaves / (MOTES as f32 * RATE) * if s.spots.len() > 1 { SEAM } else { 1.0 }
+        let (s, m) = (&self.source, &self.means);
+        s.area * s.leaves / (m.motes as f32 * m.rate) * if s.spots.len() > 1 { SEAM } else { 1.0 }
     }
 
     /// Detail that it has, in cm.
@@ -211,7 +263,7 @@ impl Plume {
                 *v += (jet - *v) * share * self.stirs;
             }
         }
-        for _ in 0..MOTES {
+        for _ in 0..self.means.motes {
             let leaves = (0..12).find_map(|_| if self.jet { self.out() } else { self.off() });
             let Some((p, left, wide)) = leaves else { continue };
             // Spread over the tick, or each would come as a puff.
@@ -264,7 +316,7 @@ impl Process for Plume {
     }
 
     fn tick(&mut self) {
-        let dt = 1.0 / RATE;
+        let dt = 1.0 / self.means.rate;
         let t = self.time;
         // The air of a room is never still.
         let sway = |seed: f32| 3.0 * waver(t * 0.35, seed);
@@ -349,7 +401,7 @@ mod tests {
 
     #[test]
     fn steam_rises_in_wisps_and_is_gone_before_the_top() {
-        let mut bake = Bake::brief(8, Plume::new(cup(), &[]));
+        let mut bake = Bake::brief(8, Plume::new(cup(), &[], Care::Film));
         let fog = fog::exposed(&mut bake, 1.5, 1.52).unwrap();
         let hi = fog.hi();
         assert!(hi.y > 9.0 && hi.y < 23.0, "up to {}", hi.y);
@@ -367,7 +419,7 @@ mod tests {
     /// Steam that goes on from a moment kept on the way is that of one run, bit for bit.
     #[test]
     fn moments_in_any_order_are_those_of_one_run() {
-        let (mut jumps, mut straight) = (Bake::brief(8, Plume::new(cup(), &[])), Bake::new(Plume::new(cup(), &[])));
+        let (mut jumps, mut straight) = (Bake::brief(8, Plume::new(cup(), &[], Care::Film)), Bake::new(Plume::new(cup(), &[], Care::Film)));
         let bits = |(a, b, f): (&Vec<Mote>, &Vec<Mote>, f32)| {
             let of = |m: &Mote| [m.p.x, m.p.y, m.p.z, m.was.x, m.was.y, m.was.z, m.left, m.wide, m.born].map(f32::to_bits);
             (a.iter().map(of).collect::<Vec<_>>(), b.iter().map(of).collect::<Vec<_>>(), f)
@@ -376,5 +428,42 @@ mod tests {
             let (a, b) = (bits(jumps.at(t)), bits(straight.at(t)));
             assert!(!a.0.is_empty() && a == b, "another at {t} s");
         }
+    }
+
+    /// How much there is after `t` seconds, in cm^3 as dense as at the source, where its middle is and how high it gets.
+    fn told(bake: &mut Bake<Plume>, t: f32) -> (f32, V3, f32) {
+        let fog = fog::exposed(bake, t, t).unwrap();
+        let (mut all, mut middle, mut high) = (0.0, V3::ZERO, 0.0);
+        for i in 0..fog.n.iter().product() {
+            let at = [i % fog.n[0], i / fog.n[0] % fog.n[1], i / fog.n[0] / fog.n[1]];
+            let (v, p) = (fog.at(at), fog.lo + v3(at[0] as f32, at[1] as f32, at[2] as f32) * fog.h);
+            (all, middle) = (all + v, middle + p * v);
+            high = if v > 0.05 { p.y.max(high) } else { high };
+        }
+        (all * fog.h.powi(3), middle / all, high)
+    }
+
+    /// On its way up as well as later.
+    #[test]
+    fn a_glance_tells_the_same_of_steam_for_less() {
+        let [mut film, mut glance] = [Care::Film, Care::Glance].map(|care| Bake::brief(8, Plume::new(cup(), &[], care)));
+        for t in [0.3, 1.0] {
+            let (f, g) = (told(&mut film, t), told(&mut glance, t));
+            assert!((g.0 / f.0 - 1.0).abs() < 0.15 && (g.1 - f.1).len() < 0.5 && (g.2 - f.2).abs() < 1.0, "{g:?} for {f:?}");
+        }
+        let [film, glance] = [film, glance].map(|b| b.process().motes.len());
+        assert!(glance * 5 < film, "{glance} motes for {film}");
+    }
+
+    #[test]
+    fn threads_that_rise_high_have_a_finer_net() {
+        let wide = |tall: f32, spread: f32| Care::Glance.means(&Source { tall, spots: vec![V3::ZERO, V3::X * spread], ..cup() }).wide;
+        assert_eq!([wide(16.0, 6.0), wide(40.0, 0.0), wide(60.0, 0.0), wide(60.0, 30.0)], [16, 16, 32, 16]);
+    }
+
+    #[test]
+    fn steam_begun_late_is_soon_as_if_it_had_always_been() {
+        let [always, late] = [0.0, 5.0].map(|time| told(&mut Bake::brief(8, Plume::new(cup(), &[], Care::Glance).since(time)), 8.0 - time));
+        assert!((late.0 / always.0 - 1.0).abs() < 0.15 && (late.1 - always.1).len() < 0.5 && (late.2 - always.2).abs() < 1.0, "{late:?} for {always:?}");
     }
 }

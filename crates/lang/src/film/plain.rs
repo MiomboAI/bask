@@ -4,6 +4,7 @@ use super::*;
 use crate::grain::Grain;
 use crate::sims::Order;
 use em_scene::Item;
+use em_sim::plume::Care;
 
 /// A board so many times as wide as it is thick, wider than this in cm, and so many times as wide as all that is no such board
 /// together, is ground or a wall.
@@ -80,12 +81,17 @@ impl Film {
         checked(&mut b)?;
         let mut physics = Physics::default();
         if !m.all.sims.iter().all(Order::rests) {
-            // Things come to lie where the film has them only if all of them are as fine as there.
-            let rough = std::mem::take(&mut cache.grain);
+            // Things come to lie where the film has them only if all of them are as fine as there. How steam curls would take longer
+            // to find out than all the rest, and nothing depends on it.
+            let risen = m.all.sims.iter().all(|o| o.rests() || o.rises());
+            let first = std::mem::replace(&mut cache.grain, if risen { Grain::rough() } else { Grain::default() });
             cache.new_shot();
-            physics = rehearse(self, shot, cache)?;
+            cache.bakes.care = Care::Glance;
+            let played = rehearse(self, shot, cache);
+            cache.bakes.care = Care::Film;
+            physics = played?;
             cache.new_shot();
-            cache.grain = rough;
+            cache.grain = first;
         }
         let mut shapes = make(&mut physics, cache)?;
         if cache.grain.suit(sees(&shapes.scene)) {

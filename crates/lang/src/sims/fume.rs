@@ -11,9 +11,9 @@ use em_base::{hash, v3, Aabb, Xf, V3};
 use em_geo::{Mesh, Shape};
 use em_scene::{Density, Volume};
 use em_sim::fog::exposed;
-use em_sim::plume::{Plume, Source};
+use em_sim::plume::{Care, Plume, Source};
 use em_sim::Bake;
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::rc::Rc;
@@ -85,24 +85,33 @@ fn jet(r: f32) -> Kind {
 pub(crate) const MOUTH: &str = "mouth";
 
 /// Plumes by what went into them, each worked out when first looked at.
-pub type Fumes = HashMap<u64, Rc<OnceCell<RefCell<Bake<Plume>>>>>;
+pub type Fumes = HashMap<u64, Rc<RefCell<Option<Run>>>>;
+
+/// A plume, and how much later than it began it is worked out from.
+pub struct Run {
+    late: f32,
+    bake: Bake<Plume>,
+}
 
 /// States of a plume kept in memory; they are large.
 const KEPT: usize = 8;
 /// How long it has been going when the scene begins.
 const UNDER_WAY: f32 = 3.0;
+/// Warm air rises by at least so much, cm/s. What has had the time to get to the top is no longer seen.
+const SLOW: f32 = 8.0;
 
 /// A plume of the shot at hand.
 pub(super) struct Rising {
     begin: f32,
     source: Source,
+    care: Care,
     look: Look,
     near: Vec<(Arc<Shape>, Xf)>,
-    baked: Rc<OnceCell<RefCell<Bake<Plume>>>>,
+    run: Rc<RefCell<Option<Run>>>,
 }
 
 impl Rising {
-    pub fn new(o: &Order, fume: &Fume, solids: &[(Arc<Shape>, Xf)], done: &mut Fumes) -> Rising {
+    pub fn new(o: &Order, fume: &Fume, solids: &[(Arc<Shape>, Xf)], care: Care, done: &mut Fumes) -> Rising {
         let s = &fume.source;
         let k = o.xf.mean_scale();
         let begin = s.from.min(0.0);
@@ -115,23 +124,35 @@ impl Rising {
             until: s.until - begin,
             ..*s
         };
-        let room = Plume::room(&source);
+        let room = Plume::room(&source, care);
         let near = solids.iter().filter(|(s, x)| s.bounds().transformed(x).meets(&room));
         let near: Vec<(Arc<Shape>, Xf)> = near.cloned().collect();
-        let key = source.numbers().fold(13, |k, v| hash::combine64(k, v.to_bits() as u64));
+        let key = source.numbers().fold(care as u64, |k, v| hash::combine64(k, v.to_bits() as u64));
         let key = near.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, s.key()), x));
-        let baked = done.entry(key).or_default().clone();
-        Rising { begin, source, look: fume.look, near, baked }
+        let run = done.entry(key).or_default().clone();
+        Rising { begin, source, care, look: fume.look, near, run }
+    }
+
+    /// How much of its beginning can be left out for what it is like at `t`.
+    fn late(&self, t: f32) -> f32 {
+        match self.care {
+            Care::Film => 0.0,
+            // Whole seconds: looks soon after one another have the same past.
+            Care::Glance => (t - UNDER_WAY.max(self.source.tall / SLOW)).floor().max(0.0),
+        }
     }
 
     /// The cloud from scene time `t` on, while the shutter is open.
     pub fn at(&self, t: f32, open: f32) -> Option<Volume> {
-        let bake = self.baked.get_or_init(|| {
+        let late = self.late(t - self.begin);
+        let mut run = self.run.borrow_mut();
+        if run.as_ref().is_none_or(|r| r.late != late) {
             let parts: Vec<(&Mesh, Xf)> = self.near.iter().map(|(s, x)| (&s.mesh, *x)).collect();
-            RefCell::new(Bake::brief(KEPT, Plume::new(self.source.clone(), &parts)))
-        });
-        let t = t - self.begin;
-        let fog = exposed(&mut bake.borrow_mut(), t, t + open)?;
+            let plume = Plume::new(self.source.clone(), &parts, self.care).since(late);
+            *run = Some(Run { late, bake: Bake::brief(KEPT, plume) });
+        }
+        let t = t - self.begin - late;
+        let fog = exposed(&mut run.as_mut()?.bake, t, t + open)?;
         Some(Volume {
             inv: Xf::ID,
             bounds: Aabb::new(fog.lo, fog.hi()),
@@ -277,7 +298,7 @@ fn surface(b: &Solid) -> (Vec<V3>, f32) {
 #[cfg(test)]
 mod tests {
     use crate::{Cache, Film};
-    use em_base::{V3, V3x8};
+    use em_base::{Aabb, V3, V3x8};
     use em_scene::{Density, Volume};
 
     fn volumes(source: &str, frames: &[usize]) -> Vec<Vec<Volume>> {
@@ -296,6 +317,28 @@ mod tests {
         // The table is 75 cm high and the mug about 10.
         assert!(lo.y > 80.0 && lo.y < 85.0 && hi.y > 85.0 && hi.y < 110.0, "{lo:?} {hi:?}");
         assert!(lo.x > -8.0 && hi.x < 8.0 && matches!(v.density, Density::Lattice(_)));
+    }
+
+    /// A plain picture has its steam where the film has it, but asks no more of its past than can be seen, and leaves that of the
+    /// film as it is.
+    #[test]
+    fn a_plain_picture_has_steam_of_its_own() {
+        let source = "table\n  cup = mug with coffee\nsteam on cup after -.8\nshot 40s";
+        let film = Film::compile(source).unwrap();
+        let mut cache = Cache::default();
+        let mut plain = |t: f32| {
+            let seen = film.shapes(0, t, &mut cache, |_| |_: &Aabb| 1.0).unwrap().scene.volumes[0].clone();
+            let runs = cache.bakes.fumes.values().filter_map(|r| r.borrow().as_ref().map(|r| r.late));
+            (seen.bounds, runs.fold(0.0, f32::max))
+        };
+        let (soon, late) = (plain(4.0 / 24.0), plain(30.0));
+        assert_eq!((soon.1, late.1), (0.0, 27.0));
+        assert!(late.0.lo.y > 80.0 && late.0.hi.y > soon.0.hi.y + 2.0, "{late:?} {soon:?}");
+        let after = film.stage(0, cache).unwrap().scene(4).unwrap().volumes.clone();
+        let own = &volumes(source, &[4])[0];
+        assert_eq!(format!("{after:?}"), format!("{own:?}"));
+        let (a, b) = (soon.0, own[0].bounds);
+        assert!((a.lo - b.lo).len() < 2.0 && (a.hi - b.hi).len() < 4.0, "{a:?} {b:?}");
     }
 
     /// All there is in a cloud, in cm^3 as dense as at the source.

@@ -7,16 +7,14 @@
 //! those two that are about as coarse as it is wide, and then all are added up
 //! on the finest.
 
-use crate::bake::Bake;
+use crate::bake::{Bake, RATE};
 use crate::plume::{Mote, Plume};
 use em_base::{par, Aabb, V3};
 use em_field::Lattice;
 
-/// Most points of the finest net.
-const POINTS: f32 = 4e6;
 /// Greatest density drawn, where the source's is 1.
 const MOST: f32 = 1.5;
-/// Moments that stand for the whole time the shutter is open.
+/// Moments that stand for the whole time the shutter is open. An instant is only one.
 const MOMENTS: usize = 4;
 /// How wide a mote comes out on a net, in steps of it.
 const BLUR: f32 = 0.76;
@@ -30,10 +28,14 @@ struct Net {
 /// How dense it is while the shutter is open, 1 being as dense as fresh from
 /// the source.
 pub fn exposed(bake: &mut Bake<Plume>, open: f32, close: f32) -> Option<Lattice> {
+    let means = bake.process().means;
+    // Its ticks may be longer than those of other simulations.
+    let [open, close] = [open, close].map(|t| t * (means.rate / RATE));
     bake.run(open);
     bake.run(close);
-    let at = |k: usize| open + (close - open) * (k as f32 + 0.5) / MOMENTS as f32;
-    let seen: Vec<(&[Mote], f32)> = (0..MOMENTS).map(|k| bake.get(at(k))).map(|(_, m, f)| (&m[..], f)).collect();
+    let moments = if close > open { MOMENTS } else { 1 };
+    let at = |k: usize| open + (close - open) * (k as f32 + 0.5) / moments as f32;
+    let seen: Vec<(&[Mote], f32)> = (0..moments).map(|k| bake.get(at(k))).map(|(_, m, f)| (&m[..], f)).collect();
     let mut b = Aabb::EMPTY;
     for m in seen.iter().flat_map(|s| s.0) {
         let around = V3::splat(2.5 * m.wide);
@@ -43,11 +45,11 @@ pub fn exposed(bake: &mut Bake<Plume>, open: f32, close: f32) -> Option<Lattice>
         return None;
     }
     let (size, plume) = (b.size(), bake.process());
-    let h = plume.fine().max((size.x * size.y * size.z / POINTS).cbrt());
+    let h = plume.fine().max((size.x * size.y * size.z / means.points).cbrt());
     let lo = b.lo - V3::splat(4.0 * h);
     let n = ((b.hi - lo) / h).map(|v| v.ceil() + 4.0);
     let mut nets = vec![Net::new([n.x as usize, n.y as usize, n.z as usize])];
-    let each = plume.each() / MOMENTS as f32;
+    let each = plume.each() / moments as f32;
     for (motes, f) in seen {
         for q in motes {
             let p = q.was.mix(q.p, f);
