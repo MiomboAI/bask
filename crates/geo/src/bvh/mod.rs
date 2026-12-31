@@ -56,7 +56,11 @@ impl Slabs {
     #[inline(always)]
     pub fn new(r: &Ray) -> Slabs {
         let inv = r.d.map(|d| 1.0 / if d.abs() < 1e-12 { 1e-12f32.copysign(d) } else { d });
-        let near = [(inv.x < 0.0) as usize, 2 + (inv.y < 0.0) as usize, 4 + (inv.z < 0.0) as usize];
+        let near = [
+            r.d.x.is_sign_negative() as usize,
+            2 + r.d.y.is_sign_negative() as usize,
+            4 + r.d.z.is_sign_negative() as usize,
+        ];
         Slabs { o: V3x8::splat(r.o * inv), inv: V3x8::splat(inv), near, tmin: Fx8::splat(r.tmin) }
     }
 
@@ -64,15 +68,16 @@ impl Slabs {
     /// distances at which it enters them. `plane(k)` is `Node::b[k]`.
     #[inline(always)]
     pub fn cross(&self, plane: impl Fn(usize) -> Fx8, tmax: Fx8) -> (u32, Fx8) {
-
-        let at = |far: usize| {
-            let [x, y, z] = self.near.map(|k| plane(k ^ far));
-            [x.mul_sub(self.inv.x, self.o.x), y.mul_sub(self.inv.y, self.o.y), z.mul_sub(self.inv.z, self.o.z)]
-        };
-        let (a, b) = (at(0), at(1));
-        let near = a[0].max(a[1]).max(a[2]).max(self.tmin);
+        let [nx, ny, nz] = self.near;
+        let ax = plane(nx).mul_sub(self.inv.x, self.o.x);
+        let ay = plane(ny).mul_sub(self.inv.y, self.o.y);
+        let az = plane(nz).mul_sub(self.inv.z, self.o.z);
+        let bx = plane(nx ^ 1).mul_sub(self.inv.x, self.o.x);
+        let by = plane(ny ^ 1).mul_sub(self.inv.y, self.o.y);
+        let bz = plane(nz ^ 1).mul_sub(self.inv.z, self.o.z);
+        let near = ax.max(ay).max(az).max(self.tmin);
         // Pads the far plane so rounding never drops a grazing box (Ize 2013).
-        let far = b[0].min(b[1]).min(b[2]) * 1.000_000_5;
+        let far = bx.min(by).min(bz) * 1.000_000_5;
         (near.le(far.min(tmax)).bits(), near)
     }
 }
@@ -84,6 +89,10 @@ pub struct Bvh8 {
 }
 
 impl Bvh8 {
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
     /// Boxes that hold everything between them: those two nodes down, or as far
     /// as there are any.
     pub fn parts(&self) -> Vec<Aabb> {
@@ -97,19 +106,29 @@ impl Bvh8 {
     /// how many nodes and leaves there were on the way.
     #[inline(always)]
     pub fn walk(&self, ray: &mut Ray, soon: impl Fn(u32), leaf: impl FnMut(u32, &mut Ray)) -> u32 {
-        self.visit(ray, |n, k| Fx8::load(&self.nodes[n].b[k]), soon, leaf)
+        if self.nodes.is_empty() {
+            return 0;
+        }
+        let slabs = Slabs::new(ray);
+        self.visit(&slabs, ray, |n, k| Fx8::load(&self.nodes[n].b[k]), soon, leaf)
+    }
+
+    /// The same with precomputed ray slabs shared across trees.
+    #[inline(always)]
+    pub(crate) fn walk_slabs(&self, slabs: &Slabs, ray: &mut Ray, soon: impl Fn(u32), leaf: impl FnMut(u32, &mut Ray)) -> u32 {
+        if self.nodes.is_empty() {
+            return 0;
+        }
+        self.visit(slabs, ray, |n, k| Fx8::load(&self.nodes[n].b[k]), soon, leaf)
     }
 
     /// The same if plane `k` of the boxes in node `n` is at `plane(n, k)`.
     #[inline(always)]
-    fn visit(&self, ray: &mut Ray, plane: impl Fn(usize, usize) -> Fx8, soon: impl Fn(u32), mut leaf: impl FnMut(u32, &mut Ray)) -> u32 {
+    fn visit(&self, slabs: &Slabs, ray: &mut Ray, plane: impl Fn(usize, usize) -> Fx8, soon: impl Fn(u32), mut leaf: impl FnMut(u32, &mut Ray)) -> u32 {
         let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch(&self.nodes[c as usize]) };
-        let slabs = Slabs::new(ray);
         let mut stack: Stack<(u32, f32), STACK> = Stack::default();
         let mut steps = 0;
-        if !self.nodes.is_empty() {
-            stack.push((0, ray.tmin));
-        }
+        stack.push((0, ray.tmin));
         while let Some((mut cur, near)) = stack.pop() {
             if near > ray.tmax {
                 continue;
@@ -153,32 +172,48 @@ impl Bvh8 {
     /// particular order, which is cheaper than sorting.
     #[inline(always)]
     pub fn any(&self, ray: &Ray, soon: impl Fn(u32), leaf: impl FnMut(u32) -> bool) -> bool {
-        self.search(ray, |n, k| Fx8::load(&self.nodes[n].b[k]), soon, leaf)
+        if self.nodes.is_empty() {
+            return false;
+        }
+        let slabs = Slabs::new(ray);
+        self.search(&slabs, ray, |n, k| Fx8::load(&self.nodes[n].b[k]), soon, leaf)
+    }
+
+    /// The same with precomputed ray slabs shared across trees.
+    #[inline(always)]
+    pub(crate) fn any_slabs(&self, slabs: &Slabs, ray: &Ray, soon: impl Fn(u32), leaf: impl FnMut(u32) -> bool) -> bool {
+        if self.nodes.is_empty() {
+            return false;
+        }
+        self.search(slabs, ray, |n, k| Fx8::load(&self.nodes[n].b[k]), soon, leaf)
     }
 
     /// The same if plane `k` of the boxes in node `n` is at `plane(n, k)`.
     #[inline(always)]
-    fn search(&self, ray: &Ray, plane: impl Fn(usize, usize) -> Fx8, soon: impl Fn(u32), mut leaf: impl FnMut(u32) -> bool) -> bool {
+    fn search(&self, slabs: &Slabs, ray: &Ray, plane: impl Fn(usize, usize) -> Fx8, soon: impl Fn(u32), mut leaf: impl FnMut(u32) -> bool) -> bool {
         let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch(&self.nodes[c as usize]) };
-        let slabs = Slabs::new(ray);
         let mut stack: Stack<u32, STACK> = Stack::default();
-        if !self.nodes.is_empty() {
-            stack.push(0);
-        }
-        while let Some(cur) = stack.pop() {
-            if cur & LEAF != 0 {
-                if leaf(cur & !LEAF) {
-                    return true;
+        stack.push(0);
+        while let Some(mut cur) = stack.pop() {
+            // Keep node descent in an inner loop so slab registers stay live across nodes.
+            while cur & LEAF == 0 {
+                let n = &self.nodes[cur as usize];
+                let mut hit = slabs.cross(|k| plane(cur as usize, k), Fx8::splat(ray.tmax)).0;
+                if hit == 0 {
+                    break;
                 }
-                continue;
-            }
-            let n = &self.nodes[cur as usize];
-            let mut hit = slabs.cross(|k| plane(cur as usize, k), Fx8::splat(ray.tmax)).0;
-            while hit != 0 {
-                let c = n.child[hit.trailing_zeros() as usize];
-                stack.push(c);
-                soon(c);
+                let i = hit.trailing_zeros() as usize;
                 hit &= hit - 1;
+                cur = n.child[i];
+                while hit != 0 {
+                    let c = n.child[hit.trailing_zeros() as usize];
+                    hit &= hit - 1;
+                    stack.push(c);
+                    soon(c);
+                }
+            }
+            if cur & LEAF != 0 && leaf(cur & !LEAF) {
+                return true;
             }
         }
         false

@@ -198,7 +198,7 @@ impl Matter {
     /// places behind it: whoever looks for them sees it instead.
     #[inline(always)]
     pub fn hides(&self, item: u32, goal: Goal) -> bool {
-        let shows = !self.world.items[item as usize].no_shadow || (goal == Goal::Place && !self.lets_by(item));
+        let shows = !self.world.no_shadow(item) || (goal == Goal::Place && !self.lets_by(item));
         shows && !self.is_goal(item, goal)
     }
 
@@ -235,7 +235,9 @@ impl Matter {
         for s in sights.iter_mut().filter(|s| !s.is_dark() && !s.open) {
             let met = match &there.solid {
                 Some(few) => self.world.meets_one_of(few, s.ray, s.s),
-                None => self.world.meets(s.ray, s.s, |i| self.hides(i, s.goal) && !(s.lens && self.unseen[i as usize])),
+                None => self
+                    .world
+                    .meets_shadow(s.ray, s.s, s.goal != Goal::Place, |i| self.hides(i, s.goal) && !(s.lens && self.unseen[i as usize])),
             };
             if met {
                 s.left = V3::ZERO;

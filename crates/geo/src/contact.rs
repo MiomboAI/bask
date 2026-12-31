@@ -1,7 +1,7 @@
 //! From ray hits to the geometry that shading needs, eight at a time.
 
 use crate::mesh::Mesh;
-use crate::world::{splat_xf, Hit, Placed, World};
+use crate::world::{splat_xf, Hit, Motion, Placed, World};
 use em_base::simd::{columns8, Normals8, LANES};
 use em_base::{Fx8, V3x8, Xf8, V3};
 
@@ -167,7 +167,8 @@ impl World {
     #[inline(always)]
     fn contact_same(&self, i0: u32, hits: [&Hit; LANES], s: Fx8) -> ([Corner; 3], Xf8, Fx8) {
         let it = &self.items[i0 as usize];
-        let verts = it.shape.vertices();
+        let hot = &self.hot[i0 as usize];
+        let verts = hot.index.as_deref().expect("hit item has an index").vertices.as_slice();
         let mesh = &it.shape.mesh;
         let tri = [
             mesh.tri[hits[0].tri as usize],
@@ -183,7 +184,7 @@ impl World {
         if !mesh.motion.is_empty() {
             deform_same(&mesh.motion, &tri, s, &mut corners);
         }
-        let xf = if !it.moves() { splat_xf(&it.xf[0]) } else { xf_moving_same(it, s) };
+        let xf = if hot.motion == Motion::Still { splat_xf(&it.xf[0]) } else { xf_moving_same(it, s) };
         (corners, xf, Fx8::splat(it.scale))
     }
 
@@ -200,14 +201,14 @@ impl World {
             &self.items[hits[7].item as usize],
         ];
         let verts: [&[Vertex]; LANES] = [
-            items[0].shape.vertices(),
-            items[1].shape.vertices(),
-            items[2].shape.vertices(),
-            items[3].shape.vertices(),
-            items[4].shape.vertices(),
-            items[5].shape.vertices(),
-            items[6].shape.vertices(),
-            items[7].shape.vertices(),
+            self.hot[hits[0].item as usize].index.as_deref().expect("hit item has an index").vertices.as_slice(),
+            self.hot[hits[1].item as usize].index.as_deref().expect("hit item has an index").vertices.as_slice(),
+            self.hot[hits[2].item as usize].index.as_deref().expect("hit item has an index").vertices.as_slice(),
+            self.hot[hits[3].item as usize].index.as_deref().expect("hit item has an index").vertices.as_slice(),
+            self.hot[hits[4].item as usize].index.as_deref().expect("hit item has an index").vertices.as_slice(),
+            self.hot[hits[5].item as usize].index.as_deref().expect("hit item has an index").vertices.as_slice(),
+            self.hot[hits[6].item as usize].index.as_deref().expect("hit item has an index").vertices.as_slice(),
+            self.hot[hits[7].item as usize].index.as_deref().expect("hit item has an index").vertices.as_slice(),
         ];
         let tri = [
             items[0].shape.mesh.tri[hits[0].tri as usize],
@@ -223,15 +224,15 @@ impl World {
         if items.iter().any(|i| !i.shape.mesh.motion.is_empty()) {
             deform_mixed(&items, &tri, s, &mut corners);
         }
-        let any_moves = items[0].moves()
-            || items[1].moves()
-            || items[2].moves()
-            || items[3].moves()
-            || items[4].moves()
-            || items[5].moves()
-            || items[6].moves()
-            || items[7].moves();
-        let xf = if !any_moves {
+        let all_still = self.hot[hits[0].item as usize].motion == Motion::Still
+            && self.hot[hits[1].item as usize].motion == Motion::Still
+            && self.hot[hits[2].item as usize].motion == Motion::Still
+            && self.hot[hits[3].item as usize].motion == Motion::Still
+            && self.hot[hits[4].item as usize].motion == Motion::Still
+            && self.hot[hits[5].item as usize].motion == Motion::Still
+            && self.hot[hits[6].item as usize].motion == Motion::Still
+            && self.hot[hits[7].item as usize].motion == Motion::Still;
+        let xf = if all_still {
             Xf8::load([
                 &items[0].xf[0],
                 &items[1].xf[0],

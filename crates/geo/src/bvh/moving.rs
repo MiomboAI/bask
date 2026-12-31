@@ -4,7 +4,7 @@
 //! and a ray that meets one would meet them all. Here every box goes along
 //! with what is in it, and a ray meets it where it is at the time of the ray.
 
-use super::{Bvh8, Lines, Node, Ray, Wedge, LEAF, WIDE};
+use super::{Bvh8, Lines, Node, Ray, Slabs, Wedge, LEAF, WIDE};
 use em_base::{Aabb, Fx8};
 
 #[derive(Clone, Default)]
@@ -40,6 +40,11 @@ impl Moving {
         Moving { bounds: open.bounds.union(&close.bounds), open, close: close.nodes }
     }
 
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.open.is_empty()
+    }
+
     /// Plane `k` of the boxes of a node at shutter time `s`.
     #[inline(always)]
     fn planes(&self, s: f32) -> impl Fn(usize, usize) -> Fx8 + '_ {
@@ -50,13 +55,39 @@ impl Moving {
     /// As `Bvh8::walk`, at shutter time `s`.
     #[inline(always)]
     pub fn walk(&self, ray: &mut Ray, s: f32, soon: impl Fn(u32), leaf: impl FnMut(u32, &mut Ray)) -> u32 {
-        self.open.visit(ray, self.planes(s), soon, leaf)
+        if self.open.is_empty() {
+            return 0;
+        }
+        let slabs = Slabs::new(ray);
+        self.open.visit(&slabs, ray, self.planes(s), soon, leaf)
+    }
+
+    /// As `Bvh8::walk_slabs`, at shutter time `s`.
+    #[inline(always)]
+    pub(crate) fn walk_slabs(&self, slabs: &Slabs, ray: &mut Ray, s: f32, soon: impl Fn(u32), leaf: impl FnMut(u32, &mut Ray)) -> u32 {
+        if self.open.is_empty() {
+            return 0;
+        }
+        self.open.visit(slabs, ray, self.planes(s), soon, leaf)
     }
 
     /// As `Bvh8::any`, at shutter time `s`.
     #[inline(always)]
     pub fn any(&self, ray: &Ray, s: f32, soon: impl Fn(u32), leaf: impl FnMut(u32) -> bool) -> bool {
-        self.open.search(ray, self.planes(s), soon, leaf)
+        if self.open.is_empty() {
+            return false;
+        }
+        let slabs = Slabs::new(ray);
+        self.open.search(&slabs, ray, self.planes(s), soon, leaf)
+    }
+
+    /// As `Bvh8::any_slabs`, at shutter time `s`.
+    #[inline(always)]
+    pub(crate) fn any_slabs(&self, slabs: &Slabs, ray: &Ray, s: f32, soon: impl Fn(u32), leaf: impl FnMut(u32) -> bool) -> bool {
+        if self.open.is_empty() {
+            return false;
+        }
+        self.open.search(slabs, ray, self.planes(s), soon, leaf)
     }
 
     /// As `Bvh8::walk_wedge`, at shutter time `s`.

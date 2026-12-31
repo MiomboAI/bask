@@ -5,7 +5,7 @@
 //! one node, and eight such nodes in a row under the next. Rays take longer in it than
 //! in the best of trees, but sorting is all that it takes to make it.
 
-use super::{Bvh8, Node, Ray, Rays, LEAF, WIDE};
+use super::{Bvh8, Node, Ray, Rays, Slabs, LEAF, WIDE};
 use em_base::{Aabb, Fx8, Mx8, V3};
 
 /// Steps of the curve along each axis, in bits: a sea that goes on to the horizon has
@@ -69,8 +69,12 @@ impl Bvh8 {
     /// every side. Tells how many nodes and leaves there were on the way.
     #[inline(always)]
     pub fn walk_wide(&self, ray: &mut Ray, hair: f32, leaf: impl FnMut(u32, &mut Ray)) -> u32 {
+        if self.nodes.is_empty() {
+            return 0;
+        }
+        let slabs = Slabs::new(ray);
         let side = outwards(hair);
-        self.visit(ray, |n, k| side(k, Fx8::load(&self.nodes[n].b[k])), |_| (), leaf)
+        self.visit(&slabs, ray, |n, k| side(k, Fx8::load(&self.nodes[n].b[k])), |_| (), leaf)
     }
 
     /// The same for a bundle, as in `walk_together`.
