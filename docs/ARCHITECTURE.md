@@ -156,7 +156,8 @@ says.
 
 Statements about physics only leave an `Order` in their group. `Physics` plays
 all orders of a shot out against everything else in it, once, from scene time
-0, and every instant looks up its state. Bakes are cached by what went in.
+0, and every instant looks up its state. Bakes are cached by what went in: a shape
+by its `key`, since another one can lie at its address in the next shot.
 Cloth, smoke and steam have too much of it to keep all: they keep the last few
 ticks, and eight moments of their way to go on from when somebody asks for an
 earlier one.

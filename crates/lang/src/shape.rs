@@ -77,7 +77,7 @@ impl Shapes {
 
     fn keep(&mut self, key: u64, mesh: Mesh) -> Arc<Shape> {
         self.held += mesh.tri.len();
-        let s = Arc::new(Shape::new(mesh));
+        let s = Arc::new(Shape::new(mesh).known_by(key));
         self.kept.insert(key, s.clone());
         s
     }
@@ -86,10 +86,11 @@ impl Shapes {
     /// built from its first shape, never from the last one, so that a frame
     /// does not depend on which others were made before it.
     fn pass(&mut self, key: u64, mesh: Mesh, id: u64) -> Arc<Shape> {
-        let s = Arc::new(match self.first.get(&id).filter(|f| f.mesh.is_built_like(&mesh)) {
+        let s = match self.first.get(&id).filter(|f| f.mesh.is_built_like(&mesh)) {
             Some(first) => first.moved(mesh),
             None => Shape::new(mesh),
-        });
+        };
+        let s = Arc::new(s.known_by(key));
         if self.opening {
             self.first.entry(id).or_insert_with(|| s.clone());
         }

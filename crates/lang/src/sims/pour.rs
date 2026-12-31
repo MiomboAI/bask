@@ -190,7 +190,7 @@ impl Poured {
         let mix = |v: f32| key = hash::combine64(key, v.to_bits() as u64);
         jug.liquid.numbers().into_iter().chain(spout.numbers()).for_each(mix);
         for (s, x, soaks) in &near {
-            key = keyed(hash::combine64(key ^ soaks.to_bits() as u64, Arc::as_ptr(s) as u64), x);
+            key = keyed(hash::combine64(key ^ soaks.to_bits() as u64, s.key()), x);
         }
         let baked = done.entry(key).or_default().clone();
         let (mats, air, stain) = (jug.mats.clone(), jug.bubble[0].clone(), jug.stain.clone());

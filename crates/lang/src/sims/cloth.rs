@@ -135,7 +135,7 @@ impl Builder<'_> {
         let parts: Vec<(Arc<Shape>, Xf)> = solid.map_or(vec![], |s| s.group.solids().map(|(p, x)| (p.shape.clone(), x)).collect());
         let numbers = sheet.numbers().chain([thick, dropped as u8 as f32, net.is_some() as u8 as f32]);
         let key = numbers.fold(17, |k, v| hash::combine64(k, v.to_bits() as u64));
-        let key = parts.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, Arc::as_ptr(s) as u64), x));
+        let key = parts.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, s.key()), x));
         let done = self.cache.bakes.cloths.get(&key).cloned();
         self.busy = self.busy.and(0, done.is_none() as usize).fitting(at)?;
         let shape = done.unwrap_or_else(|| {

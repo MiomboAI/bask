@@ -107,7 +107,7 @@ impl Hanging {
         let numbers = sheet.numbers().chain([front.x, front.z, air.indoors as u8 as f32]);
         let numbers = numbers.chain([air.wind.speed.unwrap_or(-1.0), air.wind.dir.x, air.wind.dir.z]);
         let key = numbers.fold(19, |k, v| hash::combine64(k, v.to_bits() as u64));
-        let key = near.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, Arc::as_ptr(s) as u64), x));
+        let key = near.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, s.key()), x));
         let baked = done.entry(key).or_default().clone();
         Hanging { tag: o.tag, id: o.id, xf: o.xf, sheet, piece: hung.body[0].clone(), near, air, front, room, baked }
     }

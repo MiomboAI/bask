@@ -69,8 +69,8 @@ pub struct Cache {
     /// Round things get fewer sides, as is enough for a sketch.
     pub coarse: bool,
     pub shapes: Shapes,
-    /// Stems before and after they were bent in a bunch.
-    pub bent: HashMap<u64, [Arc<Shape>; 2]>,
+    /// Stems that were bent in a bunch.
+    pub bent: HashMap<u64, Arc<Shape>>,
     pub mats: HashMap<u64, Held<Mat>>,
     /// Finished calls of definitions that do not depend on the clock, and what
     /// their materials say.

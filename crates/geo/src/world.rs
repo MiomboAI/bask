@@ -45,6 +45,8 @@ type Tri8Motion = [V3x8; 3];
 pub struct Shape {
     pub mesh: Mesh,
     bounds: Aabb,
+    /// What it was made from, or `Mesh::key` once somebody has asked for it.
+    key: OnceLock<u64>,
     /// Takes longer to make than many a mesh, so it waits for the first world
     /// that the shape is part of. Much of what is laid out is never traced.
     index: OnceLock<Index>,
@@ -215,7 +217,19 @@ pub(crate) fn meet([v0, e1, e2]: [V3x8; 3], r: &Ray) -> (Mx8, Fx8, Fx8, Fx8) {
 impl Shape {
     pub fn new(mesh: Mesh) -> Shape {
         assert!(mesh.motion.is_empty() || mesh.motion.len() == mesh.p.len(), "one motion vector per vertex");
-        Shape { bounds: mesh.bounds(), mesh, index: OnceLock::new(), before: Before::default(), plain: OnceLock::new() }
+        Shape { bounds: mesh.bounds(), mesh, key: OnceLock::new(), index: OnceLock::new(), before: Before::default(), plain: OnceLock::new() }
+    }
+
+    /// By this one knows it again. Where it lies in memory tells nothing about it:
+    /// another shape can lie there once it is let go.
+    pub fn key(&self) -> u64 {
+        *self.key.get_or_init(|| self.mesh.key())
+    }
+
+    /// The same with a `key` that no other shape has. It saves looking at all of
+    /// the mesh.
+    pub fn known_by(self, key: u64) -> Shape {
+        Shape { key: key.into(), ..self }
     }
 
     #[inline(always)]

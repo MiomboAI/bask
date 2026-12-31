@@ -72,6 +72,11 @@ impl Vessel {
         best
     }
 
+    /// Everything that sets it apart from others.
+    pub fn numbers(&self) -> impl Iterator<Item = f32> + '_ {
+        [self.foot.x, self.foot.y, self.foot.z, self.deep].into_iter().chain(self.wall.iter().flatten().copied())
+    }
+
     /// The vessel over a floor with so much room above it.
     fn over(foot: V3, room: f32, cast: &impl Fn(V3, V3) -> Option<f32>) -> Option<Vessel> {
         let wall = |y: f32, a: f32| cast(v3(foot.x, foot.y + y, foot.z), v3(a.cos(), 0.0, a.sin()));

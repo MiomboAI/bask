@@ -246,13 +246,8 @@ impl Builder<'_> {
     fn bow_over(&mut self, g: &mut Group, bow: &Bow) {
         for p in &mut g.pieces {
             let how = [bow.from, bow.long, bow.angle, p.xf.o.x, p.xf.o.y, p.xf.o.z, p.xf.x.x, p.xf.x.y, p.xf.x.z, p.xf.y.x, p.xf.y.y, p.xf.y.z];
-            let key = how.iter().fold(Arc::as_ptr(&p.shape) as u64, |k, v| hash::combine64(k, v.to_bits() as u64));
-            let (straight, xf) = (p.shape.clone(), p.xf);
-            // Kept with the straight one, whose address is part of the key.
-            p.shape = self.cache.bent.entry(key).or_insert_with(|| {
-                let bent = Arc::new(bow.mesh(&straight, &xf));
-                [straight, bent]
-            })[1].clone();
+            let key = how.iter().fold(p.shape.key(), |k, v| hash::combine64(k, v.to_bits() as u64));
+            p.shape = self.cache.bent.entry(key).or_insert_with(|| Arc::new(bow.mesh(&p.shape, &p.xf))).clone();
         }
         g.parts.iter_mut().flat_map(|p| &mut p.1).for_each(|q| *q = bow.at(*q).0);
     }

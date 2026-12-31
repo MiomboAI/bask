@@ -119,7 +119,7 @@ impl Rising {
         let near = solids.iter().filter(|(s, x)| s.bounds().transformed(x).meets(&room));
         let near: Vec<(Arc<Shape>, Xf)> = near.cloned().collect();
         let key = source.numbers().fold(13, |k, v| hash::combine64(k, v.to_bits() as u64));
-        let key = near.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, Arc::as_ptr(s) as u64), x));
+        let key = near.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, s.key()), x));
         let baked = done.entry(key).or_default().clone();
         Rising { begin, source, look: fume.look, near, baked }
     }

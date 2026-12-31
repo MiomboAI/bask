@@ -53,10 +53,10 @@ impl Fill {
 /// Two vessels whose floors are closer than this are one.
 const SAME: f32 = 0.5;
 
-/// Vessels found already, with the shapes they are part of.
+/// Vessels found already, by the shapes they are part of.
 #[derive(Default)]
 pub struct Pools {
-    vessels: HashMap<u64, (Option<Arc<Vessel>>, Vec<Arc<Shape>>)>,
+    vessels: HashMap<u64, Option<Arc<Vessel>>>,
 }
 
 impl Pools {
@@ -64,17 +64,13 @@ impl Pools {
     /// the one under its lid if it was `filled` before.
     pub fn vessel(&mut self, solid: &Solid, axis: V3, filled: bool) -> Option<Arc<Vessel>> {
         let axis = v3(axis.x, solid.bounds.hi.y + 1.0, axis.z);
-        let mut key = hash::combine64(axis.x.to_bits() as u64, axis.z.to_bits() as u64) ^ filled as u64;
-        let mut shapes = vec![];
-        for (p, xf) in solid.group.solids() {
-            key = super::keyed(hash::combine64(key, Arc::as_ptr(&p.shape) as u64), &xf);
-            shapes.push(p.shape.clone());
-        }
+        let key = hash::combine64(axis.x.to_bits() as u64, axis.z.to_bits() as u64) ^ filled as u64;
+        let key = solid.group.solids().fold(key, |k, (p, xf)| super::keyed(hash::combine64(k, p.shape.key()), &xf));
         let found = || match filled {
             true => Vessel::filled(axis, |o, d| solid.touch(o, d)),
             false => Vessel::find(axis, |o, d| solid.cast(o, d)),
         };
-        self.vessels.entry(key).or_insert_with(|| (found().map(Arc::new), shapes)).0.clone()
+        self.vessels.entry(key).or_insert_with(|| found().map(Arc::new)).clone()
     }
 }
 
@@ -176,13 +172,11 @@ impl Basin {
         let spouts: Vec<_> = self.pours.iter().map(|p| p.jug.spout(&p.xf, &p.path, begin, end)).collect();
         let mut key = hash::combine64(11 + self.mixes as u64, self.volume.to_bits() as u64);
         let mut mix = |v: f32| key = hash::combine64(key, v.to_bits() as u64);
-        let v = &self.vessel;
-        self.liquid.numbers().into_iter().chain([v.foot.x, v.foot.y, v.foot.z, v.deep]).for_each(&mut mix);
-        (0..16).for_each(|i| mix(v.wall(v.deep * (0.06 * i as f32), i as f32)));
+        self.liquid.numbers().into_iter().chain(self.vessel.numbers()).for_each(&mut mix);
         spouts.iter().for_each(|s| s.numbers().for_each(&mut mix));
         let much = self.sparkles();
         mix(much);
-        let pool = Pool::new(Arc::new(v.clone()), self.liquid, self.volume, spouts, self.mixes);
+        let pool = Pool::new(Arc::new(self.vessel.clone()), self.liquid, self.volume, spouts, self.mixes);
         (key, if much > 0.0 { pool.sparkling(much, self.body.1 as u32) } else { pool })
     }
 
@@ -287,7 +281,7 @@ impl Builder<'_> {
             Level::Deep(d) => return err(at, format!("it is {} cm deep inside, so there is no room for {} cm of {}", told(inside.deep), told(d), mat.name)),
         };
         let y = inside.deep * share.clamp(0.02, 0.99);
-        let key = [y, inside.foot.x, inside.foot.z].iter().fold(Arc::as_ptr(&inside) as u64, |k, v| hash::combine64(k, v.to_bits() as u64));
+        let key = inside.numbers().fold(y.to_bits() as u64, |k, v| hash::combine64(k, v.to_bits() as u64));
         let bubble = if flows.fizz > 0.0 { Some(self.bubbles(&flows, at)?) } else { None };
         let mats = [flows];
         let still = inside.clone();

@@ -1,7 +1,7 @@
 //! Indexed triangle meshes.
 
 use crate::Spring;
-use em_base::hash::Map;
+use em_base::hash::{self, Map};
 use em_base::{Aabb, Xf, V3};
 use std::array::from_fn;
 use std::sync::Arc;
@@ -78,6 +78,15 @@ impl Mesh {
     /// The same corners joined in the same way as in `o`, wherever they are?
     pub fn is_built_like(&self, o: &Mesh) -> bool {
         self.p.len() == o.p.len() && self.tri == o.tri
+    }
+
+    /// A number for all there is to it: for one that differs anywhere it is
+    /// another number.
+    pub fn key(&self) -> u64 {
+        let all = [&self.p, &self.n, &self.motion].into_iter().flatten().flat_map(|v| [v.x, v.y, v.z]);
+        let all = all.chain(self.uv.iter().flatten().copied()).chain(self.springs.iter().flat_map(Spring::numbers)).map(f32::to_bits);
+        let all = all.chain(self.tri.iter().flatten().copied()).chain(self.slot.iter().map(|s| *s as u32));
+        all.fold(self.p.len() as u64, |key, n| hash::combine64(key, n as u64))
     }
 
     pub fn slot_of(&self, t: usize) -> u8 {
@@ -291,6 +300,27 @@ pub(crate) mod tests {
             }
         }
         edges.values().all(|&c| c == 0)
+    }
+
+    #[test]
+    fn a_mesh_is_known_by_all_there_is_to_it() {
+        let mut m = shapes::sphere(1.0, 8);
+        m.slot = vec![0; m.tri.len()];
+        assert_eq!(m.clone().key(), m.key());
+        let changes: [fn(&mut Mesh); 7] = [
+            |m| m.p[3].x += 0.1,
+            |m| m.n[3].y += 0.1,
+            |m| m.uv[3][0] += 0.1,
+            |m| m.tri[3].swap(1, 2),
+            |m| m.slot[3] = 1,
+            |m| m.motion = vec![V3::Y; m.p.len()],
+            |m| m.springs = Arc::new(vec![Spring { on: None, at: V3::ZERO, dir: V3::Y, len: 1.0, soft: 1.0, corners: 0..9 }]),
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            let mut other = m.clone();
+            change(&mut other);
+            assert_ne!(other.key(), m.key(), "{i}");
+        }
     }
 
     /// Editing a deforming mesh gives the same triangles, at the end of the

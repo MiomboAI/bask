@@ -25,6 +25,13 @@ pub struct Spring {
 }
 
 impl Spring {
+    /// Everything that sets it apart from others.
+    pub(crate) fn numbers(&self) -> [f32; 11] {
+        let Range { start, end } = self.corners;
+        let on = self.on.map_or(-1.0, |i| i as f32);
+        [on, self.at.x, self.at.y, self.at.z, self.dir.x, self.dir.y, self.dir.z, self.len, self.soft, start as f32, end as f32]
+    }
+
     /// The same after `corners` and `springs` others have been put before it.
     pub(crate) fn after(&self, corners: u32, springs: u32) -> Spring {
         let Range { start, end } = self.corners;

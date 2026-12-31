@@ -86,7 +86,7 @@ impl Bodies {
             let round = |v: V3| v.map(|c| (c * 1e3).round() * 1e-3);
             let m = Xf { x: round(p.xf.x), y: round(p.xf.y), z: round(p.xf.z), o: round(p.xf.o) };
             let h = p.mats.iter().fold(h, |h, m| hash::combine64(h, m.stock.speed.to_bits() as u64));
-            keyed(hash::combine64(h, Arc::as_ptr(&p.shape) as u64), &m)
+            keyed(hash::combine64(h, p.shape.key()), &m)
         });
         let form = self.forms.entry(key).or_insert_with(|| Arc::new(Form::new(&firm(pieces))));
         (key, form.clone())
@@ -236,7 +236,7 @@ impl Cast {
         };
         let near: Vec<(Obstacle, Stock)> = obstacles.iter().zip(stocks).filter(around).map(|(o, s)| (rested(o), *s)).collect();
         for (o, _) in &near {
-            key = hash::combine64(key, Arc::as_ptr(&o.shape) as u64);
+            key = hash::combine64(key, o.shape.key());
             key = o.path.iter().fold(key, keyed);
         }
         let (keys, pools): (Vec<u64>, Vec<_>) = basins.iter().map(|b| b.pool(begin, end)).unzip();
@@ -547,8 +547,9 @@ fn laid_out(parts: &[Group], radius: Option<f32>) -> Group {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::material::{Mat, MatRef};
     use crate::{Cache, Film};
-    use em_base::V3;
 
     /// Where things are that carry the material `plastic`, at a frame.
     fn plastic(stage: &mut crate::Stage, frame: usize) -> Vec<V3> {
@@ -573,6 +574,21 @@ mod tests {
         // A hand opens in its own time: at first few of them are out of it.
         assert!(plastic(&mut a, 1).len() < 5);
         assert!(end.iter().all(|p| p.x.hypot(p.z) < 6.0 && p.y > 74.5 && p.y < 79.0), "{end:?}");
+    }
+
+    #[test]
+    fn a_shape_is_not_taken_for_one_that_lay_there_before_it() {
+        let film = Film::compile("").unwrap();
+        let mut cache = Cache::default();
+        let mut b = Builder::new(film.library(), &mut cache);
+        let mats: Arc<[Mat]> = [b.material(&MatRef::named("plastic"), Span::default()).unwrap()].into();
+        // Each ball is let go before the next one is put into memory.
+        let volumes: Vec<f32> = (1..20).map(|r| {
+            let ball = shapes::sphere(r as f32, 16);
+            let pieces = b.piece(Arc::new(Shape::new(ball)), mats.clone()).pieces;
+            b.cache.bakes.bodies.form(&pieces).1.volume
+        }).collect();
+        assert!(volumes.is_sorted_by(|a, b| a < b), "{volumes:?}");
     }
 
     #[test]
