@@ -75,11 +75,8 @@ afar: if the film needs more, tell me instead of building it from shapes.
 3. Write film.em. Say little: whatever you leave out gets a sensible default.
 4. After every change read what each shot shows, in words: em check film.em
    Go on when the last line says ok. A landscape you have to look at.
-5. See whether everything is where you want it, at once and without light:
-   em look film.em --plain --names
-   Things from four sides, with a scale: em look film.em --views
-   A sketch has the light too: em look film.em --quick --size 640 -o look.png
-   (An em older than 0.2.0 knows none of these: put --spp 1 in the place of --quick.)
+5. Make a sketch of every shot: em look film.em --quick --size 640 -o look.png
+   (An em older than 0.2.0 does not know --quick: put --spp 1 in its place.)
    Open it and change film.em until all stands where it should. Then a picture:
    em look film.em --size 640 --spp 2 -o look.png
    The first is a draft, never the film. Change, check and look again, at that
@@ -154,10 +151,8 @@ What `em` can do:
 |---|---|
 | `em render film.em -o film.mp4` | the film in full HD, with sound; `--size 640 --draft` for a quick try |
 | `em look film.em -o sheet.png` | one picture of every shot; `--quick` for a sketch |
-| `em look film.em --plain` | the shapes at once, without their light; `--views` from four sides with a scale, `--cut x` cut open, `--names` with names |
 | `em check film.em` | what each shot shows, in words |
 | `em hear film.em -o film.wav` | the sound alone, and what is heard when |
-| `em save film.em mug.glb --only mug` | a thing of the film, or all of it, as a model for other programs, or a cut through it as a drawing |
 | `em card` | the language on one page |
 | `em example sunset` | a finished film to start from; without a name, the list of them |
 | `em words` | every thing, material, place and light there is |
@@ -319,7 +314,6 @@ yet.
 | Can an agent use it that has never seen it? | two made their film in 12 and 15 minutes; one of the films missed its brief. Measured on 27 December, before the first release and the one-line install, and not since |
 | What do others do better? | beside [Sculta](https://github.com/wrong-nebula/sculta), which makes exact solid models from short texts, and [Jolteon](https://github.com/wrong-nebula/jolteon), which lights and renders them, it lost four of nine comparisons and won three, in both of two full runs. Above all, a first look takes them less than a quarter of our time, with their quickest settings far less still, and less than a third of our memory. [The board](evals/duel/BOARD.md) has all nine |
 | How far are its pictures from its own exact ones, made with very many light paths? | 39.5 dB (PSNR, more is closer) on average over ten small test scenes with 16 light paths per pixel, on 29 December 2026 |
-| What if a film is wrong? | of 4,000 films with mistakes put in by chance, on 31 December 2026, 3,274 were told what is wrong and where, and 719 could still be shown. None broke the program off or filled the memory; 7 took longer than they may, five of them large landscapes, which take about that long as they are |
 | How long is a film? | the 37 in [`scenes`](scenes) have 149 tokens on average, counted with `cl100k_base`, a tokenizer of OpenAI. For the film on top `o200k_base` gives the same number |
 
 ## Find your way
