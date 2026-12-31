@@ -596,7 +596,8 @@ runs of triangles (`em-geo::few`), and which lines of sight an outline lies betw
 smoke carry nothing along: for them `em-sim::plume` has a glance that tells how far they rise and which way they drift, on a wider
 net, with longer ticks and fewer motes, and that begins only as long before the moment as what rises can be seen. Land, sea and
 what is sown wait for the second time: which stone lies where depends on how fine the stone is and on where the camera stands, so
-there both are what they are in the film.
+there both are what they are in the film. Water gets a net for larger points and as many triangles for each of them as in a film.
+So does land, but only for how it is shaded: it stays as true to its height as in a film, or leaves on it would lie under it.
 
 ## Finish (`em-post`)
 

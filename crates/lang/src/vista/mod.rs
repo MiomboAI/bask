@@ -157,6 +157,8 @@ pub struct Viewpoint {
     lens: Vec<(f32, f32)>,
     /// Smallest angle a pixel covers in a picture `PIXELS` wide.
     pub pixel: f32,
+    /// What counts as that for the nets of land and water: a picture of shapes does with coarser ones.
+    pub net: f32,
     /// Share of the light that haze takes per cm.
     haze: f32,
 }
@@ -174,7 +176,8 @@ const HIDDEN: f32 = 0.005;
 const BLOT: f32 = 0.025;
 
 impl Viewpoint {
-    pub fn new(poses: impl Iterator<Item = Pose>, aspect: f32, haze: Option<&Haze>) -> Viewpoint {
+    /// Nothing below the angle `least` is wanted of land and water.
+    pub fn new(poses: impl Iterator<Item = Pose>, aspect: f32, haze: Option<&Haze>, least: f32) -> Viewpoint {
         let (mut all, mut lens, mut pixel) = (vec![], vec![], f32::INFINITY);
         for p in poses {
             let tan = 18.0 / p.focal;
@@ -184,7 +187,12 @@ impl Viewpoint {
             pixel = pixel.min(2.0 * tan / PIXELS);
         }
         let haze = haze.map_or(0.0, |h| (h.scatter + h.absorb).luma());
-        Viewpoint { poses: all, lens, pixel, haze }
+        Viewpoint { poses: all, lens, pixel, net: pixel.max(least), haze }
+    }
+
+    /// How many triangles even water may have that has at most `most` in a film: as many for each pixel.
+    pub fn share(&self, most: usize) -> usize {
+        (most as f32 * (self.pixel / self.net).powi(2)) as usize
     }
 
     /// How far it sees: haze hides what is beyond.
@@ -252,7 +260,7 @@ impl Viewpoint {
     fn key(&self) -> u64 {
         let nums = |q: &(V3, V3, f32)| [q.0.x, q.0.y, q.0.z, q.1.x, q.1.y, q.1.z, q.2];
         let lens = self.lens.iter().flat_map(|l| [l.0, l.1]).chain([self.haze]);
-        self.poses.iter().flat_map(nums).chain(lens).fold(self.pixel.to_bits() as u64, |k, v| hash::combine64(k, v.to_bits() as u64))
+        self.poses.iter().flat_map(nums).chain(lens).chain([self.net]).fold(self.pixel.to_bits() as u64, |k, v| hash::combine64(k, v.to_bits() as u64))
     }
 }
 

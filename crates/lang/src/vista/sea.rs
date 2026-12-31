@@ -225,7 +225,7 @@ fn grain(net: &[V3], spacing: &[f32], at: V3, view: &Viewpoint) -> f32 {
         sum += gap / view.nearest(*p + at).len().max(1.0);
         n += 1.0;
     }
-    if n > 0.0 { sum / n } else { EDGE * view.pixel }
+    if n > 0.0 { sum / n } else { EDGE * view.net }
 }
 
 impl Builder<'_> {
@@ -254,9 +254,9 @@ impl Builder<'_> {
             let mid = e.mid + at;
             let to_eye = view.nearest(mid);
             let unseen = if view.sees(mid, e.len) { 1.0 } else { 10.0 };
-            e.len / (EDGE * view.pixel * to_eye.len().max(1.0) * unseen)
+            e.len / (EDGE * view.net * to_eye.len().max(1.0) * unseen)
         };
-        let net = terrain(REACH, MOST, &|p, _| vec![0.0; p.len()], &excess);
+        let net = terrain(REACH, view.share(MOST), &|p, _| vec![0.0; p.len()], &excess);
         let spacing = spacing(&net);
         let waves = Waves::new(&weather, v.id as u32);
         // What the material must know to go on where the net ends.

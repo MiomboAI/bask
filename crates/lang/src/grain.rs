@@ -17,6 +17,8 @@ pub struct Grain {
     pub leeway: f32,
     /// Something was made coarser for that.
     pub coarse: bool,
+    /// The angle below which nothing is wanted of land and water: there is no such angle in a film.
+    pub point: f32,
     /// For every statement by itself, and for those of which nothing is known.
     own: HashMap<u64, f32>,
     usual: f32,

@@ -98,12 +98,14 @@ impl Builder<'_> {
                 // The size of a pixel there; out of the picture only shadows
                 // and reflections are left to notice anything.
                 let unseen = if view.sees(mid, e.len) { 1.0 } else { 8.0 };
-                let px = view.pixel * to_eye.len().max(1.0) * unseen;
+                let away = to_eye.len().max(1.0) * unseen;
+                let (px, net) = (view.pixel * away, view.net * away);
                 // Seen at a low angle a pixel is long, and shading in it
                 // averages out over its length; outlines do not.
                 let long = 1.0 / e.n.dot(to_eye.norm()).abs().max(1e-3).sqrt();
                 let outline = (e.len / (3.0 * px)).min(e.error / (0.35 * px));
-                let shading = (e.len / (3.0 * px * long)).min(e.error / (0.02 * e.len));
+                // A picture of shapes shows less of how it is shaded, but what lies on it must not come to lie under it.
+                let shading = (e.len / (3.0 * net * long)).min(e.error / (0.02 * e.len));
                 (e.len / (40.0 * px * long)).max(outline).max(shading)
             };
             let heights = |p: &[V3], s: &[f32]| l.heights(p, |k| s[k]).iter().zip(p).map(|(h, p)| h + end.rise(*p + at)).collect();

@@ -15,6 +15,11 @@ const LARGER: f32 = 4.0;
 /// What the camera is focused on may be this share of the distance away from there.
 const SHARP: f32 = 0.02;
 
+/// Nothing is wanted of land and water that is smaller than so many times what a surface may be off its place, as is told for a place
+/// so many cm before the lens.
+const TOLD: f32 = 6.0;
+const AHEAD: f32 = 100.0;
+
 /// What there is at one instant.
 pub struct Shapes {
     pub scene: Scene,
@@ -94,7 +99,10 @@ impl Film {
             cache.grain = first;
         }
         let mut shapes = make(&mut physics, cache)?;
-        if cache.grain.suit(sees(&shapes.scene)) {
+        let (sees, lens) = (sees(&shapes.scene), &shapes.scene.camera.xf[0]);
+        let ahead = lens.o - lens.z * AHEAD;
+        cache.grain.point = TOLD * sees(&Aabb::new(ahead, ahead)) / AHEAD;
+        if cache.grain.suit(sees) {
             cache.new_shot();
             shapes = make(&mut physics, cache)?;
         }
@@ -157,6 +165,36 @@ mod tests {
         // What is made with the same memory later is as fine as ever.
         let after = film.stage(0, cache).unwrap().scene(12).unwrap();
         assert!(after.items.iter().zip(&lit.items).all(|(a, b)| a.shape.mesh.p == b.shape.mesh.p));
+    }
+
+    /// A film has nets for a lens and for light. A picture of shapes has coarser ones of the same hills.
+    #[test]
+    fn land_and_water_are_as_fine_as_they_are_seen() {
+        let film = Film::compile("land 3000*sfbm(p*.00005,2) at 0,-200,0\nsea\nshot 1s 35mm from 0,300,0 on 0,0,-2000").unwrap();
+        // A picture 640 points wide in which a surface may be a quarter of one off its place.
+        let sees = |scene: &Scene| {
+            let (eye, half) = (scene.camera.xf[0].o, scene.camera.half_width());
+            move |b: &Aabb| 0.5 * half / 640.0 * (b.center() - eye).len()
+        };
+        let plain = film.shapes(0, 0.5, &mut Cache::default(), sees).unwrap().scene;
+        let lit = film.stage(0, Cache::default()).unwrap().scene(12).unwrap();
+        assert!(plain.items.len() == 2 && lit.items.len() == 2);
+        let [land, sea] = [0, 1].map(|k| (&plain.items[k].shape.mesh, &lit.items[k].shape.mesh));
+        for ((a, b), most) in [(land, 0.85), (sea, 0.25)] {
+            assert!((a.tri.len() as f32) < most * b.tri.len() as f32, "{} of {}", a.tri.len(), b.tri.len());
+        }
+        let height = |m: &em_geo::Mesh, x: f32, z: f32| {
+            m.tri.iter().find_map(|t| {
+                let [a, b, c] = t.map(|i| m.p[i as usize] - v3(x, 0.0, z));
+                let area = |p: V3, q: V3| p.z * q.x - p.x * q.z;
+                let (u, v, w) = (area(b, c), area(c, a), area(a, b));
+                (u.min(v).min(w) >= 0.0).then(|| (a.y * u + b.y * v + c.y * w) / (u + v + w))
+            })
+        };
+        for (x, z) in [(0.0, -900.0), (200.0, -1500.0), (-700.0, -2500.0), (900.0, -6000.0)] {
+            let off = height(land.0, x, z).unwrap() - height(land.1, x, z).unwrap();
+            assert!(off.abs() < 0.003 * -z, "{off} cm at {x}, {z}");
+        }
     }
 
     /// They stay where they are, and the smaller they are in the picture the fewer corners they have.
