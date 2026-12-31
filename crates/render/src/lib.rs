@@ -74,6 +74,7 @@ pub(crate) fn picture(ready: &Prepared, set: &Settings) -> Frame {
     f.rush = ready.rush.parts().iter().map(|part| cut(ready, set, *part)).collect();
     f.items = ready.scene.items.iter().map(|i| (i.id, i.xf[0].lerp(&i.xf[1], 0.5))).collect();
     f.camera = ready.scene.camera.clone();
+    f.lamps = ready.scene.lights.iter().chain(&ready.clouds.lamps).filter_map(|l| l.place()).collect();
     f.overlay = ready.bokeh.draw(ready, set, || f.usual());
     f
 }

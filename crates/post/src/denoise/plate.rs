@@ -68,6 +68,7 @@ pub struct Plate<P = Kept> {
     pub(super) item: Vec<u32>,
     pub(super) pos: Vec<V3>,
     pub(super) items: Vec<(u64, Xf)>,
+    pub(super) lamps: Vec<(V3, f32)>,
     /// Radius of the smallest blur disc in every pixel.
     pub(super) blur: P,
     pub(super) overlay: Vec<Overlay>,
@@ -100,6 +101,7 @@ impl Plate {
             item: p.item,
             pos: p.pos,
             items: p.items,
+            lamps: p.lamps,
             blur: amount(p.blur),
             overlay: p.overlay,
         }
@@ -126,7 +128,7 @@ impl Plate<Plane> {
             _ => Signal::colour(w, h, |i| f.shine.light.mean[i], |i| f.shine.var[i]),
         };
         let (lit, [air, shine]) = par::join(|| par::array(lit), || par::array(seen));
-        Plate { w, h, camera: f.camera.clone(), air, shine, lit, paths, even: vec![], guides, item: f.item.clone(), pos: f.pos.clone(), items: f.items.clone(), blur, overlay: rush::lay(f) }
+        Plate { w, h, camera: f.camera.clone(), air, shine, lit, paths, even: vec![], guides, item: f.item.clone(), pos: f.pos.clone(), lamps: f.lamps.clone(), items: f.items.clone(), blur, overlay: rush::lay(f) }
     }
 }
 

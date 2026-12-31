@@ -11,6 +11,9 @@
 //! end noise goes that is finer than anything can
 //! be which is out of `focus`.
 //!
+//! Where a lamp goes on or out, the frames on the other side of that moment do not
+//! help (`switch`).
+//!
 //! What rushes by has been taken by itself, and no other frame shows the same.
 //! It is cleaned along its way (`rush`) and laid over the rest.
 //!
@@ -32,6 +35,7 @@ mod plate;
 mod regions;
 mod rush;
 mod signal;
+mod switch;
 mod tile;
 
 use em_base::{Fx8, V3};
@@ -68,8 +72,9 @@ fn alone(mut p: Plate<Plane>) -> Vec<V3> {
 /// Clean radiance of frame `mid` of a window of consecutive frames.
 pub fn denoise(window: &[Plate], mid: usize) -> Vec<V3> {
     let here = &window[mid];
+    let alike = switch::around(window, mid);
     assert!(window.iter().all(|p| (p.w, p.h) == (here.w, here.h)), "frames of one film are of one size");
-    clean(merge::merge(window, mid), &here.blur.plane(), &here.overlay)
+    clean(merge::merge(&window[alike.clone()], mid - alike.start), &here.blur.plane(), &here.overlay)
 }
 
 /// Clean radiance from all that is known of a frame, with what rushes by laid

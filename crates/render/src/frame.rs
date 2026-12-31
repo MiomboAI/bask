@@ -283,6 +283,8 @@ pub struct Frame {
     /// Identity and mid-shutter transform of every item, for motion.
     pub items: Vec<(u64, Xf)>,
     pub camera: Camera,
+    /// Where lamps and flames are, and how much light each sends out.
+    pub lamps: Vec<(V3, f32)>,
     /// Things that rush by. They are not in the picture itself, and lie over
     /// it.
     pub rush: Vec<Cut>,
@@ -331,6 +333,7 @@ impl Frame {
             item: vec![u32::MAX; n],
             pos: vec![V3::ZERO; n],
             items: vec![],
+            lamps: vec![],
             camera: Camera::default(),
             rush: vec![],
             overlay: vec![],

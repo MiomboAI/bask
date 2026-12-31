@@ -34,6 +34,16 @@ impl Light {
         Light { shape, emit, focus: 0.0, fade: 0.0 }
     }
 
+    /// Where it is, and how much light its face sends out: nothing for the sun.
+    pub fn place(&self) -> Option<(V3, f32)> {
+        let (c, area) = match self.shape {
+            LightShape::Rect { c, u, v } => (c, 4.0 * u.cross(v).len()),
+            LightShape::Disc { c, r, .. } | LightShape::Sphere { c, r } => (c, std::f32::consts::PI * r * r),
+            LightShape::Sun { .. } => return None,
+        };
+        Some((c, self.emit.luma() * area))
+    }
+
     /// Radiance against the mean at a point of its face, given in half-extents
     /// from the middle.
     #[inline]
