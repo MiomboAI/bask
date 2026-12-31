@@ -76,6 +76,7 @@ afar: if the film needs more, tell me instead of building it from shapes.
 4. Read what each shot shows, in words, until the last line says ok: em check film.em
    It tells of things and light. A landscape you have to look at.
 5. Make a sketch of every shot: em look film.em --quick --size 640 -o look.png
+   (An em older than 0.2.0 does not know --quick: put --spp 1 in its place.)
    Open it, be critical, change film.em until all stands where it should. Then a picture:
    em look film.em --size 640 --spp 2 -o look.png
    Change and look again until it is right. After a change look at that shot alone, with
@@ -132,6 +133,9 @@ em look coffee.em --size 640 --spp 2 -o quick.png
 em look coffee.em -o coffee.png
 em render coffee.em --size 640 -o coffee.mp4
 ```
+
+`--quick` is new in version 0.2.0, which is being built for all these systems since 31
+December. As long as `em --version` says 0.1.2, take `--spp 1` in its place.
 
 This film is one second long. The sketch costs about 1.5 processor seconds, the quick
 picture 14, the good one about 95 and the film about 215. With two threads on each of 8 cores
