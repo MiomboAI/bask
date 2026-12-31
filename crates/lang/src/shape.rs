@@ -69,6 +69,10 @@ impl Shapes {
         self.held = self.kept.values().map(|s| s.mesh.tri.len()).sum();
     }
 
+    pub(crate) fn has(&self, key: u64) -> bool {
+        self.kept.contains_key(&key) || self.passing.iter().any(|p| p.contains_key(&key))
+    }
+
     fn get(&mut self, key: u64) -> Option<Arc<Shape>> {
         if let Some(s) = self.kept.get(&key).or_else(|| self.passing[0].get(&key)) {
             return Some(s.clone());

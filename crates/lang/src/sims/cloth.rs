@@ -18,12 +18,8 @@ use em_sim::sdf::distance;
 use em_sim::sheet::{Fabric, Sheet};
 use em_sim::weave::{cloth, Make};
 use em_sim::{Grid, Process};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-
-/// Cloths at rest, by what went into them.
-pub type Cloths = HashMap<u64, Arc<Shape>>;
 
 /// Points in the net of a cloth.
 const POINTS: f32 = 24e3;
@@ -136,16 +132,15 @@ impl Builder<'_> {
         let numbers = sheet.numbers().chain([thick, dropped as u8 as f32, net.is_some() as u8 as f32]);
         let key = numbers.fold(17, |k, v| hash::combine64(k, v.to_bits() as u64));
         let key = parts.iter().fold(key, |k, (s, x)| keyed(hash::combine64(k, s.key()), x));
-        let done = self.cache.bakes.cloths.get(&key).cloned();
-        self.busy = self.busy.and(0, done.is_none() as usize).fitting(at)?;
-        let shape = done.unwrap_or_else(|| {
+        self.busy = self.busy.and(0, !self.cache.shapes.has(key) as usize).fitting(at)?;
+        let lay = || {
             // One that is let go spreads out from where it hung.
             let aside = if dropped { 0.6 * size[0].max(size[1]) } else { 3.0 };
             let margin = v3(aside, 0.0, aside);
             let region = Aabb::new(v3(reach.lo.x, -1.0, reach.lo.z) - margin, v3(reach.hi.x, b.hi.y + 2.0, reach.hi.z) + margin);
-            Arc::new(Shape::new(rested(sheet, thick, &parts, region, net.is_some(), dropped)))
-        });
-        self.cache.bakes.cloths.insert(key, shape.clone());
+            Ok(rested(sheet, thick, &parts, region, net.is_some(), dropped))
+        };
+        let shape = self.shape(key, &[], lay).or_else(|e| err(at, e))?;
         let id = self.env.seed;
         let piece = Piece { shape, xf: Xf::ID, mats: [mat].into(), id, light: None, no_shadow: false, off_camera: false, slight: false };
         hidden.iter().for_each(|s| s.cover_with(&piece));
@@ -183,6 +178,7 @@ fn rested(sheet: Sheet, thick: f32, parts: &[(Arc<Shape>, Xf)], region: Aabb, so
 mod tests {
     use crate::{Cache, Film};
     use em_base::Aabb;
+    use std::sync::Arc;
 
     fn bounds(source: &str) -> Vec<(String, Aabb)> {
         let film = Film::compile(source).unwrap();
@@ -205,5 +201,14 @@ mod tests {
         let (top, cloth, ball) = (of("steel").hi.y, of("linen"), of("gold"));
         assert!(cloth.lo.y < top - 10.0 && cloth.hi.y > top && cloth.hi.y < top + 2.5, "{cloth:?} {top}");
         assert!(ball.lo.y > top + 0.03 && ball.lo.y < cloth.hi.y + 0.1, "{ball:?} on {top}");
+    }
+
+    #[test]
+    fn a_cloth_that_lies_in_two_shots_is_laid_once() {
+        let film = Film::compile("void\ndrape linen 5,5\nshot 1s\nshot 1s low").unwrap();
+        let mut stage = film.stage(0, Cache::default()).unwrap();
+        let cloth = stage.scene(0).unwrap().items[0].shape.clone();
+        let mut next = film.stage(1, stage.cache).unwrap();
+        assert!(Arc::ptr_eq(&cloth, &next.scene(0).unwrap().items[0].shape));
     }
 }

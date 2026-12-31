@@ -20,7 +20,6 @@ use crate::error::{self, Error};
 use crate::group::{Group, Piece, Solid};
 use crate::limits;
 use bodies::{Bodies, Cast};
-use cloth::Cloths;
 use fume::{Fume, Fumes, Rising};
 use hang::{Hanging, Hangings, Hung};
 use em_base::{hash, Aabb, Xf, V3};
@@ -104,7 +103,6 @@ pub struct Bakes {
     pub(crate) pools: Pools,
     pours: Pours,
     fumes: Fumes,
-    cloths: Cloths,
     hangings: Hangings,
 }
 
