@@ -284,6 +284,25 @@ mod tests {
         assert!((volume(&solid("8,3,1 p.y-2-.5*step(1,abs(p.x))")) - 19.0).abs() < 1e-3);
     }
 
+    /// Where a step ends at a slope both its corners lie on that, above each other.
+    #[test]
+    fn stairs_that_a_slope_or_a_round_cuts_off_end_there() {
+        let steep = |p: &V3| (p.y - 2.0 - 0.2 * (p.x * 2.0 + 1e-3).floor()).max(p.x + p.z - 1.0);
+        let m = solid("4,4,4 max(p.x+p.z-1,p.y-floor(p.x*2)*.2-2)");
+        assert!((volume(&m) - 20.075).abs() < 1e-3 && m.tri.len() < 600, "{}, {} triangles", volume(&m), m.tri.len());
+        assert!(m.p.iter().all(|p| steep(p) < 2e-3), "{:?}", m.p.iter().find(|p| steep(p) >= 2e-3));
+        // Slices of the round between one step and the next, each as high as its step.
+        let slice = |x: f32| x * (3.24 - x * x).max(0.0).sqrt() + 3.24 * (x / 1.8).clamp(-1.0, 1.0).asin();
+        let want: f32 = (-4..4).map(|k| (slice(0.5 * k as f32 + 0.5) - slice(0.5 * k as f32)) * (2.0 + 0.2 * k as f32)).sum();
+        let m = solid("4,4,4 max(len(p.x,p.z)-1.8,p.y-floor(p.x*2)*.2-2)");
+        assert!((volume(&m) / want - 1.0).abs() < 2e-3, "{} of {want}", volume(&m));
+        let against = |t: &&[u32; 3]| {
+            let [a, b, c] = t.map(|i| m.p[i as usize]);
+            t.iter().any(|&i| m.n[i as usize].dot((b - a).cross(c - a)) < 0.0)
+        };
+        assert_eq!(m.tri.iter().filter(against).count(), 0);
+    }
+
     #[test]
     fn holes_in_a_row_by_fract_do_not_touch() {
         let m = solid("6,1,4 p.y-1 .3-len(fract(p.x)-.5,fract(p.z)-.5)");

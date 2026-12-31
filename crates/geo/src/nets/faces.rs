@@ -112,6 +112,9 @@ pub(super) fn mesh(body: &impl Body, crossings: &[Crossing], corners: &Corners, 
     }
     own.values().for_each(|&v| m.n[v as usize] = m.n[v as usize].norm());
     flat(body, crossings, corners, first, &vertex, &mut m)?;
+    // The corners of two boxes may have come to one place: between them there is no face.
+    let apart = |t: &[u32; 3]| (0..3).all(|k| m.p[t[k] as usize] != m.p[t[(k + 1) % 3] as usize]);
+    (m.tri, m.slot) = m.tri.iter().zip(&m.slot).filter(|(t, _)| apart(t)).unzip();
     if m.slot.iter().all(|&s| s == 0) {
         m.slot.clear();
     }

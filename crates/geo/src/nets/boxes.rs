@@ -132,8 +132,10 @@ struct Sheet {
     /// where it is closer to nothing.
     slope: V3x8,
     value: Fx8,
-    /// The axis along which it jumps most, or none of them.
+    /// The axis along which it jumps most, or none of them, and its value on the other
+    /// side of that jump.
     jump: Fx8,
+    beyond: Fx8,
     /// How much its direction changes across the box along each axis.
     turn: [Fx8; 3],
     /// Between what its slope may be anywhere in the box, as a share of it.
@@ -332,6 +334,7 @@ impl<'a, B: Body> Eyes<'a, B> {
         let (mut least, mut bulge) = (Fx8::zero(), slack);
         let sum = |on: &dyn Fn(usize) -> bool| (0..8).filter(|&q| on(q)).fold(Fx8::zero(), |sum, q| sum + values[q]);
         let (mut value, mut jump, mut far) = (sum(&|_| true) * 0.125, Fx8::splat(-1.0), Fx8::zero());
+        let mut beyond = value;
         for a in 0..3 {
             let ([lo, hi], size) = (span(a), axis(size, a));
             let mean = axis(slope, a);
@@ -348,8 +351,9 @@ impl<'a, B: Body> Eyes<'a, B> {
             let most = over.gt(far);
             if most.any() {
                 let sides = [0, 1].map(|side| sum(&|q| q >> a & 1 == side) * 0.25);
-                let close = sides[0].abs().lt(sides[1].abs()).select(sides[0], sides[1]);
-                (value, jump, far) = (most.select(close, value), most.select(Fx8::splat(a as f32), jump), most.select(over, far));
+                let first = sides[0].abs().lt(sides[1].abs());
+                (value, beyond) = (most.select(first.select(sides[0], sides[1]), value), most.select(first.select(sides[1], sides[0]), beyond));
+                (jump, far) = (most.select(Fx8::splat(a as f32), jump), most.select(over, far));
             }
             wide[a] = (hi - lo) * unit + over / size;
             // Between two ends of a line a function can fall by no more than this
@@ -368,7 +372,7 @@ impl<'a, B: Body> Eyes<'a, B> {
         let sure = least.gt(steep * steep * 0.5) & !jumps;
         let back = (0..4).fold(Mx8::splat(false), |m, q| m | ways[q].dot(ways[7 - q]).lt(Fx8::zero()));
         let near = !(low.gt(bulge) | high.lt(-bulge)) | jumps;
-        Sheet { part, on, slope, value, jump, turn, wide, sure, back, near }
+        Sheet { part, on, slope, value, jump, beyond, turn, wide, sure, back, near }
     }
 
     /// The parts that all of a box in lane `l` is inside of, and those that come into
@@ -422,6 +426,11 @@ impl<'a, B: Body> Eyes<'a, B> {
             }
             if jump >= 0.0 {
                 planes.push(Plane { way: [V3::X, V3::Y, V3::Z][jump as usize], high: 0.0, off: 1.0 });
+                // Both ends of a step in one box would come to one corner.
+                let beyond = s.beyond.lane(l);
+                if self.body.rough() >> s.part & 1 == 0 && beyond.abs() < n.map(f32::abs).dot(V3::ONE) {
+                    planes.push(Plane { way: n * unit, high: beyond * unit, off });
+                }
             }
         }
         planes

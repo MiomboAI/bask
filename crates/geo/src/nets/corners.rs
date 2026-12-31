@@ -10,6 +10,7 @@ use super::boxes::Cell;
 use super::lines::{inside, Crossing};
 use super::{bits, Asked, Body, GROUPS};
 use em_base::{par, Aabb, Fx8, Mx8, V3x8, LANES, V3};
+use std::array::from_fn;
 use std::ops::Range;
 
 pub(super) const NONE: u32 = u32::MAX;
@@ -349,13 +350,16 @@ struct Ledge {
     ways: usize,
     /// Which of the places beside jumps are its own.
     own: Range<usize>,
-    /// Where it jumps.
-    at: Option<V3>,
+    /// Where it jumps, and the axis on which one meets that.
+    at: Option<(V3, usize)>,
+    /// The box that it is in.
+    cell: u32,
 }
 
 /// From `p` to where these planes meet, each given by the way it faces and a
-/// place on it. If that is a line or a plane, to where it is closest to `toward`.
-fn meeting(mut p: V3, planes: &[(V3, V3)], toward: Option<V3>) -> V3 {
+/// place on it, and the ways that lead there. If that is a line or a plane, to where
+/// it is closest to `toward`.
+fn meeting(mut p: V3, planes: &[(V3, V3)], toward: Option<V3>) -> (V3, Vec<V3>) {
     let mut ways: Vec<V3> = vec![];
     for (n, on) in planes {
         let free = ways.iter().fold(*n, |r, w| r - *w * w.dot(*n));
@@ -366,7 +370,76 @@ fn meeting(mut p: V3, planes: &[(V3, V3)], toward: Option<V3>) -> V3 {
         }
     }
     let d = toward.map_or(V3::ZERO, |t| t - p);
-    p + ways.iter().fold(d, |r, w| r - *w * w.dot(d))
+    (p + ways.iter().fold(d, |r, w| r - *w * w.dot(d)), ways)
+}
+
+/// Between which places box `b` holds the line through `p` that runs `way`, by how far
+/// they are from there. Nothing if the line misses it.
+fn stretch(b: &Aabb, p: V3, way: V3) -> Option<[f32; 2]> {
+    let mut ends = [f32::MIN, f32::MAX];
+    for a in (0..3).filter(|&a| way[a].abs() > 1e-6) {
+        let two = [b.lo[a], b.hi[a]].map(|side| (side - p[a]) / way[a]);
+        ends = [ends[0].max(two[0].min(two[1])), ends[1].min(two[0].max(two[1]))];
+    }
+    (ends[0] < ends[1]).then_some(ends)
+}
+
+/// How far it is from `p` along `way` to where part `part` jumps between these `ends`:
+/// to the closest place, if there is one.
+fn brink<B: Body>(body: &B, part: usize, p: V3, way: V3, mut ends: [f32; 2]) -> Option<f32> {
+    let (mut memory, mut values) = (B::Memory::default(), vec![Fx8::zero(); body.parts() * GROUPS]);
+    body.only(&mut memory, Asked::Values, 1 << part);
+    let mut high = 0.0;
+    for _ in 0..6 {
+        let at = |k: usize| ends[0] + (ends[1] - ends[0]) * k as f32 / (LANES - 1) as f32;
+        body.at(&mut memory, Asked::Values, &[V3x8::from_lanes(|k| p + way * at(k))], &mut values);
+        let v = values[part * GROUPS];
+        // It rises as much from each place to the next, but for where it jumps.
+        let rise: [f32; LANES - 1] = from_fn(|k| v.lane(k + 1) - v.lane(k));
+        let mut order = rise;
+        order.sort_by(f32::total_cmp);
+        let jump = rise.map(|r| (r - order[LANES / 2 - 1]).abs());
+        let most = jump.iter().copied().fold(0.0, f32::max);
+        high = most.max(high);
+        if most <= 0.5 * high {
+            return None;
+        }
+        let these = (0..LANES - 1).filter(|&k| jump[k] > 0.6 * most).map(|k| [at(k), at(k + 1)]);
+        ends = these.min_by(|a, b| (a[0] + a[1]).abs().total_cmp(&(b[0] + b[1]).abs()))?;
+    }
+    Some(0.5 * (ends[0] + ends[1]))
+}
+
+impl Ledge {
+    /// Where it lies if these planes meet there. `p` is a place on those that do not
+    /// jump, and part `part` does so.
+    fn corner<B: Body>(&self, body: &B, b: &Aabb, part: usize, p: V3, planes: &[(V3, V3)]) -> V3 {
+        let (mut p, ways) = meeting(p, planes, self.at.map(|at| at.0));
+        // It mostly jumps straight across an axis.
+        let jump = self.at.map(|(at, axis)| (at, axis, [V3::X, V3::Y, V3::Z][axis]));
+        let (way, least) = match (&ways[..], jump) {
+            // Along the line in which they meet, or in the only plane, unless that lies
+            // about as the jump does.
+            ([m, n], _) => (m.cross(*n), 0.02),
+            ([n], Some((_, _, across))) => (across - *n * n.dot(across), 0.3),
+            _ => return p,
+        };
+        if way.len() < least {
+            return p;
+        }
+        let way = way.norm();
+        if let Some((at, axis, across)) = jump.filter(|j| way[j.1].abs() > 0.02) {
+            p += way * ((at[axis] - p[axis]) / way[axis]);
+            if let [n] = ways[..] {
+                let edge = n.cross(across).norm();
+                p += stretch(b, p, edge).map_or(V3::ZERO, |ends| edge * 0f32.clamp(ends[0], ends[1]));
+            }
+        }
+        let Some([from, to]) = stretch(b, p, way) else { return p };
+        // It may jump just on the side of the box.
+        let hair = (to - from) * 1e-3;
+        p + way * brink(body, part, p, way, [from - hair, to + hair]).unwrap_or(0f32.clamp(from, to))
+    }
 }
 
 impl Corners {
@@ -379,10 +452,8 @@ impl Corners {
         let (mut places, mut ends) = (Vec::with_capacity(self.all.len()), vec![]);
         let (mut ledges, mut beside) = (vec![], vec![]);
         for (k, c) in self.all.iter().enumerate() {
-            let mut edges = c.around.clone().filter(|&at| self.edge[at]);
-            let two = [edges.next(), edges.next()];
-            let more = edges.next().is_some();
-            if !more && c.around.clone().all(|at| crossings[self.order[at] as usize].flat) {
+            let edges = c.around.clone().filter(|&at| self.edge[at]).count();
+            if edges < 3 && c.around.clone().all(|at| crossings[self.order[at] as usize].flat) {
                 continue;
             }
             (first[k], count) = (count, count + c.parts.count_ones());
@@ -392,12 +463,12 @@ impl Corners {
             if leaps != 0 {
                 let mean = |jump: bool, parts: u64| {
                     let these = c.around.clone().map(|at| &crossings[self.order[at] as usize]).filter(|x| x.jump == jump && parts >> x.part & 1 == 1);
-                    let (n, sum) = these.fold((0, V3::ZERO), |(n, sum), x| (n + 1, sum + x.p));
-                    (n > 0).then(|| sum * (1.0 / n as f32))
+                    let (n, sum, axis) = these.fold((0, V3::ZERO, 0), |(n, sum, _), x| (n + 1, sum + x.p, x.axis));
+                    (n > 0).then(|| (sum * (1.0 / n as f32), axis))
                 };
                 let from = beside.len();
-                beside.extend(bits(leaps).filter_map(|k| Some(Place { p: mean(false, 1 << k)?, parts: 1 << k, ..start })));
-                ledges.push(Ledge { place: places.len(), ways: first[k] as usize, own: from..beside.len(), at: mean(true, leaps) });
+                beside.extend(bits(leaps).filter_map(|k| Some(Place { p: mean(false, 1 << k)?.0, parts: 1 << k, ..start })));
+                ledges.push(Ledge { place: places.len(), ways: first[k] as usize, own: from..beside.len(), at: mean(true, leaps), cell: c.cell });
                 places.push(Place { loose: leaps, ..start });
                 continue;
             }
@@ -405,9 +476,12 @@ impl Corners {
             // An edge that runs through the box gets its corner half way between
             // where it comes in and where it goes out: so corners follow each
             // other along it in the order of their boxes, evenly.
-            if let ([Some(a), Some(b)], false, 2) = (two, more, c.parts.count_ones()) {
-                for at in [a, b] {
-                    let next = if at + 1 == c.around.end { c.around.start } else { at + 1 };
+            let after = |at: usize| if at + 1 == c.around.end { c.around.start } else { at + 1 };
+            let part = |at: usize| crossings[self.order[at] as usize].part;
+            let turns: Vec<usize> = c.around.clone().filter(|&at| part(at) != part(after(at))).collect();
+            if turns.len() == 2 {
+                for at in turns {
+                    let next = after(at);
                     let (x, y) = (&crossings[self.order[at] as usize], &crossings[self.order[next] as usize]);
                     let across = x.beside(self.place_of(self.order[at], k as u32), true).1;
                     ends.push((places.len() - 1, Place { p: (x.p + y.p) * 0.5, held: Some(across), ..start }));
@@ -424,10 +498,11 @@ impl Corners {
             let s = &mut places[l.place];
             let of = |part: u64| l.ways + (s.parts & (part - 1)).count_ones() as usize;
             l.own.clone().for_each(|k| ways[of(beside[k].parts)] = sides[k]);
-            let mut planes: Vec<(V3, V3)> = l.own.map(|k| (sides[k], beside[k].p)).collect();
+            let mut planes: Vec<(V3, V3)> = l.own.clone().map(|k| (sides[k], beside[k].p)).collect();
             planes.extend(bits(s.parts & !s.loose).map(|k| (ways[of(1 << k)], s.p)));
-            let to = meeting(s.p, &planes, l.at) - s.p;
-            s.p += to * (s.reach / to.len().max(s.reach));
+            let b = &cells[l.cell as usize].b;
+            // Planes that only touch what is round may meet far from there.
+            s.p = l.corner(body, b, s.loose.trailing_zeros() as usize, s.p, &planes).max(b.lo).min(b.hi);
         }
         let used = self.all.iter_mut().zip(&first).filter(|(_, f)| **f != NONE);
         used.zip(&places).for_each(|((c, _), place)| c.p = place.p);
