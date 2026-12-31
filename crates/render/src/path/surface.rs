@@ -65,6 +65,11 @@ impl Faces {
         }
     }
 
+    /// The same surface seen at cosine `facing` to its shading normal.
+    pub(crate) fn with_facing(&self, facing: Fx8) -> Faces {
+        Faces { facing, ..self.clone() }
+    }
+
     /// The same surface a small `step` further in the world, still without its
     /// relief.
     pub fn moved(&self, step: V3x8) -> Faces {

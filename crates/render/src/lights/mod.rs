@@ -160,7 +160,7 @@ impl Lights {
 
     /// Is a triangle of an item asked for its light, from its front or `back`?
     pub fn asks_body(&self, (item, tri, back): (u32, u32, bool)) -> bool {
-        self.luminous.aspect(item, tri, back).is_some()
+        self.luminous.aspect(item, tri, back, 1.0).is_some()
     }
 
     /// Place of the first luminous body in `tree`.
@@ -480,8 +480,8 @@ impl<'a> Lit<'a> {
     /// Density per area with which `sample` looks from place `l` at a triangle
     /// of an item, from its front or `back`, where its luminance is `lum`.
     pub fn on_body(&self, l: usize, (item, tri, back): (u32, u32, bool), lum: f32) -> f32 {
-        let aspect = self.all.luminous.aspect(item, tri, back);
-        aspect.map_or(0.0, |(k, density)| self.view.chance(l, self.all.first_body() + k).own * density * lum)
+        let aspect = self.all.luminous.aspect(item, tri, back, lum);
+        aspect.map_or(0.0, |(k, density)| self.view.chance(l, self.all.first_body() + k).own * density)
     }
 
     /// The light that looks `s` stand for.

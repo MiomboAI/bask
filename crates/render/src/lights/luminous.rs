@@ -49,9 +49,12 @@ struct Patch {
     /// Luminance times area, cd.
     power: f32,
     area: f32,
-    /// Each stands for the same share of the power. Neighbours in the row are
-    /// neighbours in space.
+    /// Each stands for the same share of the power, or of the area when
+    /// `curves` is non-empty. Neighbours in the row are neighbours in space.
     points: Vec<Point>,
+    /// Newton forward-difference curves in `4 * facing` when emission varies
+    /// with viewing angle; empty when emission is angle-independent.
+    curves: Vec<[V3; 5]>,
     /// Share of the light to the front and to the back that gets past the body
     /// itself, and the aspects from there.
     clears: [f32; 2],
@@ -69,6 +72,8 @@ struct Aspect {
 struct Point {
     p: V3,
     n: V3,
+    /// Shading normal, for evaluating `Input::Facing`.
+    ns: V3,
     light: V3,
     /// Share of other light that ends here.
     solid: f32,
@@ -118,31 +123,56 @@ impl Luminous {
     pub fn sample(&self, k: usize, p: V3, at: (f32, f32)) -> Option<Look> {
         let a = self.aspects.get(k)?;
         let patch = &self.patches[a.patch as usize];
-        let q = &patch.points[nth(at, POINTS)];
+        let idx = nth(at, POINTS);
+        let q = &patch.points[idx];
         let way = q.p - p;
         let r2 = way.len2().max(1e-8);
         let d = way / r2.sqrt();
         let cos = d.dot(q.n);
         let back = cos > 0.0;
-        let pdf = q.light.luma() / patch.power * r2 / cos.abs().max(1e-6);
-        let look = Look { d, dist: r2.sqrt(), light: q.light, pdf, clears: patch.clears[back as usize] };
+        let (light, area_pdf) = match patch.curves.get(idx) {
+            Some(c) => (eval_curve(c, d.dot(q.ns).abs()), 1.0 / patch.area),
+            None => (q.light, q.light.luma() / patch.power),
+        };
+        let pdf = area_pdf * r2 / cos.abs().max(1e-6);
+        let look = Look { d, dist: r2.sqrt(), light, pdf, clears: patch.clears[back as usize] };
         a.back.is_none_or(|b| b == back).then_some(look)
     }
 
     /// The aspect that a triangle of an item belongs to from its front or
-    /// `back`, and the density per area of points there for each unit of
-    /// luminance.
+    /// `back`, and the density per area of points there for a surface of
+    /// luminance `lum`.
     #[inline(always)]
-    pub fn aspect(&self, item: u32, tri: u32, back: bool) -> Option<(u32, f32)> {
+    pub fn aspect(&self, item: u32, tri: u32, back: bool, lum: f32) -> Option<(u32, f32)> {
         let (first, of) = self.bodies.get(item as usize)?.as_ref()?;
         let patch = self.patches.get(first + of[tri as usize] as usize)?;
-        Some((patch.seen[back as usize]?, 1.0 / patch.power))
+        let density = if patch.curves.is_empty() { lum / patch.power } else { 1.0 / patch.area };
+        Some((patch.seen[back as usize]?, density))
     }
 }
 
-/// Does a material glow, and in the same way from wherever it is seen?
+/// Does a material glow? Angle-dependent emitters are admitted when their
+/// curve in `facing` fits cleanly, and left to paths otherwise.
 fn shines(m: &Material) -> bool {
-    m.emits() && !m.program.reads(Input::Facing)
+    m.emits()
+}
+
+/// Newton forward-difference coefficients for values at `0, 1/4, 1/2, 3/4, 1`.
+fn fit_curve(y: [V3; 5]) -> [V3; 5] {
+    let (a1, b1, c1, e1) = (y[1] - y[0], y[2] - y[1], y[3] - y[2], y[4] - y[3]);
+    let (a2, b2, c2) = (b1 - a1, c1 - b1, e1 - c1);
+    let (a3, b3) = (b2 - a2, c2 - b2);
+    [y[0], a1, a2, a3, b3 - a3]
+}
+
+/// Evaluate a curve fitted by `fit_curve` at `facing` in `[0, 1]`.
+#[inline(always)]
+fn eval_curve(c: &[V3; 5], facing: f32) -> V3 {
+    let t = facing.clamp(0.0, 1.0) * 4.0;
+    let p = c[3] + c[4] * ((t - 3.0) * 0.25);
+    let p = c[2] + p * ((t - 2.0) * (1.0 / 3.0));
+    let p = c[1] + p * ((t - 1.0) * 0.5);
+    (c[0] + p * t).max(V3::ZERO)
 }
 
 /// One of `n` in a row, chosen by a point of the unit square so that close
@@ -222,18 +252,33 @@ fn divide(matter: &Matter, item: u32, most: usize, lot: u32) -> (Vec<Patch>, Vec
             Hit { t: 0.0, u: 1.0 - a, v: a * b, tri: g.pieces[at.min(g.pieces.len() - 1)].tri as u32, item, ..Hit::MISS }
         }));
     }
-    let mut points = lit(matter, &hits);
+    let mut samples = lit(matter, &hits);
     let area = |g: &Group| g.pieces.iter().map(|p| p.area).sum();
-    let patches = points.chunks_mut(POINTS * TRIES).zip(&groups).map(|(tried, g)| Patch::new(matter, item, tried, area(g))).collect();
+    let patches = samples
+        .chunks_mut(POINTS * TRIES)
+        .zip(&groups)
+        .enumerate()
+        .map(|(k, (tried, g))| Patch::new(matter, item, combine(item ^ lot, k as u32), tried, area(g)))
+        .collect();
     (patches, of)
 }
 
+/// One tried point on a patch, with its curve in `facing` when angle-dependent
+/// and whether that curve fits the material cleanly.
+#[derive(Clone, Copy)]
+struct Sampled {
+    point: Point,
+    curve: Option<[V3; 5]>,
+    fits: bool,
+}
+
 /// How things are where `hits` lie on them.
-fn lit(matter: &Matter, hits: &[Hit]) -> Vec<Point> {
+fn lit(matter: &Matter, hits: &[Hit]) -> Vec<Sampled> {
     let mut order: Vec<(u32, usize)> = hits.iter().enumerate().map(|(i, h)| (matter.material_at(h), i)).collect();
     order.sort_unstable();
     let mut machine = Machine::default();
-    let mut out = vec![Point { p: V3::ZERO, n: V3::Y, light: V3::ZERO, solid: 1.0 }; hits.len()];
+    let empty = Point { p: V3::ZERO, n: V3::Y, ns: V3::Y, light: V3::ZERO, solid: 1.0 };
+    let mut out = vec![Sampled { point: empty, curve: None, fits: true }; hits.len()];
     for same in order.chunk_by(|a, b| a.0 == b.0).flat_map(|s| s.chunks(GROUP)) {
         let seen = |part: &[(u32, usize)]| {
             let hits = from_fn(|l| &hits[part[l.min(part.len() - 1)].1]);
@@ -242,13 +287,51 @@ fn lit(matter: &Matter, hits: &[Hit]) -> Vec<Point> {
             Faces::new(matter, hits, -ng, Fx8::splat(MIDDLE), Fx8::zero())
         };
         let mut faces: Vec<Faces> = same.chunks(LANES).map(seen).collect();
-        let slots = look_up(matter, &mut machine, &matter.materials[same[0].0 as usize], &mut faces);
-        let slot = |s: Slot, g: usize| slots[s as usize][g];
+        let mat = &matter.materials[same[0].0 as usize];
+        if !mat.program.reads(Input::Facing) {
+            let slots = look_up(matter, &mut machine, mat, &mut faces);
+            let slot = |s: Slot, g: usize| slots[s as usize][g];
+            for (g, (f, part)) in faces.iter().zip(same.chunks(LANES)).enumerate() {
+                let solid = slot(Slot::Opacity, g);
+                let light = V3x8::new(slot(Slot::EmitR, g), slot(Slot::EmitG, g), slot(Slot::EmitB, g)) * solid;
+                for (l, (_, i)) in part.iter().enumerate() {
+                    out[*i].point = Point { p: f.at.p.lane(l), n: f.ng.lane(l), ns: f.at.n.lane(l), light: light.lane(l), solid: solid.lane(l) };
+                }
+            }
+            continue;
+        }
+        // Fit a degree-4 curve in `facing` on five knots and check it at the
+        // four midpoints so discontinuous shaders are left to paths.
+        let eval_at = |f: f32, machine: &mut Machine| {
+            let mut at: Vec<Faces> = faces.iter().map(|face| face.with_facing(Fx8::splat(f))).collect();
+            let slots = look_up(matter, machine, mat, &mut at);
+            let slot = |s: Slot, g: usize| slots[s as usize][g];
+            (0..faces.len())
+                .map(|g| {
+                    let solid = slot(Slot::Opacity, g);
+                    (V3x8::new(slot(Slot::EmitR, g), slot(Slot::EmitG, g), slot(Slot::EmitB, g)) * solid, solid)
+                })
+                .collect::<Vec<_>>()
+        };
+        let knots = [0.0, 0.25, 0.5, 0.75, 1.0].map(|f| eval_at(f, &mut machine));
+        let mids = [0.125, 0.375, 0.625, 0.875].map(|f| (f, eval_at(f, &mut machine)));
         for (g, (f, part)) in faces.iter().zip(same.chunks(LANES)).enumerate() {
-            let solid = slot(Slot::Opacity, g);
-            let light = V3x8::new(slot(Slot::EmitR, g), slot(Slot::EmitG, g), slot(Slot::EmitB, g)) * solid;
             for (l, (_, i)) in part.iter().enumerate() {
-                out[*i] = Point { p: f.at.p.lane(l), n: f.ng.lane(l), light: light.lane(l), solid: solid.lane(l) };
+                let y = from_fn(|k| knots[k][g].0.lane(l));
+                let curve = fit_curve(y);
+                let peak = y.iter().map(|v| v.max_comp()).fold(0.0f32, f32::max);
+                let fits = mids.iter().all(|(fv, vals)| {
+                    let err = (eval_curve(&curve, *fv) - vals[g].0.lane(l)).map(f32::abs).max_comp();
+                    err <= 1e-3 * peak.max(1e-6)
+                });
+                // Cosine-weighted mean radiance over the hemisphere (Simpson).
+                let light = (y[1] + y[2] + y[3] * 3.0 + y[4]) * (1.0 / 6.0);
+                let solid = knots[4][g].1.lane(l);
+                out[*i] = Sampled {
+                    point: Point { p: f.at.p.lane(l), n: f.ng.lane(l), ns: f.at.n.lane(l), light, solid },
+                    curve: Some(curve),
+                    fits,
+                };
             }
         }
     }
@@ -257,18 +340,40 @@ fn lit(matter: &Matter, hits: &[Hit]) -> Vec<Point> {
 
 impl Patch {
     /// From points tried all over it.
-    fn new(matter: &Matter, item: u32, tried: &mut [Point], area: f32) -> Patch {
-        let sum = tried.iter().map(|p| p.light.luma()).sum::<f32>();
+    fn new(matter: &Matter, item: u32, seed: u32, tried: &mut [Sampled], area: f32) -> Patch {
+        let facing = tried.iter().any(|s| s.curve.is_some());
+        if facing && tried.iter().any(|s| !s.fits) {
+            return Patch { power: 0.0, area, points: vec![], curves: vec![], clears: [0.0; 2], seen: [None; 2] };
+        }
+        let sum = tried.iter().map(|s| s.point.light.luma()).sum::<f32>();
         let power = area * sum / tried.len() as f32;
         let mut points = Vec::with_capacity(POINTS);
+        let mut curves = Vec::new();
         if power > 0.0 {
-            sort_by_place(tried);
-            // One of them for every so much light.
-            let mut upto = 0.0;
-            for p in tried.iter() {
-                upto += p.light.luma();
-                while points.len() < POINTS && upto * POINTS as f32 > (points.len() as f32 + 0.5) * sum {
-                    points.push(*p);
+            if facing {
+                // Pick one uniformly random point from each equal-area stratum
+                // of `TRIES` points so area sampling has no stratum offset.
+                let mut picked: Vec<Sampled> = tried
+                    .chunks_exact(TRIES)
+                    .take(POINTS)
+                    .enumerate()
+                    .map(|(j, c)| c[(combine(seed, j as u32) as usize) % TRIES])
+                    .collect();
+                sort_by_place(&mut picked);
+                curves.reserve(picked.len());
+                for s in picked {
+                    points.push(s.point);
+                    curves.push(s.curve.unwrap_or([s.point.light, V3::ZERO, V3::ZERO, V3::ZERO, V3::ZERO]));
+                }
+            } else {
+                sort_by_place(tried);
+                // One of them for every so much light.
+                let mut upto = 0.0;
+                for s in tried.iter() {
+                    upto += s.point.light.luma();
+                    while points.len() < POINTS && upto * POINTS as f32 > (points.len() as f32 + 0.5) * sum {
+                        points.push(s.point);
+                    }
                 }
             }
         }
@@ -283,7 +388,7 @@ impl Patch {
             };
             points.iter().enumerate().map(passes).sum::<f32>() / POINTS as f32
         });
-        Patch { power, area, points, clears, seen: [None; 2] }
+        Patch { power, area, points, curves, clears, seen: [None; 2] }
     }
 
     /// Add the aspects of this patch, which is number `k`, to `all`.
@@ -322,11 +427,11 @@ impl Patch {
 }
 
 /// Put neighbours close together.
-fn sort_by_place(points: &mut [Point]) {
-    let (lo, hi) = points.iter().fold((points[0].p, points[0].p), |(lo, hi), q| (lo.min(q.p), hi.max(q.p)));
+fn sort_by_place(points: &mut [Sampled]) {
+    let (lo, hi) = points.iter().fold((points[0].point.p, points[0].point.p), |(lo, hi), q| (lo.min(q.point.p), hi.max(q.point.p)));
     let per = 1023.0 / (hi - lo).max_comp().max(1e-6);
     points.sort_by_cached_key(|q| {
-        let c = ((q.p - lo) * per).to_array().map(|v| v as u32);
+        let c = ((q.point.p - lo) * per).to_array().map(|v| v as u32);
         (0..10).fold(0u32, |k, b| k | (c[0] >> b & 1) << (3 * b) | (c[1] >> b & 1) << (3 * b + 1) | (c[2] >> b & 1) << (3 * b + 2))
     });
 }
@@ -334,6 +439,10 @@ fn sort_by_place(points: &mut [Point]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_base::Xf;
+    use em_field::Graph;
+    use em_geo::{shapes, Shape};
+    use std::sync::Arc;
 
     #[test]
     fn close_points_choose_neighbours() {
@@ -343,5 +452,60 @@ mod tests {
         assert_eq!(sorted, (0..64).collect::<Vec<_>>());
         // A quarter of the square is a quarter of the row.
         assert!((0..64).filter(|i| i % 8 < 4 && i / 8 < 4).all(|i| all[i] < 16));
+    }
+
+    /// A smooth `Input::Facing`-dependent emitter (like a lampshade) is admitted
+    /// to `Luminous` with exact radiance and matching area density, while a
+    /// discontinuous step shader is rejected and left to paths.
+    #[test]
+    fn facing_dependent_emitters_match_exact_curve_and_reject_steps() {
+        let build = |smooth: bool| {
+            let mut g = Graph::new();
+            let f = g.input(Input::Facing);
+            let e = if smooth {
+                let f2 = g.mul(f, f);
+                let a = g.k(0.35);
+                let b = g.k(0.65);
+                let bf2 = g.mul(b, f2);
+                let s = g.sum(a, bf2);
+                let gain = g.k(300.0);
+                g.mul(gain, s)
+            } else {
+                let half = g.k(0.5);
+                let cond = g.sub(f, half);
+                let one = g.k(300.0);
+                let zero = g.k(0.0);
+                g.select(cond, one, zero)
+            };
+            let m = Arc::new(Material {
+                program: g.compile(&[e, e, e]),
+                slots: vec![Slot::EmitR, Slot::EmitG, Slot::EmitB],
+                ..Material::default()
+            });
+            let item = Item {
+                shape: Arc::new(Shape::new(shapes::plane(20.0, 20.0))),
+                xf: [Xf::ID; 2],
+                materials: vec![m],
+                id: 1,
+                light: None,
+                no_shadow: false,
+                off_camera: false,
+            };
+            let matter = Matter::new(std::iter::once(&item), 0.0, |_| false);
+            Luminous::new(&[item], &matter, |_| false, 7)
+        };
+        let smooth = build(true);
+        assert!(!smooth.is_empty(), "smooth facing emitter must be sampled");
+        // Density must match `aspect` regardless of viewing-angle luminance.
+        let (k, area_pdf) = smooth.aspect(0, 0, false, 1234.0).expect("aspect");
+        let look = smooth.sample(k as usize, v3(15.0, 15.0, 0.0), (0.3, 0.7)).expect("sample");
+        let f = look.d.dot(V3::Y).abs();
+        let expected = 300.0 * (0.35 + 0.65 * f * f);
+        assert!((look.light.x - expected).abs() < 1e-2, "got {} expected {expected}", look.light.x);
+        let expected_pdf = area_pdf * look.dist * look.dist / look.d.y.abs();
+        assert!((look.pdf / expected_pdf - 1.0).abs() < 1e-4, "pdf {} vs {expected_pdf}", look.pdf);
+
+        let step = build(false);
+        assert!(step.is_empty(), "discontinuous facing step emitter must be left to paths");
     }
 }
