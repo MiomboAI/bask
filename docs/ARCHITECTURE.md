@@ -748,6 +748,18 @@ its bodies, and `step` writes that down, with every copy of a thing only once. `
 save` says of which things the volume comes out too large, since only `voxels` fills
 what solids share a single time.
 
+## The program (`em-cli`)
+
+`commands` is the table of what there is, `args` reads a command line by it, and each
+command is a function in a file of its own. None of them prints. They tell an
+`Answer` what they have to say while they work, and each piece says what it is: a line
+that was asked for, a remark beside it, progress that nobody needs later, or a file that
+has been written. They end well, or with something found that is wrong with the film and
+has been told, or with an error in words. `main` shows it all, lines on one stream and the
+rest on the other; whoever else runs a command can keep what is told and give it back.
+Pieces go out at once and in order, so a long rendering is not silent, and what was told
+before a mistake came up is not lost.
+
 ## Working on it
 
 - One worktree per task under `../worktrees/<name>` on its own branch. The

@@ -2,6 +2,7 @@
 //! command lines are read by it, `em help` prints it, and what does not fit is
 //! answered from it.
 
+use crate::answer::{Answer, End};
 use crate::args::{Args, Form, FILE, FRAMES, HEIGHT, NAME, NAMES, PART, PATHS, PLANE, SECOND, SECONDS, SIDE, SIZE, WHOLE};
 use crate::{bench, card, check, example, film, help, light, save, sheet, sound, words};
 use em_lang::hint;
@@ -13,7 +14,7 @@ pub struct Command {
     pub does: &'static str,
     pub options: &'static [Opt],
     pub example: &'static str,
-    pub run: fn(&Args) -> Result<(), String>,
+    pub run: fn(&Args, &Answer) -> Result<End, String>,
 }
 
 /// What stands behind a command without a dash.

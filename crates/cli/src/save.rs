@@ -1,6 +1,7 @@
 //! `em save`: what stands in a film as a model for other programs, by its
 //! triangles or by its true faces, or a cut through it as a drawing.
 
+use crate::answer::{Answer, End};
 use crate::args::Args;
 use crate::phrase::{bytes, few, length, many, percent, size};
 use crate::sheet::moments;
@@ -45,13 +46,13 @@ pub fn moment(film: &Film, shots: Vec<usize>, at: Option<f32>) -> Option<(usize,
     (!film.shots[shot].card).then(|| (shot, times[0].clamp(0.0, film.shots[shot].dur)))
 }
 
-pub fn save(args: &Args) -> Result<(), String> {
+pub fn save(args: &Args, answer: &Answer) -> Result<End, String> {
     let out = &args.words[1];
     match kind(out)? {
         Kind::Model(_) | Kind::Exact if args.on("cut") => Err(format!("{out}: --cut is for .svg, .dxf and .pdf")),
-        Kind::Model(format) => whole(args, out, format),
-        Kind::Exact => exact(args, out),
-        Kind::Drawing(drawing) => cut(args, out, drawing),
+        Kind::Model(format) => whole(args, answer, out, format),
+        Kind::Exact => exact(args, answer, out),
+        Kind::Drawing(drawing) => cut(args, answer, out, drawing),
     }
 }
 
@@ -88,46 +89,46 @@ fn stands(args: &Args, out: &str) -> Result<(Model, Vec<String>), String> {
     Ok((model, besides))
 }
 
-fn whole(args: &Args, out: &str, format: &Format) -> Result<(), String> {
+fn whole(args: &Args, answer: &Answer, out: &str, format: &Format) -> Result<End, String> {
     let (model, besides) = stands(args, out)?;
     let triangles = format.triangles(&model);
     if triangles > MOST {
         let other = if format.shares { "" } else { "; a .glb has copies only once" };
         return Err(format!("{out}: {} triangles are too many, {} is the most: take one thing with --only NAME{other}", many(triangles), many(MOST)));
     }
-    let mut written = write(Path::new(out), &(format.write)(&model))?;
+    let mut written = write(Path::new(out), &(format.write)(&model), answer)?;
     let mut also = String::new();
     if let Some((ending, make)) = format.beside {
         let path = beside(out, &model, ending);
-        written += write(&path, &make(&model))?;
+        written += write(&path, &make(&model), answer)?;
         also = format!(" and {}", path.display());
     }
     let count = counted(model.placed().count(), "part");
-    say!("{out}{also}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), size(&model.bounds().size().to_array()), bytes(written), (format.unit)(&model), without(&besides));
+    answer.line(format!("{out}{also}: {count}, {} triangles, {}, {}; in {}{}", many(model.triangles()), size(&model.bounds().size().to_array()), bytes(written), (format.unit)(&model), without(&besides)));
     if !format.joins {
-        unsound(&model).iter().for_each(|line| say!("  {line}"));
+        unsound(&model).iter().for_each(|line| answer.line(format!("  {line}")));
     }
-    Ok(())
+    Ok(End::Good)
 }
 
 /// By the true faces of everything.
-fn exact(args: &Args, out: &str) -> Result<(), String> {
+fn exact(args: &Args, answer: &Answer, out: &str) -> Result<End, String> {
     let (model, besides) = stands(args, out)?;
     let exact = Exact::new(&model);
     let [faces, round, smooth] = exact.faces();
     if faces > FACES {
         return Err(format!("{out}: {} faces are too many, {} is the most: take one thing with --only NAME, or a .3mf", many(faces), many(FACES)));
     }
-    let written = write(Path::new(out), &step(&exact))?;
+    let written = write(Path::new(out), &step(&exact), answer)?;
     let count = counted(model.placed().count(), "part");
     let smooth = if smooth > 0 { format!(" and {} free-form", many(smooth)) } else { String::new() };
-    say!("{out}: {count}, {}, {} of them round{smooth}, {}, {}; in mm{}", counted(faces, "face"), many(round), size(&model.bounds().size().to_array()), bytes(written), without(&besides));
-    unsound(&model).iter().for_each(|line| say!("  {line}"));
-    Ok(())
+    answer.line(format!("{out}: {count}, {}, {} of them round{smooth}, {}, {}; in mm{}", counted(faces, "face"), many(round), size(&model.bounds().size().to_array()), bytes(written), without(&besides)));
+    unsound(&model).iter().for_each(|line| answer.line(format!("  {line}")));
+    Ok(End::Good)
 }
 
 /// A cut at the height that is asked for, or half way up.
-fn cut(args: &Args, out: &str, drawing: &Drawing) -> Result<(), String> {
+fn cut(args: &Args, answer: &Answer, out: &str, drawing: &Drawing) -> Result<End, String> {
     let (model, besides) = stands(args, out)?;
     let reach = model.bounds();
     let at = args.length("cut").unwrap_or_else(|| reach.center().y);
@@ -135,14 +136,14 @@ fn cut(args: &Args, out: &str, drawing: &Drawing) -> Result<(), String> {
     if cut.parts.is_empty() {
         return Err(format!("{}: nothing to cut at {}, all of it is between {} and {}", args.file(), length(&[at]), length(&[reach.lo.y]), length(&[reach.hi.y])));
     }
-    let written = write(Path::new(out), &(drawing.write)(&cut))?;
+    let written = write(Path::new(out), &(drawing.write)(&cut), answer)?;
     let curves: Vec<&Curve> = cut.parts.iter().flat_map(|p| &p.curves).collect();
     let circles = curves.iter().filter(|c| matches!(c, Curve::Circle { .. })).count();
     let lines = format!("{}, {} of them round", counted(curves.len(), "outline"), many(circles));
     let [lo, hi] = cut.bounds();
     let sides = [hi[0] - lo[0], hi[1] - lo[1]].map(|v| v as f32);
-    say!("{out}: {}, {lines}, {}, {}; in mm, cut at {}{}", counted(cut.parts.len(), "part"), size(&sides), bytes(written), length(&[at]), without(&besides));
-    Ok(())
+    answer.line(format!("{out}: {}, {lines}, {}, {}; in mm, cut at {}{}", counted(cut.parts.len(), "part"), size(&sides), bytes(written), length(&[at]), without(&besides)));
+    Ok(End::Good)
 }
 
 /// Where the file lies that belongs to `out`: the model says how it is called.
@@ -165,8 +166,9 @@ fn unsound(model: &Model) -> Vec<String> {
 }
 
 /// How large is it then?
-fn write(path: &Path, made: &[u8]) -> Result<usize, String> {
+fn write(path: &Path, made: &[u8], answer: &Answer) -> Result<usize, String> {
     std::fs::write(path, made).map_err(|e| format!("{}: {e}", path.display()))?;
+    answer.file(path);
     Ok(made.len())
 }
 

@@ -1,16 +1,17 @@
 //! `em help`: the table of commands as text.
 
+use crate::answer::{Answer, End};
 use crate::args::Args;
 use crate::commands::{find, Command, COMMANDS};
 
-/// Print what there is, or what one command can be told.
-pub fn help(args: &Args) -> Result<(), String> {
+/// What there is, or what one command can be told.
+pub fn help(args: &Args, answer: &Answer) -> Result<End, String> {
     let text = match args.file() {
         "" => all(),
         name => about(find(name)?),
     };
-    say!("{}", text.trim_end());
-    Ok(())
+    answer.line(text.trim_end());
+    Ok(End::Good)
 }
 
 fn all() -> String {

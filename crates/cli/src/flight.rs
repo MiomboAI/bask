@@ -1,6 +1,7 @@
 //! Shots of light on its way: traced once, with all their pictures summed up from
 //! that.
 
+use crate::answer::Answer;
 use crate::clock::Clock;
 use em_base::V3;
 use em_post::Sieve;
@@ -28,15 +29,16 @@ pub struct Flown {
 impl Flown {
     /// Trace what is to be seen of a `scene` at `times`, in seconds of the shot, one
     /// after another. All of that shot is so many `frames` at so many `fps`.
-    pub fn new(scene: &Scene, flight: &Flight, times: &[f32], (frames, fps): (usize, f32), cache: &mut ShotCache, set: &Settings, clock: &Clock) -> Flown {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(scene: &Scene, flight: &Flight, times: &[f32], (frames, fps): (usize, f32), cache: &mut ShotCache, set: &Settings, clock: &Clock, answer: &Answer) -> Flown {
         let last = frames.saturating_sub(1) as f32 / fps;
         let (gate, steps) = Gate::new(flight, first_light(scene).unwrap_or(0.0), times, SHUTTER / fps, last);
         let late = clock.time("trace", || late(scene, cache, set, &gate));
         let came = late.begin();
         let sieve = clock.time("denoise", || Sieve::new(&late.standing, &came.standing(), &late.noise, &came.before(flight.off)));
-        eprintln!("light on its way: {} steps, {:.1} GB", gate.ends.len(), late.size() as f32 * 1e-9);
+        answer.progress(format!("light on its way: {} steps, {:.1} GB", gate.ends.len(), late.size() as f32 * 1e-9));
         if late.bundled() > 1 {
-            eprintln!("there is no room for more: light that has been thrown on is told for every {} pictures together", late.bundled());
+            answer.remark(format!("there is no room for more: light that has been thrown on is told for every {} pictures together", late.bundled()));
         }
         Flown { late, sieve, came, steps, off: flight.off }
     }

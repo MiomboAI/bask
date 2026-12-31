@@ -1,5 +1,6 @@
 //! The soundtrack: joined to a rendered film, or alone with `em hear`.
 
+use crate::answer::{Answer, End};
 use crate::args::Args;
 use crate::encode::Format;
 use crate::phrase::short;
@@ -34,7 +35,7 @@ pub fn join(path: &str, format: &Format, track: Track) -> Result<(), String> {
     }
 }
 
-pub fn hear(args: &Args) -> Result<(), String> {
+pub fn hear(args: &Args, answer: &Answer) -> Result<End, String> {
     let source = Source::open(args)?;
     let film = &source.film;
     let mut track = Track { fade: film.fades(), ..Track::default() };
@@ -47,19 +48,20 @@ pub fn hear(args: &Args) -> Result<(), String> {
     let track = track.finish();
     let (knocks, cues): (Vec<_>, Vec<_>) = track.cues.iter().partition(|c| matches!(c.voice, Voice::Knock(_)));
     if let (Some(a), Some(b)) = (knocks.first(), knocks.last()) {
-        say!("{:.2} to {:.2} s: {} knocks", a.from, b.from, knocks.len());
+        answer.line(format!("{:.2} to {:.2} s: {} knocks", a.from, b.from, knocks.len()));
     }
     for c in cues {
         let until = c.until.map_or(String::new(), |u| format!(" to {u:.1}"));
         let beat = c.every.map_or(String::new(), |e| format!(" every {e:.2} s"));
-        say!("{:.2}{until} s: {}{beat}", c.from, told(&c.voice));
+        answer.line(format!("{:.2}{until} s: {}{beat}", c.from, told(&c.voice)));
     }
     let sound = mix(&track);
     let out = args.get("o").expect("has a default");
     std::fs::write(out, wav(&sound)).map_err(|e| format!("{out}: {e}"))?;
+    answer.file(out);
     let shots: Vec<String> = (0..film.shots.len()).map(|s| format!("shot {} from {} s", s + 1, short(film.before(s)))).collect();
-    say!("{out} {} s, {:.1} LUFS: {}", short(track.seconds), em_sound::master::loudness(&sound), shots.join(", "));
-    Ok(())
+    answer.line(format!("{out} {} s, {:.1} LUFS: {}", short(track.seconds), em_sound::master::loudness(&sound), shots.join(", ")));
+    Ok(End::Good)
 }
 
 /// A sound as a film would ask for it: `clink ceramic`, `music piano calm tempo 66`.

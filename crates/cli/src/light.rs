@@ -1,6 +1,7 @@
 //! `em light`: what falls on a small thing in the middle of a place, by side
 //! and colour, and the view all around it. The tool for building sets.
 
+use crate::answer::{Answer, End};
 use crate::args::Args;
 use crate::phrase::short;
 use crate::source::list;
@@ -34,7 +35,7 @@ fn text(args: &Args) -> Result<String, String> {
     })
 }
 
-pub fn light(args: &Args) -> Result<(), String> {
+pub fn light(args: &Args, answer: &Answer) -> Result<End, String> {
     let fail = |e: Vec<em_lang::Error>| list(args.file(), &e);
     let film = Film::compile(&text(args)?).map_err(fail)?;
     let mut stage = film.stage(0, Cache::default()).map_err(fail)?;
@@ -54,13 +55,13 @@ pub fn light(args: &Args) -> Result<(), String> {
     let told: Vec<String> = sides.map(|(name, n)| (name, on(n))).map(|(n, e)| format!("{n} {}", tell(e))).into();
     // Only somewhere else is worth a word.
     let place = if spot == SPOT { String::new() } else { format!(" {} cm up", short(spot.y)) };
-    say!("lux on a side{place}: {}", told.join(", "));
+    answer.line(format!("lux on a side{place}: {}", told.join(", ")));
     // Around the front of an upright cylinder, as the eye judges a cup.
     let around = (-6..=6).map(|i| (i as f32 / 24.0 * TAU).sin_cos()).map(|(s, c)| (s, c, on(v3(s, 0.0, c)).luma()));
     let around: Vec<_> = around.collect();
     let key = around.iter().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
     let dim = around.iter().map(|a| a.2).fold(f32::INFINITY, f32::min);
-    say!("key from {:.0} degrees (0 front, 90 right), shadows {:.1} stops below", key.0.atan2(key.1) * 180.0 / PI, (key.2 / dim).log2());
+    answer.line(format!("key from {:.0} degrees (0 front, 90 right), shadows {:.1} stops below", key.0.atan2(key.1) * 180.0 / PI, (key.2 / dim).log2()));
 
     if let Some(out) = args.get("o") {
         // A white card facing the key a little below paper white.
@@ -68,8 +69,9 @@ pub fn light(args: &Args) -> Result<(), String> {
         let rgb = to_bytes(&develop(&px, W, H, &e, &camera, &Look::default(), 0), 0);
         let mut file = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
         img::write_png(&mut file, W, H, &rgb).map_err(|e| format!("{out}: {e}"))?;
+        answer.file(out);
     }
-    Ok(())
+    Ok(End::Good)
 }
 
 /// The spot, or as far above whatever of the film stands there.

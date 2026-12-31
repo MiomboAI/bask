@@ -1,5 +1,6 @@
 //! `em look`: a few moments of a film as one picture.
 
+use crate::answer::{Answer, End};
 use crate::args::Args;
 use crate::bench::go_near;
 use crate::clock::Clock;
@@ -126,7 +127,7 @@ struct Shown {
 
 impl Order<'_> {
     /// The pictures, or what they have that cannot be shown this way.
-    fn fill(&self, stage: &mut Stage, way: Way) -> Result<Result<Vec<Shown>, Lack>, Vec<Error>> {
+    fn fill(&self, stage: &mut Stage, way: Way, answer: &Answer) -> Result<Result<Vec<Shown>, Lack>, Vec<Error>> {
         let (w, h) = self.size;
         let (spp, see) = match way {
             Way::Sketch => (1.0, &SKETCHED),
@@ -167,7 +168,7 @@ impl Order<'_> {
             let seed = self.exact.map_or(0, |n| hash::combine(n as u32, 0)).wrapping_add(1);
             let set = Settings { w, h, seed, ..Settings::default() }.with_paths(spp.max(1.0));
             let mut cache = ShotCache::exact(Some(still));
-            flown = Some(Flown::new(&scene, flight, &times, (self.film.frames(self.shot), self.film.fps), &mut cache, &set, &Clock::default()));
+            flown = Some(Flown::new(&scene, flight, &times, (self.film.frames(self.shot), self.film.fps), &mut cache, &set, &Clock::default(), answer));
         }
         for (k, (&f, letters)) in self.frames.iter().zip(letters).enumerate() {
             let made = middle.take_if(|m| m.0 == f).map(|m| m.1);
@@ -202,12 +203,12 @@ impl Order<'_> {
     }
 }
 
-pub fn look(args: &Args) -> Result<(), String> {
+pub fn look(args: &Args, answer: &Answer) -> Result<End, String> {
     let source = Source::open(args)?;
     let film = &source.film;
     let moments = moments(film, source.shots(args)?, args.list("at"));
     if plain::is_asked(args) {
-        return plain::look(args, &source, moments);
+        return plain::look(args, answer, &source, moments);
     }
     let count = moments.iter().map(|m| m.1.len()).sum::<usize>();
     let cols = (count as f32).sqrt().ceil() as usize;
@@ -235,7 +236,7 @@ pub fn look(args: &Args) -> Result<(), String> {
         // A card has nothing in it that was filmed.
         let filmed = !film.shots[s].card;
         for c in complaints(&survey).iter().filter(|_| filmed) {
-            eprintln!("! shot {}: {c}", s + 1);
+            answer.remark(format!("! shot {}: {c}", s + 1));
         }
         let mut frames: Vec<usize> = moments.iter().map(|t| ((t * film.fps) as usize).min(frames - 1)).collect();
         if film.shots[s].flies() {
@@ -244,17 +245,17 @@ pub fn look(args: &Args) -> Result<(), String> {
         }
         let order = Order { film, shot: s, frames, size, part: &part, raw: args.on("raw"), exact: args.num("exact"), steady: survey.steady };
         let first = if quick { Way::Sketch } else { Way::Trace(args.num("spp").expect("has a default")) };
-        let shown = match order.fill(&mut stage, first).map_err(|e| source.report(e))? {
+        let shown = match order.fill(&mut stage, first, answer).map_err(|e| source.report(e))? {
             Ok(shown) => {
                 if quick && film.shots[s].flies() {
-                    eprintln!("  shot {}: a sketch knows no light on its way, and shows all of it", s + 1);
+                    answer.remark(format!("  shot {}: a sketch knows no light on its way, and shows all of it", s + 1));
                 }
                 shown
             }
             Err(lack) => {
-                eprintln!("  shot {}: traced with a quarter path per pixel, as a sketch cannot show {lack}", s + 1);
+                answer.remark(format!("  shot {}: traced with a quarter path per pixel, as a sketch cannot show {lack}", s + 1));
                 let mut stage = film.stage(s, std::mem::take(&mut whole)).map_err(|e| source.report(e))?;
-                let shown = order.fill(&mut stage, Way::Trace(INSTEAD)).map_err(|e| source.report(e))?;
+                let shown = order.fill(&mut stage, Way::Trace(INSTEAD), answer).map_err(|e| source.report(e))?;
                 whole = std::mem::take(&mut stage.cache);
                 shown.expect("a traced picture lacks nothing")
             }
@@ -265,7 +266,7 @@ pub fn look(args: &Args) -> Result<(), String> {
                 // What to make of it is told once. Only what is a mistake for
                 // certain is marked as one.
                 let new = advised.insert(r.advice.clone());
-                eprintln!("{} {moment}: {}", if r.grave { "!" } else { " " }, if new { r.to_string() } else { r.seen.clone() });
+                answer.remark(format!("{} {moment}: {}", if r.grave { "!" } else { " " }, if new { r.to_string() } else { r.seen.clone() }));
             }
             sheet.add(shown.rgb, moment);
         }
@@ -273,8 +274,9 @@ pub fn look(args: &Args) -> Result<(), String> {
     }
     let out = args.get("o").expect("has a default");
     sheet.write(out)?;
-    say!("{out} {} of the {}", sheet.told(), if args.on("shot") { "shot" } else { "film" });
-    Ok(())
+    answer.file(out);
+    answer.line(format!("{out} {} of the {}", sheet.told(), if args.on("shot") { "shot" } else { "film" }));
+    Ok(End::Good)
 }
 
 #[cfg(test)]
@@ -303,7 +305,7 @@ mod tests {
         let of = |way: &[&str], name: &str| {
             let out = dir.join(name);
             let words = ["look", film.to_str().unwrap(), "--size", "96x54", "-o", out.to_str().unwrap()];
-            look(&Args::parse(words.iter().chain(way).map(|w| w.to_string())).unwrap()).unwrap();
+            look(&Args::parse(words.iter().chain(way).map(|w| w.to_string())).unwrap(), &Answer::to(&|_| ())).unwrap();
             std::fs::read(out).unwrap()
         };
         let same = of(&["--quick"], "quick.png") == of(&["--spp", "0.25"], "traced.png");

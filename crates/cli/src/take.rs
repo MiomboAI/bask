@@ -5,6 +5,7 @@
 //! developed. So whatever one of them cannot spread over all threads keeps
 //! no thread waiting.
 
+use crate::answer::Answer;
 use crate::clock::Clock;
 use crate::effort::{self, Taken};
 use crate::flight::{Flown, PATHS};
@@ -53,9 +54,9 @@ impl<'a> Take<'a> {
     }
 
     /// Film `frames` and hand each finished picture, as code values, to `out`.
-    pub fn film(&mut self, frames: Range<usize>, clock: &Clock, mut out: impl FnMut(usize, &[V3]) -> Result<(), String> + Send) -> Result<(), String> {
+    pub fn film(&mut self, frames: Range<usize>, clock: &Clock, answer: &Answer, mut out: impl FnMut(usize, &[V3]) -> Result<(), String> + Send) -> Result<(), String> {
         if let Some(flight) = self.stage.flight().map_err(|e| self.source.report(e))? {
-            return self.fly(&flight, frames, clock, out);
+            return self.fly(&flight, frames, clock, answer, out);
         }
         let Take { source, stage, size: (w, h), spp, .. } = self;
         let (w, h, spp, film) = (*w, *h, *spp, &source.film);
@@ -72,7 +73,7 @@ impl<'a> Take<'a> {
         let free = slates.iter().flat_map(|s| &s.letters).any(Title::is_free);
         let mut prepare = || {
             let metered = Metered::new(stage, all, w as f32 / h as f32, free, &mut cache)?;
-            let tell = |n: &f32| eprintln!("shot {}: {n} paths per pixel", self.shot + 1);
+            let tell = |n: &f32| answer.progress(format!("shot {}: {n} paths per pixel", self.shot + 1));
             let needed = || effort::needed(stage, all, (w, h), &metered.exposure, &mut cache).inspect(|(n, _)| tell(n));
             Ok((spp.map_or_else(needed, |n| Ok((n, Taken::new())))?, metered))
         };
@@ -126,7 +127,7 @@ impl<'a> Take<'a> {
 
     /// The same for a shot of light on its way. All its pictures are sums over the
     /// same paths, which are the same too if only some `frames` are asked for.
-    fn fly(&mut self, flight: &Flight, frames: Range<usize>, clock: &Clock, mut out: impl FnMut(usize, &[V3]) -> Result<(), String>) -> Result<(), String> {
+    fn fly(&mut self, flight: &Flight, frames: Range<usize>, clock: &Clock, answer: &Answer, mut out: impl FnMut(usize, &[V3]) -> Result<(), String>) -> Result<(), String> {
         let Take { source, stage, size: (w, h), spp, .. } = self;
         let (w, h, film) = (*w, *h, &source.film);
         let all = film.frames(self.shot);
@@ -139,7 +140,7 @@ impl<'a> Take<'a> {
         let times: Vec<f32> = frames.clone().map(|f| f as f32 / film.fps).collect();
         let set = Settings { w, h, seed: 1, ..Settings::default() }.with_paths(spp.unwrap_or(PATHS).max(1.0));
         Flown::has_room(w * h, times.len())?;
-        let mut flown = Flown::new(&scene, flight, &times, (all, film.fps), &mut ShotCache::exact(Some(still)), &set, clock);
+        let mut flown = Flown::new(&scene, flight, &times, (all, film.fps), &mut ShotCache::exact(Some(still)), &set, clock, answer);
         for (k, (f, letters)) in frames.zip(letters).enumerate() {
             let look = clock.time("scene", || stage.look(f)).map_err(|e| source.report(e))?;
             let light = flown.picture(k, false, clock);
@@ -202,7 +203,7 @@ mod tests {
                 seen.push(px.to_vec());
                 Ok(())
             };
-            take.film(frames, &Clock::default(), shoot).unwrap();
+            take.film(frames, &Clock::default(), &Answer::to(&|_| ()), shoot).unwrap();
             seen
         };
         let few = effort::fewest(size.0, size.1);
@@ -229,7 +230,7 @@ mod tests {
                 seen.push(px.iter().fold(0.0, |s, c| s + c.luma()) / px.len() as f32);
                 Ok(())
             };
-            take.film(frames, &Clock::default(), shoot).unwrap();
+            take.film(frames, &Clock::default(), &Answer::to(&|_| ()), shoot).unwrap();
             seen
         };
         for (off, word) in [(false, "on"), (true, "off")] {

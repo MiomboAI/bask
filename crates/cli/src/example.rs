@@ -1,6 +1,7 @@
 //! `em example`: finished films to start from. They come with the program, so
 //! that nobody needs the repository to have one.
 
+use crate::answer::{Answer, End};
 use crate::args::Args;
 use std::path::Path;
 
@@ -18,19 +19,19 @@ const FILMS: &[(&str, &str)] = films![
     "window"
 ];
 
-pub fn example(args: &Args) -> Result<(), String> {
+pub fn example(args: &Args, answer: &Answer) -> Result<End, String> {
     let name = args.file();
     if name.is_empty() {
-        say!("{}", list());
-        return Ok(());
+        answer.line(list());
+        return Ok(End::Good);
     }
     let name = name.strip_suffix(".em").unwrap_or(name);
     let Some((_, text)) = FILMS.iter().find(|f| f.0 == name) else {
         let near = em_lang::hint(name, FILMS.iter().map(|f| f.0));
         return Err(format!("there is no example '{name}'{near}; em example lists them"));
     };
-    say!("{}", text.trim_end());
-    Ok(())
+    answer.line(text.trim_end());
+    Ok(End::Good)
 }
 
 /// For who names a film without its ending, or an example where a file is wanted.

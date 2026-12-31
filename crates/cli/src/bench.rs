@@ -17,6 +17,7 @@
 //! `-o DIR` keeps what has been judged, the truth, and four times the
 //! difference.
 
+use crate::answer::{Answer, End};
 use crate::args::Args;
 use crate::clock::Clock;
 use crate::metering::Metered;
@@ -35,7 +36,7 @@ const W: usize = 384;
 const H: usize = 216;
 /// Exposed light, with mid grey at .18, from which on all is white.
 const WHITE: f32 = 8.0;
-pub fn bench(args: &Args) -> Result<(), String> {
+pub fn bench(args: &Args, answer: &Answer) -> Result<End, String> {
     let dir = PathBuf::from(if args.file().is_empty() { "bench" } else { args.file() });
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("scenes"))
         .map_err(|e| format!("{}: {e}", dir.display()))?
@@ -49,7 +50,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
     let spp = args.num("spp").expect("has a default");
     let part = args.list("zoom").unwrap_or_default();
     let heads = ["scene", "trace cpu", "post cpu", "raw err", "out err", "psnr", "seen", "patch", "flicker", "stir", "sway"];
-    say!("{:<8} {}", heads[0], heads[1..].iter().map(|h| format!("{h:>9}")).collect::<Vec<_>>().join(" "));
+    answer.line(format!("{:<8} {}", heads[0], heads[1..].iter().map(|h| format!("{h:>9}")).collect::<Vec<_>>().join(" ")));
     let passes = args.num("passes").expect("has a default") as u32;
     let mut references = References::new(dir.join("refs"), (W, H), passes, args.on("refs"));
     let mut sums = [0.0f32; 10];
@@ -82,7 +83,7 @@ pub fn bench(args: &Args) -> Result<(), String> {
             let (plates, mid) = around.map_err(|e: Vec<Error>| list(&name, &e))?;
             let px = clock.time("denoise", || denoise(plates, mid));
             let scene = &scenes[&(n / 2 + k)];
-            let truth = references.of(&format!("{name}{k}"), scene)?;
+            let truth = references.of(&format!("{name}{k}"), scene, answer)?;
             let look = Look { grain: 0.0, ..scene.look.clone() };
             let show = |px: &[V3]| {
                 let white = WHITE / (e.scale * look.ev.exp2());
@@ -100,7 +101,9 @@ pub fn bench(args: &Args) -> Result<(), String> {
         let [a, b] = &judged[..] else { unreachable!() };
         if let Some(dir) = args.get("o") {
             for (j, k) in [(a, ""), (b, "-next")] {
-                keep(j, &Path::new(dir).join(format!("{name}{k}.png"))).map_err(|e| format!("{dir}: {e}"))?;
+                let path = Path::new(dir).join(format!("{name}{k}.png"));
+                keep(j, &path).map_err(|e| format!("{dir}: {e}"))?;
+                answer.file(path);
             }
         }
         let off = |k: usize| metric::psnr(&b.picture[k], [&b.truth[0][k], &b.truth[1][k]]);
@@ -117,11 +120,11 @@ pub fn bench(args: &Args) -> Result<(), String> {
             change(1),
             change(2),
         ];
-        line(&name, &row);
+        answer.line(line(&name, &row));
         sums.iter_mut().zip(row).for_each(|(s, r)| *s += r / files.len() as f32);
     }
-    line("mean", &sums);
-    Ok(())
+    answer.line(line("mean", &sums));
+    Ok(End::Good)
 }
 
 /// A frame next to both halves of its reference: errors before and after
@@ -160,7 +163,7 @@ fn keep(j: &Judged, path: &Path) -> std::io::Result<()> {
     img::write_png(&mut std::fs::File::create(path)?, W, H * 3, &to_bytes(&[&picture[..], &truth, &differ].concat(), 0))
 }
 
-fn line(name: &str, r: &[f32; 10]) {
+fn line(name: &str, r: &[f32; 10]) -> String {
     let digits = [3, 3, 5, 5, 2, 2, 2, 3, 3, 3];
-    say!("{name:<8} {}", r.iter().zip(digits).map(|(v, d)| format!("{v:>9.d$}")).collect::<Vec<_>>().join(" "));
+    format!("{name:<8} {}", r.iter().zip(digits).map(|(v, d)| format!("{v:>9.d$}")).collect::<Vec<_>>().join(" "))
 }

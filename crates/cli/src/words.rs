@@ -1,23 +1,24 @@
 //! `em words`: every word of the library by subject, or what single words
 //! mean.
 
+use crate::answer::{Answer, End};
 use crate::args::Args;
 use crate::card;
 use crate::phrase::{few, size};
 use crate::source::list;
 use em_lang::{nearest, Entry, Film, Kind, Takes};
 
-pub fn words(args: &Args) -> Result<(), String> {
+pub fn words(args: &Args, answer: &Answer) -> Result<End, String> {
     let film = Film::compile("").map_err(|e| list("std", &e))?;
     if args.words.is_empty() {
         for (about, names) in film.words() {
-            say!("{about}: {}", names.join(" "));
+            answer.line(format!("{about}: {}", names.join(" ")));
         }
     }
     for line in args.words.iter().flat_map(|w| explain(&film, w)) {
-        say!("{line}");
+        answer.line(line);
     }
-    Ok(())
+    Ok(End::Good)
 }
 
 /// What the library knows about a word, or else what the card says about it and

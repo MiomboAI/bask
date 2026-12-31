@@ -5,6 +5,7 @@
 //! reference. The files are named after the scene they show, so nothing is
 //! ever compared with a reference of something else.
 
+use crate::answer::Answer;
 use em_base::{hash, v3, Fx8, V3x8, V3};
 use em_post::{metric, still};
 use em_render::sky::Dome;
@@ -45,17 +46,18 @@ impl References {
     }
 
     /// The truth about a scene, in two halves.
-    pub fn of(&mut self, name: &str, scene: &Scene) -> Result<[Vec<V3>; 2], String> {
+    pub fn of(&mut self, name: &str, scene: &Scene, answer: &Answer) -> Result<[Vec<V3>; 2], String> {
         let path = self.dir.join(format!("{name}-{:08x}.f32", fingerprint(scene) as u32));
         let fail = |e: std::io::Error| format!("{}: {e}", path.display());
         if self.anew || !path.exists() {
-            eprintln!("{name}: new picture, rendering its reference (minutes)");
+            answer.progress(format!("{name}: new picture, rendering its reference (minutes)"));
             let halves = self.render(scene);
             let grain = (0.5 * metric::rel_mse(&halves[0], [&halves[1]; 2])).sqrt();
-            eprintln!("{name}: grain of {:.1}% in either half", 100.0 * grain);
+            answer.progress(format!("{name}: grain of {:.1}% in either half", 100.0 * grain));
             std::fs::create_dir_all(&self.dir).map_err(fail)?;
             let bytes: Vec<u8> = halves.iter().flatten().flat_map(|p| p.to_array()).flat_map(f32::to_le_bytes).collect();
             std::fs::write(&path, bytes).map_err(fail)?;
+            answer.file(&path);
         }
         let v: Vec<f32> = std::fs::read(&path).map_err(fail)?.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
         let mut first: Vec<V3> = v.chunks_exact(3).map(|c| V3::new(c[0], c[1], c[2])).collect();

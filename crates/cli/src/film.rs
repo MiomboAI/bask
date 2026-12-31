@@ -1,5 +1,6 @@
 //! `em render`: a source file to a video.
 
+use crate::answer::{Answer, End};
 use crate::args::Args;
 use crate::clock::Clock;
 use crate::effort::fewest;
@@ -12,7 +13,7 @@ use em_lang::Cache;
 use em_sound::Track;
 use std::time::Instant;
 
-pub fn render(args: &Args) -> Result<(), String> {
+pub fn render(args: &Args, answer: &Answer) -> Result<End, String> {
     let source = Source::open(args)?;
     let film = &source.film;
     let ((w, h), fps) = (args.size((film.w, film.h)), film.fps);
@@ -34,7 +35,7 @@ pub fn render(args: &Args) -> Result<(), String> {
         let frames = film.frames(s);
         let mut take = Take::new(&source, s, std::mem::take(&mut cache), (w, h), spp)?;
         let (a, b) = args.range("frames").unwrap_or((0, frames));
-        take.film(a..b.min(frames), &clock, |f, px| {
+        take.film(a..b.min(frames), &clock, answer, |f, px| {
             // Opened with the first picture, so that a mistake in the film
             // does not cost the previous version.
             let enc = match &mut enc {
@@ -44,7 +45,7 @@ pub fn render(args: &Args) -> Result<(), String> {
             clock.time("encode", || enc.frame(px, f as u32))?;
             done += 1;
             if done % 24 == 0 {
-                eprintln!("shot {} frame {f}: {:.2} s/frame", s + 1, start.elapsed().as_secs_f32() / done as f32);
+                answer.progress(format!("shot {} frame {f}: {:.2} s/frame", s + 1, start.elapsed().as_secs_f32() / done as f32));
             }
             Ok(())
         })?;
@@ -56,6 +57,7 @@ pub fn render(args: &Args) -> Result<(), String> {
     if args.get("frames").is_none() {
         clock.time("sound", || sound::join(out, format, track.finish()))?;
     }
-    eprintln!("{out}: {done} frames in {:.1} s; per frame: {}", start.elapsed().as_secs_f32(), clock.summary(done));
-    Ok(())
+    answer.file(out);
+    answer.remark(format!("{out}: {done} frames in {:.1} s; per frame: {}", start.elapsed().as_secs_f32(), clock.summary(done)));
+    Ok(End::Good)
 }

@@ -1,6 +1,7 @@
 //! `em card`: what an author has to know, a page at a time, and what the card
 //! says about a single word.
 
+use crate::answer::{Answer, End};
 use crate::args::Args;
 
 const CARD: &str = include_str!("../../../docs/LANGUAGE.md");
@@ -11,10 +12,10 @@ const FENCE: &str = "```";
 /// Sentences told about a word.
 const SAID: usize = 3;
 
-/// Print the first page, or the topic asked for.
-pub fn card(args: &Args) -> Result<(), String> {
-    say!("{}", page(args.file())?.trim_end());
-    Ok(())
+/// The first page, or the topic asked for.
+pub fn card(args: &Args, answer: &Answer) -> Result<End, String> {
+    answer.line(page(args.file())?.trim_end());
+    Ok(End::Good)
 }
 
 /// The pages and their names; the first has none.

@@ -1,13 +1,6 @@
 //! `em`: render, inspect and measure films written in Emulsion.
 
-/// Print a line. A reader that has stopped listening is not an error.
-macro_rules! say {
-    ($($t:tt)*) => {{
-        use std::io::Write;
-        let _ = writeln!(std::io::stdout(), $($t)*);
-    }};
-}
-
+mod answer;
 mod args;
 mod bench;
 mod card;
@@ -37,8 +30,10 @@ mod window;
 mod source;
 mod words;
 
+use answer::{Answer, End, Told};
 use args::Args;
 use em_base::simd::{fits, BUILT_FOR};
+use std::io::Write;
 
 /// Room for what calls itself, as deep as things are put into one another in a
 /// film. The first thread of a program has less on some systems than on others.
@@ -50,16 +45,28 @@ const TOO_OLD: &[u8] = b"this em needs a processor with AVX2 and FMA, which this
 
 fn main() {
     if !fits() {
-        let _ = std::io::Write::write_all(&mut std::io::stderr(), TOO_OLD);
+        let _ = std::io::stderr().write_all(TOO_OLD);
         std::process::exit(1);
     }
     let done = std::thread::Builder::new().stack_size(STACK).spawn(all).map_err(|e| e.to_string()).and_then(|t| t.join().expect("ends by itself"));
-    if let Err(e) = done {
-        // Without a message what is wrong has been said already.
-        if !e.is_empty() {
+    match done {
+        Ok(End::Good) => {}
+        Ok(End::Found) => std::process::exit(1),
+        Err(e) => {
             eprintln!("{e}");
+            std::process::exit(1);
         }
-        std::process::exit(1);
+    }
+}
+
+/// Where all comes out that is told: what was asked for on one stream, the rest on the other.
+fn show(told: Told) {
+    match told {
+        // A reader that has stopped listening is not an error.
+        Told::Line(text) => drop(writeln!(std::io::stdout(), "{text}")),
+        Told::Remark(text) | Told::Progress(text) => eprintln!("{text}"),
+        // Whoever types a command knows where its files go.
+        Told::File(_) => {}
     }
 }
 
@@ -73,23 +80,24 @@ fn keep_memory() {
 }
 
 #[inline(never)]
-fn all() -> Result<(), String> {
+fn all() -> Result<End, String> {
     keep_memory();
+    let answer = Answer::to(&show);
     let mut words = std::env::args().skip(1).peekable();
     if words.peek().is_some_and(|w| ["--version", "-V", "version"].contains(&w.as_str())) {
         // Ready-built ones say what they were made of.
         let commit = option_env!("EM_COMMIT").and_then(|c| c.get(..7)).map_or(String::new(), |c| format!(" of commit {c}"));
-        say!("em {}{commit}, built for {}", env!("CARGO_PKG_VERSION"), BUILT_FOR.0);
-        return Ok(());
+        answer.line(format!("em {}{commit}, built for {}", env!("CARGO_PKG_VERSION"), BUILT_FOR.0));
+        return Ok(End::Good);
     }
-    Args::parse(words).and_then(run)
+    run(&Args::parse(words)?, &answer)
 }
 
-fn run(args: Args) -> Result<(), String> {
+fn run(args: &Args, answer: &Answer) -> Result<End, String> {
     if !BUILT_FOR.1 && args.command.option("spp").is_some() {
-        eprintln!("this em is built for {}, which makes it about half as fast: use a ready-built one, or RUSTFLAGS=\"-C target-cpu=native\"", BUILT_FOR.0);
+        answer.remark(format!("this em is built for {}, which makes it about half as fast: use a ready-built one, or RUSTFLAGS=\"-C target-cpu=native\"", BUILT_FOR.0));
     }
     let env = std::env::var("EM_THREADS").ok().and_then(|v| v.parse().ok());
     em_base::par::set_threads(args.num("threads").or(env).unwrap_or(0.0) as usize);
-    (args.command.run)(&args)
+    (args.command.run)(args, answer)
 }

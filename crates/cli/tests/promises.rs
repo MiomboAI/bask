@@ -1,5 +1,6 @@
 //! What must stay as it is: how much there is to read, how large the program is,
-//! what a first picture takes, and that a film can reach nothing but itself.
+//! what a first picture takes, that a film can reach nothing but itself, and that
+//! commands answer without printing.
 
 mod program;
 #[path = "../../evals/src/tokens/pieces.rs"]
@@ -86,6 +87,15 @@ fn a_first_picture_takes_little_memory() {
     assert!((20_000..330_000).contains(&most), "{most} kB");
 }
 
+/// Whoever asks from within the program could not give back what a command has printed.
+#[test]
+fn only_the_first_file_prints() {
+    let prints = |text: &str| ["print!(", "println!(", "stdout()", "stderr()"].iter().any(|p| text.contains(p));
+    let all = code(vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")]);
+    let print: Vec<_> = all.iter().filter(|(_, text)| prints(text)).map(|(file, _)| file.file_name().expect("a file")).collect();
+    assert_eq!(print, ["main.rs"]);
+}
+
 /// Films come from anywhere. No crate below the programs opens a file or a
 /// connection, starts a program or asks for the time, so no film can have it do so.
 #[test]
@@ -93,27 +103,30 @@ fn a_film_reaches_nothing_but_itself() {
     const OUTSIDE: [&str; 6] = ["fs", "net", "process", "env", "os", "time"];
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let libraries = folder(&crates).into_iter().filter(|c| !c.ends_with("cli") && !c.ends_with("evals"));
-    let mut files: Vec<PathBuf> = libraries.map(|c| c.join("src")).collect();
-    let mut read = 0;
-    while let Some(file) = files.pop() {
-        if file.is_dir() {
-            files.extend(folder(&file));
-            continue;
-        }
-        if file.extension().is_none_or(|e| e != "rs") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file:?}: {e}"));
-        // Tests may measure how long something takes.
-        let used = text.split("\n#[cfg(test)]\nmod ").next().unwrap_or_default();
+    let all = code(libraries.map(|c| c.join("src")).collect());
+    for (file, used) in &all {
         for path in used.split("std::").skip(1) {
             let path = path.split(|c: char| !(c.is_alphanumeric() || "_:{}*, \n".contains(c))).next().unwrap_or_default();
             let outside = path.split(|c: char| !(c.is_alphanumeric() || c == '_')).find(|w| OUTSIDE.contains(w));
             assert!(outside.is_none(), "{file:?} uses std::{path}");
         }
-        read += 1;
     }
-    assert!(read > 100, "only {read} files found");
+    assert!(all.len() > 100, "only {} files found", all.len());
+}
+
+/// All files of code in some folders, each up to where its tests begin: those may measure
+/// how long something takes, and print it.
+fn code(mut places: Vec<PathBuf>) -> Vec<(PathBuf, String)> {
+    let mut all = vec![];
+    while let Some(place) = places.pop() {
+        if place.is_dir() {
+            places.extend(folder(&place));
+        } else if place.extension().is_some_and(|e| e == "rs") {
+            let text = std::fs::read_to_string(&place).unwrap_or_else(|e| panic!("{place:?}: {e}"));
+            all.push((place, text.split("\n#[cfg(test)]\nmod ").next().unwrap_or_default().to_string()));
+        }
+    }
+    all
 }
 
 fn folder(at: &Path) -> Vec<PathBuf> {

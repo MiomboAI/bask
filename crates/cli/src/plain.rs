@@ -1,5 +1,6 @@
 //! `em look --plain`: the shapes of a film at a glance, without its light, as its camera sees them or from their sides.
 
+use crate::answer::{Answer, End};
 use crate::args::Args;
 use crate::bench::go_near;
 use crate::memory;
@@ -24,7 +25,7 @@ pub fn is_asked(args: &Args) -> bool {
 }
 
 /// Show some moments of each of these shots of a film.
-pub fn look(args: &Args, source: &Source, moments: Vec<(usize, Vec<f32>)>) -> Result<(), String> {
+pub fn look(args: &Args, answer: &Answer, source: &Source, moments: Vec<(usize, Vec<f32>)>) -> Result<End, String> {
     let own = OWN.iter().find(|o| args.on(o)).expect("it is asked for");
     if let Some(o) = LIT.iter().find(|o| args.on(o)) {
         return Err(format!("--{o} says how the light is worked out, and --{own} does without"));
@@ -39,10 +40,11 @@ pub fn look(args: &Args, source: &Source, moments: Vec<(usize, Vec<f32>)>) -> Re
     let out = args.get("o").expect("has a default");
     let told = page.told();
     std::fs::File::create(out).and_then(|file| page.write(file)).map_err(|e| format!("{out}: {e}"))?;
+    answer.file(out);
     let names: Vec<_> = sides.iter().map(|s| s.name()).collect();
     let from = if sides.is_empty() { String::new() } else { format!(" from {}", names.join(", ")) };
-    say!("{out} {told} of the {}{from}: shapes only, not its light", if args.on("shot") { "shot" } else { "film" });
-    Ok(())
+    answer.line(format!("{out} {told} of the {}{from}: shapes only, not its light", if args.on("shot") { "shot" } else { "film" }));
+    Ok(End::Good)
 }
 
 /// All these moments, from such `sides` or as the camera has them.
@@ -196,7 +198,7 @@ mod tests {
 
     #[test]
     fn what_is_about_light_is_refused() {
-        let refused = |line: &str| look(&args(line), &Source::of("void\nbox 10\nshot 1s"), vec![]).unwrap_err();
+        let refused = |line: &str| look(&args(line), &Answer::to(&|_| ()), &Source::of("void\nbox 10\nshot 1s"), vec![]).unwrap_err();
         for o in ["--spp 4", "--raw", "--quick", "--exact 1"] {
             let e = refused(&format!("look film.em --views {o}"));
             assert!(e.starts_with(o.split(' ').next().unwrap()) && e.contains("--views does without"), "{e}");
