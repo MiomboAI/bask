@@ -5,8 +5,8 @@
 //! one node, and eight such nodes in a row under the next. Rays take longer in it than
 //! in the best of trees, but sorting is all that it takes to make it.
 
-use super::{Bvh8, Node, Ray, LEAF, WIDE};
-use em_base::{Aabb, Fx8, V3};
+use super::{Bvh8, Node, Ray, Rays, LEAF, WIDE};
+use em_base::{Aabb, Fx8, Mx8, V3};
 
 /// Steps of the curve along each axis, in bits: a sea that goes on to the horizon has
 /// waves as small as a hand before the camera.
@@ -66,13 +66,26 @@ impl Bvh8 {
     }
 
     /// Visit the leaves that a ray would cross if all boxes were larger by `hair` on
-    /// every side.
+    /// every side. Tells how many nodes and leaves there were on the way.
     #[inline(always)]
-    pub fn walk_wide(&self, ray: &mut Ray, hair: f32, leaf: impl FnMut(u32, &mut Ray)) {
-        // Lower and upper sides take turns.
-        let out = [Fx8::splat(-hair), Fx8::splat(hair)];
-        self.visit(ray, |n, k| Fx8::load(&self.nodes[n].b[k]) + out[k % 2], |_| (), leaf);
+    pub fn walk_wide(&self, ray: &mut Ray, hair: f32, leaf: impl FnMut(u32, &mut Ray)) -> u32 {
+        let side = outwards(hair);
+        self.visit(ray, |n, k| side(k, Fx8::load(&self.nodes[n].b[k])), |_| (), leaf)
     }
+
+    /// The same for a bundle, as in `walk_together`.
+    #[inline(always)]
+    pub fn walk_together_wide(&self, rays: &mut Rays, waist: f32, hair: f32, leaf: impl FnMut(u32, Mx8, &mut Rays)) -> Option<u32> {
+        self.visit_together(rays, waist, outwards(hair), |_| (), leaf)
+    }
+}
+
+/// Where side `k` of a box is if the box is larger by `hair` on every side.
+#[inline(always)]
+fn outwards(hair: f32) -> impl Fn(usize, Fx8) -> Fx8 {
+    // Lower and upper sides take turns.
+    let out = [Fx8::splat(-hair), Fx8::splat(hair)];
+    move |k, b| b + out[k % 2]
 }
 
 #[cfg(test)]

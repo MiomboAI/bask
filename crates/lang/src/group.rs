@@ -432,27 +432,34 @@ impl Solid {
         self.world.get_or_init(|| PlainWorld::new(self.group.solids().map(|(p, xf)| (p.shape.clone(), xf))))
     }
 
-    /// What a ray along `d` from `o` meets first, for whoever only tells about it: where
-    /// several triangles meet it may be any of them.
-    pub fn met(&self, o: V3, d: V3) -> Option<Met<'_>> {
-        Met::by(self, self.world().hit(endless(o, d)))
+    fn hit(&self, o: V3, d: V3) -> Option<Hit> {
+        let h = self.world().same(endless(o, d));
+        (h.item != Hit::NONE).then_some(h)
     }
 
-    /// How far rays side by side get before they meet anything, for whoever only tells about
-    /// it: those that never do go on forever.
-    pub fn met_together(&self, rays: Rays) -> [f32; LANES] {
-        self.world().hit_together(rays).map(|h| h.t)
-    }
-
-    /// Distance along `d` from `o` to the first surface, for whoever builds upon it.
+    /// Distance along `d` from `o` to the first surface.
     pub fn cast(&self, o: V3, d: V3) -> Option<f32> {
         Some(self.world().far(endless(o, d))).filter(|t| t.is_finite())
     }
 
-    /// First surface point along `d` from `o`, and the normal there, for whoever builds upon
-    /// them.
+    /// The same for rays side by side, but for rounding. Those that meet nothing go on
+    /// forever.
+    pub fn cast_together(&self, rays: Rays) -> [f32; LANES] {
+        self.world().hit_together(rays).map(|h| h.t)
+    }
+
+    /// The piece that a ray meets first, and how far away.
+    pub fn met(&self, o: V3, d: V3) -> Option<(f32, &Piece)> {
+        let h = self.hit(o, d)?;
+        self.group.solids().nth(h.item as usize).map(|(p, _)| (h.t, p))
+    }
+
+    /// First surface point along `d` from `o`, and the normal there.
     pub fn touch(&self, o: V3, d: V3) -> Option<(V3, V3)> {
-        Met::by(self, self.world().same(endless(o, d))).map(|m| m.surface())
+        self.hit(o, d).and_then(|h| {
+            let (p, xf) = self.group.solids().nth(h.item as usize)?;
+            Some(surface_at(&p.shape.mesh, &xf, h.tri as usize, h.u, h.v))
+        })
     }
 
     /// Highest surface at `(x, z)`.
@@ -471,37 +478,6 @@ impl Solid {
 
 fn endless(o: V3, d: V3) -> Ray {
     Ray { o, d, tmin: 0.0, tmax: f32::INFINITY }
-}
-
-/// What a ray has met.
-pub struct Met<'a> {
-    of: &'a Solid,
-    hit: Hit,
-}
-
-impl<'a> Met<'a> {
-    fn by(of: &'a Solid, hit: Hit) -> Option<Met<'a>> {
-        (hit.item != Hit::NONE).then_some(Met { of, hit })
-    }
-
-    /// How far away it is.
-    pub fn far(&self) -> f32 {
-        self.hit.t
-    }
-
-    fn placed(&self) -> (&'a Piece, Xf) {
-        self.of.group.solids().nth(self.hit.item as usize).expect("it was made of these")
-    }
-
-    pub fn piece(&self) -> &'a Piece {
-        self.placed().0
-    }
-
-    /// The point of the surface, and the normal there.
-    pub fn surface(&self) -> (V3, V3) {
-        let (p, xf) = self.placed();
-        surface_at(&p.shape.mesh, &xf, self.hit.tri as usize, self.hit.u, self.hit.v)
-    }
 }
 
 #[cfg(test)]
@@ -579,26 +555,26 @@ mod tests {
         }
     }
 
-    /// Whoever only tells about a thing meets it where those do who build upon it.
+    /// Rays get as far whether they go alone or side by side, and whatever else is asked of them.
     #[test]
     fn rays_meet_a_thing_at_the_same_place_whoever_asks() {
         let s = Solid::new(made("mug\nball 3 at 9\nplate at -20"));
         let mut rng = Rng::new(4);
-        let (mut hits, mut far) = (0, vec![]);
         let rays: Vec<(V3, V3)> = (0..800).map(|_| (strewn(&mut rng, 40.0), strewn(&mut rng, 9.0))).map(|(o, to)| (o, (to - o).norm())).collect();
-        for &(o, d) in &rays {
-            let (met, touched) = (s.met(o, d), s.touch(o, d));
-            assert_eq!(met.as_ref().map(|m| m.far()), s.cast(o, d));
-            assert_eq!(met.as_ref().map(|m| m.surface()), touched);
-            hits += met.is_some() as u32;
-            far.push(met.map_or(f32::INFINITY, |m| m.far()));
+        let mut hits = 0;
+        for eight in rays.chunks(LANES) {
+            let [o, d] = [V3x8::from_lanes(|l| eight[l].0), V3x8::from_lanes(|l| eight[l].1)];
+            let together = s.cast_together(Rays { o, d, tmin: Fx8::zero(), tmax: Fx8::splat(f32::INFINITY) });
+            for (&(o, d), far) in eight.iter().zip(together) {
+                let alone = s.cast(o, d);
+                assert_eq!((alone.unwrap_or(f32::INFINITY), s.met(o, d).map(|m| m.0)), (far, alone));
+                let there = s.touch(o, d).map(|(p, _)| p);
+                assert_eq!(there.is_some(), alone.is_some());
+                assert!(there.is_none_or(|p| (p - (o + d * far)).len() < 1e-3), "{there:?}");
+                hits += there.is_some() as u32;
+            }
         }
         assert!(hits > 100, "{hits}");
-        for (rays, far) in rays.chunks(LANES).zip(far.chunks(LANES)) {
-            let [o, d] = [V3x8::from_lanes(|l| rays[l].0), V3x8::from_lanes(|l| rays[l].1)];
-            let together = s.met_together(Rays { o, d, tmin: Fx8::zero(), tmax: Fx8::splat(f32::INFINITY) });
-            assert_eq!(together, far);
-        }
     }
 
     #[test]

@@ -142,7 +142,7 @@ impl Picture<'_> {
 
     /// What a ray through the scene meets first: how far away and what of.
     pub fn met(&self, o: V3, d: V3) -> Option<(f32, &Material)> {
-        let hit = self.world().hit(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY });
+        let hit = self.world().same(Ray { o, d, tmin: 0.0, tmax: f32::INFINITY });
         let item = self.scene.items.get(hit.item as usize)?;
         Some((hit.t, material(item, &hit)))
     }
@@ -164,14 +164,14 @@ impl Picture<'_> {
             let flat = (1.0 - up * up).sqrt();
             v3(flat * turn.cos(), up, flat * turn.sin())
         };
-        let meets = (0..LOOKS).map(look).filter(|d| crosses(&solid.bounds, eye, *d) && solid.met(eye, *d).is_some()).count();
+        let meets = (0..LOOKS).map(look).filter(|d| crosses(&solid.bounds, eye, *d) && solid.cast(eye, *d).is_some()).count();
         meets as f32 >= AROUND * LOOKS as f32
     }
 
     /// The one of the `things` that most of the looks at `l` end on.
     fn hiding(&self, l: &Listed, things: &[Listed]) -> Option<String> {
         let eye = self.grid.eye;
-        let meets = |o: &Listed, d: V3| if crosses(&o.it.solid.bounds, eye, d) { o.it.solid.met(eye, d).map(|m| m.far()) } else { None };
+        let meets = |o: &Listed, d: V3| if crosses(&o.it.solid.bounds, eye, d) { o.it.solid.cast(eye, d) } else { None };
         let ends = self.grid.meet(&l.it.solid).filter_map(|(k, _)| Some((self.grid.way(k), self.look(k).last()?.t)));
         let mut votes: HashMap<&str, usize> = HashMap::new();
         // Some of the looks tell as much as all of them.
@@ -325,7 +325,7 @@ pub fn collisions(names: &Names) -> Vec<Clash> {
 pub fn buries(names: &Names, eye: V3) -> Vec<String> {
     let mut v: Vec<String> = names
         .values()
-        .filter(|n| !n.blends && n.solid.met(eye, V3::Y).is_some_and(|m| m.surface().1.y > 0.0))
+        .filter(|n| !n.blends && n.solid.touch(eye, V3::Y).is_some_and(|(_, up)| up.y > 0.0))
         .map(|n| n.name.to_string())
         .collect();
     v.sort();
@@ -341,7 +341,7 @@ fn within(s: &Solid, p: V3) -> bool {
     let left = |d: V3| {
         let (mut o, mut n) = (p, 0);
         for _ in 0..64 {
-            let Some((q, up)) = s.met(o, d).map(|m| m.surface()) else { break };
+            let Some((q, up)) = s.touch(o, d) else { break };
             n += if up.dot(d) > 0.0 { 1 } else { -1 };
             o = q + d * 1e-3;
         }
@@ -450,6 +450,23 @@ mod tests {
         let s = survey("t = tumbler with water 70%\n  drop 3 ice_cube after -3\nshot 2s on t");
         let ice = s.sights.iter().find(|s| s.kind == "ice_cube").unwrap();
         assert!(ice.hidden < 0.5 && ice.count == 3, "{ice:?}");
+    }
+
+    /// Where two things have a side in the very same place, or a ray runs right along the edge of
+    /// one, it is a matter of rounding which of them it meets. The survey goes by the picture.
+    #[test]
+    fn sides_in_the_same_place_are_told_as_a_picture_shows_them() {
+        let s = survey("void\nslab = box 8,1,8 round 0 matte blue clean\ninlay = box 2,1,2 round 0 matte red clean\nshot 1s 50mm still from 0,20,20 to 0,0,0");
+        let stuff: Vec<_> = s.sights.iter().map(|s| (&*s.name, &*s.stuff)).collect();
+        assert_eq!(stuff, [("slab", "blue matte"), ("inlay", "red matte")]);
+        // The eye is just as high as the one in front, and sees over it.
+        let s = survey("film 1280x536\nlow = box 9,1,9 round 0\nhigh = box 4,7,3 round 0 at 0,0,-12\nshot 1s 24mm still from 0,1,60 to 0,1,0");
+        let high = s.sights.iter().find(|s| s.name == "high").unwrap();
+        assert!((0.05..0.15).contains(&high.hidden), "{high:?}");
+        // One stands on the lower step of the other, and in the upper one.
+        let s = survey("def steps\n  box 5,1,3 round 0 at -1,0,-1\n  box 2,1,3 round 0 at -1,1,-1\na = steps turn 37\nb = steps at 0,1,0");
+        let [c] = &s.collisions[..] else { panic!("{:?}", s.collisions) };
+        assert!((0.5..0.7).contains(&c.deep), "{c:?}");
     }
 
     fn names(s: &crate::film::Survey) -> Vec<&str> {

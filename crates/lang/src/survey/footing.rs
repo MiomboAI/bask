@@ -121,7 +121,7 @@ fn lift(own: &Solid, ground: &Solid, floor: f32) -> Option<f32> {
     let surface = |f: &V3| {
         let mut o = v3(f.x, top, f.z);
         for _ in 0..16 {
-            let Some((p, up)) = ground.met(o, -V3::Y).map(|m| m.surface()) else { break };
+            let Some((p, up)) = ground.touch(o, -V3::Y) else { break };
             if up.y > 0.0 {
                 return Some(p.y);
             }
@@ -143,7 +143,7 @@ fn touch(a: &Solid, b: &Solid, near: f32) -> bool {
     }
     let met = |s: &Solid, mut o: V3, d: V3, long: f32| {
         let (mut at, mut all) = (0.0, vec![]);
-        while let Some(t) = s.met(o, d).map(|m| m.far()).filter(|t| at + t < long && all.len() < 32) {
+        while let Some(t) = s.cast(o, d).filter(|t| at + t < long && all.len() < 32) {
             at += t + 1e-3;
             o += d * (t + 1e-3);
             all.push(at);

@@ -307,13 +307,16 @@ strawberry lie on top of each other, and a ray would have to look into them all.
 The best of trees takes longer to make than a few thousand rays take to come back.
 Whoever lays out a scene or tells of it asks a `PlainWorld` instead: triangles hang in
 it eight by eight as they come in the mesh, sorted along a curve through space
-(`bvh/order`), and find their corners there. That is for those who only tell about a
-hit. A layout is built upon it and needs the very hit that a `World` finds
-(`PlainWorld::same`, or `far` for no more than the distance), which makes a difference
-where several triangles are equally far away: these few rays are left to a `World`. So are
-all of them if a film has divided by nothing and something is nowhere. The tree of a
-`Shape` is made when the first ray asks for it, also that of a shape that has moved, which
-takes it over from what it was before.
+(`bvh/order`), and find their corners there. It gives the very hit that a `World` finds
+(`same`, or `far` for no more than the distance), and for eight rays at a time the same
+thing and material (`hit_together`): where two things have a side in the very same place,
+or a ray runs right along an edge, it counts which triangles a tree comes by, and in what
+order. The box around a triangle mostly tells already that no tree can miss it
+(`bvh/sure`). Where it does not, the ray goes through the full trees of the few things
+close by, or through a `World` of all, and so does every ray if a film has divided by
+nothing and something is nowhere, or once there were so many that a `World` would have been
+ready by then. The tree of a `Shape` is made when the first ray asks for it, also that of a
+shape that has moved, which takes it over from what it was before.
 
 Light through glass and liquid and off mirrors is followed from the lamps
 (`caustics`), because paths from the camera find it only by accident. A regular

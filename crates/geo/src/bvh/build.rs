@@ -13,6 +13,8 @@ const LEAF_COST: f32 = 1.3;
 const BINS: usize = 16;
 /// Up to so many primitives every split is tried.
 const FEW: usize = 8;
+/// A smaller part than this of all costs may be lost when they are added up.
+const LOST: f32 = 1e-5;
 
 #[derive(Copy, Clone)]
 struct Prim {
@@ -243,6 +245,23 @@ impl Bvh8 {
         all / self.bounds.half_area().max(f32::MIN_POSITIVE)
     }
 
+    /// Whether a tree over boxes one by one surely has them all right under its root, if half
+    /// the area of each is at least and at most what it says here.
+    ///
+    /// Up to eight fit under one node. Another node in between costs extra, at least as much as
+    /// the second smallest of them is large, so there is none. Only next to something very much
+    /// larger that is lost in the rounding, and then there may be one.
+    pub fn is_flat(sizes: impl Iterator<Item = [f32; 2]>) -> bool {
+        let (mut least, mut all) = (vec![], 0.0);
+        // One too many tells enough.
+        for [at_least, at_most] in sizes.take(WIDE + 1) {
+            least.push(at_least);
+            all += at_most;
+        }
+        least.sort_by(f32::total_cmp);
+        least.len() < 2 || least.len() <= WIDE && least[1] > all * LOST
+    }
+
     /// Add the wide node that stands for `tree`, and all below it.
     fn widen(&mut self, tree: &Tree, pack: &mut dyn FnMut(&Tree) -> u32) -> u32 {
         let mut kids = Vec::with_capacity(WIDE);
@@ -262,5 +281,38 @@ impl Bvh8 {
             self.nodes[at].child[i] = c;
         }
         at as u32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::{hash::Rng, V3};
+
+    #[test]
+    fn few_boxes_hang_side_by_side_unless_one_is_very_much_larger() {
+        let mut rng = Rng::new(5);
+        let (mut flat, mut deep) = ([0; 2], 0);
+        for k in 0..20_000 {
+            // From crumbs of a hundredth to a sea of a million.
+            let any = |rng: &mut Rng, by: f32| v3(rng.range(-by, by), rng.range(-by, by), rng.range(-by, by));
+            let boxes: Vec<Aabb> = (0..2 + k % 7)
+                .map(|_| {
+                    let (at, size) = (any(&mut rng, 50.0), V3::splat(10f32.powf(rng.range(-2.0, if k % 2 == 0 { 6.0 } else { 1.0 }))));
+                    Aabb::new(at, at + (size * any(&mut rng, 1.0)).map(f32::abs))
+                })
+                .collect();
+            let nodes = Bvh8::build(&boxes, 1, |b| b[0]).nodes.len();
+            if Bvh8::is_flat(boxes.iter().map(|b| [b.half_area(); 2])) {
+                assert_eq!(nodes, 1, "{boxes:?}");
+                flat[k % 2] += 1;
+            } else {
+                deep += (nodes > 1) as u32;
+            }
+        }
+        assert!(flat[0] > 1000 && flat[1] > 5000 && deep > 20, "{flat:?} {deep}");
+        let mut seen = 0;
+        assert!(!Bvh8::is_flat((0..100).map(|_| [1.0; 2]).inspect(|_| seen += 1)));
+        assert_eq!(seen, WIDE + 1, "it looks at no more of them than it has to");
     }
 }

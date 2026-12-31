@@ -44,7 +44,7 @@ impl Grid {
     /// numbers, and how far it is.
     pub fn meet<'a>(&'a self, solid: &'a Solid) -> impl Iterator<Item = (usize, f32)> + 'a {
         let each = move |b: usize| {
-            let far = solid.met_together(self.bundle(b));
+            let far = solid.cast_together(self.bundle(b));
             (0..LANES).filter(move |&l| far[l] < f32::INFINITY).map(move |l| (b * LANES + l, far[l]))
         };
         (0..self.bundles()).flat_map(each).filter(|(k, _)| crosses(&solid.bounds, self.eye, self.way(*k)))

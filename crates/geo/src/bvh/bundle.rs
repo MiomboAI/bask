@@ -116,11 +116,12 @@ impl Hull {
     }
 
     /// Children that some of the rays may cross before `tmax`, one bit each,
-    /// and the least distances at which they may enter them.
+    /// and the least distances at which they may enter them. What is at `b[k]`
+    /// in the node counts as at `side(k, b[k])`.
     #[inline(always)]
-    fn cross(&self, n: &Node, tmax: f32) -> (u32, Fx8) {
+    fn cross(&self, n: &Node, side: impl Fn(usize, Fx8) -> Fx8, tmax: f32) -> (u32, Fx8) {
         let at = |k: usize, from: Fx8, inv: [Fx8; 2]| {
-            let way = Fx8::load(&n.b[k]) - from;
+            let way = side(k, Fx8::load(&n.b[k])) - from;
             (way * inv[0], way * inv[1])
         };
         let ([a, b], [first, last]) = (&self.inv, &self.from);
@@ -138,8 +139,8 @@ impl Hull {
 
     /// Which of the rays cross child `i` before their ends.
     #[inline(always)]
-    fn enter(&self, n: &Node, i: usize, r: &Rays) -> Mx8 {
-        let at = |k: usize, o: Fx8, inv: Fx8| (Fx8::splat(n.b[k][i]) - o) * inv;
+    fn enter(&self, n: &Node, i: usize, side: impl Fn(usize, Fx8) -> Fx8, r: &Rays) -> Mx8 {
+        let at = |k: usize, o: Fx8, inv: Fx8| (side(k, Fx8::splat(n.b[k][i])) - o) * inv;
         let ([x, y, z], o, inv) = (self.near, &self.o, &self.each);
         let near = at(x, o.x, inv.x).max(at(y, o.y, inv.y)).max(at(z, o.z, inv.z)).max(r.tmin);
         let far = at(x ^ 1, o.x, inv.x).min(at(y ^ 1, o.y, inv.y)).min(at(z ^ 1, o.z, inv.z));
@@ -158,7 +159,13 @@ impl Bvh8 {
     /// were on the way; nothing, and nothing is done, if the rays part and are
     /// better sent one by one.
     #[inline(always)]
-    pub fn walk_together(&self, rays: &mut Rays, waist: f32, soon: impl Fn(u32), mut leaf: impl FnMut(u32, Mx8, &mut Rays)) -> Option<u32> {
+    pub fn walk_together(&self, rays: &mut Rays, waist: f32, soon: impl Fn(u32), leaf: impl FnMut(u32, Mx8, &mut Rays)) -> Option<u32> {
+        self.visit_together(rays, waist, |_, b| b, soon, leaf)
+    }
+
+    /// The same if every side `k` of the boxes in a node is at `side(k, b[k])`.
+    #[inline(always)]
+    pub(super) fn visit_together(&self, rays: &mut Rays, waist: f32, side: impl Fn(usize, Fx8) -> Fx8, soon: impl Fn(u32), mut leaf: impl FnMut(u32, Mx8, &mut Rays)) -> Option<u32> {
         let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch(&self.nodes[c as usize]) };
         let hull = Hull::new(rays, waist)?;
         let mut steps = 0;
@@ -175,7 +182,7 @@ impl Bvh8 {
             steps += 1;
             if cur & LEAF != 0 {
                 let i = of as usize % LANES;
-                let lanes = hull.enter(&self.nodes[of as usize / LANES], i, rays);
+                let lanes = hull.enter(&self.nodes[of as usize / LANES], i, &side, rays);
                 if lanes.any() {
                     leaf(cur & !LEAF, lanes, rays);
                     tmax = span(rays.tmax, rays.lanes())[1];
@@ -183,7 +190,7 @@ impl Bvh8 {
                 continue;
             }
             let n = &self.nodes[cur as usize];
-            let (mut hit, near) = hull.cross(n, tmax);
+            let (mut hit, near) = hull.cross(n, &side, tmax);
             let (t, base) = (near.to_array(), stack.len());
             while hit != 0 {
                 let i = hit.trailing_zeros() as usize;
