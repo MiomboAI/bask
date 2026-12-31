@@ -427,8 +427,8 @@ impl Mesh {
         let mut sum = vec![V3::ZERO; self.p.len()];
         for (t, tri) in self.tri.iter().enumerate() {
             let n = self.face_normal(t, 0.0).norm();
-            for k in 0..3 {
-                sum[side[tri[k] as usize] as usize] += n * self.corner_angle(t, k);
+            for (v, angle) in tri.iter().zip(self.angles(t)) {
+                sum[side[*v as usize] as usize] += n * angle;
             }
         }
         sum.iter_mut().filter(|s| s.len2() > 1e-12).for_each(|s| *s = s.norm());

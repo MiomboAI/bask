@@ -125,7 +125,8 @@ impl Shapes {
 /// One mesh of all `parts`. Their `slots` tell under which number the materials
 /// of each go in it. If one is only good for a single look, so are all.
 fn joined(parts: &[Piece], slots: &[Vec<u8>]) -> Shape {
-    let mut mesh = Mesh::default();
+    let all = |of: fn(&Mesh) -> usize| parts.iter().map(|p| of(&p.shape.mesh)).sum();
+    let mut mesh = Mesh::with_room(all(|m| m.p.len()), all(|m| m.tri.len()));
     for (p, slots) in parts.iter().zip(slots) {
         let mut m = p.shape.mesh.clone();
         m.transform(&p.xf);

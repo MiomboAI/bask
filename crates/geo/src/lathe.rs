@@ -41,11 +41,10 @@ pub fn lathe(outline: &[P2], seg: usize) -> Mesh {
 /// for so that nothing lies farther than `off` from where it should.
 pub fn turned(outline: &[P2], seg: usize, off: f32) -> Mesh {
     let around: Vec<(f32, f32)> = (0..=seg.max(8)).map(|i| turn(i, seg.max(8))).collect();
-    let mut m = Mesh::default();
-    for run in runs(&wound(outline)) {
-        let few = if off > 0.0 { few(&run, off) } else { run };
-        strips(&mut m, &few, &around);
-    }
+    let runs: Vec<Vec<Stop>> = runs(&wound(outline)).into_iter().map(|run| if off > 0.0 { few(&run, off) } else { run }).collect();
+    let corners = runs.iter().map(Vec::len).sum::<usize>() * around.len();
+    let mut m = Mesh::with_room(corners, 2 * corners);
+    runs.iter().for_each(|run| strips(&mut m, run, &around));
     m
 }
 

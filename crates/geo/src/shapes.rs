@@ -126,7 +126,7 @@ pub fn plane(w: f32, d: f32) -> Mesh {
 /// Regular grid over `w` x `d`, facing +y. `h[j][i]` is the height at column
 /// `i` of `nx + 1` (along x) and row `j` of `nz + 1` (along z).
 pub fn height_grid(w: f32, d: f32, nx: usize, nz: usize, h: &[Vec<f32>]) -> Mesh {
-    let mut m = Mesh::default();
+    let mut m = Mesh::with_room((nx + 1) * (nz + 1), 2 * nx * nz);
     let (dx, dz) = (w / nx as f32, d / nz as f32);
     for j in 0..=nz {
         for i in 0..=nx {

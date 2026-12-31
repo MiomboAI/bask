@@ -63,6 +63,11 @@ impl Mesh {
         b
     }
 
+    /// An empty one with room for so many vertices and triangles.
+    pub fn with_room(vertices: usize, triangles: usize) -> Mesh {
+        Mesh { p: Vec::with_capacity(vertices), n: Vec::with_capacity(vertices), uv: Vec::with_capacity(vertices), tri: Vec::with_capacity(triangles), ..Mesh::default() }
+    }
+
     pub fn push(&mut self, p: V3, n: V3, uv: [f32; 2]) -> u32 {
         self.p.push(p);
         self.n.push(n);
@@ -173,69 +178,90 @@ impl Mesh {
         (volume.abs() as f32, area as f32)
     }
 
-    /// Angle at corner `k` of a triangle: its say in the normal there.
-    pub fn corner_angle(&self, t: usize, k: usize) -> f32 {
-        let q = self.tri[t].map(|i| self.p[i as usize]);
-        let (a, b) = ((q[(k + 1) % 3] - q[k]).norm(), (q[(k + 2) % 3] - q[k]).norm());
-        a.dot(b).clamp(-1.0, 1.0).acos()
+    /// Angles at the corners of a triangle: what it has to say in the normal at each.
+    pub(crate) fn angles(&self, t: usize) -> [f32; 3] {
+        let [a, b, c] = self.tri[t].map(|i| self.p[i as usize]);
+        let (ab, bc, ca) = ((b - a).norm(), (c - b).norm(), (a - c).norm());
+        [(ab, ca), (bc, ab), (ca, bc)].map(|(goes, comes)| (-goes.dot(comes)).clamp(-1.0, 1.0).acos())
     }
 
     /// Recompute vertex normals, splitting vertices where neighbouring faces
     /// meet at more than `crease` radians. Coincident vertices are treated as
     /// one, so generators need not weld.
     pub fn smooth(&mut self, crease: f32) {
-        let weld = self.welded(nearly);
-        // The corners in each place one after the other.
-        let place = |c: usize| weld[self.tri[c / 3][c % 3] as usize] as usize;
-        let corners = 0..self.tri.len() * 3;
-        let mut start = vec![0u32; self.p.len() + 1];
-        corners.clone().for_each(|c| start[place(c) + 1] += 1);
-        (1..start.len()).for_each(|i| start[i] += start[i - 1]);
-        let (mut end, mut all) = (start.clone(), vec![0u32; corners.len()]);
-        for c in corners.clone() {
-            let at = &mut end[place(c)];
-            all[*at as usize] = c as u32;
-            *at += 1;
+        let count = self.tri.len() * 3;
+        // The corners of all triangles, `3t + k`, sorted by where they stand. `ends` tells where those of every place begin, and where they
+        // end once all are sorted in.
+        let place = self.welded(nearly);
+        let of = |tri: &[[u32; 3]], c: usize| place[tri[c / 3][c % 3] as usize] as usize;
+        let mut ends = vec![0u32; self.p.len() + 1];
+        (0..count).for_each(|c| ends[of(&self.tri, c) + 1] += 1);
+        (1..ends.len()).for_each(|i| ends[i] += ends[i - 1]);
+        let mut sorted = vec![0u32; count];
+        for c in 0..count {
+            let e = &mut ends[of(&self.tri, c)];
+            sorted[*e as usize] = c as u32;
+            *e += 1;
         }
 
         let face: Vec<V3> = (0..self.tri.len()).map(|t| self.face_normal(t, 0.0).norm()).collect();
-        // What each of them has to say about the normals around it.
-        let say: Vec<V3> = corners.map(|c| face[c / 3] * self.corner_angle(c / 3, c % 3)).collect();
+        let angles: Vec<[f32; 3]> = (0..self.tri.len()).map(|t| self.angles(t)).collect();
         let cos = crease.cos();
-        let mut normal = vec![V3::ZERO; all.len()];
-        for g in start.windows(2).map(|w| &all[w[0] as usize..w[1] as usize]) {
-            for &c in g {
-                let f = face[c as usize / 3];
-                let mut n = V3::ZERO;
-                for &other in g {
-                    if f.dot(face[other as usize / 3]) >= cos {
-                        n += say[other as usize];
+        // Every normal there is, place by place, and the number of that of each corner.
+        let mut own = vec![0u32; count];
+        let mut normals: Vec<V3> = Vec::with_capacity(self.p.len());
+        // The faces around a place, and what each has to say there.
+        let mut say: Vec<(V3, V3)> = vec![];
+        let (mut places, mut begin) = (0, 0);
+        for end in ends {
+            let g = &sorted[std::mem::replace(&mut begin, end as usize)..end as usize];
+            if g.is_empty() {
+                continue;
+            }
+            say.clear();
+            say.extend(g.iter().map(|&c| (c as usize / 3, c as usize % 3)).map(|(t, k)| (face[t], face[t] * angles[t][k])));
+            let about = |f: V3| say.iter().filter(|o| f.dot(o.0) >= cos).fold(V3::ZERO, |n, o| n + o.1);
+            // Mostly all of them go on into one another, and one normal does for all.
+            let one = say.iter().enumerate().all(|(i, a)| say[i..].iter().all(|b| a.0.dot(b.0) >= cos)) && about(say[0].0).len2() > 1e-20;
+            let first = normals.len();
+            for (k, &c) in g.iter().enumerate() {
+                let mut at = first;
+                if k == 0 || !one {
+                    let n = about(say[k].0);
+                    let n = if n.len2() > 1e-20 { n.norm() } else { say[k].0 };
+                    at += normals[first..].iter().position(|o| *o == n).unwrap_or(normals.len() - first);
+                    if at == normals.len() {
+                        normals.push(n);
                     }
                 }
-                normal[c as usize] = if n.len2() > 1e-20 { n.norm() } else { f };
+                own[c as usize] = at as u32;
             }
+            places += 1;
         }
 
         // Re-index: one vertex per distinct (old vertex, normal). Each knows
         // the one that was made of the same old vertex before it.
-        let mut out = Mesh { slot: std::mem::take(&mut self.slot), ..Mesh::default() };
-        // The last that was made of each old vertex, and the one made of the same before it.
-        let (mut last, mut before): (Vec<u32>, Vec<(u32, [i32; 3])>) = (vec![NONE; self.p.len()], vec![]);
-        for (t, tri) in self.tri.iter().enumerate() {
+        let steps = |n: u32| {
+            let V3 { x, y, z } = normals[n as usize];
+            [x, y, z].map(|c| (c * 1024.0).round() as i32)
+        };
+        let room = self.p.len() + normals.len() - places;
+        let mut out = Mesh { slot: std::mem::take(&mut self.slot), ..Mesh::with_room(room, self.tri.len()) };
+        let mut last = vec![NONE; self.p.len()];
+        let mut made: Vec<[u32; 2]> = Vec::with_capacity(room);
+        for (tri, own) in self.tri.iter().zip(own.as_chunks::<3>().0) {
             let new = from_fn(|k| {
-                let (v, n) = (tri[k] as usize, normal[t * 3 + k]);
-                let q = [n.x, n.y, n.z].map(|c| (c * 1024.0).round() as i32);
-                let mut i = last[v];
-                while i != NONE && before[i as usize].1 != q {
-                    i = before[i as usize].0;
+                let (v, n) = (tri[k] as usize, own[k]);
+                let mut at = last[v];
+                while at != NONE && made[at as usize][0] != n && steps(made[at as usize][0]) != steps(n) {
+                    at = made[at as usize][1];
                 }
-                if i == NONE {
-                    i = out.push(self.p[v], n, self.uv[v]);
+                if at == NONE {
+                    at = out.push(self.p[v], normals[n as usize], self.uv[v]);
                     out.motion.extend(self.motion.get(v));
-                    before.push((last[v], q));
-                    last[v] = i;
+                    made.push([n, std::mem::replace(&mut last[v], at)]);
                 }
-                i
+                at
             });
             out.tri.push(new);
         }
@@ -271,7 +297,7 @@ pub(crate) mod tests {
             let mut n = V3::ZERO;
             for (t2, k2) in corners().filter(|&(t2, k2)| (old.p[old.tri[t2][k2] as usize] - old.p[was]).len() < 1e-5) {
                 if face(t).dot(face(t2)) >= CREASE.cos() {
-                    n += face(t2) * old.corner_angle(t2, k2);
+                    n += face(t2) * old.angles(t2)[k2];
                 }
             }
             assert!((m.n[v] - n.norm()).len() < 2e-3, "corner {k} of {t}");
