@@ -29,7 +29,7 @@ fn drops() -> Scene {
         ball.transform(&Xf::translate(v3((k % 4) as f32 * 1.5 - 2.25, (k / 4) as f32 * 1.1 - 1.1, 0.0)));
         items.push(item(ball, glass.clone(), 3 + k));
     }
-    let stick = shapes::tube(&[(v3(0.6, -4.0, 8.0), 0.12), (v3(0.9, 4.0, 8.0), 0.12)], 1.0, 24);
+    let stick = shapes::tube(&[(v3(0.6, -4.0, 8.0), 0.12), (v3(0.9, 4.0, 8.0), 0.12)], 1.0, 24, 0.0);
     items.push(item(stick, dull, 40));
     Scene {
         items,

@@ -49,7 +49,7 @@ fn lamps_in_balls_and_wires_are_as_bright_as_they_should_be() {
     let glass = material(&[(Slot::Rough, 0.0), (Slot::Clear, 1.0)], |m| m.interior = Some(Medium::VACUUM));
     let metal = material(&[(Slot::Rough, 0.0), (Slot::Metal, 1.0)], |_| {});
     let ball = shapes::sphere(1.0, 96);
-    let wire = shapes::tube(&[(v3(-0.2, -4.0, 0.0), 0.1), (V3::ZERO, 0.1), (v3(0.2, 4.0, 0.0), 0.1)], 1.0, 48);
+    let wire = shapes::tube(&[(v3(-0.2, -4.0, 0.0), 0.1), (V3::ZERO, 0.1), (v3(0.2, 4.0, 0.0), 0.1)], 1.0, 48, 0.0);
     let (side, back) = (v3(-30.0, 25.0, 30.0), v3(12.0, 5.0, -40.0));
     const SEEDS: u32 = 32;
     // The sharp picture is the measure for the blurred one too: a lens spreads
