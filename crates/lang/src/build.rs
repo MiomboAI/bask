@@ -174,6 +174,8 @@ pub struct Builder<'a> {
     level: u32,
     /// Building scenery, which nobody handles: it shows no traces of use.
     pub(crate) scenery: bool,
+    /// The film shows light on its way, and so lamps that are out.
+    pub(crate) flies: bool,
     /// Room taken by what the film has placed so far.
     pub(crate) standing: Vec<Aabb>,
 }
@@ -210,7 +212,7 @@ const FUSE_LIMIT: usize = 400_000;
 impl<'a> Builder<'a> {
     pub fn new(lib: &'a Library, cache: &'a mut Cache) -> Builder<'a> {
         let (env, skin) = (Env::default(), Skin::default());
-        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, standing: vec![] }
+        Builder { lib, env, cache, errors: vec![], deferred: vec![], skin, worn: Worn::default(), depth: 0, level: 0, scenery: false, flies: false, standing: vec![] }
     }
 
     pub(crate) fn no_such<'s>(&self, w: &str, kind: &str, among: impl Iterator<Item = &'s str>) -> String {

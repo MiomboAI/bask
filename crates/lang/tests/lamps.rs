@@ -52,14 +52,17 @@ fn bulbs_are_not_buried_in_their_lamps() {
 }
 
 /// White glass, be it in a thing of rubber, unless the line of the lamp names something:
-/// that is seen when it is out.
+/// that is seen when it is out. A film in which no lamp is ever out has no such glass, or
+/// its pictures would not be bit for bit what they were.
 #[test]
 fn lamps_are_of_white_glass_or_of_what_they_say() {
-    let of = |lamp: &str| {
-        let film = format!("def hung : rubber\n  box 2\n  {lamp} at 0,5,0\nhung\nvoid");
+    let of = |lamp: &str, shot: &str| {
+        let film = format!("def hung : rubber\n  box 2\n  {lamp} at 0,5,0\nhung\nvoid\n{shot}");
         let scene = Film::compile(&film).unwrap().stage(0, Cache::default()).unwrap().scene(0).unwrap();
         let lamp = scene.items.iter().find(|i| i.light.is_some()).expect("there is a lamp");
         lamp.materials[0].name.clone()
     };
-    assert_eq!(["bulb 3 lumens 400", "panel 5,5 nits 4000", "bulb 3 lumens 400 brass"].map(of), ["opal", "opal", "brass"]);
+    let lamps = ["bulb 3 lumens 400", "panel 5,5 nits 4000", "bulb 3 lumens 400 brass"];
+    let [flight, usual] = ["  flight 1ns", ""].map(|l| lamps.map(|lamp| of(lamp, &format!("shot 1s 50mm on hung\n{l}"))));
+    assert_eq!((flight, usual), (["opal", "opal", "brass"].map(Into::into), ["rubber"; 3].map(Into::into)));
 }

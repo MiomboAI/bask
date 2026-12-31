@@ -51,8 +51,10 @@ pub fn white(kelvin: f32) -> V3 {
 
 impl Builder<'_> {
     pub(crate) fn lamp(&mut self, l: &'static Lamp, got: &Got, at: Span) -> Result<Group> {
-        // What it is made of shows only while it is out, and that it is not in most pictures.
-        let body = got.mat.clone().unwrap_or_else(|| MatRef::named("opal"));
+        // What it is made of shows only while it is out. In all other films it is of what is
+        // around it, which is one material less.
+        let named = if self.flies { got.mat.clone().or_else(|| Some(MatRef::named("opal"))) } else { None };
+        let body = named.unwrap_or_else(|| self.skin.main());
         let num = |n: &str| {
             let d = l.params.iter().find(|p| p.0 == n).map_or(0.0, |p| if let D::Num(d) = p.1 { d } else { 0.0 });
             got.vals.get(n).and_then(|v| v.num()).unwrap_or(d)

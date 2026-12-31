@@ -674,6 +674,8 @@ fn lay_out<'c>(film: &'c Film, shot: usize, cache: &'c mut Cache, t: f32) -> (Bu
     cache.shapes.new_instant(t);
     let mut b = Builder::new(&film.lib, cache);
     b.env.clock = Clock { t, dur: film.shots[shot].dur };
+    // Of all shots together, as they share what they have in common.
+    b.flies = film.shots.iter().any(Shot::flies);
     let mut m = Moment::default();
     b.env.seed = 1;
     m.all = b.block(&film.shots[shot].common, None, &mut m.names);
