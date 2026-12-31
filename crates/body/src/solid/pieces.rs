@@ -3,7 +3,7 @@
 use crate::body::Body;
 use crate::curve::near;
 use crate::sides::{Sides, LONE};
-use crate::wide::{cross, dot, normal, plain, sub, unit, wide, W3};
+use crate::wide::{cross, dot, far, normal, plain, sub, unit, wide, W3};
 use em_base::Xf;
 use std::array::from_fn;
 
@@ -111,7 +111,8 @@ impl Skin {
 
     /// The triangles of each piece, and which of them each is in. Two materials are in two.
     fn flat(&self, taken: &[bool], normals: &[W3]) -> (Vec<Vec<u32>>, Vec<u32>) {
-        let twice = |t: u32| dot(normals[t as usize], normals[t as usize]).sqrt();
+        let sizes: Vec<f64> = normals.iter().map(|n| dot(*n, *n).sqrt()).collect();
+        let twice = |t: u32| sizes[t as usize];
         // One that is hardly higher than a corner may be off does not know which
         // way it looks.
         let unsure = |t: u32| {
@@ -120,22 +121,23 @@ impl Skin {
             1e-3 + 2.0 * self.near * long / twice(t).max(1e-30)
         };
         // Each is as flat as its largest triangle.
-        let mut order: Vec<u32> = (0..self.tri.len() as u32).collect();
+        let mut order: Vec<u32> = (0..self.tri.len() as u32).filter(|t| !taken[*t as usize]).collect();
         order.sort_by(|a, b| twice(*b).total_cmp(&twice(*a)).then(a.cmp(b)));
         let mut of = vec![LONE; self.tri.len()];
         let mut pieces: Vec<Vec<u32>> = vec![];
         for first in order {
-            if of[first as usize] != LONE || taken[first as usize] {
+            if of[first as usize] != LONE {
                 continue;
             }
             of[first as usize] = pieces.len() as u32;
             let (at, up) = (self.corners(first)[0], unit(normals[first as usize]));
             let within = |t: u32| {
-                let turned = cross(up, unit(normals[t as usize]));
+                let on = self.corners(t).iter().all(|c| dot(sub(*c, at), up).abs() <= self.near);
+                let turned = || far(cross(up, unit(normals[t as usize])), [0.0; 3]);
                 // Thin ones may be folded over, but the surface looks one way there. Of
                 // two sheets that lie on one another it does not.
-                let looks: f64 = self.ups[t as usize].iter().map(|n| dot(*n, up)).sum();
-                dot(turned, turned).sqrt() < unsure(t) && looks > -1.0 && self.corners(t).iter().all(|c| dot(sub(*c, at), up).abs() <= self.near)
+                let looks = || self.ups[t as usize].iter().map(|n| dot(*n, up)).sum::<f64>();
+                on && turned() < unsure(t) && looks() > -1.0
             };
             let mut tri = vec![first];
             let mut k = 0;

@@ -47,7 +47,7 @@ impl Steps<'_> {
         // are bent: a thin step of a ring leans more than what the triangles on both sides
         // of its edge would make, but it is flat.
         let leans = |s: u32| {
-            let Some(m) = skin.beyond(s) else { return f64::INFINITY };
+            let Some(m) = skin.beyond(s).filter(|m| *m > s) else { return f64::INFINITY };
             let around = [s, next(next(m)), next(s), next(next(s))].map(|c| skin.at(c));
             let ways: [W3; 4] = from_fn(|k| unit(sub(around[(k + 1) % 4], around[k])));
             let lean = (0..4).map(|k| dot(ways[k], ways[(k + 1) % 4]).abs()).fold(0.0, f64::max);
@@ -57,7 +57,8 @@ impl Steps<'_> {
         };
         let count = skin.mate.len();
         let leans: Vec<f64> = par::map(count.div_ceil(PART), |k| (k * PART..((k + 1) * PART).min(count)).map(|s| leans(s as u32)).collect::<Vec<_>>()).concat();
-        let lean = |s: u32| leans[s as usize];
+        // Both that have a side in common ask the first of them.
+        let lean = |s: u32| leans[s.min(skin.mate[s as usize]) as usize];
         // A grid begins where both make a better step with each other than with any else, at
         // the squarest of these.
         let best = |s: u32| lean(s).is_finite() && [s, skin.mate[s as usize]].iter().all(|s| lean(next(*s)).min(lean(next(next(*s)))) >= lean(*s));

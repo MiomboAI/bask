@@ -95,16 +95,18 @@ impl Net {
     }
 }
 
-/// All parts of the grids in a skin that are smooth, and nothing simpler: nor a few flat
-/// pieces, as the walls between two rough edges are.
+/// All parts of the grids in a skin that are smooth, and nothing simpler.
 pub fn fields<'a>(steps: &'a Steps) -> Vec<Field<'a>> {
     let grids = steps.grids(LEAST);
-    let fields: Vec<Field> = par::map(grids.len(), |k| Field::of(steps, &grids[k]).parts()).into_iter().flatten().collect();
-    let mut others = vec![true; steps.skin.tri.len()];
-    fields.iter().flat_map(Field::tri).for_each(|t| others[t as usize] = false);
-    let planes = steps.skin.planes(&others);
-    let worth = par::map(fields.len(), |k| fields[k].is_worth(&planes));
-    fields.into_iter().zip(worth).filter(|f| f.1).map(|f| f.0).collect()
+    let parts = |k: usize| Field::of(steps, &grids[k]).parts().into_iter().map(|f| (f.has_walls(), f)).collect::<Vec<_>>();
+    let (walls, mut all): (Vec<_>, Vec<_>) = par::map(grids.len(), parts).into_iter().flatten().partition(|f| f.0);
+    if !walls.is_empty() {
+        let mut others = vec![true; steps.skin.tri.len()];
+        walls.iter().flat_map(|f| f.1.tri()).for_each(|t| others[t as usize] = false);
+        let planes = steps.skin.planes(&others);
+        all.extend(walls.into_iter().filter(|f| f.1.is_worth(&planes)));
+    }
+    all.into_iter().map(|f| f.1).collect()
 }
 
 /// The nets through all of them.
@@ -168,6 +170,22 @@ impl<'a> Field<'a> {
             around: [self.around[0] && columns.len() == n, self.around[1] && rows.len() == m],
             held: Default::default(),
         }
+    }
+
+    /// Do nearly all of its steps lie in one plane with that before them, or below?
+    fn has_walls(&self) -> bool {
+        let ([m, n], near) = (self.size(), self.steps.skin.near);
+        let corners = |i: usize, j: usize| [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)].map(|(i, j)| self.at(i, j));
+        let on = |[a, b, c, d]: [W3; 4], others: [W3; 2]| {
+            let up = unit(cross(sub(c, a), sub(d, b)));
+            others.iter().chain([&b, &d]).all(|p| dot(sub(*p, a), up).abs() <= near)
+        };
+        let goes_on = |&(i, j): &(usize, usize)| {
+            let own = corners(i, j);
+            j > 0 && on(own, [self.at(i, j - 1), self.at(i + 1, j - 1)]) || i > 0 && on(own, [self.at(i - 1, j), self.at(i - 1, j + 1)])
+        };
+        let ends = (0..m).flat_map(|i| (0..n).map(move |j| (i, j))).filter(|c| !goes_on(c)).count();
+        PLANE * ends < 2 * m * n
     }
 
     /// Does it take less than flat faces do for the same? `planes` has which of them each
