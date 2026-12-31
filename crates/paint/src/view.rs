@@ -82,6 +82,15 @@ impl View {
         }
     }
 
+    /// What takes a thing around `p` so much farther away, and leaves it where it is in the picture.
+    pub fn farther(&self, p: V3, by: f32) -> Xf {
+        let away = match self.lines {
+            Lines::Meeting(_) => Xf::scale(V3::splat(1.0 + by / self.eye.point(p).len().max(by))),
+            Lines::Parallel(..) => Xf::translate(V3::Z * -by),
+        };
+        self.eye.inverse() * away * self.eye
+    }
+
     /// How far a step between two pixels has to go to be an edge.
     pub(crate) fn depth(&self, w: usize) -> Depth {
         match self.lines {
@@ -297,6 +306,20 @@ mod tests {
         Plate::new(view, 160, 96).take(&pipe, &Xf::ID, |_| Some(1), false, &mut raster);
         while raster.band().is_some() {}
         assert!((12..15).contains(&raster.made()), "{}", raster.made());
+    }
+
+    #[test]
+    fn what_is_taken_farther_away_stays_where_it_is_in_the_picture() {
+        let eye = Xf::translate(v3(3.0, 40.0, 90.0)) * Xf::rotate(V3::Y, 0.3) * Xf::rotate(V3::X, -0.4);
+        for lines in [Lines::Meeting(0.5), Lines::Parallel(30.0, 60.0)] {
+            let view = View { eye: eye.inverse(), lines };
+            let plate = Plate::new(view, 640, 360);
+            let at = |p: V3| plate.place(V3x8::splat(view.eye.point(p))).to_lanes()[0];
+            let p = eye.point(v3(9.0, -4.0, -50.0));
+            let there = view.farther(p, 2.0).point(p);
+            let (a, b, far) = (at(p), at(there), (there - p).len());
+            assert!((a.x - b.x).abs() < 0.01 && (a.y - b.y).abs() < 0.01 && b.z < a.z && (far - 2.0).abs() < 0.01, "{a:?} {b:?} {far}");
+        }
     }
 
     /// Whatever is in a box, and wherever: moved by as much as it may be off its place it stays where it was in the picture, or

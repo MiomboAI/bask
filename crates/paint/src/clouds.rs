@@ -1,7 +1,7 @@
 //! Flames, smoke and vapour, which have no surface: here they end where little of them is left.
 
 use crate::view::View;
-use em_base::{v3, Aabb, Fx8, V3x8, Xf, LANES, V3};
+use em_base::{v3, Aabb, Fx8, V3x8, LANES, V3};
 use em_field::Graph;
 use em_geo::{Mesh, Shape};
 use em_scene::{Item, Material, Scene, Slot, Volume};
@@ -15,6 +15,9 @@ const MOST: f32 = 2e5;
 const STEP: f32 = 6.0;
 /// It ends where this share of its greatest density is left to the eye, for which sixteen times as much of anything is twice as much.
 const END: f32 = 0.35;
+/// It is painted so many steps of its net farther away than it is. A net blurs what it holds, and what of that comes through the wall of
+/// a mug is no steam outside of it.
+const BLUR: f32 = 3.0;
 /// How much of what lies behind it a flame hides, and how much smoke does.
 const FLAME: f32 = 0.7;
 const SMOKE: f32 = 0.3;
@@ -23,9 +26,26 @@ const SMOKE: f32 = 0.3;
 pub fn clouds(scene: &Scene, view: &View, w: usize, h: usize) -> Vec<Item> {
     scene.volumes.iter().filter_map(|v| {
         let place = v.inv.inverse();
-        let step = STEP * view.leeway(&v.bounds.transformed(&place), w, h) / place.mean_scale();
-        if step.is_finite() { body(v, place, step, scene.time) } else { None }
+        let size = place.mean_scale();
+        let seen = Some(STEP * view.leeway(&v.bounds.transformed(&place), w, h) / size).filter(|s| s.is_finite())?;
+        let (mesh, step) = body(v, seen, scene.time).filter(|b| !b.0.tri.is_empty())?;
+        let away = view.farther(place.point(v.bounds.center()), BLUR * step * size);
+        Some(Item { shape: Arc::new(Shape::new(mesh)), xf: [away * place; 2], materials: vec![Arc::new(coloured(v))], id: 0, light: None, no_shadow: true, off_camera: false })
     }).collect()
+}
+
+/// Smoke has the colour of the light that it sends back, a flame its own.
+fn coloured(v: &Volume) -> Material {
+    let lost = v.scatter + v.absorb;
+    let bright = v.emit.max_comp();
+    let (colour, slots, hides) = if bright > 0.0 {
+        (v.emit / bright, [Slot::EmitR, Slot::EmitG, Slot::EmitB], FLAME)
+    } else {
+        (v.scatter / lost.max(V3::splat(1e-9)), [Slot::ColorR, Slot::ColorG, Slot::ColorB], SMOKE)
+    };
+    let mut g = Graph::default();
+    let out = [colour.x, colour.y, colour.z, hides].map(|k| g.k(k));
+    Material { program: g.compile(&out), slots: slots.into_iter().chain([Slot::Opacity]).collect(), ..Material::default() }
 }
 
 /// How much there is of a cloud on a net of places, as the eye takes it.
@@ -70,8 +90,8 @@ impl Net {
     }
 }
 
-/// The surface of `v` with steps as long as `seen`, or longer ones if there would be too many of them.
-fn body(v: &Volume, place: Xf, seen: f32, time: f32) -> Option<Item> {
+/// The surface of `v` from a net with steps as long as `seen`, or longer ones if there would be too many of them, and how long they are.
+fn body(v: &Volume, seen: f32, time: f32) -> Option<(Mesh, f32)> {
     let step = |b: &Aabb, places: f32| (b.size().x * b.size().y * b.size().z / places).cbrt();
     let mut net = Net::new(v, &v.bounds, step(&v.bounds, ROUGH), time);
     if net.most() == 0.0 {
@@ -86,18 +106,7 @@ fn body(v: &Volume, place: Xf, seen: f32, time: f32) -> Option<Item> {
     let mut mesh = outside(net.n, &net.dense, END * net.most());
     mesh.p.iter_mut().for_each(|p| *p = net.lo + *p * net.step);
     mesh.smooth(PI);
-    // Smoke has the colour of the light that it sends back, a flame its own.
-    let lost = v.scatter + v.absorb;
-    let bright = v.emit.max_comp();
-    let (colour, slots, hides) = if bright > 0.0 {
-        (v.emit / bright, [Slot::EmitR, Slot::EmitG, Slot::EmitB], FLAME)
-    } else {
-        (v.scatter / lost.max(V3::splat(1e-9)), [Slot::ColorR, Slot::ColorG, Slot::ColorB], SMOKE)
-    };
-    let mut g = Graph::default();
-    let out = [colour.x, colour.y, colour.z, hides].map(|k| g.k(k));
-    let made = Material { program: g.compile(&out), slots: slots.into_iter().chain([Slot::Opacity]).collect(), ..Material::default() };
-    (!mesh.tri.is_empty()).then(|| Item { shape: Arc::new(Shape::new(mesh)), xf: [place; 2], materials: vec![Arc::new(made)], id: 0, light: None, no_shadow: true, off_camera: false })
+    Some((mesh, net.step))
 }
 
 /// The surface around all places of a net where `dense` is more than `level`, in steps of the net: it has a corner in every cell that it
@@ -141,13 +150,16 @@ fn outside(n: [usize; 3], dense: &[f32], level: f32) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use em_base::Xf;
+    use crate::tests::thing;
     use crate::view::Lines;
+    use crate::{Painter, Style, ROWS};
     use em_field::{Input, Lattice};
+    use em_geo::shapes;
     use em_scene::Density;
 
-    /// A ball that is densest in the middle, 3 cm around a place and scaled by two.
-    #[test]
-    fn a_flame_has_a_body_with_its_colour() {
+    /// A ball that is densest in the middle, 3 cm around 20, 5, 0 and scaled by two, and one of which nothing is left.
+    fn balls(emit: V3) -> [Volume; 2] {
         let mut g = Graph::default();
         let [x, y, z] = [Input::X, Input::Y, Input::Z].map(|i| {
             let x = g.input(i);
@@ -156,31 +168,43 @@ mod tests {
         let (flat, nine) = (g.sum(x, y), g.k(9.0));
         let far = g.sum(flat, z);
         let (dense, none) = (g.sub(nine, far), g.k(0.0));
-        let flame = |emit: V3| Volume {
+        [dense, none].map(|d| Volume {
             inv: (Xf::translate(v3(20.0, 5.0, 0.0)) * Xf::scale(V3::splat(2.0))).inverse(),
             bounds: Aabb::new(V3::splat(-4.0), V3::splat(4.0)),
-            density: Density::Field(Arc::new(g.compile(&[dense]))),
+            density: Density::Field(Arc::new(g.compile(&[d]))),
             scatter: V3::splat(0.2),
             absorb: V3::ZERO,
             g: 0.0,
             emit,
-        };
-        // The last one has gone out.
-        let gone = Volume { density: Density::Field(Arc::new(g.compile(&[none]))), ..flame(V3::ZERO) };
-        let scene = Scene { volumes: vec![flame(v3(900.0, 400.0, 90.0)), flame(V3::ZERO), gone], ..Scene::default() };
+        })
+    }
+
+    /// How far from its middle a ball has as little of its density as makes its end: where the square of the distance is nearly 9.
+    fn radius() -> f32 {
+        2.0 * ((1.0 - END.powi(4)) * 9.0).sqrt()
+    }
+
+    /// From 120 cm before their middle.
+    const THERE: Xf = Xf { o: v3(-20.0, -5.0, -120.0), ..Xf::ID };
+
+    #[test]
+    fn a_flame_has_a_body_with_its_colour() {
+        let ([flame, _], [smoke, gone]) = (balls(v3(900.0, 400.0, 90.0)), balls(V3::ZERO));
+        let scene = Scene { volumes: vec![flame, smoke, gone], ..Scene::default() };
         // It is 10 cm large, and seen so many pixels large.
         let from = |pixels: usize, eye: Xf| clouds(&scene, &View { eye, lines: Lines::Meeting(0.5) }, 10 * pixels, 10 * pixels);
-        let there = Xf::translate(v3(-20.0, -5.0, -120.0));
-        let all = from(8, there);
+        let all = from(8, THERE);
         assert_eq!(all.len(), 2);
-        // It has as little of its density where the square of the distance is nearly 9.
-        let r = 2.0 * ((1.0 - END.powi(4)) * 9.0).sqrt();
+        // It is a little farther away than it should be, and looks as large as if it were not.
+        let r = radius();
         let off = |all: &[Item]| {
             let b = all[0].shape.bounds().transformed(&all[0].xf[0]);
-            ((b.center() - v3(20.0, 5.0, 0.0)).len()).max((b.size() - V3::splat(2.0 * r)).max_comp().abs())
+            let c = b.center() - v3(20.0, 5.0, 0.0);
+            assert!(c.z < -0.4 && c.z > -2.0, "{c:?}");
+            c.x.hypot(c.y).max((b.size() * (120.0 / (120.0 - c.z)) - V3::splat(2.0 * r)).max_comp().abs())
         };
         // The more of it is seen the finer it is, and where it is not in the picture there is nothing.
-        let near = from(80, there);
+        let near = from(80, THERE);
         let count = |all: &[Item]| all[0].shape.mesh.tri.len();
         assert!(off(&all) < 0.3 && off(&near) < 0.2 && count(&near) > 4 * count(&all), "{} {} {} {}", off(&all), off(&near), count(&all), count(&near));
         assert!(from(8, Xf::translate(v3(-20.0, -5.0, 120.0))).is_empty());
@@ -191,6 +215,24 @@ mod tests {
         let looks = [0, 1].map(|k| crate::tones::look(&all[k], 0, &crate::tones::places(&all[k].shape.mesh, 1)[0], 0.0, |_| 1.0));
         assert!(looks[0].tone[3] == 1.0 && looks[0].tone[0] > looks[0].tone[2] && (looks[0].hides - FLAME).abs() < 1e-3, "{looks:?}");
         assert!(looks[1].tone[3] == 0.0 && (looks[1].hides - SMOKE).abs() < 1e-3, "{looks:?}");
+    }
+
+    #[test]
+    fn what_a_net_blurs_through_a_wall_is_not_seen_outside_of_it() {
+        let view = View { eye: THERE, lines: Lines::Meeting(0.5) };
+        let [smoke, _] = balls(V3::ZERO);
+        // A wall hides all of the ball but so much of its front.
+        let seen = |out: f32| {
+            let wall = thing(shapes::rounded_box(v3(90.0, 90.0, 2.0), 0.0, 1), Xf::translate(v3(20.0, -40.0, radius() - out - 1.0)), [0.5; 3]);
+            let [with, without] = [vec![smoke.clone()], vec![]].map(|volumes| {
+                let mut painter = Painter::new(&Scene { items: vec![wall.clone()], volumes, ..Scene::default() }, view, &Style::default(), 160, 96);
+                let mut all = vec![0; 160 * 96 * 3];
+                all.chunks_mut(ROWS * 160 * 3).for_each(|band| painter.paint(band, 160 * 3));
+                all
+            });
+            with != without
+        };
+        assert!(!seen(-1.0) && !seen(0.5) && seen(4.0));
     }
 
     /// Smoke of a simulation can have a wisp so thin that the first look at it goes past that on both sides, and its net goes on where the
@@ -205,8 +247,8 @@ mod tests {
         });
         let net = Lattice::new(V3::ZERO, 1.0, n, dense.collect());
         let smoke = Volume { inv: Xf::ID, bounds: Aabb::new(V3::ZERO, net.hi()), density: Density::Lattice(Arc::new(net)), scatter: V3::ONE, absorb: V3::ZERO, g: 0.0, emit: V3::ZERO };
-        let own = body(&smoke, Xf::ID, 0.1, 0.0).unwrap();
-        let b = own.shape.bounds();
-        assert!(own.shape.is_whole() && b.lo.x > 10.0 && b.lo.x < 22.0 && b.hi.max_comp() < 43.0, "{b:?}");
+        let own = Shape::new(body(&smoke, 0.1, 0.0).unwrap().0);
+        let b = own.bounds();
+        assert!(own.is_whole() && b.lo.x > 10.0 && b.lo.x < 22.0 && b.hi.max_comp() < 43.0, "{b:?}");
     }
 }
