@@ -30,11 +30,14 @@ pub struct Settings {
     /// Leave out the sun itself where the lens looks into it: for a picture
     /// of the surroundings, beside which it goes on shining.
     pub sun_aside: bool,
+    /// Paths are to tell how old the light is that they find: see `late`. Then
+    /// nothing is drawn whose light somebody else has sent.
+    pub aged: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { w: 960, h: 540, spp: 16, side: 1, bounces: 12, seed: 0, exact: false, caustics: 1.0, sun_aside: false }
+        Settings { w: 960, h: 540, spp: 16, side: 1, bounces: 12, seed: 0, exact: false, caustics: 1.0, sun_aside: false, aged: false }
     }
 }
 

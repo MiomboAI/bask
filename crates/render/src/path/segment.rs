@@ -149,7 +149,11 @@ impl Tracer<'_> {
                 let way = (o + d * hit.t - p.from[i]).len();
                 self.finds.lamps.push(Glint { path: id, lamp: l, way, since: p.way[i], light: p.beta[i], cloud: false });
             }
-            return;
+            // Beside its light nobody sees what a lamp is made of. But where light is seen
+            // on its way, lamps go out.
+            if p.log.is_none() || self.r.scene.items[hit.item as usize].off_camera {
+                return;
+            }
         }
         let material = self.r.matter.material_at(hit) as usize;
         p.work[i] += work::LOOK * self.r.matter.looks[material];

@@ -51,7 +51,7 @@ pub mod view;
 pub mod walk;
 
 pub use camera::Projection;
-pub use late::{late, Came, Gate, Kind, Late, Moment};
+pub use late::{late, Came, Gate, Kind, Late, Moment, Noise};
 pub use frame::{Frame, Light, Lit, Overlay, Part, Seen, Settings, Squares, PARTS};
 pub use lines::Lines;
 pub use prepare::{Filter, Prepared, ShotCache};

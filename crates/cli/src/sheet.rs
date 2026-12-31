@@ -165,7 +165,7 @@ impl Order<'_> {
             let seed = self.exact.map_or(0, |n| hash::combine(n as u32, 0)).wrapping_add(1);
             let set = Settings { w, h, seed, ..Settings::default() }.with_paths(spp.max(1.0));
             let mut cache = ShotCache::exact(Some(still));
-            flown = Some(Flown::new(&scene, flight, &times, self.film.fps, &mut cache, &set, &Clock::default()));
+            flown = Some(Flown::new(&scene, flight, &times, (self.film.frames(self.shot), self.film.fps), &mut cache, &set, &Clock::default()));
         }
         for (k, (&f, letters)) in self.frames.iter().zip(letters).enumerate() {
             let made = middle.take_if(|m| m.0 == f).map(|m| m.1);

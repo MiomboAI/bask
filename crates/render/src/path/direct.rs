@@ -1,16 +1,17 @@
 //! Next-event estimation: light that comes to a path vertex straight from
 //! lamps and sky, or from places that lamps light up.
 
-use super::late::since;
+use super::late::{since, ALWAYS};
 use super::scatter::Packet;
 use super::shadow::ShadowRay;
 use super::{dim, Paths, Tracer, LANES, WORTH};
 use crate::lights::{Lit, Looks};
-use crate::matter::{Goal, Sight};
+use crate::matter::Sight;
 use crate::media::offsets;
 use em_base::hash::combine;
 use em_base::{Fx8, Ix8, Mx8, V3x8};
 use em_shade::Eval;
+use std::array::from_fn;
 use std::f32::consts::FRAC_1_PI;
 
 /// Points on lights that are compared for every shadow ray.
@@ -221,6 +222,8 @@ impl Tracer<'_> {
         };
         let chance = (own + pick_u) * (1.0 / LOOKS as f32);
         let mut choice = Choice::new();
+        // Where lamps have bodies, no lamp lights its own.
+        let own_lamp = p.log.as_ref().map(|_| Ix8::from_array(from_fn(|l| self.r.scene.items[k.item(l) as usize].light.map_or(-1, |i| i as i32))));
         let mut offer_look = |found: Looks, seen: Mx8, mis_pdf: Fx8, scale: Fx8| {
             let mut e = k.bsdf.eval(found.d);
             if let Some(cone) = &k.cone {
@@ -242,7 +245,10 @@ impl Tracer<'_> {
             let turn = (-own + (LOOKS + look) as f32) * (1.0 / LOOKS as f32);
             let found = rest.sample((lamp + turn).fract(), place);
             // `Glow` has asked for lamps already where light came from far.
-            let seen = lanes & found.pdf.gt(zero) & !(k.far & found.at_lamp());
+            let mut seen = lanes & found.pdf.gt(zero) & !(k.far & found.at_lamp());
+            if let Some(own) = own_lamp {
+                seen = seen & !(found.at_lamp() & found.lamp.eq(own));
+            }
             if seen.any() {
                 offer_look(found, seen, found.pdf * rest_mis, Fx8::splat(LOOKS as f32));
             }
@@ -298,8 +304,12 @@ impl Tracer<'_> {
             let i = k.idx[l] as usize;
             let goal = looks.goal(l);
             let sight = Sight::to_light(o[l], d[l], dist[l], goal, p.s[i], combine(p.seed[i], p.index[i]));
-            let apart = matches!(goal, Goal::Lamp(_)) && p.is_unmet(i);
-            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: k.parts(p, l, body[l], gloss[l]), way: since(goal, p.way[i], dist[l]), apart, shift: shift[l] });
+            let (mut way, mut edge) = (0.0, false);
+            if p.log.is_some() {
+                way = since(goal, p.way[i], dist[l], p.inside[i].slows(&self.r.matter));
+                edge = way != ALWAYS && p.is_unmet(i);
+            }
+            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: k.parts(p, l, body[l], gloss[l]), way, edge, shift: shift[l] });
         }
     }
 

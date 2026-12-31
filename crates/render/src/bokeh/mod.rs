@@ -114,11 +114,25 @@ impl Bokeh {
 
     /// The same for a sketch: nothing but lamps and the sun, in the middle of the exposure.
     pub fn lamps(scene: &Scene, sun: Option<Light>, w: usize) -> Bokeh {
-        let mut all = Bokeh { once: true, ..Bokeh::new(scene, sun, w) };
-        for i in std::mem::take(&mut all.specks) {
-            all.drawn[i] = None;
+        Bokeh { once: true, ..Bokeh::new(scene, sun, w).without_specks() }
+    }
+
+    /// Leave it to paths to find what does not shine by itself.
+    pub fn without_specks(mut self) -> Bokeh {
+        for i in std::mem::take(&mut self.specks) {
+            self.drawn[i] = None;
         }
-        all
+        self
+    }
+
+    /// What `draw` lays over a picture for every lamp, with its place among the
+    /// items of the scene, and for the sun by itself.
+    pub fn draw_each(&self, r: &Prepared, set: &Settings) -> Vec<(Option<usize>, Vec<Overlay>)> {
+        let alone = |sun: Option<Light>, lamps: Vec<(usize, Vec<Part>)>| {
+            Bokeh { sun, lamps, once: self.once, ..Bokeh::default() }.draw(r, set, || 0.0)
+        };
+        let sun = self.sun.iter().map(|sun| (None, alone(Some(sun.clone()), vec![])));
+        sun.chain(self.lamps.iter().map(|(i, parts)| (Some(*i), alone(None, vec![(*i, parts.clone())])))).collect()
     }
 
     /// Where none is drawn.

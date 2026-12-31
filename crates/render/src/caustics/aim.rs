@@ -4,6 +4,7 @@
 use super::beam::Beam;
 use crate::lights::beam as beam_gain;
 use crate::matter::{Goal, Sight};
+use crate::path::ALWAYS;
 use em_base::V3;
 use em_scene::{Light, LightShape};
 use std::f32::consts::PI;
@@ -145,8 +146,8 @@ impl Window {
         matches!(self.lamp, Lamp::Far { .. }).then(|| Sight::to_light(b.o, -b.d, f32::INFINITY, Goal::Sun, b.s, b.key))
     }
 
-    /// How far a beam that has just started is from the skin of its lamp, where it
-    /// is one with a skin: the disc that stands for a ball lies inside of it.
+    /// How far a beam that has just started is from the skin of its lamp, where that
+    /// has one: the disc that stands for a ball lies inside of it.
     fn gone(&self, b: &Beam) -> f32 {
         match self.lamp {
             Lamp::Near { ball: Some((c, r)), .. } => {
@@ -167,7 +168,9 @@ impl Window {
             Lamp::Far { d, sigma, flux } => {
                 let far = |s: V3| s * -self.back;
                 let dp = [step[0], step[1], far(sigma[0]), far(sigma[1])];
-                Some(Beam::new(at - d * self.back, d, dp, [V3::ZERO, V3::ZERO, sigma[0], sigma[1]], flux * (w * h)))
+                let b = Beam::new(at - d * self.back, d, dp, [V3::ZERO, V3::ZERO, sigma[0], sigma[1]], flux * (w * h));
+                // However far it goes, it is as old as ever.
+                Some(Beam { way: ALWAYS, ..b })
             }
             Lamp::Near { at: from, sigma, power, face, focus, skin, .. } => {
                 let way = at - from;

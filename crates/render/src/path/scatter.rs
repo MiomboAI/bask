@@ -360,9 +360,12 @@ impl Tracer<'_> {
             p.light.iter_mut().zip(light).for_each(|(sum, light)| sum[i] += light);
             if p.log.is_some() {
                 let one = combine(p.seed[i] ^ p.index[i].wrapping_mul(0x9e37), 57 + k.wave);
-                let way = p.way[i] + self.r.caustics.way(k.faces.item[l], pos[l], nn[l], foot[l], u(l), one);
-                let apart = p.is_unmet(i);
-                p.log.iter_mut().for_each(|log| log.note(i, &light, way, apart));
+                let (sun, way) = self.r.caustics.way(k.faces.item[l], pos[l], nn[l], foot[l], u(l), one);
+                let (edge, way) = (p.is_unmet(i), p.way[i] + way);
+                p.log.iter_mut().for_each(|log| {
+                    log.note(i, &light.map(|c| c * sun), ALWAYS, edge);
+                    log.note(i, &light.map(|c| c * (V3::ONE - sun)), way, edge);
+                });
             }
         }
     }

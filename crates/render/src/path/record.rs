@@ -175,7 +175,7 @@ fn share(weight: f32) -> f32 {
 
 /// Unbiased variance of a mean of `n`, from the sum of the squares and the
 /// square of the mean. One sample says nothing.
-fn spread(squares: f32, mean2: f32, n: f32) -> f32 {
+pub(super) fn spread(squares: f32, mean2: f32, n: f32) -> f32 {
     (squares / n - mean2).max(0.0) / (n - 1.0).max(1.0)
 }
 

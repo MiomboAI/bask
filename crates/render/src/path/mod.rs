@@ -41,7 +41,7 @@ use late::Log;
 pub(crate) use aim::{sent, Aim};
 pub(crate) use air::{air_ahead, lit_air, Aired};
 use cone::{Beside, SURE};
-pub(crate) use late::{late_tile, unpacked, Apart, Come, Steps, KINDS};
+pub(crate) use late::{late_tile, unpacked, Bundles, Come, Edge, Steps, ALWAYS, KINDS};
 pub use record::{Common, Extras, Found, Probe, Record, Records};
 pub(crate) use spark::{look_again, seed, Again, ONE, PUPIL};
 pub use spark::{Shift, Spark};
@@ -373,7 +373,7 @@ impl Paths {
     }
 
     /// Path `i` has found `light` that is `way` old when it gets to the lens, as
-    /// `Paths::way` counts, or `late::ALWAYS`.
+    /// `Paths::way` counts, or `ALWAYS`.
     fn add(&mut self, i: usize, light: V3, way: f32) {
         self.add_parts(i, &told_apart(self.body_share[i], light), way);
     }
@@ -382,8 +382,10 @@ impl Paths {
     fn add_parts(&mut self, i: usize, parts: &[V3; PARTS], way: f32) {
         self.light.iter_mut().zip(parts).for_each(|(sum, light)| sum[i] += *light);
         if let Some(log) = &mut self.log {
-            let apart = self.body_share[i].is_none() || way != late::ALWAYS && log.straight(i);
-            log.note(i, parts, way, apart);
+            // What only few paths come upon, as nobody could ask for it, would be white
+            // dots if it were not evened out.
+            let edge = self.body_share[i].is_none() || way != ALWAYS && log.straight(i) && self.pdf[i] != -SURE;
+            log.note(i, parts, way, edge);
         }
     }
 

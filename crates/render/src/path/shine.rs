@@ -96,7 +96,7 @@ impl Tracer<'_> {
             let mut parts = [V3::ZERO; PARTS];
             parts[Part::Shine as usize] = light[l];
             let shift = shift.filter(|_| bright(l)).map(|s| s[l]);
-            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: parts, way: ALWAYS, apart: true, shift });
+            self.shadows.push(ShadowRay { sight, path: k.idx[l], light: parts, way: ALWAYS, edge: false, shift });
         }
     }
 }

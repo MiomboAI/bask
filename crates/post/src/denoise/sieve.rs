@@ -7,21 +7,41 @@
 //! the same weights. What two moments differ by comes out as if it had been
 //! filtered by itself, and nothing is lost or made up between them.
 //!
-//! Only light that came by way of other things is averaged. What comes straight
-//! from a lamp is left as it is, and so every edge of it stays where it is.
+//! Only light that came by way of other things is averaged at every moment. Of what
+//! comes straight from a lamp only the end is, when all of it is there: where there
+//! are many lamps, paths ask now for one and now for another. Which part of that a
+//! pixel has got at some moment its own paths tell, and so every edge stays where it
+//! is. And no light runs ahead of an edge: what a pixel would get from neighbours to
+//! whom light has come sooner is left out until there can be some.
 
 use em_base::{par, V3};
-use em_render::{Frame, Kind, Moment};
+use em_render::{Frame, Kind, Moment, Noise};
 use std::array::from_fn;
 
-/// Neighbours are averaged several times, each time twice as far apart: by so
-/// many rounds, for haze, for matte light and for gloss, whose reflections are
-/// finer.
-const ROUNDS: [usize; 3] = [6, 6, 4];
-/// Differences of light that still count as noise, in deviations of it, and the
-/// share of the light itself that does.
-const NOISE: [f32; 3] = [4.0, 4.0, 3.0];
-const SAME: f32 = 0.02;
+/// How light of one kind is averaged.
+struct Way {
+    /// Several times, each time with neighbours twice as far apart.
+    rounds: usize,
+    /// Differences of light that still count as noise, in deviations of it, and the
+    /// share of the light itself that does.
+    noise: f32,
+    same: f32,
+    /// Whether pixels on outlines are mended.
+    mends: bool,
+}
+
+/// For `Kind::Air`, `Kind::Body` and `Kind::Gloss`, whose reflections are finer.
+const WAYS: [Way; 3] = [
+    Way { rounds: 6, noise: 4.0, same: 0.02, mends: true },
+    Way { rounds: 6, noise: 4.0, same: 0.02, mends: true },
+    Way { rounds: 4, noise: 3.0, same: 0.02, mends: true },
+];
+/// For `Kind::BodyEdge` and `Kind::GlossEdge`. Of these it is known well how far they are
+/// off, and mostly that is next to nothing: shadows stay as sharp as they are.
+const EDGES: [Way; 2] = [
+    Way { rounds: 5, noise: 3.0, same: 0.002, mends: true },
+    Way { rounds: 4, noise: 3.0, same: 0.002, mends: true },
+];
 /// How soon surfaces that face other ways are left out.
 const FACING: f32 = 48.0;
 /// The part of the distance by which depths may differ, beyond what a surface
@@ -55,6 +75,11 @@ pub struct Sieve {
     h: usize,
     /// For `Kind::Air`, `Kind::Body` and `Kind::Gloss`, where there is any.
     kinds: [Option<Mesh>; 3],
+    /// What is there of them before any light has come or gone, clean.
+    before: [Option<Plane3>; 3],
+    /// For `Kind::BodyEdge` and `Kind::GlossEdge` all light that there will be, as traced
+    /// and clean.
+    edges: [[Vec<V3>; 2]; 2],
 }
 
 /// What tells whether two pixels show the same thing.
@@ -74,35 +99,66 @@ fn planes(v: &[V3]) -> Plane3 {
 }
 
 impl Sieve {
-    /// From the picture with all light, as traced, and what it is made of.
-    pub fn new(f: &Frame, all: &Moment) -> Sieve {
+    /// From the picture with `all` light, as traced, what it is made of and how much
+    /// `noise` the edges have; and from what is there `before` any light has come or
+    /// gone.
+    pub fn new(f: &Frame, all: &Moment, noise: &Noise, before: &Moment) -> Sieve {
         let (w, h) = (f.w, f.h);
         let guides = Guides::new(f);
+        let ones = || vec![V3::ONE; w * h];
+        let lit = |k: usize| (f.lit[k].met.clone(), if k == 0 { f.guides.body.clone() } else { f.guides.gloss.clone() });
         let kinds = [Kind::Air, Kind::Body, Kind::Gloss].map(|kind| {
             let light = &all[kind as usize];
             if light.is_empty() {
                 return None;
             }
-            let (met, shown, var) = match kind {
-                Kind::Body => (f.lit[0].met.clone(), f.guides.body.clone(), &f.lit[0].var),
-                Kind::Gloss => (f.lit[1].met.clone(), f.guides.gloss.clone(), &f.lit[1].var),
-                _ => (vec![V3::ONE; w * h], vec![V3::ONE; w * h], &f.air.var),
+            let ((met, shown), var) = match kind {
+                Kind::Body => (lit(0), &f.lit[0].var),
+                Kind::Gloss => (lit(1), &f.lit[1].var),
+                _ => ((ones(), ones()), &f.air.var),
             };
-            Some(Mesh::new([w, h], kind as usize, light, &met, &shown, var, &guides))
+            Some(Mesh::new([w, h], &WAYS[kind as usize], light, &met, &shown, var, &guides))
         });
-        Sieve { w, h, kinds }
+        let dark = |light: &[V3]| light.iter().all(|c| *c == V3::ZERO);
+        let before = from_fn(|k| {
+            let mesh = kinds[k].as_ref().filter(|_| k != Kind::Air as usize)?;
+            Some(if dark(&before[k]) { from_fn(|_| vec![0.0; w * h]) } else { mesh.filter(planes(&before[k]), w, h) })
+        });
+        let edges = from_fn(|k| {
+            let light = &all[Kind::BodyEdge as usize + k];
+            if dark(light) {
+                return [vec![], vec![]];
+            }
+            let (met, shown) = lit(k);
+            let mesh = Mesh::new([w, h], &EDGES[k], light, &met, &shown, &noise[k], &guides);
+            let clean = mesh.filter(planes(light), w, h);
+            [light.clone(), (0..w * h).map(|i| mesh.lit(&clean, i)).collect()]
+        });
+        Sieve { w, h, kinds, before, edges }
     }
 
-    /// A moment made clean.
-    pub fn clean(&self, now: &Moment) -> Vec<V3> {
+    /// A moment made clean, with the lamps going on or `off`. No light can have come to or
+    /// gone from what the pixels show that still wait for it.
+    pub fn clean(&self, now: &Moment, off: bool, waits: impl Fn(usize) -> bool + Sync) -> Vec<V3> {
         let mut sum = now[Kind::Apart as usize].clone();
-        for (mesh, light) in self.kinds.iter().zip(now).filter_map(|(m, l)| Some((m.as_ref()?, l))) {
-            let light = mesh.filter(planes(light), self.w, self.h);
+        for (k, mesh) in self.kinds.iter().enumerate().filter_map(|(k, m)| Some((k, m.as_ref()?))) {
+            let light = mesh.filter(planes(&now[k]), self.w, self.h);
             par::chunks_mut(&mut sum, self.w, |y, row| {
-                let at = y * self.w;
-                for (x, s) in row.iter_mut().enumerate() {
-                    let [r, g, b] = from_fn(|c| light[c][at + x] * mesh.over[c][at + x]);
-                    *s += V3::new(r, g, b);
+                for (s, i) in row.iter_mut().zip(y * self.w..) {
+                    let before = self.before[k].as_ref().filter(|_| waits(i));
+                    *s += mesh.lit(before.unwrap_or(&light), i);
+                }
+            });
+        }
+        for ([all, clean], now) in self.edges.iter().zip(&now[Kind::BodyEdge as usize..]).filter(|(e, _)| !e[0].is_empty()) {
+            // A pixel that has found nothing at all but gets some from its neighbours gets
+            // that as soon as it can.
+            let none = |i: usize| if waits(i) == off { 1.0 } else { 0.0 };
+            let part = |now: f32, all: f32, i: usize| if all > 0.0 { now / all } else { none(i) };
+            par::chunks_mut(&mut sum, self.w, |y, row| {
+                for (s, i) in row.iter_mut().zip(y * self.w..) {
+                    let (n, a) = (now[i], all[i]);
+                    *s += clean[i] * V3::new(part(n.x, a.x, i), part(n.y, a.y, i), part(n.z, a.z, i));
                 }
             });
         }
@@ -145,7 +201,7 @@ impl Guides {
 }
 
 impl Mesh {
-    fn new([w, h]: [usize; 2], kind: usize, light: &[V3], met: &[V3], shown: &[V3], var: &[f32], guides: &Guides) -> Mesh {
+    fn new([w, h]: [usize; 2], way: &Way, light: &[V3], met: &[V3], shown: &[V3], var: &[f32], guides: &Guides) -> Mesh {
         let n = w * h;
         // Light by itself, without the pattern of what it falls on, and how far it
         // may be off by chance.
@@ -156,12 +212,12 @@ impl Mesh {
         let mut rounds = vec![];
         // What is black says little, and that loudly.
         let trust = |k: usize| (bright[k] / BLACK - 1.0).clamp(1e-3, 1.0);
-        let steps = (0..ROUNDS[kind]).map(|r| 1usize << r).chain([1; MENDED]);
+        let steps = (0..way.rounds).map(|r| 1usize << r).chain([1; MENDED].into_iter().filter(|_| way.mends));
         for (round, step) in steps.enumerate() {
             let calm = even(&var, w, h);
             let weigh = |x: usize, y: usize, row: &mut [f32]| {
                 let i = y * w + x;
-                let far = NOISE[kind] * calm[i].sqrt() + SAME * now[i].abs() + 1e-9;
+                let far = way.noise * calm[i].sqrt() + way.same * now[i].abs() + 1e-9;
                 around(x, y, step, w, h).for_each(|n| {
                     let off = guides.apart(i, n.at, n.off) + (now[n.at] - now[i]).abs() / far;
                     row[n.tap * w + x] = if n.tap == TAPS / 2 { n.near } else { n.near * trust(n.at) * (-off).exp() };
@@ -187,7 +243,7 @@ impl Mesh {
             let weights = par::map(h, |y| {
                 let mut row = vec![0.0; TAPS * w];
                 for x in 0..w {
-                    if round < ROUNDS[kind] { weigh(x, y, &mut row) } else { mend(x, y, &mut row) }
+                    if round < way.rounds { weigh(x, y, &mut row) } else { mend(x, y, &mut row) }
                     let sum: f32 = (0..TAPS).map(|t| row[t * w + x]).sum();
                     (0..TAPS).for_each(|t| row[t * w + x] /= sum.max(1e-30));
                 }
@@ -202,6 +258,12 @@ impl Mesh {
         let shown = planes(shown);
         let over = from_fn(|c| shown[c].iter().zip(&met[c]).map(|(s, m)| if *m > 0.0 { s / m } else { 0.0 }).collect());
         Mesh { rounds, over }
+    }
+
+    /// The light of pixel `i`, on the surface that it shows, if that averaged is `light`.
+    #[inline(always)]
+    fn lit(&self, light: &Plane3, i: usize) -> V3 {
+        V3::new(light[0][i] * self.over[0][i], light[1][i] * self.over[1][i], light[2][i] * self.over[2][i])
     }
 
     fn filter(&self, light: Plane3, w: usize, h: usize) -> Plane3 {
@@ -309,19 +371,55 @@ mod tests {
         let (f, clean, noisy) = corner();
         let n = W * H;
         let edge: Vec<V3> = (0..n).map(|i| V3::splat((i % 7 == 0) as u32 as f32)).collect();
-        let of = |body: Vec<V3>, apart: Vec<V3>| -> Moment { [vec![], body, vec![], apart] };
-        let sieve = Sieve::new(&f, &of(noisy.clone(), edge.clone()));
-        assert!(sieve.clean(&of(vec![V3::ZERO; n], edge.clone())) == edge);
-        let all = sieve.clean(&of(noisy.clone(), vec![V3::ZERO; n]));
+        let none = || vec![V3::ZERO; n];
+        let of = |body: Vec<V3>, apart: Vec<V3>| -> Moment { [vec![], body, vec![], apart, none(), none()] };
+        let sieve = Sieve::new(&f, &of(noisy.clone(), edge.clone()), &[vec![0.0; n], vec![0.0; n]], &of(none(), none()));
+        let clean_now = |now: &Moment| sieve.clean(now, false, |_| false);
+        assert!(clean_now(&of(none(), edge.clone())) == edge);
+        let all = clean_now(&of(noisy.clone(), none()));
         let off = |a: &[V3]| (a.iter().zip(&clean).map(|(a, b)| (a.x / b.x - 1.0).powi(2)).sum::<f32>() / n as f32).sqrt();
         assert!(off(&all) < 0.1 * off(&noisy), "{} after {}", off(&all), off(&noisy));
         for (i, (a, b)) in all.iter().zip(&clean).enumerate() {
             assert!((a.x / b.x - 1.0).abs() < 0.12, "pixel {} of line {}: {} instead of {}", i % W, i / W, a.x, b.x);
         }
         let part = |k: u32| noisy.iter().enumerate().map(|(i, c)| *c * (k as f32 - unit(combine(2, i as u32))).abs()).collect::<Vec<_>>();
-        let two = [0, 1].map(|k| sieve.clean(&of(part(k), vec![V3::ZERO; n])));
+        let two = [0, 1].map(|k| clean_now(&of(part(k), none())));
         for i in 0..n {
             assert!((two[0][i] + two[1][i] - all[i]).map(f32::abs).max_comp() < 1e-4 * all[i].x);
+        }
+        // Lamps go on, and light has come to the left half: to the right half nothing of it
+        // comes from there. Or they go out, and there it is as it was.
+        let left = |i: usize| i % W < 12;
+        let pick = |of: bool| noisy.iter().enumerate().map(|(i, c)| if left(i) == of { *c } else { V3::ZERO }).collect::<Vec<_>>();
+        let on = sieve.clean(&of(pick(true), none()), false, |i| !left(i));
+        assert!((0..n).all(|i| left(i) != (on[i] == V3::ZERO)), "light runs ahead");
+        let sieve = Sieve::new(&f, &of(noisy.clone(), edge.clone()), &[vec![0.0; n], vec![0.0; n]], &of(noisy.clone(), none()));
+        let out = sieve.clean(&of(pick(false), none()), true, |i| !left(i));
+        assert!((0..n).all(|i| left(i) || out[i] == all[i]), "it goes out too soon");
+    }
+
+    /// Light with an edge that few paths have asked for is evened out, and the edge that
+    /// runs through it stays between the same pixels. A shadow stays too.
+    #[test]
+    fn edges_stay_where_they_are() {
+        let (f, clean, noisy) = corner();
+        let n = W * H;
+        let shadow = |i: usize| i / W >= 20;
+        let dim = |v: &[V3]| v.iter().enumerate().map(|(i, c)| if shadow(i) { *c * 0.02 } else { *c }).collect::<Vec<_>>();
+        let (clean, noisy) = (dim(&clean), dim(&noisy));
+        let var: Vec<f32> = clean.iter().map(|c| 3.0 * (0.25 * c.x).powi(2)).collect();
+        let none = || vec![V3::ZERO; n];
+        let of = |edge: Vec<V3>| -> Moment { [vec![], vec![], vec![], none(), edge, none()] };
+        let sieve = Sieve::new(&f, &of(noisy.clone()), &[var, vec![0.0; n]], &of(none()));
+        let has = |i: usize| i % W + i / W < 30;
+        let now = sieve.clean(&of(noisy.iter().enumerate().map(|(i, c)| if has(i) { *c } else { V3::ZERO }).collect()), false, |_| false);
+        assert!((0..n).all(|i| has(i) != (now[i] == V3::ZERO)), "an edge has moved");
+        let off = |a: &[V3], lit: bool| {
+            let some: Vec<usize> = (0..n).filter(|i| has(*i) && shadow(*i) != lit && !(18..22).contains(&(i / W))).collect();
+            (some.iter().map(|i| (a[*i].x / clean[*i].x - 1.0).powi(2)).sum::<f32>() / some.len() as f32).sqrt()
+        };
+        for lit in [true, false] {
+            assert!(off(&now, lit) < 0.2 * off(&noisy, lit), "{} after {}, lit: {lit}", off(&now, lit), off(&noisy, lit));
         }
     }
 }

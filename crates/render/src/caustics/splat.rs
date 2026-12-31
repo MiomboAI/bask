@@ -4,6 +4,7 @@
 use super::follow::Landing;
 use crate::neighbours::{CHANNELS, PEAK, REACH};
 use crate::patches::Patches;
+use crate::path::ALWAYS;
 use em_base::{Aabb, Fx8, Ix8, Mx8, V3x8, V3};
 use std::array::from_fn;
 use std::f32::consts::PI;
@@ -36,7 +37,8 @@ pub struct Splat {
     /// neighbours did, one deviation along each of `g`.
     leg: f32,
     longer: [f32; 2],
-    /// How far it is from the lamp, and what a centimetre more along `d` adds.
+    /// How far it is from the lamp, `ALWAYS` if that is the sun, and what a
+    /// centimetre more along `d` adds.
     way: f32,
     slows: f32,
     /// Flux in the middle through a unit area square to `d`.
@@ -179,30 +181,24 @@ impl Splats {
         Found { flux: flux * (len / weight.max(1e-30)), d: way / len }
     }
 
-    /// How far that light has come: `N` ways that stand for all of it, each for as
-    /// much as any other. `u` decides which those are.
-    pub fn ways<const N: usize>(&self, item: u32, p: V3, blur: f32, u: f32) -> [f32; N] {
+    /// How old that light is: the share, by colours, of what has always been there,
+    /// and `N` ways that stand for all the rest, each for as much as any other.
+    /// `u` decides which those are.
+    pub fn ages<const N: usize>(&self, item: u32, p: V3, blur: f32, u: f32) -> (V3, [f32; N]) {
         let mut all: Vec<(f32, f32)> = vec![];
+        let (mut sun, mut sum) = (V3::ZERO, V3::ZERO);
         self.lighting(item, p, blur, |s, q, f| {
+            let old = s.way.eq(Fx8::splat(ALWAYS));
+            let each = |f: V3x8| V3::new(f.x.sum(), f.y.sum(), f.z.sum());
+            sum += each(f);
+            sun += each(V3x8::select(old, f, V3x8::zero()));
             // Light is as old all over a plane square to the way it goes.
             let (w, way) = (f.luma().to_array(), (s.way + q.dot(s.d) * s.slows).to_array());
-            all.extend(way.into_iter().zip(w).filter(|(_, w)| *w > 0.0));
+            all.extend(way.into_iter().zip(w).filter(|(way, w)| *w > 0.0 && *way != ALWAYS));
         });
-        let sum: f32 = all.iter().map(|(_, w)| w).sum();
-        let mut left = all.iter().scan(0.0, |s, (way, w)| {
-            *s += w;
-            Some((*way, *s))
-        });
-        let mut now = left.next().unwrap_or((0.0, 0.0));
-        from_fn(|k| {
-            let want = (k as f32 + u) / N as f32 * sum;
-            while let Some(next) = (now.1 < want).then(|| left.next()).flatten() {
-                now = next;
-            }
-            now.0
-        })
+        let share = |sun: f32, all: f32| if all > 0.0 { sun / all } else { 0.0 };
+        (V3::new(share(sun.x, sum.x), share(sun.y, sum.y), share(sun.z, sum.z)), picked(all, u))
     }
-
     /// The patches that light the surroundings of `p`, how far it is from the
     /// middle of each, and how much comes from there.
     #[inline(always)]
@@ -234,6 +230,23 @@ impl Splats {
             each(s, q, s.flux * on.select((one - e * (1.0 / REACH)).sq() / det.sqrt(), Fx8::zero()));
         });
     }
+}
+
+/// `N` of these ways, each of which has a weight, that stand for all of them.
+fn picked<const N: usize>(all: Vec<(f32, f32)>, u: f32) -> [f32; N] {
+    let sum: f32 = all.iter().map(|(_, w)| w).sum();
+    let mut left = all.iter().scan(0.0, |s, (way, w)| {
+        *s += w;
+        Some((*way, *s))
+    });
+    let mut now = left.next().unwrap_or((0.0, 0.0));
+    from_fn(|k| {
+        let want = (k as f32 + u) / N as f32 * sum;
+        while let Some(next) = (now.1 < want).then(|| left.next()).flatten() {
+            now = next;
+        }
+        now.0
+    })
 }
 
 #[cfg(test)]

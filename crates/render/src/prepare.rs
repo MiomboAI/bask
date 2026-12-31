@@ -120,6 +120,7 @@ impl<'a> Prepared<'a> {
     pub fn new(scene: &'a Scene, cache: &mut ShotCache, set: &Settings) -> Prepared<'a> {
         let outside = cache.environment(&scene.env);
         let bokeh = Bokeh::new(scene, outside.sunlight(), set.w);
+        let bokeh = if set.aged { bokeh.without_specks() } else { bokeh };
         let rush = Rush::new(scene, &bokeh, set);
         let matter = Matter::new(scene.items.iter(), scene.time, |i| bokeh.has_speck(i));
         let around = outside.scenery.as_ref().map_or(vec![], |s| s.worlds());

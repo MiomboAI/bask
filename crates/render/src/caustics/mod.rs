@@ -51,8 +51,10 @@ const SOFT: f32 = 0.35;
 /// a cell and of interpolating between cells.
 const BLUR: f32 = 0.45;
 /// Ways of light that are kept in a cell. Light through the side of a glass and
-/// through its foot may both be there, and that from a mirror.
+/// through its foot may both be there, and that from a mirror. And how many
+/// numbers that makes, with the share of the sun by colours.
 const WAYS: usize = 6;
+const AGES: usize = WAYS + 3;
 /// Colours seen this many pixels apart are looked up apart.
 const APART: f32 = 0.1;
 /// How much coarser patches may be where the camera does not look.
@@ -62,9 +64,10 @@ const UNSEEN: f32 = 8.0;
 pub struct Caustics {
     splats: Splats,
     cells: Cells<6>,
-    /// How far the light in a cell has come: so many ways that stand for all of
-    /// it. Filled only if somebody asks.
-    ways: OnceLock<Cells<WAYS>>,
+    /// How far the light in a cell has come: which share of it is that of the sun,
+    /// which has always been there, and so many ways that stand for the rest.
+    /// Filled only if somebody asks.
+    ages: OnceLock<Cells<AGES>>,
     /// Pixels to the side of what light is looked at in.
     grain: f32,
     /// By light, then by item: is the light they pass on held here?
@@ -117,7 +120,7 @@ impl Caustics {
             .flatten()
             .flat_map(|l| Splat::landed(l, 0.1 * blur(l.beam.o), r.lights.level(l.beam.o) * DIM, hash::unit(l.beam.key)))
             .collect();
-        Caustics { splats: Splats::new(splats), cells: Cells::new(squares.len() * 4), ways: OnceLock::new(), grain, owned, items }
+        Caustics { splats: Splats::new(splats), cells: Cells::new(squares.len() * 4), ages: OnceLock::new(), grain, owned, items }
     }
 
     /// Light at `p`, on the surface of `item` with normal `n`, that came
@@ -150,13 +153,17 @@ impl Caustics {
         (flux.max_comp() > 0.0).then(|| Found { flux, d: V3::new(x, y, z) })
     }
 
-    /// How far light has come from its lamp that is `seen` with the same `u`; by
-    /// the random number `one` it is one of all there is.
-    pub fn way(&self, item: u32, p: V3, n: V3, size: f32, u: [f32; 3], one: u32) -> f32 {
-        let ways = self.ways.get_or_init(|| Cells::new(self.cells.room()));
+    /// Which share of the light that is `seen` with the same `u` the sun has, by
+    /// colours, and how far the rest has come from its lamp; by the random number
+    /// `one` that is one of all ways there are.
+    pub fn way(&self, item: u32, p: V3, n: V3, size: f32, u: [f32; 3], one: u32) -> (V3, f32) {
+        let ages = self.ages.get_or_init(|| Cells::new(self.cells.room()));
         let cell = Cell::around(p, n, size * self.grain, u).of(hash::combine64(1, item as u64));
-        let some = ways.get(cell, |c| self.splats.ways(item, c.center(), c.edge() * SOFT, hash::unit(c.key() as u32)));
-        some[one as usize % WAYS]
+        let [r, g, b, some @ ..]: [f32; AGES] = ages.get(cell, |c| {
+            let (sun, ways) = self.splats.ages::<WAYS>(item, c.center(), c.edge() * SOFT, hash::unit(c.key() as u32));
+            from_fn(|k| if k < 3 { [sun.x, sun.y, sun.z][k] } else { ways[k - 3] })
+        });
+        (V3::new(r, g, b), some[one as usize % WAYS])
     }
 
     /// Does `at` account for light from `light` that meets `item` first on

@@ -278,7 +278,7 @@ impl Mote {
         let parts = told_apart(self.body_share, self.beta * self.at.weight * light);
         let turned = self.at.within.map(|w| (w, self.d.dot(d)));
         let sight = Sight { turned, ..Sight::to_light(self.at.p, d, dist, goal, p.s[self.path as usize], seed) };
-        ShadowRay { sight, path: self.path, light: parts, way: since(goal, self.way, dist), apart: false, shift: None }
+        ShadowRay { sight, path: self.path, light: parts, way: since(goal, self.way, dist, 1.0), edge: false, shift: None }
     }
 }
 

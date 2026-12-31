@@ -30,8 +30,8 @@ pub struct Beam {
     /// longer, who were bent and arrive somewhere else.
     pub leg: f32,
     pub longer: [f32; 4],
-    /// How far it is from the lamp, cm in air: what light goes through counts by
-    /// how much it slows light. And by how much that is where the beam is.
+    /// How far it is from the lamp, cm in air, or `ALWAYS` if that is the sun: what
+    /// light goes through counts by how much it slows light. And by how much that is where the beam is.
     pub way: f32,
     pub slows: f32,
 }

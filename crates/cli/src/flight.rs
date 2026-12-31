@@ -27,14 +27,26 @@ pub struct Flown {
 
 impl Flown {
     /// Trace what is to be seen of a `scene` at `times`, in seconds of the shot, one
-    /// after another, taken at so many `fps`.
-    pub fn new(scene: &Scene, flight: &Flight, times: &[f32], fps: f32, cache: &mut ShotCache, set: &Settings, clock: &Clock) -> Flown {
-        let (gate, steps) = Gate::new(flight, first_light(scene), times, SHUTTER / fps);
+    /// after another. All of that shot is so many `frames` at so many `fps`.
+    pub fn new(scene: &Scene, flight: &Flight, times: &[f32], (frames, fps): (usize, f32), cache: &mut ShotCache, set: &Settings, clock: &Clock) -> Flown {
+        let last = frames.saturating_sub(1) as f32 / fps;
+        let (gate, steps) = Gate::new(flight, first_light(scene).unwrap_or(0.0), times, SHUTTER / fps, last);
         let late = clock.time("trace", || late(scene, cache, set, &gate));
         let came = late.begin();
-        let sieve = clock.time("denoise", || Sieve::new(&late.standing, &came.standing()));
+        let sieve = clock.time("denoise", || Sieve::new(&late.standing, &came.standing(), &late.noise, &came.before(flight.off)));
         eprintln!("light on its way: {} steps, {:.1} GB", gate.ends.len(), late.size() as f32 * 1e-9);
+        if late.bundled() > 1 {
+            eprintln!("there is no room for more: light that has been thrown on is told for every {} pictures together", late.bundled());
+        }
         Flown { late, sieve, came, steps, off: flight.off }
+    }
+
+    /// Fail if so many pictures of a size need more memory than there is, before hours of
+    /// work have gone into them.
+    pub fn has_room(pixels: usize, pictures: usize, haze: bool) -> Result<(), String> {
+        let bytes = late::bytes(pixels, pictures, haze);
+        let none = |_| format!("light on its way takes up to {:.1} GB of memory at this size, and there is not so much: a smaller --size or a shorter shot takes less", bytes as f32 * 1e-9);
+        Vec::<u8>::new().try_reserve_exact(bytes).map_err(none)
     }
 
     /// The light in picture `k`, `raw` or clean. No picture may be asked for after
@@ -48,6 +60,6 @@ impl Flown {
             let n = self.late.standing.w * self.late.standing.h;
             return (0..n).map(|i| now.iter().filter_map(|l| l.get(i)).fold(V3::ZERO, |s, l| s + *l)).collect();
         }
-        clock.time("denoise", || self.sieve.clean(&now))
+        clock.time("denoise", || self.sieve.clean(&now, self.off, |i| self.late.waits(i, &self.came)))
     }
 }

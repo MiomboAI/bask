@@ -125,7 +125,7 @@ impl<'a> Take<'a> {
     }
 
     /// The same for a shot of light on its way. All its pictures are sums over the
-    /// same paths, however few of them are asked for.
+    /// same paths, which are the same too if only some `frames` are asked for.
     fn fly(&mut self, flight: &Flight, frames: Range<usize>, clock: &Clock, mut out: impl FnMut(usize, &[V3]) -> Result<(), String>) -> Result<(), String> {
         let Take { source, stage, size: (w, h), spp, .. } = self;
         let (w, h, film) = (*w, *h, &source.film);
@@ -136,12 +136,13 @@ impl<'a> Take<'a> {
         let metered = Metered::new(stage, all, w as f32 / h as f32, free, &mut ShotCache::new(Some(still), 0)).map_err(|e| source.report(e))?;
         metered.settle(letters.iter_mut().flatten());
         let scene = stage.scene(0).map_err(|e| source.report(e))?;
-        let times: Vec<f32> = (0..all).map(|f| f as f32 / film.fps).collect();
+        let times: Vec<f32> = frames.clone().map(|f| f as f32 / film.fps).collect();
         let set = Settings { w, h, seed: 1, ..Settings::default() }.with_paths(spp.unwrap_or(PATHS).max(1.0));
-        let mut flown = Flown::new(&scene, flight, &times, film.fps, &mut ShotCache::exact(Some(still)), &set, clock);
-        for (f, letters) in frames.zip(letters) {
+        Flown::has_room(w * h, times.len(), scene.haze.is_some())?;
+        let mut flown = Flown::new(&scene, flight, &times, (all, film.fps), &mut ShotCache::exact(Some(still)), &set, clock);
+        for (k, (f, letters)) in frames.zip(letters).enumerate() {
             let look = clock.time("scene", || stage.look(f)).map_err(|e| source.report(e))?;
-            let light = flown.picture(f, false, clock);
+            let light = flown.picture(k, false, clock);
             let px = clock.time("develop", || {
                 let mut px = develop(light, w, h, &metered.exposure, &scene.camera, &look, f as u32);
                 titles(&mut px, w, h, &letters);
@@ -214,5 +215,33 @@ mod tests {
         let metered = Metered::new(&mut stage, 12, 16.0 / 9.0, false, &mut cache).unwrap();
         let (spp, taken) = effort::needed(&mut stage, 12, size, &metered.exposure, &mut cache).unwrap();
         assert!(spp == few && taken.keys().copied().eq(2..11), "{spp} {:?}", taken.keys());
+    }
+
+    /// Lamps that are to go on or off when a film says so: until then nothing changes, and
+    /// from then on it gets lighter or darker, until all there is has come or gone. Some of
+    /// its pictures by themselves are those of the whole film.
+    #[test]
+    fn lamps_go_on_and_off_when_the_film_says_so() {
+        let film = |flight: &str, frames: Range<usize>| {
+            let source = Source::of(&format!("box 60 1 60 at 0,-1,0\nbox 60 1 60 at 0,60,0\nbulb 4 lumens 500 at 0,40,0\nsky night\nlook ev100 5\ncamera 24mm f16 from 0,30,70 to 0,10,0\nshot 1s\n  flight {flight}"));
+            let (mut take, mut seen) = (Take::new(&source, 0, Cache::default(), (32, 18), Some(32.0)).unwrap(), vec![]);
+            let shoot = |_, px: &[V3]| {
+                seen.push(px.iter().fold(0.0, |s, c| s + c.luma()) / px.len() as f32);
+                Ok(())
+            };
+            take.film(frames, &Clock::default(), shoot).unwrap();
+            seen
+        };
+        for (off, word) in [(false, "on"), (true, "off")] {
+            let seen = film(&format!("8ns {word} after .5s"), 0..24);
+            println!("{word}: {seen:?}");
+            // Grain is another in every picture.
+            let still = seen[..12].iter().all(|v| (v - seen[0]).abs() < 0.01 * seen[0].max(0.02));
+            assert!(still, "the lamps go {word} too soon: {seen:?}");
+            let [before, after] = [seen[6], seen[23]];
+            assert!(if off { after < 0.1 * before } else { before < 0.1 * after }, "{word}: {before} before, {after} after");
+            let last = film(&format!("8ns {word} after .5s"), 13..16);
+            assert!(last.iter().zip(&seen[13..]).all(|(a, b)| (a - b).abs() < 1e-3 * after.max(before)), "{last:?} by themselves, {:?} in the film", &seen[13..16]);
+        }
     }
 }

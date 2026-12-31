@@ -2,14 +2,16 @@
 //! come there is the picture that there would be anyway.
 
 mod common;
+#[path = "common/flight.rs"]
+mod flight;
 
 use common::{item, material};
+use flight::*;
 use em_base::{par, v3, Xf, V3};
-use em_geo::{shapes, Mesh};
-use em_render::late::{first_light, Gate, Kind, LIGHT};
-use em_render::{late, render, Late, Moment, Settings, ShotCache};
+use em_geo::shapes;
+use em_render::late::{Gate, LIGHT};
+use em_render::{render, Settings, ShotCache};
 use em_scene::*;
-use std::sync::Arc;
 
 /// Air that has nothing in it.
 const CLEAR: Haze = Haze {
@@ -23,37 +25,6 @@ const CLEAR: Haze = Haze {
     wisps: 0.0,
     drift: V3::ZERO,
 };
-
-fn at(mut m: Mesh, p: V3) -> Mesh {
-    m.transform(&Xf::translate(p));
-    m
-}
-
-fn matte(c: [f32; 3]) -> Arc<Material> {
-    material(&[(Slot::ColorR, c[0]), (Slot::ColorG, c[1]), (Slot::ColorB, c[2]), (Slot::Spec, 0.0), (Slot::Rough, 1.0)], |_| {})
-}
-
-fn clear(ior: f32) -> Arc<Material> {
-    material(&[(Slot::Rough, 0.0), (Slot::Clear, 1.0)], |m| {
-        m.ior = ior;
-        m.interior = Some(Medium::VACUUM);
-    })
-}
-
-/// A ball that shines, and the item that shows it.
-fn bulb(c: V3, r: f32) -> (Light, Item) {
-    (Light::new(LightShape::Sphere { c, r }, V3::splat(5000.0)), Item { light: Some(0), ..item(at(shapes::sphere(r, 48), c), matte([0.5; 3]), 900) })
-}
-
-fn camera(from: V3, to: V3, up: V3) -> Camera {
-    Camera { xf: [Xf::look_at(from, to, up); 2], fstop: 64.0, focus: [(to - from).len(); 2], ..Camera::default() }
-}
-
-/// Everything of a moment, by pixels.
-fn whole(m: &Moment) -> Vec<V3> {
-    let n = m[Kind::Apart as usize].len();
-    (0..n).map(|i| m.iter().filter_map(|l| l.get(i)).fold(V3::ZERO, |s, l| s + *l)).collect()
-}
 
 /// A room of 2 m with a coloured wall, a glass ball, a mirror and a glazed ball in
 /// it, and `more`.
@@ -87,27 +58,14 @@ fn room(more: Option<Haze>) -> Scene {
     Scene { items, lights: vec![light], camera, haze: more, ..Scene::default() }
 }
 
-fn set(w: usize, h: usize, spp: u32) -> Settings {
-    Settings { w, h, spp, bounces: 64, seed: 3, exact: true, ..Settings::default() }
-}
-
-/// So many moments, one `step` after another, from the first light on.
-fn gate(scene: &Scene, step: f32, n: usize) -> Gate {
-    let first = first_light(scene);
-    Gate { ends: (0..n).map(|k| first + k as f32 * step).collect(), open: 0.0, to_the_last: true }
-}
-
-fn shoot(scene: &Scene, set: &Settings, gate: &Gate) -> Late {
-    late(scene, &mut ShotCache::default(), set, gate)
-}
-
 /// The picture is the same to the last bit whether or not somebody asks how old
-/// its light is, as long as paths may end by the same chance.
+/// its light is, as long as paths may end by the same chance and lamps are of nothing
+/// that could be seen.
 #[test]
 fn to_ask_changes_nothing() {
     let (scene, set) = (room(None), set(48, 32, 8));
     let usual = render(&scene, &mut ShotCache::default(), &set).beauty();
-    let asked = shoot(&scene, &set, &Gate { ends: vec![0.0], open: 0.0, to_the_last: true }).standing.beauty();
+    let asked = shoot(&scene, &set, &Gate { ends: vec![0.0], open: 0.0, until: None }).standing.beauty();
     assert!(usual == asked);
 }
 
@@ -189,19 +147,9 @@ fn the_edge_stands_where_light_can_be() {
     let size = 60.0 * 36.0 / 24.0 / SIDE as f32;
     const STEP: f32 = 0.01;
     let first = under_way(lamp, eye, 0.0, None) - 0.1;
-    let g = Gate { ends: (0..140).map(|k| first + k as f32 * STEP).collect(), open: 0.0, to_the_last: true };
+    let g = steps(first, STEP, 140);
     let l = shoot(&scene, &set(SIDE, SIDE, 64), &g);
-    let mut came = l.begin();
-    let all: Vec<f32> = whole(&came.standing()).iter().map(|c| c.luma()).collect();
-    let mut lit = vec![None; SIDE * SIDE];
-    for k in 0..g.ends.len() {
-        l.go_to(k, &mut came);
-        for (i, c) in whole(&came.moment(false)).iter().enumerate() {
-            if lit[i].is_none() && c.luma() > 0.5 * all[i] {
-                lit[i] = Some(g.ends[k]);
-            }
-        }
-    }
+    let lit = when(&l, &g, 0.5, whole);
     let (mut worst, mut count) = ([0.0f32; 2], [0; 2]);
     let row = SIDE / 2;
     for x in (0..SIDE).filter(|x| (8..56).contains(x) || (72..120).contains(x)) {
