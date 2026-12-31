@@ -189,6 +189,35 @@ fn a_thing_is_twisted_bent_and_tapered_as_a_whole() {
 }
 
 #[test]
+fn a_thing_is_made_hollow_with_a_wall_as_thick_as_said() {
+    use std::f32::consts::PI;
+    let tray = |w: f32| 200.0 - (10.0 - 2.0 * w) * (5.0 - w) * (4.0 - 2.0 * w);
+    for (src, want, triangles) in [
+        ("box 10,5,4 round 0 hollow 5mm", 200.0 - 9.0 * 4.0 * 3.0, 24),
+        ("box 10,5,4 round 0 hollow 5mm open", tray(0.5), 28),
+        ("cyl 3 8 round 0 hollow 2mm open", PI * (9.0 * 8.0 - 2.8f32.powi(2) * 7.8), 1100),
+        ("cyl 3 8 round 0 hole 1 hollow 2mm", PI * (8.0 * 8.0 - (2.8f32.powi(2) - 1.44) * 7.6), 2100),
+        // Its size comes after that, and the wall stays as it is.
+        ("box 5,2.5,2 round 0 hollow 5mm open scale 2", tray(0.5), 28),
+        ("box 5,2.5,2 round 0 hollow 5mm open tall 5 turn 30", tray(0.5), 28),
+        // Whatever it is: a taller part alone is open, what is too thin stays.
+        ("group hollow 5mm open\n  box 10,5,4 round 0\n  box 1,3,.8 round 0 at 20", tray(0.5) + 2.4, 40),
+        ("def bin open=off : steel\n  box 10,5,4 round 0 hollow 5mm open\nbin\nbin open at 20", 92.0 + tray(0.5), 52),
+        ("row 3 gap 4 box 10,5,4 round 0 hollow 5mm", 3.0 * 92.0, 72),
+    ] {
+        let m = whole(src);
+        assert!(closed(&m) && (volume(&m) / want - 1.0).abs() < 0.01, "{src}: {} instead of {want}", volume(&m));
+        assert!(m.tri.len() <= triangles, "{src}: {} triangles", m.tri.len());
+    }
+    assert!(fault("box 9 hollow 5").contains("deeper than the wall"));
+    assert!(fault("box 9 hollow 0").contains("thickness of the wall"));
+    assert!(fault("box 9 hollow 20deg").contains("a length"));
+    assert!(fault("ball 3 hollow 2mm open").contains("level top"));
+    assert!(fault("sheet 9,9 hollow 2mm").contains("closed all round"));
+    assert!(fault("bulb 1 hollow 2mm").contains("what is solid"));
+}
+
+#[test]
 fn warping_a_primitive_moves_its_points() {
     let i = items("box 10,1,2 warp (p.x,p.y+.02*p.x*p.x,p.z)");
     let b = i[0].shape.mesh.bounds();

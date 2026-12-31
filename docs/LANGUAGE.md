@@ -255,7 +255,8 @@ it is there); `loft x,y,z ..` goes from an outline at one height to that at the 
 or to a tip; both take `corner r smooth`. `hull` goes tight around the things below
 it. `twist 90` turns the top of any thing against its foot, `bend 45` leans it over to
 the right in an arc, `taper .5` makes its top half as wide: by its height, in the order
-said.
+said. `hollow 3mm` leaves nothing of a closed body but a wall, `hollow 3mm open` takes
+its level top away too; bodies that run into each other each keep their own.
 **Holes** go through a `box`, a `cyl` or an `extrude` from top to bottom: `hole .4` in
 the middle, `hole 2,1,.4` at x,z, `hole 2,1,5,1,.4` a slot from there to there, `hole
 0,0 2,0 1,2` with these corners. Behind it `ring 6 radius 3`, `row 5 every 2`, `grid

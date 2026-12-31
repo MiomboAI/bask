@@ -475,7 +475,7 @@ impl<'a> Builder<'a> {
             let (g, p) = self.make(&c.head, &c.args, at, names)?;
             ((*g).clone(), p)
         };
-        self.work(&mut own, &place.worked, at)?;
+        self.work(&mut own, &place, at)?;
         if let Some((mat, level)) = &place.with {
             self.fill(&mut own, mat, *level, at)?;
         }

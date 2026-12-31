@@ -9,7 +9,7 @@ use crate::holes::Hole;
 use crate::material::{is_property, misfit, MatRef, Sets};
 use crate::place::{Level, Place, RELATIONS};
 use crate::value::Val;
-use crate::worked::{meant, WORKS};
+use crate::worked::{meant, OPEN, WORKS};
 use em_base::v3;
 use std::collections::HashMap;
 
@@ -438,7 +438,11 @@ impl Builder<'_> {
         let at = l.here().span;
         l.once(w, at)?;
         let Some(v) = self.measure(l, w, unit)?.num() else { return err(at, format!("{w} takes a single number")) };
-        g.place.worked.push(meant(w, v).or_else(|msg| err(at, msg))?);
+        let said = w == "hollow" && l.word() == Some(OPEN) && l.wants(OPEN).is_none();
+        l.i += said as usize;
+        // In something that may be open itself it is so when that is.
+        let open = said && self.env.own(OPEN).is_none_or(|v| v.val.num() != Some(0.0));
+        g.place.worked.push(meant(w, v, open).or_else(|msg| err(at, msg))?);
         Ok(true)
     }
 

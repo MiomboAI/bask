@@ -134,6 +134,8 @@ edges are sharp and a flat face is one piece. Every face knows which function
 made it, which is how a cut shows a second material.
 What is round has as many sides as a close-up needs, and never more than any lens
 shows (`profile::pieces`).
+A body becomes hollow (`em-geo::hollow`) by its own surface, moved in by the wall. Only
+where that is too tight for it, `nets` puts one around what lies deeper than the wall.
 
 Natural phrasings are accepted in `idiom.rs`, one table line each, never by
 special cases further down. Errors are one line, name the author's own line

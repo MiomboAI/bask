@@ -183,15 +183,53 @@ impl Bvh8 {
         false
     }
 
+    /// Visit the leaves whose boxes come closer to `p` than `far`, squared, the
+    /// nearest first. `leaf` shortens that when it finds something, which leaves
+    /// out what lies behind.
+    #[inline(always)]
+    pub fn nearest(&self, p: V3, far: &mut f32, mut leaf: impl FnMut(u32, &mut f32)) {
+        let at = V3x8::splat(p);
+        let mut stack: Stack<(u32, f32), STACK> = Stack::default();
+        if !self.nodes.is_empty() {
+            stack.push((0, 0.0));
+        }
+        while let Some((cur, near)) = stack.pop() {
+            if near > *far {
+                continue;
+            }
+            if cur & LEAF != 0 {
+                leaf(cur & !LEAF, far);
+                continue;
+            }
+            let n = &self.nodes[cur as usize];
+            let off = |p: Fx8, k: usize| (Fx8::load(&n.b[k]) - p).max(p - Fx8::load(&n.b[k + 1])).max(Fx8::zero());
+            let (x, y, z) = (off(at.x, 0), off(at.y, 2), off(at.z, 4));
+            let away = x * x + y * y + z * z;
+            let mut hit = away.lt(Fx8::splat(*far)).bits();
+            let (away, base) = (away.to_array(), stack.len());
+            while hit != 0 {
+                let i = hit.trailing_zeros() as usize;
+                hit &= hit - 1;
+                stack.push((n.child[i], away[i]));
+                stack.sink(base, |a, b| a.1 > b.1);
+            }
+        }
+    }
+
     /// Visit every leaf whose box comes within `reach` of `p` along each axis.
     #[inline(always)]
-    pub fn near(&self, p: V3, reach: f32, mut leaf: impl FnMut(u32)) {
-        let (lo, hi) = (p - V3::splat(reach), p + V3::splat(reach));
+    pub fn near(&self, p: V3, reach: f32, leaf: impl FnMut(u32)) {
+        self.touching(&Aabb::new(p - V3::splat(reach), p + V3::splat(reach)), leaf);
+    }
+
+    /// Visit every leaf whose box touches this one.
+    #[inline(always)]
+    pub fn touching(&self, room: &Aabb, mut leaf: impl FnMut(u32)) {
         let b = &self.bounds;
-        if self.nodes.is_empty() || hi.min(b.lo) != b.lo || lo.max(b.hi) != b.hi {
+        if self.nodes.is_empty() || room.hi.min(b.lo) != b.lo || room.lo.max(b.hi) != b.hi {
             return;
         }
-        let (lo, hi) = (V3x8::splat(lo), V3x8::splat(hi));
+        let (lo, hi) = (V3x8::splat(room.lo), V3x8::splat(room.hi));
         let mut stack = [0u32; 128];
         let mut top = 1;
         while top > 0 {
@@ -209,6 +247,36 @@ impl Bvh8 {
                     top += 1;
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use em_base::{hash, v3};
+
+    #[test]
+    fn the_nearest_box_is_found_from_anywhere() {
+        let at = |k: u32| v3(hash::unit(hash::combine(k, 0)), hash::unit(hash::combine(k, 1)), hash::unit(hash::combine(k, 2)));
+        let boxes: Vec<Aabb> = (0..300).map(|k| Aabb::new(at(k), at(k) + at(k + 900) * 0.05)).collect();
+        let away = |b: &Aabb, p: V3| (b.lo - p).max(p - b.hi).max(V3::ZERO).len2();
+        let tree = Bvh8::build(&boxes, 1, |ids| ids[0]);
+        for p in (0..200).map(|k| at(k + 5000) * 2.0 - V3::splat(0.5)) {
+            let nearest = |mut far: f32| {
+                let (mut found, mut seen) = (None, 0);
+                tree.nearest(p, &mut far, |k, far| {
+                    seen += 1;
+                    if away(&boxes[k as usize], p) < *far {
+                        (*far, found) = (away(&boxes[k as usize], p), Some(k as usize));
+                    }
+                });
+                (found.map(|k| away(&boxes[k], p)), seen)
+            };
+            let least = boxes.iter().map(|b| away(b, p)).fold(f32::MAX, f32::min);
+            assert_eq!(nearest(f32::MAX.sqrt()).0, Some(least));
+            assert!(nearest(f32::MAX.sqrt()).1 < 12, "what lies behind is left out");
+            assert_eq!(nearest(least * 0.99).0, None);
         }
     }
 }

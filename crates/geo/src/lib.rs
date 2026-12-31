@@ -12,6 +12,7 @@ pub mod contact;
 pub mod dew;
 pub mod drops;
 pub mod fill;
+pub mod hollow;
 pub mod hull;
 mod lathe;
 pub mod loft;
