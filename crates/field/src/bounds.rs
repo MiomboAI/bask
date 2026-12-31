@@ -7,7 +7,7 @@
 //! are only nearly right are given a hair more room.
 
 use crate::graph::{Bin, Input, Pattern, Tex, Un};
-use crate::program::{noise_at, soft, Inst, Op, Program, CHUNK, OUTPUTS};
+use crate::program::{arc, noise_at, soft, Inst, Op, Program, CHUNK, OUTPUTS};
 use em_base::{Fx8, Ix8, Mx8, V3x8};
 use std::array::from_fn;
 use std::cell::Cell;
@@ -235,6 +235,11 @@ impl Pass<'_> {
                 let (a, b, k) = (a[g].get(), b[g].get(), c[g].get());
                 Bounds::new(soft(a.lo, b.lo, k.hi), soft(a.hi, b.hi, k.lo)).wider(NEAR)
             }),
+            // It goes up with either and down with how much the two face the same way.
+            Op::Arc => each!(g => {
+                let (a, b, k) = (a[g].get(), b[g].get(), c[g].get());
+                Bounds::new(arc(a.lo, b.lo, k.hi), arc(a.hi, b.hi, k.lo)).wider(NEAR)
+            }),
             Op::Tex(t, outs) => {
                 for g in 0..self.n {
                     let v = tex(t, outs as usize, i.args.map(|k| self.r[k as usize][g].get()));
@@ -382,12 +387,17 @@ mod tests {
         };
         let a = formula(g, r, deep - 1);
         let a = between(g, a, -50.0, 50.0);
-        match r.u32() % 13 {
+        match r.u32() % 14 {
             0..=3 => g.un(ONE[r.u32() as usize % ONE.len()], a),
             12 => {
                 let b = formula(g, r, deep - 1);
                 let (b, k) = (between(g, b, -50.0, 50.0), g.k(r.range(0.0, 2.0)));
                 g.soft(a, b, k)
+            }
+            13 => {
+                let (b, c) = (formula(g, r, deep - 1), formula(g, r, deep - 1));
+                let (b, c) = (between(g, b, -50.0, 50.0), between(g, c, -0.99, 1.0));
+                g.arc(a, b, c)
             }
             4 => g.mul(a, a),
             5 => {

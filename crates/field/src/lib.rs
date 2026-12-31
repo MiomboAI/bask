@@ -9,6 +9,7 @@
 //! written down as an expression comes as a `Lattice` of values.
 
 pub mod bounds;
+mod edge;
 mod erosion;
 pub mod graph;
 pub mod lattice;

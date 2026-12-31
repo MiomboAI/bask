@@ -264,11 +264,12 @@ the middle, `hole 2,1,.4` at x,z, `hole 2,1,5,1,.4` a slot from there to there, 
 **Formulas** `height w,d EXPR(p,t)`; `solid w,h,d EXPR(p,t)` is matter where negative
 (`solid w,h,d A B` where both are; `cut C D inner MAT` takes away where either is
 positive and shows MAT there; 32 at most; edges are sharp and walls may be of any
-thinness: `max(a,b)` is where both are, `min(a,b)` where one of them is, `-a` all but it); `boxed(p,(w,h,d))` and `limb(p,(from),(to),r1,r2)`
-are such distances, and `smin(a,b,.2)` lets two flow together: figures, handles,
-horns. `warp (X,Y,Z)`, in terms of `p`, bends any shape; `warp = ..` in a treatment
-bends all that wears it, after what the ones before it made of `warp`. Angles in formulas are
-radians, or `cos(30deg)`.
+thinness: `max(a,b)` is where both are, `min(a,b)` where one of them is, `-a` all but it;
+`rmax(a,b,.2)` and `rmin(a,b,.2)` give the edge between the two an arc of that radius);
+`boxed(p,(w,h,d))` and `limb(p,(from),(to),r1,r2)` are such distances, and
+`smin(a,b,.2)` lets two flow together: figures, handles, horns. `warp (X,Y,Z)`, in
+terms of `p`, bends any shape; `warp = ..` in a treatment bends all that wears it, after
+what the ones before it made of `warp`. Angles in formulas are radians, or `cos(30deg)`.
 **Traces** of use belong to every top that people sit or work at; `table walnut
 clean` has none. A thing of your own gets them so:
 ```
@@ -331,7 +332,7 @@ about 0), `waves` (water that runs along x, y is its clock), `spots scratch`, `c
 to the nearest of points strewn one to a unit), `crack` (to the border between
 two), `cellid` (a number from 0 to 1 for the nearest), `hash` (another for each
 value: of `floor(x)` one per unit), `smooth(2,5,x)` (0 up to 2, 1 from 5 on), `step
-mix clamp min max smin abs sin cos len dot norm angle fract floor pow if`, `pick`
+mix clamp min max smin rmin rmax abs sin cos len dot norm angle fract floor pow if`, `pick`
 (`pick(rnd(3),"A","B","C")` is one of a list, of anything, counted from 0), `slow`
 (the number itself, for what gently bends a finer pattern: that then costs less),
 operators `+ - * / % ^ < >= == & |`. Patterns too fine for a pixel turn into their

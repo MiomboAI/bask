@@ -131,7 +131,9 @@ edges: `em-field` takes a formula apart at every max, min, abs and step, and say
 between what each part of it stays in a box, eight boxes at a time. So space is
 only cut into small boxes where a surface bends, a wall is found however thin,
 edges are sharp and a flat face is one piece. Every face knows which function
-made it, which is how a cut shows a second material.
+made it, which is how a cut shows a second material. Where two functions meet in an
+arc (`em-field::edge`), that is one surface more, which counts only between the
+lines at which it touches the two.
 What is round has as many sides as a close-up needs, and never more than any lens
 shows (`profile::pieces`).
 A body becomes hollow (`em-geo::hollow`) by its own surface, moved in by the wall. Only

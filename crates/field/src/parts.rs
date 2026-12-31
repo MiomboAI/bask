@@ -106,8 +106,10 @@ impl Graph {
     /// Take the function `n` of a body apart. Its parts are added to those that
     /// there are, up to `most` in all; with no room left a part keeps its edges.
     pub fn apart(&mut self, n: N, parts: &mut Vec<N>, most: usize) -> Made {
-        if let Some(v) = self.constant(n) {
-            return if v < 0.0 { Made::EVERYWHERE } else { Made::NOWHERE };
+        match self.range(n) {
+            [least, _] if least >= 0.0 => return Made::NOWHERE,
+            [_, highest] if highest < 0.0 => return Made::EVERYWHERE,
+            _ => {}
         }
         if parts.len() + 2 <= most {
             if let Some((op, [a, b])) = self.fold(n) {
@@ -130,7 +132,8 @@ impl Graph {
                 return made;
             }
         }
-        Made::of(parts.iter().position(|p| *p == n).unwrap_or_else(|| {
+        let bare = self.bare(n);
+        Made::of(parts.iter().position(|p| self.bare(*p) == bare).unwrap_or_else(|| {
             parts.push(n);
             parts.len() - 1
         }))
@@ -190,6 +193,24 @@ mod tests {
             assert_eq!(made.known(inside, 0), (is[k] < 0.0, 0), "at {:?}", at[k]);
         }
         is.iter().filter(|v| **v < 0.0).count()
+    }
+
+    #[test]
+    fn what_is_there_twice_is_one_part_and_what_has_no_surface_is_none() {
+        let mut g = Graph::sharp();
+        let [x, y, z] = [Input::X, Input::Y, Input::Z].map(|i| g.input(i));
+        let (three, tiny) = (g.k(3.0), g.k(1e-9));
+        let steep = g.mul(x, three);
+        let over = g.bin(Bin::Max, x, steep);
+        let (yy, zz) = (g.mul(y, y), g.mul(z, z));
+        let far = g.sum(yy, zz);
+        let far = g.un(Un::Sqrt, far);
+        let far = g.bin(Bin::Max, far, tiny);
+        let n = g.bin(Bin::Min, far, over);
+        let mut parts = vec![];
+        let made = g.apart(n, &mut parts, 64);
+        assert_eq!(parts.len(), 1, "{made:?}");
+        assert!(agree(&mut g, n, &parts, &made) > 1000);
     }
 
     #[test]

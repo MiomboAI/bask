@@ -233,6 +233,45 @@ mod tests {
         }
     }
 
+    /// How much an arc of radius `r` takes away around a rim `far` out, all the way round, or
+    /// puts into the corner around a foot.
+    fn ring(far: f32, r: f32, foot: bool) -> f32 {
+        let out = if foot { -1.0 } else { 1.0 };
+        2.0 * PI * ((far - out * r) * (1.0 - PI / 4.0) * r * r + out * r * r * r / 6.0)
+    }
+
+    #[test]
+    fn edges_between_two_get_an_arc_of_the_radius_that_is_asked() {
+        let (r, s) = (0.3, 2.0 * (1.0 - 0.3));
+        for (words, want, most) in [
+            ("6,4,6 rmax(len(p.x,p.z)-1,p.y-3,.3)", 3.0 * PI - ring(1.0, r, false), 3000),
+            ("6,4,6 rmin(len(p.x,p.z)-1,p.y-1,.3)", 36.0 + 3.0 * PI + ring(1.0, r, true), 3000),
+            // One upon another: all edges and corners of a cube.
+            ("4,4,4 rmax(rmax(abs(p.x)-1,abs(p.z)-1,.3),abs(p.y-2)-1,.3)", s * s * s + 6.0 * s * s * r + 3.0 * PI * r * r * s + 4.0 / 3.0 * PI * r * r * r, 4000),
+            // A hole with a round rim, and a pocket with a round bottom.
+            ("6,2,6 rmax(1-len(p.x,p.z),p.y-1,.3)", 36.0 - PI - ring(1.0, r, true), 3000),
+            ("6,2,6 p.y-1.5 cut rmin(1-len(p.x,p.z),p.y-.5,.3)", 54.0 - PI + ring(1.0, r, false), 3000),
+            // The upright edges of the post stay sharp.
+            ("6,4,6 rmin(max(abs(p.x)-1,abs(p.z)-1),p.y-1,.3)", 36.0 + 12.0 + (1.0 - PI / 4.0) * r * r * 8.0 + (10.0 / 3.0 - PI) * r * r * r * 2.0, 4000),
+        ] {
+            let m = solid(words);
+            // Round sides have corners, and are flat between them.
+            assert!((volume(&m) / want - 1.0).abs() < 3e-3 && m.tri.len() < most, "{words}: {} of {want}, {} triangles", volume(&m), m.tri.len());
+        }
+        let told = Film::compile("solid 6,4,6 rmax(abs(p.y-1)-.5,len(p.x,p.z)-2,.8)\nvoid").and_then(|f| f.stage(0, Cache::default()).map(|_| ())).unwrap_err();
+        assert!(format!("{told:?}").contains("no room for an arc of that radius: it takes up to 0.5 here"), "{told:?}");
+    }
+
+    #[test]
+    fn a_box_is_nothing_but_its_faces() {
+        let m = solid("6,4,6 boxed(p-(0,1.5,0),(5,3,4))");
+        assert!(m.tri.len() == 12 && (volume(&m) - 60.0).abs() < 1e-3, "{}", m.tri.len());
+        // Its distance over an edge is right as far as anybody rounds it by.
+        let m = solid("6,4,6 boxed(p-(0,1.5,0),(4,2,3))-.5");
+        let want = 24.0 + (8.0 + 12.0 + 6.0) * 2.0 * 0.5 + PI * 0.25 * 9.0 + 4.0 / 3.0 * PI * 0.125;
+        assert!((volume(&m) / want - 1.0).abs() < 1.5e-3, "{} of {want}", volume(&m));
+    }
+
     #[test]
     fn stairs_have_level_treads_and_upright_risers() {
         let m = solid("8,6,4 p.y-floor(p.x+4)*.6-.6");

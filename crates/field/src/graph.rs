@@ -1,7 +1,8 @@
 //! The expression graph: construction, simplification, differentiation.
 
+use crate::edge::Edge;
 use crate::noise;
-use crate::program::{at_point, soft, Inst, Op, Program};
+use crate::program::{arc, at_point, soft, Inst, Op, Program};
 use em_base::hash::Map;
 use em_base::V3;
 use std::collections::HashMap;
@@ -218,6 +219,9 @@ enum Node {
     Sel(N, N, N),
     /// The smaller of two, round where they are closer than the third.
     Soft(N, N, N),
+    /// How far it is from the middle of an arc, by the heights over that and the cosine
+    /// between them.
+    Arc(N, N, N),
     /// x, y, z, width
     Tex(Tex, [N; 4]),
     Out(N, u8),
@@ -229,8 +233,12 @@ pub struct Graph {
     index: Map<Node, N>,
     /// Which nodes depend on a place, and which on a pattern.
     reads: Vec<[bool; 2]>,
+    /// Between what each node stays, as far as that shows from what it is made of.
+    ranges: Vec<[f32; 2]>,
     derivs: HashMap<(N, For), Rc<Map<N, N>>>,
     bends: HashMap<N, Bend>,
+    /// Round edges, by the nodes that are their surfaces.
+    pub(crate) round: HashMap<N, Edge>,
     /// Looked at point by point: there is no footprint to blur anything over.
     sharp: bool,
 }
@@ -301,7 +309,38 @@ impl Graph {
             reads = [reads[0] | of[0], reads[1] | of[1]];
         }
         self.reads.push(reads);
+        self.ranges.push(self.span(n));
         i
+    }
+
+    /// Between what a node stays whose operands are there already.
+    fn span(&self, n: Node) -> [f32; 2] {
+        const ALL: [f32; 2] = [f32::NEG_INFINITY, f32::INFINITY];
+        let span = match n {
+            Node::K(v) => [f32::from_bits(v); 2],
+            Node::Un(Un::Abs | Un::Sqrt | Un::Exp, _) => [0.0, f32::INFINITY],
+            Node::Bin(Bin::Mul, a, b) if a == b => [0.0, f32::INFINITY],
+            Node::Un(Un::Neg, a) => {
+                let [least, most] = self.range(a);
+                [-most, -least]
+            }
+            Node::Bin(op @ (Bin::Add | Bin::Min | Bin::Max), a, b) => {
+                let (a, b) = (self.range(a), self.range(b));
+                [fold2(op, a[0], b[0]), fold2(op, a[1], b[1])]
+            }
+            Node::Bin(Bin::Sub, a, b) => {
+                let (a, b) = (self.range(a), self.range(b));
+                [a[0] - b[1], a[1] - b[0]]
+            }
+            // It is as far from the middle as it is over either surface, or further.
+            Node::Arc(a, b, _) => [self.range(a)[0].max(self.range(b)[0]), f32::INFINITY],
+            _ => ALL,
+        };
+        [0, 1].map(|end| if span[end].is_nan() { ALL[end] } else { span[end] })
+    }
+
+    pub(crate) fn range(&self, n: N) -> [f32; 2] {
+        self.ranges[n.0 as usize]
     }
 
     pub fn k(&mut self, v: f32) -> N {
@@ -468,6 +507,15 @@ impl Graph {
         (!self.patterned(c)).then_some((c, two))
     }
 
+    /// `n` without a factor, which does not change where it is below nothing.
+    pub(crate) fn bare(&mut self, n: N) -> N {
+        match self.split(Bin::Mul, n) {
+            Some((k, rest)) if k > 0.0 => rest,
+            Some((k, rest)) if k < 0.0 => self.un(Un::Neg, rest),
+            _ => n,
+        }
+    }
+
     /// `c > 0 ? a : b`
     pub fn select(&mut self, c: N, a: N, b: N) -> N {
         match self.constant(c) {
@@ -483,6 +531,15 @@ impl Graph {
         match [a, b, k].map(|n| self.constant(n)) {
             [Some(a), Some(b), Some(k)] => self.k(soft(a.into(), b.into(), k.into()).lane(0)),
             _ => self.add(Node::Soft(a, b, k)),
+        }
+    }
+
+    /// How far a place is from the middle of an arc between two surfaces, `a` and `b` being
+    /// its heights over that by the ways these face, and `c` the cosine between the ways.
+    pub(crate) fn arc(&mut self, a: N, b: N, c: N) -> N {
+        match [a, b, c].map(|n| self.constant(n)) {
+            [Some(a), Some(b), Some(c)] => self.k(arc(a.into(), b.into(), c.into()).lane(0)),
+            _ => self.add(Node::Arc(a, b, c)),
         }
     }
 
@@ -625,6 +682,28 @@ impl Graph {
                 let (first, second) = (self.mul(d, share), self.mul(d, rest));
                 let lower = self.mul(first, rest);
                 vec![(a, first), (b, second), (k, self.un(Un::Neg, lower))]
+            }
+            Node::Arc(a, b, c) => {
+                let (upper, one) = (self.bin(Bin::Less, b, a), self.k(1.0));
+                let sides = [upper, self.sub(one, upper)];
+                let [p, q] = self.shares(i, [a, b, c], sides);
+                let turn = self.mul(p, q);
+                let turn = self.mul(turn, i);
+                if what != For::Slope {
+                    let lower = self.mul(d, turn);
+                    return vec![(a, self.mul(d, p)), (b, self.mul(d, q)), (c, self.un(Un::Neg, lower))];
+                }
+                // Straight to the axes: where both slopes are the same it is that one, which
+                // the shares alone would not tell to who has only their bounds.
+                (0..3)
+                    .map(|axis| {
+                        let two = [self.deriv(a, axis), self.deriv(b, axis)];
+                        let (slope, bend) = (self.across(i, [a, b, c], sides, two), self.deriv(c, axis));
+                        let bend = self.mul(turn, bend);
+                        let slope = self.sub(slope, bend);
+                        (self.input(AXES[axis as usize]), self.mul(d, slope))
+                    })
+                    .collect()
             }
             Node::Out(t, k) => {
                 let (kind, p) = self.texture(t);
@@ -841,7 +920,7 @@ impl Graph {
             Node::K(_) | Node::In(_) => vec![],
             Node::Un(_, a) => vec![a],
             Node::Bin(_, a, b) => vec![a, b],
-            Node::Sel(a, b, c) | Node::Soft(a, b, c) => vec![a, b, c],
+            Node::Sel(a, b, c) | Node::Soft(a, b, c) | Node::Arc(a, b, c) => vec![a, b, c],
             Node::Tex(_, p) => p.to_vec(),
             Node::Out(t, _) => vec![t],
         }
@@ -991,6 +1070,7 @@ impl Graph {
                     Node::Bin(b, x, y) => (Op::Bin(b), [r(x), r(y), 0, 0]),
                     Node::Sel(c, a, b) => (Op::Sel, [r(c), r(a), r(b), 0]),
                     Node::Soft(a, b, k) => (Op::Soft, [r(a), r(b), r(k), 0]),
+                    Node::Arc(a, b, c) => (Op::Arc, [r(a), r(b), r(c), 0]),
                     Node::Tex(t, q) => (Op::Tex(t, width[i] as u8), q.map(r)),
                     _ => unreachable!(),
                 }

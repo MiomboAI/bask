@@ -16,6 +16,7 @@ pub(crate) enum Op {
     Mad,
     Sel,
     Soft,
+    Arc,
     /// A noise and how many of its outputs are read.
     Tex(Tex, u8),
 }
@@ -26,7 +27,7 @@ impl Op {
         match self {
             Op::Un(_) => (1, 1),
             Op::Bin(_) => (2, 1),
-            Op::Mad | Op::Sel | Op::Soft => (3, 1),
+            Op::Mad | Op::Sel | Op::Soft | Op::Arc => (3, 1),
             Op::Tex(_, outs) => (4, outs as usize),
         }
     }
@@ -37,6 +38,7 @@ impl Op {
             Op::Un(Un::Exp | Un::Ln | Un::Sin | Un::Cos | Un::Asin | Un::Acos) | Op::Bin(Bin::Pow | Bin::Atan2) => 8.0,
             Op::Un(_) | Op::Bin(_) | Op::Mad | Op::Sel => 1.5,
             Op::Soft => 5.0,
+            Op::Arc => 8.0,
             Op::Tex(Tex::Layers { pattern, octaves, .. }, outs) => {
                 let (least, each, slopes) = match pattern {
                     Pattern::Fbm => (90.0, 65.0, 1.2),
@@ -225,6 +227,21 @@ pub(crate) fn soft(a: Fx8, b: Fx8, k: Fx8) -> Fx8 {
     a.min(b) - near * near * (k * 4.0).max(Fx8::splat(1e-30)).recip()
 }
 
+/// How far a place is from the middle of an arc between two surfaces. By the ways that
+/// these face, `c` being the cosine between them, it is `a` and `b` higher than that. Past
+/// where the arc touches one of them it is as far as it is over that one. This never falls
+/// where `a` or `b` rises, and never rises where `c` does.
+pub(crate) fn arc(a: Fx8, b: Fx8, c: Fx8) -> Fx8 {
+    let (side, both, apart) = (a.max(b), a + b, a - b);
+    // The two ways between those that the surfaces face are at right angles.
+    let (along, across) = (both / (c + 1.0), apart / c.inv().max(Fx8::splat(SAME)));
+    let far = ((both * along + apart * across) * 0.5).sqrt();
+    along.gt(across.abs()).select(far.max(side), side)
+}
+
+/// Surfaces are taken for as far from parallel as this, by 1 less the cosine between them.
+pub(crate) const SAME: f32 = 1e-6;
+
 fn exec(i: &Inst, r: &[Reg], n: usize) {
     let flag = |m: Mx8| m.select(Fx8::one(), Fx8::zero());
     match i.op {
@@ -267,6 +284,7 @@ fn exec(i: &Inst, r: &[Reg], n: usize) {
         Op::Mad => map3(r, i, n, |a, b, c| a.mul_add(b, c)),
         Op::Sel => map3(r, i, n, |c, a, b| c.gt(Fx8::zero()).select(a, b)),
         Op::Soft => map3(r, i, n, soft),
+        Op::Arc => map3(r, i, n, arc),
         Op::Tex(t, outs) => tex(t, outs as usize, i, r, n),
     }
 }
@@ -401,6 +419,19 @@ mod tests {
             assert!(few.iter().zip(&some).all(|(&of, v)| *v == whole[of]), "{few:?}");
         }
         assert!(all.only(&[2]).len() == 1 && all.only(&[0, 1, 2, 3]).len() == all.len());
+    }
+
+    #[test]
+    fn an_arc_has_the_slope_that_its_values_say() {
+        let mut g = Graph::sharp();
+        let [x, y, z] = [Input::X, Input::Y, Input::Z].map(|i| g.input(i));
+        // The cosine goes from -.85 to .95, and the two are on either side of each other.
+        let k = [0.05, 0.3, 0.6].map(|k| g.k(k));
+        let turn = g.mul(z, k[1]);
+        let turn = g.sum(turn, k[0]);
+        let (a, b) = (g.mul(x, k[2]), g.sum(y, z));
+        let arc = g.arc(a, b, turn);
+        assert!(off(&mut g, arc) < 12, "{} of 1200 differ", off(&mut g, arc));
     }
 
     #[test]

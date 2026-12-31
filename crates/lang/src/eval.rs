@@ -105,7 +105,7 @@ pub const FUNCTIONS: &[&str] = &[
     "abs", "floor", "fract", "sqrt", "exp", "ln", "sin", "cos", "tan", "asin", "acos", "atan", "angle", "min", "max", "clamp",
     "mix", "step", "smooth", "pow", "slow", "len", "dot", "cross", "norm", "noise", "fbm", "snoise", "sfbm", "ridge", "eroded", "cells", "crack", "cellid",
     "spots", "scratch", "hash", "osc", "key", "wobble", "rnd", "rgb", "hsv", "gray", "kelvin", "sum", "if", "pick", "smin",
-    "boxed", "limb",
+    "rmin", "rmax", "boxed", "limb",
 ];
 
 /// Those that mix a colour.
@@ -405,6 +405,24 @@ impl Env {
         let r = self.graph.as_mut().unwrap().soft(a, b, k);
         self.lift(r)
     }
+    /// The smaller or the larger of two with an arc of radius `r` for the edge between them.
+    /// Or else the largest radius that there is room for.
+    fn rounded(&mut self, a: S, b: S, r: S, smaller: bool) -> std::result::Result<S, f32> {
+        if let (S::K(a), S::K(b)) = (a, b) {
+            return Ok(S::K(if smaller { a.min(b) } else { a.max(b) }));
+        }
+        let [a, b, radius] = [a, b, r].map(|s| self.node(s));
+        let g = self.graph.as_mut().unwrap();
+        // Two together leave free what is in neither.
+        let [a, b] = [a, b].map(|n| if smaller { g.un(Un::Neg, n) } else { n });
+        let room = g.room(a, b);
+        if matches!(r, S::K(r) if r > room * 1.0001) {
+            return Err(room);
+        }
+        let n = g.round(a, b, radius);
+        let n = if smaller { g.un(Un::Neg, n) } else { n };
+        Ok(self.lift(n))
+    }
     pub fn mul(&mut self, a: S, b: S) -> S {
         self.bin(Bin::Mul, a, b)
     }
@@ -638,6 +656,11 @@ impl Env {
                 let (x, y, k) = (scalar(0)?, scalar(1)?, scalar(2)?);
                 out(self.smin(x, y, k))
             }
+            "rmin" | "rmax" => {
+                need(3, 3)?;
+                let (x, y, r) = (scalar(0)?, scalar(1)?, scalar(2)?);
+                self.rounded(x, y, r, f == "rmin").map_or_else(|room| err(at, format!("no room for an arc of that radius: it takes up to {room} here")), out)
+            }
             "boxed" => {
                 // Signed distance to a box of the given size, centred on 0.
                 need(2, 2)?;
@@ -655,9 +678,12 @@ impl Env {
                     let q = self.mul(q, q);
                     out2 = self.add(out2, q);
                 }
-                let far = self.un(Un::Sqrt, out2);
-                let near = self.bin(Bin::Min, inside, S::K(0.0));
-                out(self.add(far, near))
+                // Over its edges it is no more than three times as far as over the highest
+                // face. How far it is never comes to nothing: so only the faces are a surface.
+                let (far, over) = (self.un(Un::Sqrt, out2), self.mul(inside, S::K(3.0)));
+                let far = self.bin(Bin::Max, far, S::K(1e-9));
+                let over = self.bin(Bin::Max, inside, over);
+                out(self.bin(Bin::Min, far, over))
             }
             "limb" => {
                 // Signed distance to a round limb from `a` to `b` that thins
