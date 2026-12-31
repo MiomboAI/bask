@@ -59,10 +59,10 @@ room until `sound rain 40%` replaces them; `sound none`; `music piano strings ca
 tempo 72`.
 
 `em check film.em` tells what each shot shows. A line with `!` is a mistake: things
-hang in the air, hide or cut through each other; the last line is `ok` when there is
-none. `em look film.em` is a picture of every shot (`--at 1.5,4`: of these seconds;
-`--quick`: a sketch), `em render film.em` the film, `em save film.em a.glb` a model.
-`em help look` lists more.
+hang in the air, hide or cut through each other; it ends with `ok` if there is none.
+`em look film.em` pictures every shot (`--at 1.5,4`: of these seconds;
+`--quick`: sketched), `em render film.em` the film, `em save film.em a.glb` a model.
+`em help look`: more.
 
 More: `em card nature`, `physics`, `scene`, `picture`, `sound`, `modelling`,
 `materials`. `em words` tells of single words from them too: sow fetch swell crowd
