@@ -179,7 +179,7 @@ def _printed say="A" high=1 face=1 most=9 about=0 lean=0 bow=0 w=13 h=20 swell=0
   if about>0
     text say high within most depth .006 serif bold warp ((k+p.z)*sin((p.x+lean*p.y)/k),p.y-bow*p.x^2,(k+p.z)*cos((p.x+lean*p.y)/k)) turn x0/k*57.3 at 0,y0,0
   else
-    text say high within most depth .012 serif bold warp (p.x+lean*p.y,p.y-bow*p.x^2,p.z+swell*(1-(2*(p.x+x0)/w)^2)*(1-(2*(p.y+y0)/h-1)^2)) at x0,y0,0
+    text say high within most depth .012 serif bold warp (p.x+lean*p.y,p.y-bow*p.x^2,p.z+swell*(1-(2*(p.x+lean*p.y+x0)/w)^2)*(1-(2*(p.y-bow*p.x^2+y0)/h-1)^2)) at x0,y0,0
 
 // The paper round a tin. What stands out was rubbed white, the ends are frayed,
 // the beads of the can show through, and so does the seam where it was glued.
@@ -208,7 +208,8 @@ def _can r=3.75 h=11 : tin
 
 // A tin of food with a paper label round it: `tin say "Marlow"` is of that firm,
 // `kind` 0 tomatoes, 1 peas, 2 sweetcorn, 3 beans, 4 peaches and so on up to 9.
-// `plan` 0 to 5 is how the label is laid out, `badge` 1 to 3 what the name stands on.
+// `plan` 0 to 5 is how the label is laid out, `badge` 1 to 3 what the name stands
+// on. All of the label is as large as a tin of that size, `h 5.5` or `r 7`, has room for.
 def tin say="" kind=99 h=11 r=3.75 plan=99 badge=99 : tin
   o = floor(if(kind>98,rnd(10),kind))
   l = floor(if(plan>98,rnd(6),plan))
@@ -226,23 +227,24 @@ def tin say="" kind=99 h=11 r=3.75 plan=99 badge=99 : tin
   // Some have won a medal, some say more on a strip across the foot of the picture.
   medal = if(rnd()<.3,1.5,0)
   strip = rnd()>.62
-  y = h*pick(l,.63,.70,.73,.68,.69,.69)
-  under = y-pick(l,1.05,1.05,1.95,1.08,1.05,1.05)-.1*(g>0)
+  z = min((h-1)/10,r/3.75)
+  y = h*.5+z*pick(l,1.43,2.2,2.53,1.98,2.09,2.09)
+  under = y-z*(pick(l,1.05,1.05,2.25,1.08,1.05,1.05)+.1*(g>0))
   skin = pick(o,#d3281b,#7fb03a,#f3c02a,#b3532a,#f2a03a,#b01a2c,#ccd0d0,#c8742a,#dcb878,#f0922a)
   deep = pick(o,#b01a10,#4f8a26,#dd9a10,#7a2c14,#e0561f,#5c0c18,#223344,#7a3a16,#b08a48,#d9601c)
   _can r h
   group turn -9..9
-    lathe r,.5 r,h-.5 _tinlabel h h-1 r r plan l a a b b c c pic pick(o,0,1,1,1,0,0,4,2,1,0) many pick(o,5,5,7,4,5,3.4,5,6,4.4,5) half pick(o,2.0,2.2,2.2,2.2,2.0,2.2,2.6,2.3,2.2,2.0) ay pick(l,-1.9,-2.2,-1.8,-1.7,-1.9,-1.9) skin skin deep deep stars (o<1) medal medal mx if(strip,2.6,-2.6) my pick(l,-.95,-.8,-1.8,-.7,-.9,-.9) badge g by y-h*.5+.42 bw pick(g,3,3.6,3.4,3.7) bh pick(g,.8,.98,.72,.66) plate if(d1,a,e) rim if(d1,b,a)
-    _printed s if(g,.88,1.35) f if(g,5.0,7.4) about r lean if(l==1|g==2,.18,0) bow if(l==2,.012,if(g==3,.036,0)) color if(g,if(d1,e,a),if(d1,a,b)) y0 y
-    _printed what .60 (f+3)%4 6.6 about r color pick(l,c,a,c,c,a,c) y0 under
-    _printed more .27 2 6 about r color pick(l,c,a,c,c,a,c) y0 under-.50
-    _printed "NET WT 400 g e" .24 2 5 about r color pick(l,a,c,a,a,a,c) y0 .78
-    _printed "Nutrition" .34 0 3 about r color rgb(.03,.03,.035) x0 8.4 y0 h*.5+2.68
+    lathe r,.5 r,h-.5 _tinlabel w r*2.933 h h-1 r r plan l a a b b c c pic pick(o,0,1,1,1,0,0,4,2,1,0) many pick(o,5,5,7,4,5,3.4,5,6,4.4,5) half z*pick(o,2.0,2.2,2.2,2.2,2.0,2.2,2.6,2.3,2.2,2.0) ay z*pick(l,-1.9,-2.2,-1.8,-1.7,-1.9,-1.9) tx r*2.24 ty z*.6 tw z*1.75 th z*2.5 lx -r*2.24 ly z*1.2 lh z*1.9 kx -r*2.24 ky z*-3.2 kw z*1.5 skin skin deep deep stars (o<1) medal z*medal mx z*if(strip,2.6,-2.6) my z*pick(l,-.95,-.8,-1.8,-.7,-.9,-.9) badge g by y-h*.5+z*.42 bw z*pick(g,3,3.6,3.4,3.7) bh z*pick(g,.8,.98,.72,.66) plate if(d1,a,e) rim if(d1,b,a)
+    _printed s z*if(g,.88,1.35) f z*if(g,5.0,7.4) about r lean if(l==1|g==2,.18,0) bow if(l==2,.012,if(g==3,.036,0))/z color if(g,if(d1,e,a),if(d1,a,b)) y0 y
+    _printed what z*.60 (f+3)%4 z*6.6 about r color pick(l,c,a,c,c,a,c) y0 under
+    _printed more z*.27 2 z*6 about r color pick(l,c,a,c,c,a,c) y0 under-z*.50
+    _printed "NET WT 400 g e" z*.24 2 z*5 about r color pick(l,a,c,a,a,a,c) y0 .5+z*.28
+    _printed "Nutrition" z*.34 0 z*3 about r color rgb(.03,.03,.035) x0 r*2.24 y0 h*.5+z*2.68
     if strip
-      extrude -1.5,-.24 1.5,-.24 1.62,0 1.5,.24 -1.5,.24 -1.62,0 height .008 round 0 _ink color e warp ((r+.006+p.y)*sin(p.x/r),1.53-p.z,(r+.006+p.y)*cos(p.x/r))
-      _printed pick(rnd(4),"SINCE 1904","EXTRA FINE","BY HAND","READY TO EAT") .27 0 3 about r+.012 color a y0 1.40
+      extrude -1.5*z,-.24*z 1.5*z,-.24*z 1.62*z,0 1.5*z,.24*z -1.5*z,.24*z -1.62*z,0 height .008 round 0 _ink color e warp ((r+.006+p.y)*sin(p.x/r),.5+z*1.03-p.z,(r+.006+p.y)*cos(p.x/r))
+      _printed pick(rnd(4),"SINCE 1904","EXTRA FINE","BY HAND","READY TO EAT") z*.27 0 z*3 about r+.012 color a y0 .5+z*.9
     if l<1
-      _printed pick(rnd(3),"PICKED & PACKED THE SAME DAY","A FAMILY FIRM SINCE 1904","NOTHING ADDED, NOTHING LOST") .22 2 6.4 about r color a y0 h-1.2
+      _printed pick(rnd(3),"PICKED & PACKED THE SAME DAY","A FAMILY FIRM SINCE 1904","NOTHING ADDED, NOTHING LOST") z*.22 2 z*6.4 about r color a y0 h-.5-z*.7
 
 // The walls of a carton, unrolled from the middle of the front round the corners;
 // the words are on the left and on the back. Where the board was creased or
@@ -265,18 +267,19 @@ mat _board color=rgb(.52,.47,.39) : card
 def _packed s="A" what="B" more="C" net="500 g e" w=13 h=20 d=5 l=0 f=0 g=0 a=white b=red c=black e=red skin=red deep=red pic=0 many=5 : card
   d1 = pick(l,0,1,1,0,1,0)
   swell = .12..0.30
-  y = pick(l,.76,.80,.78,.76,.80,.78)*h
-  extrude -w*.5,-d*.5 -w*.5,d*.5 w*.5,d*.5 w*.5,-d*.5 height h corner .08 round .05 _boxprint w w h h d d line .21 plan l a a b b c c pic pic many many skin skin deep deep half w*pick(pic,.36,.42,.42,.36,.42,.38,.36,.38) ay -h*.20 badge g by y-h*.5+h*.031 bw w*pick(g,.4,.43,.41,.43) bh h*pick(g,.05,.072,.058,.05) plate if(d1,a,e) rim if(d1,b,a) warp (p.x*(1+.010*sin(p.y*.3)),p.y,p.z+if(p.z>0,1,-1)*swell*(1-(2*p.x/w)^2)*(1-(2*p.y/h-1)^2)*smooth(0,d*.4,abs(p.z)))
+  y = pick(l,.745,.80,.78,.76,.80,.78)*h
+  extrude -w*.5,-d*.5 -w*.5,d*.5 w*.5,d*.5 w*.5,-d*.5 height h corner .08 round .05 _boxprint w w h h d d line .21 plan l a a b b c c pic pic many many skin skin deep deep half min(w,h*.78)*pick(pic,.36,.42,.42,.36,.42,.38,.36,.38) ay -h*.20 badge g by y-h*.5+h*.031 bw w*pick(g,.4,.43,.41,.43) bh h*pick(g,.05,.072,.058,.05) plate if(d1,a,e) rim if(d1,b,a) warp (p.x*(1+.010*sin(p.y*.3)),p.y,p.z+if(p.z>0,1,-1)*swell*(1-(2*p.x/w)^2)*(1-(2*p.y/h-1)^2)*smooth(0,d*.4,abs(p.z)))
   // The lid, glued down not quite flat.
   group tilt .4..2.2,0 at 0,h-.01,-d*.5
     box w-.08,.05,d-.12 round .02 _board color mix(if(d1,b,a),a,.08) at 0,0,d*.5
-  group at 0,0,d*.5
+  // As far before the board as that may be from its true shape.
+  group at 0,0,d*.5+h*.0006
     _printed s h*if(g,.066,.095) f w*if(g,.66,.84) lean if(l==1|g==2,.18,0) bow if(l==2,.004,if(g==3,.135*h/w^2,0)) color if(g,if(d1,e,a),if(d1,a,b)) w w h h swell swell y0 y
     _printed what h*.036 (f+3)%4 w*.76 color pick(l,c,a,a,c,a,c) w w h h swell swell y0 y-h*(.068+.012*(g>0))
     _printed more h*.0175 2 w*.7 color pick(l,c,a,a,c,a,c) w w h h swell swell y0 y-h*(.106+.012*(g>0))
     _printed net h*.018 0 w*.4 color pick(l,a,c,a,a,a,c) w w h h swell swell x0 w*.34 y0 h*.03
   if d>4
-    _printed "Nutrition" .34 0 d*.7 color rgb(.03,.03,.035) turn -90 at w*.5,h*.82-.5,0
+    _printed "Nutrition" .34 0 d*.7 color rgb(.03,.03,.035) turn -90 at w*.5*(1+.010*sin(h*.246-.1))+.01,h*.82-.5,0
 
 // Food from a shelf in a carton: `packet say "Fennick"`; `kind` 0 pasta, 1 oats, 2
 // soup, 3 tea, 4 biscuits, 5 nuts, 6 rice, 7 fruit tea. `plan` 0 to 5 is how it is
@@ -317,7 +320,7 @@ def cereal_box say="" kind=99 w=19 h=29 d=6.2 : card
 mat _milkprint w=7 h=20 d=7 : _design x uv.x-d-w*.5 y uv.y-h*.5 tx (w+d)*.5 tw if(uv.x>w+2*d,w*.40,d*.5-.7) ty -1.2 th 3.1 lx if(uv.x>w+2*d,w+d,-(w+d)*.5) lh h*.22 ly -h*.05 kx -(w+d)*.5 kw 1.7 ky -h*.36
   flank = step(w*.5,abs(x))*step(abs(x),w*.5+d)
   z = w*.5+d*.5-abs(x)
-  ear = (abs(z)/(d*.5)-1)+(h-1.7-z*.38-uv.y)/3.4
+  ear = (abs(z)/(d*.5)-1)+(h-d*.236-z*.38-uv.y)/(d*.472)
   bent = flank*smooth(-.03,.0,ear)*smooth(.06,.03,ear)
   crease = smooth(.72,.9,.5+.9*sfbm((x*.5,y*.35,id*30+4),3))
   color = mix(inked*(1+.05*sfbm(p*.4,3)),rgb(.70,.69,.65),max(.35*bent,.5*step(3.2,curve)*smooth(.05,.40,sfbm(p*1.5+id*8,3))))
@@ -349,19 +352,20 @@ def milk_carton say="" kind=99 w=7 d=7.2 h=20 : card
   s = pick(if(say=="",1+rnd(6),0),say,"Alderbeck","Orm Valley","Lowmoor","Hillend","Cowslip Lane","Brackwater")
   f = floor(rnd(4))
   sag = .10..0.22
+  z = min(h/20,w/7)
   group turn -2..2
-    extrude -w*.5,-d*.5 -w*.5,d*.5 w*.5,d*.5 w*.5,-d*.5 height h corner .12 round .04 _milkprint w w h h d d line .18 plan l a a b b c #1c2440 pic 8 half 2.8 ay -5.6 skin b warp (p.x*(1+sag*.12*sin(p.y*.157)),p.y-2.9*(.5+p.z/d)*smooth(h*.80,h-.12,p.y),p.z*(1+sag*.12*sin(p.y*.157)))
-    box w-.02,.04,d/cos(22deg)-.02 round .02 _coated color if(l==3,a,b*1.12) tilt 22,0 at 0,h-1.47,0
-    group tilt 22,0 at 0,h-1.45,0
-      _screwcap at 0,0,1.75
+    extrude -w*.5,-d*.5 -w*.5,d*.5 w*.5,d*.5 w*.5,-d*.5 height h corner .12 round .04 _milkprint w w h h d d line .18 plan l a a b b c #1c2440 pic 8 half 2.8*z ay -h*.28 skin b warp (p.x*(1+sag*.12*sin(p.y*.157)),p.y-.404*d*(.5+p.z/d)*smooth(h*.80,h-.12,p.y),p.z*(1+sag*.12*sin(p.y*.157)))
+    box w-.02,.04,d/cos(22deg)-.02 round .02 _coated color if(l==3,a,b*1.12) tilt 22,0 at 0,h-d*.202-.02,0
+    group tilt 22,0 at 0,h-d*.202,0
+      _screwcap 1.38*z 1.5*z at 0,0,d*.243
       // The seam across, folded back.
-      box w-.12,.07,1.05 round .03 _coated color a tilt -3,0 at 0,.02,-.65
-      box w-.12,.05,.10 round .02 _coated color rgb(.60,.60,.58) at 0,.03,-.12
+      box w-.12,.07,1.05*z round .03 _coated color a tilt -3,0 at 0,.02,-.65*z
+      box w-.12,.05,.10 round .02 _coated color rgb(.60,.60,.58) at 0,.03,-.12*z
     group at 0,0,d*.5+sag*.4+.02
-      _printed s .85 f w*.84 color if(l==3,b,a) y0 h*.70
-      _printed "milk" 1.9 0 w*.8 color if(l==3,b,a) y0 h*.565
-      _printed pick(o,"whole","semi-skimmed","skimmed","whole, organic","lactose free") .50 2 w*.8 color if(l==3,b,a) y0 h*.525
-      _printed "1 L e" .55 0 2 color pick(l,b,b,b,a,a) x0 w*.32 y0 .7
+      _printed s .85*z f w*.84 color if(l==3,b,a) y0 h*.70
+      _printed "milk" 1.9*z 0 w*.8 color if(l==3,b,a) y0 h*.565
+      _printed pick(o,"whole","semi-skimmed","skimmed","whole, organic","lactose free") .50*z 2 w*.8 color if(l==3,b,a) y0 h*.525
+      _printed "1 L e" .55*z 0 2 color pick(l,b,b,b,a,a) x0 w*.32 y0 .7*z
 
 // A label stuck on glass, with a hem in the colour of its small print.
 mat _jarlabel w=8 h=5 : _design x uv.x y -uv.y w w h h
@@ -408,17 +412,19 @@ def jam_jar say="" kind=99 r=3.4 h=11.5 full=.80..0.92 : glass
   lift = .0..0.16
   corner = if(rnd()>.5,1,-1)
   y = h*pick(l,.335,.0,.365,.335,.35)
+  z = min(h/11.5,r/3.4)
   // How high the jam stands, and never above the shoulder.
   top = min(full/.86,1)
-  lathe 0,.35 r*.80,.30 r*.86,0 r*.95,.08 r,.7 r,h*.70 r*.985,h*.75 r*.90,h*.815 r*.86,h*.835 r*.86,h*.97 r*.80,h*.97 shell .24 smooth
-  lathe 0,.62 r*.78,.60 r-.42,.85 r-.26,1.3 r-.26,h*.70*top r*.985-.26,h*.745*top 0,h*.745*top+.05 _preserve color jam round .1
+  // Its wall is straight where the label is: a curve through few points bulges.
+  lathe 0,.35*z r*.80,.30*z r*.86,0 r*.95,.08*z r,.7*z r,h*.12 r,h*.13 r,h*.65 r,h*.70 r*.985,h*.75 r*.90,h*.815 r*.86,h*.835 r*.86,h*.97 r*.80,h*.97 shell .24 smooth
+  lathe 0,.62*z r*.78,.60*z r-.42,.85*z r-.26,1.3*z r-.26,h*.70*top r*.985-.26,h*.745*top 0,h*.745*top+.05 _preserve color jam round .1
   _twistlid r*.90 1.55 color pick(rnd(4),b,rgb(.72,.70,.64),rgb(.55,.40,.12),b) at 0,h*.865,0
   group turn -14..14 tilt 0,-1.2..1.2 at 0,h*.13+rnd(-.12,.12),0
     // Paper cut to size and laid round; one corner has come loose.
-    extrude -r*1.25,-h*.25 r*1.25,-h*.25 r*1.25,h*.25 -r*1.25,h*.25 height .012 corner .35 round 0 _jarlabel h h*.5 w r*2.5 plan l a a b b c c pic pick(o,0,7,1,0,8,1) many 3.2 pips (o<1) half h*.115 ay -h*.105 skin skin deep deep line .17 tx 90 lx 90 kx 90 badge g by y-h*.25+.29 bw r*.87 bh pick(g,.5,.68,.52) plate if(d1,a,e) rim if(d1,b,a) warp ((r+.03+p.y+lift*smooth(.80,1.05,corner*p.x/r*.4+p.z/h*2))*sin(p.x/r),h*.25-p.z,(r+.03+p.y+lift*smooth(.80,1.05,corner*p.x/r*.4+p.z/h*2))*cos(p.x/r))
-    _printed s if(g,.60,.78) f if(g,r*1.2,r*2.05) about r+.052 lean .18*(g==2) color if(g,if(d1,e,a),if(d1,a,b)) y0 y
-    _printed what .38 pick(f,2,2,0,2) r*2 about r+.052 color pick(l,c,a,c,c,a) y0 y-pick(l,.74,.74,1.22,.74,.74)-.16*step(.5,g)
-    _printed "340 g e" .20 2 2 about r+.052 color a x0 r*.95 y0 .16
+    extrude -r*1.25,-h*.25 r*1.25,-h*.25 r*1.25,h*.25 -r*1.25,h*.25 height .012 corner .35 round 0 _jarlabel h h*.5 w r*2.5 plan l a a b b c c pic pick(o,0,7,1,0,8,1) many 3.2 pips (o<1) half h*.115 ay -h*.105 skin skin deep deep line .17 tx 90 lx 90 kx 90 badge g by y-h*.25+.29*z bw r*.87 bh z*pick(g,.5,.68,.52) plate if(d1,a,e) rim if(d1,b,a) warp ((r+.03+p.y+lift*smooth(.80,1.05,corner*p.x/r*.4+p.z/h*2))*sin(p.x/r),h*.25-p.z,(r+.03+p.y+lift*smooth(.80,1.05,corner*p.x/r*.4+p.z/h*2))*cos(p.x/r))
+    _printed s z*if(g,.60,.78) f if(g,r*1.2,r*2.05) about r+.052 lean .18*(g==2) color if(g,if(d1,e,a),if(d1,a,b)) y0 y
+    _printed what z*.38 pick(f,2,2,0,2) r*2 about r+.052 color pick(l,c,a,c,c,a) y0 y-z*(pick(l,.74,.74,1.22,.74,.74)+.16*step(.5,g))
+    _printed "340 g e" z*.20 2 2 about r+.052 color a x0 r*.95 y0 z*.16
 
 // What fills a jar of spice: flakes or seeds, `bits` to the centimetre, or a
 // powder, which has no `gaps`, pressed against the glass.
@@ -460,20 +466,22 @@ def spice_jar say="" kind=99 w=4.3 h=10.4 full=.5..0.96 : glass
   dust = pick(o,rgb(.46,.14,.045),rgb(.44,.38,.18),rgb(.66,.36,.04),rgb(.085,.065,.050),rgb(.62,.47,.25),rgb(.33,.33,.18),rgb(.46,.32,.15),rgb(.50,.13,.05),rgb(.38,.23,.13),rgb(.36,.38,.19))
   bits = pick(o,14,5,14,3.2,14,6.5,6,4.5,14,3.4)
   gaps = pick(o,0,1,0,1,0,1,1,1,0,1)
-  high = (h-2.8)*full
-  box w,h-2.3,w round .45
-  box w-.36,h-2.75,w-.36 round .32 air at 0,.30,0
+  // The cap and the label are as large as such a jar has room for.
+  z = min(h/10.4,w/4.3)
+  high = (h-.45-z*2.35)*full
+  box w,h-z*2.3,w round .45
+  box w-.36,h-.45-z*2.3,w-.36 round .32 air at 0,.30,0
   box w-.38,high,w-.38 round .30 _spice color dust bits bits gaps gaps at 0,.31,0 warp (p.x,p.y+smooth(high*.8,high,p.y)*(.35*p.x*snoise((full*99,1,2))+.25*sfbm((p.x*.7,p.z*.7,full*50),2)),p.z)
-  group at 0,h-2.32,0
-    box w+.04,1.66,w+.04 round .22 plastic color tone
-    box w+.04,.68,w+.04 round .24 plastic color tone at 0,1.64,0
-    box 1.5,.22,.16 round .06 plastic color tone at 0,1.62,w*.5
-  group tilt 0,-1.6..1.6 at 0,h*.17+rnd(-.2,.2),w*.5+.006
-    box w-.62,3.9,.012 round 0 _tag h 3.9 w w-.62 hue tone line .16
+  group at 0,h-z*2.32,0
+    box w+.04,z*1.66,w+.04 round z*.22 plastic color tone
+    box w+.04,z*.68,w+.04 round z*.24 plastic color tone at 0,z*1.64,0
+    box z*1.5,z*.22,z*.16 round z*.06 plastic color tone at 0,z*1.62,w*.5
+  group tilt 0,-1.6..1.6 at 0,h*.17+z*rnd(-.2,.2),w*.5+.006
+    box w-.62,z*3.9,.012 round 0 _tag h z*3.9 w w-.62 hue tone line .16
     group at 0,0,.010
-      _printed firm .32 1 2.2 color rgb(.79,.78,.73) y0 3.26
-      _printed what .46 1 w-.95 color rgb(.05,.05,.055) y0 1.05
-      _printed how .19 2 w-1.0 color rgb(.05,.05,.055) y0 .68
-      _printed pick(rnd(3),"38 g e","45 g e","21 g e") .17 0 1 color rgb(.05,.05,.055) y0 .12
+      _printed firm z*.32 1 z*2.2 color rgb(.79,.78,.73) y0 z*3.26
+      _printed what z*.46 1 w-.95 color rgb(.05,.05,.055) y0 z*1.05
+      _printed how z*.19 2 w-1.0 color rgb(.05,.05,.055) y0 z*.68
+      _printed pick(rnd(3),"38 g e","45 g e","21 g e") z*.17 0 1 color rgb(.05,.05,.055) y0 z*.12
   group turn -90 tilt 0,-1..1 at w*.5+.006,h*.17,0
-    box w-.7,4.6,.012 round 0 _tag h 4.6 w w-.7 wordy 1 line .15
+    box w-.7,z*4.6,.012 round 0 _tag h z*4.6 w w-.7 wordy 1 line .15

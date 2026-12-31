@@ -62,11 +62,11 @@ def _standing h=22 w=3 d=15 say="A" by="B" more="C" firm="D" f=0 l=0 a=navy b=re
   head = pick(l,ona,onb,onb,ona,ona,ona)
   foot = pick(l,ona,ona,onb,ona,ona,onb)
   back = d*.5-.42+belly+.03
-  group tilt 0,0,-90 at 0,mid,back
-    _printed say say high high face f most room color title gloss shine y0 if(w>3.1,-high*.25,-high*.5)
-  if w>3.1
-    group tilt 0,0,-90 at -high*.52,mid,back
-      _printed more min(w*.14,.42) 2 room*.8 color title gloss shine y0 -.5
+  // Along the back, and bent as that is.
+  group tilt 0,0,-90 at -w*.44,mid,back-belly
+    _printed say say high high face f most room w 999 h w*.88 swell belly color title gloss shine y0 w*.44-high*if(w>3.1,.25,.5)
+    if w>3.1
+      _printed more min(w*.14,.42) 2 room*.8 w 999 h w*.88 swell belly color title gloss shine y0 w*.44-high*.52-.5
   if w>1.7
     text firm .24 within w*.8 depth .012 serif _ink gloss shine color foot warp (p.x,p.y,p.z-belly*(p.x/w/.44)^2) at 0,h*.028,back
   if w>2
@@ -280,10 +280,11 @@ def receipt say="" w=7.9 h=16..24 : paper
 
 // The leaf of a month: fine lines between seven days across and six weeks down.
 mat _month w=30 h=21 e=red : paper
-  gx = (uv.x-1.2)/((w-2.4)/7)
-  gy = (uv.y-1.2)/((h-5.6)/6)
+  z = min(w/29.7,h/21)
+  gx = (uv.x-1.2*z)/((w-2.4*z)/7)
+  gy = (uv.y-1.2*z)/((h-5.6*z)/6)
   inside = step(0,gx)*step(gx,7)*step(0,gy)*step(gy,6)
-  rules = inside*max(step(abs(fract(gy+.5)-.5)*(h-5.6)/6,.02),.5*step(abs(fract(gx+.5)-.5)*(w-2.4)/7,.014))
+  rules = inside*max(step(abs(fract(gy+.5)-.5)*(h-5.6*z)/6,.02),.5*step(abs(fract(gx+.5)-.5)*(w-2.4*z)/7,.014))
   color = mix(rgb(.78,.77,.73),e,.10*step(5,gx)*inside)*(1+.02*sfbm(p*3,2))
   color = mix(color,rgb(.30,.30,.32),.7*rules)
   rough = .55
@@ -296,7 +297,8 @@ mat _month w=30 h=21 e=red : paper
 def calendar say="" kind=99 w=29.7 h=21 : paper
   m = floor(if(kind>98,rnd(12),kind))
   first = floor(rnd(7))
-  curl = .8..2.2
+  z = min(w/29.7,h/21)
+  curl = z*.8..2.2
   e = pick(rnd(4),#a81c1c,#1c4a78,#2a5a3a,#8a4a12)
   s = pick(if(say=="",1+m,0),say,"JANUARY","FEBRUARY","MARCH","APRIL","MAY","JUNE","JULY","AUGUST","SEPTEMBER","OCTOBER","NOVEMBER","DECEMBER")
   // The nail, and the leaves to come behind this one.
@@ -304,29 +306,29 @@ def calendar say="" kind=99 w=29.7 h=21 : paper
   cyl .26 .10 round .04 steel tilt 90,0 at 0,h*2-.75,1.05
   for i 3
     box w,h,.02 round 0 paper color rgb(.70,.69,.65) at rnd(-.06,.06),rnd(-.10,.0),.12+.06*i warp (p.x,p.y,p.z+curl*(.7+.12*i)*smooth(h*.9,0,p.y)^2)
-  box w,h,.03 round 0 _photo w w h h kind floor(rnd(4)) along rnd(9) margin 1.6 at 0,h,.34
+  box w,h,.03 round 0 _photo w w h h kind floor(rnd(4)) along rnd(9) margin 1.6*z at 0,h,.34
   box w,h,.02 round 0 _month w w h h e e at 0,0,.34 warp (p.x,p.y,p.z+curl*smooth(h*.9,0,p.y)^2)
-  _hung s 1.15 0 0 h-2.2 h curl color e
+  _hung s 1.15*z 0 0 h-2.2*z h curl most w-2.4*z color e
   for i 7
-    _hung pick(i,"MON","TUE","WED","THU","FRI","SAT","SUN") .34 2 -w*.5+1.2+(i+.5)*(w-2.4)/7 h-3.9 h curl color rgb(.2,.2,.22)
+    _hung pick(i,"MON","TUE","WED","THU","FRI","SAT","SUN") .34*z 2 -w*.5+1.2*z+(i+.5)*(w-2.4*z)/7 h-3.9*z h curl color rgb(.2,.2,.22)
   days = pick(m,31,28,31,30,31,30,31,31,30,31,30,31)
   for i days
-    x = -w*.5+1.2+((i+first)%7+.22)*(w-2.4)/7
-    y = .85+(5.62-floor((i+first)/7))*(h-5.6)/6
-    _hung pick(i,"1","2","3","4","5","6","7","8","9","10","11","12","13","14","15","16","17","18","19","20","21","22","23","24","25","26","27","28","29","30","31") .62 2 x y h curl color if((i+first)%7>4.5,e,rgb(.12,.12,.14))
+    x = -w*.5+1.2*z+((i+first)%7+.22)*(w-2.4*z)/7
+    y = .85*z+(5.62-floor((i+first)/7))*(h-5.6*z)/6
+    _hung pick(i,"1","2","3","4","5","6","7","8","9","10","11","12","13","14","15","16","17","18","19","20","21","22","23","24","25","26","27","28","29","30","31") .62*z 2 x y h curl color if((i+first)%7>4.5,e,rgb(.12,.12,.14))
   // Round one of them, in two goes of the pen.
   i = floor(rnd(28))
-  x = -w*.5+1.2+((i+first)%7+.22)*(w-2.4)/7
-  y = 1.15+(5.62-floor((i+first)/7))*(h-5.6)/6
-  tube x+(.80+.10*u)*cos(u*7.4+1),y+(.58+.09*u)*sin(u*7.4+1),.376 radius .035 _ink color rgb(.62,.03,.03) gloss .1 warp (p.x,p.y,p.z+curl*smooth(h*.9,0,p.y)^2)
+  x = -w*.5+1.2*z+((i+first)%7+.22)*(w-2.4*z)/7
+  y = 1.15*z+(5.62-floor((i+first)/7))*(h-5.6*z)/6
+  tube x+z*(.80+.10*u)*cos(u*7.4+1),y+z*(.58+.09*u)*sin(u*7.4+1),.376 radius .035*z _ink color rgb(.62,.03,.03) gloss .1 warp (p.x,p.y,p.z+curl*smooth(h*.9,0,p.y)^2)
 
 // A line on a leaf that hangs, and swings out towards its foot.
-def _hung say="A" high=1 face=0 x0=0 y0=0 h=21 curl=1 : _ink gloss .3
+def _hung say="A" high=1 face=0 x0=0 y0=0 h=21 curl=1 most=99 : _ink gloss .3
   serif = face%2
   bold = step(face,1.5)
   foot = curl*smooth(h*.9,0,y0)^2
   head = curl*smooth(h*.9,0,y0+high)^2
-  text say high depth .008 serif bold tilt (head-foot)/high*57.3,0 at x0,y0,.378+foot
+  text say high within most depth .008 serif bold tilt (head-foot)/high*57.3,0 at x0,y0,.378+foot
 
 // One side of a folded leaflet, a photograph over a block of colour.
 mat _leaf w=9.9 h=21 kind=0 along=0 b=navy : _view x uv.x-w*.5 y uv.y-h*.70 w w h h*.60 kind kind along along
