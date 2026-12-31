@@ -6,11 +6,16 @@
 //! found out which are one; every solid is closed then, and turned so that all
 //! of it faces outwards.
 
+use crate::groups::Groups;
 use crate::mend::Net;
 use crate::wide::{dot, normal, six_volumes, wide};
 use em_base::{Aabb, Xf, V3};
 use em_geo::Mesh;
 use std::ops::Range;
+
+/// A gap between solids that are joined is a crack if it is thinner than this, cm: a pin
+/// fills its hole, but both are round by corners, and these stand at different places.
+pub const CRACK: f64 = 1e-3;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Body {
@@ -92,6 +97,28 @@ impl Body {
             }
         }
         (places, at)
+    }
+
+    /// Which solid each triangle belongs to, and how many there are. They are told by
+    /// their corners, of which no two solids have one in common.
+    pub fn solids(&self) -> (Vec<u32>, usize) {
+        let mut groups = Groups::new(self.p.len());
+        let one = |i: u32| self.one[i as usize];
+        self.tri.iter().for_each(|t| {
+            groups.unite(one(t[0]), one(t[1]));
+            groups.unite(one(t[0]), one(t[2]));
+        });
+        let mut number = vec![u32::MAX; self.p.len()];
+        let mut many = 0;
+        let of = self.tri.iter().map(|t| {
+            let n = &mut number[groups.first(one(t[0])) as usize];
+            if *n == u32::MAX {
+                *n = many;
+                many += 1;
+            }
+            *n
+        });
+        (of.collect(), many as usize)
     }
 
     /// Volume, if it is closed, and surface.

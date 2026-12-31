@@ -24,10 +24,14 @@ use net::Net;
 use pieces::{next, Skin};
 use smooth::Smooth;
 use std::f64::consts::TAU;
+use surface::{across, Outline, Round, Surface};
 
 /// The cosine of the angle by which a line turns at a corner: more than that of
 /// anything round, which has eight steps at least.
 const CORNER: f64 = 0.6;
+/// Into so many parts the way around a hole is divided to tell whether there is wall on
+/// all of it.
+const PARTS: u32 = 12;
 
 #[derive(Default)]
 pub struct Solid {
@@ -90,6 +94,34 @@ impl Solid {
         };
         Sheet::Net(Net::between(edges.iter().map(side).collect()))
     }
+}
+
+/// How wide the round holes of a body are that go straight on, and which of them each
+/// triangle is on, `LONE` if none.
+pub fn holes(body: &Body) -> (Vec<f64>, Vec<u32>) {
+    let faces = Faces::of(&Skin::of(body));
+    let wide = |sheet: &Sheet| match sheet {
+        Sheet::Told(Surface::Round(Round { hollow: true, outline: Outline::Line { up, far }, .. })) if up[1].abs() < 1e-3 => Some(2.0 * (far / up[0]).abs()),
+        _ => None,
+    };
+    let wide: Vec<Option<f64>> = faces.sheets.iter().map(wide).collect();
+    // One that is only a part of the way around rounds an inner corner.
+    let mut around = vec![0u32; wide.len()];
+    for (t, &f) in body.tri.iter().zip(&faces.of) {
+        if let (Some(_), Sheet::Told(Surface::Round(r))) = (wide[f as usize], &faces.sheets[f as usize]) {
+            let [x, y] = across(r.axis);
+            let n = normal(t.map(|i| crate::wide::wide(body.p[i as usize])));
+            let turn = dot(n, y).atan2(dot(n, x)).rem_euclid(TAU) / TAU;
+            around[f as usize] |= 1 << ((turn * PARTS as f64) as u32).min(PARTS - 1);
+        }
+    }
+    let mut number = vec![LONE; wide.len()];
+    let mut all = vec![];
+    for (f, w) in wide.into_iter().enumerate().filter(|(f, _)| around[*f].count_ones() + 1 >= PARTS) {
+        number[f] = all.len() as u32;
+        all.extend(w);
+    }
+    (all, faces.of.iter().map(|f| number[*f as usize]).collect())
 }
 
 /// The sides of triangles between two faces.

@@ -3,7 +3,6 @@
 //! does not show that; what adds up their volumes finds too much.
 
 use crate::body::Body;
-use crate::groups::Groups;
 use crate::lines::{Crossing, Lines};
 use crate::wide::{sub, wide, W3};
 use em_base::{Xf, V3};
@@ -76,7 +75,7 @@ fn laid(wide: f64, deep: f64, grain: f64) -> (f64, [usize; 2]) {
 /// How many solids of a body have some of another within them for longer than `touch`
 /// along one of the lines.
 fn stand(body: &Body, lines: &Lines, touch: f64) -> usize {
-    let (solid, many) = solids(body);
+    let (solid, many) = body.solids();
     let mut stands = vec![false; many];
     for line in lines.each() {
         // Within which it is, and how many times.
@@ -95,28 +94,6 @@ fn stand(body: &Body, lines: &Lines, touch: f64) -> usize {
         }
     }
     stands.into_iter().filter(|s| *s).count()
-}
-
-/// Which solid each triangle of a body belongs to, and how many there are. They are
-/// told by their corners, of which no two solids have one in common.
-fn solids(body: &Body) -> (Vec<u32>, usize) {
-    let mut groups = Groups::new(body.p.len());
-    let one = |i: u32| body.one[i as usize];
-    body.tri.iter().for_each(|t| {
-        groups.unite(one(t[0]), one(t[1]));
-        groups.unite(one(t[0]), one(t[2]));
-    });
-    let mut number = vec![u32::MAX; body.p.len()];
-    let mut many = 0;
-    let of = body.tri.iter().map(|t| {
-        let n = &mut number[groups.first(one(t[0])) as usize];
-        if *n == u32::MAX {
-            *n = many;
-            many += 1;
-        }
-        *n
-    });
-    (of.collect(), many as usize)
 }
 
 #[cfg(test)]

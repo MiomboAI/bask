@@ -7,16 +7,12 @@ use crate::unite::united;
 use em_base::par;
 use em_body::curve::{near, thickness, Curve, Step, P2};
 use em_body::wide::W3;
-use em_body::Body;
+use em_body::{Body, CRACK};
 use std::collections::{HashMap, HashSet};
 
 /// Digits behind the point of a millimetre in a drawing: a line may be that far
 /// off anyway.
 pub const DIGITS: usize = 3;
-/// A gap within a thing is a crack if it is thinner than this, cm, and than this part of
-/// the thing: a pin fills its hole, but both are round by corners, and these stand at
-/// different places.
-const CRACK: f64 = 1e-3;
 
 pub struct Cut {
     /// What the model is called.
@@ -43,6 +39,7 @@ impl Cut {
             let near = near(size);
             let (sheets, solids) = outlines(part, body, at, near);
             let solids = united(solids, near);
+            // In what is small a crack is thinner still.
             let whole = solids.iter().filter(|l| !(-CRACK * size.min(1.0)..0.0).contains(&thickness(l)));
             let curves = sheets.iter().filter_map(|l| Curve::through(l, false, near)).chain(whole.filter_map(|l| Curve::through(l, true, near)));
             Section { name: part.name.clone(), curves: curves.collect() }

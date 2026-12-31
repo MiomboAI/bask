@@ -15,7 +15,7 @@ error, **how photographic** the result looks, and **tokens** an author spends.
 | `em-base` | vectors, 8-wide SIMD, hashing, sampling, colour, threads, packed PNG | everything else |
 | `em-field` | expressions over a point -> optimised 8-wide programs, noise, exact gradients, what a program stays between in a box; fields given on a net | geometry, light |
 | `em-geo` | mesh generators, implicit surfaces, displacement, ray tracing | materials, light |
-| `em-body` | meshes -> closed solids that face outwards, and their true faces, flat, round and smooth, with the lines between them; what of them is there more than once | materials, scenes, formats of files |
+| `em-body` | meshes -> closed solids that face outwards, and their true faces, flat, round and smooth, with the lines between them; what of them is there more than once; what of a thing cannot be made | materials, scenes, formats of files |
 | `em-sim` | things that move by physics, baked in fixed ticks: distance to meshes, rigid bodies, poured liquid (thread, coil, film, drips, what soaks in, skin), liquid in vessels (waves, swirl, bubbles, fizz) and bodies in it (buoyancy, splashes), steam and smoke (air on a net, motes, the fog they make), cloth | materials, light, the language |
 | `em-type` | lettering: two faces drawn with a pen from one skeleton, optical spacing, clean outlines | everything else |
 | `em-scene` | plain data handed from language to renderer: items, materials, lights, camera, look, titles | how it is made or used |
@@ -697,6 +697,15 @@ its own, and what is inside out is turned round.
 Solids of one body that stand in each other, as the spokes of a wheel end within its
 rim, are not joined. `lines` go through it side by side and tell where each goes in and
 out, and along them `overlap` counts how much is there more than once.
+
+`making` tells what about a thing cannot be made or will break. The same lines go through
+it along all three axes, .15 mm apart or closer, and leave `spans` of matter with a face
+at both ends. A short one is a wall that may be too thin (`thick`), between two there may
+be a gap that is too narrow (`gaps`), what begins over nothing may `hang`, and where two
+solids have a span in common they hold together or else come `apart`. The lines only find
+a place: how thick or wide it is there is measured between the two faces, so it does not
+depend on where they go. `holes` are true faces that are round, and `corners` edges from
+which a ray finds no way out for a cutter.
 
 A `Solid` has the true faces of a body. A mesh does not say them, so they are found
 again: `pieces` puts together the triangles in one plane, and `faces` looks among those
