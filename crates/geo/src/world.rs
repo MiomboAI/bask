@@ -1,5 +1,7 @@
 //! Shapes, their placement, and scene-level ray queries.
 
+mod pairs;
+
 use crate::bvh::{Bvh8, Lines, Moving, Ray, Rays};
 use crate::contact::{vertices, Vertex};
 use crate::mesh::Mesh;
@@ -137,10 +139,11 @@ fn packet(mesh: &Mesh, id: &[u32; 8], s: f32) -> [V3x8; 3] {
 
 impl Index {
     fn new(mesh: &Mesh) -> Index {
-        let boxes = batched(mesh.tri.len(), Aabb::EMPTY, |t| around(mesh, t));
-        let mut ids = Vec::with_capacity(boxes.len() / 4 + 1);
-        let bvh = Bvh8::build(&boxes, 8, |leaf| {
-            ids.push(std::array::from_fn(|i| leaf.get(i).copied().unwrap_or(VACANT)));
+        let (boxes, inside, leaf) = pairs::sorted(mesh);
+        let mut ids = Vec::with_capacity(boxes.len() * 2 / leaf + 1);
+        let bvh = Bvh8::build(&boxes, leaf, |some| {
+            let mut all = some.iter().flat_map(|&k| inside[k as usize]).filter(|&t| t != VACANT);
+            ids.push(std::array::from_fn(|_| all.next().unwrap_or(VACANT)));
             ids.len() as u32 - 1
         });
         Index::filled(mesh, ids, bvh)
