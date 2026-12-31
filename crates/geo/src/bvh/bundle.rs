@@ -42,6 +42,19 @@ impl Rays {
         near.le(far * GRAZE)
     }
 
+    /// Lanes whose rays come through a box, reusing precomputed `1 / d` from a
+    /// bundle `Hull` where every active lane already has `|d| >= 1e-12`.
+    #[inline(always)]
+    pub(crate) fn meet_inv(&self, b: &Aabb, inv: &V3x8) -> Mx8 {
+        let (mut near, mut far) = (self.tmin, self.tmax);
+        let axes = [(self.o.x, inv.x), (self.o.y, inv.y), (self.o.z, inv.z)];
+        for (k, (o, inv)) in axes.into_iter().enumerate() {
+            let (a, b) = ((Fx8::splat(b.lo[k]) - o) * inv, (Fx8::splat(b.hi[k]) - o) * inv);
+            (near, far) = (near.max(a.min(b)), far.min(a.max(b)));
+        }
+        self.lanes() & near.le(far * GRAZE)
+    }
+
     /// How far from their starts they come closest to each other, by least
     /// squares.
     #[inline(always)]
@@ -106,6 +119,13 @@ impl Hull {
         {
             return None;
         }
+        let one = V3x8::one();
+        let each = V3x8::new(one.x / r.d.x, one.y / r.d.y, one.z / r.d.z);
+        // Since all active lanes share a non-zero sign per axis, `1 / d` is
+        // strictly decreasing so its extrema are the exact reciprocals of `d`'s.
+        let [ix_hi, ix_lo] = span(each.x, lanes);
+        let [iy_hi, iy_lo] = span(each.y, lanes);
+        let [iz_hi, iz_lo] = span(each.z, lanes);
         let ow = r.o + r.d * waist;
         let [ox0, ox1] = span(ow.x, lanes);
         let [oy0, oy1] = span(ow.y, lanes);
@@ -122,16 +142,15 @@ impl Hull {
             Fx8::splat(if by { oy1 } else { oy0 }),
             Fx8::splat(if bz { oz1 } else { oz0 }),
         );
-        let inv_hi = V3x8::new(Fx8::splat(1.0 / dx1), Fx8::splat(1.0 / dy1), Fx8::splat(1.0 / dz1));
-        let inv_lo = V3x8::new(Fx8::splat(1.0 / dx0), Fx8::splat(1.0 / dy0), Fx8::splat(1.0 / dz0));
-        let one = V3x8::one();
+        let inv_hi = V3x8::new(Fx8::splat(ix_hi), Fx8::splat(iy_hi), Fx8::splat(iz_hi));
+        let inv_lo = V3x8::new(Fx8::splat(ix_lo), Fx8::splat(iy_lo), Fx8::splat(iz_lo));
         Some(Hull {
             waist,
             inv: [inv_hi, inv_lo],
             from: [first, last],
             near: [bx as usize, 2 + by as usize, 4 + bz as usize],
             tmin: Fx8::splat(span(r.tmin, lanes)[0] - waist),
-            each: V3x8::new(one.x / r.d.x, one.y / r.d.y, one.z / r.d.z),
+            each,
             o: r.o,
         })
     }
@@ -191,10 +210,12 @@ impl Bvh8 {
             leaf(k, lanes, rays);
             true
         })
+        .map(|(steps, _)| steps)
     }
 
     /// As `walk_together`, recomputing the bundle's `tmax` bound only when
-    /// `leaf` reports that at least one lane was shortened.
+    /// `leaf` reports that at least one lane was shortened, and returning the
+    /// bundle's precomputed per-lane `1 / d` alongside the step count.
     #[inline(always)]
     pub(crate) fn walk_bundle(
         &self,
@@ -202,7 +223,7 @@ impl Bvh8 {
         waist: f32,
         soon: impl Fn(u32),
         leaf: impl FnMut(u32, Mx8, &mut Rays) -> bool,
-    ) -> Option<u32> {
+    ) -> Option<(u32, V3x8)> {
         self.visit_bundle(rays, waist, |_, b| b, soon, leaf)
     }
 
@@ -214,7 +235,7 @@ impl Bvh8 {
         side: impl Fn(usize, Fx8) -> Fx8,
         soon: impl Fn(u32),
         mut leaf: impl FnMut(u32, Mx8, &mut Rays) -> bool,
-    ) -> Option<u32> {
+    ) -> Option<(u32, V3x8)> {
         let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch(&self.nodes[c as usize]) };
         let hull = Hull::new(rays, waist)?;
         let mut steps = 0;
@@ -248,7 +269,7 @@ impl Bvh8 {
                 stack.sink(base, |a, b| a.1 > b.1);
             }
         }
-        Some(steps)
+        Some((steps, hull.each))
     }
 }
 
@@ -272,11 +293,51 @@ mod tests {
         let mut r2 = r1;
         let (mut a, mut b) = (Vec::new(), Vec::new());
         let s1 = bvh.walk_together(&mut r1, 0.0, |_| {}, |k, lanes, _| a.push((k, lanes.bits())));
-        let s2 = bvh.walk_bundle(&mut r2, 0.0, |_| {}, |k, lanes, _| {
-            b.push((k, lanes.bits()));
-            false
-        });
+        let s2 = bvh
+            .walk_bundle(&mut r2, 0.0, |_| {}, |k, lanes, _| {
+                b.push((k, lanes.bits()));
+                false
+            })
+            .map(|(s, _)| s);
         assert_eq!(s1, s2);
         assert_eq!(a, b);
+    }
+
+    /// `Hull::new`'s vector-derived inverse extrema and `Rays::meet_inv` match
+    /// scalar reciprocals and `Rays::meet` bit for bit across partial masks.
+    #[test]
+    fn hull_inv_and_meet_inv_match_exact() {
+        let lanes = Mx8::from_bits(0b1011_0101);
+        let r = Rays {
+            o: V3x8::from_lanes(|l| v3(l as f32 * 0.1 - 0.4, l as f32 * -0.05, 5.0)),
+            d: V3x8::from_lanes(|l| {
+                if lanes.has(l) {
+                    v3(0.05 + l as f32 * 0.02, -0.08 - l as f32 * 0.01, -1.0 - l as f32 * 0.03)
+                } else {
+                    // Inactive lanes may hold zero directions.
+                    v3(0.0, 0.0, 0.0)
+                }
+            }),
+            tmin: Fx8::zero(),
+            tmax: Fx8::splat(20.0),
+        }
+        .only(lanes);
+        let hull = Hull::new(&r, 1.5).expect("valid hull");
+        let [dx0, dx1] = span(r.d.x, lanes);
+        let [dy0, dy1] = span(r.d.y, lanes);
+        let [dz0, dz1] = span(r.d.z, lanes);
+        assert_eq!(hull.inv[0].x.lane(0).to_bits(), (1.0 / dx1).to_bits());
+        assert_eq!(hull.inv[1].x.lane(0).to_bits(), (1.0 / dx0).to_bits());
+        assert_eq!(hull.inv[0].y.lane(0).to_bits(), (1.0 / dy1).to_bits());
+        assert_eq!(hull.inv[1].y.lane(0).to_bits(), (1.0 / dy0).to_bits());
+        assert_eq!(hull.inv[0].z.lane(0).to_bits(), (1.0 / dz1).to_bits());
+        assert_eq!(hull.inv[1].z.lane(0).to_bits(), (1.0 / dz0).to_bits());
+        for b in [
+            Aabb::new(v3(-2.0, -2.0, -2.0), v3(2.0, 2.0, 2.0)),
+            Aabb::new(v3(0.1, -1.0, -1.0), v3(0.4, 0.0, 1.0)),
+            Aabb::new(v3(10.0, 10.0, 10.0), v3(12.0, 12.0, 12.0)),
+        ] {
+            assert_eq!(r.meet_inv(&b, &hull.each).bits(), r.meet(&b).bits());
+        }
     }
 }

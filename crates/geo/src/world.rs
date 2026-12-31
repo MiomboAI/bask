@@ -313,7 +313,7 @@ impl Index {
             }
             shorter
         });
-        let steps = together.unwrap_or_else(|| {
+        let steps = together.map(|(s, _)| s).unwrap_or_else(|| {
             let mut steps = 0;
             let mut shorter = false;
             for l in rays.lanes().each() {
@@ -902,7 +902,7 @@ impl World {
             }
             hit
         });
-        let Some(steps) = together else {
+        let Some((steps, each)) = together else {
             return self.hit_together_each(rays, lanes, &times);
         };
         let steps = (steps + inner) as f32 / lanes.each().count().max(1) as f32;
@@ -911,7 +911,7 @@ impl World {
         }
         // Each ray has its own time, and at that things are elsewhere.
         if !self.moving.is_empty() {
-            let hit_moving = rays.meet(&self.moving.bounds);
+            let hit_moving = rays.meet_inv(&self.moving.bounds, &each);
             if hit_moving.any() {
                 self.hit_together_moving(rays, hit_moving, &times, &mut best);
             }
