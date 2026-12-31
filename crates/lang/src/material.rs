@@ -890,7 +890,8 @@ mod tests {
             let n = c.len() / step - 1;
             (0..n).map(|k| (part(k + 1) - part(k)).powi(2)).sum::<f32>().sqrt() / (n as f32).sqrt() / mean
         };
-        for wood in ["oak", "walnut", "pine", "ash", "teak"] {
+        // Boards of no width are as wide as the thing.
+        for wood in ["oak", "walnut", "pine", "ash", "teak", "oak board 0"] {
             let c = across(&format!("box 90,3,60 {wood} clean"), 0.02);
             for (step, least) in [(1, 0.04), (4, 0.03), (20, 0.015)] {
                 let much = differ(&c, step);

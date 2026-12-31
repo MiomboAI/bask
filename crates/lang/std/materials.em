@@ -31,11 +31,13 @@ mat matte color=#b9b2a6
 
 // Brown wood of no particular tree; `board 5 piece 40` glues it from staves so
 // wide and long, `knot .5` gives it knots and `sap .5` pale edges. Without `piece`
-// boards are as long as the thing; `gloss` is how dull it is, 0 to 1.
+// boards are as long as the thing, with `board 0` as wide; `gloss` is how dull it
+// is, 0 to 1.
 mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=.5 long=.9 fine=14 fill=.3 fibre=.4 streak=.4 dull=0 ribbon=0 knot=.12 sap=0 vary=.2 board=10 piece=0 uneven=.5 seam=.012 wave=1 fray=.1
   stock = .65,3,18
   // Boards of unequal width: each joint a little off its place.
-  b = grain.z/board+.5
+  broad = if(board>0,board,1000)
+  b = grain.z/broad+.5
   lo = uneven*(hash((floor(b),id*97,11))-.5)
   hi = 1+uneven*(hash((floor(b)+1,id*97,11))-.5)
   over = if(fract(b)<lo,-1,if(fract(b)>hi,1,0))
@@ -46,11 +48,11 @@ mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=
   j = hash((row,id*97,nth+2))
   c = hash((row,id*97,nth+3))
   l = hash((row,id*97,nth+4))-.5
-  g = (grain.x,grain.y*if(h>.5,1,-1),(fract(b)-over-.5)*board)
+  g = (grain.x,grain.y*if(h>.5,1,-1),(fract(b)-over-.5)*broad)
   kx = g.x/70+h*9
   kn = floor(kx)
   big = (.35+1.2*hash((kn,h*911,9))^3)*step(hash((kn,h*911,2)),knot)+.0001
-  kz = g.z-(hash((kn,h*911,5))-.5)*.7*board
+  kz = g.z-(hash((kn,h*911,5))-.5)*.7*broad
   away = (((fract(kx)-.2-.6*hash((kn,h*911,7)))*(26+30*fract(kn*.37+h*19)))^2+kz^2)^.5
   near = exp(-.35*(away/(big+.05))^2)*step(.001,big)
   // The trunk was never quite straight, and everything in it follows its bends.
@@ -62,7 +64,7 @@ mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=
   q = (g.x+h*91,y+h*37,z+id*53)
   frayed = sfbm((q.x*.27,q.y*1.9,q.z*1.9),2,.6)
   under = 2.5+6*h
-  aside = (.2+1.3*abs(2*j-1)^1.2)*clamp(board,8,14)*if(j>.5,1,-1)
+  aside = (.2+1.3*abs(2*j-1)^1.2)*clamp(broad,8,14)*if(j>.5,1,-1)
   r = len(under+y+g.x*(.02+.08*fract(j*7))*if(fract(j*9)>.5,1,-1),z-aside)+slow(fray*frayed+1.2*big*near)
   strand = sfbm((q.x*.11,q.y*4,q.z*4),5,.85)
   shade = snoise((r*.22,h*50,g.x*.012))
@@ -80,10 +82,10 @@ mat wood color=rgb(.31,.17,.08) gloss=.36 grow=.2 ring=.4 late=.35 rows=.4 pore=
   pores = pore*smooth(edge,edge+.13,v)
   tone = streak*(1.1*shade+1.2*group)
   cut = endgrain^2
-  side = min(abs(fract(b)-lo),abs(fract(b)-hi))*board
+  side = min(abs(fract(b)-lo),abs(fract(b)-hi))*broad
   joint = clamp((seam-if(piece>0,min(side,(.5-abs(fract(along)-.5))*piece),side))*60+1)*min(.35+4*seam,.85)
   // Sapwood passes over softly, with a brown line where it begins.
-  outer = r-len(under,abs(aside)+board*(.5-.4*fract(c*5)))+shade
+  outer = r-len(under,abs(aside)+broad*(.5-.4*fract(c*5)))+shade
   sappy = step(fract(c*9),sap)
   color = mix(color,pow(color,.6),.5*sappy*smooth(-1.5,2,outer))*(1-.22*sappy*exp(-5*outer^2)*(.6+2*frayed))
   k = ring*(1.6*dark-.25+young)+.5*tone+.3*fibre*strand
