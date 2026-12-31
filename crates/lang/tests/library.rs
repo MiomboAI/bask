@@ -165,6 +165,16 @@ fn what_is_said_of_any_object_shows_on_it_or_is_refused() {
     assert!(faults.is_empty(), "{faults:#?}");
 }
 
+/// A name in a material that also is one of its properties sets that: a bright patch behind the letters must not be called `glow`.
+#[test]
+fn print_has_no_light_of_its_own() {
+    for thing in ["tin", "packet", "cereal_box", "milk_carton", "jam_jar", "spice_jar", "newspaper", "leaflet", "receipt", "calendar", "postcard", "books 9"] {
+        let film = Film::compile(&format!("{thing}\nvoid")).unwrap();
+        let items = film.stage(0, Cache::default()).unwrap().scene(0).unwrap().items;
+        assert!(!items.iter().flat_map(|i| &i.materials).any(|m| m.emits()), "{thing} shines");
+    }
+}
+
 /// In no cupboard stand two tins of one print. What is said is what they are called.
 #[test]
 fn printed_things_differ_and_bear_the_name_they_are_given() {

@@ -138,9 +138,9 @@ mat _design w=11 h=10 plan=0 a=white b=red c=black pic=0 skin=red deep=red leaf=
   frame = max(step(h*.5-h*.115,y),step(y,-h*.5+h*.085))
   rules = max(step(abs(y-h*.5+h*.135),h*.0045),step(abs(y+h*.5-h*.105),h*.0045))
   ray = step(.5,fract(atan(y-ay,x-ax)*3.82))
-  glow = smooth(1.25,.1,len(x-ax,y-ay)/(w*.62))
+  halo = smooth(1.25,.1,len(x-ax,y-ay)/(w*.62))
   arch = h*.14-.022*h*(x/w*5)^2
-  ground = pick(plan,mix(mix(a,b,frame),c,rules),mix(b*(.72+.45*lift),a,smooth(.03,-.03,y+h*.06-wave)*(1-off)),mix(mix(a,mix(a,b,.26),ray*(1-off)),b,max(step(arch,y),step(y,-h*.5+h*.055))),mix(a,b,step(y,-h*.10)),mix(b*(.55+.4*lift),mix(b,a,.45),.8*glow*(1-off)),mix(a,mix(a,b,.75),step(.5,fract(x/w*7.5+.25))*step(y,h*.02)))
+  ground = pick(plan,mix(mix(a,b,frame),c,rules),mix(b*(.72+.45*lift),a,smooth(.03,-.03,y+h*.06-wave)*(1-off)),mix(mix(a,mix(a,b,.26),ray*(1-off)),b,max(step(arch,y),step(y,-h*.5+h*.055))),mix(a,b,step(y,-h*.10)),mix(b*(.55+.4*lift),mix(b,a,.45),.8*halo*(1-off)),mix(a,mix(a,b,.75),step(.5,fract(x/w*7.5+.25))*step(y,h*.02)))
   inked = mix(ground,art*(1+.08*sfbm((x*9,y*9,5),2)),cover)
   g = (y-by)/bh
   edge = bh*(1-pick(badge,9,len(x/bw,g),max(abs(x-.12*(y-by))/bw,abs(g)),max(abs(x)/bw-.10*abs(g)+.10,abs(g+.5*(x/bw)^2-.2))))*(1-off)-off
