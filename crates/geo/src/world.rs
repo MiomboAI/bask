@@ -704,7 +704,11 @@ impl World {
         let ways = batched(there.len(), (0, [Aabb::EMPTY; 2]), |k| (there[k], items[there[k] as usize].way()));
         let (moving, still): (Vec<_>, Vec<_>) = ways.into_iter().partition(|(_, way)| leaves(way));
         let boxes: Vec<Aabb> = still.iter().map(|(_, [open, close])| open.union(close)).collect();
-        let shadow_still = if still.iter().any(|&(i, _)| items[i as usize].no_shadow) {
+        let has_no_shadow = still.iter().any(|&(i, _)| items[i as usize].no_shadow);
+        // Build a tightened, largest-occluder-first shadow tree when shadowless
+        // items need filtering or the top-level tree is small enough to fit in
+        // L1/L2 without hurting large foliage worlds.
+        let shadow_still = if has_no_shadow {
             let casters: Vec<(u32, Aabb)> = still
                 .iter()
                 .zip(&boxes)
@@ -712,7 +716,13 @@ impl World {
                 .map(|(&(i, _), &b)| (i, b))
                 .collect();
             let sboxes: Vec<Aabb> = casters.iter().map(|&(_, b)| b).collect();
-            Some(Bvh8::build(&sboxes, 1, |k| casters[k[0] as usize].0))
+            if sboxes.len() <= 2048 {
+                Some(Bvh8::build_shadow(&sboxes, 1, |k| casters[k[0] as usize].0))
+            } else {
+                Some(Bvh8::build(&sboxes, 1, |k| casters[k[0] as usize].0))
+            }
+        } else if (32..=2048).contains(&still.len()) {
+            Some(Bvh8::build_shadow(&boxes, 1, |k| still[k[0] as usize].0))
         } else {
             None
         };

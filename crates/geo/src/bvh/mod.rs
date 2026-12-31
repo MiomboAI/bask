@@ -8,6 +8,7 @@ mod bundle;
 mod lines;
 mod moving;
 mod order;
+mod shadow;
 mod sure;
 mod wedge;
 
