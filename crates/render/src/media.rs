@@ -45,7 +45,19 @@ pub struct Phase {
 const DROPS: [f32; 2] = [0.985, 0.65];
 /// Times that light which only ever goes round droplets is followed: more often
 /// in fog so deep that no sun is seen.
-const ROUNDS: i32 = 7;
+const ROUNDS: usize = 7;
+/// Powers `DROPS[0]^n` for `n = 2..=ROUNDS`.
+const DROP_POWS: [f32; ROUNDS - 1] = {
+    let mut p = [0.0; ROUNDS - 1];
+    let mut v = DROPS[0] * DROPS[0];
+    let mut i = 0;
+    while i < ROUNDS - 1 {
+        p[i] = v;
+        v *= DROPS[0];
+        i += 1;
+    }
+    p
+};
 
 impl Phase {
     pub fn dust(g: f32) -> Phase {
@@ -95,6 +107,9 @@ impl Phase {
     /// depth and a thirtieth at four.
     pub fn around_lamp(self, cos: f32, white: f32, depth: f32, Within { across, .. }: Within) -> f32 {
         let part = |share: f32, [more, less, lost, by, g, bends]: [f32; 6]| {
+            if share <= 0.0 {
+                return 0.0;
+            }
             let found = more * depth / (1.0 + depth * (less + lost / across.max(1e-6).powf(by)));
             share * found * kept(white, depth) * hg(g / (1.0 + bends * depth), cos)
         };
@@ -110,10 +125,11 @@ impl Phase {
             return 0.0;
         }
         let way = depth + near;
+        let step = self.round * white * way;
         let (mut sum, mut share) = (0.0, self.round);
-        for n in 2..=ROUNDS {
-            share *= self.round * white * way / n as f32;
-            sum += share * hg(em_base::power(DROPS[0], n), cos);
+        for (i, &g) in DROP_POWS.iter().enumerate() {
+            share *= step / (i + 2) as f32;
+            sum += share * hg(g, cos);
         }
         (-depth).exp() * sum
     }
@@ -212,6 +228,8 @@ pub struct Way {
     /// What the haze takes per cm, by colour and on the whole.
     takes: V3,
     e: f32,
+    gray_takes: bool,
+    gray_scatter: bool,
     pub phase: Phase,
     /// Optical depth for unit extinction at the base height, and the logarithm
     /// by which the haze thins out from end to end.
@@ -227,12 +245,19 @@ impl Way {
         let len = len.min(4e6);
         let (depth, thins) = haze_along(h, o, d, len);
         let takes = h.scatter + h.absorb;
-        Way { o, d, len, scatter: h.scatter, takes, e: takes.luma().max(1e-12), phase: Phase::of_haze(h), depth, thins, wisps: h.wisps, drift: h.drift }
+        let gray_takes = takes.x == takes.y && takes.y == takes.z;
+        let gray_scatter = h.scatter.x == h.scatter.y && h.scatter.y == h.scatter.z;
+        let e = if gray_takes { takes.x } else { takes.luma() }.max(1e-12);
+        Way { o, d, len, scatter: h.scatter, takes, e, gray_takes, gray_scatter, phase: Phase::of_haze(h), depth, thins, wisps: h.wisps, drift: h.drift }
     }
 
     /// Share of light that gets through.
     pub fn passes(&self) -> V3 {
-        self.takes.map(|e| (-e * self.depth).exp())
+        if self.gray_takes {
+            V3::splat((-self.takes.x * self.depth).exp())
+        } else {
+            self.takes.map(|e| (-e * self.depth).exp())
+        }
     }
 
     /// For light scattered on the way as far as `near` in it, in haze that would
@@ -248,7 +273,11 @@ impl Way {
     pub fn detours(&self, of: fn(Phase, f32, f32, f32, Within) -> f32, within: Within, cos: f32) -> V3 {
         let by = |scatter: f32, takes: f32| of(self.phase, cos, scatter / takes.max(1e-12), takes * self.depth, within);
         let (s, t) = (self.scatter, self.takes);
-        v3(by(s.x, t.x), by(s.y, t.y), by(s.z, t.z))
+        if self.gray_takes && self.gray_scatter {
+            V3::splat(by(s.x, t.x))
+        } else {
+            v3(by(s.x, t.x), by(s.y, t.y), by(s.z, t.z))
+        }
     }
 
     /// Points on the way, one for every `u` in [0, 1), where the haze scatters
@@ -256,10 +285,17 @@ impl Way {
     /// the start, and the optical depth up to there.
     pub fn points(&self, u: Fx8) -> (Fx8, V3x8, Fx8) {
         let total = 1.0 - (-self.e * self.depth).exp();
-        let target = -(Fx8::one() - u * total).ln() * (1.0 / self.e);
+        let inv_e = 1.0 / self.e;
+        let target = -(Fx8::one() - u * total).ln() * inv_e;
         let t = crossed(self.thins, target * (1.0 / self.depth.max(1e-20))) * self.len;
-        let kept = (V3x8::splat(V3::splat(self.e) - self.takes) * target).exp();
-        (t, kept * V3x8::splat(self.scatter * (total / self.e)) * self.thick(self.at(t)), target * self.e)
+        let base = V3x8::splat(self.scatter * (total * inv_e));
+        let weight = if self.gray_takes {
+            base
+        } else {
+            (V3x8::splat(V3::splat(self.e) - self.takes) * target).exp() * base
+        };
+        let weight = if self.wisps == 0.0 { weight } else { weight * self.thick(self.at(t)) };
+        (t, weight, target * self.e)
     }
 
     /// How much more haze there is at some places than on the whole. Only the
@@ -387,6 +423,31 @@ mod tests {
             for (u, t) in even().to_array().into_iter().zip(way.points(even()).0.to_array()) {
                 let part = 1.0 - through_haze(&h, o, d, t).x;
                 assert!((part / whole - u).abs() < 0.01, "{u}: {}", part / whole);
+            }
+        }
+    }
+
+    /// Achromatic haze fast paths match the general three-channel paths across
+    /// transmittance, point sampling and multiple-scattering detours.
+    #[test]
+    fn achromatic_way_matches_general_path() {
+        let h = Haze { scatter: V3::splat(8e-4), absorb: V3::splat(1e-4), g: 0.65, round: 0.3, through: 0.2, base: 0.0, half_height: 400.0, wisps: 0.0, drift: V3::ZERO };
+        let gray = Way::new(&h, v3(0.0, 50.0, 0.0), v3(0.8, 0.6, 0.0), 1500.0);
+        let mut general = Way::new(&h, v3(0.0, 50.0, 0.0), v3(0.8, 0.6, 0.0), 1500.0);
+        general.gray_takes = false;
+        general.gray_scatter = false;
+        assert_eq!(gray.passes(), general.passes());
+        let (t0, w0, n0) = gray.points(even());
+        let (t1, w1, n1) = general.points(even());
+        assert_eq!(t0.to_array(), t1.to_array());
+        assert_eq!(n0.to_array(), n1.to_array());
+        for l in 0..8 {
+            assert!((w0.lane(l) - w1.lane(l)).len() < 1e-6);
+        }
+        let within = gray.within(0.25, 600.0);
+        for of in [Phase::rounds, Phase::wandered, Phase::around_lamp] {
+            for cos in [-0.5, 0.4, 0.95] {
+                assert_eq!(gray.detours(of, within, cos), general.detours(of, within, cos));
             }
         }
     }
