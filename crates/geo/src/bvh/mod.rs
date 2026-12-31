@@ -107,6 +107,10 @@ impl Bvh8 {
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
+    #[inline(always)]
+    pub(crate) fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
     /// Boxes that hold everything between them: those two nodes down, or as far
     /// as there are any.
     pub fn parts(&self) -> Vec<Aabb> {
@@ -238,6 +242,73 @@ impl Bvh8 {
                     stack.push(c);
                     soon(c);
                 }
+            }
+            if cur & LEAF != 0 && leaf(cur & !LEAF) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// As `any`, but descends into the nearest crossed child at each node while
+    /// queuing the rest unsorted. Helps deep or dense trees where nearby
+    /// occluders terminate shadow rays early.
+    #[inline(always)]
+    pub(crate) fn any_near(&self, ray: &Ray, soon: impl Fn(u32), leaf: impl FnMut(u32) -> bool) -> bool {
+        if self.nodes.is_empty() {
+            return false;
+        }
+        let slabs = Slabs::new(ray);
+        self.search_near(&slabs, ray, |n, k| Fx8::load(&self.nodes[n].b[k]), soon, leaf)
+    }
+
+    /// As `any_near` with precomputed ray slabs shared across trees.
+    #[inline(always)]
+    pub(crate) fn any_near_slabs(&self, slabs: &Slabs, ray: &Ray, soon: impl Fn(u32), leaf: impl FnMut(u32) -> bool) -> bool {
+        if self.nodes.is_empty() {
+            return false;
+        }
+        self.search_near(slabs, ray, |n, k| Fx8::load(&self.nodes[n].b[k]), soon, leaf)
+    }
+
+    /// Nearest-child-first occlusion walk without stack sorting.
+    #[inline(always)]
+    fn search_near(&self, slabs: &Slabs, ray: &Ray, plane: impl Fn(usize, usize) -> Fx8, soon: impl Fn(u32), mut leaf: impl FnMut(u32) -> bool) -> bool {
+        let soon = |c: u32| if c & LEAF != 0 { soon(c & !LEAF) } else { fetch(&self.nodes[c as usize]) };
+        let mut stack: Stack<u32, STACK> = Stack::default();
+        stack.push(0);
+        while let Some(mut cur) = stack.pop() {
+            while cur & LEAF == 0 {
+                let n = &self.nodes[cur as usize];
+                let (mut hit, near) = slabs.cross(|k| plane(cur as usize, k), Fx8::splat(ray.tmax));
+                if hit == 0 {
+                    break;
+                }
+                let i = hit.trailing_zeros() as usize;
+                hit &= hit - 1;
+                if hit == 0 {
+                    cur = n.child[i];
+                    continue;
+                }
+                let t = near.to_array();
+                let mut best_c = n.child[i];
+                let mut best_t = t[i];
+                while hit != 0 {
+                    let j = hit.trailing_zeros() as usize;
+                    hit &= hit - 1;
+                    let (c, tj) = (n.child[j], t[j]);
+                    let push_c = if tj < best_t {
+                        let prev = best_c;
+                        best_c = c;
+                        best_t = tj;
+                        prev
+                    } else {
+                        c
+                    };
+                    stack.push(push_c);
+                    soon(push_c);
+                }
+                cur = best_c;
             }
             if cur & LEAF != 0 && leaf(cur & !LEAF) {
                 return true;

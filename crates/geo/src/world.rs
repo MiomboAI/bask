@@ -967,30 +967,56 @@ impl World {
     /// so shadowless items are never visited.
     #[inline]
     pub fn meets_shadow(&self, ray: Ray, s: f32, skip_no_shadow: bool, counts: impl Fn(u32) -> bool) -> bool {
-        let still = if skip_no_shadow { self.shadow_still.as_ref().unwrap_or(&self.still) } else { &self.still };
+        let (tree, near_first) = match self.shadow_still.as_ref().filter(|_| skip_no_shadow) {
+            Some(shadow) => (shadow, false),
+            None => (&self.still, self.still.node_count() >= 16),
+        };
         if self.moving.is_empty() {
-            still.any(&ray, self.soon(), |i| {
-                if !counts(i) {
-                    return false;
-                }
-                let hot = &self.hot[i as usize];
-                hot.index.as_deref().is_some_and(|index| index.blocked(&self.to_local_at(i, hot, &ray, s), s))
-            })
+            // `shadow_still` is already ordered largest-occluder-first; deep
+            // unfiltered trees (`meadow`, `forest`) descend nearest-child-first.
+            if near_first {
+                tree.any_near(&ray, self.soon(), |i| {
+                    if !counts(i) {
+                        return false;
+                    }
+                    let hot = &self.hot[i as usize];
+                    hot.index.as_deref().is_some_and(|index| index.blocked(&self.to_local_at(i, hot, &ray, s), s))
+                })
+            } else {
+                tree.any(&ray, self.soon(), |i| {
+                    if !counts(i) {
+                        return false;
+                    }
+                    let hot = &self.hot[i as usize];
+                    hot.index.as_deref().is_some_and(|index| index.blocked(&self.to_local_at(i, hot, &ray, s), s))
+                })
+            }
         } else {
-            self.meets_with_moving(still, &ray, s, &counts)
+            self.meets_with_moving(tree, near_first, &ray, s, &counts)
         }
     }
 
     #[inline(never)]
-    fn meets_with_moving(&self, still: &Bvh8, ray: &Ray, s: f32, counts: &impl Fn(u32) -> bool) -> bool {
+    fn meets_with_moving(&self, still: &Bvh8, near_first: bool, ray: &Ray, s: f32, counts: &impl Fn(u32) -> bool) -> bool {
         let slabs = Slabs::new(ray);
-        still.any_slabs(&slabs, ray, self.soon(), |i| {
-            if !counts(i) {
-                return false;
-            }
-            let hot = &self.hot[i as usize];
-            hot.index.as_deref().is_some_and(|index| index.blocked(&self.to_local_at(i, hot, ray, s), s))
-        }) || self.moving.any_slabs(&slabs, ray, s, self.soon(), |i| {
+        let hit_still = if near_first {
+            still.any_near_slabs(&slabs, ray, self.soon(), |i| {
+                if !counts(i) {
+                    return false;
+                }
+                let hot = &self.hot[i as usize];
+                hot.index.as_deref().is_some_and(|index| index.blocked(&self.to_local_at(i, hot, ray, s), s))
+            })
+        } else {
+            still.any_slabs(&slabs, ray, self.soon(), |i| {
+                if !counts(i) {
+                    return false;
+                }
+                let hot = &self.hot[i as usize];
+                hot.index.as_deref().is_some_and(|index| index.blocked(&self.to_local_at(i, hot, ray, s), s))
+            })
+        };
+        hit_still || self.moving.any_slabs(&slabs, ray, s, self.soon(), |i| {
             if !counts(i) {
                 return false;
             }
@@ -1393,5 +1419,26 @@ mod tests {
             i == 0
         }));
         assert!(seen.borrow().contains(&0));
+    }
+
+    /// Nearest-child-first `Bvh8::any_near` agrees with `Bvh8::any` on deep
+    /// meshes and large multi-node worlds.
+    #[test]
+    fn any_near_matches_any() {
+        let ball = Shape::new(shapes::sphere(2.0, 28));
+        let idx = ball.index();
+        assert!(idx.bvh.node_count() >= 16, "need a deep mesh, got {}", idx.bvh.node_count());
+        let mut rng = Rng::new(314);
+        let (mut hits, mut misses) = (0, 0);
+        for _ in 0..2000 {
+            let o = v3(rng.range(-4.0, 4.0), rng.range(-4.0, 4.0), rng.range(-4.0, 4.0));
+            let d = (v3(rng.range(-2.5, 2.5), rng.range(-2.5, 2.5), rng.range(-2.5, 2.5)) - o).norm();
+            let r = Ray { o, d, tmin: 1e-4, tmax: rng.range(0.5, 10.0) };
+            let a = idx.bvh.any(&r, |_| {}, |k| idx.test_still(k, &r).0.any());
+            let b = idx.bvh.any_near(&r, |_| {}, |k| idx.test_still(k, &r).0.any());
+            assert_eq!(a, b);
+            if a { hits += 1; } else { misses += 1; }
+        }
+        assert!(hits > 100 && misses > 100);
     }
 }

@@ -167,19 +167,35 @@ impl Moving {
         while let Some(mut cur) = stack.pop() {
             while cur & LEAF == 0 {
                 let n = &self.nodes[cur as usize];
-                let mut hit = slabs.cross(|k| Fx8::load(&n.open[k]).mul_add(left, Fx8::load(&n.close[k]) * gone), Fx8::splat(ray.tmax)).0;
+                let (mut hit, near) = slabs.cross(|k| Fx8::load(&n.open[k]).mul_add(left, Fx8::load(&n.close[k]) * gone), Fx8::splat(ray.tmax));
                 if hit == 0 {
                     break;
                 }
                 let i = hit.trailing_zeros() as usize;
                 hit &= hit - 1;
-                cur = n.child[i];
-                while hit != 0 {
-                    let c = n.child[hit.trailing_zeros() as usize];
-                    hit &= hit - 1;
-                    stack.push(c);
-                    soon(c);
+                if hit == 0 {
+                    cur = n.child[i];
+                    continue;
                 }
+                let t = near.to_array();
+                let mut best_c = n.child[i];
+                let mut best_t = t[i];
+                while hit != 0 {
+                    let j = hit.trailing_zeros() as usize;
+                    hit &= hit - 1;
+                    let (c, tj) = (n.child[j], t[j]);
+                    let push_c = if tj < best_t {
+                        let prev = best_c;
+                        best_c = c;
+                        best_t = tj;
+                        prev
+                    } else {
+                        c
+                    };
+                    stack.push(push_c);
+                    soon(push_c);
+                }
+                cur = best_c;
             }
             if cur & LEAF != 0 && leaf(cur & !LEAF) {
                 return true;
