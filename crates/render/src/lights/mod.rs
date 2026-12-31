@@ -48,6 +48,9 @@ pub struct Lights {
     luminous: Luminous,
     /// Colour of the light from outside, of luminance 1.
     tint: V3,
+    /// Whether any light is sampled on a square rather than in polar
+    /// coordinates on a disc or cone.
+    square: bool,
 }
 
 /// Eight looks at lights, or at places that `Spots` takes for some.
@@ -122,7 +125,10 @@ impl Lights {
             list.iter().map(lamp::glow).chain([sky]).chain(openings.list().iter().map(|o| o.glow(tint))).chain(luminous.glows()).collect();
         let sky = outside.sky.clone().map(|s| (s, outside.drift));
         let targets = list.iter().map(Target::new).collect();
-        Lights { lamps: Tree::new(&glows[..list.len()]), list, targets, tree: Tree::new(&glows), env, sky, sun, sees, openings, luminous, tint }
+        let square = env.is_some()
+            || !luminous.is_empty()
+            || list.iter().any(|l| matches!(l.shape, LightShape::Rect { .. }));
+        Lights { lamps: Tree::new(&glows[..list.len()]), list, targets, tree: Tree::new(&glows), env, sky, sun, sees, openings, luminous, tint, square }
     }
 
     /// The lights of the scene in their order there, then the sun.
@@ -191,6 +197,12 @@ impl Lights {
     /// apart from them leaves the looks for the rest?
     pub fn splits_sun(&self) -> bool {
         self.sun.is_some() && (self.is_open() || self.has_lamps() || !self.luminous.is_empty())
+    }
+
+    /// Are there lights whose points are drawn on a square rather than in
+    /// polar coordinates on a disc or cone?
+    pub fn has_square_lights(&self) -> bool {
+        self.square
     }
 
     /// Look at the lights from places `p`, for the sake of such surfaces.
@@ -638,5 +650,15 @@ mod tests {
                 }
             }
         }
+        assert!(l.has_square_lights());
+        let round = Lights::new(
+            &[Light::new(LightShape::Sphere { c: v3(0.0, 10.0, 0.0), r: 1.0 }, V3::ONE)],
+            Luminous::default(),
+            &Outside::default(),
+            &[],
+            None,
+            |_, _| 0.0,
+        );
+        assert!(!round.has_square_lights());
     }
 }

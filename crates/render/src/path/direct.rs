@@ -214,9 +214,12 @@ impl Tracer<'_> {
         let (u, v, lamp) = k.q.get3(k.base + dim::LIGHT);
         let (zero, tiny) = (Fx8::zero(), Fx8::splat(1e-30));
         let (right, up) = ((u * 2.0).floor(), (v * 2.0).floor());
-        // Cyclic quadrant order `(0,0),(1,0),(1,1),(0,1)` pairs diagonally
-        // opposite quadrants when `pick_two` draws half a row apart.
-        let own = up * 2.0 + (right - up).abs();
+        let diagonal = self.r.lights.has_square_lights();
+        // On square-parameterised lights, cyclic order `(0,0),(1,0),(1,1),(0,1)`
+        // pairs diagonally opposite quarters. On round lights (`u = r^2`,
+        // `v = angle`), row-major order keeps the radius matched at opposite
+        // angles.
+        let own = if diagonal { up * 2.0 + (right - up).abs() } else { up * 2.0 + right };
         let (sun_uv, pick_u) = if has_sun {
             let (su, sv, lu) = k.q.get3(k.base + dim::LOOK);
             ((su, sv), lu)
@@ -245,7 +248,8 @@ impl Tracer<'_> {
         };
         let rest_mis = k.first.select(Fx8::one(), rest_share);
         for look in 0..LOOKS {
-            let (dx, dy) = (((look ^ (look >> 1)) & 1) as f32, (look >> 1) as f32);
+            let dx = if diagonal { (look ^ (look >> 1)) & 1 } else { look & 1 } as f32;
+            let dy = (look >> 1) as f32;
             let place = (u + (-right + dx) * 0.5, v + (-up + dy) * 0.5);
             let turn = (-own + (LOOKS + look) as f32) * (1.0 / LOOKS as f32);
             let found = rest.sample((lamp + turn).fract(), place);
@@ -390,18 +394,21 @@ mod tests {
         }
     }
 
-    /// Cyclic quadrant ordering visits every quarter of the unit square once
-    /// and pairs diagonally opposite quarters when drawn half a row apart.
+    /// Cyclic quadrant ordering pairs diagonally opposite quarters for square
+    /// lights, while row-major ordering keeps `u` matched at opposite `v` for
+    /// polar round lights.
     #[test]
     fn cyclic_quadrants_pair_diagonally() {
-        let quad = |look: usize| (((look ^ (look >> 1)) & 1) as f32, (look >> 1) as f32);
-        let own_of = |right: f32, up: f32| (up * 2.0 + (right - up).abs()) as usize;
-        for (right, up) in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-            let own = own_of(right, up);
-            assert_eq!(quad(own), (right, up));
-            let opposite = quad((own + 2) % LOOKS);
-            assert_ne!(opposite.0, right);
-            assert_ne!(opposite.1, up);
+        for diagonal in [true, false] {
+            let quad = |look: usize| (if diagonal { (look ^ (look >> 1)) & 1 } else { look & 1 } as f32, (look >> 1) as f32);
+            let own_of = |right: f32, up: f32| if diagonal { up * 2.0 + (right - up).abs() } else { up * 2.0 + right } as usize;
+            for (right, up) in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                let own = own_of(right, up);
+                assert_eq!(quad(own), (right, up));
+                let opposite = quad((own + 2) % LOOKS);
+                assert_eq!(opposite.0 != right, diagonal);
+                assert_ne!(opposite.1, up);
+            }
         }
     }
 }
