@@ -28,8 +28,13 @@ const MEANT: f64 = 1.0 / 3.0;
 const MORE: f64 = 16.0;
 /// So many places are enough to tell an axis by.
 const TOLD: usize = 100;
+/// The cosine of the angle between where it looks at a place and where the mesh does.
+const ALIKE: f64 = 0.9;
 /// Of so many places along a smooth line one tells it, or more where that is not enough.
 const EVERY: usize = 16;
+
+/// A flat face with its edges takes as much as so many poles do.
+const PLANE: usize = 16;
 
 /// A smooth face with four sides, or three if the uppermost is only a corner.
 #[derive(Debug, PartialEq)]
@@ -90,10 +95,16 @@ impl Net {
     }
 }
 
-/// All parts of the grids in a skin that are smooth, and nothing simpler.
+/// All parts of the grids in a skin that are smooth, and nothing simpler: nor a few flat
+/// pieces, as the walls between two rough edges are.
 pub fn fields<'a>(steps: &'a Steps) -> Vec<Field<'a>> {
     let grids = steps.grids(LEAST);
-    par::map(grids.len(), |k| Field::of(steps, &grids[k]).parts()).into_iter().flatten().collect()
+    let fields: Vec<Field> = par::map(grids.len(), |k| Field::of(steps, &grids[k]).parts()).into_iter().flatten().collect();
+    let mut others = vec![true; steps.skin.tri.len()];
+    fields.iter().flat_map(Field::tri).for_each(|t| others[t as usize] = false);
+    let planes = steps.skin.planes(&others);
+    let worth = par::map(fields.len(), |k| fields[k].is_worth(&planes));
+    fields.into_iter().zip(worth).filter(|f| f.1).map(|f| f.0).collect()
 }
 
 /// The nets through all of them.
@@ -159,6 +170,21 @@ impl<'a> Field<'a> {
         }
     }
 
+    /// Does it take less than flat faces do for the same? `planes` has which of them each
+    /// triangle is in.
+    fn is_worth(&self, planes: &[u32]) -> bool {
+        let mut all: Vec<u32> = self.tri().map(|t| planes[t as usize]).collect();
+        all.sort_unstable();
+        all.dedup();
+        let poles = || {
+            let mut alone = self.clone();
+            self.sides().iter().filter(|side| !side.3).for_each(|side| alone.held[side.0] = self.steps.ends(&side.1));
+            alone.nets().iter().map(|f| f.net.poles.len() * f.net.poles[0].len()).sum::<usize>()
+        };
+        let [m, n] = self.size();
+        m * n <= PLANE * all.len() || poles() <= PLANE * all.len()
+    }
+
     /// All of its triangles.
     pub fn tri(&self) -> impl Iterator<Item = u32> + '_ {
         self.cells.iter().flatten().flat_map(|&s| self.steps.both(s))
@@ -221,7 +247,7 @@ impl<'a> Field<'a> {
         }
         let mut told = self.told();
         self.crumbs(&mut told);
-        self.swings(&mut told);
+        self.strays(&mut told);
         let count = |r: &Vec<bool>| r.iter().filter(|t| **t).count();
         if told.iter().all(|r| count(r) == 0) {
             return vec![self];
@@ -333,20 +359,26 @@ impl<'a> Field<'a> {
         }
     }
 
-    /// Take away steps beside which a smooth line swings: that is not what they were meant
-    /// for.
-    fn swings(&self, taken: &mut [Vec<bool>]) {
+    /// Take away steps beside which a smooth line swings, or around a place where it looks
+    /// another way than the mesh does, as at the edge of a wall: they were not meant for that.
+    fn strays(&self, taken: &mut [Vec<bool>]) {
         let [m, n] = self.size();
-        for i in 0..=m {
-            let line = Smooth::through((0..=n).map(|j| self.at(i, j)).collect(), self.long[0].clone(), &[0, n].map(|j| (j, self.along(i, j))));
+        let rows: Vec<Smooth> = (0..=m).map(|i| Smooth::through((0..=n).map(|j| self.at(i, j)).collect(), self.long[0].clone(), &[0, n].map(|j| (j, self.along(i, j))))).collect();
+        let columns: Vec<Smooth> = (0..=n).map(|j| Smooth::through((0..=m).map(|i| self.at(i, j)).collect(), self.long[1].clone(), &[0, m].map(|i| (i, self.up(i, j))))).collect();
+        let beside = |k: usize, all: usize| k.saturating_sub(1)..=k.min(all - 1);
+        for (i, line) in rows.iter().enumerate() {
             for j in line.swings() {
-                (i.saturating_sub(1)..=i.min(m - 1)).for_each(|i| taken[i][j] = true);
+                beside(i, m).for_each(|i| taken[i][j] = true);
             }
         }
-        for j in 0..=n {
-            let line = Smooth::through((0..=m).map(|i| self.at(i, j)).collect(), self.long[1].clone(), &[0, m].map(|i| (i, self.up(i, j))));
+        for (j, line) in columns.iter().enumerate() {
             for i in line.swings() {
-                (j.saturating_sub(1)..=j.min(n - 1)).for_each(|j| taken[i][j] = true);
+                beside(j, n).for_each(|j| taken[i][j] = true);
+            }
+        }
+        for (i, j) in (0..=m).flat_map(|i| (0..=n).map(move |j| (i, j))) {
+            if dot(unit(cross(rows[i].speed(j), columns[j].speed(i))), self.steps.skin.up(self.corner(i, j))) < ALIKE {
+                beside(i, m).for_each(|i| taken[i][beside(j, n)].fill(true));
             }
         }
     }
@@ -546,7 +578,7 @@ fn rectangles(rows: usize, columns: usize, free: impl Fn(usize, usize) -> bool) 
 #[cfg(test)]
 mod tests {
     use super::super::ends::agree;
-    use super::super::ends::tests::sheet;
+    use super::super::ends::tests::{exact, sheet};
     use super::super::pieces::Skin;
     use super::super::smooth::tests::pulled;
     use super::*;
@@ -601,6 +633,29 @@ mod tests {
         assert_eq!(found(&shapes::lathe(&[(1.0, 0.0), (1.2, 0.3), (1.3, 0.7), (1.1, 1.2), (1.4, 1.5)], 24)).0, 0);
         let ring: Vec<(f32, f32)> = (0..=16).map(|k| (std::f32::consts::TAU * (k % 16) as f32 / 16.0).sin_cos()).map(|(s, c)| (1.0 + 0.2 * c, 0.2 * s)).collect();
         assert_eq!(found(&shapes::lathe(&ring, 24)).0, 0);
+    }
+
+    /// Eight walls whose edges have places all along, but no two of these on a level, are told
+    /// by their planes with less.
+    #[test]
+    fn a_few_flat_walls_are_no_net() {
+        let rough = |u: f64, v: f64| v + 0.05 * (7.3 * u + 5.1 * v).sin();
+        let around = |u: f64| ((u / 0.25).round() * std::f64::consts::FRAC_PI_4).sin_cos();
+        let wall = |u: f64, v: f64| [1.5 * around(u).1, rough(u, v), 0.8 * around(u).0];
+        let steps = (0..8 * 30).map(|n| [n / 30, n % 30].map(|i| 0.25 * i as f64)).map(|[u, v]| [[u, v], [u, v + 0.25], [u + 0.25, v + 0.25], [u + 0.25, v]]);
+        let mut mesh = sheet(steps, wall);
+        mesh.n = mesh.p.iter().map(|p| em_base::v3(p.x / 1.5, 0.0, p.z / 0.8).norm()).collect();
+        assert_eq!(found(&mesh).0, 0);
+        assert_eq!(exact(&mesh), [0, 8, 25]);
+    }
+
+    /// The mesh looks up at the foot of a wall and not half way between that and the wall.
+    #[test]
+    fn a_floor_does_not_go_up_a_wall() {
+        let up = |u: f64| (u - 3.001).max(0.0);
+        let wall = |u: f64, v: f64| [u - 0.7 * up(u), wave(u, v)[1] + 0.95 * up(u), -v];
+        let (many, nets) = found(&sheet(steps(24), wall));
+        assert_eq!((many, nets.len()), (2 * 22 * 24, 2));
     }
 
     /// In all rows but the first one step is short. The line there would swing for that.

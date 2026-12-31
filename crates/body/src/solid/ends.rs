@@ -42,7 +42,7 @@ impl Side {
     fn of(steps: &Steps, along: Vec<u32>, long: Vec<f64>, around: bool) -> Side {
         let last = along[along.len() - 1];
         let points = along.iter().copied().chain((!around).then(|| next(last))).map(|s| steps.skin.at(s)).collect();
-        let held = if around { vec![] } else { vec![(0, steps.speed(along[0], 0)), (along.len(), steps.speed(last, 1))] };
+        let held = if around { vec![] } else { steps.ends(&along) };
         Side { along, steps: long, points, around, held }
     }
 

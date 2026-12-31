@@ -13,6 +13,9 @@ const THIN: f64 = 0.05;
 const SMOOTH: f64 = 0.99;
 /// The same for sides of a piece that go one way.
 const ONE_WAY: f64 = 0.995;
+/// A mesh that looks at a corner as one of its flat pieces does, by the cosine of the angle
+/// between them, is meant to be flat there.
+pub const FLAT: f64 = 1.0 - 1e-6;
 
 /// The next side of the same triangle.
 pub fn next(s: u32) -> u32 {
@@ -39,8 +42,8 @@ pub struct Piece {
     pub up: W3,
     pub area: f64,
     pub thin: bool,
-    /// It may be a part of something round: it has four sides at most, or is one
-    /// triangle with crumbs beside it.
+    /// It may be a part of something round: it has four sides at most, or is one triangle
+    /// with crumbs beside it, or the surface looks as it does at none of its corners.
     pub small: bool,
     /// Those that the surface goes on to without an edge.
     pub beside: Vec<u32>,
@@ -93,10 +96,21 @@ impl Skin {
         Some(self.mate[s as usize]).filter(|m| *m != LONE && goes_on(*m))
     }
 
-    /// All pieces of those triangles that are not `taken`, and which of them each is in. Two
-    /// materials are in two.
+    /// All pieces of those triangles that are not `taken`, and which of them each is in.
     pub fn pieces(&self, taken: &[bool]) -> (Vec<Piece>, Vec<u32>) {
         let normals: Vec<W3> = (0..self.tri.len() as u32).map(|t| normal(self.corners(t))).collect();
+        let (pieces, of) = self.flat(taken, &normals);
+        (pieces.into_iter().map(|tri| self.piece(tri, &of, &normals)).collect(), of)
+    }
+
+    /// Which piece each of those triangles is in that are not `taken`.
+    pub fn planes(&self, taken: &[bool]) -> Vec<u32> {
+        let normals: Vec<W3> = (0..self.tri.len() as u32).map(|t| normal(self.corners(t))).collect();
+        self.flat(taken, &normals).1
+    }
+
+    /// The triangles of each piece, and which of them each is in. Two materials are in two.
+    fn flat(&self, taken: &[bool], normals: &[W3]) -> (Vec<Vec<u32>>, Vec<u32>) {
         let twice = |t: u32| dot(normals[t as usize], normals[t as usize]).sqrt();
         // One that is hardly higher than a corner may be off does not know which
         // way it looks.
@@ -136,7 +150,7 @@ impl Skin {
             }
             pieces.push(tri);
         }
-        (pieces.into_iter().map(|tri| self.piece(tri, &of, &normals)).collect(), of)
+        (pieces, of)
     }
 
     fn piece(&self, tri: Vec<u32>, of: &[u32], normals: &[W3]) -> Piece {
@@ -166,7 +180,7 @@ impl Skin {
         let up = Some(plain(sum)).filter(on).unwrap_or(unit(sum));
         let size = |n: W3| 0.5 * dot(n, n).sqrt();
         let area = size(sum);
-        let small = ways.len() < 5 || area < 1.5 * size(normals[tri[0] as usize]);
+        let small = ways.len() < 5 || area < 1.5 * size(normals[tri[0] as usize]) || corners.iter().all(|c| dot(c.up, up) < FLAT);
         let long = corners.iter().map(|c| sub(c.at, corners[0].at)).map(|d| dot(d, d)).fold(0.0, f64::max);
         Piece { corners, middle, up, area, thin: area < THIN * long, small, beside }
     }

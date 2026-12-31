@@ -2,7 +2,7 @@
 //! corners, which lie in rows and columns.
 
 use super::pieces::{next, Skin};
-use super::smooth::{Smooth, AWAY};
+use super::smooth::{Held, Smooth, AWAY};
 use crate::sides::LONE;
 use crate::wide::{cross, dot, far, sub, unit, W3};
 use em_base::par;
@@ -184,6 +184,12 @@ impl Steps<'_> {
         line.extend(successors(Some(s), |&s| self.ahead(s)).take(AWAY));
         let points = line.iter().map(|&s| self.skin.at(s)).chain([self.skin.at(next(line[line.len() - 1]))]).collect();
         Smooth::through(points, line.iter().map(|&s| self.wide(s)).collect(), &[]).speed(at)
+    }
+
+    /// How a line along these sides of triangles is held if nothing else is asked.
+    pub fn ends(&self, along: &[u32]) -> Held {
+        let last = along.len() - 1;
+        vec![(0, self.speed(along[0], 0)), (along.len(), self.speed(along[last], 1))]
     }
 
     /// The step beyond one that is told by its side on the right, and told by that as well:

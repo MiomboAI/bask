@@ -11,7 +11,7 @@
 use super::ends::agree;
 use super::grid::Steps;
 use super::net::{fields, nets, Field, Found, Net};
-use super::pieces::{next, Piece, Skin};
+use super::pieces::{next, Piece, Skin, FLAT};
 use super::surface::{about, across, Outline, Round, Surface};
 use crate::curve::P2;
 use crate::sides::LONE;
@@ -27,9 +27,6 @@ const ROWS: usize = 5;
 /// And it turns so far, 20 degrees, if it is not all of a patch: a few pieces of
 /// anything smooth are all but round.
 const TURN: f64 = 0.35;
-/// A mesh that looks at a corner as one of its flat pieces does, by the cosine of the angle
-/// between them, is meant to be flat there.
-const FLAT: f64 = 1.0 - 1e-6;
 /// So few triangles beside a net may be round by chance.
 const BY_CHANCE: usize = 24;
 /// So many corners are enough to tell a surface by, or to begin with.
@@ -540,6 +537,8 @@ mod tests {
     #[test]
     fn what_is_turned_has_the_faces_of_its_profile() {
         assert_eq!(kinds(&shapes::sphere(2.0, 32)), [0, 0, 0, 1, 0, 0]);
+        // Three triangles at the end of a small one are flat, as far as that can be told.
+        assert_eq!(kinds(&shapes::sphere(0.066, 64)), [0, 0, 0, 1, 0, 0]);
         assert_eq!(kinds(&shapes::lathe(&[(0.0, 0.0), (3.0, 0.0), (2.0, 4.0), (0.0, 4.0)], 48)), [2, 0, 1, 0, 0, 0]);
         let soft: Vec<(f32, f32)> = Some((0.0, 0.0)).into_iter().chain(bow(2.5, 0.5, 0.5, -TAU / 4.0)).chain(bow(2.5, 3.5, 0.5, 0.0)).chain([(0.0, 4.0)]).collect();
         assert_eq!(kinds(&shapes::lathe(&soft, 48)), [2, 1, 0, 0, 2, 0]);
