@@ -12,6 +12,7 @@ use crate::build::{fuse, Builder, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece};
 use crate::place::Place;
+use crate::shape::alone;
 use em_base::{hash, par, v3, Aabb, Xf, V3};
 use em_field::Program;
 use std::collections::{HashMap, HashSet};
@@ -177,7 +178,7 @@ impl Level {
             c.transform(&m);
             g.append(&c, i as u64);
         }
-        fuse(g, key).coarser(coarse)
+        fuse(g, key, alone).coarser(coarse)
     }
 }
 
@@ -657,7 +658,8 @@ mod tests {
     #[test]
     fn a_thing_that_is_told_nothing_is_made_once_for_near_and_far() {
         let same = |setting: &str| {
-            let film = Film::compile(&format!("def stalk{setting}\n  cyl .2 9\n  ball 1 at 0,9,0\nland\nsow stalk every 30")).unwrap();
+            // With something on it: equal stalks alone have one shape between them anyway.
+            let film = Film::compile(&format!("def stalk{setting}\n  cyl .2 9\nland\nsow stalk every 30\n  ball 1")).unwrap();
             let sown = film.things().vistas.iter().find_map(|v| if let Wish::Sown(s) = &v.wish { Some(s.clone()) } else { None }).unwrap();
             let single = |kind: u64, crowd: f32| Single { kind, coarse: 1.0, crowd };
             let made = Builder::new(film.library(), &mut Cache::default()).plantlets(&sown, 5, 0.0, &[single(0, 1.0), single(0, 8.0), single(1, 1.0)]).unwrap();

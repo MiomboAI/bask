@@ -129,7 +129,8 @@ for what is scattered or piled up, `asked` for what is set going.
 
 The whole shot is re-evaluated for every instant. What does not read the
 clock is cached: statements per shot, definition calls by arguments, shapes
-and materials by content. Finished opaque objects are fused into one mesh.
+and materials by content. Finished opaque objects are fused into one mesh, and
+equal ones have it between them.
 
 Relief (`em-geo::relief`) refines a mesh only where the function has detail and
 keeps creases, so a displaced body stays one closed mesh with exact normals.

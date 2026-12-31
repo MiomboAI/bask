@@ -13,6 +13,7 @@ use crate::build::{fuse, Builder, Names};
 use crate::error::{err, Result};
 use crate::group::{Group, Piece};
 use crate::place::Place;
+use crate::shape::alone;
 use crate::sizes::told;
 use em_base::hash::{combine64, Rng};
 use em_base::{v3, Xf, V3};
@@ -237,7 +238,7 @@ impl Falling {
             one.transform(&(Xf::translate((v3(c[0] as f32, c[1] as f32, c[2] as f32) + d.at) * cell) * self.pose(&d, 0.0)));
             g.append(&one, i as u64);
         }
-        fuse(g, combine64(seed, n as u64))
+        fuse(g, combine64(seed, n as u64), alone)
     }
 
     /// Put one lattice in the air at time `t`, all of it that can be seen

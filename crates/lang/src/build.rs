@@ -21,7 +21,7 @@ use crate::material::{Mat, MatRef, Worn};
 pub use crate::names::{Named, Names};
 use crate::place::Place;
 use crate::prims::{self, Prim, D};
-use crate::shape::{self, Shapes};
+use crate::shape::{self, Shapes, FEWER};
 use crate::shelf::Shelf;
 use crate::sizes::{self, told, Measure};
 use crate::skin::{Skin, PLAIN};
@@ -29,7 +29,7 @@ use crate::sound::{silences, SOUND};
 use crate::value::Val;
 use crate::vista::{self, Crop, Flock, Swell, VISTA};
 use em_base::{hash, Aabb, Xf};
-use em_geo::{Mesh, Shape};
+use em_geo::Shape;
 use em_scene::Slot;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -673,7 +673,9 @@ impl<'a> Builder<'a> {
         if timed || timed_args {
             return Ok((Rc::new(group), Rc::new(worn)));
         }
-        let made = Rc::new(fuse(group, reads.iter().fold(id, |k, r| hash::combine64(k, r.1))));
+        let own = reads.iter().fold(id, |k, r| hash::combine64(k, r.1));
+        let made = Rc::new(fuse(group, own, |parts, slots| self.cache.shapes.join(parts, slots)));
+        self.room(0, FEWER).or_else(|e| err(at, e))?;
         let done = (made, Rc::new(worn));
         self.cache.defs.insert(key, Held { made: done.clone(), reads });
         Ok(done)
@@ -987,11 +989,12 @@ fn is_color(e: &Expr) -> bool {
     }
 }
 
-/// Merge the opaque pieces of a finished object into one mesh. Fewer, larger
-/// objects trace faster, and copies of the object then share everything. What
-/// use has left on it stays apart: it can still be wiped away. So does what
-/// glows, brighter here than there: that goes by where it is in its own space.
-pub(crate) fn fuse(g: Group, key: u64) -> Group {
+/// Merge the opaque pieces of a finished object into one, of the shape that
+/// `join` makes of theirs. Fewer, larger objects trace faster, and copies of the
+/// object then share everything. What use has left on it stays apart: it can
+/// still be wiped away. So does what glows, brighter here than there: that goes
+/// by where it is in its own space.
+pub(crate) fn fuse(g: Group, key: u64, join: impl FnOnce(&[Piece], &[Vec<u8>]) -> Arc<Shape>) -> Group {
     let solid = |p: &Piece| {
         let plain = |m: &Mat| !m.mat.drives(Slot::Clear) && !m.mat.emits();
         p.light.is_none() && !p.no_shadow && !p.off_camera && !p.slight && p.mats.iter().all(plain)
@@ -1003,28 +1006,21 @@ pub(crate) fn fuse(g: Group, key: u64) -> Group {
         return Group { pieces: melt, ..g };
     }
     let mut mats: Vec<Mat> = vec![];
-    let mut mesh = Mesh::default();
-    for p in &melt {
-        let mut m = p.shape.mesh.clone();
-        m.transform(&p.xf);
+    let mut slots_of = |p: &Piece| -> Vec<u8> {
         let lies = p.xf.axes();
-        let slots: Vec<u8> = p
-            .mats
-            .iter()
-            .map(|mat| {
-                let mat = mat.turned(lies);
-                let i = mats.iter().position(|o| o.key == mat.key).unwrap_or_else(|| {
-                    mats.push(mat);
-                    mats.len() - 1
-                });
-                i.min(255) as u8
-            })
-            .collect();
-        m.slot = (0..m.tri.len()).map(|t| slots[(m.slot_of(t) as usize).min(slots.len() - 1)]).collect();
-        mesh.append(&m);
-    }
+        let slot = |mat: &Mat| {
+            let mat = mat.turned(lies);
+            let i = mats.iter().position(|o| o.key == mat.key).unwrap_or_else(|| {
+                mats.push(mat);
+                mats.len() - 1
+            });
+            i.min(255) as u8
+        };
+        p.mats.iter().map(slot).collect()
+    };
+    let slots: Vec<Vec<u8>> = melt.iter().map(&mut slots_of).collect();
     let one = Piece {
-        shape: Arc::new(Shape::new(mesh)),
+        shape: join(&melt, &slots),
         xf: Xf::ID,
         mats: mats.into(),
         id: key,

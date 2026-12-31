@@ -7,6 +7,7 @@ use crate::build::{fuse, Builder, Names};
 use crate::error::{err, Result};
 use crate::eval::Var;
 use crate::group::Group;
+use crate::shape::alone;
 use crate::skin::Skin;
 use em_base::hash;
 use std::collections::HashMap;
@@ -83,6 +84,6 @@ impl Builder<'_> {
         if all.bounds().is_empty() {
             return err(t.at, format!("{} has nothing to it", t.name()));
         }
-        Ok(Rc::new(fuse(all, kind)))
+        Ok(Rc::new(fuse(all, kind, alone)))
     }
 }

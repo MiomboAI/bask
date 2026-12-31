@@ -4,8 +4,10 @@
 use crate::ast::{Expr, Span};
 use crate::build::Builder;
 use crate::error::{err, Result};
+use crate::group::Piece;
 use crate::limits;
 use crate::material::Mat;
+use crate::sims::keyed;
 use crate::sizes;
 use crate::solid::Functions;
 use crate::value::S;
@@ -15,6 +17,9 @@ use em_geo::{Mesh, Shape, Sites};
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
+
+/// What to do where there is no room for one more.
+pub(crate) const FEWER: &str = "let things be copies of one, or make them coarser";
 
 /// Times that a shape which depends on the clock is there: as it was at first,
 /// an instant ago, and now.
@@ -82,6 +87,19 @@ impl Shapes {
         s
     }
 
+    /// All `parts` as one shape, as `alone` makes it. If each lies and is slotted as
+    /// it was once before, it is the same shape again: so equal things have one
+    /// between them, wherever they stand.
+    pub(crate) fn join(&mut self, parts: &[Piece], slots: &[Vec<u8>]) -> Arc<Shape> {
+        let key = parts.iter().zip(slots).fold(hash::bytes64(b"joined"), |key, (p, slots)| {
+            keyed(hash::combine64(hash::combine64(key, p.shape.key()), hash::bytes64(slots)), &p.xf)
+        });
+        match self.get(key) {
+            Some(s) => s,
+            None => self.keep(key, joined(parts, slots)),
+        }
+    }
+
     /// Add what the object `id` looks like at this instant. It is always
     /// built from its first shape, never from the last one, so that a frame
     /// does not depend on which others were made before it.
@@ -98,6 +116,24 @@ impl Shapes {
         self.passing[0].insert(key, s.clone());
         s
     }
+}
+
+/// One mesh of all `parts`. Their `slots` tell under which number the materials
+/// of each go in it.
+fn joined(parts: &[Piece], slots: &[Vec<u8>]) -> Mesh {
+    let mut mesh = Mesh::default();
+    for (p, slots) in parts.iter().zip(slots) {
+        let mut m = p.shape.mesh.clone();
+        m.transform(&p.xf);
+        m.slot = (0..m.tri.len()).map(|t| slots[(m.slot_of(t) as usize).min(slots.len() - 1)]).collect();
+        mesh.append(&m);
+    }
+    mesh
+}
+
+/// The same as a shape that there will be no second one of.
+pub(crate) fn alone(parts: &[Piece], slots: &[Vec<u8>]) -> Arc<Shape> {
+    Arc::new(Shape::new(joined(parts, slots)))
 }
 
 impl Builder<'_> {
@@ -170,7 +206,7 @@ impl Builder<'_> {
 
     /// Make sure of room for so many triangles more, or say what to do
     /// `otherwise`. What earlier shots have left behind goes first.
-    fn room(&mut self, more: usize, otherwise: &str) -> std::result::Result<(), String> {
+    pub(crate) fn room(&mut self, more: usize, otherwise: &str) -> std::result::Result<(), String> {
         if !self.cache.shapes.holds(more) {
             self.cache.forget_unused();
             self.cache.shapes.let_go();
@@ -208,7 +244,7 @@ impl Builder<'_> {
             return Err(format!("it comes to more than {} triangles: make fewer of it, or make it coarser", Mesh::MOST));
         }
         let more = mesh.tri.len() * if self.env.timed { STAGES } else { 1 };
-        self.room(more, "let things be copies of one, or make them coarser")?;
+        self.room(more, FEWER)?;
         if let Some(b) = bend {
             mesh.fold(|s| bent(b, s));
         }
@@ -281,6 +317,7 @@ mod tests {
     use super::*;
     use crate::build::Library;
     use crate::{Cache, Film};
+    use std::collections::HashSet;
 
     #[test]
     fn what_earlier_shots_left_behind_makes_room() {
@@ -292,6 +329,24 @@ mod tests {
         let shapes = film.stage(1, cache).unwrap().cache.shapes;
         assert_eq!(shapes.kept.len(), there, "the box in place of the larger ball");
         assert!(shapes.held < before && shapes.held == shapes.kept.values().map(|s| s.mesh.tri.len()).sum());
+    }
+
+    #[test]
+    fn equal_things_have_one_shape_between_them() {
+        let two = "void\ndef two c=red lean=0\n  ball 1 c\n  box 1 blue tilt lean\n";
+        let made = |lines: &str| {
+            let film = Film::compile(&format!("{two}{lines}")).unwrap();
+            let mut stage = film.stage(0, Cache::default()).unwrap();
+            let items = stage.scene(0).unwrap().items;
+            let shapes: HashSet<_> = items.iter().map(|i| Arc::as_ptr(&i.shape)).collect();
+            (items.len(), shapes.len(), stage.cache.shapes)
+        };
+        let (things, shapes, all) = made("for i 9\n  two at 3*i,0");
+        assert_eq!((things, shapes, all.kept.len()), (9, 1, 3), "a ball, a box, and both as one");
+        assert_eq!(all.held, all.kept.values().map(|s| s.mesh.tri.len()).sum());
+        // In another colour it is the same shape, and with a part that leans it is not.
+        assert_eq!(made("two\ntwo c green at 3,0\ntwo c navy at 6,0").1, 1);
+        assert_eq!(made("two\ntwo lean 5 at 3,0\ntwo at 6,0").1, 2);
     }
 
     #[test]

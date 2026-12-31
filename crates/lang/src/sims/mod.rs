@@ -304,7 +304,7 @@ impl Builder<'_> {
 }
 
 /// Mix a transform into a key.
-fn keyed(h: u64, m: &Xf) -> u64 {
+pub(crate) fn keyed(h: u64, m: &Xf) -> u64 {
     [m.x, m.y, m.z, m.o].iter().fold(h, |h, v| {
         [v.x, v.y, v.z].iter().fold(h, |h, c| hash::combine64(h, c.to_bits() as u64))
     })
