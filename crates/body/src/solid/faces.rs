@@ -561,6 +561,16 @@ mod tests {
         }
     }
 
+    /// Around the middle of a dome several steps are in one plane, as far as that can be told,
+    /// and half way up a band the mesh looks as that does.
+    #[test]
+    fn what_is_all_but_level_is_round_as_well() {
+        let high = |k: i32| 1.0 - 0.005 * (0.25 * k as f32).powi(2);
+        let dome = (0..=12).rev().map(|k| (0.25 * k as f32, 0.5 * (high(k - k % 2) + high(k + k % 2))));
+        let outline: Vec<(f32, f32)> = [(0.0, 0.0), (3.0, 0.0)].into_iter().chain(dome).collect();
+        assert_eq!(kinds(&shapes::lathe(&outline, 96)), [1, 1, 6, 0, 0, 0]);
+    }
+
     /// Two rings that are all but one leave crumbs between them, which belong to the
     /// steps beside them.
     #[test]

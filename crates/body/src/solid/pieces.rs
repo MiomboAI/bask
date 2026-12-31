@@ -43,7 +43,7 @@ pub struct Piece {
     pub area: f64,
     pub thin: bool,
     /// It may be a part of something round: it has four sides at most, or is one triangle
-    /// with crumbs beside it, or the surface looks as it does at none of its corners.
+    /// with crumbs beside it, or the surface looks another way at a corner of it.
     pub small: bool,
     /// Those that the surface goes on to without an edge.
     pub beside: Vec<u32>,
@@ -182,7 +182,7 @@ impl Skin {
         let up = Some(plain(sum)).filter(on).unwrap_or(unit(sum));
         let size = |n: W3| 0.5 * dot(n, n).sqrt();
         let area = size(sum);
-        let small = ways.len() < 5 || area < 1.5 * size(normals[tri[0] as usize]) || corners.iter().all(|c| dot(c.up, up) < FLAT);
+        let small = ways.len() < 5 || area < 1.5 * size(normals[tri[0] as usize]) || corners.iter().any(|c| dot(c.up, up) < FLAT);
         let long = corners.iter().map(|c| sub(c.at, corners[0].at)).map(|d| dot(d, d)).fold(0.0, f64::max);
         Piece { corners, middle, up, area, thin: area < THIN * long, small, beside }
     }
