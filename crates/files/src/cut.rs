@@ -5,7 +5,7 @@ use crate::model::{Model, Part};
 use crate::space::CENTIMETRES;
 use crate::unite::united;
 use em_base::par;
-use em_body::curve::{near, Curve, P2};
+use em_body::curve::{near, Curve, Step, P2};
 use em_body::wide::W3;
 use em_body::Body;
 use std::collections::{HashMap, HashSet};
@@ -55,6 +55,20 @@ impl Cut {
         }
         reach
     }
+
+    /// How wide its lines are, mm: one sees them and they hide nothing, however
+    /// large the thing is.
+    pub fn fine(&self) -> f64 {
+        let [lo, hi] = self.bounds();
+        (hi[0] - lo[0]).max(hi[1] - lo[1]) / 100.0
+    }
+}
+
+/// The steps of a line that have to be drawn: whoever closes it draws the last of
+/// its sides, if that is straight.
+pub fn drawn(steps: &[Step], closed: bool) -> &[Step] {
+    let done = closed && steps.last().is_some_and(|s| s.turn == 0.0);
+    &steps[..steps.len() - done as usize]
 }
 
 /// Where the height `at` goes through the triangles of a part, point by point:
@@ -138,7 +152,12 @@ pub mod tests {
                     let near = |a: P2, b: P2| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-4;
                     let same = match (a, b) {
                         (Curve::Circle { middle: m, radius: r }, Curve::Circle { middle: n, radius: s }) => near(*m, *n) && (r - s).abs() < 1e-4,
-                        (Curve::Path { from: f, steps: s, closed: c }, Curve::Path { from: g, steps: t, closed: d }) => near(*f, *g) && c == d && s.len() == t.len() && s.iter().zip(t).all(|(s, t)| near(s.to, t.to) && (s.turn - t.turn).abs() < 1e-3),
+                        (Curve::Path { from: f, steps: s, closed: c }, Curve::Path { from: g, steps: t, closed: d }) => {
+                            // A closed one may begin at any of its corners.
+                            let first = if *c { t.iter().position(|t| near(s[0].to, t.to)).unwrap_or(0) } else { 0 };
+                            let mut steps = s.iter().zip(t.iter().cycle().skip(first));
+                            (*c || near(*f, *g)) && c == d && s.len() == t.len() && steps.all(|(s, t)| near(s.to, t.to) && (s.turn - t.turn).abs() < 1e-3)
+                        }
                         _ => false,
                     };
                     assert!(same, "{a:?} is not {b:?}");

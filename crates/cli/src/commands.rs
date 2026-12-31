@@ -139,7 +139,7 @@ pub const COMMANDS: &[Command] = &[
         does: "what stands in the film at one moment as a model for other programs, or a cut through it, in the format that OUT ends with",
         options: &[
             Opt::new("only", NAME, "one thing by the name that em check calls it by, stood upright at the origin, or the place"),
-            Opt::new("cut", HEIGHT, "for .svg and .dxf, how far up from the ground, or from the foot of the one thing; otherwise half way up"),
+            Opt::new("cut", HEIGHT, "for .svg, .dxf and .pdf, how far up from the ground, or from the foot of the one thing; otherwise half way up"),
             Opt::new("at", SECOND, "this second of the film, or of the shot if --shot is given; otherwise the middle of the first shot"),
             SHOT,
             THREADS,

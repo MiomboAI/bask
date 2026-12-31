@@ -47,7 +47,7 @@ fn moment(film: &Film, shots: Vec<usize>, at: Option<f32>) -> Option<(usize, f32
 pub fn save(args: &Args) -> Result<(), String> {
     let out = &args.words[1];
     match kind(out)? {
-        Kind::Model(_) | Kind::Exact if args.on("cut") => Err(format!("{out}: --cut is for .svg and .dxf")),
+        Kind::Model(_) | Kind::Exact if args.on("cut") => Err(format!("{out}: --cut is for .svg, .dxf and .pdf")),
         Kind::Model(format) => whole(args, out, format),
         Kind::Exact => exact(args, out),
         Kind::Drawing(drawing) => cut(args, out, drawing),
@@ -200,7 +200,7 @@ mod tests {
         assert!(matches!(kind("b.dxf"), Ok(Kind::Drawing(d)) if d.ending == "dxf"));
         assert!(matches!(kind("c.step"), Ok(Kind::Exact)));
         for wrong in ["mug", "mug.blend"] {
-            assert!(kind(wrong).err().is_some_and(|e| [".glb .gltf", ".step", ".svg .dxf"].iter().all(|w| e.contains(w))), "{wrong}");
+            assert!(kind(wrong).err().is_some_and(|e| [".glb .gltf", ".step", ".svg .dxf .pdf"].iter().all(|w| e.contains(w))), "{wrong}");
         }
     }
 }

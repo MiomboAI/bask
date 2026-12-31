@@ -2,7 +2,7 @@
 //! as they are. Every part is a group with its name, a round outline is a circle,
 //! and round corners are parts of circles.
 
-use crate::cut::{Cut, DIGITS};
+use crate::cut::{drawn, Cut, DIGITS};
 use crate::text::{escaped, number, numbers, Words};
 use em_body::curve::{Curve, P2};
 use std::f64::consts::PI;
@@ -22,9 +22,8 @@ pub fn svg(cut: &Cut) -> Vec<u8> {
     number(&mut out, size[1], DIGITS);
     out.extend(b"mm\" viewBox=\"");
     numbers(&mut out, [corner[0], corner[1], size[0], size[1]], DIGITS);
-    // Lines that one sees and that hide nothing, however large the thing is.
     out.extend(b"\" fill=\"none\" stroke=\"#000\" stroke-width=\"");
-    number(&mut out, size[0].max(size[1]) / 1000.0, DIGITS);
+    number(&mut out, cut.fine(), DIGITS);
     let _ = write!(out, "\">\n<title>{}, cut at ", escaped(&cut.name));
     number(&mut out, 10.0 * cut.at, DIGITS);
     out.extend(b" mm</title>");
@@ -52,9 +51,7 @@ fn curve(out: &mut Vec<u8>, c: &Curve) {
             out.extend(b"\n<path d=\"M");
             numbers(out, on_page(*from), DIGITS);
             let mut at = *from;
-            // Whoever closes a line draws the last of its sides.
-            let drawn = if *closed && steps.last().is_some_and(|s| s.turn == 0.0) { steps.len() - 1 } else { steps.len() };
-            for s in &steps[..drawn] {
+            for s in drawn(steps, *closed) {
                 match s.circle(at) {
                     Some((_, radius)) => {
                         out.push(b'A');

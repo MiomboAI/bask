@@ -16,6 +16,7 @@ mod model;
 mod obj;
 mod off;
 mod pack;
+mod pdf;
 mod ply;
 #[cfg(test)]
 mod read;
@@ -112,4 +113,4 @@ pub struct Drawing {
     pub write: fn(&Cut) -> Vec<u8>,
 }
 
-pub const DRAWINGS: &[Drawing] = &[Drawing { ending: "svg", write: svg::svg }, Drawing { ending: "dxf", write: dxf::dxf }];
+pub const DRAWINGS: &[Drawing] = &[Drawing { ending: "svg", write: svg::svg }, Drawing { ending: "dxf", write: dxf::dxf }, Drawing { ending: "pdf", write: pdf::pdf }];
