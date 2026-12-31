@@ -203,7 +203,9 @@ fn judged(lib: &Library, default: &Expr) -> (Takes, String) {
         (Some(Val::Text(s)), _) => (Takes::Text, format!("\"{s}\"")),
         (Some(v @ Val::Color(_)), _) => (Takes::Color, v.v3().map_or("", hue).into()),
         (Some(a), Some(b)) if plain(&a) == plain(&b) => (Takes::Number, plain(&a)),
-        _ => (Takes::Number, "by chance".into()),
+        (Some(_), Some(_)) => (Takes::Number, "by chance".into()),
+        // It follows from the others, as is written there.
+        _ => (Takes::Number, default.to_string()),
     }
 }
 
@@ -270,6 +272,7 @@ mod tests {
         assert_eq!(of("tree", "birch"), is(Takes::Word, ""));
         assert_eq!(of("ground", "woods"), is(Takes::Number, "off|24000"));
         assert_eq!(of("tulip", "stage"), is(Takes::Number, "by chance"));
+        assert_eq!(of("lug", "h"), is(Takes::Number, "1.6*d"));
         assert_eq!(of("tulip", KINDS), None);
         // From the parent, which was given another value.
         assert_eq!(of("pine", "knot"), is(Takes::Number, "0.3"));
