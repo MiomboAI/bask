@@ -30,12 +30,12 @@ shot 5s 100mm f11 on watch.face up 48 fill 62% orbit 12
 shot 5s 85mm f4 on t fill 52% up 8 ev .7
   garden
   t = tumbler misted 8 with soda 74%
-    drop 4 ice_cube after -3
+    drop 4 ice_cube over .5 after -3
   lemon half at 8,4
   mint at -9,-3 turn 12
 shot 4s 100mm f8 on d close up 16
   cardtable #2c5a3c
-    d = drop 5 dice over .4 from 14
+    d = drop 5 dice over .4 from 10
     stack 6 coin at 5,-5
   light back left soft
 shot 5s 85mm f5.6 on p.head fill 24% up 24 left orbit 10
