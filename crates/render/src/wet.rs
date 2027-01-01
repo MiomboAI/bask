@@ -76,7 +76,13 @@ pub(crate) fn apply(matter: &Matter, m: &Material, faces: &[Faces], slots: &mut 
             let level = Fx8::splat(w.level) + w.rise8(p.x, p.z);
             let h = p.y - level;
             let top_env = Fx8::splat(w.reach + w.damp + margin);
-            let near = not_self & h.lt(top_env);
+            // Bounded waters (pools, tiled fountains, tubs) keep their basin's colours
+            // byte-for-byte below the water line; only the rim above level gets wet.
+            let near = if w.span.is_some() {
+                not_self & h.lt(top_env) & h.gt(zero)
+            } else {
+                not_self & h.lt(top_env)
+            };
             if !near.any() {
                 continue;
             }
@@ -95,7 +101,8 @@ pub(crate) fn apply(matter: &Matter, m: &Material, faces: &[Faces], slots: &mut 
             let reach = Fx8::splat(w.reach);
             let damp_top = Fx8::splat(w.reach + w.damp);
             let t_damp = smooth(damp_top, reach, h_eff);
-            let damp_w = near.select(t_damp * t_damp.sqrt() * horiz_fade, zero);
+            let rim_fade = if w.span.is_some() { smooth(zero, Fx8::splat(0.3), h) } else { one };
+            let damp_w = near.select(t_damp * t_damp.sqrt() * horiz_fade * rim_fade, zero);
 
             // Water film shines strongest near still water and breaks up patchily up to the
             // ragged wet line, fading off cleanly just below still water so submerged pebbles
@@ -103,7 +110,7 @@ pub(crate) fn apply(matter: &Matter, m: &Material, faces: &[Faces], slots: &mut 
             let above = smooth(Fx8::splat(-1.2), Fx8::splat(0.3), h);
             let splash = smooth(reach * 1.05, reach * 0.18, h_eff);
             let patch = smooth(Fx8::splat(-0.45), Fx8::splat(0.55), n_hi + splash * 1.35 - 0.55);
-            let film_w = near.select(above * splash * patch * horiz_fade, zero);
+            let film_w = near.select(above * splash * patch * horiz_fade * rim_fade, zero);
 
             let take = damp_w.gt(damp_best);
             damp_best = damp_best.max(damp_w);
@@ -221,5 +228,34 @@ mod tests {
         // The water surface itself is never wetted.
         let (self_c, self_coat, _) = shade_at(0.0, 0.4, 0.9, &[water], 99);
         assert!((self_c - 0.4).abs() < 1e-5 && self_coat == 0.0);
+    }
+
+    #[test]
+    fn bounded_basin_keeps_submerged_colours_bit_for_bit_while_wetting_its_rim() {
+        let pool = Water {
+            level: 0.0,
+            span: Some([-450.0, -400.0, 450.0, 400.0]),
+            reach: 2.5,
+            damp: 3.5,
+            horizon: [0.0; 4],
+            id: 99,
+        };
+        // Submerged basin floor & walls (including rough 0.92 grout and 0.42 lining)
+        // must match the dry/unwetted material bit-for-bit below the water line.
+        for &(y, color, rough) in &[(-150.0, 0.33, 0.92), (-15.0, 0.60, 0.42), (0.0, 0.33, 0.92)] {
+            let (c, coat, r) = shade_at(y, color, rough, &[pool.clone()], 1);
+            let (c0, coat0, r0) = shade_at(y, color, rough, &[], 1);
+            assert_eq!(c.to_bits(), c0.to_bits(), "submerged y={y} colour changed: {c} vs {c0}");
+            assert_eq!(coat.to_bits(), coat0.to_bits(), "submerged y={y} coat changed");
+            assert_eq!(r.to_bits(), r0.to_bits(), "submerged y={y} rough changed");
+        }
+        // The rim just above the water line still gets darkened and wears a wet film.
+        let (rim_c, rim_coat, rim_r) = shade_at(1.0, 0.4, 0.9, &[pool.clone()], 1);
+        assert!(rim_c < 0.25 && rim_coat > 0.35 && rim_r < 0.65, "rim: {rim_c} {rim_coat} {rim_r}");
+        // Well above the rim is completely dry.
+        let (dry_c, dry_coat, dry_r) = shade_at(20.0, 0.4, 0.9, &[pool], 1);
+        assert_eq!(dry_c.to_bits(), 0.4f32.to_bits());
+        assert_eq!(dry_coat, 0.0);
+        assert_eq!(dry_r.to_bits(), 0.9f32.to_bits());
     }
 }
