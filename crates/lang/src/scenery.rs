@@ -8,6 +8,7 @@
 use crate::ast::{Cmd, Span, Stmt, StmtKind};
 use crate::build::{Builder, Names, Within};
 use crate::error::{err, Result};
+use crate::grain::Grain;
 use crate::group::{box_span, Group, Piece, Solid};
 use em_base::{v3, Aabb, Xf, V3};
 use em_scene::{Backdrop, Camera, Env, Haze, LightShape, Scene};
@@ -202,10 +203,15 @@ impl Builder<'_> {
         let before = self.cache.grain.lots();
         let Within { made: mut set, .. } = self.within(&def, bound, at, |b| {
             let mut names = Names::new();
+            let coarse = b.cache.check && !b.cache.grain.is_active();
+            let outer_grain = coarse.then(|| std::mem::replace(&mut b.cache.grain, Grain::rough()));
             b.scenery = true;
             let mut group = b.block(&rest, None, &mut names);
             b.scenery = false;
             group.set = true;
+            if let Some(g) = outer_grain {
+                b.cache.grain = g;
+            }
             let mut stand = if low { b.block(&stand, None, &mut names) } else { Group::default() };
             let top = stand.bounds();
             let narrow = !stand.is_empty() && !small && (things.lo.x < top.lo.x || things.lo.z < top.lo.z || things.hi.x > top.hi.x || things.hi.z > top.hi.z);
@@ -213,7 +219,11 @@ impl Builder<'_> {
                 stand = Group::default();
             }
             // What is wrong with it is said now.
+            let outer_grain = coarse.then(|| std::mem::replace(&mut b.cache.grain, Grain::rough()));
             b.block(&shade, None, &mut names);
+            if let Some(g) = outer_grain {
+                b.cache.grain = g;
+            }
             let shades = if shade.is_empty() { vec![] } else { vec![Shade { set: c.clone(), at, pose: Xf::ID }] };
             let (sets, air): (Vec<_>, Vec<_>) = std::mem::take(&mut b.deferred).into_iter().partition(|(c, _)| b.is_set(&c.head));
             let (outside, haze) = b.air(&air, false)?;
@@ -278,6 +288,8 @@ pub(crate) struct Vantage {
     /// Nothing is to become a picture. A sketch asks for little light, and for a
     /// picture all of it would have to be followed first.
     pub real: bool,
+    /// Only surveying the shot in words, so no backdrop scene needs to be assembled.
+    pub check: bool,
 }
 
 impl Vantage {
@@ -309,6 +321,10 @@ impl Vantage {
             near.append(&far, 0);
             return Surroundings { name, roofed, lamps: lamps_on, walls, stand, narrow, near, shades, env, haze };
         }
+        if self.check {
+            self.lend_lamps(&mut far, &mut near);
+            return Surroundings { name, roofed, lamps: lamps_on, walls, stand, narrow, near, shades, env, haze };
+        }
         // What stays real is not in the picture, and yet it shades and lights
         // the rest: without the roof, a far wall would stand in the sun. The
         // same goes for the lights of the film itself.
@@ -333,12 +349,16 @@ impl Vantage {
         }
         let gap = (b.lo - self.center).max(self.center - b.hi).max(V3::ZERO).len();
         let texel = 2.0 * PI / DETAIL as f32;
-        gap > 3.0 * self.reach && self.views.iter().all(|v| blur(v, b) > 1.2 * texel)
+        gap > 3.0 * self.reach && self.views.iter().all(|v| blur_over(v, b, 1.2 * texel))
     }
 
     /// Bare lamps are lights in their own right: they glint and cast shadows
     /// from where they really are. The far scenery keeps a hidden copy.
     fn lend_lamps(&self, far: &mut Group, near: &mut Group) {
+        let has_sphere = far.pieces.iter().any(|p| p.light.is_some_and(|l| matches!(far.lights[l].shape, LightShape::Sphere { .. })));
+        if !has_sphere {
+            return;
+        }
         let solid = Solid::new(far.clone());
         for i in 0..far.pieces.len() {
             let Some(l) = far.pieces[i].light else { continue };
@@ -369,6 +389,18 @@ impl Vantage {
         if is_wall(&b) {
             return false;
         }
+        let ray_near_box = self.views.iter().any(|v| {
+            let m = &v.xf[0];
+            let half = v.half_width();
+            (0..25).any(|i| {
+                let (x, y) = ((i % 5) as f32 * 0.5 - 1.0, (i / 5) as f32 * 0.5 - 1.0);
+                let d = m.vector(v3(x * half, y * half * 0.6, -1.0));
+                box_span(&b, m.o, d).is_some_and(|(t0, _)| t0 < v.focus[0] * 0.5)
+            })
+        });
+        if !ray_near_box {
+            return false;
+        }
         let one = Solid::new(Group { pieces: vec![p.clone()], ..Group::default() });
         self.views.iter().any(|v| {
             let m = &v.xf[0];
@@ -389,6 +421,41 @@ fn is_wall(b: &Aabb) -> bool {
 
 fn bounds(p: &Piece) -> Aabb {
     p.shape.bounds().transformed(&p.xf)
+}
+
+/// Whether every visible point of `b` is spread over more than `limit` radians.
+fn blur_over(cam: &Camera, b: &Aabb, limit: f32) -> bool {
+    let inv = cam.xf[0].inverse();
+    let half = cam.half_width() * 1.3;
+    let (mut min_z, mut max_z) = (f32::INFINITY, f32::NEG_INFINITY);
+    let (mut out_pos_x, mut out_neg_x, mut out_pos_y, mut out_neg_y) = (true, true, true, true);
+    for c in b.corners() {
+        let q = inv.point(c);
+        let z = -q.z;
+        min_z = min_z.min(z);
+        max_z = max_z.max(z);
+        let lim = half * z;
+        out_pos_x &= q.x >= lim;
+        out_neg_x &= q.x <= -lim;
+        out_pos_y &= q.y >= lim;
+        out_neg_y &= q.y <= -lim;
+    }
+    if max_z <= 1.0 || out_pos_x || out_neg_x || out_pos_y || out_neg_y {
+        return true;
+    }
+    let z_lo = min_z.max(1.0);
+    let focus = cam.focus[0];
+    let min_blur = if z_lo > focus {
+        2.0 * cam.pupil() * (1.0 / focus - 1.0 / z_lo)
+    } else if max_z < focus {
+        2.0 * cam.pupil() * (1.0 / max_z - 1.0 / focus)
+    } else {
+        0.0
+    };
+    if min_blur > limit {
+        return true;
+    }
+    blur(cam, b) > limit
 }
 
 /// Smallest angle over which the lens spreads a point of `b` that it sees,
@@ -576,5 +643,18 @@ mod tests {
         assert!(matches!(first("mug\nvoid").env, Env::Uniform(_)));
         assert!(matches!(first("mug\nsun 17:30").env, Env::Sky(_)));
         assert!(!matches!(first("box 900,700,900").env, Env::Backdrop(_)));
+    }
+
+    #[test]
+    fn check_mode_keeps_room_survey_without_building_backdrop() {
+        let film = Film::compile("mug\nshot 2s 85mm f2.8 on mug medium").unwrap();
+        let full = film.stage(0, Cache::default()).unwrap().survey().unwrap();
+        let mut cache = Cache::default();
+        cache.check = true;
+        let check = film.stage(0, cache).unwrap().survey().unwrap();
+        assert!(matches!(full.scene.env, Env::Backdrop(_)));
+        assert!(matches!(check.scene.env, Env::Sky(_)));
+        assert_eq!(check.lighting.place.as_ref().map(|p| (&p.name, p.window, p.narrow)), full.lighting.place.as_ref().map(|p| (&p.name, p.window, p.narrow)));
+        assert_eq!(check.sights.len(), full.sights.len());
     }
 }

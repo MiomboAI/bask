@@ -62,7 +62,7 @@ impl Grid {
     }
 
     /// The cells of the picture that a box may cover: `(x0..x1, y0..y1)`.
-    pub(super) fn span(&self, b: &Aabb) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+    pub(crate) fn span(&self, b: &Aabb) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
         if b.is_empty() {
             return None;
         }

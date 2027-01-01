@@ -23,6 +23,16 @@ const SOFT: f32 = 0.01;
 /// Pairs of things that stand side by side and whose outlines run along each
 /// other.
 pub fn touching(names: &Names, cam: &Camera, aspect: f32) -> Vec<(String, String)> {
+    touching_inner(names, cam, aspect, false)
+}
+
+/// Whether any two things stand side by side with outlines running along each
+/// other.
+pub fn any_touching(names: &Names, cam: &Camera, aspect: f32) -> bool {
+    !touching_inner(names, cam, aspect, true).is_empty()
+}
+
+fn touching_inner(names: &Names, cam: &Camera, aspect: f32, stop_first: bool) -> Vec<(String, String)> {
     let mut kinds: HashMap<&str, usize> = HashMap::new();
     names.values().for_each(|n| *kinds.entry(&n.name).or_default() += 1);
     let (eye, ahead) = (cam.xf[0].o, -cam.xf[0].z);
@@ -41,11 +51,17 @@ pub fn touching(names: &Names, cam: &Camera, aspect: f32) -> Vec<(String, String
         return vec![];
     }
     let grid = Grid::new(cam, COLUMNS, aspect);
+    // Outlines only touch where the screen boxes of the two things come within a cell.
+    let spans: Vec<_> = things.iter().map(|t| grid.span(&t.1.bounds())).collect();
+    let near_on_screen = |i: usize, j: usize| match (&spans[i], &spans[j]) {
+        (Some((xa, ya)), Some((xb, yb))) => xa.start <= xb.end && xb.start <= xa.end && ya.start <= yb.end && yb.start <= ya.end,
+        _ => false,
+    };
     let mut outlines: Vec<Option<Outline>> = things.iter().map(|_| None).collect();
     let mut out = vec![];
     for i in 0..things.len() {
         for j in i + 1..things.len() {
-            if !beside(&things[i].1.bounds(), &things[j].1.bounds()) {
+            if !beside(&things[i].1.bounds(), &things[j].1.bounds()) || !near_on_screen(i, j) {
                 continue;
             }
             for k in [i, j] {
@@ -54,6 +70,9 @@ pub fn touching(names: &Names, cam: &Camera, aspect: f32) -> Vec<(String, String
             let (Some(a), Some(b)) = (&outlines[i], &outlines[j]) else { continue };
             if a.rays.iter().filter(|k| b.near[**k]).count() > CROSSING {
                 out.push((things[i].0.clone(), things[j].0.clone()));
+                if stop_first {
+                    return out;
+                }
             }
         }
     }
@@ -151,5 +170,22 @@ mod tests {
     fn what_stands_on_a_thing_or_is_one_of_many_does_not_touch_it() {
         assert!(touching("table oak\n  p = plate\n    mug\nshot 2s on p").is_empty());
         assert!(touching("for i 6\n  box 4,12,4 at i*4.2,0\nshot 2s on box around 0").is_empty());
+    }
+
+    #[test]
+    fn any_touching_matches_touching_list() {
+        for x in [7.2f32, 12.0, 3.0] {
+            let film = Film::compile(&format!("a = box 10,16,4 at 0,0\nb = box 6,9,4 at {x},9\nshot 2s 85mm still on a medium around 0 level shift 0")).unwrap();
+            let mut stage = film.stage(0, Cache::default()).unwrap();
+            let cam = stage.scene(0).unwrap().camera;
+            let s = stage.survey().unwrap();
+            assert_eq!(!s.touching.is_empty(), x == 7.2);
+            let mut map = Names::new();
+            let a = Solid::new(Film::compile("box 10,16,4 at 0,0").unwrap().things());
+            let b = Solid::new(Film::compile(&format!("box 6,9,4 at {x},9")).unwrap().things());
+            map.enter(&["a"], crate::names::Named { name: "a".into(), kind: "box".into(), solid: a.clone(), whole: a, timed: false, blends: false });
+            map.enter(&["b"], crate::names::Named { name: "b".into(), kind: "box".into(), solid: b.clone(), whole: b, timed: false, blends: false });
+            assert_eq!(any_touching(&map, &cam, 16.0 / 9.0), !super::touching(&map, &cam, 16.0 / 9.0).is_empty());
+        }
     }
 }

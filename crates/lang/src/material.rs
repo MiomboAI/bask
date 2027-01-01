@@ -7,7 +7,7 @@
 
 use crate::args::mentions;
 use crate::ast::{Arg, Def, Expr, Param, Span, Stmt, StmtKind, Unit};
-use crate::build::Builder;
+use crate::build::{Builder, OWN};
 use crate::error::{err, Result};
 use crate::eval::{Coarse, Held, Voice};
 use crate::meant::{hint, no_such};
@@ -299,10 +299,30 @@ fn replaces(def: &Def, n: &str) -> bool {
 impl Builder<'_> {
     /// Compile a material reference.
     pub fn material(&mut self, r: &MatRef, at: Span) -> Result<Mat> {
-        let stuff = hash::combine64(r.key(), self.scenery as u64);
+        let check = self.cache.check && !self.flies;
+        let flags = (self.scenery as u64) | ((check as u64) << 1);
+        let stuff = hash::combine64(r.key(), flags);
         let key = self.env.sides.0.iter().fold(stuff, |k, &a| hash::combine64(k, a as u64));
         if let Some(m) = self.env.recall(self.cache.mats.get(&key)) {
             return Ok(m);
+        }
+        if check && self.scenery && !self.is_authors() && r.mods.is_empty() && self.is_plain_scenery_mat(&r.name, &r.sets) {
+            let made = Mat {
+                mat: Arc::new(Material { name: r.name.clone(), ..Material::default() }),
+                displace: None,
+                warp: None,
+                grained: false,
+                visc: None,
+                foam: 0.4,
+                fizz: 0.0,
+                soaks: 0.0,
+                fabric: [160.0, 0.08],
+                stock: Stock::default(),
+                key,
+                stuff,
+            };
+            self.cache.mats.insert(key, Held { made: made.clone(), reads: vec![] });
+            return Ok(made);
         }
         let outer = self.env.graph.replace(Graph::new());
         let scopes = std::mem::replace(&mut self.env.scopes, vec![HashMap::new()]);
@@ -602,8 +622,16 @@ impl Builder<'_> {
         }
         let scatter = constant(self, "scatter")?.unwrap_or(V3::ZERO);
 
+        let check = self.cache.check && !self.flies;
         let coated = get(self, "coat").is_some_and(|v| v.num() != Some(0.0));
-        let slopes = self.relief(name, coated, at)?;
+        let slopes = if check {
+            match self.env.own("bump").map(|v| &v.val) {
+                None | Some(Val::Num(..)) => None,
+                Some(_) => return err(at, format!("{name}: bump is a height, a single number")),
+            }
+        } else {
+            self.relief(name, coated, at)?
+        };
         let mut outs: Vec<N> = vec![];
         for &(n, slot, width) in FIELDS {
             let Some(v) = get(self, n) else { continue };
@@ -616,6 +644,9 @@ impl Builder<'_> {
             }
             if parts.len() != width {
                 return err(at, format!("{name}: {n} cannot be {}", v.what()));
+            }
+            if check && !check_slot(slot, self.scenery) {
+                continue;
             }
             for (k, s) in parts.into_iter().enumerate() {
                 let (node, slot) = (self.as_node(s), slot_at(slot, k));
@@ -679,7 +710,66 @@ impl Builder<'_> {
             speed: v.y.max(0.01),
             ring: v.z.max(0.5),
         });
-        Ok(Mat { mat: Arc::new(m), displace, warp, grained: self.env.asked_sides, visc, foam, fizz, soaks, fabric, stock, key, stuff: key })
+        let grained = self.env.asked_sides && (!check || !self.scenery || !outs.is_empty() || displace.is_some() || warp.is_some());
+        Ok(Mat {
+            mat: Arc::new(m),
+            displace,
+            warp,
+            grained,
+            visc,
+            foam,
+            fizz,
+            soaks,
+            fabric,
+            stock,
+            key,
+            stuff: key,
+        })
+    }
+
+    /// Whether a library scenery material and all its ancestors stay opaque,
+    /// non-emitting and unbent, so `em check` needs no shading graph for it.
+    fn is_plain_scenery_mat(&self, name: &str, sets: &Sets) -> bool {
+        const ACTIVE: [&str; 7] = ["clear", "opacity", "glow", "displace", "warp", "thin", "visc"];
+        if sets.iter().any(|(n, _)| ACTIVE.contains(&n.as_str())) {
+            return false;
+        }
+        fn assigns_active(stmts: &[Stmt]) -> bool {
+            stmts.iter().any(|s| match &s.kind {
+                StmtKind::Let(n, _) => ACTIVE.contains(&n.as_str()),
+                StmtKind::For(_, _, body) => assigns_active(body),
+                _ => false,
+            })
+        }
+        let mut cur = self.lib.mats.get(name);
+        for _ in 0..=MAX_DEPTH {
+            let Some(def) = cur else { return false };
+            if def.span.file == OWN {
+                return false;
+            }
+            if def.params.iter().any(|p| ACTIVE.contains(&p.name.as_str())) || assigns_active(&def.body) {
+                return false;
+            }
+            // Any treatment or active property on the parent clause could affect light passage or shape.
+            let Some((first, rest)) = def.base.split_first() else {
+                return true;
+            };
+            let mut more = rest.iter().peekable();
+            while let Some(a) = more.next() {
+                let Expr::Name(k) = &a.e else { return false };
+                if self.lib.mods.contains_key(k) || ACTIVE.contains(&k.as_str()) {
+                    return false;
+                }
+                if more.next().is_none() {
+                    return false;
+                }
+            }
+            cur = match &first.e {
+                Expr::Name(parent) => self.lib.mats.get(parent),
+                _ => return false,
+            };
+        }
+        false
     }
 
     /// Slopes of the bump height, if it has any. Relief too fine for a pixel
@@ -724,6 +814,16 @@ impl Builder<'_> {
             S::N(n) => n,
             S::K(v) => self.env.graph.as_mut().unwrap().k(v),
         }
+    }
+}
+
+/// Slots that `em check` inspects: colour, metal, clear, opacity and emission
+/// for film objects, and only light passage and emission for scenery.
+fn check_slot(slot: Slot, scenery: bool) -> bool {
+    match slot {
+        Slot::Clear | Slot::Opacity | Slot::EmitR => true,
+        Slot::ColorR | Slot::Metal => !scenery,
+        _ => false,
     }
 }
 
@@ -1161,5 +1261,29 @@ mod tests {
             sampled(&s.items[0].materials[0], 64, 1.0, 0.0).1
         };
         assert!(bumps(" n=8 t=3") == bumps(""));
+    }
+
+    #[test]
+    fn check_materials_skip_relief_and_shading_slots_but_keep_validation() {
+        let film = Film::compile("ball 3 oak\nvoid").unwrap();
+        let full = film.stage(0, Cache::default()).unwrap().scene(0).unwrap();
+        let mut cache = Cache::default();
+        cache.check = true;
+        let check = film.stage(0, cache).unwrap().scene(0).unwrap();
+        let (fm, cm) = (&full.items[0].materials[0], &check.items[0].materials[0]);
+        assert!(fm.drives(Slot::ReliefX) && !cm.drives(Slot::ReliefX));
+        assert!(fm.drives(Slot::Rough) && !cm.drives(Slot::Rough));
+        assert!(cm.drives(Slot::ColorR));
+        let bad = Film::compile("mat bad\n  bump = (1,2,3)\nball 3 bad\nvoid").unwrap();
+        let mut cache = Cache::default();
+        cache.check = true;
+        assert!(bad.stage(0, cache).is_err());
+        // Opaque library scenery materials need no shading program in check, while clear/lit ones keep theirs.
+        let mut cache = Cache::default();
+        cache.check = true;
+        let b = crate::build::Builder::new(film.library(), &mut cache);
+        let none = vec![];
+        assert!(b.is_plain_scenery_mat("oak", &none) && b.is_plain_scenery_mat("floorboards", &none));
+        assert!(!b.is_plain_scenery_mat("window", &none) && !b.is_plain_scenery_mat("lampshade", &none) && !b.is_plain_scenery_mat("_leaves", &none));
     }
 }

@@ -71,6 +71,8 @@ pub struct Args {
     pub coarse: bool,
     /// The size of what it is a part of, if that is the larger one.
     pub whole: f32,
+    /// Only surveying a shot in words, without drawing it.
+    pub check: bool,
     pub fields: HashMap<String, Program>,
     /// Those of all parameters that take one or more.
     pub functions: Option<Functions>,

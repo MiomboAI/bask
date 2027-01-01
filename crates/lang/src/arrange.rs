@@ -274,6 +274,9 @@ impl Builder<'_> {
                 if self.unused() {
                     return Ok((out, None));
                 }
+                if self.cache.check && !self.is_authors() {
+                    return lies(&place, &c.head, at).map(|_| (out, None));
+                }
                 let parts = self.copies(&many, c, n, varied, at)?;
                 out = traces::left_on(base, parts, radius, place.at.as_ref().map(|_| place.spot()), &mut rnd);
                 return lies(&place, &c.head, at).map(|_| (out, None));

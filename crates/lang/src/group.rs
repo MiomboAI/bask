@@ -553,6 +553,11 @@ impl Solid {
         self.world().hit_together(rays).map(|h| h.t)
     }
 
+    /// First hit for each of eight rays side by side.
+    pub fn hits_together(&self, rays: Rays) -> [Hit; LANES] {
+        self.world().hit_together(rays)
+    }
+
     /// Whether it is made for a single look and not for a film.
     pub fn is_rough(&self) -> bool {
         self.few().is_some()

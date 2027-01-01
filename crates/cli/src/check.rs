@@ -45,6 +45,7 @@ pub fn check(args: &Args, answer: &Answer) -> Result<End, Wrong> {
         note("problems", shot, text);
     };
     let mut cache = Cache::default();
+    cache.check = true;
     let mut said = HashSet::new();
     // Places of which it was said that their furniture is too small.
     let mut floor = HashSet::new();

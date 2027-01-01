@@ -6,7 +6,8 @@ use crate::air::clouds;
 use crate::group::Solid;
 use crate::scenery::Surroundings;
 use crate::stage::side;
-use em_base::{v3, V3};
+use em_base::{v3, Fx8, Mx8, V3x8, LANES, V3};
+use em_geo::{Hit, Rays};
 use em_scene::{Env, Sky};
 
 /// Directions in which one looks for a window.
@@ -93,13 +94,39 @@ fn sun(s: &Sky, view: &Picture, walls: Option<&Solid>, about: &[V3]) -> Option<S
 
 /// The side on which one sees out of a room from `eye`.
 fn window(walls: &Solid, eye: V3) -> Option<&'static str> {
-    let ways = (0..WAYS).map(|k| {
-        // Spread evenly over all but the lowest directions.
-        let (y, a) = (0.95 - 1.25 * (k as f32 + 0.5) / WAYS as f32, k as f32 * 2.399_963);
-        let r = (1.0 - y * y).sqrt();
-        v3(r * a.cos(), y, r * a.sin())
-    });
-    let open: Vec<V3> = ways.filter(|d| sees_out(walls, eye, *d)).collect();
+    let ways: Vec<V3> = (0..WAYS)
+        .map(|k| {
+            // Spread evenly over all but the lowest directions.
+            let (y, a) = (0.95 - 1.25 * (k as f32 + 0.5) / WAYS as f32, k as f32 * 2.399_963);
+            let r = (1.0 - y * y).sqrt();
+            v3(r * a.cos(), y, r * a.sin())
+        })
+        .collect();
+    let pass: Vec<bool> = walls.group.solids().map(|(p, _)| p.mats.iter().all(|m| m.mat.lets_light_by())).collect();
+    let mut open = vec![];
+    for chunk in ways.chunks(LANES) {
+        let d = V3x8::from_lanes(|l| chunk[l.min(chunk.len() - 1)]);
+        let mut o = [eye; LANES];
+        let mut active = Mx8::first(chunk.len());
+        for _ in 0..PANES {
+            if !active.any() {
+                break;
+            }
+            let rays = Rays { o: V3x8::from_lanes(|l| o[l]), d, tmin: Fx8::zero(), tmax: Fx8::splat(f32::INFINITY) }.only(active);
+            let hits = walls.hits_together(rays);
+            let mut more = 0u32;
+            for l in active.each() {
+                let h = hits[l];
+                if h.item == Hit::NONE {
+                    open.push(chunk[l]);
+                } else if pass.get(h.item as usize).copied().unwrap_or(false) {
+                    o[l] = o[l] + chunk[l] * (h.t + 1e-2);
+                    more |= 1 << l;
+                }
+            }
+            active = Mx8::from_bits(more);
+        }
+    }
     let share = open.len() as f32 / WAYS as f32;
     (WINDOW.0..WINDOW.1).contains(&share).then(|| side(open.iter().fold(V3::ZERO, |s, d| s + *d)))
 }

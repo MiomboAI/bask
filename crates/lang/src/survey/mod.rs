@@ -550,9 +550,20 @@ pub fn collisions(names: &Names) -> Vec<Clash> {
             let y = &yn.solid;
             // What lies below a thing's own ground is let into its support.
             let ground = x.origin.y.max(y.origin.y);
+            if both.hi.y <= ground {
+                continue;
+            }
+            let obbs = |s: &Solid| -> Vec<(Xf, Aabb)> { s.group.solids().map(|(p, xf)| (xf.inverse(), p.shape.bounds())).collect() };
+            let in_any = |boxes: &[(Xf, Aabb)], p: V3| {
+                boxes.iter().any(|(inv, b)| {
+                    let q = inv.point(p);
+                    q.x >= b.lo.x - 1e-3 && q.x <= b.hi.x + 1e-3 && q.y >= b.lo.y - 1e-3 && q.y <= b.hi.y + 1e-3 && q.z >= b.lo.z - 1e-3 && q.z <= b.hi.z + 1e-3
+                })
+            };
+            let (xb_pieces, yb_pieces) = (obbs(x), obbs(y));
             let mut rng = Rng::new(7);
             let any = (0..400).map(|_| both.lo + v3(rng.f() * size.x, rng.f() * size.y, rng.f() * size.z));
-            let hits: Vec<V3> = any.filter(|p| p.y > ground && within(x, *p) && within(y, *p)).collect();
+            let hits: Vec<V3> = any.filter(|p| p.y > ground && in_any(&xb_pieces, *p) && in_any(&yb_pieces, *p) && within(x, *p) && within(y, *p)).collect();
             if hits.len() > 4 {
                 let mut shared = Aabb::EMPTY;
                 hits.iter().for_each(|p| shared.grow(*p));

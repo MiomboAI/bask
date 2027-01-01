@@ -551,7 +551,8 @@ impl Film {
         let views = path.iter().step_by(4).map(|(t, r)| r.camera(*t, r, *t, [V3::ZERO; 2])).collect();
         let viewpoint = Viewpoint::new(path.iter().map(|(t, r)| r.pose(*t)), aspect, haze.as_ref(), b.cache.grain.point);
         let real = b.cache.coarse;
-        let place = set.map(|set| Vantage { center, room, reach, views, real }.divide(set, sky, &lamps));
+        let check = b.cache.check && !self.shots[shot].flies();
+        let place = set.map(|set| Vantage { center, room, reach, views, real, check }.divide(set, sky, &lamps));
         // While light is on its way, no leaf gets anywhere: there is no wind.
         let windy = place.is_none() && !self.shots[shot].flies();
         let breeze = windy.then(|| b.wind(&m.air).unwrap_or_default());

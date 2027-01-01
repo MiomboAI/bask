@@ -693,8 +693,12 @@ impl Rig {
 
     /// Do outlines run along each other when the shot begins or when it ends?
     fn touches(&self, names: &Names) -> bool {
-        let at = |t: f32| outlines::touching(names, &self.camera(t, self, t, [V3::ZERO; 2]), self.aspect);
-        [0.0, self.dur].iter().any(|t| !at(*t).is_empty())
+        let first = self.camera(0.0, self, 0.0, [V3::ZERO; 2]);
+        if outlines::any_touching(names, &first, self.aspect) {
+            return true;
+        }
+        let end = self.camera(self.dur, self, self.dur, [V3::ZERO; 2]);
+        end != first && outlines::any_touching(names, &end, self.aspect)
     }
 
     /// Where the subject goes, in half widths from the middle, so that the

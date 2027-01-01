@@ -383,11 +383,30 @@ impl Env {
         }
     }
     pub fn un(&mut self, op: Un, a: S) -> S {
-        let mut g = Graph::new();
         if let S::K(v) = a {
-            let k = g.k(v);
-            let r = g.un(op, k);
-            return S::K(g.constant(r).unwrap());
+            let r = match op {
+                Un::Neg => -v,
+                Un::Abs => v.abs(),
+                Un::Floor => v.floor(),
+                Un::Sqrt => v.max(0.0).sqrt(),
+                Un::Exp => v.exp(),
+                Un::Slow => v,
+                Un::Ln => v.max(f32::MIN_POSITIVE).ln(),
+                Un::Sin => v.sin(),
+                Un::Cos => v.cos(),
+                Un::Asin => v.clamp(-1.0, 1.0).asin(),
+                Un::Acos => v.clamp(-1.0, 1.0).acos(),
+                Un::Ease => {
+                    let k = v.clamp(0.0, 1.0);
+                    k * k * (3.0 - 2.0 * k)
+                }
+                Un::EaseSlope => {
+                    let k = v.clamp(0.0, 1.0);
+                    6.0 * k * (1.0 - k)
+                }
+                Un::EaseBend => (6.0 - 12.0 * v) * (v > 0.0 && v < 1.0) as u8 as f32,
+            };
+            return S::K(if r == 0.0 { 0.0 } else { r });
         }
         let a = self.node(a);
         let r = self.graph.as_mut().unwrap().un(op, a);
@@ -957,5 +976,24 @@ mod tests {
     fn motion_helpers_follow_the_clock() {
         assert_eq!(run("r = ease(0,2)").num(), Some(0.5));
         assert_eq!(run("r = key(0,0, 1,10, 3,20)").num(), Some(10.0));
+    }
+
+    #[test]
+    fn scalar_unary_ops_match_graph_folding() {
+        let ops = [
+            Un::Neg, Un::Abs, Un::Floor, Un::Sqrt, Un::Exp, Un::Slow, Un::Ln,
+            Un::Sin, Un::Cos, Un::Asin, Un::Acos, Un::Ease, Un::EaseSlope, Un::EaseBend,
+        ];
+        let mut env = Env::default();
+        for op in ops {
+            for &x in &[-1.5f32, -0.25, 0.0, 0.35, 1.0, 2.4] {
+                let mut g = Graph::new();
+                let k = g.k(x);
+                let r = g.un(op, k);
+                let want = g.constant(r).unwrap();
+                let got = env.un(op, S::K(x)).known().unwrap();
+                assert_eq!(got.to_bits(), want.to_bits(), "{op:?}({x}): {got} vs {want}");
+            }
+        }
     }
 }

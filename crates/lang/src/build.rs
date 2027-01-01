@@ -72,6 +72,8 @@ const ON_TOP: u64 = 0x746f70;
 pub struct Cache {
     /// Round things get fewer sides, as is enough for a sketch.
     pub coarse: bool,
+    /// Only surveying the shot in words, so scenery and shading details need not be full.
+    pub check: bool,
     pub shapes: Shapes,
     /// Stems that were bent in a bunch.
     pub bent: HashMap<u64, Arc<Shape>>,
@@ -1085,7 +1087,7 @@ impl<'a> Builder<'a> {
             p.params.iter().try_for_each(|(n, d)| got.check(n, Measure::built_in(n, *d), None))?;
             got.points.iter().try_for_each(|q| sizes::check("a point", q, Measure::Place, None, at, false))?;
         }
-        let mut a = prims::Args { points: got.points, traced: got.traced, holes: got.holes, asked, still, coarse: self.cache.coarse, leeway, whole: self.whole, ..Default::default() };
+        let mut a = prims::Args { points: got.points, traced: got.traced, holes: got.holes, asked, still, coarse: self.cache.coarse, check: self.cache.check, leeway, whole: self.whole, ..Default::default() };
         for (n, d) in p.params {
             match (got.vals.get(*n), d) {
                 (Some(v), D::Req | D::Size(_)) => a.vals.insert(n.to_string(), sizes::no_less(v)),

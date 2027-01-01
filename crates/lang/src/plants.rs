@@ -236,13 +236,23 @@ pub const PLANTS: &[Prim] = &[
         ],
         points: false,
         make: |a| {
+            let base = a.num("coarse");
+            let coarse = if a.check && a.leeway > 0.0 {
+                let c = (base.max(1.0) * 3.0).clamp(base, 12.0);
+                if c > base {
+                    a.fewer.set(true);
+                }
+                c
+            } else {
+                base
+            };
             let f = Fallen {
                 count: a.count("count", 100_000)?,
                 radius: a.num("radius"),
                 deep: a.num("deep"),
                 length: a.num("length"),
                 slim: a.num("slim"),
-                coarse: a.num("coarse"),
+                coarse,
                 seed: a.num("seed") as u32,
             };
             Ok(f.mesh())
@@ -305,7 +315,18 @@ pub const PLANTS: &[Prim] = &[
                     (_, true) => Foliage::Combs,
                     _ => Foliage::Leaves,
                 },
-                coarse: a.num("coarse").clamp(1.0, 64.0),
+                coarse: {
+                    let base = a.num("coarse").clamp(1.0, 64.0);
+                    if a.check && a.leeway > 0.0 {
+                        let c = (base * 3.0).clamp(base, 12.0);
+                        if c > base {
+                            a.fewer.set(true);
+                        }
+                        c
+                    } else {
+                        base
+                    }
+                },
                 seed: a.num("seed") as u32,
             };
             Ok(t.mesh())
