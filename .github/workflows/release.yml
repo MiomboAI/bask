@@ -38,7 +38,12 @@ jobs:
             runner: macos-26-intel
             target: x86_64-apple-darwin
             flags: -C target-cpu=x86-64-v3
-            ffmpeg: brew install --quiet ffmpeg
+            # Homebrew has no ready-built ffmpeg for them any more, and to build it with all
+            # it can do takes longer than the job may. What a film needs of it is little.
+            ffmpeg: |
+              brew install --quiet x264 nasm pkgconf
+              git clone --quiet --depth 1 --branch n8.0.4 https://github.com/FFmpeg/FFmpeg.git ffmpeg-source
+              (cd ffmpeg-source && ./configure --disable-autodetect --disable-network --disable-doc --disable-ffplay --enable-gpl --enable-libx264 > /dev/null && { make -j4 > make.log 2>&1 || { tail -n 40 make.log; exit 1; }; } && sudo make install > /dev/null)
           - file: em-windows-x86_64.exe
             runner: windows-latest
             target: x86_64-pc-windows-msvc
